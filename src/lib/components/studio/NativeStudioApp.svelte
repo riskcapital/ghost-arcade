@@ -3,6 +3,8 @@
  import MobileStudio from './MobileStudio.svelte';
  import MobileApp from '../MobileApp.svelte';
  import {parseCompanionLink,companionHost,rememberedDesktop,forgetDesktop} from '../../mobile/studio/companionLink';
+ /** Ghost Arcade Pro for iPad passes its workspace in (native-mobile-main.ts); the phone app passes nothing. */
+ export let proWorkspace:import('svelte').Component<any>|null=null;
 
  let remote=false,dialog=false,scanning=false,link='',draft='',error='',note='';
  // A pairing link is never acted on by itself. It waits here until the performer confirms the
@@ -57,7 +59,7 @@
   return()=>{disposed=true;clearInterval(timer);window.removeEventListener('ghost-pairing-link',poll);document.removeEventListener('visibilitychange',wake);window.removeEventListener('focus',wake);};
  });
 </script>
-{#if remote}{#key link}<MobileApp nativeShell pairingLink={link} onExit={()=>{remote=false;remembered=rememberedDesktop();}}/>{/key}{:else}<MobileStudio oncompanion={openDialog}/>{/if}
+{#if remote}{#key link}<MobileApp nativeShell pairingLink={link} onExit={()=>{remote=false;remembered=rememberedDesktop();}}/>{/key}{:else}<MobileStudio oncompanion={openDialog} {proWorkspace}/>{/if}
 {#if dialog}<div class="backdrop"><div class="pair-panel" role="dialog" tabindex="-1" aria-modal="true" aria-label="Desktop Companion">
  <header><h2>Desktop Connect</h2><button onclick={closeDialog} aria-label="Close companion setup">×</button></header>
  {#if pending}

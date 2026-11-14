@@ -4,6 +4,11 @@ import './lib/mobile/studio/blueScale.css';
 import './lib/mobile/studio/theme.css';
 import NativeStudioApp from './lib/components/studio/NativeStudioApp.svelte';
 
+// Ghost Arcade Pro for iPad (src/lib/mobile/edition.ts). The comparison is between two constants,
+// so the phone app's bundle leaves the pro workspace out entirely.
+declare const __GA_EDITION__: string;
+const proWorkspace = __GA_EDITION__ === 'ipad-pro' ? (await import('./lib/components/studio/pro/ProWorkspace.svelte')).default : null;
+
 // Reuse the desktop's pure theme definition without importing desktop stores.
 for (const [name, value] of Object.entries(ARCADE_THEME.tokens)) {
   const variable = name.replace(/([A-Z0-9])/g, '-$1').toLowerCase();
@@ -11,11 +16,12 @@ for (const [name, value] of Object.entries(ARCADE_THEME.tokens)) {
 }
 
 document.documentElement.dataset.theme = 'arcade';
+if (proWorkspace) document.documentElement.dataset.gaEdition = 'ipad-pro';
 
 // Native shell switches between the saved standalone set and authenticated companion mode.
 // Desktop and legacy remote surfaces keep their existing entry points.
 try {
-  mount(NativeStudioApp, { target: document.getElementById('app')! });
+  mount(NativeStudioApp, { target: document.getElementById('app')!, props: { proWorkspace } });
 } catch (error) {
   const app = document.getElementById('app')!;
   const message = document.createElement('p');

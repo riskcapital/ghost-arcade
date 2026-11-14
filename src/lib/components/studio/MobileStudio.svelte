@@ -1,6 +1,15 @@
 <script lang="ts">
   import {ghostMovements} from '../../mobile/studio/ghostFXMotion';
   export let oncompanion:()=>void=()=>{};
+  /**
+   * Ghost Arcade Pro for iPad hands in its workspace (pro/ProWorkspace.svelte). The phone app never
+   * does, so everything below that depends on it stays off there.
+   */
+  export let proWorkspace:import('svelte').Component<any>|null=null;
+  import {EDITION,editionFeatures,usesProWorkspace} from '../../mobile/edition';
+  import type {ProActions,ProState} from './pro/proTypes';
+  let winW=typeof window==='undefined'?390:window.innerWidth, winH=typeof window==='undefined'?844:window.innerHeight;
+  $: proActive=!!proWorkspace&&usesProWorkspace(EDITION,winW,winH);
   import PaintPad from './PaintPad.svelte';
   import PaintPanel from './PaintPanel.svelte';
   import {defaultPaint,type PaintConfig,type PaintStroke} from '../../mobile/studio/paint';
@@ -376,14 +385,16 @@
   import { mappingDemoShow, applyTemplate, stageMatches } from '../../mobile/studio/templates';
   import { findTemplate } from '../../mobile/studio/stageScenes';
   import { putOnSurface, surfaceCapMessage, type SurfaceChoice, type SurfaceClipPlan } from '../../mobile/studio/surfaceClips';
-  import { surfaceClipCap, type DeviceHints } from '../../mobile/studio/qualityGovernor';
+  import { surfaceClipCap, deviceTier, type DeviceHints, type DeviceTier } from '../../mobile/studio/qualityGovernor';
   import { allowMappingRotation } from '../../mobile/studio/captureToolkit';
   let templatesOpen = false;
   /** Surface lit up while a visual is dragged over it. */
   let dropSurface: number | null = null;
   let surfaceCap = surfaceClipCap();
   let surfacePlan: SurfaceClipPlan = { playing: [], capped: [], wanted: 0, cap: surfaceCap };
+  let tier: DeviceTier = deviceTier();
   function setSurfaceCap(hints: DeviceHints) {
+    tier = deviceTier(hints);
     surfaceCap = surfaceClipCap(hints);
     if (engine) engine.surfaceClipCap = surfaceCap;
   }
@@ -1012,9 +1023,11 @@
   // Audio response listens to one source. The iPhone and iPad app also offer its own
   // player and other apps' sound (through a screen broadcast); elsewhere only the microphone.
   const nativeAudio = hasNativeAudio();
-  const audioSources: { id: AudioSourceKind; label: string }[] = nativeAudio
+  const editionAudioSources: { id: AudioSourceKind; label: string }[] = nativeAudio
     ? [{ id: 'off', label: 'Off' }, { id: 'mic', label: 'Mic' }, { id: 'player', label: 'Player' }, { id: 'phone', label: 'Phone' }]
     : [{ id: 'off', label: 'Off' }, { id: 'mic', label: 'Mic' }];
+  // Phone audio needs the screen-broadcast extension, which only the phone app carries.
+  const audioSources = editionAudioSources.filter(option => option.id !== 'phone' || editionFeatures(EDITION).phoneAudio);
   const audioNames: Record<AudioSourceKind, string> = { off: 'Audio off', mic: 'Microphone', player: 'Player', phone: 'Phone audio' };
   const AUDIO_PREFERENCE = 'ghost-arcade.studio.audio-source';
   function preferredAudio(): Exclude<AudioSourceKind, 'off'> {
@@ -1319,6 +1332,8 @@
     }
   }
   function onKey(e: KeyboardEvent) {
+    // The pro workspace reads the keyboard itself (pro/proKeyboard.ts).
+    if(proActive)return;
     if(clipControlsOpen){if(e.key==='Escape'){e.preventDefault();e.stopPropagation();closeControls();}return;}
     if(e.defaultPrevented||interactiveOpen||(e.target as HTMLElement)?.closest('button,[role=dialog],dialog'))return;
     if ((e.target as HTMLElement)?.matches('input,select,textarea')) return;
@@ -1372,7 +1387,7 @@
     next.start();
     if (audioSource !== 'off') void next.audioSource(audioSource).catch(() => { audioSource = 'off'; });
   }
-  async function restartVisuals(freshCanvas: boolean) {
+  async function restartVisuals(freshCanvas: boolean, quiet = false) {
     if (visualsRestarting) return;
     visualsRestarting = true;
     clearTimeout(restoreTimer);
@@ -1393,7 +1408,7 @@
       visualsDown = false; error = '';
       refreshParams();
       if (autoOn) rearmAuto();
-      flash('Visuals restarted.');
+      if (!quiet) flash('Visuals restarted.');
     } catch (e) {
       visualsDown = true;
       error = e instanceof Error ? e.message : 'The visuals could not restart.';
@@ -1401,6 +1416,99 @@
       visualsRestarting = false;
     }
   }
+  // ── Ghost Arcade Pro for iPad: the pro workspace ─────────────────────────────
+  // The workspace arranges the screen; this component keeps the set, the engine, undo and saving,
+  // so every edit made there goes through the same functions as on the phone layout.
+  let proShown: boolean | null = null;
+  // Moving between the pro workspace and the narrow-window layouts swaps the picture's canvas.
+  $: if (proShown === null) proShown = proActive;
+  else if (proActive !== proShown) { proShown = proActive; if (engine) void tick().then(() => restartVisuals(true, true)); }
+  $: proState = (proActive ? {
+    show, selectedSurface, selectedPoint, mapSelection, mapMulti, mapSolo, mapPatterns, mapIdentify,
+    mapMask, mapMaskPoint, mapMaskTool, mapTapped, mapDraw, mappingGrid, mappingSnap, testGrid, mapBasis,
+    dropSurface, selectedLayer, pending, loading, canUndo, canRedo, outputStatus, fps, detail, blackout, frozen,
+    audioSource, audioSources, micBusy, audioLevel, beat, surfacePlan, capNotice, tier, libraryShaders, stageShown,
+    visualsDown, visualsRestarting, canvasGeneration, error, notice, noticeLabel: noticeAction?.label ?? '',
+    fluxPerform, flux, pickerOpen, pickerTarget: editSlot ? `${rowName(editSlot.row)} · slot ${editSlot.column + 1}` : `${rowName(selectedLayer)} · next free slot`,
+    depth: hasNativeLive() && lidar === true,
+    depthReason: hasNativeLive() ? 'Depth camera needs a LiDAR sensor (iPhone Pro or iPad Pro). This device does not have one.' : 'Depth camera works in the Ghost Arcade app on an iPhone or iPad with LiDAR.',
+    effectBrowser, effectScope: effectScopeName, clean,
+  } : null) as ProState | null;
+  const proActions: ProActions = {
+    setView: (view) => { tab = view === 'play' ? 'perform' : 'map'; clipControlsOpen = false; mixerOpen = false; },
+    selectSurface: (index, point = 0, selection = []) => { selectedSurface = index; selectedPoint = point; mapSelection = selection; },
+    mapChange, mapBegin, mapCanvasBegin, mapApply, persist, checkpoint, mapMaskSet,
+    setTapped: (count) => { mapTapped = count; },
+    patchSurface,
+    assignSurface,
+    addSurface: addMappedSurface,
+    drawnSurface,
+    setDraw: (on) => { mapDraw = on; if (on) show.mapping = true; },
+    setMulti: (on) => { mapMulti = on; if (on && mapSelection.length < 2) mapSelection = [selectedSurface]; },
+    setSolo: (on) => { mapSolo = on; },
+    setPattern: (id, p) => { const next = { ...mapPatterns }; if (p) next[id] = p; else delete next[id]; mapPatterns = next; },
+    setGrid: (on) => { mappingGrid = on; },
+    setSnap: (on) => { mappingSnap = on; },
+    toggleTestGrid: toggleGrid,
+    setIdentify: (on) => { mapIdentify = on; },
+    setMapping: (on) => { checkpoint(); show.mapping = on; persist(); },
+    setDrop: (index) => { dropSurface = index; },
+    undo: () => void undo(),
+    redo: () => void undo(true),
+    hold: setFrozen,
+    blackout: setBlackout,
+    openOutput,
+    openSettings: () => { settings = true; },
+    openTemplates: () => { templatesOpen = true; },
+    saveCopy: () => duplicateSavedSet(show.id),
+    flash: (message) => flash(message),
+    dismissError: () => { error = ''; },
+    runNotice: () => { const action = noticeAction; clearNotice(); action?.run(); },
+    restartVisuals: () => void restartVisuals(true),
+    programCanvas,
+    onRecorded: reviewWhen,
+    changeLayer,
+    launchClip: (row, clip) => { autoEvent('launch'); handLaunch(row); changeLayer(row); void launch(clip, row); },
+    tapClip: (row, clip) => toggleClip(clip, row),
+    stopRow,
+    removeSlot: (row, column) => { const id = show.launchGrid[row][column]; if (show.layers[row].clipId === id || pending[row]?.clip.id === id || launchingClips[row]?.clipId === id) stopRow(row); else checkpoint(); show.launchGrid[row][column] = null; persist(); },
+    moveSlot: (from, to) => {
+      if (from.row === to.row && from.column === to.column) return;
+      checkpoint(); autoEvent('arrange');
+      const grid = show.launchGrid.map(row => [...row]);
+      const clip = grid[from.row][from.column]; if (!clip) return;
+      grid[from.row][from.column] = grid[to.row][to.column] ?? null;
+      grid[to.row][to.column] = clip;
+      show.launchGrid = grid; persist();
+    },
+    arrange: () => autoEvent('arrange'),
+    openPicker: (slot) => openPicker(slot),
+    closePicker,
+    pickerVisual: addShader,
+    pickerClip: (clip) => assignClip(clip),
+    pickerImport: (kind) => (kind === 'video' ? videoInput : kind === 'photo' ? photoInput : mediaInput).click(),
+    pickerCamera: addCamera,
+    pickerDepth: addDepth,
+    pickerRemove: removeClip,
+    chooseEffect,
+    closeEffectBrowser: () => { effectBrowser = false; },
+    setDual,
+    setCrossfade: (value) => { show.crossfade = value; persist(); },
+    setCrossfadeSettings: (value) => { show.crossfadeSettings = value; persist(); },
+    setMaster: (value) => { show.master = value; persist(); },
+    patchLayerAt: (row, patch) => { show.layers[row] = { ...show.layers[row], ...patch }; persist(); },
+    prepareBlends: () => engine?.prepareBlends(),
+    selectBlock, newBlock, renameBlock: renameBlockTab, copyBlock, deleteBlock: deleteBlockTab, moveBlock: moveBlockTab,
+    lift: () => feel(prefs, 'switch'),
+    setBpm,
+    tap,
+    toggleQuantize: () => { show.quantize = !show.quantize; if (!show.quantize) cancelQueued(); persist(); },
+    chooseAudio: (source) => void chooseAudio(source),
+    scramble,
+    setFluxPerform: (on) => { fluxPerform = on; if (!on && flux.active) { flux = { ...flux, active: false, latch: false }; if (engine) engine.flux = flux; } },
+    setFlux: (value) => { flux = value; if (engine) engine.flux = value; },
+    exitClean: () => { clean = false; },
+  };
   onMount(() => {
     if(hasNativeLive())void captureCapabilities().then(c=>{lidar=!!c.lidar;setSurfaceCap({memoryGB:c.memoryGB,cores:c.cores});}).catch(()=>lidar=false);
     else setSurfaceCap({cores:navigator.hardwareConcurrency});
@@ -1667,11 +1775,12 @@
 <input type="file" accept="image/*,video/*" aria-label="Shader source media" bind:this={shaderMediaInput} onchange={importShaderSource} hidden />
 
 
-<svelte:window onkeydown={onKey} onpointerdowncapture={pressOffControls} />
+<svelte:window onkeydown={onKey} onpointerdowncapture={pressOffControls} bind:innerWidth={winW} bind:innerHeight={winH} />
 <input class="file-input" type="file" accept="video/*" multiple aria-label="Import videos" bind:this={videoInput} onchange={importMedia} />
 <input class="file-input" type="file" accept="image/*" multiple aria-label="Import photos" bind:this={photoInput} onchange={importMedia} />
 <input class="file-input" type="file" accept="video/*,image/*" multiple aria-label="Import media" bind:this={mediaInput} onchange={importMedia} />
 <input class="file-input" type="file" accept=".ghostset,application/json,application/octet-stream" aria-label="Open a set file" bind:this={setInput} onchange={importSet} />
+{#if proActive && proState}<svelte:component this={proWorkspace} s={proState} a={proActions} clipControls={sourceControls} bind:output bind:preview bind:mappingCanvas bind:stageLayer />{:else}
 <div class="studio" data-layout={layoutInfo.layout} data-inspector={layoutInfo.inspector} class:compact-preview={compactPreview && tab!=='map' && tab!=='flux'} class:flux-tab={tab==='flux'} class:flux-perform={tab==='perform'&&fluxPerform} class:tempo-open={tempoOpen} class:docked-inspector={dockedInspector} class:tablet use:touchSliders={show} use:secondFingerTaps class:clip-editing={clipControlsOpen} class:performance={tab === 'perform'} class:mixing={mixerOpen} class:clean class:mapping={tab === 'map'}>
   <header class="app-header">
     <div class="brand">
@@ -2139,7 +2248,7 @@
     oncamera={addCamera} ondepth={addDepth} onremove={removeClip} onclose={closePicker}/>{/if}
   {#if effectBrowser}<EffectBrowser effects={MOBILE_EFFECTS} scope={effectScopeName} onadd={chooseEffect} onclose={() => (effectBrowser = false)} />{/if}
   {#if clean}<button class="exit-clean" onclick={() => (clean = false)}>Return to studio</button>{/if}
-</div>
+</div>{/if}
 {#if toolkitOpen}<CaptureToolkit mappingSurfaces={cornerView(show.surfaces) as Surface[]} oninteractive={()=>{toolkitOpen=false;openInteractive();}} oninteractiveoutput={interactiveOutput} {oncompanion} onclose={()=>toolkitOpen=false} onprepare={prepareCaptureTool} onshots={importCameraShots}/>{/if}
 {#if interactiveMounted}<MobileInteractiveWorkspace bind:this={interactiveWorkspace} open={interactiveOpen} outputLevel={show.master} outputHeld={frozen} outputBlackout={blackout} mappingSurfaces={cornerView(show.surfaces)} outputLabel={blackout&&interactiveLive?'Blackout active':frozen&&interactiveLive?'Output held':outputStatus.state==='live'?`Live · ${outputStatus.display?.name??'External display'}`:outputStatus.state==='connecting'?'Connecting…':outputStatus.state==='off'?'External output disabled':outputStatus.state==='error'?outputStatus.message??'Output needs attention':'No external display connected'} onpreparecamera={prepareCaptureTool} onoutput={interactiveOutput} onoutputsettings={()=>outputSettings=true} onclose={()=>interactiveOpen=false}><nav class="tabs in-studio" slot="nav" aria-label="Workspace">
     {#each navItems as t}

@@ -1,0 +1,382 @@
+<script lang="ts">
+  /**
+   * Ghost Arcade Pro for iPad: the desktop-style workspace. Map, Play and Library share one top
+   * bar, one status bar and one picture (the program canvas never leaves the page, so the engine
+   * keeps drawing into it while the columns around it change). The studio (MobileStudio.svelte)
+   * owns the set and hands in its state (`s`) and actions (`a`).
+   */
+  import './proWorkspace.css';
+  import '../mapping/mappingPanel.css';
+  import '../../../mobile/studio/touchSliders.css';
+  import { onDestroy, onMount, type Snippet } from 'svelte';
+  import Icon from '../StudioIcon.svelte';
+  import MapIcon from '../mapping/MapIcon.svelte';
+  import InfoTip from '../ui/InfoTip.svelte';
+  import MappingCanvas from '../mapping/MappingCanvas.svelte';
+  import StageBackdrop from '../StageBackdrop.svelte';
+  import FluxPad from '../FluxPad.svelte';
+  import RecordControl from '../RecordControl.svelte';
+  import ClipPicker from '../ClipPicker.svelte';
+  import EffectBrowser from '../EffectBrowser.svelte';
+  import ProSurfaceList from './ProSurfaceList.svelte';
+  import ProInspector from './ProInspector.svelte';
+  import ProLibraryStrip from './ProLibraryStrip.svelte';
+  import ProLibraryView from './ProLibraryView.svelte';
+  import ProPlay from './ProPlay.svelte';
+  import ProMenu from './ProMenu.svelte';
+  import ProShortcuts from './ProShortcuts.svelte';
+  import ProTempo from './ProTempo.svelte';
+  import { touchSliders } from '../../../mobile/studio/touchSliders';
+  import { secondFingerTaps } from '../../../mobile/studio/secondFingerTaps';
+  import { MOBILE_EFFECTS } from '../../../mobile/standaloneEffects';
+  import { noDisplayConnected } from '../../../mobile/studio/outputSetup';
+  import { proRegions } from '../../../mobile/studio/pro/proLayout';
+  import { proCommand, type ProKeyTarget, type ProView } from '../../../mobile/studio/pro/proKeyboard';
+  import { layerMenu, surfaceMenu, type MenuItem } from '../../../mobile/studio/pro/proMenus';
+  import { cycleIndex, duplicateAt, moveAt, nudgePixels, removeAt } from '../../../mobile/studio/pro/proSurfaces';
+  import type { LibraryTab } from '../../../mobile/studio/pro/proLibrary';
+  import type { ProActions, ProState } from './proTypes';
+
+  let {
+    s,
+    a,
+    clipControls,
+    output = $bindable(),
+    preview = $bindable(),
+    mappingCanvas = $bindable(),
+    stageLayer = $bindable(null),
+  }: {
+    s: ProState;
+    a: ProActions;
+    clipControls: Snippet<[boolean]>;
+    output?: HTMLCanvasElement;
+    preview?: HTMLDivElement;
+    mappingCanvas?: MappingCanvas;
+    stageLayer?: HTMLDivElement | null;
+  } = $props();
+
+  let view = $state<ProView>('map');
+  let width = $state(typeof window === 'undefined' ? 1194 : window.innerWidth);
+  let height = $state(typeof window === 'undefined' ? 834 : window.innerHeight);
+  const r = $derived(proRegions(width, height));
+  const portrait = $derived(r.orientation === 'portrait');
+  let sideOpen = $state(false);
+  let inspectorTab = $state<'shape' | 'content' | 'mask' | 'look'>('shape');
+  let stripTab = $state<LibraryTab>('visuals');
+  let libTab = $state<LibraryTab>('visuals');
+  let libQuery = $state('');
+  let libPick = $state('');
+  let renaming = $state(-1);
+  let adding = $state(false);
+  let tempoOpen = $state(false);
+  let shortcutsOpen = $state(false);
+  let menu = $state<{ x: number; y: number; title: string; items: MenuItem[]; run: (id: string) => void } | null>(null);
+  let now = $state(new Date());
+
+  $effect(() => a.setView(view));
+  $effect(() => {
+    // A rotation or a Split View resize closes what floats.
+    void r.orientation;
+    void r.size;
+    sideOpen = false;
+    tempoOpen = false;
+  });
+  onMount(() => {
+    const clock = setInterval(() => (now = new Date()), 15000);
+    return () => clearInterval(clock);
+  });
+
+  const surfaces = $derived(s.show.surfaces);
+  const surface = $derived(surfaces[s.selectedSurface]);
+  const noDisplay = $derived(noDisplayConnected(s.outputStatus));
+  const live = $derived(s.outputStatus.state === 'live');
+  const tierName = $derived(s.tier === 'high' ? 'High' : s.tier === 'economy' ? 'Economy' : 'Balanced');
+  const playing = $derived(s.show.layers.slice(0, s.show.dualDeck ? 8 : 4).filter((l) => l.clipId && l.enabled).length);
+  const blockName = $derived(s.show.scenes.find((b) => b.id === s.show.activeBlockId)?.name ?? 'Block 1');
+  const clock = $derived(now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+  const statusLine = $derived(
+    view === 'map'
+      ? [`${surfaces.length} surface${surfaces.length === 1 ? '' : 's'}`, surface ? `Selected: ${surface.name}` : '', s.mappingSnap ? 'Snap on' : '', s.mapSelection.length > 1 ? `${s.mapSelection.length} selected` : ''].filter(Boolean).join(' · ')
+      : view === 'play'
+        ? `${blockName} · ${playing} playing · ${s.show.bpm} BPM`
+        : `Library · ${s.libraryShaders.length} visuals`,
+  );
+
+  function setView(next: ProView) {
+    view = next;
+    sideOpen = false;
+    menu = null;
+  }
+
+  // ── Edits the keyboard and the menus make ────────────────────────────────
+  function duplicate(index = s.selectedSurface) {
+    const out = duplicateAt(surfaces, index);
+    if (!out) { a.flash('A set supports up to 16 surfaces.'); return; }
+    a.mapApply(out.surfaces, 0);
+    a.selectSurface(out.index, 0, []);
+  }
+  function remove(index = s.selectedSurface) {
+    if (!surfaces[index]) return;
+    const name = surfaces[index].name;
+    const out = removeAt(surfaces, index);
+    a.mapApply(out.surfaces, 0);
+    a.selectSurface(out.index, 0, []);
+    a.flash(`${name} deleted. ⌘Z brings it back.`);
+  }
+  function move(index: number, by: number) {
+    const out = moveAt(surfaces, index, by);
+    if (out.surfaces === surfaces) return;
+    a.mapApply(out.surfaces);
+    a.selectSurface(out.index, 0, []);
+  }
+  function patchAt(index: number, patch: Partial<(typeof surfaces)[number]>) {
+    a.mapApply(surfaces.map((x, i) => (i === index ? { ...x, ...patch } : x)));
+  }
+  function nudge(dx: number, dy: number, repeat: boolean) {
+    if (!surface) return;
+    const next = nudgePixels(surfaces, s.selectedSurface, s.selectedPoint, dx, dy, s.mapBasis, s.mapSelection);
+    if (next === surfaces) { if (surface.locked) a.flash(`${surface.name} is locked.`); return; }
+    // Holding an arrow key is one undo step, like one drag.
+    if (!repeat) a.mapBegin();
+    a.mapChange(next);
+    a.persist();
+  }
+
+  function surfaceMenuAt(index: number, x: number, y: number) {
+    if (!surfaces[index]) return;
+    if (index !== s.selectedSurface) a.selectSurface(index, 0, []);
+    menu = {
+      x, y, title: surfaces[index].name, items: surfaceMenu(s.show, index),
+      run: (id) => {
+        const target = surfaces[index];
+        if (!target) return;
+        if (id === 'duplicate') duplicate(index);
+        else if (id === 'rename') { if (portrait) sideOpen = true; renaming = index; }
+        else if (id === 'lock') patchAt(index, { locked: !target.locked });
+        else if (id === 'hide') patchAt(index, { enabled: !target.enabled });
+        else if (id === 'forward') move(index, 1);
+        else if (id === 'backward') move(index, -1);
+        else if (id === 'deck') a.assignSurface(index, { deck: true });
+        else if (id === 'delete') remove(index);
+      },
+    };
+  }
+  function layerMenuAt(row: number, x: number, y: number) {
+    const l = s.show.layers[row];
+    if (!l) return;
+    a.changeLayer(row);
+    const name = s.show.dualDeck ? `${row < 4 ? 'A' : 'B'}${(row % 4) + 1}` : `Layer ${row + 1}`;
+    menu = {
+      x, y, title: name, items: layerMenu(s.show, row),
+      run: (id) => {
+        if (id === 'controls') { a.changeLayer(row); if (portrait) sideOpen = false; }
+        else if (id === 'mute') { a.checkpoint(); a.patchLayerAt(row, { enabled: !l.enabled }); }
+        else if (id === 'solo') { a.checkpoint(); a.patchLayerAt(row, { solo: !l.solo }); }
+        else if (id === 'clear') a.stopRow(row);
+      },
+    };
+  }
+
+  // ── Keyboard ─────────────────────────────────────────────────────────────
+  let commandHold: ReturnType<typeof setTimeout> | undefined;
+  let heldOpen = false;
+  function keyTarget(el: Element | null): ProKeyTarget {
+    if (!el || !(el instanceof HTMLElement)) return 'other';
+    if (el.isContentEditable || el.matches('textarea, input:not([type]), input[type=text], input[type=search], input[type=number], input[type=url], input[type=email]')) return 'text';
+    if (el.matches('input[type=range], select, [role=slider], [role=menuitem], [role=menu] *')) return 'adjust';
+    return 'other';
+  }
+  function keydown(e: KeyboardEvent) {
+    if (e.key === 'Meta') {
+      clearTimeout(commandHold);
+      if (!e.repeat) commandHold = setTimeout(() => { if (!shortcutsOpen) { shortcutsOpen = true; heldOpen = true; } }, 700);
+      return;
+    }
+    clearTimeout(commandHold);
+    // A dialog of the studio (settings, output, templates) keeps its keys.
+    const target = e.target as Element | null;
+    if (target?.closest?.('dialog, [role=dialog][aria-modal=true]') && !target.closest('.pro-studio')) return;
+    if (document.querySelector('dialog[open]') && e.key !== 'Escape') return;
+    const command = proCommand({ key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, repeat: e.repeat, target: keyTarget(target) }, view);
+    if (!command) return;
+    if (command.kind === 'escape') {
+      if (menu || shortcutsOpen || tempoOpen || adding || sideOpen) { menu = null; shortcutsOpen = false; tempoOpen = false; adding = false; sideOpen = false; e.preventDefault(); return; }
+      if (s.mapMulti || s.mapSelection.length > 1) { a.setMulti(false); a.selectSurface(s.selectedSurface, s.selectedPoint, []); e.preventDefault(); }
+      if (s.mapDraw) a.setDraw(false);
+      (target as HTMLElement | null)?.blur?.();
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    switch (command.kind) {
+      case 'hold': a.hold(); break;
+      case 'undo': a.undo(); break;
+      case 'redo': a.redo(); break;
+      case 'blackout': a.blackout(); break;
+      case 'view': setView(command.view); break;
+      case 'shortcuts': shortcutsOpen = !shortcutsOpen; heldOpen = false; break;
+      case 'testGrid': a.toggleTestGrid(); break;
+      case 'snap': a.setSnap(!s.mappingSnap); break;
+      case 'grid': a.setGrid(!s.mappingGrid); break;
+      case 'duplicate': duplicate(); break;
+      case 'delete': remove(); break;
+      case 'cycle': if (surfaces.length) a.selectSurface(cycleIndex(s.selectedSurface, surfaces.length, command.step), 0, []); break;
+      case 'nudge': nudge(command.dx, command.dy, !!e.repeat); break;
+    }
+  }
+  function keyup(e: KeyboardEvent) {
+    if (e.key !== 'Meta') return;
+    clearTimeout(commandHold);
+    if (heldOpen) { shortcutsOpen = false; heldOpen = false; }
+  }
+  onDestroy(() => clearTimeout(commandHold));
+
+  const canvasHelp = 'Drag a point to move it; drag inside a surface to move it all. Two fingers pan, pinch zooms (or ⌘-scroll with a trackpad). With an Apple Pencil the tip is the point, and the hand resting on the glass is ignored. Right-click or two-finger click a surface for its menu.';
+</script>
+
+<svelte:window bind:innerWidth={width} bind:innerHeight={height} onkeydowncapture={keydown} onkeyup={keyup} onblur={() => { clearTimeout(commandHold); if (heldOpen) { shortcutsOpen = false; heldOpen = false; } }} />
+
+<div class="pro-studio" data-view={view} data-orient={r.orientation} data-size={r.size} data-library={r.library} class:side-open={sideOpen} class:clean={s.clean}
+  style:--left={`${view === 'play' && r.left ? r.left + 60 : r.left}px`} style:--insp={`${r.inspector}px`} use:touchSliders={s.show} use:secondFingerTaps>
+  <!-- Top bar: the same on every workspace. -->
+  <header class="pro-top">
+    <div class="pro-set">
+      <img class="mark" src="./icon-new.png" alt="" />
+      <button class="set-name" onclick={a.openSettings} aria-label={`${s.show.name}. Sets and settings`}><strong>{s.show.name}</strong><small>Saved on this iPad</small></button>
+    </div>
+    {#if portrait}<button class="pro-tool" class:active={sideOpen} aria-pressed={sideOpen} onclick={() => (sideOpen = !sideOpen)}><Icon name={view === 'play' ? 'mixer' : view === 'library' ? 'library' : 'surface'} size={17} /><span>{view === 'play' ? 'Mixer' : view === 'library' ? 'Sources' : 'Surfaces'}</span></button>{/if}
+    <div class="pro-tools" role="group" aria-label="Workspace tools">
+      {#if view === 'map'}
+        <button class="pro-tool" class:active={adding} aria-expanded={adding} onclick={() => { adding = !adding; if (portrait) sideOpen = true; }}><Icon name="plus" size={17} /><span>Add surface</span></button>
+        <button class="pro-tool" onclick={a.openTemplates}><Icon name="library" size={17} /><span>Templates</span></button>
+      {:else if view === 'play'}
+        <button class="pro-tool" class:active={s.fluxPerform} aria-pressed={s.fluxPerform} onclick={() => a.setFluxPerform(!s.fluxPerform)}><Icon name="flux" size={17} /><span>Flux</span></button>
+        <button class="pro-tool" onclick={a.scramble} title="New settings for every playing visual and effect"><Icon name="fx" size={17} /><span>Random</span></button>
+      {/if}
+    </div>
+    <span class="grow"></span>
+    <button class="pro-output" class:live class:none={noDisplay} onclick={() => a.openOutput(noDisplay)} aria-label={noDisplay ? 'No projector connected. Connect a projector' : live ? `Projector live on ${s.outputStatus.display?.name ?? 'the display'}. Output settings` : 'Output settings'}>
+      <i aria-hidden="true"></i><span>Projector</span><small>{live ? (s.outputStatus.display?.name ?? 'Live') : s.outputStatus.state === 'connecting' ? 'Connecting' : 'None'}</small>
+    </button>
+    <div class="pro-tempo-anchor">
+      <button class="pro-bpm" class:active={tempoOpen} aria-expanded={tempoOpen} aria-label={`Tempo ${s.show.bpm} BPM. Tempo and audio`} onclick={() => (tempoOpen = !tempoOpen)}><strong>{s.show.bpm}</strong><small>BPM</small>{#if s.audioSource !== 'off'}<i class="listening" aria-hidden="true"></i>{/if}</button>
+      {#if tempoOpen}<div class="pro-pop" role="dialog" aria-label="Tempo and audio"><ProTempo {s} {a} /></div>{/if}
+    </div>
+    <div class="pro-icons" role="group" aria-label="Edit">
+      <button class="pro-icon" class:active={view === 'library'} aria-pressed={view === 'library'} aria-label="Library" title="Library (⌘L)" onclick={() => setView(view === 'library' ? 'map' : 'library')}><Icon name="library" size={18} /></button>
+      <button class="pro-icon" disabled={!s.canUndo} aria-label="Undo" title="Undo (⌘Z)" onclick={a.undo}><Icon name="undo" size={18} /></button>
+      <button class="pro-icon" disabled={!s.canRedo} aria-label="Redo" title="Redo (⇧⌘Z)" onclick={a.redo}><Icon name="redo" size={18} /></button>
+    </div>
+    <div class="pro-icons" role="group" aria-label="Output">
+      <button class="pro-icon" class:active={s.frozen} aria-pressed={s.frozen} aria-label={s.frozen ? 'Resume output' : 'Hold output'} title="Hold (Space)" onclick={a.hold}><Icon name={s.frozen ? 'play' : 'pause'} size={18} /></button>
+      <button class="pro-icon blackout" class:on={s.blackout} aria-pressed={s.blackout} aria-label="Blackout" title="Blackout (B)" onclick={a.blackout}><Icon name="blackout" size={18} /></button>
+      <button class="pro-icon" aria-label="Settings" onclick={a.openSettings}><Icon name="settings" size={18} /></button>
+    </div>
+    <nav class="pro-switch-views" aria-label="Workspace">
+      {#each [{ id: 'map', label: 'Map' }, { id: 'play', label: 'Play' }, { id: 'library', label: 'Library' }] as w (w.id)}
+        <button class:active={view === w.id} aria-current={view === w.id ? 'page' : undefined} aria-pressed={view === w.id} onclick={() => setView(w.id as ProView)}>{w.label}</button>
+      {/each}
+    </nav>
+  </header>
+
+  <!-- Left column (slides in over the picture in portrait). -->
+  <aside class="pro-left" aria-label={view === 'map' ? 'Surfaces' : view === 'play' ? 'Tempo, audio and mixer' : 'Sources'}>
+    {#if portrait}<button class="pro-icon side-close" aria-label="Close the side panel" onclick={() => (sideOpen = false)}><Icon name="close" size={18} /></button>{/if}
+    {#if view === 'map'}
+      <ProSurfaceList {s} {a} bind:renaming bind:adding onmenu={surfaceMenuAt} />
+    {:else if view === 'play'}
+      <ProPlay {s} {a} {clipControls} part="left" onlayermenu={layerMenuAt} />
+    {:else}
+      <ProLibraryView {s} {a} part="left" bind:tab={libTab} bind:query={libQuery} bind:pick={libPick} onmap={() => setView('map')} />
+    {/if}
+  </aside>
+  {#if portrait && sideOpen}<div class="pro-scrim" role="presentation" onclick={() => (sideOpen = false)}></div>{/if}
+
+  <!-- The program: always on the page, in the middle (Map, Play) or at the top right (Library). -->
+  <section class="pro-monitor" aria-label="Program">
+    {#if view === 'map'}
+      <div class="pro-canvas-tools" role="toolbar" aria-label="Canvas tools">
+        <div class="pro-seg" role="group" aria-label="Canvas tool">
+          <button class:active={!s.mapMulti && !s.mapDraw} aria-pressed={!s.mapMulti && !s.mapDraw} onclick={() => { a.setMulti(false); a.setDraw(false); }}><MapIcon name="point" size={16} /><span>Points</span></button>
+          <button class:active={s.mapMulti} aria-pressed={s.mapMulti} onclick={() => { a.setDraw(false); a.setMulti(!s.mapMulti); }}><MapIcon name="group" size={16} /><span>Select several</span></button>
+          <button class:active={s.mapDraw} aria-pressed={s.mapDraw} onclick={() => { a.setMulti(false); a.setDraw(!s.mapDraw); }}><MapIcon name="draw" size={16} /><span>Draw a shape</span></button>
+          <button class:active={inspectorTab === 'mask'} aria-pressed={inspectorTab === 'mask'} onclick={() => (inspectorTab = inspectorTab === 'mask' ? 'shape' : 'mask')}><MapIcon name="mask" size={16} /><span>Mask</span></button>
+        </div>
+        <span class="grow"></span>
+        <div class="pro-seg" role="group" aria-label="Guides">
+          <button class:active={s.mappingSnap} aria-pressed={s.mappingSnap} title="Snap (N)" onclick={() => a.setSnap(!s.mappingSnap)}><Icon name="snap" size={16} /><span>Snap</span></button>
+          <button class:active={s.mappingGrid} aria-pressed={s.mappingGrid} title="Grid (G)" onclick={() => a.setGrid(!s.mappingGrid)}><Icon name="grid" size={16} /><span>Grid</span></button>
+          <button class:active={s.testGrid} aria-pressed={s.testGrid} title="Test grid on the projector (T)" onclick={a.toggleTestGrid}><Icon name="frame" size={16} /><span>Test</span></button>
+          <button class:active={s.mapIdentify} aria-pressed={s.mapIdentify} title="Number every surface on the projector" onclick={() => a.setIdentify(!s.mapIdentify)}><MapIcon name="identify" size={16} /><span>Numbers</span></button>
+        </div>
+        <InfoTip label="How the canvas works" glyph="help" text={canvasHelp} />
+      </div>
+    {/if}
+    <div class="pro-monitor-head">
+      <span class="out" class:live><i aria-hidden="true"></i>{view === 'map' ? 'Output' : 'Program'}<small>{s.mapBasis.width} × {s.mapBasis.height}</small></span>
+      {#if s.blackout}<span class="state danger">Blackout</span>{:else if s.frozen}<span class="state">Held</span>{/if}
+      {#if view === 'map' && !s.show.mapping}<span class="state">Mapping off: the projector shows the whole picture</span>{/if}
+      {#if s.stageShown && view === 'map'}<span class="state quiet">Demo stage, only on this iPad</span>{/if}
+    </div>
+    <div class="pro-stage">
+      <div class="pro-frame" class:staged={!!s.stageShown} bind:this={preview}>
+        {#if s.stageShown}<div class="stage-layer" bind:this={stageLayer}><StageBackdrop template={s.stageShown} width={1280} /></div>{/if}
+        {#key s.canvasGeneration}<canvas bind:this={output} aria-label="Live video output"></canvas>{/key}
+        {#if s.visualsDown}<div class="visuals-down" role="alert"><strong>{s.visualsRestarting ? 'Restarting visuals…' : 'Visuals interrupted'}</strong><span>Your set is safe.</span><button disabled={s.visualsRestarting} onclick={a.restartVisuals}>Restart visuals</button></div>{/if}
+        {#if view === 'map' && !s.clean}
+          <MappingCanvas bind:this={mappingCanvas} {surfaces} selected={s.selectedSurface} selection={s.mapSelection} point={s.selectedPoint} snap={s.mappingSnap} grid={s.mappingGrid} multi={s.mapMulti}
+            tool={s.mapDraw ? 'draw' : 'edit'} canvas={output} backdrop={stageLayer} basis={s.mapBasis} highlight={s.dropSurface} quietLabels={!!s.stageShown} precise
+            onchange={a.mapChange} onbegin={a.mapCanvasBegin} oncommit={a.persist} onnotice={a.flash} ondrawn={a.drawnSurface}
+            mask={s.mapMask} maskPoint={s.mapMaskPoint} maskTool={s.mapMaskTool} onmask={(m, p, t) => { a.mapMaskSet(m, p, t); inspectorTab = 'mask'; }} ontaps={a.setTapped}
+            onselect={(index, point, selection) => a.selectSurface(index, point, selection)}
+            oncontext={(index, x, y) => { if (index !== null) surfaceMenuAt(index, x, y); }} />
+        {/if}
+        {#if view === 'play' && s.fluxPerform && !s.visualsDown}<FluxPad value={s.flux} onchange={a.setFlux} />{/if}
+      </div>
+      <RecordControl source={a.programCanvas} hidden={view !== 'play' || s.visualsDown} onsuccess={a.onRecorded} audioSource={s.audioSource} />
+    </div>
+    {#if s.capNotice && view === 'map'}<p class="ga-note cap" role="status">{s.capNotice}</p>{/if}
+  </section>
+
+  <!-- Under the program: the library strip (Map), the clip grid (Play); the library grid (Library). -->
+  <section class="pro-centre" aria-label={view === 'map' ? 'Library' : view === 'play' ? 'Clips' : 'Library'}>
+    {#if view === 'map'}
+      <ProLibraryStrip {s} {a} mode={r.library} bind:tab={stripTab} hitAt={(x, y) => mappingCanvas?.surfaceAtClient(x, y) ?? null} onfull={() => { libTab = stripTab; setView('library'); }} />
+    {:else if view === 'play'}
+      <ProPlay {s} {a} {clipControls} part="centre" onlayermenu={layerMenuAt} />
+    {:else}
+      <ProLibraryView {s} {a} part="centre" bind:tab={libTab} bind:query={libQuery} bind:pick={libPick} columns={r.size === '13' ? 6 : portrait ? 5 : 4} onmap={() => setView('map')} />
+    {/if}
+  </section>
+
+  <aside class="pro-inspector" aria-label="Inspector">
+    {#if view === 'map'}
+      <ProInspector {s} {a} tabs={r.tabs} bind:tab={inspectorTab} onmenu={surfaceMenuAt} onlibrary={() => { libTab = 'visuals'; setView('library'); }} onfinishpolygon={() => mappingCanvas?.finishPolygon()} />
+    {:else if view === 'play'}
+      <ProPlay {s} {a} {clipControls} part="right" onlayermenu={layerMenuAt} />
+    {:else}
+      <ProLibraryView {s} {a} part="right" bind:tab={libTab} bind:query={libQuery} bind:pick={libPick} onmap={() => setView('map')} />
+    {/if}
+  </aside>
+
+  <!-- Status bar: read only (the home indicator sits over its middle). -->
+  <footer class="pro-status" aria-label="Status">
+    <span>{statusLine}</span>
+    <span class="grow"></span>
+    {#if s.detail < 1}<span class="warn">Detail {Math.round(s.detail * 100)}%</span>{/if}
+    <span class:good={s.fps >= 50}>{s.fps} FPS</span>
+    <span>{tierName}</span>
+    <span>{live ? 'Projector live' : 'No projector'}</span>
+    <span>{clock}</span>
+  </footer>
+
+  {#if s.error}<div class="pro-toast error" role="alert"><span>{s.error}</span><button class="pro-icon" aria-label="Dismiss" onclick={a.dismissError}><Icon name="close" size={16} /></button></div>
+  {:else if s.notice}<div class="pro-toast" role="status"><span>{s.notice}</span>{#if s.noticeLabel}<button onclick={a.runNotice}>{s.noticeLabel}</button>{/if}</div>{/if}
+  {#if s.clean}<button class="pro-exit-clean" onclick={a.exitClean}>Return to the workspace</button>{/if}
+</div>
+
+{#if menu}<ProMenu x={menu.x} y={menu.y} title={menu.title} items={menu.items} onpick={menu.run} onclose={() => (menu = null)} />{/if}
+{#if shortcutsOpen}<ProShortcuts onclose={() => { shortcutsOpen = false; heldOpen = false; }} />{/if}
+{#if s.pickerOpen}<ClipPicker target={s.pickerTarget} visuals={s.libraryShaders} media={s.show.clips.filter((c) => c.kind === 'video' || c.kind === 'image')}
+  depth={s.depth} depthReason={s.depthReason} onvisual={a.pickerVisual} onclip={a.pickerClip} onimport={a.pickerImport} oncamera={a.pickerCamera} ondepth={a.pickerDepth} onremove={a.pickerRemove} onclose={a.closePicker} />{/if}
+{#if s.effectBrowser}<EffectBrowser effects={MOBILE_EFFECTS} scope={s.effectScope} onadd={a.chooseEffect} onclose={a.closeEffectBrowser} />{/if}
