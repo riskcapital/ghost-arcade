@@ -241,14 +241,14 @@
 <svelte:window bind:innerWidth={width} bind:innerHeight={height} onkeydowncapture={keydown} onkeyup={keyup} onblur={() => { clearTimeout(commandHold); if (heldOpen) { shortcutsOpen = false; heldOpen = false; } }} />
 
 <div class="pro-studio" data-view={view} data-orient={r.orientation} data-size={r.size} data-library={r.library} class:side-open={sideOpen} class:clean={s.clean}
-  style:--left={`${view === 'play' && r.left ? r.left + 60 : r.left}px`} style:--insp={`${view === 'play' && r.inspector ? r.inspector + 40 : r.inspector}px`} use:touchSliders={s.show} use:secondFingerTaps>
+  style:--left={`${r.left}px`} style:--insp={`${view === 'play' && r.inspector ? r.inspector + 40 : r.inspector}px`} use:touchSliders={s.show} use:secondFingerTaps>
   <!-- Top bar: the same on every workspace. -->
   <header class="pro-top">
     <div class="pro-set">
       <img class="mark" src="./icon-new.png" alt="" />
       <button class="set-name" onclick={a.openSettings} aria-label={`${s.show.name}. Sets and settings`}><strong>{s.show.name}</strong><small>Saved on this iPad</small></button>
     </div>
-    {#if portrait}<button class="pro-tool" class:active={sideOpen} aria-pressed={sideOpen} onclick={() => (sideOpen = !sideOpen)}><Icon name={view === 'play' ? 'mixer' : view === 'library' ? 'library' : 'surface'} size={17} /><span>{view === 'play' ? 'Mixer' : view === 'library' ? 'Sources' : 'Surfaces'}</span></button>{/if}
+    {#if portrait && view !== 'play'}<button class="pro-tool" class:active={sideOpen} aria-pressed={sideOpen} onclick={() => (sideOpen = !sideOpen)}><Icon name={view === 'library' ? 'library' : 'surface'} size={17} /><span>{view === 'library' ? 'Sources' : 'Surfaces'}</span></button>{/if}
     <div class="pro-tools" role="group" aria-label="Workspace tools">
       {#if view === 'map'}
         <button class="pro-tool" class:active={adding} aria-expanded={adding} onclick={() => { adding = !adding; if (portrait) sideOpen = true; }}><Icon name="plus" size={17} /><span>Add surface</span></button>
@@ -284,13 +284,13 @@
   </header>
 
   <!-- Left column (slides in over the picture in portrait). -->
-  <aside class="pro-left" aria-label={view === 'map' ? 'Surfaces' : view === 'play' ? 'Tempo, audio and mixer' : 'Sources'} inert={portrait && !sideOpen} aria-hidden={portrait && !sideOpen ? 'true' : undefined}>
-    {#if portrait}<button class="pro-icon side-close" aria-label="Close the side panel" onclick={() => (sideOpen = false)}><Icon name="close" size={18} /></button>{/if}
+  <aside class="pro-left" aria-label={view === 'map' ? 'Surfaces' : view === 'play' ? 'Tempo and the layer\'s visual' : 'Sources'} inert={portrait && view !== 'play' && !sideOpen} aria-hidden={portrait && view !== 'play' && !sideOpen ? 'true' : undefined}>
+    {#if portrait && view !== 'play'}<button class="pro-icon side-close" aria-label="Close the side panel" onclick={() => (sideOpen = false)}><Icon name="close" size={18} /></button>{/if}
     {#if view === 'map'}
       <ProSurfaceList {s} {a} bind:renaming bind:adding onmenu={surfaceMenuAt} />
       {#if !portrait}<ProContent {s} {a} onlibrary={() => { libTab = 'visuals'; setView('library'); }} />{/if}
     {:else if view === 'play'}
-      <ProPlay {s} {a} part="left" onlayermenu={layerMenuAt} />
+      <ProPlay {s} {a} part="left" {portrait} onlayermenu={layerMenuAt} />
     {:else}
       <ProLibraryView {s} {a} part="left" bind:tab={libTab} bind:query={libQuery} bind:pick={libPick} onmap={() => setView('map')} />
     {/if}

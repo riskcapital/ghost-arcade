@@ -1,8 +1,9 @@
 <script lang="ts">
   /**
-   * Play: the 1.2 deck and mixer arranged like the desktop's VJ view. Tempo, audio and the mixer on
-   * the left, the clip grid under the program in the middle, the selected layer's clip and effects
-   * on the right. Drawn in parts because each sits in its own column of the workspace.
+   * Play: the 1.2 deck and mixer arranged like the desktop's VJ view. Tempo and the selected layer's
+   * visual with all its parameters on the left (as Map's left column), the clip grid under the program
+   * in the middle, the compact mixer pinned at the top of the right column with the layer's settings
+   * and effects under it. Drawn in parts because each sits in its own column of the workspace.
    * (Written with `export let` because StudioDecks takes its block tabs through a named slot.)
    */
   import Section from '../ui/Section.svelte';
@@ -24,7 +25,7 @@
   export let part: 'left' | 'centre' | 'right';
   export let onlayermenu: (row: number, x: number, y: number) => void;
   export let oneffect: (target: ChainTarget, scope: string) => void = () => {};
-  /** Portrait: the layer and its effects side by side, each scrolling by itself. */
+  /** Portrait: the top bar's tempo chip stands in for the Tempo box. */
   export let portrait = false;
   /** Which chain the Effects group shows: the output's, the layer's or the clip's. */
   let fxScope = 'layer';
@@ -75,13 +76,27 @@
 </script>
 
 {#if part === 'left'}
-  <Section title="Tempo and audio" icon="tempo" tone="audio" class="pro-box" info="Tap tempo in time with the music, or nudge it. Quantize starts clips on the next beat. The audio source drives every visual that moves with the music.">
-    <ProTempo {s} {a} compact />
+  {#if !portrait}
+    <Section title="Tempo and audio" icon="tempo" tone="audio" class="pro-box" info="Tap tempo in time with the music, or nudge it. Quantize starts clips on the next beat. The audio source drives every visual that moves with the music.">
+      <ProTempo {s} {a} compact />
+    </Section>
+  {/if}
+  <Section title="Visual" subtitle={clip ? `${clip.name} · ${rowName}` : rowName} icon="sliders" tone="fx" class="pro-box pro-content-box pro-layer-visual"
+    info="The selected layer's visual and all of its settings. Changes apply at once and are kept with the clip. Select a layer from its row in the clip grid or its strip in the mixer.">
+    <div class="insp-body">
+      <section class="mp" aria-label="Visual parameters">
+        <div class="mp-head"><strong><Icon name="sliders" size={16} />{clip && clip.kind !== 'shader' ? 'Camera and picture' : 'Parameters'}</strong>{#if clip}<span class="mp-label">{s.layerParams.length}</span>{/if}</div>
+        {#if !clip}
+          <p class="pp-empty">Launch a clip on {rowName} to see its parameters.</p>
+        {:else}
+          {#if clip.kind === 'camera' || clip.kind === 'depth'}<CameraFxPanel params={layer.params} onchange={a.setParam} onstart={a.checkpoint} />{/if}
+          {#if clip.shaderId === 'ga-ghostfx'}<div class="pp-row"><span>Movement</span><div class="look-actions"><button onclick={() => a.ghostMove(-1)}>Previous</button><button onclick={() => a.ghostMove(0)}>Random</button><button onclick={() => a.ghostMove(1)}>Next</button></div></div>{/if}
+          <ProParams inputs={s.layerParams} values={layer.params} onstart={a.checkpoint} onchange={a.setParam} />
+          {#if s.layerParams.length}<div class="look-actions"><button disabled={!clip.params} onclick={a.resetLook}><Icon name="restart" size={15} />Reset look</button><button onclick={a.variation}><Icon name="fx" size={15} />New variation</button></div>{/if}
+        {/if}
+      </section>
+    </div>
   </Section>
-  <div class="pro-mixer" role="group" aria-label="Mixer" oncontextmenu={context} onpointerdown={holdStart} onpointermove={holdEnd} onpointerup={() => holdEnd()} onpointercancel={() => holdEnd()}>
-    <PerformanceMixer embedded show={s.show} selectedLayer={s.selectedLayer} onstart={a.checkpoint} onselect={a.changeLayer} oncontrols={a.changeLayer} onclose={() => {}} onblendopen={a.prepareBlends}
-      onchange={a.patchLayerAt} onmaster={a.setMaster} oncrossfade={a.setCrossfade} oncrossfadesettings={a.setCrossfadeSettings} />
-  </div>
 {:else if part === 'centre'}
   <div class="pro-decks" role="group" aria-label="Clips" oncontextmenu={context} onpointerdown={holdStart} onpointermove={holdEnd} onpointerup={() => holdEnd()} onpointercancel={() => holdEnd()}>
     <StudioDecks show={s.show} selectedLayer={s.selectedLayer} pending={s.pending} loading={s.loading}
@@ -93,11 +108,14 @@
     </StudioDecks>
   </div>
 {:else}
+  <div class="pro-mixer" role="group" aria-label="Mixer" oncontextmenu={context} onpointerdown={holdStart} onpointermove={holdEnd} onpointerup={() => holdEnd()} onpointercancel={() => holdEnd()}>
+    <PerformanceMixer embedded show={s.show} selectedLayer={s.selectedLayer} onstart={a.checkpoint} onselect={a.changeLayer} oncontrols={a.changeLayer} onclose={() => {}} onblendopen={a.prepareBlends}
+      onchange={a.patchLayerAt} onmaster={a.setMaster} oncrossfade={a.setCrossfade} oncrossfadesettings={a.setCrossfadeSettings} />
+  </div>
   {#snippet stop()}{#if clip}<button class="pro-icon" aria-label={`Stop ${clip.name}`} onclick={() => a.stopRow(s.selectedLayer)}><Icon name="close" size={17} /></button>{/if}{/snippet}
-  <Section title={clip?.name ?? 'No clip playing'} subtitle={rowName} icon="sliders" tone="fx" class="pro-box pro-clip" actions={stop}
-    info="The selected layer: how it mixes, its visual's parameters and its effects, all at once. Select a layer from its row in the clip grid or its strip in the mixer.">
-    <div class="insp-body" class:cols={portrait}>
-      <div class="insp-col">
+  <Section title={clip?.name ?? 'No clip playing'} subtitle={rowName} icon="layers" tone="fx" class="pro-box pro-clip" actions={stop}
+    info="The selected layer: how it mixes and its effects. Its visual's parameters are in the Visual box on the left.">
+    <div class="insp-body">
       <section class="mp" aria-label="Layer">
         <div class="mp-head"><strong><Icon name="layers" size={16} />Layer</strong><span class="mp-label">{blendLabel(layer.blend)} · {Math.round(layer.opacity * 100)}%</span></div>
         <label class="pp-row slider"><span>Opacity</span><input type="range" min="0" max="1" step=".01" data-default="1" aria-label="Layer opacity" value={layer.opacity} style:--range-fill={layer.opacity} onpointerdown={a.checkpoint} oninput={(e) => a.patchLayerAt(s.selectedLayer, { opacity: Number(e.currentTarget.value) })} /><output>{Math.round(layer.opacity * 100)}%</output></label>
@@ -107,19 +125,6 @@
         <label class="pp-row slider"><span>Audio response</span><input type="range" min="0" max="2" step=".01" data-default="1" aria-label="Audio response" value={layer.intensity} style:--range-fill={layer.intensity / 2} onpointerdown={a.checkpoint} oninput={(e) => a.patchLayerAt(s.selectedLayer, { intensity: Number(e.currentTarget.value) })} /><output>{layer.intensity.toFixed(2)}</output></label>
         {#if s.videoDuration > 0}<label class="pp-row slider"><span>Position</span><input type="range" min="0" max={s.videoDuration} step=".01" aria-label="Video position" value={s.videoPosition} style:--range-fill={s.videoPosition / s.videoDuration} oninput={(e) => a.seek(Number(e.currentTarget.value))} /><output>{s.videoPosition.toFixed(1)}s</output></label>{/if}
       </section>
-      <section class="mp" aria-label="Visual parameters">
-        <div class="mp-head"><strong><Icon name="sliders" size={16} />{clip?.kind === 'shader' ? 'Parameters' : clip ? 'Camera and picture' : 'Parameters'}</strong>{#if clip}<span class="mp-label">{s.layerParams.length}</span>{/if}</div>
-        {#if !clip}
-          <p class="pp-empty">Launch a clip on {rowName} to see its parameters.</p>
-        {:else}
-          {#if clip.kind === 'camera' || clip.kind === 'depth'}<CameraFxPanel params={layer.params} onchange={a.setParam} onstart={a.checkpoint} />{/if}
-          {#if clip.shaderId === 'ga-ghostfx'}<div class="pp-row"><span>Movement</span><div class="look-actions"><button onclick={() => a.ghostMove(-1)}>Previous</button><button onclick={() => a.ghostMove(0)}>Random</button><button onclick={() => a.ghostMove(1)}>Next</button></div></div>{/if}
-          <ProParams inputs={s.layerParams} values={layer.params} onstart={a.checkpoint} onchange={a.setParam} />
-          {#if s.layerParams.length}<div class="look-actions"><button disabled={!clip.params} onclick={a.resetLook}><Icon name="restart" size={15} />Reset look</button><button onclick={a.variation}><Icon name="fx" size={15} />New variation</button></div>{/if}
-        {/if}
-      </section>
-      </div>
-      <div class="insp-col">
       <section class="mp" aria-label="Effects">
         <div class="mp-head"><strong><Icon name="fx" size={16} />Effects</strong></div>
         <div class="pro-seg wide" role="tablist" aria-label="Effects on">
@@ -128,7 +133,6 @@
         <p class="pp-note">{fxScope === 'comp' ? 'On the whole output, after the mix.' : fxScope === 'clip' ? `On ${clip?.name ?? 'this clip'}, wherever it plays.` : `On ${rowName}, whatever clip it plays.`}</p>
         <ProEffects {a} target={fxTarget} {chain} onadd={() => oneffect(fxTarget, fxScope === 'comp' ? 'the whole output' : fxScope === 'clip' ? (clip?.name ?? 'this clip') : rowName)} />
       </section>
-      </div>
     </div>
   </Section>
 {/if}

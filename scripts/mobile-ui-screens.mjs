@@ -67,9 +67,11 @@ export const PRO_SCREENS = {
     await tap(page, 'Play');
     await page.locator('.pro-clip [aria-label="Effects"] .fx-actions .ga-act').click();
     await page.locator('[data-effect-browser] [data-effect="kaleidoscope"]').click();
-    await page.evaluate(() => document.querySelectorAll('.pro-inspector, .pro-inspector .insp-col').forEach((el) => (el.scrollTop = el.scrollHeight)));
+    await page.evaluate(() => document.querySelectorAll('.pro-inspector, .pro-inspector .insp-col, .pro-clip > .ga-section-body').forEach((el) => (el.scrollTop = el.scrollHeight)));
   },
-  'pro-play-mixer': async (page) => { await tap(page, 'Play'); await proSide(page, 'Mixer'); },
+  // The mixer sits at the top of Play's right column; the layer box under it scrolls to its end.
+  'pro-play-mixer': async (page) => { await tap(page, 'Play'); await page.locator('.pro-clip > .ga-section-body').evaluate((el) => (el.scrollTop = el.scrollHeight)); },
+  'pro-play-visual': async (page) => { await tap(page, 'Play'); await page.locator('.pro-layer-visual > .ga-section-body').evaluate((el) => (el.scrollTop = el.scrollHeight)); },
   'pro-library': async (page) => tap(page, 'Library'),
   'pro-library-voices': async (page) => {
     await tap(page, 'Library');

@@ -211,7 +211,11 @@ try {
   step('Command-2 opens Play: the layer\'s parameters and effects are open beside the grid');
   await page.keyboard.press('Meta+2');
   await page.waitForSelector('.pro-decks .clip-row');
-  const layerParams = page.locator('.pro-clip [aria-label="Visual parameters"] .pp-row.slider input[type=range]');
+  // The layer's parameters are in the left column's Visual box; the compact mixer sits on the right.
+  assert.equal(await page.locator('.pro-inspector > .pro-mixer .strip').count(), 5, 'the mixer is at the top of the right column');
+  const fader = await page.locator('.pro-mixer .strip:not(.master) .touch-fader').first().boundingBox();
+  assert.ok(fader.height - 24 >= 100 && fader.height - 24 <= 180, `fader travel ${fader.height - 24} pt`);
+  const layerParams = page.locator('.pro-layer-visual [aria-label="Visual parameters"] .pp-row.slider input[type=range]');
   await layerParams.first().waitFor({ timeout: 15000 });
   await layerParams.first().fill(String(await layerParams.first().getAttribute('min')));
   await page.locator('.pro-clip [aria-label="Effects"] .fx-actions .ga-act').click();

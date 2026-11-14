@@ -484,7 +484,6 @@
 .pro-studio[data-orient='portrait'] .pro-tools { order: 20; }
 .pro-studio[data-orient='portrait'] .pro-set .mark { display: none; }
 .pro-studio[data-orient='portrait'] .pro-monitor { height: calc((100vw - 16px) * 9 / 16 + 100px); }
-.pro-studio[data-orient='portrait'][data-view='play'] .pro-monitor { height: calc(100vw * 9 / 16 + 30px); max-height: 32vh; }
 .pro-studio[data-orient='portrait'][data-view='library'] {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   grid-template-rows: var(--pro-top) minmax(0, 1fr) 280px var(--pro-status);
@@ -493,7 +492,6 @@
 .pro-studio[data-orient='portrait'][data-view='library'] .pro-monitor { height: auto; padding-left: var(--pro-gap); }
 .pro-studio[data-orient='portrait'][data-view='library'] .pro-inspector { border-top: 0; }
 .pro-studio[data-orient='portrait'] .pro-put .chosen { grid-template-columns: 132px minmax(0, 1fr); align-items: center; }
-.pro-studio[data-orient='portrait'][data-view='play'] .pro-centre { max-height: 42vh; }
 .pro-studio[data-orient='portrait'] .pro-inspector { border-left: 0; border-top: 1px solid var(--ga-line); }
 .pro-studio[data-orient='portrait'] .pro-left {
   position: fixed;
@@ -520,10 +518,6 @@
 .pro-studio[data-view='map'] .pro-left { overflow: hidden; }
 .pro-studio[data-view='map'] .pro-left > .pro-surfaces { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 .pro-studio[data-view='map'] .pro-left > .pro-surfaces > .ga-section-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-.pro-studio[data-view='play'] .pro-left { overflow: hidden; }
-.pro-studio[data-view='play'] .pro-left > .pro-mixer { flex: 1 1 auto; min-height: 0; display: flex; }
-.pro-studio[data-view='play'] .pro-left > .pro-mixer .mixer-tray.embedded { flex: 1; min-height: 0; height: auto; }
-.pro-studio[data-view='play'] .pro-left > .pro-mixer .channels { min-height: 0; }
 .pro-studio .pro-centre > .pro-decks { flex: 1 1 auto; min-height: 0; }
 
 /* The library under the picture: as many rows of pictures as fit, scrolling sideways. */
@@ -660,13 +654,56 @@
 .pro-studio .insp-body.cols > .insp-col { min-height: 0; height: 100%; overflow-y: auto; overscroll-behavior: contain; padding-right: 2px; }
 .pro-studio[data-orient='portrait'] .pro-strip .ga-section-head .lib-tabs { flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .pro-studio[data-orient='portrait'] .pro-strip .ga-section-head .actions { flex: 1 1 auto; min-width: 0; justify-content: flex-end; }
-/* Portrait Play: the selected layer's two columns fill the space under the clip grid. */
-.pro-studio[data-orient='portrait'][data-view='play'] .pro-inspector { overflow: hidden; }
-.pro-studio[data-orient='portrait'][data-view='play'] .pro-inspector > .pro-clip { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
-.pro-studio[data-orient='portrait'][data-view='play'] .pro-inspector > .pro-clip > .ga-section-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.pro-studio[data-orient='portrait'][data-view='play'] .pro-monitor { max-height: 30vh; }
 .pro-studio .pro-content-box .insp-body > .mp:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
 .pro-studio .insp-body > .insp-col:first-child > :first-child,
 .pro-studio .insp-body > .insp-col:first-child > :first-child > .mp:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
 .pro-studio .insp-body.cols > .insp-col > :first-child,
 .pro-studio .insp-body.cols > .insp-col > :first-child > .mp:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+
+/* ── Play (phase 1c): compact mixer pinned at the top of the right column ─────────────────────── */
+/* Fader travel (the fader's height less its 24 pt of end stops): 160 pt on the 13-inch, 120 on the 11-inch. */
+.pro-studio { --fader: 144px; }
+.pro-studio[data-size='13'] { --fader: 184px; }
+.pro-studio[data-view='play'] .pro-inspector { overflow: hidden; }
+.pro-studio[data-view='play'] .pro-inspector > .pro-mixer { flex: none; }
+.pro-studio[data-view='play'] .pro-inspector > .pro-clip { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.pro-studio[data-view='play'] .pro-inspector > .pro-clip > .ga-section-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.pro-studio .pro-mixer .mixer-tray.embedded { flex: none; padding: 0 8px 8px; }
+.pro-studio .pro-mixer .mixer-tray.embedded > header { padding: 4px 0 2px; min-height: 40px; }
+.pro-studio .pro-mixer .channels { flex: none !important; min-height: 0 !important; gap: 4px !important; }
+.pro-studio .pro-mixer .strip { gap: 2px; }
+.pro-studio .pro-mixer .touch-fader { flex: none !important; height: var(--fader) !important; min-height: 0 !important; }
+.pro-studio .pro-mixer .strip.master .touch-fader { height: calc(var(--fader) + 44px * 3 + 6px) !important; }
+.pro-studio .pro-mixer .master-label { display: none; }
+
+/* Play's left column: Tempo at the top, the layer's Visual box filling the rest (as Map's left column). */
+.pro-studio[data-view='play'] .pro-left { overflow: hidden; }
+.pro-studio[data-view='play'] .pro-left > .pro-layer-visual { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+.pro-studio[data-view='play'] .pro-left > .pro-layer-visual > .ga-section-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.pro-studio .pro-layer-visual .insp-body > .mp:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+
+/* Play in portrait: the right column runs the full height (mixer, layer, effects), as in landscape;
+   on the left the program, the clip grid and the Visual box are stacked. */
+.pro-studio[data-orient='portrait'][data-view='play'] {
+  --insp-p: 340px;
+  grid-template-columns: minmax(0, 1fr) var(--insp-p);
+  grid-template-rows: var(--pro-top) auto auto minmax(0, 1fr) var(--pro-status);
+  grid-template-areas: 'top top' 'mon insp' 'centre insp' 'left insp' 'status status';
+}
+.pro-studio[data-orient='portrait'][data-size='13'][data-view='play'] { --insp-p: 380px; }
+.pro-studio[data-orient='portrait'][data-view='play'] .pro-monitor { height: auto; max-height: none; }
+.pro-studio[data-orient='portrait'][data-view='play'] .pro-stage { flex: none; width: 100%; aspect-ratio: 16 / 9; }
+.pro-studio[data-orient='portrait'][data-view='play'] .pro-centre { max-height: 430px; }
+.pro-studio[data-orient='portrait'][data-size='13'][data-view='play'] .pro-centre { max-height: 530px; }
+.pro-studio[data-orient='portrait'][data-view='play'] .pro-inspector { border-top: 0; border-left: 1px solid var(--ga-line); }
+.pro-studio[data-orient='portrait'][data-view='play'] .pro-left {
+  position: static;
+  grid-area: left;
+  z-index: auto;
+  width: auto;
+  transform: none;
+  transition: none;
+  box-shadow: none;
+  border-right: 0;
+  padding-top: 0;
+}
