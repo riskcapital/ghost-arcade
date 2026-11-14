@@ -343,6 +343,12 @@ export class StudioEngine {
     // A studio voice's signals are written every frame from what the phone hears: no control shows for them.
     return slot.params.filter(p=>!p.NAME.startsWith('_ghost')&&!(slot.voice!==undefined&&isVoiceDrivenInput(p.NAME)));
   }
+  /** The shader inputs of a surface's own clip (none until it has loaded, or while it is over the cap). */
+  surfaceParameters(clipId: string) {
+    const slot = this.surfaceSlots.get(clipId);
+    if (!slot || slot.clipId !== clipId) return [];
+    return slot.params.filter(p=>!p.NAME.startsWith('_ghost')&&!(slot.voice!==undefined&&isVoiceDrivenInput(p.NAME)));
+  }
   videoTime(index: number) {
     const v = this.slots[index].video;
     return v && Number.isFinite(v.duration) ? { time: v.currentTime, duration: v.duration } : null;

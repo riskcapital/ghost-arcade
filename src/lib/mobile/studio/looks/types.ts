@@ -27,4 +27,9 @@ export type LookConfig = {
   width: number;
   stroke?: string;
   fill?: string;
+  /**
+   * id 'stack': the person's own edge effects, edited one by one (the iPad pro workspace's Edge
+   * effects panel), drawn in order instead of a gallery recipe. Absent on every other Look.
+   */
+  stack?: EdgeEffect[];
 };

@@ -5,6 +5,7 @@ import {normalizePaint,type PaintConfig} from './paint';
 import type { LookConfig } from './looks/types';
 import { EDGE_LOOKS } from './looks/edgeLookCatalog';
 import { MOBILE_EDGE_STROKES, MOBILE_EDGE_FILLS } from './looks/renderer';
+import { normalizeEdgeStack } from './looks/edgeStack';
 import { MOBILE_SHADERS } from '../standaloneShaderList';
 import { MOBILE_EFFECTS, type MobileEffectInstance } from '../standaloneEffects';
 import { normalizePlacement, type Placement } from './placement';
@@ -535,8 +536,11 @@ export class History {
 }
 
 export function normalizeLook(value: LookConfig | undefined): LookConfig | undefined {
- if(!value || !(value.id === 'custom' || EDGE_LOOKS.some(l => l.id === value.id))) return undefined;
- return {id:value.id,palette:String(value.palette||'neon'),enabled:value.enabled!==false,amount:clamp(value.amount ?? 1),speed:clamp(value.speed ?? 1,0,3),width:clamp(value.width ?? 1,.25,4),stroke:MOBILE_EDGE_STROKES.includes(value.stroke||'')?value.stroke:undefined,fill:MOBILE_EDGE_FILLS.includes(value.fill||'')?value.fill:undefined};
+ if(!value || !(value.id === 'custom' || value.id === 'stack' || EDGE_LOOKS.some(l => l.id === value.id))) return undefined;
+ const look:LookConfig={id:value.id,palette:String(value.palette||'neon'),enabled:value.enabled!==false,amount:clamp(value.amount ?? 1),speed:clamp(value.speed ?? 1,0,3),width:clamp(value.width ?? 1,.25,4),stroke:MOBILE_EDGE_STROKES.includes(value.stroke||'')?value.stroke:undefined,fill:MOBILE_EDGE_FILLS.includes(value.fill||'')?value.fill:undefined};
+ // A person's own edge effects (looks/edgeStack.ts); only the iPad pro workspace makes these.
+ if(value.id==='stack')look.stack=normalizeEdgeStack(value.stack);
+ return look;
 }
 /** Screen row assignments follow the corresponding row across both decks. */
 export function mappingRows(source: number, dualDeck: boolean): number[] {
