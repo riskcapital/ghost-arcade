@@ -33,3 +33,32 @@ export const SCREENS = {
   'block-menu': async (page) => { await tap(page, 'Perform'); await page.locator('.block-tab.active').first().click(); },
 };
 
+
+// Ghost Arcade Pro for iPad (EDITION=ipad-pro): the pro workspace's views, tabs, menus and sheets.
+/** In portrait the side panel slides in; wait until it is all the way in. */
+const proSide = async (page, name) => {
+  if ((await page.locator('.pro-studio').getAttribute('data-orient')) !== 'portrait') return;
+  await tap(page, name);
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.pro-left')).transform === 'none');
+};
+const proList = (page) => proSide(page, 'Surfaces');
+export const PRO_SCREENS = {
+  'pro-map': async () => {},
+  'pro-map-content': async (page) => page.getByRole('tab', { name: /content/i }).first().click(),
+  'pro-map-mask': async (page) => page.getByRole('tab', { name: 'Mask' }).click(),
+  'pro-map-look': async (page) => page.getByRole('tab', { name: 'Look' }).click(),
+  'pro-map-list': proList,
+  'pro-map-add': async (page) => { await proList(page); await page.locator('.pro-surfaces button[aria-label="Add surface"]').click(); },
+  'pro-surface-menu': async (page) => { await proList(page); await page.locator('[data-surface-row="0"] .pick').click({ button: 'right' }); },
+  'pro-tempo': async (page) => page.locator('.pro-bpm').click(),
+  'pro-shortcuts': async (page) => page.keyboard.press('?'),
+  'pro-play': async (page) => tap(page, 'Play'),
+  'pro-play-fx': async (page) => { await tap(page, 'Play'); await page.locator('.pro-clip').getByRole('button', { name: 'FX', exact: true }).click(); },
+  'pro-play-mixer': async (page) => { await tap(page, 'Play'); await proSide(page, 'Mixer'); },
+  'pro-library': async (page) => tap(page, 'Library'),
+  'pro-library-voices': async (page) => {
+    await tap(page, 'Library');
+    await proSide(page, 'Sources');
+    await page.locator('.pro-left').getByRole('tab', { name: /Audio voices/ }).click();
+  },
+};

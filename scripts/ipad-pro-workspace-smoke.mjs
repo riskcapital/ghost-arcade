@@ -1,0 +1,196 @@
+// Ghost Arcade Pro for iPad: drives the pro workspace like a person would and checks the saved set
+// after each step. Starts its own Vite server for the Pro edition (VITE_GA_EDITION=ipad-pro) and
+// uses Chrome through Playwright, at the 11-inch iPad Pro's landscape size unless SIZE says otherwise.
+//   PLAYWRIGHT_MODULE=/path/to/node_modules/playwright/index.mjs node scripts/ipad-pro-workspace-smoke.mjs
+// Optional: SIZE=1376x1032  URL=http://127.0.0.1:1422/native-mobile.html (skip the server)  SHOTS=<folder>
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const [W, H] = (process.env.SIZE || '1194x834').split('x').map(Number);
+const SHOTS = process.env.SHOTS;
+if (SHOTS) mkdirSync(SHOTS, { recursive: true });
+
+let server = null;
+let url = process.env.URL;
+if (!url) {
+  process.env.VITE_GA_EDITION = 'ipad-pro';
+  const { createServer } = await import('vite');
+  server = await createServer({
+    configFile: join(root, 'vite.config.native-mobile.ts'),
+    cacheDir: mkdtempSync(join(tmpdir(), 'ga-pro-vite-')),
+    server: { port: 0, strictPort: false, host: '127.0.0.1' },
+    logLevel: 'error',
+  });
+  await server.listen();
+  url = `http://127.0.0.1:${server.httpServer.address().port}/native-mobile.html`;
+}
+
+const browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || 'chrome' });
+const page = await browser.newPage({ viewport: { width: W, height: H }, hasTouch: true });
+const errors = [];
+page.on('pageerror', (e) => errors.push(e.message));
+const saved = async () => { await page.waitForTimeout(650); return page.evaluate(() => JSON.parse(localStorage.getItem('ga-mobile-studio-v1') || 'null')); };
+const shot = async (name) => { if (SHOTS) await page.screenshot({ path: join(SHOTS, `${name}.png`) }); };
+const step = (name) => console.log(`· ${name}`);
+const basis = { width: 1920, height: 1080 };
+/** Where surface `i`'s outline sits on the screen, and the box of the picture. */
+const outline = (i) => page.locator('.mapping-canvas svg.lines polygon').nth(i).boundingBox();
+const frame = () => page.locator('.pro-frame').boundingBox();
+/** A row of the surfaces list; in portrait the list slides in first. */
+const row = async (i) => {
+  if ((await page.locator('.pro-studio').getAttribute('data-orient')) === 'portrait' && !(await page.locator('.pro-studio.side-open').count()))
+    await page.getByRole('button', { name: 'Surfaces', exact: true }).click();
+  return page.locator(`[data-surface-row="${i}"] .pick`);
+};
+const closeSide = async () => { if (await page.locator('.pro-studio.side-open').count()) { await page.keyboard.press('Escape'); await page.waitForTimeout(350); } };
+const field = async (axis) => Number(await page.getByRole('spinbutton').nth(axis === 'x' ? 0 : 1).inputValue());
+
+try {
+  await page.goto(url, { waitUntil: 'load' });
+  await page.waitForSelector('.pro-studio', { timeout: 20000 });
+  await page.waitForTimeout(2500);
+  step('the Pro build opens on the pro workspace, in Map');
+  assert.equal(await page.locator('.pro-studio').getAttribute('data-view'), 'map');
+  let show = await saved();
+  assert.ok(show.surfaces.length >= 2, 'the first run opens the mapping demo with surfaces');
+  await shot('01-map');
+
+  step('drag a visual from the library onto surface 2');
+  const tile = page.locator('.lib-row .lib-cell').nth(2);
+  const tileName = (await tile.locator('.name').textContent()).trim();
+  const t = await tile.boundingBox();
+  const target = await outline(1);
+  await page.mouse.move(t.x + t.width / 2, t.y + t.height / 2);
+  await page.mouse.down();
+  for (let k = 1; k <= 12; k++) await page.mouse.move(t.x + t.width / 2 + ((target.x + target.width / 2 - t.x - t.width / 2) * k) / 12, t.y + t.height / 2 + ((target.y + target.height / 2 - t.y - t.height / 2) * k) / 12);
+  assert.equal(await page.locator('.pro-drag').count(), 1, 'the tile follows the pointer');
+  await page.mouse.up();
+  show = await saved();
+  const clip = show.clips.find((c) => c.id === show.surfaces[1].clipId);
+  assert.equal(clip?.name, tileName, 'surface 2 now plays the dropped visual');
+  await shot('02-dropped');
+
+  step('select surface 1 in the list and drag its top-left corner on the canvas');
+  await (await row(0)).click();
+  await closeSide();
+  const x0 = await field('x'), y0 = await field('y');
+  const f = await frame();
+  const corner = { x: f.x + (x0 / basis.width) * f.width, y: f.y + (y0 / basis.height) * f.height };
+  await page.mouse.move(corner.x, corner.y);
+  await page.mouse.down();
+  for (let k = 1; k <= 8; k++) await page.mouse.move(corner.x + 5 * k, corner.y + 2.5 * k);
+  await page.mouse.up();
+  const dragged = { x: await field('x'), y: await field('y') };
+  assert.ok(Math.abs(dragged.x - (x0 + (40 * basis.width) / f.width)) < 4, `corner moved right: ${x0} → ${dragged.x}`);
+  assert.ok(Math.abs(dragged.y - (y0 + (20 * basis.height) / f.height)) < 4, `corner moved down: ${y0} → ${dragged.y}`);
+
+  step('keyboard: arrows nudge 1 px, Shift-arrow 10 px, one undo step each');
+  await page.locator('.pro-monitor-head').click();
+  for (let k = 0; k < 3; k++) await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Shift+ArrowDown');
+  assert.ok(Math.abs((await field('x')) - (dragged.x + 3)) < 0.06, 'three 1 px nudges right');
+  assert.ok(Math.abs((await field('y')) - (dragged.y + 10)) < 0.06, 'one 10 px nudge down');
+  step('Command-Z undoes the last nudge, Shift-Command-Z redoes it');
+  await page.keyboard.press('Meta+z');
+  assert.ok(Math.abs((await field('y')) - dragged.y) < 0.06, 'undo took the 10 px back');
+  await page.keyboard.press('Meta+Shift+z');
+  assert.ok(Math.abs((await field('y')) - (dragged.y + 10)) < 0.06, 'redo put it back');
+
+  step('blend: Content tab, then Screen from the full list');
+  await page.getByRole('tab', { name: /content/i }).click();
+  await page.locator('.insp-body [data-blend-trigger]').first().click();
+  await page.locator('[data-blend-picker] [data-blend="screen"]').click();
+  await shot('03-blend-sheet');
+  await page.locator('[data-blend-done]').click();
+  show = await saved();
+  assert.equal(show.surfaces[0].blend, 'screen', 'surface 1 blends with Screen');
+  assert.equal(await page.locator('.insp-body [data-blend-trigger="screen"]').count(), 1, 'the inspector shows Screen');
+  await shot('03-blend');
+
+  step('opacity slider in the inspector');
+  await page.getByLabel('Surface opacity').fill('0.5');
+  show = await saved();
+  assert.equal(show.surfaces[0].opacity, 0.5);
+
+  step('right-click a surface row: Duplicate, then Delete removes the copy');
+  const before = show.surfaces.length;
+  await (await row(0)).click({ button: 'right' });
+  assert.equal(await page.locator('.pro-menu').count(), 1, 'the context menu opens');
+  await shot('04-menu');
+  await page.getByRole('menuitem', { name: /Duplicate/ }).click();
+  await closeSide();
+  show = await saved();
+  assert.equal(show.surfaces.length, before + 1, 'Duplicate adds a surface');
+  assert.match(show.surfaces[1].name, / copy$/);
+  await page.locator('.pro-monitor-head').click();
+  await page.keyboard.press('Backspace');
+  show = await saved();
+  assert.equal(show.surfaces.length, before, 'Delete removes the selected copy');
+
+  step('Tab selects the next surface; Command-D duplicates it');
+  const firstName = await page.locator('.pro-inspector-box h3 .title').textContent();
+  await page.keyboard.press('Tab');
+  assert.notEqual(await page.locator('.pro-inspector-box h3 .title').textContent(), firstName);
+  await page.keyboard.press('Meta+d');
+  show = await saved();
+  assert.equal(show.surfaces.length, before + 1);
+  await page.keyboard.press('Meta+z');
+  show = await saved();
+  assert.equal(show.surfaces.length, before);
+
+  step('Apple Pencil: the tip is the point (no finger offset), and the resting hand is ignored');
+  await (await row(0)).click();
+  await closeSide();
+  await page.getByRole('tab', { name: /Shape/ }).click();
+  const px = { x: await field('x'), y: await field('y') };
+  const g = await frame();
+  const at = { x: g.x + (px.x / basis.width) * g.width + 8, y: g.y + (px.y / basis.height) * g.height + 6 };
+  await page.evaluate(({ at }) => {
+    const el = document.querySelector('.mapping-canvas');
+    const fire = (type, x, y, pointerType, pointerId) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, pointerType, pointerId, isPrimary: true, buttons: type === 'pointerup' ? 0 : 1 }));
+    fire('pointerdown', at.x, at.y, 'pen', 7);
+    fire('pointerdown', at.x - 200, at.y + 120, 'touch', 8); // the palm
+    fire('pointermove', at.x + 1, at.y + 1, 'pen', 7);
+    fire('pointermove', at.x + 20, at.y + 10, 'pen', 7);
+    fire('pointerup', at.x + 20, at.y + 10, 'pen', 7);
+    fire('pointerup', at.x - 200, at.y + 120, 'touch', 8);
+  }, { at });
+  const tip = { x: ((at.x + 20 - g.x) / g.width) * basis.width, y: ((at.y + 10 - g.y) / g.height) * basis.height };
+  assert.ok(Math.abs((await field('x')) - tip.x) < 2.5 && Math.abs((await field('y')) - tip.y) < 2.5, 'the corner is under the Pencil tip');
+
+  step('holding Command shows the shortcut sheet');
+  await page.keyboard.down('Meta');
+  await page.waitForTimeout(900);
+  assert.equal(await page.locator('.pro-shortcuts').count(), 1);
+  await shot('05-shortcuts');
+  await page.keyboard.up('Meta');
+  assert.equal(await page.locator('.pro-shortcuts').count(), 0);
+
+  step('Command-2 opens Play; right-click a layer for its menu');
+  await page.keyboard.press('Meta+2');
+  await page.waitForSelector('.pro-decks .clip-row');
+  await page.locator('.pro-decks .row-control').first().click({ button: 'right' });
+  assert.equal(await page.locator('.pro-menu').count(), 1);
+  await shot('06-play-menu');
+  await page.keyboard.press('Escape');
+
+  step('Command-L opens the Library; put a visual on the selected surface');
+  await page.keyboard.press('Meta+l');
+  await page.locator('.pro-library-grid [role=option]').nth(5).click();
+  const name = (await page.locator('.pro-put .chosen strong').textContent()).trim();
+  await page.locator('.pro-put button.ga-act').click();
+  show = await saved();
+  assert.equal(show.clips.find((c) => c.id === show.surfaces[0].clipId)?.name, name);
+  await shot('07-library');
+
+  assert.deepEqual(errors, [], 'no errors on the page');
+  console.log(`ipad-pro workspace smoke: passed at ${W} × ${H}`);
+} finally {
+  await browser.close();
+  await server?.close();
+}

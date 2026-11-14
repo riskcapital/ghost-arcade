@@ -6,16 +6,21 @@
 // It starts its own Vite server for the native-mobile entry and drives Chrome with Playwright:
 //   PLAYWRIGHT_MODULE=/path/to/node_modules/playwright/index.mjs node scripts/mobile-touch-targets.mjs
 // Optional: SIZES=390x844,375x667  SCREENS=perform,map  URL=http://127.0.0.1:1437/native-mobile.html (skip the server)
+// Ghost Arcade Pro for iPad: EDITION=ipad-pro checks the pro workspace (PRO_SCREENS) at the 11- and
+// 13-inch iPad sizes in both orientations, on a server built with VITE_GA_EDITION=ipad-pro.
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SCREENS, closeDialogs } from './mobile-ui-screens.mjs';
+import { SCREENS as PHONE_SCREENS, PRO_SCREENS, closeDialogs } from './mobile-ui-screens.mjs';
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const SIZES = (process.env.SIZES || '390x844,375x667').split(',').map((s) => s.split('x').map(Number));
+const PRO = process.env.EDITION === 'ipad-pro';
+const SCREENS = PRO ? PRO_SCREENS : PHONE_SCREENS;
+const SIZES = (process.env.SIZES || (PRO ? '1194x834,834x1194,1376x1032,1032x1376' : '390x844,375x667')).split(',').map((s) => s.split('x').map(Number));
+if (PRO) process.env.VITE_GA_EDITION = 'ipad-pro';
 const ONLY = process.env.SCREENS ? new Set(process.env.SCREENS.split(',')) : null;
 
 let server = null;
@@ -95,7 +100,7 @@ try {
       await page.route('**/ISF/**/*.fs', (r) => r.fulfill({ body: '/*{"INPUTS":[]}*/\nvoid main(){gl_FragColor=vec4(.2,.2,.3,1.);}', contentType: 'text/plain' }));
       try {
         await page.goto(url);
-        await page.waitForSelector('.studio nav.tabs');
+        await page.waitForSelector(PRO ? '.pro-studio' : '.studio nav.tabs');
         await page.waitForTimeout(300);
         await go(page);
         await page.waitForTimeout(350);
