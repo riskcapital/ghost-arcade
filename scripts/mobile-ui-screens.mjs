@@ -44,16 +44,31 @@ const proSide = async (page, name) => {
 const proList = (page) => proSide(page, 'Surfaces');
 export const PRO_SCREENS = {
   'pro-map': async () => {},
-  'pro-map-content': async (page) => page.getByRole('tab', { name: /content/i }).first().click(),
-  'pro-map-mask': async (page) => page.getByRole('tab', { name: 'Mask' }).click(),
-  'pro-map-look': async (page) => page.getByRole('tab', { name: 'Look' }).click(),
+  // The inspector's groups are always open: scroll it (or, in portrait, both of its columns) to the end.
+  'pro-map-inspector-end': async (page) => page.evaluate(() => document.querySelectorAll('.pro-inspector, .pro-inspector .insp-col, .pro-content-box > .ga-section-body').forEach((el) => (el.scrollTop = el.scrollHeight))),
+  'pro-map-edge-effects': async (page) => {
+    await page.locator('.pro-inspector .look-grid button').first().click();
+    await page.locator('.pro-inspector .pro-edge .ga-act').first().click();
+    await page.locator('.pro-inspector .pro-edge').scrollIntoViewIfNeeded();
+  },
+  'pro-map-effects': async (page) => {
+    await page.locator('.lib-row .lib-cell').nth(1).click();
+    await page.locator('.pro-inspector [aria-label="Effects"] .fx-actions .ga-act').click();
+    await page.locator('[data-effect-browser] [data-effect="bloom"]').click();
+    await page.locator('.pro-inspector .fx-card').first().scrollIntoViewIfNeeded();
+  },
   'pro-map-list': proList,
   'pro-map-add': async (page) => { await proList(page); await page.locator('.pro-surfaces button[aria-label="Add surface"]').click(); },
   'pro-surface-menu': async (page) => { await proList(page); await page.locator('[data-surface-row="0"] .pick').click({ button: 'right' }); },
   'pro-tempo': async (page) => page.locator('.pro-bpm').click(),
   'pro-shortcuts': async (page) => page.keyboard.press('?'),
   'pro-play': async (page) => tap(page, 'Play'),
-  'pro-play-fx': async (page) => { await tap(page, 'Play'); await page.locator('.pro-clip').getByRole('button', { name: 'FX', exact: true }).click(); },
+  'pro-play-fx': async (page) => {
+    await tap(page, 'Play');
+    await page.locator('.pro-clip [aria-label="Effects"] .fx-actions .ga-act').click();
+    await page.locator('[data-effect-browser] [data-effect="kaleidoscope"]').click();
+    await page.evaluate(() => document.querySelectorAll('.pro-inspector, .pro-inspector .insp-col').forEach((el) => (el.scrollTop = el.scrollHeight)));
+  },
   'pro-play-mixer': async (page) => { await tap(page, 'Play'); await proSide(page, 'Mixer'); },
   'pro-library': async (page) => tap(page, 'Library'),
   'pro-library-voices': async (page) => {

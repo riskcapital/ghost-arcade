@@ -101,15 +101,14 @@ try {
   await page.keyboard.press('Meta+Shift+z');
   assert.ok(Math.abs((await field('y')) - (dragged.y + 10)) < 0.06, 'redo put it back');
 
-  step('blend: Content tab, then Screen from the full list');
-  await page.getByRole('tab', { name: /content/i }).click();
-  await page.locator('.insp-body [data-blend-trigger]').first().click();
+  step('blend: Screen from the full list, in the inspector\'s Mix group');
+  await page.locator('.pro-inspector [data-blend-trigger]').first().click();
   await page.locator('[data-blend-picker] [data-blend="screen"]').click();
   await shot('03-blend-sheet');
   await page.locator('[data-blend-done]').click();
   show = await saved();
   assert.equal(show.surfaces[0].blend, 'screen', 'surface 1 blends with Screen');
-  assert.equal(await page.locator('.insp-body [data-blend-trigger="screen"]').count(), 1, 'the inspector shows Screen');
+  assert.equal(await page.locator('.pro-inspector [data-blend-trigger="screen"]').count(), 1, 'the inspector shows Screen');
   await shot('03-blend');
 
   step('opacity slider in the inspector');
@@ -146,7 +145,6 @@ try {
   step('Apple Pencil: the tip is the point (no finger offset), and the resting hand is ignored');
   await (await row(0)).click();
   await closeSide();
-  await page.getByRole('tab', { name: /Shape/ }).click();
   const px = { x: await field('x'), y: await field('y') };
   const g = await frame();
   const at = { x: g.x + (px.x / basis.width) * g.width + 8, y: g.y + (px.y / basis.height) * g.height + 6 };
@@ -163,6 +161,45 @@ try {
   const tip = { x: ((at.x + 20 - g.x) / g.width) * basis.width, y: ((at.y + 10 - g.y) / g.height) * basis.height };
   assert.ok(Math.abs((await field('x')) - tip.x) < 2.5 && Math.abs((await field('y')) - tip.y) < 2.5, 'the corner is under the Pencil tip');
 
+  step('a visual on surface 1: its parameters are listed by name and a change is kept with the clip');
+  await page.locator('.lib-row .lib-cell').nth(1).click();
+  const params = page.locator('[aria-label="Visual parameters"] .pp-row.slider input[type=range]');
+  await params.first().waitFor({ timeout: 15000 });
+  assert.ok((await params.count()) >= 6, 'the visual shows its parameters');
+  const groups = await page.locator('[aria-label="Visual parameters"] .pp-group h5 span').allTextContents();
+  assert.ok(groups.includes('Look') || groups.includes('Main'), `named groups: ${groups.join(', ')}`);
+  await params.nth(1).fill(String(await params.nth(1).getAttribute('max')));
+  show = await saved();
+  const visual = show.clips.find((c) => c.id === show.surfaces[0].clipId);
+  assert.ok(visual?.params && Object.keys(visual.params).length, 'the parameter is saved with the clip');
+
+  step('effects on that visual: add two, set the first one\'s opacity, turn the second off');
+  for (const fx of ['bloom', 'vignette']) {
+    await page.locator('.pro-inspector [aria-label="Effects"] .fx-actions .ga-act').click();
+    await page.locator(`[data-effect-browser] [data-effect="${fx}"]`).click();
+  }
+  await page.getByLabel('Bloom opacity').fill('0.5');
+  await page.locator('.pro-inspector .fx-card').nth(1).locator('.fx-on').click();
+  show = await saved();
+  const chain = show.clips.find((c) => c.id === show.surfaces[0].clipId).effects;
+  assert.deepEqual(chain.map((e) => [e.type, e.enabled]), [['bloom', true], ['vignette', false]]);
+  assert.equal(chain[0].opacity, 0.5);
+
+  step('a Look, then its edge effects one by one');
+  await page.locator('.pro-inspector .look-grid button').nth(2).click();
+  show = await saved();
+  assert.equal(show.surfaces[0].look?.id, 'comet-chase');
+  await page.locator('.pro-inspector .pro-edge .ga-act').first().click();
+  show = await saved();
+  assert.equal(show.surfaces[0].look?.id, 'stack');
+  const before2 = show.surfaces[0].look.stack.length;
+  await page.locator('.pro-inspector .pro-edge .ga-act').last().click();
+  await page.locator('.pro-inspector .pro-edge .fx-card').last().locator('select').first().selectOption('dashed');
+  show = await saved();
+  assert.equal(show.surfaces[0].look.stack.length, before2 + 1);
+  assert.equal(show.surfaces[0].look.stack.at(-1).stroke.type, 'dashed');
+  await shot('05-panels');
+
   step('holding Command shows the shortcut sheet');
   await page.keyboard.down('Meta');
   await page.waitForTimeout(900);
@@ -171,9 +208,18 @@ try {
   await page.keyboard.up('Meta');
   assert.equal(await page.locator('.pro-shortcuts').count(), 0);
 
-  step('Command-2 opens Play; right-click a layer for its menu');
+  step('Command-2 opens Play: the layer\'s parameters and effects are open beside the grid');
   await page.keyboard.press('Meta+2');
   await page.waitForSelector('.pro-decks .clip-row');
+  const layerParams = page.locator('.pro-clip [aria-label="Visual parameters"] .pp-row.slider input[type=range]');
+  await layerParams.first().waitFor({ timeout: 15000 });
+  await layerParams.first().fill(String(await layerParams.first().getAttribute('min')));
+  await page.locator('.pro-clip [aria-label="Effects"] .fx-actions .ga-act').click();
+  await page.locator('[data-effect-browser] [data-effect="kaleidoscope"]').click();
+  show = await saved();
+  assert.ok(show.layers[0].effects.some((e) => e.type === 'kaleidoscope'), 'the effect is on layer 1');
+
+  step('right-click a layer for its menu');
   await page.locator('.pro-decks .row-control').first().click({ button: 'right' });
   assert.equal(await page.locator('.pro-menu').count(), 1);
   await shot('06-play-menu');
