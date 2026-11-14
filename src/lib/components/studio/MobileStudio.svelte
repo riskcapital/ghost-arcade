@@ -1435,8 +1435,29 @@
     fluxPerform, flux, pickerOpen, pickerTarget: editSlot ? `${rowName(editSlot.row)} · slot ${editSlot.column + 1}` : `${rowName(selectedLayer)} · next free slot`,
     depth: hasNativeLive() && lidar === true,
     depthReason: hasNativeLive() ? 'Depth camera needs a LiDAR sensor (iPhone Pro or iPad Pro). This device does not have one.' : 'Depth camera works in the Ghost Arcade app on an iPhone or iPad with LiDAR.',
-    effectBrowser, effectScope: effectScopeName, clean,
+    clean,
+    layerParams: params, videoPosition, videoDuration, ghostMovement: liveGhostMovement, surfaceParams,
   } : null) as ProState | null;
+  /** The shader inputs of the selected surface's own clip, for the pro inspector (refreshed with the clock below). */
+  let surfaceParams: ISFInput[] = [], surfaceParamsFor = '';
+  function refreshSurfaceParams() {
+    const id = show.surfaces[selectedSurface]?.clipId ?? '';
+    const next = id && engine ? engine.surfaceParameters(id) : [];
+    if (id !== surfaceParamsFor || next.length !== surfaceParams.length) { surfaceParamsFor = id; surfaceParams = next; }
+  }
+  /** Where an effect chain lives: the composition, a deck layer, or a clip (a surface's own clip, or a layer's). */
+  type ChainTarget = { kind: 'comp' } | { kind: 'layer'; row: number } | { kind: 'clip'; clipId: string };
+  function chainOf(target: ChainTarget): EffectChain {
+    if (target.kind === 'comp') return show.effects || [];
+    if (target.kind === 'layer') return show.layers[target.row]?.effects || [];
+    return show.clips.find(c => c.id === target.clipId)?.effects || [];
+  }
+  function setChain(target: ChainTarget, effects: EffectChain) {
+    if (target.kind === 'comp') show.effects = effects;
+    else if (target.kind === 'layer') show.layers[target.row] = { ...show.layers[target.row], effects };
+    else show.clips = show.clips.map(c => c.id === target.clipId ? { ...c, effects } : c);
+    persist();
+  }
   const proActions: ProActions = {
     setView: (view) => { tab = view === 'play' ? 'perform' : 'map'; clipControlsOpen = false; mixerOpen = false; },
     selectSurface: (index, point = 0, selection = []) => { selectedSurface = index; selectedPoint = point; mapSelection = selection; },
@@ -1493,8 +1514,6 @@
     pickerCamera: addCamera,
     pickerDepth: addDepth,
     pickerRemove: removeClip,
-    chooseEffect,
-    closeEffectBrowser: () => { effectBrowser = false; },
     setDual,
     setCrossfade: (value) => { show.crossfade = value; persist(); },
     setCrossfadeSettings: (value) => { show.crossfadeSettings = value; persist(); },
@@ -1511,6 +1530,22 @@
     setFluxPerform: (on) => { fluxPerform = on; if (!on && flux.active) { flux = { ...flux, active: false, latch: false }; if (engine) engine.flux = flux; } },
     setFlux: (value) => { flux = value; if (engine) engine.flux = value; },
     exitClean: () => { clean = false; },
+    setParam: (name, value) => setParam(name, value),
+    resetLook,
+    variation,
+    ghostMove,
+    seek: (time) => engine?.seek(selectedLayer, time),
+    chainOf,
+    setChain,
+    addEffect: (target, type) => {
+      const chain = chainOf(target);
+      if (chain.length >= 8) { flash('Each effect chain holds up to eight effects.'); return; }
+      const def = MOBILE_EFFECTS.find((e) => e.type === type);
+      if (!def) return;
+      checkpoint();
+      setChain(target, [...chain, { id: uid(), type, enabled: true, params: { ...def.defaults } }]);
+    },
+    setClipParams: (clipId, values) => { show.clips = show.clips.map(c => c.id === clipId ? { ...c, params: Object.keys(values).length ? values : undefined } : c); persist(); },
   };
   onMount(() => {
     if(hasNativeLive())void captureCapabilities().then(c=>{lidar=!!c.lidar;setSurfaceCap({memoryGB:c.memoryGB,cores:c.cores});}).catch(()=>lidar=false);
@@ -1537,6 +1572,7 @@
         if (now >= value.at) void launch(value.clip, Number(key), true);
       const t = engine?.videoTime(selectedLayer);
       liveGhostMovement=engine?.ghostMovement(selectedLayer);
+      if (proActive) refreshSurfaceParams();
       videoPosition = t?.time || 0;
       videoDuration = t?.duration || 0;
     }, 50);
@@ -1783,7 +1819,7 @@
 <input class="file-input" type="file" accept="image/*" multiple aria-label="Import photos" bind:this={photoInput} onchange={importMedia} />
 <input class="file-input" type="file" accept="video/*,image/*" multiple aria-label="Import media" bind:this={mediaInput} onchange={importMedia} />
 <input class="file-input" type="file" accept=".ghostset,application/json,application/octet-stream" aria-label="Open a set file" bind:this={setInput} onchange={importSet} />
-{#if proActive && proState}<svelte:component this={proWorkspace} s={proState} a={proActions} clipControls={sourceControls} bind:output bind:preview bind:mappingCanvas bind:stageLayer />{:else}
+{#if proActive && proState}<svelte:component this={proWorkspace} s={proState} a={proActions} bind:output bind:preview bind:mappingCanvas bind:stageLayer />{:else}
 <div class="studio" data-layout={layoutInfo.layout} data-inspector={layoutInfo.inspector} class:compact-preview={compactPreview && tab!=='map' && tab!=='flux'} class:flux-tab={tab==='flux'} class:flux-perform={tab==='perform'&&fluxPerform} class:tempo-open={tempoOpen} class:docked-inspector={dockedInspector} class:tablet use:touchSliders={show} use:secondFingerTaps class:clip-editing={clipControlsOpen} class:performance={tab === 'perform'} class:mixing={mixerOpen} class:clean class:mapping={tab === 'map'}>
   <header class="app-header">
     <div class="brand">

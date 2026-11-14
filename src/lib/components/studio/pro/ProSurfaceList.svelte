@@ -111,13 +111,3 @@
     {/each}
   </div>
 </Section>
-
-<Section title="This map" icon="save" tone="neutral" class="pro-box pro-this-map" info="The map is saved on this iPad as you work. Save a copy keeps this version beside it; Sets and files opens, exports and shares sets. With mapping off, the projector shows the whole picture unchanged.">
-  <p class="saved"><i></i>Saved on this iPad</p>
-  <div class="pro-buttons">
-    <button onclick={a.saveCopy}><Icon name="copy" size={16} />Save a copy</button>
-    <button onclick={a.openSettings}><Icon name="save" size={16} />Sets and files</button>
-  </div>
-  <hr />
-  <label class="pro-switch"><span><Icon name="power" size={16} />Mapping</span><input type="checkbox" role="switch" checked={s.show.mapping} onchange={(e) => a.setMapping(e.currentTarget.checked)} /></label>
-</Section>

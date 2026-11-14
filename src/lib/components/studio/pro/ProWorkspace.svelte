@@ -8,7 +8,7 @@
   import './proWorkspace.css';
   import '../mapping/mappingPanel.css';
   import '../../../mobile/studio/touchSliders.css';
-  import { onDestroy, onMount, type Snippet } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import Icon from '../StudioIcon.svelte';
   import MapIcon from '../mapping/MapIcon.svelte';
   import InfoTip from '../ui/InfoTip.svelte';
@@ -20,6 +20,7 @@
   import EffectBrowser from '../EffectBrowser.svelte';
   import ProSurfaceList from './ProSurfaceList.svelte';
   import ProInspector from './ProInspector.svelte';
+  import ProContent from './ProContent.svelte';
   import ProLibraryStrip from './ProLibraryStrip.svelte';
   import ProLibraryView from './ProLibraryView.svelte';
   import ProPlay from './ProPlay.svelte';
@@ -35,12 +36,11 @@
   import { layerMenu, surfaceMenu, type MenuItem } from '../../../mobile/studio/pro/proMenus';
   import { cycleIndex, duplicateAt, moveAt, nudgePixels, removeAt } from '../../../mobile/studio/pro/proSurfaces';
   import type { LibraryTab } from '../../../mobile/studio/pro/proLibrary';
-  import type { ProActions, ProState } from './proTypes';
+  import type { ChainTarget, InspectorGroup, ProActions, ProState } from './proTypes';
 
   let {
     s,
     a,
-    clipControls,
     output = $bindable(),
     preview = $bindable(),
     mappingCanvas = $bindable(),
@@ -48,7 +48,6 @@
   }: {
     s: ProState;
     a: ProActions;
-    clipControls: Snippet<[boolean]>;
     output?: HTMLCanvasElement;
     preview?: HTMLDivElement;
     mappingCanvas?: MappingCanvas;
@@ -61,7 +60,10 @@
   const r = $derived(proRegions(width, height));
   const portrait = $derived(r.orientation === 'portrait');
   let sideOpen = $state(false);
-  let inspectorTab = $state<'shape' | 'content' | 'mask' | 'look'>('shape');
+  let inspectorFocus = $state<InspectorGroup | null>(null);
+  /** The chain the effect browser adds to, and how it names it. */
+  let fxTarget = $state<{ target: ChainTarget; scope: string } | null>(null);
+  const openEffects = (target: ChainTarget, scope: string) => (fxTarget = { target, scope });
   let stripTab = $state<LibraryTab>('visuals');
   let libTab = $state<LibraryTab>('visuals');
   let libQuery = $state('');
@@ -239,7 +241,7 @@
 <svelte:window bind:innerWidth={width} bind:innerHeight={height} onkeydowncapture={keydown} onkeyup={keyup} onblur={() => { clearTimeout(commandHold); if (heldOpen) { shortcutsOpen = false; heldOpen = false; } }} />
 
 <div class="pro-studio" data-view={view} data-orient={r.orientation} data-size={r.size} data-library={r.library} class:side-open={sideOpen} class:clean={s.clean}
-  style:--left={`${view === 'play' && r.left ? r.left + 60 : r.left}px`} style:--insp={`${r.inspector}px`} use:touchSliders={s.show} use:secondFingerTaps>
+  style:--left={`${view === 'play' && r.left ? r.left + 60 : r.left}px`} style:--insp={`${view === 'play' && r.inspector ? r.inspector + 40 : r.inspector}px`} use:touchSliders={s.show} use:secondFingerTaps>
   <!-- Top bar: the same on every workspace. -->
   <header class="pro-top">
     <div class="pro-set">
@@ -286,8 +288,9 @@
     {#if portrait}<button class="pro-icon side-close" aria-label="Close the side panel" onclick={() => (sideOpen = false)}><Icon name="close" size={18} /></button>{/if}
     {#if view === 'map'}
       <ProSurfaceList {s} {a} bind:renaming bind:adding onmenu={surfaceMenuAt} />
+      {#if !portrait}<ProContent {s} {a} onlibrary={() => { libTab = 'visuals'; setView('library'); }} />{/if}
     {:else if view === 'play'}
-      <ProPlay {s} {a} {clipControls} part="left" onlayermenu={layerMenuAt} />
+      <ProPlay {s} {a} part="left" onlayermenu={layerMenuAt} />
     {:else}
       <ProLibraryView {s} {a} part="left" bind:tab={libTab} bind:query={libQuery} bind:pick={libPick} onmap={() => setView('map')} />
     {/if}
@@ -302,14 +305,14 @@
           <button class:active={!s.mapMulti && !s.mapDraw} aria-pressed={!s.mapMulti && !s.mapDraw} onclick={() => { a.setMulti(false); a.setDraw(false); }}><MapIcon name="point" size={16} /><span>Points</span></button>
           <button class:active={s.mapMulti} aria-pressed={s.mapMulti} onclick={() => { a.setDraw(false); a.setMulti(!s.mapMulti); }}><MapIcon name="group" size={16} /><span>Select several</span></button>
           <button class:active={s.mapDraw} aria-pressed={s.mapDraw} onclick={() => { a.setMulti(false); a.setDraw(!s.mapDraw); }}><MapIcon name="draw" size={16} /><span>Draw a shape</span></button>
-          <button class:active={inspectorTab === 'mask'} aria-pressed={inspectorTab === 'mask'} onclick={() => (inspectorTab = inspectorTab === 'mask' ? 'shape' : 'mask')}><MapIcon name="mask" size={16} /><span>Mask</span></button>
+          <button onclick={() => (inspectorFocus = 'mask')}><MapIcon name="mask" size={16} /><span>Mask</span></button>
         </div>
         <span class="grow"></span>
         <div class="pro-seg" role="group" aria-label="Guides">
-          <button class:active={s.mappingSnap} aria-pressed={s.mappingSnap} title="Snap (N)" onclick={() => a.setSnap(!s.mappingSnap)}><Icon name="snap" size={16} /><span>Snap</span></button>
-          <button class:active={s.mappingGrid} aria-pressed={s.mappingGrid} title="Grid (G)" onclick={() => a.setGrid(!s.mappingGrid)}><Icon name="grid" size={16} /><span>Grid</span></button>
-          <button class:active={s.testGrid} aria-pressed={s.testGrid} title="Test grid on the projector (T)" onclick={a.toggleTestGrid}><Icon name="frame" size={16} /><span>Test</span></button>
-          <button class:active={s.mapIdentify} aria-pressed={s.mapIdentify} title="Number every surface on the projector" onclick={() => a.setIdentify(!s.mapIdentify)}><MapIcon name="identify" size={16} /><span>Numbers</span></button>
+          <button class:active={s.mappingSnap} aria-pressed={s.mappingSnap} aria-label="Snap" title="Snap (N)" onclick={() => a.setSnap(!s.mappingSnap)}><Icon name="snap" size={16} /><span>Snap</span></button>
+          <button class:active={s.mappingGrid} aria-pressed={s.mappingGrid} aria-label="Grid" title="Grid (G)" onclick={() => a.setGrid(!s.mappingGrid)}><Icon name="grid" size={16} /><span>Grid</span></button>
+          <button class:active={s.testGrid} aria-pressed={s.testGrid} aria-label="Test grid on the projector" title="Test grid on the projector (T)" onclick={a.toggleTestGrid}><Icon name="frame" size={16} /><span>Test</span></button>
+          <button class:active={s.mapIdentify} aria-pressed={s.mapIdentify} aria-label="Number every surface on the projector" title="Number every surface on the projector" onclick={() => a.setIdentify(!s.mapIdentify)}><MapIcon name="identify" size={16} /><span>Numbers</span></button>
         </div>
         <InfoTip label="How the canvas works" glyph="help" text={canvasHelp} />
       </div>
@@ -319,6 +322,7 @@
       {#if s.blackout}<span class="state danger">Blackout</span>{:else if s.frozen}<span class="state">Held</span>{/if}
       {#if view === 'map' && !s.show.mapping}<span class="state">Mapping off: the projector shows the whole picture</span>{/if}
       {#if s.stageShown && view === 'map'}<span class="state quiet">Demo stage, only on this iPad</span>{/if}
+      {#if view === 'map'}<span class="grow"></span><label class="pro-switch small mapping-switch"><span><Icon name="power" size={14} />Mapping</span><input type="checkbox" role="switch" aria-label="Mapping" checked={s.show.mapping} onchange={(e) => a.setMapping(e.currentTarget.checked)} /></label>{/if}
     </div>
     <div class="pro-stage">
       <div class="pro-frame" class:staged={!!s.stageShown} bind:this={preview}>
@@ -329,7 +333,7 @@
           <MappingCanvas bind:this={mappingCanvas} {surfaces} selected={s.selectedSurface} selection={s.mapSelection} point={s.selectedPoint} snap={s.mappingSnap} grid={s.mappingGrid} multi={s.mapMulti}
             tool={s.mapDraw ? 'draw' : 'edit'} canvas={output} backdrop={stageLayer} basis={s.mapBasis} highlight={s.dropSurface} quietLabels={!!s.stageShown} precise
             onchange={a.mapChange} onbegin={a.mapCanvasBegin} oncommit={a.persist} onnotice={a.flash} ondrawn={a.drawnSurface}
-            mask={s.mapMask} maskPoint={s.mapMaskPoint} maskTool={s.mapMaskTool} onmask={(m, p, t) => { a.mapMaskSet(m, p, t); inspectorTab = 'mask'; }} ontaps={a.setTapped}
+            mask={s.mapMask} maskPoint={s.mapMaskPoint} maskTool={s.mapMaskTool} onmask={(m, p, t) => { a.mapMaskSet(m, p, t); inspectorFocus = 'mask'; }} ontaps={a.setTapped}
             onselect={(index, point, selection) => a.selectSurface(index, point, selection)}
             oncontext={(index, x, y) => { if (index !== null) surfaceMenuAt(index, x, y); }} />
         {/if}
@@ -343,9 +347,9 @@
   <!-- Under the program: the library strip (Map), the clip grid (Play); the library grid (Library). -->
   <section class="pro-centre" aria-label={view === 'map' ? 'Library' : view === 'play' ? 'Clips' : 'Library'}>
     {#if view === 'map'}
-      <ProLibraryStrip {s} {a} mode={r.library} bind:tab={stripTab} hitAt={(x, y) => mappingCanvas?.surfaceAtClient(x, y) ?? null} onfull={() => { libTab = stripTab; setView('library'); }} />
+      <ProLibraryStrip {s} {a} mode={r.library} compact={portrait} bind:tab={stripTab} hitAt={(x, y) => mappingCanvas?.surfaceAtClient(x, y) ?? null} onfull={() => { libTab = stripTab; setView('library'); }} />
     {:else if view === 'play'}
-      <ProPlay {s} {a} {clipControls} part="centre" onlayermenu={layerMenuAt} />
+      <ProPlay {s} {a} part="centre" onlayermenu={layerMenuAt} />
     {:else}
       <ProLibraryView {s} {a} part="centre" bind:tab={libTab} bind:query={libQuery} bind:pick={libPick} columns={r.size === '13' ? 6 : portrait ? 5 : 4} onmap={() => setView('map')} />
     {/if}
@@ -353,9 +357,9 @@
 
   <aside class="pro-inspector" aria-label="Inspector">
     {#if view === 'map'}
-      <ProInspector {s} {a} tabs={r.tabs} bind:tab={inspectorTab} onmenu={surfaceMenuAt} onlibrary={() => { libTab = 'visuals'; setView('library'); }} onfinishpolygon={() => mappingCanvas?.finishPolygon()} />
+      <ProInspector {s} {a} withContent={portrait} bind:focus={inspectorFocus} oneffect={openEffects} onmenu={surfaceMenuAt} onlibrary={() => { libTab = 'visuals'; setView('library'); }} onfinishpolygon={() => mappingCanvas?.finishPolygon()} />
     {:else if view === 'play'}
-      <ProPlay {s} {a} {clipControls} part="right" onlayermenu={layerMenuAt} />
+      <ProPlay {s} {a} part="right" {portrait} onlayermenu={layerMenuAt} oneffect={openEffects} />
     {:else}
       <ProLibraryView {s} {a} part="right" bind:tab={libTab} bind:query={libQuery} bind:pick={libPick} onmap={() => setView('map')} />
     {/if}
@@ -381,4 +385,4 @@
 {#if shortcutsOpen}<ProShortcuts onclose={() => { shortcutsOpen = false; heldOpen = false; }} />{/if}
 {#if s.pickerOpen}<ClipPicker target={s.pickerTarget} visuals={s.libraryShaders} media={s.show.clips.filter((c) => c.kind === 'video' || c.kind === 'image')}
   depth={s.depth} depthReason={s.depthReason} onvisual={a.pickerVisual} onclip={a.pickerClip} onimport={a.pickerImport} oncamera={a.pickerCamera} ondepth={a.pickerDepth} onremove={a.pickerRemove} onclose={a.closePicker} />{/if}
-{#if s.effectBrowser}<EffectBrowser effects={MOBILE_EFFECTS} scope={s.effectScope} onadd={a.chooseEffect} onclose={a.closeEffectBrowser} />{/if}
+{#if fxTarget}<EffectBrowser effects={MOBILE_EFFECTS} scope={fxTarget.scope} onadd={(type) => { const t = fxTarget!.target; fxTarget = null; a.addEffect(t, type); }} onclose={() => (fxTarget = null)} />{/if}

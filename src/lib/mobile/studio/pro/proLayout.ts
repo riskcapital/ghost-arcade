@@ -39,8 +39,8 @@ export function proRegions(width: number, height: number): ProRegions {
   return {
     orientation: 'landscape',
     size,
-    left: size === '13' ? 264 : 240,
-    inspector: size === '13' ? 316 : 284,
+    left: size === '13' ? 300 : 260,
+    inspector: size === '13' ? 340 : 300,
     library: size === '13' ? 'drawer' : 'strip',
     tabs: size === '13' ? 'three' : 'four',
   };

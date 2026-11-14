@@ -18,11 +18,16 @@
     tab = $bindable<LibraryTab>('visuals'),
     hitAt,
     onfull,
-  }: { s: ProState; a: ProActions; mode?: 'strip' | 'drawer'; tab?: LibraryTab; hitAt: (x: number, y: number) => number | null; onfull: () => void } = $props();
+    compact = false,
+  }: { s: ProState; a: ProActions; mode?: 'strip' | 'drawer'; tab?: LibraryTab; hitAt: (x: number, y: number) => number | null; onfull: () => void; compact?: boolean } = $props();
 
   let query = $state('');
+  /** As many rows of pictures as the space under the program holds. */
+  let rowHeight = $state(0);
+  const rowPx = $derived(mode === 'drawer' ? 106 : 100);
+  const rows = $derived(Math.max(1, Math.floor((rowHeight + 8) / (rowPx + 8))));
   const media = $derived(s.show.clips);
-  const items = $derived(libraryItems(tab, s.libraryShaders, media, mode === 'drawer' ? query : ''));
+  const items = $derived(libraryItems(tab, s.libraryShaders, media, mode === 'drawer' && !compact ? query : ''));
   const counts = $derived(libraryCounts(s.libraryShaders, media));
   const surface = $derived(s.show.surfaces[s.selectedSurface]);
 
@@ -127,20 +132,26 @@
   }
 </script>
 
-{#snippet head()}
-  {#if mode === 'drawer'}<label class="lib-search"><Icon name="search" size={15} /><input type="search" placeholder="Search" aria-label="Search the library" bind:value={query} /></label>{/if}
-  <button class="lib-full" onclick={onfull}><Icon name="library" size={16} /><span>Full library</span></button>
-{/snippet}
-
-<Section title="Library" icon="library" tone="deck" class={`pro-box pro-strip ${mode}`} subtitle={surface ? `tap to put on ${surface.name}` : ''} actions={head}
-  info="Drag a picture onto any surface in the picture above, or tap it to put it on the selected surface. Deck mix shows whatever plays in Play. L, M and XL say how hard a visual works this iPad; the wave mark means it moves with the music.">
+{#snippet tabsBar()}
   <div class="lib-tabs pro-seg" role="tablist" aria-label="Library">
     {#each LIBRARY_TABS as t (t.id)}<button role="tab" aria-selected={tab === t.id} class:active={tab === t.id} onclick={() => (tab = t.id)}><Icon name={t.icon} size={15} /><span>{t.label}</span><em>{counts[t.id]}</em></button>{/each}
   </div>
+{/snippet}
+{#snippet head()}
+  {#if compact}{@render tabsBar()}{/if}
+  <button class="lib-full" onclick={onfull}><Icon name="library" size={16} /><span>Full library</span></button>
+{/snippet}
+
+<Section title="Library" subtitle={surface && !compact ? `tap or drag onto ${surface.name}` : ''} icon="library" tone="deck" class={`pro-box pro-strip ${mode}`} actions={head}
+  info="Drag a picture onto any surface in the picture above, or tap it to put it on the selected surface. Deck mix shows whatever plays in Play. L, M and XL say how hard a visual works this iPad; the wave mark means it moves with the music.">
+  {#if !compact}<div class="lib-bar">
+    {@render tabsBar()}
+    {#if mode === 'drawer'}<label class="lib-search"><Icon name="search" size={15} /><input type="search" placeholder="Search" aria-label="Search the library" bind:value={query} /></label>{/if}
+  </div>{/if}
   {#if tab === 'media' && !items.length}
     <div class="pro-empty row"><p>No photos or videos in this set yet.</p><button onclick={() => a.pickerImport('any')}><Icon name="upload" size={16} />Add photos or videos</button></div>
   {:else}
-    <div class="lib-row" role="group" aria-label="Pictures" use:dragSource>
+    <div class="lib-row" role="group" aria-label="Pictures" use:dragSource bind:clientHeight={rowHeight} style:--rows={rows} style:--row={`${rowPx}px`}>
       {#each items as item (item.key)}
         <button class="lib-cell" data-library-item={item.key} aria-label={`${item.name}${item.cost ? `, ${item.cost}` : ''}. Tap to put on the selected surface, or drag onto a surface.`}
           onclick={() => tap(item)}>

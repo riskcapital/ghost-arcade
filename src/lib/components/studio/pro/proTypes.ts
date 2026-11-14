@@ -14,8 +14,15 @@ import type { PathPoint } from '../../../mobile/studio/mapping/pathGeometry';
 import type { FluxState } from '../../../mobile/studio/flux';
 import type { CrossfadeSettings } from '../../../mobile/studio/crossfade';
 import type { DeviceTier } from '../../../mobile/studio/qualityGovernor';
+import type { ISFInput } from '../../../isf/parser';
+import type { EffectChain } from '../../../mobile/studio/model';
+
+/** Where an effect chain lives: the composition (the output), a deck layer, or a clip. */
+export type ChainTarget = { kind: 'comp' } | { kind: 'layer'; row: number } | { kind: 'clip'; clipId: string };
 
 export type MaskTool = 'edit' | 'polygon' | 'freehand';
+/** A group of the Map inspector, to jump to. */
+export type InspectorGroup = 'shape' | 'content' | 'visual' | 'effects' | 'looks' | 'mask' | 'arrange';
 export type Slot = { row: number; column: number };
 
 export type ProState = {
@@ -69,10 +76,15 @@ export type ProState = {
   pickerTarget: string;
   depth: boolean;
   depthReason: string;
-  effectBrowser: boolean;
-  effectScope: string;
   /** The picture alone, full screen (Output settings → Full-screen preview). */
   clean: boolean;
+  /** The selected deck layer's shader inputs. */
+  layerParams: ISFInput[];
+  videoPosition: number;
+  videoDuration: number;
+  ghostMovement: number | undefined;
+  /** The selected surface's own clip's shader inputs (empty until it has loaded). */
+  surfaceParams: ISFInput[];
 };
 
 export type ProActions = {
@@ -132,8 +144,6 @@ export type ProActions = {
   pickerCamera: (facing: 'user' | 'environment') => void;
   pickerDepth: () => void;
   pickerRemove: (clip: Clip) => void;
-  chooseEffect: (type: string) => void;
-  closeEffectBrowser: () => void;
   setDual: (on: boolean) => void;
   setCrossfade: (value: number) => void;
   setCrossfadeSettings: (value: CrossfadeSettings) => void;
@@ -155,4 +165,15 @@ export type ProActions = {
   setFluxPerform: (on: boolean) => void;
   setFlux: (value: FluxState) => void;
   exitClean: () => void;
+  /** A parameter of the selected deck layer's clip (remembered as that clip's look). */
+  setParam: (name: string, value: number | boolean | number[]) => void;
+  resetLook: () => void;
+  variation: () => void;
+  ghostMove: (direction: number) => void;
+  seek: (time: number) => void;
+  chainOf: (target: ChainTarget) => EffectChain;
+  setChain: (target: ChainTarget, effects: EffectChain) => void;
+  addEffect: (target: ChainTarget, type: string) => void;
+  /** The look (shader parameters) of a clip, as a surface plays it. */
+  setClipParams: (clipId: string, values: Record<string, number | boolean | number[]>) => void;
 };

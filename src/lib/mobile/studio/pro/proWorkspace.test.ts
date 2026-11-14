@@ -14,12 +14,12 @@ const basis = { width: 1920, height: 1080 };
 describe('pro workspace regions', () => {
   it('lays out the 11-inch iPad Pro (2018 floor) in landscape like the mock-up', () => {
     const r = proRegions(1194, 834);
-    expect(r).toMatchObject({ orientation: 'landscape', size: '11', left: 240, inspector: 284, library: 'strip', tabs: 'four' });
-    // The picture gets the rest: 670 pt wide on the 11-inch.
-    expect(1194 - r.left - r.inspector).toBe(670);
+    expect(r).toMatchObject({ orientation: 'landscape', size: '11', left: 260, inspector: 300, library: 'strip', tabs: 'four' });
+    // The picture gets the rest: 634 pt wide on the 11-inch.
+    expect(1194 - r.left - r.inspector).toBe(634);
   });
   it('gives the 13-inch the wider columns, the library drawer and three inspector tabs', () => {
-    expect(proRegions(1376, 1032)).toMatchObject({ orientation: 'landscape', size: '13', left: 264, inspector: 316, library: 'drawer', tabs: 'three' });
+    expect(proRegions(1376, 1032)).toMatchObject({ orientation: 'landscape', size: '13', left: 300, inspector: 340, library: 'drawer', tabs: 'three' });
   });
   it('stacks everything under a full-width picture in portrait', () => {
     expect(proRegions(834, 1194)).toMatchObject({ orientation: 'portrait', size: '11', left: 0, inspector: 0, library: 'strip', tabs: 'four' });
