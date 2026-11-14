@@ -26,8 +26,9 @@
   let audioOnly = $state(false);
   let lightOnly = $state(false);
   const shown = $derived(items.filter((i) => (!audioOnly || i.audio) && (!lightOnly || !i.cost || i.cost !== 'XL')));
-  const chosen = $derived(shown.find((i) => i.key === pick) ?? items.find((i) => i.key === pick) ?? null);
   const surface = $derived(s.show.surfaces[s.selectedSurface]);
+  // Nothing picked yet: what the selected surface shows, so the right column starts with something.
+  const chosen = $derived(shown.find((i) => i.key === pick) ?? items.find((i) => i.key === pick) ?? (pick ? null : (items.find((i) => isCurrentItem(i, surface, s.show.clips)) ?? null)));
   const layerName = $derived(s.show.dualDeck ? `${s.selectedLayer < 4 ? 'A' : 'B'}${(s.selectedLayer % 4) + 1}` : `Layer ${s.selectedLayer + 1}`);
 
   function putOnSurface() {

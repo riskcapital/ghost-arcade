@@ -178,7 +178,7 @@
 
 /* ── The program ─────────────────────────────────────────────────────────────────────────────── */
 .pro-monitor { grid-area: mon; min-width: 0; min-height: 0; display: flex; flex-direction: column; padding: var(--pro-gap); gap: 6px; }
-.pro-studio[data-view='play'][data-orient='landscape'] .pro-monitor { height: clamp(200px, calc(100dvh - 560px), 440px); }
+.pro-studio[data-view='play'][data-orient='landscape'] .pro-monitor { height: clamp(200px, calc(100dvh - 600px), 440px); }
 .pro-studio[data-view='library'] .pro-monitor { height: calc(var(--insp) * 9 / 16 + 64px); padding-left: 0; }
 .pro-canvas-tools { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .pro-canvas-tools .pro-seg > button span { white-space: nowrap; }
@@ -466,23 +466,31 @@
 
 /* ── Portrait: the picture across the full width, the side panel slides in ───────────────────── */
 .pro-studio[data-orient='portrait'] {
+  /* Two rows of top bar: the workspace tools wrap under the rest. */
+  --pro-top: 96px;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto auto auto minmax(0, 1fr) var(--pro-status);
+  grid-template-rows: var(--pro-top) auto auto minmax(0, 1fr) var(--pro-status);
   grid-template-areas: 'top' 'mon' 'centre' 'insp' 'status';
 }
-.pro-studio[data-orient='portrait'] .pro-top { flex-wrap: wrap; row-gap: 0; padding-top: 2px; padding-bottom: 2px; min-height: var(--pro-top); }
+.pro-studio[data-orient='portrait'] .pro-top { flex-wrap: wrap; align-content: center; row-gap: 2px; height: var(--pro-top); }
 .pro-studio[data-orient='portrait'] .pro-tools { order: 20; }
 .pro-studio[data-orient='portrait'] .pro-set .mark { display: none; }
 .pro-studio[data-orient='portrait'] .pro-monitor { height: calc(100vw * 9 / 16 + 112px); max-height: 52vh; }
-.pro-studio[data-orient='portrait'][data-view='play'] .pro-monitor { height: calc(100vw * 9 / 16 + 30px); max-height: 40vh; }
-.pro-studio[data-orient='portrait'][data-view='library'] { grid-template-rows: auto minmax(0, 1fr) auto auto var(--pro-status); grid-template-areas: 'top' 'centre' 'mon' 'insp' 'status'; }
-.pro-studio[data-orient='portrait'][data-view='library'] .pro-monitor { height: 220px; padding-left: var(--pro-gap); }
+.pro-studio[data-orient='portrait'][data-view='play'] .pro-monitor { height: calc(100vw * 9 / 16 + 30px); max-height: 32vh; }
+.pro-studio[data-orient='portrait'][data-view='library'] {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: var(--pro-top) minmax(0, 1fr) 280px var(--pro-status);
+  grid-template-areas: 'top top' 'centre centre' 'mon insp' 'status status';
+}
+.pro-studio[data-orient='portrait'][data-view='library'] .pro-monitor { height: auto; padding-left: var(--pro-gap); }
+.pro-studio[data-orient='portrait'][data-view='library'] .pro-inspector { border-top: 0; }
+.pro-studio[data-orient='portrait'] .pro-put .chosen { grid-template-columns: 132px minmax(0, 1fr); align-items: center; }
 .pro-studio[data-orient='portrait'][data-view='play'] .pro-centre { max-height: 42vh; }
 .pro-studio[data-orient='portrait'] .pro-inspector { border-left: 0; border-top: 1px solid var(--ga-line); }
 .pro-studio[data-orient='portrait'] .pro-left {
   position: fixed;
   z-index: 60;
-  top: calc(env(safe-area-inset-top) + 96px);
+  top: calc(env(safe-area-inset-top) + var(--pro-top));
   bottom: var(--pro-status);
   left: 0;
   width: min(340px, 86vw);

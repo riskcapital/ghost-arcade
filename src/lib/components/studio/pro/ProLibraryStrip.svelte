@@ -26,44 +26,100 @@
   const counts = $derived(libraryCounts(s.libraryShaders, media));
   const surface = $derived(s.show.surfaces[s.selectedSurface]);
 
-  let start: { x: number; y: number; id: number; touch: boolean; item: LibraryItem } | null = null;
   let drag = $state<{ item: LibraryItem; x: number; y: number; over: number | null } | null>(null);
   let suppress = false;
 
-  function down(e: PointerEvent, item: LibraryItem) {
-    if (e.button > 0) return;
-    start = { x: e.clientX, y: e.clientY, id: e.pointerId, touch: e.pointerType === 'touch', item };
-  }
-  function move(e: PointerEvent) {
-    if (!start || e.pointerId !== start.id) return;
-    if (!drag) {
-      const dx = e.clientX - start.x,
-        dy = e.clientY - start.y;
-      if (Math.hypot(dx, dy) < 8) return;
-      if (start.touch && Math.abs(dx) > Math.abs(dy)) { start = null; return; }
-      try { (e.currentTarget as Element).setPointerCapture(e.pointerId); } catch { /* the pointer is gone */ }
-      drag = { item: start.item, x: e.clientX, y: e.clientY, over: null };
-    }
-    e.preventDefault();
-    const over = hitAt(e.clientX, e.clientY);
-    if (over !== drag.over) a.setDrop(over);
-    drag = { ...drag, x: e.clientX, y: e.clientY, over };
-  }
-  function up(e: PointerEvent) {
-    if (!start || e.pointerId !== start.id) return;
-    start = null;
-    if (!drag) return;
-    const { item } = drag;
-    const over = hitAt(e.clientX, e.clientY);
-    drag = null;
-    a.setDrop(null);
-    suppress = true;
-    setTimeout(() => (suppress = false), 300);
-    if (over !== null) a.assignSurface(over, item.choice);
-  }
-  function cancel() {
-    start = null;
-    if (drag) { drag = null; a.setDrop(null); }
+  /**
+   * Picking a tile up, as the 1.2 strip does: a finger runs on touch events with a move listener
+   * that may cancel scrolling (the first movement decides: sideways scrolls the row, towards the
+   * picture lifts the tile); a Pencil, trackpad or mouse uses pointer events and any drag lifts.
+   */
+  function dragSource(node: HTMLElement) {
+    let start: { x: number; y: number; item: LibraryItem; touch: boolean } | null = null;
+    let decided = false;
+    const itemAt = (el: EventTarget | null) => {
+      const key = (el as HTMLElement | null)?.closest?.('[data-library-item]')?.getAttribute('data-library-item');
+      return items.find((i) => i.key === key) ?? null;
+    };
+    const begin = (x: number, y: number, el: EventTarget | null, touch: boolean) => {
+      const item = itemAt(el);
+      start = item && s.show.surfaces.length ? { x, y, item, touch } : null;
+      decided = false;
+    };
+    /** True while the movement belongs to a drag (so the page must not scroll). */
+    const moveTo = (x: number, y: number): boolean => {
+      if (drag) {
+        const over = hitAt(x, y);
+        if (over !== drag.over) a.setDrop(over);
+        drag = { ...drag, x, y, over };
+        return true;
+      }
+      if (!start || decided) return false;
+      const dx = x - start.x,
+        dy = y - start.y;
+      if (Math.hypot(dx, dy) < 8) return false;
+      decided = true;
+      if (start.touch && (dy > 0 || Math.abs(dx) > Math.abs(dy))) { start = null; return false; }
+      drag = { item: start.item, x, y, over: null };
+      return true;
+    };
+    const end = (x: number, y: number) => {
+      start = null;
+      if (!drag) return;
+      const { item } = drag;
+      const over = hitAt(x, y);
+      drag = null;
+      a.setDrop(null);
+      suppress = true;
+      setTimeout(() => (suppress = false), 400);
+      if (over !== null) a.assignSurface(over, item.choice);
+    };
+    const abandon = () => {
+      start = null;
+      if (drag) { drag = null; a.setDrop(null); }
+    };
+    const touchstart = (e: TouchEvent) => {
+      if (e.touches.length !== 1) { abandon(); return; }
+      begin(e.touches[0].clientX, e.touches[0].clientY, e.target, true);
+    };
+    const touchmove = (e: TouchEvent) => {
+      const t = e.touches[0];
+      if (t && moveTo(t.clientX, t.clientY) && e.cancelable) e.preventDefault();
+    };
+    const touchend = (e: TouchEvent) => {
+      const t = e.changedTouches[0];
+      if (t) end(t.clientX, t.clientY); else abandon();
+    };
+    const pointermove = (e: PointerEvent) => { if (moveTo(e.clientX, e.clientY)) e.preventDefault(); };
+    const pointerup = (e: PointerEvent) => { stopPointer(); end(e.clientX, e.clientY); };
+    const pointercancel = () => { stopPointer(); abandon(); };
+    const stopPointer = () => {
+      window.removeEventListener('pointermove', pointermove);
+      window.removeEventListener('pointerup', pointerup);
+      window.removeEventListener('pointercancel', pointercancel);
+    };
+    const pointerdown = (e: PointerEvent) => {
+      if (e.pointerType === 'touch' || e.button > 0) return;
+      begin(e.clientX, e.clientY, e.target, false);
+      window.addEventListener('pointermove', pointermove);
+      window.addEventListener('pointerup', pointerup);
+      window.addEventListener('pointercancel', pointercancel);
+    };
+    node.addEventListener('touchstart', touchstart, { passive: true });
+    node.addEventListener('touchmove', touchmove, { passive: false });
+    node.addEventListener('touchend', touchend);
+    node.addEventListener('touchcancel', abandon);
+    node.addEventListener('pointerdown', pointerdown);
+    return {
+      destroy() {
+        stopPointer();
+        node.removeEventListener('touchstart', touchstart);
+        node.removeEventListener('touchmove', touchmove);
+        node.removeEventListener('touchend', touchend);
+        node.removeEventListener('touchcancel', abandon);
+        node.removeEventListener('pointerdown', pointerdown);
+      },
+    };
   }
   function tap(item: LibraryItem) {
     if (suppress || !surface) return;
@@ -84,10 +140,10 @@
   {#if tab === 'media' && !items.length}
     <div class="pro-empty row"><p>No photos or videos in this set yet.</p><button onclick={() => a.pickerImport('any')}><Icon name="upload" size={16} />Add photos or videos</button></div>
   {:else}
-    <div class="lib-row" role="group" aria-label="Pictures" onpointermove={move} onpointerup={up} onpointercancel={cancel} onlostpointercapture={() => { if (drag) cancel(); }}>
+    <div class="lib-row" role="group" aria-label="Pictures" use:dragSource>
       {#each items as item (item.key)}
         <button class="lib-cell" data-library-item={item.key} aria-label={`${item.name}${item.cost ? `, ${item.cost}` : ''}. Tap to put on the selected surface, or drag onto a surface.`}
-          onpointerdown={(e) => down(e, item)} onclick={() => tap(item)}>
+          onclick={() => tap(item)}>
           <ProLibraryTile {item} current={isCurrentItem(item, surface, s.show.clips)} />
         </button>
       {/each}
