@@ -24,8 +24,10 @@
   let query = $state('');
   /** As many rows of pictures as the space under the program holds. */
   let rowHeight = $state(0);
-  const rowPx = $derived(mode === 'drawer' ? 106 : 100);
-  const rows = $derived(Math.max(1, Math.floor((rowHeight + 8) / (rowPx + 8))));
+  // Rows of about 100 pt fill the height exactly; the pictures widen to keep 16:9 (name under each).
+  const rows = $derived(Math.max(1, Math.floor((rowHeight + 8) / 100)));
+  const rowPx = $derived(rowHeight > 0 ? Math.max(80, Math.min(130, (rowHeight - 8 * (rows - 1)) / rows)) : 100);
+  const colPx = $derived(Math.round(((rowPx - 22) * 16) / 9));
   const media = $derived(s.show.clips);
   const items = $derived(libraryItems(tab, s.libraryShaders, media, mode === 'drawer' && !compact ? query : ''));
   const counts = $derived(libraryCounts(s.libraryShaders, media));
@@ -151,7 +153,7 @@
   {#if tab === 'media' && !items.length}
     <div class="pro-empty row"><p>No photos or videos in this set yet.</p><button onclick={() => a.pickerImport('any')}><Icon name="upload" size={16} />Add photos or videos</button></div>
   {:else}
-    <div class="lib-row" role="group" aria-label="Pictures" use:dragSource bind:clientHeight={rowHeight} style:--rows={rows} style:--row={`${rowPx}px`}>
+    <div class="lib-row" role="group" aria-label="Pictures" use:dragSource bind:clientHeight={rowHeight} style:--rows={rows} style:--row={`${rowPx}px`} style:--col={`${colPx}px`}>
       {#each items as item (item.key)}
         <button class="lib-cell" data-library-item={item.key} aria-label={`${item.name}${item.cost ? `, ${item.cost}` : ''}. Tap to put on the selected surface, or drag onto a surface.`}
           onclick={() => tap(item)}>

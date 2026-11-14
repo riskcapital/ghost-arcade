@@ -539,11 +539,10 @@
   flex: 1 1 0;
   min-height: 0;
   grid-template-rows: repeat(var(--rows, 1), var(--row, 100px));
-  grid-auto-columns: 132px;
+  grid-auto-columns: var(--col, 132px);
   align-content: start;
   overflow-y: hidden;
 }
-.pro-studio[data-size='13'] .pro-strip .lib-row { grid-auto-columns: 150px; }
 
 /* The inspector: jump chips over groups that are always open. */
 .pro-studio .insp-jump { position: sticky; top: -10px; z-index: 3; display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: 4px; margin: -10px -10px 4px; padding: 8px 10px; background: color-mix(in srgb, var(--ga-card) 92%, transparent); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); border-bottom: 1px solid var(--ga-section-head-line); }
@@ -645,7 +644,7 @@
 .pro-studio .mapping-switch { margin-left: auto; min-height: 30px; }
 .pro-studio .mapping-switch span { gap: 5px; font-weight: 600; color: var(--ga-ink-1); }
 .pro-studio .pro-monitor-head { min-height: 30px; }
-.pro-studio .look-grid { grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); }
+.pro-studio .look-grid { grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); }
 
 /* The nudge pad's step and point controls go under the arrows in the inspector column. */
 .pro-studio .nudge-pad .side { flex-basis: 100%; }
@@ -666,3 +665,8 @@
 .pro-studio[data-orient='portrait'][data-view='play'] .pro-inspector > .pro-clip { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 .pro-studio[data-orient='portrait'][data-view='play'] .pro-inspector > .pro-clip > .ga-section-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .pro-studio[data-orient='portrait'][data-view='play'] .pro-monitor { max-height: 30vh; }
+.pro-studio .pro-content-box .insp-body > .mp:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+.pro-studio .insp-body > .insp-col:first-child > :first-child,
+.pro-studio .insp-body > .insp-col:first-child > :first-child > .mp:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+.pro-studio .insp-body.cols > .insp-col > :first-child,
+.pro-studio .insp-body.cols > .insp-col > :first-child > .mp:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
