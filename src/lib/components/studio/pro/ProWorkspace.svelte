@@ -74,10 +74,12 @@
   let now = $state(new Date());
 
   $effect(() => a.setView(view));
+  // A rotation, or a Split View resize into another size class, closes what floats.
+  let shape = '';
   $effect(() => {
-    // A rotation or a Split View resize closes what floats.
-    void r.orientation;
-    void r.size;
+    const next = `${r.orientation}:${r.size}`;
+    if (next === shape) return;
+    shape = next;
     sideOpen = false;
     tempoOpen = false;
   });
@@ -280,7 +282,7 @@
   </header>
 
   <!-- Left column (slides in over the picture in portrait). -->
-  <aside class="pro-left" aria-label={view === 'map' ? 'Surfaces' : view === 'play' ? 'Tempo, audio and mixer' : 'Sources'}>
+  <aside class="pro-left" aria-label={view === 'map' ? 'Surfaces' : view === 'play' ? 'Tempo, audio and mixer' : 'Sources'} inert={portrait && !sideOpen} aria-hidden={portrait && !sideOpen ? 'true' : undefined}>
     {#if portrait}<button class="pro-icon side-close" aria-label="Close the side panel" onclick={() => (sideOpen = false)}><Icon name="close" size={18} /></button>{/if}
     {#if view === 'map'}
       <ProSurfaceList {s} {a} bind:renaming bind:adding onmenu={surfaceMenuAt} />

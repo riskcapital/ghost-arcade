@@ -26,6 +26,7 @@
     return () => { clearTimeout(timer); window.removeEventListener('pointerdown', away, true); window.removeEventListener('resize', gone); };
   });
   function key(e: KeyboardEvent) {
+    if (!menu) return; // already closed by the workspace's Escape
     const buttons = [...menu.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
     const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onclose(); }
@@ -41,7 +42,7 @@
   {#if title}<p class="pro-menu-title">{title}</p>{/if}
   {#each items as item (item.id)}
     {#if item.rule}<hr />{/if}
-    <button role="menuitem" class:danger={item.danger} disabled={item.disabled} onclick={() => { onclose(); onpick(item.id); }}>
+    <button role="menuitem" class:danger={item.danger} disabled={item.disabled} onclick={() => { const pick = onpick, id = item.id; onclose(); pick(id); }}>
       {#if MAP_ICONS.has(item.icon)}<MapIcon name={item.icon} size={17} />{:else}<Icon name={item.icon} size={17} />{/if}
       <span>{item.label}</span>
       {#if item.keys}<kbd>{item.keys}</kbd>{/if}

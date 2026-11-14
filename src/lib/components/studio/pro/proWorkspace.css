@@ -101,7 +101,7 @@
   border-color: transparent;
   background: transparent;
   box-shadow: none;
-  min-height: 40px;
+  min-height: 44px;
   padding: 0 10px;
   border-radius: 8px;
   color: var(--ga-ink-1);
@@ -332,7 +332,8 @@
 .insp-body > .mp:first-child { margin-top: 6px; padding-top: 4px; border-top: 0; }
 .insp-body .xy { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .insp-body .xy label { display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 10px; border: 1px solid var(--ga-line-2); border-radius: 8px; background: var(--ga-slot); font-size: 12px; color: var(--ga-ink-2); }
-.insp-body .xy input { width: 100%; min-width: 0; min-height: 40px; border: 0; background: none; color: var(--ga-ink-0); font-family: var(--ga-font-mono); font-size: 14px; text-align: right; }
+.insp-body .xy small { font-size: 12px; }
+.insp-body .xy input { width: 100%; min-width: 0; min-height: 44px; border: 0; background: none; color: var(--ga-ink-0); font-family: var(--ga-font-mono); font-size: 14px; text-align: right; }
 .insp-body .content-now { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
 .insp-body .content-now .pro-thumb { width: 64px; height: 36px; }
 .insp-body .content-now > span:not(.pro-thumb) { display: grid; flex: 1; min-width: 0; }
@@ -353,8 +354,8 @@
 .pro-studio .pro-strip .lib-tabs { display: flex; width: max-content; max-width: 100%; margin-bottom: 8px; overflow-x: auto; }
 .lib-tabs > button span { white-space: nowrap; }
 .lib-tabs em, .sources em { font-style: normal; font-family: var(--ga-font-mono); font-size: 12px; color: var(--ga-ink-2); }
-.lib-search { display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 10px; border: 1px solid var(--ga-line-2); border-radius: 9px; background: var(--ga-slot); color: var(--ga-ink-2); }
-.lib-search input { width: 130px; min-width: 0; border: 0; background: none; color: var(--ga-ink-0); font: inherit; font-size: 13px; outline: none; }
+.lib-search { display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 10px; border: 1px solid var(--ga-line-2); border-radius: 9px; background: var(--ga-slot); color: var(--ga-ink-2); }
+.lib-search input { width: 130px; min-width: 0; min-height: 44px; border: 0; background: none; color: var(--ga-ink-0); font: inherit; font-size: 13px; outline: none; }
 .pro-studio .pro-strip .ga-section-body { padding: 8px 10px 10px; }
 .lib-row { display: grid; grid-auto-flow: column; grid-auto-columns: 112px; gap: 8px; overflow-x: auto; overflow-y: hidden; padding-bottom: 2px; touch-action: pan-x; scrollbar-width: none; }
 .lib-row::-webkit-scrollbar { display: none; }
@@ -378,7 +379,7 @@
 .pro-studio .sources .pro-row-button:where(:not([class*='svelte-']):not([class*=' s-']):not([class^='s-'])) { justify-content: flex-start; gap: 10px; border-color: transparent; background: none; box-shadow: none; }
 .pro-studio .sources .pro-row-button span { flex: 1; text-align: left; }
 .pro-library-grid .chips { display: flex; gap: 6px; margin-bottom: 10px; }
-.pro-studio .pro-library-grid .chips > button:where(:not([class*='svelte-']):not([class*=' s-']):not([class^='s-'])) { border-radius: 22px; min-height: 40px; font-size: 12.5px; }
+.pro-studio .pro-library-grid .chips > button:where(:not([class*='svelte-']):not([class*=' s-']):not([class^='s-'])) { border-radius: 22px; min-height: 44px; font-size: 12.5px; }
 .pro-library-grid .grid { display: grid; grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr)); gap: 12px 10px; }
 .pro-put .chosen { display: grid; gap: 8px; margin-bottom: 12px; }
 .pro-put .chosen .pro-tile .name { display: none; }
@@ -395,7 +396,13 @@
 .pro-mixer .strip:not(.selected) { border-color: transparent !important; background: transparent !important; }
 .pro-mixer .channels { grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(40px, 0.8fr) !important; }
 .pro-clip { flex: 1 0 auto; }
-.pro-clip .clip-controls-body, .pro-clip .inspector-card { border: 0; background: none; box-shadow: none; padding-left: 0; padding-right: 0; }
+/* The 1.2 clip controls take their 44 pt sizes from the phone layout's rules; give them the same here. */
+.pro-clip :is(button, summary, select), .pro-studio .looks-panel :is(button, select) { min-height: 44px !important; }
+.pro-clip .segmented button { min-width: 44px; }
+.pro-mixer .switches { grid-template-columns: 1fr !important; display: grid !important; gap: 2px; }
+.pro-mixer .switches button { min-height: 44px; min-width: 44px; width: 100%; }
+.pro-clip .clip-controls-body, .pro-clip .inspector-card, .pro-clip .transport-card, .pro-clip .effect-card { border: 0 !important; background: none !important; box-shadow: none !important; padding-left: 0; padding-right: 0; }
+.pro-clip .transport-card, .pro-clip .effect-card { border-top: 1px solid var(--ga-section-head-line) !important; border-radius: 0 !important; }
 
 /* ── Tempo (top bar pop-over and the Play box) ───────────────────────────────────────────────── */
 .pro-pop {

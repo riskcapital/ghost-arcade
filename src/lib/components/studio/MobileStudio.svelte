@@ -1423,8 +1423,11 @@
   // Moving between the pro workspace and the narrow-window layouts swaps the picture's canvas.
   $: if (proShown === null) proShown = proActive;
   else if (proActive !== proShown) { proShown = proActive; if (engine) void tick().then(() => restartVisuals(true, true)); }
+  // Some edits change a surface or layer inside the set's arrays; fresh arrays let the workspace
+  // (which compares by reference) see them. Only rebuilt when the set itself is reassigned.
+  $: proShow = proActive ? { ...show, surfaces: [...show.surfaces], layers: [...show.layers], clips: [...show.clips], launchGrid: show.launchGrid.map(row => [...row]) } : show;
   $: proState = (proActive ? {
-    show, selectedSurface, selectedPoint, mapSelection, mapMulti, mapSolo, mapPatterns, mapIdentify,
+    show: proShow, selectedSurface, selectedPoint, mapSelection, mapMulti, mapSolo, mapPatterns, mapIdentify,
     mapMask, mapMaskPoint, mapMaskTool, mapTapped, mapDraw, mappingGrid, mappingSnap, testGrid, mapBasis,
     dropSurface, selectedLayer, pending, loading, canUndo, canRedo, outputStatus, fps, detail, blackout, frozen,
     audioSource, audioSources, micBusy, audioLevel, beat, surfacePlan, capNotice, tier, libraryShaders, stageShown,
