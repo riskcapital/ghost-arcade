@@ -5,6 +5,7 @@ import { readControlPath } from '../osc/oscFeedback';
 import { vjClipLauncher, vjClipLauncherNow } from '../stores/vjClipLauncher';
 import { project } from '../stores/layers';
 import { getNativeRendererOutputSharedTextureSnapshot } from '../api/native-renderer';
+import { DECK_MCP_TOOL_NAMES, executeDeckMcpTool, isDeckMcpTool } from '../presenter/deckMcp';
 
 /**
  * The tool surface an external AI client drives Ghost Arcade through.
@@ -186,6 +187,7 @@ export const MCP_TOOL_NAMES = [
   'set_control',
   'read_control',
   'get_output_frame',
+  ...DECK_MCP_TOOL_NAMES,
 ] as const;
 
 export async function executeMcpTool(
@@ -226,6 +228,7 @@ export async function executeMcpTool(
       return outputFrame();
 
     default:
+      if (isDeckMcpTool(name)) return executeDeckMcpTool(name, input);
       return { text: `Unknown tool: ${name}`, isError: true };
   }
 }

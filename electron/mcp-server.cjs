@@ -81,6 +81,76 @@ const TOOLS = [
       + 'reads, and this is the only way to actually see the work.',
     inputSchema: { type: 'object', properties: {} },
   },
+  // Stage Presenter: decks are slides that play on a layer. These design and
+  // build decks; moving through a deck in front of an audience stays with the
+  // person presenting.
+  {
+    name: 'get_deck_format',
+    description:
+      'How a presentation deck is written: the JSON shape, layouts, text styles, '
+      + 'numbers, builds (clicks) and animations. Read it before writing a deck.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'list_decks',
+    description: 'The presentation decks in the project: each one\'s layer id, name, slide count and which slide it is on.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'get_deck',
+    description: 'One deck as JSON, with every slide and element id. Read it before changing a deck.',
+    inputSchema: {
+      type: 'object',
+      properties: { layerId: { type: 'string', description: 'From list_decks.' } },
+      required: ['layerId'],
+    },
+  },
+  {
+    name: 'create_deck',
+    description:
+      'Add a new deck layer. Give a whole deck (see get_deck_format) or leave it '
+      + 'out for a starter deck. Returns the layer id and anything that had to be fixed.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string' },
+        deck: { type: 'object', description: 'A complete deck, as get_deck_format describes.' },
+      },
+    },
+  },
+  {
+    name: 'write_deck',
+    description:
+      'Replace a deck with a complete new version (keep the ids of slides and elements '
+      + 'that stay). Undo in the app brings the previous one back. Returns anything that had to be fixed.',
+    inputSchema: {
+      type: 'object',
+      properties: { layerId: { type: 'string' }, deck: { type: 'object' } },
+      required: ['layerId', 'deck'],
+    },
+  },
+  {
+    name: 'update_deck_element',
+    description:
+      'Change some fields of one element by its id, e.g. { "text": "…" } or '
+      + '{ "value": 18.4, "build": 2 }. Cheaper than write_deck for small edits.',
+    inputSchema: {
+      type: 'object',
+      properties: { layerId: { type: 'string' }, elementId: { type: 'string' }, changes: { type: 'object' } },
+      required: ['layerId', 'elementId', 'changes'],
+    },
+  },
+  {
+    name: 'show_deck_slide',
+    description:
+      'Put a slide on the output, every build in, so get_output_frame shows how it '
+      + 'looks. Refused while the deck is being presented.',
+    inputSchema: {
+      type: 'object',
+      properties: { layerId: { type: 'string' }, slide: { type: 'number', description: 'Counted from 1.' } },
+      required: ['layerId', 'slide'],
+    },
+  },
 ];
 
 function jsonRpcError(id, code, message) {

@@ -77,7 +77,11 @@ describe('MCP handshake', () => {
   it('advertises every tool with a usable schema', async () => {
     const res = await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
     const tools = res.json.result.tools;
-    expect(tools).toHaveLength(5);
+    expect(tools.map((t: { name: string }) => t.name)).toEqual([
+      'get_state', 'list_controls', 'set_control', 'read_control', 'get_output_frame',
+      // Stage Presenter (src/lib/presenter/deckMcp.ts)
+      'get_deck_format', 'list_decks', 'get_deck', 'create_deck', 'write_deck', 'update_deck_element', 'show_deck_slide',
+    ]);
     for (const tool of tools) {
       expect(tool.name).toBeTruthy();
       // A tool with no description is one the model will not reach for.

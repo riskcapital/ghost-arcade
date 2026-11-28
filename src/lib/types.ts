@@ -992,6 +992,9 @@ export interface MediaSource {
   _timelapseTotalFrames?: number; // Internal: total frames in video
   // JavaScript animation properties (for AI-generated or custom Three.js/p5.js)
   jsAnimation?: JSAnimationSource;
+  /** Stage Presenter: the deck this source's page was built from
+   *  (src/lib/presenter). The page is rebuilt from it on every edit. */
+  presenterDeck?: import('./presenter/deckTypes').PresentationDeck;
   // AI generation metadata (for shaders)
   aiGenerated?: boolean;
   aiPrompt?: string; // Original prompt used to generate this content

@@ -82,6 +82,8 @@
   import ShowTimeline from './lib/components/ShowTimeline.svelte';
   import { timelineRowTray } from './lib/components/show/timeline/rowSelect';
   import ShowFromAudioModal from './lib/components/ShowFromAudioModal.svelte';
+  import DeckEditor from './lib/components/presenter/DeckEditor.svelte';
+  import DeckPresentMode from './lib/components/presenter/DeckPresentMode.svelte';
   import SurfaceLinkModal from './lib/components/SurfaceLinkModal.svelte';
   import { pickSongForShow } from './lib/show/showFromAudio';
   import SettingsPanel from './lib/components/SettingsPanel.svelte';
@@ -9203,6 +9205,9 @@
     <ShowTimeline />
     <!-- New show from audio (File menu, welcome screen, a song dropped on the workspace) -->
     <ShowFromAudioModal />
+    <!-- Stage Presenter: deck editor and present mode -->
+    <DeckEditor />
+    <DeckPresentMode />
     <!-- Link to existing surface (Geometry panel, a preset's menu) -->
     <SurfaceLinkModal />
 

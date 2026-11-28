@@ -75,6 +75,7 @@
   import { openSketchEditor } from '../sketchEditor/sketchEditorStore';
   import MapSurfaceControls from './MapSurfaceControls.svelte';
   import { interactiveFeatureEnabled } from '../features';
+  import { addDeckLayer, deckEditorLayerId, isDeckLayer, presentingLayerId } from '../presenter/deckLayer';
 
   /** Which non-group layers offer the VJ Source select. See the call site. */
   function layerShowsVJSource(layer: Layer): boolean {
@@ -1064,6 +1065,16 @@
                 <line x1="4" y1="20" x2="20" y2="20"/>
               </svg>
               Lines layer
+            </button>
+            <button
+              title="Add a presentation: slides that play on the stage"
+              onclick={() => { const id = addDeckLayer(); showAddLayerMenu = false; if (id) deckEditorLayerId.set(id); }}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="3" y="4" width="18" height="12" rx="1"/>
+                <path d="M12 16v4M8 20h8"/>
+              </svg>
+              Presentation
             </button>
             <button
               title="Add SVG layer"
@@ -2534,6 +2545,12 @@
           </div>
         {/if}
 
+        {#if isDeckLayer(layer)}
+          <div class="deck-actions">
+            <button class="btn-small" onclick={() => deckEditorLayerId.set(layer.id)}>Edit slides</button>
+            <button class="btn-small" onclick={() => presentingLayerId.set(layer.id)}>Present</button>
+          </div>
+        {/if}
         {#if interactiveFeatureEnabled() && layer.source?.effectSource?.interactiveScene}
           <button class="btn-small" onclick={()=>window.dispatchEvent(new CustomEvent('open-interactive-studio',{detail:{layerId:layer.id}}))}>Edit Interactive Studio</button>
         {/if}
@@ -4830,6 +4847,8 @@
   .feather-slider { display: flex; align-items: center; gap: 4px; }
   .feather-label { width: 12px; font-size: var(--ga-text-eyebrow, 10px); font-weight: 700; color: var(--ga-ink-2, #666); text-align: center; }
   .feather-slider input[type='range'] { flex: 1; }
+  .deck-actions { display: flex; gap: 6px; margin: 6px 0 10px; }
+  .deck-actions .btn-small { flex: 1; }
   .btn-small { min-height: var(--ga-control-h, 26px); background: rgba(255,255,255,0.05); border: 1px solid var(--ga-line-2, rgba(255,255,255,0.12)); color: var(--ga-ink-1, #aaa); font-size: var(--ga-text-control, 12px); font-weight: var(--ga-weight-control, 600); padding: 0 10px; border-radius: var(--ga-r-hard, 3px); cursor: pointer; }
   .btn-small:hover:not(:disabled) { border-color: var(--ga-line-3, rgba(255,255,255,0.24)); color: var(--ga-ink-0, #fff); }
   .btn-small:disabled { opacity: 0.45; cursor: not-allowed; }
