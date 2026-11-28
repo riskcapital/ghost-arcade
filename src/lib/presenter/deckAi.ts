@@ -1,40 +1,45 @@
 /**
- * Writing and changing decks with an AI model: the in-app "Write with AI"
- * box (the provider and key from Settings → AI) and the MCP tools share the
- * same deck description, so a model sees the same rules either way.
+ * Writing and changing decks, and designing background shaders, with an AI
+ * model: the in-app AI boxes (the provider and key from Settings → AI) and
+ * the MCP tools share the same descriptions, so a model sees the same rules
+ * either way.
  *
- * A model always hands back a whole deck as JSON. It goes through
- * normalizeDeck like any other deck from outside, so a bad reply can only
- * ever produce a deck the page can draw.
+ * A model hands back a whole deck as JSON, or a shader's GLSL. Decks go
+ * through normalizeDeck and shaders are compiled before they are used, so a
+ * bad reply can only ever produce something the page can draw.
  */
 import { completeWithAI, type AIProvider } from '../api/ai-client';
 import { normalizeDeck, type DeckNormalizeResult } from './deckNormalize';
-import type { PresentationDeck } from './deckTypes';
+import { BACKDROP_SHADER_GUIDE, DECK_SHADERS, checkBackdropShader } from './deckShaders';
+import { DECK_FONTS } from './deckFonts';
+import type { DeckTheme, PresentationDeck } from './deckTypes';
 
 /** The deck format, written for a model. */
 export const DECK_FORMAT_GUIDE = `A deck is JSON:
 {
   "name": string,
   "aspect": { "width": 1920, "height": 1080 },
-  "theme": { "id": "night" | "paper" | "stage" | "mono", "background": "#rrggbb" or "transparent", "ink": "#rrggbb", "inkMuted": "#rrggbb", "accent": "#rrggbb", "displayFont": "sans" | "serif" | "mono" | "condensed", "bodyFont": same },
-  "slides": [ {
-    "layout": "title" | "section" | "bullets" | "split" | "kpi" | "kpi-row" | "quote" | "blank",
-    "notes": "what the presenter says; never shown on the slide",
-    "background": optional "#rrggbb" or "transparent",
-    "elements": [ element, ... ]
-  } ]
+  "theme": { "id": string, "name": string, "background": "#rrggbb" or "transparent", "ink": "#rrggbb", "inkMuted": "#rrggbb", "accent": "#rrggbb", "accent2": "#rrggbb", "displayFont": font, "bodyFont": font, "backdrop": backdrop },
+  "slides": [ { "layout": layout, "notes": "what the presenter says; never shown", "background": optional "#rrggbb"/"transparent", "backdrop": optional backdrop for this slide, "elements": [ element, ... ] } ]
 }
-Elements are positioned with "rect": { "x", "y", "w", "h" } as fractions of the slide (0..1 from the top left). Keep 0.08 margins.
-A text element: { "kind": "text", "role": "title" | "subtitle" | "body" | "bullets" | "quote" | "caption", "text": string, "align": "left" | "center" | "right", "size": optional percent of slide height (title 9, subtitle 4.4, body 3.6, bullets 3.8, quote 6, caption 2.4), "revealLines": bullets only, true to show one line per click, "rect", "build", "entrance" }.
-Bullets are one per line in "text" ("\\n" between lines). Captions are short uppercase labels.
-A number element: { "kind": "kpi", "value": number, "decimals": 0-6, "prefix": e.g. "$", "suffix": e.g. "M" or "%", "label": string, "delta": e.g. "+28% on last year", "countUp": true, "align", "rect", "build", "entrance" }.
-"build" is the click an element appears on: 0 when the slide opens, then 1, 2, ... "entrance" is "none" | "fade" | "rise" | "wipe".
-"transparent" backgrounds show the live visuals behind the slide: use them for stage shows, solid colours for boardrooms.
-Good slides: one idea each, few words, big type, at most 5 bullets, numbers as kpi elements, builds for things the presenter reveals in order.`;
+font: ${DECK_FONTS.map((f) => `"${f.id}" (${f.name})`).join(', ')}.
+layout: "title" | "section" | "statement" | "bullets" | "agenda" | "split" | "image-left" | "image-full" | "kpi" | "kpi-row" | "chart" | "chart-insight" | "quote" | "blank" (a label; positions come from each element's rect).
+backdrop: { "kind": "solid" } or { "kind": "shader", "shader": one of ${DECK_SHADERS.map((s) => `"${s.id}"`).join(', ')} or "custom" with "code" (see the background shader rules), "speed": 0..2 (0.6), "intensity": 0..1, "vignette": 0..1 (0.35), "grain": 0..1 (0.25) }. Shaders are colored by the theme's background, accent, accent2 and ink.
+Every element has "rect": { "x", "y", "w", "h" } as fractions of the slide (0..1 from the top left; keep 0.08 margins), "build": the click it appears on (0 when the slide opens, then 1, 2, ...), "entrance": "none" | "fade" | "rise" | "drop" | "slide-left" | "slide-right" | "zoom" | "blur" | "wipe" | "mask" | "words" | "letters" | "typewriter", optional "duration" (seconds, 0.7) and "delay" (seconds).
+Text: { "kind": "text", "role": "title" | "subtitle" | "body" | "bullets" | "quote" | "caption", "text": string, "align": "left" | "center" | "right", "size": optional percent of slide height (title 9, subtitle 4.4, body 3.6, bullets 3.8, quote 6, caption 2.4), "gradient": true for an accent gradient fill on a big title, "revealLines": bullets only, one line per click }. Bullets are one per line ("\\n"). "words" and "letters" suit titles and statements.
+Number: { "kind": "kpi", "value": number, "decimals": 0-6, "prefix": "$", "suffix": "M" or "%", "label": string, "delta": "+28% on last year", "countUp": true, "align", "size": optional (18) }.
+Chart: { "kind": "chart", "chartType": "column" | "bar" | "line" | "area" | "donut" | "progress", "labels": [categories], "series": [ { "name", "values": [numbers, one per label] } ], "highlight": index to light up or -1, "showValues": true, "prefix", "suffix", "decimals", "stacked": false, "buildSeries": false }. Use line/area for time, donut for parts of a whole (one series), bar for many or long labels, progress for percentages toward 100.
+Pictures can't be written by a model; leave image layouts' pictures to the person.
+Good slides: one idea each, few words, big type, at most 5 bullets, numbers as kpi elements, data as charts with one highlighted insight, builds for things the presenter reveals in order. "transparent" slide backgrounds show the live visuals behind the slide (stage shows); otherwise pick a shader backdrop that suits the brand and keep it calm behind text.`;
 
-const SYSTEM = `You design presentation decks for Ghost Arcade, a live visuals app whose slides play on screens, LED walls and projection-mapped stages.
+const DECK_SYSTEM = `You design presentation decks for Ghost Arcade, a live visuals app whose slides play on screens, LED walls and projection-mapped stages.
 ${DECK_FORMAT_GUIDE}
 Reply with the complete deck as one JSON object and nothing else: no prose, no code fences.`;
+
+const SHADER_SYSTEM = `You write animated slide backgrounds (GLSL fragment code) for presentations in Ghost Arcade.
+${BACKDROP_SHADER_GUIDE}
+Make it beautiful, premium and calm: think high-end keynote and brand film, not a screensaver. Express the brand and the concept through motion and form, using its colors via the uniforms.
+Reply with the GLSL only: no prose, no code fences.`;
 
 export interface DeckAiOptions { provider: AIProvider; apiKey: string; model?: string }
 
@@ -53,19 +58,75 @@ export function deckJsonFromReply(text: string): unknown {
   return JSON.parse(candidate.slice(start, end + 1));
 }
 
+/** The GLSL in a model's reply, with or without code fences. */
+export function shaderFromReply(text: string): string {
+  const body = String(text ?? '').trim();
+  const fenced = /```(?:glsl|c|cpp)?\s*([\s\S]*?)```/i.exec(body);
+  return (fenced ? fenced[1] : body).trim();
+}
+
+/** A deck without its pictures, for a prompt: they are large and a model cannot change them. */
+function deckForPrompt(deck: PresentationDeck): unknown {
+  return {
+    ...deck,
+    dataSources: undefined,
+    slides: deck.slides.map((s) => ({ ...s, elements: s.elements.map((e) => (e.kind === 'image' ? { ...e, src: '(picture)' } : e)) })),
+  };
+}
+
 export function deckAiPrompt(brief: string, current: PresentationDeck | null): string {
   return current
-    ? `Here is the current deck:\n${JSON.stringify(current)}\n\nChange it as asked, keeping everything not mentioned. Keep element and slide "id"s for things that stay.\nAsked: ${brief}`
+    ? `Here is the current deck:\n${JSON.stringify(deckForPrompt(current))}\n\nChange it as asked, keeping everything not mentioned. Keep element and slide "id"s for things that stay, and keep "(picture)" sources exactly as they are.\nAsked: ${brief}`
     : `Write a new deck.\nBrief: ${brief}`;
+}
+
+/** Put the deck's own pictures back where a model left "(picture)". */
+function restorePictures(next: unknown, current: PresentationDeck | null): unknown {
+  if (!current || !next || typeof next !== 'object') return next;
+  const pictures = new Map<string, string>();
+  for (const s of current.slides) for (const e of s.elements) if (e.kind === 'image') pictures.set(e.id, e.src);
+  const n = next as { slides?: { elements?: { id?: string; kind?: string; src?: string }[] }[] };
+  for (const s of n.slides ?? []) for (const e of s.elements ?? []) {
+    if (e.kind === 'image' && e.src === '(picture)') e.src = (e.id && pictures.get(e.id)) || [...pictures.values()][0] || '';
+  }
+  return next;
 }
 
 export async function writeDeckWithAi(brief: string, current: PresentationDeck | null, options: DeckAiOptions): Promise<DeckAiResult> {
   if (!brief.trim()) return { ok: false, error: 'Say what the deck should be.' };
   try {
-    const reply = await completeWithAI({ ...options, system: SYSTEM, prompt: deckAiPrompt(brief, current), maxTokens: 16000 });
+    const reply = await completeWithAI({ ...options, system: DECK_SYSTEM, prompt: deckAiPrompt(brief, current), maxTokens: 20000 });
     if (reply.truncated) return { ok: false, error: 'The reply was cut off before the deck was finished. Try asking for fewer slides.' };
-    const result = normalizeDeck(deckJsonFromReply(reply.text));
+    const result = normalizeDeck(restorePictures(deckJsonFromReply(reply.text), current));
+    if (current?.dataSources && !result.deck.dataSources) result.deck.dataSources = current.dataSources;
     return { ok: true, ...result };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export function backdropAiPrompt(brief: string, theme: DeckTheme, deckName: string): string {
+  return `Presentation: ${deckName}
+Brand colors (reach them through the uniforms): background ${theme.background}, accent ${theme.accent}, second accent ${theme.accent2}, text ${theme.ink}.
+What the background should feel like: ${brief}`;
+}
+
+export type BackdropAiResult = { ok: true; code: string } | { ok: false; error: string; code?: string };
+
+/** A background shader for a brand, compiled before it is returned; one retry with the compiler's message. */
+export async function writeBackdropWithAi(brief: string, theme: DeckTheme, deckName: string, options: DeckAiOptions): Promise<BackdropAiResult> {
+  if (!brief.trim()) return { ok: false, error: 'Describe the background.' };
+  try {
+    let prompt = backdropAiPrompt(brief, theme, deckName);
+    let code = '';
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const reply = await completeWithAI({ ...options, system: SHADER_SYSTEM, prompt, maxTokens: 6000 });
+      code = shaderFromReply(reply.text);
+      const error = checkBackdropShader(code);
+      if (!error) return { ok: true, code };
+      prompt = `${backdropAiPrompt(brief, theme, deckName)}\n\nYour last shader failed:\n${error}\n\nIt was:\n${code}\n\nReply with a corrected shader only.`;
+    }
+    return { ok: false, error: 'The shader did not compile after a second try.', code };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }

@@ -9,11 +9,16 @@
  *   - an iframe in the deck editor, which steps it with postMessage and is
  *     told which element is selected.
  *
- * Animation runs off performance.now() and requestAnimationFrame only, so
- * Render to video, which steps a page's clock frame by frame, records the
- * same builds the audience saw. The area around the slide is transparent.
+ * Behind the slides is one WebGL canvas that draws each slide's backdrop (a
+ * fill or an animated shader in the theme's colors) and cross-fades them
+ * with the slides. Animation runs off performance.now() and
+ * requestAnimationFrame only, so Render to video, which steps a page's clock
+ * frame by frame, records the same builds the audience saw. Around the
+ * slide the page is transparent.
  */
-import { DECK_FONT_STACKS, DECK_TEXT_SIZES, type PresentationDeck } from './deckTypes';
+import { deckFontFaces, deckFontStack, DECK_FONTS } from './deckFonts';
+import { BACKDROP_VERTEX_SOURCE, DECK_SHADERS, SHADER_MAIN, SHADER_PRELUDE, deckShader } from './deckShaders';
+import { DECK_TEXT_SIZES, SOLID_BACKDROP, type DeckBackdrop, type DeckSlide, type PresentationDeck } from './deckTypes';
 
 /** JSON that is safe inside a <script> element. */
 export function scriptSafeJson(value: unknown): string {
@@ -25,44 +30,92 @@ export function scriptSafeJson(value: unknown): string {
     .replace(new RegExp(String.fromCharCode(0x2029), 'g'), '\\u2029');
 }
 
+/** The backdrop a slide shows. */
+export function slideBackdrop(deck: PresentationDeck, slide: DeckSlide): DeckBackdrop {
+  return slide.backdrop ?? deck.theme.backdrop ?? SOLID_BACKDROP;
+}
+
+/** Shader key for a backdrop: a built-in id, or a key for custom code. */
+export function backdropKey(b: DeckBackdrop): string | null {
+  if (b.kind === 'solid') return null;
+  if (b.kind === 'gradient') return 'gradient';
+  if (b.shader === 'custom' && b.code) return `custom-${hashCode(b.code)}`;
+  return deckShader(b.shader) ? b.shader! : null;
+}
+
+function hashCode(value: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < value.length; i++) { h ^= value.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return (h >>> 0).toString(36);
+}
+
+/** Shader code for every backdrop the deck uses, by key. */
+function usedShaders(deck: PresentationDeck): Record<string, string> {
+  const out: Record<string, string> = {};
+  const add = (b: DeckBackdrop | undefined) => {
+    if (!b) return;
+    const key = backdropKey(b);
+    if (!key || out[key]) return;
+    out[key] = key.startsWith('custom-') ? b.code! : deckShader(key)!.code;
+  };
+  add(deck.theme.backdrop);
+  for (const slide of deck.slides) add(slide.backdrop);
+  return out;
+}
+
 const PAGE_STYLE = `
 html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:transparent}
 #stage{position:absolute;overflow:hidden}
+#bg{position:absolute;inset:0;width:100%;height:100%;display:block}
 .slide{position:absolute;inset:0;opacity:0;pointer-events:none}
 .slide.current{pointer-events:auto}
-.el{position:absolute;box-sizing:border-box;display:flex;flex-direction:column;white-space:pre-wrap;overflow-wrap:break-word}
+.el{position:absolute;box-sizing:border-box;display:flex;flex-direction:column;white-space:pre-wrap;overflow-wrap:break-word;will-change:transform,opacity}
 .el.top{justify-content:flex-start}
 .el.middle{justify-content:center}
 .el.picked{outline:calc(var(--u)*0.25) solid rgba(82,120,255,.9);outline-offset:calc(var(--u)*0.4)}
 .editing .el{cursor:pointer}
-.r-title{font-weight:700;line-height:1.04;letter-spacing:-0.015em}
-.r-subtitle{font-weight:400;line-height:1.25}
-.r-body{font-weight:400;line-height:1.4}
+.r-title{font-weight:700;line-height:1.02;letter-spacing:-0.025em}
+.r-subtitle{font-weight:400;line-height:1.3}
+.r-body{font-weight:400;line-height:1.45}
 .r-bullets{font-weight:400;line-height:1.3}
-.r-quote{font-weight:500;line-height:1.18;letter-spacing:-0.01em}
-.r-caption{font-weight:600;letter-spacing:.14em;text-transform:uppercase}
-.line{display:block;position:relative;padding-left:1.1em;margin:0 0 .55em}
-.line::before{content:"";position:absolute;left:0;top:.52em;width:.42em;height:.42em;background:var(--accent)}
-.kpi-value{font-weight:700;line-height:1;letter-spacing:-0.03em;font-variant-numeric:tabular-nums}
-.kpi-label{margin-top:.5em;line-height:1.25}
-.kpi-delta{margin-top:.35em;font-weight:600}
+.r-quote{font-weight:500;line-height:1.15;letter-spacing:-0.015em}
+.r-caption{font-weight:600;letter-spacing:.16em;text-transform:uppercase}
+.grad{-webkit-background-clip:text;background-clip:text;color:transparent!important}
+.w{display:inline-block;will-change:transform,opacity,filter}
+.ch{display:inline}
+.line{display:block;position:relative;padding-left:1.15em;margin:0 0 .6em}
+.line::before{content:"";position:absolute;left:0;top:.5em;width:.42em;height:.42em;border-radius:50%;background:var(--accent)}
+.kpi-value{font-weight:700;line-height:.95;letter-spacing:-0.04em;font-variant-numeric:tabular-nums}
+.kpi-label{margin-top:.55em;line-height:1.25}
+.kpi-delta{margin-top:.4em;font-weight:600}
+.img{position:absolute;inset:0;overflow:hidden}
+.img > div{position:absolute;inset:0;background-position:center;background-repeat:no-repeat;will-change:transform}
+.img > i{position:absolute;inset:0}
+.chart svg{width:100%;height:100%;overflow:visible;display:block}
 `;
 
-// The page's own script. Kept as plain JavaScript in a string: it runs in a
-// page host or an iframe, not in the editor.
+// The page's own script. Plain JavaScript in a string: it runs in a page host
+// or an iframe, not in the editor. No backticks or dollar-brace inside it.
 const PAGE_SCRIPT = String.raw`(function () {
-  var deck = JSON.parse(document.getElementById('deck-data').textContent);
-  var FONTS = JSON.parse(document.getElementById('deck-fonts').textContent);
-  var SIZES = JSON.parse(document.getElementById('deck-sizes').textContent);
+  function json(id) { return JSON.parse(document.getElementById(id).textContent); }
+  var deck = json('deck-data');
+  var FONTS = json('deck-fonts');
+  var SIZES = json('deck-sizes');
+  var GLSL = json('deck-glsl');
   var theme = deck.theme || {};
   var stage = document.getElementById('stage');
+  var canvas = document.getElementById('bg');
   var aspect = (deck.aspect && deck.aspect.width > 0 && deck.aspect.height > 0) ? deck.aspect.width / deck.aspect.height : 16 / 9;
-  var SLIDE_FADE_MS = 450, ENTER_MS = 600, COUNT_MS = 1200, STAGGER_MS = 90;
+  var SLIDE_FADE_MS = 650, STAGGER_MS = 110;
   var editing = window.parent !== window;
   if (editing) document.body.classList.add('editing');
-
-  stage.style.setProperty('--accent', theme.accent || '#5278ff');
-  stage.style.color = theme.ink || '#ffffff';
+  var accent = theme.accent || '#5278ff';
+  var accent2 = theme.accent2 || accent;
+  var ink = theme.ink || '#ffffff';
+  var muted = theme.inkMuted || ink;
+  stage.style.setProperty('--accent', accent);
+  stage.style.color = ink;
+  var unit = 1;
 
   function fit() {
     var w = window.innerWidth, h = window.innerHeight;
@@ -72,28 +125,330 @@ const PAGE_SCRIPT = String.raw`(function () {
     stage.style.height = sh + 'px';
     stage.style.left = ((w - sw) / 2) + 'px';
     stage.style.top = ((h - sh) / 2) + 'px';
-    stage.style.setProperty('--u', (sh / 100) + 'px');
+    unit = sh / 100;
+    stage.style.setProperty('--u', unit + 'px');
+    var scale = Math.min(1, 1920 / Math.max(1, sw)) * 0.85;
+    canvas.width = Math.max(2, Math.round(sw * scale));
+    canvas.height = Math.max(2, Math.round(sh * scale));
   }
   window.addEventListener('resize', fit);
   fit();
 
-  function lines(text) {
-    return String(text || '').split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean);
-  }
-  function formatNumber(value, decimals) {
+  function lines(text) { return String(text || '').split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean); }
+  function fmt(value, decimals) {
     var d = Math.max(0, Math.min(6, decimals | 0));
     return Number(value || 0).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
   }
   function ease(t) { t = Math.max(0, Math.min(1, t)); return 1 - Math.pow(1 - t, 3); }
+  function easeOutBack(t) { t = Math.max(0, Math.min(1, t)); var c = 1.4; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); }
+  function clamp01(t) { return Math.max(0, Math.min(1, t)); }
+  function hexRgb(hex) {
+    var h = String(hex || '').replace('#', '');
+    if (h.length === 3) h = h.split('').map(function (c) { return c + c; }).join('');
+    var n = parseInt(h.slice(0, 6) || '000000', 16);
+    return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+  }
+  function mixHex(a, b, k) {
+    var x = hexRgb(a), y = hexRgb(b);
+    return 'rgb(' + [0, 1, 2].map(function (i) { return Math.round((x[i] + (y[i] - x[i]) * k) * 255); }).join(',') + ')';
+  }
+  var PALETTE = [accent, accent2, mixHex(accent, ink, 0.45), mixHex(accent2, ink, 0.45), muted];
 
-  // Every element (and every revealed bullet line) is an item with the click
-  // it arrives on and how it arrives.
+  // ── Backdrops ─────────────────────────────────────────────────────────
+  var gl = canvas.getContext('webgl2', { premultipliedAlpha: true, alpha: true, antialias: false, preserveDrawingBuffer: false });
+  var programs = {};
+  var quad = null;
+  function program(key) {
+    if (!gl || programs[key] !== undefined) return programs[key];
+    var code = key === '__solid' ? 'vec3 background(vec2 uv, float t) { return uBg; }' : GLSL.shaders[key];
+    programs[key] = null;
+    if (!code) return null;
+    var vs = gl.createShader(gl.VERTEX_SHADER);
+    gl.shaderSource(vs, GLSL.vertex); gl.compileShader(vs);
+    var fs = gl.createShader(gl.FRAGMENT_SHADER);
+    gl.shaderSource(fs, GLSL.prelude + '\n' + code + '\n' + GLSL.main); gl.compileShader(fs);
+    if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) {
+      if (editing) window.parent.postMessage({ ghostDeckShaderError: { key: key, log: gl.getShaderInfoLog(fs) } }, '*');
+      return null;
+    }
+    var p = gl.createProgram();
+    gl.attachShader(p, vs); gl.attachShader(p, fs);
+    gl.bindAttribLocation(p, 0, 'aPos');
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) return null;
+    var u = {};
+    ['uRes', 'uTime', 'uBg', 'uAccent', 'uAccent2', 'uInk', 'uIntensity', 'uVignette', 'uGrain', 'uAlpha', 'uSeeThrough'].forEach(function (n) { u[n] = gl.getUniformLocation(p, n); });
+    programs[key] = { p: p, u: u };
+    return programs[key];
+  }
+  function backdropOf(slide) {
+    var b = slide.backdrop || theme.backdrop || { kind: 'solid', speed: 0, intensity: 1, vignette: 0, grain: 0 };
+    var fill = slide.background || theme.background || 'transparent';
+    return { b: b, key: slide.backdropKey, fill: fill };
+  }
+  function drawBackdrop(bd, alpha, now) {
+    if (!gl || alpha <= 0) return;
+    var see = bd.fill === 'transparent';
+    var key = bd.key;
+    if (!key) { if (see) return; key = '__solid'; }
+    var pr = program(key);
+    if (!pr) { if (see) return; pr = program('__solid'); if (!pr) return; }
+    gl.useProgram(pr.p);
+    gl.uniform2f(pr.u.uRes, canvas.width, canvas.height);
+    gl.uniform1f(pr.u.uTime, (now / 1000) * (bd.b.speed == null ? 0.6 : bd.b.speed));
+    gl.uniform3fv(pr.u.uBg, hexRgb(see ? '#000000' : bd.fill));
+    gl.uniform3fv(pr.u.uAccent, hexRgb(accent));
+    gl.uniform3fv(pr.u.uAccent2, hexRgb(accent2));
+    gl.uniform3fv(pr.u.uInk, hexRgb(ink));
+    gl.uniform1f(pr.u.uIntensity, key === '__solid' ? 1 : (bd.b.intensity == null ? 1 : bd.b.intensity));
+    gl.uniform1f(pr.u.uVignette, key === '__solid' ? 0 : (bd.b.vignette || 0));
+    gl.uniform1f(pr.u.uGrain, key === '__solid' ? 0 : (bd.b.grain || 0));
+    gl.uniform1f(pr.u.uAlpha, alpha);
+    gl.uniform1f(pr.u.uSeeThrough, see ? 1 : 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+  if (gl) {
+    quad = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, quad);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  }
+
+  // ── Text ──────────────────────────────────────────────────────────────
+  function gradientOn(node) {
+    node.style.backgroundImage = 'linear-gradient(100deg, ' + accent + ', ' + accent2 + ')';
+    node.classList.add('grad');
+  }
+  // Words / letters / typewriter: the text as spans, each animated on its own.
+  function splitInto(node, text, how, gradient) {
+    var parts = [];
+    var tokens = how === 'words' ? String(text).split(/(\s+)/) : Array.from(String(text));
+    tokens.forEach(function (tok) {
+      if (!tok) return;
+      if (/^\s+$/.test(tok)) { node.appendChild(document.createTextNode(tok)); return; }
+      var span = document.createElement('span');
+      span.className = how === 'typewriter' ? 'ch' : 'w';
+      span.textContent = tok;
+      if (gradient) gradientOn(span);
+      node.appendChild(span);
+      parts.push(span);
+    });
+    return parts;
+  }
+
+  // ── Charts ────────────────────────────────────────────────────────────
+  var NS = 'http://www.w3.org/2000/svg';
+  function svgEl(name, attrs, parent) {
+    var e = document.createElementNS(NS, name);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+  var gradSerial = 0;
+  function makeChart(el, root) {
+    var r = el.rect;
+    var W = 1000, H = Math.max(120, 1000 * r.h / (r.w * aspect));
+    var U = 10 / (r.w * aspect); // one percent of the slide height, in chart units
+    var svg = svgEl('svg', { viewBox: '0 0 ' + W + ' ' + H, preserveAspectRatio: 'none' }, root);
+    var defs = svgEl('defs', {}, svg);
+    var font = FONTS[theme.bodyFont] || FONTS.sans;
+    var labels = el.labels || [];
+    var series = (el.series || []).filter(function (s) { return s && s.values; });
+    var n = labels.length, m = Math.max(1, series.length);
+    var colors = series.map(function (_s, i) { return PALETTE[i % PALETTE.length]; });
+    var gid = 'g' + (++gradSerial);
+    colors.forEach(function (c, i) {
+      var lg = svgEl('linearGradient', { id: gid + i, x1: 0, y1: 0, x2: 0, y2: 1 }, defs);
+      svgEl('stop', { offset: '0%', 'stop-color': c, 'stop-opacity': 1 }, lg);
+      svgEl('stop', { offset: '100%', 'stop-color': c, 'stop-opacity': 0.55 }, lg);
+      var la = svgEl('linearGradient', { id: gid + 'a' + i, x1: 0, y1: 0, x2: 0, y2: 1 }, defs);
+      svgEl('stop', { offset: '0%', 'stop-color': c, 'stop-opacity': 0.45 }, la);
+      svgEl('stop', { offset: '100%', 'stop-color': c, 'stop-opacity': 0 }, la);
+    });
+    var glow = svgEl('filter', { id: gid + 'glow', x: '-30%', y: '-30%', width: '160%', height: '160%' }, defs);
+    svgEl('feGaussianBlur', { stdDeviation: 1.2 * U, result: 'b' }, glow);
+    var fm = svgEl('feMerge', {}, glow);
+    svgEl('feMergeNode', { in: 'b' }, fm);
+    svgEl('feMergeNode', { in: 'SourceGraphic' }, fm);
+    function label(x, y, text, size, color, anchor, weight) {
+      var t = svgEl('text', { x: x, y: y, 'font-size': size * U, fill: color, 'text-anchor': anchor || 'middle', 'font-family': font, 'font-weight': weight || 500 }, svg);
+      t.textContent = text;
+      return t;
+    }
+    function valueText(v) { return (el.prefix || '') + fmt(v, el.decimals) + (el.suffix || ''); }
+    var hi = typeof el.highlight === 'number' ? el.highlight : -1;
+    function dim(i) { return hi >= 0 && i !== hi ? 0.32 : 1; }
+    var all = []; series.forEach(function (s) { s.values.forEach(function (v) { all.push(Number(v) || 0); }); });
+    var type = el.chartType || 'column';
+    var draw;
+
+    if (type === 'column' || type === 'bar') {
+      var stacked = !!el.stacked && m > 1;
+      var totals = labels.map(function (_l, i) { return series.reduce(function (a, s) { return a + Math.max(0, Number(s.values[i]) || 0); }, 0); });
+      var max = Math.max(1e-9, stacked ? Math.max.apply(null, totals) : Math.max.apply(null, all.concat([0])));
+      var horizontal = type === 'bar';
+      var padTop = 5 * U, padBottom = horizontal ? 0 : 5 * U, padLeft = horizontal ? 0 : 0;
+      var bars = [], values = [];
+      var band = (horizontal ? (H - padTop) : W) / Math.max(1, n);
+      var gap = band * 0.28;
+      var inner = band - gap;
+      var bw = stacked ? inner : inner / m;
+      svgEl('line', horizontal ? { x1: 0, y1: padTop * 0.6, x2: 0, y2: H, stroke: muted, 'stroke-opacity': 0.25, 'stroke-width': 0.15 * U } : { x1: 0, y1: H - padBottom, x2: W, y2: H - padBottom, stroke: muted, 'stroke-opacity': 0.3, 'stroke-width': 0.15 * U }, svg);
+      labels.forEach(function (lab, i) {
+        if (horizontal) label(0, padTop + i * band + gap * 0.5 - 0.8 * U, lab, 2.2, muted, 'start');
+        else label(i * band + band / 2, H - padBottom + 3.4 * U, lab, 2.2, muted);
+        var acc = 0;
+        series.forEach(function (s, k) {
+          var v = Math.max(0, Number(s.values[i]) || 0);
+          var rect = svgEl('rect', { rx: Math.min(bw / 2, 0.8 * U), fill: 'url(#' + gid + k + ')', opacity: dim(i) }, svg);
+          if (hi === i) rect.setAttribute('filter', 'url(#' + gid + 'glow)');
+          bars.push({ rect: rect, i: i, k: k, v: v, base: acc });
+          if (stacked) acc += v;
+        });
+        if (el.showValues !== false) {
+          var vt = label(0, 0, '', 2.5, ink, horizontal ? 'start' : 'middle', 700);
+          vt.setAttribute('opacity', dim(i));
+          values.push({ t: vt, i: i, v: stacked ? totals[i] : Math.max.apply(null, series.map(function (s) { return Number(s.values[i]) || 0; })) });
+        }
+      });
+      var plot = horizontal ? W * 0.86 : H - padTop - padBottom;
+      draw = function (prog) {
+        bars.forEach(function (b) {
+          var p = easeOutBack(clamp01((prog[b.k] || 0) * (1 + n * 0.08) - b.i * 0.08));
+          var len = Math.max(0, b.v / max * plot * p);
+          var base = b.base / max * plot * p;
+          if (horizontal) {
+            var y = padTop + b.i * band + gap * 0.5 + (stacked ? 0 : b.k * bw) + 0.6 * U;
+            b.rect.setAttribute('x', base); b.rect.setAttribute('y', y);
+            b.rect.setAttribute('width', len); b.rect.setAttribute('height', Math.max(0, bw - 1.2 * U));
+          } else {
+            var x = b.i * band + gap / 2 + (stacked ? 0 : b.k * bw);
+            b.rect.setAttribute('x', x + 0.3 * U); b.rect.setAttribute('width', Math.max(0, bw - 0.6 * U));
+            b.rect.setAttribute('y', H - padBottom - base - len); b.rect.setAttribute('height', len);
+          }
+        });
+        values.forEach(function (vv) {
+          var p = clamp01((prog[stacked ? m - 1 : 0] || 0) * (1 + n * 0.08) - vv.i * 0.08);
+          var e = ease(p);
+          vv.t.textContent = p > 0 ? valueText(vv.v * e) : '';
+          if (horizontal) { vv.t.setAttribute('x', vv.v / max * plot * e + 1.2 * U); vv.t.setAttribute('y', padTop + vv.i * band + gap * 0.5 + 0.6 * U + (stacked ? bw : bw * m) / 2 + 0.9 * U); }
+          else { vv.t.setAttribute('x', vv.i * band + band / 2); vv.t.setAttribute('y', H - padBottom - vv.v / max * plot * e - 1.4 * U); }
+        });
+      };
+    } else if (type === 'line' || type === 'area') {
+      var lo = Math.min(0, Math.min.apply(null, all.concat([0]))), hiV = Math.max.apply(null, all.concat([1e-9]));
+      var padT = 6 * U, padB = 5 * U;
+      function px(i) { return n <= 1 ? W / 2 : 2 * U + i * (W - 4 * U) / (n - 1); }
+      function py(v) { return padT + (1 - (v - lo) / (hiV - lo || 1)) * (H - padT - padB); }
+      for (var g = 0; g <= 3; g++) svgEl('line', { x1: 0, x2: W, y1: padT + g * (H - padT - padB) / 3, y2: padT + g * (H - padT - padB) / 3, stroke: muted, 'stroke-opacity': g === 3 ? 0.3 : 0.1, 'stroke-width': 0.12 * U }, svg);
+      var every = Math.max(1, Math.ceil(n / 8));
+      labels.forEach(function (lab, i) { if (i % every === 0 || i === n - 1) label(px(i), H - padB + 3.4 * U, lab, 2.1, muted); });
+      var lines2 = series.map(function (s, k) {
+        var pts = labels.map(function (_l, i) { return [px(i), py(Number(s.values[i]) || 0)]; });
+        var d = 'M' + pts[0][0] + ',' + pts[0][1];
+        for (var i = 0; i < pts.length - 1; i++) {
+          var p0 = pts[Math.max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[Math.min(pts.length - 1, i + 2)];
+          d += ' C' + (p1[0] + (p2[0] - p0[0]) / 6) + ',' + (p1[1] + (p2[1] - p0[1]) / 6) + ' ' + (p2[0] - (p3[0] - p1[0]) / 6) + ',' + (p2[1] - (p3[1] - p1[1]) / 6) + ' ' + p2[0] + ',' + p2[1];
+        }
+        var clip = svgEl('clipPath', { id: gid + 'c' + k }, defs);
+        var clipRect = svgEl('rect', { x: 0, y: 0, width: 0, height: H }, clip);
+        var area = null;
+        if (type === 'area' || series.length === 1) {
+          area = svgEl('path', { d: d + ' L' + pts[pts.length - 1][0] + ',' + (H - padB) + ' L' + pts[0][0] + ',' + (H - padB) + ' Z', fill: 'url(#' + gid + 'a' + k + ')', 'clip-path': 'url(#' + gid + 'c' + k + ')', opacity: type === 'area' ? 1 : 0.6 }, svg);
+        }
+        var path = svgEl('path', { d: d, fill: 'none', stroke: colors[k], 'stroke-width': 0.55 * U, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', filter: k === 0 ? 'url(#' + gid + 'glow)' : '' }, svg);
+        var len = path.getTotalLength ? path.getTotalLength() : W * 2;
+        path.setAttribute('stroke-dasharray', len);
+        var dot = svgEl('circle', { r: 1.1 * U, fill: colors[k], stroke: theme.background === 'transparent' ? '#000' : (theme.background || '#000'), 'stroke-width': 0.4 * U }, svg);
+        var last = Number(s.values[n - 1]) || 0;
+        var tag = el.showValues !== false ? label(0, 0, '', 2.6, colors[k], 'end', 700) : null;
+        return { path: path, len: len, clipRect: clipRect, dot: dot, pts: pts, tag: tag, last: last, area: area };
+      });
+      draw = function (prog) {
+        lines2.forEach(function (l, k) {
+          var p = ease(prog[k] || 0);
+          l.path.setAttribute('stroke-dashoffset', l.len * (1 - p));
+          l.clipRect.setAttribute('width', W * p);
+          var idx = Math.min(l.pts.length - 1, p * (l.pts.length - 1));
+          var a = l.pts[Math.floor(idx)], b = l.pts[Math.ceil(idx)], f = idx - Math.floor(idx);
+          var x = a[0] + (b[0] - a[0]) * f, y = a[1] + (b[1] - a[1]) * f;
+          l.dot.setAttribute('cx', x); l.dot.setAttribute('cy', y);
+          l.dot.setAttribute('opacity', p > 0 ? 1 : 0);
+          if (l.tag) { l.tag.setAttribute('x', x - 1.8 * U); l.tag.setAttribute('y', y - 2 * U); l.tag.textContent = p > 0.02 ? valueText(l.last * p) : ''; }
+        });
+      };
+    } else if (type === 'donut') {
+      var s0 = series[0] || { values: [] };
+      var vals = labels.map(function (_l, i) { return Math.max(0, Number(s0.values[i]) || 0); });
+      var total = vals.reduce(function (a, b) { return a + b; }, 0) || 1;
+      var wide = W / H > 1.5;
+      var R = Math.min(wide ? H * 0.42 : W * 0.3, H * 0.42);
+      var cx = wide ? R + 2 * U : W / 2, cy = wide ? H / 2 : R + 2 * U;
+      var C = 2 * Math.PI * R;
+      svgEl('circle', { cx: cx, cy: cy, r: R, fill: 'none', stroke: muted, 'stroke-opacity': 0.12, 'stroke-width': R * 0.28 }, svg);
+      var start = 0;
+      var segs = vals.map(function (v, i) {
+        var c = svgEl('circle', { cx: cx, cy: cy, r: R, fill: 'none', stroke: PALETTE[i % PALETTE.length], 'stroke-width': R * (hi === i ? 0.34 : 0.28), transform: 'rotate(-90 ' + cx + ' ' + cy + ')', opacity: dim(i) }, svg);
+        if (hi === i) c.setAttribute('filter', 'url(#' + gid + 'glow)');
+        var seg = { c: c, from: start / total * C, len: v / total * C };
+        start += v;
+        return seg;
+      });
+      var big = label(cx, cy + 1.2 * U, '', 5.5, ink, 'middle', 700);
+      var small = label(cx, cy + 4.6 * U, s0.name || '', 2.1, muted);
+      var lx = wide ? cx + R + 6 * U : 2 * U, ly = wide ? cy - (labels.length * 4.2 * U) / 2 + 2 * U : cy + R + 6 * U;
+      labels.forEach(function (lab, i) {
+        var y = ly + i * 4.2 * U;
+        svgEl('rect', { x: lx, y: y - 1.6 * U, width: 1.6 * U, height: 1.6 * U, rx: 0.4 * U, fill: PALETTE[i % PALETTE.length], opacity: dim(i) }, svg);
+        label(lx + 2.6 * U, y, lab, 2.3, ink, 'start', 500).setAttribute('opacity', dim(i));
+        label(Math.min(W, lx + 34 * U), y, Math.round(vals[i] / total * 100) + '%', 2.3, muted, 'end', 600).setAttribute('opacity', dim(i));
+      });
+      draw = function (prog) {
+        var p = ease(prog[0] || 0), sweep = p * C;
+        segs.forEach(function (s) {
+          var shown = Math.max(0, Math.min(s.len, sweep - s.from));
+          s.c.setAttribute('stroke-dasharray', Math.max(0, shown - 0.4 * U) + ' ' + C);
+          s.c.setAttribute('stroke-dashoffset', -s.from);
+        });
+        big.textContent = (el.prefix || '') + fmt(total * p, el.decimals) + (el.suffix || '');
+      };
+    } else {
+      // progress: one track per category
+      var s1 = series[0] || { values: [] };
+      var pvals = labels.map(function (_l, i) { return Number(s1.values[i]) || 0; });
+      var pmax = /%/.test(el.suffix || '') ? 100 : Math.max.apply(null, pvals.concat([1e-9]));
+      var row = H / Math.max(1, n);
+      var tracks = labels.map(function (lab, i) {
+        var y = i * row + row * 0.5;
+        label(0, y - 1.2 * U, lab, 2.4, ink, 'start', 500).setAttribute('opacity', dim(i));
+        var vt = label(W, y - 1.2 * U, '', 2.4, ink, 'end', 700);
+        vt.setAttribute('opacity', dim(i));
+        svgEl('rect', { x: 0, y: y + 0.4 * U, width: W, height: 1.4 * U, rx: 0.7 * U, fill: muted, 'fill-opacity': 0.15 }, svg);
+        var fill = svgEl('rect', { x: 0, y: y + 0.4 * U, width: 0, height: 1.4 * U, rx: 0.7 * U, fill: PALETTE[i === hi ? 1 : 0], opacity: dim(i) }, svg);
+        return { fill: fill, vt: vt, v: pvals[i], i: i };
+      });
+      draw = function (prog) {
+        tracks.forEach(function (t) {
+          var p = ease(clamp01((prog[0] || 0) * (1 + n * 0.1) - t.i * 0.1));
+          t.fill.setAttribute('width', Math.max(0, Math.min(1, t.v / pmax)) * W * p);
+          t.vt.textContent = p > 0 ? valueText(t.v * p) : '';
+        });
+      };
+    }
+    draw(series.map(function () { return 0; }));
+    return { draw: draw, count: series.length };
+  }
+
+  // ── Slides ────────────────────────────────────────────────────────────
   var slides = (deck.slides || []).map(function (slide) {
     var root = document.createElement('div');
     root.className = 'slide';
-    var bg = slide.background || theme.background || 'transparent';
-    root.style.background = bg;
     var items = [];
+    var media = [];
+    var charts = [];
     (slide.elements || []).forEach(function (el) {
       var r = el.rect || { x: 0, y: 0, w: 1, h: 1 };
       var node = document.createElement('div');
@@ -103,68 +458,185 @@ const PAGE_SCRIPT = String.raw`(function () {
       node.style.width = (r.w * 100) + '%';
       node.style.height = (r.h * 100) + '%';
       node.style.textAlign = el.align || 'left';
+      var dur = Math.max(0.1, Math.min(6, el.duration || 0.7)) * 1000;
+      var delay = Math.max(0, Math.min(10, el.delay || 0)) * 1000;
+      var base = { node: node, build: el.build | 0, entrance: el.entrance || 'fade', dur: dur, delay: delay };
       var alignItems = el.align === 'center' ? 'center' : el.align === 'right' ? 'flex-end' : 'flex-start';
       if (el.kind === 'kpi') {
-        node.className = 'el middle kpi';
+        node.className = 'el middle';
         node.style.alignItems = alignItems;
         node.style.fontFamily = FONTS[theme.displayFont] || FONTS.sans;
         var value = document.createElement('div');
         value.className = 'kpi-value';
         value.style.fontSize = 'calc(var(--u) * ' + (el.size || 18) + ')';
+        node.appendChild(value);
         var label = document.createElement('div');
         label.className = 'kpi-label';
         label.style.fontSize = 'calc(var(--u) * 3.2)';
-        label.style.color = theme.inkMuted || theme.ink;
+        label.style.color = muted;
         label.style.fontFamily = FONTS[theme.bodyFont] || FONTS.sans;
         label.textContent = el.label || '';
-        node.appendChild(value);
         node.appendChild(label);
         if (el.delta) {
           var delta = document.createElement('div');
           delta.className = 'kpi-delta';
           delta.style.fontSize = 'calc(var(--u) * 2.8)';
-          delta.style.color = theme.accent;
+          delta.style.color = accent;
           delta.style.fontFamily = FONTS[theme.bodyFont] || FONTS.sans;
           delta.textContent = el.delta;
           node.appendChild(delta);
         }
-        var kpiItem = { node: node, build: el.build | 0, entrance: el.entrance || 'fade', count: el.countUp ? el : null, valueNode: value, kpi: el };
-        value.textContent = (el.prefix || '') + formatNumber(el.value, el.decimals) + (el.suffix || '');
-        items.push(kpiItem);
+        gradientOn(value);
+        base.count = el.countUp ? el : null;
+        base.valueNode = value;
+        base.kpi = el;
+        value.textContent = (el.prefix || '') + fmt(el.value, el.decimals) + (el.suffix || '');
+        if (base.entrance === 'words' || base.entrance === 'letters' || base.entrance === 'typewriter') base.entrance = 'rise';
+        items.push(base);
+      } else if (el.kind === 'image') {
+        node.className = 'el';
+        var box = document.createElement('div');
+        box.className = 'img';
+        box.style.borderRadius = 'calc(var(--u) * ' + (el.radius || 0) + ')';
+        var pic = document.createElement('div');
+        pic.style.backgroundImage = 'url("' + String(el.src || '').replace(/"/g, '%22') + '")';
+        pic.style.backgroundSize = el.fit === 'contain' ? 'contain' : 'cover';
+        box.appendChild(pic);
+        if (el.shade > 0) {
+          var shade = document.createElement('i');
+          shade.style.background = 'linear-gradient(to top, rgba(0,0,0,' + (el.shade * 0.85) + '), rgba(0,0,0,' + (el.shade * 0.15) + '))';
+          box.appendChild(shade);
+        }
+        node.appendChild(box);
+        media.push({ pic: pic, motion: el.motion || 'none' });
+        if (base.entrance === 'words' || base.entrance === 'letters' || base.entrance === 'typewriter') base.entrance = 'zoom';
+        items.push(base);
+      } else if (el.kind === 'chart') {
+        node.className = 'el chart';
+        var ch = makeChart(el, node);
+        base.chart = ch;
+        base.seriesBuild = (el.series || []).map(function (_s, k) { return (el.build | 0) + (el.buildSeries ? k : 0); });
+        base.seriesStart = base.seriesBuild.map(function () { return null; });
+        base.chartDur = Math.max(dur, 1100);
+        if (base.entrance === 'words' || base.entrance === 'letters' || base.entrance === 'typewriter') base.entrance = 'fade';
+        items.push(base);
+        charts.push(base);
       } else {
         var role = el.role || 'body';
-        node.className = 'el r-' + role + ((role === 'title' || role === 'quote' || role === 'subtitle') && slide.layout === 'title' ? ' middle' : ' top');
+        var middle = (role === 'title' || role === 'quote' || role === 'subtitle') && (slide.layout === 'title' || slide.layout === 'statement');
+        node.className = 'el r-' + role + (middle ? ' middle' : ' top');
         node.style.fontSize = 'calc(var(--u) * ' + (el.size || SIZES[role] || 3.6) + ')';
         var display = role === 'title' || role === 'quote';
         node.style.fontFamily = FONTS[display ? theme.displayFont : theme.bodyFont] || FONTS.sans;
-        node.style.color = role === 'caption' ? (theme.accent || theme.ink) : (role === 'subtitle' ? (theme.inkMuted || theme.ink) : (theme.ink || '#fff'));
+        node.style.color = role === 'caption' ? accent : (role === 'subtitle' ? muted : ink);
+        var split = base.entrance === 'words' || base.entrance === 'letters' || base.entrance === 'typewriter';
         if (role === 'bullets') {
           var list = lines(el.text);
-          var own = { node: node, build: el.build | 0, entrance: 'none' };
+          var own = Object.assign({}, base, { entrance: 'none' });
           items.push(own);
           list.forEach(function (text, i) {
             var line = document.createElement('span');
             line.className = 'line';
             line.textContent = text;
             node.appendChild(line);
-            if (el.revealLines) items.push({ node: line, build: (el.build | 0) + i, entrance: el.entrance || 'fade' });
+            if (el.revealLines) items.push(Object.assign({}, base, { node: line, build: (el.build | 0) + i, entrance: split ? 'rise' : base.entrance }));
           });
-          if (!el.revealLines) own.entrance = el.entrance || 'fade';
+          if (!el.revealLines) own.entrance = split ? 'rise' : base.entrance;
+        } else if (split) {
+          if (el.gradient) node.style.color = ink;
+          // One block inside the flex column, so the words flow as a paragraph.
+          var flow = document.createElement('div');
+          node.appendChild(flow);
+          base.parts = splitInto(flow, el.text || '', base.entrance === 'words' ? 'words' : base.entrance, !!el.gradient);
+          items.push(base);
         } else {
           node.textContent = el.text || '';
-          items.push({ node: node, build: el.build | 0, entrance: el.entrance || 'fade' });
+          if (el.gradient) gradientOn(node);
+          items.push(base);
         }
       }
       root.appendChild(node);
     });
     stage.appendChild(root);
-    return { root: root, items: items };
+    return { root: root, items: items, media: media, charts: charts, backdrop: backdropOf(slide), shownAt: 0 };
   });
 
-  // What is on screen, and what was asked for.
+  // ── Entrances ─────────────────────────────────────────────────────────
+  function partStyle(span, p, how) {
+    var e = ease(p);
+    if (how === 'typewriter') { span.style.opacity = p > 0 ? '1' : '0'; return; }
+    span.style.opacity = String(e);
+    span.style.transform = 'translateY(' + ((1 - e) * (how === 'letters' ? 0.35 : 0.45)) + 'em)';
+    span.style.filter = e < 1 ? 'blur(' + ((1 - e) * 0.12) + 'em)' : '';
+  }
+  function style(item, elapsed) {
+    var n = item.node.style;
+    if (item.parts) {
+      var count = item.parts.length;
+      var per = item.entrance === 'letters' ? 28 : item.entrance === 'typewriter' ? Math.max(18, item.dur / Math.max(1, count)) : 85;
+      var span = item.entrance === 'typewriter' ? 1 : item.dur * 0.75;
+      item.parts.forEach(function (s, i) { partStyle(s, elapsed === Infinity ? 1 : (elapsed - i * per) / span, item.entrance); });
+      n.opacity = item.visible ? '1' : '0';
+      return elapsed === Infinity || elapsed >= (count - 1) * per + span;
+    }
+    var p = elapsed === Infinity ? 1 : clamp01(elapsed / item.dur);
+    var e = ease(p);
+    var u = unit;
+    n.opacity = item.visible ? String(item.entrance === 'none' || p >= 1 ? 1 : e) : '0';
+    var t = '', clip = '', filter = '';
+    if (p < 1 && item.visible) {
+      switch (item.entrance) {
+        case 'rise': t = 'translateY(' + ((1 - e) * 5 * u) + 'px)'; break;
+        case 'drop': t = 'translateY(' + (-(1 - e) * 5 * u) + 'px)'; break;
+        case 'slide-left': t = 'translateX(' + ((1 - e) * 9 * u) + 'px)'; break;
+        case 'slide-right': t = 'translateX(' + (-(1 - e) * 9 * u) + 'px)'; break;
+        case 'zoom': t = 'scale(' + (0.86 + 0.14 * easeOutBack(p)) + ')'; break;
+        case 'blur': t = 'scale(' + (1.05 - 0.05 * e) + ')'; filter = 'blur(' + ((1 - e) * 1.8 * u) + 'px)'; break;
+        case 'wipe': clip = 'inset(0 ' + ((1 - e) * 100) + '% 0 0)'; n.opacity = '1'; break;
+        case 'mask': clip = 'inset(' + ((1 - e) * 100) + '% 0 0 0)'; t = 'translateY(' + ((1 - e) * 2.5 * u) + 'px)'; n.opacity = '1'; break;
+      }
+    }
+    n.transform = t; n.clipPath = clip; n.filter = filter;
+    return p >= 1;
+  }
+  function setValue(item, p) {
+    if (!item.count) return;
+    var k = item.kpi;
+    var v = p >= 1 ? k.value : k.value * ease(p);
+    item.valueNode.textContent = (k.prefix || '') + fmt(v, k.decimals) + (k.suffix || '');
+  }
+
+  // Show a slide at a build: items up to it are visible. animateFrom is the
+  // build after which items play their entrance (-1 plays build 0 too, null
+  // shows everything as it ends up).
+  function apply(s, build, now, animateFrom) {
+    var order = 0;
+    s.items.forEach(function (item) {
+      var visible = item.build <= build;
+      item.visible = visible;
+      if (visible && animateFrom !== null && item.build > animateFrom) {
+        item.start = now + item.delay + (item.build === 0 ? (order++) * STAGGER_MS : 0);
+        item.counting = !!item.count;
+        item.node.style.opacity = '0';
+      } else {
+        item.start = null;
+        item.counting = false;
+        style(item, Infinity);
+        setValue(item, 1);
+      }
+      if (item.chart) {
+        item.seriesBuild.forEach(function (b, k) {
+          if (b > build) item.seriesStart[k] = null;
+          else if (animateFrom !== null && b > animateFrom) item.seriesStart[k] = now + item.delay + (b === item.build ? 120 : 0);
+          else item.seriesStart[k] = -Infinity;
+        });
+      }
+    });
+  }
+
   var shown = { slide: -1, build: -1 };
   var wanted = { slide: 0, build: 0, instant: false };
-  var fades = []; // { root, from, to, start }
+  var fade = null; // { from, to, start }
   var picked = null;
 
   function readParams() {
@@ -182,6 +654,7 @@ const PAGE_SCRIPT = String.raw`(function () {
     if (typeof msg.slide === 'number') wanted.slide = msg.slide;
     if (typeof msg.build === 'number') wanted.build = msg.build;
     wanted.instant = !!msg.instant;
+    if (msg.replay) shown = { slide: -1, build: -1 };
     if ('pick' in msg) setPicked(msg.pick);
   });
 
@@ -199,91 +672,69 @@ const PAGE_SCRIPT = String.raw`(function () {
     window.parent.postMessage({ ghostDeckPicked: target ? target.dataset.id : null }, '*');
   });
 
-  function style(item, p) {
-    var e = ease(p);
-    var n = item.node.style;
-    if (item.entrance === 'none' || p >= 1) {
-      n.opacity = item.visible ? '1' : '0';
-      n.transform = '';
-      n.clipPath = '';
-      return;
-    }
-    n.opacity = String(e);
-    n.transform = item.entrance === 'rise' ? 'translateY(calc(var(--u) * ' + ((1 - e) * 4) + '))' : '';
-    n.clipPath = item.entrance === 'wipe' ? 'inset(0 ' + ((1 - e) * 100) + '% 0 0)' : '';
-  }
-
-  function setValue(item, p) {
-    if (!item.count) return;
-    var k = item.kpi;
-    var v = p >= 1 ? k.value : k.value * ease(p);
-    item.valueNode.textContent = (k.prefix || '') + formatNumber(v, k.decimals) + (k.suffix || '');
-  }
-
-  // Show a slide at a build: items up to it are visible. animateFrom is the
-  // build after which items play their entrance (-1 plays build 0 too).
-  function apply(slideIndex, build, now, animateFrom) {
-    var s = slides[slideIndex];
-    if (!s) return;
-    var order = 0;
-    s.items.forEach(function (item) {
-      var visible = item.build <= build;
-      var animate = visible && animateFrom !== null && item.build > animateFrom;
-      item.visible = visible;
-      if (animate) {
-        item.start = now + (item.build === 0 ? (order++) * STAGGER_MS : 0);
-        item.counting = !!item.count;
-      } else {
-        item.start = null;
-        item.counting = false;
-        style(item, 1);
-        setValue(item, 1);
-      }
-    });
-  }
-
   function frame(now) {
     readParams();
-    var target = { slide: Math.max(0, Math.min(slides.length - 1, Math.floor(wanted.slide) || 0)), build: Math.max(0, Math.floor(wanted.build) || 0) };
-    var instant = wanted.instant;
-    if (slides.length && (target.slide !== shown.slide || target.build !== shown.build)) {
-      if (target.slide !== shown.slide) {
-        var forward = target.slide > shown.slide && shown.slide >= 0;
-        var prev = slides[shown.slide];
+    if (slides.length) {
+      var target = { slide: Math.max(0, Math.min(slides.length - 1, Math.floor(wanted.slide) || 0)), build: Math.max(0, Math.floor(wanted.build) || 0) };
+      var instant = wanted.instant;
+      if (target.slide !== shown.slide || target.build !== shown.build) {
         var next = slides[target.slide];
-        slides.forEach(function (s) { if (s !== prev && s !== next) s.root.style.opacity = '0'; });
-        slides.forEach(function (s) { s.root.classList.toggle('current', s === next); });
-        fades = [];
-        if (instant || shown.slide < 0 && !forward) {
-          if (prev) prev.root.style.opacity = '0';
-          next.root.style.opacity = '1';
+        if (target.slide !== shown.slide) {
+          var first = shown.slide < 0;
+          var forward = !first && target.slide > shown.slide;
+          var prev = first ? null : slides[shown.slide];
+          slides.forEach(function (s) { if (s !== prev && s !== next) s.root.style.opacity = '0'; s.root.classList.toggle('current', s === next); });
+          fade = (instant || !prev) ? null : { from: prev, to: next, start: now };
+          if (!fade) {
+            if (prev) prev.root.style.opacity = '0';
+            next.root.style.opacity = '1';
+          }
+          next.shownAt = now;
+          apply(next, target.build, now, instant ? null : (first || forward ? -1 : null));
         } else {
-          if (prev) fades.push({ root: prev, from: 1, to: 0, start: now });
-          fades.push({ root: next.root, from: 0, to: 1, start: now });
+          apply(next, target.build, now, instant || target.build < shown.build ? null : shown.build);
         }
-        apply(target.slide, target.build, now, instant || !forward && shown.slide >= 0 ? null : -1);
-      } else {
-        var back = target.build < shown.build;
-        apply(target.slide, target.build, now, instant || back ? null : shown.build);
+        shown = target;
       }
-      shown = target;
-    }
-    for (var i = fades.length - 1; i >= 0; i--) {
-      var f = fades[i];
-      var root = f.root.root || f.root;
-      var p = ease((now - f.start) / SLIDE_FADE_MS);
-      root.style.opacity = String(f.from + (f.to - f.from) * p);
-      if (p >= 1) fades.splice(i, 1);
-    }
-    var current = slides[shown.slide];
-    if (current) {
-      current.items.forEach(function (item) {
-        if (item.start == null) return;
-        var p = (now - item.start) / ENTER_MS;
-        if (p < 0) { item.node.style.opacity = '0'; return; }
-        style(item, Math.min(1, p));
-        if (item.counting) setValue(item, Math.min(1, (now - item.start) / COUNT_MS));
-        if (p >= 1 && (!item.counting || now - item.start >= COUNT_MS)) { item.start = null; item.counting = false; style(item, 1); setValue(item, 1); }
+      var cur = slides[shown.slide];
+      var fp = 1;
+      if (fade) {
+        fp = ease((now - fade.start) / SLIDE_FADE_MS);
+        fade.from.root.style.opacity = String(1 - fp);
+        fade.to.root.style.opacity = String(fp);
+      }
+      if (gl) {
+        gl.viewport(0, 0, canvas.width, canvas.height);
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        if (fade && fp < 1) drawBackdrop(fade.from.backdrop, 1, now);
+        drawBackdrop(cur.backdrop, fade ? fp : 1, now);
+      } else {
+        cur.root.style.background = cur.backdrop.fill;
+      }
+      if (fade && fp >= 1) { fade.from.root.style.opacity = '0'; fade = null; }
+      cur.items.forEach(function (item) {
+        if (item.start != null) {
+          var el = now - item.start;
+          if (el < 0) item.node.style.opacity = '0';
+          else {
+            var done = style(item, el);
+            if (item.counting) setValue(item, el / 1300);
+            if (done && (!item.counting || el >= 1300)) { item.start = null; item.counting = false; style(item, Infinity); setValue(item, 1); }
+          }
+        }
+        if (item.chart) {
+          var prog = item.seriesStart.map(function (s) { return s == null ? 0 : s === -Infinity ? 1 : clamp01((now - s) / item.chartDur); });
+          item.chart.draw(prog);
+        }
+      });
+      var since = (now - cur.shownAt) / 1000;
+      cur.media.forEach(function (m) {
+        var t = '';
+        if (m.motion === 'drift') t = 'scale(1.1) translate(' + (Math.sin(since * 0.07) * 2.2) + '%, ' + (Math.cos(since * 0.05) * 1.6) + '%)';
+        else if (m.motion === 'push-in') t = 'scale(' + (1 + 0.14 * (1 - Math.exp(-since / 14))) + ')';
+        else if (m.motion === 'pull-out') t = 'scale(' + (1.16 - 0.14 * (1 - Math.exp(-since / 14))) + ')';
+        m.pic.style.transform = t;
       });
     }
     requestAnimationFrame(frame);
@@ -293,18 +744,31 @@ const PAGE_SCRIPT = String.raw`(function () {
 
 /** The complete page for a deck. */
 export function buildDeckPage(deck: PresentationDeck): string {
+  const fonts: Record<string, string> = {};
+  for (const f of DECK_FONTS) fonts[f.id] = deckFontStack(f.id);
+  const glsl = {
+    prelude: SHADER_PRELUDE,
+    main: SHADER_MAIN,
+    vertex: BACKDROP_VERTEX_SOURCE,
+    shaders: usedShaders(deck),
+  };
+  const withKeys = {
+    ...deck,
+    slides: deck.slides.map((slide) => ({ ...slide, backdropKey: backdropKey(slideBackdrop(deck, slide)) })),
+  };
   return [
     '<!doctype html>',
     '<html><head><meta charset="utf-8">',
     '<meta name="ghost-arcade-background" content="transparent">',
     '<meta name="ghost-arcade-deck" content="1">',
     `<title>${escapeHtml(deck.name)}</title>`,
-    `<style>${PAGE_STYLE}</style>`,
+    `<style>${deckFontFaces([deck.theme.displayFont, deck.theme.bodyFont])}\n${PAGE_STYLE}</style>`,
     '</head><body>',
-    '<div id="stage"></div>',
-    `<script type="application/json" id="deck-data">${scriptSafeJson(deck)}</script>`,
-    `<script type="application/json" id="deck-fonts">${scriptSafeJson(DECK_FONT_STACKS)}</script>`,
+    '<div id="stage"><canvas id="bg"></canvas></div>',
+    `<script type="application/json" id="deck-data">${scriptSafeJson(withKeys)}</script>`,
+    `<script type="application/json" id="deck-fonts">${scriptSafeJson(fonts)}</script>`,
     `<script type="application/json" id="deck-sizes">${scriptSafeJson(DECK_TEXT_SIZES)}</script>`,
+    `<script type="application/json" id="deck-glsl">${scriptSafeJson(glsl)}</script>`,
     `<script>${PAGE_SCRIPT}</script>`,
     '</body></html>',
   ].join('\n');
@@ -314,6 +778,9 @@ export function buildDeckPage(deck: PresentationDeck): string {
 export function isDeckPage(html: string | null | undefined): boolean {
   return /<meta name="ghost-arcade-deck" content="1">/.test(String(html ?? ''));
 }
+
+/** Every built-in background, for pickers. */
+export const DECK_BACKDROP_CHOICES = DECK_SHADERS.map((s) => ({ id: s.id, name: s.name }));
 
 function escapeHtml(value: string): string {
   return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));

@@ -77,7 +77,7 @@ describe('normalizeDeck', () => {
       name: 'From a model',
       theme: { id: 'paper', accent: 'red; background:url(x)' },
       slides: [
-        { layout: 'nonsense', elements: [{ kind: 'chart', text: 'Hi', rect: { x: 2, y: -1, w: 5, h: 5 } }, 'oops', { kind: 'kpi', value: '12.5', build: 99 }] },
+        { layout: 'nonsense', elements: [{ kind: 'video', text: 'Hi', rect: { x: 2, y: -1, w: 5, h: 5 } }, 'oops', { kind: 'kpi', value: '12.5', build: 99 }] },
         42,
       ],
     });
@@ -88,7 +88,7 @@ describe('normalizeDeck', () => {
     expect(text).toMatchObject({ kind: 'text', text: 'Hi' });
     expect(text.rect.x).toBeLessThanOrEqual(1);
     expect(kpi).toMatchObject({ kind: 'kpi', value: 12.5, build: 40 });
-    expect(problems.join(' ')).toMatch(/kind "chart"/);
+    expect(problems.join(' ')).toMatch(/kind "video"/);
     expect(problems.join(' ')).toMatch(/slide 2: not an object/);
   });
 
@@ -103,7 +103,7 @@ describe('normalizeDeck', () => {
     expect(normalizeDeck(null).deck.slides.length).toBe(1);
   });
 
-  it('only lets hex colours and transparent through', () => {
+  it('only lets hex colors and transparent through', () => {
     expect(deckColor('#abc', 'x')).toBe('#abc');
     expect(deckColor('transparent', 'x')).toBe('transparent');
     expect(deckColor('red', 'x')).toBe('x');

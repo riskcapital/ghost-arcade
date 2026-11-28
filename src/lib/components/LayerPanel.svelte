@@ -75,7 +75,7 @@
   import { openSketchEditor } from '../sketchEditor/sketchEditorStore';
   import MapSurfaceControls from './MapSurfaceControls.svelte';
   import { interactiveFeatureEnabled } from '../features';
-  import { addDeckLayer, deckEditorLayerId, isDeckLayer, presentingLayerId } from '../presenter/deckLayer';
+  import { addDeckLayer, deckEditorLayerId, deckEditorStartWithTemplates, isDeckLayer, presentingLayerId } from '../presenter/deckLayer';
 
   /** Which non-group layers offer the VJ Source select. See the call site. */
   function layerShowsVJSource(layer: Layer): boolean {
@@ -1068,7 +1068,7 @@
             </button>
             <button
               title="Add a presentation: slides that play on the stage"
-              onclick={() => { const id = addDeckLayer(); showAddLayerMenu = false; if (id) deckEditorLayerId.set(id); }}
+              onclick={() => { const id = addDeckLayer(); showAddLayerMenu = false; if (id) { deckEditorStartWithTemplates.set(true); deckEditorLayerId.set(id); } }}
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <rect x="3" y="4" width="18" height="12" rx="1"/>

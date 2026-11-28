@@ -108,12 +108,13 @@ const TOOLS = [
   {
     name: 'create_deck',
     description:
-      'Add a new deck layer. Give a whole deck (see get_deck_format) or leave it '
-      + 'out for a starter deck. Returns the layer id and anything that had to be fixed.',
+      'Add a new deck layer. Give a whole deck (see get_deck_format), a template id, or '
+      + 'neither for a starter deck. Returns the layer id and anything that had to be fixed.',
     inputSchema: {
       type: 'object',
       properties: {
         name: { type: 'string' },
+        template: { type: 'string', description: 'Start from a template id (list_deck_templates) instead of a deck.' },
         deck: { type: 'object', description: 'A complete deck, as get_deck_format describes.' },
       },
     },
@@ -149,6 +150,59 @@ const TOOLS = [
       type: 'object',
       properties: { layerId: { type: 'string' }, slide: { type: 'number', description: 'Counted from 1.' } },
       required: ['layerId', 'slide'],
+    },
+  },
+  {
+    name: 'list_deck_templates',
+    description: 'Ready-made decks (keynote, launch, investor update, data story, …) to start from with create_deck.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'get_background_shader_rules',
+    description:
+      'How to write an animated slide background in GLSL that follows the deck\'s brand colours, '
+      + 'with the built-in backgrounds and an example. Read it before writing a custom background.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'check_background_shader',
+    description: 'Compile a custom background shader and get the compiler\'s errors, before setting it.',
+    inputSchema: {
+      type: 'object',
+      properties: { code: { type: 'string', description: 'GLSL defining vec3 background(vec2 uv, float t).' } },
+      required: ['code'],
+    },
+  },
+  {
+    name: 'set_deck_background',
+    description:
+      'Set the animated background of a whole deck, or of one slide: a built-in shader by id, '
+      + 'or { "kind": "shader", "shader": "custom", "code": "…" } (it is compiled first), or { "kind": "solid" }.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        layerId: { type: 'string' },
+        slide: { type: 'number', description: 'Counted from 1. Leave out for the whole deck.' },
+        backdrop: { type: 'object', description: '{ kind, shader, code, speed 0..2, intensity 0..1, vignette 0..1, grain 0..1 }' },
+      },
+      required: ['layerId', 'backdrop'],
+    },
+  },
+  {
+    name: 'add_deck_chart',
+    description:
+      'Turn a table into a chart on a slide: the best chart type is chosen (or give chartType), the '
+      + 'largest value highlighted, and a one-line insight returned to use as a title.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        layerId: { type: 'string' },
+        slide: { type: 'number', description: 'Counted from 1.' },
+        table: { type: 'array', description: 'Rows of cells; first row headers, first column labels.', items: { type: 'array' } },
+        title: { type: 'string' },
+        chartType: { type: 'string', enum: ['column', 'bar', 'line', 'area', 'donut', 'progress'] },
+      },
+      required: ['layerId', 'slide', 'table'],
     },
   },
 ];

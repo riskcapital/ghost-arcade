@@ -16,17 +16,36 @@ export const DECK_VERSION = 1;
 export type DeckLayoutId =
   | 'title'
   | 'section'
+  | 'statement'
   | 'bullets'
+  | 'agenda'
   | 'split'
+  | 'image-left'
+  | 'image-full'
   | 'kpi'
   | 'kpi-row'
+  | 'chart'
+  | 'chart-insight'
   | 'quote'
   | 'blank';
 
 export type DeckTextRole = 'title' | 'subtitle' | 'body' | 'bullets' | 'quote' | 'caption';
 
 /** How an element arrives when its build step is reached. */
-export type DeckEntrance = 'none' | 'fade' | 'rise' | 'wipe';
+export type DeckEntrance =
+  | 'none'
+  | 'fade'
+  | 'rise'
+  | 'drop'
+  | 'slide-left'
+  | 'slide-right'
+  | 'zoom'
+  | 'blur'
+  | 'wipe'
+  | 'mask'
+  | 'words'
+  | 'letters'
+  | 'typewriter';
 
 export type DeckAlign = 'left' | 'center' | 'right';
 
@@ -38,6 +57,10 @@ interface DeckElementBase {
   /** 0: shown when the slide opens. 1, 2, …: shown on that click. */
   build: number;
   entrance: DeckEntrance;
+  /** Entrance length in seconds (default 0.7). */
+  duration?: number;
+  /** Seconds after its click before it starts. */
+  delay?: number;
 }
 
 export interface DeckTextElement extends DeckElementBase {
@@ -50,6 +73,8 @@ export interface DeckTextElement extends DeckElementBase {
   size?: number;
   /** Bullets: each line is its own click after the first. */
   revealLines?: boolean;
+  /** Fill the text with the theme's accent-to-ink gradient. */
+  gradient?: boolean;
 }
 
 export interface DeckKpiElement extends DeckElementBase {
@@ -64,11 +89,73 @@ export interface DeckKpiElement extends DeckElementBase {
   /** Count up from zero when it arrives. */
   countUp: boolean;
   align: DeckAlign;
+  /** Number size, percent of slide height (default 18). */
+  size?: number;
 }
 
-export type DeckElement = DeckTextElement | DeckKpiElement;
+/** How a picture moves while its slide is up. */
+export type DeckImageMotion = 'none' | 'drift' | 'push-in' | 'pull-out';
 
-export type DeckFont = 'sans' | 'serif' | 'mono' | 'condensed';
+export interface DeckImageElement extends DeckElementBase {
+  kind: 'image';
+  /** A data: URL (pictures are kept in the deck, resized on the way in). */
+  src: string;
+  fit: 'cover' | 'contain';
+  /** Corner radius, percent of slide height. */
+  radius: number;
+  motion: DeckImageMotion;
+  /** Shade the picture so text over it reads. 0..1. */
+  shade: number;
+}
+
+export type DeckChartType = 'column' | 'bar' | 'line' | 'area' | 'donut' | 'progress';
+
+export interface DeckChartSeries { name: string; values: number[] }
+
+export interface DeckChartElement extends DeckElementBase {
+  kind: 'chart';
+  chartType: DeckChartType;
+  labels: string[];
+  series: DeckChartSeries[];
+  /** Where the numbers come from, so they can be fetched again. */
+  binding?: { sourceId: string; sheet: string; range: string };
+  /** A category to light up; the rest dim. -1 for none. */
+  highlight: number;
+  showValues: boolean;
+  prefix: string;
+  suffix: string;
+  decimals: number;
+  /** Stack the series instead of side by side (column, bar, area). */
+  stacked: boolean;
+  /** Each series arrives on its own click after the first. */
+  buildSeries: boolean;
+}
+
+export type DeckElement = DeckTextElement | DeckKpiElement | DeckImageElement | DeckChartElement;
+
+/** Typefaces bundled with the app (deckFonts.ts). */
+export type DeckFont = 'sans' | 'satoshi' | 'cabinet' | 'general' | 'switzer' | 'sora' | 'grotesk' | 'outfit' | 'manrope' | 'condensed' | 'mono' | 'serif';
+
+/**
+ * What is drawn behind a slide's content: a flat fill, a gradient, or an
+ * animated shader. Shaders are colored from the theme, so one background
+ * suits any brand.
+ */
+export interface DeckBackdrop {
+  kind: 'solid' | 'gradient' | 'shader';
+  /** Built-in shader id (deckShaders.ts), or 'custom' for `code`. */
+  shader?: string;
+  /** A custom shader's GLSL: the body of vec3 background(vec2 uv, float t). */
+  code?: string;
+  /** 0..2, how fast it moves. */
+  speed: number;
+  /** 0..1, how strong it is against the slide fill. */
+  intensity: number;
+  /** Darken toward the edges so text stays readable. 0..1. */
+  vignette: number;
+  /** Film grain. 0..1. */
+  grain: number;
+}
 
 export interface DeckTheme {
   id: string;
@@ -78,8 +165,12 @@ export interface DeckTheme {
   ink: string;
   inkMuted: string;
   accent: string;
+  /** Second brand color, used by backgrounds and charts. */
+  accent2: string;
   displayFont: DeckFont;
   bodyFont: DeckFont;
+  /** The deck's default backdrop. */
+  backdrop?: DeckBackdrop;
 }
 
 export interface DeckSlide {
@@ -89,7 +180,18 @@ export interface DeckSlide {
   notes: string;
   /** Overrides the theme's fill for this slide. */
   background?: string;
+  /** Overrides the theme's backdrop for this slide. */
+  backdrop?: DeckBackdrop;
   elements: DeckElement[];
+}
+
+/** A table brought in from a spreadsheet: sheet name to rows of cells. */
+export interface DeckDataSource {
+  id: string;
+  name: string;
+  kind: 'csv' | 'xlsx' | 'paste';
+  sheets: Record<string, (string | number | null)[][]>;
+  importedAt: string;
 }
 
 export interface PresentationDeck {
@@ -99,24 +201,31 @@ export interface PresentationDeck {
   aspect: { width: number; height: number };
   theme: DeckTheme;
   slides: DeckSlide[];
+  dataSources?: DeckDataSource[];
 }
 
 /** Where a deck is: which slide, and how many clicks into it. */
 export interface DeckStep { slide: number; build: number }
 
-export const DECK_THEMES: readonly DeckTheme[] = [
-  { id: 'night', name: 'Night', background: '#0b0b0d', ink: '#f2efe9', inkMuted: '#a29d94', accent: '#5278ff', displayFont: 'sans', bodyFont: 'sans' },
-  { id: 'paper', name: 'Paper', background: '#f6f3ee', ink: '#1a1917', inkMuted: '#6b665e', accent: '#2f55e6', displayFont: 'serif', bodyFont: 'sans' },
-  { id: 'stage', name: 'Over the stage', background: 'transparent', ink: '#ffffff', inkMuted: '#d6d2ca', accent: '#8aa2ff', displayFont: 'condensed', bodyFont: 'sans' },
-  { id: 'mono', name: 'Terminal', background: '#050505', ink: '#e8e8e8', inkMuted: '#8c8c8c', accent: '#d6ff5c', displayFont: 'mono', bodyFont: 'mono' },
-];
+function shaderBackdrop(shader: string, intensity = 1, extra: Partial<DeckBackdrop> = {}): DeckBackdrop {
+  return { kind: 'shader', shader, speed: 0.6, intensity, vignette: 0.35, grain: 0.25, ...extra };
+}
 
-export const DECK_FONT_STACKS: Record<DeckFont, string> = {
-  sans: '"Inter", "Segoe UI", "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif',
-  serif: '"Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman", serif',
-  mono: '"JetBrains Mono", "SF Mono", Menlo, Consolas, "Courier New", monospace',
-  condensed: '"Bahnschrift Condensed", "Arial Narrow", "Helvetica Neue Condensed", "Roboto Condensed", sans-serif',
-};
+export const SOLID_BACKDROP: DeckBackdrop = { kind: 'solid', speed: 0, intensity: 1, vignette: 0, grain: 0 };
+
+export const DECK_THEMES: readonly DeckTheme[] = [
+  { id: 'midnight', name: 'Midnight', background: '#07080c', ink: '#f4f2ee', inkMuted: '#9a978f', accent: '#5278ff', accent2: '#b36bff', displayFont: 'cabinet', bodyFont: 'satoshi', backdrop: shaderBackdrop('glow', 0.9) },
+  { id: 'aurora', name: 'Aurora', background: '#050a12', ink: '#eef6ff', inkMuted: '#8ba0b8', accent: '#3cf2c5', accent2: '#6a5cff', displayFont: 'general', bodyFont: 'general', backdrop: shaderBackdrop('aurora', 1) },
+  { id: 'ember', name: 'Ember silk', background: '#120806', ink: '#fff4ec', inkMuted: '#c8a99a', accent: '#ff6a3d', accent2: '#ffb347', displayFont: 'sora', bodyFont: 'manrope', backdrop: shaderBackdrop('silk', 0.75) },
+  { id: 'chrome', name: 'Liquid chrome', background: '#0b0d10', ink: '#ffffff', inkMuted: '#a8b0bb', accent: '#8fb8ff', accent2: '#ff9ad5', displayFont: 'outfit', bodyFont: 'outfit', backdrop: shaderBackdrop('liquid', 0.55, { vignette: 0.55 }) },
+  { id: 'neon', name: 'Neon grid', background: '#07020f', ink: '#f7f0ff', inkMuted: '#a796c2', accent: '#ff3fa4', accent2: '#4af0ff', displayFont: 'condensed', bodyFont: 'grotesk', backdrop: shaderBackdrop('horizon', 1, { speed: 0.4 }) },
+  { id: 'executive', name: 'Executive', background: '#0c1220', ink: '#f3f5f9', inkMuted: '#94a0b8', accent: '#d4af6a', accent2: '#5b7cfa', displayFont: 'serif', bodyFont: 'switzer', backdrop: shaderBackdrop('beams', 0.6) },
+  { id: 'forest', name: 'Forest', background: '#06100c', ink: '#eef5ef', inkMuted: '#93a89a', accent: '#58e08f', accent2: '#c8f169', displayFont: 'sora', bodyFont: 'satoshi', backdrop: shaderBackdrop('smoke', 0.8) },
+  { id: 'terminal', name: 'Terminal', background: '#050505', ink: '#ececec', inkMuted: '#8c8c8c', accent: '#d6ff5c', accent2: '#5cffb0', displayFont: 'mono', bodyFont: 'mono', backdrop: shaderBackdrop('contours', 0.55, { grain: 0.35, vignette: 0.5 }) },
+  { id: 'studio', name: 'Studio light', background: '#f7f8fb', ink: '#0f1222', inkMuted: '#5d6378', accent: '#4b5bff', accent2: '#00c2a8', displayFont: 'cabinet', bodyFont: 'general', backdrop: shaderBackdrop('mesh', 0.35, { vignette: 0, grain: 0.1 }) },
+  { id: 'paper', name: 'Paper', background: '#f5f2ec', ink: '#18171a', inkMuted: '#6b665e', accent: '#2f55e6', accent2: '#e8613c', displayFont: 'serif', bodyFont: 'switzer', backdrop: { ...SOLID_BACKDROP } },
+  { id: 'stage', name: 'Over the stage', background: 'transparent', ink: '#ffffff', inkMuted: '#ddd8d0', accent: '#8aa2ff', accent2: '#ff7ad9', displayFont: 'condensed', bodyFont: 'sans', backdrop: { ...SOLID_BACKDROP } },
+];
 
 /** Default text sizes, percent of slide height. */
 export const DECK_TEXT_SIZES: Record<DeckTextRole, number> = {

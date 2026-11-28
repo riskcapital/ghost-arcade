@@ -5,14 +5,20 @@
  * the deck shows are reported, so a model can be told what it got wrong.
  */
 import { createSlide } from './deckLayouts';
+import { DECK_FONT_IDS } from './deckFonts';
+import { deckShader, lintBackdropShader } from './deckShaders';
 import {
   DECK_THEMES,
   DECK_VERSION,
   newDeckId,
   type DeckAlign,
+  type DeckBackdrop,
+  type DeckChartType,
+  type DeckDataSource,
   type DeckElement,
   type DeckEntrance,
   type DeckFont,
+  type DeckImageMotion,
   type DeckLayoutId,
   type DeckRect,
   type DeckSlide,
@@ -21,13 +27,25 @@ import {
   type PresentationDeck,
 } from './deckTypes';
 
-const LAYOUTS: readonly DeckLayoutId[] = ['title', 'section', 'bullets', 'split', 'kpi', 'kpi-row', 'quote', 'blank'];
+const LAYOUTS: readonly DeckLayoutId[] = ['title', 'section', 'statement', 'bullets', 'agenda', 'split', 'image-left', 'image-full', 'kpi', 'kpi-row', 'chart', 'chart-insight', 'quote', 'blank'];
 const ROLES: readonly DeckTextRole[] = ['title', 'subtitle', 'body', 'bullets', 'quote', 'caption'];
-const ENTRANCES: readonly DeckEntrance[] = ['none', 'fade', 'rise', 'wipe'];
+const ENTRANCES: readonly DeckEntrance[] = ['none', 'fade', 'rise', 'drop', 'slide-left', 'slide-right', 'zoom', 'blur', 'wipe', 'mask', 'words', 'letters', 'typewriter'];
 const ALIGNS: readonly DeckAlign[] = ['left', 'center', 'right'];
-const FONTS: readonly DeckFont[] = ['sans', 'serif', 'mono', 'condensed'];
+const CHARTS: readonly DeckChartType[] = ['column', 'bar', 'line', 'area', 'donut', 'progress'];
+const MOTIONS: readonly DeckImageMotion[] = ['none', 'drift', 'push-in', 'pull-out'];
 
-export const DECK_LIMITS = { slides: 200, elements: 24, text: 4000, builds: 40 } as const;
+export const DECK_LIMITS = {
+  slides: 200,
+  elements: 24,
+  text: 4000,
+  builds: 40,
+  categories: 60,
+  series: 6,
+  imageBytes: 8_000_000,
+  sources: 12,
+  sheetRows: 500,
+  sheetCols: 60,
+} as const;
 
 export interface DeckNormalizeResult { deck: PresentationDeck; problems: string[] }
 
@@ -46,12 +64,20 @@ const id = (v: unknown, prefix: string, used: Set<string>) => {
   return value;
 };
 
-/** A CSS colour the page may use: #rgb, #rrggbb, #rrggbbaa or 'transparent'. */
+/** A CSS color the page may use: #rgb, #rrggbb, #rrggbbaa or 'transparent'. */
 export function deckColor(v: unknown, fallback: string): string {
   if (typeof v !== 'string') return fallback;
   const value = v.trim();
   if (value === 'transparent') return value;
   return /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(value) ? value : fallback;
+}
+
+/** A picture the page may show: an inline image only, never a link. */
+export function deckImageSource(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  if (v.length > DECK_LIMITS.imageBytes * 1.4) return null;
+  // SVG only ever shows as a CSS background, where its scripts do not run.
+  return /^data:image\/(png|jpeg|webp|gif|avif|svg\+xml);base64,[A-Za-z0-9+/=]+$/.test(v) ? v : null;
 }
 
 function rect(v: unknown, problems: string[], where: string): DeckRect {
@@ -64,6 +90,43 @@ function rect(v: unknown, problems: string[], where: string): DeckRect {
   return { x, y, w: num(v.w, 0.84, 0.01, 1 - x || 0.01), h: num(v.h, 0.2, 0.01, 1 - y || 0.01) };
 }
 
+export function normalizeBackdrop(raw: unknown, problems: string[], where: string): DeckBackdrop | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (!isObject(raw)) {
+    problems.push(`${where}: backdrop is not an object, dropped`);
+    return undefined;
+  }
+  const base = {
+    speed: num(raw.speed, 0.6, 0, 2),
+    intensity: num(raw.intensity, 1, 0, 1),
+    vignette: num(raw.vignette, 0.35, 0, 1),
+    grain: num(raw.grain, 0.2, 0, 1),
+  };
+  if (raw.kind === 'solid') return { kind: 'solid', ...base };
+  if (raw.kind === 'gradient') return { kind: 'gradient', ...base };
+  if (raw.shader === 'custom' || (typeof raw.code === 'string' && !raw.shader)) {
+    const code = str(raw.code, '', 12000);
+    const lint = lintBackdropShader(code);
+    if (lint) {
+      problems.push(`${where}: custom shader rejected (${lint}); used a plain fill`);
+      return { kind: 'solid', ...base };
+    }
+    return { kind: 'shader', shader: 'custom', code, ...base };
+  }
+  if (!deckShader(String(raw.shader ?? ''))) {
+    problems.push(`${where}: no background called "${String(raw.shader)}"; used a plain fill`);
+    return { kind: 'solid', ...base };
+  }
+  return { kind: 'shader', shader: String(raw.shader), ...base };
+}
+
+function timing(raw: Raw) {
+  const out: { duration?: number; delay?: number } = {};
+  if (raw.duration !== undefined) out.duration = num(raw.duration, 0.7, 0.1, 6);
+  if (raw.delay !== undefined) out.delay = num(raw.delay, 0, 0, 10);
+  return out;
+}
+
 function element(raw: unknown, problems: string[], where: string, used: Set<string>): DeckElement | null {
   if (!isObject(raw)) {
     problems.push(`${where}: not an object, dropped`);
@@ -74,6 +137,7 @@ function element(raw: unknown, problems: string[], where: string, used: Set<stri
     rect: rect(raw.rect, problems, where),
     build: Math.round(num(raw.build, 0, 0, DECK_LIMITS.builds)),
     entrance: pick(raw.entrance, ENTRANCES, 'fade'),
+    ...timing(raw),
   };
   if (raw.kind === 'kpi') {
     return {
@@ -87,9 +151,54 @@ function element(raw: unknown, problems: string[], where: string, used: Set<stri
       delta: str(raw.delta, '', 200),
       countUp: raw.countUp !== false,
       align: pick(raw.align, ALIGNS, 'left'),
+      ...(raw.size !== undefined ? { size: num(raw.size, 18, 4, 60) } : {}),
     };
   }
-  if (raw.kind !== 'text') problems.push(`${where}: kind "${String(raw.kind)}" is not text or kpi, kept as text`);
+  if (raw.kind === 'image') {
+    const src = deckImageSource(raw.src);
+    if (!src) {
+      problems.push(`${where}: picture must be an inline data:image URL; dropped`);
+      return null;
+    }
+    return {
+      ...base,
+      kind: 'image',
+      src,
+      fit: raw.fit === 'contain' ? 'contain' : 'cover',
+      radius: num(raw.radius, 0, 0, 20),
+      motion: pick(raw.motion, MOTIONS, 'none'),
+      shade: num(raw.shade, 0, 0, 1),
+    };
+  }
+  if (raw.kind === 'chart') {
+    const labels = (Array.isArray(raw.labels) ? raw.labels : []).slice(0, DECK_LIMITS.categories).map((l) => str(l, '', 60));
+    const series = (Array.isArray(raw.series) ? raw.series : []).slice(0, DECK_LIMITS.series).flatMap((s, i) => {
+      if (!isObject(s)) return [];
+      const values = (Array.isArray(s.values) ? s.values : []).slice(0, labels.length).map((v) => num(v, 0, -1e15, 1e15));
+      while (values.length < labels.length) values.push(0);
+      return [{ name: str(s.name, `Series ${i + 1}`, 80), values }];
+    });
+    if (!labels.length || !series.length) problems.push(`${where}: chart has no labels or series`);
+    const binding = isObject(raw.binding) && typeof raw.binding.sourceId === 'string'
+      ? { sourceId: str(raw.binding.sourceId, '', 64), sheet: str(raw.binding.sheet, '', 80), range: str(raw.binding.range, '', 40) }
+      : undefined;
+    return {
+      ...base,
+      kind: 'chart',
+      chartType: pick(raw.chartType, CHARTS, 'column'),
+      labels,
+      series,
+      ...(binding ? { binding } : {}),
+      highlight: Math.round(num(raw.highlight, -1, -1, DECK_LIMITS.categories)),
+      showValues: raw.showValues !== false,
+      prefix: str(raw.prefix, '', 8),
+      suffix: str(raw.suffix, '', 8),
+      decimals: Math.round(num(raw.decimals, 0, 0, 6)),
+      stacked: raw.stacked === true,
+      buildSeries: raw.buildSeries === true,
+    };
+  }
+  if (raw.kind !== 'text') problems.push(`${where}: kind "${String(raw.kind)}" is not text, kpi, image or chart; kept as text`);
   const role = pick(raw.role, ROLES, 'body');
   const size = raw.size === undefined ? undefined : num(raw.size, 4, 1, 40);
   return {
@@ -100,12 +209,14 @@ function element(raw: unknown, problems: string[], where: string, used: Set<stri
     align: pick(raw.align, ALIGNS, 'left'),
     ...(size !== undefined ? { size } : {}),
     ...(role === 'bullets' && raw.revealLines === true ? { revealLines: true } : {}),
+    ...(raw.gradient === true ? { gradient: true } : {}),
   };
 }
 
-function theme(raw: unknown): DeckTheme {
+function theme(raw: unknown, problems: string[]): DeckTheme {
   const preset = DECK_THEMES.find((t) => isObject(raw) && t.id === raw.id) ?? DECK_THEMES[0];
-  if (!isObject(raw)) return { ...preset };
+  if (!isObject(raw)) return structuredClone(preset);
+  const backdrop = raw.backdrop === undefined ? preset.backdrop : normalizeBackdrop(raw.backdrop, problems, 'theme');
   return {
     id: str(raw.id, preset.id, 40),
     name: str(raw.name, preset.name, 60),
@@ -113,9 +224,37 @@ function theme(raw: unknown): DeckTheme {
     ink: deckColor(raw.ink, preset.ink),
     inkMuted: deckColor(raw.inkMuted, preset.inkMuted),
     accent: deckColor(raw.accent, preset.accent),
-    displayFont: pick(raw.displayFont, FONTS, preset.displayFont),
-    bodyFont: pick(raw.bodyFont, FONTS, preset.bodyFont),
+    accent2: deckColor(raw.accent2, preset.accent2),
+    displayFont: pick(raw.displayFont, DECK_FONT_IDS as readonly DeckFont[], preset.displayFont),
+    bodyFont: pick(raw.bodyFont, DECK_FONT_IDS as readonly DeckFont[], preset.bodyFont),
+    ...(backdrop ? { backdrop: structuredClone(backdrop) } : {}),
   };
+}
+
+function dataSources(raw: unknown, problems: string[]): DeckDataSource[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const used = new Set<string>();
+  return raw.slice(0, DECK_LIMITS.sources).flatMap((s): DeckDataSource[] => {
+    if (!isObject(s) || !isObject(s.sheets)) return [];
+    const sheets: DeckDataSource['sheets'] = {};
+    for (const [name, rows] of Object.entries(s.sheets).slice(0, 16)) {
+      if (!Array.isArray(rows)) continue;
+      sheets[str(name, 'Sheet', 80)] = rows.slice(0, DECK_LIMITS.sheetRows).map((row) => (Array.isArray(row) ? row : []).slice(0, DECK_LIMITS.sheetCols).map((cell) => (
+        typeof cell === 'number' && Number.isFinite(cell) ? cell : cell === null || cell === undefined ? null : str(cell, '', 400)
+      )));
+    }
+    if (!Object.keys(sheets).length) {
+      problems.push('a data source had no sheets; dropped');
+      return [];
+    }
+    return [{
+      id: id(s.id, 'data', used),
+      name: str(s.name, 'Data', 120),
+      kind: s.kind === 'xlsx' || s.kind === 'csv' ? s.kind : 'paste',
+      sheets,
+      importedAt: str(s.importedAt, new Date().toISOString(), 40),
+    }];
+  });
 }
 
 export function normalizeDeck(raw: unknown): DeckNormalizeResult {
@@ -134,24 +273,28 @@ export function normalizeDeck(raw: unknown): DeckNormalizeResult {
     const rawElements = Array.isArray(s.elements) ? s.elements : [];
     if (rawElements.length > DECK_LIMITS.elements) problems.push(`slide ${i + 1}: more than ${DECK_LIMITS.elements} elements, the rest dropped`);
     const background = s.background === undefined ? undefined : deckColor(s.background, '');
+    const backdrop = normalizeBackdrop(s.backdrop, problems, `slide ${i + 1}`);
     return [{
       id: id(s.id, 'slide', slideIds),
       layout: pick(s.layout, LAYOUTS, 'blank'),
       notes: str(s.notes),
       ...(background ? { background } : {}),
+      ...(backdrop ? { backdrop } : {}),
       elements: rawElements.slice(0, DECK_LIMITS.elements)
         .map((e, j) => element(e, problems, `slide ${i + 1} element ${j + 1}`, elementIds))
         .filter((e): e is DeckElement => !!e),
     }];
   });
   const aspect = isObject(input.aspect) ? input.aspect : {};
+  const sources = dataSources(input.dataSources, problems);
   return {
     deck: {
       version: DECK_VERSION,
       name: str(input.name, 'Presentation', 120) || 'Presentation',
       aspect: { width: Math.round(num(aspect.width, 1920, 160, 16384)), height: Math.round(num(aspect.height, 1080, 90, 16384)) },
-      theme: theme(input.theme),
+      theme: theme(input.theme, problems),
       slides: slides.length ? slides : [createSlide('title')],
+      ...(sources && sources.length ? { dataSources: sources } : {}),
     },
     problems,
   };

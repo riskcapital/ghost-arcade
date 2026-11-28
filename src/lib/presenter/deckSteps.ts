@@ -10,6 +10,7 @@ import type { DeckElement, DeckSlide, DeckStep, PresentationDeck } from './deckT
 /** The last click this element's content uses. */
 export function elementLastBuild(el: DeckElement): number {
   if (el.kind === 'text' && el.revealLines) return el.build + Math.max(0, splitLines(el.text).length - 1);
+  if (el.kind === 'chart' && el.buildSeries) return el.build + Math.max(0, el.series.length - 1);
   return el.build;
 }
 

@@ -1,0 +1,95 @@
+<script lang="ts">
+  /** Stage Presenter: the deck's look. A theme, the brand's colors, two typefaces and the background every slide uses. */
+  import { DECK_THEMES, type PresentationDeck } from '../../presenter/deckTypes';
+  import { DECK_FONTS } from '../../presenter/deckFonts';
+  import DeckBackdropPicker from './DeckBackdropPicker.svelte';
+
+  interface Props {
+    deck: PresentationDeck;
+    previewError?: string;
+    onchange: () => void;
+  }
+  let { deck = $bindable(), previewError = '', onchange }: Props = $props();
+
+  const COLORS: [keyof PresentationDeck['theme'], string][] = [
+    ['background', 'Slide fill'],
+    ['ink', 'Text'],
+    ['inkMuted', 'Quiet text'],
+    ['accent', 'Brand color'],
+    ['accent2', 'Second color'],
+  ];
+
+  function applyTheme(id: string) {
+    const preset = DECK_THEMES.find((t) => t.id === id);
+    if (!preset) return;
+    deck.theme = structuredClone(preset);
+    onchange();
+  }
+  function setColor(key: keyof PresentationDeck['theme'], value: string) {
+    (deck.theme as unknown as Record<string, unknown>)[key] = value;
+    onchange();
+  }
+</script>
+
+<div class="dk-section">
+  <h3>Theme</h3>
+  <div class="themes">
+    {#each DECK_THEMES as t (t.id)}
+      <button class="theme" class:active={deck.theme.id === t.id} onclick={() => applyTheme(t.id)} title={t.name}
+        style="background:{t.background === 'transparent' ? 'repeating-conic-gradient(#222 0 25%, #2c2c2c 0 50%) 0 0 / 12px 12px' : t.background}">
+        <i style="background:{t.accent}"></i><i style="background:{t.accent2}"></i>
+        <span style="color:{t.background === 'transparent' ? '#fff' : t.ink}">{t.name}</span>
+      </button>
+    {/each}
+  </div>
+</div>
+
+<div class="dk-section">
+  <h3>Brand colors</h3>
+  {#each COLORS as [key, label]}
+    <label class="dk-field"><span>{label}</span>
+      {#if key === 'background' && deck.theme.background === 'transparent'}
+        <button class="dk-link" onclick={() => setColor('background', '#000000')}>See-through · make solid</button>
+      {:else}
+        <span class="color">
+          <input type="color" value={String(deck.theme[key])} oninput={(e) => setColor(key, (e.target as HTMLInputElement).value)} />
+          <input class="hex" value={String(deck.theme[key])} onchange={(e) => { const v = (e.target as HTMLInputElement).value.trim(); if (/^#[0-9a-f]{6}$/i.test(v)) setColor(key, v); }} />
+        </span>
+      {/if}
+    </label>
+  {/each}
+  {#if deck.theme.background !== 'transparent'}
+    <button class="dk-link" onclick={() => setColor('background', 'transparent')}>Make slides see-through</button>
+  {/if}
+</div>
+
+<div class="dk-section">
+  <h3>Typefaces</h3>
+  <label class="dk-field"><span>Headings</span>
+    <select bind:value={deck.theme.displayFont} onchange={onchange}>{#each DECK_FONTS as f}<option value={f.id}>{f.name}</option>{/each}</select>
+  </label>
+  <label class="dk-field"><span>Text</span>
+    <select bind:value={deck.theme.bodyFont} onchange={onchange}>{#each DECK_FONTS as f}<option value={f.id}>{f.name}</option>{/each}</select>
+  </label>
+</div>
+
+<div class="dk-section">
+  <h3>Background for every slide</h3>
+  <DeckBackdropPicker
+    backdrop={deck.theme.backdrop}
+    theme={deck.theme}
+    deckName={deck.name}
+    {previewError}
+    onchange={(b) => { deck.theme.backdrop = b; onchange(); }}
+  />
+</div>
+
+<style>
+  .themes { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .theme { position: relative; height: 52px; padding: 6px 8px; text-align: left; font: inherit; border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13)); border-radius: var(--ga-r-hard, 5px); cursor: pointer; overflow: hidden; }
+  .theme.active { border-color: var(--ga-icon, #5278ff); box-shadow: 0 0 0 1px var(--ga-icon, #5278ff); }
+  .theme i { display: inline-block; width: 10px; height: 10px; margin-right: 3px; border-radius: 50%; }
+  .theme span { position: absolute; left: 8px; bottom: 6px; font-size: 11.5px; font-weight: 600; }
+  .color { display: flex; align-items: center; gap: 6px; }
+  .dk-field .hex { width: 84px !important; font-family: var(--ga-font-mono, 'Geist Mono', monospace); font-size: 11.5px; }
+</style>

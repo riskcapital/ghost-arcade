@@ -1,0 +1,220 @@
+<script lang="ts">
+  /** Stage Presenter: the selected element's settings. */
+  import { DECK_TEXT_SIZES, type DeckElement, type PresentationDeck } from '../../presenter/deckTypes';
+  import { parseDelimited, refreshChart, suggestChartType, tableToChartData } from '../../presenter/deckData';
+  import { choosePictureFile, pictureFileToDataUrl } from '../../presenter/deckImages';
+
+  interface Props {
+    deck: PresentationDeck;
+    element: DeckElement;
+    onchange: () => void;
+    onremove: () => void;
+    ondeselect: () => void;
+  }
+  let { deck, element = $bindable(), onchange, onremove, ondeselect }: Props = $props();
+
+  const ROLES = [['title', 'Title'], ['subtitle', 'Subtitle'], ['body', 'Body'], ['bullets', 'Bullets'], ['quote', 'Quote'], ['caption', 'Caption']];
+  const ENTRANCES = [
+    ['fade', 'Fade'], ['rise', 'Rise'], ['drop', 'Drop'], ['slide-left', 'Slide in from right'], ['slide-right', 'Slide in from left'],
+    ['zoom', 'Zoom'], ['blur', 'Blur in'], ['wipe', 'Wipe'], ['mask', 'Mask up'], ['words', 'Word by word'], ['letters', 'Letter cascade'],
+    ['typewriter', 'Typewriter'], ['none', 'None'],
+  ];
+  const ALIGNS = [['left', 'Left'], ['center', 'Center'], ['right', 'Right']];
+  const CHARTS = [['column', 'Columns'], ['bar', 'Bars'], ['line', 'Line'], ['area', 'Area'], ['donut', 'Donut'], ['progress', 'Progress']];
+  const MOTIONS = [['none', 'Still'], ['drift', 'Drift'], ['push-in', 'Push in'], ['pull-out', 'Pull out']];
+
+  const title = $derived(element.kind === 'kpi' ? 'Number' : element.kind === 'image' ? 'Picture' : element.kind === 'chart' ? 'Chart' : 'Text');
+  const textOnly = $derived(element.kind === 'text' && element.role !== 'bullets');
+
+  function num(v: string, fallback: number): number {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : fallback;
+  }
+  function setRect(key: 'x' | 'y' | 'w' | 'h', percent: string) {
+    element.rect[key] = Math.max(0, Math.min(1, num(percent, element.rect[key] * 100) / 100));
+    onchange();
+  }
+
+  let pictureError = $state('');
+  async function replacePicture() {
+    if (element.kind !== 'image') return;
+    pictureError = '';
+    const file = await choosePictureFile();
+    if (!file) return;
+    try {
+      element.src = await pictureFileToDataUrl(file);
+      onchange();
+    } catch (err) {
+      pictureError = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  // Chart numbers as a small table, tab separated, so a range can be pasted in.
+  function chartTable(): string {
+    if (element.kind !== 'chart') return '';
+    const head = ['', ...element.series.map((s) => s.name)].join('\t');
+    const rows = element.labels.map((l, i) => [l, ...element.series.map((s) => s.values[i] ?? '')].join('\t'));
+    return [head, ...rows].join('\n');
+  }
+  let tableText = $state('');
+  let tableError = $state('');
+  let lastId = '';
+  $effect(() => { if (element.id !== lastId) { lastId = element.id; tableText = chartTable(); tableError = ''; } });
+  function applyTable(pickType = false) {
+    if (element.kind !== 'chart') return;
+    const data = tableToChartData(parseDelimited(tableText));
+    if (!data) { tableError = 'Put labels in the first column and numbers in the others, with names in the first row.'; return; }
+    tableError = '';
+    element.labels = data.labels;
+    element.series = element.chartType === 'donut' || element.chartType === 'progress' ? data.series.slice(0, 1) : data.series;
+    if (pickType) element.chartType = suggestChartType(data);
+    if (element.highlight >= element.labels.length) element.highlight = -1;
+    delete element.binding;
+    onchange();
+  }
+  function refreshFromSource() {
+    if (element.kind !== 'chart') return;
+    const next = refreshChart(element, deck.dataSources);
+    element.labels = next.labels;
+    element.series = next.series;
+    tableText = chartTable();
+    onchange();
+  }
+</script>
+
+<div class="dk-section">
+  <div class="dk-section-head">
+    <h3>{title}</h3>
+    <button class="dk-link" onclick={ondeselect}>Slide</button>
+  </div>
+
+  {#if element.kind === 'text'}
+    <label class="dk-stack"><span>Text</span>
+      <textarea rows={element.role === 'bullets' ? 6 : 3} bind:value={element.text} oninput={onchange}></textarea>
+    </label>
+    {#if element.role === 'bullets'}<p class="dk-muted">One point per line.</p>{/if}
+    <label class="dk-field"><span>Style</span>
+      <select bind:value={element.role} onchange={onchange}>{#each ROLES as [id, name]}<option value={id}>{name}</option>{/each}</select>
+    </label>
+    <label class="dk-field"><span>Size</span>
+      <input type="number" min="1" max="40" step="0.2" value={element.size ?? DECK_TEXT_SIZES[element.role]}
+        oninput={(e) => { if (element.kind === 'text') { element.size = num((e.target as HTMLInputElement).value, DECK_TEXT_SIZES[element.role]); onchange(); } }} />
+    </label>
+    {#if textOnly}
+      <label class="dk-check"><input type="checkbox" checked={!!element.gradient} onchange={(e) => { if (element.kind === 'text') { element.gradient = (e.target as HTMLInputElement).checked || undefined; onchange(); } }} /> Brand gradient fill</label>
+    {/if}
+    {#if element.role === 'bullets'}
+      <label class="dk-check"><input type="checkbox" checked={!!element.revealLines} onchange={(e) => { if (element.kind === 'text') { element.revealLines = (e.target as HTMLInputElement).checked || undefined; onchange(); } }} /> One line per click</label>
+    {/if}
+  {:else if element.kind === 'kpi'}
+    <label class="dk-field"><span>Number</span>
+      <input type="number" value={element.value} oninput={(e) => { if (element.kind === 'kpi') { element.value = num((e.target as HTMLInputElement).value, element.value); onchange(); } }} />
+    </label>
+    <label class="dk-field"><span>Decimals</span>
+      <input type="number" min="0" max="6" value={element.decimals} oninput={(e) => { if (element.kind === 'kpi') { element.decimals = Math.max(0, Math.min(6, Math.round(num((e.target as HTMLInputElement).value, 0)))); onchange(); } }} />
+    </label>
+    <label class="dk-field"><span>Before</span><input bind:value={element.prefix} oninput={onchange} placeholder="$" /></label>
+    <label class="dk-field"><span>After</span><input bind:value={element.suffix} oninput={onchange} placeholder="M" /></label>
+    <label class="dk-field"><span>Size</span>
+      <input type="number" min="4" max="60" value={element.size ?? 18} oninput={(e) => { if (element.kind === 'kpi') { element.size = num((e.target as HTMLInputElement).value, 18); onchange(); } }} />
+    </label>
+    <label class="dk-stack"><span>Label</span><input bind:value={element.label} oninput={onchange} /></label>
+    <label class="dk-stack"><span>Change</span><input bind:value={element.delta} oninput={onchange} placeholder="+28% on last year" /></label>
+    <label class="dk-check"><input type="checkbox" bind:checked={element.countUp} onchange={onchange} /> Count up when it appears</label>
+  {:else if element.kind === 'image'}
+    <div class="pic" style="background-image:url({element.src})"></div>
+    <div class="dk-row"><button class="dk-btn" onclick={replacePicture}>Choose picture…</button></div>
+    {#if pictureError}<p class="dk-error">{pictureError}</p>{/if}
+    <label class="dk-field"><span>Fit</span>
+      <select bind:value={element.fit} onchange={onchange}><option value="cover">Fill</option><option value="contain">Whole picture</option></select>
+    </label>
+    <label class="dk-field"><span>Movement</span>
+      <select bind:value={element.motion} onchange={onchange}>{#each MOTIONS as [id, name]}<option value={id}>{name}</option>{/each}</select>
+    </label>
+    <label class="dk-field"><span>Shade for text</span><input type="range" min="0" max="1" step="0.05" bind:value={element.shade} oninput={onchange} /></label>
+    <label class="dk-field"><span>Corners</span><input type="range" min="0" max="8" step="0.2" bind:value={element.radius} oninput={onchange} /></label>
+  {:else if element.kind === 'chart'}
+    <label class="dk-field"><span>Type</span>
+      <select bind:value={element.chartType} onchange={onchange}>{#each CHARTS as [id, name]}<option value={id}>{name}</option>{/each}</select>
+    </label>
+    <label class="dk-stack"><span>Numbers</span>
+      <textarea class="table" rows="7" spellcheck="false" bind:value={tableText} onchange={() => applyTable(false)}></textarea>
+    </label>
+    <p class="dk-muted">Paste a range from Excel or Google Sheets: labels down the side, a column per series, names in the first row.</p>
+    <div class="dk-row">
+      <button class="dk-btn" onclick={() => applyTable(false)}>Apply</button>
+      <button class="dk-btn" onclick={() => applyTable(true)}>Apply and pick chart</button>
+    </div>
+    {#if tableError}<p class="dk-error">{tableError}</p>{/if}
+    {#if element.binding}
+      <p class="dk-muted">From {deck.dataSources?.find((s) => s.id === element.binding?.sourceId)?.name ?? 'a data source'}, {element.binding.sheet} {element.binding.range}.</p>
+      <div class="dk-row"><button class="dk-btn" onclick={refreshFromSource}>Refresh from data</button></div>
+    {/if}
+    <label class="dk-field" style="margin-top:10px"><span>Light up</span>
+      <select value={element.highlight} onchange={(e) => { if (element.kind === 'chart') { element.highlight = Number((e.target as HTMLSelectElement).value); onchange(); } }}>
+        <option value={-1}>Nothing</option>
+        {#each element.labels as l, i}<option value={i}>{l}</option>{/each}
+      </select>
+    </label>
+    <label class="dk-field"><span>Before</span><input bind:value={element.prefix} oninput={onchange} placeholder="$" /></label>
+    <label class="dk-field"><span>After</span><input bind:value={element.suffix} oninput={onchange} placeholder="%" /></label>
+    <label class="dk-field"><span>Decimals</span>
+      <input type="number" min="0" max="6" value={element.decimals} oninput={(e) => { if (element.kind === 'chart') { element.decimals = Math.max(0, Math.min(6, Math.round(num((e.target as HTMLInputElement).value, 0)))); onchange(); } }} />
+    </label>
+    <label class="dk-check"><input type="checkbox" bind:checked={element.showValues} onchange={onchange} /> Show values</label>
+    {#if element.series.length > 1 && (element.chartType === 'column' || element.chartType === 'bar')}
+      <label class="dk-check"><input type="checkbox" bind:checked={element.stacked} onchange={onchange} /> Stack series</label>
+    {/if}
+    {#if element.series.length > 1}
+      <label class="dk-check"><input type="checkbox" bind:checked={element.buildSeries} onchange={onchange} /> One series per click</label>
+    {/if}
+  {/if}
+
+  {#if element.kind !== 'image' && element.kind !== 'chart'}
+    <label class="dk-field"><span>Align</span>
+      <select bind:value={element.align} onchange={onchange}>{#each ALIGNS as [id, name]}<option value={id}>{name}</option>{/each}</select>
+    </label>
+  {/if}
+</div>
+
+<div class="dk-section">
+  <h3>Animation</h3>
+  <label class="dk-field"><span>Entrance</span>
+    <select bind:value={element.entrance} onchange={onchange}>{#each ENTRANCES as [id, name]}<option value={id}>{name}</option>{/each}</select>
+  </label>
+  <label class="dk-field"><span>On click</span>
+    <input type="number" min="0" max="40" value={element.build}
+      oninput={(e) => { element.build = Math.max(0, Math.min(40, Math.round(num((e.target as HTMLInputElement).value, 0)))); onchange(); }} />
+  </label>
+  <p class="dk-muted">0 shows it when the slide opens.</p>
+  <label class="dk-field"><span>Length</span>
+    <input type="number" min="0.1" max="6" step="0.1" value={element.duration ?? 0.7}
+      oninput={(e) => { element.duration = Math.max(0.1, Math.min(6, num((e.target as HTMLInputElement).value, 0.7))); onchange(); }} />
+  </label>
+  <label class="dk-field"><span>Delay</span>
+    <input type="number" min="0" max="10" step="0.1" value={element.delay ?? 0}
+      oninput={(e) => { element.delay = Math.max(0, Math.min(10, num((e.target as HTMLInputElement).value, 0))); onchange(); }} />
+  </label>
+  <p class="dk-muted">Seconds.</p>
+</div>
+
+<div class="dk-section">
+  <h3>Position</h3>
+  <div class="dk-grid2">
+    {#each [['x', 'Left'], ['y', 'Top'], ['w', 'Width'], ['h', 'Height']] as [key, label]}
+      <label class="dk-stack"><span>{label}</span>
+        <input type="number" min="0" max="100" step="1" value={Math.round(element.rect[key as 'x'] * 1000) / 10}
+          oninput={(e) => setRect(key as 'x', (e.target as HTMLInputElement).value)} />
+      </label>
+    {/each}
+  </div>
+  <p class="dk-muted">Percent of the slide.</p>
+</div>
+
+<button class="dk-btn danger" onclick={onremove}>Delete element</button>
+
+<style>
+  .pic { aspect-ratio: 16 / 9; margin: 0 0 8px; background: #111 center / cover no-repeat; border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13)); border-radius: var(--ga-r-hard, 5px); }
+  .table { font-family: var(--ga-font-mono, 'Geist Mono', monospace); font-size: 11.5px; white-space: pre; overflow-x: auto; }
+  .danger:hover { color: #ff8a7a !important; border-color: #ff8a7a !important; }
+</style>
