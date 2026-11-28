@@ -27,6 +27,7 @@ typedef struct {
     uint64_t depth_frames, video_frames;
     uint32_t depth_ts, video_ts;
     int has_motor;
+    int video_started;
     char serial[64];
 } ga_kn;
 
@@ -90,7 +91,7 @@ static int try_open(ga_kn *k, int index, int subdevs) {
     return 0;
 }
 
-void *ga_kn_open(int index, int want_video, char *err, size_t errcap) {
+void *ga_kn_open(int index, int want_video, int registered, char *err, size_t errcap) {
     ga_kn *k = (ga_kn *)calloc(1, sizeof(ga_kn));
     if (!k) { set_err(err, errcap, "out of memory"); return NULL; }
     /* Motor + camera first (tilt and LED); model 1473 / K4W can refuse the
@@ -113,7 +114,9 @@ void *ga_kn_open(int index, int want_video, char *err, size_t errcap) {
         freenect_free_device_attributes(attrs);
     }
 
-    freenect_frame_mode dm = freenect_find_depth_mode(FREENECT_RESOLUTION_MEDIUM, FREENECT_DEPTH_MM);
+    /* Registered: depth in mm, re-projected onto the RGB camera's pixels, so
+       depth and colour line up. Unregistered: the IR camera's own view. */
+    freenect_frame_mode dm = freenect_find_depth_mode(FREENECT_RESOLUTION_MEDIUM, registered ? FREENECT_DEPTH_REGISTERED : FREENECT_DEPTH_MM);
     if (!dm.is_valid || freenect_set_depth_mode(k->dev, dm) < 0) { set_err(err, errcap, "depth mode (mm) not supported"); goto fail; }
     freenect_set_depth_callback(k->dev, depth_cb);
     if (freenect_start_depth(k->dev) < 0) { set_err(err, errcap, "could not start depth"); goto fail; }
@@ -121,7 +124,7 @@ void *ga_kn_open(int index, int want_video, char *err, size_t errcap) {
         freenect_frame_mode vm = freenect_find_video_mode(FREENECT_RESOLUTION_MEDIUM, FREENECT_VIDEO_RGB);
         if (vm.is_valid && freenect_set_video_mode(k->dev, vm) >= 0) {
             freenect_set_video_callback(k->dev, video_cb);
-            freenect_start_video(k->dev);
+            k->video_started = freenect_start_video(k->dev) >= 0;
         }
     }
     if (k->has_motor) freenect_set_led(k->dev, LED_GREEN);
@@ -146,8 +149,20 @@ const uint16_t *ga_kn_depth(void *h, uint64_t *frames, uint32_t *ts) {
 const uint8_t *ga_kn_video(void *h, uint64_t *frames, uint32_t *ts) {
     ga_kn *k = (ga_kn *)h; *frames = k->video_frames; *ts = k->video_ts; return k->video;
 }
+/* Stop and start the RGB stream again: after an abrupt close (a killed
+   helper) the camera sometimes comes back with depth but no colour. */
+int ga_kn_restart_video(void *h) {
+    ga_kn *k = (ga_kn *)h;
+    freenect_stop_video(k->dev);
+    freenect_frame_mode vm = freenect_find_video_mode(FREENECT_RESOLUTION_MEDIUM, FREENECT_VIDEO_RGB);
+    if (!vm.is_valid || freenect_set_video_mode(k->dev, vm) < 0) return -1;
+    freenect_set_video_callback(k->dev, video_cb);
+    k->video_started = freenect_start_video(k->dev) >= 0;
+    return k->video_started ? 0 : -1;
+}
 const char *ga_kn_serial(void *h) { return ((ga_kn *)h)->serial; }
 int ga_kn_has_motor(void *h) { return ((ga_kn *)h)->has_motor; }
+int ga_kn_video_started(void *h) { return ((ga_kn *)h)->video_started; }
 int ga_kn_set_tilt(void *h, double deg) { ga_kn *k = (ga_kn *)h; return k->has_motor ? freenect_set_tilt_degs(k->dev, deg) : -1; }
 int ga_kn_set_led(void *h, int led) { ga_kn *k = (ga_kn *)h; return k->has_motor ? freenect_set_led(k->dev, (freenect_led_options)led) : -1; }
 

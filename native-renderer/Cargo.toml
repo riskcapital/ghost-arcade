@@ -21,6 +21,10 @@ snap = "1.1.1"
 wgpu = { version = "30.0.0", features = ["glsl"] }
 winit = "0.30.12"
 
+[target.'cfg(unix)'.dependencies]
+# Kinect / depth camera frames from the ga-depthd helper (depthd/).
+ga-depth-shm = { path = "../depthd/shm" }
+
 [target.'cfg(target_vendor = "apple")'.dependencies]
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["CFDictionary", "CFNumber", "CFString"] }
 objc2-io-surface = { version = "0.3.2", default-features = false, features = ["IOSurfaceRef", "IOSurfaceTypes", "objc2-core-foundation"] }

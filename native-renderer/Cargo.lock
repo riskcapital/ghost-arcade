@@ -583,6 +583,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ga-depth-shm"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "gethostname"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -611,6 +618,7 @@ dependencies = [
  "base64",
  "bytemuck",
  "cpal",
+ "ga-depth-shm",
  "image",
  "libloading",
  "naga",

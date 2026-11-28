@@ -502,6 +502,9 @@ impl App {
             "live_capture_start" | "live_capture_stop" | "live_capture_state" | "live_capture_list_cameras" => {
                 self.live_capture_rpc(req.method.as_str(), &req.params)
             }
+            "depth_state" | "depth_set" | "depth_learn_background" | "depth_clear_background" => {
+                self.depth_rpc(req.method.as_str(), &req.params)
+            }
             "ndi_send_start" | "ndi_send_stop" | "ndi_slices_start" | "ndi_slices_stop" | "ndi_state" => {
                 self.ndi_rpc(req.method.as_str(), &req.params)
             }
@@ -940,6 +943,7 @@ impl App {
                     }
                 }
                 "bind_live_capture_source" => self.apply_bind_live_capture_source(command),
+                "bind_depth_source" => self.apply_bind_depth_source(command),
                 "precompile_shader" => self.apply_precompile_shader(command),
                 "bind_isf_shader" => self.apply_bind_isf_shader(command),
                 "update_isf_uniforms" => self.apply_isf_uniforms(command),

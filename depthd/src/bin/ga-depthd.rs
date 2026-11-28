@@ -5,7 +5,7 @@
 //!
 //! Status goes to stdout as one JSON object per line, for the supervisor.
 //!
-//!   ga-depthd [--device N] [--no-video] [--tilt DEG] [--fake] [--shm NAME]
+//!   ga-depthd [--device N] [--no-video] [--unregistered] [--tilt DEG] [--fake] [--shm NAME]
 
 use ga_depth::{kinect, Shm, H, STATUS_FAKE, STATUS_LOST, STATUS_SEARCHING, STATUS_STREAMING, W};
 use std::io::Write;
@@ -13,22 +13,27 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 static STOP: AtomicBool = AtomicBool::new(false);
+
+/// The helper must never outlive the process that started it (the render
+/// core): an orphan would keep the Kinect open and lock out the next one.
+fn parent_gone(parent: libc::pid_t) -> bool { unsafe { libc::getppid() != parent } }
 extern "C" fn on_signal(_: libc::c_int) { STOP.store(true, Ordering::SeqCst); }
 
-struct Args { device: usize, video: bool, tilt: Option<f64>, fake: bool, shm: Option<String> }
+struct Args { device: usize, video: bool, registered: bool, tilt: Option<f64>, fake: bool, shm: Option<String> }
 
 fn args() -> Args {
-    let mut a = Args { device: 0, video: true, tilt: None, fake: false, shm: None };
+    let mut a = Args { device: 0, video: true, registered: true, tilt: None, fake: false, shm: None };
     let mut it = std::env::args().skip(1);
     while let Some(s) = it.next() {
         match s.as_str() {
             "--device" => a.device = it.next().and_then(|v| v.parse().ok()).unwrap_or(0),
             "--no-video" => a.video = false,
+            "--unregistered" => a.registered = false,
             "--tilt" => a.tilt = it.next().and_then(|v| v.parse().ok()),
             "--fake" => a.fake = true,
             "--shm" => a.shm = it.next(),
             "--count" => { println!("{}", kinect::count()); std::process::exit(0) }
-            _ => { eprintln!("usage: ga-depthd [--device N] [--no-video] [--tilt DEG] [--fake] [--shm NAME] | --count"); std::process::exit(2) }
+            _ => { eprintln!("usage: ga-depthd [--device N] [--no-video] [--unregistered] [--tilt DEG] [--fake] [--shm NAME] | --count"); std::process::exit(2) }
         }
     }
     a
@@ -52,6 +57,11 @@ fn main() {
         Err(e) => { emit("error", &format!("\"message\":\"shared memory {name}: {e}\"")); std::process::exit(1) }
     };
     emit("ready", &format!("\"shm\":\"{name}\",\"width\":{W},\"height\":{H}"));
+    let parent = unsafe { libc::getppid() };
+    std::thread::spawn(move || loop {
+        if parent_gone(parent) { STOP.store(true, Ordering::SeqCst); return; }
+        std::thread::sleep(Duration::from_millis(250));
+    });
     let t0 = Instant::now();
     let ms = || t0.elapsed().as_millis() as u64;
     let h = shm.header();
@@ -63,7 +73,7 @@ fn main() {
     let (mut depth_out, mut video_out) = (0u64, 0u64);
     while !STOP.load(Ordering::SeqCst) {
         h.heartbeat_ms.store(ms(), Ordering::Relaxed);
-        let k = match kinect::Kinect::open(a.device, a.video) {
+        let k = match kinect::Kinect::open(a.device, a.video, a.registered) {
             Ok(k) => k,
             Err(e) => {
                 if h.status.swap(STATUS_SEARCHING, Ordering::Relaxed) != STATUS_SEARCHING || backoff >= Duration::from_secs(2) {
@@ -79,10 +89,12 @@ fn main() {
         shm.set_serial(&k.serial());
         h.has_motor.store(k.has_motor() as u32, Ordering::Relaxed);
         h.status.store(STATUS_STREAMING, Ordering::Relaxed);
-        emit("open", &format!("\"serial\":\"{}\",\"motor\":{}", k.serial(), k.has_motor()));
+        emit("open", &format!("\"serial\":\"{}\",\"motor\":{},\"video\":{}", k.serial(), k.has_motor(), k.video_started()));
 
         let (mut last_d, mut last_v) = (0u64, 0u64);
         let mut last_frame_at = Instant::now();
+        let mut last_video_at = Instant::now();
+        let mut video_restarts = 0u32;
         let mut stat_at = Instant::now();
         let mut stat_frames = 0u64;
         let lost_reason;
@@ -99,7 +111,16 @@ fn main() {
             }
             if a.video {
                 let (fv, v) = k.video();
-                if fv != last_v { last_v = fv; video_out += 1; shm.write_video(v, video_out, now); }
+                if fv != last_v { last_v = fv; video_out += 1; shm.write_video(v, video_out, now); last_video_at = Instant::now(); video_restarts = 0; }
+                // Depth flowing but no colour: restart the RGB stream, and
+                // after two tries reopen the whole device.
+                if last_video_at.elapsed() > Duration::from_secs(3) && last_frame_at.elapsed() < Duration::from_millis(500) {
+                    if video_restarts >= 2 { lost_reason = "no colour frames"; break; }
+                    video_restarts += 1;
+                    let ok = k.restart_video();
+                    emit("video_restart", &format!("\"attempt\":{video_restarts},\"ok\":{ok}"));
+                    last_video_at = Instant::now();
+                }
             }
             // A pulled cable does not always surface as a USB error on every
             // OS: no depth for 2 s also counts as lost.

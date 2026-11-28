@@ -141,10 +141,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ga-depth-shm"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "ga-depthd"
 version = "0.1.0"
 dependencies = [
  "cc",
+ "ga-depth-shm",
  "libc",
  "minifb",
 ]

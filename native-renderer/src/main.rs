@@ -50,6 +50,7 @@ mod mac_syphon;
 mod texture_share;
 mod pixelmap_out;
 mod live_capture;
+mod depth_source;
 mod ndi_out;
 #[cfg(target_os = "windows")]
 mod win_spout;
@@ -925,6 +926,8 @@ struct App {
     native_quality: NativeQualityState,
     /// Layer sources fed by the core's own capture sessions (live_capture.rs).
     live_capture: live_capture::LiveCaptureBindings,
+    /// Depth cameras (Kinect v1) through the ga-depthd helper (depth_source.rs).
+    depth: depth_source::DepthSources,
 }
 
 impl App {
@@ -1120,6 +1123,7 @@ impl App {
             render_cpu_ema_ms: 0.0,
             native_quality: NativeQualityState::default(),
             live_capture: Default::default(),
+            depth: Default::default(),
         }
     }
 

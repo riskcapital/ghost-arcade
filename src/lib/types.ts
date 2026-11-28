@@ -1001,7 +1001,7 @@ export interface MediaSource {
   ndiSource?: NdiSource;
   /** Native 2.0 live-ingest identity. Live pixels are acquired outside the
    * browser and imported into the render core as shared GPU surfaces. */
-  liveSourceType?: 'webcam' | 'capture' | 'syphon' | 'ndi';
+  liveSourceType?: 'webcam' | 'capture' | 'syphon' | 'ndi' | 'depth';
   liveSourceSessionId?: string;
   // Integrated effect source (native WebGL fluid/particles)
   effectSource?: IntegratedEffectSource;

@@ -19,6 +19,7 @@ name = "ga-depth-view"
 path = "src/bin/ga-depth-view.rs"
 
 [dependencies]
+ga-depth-shm = { path = "shm" }
 libc = "0.2"
 minifb = { version = "0.28", default-features = false, features = [] }
 

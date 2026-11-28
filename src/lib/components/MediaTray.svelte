@@ -179,7 +179,7 @@
   interface LiveSource {
     id: string;
     name: string;
-    type: 'spout' | 'webcam' | 'capture' | 'ndi';
+    type: 'spout' | 'webcam' | 'capture' | 'ndi' | 'depth';
     status: 'disconnected' | 'connecting' | 'live';
     deviceId?: string; // For webcam/capture device selection
     stream?: MediaStream;
@@ -368,7 +368,8 @@
     return {
       id: source.id,
       type: 'live-source',
-      sourceType: source.type,
+      // Depth cameras are not offered to the VJ decks yet (filtered out).
+      sourceType: source.type as Exclude<LiveSource['type'], 'depth'>,
       name: source.name,
       status: source.status,
       stream: source.stream,
@@ -403,7 +404,7 @@
 
   function notifyVJLiveSourcesChanged() {
     if (!vjMode) return;
-    const payloads = [...liveSources.map(vjLiveSourcePayload), ...phoneFeedSources.map(phoneFeedPayload)];
+    const payloads = [...liveSources.filter(source => source.type !== 'depth').map(vjLiveSourcePayload), ...phoneFeedSources.map(phoneFeedPayload)];
     (window as any).__ghostVJMediaTrayLiveSources = payloads;
     if (!onVJLiveSourcesChange) return;
     const signature = liveSources
@@ -563,6 +564,36 @@
     } catch (err) {
       console.warn('Could not enumerate webcams:', err);
       availableWebcams = [];
+    }
+  }
+
+  // Kinect v1 (depth camera): the render core runs it through its ga-depthd
+  // helper, so there is nothing to open here. One card per picture: depth
+  // (false colour), the body mask, and the colour camera. The id is
+  // `<device>/<view>`, so the layer source is `live://depth/<device>/<view>`.
+  function addKinectSources() {
+    const views: Array<[string, string]> = [['depth', 'Kinect · Depth'], ['mask', 'Kinect · Body mask'], ['color', 'Kinect · Colour']];
+    const added = views
+      .map(([view, name]) => ({ id: `0/${view}`, name, type: 'depth' as const, status: 'live' as const }))
+      .filter(source => !liveSources.some(existing => existing.id === source.id));
+    if (!added.length) {
+      showToast('The Kinect sources are already in the list.', 'info');
+      return;
+    }
+    liveSources = [...liveSources, ...added];
+    showToast('Kinect added: double-click a card to put it on the selected layer.', 'info');
+  }
+
+  // The body mask is everything nearer than the learned room by 12 cm (and
+  // inside 0.4–3 m). Until a background is learned it is the distance window
+  // alone.
+  async function learnKinectBackground(source: LiveSource) {
+    const device = Number(source.id.split('/')[0]) || 0;
+    try {
+      await bridgeInvoke('native_renderer_depth_learn_background', { device });
+      showToast('Learning the background for 1.5 s: keep out of view.', 'info');
+    } catch (err) {
+      showToast((err as Error)?.message || 'Could not learn the background.', 'error');
     }
   }
 
@@ -970,6 +1001,19 @@
     }
 
     for (const layerId of targetIds) {
+      if (source.type === 'depth') {
+        const [device, view] = source.id.split('/');
+        const ms: MediaSource = {
+          id: `kinect-${device}-${view}-${layerId}-${Date.now()}`,
+          type: 'video',
+          src: `live://depth/${device}/${view}`,
+          name: source.name,
+          isPlaying: true,
+          liveSourceType: 'depth',
+        } as MediaSource;
+        project.setLayerSource(layerId, ms);
+        continue;
+      }
       if (source.type === 'spout') {
         const senderName = (source as any).spoutSenderName || source.name.replace('Spout: ', '');
         const ms: MediaSource = {
@@ -1020,6 +1064,10 @@
   }
 
   function addLiveSourceToCurrentMode(source: LiveSource) {
+    if (vjMode && source.type === 'depth') {
+      showToast('Kinect sources go on Mapping layers for now.', 'info');
+      return;
+    }
     if (!vjMode) {
       applySourceToLayer(source);
       return;
@@ -4875,6 +4923,18 @@
             </svg>
             Capture
           </button>
+          {#if isDesktop}
+            <button
+              class="source-add-btn"
+              title="Add a Kinect (Xbox 360) depth camera: depth, body mask and colour"
+              onclick={() => addKinectSources()}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="2" y="8" width="20" height="7" rx="3"/><circle cx="8" cy="11.5" r="1.5"/><circle cx="16" cy="11.5" r="1.5"/><line x1="12" y1="15" x2="12" y2="19"/><line x1="8" y1="19" x2="16" y2="19"/>
+              </svg>
+              Kinect
+            </button>
+          {/if}
           <button class="source-add-btn spout" class:active={showSpoutPicker} onclick={() => { showSpoutPicker = !showSpoutPicker; if (showSpoutPicker) { showNdiPicker = false; stopNdiScan(); scanSpoutSenders(); } }}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/>
@@ -5037,7 +5097,7 @@
                 title={liveSourceCardTitle(source)}
               >
                 <div class="source-preview">
-                  {#if source.status === 'live'}
+                  {#if source.status === 'live' && source.type !== 'depth'}
                     <!-- Learned by slot, not by source id: every LiveSource.id
                          is a fresh UUID each session, so an id-keyed mapping
                          would break on every restart. A pad learned here
@@ -5107,6 +5167,13 @@
                   </span>
                 </div>
                 <div class="source-actions">
+                  {#if source.type === 'depth' && source.id.endsWith('/mask')}
+                    <button class="source-apply-btn" onclick={(e) => { e.stopPropagation(); learnKinectBackground(source); }} title="Learn the background: step out of view, click, wait 2 seconds">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 15l5-5 4 4 3-3 6 6"/>
+                      </svg>
+                    </button>
+                  {/if}
                   {#if source.status === 'live'}
                     <button class="source-apply-btn" onclick={(e) => { e.stopPropagation(); addLiveSourceToCurrentMode(source); }} title={vjMode ? 'Add to VJ deck' : 'Apply to selected layer'}>
                       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">

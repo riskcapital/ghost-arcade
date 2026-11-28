@@ -319,7 +319,7 @@ type NativeLayerSource = {
   aspect?: number;
 };
 
-type NativeLiveSourceType = 'webcam' | 'capture' | 'syphon' | 'ndi';
+type NativeLiveSourceType = 'webcam' | 'capture' | 'syphon' | 'ndi' | 'depth';
 
 type NativeVec4 = [number, number, number, number];
 
@@ -4928,9 +4928,10 @@ function nativeLiveSourceType(
   src: NonNullable<Layer['source']>,
 ): NativeLiveSourceType | null {
   const explicit = String((src as any).liveSourceType ?? '').trim().toLowerCase();
-  if (explicit === 'webcam' || explicit === 'capture' || explicit === 'syphon' || explicit === 'ndi') {
+  if (explicit === 'webcam' || explicit === 'capture' || explicit === 'syphon' || explicit === 'ndi' || explicit === 'depth') {
     return explicit;
   }
+  if (String(src.src ?? '').trim().toLowerCase().startsWith('live://depth/')) return 'depth';
   if ((src as any).ndiSource) return 'ndi';
   if ((src as any).spoutSource || src.type === 'spout' || isSharedTextureUri(src.src)) return 'syphon';
   const uri = String(src.src ?? '').trim().toLowerCase();
@@ -4939,8 +4940,22 @@ function nativeLiveSourceType(
   return null;
 }
 
+/** A depth camera source (`live://depth/<device>/<view>`): which device and
+ *  which picture (depth, body mask or colour). */
+export function depthSourceTarget(src: NonNullable<Layer['source']>): { device: number; view: 'depth' | 'mask' | 'color' } {
+  const match = /^live:\/\/depth\/(\d+)(?:\/([a-z]+))?/i.exec(String(src.src ?? '').trim());
+  const device = match ? Number(match[1]) : Number((src as any).depthDevice ?? 0);
+  const raw = String(match?.[2] ?? (src as any).depthView ?? 'depth').toLowerCase();
+  const view = raw === 'mask' || raw === 'body' ? 'mask' : raw === 'color' || raw === 'colour' || raw === 'rgb' ? 'color' : 'depth';
+  return { device: Number.isFinite(device) && device >= 0 ? device : 0, view };
+}
+
 function nativeLiveSourceIdentity(src: NonNullable<Layer['source']>): string {
   const kind = nativeLiveSourceType(src);
+  if (kind === 'depth') {
+    const { device, view } = depthSourceTarget(src);
+    return `${device}/${view}`;
+  }
   if (kind === 'webcam' || kind === 'capture') {
     // The addon session id is carried in the URI (`live://webcam/<session>`).
     // Prefer it over `src.id`: a VJ clip's `id` is the CLIP uuid, not the
@@ -5754,6 +5769,16 @@ export function buildNativeLiveCaptureBindCommand(args: {
     session_id: args.sessionId,
     seq: args.seq,
   };
+}
+
+/** Feed a layer source from a depth camera the render core runs. */
+export function buildNativeDepthBindCommand(args: {
+  sourceId: string;
+  device: number;
+  view: 'depth' | 'mask' | 'color';
+  seq: number;
+}): RendererCommand {
+  return { type: 'bind_depth_source', source_id: args.sourceId, device: args.device, view: args.view, seq: args.seq };
 }
 
 export function buildNativeSharedTextureSourceFrameCommand(args: {
@@ -12448,6 +12473,19 @@ export class NativeRendererSync {
     budget: PreviewFlushBudget | null,
   ): boolean {
     if (!isNativeSharedTextureSource(src, sourceType)) return false;
+    if (nativeLiveSourceType(src) === 'depth') {
+      // The core runs the depth camera itself (its ga-depthd helper): bind
+      // the source to a device and view once; frames never pass through here.
+      const sourceKey = this.sourceCacheKey(src.id, src.src);
+      const { device, view } = depthSourceTarget(src);
+      const signature = `depth:${device}:${view}`;
+      if (!force && this.sourcePreviewSig.get(sourceKey) === signature) return true;
+      const seq = (this.sourcePreviewSeq.get(sourceKey) ?? 0) + 1;
+      this.sourcePreviewSeq.set(sourceKey, seq);
+      this.sourcePreviewSig.set(sourceKey, signature);
+      commands.push(buildNativeDepthBindCommand({ sourceId: src.id, device, view, seq }));
+      return true;
+    }
     if (!this.supportsNativeFeature('shared_texture_source_frame_upload')) return false;
 
     this.queueSharedTextureInfoRefresh(src, sourceType, now);

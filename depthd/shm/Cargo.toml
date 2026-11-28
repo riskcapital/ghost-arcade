@@ -1,0 +1,10 @@
+[package]
+name = "ga-depth-shm"
+version = "0.1.0"
+edition = "2021"
+description = "Shared-memory frame transport between ga-depthd and the Ghost Arcade render core"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+libc = "0.2"

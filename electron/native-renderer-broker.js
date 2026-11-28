@@ -367,6 +367,11 @@ const RENDERER_COMMANDS = [
   'native_renderer_live_capture_stop',
   'native_renderer_live_capture_state',
   'native_renderer_live_capture_list_cameras',
+  // Depth cameras (Kinect v1) through the core's ga-depthd helper.
+  'native_renderer_depth_state',
+  'native_renderer_depth_set',
+  'native_renderer_depth_learn_background',
+  'native_renderer_depth_clear_background',
   // NDI senders from the core: the program, and one per NDI sender Screen.
   'native_renderer_ndi_send_start',
   'native_renderer_ndi_send_stop',
@@ -907,6 +912,14 @@ class NativeRendererBroker {
         return this.sendIfRunning('live_capture_state', args, { fallback: null });
       case 'native_renderer_live_capture_list_cameras':
         return this.sendIfRunning('live_capture_list_cameras', args, { fallback: null });
+      case 'native_renderer_depth_state':
+        return this.sendIfRunning('depth_state', args, { fallback: null });
+      case 'native_renderer_depth_set':
+        return this.sendIfRunning('depth_set', args, { fallback: null });
+      case 'native_renderer_depth_learn_background':
+        return this.sendIfRunning('depth_learn_background', args, { fallback: null });
+      case 'native_renderer_depth_clear_background':
+        return this.sendIfRunning('depth_clear_background', args, { fallback: null });
       case 'native_renderer_ndi_send_start':
         return this.sendIfRunning('ndi_send_start', args, { fallback: null, timeoutMs: 5000 });
       case 'native_renderer_ndi_send_stop':

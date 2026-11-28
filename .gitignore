@@ -121,3 +121,4 @@ dist-code-update/
 # Depth helper (Kinect): build output and the fetched libfreenect source
 depthd/target/
 depthd/vendor/
+depthd/shm/target/
