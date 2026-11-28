@@ -6,6 +6,8 @@ mod graph_layers;
 pub(crate) use graph_layers::*;
 mod math;
 pub(crate) use math::*;
+mod depth_fx;
+pub(crate) use depth_fx::*;
 mod planet;
 pub(crate) use planet::*;
 mod ink_cloud;

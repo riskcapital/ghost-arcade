@@ -928,6 +928,8 @@ struct App {
     live_capture: live_capture::LiveCaptureBindings,
     /// Depth cameras (Kinect v1) through the ga-depthd helper (depth_source.rs).
     depth: depth_source::DepthSources,
+    /// Depth FX layers' own state, by layer source id (visuals/depth_fx.rs).
+    depth_fx_states: HashMap<String, visuals::DepthFxState>,
 }
 
 impl App {
@@ -1124,6 +1126,7 @@ impl App {
             native_quality: NativeQualityState::default(),
             live_capture: Default::default(),
             depth: Default::default(),
+            depth_fx_states: Default::default(),
         }
     }
 

@@ -108,7 +108,9 @@ mod tests {
         for spec in crate::native_graph_manifest::NATIVE_GRAPH_INSTRUMENT_SPECS {
             if spec.shader_source == crate::native_graph_manifest::ShaderSource::Core {
                 for id in spec.shader_ids {
-                    let compiled = all().iter().any(|shader| shader.id == *id) || super::super::shaders2::find(id).is_some();
+                    let compiled = all().iter().any(|shader| shader.id == *id)
+                        || super::super::shaders2::find(id).is_some()
+                        || crate::visuals::depth_fx_has_shader(id);
                     assert!(compiled, "{} lists {id}", spec.id);
                 }
             }

@@ -10,7 +10,8 @@
  *   3. Done — UI + lifecycle are handled by the runner.
  */
 
-import type { GpuShaderDef, GpuShaderQualityApplyResult, GpuShaderQualityContext, GpuShaderQualityTierBudget } from './gpuShaderTypes';
+import type { GpuShaderDef, GpuShaderQualityApplyResult, GpuShaderQualityContext, GpuShaderQualityTierBudget, ParamControl } from './gpuShaderTypes';
+import { deriveDefaults } from './gpuShaderTypes';
 import { GHOST_GPU_QUALITY_PROFILES, type GhostGpuQualityTier } from './gpuCaps';
 import { WebGPUPlanet, planetParamSchema, planetParamDefaults, prewarmWebGPUPlanet } from './shaders/webgpuPlanet';
 import { WebGPUPixelParticlesShader, pixelParticlesParamSchema, pixelParticlesParamDefaults } from './shaders/webgpuPixelParticlesShader';
@@ -475,6 +476,79 @@ const SMOKE_3D_DEF: GpuShaderDef = {
   },
 };
 
+// Depth FX — visuals driven by a Kinect v1 depth camera. Drawn only by the
+// native core (visuals/depth_fx.rs), which also runs the Kinect itself; there
+// is no browser renderer. Every look keeps its own controls and palettes
+// (keys prefixed by the look), so switching looks never loses a setting.
+const depthFxLook = (look: string) => ({ showWhen: { look } });
+const depthFxParamSchema: ParamControl[] = [
+  { kind: 'select', key: 'look', label: 'Look', default: 'smoke', options: [
+    { value: 'smoke', label: 'Motion Smoke' },
+    { value: 'crystal', label: 'Crystal Mesh' },
+    { value: 'scan', label: 'Room Scan' },
+  ] },
+  // Motion Smoke
+  { kind: 'select', key: 'smokePalette', label: 'Colours', default: 'ember', ...depthFxLook('smoke'), options: [
+    { value: 'ember', label: 'Ember' }, { value: 'ghost', label: 'Ghost' },
+    { value: 'toxic', label: 'Toxic' }, { value: 'velvet', label: 'Velvet' },
+  ] },
+  { kind: 'slider', key: 'smokeEmission', label: 'Emission', min: 0, max: 4, step: 0.01, default: 1.2, ...depthFxLook('smoke') },
+  { kind: 'slider', key: 'smokePush', label: 'Push from body', min: 0, max: 4, step: 0.01, default: 1, ...depthFxLook('smoke') },
+  { kind: 'slider', key: 'smokeRise', label: 'Rise', min: 0, max: 4, step: 0.01, default: 1, ...depthFxLook('smoke') },
+  { kind: 'slider', key: 'smokeSwirl', label: 'Swirl', min: 0, max: 4, step: 0.01, default: 1.2, ...depthFxLook('smoke') },
+  { kind: 'slider', key: 'smokeFade', label: 'Linger', min: 0.05, max: 0.99, step: 0.01, default: 0.55, ...depthFxLook('smoke') },
+  { kind: 'slider', key: 'smokeBodyGlow', label: 'Body outline', min: 0, max: 3, step: 0.01, default: 1, ...depthFxLook('smoke') },
+  { kind: 'toggle', key: 'smokeObstacle', label: 'Smoke flows round the body', default: true, ...depthFxLook('smoke') },
+  // Crystal Mesh
+  { kind: 'select', key: 'crystalPalette', label: 'Colours', default: 'ice', ...depthFxLook('crystal'), options: [
+    { value: 'ice', label: 'Ice' }, { value: 'amethyst', label: 'Amethyst' },
+    { value: 'gold', label: 'Gold' }, { value: 'obsidian', label: 'Obsidian' },
+  ] },
+  { kind: 'slider', key: 'crystalFacets', label: 'Facets across', min: 16, max: 160, step: 1, default: 72, ...depthFxLook('crystal') },
+  { kind: 'slider', key: 'crystalShatter', label: 'Shatter on motion', min: 0, max: 2, step: 0.01, default: 1, ...depthFxLook('crystal') },
+  { kind: 'slider', key: 'crystalDrift', label: 'Shard drift', min: 0, max: 3, step: 0.01, default: 1, ...depthFxLook('crystal') },
+  { kind: 'slider', key: 'crystalEdges', label: 'Edge glow', min: 0, max: 3, step: 0.01, default: 1, ...depthFxLook('crystal') },
+  { kind: 'slider', key: 'crystalFill', label: 'Facet fill', min: 0, max: 2, step: 0.01, default: 1, ...depthFxLook('crystal') },
+  { kind: 'slider', key: 'crystalJitter', label: 'Irregular facets', min: 0, max: 1, step: 0.01, default: 0.7, ...depthFxLook('crystal') },
+  { kind: 'slider', key: 'crystalYaw', label: 'Camera angle', min: -180, max: 180, step: 1, default: 0, ...depthFxLook('crystal') },
+  { kind: 'slider', key: 'crystalOrbit', label: 'Camera swing speed', min: -2, max: 2, step: 0.01, default: 0.25, ...depthFxLook('crystal') },
+  // Room Scan
+  { kind: 'select', key: 'scanPalette', label: 'Colours', default: 'cyan', ...depthFxLook('scan'), options: [
+    { value: 'cyan', label: 'Cyan' }, { value: 'sodium', label: 'Sodium' },
+    { value: 'matrix', label: 'Matrix' }, { value: 'rose', label: 'Rose' },
+  ] },
+  { kind: 'slider', key: 'scanRows', label: 'Scan lines', min: 20, max: 240, step: 1, default: 110, ...depthFxLook('scan') },
+  { kind: 'slider', key: 'scanWidth', label: 'Line width', min: 0.5, max: 6, step: 0.1, default: 1.4, ...depthFxLook('scan') },
+  { kind: 'slider', key: 'scanBodyGlow', label: 'Body highlight', min: 0, max: 3, step: 0.01, default: 1.4, ...depthFxLook('scan') },
+  { kind: 'slider', key: 'scanRipple', label: 'Ripple', min: 0, max: 3, step: 0.01, default: 1, ...depthFxLook('scan') },
+  { kind: 'slider', key: 'scanYaw', label: 'Camera angle', min: -180, max: 180, step: 1, default: 28, ...depthFxLook('scan') },
+  { kind: 'slider', key: 'scanPitch', label: 'Camera height', min: -60, max: 60, step: 1, default: 14, ...depthFxLook('scan') },
+  { kind: 'slider', key: 'scanDistance', label: 'Camera distance', min: 0.5, max: 8, step: 0.05, default: 2.6, ...depthFxLook('scan') },
+  { kind: 'slider', key: 'scanFly', label: 'Camera swing speed', min: -2, max: 2, step: 0.01, default: 0.15, ...depthFxLook('scan') },
+  // The Kinect: the body is what is nearer than the learned room, inside
+  // the near/far window. Learn with nobody in view.
+  { kind: 'toggle', key: 'learnBackground', label: 'Learn background (step out of view first)', default: false, button: true, group: 'Kinect' },
+  { kind: 'toggle', key: 'clearBackground', label: 'Clear background', default: false, button: true, group: 'Kinect' },
+  { kind: 'slider', key: 'nearM', label: 'Near (m)', min: 0, max: 4, step: 0.05, default: 0.4, group: 'Kinect' },
+  { kind: 'slider', key: 'farM', label: 'Far (m)', min: 0.5, max: 8, step: 0.05, default: 3, group: 'Kinect' },
+  // Every look
+  { kind: 'slider', key: 'brightness', label: 'Brightness', min: 0, max: 4, step: 0.01, default: 1 },
+  { kind: 'slider', key: 'audioResponse', label: 'Audio response', min: 0, max: 2, step: 0.01, default: 0.7 },
+  { kind: 'slider', key: 'bgOpacity', label: 'Background', min: 0, max: 1, step: 0.01, default: 1 },
+  { kind: 'toggle', key: 'mirror', label: 'Mirror (like a mirror, not a camera)', default: true },
+];
+const DEPTH_FX_DEF: GpuShaderDef = {
+  id: 'depth-fx',
+  label: 'Depth FX (Kinect)',
+  description: 'Visuals driven by a Kinect depth camera. Motion Smoke pours from wherever you move; Crystal Mesh turns you into glass facets that shatter as you move; Room Scan draws the whole room as scan lines from a flying camera. Plug in a Kinect (Xbox 360) with its power adapter.',
+  category: 'Depth camera',
+  paramSchema: depthFxParamSchema,
+  defaultParams: deriveDefaults(depthFxParamSchema),
+  needsSource: false,
+  nativeOnly: true,
+  create: () => { throw new Error('Depth FX is drawn by the native render core'); },
+};
+
 // Warp Loom — original horizontal conduit/web instrument from the web
 // release line (v1.9.9x). Runs on the in-browser WebGPU runner. Not yet
 // ported to the native core's WGSL graph pipeline, so it is intentionally
@@ -508,11 +582,13 @@ export const GPU_SHADER_CATALOG: GpuShaderDef[] = [
   GRAVITY_WELLS_DEF,
   INK_CLOUD_DEF,
   SMOKE_3D_DEF,
+  DEPTH_FX_DEF,
 ];
 
 // Native v2 picker surface.
 export const NATIVE_READY_GPU_SHADER_IDS = new Set<string>([
   'planet',
+  'depth-fx',
   'particle-field',
   'gravity-wells',
   'pixel-particles',

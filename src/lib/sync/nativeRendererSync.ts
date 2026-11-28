@@ -456,7 +456,7 @@ type NativeRenderClockCommand = {
 
 export type PresentPolicyProfile = 'vsync-live' | 'low-latency-safe' | 'low-latency-aggressive';
 
-type NativeGraphRouteKind = 'strands' | 'cloud-pulse' | 'cloud-flock' | 'depth-lights' | 'ribbon-field' | 'shockwave-rings' | 'fluid-ink' | 'lightning-arcs' | 'spectral-terrain' | 'mesh-shatter' | 'planet' | 'fluid-riders' | 'smoke-3d' | 'particle-field' | 'volumetric-spheres' | 'smoke-riders' | 'ink-cloud' | 'flythrough' | 'pixel-particles' | 'point-cloud-fx' | 'ghostfx' | 'handfx' | 'performer-world' | 'scene3d' | 'videosynth' | 'vj-crossfade' | 'vj-mix' | 'effect-pass' | 'lines' | 'svg' | 'light-painting' | 'text' | 'splat' | 'model3d';
+type NativeGraphRouteKind = 'strands' | 'cloud-pulse' | 'cloud-flock' | 'depth-lights' | 'ribbon-field' | 'shockwave-rings' | 'fluid-ink' | 'lightning-arcs' | 'spectral-terrain' | 'mesh-shatter' | 'depth-fx' | 'planet' | 'fluid-riders' | 'smoke-3d' | 'particle-field' | 'volumetric-spheres' | 'smoke-riders' | 'ink-cloud' | 'flythrough' | 'pixel-particles' | 'point-cloud-fx' | 'ghostfx' | 'handfx' | 'performer-world' | 'scene3d' | 'videosynth' | 'vj-crossfade' | 'vj-mix' | 'effect-pass' | 'lines' | 'svg' | 'light-painting' | 'text' | 'splat' | 'model3d';
 
 export type NativeEffectPassRuntime = {
   effect: NativeEffectPassId;
@@ -483,6 +483,7 @@ const NATIVE_CORE_OWNED_GRAPH_KINDS = new Set<NativeGraphRouteKind>([
   'lightning-arcs',
   'spectral-terrain',
   'mesh-shatter',
+  'depth-fx',
   'planet',
   'particle-field',
   'pixel-particles',
@@ -530,6 +531,7 @@ const NATIVE_GRAPH_ROUTE_REQUIREMENTS: ReadonlyArray<NativeGraphRouteRequirement
   { kind: 'lightning-arcs', feature: 'native_lightning_arcs_graph', instrument: 'lightning-arcs', shaderIds: ['arcs/draw-v1'] },
   { kind: 'spectral-terrain', feature: 'native_spectral_terrain_graph', instrument: 'spectral-terrain', shaderIds: ['spectral-terrain/row-v1', 'spectral-terrain/draw-v1'] },
   { kind: 'mesh-shatter', feature: 'native_mesh_shatter_graph', instrument: 'mesh-shatter', shaderIds: ['mesh-shatter/shards-v1', 'mesh-shatter/points-v1', 'mesh-shatter/draw-v2'] },
+  { kind: 'depth-fx', feature: 'native_depth_fx_graph', instrument: 'depth-fx', shaderIds: ['depth-fx/smoke-sim-v1', 'depth-fx/smoke-draw-v1', 'depth-fx/mesh-v1'] },
   { kind: 'planet', feature: 'native_planet_graph', instrument: 'planet', shaderIds: ['planet/render'] },
   { kind: 'lines', feature: 'native_lines_graph', instrument: 'lines', shaderIds: ['lines/render'] },
   { kind: 'svg', feature: 'native_svg_graph', instrument: 'svg', shaderIds: ['svg/render-v6', 'svg/transform-v6'] },
@@ -5259,6 +5261,9 @@ function nativeGraphBufferPrefixesForRoute(route: NativeGraphLayerRoute): string
     case 'smoke-riders':
       prefixes = [`3d-smoke:${safeSourceId}`, `volumetric-spheres:${safeSourceId}`];
       break;
+    case 'depth-fx':
+      prefixes = [`depth-fx:${safeSourceId}`];
+      break;
     case 'ink-cloud':
       prefixes = [`ink-cloud:${safeSourceId}`];
       break;
@@ -7817,6 +7822,11 @@ export class NativeRendererSync {
       this.supportsNativeGraphRoute('volumetric-spheres')
     ) {
       kind = 'volumetric-spheres';
+    } else if (
+      normalizedShaderId === 'depth-fx' &&
+      this.supportsNativeGraphRoute('depth-fx')
+    ) {
+      kind = 'depth-fx';
     } else if (
       normalizedShaderId === 'ink-cloud' &&
       this.supportsNativeGraphRoute('ink-cloud')

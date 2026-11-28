@@ -653,6 +653,23 @@ pub const NATIVE_GRAPH_INSTRUMENT_SPECS: &[NativeGraphInstrumentSpec] = &[
         parity: "core-wgsl-2d-stable-fluid-onset-ink-bass-swirl",
     },
     NativeGraphInstrumentSpec {
+        id: "depth-fx",
+        label: "Depth FX",
+        shader_source: ShaderSource::Core,
+        shader_ids: &["depth-fx/smoke-sim-v1", "depth-fx/smoke-draw-v1", "depth-fx/mesh-v1"],
+        features: &[
+            "compute_graph_host",
+            "compute_graph_render",
+            "compute_graph_multi_render",
+            "compute_graph_instanced_render",
+            "compute_graph_texture_sampling",
+            "compute_graph_source_frame_target",
+            "persistent_compute_buffers",
+            "native_depth_fx_graph",
+        ],
+        parity: "core-wgsl-kinect-depth-smoke-crystal-scan",
+    },
+    NativeGraphInstrumentSpec {
         id: "lightning-arcs",
         label: "Lightning Arcs",
         shader_source: ShaderSource::Core,

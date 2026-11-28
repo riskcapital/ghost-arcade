@@ -40,7 +40,7 @@ const BACKGROUND_MARGIN_MM: f32 = 120.0;
 pub(crate) fn implemented() -> bool { cfg!(unix) }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DepthView { Depth, Mask, Color }
+pub(crate) enum DepthView { Depth, Mask, Color, Data }
 
 impl DepthView {
     fn parse(value: &str) -> Option<Self> {
@@ -48,11 +48,12 @@ impl DepthView {
             "depth" | "" => Some(Self::Depth),
             "mask" | "body" => Some(Self::Mask),
             "color" | "colour" | "rgb" => Some(Self::Color),
+            "data" => Some(Self::Data),
             _ => None,
         }
     }
     fn name(self) -> &'static str {
-        match self { Self::Depth => "depth", Self::Mask => "mask", Self::Color => "color" }
+        match self { Self::Depth => "depth", Self::Mask => "mask", Self::Color => "color", Self::Data => "data" }
     }
 }
 
@@ -69,6 +70,15 @@ pub(crate) struct DepthProcessor {
     learning_left: u32,
     pub(crate) mask: Vec<u8>,
     pub(crate) mask_pixels: usize,
+    /// Per-pixel motion energy 0..1: jumps where depth changed or the body
+    /// moved in or out, then decays, so a move leaves a short wake.
+    pub(crate) motion: Vec<f32>,
+    prev_smooth: Vec<f32>,
+    prev_mask: Vec<u8>,
+    hits: Vec<f32>,
+    blur: Vec<f32>,
+    /// Centre of the body in camera space (metres, y up), when there is one.
+    pub(crate) centroid: Option<[f32; 3]>,
 }
 
 impl Default for DepthProcessor {
@@ -83,6 +93,12 @@ impl Default for DepthProcessor {
             learning_left: 0,
             mask: vec![0; W * H],
             mask_pixels: 0,
+            motion: vec![0.0; W * H],
+            prev_smooth: vec![0.0; W * H],
+            prev_mask: vec![0; W * H],
+            hits: vec![0.0; W * H],
+            blur: vec![0.0; W * H],
+            centroid: None,
         }
     }
 }
@@ -104,6 +120,7 @@ impl DepthProcessor {
         let (near, far) = (self.near_mm, self.far_mm.max(self.near_mm + 1.0));
         let learning = self.learning_left > 0;
         let mut count = 0usize;
+        let mut sum = [0.0f64; 3];
         for i in 0..W * H {
             let d = depth[i] as f32;
             let s = &mut self.smooth[i];
@@ -131,13 +148,44 @@ impl DepthProcessor {
             let m = in_range && in_front;
             self.mask[i] = if m { 255 } else { 0 };
             count += m as usize;
+            if m {
+                // Same pinhole as the shaders (registered to the RGB camera).
+                let z = v as f64 * 0.001;
+                sum[0] += ((i % W) as f64 - 320.0) * z / 525.0;
+                sum[1] += -((i / W) as f64 - 240.0) * z / 525.0;
+                sum[2] += z;
+            }
+            // Motion: the body entering or leaving a pixel, or a body pixel
+            // moving in depth by more than the sensor's noise (~2 cm).
+            let prev = self.prev_smooth[i];
+            let edge = (self.mask[i] != self.prev_mask[i]) as u8 as f32;
+            let dz = if m && prev > 0.0 { ((v - prev).abs() - 30.0).max(0.0) / 120.0 } else { 0.0 };
+            self.hits[i] = edge.max(dz.min(1.0));
+            self.prev_smooth[i] = v;
+            self.prev_mask[i] = self.mask[i];
+        }
+        // Real movement changes a patch of pixels together; sensor flicker
+        // flips scattered single pixels. Average the hits over a 9x9 box and
+        // keep only what is dense, then let it decay into a short wake.
+        box_blur(&self.hits, &mut self.blur, 4);
+        for i in 0..W * H {
+            let dense = ((self.blur[i] - 0.18) / 0.32).clamp(0.0, 1.0);
+            let e = &mut self.motion[i];
+            *e = (*e * 0.85).max(dense);
         }
         self.mask_pixels = count;
+        self.centroid = (count > 1500).then(|| {
+            let n = count as f64;
+            [(sum[0] / n) as f32, (sum[1] / n) as f32, (sum[2] / n) as f32]
+        });
         if learning {
             self.learning_left -= 1;
             if self.learning_left == 0 { self.background_learned = true; }
         }
     }
+
+    #[cfg(test)]
+    pub(crate) fn motion_at(&self, i: usize) -> f32 { self.motion[i] }
 
     #[cfg(test)]
     pub(crate) fn smooth_mm(&self, i: usize) -> f32 { self.smooth[i] }
@@ -158,12 +206,46 @@ impl DepthProcessor {
                     out[i * 4..i * 4 + 4].copy_from_slice(&[m, m, m, 255]);
                 }
             }
+            DepthView::Data => {
+                // Packed for shaders (read with textureLoad, never filtered):
+                // R,G = depth in mm (hi, lo byte), B = body mask, A = motion.
+                for i in 0..W * H {
+                    let mm = self.smooth[i].clamp(0.0, 65535.0) as u32;
+                    let motion = (self.motion[i].clamp(0.0, 1.0) * 255.0) as u8;
+                    out[i * 4..i * 4 + 4].copy_from_slice(&[(mm >> 8) as u8, (mm & 255) as u8, self.mask[i], motion]);
+                }
+            }
             DepthView::Color => {
                 for i in 0..W * H {
                     let p = rgb.get(i * 3..i * 3 + 3).unwrap_or(&[0, 0, 0]);
                     out[i * 4..i * 4 + 4].copy_from_slice(&[p[0], p[1], p[2], 255]);
                 }
             }
+        }
+    }
+}
+
+/// Separable box blur of radius `r` (W x H), clamped at the edges.
+fn box_blur(src: &[f32], out: &mut [f32], r: usize) {
+    let mut tmp = vec![0.0f32; W * H];
+    let n = (2 * r + 1) as f32;
+    for y in 0..H {
+        let row = &src[y * W..(y + 1) * W];
+        let mut acc: f32 = (0..=r).map(|x| row[x.min(W - 1)]).sum::<f32>() + row[0] * r as f32;
+        for x in 0..W {
+            tmp[y * W + x] = acc / n;
+            let add = row[(x + r + 1).min(W - 1)];
+            let sub = row[x.saturating_sub(r)];
+            acc += add - sub;
+        }
+    }
+    for x in 0..W {
+        let mut acc: f32 = (0..=r).map(|y| tmp[y.min(H - 1) * W + x]).sum::<f32>() + tmp[x] * r as f32;
+        for y in 0..H {
+            out[y * W + x] = acc / n;
+            let add = tmp[(y + r + 1).min(H - 1) * W + x];
+            let sub = tmp[y.saturating_sub(r) * W + x];
+            acc += add - sub;
         }
     }
 }
@@ -229,6 +311,8 @@ pub(crate) struct DepthDevice {
     /// Frames processed in the core (since the device was created).
     pub(crate) processed: u64,
     error: Option<String>,
+    learn_button: Option<bool>,
+    clear_button: Option<bool>,
 }
 
 impl DepthDevice {
@@ -253,6 +337,8 @@ impl DepthDevice {
             rgb_frame: 0,
             processed: 0,
             error: None,
+            learn_button: None,
+            clear_button: None,
         }
     }
 
@@ -449,7 +535,14 @@ pub(crate) struct DepthSources {
     bindings: HashMap<String, DepthBinding>,
     devices: HashMap<usize, DepthDevice>,
     picture: Vec<u8>,
+    /// Graphs (Depth FX) reading a device's packed data, and when they last
+    /// asked: kept fed while asked for, dropped a few seconds after.
+    data_users: HashMap<usize, Instant>,
+    data_uploaded: HashMap<usize, u64>,
 }
+
+/// The internal source a device's packed depth data is uploaded under.
+pub(crate) fn data_source_id(device: usize) -> String { format!("depth-data:{device}") }
 
 impl DepthSources {
     fn device(&mut self, index: usize) -> &mut DepthDevice {
@@ -483,13 +576,15 @@ impl App {
     /// Runs with the frame clock: keep helpers alive, process new frames and
     /// upload the views layers use. Stops idle helpers.
     pub(crate) fn pump_depth_sources(&mut self) {
-        if self.depth.devices.is_empty() || self.renderer.is_none() { return; }
+        if (self.depth.devices.is_empty() && self.depth.data_users.is_empty()) || self.renderer.is_none() { return; }
+        self.depth.data_users.retain(|_, at| at.elapsed() < Duration::from_secs(3));
         let wanted: Vec<(String, DepthBinding)> = self.depth.bindings.iter()
             .filter(|(id, _)| self.media_source_is_referenced(id))
             .map(|(id, b)| (id.clone(), b.clone()))
             .collect();
         let mut used = std::collections::HashSet::new();
         for (_, b) in &wanted { used.insert(b.device); }
+        for device in self.depth.data_users.keys() { used.insert(*device); }
         let mut fresh = std::collections::HashSet::new();
         for index in used.iter().copied() {
             if self.depth.device(index).pump() { fresh.insert(index); }
@@ -510,8 +605,55 @@ impl App {
             if let Some(binding) = self.depth.bindings.get_mut(&source_id) { binding.uploaded_frame = processed; }
             uploaded = true;
         }
+        // Packed data for Depth FX graphs.
+        let data_devices: Vec<usize> = self.depth.data_users.keys().copied().collect();
+        for device in data_devices {
+            let Some(dev) = self.depth.devices.get(&device) else { continue };
+            if dev.processed == 0 { continue; }
+            let id = data_source_id(device);
+            let processed = dev.processed;
+            if self.depth.data_uploaded.get(&device) == Some(&processed) && self.source_frames.contains_key(&id) { continue; }
+            dev.processor.render(DepthView::Data, &dev.rgb, &mut picture);
+            self.upload_source_frame_pixels(id, processed, W, H, &picture, "native-video-depth", false);
+            self.depth.data_uploaded.insert(device, processed);
+            uploaded = true;
+        }
         self.depth.picture = picture;
         if uploaded { self.request_present(); }
+    }
+
+    /// A Depth FX graph asks for a device's packed data this frame. Returns
+    /// the source id, its rect in the slot texture, and whether a frame has
+    /// arrived yet.
+    pub(crate) fn depth_data_for_graph(&mut self, device: usize) -> (String, [f32; 4], bool) {
+        self.depth.data_users.insert(device, Instant::now());
+        self.depth.device(device).last_used = Instant::now();
+        let id = data_source_id(device);
+        match self.source_frames.get(&id) {
+            Some(frame) => (id, frame.source_rect, true),
+            None => (id, [0.0, 0.0, 1.0, 1.0], false),
+        }
+    }
+
+    /// Depth FX layer controls that belong to the device: the near/far
+    /// window, and Learn / Clear background as momentary buttons (a flip of
+    /// the param value is one press).
+    pub(crate) fn depth_configure(&mut self, device: usize, near_mm: f32, far_mm: f32, learn: Option<bool>, clear: Option<bool>) {
+        let d = self.depth.device(device);
+        d.processor.near_mm = near_mm;
+        d.processor.far_mm = far_mm.max(near_mm + 100.0);
+        if let Some(v) = learn {
+            if d.learn_button.is_some_and(|last| last != v) { d.processor.learn_background(); }
+            d.learn_button = Some(v);
+        }
+        if let Some(v) = clear {
+            if d.clear_button.is_some_and(|last| last != v) { d.processor.clear_background(); }
+            d.clear_button = Some(v);
+        }
+    }
+
+    pub(crate) fn depth_body_centroid(&self, device: usize) -> Option<[f32; 3]> {
+        self.depth.devices.get(&device).and_then(|d| d.processor.centroid)
     }
 
     pub(crate) fn depth_rpc(&mut self, method: &str, params: &Value) -> Result<Value, String> {
@@ -591,6 +733,19 @@ mod tests {
         assert_eq!(p.smooth_mm(0), 1510.0);
         p.process(&frame(|_, _| 2000));
         assert_eq!(p.smooth_mm(0), 2000.0);
+    }
+
+    #[test]
+    fn scattered_flicker_is_not_motion_but_a_moving_patch_is() {
+        let mut p = DepthProcessor::default();
+        // The first frame is all new body (motion everywhere): let it settle.
+        for _ in 0..30 { p.process(&frame(|_, _| 1500)); }
+        // Every 7th pixel flickers: noise.
+        p.process(&frame(|x, y| if (x + y * 3) % 7 == 0 { 1700 } else { 1500 }));
+        assert!(p.motion_at(240 * W + 320) < 0.05, "flicker {}", p.motion_at(240 * W + 320));
+        // A 60x60 patch moves 25 cm: motion.
+        p.process(&frame(|x, y| if (290..350).contains(&x) && (210..270).contains(&y) { 1250 } else { 1500 }));
+        assert!(p.motion_at(240 * W + 320) > 0.9);
     }
 
     #[test]

@@ -563,6 +563,7 @@ impl App {
             "native_lightning_arcs_graph": true,
             "native_spectral_terrain_graph": true,
             "native_mesh_shatter_graph": true,
+            "native_depth_fx_graph": true,
             "native_audio_visual_data": true,
             "native_hdr_post_chain": true,
             "native_smoke_riders_graph": true,

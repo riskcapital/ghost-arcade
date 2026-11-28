@@ -31,6 +31,8 @@ pub(crate) enum NativeGraphLayerKind {
     LightningArcs,
     SpectralTerrain,
     MeshShatter,
+    /// Depth FX: visuals driven by a depth camera (depth_fx.rs).
+    DepthFx,
     GhostFx,
     HandFx,
     PerformerWorld,
@@ -74,6 +76,7 @@ impl NativeGraphLayerKind {
             "lightning-arcs" => Self::LightningArcs,
             "spectral-terrain" => Self::SpectralTerrain,
             "mesh-shatter" => Self::MeshShatter,
+            "depth-fx" => Self::DepthFx,
             "ghostfx" => Self::GhostFx,
             "handfx" => Self::HandFx,
             "performer-world" => Self::PerformerWorld,
@@ -113,6 +116,7 @@ impl NativeGraphLayerKind {
             Self::LightningArcs => "lightning-arcs",
             Self::SpectralTerrain => "spectral-terrain",
             Self::MeshShatter => "mesh-shatter",
+            Self::DepthFx => "depth-fx",
             Self::GhostFx => "ghostfx",
             Self::HandFx => "handfx",
             Self::PerformerWorld => "performer-world",
@@ -168,6 +172,7 @@ impl NativeGraphLayerKind {
                 | Self::LightningArcs
                 | Self::SpectralTerrain
                 | Self::MeshShatter
+                | Self::DepthFx
                 | Self::GhostFx
                 | Self::HandFx
                 | Self::PerformerWorld
@@ -354,6 +359,8 @@ pub(crate) enum NativeGraphLayerState {
     Strands(audio_visuals::jobs::StrandsState),
     CloudPulse(audio_visuals::jobs::CloudPulseState),
     Av2(audio_visuals::jobs2::Av2State),
+    /// The builder keeps its own state (Depth FX: App::depth_fx_states).
+    None,
 }
 
 /// One asynchronous graph buffer readback: a MAP_READ copy made in the frame's
@@ -641,6 +648,7 @@ impl App {
                         .expect("second-set instrument kind");
                     self.build_native_av2_graph_job(&graph_layer, instrument)
                 }
+                NativeGraphLayerKind::DepthFx => self.build_native_depth_fx_graph_job(&graph_layer),
                 NativeGraphLayerKind::GhostFx
                 | NativeGraphLayerKind::HandFx
                 | NativeGraphLayerKind::PerformerWorld
@@ -680,6 +688,7 @@ impl App {
                                 entry.cloud_pulse_state = state
                             }
                             NativeGraphLayerState::Av2(state) => entry.av2_state = state,
+                            NativeGraphLayerState::None => {}
                         }
                     }
                     jobs.push(job);
