@@ -465,7 +465,8 @@ export interface NdiSource {
 }
 
 // JavaScript animation types (Three.js or p5.js)
-export type JSAnimationType = 'threejs' | 'p5js';
+/** 'plugin': a community JavaScript plugin (src/lib/community/pluginManifest.ts). */
+export type JSAnimationType = 'threejs' | 'p5js' | 'plugin';
 
 /** A page control's value: a number, a switch, a colour, or text (a text
  *  box, or the chosen option of a dropdown). */
@@ -517,12 +518,28 @@ export interface JSAnimationSource {
     label?: string;
     /** Choices for a 'select' control. */
     options?: string[];
+    /** Slider step for a 'number' control (1 for a whole-number plugin param). */
+    step?: number;
   }>;
   paramValues?: Record<string, JSAnimationParamValue>;
   aiGenerated?: boolean;
   aiPrompt?: string;  // Original prompt used to generate
   /** Where an imported page came from, for credit and a link back. */
   origin?: JSAnimationOrigin;
+  /** A community plugin (animationType 'plugin'): its file and what its manifest declares. */
+  plugin?: JSPluginInfo;
+  /** Set when the item's file was blocked for safety: it no longer runs, and shows a placeholder. */
+  removedForSafety?: { sha256: string; reason: string };
+}
+
+/** A plugin as a source keeps it. The manifest is read from `code`, never from a catalog's listing. */
+export interface JSPluginInfo {
+  api: number;
+  code: string;
+  sha256: string;
+  /** False for a file the person brought in themselves ("Not reviewed"). */
+  reviewed: boolean;
+  manifest: import('./community/pluginManifest').PluginManifest;
 }
 
 /**

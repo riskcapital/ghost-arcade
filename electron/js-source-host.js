@@ -14,17 +14,48 @@
  *     page did with preserveDrawingBuffer;
  *   - the page is served from its own ghost-js:// origin in a separate
  *     session, so an imported .html file cannot read the editor's storage.
+ *
+ * Community plugins (`args.plugin`) and reviewed community pages
+ * (`args.walled`) run behind more walls, in a session of their own
+ * (WALLED_PARTITION, in memory only): a CSP with `connect-src 'none'`, every
+ * request that leaves the page's own origin dropped (and counted, so an item
+ * that tries is seen), every permission denied, no navigation, no new
+ * windows, no downloads. A plugin also gets a watchdog: one that stalls its
+ * frames or pegs a core is paused, and its layers hold the last good frame.
+ * The person's own pages keep the network they had (a p5.js sketch may keep
+ * files online); their requests are counted too.
  */
-import { BrowserWindow, session } from 'electron';
+import { app, BrowserWindow, session } from 'electron';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
 import { FAILURE_LIMIT, paintFrame, sharedFrameCommand, submitRejectedFrame } from './js-source-frames.js';
-import { buildHostHtml, buildHostPage, hostLineToPageLine, uncaughtErrorMessage, wantsLiveClock, wantsTransparentBackground } from './js-source-page.js';
+import { buildHostHtml, buildHostPage, hostLineToPageLine, renderClockScript, uncaughtErrorMessage, wantsLiveClock, wantsTransparentBackground } from './js-source-page.js';
+import {
+  buildPluginPage, buildPluginRuntime, cleanCapabilities, PLUGIN_CODE_PATH, PLUGIN_CSP, PLUGIN_RUNTIME_PATH, RENDER_CLOCK_PATH, WALLED_PAGE_CSP,
+} from './js-plugin-page.js';
 
 export const JS_SOURCE_SCHEME = 'ghost-js';
+// No "persist:" prefix: both sessions live in memory and keep nothing on disk.
 const PARTITION = 'ghost-js-sources';
+const WALLED_PARTITION = 'ghost-js-walled';
+const PLUGIN_MAX_BYTES = 256 * 1024;
+// Plugin watchdog. A plugin that takes longer than SLOW_FRAME_MS per frame
+// on average for SLOW_SECONDS seconds in a row is too slow; one that sends no
+// report for STALL_MS is stuck; one whose process stays above CPU_PERCENT of a
+// core for CPU_SECONDS is hogging the machine. Each is paused.
+const WATCHDOG_TICK_MS = 1000;
+const WATCHDOG_GRACE_MS = 3000;
+const SLOW_FRAME_MS = 45;
+const SLOW_SECONDS = 5;
+const STALL_MS = 4000;
+const CPU_PERCENT = 95;
+const CPU_SECONDS = 8;
+// Schemes a walled page may load from: its own origin and what it makes itself.
+const LOCAL_SCHEMES = new Set([`${'ghost-js'}:`, 'blob:', 'data:', 'devtools:']);
+const MAX_BLOCKED_LOGGED = 20;
+const CSP_VIOLATION = /violates the following Content Security Policy directive/;
 // Each host is a renderer process with its own GPU context. Past this many,
 // the least recently requested one is closed to make room.
 const MAX_HOSTS = 8;
@@ -96,7 +127,7 @@ function sanitizeValues(values) {
  * the core imports on the GPU; without it, or when it says no, they paint
  * bitmaps.
  */
-export function createJsSourceHost({ broker, libDir, threeDir, preloadPath, isPackaged = false, sharedFrames = null, log = console }) {
+export function createJsSourceHost({ broker, libDir, threeDir, preloadPath, isPackaged = false, sharedFrames = null, log = console, onPluginPaused = null }) {
   const hosts = new Map();
   const threeAddonsRoot = path.join(threeDir, 'examples', 'jsm');
 
@@ -121,7 +152,12 @@ export function createJsSourceHost({ broker, libDir, threeDir, preloadPath, isPa
   }
   const byToken = new Map();
   const crashes = new Map();
-  let protocolReady = false;
+  const readySessions = new Set();
+  // Request counts by webContents id, for every window this host opens
+  // (live hosts, thumbnails and trials alike).
+  const requestStats = new Map();
+  let blockedTotal = 0;
+  let watchdogTimer = null;
   let tokenSerial = 0;
   // The core keeps the highest seq it has seen per source and drops older
   // frames, so this must keep rising across host restarts for the same id.
@@ -129,11 +165,77 @@ export function createJsSourceHost({ broker, libDir, threeDir, preloadPath, isPa
   // Render to video: the render's clock for every page (null while live).
   let renderClock = null;
 
-  function ensureProtocol() {
-    if (protocolReady) return;
-    const ses = session.fromPartition(PARTITION);
+  function servePage(entry, url) {
+    const headers = (type) => ({
+      'content-type': type,
+      'cache-control': 'no-store',
+      ...(entry.csp ? { 'content-security-policy': entry.csp } : {}),
+      'x-content-type-options': 'nosniff',
+    });
+    if (url.pathname === '/' || url.pathname === '/index.html') {
+      return new Response(entry.html, { headers: headers('text/html; charset=utf-8') });
+    }
+    if (entry.plugin) {
+      // A plugin page loads its runtime, its own file and (in a render) the
+      // render's clock, and nothing else: no libraries.
+      if (url.pathname === PLUGIN_RUNTIME_PATH) return new Response(entry.plugin.runtime, { headers: headers('text/javascript; charset=utf-8') });
+      if (url.pathname === PLUGIN_CODE_PATH) return new Response(entry.plugin.code, { headers: headers('text/javascript; charset=utf-8') });
+      if (url.pathname === RENDER_CLOCK_PATH && entry.plugin.clock) return new Response(entry.plugin.clock, { headers: headers('text/javascript; charset=utf-8') });
+      return null;
+    }
+    return undefined;
+  }
+
+  function statsFor(webContentsId) {
+    let stats = requestStats.get(webContentsId);
+    if (!stats) {
+      stats = { blocked: 0, remote: 0, lastBlocked: null };
+      requestStats.set(webContentsId, stats);
+    }
+    return stats;
+  }
+
+  /** Only the scheme and host of a request are kept: enough to see what a page reached for. */
+  function requestLabel(raw) {
+    try {
+      const u = new URL(raw);
+      return u.host ? `${u.protocol}//${u.host}` : u.protocol;
+    } catch {
+      return 'unreadable url';
+    }
+  }
+
+  function ensureSession(partition) {
+    const ses = session.fromPartition(partition);
+    if (readySessions.has(partition)) return ses;
+    const walled = partition === WALLED_PARTITION;
     ses.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
     ses.setPermissionCheckHandler(() => false);
+    try { ses.setDevicePermissionHandler(() => false); } catch { /* older Electron */ }
+    ses.on('will-download', (event) => event.preventDefault());
+    ses.webRequest.onBeforeRequest((details, callback) => {
+      let scheme = '';
+      try { scheme = new URL(details.url).protocol; } catch { scheme = ''; }
+      if (LOCAL_SCHEMES.has(scheme)) {
+        callback({});
+        return;
+      }
+      const id = details.webContentsId;
+      const stats = id === undefined || id === null ? null : statsFor(id);
+      if (!walled) {
+        // The person's own page: counted, not stopped (a sketch's files may live online).
+        if (stats) stats.remote += 1;
+        callback({});
+        return;
+      }
+      blockedTotal += 1;
+      if (stats) {
+        stats.blocked += 1;
+        stats.lastBlocked = requestLabel(details.url);
+        if (stats.blocked <= MAX_BLOCKED_LOGGED) log.warn?.(`[JsSource] blocked a request from a walled page to ${stats.lastBlocked}`);
+      }
+      callback({ cancel: true });
+    });
     ses.protocol.handle(JS_SOURCE_SCHEME, async (request) => {
       let url;
       try {
@@ -142,21 +244,80 @@ export function createJsSourceHost({ broker, libDir, threeDir, preloadPath, isPa
         return new Response('Bad request', { status: 400 });
       }
       const entry = byToken.get(url.hostname);
-      if (!entry) return new Response('Not found', { status: 404 });
-      if (url.pathname === '/' || url.pathname === '/index.html') {
-        return new Response(entry.html, { headers: { 'content-type': 'text/html; charset=utf-8' } });
-      }
+      // A page is served only from the session it was opened in.
+      if (!entry || entry.partition !== partition) return new Response('Not found', { status: 404 });
+      const served = servePage(entry, url);
+      if (served) return served;
+      if (served === null) return new Response('Not found', { status: 404 });
       const file = resolveAsset(url.pathname);
       if (!file) return new Response('Not found', { status: 404 });
       try {
         const data = await fs.promises.readFile(file);
         const type = CONTENT_TYPES.get(path.extname(file).toLowerCase()) ?? 'application/octet-stream';
-        return new Response(data, { headers: { 'content-type': type } });
+        return new Response(data, { headers: { 'content-type': type, 'x-content-type-options': 'nosniff' } });
       } catch {
         return new Response('Not found', { status: 404 });
       }
     });
-    protocolReady = true;
+    readySessions.add(partition);
+    return ses;
+  }
+
+  /** The walls every host window gets, whatever it shows. */
+  function guardContents(wc) {
+    wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+    wc.on('will-navigate', (event) => event.preventDefault());
+    wc.on('will-redirect', (event) => event.preventDefault());
+    wc.on('will-frame-navigate', (event) => { if (!event.isMainFrame) event.preventDefault(); });
+    wc.on('will-attach-webview', (event) => event.preventDefault());
+    const id = wc.id;
+    // The CSP stops most attempts inside the page, before any request is
+    // made; Chromium reports each one on the console ("violates the
+    // following Content Security Policy directive", once per attempt), so
+    // those are counted here alongside the requests webRequest drops.
+    wc.on('console-message', (...args) => {
+      const details = args[0] && typeof args[0] === 'object' && 'message' in args[0] ? args[0] : null;
+      const message = String((details ? details.message : args[2]) ?? '');
+      if (!CSP_VIOLATION.test(message)) return;
+      const stats = statsFor(id);
+      stats.blocked += 1;
+      blockedTotal += 1;
+      const target = /'((?:https?|wss?|ftp|file):[^']*)'/i.exec(message)?.[1];
+      stats.lastBlocked = target ? requestLabel(target) : 'a blocked resource';
+    });
+    wc.once('destroyed', () => requestStats.delete(id));
+  }
+
+  /**
+   * How a page is served: a plugin (its own runtime and file), a walled
+   * community page, or the person's own page as before.
+   */
+  function pageKind(args) {
+    const plugin = args.plugin && typeof args.plugin === 'object' && typeof args.plugin.code === 'string' ? args.plugin : null;
+    if (plugin) {
+      return {
+        partition: WALLED_PARTITION,
+        csp: PLUGIN_CSP,
+        plugin: {
+          code: plugin.code.slice(0, PLUGIN_MAX_BYTES * 2),
+          capabilities: cleanCapabilities(plugin.capabilities),
+          runtime: buildPluginRuntime({ capabilities: plugin.capabilities, params: plugin.params }),
+          params: Array.isArray(plugin.params) ? plugin.params : [],
+          reviewed: plugin.reviewed === true,
+          clock: null,
+        },
+      };
+    }
+    if (args.walled === true) return { partition: WALLED_PARTITION, csp: WALLED_PAGE_CSP, plugin: null };
+    return { partition: PARTITION, csp: null, plugin: null };
+  }
+
+  function pageHtml(kind, html, renderClock) {
+    if (kind.plugin) {
+      kind.plugin.clock = renderClock ? renderClockScript(renderClock) : null;
+      return buildPluginPage({ renderClock: !!renderClock });
+    }
+    return buildHostHtml(html, { renderClock });
   }
 
   function describe(entry) {
@@ -176,6 +337,12 @@ export function createJsSourceHost({ broker, libDir, threeDir, preloadPath, isPa
       last_upload_at: entry.lastUploadAt,
       painting: !entry.paused,
       transport: entry.shared ? 'shared-texture' : 'bitmap',
+      walled: entry.partition === WALLED_PARTITION,
+      plugin: !!entry.plugin,
+      blocked_requests: entry.window.isDestroyed() ? entry.blockedRequests : (requestStats.get(entry.contentsId)?.blocked ?? entry.blockedRequests),
+      remote_requests: requestStats.get(entry.contentsId)?.remote ?? 0,
+      last_blocked: requestStats.get(entry.contentsId)?.lastBlocked ?? entry.lastBlocked,
+      ...(entry.stalled ? { stalled: entry.stalled } : {}),
       ...(entry.ring ? { ring: entry.ring.status() } : {}),
     };
   }
@@ -184,6 +351,7 @@ export function createJsSourceHost({ broker, libDir, threeDir, preloadPath, isPa
     if (!entry || entry.closed) return;
     entry.closed = true;
     failStep(entry, 'the page closed');
+    entry.blockedRequests = requestStats.get(entry.contentsId)?.blocked ?? entry.blockedRequests;
     if (hosts.get(entry.id) === entry) hosts.delete(entry.id);
     byToken.delete(entry.token);
     try {
@@ -250,7 +418,7 @@ export function createJsSourceHost({ broker, libDir, threeDir, preloadPath, isPa
   }
 
   function handlePaint(entry, image, texture) {
-    if (entry.closed) {
+    if (entry.closed || entry.stalled) {
       releaseTexture(texture);
       return;
     }
@@ -439,10 +607,17 @@ export function createJsSourceHost({ broker, libDir, threeDir, preloadPath, isPa
     const width = clampSize(args.width, 1280);
     const height = clampSize(args.height, 720);
     const fps = Math.max(1, Math.min(MAX_FPS, Math.round(Number(args.fps) || MAX_FPS)));
-    const hash = crypto.createHash('sha1').update(html).digest('hex');
+    const kind = pageKind(args);
+    const hash = crypto.createHash('sha1').update(`${kind.partition}:${kind.plugin ? 'plugin' : 'page'}\n`).update(kind.plugin ? kind.plugin.code : html).digest('hex');
     const params = sanitizeValues(args.params);
 
     let entry = hosts.get(id);
+    // A plugin the watchdog paused stays paused (its layers hold its last
+    // frame) until the person resumes it or its code changes.
+    if (entry && entry.stalled && entry.hash === hash) {
+      entry.lastRequestedAt = Date.now();
+      return { ok: true, reused: true, ...describe(entry) };
+    }
     if (entry && (entry.hash !== hash || entry.window.isDestroyed())) {
       closeEntry(entry);
       entry = null;
@@ -464,11 +639,11 @@ export function createJsSourceHost({ broker, libDir, threeDir, preloadPath, isPa
     if (crashedTooOften(id, hash)) return { ok: false, reason: 'crashed' };
 
     evictIfFull();
-    ensureProtocol();
+    ensureSession(kind.partition);
 
     const token = `s${(++tokenSerial).toString(36)}`;
-    const transparent = wantsTransparentBackground(html);
-    const liveClock = wantsLiveClock(html);
+    const transparent = !kind.plugin && wantsTransparentBackground(html);
+    const liveClock = !kind.plugin && wantsLiveClock(html);
     const manual = !!renderClock && !liveClock;
     const shared = !!sharedFrames && sharedFrames.unavailableReason() === null;
     const win = new BrowserWindow({
@@ -482,11 +657,15 @@ export function createJsSourceHost({ broker, libDir, threeDir, preloadPath, isPa
       paintWhenInitiallyHidden: true,
       webPreferences: {
         offscreen: shared ? { useSharedTexture: true } : true,
-        partition: PARTITION,
+        partition: kind.partition,
         preload: preloadPath,
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,
+        nodeIntegrationInSubFrames: false,
+        webviewTag: false,
+        safeDialogs: true,
+        navigateOnDragDrop: false,
         backgroundThrottling: false,
         webgl: true,
         spellcheck: false,
@@ -497,8 +676,16 @@ export function createJsSourceHost({ broker, libDir, threeDir, preloadPath, isPa
       id,
       token,
       hash,
-      html: buildHostHtml(html, { renderClock: manual ? renderClock : null }),
+      partition: kind.partition,
+      csp: kind.csp,
+      plugin: kind.plugin,
+      html: pageHtml(kind, html, manual ? renderClock : null),
       pageHtml: html,
+      contentsId: win.webContents.id,
+      blockedRequests: 0,
+      lastBlocked: null,
+      stalled: null,
+      watch: { lastReportAt: 0, slowSeconds: 0, hotSeconds: 0 },
       liveClock,
       manual,
       stepBase: null,
@@ -538,11 +725,12 @@ export function createJsSourceHost({ broker, libDir, threeDir, preloadPath, isPa
     const current = entry;
     const wc = win.webContents;
     wc.setFrameRate(manual ? RENDER_HOST_FPS : fps);
-    wc.setWindowOpenHandler(() => ({ action: 'deny' }));
-    wc.on('will-navigate', (event) => event.preventDefault());
+    guardContents(wc);
+    if (kind.plugin) wc.setAudioMuted(true);
     wc.on('did-finish-load', () => {
       current.loaded = true;
       current.loadedAt = Date.now();
+      current.watch.lastReportAt = Date.now();
       // The page's own `window.shaderParams = {...}` has run by now; the saved
       // values go on top of its defaults.
       if (Object.keys(current.params).length > 0) wc.send('ghost-js:params', current.params);
@@ -550,6 +738,11 @@ export function createJsSourceHost({ broker, libDir, threeDir, preloadPath, isPa
     wc.on('paint', (event, _dirty, image) => handlePaint(current, image, event.texture));
     wc.on('console-message', (...consoleArgs) => handleConsoleMessage(current, consoleArgs));
     wc.on('render-process-gone', (_event, details) => {
+      if (current.stalled) {
+        // Stopped by the watchdog: kept as a record so it stays paused.
+        keepStalled(current);
+        return;
+      }
       noteCrash(current, details?.reason);
       closeEntry(current);
     });
@@ -557,6 +750,7 @@ export function createJsSourceHost({ broker, libDir, threeDir, preloadPath, isPa
       current.errors += 1;
       current.lastError = String(err?.message || err);
     });
+    if (kind.plugin) armWatchdog();
     return { ok: true, reused: false, ...describe(entry) };
   }
 
@@ -567,12 +761,13 @@ export function createJsSourceHost({ broker, libDir, threeDir, preloadPath, isPa
   function thumbnail(args = {}) {
     const html = typeof args.html === 'string' ? args.html : '';
     if (!html) return Promise.resolve({ ok: false, reason: 'html is required' });
+    const kind = pageKind(args);
     const outWidth = Math.max(16, Math.min(960, Math.round(Number(args.width) || 320)));
     const outHeight = Math.max(16, Math.min(540, Math.round(Number(args.height) || 180)));
     const settleMs = Math.max(200, Math.min(THUMBNAIL_MAX_SETTLE_MS, Math.round(Number(args.settle_ms) || THUMBNAIL_SETTLE_MS)));
-    ensureProtocol();
+    ensureSession(kind.partition);
     const token = `t${(++tokenSerial).toString(36)}`;
-    byToken.set(token, { token, html: buildHostHtml(html) });
+    byToken.set(token, { token, html: pageHtml(kind, html, null), partition: kind.partition, csp: kind.csp, plugin: kind.plugin });
     const win = new BrowserWindow({
       width: 480,
       height: 270,
@@ -583,7 +778,7 @@ export function createJsSourceHost({ broker, libDir, threeDir, preloadPath, isPa
       paintWhenInitiallyHidden: true,
       webPreferences: {
         offscreen: true,
-        partition: PARTITION,
+        partition: kind.partition,
         preload: preloadPath,
         sandbox: true,
         contextIsolation: true,
@@ -623,8 +818,7 @@ export function createJsSourceHost({ broker, libDir, threeDir, preloadPath, isPa
       // A picture nobody should hear: sketches that play sound stay silent.
       wc.setAudioMuted(true);
       wc.setFrameRate(30);
-      wc.setWindowOpenHandler(() => ({ action: 'deny' }));
-      wc.on('will-navigate', (event) => event.preventDefault());
+      guardContents(wc);
       wc.on('paint', (_event, _dirty, image) => {
         lastImage = image;
       });
@@ -645,11 +839,12 @@ export function createJsSourceHost({ broker, libDir, threeDir, preloadPath, isPa
     const html = typeof args.html === 'string' ? args.html : '';
     if (!html) return Promise.resolve({ ok: false, reason: 'html is required' });
     const runMs = Math.max(200, Math.min(TRIAL_MAX_RUN_MS, Math.round(Number(args.ms) || TRIAL_RUN_MS)));
-    ensureProtocol();
-    const { html: served, layout } = buildHostPage(html);
+    const kind = pageKind(args);
+    ensureSession(kind.partition);
+    const { html: served, layout } = kind.plugin ? { html: pageHtml(kind, html, null), layout: null } : buildHostPage(html);
     const token = `r${(++tokenSerial).toString(36)}`;
-    const pageUrl = `${JS_SOURCE_SCHEME}://${token}/index.html`;
-    byToken.set(token, { token, html: served });
+    const pageUrl = kind.plugin ? `${JS_SOURCE_SCHEME}://${token}${PLUGIN_CODE_PATH}` : `${JS_SOURCE_SCHEME}://${token}/index.html`;
+    byToken.set(token, { token, html: served, partition: kind.partition, csp: kind.csp, plugin: kind.plugin });
     const win = new BrowserWindow({
       width: 640,
       height: 360,
@@ -660,7 +855,7 @@ export function createJsSourceHost({ broker, libDir, threeDir, preloadPath, isPa
       paintWhenInitiallyHidden: true,
       webPreferences: {
         offscreen: true,
-        partition: PARTITION,
+        partition: kind.partition,
         preload: preloadPath,
         sandbox: true,
         contextIsolation: true,
@@ -697,8 +892,7 @@ export function createJsSourceHost({ broker, libDir, threeDir, preloadPath, isPa
       const wc = win.webContents;
       wc.setAudioMuted(true);
       wc.setFrameRate(30);
-      wc.setWindowOpenHandler(() => ({ action: 'deny' }));
-      wc.on('will-navigate', (event) => event.preventDefault());
+      guardContents(wc);
       wc.on('console-message', (...consoleArgs) => {
         const details = consoleArgs[0] && typeof consoleArgs[0] === 'object' && 'message' in consoleArgs[0] ? consoleArgs[0] : null;
         const message = uncaughtErrorMessage(details ? details.message : consoleArgs[2]);
@@ -706,7 +900,7 @@ export function createJsSourceHost({ broker, libDir, threeDir, preloadPath, isPa
         const sourceId = String((details ? details.sourceId : consoleArgs[4]) ?? '');
         const rawLine = Number(details ? details.lineNumber : consoleArgs[3]);
         // Lines count only inside the page itself, not inside a library it loads.
-        const line = sourceId === pageUrl ? hostLineToPageLine(layout, rawLine) : null;
+        const line = sourceId === pageUrl ? (layout ? hostLineToPageLine(layout, rawLine) : (Number.isFinite(rawLine) ? rawLine : null)) : null;
         const known = errors.find((e) => e.message === message && e.line === line);
         if (known) known.count += 1;
         else if (errors.length < MAX_TRIAL_ERRORS) errors.push({ message: message.slice(0, 1000), line, count: 1 });
@@ -725,8 +919,138 @@ export function createJsSourceHost({ broker, libDir, threeDir, preloadPath, isPa
       setTimeout(probe, runMs + TRIAL_LOAD_ALLOWANCE_MS);
       wc.on('render-process-gone', () => finish(false));
       timer = setTimeout(() => finish(false), TRIAL_TIMEOUT_MS);
-      win.loadURL(pageUrl).catch(() => {});
+      win.loadURL(`${JS_SOURCE_SCHEME}://${token}/index.html`).catch(() => {});
     });
+  }
+
+  // ---- Plugin watchdog -------------------------------------------------
+
+  function armWatchdog() {
+    if (watchdogTimer) return;
+    watchdogTimer = setInterval(watchdogTick, WATCHDOG_TICK_MS);
+    watchdogTimer.unref?.();
+  }
+
+  function cpuByPid() {
+    const out = new Map();
+    try {
+      for (const m of app.getAppMetrics()) out.set(m.pid, Number(m.cpu?.percentCPUUsage) || 0);
+    } catch {
+      /* metrics unavailable: the frame checks still run */
+    }
+    return out;
+  }
+
+  function watchdogTick() {
+    const plugins = Array.from(hosts.values()).filter((e) => e.plugin && !e.closed);
+    if (plugins.length === 0) {
+      clearInterval(watchdogTimer);
+      watchdogTimer = null;
+      return;
+    }
+    const now = Date.now();
+    let cpu = null;
+    for (const entry of plugins) {
+      // Only a plugin that is loaded, painting and on the live clock is judged:
+      // a paused page throttles its own frames, and a render steps them.
+      if (entry.stalled || !entry.loaded || entry.paused || entry.manual || now - entry.loadedAt < WATCHDOG_GRACE_MS) {
+        entry.watch.lastReportAt = Math.max(entry.watch.lastReportAt, now - WATCHDOG_TICK_MS);
+        continue;
+      }
+      if (now - entry.watch.lastReportAt > STALL_MS) {
+        pausePlugin(entry, 'not-responding');
+        continue;
+      }
+      if (entry.watch.slowSeconds >= SLOW_SECONDS) {
+        pausePlugin(entry, 'too-slow');
+        continue;
+      }
+      if (!cpu) cpu = cpuByPid();
+      let pid = 0;
+      try { pid = entry.window.webContents.getOSProcessId(); } catch { pid = 0; }
+      const usage = cpu.get(pid) ?? 0;
+      entry.watch.cpu = usage;
+      entry.watch.hotSeconds = usage >= CPU_PERCENT ? entry.watch.hotSeconds + 1 : 0;
+      if (entry.watch.hotSeconds >= CPU_SECONDS) pausePlugin(entry, 'too-much-cpu');
+    }
+  }
+
+  /** A plugin page's once-a-second report from its runtime (frames drawn, time spent in frame()). */
+  function noteReport(sender, report) {
+    for (const entry of hosts.values()) {
+      if (!entry.plugin || entry.window.isDestroyed() || entry.window.webContents !== sender) continue;
+      const frames = Math.max(0, Number(report?.frames) || 0);
+      const busyMs = Math.max(0, Number(report?.busyMs) || 0);
+      entry.watch.lastReportAt = Date.now();
+      entry.watch.frames = frames;
+      entry.watch.avgFrameMs = frames > 0 ? busyMs / frames : 0;
+      // A whole second without one frame drawn counts as slow too.
+      const slow = frames === 0 ? !entry.paused : busyMs / frames > SLOW_FRAME_MS;
+      entry.watch.slowSeconds = slow ? entry.watch.slowSeconds + 1 : 0;
+      return;
+    }
+  }
+
+  /**
+   * Pause a plugin: it stops drawing (a responsive one is told to stop; a
+   * stuck one has its process ended) and nothing more is uploaded, so its
+   * layers hold the last good frame. The entry stays as a record until the
+   * person resumes it.
+   */
+  function pausePlugin(entry, reason) {
+    if (entry.stalled) return;
+    entry.stalled = { reason, at: Date.now() };
+    log.warn?.(`[JsSource] paused plugin ${entry.id}: ${reason}`);
+    const wc = entry.window.isDestroyed() ? null : entry.window.webContents;
+    try { wc?.send('ghost-js:pause'); } catch { /* going away */ }
+    try { wc?.stopPainting(); } catch { /* going away */ }
+    entry.paused = true;
+    if (reason !== 'too-slow') {
+      // A page that does not answer, or keeps a core busy, can't be asked to stop.
+      try { wc?.forcefullyCrashRenderer(); } catch { /* already gone */ }
+    }
+    try { onPluginPaused?.({ id: entry.id, reason }); } catch { /* the editor is going away */ }
+  }
+
+  function keepStalled(entry) {
+    entry.blockedRequests = requestStats.get(entry.contentsId)?.blocked ?? entry.blockedRequests;
+    entry.lastBlocked = requestStats.get(entry.contentsId)?.lastBlocked ?? entry.lastBlocked;
+    try {
+      if (!entry.window.isDestroyed()) entry.window.destroy();
+    } catch {
+      /* already gone */
+    }
+  }
+
+  /** Run a paused plugin again (from its card): it opens afresh on its next use. */
+  function resume(id) {
+    const entry = hosts.get(String(id ?? ''));
+    if (!entry) return { ok: false };
+    crashes.delete(entry.id);
+    closeEntry(entry);
+    return { ok: true };
+  }
+
+  /** MIDI for the plugins that declared `midi`: notes, CCs and pitch bend only, no device names. */
+  function setMidi(events) {
+    if (!Array.isArray(events) || events.length === 0) return { ok: true };
+    const clean = [];
+    for (const e of events.slice(0, 256)) {
+      const type = e?.type;
+      if (type !== 'cc' && type !== 'note' && type !== 'pitchbend') continue;
+      clean.push({
+        type,
+        channel: Math.max(0, Math.min(16, Math.round(Number(e.channel) || 0))),
+        number: Math.max(0, Math.min(127, Math.round(Number(e.number) || 0))),
+        value: Math.max(-1, Math.min(1, Number(e.value) || 0)),
+      });
+    }
+    if (clean.length === 0) return { ok: true };
+    for (const entry of hosts.values()) {
+      if (!entry.plugin?.capabilities.includes('midi') || entry.stalled) continue;
+      if (entry.loaded && !entry.window.isDestroyed()) entry.window.webContents.send('ghost-js:midi', clean);
+    }
+    return { ok: true };
   }
 
   function close(id) {
@@ -743,6 +1067,7 @@ export function createJsSourceHost({ broker, libDir, threeDir, preloadPath, isPa
    */
   function setPaintingEntry(entry, paint) {
     if (!entry || entry.closed || entry.window.isDestroyed()) return false;
+    if (entry.stalled) return true;
     const wanted = paint || entry.manual;
     if (wanted === !entry.paused) return true;
     entry.paused = !wanted;
@@ -780,13 +1105,15 @@ export function createJsSourceHost({ broker, libDir, threeDir, preloadPath, isPa
     for (const entry of hosts.values()) {
       // In a render each step carries its own frame's analysis.
       if (entry.manual) continue;
+      // A plugin hears audio only when its manifest asks for it.
+      if (entry.plugin && !entry.plugin.capabilities.includes('audio')) continue;
       if (entry.loaded && !entry.window.isDestroyed()) entry.window.webContents.send('ghost-js:audio', clean);
     }
     return { ok: true };
   }
 
   function status() {
-    return { hosts: Array.from(hosts.values(), describe), max_hosts: MAX_HOSTS, shared_textures: sharedFrames?.status() ?? null };
+    return { hosts: Array.from(hosts.values(), describe), max_hosts: MAX_HOSTS, shared_textures: sharedFrames?.status() ?? null, blocked_requests: blockedTotal };
   }
 
   function closeAll() {
@@ -805,11 +1132,14 @@ export function createJsSourceHost({ broker, libDir, threeDir, preloadPath, isPa
     const live = [];
     for (const entry of hosts.values()) {
       if (entry.liveClock) { live.push(entry.id); continue; }
+      if (entry.stalled) continue;
       const manual = !!renderClock;
       if (entry.manual === manual) continue;
       entry.manual = manual;
       setPaintingEntry(entry, true);
-      entry.html = buildHostHtml(entry.pageHtml, { renderClock: manual ? renderClock : null });
+      entry.html = entry.plugin
+        ? pageHtml({ plugin: entry.plugin }, entry.pageHtml, manual ? renderClock : null)
+        : buildHostHtml(entry.pageHtml, { renderClock: manual ? renderClock : null });
       entry.loaded = false;
       entry.drawn = false;
       entry.stepBase = null;
@@ -862,7 +1192,8 @@ export function createJsSourceHost({ broker, libDir, threeDir, preloadPath, isPa
       const timer = setTimeout(() => failStep(entry, `the page did not draw its frame within ${RENDER_STEP_TIMEOUT_MS / 1000} s`), RENDER_STEP_TIMEOUT_MS);
       entry.stepWaiter = { n, resolve, reject, timer };
     });
-    entry.window.webContents.send('ghost-js:step', { n, ms: (time - entry.stepBase) * 1000, audio });
+    const stepAudio = entry.plugin && !entry.plugin.capabilities.includes('audio') ? null : audio;
+    entry.window.webContents.send('ghost-js:step', { n, ms: (time - entry.stepBase) * 1000, audio: stepAudio });
     await answered;
     // The page has drawn and Chromium has run frames since: ask for a fresh
     // paint (invalidate, so there is one even when nothing moved) and take
@@ -896,12 +1227,12 @@ export function createJsSourceHost({ broker, libDir, threeDir, preloadPath, isPa
     const failed = [];
     await Promise.all(ids.map(async (id) => {
       const entry = hosts.get(id);
-      if (!entry || !entry.manual) return;
+      if (!entry || !entry.manual || entry.stalled) return;
       try { await stepEntry(entry, Number(time) || 0, clean); }
       catch (err) { failed.push({ id, reason: String(err?.message || err) }); }
     }));
     return failed.length ? { ok: false, failed } : { ok: true };
   }
 
-  return { open, close, setPainting, setParams, setAudio, status, closeAll, thumbnail, trial, setRenderClock, step, noteStepped };
+  return { open, close, setPainting, setParams, setAudio, setMidi, status, closeAll, thumbnail, trial, setRenderClock, step, noteStepped, noteReport, resume };
 }

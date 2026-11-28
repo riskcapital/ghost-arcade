@@ -332,6 +332,10 @@ const jsSourceHost = createJsSourceHost({
     },
     getCapabilities: () => nativeRendererBroker.capabilities,
   }),
+  // The plugin watchdog paused a plugin: the editor shows its card (never in Show mode).
+  onPluginPaused: (info) => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('js-plugin-paused', info);
+  },
 });
 
 // Force Chromium to use the discrete GPU (NVIDIA/AMD) on Optimus laptops.
@@ -10790,6 +10794,9 @@ function registerIpcHandlers() {
   ipcMain.handle('js_source_render_clock', (_event, args = {}) => jsSourceHost.setRenderClock(args));
   ipcMain.handle('js_source_step', (_event, args = {}) => jsSourceHost.step(args));
   ipcMain.on('ghost-js:stepped', (event, n) => jsSourceHost.noteStepped(event.sender, n));
+  ipcMain.on('ghost-js:report', (event, report) => jsSourceHost.noteReport(event.sender, report));
+  ipcMain.handle('js_source_midi', (_event, args = {}) => jsSourceHost.setMidi(args?.events));
+  ipcMain.handle('js_source_resume', (_event, args = {}) => jsSourceHost.resume(args?.id));
   // Public sketches from the p5.js Web Editor. The renderer passes only a
   // username and a sketch id; the URLs are built in p5-editor-import.cjs.
   const p5EditorImport = require('./p5-editor-import.cjs');

@@ -5,18 +5,40 @@
  *
  * The website sends the catalog as a JSON string (`payload`) with an
  * Ed25519 signature of exactly those bytes. Nothing in it is used until the
- * signature checks out against the key below, and no file is kept unless
+ * signature checks out against a key the app trusts (the response's
+ * `keyId` picks one from TRUSTED_CATALOG_KEYS), and no file is kept unless
  * its hash matches the one the signed catalog gives. So a file can only
  * reach the library if ghostarcade.live published it, unchanged.
+ *
+ * The payload also carries `blocked`: hashes of files taken down for safety,
+ * which the app refuses to run anywhere (blocklist.ts). A payload older than
+ * the newest one already accepted is refused, so an old catalog can't be
+ * replayed to bring a revoked item back.
  */
 import type { JSAnimationOrigin, JSAnimationSource } from '../types';
 import { importSketch } from '../p5import/importSketch';
 import { jsAnimationFromHtml } from '../renderer/jsAnimationPage';
+import { cleanBlockedList, type BlockedFile } from './blocklist';
+import { PLUGIN_API, pluginJsSource, PLUGIN_CAPABILITIES, PLUGIN_MAX_BYTES, type CatalogPluginInfo, type PluginCapability } from './pluginManifest';
 
 /** ghostarcade.live's catalog signing key (public half). */
 export const COMMUNITY_CATALOG_PUBLIC_KEY = 'a20b6ae81c181768c10f65ab353226b1dbe6de51166e9e4fe0d5b39b4d7eae02';
 
-export type CommunityKind = 'isf' | 'p5' | 'three' | 'effect';
+/** A key's id: the first 16 hex digits of its public half (what the site sends as `keyId`). */
+export function catalogKeyId(publicKeyHex: string): string {
+  return publicKeyHex.slice(0, 16).toLowerCase();
+}
+
+/**
+ * The catalog keys the app trusts, by id. A new key is added here in a
+ * release before the site starts signing with it, so the key can rotate
+ * without a forced update; a retired key is removed.
+ */
+export const TRUSTED_CATALOG_KEYS: Readonly<Record<string, string>> = {
+  [catalogKeyId(COMMUNITY_CATALOG_PUBLIC_KEY)]: COMMUNITY_CATALOG_PUBLIC_KEY,
+};
+
+export type CommunityKind = 'isf' | 'p5' | 'three' | 'effect' | 'plugin';
 
 export interface CommunityAuthor {
   name: string;
@@ -38,6 +60,8 @@ export interface CommunityEntry {
   downloadUrl: string;
   thumbnailUrl: string | null;
   dateAdded: number;
+  /** A plugin's listing copy of its manifest. Display only: the app reads the real one from the file. */
+  plugin?: CatalogPluginInfo;
 }
 
 export interface CommunityCatalog {
@@ -45,6 +69,15 @@ export interface CommunityCatalog {
   entries: CommunityEntry[];
   /** Ids taken down since they were published; remove them locally. */
   withdrawn: string[];
+  /** File hashes taken down for safety: never run, anywhere. */
+  blocked: BlockedFile[];
+}
+
+export interface ReadCatalogOptions {
+  /** Trusted keys by id (default TRUSTED_CATALOG_KEYS). */
+  keys?: Readonly<Record<string, string>>;
+  /** The newest `generatedAt` accepted before; an older payload is refused. */
+  lastGeneratedAt?: string | null;
 }
 
 /** Raised when the catalog came back but can't be trusted. Never fall back silently on this. */
@@ -77,7 +110,7 @@ export async function verifyEd25519(message: string, signatureHex: string, publi
 }
 
 const ID = /^[a-zA-Z0-9._-]{1,128}$/;
-const KINDS: CommunityKind[] = ['isf', 'p5', 'three', 'effect'];
+const KINDS: CommunityKind[] = ['isf', 'p5', 'three', 'effect', 'plugin'];
 
 /** Only https downloads from the site the catalog came from. */
 function sameSiteHttps(url: unknown, catalogOrigin: string): url is string {
@@ -123,7 +156,21 @@ function parseEntry(raw: any, catalogOrigin: string): CommunityEntry | null {
     downloadUrl: raw.downloadUrl,
     thumbnailUrl: sameSiteHttps(raw.thumbnailUrl, catalogOrigin) ? raw.thumbnailUrl : null,
     dateAdded: Number(raw.dateAdded) || Date.now(),
+    ...(raw.kind === 'plugin' ? { plugin: listingPluginInfo(raw.plugin) } : {}),
   };
+}
+
+function listingPluginInfo(raw: any): CatalogPluginInfo {
+  const caps = Array.isArray(raw?.capabilities)
+    ? raw.capabilities.filter((c: unknown): c is PluginCapability => (PLUGIN_CAPABILITIES as readonly unknown[]).includes(c))
+    : [];
+  return { api: Number(raw?.api) || PLUGIN_API, capabilities: [...new Set(caps)] as PluginCapability[], params: Array.isArray(raw?.params) ? raw.params.slice(0, 24) : [] };
+}
+
+function isoTime(v: unknown): number | null {
+  if (typeof v !== 'string' || !v) return null;
+  const t = Date.parse(v);
+  return Number.isFinite(t) ? t : null;
 }
 
 /**
@@ -134,13 +181,24 @@ function parseEntry(raw: any, catalogOrigin: string): CommunityEntry | null {
 export async function readSignedCatalog(
   body: unknown,
   catalogOrigin: string,
-  publicKeyHex: string = COMMUNITY_CATALOG_PUBLIC_KEY,
+  /** Options, or (as before key ids) the one public key to check against. */
+  optionsOrKey: ReadCatalogOptions | string = {},
 ): Promise<CommunityCatalog | null> {
-  const b = body as { format?: unknown; payload?: unknown; signature?: unknown } | null;
+  const options: ReadCatalogOptions = typeof optionsOrKey === 'string' ? { keys: { '*': optionsOrKey } } : optionsOrKey;
+  const b = body as { format?: unknown; payload?: unknown; signature?: unknown; keyId?: unknown } | null;
   if (!b || b.format !== 'ghost-arcade-catalog' || typeof b.payload !== 'string') {
     throw new CatalogTrustError('The catalog was not in the expected format');
   }
-  if (b.signature === null || b.signature === undefined) return null;
+  if (b.signature === null || b.signature === undefined) {
+    // Once a signed catalog has been accepted, an unsigned one is a downgrade.
+    if (options.lastGeneratedAt) throw new CatalogTrustError('The catalog was not signed');
+    return null;
+  }
+  const keys = options.keys ?? TRUSTED_CATALOG_KEYS;
+  // A site from before key ids signs with the original key.
+  const keyId = b.keyId === undefined || b.keyId === null ? catalogKeyId(COMMUNITY_CATALOG_PUBLIC_KEY) : b.keyId;
+  const publicKeyHex = keys['*'] ?? (typeof keyId === 'string' ? keys[keyId.toLowerCase()] : undefined);
+  if (!publicKeyHex) throw new CatalogTrustError('The catalog was signed with a key this app does not know');
   if (typeof b.signature !== 'string' || !(await verifyEd25519(b.payload, b.signature, publicKeyHex))) {
     throw new CatalogTrustError('The catalog signature did not match');
   }
@@ -153,7 +211,14 @@ export async function readSignedCatalog(
   if (payload?.version !== 2 || !Array.isArray(payload.entries)) throw new CatalogTrustError('Unknown catalog version');
   const entries = payload.entries.map((e: unknown) => parseEntry(e, catalogOrigin)).filter(Boolean) as CommunityEntry[];
   const withdrawn = Array.isArray(payload.withdrawn) ? payload.withdrawn.filter((id: unknown) => typeof id === 'string' && ID.test(id)) : [];
-  return { generatedAt: str(payload.generatedAt, 40), entries, withdrawn };
+  const generatedAt = str(payload.generatedAt, 40);
+  const at = isoTime(generatedAt);
+  if (at === null) throw new CatalogTrustError('The signed catalog has no date');
+  const last = isoTime(options.lastGeneratedAt);
+  if (last !== null && at < last) throw new CatalogTrustError('The catalog is older than one this app already has');
+  const blocked = cleanBlockedList(payload.blocked);
+  const blockedHashes = new Set(blocked.map((b) => b.sha256));
+  return { generatedAt, entries: entries.filter((e) => !blockedHashes.has(e.sha256)), withdrawn, blocked };
 }
 
 /** Download one entry's file and check it is exactly what the signed catalog says. */
@@ -161,7 +226,7 @@ export async function downloadVerified(entry: CommunityEntry, fetchImpl: typeof 
   const res = await fetchImpl(entry.downloadUrl, { cache: 'no-store' });
   if (!res.ok) throw new Error(`download ${res.status}`);
   const text = await res.text();
-  if (text.length > 600_000) throw new CatalogTrustError(`${entry.name} is larger than the catalog allows`);
+  if (text.length > (entry.kind === 'plugin' ? PLUGIN_MAX_BYTES : 600_000)) throw new CatalogTrustError(`${entry.name} is larger than the catalog allows`);
   if ((await sha256Hex(text)) !== entry.sha256) throw new CatalogTrustError(`${entry.name} did not match its signed hash`);
   return text;
 }
@@ -182,6 +247,12 @@ export function communityOrigin(entry: CommunityEntry, now = Date.now()): JSAnim
 /** The media source for a community p5.js sketch or three.js page. */
 export function communityJsSource(entry: CommunityEntry, code: string, now = Date.now()): JSAnimationSource {
   const origin = communityOrigin(entry, now);
+  if (entry.kind === 'plugin') {
+    // The manifest comes from the file whose hash was just checked, not from the listing.
+    const made = pluginJsSource(code, { sha256: entry.sha256, reviewed: true, origin });
+    if (!made.ok) throw new CatalogTrustError(`${entry.name}: ${made.error}`);
+    return made.source;
+  }
   if (entry.kind === 'p5') {
     const imported = importSketch(
       { name: entry.name, author: entry.author?.name, source: 'files', files: [{ path: 'sketch.js', text: code }] },

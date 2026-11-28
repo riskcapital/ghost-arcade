@@ -6,7 +6,8 @@
  * effects in the effect picker. Layers and clips that use an item keep their
  * own copy, so removing one never breaks a show.
  */
-import { CatalogTrustError, communityJsSource, downloadVerified, readSignedCatalog, type CommunityCatalog, type CommunityEntry } from './catalogV2';
+import { CatalogTrustError, communityJsSource, downloadVerified, readSignedCatalog, type CommunityCatalog, type CommunityEntry, type ReadCatalogOptions } from './catalogV2';
+import type { SafetyBlocklist } from './blocklist';
 import type { StoredSketch } from '../stores/sketchLibrary';
 
 export interface CommunitySyncResult {
@@ -17,6 +18,8 @@ export interface CommunitySyncResult {
   total: number;
   /** Items left out because they failed a check; named so they can be reported. */
   rejected: string[];
+  /** Library items removed because their file was blocked for safety. */
+  blocked: number;
 }
 
 /** A shader as the shader library keeps it. */
@@ -51,6 +54,20 @@ export interface CommunitySyncDeps {
   /** Install an effect file. A message when it can't be (unreadable, or its name is taken). */
   putEffect?(entry: CommunityEntry, code: string): string | null;
   removeEffect?(id: string): void;
+  /**
+   * The safety blocklist: the catalog's `blocked` list is kept there (for
+   * offline use and for projects and bundled content), and library items
+   * whose file is on it are removed.
+   */
+  safety?: SafetyBlocklist;
+  /** Every kept sketch, plugin and page, the person's own too (for the blocklist). Defaults to loadSketches. */
+  loadAllSketches?(): Promise<StoredSketch[]>;
+  /** Every shader in the library (bundled and the person's own too): id → code. */
+  shaderCodes?(): Map<string, string>;
+  /** Remove a blocked shader from the library, whatever its source. */
+  removeBlockedShader?(id: string): Promise<void>;
+  /** Installed community effects: id → the SHA-256 of the file they were installed from. */
+  effectHashes?(): Map<string, string>;
   now?: () => number;
 }
 
@@ -58,7 +75,7 @@ export interface CommunitySyncDeps {
  * Fetch {base}/catalog/v2. Null when the site has no signed catalog to offer
  * (older site, or not signed yet), so the caller uses the v1 shader feed.
  */
-export async function fetchCommunityCatalog(base: string, fetchImpl: typeof fetch): Promise<CommunityCatalog | null> {
+export async function fetchCommunityCatalog(base: string, fetchImpl: typeof fetch, options: ReadCatalogOptions = {}): Promise<CommunityCatalog | null> {
   let res: Response;
   try {
     res = await fetchImpl(`${base}/catalog/v2`, { cache: 'no-store' });
@@ -67,14 +84,19 @@ export async function fetchCommunityCatalog(base: string, fetchImpl: typeof fetc
     if (/Failed to fetch|NetworkError|TypeError/i.test(msg)) throw new Error('offline');
     throw e;
   }
-  if (res.status === 404) return null;
+  if (res.status === 404) {
+    // Once a signed catalog has been accepted, falling back to the unsigned feed would be a downgrade.
+    if (options.lastGeneratedAt) throw new CatalogTrustError('The signed catalog is missing');
+    return null;
+  }
   if (!res.ok) throw new Error(`Catalog responded ${res.status}`);
-  return readSignedCatalog(await res.json(), new URL(res.url || base).origin);
+  return readSignedCatalog(await res.json(), new URL(res.url || base).origin, options);
 }
 
 export async function syncCommunityCatalog(catalog: CommunityCatalog, deps: CommunitySyncDeps): Promise<CommunitySyncResult> {
   const now = deps.now ?? Date.now;
-  const result: CommunitySyncResult = { added: 0, updated: 0, removed: 0, skipped: 0, total: catalog.entries.length, rejected: [] };
+  const result: CommunitySyncResult = { added: 0, updated: 0, removed: 0, skipped: 0, total: catalog.entries.length, rejected: [], blocked: 0 };
+  deps.safety?.record(catalog);
 
   const shaderVersions = deps.shaderVersions();
   const effectVersions = deps.effectVersions?.() ?? new Map<string, number>();
@@ -115,10 +137,19 @@ export async function syncCommunityCatalog(catalog: CommunityCatalog, deps: Comm
         continue;
       }
     } else {
+      let jsAnimation;
+      try {
+        jsAnimation = communityJsSource(entry, code, now());
+      } catch (e) {
+        // A plugin whose own header doesn't check out never reaches the library.
+        if (e instanceof CatalogTrustError) result.rejected.push(entry.name);
+        else console.warn(`[community-sync] skipped ${entry.name}:`, e);
+        continue;
+      }
       const sketch: StoredSketch = {
         id: entry.id,
         name: entry.name,
-        jsAnimation: communityJsSource(entry, code, now()),
+        jsAnimation,
         ...(entry.thumbnailUrl ? { thumbnail: entry.thumbnailUrl } : {}),
         addedAt: entry.dateAdded || now(),
       };
@@ -146,7 +177,33 @@ export async function syncCommunityCatalog(catalog: CommunityCatalog, deps: Comm
     }
   }
 
-  if (put.length || removed.length) deps.sketchesChanged({ put, removed });
+  // Blocked for safety: out of the library, whatever its id or where it came from.
+  if (deps.safety) {
+    const safety = deps.safety;
+    const gone = new Set(removed);
+    const all = deps.loadAllSketches ? await deps.loadAllSketches() : stored;
+    const byId = new Map([...all, ...put].map((s) => [s.id, s]));
+    for (const s of byId.values()) {
+      if (gone.has(s.id) || !safety.checkSource({ jsAnimation: s.jsAnimation }, 'latest')) continue;
+      await deps.removeSketch(s.id);
+      removed.push(s.id);
+      gone.add(s.id);
+      result.blocked++;
+    }
+    for (const [id, code] of deps.shaderCodes?.() ?? []) {
+      if (!safety.check(code, 'latest')) continue;
+      await (deps.removeBlockedShader ?? deps.removeShader)(id);
+      result.blocked++;
+    }
+    for (const [id, sha] of deps.effectHashes?.() ?? []) {
+      if (!safety.latestReason(sha) || !deps.removeEffect) continue;
+      deps.removeEffect(id);
+      result.blocked++;
+    }
+  }
+
+  const putKept = put.filter((s) => !removed.includes(s.id));
+  if (putKept.length || removed.length) deps.sketchesChanged({ put: putKept, removed });
   return result;
 }
 

@@ -51,6 +51,9 @@
   import { sketchFromZip } from '../p5import/zip';
   import type { P5Sketch } from '../p5sketch/files';
   import { loadSketches, removeSketch, saveSketch, updateSketch, sketchLibraryChanges, type StoredSketch } from '../stores/sketchLibrary';
+  import { looksLikePluginFile, pluginJsSource, PLUGIN_MAX_BYTES } from '../community/pluginManifest';
+  import { sha256Hex } from '../community/catalogV2';
+  import { REMOVED_FOR_SAFETY, removedForSafetyMessage, safetyList } from '../community/blocklist';
   import ShaderLibrary from './ShaderLibrary.svelte';
   import * as THREE from 'three';
   import { liveParamsTick, liveLayerValue } from '../audio/liveParams';
@@ -1248,6 +1251,10 @@
     thumbnail?: string;
   }
   let jsAnimations: JSAnimationItem[] = [];
+  /** A plugin plays through the same page host as a three.js page, so it travels as one. */
+  function jsItemType(js: Pick<JSAnimationSource, 'animationType'>): 'threejs' | 'p5js' {
+    return js.animationType === 'p5js' ? 'p5js' : 'threejs';
+  }
 
   // The p5.js sketch import panel.
   let showP5Import = false;
@@ -1617,7 +1624,7 @@
         const item: JSAnimationItem = {
           id: def.id,
           name: def.name,
-          type: jsAnimation.animationType,
+          type: jsItemType(jsAnimation),
           jsAnimation,
           thumbnail: def.thumbnail,
         };
@@ -1787,6 +1794,14 @@
    * file.
    */
   async function addLocalFiles(files: LocalFile[]) {
+    // A plugin file (a .js that starts with a ghostPlugin manifest) is its own item.
+    const plugins: LocalFile[] = [];
+    for (const f of files) {
+      if (/\.js$/i.test(f.path) && f.file.size <= PLUGIN_MAX_BYTES * 2 && looksLikePluginFile(await f.file.slice(0, 64 * 1024).text())) plugins.push(f);
+    }
+    for (const f of plugins) await addPluginFile(f.file);
+    files = files.filter((f) => !plugins.includes(f));
+    if (files.length === 0) return;
     const zips = files.filter((f) => /\.zip$/i.test(f.path));
     const rest = files.filter((f) => !/\.zip$/i.test(f.path));
     for (const zip of zips) {
@@ -1797,6 +1812,30 @@
       return;
     }
     await addMediaFiles(rest.map((f) => f.file));
+  }
+
+  /**
+   * A plugin file the person brought in themselves. It runs in the same
+   * sandbox as a reviewed one, labelled "Not reviewed".
+   */
+  async function addPluginFile(file: File) {
+    const code = await file.text();
+    const made = pluginJsSource(code, { sha256: await sha256Hex(code), reviewed: false });
+    if (!made.ok) {
+      showToast(`${file.name}: ${made.error}`, 'error');
+      return;
+    }
+    const blocked = safetyList.checkSource({ jsAnimation: made.source });
+    if (blocked) {
+      showToast(`${file.name}: ${REMOVED_FOR_SAFETY}. ${removedForSafetyMessage(blocked.reason)}`, 'error');
+      return;
+    }
+    const item: JSAnimationItem = { id: generateUUID(), name: made.manifest.name, type: 'threejs', jsAnimation: made.source };
+    jsAnimations = [...jsAnimations, item];
+    activeTab = 'js';
+    void saveSketch({ id: item.id, name: item.name, jsAnimation: item.jsAnimation, addedAt: Date.now() });
+    fillJSAnimationThumbnail(item.id, item.jsAnimation);
+    showToast(`Added the plugin “${made.manifest.name}” to the JS tab (not reviewed).`, 'info');
   }
 
   async function addSketch(read: () => Promise<P5Sketch>) {
@@ -1937,7 +1976,7 @@
         const jsItem: JSAnimationItem = {
           id: generateUUID(),
           name: baseName,
-          type: animationType,
+          type: jsItemType(jsAnimation),
           jsAnimation,
           thumbnail,
         };
@@ -1957,10 +1996,15 @@
     // On desktop the page draws in an offscreen host with the bundled three
     // and p5 it expects, instead of running inside the editor for a moment.
     if (isDesktopApp) {
-      const result = await bridgeInvoke<{ ok: boolean; data_url?: string }>('js_source_thumbnail', { html: typeof page === 'string' ? page : singlePlayablePage(page) })
+      const plugin = typeof page === 'string' ? null : page.plugin;
+      const result = await bridgeInvoke<{ ok: boolean; data_url?: string }>('js_source_thumbnail', plugin
+        ? { html: plugin.code, plugin: { code: plugin.code, capabilities: plugin.manifest.capabilities, params: plugin.manifest.params, reviewed: plugin.reviewed } }
+        : { html: typeof page === 'string' ? page : singlePlayablePage(page), walled: typeof page !== 'string' && page.origin?.kind === 'community' })
         .catch(() => null);
       return result?.ok ? result.data_url : undefined;
     }
+    // A plugin never runs inside the editor, not even for a picture.
+    if (typeof page !== 'string' && page.plugin) return undefined;
     return captureJSAnimationThumbnailInIframe(page);
   }
 
@@ -2324,7 +2368,7 @@
     if (saved.newItem) {
       const { id, name } = saved.newItem;
       if (!jsAnimations.some((a) => a.id === id)) {
-        jsAnimations = [...jsAnimations, { id, name, type: saved.jsAnimation.animationType, jsAnimation: { ...saved.jsAnimation } }];
+        jsAnimations = [...jsAnimations, { id, name, type: jsItemType(saved.jsAnimation), jsAnimation: { ...saved.jsAnimation } }];
       }
       fillJSAnimationThumbnail(id, saved.jsAnimation);
       return;
@@ -2343,7 +2387,7 @@
     if (updated.size === 0) return;
     jsAnimations = jsAnimations.map((item) => {
       const jsAnimation = updated.get(item.id);
-      return jsAnimation ? { ...item, type: jsAnimation.animationType, jsAnimation } : item;
+      return jsAnimation ? { ...item, type: jsItemType(jsAnimation), jsAnimation } : item;
     });
     for (const [id, jsAnimation] of updated) fillJSAnimationThumbnail(id, jsAnimation);
   }
@@ -3782,7 +3826,7 @@
       const jsItem: JSAnimationItem = {
         id: item.id,
         name: item.name,
-        type: item.jsAnimation.animationType,
+        type: jsItemType(item.jsAnimation),
         jsAnimation: item.jsAnimation,
       };
 
@@ -3798,7 +3842,7 @@
         // Add new JS animation
         jsAnimations = [...jsAnimations, jsItem];
       }
-      fillJSAnimationThumbnail(jsItem.id, jsItem.jsAnimation.htmlCode);
+      fillJSAnimationThumbnail(jsItem.id, jsItem.jsAnimation.plugin ? jsItem.jsAnimation : jsItem.jsAnimation.htmlCode);
 
       activeTab = 'js';
     }
@@ -3993,7 +4037,7 @@
   }
 
   function storedSketchItem(s: StoredSketch): JSAnimationItem {
-    return { id: s.id, name: s.name, type: s.jsAnimation.animationType ?? 'p5js', jsAnimation: s.jsAnimation, thumbnail: s.thumbnail };
+    return { id: s.id, name: s.name, type: s.jsAnimation.animationType ? jsItemType(s.jsAnimation) : 'p5js', jsAnimation: s.jsAnimation, thumbnail: s.thumbnail };
   }
 
   /** Imported sketches and community pages from earlier sessions, back in the JS tab under their own ids. */
@@ -4772,6 +4816,9 @@
       <div class="params-header">
         {#if $activeBlock}<span class="block-badge" title="These are the values of the show block selected on the timeline. They change that block only, not the mapping layer.">Show block</span>{/if}
         <h4>{selectedJSAnimation.name}</h4>
+        {#if selectedJSAnimation.jsAnimation.plugin && !selectedJSAnimation.jsAnimation.plugin.reviewed}
+          <span class="not-reviewed-badge" title="You added this plugin yourself. It runs in the same sandbox as reviewed plugins, but Ghost Arcade hasn't reviewed it.">Not reviewed</span>
+        {/if}
         {#if selectedJSAnimation.type === 'p5js' && $selectedLayerId && !$activeBlock}
           <button class="edit-code-btn" onclick={() => openSketchEditor({ layerId: $selectedLayerId })} title="Edit this layer's sketch code">Edit code</button>
         {/if}
@@ -4786,12 +4833,12 @@
                 type="range"
                 min={param.min ?? 0}
                 max={param.max ?? 1}
-                step="0.01"
+                step={param.step ?? 0.01}
                 value={selectedJSAnimation.jsAnimation.paramValues?.[param.name] ?? param.default ?? 0}
                 oninput={(e) => updateJSAnimationParam(param.name, parseFloat((e.target as HTMLInputElement).value))}
               />
               <span class="param-value">
-                {((selectedJSAnimation.jsAnimation.paramValues?.[param.name] ?? param.default) as number)?.toFixed(2) ?? '0.00'}
+                {((selectedJSAnimation.jsAnimation.paramValues?.[param.name] ?? param.default) as number)?.toFixed(param.step && param.step >= 1 ? 0 : 2) ?? '0.00'}
               </span>
             </div>
           {:else if param.type === 'boolean'}
@@ -5394,7 +5441,8 @@
               {/if}
             </div>
             <span class="item-name">{item.name}</span>
-            <span class="js-type-badge">{item.type === 'threejs' ? '3JS' : 'P5'}</span>
+            <span class="js-type-badge">{item.jsAnimation.plugin ? 'PLUGIN' : item.type === 'threejs' ? '3JS' : 'P5'}</span>
+            {#if item.jsAnimation.plugin && !item.jsAnimation.plugin.reviewed}<span class="not-reviewed-badge" title="Added by you; not reviewed by Ghost Arcade. It runs in the same sandbox as reviewed plugins.">Not reviewed</span>{/if}
             <div class="item-actions">
               {#if item.type === 'p5js'}
                 <button
@@ -8496,4 +8544,12 @@
   }
   .source-card.recording { box-shadow: 0 0 0 1px var(--ga-rec, #e11d48) inset; }
   @keyframes source-rec-pulse { 50% { opacity: 0.6; } }
+  .not-reviewed-badge {
+    font-size: var(--ga-text-small, 11px);
+    padding: 1px 6px;
+    border-radius: var(--ga-r-hard, 5px);
+    border: 1px solid #f59e0b;
+    color: #f5c46b;
+    white-space: nowrap;
+  }
 </style>

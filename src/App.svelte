@@ -735,6 +735,8 @@
   import KeyboardOverlay from './lib/components/KeyboardOverlay.svelte';
   import LoadingOverlay from './lib/components/LoadingOverlay.svelte';
   import ToastContainer from './lib/components/ToastContainer.svelte';
+  import PluginPausedCards from './lib/components/PluginPausedCards.svelte';
+  import { installPluginWatch } from './lib/community/pluginWatch';
   // Director feature (disabled for this release — coming in a future update)
   // import DirectorPanel from './lib/components/DirectorPanel.svelte';
   // import { directorStore } from './lib/stores/director';
@@ -2207,6 +2209,8 @@
     showRuntimeHooks.ensureOutputs = ensureOutputsFullscreen;
     // Show mode (start at boot): nothing modal may stand between a machine
     // booting in an empty room and the show starting.
+    // Plugins the watchdog pauses get a card (never in Show mode).
+    const stopPluginWatch = installPluginWatch();
     const restorePrompts = promptsSuppressed()
       ? installPromptSuppression((message) => showToast(message, 'warning'))
       : () => {};
@@ -3041,6 +3045,7 @@
       stopInstallRuntime?.();
       showRuntimeHooks.ensureOutputs = null;
       restorePrompts();
+      stopPluginWatch();
       stopInterfaceScale();
       stopTranslation();
       setShowTransitionSink(null);
@@ -9687,6 +9692,7 @@
 <!-- Global loading overlay (blocks interaction during heavy operations) -->
 <LoadingOverlay />
 <ToastContainer />
+<PluginPausedCards />
 
 <!-- Director AI Agent (disabled for this release) -->
 

@@ -187,6 +187,7 @@
       if (result.added > 0) parts.push(`${result.added} new`);
       if (result.updated > 0) parts.push(`${result.updated} updated`);
       if (result.removed) parts.push(`${result.removed} taken down`);
+      if (result.blocked) parts.push(`${result.blocked} removed for safety`);
       syncMessage = parts.length
         ? `Synced ${parts.join(', ')}`
         : `Up to date (${result.total} in catalog)`;

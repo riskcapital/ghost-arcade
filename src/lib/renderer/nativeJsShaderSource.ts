@@ -202,6 +202,9 @@ export function nativeShaderSourceFromJavascript(
   jsAnimation: JSAnimationSource | null | undefined,
 ): NativeJavascriptShaderSource | null {
   if (!jsAnimation?.htmlCode) return null;
+  // A plugin always runs in its sandboxed host, as the file it is; a
+  // shader string inside it never runs on its own.
+  if (jsAnimation.animationType === 'plugin' || jsAnimation.plugin) return null;
   // Text boxes and dropdowns have no shader equivalent; only sliders,
   // switches and colours become shader inputs.
   const params = (jsAnimation.params ?? []).filter(

@@ -98,6 +98,8 @@ export interface CommunityEffectOrigin {
   licence: 'MIT' | 'CC0' | null;
   /** The author's artist profile on ghostarcade.live. */
   authorUrl?: string;
+  /** SHA-256 of the file it was installed from (checked against the safety blocklist). */
+  sha256?: string;
 }
 
 const LS_KEY = 'ghost-arcade-custom-effects';
@@ -375,6 +377,11 @@ export function installCommunityEffect(
 }
 
 /** Remove a community effect by its catalog id (when it is taken down). */
+/** Installed community effects: catalog id → the hash of the file each came from. */
+export function communityEffectHashes(): Map<string, string> {
+  return new Map(get(customEffects).filter((e) => e.community?.sha256).map((e) => [e.community!.id, e.community!.sha256!]));
+}
+
 export function removeCommunityEffect(id: string): void {
   customEffects.update((list) => list.filter((e) => e.community?.id !== id));
 }
