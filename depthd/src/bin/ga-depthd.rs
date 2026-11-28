@@ -58,6 +58,7 @@ fn main() {
 
     if a.fake { return fake_loop(&shm, ms); }
 
+    kinect::boost_thread();
     let mut backoff = Duration::from_millis(250);
     let (mut depth_out, mut video_out) = (0u64, 0u64);
     while !STOP.load(Ordering::SeqCst) {
@@ -105,7 +106,8 @@ fn main() {
             if last_frame_at.elapsed() > Duration::from_secs(2) { lost_reason = "no frames for 2 s"; break; }
             if stat_at.elapsed() >= Duration::from_secs(5) {
                 let fps = stat_frames as f64 / stat_at.elapsed().as_secs_f64();
-                emit("stats", &format!("\"fps\":{fps:.2},\"depth_frames\":{depth_out},\"video_frames\":{video_out}"));
+                let (lm, lp, rs) = kinect::usb_counters();
+                emit("stats", &format!("\"fps\":{fps:.2},\"depth_frames\":{depth_out},\"video_frames\":{video_out},\"lost_events\":{lm},\"lost_packets\":{lp},\"resyncs\":{rs}"));
                 stat_at = Instant::now(); stat_frames = 0;
             }
         }

@@ -12,6 +12,9 @@
 #include <string.h>
 #include <sys/time.h>
 #include "libfreenect.h"
+#if defined(__APPLE__)
+#include <pthread/qos.h>
+#endif
 
 #define GA_W 640
 #define GA_H 480
@@ -26,6 +29,29 @@ typedef struct {
     int has_motor;
     char serial[64];
 } ga_kn;
+
+/* libfreenect logs lost isochronous packets and stream resyncs at info and
+   notice level; count them so the helper can report USB health. */
+static uint64_t g_lost_msgs, g_lost_pkts, g_resyncs;
+static void log_cb(freenect_context *ctx, freenect_loglevel level, const char *msg) {
+    (void)ctx; (void)level;
+    const char *p = strstr(msg, "Lost ");
+    if (p && strstr(msg, "packets") && !strstr(msg, "total")) {
+        g_lost_msgs++;
+        g_lost_pkts += (uint64_t)atoi(p + 5);
+    }
+    if (strstr(msg, "resyncing")) g_resyncs++;
+}
+void ga_kn_usb_counters(uint64_t *lost_msgs, uint64_t *lost_pkts, uint64_t *resyncs) {
+    *lost_msgs = g_lost_msgs; *lost_pkts = g_lost_pkts; *resyncs = g_resyncs;
+}
+/* The USB event loop runs on the calling thread: give it the highest QoS so
+   a busy machine does not starve the isochronous transfers. */
+void ga_kn_boost_thread(void) {
+#if defined(__APPLE__)
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+#endif
+}
 
 static void depth_cb(freenect_device *dev, void *data, uint32_t ts) {
     ga_kn *k = (ga_kn *)freenect_get_user(dev);
@@ -56,7 +82,8 @@ int ga_kn_count(void) {
 
 static int try_open(ga_kn *k, int index, int subdevs) {
     if (freenect_init(&k->ctx, NULL) < 0) { k->ctx = NULL; return -1; }
-    freenect_set_log_level(k->ctx, FREENECT_LOG_WARNING);
+    freenect_set_log_callback(k->ctx, log_cb);
+    freenect_set_log_level(k->ctx, FREENECT_LOG_INFO);
     freenect_select_subdevices(k->ctx, (freenect_device_flags)subdevs);
     if (freenect_num_devices(k->ctx) <= index) { freenect_shutdown(k->ctx); k->ctx = NULL; return -2; }
     if (freenect_open_device(k->ctx, &k->dev, index) < 0) { freenect_shutdown(k->ctx); k->ctx = NULL; k->dev = NULL; return -3; }

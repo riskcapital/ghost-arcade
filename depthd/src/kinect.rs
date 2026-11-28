@@ -13,9 +13,19 @@ extern "C" {
     fn ga_kn_set_tilt(h: *mut c_void, deg: f64) -> c_int;
     fn ga_kn_set_led(h: *mut c_void, led: c_int) -> c_int;
     fn ga_kn_close(h: *mut c_void);
+    fn ga_kn_usb_counters(lost_msgs: *mut u64, lost_pkts: *mut u64, resyncs: *mut u64);
+    fn ga_kn_boost_thread();
 }
 
 pub fn count() -> i32 { unsafe { ga_kn_count() } }
+
+/// (lost-packet events, lost packets, stream resyncs) since the helper started.
+pub fn usb_counters() -> (u64, u64, u64) {
+    let (mut a, mut b, mut c) = (0, 0, 0);
+    unsafe { ga_kn_usb_counters(&mut a, &mut b, &mut c) };
+    (a, b, c)
+}
+pub fn boost_thread() { unsafe { ga_kn_boost_thread() } }
 
 pub struct Kinect { h: *mut c_void }
 
