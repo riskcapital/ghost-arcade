@@ -345,7 +345,7 @@ export function checkBackdropShader(code: string): string | null {
 }
 
 /** A still of a background in a theme's colors, as a data URL, for pickers. */
-export function backdropThumbnail(code: string, colors: { bg: string; ink: string; accent: string; accent2: string }, width = 192, height = 108, time = 4): string | null {
+export function backdropThumbnail(code: string, colors: { bg: string; ink: string; accent: string; accent2: string }, width = 192, height = 108, time = 4, look: { intensity?: number; vignette?: number; grain?: number } = {}): string | null {
   if (typeof document === 'undefined') return null;
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -354,7 +354,7 @@ export function backdropThumbnail(code: string, colors: { bg: string; ink: strin
   if (!gl) return null;
   const program = linkBackdrop(gl, code);
   if (!program) return null;
-  drawBackdrop(gl, program, { width, height, time, ...colors, intensity: 1, vignette: 0.25, grain: 0, alpha: 1, seeThrough: false });
+  drawBackdrop(gl, program, { width, height, time, ...colors, intensity: look.intensity ?? 1, vignette: look.vignette ?? 0.25, grain: look.grain ?? 0, alpha: 1, seeThrough: false });
   const url = canvas.toDataURL('image/jpeg', 0.85);
   gl.getExtension('WEBGL_lose_context')?.loseContext();
   return url;

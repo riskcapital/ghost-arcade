@@ -10,8 +10,10 @@
     onchange: () => void;
     onremove: () => void;
     ondeselect: () => void;
+    /** 'format': how it looks and where; 'animation': how and when it arrives. */
+    part?: 'all' | 'format' | 'animation';
   }
-  let { deck, element = $bindable(), onchange, onremove, ondeselect }: Props = $props();
+  let { deck, element = $bindable(), onchange, onremove, ondeselect, part = 'all' }: Props = $props();
 
   const ROLES = [['title', 'Title'], ['subtitle', 'Subtitle'], ['body', 'Body'], ['bullets', 'Bullets'], ['quote', 'Quote'], ['caption', 'Caption']];
   const ENTRANCES = [
@@ -82,6 +84,7 @@
   }
 </script>
 
+{#if part !== 'animation'}
 <div class="dk-section">
   <div class="dk-section-head">
     <h3>{title}</h3>
@@ -177,8 +180,11 @@
   {/if}
 </div>
 
+{/if}
+
+{#if part !== 'format'}
 <div class="dk-section">
-  <h3>Animation</h3>
+  <h3>{part === 'animation' ? `${title}: timing` : 'Animation'}</h3>
   <label class="dk-field"><span>Entrance</span>
     <select bind:value={element.entrance} onchange={onchange}>{#each ENTRANCES as [id, name]}<option value={id}>{name}</option>{/each}</select>
   </label>
@@ -197,6 +203,9 @@
   </label>
   <p class="dk-muted">Seconds.</p>
 </div>
+{/if}
+
+{#if part !== 'animation'}
 
 <div class="dk-section">
   <h3>Position</h3>
@@ -211,7 +220,8 @@
   <p class="dk-muted">Percent of the slide.</p>
 </div>
 
-<button class="dk-btn danger" onclick={onremove}>Delete element</button>
+<button class="dk-btn danger" onclick={onremove}>Delete</button>
+{/if}
 
 <style>
   .pic { aspect-ratio: 16 / 9; margin: 0 0 8px; background: #111 center / cover no-repeat; border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13)); border-radius: var(--ga-r-hard, 5px); }

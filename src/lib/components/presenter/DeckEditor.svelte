@@ -1,9 +1,11 @@
 <script lang="ts">
   /**
-   * Stage Presenter: the deck editor. Slides on the left, the slide as it
-   * plays in the middle (the same page the layer runs), and on the right the
-   * selected element, or the slide, the deck's design and its data. Every
-   * change is saved to the layer a moment after the last edit.
+   * Stage Presenter: the deck editor, laid out like Keynote or Google Slides.
+   * A toolbar along the top, slide thumbnails on the left, the slide in the
+   * middle (edited directly), and on the right a panel that follows the
+   * selection: Format and Animate for an element; Slide, Animate and Deck
+   * otherwise. Every change is saved to the layer a moment after the last
+   * edit, and Undo / Redo work inside the editor.
    */
   import { onDestroy } from 'svelte';
   import './deckUi.css';
@@ -11,18 +13,20 @@
   import { settings } from '../../stores/settings';
   import { deckEditorLayerId, deckEditorStartWithTemplates, deckOfLayer, deckStepOfLayer, presentingLayerId, setDeckStep, setLayerDeck } from '../../presenter/deckLayer';
   import { DECK_LAYOUTS, PLACEHOLDER_IMAGE, createSlide, duplicateSlide, layoutElements, sampleChart } from '../../presenter/deckLayouts';
-  import { buildDeckPage } from '../../presenter/deckPage';
-  import { slideBuildCount, splitLines } from '../../presenter/deckSteps';
   import { writeDeckWithAi } from '../../presenter/deckAi';
   import { deckFromTemplate, type DeckTemplate } from '../../presenter/deckTemplates';
   import { choosePictureFile, pictureFileToDataUrl } from '../../presenter/deckImages';
   import { loadDeckFonts } from '../../presenter/deckFonts';
-  import { newDeckId, type DeckElement, type DeckLayoutId, type DeckSlide, type PresentationDeck } from '../../presenter/deckTypes';
+  import { newDeckId, type DeckElement, type DeckLayoutId, type DeckSlide, type DeckTextRole, type PresentationDeck } from '../../presenter/deckTypes';
   import DeckBackdropPicker from './DeckBackdropPicker.svelte';
   import DeckDesignPanel from './DeckDesignPanel.svelte';
   import DeckDataPanel from './DeckDataPanel.svelte';
   import DeckElementInspector from './DeckElementInspector.svelte';
   import DeckTemplateGallery from './DeckTemplateGallery.svelte';
+  import DeckFilmstrip from './DeckFilmstrip.svelte';
+  import DeckCanvas from './DeckCanvas.svelte';
+  import DeckAnimatePanel from './DeckAnimatePanel.svelte';
+  import DeckLayoutPicker from './DeckLayoutPicker.svelte';
 
   const ASPECTS = [
     { label: '16:9', width: 1920, height: 1080 },
@@ -32,21 +36,65 @@
     { label: '1:1', width: 1080, height: 1080 },
     { label: '9:16', width: 1080, height: 1920 },
   ];
+  const TEXT_KINDS: { role: DeckTextRole; name: string; text: string; rect: DeckElement['rect'] }[] = [
+    { role: 'title', name: 'Title', text: 'Title', rect: { x: 0.08, y: 0.1, w: 0.84, h: 0.16 } },
+    { role: 'subtitle', name: 'Subtitle', text: 'Subtitle', rect: { x: 0.08, y: 0.28, w: 0.84, h: 0.08 } },
+    { role: 'body', name: 'Body text', text: 'Text', rect: { x: 0.08, y: 0.4, w: 0.5, h: 0.3 } },
+    { role: 'bullets', name: 'Bullet list', text: 'First point\nSecond point\nThird point', rect: { x: 0.08, y: 0.34, w: 0.6, h: 0.5 } },
+    { role: 'quote', name: 'Quote', text: '“Quote”', rect: { x: 0.12, y: 0.3, w: 0.76, h: 0.3 } },
+    { role: 'caption', name: 'Label', text: 'Label', rect: { x: 0.08, y: 0.06, w: 0.4, h: 0.05 } },
+  ];
 
   let layerId = $state<string | null>(null);
   let deck = $state<PresentationDeck | null>(null);
   let slideIndex = $state(0);
   let selectedId = $state<string | null>(null);
-  let tab = $state<'slide' | 'design' | 'data'>('slide');
-  let showLayouts = $state(false);
-  let showTemplates = $state(false);
-  let frame = $state<HTMLIFrameElement | null>(null);
-  let previewError = $state('');
-  let fontsReady = $state(false);
-  let saveTimer: ReturnType<typeof setTimeout> | null = null;
-  let playTimer: ReturnType<typeof setInterval> | null = null;
+  let version = $state(0);
+  let playRequest = $state(0);
   let playing = $state(false);
+  let leftTab = $state<'slide' | 'animate' | 'deck'>('slide');
+  let elementTab = $state<'format' | 'animate'>('format');
+  let showLayouts = $state(false);
+  let showTextMenu = $state(false);
+  let showTemplates = $state(false);
+  let showNotes = $state(true);
+  let previewError = $state('');
+  let saveTimer: ReturnType<typeof setTimeout> | null = null;
   let edited = false;
+
+  // Undo inside the editor.
+  let history: string[] = [];
+  let at = -1;
+  let lastPush = 0;
+  let canUndo = $state(false);
+  let canRedo = $state(false);
+  function snapshot(): string { return JSON.stringify($state.snapshot(deck)); }
+  function pushHistory() {
+    if (!deck) return;
+    const now = performance.now();
+    const s = snapshot();
+    if (at >= 0 && history[at] === s) return;
+    history = history.slice(0, at + 1);
+    // Typing in one field is one step, not one per letter.
+    if (now - lastPush < 600 && at > 0) history[at] = s;
+    else { history.push(s); at = history.length - 1; }
+    if (history.length > 120) { history.shift(); at = history.length - 1; }
+    lastPush = now;
+    canUndo = at > 0;
+    canRedo = false;
+  }
+  function restore(i: number) {
+    if (i < 0 || i >= history.length) return;
+    at = i;
+    deck = JSON.parse(history[at]);
+    slideIndex = Math.min(slideIndex, deck!.slides.length - 1);
+    if (selectedId && !deck!.slides[slideIndex].elements.some((e) => e.id === selectedId)) selectedId = null;
+    lastPush = 0;
+    canUndo = at > 0;
+    canRedo = at < history.length - 1;
+    version++;
+    scheduleSave();
+  }
 
   // AI
   let aiOpen = $state(false);
@@ -58,11 +106,10 @@
   const aiKey = $derived(aiProvider === 'claude' ? $settings.ai.claudeApiKey : $settings.ai.geminiApiKey);
   const aiModel = $derived(aiProvider === 'claude' ? $settings.ai.claudeModel : $settings.ai.geminiModel);
 
-  void loadDeckFonts().then(() => { fontsReady = true; });
+  void loadDeckFonts();
 
   const stopEditor = deckEditorLayerId.subscribe((id) => {
     flushSave();
-    stopPlay();
     layerId = id;
     const layer = id ? $project.layers.find((l) => l.id === id) : null;
     const found = deckOfLayer(layer);
@@ -75,6 +122,11 @@
     previewError = '';
     edited = false;
     showTemplates = false;
+    history = found ? [JSON.stringify(found)] : [];
+    at = history.length - 1;
+    canUndo = false;
+    canRedo = false;
+    version++;
     if (found) {
       let start = false;
       deckEditorStartWithTemplates.subscribe((v) => (start = v))();
@@ -83,60 +135,21 @@
   });
   onDestroy(() => {
     flushSave();
-    stopPlay();
     stopEditor();
   });
 
   const slide = $derived(deck ? deck.slides[Math.min(slideIndex, deck.slides.length - 1)] ?? null : null);
   const selectedIndex = $derived(slide && selectedId ? slide.elements.findIndex((e) => e.id === selectedId) : -1);
-  // Rebuilt when the fonts arrive too, so the preview uses them.
-  const page = $derived(deck ? (void fontsReady, buildDeckPage($state.snapshot(deck) as PresentationDeck)) : '');
-
-  // ── Preview ───────────────────────────────────────────────────────────
-  function post(msg: Record<string, unknown>) {
-    frame?.contentWindow?.postMessage({ ghostDeck: msg }, '*');
-  }
-  function showInPreview() {
-    post({ slide: slideIndex, build: 999, instant: true, pick: selectedId });
-  }
-  $effect(() => {
-    void slideIndex; void selectedId;
-    if (!playing) showInPreview();
-  });
-  function stopPlay() {
-    if (playTimer) clearInterval(playTimer);
-    playTimer = null;
-    playing = false;
-  }
-  function playSlide() {
-    if (!slide) return;
-    stopPlay();
-    const last = slideBuildCount(slide);
-    let build = 0;
-    playing = true;
-    post({ slide: slideIndex, build: 0, instant: false, replay: true, pick: null });
-    playTimer = setInterval(() => {
-      build++;
-      if (build > last) { stopPlay(); return; }
-      post({ slide: slideIndex, build, instant: false, pick: null });
-    }, 1300);
-  }
-
-  function onFrameMessage(event: MessageEvent) {
-    if (!frame || event.source !== frame.contentWindow) return;
-    const data = event.data;
-    if (!data || typeof data !== 'object') return;
-    if ('ghostDeckPicked' in data && !playing) selectedId = data.ghostDeckPicked ?? null;
-    if ('ghostDeckShaderError' in data) {
-      const log = String(data.ghostDeckShaderError?.log ?? '');
-      previewError = `The background shader did not compile: ${log.slice(0, 400)}`;
-    }
-  }
 
   // ── Saving ────────────────────────────────────────────────────────────
   function changed() {
     edited = true;
     previewError = '';
+    pushHistory();
+    version++;
+    scheduleSave();
+  }
+  function scheduleSave() {
     if (saveTimer) clearTimeout(saveTimer);
     saveTimer = setTimeout(flushSave, 350);
   }
@@ -160,37 +173,34 @@
 
   // ── Slides ────────────────────────────────────────────────────────────
   function selectSlide(i: number) {
-    stopPlay();
-    slideIndex = i;
+    slideIndex = Math.max(0, Math.min((deck?.slides.length ?? 1) - 1, i));
     selectedId = null;
   }
   function addSlide(layout: DeckLayoutId) {
     if (!deck) return;
     deck.slides.splice(slideIndex + 1, 0, createSlide(layout));
-    selectSlide(slideIndex + 1);
     showLayouts = false;
     changed();
-  }
-  function duplicate() {
-    if (!deck || !slide) return;
-    deck.slides.splice(slideIndex + 1, 0, duplicateSlide($state.snapshot(slide) as DeckSlide));
     selectSlide(slideIndex + 1);
-    changed();
   }
-  function removeSlide() {
-    if (!deck || deck.slides.length <= 1) return;
-    deck.slides.splice(slideIndex, 1);
-    selectSlide(Math.max(0, slideIndex - 1));
-    changed();
-  }
-  function moveSlide(by: -1 | 1) {
+  function duplicateAt(i: number) {
     if (!deck) return;
-    const to = slideIndex + by;
-    if (to < 0 || to >= deck.slides.length) return;
-    const [moved] = deck.slides.splice(slideIndex, 1);
-    deck.slides.splice(to, 0, moved);
-    slideIndex = to;
+    deck.slides.splice(i + 1, 0, duplicateSlide($state.snapshot(deck.slides[i]) as DeckSlide));
     changed();
+    selectSlide(i + 1);
+  }
+  function deleteAt(i: number) {
+    if (!deck || deck.slides.length <= 1) return;
+    deck.slides.splice(i, 1);
+    changed();
+    selectSlide(Math.min(i, deck.slides.length - 1));
+  }
+  function moveSlide(from: number, to: number) {
+    if (!deck) return;
+    const [moved] = deck.slides.splice(from, 1);
+    deck.slides.splice(to, 0, moved);
+    changed();
+    selectSlide(to);
   }
   function changeLayout(layout: DeckLayoutId) {
     if (!slide || slide.layout === layout) return;
@@ -207,27 +217,34 @@
     const next = deckFromTemplate(t, deck.aspect);
     if (deck.dataSources) next.dataSources = deck.dataSources;
     deck = next;
-    selectSlide(0);
     showTemplates = false;
     changed();
+    selectSlide(0);
   }
 
   // ── Elements ──────────────────────────────────────────────────────────
-  async function addElement(kind: 'text' | 'kpi' | 'image' | 'chart') {
+  function place(el: DeckElement) {
     if (!slide) return;
-    let el: DeckElement;
-    if (kind === 'text') el = { id: newDeckId('el'), kind: 'text', role: 'body', text: 'Text', align: 'left', rect: { x: 0.3, y: 0.4, w: 0.4, h: 0.2 }, build: 0, entrance: 'rise' };
-    else if (kind === 'kpi') el = { id: newDeckId('el'), kind: 'kpi', value: 100, decimals: 0, prefix: '', suffix: '', label: 'Label', delta: '', countUp: true, align: 'left', rect: { x: 0.3, y: 0.3, w: 0.4, h: 0.4 }, build: 0, entrance: 'zoom' };
-    else if (kind === 'chart') el = sampleChart({ x: 0.1, y: 0.25, w: 0.8, h: 0.62 });
-    else {
-      const file = await choosePictureFile();
-      let src = PLACEHOLDER_IMAGE;
-      if (file) { try { src = await pictureFileToDataUrl(file); } catch { /* keep the stand-in */ } }
-      el = { id: newDeckId('el'), kind: 'image', src, fit: 'cover', radius: 1.2, motion: 'push-in', shade: 0, rect: { x: 0.25, y: 0.2, w: 0.5, h: 0.6 }, build: 0, entrance: 'zoom', duration: 1 };
-    }
     slide.elements.push(el);
     selectedId = el.id;
+    elementTab = 'format';
     changed();
+  }
+  function addText(kind: (typeof TEXT_KINDS)[number]) {
+    showTextMenu = false;
+    place({ id: newDeckId('el'), kind: 'text', role: kind.role, text: kind.text, align: 'left', rect: { ...kind.rect }, build: 0, entrance: kind.role === 'title' ? 'mask' : 'rise', ...(kind.role === 'bullets' ? { revealLines: true, entrance: 'slide-left' as const } : {}) });
+  }
+  function addNumber() {
+    place({ id: newDeckId('el'), kind: 'kpi', value: 100, decimals: 0, prefix: '', suffix: '%', label: 'What the number is', delta: '', countUp: true, align: 'left', rect: { x: 0.3, y: 0.3, w: 0.4, h: 0.4 }, build: 0, entrance: 'zoom' });
+  }
+  async function addPicture() {
+    const file = await choosePictureFile();
+    let src = PLACEHOLDER_IMAGE;
+    if (file) { try { src = await pictureFileToDataUrl(file); } catch { /* keep the stand-in */ } }
+    place({ id: newDeckId('el'), kind: 'image', src, fit: 'cover', radius: 1.2, motion: 'push-in', shade: 0, rect: { x: 0.25, y: 0.2, w: 0.5, h: 0.6 }, build: 0, entrance: 'zoom', duration: 1 });
+  }
+  function addChart() {
+    place(sampleChart({ x: 0.1, y: 0.25, w: 0.8, h: 0.62 }));
   }
   function removeElement() {
     if (!slide || !selectedId) return;
@@ -244,14 +261,6 @@
   }
   const aspectLabel = $derived(deck ? (ASPECTS.find((a) => a.width === deck!.aspect.width && a.height === deck!.aspect.height)?.label ?? '') : '');
 
-  function slideTitle(s: DeckSlide): string {
-    const text = s.elements.find((e) => e.kind === 'text' && (e.role === 'title' || e.role === 'quote'))
-      ?? s.elements.find((e) => e.kind === 'text');
-    if (text?.kind === 'text') return splitLines(text.text)[0] ?? '';
-    const kpi = s.elements.find((e) => e.kind === 'kpi');
-    return kpi?.kind === 'kpi' ? `${kpi.prefix}${kpi.value}${kpi.suffix}` : '';
-  }
-
   async function runAi() {
     if (!deck || aiBusy) return;
     aiError = '';
@@ -262,18 +271,30 @@
     aiBusy = false;
     if (!result.ok) { aiError = result.error; return; }
     deck = result.deck;
-    slideIndex = Math.min(slideIndex, deck.slides.length - 1);
-    selectedId = null;
     aiNotes = result.problems.slice(0, 6);
     aiBrief = '';
     changed();
+    selectSlide(Math.min(slideIndex, deck.slides.length - 1));
   }
 
+  const overlayOpen = $derived(showTemplates || showLayouts);
+  function typing(t: EventTarget | null) {
+    const el = t as HTMLElement | null;
+    return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
+  }
   function onKey(event: KeyboardEvent) {
     if (!deck) return;
+    const mod = event.ctrlKey || event.metaKey;
+    if (mod && !typing(event.target) && event.key.toLowerCase() === 'z') {
+      event.preventDefault();
+      if (event.shiftKey) restore(at + 1); else restore(at - 1);
+      return;
+    }
+    if (mod && !typing(event.target) && event.key.toLowerCase() === 'y') { event.preventDefault(); restore(at + 1); return; }
     if (event.key === 'Escape') {
       event.stopPropagation();
-      if (showLayouts) showLayouts = false;
+      if (showTextMenu) showTextMenu = false;
+      else if (showLayouts) showLayouts = false;
       else if (showTemplates) showTemplates = false;
       else if (aiOpen) aiOpen = false;
       else if (selectedId) selectedId = null;
@@ -282,27 +303,70 @@
   }
 </script>
 
-<svelte:window onmessage={onFrameMessage} onkeydown={onKey} />
+<svelte:window onkeydown={onKey} />
 
 {#if deck && slide}
   <div class="de-backdrop" role="presentation">
     <div class="de-shell dk" data-help-disabled role="dialog" aria-modal="true" aria-label="Presentation editor">
-      <header class="de-head">
-        <input class="de-name project-name" translate="no" aria-label="Presentation name" bind:value={deck.name} oninput={changed} />
-        <button class="dk-btn" onclick={() => (showTemplates = true)}>Templates</button>
-        <label class="dk-field inline">
-          <span>Shape</span>
-          <select value={aspectLabel} onchange={(e) => setAspect((e.target as HTMLSelectElement).value)}>
-            {#if !aspectLabel}<option value="">{deck.aspect.width}×{deck.aspect.height}</option>{/if}
-            {#each ASPECTS as a}<option value={a.label}>{a.label}</option>{/each}
-          </select>
-        </label>
-        <span class="de-grow"></span>
-        <button class="dk-btn" class:on={aiOpen} onclick={() => (aiOpen = !aiOpen)}>Write with AI</button>
-        <button class="dk-btn primary" onclick={present}>Present</button>
-        <button class="de-close" aria-label="Close" title="Close" onclick={close}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18" /></svg>
-        </button>
+      <header class="tb-bar">
+        <div class="tb-left">
+          <button class="de-close" aria-label="Close" title="Close (Esc)" onclick={close}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18" /></svg>
+          </button>
+          <input class="de-name project-name" translate="no" aria-label="Presentation name" bind:value={deck.name} oninput={changed} />
+        </div>
+        <div class="tb-tools">
+          <button class="tb" onclick={() => (showLayouts = !showLayouts)} class:on={showLayouts}>
+            <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M12 9v6M9 12h6" /></svg><span>Slide</span>
+          </button>
+          <span class="tb-sep"></span>
+          <div class="tb-menu">
+            <button class="tb" onclick={() => (showTextMenu = !showTextMenu)} class:on={showTextMenu}>
+              <svg viewBox="0 0 24 24"><path d="M5 6h14M12 6v13" /></svg><span>Text</span>
+            </button>
+            {#if showTextMenu}
+              <div class="menu-back" role="presentation" onpointerdown={() => (showTextMenu = false)}></div>
+              <div class="menu" role="menu">
+                {#each TEXT_KINDS as k}<button role="menuitem" onclick={() => addText(k)}>{k.name}</button>{/each}
+              </div>
+            {/if}
+          </div>
+          <button class="tb" onclick={addNumber}>
+            <svg viewBox="0 0 24 24"><path d="M9 4L7 20M17 4l-2 16M4 9h16M3 15h16" /></svg><span>Number</span>
+          </button>
+          <button class="tb" onclick={addPicture}>
+            <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2" /><circle cx="9" cy="10" r="1.6" /><path d="M21 16l-5-5-8 8" /></svg><span>Picture</span>
+          </button>
+          <button class="tb" onclick={addChart}>
+            <svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></svg><span>Chart</span>
+          </button>
+          <span class="tb-sep"></span>
+          <button class="tb" onclick={() => (showTemplates = true)}>
+            <svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1" /><rect x="13" y="3" width="8" height="8" rx="1" /><rect x="3" y="13" width="8" height="8" rx="1" /><rect x="13" y="13" width="8" height="8" rx="1" /></svg><span>Templates</span>
+          </button>
+          <button class="tb" onclick={() => { selectedId = null; leftTab = 'deck'; }}>
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" stroke="none" /></svg><span>Theme</span>
+          </button>
+          <span class="tb-sep"></span>
+          <button class="tb" onclick={() => restore(at - 1)} disabled={!canUndo} title="Undo (Ctrl+Z)">
+            <svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5" /><path d="M4 9h10a6 6 0 0 1 0 12h-3" /></svg><span>Undo</span>
+          </button>
+          <button class="tb" onclick={() => restore(at + 1)} disabled={!canRedo} title="Redo (Ctrl+Shift+Z)">
+            <svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5" /><path d="M20 9H10a6 6 0 0 0 0 12h3" /></svg><span>Redo</span>
+          </button>
+        </div>
+        <div class="tb-right">
+          <button class="tb" class:on={aiOpen} onclick={() => (aiOpen = !aiOpen)}>
+            <svg viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" /><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z" /></svg><span>Write with AI</span>
+          </button>
+          <button class="tb" onclick={() => playRequest++} disabled={playing}>
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M10 8.5v7l6-3.5z" fill="currentColor" /></svg><span>{playing ? 'Playing' : 'Play slide'}</span>
+          </button>
+          <button class="present" onclick={present}>
+            <svg width="14" height="14" viewBox="0 0 24 24"><path d="M7 5v14l12-7z" fill="currentColor" /></svg>
+            Present
+          </button>
+        </div>
       </header>
 
       {#if aiOpen}
@@ -320,74 +384,64 @@
       {/if}
 
       <div class="de-body">
-        <aside class="de-slides" aria-label="Slides">
-          <ol>
-            {#each deck.slides as s, i (s.id)}
-              <li>
-                <button class="de-slide" class:active={i === slideIndex} onclick={() => selectSlide(i)}>
-                  <span class="de-slide-n">{i + 1}</span>
-                  <span class="de-slide-t item-name" translate="no">{slideTitle(s) || DECK_LAYOUTS.find((l) => l.id === s.layout)?.name}</span>
-                  {#if slideBuildCount(s) === 1}<span class="de-slide-b">1 click</span>{:else if slideBuildCount(s) > 1}<span class="de-slide-b">{slideBuildCount(s)} clicks</span>{/if}
-                </button>
-              </li>
-            {/each}
-          </ol>
-          <div class="de-slide-actions">
-            <button class="dk-btn" onclick={() => (showLayouts = !showLayouts)}>Add slide</button>
-            <button class="dk-icon" title="Duplicate slide" aria-label="Duplicate slide" onclick={duplicate}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="8" y="8" width="12" height="12" rx="1" /><path d="M4 16V4h12" /></svg>
-            </button>
-            <button class="dk-icon" title="Move up" aria-label="Move up" disabled={slideIndex === 0} onclick={() => moveSlide(-1)}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 15l6-6 6 6" /></svg>
-            </button>
-            <button class="dk-icon" title="Move down" aria-label="Move down" disabled={slideIndex >= deck.slides.length - 1} onclick={() => moveSlide(1)}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6" /></svg>
-            </button>
-            <button class="dk-icon" title="Delete slide" aria-label="Delete slide" disabled={deck.slides.length <= 1} onclick={removeSlide}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" /></svg>
-            </button>
-          </div>
-          {#if showLayouts}
-            <div class="de-layouts" role="menu">
-              {#each DECK_LAYOUTS as l}
-                <button role="menuitem" onclick={() => addSlide(l.id)}>{l.name}</button>
-              {/each}
-            </div>
-          {/if}
+        <aside class="de-strip">
+          <DeckFilmstrip
+            {deck}
+            current={slideIndex}
+            {version}
+            onselect={selectSlide}
+            onmove={moveSlide}
+            onduplicate={duplicateAt}
+            ondelete={deleteAt}
+            onadd={() => (showLayouts = true)}
+          />
         </aside>
 
         <main class="de-center">
-          <div class="de-preview" style="aspect-ratio:{deck.aspect.width} / {deck.aspect.height}">
-            <iframe bind:this={frame} title="Slide preview" sandbox="allow-scripts" srcdoc={page} onload={showInPreview}></iframe>
+          <DeckCanvas
+            bind:deck
+            bind:selectedId
+            {slideIndex}
+            {version}
+            {playRequest}
+            active={!overlayOpen && !aiOpen}
+            onchange={changed}
+            onplaying={(p) => (playing = p)}
+            onshadererror={(m) => (previewError = m)}
+          />
+          <div class="notes" class:open={showNotes}>
+            <button class="notes-head" onclick={() => (showNotes = !showNotes)}>
+              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d={showNotes ? 'M6 9l6 6 6-6' : 'M9 6l6 6-6 6'} /></svg>
+              Speaker notes
+            </button>
+            {#if showNotes}
+              <textarea rows="3" placeholder="What to say on this slide. Only you see these, on the presenter view." bind:value={slide.notes} oninput={changed}></textarea>
+            {/if}
           </div>
-          <div class="de-tools">
-            <button class="dk-btn" onclick={playSlide} disabled={playing}>{playing ? 'Playing…' : 'Play slide'}</button>
-            <span class="dk-muted">Click anything in the slide to edit it.</span>
-          </div>
-          <label class="de-notes">
-            <span>Speaker notes</span>
-            <textarea rows="3" placeholder="What to say on this slide. Shown to the presenter only." bind:value={slide.notes} oninput={changed}></textarea>
-          </label>
         </main>
 
         <aside class="de-inspector" aria-label="Inspector">
           {#if selectedIndex >= 0}
-            <DeckElementInspector
-              {deck}
-              bind:element={deck.slides[slideIndex].elements[selectedIndex]}
-              onchange={changed}
-              onremove={removeElement}
-              ondeselect={() => (selectedId = null)}
-            />
+            <div class="dk-tabs" role="tablist">
+              <button role="tab" class:active={elementTab === 'format'} onclick={() => (elementTab = 'format')}>Format</button>
+              <button role="tab" class:active={elementTab === 'animate'} onclick={() => (elementTab = 'animate')}>Animate</button>
+            </div>
+            {#if elementTab === 'format'}
+              <DeckElementInspector {deck} part="format" bind:element={deck.slides[slideIndex].elements[selectedIndex]}
+                onchange={changed} onremove={removeElement} ondeselect={() => (selectedId = null)} />
+            {:else}
+              <DeckElementInspector {deck} part="animation" bind:element={deck.slides[slideIndex].elements[selectedIndex]}
+                onchange={changed} onremove={removeElement} ondeselect={() => (selectedId = null)} />
+              <DeckAnimatePanel bind:slide={deck.slides[slideIndex]} {selectedId} onselect={(id) => (selectedId = id)} onplay={() => playRequest++} onchange={changed} />
+            {/if}
           {:else}
             <div class="dk-tabs" role="tablist">
-              <button role="tab" class:active={tab === 'slide'} onclick={() => (tab = 'slide')}>Slide</button>
-              <button role="tab" class:active={tab === 'design'} onclick={() => (tab = 'design')}>Design</button>
-              <button role="tab" class:active={tab === 'data'} onclick={() => (tab = 'data')}>Data</button>
+              <button role="tab" class:active={leftTab === 'slide'} onclick={() => (leftTab = 'slide')}>Slide</button>
+              <button role="tab" class:active={leftTab === 'animate'} onclick={() => (leftTab = 'animate')}>Animate</button>
+              <button role="tab" class:active={leftTab === 'deck'} onclick={() => (leftTab = 'deck')}>Deck</button>
             </div>
-            {#if tab === 'slide'}
+            {#if leftTab === 'slide'}
               <div class="dk-section">
-                <h3>Slide {slideIndex + 1}</h3>
                 <label class="dk-field"><span>Layout</span>
                   <select value={slide.layout} onchange={(e) => changeLayout((e.target as HTMLSelectElement).value as DeckLayoutId)}>
                     {#each DECK_LAYOUTS as l}<option value={l.id}>{l.name}</option>{/each}
@@ -404,34 +458,31 @@
                 <p class="dk-muted">See-through shows the layers below the slide: shaders, video, the stage.</p>
               </div>
               <div class="dk-section">
-                <h3>Add to the slide</h3>
-                <div class="dk-grid2">
-                  <button class="dk-btn" onclick={() => addElement('text')}>Text</button>
-                  <button class="dk-btn" onclick={() => addElement('kpi')}>Number</button>
-                  <button class="dk-btn" onclick={() => addElement('image')}>Picture…</button>
-                  <button class="dk-btn" onclick={() => addElement('chart')}>Chart</button>
-                </div>
-              </div>
-              <div class="dk-section">
                 <h3>Background</h3>
-                <DeckBackdropPicker
-                  backdrop={slide.backdrop}
-                  theme={deck.theme}
-                  deckName={deck.name}
-                  allowInherit
-                  {previewError}
-                  onchange={(b) => { if (slide) { if (b) slide.backdrop = b; else delete slide.backdrop; changed(); } }}
-                />
+                <DeckBackdropPicker backdrop={slide.backdrop} theme={deck.theme} deckName={deck.name} allowInherit {previewError}
+                  onchange={(b) => { if (slide) { if (b) slide.backdrop = b; else delete slide.backdrop; changed(); } }} />
               </div>
-            {:else if tab === 'design'}
-              <DeckDesignPanel bind:deck {previewError} onchange={changed} />
+            {:else if leftTab === 'animate'}
+              <DeckAnimatePanel bind:slide={deck.slides[slideIndex]} {selectedId} onselect={(id) => { selectedId = id; elementTab = 'animate'; }} onplay={() => playRequest++} onchange={changed} />
             {:else}
+              <div class="dk-section">
+                <label class="dk-field"><span>Slide shape</span>
+                  <select value={aspectLabel} onchange={(e) => setAspect((e.target as HTMLSelectElement).value)}>
+                    {#if !aspectLabel}<option value="">{deck.aspect.width}×{deck.aspect.height}</option>{/if}
+                    {#each ASPECTS as a}<option value={a.label}>{a.label}</option>{/each}
+                  </select>
+                </label>
+              </div>
+              <DeckDesignPanel bind:deck {previewError} onchange={changed} />
               <DeckDataPanel bind:deck bind:slide={deck.slides[slideIndex]} onchange={changed} onselect={(id) => (selectedId = id)} />
             {/if}
           {/if}
         </aside>
       </div>
 
+      {#if showLayouts}
+        <DeckLayoutPicker {deck} onpick={addSlide} onclose={() => (showLayouts = false)} />
+      {/if}
       {#if showTemplates}
         <DeckTemplateGallery aspect={deck.aspect} onpick={pickTemplate} onclose={() => (showTemplates = false)} />
       {/if}
@@ -445,8 +496,8 @@
     inset: 0;
     z-index: 200000;
     display: flex;
-    padding: 20px;
-    background: color-mix(in srgb, var(--ga-void, #0a0908) 80%, transparent);
+    padding: 14px;
+    background: color-mix(in srgb, var(--ga-void, #0a0908) 82%, transparent);
     -webkit-app-region: no-drag;
   }
   .de-shell {
@@ -457,85 +508,75 @@
     min-height: 0;
     background: var(--ga-faceplate-bg, var(--ga-panel, #100f0d));
     border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13));
-    border-radius: var(--ga-r-hard, 5px);
+    border-radius: 8px;
     box-shadow: 0 24px 80px rgba(0, 0, 0, 0.58);
     overflow: hidden;
+    user-select: none;
   }
-  .de-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--ga-line-1, rgba(245, 236, 222, 0.07)); }
-  .de-head .inline { margin: 0; }
+  .de-shell :global(input), .de-shell :global(textarea) { user-select: text; }
+  .tb-bar { display: grid; grid-template-columns: minmax(220px, 1fr) auto minmax(220px, 1fr); align-items: center; gap: 12px; padding: 6px 12px; border-bottom: 1px solid var(--ga-line-1, rgba(245, 236, 222, 0.07)); }
+  .tb-left { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .tb-tools { display: flex; align-items: center; gap: 2px; }
+  .tb-right { display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
+  .tb {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    min-width: 52px;
+    padding: 5px 6px 4px;
+    font: inherit;
+    font-size: 11px;
+    color: var(--ga-ink-1, #ada9a2);
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .tb svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .tb:hover:not(:disabled), .tb.on { color: var(--ga-ink-0, #f2ede4); background: var(--ga-raise, #1b1915); }
+  .tb:disabled { opacity: 0.35; cursor: default; }
+  .tb-sep { width: 1px; height: 28px; margin: 0 6px; background: var(--ga-line-2, rgba(245, 236, 222, 0.13)); }
+  .tb-menu { position: relative; }
+  .menu-back { position: fixed; inset: 0; z-index: 19; }
+  .menu {
+    position: absolute;
+    z-index: 20;
+    left: 0;
+    top: calc(100% + 4px);
+    min-width: 150px;
+    display: flex;
+    flex-direction: column;
+    padding: 4px;
+    background: var(--ga-faceplate-bg, var(--ga-panel, #100f0d));
+    border: 1px solid var(--ga-line-3, rgba(245, 236, 222, 0.22));
+    border-radius: 6px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+  }
+  .menu button { text-align: left; padding: 6px 10px; font: inherit; color: var(--ga-ink-1, #ada9a2); background: transparent; border: none; border-radius: 4px; cursor: pointer; }
+  .menu button:hover { color: var(--ga-ink-0, #f2ede4); background: var(--ga-raise, #1b1915); }
+  .present { display: flex; align-items: center; gap: 6px; margin-left: 6px; padding: 8px 16px; font: inherit; font-weight: 600; color: #fff; background: var(--ga-icon, #5278ff); border: none; border-radius: 6px; cursor: pointer; }
+  .present:hover { filter: brightness(1.1); }
   .de-name {
-    min-width: 200px;
+    min-width: 0;
+    width: 100%;
+    max-width: 320px;
     font-size: var(--ga-text-heading) !important;
     font-weight: var(--ga-weight-title);
     background: transparent !important;
     border-color: transparent !important;
   }
   .de-name:hover, .de-name:focus { border-color: var(--ga-line-2, rgba(245, 236, 222, 0.13)) !important; outline: none; }
-  .de-grow { flex: 1; }
-  .de-close { width: 28px; height: 28px; display: inline-grid; place-items: center; padding: 0; color: var(--ga-ink-1, #ada9a2); background: transparent; border: 1px solid transparent; border-radius: var(--ga-r-hard, 5px); cursor: pointer; }
+  .de-close { flex: 0 0 auto; width: 28px; height: 28px; display: inline-grid; place-items: center; padding: 0; color: var(--ga-ink-1, #ada9a2); background: transparent; border: 1px solid transparent; border-radius: var(--ga-r-hard, 5px); cursor: pointer; }
   .de-close:hover { color: var(--ga-ink-0, #f2ede4); background: var(--ga-raise, #26221c); }
   .de-ai { padding: 10px 14px; border-bottom: 1px solid var(--ga-line-1, rgba(245, 236, 222, 0.07)); }
   .de-ai-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 8px; }
 
-  .de-body { flex: 1; display: grid; grid-template-columns: 210px 1fr 300px; min-height: 0; }
-  .de-slides { position: relative; display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--ga-line-1, rgba(245, 236, 222, 0.07)); }
-  .de-slides ol { list-style: none; margin: 0; padding: 8px; overflow-y: auto; flex: 1; }
-  .de-slide {
-    width: 100%;
-    display: grid;
-    grid-template-columns: 22px 1fr;
-    gap: 2px 8px;
-    align-items: baseline;
-    text-align: left;
-    padding: 8px;
-    margin: 0 0 4px;
-    font: inherit;
-    color: var(--ga-ink-1, #ada9a2);
-    background: transparent;
-    border: 1px solid transparent;
-    border-radius: var(--ga-r-hard, 5px);
-    cursor: pointer;
-  }
-  .de-slide:hover { background: var(--ga-raise, #1b1915); }
-  .de-slide.active { color: var(--ga-ink-0, #f2ede4); background: var(--ga-raise, #1b1915); border-color: var(--ga-line-3, rgba(245, 236, 222, 0.22)); }
-  .de-slide-n { color: var(--ga-ink-2, #89857e); font-variant-numeric: tabular-nums; }
-  .de-slide-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .de-slide-b { grid-column: 2; color: var(--ga-ink-2, #89857e); font-size: var(--ga-text-small, 0.92em); }
-  .de-slide-actions { display: flex; gap: 4px; padding: 8px; border-top: 1px solid var(--ga-line-1, rgba(245, 236, 222, 0.07)); }
-  .de-slide-actions :global(.dk-btn) { flex: 1; padding: 5px 8px; }
-  .de-layouts {
-    position: absolute;
-    left: 8px;
-    right: 8px;
-    bottom: 48px;
-    max-height: 70%;
-    overflow-y: auto;
-    display: flex;
-    flex-direction: column;
-    padding: 4px;
-    background: var(--ga-faceplate-bg, var(--ga-panel, #100f0d));
-    border: 1px solid var(--ga-line-3, rgba(245, 236, 222, 0.22));
-    border-radius: var(--ga-r-hard, 5px);
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
-  }
-  .de-layouts button { text-align: left; padding: 6px 8px; font: inherit; color: var(--ga-ink-1, #ada9a2); background: transparent; border: none; border-radius: var(--ga-r-hard, 5px); cursor: pointer; }
-  .de-layouts button:hover { color: var(--ga-ink-0, #f2ede4); background: var(--ga-raise, #1b1915); }
-
-  .de-center { display: flex; flex-direction: column; gap: 10px; padding: 16px; min-width: 0; min-height: 0; overflow: auto; }
-  .de-preview {
-    width: 100%;
-    max-height: calc(100% - 150px);
-    margin: 0 auto;
-    background-color: #1c1c1c;
-    background-image: linear-gradient(45deg, #232323 25%, transparent 25%, transparent 75%, #232323 75%), linear-gradient(45deg, #232323 25%, transparent 25%, transparent 75%, #232323 75%);
-    background-size: 20px 20px;
-    background-position: 0 0, 10px 10px;
-    border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13));
-  }
-  .de-preview iframe { width: 100%; height: 100%; border: 0; display: block; }
-  .de-tools { display: flex; align-items: center; gap: 12px; }
-  .de-tools :global(.dk-muted) { margin: 0; }
-  .de-notes { display: flex; flex-direction: column; gap: 4px; }
-  .de-notes > span { color: var(--ga-ink-2, #89857e); }
+  .de-body { flex: 1; display: grid; grid-template-columns: 200px 1fr 300px; min-height: 0; }
+  .de-strip { min-height: 0; border-right: 1px solid var(--ga-line-1, rgba(245, 236, 222, 0.07)); background: color-mix(in srgb, var(--ga-void, #0a0908) 40%, transparent); }
+  .de-center { display: flex; flex-direction: column; gap: 10px; padding: 18px 18px 10px; min-width: 0; min-height: 0; background: color-mix(in srgb, var(--ga-void, #0a0908) 55%, transparent); }
+  .notes { flex: 0 0 auto; }
+  .notes-head { display: flex; align-items: center; gap: 6px; padding: 2px 0; font: inherit; font-size: 12px; color: var(--ga-ink-2, #89857e); background: none; border: none; cursor: pointer; }
+  .notes textarea { margin-top: 4px; }
   .de-inspector { padding: 12px 14px; overflow-y: auto; border-left: 1px solid var(--ga-line-1, rgba(245, 236, 222, 0.07)); }
 </style>

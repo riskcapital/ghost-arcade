@@ -1,0 +1,411 @@
+<script lang="ts">
+  /**
+   * Stage Presenter: the slide being edited. The slide plays in a frame (the
+   * same page the layer runs, loaded once and sent each edit live), and a
+   * layer over it does the editing as in Keynote: click to select, drag to
+   * move, handles to resize with snapping guides, double-click text to type
+   * on the slide, Delete, arrows, copy and paste.
+   */
+  import { onDestroy, onMount } from 'svelte';
+  import { buildDeckPage, deckLiveUpdate } from '../../presenter/deckPage';
+  import { deckFontFaces, deckFontStack, DECK_FONTS } from '../../presenter/deckFonts';
+  import { slideBuildCount } from '../../presenter/deckSteps';
+  import { DECK_TEXT_SIZES, newDeckId, type DeckElement, type DeckRect, type PresentationDeck } from '../../presenter/deckTypes';
+
+  interface Props {
+    deck: PresentationDeck;
+    slideIndex: number;
+    selectedId: string | null;
+    version: number;
+    /** Bump to play the slide's builds in the frame. */
+    playRequest: number;
+    /** Keyboard shortcuts are live (the editor is open and nothing covers it). */
+    active: boolean;
+    onchange: () => void;
+    onplaying: (playing: boolean) => void;
+    onshadererror: (message: string) => void;
+  }
+  let { deck = $bindable(), slideIndex, selectedId = $bindable(), version, playRequest, active, onchange, onplaying, onshadererror }: Props = $props();
+
+  let frame = $state<HTMLIFrameElement | null>(null);
+  let box = $state<HTMLDivElement | null>(null);
+  let W = $state(1);
+  let H = $state(1);
+  let availW = $state(800);
+  let availH = $state(450);
+  // The biggest slide that fits, at the deck's shape.
+  const fitSize = $derived.by(() => {
+    const aspect = deck.aspect.width / deck.aspect.height;
+    let w = Math.max(100, availW - 8);
+    let h = w / aspect;
+    if (h > availH - 28) { h = Math.max(60, availH - 28); w = h * aspect; }
+    return { w: Math.floor(w), h: Math.floor(h) };
+  });
+  let loaded = $state(false);
+  // The frame is built once; edits reach it as messages.
+  const initialPage = buildDeckPage($state.snapshot(deck) as PresentationDeck, { allFonts: true });
+
+  const slide = $derived(deck.slides[Math.min(slideIndex, deck.slides.length - 1)]);
+  const selected = $derived(slide?.elements.find((e) => e.id === selectedId) ?? null);
+  let hoverId = $state<string | null>(null);
+
+  // ── Talking to the frame ──────────────────────────────────────────────
+  function post(data: unknown) {
+    frame?.contentWindow?.postMessage(data, '*');
+  }
+  let playing = false;
+  let playTimer: ReturnType<typeof setInterval> | null = null;
+  function stopPlay() {
+    if (playTimer) clearInterval(playTimer);
+    playTimer = null;
+    if (playing) { playing = false; onplaying(false); }
+  }
+  function showStill() {
+    post({ ghostDeck: { slide: slideIndex, build: 999, instant: true } });
+  }
+  function sendDeck() {
+    post({ ghostDeckLoad: deckLiveUpdate($state.snapshot(deck) as PresentationDeck) });
+    showStill();
+  }
+  $effect(() => {
+    void version;
+    if (loaded) { stopPlay(); sendDeck(); }
+  });
+  $effect(() => {
+    void slideIndex;
+    if (loaded) { stopPlay(); showStill(); }
+  });
+  let lastPlay = 0;
+  $effect(() => {
+    if (!loaded || playRequest === lastPlay) return;
+    lastPlay = playRequest;
+    if (!slide) return;
+    stopPlay();
+    playing = true;
+    onplaying(true);
+    const last = slideBuildCount(slide);
+    let build = 0;
+    post({ ghostDeck: { slide: slideIndex, build: 0, instant: false, replay: true } });
+    playTimer = setInterval(() => {
+      build++;
+      if (build > last) { stopPlay(); return; }
+      post({ ghostDeck: { slide: slideIndex, build, instant: false } });
+    }, 1300);
+  });
+  function onFrameMessage(event: MessageEvent) {
+    if (!frame || event.source !== frame.contentWindow) return;
+    const data = event.data;
+    if (data && typeof data === 'object' && 'ghostDeckShaderError' in data) {
+      onshadererror(`The background shader did not compile: ${String(data.ghostDeckShaderError?.log ?? '').slice(0, 400)}`);
+    }
+  }
+
+  // The typefaces in this window too, for typing on the slide.
+  onMount(() => {
+    const style = document.createElement('style');
+    style.dataset.deckFonts = '1';
+    style.textContent = deckFontFaces(DECK_FONTS.map((f) => f.id));
+    document.head.appendChild(style);
+    return () => style.remove();
+  });
+  onDestroy(stopPlay);
+
+  // ── Geometry ──────────────────────────────────────────────────────────
+  function pointNorm(e: PointerEvent | MouseEvent) {
+    const r = box!.getBoundingClientRect();
+    return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
+  }
+  function hit(p: { x: number; y: number }): DeckElement | null {
+    if (!slide) return null;
+    for (let i = slide.elements.length - 1; i >= 0; i--) {
+      const r = slide.elements[i].rect;
+      if (p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h) return slide.elements[i];
+    }
+    return null;
+  }
+
+  type Handle = 'move' | 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
+  const HANDLES: Handle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
+  let drag: { mode: Handle; id: string; start: DeckRect; from: { x: number; y: number }; moved: boolean } | null = null;
+  let guides = $state<{ x: number[]; y: number[] }>({ x: [], y: [] });
+
+  function snapLines(exclude: string) {
+    const xs = [0, 0.08, 0.5, 0.92, 1];
+    const ys = [0, 0.08, 0.5, 0.92, 1];
+    for (const e of slide?.elements ?? []) {
+      if (e.id === exclude) continue;
+      xs.push(e.rect.x, e.rect.x + e.rect.w / 2, e.rect.x + e.rect.w);
+      ys.push(e.rect.y, e.rect.y + e.rect.h / 2, e.rect.y + e.rect.h);
+    }
+    return { xs, ys };
+  }
+  function snap(value: number, lines: number[], threshold: number): { value: number; line: number | null } {
+    let best: number | null = null;
+    let dist = threshold;
+    for (const l of lines) { const d = Math.abs(l - value); if (d < dist) { dist = d; best = l; } }
+    return { value: best ?? value, line: best };
+  }
+
+  // A second press on the same text soon after the first types on it. Done
+  // here rather than with dblclick, which the press's preventDefault stops.
+  let lastPress = { id: '', at: 0 };
+  function onPointerDown(e: PointerEvent) {
+    if (editing) commitEdit();
+    if (e.button !== 0 || !box) return;
+    const target = e.target as HTMLElement;
+    const handle = target.dataset.handle as Handle | undefined;
+    const p = pointNorm(e);
+    if (!handle) {
+      const under = hit(p);
+      const now = performance.now();
+      if (under && under.kind === 'text' && lastPress.id === under.id && now - lastPress.at < 450) {
+        lastPress = { id: '', at: 0 };
+        startEdit(under.id);
+        e.preventDefault();
+        return;
+      }
+      lastPress = { id: under?.id ?? '', at: now };
+    }
+    let el: DeckElement | null = null;
+    if (handle && selected) el = selected;
+    else {
+      el = selected && p.x >= selected.rect.x && p.x <= selected.rect.x + selected.rect.w && p.y >= selected.rect.y && p.y <= selected.rect.y + selected.rect.h ? selected : hit(p);
+      selectedId = el?.id ?? null;
+    }
+    if (!el) return;
+    drag = { mode: handle ?? 'move', id: el.id, start: { ...el.rect }, from: p, moved: false };
+    try { box.setPointerCapture(e.pointerId); } catch { /* moves still arrive over the slide */ }
+    e.preventDefault();
+  }
+
+  function onPointerMove(e: PointerEvent) {
+    if (!box) return;
+    const p = pointNorm(e);
+    if (!drag) { hoverId = hit(p)?.id ?? null; return; }
+    const el = slide?.elements.find((x) => x.id === drag!.id);
+    if (!el) return;
+    const dx = p.x - drag.from.x;
+    const dy = p.y - drag.from.y;
+    if (!drag.moved && Math.abs(dx) * W < 3 && Math.abs(dy) * H < 3) return;
+    drag.moved = true;
+    const s = drag.start;
+    const { xs, ys } = snapLines(el.id);
+    const tx = 6 / W, ty = 6 / H;
+    const gx: number[] = [], gy: number[] = [];
+    let r = { ...s };
+    if (drag.mode === 'move') {
+      r.x = s.x + dx; r.y = s.y + dy;
+      if (!e.altKey) {
+        // Snap whichever edge or centre is closest.
+        const cand = [r.x, r.x + r.w / 2, r.x + r.w].map((v, i) => ({ i, ...snap(v, xs, tx) })).filter((c) => c.line !== null);
+        if (cand.length) { const c = cand[0]; r.x += c.value - [r.x, r.x + r.w / 2, r.x + r.w][c.i]; gx.push(c.line!); }
+        const candY = [r.y, r.y + r.h / 2, r.y + r.h].map((v, i) => ({ i, ...snap(v, ys, ty) })).filter((c) => c.line !== null);
+        if (candY.length) { const c = candY[0]; r.y += c.value - [r.y, r.y + r.h / 2, r.y + r.h][c.i]; gy.push(c.line!); }
+      }
+    } else {
+      const m = drag.mode;
+      let x0 = s.x, y0 = s.y, x1 = s.x + s.w, y1 = s.y + s.h;
+      if (m.includes('w')) x0 = s.x + dx;
+      if (m.includes('e')) x1 = s.x + s.w + dx;
+      if (m.includes('n')) y0 = s.y + dy;
+      if (m.includes('s')) y1 = s.y + s.h + dy;
+      if (!e.altKey) {
+        if (m.includes('w')) { const v = snap(x0, xs, tx); x0 = v.value; if (v.line !== null) gx.push(v.line); }
+        if (m.includes('e')) { const v = snap(x1, xs, tx); x1 = v.value; if (v.line !== null) gx.push(v.line); }
+        if (m.includes('n')) { const v = snap(y0, ys, ty); y0 = v.value; if (v.line !== null) gy.push(v.line); }
+        if (m.includes('s')) { const v = snap(y1, ys, ty); y1 = v.value; if (v.line !== null) gy.push(v.line); }
+      }
+      if (e.shiftKey && m.length === 2) {
+        // Keep the shape: follow the wider change.
+        const ratio = s.w / s.h;
+        const w = x1 - x0, h = y1 - y0;
+        if (Math.abs(w / s.w) > Math.abs(h / s.h)) { const nh = w / ratio; if (m.includes('n')) y0 = y1 - nh; else y1 = y0 + nh; }
+        else { const nw = h * ratio; if (m.includes('w')) x0 = x1 - nw; else x1 = x0 + nw; }
+      }
+      const min = 0.02;
+      r = { x: Math.min(x0, x1 - min), y: Math.min(y0, y1 - min), w: Math.max(min, x1 - x0), h: Math.max(min, y1 - y0) };
+    }
+    r.x = Math.max(-0.5, Math.min(1.5 - r.w, r.x));
+    r.y = Math.max(-0.5, Math.min(1.5 - r.h, r.y));
+    el.rect = r;
+    guides = { x: gx, y: gy };
+    post({ ghostDeckRect: { id: el.id, rect: r } });
+  }
+
+  function onPointerUp(e: PointerEvent) {
+    if (!drag) return;
+    const moved = drag.moved;
+    drag = null;
+    guides = { x: [], y: [] };
+    try { box?.releasePointerCapture(e.pointerId); } catch { /* already released */ }
+    if (moved) onchange();
+  }
+
+  // ── Typing on the slide ───────────────────────────────────────────────
+  let editing = $state<string | null>(null);
+  let editText = $state('');
+  let editor = $state<HTMLTextAreaElement | null>(null);
+  function startEdit(id: string) {
+    const el = slide?.elements.find((x) => x.id === id);
+    if (!el || el.kind !== 'text') return;
+    selectedId = id;
+    editing = id;
+    editText = el.text;
+    post({ ghostDeckHide: id });
+    queueMicrotask(() => { editor?.focus(); editor?.select(); });
+  }
+  function commitEdit() {
+    if (!editing) return;
+    const el = slide?.elements.find((x) => x.id === editing);
+    editing = null;
+    post({ ghostDeckHide: null });
+    if (el && el.kind === 'text' && el.text !== editText) { el.text = editText; onchange(); }
+  }
+  const editStyle = $derived.by(() => {
+    const el = editing ? slide?.elements.find((x) => x.id === editing) : null;
+    if (!el || el.kind !== 'text') return '';
+    const t = deck.theme;
+    const size = (el.size ?? DECK_TEXT_SIZES[el.role]) * H / 100;
+    const display = el.role === 'title' || el.role === 'quote';
+    const lh = { title: 1.02, subtitle: 1.3, body: 1.45, bullets: 1.3, quote: 1.15, caption: 1.3 }[el.role];
+    const weight = { title: 700, subtitle: 400, body: 400, bullets: 400, quote: 500, caption: 600 }[el.role];
+    const color = el.role === 'caption' ? t.accent : el.role === 'subtitle' ? t.inkMuted : t.ink;
+    return [
+      `left:${el.rect.x * 100}%`, `top:${el.rect.y * 100}%`, `width:${el.rect.w * 100}%`, `height:${el.rect.h * 100}%`,
+      `font-family:${deckFontStack(display ? t.displayFont : t.bodyFont)}`, `font-size:${size}px`, `line-height:${lh}`,
+      `font-weight:${weight}`, `color:${color === 'transparent' ? '#fff' : color}`, `text-align:${el.align}`,
+      el.role === 'caption' ? 'text-transform:uppercase;letter-spacing:.16em' : el.role === 'title' ? 'letter-spacing:-0.025em' : '',
+    ].join(';');
+  });
+
+  // ── Keyboard ──────────────────────────────────────────────────────────
+  let clipboard: DeckElement | null = null;
+  function typing(t: EventTarget | null) {
+    const el = t as HTMLElement | null;
+    return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
+  }
+  function onKey(e: KeyboardEvent) {
+    if (!active || editing || typing(e.target) || !slide) return;
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && e.key.toLowerCase() === 'v' && clipboard) {
+      const copy = { ...structuredClone(clipboard), id: newDeckId('el') };
+      copy.rect = { ...copy.rect, x: Math.min(0.95, copy.rect.x + 0.02), y: Math.min(0.95, copy.rect.y + 0.02) };
+      slide.elements.push(copy);
+      selectedId = copy.id;
+      onchange();
+      e.preventDefault();
+      return;
+    }
+    if (!selected) return;
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      slide.elements = slide.elements.filter((x) => x.id !== selected.id);
+      selectedId = null;
+      onchange();
+      e.preventDefault();
+    } else if (e.key.startsWith('Arrow')) {
+      const step = e.shiftKey ? 0.025 : 0.005;
+      const r = { ...selected.rect };
+      if (e.key === 'ArrowLeft') r.x -= step;
+      if (e.key === 'ArrowRight') r.x += step;
+      if (e.key === 'ArrowUp') r.y -= step;
+      if (e.key === 'ArrowDown') r.y += step;
+      selected.rect = r;
+      onchange();
+      e.preventDefault();
+    } else if (mod && e.key.toLowerCase() === 'd') {
+      const copy = { ...structuredClone($state.snapshot(selected) as DeckElement), id: newDeckId('el') };
+      copy.rect = { ...copy.rect, x: Math.min(0.95, copy.rect.x + 0.02), y: Math.min(0.95, copy.rect.y + 0.02) };
+      slide.elements.push(copy);
+      selectedId = copy.id;
+      onchange();
+      e.preventDefault();
+    } else if (mod && e.key.toLowerCase() === 'c') {
+      clipboard = structuredClone($state.snapshot(selected) as DeckElement);
+      e.preventDefault();
+    } else if (e.key === 'Enter' && selected.kind === 'text') {
+      startEdit(selected.id);
+      e.preventDefault();
+    }
+  }
+
+  function label(el: DeckElement): string {
+    if (el.kind === 'text') return el.role === 'bullets' ? 'Bullets' : el.role[0].toUpperCase() + el.role.slice(1);
+    return el.kind === 'kpi' ? 'Number' : el.kind === 'image' ? 'Picture' : 'Chart';
+  }
+</script>
+
+<svelte:window onmessage={onFrameMessage} onkeydown={onKey} />
+
+<div class="stage-wrap" bind:clientWidth={availW} bind:clientHeight={availH}>
+  <div class="stage" bind:this={box} bind:clientWidth={W} bind:clientHeight={H}
+    style="width:{fitSize.w}px;height:{fitSize.h}px">
+    <iframe bind:this={frame} title="Slide" sandbox="allow-scripts" srcdoc={initialPage} onload={() => { loaded = true; sendDeck(); }}></iframe>
+    <div class="overlay" role="application" aria-label="Slide editor"
+      onpointerdown={onPointerDown} onpointermove={onPointerMove} onpointerup={onPointerUp} onpointerleave={() => (hoverId = null)} onpointercancel={onPointerUp}>
+      {#if slide}
+        {#each slide.elements as el (el.id)}
+          {#if el.id === hoverId && el.id !== selectedId}
+            <div class="hover" style="left:{el.rect.x * 100}%;top:{el.rect.y * 100}%;width:{el.rect.w * 100}%;height:{el.rect.h * 100}%"></div>
+          {/if}
+        {/each}
+      {/if}
+      {#if selected && !editing}
+        <div class="sel" style="left:{selected.rect.x * 100}%;top:{selected.rect.y * 100}%;width:{selected.rect.w * 100}%;height:{selected.rect.h * 100}%">
+          <span class="tag">{label(selected)}{selected.build > 0 ? ` · click ${selected.build}` : ''}</span>
+          {#each HANDLES as h}<i class="h h-{h}" data-handle={h}></i>{/each}
+        </div>
+      {/if}
+      {#each guides.x as gx}<div class="guide v" style="left:{gx * 100}%"></div>{/each}
+      {#each guides.y as gy}<div class="guide hz" style="top:{gy * 100}%"></div>{/each}
+      {#if editing}
+        <textarea class="typing" bind:this={editor} bind:value={editText} style={editStyle} spellcheck="true"
+          onpointerdown={(e) => e.stopPropagation()}
+          onblur={commitEdit}
+          onkeydown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); commitEdit(); } }}></textarea>
+      {/if}
+    </div>
+  </div>
+</div>
+
+<style>
+  .stage-wrap { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
+  .stage {
+    position: relative;
+    flex: 0 0 auto;
+    background-color: #1c1c1c;
+    background-image: linear-gradient(45deg, #232323 25%, transparent 25%, transparent 75%, #232323 75%), linear-gradient(45deg, #232323 25%, transparent 25%, transparent 75%, #232323 75%);
+    background-size: 20px 20px;
+    background-position: 0 0, 10px 10px;
+    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+  }
+  .stage iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
+  .overlay { position: absolute; inset: 0; cursor: default; touch-action: none; }
+  .hover { position: absolute; outline: 1px solid rgba(82, 120, 255, 0.55); pointer-events: none; }
+  .sel { position: absolute; outline: 1.5px solid var(--ga-icon, #5278ff); cursor: move; }
+  .tag { position: absolute; left: -1px; top: -20px; padding: 1px 6px; font-size: 11px; line-height: 17px; color: #fff; white-space: nowrap; background: var(--ga-icon, #5278ff); border-radius: 3px 3px 0 0; pointer-events: none; }
+  .h { position: absolute; width: 9px; height: 9px; background: #fff; border: 1.5px solid var(--ga-icon, #5278ff); border-radius: 2px; }
+  .h-nw { left: -5px; top: -5px; cursor: nwse-resize; }
+  .h-n { left: calc(50% - 5px); top: -5px; cursor: ns-resize; }
+  .h-ne { right: -5px; top: -5px; cursor: nesw-resize; }
+  .h-e { right: -5px; top: calc(50% - 5px); cursor: ew-resize; }
+  .h-se { right: -5px; bottom: -5px; cursor: nwse-resize; }
+  .h-s { left: calc(50% - 5px); bottom: -5px; cursor: ns-resize; }
+  .h-sw { left: -5px; bottom: -5px; cursor: nesw-resize; }
+  .h-w { left: -5px; top: calc(50% - 5px); cursor: ew-resize; }
+  .guide { position: absolute; background: #ff4fa3; pointer-events: none; }
+  .guide.v { top: 0; bottom: 0; width: 1px; }
+  .guide.hz { left: 0; right: 0; height: 1px; }
+  .typing {
+    position: absolute;
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    resize: none;
+    overflow: hidden;
+    background: rgba(82, 120, 255, 0.08);
+    border: none;
+    outline: 1.5px dashed var(--ga-icon, #5278ff);
+    caret-color: var(--ga-icon, #5278ff);
+    white-space: pre-wrap;
+  }
+</style>

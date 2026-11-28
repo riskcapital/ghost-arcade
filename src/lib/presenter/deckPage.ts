@@ -74,6 +74,7 @@ html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:t
 .el.middle{justify-content:center}
 .el.picked{outline:calc(var(--u)*0.25) solid rgba(82,120,255,.9);outline-offset:calc(var(--u)*0.4)}
 .editing .el{cursor:pointer}
+.el.hidden-edit{visibility:hidden}
 .r-title{font-weight:700;line-height:1.02;letter-spacing:-0.025em}
 .r-subtitle{font-weight:400;line-height:1.3}
 .r-body{font-weight:400;line-height:1.45}
@@ -102,20 +103,28 @@ const PAGE_SCRIPT = String.raw`(function () {
   var FONTS = json('deck-fonts');
   var SIZES = json('deck-sizes');
   var GLSL = json('deck-glsl');
-  var theme = deck.theme || {};
+  var THUMB = document.getElementById('deck-thumb') ? json('deck-thumb') : null;
   var stage = document.getElementById('stage');
   var canvas = document.getElementById('bg');
-  var aspect = (deck.aspect && deck.aspect.width > 0 && deck.aspect.height > 0) ? deck.aspect.width / deck.aspect.height : 16 / 9;
   var SLIDE_FADE_MS = 650, STAGGER_MS = 110;
   var editing = window.parent !== window;
   if (editing) document.body.classList.add('editing');
-  var accent = theme.accent || '#5278ff';
-  var accent2 = theme.accent2 || accent;
-  var ink = theme.ink || '#ffffff';
-  var muted = theme.inkMuted || ink;
-  stage.style.setProperty('--accent', accent);
-  stage.style.color = ink;
+  var theme, aspect, accent, accent2, ink, muted, PALETTE;
   var unit = 1;
+  // The deck's look. The editor sends a new deck as it is edited, so this
+  // runs again without reloading the page (the backgrounds keep running).
+  function setDeck(d) {
+    deck = d;
+    theme = deck.theme || {};
+    aspect = (deck.aspect && deck.aspect.width > 0 && deck.aspect.height > 0) ? deck.aspect.width / deck.aspect.height : 16 / 9;
+    accent = theme.accent || '#5278ff';
+    accent2 = theme.accent2 || accent;
+    ink = theme.ink || '#ffffff';
+    muted = theme.inkMuted || ink;
+    PALETTE = [accent, accent2, mixHex(accent, ink, 0.45), mixHex(accent2, ink, 0.45), muted];
+    stage.style.setProperty('--accent', accent);
+    stage.style.color = ink;
+  }
 
   function fit() {
     var w = window.innerWidth, h = window.innerHeight;
@@ -132,7 +141,6 @@ const PAGE_SCRIPT = String.raw`(function () {
     canvas.height = Math.max(2, Math.round(sh * scale));
   }
   window.addEventListener('resize', fit);
-  fit();
 
   function lines(text) { return String(text || '').split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean); }
   function fmt(value, decimals) {
@@ -152,10 +160,13 @@ const PAGE_SCRIPT = String.raw`(function () {
     var x = hexRgb(a), y = hexRgb(b);
     return 'rgb(' + [0, 1, 2].map(function (i) { return Math.round((x[i] + (y[i] - x[i]) * k) * 255); }).join(',') + ')';
   }
-  var PALETTE = [accent, accent2, mixHex(accent, ink, 0.45), mixHex(accent2, ink, 0.45), muted];
+  setDeck(deck);
+  fit();
 
   // ── Backdrops ─────────────────────────────────────────────────────────
-  var gl = canvas.getContext('webgl2', { premultipliedAlpha: true, alpha: true, antialias: false, preserveDrawingBuffer: false });
+  // A thumbnail draws no shader: its background is a still picture.
+  var gl = THUMB ? null : canvas.getContext('webgl2', { premultipliedAlpha: true, alpha: true, antialias: false, preserveDrawingBuffer: false });
+  if (THUMB && THUMB.image) { stage.style.backgroundImage = 'url("' + THUMB.image + '")'; stage.style.backgroundSize = 'cover'; }
   var programs = {};
   var quad = null;
   function program(key) {
@@ -443,7 +454,10 @@ const PAGE_SCRIPT = String.raw`(function () {
   }
 
   // ── Slides ────────────────────────────────────────────────────────────
-  var slides = (deck.slides || []).map(function (slide) {
+  var slides = [];
+  function buildSlides() {
+  slides.forEach(function (s) { s.root.remove(); });
+  slides = (deck.slides || []).map(function (slide) {
     var root = document.createElement('div');
     root.className = 'slide';
     var items = [];
@@ -560,6 +574,8 @@ const PAGE_SCRIPT = String.raw`(function () {
     stage.appendChild(root);
     return { root: root, items: items, media: media, charts: charts, backdrop: backdropOf(slide), shownAt: 0 };
   });
+  }
+  buildSlides();
 
   // ── Entrances ─────────────────────────────────────────────────────────
   function partStyle(span, p, how) {
@@ -636,6 +652,7 @@ const PAGE_SCRIPT = String.raw`(function () {
 
   var shown = { slide: -1, build: -1 };
   var wanted = { slide: 0, build: 0, instant: false };
+  if (THUMB) { wanted.build = 999; wanted.instant = true; }
   var fade = null; // { from, to, start }
   var picked = null;
 
@@ -656,6 +673,38 @@ const PAGE_SCRIPT = String.raw`(function () {
     wanted.instant = !!msg.instant;
     if (msg.replay) shown = { slide: -1, build: -1 };
     if ('pick' in msg) setPicked(msg.pick);
+  });
+
+  // The editor's live updates: a whole new deck, one element moved while it
+  // is dragged, or an element hidden while its text is typed over it.
+  window.addEventListener('message', function (event) {
+    var data = event && event.data;
+    if (!data || typeof data !== 'object') return;
+    if (data.ghostDeckLoad) {
+      var load = data.ghostDeckLoad;
+      if (load.shaders) GLSL.shaders = load.shaders;
+      setDeck(load.deck);
+      fit();
+      buildSlides();
+      fade = null;
+      shown = { slide: -1, build: -1 };
+      wanted.instant = true;
+    }
+    if (data.ghostDeckRect) {
+      var node = stage.querySelector('.slide.current [data-id="' + String(data.ghostDeckRect.id).replace(/"/g, '') + '"]');
+      var r = data.ghostDeckRect.rect;
+      if (node && r) {
+        node.style.left = (r.x * 100) + '%'; node.style.top = (r.y * 100) + '%';
+        node.style.width = (r.w * 100) + '%'; node.style.height = (r.h * 100) + '%';
+      }
+    }
+    if ('ghostDeckHide' in data) {
+      stage.querySelectorAll('.el.hidden-edit').forEach(function (n) { n.classList.remove('hidden-edit'); });
+      if (data.ghostDeckHide) {
+        var hide = stage.querySelector('.slide.current [data-id="' + String(data.ghostDeckHide).replace(/"/g, '') + '"]');
+        if (hide) hide.classList.add('hidden-edit');
+      }
+    }
   });
 
   function setPicked(id) {
@@ -710,7 +759,7 @@ const PAGE_SCRIPT = String.raw`(function () {
         if (fade && fp < 1) drawBackdrop(fade.from.backdrop, 1, now);
         drawBackdrop(cur.backdrop, fade ? fp : 1, now);
       } else {
-        cur.root.style.background = cur.backdrop.fill;
+        cur.root.style.background = THUMB && THUMB.image ? 'transparent' : cur.backdrop.fill;
       }
       if (fade && fp >= 1) { fade.from.root.style.opacity = '0'; fade = null; }
       cur.items.forEach(function (item) {
@@ -742,33 +791,53 @@ const PAGE_SCRIPT = String.raw`(function () {
   requestAnimationFrame(frame);
 })();`;
 
-/** The complete page for a deck. */
-export function buildDeckPage(deck: PresentationDeck): string {
-  const fonts: Record<string, string> = {};
-  for (const f of DECK_FONTS) fonts[f.id] = deckFontStack(f.id);
-  const glsl = {
-    prelude: SHADER_PRELUDE,
-    main: SHADER_MAIN,
-    vertex: BACKDROP_VERTEX_SOURCE,
-    shaders: usedShaders(deck),
-  };
-  const withKeys = {
+/** The deck as the page reads it: each slide with its backdrop's shader key. */
+export function deckForPage(deck: PresentationDeck): PresentationDeck {
+  return {
     ...deck,
     slides: deck.slides.map((slide) => ({ ...slide, backdropKey: backdropKey(slideBackdrop(deck, slide)) })),
   };
+}
+
+/** What the editor sends a running page so it shows an edited deck without reloading. */
+export function deckLiveUpdate(deck: PresentationDeck): { deck: PresentationDeck; shaders: Record<string, string> } {
+  return { deck: deckForPage(deck), shaders: usedShaders(deck) };
+}
+
+export interface DeckPageOptions {
+  /** The editor's preview: every typeface, since the theme may change while it runs. */
+  allFonts?: boolean;
+  /** A still of one slide for a thumbnail: no shader, the background as a picture. */
+  thumbnail?: { slide: number; image: string | null };
+}
+
+/** The complete page for a deck. */
+export function buildDeckPage(deck: PresentationDeck, options: DeckPageOptions = {}): string {
+  const fonts: Record<string, string> = {};
+  for (const f of DECK_FONTS) fonts[f.id] = deckFontStack(f.id);
+  const thumb = options.thumbnail;
+  const shown = thumb ? { ...deck, slides: deck.slides.slice(thumb.slide, thumb.slide + 1) } : deck;
+  const glsl = {
+    prelude: thumb ? '' : SHADER_PRELUDE,
+    main: thumb ? '' : SHADER_MAIN,
+    vertex: thumb ? '' : BACKDROP_VERTEX_SOURCE,
+    shaders: thumb ? {} : usedShaders(shown),
+  };
+  const faces = options.allFonts ? DECK_FONTS.map((f) => f.id) : [deck.theme.displayFont, deck.theme.bodyFont];
   return [
     '<!doctype html>',
     '<html><head><meta charset="utf-8">',
     '<meta name="ghost-arcade-background" content="transparent">',
     '<meta name="ghost-arcade-deck" content="1">',
     `<title>${escapeHtml(deck.name)}</title>`,
-    `<style>${deckFontFaces([deck.theme.displayFont, deck.theme.bodyFont])}\n${PAGE_STYLE}</style>`,
+    `<style>${deckFontFaces(faces)}\n${PAGE_STYLE}</style>`,
     '</head><body>',
     '<div id="stage"><canvas id="bg"></canvas></div>',
-    `<script type="application/json" id="deck-data">${scriptSafeJson(withKeys)}</script>`,
+    `<script type="application/json" id="deck-data">${scriptSafeJson(deckForPage(shown))}</script>`,
     `<script type="application/json" id="deck-fonts">${scriptSafeJson(fonts)}</script>`,
     `<script type="application/json" id="deck-sizes">${scriptSafeJson(DECK_TEXT_SIZES)}</script>`,
     `<script type="application/json" id="deck-glsl">${scriptSafeJson(glsl)}</script>`,
+    thumb ? `<script type="application/json" id="deck-thumb">${scriptSafeJson({ image: thumb.image })}</script>` : '',
     `<script>${PAGE_SCRIPT}</script>`,
     '</body></html>',
   ].join('\n');
