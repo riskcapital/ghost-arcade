@@ -96,12 +96,14 @@ fn snapshot_run(shm: &Shm, path: &str) {
     let mut video = vec![0u8; W * H * 3];
     let t = Instant::now();
     let (mut fd, mut fv) = (u64::MAX, u64::MAX);
-    // Skip the first second so auto exposure and the depth warm-up settle.
-    while t.elapsed() < Duration::from_secs(1) || fd == u64::MAX {
-        if let Some(f) = shm.read_depth(&mut depth, fd) { fd = f; }
+    // The IR projector takes a few seconds to warm up (all-zero depth until
+    // then), and auto exposure needs a moment: wait for a frame with depth.
+    let mut valid = 0usize;
+    while t.elapsed() < Duration::from_secs(1) || fd == u64::MAX || valid < W * H / 10 {
+        if let Some(f) = shm.read_depth(&mut depth, fd) { fd = f; valid = depth.iter().filter(|&&v| v > 0).count(); }
         if let Some(f) = shm.read_video(&mut video, fv) { fv = f; }
         std::thread::sleep(Duration::from_millis(5));
-        if t.elapsed() > Duration::from_secs(10) { eprintln!("no frames"); std::process::exit(1); }
+        if t.elapsed() > Duration::from_secs(20) { eprintln!("no depth (projector covered, or too close?)"); std::process::exit(1); }
     }
     let mut out = format!("P6\n{} {}\n255\n", W * 2, H).into_bytes();
     for y in 0..H {
