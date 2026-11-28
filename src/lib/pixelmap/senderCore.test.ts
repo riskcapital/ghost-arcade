@@ -9,7 +9,7 @@ import { project } from '../stores/layers';
 import { invoke } from '../bridge';
 import type { PixelMapConfig, PixelMapFixture, Project } from '../types';
 import { createDefaultPixelMapConfig, createPixelMapFixture } from './fixtures';
-import { getPixelMapFixturePixels, pixelMapBlackout, pixelMapStats, startPixelMapOutput } from './sender';
+import { getPixelMapFixturePixels, pixelMapBlackout, pixelMapStats, setPixelMapMasterWarp, startPixelMapOutput } from './sender';
 import { createWLEDEffect } from '../wled/effects';
 import { get } from 'svelte/store';
 
@@ -44,6 +44,7 @@ beforeEach(() => {
     return { ok: true, stats: { sending: true } };
   });
   pixelMapBlackout.set(false);
+  setPixelMapMasterWarp(null);
 });
 
 afterEach(() => {
@@ -123,4 +124,23 @@ it('leaves fixtures an LED FX reaches on the editor path, and moves when the eff
   const sent = calls('pixelmap_send_frame').length;
   await vi.advanceTimersByTimeAsync(500);
   expect(calls('pixelmap_send_frame').length).toBe(sent);
+});
+
+it('moves the plan\'s points onto the picture under the Master Warp, and resends on a warp edit', async () => {
+  setProject([{ id: 'f1', type: 'strip', pixelCount: 2, mapping: { axis: 'horizontal' } as never }]);
+  stop = startPixelMapOutput();
+  await vi.advanceTimersByTimeAsync(10);
+  const first = (calls('pixelmap_core_configure').at(-1) as unknown as [string, any])[1];
+  expect(first.fixtures[0].points[0]).toBeCloseTo(0);
+  expect(first.fixtures[0].points[2]).toBeCloseTo(1);
+  setPixelMapMasterWarp({
+    enabled: true,
+    mode: 'corners',
+    corners: { topLeft: { x: 0.3, y: 0.2 }, topRight: { x: 0.7, y: 0.2 }, bottomLeft: { x: 0.25, y: 0.8 }, bottomRight: { x: 0.75, y: 0.8 } },
+  });
+  await vi.advanceTimersByTimeAsync(10);
+  const warped = (calls('pixelmap_core_configure').at(-1) as unknown as [string, any])[1];
+  expect(warped.fixtures[0].points[0]).toBeCloseTo(0.275);
+  expect(warped.fixtures[0].points[1]).toBeCloseTo(0.5);
+  expect(warped.fixtures[0].points[2]).toBeCloseTo(0.725);
 });

@@ -59,7 +59,7 @@ import {
   sampleWLEDSourcePixels,
   sanitizeWLEDCount,
 } from './mapping';
-import { applyWLEDEffects, ledEffectBpm } from './effects';
+import { applyWLEDEffects, effectsTouchOutput, ledEffectBpm } from './effects';
 import { lineLedOverrides } from '../timeline/lines/lineRuntime';
 import { applyLedControllerOverrides, applyLedEffectOverrides } from '../timeline/lines/stageLedParams';
 import { currentLedTimeline } from '../timeline/leds/ledRuntime';
@@ -68,6 +68,7 @@ import { acquireNativeCompositeMirror, compositeMirrorCanvas, compositeMirrorPix
 import { onLedTimelineChange } from '../timeline/leds/ledRuntime';
 import { controlLineFrame } from '../timeline/lines/lineRuntime';
 import { buildCoreWLEDPlan, coreWLEDBlocker, CORE_WLED_MAX_DIM, CORE_WLED_FPS } from './corePlan';
+import { masterWarpKey, warpSamplePoints, type MasterWarpLike } from './masterWarpPoints';
 
 /** Per-controller runtime state. */
 interface SenderState {
@@ -83,6 +84,7 @@ interface SenderState {
   mappingRef: WLEDController['mapping'];
   mappingCount: number;
   mappingAspectKey: number;
+  mappingWarpKey: string;
   lastSendMs: number;
   /** Last frame actually put on the wire, and when. */
   sentBuffer: Uint8Array;
@@ -134,6 +136,19 @@ export const WLED_KEEPALIVE_MS = 1000;
  * realtime timeout.
  */
 let forceBlack = false;
+
+/** The output's Master Warp, which LED sample points follow (masterWarpPoints.ts). */
+let masterWarp: MasterWarpLike | null = null;
+
+/** The output's Master Warp (Canvas passes it in from settings). A change
+ *  moves every sample point: the core gets a new plan, the cached points
+ *  here are rebuilt on their next frame. */
+export function setWLEDMasterWarp(warp: MasterWarpLike | null | undefined): void {
+  const next = warp ?? null;
+  if (masterWarpKey(next) === masterWarpKey(masterWarp)) return;
+  masterWarp = next;
+  reconcileNative();
+}
 export function setWLEDForceBlack(on: boolean): void {
   if (forceBlack === on) return;
   forceBlack = on;
@@ -189,6 +204,7 @@ function ensureSender(c: WLEDController): SenderState {
     mappingRef: undefined,
     mappingCount: 0,
     mappingAspectKey: Number.NaN,
+    mappingWarpKey: '',
     lastSendMs: 0,
     sentBuffer: new Uint8Array(count * 3),
     lastWireMs: -Infinity,
@@ -206,16 +222,22 @@ function ensureSamplePoints(state: SenderState, sourceCanvas: HTMLCanvasElement)
     : 16 / 9;
   const count = sanitizeWLEDCount(state.controller.ledCount);
   const aspectKey = Math.round(sourceAspect * 10000);
+  // The native composite mirror is the output after the Master Warp; the
+  // browser canvases are the picture before it.
+  const warp = activeSource()?.role === 'native' ? masterWarp : null;
+  const warpKey = masterWarpKey(warp);
   if (
     state.mappingRef === state.controller.mapping
     && state.mappingCount === count
     && state.mappingAspectKey === aspectKey
+    && state.mappingWarpKey === warpKey
   ) return;
   state.mappingRef = state.controller.mapping;
   state.mappingCount = count;
   state.mappingAspectKey = aspectKey;
+  state.mappingWarpKey = warpKey;
   const mapping = resolveWLEDMapping(state.controller.ledCount, state.controller.mapping, sourceAspect);
-  state.samplePoints = mapping.points;
+  state.samplePoints = warpSamplePoints(mapping.points, warp);
   state.sampleRadius = mapping.sampleRadius;
 }
 
@@ -310,13 +332,27 @@ function packRGB(state: SenderState, imageData: { data: Uint8ClampedArray; width
     // project's own LED FX over the sampled picture.
     const timeline = currentLedTimeline();
     timelineDriven = !!timeline && renderTimelineLeds(state.controller, timeline.clips, { ...timeline, lines: (id) => timeline.lines.get(id), source: state.sourceBuffer }, state.effectBuffer);
+    const panelEffects = applyLedEffectOverrides(currentProject?.wledEffects ?? [], ledLines) as WLEDEffect[];
     if (!timelineDriven) {
       applyWLEDEffects(
         state.sourceBuffer,
         state.effectBuffer,
         state.controller,
         currentProject?.wledGroups ?? [],
-        applyLedEffectOverrides(currentProject?.wledEffects ?? [], ledLines) as WLEDEffect[],
+        panelEffects,
+        currentProject?.wledEffectAutomation,
+        nowMs,
+        currentBpm
+      );
+    } else if (effectsTouchOutput(state.controller, currentProject?.wledGroups ?? [], panelEffects, currentProject?.wledEffectAutomation)) {
+      // A latched LED FX (or the LED FX auto-play) is a live take-over: it
+      // plays over the Timeline's LED rows, as it does over the picture.
+      applyWLEDEffects(
+        state.effectBuffer.slice(),
+        state.effectBuffer,
+        state.controller,
+        currentProject?.wledGroups ?? [],
+        panelEffects,
         currentProject?.wledEffectAutomation,
         nowMs,
         currentBpm
@@ -635,7 +671,7 @@ function requestCore(eligible: WLEDController[]) {
     return;
   }
   if (coreDisabled) eligible = [];
-  const key = `${eligible.map(c => c.id).join('|')}#${forceBlack ? 1 : 0}#${aspectKey(coreAspect)}`;
+  const key = `${eligible.map(c => c.id).join('|')}#${forceBlack ? 1 : 0}#${aspectKey(coreAspect)}#${masterWarpKey(masterWarp)}`;
   const controllers = nativeProject?.wledControllers;
   if (key === corePlanKey && controllers === coreControllersRef) return;
   corePlanKey = key;
@@ -647,7 +683,7 @@ function requestCore(eligible: WLEDController[]) {
     }
     return;
   }
-  const plan = buildCoreWLEDPlan(eligible, coreAspect, forceBlack);
+  const plan = buildCoreWLEDPlan(eligible, coreAspect, forceBlack, undefined, masterWarp);
   const json = JSON.stringify(plan);
   if (json === corePlanJson || json === coreRefusedJson) return;
   const offered = new Set(eligible.map(c => c.id));

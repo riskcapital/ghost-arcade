@@ -3,11 +3,12 @@
    * The LEDs group's lanes: each LED row's blocks along the Timeline. Drag a
    * block to move it (also onto another LED row), its edges to trim it;
    * double-click an empty stretch for a Colour block there; drop a Look card
-   * on a row for a Look block. A block with a where line shows its band.
+   * on a row for a Look block, or an LED FX card for a block playing that
+   * effect. A block with a where line shows its band.
    */
   import { showTimeline, type ShowTimelineSelection } from '../../../stores/showTimeline';
   import { showSlice } from './timelineSlices';
-  import { ledClipName, type TimelineLedClip } from '../../../timeline/leds/ledClips';
+  import { carriesLedFxDrag, ledClipName, readLedFxDrag, type TimelineLedClip } from '../../../timeline/leds/ledClips';
   import { readEdgeLookDrag, carriesEdgeLook } from '../../../looks/edgeLookDrag';
   import { followPointer } from './dragSession';
   import { trimEdgeWidth } from './trackLayout';
@@ -80,7 +81,7 @@
   }
 
   function dragover(e: DragEvent) {
-    if (!carriesEdgeLook(e.dataTransfer)) return;
+    if (!carriesEdgeLook(e.dataTransfer) && !carriesLedFxDrag(e.dataTransfer)) return;
     const row = rowAt(e);
     dropRow = row?.id ?? null;
     if (!row) return;
@@ -89,8 +90,16 @@
     if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
   }
   function drop(e: DragEvent) {
-    const look = readEdgeLookDrag(e.dataTransfer);
     const row = rowAt(e);
+    const ledFx = carriesLedFxDrag(e.dataTransfer) ? readLedFxDrag(e.dataTransfer) : null;
+    if (ledFx && row) {
+      dropRow = null;
+      e.preventDefault();
+      e.stopPropagation();
+      showTimeline.addLedClip(row.id, timeAt(e), ledFx);
+      return;
+    }
+    const look = readEdgeLookDrag(e.dataTransfer);
     dropRow = null;
     if (!look || !row) return;
     e.preventDefault();

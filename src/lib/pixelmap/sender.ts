@@ -51,6 +51,7 @@ import {
   resolveFixtureMapping,
 } from './fixtures';
 import { buildCorePixelMapPlan, corePixelMapEligible } from './corePlan';
+import { masterWarpKey, warpSamplePoints, type MasterWarpLike } from '../wled/masterWarpPoints';
 
 export interface PixelMapStats {
   framesSent: number;
@@ -82,6 +83,7 @@ interface FixtureState {
   pixelCount: number;
   mappingRef: unknown;
   aspectKey: number;
+  warpKey: string;
   points: WLEDNormalizedPoint[];
   sampleRadius: number;
   source: Uint8Array;
@@ -136,6 +138,17 @@ const CORE_POLL_MS = 250;
 // Each fixture's mapping object as stored in the project. Normalizing makes
 // new objects on every edit; these stay the same for untouched fixtures.
 let rawMappings = new Map<string, unknown>();
+// The output's Master Warp. Fixtures sample the output after it, so their
+// points follow it onto the warped picture (wled/masterWarpPoints.ts).
+let masterWarp: MasterWarpLike | null = null;
+
+/** Canvas passes the Master Warp in from settings; a change moves every point. */
+export function setPixelMapMasterWarp(warp: MasterWarpLike | null | undefined): void {
+  const next = warp ?? null;
+  if (masterWarpKey(next) === masterWarpKey(masterWarp)) return;
+  masterWarp = next;
+  if (running) reconcile();
+}
 
 function readyFixtures(): PixelMapFixture[] {
   return (config?.fixtures ?? []).filter(fixture => fixture.enabled && fixtureIssues(fixture).length === 0);
@@ -258,16 +271,19 @@ function ensureFixtureState(fixture: PixelMapFixture, aspect: number): FixtureSt
     && state.type === fixture.type
     && state.pixelCount === fixture.pixelCount
     && state.aspectKey === aspectKey
+    && state.warpKey === masterWarpKey(masterWarp)
   ) return state;
   const mapping = resolveFixtureMapping(fixture, aspect);
-  const length = mapping.points.length * 3;
+  const points = warpSamplePoints(mapping.points, masterWarp);
+  const length = points.length * 3;
   const sameLength = state?.rgb.length === length;
   state = {
     type: fixture.type,
     pixelCount: fixture.pixelCount,
     mappingRef,
     aspectKey,
-    points: mapping.points,
+    warpKey: masterWarpKey(masterWarp),
+    points,
     sampleRadius: mapping.sampleRadius,
     source: sameLength ? state!.source : new Uint8Array(length),
     effect: sameLength ? state!.effect : new Uint8Array(length),

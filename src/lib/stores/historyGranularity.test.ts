@@ -497,3 +497,22 @@ describe('mergeProjectStep', () => {
     expect((merged.layers[0].source as any).isPlaying).toBe(true);
   });
 });
+
+describe('LED FX latching', () => {
+  it('is one at a time: latching one lets go of the latched one, and only that one', async () => {
+    const { createWLEDEffect } = await import('../wled/effects');
+    const ids = ['ledfx-a', 'ledfx-b', 'ledfx-c'];
+    for (const id of ids) layers.project.addWLEDEffect({ ...createWLEDEffect('solid-color'), id });
+    const activeIds = () => (get(layers.project).wledEffects ?? []).filter(e => ids.includes(e.id) && e.active).map(e => e.id);
+    layers.project.updateWLEDEffect('ledfx-a', { active: true });
+    expect(activeIds()).toEqual(['ledfx-a']);
+    layers.project.updateWLEDEffect('ledfx-b', { active: true });
+    expect(activeIds()).toEqual(['ledfx-b']);
+    // Other edits leave the latched one alone.
+    layers.project.updateWLEDEffect('ledfx-c', { amount: 0.5 });
+    expect(activeIds()).toEqual(['ledfx-b']);
+    layers.project.updateWLEDEffect('ledfx-b', { active: false });
+    expect(activeIds()).toEqual([]);
+    for (const id of ids) layers.project.removeWLEDEffect(id);
+  });
+});

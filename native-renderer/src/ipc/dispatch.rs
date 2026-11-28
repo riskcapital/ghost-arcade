@@ -741,6 +741,11 @@ impl App {
                 "set_output_stage" => {
                     let _ = self.apply_output_stage(command);
                 }
+                "set_output_cursor" => {
+                    if let Some(renderer) = self.renderer.as_mut() {
+                        renderer.output_cursor.apply(command);
+                    }
+                }
                 "set_mirror_mesh" => {
                     if let Err(error) = self.apply_mirror_mesh(command) {
                         if errors.len() < 16 { errors.push(json!({ "type": command_type, "message": error })); }

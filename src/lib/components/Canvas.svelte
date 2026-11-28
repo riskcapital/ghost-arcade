@@ -108,8 +108,9 @@
   import { initStateBroadcast, destroyStateBroadcast } from '$lib/sync/stateBroadcast';
   import { stageRehearsalRender } from '$lib/show/rehearsal/stageRehearsal';
   import { startAudioBroadcast, stopAudioBroadcast, broadcastAudioFrame } from '$lib/sync/audioBroadcast';
-  import { startWLEDNativeOutput, startWLEDSenders, stopWLEDSenders, tickWLEDSenders } from '$lib/wled/sender';
-  import { startPixelMapOutput } from '$lib/pixelmap/sender';
+  import { setWLEDMasterWarp, startWLEDNativeOutput, startWLEDSenders, stopWLEDSenders, tickWLEDSenders } from '$lib/wled/sender';
+  import { setPixelMapMasterWarp, startPixelMapOutput } from '$lib/pixelmap/sender';
+  import { startCoreOutputCursor } from '$lib/output/coreOutputCursor';
   import { startModulationBroadcast, stopModulationBroadcast } from '$lib/sync/modulationBroadcast';
   import { stopOutputPixelBroadcast } from '$lib/sync/outputPixelBroadcast';
   import { tickMasterWarpOutput, getMasterWarpCanvas, reconcileMasterWarpOutput, disposeMasterWarpOutput } from '$lib/sync/outputComposite';
@@ -833,6 +834,9 @@
   // field is read into its own value first, so an unrelated settings change
   // (any of them, many times a second while a slider drags) no longer
   // repaints the overlay.
+  // LED and pixel map sample points follow the Master Warp (both read the warped output).
+  $: setWLEDMasterWarp($settings.output.masterWarp);
+  $: setPixelMapMasterWarp($settings.output.masterWarp);
   $: overlayTestPattern = $settings.output.testPattern as TestPatternType;
   $: overlayBlendL = $settings.output.edgeBlendLeft;
   $: overlayBlendR = $settings.output.edgeBlendRight;
@@ -2635,6 +2639,9 @@
       // Art-Net / sACN pixel mapping samples the same composite mirror.
       // It idles (no timer, no snapshots) until a fixture is enabled.
       if (ledSender) nativeTeardownCallbacks.push(startPixelMapOutput());
+      // "Show cursor on output": the core draws it on the Live Output
+      // window, from the mouse over this canvas (editor only, like the LEDs).
+      if (ledSender) nativeTeardownCallbacks.push(startCoreOutputCursor(() => canvas));
 
       // No mouse tracking here: the pointer position only feeds the legacy
       // engine's splat, fluid and particle passes, which do not run under the

@@ -1419,6 +1419,7 @@ impl RenderState {
             texture_share: Default::default(),
             pixelmap_capture: Default::default(),
             ndi_out: Default::default(),
+            output_cursor: Default::default(),
             deck_monitor_targets: None,
             dome_view_target: None,
             mirror: None,

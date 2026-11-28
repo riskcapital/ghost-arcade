@@ -16,6 +16,7 @@
     createWLEDEffect,
     getWLEDPatternDefinition,
   } from '../wled/effects';
+  import { writeLedFxDrag } from '../timeline/leds/ledClips';
 
   const COLOR_PATTERN_OPTIONS = [
     { id: 0, label: 'Solid' },
@@ -62,11 +63,16 @@
     updateEffect(effect.id, { active: !effect.active });
   }
 
+  // Holding swaps to the held effect (one plays at a time); letting go puts
+  // back the one that was latched before.
+  let holdReturnTo: Record<string, string | null> = {};
+
   function beginHold(effectId: string) {
     if (heldEffects[effectId]) return;
     const effect = effects.find(item => item.id === effectId);
     if (!effect) return;
     holdRestore = { ...holdRestore, [effectId]: effect.active };
+    holdReturnTo = { ...holdReturnTo, [effectId]: effects.find(item => item.active && item.id !== effectId)?.id ?? null };
     heldEffects = { ...heldEffects, [effectId]: true };
     // Holding a pad is playing, not editing: no undo step, no unsaved change.
     runAsLiveControl(() => updateEffect(effectId, { active: true }));
@@ -79,9 +85,19 @@
     const nextRestore = { ...holdRestore };
     delete nextHeld[effectId];
     delete nextRestore[effectId];
+    const returnTo = holdReturnTo[effectId] ?? null;
+    const nextReturn = { ...holdReturnTo };
+    delete nextReturn[effectId];
     heldEffects = nextHeld;
     holdRestore = nextRestore;
-    runAsLiveControl(() => updateEffect(effectId, { active: restore }));
+    holdReturnTo = nextReturn;
+    runAsLiveControl(() => {
+      updateEffect(effectId, { active: restore });
+      // Still there and nothing else latched meanwhile: back to it.
+      if (!restore && returnTo && effects.some(item => item.id === returnTo) && !effects.some(item => item.active && item.id !== effectId)) {
+        updateEffect(returnTo, { active: true });
+      }
+    });
   }
 
   function handleHoldStart(event: PointerEvent, effectId: string) {
@@ -252,7 +268,13 @@
   <section class="effect-stack">
     {#each effects as effect (effect.id)}
       {@const definition = getWLEDPatternDefinition(effect.pattern)}
-      <article class:live={effect.active} class:held={!!heldEffects[effect.id]}>
+      <article
+        class:live={effect.active}
+        class:held={!!heldEffects[effect.id]}
+        draggable="true"
+        ondragstart={(e) => writeLedFxDrag(e.dataTransfer, effect)}
+        title="Drag onto an LED row on the Timeline for a block with this effect"
+      >
         <div class="effect-heading">
           <button
             class="latch"

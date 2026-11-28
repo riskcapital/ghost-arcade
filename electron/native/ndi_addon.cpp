@@ -565,6 +565,14 @@ IOSurfaceRef EnsureReceiverSurface(NdiReceiver* recv, int width, int height) {
   CFDictionarySetValue(properties, kIOSurfaceBytesPerRow, rowValue);
   CFDictionarySetValue(properties, kIOSurfaceAllocSize, sizeValue);
   CFDictionarySetValue(properties, kIOSurfacePixelFormat, formatValue);
+  // The render core is a separate process and finds this surface with
+  // IOSurfaceLookup(id), which returns null across processes unless the
+  // surface is global. Without it every received frame was rejected and the
+  // source showed connected but blank (Syphon in had the same bug).
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+  CFDictionarySetValue(properties, kIOSurfaceIsGlobal, kCFBooleanTrue);
+#pragma clang diagnostic pop
   recv->sharedSurface = IOSurfaceCreate(properties);
   CFRelease(widthValue);
   CFRelease(heightValue);

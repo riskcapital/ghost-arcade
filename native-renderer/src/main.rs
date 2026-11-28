@@ -58,6 +58,7 @@ mod video_texture;
 mod native_graph_manifest;
 mod native_quality;
 mod output_present;
+mod output_cursor;
 mod output_window_plan;
 mod slice_presentation;
 mod paint_mask;
@@ -525,6 +526,8 @@ struct RenderState {
     pixelmap_capture: pixelmap_out::Capture,
     /// NDI senders published by the core itself (ndi_out.rs).
     ndi_out: ndi_out::NdiOut,
+    /// The operator's cursor on the Live Output window (output_cursor.rs).
+    output_cursor: output_cursor::OutputCursor,
     /// Deck confidence monitors: two small targets (bank A, bank B) the VJ
     /// panel shows beside Program. Created lazily on the first frame that
     /// carries deck-monitor-tagged layers.

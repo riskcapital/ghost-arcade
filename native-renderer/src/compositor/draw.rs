@@ -572,6 +572,10 @@ impl RenderState {
                 self.composite_frame_blitter.copy(&self.device, &mut mirror_encoder,
                     &self.output_mirror_view, &view);
             }
+            // Over the window's copy only: the mirror (recording, NDI,
+            // texture share, LEDs) never has the cursor in it.
+            self.output_cursor.draw(&self.device, &self.queue, &mut mirror_encoder,
+                &frame.texture, self.config.width, self.config.height);
         }
         if should_record_timing {
             if let Some(gpu_timing) = self.gpu_timing.as_ref() {

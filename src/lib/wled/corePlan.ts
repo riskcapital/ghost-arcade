@@ -19,6 +19,7 @@ import { effectsTouchOutput } from './effects';
 import type { LedTimelineState } from '../timeline/leds/ledRuntime';
 import { controllerHasLedBlocks } from '../timeline/leds/ledRender';
 import { applyLedEffectOverrides } from '../timeline/lines/stageLedParams';
+import { warpSamplePoints, type MasterWarpLike } from './masterWarpPoints';
 
 /** The composite mirror rate the editor path follows (Canvas.svelte). */
 export const CORE_WLED_FPS = 20;
@@ -92,6 +93,8 @@ export function buildCoreWLEDPlan(
   aspect = 16 / 9,
   forceBlack = false,
   resolve: Resolve = resolveMapping,
+  /** The core samples the output after the Master Warp: points follow it. */
+  masterWarp: MasterWarpLike | null = null,
 ): CoreWLEDPlan {
   return {
     fps: CORE_WLED_FPS,
@@ -104,7 +107,7 @@ export function buildCoreWLEDPlan(
         name: controller.name,
         ip: controller.ipAddr.trim(),
         port: controller.port ?? 21324,
-        points: mapping.points.flatMap(point => [point.x, point.y]),
+        points: warpSamplePoints(mapping.points, masterWarp).flatMap(point => [point.x, point.y]),
         sampleRadius: mapping.sampleRadius,
         samplingMode: controller.samplingMode ?? 'dominant',
         brightness: controller.brightness,

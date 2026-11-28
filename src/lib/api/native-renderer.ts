@@ -222,6 +222,18 @@ export type RendererCommand =
   | { type: 'set_output'; width: number; height: number; refresh_hz: number }
   | { type: 'set_output_state'; blackout?: boolean; frozen?: boolean }
   | {
+      /** The operator's cursor on the Live Output window (core output_cursor.rs). */
+      type: 'set_output_cursor';
+      visible: boolean;
+      x?: number;
+      y?: number;
+      style?: 'crosshair' | 'circle' | 'dot' | 'reticle' | 'fullscreen';
+      size?: number;
+      thickness?: number;
+      color?: string;
+      opacity?: number;
+    }
+  | {
       type: 'set_composite_effects';
       effects: Array<{ descriptor: string; mix?: number }>;
     }

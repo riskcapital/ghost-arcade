@@ -17,7 +17,7 @@
  * controller to the project's own LED output. Saved in the Timeline as
  * plain JSON (`ledClips`); see normalizeLedClip.
  */
-import type { WLEDPatternId } from '../../types';
+import type { WLEDEffect, WLEDPatternId } from '../../types';
 import { WLED_PATTERN_CATALOG } from '../../wled/effects';
 import { normalizeWhere, type WhereSpec } from '../where/whereModel';
 import { generateUUID } from '../../utils/uuid';
@@ -137,5 +137,52 @@ export function ledClipName(c: TimelineLedClip): string {
     case 'gradient': return 'Gradient';
     case 'chase': return 'Chase';
     case 'look': return 'Look';
+  }
+}
+
+/** Drag payload from an LED FX card (Composition panel or VJ mode). */
+export const LED_FX_DRAG_MIME = 'application/x-ghost-led-fx';
+
+/** The LED block an LED FX becomes on a row: its pattern, colours, params and strength. */
+export function ledBlockFromEffect(effect: Pick<WLEDEffect, 'name' | 'pattern' | 'color' | 'secondaryColor' | 'params' | 'amount' | 'speed' | 'speedMode'>): Partial<TimelineLedClip> {
+  const params = effect.params ?? {};
+  // One plain colour reads best as a Colour block.
+  if (effect.pattern === 'solid-color' && (params.colorCount ?? 1) <= 1 && (params.colorPattern ?? 0) === 0) {
+    return { kind: 'colour', color: effect.color, brightness: clamp(num(effect.amount, 1), 0, 1), label: effect.name };
+  }
+  return {
+    kind: 'effect',
+    pattern: effect.pattern,
+    params: { ...params },
+    color: effect.color,
+    color2: effect.secondaryColor,
+    amount: clamp(num(effect.amount, 1), 0, 1),
+    // A beat-synced pattern follows the tempo on the Timeline too; a manual
+    // one keeps its speed.
+    speed: effect.speedMode === 'manual' ? clamp(num(effect.speed, 0.5), 0, 8) : 0.5,
+    label: effect.name,
+  };
+}
+
+export function writeLedFxDrag(dt: DataTransfer | null, effect: WLEDEffect): void {
+  if (!dt) return;
+  dt.setData(LED_FX_DRAG_MIME, JSON.stringify(effect));
+  dt.setData('text/plain', `LED FX: ${effect.name}`);
+  dt.effectAllowed = 'copy';
+}
+
+export function carriesLedFxDrag(dt: DataTransfer | null): boolean {
+  return !!dt && Array.from(dt.types ?? []).includes(LED_FX_DRAG_MIME);
+}
+
+/** The block fields for a dropped LED FX card, or null when it is not one. */
+export function readLedFxDrag(dt: DataTransfer | null): Partial<TimelineLedClip> | null {
+  if (!dt) return null;
+  try {
+    const raw = JSON.parse(dt.getData(LED_FX_DRAG_MIME) || 'null') as WLEDEffect | null;
+    if (!raw || typeof raw !== 'object' || typeof raw.pattern !== 'string' || !PATTERNS.has(raw.pattern)) return null;
+    return ledBlockFromEffect(raw);
+  } catch {
+    return null;
   }
 }

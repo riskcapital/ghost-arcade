@@ -135,6 +135,7 @@
   import StageFxBlockInspector from './show/timeline/StageFxBlockInspector.svelte';
   import { STAGE_FX_ROWS, STAGE_FX_ROW_HEIGHT, blockName as stageBlockName, newBlockEffect, newScreenFx } from './show/timeline/stageFxRowsUi';
   import { carriesStageDrag, readStageDrag } from '../timeline/stagefx/stageClips';
+  import { carriesLedFxDrag } from '../timeline/leds/ledClips';
   import { ledRows, ledGroupFolded, ledGroupHeight } from './show/timeline/ledRowsUi';
   import { ledClipName } from '../timeline/leds/ledClips';
   import { edgeLook } from '../looks/edgeLookCatalog';
@@ -784,6 +785,14 @@
         }
         return;
       }
+    }
+
+    // An LED FX card dropped off the LED rows (those take it themselves).
+    if (carriesLedFxDrag(dt)) {
+      showToast(isTimeline
+        ? 'Drop an LED FX on an LED row: each LED controller has one in the LEDs group.'
+        : 'LED FX go on the Timeline\'s LED rows: open Timeline and drop it there.', 'info');
+      return;
     }
 
     // A Look card from the Looks gallery: a block on the Looks row.

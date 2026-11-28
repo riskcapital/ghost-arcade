@@ -4310,10 +4310,15 @@ void main() {
       recordDiscreteAction();
     },
     updateWLEDEffect(effectId: string, fields: Partial<WLEDEffect>) {
+      // LED FX play one at a time, like Screen FX: latching one lets go of
+      // whichever was latched.
+      const exclusive = fields.active === true;
       update((project) => ({
         ...project,
         wledEffects: (project.wledEffects || []).map(effect =>
-          effect.id === effectId ? { ...effect, ...fields, id: effectId } : effect
+          effect.id === effectId
+            ? { ...effect, ...fields, id: effectId }
+            : exclusive && effect.active ? { ...effect, active: false } : effect
         ),
       }));
       scheduleHistorySnapshot(editKey('wled-effect', effectId, fields));

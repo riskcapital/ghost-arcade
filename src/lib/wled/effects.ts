@@ -594,9 +594,16 @@ export function effectsTouchOutput(
   effects: WLEDEffect[],
   automation: WLEDEffectAutomation | undefined,
 ): boolean {
-  return effects.some(effect =>
-    (effect.active || (automation?.playing === true && effect.enabled))
-    && targetSpans(controller, effect, groups).length > 0);
+  // One LED FX plays at a time: the latched one, else auto-play's.
+  const latched = latchedEffect(effects);
+  const candidates = latched ? [latched] : automation?.playing === true ? effects.filter(effect => effect.enabled) : [];
+  return candidates.some(effect => targetSpans(controller, effect, groups).length > 0);
+}
+
+/** The latched LED FX. Latching is exclusive (project.updateWLEDEffect);
+ *  a project saved with several on plays the first. */
+export function latchedEffect(effects: readonly WLEDEffect[]): WLEDEffect | null {
+  return effects.find(effect => effect.active) ?? null;
 }
 
 export function applyWLEDEffects(
@@ -610,8 +617,11 @@ export function applyWLEDEffects(
   bpm = 120
 ): Uint8Array {
   output.set(source.subarray(0, output.length));
-  const auto = automationEffect(effects, automation, nowMs, bpm);
-  const active = effects.filter(effect => effect.active || effect.id === auto?.id);
+  // One at a time, like Screen FX: a latched (or held) effect takes over
+  // from auto-play; they never stack.
+  const latched = latchedEffect(effects);
+  const playing = latched ?? automationEffect(effects, automation, nowMs, bpm);
+  const active = playing ? [playing] : [];
   if (active.length === 0) return output;
   const palette = extractPalette(source);
 

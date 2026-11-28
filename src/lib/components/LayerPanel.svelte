@@ -74,6 +74,7 @@
   import { nativeEffectChainWarning } from '../renderer/nativeEffectChainPolicy';
   import { openSketchEditor } from '../sketchEditor/sketchEditorStore';
   import MapSurfaceControls from './MapSurfaceControls.svelte';
+  import LEDFXPanel from './LEDFXPanel.svelte';
   import { interactiveFeatureEnabled } from '../features';
 
   /** Which non-group layers offer the VJ Source select. See the call site. */
@@ -691,7 +692,7 @@
   let effectPickerTarget: 'layer' | 'mappingComposition' = 'layer';
   let layerPresetSelection: Record<string, string> = {};
   let compositionPanelOpen = false;
-  let compositionTab: 'effects' | 'stage' = 'effects';
+  let compositionTab: 'effects' | 'stage' | 'led' = 'effects';
   let expandedCompositionEffectId: string | null = null;
   let expandedMappingStageEffectId: string | null = null;
   let compositionPresetSelection: Record<string, string> = {};
@@ -1209,6 +1210,7 @@
         <div class="composition-tabs">
           <button class:active={compositionTab === 'effects'} onclick={() => compositionTab = 'effects'}>Effects</button>
           <button class:active={compositionTab === 'stage'} onclick={() => compositionTab = 'stage'}>Screen FX</button>
+          <button class:active={compositionTab === 'led'} onclick={() => compositionTab = 'led'}>LED FX</button>
         </div>
 
         {#if compositionTab === 'effects'}
@@ -1389,6 +1391,10 @@
           {:else}
             <div class="composition-empty">No composition effects.</div>
           {/if}
+        {:else if compositionTab === 'led'}
+          <!-- The same LED FX as VJ mode: one list in the project, sent to the
+               LED controllers in either mode. -->
+          <LEDFXPanel />
         {:else}
           {@const auto = mappingComposition.stageEffectAutomation}
           <div class="stage-auto-bar mapping-stage-auto">
@@ -3719,7 +3725,7 @@
 
   .composition-tabs {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: 1fr 1fr 1fr;
     gap: 4px;
     margin-bottom: 8px;
   }

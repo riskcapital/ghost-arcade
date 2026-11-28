@@ -140,6 +140,7 @@ pub const CORE_COMMAND_TYPES: &[&str] = &[
     "set_output_state",
     "set_composite_effects",
     "set_output_stage",
+    "set_output_cursor",
     "set_slice_outputs",
     "set_present_policy",
     "set_command_drain_policy",
