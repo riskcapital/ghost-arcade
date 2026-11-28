@@ -37,20 +37,22 @@ fn in_sim(id: u32) -> bool { let s = sim_size(); return id < s.x * s.y; }
     if (!in_sim(g.x)) { return; }
     let c = cell(g.x);
     let pd = cell_to_depth(c);
-    let d = depth_texel(vec2<i32>(pd));
-    let step_px = f32(DW) / f32(sim_size().x);
-    let ml = depth_texel(vec2<i32>(pd + vec2<f32>(-2.0 * step_px, 0.0))).y;
-    let mr = depth_texel(vec2<i32>(pd + vec2<f32>(2.0 * step_px, 0.0))).y;
-    let mu = depth_texel(vec2<i32>(pd + vec2<f32>(0.0, -2.0 * step_px))).y;
-    let mdn = depth_texel(vec2<i32>(pd + vec2<f32>(0.0, 2.0 * step_px))).y;
+    let here = depth_soft(pd, 2.0);
+    let d = vec4<f32>(0.0, here.x, here.y, 1.0);
+    // Outward = away from the body, from the soft mask's gradient.
+    let r = 6.0;
+    let ml = depth_soft(pd + vec2<f32>(-r, 0.0), 3.0).x;
+    let mr = depth_soft(pd + vec2<f32>(r, 0.0), 3.0).x;
+    let mu = depth_soft(pd + vec2<f32>(0.0, -r), 3.0).x;
+    let mdn = depth_soft(pd + vec2<f32>(0.0, r), 3.0).x;
     let outward = -vec2<f32>(mr - ml, mdn - mu);
-    let m = d.z * (0.6 + 0.8 * audio_level());
+    let m = smoothstep(0.05, 0.6, d.z) * (0.6 + 0.8 * audio_level());
     var v = vel_a[g.x];
     let swirl_seed = sin(f32(c.x) * 0.31 + time() * 1.7) * cos(f32(c.y) * 0.27 - time() * 1.3);
-    v += (outward * 30.0 * p(4u) + vec2<f32>(swirl_seed * 6.0, -p(1u) * 10.0)) * m * dt() * 4.0;
+    v += (outward * 60.0 * p(4u) + vec2<f32>(swirl_seed * 10.0, -p(1u) * 18.0)) * m * dt() * 4.0;
     // Edge glow: the body outline breathes a little smoke even when still.
     let edge = clamp(length(outward), 0.0, 1.0) * d.y;
-    let amount = (m * p(0u) + edge * 0.02 * p(5u)) * dt() * 6.0;
+    let amount = (m * p(0u) + edge * 0.01 * p(5u)) * dt() * 5.0;
     let hue = fract(f32(c.y) / f32(sim_size().y) * 0.6 + time() * 0.03);
     let col = palette3(hue);
     var dye = dye_a[g.x];
@@ -85,7 +87,7 @@ fn in_sim(id: u32) -> bool { let s = sim_size(); return id < s.x * s.y; }
     let dy = abs(aux[idx(c + vec2<i32>(0, 1))]) - abs(aux[idx(c - vec2<i32>(0, 1))]);
     let n = vec2<f32>(dx, dy) / (length(vec2<f32>(dx, dy)) + 1e-5);
     let w = aux[g.x];
-    vel_a[g.x] = vel_b[g.x] + vec2<f32>(n.y * w, -n.x * w) * p(2u) * 12.0 * dt();
+    vel_a[g.x] = vel_b[g.x] + vec2<f32>(n.y * w, -n.x * w) * p(2u) * 5.0 * dt();
 }
 
 @compute @workgroup_size(64) fn cs_divergence(@builtin(global_invocation_id) g: vec3<u32>) {

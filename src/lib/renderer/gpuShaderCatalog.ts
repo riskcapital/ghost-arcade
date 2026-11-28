@@ -510,6 +510,8 @@ const depthFxParamSchema: ParamControl[] = [
   { kind: 'slider', key: 'crystalEdges', label: 'Edge glow', min: 0, max: 3, step: 0.01, default: 1, ...depthFxLook('crystal') },
   { kind: 'slider', key: 'crystalFill', label: 'Facet fill', min: 0, max: 2, step: 0.01, default: 1, ...depthFxLook('crystal') },
   { kind: 'slider', key: 'crystalJitter', label: 'Irregular facets', min: 0, max: 1, step: 0.01, default: 0.7, ...depthFxLook('crystal') },
+  { kind: 'slider', key: 'crystalZoom', label: 'Zoom', min: 0.3, max: 4, step: 0.01, default: 1, ...depthFxLook('crystal') },
+  { kind: 'slider', key: 'crystalPitch', label: 'Camera height', min: -60, max: 60, step: 1, default: 6, ...depthFxLook('crystal') },
   { kind: 'slider', key: 'crystalYaw', label: 'Camera angle', min: -180, max: 180, step: 1, default: 0, ...depthFxLook('crystal') },
   { kind: 'slider', key: 'crystalOrbit', label: 'Camera swing speed', min: -2, max: 2, step: 0.01, default: 0.25, ...depthFxLook('crystal') },
   // Room Scan

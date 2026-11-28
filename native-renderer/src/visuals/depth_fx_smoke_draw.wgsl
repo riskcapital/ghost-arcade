@@ -15,22 +15,32 @@ fn smoke_at(uv: vec2<f32>) -> vec4<f32> {
 @fragment fn fs_smoke(in: FullOut) -> @location(0) vec4<f32> {
     let uv = in.uv;
     let s = smoke_at(uv);
-    let e = 1.5 / out_size();
+    // Shading from the density gradient over a wide footprint (a few sim
+    // cells), so the light rolls over billows instead of catching cells.
+    let e = 3.0 / vec2<f32>(sim_size()) * vec2<f32>(0.75, 1.0);
     let gx = smoke_at(uv + vec2<f32>(e.x, 0.0)).a - smoke_at(uv - vec2<f32>(e.x, 0.0)).a;
     let gy = smoke_at(uv + vec2<f32>(0.0, e.y)).a - smoke_at(uv - vec2<f32>(0.0, e.y)).a;
-    // Light from above-left: billows read as volume.
-    let lit = clamp(0.65 - (gx * 0.8 + gy * 1.1) * 3.0, 0.2, 1.4);
-    let dens = 1.0 - exp(-s.a * 1.6);
+    let lit = clamp(0.75 - (gx * 0.6 + gy * 0.9) * 1.2, 0.35, 1.25);
+    let dens = 1.0 - exp(-s.a * 1.4);
     let tint = s.rgb / max(s.a, 1e-3);
     var col = tint * dens * lit;
-    // Body: a dark core with a palette rim, so the smoke pours off a figure.
+    // Glow: the density spread over two rings of taps, added as light.
+    var halo = 0.0;
+    for (var k = 0; k < 8; k++) {
+        let a = f32(k) * 0.785398;
+        let o = vec2<f32>(cos(a), sin(a));
+        halo += smoke_at(uv + o * e * 2.5).a * 0.6 + smoke_at(uv + o * e * 6.0).a * 0.4;
+    }
+    halo = 1.0 - exp(-halo / 8.0 * 1.2);
+    col += mix(tint, pal_fringe(), 0.35) * halo * 0.45;
+    // Body: a soft palette rim so the smoke pours off a figure.
     let pd = out_to_depth(uv);
-    let mk = depth_bilinear_mask(pd);
-    let rim = clamp(mk - depth_bilinear_mask(pd + vec2<f32>(3.0, 3.0)), 0.0, 1.0) + clamp(mk - depth_bilinear_mask(pd - vec2<f32>(3.0, 3.0)), 0.0, 1.0);
-    col += pal_fringe() * rim * p(5u) * 1.5;
-    col = mix(col, col * 0.35, mk * 0.6 * (1.0 - dens));
-    let c = tone(col * 1.4);
-    let a = clamp(max(dens, rim * p(5u)) + bg_alpha(), 0.0, 1.0);
+    let mk = depth_soft(pd, 1.5).x;
+    let wide = depth_soft(pd, 7.0).x;
+    let rim = clamp((mk - wide) * 3.0, 0.0, 1.0) + clamp((wide - mk) * 1.5, 0.0, 1.0) * mk;
+    col += pal_fringe() * rim * p(5u);
+    col = mix(col, col * 0.4, mk * 0.5 * (1.0 - dens));
+    let c = tone(col * 1.5);
+    let a = clamp(max(max(dens, halo * 0.6), rim * p(5u)) + bg_alpha(), 0.0, 1.0);
     return vec4<f32>(c, a);
 }
-

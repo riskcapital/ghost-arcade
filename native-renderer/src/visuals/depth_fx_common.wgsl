@@ -60,6 +60,22 @@ fn depth_bilinear_mask(pd: vec2<f32>) -> f32 {
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
+// Mask and motion, bilinear, averaged over a small footprint (r depth px):
+// soft enough that a coarse grid never sees the sensor's pixel steps.
+fn depth_soft(pd: vec2<f32>, r: f32) -> vec2<f32> {
+    var acc = vec2<f32>(0.0);
+    for (var k = 0; k < 5; k++) {
+        let o = select(vec2<f32>(0.0), vec2<f32>(cos(f32(k) * 1.5708), sin(f32(k) * 1.5708)) * r, k > 0);
+        let q = pd + o;
+        let i = vec2<i32>(floor(q - 0.5));
+        let f = fract(q - 0.5);
+        let a = depth_texel(i).yz; let b = depth_texel(i + vec2<i32>(1, 0)).yz;
+        let c = depth_texel(i + vec2<i32>(0, 1)).yz; let d = depth_texel(i + vec2<i32>(1, 1)).yz;
+        acc += mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+    }
+    return acc / 5.0;
+}
+
 fn unproject(px: vec2<f32>, z: f32) -> vec3<f32> {
     return vec3<f32>((px.x - 320.0) * z / FOCAL, -(px.y - 240.0) * z / FOCAL, z);
 }

@@ -34,9 +34,9 @@ pub(crate) const SHADER_SIM: &str = "depth-fx/smoke-sim-v1";
 pub(crate) const SHADER_SMOKE: &str = "depth-fx/smoke-draw-v1";
 pub(crate) const SHADER_MESH: &str = "depth-fx/mesh-v1";
 
-const SIM_W: u32 = 256;
-const SIM_H: u32 = 192;
-const JACOBI: usize = 24;
+const SIM_W: u32 = 512;
+const SIM_H: u32 = 384;
+const JACOBI: usize = 30;
 
 fn shader(id: &'static str) -> &'static CoreShader {
     static ALL: OnceLock<[CoreShader; 3]> = OnceLock::new();
@@ -251,7 +251,8 @@ impl App {
             }
             Look::Crystal | Look::Scan => {
                 let (orbit_speed, yaw, pitch, distance, fov) = if look == Look::Crystal {
-                    (f(params, "crystalOrbit", -2.0, 2.0, 0.25), f(params, "crystalYaw", -180.0, 180.0, 0.0), 6.0, 2.2, 52.0)
+                    (f(params, "crystalOrbit", -2.0, 2.0, 0.25), f(params, "crystalYaw", -180.0, 180.0, 0.0),
+                        f(params, "crystalPitch", -60.0, 60.0, 6.0), 2.2 / f(params, "crystalZoom", 0.3, 4.0, 1.0), 52.0)
                 } else {
                     (f(params, "scanFly", -2.0, 2.0, 0.15), f(params, "scanYaw", -180.0, 180.0, 28.0),
                         f(params, "scanPitch", -60.0, 60.0, 14.0), f(params, "scanDistance", 0.5, 8.0, 2.6), 60.0)
