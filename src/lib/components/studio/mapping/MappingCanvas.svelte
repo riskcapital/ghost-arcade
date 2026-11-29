@@ -252,6 +252,7 @@
     }
     e.preventDefault();
     if (fingers.size === 2) {
+      disarmPress();
       // A second finger always zooms: whatever the first one did is kept.
       const moved = gesture && 'moved' in gesture && gesture.moved;
       if (gesture?.kind === 'handle' && moved && snapped?.kind === 'corner') welded(gesture);
@@ -312,6 +313,7 @@
     }
     const hits = surfacesAt(p);
     const onSelection = hits.find((i) => chosen.includes(i));
+    armPress(e, at, hits.length ? hits[0] : null);
     if (!multi && onSelection !== undefined && !surfaces[onSelection].locked) {
       gesture = { kind: 'body', id: e.pointerId, indices: chosen.filter((i) => !surfaces[i].locked), start: surfaces, x0: at.x, y0: at.y, moved: false, tap: performance.now() };
       return;
@@ -319,7 +321,30 @@
     gesture = { kind: 'pan', id: e.pointerId, x0: at.x, y0: at.y, view0: { ...view }, moved: false, tap: performance.now() };
   }
 
+  /**
+   * A finger held still on the picture (not on a handle) opens the surface menu, as a right-click
+   * does (Ghost Arcade Pro's workspace). Moving, lifting or a second finger cancels it.
+   */
+  let press: { id: number; x: number; y: number; timer: ReturnType<typeof setTimeout> } | null = null;
+  const LONG_PRESS_MS = 550;
+  function armPress(e: PointerEvent, at: { x: number; y: number }, index: number | null) {
+    disarmPress();
+    if (!precise || !oncontext || e.pointerType !== 'touch' || fingers.size !== 1) return;
+    const { clientX, clientY, pointerId } = e;
+    press = { id: pointerId, x: at.x, y: at.y, timer: setTimeout(() => {
+      press = null;
+      if (!fingers.has(pointerId) || fingers.size !== 1) return;
+      // The held finger becomes the menu: what it started is dropped, the set unchanged.
+      fingers.delete(pointerId);
+      gesture = null;
+      try { root.releasePointerCapture(pointerId); } catch { /* already released */ }
+      oncontext?.(index, clientX, clientY);
+    }, LONG_PRESS_MS) };
+  }
+  function disarmPress() { if (press) { clearTimeout(press.timer); press = null; } }
+
   function move(e: PointerEvent) {
+    if (press && (e.pointerId !== press.id || Math.hypot(local(e).x - press.x, local(e).y - press.y) > 8)) disarmPress();
     if (!fingers.has(e.pointerId)) {
       if (fine(e) && !e.buttons) {
         const at = local(e);
@@ -424,6 +449,7 @@
   }
 
   function up(e: PointerEvent) {
+    disarmPress();
     if (e.pointerId === penDown) penDown = null;
     if (!fingers.has(e.pointerId)) return;
     fingers.delete(e.pointerId);

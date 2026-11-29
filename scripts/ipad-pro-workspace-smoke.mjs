@@ -116,6 +116,24 @@ try {
   show = await saved();
   assert.equal(show.surfaces[0].opacity, 0.5);
 
+  step('a finger held still on a surface opens its menu, and moves nothing');
+  {
+    const box = await outline(0);
+    const c = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    const pointsBefore = JSON.stringify((await saved()).surfaces[0].points);
+    await page.evaluate(({ c }) => {
+      const el = document.querySelector('.mapping-canvas');
+      el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, clientX: c.x, clientY: c.y, pointerType: 'touch', pointerId: 21, isPrimary: true, buttons: 1 }));
+    }, { c });
+    await page.waitForTimeout(800);
+    assert.equal(await page.locator('.pro-menu').count(), 1, 'the surface menu opens under the finger');
+    await page.evaluate(({ c }) => document.querySelector('.mapping-canvas').dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: c.x, clientY: c.y, pointerType: 'touch', pointerId: 21, isPrimary: true })), { c });
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(200);
+    assert.equal(await page.locator('.pro-menu').count(), 0);
+    assert.equal(JSON.stringify((await saved()).surfaces[0].points), pointsBefore, 'the hold moved nothing');
+  }
+
   step('right-click a surface row: Duplicate, then Delete removes the copy');
   const before = show.surfaces.length;
   await (await row(0)).click({ button: 'right' });
