@@ -51,7 +51,7 @@ pub const NATIVE_GRAPH_INSTRUMENT_SPECS: &[NativeGraphInstrumentSpec] = &[
         id: "lines",
         label: "Lines",
         shader_source: ShaderSource::Builtin,
-        shader_ids: &["lines/render"],
+        shader_ids: &["lines/render-v2"],
         features: &[
             "compute_graph_host",
             "compute_graph_render",

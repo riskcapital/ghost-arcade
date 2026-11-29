@@ -119,6 +119,7 @@ import {
 } from '$lib/renderer/shaders/webgpuPlanet';
 import {
   buildLinesNativeComputeGraph,
+  linesShaderMaskLayerId,
   buildLinesNativePrecompileCommands,
 } from '$lib/renderer/linesNative';
 import { linesAnimationTime } from '$lib/lines/linesClock';
@@ -531,7 +532,7 @@ const NATIVE_GRAPH_ROUTE_REQUIREMENTS: ReadonlyArray<NativeGraphRouteRequirement
   { kind: 'spectral-terrain', feature: 'native_spectral_terrain_graph', instrument: 'spectral-terrain', shaderIds: ['spectral-terrain/row-v1', 'spectral-terrain/draw-v1'] },
   { kind: 'mesh-shatter', feature: 'native_mesh_shatter_graph', instrument: 'mesh-shatter', shaderIds: ['mesh-shatter/shards-v1', 'mesh-shatter/points-v1', 'mesh-shatter/draw-v2'] },
   { kind: 'planet', feature: 'native_planet_graph', instrument: 'planet', shaderIds: ['planet/render'] },
-  { kind: 'lines', feature: 'native_lines_graph', instrument: 'lines', shaderIds: ['lines/render'] },
+  { kind: 'lines', feature: 'native_lines_graph', instrument: 'lines', shaderIds: ['lines/render-v2'] },
   { kind: 'svg', feature: 'native_svg_graph', instrument: 'svg', shaderIds: ['svg/render-v6', 'svg/transform-v6'] },
   { kind: 'light-painting', feature: 'native_light_painting_graph', instrument: 'light-painting', shaderIds: ['light-painting/render-v9'] },
   { kind: 'text', feature: 'native_text_graph', instrument: 'text', shaderIds: ['text/render-v1'] },
@@ -8413,6 +8414,7 @@ export class NativeRendererSync {
             return buildLinesNativeComputeGraph({
               sourceId: graphSource.id,
               content: layer.linesContent ?? { elements: [] } as any,
+              maskLayerId: linesShaderMaskLayerId(layer, layers),
               width,
               height,
               // Measured from the layer's last Reset All Animations.
