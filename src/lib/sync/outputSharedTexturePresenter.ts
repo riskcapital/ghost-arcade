@@ -189,7 +189,8 @@ function sendTransformSnapshotToTarget(t: TargetState, s: any): void {
     brightness: s.output?.brightness ?? 1,
     contrast: s.output?.contrast ?? 1,
     gamma: s.output?.gamma ?? 1,
-    fit: (s.output as any)?.outputFit ?? 'cover',
+    // No fit setting exists: the output always fills the surface.
+    fit: 'cover',
   };
   const json = JSON.stringify(payload);
   if (json === t.lastTransformJson) return;
