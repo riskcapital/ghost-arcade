@@ -300,7 +300,17 @@ public final class ShowPackagePlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPic
     private var cancelFlag = false
     private let cancelLock = NSLock()
 
+    /// Debug builds only: `-GhostOpenShow <path>` queues a show at launch, and `-GhostAutoOpen YES`
+    /// has the app check, open and start it, so the native import can be tested without taps.
+    private var autoOpen = false
+
     public override func load() {
+        #if DEBUG
+        if let path = UserDefaults.standard.string(forKey: "GhostOpenShow") {
+            autoOpen = UserDefaults.standard.bool(forKey: "GhostAutoOpen")
+            ShowInbox.receive(URL(fileURLWithPath: path))
+        }
+        #endif
         observer = NotificationCenter.default.addObserver(forName: ShowInbox.arrived, object: nil, queue: .main) { [weak self] _ in
             self?.notifyListeners("showArrived", data: [:], retainUntilConsumed: true)
         }
@@ -317,7 +327,9 @@ public final class ShowPackagePlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPic
     /// The show waiting to be opened, without taking it.
     @objc func incoming(_ call: CAPPluginCall) {
         guard let url = ShowInbox.peek() else { call.resolve([:]); return }
-        call.resolve(describe(url))
+        var out = describe(url)
+        if autoOpen { out["auto"] = true; autoOpen = false }
+        call.resolve(out)
     }
 
     @objc func pick(_ call: CAPPluginCall) {

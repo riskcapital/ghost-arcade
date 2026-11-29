@@ -93,7 +93,17 @@
   });
   $effect(() => { ss.tier = s.tier; });
   /** A show file arrived (AirDrop, Files, a drive) or was picked: start opening it in Show. */
-  async function showWaiting() { if (await ss.offerWaiting()) setView('show'); }
+  async function showWaiting() {
+    if (!(await ss.offerWaiting())) return;
+    setView('show');
+    const o = ss.opening;
+    if (o?.step === 'file' && o.file.auto) {
+      await ss.check();
+      const checked = ss.opening;
+      console.info(`[show auto-open] ${checked?.step === 'error' ? `error: ${checked.message}` : checked?.step ?? 'none'}`);
+      if (await ss.confirmOpening()) { ss.go(); console.info(`[show auto-open] running ${s.show.name} · ${s.show.layers.length} surfaces · ${s.show.bpm} BPM`); }
+    }
+  }
   async function openShowFile() { try { if (await pickShow()) await showWaiting(); } catch (e) { a.flash(e instanceof Error ? e.message : 'The file could not be opened.'); } }
   async function openSample() { useBlob(new Blob([(await samplePackage()) as BlobPart]), 'Harbour Hall Sample.ghostshow'); await showWaiting(); }
   onMount(() => {

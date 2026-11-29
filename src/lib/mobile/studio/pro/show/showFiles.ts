@@ -8,7 +8,8 @@ import { openShowPackage, parseShowTexts, type OpenedShow } from '../../../../ip
 import { isNativePlatform } from '../../nativeShare';
 
 export type StoredShow = { folder: string; name: string; bytes: number; imported: number };
-export type WaitingShow = { name: string; file: string; bytes: number };
+/** `auto`: a debug build was launched to open and start this show by itself (native tests). */
+export type WaitingShow = { name: string; file: string; bytes: number; auto?: boolean };
 export type LoadedShow = OpenedShow & { folder: string };
 
 type Cap = {
