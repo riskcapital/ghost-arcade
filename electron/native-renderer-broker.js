@@ -372,6 +372,7 @@ const RENDERER_COMMANDS = [
   'native_renderer_depth_set',
   'native_renderer_depth_learn_background',
   'native_renderer_depth_clear_background',
+  'native_renderer_depth_track',
   // NDI senders from the core: the program, and one per NDI sender Screen.
   'native_renderer_ndi_send_start',
   'native_renderer_ndi_send_stop',
@@ -920,6 +921,8 @@ class NativeRendererBroker {
         return this.sendIfRunning('depth_learn_background', args, { fallback: null });
       case 'native_renderer_depth_clear_background':
         return this.sendIfRunning('depth_clear_background', args, { fallback: null });
+      case 'native_renderer_depth_track':
+        return this.sendIfRunning('depth_track', args, { fallback: null, timeoutMs: 1000 });
       case 'native_renderer_ndi_send_start':
         return this.sendIfRunning('ndi_send_start', args, { fallback: null, timeoutMs: 5000 });
       case 'native_renderer_ndi_send_stop':

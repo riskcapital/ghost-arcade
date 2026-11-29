@@ -171,6 +171,7 @@
     keyboardAddOpen = false;
   }
   import MediaPipePanel from './MediaPipePanel.svelte';
+  import KinectPanel from './KinectPanel.svelte';
 
   // Desktop recording codecs the bundled FFmpeg can encode (H.264 always).
   let nativeRecordingCodecs: RecordingCodecOption[] = mergeRecordingCodecAvailability(null);
@@ -380,7 +381,7 @@
     | 'output:display' | 'output:ndi'
     | 'performance:gpu' | 'performance:render-quality' | 'performance:video-decoding'
     | 'recording'
-    | 'integrations:midi' | 'integrations:osc' | 'integrations:keyboard' | 'integrations:wled' | 'integrations:pixelmap' | 'integrations:dmxinput' | 'integrations:mediapipe'
+    | 'integrations:midi' | 'integrations:osc' | 'integrations:keyboard' | 'integrations:wled' | 'integrations:pixelmap' | 'integrations:dmxinput' | 'integrations:mediapipe' | 'integrations:kinect'
     | 'show:timecode' | 'show:schedule' | 'show:startup' | 'show:install' | 'show:projectors'
     | 'ai';
   interface SidebarSection { id: SectionId; label: string; advanced?: boolean }
@@ -414,6 +415,7 @@
       { id: 'integrations:pixelmap', label: 'Pixel mapping' },
       { id: 'integrations:dmxinput', label: 'DMX input' },
       { id: 'integrations:mediapipe', label: 'MediaPipe' },
+      { id: 'integrations:kinect', label: 'Kinect' },
     ]},
     // Unattended shows: timecode chase, the schedule, start at boot and
     // PJLink projectors. The cue list itself lives beside the Show timeline.
@@ -443,6 +445,7 @@
     pixelmap: 'integrations:pixelmap',
     dmxinput: 'integrations:dmxinput',
     mediapipe: 'integrations:mediapipe',
+    kinect: 'integrations:kinect',
     timecode: 'show:timecode',
     schedule: 'show:schedule',
     startup: 'show:install',
@@ -3126,6 +3129,15 @@
             Use the webcam as a control input. Hand landmarks, pinch distance, palm position, and the canned MediaPipe gestures (open palm, fist, victory, thumb up/down, etc.) become signals that bind to any MIDI-mappable parameter through the same router OSC uses.
           </p>
           <MediaPipePanel />
+        </section>
+        {/if}
+        {#if selectedSection === 'integrations:kinect'}
+        <section class="settings-section">
+          <h3>Kinect</h3>
+          <p class="settings-hint">
+            A Kinect (Xbox 360) as a control input. Where someone stands, how near and how tall they are, how much they move and where their hands are become signals that bind to any control, and air zones you draw on the depth picture turn on when a hand or a body enters them: bind them to clips and controls, fire cues, or send them out as OSC and MIDI. Zones and bindings save with the project.
+          </p>
+          <KinectPanel />
         </section>
         {/if}
         <!-- Show control: timecode, schedule, start at boot, projectors.

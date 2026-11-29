@@ -187,6 +187,9 @@ impl DepthProcessor {
     #[cfg(test)]
     pub(crate) fn motion_at(&self, i: usize) -> f32 { self.motion[i] }
 
+    /// Smoothed depth in mm at a pixel (0 = no reading).
+    pub(crate) fn smooth_at(&self, i: usize) -> f32 { self.smooth[i] }
+
     #[cfg(test)]
     pub(crate) fn smooth_mm(&self, i: usize) -> f32 { self.smooth[i] }
 
@@ -313,6 +316,8 @@ pub(crate) struct DepthDevice {
     error: Option<String>,
     learn_button: Option<bool>,
     clear_button: Option<bool>,
+    tracker: crate::depth_track::DepthTracker,
+    zones: Vec<crate::depth_track::Zone>,
 }
 
 impl DepthDevice {
@@ -339,6 +344,8 @@ impl DepthDevice {
             error: None,
             learn_button: None,
             clear_button: None,
+            tracker: Default::default(),
+            zones: Vec::new(),
         }
     }
 
@@ -539,6 +546,8 @@ pub(crate) struct DepthSources {
     /// asked: kept fed while asked for, dropped a few seconds after.
     data_users: HashMap<usize, Instant>,
     data_uploaded: HashMap<usize, u64>,
+    /// Editors polling tracking (`depth_track`), and when they last asked.
+    track_users: HashMap<usize, Instant>,
 }
 
 /// The internal source a device's packed depth data is uploaded under.
@@ -578,6 +587,7 @@ impl App {
     pub(crate) fn pump_depth_sources(&mut self) {
         if (self.depth.devices.is_empty() && self.depth.data_users.is_empty()) || self.renderer.is_none() { return; }
         self.depth.data_users.retain(|_, at| at.elapsed() < Duration::from_secs(3));
+        self.depth.track_users.retain(|_, at| at.elapsed() < Duration::from_secs(3));
         let wanted: Vec<(String, DepthBinding)> = self.depth.bindings.iter()
             .filter(|(id, _)| self.media_source_is_referenced(id))
             .map(|(id, b)| (id.clone(), b.clone()))
@@ -585,6 +595,7 @@ impl App {
         let mut used = std::collections::HashSet::new();
         for (_, b) in &wanted { used.insert(b.device); }
         for device in self.depth.data_users.keys() { used.insert(*device); }
+        for device in self.depth.track_users.keys() { used.insert(*device); }
         let mut fresh = std::collections::HashSet::new();
         for index in used.iter().copied() {
             if self.depth.device(index).pump() { fresh.insert(index); }
@@ -667,9 +678,40 @@ impl App {
             }
             "depth_learn_background" => self.depth.device(device).processor.learn_background(),
             "depth_clear_background" => self.depth.device(device).processor.clear_background(),
+            "depth_track" => return Ok(self.depth_track(device, params)),
             _ => return Err(format!("unknown depth method {method}")),
         }
         Ok(self.depth_state_value())
+    }
+
+    /// `depth_track {device, zones?, preview?}`: body, hands and zone
+    /// readings from the latest frame (see `depth_track`). Asking keeps the
+    /// helper running, so tracking works without any Depth layer. `zones`
+    /// replaces the device's zones when given; `preview` adds the 80×60 mask.
+    fn depth_track(&mut self, device: usize, params: &Value) -> Value {
+        self.depth.track_users.insert(device, Instant::now());
+        let d = self.depth.device(device);
+        d.last_used = Instant::now();
+        if let Some(z) = params.get("zones") {
+            d.zones = serde_json::from_value(z.clone()).unwrap_or_default();
+        }
+        let frame = d.processed;
+        let state = d.state();
+        let mut v = if frame > 0 {
+            d.tracker.update(&d.processor, frame, &d.zones);
+            d.tracker.value(&d.processor)
+        } else {
+            json!({ "present": false, "zones": vec![0.0; d.zones.len()] })
+        };
+        v["frame"] = json!(frame);
+        v["device"] = state;
+        v["near_mm"] = json!(d.processor.near_mm);
+        v["far_mm"] = json!(d.processor.far_mm);
+        v["background_learned"] = json!(d.processor.background_learned);
+        if frame > 0 && params.get("preview").and_then(Value::as_bool) == Some(true) {
+            v["mask"] = json!(crate::depth_track::mask_preview(&d.processor));
+        }
+        v
     }
 
     fn depth_state_value(&mut self) -> Value {

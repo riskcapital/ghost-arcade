@@ -51,6 +51,7 @@ mod texture_share;
 mod pixelmap_out;
 mod live_capture;
 mod depth_source;
+mod depth_track;
 mod ndi_out;
 #[cfg(target_os = "windows")]
 mod win_spout;

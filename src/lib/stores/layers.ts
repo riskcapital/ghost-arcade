@@ -83,6 +83,7 @@ import { abletonBridge } from '../ableton/abletonBridge';
 import { dmxStore } from '../dmx/dmxStore';
 import { keyboardStore } from '../keyboard/keyboardStore';
 import { mediaPipeBus } from '../mediapipe/mediaPipeBus';
+import { kinectBus } from '../kinect/kinectBus';
 import { geoDeckStore } from './geoDeck';
 import { createDefaultShapeMesh } from '../drawing/types';
 import type { LineElement, LineShape, LinesContent, LineDrawAnimation, LineStroke } from '../lines/types';
@@ -528,6 +529,7 @@ export const PROJECT_SECTION_RESETS = {
   dmxInput: () => dmxStore.reset(),
   keyboard: () => keyboardStore.reset(),
   mediaPipe: () => mediaPipeBus.reset(),
+  kinect: () => kinectBus.reset(),
   synthVision: () => synthVisionStore.reset(),
   audio: () => audioStore.restoreProjectSettings(null),
   layerSequencer: () => layerSequencer.hydrate(null),
@@ -6107,6 +6109,9 @@ void main() {
         // Project-scoped so opening a different project doesn't carry
         // the previous one's hand mappings.
         mediaPipe: mediaPipeBus.serialize(),
+        // Kinect air zones and their bindings (the OSC/MIDI outputs are
+        // this machine's and stay out).
+        kinect: kinectBus.serialize(),
         // Include snapshot bank (16 captured-state slots)
         snapshots: snapshots.serialize(),
         // Include SynthVision performer state at project root
@@ -7046,6 +7051,11 @@ void main() {
           mediaPipeBus.hydrate((parsed as any).mediaPipe);
         } else {
           resetProjectSection('mediaPipe');
+        }
+        if ((parsed as any).kinect) {
+          kinectBus.hydrate((parsed as any).kinect);
+        } else {
+          resetProjectSection('kinect');
         }
 
         // Import SynthVision PROJECT-ROOT state (added 1.9.1). Saves

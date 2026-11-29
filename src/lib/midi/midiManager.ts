@@ -817,6 +817,14 @@ export class MidiManager {
     return 120;
   }
 
+  /** Send raw MIDI bytes to one output by id (Kinect zones as notes, body
+   *  values as CC). False when that output is not connected. */
+  sendToOutput(outputId: string, data: number[]): boolean {
+    const out = this.access?.outputs.get(outputId);
+    if (!out || out.state !== 'connected') return false;
+    try { out.send(data); return true; } catch { return false; }
+  }
+
   destroy() {
     this.quitSubscription?.(); this.quitSubscription = undefined;
     if (typeof window !== 'undefined') window.removeEventListener('beforeunload', this.onWindowClose);
