@@ -6,14 +6,6 @@ import Capacitor
 enum StudioOrientation {
     static var landscapeAllowed = false
     static var phoneMask: UIInterfaceOrientationMask { landscapeAllowed ? .allButUpsideDown : .portrait }
-    /// iPad: every way. Ghost Arcade Pro narrows it while Settings has an orientation lock on.
-    static var padMask: UIInterfaceOrientationMask {
-        #if GHOST_PRO
-        return ProOrientation.mask
-        #else
-        return .all
-        #endif
-    }
 }
 
 @UIApplicationMain
@@ -23,7 +15,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     // iPad turns every way. iPhone is portrait, and also landscape while the Map workspace asks
     // for it (StudioOrientation). This answer wins over Info.plist at run time.
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
-        UIDevice.current.userInterfaceIdiom == .pad ? StudioOrientation.padMask : StudioOrientation.phoneMask
+        UIDevice.current.userInterfaceIdiom == .pad ? .all : StudioOrientation.phoneMask
     }
 
 

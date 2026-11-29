@@ -148,10 +148,3 @@ function containerUnitFix(): number {
   box.remove();
   return Number.isFinite(ratio) && ratio > 0 && Math.abs(ratio - 1) > 0.01 ? Math.round((1 / ratio) * 1000) / 1000 : 1;
 }
-
-/** Settings → Orientation lock (the native window follows; in a browser nothing to do). */
-export async function setOrientationLock(lock: 'any' | 'landscape' | 'portrait'): Promise<boolean> {
-  if (!native()) return true;
-  const r = await call<{ applied?: boolean }>('orientation', { lock }).catch(() => ({ applied: true }));
-  return r.applied !== false;
-}
