@@ -439,9 +439,10 @@ describe('layer param audit', () => {
     ]);
     // UI-only midi-annotated controls (panel/interaction state, or handled
     // outside the packer): textureType switches the upload pipeline in
-    // nativeRendererSync, cameraOrbitEnabled gates viewport drag-orbit,
-    // showTransformGizmo is editor chrome. Native-TODO: useFileAnimation/
-    // fileAnimationSpeed (GLTF file animations are not baked natively).
+    // nativeRendererSync, cameraOrbitEnabled shows the 3D gizmo's Orbit
+    // mode, showTransformGizmo is editor chrome, and useFileAnimation /
+    // fileAnimationSpeed drive the CPU pose in nativeRendererSync (the mesh
+    // is re-uploaded, so the packer never sees them).
     const skipMidi: Record<string, Set<string>> = {
       splat: new Set(['textureType', 'showTransformGizmo', 'cameraOrbitEnabled']),
       model3d: new Set(['useFileAnimation', 'fileAnimationSpeed']),
