@@ -25,6 +25,13 @@ export async function pictureFileToDataUrl(file: File, maxEdge = 1920): Promise<
   }
 }
 
+/** A picture already in a data URL (one from a PowerPoint), resized the same way. */
+export async function shrinkPicture(src: string, maxEdge = 1920): Promise<string> {
+  const blob = await (await fetch(src)).blob();
+  const ext = blob.type.split('/')[1]?.replace('svg+xml', 'svg') ?? 'png';
+  return pictureFileToDataUrl(new File([blob], `picture.${ext}`, { type: blob.type }), maxEdge);
+}
+
 export function isSvg(file: File): boolean {
   return file.type === 'image/svg+xml' || /\.svg$/i.test(file.name);
 }

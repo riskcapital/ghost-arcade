@@ -21,7 +21,7 @@ export interface WizardAnswers {
   mode: BrandMode;
   /** Put the logo on the opening and closing slides. */
   logoOnSlides: boolean;
-  content: 'outline' | 'ai' | 'sample';
+  content: 'outline' | 'ai' | 'sample' | 'pptx';
   outline: string;
   walkIn: boolean;
 }
@@ -61,10 +61,12 @@ function logoElement(src: string, y: number): DeckImageElement {
  * sample (an AI-written deck is passed in), a walk-in slide, the logo, and
  * the stage.
  */
-export function wizardDeck(a: WizardAnswers, written?: PresentationDeck | null): PresentationDeck {
+export function wizardDeck(a: WizardAnswers, written?: PresentationDeck | null, options: { keepLook?: boolean } = {}): PresentationDeck {
   const base = wizardBase(a);
   let deck: PresentationDeck;
-  if (written) deck = { ...written, name: base.name, theme: base.theme, aspect: base.aspect, stage: undefined };
+  // A deck brought in (a PowerPoint) can keep its own look and shape.
+  if (written && options.keepLook) deck = { ...written, name: a.name.trim() || written.name, stage: undefined };
+  else if (written) deck = { ...written, name: base.name, theme: base.theme, aspect: base.aspect, stage: undefined };
   else if (a.content === 'outline' && a.outline.trim()) deck = deckFromOutline(a.outline, base, { walkIn: a.walkIn });
   else deck = base;
   // The name given is the opening slide's title.

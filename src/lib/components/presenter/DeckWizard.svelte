@@ -15,6 +15,8 @@
   import { writeDeckWithAi } from '../../presenter/deckAi';
   import { planBrief, planDeckWithAi, type DeckPlan, type PlanAnswer } from '../../presenter/deckPlan';
   import { DECK_LAYOUTS } from '../../presenter/deckLayouts';
+  import { deckFromPptx, readPptx } from '../../presenter/deckPptx';
+  import { chooseFile, shrinkPicture } from '../../presenter/deckImages';
   import { templateMode, wizardBase, wizardBrief, wizardDeck, type WizardAnswers } from '../../presenter/deckWizard';
   import { paletteFromSvg } from '../../presenter/deckBrand';
   import { isSvg } from '../../presenter/deckImages';
@@ -52,10 +54,43 @@
   const purposeThumbs = DECK_TEMPLATES.map((t) => ({ t, page: slideThumbPage(deckFromTemplate(t), 0) }));
   const template = $derived(DECK_TEMPLATES.find((t) => t.id === a.templateId) ?? DECK_TEMPLATES[0]);
 
+  // A PowerPoint brought in: its slides, and whether it keeps its own look.
+  let imported = $state<PresentationDeck | null>(null);
+  let importedName = $state('');
+  let keepLook = $state(true);
+  async function choosePowerPoint() {
+    error = '';
+    const file = await chooseFile('.pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation');
+    if (!file) return;
+    busy = true;
+    try {
+      const content = readPptx(new Uint8Array(await file.arrayBuffer()));
+      // Pictures come in at the deck's size, not the original photos'.
+      for (const s of content.slides) for (const p of s.pictures) { try { p.src = await shrinkPicture(p.src); } catch { /* kept as it was */ } }
+      imported = deckFromPptx(content, wizardBase($state.snapshot(a) as WizardAnswers).theme);
+      importedName = file.name;
+    } catch (err) {
+      imported = null;
+      error = err instanceof Error ? err.message : String(err);
+    }
+    busy = false;
+  }
+  // The imported slides in the wizard's look, or their own.
+  function importedDeck(answers: WizardAnswers): PresentationDeck | null {
+    if (!imported) return null;
+    if (keepLook) return imported;
+    const base = wizardBase(answers);
+    return { ...imported, theme: base.theme, slides: imported.slides.map((s) => { const { background: _b, ...rest } = s; return rest; }) };
+  }
+
   // The preview: the opening slide as the answers make it.
   const preview = $derived.by(() => {
     const answers = $state.snapshot(a) as WizardAnswers;
-    const deck = wizardDeck({ ...answers, content: answers.content === 'ai' ? 'sample' : answers.content });
+    if (answers.content === 'pptx' && imported) {
+      const d = importedDeck(answers)!;
+      return { page: slideThumbPage(d, 0), aspect: `${d.aspect.width} / ${d.aspect.height}`, count: d.slides.length };
+    }
+    const deck = wizardDeck({ ...answers, content: answers.content === 'ai' || answers.content === 'pptx' ? 'sample' : answers.content });
     const index = Math.max(0, deck.slides.findIndex((s) => s.layout === 'title'));
     return { page: slideThumbPage(deck, index), aspect: `${deck.aspect.width} / ${deck.aspect.height}`, count: deck.slides.length };
   });
@@ -123,6 +158,13 @@
 
   async function create() {
     error = '';
+    if (a.content === 'pptx') {
+      const answers = $state.snapshot(a) as WizardAnswers;
+      const d = importedDeck(answers);
+      if (!d) { error = 'Choose a PowerPoint file first.'; return; }
+      onfinish(wizardDeck(answers, d, { keepLook }));
+      return;
+    }
     if (a.content !== 'ai') { onfinish(wizardDeck($state.snapshot(a) as WizardAnswers)); return; }
     if (!plan) { await makePlan(); return; }
     if (!apiKey) { error = 'Add an API key for the AI provider in Settings → AI, or paste an outline instead.'; return; }
@@ -221,8 +263,22 @@
             <span class="wz-card-name">Start from the sample</span>
             <span class="wz-card-hint">The template’s own slides, ready to change.</span>
           </button>
+          <button class="wz-choice" class:on={a.content === 'pptx'} role="radio" aria-checked={a.content === 'pptx'} onclick={() => (a.content = 'pptx')}>
+            <span class="wz-card-name">Bring in a PowerPoint</span>
+            <span class="wz-card-hint">Its slides, words, pictures and notes, then make them better here.</span>
+          </button>
         </div>
-        {#if a.content !== 'sample'}
+        {#if a.content === 'pptx'}
+          <div class="wz-row">
+            <button class="dk-btn primary" onclick={choosePowerPoint} disabled={busy}>{imported ? 'Choose another file' : 'Choose a .pptx file'}</button>
+            {#if imported}<span class="dk-muted">{importedName}: {imported.slides.length} slides</span>{/if}
+          </div>
+          {#if imported}
+            <label class="dk-check"><input type="checkbox" bind:checked={keepLook} /> Keep its own colors and typefaces (off: use the look chosen here)</label>
+          {/if}
+          <p class="dk-muted">Charts, tables and animations don’t come across; their slides keep their words.</p>
+        {/if}
+        {#if a.content === 'outline' || a.content === 'ai'}
           <textarea rows="11" bind:value={a.outline} disabled={busy}
             placeholder={a.content === 'ai'
               ? 'What is it about, who is it for, what should they remember? Paste notes or a document summary.'
@@ -329,7 +385,7 @@
   .wz-swatch.on { border-color: #fff; outline-color: var(--ga-icon, #5278ff); }
   .wz-row { display: flex; align-items: center; gap: 8px; }
   .wz-row > span { min-width: 44px; color: var(--ga-ink-2, #89857e); }
-  .wz-choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+  .wz-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 14px; }
   .wz-choice { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; text-align: left; font: inherit; color: inherit; background: var(--ga-well, #0b0a09); border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13)); border-radius: 6px; cursor: pointer; }
   .wz-choice.on { border-color: var(--ga-icon, #5278ff); }
   .wz-main textarea { margin-bottom: 8px; }

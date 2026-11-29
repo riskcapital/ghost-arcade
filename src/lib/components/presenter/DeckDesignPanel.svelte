@@ -3,6 +3,8 @@
   import { DECK_THEMES, type PresentationDeck } from '../../presenter/deckTypes';
   import { DECK_FONTS } from '../../presenter/deckFonts';
   import { DECK_MAP_LAYOUTS, deckMapLayout } from '../../presenter/deckMap';
+  import { pptxTheme, readPptx } from '../../presenter/deckPptx';
+  import { chooseFile } from '../../presenter/deckImages';
   import DeckBackdropPicker from './DeckBackdropPicker.svelte';
 
   interface Props {
@@ -25,6 +27,20 @@
     if (!preset) return;
     deck.theme = structuredClone(preset);
     onchange();
+  }
+  // A company's PowerPoint template: its colors and typefaces become the theme.
+  let pptxError = $state('');
+  async function matchPowerPoint() {
+    pptxError = '';
+    const file = await chooseFile('.pptx,.potx,application/vnd.openxmlformats-officedocument.presentationml.presentation');
+    if (!file) return;
+    try {
+      const content = readPptx(new Uint8Array(await file.arrayBuffer()), { pictures: false });
+      deck.theme = pptxTheme(deck.theme, content);
+      onchange();
+    } catch (err) {
+      pptxError = err instanceof Error ? err.message : String(err);
+    }
   }
   const mapLayout = $derived(deckMapLayout(deck));
   const flying = $derived(deck.slides.filter((s, i) => i > 0 && s.transition === 'fly').length);
@@ -80,6 +96,11 @@
   {#if deck.theme.background !== 'transparent'}
     <button class="dk-link" onclick={() => setColor('background', 'transparent')}>Make slides see-through</button>
   {/if}
+</div>
+
+<div class="dk-section">
+  <button class="dk-btn" onclick={matchPowerPoint} title="Its colors and typefaces become this presentation's">Match a PowerPoint…</button>
+  {#if pptxError}<p class="dk-error">{pptxError}</p>{/if}
 </div>
 
 <div class="dk-section">
