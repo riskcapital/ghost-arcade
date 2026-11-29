@@ -866,6 +866,10 @@ suite('Compositor scene set', () => {
   // blends compute the blend in a different order, which can round a value
   // on an 8-bit step boundary to the next step (RASTER_TOLERANCE_LSB), so a
   // channel may differ by 1 on a few pixels; never by more.
+  // Scenes the raster planner leaves to the legacy compositor on purpose.
+  const LEGACY_SCENES: Record<string, string> = {
+    'readback-layers': 'read-back passes copy more than the layers draw',
+  };
   it('draws every scene the same with the raster compositor as with the legacy one', async () => {
     // GA_CORE_COMPOSITOR_COMPARE_WIDTH/HEIGHT compare at another size,
     // GA_CORE_COMPOSITOR_BENCH_SCENES=a,b only those scenes.
@@ -888,9 +892,16 @@ suite('Compositor scene set', () => {
       const diff = difference(legacy, raster);
       trace(`scene ${scene.name}${tag}: max diff ${diff.max}, differing ${(diff.differing * 100).toFixed(4)}%${raster.raster ? rasterNote(raster) : ', no raster compositor on this device'}`);
       if (measureOnly) continue;
-      // Otherwise a raster compositor that never came up compares legacy with legacy.
+      // Drawn raster, or left to the legacy compositor for the reason it
+      // names; otherwise a raster compositor that never came up would
+      // compare legacy with legacy.
       expect(raster.raster, `${scene.name}${tag}: raster stats`).toBeTruthy();
-      expect(raster.raster!.frames, `${scene.name}${tag}: raster frames`).toBeGreaterThan(0);
+      if (LEGACY_SCENES[scene.name]) {
+        expect(raster.raster!.last_fallback, `${scene.name}${tag}: fallback`).toBe(LEGACY_SCENES[scene.name]);
+        expect(raster.raster!.frames, `${scene.name}${tag}: raster frames`).toBe(0);
+      } else {
+        expect(raster.raster!.frames, `${scene.name}${tag}: raster frames`).toBeGreaterThan(0);
+      }
       expect(diff.max, `${scene.name}${tag}: max channel difference`).toBeLessThanOrEqual(1);
       expect(diff.differing, `${scene.name}${tag}: share of channels off by one`).toBeLessThan(0.001);
       expect(differenceOver(legacy, raster, 1)).toBe(0);
