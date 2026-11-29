@@ -236,6 +236,12 @@ const pathGrants = require('./path-grants.cjs').createPathGrants({
     path.join(LEGACY_USER_DATA_DIR, 'project-assets'),
   ],
   storePath: path.join(app.getPath('userData'), 'path-grants.json'),
+  protectedPaths: [
+    path.join(app.getPath('userData'), 'licence'),
+    path.join(app.getPath('userData'), 'updates'),
+    path.join(app.getPath('userData'), 'remote-pairing.json'),
+    path.join(app.getPath('userData'), 'pjlink-credentials.json'),
+  ],
 });
 const PATH_NOT_ALLOWED = { success: false, code: 'path-not-allowed', error: 'That location was not chosen in a file dialog, so the app will not write there.' };
 app.on('will-quit', () => pathGrants.flush());
@@ -10451,6 +10457,15 @@ function registerIpcHandlers() {
     const ext = path.extname(filePath).toLowerCase();
     if (ext !== '.gha' && ext !== '.json' && ext !== '.shrnk') {
       throw new Error(`Unsupported file type: ${ext}`);
+    }
+    // A .json can be any file on disk (a key, a config), so it has to be one
+    // the user picked, dropped or opened before. .gha / .shrnk are projects
+    // only.
+    if (!path.isAbsolute(filePath) || filePath.split(/[\\/]/).includes('..')) {
+      throw new Error('Invalid file path');
+    }
+    if (ext === '.json' && !pathGrants.canRead(filePath)) {
+      throw new Error('That file was not opened from a file dialog, so the app will not read it.');
     }
     if (!fs.existsSync(filePath)) {
       throw new Error('File not found');
