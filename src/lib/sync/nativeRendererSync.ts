@@ -9976,6 +9976,11 @@ export class NativeRendererSync {
     this.outputStateUnsubs.push(settings.subscribe(() => this.pushOutputStage()));
     this.outputStateUnsubs.push(settings.subscribe(() => this.pushDomeView()));
     this.outputStateUnsubs.push(domeView.subscribe(() => this.pushDomeView()));
+    // Settings > Output frame rate is the engine's draw rate (default 60).
+    this.outputStateUnsubs.push(settings.subscribe((s) => {
+      const fps = Number(s?.performance?.outputFrameRate);
+      if (Number.isFinite(fps) && fps > 0 && Math.round(fps) !== this.targetFps) void this.setTargetFps(fps);
+    }));
     this.outputStateUnsubs.push(settings.subscribe(() => this.pushSliceOutputs()));
     this.outputStateUnsubs.push(recordingScreenIds.subscribe(() => this.pushSliceOutputs()));
     this.outputStateUnsubs.push(coreSliceSendersActive.subscribe(() => this.pushSliceOutputs()));
