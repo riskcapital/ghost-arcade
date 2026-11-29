@@ -120,13 +120,38 @@ export async function removeShow(folder: string) {
   await call('remove', { folder });
 }
 
-/** Settings → Interface size (the app's page zoom). In a browser, the page is zoomed with CSS. */
+/** Settings → Interface size: the page zoomed with CSS, in the app and in a browser. */
 export async function setInterfaceScale(scale: number) {
-  if (native()) { await call('interfaceScale', { scale }).catch(() => undefined); return; }
-  if (typeof document !== 'undefined') document.documentElement.style.setProperty('zoom', scale === 1 ? '' : String(scale));
+  // CSS zoom lays the page out again at the new size (WKWebView's pageZoom on iPad scales the page
+  // without laying it out again, so the right side runs off the screen).
+  if (typeof document === 'undefined') return;
+  const root = document.documentElement;
+  root.style.setProperty('zoom', scale === 1 ? '' : String(scale));
+  root.style.setProperty('--zf', String(containerUnitFix()));
+}
+
+/**
+ * Under CSS zoom, Chrome resolves container units (cqw) in the zoomed element's own pixels; WebKit
+ * resolves them before the zoom and so draws them zoom times too large. Measured here, not guessed:
+ * the Pro workspace multiplies its cqw / cqh sizes by this (1 where nothing needs fixing).
+ */
+function containerUnitFix(): number {
+  const box = document.createElement('div');
+  box.style.cssText = 'position:fixed;left:0;top:0;width:200px;height:10px;container-type:size;visibility:hidden;pointer-events:none';
+  const units = document.createElement('div');
+  units.style.cssText = 'width:100cqw;height:1px';
+  const percent = document.createElement('div');
+  percent.style.cssText = 'width:100%;height:1px';
+  box.append(units, percent);
+  document.body.append(box);
+  const ratio = units.getBoundingClientRect().width / Math.max(1, percent.getBoundingClientRect().width);
+  box.remove();
+  return Number.isFinite(ratio) && ratio > 0 && Math.abs(ratio - 1) > 0.01 ? Math.round((1 / ratio) * 1000) / 1000 : 1;
 }
 
 /** Settings → Orientation lock (the native window follows; in a browser nothing to do). */
-export async function setOrientationLock(lock: 'any' | 'landscape' | 'portrait') {
-  if (native()) await call('orientation', { lock }).catch(() => undefined);
+export async function setOrientationLock(lock: 'any' | 'landscape' | 'portrait'): Promise<boolean> {
+  if (!native()) return true;
+  const r = await call<{ applied?: boolean }>('orientation', { lock }).catch(() => ({ applied: true }));
+  return r.applied !== false;
 }

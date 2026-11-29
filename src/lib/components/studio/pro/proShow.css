@@ -8,7 +8,7 @@
   flex: none;
   width: 100%;
   aspect-ratio: 16 / 9;
-  max-height: calc((100dvh - env(safe-area-inset-top) - var(--pro-top) - var(--pro-status)) * 0.5);
+  max-height: calc((100cqh * var(--zf, 1) - var(--pro-top) - var(--pro-status)) * 0.5);
 }
 .pro-studio[data-view='show'] .pro-left { overflow: hidden; }
 .pro-studio[data-view='show'] .pro-left > .pro-cues { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }

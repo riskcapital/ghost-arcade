@@ -39,7 +39,9 @@
     if(!next.orientationLock)delete next.orientationLock;
     if(!next.interfaceScale||next.interfaceScale===1)delete next.interfaceScale;
     prefs=next;savePreferences(prefs);
-    void setOrientationLock(prefs.orientationLock??'any');void setInterfaceScale(prefs.interfaceScale??1);
+    const lock=prefs.orientationLock;
+    void setOrientationLock(lock??'any').then(applied=>{if(!applied&&lock&&patch.orientationLock===lock)flash(`iPadOS keeps windowed apps turning with the iPad. The lock takes over when the app runs full screen; until then, use Rotation Lock in Control Center.`);});
+    void setInterfaceScale(prefs.interfaceScale??1);
   }
   let coach:CoachState=prefs.coachTrack==='mapping'?{...startCoach('mapping'),step:prefs.coachAt??0}:startCoach();
   function coachMove(next:CoachState){

@@ -293,7 +293,6 @@ public final class ShowPackagePlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPic
         CAPPluginMethod(name: "read", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "remove", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "orientation", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "interfaceScale", returnType: CAPPluginReturnPromise),
     ]
     private var observer: NSObjectProtocol?
     private var pickCall: CAPPluginCall?
@@ -395,19 +394,15 @@ public final class ShowPackagePlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPic
             ProOrientation.lock = ["landscape", "portrait"].contains(lock) ? lock : "any"
             guard let controller = self.bridge?.viewController else { call.resolve(); return }
             controller.setNeedsUpdateOfSupportedInterfaceOrientations()
-            if let scene = controller.view.window?.windowScene, ProOrientation.lock != "any" {
-                scene.requestGeometryUpdate(.iOS(interfaceOrientations: ProOrientation.mask)) { _ in }
+            guard let scene = controller.view.window?.windowScene, ProOrientation.lock != "any" else { call.resolve(["applied": true]); return }
+            // iPadOS refuses this while apps run in windows (Stage Manager, windowed apps); it only
+            // calls back on a refusal, so no call back in a moment means it was done.
+            var answered = false
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: ProOrientation.mask)) { _ in
+                DispatchQueue.main.async { if !answered { answered = true; call.resolve(["applied": false]) } }
             }
-            call.resolve()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { if !answered { answered = true; call.resolve(["applied": true]) } }
         }
-    }
-}
-
-extension ShowPackagePlugin {
-    /// Settings → Interface size: the whole page laid out larger or smaller, as page zoom does.
-    @objc func interfaceScale(_ call: CAPPluginCall) {
-        let scale = min(1.4, max(0.7, call.getDouble("scale") ?? 1))
-        DispatchQueue.main.async { self.bridge?.webView?.pageZoom = CGFloat(scale); call.resolve() }
     }
 }
 

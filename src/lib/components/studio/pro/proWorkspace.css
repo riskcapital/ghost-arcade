@@ -20,6 +20,9 @@
     'left centre insp'
     'status status status';
   padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+  /* Sizes inside use cqw / cqh of this box times --zf, not vw / dvh: under Settings → Interface size
+     (CSS zoom) WebKit draws those units zoom times too large; setInterfaceScale measures the fix. */
+  container-type: size;
   background: var(--ga-void);
   color: var(--ga-ink-0);
   font-family: var(--ga-font-ui, system-ui);
@@ -184,9 +187,9 @@
   width: 100%;
   aspect-ratio: 16 / 9;
   /* Room is left under the picture for the library (Map) or the clip grid (Play). */
-  max-height: calc(100dvh - env(safe-area-inset-top) - var(--pro-top) - var(--pro-status) - 330px);
+  max-height: calc(100cqh * var(--zf, 1) - var(--pro-top) - var(--pro-status) - 330px);
 }
-.pro-studio[data-orient='landscape'][data-view='play'] .pro-stage { max-height: calc((100dvh - env(safe-area-inset-top) - var(--pro-top) - var(--pro-status)) * 0.46); }
+.pro-studio[data-orient='landscape'][data-view='play'] .pro-stage { max-height: calc((100cqh * var(--zf, 1) - var(--pro-top) - var(--pro-status)) * 0.46); }
 .pro-studio[data-view='library'] .pro-monitor { height: calc(var(--insp) * 9 / 16 + 64px); padding-left: 0; }
 .pro-canvas-tools { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .pro-canvas-tools .pro-seg > button span { white-space: nowrap; }
@@ -200,7 +203,7 @@
 .pro-stage { position: relative; flex: 1; min-height: 0; container-type: size; display: grid; place-items: center; }
 .pro-frame {
   position: relative;
-  width: min(100cqw, calc(100cqh * 16 / 9));
+  width: min(100cqw * var(--zf, 1), calc(100cqh * var(--zf, 1) * 16 / 9));
   aspect-ratio: 16 / 9;
   background: #000;
   border-radius: 4px;
@@ -483,7 +486,7 @@
 .pro-studio[data-orient='portrait'] .pro-top { flex-wrap: wrap; align-content: center; row-gap: 2px; height: var(--pro-top); }
 .pro-studio[data-orient='portrait'] .pro-tools { order: 20; }
 .pro-studio[data-orient='portrait'] .pro-set .mark { display: none; }
-.pro-studio[data-orient='portrait'] .pro-monitor { height: calc((100vw - 16px) * 9 / 16 + 100px); }
+.pro-studio[data-orient='portrait'] .pro-monitor { height: calc((100cqw * var(--zf, 1) - 16px) * 9 / 16 + 100px); }
 .pro-studio[data-orient='portrait'][data-view='library'] {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   grid-template-rows: var(--pro-top) minmax(0, 1fr) 280px var(--pro-status);
@@ -499,7 +502,7 @@
   top: calc(env(safe-area-inset-top) + var(--pro-top));
   bottom: var(--pro-status);
   left: 0;
-  width: min(340px, 86vw);
+  width: min(340px, calc(86cqw * var(--zf, 1)));
   border-right: 1px solid var(--ga-line-3);
   box-shadow: 18px 0 40px #000b;
   transform: translateX(-104%);
