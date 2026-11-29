@@ -290,6 +290,8 @@ pub(crate) struct DepthFxState {
     fire_button: Option<bool>,
     motion_avg: f32,
     last_motion_burst: f32,
+    /// Volumetric light: the hidden lamp fades in and out with the body.
+    lamp: f32,
 }
 
 fn f(params: &Value, key: &str, min: f32, max: f32, fallback: f32) -> f32 {
@@ -386,7 +388,13 @@ impl App {
         let flat_id = id("flat");
         // Volumetric light: everything draws into a lit texture first, then a
         // last pass adds the light shafts on the way to the frame.
-        let vol = native_graph_param_bool(params, "volLight", false);
+        // "auto" (the default) is on for the looks it suits best.
+        let vol = match params.get("volLight") {
+            Some(Value::Bool(on)) => *on,
+            Some(Value::String(mode)) if mode == "on" => true,
+            Some(Value::String(mode)) if mode == "off" => false,
+            _ => matches!(look, Look::Ember | Look::Garden),
+        };
         let lit_id = id("lit");
         let lit_depth_id = id("lit-depth");
         let frame_target = || NativeComputeGraphRenderTarget::SourceFrame { source_id: source_id.clone(), slot, seq };
@@ -970,6 +978,17 @@ impl App {
             u[95] = f(params, "volThreshold", 0.0, 1.0, 0.35);
             u[97] = f(params, "volHaze", 0.0, 1.0, 0.6);
             u[98] = f(params, "volTint", 0.0, 1.0, 0.5);
+            // No Kinect or nobody there: fade the lamp so an empty frame
+            // isn't one big glow.
+            let want = if has_depth && u[58] > 0.5 { 1.0 } else { 0.0 };
+            state.lamp += (want - state.lamp) * (1.0 - (-dt * 2.0).exp());
+            u[102] = state.lamp;
+            let colour = params.get("volColor").and_then(Value::as_array);
+            for i in 0..3 {
+                let fallback = [255.0, 236.0, 210.0][i];
+                let v = colour.and_then(|c| c.get(i)).and_then(Value::as_f64).unwrap_or(fallback) as f32;
+                u[99 + i] = (v / 255.0).clamp(0.0, 1.0);
+            }
             textures.push(NativeComputeGraphTextureSpec {
                 id: lit_id.clone(), width, height, format: NativeGraphTextureFormat::Rgba16Float, mips: false,
             });

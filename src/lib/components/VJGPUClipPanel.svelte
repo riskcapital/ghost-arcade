@@ -32,12 +32,13 @@
   })();
 
   function isParamVisible(param: ParamControl): boolean {
-    const showWhen = param.showWhen;
-    if (!showWhen) return true;
-    return Object.entries(showWhen).every(([key, expected]) => {
+    const matches = (sw: Record<string, any>) => Object.entries(sw).every(([key, expected]) => {
       const actual = content.params[key] ?? shaderDef?.defaultParams[key];
       return Array.isArray(expected) ? expected.includes(actual) : actual === expected;
     });
+    if (param.showWhen && !matches(param.showWhen)) return false;
+    if (param.showWhenAny && !param.showWhenAny.some(matches)) return false;
+    return true;
   }
 
   function paramValue(param: ParamControl): any {

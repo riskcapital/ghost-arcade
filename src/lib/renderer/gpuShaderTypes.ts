@@ -111,6 +111,9 @@ export interface GpuShaderQualityApplyResult {
 // is non-destructive — values stay around even when hidden.
 type CommonParam = {
   showWhen?: Record<string, any>;
+  /** Shown when ANY of these match (each one like `showWhen`). Checked
+   *  after `showWhen`, which still has to match if given. */
+  showWhenAny?: Record<string, any>[];
   /** Changing it rebuilds the instrument's simulation (budget, file). */
   resets?: boolean;
   /** A toggle drawn as a momentary button: each press flips it (Trigger). */

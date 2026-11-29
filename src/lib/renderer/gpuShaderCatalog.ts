@@ -482,6 +482,10 @@ const SMOKE_3D_DEF: GpuShaderDef = {
 // (keys prefixed by the look), so switching looks never loses a setting.
 const depthFxLook = (look: string) => ({ showWhen: { look } });
 const DEPTH_FX_FLAT_LOOKS = ['smoke', 'ink', 'plexus', 'kaleido', 'burst', 'arcs', 'echo', 'contour', 'fog', 'ember', 'swarm', 'water', 'garden', 'fur', 'growth', 'hex'];
+// Volumetric light controls show while it is on: set On, or Auto on a
+// look it is on for by default.
+const VOL_AUTO_LOOKS = ['ember', 'garden'];
+const VOL_ON = { group: 'Light', showWhenAny: [{ volLight: 'on' }, { volLight: 'auto', look: VOL_AUTO_LOOKS }] };
 const depthFxParamSchema: ParamControl[] = [
   { kind: 'select', key: 'look', label: 'Look', default: 'smoke', options: [
     { value: 'smoke', label: 'Motion Smoke' },
@@ -710,16 +714,17 @@ const depthFxParamSchema: ParamControl[] = [
   { kind: 'slider', key: 'camSwing', label: 'Camera swing speed', min: -2, max: 2, step: 0.01, default: 0.2, group: 'Camera', showWhen: { look: DEPTH_FX_FLAT_LOOKS, view3d: true } },
   // Volumetric light for every look: shafts from a light behind or above the
   // body stream past its edges, and the look's bright parts scatter into beams.
-  { kind: 'toggle', key: 'volLight', label: 'Volumetric light', default: false, group: 'Light' },
-  { kind: 'select', key: 'volSource', label: 'Light from', default: 'behind', group: 'Light', showWhen: { volLight: true }, options: [ { value: 'behind', label: 'Behind the body' }, { value: 'overhead', label: 'Overhead' }, { value: 'leftHand', label: 'Left hand' }, { value: 'rightHand', label: 'Right hand' }, { value: 'fixed', label: 'Fixed point' } ] },
-  { kind: 'slider', key: 'volX', label: 'Light X', min: 0, max: 1, step: 0.01, default: 0.5, group: 'Light', showWhen: { volLight: true, volSource: 'fixed' } },
-  { kind: 'slider', key: 'volY', label: 'Light Y', min: -0.3, max: 1, step: 0.01, default: 0.2, group: 'Light', showWhen: { volLight: true, volSource: 'fixed' } },
-  { kind: 'slider', key: 'volAmount', label: 'Beams', min: 0, max: 3, step: 0.01, default: 1, group: 'Light', showWhen: { volLight: true } },
-  { kind: 'slider', key: 'volBacklight', label: 'Backlight', min: 0, max: 3, step: 0.01, default: 1, group: 'Light', showWhen: { volLight: true } },
-  { kind: 'slider', key: 'volReach', label: 'Beam length', min: 0.1, max: 1, step: 0.01, default: 0.7, group: 'Light', showWhen: { volLight: true } },
-  { kind: 'slider', key: 'volThreshold', label: 'Glow threshold', min: 0, max: 1, step: 0.01, default: 0.35, group: 'Light', showWhen: { volLight: true } },
-  { kind: 'slider', key: 'volHaze', label: 'Haze', min: 0, max: 1, step: 0.01, default: 0.6, group: 'Light', showWhen: { volLight: true } },
-  { kind: 'slider', key: 'volTint', label: 'Light colour', min: 0, max: 1, step: 0.01, default: 0.5, group: 'Light', showWhen: { volLight: true } },
+  { kind: 'select', key: 'volLight', label: 'Volumetric light', default: 'auto', group: 'Light', options: [ { value: 'auto', label: 'Auto (on for Ember Body and Bloom Garden)' }, { value: 'on', label: 'On' }, { value: 'off', label: 'Off' } ] },
+  { kind: 'color', key: 'volColor', label: 'Light colour', default: [255, 236, 210], ...VOL_ON },
+  { kind: 'slider', key: 'volTint', label: 'Mix with look colours', min: 0, max: 1, step: 0.01, default: 0.5, ...VOL_ON },
+  { kind: 'select', key: 'volSource', label: 'Light from', default: 'behind', ...VOL_ON, options: [ { value: 'behind', label: 'Behind the body' }, { value: 'overhead', label: 'Overhead' }, { value: 'leftHand', label: 'Left hand' }, { value: 'rightHand', label: 'Right hand' }, { value: 'fixed', label: 'Fixed point' } ] },
+  { kind: 'slider', key: 'volX', label: 'Light X', min: 0, max: 1, step: 0.01, default: 0.5, ...VOL_ON, showWhen: { volSource: 'fixed' } },
+  { kind: 'slider', key: 'volY', label: 'Light Y', min: -0.3, max: 1, step: 0.01, default: 0.2, ...VOL_ON, showWhen: { volSource: 'fixed' } },
+  { kind: 'slider', key: 'volAmount', label: 'Beams', min: 0, max: 3, step: 0.01, default: 1, ...VOL_ON },
+  { kind: 'slider', key: 'volBacklight', label: 'Backlight', min: 0, max: 3, step: 0.01, default: 1, ...VOL_ON },
+  { kind: 'slider', key: 'volReach', label: 'Beam length', min: 0.1, max: 1, step: 0.01, default: 0.7, ...VOL_ON },
+  { kind: 'slider', key: 'volThreshold', label: 'Glow threshold', min: 0, max: 1, step: 0.01, default: 0.35, ...VOL_ON },
+  { kind: 'slider', key: 'volHaze', label: 'Haze', min: 0, max: 1, step: 0.01, default: 0.6, ...VOL_ON },
   // The Kinect: the body is what is nearer than the learned room, inside
   // the near/far window. Learn with nobody in view.
   { kind: 'toggle', key: 'learnBackground', label: 'Learn background (step out of view first)', default: false, button: true, group: 'Kinect' },

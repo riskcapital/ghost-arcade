@@ -288,13 +288,15 @@
   // key in `showWhen` matches the current params value. Lets shaders
   // hide mode-specific controls when they don't apply.
   function isParamVisible(p: ParamControl): boolean {
-    const sw = (p as any).showWhen;
-    if (!sw) return true;
     if (!content) return true;
-    for (const [key, expected] of Object.entries(sw)) {
-      const actual = content.params[key] ?? (shaderDef as any)?.defaultParams?.[key];
-      if (Array.isArray(expected) ? !expected.includes(actual) : actual !== expected) return false;
-    }
+    const matches = (sw: Record<string, any>) => Object.entries(sw).every(([key, expected]) => {
+      const actual = content!.params[key] ?? (shaderDef as any)?.defaultParams?.[key];
+      return Array.isArray(expected) ? expected.includes(actual) : actual === expected;
+    });
+    const sw = (p as any).showWhen;
+    if (sw && !matches(sw)) return false;
+    const any = (p as any).showWhenAny as Record<string, any>[] | undefined;
+    if (any && !any.some(matches)) return false;
     return true;
   }
 
