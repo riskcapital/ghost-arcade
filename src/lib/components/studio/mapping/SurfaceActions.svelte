@@ -1,7 +1,7 @@
 <script lang="ts">
   /** Managing surfaces: several at once, groups, copies, mirrors, drawing order, solo and test patterns. */
   import './mappingPanel.css';
-  import type { Surface } from '../../../mobile/studio/model';
+  import { maxSurfaces, type Surface } from '../../../mobile/studio/model';
   import type { SurfacePattern } from '../../../mobile/studio/compositor';
   import { duplicateSurface, mirrorSurface, reorderSurfaces, setGroup, unweldAt, weldCount, withGroups } from '../../../mobile/studio/mapping/edit';
   import MapIcon from './MapIcon.svelte';
@@ -27,7 +27,7 @@
 
   function duplicate() {
     if (!s) return;
-    if (surfaces.length >= 16) return onnotice('A set supports up to 16 surfaces.');
+    if (surfaces.length >= maxSurfaces()) return onnotice(`A set supports up to ${maxSurfaces()} surfaces.`);
     onapply([...surfaces, duplicateSurface(s)], { index: surfaces.length, selection: [] });
   }
   function mirror(h: boolean) {

@@ -6,6 +6,7 @@
    * owns the set and hands in its state (`s`) and actions (`a`).
    */
   import './proWorkspace.css';
+  import './proShow.css';
   import '../mapping/mappingPanel.css';
   import '../../../mobile/studio/touchSliders.css';
   import { onDestroy, onMount } from 'svelte';
@@ -27,6 +28,11 @@
   import ProMenu from './ProMenu.svelte';
   import ProShortcuts from './ProShortcuts.svelte';
   import ProTempo from './ProTempo.svelte';
+  import ProShow from './ProShow.svelte';
+  import ProShowOpen from './ProShowOpen.svelte';
+  import { showSession as ss } from '../../../mobile/studio/pro/show/showSession.svelte';
+  import { onShowArrived, pickShow, useBlob } from '../../../mobile/studio/pro/show/showFiles';
+  import { samplePackage } from '../../../ipadShow/sampleShow';
   import { touchSliders } from '../../../mobile/studio/touchSliders';
   import { secondFingerTaps } from '../../../mobile/studio/secondFingerTaps';
   import { MOBILE_EFFECTS } from '../../../mobile/standaloneEffects';
@@ -34,7 +40,7 @@
   import { proRegions } from '../../../mobile/studio/pro/proLayout';
   import { proCommand, type ProKeyTarget, type ProView } from '../../../mobile/studio/pro/proKeyboard';
   import { layerMenu, surfaceMenu, type MenuItem } from '../../../mobile/studio/pro/proMenus';
-  import { cycleIndex, duplicateAt, moveAt, nudgePixels, removeAt } from '../../../mobile/studio/pro/proSurfaces';
+  import { cycleIndex, duplicateAt, maxSurfaces, moveAt, nudgePixels, removeAt } from '../../../mobile/studio/pro/proSurfaces';
   import type { LibraryTab } from '../../../mobile/studio/pro/proLibrary';
   import type { ChainTarget, InspectorGroup, ProActions, ProState } from './proTypes';
 
@@ -75,7 +81,29 @@
   let menu = $state<{ x: number; y: number; title: string; items: MenuItem[]; run: (id: string) => void } | null>(null);
   let now = $state(new Date());
 
-  $effect(() => a.setView(view));
+  $effect(() => a.setView(view === 'show' ? 'map' : view));
+  // The show session reads and writes the set through the studio.
+  ss.attach({
+    surfaces: () => s.show.surfaces,
+    apply: (next) => a.mapChange(next),
+    blackout: () => s.blackout,
+    setBlackout: (on) => { if (s.blackout !== on) a.blackout(); },
+    openSet: (set) => a.openSet(set),
+    flash: (m) => a.flash(m),
+  });
+  $effect(() => { ss.tier = s.tier; });
+  /** A show file arrived (AirDrop, Files, a drive) or was picked: start opening it in Show. */
+  async function showWaiting() { if (await ss.offerWaiting()) setView('show'); }
+  async function openShowFile() { try { if (await pickShow()) await showWaiting(); } catch (e) { a.flash(e instanceof Error ? e.message : 'The file could not be opened.'); } }
+  async function openSample() { useBlob(new Blob([(await samplePackage()) as BlobPart]), 'Harbour Hall Sample.ghostshow'); await showWaiting(); }
+  onMount(() => {
+    let stop = () => {};
+    void onShowArrived(() => void showWaiting()).then((f) => (stop = f));
+    void showWaiting();
+    void ss.refresh();
+    void ss.resume(s.show);
+    return () => stop();
+  });
   // A rotation, or a Split View resize into another size class, closes what floats.
   let shape = '';
   $effect(() => {
@@ -103,7 +131,9 @@
       ? [`${surfaces.length} surface${surfaces.length === 1 ? '' : 's'}`, surface ? `Selected: ${surface.name}` : '', s.mappingSnap ? 'Snap on' : '', s.mapSelection.length > 1 ? `${s.mapSelection.length} selected` : ''].filter(Boolean).join(' · ')
       : view === 'play'
         ? `${blockName} · ${playing} playing · ${s.show.bpm} BPM`
-        : `Library · ${s.libraryShaders.length} visuals`,
+        : view === 'show'
+          ? (ss.beat, ss.imported ? [`Show ${ss.runner?.playing ? 'running' : 'stopped'}`, ss.imported.show.cues?.length ? `Cue ${(ss.runner?.cue ?? -1) + 1} of ${ss.imported.show.cues.length}` : '', ss.locked ? 'Locked' : ''].filter(Boolean).join(' · ') : 'No show open')
+          : `Library · ${s.libraryShaders.length} visuals`,
   );
 
   function setView(next: ProView) {
@@ -115,7 +145,7 @@
   // ── Edits the keyboard and the menus make ────────────────────────────────
   function duplicate(index = s.selectedSurface) {
     const out = duplicateAt(surfaces, index);
-    if (!out) { a.flash('A set supports up to 16 surfaces.'); return; }
+    if (!out) { a.flash(`A set supports up to ${maxSurfaces()} surfaces.`); return; }
     a.mapApply(out.surfaces, 0);
     a.selectSurface(out.index, 0, []);
   }
@@ -203,6 +233,8 @@
     if (document.querySelector('dialog[open]') && e.key !== 'Escape') return;
     const command = proCommand({ key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, repeat: e.repeat, target: keyTarget(target) }, view);
     if (!command) return;
+    // Locked during a show: only GO, Hold and Blackout (and Escape) reach the show.
+    if (ss.locked && view === 'show' && !['go', 'hold', 'blackout', 'escape'].includes(command.kind)) { e.preventDefault(); return; }
     if (command.kind === 'escape') {
       if (menu || shortcutsOpen || tempoOpen || adding || sideOpen) { menu = null; shortcutsOpen = false; tempoOpen = false; adding = false; sideOpen = false; e.preventDefault(); return; }
       if (s.mapMulti || s.mapSelection.length > 1) { a.setMulti(false); a.selectSurface(s.selectedSurface, s.selectedPoint, []); e.preventDefault(); }
@@ -214,6 +246,7 @@
     e.stopPropagation();
     switch (command.kind) {
       case 'hold': a.hold(); break;
+      case 'go': ss.go(); break;
       case 'undo': a.undo(); break;
       case 'redo': a.redo(); break;
       case 'blackout': a.blackout(); break;
@@ -248,7 +281,7 @@
       <img class="mark" src="./icon-new.png" alt="" />
       <button class="set-name" onclick={a.openSettings} aria-label={`${s.show.name}. Sets and settings`}><strong>{s.show.name}</strong><small>Saved on this iPad</small></button>
     </div>
-    {#if portrait && view !== 'play'}<button class="pro-tool" class:active={sideOpen} aria-pressed={sideOpen} onclick={() => (sideOpen = !sideOpen)}><Icon name={view === 'library' ? 'library' : 'surface'} size={17} /><span>{view === 'library' ? 'Sources' : 'Surfaces'}</span></button>{/if}
+    {#if portrait && view !== 'play'}<button class="pro-tool" class:active={sideOpen} aria-pressed={sideOpen} onclick={() => (sideOpen = !sideOpen)}><Icon name={view === 'library' ? 'library' : view === 'show' ? 'controls' : 'surface'} size={17} /><span>{view === 'library' ? 'Sources' : view === 'show' ? 'Cues' : 'Surfaces'}</span></button>{/if}
     <div class="pro-tools" role="group" aria-label="Workspace tools">
       {#if view === 'map'}
         <button class="pro-tool" class:active={adding} aria-expanded={adding} onclick={() => { adding = !adding; if (portrait) sideOpen = true; }}><Icon name="plus" size={17} /><span>Add surface</span></button>
@@ -256,6 +289,9 @@
       {:else if view === 'play'}
         <button class="pro-tool" class:active={s.fluxPerform} aria-pressed={s.fluxPerform} onclick={() => a.setFluxPerform(!s.fluxPerform)}><Icon name="flux" size={17} /><span>Flux</span></button>
         <button class="pro-tool" onclick={a.scramble} title="New settings for every playing visual and effect"><Icon name="fx" size={17} /><span>Random</span></button>
+      {:else if view === 'show'}
+        <button class="pro-tool" disabled={ss.locked} onclick={openShowFile}><Icon name="upload" size={17} /><span>Open show</span></button>
+        {#if ss.imported}<button class="pro-tool lock" class:active={ss.locked} aria-pressed={ss.locked} title={ss.locked ? 'Tap to unlock' : 'Lock the screen during the show'} onclick={() => (ss.locked = !ss.locked)}><Icon name={ss.locked ? 'lock' : 'unlock'} size={17} /><span>{ss.locked ? 'Locked' : 'Lock'}</span></button>{/if}
       {/if}
     </div>
     <span class="grow"></span>
@@ -277,8 +313,8 @@
       <button class="pro-icon" aria-label="Settings" onclick={a.openSettings}><Icon name="settings" size={18} /></button>
     </div>
     <nav class="pro-switch-views" aria-label="Workspace">
-      {#each [{ id: 'map', label: 'Map' }, { id: 'play', label: 'Play' }, { id: 'library', label: 'Library' }] as w (w.id)}
-        <button class:active={view === w.id} aria-current={view === w.id ? 'page' : undefined} aria-pressed={view === w.id} onclick={() => setView(w.id as ProView)}>{w.label}</button>
+      {#each [{ id: 'map', label: 'Map' }, { id: 'play', label: 'Play' }, { id: 'show', label: 'Show' }] as w (w.id)}
+        <button class:active={view === w.id} aria-current={view === w.id ? 'page' : undefined} aria-pressed={view === w.id} disabled={ss.locked && view === 'show' && w.id !== 'show'} onclick={() => setView(w.id as ProView)}>{w.label}</button>
       {/each}
     </nav>
   </header>
@@ -291,6 +327,8 @@
       {#if !portrait}<ProContent {s} {a} onlibrary={() => { libTab = 'visuals'; setView('library'); }} />{/if}
     {:else if view === 'play'}
       <ProPlay {s} {a} part="left" {portrait} onlayermenu={layerMenuAt} />
+    {:else if view === 'show'}
+      <ProShow part="left" onopen={openShowFile} onsample={openSample} />
     {:else}
       <ProLibraryView {s} {a} part="left" bind:tab={libTab} bind:query={libQuery} bind:pick={libPick} onmap={() => setView('map')} />
     {/if}
@@ -350,6 +388,8 @@
       <ProLibraryStrip {s} {a} mode={r.library} compact={portrait} bind:tab={stripTab} hitAt={(x, y) => mappingCanvas?.surfaceAtClient(x, y) ?? null} onfull={() => { libTab = stripTab; setView('library'); }} />
     {:else if view === 'play'}
       <ProPlay {s} {a} part="centre" onlayermenu={layerMenuAt} />
+    {:else if view === 'show'}
+      <ProShow part="centre" onopen={openShowFile} onsample={openSample} />
     {:else}
       <ProLibraryView {s} {a} part="centre" bind:tab={libTab} bind:query={libQuery} bind:pick={libPick} columns={r.size === '13' ? 6 : portrait ? 5 : 4} onmap={() => setView('map')} />
     {/if}
@@ -360,6 +400,8 @@
       <ProInspector {s} {a} withContent={portrait} bind:focus={inspectorFocus} oneffect={openEffects} onmenu={surfaceMenuAt} onlibrary={() => { libTab = 'visuals'; setView('library'); }} onfinishpolygon={() => mappingCanvas?.finishPolygon()} />
     {:else if view === 'play'}
       <ProPlay {s} {a} part="right" {portrait} onlayermenu={layerMenuAt} oneffect={openEffects} />
+    {:else if view === 'show'}
+      <ProShow part="right" onopen={openShowFile} onsample={openSample} />
     {:else}
       <ProLibraryView {s} {a} part="right" bind:tab={libTab} bind:query={libQuery} bind:pick={libPick} onmap={() => setView('map')} />
     {/if}
@@ -381,6 +423,7 @@
   {#if s.clean}<button class="pro-exit-clean" onclick={a.exitClean}>Return to the workspace</button>{/if}
 </div>
 
+{#if ss.opening}<ProShowOpen tier={s.tier} chip={s.chip} onopened={() => setView('show')} />{/if}
 {#if menu}<ProMenu x={menu.x} y={menu.y} title={menu.title} items={menu.items} onpick={menu.run} onclose={() => (menu = null)} />{/if}
 {#if shortcutsOpen}<ProShortcuts onclose={() => { shortcutsOpen = false; heldOpen = false; }} />{/if}
 {#if s.pickerOpen}<ClipPicker target={s.pickerTarget} visuals={s.libraryShaders} media={s.show.clips.filter((c) => c.kind === 'video' || c.kind === 'image')}

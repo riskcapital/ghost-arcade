@@ -23,7 +23,8 @@
   import {effectLabel,moveEffect} from '../../mobile/studio/effectBrowser';
   import {dragReorder} from '../../mobile/studio/reorder';
   import {secondFingerTaps} from '../../mobile/studio/secondFingerTaps';
-  import {loadPreferences,savePreferences,isFirstRun,feel,type StudioPreferences} from '../../mobile/studio/preferences';
+  import {loadPreferences,savePreferences,isFirstRun,feel,INTERFACE_SCALES,type StudioPreferences} from '../../mobile/studio/preferences';
+  import { setInterfaceScale, setOrientationLock } from '../../mobile/studio/pro/show/showFiles';
   import {startCoach,coachAfter,coachLaunch,coachSkip,coachSteps,coachStep,type CoachState} from '../../mobile/studio/coach';
   // Choices of this device (haptics, launch on touch-down, hints already seen). Written at once,
   // so "first run" is decided on the first launch only. A first run opens the mapping demo.
@@ -32,6 +33,14 @@
   if(firstRun)prefs={...prefs,coachTrack:'mapping'};
   savePreferences(prefs);
   function setPrefs(patch:Partial<StudioPreferences>){prefs={...prefs,...patch};savePreferences(prefs);}
+  /** Ghost Arcade Pro: the orientation lock and interface size from Settings, applied now and at launch. */
+  function setLayoutPrefs(patch:Pick<StudioPreferences,'orientationLock'|'interfaceScale'>){
+    const next={...prefs,...patch};
+    if(!next.orientationLock)delete next.orientationLock;
+    if(!next.interfaceScale||next.interfaceScale===1)delete next.interfaceScale;
+    prefs=next;savePreferences(prefs);
+    void setOrientationLock(prefs.orientationLock??'any');void setInterfaceScale(prefs.interfaceScale??1);
+  }
   let coach:CoachState=prefs.coachTrack==='mapping'?{...startCoach('mapping'),step:prefs.coachAt??0}:startCoach();
   function coachMove(next:CoachState){
     if(prefs.coachDone||next===coach)return;
@@ -263,12 +272,12 @@
   /** One finished mapping edit: a single undo step. */
   function mapApply(next:Surface[],point?:number){mapBegin();mapChange(next);if(point!==undefined)selectedPoint=point;persist();}
   function addMappedSurface(kind:NewSurfaceKind){
-    if(show.surfaces.length>=16){flash('A set supports up to 16 surfaces.');return;}
+    if(show.surfaces.length>=maxSurfaces()){flash(`A set supports up to ${maxSurfaces()} surfaces.`);return;}
     addSheet=false;mapApply([...show.surfaces,createSurface(kind,show.surfaces.length)],0);selectedSurface=show.surfaces.length-1;mapSelection=[];
   }
   function drawnSurface(path:import('../../mobile/studio/mapping/pathGeometry').PathPoint[]){
     mapDraw=false;
-    if(show.surfaces.length>=16){flash('A set supports up to 16 surfaces.');return;}
+    if(show.surfaces.length>=maxSurfaces()){flash(`A set supports up to ${maxSurfaces()} surfaces.`);return;}
     mapApply([...show.surfaces,createDrawnSurface(path,show.surfaces.length)],0);selectedSurface=show.surfaces.length-1;mapSelection=[];
   }
   let lastScreenTap={x:-100,y:-100,time:0};
@@ -381,7 +390,8 @@
   import SurfacePlacement from './SurfacePlacement.svelte';
   import BlendPicker from './BlendPicker.svelte';
   import { withControl, sameSourceSurfaces, spanPlacements, sameOnSurfaces } from '../../mobile/studio/placement';
-  import { forgetSurfaceClip } from '../../mobile/studio/model';
+  import { forgetSurfaceClip, maxSurfaces, setSurfaceLimit } from '../../mobile/studio/model';
+  import { chipOfModel, proDeviceTier, proTierLimits } from '../../mobile/studio/pro/proTier';
   import { mappingDemoShow, applyTemplate, stageMatches } from '../../mobile/studio/templates';
   import { findTemplate } from '../../mobile/studio/stageScenes';
   import { putOnSurface, surfaceCapMessage, type SurfaceChoice, type SurfaceClipPlan } from '../../mobile/studio/surfaceClips';
@@ -393,9 +403,20 @@
   let surfaceCap = surfaceClipCap();
   let surfacePlan: SurfaceClipPlan = { playing: [], capped: [], wanted: 0, cap: surfaceCap };
   let tier: DeviceTier = deviceTier();
-  function setSurfaceCap(hints: DeviceHints) {
-    tier = deviceTier(hints);
-    surfaceCap = surfaceClipCap(hints);
+  /** The device's chip (Ghost Arcade Pro, from its model identifier), for the status bar. */
+  let chip = '';
+  function setSurfaceCap(hints: DeviceHints & { machine?: string }) {
+    if (EDITION === 'ipad-pro') {
+      // Ghost Arcade Pro: tier by chip, and that tier's picture and surface limits (spec 1.12).
+      tier = proDeviceTier(hints);
+      chip = chipOfModel(hints.machine);
+      const limits = proTierLimits(tier);
+      surfaceCap = Math.max(1, limits.pictures - 1);
+      setSurfaceLimit(limits.surfaces);
+    } else {
+      tier = deviceTier(hints);
+      surfaceCap = surfaceClipCap(hints);
+    }
     if (engine) engine.surfaceClipCap = surfaceCap;
   }
   $: deviceName = layoutInfo.mixer === 'docked' ? 'This iPad' : 'This iPhone';
@@ -945,8 +966,8 @@
     show.mapping = true;
     if (preset !== 'single') show.stage = undefined;
     if (preset === 'single') {
-      if (show.surfaces.length >= 16) {
-        flash('A set supports up to 16 surfaces.');
+      if (show.surfaces.length >= maxSurfaces()) {
+        flash(`A set supports up to ${maxSurfaces()} surfaces.`);
         return;
       }
       show.surfaces = [...show.surfaces, newSurface(show.surfaces.length, !show.surfaces.length)];
@@ -1430,7 +1451,7 @@
     show: proShow, selectedSurface, selectedPoint, mapSelection, mapMulti, mapSolo, mapPatterns, mapIdentify,
     mapMask, mapMaskPoint, mapMaskTool, mapTapped, mapDraw, mappingGrid, mappingSnap, testGrid, mapBasis,
     dropSurface, selectedLayer, pending, loading, canUndo, canRedo, outputStatus, fps, detail, blackout, frozen,
-    audioSource, audioSources, micBusy, audioLevel, beat, surfacePlan, capNotice, tier, libraryShaders, stageShown,
+    audioSource, audioSources, micBusy, audioLevel, beat, surfacePlan, capNotice, tier, chip, libraryShaders, stageShown,
     visualsDown, visualsRestarting, canvasGeneration, error, notice, noticeLabel: noticeAction?.label ?? '',
     fluxPerform, flux, pickerOpen, pickerTarget: editSlot ? `${rowName(editSlot.row)} · slot ${editSlot.column + 1}` : `${rowName(selectedLayer)} · next free slot`,
     depth: hasNativeLive() && lidar === true,
@@ -1458,7 +1479,26 @@
     else show.clips = show.clips.map(c => c.id === target.clipId ? { ...c, effects } : c);
     persist();
   }
+  /** Ghost Arcade Pro: open a set made from a desktop show (its media stay in the show's folder). */
+  async function openSet(next: Show): Promise<boolean> {
+    const set = normalizeShow(next);
+    if (!roomForNewSet(set.id)) return false;
+    flushSaves();
+    checkpoint();
+    cancelQueued();
+    autoEvent('set');
+    show = set;
+    selectedSurface = 0;
+    bank = 0;
+    await engine?.restore(show);
+    refreshParams();
+    persist();
+    settings = false;
+    noteUnavailable();
+    return true;
+  }
   const proActions: ProActions = {
+    openSet,
     setView: (view) => { tab = view === 'play' ? 'perform' : 'map'; clipControlsOpen = false; mixerOpen = false; },
     selectSurface: (index, point = 0, selection = []) => { selectedSurface = index; selectedPoint = point; mapSelection = selection; },
     mapChange, mapBegin, mapCanvasBegin, mapApply, persist, checkpoint, mapMaskSet,
@@ -1548,7 +1588,8 @@
     setClipParams: (clipId, values) => { show.clips = show.clips.map(c => c.id === clipId ? { ...c, params: Object.keys(values).length ? values : undefined } : c); persist(); },
   };
   onMount(() => {
-    if(hasNativeLive())void captureCapabilities().then(c=>{lidar=!!c.lidar;setSurfaceCap({memoryGB:c.memoryGB,cores:c.cores});}).catch(()=>lidar=false);
+    if(EDITION==='ipad-pro'&&(prefs.orientationLock||prefs.interfaceScale)){void setOrientationLock(prefs.orientationLock??'any');void setInterfaceScale(prefs.interfaceScale??1);}
+    if(hasNativeLive())void captureCapabilities().then(c=>{lidar=!!c.lidar;setSurfaceCap({memoryGB:c.memoryGB,cores:c.cores,machine:c.machine});}).catch(()=>lidar=false);
     else setSurfaceCap({cores:navigator.hardwareConcurrency});
     const stopLayout=watchLayout(info=>{layoutInfo=info;if(info.mixer==='docked')mixerOpen=false;});
     let disposed = false;
@@ -2375,6 +2416,14 @@
         <label class="switch-row"><span><strong>Launch on touch-down</strong><small>Clips start the moment your finger lands, not when it lifts. A swipe that starts on a clip launches it too.</small></span><input type="checkbox" role="switch" data-pref-touchdown checked={prefs.launchOnTouchDown} onchange={(e)=>setPrefs({launchOnTouchDown:e.currentTarget.checked})} /></label>
       </div>
       </Section>
+      {#if EDITION==='ipad-pro'}<Section plain title="Screen" icon="frame" tone="neutral">
+      <div class="feel-card" role="group" aria-label="Screen">
+        <div class="pref-row"><span><strong>Orientation</strong><small>Keep the app one way up while you work. Any turns with the iPad.</small></span>
+          <div class="segmented" role="group" aria-label="Orientation" data-pref-orientation>{#each [{id:undefined,name:'Any'},{id:'landscape',name:'Landscape'},{id:'portrait',name:'Portrait'}] as o}<button class:active={prefs.orientationLock===o.id} aria-pressed={prefs.orientationLock===o.id} onclick={()=>setLayoutPrefs({orientationLock:o.id as StudioPreferences['orientationLock']})}>{o.name}</button>{/each}</div></div>
+        <div class="pref-row"><span><strong>Interface size</strong><small>Draws every control smaller or larger. The picture keeps its resolution.</small></span>
+          <div class="segmented" role="group" aria-label="Interface size" data-pref-scale>{#each INTERFACE_SCALES as k}<button class:active={(prefs.interfaceScale??1)===k} aria-pressed={(prefs.interfaceScale??1)===k} onclick={()=>setLayoutPrefs({interfaceScale:k})}>{Math.round(k*100)}%</button>{/each}</div></div>
+      </div>
+      </Section>{/if}
       <Section plain title="Storage on this device" icon="save" tone="neutral">
       <div class="storage-card" role="group" aria-label="Storage on this device">
         {#if storage}
@@ -3431,6 +3480,10 @@
   .export-media { grid-column: 1 / -1; }
   .export-media span { display: grid; gap: 1px; text-align: left; }
   .export-media small { font-size: 12px; font-weight: 500; opacity: .85; }
+  .pref-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; min-height: 44px; padding: 6px 0; }
+  .pref-row > span { display: grid; gap: 2px; flex: 1 1 220px; }
+  .pref-row .segmented { flex: 0 0 auto; }
+  .pref-row .segmented button { min-height: 44px; min-width: 64px; }
   .switch-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 44px; padding: 6px 0; cursor: pointer; }
   .switch-row > span { display: grid; gap: 2px; min-width: 0; }
   .switch-row strong { font-size: 13px; font-weight: 600; color: var(--ga-ink-0); }

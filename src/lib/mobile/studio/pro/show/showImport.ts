@@ -162,6 +162,8 @@ export function importShow(opened: { manifest: IpadShowManifest; show: IpadShow;
     surfaces,
     mapping: true,
     showId: manifest.id,
+    // The tempo chip and the audio-reactive visuals start at the show's tempo.
+    ...(show.programs[0]?.tempo ? { bpm: Math.round(show.programs[0].tempo.segments[0].bpm) } : {}),
   };
   const program = show.programs[0];
   const imported: ImportedShow = {

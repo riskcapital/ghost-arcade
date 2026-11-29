@@ -3,7 +3,7 @@
  * which items a surface or a deck layer offers and whether each can be used now.
  */
 import type { Show } from '../model';
-import { MAX_SURFACES } from './proSurfaces';
+import { maxSurfaces } from './proSurfaces';
 
 export type MenuItem = {
   id: string;
@@ -24,7 +24,7 @@ export function surfaceMenu(show: Pick<Show, 'surfaces'>, index: number): MenuIt
   if (!s) return [];
   const last = show.surfaces.length - 1;
   return [
-    { id: 'duplicate', label: 'Duplicate', icon: 'duplicate', keys: '⌘D', disabled: show.surfaces.length >= MAX_SURFACES },
+    { id: 'duplicate', label: 'Duplicate', icon: 'duplicate', keys: '⌘D', disabled: show.surfaces.length >= maxSurfaces() },
     { id: 'rename', label: 'Rename', icon: 'point' },
     { id: 'lock', label: s.locked ? 'Unlock' : 'Lock', icon: s.locked ? 'unlock' : 'lock' },
     { id: 'hide', label: s.enabled ? 'Hide' : 'Show', icon: 'eye' },

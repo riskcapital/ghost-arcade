@@ -6,7 +6,7 @@
  * Command), so what the sheet lists is what the keys do.
  */
 
-export type ProView = 'map' | 'play' | 'library';
+export type ProView = 'map' | 'play' | 'library' | 'show';
 
 /** What had focus when the key was pressed. */
 export type ProKeyTarget =
@@ -44,7 +44,9 @@ export type ProCommand =
   | { kind: 'snap' }
   | { kind: 'grid' }
   | { kind: 'escape' }
-  | { kind: 'shortcuts' };
+  | { kind: 'shortcuts' }
+  /** Show: run the next step (as the desktop's Enter). */
+  | { kind: 'go' };
 
 /** Output pixels one arrow press moves: plain 1, Shift 10, Option 0.1. */
 export function nudgeStep(shift = false, alt = false): number {
@@ -73,7 +75,8 @@ export function proCommand(k: ProKeyPress, view: ProView): ProCommand | null {
     if (key === 'd') return view === 'map' && !k.repeat ? { kind: 'duplicate' } : null;
     if (key === '1') return { kind: 'view', view: 'map' };
     if (key === '2') return { kind: 'view', view: 'play' };
-    if (key === '3' || key === 'l') return { kind: 'view', view: view === 'library' && key === 'l' ? 'map' : 'library' };
+    if (key === '3') return { kind: 'view', view: 'show' };
+    if (key === 'l') return { kind: 'view', view: view === 'library' ? 'map' : 'library' };
     return null;
   }
 
@@ -88,6 +91,7 @@ export function proCommand(k: ProKeyPress, view: ProView): ProCommand | null {
   if (key === 'Tab') return view === 'map' ? { kind: 'cycle', step: k.shiftKey ? -1 : 1 } : null;
   if (key === '?') return { kind: 'shortcuts' };
   if (k.shiftKey) return null;
+  if (key === 'Enter') return view === 'show' && k.target !== 'adjust' ? { kind: 'go' } : null;
   if (key === ' ' || k.key === 'Spacebar') return k.target === 'adjust' ? null : { kind: 'hold' };
   if (key === 'Delete' || key === 'Backspace') return view === 'map' ? { kind: 'delete' } : null;
   if (key === 'b') return { kind: 'blackout' };
@@ -111,10 +115,14 @@ export const PRO_SHORTCUTS: { group: string; lines: ShortcutLine[] }[] = [
       { keys: 'B', action: 'Blackout', press: { key: 'b' }, view: 'map' },
       { keys: '⌘Z', action: 'Undo', press: { key: 'z', metaKey: true }, view: 'map' },
       { keys: '⇧⌘Z', action: 'Redo', press: { key: 'z', metaKey: true, shiftKey: true }, view: 'map' },
-      { keys: '⌘1  ⌘2  ⌘3', action: 'Map, Play, Library', press: { key: '2', metaKey: true }, view: 'map' },
+      { keys: '⌘1  ⌘2  ⌘3', action: 'Map, Play, Show', press: { key: '2', metaKey: true }, view: 'map' },
       { keys: '⌘L', action: 'Library', press: { key: 'l', metaKey: true }, view: 'map' },
       { keys: '?', action: 'This list', press: { key: '?', shiftKey: true }, view: 'map' },
     ],
+  },
+  {
+    group: 'Show',
+    lines: [{ keys: 'Enter', action: 'GO: the next cue or section', press: { key: 'Enter' }, view: 'show' }],
   },
   {
     group: 'Map',

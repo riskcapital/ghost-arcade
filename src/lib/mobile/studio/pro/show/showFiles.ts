@@ -30,8 +30,10 @@ const memory = new Map<string, { stored: StoredShow; loaded: LoadedShow; urls: M
 
 /** The URL the web layer loads a package file from. */
 export function showMediaUrl(folder: string, path: string): string {
-  if (native()) return `ghostcapture://show/${encodeURIComponent(folder)}/${path}`;
-  return memory.get(folder)?.urls.get(path) ?? '';
+  // A show read in memory (the browser, or the sample in the app) has blob URLs; the app's own shows its scheme.
+  const own = memory.get(folder)?.urls.get(path);
+  if (own || !native()) return own ?? '';
+  return `ghostcapture://show/${encodeURIComponent(folder)}/${path}`;
 }
 
 /** Called when a show arrives from outside (AirDrop, Files, a drive). */
@@ -43,7 +45,7 @@ export async function onShowArrived(cb: () => void): Promise<() => void> {
 
 /** A show waiting to be opened (it arrived while the app was closed, or was just picked). */
 export async function waitingShow(): Promise<WaitingShow | null> {
-  if (!native()) return waitingFile ? { name: (waitingFile.name ?? 'Show').replace(/\.ghostshow$/i, ''), file: waitingFile.name ?? 'show.ghostshow', bytes: waitingFile.size } : null;
+  if (!native() || waitingFile) return waitingFile ? { name: (waitingFile.name ?? 'Show').replace(/\.ghostshow$/i, ''), file: waitingFile.name ?? 'show.ghostshow', bytes: waitingFile.size } : null;
   const r = await call<Partial<WaitingShow>>('incoming').catch(() => ({}) as Partial<WaitingShow>);
   return r.file ? (r as WaitingShow) : null;
 }
@@ -73,7 +75,7 @@ export function useBlob(blob: Blob, name: string): WaitingShow {
 
 /** Checks and copies the waiting show into the app. `progress` gets bytes done and the total. */
 export async function importWaiting(progress?: (done: number, total: number) => void): Promise<LoadedShow> {
-  if (native()) {
+  if (native() && !waitingFile) {
     const handle = await listen('importProgress', (d: { done: number; total: number }) => progress?.(d.done, d.total));
     try {
       const r = await call<{ folder: string; manifest: string; show: string; report: string }>('importIncoming');
@@ -96,13 +98,14 @@ export async function importWaiting(progress?: (done: number, total: number) => 
 export async function cancelImport() { if (native()) await call('cancelImport').catch(() => undefined); }
 
 export async function listShows(): Promise<StoredShow[]> {
-  if (!native()) return [...memory.values()].map((m) => m.stored);
+  const inMemory = [...memory.values()].map((m) => m.stored);
+  if (!native()) return inMemory;
   const r = await call<{ shows: StoredShow[] }>('list').catch(() => ({ shows: [] }));
-  return r.shows ?? [];
+  return [...(r.shows ?? []), ...inMemory.filter((m) => !(r.shows ?? []).some((s) => s.folder === m.folder))];
 }
 
 export async function readShow(folder: string): Promise<LoadedShow> {
-  if (!native()) {
+  if (!native() || memory.has(folder)) {
     const m = memory.get(folder);
     if (!m) throw new Error('This show is no longer on this iPad. Open the show file again.');
     return m.loaded;
@@ -112,8 +115,14 @@ export async function readShow(folder: string): Promise<LoadedShow> {
 }
 
 export async function removeShow(folder: string) {
-  if (!native()) { memory.get(folder)?.urls.forEach((u) => URL.revokeObjectURL(u)); memory.delete(folder); return; }
+  if (!native() || memory.has(folder)) { memory.get(folder)?.urls.forEach((u) => URL.revokeObjectURL(u)); memory.delete(folder); return; }
   await call('remove', { folder });
+}
+
+/** Settings → Interface size (the app's page zoom). In a browser, the page is zoomed with CSS. */
+export async function setInterfaceScale(scale: number) {
+  if (native()) { await call('interfaceScale', { scale }).catch(() => undefined); return; }
+  if (typeof document !== 'undefined') document.documentElement.style.setProperty('zoom', scale === 1 ? '' : String(scale));
 }
 
 /** Settings → Orientation lock (the native window follows; in a browser nothing to do). */

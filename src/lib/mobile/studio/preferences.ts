@@ -19,7 +19,14 @@ export type StudioPreferences = {
   coachTrack?: 'mapping';
   /** Where that coach got to, so it picks up there next launch. */
   coachAt?: number;
+  /** Ghost Arcade Pro: keep the app in one orientation (absent: turns every way). */
+  orientationLock?: 'landscape' | 'portrait';
+  /** Ghost Arcade Pro: how large the interface is drawn (absent: 1). */
+  interfaceScale?: number;
 };
+
+/** Interface sizes Settings offers (Ghost Arcade Pro). */
+export const INTERFACE_SCALES = [0.85, 1, 1.15, 1.3] as const;
 
 export const defaultPreferences = (): StudioPreferences => ({ haptics: true, launchOnTouchDown: false, coachDone: false, repairOffered: [] });
 
@@ -36,6 +43,8 @@ export function normalizePreferences(raw: unknown): StudioPreferences {
     repairOffered: Array.isArray(r.repairOffered) ? [...new Set(r.repairOffered.filter((id): id is string => typeof id === 'string'))].slice(-200) : [],
     ...(r.coachTrack === 'mapping' ? { coachTrack: 'mapping' as const } : {}),
     ...(r.coachTrack === 'mapping' && Number.isInteger(r.coachAt) && r.coachAt! > 0 && r.coachAt! < 10 ? { coachAt: r.coachAt } : {}),
+    ...(r.orientationLock === 'landscape' || r.orientationLock === 'portrait' ? { orientationLock: r.orientationLock } : {}),
+    ...((INTERFACE_SCALES as readonly number[]).includes(r.interfaceScale as number) && r.interfaceScale !== 1 ? { interfaceScale: r.interfaceScale } : {}),
   };
 }
 

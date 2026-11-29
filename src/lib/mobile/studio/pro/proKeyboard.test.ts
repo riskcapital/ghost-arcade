@@ -54,9 +54,15 @@ describe('pro keyboard', () => {
   it('switches workspaces with Command-1, 2, 3 and toggles the library with Command-L', () => {
     expect(proCommand(press('1', { metaKey: true }), 'play')).toEqual({ kind: 'view', view: 'map' });
     expect(proCommand(press('2', { metaKey: true }), 'map')).toEqual({ kind: 'view', view: 'play' });
-    expect(proCommand(press('3', { metaKey: true }), 'map')).toEqual({ kind: 'view', view: 'library' });
+    expect(proCommand(press('3', { metaKey: true }), 'map')).toEqual({ kind: 'view', view: 'show' });
     expect(proCommand(press('l', { metaKey: true }), 'map')).toEqual({ kind: 'view', view: 'library' });
     expect(proCommand(press('l', { metaKey: true }), 'library')).toEqual({ kind: 'view', view: 'map' });
+  });
+
+  it('Enter is GO in Show, and nothing elsewhere', () => {
+    expect(proCommand(press('Enter'), 'show')).toEqual({ kind: 'go' });
+    expect(proCommand(press('Enter'), 'map')).toBeNull();
+    expect(proCommand(press('Enter', { target: 'text' }), 'show')).toBeNull();
   });
 
   it('single letters: blackout everywhere, snap, grid and test grid in Map', () => {

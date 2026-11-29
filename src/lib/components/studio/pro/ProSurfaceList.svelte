@@ -9,7 +9,7 @@
   import MapIcon from '../mapping/MapIcon.svelte';
   import AddSurfaceSheet from '../mapping/AddSurfaceSheet.svelte';
   import ProSurfaceThumb from './ProSurfaceThumb.svelte';
-  import { surfaceDetail, surfaceList, MAX_SURFACES } from '../../../mobile/studio/pro/proSurfaces';
+  import { surfaceDetail, surfaceList, maxSurfaces } from '../../../mobile/studio/pro/proSurfaces';
   import type { ProActions, ProState } from './proTypes';
 
   let {
@@ -86,11 +86,11 @@
   </div>
 {/snippet}
 
-{#snippet addButton()}<button class="pro-icon add" class:active={adding} aria-expanded={adding} aria-label="Add surface" disabled={surfaces.length >= MAX_SURFACES} onclick={() => (adding = !adding)}><Icon name="plus" size={18} /></button>{/snippet}
+{#snippet addButton()}<button class="pro-icon add" class:active={adding} aria-expanded={adding} aria-label="Add surface" disabled={surfaces.length >= maxSurfaces()} onclick={() => (adding = !adding)}><Icon name="plus" size={18} /></button>{/snippet}
 
 <Section title="Surfaces" icon="surface" tone="map" class="pro-box pro-surfaces" subtitle={String(surfaces.length)} actions={addButton}
   info="Tap a surface to choose it, then drag its points on the picture. The first in the list is drawn first; Bring forward puts one over the others. Right-click, or touch and hold, for more. Double-click a name to rename it.">
-  {#if adding}<div class="pro-add"><AddSurfaceSheet full={surfaces.length >= MAX_SURFACES} onadd={(kind) => { adding = false; a.addSurface(kind); }} ondraw={() => { adding = false; a.setDraw(true); }} onclose={() => (adding = false)} /></div>{/if}
+  {#if adding}<div class="pro-add"><AddSurfaceSheet full={surfaces.length >= maxSurfaces()} onadd={(kind) => { adding = false; a.addSurface(kind); }} ondraw={() => { adding = false; a.setDraw(true); }} onclose={() => (adding = false)} /></div>{/if}
   {#if s.mapDraw}<p class="ga-note" role="status">Trace the outline on the picture. <button class="link" onclick={() => a.setDraw(false)}>Cancel</button></p>{/if}
   {#if !surfaces.length}
     <div class="pro-empty"><MapIcon name="quad" size={26} /><p>No surfaces yet.</p><button class="ga-act" onclick={() => a.addSurface('quad')}><Icon name="plus" size={16} />Add a surface</button></div>

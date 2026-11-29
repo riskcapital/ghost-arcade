@@ -426,12 +426,12 @@ function normalizeMedia(v: unknown, files: Set<string>): IpadMedia | null {
     case 'video': {
       if (!file || !files.has(file)) return null;
       const origin = isObject(v.origin) ? { ...(v.origin.prerendered === true ? { prerendered: true as const } : {}), ...(typeof v.origin.reacted === 'boolean' ? { reacted: v.origin.reacted } : {}), from: text(v.origin.from, '', 120) } : undefined;
-      return withThumb({ id: mid, kind: 'video', name, file, width: int(v.width, 2, 16384, 1920), height: int(v.height, 2, 16384, 1080), fps: num(v.fps, 1, 240, 30),
+      return withThumb({ id: mid, kind: 'video' as const, name, file, width: int(v.width, 2, 16384, 1920), height: int(v.height, 2, 16384, 1080), fps: num(v.fps, 1, 240, 30),
         duration: num(v.duration, 0, TIME_MAX, 0), codec: pick(v.codec, ['hevc', 'h264'] as const, 'h264'), alpha: pick(v.alpha, ['none', 'stacked'] as const, 'none'), ...(origin ? { origin } : {}) });
     }
     case 'image':
       if (!file || !files.has(file)) return null;
-      return withThumb({ id: mid, kind: 'image', name, file, width: int(v.width, 1, 16384, 1024), height: int(v.height, 1, 16384, 1024), alpha: v.alpha === true });
+      return withThumb({ id: mid, kind: 'image' as const, name, file, width: int(v.width, 1, 16384, 1024), height: int(v.height, 1, 16384, 1024), alpha: v.alpha === true });
     case 'shader': {
       if (!file || !files.has(file)) return null;
       const lib = typeof v.libraryPath === 'string' && /^[A-Za-z0-9 _./-]{1,160}$/.test(v.libraryPath) && !v.libraryPath.includes('..') ? v.libraryPath : undefined;

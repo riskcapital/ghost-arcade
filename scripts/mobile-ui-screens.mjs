@@ -78,4 +78,19 @@ export const PRO_SCREENS = {
     await proSide(page, 'Sources');
     await page.locator('.pro-left').getByRole('tab', { name: /Audio voices/ }).click();
   },
+  'pro-show': async (page) => tap(page, 'Show'),
+  // Open a desktop show: the sample, checked, on its report.
+  'pro-show-report': async (page) => {
+    await tap(page, 'Show');
+    await tap(page, 'Try the sample show');
+    await page.locator('[data-check]').click();
+    await page.locator('[data-open-show]:not([disabled])').waitFor();
+  },
+  'pro-show-running': async (page) => {
+    await tap(page, 'Show');
+    await tap(page, 'Try the sample show');
+    await page.locator('[data-check]').click();
+    await page.locator('[data-open-show]:not([disabled])').click();
+    await page.locator('[data-go]').click();
+  },
 };

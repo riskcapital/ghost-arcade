@@ -3,12 +3,13 @@
  * edits the keyboard and the context menu make. Built on the 1.2 mapping functions, so a surface
  * edited here is the same as one edited on the iPhone.
  */
-import type { Point, Surface } from '../model';
+import { maxSurfaces, type Point, type Surface } from '../model';
 import { duplicateSurface, nudge, pointAt, pruneWelds, reorderSurfaces, weldCount } from '../mapping/edit';
 import { kindLabel } from '../mapping/surfaceKinds';
 
-/** Surfaces in one set (model.ts keeps 16). */
+/** Surfaces in one set: 16, or the device tier's limit in Ghost Arcade Pro (model.ts maxSurfaces). */
 export const MAX_SURFACES = 16;
+export { maxSurfaces };
 
 export type SurfaceListEntry =
   | { kind: 'surface'; index: number }
@@ -53,7 +54,7 @@ export function surfaceDetail(surfaces: Surface[], index: number): string {
 /** A copy of the surface just above it in the list, selected. Null when the set is full. */
 export function duplicateAt(surfaces: Surface[], index: number): { surfaces: Surface[]; index: number } | null {
   const s = surfaces[index];
-  if (!s || surfaces.length >= MAX_SURFACES) return null;
+  if (!s || surfaces.length >= maxSurfaces()) return null;
   const next = [...surfaces.slice(0, index + 1), duplicateSurface(s), ...surfaces.slice(index + 1)];
   return { surfaces: next, index: index + 1 };
 }

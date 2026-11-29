@@ -293,6 +293,7 @@ public final class ShowPackagePlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPic
         CAPPluginMethod(name: "read", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "remove", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "orientation", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "interfaceScale", returnType: CAPPluginReturnPromise),
     ]
     private var observer: NSObjectProtocol?
     private var pickCall: CAPPluginCall?
@@ -387,6 +388,14 @@ public final class ShowPackagePlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPic
             }
             call.resolve()
         }
+    }
+}
+
+extension ShowPackagePlugin {
+    /// Settings → Interface size: the whole page laid out larger or smaller, as page zoom does.
+    @objc func interfaceScale(_ call: CAPPluginCall) {
+        let scale = min(1.4, max(0.7, call.getDouble("scale") ?? 1))
+        DispatchQueue.main.async { self.bridge?.webView?.pageZoom = CGFloat(scale); call.resolve() }
     }
 }
 

@@ -143,7 +143,16 @@ public final class StudioCapturePlugin: CAPPlugin, CAPBridgedPlugin {
         let configure = { StudioLiveCapture.shared.configure(sources) { error in if let error = error { call.reject(error.localizedDescription) } else { call.resolve() } } }
         if sources.isEmpty { configure() } else { permission(call, presents: false, then: configure) }
     }
-    @objc func capabilities(_ call:CAPPluginCall){call.resolve(["lidar":ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth),"dualCamera":AVCaptureMultiCamSession.isMultiCamSupported,"platform":"ios","memoryGB":Double(ProcessInfo.processInfo.physicalMemory)/1_073_741_824,"cores":ProcessInfo.processInfo.activeProcessorCount])}
+    @objc func capabilities(_ call:CAPPluginCall){
+        var out:[String:Any]=["lidar":ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth),"dualCamera":AVCaptureMultiCamSession.isMultiCamSupported,"platform":"ios","memoryGB":Double(ProcessInfo.processInfo.physicalMemory)/1_073_741_824,"cores":ProcessInfo.processInfo.activeProcessorCount]
+        #if GHOST_PRO
+        // The model identifier (iPad8,1 is the A12X iPad Pro): Ghost Arcade Pro ranks the device by its chip.
+        var info = utsname(); uname(&info)
+        let machine = withUnsafeBytes(of: &info.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        out["machine"] = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] ?? machine
+        #endif
+        call.resolve(out)
+    }
     /// iPhone turns sideways only while the Map workspace is open; leaving it brings the app back upright.
     @objc func mappingRotation(_ call:CAPPluginCall){
         let allow=call.getBool("allow") ?? false

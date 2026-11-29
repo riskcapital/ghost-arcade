@@ -9,7 +9,7 @@ import { openShowPackage } from './showPackage';
 import { readZipEntries, writeStoredZip } from './storedZip';
 
 /** The desktop holds the same file: change this value on both sides together. */
-const SCHEMA_SHA256 = '98b5da06368bac2227e99029745167b979aae2d452bd7d696947f79796764445';
+const SCHEMA_SHA256 = 'df58fb899116fc0ae6d8516f30cbafa275871f5b3afc22b5da50f7eba7a1ae03';
 
 const blob = (bytes: Uint8Array) => new Blob([bytes as BlobPart]);
 

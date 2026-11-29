@@ -62,6 +62,8 @@ export type ProState = {
   surfacePlan: SurfaceClipPlan;
   capNotice: string;
   tier: DeviceTier;
+  /** The chip, when the device says which (Ghost Arcade Pro: "A12X"). */
+  chip: string;
   libraryShaders: MobileShader[];
   stageShown: string;
   visualsDown: boolean;
@@ -88,6 +90,8 @@ export type ProState = {
 };
 
 export type ProActions = {
+  /** Open a set made outside the set list (a desktop show's map). False when there is no room. */
+  openSet: (set: Show) => Promise<boolean>;
   /** Which part of the studio is in front, for the engine's editor-only views. */
   setView: (view: 'map' | 'play' | 'library') => void;
   selectSurface: (index: number, point?: number, selection?: number[]) => void;

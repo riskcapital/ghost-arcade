@@ -7,7 +7,7 @@
  * program with sections (through, hold, vamp, jump), per-surface segments with fades, an opacity
  * envelope, cues, and a pre-flight report with one item in each category.
  */
-import type { IpadReportItem, IpadShow, IpadShowManifest } from './ipadShowSchema';
+import type { IpadReportItem, IpadShow, IpadShowManifest, IpadSurfaceState } from './ipadShowSchema';
 import { sha256Of, writeStoredZip } from './storedZip';
 
 const SHADER = (name: string) => `/*{"DESCRIPTION":"${name}","INPUTS":[{"NAME":"speed","TYPE":"float","DEFAULT":1,"MIN":0,"MAX":4}]}*/
@@ -39,7 +39,7 @@ export function sampleShow(): IpadShow {
       transition: { style: 'dissolve', duration: 1 } },
     { id: 'p-outro', name: 'Outro', states: [state('left-wall', 'coral', 0.3), state('centre', 'lumen'), state('right-wall', 'coral', 0.3), state('floor', null)] },
   ];
-  const seg = (start: number, end: number, s: ReturnType<typeof state>, fade = 0) => ({ start, end, state: s, mediaIn: 0, rate: 1, endBehaviour: 'loop' as const, fadeIn: fade, fadeOut: fade });
+  const seg = (start: number, end: number, s: IpadSurfaceState, fade = 0) => ({ start, end, state: s, mediaIn: 0, rate: 1, endBehaviour: 'loop' as const, fadeIn: fade, fadeOut: fade });
   const tracks = surfaces.map((sf) => ({
     surface: sf.id,
     segments: presets.map((p, i) => seg([0, 40, 90][i], [40, 90, 120][i], p.states.find((x) => x.surface === sf.id)!, i ? 1 : 0)).filter((g) => g.state.content),

@@ -1,4 +1,4 @@
-export type CaptureCapabilities = { lidar: boolean; dualCamera: boolean; platform: string; /** Device memory, from app 1.2. */ memoryGB?: number; cores?: number };
+export type CaptureCapabilities = { lidar: boolean; dualCamera: boolean; platform: string; /** Device memory, from app 1.2. */ memoryGB?: number; cores?: number; /** Model identifier, Ghost Arcade Pro only (iPad8,1). */ machine?: string };
 export type SavedScan = { id: string; name: string; points: number; bytes: number; created: string; mode: string; url: string; thumbnail: string; file?: string; preset?: string; voxelMm?: number; sizeM?: [number, number, number]; cropped?: boolean };
 export type CameraShot = { name: string; url: string };
 type CaptureBridge = { getPlatform?:()=>string; nativePromise?:(plugin:string,method:string,args:Record<string,unknown>)=>Promise<unknown>; convertFileSrc?:(url:string)=>string };
