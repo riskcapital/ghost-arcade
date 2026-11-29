@@ -21,6 +21,8 @@ export type StudioPreferences = {
   coachAt?: number;
   /** Ghost Arcade Pro: how large the interface is drawn (absent: 1). */
   interfaceScale?: number;
+  /** Ghost Arcade Pro: the status bar (clock, battery) hidden. */
+  statusBarHidden?: boolean;
 };
 
 /** Interface sizes Settings offers (Ghost Arcade Pro). */
@@ -42,6 +44,7 @@ export function normalizePreferences(raw: unknown): StudioPreferences {
     ...(r.coachTrack === 'mapping' ? { coachTrack: 'mapping' as const } : {}),
     ...(r.coachTrack === 'mapping' && Number.isInteger(r.coachAt) && r.coachAt! > 0 && r.coachAt! < 10 ? { coachAt: r.coachAt } : {}),
     ...((INTERFACE_SCALES as readonly number[]).includes(r.interfaceScale as number) && r.interfaceScale !== 1 ? { interfaceScale: r.interfaceScale } : {}),
+    ...(r.statusBarHidden === true ? { statusBarHidden: true } : {}),
   };
 }
 

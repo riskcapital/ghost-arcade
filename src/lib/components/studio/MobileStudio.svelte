@@ -24,7 +24,7 @@
   import {dragReorder} from '../../mobile/studio/reorder';
   import {secondFingerTaps} from '../../mobile/studio/secondFingerTaps';
   import {loadPreferences,savePreferences,isFirstRun,feel,INTERFACE_SCALES,type StudioPreferences} from '../../mobile/studio/preferences';
-  import { setInterfaceScale } from '../../mobile/studio/pro/show/showFiles';
+  import { setInterfaceScale, setStatusBarHidden } from '../../mobile/studio/pro/show/showFiles';
   import {startCoach,coachAfter,coachLaunch,coachSkip,coachSteps,coachStep,type CoachState} from '../../mobile/studio/coach';
   // Choices of this device (haptics, launch on touch-down, hints already seen). Written at once,
   // so "first run" is decided on the first launch only. A first run opens the mapping demo.
@@ -34,11 +34,13 @@
   savePreferences(prefs);
   function setPrefs(patch:Partial<StudioPreferences>){prefs={...prefs,...patch};savePreferences(prefs);}
   /** Ghost Arcade Pro: the interface size from Settings, applied now and at launch. */
-  function setLayoutPrefs(patch:Pick<StudioPreferences,'interfaceScale'>){
+  function setLayoutPrefs(patch:Partial<Pick<StudioPreferences,'interfaceScale'|'statusBarHidden'>>){
     const next={...prefs,...patch};
     if(!next.interfaceScale||next.interfaceScale===1)delete next.interfaceScale;
+    if(!next.statusBarHidden)delete next.statusBarHidden;
     prefs=next;savePreferences(prefs);
     void setInterfaceScale(prefs.interfaceScale??1);
+    void setStatusBarHidden(!!prefs.statusBarHidden);
   }
   let coach:CoachState=prefs.coachTrack==='mapping'?{...startCoach('mapping'),step:prefs.coachAt??0}:startCoach();
   function coachMove(next:CoachState){
@@ -1589,6 +1591,7 @@
   };
   onMount(() => {
     if(EDITION==='ipad-pro'&&prefs.interfaceScale)void setInterfaceScale(prefs.interfaceScale);
+    if(EDITION==='ipad-pro'&&prefs.statusBarHidden)void setStatusBarHidden(true);
     if(hasNativeLive())void captureCapabilities().then(c=>{lidar=!!c.lidar;setSurfaceCap({memoryGB:c.memoryGB,cores:c.cores,machine:c.machine});}).catch(()=>lidar=false);
     else setSurfaceCap({cores:navigator.hardwareConcurrency});
     const stopLayout=watchLayout(info=>{layoutInfo=info;if(info.mixer==='docked')mixerOpen=false;});
@@ -2420,6 +2423,8 @@
       <div class="feel-card" role="group" aria-label="Screen">
         <div class="pref-row"><span><strong>Interface size</strong><small>Draws every control smaller or larger. The picture keeps its resolution.</small></span>
           <div class="segmented" role="group" aria-label="Interface size" data-pref-scale>{#each INTERFACE_SCALES as k}<button class:active={(prefs.interfaceScale??1)===k} aria-pressed={(prefs.interfaceScale??1)===k} onclick={()=>setLayoutPrefs({interfaceScale:k})}>{Math.round(k*100)}%</button>{/each}</div></div>
+        <div class="pref-row"><span><strong>Status bar</strong><small>Hide the clock and battery for a clean screen on a stand.</small></span>
+          <div class="segmented" role="group" aria-label="Status bar" data-pref-statusbar>{#each [{hidden:false,name:'Show'},{hidden:true,name:'Hide'}] as o}<button class:active={!!prefs.statusBarHidden===o.hidden} aria-pressed={!!prefs.statusBarHidden===o.hidden} onclick={()=>setLayoutPrefs({statusBarHidden:o.hidden})}>{o.name}</button>{/each}</div></div>
       </div>
       </Section>{/if}
       <Section plain title="Storage on this device" icon="save" tone="neutral">

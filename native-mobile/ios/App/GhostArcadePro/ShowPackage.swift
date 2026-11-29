@@ -292,6 +292,7 @@ public final class ShowPackagePlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPic
         CAPPluginMethod(name: "list", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "read", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "remove", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "statusBar", returnType: CAPPluginReturnPromise),
     ]
     private var observer: NSObjectProtocol?
     private var pickCall: CAPPluginCall?
@@ -385,4 +386,19 @@ public final class ShowPackagePlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPic
         guard let folder = call.getString("folder") else { call.reject("No show."); return }
         DispatchQueue.global(qos: .userInitiated).async { do { try ShowStore.remove(folder); call.resolve() } catch { call.reject(error.localizedDescription) } }
     }
+
+    /// Settings → Screen → Status bar: hide the clock and battery for a clean screen on a stand.
+    @objc func statusBar(_ call: CAPPluginCall) {
+        let hidden = call.getBool("hidden") ?? false
+        DispatchQueue.main.async {
+            ProStatusBar.hidden = hidden
+            self.bridge?.viewController?.setNeedsStatusBarAppearanceUpdate()
+            call.resolve()
+        }
+    }
+}
+
+/// Whether Ghost Arcade Pro hides the status bar (Settings → Screen); the bridge view controller reads it.
+enum ProStatusBar {
+    static var hidden = false
 }

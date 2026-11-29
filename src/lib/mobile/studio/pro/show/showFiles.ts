@@ -148,3 +148,8 @@ function containerUnitFix(): number {
   box.remove();
   return Number.isFinite(ratio) && ratio > 0 && Math.abs(ratio - 1) > 0.01 ? Math.round((1 / ratio) * 1000) / 1000 : 1;
 }
+
+/** Settings → Screen → Status bar (the app only; a browser has none to hide). */
+export async function setStatusBarHidden(hidden: boolean) {
+  if (native()) await call('statusBar', { hidden }).catch(() => undefined);
+}
