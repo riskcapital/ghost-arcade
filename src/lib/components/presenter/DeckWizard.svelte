@@ -13,6 +13,8 @@
   import { slideThumbPage } from '../../presenter/deckThumbs';
   import { deckFromTemplate } from '../../presenter/deckTemplates';
   import { writeDeckWithAi } from '../../presenter/deckAi';
+  import { planBrief, planDeckWithAi, type DeckPlan, type PlanAnswer } from '../../presenter/deckPlan';
+  import { DECK_LAYOUTS } from '../../presenter/deckLayouts';
   import { templateMode, wizardBase, wizardBrief, wizardDeck, type WizardAnswers } from '../../presenter/deckWizard';
   import { paletteFromSvg } from '../../presenter/deckBrand';
   import { isSvg } from '../../presenter/deckImages';
@@ -84,14 +86,51 @@
     a.colors = [c, ...found.filter((x) => x !== c)].slice(0, 2);
   }
 
+  // AI plans first: the story, the slides, and a few questions. The plan is
+  // the presenter's to change; the deck is built from it only when they say.
+  let plan = $state<DeckPlan | null>(null);
+  let planAnswers = $state<PlanAnswer[]>([]);
+  let busyWith = $state<'plan' | 'build' | null>(null);
+
+  async function makePlan() {
+    error = '';
+    if (!apiKey) { error = 'Add an API key for the AI provider in Settings → AI, or paste an outline instead.'; return; }
+    busy = true; busyWith = 'plan';
+    const answers = $state.snapshot(a) as WizardAnswers;
+    const result = await planDeckWithAi(wizardBrief(answers, template.name), { provider, apiKey, model }, $state.snapshot(planAnswers), plan ? $state.snapshot(plan) : null);
+    busy = false; busyWith = null;
+    if (!result.ok) { error = result.error; return; }
+    // Answers already given stay; new questions are added after them.
+    const answered = planAnswers.filter((x) => x.answer.trim());
+    const known = new Set(answered.map((x) => x.question));
+    planAnswers = [...answered, ...result.plan.questions.filter((q) => !known.has(q)).map((q) => ({ question: q, answer: '' }))];
+    plan = result.plan;
+  }
+  function moveSlide(i: number, by: -1 | 1) {
+    if (!plan) return;
+    const j = i + by;
+    if (j < 0 || j >= plan.slides.length) return;
+    const list = plan.slides.slice();
+    [list[i], list[j]] = [list[j], list[i]];
+    plan.slides = list;
+  }
+  function removeSlide(i: number) {
+    if (plan && plan.slides.length > 1) plan.slides = plan.slides.filter((_s, k) => k !== i);
+  }
+  function addPlanSlide() {
+    if (plan) plan.slides = [...plan.slides.slice(0, -1), { layout: 'bullets', title: 'New slide', points: [], visual: '' }, ...plan.slides.slice(-1)];
+  }
+
   async function create() {
     error = '';
     if (a.content !== 'ai') { onfinish(wizardDeck($state.snapshot(a) as WizardAnswers)); return; }
+    if (!plan) { await makePlan(); return; }
     if (!apiKey) { error = 'Add an API key for the AI provider in Settings → AI, or paste an outline instead.'; return; }
-    busy = true;
+    busy = true; busyWith = 'build';
     const answers = $state.snapshot(a) as WizardAnswers;
-    const result = await writeDeckWithAi(wizardBrief(answers, template.name), wizardBase(answers), { provider, apiKey, model });
-    busy = false;
+    const brief = planBrief(wizardBrief(answers, template.name), $state.snapshot(plan), $state.snapshot(planAnswers));
+    const result = await writeDeckWithAi(brief, wizardBase(answers), { provider, apiKey, model });
+    busy = false; busyWith = null;
     if (!result.ok) { error = result.error; return; }
     onfinish(wizardDeck(answers, result.deck));
   }
@@ -188,7 +227,45 @@
             placeholder={a.content === 'ai'
               ? 'What is it about, who is it for, what should they remember? Paste notes or a document summary.'
               : 'Q4 results\n- For the board, January 2027\nRevenue\n- $14.2M revenue this year, +28% on last year\nBy the numbers\n- 42 new customers\n- 87% renewals\n- 3x pipeline\nWhat we learned\n- Customers want it faster\n- Support load halved'}></textarea>
-          {#if a.content === 'ai'}<p class="dk-muted">Uses {provider === 'claude' ? 'Claude' : 'Gemini'} with your key from Settings → AI.</p>{/if}
+          {#if a.content === 'ai'}<p class="dk-muted">Uses {provider === 'claude' ? 'Claude' : 'Gemini'} with your key from Settings → AI. It plans the slides first, for you to change, then builds them.</p>{/if}
+        {/if}
+        {#if a.content === 'ai' && plan}
+          <div class="wz-plan">
+            {#if plan.story}<p class="wz-story">{plan.story}</p>{/if}
+            {#if planAnswers.length}
+              <h3>A few questions</h3>
+              <p class="dk-muted">Answer any that help, then revise the plan. Or leave them.</p>
+              {#each planAnswers as q, i (q.question)}
+                <label class="dk-stack"><span>{q.question}</span><input bind:value={planAnswers[i].answer} disabled={busy} /></label>
+              {/each}
+            {/if}
+            <h3>The plan · {plan.slides.length} slides</h3>
+            <ol class="wz-plan-list">
+              {#each plan.slides as s, i (i)}
+                <li>
+                  <span class="wz-plan-n">{i + 1}</span>
+                  <div class="wz-plan-body">
+                    <div class="wz-plan-top">
+                      <select bind:value={plan.slides[i].layout} disabled={busy} aria-label="Layout">{#each DECK_LAYOUTS as l (l.id)}<option value={l.id}>{l.name}</option>{/each}</select>
+                      <input bind:value={plan.slides[i].title} disabled={busy} aria-label="Title" />
+                    </div>
+                    {#if s.points.length}<p class="wz-plan-points">{s.points.join(' · ')}</p>{/if}
+                    {#if s.visual}<p class="wz-plan-visual">Shows: {s.visual}</p>{/if}
+                  </div>
+                  <div class="wz-plan-tools">
+                    <button class="dk-link" onclick={() => moveSlide(i, -1)} disabled={busy || i === 0}>Up</button>
+                    <button class="dk-link" onclick={() => moveSlide(i, 1)} disabled={busy || i === plan.slides.length - 1}>Down</button>
+                    <button class="dk-link" onclick={() => removeSlide(i)} disabled={busy || plan.slides.length < 2}>Remove</button>
+                  </div>
+                </li>
+              {/each}
+            </ol>
+            <div class="wz-row">
+              <button class="dk-btn" onclick={addPlanSlide} disabled={busy}>Add a slide</button>
+              <button class="dk-btn" onclick={makePlan} disabled={busy}>{busyWith === 'plan' ? 'Revising…' : 'Revise the plan'}</button>
+              <button class="dk-link" onclick={() => { plan = null; planAnswers = []; }} disabled={busy}>Start the plan over</button>
+            </div>
+          </div>
         {/if}
         <label class="dk-check"><input type="checkbox" bind:checked={a.walkIn} /> Start with a walk-in slide, on screen while people arrive</label>
       {/if}
@@ -200,7 +277,7 @@
       <div class="wz-pframe" style="aspect-ratio:{preview.aspect}">
         {#key preview.page}<iframe title="Preview" sandbox="allow-scripts" srcdoc={preview.page} tabindex="-1"></iframe>{/key}
       </div>
-      <span class="dk-muted">{a.content === 'ai' ? 'AI writes the slides when you create it.' : `${preview.count} slides`}</span>
+      <span class="dk-muted">{a.content === 'ai' ? (plan ? `${plan.slides.length} slides planned` : 'AI plans the slides first, then writes them.') : `${preview.count} slides`}</span>
     </aside>
   </div>
 
@@ -210,7 +287,9 @@
     {#if canNext}
       <button class="dk-btn primary" onclick={() => (step += 1)}>Next</button>
     {:else}
-      <button class="dk-btn primary" onclick={create} disabled={busy}>{busy ? 'Writing…' : 'Create presentation'}</button>
+      <button class="dk-btn primary" onclick={create} disabled={busy}>
+        {#if busyWith === 'plan'}Planning…{:else if busyWith === 'build'}Building the slides…{:else if a.content === 'ai' && !plan}Plan it{:else if a.content === 'ai' && plan}Build {plan.slides.length} slides{:else}Create presentation{/if}
+      </button>
     {/if}
   </footer>
 </div>
@@ -256,4 +335,14 @@
   .wz-main textarea { margin-bottom: 8px; }
   .wz-foot { display: flex; align-items: center; gap: 10px; padding: 12px 20px; border-top: 1px solid var(--ga-line-1, rgba(245, 236, 222, 0.07)); }
   .wz-gap { flex: 1; }
+  .wz-plan { display: flex; flex-direction: column; gap: 10px; margin: 14px 0; padding-top: 14px; border-top: 1px solid var(--ga-line-1, rgba(245, 236, 222, 0.07)); }
+  .wz-plan h3 { margin: 6px 0 0; font-size: var(--ga-text-body, 13px); font-weight: var(--ga-weight-title); color: var(--ga-ink-0, #f2ede4); }
+  .wz-plan p { margin: 0; }
+  .wz-story { color: var(--ga-ink-0, #f2ede4); font-size: 15px; line-height: 1.45; }
+  .wz-plan-list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+  .wz-plan-list li { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 10px; align-items: start; padding: 8px 0; border-bottom: 1px solid var(--ga-line-1, rgba(245, 236, 222, 0.07)); }
+  .wz-plan-n { padding-top: 5px; color: var(--ga-ink-2, #89857e); font-variant-numeric: tabular-nums; }
+  .wz-plan-top { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 8px; }
+  .wz-plan-points, .wz-plan-visual { margin-top: 4px !important; color: var(--ga-ink-2, #89857e); font-size: var(--ga-text-small, 0.92em); line-height: 1.35; }
+  .wz-plan-tools { display: flex; gap: 8px; padding-top: 5px; }
 </style>
