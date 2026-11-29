@@ -65,7 +65,7 @@ pub const NATIVE_GRAPH_INSTRUMENT_SPECS: &[NativeGraphInstrumentSpec] = &[
         id: "light-painting",
         label: "Light Painting",
         shader_source: ShaderSource::Builtin,
-        shader_ids: &["light-painting/render-v8"],
+        shader_ids: &["light-painting/render-v9"],
         features: &[
             "compute_graph_host",
             "compute_graph_render",

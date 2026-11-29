@@ -90,7 +90,7 @@ describe('native Light Painting graph', () => {
   });
 
   it('pins the dedicated render contract', () => {
-    expect(LIGHT_PAINTING_NATIVE_SHADER_ID).toBe('light-painting/render-v8');
+    expect(LIGHT_PAINTING_NATIVE_SHADER_ID).toBe('light-painting/render-v9');
     expect(LIGHT_PAINTING_NATIVE_WGSL).toContain('fn fs_paint');
     expect(LIGHT_PAINTING_NATIVE_WGSL).toContain('fn vs_full');
     expect(LIGHT_PAINTING_NATIVE_WGSL).toContain(
