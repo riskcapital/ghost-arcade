@@ -121,6 +121,18 @@ export type RunnerEvent =
   | { type: 'end'; action: IpadProgram['endAction'] }
   | { type: 'blackout'; on: boolean };
 
+/**
+ * The soundtrack at program time `t`: each audio file's own time, or null where it is silent (before
+ * its start, or after its end once its length is known). Gain above 1 plays at full volume.
+ */
+export function soundtrackAt(program: IpadProgram | null, t: number, lengths: readonly (number | null)[] = []): { index: number; time: number | null; volume: number }[] {
+  return (program?.audio ?? []).map((a, index) => {
+    const local = t - a.start;
+    const length = lengths[index] ?? null;
+    return { index, time: local >= 0 && (length === null || local < length) ? local : null, volume: Math.max(0, Math.min(1, a.gain)) };
+  });
+}
+
 /** One running show. `now` is clock seconds (performance.now() / 1000 in the app). */
 export class ShowRunner {
   readonly program: IpadProgram | null;
@@ -202,6 +214,17 @@ export class ShowRunner {
     this.override = null;
     this.cue = this.lastCueBefore(this.t);
     this.pendingFollow = null;
+  }
+
+  /**
+   * The soundtrack is the clock (I7): ease the show clock toward the audio's position, at most 2 ms a
+   * frame, so pictures never jump. Sections and cues are not reset (it is not a seek).
+   */
+  followClock(audioTime: number) {
+    if (!this.playing || this.holding) return;
+    const d = audioTime - this.t;
+    if (Math.abs(d) > 0.5) return; // a jump is the audio catching up, not the clock
+    this.t = Math.max(0, Math.min(this.duration || 0, this.t + Math.max(-0.002, Math.min(0.002, d * 0.1))));
   }
 
   /** GO: sections first (resume a hold, leave a vamp), then the next cue, then play. */

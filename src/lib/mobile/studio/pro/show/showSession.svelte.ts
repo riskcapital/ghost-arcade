@@ -10,7 +10,7 @@ import { IPAD_TIER_LIMITS, ipadReportText, type IpadReportItem, type IpadTier } 
 import { MOBILE_SHADERS } from '../../../standaloneShaderList';
 import { clipUnavailable, maxSurfaces, type Show, type Surface } from '../../model';
 import { importShow, type ImportedShow, type ImportSummary } from './showImport';
-import { applyFrame, sameSurfaces, ShowRunner, type RunnerEvent } from './showRunner';
+import { soundtrackAt, applyFrame, sameSurfaces, ShowRunner, type RunnerEvent } from './showRunner';
 import { cancelImport, importWaiting, listShows, readShow, removeShow, showMediaUrl, waitingShow, type LoadedShow, type StoredShow, type WaitingShow } from './showFiles';
 
 /** The folder a show id is kept in (ShowPackage.swift folderName). */
@@ -44,6 +44,8 @@ export class ShowSession {
   runner: ShowRunner | null = null;
   private hooks: StudioHooks | null = null;
   private raf = 0;
+  /** The program's audio files (I7), playing from the package in step with the show clock. */
+  private soundtrack: HTMLAudioElement[] = [];
   /** Video lengths by media id, as the engine reports them (for 'hold' and 'stop' segment ends). */
   private lengths = new Map<string, number>();
   private lastUi = 0;
@@ -136,13 +138,21 @@ export class ShowSession {
 
   private load(imported: ImportedShow) {
     this.stop();
+    this.dropSoundtrack();
+    const folder = showFolder(imported.id);
+    this.soundtrack = (imported.show.programs[0]?.audio ?? []).map((a) => {
+      const el = new Audio(showMediaUrl(folder, a.file));
+      el.preload = 'auto';
+      el.crossOrigin = 'anonymous';
+      return el;
+    });
     this.imported = imported;
     this.runner = new ShowRunner(imported.show);
     this.locked = false;
     this.render(performance.now() / 1000);
   }
 
-  close() { this.stop(); this.imported = null; this.runner = null; this.locked = false; }
+  close() { this.stop(); this.dropSoundtrack(); this.imported = null; this.runner = null; this.locked = false; }
 
   // ── Running ──────────────────────────────────────────────────────────────
   private handle(events: RunnerEvent[]) {
@@ -151,10 +161,35 @@ export class ShowSession {
       if (e.type === 'end' && e.action === 'blackout' && this.hooks && !this.hooks.blackout()) this.hooks.setBlackout(true);
     }
   }
+  private dropSoundtrack() {
+    for (const el of this.soundtrack) { el.pause(); el.removeAttribute('src'); el.load(); }
+    this.soundtrack = [];
+  }
+  /**
+   * The soundtrack and the show clock (I7): the first audio file that is playing is the clock (the
+   * runner eases toward it); every file seeks on a jump or a vamp, and pauses on a hold or a stop.
+   */
+  private syncSoundtrack() {
+    const r = this.runner;
+    if (!r || !this.soundtrack.length) return;
+    const running = r.playing && !r.holding;
+    const lengths = this.soundtrack.map((el) => (Number.isFinite(el.duration) ? el.duration : null));
+    let clocked = false;
+    for (const { index, time, volume } of soundtrackAt(r.program, r.t, lengths)) {
+      const el = this.soundtrack[index];
+      if (!el) continue;
+      el.volume = volume;
+      if (time === null || !running) { if (!el.paused) el.pause(); if (time !== null && Math.abs(el.currentTime - time) > 0.05) el.currentTime = time; continue; }
+      if (Math.abs(time - el.currentTime) > 0.5) el.currentTime = time;
+      if (el.paused) { void el.play().catch(() => undefined); continue; }
+      if (!clocked && el.readyState >= 3) { clocked = true; r.followClock(r.t + (el.currentTime - time)); }
+    }
+  }
   /** Hand the engine what the show shows now. */
   private render(now: number) {
     const r = this.runner, i = this.imported, h = this.hooks;
     if (!r || !i || !h) return;
+    this.syncSoundtrack();
     const current = h.surfaces();
     const frame = r.frame(now, (media) => this.lengths.get(media) ?? null);
     const next = applyFrame(current, frame, i.surfaceAt, i.clipOf);

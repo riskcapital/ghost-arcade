@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { normalizeIpadShow, type IpadShowManifest } from '../../../../ipadShow/ipadShowSchema';
 import { sampleReport, sampleShow } from '../../../../ipadShow/sampleShow';
 import { MOBILE_SHADERS } from '../../../standaloneShaderList';
-import { applyFrame, envelopeAt, mediaTimeAt, ShowRunner } from './showRunner';
+import { applyFrame, envelopeAt, mediaTimeAt, ShowRunner, soundtrackAt } from './showRunner';
 import { colorImage, importShow } from './showImport';
 import { barBeatLabel } from './showTempo';
 
@@ -115,6 +115,28 @@ describe('presets on the timeline', () => {
     expect(r.frame(0).get('left-wall')?.state.content).toEqual({ media: 'prism' });
     r.recall('p-outro'); // another preset still takes over
     expect(r.frame(0).get('left-wall')?.state.content).toEqual({ media: 'coral' });
+  });
+});
+
+describe('soundtrack', () => {
+  it('gives each audio file its own time from the show clock, silent outside it', () => {
+    const program = { ...opened().show.programs[0], audio: [{ file: 'media/audio/a.m4a', start: 10, gain: 1.5 }, { file: 'media/audio/b.m4a', start: 0, gain: 0.5 }] };
+    expect(soundtrackAt(program, 4, [null, 3])).toEqual([{ index: 0, time: null, volume: 1 }, { index: 1, time: null, volume: 0.5 }]);
+    expect(soundtrackAt(program, 12.5, [null, 30])).toEqual([{ index: 0, time: 2.5, volume: 1 }, { index: 1, time: 12.5, volume: 0.5 }]);
+    expect(soundtrackAt(null, 5)).toEqual([]);
+  });
+  it('the show clock eases toward the soundtrack, at most 2 ms a frame, and ignores jumps', () => {
+    const r = new ShowRunner(opened().show);
+    r.play(0);
+    r.tick(0.5);
+    const t = r.t;
+    r.followClock(t + 0.1);
+    expect(r.t).toBeCloseTo(t + 0.002, 6);
+    r.followClock(t + 5);
+    expect(r.t).toBeCloseTo(t + 0.002, 6);
+    r.pause();
+    r.followClock(t + 0.1);
+    expect(r.t).toBeCloseTo(t + 0.002, 6);
   });
 });
 
