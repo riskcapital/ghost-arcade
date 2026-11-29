@@ -10195,8 +10195,10 @@ function registerIpcHandlers() {
 
   ipcMain.handle('video_converter_reveal_path', async (_, args = {}) => {
     const filePath = assertAbsolutePath(args.path, 'output path');
+    // Reveal only: openPath on a folder that is really an app bundle
+    // (Something.app) would launch it.
     if (fs.existsSync(filePath)) shell.showItemInFolder(filePath);
-    else shell.openPath(path.dirname(filePath));
+    else if (fs.existsSync(path.dirname(filePath))) shell.showItemInFolder(path.dirname(filePath));
     return { success: true };
   });
 
@@ -10855,7 +10857,7 @@ function registerIpcHandlers() {
   ipcMain.handle('save_automap_diagnostics', (_e, args) => {
     try {
       const stamp = String(args?.stamp ?? '');
-      if (!/^[\w.-]{1,80}$/.test(stamp)) return { success: false, error: 'Invalid run name' };
+      if (!/^[\w.-]{1,80}$/.test(stamp) || /^\.+$/.test(stamp)) return { success: false, error: 'Invalid run name' };
       const dir = path.join(app.getPath('userData'), 'diagnostics', 'automap', stamp);
       fs.mkdirSync(dir, { recursive: true });
       const written = [];
