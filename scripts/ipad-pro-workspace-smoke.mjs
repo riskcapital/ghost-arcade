@@ -238,6 +238,50 @@ try {
   assert.equal(show.clips.find((c) => c.id === show.surfaces[0].clipId)?.name, name);
   await shot('07-library');
 
+  step('Show: open the sample desktop show (file, check, open)');
+  await page.keyboard.press('Meta+3');
+  assert.equal(await page.locator('.pro-studio').getAttribute('data-view'), 'show');
+  await page.getByRole('button', { name: 'Try the sample show' }).click();
+  await page.locator('[data-check]').click();
+  await page.locator('[data-open-show]:not([disabled])').waitFor({ timeout: 15000 });
+  assert.ok((await page.locator('.show-open .items li').count()) >= 4, 'the report lists the desktop items and this iPad\'s');
+  await shot('08-show-report');
+  await page.locator('[data-open-show]').click();
+  await page.locator('.show-open').waitFor({ state: 'detached' });
+  show = await saved();
+  assert.equal(show.name, 'Harbour Hall · Sample');
+  assert.equal(show.surfaces.length, 4);
+  assert.equal(show.bpm, 124, 'the set takes the show\'s tempo');
+
+  step('Enter is GO: the timeline plays and cue 1 fires; a hold waits for GO');
+  await page.locator('.pro-monitor').click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(1200);
+  assert.match(await page.locator('.pro-status').textContent(), /Show running · Cue 1 of 4/);
+  assert.equal(await page.locator('.cue-row.now').getAttribute('data-cue'), '0');
+  // Jump into the Build section (a hold) and let it reach its end.
+  const lanes = await page.locator('.lane-body').boundingBox();
+  await page.mouse.click(lanes.x + lanes.width * (39 / 120), lanes.y + 6);
+  await page.locator('[data-go]').filter({ hasText: 'Resume' }).waitFor({ timeout: 5000 });
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(1500);
+  assert.match(await page.locator('.show-section-chip').textContent(), /Drop/);
+  assert.equal(await page.locator('.cue-row.now').getAttribute('data-cue'), '1', 'the Drop cue fired at its marker');
+  await shot('09-show-running');
+
+  step('a preset by hand, then the lock');
+  await page.locator('.preset-grid button', { hasText: 'Outro' }).click();
+  show = await saved();
+  const lumen = show.clips.find((c) => c.shaderId === 'featured-lumenstrata')?.id;
+  await page.waitForTimeout(700);
+  assert.equal((await page.evaluate(() => document.querySelector('.preset-grid button.active')?.textContent?.trim())), 'Outro');
+  await page.getByRole('button', { name: 'Lock', exact: true }).click();
+  await page.keyboard.press('Meta+1');
+  assert.equal(await page.locator('.pro-studio').getAttribute('data-view'), 'show', 'locked: the workspace stays on Show');
+  assert.ok(await page.locator('.preset-grid button').first().isDisabled());
+  await page.getByRole('button', { name: 'Locked', exact: true }).click();
+  assert.ok(lumen, 'the sample\'s library shader became a clip');
+
   assert.deepEqual(errors, [], 'no errors on the page');
   console.log(`ipad-pro workspace smoke: passed at ${W} × ${H}`);
 } finally {

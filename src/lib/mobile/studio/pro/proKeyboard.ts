@@ -91,7 +91,7 @@ export function proCommand(k: ProKeyPress, view: ProView): ProCommand | null {
   if (key === 'Tab') return view === 'map' ? { kind: 'cycle', step: k.shiftKey ? -1 : 1 } : null;
   if (key === '?') return { kind: 'shortcuts' };
   if (k.shiftKey) return null;
-  if (key === 'Enter') return view === 'show' && k.target !== 'adjust' ? { kind: 'go' } : null;
+  if (key === 'Enter') return view === 'show' ? { kind: 'go' } : null;
   if (key === ' ' || k.key === 'Spacebar') return k.target === 'adjust' ? null : { kind: 'hold' };
   if (key === 'Delete' || key === 'Backspace') return view === 'map' ? { kind: 'delete' } : null;
   if (key === 'b') return { kind: 'blackout' };
