@@ -481,6 +481,7 @@ const SMOKE_3D_DEF: GpuShaderDef = {
 // is no browser renderer. Every look keeps its own controls and palettes
 // (keys prefixed by the look), so switching looks never loses a setting.
 const depthFxLook = (look: string) => ({ showWhen: { look } });
+const DEPTH_FX_FLAT_LOOKS = ['smoke', 'ink', 'plexus', 'kaleido', 'burst', 'arcs', 'echo', 'contour', 'fog', 'ember'];
 const depthFxParamSchema: ParamControl[] = [
   { kind: 'select', key: 'look', label: 'Look', default: 'smoke', options: [
     { value: 'smoke', label: 'Motion Smoke' },
@@ -611,6 +612,15 @@ const depthFxParamSchema: ParamControl[] = [
   { kind: 'slider', key: 'emberSize', label: 'Ember size', min: 0.3, max: 3, step: 0.01, default: 1, ...depthFxLook('ember') },
   { kind: 'slider', key: 'emberLife', label: 'Lifetime', min: 0.3, max: 4, step: 0.01, default: 1.6, ...depthFxLook('ember') },
   { kind: 'slider', key: 'emberBody', label: 'Body points', min: 0, max: 2, step: 0.01, default: 1, ...depthFxLook('ember') },
+  // 3D view for the flat looks (Crystal Mesh and Room Scan have their own
+  // camera): the look is laid over the depth surface and seen from a camera
+  // that swings round the body.
+  { kind: 'toggle', key: 'view3d', label: '3D view', default: false, group: 'Camera', showWhen: { look: DEPTH_FX_FLAT_LOOKS } },
+  { kind: 'slider', key: 'camRelief', label: 'Depth relief', min: 0, max: 1.5, step: 0.01, default: 1, group: 'Camera', showWhen: { look: DEPTH_FX_FLAT_LOOKS, view3d: true } },
+  { kind: 'slider', key: 'camZoom', label: 'Zoom', min: 0.3, max: 4, step: 0.01, default: 1, group: 'Camera', showWhen: { look: DEPTH_FX_FLAT_LOOKS, view3d: true } },
+  { kind: 'slider', key: 'camPitch', label: 'Camera height', min: -60, max: 60, step: 1, default: 8, group: 'Camera', showWhen: { look: DEPTH_FX_FLAT_LOOKS, view3d: true } },
+  { kind: 'slider', key: 'camYaw', label: 'Camera angle', min: -180, max: 180, step: 1, default: 0, group: 'Camera', showWhen: { look: DEPTH_FX_FLAT_LOOKS, view3d: true } },
+  { kind: 'slider', key: 'camSwing', label: 'Camera swing speed', min: -2, max: 2, step: 0.01, default: 0.2, group: 'Camera', showWhen: { look: DEPTH_FX_FLAT_LOOKS, view3d: true } },
   // The Kinect: the body is what is nearer than the learned room, inside
   // the near/far window. Learn with nobody in view.
   { kind: 'toggle', key: 'learnBackground', label: 'Learn background (step out of view first)', default: false, button: true, group: 'Kinect' },

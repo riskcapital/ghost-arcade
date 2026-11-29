@@ -293,7 +293,7 @@
     if (!content) return true;
     for (const [key, expected] of Object.entries(sw)) {
       const actual = content.params[key] ?? (shaderDef as any)?.defaultParams?.[key];
-      if (actual !== expected) return false;
+      if (Array.isArray(expected) ? !expected.includes(actual) : actual !== expected) return false;
     }
     return true;
   }

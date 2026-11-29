@@ -150,3 +150,74 @@ fn scan_world(px: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(in.col.rgb * soft, soft);
 }
 
+
+// ================================================================ 3D view
+// Any 2D look, drawn first into flat_tex, laid over the depth surface and
+// seen from the orbiting camera. q0 relief (0 = a flat card at the body,
+// 1 = true depth), grid of 160 x 120 cells.
+@group(0) @binding(2) var flat_tex: texture_2d<f32>;
+@group(0) @binding(3) var flat_samp: sampler;
+
+struct ReliefOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) shade: f32,
+};
+
+const RW: u32 = 160u;
+const RH: u32 = 120u;
+
+// (z in metres, 1 if the Kinect has a reading there).
+fn relief_z(pd: vec2<f32>) -> vec2<f32> {
+    let plane = uf(46u);
+    let t = depth_texel(vec2<i32>(clamp(pd, vec2<f32>(0.0), vec2<f32>(f32(DW - 1), f32(DH - 1)))));
+    let z = select(plane, t.x, t.w > 0.5);
+    return vec2<f32>(mix(plane, z, q(0u)), t.w);
+}
+
+fn relief_corner(cell: vec2<u32>, k: u32) -> vec2<f32> {
+    var off = array<vec2<u32>, 6>(vec2<u32>(0u, 0u), vec2<u32>(1u, 0u), vec2<u32>(1u, 1u), vec2<u32>(0u, 0u), vec2<u32>(1u, 1u), vec2<u32>(0u, 1u));
+    let c = cell + off[k % 6u];
+    return vec2<f32>(f32(c.x) / f32(RW) * f32(DW), f32(c.y) / f32(RH) * f32(DH));
+}
+
+fn in_picture(pd: vec2<f32>) -> bool {
+    let uv = depth_to_out(pd);
+    return all(uv >= vec2<f32>(-0.002)) && all(uv <= vec2<f32>(1.002));
+}
+
+@vertex fn vs_relief(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> ReliefOut {
+    var o: ReliefOut;
+    let cell = vec2<u32>(ii % RW, ii / RW);
+    let tri = (vi / 3u) * 3u;
+    let pd = relief_corner(cell, vi);
+    let here = relief_z(pd);
+    let c0 = relief_corner(cell, tri);
+    let c1 = relief_corner(cell, tri + 1u);
+    let c2 = relief_corner(cell, tri + 2u);
+    let z0 = relief_z(c0);
+    let z1 = relief_z(c1);
+    let z2 = relief_z(c2);
+    // Hide what the flat picture never showed (cropped to fit the frame);
+    // with relief, also the Kinect's holes and the skin a triangle would
+    // stretch across a depth jump (the body's edge against the wall), so
+    // the body stands free as the camera swings.
+    let span = max(max(z0.x, z1.x), z2.x) - min(min(z0.x, z1.x), z2.x);
+    let holes = min(min(z0.y, z1.y), z2.y) < 0.5;
+    let cut = q(0u) > 0.15 && (span > 0.3 || holes);
+    if (cut || !in_picture(c0) || !in_picture(c1) || !in_picture(c2)) {
+        o.pos = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+        return o;
+    }
+    let z = here.x;
+    let world = vec3<f32>((pd.x - 320.0) * z / FOCAL, -(pd.y - 240.0) * z / FOCAL, z);
+    o.pos = view_proj(world);
+    o.uv = depth_to_out(pd);
+    o.shade = clamp(1.25 - (z - uf(46u)) * 0.25, 0.55, 1.0);
+    return o;
+}
+
+@fragment fn fs_relief(in: ReliefOut) -> @location(0) vec4<f32> {
+    let c = textureSample(flat_tex, flat_samp, in.uv);
+    return vec4<f32>(c.rgb * in.shade, max(c.a, bg_alpha()));
+}

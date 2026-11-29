@@ -103,7 +103,8 @@ export interface GpuShaderQualityApplyResult {
  */
 // Optional visibility predicate. When set, the param is only shown
 // in the UI if EVERY entry in `showWhen` matches the current value
-// of the corresponding key in the layer's params. Used to hide
+// of the corresponding key in the layer's params (an array entry
+// matches any of its values). Used to hide
 // mode-specific params when they don't apply (e.g. only show
 // 'Depth Shift' params when mode === 'depth-shift'). The renderer
 // keeps reading every param from the schema so toggling the mode

@@ -104,7 +104,7 @@ pub(crate) fn buffer_binding(binding: u32, id: &str, kind: NativeComputeBufferBi
     }
 }
 
-fn texture_binding(binding: u32, id: &str) -> NativeComputeGraphBindingSpec {
+pub(crate) fn texture_binding(binding: u32, id: &str) -> NativeComputeGraphBindingSpec {
     NativeComputeGraphBindingSpec {
         binding,
         resource_id: id.to_string(),
@@ -113,7 +113,7 @@ fn texture_binding(binding: u32, id: &str) -> NativeComputeGraphBindingSpec {
     }
 }
 
-fn sampler_binding(binding: u32) -> NativeComputeGraphBindingSpec {
+pub(crate) fn sampler_binding(binding: u32) -> NativeComputeGraphBindingSpec {
     NativeComputeGraphBindingSpec {
         binding,
         resource_id: "source-frame-sampler".to_string(),

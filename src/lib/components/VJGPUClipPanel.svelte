@@ -36,7 +36,7 @@
     if (!showWhen) return true;
     return Object.entries(showWhen).every(([key, expected]) => {
       const actual = content.params[key] ?? shaderDef?.defaultParams[key];
-      return actual === expected;
+      return Array.isArray(expected) ? expected.includes(actual) : actual === expected;
     });
   }
 

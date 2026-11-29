@@ -32,12 +32,13 @@ use std::sync::{Arc, OnceLock};
 
 use serde_json::Value;
 
-use crate::audio_visuals::hdr_post::{buffer_binding, render_plan};
+use crate::audio_visuals::hdr_post::{buffer_binding, render_plan, sampler_binding, texture_binding};
 use crate::audio_visuals::shaders::CoreShader;
 use crate::compute_graph::{
     NativeComputeBufferBindingKind, NativeComputeGraphBindingKind, NativeComputeGraphBindingSpec,
     NativeComputeGraphBufferSpec, NativeComputeGraphPassPlan, NativeComputeGraphRenderBlend,
-    NativeComputeGraphRenderTarget, NativeComputeGraphTextureDimension,
+    NativeComputeGraphRenderTarget, NativeComputeGraphTextureDimension, NativeComputeGraphTextureSpec,
+    NativeGraphTextureFormat,
 };
 use crate::*;
 
@@ -303,7 +304,16 @@ impl App {
         let source_id = graph_layer.source_id.clone();
         let slot = self.assign_source_frame_slot(&source_id)?;
         let seq = self.native_frame_index();
-        let target = || NativeComputeGraphRenderTarget::SourceFrame { source_id: source_id.clone(), slot, seq };
+        // 3D view: the 2D looks draw into a flat texture first, which is then
+        // laid over the depth surface and seen from the orbiting camera.
+        let view3d = !matches!(look, Look::Crystal | Look::Scan) && native_graph_param_bool(params, "view3d", false);
+        let flat_id = id("flat");
+        let frame_target = || NativeComputeGraphRenderTarget::SourceFrame { source_id: source_id.clone(), slot, seq };
+        let target = || if view3d {
+            NativeComputeGraphRenderTarget::GraphTexture { id: flat_id.clone() }
+        } else {
+            frame_target()
+        };
         let depth_binding = NativeComputeGraphBindingSpec {
             binding: 1,
             resource_id: data_id.clone(),
@@ -631,6 +641,47 @@ impl App {
                 renders.push(draw("vs_stars", "fs_dot", 6, STARS, vec![uniform_binding.clone(), parts_ro.clone()]));
             }
         }
+        let mut textures = Vec::new();
+        if view3d {
+            state.orbit += f(params, "camSwing", -2.0, 2.0, 0.2) * dt;
+            u[36] = f(params, "camYaw", -180.0, 180.0, 0.0) + 35.0 * state.orbit.sin();
+            u[37] = f(params, "camPitch", -60.0, 60.0, 8.0);
+            // At zoom 1 and angle 0 the eye sits at the Kinect with its field
+            // of view (cropped like the flat picture), so the 3D view starts
+            // as the flat look and swings from there.
+            let crop = ((4.0 / 3.0) / (width as f32 / height as f32)).min(1.0);
+            u[39] = (2.0 * (240.0f32 / 525.0 * crop).atan()).to_degrees();
+            u[80] = f(params, "camRelief", 0.0, 1.5, 1.0);
+            let want = self.depth_body_centroid(device).unwrap_or([0.0, 0.0, 2.0]);
+            let aim = state.aim.get_or_insert(want);
+            let k = 1.0 - (-dt * 2.5).exp();
+            for i in 0..3 { aim[i] += (want[i] - aim[i]) * k; }
+            // The flat picture is in display orientation; so is the aim.
+            // Orbit round the body, from where the Kinect stands. In the flat
+            // picture the body is off centre, so aim at the centre of the
+            // picture at the body's distance until the camera turns.
+            u[46] = aim[2];
+            u[47] = 0.0;
+            u[48] = 0.0;
+            u[38] = aim[2] / f(params, "camZoom", 0.3, 4.0, 1.0);
+            textures.push(NativeComputeGraphTextureSpec {
+                id: flat_id.clone(), width, height, format: NativeGraphTextureFormat::Rgba16Float, mips: false,
+            });
+            renders.push(render_plan(
+                "depth-fx-3d-clear".to_string(), shader(SHADER_MESH), "vs_full", "fs_clear", frame_target(), true,
+                NativeComputeGraphRenderBlend::Replace, 3, 1,
+                vec![uniform_binding.clone(), depth_binding.clone()],
+            ));
+            let mut relief = render_plan(
+                "depth-fx-3d".to_string(), shader(SHADER_MESH), "vs_relief", "fs_relief", frame_target(), false,
+                NativeComputeGraphRenderBlend::Replace, 6, 160 * 120,
+                vec![uniform_binding.clone(), depth_binding.clone(), texture_binding(2, &flat_id), sampler_binding(3)],
+            );
+            relief.depth_enabled = true;
+            relief.depth_write = true;
+            relief.cache_key = relief.cache_key.replace(":nodepth:", ":depth-write:");
+            renders.push(relief);
+        }
         // Mesh p() slots are p0..p7 = u[24..32]; the scan/crystal use the
         // camera block u[36..40] and grid u[44..46].
         let bytes: Vec<u8> = bytemuck::cast_slice(&u).to_vec();
@@ -654,7 +705,7 @@ impl App {
         Ok((
             NativeGraphLayerState::None,
             NativeGraphFrameJob {
-                textures: Vec::new(),
+                textures,
                 buffers,
                 pass_plans: passes,
                 render_plans: renders,
