@@ -86,11 +86,11 @@ fn swarm_curl(pos: vec2<f32>, seed: f32) -> vec2<f32> {
         v += swarm_curl(a.xy, b.w) * p(1u) * 300.0 * dt();
         v *= pow(0.3, dt());
     } else if (b.x < 1.5) {
-        let tt = depth_texel(vec2<i32>(b.yz));
-        if (tt.y < 0.5) {
+        // Soft test so flicker at the edge of the picture doesn't shed particles.
+        if (depth_soft(b.yz, 2.0).x < 0.3) {
             // The body moved away from this spot: the particle is left behind and spills.
             b.x = 3.0;
-            v = v * 0.3 + (vec2<f32>(rnd(i, 12u), rnd(i, 13u)) - 0.5) * 30.0;
+            v = (vec2<f32>(rnd(i, 12u), rnd(i, 13u)) - 0.5) * 30.0;
         } else {
             let m = depth_soft(b.yz, 3.0).y;
             if (m > 0.12 && rnd(i, 14u) < m * p(2u) * dt() * 6.0) {

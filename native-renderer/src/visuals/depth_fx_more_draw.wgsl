@@ -100,7 +100,8 @@ fn swarm_hue(h: f32) -> vec3<f32> { return 0.5 + 0.5 * cos(6.2831853 * (h + vec3
     let spill = select(0.0, clamp(b.x - 2.0, 0.0, 1.0), b.x >= 2.0);
     let pulse = 1.0 + 0.35 * trip * sin(time() * 2.3 + b.w * 50.0) + audio_level() * 0.4;
     let w = 1.3 * p(3u) * depth_px_scale() * 0.6 * pulse * select(1.0, 1.0 + spill * 0.8, b.x >= 2.0);
-    let len = w + speed * 0.025 * p(4u);
+    // Particles flying back to the body stay short and dim; only spills streak.
+    let len = w + min(speed * 0.025 * p(4u), w * select(1.5, 8.0, b.x >= 2.0));
     let pix = c + dir * k.x * len + vec2<f32>(-dir.y, dir.x) * k.y * w;
     o.pos = vec4<f32>(uv_to_clip(pix / out_size()), 0.0, 1.0);
     o.local = k;
@@ -119,6 +120,7 @@ fn swarm_hue(h: f32) -> vec3<f32> { return 0.5 + 0.5 * cos(6.2831853 * (h + vec3
         let bands = 0.5 + 0.5 * sin(z * 14.0 - time() * 2.0 * trip + a.y * 0.02 * trip);
         let base = mix(pal_mid(), pal_mid() * swarm_hue(hue_base + z * 0.6) * 1.6, clamp(trip, 0.0, 1.0));
         col = base * lit * (0.28 + 0.12 * bands * trip) + mix(pal_fringe(), pal_extra(), bands * trip) * rim * 0.75;
+        col *= 1.0 - smoothstep(4.0, 30.0, length(b.yz - a.xy)) * 0.85;
     } else if (b.x >= 2.0) {
         let h = hue_base + (1.0 - spill) * 0.7 * trip;
         let tint = mix(mix(pal_extra(), pal_fringe(), spill), swarm_hue(h) * 1.5, clamp(trip * 0.8, 0.0, 1.0));
