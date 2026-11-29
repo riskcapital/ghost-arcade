@@ -30,6 +30,9 @@ final class StudioSceneDelegate: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) { open(URLContexts) }
     private func open(_ contexts: Set<UIOpenURLContext>) {
         for context in contexts where !PairingLinkInbox.receive(context.url) {
+            #if GHOST_PRO
+            if ShowInbox.receive(context.url) { continue }
+            #endif
             _ = ApplicationDelegateProxy.shared.application(UIApplication.shared, open: context.url, options: [:])
         }
     }
@@ -61,7 +64,7 @@ final class OutputSceneDelegate: UIResponder, UIWindowSceneDelegate {
 final class StudioBridgeViewController: CAPBridgeViewController {
     // Capacitor only reads the iPhone orientation list, so iPad is answered here: every orientation.
     // iPhone stays in portrait except while the Map workspace allows landscape.
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { UIDevice.current.userInterfaceIdiom == .pad ? .all : StudioOrientation.phoneMask }
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { UIDevice.current.userInterfaceIdiom == .pad ? StudioOrientation.padMask : StudioOrientation.phoneMask }
 
     private var outputDelegate: OutputUIDelegate?
     private var pairingObserver: NSObjectProtocol?
@@ -75,6 +78,9 @@ final class StudioBridgeViewController: CAPBridgeViewController {
         super.capacitorDidLoad()
         bridge?.registerPluginInstance(StudioCapturePlugin())
         bridge?.registerPluginInstance(StudioOutputPlugin())
+        #if GHOST_PRO
+        bridge?.registerPluginInstance(ShowPackagePlugin())
+        #endif
         guard let webView = webView else { return }
         let delegate = OutputUIDelegate(fallback: webView.uiDelegate)
         outputDelegate = delegate

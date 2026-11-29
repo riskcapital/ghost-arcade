@@ -1,0 +1,122 @@
+/**
+ * Where imported desktop shows live. In Ghost Arcade Pro the native ShowPackage plugin keeps them
+ * in the app's Library (ShowPackage.swift): it opens the file, checks and copies it, and serves its
+ * media at ghostcapture://show/<folder>/<path>. In a browser (development, the checks) a show is
+ * read with the same checks into memory and its media are blob URLs; nothing outlives the page.
+ */
+import { openShowPackage, parseShowTexts, type OpenedShow } from '../../../../ipadShow/showPackage';
+import { isNativePlatform } from '../../nativeShare';
+
+export type StoredShow = { folder: string; name: string; bytes: number; imported: number };
+export type WaitingShow = { name: string; file: string; bytes: number };
+export type LoadedShow = OpenedShow & { folder: string };
+
+type Cap = {
+  nativePromise?: (plugin: string, method: string, args?: unknown) => Promise<any>;
+  registerPlugin?: (name: string) => { addListener: (event: string, cb: (data: any) => void) => Promise<{ remove: () => void }> | { remove: () => void } };
+};
+const cap = (): Cap | undefined => (globalThis as { Capacitor?: Cap }).Capacitor;
+const native = () => isNativePlatform() && !!cap()?.nativePromise;
+const call = <T>(method: string, args: unknown = {}) => cap()!.nativePromise!('ShowPackage', method, args) as Promise<T>;
+let plugin: ReturnType<NonNullable<Cap['registerPlugin']>> | null = null;
+const listen = async (event: string, cb: (data: any) => void) => {
+  plugin ??= cap()?.registerPlugin?.('ShowPackage') ?? null;
+  return plugin ? await plugin.addListener(event, cb) : { remove() {} };
+};
+
+// ── Browser stand-in ─────────────────────────────────────────────────────
+let waitingFile: Blob & { name?: string } | null = null;
+const memory = new Map<string, { stored: StoredShow; loaded: LoadedShow; urls: Map<string, string> }>();
+
+/** The URL the web layer loads a package file from. */
+export function showMediaUrl(folder: string, path: string): string {
+  if (native()) return `ghostcapture://show/${encodeURIComponent(folder)}/${path}`;
+  return memory.get(folder)?.urls.get(path) ?? '';
+}
+
+/** Called when a show arrives from outside (AirDrop, Files, a drive). */
+export async function onShowArrived(cb: () => void): Promise<() => void> {
+  if (!native()) return () => {};
+  const handle = await listen('showArrived', cb);
+  return () => handle.remove();
+}
+
+/** A show waiting to be opened (it arrived while the app was closed, or was just picked). */
+export async function waitingShow(): Promise<WaitingShow | null> {
+  if (!native()) return waitingFile ? { name: (waitingFile.name ?? 'Show').replace(/\.ghostshow$/i, ''), file: waitingFile.name ?? 'show.ghostshow', bytes: waitingFile.size } : null;
+  const r = await call<Partial<WaitingShow>>('incoming').catch(() => ({}) as Partial<WaitingShow>);
+  return r.file ? (r as WaitingShow) : null;
+}
+
+/** Files (or a USB drive, iCloud…) to choose a show; it waits to be opened. */
+export async function pickShow(): Promise<WaitingShow | null> {
+  if (native()) {
+    const r = await call<Partial<WaitingShow>>('pick');
+    return r.file ? (r as WaitingShow) : null;
+  }
+  const file = await new Promise<File | null>((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.ghostshow';
+    input.onchange = () => resolve(input.files?.[0] ?? null);
+    input.oncancel = () => resolve(null);
+    input.click();
+  });
+  return file ? useBlob(file, file.name) : null;
+}
+
+/** The browser build's way in for tests and the sample: a show file's bytes. */
+export function useBlob(blob: Blob, name: string): WaitingShow {
+  waitingFile = Object.assign(blob, { name });
+  return { name: name.replace(/\.ghostshow$/i, ''), file: name, bytes: blob.size };
+}
+
+/** Checks and copies the waiting show into the app. `progress` gets bytes done and the total. */
+export async function importWaiting(progress?: (done: number, total: number) => void): Promise<LoadedShow> {
+  if (native()) {
+    const handle = await listen('importProgress', (d: { done: number; total: number }) => progress?.(d.done, d.total));
+    try {
+      const r = await call<{ folder: string; manifest: string; show: string; report: string }>('importIncoming');
+      return { folder: r.folder, ...parseShowTexts(r.manifest, r.show, r.report || null) };
+    } finally { handle.remove(); }
+  }
+  if (!waitingFile) throw new Error('No show is waiting to be opened.');
+  const file = waitingFile;
+  waitingFile = null;
+  const opened = await openShowPackage(file, progress);
+  const folder = opened.manifest.id.replace(/[^A-Za-z0-9._-]/g, '-');
+  const urls = new Map<string, string>();
+  for (const [name, e] of opened.entries) if (/^(media|thumbs)\//.test(name)) urls.set(name, URL.createObjectURL(file.slice(e.offset, e.offset + e.size, name.endsWith('.mp4') ? 'video/mp4' : name.endsWith('.png') ? 'image/png' : 'image/jpeg')));
+  memory.get(folder)?.urls.forEach((u) => URL.revokeObjectURL(u));
+  const loaded: LoadedShow = { folder, manifest: opened.manifest, show: opened.show, report: opened.report };
+  memory.set(folder, { stored: { folder, name: opened.manifest.name, bytes: opened.manifest.totalBytes, imported: Date.now() }, loaded, urls });
+  return loaded;
+}
+
+export async function cancelImport() { if (native()) await call('cancelImport').catch(() => undefined); }
+
+export async function listShows(): Promise<StoredShow[]> {
+  if (!native()) return [...memory.values()].map((m) => m.stored);
+  const r = await call<{ shows: StoredShow[] }>('list').catch(() => ({ shows: [] }));
+  return r.shows ?? [];
+}
+
+export async function readShow(folder: string): Promise<LoadedShow> {
+  if (!native()) {
+    const m = memory.get(folder);
+    if (!m) throw new Error('This show is no longer on this iPad. Open the show file again.');
+    return m.loaded;
+  }
+  const r = await call<{ folder: string; manifest: string; show: string; report: string }>('read', { folder });
+  return { folder: r.folder, ...parseShowTexts(r.manifest, r.show, r.report || null) };
+}
+
+export async function removeShow(folder: string) {
+  if (!native()) { memory.get(folder)?.urls.forEach((u) => URL.revokeObjectURL(u)); memory.delete(folder); return; }
+  await call('remove', { folder });
+}
+
+/** Settings → Orientation lock (the native window follows; in a browser nothing to do). */
+export async function setOrientationLock(lock: 'any' | 'landscape' | 'portrait') {
+  if (native()) await call('orientation', { lock }).catch(() => undefined);
+}

@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		03E8E33B82536D81AEAE6747 /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30B1FED79650016851F /* Main.storyboard */; };
+		0E7A0C1D0000000000000011 /* ShowPackage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E7A0C1D0000000000000012 /* ShowPackage.swift */; };
 		0E7A0C1D0000000000000001 /* StudioOutputPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E7A0C1D0000000000000002 /* StudioOutputPlugin.swift */; };
 		13D95F550720427A1D4B9869 /* ScanCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000000 /* ScanCore.swift */; };
 		1B827F42E6C5B4237434FD53 /* public in Resources */ = {isa = PBXBuildFile; fileRef = 65788862A1B5A203D3CDBC60 /* public */; };
@@ -103,6 +104,7 @@
 		AF51FD2D460BCFE21FA515B2 /* Pods-App.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-App.release.xcconfig"; path = "Pods/Target Support Files/Pods-App/Pods-App.release.xcconfig"; sourceTree = "<group>"; };
 		B18491F82C127E7E4B2C5381 /* SampleHandler.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SampleHandler.swift; sourceTree = "<group>"; };
 		B20000000000000000000000 /* ScanCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanCore.swift; sourceTree = "<group>"; };
+		0E7A0C1D0000000000000012 /* ShowPackage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShowPackage.swift; sourceTree = "<group>"; };
 		B20000000000000000000001 /* StudioCapturePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioCapturePlugin.swift; sourceTree = "<group>"; };
 		B20000000000000000000002 /* ScanViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanViewController.swift; sourceTree = "<group>"; };
 		B20000000000000000000003 /* DualCameraViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DualCameraViewController.swift; sourceTree = "<group>"; };
@@ -146,6 +148,7 @@
 			isa = PBXGroup;
 			children = (
 				81DCE16A72CF10F8B10A735C /* Info.plist */,
+				0E7A0C1D0000000000000012 /* ShowPackage.swift */,
 				F89F8BBD1B8B04FAB46E3252 /* ProAssets.xcassets */,
 				AEAE3C0D1B7F5A4F92A2B104 /* capacitor.config.json */,
 				42424D17BEE47C7AF13B10E4 /* config.xml */,
@@ -490,6 +493,7 @@
 				13D95F550720427A1D4B9869 /* ScanCore.swift in Sources */,
 				BF110C34F3FB70CDC4C9FA08 /* GhostAudio.swift in Sources */,
 				FE27C93A5AF34C2B55A8492B /* AudioAnalysisCore.swift in Sources */,
+				0E7A0C1D0000000000000011 /* ShowPackage.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -704,6 +708,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = VM2BVNY795;
 				INFOPLIST_FILE = GhostArcadePro/Info.plist;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) GHOST_PRO";
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				MARKETING_VERSION = 1.0;
@@ -751,6 +756,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = VM2BVNY795;
 				INFOPLIST_FILE = GhostArcadePro/Info.plist;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) GHOST_PRO";
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				MARKETING_VERSION = 1.0;
