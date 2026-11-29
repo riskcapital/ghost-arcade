@@ -190,23 +190,28 @@ fn iridescent(h: f32) -> vec3<f32> {
 
 // ---------------------------------------------------------------- Fur
 // p0 length, p1 ruffle on motion, p2 breeze, p3 strands across, p4 thickness,
-// p5 sheen. Each strand is 3 segments, one instance each.
-fn fur_point(base: vec2<f32>, dir: vec2<f32>, bend: vec2<f32>, len: f32, t: f32) -> vec2<f32> {
-    return base + dir * len * t + bend * len * t * t;
+// p5 sheen. A dark undercoat first, then tapered strands, 4 segments each
+// (one instance per segment), gathered into clumps and lit like hair
+// (Kajiya-Kay: diffuse and highlights from the strand's direction).
+const FUR_SEGS: u32 = 4u;
+
+struct FurOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) across: f32,
+    @location(1) tip: f32,
+    @location(2) @interpolate(flat) tangent: vec2<f32>,
+    @location(3) @interpolate(flat) tint: vec4<f32>,
+};
+
+fn fur_hidden() -> FurOut {
+    var o: FurOut;
+    o.pos = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+    o.across = 0.0; o.tip = 0.0; o.tangent = vec2<f32>(0.0); o.tint = vec4<f32>(0.0);
+    return o;
 }
 
-@vertex fn vs_fur(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> QuadOut {
-    let gx = u32(p(3u));
-    let gy = gx * 3u / 4u;
-    let strand = ii / 3u;
-    let seg = ii % 3u;
-    let cell = vec2<u32>(strand % gx, strand / gx);
-    if (cell.y >= gy) { return hidden(); }
-    let cs = vec2<f32>(f32(DW) / f32(gx), f32(DH) / f32(gy));
-    let h = vec2<f32>(hash(strand * 3u + 1u), hash(strand * 3u + 2u));
-    let base = (vec2<f32>(cell) + h) * cs;
-    let t = depth_texel(vec2<i32>(base));
-    if (t.y < 0.5) { return hidden(); }
+// Where a strand grows and which way, for a base point on the body.
+fn fur_dir(base: vec2<f32>, h: vec2<f32>) -> vec3<f32> {
     let r = 5.0;
     let ml = depth_soft(base + vec2<f32>(-r, 0.0), 2.0).x;
     let mr = depth_soft(base + vec2<f32>(r, 0.0), 2.0).x;
@@ -215,36 +220,102 @@ fn fur_point(base: vec2<f32>, dir: vec2<f32>, bend: vec2<f32>, len: f32, t: f32)
     let grad = vec2<f32>(mr - ml, md - mu);
     let edge = clamp(length(grad) * 2.0, 0.0, 1.0);
     let out = select(vec2<f32>(0.0, 1.0), -grad / max(length(grad), 1e-3), length(grad) > 0.02);
-    let rnd = (h - 0.5) * 0.9;
-    let dir = normalize(mix(vec2<f32>(0.0, 1.0) + rnd, out + rnd * 0.4, edge * 0.8 + 0.2));
+    // Inside the body fur lies down and away from the middle, like a coat.
+    let side = clamp((base.x - tracked_px(0u).x) / 80.0, -1.0, 1.0);
+    let lay = normalize(vec2<f32>(side * 0.45 + (h.x - 0.5) * 0.5, 1.0));
+    return vec3<f32>(normalize(mix(lay, out, edge * 0.75)), edge);
+}
+
+fn fur_point(base: vec2<f32>, dir: vec2<f32>, len: f32, t: f32, pull: vec2<f32>, wave: f32, sway: vec2<f32>) -> vec2<f32> {
+    let n = vec2<f32>(-dir.y, dir.x);
+    return base + dir * len * t
+        + vec2<f32>(0.0, 1.0) * len * 0.35 * t * t        // gravity
+        + pull * t * t                                     // clumping
+        + n * sin(t * 5.0 + wave) * len * 0.05             // a little wave
+        + sway * len * t * t;                              // breeze and ruffle
+}
+
+@vertex fn vs_fur(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> FurOut {
+    let gx = u32(p(3u));
+    let gy = gx * 3u / 4u;
+    let strand = ii / FUR_SEGS;
+    let seg = ii % FUR_SEGS;
+    let cell = vec2<u32>(strand % gx, strand / gx);
+    if (cell.y >= gy) { return fur_hidden(); }
+    let cs = vec2<f32>(f32(DW) / f32(gx), f32(DH) / f32(gy));
+    let h = vec2<f32>(hash(strand * 3u + 1u), hash(strand * 3u + 2u));
+    let base = (vec2<f32>(cell) + h) * cs;
+    let t = depth_texel(vec2<i32>(base));
+    if (t.y < 0.5 || depth_soft(base, 1.5).x < 0.6) { return fur_hidden(); }
+    // Clumps: strands in a patch share a direction and their tips meet.
+    let ccell = vec2<i32>(floor(base / 9.0));
+    let ch = vec2<f32>(hash2(ccell), hash2(ccell + vec2<i32>(17, 59)));
+    let clump_base = (vec2<f32>(ccell) + 0.5) * 9.0;
+    let d = fur_dir(base, h);
+    let cd = fur_dir(clump_base, ch);
+    let dir = normalize(mix(d.xy, cd.xy, 0.65));
+    let len = (7.0 + h.y * 5.0 + ch.x * 4.0) * p(0u);
+    let clump_tip = clump_base + cd.xy * len;
+    let pull = (clump_tip - (base + dir * len)) * 0.55;
     let motion = depth_soft(base, 6.0).y;
-    let wind = vec2<f32>(sin(time() * 1.7 + base.y * 0.04 + h.x * 6.0), 0.3) * 0.25 * p(2u)
-        + vec2<f32>(-dir.y, dir.x) * (h.y - 0.5) * 2.0 * motion * p(1u);
-    let len = (6.0 + h.x * 8.0) * p(0u) * (1.0 + motion * p(1u) * 0.5);
-    let t0 = f32(seg) / 3.0;
-    let t1 = f32(seg + 1u) / 3.0;
-    let a = depth_to_out(fur_point(base, dir, wind, len, t0)) * out_size();
-    let b = depth_to_out(fur_point(base, dir, wind, len, t1)) * out_size();
-    let d = b - a;
-    let n = vec2<f32>(-d.y, d.x) / max(length(d), 1e-3);
+    let sway = vec2<f32>(sin(time() * 1.6 + base.y * 0.03 + ch.x * 6.0), 0.15) * 0.18 * p(2u)
+        + vec2<f32>(-dir.y, dir.x) * sin(time() * 11.0 + h.x * 30.0) * motion * 0.5 * p(1u);
+    let wave = h.x * 12.0;
+    let t0 = f32(seg) / f32(FUR_SEGS);
+    let t1 = f32(seg + 1u) / f32(FUR_SEGS);
+    let a = depth_to_out(fur_point(base, dir, len, t0, pull, wave, sway)) * out_size();
+    let b = depth_to_out(fur_point(base, dir, len, t1, pull, wave, sway)) * out_size();
+    let dd = b - a;
+    let tan2 = dd / max(length(dd), 1e-3);
+    let n = vec2<f32>(-tan2.y, tan2.x);
     let k = corner(vi);
-    let w = p(4u) * depth_px_scale() * 0.55 * (1.0 - t0 * 0.6);
+    let tend = select(t0, t1, k.x > 0.0);
+    let w = p(4u) * depth_px_scale() * 0.5 * pow(1.0 - tend, 0.8) + 0.25;
     let pix = select(a, b, k.x > 0.0) + n * k.y * w;
-    var o: QuadOut;
+    var o: FurOut;
     o.pos = vec4<f32>(uv_to_clip(pix / out_size()), 0.0, 1.0);
-    o.local = vec2<f32>(0.0, k.y);
-    let tip = select(t0, t1, k.x > 0.0);
-    let near = clamp(1.6 - t.x * 0.35, 0.3, 1.0);
-    let col = mix(pal_core() * 2.0 + pal_mid() * 0.3, mix(pal_mid(), pal_fringe(), h.x * p(5u)), tip) * near;
-    o.col = vec4<f32>(col * (1.0 + motion), 0.85);
-    o.info = vec4<f32>(0.0);
+    o.across = k.y;
+    o.tip = tend;
+    o.tangent = tan2;
+    let near = clamp(1.5 - t.x * 0.3, 0.45, 1.0);
+    o.tint = vec4<f32>(0.8 + h.x * 0.4, 0.85 + ch.y * 0.3, near, motion);
     return o;
 }
 
-@fragment fn fs_fur(in: QuadOut) -> @location(0) vec4<f32> {
-    let w = 1.0 - abs(in.local.y);
-    let a = in.col.a * w;
-    return vec4<f32>(tone(in.col.rgb * 1.4) * a, a);
+@fragment fn fs_fur(in: FurOut) -> @location(0) vec4<f32> {
+    // Strand direction in 3D: in the picture plane, leaning out of it a little.
+    let tdir = normalize(vec3<f32>(in.tangent.x, -in.tangent.y, 0.45));
+    let l = normalize(vec3<f32>(-0.45, 0.65, 0.6));
+    let v = vec3<f32>(0.0, 0.0, 1.0);
+    let hv = normalize(l + v);
+    let tl = dot(tdir, l);
+    let th1 = dot(tdir, hv);
+    let th2 = dot(tdir, normalize(hv + vec3<f32>(0.0, -0.25, 0.0)));
+    let diff = sqrt(max(1.0 - tl * tl, 0.0));
+    let spec1 = pow(sqrt(max(1.0 - th1 * th1, 0.0)), 90.0);
+    let spec2 = pow(sqrt(max(1.0 - th2 * th2, 0.0)), 24.0);
+    let tint = in.tint.x * in.tint.y;
+    var base = mix(pal_mid(), pal_fringe(), clamp(in.tip * 0.55 * tint, 0.0, 1.0)) * tint;
+    // Roots sit in the shadow of the coat; tips catch the light.
+    let ao = mix(0.18, 1.0, smoothstep(0.0, 0.85, in.tip));
+    var col = base * (0.3 + 0.7 * diff) * ao;
+    col += vec3<f32>(1.0) * spec1 * 0.45 * p(5u) * smoothstep(0.2, 0.8, in.tip);
+    col += base * spec2 * 0.5 * p(5u);
+    col *= in.tint.z * (1.0 + in.tint.w * 0.6);
+    let alpha = (1.0 - in.across * in.across) * (1.0 - pow(in.tip, 5.0)) * 0.95;
+    return vec4<f32>(tone(col * 1.5) * alpha, alpha);
+}
+
+// The undercoat: the body as dense, dark fur, so no gaps show between strands.
+@fragment fn fs_fur_base(in: FullOut) -> @location(0) vec4<f32> {
+    let pd = out_to_depth(in.uv);
+    let m = depth_soft(pd, 2.0).x;
+    let t = depth_texel(vec2<i32>(pd));
+    let streak = fbm2(vec2<f32>(pd.x * 0.35, pd.y * 0.06 - time() * 0.02));
+    let near = clamp(1.5 - t.x * 0.3, 0.45, 1.0);
+    let col = mix(pal_core() * 2.5, pal_mid() * 0.45, streak) * near * m;
+    let a = clamp(m + bg_alpha(), 0.0, 1.0);
+    return vec4<f32>(tone(col * 1.3) + pal_core() * 0.02 * bg_alpha() * (1.0 - m), a);
 }
 
 // ---------------------------------------------------------------- Overgrowth

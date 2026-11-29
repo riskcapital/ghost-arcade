@@ -674,9 +674,9 @@ const depthFxParamSchema: ParamControl[] = [
   { kind: 'slider', key: 'furLength', label: 'Length', min: 0.2, max: 4, step: 0.01, default: 1, ...depthFxLook('fur') },
   { kind: 'slider', key: 'furRuffle', label: 'Ruffle on motion', min: 0, max: 3, step: 0.01, default: 1, ...depthFxLook('fur') },
   { kind: 'slider', key: 'furBreeze', label: 'Breeze', min: 0, max: 3, step: 0.01, default: 0.6, ...depthFxLook('fur') },
-  { kind: 'slider', key: 'furStrands', label: 'Strands across', min: 40, max: 220, step: 1, default: 140, ...depthFxLook('fur') },
+  { kind: 'slider', key: 'furStrands', label: 'Density', min: 60, max: 320, step: 1, default: 220, ...depthFxLook('fur') },
   { kind: 'slider', key: 'furThickness', label: 'Thickness', min: 0.3, max: 3, step: 0.01, default: 1, ...depthFxLook('fur') },
-  { kind: 'slider', key: 'furSheen', label: 'Sheen', min: 0, max: 1, step: 0.01, default: 0.6, ...depthFxLook('fur') },
+  { kind: 'slider', key: 'furSheen', label: 'Sheen', min: 0, max: 2, step: 0.01, default: 1, ...depthFxLook('fur') },
   // Overgrowth
   { kind: 'select', key: 'growthPalette', label: 'Colours', default: 'ivy', ...depthFxLook('growth'), options: [ { value: 'ivy', label: 'Ivy' }, { value: 'coral', label: 'Coral' }, { value: 'glow', label: 'Glow' }, { value: 'autumn', label: 'Autumn' } ] },
   { kind: 'slider', key: 'growthSpeed', label: 'Growth speed', min: 0, max: 4, step: 0.01, default: 1, ...depthFxLook('growth') },

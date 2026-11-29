@@ -804,18 +804,22 @@ impl App {
                 ));
             }
             Look::Fur => {
-                let across = f(params, "furStrands", 40.0, 220.0, 140.0).round();
+                let across = f(params, "furStrands", 60.0, 320.0, 220.0).round();
                 u[24] = f(params, "furLength", 0.2, 4.0, 1.0);
                 u[25] = f(params, "furRuffle", 0.0, 3.0, 1.0);
                 u[26] = f(params, "furBreeze", 0.0, 3.0, 0.6);
                 u[27] = across;
                 u[28] = f(params, "furThickness", 0.3, 3.0, 1.0);
-                u[29] = f(params, "furSheen", 0.0, 1.0, 0.6);
+                u[29] = f(params, "furSheen", 0.0, 2.0, 1.0);
                 let strands = across as u32 * (across as u32 * 3 / 4);
-                renders.push(clear_plan());
+                renders.push(render_plan(
+                    "depth-fx-fur-base".to_string(), shader(SHADER_MORE_DRAW), "vs_full", "fs_fur_base", target(), true,
+                    NativeComputeGraphRenderBlend::Replace, 3, 1,
+                    vec![uniform_binding.clone(), depth_binding.clone()],
+                ));
                 renders.push(render_plan(
                     "depth-fx-fur".to_string(), shader(SHADER_MORE_DRAW), "vs_fur", "fs_fur", target(), false,
-                    NativeComputeGraphRenderBlend::Alpha, 6, strands * 3,
+                    NativeComputeGraphRenderBlend::Alpha, 6, strands * 4,
                     vec![uniform_binding.clone(), depth_binding.clone()],
                 ));
             }
