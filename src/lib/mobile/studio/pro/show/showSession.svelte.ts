@@ -29,6 +29,8 @@ export type StudioHooks = {
   setBlackout: (on: boolean) => void;
   openSet: (set: Show) => Promise<boolean>;
   flash: (message: string) => void;
+  /** Keep a clip's video at a media time; returns its length, or null. */
+  syncMedia?: (clipId: string, seconds: number, playing: boolean) => number | null;
 };
 
 export class ShowSession {
@@ -42,6 +44,8 @@ export class ShowSession {
   runner: ShowRunner | null = null;
   private hooks: StudioHooks | null = null;
   private raf = 0;
+  /** Video lengths by media id, as the engine reports them (for 'hold' and 'stop' segment ends). */
+  private lengths = new Map<string, number>();
   private lastUi = 0;
   /** Shows that were on this iPad before the current check: cancelling never deletes those. */
   private before = new Set<string>();
@@ -152,8 +156,21 @@ export class ShowSession {
     const r = this.runner, i = this.imported, h = this.hooks;
     if (!r || !i || !h) return;
     const current = h.surfaces();
-    const next = applyFrame(current, r.frame(now), i.surfaceAt, i.clipOf);
+    const frame = r.frame(now, (media) => this.lengths.get(media) ?? null);
+    const next = applyFrame(current, frame, i.surfaceAt, i.clipOf);
     if (!sameSurfaces(current, next)) h.apply(next);
+    // Videos follow the timeline (segment media time, holds free-running), one clip at a time.
+    if (!h.syncMedia) return;
+    const synced = new Set<string>();
+    for (const f of frame.values()) {
+      const c = f.state.content;
+      const media = c && 'media' in c ? c.media : null;
+      const clipId = media ? i.clipOf[media] : undefined;
+      if (!media || !clipId || f.mediaTime === null || synced.has(clipId)) continue;
+      synced.add(clipId);
+      const length = h.syncMedia(clipId, f.mediaTime, r.playing || r.holding);
+      if (length !== null) this.lengths.set(media, length);
+    }
   }
   private loop = () => {
     const r = this.runner;
@@ -162,7 +179,7 @@ export class ShowSession {
     this.handle(r.tick(now));
     this.render(now);
     if (now - this.lastUi > 1 / 15 || !r.playing) { this.lastUi = now; this.beat++; }
-    this.raf = r.playing || r.holding ? requestAnimationFrame(this.loop) : 0;
+    this.raf = r.playing || r.holding || r.following ? requestAnimationFrame(this.loop) : 0;
   };
   private kick() { if (!this.raf) this.raf = requestAnimationFrame(this.loop); this.beat++; }
   private stop() { if (this.raf) cancelAnimationFrame(this.raf); this.raf = 0; }

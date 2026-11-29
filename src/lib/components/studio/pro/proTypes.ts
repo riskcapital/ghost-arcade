@@ -92,6 +92,8 @@ export type ProState = {
 export type ProActions = {
   /** Open a set made outside the set list (a desktop show's map). False when there is no room. */
   openSet: (set: Show) => Promise<boolean>;
+  /** A show clip's video kept at the timeline's media time; its length, or null. */
+  syncShowMedia: (clipId: string, seconds: number, playing: boolean) => number | null;
   /** Which part of the studio is in front, for the engine's editor-only views. */
   setView: (view: 'map' | 'play' | 'library') => void;
   selectSurface: (index: number, point?: number, selection?: number[]) => void;

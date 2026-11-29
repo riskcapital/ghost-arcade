@@ -1499,6 +1499,7 @@
   }
   const proActions: ProActions = {
     openSet,
+    syncShowMedia: (clipId, seconds, playing) => engine?.syncVideo(clipId, seconds, playing) ?? null,
     setView: (view) => { tab = view === 'play' ? 'perform' : 'map'; clipControlsOpen = false; mixerOpen = false; },
     selectSurface: (index, point = 0, selection = []) => { selectedSurface = index; selectedPoint = point; mapSelection = selection; },
     mapChange, mapBegin, mapCanvasBegin, mapApply, persist, checkpoint, mapMaskSet,

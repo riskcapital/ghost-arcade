@@ -229,7 +229,8 @@ export class StudioEngine {
         } else {
           const image = new Image();
           p.media = image;
-          if (clip.src) image.crossOrigin = 'anonymous';
+          // Package files need CORS for WebGL; a data URL (a show's colour layer) must not ask for it.
+          if (clip.src && !clip.src.startsWith('data:')) image.crossOrigin = 'anonymous';
           image.src = src;
           await image.decode();
         }
@@ -352,6 +353,28 @@ export class StudioEngine {
     const slot = this.surfaceSlots.get(clipId);
     if (!slot || slot.clipId !== clipId) return [];
     return slot.params.filter(p=>!p.NAME.startsWith('_ghost')&&!(slot.voice!==undefined&&isVoiceDrivenInput(p.NAME)));
+  }
+  /**
+   * Ghost Arcade Pro's show runner: keep a surface clip's video at the timeline's media time. Far off
+   * (over a quarter second, or paused), it seeks; a little off, the rate leans toward the timeline.
+   * Returns the video's length, or null while it has none (not a video, not loaded, over the cap).
+   */
+  syncVideo(clipId: string, seconds: number, playing: boolean): number | null {
+    const slot = this.surfaceSlots.get(clipId);
+    const v = slot && slot.clipId === clipId ? slot.video : undefined;
+    if (!v || !Number.isFinite(v.duration) || v.duration <= 0) return null;
+    const target = ((seconds % v.duration) + v.duration) % v.duration;
+    let diff = target - v.currentTime;
+    if (Math.abs(diff) > v.duration / 2) diff -= Math.sign(diff) * v.duration;
+    if (!playing) {
+      if (!v.paused) v.pause();
+      if (Math.abs(diff) > 0.04) v.currentTime = target;
+      return v.duration;
+    }
+    if (Math.abs(diff) > 0.25) { v.currentTime = target; v.playbackRate = 1; }
+    else v.playbackRate = Math.abs(diff) > 0.08 ? 1 + Math.max(-0.15, Math.min(0.15, diff * 0.8)) : 1;
+    if (v.paused) void v.play().catch(() => undefined);
+    return v.duration;
   }
   videoTime(index: number) {
     const v = this.slots[index].video;

@@ -3,7 +3,7 @@ import { normalizeIpadShow, type IpadShowManifest } from '../../../../ipadShow/i
 import { sampleReport, sampleShow } from '../../../../ipadShow/sampleShow';
 import { MOBILE_SHADERS } from '../../../standaloneShaderList';
 import { applyFrame, envelopeAt, mediaTimeAt, ShowRunner } from './showRunner';
-import { importShow } from './showImport';
+import { colorImage, importShow } from './showImport';
 import { barBeatLabel } from './showTempo';
 
 const manifest = (files: string[]): IpadShowManifest => ({
@@ -22,13 +22,14 @@ describe('show import', () => {
     expect(set.surfaces[1].mode).toBe('mesh');
     expect(set.surfaces[2].shape?.points).toHaveLength(4);
     expect(set.surfaces[3].masks?.[0].kind).toBe('ellipse');
-    expect(set.clips.map((c) => c.shaderId)).toEqual(['featured-lumenstrata', 'featured-prism']);
-    expect(set.surfaces.map((s) => s.enabled)).toEqual([true, true, true, false]); // the floor's colour has no clip
+    expect(set.clips.map((c) => c.shaderId ?? c.kind)).toEqual(['featured-lumenstrata', 'featured-prism', 'image']);
+    expect(set.clips[2]).toMatchObject({ name: 'Coral wash', src: colorImage([1, 0.47, 0.35, 1]) });
+    expect(set.surfaces.map((s) => s.enabled)).toEqual([true, true, true, true]); // the floor's colour plays as an image
     expect(set.showId).toBe('sample-0001');
     expect(summary).toMatchObject({ surfaces: 4, presets: 3, cues: 4, sections: 5, seconds: 120 });
     const codes = imported.report.map((r) => r.code);
     expect(codes).toContain('shader.compile-failed'); // the custom shader with no fallback
-    expect(codes).toContain('content.color');
+    expect(codes).not.toContain('content.color');
     expect(codes).toContain('feature.unknown'); // output-effects
     expect(imported.report.slice(0, 4)).toEqual(sampleReport()); // the desktop's items first
   });
@@ -100,5 +101,76 @@ describe('show runner', () => {
     const tempo = { offset: 0, segments: [{ bar: 1, bpm: 120, beatsPerBar: 4, beatUnit: 4 }] };
     expect(barBeatLabel(tempo, 0)).toBe('1.1.1');
     expect(barBeatLabel(tempo, 2.75)).toBe('2.2.3');
+  });
+});
+
+describe('presets on the timeline', () => {
+  it('a cue recalling the preset the program is already in leaves the timeline segments playing', () => {
+    const show = opened().show;
+    show.programs[0].tracks[0].segments[0].state = { ...show.programs[0].tracks[0].segments[0].state, content: { media: 'prism' } };
+    const r = new ShowRunner(show);
+    r.play(0); // cue 1 at 0:00 recalls Intro, which the program is in
+    expect(r.cue).toBe(0);
+    expect(r.override).toBeNull();
+    expect(r.frame(0).get('left-wall')?.state.content).toEqual({ media: 'prism' });
+    r.recall('p-outro'); // another preset still takes over
+    expect(r.frame(0).get('left-wall')?.state.content).toEqual({ media: 'coral' });
+  });
+});
+
+describe('colour layers', () => {
+  it('become a 2 × 2 PNG of the colour, alpha folded in', () => {
+    const url = colorImage([1, 0.5, 0, 0.5]);
+    expect(url.startsWith('data:image/png;base64,')).toBe(true);
+    const bytes = Uint8Array.from(atob(url.split(',')[1]), (c) => c.charCodeAt(0));
+    const at = bytes.findIndex((_, i) => String.fromCharCode(...bytes.slice(i, i + 4)) === 'IDAT');
+    // One stored deflate block: zlib header (2 bytes), block header (5), then the rows as they are.
+    const raw = bytes.slice(at + 4 + 7, at + 4 + 7 + 14);
+    expect([...raw]).toEqual([0, 128, 64, 0, 128, 64, 0, 0, 128, 64, 0, 128, 64, 0]);
+  });
+});
+
+describe('cue follows', () => {
+  const withFollows = () => {
+    const show = opened().show;
+    show.programs = [];
+    show.cues![0].follow = { mode: 'auto', wait: 2, unit: 'seconds', target: 'next', jumpTo: null };
+    show.cues![1].follow = { mode: 'auto', wait: 4, unit: 'beats', target: 'jump', jumpTo: 'c4' };
+    show.cues![3].follow = { mode: 'go', wait: 0, unit: 'seconds', target: 'loop', jumpTo: null };
+    return new ShowRunner(show);
+  };
+  it('fires an auto follow after its wait, on the clock, with no timeline playing', () => {
+    const r = withFollows();
+    r.go(10);
+    expect(r.cue).toBe(0);
+    expect(r.following).toBe(true);
+    r.tick(11.9);
+    expect(r.cue).toBe(0);
+    r.tick(12);
+    expect(r.cue).toBe(1);
+    // Four beats with no tempo count at 120 bpm: two seconds, then the jump to cue 4.
+    r.tick(13.9);
+    expect(r.cue).toBe(1);
+    r.tick(14);
+    expect(r.cue).toBe(3);
+    expect(r.following).toBe(false);
+    expect(r.blackout).toBe(true);
+  });
+  it('GO takes the follow target: a loop goes back to the first cue', () => {
+    const r = withFollows();
+    r.fireCue(3, 0);
+    expect(r.goLabel()).toBe('Cue 1 Intro');
+    r.go(1);
+    expect(r.cue).toBe(0);
+  });
+  it('a cue fired by hand, a seek or Stop cancels the waiting follow', () => {
+    const r = withFollows();
+    r.go(0);
+    r.fireCue(2, 1);
+    r.tick(5);
+    expect(r.cue).toBe(2);
+    r.go(6);
+    r.stop();
+    expect(r.following).toBe(false);
   });
 });

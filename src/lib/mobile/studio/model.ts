@@ -186,7 +186,7 @@ export function setSurfaceLimit(limit: number) {
   if (EDITION === 'ipad-pro') surfaceLimit = Math.max(16, Math.min(SURFACE_HARD_CAP, Math.floor(limit) || 16));
 }
 /** A clip's file location as saved: only a show package's file (or a page-local blob in the browser build). */
-const clipSrc = (value: unknown) => (EDITION === 'ipad-pro' && typeof value === 'string' && /^(ghostcapture:\/\/show\/|blob:)/.test(value) && value.length < 600 ? value : undefined);
+const clipSrc = (value: unknown) => (EDITION === 'ipad-pro' && typeof value === 'string' && /^(ghostcapture:\/\/show\/|blob:|data:image\/png;base64,)/.test(value) && value.length < 600 ? value : undefined);
 /** A starting set. With `demoBlocks`, the one a person first opens: three full blocks of shaders ready to play. */
 export function defaultShow(demoBlocks=false): Show {
   const featured=['lumenstrata','lumenveil','murmur','prism','pulse','quantumchamber','sentinels','tendril','tide','chrysalis','crystallon','dispersion','drift','aurora','chladniplate'].map(n=>'featured-'+n);

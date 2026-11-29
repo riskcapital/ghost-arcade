@@ -89,6 +89,7 @@
     blackout: () => s.blackout,
     setBlackout: (on) => { if (s.blackout !== on) a.blackout(); },
     openSet: (set) => a.openSet(set),
+    syncMedia: (clipId, seconds, playing) => a.syncShowMedia(clipId, seconds, playing),
     flash: (m) => a.flash(m),
   });
   $effect(() => { ss.tier = s.tier; });
@@ -101,7 +102,7 @@
       await ss.check();
       const checked = ss.opening;
       console.info(`[show auto-open] ${checked?.step === 'error' ? `error: ${checked.message}` : checked?.step ?? 'none'}`);
-      if (await ss.confirmOpening()) { ss.go(); console.info(`[show auto-open] running ${s.show.name} · ${s.show.layers.length} surfaces · ${s.show.bpm} BPM`); }
+      if (await ss.confirmOpening()) { ss.go(); console.info(`[show auto-open] running ${s.show.name} · ${s.show.surfaces.length} surfaces · ${s.show.bpm} BPM`); }
     }
   }
   async function openShowFile() { try { if (await pickShow()) await showWaiting(); } catch (e) { a.flash(e instanceof Error ? e.message : 'The file could not be opened.'); } }

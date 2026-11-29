@@ -24,6 +24,8 @@
   const playing = $derived((ss.beat, r?.playing ?? false));
   const holding = $derived((ss.beat, r?.holding ?? false));
   const cueIndex = $derived((ss.beat, r?.cue ?? -1));
+  /** The cue GO fires next (the last cue's follow target). */
+  const standbyIndex = $derived((ss.beat, r?.standby() ?? -1));
   const cues = $derived(show?.cues ?? []);
   const presetName = (id: string | null | undefined) => show?.presets.find((p) => p.id === id)?.name ?? '';
   const nowPreset = $derived((ss.beat, r?.override ?? r?.presetAt() ?? null));
@@ -64,9 +66,9 @@
     {:else}
       <div class="cue-table" role="table" aria-label="Cue list">
         {#each cues as c, i (c.id)}
-          <button class="cue-row" role="row" class:now={i === cueIndex} class:next={i === cueIndex + 1} disabled={ss.locked} onclick={() => ss.fireCue(i)} data-cue={i}>
+          <button class="cue-row" role="row" class:now={i === cueIndex} class:next={i === standbyIndex && i !== cueIndex} disabled={ss.locked} onclick={() => ss.fireCue(i)} data-cue={i}>
             <span class="num">{c.number || i + 1}</span>
-            <span class="name">{c.name}{#if i === cueIndex}<em class="tag now">Now</em>{:else if i === cueIndex + 1}<em class="tag next">Next</em>{/if}</span>
+            <span class="name">{c.name}{#if i === cueIndex}<em class="tag now">Now</em>{:else if i === standbyIndex}<em class="tag next">Next</em>{/if}</span>
             <span class="does">{does(c)} · {then(c)}</span>
           </button>
         {/each}

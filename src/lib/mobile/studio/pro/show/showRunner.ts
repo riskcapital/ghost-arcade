@@ -12,7 +12,7 @@ import type { IpadCue, IpadEnvelope, IpadProgram, IpadSegment, IpadShow, IpadSur
 import type { BlendMode } from '../../blendModes';
 import type { Surface } from '../../model';
 import { createSectionPlayerState, freeRunOffset, goSections, nextStop, resetSections, stepSections, type SectionPlayerState } from './sectionPlayer';
-import { sectionAt } from './showTempo';
+import { bpmAt, sectionAt } from './showTempo';
 
 /** What one surface shows now. */
 export type SurfaceNow = { state: IpadSurfaceState; opacity: number; mediaTime: number | null };
@@ -136,12 +136,29 @@ export class ShowRunner {
   private sections: SectionPlayerState = createSectionPlayerState();
   private last: number | null = null;
   private presetAtOverride: string | null = null;
+  /** A cue with an auto follow: its target fires by itself at `at` (clock seconds). */
+  private pendingFollow: { at: number; target: number } | null = null;
 
   constructor(readonly show: IpadShow, programIndex = 0) {
     this.program = show.programs[programIndex] ?? null;
   }
 
   get cues(): IpadCue[] { return this.show.cues ?? []; }
+  /** True while an auto follow is waiting to fire (the app keeps ticking). */
+  get following() { return !!this.pendingFollow; }
+  /**
+   * The cue standing by: what the last cue's follow points at (the desktop's cue list: 'next' the cue
+   * below, 'jump' a named cue, 'loop' the first cue, 'end' none). Before any cue, the first.
+   */
+  standby(): number {
+    const cues = this.cues;
+    if (this.cue < 0) return cues.length ? 0 : -1;
+    const f = cues[this.cue]?.follow;
+    if (!f || f.target === 'next') return this.cue + 1 < cues.length ? this.cue + 1 : -1;
+    if (f.target === 'end') return -1;
+    if (f.target === 'loop') return cues.length ? 0 : -1;
+    return cues.findIndex((c) => c.id === f.jumpTo);
+  }
   get duration() { return this.program?.duration ?? 0; }
   /** The preset the program is in at `t` (for "now / next"). */
   presetAt(t = this.t): string | null { return this.program?.presetsAt.find((p) => t >= p.start && t < p.end)?.preset ?? null; }
@@ -159,8 +176,9 @@ export class ShowRunner {
     if (!this.playing && this.program) return 'Play';
     const s = this.section();
     if (s && (s.action === 'vamp' || s.action === 'hold' || s.action === 'live')) return `Leave ${s.name}`;
-    const next = this.cues[this.cue + 1];
-    return next ? `Cue ${next.number || this.cue + 2} ${next.name}` : 'GO';
+    const i = this.standby();
+    const next = this.cues[i];
+    return next ? `Cue ${next.number || i + 1} ${next.name}` : 'GO';
   }
 
   /** Start the program; cues on a marker at the start time fire. */
@@ -177,12 +195,13 @@ export class ShowRunner {
     return events;
   }
   pause() { this.playing = false; this.last = null; }
-  stop() { this.pause(); this.seek(0); this.cue = -1; this.override = null; this.fades = {}; }
+  stop() { this.pause(); this.seek(0); this.cue = -1; this.override = null; this.fades = {}; this.pendingFollow = null; }
   seek(t: number) {
     this.t = Math.max(0, Math.min(this.duration || 0, t));
     if (this.program) resetSections(this.sections, this.program.sections);
     this.override = null;
     this.cue = this.lastCueBefore(this.t);
+    this.pendingFollow = null;
   }
 
   /** GO: sections first (resume a hold, leave a vamp), then the next cue, then play. */
@@ -195,8 +214,8 @@ export class ShowRunner {
       if (r.kind === 'resume') { events.push({ type: 'section', kind: 'resume', name: r.section.name }); this.playing = true; this.last = now; return events; }
       if (r.kind === 'armed' || r.kind === 'vampExit') return events;
     }
-    const next = this.cues[this.cue + 1];
-    return next ? [...events, ...this.fireCue(this.cue + 1, now)] : events;
+    const i = this.standby();
+    return i >= 0 ? [...events, ...this.fireCue(i, now)] : events;
   }
   /** Back: the cue before the one that ran. */
   back(now: number): RunnerEvent[] { return this.cue > 0 ? this.fireCue(this.cue - 1, now) : []; }
@@ -205,6 +224,7 @@ export class ShowRunner {
     const cue = this.cues[index];
     if (!cue) return [];
     this.cue = index;
+    this.pendingFollow = null;
     const events: RunnerEvent[] = [{ type: 'cue', cue }];
     for (const a of cue.actions) {
       if (a.kind === 'preset') this.recall(a.preset);
@@ -219,9 +239,27 @@ export class ShowRunner {
         this.fades[a.surface] = { from, to: a.value, start: now, fade: a.fade };
       }
     }
+    // An auto follow fires its target after the wait; beats count at the tempo when the cue fires.
+    // A zero wait still waits for the next tick, so a loop of zero-wait cues cannot recurse.
+    if (cue.follow.mode === 'auto' && this.cue === index) {
+      const target = this.standby();
+      if (target >= 0) {
+        const bpm = bpmAt(this.program?.tempo ?? null, this.t) || 120;
+        const wait = cue.follow.unit === 'beats' ? (cue.follow.wait * 60) / bpm : cue.follow.wait;
+        this.pendingFollow = { at: now + Math.max(0.01, wait), target };
+      }
+    }
     return events;
   }
-  recall(preset: string) { this.override = preset; this.presetAtOverride = this.presetAt(); }
+  /**
+   * Show a preset until the program moves into another one. The preset the program is already in
+   * (a cue on its marker, or a tap on it) leaves the timeline's own segments playing.
+   */
+  recall(preset: string) {
+    if (this.program?.tracks.length && preset === this.presetAt()) { this.override = null; return; }
+    this.override = preset;
+    this.presetAtOverride = this.presetAt();
+  }
 
   private fadeValue(surface: string, now: number) {
     const f = this.fades[surface];
@@ -239,6 +277,9 @@ export class ShowRunner {
   /** Advance the clock to `now`; markers crossed fire their cues. */
   tick(now: number): RunnerEvent[] {
     const events: RunnerEvent[] = [];
+    // Follows run on the clock whether or not the timeline plays (a cue list can run on its own).
+    const f = this.pendingFollow;
+    if (f && now >= f.at) events.push(...this.fireCue(f.target, now));
     if (!this.playing || !this.program || this.last === null) { this.last = this.playing ? now : null; return events; }
     const dt = Math.max(0, Math.min(1, now - this.last));
     this.last = now;

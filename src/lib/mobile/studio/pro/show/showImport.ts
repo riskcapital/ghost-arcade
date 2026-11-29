@@ -45,6 +45,29 @@ export type ImportedShow = {
 
 export type ImportSummary = { surfaces: number; presets: number; cues: number; media: number; programs: string[]; sections: number; seconds: number };
 
+/**
+ * A colour layer as a 2 × 2 PNG data URL, so it plays as an image clip (WebKit will not decode a
+ * BMP). The projector shows black as no light, so alpha is folded into the colour.
+ */
+export function colorImage(rgba: readonly number[]): string {
+  const a = Math.max(0, Math.min(1, rgba[3] ?? 1));
+  const [r, g, b] = [0, 1, 2].map((i) => Math.round(Math.max(0, Math.min(1, rgba[i] ?? 0)) * a * 255));
+  const raw = Uint8Array.from([0, r, g, b, r, g, b, 0, r, g, b, r, g, b]); // two rows, filter 0
+  const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc = (d: Uint8Array) => { let c = 0xffffffff; for (const x of d) c = crcTable[(c ^ x) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const u32 = (n: number) => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+  const chunk = (type: string, data: number[]) => {
+    const body = Uint8Array.from([...type].map((ch) => ch.charCodeAt(0)).concat(data));
+    return [...u32(data.length), ...body, ...u32(crc(body))];
+  };
+  let s1 = 1, s2 = 0;
+  for (const x of raw) { s1 = (s1 + x) % 65521; s2 = (s2 + s1) % 65521; }
+  // zlib header, one stored deflate block, Adler-32.
+  const zlib = [0x78, 0x01, 1, raw.length, 0, ~raw.length & 255, 255, ...raw, ...u32(((s2 << 16) | s1) >>> 0)];
+  const png = [137, 80, 78, 71, 13, 10, 26, 10, ...chunk('IHDR', [...u32(2), ...u32(2), 8, 2, 0, 0, 0]), ...chunk('IDAT', zlib), ...chunk('IEND', [])];
+  return `data:image/png;base64,${btoa(String.fromCharCode(...png))}`;
+}
+
 /** Package media → a clip this iPad can play, or why not. */
 function clipFor(m: IpadMedia, ctx: ImportContext, byPath: Map<string, MobileShader>): { clip: Clip } | { item: IpadReportItem } {
   const id = `show-${m.id}`.slice(0, 120);
@@ -61,7 +84,7 @@ function clipFor(m: IpadMedia, ctx: ImportContext, byPath: Map<string, MobileSha
     case 'image':
       return { clip: { id, name: m.name, kind: 'image', src: ctx.mediaUrl(m.file), ...(m.thumb ? { thumbnail: ctx.mediaUrl(m.thumb) } : {}) } };
     case 'color':
-      return { item: { code: 'content.color', category: 'wont-show', subject: m.name } };
+      return { clip: { id, name: m.name, kind: 'image', src: colorImage(m.rgba) } };
     case 'camera':
       return { item: { code: 'content.camera', category: 'looks-different', subject: m.name } };
   }

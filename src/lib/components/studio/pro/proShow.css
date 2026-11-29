@@ -110,8 +110,27 @@
 .pro-studio .show-close { width: 100%; margin-top: 10px; color: var(--ga-ink-1); }
 .show-close small { color: var(--ga-ink-2); }
 
-/* Portrait: the cue list slides in; the run box sits beside the timeline. */
-.pro-studio[data-orient='portrait'][data-view='show'] .pro-inspector > .show-run { grid-column: auto; }
+/* Portrait: the cue list slides in; GO, now and next, and the presets sit in a row right under the
+   program, within reach of a thumb, and the timeline takes the rest. */
+.pro-studio[data-orient='portrait'][data-view='show'] {
+  grid-template-rows: var(--pro-top) auto auto minmax(0, 1fr) var(--pro-status);
+  grid-template-areas: 'top' 'mon' 'insp' 'centre' 'status';
+}
+.pro-studio[data-orient='portrait'][data-view='show'] .pro-inspector {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 1fr);
+  align-items: stretch;
+  gap: var(--pro-gap);
+  max-height: 250px;
+  padding: var(--pro-gap);
+  overflow: hidden;
+  border-top: 0;
+}
+.pro-studio[data-orient='portrait'][data-view='show'] .pro-inspector > .pro-box { min-height: 0; display: flex; flex-direction: column; }
+.pro-studio[data-orient='portrait'][data-view='show'] .pro-inspector > .pro-box > .ga-section-body { flex: 1; min-height: 0; overflow-y: auto; }
+.pro-studio[data-orient='portrait'][data-view='show'] .show-go { min-height: 104px; }
+.pro-studio[data-orient='portrait'][data-view='show'] .show-go strong { font-size: 38px; }
+.pro-studio[data-orient='portrait'][data-view='show'] .pro-centre { padding-top: 0; }
 
 /* ── Open a desktop show ─────────────────────────────────────────────────────────────────────── */
 .show-open {
