@@ -77,7 +77,10 @@ function clipFor(m: IpadMedia, ctx: ImportContext, byPath: Map<string, MobileSha
       const own = m.libraryPath ? byPath.get(m.libraryPath) ?? byPath.get(`ISF/${m.libraryPath.split('/').pop()}`) : undefined;
       if (own && ctx.runnable(own)) return { clip: { id, name: m.name, kind: 'shader', shaderId: own.id, ...(m.kind === 'shader' && m.defaults ? { params: m.defaults } : {}) } };
       if (own) return { item: { code: 'shader.heavy', category: 'limit', subject: m.name, fix: 'pre-render' } };
-      return { item: { code: 'shader.compile-failed', category: 'wont-show', subject: m.name, fix: 'pre-render' } };
+      // The show's own shader: its pre-rendered video when the export carried one (it plays the same on
+      // every iPad), else compiled from the package's file when it plays.
+      if (m.kind !== 'shader' || fallbackOf(m)) return { item: { code: 'shader.compile-failed', category: 'wont-show', subject: m.name, fix: 'pre-render' } };
+      return { clip: { id, name: m.name, kind: 'shader', src: ctx.mediaUrl(m.file), ...(m.defaults ? { params: m.defaults } : {}) } };
     }
     case 'video':
       return { clip: { id, name: m.name, kind: 'video', src: ctx.mediaUrl(m.file), ...(m.thumb ? { thumbnail: ctx.mediaUrl(m.thumb) } : {}) } };

@@ -49,6 +49,12 @@ type Slot = {
 type SlotLook = Pick<Layer, 'params' | 'speed' | 'intensity' | 'effects'>;
 const shaderSources = new Map<string, Promise<string>>();
 /** A library shader's source, fetched once. Also used by the clip picker's preview. */
+/** A show package's shader file, fetched from the package (Ghost Arcade Pro). */
+async function packageShaderSource(clip: Clip) {
+  const r = await fetch(clip.src!);
+  if (!r.ok) throw new Error(`Could not load ${clip.name} from the show.`);
+  return r.text();
+}
 export function shaderSource(id: string) {
   let p = shaderSources.get(id);
   if (!p) {
@@ -179,7 +185,8 @@ export class StudioEngine {
     const p: Prepared = { clip };
     const stale = () => this.dead || s.preparation !== generation;
     try {
-      if (clip.kind === 'shader') p.source = await shaderSource(clip.shaderId!);
+      // A show package's own shader (Ghost Arcade Pro) is compiled from its file; the rest come from the library.
+      if (clip.kind === 'shader') p.source = !clip.shaderId && clip.src ? await packageShaderSource(clip) : await shaderSource(clip.shaderId!);
       if(clip.kind==='depth'||(clip.kind==='camera'&&hasNativeLive())) {
         const kind=clip.kind==='depth'?'depth':clip.facing==='user'?'front':'rear';
         if(s.native&&canReplaceNativeFeed(s.native.kind,kind)){
@@ -259,16 +266,16 @@ export class StudioEngine {
     s.prepared = undefined;
     try {
       if(p.native){s.params=clip.kind==='depth'?depthInputs:[];} else if (p.source) {
-        const shader = findShader(clip.shaderId!)!;
-        await s.renderer.loadShaderSource(p.source, shader.audioNative, shader.audioInject, shader.motion);
+        const shader = clip.shaderId ? findShader(clip.shaderId) : undefined;
+        await s.renderer.loadShaderSource(p.source, shader?.audioNative, shader?.audioInject, shader?.motion);
         if (this.dead || s.generation !== generation) return false;
         if (p.media instanceof HTMLVideoElement) await p.media.play();
         if (this.dead || s.generation !== generation) { this.disposePrepared(p); return false; }
         s.renderer.setShaderImage(p.media ?? null);
         s.params = parseISF(p.source).metadata.INPUTS;
-        s.budget = mobileShaderBudgets[shader.path];
+        s.budget = shader ? mobileShaderBudgets[shader.path] : undefined;
         const follows = s.params.find((input) => input.NAME === 'vxSource');
-        s.voice = shader.voice ? Number(shader.defaults?.vxSource ?? follows?.DEFAULT ?? 0) : undefined;
+        s.voice = shader?.voice ? Number(shader.defaults?.vxSource ?? follows?.DEFAULT ?? 0) : undefined;
       } else if (p.media) {
         if (p.media instanceof HTMLVideoElement) await p.media.play();
         if (this.dead || s.generation !== generation) {

@@ -22,13 +22,15 @@ describe('show import', () => {
     expect(set.surfaces[1].mode).toBe('mesh');
     expect(set.surfaces[2].shape?.points).toHaveLength(4);
     expect(set.surfaces[3].masks?.[0].kind).toBe('ellipse');
-    expect(set.clips.map((c) => c.shaderId ?? c.kind)).toEqual(['featured-lumenstrata', 'featured-prism', 'image']);
-    expect(set.clips[2]).toMatchObject({ name: 'Coral wash', src: colorImage([1, 0.47, 0.35, 1]) });
+    expect(set.clips.map((c) => c.shaderId ?? c.kind)).toEqual(['featured-lumenstrata', 'featured-prism', 'shader', 'image']);
+    // The show's own shader is compiled from the package's file; the colour plays as an image.
+    expect(set.clips[2]).toMatchObject({ name: 'House waves', kind: 'shader', src: 'ghostcapture://show/sample-0001/shaders/custom-waves.fs' });
+    expect(set.clips[3]).toMatchObject({ name: 'Coral wash', src: colorImage([1, 0.47, 0.35, 1]) });
     expect(set.surfaces.map((s) => s.enabled)).toEqual([true, true, true, true]); // the floor's colour plays as an image
     expect(set.showId).toBe('sample-0001');
     expect(summary).toMatchObject({ surfaces: 4, presets: 3, cues: 4, sections: 5, seconds: 120 });
     const codes = imported.report.map((r) => r.code);
-    expect(codes).toContain('shader.compile-failed'); // the custom shader with no fallback
+    expect(codes).not.toContain('shader.compile-failed');
     expect(codes).not.toContain('content.color');
     expect(codes).toContain('feature.unknown'); // output-effects
     expect(imported.report.slice(0, 4)).toEqual(sampleReport()); // the desktop's items first
@@ -92,7 +94,7 @@ describe('show runner', () => {
     expect(frame.get('floor')?.opacity).toBeCloseTo(0.8 * 0.5 * (0.2 + 0.8 * (0.5 / 15)), 5);
     const surfaces = applyFrame(set.surfaces, frame, imported.surfaceAt, imported.clipOf);
     expect(surfaces[0].clipId).toBe(imported.clipOf.prism);
-    expect(surfaces[1].enabled).toBe(false); // the custom shader does not run here
+    expect(surfaces[1].clipId).toBe(imported.clipOf['custom-waves']); // the show's own shader
     r.recall('p-outro');
     expect(applyFrame(set.surfaces, r.frame(0), imported.surfaceAt, imported.clipOf)[1].clipId).toBe(imported.clipOf.lumen);
   });

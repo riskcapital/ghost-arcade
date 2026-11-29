@@ -121,6 +121,8 @@ export const shaderThumbnail = (id: string) => {
 /** True for a saved shader clip this build cannot run: it left the library, was stripped from the mobile release, or costs too much for a phone GPU. */
 export function clipUnavailable(clip: Clip | undefined): boolean {
   if (!clip || clip.kind !== 'shader') return false;
+  // A show package's own shader (Ghost Arcade Pro): it plays from the package, not the library.
+  if (!clip.shaderId && clip.src) return false;
   const shader = MOBILE_SHADERS.find((s) => s.id === clip.shaderId);
   return !shader || mobileHeavyShaderPaths.has(shader.path) || mobileRemovedShaderPaths.has(shader.path);
 }
