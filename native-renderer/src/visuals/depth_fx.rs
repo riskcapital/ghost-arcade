@@ -59,6 +59,7 @@ const PARTS_DRAW: &str = include_str!("depth_fx_parts_draw.wgsl");
 const SCREEN: &str = include_str!("depth_fx_screen.wgsl");
 const MORE_SIM: &str = include_str!("depth_fx_more_sim.wgsl");
 const MORE_DRAW: &str = include_str!("depth_fx_more_draw.wgsl");
+const LIGHT: &str = include_str!("depth_fx_light.wgsl");
 
 pub(crate) const SHADER_SIM: &str = "depth-fx/smoke-sim-v1";
 pub(crate) const SHADER_SMOKE: &str = "depth-fx/smoke-draw-v1";
@@ -68,7 +69,8 @@ pub(crate) const SHADER_PARTS_DRAW: &str = "depth-fx/parts-draw-v1";
 pub(crate) const SHADER_SCREEN: &str = "depth-fx/screen-v1";
 pub(crate) const SHADER_MORE_SIM: &str = "depth-fx/more-sim-v1";
 pub(crate) const SHADER_MORE_DRAW: &str = "depth-fx/more-draw-v1";
-const ALL_SHADERS: [&str; 8] = [SHADER_SIM, SHADER_SMOKE, SHADER_MESH, SHADER_PARTS_SIM, SHADER_PARTS_DRAW, SHADER_SCREEN, SHADER_MORE_SIM, SHADER_MORE_DRAW];
+pub(crate) const SHADER_LIGHT: &str = "depth-fx/light-v1";
+const ALL_SHADERS: [&str; 9] = [SHADER_SIM, SHADER_SMOKE, SHADER_MESH, SHADER_PARTS_SIM, SHADER_PARTS_DRAW, SHADER_SCREEN, SHADER_MORE_SIM, SHADER_MORE_DRAW, SHADER_LIGHT];
 
 const EMBERS: u32 = 12_288;
 const STARS: u32 = 512;
@@ -83,7 +85,7 @@ const SIM_H: u32 = 384;
 const JACOBI: usize = 30;
 
 fn shader(id: &'static str) -> &'static CoreShader {
-    static ALL: OnceLock<[CoreShader; 8]> = OnceLock::new();
+    static ALL: OnceLock<[CoreShader; 9]> = OnceLock::new();
     let build = |id: &'static str, part: &str| {
         let source = format!("{COMMON}\n{part}");
         let hash = crate::stable_hash64(&source);
@@ -92,7 +94,7 @@ fn shader(id: &'static str) -> &'static CoreShader {
     let all = ALL.get_or_init(|| [
         build(SHADER_SIM, SMOKE_SIM), build(SHADER_SMOKE, SMOKE_DRAW), build(SHADER_MESH, MESH),
         build(SHADER_PARTS_SIM, PARTS_SIM), build(SHADER_PARTS_DRAW, PARTS_DRAW), build(SHADER_SCREEN, SCREEN),
-        build(SHADER_MORE_SIM, MORE_SIM), build(SHADER_MORE_DRAW, MORE_DRAW),
+        build(SHADER_MORE_SIM, MORE_SIM), build(SHADER_MORE_DRAW, MORE_DRAW), build(SHADER_LIGHT, LIGHT),
     ]);
     all.iter().find(|s| s.id == id).expect("depth-fx shader")
 }
@@ -382,11 +384,21 @@ impl App {
         let view3d = !matches!(look, Look::Crystal | Look::Scan | Look::Voxels | Look::Cloud)
             && native_graph_param_bool(params, "view3d", false);
         let flat_id = id("flat");
+        // Volumetric light: everything draws into a lit texture first, then a
+        // last pass adds the light shafts on the way to the frame.
+        let vol = native_graph_param_bool(params, "volLight", false);
+        let lit_id = id("lit");
+        let lit_depth_id = id("lit-depth");
         let frame_target = || NativeComputeGraphRenderTarget::SourceFrame { source_id: source_id.clone(), slot, seq };
+        let post_target = || if vol {
+            NativeComputeGraphRenderTarget::GraphTexture { id: lit_id.clone() }
+        } else {
+            frame_target()
+        };
         let target = || if view3d {
             NativeComputeGraphRenderTarget::GraphTexture { id: flat_id.clone() }
         } else {
-            frame_target()
+            post_target()
         };
         let depth_binding = NativeComputeGraphBindingSpec {
             binding: 1,
@@ -930,12 +942,12 @@ impl App {
                 id: flat_id.clone(), width, height, format: NativeGraphTextureFormat::Rgba16Float, mips: false,
             });
             renders.push(render_plan(
-                "depth-fx-3d-clear".to_string(), shader(SHADER_MESH), "vs_full", "fs_clear", frame_target(), true,
+                "depth-fx-3d-clear".to_string(), shader(SHADER_MESH), "vs_full", "fs_clear", post_target(), true,
                 NativeComputeGraphRenderBlend::Replace, 3, 1,
                 vec![uniform_binding.clone(), depth_binding.clone()],
             ));
             let mut relief = render_plan(
-                "depth-fx-3d".to_string(), shader(SHADER_MESH), "vs_relief", "fs_relief", frame_target(), false,
+                "depth-fx-3d".to_string(), shader(SHADER_MESH), "vs_relief", "fs_relief", post_target(), false,
                 NativeComputeGraphRenderBlend::Replace, 6, 160 * 120,
                 vec![uniform_binding.clone(), depth_binding.clone(), texture_binding(2, &flat_id), sampler_binding(3)],
             );
@@ -943,6 +955,39 @@ impl App {
             relief.depth_write = true;
             relief.cache_key = relief.cache_key.replace(":nodepth:", ":depth-write:");
             renders.push(relief);
+        }
+        if vol {
+            let modes = ["behind", "overhead", "leftHand", "rightHand", "fixed"];
+            let mode = params.get("volSource").and_then(Value::as_str).unwrap_or("behind");
+            u[88] = f(params, "volAmount", 0.0, 3.0, 1.0);
+            u[89] = f(params, "volX", 0.0, 1.0, 0.5);
+            u[90] = f(params, "volY", -0.3, 1.0, 0.2);
+            u[91] = f(params, "volReach", 0.1, 1.0, 0.7);
+            u[92] = f(params, "volBacklight", 0.0, 3.0, 1.0);
+            u[93] = modes.iter().position(|m| *m == mode).unwrap_or(0) as f32;
+            // The body mask only lines up with the picture in the flat view.
+            u[94] = (!view3d && !matches!(look, Look::Crystal | Look::Scan | Look::Voxels | Look::Cloud)) as u32 as f32;
+            u[95] = f(params, "volThreshold", 0.0, 1.0, 0.35);
+            u[97] = f(params, "volHaze", 0.0, 1.0, 0.6);
+            u[98] = f(params, "volTint", 0.0, 1.0, 0.5);
+            textures.push(NativeComputeGraphTextureSpec {
+                id: lit_id.clone(), width, height, format: NativeGraphTextureFormat::Rgba16Float, mips: false,
+            });
+            textures.push(NativeComputeGraphTextureSpec {
+                id: lit_depth_id.clone(), width, height, format: NativeGraphTextureFormat::Depth32Float, mips: false,
+            });
+            // Depth-tested passes into the lit texture use its own depth buffer.
+            for plan in renders.iter_mut() {
+                let into_lit = matches!(&plan.target, NativeComputeGraphRenderTarget::GraphTexture { id } if *id == lit_id);
+                if into_lit && plan.depth_enabled {
+                    plan.depth_texture_id = Some(lit_depth_id.clone());
+                }
+            }
+            renders.push(render_plan(
+                "depth-fx-volumetric".to_string(), shader(SHADER_LIGHT), "vs_full", "fs_volumetric", frame_target(), true,
+                NativeComputeGraphRenderBlend::Replace, 3, 1,
+                vec![uniform_binding.clone(), depth_binding.clone(), texture_binding(2, &lit_id), sampler_binding(3)],
+            ));
         }
         // Mesh p() slots are p0..p7 = u[24..32]; the scan/crystal use the
         // camera block u[36..40] and grid u[44..46].

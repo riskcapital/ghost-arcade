@@ -708,6 +708,18 @@ const depthFxParamSchema: ParamControl[] = [
   { kind: 'slider', key: 'camPitch', label: 'Camera height', min: -60, max: 60, step: 1, default: 8, group: 'Camera', showWhen: { look: DEPTH_FX_FLAT_LOOKS, view3d: true } },
   { kind: 'slider', key: 'camYaw', label: 'Camera angle', min: -180, max: 180, step: 1, default: 0, group: 'Camera', showWhen: { look: DEPTH_FX_FLAT_LOOKS, view3d: true } },
   { kind: 'slider', key: 'camSwing', label: 'Camera swing speed', min: -2, max: 2, step: 0.01, default: 0.2, group: 'Camera', showWhen: { look: DEPTH_FX_FLAT_LOOKS, view3d: true } },
+  // Volumetric light for every look: shafts from a light behind or above the
+  // body stream past its edges, and the look's bright parts scatter into beams.
+  { kind: 'toggle', key: 'volLight', label: 'Volumetric light', default: false, group: 'Light' },
+  { kind: 'select', key: 'volSource', label: 'Light from', default: 'behind', group: 'Light', showWhen: { volLight: true }, options: [ { value: 'behind', label: 'Behind the body' }, { value: 'overhead', label: 'Overhead' }, { value: 'leftHand', label: 'Left hand' }, { value: 'rightHand', label: 'Right hand' }, { value: 'fixed', label: 'Fixed point' } ] },
+  { kind: 'slider', key: 'volX', label: 'Light X', min: 0, max: 1, step: 0.01, default: 0.5, group: 'Light', showWhen: { volLight: true, volSource: 'fixed' } },
+  { kind: 'slider', key: 'volY', label: 'Light Y', min: -0.3, max: 1, step: 0.01, default: 0.2, group: 'Light', showWhen: { volLight: true, volSource: 'fixed' } },
+  { kind: 'slider', key: 'volAmount', label: 'Beams', min: 0, max: 3, step: 0.01, default: 1, group: 'Light', showWhen: { volLight: true } },
+  { kind: 'slider', key: 'volBacklight', label: 'Backlight', min: 0, max: 3, step: 0.01, default: 1, group: 'Light', showWhen: { volLight: true } },
+  { kind: 'slider', key: 'volReach', label: 'Beam length', min: 0.1, max: 1, step: 0.01, default: 0.7, group: 'Light', showWhen: { volLight: true } },
+  { kind: 'slider', key: 'volThreshold', label: 'Glow threshold', min: 0, max: 1, step: 0.01, default: 0.35, group: 'Light', showWhen: { volLight: true } },
+  { kind: 'slider', key: 'volHaze', label: 'Haze', min: 0, max: 1, step: 0.01, default: 0.6, group: 'Light', showWhen: { volLight: true } },
+  { kind: 'slider', key: 'volTint', label: 'Light colour', min: 0, max: 1, step: 0.01, default: 0.5, group: 'Light', showWhen: { volLight: true } },
   // The Kinect: the body is what is nearer than the learned room, inside
   // the near/far window. Learn with nobody in view.
   { kind: 'toggle', key: 'learnBackground', label: 'Learn background (step out of view first)', default: false, button: true, group: 'Kinect' },
