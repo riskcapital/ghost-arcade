@@ -6531,12 +6531,15 @@ export class NativeRendererSync {
     textureUploadedSig: string;
     textureSeq: number;
     mesh: Model3DNativeMesh | null;
+    /** Clock of the file's own animation, advanced while it plays. */
+    animTime: number;
+    lastPoseFrame: number;
   }>();
 
   private nativeModel3DStateFor(layerId: string) {
     let state = this.nativeModel3DState.get(layerId);
     if (!state) {
-      state = { fileSig: '', meshUploadedSig: '', textureUploadedSig: '', textureSeq: 0, mesh: null };
+      state = { fileSig: '', meshUploadedSig: '', textureUploadedSig: '', textureSeq: 0, mesh: null, animTime: 0, lastPoseFrame: -1 };
       this.nativeModel3DState.set(layerId, state);
     }
     return state;
@@ -6555,12 +6558,16 @@ export class NativeRendererSync {
       state.mesh = mesh;
       state.meshUploadedSig = '';
       state.textureUploadedSig = '';
+      state.animTime = 0;
+      state.lastPoseFrame = -1;
       try {
         const { project } = await import('$lib/stores/layers');
         (project as unknown as { updateModel3DContent?: (id: string, updates: Partial<Model3DContent>) => void })
           .updateModel3DContent?.(layerId, {
             vertexCount: mesh.sourceVertexCount,
             faceCount: mesh.faceCount,
+            // Shows the panel's File Animation controls.
+            hasFileAnimations: !!mesh.animator,
           });
       } catch { /* store unavailable in tests */ }
     } catch (err) {
@@ -8732,6 +8739,20 @@ export class NativeRendererSync {
               } as unknown as RendererCommand);
               state.textureUploadedSig = fileSig;
             }
+            // The file's own clips: posed on the CPU while File Animation is
+            // on (off holds the pose). Dense meshes re-pose every few frames.
+            let posed = false;
+            const animator = state.mesh?.animator;
+            if (animator && content.useFileAnimation !== false) {
+              const speed = Number(content.fileAnimationSpeed ?? content.animationSpeed ?? 1);
+              state.animTime += Math.max(0, graphDelta) * (Number.isFinite(speed) ? speed : 1);
+              const every = Math.max(1, Math.ceil((state.mesh?.vertexCount ?? 0) / 150_000));
+              if (state.lastPoseFrame < 0 || graphFrameIndex - state.lastPoseFrame >= every || graphFrameIndex < state.lastPoseFrame) {
+                animator.pose(state.animTime);
+                state.lastPoseFrame = graphFrameIndex;
+                posed = true;
+              }
+            }
             const audio = getVisualAudioSnapshot();
             const graph = buildModel3DNativeComputeGraph({
               sourceId: graphSource.id,
@@ -8739,7 +8760,7 @@ export class NativeRendererSync {
               vertexCount: state.mesh?.vertexCount ?? 0,
               indexCount: state.mesh?.indexCount ?? 0,
               meshBufferId: `model3d:${nativeGraphBufferSafeId(graphSource.id)}:mesh`,
-              meshB64: state.mesh && state.meshUploadedSig !== fileSig
+              meshB64: state.mesh && (state.meshUploadedSig !== fileSig || posed)
                 ? encodeSplatBufferBase64(state.mesh.buffer)
                 : null,
               meshByteLength: (state.mesh?.vertexCount ?? 0) * MODEL3D_VERTEX_VEC4S * 16,
