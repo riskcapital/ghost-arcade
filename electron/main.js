@@ -5726,7 +5726,7 @@ function startCoreSliceSendersWatchdog() {
       if (errors.length > 0) {
         const first = errors[0];
         console.warn(`[${textureShareLabel} Core] Screen sender "${first?.name}" failed (${first?.error}); using the slice-atlas window`);
-        fallBackFromCoreSliceSenders();
+        await fallBackFromCoreSliceSenders();
         return;
       }
       if (state.slices_enabled === false && coreSliceSendersSupported()) {
@@ -5747,12 +5747,14 @@ function stopCoreSliceSenders() {
     coreSliceSendersWatchdog = null;
   }
   if (wasActive) {
-    void nativeRendererBroker.invoke('native_renderer_texture_share_slices_stop', {}).catch(() => null);
+    return nativeRendererBroker.invoke('native_renderer_texture_share_slices_stop', {}).catch(() => null);
   }
+  return Promise.resolve(null);
 }
 
-function fallBackFromCoreSliceSenders() {
-  stopCoreSliceSenders();
+async function fallBackFromCoreSliceSenders() {
+  // The atlas senders use the same names: let the core let go of them first.
+  await stopCoreSliceSenders();
   const ok = startAtlasOutput();
   notifyMainWindowAtlasStatus(ok, ok ? 'core-sender-failed' : 'unavailable', ok ? 'atlas' : null);
 }
