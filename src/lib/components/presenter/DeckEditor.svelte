@@ -20,6 +20,7 @@
   import { loadDeckFonts } from '../../presenter/deckFonts';
   import { clearDeckThumbs } from '../../presenter/deckThumbs';
   import { DECK_TRANSITIONS, newDeckId, type DeckElement, type DeckLayoutId, type DeckSlide, type DeckTextRole, type DeckTransition, type PresentationDeck } from '../../presenter/deckTypes';
+  import { exportDeck, type DeckExportKind } from '../../presenter/deckExportFiles';
   import DeckBackdropPicker from './DeckBackdropPicker.svelte';
   import DeckDesignPanel from './DeckDesignPanel.svelte';
   import DeckDataPanel from './DeckDataPanel.svelte';
@@ -64,6 +65,24 @@
   let elementTab = $state<'format' | 'animate'>('format');
   let showLayouts = $state(false);
   let showTextMenu = $state(false);
+  // Export: a web page, a PDF (with or without notes), PowerPoint.
+  let showExportMenu = $state(false);
+  let exporting = $state(false);
+  let exportNote = $state('');
+  async function runExport(kind: DeckExportKind) {
+    showExportMenu = false;
+    if (!deck || exporting) return;
+    exporting = true;
+    exportNote = '';
+    try {
+      const r = await exportDeck($state.snapshot(deck) as PresentationDeck, kind);
+      exportNote = r === 'saved' ? 'Exported.' : '';
+    } catch (err) {
+      exportNote = err instanceof Error ? err.message : String(err);
+    }
+    exporting = false;
+    if (exportNote === 'Exported.') setTimeout(() => { if (exportNote === 'Exported.') exportNote = ''; }, 3000);
+  }
   let showTemplates = $state(false);
   let showStage = $state(false);
   let showWizard = $state(false);
@@ -389,6 +408,7 @@
     if (event.key === 'Escape') {
       event.stopPropagation();
       if (showTextMenu) showTextMenu = false;
+      else if (showExportMenu) showExportMenu = false;
       else if (showRedesign) showRedesign = false;
       else if (showWizard) showWizard = false;
       else if (showCheck) showCheck = false;
@@ -459,6 +479,21 @@
           <button class="tb" onclick={() => (showStage = true)} class:on={showStage} title="The screens in the room">
             <svg viewBox="0 0 24 24"><rect x="2" y="6" width="5" height="8" rx="1" /><rect x="8.5" y="4" width="7" height="11" rx="1" /><rect x="17" y="6" width="5" height="8" rx="1" /><path d="M3 20h18" /></svg><span>Stage</span>
           </button>
+          <div class="tb-menu">
+            <button class="tb" onclick={() => (showExportMenu = !showExportMenu)} class:on={showExportMenu} disabled={exporting} title={exportNote || 'Save as a web page, PDF or PowerPoint'}>
+              <svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5" /><path d="M4 17v3h16v-3" /></svg><span>{exporting ? 'Exporting…' : 'Export'}</span>
+            </button>
+            {#if showExportMenu}
+              <div class="menu-back" role="presentation" onpointerdown={() => (showExportMenu = false)}></div>
+              <div class="menu" role="menu">
+                <button role="menuitem" onclick={() => runExport('pdf')}>PDF</button>
+                <button role="menuitem" onclick={() => runExport('pdf-notes')}>PDF with speaker notes</button>
+                <button role="menuitem" onclick={() => runExport('pptx')}>PowerPoint (.pptx)</button>
+                <button role="menuitem" onclick={() => runExport('html')}>Web page that plays anywhere (.html)</button>
+              </div>
+            {/if}
+          </div>
+          {#if exportNote}<span class="tb-note" role="status">{exportNote}</span>{/if}
           <span class="tb-sep"></span>
           <button class="tb" onclick={() => restore(at - 1)} disabled={!canUndo} title="Undo (Ctrl+Z)">
             <svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5" /><path d="M4 9h10a6 6 0 0 1 0 12h-3" /></svg><span>Undo</span>
@@ -681,6 +716,7 @@
   .tb:disabled { opacity: 0.35; cursor: default; }
   .tb-sep { width: 1px; height: 28px; margin: 0 6px; background: var(--ga-line-2, rgba(245, 236, 222, 0.13)); }
   .tb-menu { position: relative; }
+  .tb-note { align-self: center; max-width: 260px; color: var(--ga-ink-1, #ada9a2); font-size: var(--ga-text-small, 0.92em); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .menu-back { position: fixed; inset: 0; z-index: 19; }
   .menu {
     position: absolute;

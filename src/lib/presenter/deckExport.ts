@@ -1,0 +1,207 @@
+/**
+ * Decks out: three files people ask for.
+ *
+ *   - a web page: the deck's own page, one self-contained .html file with its
+ *     typefaces, charts and moving backgrounds, stepped with the keyboard or a
+ *     click (O for the overview, F for full screen). Plays in any browser;
+ *   - a PDF: one page per slide, every build shown, over a still of its
+ *     background, optionally with the speaker notes under each slide (a
+ *     handout). The print layout is built here; the app prints it;
+ *   - PowerPoint: editable text, pictures, native charts, the speaker notes,
+ *     and each background as a still behind the slide.
+ *
+ * Live windows have nothing to show outside Ghost Arcade and are left out.
+ */
+import { buildDeckPage } from './deckPage';
+import { deckSteps } from './deckSteps';
+import { DECK_TEXT_SIZES, type DeckElement, type DeckFont, type PresentationDeck } from './deckTypes';
+
+function scriptJson(value: unknown): string {
+  return JSON.stringify(value).replace(/</g, '\\u003c');
+}
+
+function escapeHtml(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+/** The deck as one .html file that plays anywhere. */
+export function deckWebPage(deck: PresentationDeck): string {
+  const steps = deckSteps(deck).map((s) => [s.slide, s.build]);
+  const nav = `<script>(function () {
+  var S = ${scriptJson(steps)}, i = 0, overview = false;
+  function go(n) { i = Math.max(0, Math.min(S.length - 1, n)); window.postMessage({ ghostDeck: { slide: S[i][0], build: S[i][1] } }, '*'); }
+  addEventListener('keydown', function (e) {
+    var k = e.key;
+    if (k === 'ArrowRight' || k === 'ArrowDown' || k === ' ' || k === 'PageDown' || k === 'Enter') { go(i + 1); e.preventDefault(); }
+    else if (k === 'ArrowLeft' || k === 'ArrowUp' || k === 'PageUp' || k === 'Backspace') { go(i - 1); e.preventDefault(); }
+    else if (k === 'Home') go(0);
+    else if (k === 'End') go(S.length - 1);
+    else if (k === 'o' || k === 'O') { overview = !overview; window.postMessage({ ghostDeck: { overview: overview } }, '*'); }
+    else if (k === 'f' || k === 'F') { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen(); }
+  });
+  addEventListener('click', function () { go(i + 1); });
+  document.documentElement.style.background = '#000';
+})();</script>`;
+  const page = buildDeckPage(deck);
+  const titled = page.includes('<title>') ? page : page.replace('<head>', `<head><title>${escapeHtml(deck.name)}</title>`);
+  return titled.includes('</body>') ? titled.replace('</body>', `${nav}</body>`) : titled + nav;
+}
+
+/** Page size of a PDF page in CSS pixels (a slide 1280 wide; notes add half again). */
+export function printPageSize(deck: PresentationDeck, notes: boolean): { width: number; height: number; slideHeight: number } {
+  const width = 1280;
+  const slideHeight = Math.round(width * deck.aspect.height / deck.aspect.width);
+  return { width, height: notes ? Math.round(slideHeight * 1.5) : slideHeight, slideHeight };
+}
+
+/**
+ * The print layout: one page per slide, fully built, over its background
+ * still. Its title becomes "ready" once every slide has drawn.
+ */
+export function deckPrintPage(deck: PresentationDeck, stills: (string | null)[], options: { notes?: boolean } = {}): string {
+  const notes = !!options.notes;
+  const { width, height, slideHeight } = printPageSize(deck, notes);
+  const pages = deck.slides.map((slide, i) => {
+    const page = buildDeckPage(deck, { thumbnail: { slide: i, image: stills[i] ?? null } });
+    const fill = slide.background ?? deck.theme.background;
+    const below = notes
+      ? `<div class="n"><b>${i + 1}</b>${slide.notes.trim() ? escapeHtml(slide.notes.trim()).replace(/\n/g, '<br>') : '<i>No notes</i>'}</div>`
+      : '';
+    return `<section class="p"><iframe style="background:${escapeHtml(fill === 'transparent' ? '#000' : fill)}" srcdoc="${escapeHtml(page)}"></iframe>${below}</section>`;
+  }).join('\n');
+  return `<!doctype html><html><head><meta charset="utf-8"><title>printing</title><style>
+@page { size: ${width}px ${height}px; margin: 0 }
+html, body { margin: 0; padding: 0; background: #fff }
+.p { position: relative; width: ${width}px; height: ${height}px; overflow: hidden; page-break-after: always; break-after: page }
+.p:last-child { page-break-after: auto; break-after: auto }
+.p iframe { display: block; width: ${width}px; height: ${slideHeight}px; border: 0 }
+.n { box-sizing: border-box; height: ${height - slideHeight}px; padding: 28px 56px; font: 18px/1.5 "Segoe UI", system-ui, -apple-system, sans-serif; color: #1a1a1a; white-space: normal; overflow: hidden }
+.n b { display: inline-block; min-width: 40px; color: #888; font-weight: 600 }
+.n i { color: #999 }
+</style></head><body>
+${pages}
+<script>(function () {
+  var frames = Array.prototype.slice.call(document.querySelectorAll('iframe')), left = frames.length;
+  function done() { setTimeout(function () { document.title = 'ready'; }, 500); }
+  if (!left) done();
+  frames.forEach(function (f) { f.addEventListener('load', function () { if (--left === 0) done(); }); });
+})();</script>
+</body></html>`;
+}
+
+// ── PowerPoint ───────────────────────────────────────────────────────────
+
+/** Typefaces PowerPoint will have: the deck's own are not installed on the viewer's computer. */
+const PPT_FONTS: Record<DeckFont, string> = {
+  sans: 'Aptos', satoshi: 'Aptos', cabinet: 'Aptos Display', general: 'Aptos', switzer: 'Aptos', sora: 'Aptos',
+  grotesk: 'Arial', outfit: 'Century Gothic', manrope: 'Aptos', condensed: 'Arial Narrow', mono: 'Consolas', serif: 'Georgia',
+};
+
+function hex(color: string, fallback = '000000'): string {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(color || '').trim());
+  if (m) return m[1].toUpperCase();
+  const short = /^#?([0-9a-f]{3})$/i.exec(String(color || '').trim());
+  return short ? short[1].split('').map((c) => c + c).join('').toUpperCase() : fallback;
+}
+
+function formatNumber(v: number, decimals: number): string {
+  return Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+}
+
+export interface PowerPointOptions {
+  /** Each slide's background as a picture (data URL), or null for a plain fill. */
+  stills?: (string | null)[];
+  /** Pictures PowerPoint can read (PNG or JPEG), by element id; others are left out. */
+  pictures?: Map<string, string>;
+}
+
+/** The deck as an editable PowerPoint file. */
+export async function deckPowerPoint(deck: PresentationDeck, options: PowerPointOptions = {}): Promise<Uint8Array> {
+  const { default: PptxGenJS } = await import('pptxgenjs');
+  const pptx = new PptxGenJS();
+  const W = 13.333;
+  const H = Math.round((W * deck.aspect.height / deck.aspect.width) * 1000) / 1000;
+  pptx.defineLayout({ name: 'DECK', width: W, height: H });
+  pptx.layout = 'DECK';
+  pptx.title = deck.name;
+  const t = deck.theme;
+  const ink = hex(t.ink, 'FFFFFF');
+  const muted = hex(t.inkMuted, ink);
+  const accent = hex(t.accent, '5278FF');
+  const accent2 = hex(t.accent2, accent);
+  const display = PPT_FONTS[t.displayFont] ?? 'Aptos';
+  const body = PPT_FONTS[t.bodyFont] ?? 'Aptos';
+  // Percent of slide height to points.
+  const pt = (percent: number) => Math.max(6, Math.round((percent / 100) * H * 72 * 10) / 10);
+
+  deck.slides.forEach((slide, i) => {
+    const s = pptx.addSlide();
+    const fill = slide.background ?? t.background;
+    const still = options.stills?.[i] ?? null;
+    if (still) s.background = { data: still };
+    else s.background = { color: fill === 'transparent' ? '000000' : hex(fill) };
+    for (const el of slide.elements) addElement(s, el);
+    if (slide.notes.trim()) s.addNotes(slide.notes.trim());
+  });
+
+  function box(el: DeckElement) {
+    return { x: el.rect.x * W, y: el.rect.y * H, w: el.rect.w * W, h: el.rect.h * H };
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  function addElement(s: any, el: DeckElement): void {
+    if (el.kind === 'text') {
+      const size = pt(el.size ?? DECK_TEXT_SIZES[el.role]);
+      const display_ = el.role === 'title' || el.role === 'quote';
+      const color = el.role === 'caption' ? accent : el.role === 'subtitle' ? muted : ink;
+      const common = { ...box(el), fontFace: display_ ? display : body, fontSize: size, color, align: el.align, valign: el.role === 'title' && (el.rect.h > 0.3) ? 'middle' : 'top', margin: 0, fit: 'none' } as const;
+      if (el.role === 'bullets') {
+        const lines = el.text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        s.addText(lines.map((line) => ({ text: line, options: { bullet: { indent: size * 0.9 }, breakLine: true, paraSpaceAfter: size * 0.5 } })), common);
+      } else {
+        s.addText(el.text, { ...common, bold: el.role === 'title', charSpacing: el.role === 'caption' ? 3 : 0 });
+      }
+    } else if (el.kind === 'kpi') {
+      const size = pt(el.size ?? 18);
+      const parts = [{ text: `${el.prefix}${formatNumber(el.value, el.decimals)}${el.suffix}`, options: { fontSize: size, bold: true, color: accent, fontFace: display, breakLine: true } }];
+      if (el.label) parts.push({ text: el.label, options: { fontSize: pt(3.2), bold: false, color: muted, fontFace: body, breakLine: true } });
+      if (el.delta) parts.push({ text: el.delta, options: { fontSize: pt(2.8), bold: true, color: accent, fontFace: body, breakLine: true } });
+      s.addText(parts, { ...box(el), align: el.align, valign: 'middle', margin: 0 });
+    } else if (el.kind === 'image') {
+      const data = options.pictures ? options.pictures.get(el.id) : (/^data:image\/(png|jpeg)/.test(el.src) ? el.src : undefined);
+      if (!data) return;
+      const b = box(el);
+      s.addImage({ data, ...b, sizing: { type: el.fit === 'contain' ? 'contain' : 'cover', w: b.w, h: b.h }, ...(el.radius > 0 ? { rounding: false } : {}) });
+    } else if (el.kind === 'chart') {
+      if (!el.labels.length || !el.series.length) return;
+      const type = el.chartType === 'line' ? pptx.ChartType.line
+        : el.chartType === 'area' ? pptx.ChartType.area
+        : el.chartType === 'donut' ? pptx.ChartType.doughnut
+        : pptx.ChartType.bar;
+      const data = (el.chartType === 'donut' || el.chartType === 'progress' ? el.series.slice(0, 1) : el.series)
+        .map((ser) => ({ name: ser.name, labels: el.labels, values: ser.values }));
+      s.addChart(type, data, {
+        ...box(el),
+        barDir: el.chartType === 'bar' ? 'bar' : 'col',
+        barGrouping: el.stacked ? 'stacked' : 'clustered',
+        chartColors: [accent, accent2, muted, ink],
+        showLegend: data.length > 1,
+        legendColor: muted,
+        legendFontFace: body,
+        showValue: el.showValues,
+        dataLabelColor: ink,
+        dataLabelFormatCode: `${el.prefix ? `"${el.prefix}"` : ''}#,##0${el.decimals ? `.${'0'.repeat(el.decimals)}` : ''}${el.suffix ? `"${el.suffix}"` : ''}`,
+        catAxisLabelColor: muted,
+        valAxisLabelColor: muted,
+        catAxisLabelFontFace: body,
+        valAxisHidden: true,
+        valGridLine: { style: 'none' },
+        holeSize: 62,
+      });
+    }
+    // Live windows: nothing to show outside Ghost Arcade.
+  }
+
+  const out = await pptx.write({ outputType: 'uint8array' });
+  return out as Uint8Array;
+}

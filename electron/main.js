@@ -10662,6 +10662,44 @@ function registerIpcHandlers() {
   // ── Stage Presenter: which screen is which, and the speaker monitor ──
   // Every display shows a big number for a few seconds, numbered left to
   // right, so someone setting up a room can match screens to the stage.
+  // Stage Presenter: a deck's print layout (built in the renderer) as a PDF.
+  // A hidden window with no node access loads it from a temp file, waits for
+  // its slides to draw (the page sets its title to "ready"), and prints.
+  ipcMain.handle('deck_print_pdf', async (_event, args = {}) => {
+    const html = typeof args.html === 'string' ? args.html : '';
+    const width = Math.max(200, Math.min(4000, Number(args.width) || 1280));
+    const height = Math.max(200, Math.min(6000, Number(args.height) || 720));
+    if (!html || html.length > 400 * 1024 * 1024) return { ok: false, error: 'Nothing to print.' };
+    const dir = fs.mkdtempSync(path.join(app.getPath('temp'), 'ghost-deck-print-'));
+    const file = path.join(dir, 'deck.html');
+    let win = null;
+    try {
+      fs.writeFileSync(file, html, 'utf8');
+      win = new BrowserWindow({
+        show: false, width, height,
+        // Offscreen: a hidden window runs no animation frames, and the
+        // slides draw on their first few.
+        webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false, offscreen: true },
+      });
+      await win.loadFile(file);
+      const started = Date.now();
+      while (win.webContents.getTitle() !== 'ready' && Date.now() - started < 30000) {
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      const data = await win.webContents.printToPDF({
+        printBackground: true,
+        preferCSSPageSize: true,
+        margins: { marginType: 'none' },
+      });
+      return { ok: true, bytes: new Uint8Array(data) };
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err) };
+    } finally {
+      if (win && !win.isDestroyed()) win.destroy();
+      fs.rm(dir, { recursive: true, force: true }, () => {});
+    }
+  });
+
   ipcMain.handle('identify_displays', (_event, args = {}) => {
     const ms = Math.max(1000, Math.min(10000, Math.round(Number(args?.ms) || 4000)));
     const all = screen.getAllDisplays().slice().sort((a, b) => (a.bounds.x - b.bounds.x) || (a.bounds.y - b.bounds.y));
