@@ -109,6 +109,9 @@ const PAGE_SCRIPT = String.raw`(function () {
   // its background clock runs from a time shared with the other screens' pages.
   var VIEW = document.getElementById('deck-view') ? json('deck-view') : null;
   var CLOCK = VIEW ? (Date.now() - performance.now() - VIEW.epoch) : 0;
+  var FRAME_MS = 1000 / 60;
+  // In the page host, a deck's edits arrive as messages (no reload).
+  if (window.ghostHost && window.ghostHost.onMessage) window.ghostHost.onMessage(function (m) { window.postMessage(m, '*'); });
   var stage = document.getElementById('stage');
   var canvas = document.getElementById('bg');
   var SLIDE_FADE_MS = 650, STAGGER_MS = 110;
@@ -770,6 +773,7 @@ const PAGE_SCRIPT = String.raw`(function () {
       if (load.shaders) { GLSL.shaders = load.shaders; precompile(); }
       setDeck(load.deck);
       fit();
+      if (fade) endFade(fade);
       buildSlides();
       fade = null;
       shown = { slide: -1, build: -1 };
@@ -920,8 +924,15 @@ const PAGE_SCRIPT = String.raw`(function () {
         gl.viewport(0, 0, canvas.width, canvas.height);
         gl.clearColor(0, 0, 0, 0);
         gl.clear(gl.COLOR_BUFFER_BIT);
-        if (fade && fp < 1) drawBackdrop(fade.from.backdrop, 1, now);
-        drawBackdrop(cur.backdrop, fade ? fp : 1, now);
+        // One screen of a stage draws its background at a tick of the shared
+        // clock and says which, so the host sends the screens' frames of the
+        // same moment to the core together.
+        var bnow = now;
+        var tick = null;
+        if (VIEW) { tick = Math.floor((now + CLOCK) / FRAME_MS); bnow = tick * FRAME_MS - CLOCK; }
+        if (fade && fp < 1) drawBackdrop(fade.from.backdrop, 1, bnow);
+        drawBackdrop(cur.backdrop, fade ? fp : 1, bnow);
+        if (tick !== null && window.ghostHost && window.ghostHost.drew) window.ghostHost.drew(tick);
       } else {
         cur.root.style.background = THUMB && THUMB.image ? 'transparent' : cur.backdrop.fill;
       }

@@ -27,7 +27,15 @@ export const JS_SOURCE_SCHEME = 'ghost-js';
 const PARTITION = 'ghost-js-sources';
 // Each host is a renderer process with its own GPU context. Past this many,
 // the least recently requested one is closed to make room.
-const MAX_HOSTS = 8;
+// A stage of three screens is three pages, so room for several such decks.
+// Pages nobody is showing are closed first when it fills up.
+const MAX_HOSTS = 16;
+// Pages in a frame group (the screens of one stage) go to the core together,
+// frames of the same moment; a page that falls behind holds the others back
+// no longer than this.
+const GROUP_WAIT_MS = 50;
+// Frames each screen keeps while its group finds a moment they all have.
+const GROUP_KEEP = 4;
 const MAX_FPS = 60;
 const MAX_FRAMES_IN_FLIGHT = 2;
 // How long after load a page may stay blank before its frames go up anyway.
@@ -176,6 +184,7 @@ export function createJsSourceHost({ broker, libDir, threeDir, preloadPath, isPa
       last_upload_at: entry.lastUploadAt,
       painting: !entry.paused,
       transport: entry.shared ? 'shared-texture' : 'bitmap',
+      ...(entry.group ? { group: entry.group, sent_together: entry.sentTogether, sent_late: entry.sentLate } : {}),
       ...(entry.ring ? { ring: entry.ring.status() } : {}),
     };
   }
@@ -201,9 +210,11 @@ export function createJsSourceHost({ broker, libDir, threeDir, preloadPath, isPa
 
   function evictIfFull() {
     while (hosts.size >= MAX_HOSTS) {
+      // A page not on screen (paused) goes before one that is.
       let oldest = null;
       for (const entry of hosts.values()) {
-        if (!oldest || entry.lastRequestedAt < oldest.lastRequestedAt) oldest = entry;
+        if (!oldest || (entry.paused && !oldest.paused)
+          || (entry.paused === oldest.paused && entry.lastRequestedAt < oldest.lastRequestedAt)) oldest = entry;
       }
       if (!oldest) return;
       log.warn?.(`[JsSource] closing ${oldest.id}: more than ${MAX_HOSTS} JavaScript sources open`);
@@ -274,6 +285,19 @@ export function createJsSourceHost({ broker, libDir, threeDir, preloadPath, isPa
     // least one render tick. With a single frame in flight that caps uploads
     // near 40 a second on a 60 Hz core; two keeps pace without letting a
     // backlog build, and anything beyond that is dropped rather than queued.
+    // One screen of a stage: its last few frames are kept, each with the
+    // moment it drew, until its group can go to the core together.
+    if (entry.group && !texture && entry.drawn) {
+      // Held as painted: the pixels are copied out only for the frame sent.
+      entry.recent.push({ image, tick: entry.lastTick, at: Date.now() });
+      if (entry.recent.length > GROUP_KEEP) { entry.recent.shift(); entry.dropped += 1; }
+      flushGroup(entry.group);
+      // A still slide stops painting: nothing else may come to send this frame.
+      if (entry.recent.length && !entry.groupTimer) {
+        entry.groupTimer = setTimeout(() => { entry.groupTimer = null; flushGroup(entry.group); }, GROUP_WAIT_MS + 5);
+      }
+      return;
+    }
     if (entry.uploading >= MAX_FRAMES_IN_FLIGHT) {
       entry.dropped += 1;
       releaseTexture(texture);
@@ -384,6 +408,83 @@ export function createJsSourceHost({ broker, libDir, threeDir, preloadPath, isPa
     });
   }
 
+  /**
+   * Send a frame group's held frames once every screen has one of the same
+   * moment (the tick each page said it drew), all in one submission so the
+   * core shows them on the same frame. A page that falls behind or has no
+   * frame yet holds the others back at most GROUP_WAIT_MS.
+   */
+  function flushGroup(group) {
+    const members = [];
+    for (const entry of hosts.values()) {
+      if (entry.group === group && !entry.closed && !entry.paused && entry.loaded) members.push(entry);
+    }
+    if (!members.length || !members.some((e) => e.recent.length)) return;
+    // Frames still on their way: wait (newer ones keep arriving meanwhile).
+    if (members.some((e) => e.uploading >= MAX_FRAMES_IN_FLIGHT)) return;
+    // The newest moment every screen has a frame of.
+    let shared = null;
+    if (members.every((e) => e.recent.length)) {
+      const ticks = members[0].recent.map((f) => f.tick).filter((t) => t !== null);
+      for (const t of ticks) {
+        if ((shared === null || t > shared) && members.every((e) => e.recent.some((f) => f.tick === t))) shared = t;
+      }
+    }
+    const together = shared !== null;
+    let chosen;
+    if (together) {
+      chosen = members.map((e) => ({ entry: e, frame: e.recent.find((f) => f.tick === shared) }));
+    } else {
+      // Out of step too long (or a screen has nothing yet): each sends its newest.
+      const oldest = Math.min(...members.filter((e) => e.recent.length).map((e) => e.recent[0].at));
+      if (Date.now() - oldest < GROUP_WAIT_MS) return;
+      chosen = members.filter((e) => e.recent.length).map((e) => ({ entry: e, frame: e.recent[e.recent.length - 1] }));
+    }
+    const frames = [];
+    for (const { entry: e, frame } of chosen) {
+      // What is sent, and anything older, is done with.
+      const at = e.recent.indexOf(frame);
+      e.recent.splice(0, at + 1);
+      const { width, height } = frame.image.getSize();
+      if (!width || !height) continue;
+      const bitmap = frame.image.toBitmap();
+      if (bitmap.length < width * height * 4) continue;
+      frames.push({ entry: e, bitmap, width, height });
+    }
+    if (!frames.length) return;
+    for (const f of frames) { if (together) f.entry.sentTogether += 1; else f.entry.sentLate += 1; }
+    const commands = frames.map((f) => {
+      f.entry.frameWidth = f.width;
+      f.entry.frameHeight = f.height;
+      f.entry.uploading += 1;
+      seq += 1;
+      return {
+        type: 'upload_source_frame',
+        source_id: f.entry.id,
+        seq,
+        width: f.width,
+        height: f.height,
+        rgba_buffer: f.bitmap,
+        pixel_format: 'bgra',
+        premultiplied: f.entry.transparent === true,
+        placement: 'rect',
+      };
+    });
+    broker
+      .invoke('native_renderer_submit_commands', { commands })
+      .then((result) => {
+        if (result === null || result === undefined) return;
+        const now = Date.now();
+        for (const f of frames) { f.entry.uploads += 1; f.entry.lastUploadAt = now; }
+      })
+      .catch((err) => {
+        for (const f of frames) { f.entry.errors += 1; f.entry.lastError = String(err?.message || err); }
+      })
+      .finally(() => {
+        for (const f of frames) f.entry.uploading -= 1;
+      });
+  }
+
   /** A frame of a page to the core, as the source frame of its id. */
   function uploadFrame(entry, bitmap, width, height) {
     entry.frameWidth = width;
@@ -441,8 +542,15 @@ export function createJsSourceHost({ broker, libDir, threeDir, preloadPath, isPa
     const fps = Math.max(1, Math.min(MAX_FPS, Math.round(Number(args.fps) || MAX_FPS)));
     const hash = crypto.createHash('sha1').update(html).digest('hex');
     const params = sanitizeValues(args.params);
+    // A page that takes its edits live (a deck) keeps running when its text
+    // changes: the new text is kept for a reload, the page is told the edit.
+    const liveKey = typeof args.live_key === 'string' && args.live_key ? args.live_key.slice(0, 200) : null;
+    const group = typeof args.group === 'string' && args.group ? args.group.slice(0, 200) : null;
 
     let entry = hosts.get(id);
+    if (entry && liveKey && entry.liveKey === liveKey && entry.hash !== hash && !entry.window.isDestroyed()) {
+      keepHtml(entry, html, hash);
+    }
     if (entry && (entry.hash !== hash || entry.window.isDestroyed())) {
       closeEntry(entry);
       entry = null;
@@ -499,6 +607,13 @@ export function createJsSourceHost({ broker, libDir, threeDir, preloadPath, isPa
       hash,
       html: buildHostHtml(html, { renderClock: manual ? renderClock : null }),
       pageHtml: html,
+      liveKey,
+      group,
+      recent: [],
+      groupTimer: null,
+      sentTogether: 0,
+      sentLate: 0,
+      lastTick: null,
       liveClock,
       manual,
       stepBase: null,
@@ -766,6 +881,35 @@ export function createJsSourceHost({ broker, libDir, threeDir, preloadPath, isPa
     return { ok: setPaintingEntry(entry, paint !== false) };
   }
 
+  function keepHtml(entry, html, hash) {
+    entry.pageHtml = html;
+    entry.hash = hash;
+    entry.html = buildHostHtml(html, { renderClock: entry.manual ? renderClock : null });
+  }
+
+  /**
+   * Hand a running page a message (a deck's edit), and keep its new text,
+   * if given, for when the page next loads. The page does not reload.
+   */
+  function message({ id, message: payload, html } = {}) {
+    const entry = hosts.get(String(id ?? ''));
+    if (!entry || entry.closed) return { ok: false };
+    if (typeof html === 'string' && html) keepHtml(entry, html, crypto.createHash('sha1').update(html).digest('hex'));
+    if (payload && typeof payload === 'object' && entry.loaded && !entry.window.isDestroyed()) {
+      entry.window.webContents.send('ghost-js:message', payload);
+    }
+    return { ok: true };
+  }
+
+  /** The moment a page drew (its frame group's clock tick), from its preload. */
+  function noteDrew(sender, tick) {
+    for (const entry of hosts.values()) {
+      if (entry.window.isDestroyed() || entry.window.webContents !== sender) continue;
+      entry.lastTick = tick;
+      return;
+    }
+  }
+
   function setParams(id, values) {
     const entry = hosts.get(String(id ?? ''));
     if (!entry) return { ok: false };
@@ -903,5 +1047,5 @@ export function createJsSourceHost({ broker, libDir, threeDir, preloadPath, isPa
     return failed.length ? { ok: false, failed } : { ok: true };
   }
 
-  return { open, close, setPainting, setParams, setAudio, status, closeAll, thumbnail, trial, setRenderClock, step, noteStepped };
+  return { open, close, setPainting, setParams, setAudio, status, closeAll, thumbnail, trial, setRenderClock, step, noteStepped, message, noteDrew };
 }

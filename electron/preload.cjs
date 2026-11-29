@@ -34,7 +34,7 @@ const ALLOWED_IPC_COMMANDS = new Set([
   // Display/window
   'get_displays', 'get_output_display_info', 'set_interface_scale',
   // Stage Presenter: number the displays, and the speaker monitor
-  'identify_displays', 'speaker_view_open', 'speaker_view_close', 'speaker_view_state', 'speaker_view_command',
+  'identify_displays', 'js_source_message', 'speaker_view_open', 'speaker_view_close', 'speaker_view_state', 'speaker_view_command',
   'create_output_window', 'configure_next_output_window',
   'close_output_window', 'move_output_window',
   'resize_output_window', 'show_main_window',

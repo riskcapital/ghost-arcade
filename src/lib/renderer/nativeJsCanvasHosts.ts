@@ -67,6 +67,11 @@ function describePage(jsAnimation: JSAnimationSource): { hash: string; canvas: b
   return entry;
 }
 
+/** What makes a page a different page: its text, or, for one that takes edits live, its live key. */
+function pageIdentity(jsAnimation: JSAnimationSource): string {
+  return jsAnimation.liveKey ? `live-${fnv1a(jsAnimation.liveKey)}` : describePage(jsAnimation).hash;
+}
+
 /**
  * A JavaScript source the core cannot render itself. Pages that reduce to a
  * single fragment shader take the faster shader path instead.
@@ -77,7 +82,7 @@ export function isNativeJsCanvasSource(src: JsCanvasSourceLike | null | undefine
 }
 
 export function nativeJsCanvasUri(src: JsCanvasSourceLike): string {
-  const hash = src.jsAnimation ? describePage(src.jsAnimation).hash : '0';
+  const hash = src.jsAnimation ? pageIdentity(src.jsAnimation) : '0';
   return `native-js-canvas://${encodeURIComponent(src.id)}/${hash}`;
 }
 
@@ -173,7 +178,7 @@ export class NativeJsCanvasHosts {
   use(src: JsCanvasSourceLike, width: number, height: number, now = Date.now()): boolean {
     const jsAnimation = src.jsAnimation;
     if (!jsAnimation?.htmlCode) return false;
-    const signature = `${describePage(jsAnimation).hash}:${width}x${height}`;
+    const signature = `${pageIdentity(jsAnimation)}:${width}x${height}`;
     const record = this.records.get(src.id);
     if (record) {
       record.lastUsedAt = now;
@@ -206,6 +211,8 @@ export class NativeJsCanvasHosts {
       height,
       fps: HOST_FPS,
       params: initialParams(jsAnimation),
+      ...(jsAnimation.liveKey ? { live_key: jsAnimation.liveKey } : {}),
+      ...(jsAnimation.hostGroup ? { group: jsAnimation.hostGroup } : {}),
     })
       .then((result) => {
         next.ready = !!result?.ok;

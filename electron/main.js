@@ -10878,6 +10878,8 @@ function registerIpcHandlers() {
   ipcMain.handle('js_source_render_clock', (_event, args = {}) => jsSourceHost.setRenderClock(args));
   ipcMain.handle('js_source_step', (_event, args = {}) => jsSourceHost.step(args));
   ipcMain.on('ghost-js:stepped', (event, n) => jsSourceHost.noteStepped(event.sender, n));
+  ipcMain.on('ghost-js:drew', (event, tick) => jsSourceHost.noteDrew(event.sender, tick));
+  ipcMain.handle('js_source_message', (_event, args = {}) => jsSourceHost.message(args));
   // Public sketches from the p5.js Web Editor. The renderer passes only a
   // username and a sketch id; the URLs are built in p5-editor-import.cjs.
   const p5EditorImport = require('./p5-editor-import.cjs');

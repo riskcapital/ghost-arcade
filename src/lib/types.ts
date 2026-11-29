@@ -526,6 +526,12 @@ export interface JSAnimationSource {
   /** The page's own shape when it is not the output's, e.g. one screen of a
    *  presentation stage. The page host keeps this aspect. */
   pageSize?: { width: number; height: number };
+  /** The page takes its edits live (a deck): while this stays the same, a
+   *  change to the text reaches the running page as a message, no reload. */
+  liveKey?: string;
+  /** Pages with the same group (the screens of one stage) go to the core
+   *  together, frames of the same moment. */
+  hostGroup?: string;
 }
 
 /**

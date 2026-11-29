@@ -22,4 +22,13 @@ contextBridge.exposeInMainWorld('ghostHost', {
   stepped: (n) => {
     if (Number.isSafeInteger(n)) ipcRenderer.send('ghost-js:stepped', n);
   },
+  // A deck's edits arrive while it runs, and each screen of a stage says
+  // which moment it drew, so the screens go to the core together.
+  onMessage: (callback) => {
+    if (typeof callback !== 'function') return;
+    ipcRenderer.on('ghost-js:message', (_event, message) => callback(message));
+  },
+  drew: (tick) => {
+    if (Number.isSafeInteger(tick)) ipcRenderer.send('ghost-js:drew', tick);
+  },
 });

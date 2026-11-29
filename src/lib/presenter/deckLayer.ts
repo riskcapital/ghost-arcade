@@ -15,7 +15,8 @@ import { project } from '../stores/layers';
 import { updateJSAnimationParams } from '../renderer/js-animation';
 import { createDefaultCorners, type Layer, type MediaSource, type WarpCorners } from '../types';
 import { createDeck } from './deckLayouts';
-import { buildDeckPage } from './deckPage';
+import { buildDeckPage, deckLiveUpdate } from './deckPage';
+import { invoke, isDesktopApp } from '../bridge';
 import { deckFontsLoaded, loadDeckFonts } from './deckFonts';
 import { clampStep, nextStep, previousStep } from './deckSteps';
 import { isMultiScreen, stageParts, type StagePart } from './deckStage';
@@ -123,21 +124,21 @@ function placeDeckLayers(layerId: string, deck: PresentationDeck, step: DeckStep
   // The source id stays the same so the page host keeps its window.
   const sourceId = layer.source?.presenterDeck && layer.source.id ? layer.source.id : newSourceId(layerId);
   const existing = deckPartLayers(layerId);
-  const parts = drawnInParts(deck) ? stageParts(deck) : [];
+  const parts = drawnInParts(deck) ? stageParts(deck).map((p) => ({ ...p, rect: bleed(p.rect, deck), screenRect: p.rect })) : [];
   // Layers are placed over their screens only when the stage changed (or a
   // layer is new): a corner pin or warp mapped by hand stays as it was.
   const before = layer.source?.presenterDeck;
   const restaged = !before || !layer.source?.jsAnimation?.pageSize || stageKey(before) !== stageKey(deck);
   if (parts.length === 0) {
     const wasStaged = !!layer.source?.jsAnimation?.pageSize;
-    project.setLayerSource(layerId, deckSource(deck, step, sourceId), { history, gesture });
+    project.setLayerSource(layerId, live(deckSource(deck, step, sourceId), deck), { history, gesture });
     if (wasStaged) project.setCorners(layerId, createDefaultCorners());
     for (const l of existing) project.removeLayer(l.id);
     return;
   }
   const epoch = Date.now();
-  project.setLayerSource(layerId, deckSource(deck, step, sourceId, { part: parts[0], epoch }), { history, gesture });
-  if (restaged) project.setCorners(layerId, cornersOfRect(parts[0].rect));
+  project.setLayerSource(layerId, live(deckSource(deck, step, sourceId, { part: parts[0], epoch }), deck, parts[0], layerId), { history, gesture });
+  if (restaged || autoPlaced(layer, parts[0])) project.setCorners(layerId, cornersOfRect(parts[0].rect));
   const byPart = new Map(existing.map((l) => [l.source!.presenterPart!.part, l]));
   let added = false;
   for (const part of parts.slice(1)) {
@@ -147,8 +148,8 @@ function placeDeckLayers(layerId: string, deck: PresentationDeck, step: DeckStep
     if (!partId) continue;
     if (!partLayer) added = true;
     const partSourceId = partLayer?.source?.id ?? newSourceId(partId);
-    project.setLayerSource(partId, deckSource(deck, step, partSourceId, { part, epoch }, layerId), { history, gesture });
-    if (restaged || !partLayer) {
+    project.setLayerSource(partId, live(deckSource(deck, step, partSourceId, { part, epoch }, layerId), deck, part, layerId), { history, gesture });
+    if (restaged || !partLayer || autoPlaced(partLayer, part)) {
       project.setCorners(partId, cornersOfRect(part.rect));
       // A new screen layer looks like the deck's own.
       if (!partLayer) project.updateLayer(partId, { visible: layer.visible, opacity: layer.opacity, blendMode: layer.blendMode }, { history: false });
@@ -157,6 +158,57 @@ function placeDeckLayers(layerId: string, deck: PresentationDeck, step: DeckStep
   for (const l of byPart.values()) project.removeLayer(l.id);
   // Adding a layer selects it; the deck's own layer stays the one selected.
   if (added) project.selectLayer(layerId);
+}
+
+/**
+ * A deck page takes its edits live. Its key stays the same while the page is
+ * the same page (its source, and its part of the stage), so an edit reaches
+ * the running page as a message: the backgrounds keep moving, nothing reloads.
+ * The screens of a stage are one frame group, sent to the core together.
+ */
+function live(source: MediaSource, deck: PresentationDeck, part?: StagePart, group?: string): MediaSource {
+  const js = source.jsAnimation!;
+  const liveKey = `deck:${source.id}:${part ? `${part.id}:${JSON.stringify(part.rect)}` : 'main'}`;
+  sendDeckEdit(source.id, deck, js.htmlCode);
+  return { ...source, jsAnimation: { ...js, liveKey, ...(part && group ? { hostGroup: `deck-group:${group}` } : {}) } };
+}
+
+/** The running page (if it is open) gets the edited deck at once, and its new text for a later reload. */
+function sendDeckEdit(sourceId: string, deck: PresentationDeck, html: string): void {
+  if (!isDesktopApp) return;
+  void invoke('js_source_message', {
+    id: sourceId,
+    html,
+    message: { ghostDeckLoad: { ...deckLiveUpdate(deck), instant: true } },
+  }).catch(() => {});
+}
+
+/**
+ * True when a layer sits exactly where the app put it (over its part, with
+ * or without the bleed), not where someone mapped it by hand: it can be
+ * placed again.
+ */
+function autoPlaced(layer: Layer, part: { rect: DeckRect; screenRect: DeckRect }): boolean {
+  const c = layer.corners;
+  if (!c) return true;
+  const same = (r: DeckRect) => {
+    const w = cornersOfRect(r);
+    return (['topLeft', 'topRight', 'bottomLeft', 'bottomRight'] as const).every((k) => Math.abs(c[k].x - w[k].x) < 1e-6 && Math.abs(c[k].y - w[k].y) < 1e-6);
+  };
+  return !same(part.rect) && same(part.screenRect);
+}
+
+/**
+ * Each part drawn a pixel and a half past its edges (inside the stage), so
+ * neighbouring parts overlap: they draw the same picture there, and the soft
+ * edge of one layer never shows the dark behind it as a line at the join.
+ */
+function bleed(r: DeckRect, deck: PresentationDeck): DeckRect {
+  const dx = 1.5 / Math.max(1, deck.aspect.width);
+  const dy = 1.5 / Math.max(1, deck.aspect.height);
+  const x0 = Math.max(0, r.x - dx), y0 = Math.max(0, r.y - dy);
+  const x1 = Math.min(1, r.x + r.w + dx), y1 = Math.min(1, r.y + r.h + dy);
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 }
 
 /** Where a deck's screens are: when this changes, its layers are placed again. */
