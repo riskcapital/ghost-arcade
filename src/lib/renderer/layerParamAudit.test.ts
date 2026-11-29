@@ -15,8 +15,8 @@
  * genuinely unsupported-native control and a probe the packer clamps
  * away read the same. Report: /tmp/layer-param-audit.txt
  */
-import { describe, it, beforeAll } from 'vitest';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { describe, expect, it, beforeAll } from 'vitest';
+import { readFileSync } from 'node:fs';
 
 type Pack = (content: Record<string, unknown>) => string;
 let packers: Record<string, Pack>;
@@ -471,6 +471,7 @@ describe('layer param audit', () => {
     };
 
     const lines: string[] = [];
+    const deadByKind: Record<string, string[]> = {};
     let liveTotal = 0;
     let deadTotal = 0;
     for (const { kind, controls } of kinds) {
@@ -511,10 +512,16 @@ describe('layer param audit', () => {
         if (live) liveTotal++;
         else { dead.push(control.field); deadTotal++; }
       }
+      if (dead.length) deadByKind[kind] = dead;
       lines.push(`${kind}: ${controls.length - dead.length}/${controls.length} live${dead.length ? ` — DEAD: ${dead.join(', ')}` : ''}`);
     }
     lines.unshift(`LAYER PARAM AUDIT — live=${liveTotal} dead=${deadTotal}`);
-    writeFileSync('/tmp/layer-param-audit.txt', lines.join('\n'));
-    console.log(lines.join('\n'));
+    if (process.env.GA_PARAM_AUDIT_REPORT === '1') console.log(lines.join('\n'));
+    // Known: both are read by their packers (splatNative.ts depth flag,
+    // lightPaintingNative.ts paused progress) in a state this probe does not
+    // set up: a non-solid splat pass, a painting with strokes. Anything new
+    // here is a control that does nothing.
+    expect(deadByKind).toEqual({ splat: ['depthTest'], lightpaint: ['playbackPosition'] });
+    expect(liveTotal).toBeGreaterThan(300);
   });
 });
