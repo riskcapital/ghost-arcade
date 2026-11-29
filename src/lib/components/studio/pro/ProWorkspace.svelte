@@ -30,6 +30,7 @@
   import ProTempo from './ProTempo.svelte';
   import ProShow from './ProShow.svelte';
   import ProShowOpen from './ProShowOpen.svelte';
+  import ProPaint from './ProPaint.svelte';
   import { showSession as ss } from '../../../mobile/studio/pro/show/showSession.svelte';
   import { onPencil, onShowArrived, pickShow, useBlob } from '../../../mobile/studio/pro/show/showFiles';
   import { pencilSwitch, type CanvasTool } from '../../../mobile/studio/pro/proPencil';
@@ -79,6 +80,8 @@
   let adding = $state(false);
   let tempoOpen = $state(false);
   let shortcutsOpen = $state(false);
+  /** The Paint studio, full screen over the workspace. */
+  let paintOpen = $state(false);
   let menu = $state<{ x: number; y: number; title: string; items: MenuItem[]; run: (id: string) => void } | null>(null);
   let now = $state(new Date());
 
@@ -341,6 +344,7 @@
       {#each [{ id: 'map', label: 'Map' }, { id: 'play', label: 'Play' }, { id: 'show', label: 'Show' }] as w (w.id)}
         <button class:active={view === w.id} aria-current={view === w.id ? 'page' : undefined} aria-pressed={view === w.id} disabled={ss.locked && view === 'show' && w.id !== 'show'} onclick={() => setView(w.id as ProView)}>{w.label}</button>
       {/each}
+      <button class:active={paintOpen} aria-pressed={paintOpen} disabled={ss.locked} onclick={() => (paintOpen = true)} data-open-paint>Paint</button>
     </nav>
   </header>
 
@@ -448,6 +452,7 @@
   {#if s.clean}<button class="pro-exit-clean" onclick={a.exitClean}>Return to the workspace</button>{/if}
 </div>
 
+{#if paintOpen}<ProPaint bpm={s.show.bpm} onclose={() => (paintOpen = false)} />{/if}
 {#if ss.opening}<ProShowOpen tier={s.tier} chip={s.chip} onopened={() => setView('show')} />{/if}
 {#if menu}<ProMenu x={menu.x} y={menu.y} title={menu.title} items={menu.items} onpick={menu.run} onclose={() => (menu = null)} />{/if}
 {#if shortcutsOpen}<ProShortcuts onclose={() => { shortcutsOpen = false; heldOpen = false; }} />{/if}

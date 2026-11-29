@@ -25,6 +25,7 @@
   import {secondFingerTaps} from '../../mobile/studio/secondFingerTaps';
   import {loadPreferences,savePreferences,isFirstRun,feel,INTERFACE_SCALES,type StudioPreferences} from '../../mobile/studio/preferences';
   import { setInterfaceScale, setOrientationLock, setStatusBarHidden } from '../../mobile/studio/pro/show/showFiles';
+  import { paintingAssetIds } from '../../mobile/studio/pro/paint/paintStore';
   import {startCoach,coachAfter,coachLaunch,coachSkip,coachSteps,coachStep,type CoachState} from '../../mobile/studio/coach';
   // Choices of this device (haptics, launch on touch-down, hints already seen). Written at once,
   // so "first run" is decided on the first launch only. A first run opens the mapping demo.
@@ -639,7 +640,10 @@
   async function refreshStorage() {
     try {
       const all = await listAssets();
-      const unused = unusedAssets(all, referencedAssetIds([show, ...setBank, ...history.states]));
+      // Paintings (Ghost Arcade Pro's Paint studio) live in the media store too: never "unused".
+      const referenced = referencedAssetIds([show, ...setBank, ...history.states]);
+      if (EDITION === 'ipad-pro') for (const id of paintingAssetIds()) referenced.add(id);
+      const unused = unusedAssets(all, referenced);
       storage = { files: all.length, bytes: totalBytes(all), unused, unusedBytes: totalBytes(unused) };
       setMedia = setMediaSize(show, all);
     } catch { storage = null; setMedia = { files: 0, bytes: 0 }; }

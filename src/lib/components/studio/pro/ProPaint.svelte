@@ -1,0 +1,505 @@
+<script lang="ts">
+  /**
+   * Paint: Ghost Arcade Pro's painting studio. The Pencil paints (pressure, tilt, every sample it
+   * gives); fingers move, zoom and turn the canvas, two fingers tapped undo, three redo, a finger held
+   * still picks a colour. Strokes can move on the beat (draw on, pulse, flow, shimmer, wiggle), and a
+   * painting goes onto a surface like any picture.
+   */
+  import { onDestroy, onMount, tick } from 'svelte';
+  import Icon from '../StudioIcon.svelte';
+  import { BRUSHES, BRUSH_GROUPS, brushById, type BrushGroup } from '../../../mobile/studio/pro/paint/brushes';
+  import { BrushRenderer, type PaintView } from '../../../mobile/studio/pro/paint/brushRenderer';
+  import { newLayer, newPaintDoc, paintId, PAINT_CAPS, STROKE_ANIMS, type LayerBlend, type PaintDoc, type PaintSample, type Stroke, type StrokeAnim } from '../../../mobile/studio/pro/paint/paintDoc';
+  import { deletePainting, listPaintings, loadPainting, savePainting, type PaintingInfo } from '../../../mobile/studio/pro/paint/paintStore';
+  import './proPaint.css';
+
+  let { bpm = 120, onclose, onuse }: { bpm?: number; onclose: () => void; onuse?: (doc: PaintDoc) => void } = $props();
+
+  // ── Paintings on this iPad ─────────────────────────────────────────────────────────────────
+  let paintings = $state<PaintingInfo[]>(listPaintings());
+  let doc = $state.raw<PaintDoc | null>(null);
+  const undoStack: PaintDoc[] = [];
+  const redoStack: PaintDoc[] = [];
+  let history = $state(0);
+  let saveTimer: ReturnType<typeof setTimeout> | undefined;
+
+  async function open(id: string | null) {
+    const d = id ? await loadPainting(id) : newPaintDoc(`Painting ${paintings.length + 1}`);
+    if (!d) return;
+    doc = d;
+    activeLayer = d.layers[d.layers.length - 1].id;
+    undoStack.length = 0; redoStack.length = 0; history++;
+    await tick();
+    fit();
+  }
+  async function close() {
+    if (doc) await saveNow();
+    doc = null;
+    paintings = listPaintings();
+  }
+  async function remove(id: string) {
+    await deletePainting(id);
+    paintings = listPaintings();
+  }
+
+  function change(next: PaintDoc, record = true) {
+    if (record && doc) { undoStack.push(doc); if (undoStack.length > 80) undoStack.shift(); redoStack.length = 0; }
+    doc = next;
+    history++;
+    dirty = true;
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => void saveNow(), 1200);
+  }
+  function undo() { if (!doc || !undoStack.length) return; redoStack.push(doc); doc = undoStack.pop()!; history++; dirty = true; queueSave(); }
+  function redo() { if (!doc || !redoStack.length) return; undoStack.push(doc); doc = redoStack.pop()!; history++; dirty = true; queueSave(); }
+  function queueSave() { clearTimeout(saveTimer); saveTimer = setTimeout(() => void saveNow(), 1200); }
+  async function saveNow() {
+    clearTimeout(saveTimer);
+    if (!doc) return;
+    await savePainting(doc, thumbnail()).catch(() => undefined);
+  }
+
+  // ── Brush, colour, animation ───────────────────────────────────────────────────────────────
+  let brushId = $state('ink');
+  const brush = $derived(brushById(brushId));
+  let sizes = $state<Record<string, number>>({});
+  let opacities = $state<Record<string, number>>({});
+  const size = $derived(sizes[brushId] ?? brush.size);
+  const opacity = $derived(opacities[brushId] ?? 1);
+  let color = $state<[number, number, number]>([1, 0.47, 0.35]);
+  let hsv = $state<[number, number, number]>([0.03, 0.65, 1]);
+  let recent = $state<string[]>([]);
+  let anim = $state<StrokeAnim>('none');
+  let beats = $state(4);
+  let group = $state<BrushGroup>('Ink');
+  let tray = $state<'brushes' | 'color' | 'layers' | 'animate' | null>(null);
+  let activeLayer = $state('');
+  let fingerDraws = $state(true);
+
+  const SWATCHES = ['#ffffff', '#ff7759', '#ff3b6b', '#ff4fd8', '#b388f5', '#5278ff', '#18c9ff', '#46d18a', '#c8ff4f', '#ffe14f', '#f0a640', '#000000'];
+  const hex = (c: [number, number, number]) => '#' + c.map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('');
+  const fromHex = (h: string): [number, number, number] => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255) as [number, number, number];
+  function hsvToRgb([h, s, v]: [number, number, number]): [number, number, number] {
+    const f = (n: number) => { const k = (n + h * 6) % 6; return v - v * s * Math.max(0, Math.min(k, 4 - k, 1)); };
+    return [f(5), f(3), f(1)];
+  }
+  function rgbToHsv([r, g, b]: [number, number, number]): [number, number, number] {
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+    let h = 0;
+    if (d) h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    return [((h / 6) + 1) % 1, mx ? d / mx : 0, mx];
+  }
+  function setColor(c: [number, number, number], keepHsv = false) {
+    color = c;
+    if (!keepHsv) hsv = rgbToHsv(c);
+  }
+  function setHsv(next: [number, number, number]) { hsv = next; color = hsvToRgb(next); }
+  function remember() {
+    const h = hex(color);
+    recent = [h, ...recent.filter((x) => x !== h)].slice(0, 8);
+  }
+  function pickBrush(id: string) {
+    brushId = id;
+    const b = brushById(id);
+    if (b.anim) anim = b.anim;
+  }
+
+  // ── Layers ─────────────────────────────────────────────────────────────────────────────────
+  const layerIndex = $derived(doc ? doc.layers.findIndex((l) => l.id === activeLayer) : -1);
+  function editLayer(id: string, patch: Partial<PaintDoc['layers'][number]>, record = true) {
+    if (!doc) return;
+    change({ ...doc, layers: doc.layers.map((l) => (l.id === id ? { ...l, ...patch } : l)) }, record);
+  }
+  function addLayer() {
+    if (!doc || doc.layers.length >= PAINT_CAPS.layers) return;
+    const l = newLayer(`Layer ${doc.layers.length + 1}`);
+    const at = Math.max(0, layerIndex) + 1;
+    change({ ...doc, layers: [...doc.layers.slice(0, at), l, ...doc.layers.slice(at)] });
+    activeLayer = l.id;
+  }
+  function deleteLayer(id: string) {
+    if (!doc || doc.layers.length < 2) return;
+    const i = doc.layers.findIndex((l) => l.id === id);
+    const layers = doc.layers.filter((l) => l.id !== id);
+    change({ ...doc, layers });
+    activeLayer = layers[Math.min(i, layers.length - 1)].id;
+  }
+  function moveLayer(id: string, by: number) {
+    if (!doc) return;
+    const i = doc.layers.findIndex((l) => l.id === id), j = i + by;
+    if (j < 0 || j >= doc.layers.length) return;
+    const layers = [...doc.layers];
+    [layers[i], layers[j]] = [layers[j], layers[i]];
+    change({ ...doc, layers });
+  }
+  function animateLayer() {
+    if (!doc || layerIndex < 0) return;
+    const l = doc.layers[layerIndex];
+    editLayer(l.id, { strokes: l.strokes.map((s) => ({ ...s, anim, beats })) });
+  }
+
+  // ── Canvas, view, render loop ──────────────────────────────────────────────────────────────
+  let canvas = $state<HTMLCanvasElement>();
+  let wrap = $state<HTMLDivElement>();
+  let gl: WebGLRenderingContext | null = null;
+  let renderer: BrushRenderer | null = null;
+  let view = $state<PaintView>({ scale: 1, rotate: 0, tx: 0, ty: 0 });
+  let dpr = $state(1);
+  let dirty = true;
+  let raf = 0;
+  let failed = $state('');
+  let live: { layerId: string; stroke: Stroke } | null = null;
+  const start = performance.now();
+
+  function setupGl() {
+    if (!canvas || gl) return;
+    gl = canvas.getContext('webgl', { alpha: false, antialias: false, premultipliedAlpha: true, preserveDrawingBuffer: false });
+    if (!gl) { failed = 'This iPad could not start the painting canvas.'; return; }
+    try { renderer = new BrushRenderer(gl); } catch (e) { failed = e instanceof Error ? e.message : 'The brushes could not start.'; }
+  }
+  function resize() {
+    if (!canvas || !wrap) return;
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    const w = Math.max(1, Math.round(wrap.clientWidth * dpr)), h = Math.max(1, Math.round(wrap.clientHeight * dpr));
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; dirty = true; }
+  }
+  /** The whole painting in view, centred, upright. */
+  function fit() {
+    resize();
+    if (!doc || !canvas) return;
+    const m = 24 * dpr;
+    const scale = Math.min((canvas.width - m * 2) / doc.width, (canvas.height - m * 2) / doc.height);
+    view = { scale, rotate: 0, tx: (canvas.width - doc.width * scale) / 2, ty: (canvas.height - doc.height * scale) / 2 };
+    dirty = true;
+  }
+  const beatNow = () => ((performance.now() - start) / 1000) * (bpm / 60);
+  function frame() {
+    raf = requestAnimationFrame(frame);
+    if (!doc || !renderer || !gl || !canvas) return;
+    resize();
+    const moving = renderer.render({ doc, view, target: null, width: canvas.width, height: canvas.height, time: (performance.now() - start) / 1000, beat: beatNow(), live, surround: [0.098, 0.094, 0.086] });
+    void moving;
+    dirty = false;
+  }
+  function thumbnail(): string {
+    if (!doc || !renderer || !gl || !canvas) return '';
+    try {
+      const w = 320, h = Math.round((320 * doc.height) / doc.width);
+      const fb = gl.createFramebuffer()!, tex = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      renderer.render({ doc, view: { scale: w / doc.width, rotate: 0, tx: 0, ty: 0 }, target: fb, width: w, height: h, time: 4, beat: 8, paper: true });
+      const px = new Uint8Array(w * h * 4);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.deleteFramebuffer(fb); gl.deleteTexture(tex);
+      const c = document.createElement('canvas'); c.width = w; c.height = h;
+      const ctx = c.getContext('2d')!;
+      const img = ctx.createImageData(w, h);
+      for (let y = 0; y < h; y++) img.data.set(px.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4);
+      ctx.fillStyle = '#000'; ctx.fillRect(0, 0, w, h);
+      const tmp = document.createElement('canvas'); tmp.width = w; tmp.height = h; tmp.getContext('2d')!.putImageData(img, 0, 0);
+      ctx.drawImage(tmp, 0, 0);
+      return c.toDataURL('image/jpeg', 0.72);
+    } catch { return ''; }
+  }
+
+  // ── Input ──────────────────────────────────────────────────────────────────────────────────
+  const touches = new Map<number, { x: number; y: number; x0: number; y0: number; t0: number }>();
+  let gesture: { view0: PaintView; c0: { x: number; y: number }; d0: number; a0: number; doc0: { x: number; y: number }; moved: boolean; fingers: number; t0: number } | null = null;
+  let penDown: number | null = null;
+  let hover = $state<{ x: number; y: number; r: number } | null>(null);
+  let pressTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const local = (e: PointerEvent | { clientX: number; clientY: number }) => {
+    const r = canvas!.getBoundingClientRect();
+    return { x: (e.clientX - r.left) * dpr, y: (e.clientY - r.top) * dpr };
+  };
+  const toDoc = (p: { x: number; y: number }, v = view) => {
+    const x = (p.x - v.tx) / v.scale, y = (p.y - v.ty) / v.scale, c = Math.cos(-v.rotate), s = Math.sin(-v.rotate);
+    return { x: x * c - y * s, y: x * s + y * c };
+  };
+  function sampleOf(e: PointerEvent, t0: number): PaintSample {
+    const p = toDoc(local(e));
+    const pen = e.pointerType === 'pen';
+    const ev = e as PointerEvent & { altitudeAngle?: number; azimuthAngle?: number };
+    let alt = ev.altitudeAngle ?? Math.PI / 2, az = ev.azimuthAngle ?? 0;
+    if (ev.altitudeAngle === undefined && (e.tiltX || e.tiltY)) {
+      const tx = (e.tiltX * Math.PI) / 180, ty = (e.tiltY * Math.PI) / 180;
+      alt = Math.PI / 2 - Math.atan(Math.hypot(Math.tan(tx), Math.tan(ty)));
+      az = Math.atan2(Math.tan(ty), Math.tan(tx));
+    }
+    return { x: p.x / doc!.width, y: p.y / doc!.height, p: pen ? Math.max(0.02, e.pressure || 0.02) : 0.55, alt: pen ? alt : Math.PI / 2, az: az - view.rotate, t: e.timeStamp - t0 };
+  }
+  let strokeT0 = 0;
+  function beginStroke(e: PointerEvent) {
+    if (!doc || layerIndex < 0) return;
+    const layer = doc.layers[layerIndex];
+    if (!layer.visible) editLayer(layer.id, { visible: true }, false);
+    strokeT0 = e.timeStamp;
+    live = { layerId: layer.id, stroke: { id: paintId('stroke'), brush: brushId, color: [...color], size, opacity, samples: [sampleOf(e, strokeT0)], anim, beats, seed: Math.floor(Math.random() * 1e6) } };
+    tray = null;
+  }
+  function extendStroke(e: PointerEvent) {
+    if (!live) return;
+    const list = (e as PointerEvent & { getCoalescedEvents?: () => PointerEvent[] }).getCoalescedEvents?.() ?? [];
+    for (const c of list.length ? list : [e]) live.stroke.samples.push(sampleOf(c, strokeT0));
+    if (live.stroke.samples.length > PAINT_CAPS.samplesPerStroke) endStroke();
+  }
+  function endStroke() {
+    if (!live || !doc) { live = null; return; }
+    const { layerId, stroke } = live;
+    live = null;
+    const layer = doc.layers.find((l) => l.id === layerId);
+    if (!layer || layer.strokes.length >= PAINT_CAPS.strokesPerLayer) return;
+    change({ ...doc, layers: doc.layers.map((l) => (l.id === layerId ? { ...l, strokes: [...l.strokes, stroke] } : l)) });
+    remember();
+  }
+
+  function down(e: PointerEvent) {
+    if (!doc) return;
+    try { canvas!.setPointerCapture(e.pointerId); } catch { /* a pointer the browser no longer tracks; its moves still arrive */ }
+    if (e.pointerType === 'pen') {
+      penDown = e.pointerId;
+      fingerDraws = false; // a Pencil is here: fingers move the canvas
+      cancelGesture();
+      beginStroke(e);
+      return;
+    }
+    if (penDown !== null) return; // the resting hand
+    const p = local(e);
+    touches.set(e.pointerId, { ...p, x0: p.x, y0: p.y, t0: e.timeStamp });
+    clearTimeout(pressTimer);
+    if (touches.size === 1) {
+      if (fingerDraws && e.pointerType === 'touch') { beginStroke(e); armEyedropper(e); return; }
+      if (e.pointerType === 'mouse') { beginStroke(e); return; }
+      armEyedropper(e);
+    } else {
+      // A second finger: whatever the first was drawing is dropped; the fingers move the canvas.
+      if (live && live.stroke.samples.length < 12) live = null; else if (live) endStroke();
+      startGesture(e.timeStamp);
+    }
+  }
+  function armEyedropper(e: PointerEvent) {
+    const p = local(e);
+    pressTimer = setTimeout(() => {
+      if (touches.size !== 1 || (gesture && gesture.moved)) return;
+      const t = [...touches.values()][0];
+      if (Math.hypot(t.x - p.x, t.y - p.y) > 10 * dpr) return;
+      live = null;
+      pick(p);
+    }, 550);
+  }
+  function pick(p: { x: number; y: number }) {
+    if (!gl || !canvas || !renderer || !doc) return;
+    renderer.render({ doc, view, target: null, width: canvas.width, height: canvas.height, time: (performance.now() - start) / 1000, beat: beatNow(), surround: [0.098, 0.094, 0.086] });
+    const px = new Uint8Array(4);
+    gl.readPixels(Math.round(p.x), Math.round(canvas.height - p.y), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    setColor([px[0] / 255, px[1] / 255, px[2] / 255]);
+    remember();
+  }
+  function startGesture(t0: number) {
+    const pts = [...touches.values()];
+    const c = { x: pts.reduce((s, p) => s + p.x, 0) / pts.length, y: pts.reduce((s, p) => s + p.y, 0) / pts.length };
+    const d = pts.length > 1 ? Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) : 1;
+    const a = pts.length > 1 ? Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x) : 0;
+    gesture = { view0: { ...view }, c0: c, d0: d, a0: a, doc0: toDoc(c), moved: gesture?.moved ?? false, fingers: Math.max(gesture?.fingers ?? 0, pts.length), t0: gesture?.t0 ?? t0 };
+  }
+  function cancelGesture() { touches.clear(); gesture = null; clearTimeout(pressTimer); }
+  function move(e: PointerEvent) {
+    if (e.pointerType === 'pen' && penDown === null) {
+      // The Pencil hovering: show the brush where it will land.
+      const p = local(e);
+      hover = { x: p.x / dpr, y: p.y / dpr, r: Math.max(3, (size * view.scale) / dpr / 2) };
+      return;
+    }
+    if (e.pointerId === penDown || (live && touches.size <= 1 && touches.has(e.pointerId)) || (live && e.pointerType === 'mouse')) {
+      extendStroke(e);
+      const t = touches.get(e.pointerId);
+      if (t) { const p = local(e); t.x = p.x; t.y = p.y; if (Math.hypot(p.x - t.x0, p.y - t.y0) > 10 * dpr) clearTimeout(pressTimer); }
+      return;
+    }
+    const t = touches.get(e.pointerId);
+    if (!t) return;
+    const p = local(e);
+    t.x = p.x; t.y = p.y;
+    if (Math.hypot(p.x - t.x0, p.y - t.y0) > 10 * dpr) clearTimeout(pressTimer);
+    if (!gesture || touches.size < 2) return;
+    const pts = [...touches.values()];
+    const c = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+    const d = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+    const a = Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x);
+    if (Math.hypot(c.x - gesture.c0.x, c.y - gesture.c0.y) > 8 * dpr || Math.abs(d - gesture.d0) > 8 * dpr) gesture.moved = true;
+    if (!gesture.moved) return;
+    let rot = gesture.view0.rotate + (a - gesture.a0);
+    // Turning snaps upright within 5°.
+    const deg = ((rot * 180) / Math.PI) % 360;
+    if (Math.abs(deg) < 5 || Math.abs(Math.abs(deg) - 360) < 5) rot = 0;
+    const scale = Math.min(40, Math.max(0.05, (gesture.view0.scale * d) / Math.max(1, gesture.d0)));
+    const cr = Math.cos(rot), sr = Math.sin(rot);
+    const q = gesture.doc0;
+    view = { scale, rotate: rot, tx: c.x - (q.x * cr - q.y * sr) * scale, ty: c.y - (q.x * sr + q.y * cr) * scale };
+    dirty = true;
+  }
+  function up(e: PointerEvent) {
+    clearTimeout(pressTimer);
+    if (e.pointerId === penDown) { penDown = null; endStroke(); return; }
+    const had = touches.get(e.pointerId);
+    if (!had) { if (live && e.pointerType === 'mouse') endStroke(); return; }
+    touches.delete(e.pointerId);
+    if (live && !gesture) { endStroke(); return; }
+    if (touches.size === 0) {
+      // Fingers tapped together: two undo, three redo.
+      if (gesture && !gesture.moved && e.timeStamp - gesture.t0 < 320) { if (gesture.fingers === 2) undo(); else if (gesture.fingers >= 3) redo(); }
+      gesture = null;
+    } else if (gesture) startGesture(gesture.t0);
+  }
+  function leave(e: PointerEvent) { if (e.pointerType === 'pen') hover = null; }
+
+  function key(e: KeyboardEvent) {
+    if (!doc || (e.target as HTMLElement)?.closest('input, textarea')) return;
+    const cmd = e.metaKey || e.ctrlKey;
+    if (e.key === 'Escape' && tray) { tray = null; return; }
+    if (cmd && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
+    else if (e.key === '[') sizes = { ...sizes, [brushId]: Math.max(1, size / 1.25) };
+    else if (e.key === ']') sizes = { ...sizes, [brushId]: Math.min(PAINT_CAPS.sizeMax, size * 1.25) };
+    else if (e.key === 'e') pickBrush('erase-soft');
+    else if (e.key === 'b') tray = tray === 'brushes' ? null : 'brushes';
+    else if (e.key === '0') fit();
+  }
+
+  onMount(() => {
+    window.addEventListener('keydown', key);
+    raf = requestAnimationFrame(frame);
+  });
+  onDestroy(() => {
+    window.removeEventListener('keydown', key);
+    cancelAnimationFrame(raf);
+    clearTimeout(saveTimer);
+    if (doc) void savePainting(doc);
+    renderer?.dispose();
+  });
+  $effect(() => { if (canvas && !gl) { setupGl(); fit(); } });
+  $effect(() => { void history; void view; dirty = true; });
+
+  const sizeSlider = $derived(Math.sqrt((size - 1) / (PAINT_CAPS.sizeMax - 1)));
+  const animNames: Record<StrokeAnim, string> = { none: 'Still', draw: 'Draw on', pulse: 'Pulse', flow: 'Flow', shimmer: 'Shimmer', wiggle: 'Wiggle' };
+  const blendNames: Record<LayerBlend, string> = { normal: 'Normal', add: 'Add', screen: 'Screen', multiply: 'Multiply' };
+  const canUndo = $derived(history >= 0 && undoStack.length > 0);
+  const canRedo = $derived(history >= 0 && redoStack.length > 0);
+  const strokeCount = $derived(doc ? doc.layers.reduce((n, l) => n + l.strokes.length, 0) : 0);
+</script>
+
+<div class="paint" role="application" aria-label="Paint">
+  {#if !doc}
+    <header class="paint-top">
+      <button class="pt-btn" onclick={onclose} aria-label="Close Paint"><Icon name="close" size={18} /><span>Done</span></button>
+      <h1>Paint</h1>
+      <span class="grow"></span>
+      <button class="pt-btn primary" onclick={() => open(null)}><Icon name="plus" size={18} /><span>New painting</span></button>
+    </header>
+    <div class="paint-home">
+      {#if !paintings.length}
+        <div class="paint-empty"><Icon name="paint" size={40} /><strong>Paint light onto your stage</strong><span>Brushes that feel the Pencil, strokes that move on the beat.</span>
+          <button class="pt-btn primary" onclick={() => open(null)}><Icon name="plus" size={18} /><span>New painting</span></button></div>
+      {:else}
+        <div class="paint-grid">
+          <button class="paint-card new" onclick={() => open(null)}><Icon name="plus" size={28} /><span>New painting</span></button>
+          {#each paintings as p (p.id)}
+            <div class="paint-card">
+              <button class="thumb" onclick={() => open(p.id)} aria-label={`Open ${p.name}`}>{#if p.thumb}<img src={p.thumb} alt="" />{/if}</button>
+              <div class="meta"><span><strong>{p.name}</strong><small>{p.strokes} strokes · {new Date(p.updated).toLocaleDateString()}</small></span>
+                <button class="pt-icon" aria-label={`Delete ${p.name}`} onclick={() => remove(p.id)}><Icon name="trash" size={16} /></button></div>
+            </div>
+          {/each}
+        </div>
+      {/if}
+    </div>
+  {:else}
+    <header class="paint-top">
+      <button class="pt-btn" onclick={close} aria-label="Back to paintings"><Icon name="left" size={18} /><span>Paintings</span></button>
+      <input class="pt-name" value={doc.name} aria-label="Painting name" onchange={(e) => change({ ...doc!, name: e.currentTarget.value.slice(0, 80) || 'Painting' }, false)} />
+      <span class="grow"></span>
+      <button class="pt-btn" class:on={tray === 'brushes'} onclick={() => (tray = tray === 'brushes' ? null : 'brushes')} aria-expanded={tray === 'brushes'}><Icon name="paint" size={18} /><span>{brush.name}</span></button>
+      <button class="pt-swatch" style:--c={hex(color)} class:on={tray === 'color'} onclick={() => (tray = tray === 'color' ? null : 'color')} aria-label="Colour" aria-expanded={tray === 'color'}></button>
+      <button class="pt-btn" class:on={tray === 'animate'} onclick={() => (tray = tray === 'animate' ? null : 'animate')} aria-expanded={tray === 'animate'}><Icon name="tempo" size={18} /><span>{animNames[anim]}</span></button>
+      <button class="pt-btn" class:on={tray === 'layers'} onclick={() => (tray = tray === 'layers' ? null : 'layers')} aria-expanded={tray === 'layers'}><Icon name="layers" size={18} /><span>Layers</span></button>
+      {#if onuse}<button class="pt-btn primary" onclick={async () => { await saveNow(); onuse(doc!); }}><Icon name="surface" size={18} /><span>Put on surface</span></button>{/if}
+    </header>
+    <div class="paint-body">
+      <div class="paint-rail" aria-label="Brush size and opacity">
+        <label class="vslider" aria-label="Size"><span class="v">{Math.round(size)}</span>
+          <input type="range" min="0" max="1" step="0.001" value={sizeSlider} oninput={(e) => (sizes = { ...sizes, [brushId]: 1 + Math.pow(+e.currentTarget.value, 2) * (PAINT_CAPS.sizeMax - 1) })} /><span>Size</span></label>
+        <label class="vslider" aria-label="Opacity"><span class="v">{Math.round(opacity * 100)}</span>
+          <input type="range" min="0.02" max="1" step="0.01" value={opacity} oninput={(e) => (opacities = { ...opacities, [brushId]: +e.currentTarget.value })} /><span>Opacity</span></label>
+        <button class="pt-icon" aria-label="Undo" disabled={!canUndo} onclick={undo}><Icon name="undo" size={18} /></button>
+        <button class="pt-icon" aria-label="Redo" disabled={!canRedo} onclick={redo}><Icon name="redo" size={18} /></button>
+      </div>
+      <div class="paint-canvas" bind:this={wrap}>
+        <canvas bind:this={canvas} onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} onpointerleave={leave} aria-label="Painting canvas"></canvas>
+        {#if hover}<i class="hover-ring" style:left={`${hover.x}px`} style:top={`${hover.y}px`} style:width={`${hover.r * 2}px`} style:height={`${hover.r * 2}px`}></i>{/if}
+        {#if failed}<p class="paint-failed">{failed}</p>{/if}
+        <div class="paint-hud"><span>{strokeCount} strokes</span><span>{Math.round(view.scale * 100 / dpr)}%</span>{#if Math.abs(view.rotate) > 0.001}<span>{Math.round((view.rotate * 180) / Math.PI)}°</span>{/if}
+          <button class="pt-mini" onclick={fit}>Fit</button>
+          <button class="pt-mini" class:on={fingerDraws} aria-pressed={fingerDraws} onclick={() => (fingerDraws = !fingerDraws)}>Finger paints</button></div>
+      </div>
+
+      {#if tray === 'brushes'}
+        <div class="paint-tray" role="dialog" aria-label="Brushes">
+          <div class="tray-tabs">{#each BRUSH_GROUPS as g (g)}<button class:on={group === g} onclick={() => (group = g)}>{g}</button>{/each}</div>
+          <div class="brush-list">
+            {#each BRUSHES.filter((x) => x.group === group) as b (b.id)}
+              <button class="brush" class:on={b.id === brushId} onclick={() => pickBrush(b.id)}>
+                <i class="stroke-preview" data-shape={b.shape} data-blend={b.blend}></i><span>{b.name}</span>{#if b.anim}<small>{animNames[b.anim]}</small>{/if}</button>
+            {/each}
+          </div>
+        </div>
+      {:else if tray === 'color'}
+        <div class="paint-tray" role="dialog" aria-label="Colour">
+          <div class="sv" style:--h={`${hsv[0] * 360}`} role="slider" tabindex="0" aria-label="Saturation and brightness" aria-valuenow={Math.round(hsv[1] * 100)}
+            onpointerdown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); const r = e.currentTarget.getBoundingClientRect(); setHsv([hsv[0], Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), 1 - Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))]); }}
+            onpointermove={(e) => { if (!e.buttons) return; const r = e.currentTarget.getBoundingClientRect(); setHsv([hsv[0], Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), 1 - Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))]); }}
+            onpointerup={remember}>
+            <i style:left={`${hsv[1] * 100}%`} style:top={`${(1 - hsv[2]) * 100}%`}></i></div>
+          <input class="hue" type="range" min="0" max="1" step="0.001" value={hsv[0]} aria-label="Hue" oninput={(e) => setHsv([+e.currentTarget.value, hsv[1], hsv[2]])} onchange={remember} />
+          <div class="swatches">{#each SWATCHES as c (c)}<button style:--c={c} aria-label={c} onclick={() => { setColor(fromHex(c)); remember(); }}></button>{/each}</div>
+          {#if recent.length}<div class="swatches recent"><small>Recent</small>{#each recent as c (c)}<button style:--c={c} aria-label={c} onclick={() => setColor(fromHex(c))}></button>{/each}</div>{/if}
+          <p class="tray-hint">Hold a finger on the painting to pick a colour from it.</p>
+        </div>
+      {:else if tray === 'animate'}
+        <div class="paint-tray" role="dialog" aria-label="Animate">
+          <h3>New strokes</h3>
+          <div class="anim-grid">{#each STROKE_ANIMS as a (a)}<button class:on={anim === a} onclick={() => (anim = a)}>{animNames[a]}</button>{/each}</div>
+          <h3>One cycle</h3>
+          <div class="anim-grid beats">{#each [1, 2, 4, 8, 16] as n (n)}<button class:on={beats === n} onclick={() => (beats = n)}>{n} {n === 1 ? 'beat' : 'beats'}</button>{/each}</div>
+          <p class="tray-hint">At {bpm} BPM. Strokes keep the motion they were painted with.</p>
+          <button class="pt-btn wide" onclick={animateLayer} disabled={layerIndex < 0}>Give every stroke on this layer: {animNames[anim]}</button>
+        </div>
+      {:else if tray === 'layers'}
+        <div class="paint-tray" role="dialog" aria-label="Layers">
+          <div class="layer-actions"><button class="pt-btn" onclick={addLayer} disabled={doc.layers.length >= PAINT_CAPS.layers}><Icon name="plus" size={16} /><span>Layer</span></button></div>
+          <ol class="layer-list">
+            {#each [...doc.layers].reverse() as l (l.id)}
+              <li class:on={l.id === activeLayer}>
+                <button class="pt-icon" aria-label={l.visible ? `Hide ${l.name}` : `Show ${l.name}`} onclick={() => editLayer(l.id, { visible: !l.visible })}><Icon name="eye" size={16} /></button>
+                <button class="lname" onclick={() => (activeLayer = l.id)}><strong class:off={!l.visible}>{l.name}</strong><small>{l.strokes.length} strokes · {blendNames[l.blend]} · {Math.round(l.opacity * 100)}%</small></button>
+                {#if l.id === activeLayer}
+                  <div class="lcontrols">
+                    <input type="range" min="0" max="1" step="0.01" value={l.opacity} aria-label="Layer opacity" oninput={(e) => editLayer(l.id, { opacity: +e.currentTarget.value }, false)} />
+                    <select value={l.blend} aria-label="Layer blend" onchange={(e) => editLayer(l.id, { blend: e.currentTarget.value as LayerBlend })}>{#each Object.entries(blendNames) as [v, n] (v)}<option value={v}>{n}</option>{/each}</select>
+                    <button class="pt-icon" aria-label="Move up" onclick={() => moveLayer(l.id, 1)}>↑</button>
+                    <button class="pt-icon" aria-label="Move down" onclick={() => moveLayer(l.id, -1)}>↓</button>
+                    <button class="pt-icon" aria-label="Clear layer" onclick={() => editLayer(l.id, { strokes: [] })}><Icon name="close" size={16} /></button>
+                    <button class="pt-icon" aria-label="Delete layer" disabled={doc.layers.length < 2} onclick={() => deleteLayer(l.id)}><Icon name="trash" size={16} /></button>
+                  </div>
+                {/if}
+              </li>
+            {/each}
+          </ol>
+        </div>
+      {/if}
+    </div>
+  {/if}
+</div>
