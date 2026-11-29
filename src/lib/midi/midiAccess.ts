@@ -405,10 +405,14 @@ export function midiAccessPossible(): boolean {
  */
 function requestWebMidiWithRetry(options: MIDIOptions): Promise<MIDIAccess> {
   const first = navigator.requestMIDIAccess(options);
+  let retry: ReturnType<typeof setTimeout> | null = null;
+  // Settled first time: no second request.
+  const settled = () => { if (retry) { clearTimeout(retry); retry = null; } };
+  first.then(settled, settled);
   return Promise.race([
     first,
     new Promise<MIDIAccess>((resolve, reject) => {
-      setTimeout(() => { navigator.requestMIDIAccess(options).then(resolve, reject); }, 1500);
+      retry = setTimeout(() => { retry = null; navigator.requestMIDIAccess(options).then(resolve, reject); }, 1500);
     }),
   ]);
 }
