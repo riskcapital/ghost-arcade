@@ -777,6 +777,8 @@ impl App {
                 u[29] = f(params, "growthOutline", 0.0, 2.0, 0.6);
                 u[30] = f(params, "growthThickness", 0.3, 3.0, 1.0);
                 u[31] = f(params, "growthCurl", 0.0, 3.0, 1.0);
+                u[81] = f(params, "growthWarp", 0.0, 3.0, 1.0);
+                u[82] = f(params, "growthTrip", 0.0, 1.5, 0.8);
                 u[96] = VINES as f32;
                 buffers.push(storage("parts", VINES as u64 * 32));
                 buffers.push(storage("vine-pts", VINES as u64 * VINE_POINTS * 16));

@@ -338,7 +338,15 @@ fn vine_hidden() -> VineOut {
 }
 
 fn vine_count(v: u32) -> u32 { return u32(parts[v * 2u].w); }
-fn vine_pt(v: u32, i: u32) -> vec4<f32> { return vine_pts[v * VP + i]; }
+// q1 warp, q2 trippiness. Warp sways the whole vine in travelling waves.
+fn vine_pt(v: u32, i: u32) -> vec4<f32> {
+    let p0 = vine_pts[v * VP + i];
+    let seed = parts[v * 2u + 1u].y;
+    let k = q(1u) * 3.0 * (0.15 + f32(i) / f32(VP));
+    let off = vec2<f32>(sin(time() * 1.3 + p0.y * 0.05 + seed * 10.0 + f32(i) * 0.3),
+        cos(time() * 1.1 + p0.x * 0.05 + seed * 7.0 + f32(i) * 0.25)) * k;
+    return vec4<f32>(p0.xy + off, p0.zw);
+}
 fn grow_in(birth: f32, secs: f32) -> f32 { return clamp((time() - birth) / secs, 0.0, 1.0); }
 
 // A quad from a to b (output pixels), half width w, extended by w at both ends.
@@ -368,7 +376,7 @@ fn vine_quad(vi: u32, a: vec2<f32>, b: vec2<f32>, w: f32) -> vec4<f32> {
     var o: VineOut;
     o.pos = vec4<f32>(uv_to_clip(q.xy / out_size()), 0.0, 1.0);
     o.local = vec2<f32>(q.z, q.w);
-    o.info = vec4<f32>(1.0 - grow_in(pb.w, 5.0), parts[v * 2u + 1u].y, 0.0, 0.0);
+    o.info = vec4<f32>(1.0 - grow_in(pb.w, 5.0), parts[v * 2u + 1u].y, f32(i) / f32(VP), 0.0);
     return o;
 }
 
@@ -376,7 +384,12 @@ fn vine_quad(vi: u32, a: vec2<f32>, b: vec2<f32>, w: f32) -> vec4<f32> {
     let x = in.local.y;
     let round = sqrt(max(1.0 - x * x, 0.0));
     let young = in.info.x;
+    let trip = q(2u);
     var col = mix(pal_mid() * 0.55, mix(pal_mid(), pal_fringe(), 0.6), young);
+    // Trippy: colour runs along the vine and pulses of light climb it.
+    let hue = fract(in.info.z * 0.8 + in.info.y + time() * 0.15 * trip);
+    let pulse = 0.5 + 0.5 * sin(in.info.z * 30.0 - time() * 5.0 * (0.3 + trip));
+    col = mix(col, iridescent(hue) * 1.1, clamp(trip * 0.75, 0.0, 0.9)) * (1.0 + pulse * pulse * trip * 0.9);
     col *= 0.45 + 0.75 * round + 0.25 * smoothstep(0.2, -0.6, x);
     col = mix(col, pal_core() * 1.5, smoothstep(0.7, 1.0, abs(x)));
     let a = smoothstep(1.0, 0.85, abs(x));
@@ -398,7 +411,8 @@ fn vine_quad(vi: u32, a: vec2<f32>, b: vec2<f32>, w: f32) -> vec4<f32> {
     let dir = vec2<f32>(cos(ang), sin(ang));
     let nrm = vec2<f32>(-dir.y, dir.x);
     let grow = grow_in(at.w, 1.6);
-    let size = (7.0 + h * 6.0) * max(p(2u), 0.4) * depth_px_scale() * grow;
+    let breathe = 1.0 + 0.25 * q(1u) * sin(time() * 2.0 + h * 30.0);
+    let size = (7.0 + h * 6.0) * max(p(2u), 0.4) * depth_px_scale() * grow * breathe;
     if (size < 0.5) { return vine_hidden(); }
     // Local leaf space: u along the leaf (petiole at -0.15), v across.
     var uvs = array<vec2<f32>, 6>(vec2<f32>(-0.15, -0.6), vec2<f32>(1.05, -0.6), vec2<f32>(1.05, 0.6),
@@ -409,7 +423,7 @@ fn vine_quad(vi: u32, a: vec2<f32>, b: vec2<f32>, w: f32) -> vec4<f32> {
     var o: VineOut;
     o.pos = vec4<f32>(uv_to_clip(pix / out_size()), 0.0, 1.0);
     o.local = vec2<f32>(l.x, l.y * side);
-    o.info = vec4<f32>(h, side, 1.0 - grow_in(at.w, 6.0), 0.0);
+    o.info = vec4<f32>(h, side, 1.0 - grow_in(at.w, 6.0), f32(i) / f32(VP));
     return o;
 }
 
@@ -422,21 +436,33 @@ fn vine_quad(vi: u32, a: vec2<f32>, b: vec2<f32>, w: f32) -> vec4<f32> {
         let a = smoothstep(0.05, 0.03, abs(v));
         return vec4<f32>(tone(pal_mid() * 0.9) * a, a);
     }
-    // An ivy-like leaf: a heart at the base, a pointed tip.
+    // An ivy-like leaf: a heart at the base, a pointed tip. Warp bends and
+    // flaps it; trippiness turns some into lobed, curled or ringed leaves.
+    let warp = q(1u);
+    let trip = q(2u);
     let uc = clamp(u, 0.0, 1.0);
+    let vb = v - warp * 0.22 * sin(uc * 3.14159 + time() * 2.2 + h * 6.0) * uc;
     var half = 0.5 * pow(sin(3.14159 * uc), 0.7) * (1.0 - 0.3 * uc) + 0.12 * pow(1.0 - uc, 3.0) * (1.0 - smoothstep(0.0, 0.08, uc));
     half = half * (1.0 + 0.08 * sin(uc * 14.0 + h * 20.0));
-    let d = abs(v) - half;
+    let weird = hash(u32(h * 99991.0) + 3u) < trip * 0.7;
+    let kind = floor(hash(u32(h * 77777.0) + 5u) * 3.0);
+    if (weird && kind == 0.0) { half *= 0.65 + 0.35 * abs(cos(uc * 9.0 + time() * warp)); }
+    if (weird && kind == 1.0) { half *= 0.8 + 0.3 * sin(uc * 22.0 - time() * 3.0); }
+    let d = abs(vb) - half;
     let aa = fwidth(d) + 1e-4;
     let a = smoothstep(aa, -aa, d) * step(u, 1.0);
     if (a <= 0.0) { discard; }
     let young = in.info.z;
     var col = mix(pal_mid(), mix(pal_mid(), pal_fringe(), 0.55), young * 0.7 + h * 0.25);
+    let hue = fract(h + uc * 0.5 * trip + in.info.w + time() * 0.1 * trip);
+    let rings = 0.5 + 0.5 * sin(uc * 20.0 + abs(vb) * 12.0 - time() * 4.0 * (0.3 + trip));
+    col = mix(col, iridescent(hue) * (0.8 + 0.4 * rings), clamp(trip * 0.7, 0.0, 0.85));
+    if (weird && kind == 2.0) { col = mix(col, iridescent(hue + 0.5) * 1.3, smoothstep(0.12, 0.05, abs(length(vec2<f32>(uc - 0.5, vb)) - 0.18))); }
     // Folded along the midrib, darker at the base and the rim, with veins.
-    col *= select(0.78, 1.0, v > 0.0);
+    col *= select(0.78, 1.0, vb > 0.0);
     col *= 0.7 + 0.4 * uc;
-    let midrib = smoothstep(0.03, 0.0, abs(v)) * (1.0 - uc * 0.6);
-    let side_veins = smoothstep(0.08, 0.0, abs(fract(uc * 6.0 - abs(v) * 3.5) - 0.5) - 0.42) * smoothstep(0.0, 0.1, abs(v));
+    let midrib = smoothstep(0.03, 0.0, abs(vb)) * (1.0 - uc * 0.6);
+    let side_veins = smoothstep(0.08, 0.0, abs(fract(uc * 6.0 - abs(vb) * 3.5) - 0.5) - 0.42) * smoothstep(0.0, 0.1, abs(vb));
     col = mix(col, mix(pal_mid(), pal_fringe(), 0.7), clamp(midrib * 0.8 + side_veins * 0.35, 0.0, 1.0));
     col = mix(col, pal_core() * 2.0, smoothstep(-0.06, 0.0, d) * 0.6);
     return vec4<f32>(tone(col * 1.35) * a, a);
@@ -451,7 +477,7 @@ fn vine_quad(vi: u32, a: vec2<f32>, b: vec2<f32>, w: f32) -> vec4<f32> {
     let h = hash(v * 31u + i * 7907u);
     if (i < 2u || i + 2u >= count || i % 7u != 4u || h > 0.6) { return vine_hidden(); }
     let at = vine_pt(v, i);
-    let size = 7.0 * depth_px_scale() * grow_in(at.w, 2.0);
+    let size = 7.0 * (1.0 + q(1u) * 0.6) * depth_px_scale() * grow_in(at.w, 2.0);
     let k = corner(vi);
     let pix = depth_to_out(at.xy) * out_size() + k * size;
     var o: VineOut;
@@ -474,7 +500,9 @@ fn vine_quad(vi: u32, a: vec2<f32>, b: vec2<f32>, w: f32) -> vec4<f32> {
     }
     let a = smoothstep(0.05, 0.02, best) * smoothstep(0.75, 0.6, r);
     if (a <= 0.0) { discard; }
-    return vec4<f32>(tone(mix(pal_mid(), pal_fringe(), 0.4) * 1.2) * a, a);
+    let trip = q(2u);
+    let c = mix(mix(pal_mid(), pal_fringe(), 0.4), iridescent(fract(r * 2.0 + in.info.x + time() * 0.3)) * 1.3, clamp(trip * 0.8, 0.0, 0.9));
+    return vec4<f32>(tone(c * 1.2) * a, a);
 }
 
 // Blossoms on some fully grown vines.
@@ -496,12 +524,17 @@ fn vine_quad(vi: u32, a: vec2<f32>, b: vec2<f32>, w: f32) -> vec4<f32> {
 }
 
 @fragment fn fs_blossom(in: VineOut) -> @location(0) vec4<f32> {
-    let r = length(in.local);
-    let th = atan2(in.local.y, in.local.x) + in.info.x * 6.28;
-    let petal = 0.45 + 0.55 * pow(abs(cos(th * 2.5)), 0.6);
+    var r = length(in.local);
+    let warp = q(1u);
+    let trip = q(2u);
+    var th = atan2(in.local.y, in.local.x) + in.info.x * 6.28 + warp * r * 2.0 * sin(time() * 0.7 + in.info.x * 9.0);
+    r *= 1.0 + 0.15 * warp * sin(th * 3.0 + time() * 1.8);
+    let petals = 5.0 + floor(in.info.x * 4.0 * trip);
+    let petal = 0.45 + 0.55 * pow(abs(cos(th * petals * 0.5)), 0.6);
     if (r > petal) { discard; }
     let t = r / petal;
     var col = mix(pal_extra() * 1.2, mix(pal_extra(), pal_fringe(), 0.6), t * t);
+    col = mix(col, iridescent(fract(in.info.x * 3.0 + t * 0.6 + time() * 0.1)) * (0.8 + 0.4 * sin(t * 18.0 - time() * 3.0)), clamp(trip * 0.75, 0.0, 0.9));
     col = mix(col, pal_fringe() * 1.6, smoothstep(0.25, 0.1, r));
     let a = smoothstep(1.0, 0.9, t);
     return vec4<f32>(tone(col * 1.3) * a, a);

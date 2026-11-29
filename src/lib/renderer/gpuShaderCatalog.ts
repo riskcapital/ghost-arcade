@@ -687,6 +687,8 @@ const depthFxParamSchema: ParamControl[] = [
   { kind: 'slider', key: 'growthOutline', label: 'Body outline', min: 0, max: 2, step: 0.01, default: 0.6, ...depthFxLook('growth') },
   { kind: 'slider', key: 'growthThickness', label: 'Stem thickness', min: 0.3, max: 3, step: 0.01, default: 1, ...depthFxLook('growth') },
   { kind: 'slider', key: 'growthCurl', label: 'Curl', min: 0, max: 3, step: 0.01, default: 1, ...depthFxLook('growth') },
+  { kind: 'slider', key: 'growthWarp', label: 'Warp', min: 0, max: 3, step: 0.01, default: 1, ...depthFxLook('growth') },
+  { kind: 'slider', key: 'growthTrip', label: 'Trippiness', min: 0, max: 1.5, step: 0.01, default: 0.8, ...depthFxLook('growth') },
   // Hex Field
   { kind: 'select', key: 'hexPalette', label: 'Colours', default: 'hive', ...depthFxLook('hex'), options: [ { value: 'hive', label: 'Hive' }, { value: 'cyber', label: 'Cyber' }, { value: 'mint', label: 'Mint' }, { value: 'mono', label: 'Mono' } ] },
   { kind: 'slider', key: 'hexSize', label: 'Cell size', min: 6, max: 80, step: 1, default: 22, ...depthFxLook('hex') },
