@@ -9544,10 +9544,12 @@ function registerIpcHandlers() {
       if (!safeFilename || safeFilename !== filename) {
         throw new Error('Invalid filename');
       }
-      // Security: restrict to userData directory
-      const userDataDir = app.getPath('userData');
-      const dir = path.resolve(dir_path);
-      if (!dir.startsWith(userDataDir) && !dir.startsWith(app.getPath('temp'))) {
+      if (!/\.(png|jpe?g|webp)$/i.test(safeFilename)) throw new Error('Not an image file name');
+      // Only the app's own thumbnail folder (a folder inside it is fine).
+      const thumbRoot = path.join(app.getPath('userData'), 'shader-thumbnails');
+      const dir = path.resolve(thumbRoot, String(dir_path || ''));
+      const rel = path.relative(thumbRoot, dir);
+      if (rel.startsWith('..') || path.isAbsolute(rel)) {
         throw new Error('Path outside allowed directory');
       }
       fs.mkdirSync(dir, { recursive: true });

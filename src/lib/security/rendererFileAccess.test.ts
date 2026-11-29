@@ -74,6 +74,14 @@ describe('paths the renderer may write and read', () => {
     expect(handler.indexOf('pathGrants.canRead(filePath)')).toBeLessThan(handler.indexOf('fs.readFileSync('));
   });
 
+  it('writes shader thumbnails only into their own folder', () => {
+    const handler = mainHandler('save_shader_thumbnail');
+    expect(handler).toContain("path.join(app.getPath('userData'), 'shader-thumbnails')");
+    expect(handler).toContain('path.relative(thumbRoot, dir)');
+    expect(handler).not.toContain('dir.startsWith(userDataDir)');
+    expect(handler).toMatch(/png\|jpe\?g\|webp/);
+  });
+
   it('allows exactly the file named in a save dialog', () => {
     const g = grants();
     g.allowWriteFile('/home/user/Movies/take.mp4');
