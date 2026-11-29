@@ -79,7 +79,11 @@ fn water_h(uv: vec2<f32>) -> f32 {
 }
 
 // ---------------------------------------------------------------- Particle Swarm
-// p3 size, p4 streak, p5 share of the particles drawn.
+// p3 size, p4 streak, p5 share of the particles drawn, p7 trippiness.
+// Particles holding a spot are lit by the body's shape (depth relief and rim);
+// spilling ones glow brighter and shift colour as they fade.
+fn swarm_hue(h: f32) -> vec3<f32> { return 0.5 + 0.5 * cos(6.2831853 * (h + vec3<f32>(0.0, 0.33, 0.67))); }
+
 @vertex fn vs_swarm(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> QuadOut {
     if (f32(ii) >= f32(part_count()) * p(5u)) { return hidden(); }
     let a = parts[ii * 2u];
@@ -91,13 +95,38 @@ fn water_h(uv: vec2<f32>) -> f32 {
     let vel = vec2<f32>(a.z, a.w) * depth_px_scale();
     let speed = length(vel);
     let dir = select(vec2<f32>(1.0, 0.0), vel / max(speed, 1e-3), speed > 1.0);
-    let w = 1.3 * p(3u) * depth_px_scale() * 0.6;
-    let len = w + speed * 0.02 * p(4u);
+    let trip = p(7u);
+    let holding = b.x > 0.5 && b.x < 1.5;
+    let spill = select(0.0, clamp(b.x - 2.0, 0.0, 1.0), b.x >= 2.0);
+    let pulse = 1.0 + 0.35 * trip * sin(time() * 2.3 + b.w * 50.0) + audio_level() * 0.4;
+    let w = 1.3 * p(3u) * depth_px_scale() * 0.6 * pulse * select(1.0, 1.0 + spill * 0.8, b.x >= 2.0);
+    let len = w + speed * 0.025 * p(4u);
     let pix = c + dir * k.x * len + vec2<f32>(-dir.y, dir.x) * k.y * w;
     o.pos = vec4<f32>(uv_to_clip(pix / out_size()), 0.0, 1.0);
     o.local = k;
-    let heat = clamp(speed / (300.0 * depth_px_scale()), 0.0, 1.0);
-    o.col = vec4<f32>(mix(pal_mid(), pal_fringe(), heat) * (0.55 + heat) * select(0.35, 1.0, b.x > 0.5), 1.0);
+
+    let hue_base = b.w * 0.25 * trip + a.y * 0.0015 * (1.0 + trip) - time() * 0.08 * trip;
+    var col: vec3<f32>;
+    if (holding) {
+        // Light the body by its shape so it reads as a figure.
+        let q = vec2<i32>(b.yz);
+        let z = depth_texel(q).x;
+        let zx = depth_texel(q + vec2<i32>(3, 0)).x - depth_texel(q - vec2<i32>(3, 0)).x;
+        let zy = depth_texel(q + vec2<i32>(0, 3)).x - depth_texel(q - vec2<i32>(0, 3)).x;
+        let n = normalize(vec3<f32>(-clamp(zx, -0.2, 0.2) * 12.0, -clamp(zy, -0.2, 0.2) * 12.0, 1.0));
+        let lit = 0.35 + 0.65 * max(dot(n, normalize(vec3<f32>(-0.4, -0.5, 0.8))), 0.0);
+        let rim = clamp((depth_soft(b.yz, 1.5).x - depth_soft(b.yz, 7.0).x) * 3.0, 0.0, 1.0);
+        let bands = 0.5 + 0.5 * sin(z * 14.0 - time() * 2.0 * trip + a.y * 0.02 * trip);
+        let base = mix(pal_mid(), pal_mid() * swarm_hue(hue_base + z * 0.6) * 1.6, clamp(trip, 0.0, 1.0));
+        col = base * lit * (0.28 + 0.12 * bands * trip) + mix(pal_fringe(), pal_extra(), bands * trip) * rim * 0.75;
+    } else if (b.x >= 2.0) {
+        let h = hue_base + (1.0 - spill) * 0.7 * trip;
+        let tint = mix(mix(pal_extra(), pal_fringe(), spill), swarm_hue(h) * 1.5, clamp(trip * 0.8, 0.0, 1.0));
+        col = tint * (0.25 + 0.9 * spill * spill);
+    } else {
+        col = pal_mid() * 0.12;
+    }
+    o.col = vec4<f32>(col, 1.0);
     o.info = vec4<f32>(0.0);
     return o;
 }

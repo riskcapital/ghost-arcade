@@ -45,8 +45,27 @@ fn water_step(i: u32, src: vec4<f32>, l: f32, r: f32, u: f32, d: f32) -> vec4<f3
 }
 
 // ---------------------------------------------------------------- Particle Swarm
-// a = (pos, vel), b = (has target, target x, target y, seed).
-// p0 cling, p1 turbulence, p2 scatter on motion.
+// a = (pos, vel), b = (state, target x, target y, seed).
+// state 0 = looking for a spot on the body, 1 = holding its spot,
+// 2..3 = spilling off the body (falls from 3 to 2 as it fades, then looks again).
+// p0 cling, p1 swirl, p2 spill on motion, p6 spill length (seconds).
+fn swarm_outward(pd: vec2<f32>) -> vec2<f32> {
+    let r = 5.0;
+    let gx = depth_soft(pd + vec2<f32>(r, 0.0), 2.0).x - depth_soft(pd - vec2<f32>(r, 0.0), 2.0).x;
+    let gy = depth_soft(pd + vec2<f32>(0.0, r), 2.0).x - depth_soft(pd - vec2<f32>(0.0, r), 2.0).x;
+    let g = vec2<f32>(gx, gy);
+    if (length(g) < 1e-3) { return vec2<f32>(0.0, -1.0); }
+    return -normalize(g);
+}
+
+fn swarm_curl(pos: vec2<f32>, seed: f32) -> vec2<f32> {
+    let s = pos * 0.008 + vec2<f32>(seed * 3.0, 0.0);
+    let tm = time() * 0.25;
+    let e = 0.4;
+    let n0 = noise2(s + vec2<f32>(0.0, tm));
+    return vec2<f32>(noise2(s + vec2<f32>(0.0, e + tm)) - n0, -(noise2(s + vec2<f32>(e, tm)) - n0)) / e;
+}
+
 @compute @workgroup_size(64) fn cs_swarm(@builtin(global_invocation_id) g: vec3<u32>) {
     let i = g.x;
     if (i >= part_count()) { return; }
@@ -56,30 +75,55 @@ fn water_step(i: u32, src: vec4<f32>, l: f32, r: f32, u: f32, d: f32) -> vec4<f3
         a = vec4<f32>(rnd(i, 1u) * f32(DW), rnd(i, 2u) * f32(DH), 0.0, 0.0);
         b = vec4<f32>(0.0, 0.0, 0.0, 0.5 + rnd(i, 3u));
     }
-    // Keep a target on the body; look for a new one when it is lost.
-    let tt = depth_texel(vec2<i32>(b.yz));
-    if (b.x < 0.5 || tt.y < 0.5) {
-        let pd = vec2<f32>(rnd(i, 4u) * f32(DW), rnd(i, 5u) * f32(DH));
-        if (depth_texel(vec2<i32>(pd)).y > 0.5) { b = vec4<f32>(1.0, pd, b.w); } else { b.x = 0.0; }
-    }
     var v = a.zw;
-    if (b.x > 0.5) {
-        v += (b.yz - a.xy) * p(0u) * 6.0 * dt();
-        let m = depth_texel(vec2<i32>(b.yz)).z;
-        if (m > 0.25 && rnd(i, 6u) < m * 0.3) {
-            let ang = rnd(i, 7u) * 6.2832;
-            v += vec2<f32>(cos(ang), sin(ang)) * p(2u) * 400.0 * m;
+    if (b.x < 0.5) {
+        // Look near where it is first, so particles settle back where they left.
+        for (var k = 0u; k < 4u; k++) {
+            var pd = vec2<f32>(rnd(i, 4u + k * 2u) * f32(DW), rnd(i, 5u + k * 2u) * f32(DH));
+            if (k < 3u) { pd = a.xy + (vec2<f32>(rnd(i, 4u + k * 2u), rnd(i, 5u + k * 2u)) - 0.5) * 80.0 * f32(k + 1u); }
+            if (depth_texel(vec2<i32>(pd)).y > 0.5) { b = vec4<f32>(1.0, pd, b.w); break; }
         }
+        v += swarm_curl(a.xy, b.w) * p(1u) * 300.0 * dt();
+        v *= pow(0.3, dt());
+    } else if (b.x < 1.5) {
+        let tt = depth_texel(vec2<i32>(b.yz));
+        if (tt.y < 0.5) {
+            // The body moved away from this spot: the particle is left behind and spills.
+            b.x = 3.0;
+            v = v * 0.3 + (vec2<f32>(rnd(i, 12u), rnd(i, 13u)) - 0.5) * 30.0;
+        } else {
+            let m = depth_soft(b.yz, 3.0).y;
+            if (m > 0.12 && rnd(i, 14u) < m * p(2u) * dt() * 6.0) {
+                // Motion flings it outward off the edge of the moving part.
+                b.x = 3.0;
+                let out = swarm_outward(b.yz);
+                v = out * (80.0 + rnd(i, 15u) * 260.0) * p(2u) * (0.5 + m) + (vec2<f32>(rnd(i, 16u), rnd(i, 17u)) - 0.5) * 50.0;
+            } else {
+                // Creep to a nearby spot now and then so coverage stays even as the body shifts.
+                if (rnd(i, 18u) < 0.6 * dt()) {
+                    let pd = b.yz + (vec2<f32>(rnd(i, 19u), rnd(i, 20u)) - 0.5) * 16.0;
+                    if (depth_texel(vec2<i32>(pd)).y > 0.5) { b = vec4<f32>(b.x, pd, b.w); }
+                }
+                let ang = time() * (1.5 + b.w * 2.0) + b.w * 40.0;
+                let goal = b.yz + vec2<f32>(cos(ang), sin(ang)) * 1.2;
+                let np = mix(a.xy, goal, 1.0 - exp(-max(p(0u), 0.02) * 9.0 * dt()));
+                v = (np - a.xy) / max(dt(), 1e-4);
+                a = vec4<f32>(np, v);
+                parts[i * 2u] = a;
+                parts[i * 2u + 1u] = b;
+                return;
+            }
+        }
+    } else {
+        // Spilling: swirl away, drift up like smoke, fade, then come back.
+        v += swarm_curl(a.xy, b.w) * p(1u) * 1100.0 * dt();
+        v.y -= 22.0 * dt();
+        v *= pow(0.45, dt());
+        b.x -= dt() / max(p(6u), 0.2);
+        if (b.x <= 2.0) { b.x = 0.0; }
     }
-    let s = a.xy * 0.01;
-    let tm = time() * 0.3;
-    let e = 0.5;
-    let n0 = noise2(s + vec2<f32>(0.0, tm));
-    let curl = vec2<f32>(noise2(s + vec2<f32>(0.0, e) + vec2<f32>(0.0, tm)) - n0, -(noise2(s + vec2<f32>(e, 0.0) + vec2<f32>(0.0, tm)) - n0)) / e;
-    v += curl * p(1u) * 900.0 * dt();
-    v *= pow(select(0.6, 0.08, b.x > 0.5), dt());
     a = vec4<f32>(a.xy + v * dt(), v);
-    if (a.x < -50.0 || a.y < -50.0 || a.x > f32(DW) + 50.0 || a.y > f32(DH) + 50.0) { b.w = 0.0; }
+    if (a.x < -80.0 || a.y < -80.0 || a.x > f32(DW) + 80.0 || a.y > f32(DH) + 80.0) { b.w = 0.0; }
     parts[i * 2u] = a;
     parts[i * 2u + 1u] = b;
 }

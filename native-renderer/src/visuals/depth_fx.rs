@@ -19,7 +19,7 @@
 //! - `ember`   Ember Body: a point-cloud body shedding embers where it moves
 //! - `voxels`  Voxel Body: the body as 3D cubes that pop out on motion
 //! - `cloud`   Data Dust: a dense 3D point cloud with a light sweep
-//! - `swarm`   Particle Swarm: particles cling to the body, scatter on motion
+//! - `swarm`   Particle Swarm: particles hold the body's shape and spill off where it moves
 //! - `water`   Ripple Pool: movement ripples a reflective water surface
 //! - `garden`  Bloom Garden: flowers open wherever you move
 //! - `fur`     Fur: strands grow out of the body and ruffle as you move
@@ -73,7 +73,7 @@ const ALL_SHADERS: [&str; 8] = [SHADER_SIM, SHADER_SMOKE, SHADER_MESH, SHADER_PA
 const EMBERS: u32 = 12_288;
 const STARS: u32 = 512;
 const ECHO_CELLS: u32 = 320 * 240;
-const SWARM: u32 = 24_576;
+const SWARM: u32 = 40_960;
 const FLOWERS: u32 = 1_536;
 const VINES: u32 = 384;
 const VINE_POINTS: u64 = 48;
@@ -845,6 +845,8 @@ impl App {
                     u[27] = f(params, "swarmSize", 0.3, 3.0, 1.0);
                     u[28] = f(params, "swarmStreak", 0.0, 3.0, 1.0);
                     u[29] = f(params, "swarmCount", 0.1, 1.0, 1.0);
+                    u[30] = f(params, "swarmSpill", 0.2, 6.0, 1.8);
+                    u[31] = f(params, "swarmTrip", 0.0, 1.5, 0.8);
                 } else {
                     u[24] = f(params, "gardenRate", 0.0, 4.0, 1.0);
                     u[25] = f(params, "gardenSize", 0.3, 3.0, 1.0);
@@ -877,7 +879,7 @@ impl App {
                 };
                 renders.push(render_plan(
                     format!("depth-fx-{vs}"), shader(SHADER_MORE_DRAW), vs, fs, target(), false,
-                    blend, 6, count, vec![uniform_binding.clone(), parts_ro.clone()],
+                    blend, 6, count, vec![uniform_binding.clone(), depth_binding.clone(), parts_ro.clone()],
                 ));
             }
             Look::Plexus => {

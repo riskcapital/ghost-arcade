@@ -646,8 +646,10 @@ const depthFxParamSchema: ParamControl[] = [
   // Particle Swarm
   { kind: 'select', key: 'swarmPalette', label: 'Colours', default: 'firefly', ...depthFxLook('swarm'), options: [ { value: 'firefly', label: 'Firefly' }, { value: 'star', label: 'Star' }, { value: 'ember', label: 'Ember' }, { value: 'pink', label: 'Pink' } ] },
   { kind: 'slider', key: 'swarmCling', label: 'Cling to the body', min: 0, max: 4, step: 0.01, default: 1, ...depthFxLook('swarm') },
-  { kind: 'slider', key: 'swarmScatter', label: 'Scatter on motion', min: 0, max: 3, step: 0.01, default: 1, ...depthFxLook('swarm') },
-  { kind: 'slider', key: 'swarmTurbulence', label: 'Turbulence', min: 0, max: 3, step: 0.01, default: 1, ...depthFxLook('swarm') },
+  { kind: 'slider', key: 'swarmScatter', label: 'Spill on motion', min: 0, max: 3, step: 0.01, default: 1, ...depthFxLook('swarm') },
+  { kind: 'slider', key: 'swarmSpill', label: 'Spill length', min: 0.2, max: 6, step: 0.01, default: 1.8, ...depthFxLook('swarm') },
+  { kind: 'slider', key: 'swarmTrip', label: 'Trippiness', min: 0, max: 1.5, step: 0.01, default: 0.8, ...depthFxLook('swarm') },
+  { kind: 'slider', key: 'swarmTurbulence', label: 'Swirl', min: 0, max: 3, step: 0.01, default: 1, ...depthFxLook('swarm') },
   { kind: 'slider', key: 'swarmSize', label: 'Particle size', min: 0.3, max: 3, step: 0.01, default: 1, ...depthFxLook('swarm') },
   { kind: 'slider', key: 'swarmStreak', label: 'Streaks', min: 0, max: 3, step: 0.01, default: 1, ...depthFxLook('swarm') },
   { kind: 'slider', key: 'swarmCount', label: 'Particles', min: 0.1, max: 1, step: 0.01, default: 1, ...depthFxLook('swarm') },
