@@ -481,7 +481,7 @@ const SMOKE_3D_DEF: GpuShaderDef = {
 // is no browser renderer. Every look keeps its own controls and palettes
 // (keys prefixed by the look), so switching looks never loses a setting.
 const depthFxLook = (look: string) => ({ showWhen: { look } });
-const DEPTH_FX_FLAT_LOOKS = ['smoke', 'ink', 'plexus', 'kaleido', 'burst', 'arcs', 'echo', 'contour', 'fog', 'ember'];
+const DEPTH_FX_FLAT_LOOKS = ['smoke', 'ink', 'plexus', 'kaleido', 'burst', 'arcs', 'echo', 'contour', 'fog', 'ember', 'swarm', 'water', 'garden', 'fur', 'growth', 'hex'];
 const depthFxParamSchema: ParamControl[] = [
   { kind: 'select', key: 'look', label: 'Look', default: 'smoke', options: [
     { value: 'smoke', label: 'Motion Smoke' },
@@ -496,6 +496,14 @@ const depthFxParamSchema: ParamControl[] = [
     { value: 'contour', label: 'Contour Field' },
     { value: 'fog', label: 'Lumen Fog' },
     { value: 'ember', label: 'Ember Body' },
+    { value: 'voxels', label: 'Voxel Body' },
+    { value: 'cloud', label: 'Data Dust' },
+    { value: 'swarm', label: 'Particle Swarm' },
+    { value: 'water', label: 'Ripple Pool' },
+    { value: 'garden', label: 'Bloom Garden' },
+    { value: 'fur', label: 'Fur' },
+    { value: 'growth', label: 'Overgrowth' },
+    { value: 'hex', label: 'Hex Field' },
   ] },
   // Motion Smoke
   { kind: 'select', key: 'smokePalette', label: 'Colours', default: 'ember', ...depthFxLook('smoke'), options: [
@@ -612,6 +620,77 @@ const depthFxParamSchema: ParamControl[] = [
   { kind: 'slider', key: 'emberSize', label: 'Ember size', min: 0.3, max: 3, step: 0.01, default: 1, ...depthFxLook('ember') },
   { kind: 'slider', key: 'emberLife', label: 'Lifetime', min: 0.3, max: 4, step: 0.01, default: 1.6, ...depthFxLook('ember') },
   { kind: 'slider', key: 'emberBody', label: 'Body points', min: 0, max: 2, step: 0.01, default: 1, ...depthFxLook('ember') },
+  // Voxel Body
+  { kind: 'select', key: 'voxelsPalette', label: 'Colours', default: 'arcade', ...depthFxLook('voxels'), options: [ { value: 'arcade', label: 'Arcade' }, { value: 'lego', label: 'Bricks' }, { value: 'ice', label: 'Ice' }, { value: 'lava', label: 'Lava' } ] },
+  { kind: 'slider', key: 'voxelsAcross', label: 'Voxels across', min: 24, max: 128, step: 1, default: 64, ...depthFxLook('voxels') },
+  { kind: 'slider', key: 'voxelsFill', label: 'Cube size', min: 0.3, max: 1.2, step: 0.01, default: 0.92, ...depthFxLook('voxels') },
+  { kind: 'slider', key: 'voxelsPop', label: 'Pop on motion', min: 0, max: 3, step: 0.01, default: 1, ...depthFxLook('voxels') },
+  { kind: 'slider', key: 'voxelsEdges', label: 'Edge glow', min: 0, max: 3, step: 0.01, default: 1, ...depthFxLook('voxels') },
+  { kind: 'toggle', key: 'voxelsRoom', label: 'Room as voxels too', default: false, ...depthFxLook('voxels') },
+  { kind: 'slider', key: 'voxelsZoom', label: 'Zoom', min: 0.3, max: 4, step: 0.01, default: 1, ...depthFxLook('voxels') },
+  { kind: 'slider', key: 'voxelsPitch', label: 'Camera height', min: -60, max: 60, step: 1, default: 10, ...depthFxLook('voxels') },
+  { kind: 'slider', key: 'voxelsYaw', label: 'Camera angle', min: -180, max: 180, step: 1, default: 20, ...depthFxLook('voxels') },
+  { kind: 'slider', key: 'voxelsSwing', label: 'Camera swing speed', min: -2, max: 2, step: 0.01, default: 0.25, ...depthFxLook('voxels') },
+  // Data Dust
+  { kind: 'select', key: 'cloudPalette', label: 'Colours', default: 'lidar', ...depthFxLook('cloud'), options: [ { value: 'lidar', label: 'Lidar' }, { value: 'thermal', label: 'Thermal' }, { value: 'mono', label: 'Mono' }, { value: 'aurora', label: 'Aurora' } ] },
+  { kind: 'slider', key: 'cloudSpacing', label: 'Point spacing', min: 1, max: 8, step: 1, default: 2, ...depthFxLook('cloud') },
+  { kind: 'slider', key: 'cloudSize', label: 'Point size', min: 0.3, max: 4, step: 0.01, default: 1, ...depthFxLook('cloud') },
+  { kind: 'slider', key: 'cloudDisperse', label: 'Scatter on motion', min: 0, max: 3, step: 0.01, default: 1, ...depthFxLook('cloud') },
+  { kind: 'slider', key: 'cloudSweep', label: 'Light sweep', min: 0, max: 3, step: 0.01, default: 1, ...depthFxLook('cloud') },
+  { kind: 'slider', key: 'cloudRoom', label: 'Room points', min: 0, max: 1, step: 0.01, default: 0.35, ...depthFxLook('cloud') },
+  { kind: 'slider', key: 'cloudGlow', label: 'Glow', min: 0.2, max: 3, step: 0.01, default: 1, ...depthFxLook('cloud') },
+  { kind: 'slider', key: 'cloudZoom', label: 'Zoom', min: 0.3, max: 4, step: 0.01, default: 1, ...depthFxLook('cloud') },
+  { kind: 'slider', key: 'cloudPitch', label: 'Camera height', min: -60, max: 60, step: 1, default: 10, ...depthFxLook('cloud') },
+  { kind: 'slider', key: 'cloudYaw', label: 'Camera angle', min: -180, max: 180, step: 1, default: 20, ...depthFxLook('cloud') },
+  { kind: 'slider', key: 'cloudSwing', label: 'Camera swing speed', min: -2, max: 2, step: 0.01, default: 0.25, ...depthFxLook('cloud') },
+  // Particle Swarm
+  { kind: 'select', key: 'swarmPalette', label: 'Colours', default: 'firefly', ...depthFxLook('swarm'), options: [ { value: 'firefly', label: 'Firefly' }, { value: 'star', label: 'Star' }, { value: 'ember', label: 'Ember' }, { value: 'pink', label: 'Pink' } ] },
+  { kind: 'slider', key: 'swarmCling', label: 'Cling to the body', min: 0, max: 4, step: 0.01, default: 1, ...depthFxLook('swarm') },
+  { kind: 'slider', key: 'swarmScatter', label: 'Scatter on motion', min: 0, max: 3, step: 0.01, default: 1, ...depthFxLook('swarm') },
+  { kind: 'slider', key: 'swarmTurbulence', label: 'Turbulence', min: 0, max: 3, step: 0.01, default: 1, ...depthFxLook('swarm') },
+  { kind: 'slider', key: 'swarmSize', label: 'Particle size', min: 0.3, max: 3, step: 0.01, default: 1, ...depthFxLook('swarm') },
+  { kind: 'slider', key: 'swarmStreak', label: 'Streaks', min: 0, max: 3, step: 0.01, default: 1, ...depthFxLook('swarm') },
+  { kind: 'slider', key: 'swarmCount', label: 'Particles', min: 0.1, max: 1, step: 0.01, default: 1, ...depthFxLook('swarm') },
+  // Ripple Pool
+  { kind: 'select', key: 'waterPalette', label: 'Colours', default: 'lagoon', ...depthFxLook('water'), options: [ { value: 'lagoon', label: 'Lagoon' }, { value: 'night', label: 'Night' }, { value: 'gold', label: 'Gold' }, { value: 'ink', label: 'Ink' } ] },
+  { kind: 'slider', key: 'waterRipple', label: 'Ripples from motion', min: 0, max: 3, step: 0.01, default: 1, ...depthFxLook('water') },
+  { kind: 'slider', key: 'waterSpeed', label: 'Wave speed', min: 0.1, max: 1.9, step: 0.01, default: 1, ...depthFxLook('water') },
+  { kind: 'slider', key: 'waterLinger', label: 'Linger', min: 0, max: 1, step: 0.01, default: 0.7, ...depthFxLook('water') },
+  { kind: 'slider', key: 'waterReflect', label: 'Reflection', min: 0, max: 2, step: 0.01, default: 1, ...depthFxLook('water') },
+  { kind: 'slider', key: 'waterCaustics', label: 'Caustics', min: 0, max: 3, step: 0.01, default: 1, ...depthFxLook('water') },
+  { kind: 'slider', key: 'waterBody', label: 'Body under the water', min: 0, max: 2, step: 0.01, default: 1, ...depthFxLook('water') },
+  // Bloom Garden
+  { kind: 'select', key: 'gardenPalette', label: 'Colours', default: 'spring', ...depthFxLook('garden'), options: [ { value: 'spring', label: 'Spring' }, { value: 'lotus', label: 'Lotus' }, { value: 'poppy', label: 'Poppy' }, { value: 'moon', label: 'Moon' } ] },
+  { kind: 'slider', key: 'gardenRate', label: 'Bloom on motion', min: 0, max: 4, step: 0.01, default: 1, ...depthFxLook('garden') },
+  { kind: 'slider', key: 'gardenSize', label: 'Flower size', min: 0.3, max: 3, step: 0.01, default: 1, ...depthFxLook('garden') },
+  { kind: 'slider', key: 'gardenLife', label: 'Lifetime', min: 0.5, max: 8, step: 0.1, default: 3.5, ...depthFxLook('garden') },
+  { kind: 'slider', key: 'gardenDrift', label: 'Drift', min: 0, max: 3, step: 0.01, default: 1, ...depthFxLook('garden') },
+  { kind: 'slider', key: 'gardenVariety', label: 'Petal variety', min: 0, max: 1, step: 0.01, default: 0.7, ...depthFxLook('garden') },
+  { kind: 'slider', key: 'gardenGlow', label: 'Glow', min: 0, max: 2, step: 0.01, default: 0.6, ...depthFxLook('garden') },
+  // Fur
+  { kind: 'select', key: 'furPalette', label: 'Colours', default: 'fox', ...depthFxLook('fur'), options: [ { value: 'fox', label: 'Fox' }, { value: 'yeti', label: 'Yeti' }, { value: 'neon', label: 'Neon' }, { value: 'moss', label: 'Moss' } ] },
+  { kind: 'slider', key: 'furLength', label: 'Length', min: 0.2, max: 4, step: 0.01, default: 1, ...depthFxLook('fur') },
+  { kind: 'slider', key: 'furRuffle', label: 'Ruffle on motion', min: 0, max: 3, step: 0.01, default: 1, ...depthFxLook('fur') },
+  { kind: 'slider', key: 'furBreeze', label: 'Breeze', min: 0, max: 3, step: 0.01, default: 0.6, ...depthFxLook('fur') },
+  { kind: 'slider', key: 'furStrands', label: 'Strands across', min: 40, max: 220, step: 1, default: 140, ...depthFxLook('fur') },
+  { kind: 'slider', key: 'furThickness', label: 'Thickness', min: 0.3, max: 3, step: 0.01, default: 1, ...depthFxLook('fur') },
+  { kind: 'slider', key: 'furSheen', label: 'Sheen', min: 0, max: 1, step: 0.01, default: 0.6, ...depthFxLook('fur') },
+  // Overgrowth
+  { kind: 'select', key: 'growthPalette', label: 'Colours', default: 'ivy', ...depthFxLook('growth'), options: [ { value: 'ivy', label: 'Ivy' }, { value: 'coral', label: 'Coral' }, { value: 'glow', label: 'Glow' }, { value: 'autumn', label: 'Autumn' } ] },
+  { kind: 'slider', key: 'growthSpeed', label: 'Growth speed', min: 0, max: 4, step: 0.01, default: 1, ...depthFxLook('growth') },
+  { kind: 'slider', key: 'growthSprout', label: 'Sprout on motion', min: 0, max: 4, step: 0.01, default: 1, ...depthFxLook('growth') },
+  { kind: 'slider', key: 'growthLeaves', label: 'Leaves', min: 0, max: 3, step: 0.01, default: 1, ...depthFxLook('growth') },
+  { kind: 'slider', key: 'growthBlossoms', label: 'Blossoms', min: 0, max: 4, step: 0.01, default: 1, ...depthFxLook('growth') },
+  { kind: 'slider', key: 'growthWither', label: 'Wither when you leave', min: 0, max: 4, step: 0.01, default: 1, ...depthFxLook('growth') },
+  { kind: 'slider', key: 'growthOutline', label: 'Body outline', min: 0, max: 2, step: 0.01, default: 0.6, ...depthFxLook('growth') },
+  // Hex Field
+  { kind: 'select', key: 'hexPalette', label: 'Colours', default: 'hive', ...depthFxLook('hex'), options: [ { value: 'hive', label: 'Hive' }, { value: 'cyber', label: 'Cyber' }, { value: 'mint', label: 'Mint' }, { value: 'mono', label: 'Mono' } ] },
+  { kind: 'slider', key: 'hexSize', label: 'Cell size', min: 6, max: 80, step: 1, default: 22, ...depthFxLook('hex') },
+  { kind: 'slider', key: 'hexInset', label: 'Gap', min: 0, max: 1, step: 0.01, default: 0.35, ...depthFxLook('hex') },
+  { kind: 'slider', key: 'hexBands', label: 'Depth bands', min: 1, max: 12, step: 1, default: 5, ...depthFxLook('hex') },
+  { kind: 'slider', key: 'hexFlash', label: 'Flash on motion', min: 0, max: 2, step: 0.01, default: 1, ...depthFxLook('hex') },
+  { kind: 'slider', key: 'hexGrid', label: 'Empty grid', min: 0, max: 2, step: 0.01, default: 0.6, ...depthFxLook('hex') },
+  { kind: 'slider', key: 'hexFacets', label: 'Facets', min: 0, max: 1, step: 0.01, default: 0.8, ...depthFxLook('hex') },
   // 3D view for the flat looks (Crystal Mesh and Room Scan have their own
   // camera): the look is laid over the depth surface and seen from a camera
   // that swings round the body.
@@ -636,7 +715,7 @@ const depthFxParamSchema: ParamControl[] = [
 const DEPTH_FX_DEF: GpuShaderDef = {
   id: 'depth-fx',
   label: 'Depth FX (Kinect)',
-  description: 'Twelve visuals driven by a Kinect depth camera: smoke and ink that pour from wherever you move, a plexus body, glass facets that shatter, a room scan, a kaleidoscope, shockwaves on a punch, lightning between the hands, prism echoes, contour fields, backlit fog and a body shedding embers. Plug in a Kinect (Xbox 360) with its power adapter.',
+  description: 'Twenty visuals driven by a Kinect depth camera: smoke, ink and water that react to movement, a plexus body, glass facets, voxels and point clouds, a room scan, a kaleidoscope, shockwaves, lightning between the hands, prism echoes, contour fields, backlit fog, embers, a particle swarm, flowers, fur, vines and a hex field. Plug in a Kinect (Xbox 360) with its power adapter.',
   category: 'Depth camera',
   paramSchema: depthFxParamSchema,
   defaultParams: deriveDefaults(depthFxParamSchema),

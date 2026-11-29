@@ -656,7 +656,7 @@ pub const NATIVE_GRAPH_INSTRUMENT_SPECS: &[NativeGraphInstrumentSpec] = &[
         id: "depth-fx",
         label: "Depth FX",
         shader_source: ShaderSource::Core,
-        shader_ids: &["depth-fx/smoke-sim-v1", "depth-fx/smoke-draw-v1", "depth-fx/mesh-v1", "depth-fx/parts-sim-v1", "depth-fx/parts-draw-v1", "depth-fx/screen-v1"],
+        shader_ids: &["depth-fx/smoke-sim-v1", "depth-fx/smoke-draw-v1", "depth-fx/mesh-v1", "depth-fx/parts-sim-v1", "depth-fx/parts-draw-v1", "depth-fx/screen-v1", "depth-fx/more-sim-v1", "depth-fx/more-draw-v1"],
         features: &[
             "compute_graph_host",
             "compute_graph_render",

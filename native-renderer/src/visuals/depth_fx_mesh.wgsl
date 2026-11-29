@@ -221,3 +221,117 @@ fn in_picture(pd: vec2<f32>) -> bool {
     let c = textureSample(flat_tex, flat_samp, in.uv);
     return vec4<f32>(c.rgb * in.shade, max(c.a, bg_alpha()));
 }
+
+// ================================================================ Voxel Body
+// p0 voxels across, p1 fill, p2 pop on motion, p3 edge glow, p4 room too.
+struct VoxOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) face: vec2<f32>,
+    @location(1) @interpolate(flat) col: vec3<f32>,
+    @location(2) @interpolate(flat) glow: f32,
+};
+
+fn cube_vertex(vi: u32) -> array<vec3<f32>, 2> {
+    var normals = array<vec3<f32>, 6>(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(-1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0),
+        vec3<f32>(0.0, -1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(0.0, 0.0, -1.0));
+    var us = array<vec3<f32>, 6>(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0),
+        vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(1.0, 0.0, 0.0));
+    var corners = array<vec2<f32>, 6>(vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0),
+        vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, 1.0));
+    let f = (vi / 6u) % 6u;
+    let n = normals[f];
+    let u = us[f];
+    let v = cross(n, u);
+    let c = corners[vi % 6u];
+    return array<vec3<f32>, 2>(n * 0.5 + u * c.x * 0.5 + v * c.y * 0.5, vec3<f32>(c, f32(f)));
+}
+
+@vertex fn vs_voxels(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VoxOut {
+    var o: VoxOut;
+    o.pos = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+    let gx = u32(p(0u));
+    let gy = max(1u, gx * 3u / 4u);
+    let cell = vec2<u32>(ii % gx, ii / gx);
+    if (cell.y >= gy) { return o; }
+    let cpx = f32(DW) / f32(gx);
+    let centre = (vec2<f32>(cell) + 0.5) * cpx;
+    let t = depth_texel(vec2<i32>(centre));
+    let body = t.y > 0.5;
+    if (t.w < 0.5 || (!body && p(4u) < 0.5)) { return o; }
+    let vz = cpx * t.x / FOCAL;
+    let zq = round(t.x / vz) * vz;
+    var world = vec3<f32>((centre.x - 320.0) * zq / FOCAL, -(centre.y - 240.0) * zq / FOCAL, zq);
+    let m = select(0.0, t.z, body);
+    world.z -= m * p(2u) * vz * 3.0;
+    let cv = cube_vertex(vi);
+    let size = vz * p(1u) * (1.0 + m * p(2u) * 0.8);
+    let pos = world + cv[0] * size;
+    o.pos = view_proj(pos);
+    o.face = cv[1].xy;
+    let f = u32(cv[1].z);
+    var normals = array<vec3<f32>, 6>(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(-1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0),
+        vec3<f32>(0.0, -1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(0.0, 0.0, -1.0));
+    let n = normals[f];
+    let light = normalize(vec3<f32>(0.45, 0.75, -0.5));
+    let shade = 0.28 + 0.72 * max(dot(n, light), 0.0);
+    let hue = fract(world.y * 0.35 + zq * 0.25 + 0.2);
+    var col = palette3(hue) * shade;
+    if (!body) { col = pal_mid() * shade * 0.25; }
+    o.col = col * (1.0 + m * 1.5);
+    o.glow = (0.4 + m * 2.0) * select(0.3, 1.0, body);
+    return o;
+}
+
+@fragment fn fs_voxels(in: VoxOut) -> @location(0) vec4<f32> {
+    let e = max(abs(in.face.x), abs(in.face.y));
+    let edge = smoothstep(0.82, 0.97, e) * p(3u) * in.glow;
+    let c = tone(in.col * 1.3 + pal_fringe() * edge);
+    return vec4<f32>(c, 1.0);
+}
+
+// ================================================================ Data Dust
+// p0 point spacing (depth px), p1 point size, p2 disperse on motion,
+// p3 sweep speed, p4 room points, p5 glow.
+struct CloudOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) local: vec2<f32>,
+    @location(1) col: vec3<f32>,
+};
+
+@vertex fn vs_cloud(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> CloudOut {
+    var o: CloudOut;
+    o.pos = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+    let step = max(1.0, p(0u));
+    let gx = u32(f32(DW) / step);
+    let cell = vec2<u32>(ii % gx, ii / gx);
+    let jit = vec2<f32>(hash(ii * 3u + 1u), hash(ii * 3u + 2u)) - 0.5;
+    let pd = (vec2<f32>(cell) + 0.5 + jit * 0.8) * step;
+    if (pd.y >= f32(DH)) { return o; }
+    let t = depth_texel(vec2<i32>(pd));
+    let body = t.y > 0.5;
+    if (t.w < 0.5 || (!body && p(4u) <= 0.01)) { return o; }
+    var world = vec3<f32>((pd.x - 320.0) * t.x / FOCAL, -(pd.y - 240.0) * t.x / FOCAL, t.x);
+    let m = select(0.0, t.z, body);
+    let dir = normalize(vec3<f32>(hash(ii * 7u + 3u), hash(ii * 7u + 4u), hash(ii * 7u + 5u)) - 0.5 + vec3<f32>(0.0, 0.25, 0.0));
+    world += dir * m * p(2u) * 0.35;
+    let band = fract(world.y * 0.7 - time() * p(3u) * 0.25);
+    let sweep = smoothstep(0.93, 1.0, band) * 2.5;
+    let hue = fract(world.y * 0.3 + t.x * 0.25);
+    var col = palette3(hue) * (0.45 + sweep + m * 2.0);
+    if (!body) { col = mix(pal_mid(), pal_fringe(), sweep * 0.3) * (0.25 + sweep * 0.5) * p(4u); }
+    o.col = col * p(5u);
+    let k = vec2<f32>(select(-1.0, 1.0, (vi % 6u) == 1u || (vi % 6u) == 2u || (vi % 6u) == 4u),
+        select(-1.0, 1.0, (vi % 6u) == 2u || (vi % 6u) == 4u || (vi % 6u) == 5u));
+    var clip = view_proj(world);
+    let px = p(1u) * (1.0 + m) * 1.4;
+    clip = vec4<f32>(clip.xy + k * px / out_size() * 2.0 * clip.w, clip.zw);
+    o.pos = clip;
+    o.local = k;
+    return o;
+}
+
+@fragment fn fs_cloud(in: CloudOut) -> @location(0) vec4<f32> {
+    let r2 = dot(in.local, in.local);
+    if (r2 > 1.0) { discard; }
+    return vec4<f32>(in.col * exp(-r2 * 3.0) * brightness(), 0.0);
+}

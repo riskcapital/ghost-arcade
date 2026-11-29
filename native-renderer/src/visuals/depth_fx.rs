@@ -17,6 +17,14 @@
 //! - `contour` Contour Field: topo lines on the body, field lines round it
 //! - `fog`     Lumen Fog: the body backlit in fog with light shafts
 //! - `ember`   Ember Body: a point-cloud body shedding embers where it moves
+//! - `voxels`  Voxel Body: the body as 3D cubes that pop out on motion
+//! - `cloud`   Data Dust: a dense 3D point cloud with a light sweep
+//! - `swarm`   Particle Swarm: particles cling to the body, scatter on motion
+//! - `water`   Ripple Pool: movement ripples a reflective water surface
+//! - `garden`  Bloom Garden: flowers open wherever you move
+//! - `fur`     Fur: strands grow out of the body and ruffle as you move
+//! - `growth`  Overgrowth: vines creep over the body with leaves and blossoms
+//! - `hex`     Hex Field: a faceted hex grid lit by depth and motion
 //!
 //! Uniform layout (128 floats): 0-3 size/time/dt, 4-7 data rect, 8 mid,
 //! 9 brightness, 10 level, 11 bass, 12-23 palette (core, mid, fringe),
@@ -49,6 +57,8 @@ const MESH: &str = include_str!("depth_fx_mesh.wgsl");
 const PARTS_SIM: &str = include_str!("depth_fx_parts_sim.wgsl");
 const PARTS_DRAW: &str = include_str!("depth_fx_parts_draw.wgsl");
 const SCREEN: &str = include_str!("depth_fx_screen.wgsl");
+const MORE_SIM: &str = include_str!("depth_fx_more_sim.wgsl");
+const MORE_DRAW: &str = include_str!("depth_fx_more_draw.wgsl");
 
 pub(crate) const SHADER_SIM: &str = "depth-fx/smoke-sim-v1";
 pub(crate) const SHADER_SMOKE: &str = "depth-fx/smoke-draw-v1";
@@ -56,18 +66,22 @@ pub(crate) const SHADER_MESH: &str = "depth-fx/mesh-v1";
 pub(crate) const SHADER_PARTS_SIM: &str = "depth-fx/parts-sim-v1";
 pub(crate) const SHADER_PARTS_DRAW: &str = "depth-fx/parts-draw-v1";
 pub(crate) const SHADER_SCREEN: &str = "depth-fx/screen-v1";
-const ALL_SHADERS: [&str; 6] = [SHADER_SIM, SHADER_SMOKE, SHADER_MESH, SHADER_PARTS_SIM, SHADER_PARTS_DRAW, SHADER_SCREEN];
+pub(crate) const SHADER_MORE_SIM: &str = "depth-fx/more-sim-v1";
+pub(crate) const SHADER_MORE_DRAW: &str = "depth-fx/more-draw-v1";
+const ALL_SHADERS: [&str; 8] = [SHADER_SIM, SHADER_SMOKE, SHADER_MESH, SHADER_PARTS_SIM, SHADER_PARTS_DRAW, SHADER_SCREEN, SHADER_MORE_SIM, SHADER_MORE_DRAW];
 
 const EMBERS: u32 = 12_288;
 const STARS: u32 = 512;
 const ECHO_CELLS: u32 = 320 * 240;
+const SWARM: u32 = 24_576;
+const FLOWERS: u32 = 1_536;
 
 const SIM_W: u32 = 512;
 const SIM_H: u32 = 384;
 const JACOBI: usize = 30;
 
 fn shader(id: &'static str) -> &'static CoreShader {
-    static ALL: OnceLock<[CoreShader; 6]> = OnceLock::new();
+    static ALL: OnceLock<[CoreShader; 8]> = OnceLock::new();
     let build = |id: &'static str, part: &str| {
         let source = format!("{COMMON}\n{part}");
         let hash = crate::stable_hash64(&source);
@@ -76,6 +90,7 @@ fn shader(id: &'static str) -> &'static CoreShader {
     let all = ALL.get_or_init(|| [
         build(SHADER_SIM, SMOKE_SIM), build(SHADER_SMOKE, SMOKE_DRAW), build(SHADER_MESH, MESH),
         build(SHADER_PARTS_SIM, PARTS_SIM), build(SHADER_PARTS_DRAW, PARTS_DRAW), build(SHADER_SCREEN, SCREEN),
+        build(SHADER_MORE_SIM, MORE_SIM), build(SHADER_MORE_DRAW, MORE_DRAW),
     ]);
     all.iter().find(|s| s.id == id).expect("depth-fx shader")
 }
@@ -87,7 +102,7 @@ pub(crate) fn depth_fx_has_shader(id: &str) -> bool {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Look { Smoke, Ink, Plexus, Crystal, Scan, Kaleido, Burst, Arcs, Echo, Contour, Fog, Ember }
+enum Look { Smoke, Ink, Plexus, Crystal, Scan, Kaleido, Burst, Arcs, Echo, Contour, Fog, Ember, Voxels, Cloud, Swarm, Water, Garden, Fur, Growth, Hex }
 
 fn look(params: &Value) -> Look {
     match params.get("look").and_then(Value::as_str).unwrap_or("smoke") {
@@ -102,6 +117,14 @@ fn look(params: &Value) -> Look {
         "contour" => Look::Contour,
         "fog" => Look::Fog,
         "ember" => Look::Ember,
+        "voxels" => Look::Voxels,
+        "cloud" => Look::Cloud,
+        "swarm" => Look::Swarm,
+        "water" => Look::Water,
+        "garden" => Look::Garden,
+        "fur" => Look::Fur,
+        "growth" => Look::Growth,
+        "hex" => Look::Hex,
         _ => Look::Smoke,
     }
 }
@@ -187,6 +210,54 @@ fn palette(look: Look, params: &Value) -> Pal {
             ("blue", [0x020614, 0x2a7aff, 0xd8f0ff, 0x5ad0ff]),
             ("gold", [0x140a02, 0xffa02a, 0xfff6c0, 0xffd04a]),
             ("ash", [0x080808, 0x8a8a90, 0xf2f2f2, 0xff6a3a]),
+        ]),
+        Look::Voxels => ("voxelsPalette", &[
+            ("arcade", [0x05030c, 0x2a7aff, 0xff4ad0, 0x3affd0]),
+            ("lego", [0x0a0a0a, 0xff3a2a, 0xffd23a, 0x2a8aff]),
+            ("ice", [0x020814, 0x5ab8ff, 0xf0faff, 0x9ae0ff]),
+            ("lava", [0x0c0200, 0xff5a1a, 0xffd06a, 0xff2a3a]),
+        ]),
+        Look::Cloud => ("cloudPalette", &[
+            ("lidar", [0x020608, 0x1ad0ff, 0xf0ffff, 0x6affb0]),
+            ("thermal", [0x060008, 0xff3a6a, 0xffe05a, 0x7a2aff]),
+            ("mono", [0x040404, 0x8a8a92, 0xffffff, 0xc0c0c8]),
+            ("aurora", [0x02060a, 0x2affa0, 0xb07aff, 0x3ab0ff]),
+        ]),
+        Look::Swarm => ("swarmPalette", &[
+            ("firefly", [0x040602, 0xb0ff3a, 0xfff6c0, 0x3affa0]),
+            ("star", [0x020410, 0x5a8aff, 0xffffff, 0xb05aff]),
+            ("ember", [0x0a0200, 0xff5a1a, 0xffe0a0, 0xff2a5a]),
+            ("pink", [0x0a0208, 0xff4ab0, 0xffe0f6, 0x8a5aff]),
+        ]),
+        Look::Water => ("waterPalette", &[
+            ("lagoon", [0x02101a, 0x1a8ab0, 0xe0ffff, 0x2affd0]),
+            ("night", [0x020410, 0x2a3a8a, 0xd8e0ff, 0x7a5aff]),
+            ("gold", [0x0c0602, 0x8a5a1a, 0xfff0c0, 0xffb03a]),
+            ("ink", [0x030305, 0x3a3a48, 0xf0f0f6, 0x9a9ab0]),
+        ]),
+        Look::Garden => ("gardenPalette", &[
+            ("spring", [0x040a04, 0xff6ab0, 0xfff6fa, 0xffd03a]),
+            ("lotus", [0x08040a, 0xd05aff, 0xffe8ff, 0xff8ad0]),
+            ("poppy", [0x0a0402, 0xff3a1a, 0xffe0c0, 0xffa02a]),
+            ("moon", [0x02040c, 0x7a9aff, 0xf6f8ff, 0xb0e0ff]),
+        ]),
+        Look::Fur => ("furPalette", &[
+            ("fox", [0x0a0402, 0xd0601a, 0xfff0d8, 0xff8a3a]),
+            ("yeti", [0x0a0c10, 0xb0c0d0, 0xffffff, 0xd8e8ff]),
+            ("neon", [0x04020c, 0xff2ad0, 0x5affff, 0x8a3aff]),
+            ("moss", [0x020802, 0x4a8a2a, 0xe0ffb0, 0x8ad03a]),
+        ]),
+        Look::Growth => ("growthPalette", &[
+            ("ivy", [0x020602, 0x2a7a2a, 0xc8ff8a, 0xff6ab0]),
+            ("coral", [0x0a0306, 0xff5a6a, 0xffe0d0, 0xffd03a]),
+            ("glow", [0x020410, 0x1aa8ff, 0xd0ffff, 0xff5aff]),
+            ("autumn", [0x0a0502, 0xb05a1a, 0xffd08a, 0xff3a2a]),
+        ]),
+        Look::Hex => ("hexPalette", &[
+            ("hive", [0x0a0602, 0xffa21a, 0xfff2c0, 0xff5a1a]),
+            ("cyber", [0x020410, 0x2a6aff, 0x3affff, 0xff3ad0]),
+            ("mint", [0x020a08, 0x1affa0, 0xe8fff6, 0x3ad0ff]),
+            ("mono", [0x050505, 0x7a7a82, 0xffffff, 0xff4a4a]),
         ]),
     };
     let name = params.get(key).and_then(Value::as_str).unwrap_or("");
@@ -306,7 +377,8 @@ impl App {
         let seq = self.native_frame_index();
         // 3D view: the 2D looks draw into a flat texture first, which is then
         // laid over the depth surface and seen from the orbiting camera.
-        let view3d = !matches!(look, Look::Crystal | Look::Scan) && native_graph_param_bool(params, "view3d", false);
+        let view3d = !matches!(look, Look::Crystal | Look::Scan | Look::Voxels | Look::Cloud)
+            && native_graph_param_bool(params, "view3d", false);
         let flat_id = id("flat");
         let frame_target = || NativeComputeGraphRenderTarget::SourceFrame { source_id: source_id.clone(), slot, seq };
         let target = || if view3d {
@@ -619,6 +691,175 @@ impl App {
                 renders.push(clear_plan());
                 renders.push(draw("vs_bodypts", "fs_dot", 6, 160 * 120, vec![uniform_binding.clone(), depth_binding.clone()]));
                 renders.push(draw("vs_embers", "fs_dot", 6, EMBERS, vec![uniform_binding.clone(), parts_ro.clone()]));
+            }
+            Look::Voxels | Look::Cloud => {
+                // Natively 3D: their own camera, aimed at the body.
+                let key = if look == Look::Voxels { "voxels" } else { "cloud" };
+                state.orbit += f(params, &format!("{key}Swing"), -2.0, 2.0, 0.25) * dt;
+                u[36] = f(params, &format!("{key}Yaw"), -180.0, 180.0, 20.0) + 35.0 * state.orbit.sin();
+                u[37] = f(params, &format!("{key}Pitch"), -60.0, 60.0, 10.0);
+                u[38] = 2.4 / f(params, &format!("{key}Zoom"), 0.3, 4.0, 1.0);
+                u[39] = 55.0;
+                let want = self.depth_body_centroid(device).unwrap_or([0.0, 0.0, 2.0]);
+                let aim = state.aim.get_or_insert(want);
+                let k = 1.0 - (-dt * 2.5).exp();
+                for i in 0..3 { aim[i] += (want[i] - aim[i]) * k; }
+                u[46] = aim[2];
+                u[47] = if u[34] > 0.5 { -aim[0] } else { aim[0] };
+                u[48] = aim[1];
+                renders.push(clear_plan());
+                if look == Look::Voxels {
+                    let across = f(params, "voxelsAcross", 24.0, 128.0, 64.0).round();
+                    u[24] = across;
+                    u[25] = f(params, "voxelsFill", 0.3, 1.2, 0.92);
+                    u[26] = f(params, "voxelsPop", 0.0, 3.0, 1.0);
+                    u[27] = f(params, "voxelsEdges", 0.0, 3.0, 1.0);
+                    u[28] = native_graph_param_bool(params, "voxelsRoom", false) as u32 as f32;
+                    let cells = across as u32 * (across as u32 * 3 / 4).max(1);
+                    let mut plan = render_plan(
+                        "depth-fx-voxels".to_string(), shader(SHADER_MESH), "vs_voxels", "fs_voxels", target(), false,
+                        NativeComputeGraphRenderBlend::Replace, 36, cells,
+                        vec![uniform_binding.clone(), depth_binding.clone()],
+                    );
+                    plan.depth_enabled = true;
+                    plan.depth_write = true;
+                    plan.cache_key = plan.cache_key.replace(":nodepth:", ":depth-write:");
+                    renders.push(plan);
+                } else {
+                    let spacing = f(params, "cloudSpacing", 1.0, 8.0, 2.0).round();
+                    u[24] = spacing;
+                    u[25] = f(params, "cloudSize", 0.3, 4.0, 1.0);
+                    u[26] = f(params, "cloudDisperse", 0.0, 3.0, 1.0);
+                    u[27] = f(params, "cloudSweep", 0.0, 3.0, 1.0);
+                    u[28] = f(params, "cloudRoom", 0.0, 1.0, 0.35);
+                    u[29] = f(params, "cloudGlow", 0.2, 3.0, 1.0);
+                    let gx = (640.0 / spacing) as u32;
+                    let gy = (480.0 / spacing) as u32 + 1;
+                    renders.push(render_plan(
+                        "depth-fx-cloud".to_string(), shader(SHADER_MESH), "vs_cloud", "fs_cloud", target(), false,
+                        NativeComputeGraphRenderBlend::Add, 6, gx * gy,
+                        vec![uniform_binding.clone(), depth_binding.clone()],
+                    ));
+                }
+            }
+            Look::Water => {
+                u[24] = f(params, "waterRipple", 0.0, 3.0, 1.0);
+                u[25] = f(params, "waterSpeed", 0.1, 1.9, 1.0);
+                u[26] = f(params, "waterLinger", 0.0, 1.0, 0.7);
+                u[27] = f(params, "waterReflect", 0.0, 2.0, 1.0);
+                u[28] = f(params, "waterCaustics", 0.0, 3.0, 1.0);
+                u[29] = f(params, "waterBody", 0.0, 2.0, 1.0);
+                let cells = ECHO_CELLS as u64;
+                buffers.push(storage("water-a", cells * 16));
+                buffers.push(storage("water-b", cells * 16));
+                let w = |b: u32, n: &str| buffer_binding(b, &id(n), NativeComputeBufferBindingKind::StorageReadWrite);
+                if dt > 0.0 {
+                    for entry in ["cs_water_ab", "cs_water_ba"] {
+                        passes.push(compute(shader(SHADER_MORE_SIM), entry,
+                            vec![uniform_binding.clone(), depth_binding.clone(), w(3, "water-a"), w(4, "water-b")], ECHO_CELLS));
+                    }
+                }
+                renders.push(render_plan(
+                    "depth-fx-water".to_string(), shader(SHADER_MORE_DRAW), "vs_full", "fs_water", target(), true,
+                    NativeComputeGraphRenderBlend::Replace, 3, 1,
+                    vec![uniform_binding.clone(), depth_binding.clone(),
+                        buffer_binding(3, &id("water-a"), NativeComputeBufferBindingKind::StorageRead)],
+                ));
+            }
+            Look::Growth => {
+                u[24] = f(params, "growthSpeed", 0.0, 4.0, 1.0);
+                u[25] = f(params, "growthSprout", 0.0, 4.0, 1.0);
+                u[26] = f(params, "growthLeaves", 0.0, 3.0, 1.0);
+                u[27] = f(params, "growthBlossoms", 0.0, 4.0, 1.0);
+                u[28] = f(params, "growthWither", 0.0, 4.0, 1.0);
+                u[29] = f(params, "growthOutline", 0.0, 2.0, 0.6);
+                let cells = ECHO_CELLS as u64;
+                buffers.push(storage("grow-a", cells * 4));
+                buffers.push(storage("grow-b", cells * 4));
+                let w = |b: u32, n: &str| buffer_binding(b, &id(n), NativeComputeBufferBindingKind::StorageReadWrite);
+                if dt > 0.0 {
+                    passes.push(compute(shader(SHADER_MORE_SIM), "cs_grow_ab",
+                        vec![uniform_binding.clone(), depth_binding.clone(), w(5, "grow-a"), w(6, "grow-b")], ECHO_CELLS));
+                    passes.push(compute(shader(SHADER_MORE_SIM), "cs_grow_ba",
+                        vec![uniform_binding.clone(), w(5, "grow-a"), w(6, "grow-b")], ECHO_CELLS));
+                }
+                renders.push(render_plan(
+                    "depth-fx-growth".to_string(), shader(SHADER_MORE_DRAW), "vs_full", "fs_growth", target(), true,
+                    NativeComputeGraphRenderBlend::Replace, 3, 1,
+                    vec![uniform_binding.clone(), depth_binding.clone(),
+                        buffer_binding(5, &id("grow-a"), NativeComputeBufferBindingKind::StorageRead)],
+                ));
+            }
+            Look::Hex => {
+                u[24] = f(params, "hexSize", 6.0, 80.0, 22.0);
+                u[25] = f(params, "hexInset", 0.0, 1.0, 0.35);
+                u[26] = f(params, "hexBands", 1.0, 12.0, 5.0).round();
+                u[27] = f(params, "hexFlash", 0.0, 2.0, 1.0);
+                u[28] = f(params, "hexGrid", 0.0, 2.0, 0.6);
+                u[29] = f(params, "hexFacets", 0.0, 1.0, 0.8);
+                renders.push(render_plan(
+                    "depth-fx-hex".to_string(), shader(SHADER_MORE_DRAW), "vs_full", "fs_hex", target(), true,
+                    NativeComputeGraphRenderBlend::Replace, 3, 1,
+                    vec![uniform_binding.clone(), depth_binding.clone()],
+                ));
+            }
+            Look::Fur => {
+                let across = f(params, "furStrands", 40.0, 220.0, 140.0).round();
+                u[24] = f(params, "furLength", 0.2, 4.0, 1.0);
+                u[25] = f(params, "furRuffle", 0.0, 3.0, 1.0);
+                u[26] = f(params, "furBreeze", 0.0, 3.0, 0.6);
+                u[27] = across;
+                u[28] = f(params, "furThickness", 0.3, 3.0, 1.0);
+                u[29] = f(params, "furSheen", 0.0, 1.0, 0.6);
+                let strands = across as u32 * (across as u32 * 3 / 4);
+                renders.push(clear_plan());
+                renders.push(render_plan(
+                    "depth-fx-fur".to_string(), shader(SHADER_MORE_DRAW), "vs_fur", "fs_fur", target(), false,
+                    NativeComputeGraphRenderBlend::Alpha, 6, strands * 3,
+                    vec![uniform_binding.clone(), depth_binding.clone()],
+                ));
+            }
+            Look::Swarm | Look::Garden => {
+                let (count, entry) = if look == Look::Swarm { (SWARM, "cs_swarm") } else { (FLOWERS, "cs_garden") };
+                if look == Look::Swarm {
+                    u[24] = f(params, "swarmCling", 0.0, 4.0, 1.0);
+                    u[25] = f(params, "swarmTurbulence", 0.0, 3.0, 1.0);
+                    u[26] = f(params, "swarmScatter", 0.0, 3.0, 1.0);
+                    u[27] = f(params, "swarmSize", 0.3, 3.0, 1.0);
+                    u[28] = f(params, "swarmStreak", 0.0, 3.0, 1.0);
+                    u[29] = f(params, "swarmCount", 0.1, 1.0, 1.0);
+                } else {
+                    u[24] = f(params, "gardenRate", 0.0, 4.0, 1.0);
+                    u[25] = f(params, "gardenSize", 0.3, 3.0, 1.0);
+                    u[26] = f(params, "gardenLife", 0.5, 8.0, 3.5);
+                    u[27] = f(params, "gardenDrift", 0.0, 3.0, 1.0);
+                    u[28] = f(params, "gardenVariety", 0.0, 1.0, 0.7);
+                    u[29] = f(params, "gardenGlow", 0.0, 2.0, 0.6);
+                }
+                u[96] = count as f32;
+                buffers.push(storage("parts", count as u64 * 32));
+                if dt > 0.0 {
+                    passes.push(compute(shader(SHADER_MORE_SIM), entry,
+                        vec![uniform_binding.clone(), depth_binding.clone(), parts_rw.clone()], count));
+                }
+                renders.push(clear_plan());
+                if look == Look::Garden {
+                    // A faint body under the flowers.
+                    renders.push(render_plan(
+                        "depth-fx-garden-body".to_string(), shader(SHADER_PARTS_DRAW), "vs_bodypts", "fs_dot", target(), false,
+                        NativeComputeGraphRenderBlend::Add, 6, 160 * 120,
+                        vec![uniform_binding.clone(), depth_binding.clone()],
+                    ));
+                }
+                let (vs, fs, blend) = if look == Look::Swarm {
+                    ("vs_swarm", "fs_streak", NativeComputeGraphRenderBlend::Add)
+                } else {
+                    ("vs_flower", "fs_flower", NativeComputeGraphRenderBlend::Alpha)
+                };
+                renders.push(render_plan(
+                    format!("depth-fx-{vs}"), shader(SHADER_MORE_DRAW), vs, fs, target(), false,
+                    blend, 6, count, vec![uniform_binding.clone(), parts_ro.clone()],
+                ));
             }
             Look::Plexus => {
                 let across = f(params, "plexusNodes", 16.0, 72.0, 40.0).round();
