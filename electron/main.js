@@ -9566,16 +9566,16 @@ function registerIpcHandlers() {
 
   // --- CORS-free HTTP proxy (Electron 33 has native fetch) ---
   // Security: only the hosts in electron/proxy-url.cjs; everything else throws.
-  const { validateProxyUrl } = require('./proxy-url.cjs');
+  const { validateProxyUrl, fetchAllowed, readBodyCapped } = require('./proxy-url.cjs');
+  const proxyRules = { allowLocal: !app.isPackaged };
 
   ipcMain.handle('http_fetch', async (_, args) => {
     try {
       const { method, url, headers, body } = args;
       console.log('[http_fetch]', method, url);
-      validateProxyUrl(url);
       const opts = { method: method || 'GET', headers: headers || {}, signal: AbortSignal.timeout(30000) };
       if (body && method !== 'GET') opts.body = body;
-      const resp = await fetch(url, opts);
+      const resp = await fetchAllowed(url, opts, proxyRules);
       const respBody = await resp.text();
       console.log('[http_fetch] Response:', resp.status, respBody.slice(0, 100));
       return {
@@ -9598,15 +9598,14 @@ function registerIpcHandlers() {
     const sender = event.sender;
 
     try {
-      validateProxyUrl(url);
       console.log('[http_fetch_stream]', url, 'streamId:', streamId);
 
-      const resp = await fetch(url, {
+      const resp = await fetchAllowed(url, {
         method: 'POST',
         headers: { ...(headers || {}), 'Content-Type': 'application/json' },
         body: typeof body === 'string' ? body : JSON.stringify(body),
         signal: AbortSignal.timeout(120000), // 2 min timeout for long AI responses
-      });
+      }, proxyRules);
 
       if (!resp.ok) {
         const errBody = await resp.text().catch(() => '');
@@ -9681,13 +9680,11 @@ function registerIpcHandlers() {
   ipcMain.handle('http_fetch_binary', async (_, args) => {
     try {
       const { url, headers } = args;
-      validateProxyUrl(url);
-      const resp = await fetch(url, { headers: headers || {}, signal: AbortSignal.timeout(60000) });
-      const buf = await resp.arrayBuffer();
-      if (buf.byteLength > 100 * 1024 * 1024) throw new Error('Response too large (100MB max)');
+      const resp = await fetchAllowed(url, { headers: headers || {}, signal: AbortSignal.timeout(60000) }, proxyRules);
+      const buf = await readBodyCapped(resp, 100 * 1024 * 1024);
       return {
         status: resp.status,
-        data: Buffer.from(buf).toString('base64'),
+        data: buf.toString('base64'),
         headers: Object.fromEntries(resp.headers.entries()),
       };
     } catch (e) {
@@ -9699,7 +9696,6 @@ function registerIpcHandlers() {
   ipcMain.handle('http_put_binary', async (_, args) => {
     try {
       const { url, headers, data, base64Body, contentType } = args;
-      validateProxyUrl(url);
       const encoded = data || base64Body;
       if (typeof encoded !== 'string') throw new Error('Missing binary payload');
       const buf = Buffer.from(encoded, 'base64');
@@ -9708,12 +9704,12 @@ function registerIpcHandlers() {
       if (!requestHeaders['Content-Type'] && !requestHeaders['content-type']) {
         requestHeaders['Content-Type'] = contentType || 'application/octet-stream';
       }
-      const resp = await fetch(url, {
+      const resp = await fetchAllowed(url, {
         method: 'PUT',
         headers: requestHeaders,
         body: buf,
         signal: AbortSignal.timeout(60000),
-      });
+      }, proxyRules);
       return { status: resp.status };
     } catch (e) {
       throw new Error(e.message || 'Binary PUT failed');
