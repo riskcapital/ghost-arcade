@@ -16,7 +16,8 @@ import { bpmAt, sectionAt } from './showTempo';
 
 /** What one surface shows now. */
 /** `from`: the segment an overlap is crossfading away from, drawn under this one at full strength. */
-export type SurfaceNow = { state: IpadSurfaceState; opacity: number; mediaTime: number | null; from?: { state: IpadSurfaceState; opacity: number; mediaTime: number | null } };
+/** `deck`: a Live section has handed this surface to the operator (it shows Play's deck). */
+export type SurfaceNow = { state: IpadSurfaceState; opacity: number; mediaTime: number | null; deck?: true; from?: { state: IpadSurfaceState; opacity: number; mediaTime: number | null } };
 export type ShowFrame = Map<string, SurfaceNow>;
 
 /** Value of an envelope at `t`: linear between points, a step where two share a time, held past the ends. */
@@ -112,6 +113,13 @@ export function applyFrame(surfaces: readonly Surface[], frame: ShowFrame, surfa
     const c = now.state.content;
     const clipId = c && 'media' in c ? clipOf[c.media] : undefined;
     const opacity = Math.max(0, Math.min(1, now.opacity * (extraOpacity[id] ?? 1)));
+    if (now.deck) {
+      // Handed to the operator: the surface shows the deck mix (Play), at full strength.
+      lit.add(i);
+      const { fadeFrom: _f, clipId: _c, ...rest } = next[i];
+      next[i] = { ...rest, enabled: true, source: 'mix', opacity: 1, blend: 'normal' };
+      continue;
+    }
     const fc = now.from?.state.content;
     const fromClip = now.from && now.from.state.visible && fc && 'media' in fc ? clipOf[fc.media] : undefined;
     const fromOpacity = Math.max(0, Math.min(1, (now.from?.opacity ?? 0) * (extraOpacity[id] ?? 1)));
@@ -127,7 +135,7 @@ export function applyFrame(surfaces: readonly Surface[], frame: ShowFrame, surfa
 
 /** Same pictures, same opacities to 1%: nothing to hand the engine. */
 export const sameSurfaces = (a: readonly Surface[], b: readonly Surface[]) =>
-  a.length === b.length && a.every((s, i) => s.enabled === b[i].enabled && s.clipId === b[i].clipId && s.blend === b[i].blend && s.fit === b[i].fit && Math.abs((s.opacity ?? 1) - (b[i].opacity ?? 1)) < 0.01
+  a.length === b.length && a.every((s, i) => s.enabled === b[i].enabled && s.clipId === b[i].clipId && s.source === b[i].source && s.blend === b[i].blend && s.fit === b[i].fit && Math.abs((s.opacity ?? 1) - (b[i].opacity ?? 1)) < 0.01
     && s.fadeFrom?.clipId === b[i].fadeFrom?.clipId && Math.abs((s.fadeFrom?.opacity ?? 0) - (b[i].fadeFrom?.opacity ?? 0)) < 0.01);
 
 export type RunnerEvent =
@@ -195,11 +203,16 @@ export class ShowRunner {
   }
   section(t = this.t) { return this.program ? sectionAt(this.program.sections, t) : null; }
   get holding() { return !!this.sections.hold; }
+  /** The Live section the playhead is in, while it has the pieces. */
+  liveSection() { return this.sections.live ? this.program?.sections.find((s) => s.id === this.sections.live) ?? null : null; }
   /** The next section end that waits for GO. */
   nextStop(t = this.t) { return this.program ? nextStop(this.program.sections, t) : null; }
   /** What GO does next, in words. */
   goLabel(): string {
-    if (this.sections.hold) return 'Resume';
+    if (this.sections.hold) {
+      const held = this.program?.sections.find((x) => x.id === this.sections.hold!.sectionId);
+      return held?.action === 'live' ? `Leave ${held.name}` : 'Resume';
+    }
     if (!this.playing && this.program) return 'Play';
     const s = this.section();
     if (s && (s.action === 'vamp' || s.action === 'hold' || s.action === 'live')) return `Leave ${s.name}`;
@@ -355,6 +368,12 @@ export class ShowRunner {
     else if (this.program && this.program.tracks.length) frame = evaluateProgram(this.program, this.t, { freeRun: (s, e) => freeRunOffset(this.sections, s, e, now), duration });
     else frame = presetFrame(this.show, this.show.presets[0]?.id ?? '');
     for (const id of Object.keys(this.fades)) { const f = frame.get(id); if (f) f.opacity *= this.fadeValue(id, now); }
+    // A Live section hands its pieces (every surface, or the ones it names) to the deck until GO.
+    const live = this.liveSection();
+    if (live) {
+      const pieces = live.livePieces && live.livePieces !== 'all' ? live.livePieces : this.show.surfaces.map((s) => s.id);
+      for (const surface of pieces) frame.set(surface, { state: { surface, visible: true, z: 0, content: null, opacity: 1, blend: 'normal', fit: 'fill' }, opacity: 1, mediaTime: null, deck: true });
+    }
     return frame;
   }
 }

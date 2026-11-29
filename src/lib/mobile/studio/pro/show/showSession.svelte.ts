@@ -159,6 +159,7 @@ export class ShowSession {
     for (const e of events) {
       if (e.type === 'blackout' && this.hooks && this.hooks.blackout() !== e.on) this.hooks.setBlackout(e.on);
       if (e.type === 'end' && e.action === 'blackout' && this.hooks && !this.hooks.blackout()) this.hooks.setBlackout(true);
+      if (e.type === 'section' && e.kind === 'liveStart') this.hooks?.flash(`${e.name} is live: the surfaces play the deck from Play. GO moves on.`);
     }
   }
   private dropSoundtrack() {

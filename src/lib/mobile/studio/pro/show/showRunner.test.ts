@@ -137,6 +137,30 @@ describe('presets on the timeline', () => {
   });
 });
 
+describe('live sections', () => {
+  it('hand their pieces to the deck until GO, then the timeline has them again', () => {
+    const o = opened();
+    const sections = o.show.programs[0].sections;
+    sections[0] = { ...sections[0], action: 'live', livePieces: ['left-wall', 'floor'] }; // Intro, 0–20
+    const { set, imported } = importShow(o, ctx);
+    const r = new ShowRunner(o.show);
+    r.play(0);
+    r.tick(0.5);
+    expect(r.liveSection()?.name).toBe('Intro');
+    const surfaces = applyFrame(set.surfaces, r.frame(0.5), imported.surfaceAt, imported.clipOf);
+    expect(surfaces[0]).toMatchObject({ enabled: true, source: 'mix', opacity: 1 });
+    expect(surfaces[0].clipId).toBeUndefined();
+    expect(surfaces[1].clipId).toBe(imported.clipOf.prism); // not a live piece: the timeline keeps it
+    for (let t = 1; t <= 30; t++) r.tick(t);
+    expect(r.t).toBeLessThan(20); // the live section waits at its end
+    expect(r.goLabel()).toBe('Leave Intro');
+    r.go(31);
+    for (let t = 32; t <= 34; t++) r.tick(t);
+    expect(r.liveSection()).toBeNull();
+    expect(applyFrame(surfaces, r.frame(34), imported.surfaceAt, imported.clipOf)[0].clipId).toBe(imported.clipOf.lumen);
+  });
+});
+
 describe('crossfades', () => {
   it('an overlap draws the older segment under the newer one at its fade, then hands over', () => {
     const o = opened();
