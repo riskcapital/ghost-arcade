@@ -26,8 +26,11 @@
     onreset?: () => void;
     onminimize?: () => void;
     onedit?: () => void;
+    /** Whether the audience sees the overview of the deck's map. */
+    overview?: boolean;
+    onoverview?: () => void;
   }
-  let { deck, step, timer, screens = '', onnext, onback, onstop, onpause, onreset, onminimize, onedit }: Props = $props();
+  let { deck, step, timer, screens = '', onnext, onback, onstop, onpause, onreset, onminimize, onedit, overview = false, onoverview }: Props = $props();
 
   let fontsReady = $state(false);
   let now = $state(Date.now());
@@ -89,6 +92,7 @@
     <span class="sv-gap"></span>
     <span class="sv-clock" title="Time now">{timeOfDay}</span>
     <span class="sv-timer" class:paused={timer.pausedAt !== null} title="Time since you started">{clock(elapsed)}</span>
+    {#if onoverview}<button class="dk-btn" class:on={overview} aria-pressed={overview} onclick={onoverview} title="O: the whole talk as one map, then back to this slide">{overview ? 'Back to the slide' : 'Overview'}</button>{/if}
     {#if onpause}<button class="dk-btn" onclick={onpause}>{timer.pausedAt !== null ? 'Resume' : 'Pause'}</button>{/if}
     {#if onreset}<button class="dk-btn" onclick={onreset}>Restart timer</button>{/if}
     {#if onedit}<button class="dk-btn" onclick={onedit}>Edit</button>{/if}

@@ -16,6 +16,7 @@
  * frame by frame, records the same builds the audience saw. Around the
  * slide the page is transparent.
  */
+import { mapPlaces } from './deckMap';
 import { deckFontFaces, deckFontStack, DECK_FONTS } from './deckFonts';
 import { BACKDROP_VERTEX_SOURCE, DECK_SHADERS, SHADER_MAIN, SHADER_PRELUDE, deckShader } from './deckShaders';
 import { DECK_TEXT_SIZES, SOLID_BACKDROP, type DeckBackdrop, type DeckRect, type DeckSlide, type PresentationDeck } from './deckTypes';
@@ -116,7 +117,9 @@ const PAGE_SCRIPT = String.raw`(function () {
   var canvas = document.getElementById('bg');
   var SLIDE_FADE_MS = 650, STAGGER_MS = 110;
   // How long each slide transition takes.
-  var TRANSITION_MS = { fade: 650, dissolve: 900, push: 850, zoom: 950, 'light-sweep': 1200, magic: 1000 };
+  var TRANSITION_MS = { fade: 650, dissolve: 900, push: 850, zoom: 950, 'light-sweep': 1200, magic: 1000, fly: 1700 };
+  // Going into the overview of the deck's map, and back to a slide.
+  var OVERVIEW_MS = 1300;
   // The band of light that crosses the stage in a light sweep.
   var sweep = document.createElement('div');
   sweep.className = 'sweep';
@@ -660,7 +663,7 @@ const PAGE_SCRIPT = String.raw`(function () {
       root.appendChild(node);
     });
     stage.appendChild(root);
-    return { root: root, items: items, media: media, charts: charts, morphs: morphs, arrive: slide.transition || 'fade', backdrop: backdropOf(slide), shownAt: 0 };
+    return { root: root, items: items, media: media, charts: charts, morphs: morphs, arrive: slide.transition || 'fade', backdrop: backdropOf(slide), shownAt: 0, place: slide.place || null };
   });
   }
   buildSlides();
@@ -739,7 +742,7 @@ const PAGE_SCRIPT = String.raw`(function () {
   }
 
   var shown = { slide: -1, build: -1 };
-  var wanted = { slide: 0, build: 0, instant: false };
+  var wanted = { slide: 0, build: 0, instant: false, overview: false };
   if (THUMB) { wanted.build = THUMB.build == null ? 999 : THUMB.build; wanted.instant = true; }
   var fade = null; // { from, to, start }
   var picked = null;
@@ -749,6 +752,7 @@ const PAGE_SCRIPT = String.raw`(function () {
     if (p && typeof p === 'object') {
       if (typeof p.slide === 'number') wanted.slide = p.slide;
       if (typeof p.build === 'number') wanted.build = p.build;
+      if (typeof p.overview === 'number') wanted.overview = p.overview > 0.5;
     }
   }
 
@@ -758,6 +762,7 @@ const PAGE_SCRIPT = String.raw`(function () {
     var msg = data.ghostDeck;
     if (typeof msg.slide === 'number') wanted.slide = msg.slide;
     if (typeof msg.build === 'number') wanted.build = msg.build;
+    if (typeof msg.overview === 'boolean') wanted.overview = msg.overview;
     wanted.instant = !!msg.instant;
     if (msg.replay) shown = { slide: -1, build: -1 };
     if ('pick' in msg) setPicked(msg.pick);
@@ -776,6 +781,8 @@ const PAGE_SCRIPT = String.raw`(function () {
       if (fade) endFade(fade);
       buildSlides();
       fade = null;
+      flight = null;
+      mapOn = false;
       shown = { slide: -1, build: -1 };
       wanted.instant = true;
     }
@@ -848,11 +855,88 @@ const PAGE_SCRIPT = String.raw`(function () {
           m.node.style.transform = 'translate(' + (m.dx * me) + 'px,' + (m.dy * me) + 'px) scale(' + (1 + (m.sx - 1) * me) + ',' + (1 + (m.sy - 1) * me) + ')';
         });
         break;
+      case 'fly':
+        break;
       default:
         F.opacity = String(1 - e); T.opacity = String(e);
     }
   }
+
+  // ── The deck's map ────────────────────────────────────────────────────
+  // Every slide has a place on one large canvas (x in slide widths, y in
+  // slide heights, s its size). A camera at a slide's place shows exactly that
+  // slide; Fly and Overview move the camera, and every slide in view is drawn
+  // where it sits, so the audience sees the talk as one map.
+  var flight = null; // { from, to, start, dur }: cameras
+  var inOverview = false;
+  var mapOn = false;
+  function overviewCam() {
+    var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    slides.forEach(function (s) {
+      var p = s.place;
+      if (!p) return;
+      x0 = Math.min(x0, p.x - p.s / 2); x1 = Math.max(x1, p.x + p.s / 2);
+      y0 = Math.min(y0, p.y - p.s / 2); y1 = Math.max(y1, p.y + p.s / 2);
+    });
+    if (x0 === Infinity) return { x: 0, y: 0, s: 1 };
+    return { x: (x0 + x1) / 2, y: (y0 + y1) / 2, s: Math.max(x1 - x0, y1 - y0) * 1.08 };
+  }
+  // Part way along a flight: it pulls back far enough to see both ends, then
+  // settles in, sizes changing evenly (in log) so a zoom feels the same at any scale.
+  function camAt(f, now) {
+    var p = inOut(clamp01((now - f.start) / f.dur));
+    var a = f.from, b = f.to;
+    var dx = b.x - a.x, dy = b.y - a.y, d = Math.sqrt(dx * dx + dy * dy);
+    var big = Math.max(a.s, b.s);
+    // Near (a detail under its topic): straight in. Further: out far enough
+    // that, halfway, both ends are in view.
+    var bump = d < big * 0.9 ? 0 : (d + big * 0.9) / big - 1;
+    var size = Math.exp(Math.log(a.s) + (Math.log(b.s) - Math.log(a.s)) * p) * (1 + bump * Math.sin(Math.PI * p));
+    return { x: a.x + dx * p, y: a.y + dy * p, s: size };
+  }
+  function camNow(now, cur) {
+    if (flight) return camAt(flight, now);
+    if (inOverview) return overviewCam();
+    return cur && cur.place;
+  }
+  // Slides seen from afar show all their builds (and their charts drawn).
+  function prepareMap(cur) {
+    slides.forEach(function (s) {
+      if (s === cur || s.mapReady) return;
+      apply(s, 999, 0, null);
+      s.items.forEach(function (item) {
+        if (item.chart) { item.chart.draw(item.seriesStart.map(function () { return 1; })); item.drawn = null; }
+      });
+      s.mapReady = true;
+    });
+  }
+  function rgba(hex, a) { var c = hexRgb(hex); return 'rgba(' + Math.round(c[0] * 255) + ',' + Math.round(c[1] * 255) + ',' + Math.round(c[2] * 255) + ',' + a + ')'; }
+  function layoutMap(c) {
+    var fill = theme.background && theme.background !== 'transparent' ? theme.background : '#000000';
+    slides.forEach(function (s) {
+      var R = s.root.style, p = s.place;
+      if (!p || !c) { R.opacity = '0'; return; }
+      var k = p.s / c.s, tx = (p.x - c.x) / c.s, ty = (p.y - c.y) / c.s;
+      // Out of view (or too small to read): not drawn.
+      if (Math.abs(tx) > 0.52 + k / 2 || Math.abs(ty) > 0.52 + k / 2 || k < 0.015) { if (R.opacity !== '0') R.opacity = '0'; return; }
+      R.opacity = '1';
+      R.transform = 'translate(' + (tx * 100) + '%,' + (ty * 100) + '%) scale(' + k + ')';
+      // Seen from afar, a slide is a framed card on the map; close up, just the slide.
+      var w = clamp01((1 / k - 1.12) * 1.4);
+      R.boxShadow = w > 0 ? '0 0 0 calc(var(--u) * ' + (0.22 / k) + ') ' + rgba(ink, 0.24 * w) : '';
+      R.background = w > 0 ? rgba(fill, 0.42 * w) : '';
+    });
+  }
+  function endMap(cur) {
+    slides.forEach(function (s) {
+      var R = s.root.style;
+      R.transform = ''; R.boxShadow = ''; R.background = '';
+      R.opacity = s === cur ? '1' : '0';
+    });
+    mapOn = false;
+  }
   function endFade(f) {
+    if (f.kind === 'fly') return;
     var F = f.from.root.style, T = f.to.root.style;
     F.opacity = '0'; F.transform = ''; F.filter = '';
     T.opacity = '1'; T.transform = ''; T.filter = '';
@@ -900,13 +984,27 @@ const PAGE_SCRIPT = String.raw`(function () {
           // Going forward plays the new slide's transition; going back, the one being left.
           var kind = forward ? next.arrive : (prev ? prev.arrive : 'fade');
           if (!prev || instant || kind === 'none') kind = null;
+          if (kind === 'fly' && !(prev.place && next.place)) kind = 'zoom';
+          // Where the camera is now: a flight already under way carries on from there.
+          var camFrom = mapOn ? camNow(now, prev) : (prev && prev.place);
+          if (inOverview) kind = null;
+          else if (mapOn && kind !== 'fly') { flight = null; endMap(prev); }
+          next.mapReady = false;
           fade = kind ? { from: prev, to: next, start: now, kind: kind, dir: forward ? 1 : -1, dur: TRANSITION_MS[kind] || SLIDE_FADE_MS, moves: [] } : null;
           if (!fade) {
             if (prev) prev.root.style.opacity = '0';
             next.root.style.opacity = '1';
           }
           next.shownAt = now;
-          apply(next, target.build, now, instant ? null : (first || forward ? -1 : null));
+          var arriveAt = now;
+          if (fade && fade.kind === 'fly') {
+            prepareMap(next);
+            flight = { from: camFrom, to: next.place, start: now, dur: fade.dur };
+            mapOn = true;
+            // The slide's first build plays in as the camera closes in.
+            arriveAt = now + fade.dur * 0.35;
+          }
+          apply(next, target.build, arriveAt, instant || inOverview ? null : (first || forward ? -1 : null));
           if (fade && fade.kind === 'magic') startMagic(fade);
         } else {
           apply(next, target.build, now, instant || target.build < shown.build ? null : shown.build);
@@ -914,6 +1012,23 @@ const PAGE_SCRIPT = String.raw`(function () {
         shown = target;
       }
       var cur = slides[shown.slide];
+      // Into the overview of the map, or back to the slide.
+      if (wanted.overview !== inOverview && cur.place && !THUMB) {
+        var c0 = mapOn ? camNow(now, cur) : cur.place;
+        inOverview = wanted.overview;
+        if (fade) { endFade(fade); fade = null; }
+        prepareMap(cur);
+        flight = { from: c0, to: inOverview ? overviewCam() : cur.place, start: now, dur: OVERVIEW_MS };
+        mapOn = true;
+      }
+      if (mapOn) {
+        if (inOverview) prepareMap(cur);
+        layoutMap(camNow(now, cur));
+        if (flight && now - flight.start >= flight.dur) {
+          flight = null;
+          if (!inOverview) endMap(cur);
+        }
+      }
       var fp = 1;
       if (fade) {
         var raw = clamp01((now - fade.start) / fade.dur);
@@ -973,9 +1088,11 @@ const PAGE_SCRIPT = String.raw`(function () {
 
 /** The deck as the page reads it: each slide with its backdrop's shader key. */
 export function deckForPage(deck: PresentationDeck): PresentationDeck {
+  const places = mapPlaces(deck);
   return {
     ...deck,
-    slides: deck.slides.map((slide) => ({ ...slide, backdropKey: backdropKey(slideBackdrop(deck, slide)) })),
+    // Each slide's place on the deck's map, for Fly and Overview.
+    slides: deck.slides.map((slide, i) => ({ ...slide, backdropKey: backdropKey(slideBackdrop(deck, slide)), place: places[i] })),
   };
 }
 

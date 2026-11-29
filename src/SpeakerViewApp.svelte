@@ -14,22 +14,25 @@
   let deck = $state<PresentationDeck | null>(null);
   let step = $state<DeckStep>({ slide: 0, build: 0 });
   let timer = $state<DeckTimer>({ startedAt: Date.now(), pausedAt: null, pausedMs: 0 });
+  let overview = $state(false);
 
   const NEXT = new Set(['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter']);
   const BACK = new Set(['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace']);
-  function send(command: 'next' | 'back' | 'stop' | 'pause' | 'reset') { void invoke('speaker_view_command', { command }).catch(() => {}); }
+  function send(command: 'next' | 'back' | 'stop' | 'pause' | 'reset' | 'overview') { void invoke('speaker_view_command', { command }).catch(() => {}); }
 
   onMount(() => {
     document.getElementById('splash')?.remove();
-    const off = onElectronEvent('speaker-view-state', (state: { deck?: unknown; step?: DeckStep; timer?: DeckTimer } | null) => {
+    const off = onElectronEvent('speaker-view-state', (state: { deck?: unknown; step?: DeckStep; timer?: DeckTimer; overview?: boolean } | null) => {
       if (!state) return;
       if (state.deck) deck = normalizeDeck(state.deck).deck;
       if (state.step) step = { slide: Number(state.step.slide) || 0, build: Number(state.step.build) || 0 };
       if (state.timer) timer = state.timer;
+      if (typeof state.overview === 'boolean') overview = state.overview;
     });
     const key = (e: KeyboardEvent) => {
       if (NEXT.has(e.key)) { e.preventDefault(); send('next'); }
       else if (BACK.has(e.key)) { e.preventDefault(); send('back'); }
+      else if (e.key === 'o' || e.key === 'O') send('overview');
       else if (e.key === 'Escape') void invoke('speaker_view_close').catch(() => {});
     };
     window.addEventListener('keydown', key);
@@ -39,6 +42,7 @@
 
 {#if deck}
   <SpeakerView {deck} {step} {timer} onnext={() => send('next')} onback={() => send('back')}
+    {overview} onoverview={() => send('overview')}
     onpause={() => send('pause')} onreset={() => send('reset')} onstop={() => send('stop')} />
 {:else}
   <div class="wait">Waiting for the presentation…</div>

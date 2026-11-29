@@ -27,11 +27,13 @@ import {
   type DeckTextRole,
   type DeckTheme,
   type DeckTransition,
+  type DeckMapLayout,
   type PresentationDeck,
 } from './deckTypes';
 
 const LAYOUTS: readonly DeckLayoutId[] = ['title', 'section', 'statement', 'bullets', 'agenda', 'split', 'image-left', 'image-full', 'kpi', 'kpi-row', 'chart', 'chart-insight', 'quote', 'walk-in', 'closing', 'blank'];
-const TRANSITIONS: readonly DeckTransition[] = ['none', 'fade', 'dissolve', 'push', 'zoom', 'light-sweep', 'magic'];
+const MAP_LAYOUTS: readonly DeckMapLayout[] = ['topics', 'path', 'orbit'];
+const TRANSITIONS: readonly DeckTransition[] = ['none', 'fade', 'dissolve', 'push', 'zoom', 'light-sweep', 'magic', 'fly'];
 const ROLES: readonly DeckTextRole[] = ['title', 'subtitle', 'body', 'bullets', 'quote', 'caption'];
 const ENTRANCES: readonly DeckEntrance[] = ['none', 'fade', 'rise', 'drop', 'slide-left', 'slide-right', 'zoom', 'blur', 'wipe', 'mask', 'words', 'letters', 'typewriter'];
 const ALIGNS: readonly DeckAlign[] = ['left', 'center', 'right'];
@@ -341,6 +343,7 @@ export function normalizeDeck(raw: unknown): DeckNormalizeResult {
       slides: slides.length ? slides : [createSlide('title')],
       ...(sources && sources.length ? { dataSources: sources } : {}),
       ...(stage ? { stage } : {}),
+      ...(isObject(input.map) && MAP_LAYOUTS.includes(input.map.layout as DeckMapLayout) ? { map: { layout: input.map.layout as DeckMapLayout } } : {}),
     },
     problems,
   };

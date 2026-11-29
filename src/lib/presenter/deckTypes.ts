@@ -199,7 +199,10 @@ export interface DeckSlide {
  * slides share (a duplicated slide's elements, or the same text or picture)
  * from its old place and size to its new one.
  */
-export type DeckTransition = 'none' | 'fade' | 'dissolve' | 'push' | 'zoom' | 'light-sweep' | 'magic';
+export type DeckTransition = 'none' | 'fade' | 'dissolve' | 'push' | 'zoom' | 'light-sweep' | 'magic' | 'fly';
+
+/** How the slides are laid out on the deck's map (see deckMap.ts). */
+export type DeckMapLayout = 'topics' | 'path' | 'orbit';
 
 export const DECK_TRANSITIONS: readonly { id: DeckTransition; name: string }[] = [
   { id: 'fade', name: 'Fade' },
@@ -208,6 +211,7 @@ export const DECK_TRANSITIONS: readonly { id: DeckTransition; name: string }[] =
   { id: 'zoom', name: 'Zoom through' },
   { id: 'light-sweep', name: 'Light sweep' },
   { id: 'magic', name: 'Magic move' },
+  { id: 'fly', name: 'Fly across the map' },
   { id: 'none', name: 'Cut' },
 ];
 
@@ -230,6 +234,8 @@ export interface PresentationDeck {
   dataSources?: DeckDataSource[];
   /** The screens the deck is shown on. Absent = one screen the size of the slide. */
   stage?: DeckStage;
+  /** Where the slides sit on the deck's map, for Fly and Overview. Absent = topics. */
+  map?: { layout: DeckMapLayout };
 }
 
 export type DeckStageShapeId = 'single' | 'wall' | 'two' | 'three' | 'wings' | 'confidence';

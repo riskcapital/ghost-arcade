@@ -9,7 +9,7 @@
   import { onDestroy } from 'svelte';
   import { project } from '../../stores/layers';
   import { invoke, isDesktopApp, onElectronEvent } from '$lib/bridge';
-  import { advanceDeck, deckEditorLayerId, deckOfLayer, deckStepOfLayer, presentingLayerId, setDeckStep } from '../../presenter/deckLayer';
+  import { advanceDeck, deckEditorLayerId, deckOfLayer, deckOverviewOf, deckStepOfLayer, presentingLayerId, setDeckOverview, setDeckStep } from '../../presenter/deckLayer';
   import { deckSteps, stepIndex, stepLabel } from '../../presenter/deckSteps';
   import { deckStage } from '../../presenter/deckStage';
   import { listDisplays, openStageOutputs, STAGE_SCREEN_PREFIX } from '../../presenter/deckOutputs';
@@ -33,6 +33,7 @@
   const layer = $derived(layerId ? $project.layers.find((l) => l.id === layerId) ?? null : null);
   const deck = $derived(deckOfLayer(layer));
   const step = $derived(deckStepOfLayer(layer));
+  const overview = $derived(deckOverviewOf(layer));
   const total = $derived(deck ? deckSteps(deck).length : 0);
   const at = $derived(deck ? stepIndex(deck, step) + 1 : 0);
   const notes = $derived(deck?.slides[step.slide]?.notes?.trim() ?? '');
@@ -48,7 +49,8 @@
     const id = layerId;
     const d = deck;
     if (!id || !d) {
-      if (startedFor) void endShow();
+      // The show ends on a slide, not on the overview.
+      if (startedFor) { setDeckOverview(startedFor, false); void endShow(); }
       startedFor = null;
       return;
     }
@@ -88,7 +90,7 @@
   let sentDeck: PresentationDeck | null = null;
   $effect(() => {
     if (!monitorOpen || !deck) return;
-    const state: Record<string, unknown> = { step: $state.snapshot(step), timer: $state.snapshot(timer) };
+    const state: Record<string, unknown> = { step: $state.snapshot(step), timer: $state.snapshot(timer), overview };
     if (sentDeck !== deck) { state.deck = $state.snapshot(deck); sentDeck = deck; }
     void invoke('speaker_view_state', state).catch(() => {});
   });
@@ -101,6 +103,7 @@
       else if (command === 'back') advanceDeck(layerId, -1);
       else if (command === 'stop') presentingLayerId.set(null);
       else if (command === 'pause') togglePause();
+      else if (command === 'overview') toggleOverview();
       else if (command === 'reset') timer = { startedAt: Date.now(), pausedAt: null, pausedMs: 0 };
     });
     const offClosed = onElectronEvent('speaker-view-closed', () => { monitorOpen = false; sentDeck = null; });
@@ -125,6 +128,7 @@
     else if (BACK.has(event.key)) advanceDeck(layerId, -1);
     else if (event.key === 'Home') setDeckStep(layerId, { slide: 0, build: 0 });
     else if (event.key === 'End') setDeckStep(layerId, { slide: deck.slides.length - 1, build: 99 });
+    else if (event.key === 'o' || event.key === 'O') toggleOverview();
     else if (event.key === 'Escape') presentingLayerId.set(null);
     else handled = false;
     // Ahead of the app's own shortcuts (Space, arrows) while presenting.
@@ -138,6 +142,9 @@
     const id = layerId;
     presentingLayerId.set(null);
     deckEditorLayerId.set(id);
+  }
+  function toggleOverview() {
+    if (layerId) setDeckOverview(layerId, !overview);
   }
   function togglePause() {
     const now = Date.now();
@@ -168,6 +175,8 @@
       onreset={() => (timer = { startedAt: Date.now(), pausedAt: null, pausedMs: 0 })}
       onminimize={() => (compact = true)}
       onedit={edit}
+      {overview}
+      onoverview={toggleOverview}
     />
   </div>
   {#if compact}

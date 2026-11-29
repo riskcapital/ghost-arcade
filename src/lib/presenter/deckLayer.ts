@@ -281,7 +281,33 @@ export function advanceDeck(layerId: string, direction: 1 | -1): DeckStep | null
   const deck = deckOfLayer(layer);
   if (!deck) return null;
   const current = deckStepOfLayer(layer);
-  return setDeckStep(layerId, direction > 0 ? nextStep(deck, current) : previousStep(deck, current));
+  const at = setDeckStep(layerId, direction > 0 ? nextStep(deck, current) : previousStep(deck, current));
+  // From the overview, the next click flies down to the slide.
+  if (deckOverviewOf(layer)) setDeckOverview(layerId, false);
+  return at;
+}
+
+/** Whether a deck layer is showing the overview of its map. */
+export function deckOverviewOf(layer: Layer | null | undefined): boolean {
+  return Number(layer?.source?.jsAnimation?.paramValues?.overview) > 0.5;
+}
+
+/**
+ * Pull back to the overview of the deck's map (every slide where it sits), or
+ * fly back down to the slide. Every screen's page moves together.
+ */
+export function setDeckOverview(layerId: string, on: boolean): void {
+  const layer = findLayer(layerId);
+  if (!layer?.source?.jsAnimation || !deckOfLayer(layer)) return;
+  const value = on ? 1 : 0;
+  for (const l of [layer, ...deckPartLayers(layerId)]) {
+    if (!l.source?.jsAnimation) continue;
+    project.setLayerSource(l.id, {
+      ...l.source,
+      jsAnimation: { ...l.source.jsAnimation, paramValues: { ...(l.source.jsAnimation.paramValues ?? {}), overview: value } },
+    }, { history: false });
+    updateJSAnimationParams(l.source.id, { overview: value });
+  }
 }
 
 /** Deck layers in the project, top first. */

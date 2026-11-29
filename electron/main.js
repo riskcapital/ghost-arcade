@@ -10736,7 +10736,7 @@ function registerIpcHandlers() {
   // A click on the monitor's own buttons (or a clicker plugged into it).
   ipcMain.handle('speaker_view_command', (_event, args = {}) => {
     const command = args?.command;
-    const allowed = ['next', 'back', 'stop', 'pause', 'reset'];
+    const allowed = ['next', 'back', 'stop', 'pause', 'reset', 'overview'];
     if (!allowed.includes(command)) return { ok: false };
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('speaker-view-command', command);
     return { ok: true };

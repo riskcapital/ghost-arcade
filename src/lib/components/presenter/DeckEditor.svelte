@@ -565,6 +565,9 @@
                     {#each DECK_TRANSITIONS as tr (tr.id)}<option value={tr.id}>{tr.name}</option>{/each}
                   </select>
                 </label>
+                {#if slide.transition === 'fly'}
+                  <p class="dk-muted">Fly moves across the deck's map to this slide. The map's layout is under Design.</p>
+                {/if}
                 {#if slide.transition === 'magic'}
                   <p class="dk-muted">Magic move glides what this slide shares with the one before: duplicate a slide, then move, resize or restyle things on the copy.</p>
                 {/if}

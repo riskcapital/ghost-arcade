@@ -2,6 +2,7 @@
   /** Stage Presenter: the deck's look. A theme, the brand's colors, two typefaces and the background every slide uses. */
   import { DECK_THEMES, type PresentationDeck } from '../../presenter/deckTypes';
   import { DECK_FONTS } from '../../presenter/deckFonts';
+  import { DECK_MAP_LAYOUTS, deckMapLayout } from '../../presenter/deckMap';
   import DeckBackdropPicker from './DeckBackdropPicker.svelte';
 
   interface Props {
@@ -23,6 +24,24 @@
     const preset = DECK_THEMES.find((t) => t.id === id);
     if (!preset) return;
     deck.theme = structuredClone(preset);
+    onchange();
+  }
+  const mapLayout = $derived(deckMapLayout(deck));
+  const flying = $derived(deck.slides.filter((s, i) => i > 0 && s.transition === 'fly').length);
+  function setMapLayout(id: string) {
+    const found = DECK_MAP_LAYOUTS.find((l) => l.id === id);
+    if (!found) return;
+    if (found.id === 'topics') delete deck.map;
+    else deck.map = { layout: found.id };
+    onchange();
+  }
+  // Every slide arrives by flying across the map: the whole talk as one journey.
+  function flyEverywhere(on: boolean) {
+    deck.slides.forEach((s, i) => {
+      if (i === 0) return;
+      if (on) s.transition = 'fly';
+      else if (s.transition === 'fly') delete s.transition;
+    });
     onchange();
   }
   function setColor(key: keyof PresentationDeck['theme'], value: string) {
@@ -82,6 +101,22 @@
     {previewError}
     onchange={(b) => { deck.theme.backdrop = b; onchange(); }}
   />
+</div>
+
+<div class="dk-section">
+  <h3>Map</h3>
+  <p class="dk-muted">Every slide has a place on one big canvas. Slides set to Fly arrive by flying across it, and in the show O pulls back to see the whole talk.</p>
+  <label class="dk-field"><span>Layout</span>
+    <select value={mapLayout} onchange={(e) => setMapLayout((e.target as HTMLSelectElement).value)}>
+      {#each DECK_MAP_LAYOUTS as l (l.id)}<option value={l.id}>{l.name}</option>{/each}
+    </select>
+  </label>
+  <p class="dk-muted">{DECK_MAP_LAYOUTS.find((l) => l.id === mapLayout)?.hint}</p>
+  {#if flying < deck.slides.length - 1}
+    <button class="dk-btn" onclick={() => flyEverywhere(true)}>Fly between every slide</button>
+  {:else}
+    <button class="dk-btn" onclick={() => flyEverywhere(false)}>Go back to fades</button>
+  {/if}
 </div>
 
 <style>
