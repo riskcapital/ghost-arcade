@@ -665,7 +665,9 @@ const depthFxParamSchema: ParamControl[] = [
   { kind: 'slider', key: 'gardenSize', label: 'Flower size', min: 0.3, max: 3, step: 0.01, default: 1, ...depthFxLook('garden') },
   { kind: 'slider', key: 'gardenLife', label: 'Lifetime', min: 0.5, max: 8, step: 0.1, default: 3.5, ...depthFxLook('garden') },
   { kind: 'slider', key: 'gardenDrift', label: 'Drift', min: 0, max: 3, step: 0.01, default: 1, ...depthFxLook('garden') },
-  { kind: 'slider', key: 'gardenVariety', label: 'Petal variety', min: 0, max: 1, step: 0.01, default: 0.7, ...depthFxLook('garden') },
+  { kind: 'slider', key: 'gardenVariety', label: 'Weird flowers', min: 0, max: 1, step: 0.01, default: 1, ...depthFxLook('garden') },
+  { kind: 'slider', key: 'gardenWarp', label: 'Warp', min: 0, max: 3, step: 0.01, default: 1, ...depthFxLook('garden') },
+  { kind: 'slider', key: 'gardenTrip', label: 'Trippiness', min: 0, max: 1.5, step: 0.01, default: 0.8, ...depthFxLook('garden') },
   { kind: 'slider', key: 'gardenGlow', label: 'Glow', min: 0, max: 2, step: 0.01, default: 0.6, ...depthFxLook('garden') },
   // Fur
   { kind: 'select', key: 'furPalette', label: 'Colours', default: 'fox', ...depthFxLook('fur'), options: [ { value: 'fox', label: 'Fox' }, { value: 'yeti', label: 'Yeti' }, { value: 'neon', label: 'Neon' }, { value: 'moss', label: 'Moss' } ] },

@@ -833,8 +833,10 @@ impl App {
                     u[25] = f(params, "gardenSize", 0.3, 3.0, 1.0);
                     u[26] = f(params, "gardenLife", 0.5, 8.0, 3.5);
                     u[27] = f(params, "gardenDrift", 0.0, 3.0, 1.0);
-                    u[28] = f(params, "gardenVariety", 0.0, 1.0, 0.7);
+                    u[28] = f(params, "gardenVariety", 0.0, 1.0, 1.0);
                     u[29] = f(params, "gardenGlow", 0.0, 2.0, 0.6);
+                    u[30] = f(params, "gardenWarp", 0.0, 3.0, 1.0);
+                    u[31] = f(params, "gardenTrip", 0.0, 1.5, 0.8);
                 }
                 u[96] = count as f32;
                 buffers.push(storage("parts", count as u64 * 32));

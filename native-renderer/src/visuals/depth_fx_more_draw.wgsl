@@ -119,7 +119,8 @@ fn water_h(uv: vec2<f32>) -> f32 {
     let age = 1.0 - clamp(b.x, 0.0, 1.0);
     let open = smoothstep(0.0, 0.3, age);
     let fade = 1.0 - smoothstep(0.75, 1.0, age);
-    let size = (10.0 + hash(u32(b.z * 9973.0)) * 14.0) * p(1u) * depth_px_scale() * (0.35 + 0.65 * open);
+    let breathe = 1.0 + 0.12 * p(6u) * sin(time() * 1.3 + b.z * 30.0) + audio_level() * 0.25;
+    let size = (10.0 + hash(u32(b.z * 9973.0)) * 18.0) * p(1u) * depth_px_scale() * (0.35 + 0.65 * open) * breathe;
     let k = corner(vi);
     let pix = depth_to_out(a.xy) * out_size() + k * size;
     o.pos = vec4<f32>(uv_to_clip(pix / out_size()), 0.0, 1.0);
@@ -129,24 +130,59 @@ fn water_h(uv: vec2<f32>) -> f32 {
     return o;
 }
 
+// p4 variety (how many kinds of flower), p5 glow, p6 warp, p7 trippiness.
+fn iridescent(h: f32) -> vec3<f32> {
+    return 0.5 + 0.5 * cos(6.2831853 * (h + vec3<f32>(0.0, 0.33, 0.67)));
+}
+
 @fragment fn fs_flower(in: QuadOut) -> @location(0) vec4<f32> {
     let seed = in.info.z;
     let open = in.info.x;
     let fade = in.info.y;
-    let r = length(in.local);
-    if (r > 1.0) { discard; }
-    let petals = 5.0 + floor(hash(u32(seed * 7919.0)) * 4.0 * p(4u));
-    let rot = seed * 6.28 + in.info.w * 1.5;
-    let th = atan2(in.local.y, in.local.x) + rot;
-    let shape = 0.35 + 0.65 * pow(abs(cos(th * petals * 0.5)), 0.7);
+    let age = in.info.w;
+    let sh = u32(seed * 7919.0);
+    // The quad has headroom so warped petals are not clipped.
+    var r = length(in.local) * 1.25;
+    if (r > 1.25) { discard; }
+    let warp = p(6u);
+    let trip = p(7u);
+    let tm = time();
+    let kinds = 1.0 + floor(p(4u) * 4.99);
+    let kind = floor(hash(sh + 11u) * kinds);
+    let petals = 3.0 + floor(hash(sh + 3u) * (3.0 + p(4u) * 7.0));
+    var th = atan2(in.local.y, in.local.x) + seed * 6.28 + age * (hash(sh + 5u) - 0.5) * 6.0;
+    // Petals twist with the radius, bend in waves and breathe.
+    th += warp * r * 2.2 * sin(tm * 0.6 + seed * 6.0);
+    th += warp * 0.35 * sin(r * 9.0 - tm * 2.3 + seed * 10.0);
+    r *= 1.0 + 0.16 * warp * sin(th * 3.0 + tm * 1.7 + seed * 20.0);
+    var shape = 0.35 + 0.65 * pow(abs(cos(th * petals * 0.5)), 0.7);
+    if (kind == 1.0) {
+        let inner = 0.62 * (0.35 + 0.65 * pow(abs(cos((th + 3.14159 / petals) * petals)), 0.8));
+        shape = max(shape, inner);
+    } else if (kind == 2.0) {
+        let ts = th + log(r + 0.06) * (2.0 + warp * 1.5);
+        shape = 0.3 + 0.7 * pow(abs(cos(ts * petals * 0.5)), 1.4);
+    } else if (kind == 3.0) {
+        shape = 0.22 + 0.78 * pow(abs(cos(th * petals * 0.5)), 6.0);
+    } else if (kind == 4.0) {
+        shape = 0.55 + 0.25 * abs(cos(th * petals * 0.5)) + 0.18 * sin(th * petals * 3.0 + tm * 3.0);
+    }
     let edge = shape * open;
     if (r > edge) { discard; }
     let t = r / max(edge, 1e-3);
-    let hue = fract(seed * 3.7);
-    let petal = mix(mix(pal_mid(), pal_extra(), hue), pal_fringe(), t * t);
+    // Colour: the palette, drifting into iridescence as trippiness rises,
+    // with rings that run outward through each flower.
+    let hue = fract(seed * 3.7 + t * 0.6 * trip + tm * 0.08 * trip);
+    let base = mix(mix(pal_mid(), pal_extra(), fract(seed * 3.7)), pal_fringe(), t * t);
+    var petal = mix(base, iridescent(hue) * 1.2, clamp(trip * 0.75, 0.0, 0.9));
+    let rings = 0.5 + 0.5 * sin(t * (10.0 + hash(sh + 7u) * 14.0) - tm * 3.0 * (0.4 + trip));
+    petal *= 0.75 + 0.35 * rings * trip;
     let vein = 0.85 + 0.15 * cos(th * petals * 3.0);
-    let centre = smoothstep(0.22, 0.12, r);
-    var col = mix(petal * vein, pal_fringe() * 1.4 + pal_extra() * 0.3, centre);
+    // The centre: a dark pupil in a bright ring.
+    let centre = smoothstep(0.24, 0.14, r);
+    let pupil = smoothstep(0.09, 0.05, r);
+    var col = mix(petal * vein, pal_fringe() * 1.4 + iridescent(hue + 0.5) * trip * 0.6, centre);
+    col = mix(col, pal_core() * 0.5, pupil * trip);
     col *= 0.6 + 0.4 * (1.0 - t) + p(5u) * 0.3;
     let alpha = fade * smoothstep(1.0, 0.85, t);
     return vec4<f32>(tone(col * 1.3) * alpha, alpha);
