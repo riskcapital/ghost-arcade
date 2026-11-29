@@ -316,6 +316,9 @@
     const ratio = deck ? deck.aspect.width / deck.aspect.height : 16 / 9;
     place({ id: newDeckId('el'), kind: 'live', layerId: null, label: '', frame: false, rect: { x: 0.55, y: 0.2, w: 0.38, h: Math.min(0.7, 0.38 * ratio * 9 / 16) }, build: 0, entrance: 'fade', duration: 0.5 });
   }
+  function addPoll() {
+    place({ id: newDeckId('el'), kind: 'poll', question: 'Which should we build next?', options: ['Faster exports', 'More templates', 'Live captions'], qr: true, pulse: true, rect: { x: 0.08, y: 0.3, w: 0.84, h: 0.58 }, build: 0, entrance: 'rise' });
+  }
   function addChart() {
     place(sampleChart({ x: 0.1, y: 0.25, w: 0.8, h: 0.62 }));
   }
@@ -458,6 +461,9 @@
           </button>
           <button class="tb" onclick={addChart}>
             <svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></svg><span>Chart</span>
+          </button>
+          <button class="tb" onclick={addPoll} title="The audience votes from their phones; the answers fill up on the slide">
+            <svg viewBox="0 0 24 24"><path d="M4 6h10M4 12h16M4 18h7" /></svg><span>Poll</span>
           </button>
           <button class="tb" onclick={addLive} title="A camera, NDI feed or any layer, live on the slide">
             <svg viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12" rx="2" /><path d="M16 10l5-3v10l-5-3" /></svg><span>Live</span>

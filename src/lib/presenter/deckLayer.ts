@@ -350,6 +350,15 @@ export function syncLiveLayers(layerId: string, delayMs = 0): void {
   else apply(true);
 }
 
+/** A message to every page drawing a deck (its own and its screens'), e.g. a poll's counts. */
+export function sendDeckMessage(layerId: string, message: unknown): void {
+  if (!isDesktopApp) return;
+  for (const l of [findLayer(layerId), ...deckPartLayers(layerId)]) {
+    if (!l?.source?.id) continue;
+    void invoke('js_source_message', { id: l.source.id, message }).catch(() => {});
+  }
+}
+
 /** Layers a live window can show: anything in the project but decks. */
 export function liveLayerChoices(): { id: string; name: string }[] {
   return get(project).layers

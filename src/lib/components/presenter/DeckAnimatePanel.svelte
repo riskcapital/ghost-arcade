@@ -30,6 +30,7 @@
     if (el.kind === 'kpi') return `${el.prefix}${el.value}${el.suffix}`;
     if (el.kind === 'image') return 'Picture';
     if (el.kind === 'live') return el.label ? `Live · ${el.label}` : 'Live';
+    if (el.kind === 'poll') return `Poll · ${el.question || 'question'}`;
     return `Chart · ${el.labels.slice(0, 3).join(', ')}`;
   }
 

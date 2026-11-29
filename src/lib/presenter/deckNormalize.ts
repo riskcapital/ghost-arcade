@@ -243,6 +243,17 @@ function element(raw: unknown, problems: string[], where: string, used: Set<stri
       buildSeries: raw.buildSeries === true,
     };
   }
+  if (raw.kind === 'poll') {
+    const options = (Array.isArray(raw.options) ? raw.options : []).map((o) => str(o, '', 80)).filter(Boolean).slice(0, 6);
+    return {
+      ...base,
+      kind: 'poll',
+      question: str(raw.question, '', 200),
+      options: options.length >= 2 ? options : [...options, 'Yes', 'No'].slice(0, Math.max(2, options.length)),
+      qr: raw.qr !== false,
+      pulse: raw.pulse !== false,
+    };
+  }
   if (raw.kind === 'live') {
     return {
       ...base,
@@ -252,7 +263,7 @@ function element(raw: unknown, problems: string[], where: string, used: Set<stri
       frame: raw.frame === true,
     };
   }
-  if (raw.kind !== 'text') problems.push(`${where}: kind "${String(raw.kind)}" is not text, kpi, image, chart or live; kept as text`);
+  if (raw.kind !== 'text') problems.push(`${where}: kind "${String(raw.kind)}" is not text, kpi, image, chart, live or poll; kept as text`);
   const role = pick(raw.role, ROLES, 'body');
   const size = raw.size === undefined ? undefined : num(raw.size, 4, 1, 40);
   return {

@@ -9,7 +9,7 @@
   import { onDestroy } from 'svelte';
   import { project } from '../../stores/layers';
   import { invoke, isDesktopApp, onElectronEvent } from '$lib/bridge';
-  import { advanceDeck, deckEditorLayerId, deckOfLayer, deckOverviewOf, deckStepOfLayer, presentingLayerId, setDeckOverview, setDeckStep, setLayerDeck } from '../../presenter/deckLayer';
+  import { advanceDeck, deckEditorLayerId, deckOfLayer, deckOverviewOf, deckStepOfLayer, presentingLayerId, sendDeckMessage, setDeckOverview, setDeckStep, setLayerDeck } from '../../presenter/deckLayer';
   import { deckSteps, stepIndex, stepLabel } from '../../presenter/deckSteps';
   import { deckStage } from '../../presenter/deckStage';
   import { listDisplays, openStageOutputs, STAGE_SCREEN_PREFIX } from '../../presenter/deckOutputs';
@@ -17,6 +17,7 @@
   import { settings } from '../../stores/settings';
   import type { DeckTimer, PresentationDeck } from '../../presenter/deckTypes';
   import SpeakerView from './SpeakerView.svelte';
+  import { runDeckPolls, type PollRun } from '../../presenter/deckPolls';
   import { addSlideTime, clockText, paceDelta, paceText, rehearsalSummary, type RehearsalSummary } from '../../presenter/deckRehearsal';
 
   const NEXT = new Set(['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter']);
@@ -42,6 +43,7 @@
   // ── Rehearsal coach ──
   // Each slide's time is counted while rehearsing; in a show, the last
   // rehearsal says whether the talk is on pace.
+  let polls: PollRun | null = null;
   let rehearsing = $state(false);
   let times: Record<string, number> = {};
   let slideId = '';
@@ -103,6 +105,9 @@
     if (!id || !d) {
       // The show ends on a slide, not on the overview.
       if (startedFor) { setDeckOverview(startedFor, false); void endShow(); }
+      // Voting closes when the show ends.
+      polls?.stop();
+      polls = null;
       // A rehearsal left unfinished is not kept.
       rehearsing = false;
       summary = null;
@@ -113,6 +118,9 @@
     startedFor = id;
     compact = false;
     timer = { startedAt: Date.now(), pausedAt: null, pausedMs: 0 };
+    // The deck's audience polls open now, so their codes are up before their slides.
+    polls?.stop();
+    polls = runDeckPolls($state.snapshot(d) as PresentationDeck, () => step, (message) => sendDeckMessage(id, message));
     void startShow(d);
   });
 

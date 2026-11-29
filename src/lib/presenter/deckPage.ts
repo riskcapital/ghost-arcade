@@ -95,6 +95,17 @@ html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:t
 .img > i{position:absolute;inset:0}
 .chart svg{width:100%;height:100%;overflow:visible;display:block}
 .live-slot{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;border:calc(var(--u)*0.2) dashed currentColor;opacity:.55;font-size:calc(var(--u)*2.2);font-weight:600;letter-spacing:.06em;text-transform:uppercase}
+.poll-wrap{position:absolute;inset:0;display:flex;gap:calc(var(--u)*4);align-items:center}
+.poll-qr{flex:0 0 auto;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:calc(var(--u)*1.2)}
+.poll-tile{box-sizing:border-box;height:82%;aspect-ratio:1;padding:calc(var(--u)*1.2);background:#fff;border-radius:calc(var(--u)*0.8)}
+.poll-tile svg{display:block;width:100%;height:100%}
+.poll-link{font-size:calc(var(--u)*2);font-weight:600;letter-spacing:.04em;white-space:nowrap}
+.poll-bars{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;gap:calc(var(--u)*2.2)}
+.poll-top{display:flex;justify-content:space-between;gap:calc(var(--u)*2);font-size:calc(var(--u)*3);line-height:1.2;margin-bottom:calc(var(--u)*0.8)}
+.poll-top b{font-weight:700;font-variant-numeric:tabular-nums}
+.poll-track{height:calc(var(--u)*2);border-radius:calc(var(--u)*1);overflow:hidden}
+.poll-fill{height:100%;width:0;border-radius:inherit}
+.poll-total{font-size:calc(var(--u)*2.2);font-variant-numeric:tabular-nums}
 .sweep{position:absolute;top:-20%;bottom:-20%;left:0;width:38%;pointer-events:none;opacity:0;mix-blend-mode:screen;z-index:3;filter:blur(calc(var(--u)*2.5))}
 `;
 
@@ -257,7 +268,7 @@ const PAGE_SCRIPT = String.raw`(function () {
     gl.uniform3fv(pr.u.uAccent, hexRgb(accent));
     gl.uniform3fv(pr.u.uAccent2, hexRgb(accent2));
     gl.uniform3fv(pr.u.uInk, hexRgb(ink));
-    gl.uniform1f(pr.u.uIntensity, key === '__solid' ? 1 : (bd.b.intensity == null ? 1 : bd.b.intensity));
+    gl.uniform1f(pr.u.uIntensity, key === '__solid' ? 1 : (bd.b.intensity == null ? 1 : bd.b.intensity) * (1 + votePulse * 0.55));
     gl.uniform1f(pr.u.uVignette, key === '__solid' ? 0 : (bd.b.vignette || 0));
     gl.uniform1f(pr.u.uGrain, key === '__solid' ? 0 : (bd.b.grain || 0));
     gl.uniform1f(pr.u.uAlpha, alpha);
@@ -537,6 +548,40 @@ const PAGE_SCRIPT = String.raw`(function () {
 
   // ── Slides ────────────────────────────────────────────────────────────
   var slides = [];
+  // Audience polls: the poll elements by id (one may appear on several
+  // slides), the app's latest word on each (link, QR, counts), and a swell
+  // that each arriving vote adds to and that fades.
+  var POLLS = {};
+  var POLL_STATE = {};
+  var votePulse = 0;
+  var SVGNS = 'http' + '://www.w3.org/2000/svg';
+  function svgNode(tag, attrs) { var n = document.createElementNS(SVGNS, tag); for (var k in attrs) n.setAttribute(k, attrs[k]); return n; }
+  // Before the poll is open (and in the editor), a stand-in code: three corner squares.
+  function qrStandIn() {
+    var svg = svgNode('svg', { viewBox: '0 0 21 21' });
+    [[0, 0], [14, 0], [0, 14]].forEach(function (c) {
+      svg.appendChild(svgNode('path', { d: 'M' + c[0] + ' ' + c[1] + 'h7v7h-7zM' + (c[0] + 1) + ' ' + (c[1] + 1) + 'v5h5v-5zM' + (c[0] + 2) + ' ' + (c[1] + 2) + 'h3v3h-3z', fill: '#000', 'fill-rule': 'evenodd' }));
+    });
+    svg.appendChild(svgNode('path', { d: 'M9 9h3v3h-3z', fill: '#000' }));
+    return svg;
+  }
+  function applyPoll(p, m) {
+    if (m.qr && p.tile && p.qrUrl !== m.url && /^[MhvzHVLl0-9 .-]+$/.test(String(m.qr.d || ''))) {
+      var svg = svgNode('svg', { viewBox: '0 0 ' + (m.qr.size | 0) + ' ' + (m.qr.size | 0), 'shape-rendering': 'crispEdges' });
+      svg.appendChild(svgNode('path', { d: m.qr.d, fill: '#000' }));
+      p.tile.textContent = '';
+      p.tile.appendChild(svg);
+      p.qrUrl = m.url;
+    }
+    if (p.link && typeof m.label === 'string') p.link.textContent = m.label;
+    if (Array.isArray(m.counts)) {
+      var total = 0;
+      p.target = p.rows.map(function (_r, i) { var n = Math.max(0, Number(m.counts[i]) || 0); total += n; return n; });
+      if (p.seen != null && total > p.seen && p.pulse) votePulse = Math.min(1.2, votePulse + Math.min(0.6, (total - p.seen) * 0.2));
+      p.seen = total;
+      p.closed = m.status === 'closed';
+    }
+  }
   function morphKey(el) {
     if (el.kind === 'text') return 'text:' + el.role + ':' + el.text;
     if (el.kind === 'kpi') return 'kpi:' + el.label + ':' + el.value;
@@ -545,6 +590,7 @@ const PAGE_SCRIPT = String.raw`(function () {
     return el.kind + ':' + el.id;
   }
   function buildSlides() {
+  POLLS = {};
   slides.forEach(function (s) { s.root.remove(); });
   slides = (deck.slides || []).map(function (slide) {
     var root = document.createElement('div');
@@ -616,6 +662,68 @@ const PAGE_SCRIPT = String.raw`(function () {
         node.appendChild(box);
         media.push({ pic: pic, motion: el.motion || 'none' });
         if (base.entrance === 'words' || base.entrance === 'letters' || base.entrance === 'typewriter') base.entrance = 'zoom';
+        items.push(base);
+      } else if (el.kind === 'poll') {
+        node.className = 'el';
+        node.style.fontFamily = FONTS[theme.bodyFont] || FONTS.sans;
+        var pw = document.createElement('div');
+        pw.className = 'poll-wrap';
+        var poll = { id: el.id, rows: [], tile: null, link: null, totalNode: null, target: [], shown: [], seen: null, pulse: el.pulse !== false, closed: false, qrUrl: null };
+        if (el.qr !== false) {
+          var qcol = document.createElement('div');
+          qcol.className = 'poll-qr';
+          var tile = document.createElement('div');
+          tile.className = 'poll-tile';
+          tile.appendChild(qrStandIn());
+          qcol.appendChild(tile);
+          var link = document.createElement('div');
+          link.className = 'poll-link';
+          link.style.color = ink;
+          link.textContent = editing || THUMB ? 'Scan to vote' : 'Opening the poll…';
+          qcol.appendChild(link);
+          pw.appendChild(qcol);
+          poll.tile = tile;
+          poll.link = link;
+        }
+        var barsCol = document.createElement('div');
+        barsCol.className = 'poll-bars';
+        (el.options || []).forEach(function (text, i) {
+          var row = document.createElement('div');
+          var top = document.createElement('div');
+          top.className = 'poll-top';
+          var name = document.createElement('span');
+          name.textContent = text;
+          name.style.color = ink;
+          var count = document.createElement('b');
+          count.style.color = accent;
+          count.textContent = '0';
+          top.appendChild(name); top.appendChild(count);
+          var track = document.createElement('div');
+          track.className = 'poll-track';
+          track.style.background = mixHex(theme.background && theme.background !== 'transparent' ? theme.background : '#000000', ink, 0.12);
+          var fill = document.createElement('div');
+          fill.className = 'poll-fill';
+          fill.style.background = i % 2 ? accent2 : accent;
+          track.appendChild(fill);
+          row.appendChild(top); row.appendChild(track);
+          barsCol.appendChild(row);
+          poll.rows.push({ fill: fill, count: count });
+          // In the editor, a room's worth of made-up votes shows the look.
+          poll.target.push(editing || THUMB ? [14, 9, 5, 3, 2, 1][i] || 1 : 0);
+          poll.shown.push(editing || THUMB ? poll.target[i] : 0);
+        });
+        var totalNode = document.createElement('div');
+        totalNode.className = 'poll-total';
+        totalNode.style.color = muted;
+        barsCol.appendChild(totalNode);
+        poll.totalNode = totalNode;
+        pw.appendChild(barsCol);
+        node.appendChild(pw);
+        (POLLS[el.id] = POLLS[el.id] || []).push(poll);
+        if (POLL_STATE[el.id]) applyPoll(poll, POLL_STATE[el.id]);
+        drawPoll(poll, true);
+        base.poll = poll;
+        if (base.entrance === 'words' || base.entrance === 'letters' || base.entrance === 'typewriter') base.entrance = 'rise';
         items.push(base);
       } else if (el.kind === 'live') {
         // A window: the live layer itself is placed over it, above the deck.
@@ -806,6 +914,12 @@ const PAGE_SCRIPT = String.raw`(function () {
       shown = { slide: -1, build: -1 };
       wanted.instant = true;
     }
+    if (data.ghostDeckPoll && typeof data.ghostDeckPoll === 'object') {
+      var pm = data.ghostDeckPoll;
+      var pid = String(pm.id || '');
+      POLL_STATE[pid] = pm;
+      (POLLS[pid] || []).forEach(function (p) { applyPoll(p, pm); });
+    }
     if (data.ghostDeckRect) {
       var node = stage.querySelector('.slide.current [data-id="' + String(data.ghostDeckRect.id).replace(/"/g, '') + '"]');
       var r = data.ghostDeckRect.rect;
@@ -822,6 +936,26 @@ const PAGE_SCRIPT = String.raw`(function () {
       }
     }
   });
+
+  function drawPoll(p, now) {
+    var sum = 0, moved = false;
+    p.target.forEach(function (t) { sum += t; });
+    p.rows.forEach(function (r, i) {
+      var t = p.target[i] || 0;
+      var s = now ? t : p.shown[i] + (t - p.shown[i]) * 0.12;
+      if (Math.abs(t - s) < 0.01) s = t;
+      if (s !== p.shown[i] || now) moved = true;
+      p.shown[i] = s;
+    });
+    if (!moved) return;
+    var shownSum = 0;
+    p.shown.forEach(function (v) { shownSum += v; });
+    p.rows.forEach(function (r, i) {
+      r.fill.style.width = (shownSum > 0 ? (p.shown[i] / shownSum) * 100 : 0) + '%';
+      r.count.textContent = String(Math.round(p.shown[i]));
+    });
+    if (p.totalNode) p.totalNode.textContent = (sum === 1 ? '1 vote' : sum + ' votes') + (p.closed ? ', voting closed' : '');
+  }
 
   function setPicked(id) {
     if (picked) picked.classList.remove('picked');
@@ -1072,7 +1206,10 @@ const PAGE_SCRIPT = String.raw`(function () {
         cur.root.style.background = THUMB && THUMB.image ? 'transparent' : cur.backdrop.fill;
       }
       if (fade && fp >= 1) { endFade(fade); fade = null; }
+      votePulse *= 0.95;
+      if (votePulse < 0.002) votePulse = 0;
       cur.items.forEach(function (item) {
+        if (item.poll) drawPoll(item.poll, false);
         if (item.start != null) {
           var el = now - item.start;
           if (el < 0) item.node.style.opacity = '0';

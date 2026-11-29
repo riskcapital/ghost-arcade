@@ -28,7 +28,7 @@
   const CHARTS = [['column', 'Columns'], ['bar', 'Bars'], ['line', 'Line'], ['area', 'Area'], ['donut', 'Donut'], ['progress', 'Progress']];
   const MOTIONS = [['none', 'Still'], ['drift', 'Drift'], ['push-in', 'Push in'], ['pull-out', 'Pull out']];
 
-  const title = $derived(element.kind === 'kpi' ? 'Number' : element.kind === 'image' ? 'Picture' : element.kind === 'chart' ? 'Chart' : element.kind === 'live' ? 'Live' : 'Text');
+  const title = $derived(element.kind === 'kpi' ? 'Number' : element.kind === 'image' ? 'Picture' : element.kind === 'chart' ? 'Chart' : element.kind === 'live' ? 'Live' : element.kind === 'poll' ? 'Poll' : 'Text');
   // The layers a live window can show, kept current as layers come and go.
   const liveChoices = $derived.by(() => { void $project.layers; return liveLayerChoices(); });
   const liveMissing = $derived(element.kind === 'live' && !!element.layerId && !liveChoices.some((c) => c.id === (element as { layerId: string }).layerId));
@@ -151,6 +151,14 @@
     </label>
     <label class="dk-field"><span>Shade for text</span><input type="range" min="0" max="1" step="0.05" bind:value={element.shade} oninput={onchange} /></label>
     <label class="dk-field"><span>Corners</span><input type="range" min="0" max="8" step="0.2" bind:value={element.radius} oninput={onchange} /></label>
+  {:else if element.kind === 'poll'}
+    <label class="dk-stack"><span>Question</span><input bind:value={element.question} oninput={onchange} maxlength="200" placeholder="Which should we build next?" /></label>
+    <label class="dk-stack"><span>Answers, one per line (2 to 6)</span>
+      <textarea rows="5" value={element.options.join('\n')} oninput={(e) => { if (element.kind === 'poll') { const lines = (e.target as HTMLTextAreaElement).value.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 6); if (lines.length >= 2) { element.options = lines; onchange(); } } }}></textarea>
+    </label>
+    <label class="dk-check"><input type="checkbox" bind:checked={element.qr} onchange={onchange} /> Show the QR code and link</label>
+    <label class="dk-check"><input type="checkbox" bind:checked={element.pulse} onchange={onchange} /> The background swells with each vote</label>
+    <p class="dk-muted">In the show the poll opens online; phones scan the code and vote, no app or account needed, and the answers fill up on the slide. Voting closes when the show ends.</p>
   {:else if element.kind === 'live'}
     <label class="dk-field"><span>Shows</span>
       <select value={element.layerId ?? ''} onchange={(e) => chooseLive((e.target as HTMLSelectElement).value)}>
@@ -198,7 +206,7 @@
     {/if}
   {/if}
 
-  {#if element.kind !== 'image' && element.kind !== 'chart' && element.kind !== 'live'}
+  {#if element.kind !== 'image' && element.kind !== 'chart' && element.kind !== 'live' && element.kind !== 'poll'}
     <label class="dk-field"><span>Align</span>
       <select bind:value={element.align} onchange={onchange}>{#each ALIGNS as [id, name]}<option value={id}>{name}</option>{/each}</select>
     </label>

@@ -7,7 +7,7 @@
 import { layoutElements } from './deckLayouts';
 import { deckStage, isMultiScreen, mainScreen, placeOnStage, screensInOrder } from './deckStage';
 import { splitLines } from './deckSteps';
-import { newDeckId, type DeckChartElement, type DeckElement, type DeckImageElement, type DeckKpiElement, type DeckLayoutId, type DeckLiveElement, type DeckRect, type DeckSlide, type DeckTextElement, type PresentationDeck } from './deckTypes';
+import { newDeckId, type DeckChartElement, type DeckElement, type DeckImageElement, type DeckKpiElement, type DeckLayoutId, type DeckLiveElement, type DeckPollElement, type DeckRect, type DeckSlide, type DeckTextElement, type PresentationDeck } from './deckTypes';
 
 export interface SlideContent {
   titles: string[];
@@ -19,8 +19,8 @@ export interface SlideContent {
   kpis: DeckKpiElement[];
   images: DeckImageElement[];
   charts: DeckChartElement[];
-  /** Logos (and live windows) stay as they are, where they are. */
-  logos: (DeckImageElement | DeckLiveElement)[];
+  /** Logos (and live windows and polls) stay as they are, where they are. */
+  logos: (DeckImageElement | DeckLiveElement | DeckPollElement)[];
 }
 
 /** What is on a slide, by kind, in reading order (top to bottom). */
@@ -31,7 +31,7 @@ export function contentOf(slide: DeckSlide): SlideContent {
     if (el.kind === 'kpi') c.kpis.push(el);
     else if (el.kind === 'image') (el.role === 'logo' ? c.logos : c.images).push(el);
     else if (el.kind === 'chart') c.charts.push(el);
-    else if (el.kind === 'live') c.logos.push(el);
+    else if (el.kind === 'live' || el.kind === 'poll') c.logos.push(el);
     else if (el.role === 'bullets') c.bullets.push(...splitLines(el.text));
     else if (el.text.trim()) {
       const list = { title: c.titles, subtitle: c.subtitles, body: c.body, quote: c.quotes, caption: c.captions }[el.role];

@@ -154,7 +154,22 @@ export interface DeckLiveElement extends DeckElementBase {
   frame: boolean;
 }
 
-export type DeckElement = DeckTextElement | DeckKpiElement | DeckImageElement | DeckChartElement | DeckLiveElement;
+/**
+ * A live audience poll. In the show the app opens it on the website; the
+ * slide shows its QR code and the answers filling up as the room votes.
+ */
+export interface DeckPollElement extends DeckElementBase {
+  kind: 'poll';
+  question: string;
+  /** Two to six answers. */
+  options: string[];
+  /** Show the QR code and link beside the answers. */
+  qr: boolean;
+  /** Each vote that arrives makes the slide's background swell. */
+  pulse: boolean;
+}
+
+export type DeckElement = DeckTextElement | DeckKpiElement | DeckImageElement | DeckChartElement | DeckLiveElement | DeckPollElement;
 
 /** Typefaces bundled with the app (deckFonts.ts). */
 export type DeckFont = 'sans' | 'satoshi' | 'cabinet' | 'general' | 'switzer' | 'sora' | 'grotesk' | 'outfit' | 'manrope' | 'condensed' | 'mono' | 'serif';
