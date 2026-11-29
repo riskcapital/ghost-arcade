@@ -202,10 +202,41 @@ export interface PresentationDeck {
   theme: DeckTheme;
   slides: DeckSlide[];
   dataSources?: DeckDataSource[];
+  /** The screens the deck is shown on. Absent = one screen the size of the slide. */
+  stage?: DeckStage;
+}
+
+export type DeckStageShapeId = 'single' | 'wall' | 'two' | 'three' | 'wings' | 'confidence';
+
+/** One physical screen: where it sits on the stage, and its own pixel size. */
+export interface DeckScreen {
+  id: string;
+  name: string;
+  /** On the stage, 0..1 from the top left. */
+  rect: DeckRect;
+  width: number;
+  height: number;
+}
+
+/**
+ * The room's screens as one design surface. The deck's aspect is the whole
+ * stage; each screen shows its part of it. Space between screens is part of
+ * the stage but nobody sees it.
+ */
+export interface DeckStage {
+  shape: DeckStageShapeId;
+  screens: DeckScreen[];
+  /** A monitor at the front of the stage shows the speaker view. */
+  speakerMonitor: boolean;
+  /** The display the speaker view goes on, as stage setup last found it. */
+  speakerDisplay?: { id: number; label: string; width: number; height: number; scaleFactor: number } | null;
 }
 
 /** Where a deck is: which slide, and how many clicks into it. */
 export interface DeckStep { slide: number; build: number }
+
+/** The speaker view's timer: started, paused, and time spent paused (ms). */
+export interface DeckTimer { startedAt: number; pausedAt: number | null; pausedMs: number }
 
 function shaderBackdrop(shader: string, intensity = 1, extra: Partial<DeckBackdrop> = {}): DeckBackdrop {
   return { kind: 'shader', shader, speed: 0.6, intensity, vignette: 0.35, grain: 0.25, ...extra };

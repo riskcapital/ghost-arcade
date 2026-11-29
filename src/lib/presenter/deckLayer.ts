@@ -4,16 +4,22 @@
  * The layer's source is a web page (deckPage.ts) with two controls, `slide`
  * and `build`. Editing the deck rebuilds the page; moving through it only
  * changes the controls, which reach the running page without a reload.
+ *
+ * A deck on a stage of several screens is drawn by one page per screen (one
+ * page could not draw 5760 pixels sharply). The deck's own layer draws the
+ * first screen; a part layer per other screen draws the rest. Each is placed
+ * over its screen's part of the canvas, and every step reaches all of them.
  */
 import { get, writable } from 'svelte/store';
 import { project } from '../stores/layers';
 import { updateJSAnimationParams } from '../renderer/js-animation';
-import type { Layer, MediaSource } from '../types';
+import { createDefaultCorners, type Layer, type MediaSource, type WarpCorners } from '../types';
 import { createDeck } from './deckLayouts';
 import { buildDeckPage } from './deckPage';
 import { deckFontsLoaded, loadDeckFonts } from './deckFonts';
 import { clampStep, nextStep, previousStep } from './deckSteps';
-import type { DeckStep, PresentationDeck } from './deckTypes';
+import { isMultiScreen, stageParts, type StagePart } from './deckStage';
+import type { DeckRect, DeckStep, PresentationDeck } from './deckTypes';
 
 /** The deck layer open in the deck editor. */
 export const deckEditorLayerId = writable<string | null>(null);
@@ -44,25 +50,105 @@ function findLayer(layerId: string): Layer | null {
   return get(project).layers.find((l) => l.id === layerId) ?? null;
 }
 
-/** The layer source that plays a deck at a step. */
-export function deckSource(deck: PresentationDeck, step: DeckStep, sourceId: string): MediaSource {
+/** Set while this module changes layers itself, so its tidy-up below stays out. */
+let tidying = false;
+
+/** Where one page of a stage draws, and the clock its backgrounds share. */
+interface PagePart { part: StagePart; epoch: number }
+
+/** The layer source that plays a deck at a step (or one screen of it). */
+export function deckSource(deck: PresentationDeck, step: DeckStep, sourceId: string, part?: PagePart, partOf?: string): MediaSource {
   const at = clampStep(deck, step);
   return {
     id: sourceId,
     type: 'threejs',
     src: 'js-animation',
-    name: deck.name,
-    presenterDeck: deck,
+    name: part && partOf ? `${deck.name} · ${part.part.name}` : deck.name,
+    ...(partOf && part ? { presenterPart: { deckLayerId: partOf, part: part.part.id } } : { presenterDeck: deck }),
     jsAnimation: {
       animationType: 'threejs',
-      htmlCode: buildDeckPage(deck),
+      htmlCode: buildDeckPage(deck, part ? { view: { rect: part.part.rect, epoch: part.epoch } } : {}),
       params: [
         { name: 'slide', type: 'number', default: 0, min: 0, max: Math.max(0, deck.slides.length - 1), label: 'Slide' },
         { name: 'build', type: 'number', default: 0, min: 0, max: 40, label: 'Build' },
       ],
       paramValues: { slide: at.slide, build: at.build },
+      ...(part ? { pageSize: { width: part.part.width, height: part.part.height } } : {}),
     },
   };
+}
+
+/** Layer corners (0..1, y up) covering a stage rect (0..1, y down). */
+export function cornersOfRect(r: DeckRect): WarpCorners {
+  return {
+    topLeft: { x: r.x, y: 1 - r.y },
+    topRight: { x: r.x + r.w, y: 1 - r.y },
+    bottomLeft: { x: r.x, y: 1 - (r.y + r.h) },
+    bottomRight: { x: r.x + r.w, y: 1 - (r.y + r.h) },
+  };
+}
+
+/**
+ * More than one page draws this deck: a stage of several screens, or one too
+ * wide for one page. Only a deck set up for a stage (whose canvas stage setup
+ * sized to match); any other deck is one page, letterboxed as before.
+ */
+function drawnInParts(deck: PresentationDeck): boolean {
+  return !!deck.stage && (isMultiScreen(deck) || stageParts(deck).length > 1);
+}
+
+/** The layers drawing the other screens of a deck layer's stage. */
+export function deckPartLayers(deckLayerId: string): Layer[] {
+  return get(project).layers.filter((l) => l.source?.presenterPart?.deckLayerId === deckLayerId);
+}
+
+/**
+ * Put a deck on its layer and on one part layer per other screen, each over
+ * its screen's part of the canvas. A one-screen deck has no part layers.
+ */
+function placeDeck(layerId: string, deck: PresentationDeck, step: DeckStep, history: boolean): void {
+  const was = tidying;
+  tidying = true;
+  try {
+    placeDeckLayers(layerId, deck, step, history);
+  } finally {
+    tidying = was;
+  }
+}
+
+function placeDeckLayers(layerId: string, deck: PresentationDeck, step: DeckStep, history: boolean): void {
+  const layer = findLayer(layerId);
+  if (!layer) return;
+  const gesture = `deck-edit:${layerId}`;
+  // The source id stays the same so the page host keeps its window.
+  const sourceId = layer.source?.presenterDeck && layer.source.id ? layer.source.id : newSourceId(layerId);
+  const existing = deckPartLayers(layerId);
+  const parts = drawnInParts(deck) ? stageParts(deck) : [];
+  if (parts.length === 0) {
+    const wasStaged = !!layer.source?.jsAnimation?.pageSize;
+    project.setLayerSource(layerId, deckSource(deck, step, sourceId), { history, gesture });
+    if (wasStaged) project.setCorners(layerId, createDefaultCorners());
+    for (const l of existing) project.removeLayer(l.id);
+    return;
+  }
+  const epoch = Date.now();
+  project.setLayerSource(layerId, deckSource(deck, step, sourceId, { part: parts[0], epoch }), { history, gesture });
+  project.setCorners(layerId, cornersOfRect(parts[0].rect));
+  const byPart = new Map(existing.map((l) => [l.source!.presenterPart!.part, l]));
+  let added = false;
+  for (const part of parts.slice(1)) {
+    const partLayer = byPart.get(part.id);
+    byPart.delete(part.id);
+    const partId = partLayer?.id ?? project.addLayer(`${deck.name} · ${part.name}`, 'media');
+    if (!partId) continue;
+    if (!partLayer) added = true;
+    const partSourceId = partLayer?.source?.id ?? newSourceId(partId);
+    project.setLayerSource(partId, deckSource(deck, step, partSourceId, { part, epoch }, layerId), { history, gesture });
+    project.setCorners(partId, cornersOfRect(part.rect));
+  }
+  for (const l of byPart.values()) project.removeLayer(l.id);
+  // Adding a layer selects it; the deck's own layer stays the one selected.
+  if (added) project.selectLayer(layerId);
 }
 
 function newSourceId(layerId: string): string {
@@ -80,7 +166,7 @@ export function addDeckLayer(name = 'Presentation', deck?: PresentationDeck): st
   const layerId = project.addLayer(deck?.name ?? name, 'media');
   if (!layerId) return undefined;
   const start = deck ?? createDeck(name, projectAspect());
-  project.setLayerSource(layerId, deckSource(start, { slide: 0, build: 0 }, newSourceId(layerId)));
+  placeDeck(layerId, start, { slide: 0, build: 0 }, true);
   rebuildWhenFontsArrive(layerId);
   return layerId;
 }
@@ -99,10 +185,7 @@ function rebuildWhenFontsArrive(layerId: string) {
 export function setLayerDeck(layerId: string, deck: PresentationDeck, options: { history?: boolean } = {}): void {
   const layer = findLayer(layerId);
   if (!layer) return;
-  const step = deckStepOfLayer(layer);
-  // The source id stays the same so the page host keeps its window.
-  const sourceId = layer.source?.presenterDeck && layer.source.id ? layer.source.id : newSourceId(layerId);
-  project.setLayerSource(layerId, deckSource(deck, step, sourceId), { history: options.history ?? true, gesture: `deck-edit:${layerId}` });
+  placeDeck(layerId, deck, deckStepOfLayer(layer), options.history ?? true);
   rebuildWhenFontsArrive(layerId);
 }
 
@@ -112,11 +195,15 @@ export function setDeckStep(layerId: string, step: DeckStep): DeckStep | null {
   const deck = deckOfLayer(layer);
   if (!layer?.source?.jsAnimation || !deck) return null;
   const at = clampStep(deck, step);
-  project.setLayerSource(layerId, {
-    ...layer.source,
-    jsAnimation: { ...layer.source.jsAnimation, paramValues: { ...(layer.source.jsAnimation.paramValues ?? {}), slide: at.slide, build: at.build } },
-  }, { history: false });
-  updateJSAnimationParams(layer.source.id, { slide: at.slide, build: at.build });
+  // Every screen's page moves on the same frame.
+  for (const l of [layer, ...deckPartLayers(layerId)]) {
+    if (!l.source?.jsAnimation) continue;
+    project.setLayerSource(l.id, {
+      ...l.source,
+      jsAnimation: { ...l.source.jsAnimation, paramValues: { ...(l.source.jsAnimation.paramValues ?? {}), slide: at.slide, build: at.build } },
+    }, { history: false });
+    updateJSAnimationParams(l.source.id, { slide: at.slide, build: at.build });
+  }
   return at;
 }
 
@@ -132,3 +219,34 @@ export function advanceDeck(layerId: string, direction: 1 | -1): DeckStep | null
 export function deckLayers(): Layer[] {
   return get(project).layers.filter(isDeckLayer);
 }
+
+// Keep part layers with their deck: a part whose deck layer was deleted goes
+// too, and a deck brought back (undo) gets its screens back.
+project.subscribe(($project) => {
+  if (tidying) return;
+  const ids = new Set($project.layers.map((l) => l.id));
+  const orphans = $project.layers.filter((l) => l.source?.presenterPart && !ids.has(l.source.presenterPart.deckLayerId)).map((l) => l.id);
+  const short: string[] = [];
+  for (const l of $project.layers) {
+    const deck = l.source?.presenterDeck;
+    if (!deck || !drawnInParts(deck)) continue;
+    const want = stageParts(deck).length - 1;
+    const have = $project.layers.filter((p) => p.source?.presenterPart?.deckLayerId === l.id).length;
+    if (have !== want) short.push(l.id);
+  }
+  if (!orphans.length && !short.length) return;
+  queueMicrotask(() => {
+    if (tidying) return;
+    tidying = true;
+    try {
+      for (const id of orphans) if (findLayer(id)) project.removeLayer(id);
+      for (const id of short) {
+        const layer = findLayer(id);
+        const deck = deckOfLayer(layer);
+        if (deck) placeDeck(id, deck, deckStepOfLayer(layer), false);
+      }
+    } finally {
+      tidying = false;
+    }
+  });
+});

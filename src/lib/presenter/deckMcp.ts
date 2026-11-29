@@ -14,7 +14,8 @@ import { BACKDROP_SHADER_GUIDE, DECK_SHADERS, checkBackdropShader } from './deck
 import { autoChart, type Table } from './deckData';
 import { DECK_TEMPLATES, deckFromTemplate } from './deckTemplates';
 import { projectAspect } from './deckLayer';
-import { newDeckId } from './deckTypes';
+import { newDeckId, type DeckStageShapeId } from './deckTypes';
+import { STAGE_SHAPES, applyStage, deckStage, screensInOrder } from './deckStage';
 import { project } from '../stores/layers';
 
 export const DECK_MCP_TOOL_NAMES = [
@@ -30,6 +31,7 @@ export const DECK_MCP_TOOL_NAMES = [
   'check_background_shader',
   'set_deck_background',
   'add_deck_chart',
+  'set_deck_stage',
 ] as const;
 
 export interface DeckToolResult { text: string; isError?: boolean }
@@ -187,6 +189,22 @@ ${DECK_SHADERS[1].code}` };
       if (!Number.isFinite(slide) || slide < 0 || slide >= found.deck.slides.length) return fail(`slide must be 1 to ${found.deck.slides.length}.`);
       const at = setDeckStep(found.layer.id, { slide, build: 999 });
       return { text: at ? `Showing slide ${stepLabel(at)}. Call get_output_frame to see it (allow a second for its animations).` : 'Could not move the deck.' };
+    }
+
+    case 'set_deck_stage': {
+      const found = deckFor(input.layerId);
+      if (!found) return fail('No deck on that layer. Call list_decks for the ids.');
+      const shape = STAGE_SHAPES.find((s) => s.id === input.shape);
+      if (!shape) return fail(`shape must be one of ${STAGE_SHAPES.map((s) => s.id).join(', ')}.`);
+      const next = applyStage(found.deck, shape.id as DeckStageShapeId);
+      // The canvas is the stage: each screen's part sits on it at its own shape.
+      project.setProjectDimensions(next.aspect.width, next.aspect.height);
+      setLayerDeck(found.layer.id, next);
+      const screens = screensInOrder(deckStage(next)).map((s) => ({ name: s.name, rect: s.rect, pixels: `${s.width}x${s.height}` }));
+      return {
+        text: `${shape.name}: the deck and the project are now ${next.aspect.width}x${next.aspect.height}. Screens: ${JSON.stringify(screens)}. `
+          + 'The person sets up which display each screen goes to with Stage in the editor.',
+      };
     }
 
     default:

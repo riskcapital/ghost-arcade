@@ -10654,6 +10654,89 @@ function registerIpcHandlers() {
     return { attached: false };
   });
 
+  // ── Stage Presenter: which screen is which, and the speaker monitor ──
+  // Every display shows a big number for a few seconds, numbered left to
+  // right, so someone setting up a room can match screens to the stage.
+  ipcMain.handle('identify_displays', (_event, args = {}) => {
+    const ms = Math.max(1000, Math.min(10000, Math.round(Number(args?.ms) || 4000)));
+    const all = screen.getAllDisplays().slice().sort((a, b) => (a.bounds.x - b.bounds.x) || (a.bounds.y - b.bounds.y));
+    const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    all.forEach((d, i) => {
+      const win = new BrowserWindow({
+        x: d.bounds.x, y: d.bounds.y, width: d.bounds.width, height: d.bounds.height,
+        frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false,
+        alwaysOnTop: true, focusable: false, skipTaskbar: true, resizable: false, movable: false, show: false,
+        webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: false },
+      });
+      win.setIgnoreMouseEvents(true);
+      win.setAlwaysOnTop(true, 'screen-saver');
+      const w = Math.round(d.bounds.width * d.scaleFactor);
+      const h = Math.round(d.bounds.height * d.scaleFactor);
+      const label = d.label ? `${esc(d.label)} · ` : '';
+      const html = '<!doctype html><html><body style="margin:0;height:100vh;display:grid;place-items:center;background:rgba(6,8,14,.84);color:#fff;font-family:Segoe UI,system-ui,sans-serif">'
+        + `<div style="text-align:center"><div style="font-size:46vh;font-weight:800;line-height:1;color:#5278ff">${i + 1}</div>`
+        + `<div style="margin-top:2vh;font-size:3.6vh;opacity:.85">${label}${w} × ${h}</div></div></body></html>`;
+      win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+      win.once('ready-to-show', () => { if (!win.isDestroyed()) win.showInactive(); });
+      setTimeout(() => { if (!win.isDestroyed()) win.close(); }, ms);
+    });
+    return all.map((d, i) => ({ id: d.id, number: i + 1 }));
+  });
+
+  // The speaker view on a monitor of its own (the floor monitor). The editor
+  // sends it what to show; it sends back the presenter's clicks.
+  ipcMain.handle('speaker_view_open', (_event, args = {}) => {
+    const displayId = Number(args?.displayId);
+    const display = screen.getAllDisplays().find((d) => d.id === displayId) || null;
+    if (!display) return { ok: false, error: 'That display is not connected.' };
+    if (speakerViewWindow && !speakerViewWindow.isDestroyed()) {
+      showOnDisplayFullscreen(speakerViewWindow, display);
+      return { ok: true };
+    }
+    const win = new BrowserWindow({
+      x: display.bounds.x, y: display.bounds.y, width: display.bounds.width, height: display.bounds.height,
+      title: 'Ghost Arcade Speaker view',
+      frame: false, show: false, autoHideMenuBar: true, backgroundColor: '#07080c',
+      webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
+    });
+    win.setMenuBarVisibility(false);
+    speakerViewWindow = win;
+    const devUrl = process.env.VITE_DEV_SERVER_URL || 'http://localhost:1420';
+    if (useRendererDevServer()) win.loadURL(`${devUrl}?mode=speaker-view`);
+    else win.loadFile(rendererIndexHtml(), { query: { mode: 'speaker-view' } });
+    win.webContents.once('did-finish-load', () => {
+      if (!win.isDestroyed()) {
+        showOnDisplayFullscreen(win, display);
+        if (speakerViewState) win.webContents.send('speaker-view-state', speakerViewState);
+      }
+    });
+    win.on('closed', () => {
+      if (speakerViewWindow === win) speakerViewWindow = null;
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('speaker-view-closed');
+    });
+    return { ok: true };
+  });
+  ipcMain.handle('speaker_view_close', () => {
+    if (speakerViewWindow && !speakerViewWindow.isDestroyed()) speakerViewWindow.close();
+    speakerViewWindow = null;
+    speakerViewState = null;
+    return { ok: true };
+  });
+  ipcMain.handle('speaker_view_state', (_event, state) => {
+    // The deck comes only when it changed; steps and the timer come every time.
+    speakerViewState = state && typeof state === 'object' ? { ...(speakerViewState || {}), ...state } : null;
+    if (speakerViewWindow && !speakerViewWindow.isDestroyed() && state && typeof state === 'object') speakerViewWindow.webContents.send('speaker-view-state', state);
+    return { ok: true };
+  });
+  // A click on the monitor's own buttons (or a clicker plugged into it).
+  ipcMain.handle('speaker_view_command', (_event, args = {}) => {
+    const command = args?.command;
+    const allowed = ['next', 'back', 'stop'];
+    if (!allowed.includes(command)) return { ok: false };
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('speaker-view-command', command);
+    return { ok: true };
+  });
+
   // ── Preview monitor ──
   ipcMain.handle('preview_monitor_get_state', () => previewMonitorPublicState());
   ipcMain.handle('preview_monitor_open', (_event, args = {}) => {
@@ -11749,6 +11832,10 @@ function enterSliceFullscreen(win) {
  *  hidden window there first, then showing it, then going fullscreen, puts it
  *  on the display it was meant for -- and it is checked, and moved again if
  *  it is not. */
+/** Stage Presenter's speaker view window, and what it last showed. */
+let speakerViewWindow = null;
+let speakerViewState = null;
+
 function showOnDisplayFullscreen(win, display) {
   if (!win || win.isDestroyed() || !display?.bounds) return;
   win.setBounds(display.bounds);

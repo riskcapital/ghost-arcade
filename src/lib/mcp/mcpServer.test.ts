@@ -82,6 +82,7 @@ describe('MCP handshake', () => {
       // Stage Presenter (src/lib/presenter/deckMcp.ts)
       'get_deck_format', 'list_decks', 'get_deck', 'create_deck', 'write_deck', 'update_deck_element', 'show_deck_slide',
       'list_deck_templates', 'get_background_shader_rules', 'check_background_shader', 'set_deck_background', 'add_deck_chart',
+      'set_deck_stage',
     ]);
     for (const tool of tools) {
       expect(tool.name).toBeTruthy();

@@ -12,7 +12,8 @@
   import { project } from '../../stores/layers';
   import { settings } from '../../stores/settings';
   import { deckEditorLayerId, deckEditorStartWithTemplates, deckOfLayer, deckStepOfLayer, presentingLayerId, setDeckStep, setLayerDeck } from '../../presenter/deckLayer';
-  import { DECK_LAYOUTS, PLACEHOLDER_IMAGE, createSlide, duplicateSlide, layoutElements, sampleChart } from '../../presenter/deckLayouts';
+  import { DECK_LAYOUTS, PLACEHOLDER_IMAGE, createSlideFor, duplicateSlide, layoutElementsFor, placeElementFor, sampleChart } from '../../presenter/deckLayouts';
+  import { isMultiScreen, onStageOf, stageShape, stageSummary } from '../../presenter/deckStage';
   import { writeDeckWithAi } from '../../presenter/deckAi';
   import { deckFromTemplate, type DeckTemplate } from '../../presenter/deckTemplates';
   import { choosePictureFile, pictureFileToDataUrl } from '../../presenter/deckImages';
@@ -27,6 +28,8 @@
   import DeckCanvas from './DeckCanvas.svelte';
   import DeckAnimatePanel from './DeckAnimatePanel.svelte';
   import DeckLayoutPicker from './DeckLayoutPicker.svelte';
+  import DeckStageSetup from './DeckStageSetup.svelte';
+  import StagePicture from './StagePicture.svelte';
 
   const ASPECTS = [
     { label: '16:9', width: 1920, height: 1080 },
@@ -57,6 +60,7 @@
   let showLayouts = $state(false);
   let showTextMenu = $state(false);
   let showTemplates = $state(false);
+  let showStage = $state(false);
   let showNotes = $state(true);
   let previewError = $state('');
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -122,6 +126,7 @@
     previewError = '';
     edited = false;
     showTemplates = false;
+    showStage = false;
     history = found ? [JSON.stringify(found)] : [];
     at = history.length - 1;
     canUndo = false;
@@ -178,7 +183,7 @@
   }
   function addSlide(layout: DeckLayoutId) {
     if (!deck) return;
-    deck.slides.splice(slideIndex + 1, 0, createSlide(layout));
+    deck.slides.splice(slideIndex + 1, 0, createSlideFor($state.snapshot(deck) as PresentationDeck, layout));
     showLayouts = false;
     changed();
     selectSlide(slideIndex + 1);
@@ -207,14 +212,16 @@
     const hasContent = slide.elements.some((e) => (e.kind === 'text' ? e.text.trim() : true));
     if (hasContent && !confirm('Change the layout? The slide\'s content is replaced with the new layout\'s.')) return;
     slide.layout = layout;
-    slide.elements = layoutElements(layout);
+    slide.elements = layoutElementsFor($state.snapshot(deck) as PresentationDeck, layout);
     selectedId = null;
     changed();
   }
   function pickTemplate(t: DeckTemplate) {
     if (!deck) return;
     if (edited && !confirm('Start from this template? The slides you have now are replaced. Undo brings them back.')) return;
-    const next = deckFromTemplate(t, deck.aspect);
+    const current = $state.snapshot(deck) as PresentationDeck;
+    // A template is made for one screen; on a stage it goes onto the screens.
+    const next = current.stage ? onStageOf(deckFromTemplate(t, { width: 1920, height: 1080 }), current) : deckFromTemplate(t, deck.aspect);
     if (deck.dataSources) next.dataSources = deck.dataSources;
     deck = next;
     showTemplates = false;
@@ -223,8 +230,10 @@
   }
 
   // ── Elements ──────────────────────────────────────────────────────────
-  function place(el: DeckElement) {
-    if (!slide) return;
+  function place(made: DeckElement) {
+    if (!slide || !deck) return;
+    // Made for one 16:9 slide: on a stage it goes on the main screen.
+    const el = placeElementFor($state.snapshot(deck) as PresentationDeck, made);
     slide.elements.push(el);
     selectedId = el.id;
     elementTab = 'format';
@@ -277,7 +286,14 @@
     selectSlide(Math.min(slideIndex, deck.slides.length - 1));
   }
 
-  const overlayOpen = $derived(showTemplates || showLayouts);
+  function applyStageSetup(next: PresentationDeck) {
+    deck = structuredClone($state.snapshot(next) as PresentationDeck);
+    selectedId = null;
+    changed();
+    flushSave();
+  }
+
+  const overlayOpen = $derived(showTemplates || showLayouts || showStage);
   function typing(t: EventTarget | null) {
     const el = t as HTMLElement | null;
     return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
@@ -294,6 +310,7 @@
     if (event.key === 'Escape') {
       event.stopPropagation();
       if (showTextMenu) showTextMenu = false;
+      else if (showStage) showStage = false;
       else if (showLayouts) showLayouts = false;
       else if (showTemplates) showTemplates = false;
       else if (aiOpen) aiOpen = false;
@@ -346,6 +363,9 @@
           </button>
           <button class="tb" onclick={() => { selectedId = null; leftTab = 'deck'; }}>
             <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" stroke="none" /></svg><span>Theme</span>
+          </button>
+          <button class="tb" onclick={() => (showStage = true)} class:on={showStage} title="The screens in the room">
+            <svg viewBox="0 0 24 24"><rect x="2" y="6" width="5" height="8" rx="1" /><rect x="8.5" y="4" width="7" height="11" rx="1" /><rect x="17" y="6" width="5" height="8" rx="1" /><path d="M3 20h18" /></svg><span>Stage</span>
           </button>
           <span class="tb-sep"></span>
           <button class="tb" onclick={() => restore(at - 1)} disabled={!canUndo} title="Undo (Ctrl+Z)">
@@ -466,12 +486,20 @@
               <DeckAnimatePanel bind:slide={deck.slides[slideIndex]} {selectedId} onselect={(id) => { selectedId = id; elementTab = 'animate'; }} onplay={() => playRequest++} onchange={changed} />
             {:else}
               <div class="dk-section">
-                <label class="dk-field"><span>Slide shape</span>
-                  <select value={aspectLabel} onchange={(e) => setAspect((e.target as HTMLSelectElement).value)}>
-                    {#if !aspectLabel}<option value="">{deck.aspect.width}×{deck.aspect.height}</option>{/if}
-                    {#each ASPECTS as a}<option value={a.label}>{a.label}</option>{/each}
-                  </select>
-                </label>
+                <h3>Stage</h3>
+                <button class="stage-card" onclick={() => (showStage = true)}>
+                  <StagePicture width={deck.aspect.width} height={deck.aspect.height} screens={deck.stage?.screens ?? [{ id: 'main', name: 'Screen', rect: { x: 0, y: 0, w: 1, h: 1 }, width: deck.aspect.width, height: deck.aspect.height }]} speakerMonitor={!!deck.stage?.speakerMonitor} />
+                  <span class="stage-name">{deck.stage ? stageShape(deck.stage.shape).name : 'One screen'}</span>
+                  <span class="dk-muted">{stageSummary(deck)} · Set up the room</span>
+                </button>
+                {#if !isMultiScreen(deck)}
+                  <label class="dk-field"><span>Slide shape</span>
+                    <select value={aspectLabel} onchange={(e) => setAspect((e.target as HTMLSelectElement).value)}>
+                      {#if !aspectLabel}<option value="">{deck.aspect.width}×{deck.aspect.height}</option>{/if}
+                      {#each ASPECTS as a}<option value={a.label}>{a.label}</option>{/each}
+                    </select>
+                  </label>
+                {/if}
               </div>
               <DeckDesignPanel bind:deck {previewError} onchange={changed} />
               <DeckDataPanel bind:deck bind:slide={deck.slides[slideIndex]} onchange={changed} onselect={(id) => (selectedId = id)} />
@@ -485,6 +513,9 @@
       {/if}
       {#if showTemplates}
         <DeckTemplateGallery aspect={deck.aspect} onpick={pickTemplate} onclose={() => (showTemplates = false)} />
+      {/if}
+      {#if showStage}
+        <DeckStageSetup {deck} onapply={applyStageSetup} onclose={() => (showStage = false)} />
       {/if}
     </div>
   </div>
@@ -579,4 +610,7 @@
   .notes-head { display: flex; align-items: center; gap: 6px; padding: 2px 0; font: inherit; font-size: 12px; color: var(--ga-ink-2, #89857e); background: none; border: none; cursor: pointer; }
   .notes textarea { margin-top: 4px; }
   .de-inspector { padding: 12px 14px; overflow-y: auto; border-left: 1px solid var(--ga-line-1, rgba(245, 236, 222, 0.07)); }
+  .stage-card { display: flex; flex-direction: column; gap: 3px; width: 100%; margin: 0 0 10px; padding: 10px; text-align: left; font: inherit; color: inherit; background: var(--ga-well, #0b0a09); border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13)); border-radius: var(--ga-r-hard, 5px); cursor: pointer; }
+  .stage-card:hover { border-color: var(--ga-icon, #5278ff); }
+  .stage-name { color: var(--ga-ink-0, #f2ede4); font-weight: var(--ga-weight-title); }
 </style>

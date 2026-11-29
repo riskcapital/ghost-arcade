@@ -18,7 +18,7 @@
  */
 import { deckFontFaces, deckFontStack, DECK_FONTS } from './deckFonts';
 import { BACKDROP_VERTEX_SOURCE, DECK_SHADERS, SHADER_MAIN, SHADER_PRELUDE, deckShader } from './deckShaders';
-import { DECK_TEXT_SIZES, SOLID_BACKDROP, type DeckBackdrop, type DeckSlide, type PresentationDeck } from './deckTypes';
+import { DECK_TEXT_SIZES, SOLID_BACKDROP, type DeckBackdrop, type DeckRect, type DeckSlide, type PresentationDeck } from './deckTypes';
 
 /** JSON that is safe inside a <script> element. */
 export function scriptSafeJson(value: unknown): string {
@@ -104,6 +104,10 @@ const PAGE_SCRIPT = String.raw`(function () {
   var SIZES = json('deck-sizes');
   var GLSL = json('deck-glsl');
   var THUMB = document.getElementById('deck-thumb') ? json('deck-thumb') : null;
+  // One screen of a stage: the page shows only this part of the slides, and
+  // its background clock runs from a time shared with the other screens' pages.
+  var VIEW = document.getElementById('deck-view') ? json('deck-view') : null;
+  var CLOCK = VIEW ? (Date.now() - performance.now() - VIEW.epoch) : 0;
   var stage = document.getElementById('stage');
   var canvas = document.getElementById('bg');
   var SLIDE_FADE_MS = 650, STAGGER_MS = 110;
@@ -126,19 +130,37 @@ const PAGE_SCRIPT = String.raw`(function () {
     stage.style.color = ink;
   }
 
+  // The size fit() last used. A frame can load before it has a size and miss
+  // its resize event, so every frame checks.
+  var fitW = -1, fitH = -1;
   function fit() {
     var w = window.innerWidth, h = window.innerHeight;
-    var sw = w, sh = w / aspect;
-    if (sh > h) { sh = h; sw = h * aspect; }
+    fitW = w; fitH = h;
+    var sw = w, sh = w / aspect, left, top;
+    if (VIEW) {
+      sw = w / VIEW.rect.w; sh = h / VIEW.rect.h;
+      left = -VIEW.rect.x * sw; top = -VIEW.rect.y * sh;
+    } else {
+      if (sh > h) { sh = h; sw = h * aspect; }
+      left = (w - sw) / 2; top = (h - sh) / 2;
+    }
     stage.style.width = sw + 'px';
     stage.style.height = sh + 'px';
-    stage.style.left = ((w - sw) / 2) + 'px';
-    stage.style.top = ((h - sh) / 2) + 'px';
+    stage.style.left = left + 'px';
+    stage.style.top = top + 'px';
     unit = sh / 100;
     stage.style.setProperty('--u', unit + 'px');
-    var scale = Math.min(1, 1920 / Math.max(1, sw)) * 0.85;
-    canvas.width = Math.max(2, Math.round(sw * scale));
-    canvas.height = Math.max(2, Math.round(sh * scale));
+    // The background canvas covers what the page shows: the slide, or its part.
+    var cw = VIEW ? w : sw, ch = VIEW ? h : sh;
+    if (VIEW) {
+      canvas.style.left = (VIEW.rect.x * 100) + '%';
+      canvas.style.top = (VIEW.rect.y * 100) + '%';
+      canvas.style.width = (VIEW.rect.w * 100) + '%';
+      canvas.style.height = (VIEW.rect.h * 100) + '%';
+    }
+    var scale = Math.min(1, 1920 / Math.max(1, cw)) * 0.85;
+    canvas.width = Math.max(2, Math.round(cw * scale));
+    canvas.height = Math.max(2, Math.round(ch * scale));
   }
   window.addEventListener('resize', fit);
 
@@ -188,7 +210,7 @@ const PAGE_SCRIPT = String.raw`(function () {
     gl.linkProgram(p);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) return null;
     var u = {};
-    ['uRes', 'uTime', 'uBg', 'uAccent', 'uAccent2', 'uInk', 'uIntensity', 'uVignette', 'uGrain', 'uAlpha', 'uSeeThrough'].forEach(function (n) { u[n] = gl.getUniformLocation(p, n); });
+    ['uRes', 'uTime', 'uBg', 'uAccent', 'uAccent2', 'uInk', 'uIntensity', 'uVignette', 'uGrain', 'uAlpha', 'uSeeThrough', 'uOffset'].forEach(function (n) { u[n] = gl.getUniformLocation(p, n); });
     programs[key] = { p: p, u: u };
     return programs[key];
   }
@@ -205,8 +227,15 @@ const PAGE_SCRIPT = String.raw`(function () {
     var pr = program(key);
     if (!pr) { if (see) return; pr = program('__solid'); if (!pr) return; }
     gl.useProgram(pr.p);
-    gl.uniform2f(pr.u.uRes, canvas.width, canvas.height);
-    gl.uniform1f(pr.u.uTime, (now / 1000) * (bd.b.speed == null ? 0.6 : bd.b.speed));
+    if (VIEW) {
+      var rw = canvas.width / VIEW.rect.w, rh = canvas.height / VIEW.rect.h;
+      gl.uniform2f(pr.u.uRes, rw, rh);
+      gl.uniform2f(pr.u.uOffset, VIEW.rect.x * rw, (1 - VIEW.rect.y - VIEW.rect.h) * rh);
+    } else {
+      gl.uniform2f(pr.u.uRes, canvas.width, canvas.height);
+      gl.uniform2f(pr.u.uOffset, 0, 0);
+    }
+    gl.uniform1f(pr.u.uTime, ((now + CLOCK) / 1000) * (bd.b.speed == null ? 0.6 : bd.b.speed));
     gl.uniform3fv(pr.u.uBg, hexRgb(see ? '#000000' : bd.fill));
     gl.uniform3fv(pr.u.uAccent, hexRgb(accent));
     gl.uniform3fv(pr.u.uAccent2, hexRgb(accent2));
@@ -722,6 +751,7 @@ const PAGE_SCRIPT = String.raw`(function () {
   });
 
   function frame(now) {
+    if (window.innerWidth !== fitW || window.innerHeight !== fitH) fit();
     readParams();
     if (slides.length) {
       var target = { slide: Math.max(0, Math.min(slides.length - 1, Math.floor(wanted.slide) || 0)), build: Math.max(0, Math.floor(wanted.build) || 0) };
@@ -809,6 +839,12 @@ export interface DeckPageOptions {
   allFonts?: boolean;
   /** A still of one slide for a thumbnail: no shader, the background as a picture. */
   thumbnail?: { slide: number; image: string | null };
+  /**
+   * One part of a stage (0..1 of the whole slide) that this page fills its
+   * window with. `epoch` (ms since 1970) is shared by every part's page so
+   * their backgrounds move as one picture.
+   */
+  view?: { rect: DeckRect; epoch: number };
 }
 
 /** The complete page for a deck. */
@@ -838,6 +874,7 @@ export function buildDeckPage(deck: PresentationDeck, options: DeckPageOptions =
     `<script type="application/json" id="deck-sizes">${scriptSafeJson(DECK_TEXT_SIZES)}</script>`,
     `<script type="application/json" id="deck-glsl">${scriptSafeJson(glsl)}</script>`,
     thumb ? `<script type="application/json" id="deck-thumb">${scriptSafeJson({ image: thumb.image })}</script>` : '',
+    !thumb && options.view ? `<script type="application/json" id="deck-view">${scriptSafeJson(options.view)}</script>` : '',
     `<script>${PAGE_SCRIPT}</script>`,
     '</body></html>',
   ].join('\n');

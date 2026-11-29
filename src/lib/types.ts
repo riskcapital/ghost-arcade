@@ -523,6 +523,9 @@ export interface JSAnimationSource {
   aiPrompt?: string;  // Original prompt used to generate
   /** Where an imported page came from, for credit and a link back. */
   origin?: JSAnimationOrigin;
+  /** The page's own shape when it is not the output's, e.g. one screen of a
+   *  presentation stage. The page host keeps this aspect. */
+  pageSize?: { width: number; height: number };
 }
 
 /**
@@ -995,6 +998,9 @@ export interface MediaSource {
   /** Stage Presenter: the deck this source's page was built from
    *  (src/lib/presenter). The page is rebuilt from it on every edit. */
   presenterDeck?: import('./presenter/deckTypes').PresentationDeck;
+  /** Stage Presenter: this page draws one screen of another layer's deck
+   *  (a stage of several screens). The deck lives on that layer. */
+  presenterPart?: { deckLayerId: string; part: string };
   // AI generation metadata (for shaders)
   aiGenerated?: boolean;
   aiPrompt?: string; // Original prompt used to generate this content

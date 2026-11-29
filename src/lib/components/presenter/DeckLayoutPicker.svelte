@@ -1,6 +1,6 @@
 <script lang="ts">
   /** Stage Presenter: choose a new slide's layout, each shown in the deck's own theme. */
-  import { DECK_LAYOUTS, createSlide } from '../../presenter/deckLayouts';
+  import { DECK_LAYOUTS, createSlideFor } from '../../presenter/deckLayouts';
   import { slideThumbPage } from '../../presenter/deckThumbs';
   import type { DeckLayoutId, PresentationDeck } from '../../presenter/deckTypes';
 
@@ -11,7 +11,7 @@
   }
   let { deck, onpick, onclose }: Props = $props();
 
-  const sample = $derived<PresentationDeck>({ ...deck, slides: DECK_LAYOUTS.map((l) => createSlide(l.id)), dataSources: undefined });
+  const sample = $derived<PresentationDeck>({ ...deck, slides: DECK_LAYOUTS.map((l) => createSlideFor(deck, l.id)), dataSources: undefined });
   const pages = $derived(DECK_LAYOUTS.map((l, i) => ({ l, page: slideThumbPage(sample, i) })));
 </script>
 

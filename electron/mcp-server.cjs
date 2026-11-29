@@ -205,6 +205,23 @@ const TOOLS = [
       required: ['layerId', 'slide', 'table'],
     },
   },
+  {
+    name: 'set_deck_stage',
+    description:
+      'Put a deck on the screens of the room: single (one screen), confidence (one screen and a speaker '
+      + 'monitor), wall (a 32:9 LED wall), two, three (three in a row) or wings (a center screen and two '
+      + 'smaller side screens). The deck becomes one picture across all of them; its slides are moved onto '
+      + 'the screens (columns of three-number and two-column slides get a screen each). Returns the screens '
+      + 'and where each sits, 0..1 of the stage, so elements can be placed on a chosen screen.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        layerId: { type: 'string' },
+        shape: { type: 'string', enum: ['single', 'confidence', 'wall', 'two', 'three', 'wings'] },
+      },
+      required: ['layerId', 'shape'],
+    },
+  },
 ];
 
 function jsonRpcError(id, code, message) {

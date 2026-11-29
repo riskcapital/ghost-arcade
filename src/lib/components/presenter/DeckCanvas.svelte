@@ -11,6 +11,7 @@
   import { deckFontFaces, deckFontStack, DECK_FONTS } from '../../presenter/deckFonts';
   import { slideBuildCount } from '../../presenter/deckSteps';
   import { DECK_TEXT_SIZES, newDeckId, type DeckElement, type DeckRect, type PresentationDeck } from '../../presenter/deckTypes';
+  import { deckStage, isMultiScreen } from '../../presenter/deckStage';
 
   interface Props {
     deck: PresentationDeck;
@@ -129,9 +130,20 @@
   let drag: { mode: Handle; id: string; start: DeckRect; from: { x: number; y: number }; moved: boolean } | null = null;
   let guides = $state<{ x: number[]; y: number[] }>({ x: [], y: [] });
 
+  // The stage's screens, drawn over a deck shown on more than one.
+  const screens = $derived(isMultiScreen(deck) ? deckStage(deck).screens : []);
+
   function snapLines(exclude: string) {
     const xs = [0, 0.08, 0.5, 0.92, 1];
     const ys = [0, 0.08, 0.5, 0.92, 1];
+    // Each screen's edges, margins and middle.
+    for (const s of screens) {
+      const r = s.rect;
+      const mx = r.w * 0.08;
+      const my = r.h * 0.08;
+      xs.push(r.x, r.x + mx, r.x + r.w / 2, r.x + r.w - mx, r.x + r.w);
+      ys.push(r.y, r.y + my, r.y + r.h / 2, r.y + r.h - my, r.y + r.h);
+    }
     for (const e of slide?.elements ?? []) {
       if (e.id === exclude) continue;
       xs.push(e.rect.x, e.rect.x + e.rect.w / 2, e.rect.x + e.rect.w);
@@ -340,6 +352,23 @@
   <div class="stage" bind:this={box} bind:clientWidth={W} bind:clientHeight={H}
     style="width:{fitSize.w}px;height:{fitSize.h}px">
     <iframe bind:this={frame} title="Slide" sandbox="allow-scripts" srcdoc={initialPage} onload={() => { loaded = true; sendDeck(); }}></iframe>
+    {#if screens.length}
+      <!-- What the audience sees: the screens. Between them is stage nobody sees. -->
+      <svg class="screens" viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true">
+        <defs>
+          <mask id="deck-screens-mask">
+            <rect x="0" y="0" width="1" height="1" fill="#fff" />
+            {#each screens as s (s.id)}<rect x={s.rect.x} y={s.rect.y} width={s.rect.w} height={s.rect.h} fill="#000" />{/each}
+          </mask>
+        </defs>
+        <rect x="0" y="0" width="1" height="1" fill="rgba(8,8,10,0.72)" mask="url(#deck-screens-mask)" />
+      </svg>
+      {#each screens as s (s.id)}
+        <div class="screen-edge" style="left:{s.rect.x * 100}%;top:{s.rect.y * 100}%;width:{s.rect.w * 100}%;height:{s.rect.h * 100}%">
+          <span>{s.name}</span>
+        </div>
+      {/each}
+    {/if}
     <div class="overlay" role="application" aria-label="Slide editor"
       onpointerdown={onPointerDown} onpointermove={onPointerMove} onpointerup={onPointerUp} onpointerleave={() => (hoverId = null)} onpointercancel={onPointerUp}>
       {#if slide}
@@ -380,6 +409,9 @@
   }
   .stage iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
   .overlay { position: absolute; inset: 0; cursor: default; touch-action: none; }
+  .screens { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .screen-edge { position: absolute; box-sizing: border-box; border: 1px dashed rgba(255, 255, 255, 0.35); pointer-events: none; }
+  .screen-edge span { position: absolute; left: 0; bottom: 100%; padding: 0 0 3px; font-size: 11px; line-height: 14px; color: rgba(255, 255, 255, 0.6); white-space: nowrap; }
   .hover { position: absolute; outline: 1px solid rgba(82, 120, 255, 0.55); pointer-events: none; }
   .sel { position: absolute; outline: 1.5px solid var(--ga-icon, #5278ff); cursor: move; }
   .tag { position: absolute; left: -1px; top: -20px; padding: 1px 6px; font-size: 11px; line-height: 17px; color: #fff; white-space: nowrap; background: var(--ga-icon, #5278ff); border-radius: 3px 3px 0 0; pointer-events: none; }

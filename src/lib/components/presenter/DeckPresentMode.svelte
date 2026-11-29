@@ -2,18 +2,31 @@
   /**
    * Stage Presenter: present mode. While a deck layer is presented, a USB
    * clicker or the arrow keys move it (clickers send Page Down / Page Up or
-   * the arrows), and a small bar says where the deck is.
+   * the arrows). The laptop shows the speaker view; the stage's screens get
+   * their outputs; a speaker monitor, when the stage has one, gets the
+   * speaker view too. "Show the app" folds the speaker view to a small bar.
    */
   import { onDestroy } from 'svelte';
   import { project } from '../../stores/layers';
+  import { invoke, isDesktopApp, onElectronEvent } from '$lib/bridge';
   import { advanceDeck, deckEditorLayerId, deckOfLayer, deckStepOfLayer, presentingLayerId, setDeckStep } from '../../presenter/deckLayer';
   import { deckSteps, stepIndex, stepLabel } from '../../presenter/deckSteps';
+  import { deckStage } from '../../presenter/deckStage';
+  import { listDisplays, openStageOutputs, STAGE_SCREEN_PREFIX } from '../../presenter/deckOutputs';
+  import { resolveStoredDisplay } from '../../output/displayAssignment';
+  import { settings } from '../../stores/settings';
+  import type { DeckTimer, PresentationDeck } from '../../presenter/deckTypes';
+  import SpeakerView from './SpeakerView.svelte';
 
   const NEXT = new Set(['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter']);
   const BACK = new Set(['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace']);
 
   let layerId = $state<string | null>(null);
+  let compact = $state(false);
   let showNotes = $state(true);
+  let timer = $state<DeckTimer>({ startedAt: Date.now(), pausedAt: null, pausedMs: 0 });
+  let screensLine = $state('');
+  let monitorOpen = $state(false);
   const stop = presentingLayerId.subscribe((id) => (layerId = id));
   onDestroy(stop);
 
@@ -27,6 +40,69 @@
   // The layer went away (deleted, a project opened): stop presenting.
   $effect(() => {
     if (layerId && !deck) presentingLayerId.set(null);
+  });
+
+  // Starting: the timer, the stage's screens and the speaker monitor.
+  let startedFor: string | null = null;
+  $effect(() => {
+    const id = layerId;
+    const d = deck;
+    if (!id || !d) {
+      if (startedFor) void endShow();
+      startedFor = null;
+      return;
+    }
+    if (startedFor === id) return;
+    startedFor = id;
+    compact = false;
+    timer = { startedAt: Date.now(), pausedAt: null, pausedMs: 0 };
+    void startShow(d);
+  });
+
+  async function startShow(d: PresentationDeck) {
+    screensLine = '';
+    const stageSlices = $settings.output.slices.filter((s) => s.id.startsWith(STAGE_SCREEN_PREFIX) && s.enabled);
+    if (stageSlices.length) {
+      const r = await openStageOutputs();
+      screensLine = r.error ? r.error : r.opened ? `${r.opened === 1 ? '1 screen' : `${r.opened} screens`} showing` : '';
+    }
+    const stage = deckStage(d);
+    if (isDesktopApp && stage.speakerMonitor && stage.speakerDisplay) {
+      const displays = await listDisplays();
+      const target = resolveStoredDisplay(displays, stage.speakerDisplay.id, stage.speakerDisplay);
+      if (target) {
+        const r = await invoke<{ ok: boolean }>('speaker_view_open', { displayId: target.id }).catch(() => null);
+        monitorOpen = !!r?.ok;
+        sentDeck = null;
+      }
+    }
+  }
+
+  async function endShow() {
+    if (monitorOpen) await invoke('speaker_view_close').catch(() => {});
+    monitorOpen = false;
+    sentDeck = null;
+  }
+
+  // The speaker monitor follows: the deck when it changes, the step and timer always.
+  let sentDeck: PresentationDeck | null = null;
+  $effect(() => {
+    if (!monitorOpen || !deck) return;
+    const state: Record<string, unknown> = { step: $state.snapshot(step), timer: $state.snapshot(timer) };
+    if (sentDeck !== deck) { state.deck = $state.snapshot(deck); sentDeck = deck; }
+    void invoke('speaker_view_state', state).catch(() => {});
+  });
+
+  $effect(() => {
+    if (!layerId) return;
+    const offCommand = onElectronEvent('speaker-view-command', (command: string) => {
+      if (!layerId) return;
+      if (command === 'next') advanceDeck(layerId, 1);
+      else if (command === 'back') advanceDeck(layerId, -1);
+      else if (command === 'stop') presentingLayerId.set(null);
+    });
+    const offClosed = onElectronEvent('speaker-view-closed', () => { monitorOpen = false; sentDeck = null; });
+    return () => { offCommand?.(); offClosed?.(); };
   });
 
   function typing(target: EventTarget | null): boolean {
@@ -57,6 +133,12 @@
     presentingLayerId.set(null);
     deckEditorLayerId.set(id);
   }
+  function togglePause() {
+    const now = Date.now();
+    timer = timer.pausedAt === null
+      ? { ...timer, pausedAt: now }
+      : { ...timer, pausedAt: null, pausedMs: timer.pausedMs + (now - timer.pausedAt) };
+  }
 
   $effect(() => {
     if (!layerId) return;
@@ -66,25 +148,41 @@
 </script>
 
 {#if layerId && deck}
-  <div class="pm-bar" role="status" aria-live="polite">
-    <div class="pm-row">
-      <span class="pm-live">Presenting</span>
-      <span class="pm-name item-name" translate="no">{deck.name}</span>
-      <span class="pm-pos">Slide {stepLabel(step)} · {at} of {total}</span>
-      <button class="pm-btn" title="Back (←, Page Up)" aria-label="Back" onclick={() => layerId && advanceDeck(layerId, -1)}>
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 6l-6 6 6 6" /></svg>
-      </button>
-      <button class="pm-btn" title="Next (→, Page Down, Space)" aria-label="Next" onclick={() => layerId && advanceDeck(layerId, 1)}>
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 6l6 6-6 6" /></svg>
-      </button>
-      <button class="pm-text" onclick={() => (showNotes = !showNotes)}>{showNotes ? 'Hide notes' : 'Notes'}</button>
-      <button class="pm-text" onclick={edit}>Edit</button>
-      <button class="pm-text" title="Esc" onclick={() => presentingLayerId.set(null)}>Stop</button>
+  {#if !compact}
+    <SpeakerView
+      {deck}
+      {step}
+      {timer}
+      screens={screensLine}
+      onnext={() => layerId && advanceDeck(layerId, 1)}
+      onback={() => layerId && advanceDeck(layerId, -1)}
+      onstop={() => presentingLayerId.set(null)}
+      onpause={togglePause}
+      onreset={() => (timer = { startedAt: Date.now(), pausedAt: null, pausedMs: 0 })}
+      onminimize={() => (compact = true)}
+      onedit={edit}
+    />
+  {:else}
+    <div class="pm-bar" role="status" aria-live="polite">
+      <div class="pm-row">
+        <span class="pm-live">Presenting</span>
+        <span class="pm-name item-name" translate="no">{deck.name}</span>
+        <span class="pm-pos">Slide {stepLabel(step)} · {at} of {total}</span>
+        <button class="pm-btn" title="Back (←, Page Up)" aria-label="Back" onclick={() => layerId && advanceDeck(layerId, -1)}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 6l-6 6 6 6" /></svg>
+        </button>
+        <button class="pm-btn" title="Next (→, Page Down, Space)" aria-label="Next" onclick={() => layerId && advanceDeck(layerId, 1)}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 6l6 6-6 6" /></svg>
+        </button>
+        <button class="pm-text" onclick={() => (showNotes = !showNotes)}>{showNotes ? 'Hide notes' : 'Notes'}</button>
+        <button class="pm-text" onclick={() => (compact = false)}>Speaker view</button>
+        <button class="pm-text" title="Esc" onclick={() => presentingLayerId.set(null)}>Stop</button>
+      </div>
+      {#if showNotes && notes}
+        <p class="pm-notes" translate="no">{notes}</p>
+      {/if}
     </div>
-    {#if showNotes && notes}
-      <p class="pm-notes" translate="no">{notes}</p>
-    {/if}
-  </div>
+  {/if}
 {/if}
 
 <style>

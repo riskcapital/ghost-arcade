@@ -22,6 +22,8 @@ import {
   type DeckLayoutId,
   type DeckRect,
   type DeckSlide,
+  type DeckStage,
+  type DeckStageShapeId,
   type DeckTextRole,
   type DeckTheme,
   type PresentationDeck,
@@ -33,6 +35,7 @@ const ENTRANCES: readonly DeckEntrance[] = ['none', 'fade', 'rise', 'drop', 'sli
 const ALIGNS: readonly DeckAlign[] = ['left', 'center', 'right'];
 const CHARTS: readonly DeckChartType[] = ['column', 'bar', 'line', 'area', 'donut', 'progress'];
 const MOTIONS: readonly DeckImageMotion[] = ['none', 'drift', 'push-in', 'pull-out'];
+const STAGE_SHAPES: readonly DeckStageShapeId[] = ['single', 'wall', 'two', 'three', 'wings', 'confidence'];
 
 export const DECK_LIMITS = {
   slides: 200,
@@ -88,6 +91,42 @@ function rect(v: unknown, problems: string[], where: string): DeckRect {
   const x = num(v.x, 0.08, 0, 1);
   const y = num(v.y, 0.08, 0, 1);
   return { x, y, w: num(v.w, 0.84, 0.01, 1 - x || 0.01), h: num(v.h, 0.2, 0.01, 1 - y || 0.01) };
+}
+
+/** The deck's screens. Bad screens are dropped; none left means no stage. */
+export function normalizeStage(raw: unknown, problems: string[]): DeckStage | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (!isObject(raw) || !Array.isArray(raw.screens)) {
+    problems.push('stage: not a stage, dropped');
+    return undefined;
+  }
+  const used = new Set<string>();
+  const screens = raw.screens.slice(0, 8).flatMap((v, i) => {
+    if (!isObject(v) || !isObject(v.rect)) {
+      problems.push(`stage screen ${i + 1}: no rect, dropped`);
+      return [];
+    }
+    const x = num(v.rect.x, 0, 0, 0.99);
+    const y = num(v.rect.y, 0, 0, 0.99);
+    return [{
+      id: id(v.id, 'screen', used),
+      name: str(v.name, `Screen ${i + 1}`, 40) || `Screen ${i + 1}`,
+      rect: { x, y, w: num(v.rect.w, 1, 0.01, 1 - x), h: num(v.rect.h, 1, 0.01, 1 - y) },
+      width: Math.round(num(v.width, 1920, 16, 16384)),
+      height: Math.round(num(v.height, 1080, 16, 16384)),
+    }];
+  });
+  if (!screens.length) return undefined;
+  const sd = isObject(raw.speakerDisplay) ? raw.speakerDisplay : null;
+  const speakerDisplay = sd && Number.isFinite(Number(sd.id))
+    ? { id: Number(sd.id), label: str(sd.label, '', 120), width: Math.round(num(sd.width, 1920, 1, 16384)), height: Math.round(num(sd.height, 1080, 1, 16384)), scaleFactor: num(sd.scaleFactor, 1, 0.25, 8) }
+    : null;
+  return {
+    shape: pick(raw.shape, STAGE_SHAPES, 'single'),
+    screens,
+    speakerMonitor: raw.speakerMonitor === true,
+    ...(speakerDisplay ? { speakerDisplay } : {}),
+  };
 }
 
 export function normalizeBackdrop(raw: unknown, problems: string[], where: string): DeckBackdrop | undefined {
@@ -287,6 +326,7 @@ export function normalizeDeck(raw: unknown): DeckNormalizeResult {
   });
   const aspect = isObject(input.aspect) ? input.aspect : {};
   const sources = dataSources(input.dataSources, problems);
+  const stage = normalizeStage(input.stage, problems);
   return {
     deck: {
       version: DECK_VERSION,
@@ -295,6 +335,7 @@ export function normalizeDeck(raw: unknown): DeckNormalizeResult {
       theme: theme(input.theme, problems),
       slides: slides.length ? slides : [createSlide('title')],
       ...(sources && sources.length ? { dataSources: sources } : {}),
+      ...(stage ? { stage } : {}),
     },
     problems,
   };

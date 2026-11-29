@@ -61,6 +61,8 @@ const isSliceAtlas = mode === 'slice-atlas';
 // drawn by native presenter views under a page that only adds names and
 // status. See PreviewMonitorApp.svelte.
 const isPreviewMonitor = mode === 'preview-monitor';
+// Stage Presenter's speaker monitor: notes, next slide and timer on a display of its own.
+const isSpeakerView = mode === 'speaker-view';
 // Dev/QA escape hatch: `?mode=mobile-remote` mounts the desktop mobile
 // companion directly in a browser. The native iOS/Android standalone app
 // lives behind src/native-mobile-main.ts + vite.config.native-mobile.ts so
@@ -73,7 +75,7 @@ if (isSpoutOutput && !window.__SPOUT_OSR_MODE__) {
   try { (window as any).__SPOUT_OSR_MODE__ = true; } catch { /* already set by preload */ }
 }
 
-if ((isOutputWindow || isWebRTCDisplay || isWebGPUDisplay || isSliceDisplay || isSliceAtlas || isStage3DWindow || isProjectionSimWindow || isPreviewMonitor) && !(window as any).__OUTPUT_WINDOW_MODE__) {
+if ((isOutputWindow || isWebRTCDisplay || isWebGPUDisplay || isSliceDisplay || isSliceAtlas || isStage3DWindow || isProjectionSimWindow || isPreviewMonitor || isSpeakerView) && !(window as any).__OUTPUT_WINDOW_MODE__) {
   try { (window as any).__OUTPUT_WINDOW_MODE__ = true; } catch { /* already set by preload */ }
 }
 
@@ -155,6 +157,11 @@ async function init() {
     startAudioBroadcastReceiver({ onFrame: (frame) => audioStore.injectBroadcastedFrame(frame) });
     startModulationBroadcastReceiver();
     mount(SliceAtlasApp, {
+      target: document.getElementById('app')!,
+    });
+  } else if (isSpeakerView) {
+    const { default: SpeakerViewApp } = await import('./SpeakerViewApp.svelte');
+    mount(SpeakerViewApp, {
       target: document.getElementById('app')!,
     });
   } else if (isPreviewMonitor) {

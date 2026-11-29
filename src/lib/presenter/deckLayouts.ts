@@ -17,6 +17,7 @@ import {
   type DeckTextRole,
   type PresentationDeck,
 } from './deckTypes';
+import { deckStage, isMultiScreen, placeOnStage } from './deckStage';
 
 export interface DeckLayoutInfo { id: DeckLayoutId; name: string }
 
@@ -203,4 +204,20 @@ export function duplicateSlide(slide: DeckSlide): DeckSlide {
     id: newDeckId('slide'),
     elements: slide.elements.map((el) => ({ ...structuredClone(el), id: newDeckId('el') })),
   };
+}
+
+/** A layout's elements for this deck: on a stage, placed on its screens. */
+export function layoutElementsFor(deck: PresentationDeck, layout: DeckLayoutId): DeckElement[] {
+  const elements = layoutElements(layout);
+  return isMultiScreen(deck) ? placeOnStage(elements, layout, deckStage(deck)) : elements;
+}
+
+/** A new slide for this deck, laid out for its stage. */
+export function createSlideFor(deck: PresentationDeck, layout: DeckLayoutId): DeckSlide {
+  return { ...createSlide(layout), elements: layoutElementsFor(deck, layout) };
+}
+
+/** An element made for a 16:9 slide, put on this deck's main screen. */
+export function placeElementFor<T extends DeckElement>(deck: PresentationDeck, el: T): T {
+  return isMultiScreen(deck) ? (placeOnStage([el], 'blank', deckStage(deck))[0] as T) : el;
 }

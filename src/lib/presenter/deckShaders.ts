@@ -32,6 +32,7 @@ uniform float uVignette;
 uniform float uGrain;
 uniform float uAlpha;
 uniform float uSeeThrough;
+uniform vec2 uOffset;
 out vec4 fragColor;
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float noise(vec2 p) {
@@ -51,7 +52,8 @@ vec2 aspectUv(vec2 uv) { return vec2((uv.x - 0.5) * uRes.x / uRes.y, uv.y - 0.5)
 
 export const SHADER_MAIN = `
 void main() {
-  vec2 uv = gl_FragCoord.xy / uRes;
+  // uRes is the whole stage; a page drawing one screen of it is offset to its part.
+  vec2 uv = (gl_FragCoord.xy + uOffset) / uRes;
   vec3 c = background(uv, uTime);
   c = mix(uBg, c, uIntensity);
   vec2 q = uv - 0.5;
