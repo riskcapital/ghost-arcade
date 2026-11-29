@@ -888,6 +888,9 @@ suite('Compositor scene set', () => {
       const diff = difference(legacy, raster);
       trace(`scene ${scene.name}${tag}: max diff ${diff.max}, differing ${(diff.differing * 100).toFixed(4)}%${raster.raster ? rasterNote(raster) : ', no raster compositor on this device'}`);
       if (measureOnly) continue;
+      // Otherwise a raster compositor that never came up compares legacy with legacy.
+      expect(raster.raster, `${scene.name}${tag}: raster stats`).toBeTruthy();
+      expect(raster.raster!.frames, `${scene.name}${tag}: raster frames`).toBeGreaterThan(0);
       expect(diff.max, `${scene.name}${tag}: max channel difference`).toBeLessThanOrEqual(1);
       expect(diff.differing, `${scene.name}${tag}: share of channels off by one`).toBeLessThan(0.001);
       expect(differenceOver(legacy, raster, 1)).toBe(0);
