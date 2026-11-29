@@ -226,6 +226,7 @@ const pjlinkCredentials = createPjlinkCredentials({ safeStorage, dir: app.getPat
 // The disk paths the renderer may write, copy to, or read back through
 // ghost-asset:// (see electron/path-grants.cjs).
 const mediaLocate = require('./media-locate.cjs');
+const { appPageMode, isInAppNavigation } = require('./app-page-url.cjs');
 const { shouldRestoreEditorFocus, outputOnEditorDisplay } = require('./output-focus.cjs');
 const pathGrants = require('./path-grants.cjs').createPathGrants({
   // The old ghost-arcade folder's media too: projects made before the split
@@ -11214,8 +11215,11 @@ function createMainWindow() {
   // they see a normal BrowserWindow reference and don't care how it
   // was opened.
   mainWindow.webContents.setWindowOpenHandler((details) => {
-    const isWebgpuOutput = details.url.includes('mode=webgpu-display');
-    const isSliceDisplay = details.url.includes('mode=slice-display');
+    // Only the editor's own page with one of these modes (not any URL that
+    // merely contains the text) gets the preload.
+    const openMode = appPageMode(details.url, mainWindow.webContents.getURL());
+    const isWebgpuOutput = openMode === 'webgpu-display';
+    const isSliceDisplay = openMode === 'slice-display';
     if (!isWebgpuOutput && !isSliceDisplay) {
       // Block any other window.open from the renderer — the editor
       // shouldn't be opening arbitrary windows for any other reason.
@@ -11290,8 +11294,9 @@ function createMainWindow() {
   // when the user closes the output window.
   mainWindow.webContents.on('did-create-window', (newWindow, details) => {
     const url = details.url || '';
-    const isWebgpuOutput = url.includes('mode=webgpu-display');
-    const isSliceDisplay = url.includes('mode=slice-display');
+    const createdMode = appPageMode(url, mainWindow.webContents.getURL());
+    const isWebgpuOutput = createdMode === 'webgpu-display';
+    const isSliceDisplay = createdMode === 'slice-display';
     if (!isWebgpuOutput && !isSliceDisplay) return;
     if (isSliceDisplay) {
       // Per-screen slice window opened via window.open from the editor.
@@ -11977,6 +11982,21 @@ app.on('second-instance', (_event, argv) => {
   const projectFile = projectFileFromArgs(argv);
   console.log(`[Main] Another launch handed over${projectFile ? ` ${projectFile}` : ''}`);
   queueProjectOpen(projectFile);
+});
+
+// Every web contents: no window.open unless its own handler allows it (the
+// editor's, for the output and slice windows), and an app page never
+// navigates off the app. A web link opens in the browser instead.
+app.on('web-contents-created', (_event, contents) => {
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  contents.on('will-navigate', (event, url) => {
+    let current = '';
+    try { current = contents.getURL(); } catch { /* closing */ }
+    if (!current || isInAppNavigation(url, current)) return;
+    event.preventDefault();
+    const fromAppPage = /^(file|https?):/i.test(current);
+    if (fromAppPage && /^https?:\/\//i.test(url)) shell.openExternal(url).catch(() => {});
+  });
 });
 
 app.whenReady().then(async () => {
