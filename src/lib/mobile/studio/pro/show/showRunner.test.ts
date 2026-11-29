@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { normalizeIpadShow, type IpadShowManifest } from '../../../../ipadShow/ipadShowSchema';
 import { sampleReport, sampleShow } from '../../../../ipadShow/sampleShow';
 import { MOBILE_SHADERS } from '../../../standaloneShaderList';
-import { applyFrame, envelopeAt, mediaTimeAt, ShowRunner, soundtrackAt } from './showRunner';
+import { applyFrame, envelopeAt, mediaTimeAt, sameSurfaces, ShowRunner, soundtrackAt } from './showRunner';
+import { planSurfaceClips } from '../../surfaceClips';
 import { colorImage, importShow } from './showImport';
 import { barBeatLabel } from './showTempo';
 
@@ -117,6 +118,29 @@ describe('presets on the timeline', () => {
     expect(r.frame(0).get('left-wall')?.state.content).toEqual({ media: 'prism' });
     r.recall('p-outro'); // another preset still takes over
     expect(r.frame(0).get('left-wall')?.state.content).toEqual({ media: 'coral' });
+  });
+});
+
+describe('crossfades', () => {
+  it('an overlap draws the older segment under the newer one at its fade, then hands over', () => {
+    const o = opened();
+    const track = o.show.programs[0].tracks[0]; // left wall: Lumenstrata 0–40, Prism 40–90 (1 s fades)
+    track.segments[0] = { ...track.segments[0], end: 42, fadeOut: 0 };
+    const { set, imported } = importShow(o, ctx);
+    const r = new ShowRunner(o.show);
+    r.seek(40.25);
+    const now = r.frame(0).get('left-wall')!;
+    expect(now.state.content).toEqual({ media: 'prism' });
+    expect(now.opacity).toBeCloseTo(0.25, 5);
+    expect(now.from?.state.content).toEqual({ media: 'lumen' });
+    expect(now.from?.opacity).toBeCloseTo(1, 5);
+    const surfaces = applyFrame(set.surfaces, r.frame(0), imported.surfaceAt, imported.clipOf);
+    expect(surfaces[0]).toMatchObject({ clipId: imported.clipOf.prism, opacity: 0.25, fadeFrom: { clipId: imported.clipOf.lumen, opacity: 1 } });
+    expect(planSurfaceClips({ ...set, surfaces }, 8).playing).toEqual(expect.arrayContaining([imported.clipOf.prism, imported.clipOf.lumen]));
+    r.seek(41.5); // the fade in is done: no crossfade, even while the older segment runs on
+    const after = applyFrame(surfaces, r.frame(0), imported.surfaceAt, imported.clipOf);
+    expect(after[0].fadeFrom).toBeUndefined();
+    expect(sameSurfaces(surfaces, after)).toBe(false);
   });
 });
 

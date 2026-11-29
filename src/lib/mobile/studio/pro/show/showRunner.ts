@@ -15,7 +15,8 @@ import { createSectionPlayerState, freeRunOffset, goSections, nextStop, resetSec
 import { bpmAt, sectionAt } from './showTempo';
 
 /** What one surface shows now. */
-export type SurfaceNow = { state: IpadSurfaceState; opacity: number; mediaTime: number | null };
+/** `from`: the segment an overlap is crossfading away from, drawn under this one at full strength. */
+export type SurfaceNow = { state: IpadSurfaceState; opacity: number; mediaTime: number | null; from?: { state: IpadSurfaceState; opacity: number; mediaTime: number | null } };
 export type ShowFrame = Map<string, SurfaceNow>;
 
 /** Value of an envelope at `t`: linear between points, a step where two share a time, held past the ends. */
@@ -55,16 +56,24 @@ export function evaluateProgram(program: IpadProgram, t: number, opts: { freeRun
   const out: ShowFrame = new Map();
   for (const track of program.tracks) {
     let best: IpadSegment | null = null, weight = 0;
+    let prev: IpadSegment | null = null, prevWeight = 0;
     for (const g of track.segments) {
       if (g.start > t) break;
       const w = segmentWeight(g, t);
-      if (w > 0 && (!best || g.start >= best.start)) { best = g; weight = w; }
+      if (w > 0 && (!best || g.start >= best.start)) { if (best) { prev = best; prevWeight = weight; } best = g; weight = w; }
+      else if (w > 0 && (!prev || g.start >= prev.start)) { prev = g; prevWeight = w; }
     }
     if (!best) continue;
-    const media = best.state.content && 'media' in best.state.content ? best.state.content.media : null;
-    const free = best.holdStops ? 0 : opts.freeRun?.(best.start, best.end) ?? 0;
-    // Fading out with nothing after it: the fade is the segment's own weight; an overlap hands over.
-    out.set(track.surface, { state: best.state, opacity: best.state.opacity * weight, mediaTime: media ? mediaTimeAt(best, t, opts.duration?.(media) ?? null, free) : null });
+    const timeOf = (g: IpadSegment) => {
+      const media = g.state.content && 'media' in g.state.content ? g.state.content.media : null;
+      const free = g.holdStops ? 0 : opts.freeRun?.(g.start, g.end) ?? 0;
+      return media ? mediaTimeAt(g, t, opts.duration?.(media) ?? null, free) : null;
+    };
+    // Fading out with nothing after it: the fade is the segment's own weight. An overlap crossfades:
+    // the older segment is drawn at its own strength and the newer one over it at its fade.
+    const now: SurfaceNow = { state: best.state, opacity: best.state.opacity * weight, mediaTime: timeOf(best) };
+    if (prev && weight < 1 && prev.state.content) now.from = { state: prev.state, opacity: prev.state.opacity * prevWeight, mediaTime: timeOf(prev) };
+    out.set(track.surface, now);
   }
   applyEnvelopes(out, program.envelopes, t);
   return out;
@@ -103,17 +112,23 @@ export function applyFrame(surfaces: readonly Surface[], frame: ShowFrame, surfa
     const c = now.state.content;
     const clipId = c && 'media' in c ? clipOf[c.media] : undefined;
     const opacity = Math.max(0, Math.min(1, now.opacity * (extraOpacity[id] ?? 1)));
-    if (!now.state.visible || !clipId || opacity <= 0.001) continue;
+    const fc = now.from?.state.content;
+    const fromClip = now.from && now.from.state.visible && fc && 'media' in fc ? clipOf[fc.media] : undefined;
+    const fromOpacity = Math.max(0, Math.min(1, (now.from?.opacity ?? 0) * (extraOpacity[id] ?? 1)));
+    const fading = fromClip && fromClip !== clipId && fromOpacity > 0.001 ? { clipId: fromClip, opacity: fromOpacity } : undefined;
+    if (!now.state.visible || !clipId || (opacity <= 0.001 && !fading)) continue;
     lit.add(i);
-    next[i] = { ...next[i], enabled: true, clipId, opacity, blend: now.state.blend as BlendMode, fit: now.state.fit };
+    const { fadeFrom: _old, ...rest } = next[i];
+    next[i] = { ...rest, enabled: true, clipId, opacity, blend: now.state.blend as BlendMode, fit: now.state.fit, ...(fading ? { fadeFrom: fading } : {}) };
   }
-  next.forEach((s, i) => { if (!lit.has(i)) next[i] = { ...s, enabled: false }; });
+  next.forEach((s, i) => { if (!lit.has(i)) { const { fadeFrom: _old, ...rest } = s; next[i] = { ...rest, enabled: false }; } });
   return next;
 }
 
 /** Same pictures, same opacities to 1%: nothing to hand the engine. */
 export const sameSurfaces = (a: readonly Surface[], b: readonly Surface[]) =>
-  a.length === b.length && a.every((s, i) => s.enabled === b[i].enabled && s.clipId === b[i].clipId && s.blend === b[i].blend && s.fit === b[i].fit && Math.abs((s.opacity ?? 1) - (b[i].opacity ?? 1)) < 0.01);
+  a.length === b.length && a.every((s, i) => s.enabled === b[i].enabled && s.clipId === b[i].clipId && s.blend === b[i].blend && s.fit === b[i].fit && Math.abs((s.opacity ?? 1) - (b[i].opacity ?? 1)) < 0.01
+    && s.fadeFrom?.clipId === b[i].fadeFrom?.clipId && Math.abs((s.fadeFrom?.opacity ?? 0) - (b[i].fadeFrom?.opacity ?? 0)) < 0.01);
 
 export type RunnerEvent =
   | { type: 'cue'; cue: IpadCue }

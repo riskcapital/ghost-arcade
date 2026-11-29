@@ -531,6 +531,9 @@ export class StudioCompositor {
         const cut = this.coverage.get(s, this.width, this.height);
         const drawn = (available && !paintOnly) || testGrid;
         const opacity = surfaceOpacity(s);
+        // A show's crossfade (Ghost Arcade Pro): the clip being left, drawn first at its own strength.
+        const from = own && drawn && s.fadeFrom ? surfaceInputs?.get(s.fadeFrom.clipId) : null;
+        if (from?.texture) this.draw(from.texture, this.sources[0], -1, outputGain * s.fadeFrom!.opacity, s, false, (from.width || 16) / (from.height || 9), 'stretch', false, cut);
         // A blend reads what is beneath the surface: a copy of that part of the stage. Its outline
         // and masks still cut it (the cut leaves what is beneath).
         const code = stage && drawn ? blendCode(s.blend) : 0;

@@ -65,6 +65,11 @@ export type Surface = {
   placement?: Placement;
   /** How much of the surface shows, 0..1. Absent: all of it (every set saved before app 1.2). */
   opacity?: number;
+  /**
+   * Ghost Arcade Pro's show runner: the clip this surface is crossfading away from, drawn under its
+   * own clip at `opacity`. Never saved (the set's normaliser drops it).
+   */
+  fadeFrom?: { clipId: string; opacity: number };
   /** How the surface mixes with the surfaces drawn before it (blendModes.ts). Absent: Normal. */
   blend?: BlendMode;
   enabled: boolean;

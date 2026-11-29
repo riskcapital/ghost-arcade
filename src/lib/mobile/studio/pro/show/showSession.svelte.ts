@@ -197,11 +197,11 @@ export class ShowSession {
     // Videos follow the timeline (segment media time, holds free-running), one clip at a time.
     if (!h.syncMedia) return;
     const synced = new Set<string>();
-    for (const f of frame.values()) {
-      const c = f.state.content;
+    for (const now of frame.values()) for (const f of [now, now.from]) {
+      const c = f?.state.content;
       const media = c && 'media' in c ? c.media : null;
       const clipId = media ? i.clipOf[media] : undefined;
-      if (!media || !clipId || f.mediaTime === null || synced.has(clipId)) continue;
+      if (!f || !media || !clipId || f.mediaTime === null || synced.has(clipId)) continue;
       synced.add(clipId);
       const length = h.syncMedia(clipId, f.mediaTime, r.playing || r.holding);
       if (length !== null) this.lengths.set(media, length);
