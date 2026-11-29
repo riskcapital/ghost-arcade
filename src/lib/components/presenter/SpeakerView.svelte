@@ -29,8 +29,13 @@
     /** Whether the audience sees the overview of the deck's map. */
     overview?: boolean;
     onoverview?: () => void;
+    /** Against the last rehearsal: "On pace", "1:20 behind". */
+    pace?: string;
+    /** A rehearsal is being timed; the button starts or finishes one. */
+    rehearsing?: boolean;
+    onrehearse?: () => void;
   }
-  let { deck, step, timer, screens = '', onnext, onback, onstop, onpause, onreset, onminimize, onedit, overview = false, onoverview }: Props = $props();
+  let { deck, step, timer, screens = '', onnext, onback, onstop, onpause, onreset, onminimize, onedit, overview = false, onoverview, pace = '', rehearsing = false, onrehearse }: Props = $props();
 
   let fontsReady = $state(false);
   let now = $state(Date.now());
@@ -91,7 +96,9 @@
     {#if screens}<span class="sv-screens">{screens}</span>{/if}
     <span class="sv-gap"></span>
     <span class="sv-clock" title="Time now">{timeOfDay}</span>
+    {#if rehearsing}<span class="sv-pace rec" title="Every slide is being timed">Rehearsing</span>{:else if pace}<span class="sv-pace" class:behind={pace.endsWith('behind')} title="Against your last rehearsal">{pace}</span>{/if}
     <span class="sv-timer" class:paused={timer.pausedAt !== null} title="Time since you started">{clock(elapsed)}</span>
+    {#if onrehearse}<button class="dk-btn" class:on={rehearsing} onclick={onrehearse} title="Time every slide, then see how it went">{rehearsing ? 'Finish rehearsal' : 'Rehearse'}</button>{/if}
     {#if onoverview}<button class="dk-btn" class:on={overview} aria-pressed={overview} onclick={onoverview} title="O: the whole talk as one map, then back to this slide">{overview ? 'Back to the slide' : 'Overview'}</button>{/if}
     {#if onpause}<button class="dk-btn" onclick={onpause}>{timer.pausedAt !== null ? 'Resume' : 'Pause'}</button>{/if}
     {#if onreset}<button class="dk-btn" onclick={onreset}>Restart timer</button>{/if}
@@ -156,6 +163,9 @@
   .sv-clock { color: #8f8c86; font-variant-numeric: tabular-nums; font-size: 16px; }
   .sv-timer { min-width: 90px; text-align: right; color: #fff; font-size: 30px; font-weight: 600; font-variant-numeric: tabular-nums; }
   .sv-timer.paused { color: #8f8c86; }
+  .sv-pace { color: #8f8c86; font-variant-numeric: tabular-nums; font-size: 16px; }
+  .sv-pace.behind { color: #fff; font-weight: 600; }
+  .sv-pace.rec { color: #fff; }
   .sv-main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(300px, 1fr); gap: 24px; padding: 20px; }
   .sv-now, .sv-side { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
   .sv-label { color: #8f8c86; font-size: 13px; letter-spacing: 0.04em; }

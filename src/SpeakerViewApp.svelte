@@ -15,6 +15,7 @@
   let step = $state<DeckStep>({ slide: 0, build: 0 });
   let timer = $state<DeckTimer>({ startedAt: Date.now(), pausedAt: null, pausedMs: 0 });
   let overview = $state(false);
+  let pace = $state('');
 
   const NEXT = new Set(['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter']);
   const BACK = new Set(['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace']);
@@ -22,12 +23,13 @@
 
   onMount(() => {
     document.getElementById('splash')?.remove();
-    const off = onElectronEvent('speaker-view-state', (state: { deck?: unknown; step?: DeckStep; timer?: DeckTimer; overview?: boolean } | null) => {
+    const off = onElectronEvent('speaker-view-state', (state: { deck?: unknown; step?: DeckStep; timer?: DeckTimer; overview?: boolean; pace?: string } | null) => {
       if (!state) return;
       if (state.deck) deck = normalizeDeck(state.deck).deck;
       if (state.step) step = { slide: Number(state.step.slide) || 0, build: Number(state.step.build) || 0 };
       if (state.timer) timer = state.timer;
       if (typeof state.overview === 'boolean') overview = state.overview;
+      if (typeof state.pace === 'string') pace = state.pace;
     });
     const key = (e: KeyboardEvent) => {
       if (NEXT.has(e.key)) { e.preventDefault(); send('next'); }
@@ -42,7 +44,7 @@
 
 {#if deck}
   <SpeakerView {deck} {step} {timer} onnext={() => send('next')} onback={() => send('back')}
-    {overview} onoverview={() => send('overview')}
+    {overview} {pace} onoverview={() => send('overview')}
     onpause={() => send('pause')} onreset={() => send('reset')} onstop={() => send('stop')} />
 {:else}
   <div class="wait">Waiting for the presentation…</div>

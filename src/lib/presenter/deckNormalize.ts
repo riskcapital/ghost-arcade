@@ -311,6 +311,19 @@ function dataSources(raw: unknown, problems: string[]): DeckDataSource[] | undef
   });
 }
 
+/** Rehearsal times, kept only for slides the deck still has. */
+function rehearsal(raw: unknown, slides: DeckSlide[]): { rehearsal?: PresentationDeck['rehearsal'] } {
+  if (!isObject(raw) || !isObject(raw.slides)) return {};
+  const ids = new Set(slides.map((s) => s.id));
+  const times: Record<string, number> = {};
+  for (const [id, ms] of Object.entries(raw.slides)) {
+    if (ids.has(id) && typeof ms === 'number' && Number.isFinite(ms) && ms >= 0) times[id] = Math.min(Math.round(ms), 6 * 3600000);
+  }
+  if (!Object.keys(times).length) return {};
+  const target = typeof raw.targetMinutes === 'number' && raw.targetMinutes > 0 ? Math.min(600, Math.round(raw.targetMinutes)) : undefined;
+  return { rehearsal: { at: str(raw.at, '', 40), slides: times, ...(target ? { targetMinutes: target } : {}) } };
+}
+
 export function normalizeDeck(raw: unknown): DeckNormalizeResult {
   const problems: string[] = [];
   const input = isObject(raw) ? raw : {};
@@ -353,6 +366,7 @@ export function normalizeDeck(raw: unknown): DeckNormalizeResult {
       ...(sources && sources.length ? { dataSources: sources } : {}),
       ...(stage ? { stage } : {}),
       ...(isObject(input.map) && MAP_LAYOUTS.includes(input.map.layout as DeckMapLayout) ? { map: { layout: input.map.layout as DeckMapLayout } } : {}),
+      ...rehearsal(input.rehearsal, slides),
     },
     problems,
   };

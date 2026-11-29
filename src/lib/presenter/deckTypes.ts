@@ -252,6 +252,17 @@ export interface PresentationDeck {
   stage?: DeckStage;
   /** Where the slides sit on the deck's map, for Fly and Overview. Absent = topics. */
   map?: { layout: DeckMapLayout };
+  /** The last rehearsal's time on each slide, for pacing the real show. */
+  rehearsal?: DeckRehearsal;
+}
+
+export interface DeckRehearsal {
+  /** When it was rehearsed (ISO time). */
+  at: string;
+  /** Milliseconds on each slide, by slide id. */
+  slides: Record<string, number>;
+  /** How long the talk should be, when the presenter said. */
+  targetMinutes?: number;
 }
 
 export type DeckStageShapeId = 'single' | 'wall' | 'two' | 'three' | 'wings' | 'confidence';

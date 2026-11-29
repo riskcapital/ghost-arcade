@@ -9,7 +9,7 @@
   import { onDestroy } from 'svelte';
   import { project } from '../../stores/layers';
   import { invoke, isDesktopApp, onElectronEvent } from '$lib/bridge';
-  import { advanceDeck, deckEditorLayerId, deckOfLayer, deckOverviewOf, deckStepOfLayer, presentingLayerId, setDeckOverview, setDeckStep } from '../../presenter/deckLayer';
+  import { advanceDeck, deckEditorLayerId, deckOfLayer, deckOverviewOf, deckStepOfLayer, presentingLayerId, setDeckOverview, setDeckStep, setLayerDeck } from '../../presenter/deckLayer';
   import { deckSteps, stepIndex, stepLabel } from '../../presenter/deckSteps';
   import { deckStage } from '../../presenter/deckStage';
   import { listDisplays, openStageOutputs, STAGE_SCREEN_PREFIX } from '../../presenter/deckOutputs';
@@ -17,6 +17,7 @@
   import { settings } from '../../stores/settings';
   import type { DeckTimer, PresentationDeck } from '../../presenter/deckTypes';
   import SpeakerView from './SpeakerView.svelte';
+  import { addSlideTime, clockText, paceDelta, paceText, rehearsalSummary, type RehearsalSummary } from '../../presenter/deckRehearsal';
 
   const NEXT = new Set(['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter']);
   const BACK = new Set(['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace']);
@@ -38,6 +39,57 @@
   const at = $derived(deck ? stepIndex(deck, step) + 1 : 0);
   const notes = $derived(deck?.slides[step.slide]?.notes?.trim() ?? '');
 
+  // ── Rehearsal coach ──
+  // Each slide's time is counted while rehearsing; in a show, the last
+  // rehearsal says whether the talk is on pace.
+  let rehearsing = $state(false);
+  let times: Record<string, number> = {};
+  let slideId = '';
+  let slideSince = $state(Date.now());
+  let summary = $state<RehearsalSummary | null>(null);
+  let clockNow = $state(Date.now());
+  const ticker = setInterval(() => (clockNow = Date.now()), 1000);
+  onDestroy(() => clearInterval(ticker));
+  // A new slide: the time on the last one is counted (paused time is not).
+  $effect(() => {
+    const id = deck?.slides[step.slide]?.id ?? '';
+    if (id === slideId) return;
+    const now = Date.now();
+    if (rehearsing && slideId && timer.pausedAt === null) times = addSlideTime(times, slideId, now - slideSince);
+    slideId = id;
+    slideSince = now;
+  });
+  function startRehearsal() {
+    if (!layerId || !deck) return;
+    summary = null;
+    times = {};
+    setDeckOverview(layerId, false);
+    setDeckStep(layerId, { slide: 0, build: 0 });
+    slideId = deck.slides[0]?.id ?? '';
+    slideSince = Date.now();
+    timer = { startedAt: Date.now(), pausedAt: null, pausedMs: 0 };
+    rehearsing = true;
+  }
+  function finishRehearsal() {
+    if (!layerId || !deck) return;
+    if (slideId && timer.pausedAt === null) times = addSlideTime(times, slideId, Date.now() - slideSince);
+    rehearsing = false;
+    const rehearsal = { at: new Date().toISOString(), slides: times, ...(deck.rehearsal?.targetMinutes ? { targetMinutes: deck.rehearsal.targetMinutes } : {}) };
+    const next = { ...$state.snapshot(deck), rehearsal };
+    setLayerDeck(layerId, next);
+    summary = rehearsalSummary(next, rehearsal, rehearsal.targetMinutes);
+  }
+  function setTarget(minutes: number) {
+    if (!layerId || !deck?.rehearsal) return;
+    const rehearsal = { ...deck.rehearsal, targetMinutes: minutes > 0 ? Math.round(minutes) : undefined };
+    const next = { ...$state.snapshot(deck), rehearsal };
+    setLayerDeck(layerId, next, { history: false });
+    summary = rehearsalSummary(next, rehearsal, rehearsal.targetMinutes);
+  }
+  const elapsedShow = $derived(Math.max(0, (timer.pausedAt ?? clockNow) - timer.startedAt - timer.pausedMs));
+  const pace = $derived(!deck || rehearsing ? '' : paceText(paceDelta(deck, step.slide, elapsedShow, clockNow - slideSince)));
+  const longest = $derived(summary ? Math.max(1, ...summary.slides.map((s) => s.ms)) : 1);
+
   // The layer went away (deleted, a project opened): stop presenting.
   $effect(() => {
     if (layerId && !deck) presentingLayerId.set(null);
@@ -51,6 +103,9 @@
     if (!id || !d) {
       // The show ends on a slide, not on the overview.
       if (startedFor) { setDeckOverview(startedFor, false); void endShow(); }
+      // A rehearsal left unfinished is not kept.
+      rehearsing = false;
+      summary = null;
       startedFor = null;
       return;
     }
@@ -90,7 +145,7 @@
   let sentDeck: PresentationDeck | null = null;
   $effect(() => {
     if (!monitorOpen || !deck) return;
-    const state: Record<string, unknown> = { step: $state.snapshot(step), timer: $state.snapshot(timer), overview };
+    const state: Record<string, unknown> = { step: $state.snapshot(step), timer: $state.snapshot(timer), overview, pace };
     if (sentDeck !== deck) { state.deck = $state.snapshot(deck); sentDeck = deck; }
     void invoke('speaker_view_state', state).catch(() => {});
   });
@@ -177,8 +232,40 @@
       onedit={edit}
       {overview}
       onoverview={toggleOverview}
+      {pace}
+      {rehearsing}
+      onrehearse={() => (rehearsing ? finishRehearsal() : startRehearsal())}
     />
   </div>
+  {#if summary && deck.rehearsal}
+    <div class="pm-sum" role="dialog" aria-label="How the rehearsal went">
+      <div class="pm-sum-box">
+        <header>
+          <h2>Rehearsal: {clockText(summary.totalMs)}</h2>
+          <label class="pm-target">Aim for
+            <input type="number" min="0" max="600" value={deck.rehearsal.targetMinutes ?? ''} placeholder="–" onchange={(e) => setTarget(Number((e.target as HTMLInputElement).value))} />
+            minutes</label>
+        </header>
+        <ul class="pm-advice">{#each summary.advice as line, i (i)}<li>{line}</li>{/each}</ul>
+        <ol class="pm-times">
+          {#each summary.slides as s (s.index)}
+            <li class:flag={!!s.flag}>
+              <span class="pm-n">{s.index + 1}</span>
+              <span class="pm-bar-track"><span class="pm-bar-fill" style="width:{(s.ms / longest) * 100}%"></span></span>
+              <span class="pm-t">{s.ms ? clockText(s.ms) : '–'}</span>
+              <span class="pm-f">{s.flag === 'long' ? 'Long' : s.flag === 'rushed' ? 'Too fast' : ''}</span>
+            </li>
+          {/each}
+        </ol>
+        <footer>
+          <span class="dk-muted">Kept with the presentation: in the show, the speaker view says if you are on pace.</span>
+          <span class="pm-gap"></span>
+          <button class="dk-btn" onclick={startRehearsal}>Rehearse again</button>
+          <button class="dk-btn primary" onclick={() => (summary = null)}>Done</button>
+        </footer>
+      </div>
+    </div>
+  {/if}
   {#if compact}
     <div class="pm-bar" role="status" aria-live="polite">
       <div class="pm-row">
@@ -204,6 +291,20 @@
 
 <style>
   .pm-sv.folded { display: none; }
+  .pm-sum { position: fixed; inset: 0; z-index: 210001; display: grid; place-items: center; background: rgba(4, 5, 8, 0.72); }
+  .pm-sum-box { width: min(760px, calc(100vw - 32px)); max-height: calc(100vh - 64px); display: flex; flex-direction: column; gap: 14px; padding: 20px 22px; overflow: auto; color: #d9d6d0; background: #0d0e12; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 8px; }
+  .pm-sum-box header, .pm-sum-box footer { display: flex; align-items: center; gap: 12px; }
+  .pm-sum-box h2 { flex: 1; margin: 0; color: #fff; font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .pm-target { display: flex; align-items: center; gap: 6px; color: #8f8c86; }
+  .pm-target input { width: 60px; }
+  .pm-advice { margin: 0; padding-left: 18px; color: #fff; line-height: 1.5; }
+  .pm-times { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+  .pm-times li { display: grid; grid-template-columns: 28px minmax(0, 1fr) 54px 70px; gap: 10px; align-items: center; color: #8f8c86; font-variant-numeric: tabular-nums; }
+  .pm-times li.flag { color: #fff; }
+  .pm-bar-track { height: 8px; background: rgba(255, 255, 255, 0.06); border-radius: 2px; overflow: hidden; }
+  .pm-bar-fill { display: block; height: 100%; background: var(--ga-icon, #5278ff); }
+  .pm-t { text-align: right; }
+  .pm-gap { flex: 1; }
   .pm-bar {
     position: fixed;
     left: 50%;
