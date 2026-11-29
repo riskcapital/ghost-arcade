@@ -89,6 +89,8 @@ export class StudioEngine {
   onSurfacePlan: (plan: SurfaceClipPlan) => void = () => {};
   private compositor: StudioCompositor;
   private compositionFX: StandaloneRenderer;
+  /** Effects over the whole output (Ghost Arcade Pro's shows); made the first time a set has some. */
+  private outputFX?: StandaloneRenderer;
   private raf = 0;
   private dead = false;
   private audio = new StandaloneAudio();
@@ -361,6 +363,11 @@ export class StudioEngine {
     if (!slot || slot.clipId !== clipId) return [];
     return slot.params.filter(p=>!p.NAME.startsWith('_ghost')&&!(slot.voice!==undefined&&isVoiceDrivenInput(p.NAME)));
   }
+  private newOutputFX() {
+    const fx = new StandaloneRenderer(this.compositor.canvas, this.compositor.context);
+    fx.onEffectError = (message) => this.onError(message);
+    return fx;
+  }
   /**
    * Ghost Arcade Pro's show runner: keep a surface clip's video at the timeline's media time. Far off
    * (over a quarter second, or paused), it seeks; a little off, the rate leans toward the timeline.
@@ -469,7 +476,7 @@ export class StudioEngine {
         const gesture=fluxEffect(this.flux,this.fluxGain,this.lookBeat);
         const composition=[...(show.effects||[]),...(gesture.enabled?[gesture]:[])];
         this.compositor.mappingView = this.mappingView;
-        this.compositor.render(show, inputs, this.blackout, this.testGrid || !this.hadClip, this.lookTime, audio.audioBeat, this.lookBeat, composition.some(e=>e.enabled) ? input => {this.compositionFX.setAudio(audio);return this.compositionFX.processTexture(input,composition,this.lookTime);} : undefined, surfaceInputs);
+        this.compositor.render(show, inputs, this.blackout, this.testGrid || !this.hadClip, this.lookTime, audio.audioBeat, this.lookBeat, composition.some(e=>e.enabled) ? input => {this.compositionFX.setAudio(audio);return this.compositionFX.processTexture(input,composition,this.lookTime);} : undefined, surfaceInputs, show.outputEffects?.some(e=>e.enabled) ? input => {const fx=this.outputFX??=this.newOutputFX();fx.setAudio(audio);return fx.processTexture(input,show.outputEffects!,this.lookTime);} : undefined);
         this.afterFrame?.(this.compositor.canvas);
       } catch (e) {
         this.contextFailed = true;
@@ -596,6 +603,7 @@ export class StudioEngine {
     this.compositor.canvas.removeEventListener('webglcontextlost', this.contextLost);
     this.compositor.canvas.removeEventListener('webglcontextrestored', this.contextRestored);
     this.compositionFX.destroy();
+    this.outputFX?.destroy();
     this.compositor.destroy(!keepContext);
   }
 }

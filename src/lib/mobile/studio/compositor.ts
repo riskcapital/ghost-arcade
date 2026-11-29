@@ -404,7 +404,7 @@ export class StudioCompositor {
    * `surfaceInputs` holds the clips surfaces play by themselves: a picture, or null while it loads
    * (the surface stays dark). A surface whose clip is not in it shows its deck source.
    */
-  render(show: Show, inputs: (TextureInput | null)[], blackout = false, testGrid = false, time = 0, audio = 0, transportBeat = time * show.bpm / 60, postProcess?: (input:TextureInput)=>TextureInput, surfaceInputs?: ReadonlyMap<string, TextureInput | null>) {
+  render(show: Show, inputs: (TextureInput | null)[], blackout = false, testGrid = false, time = 0, audio = 0, transportBeat = time * show.bpm / 60, postProcess?: (input:TextureInput)=>TextureInput, surfaceInputs?: ReadonlyMap<string, TextureInput | null>, outputProcess?: (input: TextureInput) => TextureInput) {
     const g = this.gl;
     if (show.dualDeck && this.targets.length === 2) {
       for (let i = 0; i < 8; i++) this.targets.push({ texture: this.texture(), frame: g.createFramebuffer()! });
@@ -516,7 +516,8 @@ export class StudioCompositor {
     // straight to the screen, as they always did.
     // A show's output correction (Ghost Arcade Pro) needs the whole picture first, so it draws there too.
     const corrected = !testGrid && show.output ? this.outputPassFor() : null;
-    const stage = (mapped && !testGrid && show.surfaces.some((s) => s.enabled && blendCode(s.blend) !== 0)) || corrected ? this.stageTarget() : undefined;
+    const whole = !testGrid && outputProcess ? outputProcess : undefined;
+    const stage = (mapped && !testGrid && show.surfaces.some((s) => s.enabled && blendCode(s.blend) !== 0)) || corrected || whole ? this.stageTarget() : undefined;
     g.bindFramebuffer(g.FRAMEBUFFER, stage?.frame ?? null);
     if (stage) g.clear(g.COLOR_BUFFER_BIT);
     if (!mapped) this.draw(mixTexture, this.sources[0], -1, outputGain, undefined, testGrid);
@@ -604,10 +605,14 @@ export class StudioCompositor {
         g.blendFuncSeparate(g.SRC_ALPHA, g.ONE_MINUS_SRC_ALPHA, g.ONE, g.ONE_MINUS_SRC_ALPHA);
       }
     if (stage) {
-      g.bindFramebuffer(g.FRAMEBUFFER, null);
       g.disable(g.BLEND);
-      if (corrected && show.output) corrected.draw(stage.texture, show.output, this.width, this.height);
-      else this.draw(stage.texture, this.sources[0], -1, 1);
+      // Output effects (Ghost Arcade Pro) take the whole stage, then the correction.
+      const picture = whole ? whole({ texture: stage.texture, width: this.width, height: this.height }).texture : stage.texture;
+      g.bindFramebuffer(g.FRAMEBUFFER, null);
+      g.viewport(0, 0, this.width, this.height);
+      g.disable(g.BLEND);
+      if (corrected && show.output) corrected.draw(picture, show.output, this.width, this.height);
+      else this.draw(picture, this.sources[0], -1, 1);
     }
     g.disable(g.BLEND);
 

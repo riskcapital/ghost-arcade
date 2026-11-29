@@ -12,9 +12,13 @@ import {
 } from '../../../../ipadShow/ipadShowSchema';
 import type { MobileShader } from '../../../standaloneShaderList';
 import type { BlendMode } from '../../blendModes';
-import { cornerPoints, defaultShow, type Clip, type Point, type Show, type Surface } from '../../model';
+import { cornerPoints, defaultShow, type Clip, type EffectChain, type Point, type Show, type Surface } from '../../model';
+import { MOBILE_EFFECTS } from '../../../standaloneEffects';
 import type { SurfaceMask } from '../../mapping/masks';
 import { normalizeShowOutput } from '../../outputPass';
+
+/** An effect type the iPad has (desktop and iPad effects share their names). */
+const effectHere = (type: string) => MOBILE_EFFECTS.some((d) => d.type === type && !d.internal);
 
 export type ImportContext = {
   tier: IpadTier;
@@ -183,7 +187,12 @@ export function importShow(opened: { manifest: IpadShowManifest; show: IpadShow;
   // Desktop features left out of the iPad's renderer for now.
   // The output's turn, corners, grade and edge blend run on the iPad (outputPass.ts); a mesh warp
   // inside the corners does not (the schema keeps only the corners).
-  if (show.output.effects?.length) own.push(item('show.left-out', 'not-on-ipad', 'Output effects', { values: { count: show.output.effects.length } }));
+  // Output effects the iPad has (the same names as the desktop's) run over the whole output.
+  const outputEffects: EffectChain = (show.output.effects ?? []).filter((e) => effectHere(e.type)).map((e, n) => ({ id: `out-${n}`, type: e.type, enabled: e.enabled, params: { ...e.params }, ...(e.opacity !== undefined ? { opacity: e.opacity } : {}) }));
+  const outputMissing = (show.output.effects?.length ?? 0) - outputEffects.length;
+  if (outputMissing > 0) own.push(item('show.left-out', 'not-on-ipad', 'Output effects', { values: { count: outputMissing } }));
+  const pictureEffects = show.presets.reduce((n, p) => n + p.states.filter((st) => st.effects?.length).length, 0);
+  if (pictureEffects) own.push(item('show.left-out', 'not-on-ipad', 'Effects on a picture', { values: { count: pictureEffects } }));
 
   const set: Show = {
     ...base,
@@ -194,6 +203,7 @@ export function importShow(opened: { manifest: IpadShowManifest; show: IpadShow;
     mapping: true,
     showId: manifest.id,
     ...(outputOf(show) ? { output: outputOf(show) } : {}),
+    ...(outputEffects.length ? { outputEffects } : {}),
     // The tempo chip and the audio-reactive visuals start at the show's tempo.
     ...(show.programs[0]?.tempo ? { bpm: Math.round(show.programs[0].tempo.segments[0].bpm) } : {}),
   };

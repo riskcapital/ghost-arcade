@@ -113,6 +113,8 @@ export type Show = {
   showId?: string;
   /** The projector's turn, warp, grade and edge blend from a desktop show (Ghost Arcade Pro). */
   output?: ShowOutput;
+  /** Effects over the whole output, after the surfaces, from a desktop show (Ghost Arcade Pro). */
+  outputEffects?: EffectChain;
 };
 export const uid = () => crypto.randomUUID();
 export const clamp = (v: number, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, Number.isFinite(v) ? v : lo));
@@ -381,6 +383,7 @@ function normalizeStored(raw: unknown): Show {
     mapping: !!r.mapping,
     paint: normalizePaint(r.paint),
     ...(EDITION === 'ipad-pro' && normalizeShowOutput(r.output) ? { output: normalizeShowOutput(r.output) } : {}),
+    ...(EDITION === 'ipad-pro' && normalizeEffects(r.outputEffects).length ? { outputEffects: normalizeEffects(r.outputEffects) } : {}),
     ...(EDITION === 'ipad-pro' && typeof r.showId === 'string' && /^[A-Za-z0-9._:-]{1,160}$/.test(r.showId) ? { showId: r.showId } : {}),
     ...(stageId(r.stage) && r.mapping ? { stage: stageId(r.stage) } : {}),
   };

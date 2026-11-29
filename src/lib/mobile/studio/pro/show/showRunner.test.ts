@@ -108,6 +108,14 @@ describe('show runner', () => {
     expect(imported.report.some((r) => r.subject === 'Output warp and colour')).toBe(false);
   });
 
+  it('runs the output effects this iPad has and reports the rest', () => {
+    const o = opened();
+    o.show.output.effects = [{ type: 'vignette', enabled: true, params: { amount: 0.5 } }, { type: 'nonesuch', enabled: true, params: {} }];
+    const { set, imported } = importShow(o, ctx);
+    expect(set.outputEffects).toEqual([{ id: 'out-0', type: 'vignette', enabled: true, params: { amount: 0.5 } }]);
+    expect(imported.report).toContainEqual(expect.objectContaining({ code: 'show.left-out', subject: 'Output effects', values: { count: 1 } }));
+  });
+
   it('counts bars and beats as the desktop does', () => {
     const tempo = { offset: 0, segments: [{ bar: 1, bpm: 120, beatsPerBar: 4, beatUnit: 4 }] };
     expect(barBeatLabel(tempo, 0)).toBe('1.1.1');
