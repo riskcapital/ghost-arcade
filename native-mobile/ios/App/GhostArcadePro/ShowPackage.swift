@@ -313,7 +313,15 @@ public final class ShowPackagePlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPic
         observer = NotificationCenter.default.addObserver(forName: ShowInbox.arrived, object: nil, queue: .main) { [weak self] _ in
             self?.notifyListeners("showArrived", data: [:], retainUntilConsumed: true)
         }
+        // Apple Pencil double-tap and squeeze, for the canvas tools.
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, let view = self.bridge?.webView else { return }
+            let pencil = ProPencil { [weak self] kind in self?.notifyListeners("pencil", data: ["kind": kind]) }
+            self.pencil = pencil
+            view.addInteraction(pencil.interaction)
+        }
     }
+    private var pencil: ProPencil?
     deinit { if let observer = observer { NotificationCenter.default.removeObserver(observer) } }
 
     private func describe(_ url: URL) -> [String: Any] {
@@ -401,4 +409,29 @@ public final class ShowPackagePlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPic
 /// Whether Ghost Arcade Pro hides the status bar (Settings → Screen); the bridge view controller reads it.
 enum ProStatusBar {
     static var hidden = false
+}
+
+/// Apple Pencil's double-tap (2nd generation, Pro) and squeeze (Pro): the web layer switches canvas
+/// tools. A double-tap the person set to Ignore in Settings → Apple Pencil does nothing.
+final class ProPencil: NSObject, UIPencilInteractionDelegate {
+    let interaction = UIPencilInteraction()
+    private let send: (String) -> Void
+    init(send: @escaping (String) -> Void) {
+        self.send = send
+        super.init()
+        interaction.delegate = self
+    }
+    private var ignored: Bool { UIPencilInteraction.preferredTapAction == .ignore }
+    // iPadOS 17.4 and earlier.
+    func pencilInteractionDidTap(_ interaction: UIPencilInteraction) {
+        if !ignored { send("tap") }
+    }
+    @available(iOS 17.5, *)
+    func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveTap tap: UIPencilInteraction.Tap) {
+        if !ignored { send("tap") }
+    }
+    @available(iOS 17.5, *)
+    func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
+        if squeeze.phase == .ended && UIPencilInteraction.preferredSqueezeAction != .ignore { send("squeeze") }
+    }
 }

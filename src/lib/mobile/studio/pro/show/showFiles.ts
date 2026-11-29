@@ -153,3 +153,10 @@ function containerUnitFix(): number {
 export async function setStatusBarHidden(hidden: boolean) {
   if (native()) await call('statusBar', { hidden }).catch(() => undefined);
 }
+
+/** Apple Pencil double-tap or squeeze (the app only). */
+export async function onPencil(cb: (kind: 'tap' | 'squeeze') => void): Promise<() => void> {
+  if (!native()) return () => {};
+  const handle = await listen('pencil', (d: { kind?: string }) => cb(d?.kind === 'squeeze' ? 'squeeze' : 'tap'));
+  return () => handle.remove();
+}

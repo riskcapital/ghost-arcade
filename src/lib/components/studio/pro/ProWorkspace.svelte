@@ -31,7 +31,8 @@
   import ProShow from './ProShow.svelte';
   import ProShowOpen from './ProShowOpen.svelte';
   import { showSession as ss } from '../../../mobile/studio/pro/show/showSession.svelte';
-  import { onShowArrived, pickShow, useBlob } from '../../../mobile/studio/pro/show/showFiles';
+  import { onPencil, onShowArrived, pickShow, useBlob } from '../../../mobile/studio/pro/show/showFiles';
+  import { pencilSwitch, type CanvasTool } from '../../../mobile/studio/pro/proPencil';
   import { samplePackage } from '../../../ipadShow/sampleShow';
   import { touchSliders } from '../../../mobile/studio/touchSliders';
   import { secondFingerTaps } from '../../../mobile/studio/secondFingerTaps';
@@ -107,13 +108,26 @@
   }
   async function openShowFile() { try { if (await pickShow()) await showWaiting(); } catch (e) { a.flash(e instanceof Error ? e.message : 'The file could not be opened.'); } }
   async function openSample() { useBlob(new Blob([(await samplePackage()) as BlobPart]), 'Harbour Hall Sample.ghostshow'); await showWaiting(); }
+  // Apple Pencil double-tap or squeeze in Map: the canvas tool in use and the one before it trade places.
+  const canvasTool = $derived<CanvasTool>(s.mapDraw ? 'draw' : s.mapMulti ? 'multi' : 'points');
+  let toolNow: CanvasTool = 'points';
+  let toolBefore: CanvasTool | null = null;
+  $effect(() => { const t = canvasTool; if (t !== toolNow) { toolBefore = toolNow; toolNow = t; } });
+  function pencilTool() {
+    if (view !== 'map' || ss.locked) return;
+    const next = pencilSwitch(canvasTool, toolBefore);
+    a.setMulti(next === 'multi');
+    a.setDraw(next === 'draw');
+  }
   onMount(() => {
     let stop = () => {};
+    let stopPencil = () => {};
+    void onPencil(pencilTool).then((f) => (stopPencil = f));
     void onShowArrived(() => void showWaiting()).then((f) => (stop = f));
     void showWaiting();
     void ss.refresh();
     void ss.resume(s.show);
-    return () => stop();
+    return () => { stop(); stopPencil(); };
   });
   // A rotation, or a Split View resize into another size class, closes what floats.
   let shape = '';
