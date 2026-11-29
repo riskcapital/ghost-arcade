@@ -6654,6 +6654,8 @@ export class NativeRendererSync {
   private nativeGraphRouteFailures = 0;
   private nativeGraphRouteSuppressedFailures = 0;
   private nativeGraphRouteLastFailure: string | null = null;
+  /** The last reason the composition effects graph could not be built, reported once. */
+  private compositeFxReportedFailure: string | null = null;
   private nativeBlockedLayerCount = 0;
   private nativeBlockedEffectLayerCount = 0;
   private nativeBlockedSourceLayerCount = 0;
@@ -9524,7 +9526,15 @@ export class NativeRendererSync {
         type: 'queue_compute_graph',
         ...(graph.config as unknown as Record<string, unknown>),
       } as RendererCommand;
-    } catch {
+    } catch (err) {
+      // Every composition effect is off this frame: say why, once per reason.
+      const message = err instanceof Error ? err.message : String(err);
+      this.nativeGraphRouteFailures += 1;
+      this.nativeGraphRouteLastFailure = `composite-fx:${message}`.slice(0, 240);
+      if (this.compositeFxReportedFailure !== message) {
+        this.compositeFxReportedFailure = message;
+        console.warn(`[NativeRendererSync] composition effects are off: their graph could not be built (${message})`, err);
+      }
       return noChain();
     }
   }
