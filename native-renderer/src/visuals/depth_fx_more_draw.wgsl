@@ -319,46 +319,201 @@ fn fur_point(base: vec2<f32>, dir: vec2<f32>, len: f32, t: f32, pull: vec2<f32>,
 }
 
 // ---------------------------------------------------------------- Overgrowth
-// p2 leaves, p3 blossoms, p5 body outline.
-fn cell_age(c: vec2<i32>) -> f32 { return f32(grow_a[gidx(c)] & 255u); }
+// p2 leaves, p3 blossoms, p5 body outline, p6 stem thickness.
+@group(0) @binding(7) var<storage, read> vine_pts: array<vec4<f32>>;
+const VP: u32 = 48u;
 
-@fragment fn fs_growth(in: FullOut) -> @location(0) vec4<f32> {
-    let pd = out_to_depth(in.uv) * 0.5;
-    let base = vec2<i32>(floor(pd - 0.5));
-    let f = fract(pd - 0.5);
-    let a00 = step(0.5, cell_age(base)); let a10 = step(0.5, cell_age(base + vec2<i32>(1, 0)));
-    let a01 = step(0.5, cell_age(base + vec2<i32>(0, 1))); let a11 = step(0.5, cell_age(base + vec2<i32>(1, 1)));
-    let cover = mix(mix(a00, a10, f.x), mix(a01, a11, f.x), f.y);
-    let vine = smoothstep(0.3, 0.6, cover);
-    let age = cell_age(vec2<i32>(floor(pd)));
-    var col = mix(pal_fringe() * 1.2, pal_mid() * 0.7, clamp(age / 90.0, 0.0, 1.0)) * vine;
-    // Leaves and blossoms sit on a few older cells.
-    let ci = vec2<i32>(floor(pd));
-    for (var dy = -3; dy <= 3; dy++) { for (var dx = -3; dx <= 3; dx++) {
-        let c = ci + vec2<i32>(dx, dy);
-        let v = grow_a[gidx(c)];
-        let ag = f32(v & 255u);
-        if (ag < 1.0) { continue; }
-        let hh = hash(u32(c.x) * 7919u + u32(c.y) * 104729u);
-        let rel = pd - (vec2<f32>(c) + 0.5);
-        if (hh < 0.05 * p(2u) && ag > 25.0) {
-            let ang = hh * 125.0;
-            let rr = vec2<f32>(rel.x * cos(ang) - rel.y * sin(ang), rel.x * sin(ang) + rel.y * cos(ang));
-            let grow = clamp((ag - 25.0) / 60.0, 0.0, 1.0);
-            let leaf = length(rr / vec2<f32>(3.2, 1.3) / max(grow, 0.05) - vec2<f32>(0.8, 0.0));
-            if (leaf < 1.0) { col = mix(col, mix(pal_mid(), pal_fringe(), 0.25) * (1.0 - leaf * 0.4), 0.9); }
-        } else if (hh > 1.0 - 0.012 * p(3u) && ag > 90.0) {
-            let grow = clamp((ag - 90.0) / 80.0, 0.0, 1.0);
-            let d = length(rel) / (2.6 * grow + 0.01);
-            let th = atan2(rel.y, rel.x);
-            let petal = 0.55 + 0.45 * abs(cos(th * 2.5));
-            if (d < petal) { col = mix(pal_extra() * 1.3, pal_fringe() * 1.5, smoothstep(0.35, 0.0, d)); }
-        }
-    } }
-    let m = depth_soft(out_to_depth(in.uv), 1.5).x;
-    let rim = clamp((m - depth_soft(out_to_depth(in.uv), 6.0).x) * 3.0, 0.0, 1.0);
-    col += pal_mid() * rim * 0.4 * p(5u) + pal_core() * m * 0.6 * p(5u);
-    return finish(col * 1.2);
+struct VineOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) local: vec2<f32>,
+    @location(1) @interpolate(flat) info: vec4<f32>,
+};
+
+fn vine_hidden() -> VineOut {
+    var o: VineOut;
+    o.pos = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+    o.local = vec2<f32>(0.0);
+    o.info = vec4<f32>(0.0);
+    return o;
+}
+
+fn vine_count(v: u32) -> u32 { return u32(parts[v * 2u].w); }
+fn vine_pt(v: u32, i: u32) -> vec4<f32> { return vine_pts[v * VP + i]; }
+fn grow_in(birth: f32, secs: f32) -> f32 { return clamp((time() - birth) / secs, 0.0, 1.0); }
+
+// A quad from a to b (output pixels), half width w, extended by w at both ends.
+fn vine_quad(vi: u32, a: vec2<f32>, b: vec2<f32>, w: f32) -> vec4<f32> {
+    let d = b - a;
+    let len = max(length(d), 1e-3);
+    let t = d / len;
+    let n = vec2<f32>(-t.y, t.x);
+    let k = corner(vi);
+    let along = select(a - t * w * 0.5, b + t * w * 0.5, k.x > 0.0);
+    return vec4<f32>(along + n * k.y * w, k.x, k.y);
+}
+
+@vertex fn vs_stem(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VineOut {
+    let v = ii / VP;
+    let i = ii % VP;
+    if (v >= part_count()) { return vine_hidden(); }
+    let count = vine_count(v);
+    if (i + 1u >= count) { return vine_hidden(); }
+    let pa = vine_pt(v, i);
+    let pb = vine_pt(v, i + 1u);
+    let a = depth_to_out(pa.xy) * out_size();
+    let b = depth_to_out(pb.xy) * out_size();
+    let taper = 1.0 - f32(i) / f32(VP);
+    let w = p(6u) * depth_px_scale() * (0.35 + 1.1 * taper) * mix(0.3, 1.0, grow_in(pb.w, 0.6));
+    let q = vine_quad(vi, a, b, w);
+    var o: VineOut;
+    o.pos = vec4<f32>(uv_to_clip(q.xy / out_size()), 0.0, 1.0);
+    o.local = vec2<f32>(q.z, q.w);
+    o.info = vec4<f32>(1.0 - grow_in(pb.w, 5.0), parts[v * 2u + 1u].y, 0.0, 0.0);
+    return o;
+}
+
+@fragment fn fs_stem(in: VineOut) -> @location(0) vec4<f32> {
+    let x = in.local.y;
+    let round = sqrt(max(1.0 - x * x, 0.0));
+    let young = in.info.x;
+    var col = mix(pal_mid() * 0.55, mix(pal_mid(), pal_fringe(), 0.6), young);
+    col *= 0.45 + 0.75 * round + 0.25 * smoothstep(0.2, -0.6, x);
+    col = mix(col, pal_core() * 1.5, smoothstep(0.7, 1.0, abs(x)));
+    let a = smoothstep(1.0, 0.85, abs(x));
+    return vec4<f32>(tone(col * 1.5) * a, a);
+}
+
+// Leaves on every third point, alternating sides.
+@vertex fn vs_leaf(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VineOut {
+    let v = ii / VP;
+    let i = ii % VP;
+    if (v >= part_count()) { return vine_hidden(); }
+    let count = vine_count(v);
+    let h = hash(v * 7919u + i * 104729u);
+    if (i < 1u || i + 2u >= count || i % 3u != 1u || h > 0.9 * min(p(2u), 1.11)) { return vine_hidden(); }
+    let at = vine_pt(v, i);
+    let tang = normalize(vine_pt(v, i + 1u).xy - vine_pt(v, i - 1u).xy + vec2<f32>(1e-4, 0.0));
+    let side = select(-1.0, 1.0, (i / 3u) % 2u == 0u);
+    let ang = atan2(tang.y, tang.x) + side * (0.85 + h * 0.4);
+    let dir = vec2<f32>(cos(ang), sin(ang));
+    let nrm = vec2<f32>(-dir.y, dir.x);
+    let grow = grow_in(at.w, 1.6);
+    let size = (7.0 + h * 6.0) * max(p(2u), 0.4) * depth_px_scale() * grow;
+    if (size < 0.5) { return vine_hidden(); }
+    // Local leaf space: u along the leaf (petiole at -0.15), v across.
+    var uvs = array<vec2<f32>, 6>(vec2<f32>(-0.15, -0.6), vec2<f32>(1.05, -0.6), vec2<f32>(1.05, 0.6),
+        vec2<f32>(-0.15, -0.6), vec2<f32>(1.05, 0.6), vec2<f32>(-0.15, 0.6));
+    let l = uvs[vi % 6u];
+    let base = depth_to_out(at.xy) * out_size();
+    let pix = base + dir * (l.x + 0.15) * size + nrm * l.y * size;
+    var o: VineOut;
+    o.pos = vec4<f32>(uv_to_clip(pix / out_size()), 0.0, 1.0);
+    o.local = vec2<f32>(l.x, l.y * side);
+    o.info = vec4<f32>(h, side, 1.0 - grow_in(at.w, 6.0), 0.0);
+    return o;
+}
+
+@fragment fn fs_leaf(in: VineOut) -> @location(0) vec4<f32> {
+    let u = in.local.x;
+    let v = in.local.y;
+    let h = in.info.x;
+    // Petiole.
+    if (u < 0.0) {
+        let a = smoothstep(0.05, 0.03, abs(v));
+        return vec4<f32>(tone(pal_mid() * 0.9) * a, a);
+    }
+    // An ivy-like leaf: a heart at the base, a pointed tip.
+    let uc = clamp(u, 0.0, 1.0);
+    var half = 0.5 * pow(sin(3.14159 * uc), 0.7) * (1.0 - 0.3 * uc) + 0.12 * pow(1.0 - uc, 3.0) * (1.0 - smoothstep(0.0, 0.08, uc));
+    half = half * (1.0 + 0.08 * sin(uc * 14.0 + h * 20.0));
+    let d = abs(v) - half;
+    let aa = fwidth(d) + 1e-4;
+    let a = smoothstep(aa, -aa, d) * step(u, 1.0);
+    if (a <= 0.0) { discard; }
+    let young = in.info.z;
+    var col = mix(pal_mid(), mix(pal_mid(), pal_fringe(), 0.55), young * 0.7 + h * 0.25);
+    // Folded along the midrib, darker at the base and the rim, with veins.
+    col *= select(0.78, 1.0, v > 0.0);
+    col *= 0.7 + 0.4 * uc;
+    let midrib = smoothstep(0.03, 0.0, abs(v)) * (1.0 - uc * 0.6);
+    let side_veins = smoothstep(0.08, 0.0, abs(fract(uc * 6.0 - abs(v) * 3.5) - 0.5) - 0.42) * smoothstep(0.0, 0.1, abs(v));
+    col = mix(col, mix(pal_mid(), pal_fringe(), 0.7), clamp(midrib * 0.8 + side_veins * 0.35, 0.0, 1.0));
+    col = mix(col, pal_core() * 2.0, smoothstep(-0.06, 0.0, d) * 0.6);
+    return vec4<f32>(tone(col * 1.35) * a, a);
+}
+
+// Curling tendrils, opposite some leaves.
+@vertex fn vs_tendril(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VineOut {
+    let v = ii / VP;
+    let i = ii % VP;
+    if (v >= part_count()) { return vine_hidden(); }
+    let count = vine_count(v);
+    let h = hash(v * 31u + i * 7907u);
+    if (i < 2u || i + 2u >= count || i % 7u != 4u || h > 0.6) { return vine_hidden(); }
+    let at = vine_pt(v, i);
+    let size = 7.0 * depth_px_scale() * grow_in(at.w, 2.0);
+    let k = corner(vi);
+    let pix = depth_to_out(at.xy) * out_size() + k * size;
+    var o: VineOut;
+    o.pos = vec4<f32>(uv_to_clip(pix / out_size()), 0.0, 1.0);
+    o.local = k;
+    o.info = vec4<f32>(h, 0.0, 0.0, 0.0);
+    return o;
+}
+
+@fragment fn fs_tendril(in: VineOut) -> @location(0) vec4<f32> {
+    let p2 = in.local - vec2<f32>(0.3, 0.0);
+    let r = length(p2);
+    var th = atan2(p2.y, p2.x);
+    if (th < 0.0) { th += 6.2831853; }
+    var best = 1.0;
+    for (var n = 0; n < 3; n++) {
+        let tt = th + 6.2831853 * f32(n);
+        let rr = 0.06 + 0.11 * tt / 6.2831853;
+        if (tt < 6.2831853 * 2.6) { best = min(best, abs(r - rr)); }
+    }
+    let a = smoothstep(0.05, 0.02, best) * smoothstep(0.75, 0.6, r);
+    if (a <= 0.0) { discard; }
+    return vec4<f32>(tone(mix(pal_mid(), pal_fringe(), 0.4) * 1.2) * a, a);
+}
+
+// Blossoms on some fully grown vines.
+@vertex fn vs_blossom(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VineOut {
+    let v = ii;
+    if (v >= part_count()) { return vine_hidden(); }
+    let count = vine_count(v);
+    let h = hash(v * 6151u + 7u);
+    if (count < VP || h > 0.3 * p(3u)) { return vine_hidden(); }
+    let at = vine_pt(v, count - 1u);
+    let size = (6.0 + h * 10.0) * depth_px_scale() * grow_in(at.w + 1.0, 2.5);
+    let k = corner(vi);
+    let pix = depth_to_out(at.xy) * out_size() + k * size;
+    var o: VineOut;
+    o.pos = vec4<f32>(uv_to_clip(pix / out_size()), 0.0, 1.0);
+    o.local = k;
+    o.info = vec4<f32>(h, 0.0, 0.0, 0.0);
+    return o;
+}
+
+@fragment fn fs_blossom(in: VineOut) -> @location(0) vec4<f32> {
+    let r = length(in.local);
+    let th = atan2(in.local.y, in.local.x) + in.info.x * 6.28;
+    let petal = 0.45 + 0.55 * pow(abs(cos(th * 2.5)), 0.6);
+    if (r > petal) { discard; }
+    let t = r / petal;
+    var col = mix(pal_extra() * 1.2, mix(pal_extra(), pal_fringe(), 0.6), t * t);
+    col = mix(col, pal_fringe() * 1.6, smoothstep(0.25, 0.1, r));
+    let a = smoothstep(1.0, 0.9, t);
+    return vec4<f32>(tone(col * 1.3) * a, a);
+}
+
+// Under the vines: the body as a faint shape.
+@fragment fn fs_vine_ground(in: FullOut) -> @location(0) vec4<f32> {
+    let pd = out_to_depth(in.uv);
+    let m = depth_soft(pd, 1.5).x;
+    let rim = clamp((m - depth_soft(pd, 6.0).x) * 3.0, 0.0, 1.0);
+    let col = pal_mid() * rim * 0.35 * p(5u) + pal_core() * m * 0.8 * p(5u);
+    return finish(col);
 }
 
 // ---------------------------------------------------------------- Hex Field

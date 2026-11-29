@@ -23,7 +23,7 @@
 //! - `water`   Ripple Pool: movement ripples a reflective water surface
 //! - `garden`  Bloom Garden: flowers open wherever you move
 //! - `fur`     Fur: strands grow out of the body and ruffle as you move
-//! - `growth`  Overgrowth: vines creep over the body with leaves and blossoms
+//! - `growth`  Overgrowth: vines grow over the body as stems with leaves, tendrils and blossoms
 //! - `hex`     Hex Field: a faceted hex grid lit by depth and motion
 //!
 //! Uniform layout (128 floats): 0-3 size/time/dt, 4-7 data rect, 8 mid,
@@ -75,6 +75,8 @@ const STARS: u32 = 512;
 const ECHO_CELLS: u32 = 320 * 240;
 const SWARM: u32 = 24_576;
 const FLOWERS: u32 = 1_536;
+const VINES: u32 = 384;
+const VINE_POINTS: u64 = 48;
 
 const SIM_W: u32 = 512;
 const SIM_H: u32 = 384;
@@ -769,26 +771,35 @@ impl App {
             Look::Growth => {
                 u[24] = f(params, "growthSpeed", 0.0, 4.0, 1.0);
                 u[25] = f(params, "growthSprout", 0.0, 4.0, 1.0);
-                u[26] = f(params, "growthLeaves", 0.0, 3.0, 1.0);
-                u[27] = f(params, "growthBlossoms", 0.0, 4.0, 1.0);
+                u[26] = f(params, "growthLeaves", 0.0, 2.0, 1.0);
+                u[27] = f(params, "growthBlossoms", 0.0, 3.3, 1.0);
                 u[28] = f(params, "growthWither", 0.0, 4.0, 1.0);
                 u[29] = f(params, "growthOutline", 0.0, 2.0, 0.6);
-                let cells = ECHO_CELLS as u64;
-                buffers.push(storage("grow-a", cells * 4));
-                buffers.push(storage("grow-b", cells * 4));
-                let w = |b: u32, n: &str| buffer_binding(b, &id(n), NativeComputeBufferBindingKind::StorageReadWrite);
+                u[30] = f(params, "growthThickness", 0.3, 3.0, 1.0);
+                u[31] = f(params, "growthCurl", 0.0, 3.0, 1.0);
+                u[96] = VINES as f32;
+                buffers.push(storage("parts", VINES as u64 * 32));
+                buffers.push(storage("vine-pts", VINES as u64 * VINE_POINTS * 16));
+                let pts_rw = buffer_binding(7, &id("vine-pts"), NativeComputeBufferBindingKind::StorageReadWrite);
+                let pts_ro = buffer_binding(7, &id("vine-pts"), NativeComputeBufferBindingKind::StorageRead);
                 if dt > 0.0 {
-                    passes.push(compute(shader(SHADER_MORE_SIM), "cs_grow_ab",
-                        vec![uniform_binding.clone(), depth_binding.clone(), w(5, "grow-a"), w(6, "grow-b")], ECHO_CELLS));
-                    passes.push(compute(shader(SHADER_MORE_SIM), "cs_grow_ba",
-                        vec![uniform_binding.clone(), w(5, "grow-a"), w(6, "grow-b")], ECHO_CELLS));
+                    passes.push(compute(shader(SHADER_MORE_SIM), "cs_vines",
+                        vec![uniform_binding.clone(), depth_binding.clone(), parts_rw.clone(), pts_rw], VINES));
                 }
                 renders.push(render_plan(
-                    "depth-fx-growth".to_string(), shader(SHADER_MORE_DRAW), "vs_full", "fs_growth", target(), true,
+                    "depth-fx-vine-ground".to_string(), shader(SHADER_MORE_DRAW), "vs_full", "fs_vine_ground", target(), true,
                     NativeComputeGraphRenderBlend::Replace, 3, 1,
-                    vec![uniform_binding.clone(), depth_binding.clone(),
-                        buffer_binding(5, &id("grow-a"), NativeComputeBufferBindingKind::StorageRead)],
+                    vec![uniform_binding.clone(), depth_binding.clone()],
                 ));
+                let instances = VINES * VINE_POINTS as u32;
+                for (vs, fs, n) in [("vs_stem", "fs_stem", instances), ("vs_tendril", "fs_tendril", instances),
+                    ("vs_leaf", "fs_leaf", instances), ("vs_blossom", "fs_blossom", VINES)] {
+                    renders.push(render_plan(
+                        format!("depth-fx-{vs}"), shader(SHADER_MORE_DRAW), vs, fs, target(), false,
+                        NativeComputeGraphRenderBlend::Alpha, 6, n,
+                        vec![uniform_binding.clone(), parts_ro.clone(), pts_ro.clone()],
+                    ));
+                }
             }
             Look::Hex => {
                 u[24] = f(params, "hexSize", 6.0, 80.0, 22.0);
