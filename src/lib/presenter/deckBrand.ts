@@ -96,6 +96,31 @@ export function paletteFromPixels(data: ArrayLike<number>, max = 5): string[] {
   return out;
 }
 
+/**
+ * The colors written in an SVG (fill, stroke, gradient stops), most used
+ * first: a vector logo's exact brand colors. Greys, white and black are left
+ * out unless there is nothing else.
+ */
+export function paletteFromSvg(svg: string, max = 5): string[] {
+  const counts = new Map<string, number>();
+  const add = (hex: string) => counts.set(hex, (counts.get(hex) ?? 0) + 1);
+  const text = String(svg ?? '');
+  for (const m of text.matchAll(/(?:fill|stroke|stop-color|color)\s*[:=]\s*["']?\s*(#[0-9a-f]{3,8}|rgba?\([^)]+\))/gi)) {
+    const v = m[1];
+    if (v.startsWith('#')) {
+      let h = v.slice(1);
+      if (h.length === 3 || h.length === 4) h = h.slice(0, 3).split('').map((c) => c + c).join('');
+      add(`#${h.slice(0, 6).toLowerCase()}`);
+    } else {
+      const n = v.match(/[\d.]+/g)?.map(Number) ?? [];
+      if (n.length >= 3) add(rgbToHex([n[0], n[1], n[2]]));
+    }
+  }
+  const all = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([hex]) => hex);
+  const colored = all.filter((hex) => { const { s, l } = hsl(hexToRgb255(hex)); return s >= 0.18 && l > 0.08 && l < 0.93; });
+  return (colored.length ? colored : all).slice(0, max);
+}
+
 /** The pixels of a picture (a data URL), small: enough for its colors. */
 export async function imagePixels(src: string, size = 72): Promise<Uint8ClampedArray | null> {
   if (typeof document === 'undefined') return null;

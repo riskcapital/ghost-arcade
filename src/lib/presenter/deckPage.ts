@@ -216,6 +216,8 @@ const PAGE_SCRIPT = String.raw`(function () {
     gl.attachShader(p, vs); gl.attachShader(p, fs);
     gl.bindAttribLocation(p, 0, 'aPos');
     gl.linkProgram(p);
+    // The program keeps what it needs; the shader objects can go.
+    gl.deleteShader(vs); gl.deleteShader(fs);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) return null;
     var u = {};
     ['uRes', 'uTime', 'uBg', 'uAccent', 'uAccent2', 'uInk', 'uIntensity', 'uVignette', 'uGrain', 'uAlpha', 'uSeeThrough', 'uOffset'].forEach(function (n) { u[n] = gl.getUniformLocation(p, n); });
@@ -255,7 +257,21 @@ const PAGE_SCRIPT = String.raw`(function () {
     gl.uniform1f(pr.u.uSeeThrough, see ? 1 : 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
-  if (gl) {
+  // Compile every background the deck uses now, a few per frame, so moving
+  // to a slide never waits on a compile.
+  function precompile() {
+    if (!gl) return;
+    var keys = ['__solid'].concat(Object.keys(GLSL.shaders || {}));
+    (function next() {
+      for (var n = 0; n < 2 && keys.length; n++) program(keys.shift());
+      if (keys.length) requestAnimationFrame(next);
+    })();
+  }
+  // A lost GPU context (driver reset, sleep) comes back with nothing in it.
+  canvas.addEventListener('webglcontextlost', function (e) { e.preventDefault(); });
+  canvas.addEventListener('webglcontextrestored', function () { programs = {}; setupQuad(); precompile(); });
+  function setupQuad() {
+    if (!gl) return;
     quad = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, quad);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
@@ -264,6 +280,8 @@ const PAGE_SCRIPT = String.raw`(function () {
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   }
+  setupQuad();
+  precompile();
 
   // ── Text ──────────────────────────────────────────────────────────────
   function gradientOn(node) {
@@ -332,11 +350,18 @@ const PAGE_SCRIPT = String.raw`(function () {
     var all = []; series.forEach(function (s) { s.values.forEach(function (v) { all.push(Number(v) || 0); }); });
     var type = el.chartType || 'column';
     var draw;
+    if (!n || !series.length) {
+      label(W / 2, H / 2, 'No data yet', 3, muted);
+      return { draw: function () {}, count: 0 };
+    }
 
     if (type === 'column' || type === 'bar') {
       var stacked = !!el.stacked && m > 1;
       var totals = labels.map(function (_l, i) { return series.reduce(function (a, s) { return a + Math.max(0, Number(s.values[i]) || 0); }, 0); });
       var max = Math.max(1e-9, stacked ? Math.max.apply(null, totals) : Math.max.apply(null, all.concat([0])));
+      // Below zero (side by side only): the axis moves up to make room.
+      var minV = stacked ? 0 : Math.min(0, Math.min.apply(null, all.concat([0])));
+      var span = max - minV;
       var horizontal = type === 'bar';
       var padTop = 5 * U, padBottom = horizontal ? 0 : 5 * U, padLeft = horizontal ? 0 : 0;
       var bars = [], values = [];
@@ -350,7 +375,7 @@ const PAGE_SCRIPT = String.raw`(function () {
         else label(i * band + band / 2, H - padBottom + 3.4 * U, lab, 2.2, muted);
         var acc = 0;
         series.forEach(function (s, k) {
-          var v = Math.max(0, Number(s.values[i]) || 0);
+          var v = stacked ? Math.max(0, Number(s.values[i]) || 0) : (Number(s.values[i]) || 0);
           var rect = svgEl('rect', { rx: Math.min(bw / 2, 0.8 * U), fill: 'url(#' + gid + k + ')', opacity: dim(i) }, svg);
           if (hi === i) rect.setAttribute('filter', 'url(#' + gid + 'glow)');
           bars.push({ rect: rect, i: i, k: k, v: v, base: acc });
@@ -359,31 +384,44 @@ const PAGE_SCRIPT = String.raw`(function () {
         if (el.showValues !== false) {
           var vt = label(0, 0, '', 2.5, ink, horizontal ? 'start' : 'middle', 700);
           vt.setAttribute('opacity', dim(i));
-          values.push({ t: vt, i: i, v: stacked ? totals[i] : Math.max.apply(null, series.map(function (s) { return Number(s.values[i]) || 0; })) });
+          // The value over the group: its tallest bar, or its lowest when all are below zero.
+          var groupVals = series.map(function (s) { return Number(s.values[i]) || 0; });
+          var top = Math.max.apply(null, groupVals);
+          values.push({ t: vt, i: i, v: stacked ? totals[i] : (top < 0 ? Math.min.apply(null, groupVals) : top) });
         }
       });
       var plot = horizontal ? W * 0.86 : H - padTop - padBottom;
+      // Where zero sits along the value axis.
+      var zero = -minV / span * plot;
+      if (minV < 0) {
+        svgEl('line', horizontal
+          ? { x1: zero, y1: padTop * 0.6, x2: zero, y2: H, stroke: muted, 'stroke-opacity': 0.45, 'stroke-width': 0.15 * U }
+          : { x1: 0, y1: H - padBottom - zero, x2: W, y2: H - padBottom - zero, stroke: muted, 'stroke-opacity': 0.45, 'stroke-width': 0.15 * U }, svg);
+      }
       draw = function (prog) {
         bars.forEach(function (b) {
           var p = easeOutBack(clamp01((prog[b.k] || 0) * (1 + n * 0.08) - b.i * 0.08));
-          var len = Math.max(0, b.v / max * plot * p);
-          var base = b.base / max * plot * p;
+          var len = Math.max(0, Math.abs(b.v) / span * plot * p);
+          var base = b.base / span * plot * p;
+          // A bar starts at zero (or on the one below it) and goes up, or down when negative.
+          var start = b.v < 0 ? zero - len : zero + base;
           if (horizontal) {
             var y = padTop + b.i * band + gap * 0.5 + (stacked ? 0 : b.k * bw) + 0.6 * U;
-            b.rect.setAttribute('x', base); b.rect.setAttribute('y', y);
+            b.rect.setAttribute('x', start); b.rect.setAttribute('y', y);
             b.rect.setAttribute('width', len); b.rect.setAttribute('height', Math.max(0, bw - 1.2 * U));
           } else {
             var x = b.i * band + gap / 2 + (stacked ? 0 : b.k * bw);
             b.rect.setAttribute('x', x + 0.3 * U); b.rect.setAttribute('width', Math.max(0, bw - 0.6 * U));
-            b.rect.setAttribute('y', H - padBottom - base - len); b.rect.setAttribute('height', len);
+            b.rect.setAttribute('y', H - padBottom - start - len); b.rect.setAttribute('height', len);
           }
         });
         values.forEach(function (vv) {
           var p = clamp01((prog[stacked ? m - 1 : 0] || 0) * (1 + n * 0.08) - vv.i * 0.08);
           var e = ease(p);
           vv.t.textContent = p > 0 ? valueText(vv.v * e) : '';
-          if (horizontal) { vv.t.setAttribute('x', vv.v / max * plot * e + 1.2 * U); vv.t.setAttribute('y', padTop + vv.i * band + gap * 0.5 + 0.6 * U + (stacked ? bw : bw * m) / 2 + 0.9 * U); }
-          else { vv.t.setAttribute('x', vv.i * band + band / 2); vv.t.setAttribute('y', H - padBottom - vv.v / max * plot * e - 1.4 * U); }
+          var reach = zero + vv.v / span * plot * e;
+          if (horizontal) { vv.t.setAttribute('x', Math.max(zero, reach) + 1.2 * U); vv.t.setAttribute('y', padTop + vv.i * band + gap * 0.5 + 0.6 * U + (stacked ? bw : bw * m) / 2 + 0.9 * U); }
+          else { vv.t.setAttribute('x', vv.i * band + band / 2); vv.t.setAttribute('y', H - padBottom - Math.max(zero, reach) - 1.4 * U); }
         });
       };
     } else if (type === 'line' || type === 'area') {
@@ -699,7 +737,7 @@ const PAGE_SCRIPT = String.raw`(function () {
 
   var shown = { slide: -1, build: -1 };
   var wanted = { slide: 0, build: 0, instant: false };
-  if (THUMB) { wanted.build = 999; wanted.instant = true; }
+  if (THUMB) { wanted.build = THUMB.build == null ? 999 : THUMB.build; wanted.instant = true; }
   var fade = null; // { from, to, start }
   var picked = null;
 
@@ -729,7 +767,7 @@ const PAGE_SCRIPT = String.raw`(function () {
     if (!data || typeof data !== 'object') return;
     if (data.ghostDeckLoad) {
       var load = data.ghostDeckLoad;
-      if (load.shaders) GLSL.shaders = load.shaders;
+      if (load.shaders) { GLSL.shaders = load.shaders; precompile(); }
       setDeck(load.deck);
       fit();
       buildSlides();
@@ -900,7 +938,9 @@ const PAGE_SCRIPT = String.raw`(function () {
         }
         if (item.chart) {
           var prog = item.seriesStart.map(function (s) { return s == null ? 0 : s === -Infinity ? 1 : clamp01((now - s) / item.chartDur); });
-          item.chart.draw(prog);
+          // Redraw only while it moves (or the page changed size).
+          var key = prog.join(',') + '|' + unit;
+          if (key !== item.drawn) { item.chart.draw(prog); item.drawn = key; }
         }
       });
       var since = (now - cur.shownAt) / 1000;
@@ -909,11 +949,14 @@ const PAGE_SCRIPT = String.raw`(function () {
         if (m.motion === 'drift') t = 'scale(1.1) translate(' + (Math.sin(since * 0.07) * 2.2) + '%, ' + (Math.cos(since * 0.05) * 1.6) + '%)';
         else if (m.motion === 'push-in') t = 'scale(' + (1 + 0.14 * (1 - Math.exp(-since / 14))) + ')';
         else if (m.motion === 'pull-out') t = 'scale(' + (1.16 - 0.14 * (1 - Math.exp(-since / 14))) + ')';
-        m.pic.style.transform = t;
+        if (t !== m.lastT) { m.pic.style.transform = t; m.lastT = t; }
       });
     }
+    // A thumbnail is a still: a few frames to lay it out, then it stops.
+    if (THUMB && ++thumbFrames > 3) return;
     requestAnimationFrame(frame);
   }
+  var thumbFrames = 0;
   requestAnimationFrame(frame);
 })();`;
 
@@ -933,8 +976,9 @@ export function deckLiveUpdate(deck: PresentationDeck): { deck: PresentationDeck
 export interface DeckPageOptions {
   /** The editor's preview: every typeface, since the theme may change while it runs. */
   allFonts?: boolean;
-  /** A still of one slide for a thumbnail: no shader, the background as a picture. */
-  thumbnail?: { slide: number; image: string | null };
+  /** A still of one slide for a thumbnail: no shader, the background as a picture.
+   *  `build` is how many clicks in (default: all of them). */
+  thumbnail?: { slide: number; image: string | null; build?: number };
   /**
    * One part of a stage (0..1 of the whole slide) that this page fills its
    * window with. `epoch` (ms since 1970) is shared by every part's page so
@@ -969,7 +1013,7 @@ export function buildDeckPage(deck: PresentationDeck, options: DeckPageOptions =
     `<script type="application/json" id="deck-fonts">${scriptSafeJson(fonts)}</script>`,
     `<script type="application/json" id="deck-sizes">${scriptSafeJson(DECK_TEXT_SIZES)}</script>`,
     `<script type="application/json" id="deck-glsl">${scriptSafeJson(glsl)}</script>`,
-    thumb ? `<script type="application/json" id="deck-thumb">${scriptSafeJson({ image: thumb.image })}</script>` : '',
+    thumb ? `<script type="application/json" id="deck-thumb">${scriptSafeJson({ image: thumb.image, build: thumb.build ?? null })}</script>` : '',
     !thumb && options.view ? `<script type="application/json" id="deck-view">${scriptSafeJson(options.view)}</script>` : '',
     `<script>${PAGE_SCRIPT}</script>`,
     '</body></html>',

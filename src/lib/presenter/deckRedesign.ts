@@ -19,15 +19,17 @@ export interface SlideContent {
   kpis: DeckKpiElement[];
   images: DeckImageElement[];
   charts: DeckChartElement[];
+  /** Logos stay as they are, where they are. */
+  logos: DeckImageElement[];
 }
 
 /** What is on a slide, by kind, in reading order (top to bottom). */
 export function contentOf(slide: DeckSlide): SlideContent {
-  const c: SlideContent = { titles: [], subtitles: [], body: [], bullets: [], quotes: [], captions: [], kpis: [], images: [], charts: [] };
+  const c: SlideContent = { titles: [], subtitles: [], body: [], bullets: [], quotes: [], captions: [], kpis: [], images: [], charts: [], logos: [] };
   const ordered = slide.elements.slice().sort((a, b) => (a.rect.y - b.rect.y) || (a.rect.x - b.rect.x));
   for (const el of ordered) {
     if (el.kind === 'kpi') c.kpis.push(el);
-    else if (el.kind === 'image') c.images.push(el);
+    else if (el.kind === 'image') (el.role === 'logo' ? c.logos : c.images).push(el);
     else if (el.kind === 'chart') c.charts.push(el);
     else if (el.role === 'bullets') c.bullets.push(...splitLines(el.text));
     else if (el.text.trim()) {
@@ -148,7 +150,8 @@ export function arrangeSlide(slide: DeckSlide, deck: PresentationDeck, arr: Arra
   const { elements, left } = pour(arr, contentOf(slide), mirror);
   const layout = layoutOf(arr);
   const placed = isMultiScreen(deck) ? placeOnStage(elements, layout, deckStage(deck)) : elements;
-  return { slide: { ...slide, id: newDeckId('slide'), layout, elements: placed }, left };
+  // Logos are already where they belong on the stage.
+  return { slide: { ...slide, id: newDeckId('slide'), layout, elements: [...placed, ...contentOf(slide).logos] }, left };
 }
 
 /** Arrangements that suit the content, best first. */
@@ -219,7 +222,7 @@ function spreadAcrossScreens(slide: DeckSlide, deck: PresentationDeck): DeckSlid
       text: points[i], align: 'center', size: Math.round(6.4 * r.h * 100) / 100, build: i + 1, entrance: 'words', gradient: i === Math.floor(screens.length / 2),
     }));
   });
-  return { ...slide, layout: 'bullets', elements };
+  return { ...slide, layout: 'bullets', elements: [...elements, ...c.logos] };
 }
 
 /** A layout's fingerprint: where things are, not what they say. */

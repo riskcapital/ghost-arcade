@@ -111,6 +111,8 @@ export interface DeckImageElement extends DeckElementBase {
   motion: DeckImageMotion;
   /** Shade the picture so text over it reads. 0..1. */
   shade: number;
+  /** A logo stays a small mark where it is: redesigns never blow it up into a photo. */
+  role?: 'logo';
 }
 
 export type DeckChartType = 'column' | 'bar' | 'line' | 'area' | 'donut' | 'progress';

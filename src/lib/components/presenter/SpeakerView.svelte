@@ -6,6 +6,7 @@
    * monitor at the front of the stage.
    */
   import { onDestroy, onMount } from 'svelte';
+  import './deckUi.css';
   import { buildDeckPage } from '../../presenter/deckPage';
   import { loadDeckFonts } from '../../presenter/deckFonts';
   import { slideThumbPage } from '../../presenter/deckThumbs';
@@ -62,7 +63,8 @@
   const next = $derived(nextStep(deck, step));
   const atEnd = $derived(at >= steps.length - 1);
   const sameSlide = $derived(!atEnd && next.slide === step.slide);
-  const nextPage = $derived(atEnd ? '' : slideThumbPage(deck, next.slide));
+  // Exactly what the next click shows: this slide one click on, or the next slide as it opens.
+  const nextPage = $derived(atEnd ? '' : slideThumbPage(deck, next.slide, next.build));
   const notes = $derived(deck.slides[step.slide]?.notes?.trim() ?? '');
 
   const elapsed = $derived(Math.max(0, (timer.pausedAt ?? now) - timer.startedAt - timer.pausedMs));
@@ -75,11 +77,12 @@
   }
   const timeOfDay = $derived(new Date(now).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
   const aspect = $derived(`${deck.aspect.width} / ${deck.aspect.height}`);
+  const ratio = $derived(deck.aspect.width / Math.max(1, deck.aspect.height));
   // A very wide stage reads better stacked: the slide across the top, next and notes below.
   const wide = $derived(deck.aspect.width / deck.aspect.height > 2.2);
 </script>
 
-<div class="sv dk" class:wide role="region" aria-label="Speaker view">
+<div class="sv dk" class:wide role="region" aria-label="Speaker view" style="--ar:{ratio}">
   <header class="sv-top">
     <span class="sv-pos">Slide {step.slide + 1} of {deck.slides.length}{step.build > 0 ? ` · click ${step.build}` : ''}</span>
     {#if screens}<span class="sv-screens">{screens}</span>{/if}
@@ -152,8 +155,9 @@
   .sv-main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(300px, 1fr); gap: 24px; padding: 20px; }
   .sv-now, .sv-side { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
   .sv-label { color: #8f8c86; font-size: 13px; letter-spacing: 0.04em; }
-  .sv-frame { position: relative; width: 100%; max-height: 62vh; overflow: hidden; background: #000; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 4px; }
-  .sv-frame.small { max-height: 30vh; }
+  /* As wide as fits, but never taller than its share of the screen, keeping the slide's shape. */
+  .sv-frame { --mh: 62vh; position: relative; width: min(100%, calc(var(--mh) * var(--ar))); max-height: var(--mh); overflow: hidden; background: #000; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 4px; }
+  .sv-frame.small { --mh: 30vh; }
   .sv-frame iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none; }
   .sv-end { position: absolute; inset: 0; display: grid; place-items: center; color: #8f8c86; }
   .sv-moves { display: flex; align-items: center; gap: 12px; }
@@ -164,10 +168,10 @@
   .sv-next, .sv-notebox { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
   .sv-notebox { flex: 1; }
   .sv.wide .sv-main { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
-  .sv.wide .sv-frame { max-height: 34vh; }
+  .sv.wide .sv-frame { --mh: 34vh; }
   .sv.wide .sv-side { flex-direction: row; gap: 24px; }
   .sv.wide .sv-next { flex: 0 0 42%; }
-  .sv.wide .sv-frame.small { max-height: 22vh; }
+  .sv.wide .sv-frame.small { --mh: 22vh; }
   .sv-notes-head { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
   .sv-notes { flex: 1; min-height: 0; overflow-y: auto; white-space: pre-wrap; line-height: 1.45; color: #f4f2ee; }
   .sv-none { color: #5f5c57; }

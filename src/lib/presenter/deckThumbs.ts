@@ -5,6 +5,7 @@
  * or the theme changes.
  */
 import { backdropKey, buildDeckPage, slideBackdrop } from './deckPage';
+import { deckFontsLoaded } from './deckFonts';
 import { backdropThumbnail, deckShader } from './deckShaders';
 import type { DeckBackdrop, PresentationDeck } from './deckTypes';
 
@@ -38,15 +39,22 @@ export function slideBackdropStill(deck: PresentationDeck, index: number): strin
 }
 
 /** The page for one slide's thumbnail. */
-export function slideThumbPage(deck: PresentationDeck, index: number): string {
+export function slideThumbPage(deck: PresentationDeck, index: number, build?: number): string {
   const slide = deck.slides[index];
   const image = slideBackdropStill(deck, index);
-  const key = JSON.stringify([slide, deck.theme, deck.aspect, image ? image.length + image.slice(-40) : null]);
+  // Pages built before the typefaces were read are built again once they are.
+  const key = JSON.stringify([slide, deck.theme, deck.aspect, image ? image.length + image.slice(-40) : null, build ?? null, deckFontsLoaded()]);
   let page = pages.get(key);
   if (!page) {
-    page = buildDeckPage(deck, { thumbnail: { slide: index, image } });
+    page = buildDeckPage(deck, { thumbnail: { slide: index, image, build } });
     pages.set(key, page);
     if (pages.size > 300) pages.delete(pages.keys().next().value as string);
   }
   return page;
+}
+
+/** Let go of every cached thumbnail (the editor closed). */
+export function clearDeckThumbs(): void {
+  stills.clear();
+  pages.clear();
 }

@@ -100,6 +100,8 @@
       if (command === 'next') advanceDeck(layerId, 1);
       else if (command === 'back') advanceDeck(layerId, -1);
       else if (command === 'stop') presentingLayerId.set(null);
+      else if (command === 'pause') togglePause();
+      else if (command === 'reset') timer = { startedAt: Date.now(), pausedAt: null, pausedMs: 0 };
     });
     const offClosed = onElectronEvent('speaker-view-closed', () => { monitorOpen = false; sentDeck = null; });
     return () => { offCommand?.(); offClosed?.(); };
@@ -112,8 +114,12 @@
     return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
   }
 
+  // With the app shown (the speaker view folded away), only a clicker's
+  // Page Up / Page Down move the deck: arrows, Space and Esc belong to the app.
+  const CLICKER = new Set(['PageDown', 'PageUp']);
   function onKey(event: KeyboardEvent) {
     if (!layerId || !deck || typing(event.target) || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (compact && !CLICKER.has(event.key)) return;
     let handled = true;
     if (NEXT.has(event.key)) advanceDeck(layerId, 1);
     else if (BACK.has(event.key)) advanceDeck(layerId, -1);
@@ -148,7 +154,8 @@
 </script>
 
 {#if layerId && deck}
-  {#if !compact}
+  <!-- Folding to the bar hides the speaker view; it keeps running, so it comes back at once. -->
+  <div class="pm-sv" class:folded={compact}>
     <SpeakerView
       {deck}
       {step}
@@ -162,7 +169,8 @@
       onminimize={() => (compact = true)}
       onedit={edit}
     />
-  {:else}
+  </div>
+  {#if compact}
     <div class="pm-bar" role="status" aria-live="polite">
       <div class="pm-row">
         <span class="pm-live">Presenting</span>
@@ -186,6 +194,7 @@
 {/if}
 
 <style>
+  .pm-sv.folded { display: none; }
   .pm-bar {
     position: fixed;
     left: 50%;

@@ -36,15 +36,29 @@
   {#each thumbs as t, i (t.id)}
     <div
       class="row"
-      class:drop-before={dropAt === i && dragFrom !== null && dragFrom !== i}
+      class:drop-before={dropAt === i && dragFrom !== null && dragFrom !== i && dragFrom !== i - 1}
+      class:drop-after={i === thumbs.length - 1 && dropAt === thumbs.length && dragFrom !== null && dragFrom !== i}
       role="option"
       aria-selected={i === current}
       tabindex="-1"
       draggable="true"
       ondragstart={(e) => { dragFrom = i; e.dataTransfer?.setData('text/plain', String(i)); }}
-      ondragover={(e) => { e.preventDefault(); dropAt = i; }}
+      ondragover={(e) => {
+        e.preventDefault();
+        // The drop point is a gap between slides: above this one, or below it.
+        const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+        dropAt = e.clientY > r.top + r.height / 2 ? i + 1 : i;
+      }}
       ondragend={() => { dragFrom = null; dropAt = null; }}
-      ondrop={(e) => { e.preventDefault(); if (dragFrom !== null && dragFrom !== i) onmove(dragFrom, i); dragFrom = null; dropAt = null; }}
+      ondrop={(e) => {
+        e.preventDefault();
+        if (dragFrom !== null && dropAt !== null) {
+          const to = dropAt > dragFrom ? dropAt - 1 : dropAt;
+          if (to !== dragFrom) onmove(dragFrom, to);
+        }
+        dragFrom = null;
+        dropAt = null;
+      }}
     >
       <span class="n">{i + 1}</span>
       <button class="thumb" class:active={i === current} style="aspect-ratio:{deck.aspect.width} / {deck.aspect.height}" onclick={() => onselect(i)} aria-label="Slide {i + 1}">
@@ -72,6 +86,7 @@
 <style>
   .strip { height: 100%; overflow-y: auto; padding: 12px 10px 16px 6px; outline: none; }
   .row { position: relative; display: grid; grid-template-columns: 20px 1fr; gap: 4px; align-items: start; margin: 0 0 12px; }
+  .row.drop-after::after { content: ''; position: absolute; left: 22px; right: 0; bottom: -7px; height: 2px; background: var(--ga-icon, #5278ff); border-radius: 2px; }
   .row.drop-before::before { content: ''; position: absolute; left: 22px; right: 0; top: -7px; height: 2px; background: var(--ga-icon, #5278ff); border-radius: 2px; }
   .n { padding-top: 2px; text-align: right; color: var(--ga-ink-2, #89857e); font-size: 11px; font-variant-numeric: tabular-nums; }
   .thumb { position: relative; display: block; width: 100%; padding: 0; overflow: hidden; background: #000; border: 2px solid transparent; border-radius: 4px; outline: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13)); cursor: pointer; }

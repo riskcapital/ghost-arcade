@@ -17,7 +17,7 @@
 
   const NEXT = new Set(['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter']);
   const BACK = new Set(['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace']);
-  function send(command: 'next' | 'back' | 'stop') { void invoke('speaker_view_command', { command }).catch(() => {}); }
+  function send(command: 'next' | 'back' | 'stop' | 'pause' | 'reset') { void invoke('speaker_view_command', { command }).catch(() => {}); }
 
   onMount(() => {
     document.getElementById('splash')?.remove();
@@ -38,7 +38,8 @@
 </script>
 
 {#if deck}
-  <SpeakerView {deck} {step} {timer} onnext={() => send('next')} onback={() => send('back')} />
+  <SpeakerView {deck} {step} {timer} onnext={() => send('next')} onback={() => send('back')}
+    onpause={() => send('pause')} onreset={() => send('reset')} onstop={() => send('stop')} />
 {:else}
   <div class="wait">Waiting for the presentation…</div>
 {/if}

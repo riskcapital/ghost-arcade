@@ -4,7 +4,7 @@
  * (colors from a logo, and the logo on the opening and closing slides), and
  * what to say (an outline, AI, or the template's own sample slides).
  */
-import { brandTheme, type BrandMode } from './deckBrand';
+import { brandTheme, luminance, type BrandMode } from './deckBrand';
 import { createDeck, createSlide } from './deckLayouts';
 import { deckFromOutline } from './deckOutline';
 import { applyStage, onStageOf } from './deckStage';
@@ -31,15 +31,29 @@ export function wizardBase(a: WizardAnswers): PresentationDeck {
   const template = DECK_TEMPLATES.find((t) => t.id === a.templateId) ?? DECK_TEMPLATES[0];
   const deck = deckFromTemplate(template, { width: 1920, height: 1080 });
   const name = a.name.trim() || template.name;
+  // The brand's colors, or the template's own in the look asked for.
+  const recolor = a.colors.length > 0 || a.mode !== naturalMode(deck.theme.background);
+  const colors = a.colors.length ? a.colors : [deck.theme.accent, deck.theme.accent2];
   return {
     ...deck,
     name,
-    theme: a.colors.length ? brandTheme(deck.theme, a.colors, a.mode) : deck.theme,
+    theme: recolor ? brandTheme(deck.theme, colors, a.mode) : deck.theme,
   };
 }
 
+/** Whether a template is dark or light to begin with. */
+export function naturalMode(background: string): BrandMode {
+  return background === 'transparent' || luminance(background) < 0.4 ? 'dark' : 'light';
+}
+
+/** A template's own look, for the walkthrough's Dark / Light choice. */
+export function templateMode(templateId: string): BrandMode {
+  const template = DECK_TEMPLATES.find((t) => t.id === templateId) ?? DECK_TEMPLATES[0];
+  return naturalMode(deckFromTemplate(template).theme.background);
+}
+
 function logoElement(src: string, y: number): DeckImageElement {
-  return { id: newDeckId('el'), kind: 'image', src, fit: 'contain', radius: 0, motion: 'none', shade: 0, rect: { x: 0.42, y, w: 0.16, h: 0.12 }, build: 0, entrance: 'fade', duration: 1 };
+  return { id: newDeckId('el'), kind: 'image', role: 'logo', src, fit: 'contain', radius: 0, motion: 'none', shade: 0, rect: { x: 0.42, y, w: 0.16, h: 0.12 }, build: 0, entrance: 'fade', duration: 1 };
 }
 
 /**
@@ -73,14 +87,18 @@ export function wizardDeck(a: WizardAnswers, written?: PresentationDeck | null):
   }
   if (a.logo && a.logoOnSlides) {
     const opening = deck.slides.findIndex((s) => s.layout === 'title');
-    const closing = deck.slides.findIndex((s) => s.layout === 'closing');
+    // The closing slide, or a template's own last word ("Thank you" as a section).
+    let closing = deck.slides.findIndex((s) => s.layout === 'closing');
+    const last = deck.slides.length - 1;
+    if (closing < 0 && last > 0 && ['section', 'statement', 'title'].includes(deck.slides[last].layout)) closing = last;
     deck = {
       ...deck,
       slides: deck.slides.map((s, i) => {
         if (i !== opening && i !== closing && s.layout !== 'walk-in') return s;
         // Above the words on an opening slide; below them on the closing one.
         const top = Math.min(...s.elements.map((e) => e.rect.y), 1);
-        const y = s.layout === 'closing' ? 0.72 : Math.max(0.06, top - 0.16);
+        const bottom = Math.max(...s.elements.map((e) => e.rect.y + e.rect.h), 0);
+        const y = i === closing && i !== opening ? Math.min(0.84, bottom + 0.06) : Math.max(0.06, top - 0.16);
         return { ...s, elements: [logoElement(a.logo!, y), ...s.elements] };
       }),
     };

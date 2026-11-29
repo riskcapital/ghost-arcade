@@ -12,6 +12,7 @@ import { completeWithAI, type AIProvider } from '../api/ai-client';
 import { normalizeDeck, type DeckNormalizeResult } from './deckNormalize';
 import { BACKDROP_SHADER_GUIDE, DECK_SHADERS, checkBackdropShader } from './deckShaders';
 import { DECK_FONTS } from './deckFonts';
+import { PLACEHOLDER_IMAGE } from './deckLayouts';
 import type { DeckTheme, PresentationDeck } from './deckTypes';
 
 /** The deck format, written for a model. */
@@ -81,13 +82,18 @@ export function deckAiPrompt(brief: string, current: PresentationDeck | null): s
 }
 
 /** Put the deck's own pictures back where a model left "(picture)". */
-function restorePictures(next: unknown, current: PresentationDeck | null): unknown {
-  if (!current || !next || typeof next !== 'object') return next;
+/**
+ * Pictures come back from a model as "(picture)": the same element gets its
+ * picture again; one the model added gets the stand-in, never another
+ * element's picture.
+ */
+export function restorePictures(next: unknown, current: PresentationDeck | null): unknown {
+  if (!next || typeof next !== 'object') return next;
   const pictures = new Map<string, string>();
-  for (const s of current.slides) for (const e of s.elements) if (e.kind === 'image') pictures.set(e.id, e.src);
+  for (const s of current?.slides ?? []) for (const e of s.elements) if (e.kind === 'image') pictures.set(e.id, e.src);
   const n = next as { slides?: { elements?: { id?: string; kind?: string; src?: string }[] }[] };
   for (const s of n.slides ?? []) for (const e of s.elements ?? []) {
-    if (e.kind === 'image' && e.src === '(picture)') e.src = (e.id && pictures.get(e.id)) || [...pictures.values()][0] || '';
+    if (e.kind === 'image' && e.src === '(picture)') e.src = (e.id && pictures.get(e.id)) || PLACEHOLDER_IMAGE;
   }
   return next;
 }

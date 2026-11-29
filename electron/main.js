@@ -345,6 +345,11 @@ const ALLOW_CPU_TEXTURE_SHARE_FALLBACK =
   process.env.GA_ALLOW_CPU_TEXTURE_SHARE_FALLBACK === '1';
 const OSR_PAINT_FPS = Math.max(1, Math.min(240, Number(process.env.GA_OSR_PAINT_FPS || 60) || 60));
 app.commandLine.appendSwitch('force_high_performance_gpu');
+// After a GPU reset Chromium stops giving the app WebGL until it restarts
+// ("Web page caused context loss and was blocked"): slide backgrounds,
+// thumbnails and shader previews would all go blank mid-show. A show
+// program has to come back from a reset, so that block is off.
+app.disableDomainBlockingFor3DAPIs();
 // Linux: stay on X11 (XWayland under a Wayland session). The render core
 // presents each Screen as an X11 child of its Electron window, which needs an
 // X11 window id to parent into; Electron would otherwise go native Wayland
@@ -10731,7 +10736,7 @@ function registerIpcHandlers() {
   // A click on the monitor's own buttons (or a clicker plugged into it).
   ipcMain.handle('speaker_view_command', (_event, args = {}) => {
     const command = args?.command;
-    const allowed = ['next', 'back', 'stop'];
+    const allowed = ['next', 'back', 'stop', 'pause', 'reset'];
     if (!allowed.includes(command)) return { ok: false };
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('speaker-view-command', command);
     return { ok: true };

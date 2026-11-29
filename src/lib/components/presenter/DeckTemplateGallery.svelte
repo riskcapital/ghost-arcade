@@ -1,16 +1,18 @@
 <script lang="ts">
-  /** Stage Presenter: start from a designed deck. Each card plays the template's opening slide. */
+  /** Stage Presenter: start from a designed deck. Each card is a still of the template's opening slide. */
   import { DECK_TEMPLATES, deckFromTemplate, type DeckTemplate } from '../../presenter/deckTemplates';
-  import { buildDeckPage } from '../../presenter/deckPage';
+  import { slideThumbPage } from '../../presenter/deckThumbs';
 
   interface Props {
-    aspect: { width: number; height: number };
+    /** Unused: templates are 16:9 whatever the deck's stage. */
+    aspect?: { width: number; height: number };
     onpick: (template: DeckTemplate) => void;
     onclose: () => void;
   }
-  let { aspect, onpick, onclose }: Props = $props();
+  let { onpick, onclose }: Props = $props();
 
-  const pages = DECK_TEMPLATES.map((t) => ({ t, page: buildDeckPage(deckFromTemplate(t, { width: 1920, height: 1080 })) }));
+  // Stills, not nine running pages.
+  const pages = DECK_TEMPLATES.map((t) => ({ t, page: slideThumbPage(deckFromTemplate(t, { width: 1920, height: 1080 }), 0) }));
 </script>
 
 <div class="tg" role="dialog" aria-label="Templates">
@@ -21,7 +23,7 @@
   <div class="tg-grid">
     {#each pages as { t, page } (t.id)}
       <button class="tg-card" onclick={() => onpick(t)}>
-        <div class="tg-frame" style="aspect-ratio:{aspect.width} / {aspect.height}">
+        <div class="tg-frame" style="aspect-ratio:16 / 9">
           <iframe title={t.name} sandbox="allow-scripts" srcdoc={page} tabindex="-1"></iframe>
         </div>
         <span class="tg-name">{t.name}</span>

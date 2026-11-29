@@ -8,7 +8,7 @@
    */
   import { onDestroy, onMount } from 'svelte';
   import { buildDeckPage, deckLiveUpdate } from '../../presenter/deckPage';
-  import { deckFontFaces, deckFontStack, DECK_FONTS } from '../../presenter/deckFonts';
+  import { deckFontFaces, deckFontStack, deckFontsLoaded, loadDeckFonts, DECK_FONTS } from '../../presenter/deckFonts';
   import { slideBuildCount } from '../../presenter/deckSteps';
   import { DECK_TEXT_SIZES, newDeckId, type DeckElement, type DeckRect, type PresentationDeck } from '../../presenter/deckTypes';
   import { deckStage, isMultiScreen } from '../../presenter/deckStage';
@@ -43,8 +43,15 @@
     return { w: Math.floor(w), h: Math.floor(h) };
   });
   let loaded = $state(false);
-  // The frame is built once; edits reach it as messages.
-  const initialPage = buildDeckPage($state.snapshot(deck) as PresentationDeck, { allFonts: true });
+  // The frame is built once; edits reach it as messages. If the typefaces
+  // were not read yet, it is built once more when they are.
+  let initialPage = $state(buildDeckPage($state.snapshot(deck) as PresentationDeck, { allFonts: true }));
+  if (!deckFontsLoaded()) {
+    void loadDeckFonts().then(() => {
+      loaded = false;
+      initialPage = buildDeckPage($state.snapshot(deck) as PresentationDeck, { allFonts: true });
+    });
+  }
 
   const slide = $derived(deck.slides[Math.min(slideIndex, deck.slides.length - 1)]);
   const selected = $derived(slide?.elements.find((e) => e.id === selectedId) ?? null);
@@ -198,7 +205,12 @@
     let el: DeckElement | null = null;
     if (handle && selected) el = selected;
     else {
-      el = selected && p.x >= selected.rect.x && p.x <= selected.rect.x + selected.rect.w && p.y >= selected.rect.y && p.y <= selected.rect.y + selected.rect.h ? selected : hit(p);
+      // The selected element keeps the press (so it can be dragged out from
+      // under others), unless something smaller sits on top where it was pressed.
+      const top = hit(p);
+      const inSelected = !!selected && p.x >= selected.rect.x && p.x <= selected.rect.x + selected.rect.w && p.y >= selected.rect.y && p.y <= selected.rect.y + selected.rect.h;
+      const area = (x: DeckElement) => x.rect.w * x.rect.h;
+      el = inSelected && (!top || top.id === selected!.id || area(top) >= area(selected!)) ? selected : top;
       selectedId = el?.id ?? null;
     }
     if (!el) return;
@@ -226,10 +238,13 @@
       r.x = s.x + dx; r.y = s.y + dy;
       if (!e.altKey) {
         // Snap whichever edge or centre is closest.
-        const cand = [r.x, r.x + r.w / 2, r.x + r.w].map((v, i) => ({ i, ...snap(v, xs, tx) })).filter((c) => c.line !== null);
-        if (cand.length) { const c = cand[0]; r.x += c.value - [r.x, r.x + r.w / 2, r.x + r.w][c.i]; gx.push(c.line!); }
-        const candY = [r.y, r.y + r.h / 2, r.y + r.h].map((v, i) => ({ i, ...snap(v, ys, ty) })).filter((c) => c.line !== null);
-        if (candY.length) { const c = candY[0]; r.y += c.value - [r.y, r.y + r.h / 2, r.y + r.h][c.i]; gy.push(c.line!); }
+        const nearest = <T extends { d: number }>(list: T[]) => list.reduce<T | null>((best, c) => (!best || c.d < best.d ? c : best), null);
+        const ex = [r.x, r.x + r.w / 2, r.x + r.w];
+        const cand = nearest(ex.map((v, i) => ({ i, ...snap(v, xs, tx), d: 0 })).filter((c) => c.line !== null).map((c) => ({ ...c, d: Math.abs(c.value - ex[c.i]) })));
+        if (cand) { r.x += cand.value - ex[cand.i]; gx.push(cand.line!); }
+        const ey = [r.y, r.y + r.h / 2, r.y + r.h];
+        const candY = nearest(ey.map((v, i) => ({ i, ...snap(v, ys, ty), d: 0 })).filter((c) => c.line !== null).map((c) => ({ ...c, d: Math.abs(c.value - ey[c.i]) })));
+        if (candY) { r.y += candY.value - ey[candY.i]; gy.push(candY.line!); }
       }
     } else {
       const m = drag.mode;
@@ -248,7 +263,7 @@
         // Keep the shape: follow the wider change.
         const ratio = s.w / s.h;
         const w = x1 - x0, h = y1 - y0;
-        if (Math.abs(w / s.w) > Math.abs(h / s.h)) { const nh = w / ratio; if (m.includes('n')) y0 = y1 - nh; else y1 = y0 + nh; }
+        if (Math.abs(w / s.w - 1) > Math.abs(h / s.h - 1)) { const nh = w / ratio; if (m.includes('n')) y0 = y1 - nh; else y1 = y0 + nh; }
         else { const nw = h * ratio; if (m.includes('w')) x0 = x1 - nw; else x1 = x0 + nw; }
       }
       const min = 0.02;

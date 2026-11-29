@@ -13,7 +13,9 @@
   import { slideThumbPage } from '../../presenter/deckThumbs';
   import { deckFromTemplate } from '../../presenter/deckTemplates';
   import { writeDeckWithAi } from '../../presenter/deckAi';
-  import { wizardBase, wizardBrief, wizardDeck, type WizardAnswers } from '../../presenter/deckWizard';
+  import { templateMode, wizardBase, wizardBrief, wizardDeck, type WizardAnswers } from '../../presenter/deckWizard';
+  import { paletteFromSvg } from '../../presenter/deckBrand';
+  import { isSvg } from '../../presenter/deckImages';
   import type { PresentationDeck } from '../../presenter/deckTypes';
   import StagePicture from './StagePicture.svelte';
 
@@ -32,6 +34,16 @@
     logoOnSlides: true, content: 'outline', outline: '', walkIn: false,
   });
   let found = $state<string[]>([]);
+  // Dark or light follows the template picked, until it is chosen by hand.
+  let modeChosen = false;
+  $effect(() => {
+    const id = a.templateId;
+    if (!modeChosen) a.mode = templateMode(id);
+  });
+  function chooseMode(mode: 'dark' | 'light') {
+    modeChosen = true;
+    a.mode = mode;
+  }
   let busy = $state(false);
   let error = $state('');
 
@@ -56,9 +68,11 @@
     error = '';
     try {
       const src = await pictureFileToDataUrl(file, 800);
-      const px = await imagePixels(src);
       a.logo = src;
-      found = px ? paletteFromPixels(px) : [];
+      // A vector logo says its colors exactly; a picture's are found in its pixels.
+      const exact = isSvg(file) ? paletteFromSvg(await file.text()) : [];
+      const px = exact.length ? null : await imagePixels(src);
+      found = exact.length ? exact : px ? paletteFromPixels(px) : [];
       a.colors = found.slice(0, 2);
       if (!found.length) error = 'No colors found in that picture. Pick the theme’s own, or try another file.';
     } catch {
@@ -145,8 +159,8 @@
             {/if}
             <div class="wz-row">
               <span>Look</span>
-              <button class="dk-btn" class:on={a.mode === 'dark'} onclick={() => (a.mode = 'dark')}>Dark</button>
-              <button class="dk-btn" class:on={a.mode === 'light'} onclick={() => (a.mode = 'light')}>Light</button>
+              <button class="dk-btn" class:on={a.mode === 'dark'} onclick={() => chooseMode('dark')}>Dark</button>
+              <button class="dk-btn" class:on={a.mode === 'light'} onclick={() => chooseMode('light')}>Light</button>
             </div>
             {#if a.logo}
               <label class="dk-check"><input type="checkbox" bind:checked={a.logoOnSlides} /> Put the logo on the opening and closing slides</label>

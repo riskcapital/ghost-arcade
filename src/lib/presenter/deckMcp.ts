@@ -6,7 +6,7 @@
  * tool: that stays with the person presenting.
  */
 import { get } from 'svelte/store';
-import { DECK_FORMAT_GUIDE } from './deckAi';
+import { DECK_FORMAT_GUIDE, restorePictures } from './deckAi';
 import { addDeckLayer, deckLayers, deckOfLayer, deckStepOfLayer, presentingLayerId, setDeckStep, setLayerDeck } from './deckLayer';
 import { normalizeBackdrop, normalizeDeck } from './deckNormalize';
 import { deckSteps, stepLabel } from './deckSteps';
@@ -14,7 +14,7 @@ import { BACKDROP_SHADER_GUIDE, DECK_SHADERS, checkBackdropShader } from './deck
 import { autoChart, type Table } from './deckData';
 import { DECK_TEMPLATES, deckFromTemplate } from './deckTemplates';
 import { projectAspect } from './deckLayer';
-import { newDeckId, type DeckStageShapeId } from './deckTypes';
+import { newDeckId, type DeckStageShapeId, type PresentationDeck } from './deckTypes';
 import { STAGE_SHAPES, applyStage, deckStage, screensInOrder } from './deckStage';
 import { project } from '../stores/layers';
 
@@ -42,6 +42,21 @@ function deckFor(layerId: unknown) {
   const layer = get(project).layers.find((l) => l.id === String(layerId ?? ''));
   const deck = deckOfLayer(layer);
   return layer && deck ? { layer, deck } : null;
+}
+
+/** A deck small enough for a model to read: no picture bytes, tables summarised. */
+function compactDeck(deck: PresentationDeck): unknown {
+  return {
+    ...deck,
+    slides: deck.slides.map((s) => ({ ...s, elements: s.elements.map((e) => (e.kind === 'image' ? { ...e, src: '(picture)' } : e)) })),
+    ...(deck.dataSources ? {
+      dataSources: deck.dataSources.map((d) => ({
+        id: d.id,
+        name: d.name,
+        sheets: Object.fromEntries(Object.entries(d.sheets).map(([k, t]) => [k, { rows: t.length, firstRows: t.slice(0, 3) }])),
+      })),
+    } : {}),
+  };
 }
 
 function fixed(problems: string[]): string {
@@ -76,7 +91,13 @@ export function executeDeckMcpTool(name: string, input: Record<string, unknown>)
 
     case 'get_deck': {
       const found = deckFor(input.layerId);
-      return found ? { text: JSON.stringify(found.deck, null, 1) } : fail('No deck on that layer. Call list_decks for the ids.');
+      if (!found) return fail('No deck on that layer. Call list_decks for the ids.');
+      return {
+        text: `${JSON.stringify(compactDeck(found.deck), null, 1)}
+
+Pictures show as "(picture)": leave them so and write_deck keeps each one. `
+          + 'Imported tables are summarised in dataSources; write_deck keeps them.',
+      };
     }
 
     case 'list_deck_templates':
@@ -139,8 +160,9 @@ ${DECK_SHADERS[1].code}` };
 
     case 'create_deck': {
       const template = DECK_TEMPLATES.find((t) => t.id === input.template);
+      const name = typeof input.name === 'string' && input.name.trim() ? input.name.trim().slice(0, 120) : '';
       const layerId = template && input.deck === undefined
-        ? addDeckLayer(template.name, deckFromTemplate(template, projectAspect()))
+        ? addDeckLayer(name || template.name, { ...deckFromTemplate(template, projectAspect()), ...(name ? { name } : {}) })
         : addDeckLayer(typeof input.name === 'string' && input.name.trim() ? input.name.trim().slice(0, 120) : undefined);
       if (!layerId) return fail('A layer could not be added.');
       if (template && input.deck === undefined) return { text: `Created deck layer ${layerId} from the ${template.name} template.` };
@@ -153,9 +175,11 @@ ${DECK_SHADERS[1].code}` };
     case 'write_deck': {
       const found = deckFor(input.layerId);
       if (!found) return fail('No deck on that layer. Call list_decks for the ids.');
-      const { deck, problems } = normalizeDeck(input.deck);
+      // Pictures sent back as "(picture)" and the imported tables are kept.
+      const { deck, problems } = normalizeDeck(restorePictures(input.deck, found.deck));
+      if (found.deck.dataSources && !deck.dataSources) deck.dataSources = found.deck.dataSources;
       setLayerDeck(found.layer.id, deck);
-      return { text: `Wrote ${deck.slides.length} slides.${fixed(problems)}` };
+      return { text: `Wrote ${deck.slides.length} slides.${fixed(problems.filter((p) => !/dataSources/i.test(p)))}` };
     }
 
     case 'update_deck_element': {

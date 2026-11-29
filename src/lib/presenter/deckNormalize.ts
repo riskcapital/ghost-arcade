@@ -207,6 +207,7 @@ function element(raw: unknown, problems: string[], where: string, used: Set<stri
       kind: 'image',
       src,
       fit: raw.fit === 'contain' ? 'contain' : 'cover',
+      ...(raw.role === 'logo' ? { role: 'logo' as const } : {}),
       radius: num(raw.radius, 0, 0, 20),
       motion: pick(raw.motion, MOTIONS, 'none'),
       shade: num(raw.shade, 0, 0, 1),

@@ -124,6 +124,10 @@ function placeDeckLayers(layerId: string, deck: PresentationDeck, step: DeckStep
   const sourceId = layer.source?.presenterDeck && layer.source.id ? layer.source.id : newSourceId(layerId);
   const existing = deckPartLayers(layerId);
   const parts = drawnInParts(deck) ? stageParts(deck) : [];
+  // Layers are placed over their screens only when the stage changed (or a
+  // layer is new): a corner pin or warp mapped by hand stays as it was.
+  const before = layer.source?.presenterDeck;
+  const restaged = !before || !layer.source?.jsAnimation?.pageSize || stageKey(before) !== stageKey(deck);
   if (parts.length === 0) {
     const wasStaged = !!layer.source?.jsAnimation?.pageSize;
     project.setLayerSource(layerId, deckSource(deck, step, sourceId), { history, gesture });
@@ -133,7 +137,7 @@ function placeDeckLayers(layerId: string, deck: PresentationDeck, step: DeckStep
   }
   const epoch = Date.now();
   project.setLayerSource(layerId, deckSource(deck, step, sourceId, { part: parts[0], epoch }), { history, gesture });
-  project.setCorners(layerId, cornersOfRect(parts[0].rect));
+  if (restaged) project.setCorners(layerId, cornersOfRect(parts[0].rect));
   const byPart = new Map(existing.map((l) => [l.source!.presenterPart!.part, l]));
   let added = false;
   for (const part of parts.slice(1)) {
@@ -144,11 +148,20 @@ function placeDeckLayers(layerId: string, deck: PresentationDeck, step: DeckStep
     if (!partLayer) added = true;
     const partSourceId = partLayer?.source?.id ?? newSourceId(partId);
     project.setLayerSource(partId, deckSource(deck, step, partSourceId, { part, epoch }, layerId), { history, gesture });
-    project.setCorners(partId, cornersOfRect(part.rect));
+    if (restaged || !partLayer) {
+      project.setCorners(partId, cornersOfRect(part.rect));
+      // A new screen layer looks like the deck's own.
+      if (!partLayer) project.updateLayer(partId, { visible: layer.visible, opacity: layer.opacity, blendMode: layer.blendMode }, { history: false });
+    }
   }
   for (const l of byPart.values()) project.removeLayer(l.id);
   // Adding a layer selects it; the deck's own layer stays the one selected.
   if (added) project.selectLayer(layerId);
+}
+
+/** Where a deck's screens are: when this changes, its layers are placed again. */
+function stageKey(deck: PresentationDeck): string {
+  return JSON.stringify([deck.aspect, deck.stage?.screens.map((s) => [s.id, s.rect, s.width, s.height]) ?? null]);
 }
 
 function newSourceId(layerId: string): string {
@@ -231,19 +244,34 @@ project.subscribe(($project) => {
   const ids = new Set($project.layers.map((l) => l.id));
   const orphans = $project.layers.filter((l) => l.source?.presenterPart && !ids.has(l.source.presenterPart.deckLayerId)).map((l) => l.id);
   const short: string[] = [];
+  const follow: { id: string; updates: Partial<Layer> }[] = [];
   for (const l of $project.layers) {
     const deck = l.source?.presenterDeck;
-    if (!deck || !drawnInParts(deck)) continue;
+    if (!deck) continue;
+    if (!drawnInParts(deck)) {
+      // Pages are not saved with the project: build them on open.
+      if (!l.source?.jsAnimation?.htmlCode) short.push(l.id);
+      continue;
+    }
     const want = stageParts(deck).length - 1;
-    const have = $project.layers.filter((p) => p.source?.presenterPart?.deckLayerId === l.id).length;
-    if (have !== want) short.push(l.id);
+    const mine = $project.layers.filter((p) => p.source?.presenterPart?.deckLayerId === l.id);
+    // Pages are not saved with the project: build them on open.
+    const unbuilt = !l.source?.jsAnimation?.htmlCode || mine.some((p) => !p.source?.jsAnimation?.htmlCode);
+    if (mine.length !== want || unbuilt) short.push(l.id);
+    // The other screens show and hide, fade and blend with the deck's layer.
+    for (const p of mine) {
+      if (p.visible !== l.visible || p.opacity !== l.opacity || p.blendMode !== l.blendMode) {
+        follow.push({ id: p.id, updates: { visible: l.visible, opacity: l.opacity, blendMode: l.blendMode } });
+      }
+    }
   }
-  if (!orphans.length && !short.length) return;
+  if (!orphans.length && !short.length && !follow.length) return;
   queueMicrotask(() => {
     if (tidying) return;
     tidying = true;
     try {
       for (const id of orphans) if (findLayer(id)) project.removeLayer(id);
+      for (const f of follow) if (findLayer(f.id)) project.updateLayer(f.id, f.updates, { history: false });
       for (const id of short) {
         const layer = findLayer(id);
         const deck = deckOfLayer(layer);

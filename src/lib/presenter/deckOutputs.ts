@@ -99,19 +99,28 @@ export function stageSlices(deck: PresentationDeck, targets: Record<string, Scre
 
 /**
  * Make the outputs for a deck's stage: the project canvas at the stage's
- * size and one Screen per stage screen. The Screens set up before are
- * replaced. One undo step.
+ * size and one Screen per stage screen. The stage's own Screens from an
+ * earlier setup are replaced; every other Screen (a warp, an LED send) stays.
+ * One undo step.
  */
 export function setUpStageOutputs(deck: PresentationDeck, targets: Record<string, ScreenTarget>, displays: DisplayInfo[]): void {
   const { width, height } = deck.aspect;
   const $project = get(project);
   if ($project.width !== width || $project.height !== height) project.setProjectDimensions(width, height);
   const slices = stageSlices(deck, targets, displays);
-  settings.update((s) => ({ ...s, output: { ...s.output, slices, masterCanvasWidth: width, masterCanvasHeight: height } }));
+  settings.update((s) => ({
+    ...s,
+    output: {
+      ...s.output,
+      slices: [...s.output.slices.filter((x) => !x.id.startsWith(STAGE_SCREEN_PREFIX)), ...slices],
+      masterCanvasWidth: width,
+      masterCanvasHeight: height,
+    },
+  }));
   recordDiscreteAction();
 }
 
-/** The Screens set up before that stage setup would replace (not its own). */
+/** The Screens set up by hand, which stage setup leaves as they are. */
 export function otherScreens(): OutputSlice[] {
   return get(settings).output.slices.filter((s) => !s.id.startsWith(STAGE_SCREEN_PREFIX));
 }

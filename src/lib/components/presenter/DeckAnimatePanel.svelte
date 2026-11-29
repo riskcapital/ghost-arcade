@@ -44,9 +44,10 @@
 
   function move(el: DeckElement, by: -1 | 1) {
     el.build = Math.max(0, Math.min(40, el.build + by));
-    // Close gaps so clicks stay 1, 2, 3…
-    const used = [...new Set(slide.elements.map((e) => e.build))].sort((a, b) => a - b);
-    const remap = new Map(used.map((b, i) => [b, i]));
+    // Close gaps so clicks stay 1, 2, 3… "When the slide opens" (0) stays 0,
+    // even when nothing is left in it.
+    const used = [...new Set(slide.elements.map((e) => e.build).filter((b) => b > 0))].sort((a, b) => a - b);
+    const remap = new Map(used.map((b, i) => [b, i + 1]));
     for (const e of slide.elements) e.build = remap.get(e.build) ?? e.build;
     onchange();
   }

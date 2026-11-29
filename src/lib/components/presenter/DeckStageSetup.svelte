@@ -179,7 +179,7 @@
       </div>
       <ul class="ss-notes dk-muted">
         {#if resizes}<li>The project becomes {staged.aspect.width} × {staged.aspect.height}, the size of the whole stage.</li>{/if}
-        {#if replacing > 0}<li>This replaces the {replacing === 1 ? 'Screen' : `${replacing} Screens`} set up in the Screens panel now.</li>{/if}
+        {#if replacing > 0}<li>The {replacing === 1 ? 'Screen' : `${replacing} Screens`} already in the Screens panel stay as they are.</li>{/if}
         <li>Your laptop shows the speaker view while you present.</li>
       </ul>
     </div>

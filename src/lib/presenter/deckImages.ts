@@ -5,6 +5,7 @@
 
 /** A picture file as a data URL whose long side is at most maxEdge. */
 export async function pictureFileToDataUrl(file: File, maxEdge = 1920): Promise<string> {
+  if (isSvg(file)) return svgFileToDataUrl(file, maxEdge);
   const bitmap = await createImageBitmap(file);
   try {
     const scale = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height));
@@ -24,9 +25,39 @@ export async function pictureFileToDataUrl(file: File, maxEdge = 1920): Promise<
   }
 }
 
+export function isSvg(file: File): boolean {
+  return file.type === 'image/svg+xml' || /\.svg$/i.test(file.name);
+}
+
+/**
+ * An SVG (a logo, usually) drawn at a good size and kept as a picture, so it
+ * stays sharp and never carries scripts into the deck.
+ */
+async function svgFileToDataUrl(file: File, maxEdge: number): Promise<string> {
+  const url = URL.createObjectURL(new Blob([await file.text()], { type: 'image/svg+xml' }));
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const w0 = img.naturalWidth || 1024;
+    const h0 = img.naturalHeight || 1024;
+    const scale = Math.min(maxEdge, 1600) / Math.max(w0, h0);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(w0 * scale));
+    canvas.height = Math.max(1, Math.round(h0 * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Could not read the picture.');
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const webp = canvas.toDataURL('image/webp', 0.92);
+    return webp.startsWith('data:image/webp') ? webp : canvas.toDataURL('image/png');
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 /** Ask for a picture file. Resolves null when the person cancels. */
 export function choosePictureFile(): Promise<File | null> {
-  return chooseFile('image/png,image/jpeg,image/webp,image/gif,image/avif');
+  return chooseFile('image/png,image/jpeg,image/webp,image/gif,image/avif,image/svg+xml,.svg');
 }
 
 export function chooseFile(accept: string): Promise<File | null> {

@@ -59,8 +59,9 @@ void main() {
   vec3 c = background(uv, uTime);
   c = mix(uBg, c, uIntensity);
   vec2 q = uv - 0.5;
-  c *= 1.0 - uVignette * smoothstep(0.25, 0.95, length(q * vec2(uRes.x / uRes.y * 0.75, 1.0)));
-  c += uGrain * (hash(gl_FragCoord.xy + fract(uTime * 7.0) * 100.0) - 0.5) * 0.09;
+  // Capped at 16:9, so a very wide stage's outer screens are not darkened away.
+  c *= 1.0 - uVignette * smoothstep(0.25, 0.95, length(q * vec2(min(uRes.x / uRes.y, 1.78) * 0.75, 1.0)));
+  c += uGrain * (hash(gl_FragCoord.xy + uOffset + fract(uTime * 7.0) * 100.0) - 0.5) * 0.09;
   c = clamp(c, 0.0, 1.0);
   if (uSeeThrough > 0.5) {
     // Over the layers below: dark parts let them through.
@@ -356,18 +357,35 @@ export function checkBackdropShader(code: string): string | null {
 
 /** A still of a background in a theme's colors, as a data URL, for pickers. */
 export function backdropThumbnail(code: string, colors: { bg: string; ink: string; accent: string; accent2: string }, width = 192, height = 108, time = 4, look: { intensity?: number; vignette?: number; grain?: number } = {}): string | null {
-  if (typeof document === 'undefined') return null;
-  const canvas = document.createElement('canvas');
+  const shared = thumbContext();
+  if (!shared) return null;
+  const { canvas, gl } = shared;
   canvas.width = width;
   canvas.height = height;
-  const gl = canvas.getContext('webgl2', { preserveDrawingBuffer: true });
-  if (!gl) return null;
-  const program = linkBackdrop(gl, code);
+  let program = thumbPrograms.get(code);
+  if (program === undefined) {
+    program = linkBackdrop(gl, code);
+    thumbPrograms.set(code, program);
+  }
   if (!program) return null;
   drawBackdrop(gl, program, { width, height, time, ...colors, intensity: look.intensity ?? 1, vignette: look.vignette ?? 0.25, grain: look.grain ?? 0, alpha: 1, seeThrough: false });
-  const url = canvas.toDataURL('image/jpeg', 0.85);
-  gl.getExtension('WEBGL_lose_context')?.loseContext();
-  return url;
+  return canvas.toDataURL('image/jpeg', 0.85);
+}
+
+// One canvas and GPU context for every still, and each background compiled
+// once: picking a brand color redraws forty stills without forty contexts.
+let thumbShared: { canvas: HTMLCanvasElement; gl: WebGL2RenderingContext; buffer: WebGLBuffer | null } | null = null;
+const thumbPrograms = new Map<string, WebGLProgram | null>();
+function thumbContext() {
+  if (thumbShared && !thumbShared.gl.isContextLost()) return thumbShared;
+  if (typeof document === 'undefined') return null;
+  thumbPrograms.clear();
+  const canvas = document.createElement('canvas');
+  const gl = canvas.getContext('webgl2', { preserveDrawingBuffer: true });
+  if (!gl) return null;
+  canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); thumbShared = null; });
+  thumbShared = { canvas, gl, buffer: null };
+  return thumbShared;
 }
 
 function linkBackdrop(gl: WebGL2RenderingContext, code: string): WebGLProgram | null {
@@ -383,6 +401,8 @@ function linkBackdrop(gl: WebGL2RenderingContext, code: string): WebGLProgram | 
   gl.attachShader(program, fs);
   gl.bindAttribLocation(program, 0, 'aPos');
   gl.linkProgram(program);
+  gl.deleteShader(vs);
+  gl.deleteShader(fs);
   return gl.getProgramParameter(program, gl.LINK_STATUS) ? program : null;
 }
 
@@ -397,7 +417,10 @@ function drawBackdrop(gl: WebGL2RenderingContext, program: WebGLProgram, o: {
   width: number; height: number; time: number; bg: string; ink: string; accent: string; accent2: string;
   intensity: number; vignette: number; grain: number; alpha: number; seeThrough: boolean;
 }) {
-  const buffer = gl.createBuffer();
+  // The shared context keeps one triangle buffer.
+  const own = thumbShared?.gl === gl ? thumbShared : null;
+  const buffer = own?.buffer ?? gl.createBuffer();
+  if (own) own.buffer = buffer;
   gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0);

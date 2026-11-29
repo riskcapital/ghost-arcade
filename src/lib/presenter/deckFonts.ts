@@ -56,7 +56,9 @@ export function loadDeckFonts(): Promise<void> {
   if (typeof fetch === 'undefined' || typeof window === 'undefined') return Promise.resolve();
   loading = Promise.all(DECK_FONTS.filter((f) => f.file).map(async (f) => {
     try {
-      const res = await fetch(`/fonts/${f.file}`);
+      // Relative to the page: the packaged app loads from file://, where
+      // '/fonts/...' would mean the root of the disk.
+      const res = await fetch(new URL(`./fonts/${f.file}`, document.baseURI).toString());
       if (!res.ok) return;
       const bytes = new Uint8Array(await res.arrayBuffer());
       let binary = '';

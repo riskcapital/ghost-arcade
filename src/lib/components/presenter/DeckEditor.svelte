@@ -18,6 +18,7 @@
   import { deckFromTemplate, type DeckTemplate } from '../../presenter/deckTemplates';
   import { choosePictureFile, pictureFileToDataUrl } from '../../presenter/deckImages';
   import { loadDeckFonts } from '../../presenter/deckFonts';
+  import { clearDeckThumbs } from '../../presenter/deckThumbs';
   import { DECK_TRANSITIONS, newDeckId, type DeckElement, type DeckLayoutId, type DeckSlide, type DeckTextRole, type DeckTransition, type PresentationDeck } from '../../presenter/deckTypes';
   import DeckBackdropPicker from './DeckBackdropPicker.svelte';
   import DeckDesignPanel from './DeckDesignPanel.svelte';
@@ -73,22 +74,43 @@
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
   let edited = false;
 
-  // Undo inside the editor.
-  let history: string[] = [];
+  // Undo inside the editor. Each step keeps the deck, the slide in view and
+  // the selection. Pictures are kept once, in a pool, not once per step.
+  interface Step { deck: string; slide: number; selected: string | null }
+  let history: Step[] = [];
   let at = -1;
   let lastPush = 0;
   let canUndo = $state(false);
   let canRedo = $state(false);
-  function snapshot(): string { return JSON.stringify($state.snapshot(deck)); }
+  const pictures = new Map<string, string>();
+  const pictureRefs = new Map<string, string>();
+  const REF = 'ghost-undo-picture:';
+  function pack(value: unknown): string {
+    return JSON.stringify(value, (_k, v) => {
+      if (typeof v !== 'string' || v.length < 2048 || !v.startsWith('data:')) return v;
+      let ref = pictureRefs.get(v);
+      if (!ref) { ref = `${REF}${pictureRefs.size}`; pictureRefs.set(v, ref); pictures.set(ref, v); }
+      return ref;
+    });
+  }
+  function unpack(text: string): PresentationDeck {
+    return JSON.parse(text, (_k, v) => (typeof v === 'string' && v.startsWith(REF) ? pictures.get(v) ?? v : v));
+  }
+  function snapshot(): string { return pack($state.snapshot(deck)); }
+  function typingInField(): boolean {
+    const el = document.activeElement as HTMLElement | null;
+    return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
+  }
   function pushHistory() {
     if (!deck) return;
     const now = performance.now();
     const s = snapshot();
-    if (at >= 0 && history[at] === s) return;
+    if (at >= 0 && history[at].deck === s) return;
     history = history.slice(0, at + 1);
-    // Typing in one field is one step, not one per letter.
-    if (now - lastPush < 600 && at > 0) history[at] = s;
-    else { history.push(s); at = history.length - 1; }
+    const step: Step = { deck: s, slide: slideIndex, selected: selectedId };
+    // Typing in one field is one step, not one per letter; anything else is its own step.
+    if (now - lastPush < 600 && at > 0 && typingInField()) history[at] = step;
+    else { history.push(step); at = history.length - 1; }
     if (history.length > 120) { history.shift(); at = history.length - 1; }
     lastPush = now;
     canUndo = at > 0;
@@ -96,9 +118,12 @@
   }
   function restore(i: number) {
     if (i < 0 || i >= history.length) return;
+    // Going back shows where that change was made.
+    const where = i < at ? history[at] : history[i];
     at = i;
-    deck = JSON.parse(history[at]);
-    slideIndex = Math.min(slideIndex, deck!.slides.length - 1);
+    deck = unpack(history[at].deck);
+    slideIndex = Math.max(0, Math.min(where.slide, deck!.slides.length - 1));
+    selectedId = where.selected;
     if (selectedId && !deck!.slides[slideIndex].elements.some((e) => e.id === selectedId)) selectedId = null;
     lastPush = 0;
     canUndo = at > 0;
@@ -117,7 +142,8 @@
   const aiKey = $derived(aiProvider === 'claude' ? $settings.ai.claudeApiKey : $settings.ai.geminiApiKey);
   const aiModel = $derived(aiProvider === 'claude' ? $settings.ai.claudeModel : $settings.ai.geminiModel);
 
-  void loadDeckFonts();
+  // Thumbnails made before the typefaces were read are made again once they are.
+  void loadDeckFonts().then(() => { version++; });
 
   const stopEditor = deckEditorLayerId.subscribe((id) => {
     flushSave();
@@ -137,7 +163,11 @@
     showWizard = false;
     showRedesign = false;
     showCheck = false;
-    history = found ? [JSON.stringify(found)] : [];
+    pictures.clear();
+    pictureRefs.clear();
+    // Thumbnails of the deck that was open are not needed any more.
+    if (!found) clearDeckThumbs();
+    history = found ? [{ deck: pack(found), slide: deckStepOfLayer(layer).slide, selected: null }] : [];
     at = history.length - 1;
     canUndo = false;
     canRedo = false;

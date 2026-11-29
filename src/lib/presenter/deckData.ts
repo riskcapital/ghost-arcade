@@ -30,9 +30,11 @@ export function cellNumber(cell: Cell): number | null {
   return Number.isFinite(n) ? (negative ? -n : n) : null;
 }
 
-function typed(value: string): Cell {
-  const t = value.trim();
+function typed(value: string, euro = false): Cell {
+  let t = value.trim();
   if (!t) return null;
+  // In a ;-separated file a comma is the decimal point: "1.234,5" is 1234.5.
+  if (euro && /^[-+($€]?\s*\d{1,3}(\.\d{3})*(,\d+)?\s*[%€)]?$|^[-+($€]?\s*\d+,\d+\s*[%€)]?$/.test(t)) t = t.replace(/\./g, '').replace(',', '.');
   const n = cellNumber(t);
   // Keep labels such as "2024" or "Q1" readable, but numbers as numbers.
   return n !== null && /^[-+($]?[\d.,]+[%)kKmMbB]?$/.test(t.replace(/\s/g, '')) ? n : t;
@@ -43,6 +45,7 @@ export function parseDelimited(text: string): Table {
   const src = String(text ?? '').replace(/^﻿/, '');
   const firstLine = src.split(/\r?\n/, 1)[0] ?? '';
   const sep = firstLine.includes('\t') ? '\t' : (firstLine.split(';').length > firstLine.split(',').length ? ';' : ',');
+  const euro = sep === ';';
   const rows: Table = [];
   let row: Cell[] = [];
   let field = '';
@@ -54,16 +57,16 @@ export function parseDelimited(text: string): Table {
       else if (c === '"') quoted = false;
       else field += c;
     } else if (c === '"' && field === '') quoted = true;
-    else if (c === sep) { row.push(typed(field)); field = ''; }
+    else if (c === sep) { row.push(typed(field, euro)); field = ''; }
     else if (c === '\n' || c === '\r') {
       if (c === '\r' && src[i + 1] === '\n') i++;
-      row.push(typed(field)); field = '';
+      row.push(typed(field, euro)); field = '';
       if (row.some((x) => x !== null)) rows.push(row.slice(0, MAX_COLS));
       row = [];
       if (rows.length >= MAX_ROWS) break;
     } else field += c;
   }
-  if (field || row.length) { row.push(typed(field)); if (row.some((x) => x !== null)) rows.push(row.slice(0, MAX_COLS)); }
+  if (field || row.length) { row.push(typed(field, euro)); if (row.some((x) => x !== null)) rows.push(row.slice(0, MAX_COLS)); }
   return rows;
 }
 
@@ -105,6 +108,7 @@ export function parseXlsx(bytes: Uint8Array): Record<string, Table> {
   for (const si of read('xl/sharedStrings.xml').match(/<si>[\s\S]*?<\/si>/g) ?? []) {
     shared.push((si.match(/<t[^>]*>[\s\S]*?<\/t>/g) ?? []).map(xmlText).join(''));
   }
+  const formats = cellFormats(read('xl/styles.xml'));
   const target = new Map<string, string>();
   for (const r of read('xl/_rels/workbook.xml.rels').match(/<Relationship\b[^>]*>/g) ?? []) {
     const t = attr(r, 'Target') ?? '';
@@ -130,15 +134,51 @@ export function parseXlsx(bytes: Uint8Array): Record<string, Table> {
       else if (t === 'inlineStr') value = (c.match(/<t[^>]*>[\s\S]*?<\/t>/g) ?? []).map(xmlText).join('');
       else if (t === 'str' || t === 'e') value = v;
       else if (t === 'b') value = v === '1' ? 'TRUE' : 'FALSE';
-      else if (v !== '') value = Number(v);
+      else if (v !== '') value = formatted(Number(v), formats[Number(attr(open, 's') ?? 0)]);
       while (table.length <= row) table.push([]);
       const r = table[row];
       while (r.length < col) r.push(null);
       r[col] = value;
     }
-    out[name] = table.filter((r) => r.some((x) => x !== null && x !== ''));
+    // Blank rows stay (so a range such as B5:E12 still means those rows); only trailing ones go.
+    while (table.length && !table[table.length - 1].some((x) => x !== null && x !== '')) table.pop();
+    out[name] = table;
   }
   return out;
+}
+
+type CellFormat = 'date' | 'datetime' | 'percent' | null;
+
+/** The kind of number format each cell style uses (by its index in cellXfs). */
+function cellFormats(styles: string): CellFormat[] {
+  const custom = new Map<number, string>();
+  for (const f of styles.match(/<numFmt\b[^>]*>/g) ?? []) custom.set(Number(attr(f, 'numFmtId')), xmlText(attr(f, 'formatCode') ?? ''));
+  const xfs = /<cellXfs\b[\s\S]*?<\/cellXfs>/.exec(styles)?.[0] ?? '';
+  return (xfs.match(/<xf\b[^>]*>/g) ?? []).map((xf) => {
+    const id = Number(attr(xf, 'numFmtId') ?? 0);
+    if (id === 9 || id === 10) return 'percent';
+    if ((id >= 14 && id <= 17) || id === 22) return id === 22 ? 'datetime' : 'date';
+    const code = (custom.get(id) ?? '').replace(/"[^"]*"|\[[^\]]*\]|\\./g, '');
+    if (code.includes('%')) return 'percent';
+    if (/[dy]/i.test(code) || /mmm/i.test(code)) return /[hs]/i.test(code) ? 'datetime' : 'date';
+    return null;
+  });
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** A stored number as the sheet shows it: a date, a percent, or the number. */
+function formatted(n: number, format: CellFormat | undefined): Cell {
+  if (!Number.isFinite(n)) return null;
+  if (format === 'percent') return `${Math.round(n * 100 * 1e4) / 1e4}%`;
+  if (format === 'date' || format === 'datetime') {
+    // Excel counts days from 1899-12-30.
+    const d = new Date(Math.round((n - 25569) * 86400000));
+    if (Number.isNaN(d.getTime())) return n;
+    const y = d.getUTCFullYear(), m = MONTHS[d.getUTCMonth()], day = d.getUTCDate();
+    return day === 1 ? `${m} ${y}` : `${day} ${m} ${y}`;
+  }
+  return n;
 }
 
 export function newDataSource(name: string, kind: DeckDataSource['kind'], sheets: Record<string, Table>): DeckDataSource {
@@ -198,8 +238,12 @@ export function tableToChartData(table: Table): ChartData | null {
     g = [['', ...g.slice(1).map((_r, i) => (g.length > 2 ? `Series ${i + 1}` : 'Value'))], ...g[0].map((_x, c) => g.map((r) => r[c]))];
     nums = numericCols(g);
   }
+  // A column of years (or one headed Year, FY, Date…) names the rows; it is not data.
+  const yearCols = nums.filter((c) => isYearColumn(g, c));
+  let labelCol = Array.from({ length: g[0].length }, (_x, c) => c).find((c) => !nums.includes(c)) ?? -1;
+  if (labelCol < 0 && yearCols.length) labelCol = yearCols[0];
+  nums = nums.filter((c) => !yearCols.includes(c));
   if (!nums.length) return null;
-  const labelCol = Array.from({ length: g[0].length }, (_x, c) => c).find((c) => !nums.includes(c)) ?? -1;
   const header = g[0];
   const headerIsText = header.some((v) => typeof v === 'string' && cellNumber(v) === null);
   const body = headerIsText ? g.slice(1) : g;
@@ -214,6 +258,14 @@ export function tableToChartData(table: Table): ChartData | null {
   const all = series.flatMap((s) => s.values);
   const decimals = all.some((v) => Math.abs(v) < 100 && !Number.isInteger(v)) ? 1 : 0;
   return { labels: labels.slice(0, 60), series, prefix, suffix, decimals };
+}
+
+function isYearColumn(g: Table, c: number): boolean {
+  const head = g[0]?.[c];
+  if (typeof head === 'string' && /^(year|yr|fy|fiscal year|period|date|month|quarter)s?$/i.test(head.trim())) return true;
+  const vals = g.slice(1).map((r) => cellNumber(r[c])).filter((v): v is number => v !== null);
+  return vals.length >= 2 && vals.every((v) => Number.isInteger(v) && v >= 1900 && v <= 2100)
+    && vals.every((v, i) => i === 0 || v !== vals[i - 1]);
 }
 
 /** The chart that tells this data best. */
@@ -296,5 +348,7 @@ export function refreshChart(chart: DeckChartElement, sources: DeckDataSource[] 
   const data = tableToChartData(tableRange(table, b.range));
   if (!data) return chart;
   const series = chart.chartType === 'donut' || chart.chartType === 'progress' ? data.series.slice(0, 1) : data.series;
-  return { ...chart, labels: data.labels, series };
+  // Fewer rows than before: the highlight stays on a bar that exists.
+  const highlight = chart.highlight >= data.labels.length ? chartHighlight(data) : chart.highlight;
+  return { ...chart, labels: data.labels, series, highlight, prefix: data.prefix || chart.prefix, suffix: data.suffix || chart.suffix, decimals: data.decimals };
 }

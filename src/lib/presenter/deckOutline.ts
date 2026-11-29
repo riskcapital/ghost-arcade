@@ -60,7 +60,7 @@ export function numberFrom(line: string): { kpi: Omit<DeckKpiElement, 'id' | 're
 const QUOTED = /^["“'‘].+["”'’]$/;
 
 function empty(): SlideContent {
-  return { titles: [], subtitles: [], body: [], bullets: [], quotes: [], captions: [], kpis: [], images: [], charts: [] };
+  return { titles: [], subtitles: [], body: [], bullets: [], quotes: [], captions: [], kpis: [], images: [], charts: [], logos: [] };
 }
 
 function kpiOf(k: NonNullable<ReturnType<typeof numberFrom>>['kpi']): DeckKpiElement {
