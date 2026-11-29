@@ -158,7 +158,11 @@ function newSourceId(layerId: string): string {
 /** The project's output shape, for a new deck. */
 export function projectAspect(): { width: number; height: number } | undefined {
   const $project = get(project);
-  return $project.width > 0 && $project.height > 0 ? { width: $project.width, height: $project.height } : undefined;
+  if (!($project.width > 0 && $project.height > 0)) return undefined;
+  // A canvas sized for a stage of several screens is not one slide's shape:
+  // a new deck starts at 16:9 and goes on the stage with Stage setup.
+  if ($project.width / $project.height > 2.2) return undefined;
+  return { width: $project.width, height: $project.height };
 }
 
 /** A new layer with a deck (a starter deck when none is given). Returns its id. */

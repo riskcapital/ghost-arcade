@@ -29,6 +29,10 @@
   import DeckAnimatePanel from './DeckAnimatePanel.svelte';
   import DeckLayoutPicker from './DeckLayoutPicker.svelte';
   import DeckStageSetup from './DeckStageSetup.svelte';
+  import DeckWizard from './DeckWizard.svelte';
+  import DeckRedesignPicker from './DeckRedesignPicker.svelte';
+  import DeckCheckPanel from './DeckCheckPanel.svelte';
+  import { applyFix, checkDeck, type DeckAdvice } from '../../presenter/deckCheck';
   import StagePicture from './StagePicture.svelte';
 
   const ASPECTS = [
@@ -61,6 +65,9 @@
   let showTextMenu = $state(false);
   let showTemplates = $state(false);
   let showStage = $state(false);
+  let showWizard = $state(false);
+  let showRedesign = $state(false);
+  let showCheck = $state(false);
   let showNotes = $state(true);
   let previewError = $state('');
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -127,6 +134,9 @@
     edited = false;
     showTemplates = false;
     showStage = false;
+    showWizard = false;
+    showRedesign = false;
+    showCheck = false;
     history = found ? [JSON.stringify(found)] : [];
     at = history.length - 1;
     canUndo = false;
@@ -135,7 +145,7 @@
     if (found) {
       let start = false;
       deckEditorStartWithTemplates.subscribe((v) => (start = v))();
-      if (start) { showTemplates = true; deckEditorStartWithTemplates.set(false); }
+      if (start) { showWizard = true; deckEditorStartWithTemplates.set(false); }
     }
   });
   onDestroy(() => {
@@ -293,7 +303,41 @@
     flushSave();
   }
 
-  const overlayOpen = $derived(showTemplates || showLayouts || showStage);
+  // ── Guided start, Make it better, Check ───────────────────────────────
+  function finishWizard(next: PresentationDeck) {
+    const made = structuredClone($state.snapshot(next) as PresentationDeck);
+    if (deck?.dataSources && !made.dataSources) made.dataSources = deck.dataSources;
+    // A deck for several screens covers a canvas the stage's size.
+    if (made.stage && isMultiScreen(made)) project.setProjectDimensions(made.aspect.width, made.aspect.height);
+    deck = made;
+    showWizard = false;
+    changed();
+    flushSave();
+    selectSlide(0);
+  }
+  function useRedesign(next: DeckSlide) {
+    if (!deck) return;
+    deck.slides[slideIndex] = structuredClone(next);
+    selectedId = null;
+    showRedesign = false;
+    changed();
+    playRequest++;
+  }
+  function showAdvice(a: DeckAdvice) {
+    selectSlide(a.slide);
+    if (a.elementId) selectedId = a.elementId;
+  }
+  function fixAdvice(a: DeckAdvice) {
+    if (!deck) return;
+    const slides = applyFix($state.snapshot(deck) as PresentationDeck, a);
+    if (!slides) return;
+    deck.slides.splice(a.slide, 1, ...slides);
+    changed();
+    selectSlide(a.slide);
+  }
+  const adviceCount = $derived.by(() => { void version; return deck ? checkDeck($state.snapshot(deck) as PresentationDeck).filter((x) => x.level === 'fix').length : 0; });
+
+  const overlayOpen = $derived(showTemplates || showLayouts || showStage || showWizard || showRedesign);
   function typing(t: EventTarget | null) {
     const el = t as HTMLElement | null;
     return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
@@ -310,6 +354,9 @@
     if (event.key === 'Escape') {
       event.stopPropagation();
       if (showTextMenu) showTextMenu = false;
+      else if (showRedesign) showRedesign = false;
+      else if (showWizard) showWizard = false;
+      else if (showCheck) showCheck = false;
       else if (showStage) showStage = false;
       else if (showLayouts) showLayouts = false;
       else if (showTemplates) showTemplates = false;
@@ -356,6 +403,13 @@
           </button>
           <button class="tb" onclick={addChart}>
             <svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></svg><span>Chart</span>
+          </button>
+          <span class="tb-sep"></span>
+          <button class="tb" class:on={showRedesign} onclick={() => (showRedesign = !showRedesign)} title="Other designs for this slide">
+            <svg viewBox="0 0 24 24"><rect x="3" y="4" width="8" height="7" rx="1" /><rect x="13" y="4" width="8" height="7" rx="1" /><rect x="3" y="13" width="8" height="7" rx="1" /><path d="M17 13v7M13.5 16.5h7" /></svg><span>Make it better</span>
+          </button>
+          <button class="tb" class:on={showCheck} onclick={() => (showCheck = !showCheck)} title="Check the presentation">
+            <svg viewBox="0 0 24 24"><path d="M4 12l5 5L20 6" /></svg><span>Check{adviceCount ? ` · ${adviceCount}` : ''}</span>
           </button>
           <span class="tb-sep"></span>
           <button class="tb" onclick={() => (showTemplates = true)}>
@@ -524,6 +578,15 @@
       {/if}
       {#if showStage}
         <DeckStageSetup {deck} onapply={applyStageSetup} onclose={() => (showStage = false)} />
+      {/if}
+      {#if showRedesign}
+        <DeckRedesignPicker {deck} {slideIndex} onpick={useRedesign} onclose={() => (showRedesign = false)} />
+      {/if}
+      {#if showCheck}
+        <DeckCheckPanel {deck} {version} onshow={showAdvice} onfix={fixAdvice} onclose={() => (showCheck = false)} />
+      {/if}
+      {#if showWizard}
+        <DeckWizard onfinish={finishWizard} ontemplates={() => { showWizard = false; showTemplates = true; }} onclose={() => (showWizard = false)} />
       {/if}
     </div>
   </div>
