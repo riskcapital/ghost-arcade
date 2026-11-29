@@ -196,11 +196,12 @@ export class StudioEngine {
         await new Promise<void>((resolve,reject)=>{if(video.readyState>=2){resolve();return;}const timer=setTimeout(()=>reject(new Error('The camera did not deliver a frame. Try launching it again.')),10000);video.onloadeddata=()=>{clearTimeout(timer);resolve();};video.onerror=()=>{clearTimeout(timer);reject(new Error('Camera preview could not start.'));};});
       }
       if ((clip.kind !== 'shader' && clip.kind !== 'camera' && clip.kind !== 'depth') || clip.assetId) {
-        const blob = await getAsset(clip.assetId!);
-        if (!blob) throw new Error(`${clip.name}: media is missing on this device. Import the original file again.`);
+        // A show package's file plays from where it is; everything else from the media store.
+        const blob = clip.src ? undefined : await getAsset(clip.assetId!);
+        if (!clip.src && !blob) throw new Error(`${clip.name}: media is missing on this device. Import the original file again.`);
         if (stale()) return false;
-        p.url = URL.createObjectURL(blob);
-        if (blob.type.startsWith('video/')) {
+        const src = clip.src ?? (p.url = URL.createObjectURL(blob!));
+        if (clip.src ? clip.kind === 'video' : blob!.type.startsWith('video/')) {
           const video = document.createElement('video');
           p.media = video;
           video.muted = true;
@@ -220,13 +221,16 @@ export class StudioEngine {
               clearTimeout(timer);
               reject(new Error('This device cannot decode this video. Try an H.264 MP4.'));
             };
-            video.src = p.url!;
+            // A package file comes from the app's own scheme: ask for CORS so WebGL may read it.
+            if (clip.src) video.crossOrigin = 'anonymous';
+            video.src = src;
             video.load();
           });
         } else {
           const image = new Image();
           p.media = image;
-          image.src = p.url;
+          if (clip.src) image.crossOrigin = 'anonymous';
+          image.src = src;
           await image.decode();
         }
       }

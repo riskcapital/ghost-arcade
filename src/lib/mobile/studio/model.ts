@@ -12,6 +12,7 @@ import { normalizePlacement, type Placement } from './placement';
 import { normalizeSurfaceGeometry, type SurfaceExtras } from './mapping/surfaceExtras';
 import { gridOf, cornerIndices } from './mapping/meshGrid';
 import { normalizeBlend, normalizeSurfaceMix, type BlendMode } from './blendModes';
+import { EDITION } from '../edition';
 export type Point = { x: number; y: number };
 export type EffectChain = (MobileEffectInstance & { id: string })[];
 export type LookParams = Record<string, number | boolean | number[]>;
@@ -25,6 +26,11 @@ export type Clip = {
   facing?: 'user'|'environment';
   shaderId?: string;
   assetId?: string;
+  /**
+   * Where the media file is, for clips that are not in this device's media store: a desktop show's
+   * video or picture inside its imported package (ghostcapture://show/…). Ghost Arcade Pro only.
+   */
+  src?: string;
   thumbnail?: string;
 };
 export type Layer = {
@@ -97,6 +103,8 @@ export type Show = {
   master: number;
   quality: 540 | 720 | 1080;
   mapping: boolean;
+  /** The imported desktop show this set was made from (Ghost Arcade Pro). */
+  showId?: string;
 };
 export const uid = () => crypto.randomUUID();
 export const clamp = (v: number, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, Number.isFinite(v) ? v : lo));
@@ -166,6 +174,19 @@ export function newSurface(index: number, fullFrame = false): Surface {
 export const starterBlend = (row: number): Layer['blend'] => (row % 4 === 3 ? 'normal' : 'screen');
 /** The set format revision this app writes. */
 export const SET_REV = 2;
+
+/**
+ * Surfaces a set may hold. 16 in the phone app. Ghost Arcade Pro raises it to its device tier's
+ * limit once the device has said what it is (setSurfaceLimit), up to SURFACE_HARD_CAP.
+ */
+export const SURFACE_HARD_CAP = EDITION === 'ipad-pro' ? 128 : 16;
+let surfaceLimit = 16;
+export const maxSurfaces = () => surfaceLimit;
+export function setSurfaceLimit(limit: number) {
+  if (EDITION === 'ipad-pro') surfaceLimit = Math.max(16, Math.min(SURFACE_HARD_CAP, Math.floor(limit) || 16));
+}
+/** A clip's file location as saved: only a show package's file (or a page-local blob in the browser build). */
+const clipSrc = (value: unknown) => (EDITION === 'ipad-pro' && typeof value === 'string' && /^(ghostcapture:\/\/show\/|blob:)/.test(value) && value.length < 600 ? value : undefined);
 /** A starting set. With `demoBlocks`, the one a person first opens: three full blocks of shaders ready to play. */
 export function defaultShow(demoBlocks=false): Show {
   const featured=['lumenstrata','lumenveil','murmur','prism','pulse','quantumchamber','sentinels','tendril','tide','chrysalis','crystallon','dispersion','drift','aurora','chladniplate'].map(n=>'featured-'+n);
@@ -269,7 +290,7 @@ function normalizeStored(raw: unknown): Show {
   const clips = r.clips
     .filter((c) => c && typeof c.id === 'string' && ['shader', 'image', 'video','camera','depth'].includes(c.kind))
     .slice(0, 2048)
-    .map((c) => ({ ...c, params: normalizeLookParams(c.params), effects: normalizeEffects(c.effects), name: String(c.name || 'Untitled clip').slice(0, 100) }));
+    .map((c) => { const out = { ...c, params: normalizeLookParams(c.params), effects: normalizeEffects(c.effects), name: String(c.name || 'Untitled clip').slice(0, 100) }; if (out.src !== undefined && !(out.src = clipSrc(out.src))) delete out.src; return out; });
   const layers = (items: Layer[]) =>
     base.layers.map((b, i) => {
       const l = items?.[i];
@@ -299,7 +320,7 @@ function normalizeStored(raw: unknown): Show {
     effects: normalizeEffects(r.effects),
     layers: layers(r.layers),
     surfaces: r.surfaces
-      .slice(0, 16)
+      .slice(0, SURFACE_HARD_CAP)
       .map((s, i) => ({
         ...newSurface(i),
         id: String(s.id || uid()),
@@ -349,6 +370,7 @@ function normalizeStored(raw: unknown): Show {
     quality: [540, 720, 1080].includes(r.quality) ? r.quality : 720,
     mapping: !!r.mapping,
     paint: normalizePaint(r.paint),
+    ...(EDITION === 'ipad-pro' && typeof r.showId === 'string' && /^[A-Za-z0-9._:-]{1,160}$/.test(r.showId) ? { showId: r.showId } : {}),
     ...(stageId(r.stage) && r.mapping ? { stage: stageId(r.stage) } : {}),
   };
   // Sets made before mapping became opt-in hold one untouched surface inset by 8%. While mapping is

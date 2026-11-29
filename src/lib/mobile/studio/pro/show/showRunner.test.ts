@@ -1,0 +1,104 @@
+import { describe, expect, it } from 'vitest';
+import { normalizeIpadShow, type IpadShowManifest } from '../../../../ipadShow/ipadShowSchema';
+import { sampleReport, sampleShow } from '../../../../ipadShow/sampleShow';
+import { MOBILE_SHADERS } from '../../../standaloneShaderList';
+import { applyFrame, envelopeAt, mediaTimeAt, ShowRunner } from './showRunner';
+import { importShow } from './showImport';
+import { barBeatLabel } from './showTempo';
+
+const manifest = (files: string[]): IpadShowManifest => ({
+  format: 'ghost-arcade-show-package', version: 1, minor: 0, id: 'sample-0001', projectId: 'sample', name: 'Harbour Hall · Sample', created: '',
+  producer: { app: 'Ghost Arcade Pro', version: '', platform: 'win32' }, target: { tier: 'all', output: { sliceId: null, name: 'Main', width: 1920, height: 1080 }, fps: 30 },
+  requires: ['core', 'program', 'cues', 'output-effects'], files: files.map((path) => ({ path, bytes: 1, sha256: 'a'.repeat(64), type: '' })), totalBytes: 0, show: 'show.json', report: 'report.json',
+});
+const files = ['show.json', 'report.json', 'shaders/lumen.fs', 'shaders/prism.fs', 'shaders/custom-waves.fs'];
+const opened = () => { const m = manifest(files); return { manifest: m, show: normalizeIpadShow(JSON.parse(JSON.stringify(sampleShow())), m), report: sampleReport() }; };
+const ctx = { tier: 'balanced' as const, shaders: MOBILE_SHADERS, runnable: () => true, mediaUrl: (p: string) => `ghostcapture://show/sample-0001/${p}`, maxSurfaces: 64 };
+
+describe('show import', () => {
+  it('makes a set with the map, a clip per picture and the first preset on the surfaces', () => {
+    const { set, imported, summary } = importShow(opened(), ctx);
+    expect(set.surfaces.map((s) => s.name)).toEqual(['Left wall', 'Centre', 'Right wall', 'Floor']);
+    expect(set.surfaces[1].mode).toBe('mesh');
+    expect(set.surfaces[2].shape?.points).toHaveLength(4);
+    expect(set.surfaces[3].masks?.[0].kind).toBe('ellipse');
+    expect(set.clips.map((c) => c.shaderId)).toEqual(['featured-lumenstrata', 'featured-prism']);
+    expect(set.surfaces.map((s) => s.enabled)).toEqual([true, true, true, false]); // the floor's colour has no clip
+    expect(set.showId).toBe('sample-0001');
+    expect(summary).toMatchObject({ surfaces: 4, presets: 3, cues: 4, sections: 5, seconds: 120 });
+    const codes = imported.report.map((r) => r.code);
+    expect(codes).toContain('shader.compile-failed'); // the custom shader with no fallback
+    expect(codes).toContain('content.color');
+    expect(codes).toContain('feature.unknown'); // output-effects
+    expect(imported.report.slice(0, 4)).toEqual(sampleReport()); // the desktop's items first
+  });
+
+  it('keeps only the surfaces this iPad holds', () => {
+    const { set, imported } = importShow(opened(), { ...ctx, maxSurfaces: 2 });
+    expect(set.surfaces).toHaveLength(2);
+    expect(imported.report.find((r) => r.code === 'limit.surfaces')?.values).toEqual({ count: 4, max: 2 });
+  });
+});
+
+describe('show runner', () => {
+  const runner = () => new ShowRunner(opened().show);
+
+  it('evaluates envelopes and media time', () => {
+    expect(envelopeAt([[0, 0], [10, 1]], 5)).toBe(0.5);
+    expect(envelopeAt([[0, 0], [5, 0], [5, 1]], 5)).toBe(1);
+    expect(envelopeAt([[2, 3]], 0)).toBe(3);
+    const g = { start: 10, end: 20, mediaIn: 1, rate: 1, endBehaviour: 'loop' as const, fadeIn: 0, fadeOut: 0, state: {} as never };
+    expect(mediaTimeAt(g, 15, 4)).toBe(2);
+    expect(mediaTimeAt({ ...g, endBehaviour: 'hold' }, 15, 4)).toBe(4);
+    expect(mediaTimeAt({ ...g, endBehaviour: 'stop' }, 15, 4)).toBeNull();
+  });
+
+  it('plays, fires cues at markers, holds at a hold section until GO', () => {
+    const r = runner();
+    let now = 100;
+    const fired: string[] = [];
+    const log = (events: ReturnType<ShowRunner['tick']>) => events.forEach((e) => { if (e.type === 'cue') fired.push(e.cue.name); if (e.type === 'section') fired.push(`${e.kind} ${e.name}`); });
+    log(r.go(now));
+    expect(r.playing).toBe(true);
+    expect(fired).toEqual(['Intro']);
+    const run = (seconds: number) => { for (let i = 0; i < seconds * 10; i++) log(r.tick((now += 0.1))); };
+    run(45);
+    expect(r.holding).toBe(true);
+    expect(r.t).toBeCloseTo(40, 3);
+    expect(fired).toEqual(['Intro', 'hold Build']);
+    expect(r.goLabel()).toBe('Resume');
+    log(r.go(now));
+    run(1);
+    expect(r.t).toBeGreaterThan(40.5);
+    expect(fired).toEqual(['Intro', 'hold Build', 'resume Build', 'Drop']);
+    // The Drop vamps: at 70 it goes back to 40 until GO leaves it.
+    run(31);
+    expect(r.t).toBeLessThan(45);
+    expect(fired).toContain('loop Drop');
+    log(r.go(now));
+    run(31);
+    expect(r.t).toBeGreaterThan(70);
+    expect(r.section()?.name).toBe('Breakdown');
+  });
+
+  it('shows the program on the set, with fades and the floor envelope', () => {
+    const o = opened();
+    const { set, imported } = importShow(o, ctx);
+    const r = new ShowRunner(o.show);
+    r.seek(40.5);
+    const frame = r.frame(0);
+    expect(frame.get('centre')?.opacity).toBeCloseTo(0.5, 5); // half way through a 1 s fade in
+    expect(frame.get('floor')?.opacity).toBeCloseTo(0.8 * 0.5 * (0.2 + 0.8 * (0.5 / 15)), 5);
+    const surfaces = applyFrame(set.surfaces, frame, imported.surfaceAt, imported.clipOf);
+    expect(surfaces[0].clipId).toBe(imported.clipOf.prism);
+    expect(surfaces[1].enabled).toBe(false); // the custom shader does not run here
+    r.recall('p-outro');
+    expect(applyFrame(set.surfaces, r.frame(0), imported.surfaceAt, imported.clipOf)[1].clipId).toBe(imported.clipOf.lumen);
+  });
+
+  it('counts bars and beats as the desktop does', () => {
+    const tempo = { offset: 0, segments: [{ bar: 1, bpm: 120, beatsPerBar: 4, beatUnit: 4 }] };
+    expect(barBeatLabel(tempo, 0)).toBe('1.1.1');
+    expect(barBeatLabel(tempo, 2.75)).toBe('2.2.3');
+  });
+});
