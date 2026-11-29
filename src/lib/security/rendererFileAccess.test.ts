@@ -74,6 +74,13 @@ describe('paths the renderer may write and read', () => {
     expect(handler.indexOf('pathGrants.canRead(filePath)')).toBeLessThan(handler.indexOf('fs.readFileSync('));
   });
 
+  it('relinks media only to a file the Locate dialog granted', () => {
+    const handler = mainHandler('project_media_relink');
+    expect(handler.indexOf('pathGrants.canRead(replacement)')).toBeGreaterThan(-1);
+    expect(handler.indexOf('pathGrants.canRead(replacement)')).toBeLessThan(handler.indexOf('relinkProjectMedia('));
+    expect(handler).not.toContain('[replacement, ...alsoFound]');
+  });
+
   it('writes shader thumbnails only into their own folder', () => {
     const handler = mainHandler('save_shader_thumbnail');
     expect(handler).toContain("path.join(app.getPath('userData'), 'shader-thumbnails')");

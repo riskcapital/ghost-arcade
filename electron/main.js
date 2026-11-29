@@ -228,6 +228,7 @@ const pjlinkCredentials = createPjlinkCredentials({ safeStorage, dir: app.getPat
 const mediaLocate = require('./media-locate.cjs');
 const { appPageMode, isInAppNavigation } = require('./app-page-url.cjs');
 const { shouldRestoreEditorFocus, outputOnEditorDisplay } = require('./output-focus.cjs');
+const { MEDIA_EXTENSIONS } = require('./path-grants.cjs');
 const pathGrants = require('./path-grants.cjs').createPathGrants({
   // The old ghost-arcade folder's media too: projects made before the split
   // point there, and it is not copied (see electron/profile-migration.cjs).
@@ -9101,10 +9102,16 @@ function registerIpcHandlers() {
   ipcMain.handle('project_media_relink', async (_, args) => {
     const { data, dir } = mediaRequest(args);
     const replacement = assertAbsolutePath(args.replacementPath, 'replacement file');
+    // The replacement comes from the Locate dialog, which granted it; a path
+    // the renderer made up does not become readable here.
+    if (!pathGrants.canRead(replacement)) throw new Error('That file was not chosen in a file dialog.');
     await projectMedia.relinkProjectMedia(data, dir, args.id, replacement);
-    // A moved media folder: every other missing file there comes back too.
+    // A moved media folder: every other missing file there comes back too
+    // (media files only).
     const alsoFound = await projectMedia.relinkMissingInFolder(data, dir, path.dirname(replacement));
-    for (const file of [replacement, ...alsoFound]) pathGrants.registerPickedFile(file);
+    for (const file of alsoFound) {
+      if (MEDIA_EXTENSIONS.has(path.extname(file).toLowerCase())) pathGrants.registerPickedFile(file);
+    }
     return { json: JSON.stringify(data), alsoFound: alsoFound.length };
   });
   // ── Project packages: the show and its media in one .zip ──
