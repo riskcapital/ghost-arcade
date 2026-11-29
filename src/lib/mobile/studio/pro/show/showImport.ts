@@ -14,6 +14,7 @@ import type { MobileShader } from '../../../standaloneShaderList';
 import type { BlendMode } from '../../blendModes';
 import { cornerPoints, defaultShow, type Clip, type Point, type Show, type Surface } from '../../model';
 import type { SurfaceMask } from '../../mapping/masks';
+import { normalizeShowOutput } from '../../outputPass';
 
 export type ImportContext = {
   tier: IpadTier;
@@ -117,6 +118,9 @@ function surfaceFrom(s: IpadSurface, index: number): Surface {
   return base;
 }
 
+/** The show's output correction as the set keeps it, or undefined when it changes nothing. */
+const outputOf = (show: IpadShow) => normalizeShowOutput({ rotation: show.output.rotation, corners: show.output.warp?.corners, grade: show.output.grade, edgeBlend: show.output.edgeBlend });
+
 /** Item record for this iPad: the same vocabulary as the desktop's report. */
 const item = (code: string, category: IpadReportItem['category'], subject: string, extra: Partial<IpadReportItem> = {}): IpadReportItem => ({ code, category, subject, ...extra });
 
@@ -177,7 +181,8 @@ export function importShow(opened: { manifest: IpadShowManifest; show: IpadShow;
   if (busiest && busiest.n > limits.pictures) own.push(item('limit.pictures-at-once', 'limit', busiest.p.name, { values: { count: busiest.n, max: limits.pictures, time: busiest.p.name } }));
 
   // Desktop features left out of the iPad's renderer for now.
-  if (show.output.warp || show.output.grade || show.output.edgeBlend) own.push(item('show.left-out', 'not-on-ipad', 'Output warp and colour', { values: { count: 1 } }));
+  // The output's turn, corners, grade and edge blend run on the iPad (outputPass.ts); a mesh warp
+  // inside the corners does not (the schema keeps only the corners).
   if (show.output.effects?.length) own.push(item('show.left-out', 'not-on-ipad', 'Output effects', { values: { count: show.output.effects.length } }));
 
   const set: Show = {
@@ -188,6 +193,7 @@ export function importShow(opened: { manifest: IpadShowManifest; show: IpadShow;
     surfaces,
     mapping: true,
     showId: manifest.id,
+    ...(outputOf(show) ? { output: outputOf(show) } : {}),
     // The tempo chip and the audio-reactive visuals start at the show's tempo.
     ...(show.programs[0]?.tempo ? { bpm: Math.round(show.programs[0].tempo.segments[0].bpm) } : {}),
   };

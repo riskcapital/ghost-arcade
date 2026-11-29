@@ -5,6 +5,7 @@ import { baseLayerGain, layerGain, type Show, type Surface } from './model';
 import { tessellate } from './mapping/meshGrid';
 import { isShape } from './mapping/surfaceShape';
 import { CoverageTextures } from './mapping/coverageTextures';
+import { OutputPass } from './outputPass';
 import { BLEND_CODE, BLEND_GLSL, basicBlendCode, blendCode, surfaceOpacity } from './blendModes';
 export { quadPoint } from './mapping/meshGrid';
 const VERT = `attribute vec2 position; attribute vec2 uv; varying vec2 texCoord; varying vec2 screenPos; void main(){texCoord=uv;screenPos=position;gl_Position=vec4(position.x*2.-1.,1.-position.y*2.,0.,1.);}`;
@@ -143,6 +144,7 @@ export class StudioCompositor {
   /** Made the first time a surface blends; kept for the next frame. */
   private stage?: Stage;
   private stageFailedAt = 0;
+  private outputPass?: OutputPass | null;
   onBlendError: (message: string) => void = () => {};
   private buffer: WebGLBuffer;
   private sources: WebGLTexture[] = [];
@@ -229,6 +231,14 @@ export class StudioCompositor {
     if (this.allBlends !== undefined || this.pendingBlends) return;
     if (this.gl.getExtension('KHR_parallel_shader_compile')) this.pendingBlends = this.start(ALL_BLENDS_FRAG);
     else this.programFor(BLEND_CODE.overlay);
+  }
+  /** The output correction's shader, made on first use; null when this GPU cannot (said once). */
+  private outputPassFor(): OutputPass | null {
+    if (this.outputPass === undefined) {
+      try { this.outputPass = new OutputPass(this.gl); }
+      catch (error) { this.outputPass = null; this.onBlendError('This device cannot draw the show\'s output correction (warp, colour and edge blend), so the picture goes out uncorrected. ' + (error instanceof Error ? error.message : '')); }
+    }
+    return this.outputPass;
   }
   /** The stage at the output size, or nothing when this GPU has no room for it at this size (said once). */
   private stageTarget(): Stage | undefined {
@@ -504,7 +514,9 @@ export class StudioCompositor {
     // A surface with a blend other than Normal mixes with what the surfaces before it left, so
     // then the surfaces draw off screen and go to the screen at the end. Sets without one draw
     // straight to the screen, as they always did.
-    const stage = mapped && !testGrid && show.surfaces.some((s) => s.enabled && blendCode(s.blend) !== 0) ? this.stageTarget() : undefined;
+    // A show's output correction (Ghost Arcade Pro) needs the whole picture first, so it draws there too.
+    const corrected = !testGrid && show.output ? this.outputPassFor() : null;
+    const stage = (mapped && !testGrid && show.surfaces.some((s) => s.enabled && blendCode(s.blend) !== 0)) || corrected ? this.stageTarget() : undefined;
     g.bindFramebuffer(g.FRAMEBUFFER, stage?.frame ?? null);
     if (stage) g.clear(g.COLOR_BUFFER_BIT);
     if (!mapped) this.draw(mixTexture, this.sources[0], -1, outputGain, undefined, testGrid);
@@ -594,7 +606,8 @@ export class StudioCompositor {
     if (stage) {
       g.bindFramebuffer(g.FRAMEBUFFER, null);
       g.disable(g.BLEND);
-      this.draw(stage.texture, this.sources[0], -1, 1);
+      if (corrected && show.output) corrected.draw(stage.texture, show.output, this.width, this.height);
+      else this.draw(stage.texture, this.sources[0], -1, 1);
     }
     g.disable(g.BLEND);
 

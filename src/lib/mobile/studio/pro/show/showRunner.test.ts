@@ -100,6 +100,14 @@ describe('show runner', () => {
     expect(applyFrame(set.surfaces, r.frame(0), imported.surfaceAt, imported.clipOf)[1].clipId).toBe(imported.clipOf.lumen);
   });
 
+  it('puts the output correction on the set; only output effects are left out', () => {
+    const o = opened();
+    o.show.output = { rotation: 0, warp: { corners: [{ x: 0.1, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }] }, edgeBlend: { left: 0, right: 0.15, top: 0, bottom: 0, gamma: 1.8 } };
+    const { set, imported } = importShow(o, ctx);
+    expect(set.output).toEqual({ corners: o.show.output.warp!.corners, edgeBlend: o.show.output.edgeBlend });
+    expect(imported.report.some((r) => r.subject === 'Output warp and colour')).toBe(false);
+  });
+
   it('counts bars and beats as the desktop does', () => {
     const tempo = { offset: 0, segments: [{ bar: 1, bpm: 120, beatsPerBar: 4, beatUnit: 4 }] };
     expect(barBeatLabel(tempo, 0)).toBe('1.1.1');
