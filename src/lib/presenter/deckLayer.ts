@@ -21,6 +21,7 @@ import { deckFontsLoaded, loadDeckFonts } from './deckFonts';
 import { clampStep, nextStep, previousStep } from './deckSteps';
 import { isMultiScreen, stageParts, type StagePart } from './deckStage';
 import type { DeckRect, DeckStep, PresentationDeck } from './deckTypes';
+import { FULL_CORNERS, liveCorners, livePlacements, OVERVIEW_LENGTH_MS, TRANSITION_LENGTH_MS } from './deckLive';
 
 /** The deck layer open in the deck editor. */
 export const deckEditorLayerId = writable<string | null>(null);
@@ -115,6 +116,7 @@ function placeDeck(layerId: string, deck: PresentationDeck, step: DeckStep, hist
   } finally {
     tidying = was;
   }
+  syncLiveLayers(layerId);
 }
 
 function placeDeckLayers(layerId: string, deck: PresentationDeck, step: DeckStep, history: boolean): void {
@@ -264,6 +266,7 @@ export function setDeckStep(layerId: string, step: DeckStep): DeckStep | null {
   const deck = deckOfLayer(layer);
   if (!layer?.source?.jsAnimation || !deck) return null;
   const at = clampStep(deck, step);
+  const before = deckStepOfLayer(layer);
   // Every screen's page moves on the same frame.
   for (const l of [layer, ...deckPartLayers(layerId)]) {
     if (!l.source?.jsAnimation) continue;
@@ -273,6 +276,10 @@ export function setDeckStep(layerId: string, step: DeckStep): DeckStep | null {
     }, { history: false });
     updateJSAnimationParams(l.source.id, { slide: at.slide, build: at.build });
   }
+  // A live window on the new slide appears as the slide's transition ends
+  // (going back, the transition is the one of the slide being left).
+  const via = at.slide > before.slide ? deck.slides[at.slide] : at.slide < before.slide ? deck.slides[before.slide] : null;
+  syncLiveLayers(layerId, via ? TRANSITION_LENGTH_MS[via.transition ?? 'fade'] : 0);
   return at;
 }
 
@@ -308,6 +315,55 @@ export function setDeckOverview(layerId: string, on: boolean): void {
     }, { history: false });
     updateJSAnimationParams(l.source.id, { overview: value });
   }
+  syncLiveLayers(layerId, on ? 0 : OVERVIEW_LENGTH_MS);
+}
+
+const liveTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+/**
+ * Put each live layer a deck uses where the deck's step wants it: over its
+ * window on the current slide (from its click on), hidden otherwise. Hiding
+ * is at once; showing can wait for a transition to finish (delayMs).
+ */
+export function syncLiveLayers(layerId: string, delayMs = 0): void {
+  const pending = liveTimers.get(layerId);
+  if (pending) { clearTimeout(pending); liveTimers.delete(layerId); }
+  const layer = findLayer(layerId);
+  const deck = deckOfLayer(layer);
+  if (!layer || !deck) return;
+  const placements = livePlacements(deck, deckStepOfLayer(layer), deckOverviewOf(layer));
+  if (!placements.length) return;
+  // A stage's canvas is the project's; a single deck carries its windows
+  // wherever its own layer is pinned.
+  const frame = drawnInParts(deck) ? FULL_CORNERS : (layer.corners ?? FULL_CORNERS);
+  const apply = (show: boolean) => {
+    for (const p of placements) {
+      if (p.show !== show) continue;
+      const target = findLayer(p.layerId);
+      if (!target || target.id === layerId || target.source?.presenterDeck || target.source?.presenterPart) continue;
+      if (show) project.setCorners(target.id, liveCorners(p.rect, frame) as WarpCorners);
+      if (target.visible !== show) project.updateLayer(target.id, { visible: show }, { history: false });
+    }
+  };
+  apply(false);
+  if (delayMs > 0) liveTimers.set(layerId, setTimeout(() => { liveTimers.delete(layerId); apply(true); }, delayMs));
+  else apply(true);
+}
+
+/** Layers a live window can show: anything in the project but decks. */
+export function liveLayerChoices(): { id: string; name: string }[] {
+  return get(project).layers
+    .filter((l) => l.type !== 'group' && !l.source?.presenterDeck && !l.source?.presenterPart)
+    .map((l) => ({ id: l.id, name: l.name }));
+}
+
+/** A layer chosen for a live window goes above the deck, so it shows over the slide. */
+export function liftAboveDeck(deckLayerId: string, liveLayerId: string): void {
+  const layers = get(project).layers;
+  const deckAt = layers.findIndex((l) => l.id === deckLayerId);
+  const liveAt = layers.findIndex((l) => l.id === liveLayerId);
+  // Top first: a higher index is further down.
+  if (deckAt >= 0 && liveAt > deckAt) project.reorderLayers(liveAt, deckAt);
 }
 
 /** Deck layers in the project, top first. */

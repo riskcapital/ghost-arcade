@@ -138,7 +138,23 @@ export interface DeckChartElement extends DeckElementBase {
   buildSeries: boolean;
 }
 
-export type DeckElement = DeckTextElement | DeckKpiElement | DeckImageElement | DeckChartElement;
+/**
+ * A window onto a live layer of the project: a camera, an NDI feed, a video,
+ * a shader. The layer itself is placed here, above the deck, while its slide
+ * is up (and from its click on), so it is the real thing at full quality, not
+ * a copy drawn into the slide.
+ */
+export interface DeckLiveElement extends DeckElementBase {
+  kind: 'live';
+  /** The project layer shown here; null until one is chosen. */
+  layerId: string | null;
+  /** The layer's name when it was chosen, shown on the slot in the editor. */
+  label: string;
+  /** A thin frame in the brand color around it. */
+  frame: boolean;
+}
+
+export type DeckElement = DeckTextElement | DeckKpiElement | DeckImageElement | DeckChartElement | DeckLiveElement;
 
 /** Typefaces bundled with the app (deckFonts.ts). */
 export type DeckFont = 'sans' | 'satoshi' | 'cabinet' | 'general' | 'switzer' | 'sora' | 'grotesk' | 'outfit' | 'manrope' | 'condensed' | 'mono' | 'serif';

@@ -292,6 +292,11 @@
     if (file) { try { src = await pictureFileToDataUrl(file); } catch { /* keep the stand-in */ } }
     place({ id: newDeckId('el'), kind: 'image', src, fit: 'cover', radius: 1.2, motion: 'push-in', shade: 0, rect: { x: 0.25, y: 0.2, w: 0.5, h: 0.6 }, build: 0, entrance: 'zoom', duration: 1 });
   }
+  function addLive() {
+    // A 16:9 window, whatever the slide's shape.
+    const ratio = deck ? deck.aspect.width / deck.aspect.height : 16 / 9;
+    place({ id: newDeckId('el'), kind: 'live', layerId: null, label: '', frame: false, rect: { x: 0.55, y: 0.2, w: 0.38, h: Math.min(0.7, 0.38 * ratio * 9 / 16) }, build: 0, entrance: 'fade', duration: 0.5 });
+  }
   function addChart() {
     place(sampleChart({ x: 0.1, y: 0.25, w: 0.8, h: 0.62 }));
   }
@@ -433,6 +438,9 @@
           </button>
           <button class="tb" onclick={addChart}>
             <svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></svg><span>Chart</span>
+          </button>
+          <button class="tb" onclick={addLive} title="A camera, NDI feed or any layer, live on the slide">
+            <svg viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12" rx="2" /><path d="M16 10l5-3v10l-5-3" /></svg><span>Live</span>
           </button>
           <span class="tb-sep"></span>
           <button class="tb" class:on={showRedesign} onclick={() => (showRedesign = !showRedesign)} title="Other designs for this slide">

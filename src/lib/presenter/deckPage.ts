@@ -94,6 +94,7 @@ html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:t
 .img > div{position:absolute;inset:0;background-position:center;background-repeat:no-repeat;will-change:transform}
 .img > i{position:absolute;inset:0}
 .chart svg{width:100%;height:100%;overflow:visible;display:block}
+.live-slot{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;border:calc(var(--u)*0.2) dashed currentColor;opacity:.55;font-size:calc(var(--u)*2.2);font-weight:600;letter-spacing:.06em;text-transform:uppercase}
 .sweep{position:absolute;top:-20%;bottom:-20%;left:0;width:38%;pointer-events:none;opacity:0;mix-blend-mode:screen;z-index:3;filter:blur(calc(var(--u)*2.5))}
 `;
 
@@ -615,6 +616,25 @@ const PAGE_SCRIPT = String.raw`(function () {
         node.appendChild(box);
         media.push({ pic: pic, motion: el.motion || 'none' });
         if (base.entrance === 'words' || base.entrance === 'letters' || base.entrance === 'typewriter') base.entrance = 'zoom';
+        items.push(base);
+      } else if (el.kind === 'live') {
+        // A window: the live layer itself is placed over it, above the deck.
+        // In the editor and on thumbnails it shows where that will be.
+        node.className = 'el';
+        if (editing || THUMB) {
+          var slot = document.createElement('div');
+          slot.className = 'live-slot';
+          slot.style.color = muted;
+          slot.style.background = mixHex(theme.background && theme.background !== 'transparent' ? theme.background : '#000000', ink, 0.07);
+          slot.style.fontFamily = FONTS[theme.bodyFont] || FONTS.sans;
+          slot.textContent = el.label ? 'Live: ' + el.label : 'Live: choose a layer';
+          node.appendChild(slot);
+        }
+        if (el.frame) {
+          node.style.outline = 'calc(var(--u) * 0.3) solid ' + accent;
+          node.style.outlineOffset = 'calc(var(--u) * 0.25)';
+        }
+        if (base.entrance === 'words' || base.entrance === 'letters' || base.entrance === 'typewriter') base.entrance = 'fade';
         items.push(base);
       } else if (el.kind === 'chart') {
         node.className = 'el chart';

@@ -243,7 +243,16 @@ function element(raw: unknown, problems: string[], where: string, used: Set<stri
       buildSeries: raw.buildSeries === true,
     };
   }
-  if (raw.kind !== 'text') problems.push(`${where}: kind "${String(raw.kind)}" is not text, kpi, image or chart; kept as text`);
+  if (raw.kind === 'live') {
+    return {
+      ...base,
+      kind: 'live',
+      layerId: typeof raw.layerId === 'string' && raw.layerId ? raw.layerId.slice(0, 64) : null,
+      label: str(raw.label, '', 80),
+      frame: raw.frame === true,
+    };
+  }
+  if (raw.kind !== 'text') problems.push(`${where}: kind "${String(raw.kind)}" is not text, kpi, image, chart or live; kept as text`);
   const role = pick(raw.role, ROLES, 'body');
   const size = raw.size === undefined ? undefined : num(raw.size, 4, 1, 40);
   return {

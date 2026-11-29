@@ -3,6 +3,9 @@
   import { DECK_TEXT_SIZES, type DeckElement, type PresentationDeck } from '../../presenter/deckTypes';
   import { parseDelimited, refreshChart, suggestChartType, tableToChartData } from '../../presenter/deckData';
   import { choosePictureFile, pictureFileToDataUrl } from '../../presenter/deckImages';
+  import { get } from 'svelte/store';
+  import { project } from '../../stores/layers';
+  import { deckEditorLayerId, liftAboveDeck, liveLayerChoices } from '../../presenter/deckLayer';
 
   interface Props {
     deck: PresentationDeck;
@@ -25,7 +28,19 @@
   const CHARTS = [['column', 'Columns'], ['bar', 'Bars'], ['line', 'Line'], ['area', 'Area'], ['donut', 'Donut'], ['progress', 'Progress']];
   const MOTIONS = [['none', 'Still'], ['drift', 'Drift'], ['push-in', 'Push in'], ['pull-out', 'Pull out']];
 
-  const title = $derived(element.kind === 'kpi' ? 'Number' : element.kind === 'image' ? 'Picture' : element.kind === 'chart' ? 'Chart' : 'Text');
+  const title = $derived(element.kind === 'kpi' ? 'Number' : element.kind === 'image' ? 'Picture' : element.kind === 'chart' ? 'Chart' : element.kind === 'live' ? 'Live' : 'Text');
+  // The layers a live window can show, kept current as layers come and go.
+  const liveChoices = $derived.by(() => { void $project.layers; return liveLayerChoices(); });
+  const liveMissing = $derived(element.kind === 'live' && !!element.layerId && !liveChoices.some((c) => c.id === (element as { layerId: string }).layerId));
+  function chooseLive(id: string) {
+    if (element.kind !== 'live') return;
+    const found = liveChoices.find((c) => c.id === id);
+    element.layerId = found ? found.id : null;
+    element.label = found ? found.name : '';
+    const deckId = get(deckEditorLayerId);
+    if (found && deckId) liftAboveDeck(deckId, found.id);
+    onchange();
+  }
   const textOnly = $derived(element.kind === 'text' && element.role !== 'bullets');
 
   function num(v: string, fallback: number): number {
@@ -136,6 +151,16 @@
     </label>
     <label class="dk-field"><span>Shade for text</span><input type="range" min="0" max="1" step="0.05" bind:value={element.shade} oninput={onchange} /></label>
     <label class="dk-field"><span>Corners</span><input type="range" min="0" max="8" step="0.2" bind:value={element.radius} oninput={onchange} /></label>
+  {:else if element.kind === 'live'}
+    <label class="dk-field"><span>Shows</span>
+      <select value={element.layerId ?? ''} onchange={(e) => chooseLive((e.target as HTMLSelectElement).value)}>
+        <option value="">Choose a layer…</option>
+        {#each liveChoices as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
+      </select>
+    </label>
+    {#if liveMissing}<p class="dk-error">The layer “{element.label}” is no longer in the project. Choose another.</p>{/if}
+    <p class="dk-muted">The layer itself, a camera, NDI, a video or a shader, sits here over the slide while it is up, and is hidden for the rest of the show. Add a camera or feed in the Layers panel, then choose it here.</p>
+    <label class="dk-check"><input type="checkbox" bind:checked={element.frame} onchange={onchange} /> Frame in the brand color</label>
   {:else if element.kind === 'chart'}
     <label class="dk-field"><span>Type</span>
       <select bind:value={element.chartType} onchange={onchange}>{#each CHARTS as [id, name]}<option value={id}>{name}</option>{/each}</select>
@@ -173,7 +198,7 @@
     {/if}
   {/if}
 
-  {#if element.kind !== 'image' && element.kind !== 'chart'}
+  {#if element.kind !== 'image' && element.kind !== 'chart' && element.kind !== 'live'}
     <label class="dk-field"><span>Align</span>
       <select bind:value={element.align} onchange={onchange}>{#each ALIGNS as [id, name]}<option value={id}>{name}</option>{/each}</select>
     </label>
