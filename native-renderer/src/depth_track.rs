@@ -159,6 +159,16 @@ impl DepthTracker {
         self.present = true;
     }
 
+    /// Body, left hand and right hand as raw depth pixels (x, y each), the
+    /// motion amount and both reaches, for the Depth FX looks. None when
+    /// nobody is there.
+    pub(crate) fn pixels(&self) -> Option<([f32; 6], f32, [f32; 2])> {
+        if !self.present { return None; }
+        let px = |q: [f32; 3]| { let z = q[2].max(0.1); [320.0 + q[0] * F / z, 240.0 - q[1] * F / z] };
+        let (b, l, r) = (px(self.body), px(self.hands[0].p), px(self.hands[1].p));
+        Some(([b[0], b[1], l[0], l[1], r[0], r[1]], self.motion, [self.hands[0].reach, self.hands[1].reach]))
+    }
+
     /// Normalised readings for the editor (see the module docs).
     pub(crate) fn value(&self, p: &DepthProcessor) -> Value {
         let (near, far) = (p.near_mm * 0.001, p.far_mm.max(p.near_mm + 100.0) * 0.001);

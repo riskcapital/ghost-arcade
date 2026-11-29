@@ -54,7 +54,16 @@ fn in_sim(id: u32) -> bool { let s = sim_size(); return id < s.x * s.y; }
     let edge = clamp(length(outward), 0.0, 1.0) * d.y;
     let amount = (m * p(0u) + edge * 0.01 * p(5u)) * dt() * 5.0;
     let hue = fract(f32(c.y) / f32(sim_size().y) * 0.6 + time() * 0.03);
-    let col = palette3(hue);
+    var col = palette3(hue);
+    if (uf(35u) > 0.5) {
+        // Ink Flow: one ink per limb, by the direction from the body centre
+        // (up = head, the sides = arms, down = legs). The beat rotates them.
+        let rel = pd - tracked_px(0u);
+        let ang = atan2(rel.y, rel.x) / 6.2831853 + 0.5;
+        let limb = (u32(floor(ang * 4.0 + 0.5)) + u32(uf(33u))) % 4u;
+        var inks = array<vec3<f32>, 4>(pal_mid(), pal_fringe(), pal_extra(), mix(pal_mid(), pal_extra(), 0.5) * 1.2);
+        col = inks[limb];
+    }
     var dye = dye_a[g.x];
     dye = vec4<f32>(dye.rgb + col * amount, dye.a + amount);
     if (p(6u) > 0.5 && d.y > 0.5 && d.z < 0.05) { v = v * 0.5; }

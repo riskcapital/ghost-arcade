@@ -2,12 +2,10 @@
 //
 // Input: the core's packed depth data (depth_source.rs, view `data`), read
 // with textureLoad only: R,G = depth in mm (hi, lo byte), B = body mask,
-// A = motion energy. Three looks share this file:
-//   Motion Smoke  - a 2D stable fluid stirred where the body moves
-//   Crystal Mesh  - the depth as faceted triangles that shatter on motion
-//   Room Scan     - the whole room as scan lines from a virtual camera
+// A = motion energy. Every look's shader starts with this file; see
+// depth_fx.rs for the looks and the uniform layout.
 
-struct U { v: array<vec4<f32>, 16> };
+struct U { v: array<vec4<f32>, 32> };
 @group(0) @binding(0) var<uniform> u: U;
 
 fn uf(i: u32) -> f32 { return u.v[i / 4u][i % 4u]; }
@@ -24,6 +22,29 @@ fn mirror() -> bool { return uf(34u) > 0.5; }
 fn sim_size() -> vec2<u32> { return vec2<u32>(u32(uf(40u)), u32(uf(41u))); }
 fn has_depth() -> bool { return uf(42u) > 0.5; }
 fn bg_alpha() -> f32 { return uf(43u); }
+fn audio_bass() -> f32 { return uf(11u); }
+fn audio_mid() -> f32 { return uf(8u); }
+fn audio_high() -> f32 { return uf(15u); }
+fn pal_extra() -> vec3<f32> { return vec3<f32>(uf(49u), uf(50u), uf(51u)); }
+// Extra per-look controls beyond p0..p7.
+fn q(i: u32) -> f32 { return uf(80u + i); }
+// Tracked points (depth pixels, display side): 0 body, 1 left hand, 2 right hand.
+fn body_present() -> bool { return uf(58u) > 0.5; }
+fn body_motion() -> f32 { return uf(59u); }
+fn hand_reach(i: u32) -> f32 { return uf(60u + i); }
+fn tracked_px(i: u32) -> vec2<f32> {
+    var v = vec2<f32>(uf(52u + i * 2u), uf(53u + i * 2u));
+    if (mirror()) { v.x = f32(DW - 1) - v.x; }
+    return v;
+}
+// Bursts (Trigger Burst): age in s (<0 = none), depth px x/y, strength.
+fn burst(i: u32) -> vec4<f32> { return vec4<f32>(uf(64u + i * 4u), uf(65u + i * 4u), uf(66u + i * 4u), uf(67u + i * 4u)); }
+fn burst_px(i: u32) -> vec2<f32> {
+    var v = vec2<f32>(uf(65u + i * 4u), uf(66u + i * 4u));
+    if (mirror()) { v.x = f32(DW - 1) - v.x; }
+    return v;
+}
+fn frame_seed() -> u32 { return u32(uf(62u)); }
 
 const DW: i32 = 640;
 const DH: i32 = 480;
@@ -50,6 +71,19 @@ fn out_to_depth(uv: vec2<f32>) -> vec2<f32> {
     var d = uv - 0.5;
     if (oa > da) { d.y = d.y * da / oa; } else { d.x = d.x * oa / da; }
     return (d + 0.5) * vec2<f32>(f32(DW), f32(DH));
+}
+
+// Depth pixel (display side) back to output uv.
+fn depth_to_out(pd: vec2<f32>) -> vec2<f32> {
+    let oa = out_size().x / max(out_size().y, 1.0);
+    let da = f32(DW) / f32(DH);
+    var d = pd / vec2<f32>(f32(DW), f32(DH)) - 0.5;
+    if (oa > da) { d.y = d.y * oa / da; } else { d.x = d.x * da / oa; }
+    return d + 0.5;
+}
+// Output pixels per depth pixel.
+fn depth_px_scale() -> f32 {
+    return max(out_size().x / f32(DW), out_size().y / f32(DH));
 }
 
 fn depth_bilinear_mask(pd: vec2<f32>) -> f32 {
@@ -85,6 +119,20 @@ fn hash(n: u32) -> f32 {
     x = ((x >> ((x >> 28u) + 4u)) ^ x) * 277803737u;
     x = (x >> 22u) ^ x;
     return f32(x) / 4294967295.0;
+}
+
+fn hash2(c: vec2<i32>) -> f32 { return hash(u32(c.x) * 73856093u ^ u32(c.y) * 19349663u); }
+// Value noise, 0..1.
+fn noise2(p: vec2<f32>) -> f32 {
+    let i = vec2<i32>(floor(p));
+    let f = fract(p);
+    let w = f * f * (3.0 - 2.0 * f);
+    let a = hash2(i); let b = hash2(i + vec2<i32>(1, 0));
+    let c = hash2(i + vec2<i32>(0, 1)); let d = hash2(i + vec2<i32>(1, 1));
+    return mix(mix(a, b, w.x), mix(c, d, w.x), w.y);
+}
+fn fbm2(p: vec2<f32>) -> f32 {
+    return noise2(p) * 0.5 + noise2(p * 2.03 + 17.1) * 0.3 + noise2(p * 4.1 + 41.7) * 0.2;
 }
 
 fn palette3(t: f32) -> vec3<f32> {

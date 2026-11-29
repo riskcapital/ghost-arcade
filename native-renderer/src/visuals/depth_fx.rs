@@ -6,8 +6,24 @@
 //! visible, and draws one of:
 //!
 //! - `smoke`   Motion Smoke: a 2D stable fluid stirred where the body moves
+//! - `ink`     Ink Flow: the same fluid as marbled ink, one ink per limb
+//! - `plexus`  Plexus: the body as nodes and lines; motion flings stars out
 //! - `crystal` Crystal Mesh: the depth as faceted triangles that shatter on motion
 //! - `scan`    Room Scan: the whole room as scan lines from a moving camera
+//! - `kaleido` Kaleido Bloom: the body's points folded into a mandala
+//! - `burst`   Trigger Burst: shockwaves, shards and floor rings on a trigger
+//! - `arcs`    Hand Arcs: lightning between the hands
+//! - `echo`    Prism Echo: silhouette echoes from the mask history
+//! - `contour` Contour Field: topo lines on the body, field lines round it
+//! - `fog`     Lumen Fog: the body backlit in fog with light shafts
+//! - `ember`   Ember Body: a point-cloud body shedding embers where it moves
+//!
+//! Uniform layout (128 floats): 0-3 size/time/dt, 4-7 data rect, 8 mid,
+//! 9 brightness, 10 level, 11 bass, 12-23 palette (core, mid, fringe),
+//! 15 high, 24-31 p0-p7, 33 ink rotation, 34 mirror, 35 ink mode,
+//! 36-39 camera, 40-41 sim size, 42 has depth, 43 background, 44-45 grid,
+//! 46-48 aim, 49-51 extra colour, 52-61 tracked points, 62 frame,
+//! 63 echo advance, 64-79 bursts, 80-87 q0-q7, 96 particle count.
 //!
 //! Each look has its own palettes and controls (keys prefixed by the look),
 //! so switching looks keeps every setting. WGSL is compiled into the core.
@@ -29,73 +45,152 @@ const COMMON: &str = include_str!("depth_fx_common.wgsl");
 const SMOKE_SIM: &str = include_str!("depth_fx_smoke_sim.wgsl");
 const SMOKE_DRAW: &str = include_str!("depth_fx_smoke_draw.wgsl");
 const MESH: &str = include_str!("depth_fx_mesh.wgsl");
+const PARTS_SIM: &str = include_str!("depth_fx_parts_sim.wgsl");
+const PARTS_DRAW: &str = include_str!("depth_fx_parts_draw.wgsl");
+const SCREEN: &str = include_str!("depth_fx_screen.wgsl");
 
 pub(crate) const SHADER_SIM: &str = "depth-fx/smoke-sim-v1";
 pub(crate) const SHADER_SMOKE: &str = "depth-fx/smoke-draw-v1";
 pub(crate) const SHADER_MESH: &str = "depth-fx/mesh-v1";
+pub(crate) const SHADER_PARTS_SIM: &str = "depth-fx/parts-sim-v1";
+pub(crate) const SHADER_PARTS_DRAW: &str = "depth-fx/parts-draw-v1";
+pub(crate) const SHADER_SCREEN: &str = "depth-fx/screen-v1";
+const ALL_SHADERS: [&str; 6] = [SHADER_SIM, SHADER_SMOKE, SHADER_MESH, SHADER_PARTS_SIM, SHADER_PARTS_DRAW, SHADER_SCREEN];
+
+const EMBERS: u32 = 12_288;
+const STARS: u32 = 512;
+const ECHO_CELLS: u32 = 320 * 240;
 
 const SIM_W: u32 = 512;
 const SIM_H: u32 = 384;
 const JACOBI: usize = 30;
 
 fn shader(id: &'static str) -> &'static CoreShader {
-    static ALL: OnceLock<[CoreShader; 3]> = OnceLock::new();
+    static ALL: OnceLock<[CoreShader; 6]> = OnceLock::new();
     let build = |id: &'static str, part: &str| {
         let source = format!("{COMMON}\n{part}");
         let hash = crate::stable_hash64(&source);
         CoreShader { id, source: Arc::from(source), hash }
     };
-    let all = ALL.get_or_init(|| [build(SHADER_SIM, SMOKE_SIM), build(SHADER_SMOKE, SMOKE_DRAW), build(SHADER_MESH, MESH)]);
+    let all = ALL.get_or_init(|| [
+        build(SHADER_SIM, SMOKE_SIM), build(SHADER_SMOKE, SMOKE_DRAW), build(SHADER_MESH, MESH),
+        build(SHADER_PARTS_SIM, PARTS_SIM), build(SHADER_PARTS_DRAW, PARTS_DRAW), build(SHADER_SCREEN, SCREEN),
+    ]);
     all.iter().find(|s| s.id == id).expect("depth-fx shader")
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
 /// Whether `id` is one of the Depth FX shaders compiled into the core.
 pub(crate) fn depth_fx_has_shader(id: &str) -> bool {
-    [SHADER_SIM, SHADER_SMOKE, SHADER_MESH].contains(&id)
+    ALL_SHADERS.contains(&id)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Look { Smoke, Crystal, Scan }
+enum Look { Smoke, Ink, Plexus, Crystal, Scan, Kaleido, Burst, Arcs, Echo, Contour, Fog, Ember }
 
 fn look(params: &Value) -> Look {
     match params.get("look").and_then(Value::as_str).unwrap_or("smoke") {
+        "ink" => Look::Ink,
+        "plexus" => Look::Plexus,
         "crystal" => Look::Crystal,
         "scan" => Look::Scan,
+        "kaleido" => Look::Kaleido,
+        "burst" => Look::Burst,
+        "arcs" => Look::Arcs,
+        "echo" => Look::Echo,
+        "contour" => Look::Contour,
+        "fog" => Look::Fog,
+        "ember" => Look::Ember,
         _ => Look::Smoke,
     }
 }
 
-type Pal = [[f32; 3]; 3];
+/// (core, mid, fringe, extra).
+type Pal = [[f32; 3]; 4];
 fn rgb(hex: u32) -> [f32; 3] {
     [((hex >> 16) & 255) as f32 / 255.0, ((hex >> 8) & 255) as f32 / 255.0, (hex & 255) as f32 / 255.0]
 }
 
-/// Each look's own colour presets: (core, mid, fringe).
+/// Each look's own colour presets: (core, mid, fringe, extra). The extra
+/// colour is the fourth ink, the flung stars, and so on.
 fn palette(look: Look, params: &Value) -> Pal {
-    let (key, table): (&str, &[(&str, [u32; 3])]) = match look {
+    let (key, table): (&str, &[(&str, [u32; 4])]) = match look {
         Look::Smoke => ("smokePalette", &[
-            ("ember", [0x2a0a04, 0xff6a1a, 0xffd59a]),
-            ("ghost", [0x0b1020, 0x9fb8d8, 0xffffff]),
-            ("toxic", [0x031a08, 0x3cff6e, 0xd8ff5a]),
-            ("velvet", [0x14021e, 0xc32aff, 0xff8ad8]),
+            ("ember", [0x2a0a04, 0xff6a1a, 0xffd59a, 0xff3a1a]),
+            ("ghost", [0x0b1020, 0x9fb8d8, 0xffffff, 0x6f88c8]),
+            ("toxic", [0x031a08, 0x3cff6e, 0xd8ff5a, 0x00d0a0]),
+            ("velvet", [0x14021e, 0xc32aff, 0xff8ad8, 0x6a2aff]),
         ]),
         Look::Crystal => ("crystalPalette", &[
-            ("ice", [0x061428, 0x3aa6ff, 0xe8f6ff]),
-            ("amethyst", [0x12051f, 0x8a3dff, 0xffb8f2]),
-            ("gold", [0x1a0f02, 0xffb02e, 0xfff1c2]),
-            ("obsidian", [0x050507, 0x50586a, 0x9ef0ff]),
+            ("ice", [0x061428, 0x3aa6ff, 0xe8f6ff, 0x7ad8ff]),
+            ("amethyst", [0x12051f, 0x8a3dff, 0xffb8f2, 0xd05aff]),
+            ("gold", [0x1a0f02, 0xffb02e, 0xfff1c2, 0xff7a1e]),
+            ("obsidian", [0x050507, 0x50586a, 0x9ef0ff, 0x7a5aff]),
         ]),
         Look::Scan => ("scanPalette", &[
-            ("cyan", [0x02101c, 0x18a8ff, 0xffffff]),
-            ("sodium", [0x140800, 0xff8a1e, 0xfff0c0]),
-            ("matrix", [0x001406, 0x1aff6a, 0xe2ffe8]),
-            ("rose", [0x16030c, 0xff3d8a, 0xffe0ee]),
+            ("cyan", [0x02101c, 0x18a8ff, 0xffffff, 0x18ffd8]),
+            ("sodium", [0x140800, 0xff8a1e, 0xfff0c0, 0xff4a1e]),
+            ("matrix", [0x001406, 0x1aff6a, 0xe2ffe8, 0x9aff1a]),
+            ("rose", [0x16030c, 0xff3d8a, 0xffe0ee, 0xff8a3d]),
+        ]),
+        Look::Ink => ("inkPalette", &[
+            ("marble", [0x07080c, 0x2a6dff, 0xff4a6a, 0xffc23a]),
+            ("indigo", [0x04050e, 0x3a3aff, 0x9ad8ff, 0xe8e8ff]),
+            ("sumi", [0x080808, 0x8a8a92, 0xf2f0ea, 0xc83a2a]),
+            ("tropic", [0x020a0c, 0x00d0b0, 0xff5ac8, 0xfff05a]),
+        ]),
+        Look::Plexus => ("plexusPalette", &[
+            ("neon", [0x04040c, 0x3a8aff, 0xbfe6ff, 0xff2ad0]),
+            ("gold", [0x0a0702, 0xffb23a, 0xfff2d0, 0xff5a2a]),
+            ("mint", [0x020a08, 0x2affb0, 0xd8fff0, 0x3ad0ff]),
+            ("mono", [0x050505, 0x9a9aa2, 0xffffff, 0xff3a5a]),
+        ]),
+        Look::Kaleido => ("kaleidoPalette", &[
+            ("lotus", [0x0a0410, 0xff4ab0, 0xffe0a0, 0x8a3aff]),
+            ("aurora", [0x020a10, 0x1affb0, 0x8ad0ff, 0xb05aff]),
+            ("saffron", [0x100600, 0xff8a1a, 0xffe85a, 0xff3a3a]),
+            ("glacier", [0x020814, 0x4aa8ff, 0xf0faff, 0x2ad8d0]),
+        ]),
+        Look::Burst => ("burstPalette", &[
+            ("plasma", [0x06020e, 0xff2a8a, 0xffe0f0, 0x6a3aff]),
+            ("solar", [0x0c0400, 0xff7a1a, 0xfff0b0, 0xff2a1a]),
+            ("ion", [0x000814, 0x1a9aff, 0xe0f6ff, 0x1affd0]),
+            ("toxic", [0x020c02, 0x6aff2a, 0xf0ffd0, 0x1affa0]),
+        ]),
+        Look::Arcs => ("arcsPalette", &[
+            ("tesla", [0x02040c, 0x5a8aff, 0xf0f6ff, 0x9a5aff]),
+            ("plasma", [0x0a020c, 0xd03aff, 0xffe0ff, 0xff3a9a]),
+            ("solar", [0x0a0400, 0xff9a2a, 0xfff6d8, 0xff4a1a]),
+            ("venom", [0x020a04, 0x3aff7a, 0xe8fff0, 0xc0ff3a]),
+        ]),
+        Look::Echo => ("echoPalette", &[
+            ("prism", [0x050510, 0x3a6aff, 0xff4ab0, 0xffd03a]),
+            ("sunset", [0x0c0404, 0xff5a3a, 0xffc85a, 0xd03a8a]),
+            ("ocean", [0x020810, 0x1a6aff, 0x3affe0, 0x9ad8ff]),
+            ("mono", [0x050505, 0x6a6a72, 0xf0f0f4, 0xb0b0b8]),
+        ]),
+        Look::Contour => ("contourPalette", &[
+            ("survey", [0x03070a, 0x2a9a8a, 0xe8fff4, 0xffb03a]),
+            ("ember", [0x0a0402, 0xff6a2a, 0xfff0d0, 0xff2a5a]),
+            ("ultra", [0x05030e, 0x7a4aff, 0xf0e8ff, 0x3ad8ff]),
+            ("paper", [0x0c0c0e, 0x8a8a90, 0xffffff, 0xff4a3a]),
+        ]),
+        Look::Fog => ("fogPalette", &[
+            ("lumen", [0x020408, 0x5a8acc, 0xf0f6ff, 0x9ab8ff]),
+            ("amber", [0x080402, 0xd07a2a, 0xfff0d0, 0xff9a4a]),
+            ("rose", [0x08020a, 0xc04a8a, 0xffe0f0, 0xff7ab0]),
+            ("cold", [0x020808, 0x2aa8a8, 0xe0ffff, 0x5ad8ff]),
+        ]),
+        Look::Ember => ("emberPalette", &[
+            ("fire", [0x1a0402, 0xff5a1a, 0xffe0a0, 0xff2a0a]),
+            ("blue", [0x020614, 0x2a7aff, 0xd8f0ff, 0x5ad0ff]),
+            ("gold", [0x140a02, 0xffa02a, 0xfff6c0, 0xffd04a]),
+            ("ash", [0x080808, 0x8a8a90, 0xf2f2f2, 0xff6a3a]),
         ]),
     };
     let name = params.get(key).and_then(Value::as_str).unwrap_or("");
     let hex = table.iter().find(|(id, _)| *id == name).map(|(_, p)| *p).unwrap_or(table[0].1);
-    [rgb(hex[0]), rgb(hex[1]), rgb(hex[2])]
+    [rgb(hex[0]), rgb(hex[1]), rgb(hex[2]), rgb(hex[3])]
 }
 
 /// Per-layer state the builder keeps between frames.
@@ -106,6 +201,19 @@ pub(crate) struct DepthFxState {
     key: String,
     /// Where the camera looks: the body's centre, eased so it never jumps.
     aim: Option<[f32; 3]>,
+    frame: u32,
+    /// Prism Echo: frames since the last history advance, and the last bass
+    /// level (for beat edges).
+    echo_wait: u32,
+    last_bass: f32,
+    last_beat_at: f32,
+    /// Ink Flow: which ink each limb has (the beat rotates them).
+    ink_rotation: u32,
+    /// Trigger Burst: (start time, depth px x, y, strength), newest last.
+    bursts: Vec<[f32; 4]>,
+    fire_button: Option<bool>,
+    motion_avg: f32,
+    last_motion_burst: f32,
 }
 
 fn f(params: &Value, key: &str, min: f32, max: f32, fallback: f32) -> f32 {
@@ -154,7 +262,7 @@ impl App {
         let pal = palette(look, params);
         let (width, height) = (self.pending_width.max(1), self.pending_height.max(1));
 
-        let mut u = vec![0.0f32; 64];
+        let mut u = vec![0.0f32; 128];
         u[0] = width as f32;
         u[1] = height as f32;
         u[2] = time;
@@ -166,6 +274,24 @@ impl App {
         u[12..15].copy_from_slice(&pal[0]);
         u[16..19].copy_from_slice(&pal[1]);
         u[20..23].copy_from_slice(&pal[2]);
+        u[49..52].copy_from_slice(&pal[3]);
+        u[8] = audio[2] * audio_amt;
+        u[15] = audio[3] * audio_amt;
+        state.frame = state.frame.wrapping_add(1);
+        u[62] = (state.frame % 1_000_000) as f32;
+        u[52..58].copy_from_slice(&[320.0, 240.0, 220.0, 200.0, 420.0, 200.0]);
+        if let Some((px, motion, reach)) = self.depth_tracked_pixels(device) {
+            u[52..58].copy_from_slice(&px);
+            u[58] = 1.0;
+            u[59] = motion;
+            u[60] = reach[0];
+            u[61] = reach[1];
+        }
+        let bass = audio[1] * audio_amt;
+        let beat = bass > 0.55 && state.last_bass <= 0.55 && time - state.last_beat_at > 0.2;
+        if beat { state.last_beat_at = time; }
+        state.last_bass = bass;
+        for i in 0..4 { u[64 + i * 4] = -1.0; }
         u[34] = native_graph_param_bool(params, "mirror", true) as u32 as f32;
         u[40] = SIM_W as f32;
         u[41] = SIM_H as f32;
@@ -189,16 +315,67 @@ impl App {
         let mut buffers = Vec::new();
         let mut passes = Vec::new();
         let mut renders = Vec::new();
+        let compute = |sh: &CoreShader, entry: &str, bindings: Vec<NativeComputeGraphBindingSpec>, threads: u32| {
+            let layout = crate::native_graph_binding_layout_signature(&bindings);
+            NativeComputeGraphPassPlan {
+                name: format!("depth-fx-{entry}"),
+                cache_key: format!("graph:{}:{}:{entry}:{layout}", sh.id, sh.hash),
+                source: sh.source.clone(),
+                entry: entry.to_string(),
+                dispatch: [threads.div_ceil(64), 1, 1],
+                bindings,
+            }
+        };
+        let storage = |name: &str, bytes: u64| NativeComputeGraphBufferSpec {
+            id: id(name),
+            byte_length: bytes,
+            kind: NativeComputeBufferBindingKind::StorageReadWrite,
+            initial_bytes: Vec::new(),
+            persistent: true,
+            clear: reset,
+            indirect: false,
+        };
+        let clear_plan = || render_plan(
+            "depth-fx-clear".to_string(), shader(SHADER_MESH), "vs_full", "fs_clear", target(), true,
+            NativeComputeGraphRenderBlend::Replace, 3, 1,
+            vec![uniform_binding.clone(), depth_binding.clone()],
+        );
+        let screen = |entry: &str| render_plan(
+            format!("depth-fx-{entry}"), shader(SHADER_SCREEN), "vs_full", entry, target(), true,
+            NativeComputeGraphRenderBlend::Replace, 3, 1,
+            vec![uniform_binding.clone(), depth_binding.clone()],
+        );
+        let draw = |vs: &str, fs: &str, verts: u32, instances: u32, bindings: Vec<NativeComputeGraphBindingSpec>| render_plan(
+            format!("depth-fx-{vs}"), shader(SHADER_PARTS_DRAW), vs, fs, target(), false,
+            NativeComputeGraphRenderBlend::Add, verts, instances, bindings,
+        );
+        let parts_rw = buffer_binding(2, &id("parts"), NativeComputeBufferBindingKind::StorageReadWrite);
+        let parts_ro = buffer_binding(2, &id("parts"), NativeComputeBufferBindingKind::StorageRead);
 
         match look {
-            Look::Smoke => {
-                u[24] = f(params, "smokeEmission", 0.0, 4.0, 1.2);
-                u[25] = f(params, "smokeRise", 0.0, 4.0, 1.0);
-                u[26] = f(params, "smokeSwirl", 0.0, 4.0, 1.2);
-                u[27] = f(params, "smokeFade", 0.05, 0.99, 0.55);
-                u[28] = f(params, "smokePush", 0.0, 4.0, 1.0);
-                u[29] = f(params, "smokeBodyGlow", 0.0, 3.0, 1.0);
-                u[30] = native_graph_param_bool(params, "smokeObstacle", true) as u32 as f32;
+            Look::Smoke | Look::Ink => {
+                if look == Look::Smoke {
+                    u[24] = f(params, "smokeEmission", 0.0, 4.0, 1.2);
+                    u[25] = f(params, "smokeRise", 0.0, 4.0, 1.0);
+                    u[26] = f(params, "smokeSwirl", 0.0, 4.0, 1.2);
+                    u[27] = f(params, "smokeFade", 0.05, 0.99, 0.55);
+                    u[28] = f(params, "smokePush", 0.0, 4.0, 1.0);
+                    u[29] = f(params, "smokeBodyGlow", 0.0, 3.0, 1.0);
+                    u[30] = native_graph_param_bool(params, "smokeObstacle", true) as u32 as f32;
+                } else {
+                    u[24] = f(params, "inkAmount", 0.0, 4.0, 1.4);
+                    u[25] = 0.0;
+                    u[26] = f(params, "inkSwirl", 0.0, 4.0, 1.6);
+                    u[27] = f(params, "inkLinger", 0.05, 0.99, 0.8);
+                    u[28] = f(params, "inkPush", 0.0, 4.0, 1.4);
+                    u[29] = f(params, "inkSheen", 0.0, 3.0, 1.0);
+                    u[30] = 0.0;
+                    u[35] = 1.0;
+                    if beat && native_graph_param_bool(params, "inkBeatSwap", true) {
+                        state.ink_rotation = (state.ink_rotation + 1) % 4;
+                    }
+                    u[33] = state.ink_rotation as f32;
+                }
                 let cells = (SIM_W * SIM_H) as u64;
                 let field = |name: &str, bytes: u64| NativeComputeGraphBufferSpec {
                     id: id(name),
@@ -243,7 +420,8 @@ impl App {
                     }
                 }
                 renders.push(render_plan(
-                    "depth-fx-smoke".to_string(), shader(SHADER_SMOKE), "vs_full", "fs_smoke", target(), true,
+                    "depth-fx-smoke".to_string(), shader(SHADER_SMOKE), "vs_full",
+                    if look == Look::Ink { "fs_ink" } else { "fs_smoke" }, target(), true,
                     NativeComputeGraphRenderBlend::Replace, 3, 1,
                     vec![uniform_binding.clone(), depth_binding.clone(),
                         buffer_binding(5, &id("dye-b"), NativeComputeBufferBindingKind::StorageRead)],
@@ -270,11 +448,7 @@ impl App {
                 u[46] = aim[2];
                 u[47] = aim[0];
                 u[48] = aim[1];
-                renders.push(render_plan(
-                    "depth-fx-clear".to_string(), shader(SHADER_MESH), "vs_full", "fs_clear", target(), true,
-                    NativeComputeGraphRenderBlend::Replace, 3, 1,
-                    vec![uniform_binding.clone(), depth_binding.clone()],
-                ));
+                renders.push(clear_plan());
                 if look == Look::Crystal {
                     let across = f(params, "crystalFacets", 16.0, 160.0, 72.0).round();
                     let down = (across * 0.75).round();
@@ -307,14 +481,162 @@ impl App {
                     ));
                 }
             }
+            Look::Contour => {
+                u[24] = f(params, "contourTopo", 2.0, 60.0, 16.0);
+                u[25] = f(params, "contourLines", 8.0, 160.0, 56.0);
+                u[26] = f(params, "contourBend", 0.0, 4.0, 1.4);
+                u[27] = f(params, "contourFlow", -2.0, 2.0, 0.4);
+                u[28] = f(params, "contourWidth", 0.3, 4.0, 1.0);
+                u[29] = f(params, "contourFill", 0.0, 1.0, 0.2);
+                renders.push(screen("fs_contour"));
+            }
+            Look::Fog => {
+                u[24] = f(params, "fogDensity", 0.0, 3.0, 1.0);
+                u[25] = f(params, "fogRays", 0.2, 1.5, 0.85);
+                u[26] = f(params, "fogLightHeight", -0.5, 1.0, 0.35);
+                u[27] = f(params, "fogRim", 0.0, 3.0, 1.2);
+                u[28] = f(params, "fogDrift", 0.0, 2.0, 0.4);
+                u[29] = f(params, "fogBodyDark", 0.0, 1.0, 0.85);
+                renders.push(screen("fs_fog"));
+            }
+            Look::Kaleido => {
+                u[24] = f(params, "kaleidoFolds", 2.0, 16.0, 8.0);
+                u[25] = f(params, "kaleidoOpen", 0.0, 3.0, 1.2);
+                u[26] = f(params, "kaleidoSpin", -2.0, 2.0, 0.2);
+                u[27] = f(params, "kaleidoDot", 0.2, 1.6, 0.8);
+                u[28] = f(params, "kaleidoZoom", 0.4, 3.0, 1.1);
+                u[29] = f(params, "kaleidoSpacing", 2.0, 12.0, 5.0);
+                renders.push(screen("fs_kaleido"));
+            }
+            Look::Arcs => {
+                u[24] = f(params, "arcsBrightness", 0.0, 3.0, 1.2);
+                u[25] = f(params, "arcsJagged", 0.0, 2.0, 1.0);
+                u[26] = f(params, "arcsBranches", 0.0, 1.0, 0.6);
+                u[27] = f(params, "arcsWidth", 0.3, 3.0, 1.0);
+                u[28] = f(params, "arcsFlicker", 1.0, 30.0, 14.0);
+                u[29] = f(params, "arcsBodyGlow", 0.0, 2.0, 0.6);
+                renders.push(screen("fs_arcs"));
+            }
+            Look::Burst => {
+                u[24] = f(params, "burstSpeed", 0.2, 3.0, 1.0);
+                u[25] = f(params, "burstWidth", 0.2, 3.0, 1.0);
+                u[26] = f(params, "burstShards", 0.0, 1.0, 0.7);
+                u[27] = f(params, "burstFloor", 0.0, 2.0, 1.0);
+                u[29] = f(params, "burstBodyGlow", 0.0, 2.0, 0.6);
+                // Triggers: the Fire button (bind it to a Kinect zone, a pad
+                // or a cue), the beat, or a sudden burst of motion (a punch).
+                let at = |px: &[f32]| [time, px[0], px[1]];
+                let fire = params.get("burstFire").and_then(Value::as_bool);
+                let mut fired: Option<([f32; 3], f32)> = None;
+                if let Some(v) = fire {
+                    if state.fire_button.is_some_and(|last| last != v) { fired = Some((at(&u[52..54]), 1.0)); }
+                    state.fire_button = Some(v);
+                }
+                if beat && native_graph_param_bool(params, "burstOnBeat", false) {
+                    fired = Some((at(&u[52..54]), (bass * 1.2).clamp(0.5, 1.2)));
+                }
+                let sens = f(params, "burstOnMotion", 0.0, 2.0, 1.0);
+                let motion = u[59];
+                if sens > 0.0 && u[58] > 0.5 {
+                    let jump = motion - state.motion_avg;
+                    if jump > 0.22 / sens && time - state.last_motion_burst > 0.6 {
+                        state.last_motion_burst = time;
+                        // At the hand reaching farthest, where a punch lands.
+                        let px = if u[61] > u[60] { &u[56..58] } else { &u[54..56] };
+                        fired = Some((at(px), (jump * 3.0).clamp(0.6, 1.3)));
+                    }
+                }
+                state.motion_avg += (motion - state.motion_avg) * (1.0 - (-dt * 3.0).exp());
+                if let Some((p, strength)) = fired {
+                    state.bursts.push([p[0], p[1], p[2], strength]);
+                    if state.bursts.len() > 4 { state.bursts.remove(0); }
+                }
+                state.bursts.retain(|b| time - b[0] < 3.0);
+                for (i, b) in state.bursts.iter().enumerate() {
+                    u[64 + i * 4] = time - b[0];
+                    u[65 + i * 4] = b[1];
+                    u[66 + i * 4] = b[2];
+                    u[67 + i * 4] = b[3];
+                }
+                renders.push(screen("fs_burst"));
+                renders.push(render_plan(
+                    "depth-fx-shards".to_string(), shader(SHADER_PARTS_DRAW), "vs_shards", "fs_flat", target(), false,
+                    NativeComputeGraphRenderBlend::Add, 3, 4 * 96, vec![uniform_binding.clone()],
+                ));
+            }
+            Look::Echo => {
+                let count = f(params, "echoCount", 1.0, 8.0, 6.0).round();
+                let spacing = f(params, "echoSpacing", 1.0, 8.0, 3.0).round();
+                u[24] = count;
+                u[25] = spacing;
+                u[26] = f(params, "echoSpread", 0.0, 0.3, 0.05);
+                u[27] = f(params, "echoDrift", -0.3, 0.3, 0.0);
+                u[28] = native_graph_param_bool(params, "echoOutline", false) as u32 as f32;
+                u[29] = f(params, "echoPrism", 0.0, 12.0, 4.0);
+                // Advance the history every few frames, or on the beat.
+                let every = f(params, "echoInterval", 1.0, 12.0, 3.0).round() as u32;
+                let advance = if native_graph_param_bool(params, "echoOnBeat", false) {
+                    beat
+                } else {
+                    state.echo_wait += 1;
+                    state.echo_wait >= every
+                };
+                if advance { state.echo_wait = 0; }
+                u[63] = advance as u32 as f32;
+                buffers.push(storage("echo", ECHO_CELLS as u64 * 4));
+                let echo_rw = buffer_binding(3, &id("echo"), NativeComputeBufferBindingKind::StorageReadWrite);
+                passes.push(compute(shader(SHADER_PARTS_SIM), "cs_echo",
+                    vec![uniform_binding.clone(), depth_binding.clone(), echo_rw], ECHO_CELLS));
+                renders.push(render_plan(
+                    "depth-fx-echo".to_string(), shader(SHADER_PARTS_DRAW), "vs_full", "fs_echo", target(), true,
+                    NativeComputeGraphRenderBlend::Replace, 3, 1,
+                    vec![uniform_binding.clone(), buffer_binding(3, &id("echo"), NativeComputeBufferBindingKind::StorageRead)],
+                ));
+            }
+            Look::Ember => {
+                u[24] = f(params, "emberPeel", 0.0, 3.0, 1.0);
+                u[25] = f(params, "emberRise", 0.0, 3.0, 1.0);
+                u[26] = f(params, "emberSize", 0.3, 3.0, 1.0);
+                u[27] = f(params, "emberLife", 0.3, 4.0, 1.6);
+                u[28] = f(params, "emberBody", 0.0, 2.0, 1.0);
+                u[29] = f(params, "emberSwirl", 0.0, 3.0, 1.0);
+                u[96] = EMBERS as f32;
+                buffers.push(storage("parts", EMBERS as u64 * 32));
+                if dt > 0.0 {
+                    passes.push(compute(shader(SHADER_PARTS_SIM), "cs_embers",
+                        vec![uniform_binding.clone(), depth_binding.clone(), parts_rw.clone()], EMBERS));
+                }
+                renders.push(clear_plan());
+                renders.push(draw("vs_bodypts", "fs_dot", 6, 160 * 120, vec![uniform_binding.clone(), depth_binding.clone()]));
+                renders.push(draw("vs_embers", "fs_dot", 6, EMBERS, vec![uniform_binding.clone(), parts_ro.clone()]));
+            }
+            Look::Plexus => {
+                let across = f(params, "plexusNodes", 16.0, 72.0, 40.0).round();
+                u[24] = across;
+                u[25] = f(params, "plexusLink", 0.02, 0.25, 0.09);
+                u[26] = f(params, "plexusFling", 0.0, 3.0, 1.0);
+                u[28] = f(params, "plexusNodeSize", 0.3, 3.0, 1.0);
+                u[29] = f(params, "plexusLines", 0.0, 3.0, 1.0);
+                u[96] = STARS as f32;
+                let cells = (across as u32) * ((across as u32) * 3 / 4).max(1);
+                buffers.push(storage("parts", STARS as u64 * 32));
+                if dt > 0.0 {
+                    passes.push(compute(shader(SHADER_PARTS_SIM), "cs_plexus",
+                        vec![uniform_binding.clone(), depth_binding.clone(), parts_rw.clone()], STARS));
+                }
+                renders.push(clear_plan());
+                renders.push(draw("vs_node_links", "fs_line", 6, cells * 3, vec![uniform_binding.clone(), depth_binding.clone()]));
+                renders.push(draw("vs_star_links", "fs_line", 6, STARS * STARS, vec![uniform_binding.clone(), parts_ro.clone()]));
+                renders.push(draw("vs_nodes", "fs_dot", 6, cells, vec![uniform_binding.clone(), depth_binding.clone()]));
+                renders.push(draw("vs_stars", "fs_dot", 6, STARS, vec![uniform_binding.clone(), parts_ro.clone()]));
+            }
         }
         // Mesh p() slots are p0..p7 = u[24..32]; the scan/crystal use the
         // camera block u[36..40] and grid u[44..46].
-        let mut bytes: Vec<u8> = bytemuck::cast_slice(&u).to_vec();
-        bytes.resize(256, 0);
+        let bytes: Vec<u8> = bytemuck::cast_slice(&u).to_vec();
         buffers.insert(0, NativeComputeGraphBufferSpec {
             id: id("uniform"),
-            byte_length: 256,
+            byte_length: 512,
             kind: NativeComputeBufferBindingKind::Uniform,
             initial_bytes: bytes,
             persistent: true,
@@ -356,9 +678,7 @@ mod tests {
 
     #[test]
     fn every_depth_fx_shader_parses_and_validates() {
-        validate(SHADER_SIM);
-        validate(SHADER_SMOKE);
-        validate(SHADER_MESH);
+        for id in ALL_SHADERS { validate(id); }
     }
 
     #[test]

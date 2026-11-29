@@ -663,6 +663,14 @@ impl App {
         }
     }
 
+    /// Tracked body and hands for a Depth FX layer (see DepthTracker::pixels).
+    pub(crate) fn depth_tracked_pixels(&mut self, device: usize) -> Option<([f32; 6], f32, [f32; 2])> {
+        let d = self.depth.devices.get_mut(&device)?;
+        if d.processed == 0 { return None; }
+        d.tracker.update(&d.processor, d.processed, &d.zones);
+        d.tracker.pixels()
+    }
+
     pub(crate) fn depth_body_centroid(&self, device: usize) -> Option<[f32; 3]> {
         self.depth.devices.get(&device).and_then(|d| d.processor.centroid)
     }

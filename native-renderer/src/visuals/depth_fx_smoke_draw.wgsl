@@ -44,3 +44,24 @@ fn smoke_at(uv: vec2<f32>) -> vec4<f32> {
     let a = clamp(max(max(dens, halo * 0.6), rim * p(5u)) + bg_alpha(), 0.0, 1.0);
     return vec4<f32>(c, a);
 }
+
+// Ink Flow: the same fluid drawn as marbled ink on a dark ground.
+@fragment fn fs_ink(in: FullOut) -> @location(0) vec4<f32> {
+    let uv = in.uv;
+    let s = smoke_at(uv);
+    let e = 2.0 / vec2<f32>(sim_size()) * vec2<f32>(0.75, 1.0);
+    let gx = smoke_at(uv + vec2<f32>(e.x, 0.0)).a - smoke_at(uv - vec2<f32>(e.x, 0.0)).a;
+    let gy = smoke_at(uv + vec2<f32>(0.0, e.y)).a - smoke_at(uv - vec2<f32>(0.0, e.y)).a;
+    let dens = 1.0 - exp(-s.a * 2.2);
+    let tint = s.rgb / max(s.a, 1e-3);
+    // A faint sheen along the folds, like wet ink.
+    let sheen = clamp(abs(gx) + abs(gy), 0.0, 1.0);
+    var col = tint * dens * 1.3 + pal_fringe() * sheen * dens * 0.35 * p(5u);
+    let pd = out_to_depth(uv);
+    let mk = depth_soft(pd, 1.5).x;
+    let rim = clamp((mk - depth_soft(pd, 6.0).x) * 3.0, 0.0, 1.0);
+    col += pal_fringe() * rim * 0.4 * p(5u);
+    let c = tone(col * 1.3);
+    let a = clamp(max(dens, rim * p(5u) * 0.4) + bg_alpha(), 0.0, 1.0);
+    return vec4<f32>(c + pal_core() * 0.06 * bg_alpha() * (1.0 - dens), a);
+}
