@@ -26,10 +26,12 @@ import {
   type DeckStageShapeId,
   type DeckTextRole,
   type DeckTheme,
+  type DeckTransition,
   type PresentationDeck,
 } from './deckTypes';
 
-const LAYOUTS: readonly DeckLayoutId[] = ['title', 'section', 'statement', 'bullets', 'agenda', 'split', 'image-left', 'image-full', 'kpi', 'kpi-row', 'chart', 'chart-insight', 'quote', 'blank'];
+const LAYOUTS: readonly DeckLayoutId[] = ['title', 'section', 'statement', 'bullets', 'agenda', 'split', 'image-left', 'image-full', 'kpi', 'kpi-row', 'chart', 'chart-insight', 'quote', 'walk-in', 'closing', 'blank'];
+const TRANSITIONS: readonly DeckTransition[] = ['none', 'fade', 'dissolve', 'push', 'zoom', 'light-sweep', 'magic'];
 const ROLES: readonly DeckTextRole[] = ['title', 'subtitle', 'body', 'bullets', 'quote', 'caption'];
 const ENTRANCES: readonly DeckEntrance[] = ['none', 'fade', 'rise', 'drop', 'slide-left', 'slide-right', 'zoom', 'blur', 'wipe', 'mask', 'words', 'letters', 'typewriter'];
 const ALIGNS: readonly DeckAlign[] = ['left', 'center', 'right'];
@@ -177,6 +179,7 @@ function element(raw: unknown, problems: string[], where: string, used: Set<stri
     build: Math.round(num(raw.build, 0, 0, DECK_LIMITS.builds)),
     entrance: pick(raw.entrance, ENTRANCES, 'fade'),
     ...timing(raw),
+    ...(typeof raw.moveId === 'string' && /^[\w-]{1,64}$/.test(raw.moveId) ? { moveId: raw.moveId } : {}),
   };
   if (raw.kind === 'kpi') {
     return {
@@ -319,6 +322,7 @@ export function normalizeDeck(raw: unknown): DeckNormalizeResult {
       notes: str(s.notes),
       ...(background ? { background } : {}),
       ...(backdrop ? { backdrop } : {}),
+      ...(TRANSITIONS.includes(s.transition as DeckTransition) && s.transition !== 'fade' ? { transition: s.transition as DeckTransition } : {}),
       elements: rawElements.slice(0, DECK_LIMITS.elements)
         .map((e, j) => element(e, problems, `slide ${i + 1} element ${j + 1}`, elementIds))
         .filter((e): e is DeckElement => !!e),

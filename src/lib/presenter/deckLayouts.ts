@@ -35,6 +35,8 @@ export const DECK_LAYOUTS: readonly DeckLayoutInfo[] = [
   { id: 'chart', name: 'Chart' },
   { id: 'chart-insight', name: 'Chart and insight' },
   { id: 'quote', name: 'Quote' },
+  { id: 'walk-in', name: 'Walk-in' },
+  { id: 'closing', name: 'Closing' },
   { id: 'blank', name: 'Blank' },
 ];
 
@@ -177,6 +179,18 @@ export function layoutElements(layout: DeckLayoutId): DeckElement[] {
         text('quote', '“A short quote that says the thing.”', { x: 0.12, y: 0.28, w: 0.76, h: 0.34 }, { entrance: 'words', duration: 1 }),
         text('caption', 'Name, role', { x: 0.12, y: 0.66, w: 0.76, h: 0.06 }, { build: 1, entrance: 'slide-right' }),
       ];
+    case 'walk-in':
+      // On screen while the audience comes in: the background keeps moving.
+      return [
+        text('caption', 'Welcome', { x: MARGIN, y: 0.34, w: full, h: 0.06 }, { align: 'center', entrance: 'fade', duration: 1.6 }),
+        text('title', 'Presentation title', { x: MARGIN, y: 0.41, w: full, h: 0.18 }, { align: 'center', entrance: 'blur', size: 8.5, duration: 1.8, delay: 0.3, gradient: true }),
+        text('subtitle', 'We begin shortly', { x: MARGIN, y: 0.62, w: full, h: 0.08 }, { align: 'center', entrance: 'fade', duration: 1.6, delay: 0.9 }),
+      ];
+    case 'closing':
+      return [
+        text('title', 'Thank you', { x: MARGIN, y: 0.36, w: full, h: 0.2 }, { align: 'center', entrance: 'letters', size: 11, gradient: true, duration: 1.2 }),
+        text('subtitle', 'name@company.com · company.com', { x: MARGIN, y: 0.6, w: full, h: 0.08 }, { align: 'center', entrance: 'rise', delay: 0.6 }),
+      ];
     case 'blank':
     default:
       return [];
@@ -202,7 +216,8 @@ export function duplicateSlide(slide: DeckSlide): DeckSlide {
   return {
     ...structuredClone(slide),
     id: newDeckId('slide'),
-    elements: slide.elements.map((el) => ({ ...structuredClone(el), id: newDeckId('el') })),
+    // The copy keeps a link to each element, so Magic move can glide it.
+    elements: slide.elements.map((el) => ({ ...structuredClone(el), id: newDeckId('el'), moveId: el.moveId ?? el.id })),
   };
 }
 

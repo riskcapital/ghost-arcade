@@ -93,6 +93,7 @@ html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:t
 .img > div{position:absolute;inset:0;background-position:center;background-repeat:no-repeat;will-change:transform}
 .img > i{position:absolute;inset:0}
 .chart svg{width:100%;height:100%;overflow:visible;display:block}
+.sweep{position:absolute;top:-20%;bottom:-20%;left:0;width:38%;pointer-events:none;opacity:0;mix-blend-mode:screen;z-index:3;filter:blur(calc(var(--u)*2.5))}
 `;
 
 // The page's own script. Plain JavaScript in a string: it runs in a page host
@@ -111,6 +112,12 @@ const PAGE_SCRIPT = String.raw`(function () {
   var stage = document.getElementById('stage');
   var canvas = document.getElementById('bg');
   var SLIDE_FADE_MS = 650, STAGGER_MS = 110;
+  // How long each slide transition takes.
+  var TRANSITION_MS = { fade: 650, dissolve: 900, push: 850, zoom: 950, 'light-sweep': 1200, magic: 1000 };
+  // The band of light that crosses the stage in a light sweep.
+  var sweep = document.createElement('div');
+  sweep.className = 'sweep';
+  stage.appendChild(sweep);
   var editing = window.parent !== window;
   if (editing) document.body.classList.add('editing');
   var theme, aspect, accent, accent2, ink, muted, PALETTE;
@@ -127,6 +134,7 @@ const PAGE_SCRIPT = String.raw`(function () {
     muted = theme.inkMuted || ink;
     PALETTE = [accent, accent2, mixHex(accent, ink, 0.45), mixHex(accent2, ink, 0.45), muted];
     stage.style.setProperty('--accent', accent);
+    sweep.style.background = 'linear-gradient(90deg, rgba(255,255,255,0) 0%, ' + mixHex(accent, '#ffffff', 0.55) + ' 50%, rgba(255,255,255,0) 100%)';
     stage.style.color = ink;
   }
 
@@ -484,6 +492,13 @@ const PAGE_SCRIPT = String.raw`(function () {
 
   // ── Slides ────────────────────────────────────────────────────────────
   var slides = [];
+  function morphKey(el) {
+    if (el.kind === 'text') return 'text:' + el.role + ':' + el.text;
+    if (el.kind === 'kpi') return 'kpi:' + el.label + ':' + el.value;
+    if (el.kind === 'image') return 'image:' + String(el.src || '').length + ':' + String(el.src || '').slice(-48);
+    if (el.kind === 'chart') return 'chart:' + (el.labels || []).join('|');
+    return el.kind + ':' + el.id;
+  }
   function buildSlides() {
   slides.forEach(function (s) { s.root.remove(); });
   slides = (deck.slides || []).map(function (slide) {
@@ -492,6 +507,7 @@ const PAGE_SCRIPT = String.raw`(function () {
     var items = [];
     var media = [];
     var charts = [];
+    var morphs = [];
     (slide.elements || []).forEach(function (el) {
       var r = el.rect || { x: 0, y: 0, w: 1, h: 1 };
       var node = document.createElement('div');
@@ -504,6 +520,8 @@ const PAGE_SCRIPT = String.raw`(function () {
       var dur = Math.max(0.1, Math.min(6, el.duration || 0.7)) * 1000;
       var delay = Math.max(0, Math.min(10, el.delay || 0)) * 1000;
       var base = { node: node, build: el.build | 0, entrance: el.entrance || 'fade', dur: dur, delay: delay };
+      // What Magic move pairs it with on the next slide: its link, or its content.
+      if ((el.build | 0) === 0) morphs.push({ node: node, rect: r, link: el.moveId || el.id, content: morphKey(el), size: el.kind === 'text' ? (el.size || SIZES[el.role] || 3.6) : el.kind === 'kpi' ? (el.size || 18) : 0 });
       var alignItems = el.align === 'center' ? 'center' : el.align === 'right' ? 'flex-end' : 'flex-start';
       if (el.kind === 'kpi') {
         node.className = 'el middle';
@@ -601,7 +619,7 @@ const PAGE_SCRIPT = String.raw`(function () {
       root.appendChild(node);
     });
     stage.appendChild(root);
-    return { root: root, items: items, media: media, charts: charts, backdrop: backdropOf(slide), shownAt: 0 };
+    return { root: root, items: items, media: media, charts: charts, morphs: morphs, arrive: slide.transition || 'fade', backdrop: backdropOf(slide), shownAt: 0 };
   });
   }
   buildSlides();
@@ -750,6 +768,79 @@ const PAGE_SCRIPT = String.raw`(function () {
     window.parent.postMessage({ ghostDeckPicked: target ? target.dataset.id : null }, '*');
   });
 
+  // ── Slide transitions ─────────────────────────────────────────────────
+  function smooth(a, b, x) { var k = clamp01((x - a) / (b - a)); return k * k * (3 - 2 * k); }
+  function inOut(p) { return p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2; }
+  function stepFade(f, p) {
+    var e = ease(p), F = f.from.root.style, T = f.to.root.style, u = unit;
+    switch (f.kind) {
+      case 'dissolve':
+        F.opacity = String(1 - e); T.opacity = String(e);
+        F.filter = 'blur(' + (e * 2 * u) + 'px)';
+        T.filter = 'blur(' + ((1 - e) * 2 * u) + 'px)';
+        break;
+      case 'push':
+        var pe = inOut(p);
+        F.opacity = '1'; T.opacity = '1';
+        F.transform = 'translateX(' + (-f.dir * pe * 100) + '%)';
+        T.transform = 'translateX(' + (f.dir * (1 - pe) * 100) + '%)';
+        break;
+      case 'zoom':
+        F.opacity = String(1 - smooth(0, 0.55, p));
+        F.transform = 'scale(' + (1 + e * 0.45) + ')';
+        F.filter = 'blur(' + (e * 1.5 * u) + 'px)';
+        T.opacity = String(smooth(0.2, 0.9, p));
+        T.transform = 'scale(' + (0.8 + 0.2 * e) + ')';
+        T.filter = 'blur(' + ((1 - smooth(0.2, 1, p)) * 1.5 * u) + 'px)';
+        break;
+      case 'light-sweep':
+        var k = smooth(0.38, 0.62, p);
+        F.opacity = String(1 - k); T.opacity = String(k);
+        sweep.style.opacity = String(Math.sin(Math.PI * p));
+        sweep.style.transform = 'translateX(' + (f.dir > 0 ? (-100 + 330 * e) : (230 - 330 * e)) + '%) skewX(-12deg)';
+        break;
+      case 'magic':
+        F.opacity = String(1 - smooth(0, 0.4, p)); T.opacity = '1';
+        var me = 1 - inOut(p);
+        f.moves.forEach(function (m) {
+          m.node.style.transform = 'translate(' + (m.dx * me) + 'px,' + (m.dy * me) + 'px) scale(' + (1 + (m.sx - 1) * me) + ',' + (1 + (m.sy - 1) * me) + ')';
+        });
+        break;
+      default:
+        F.opacity = String(1 - e); T.opacity = String(e);
+    }
+  }
+  function endFade(f) {
+    var F = f.from.root.style, T = f.to.root.style;
+    F.opacity = '0'; F.transform = ''; F.filter = '';
+    T.opacity = '1'; T.transform = ''; T.filter = '';
+    sweep.style.opacity = '0';
+    f.moves.forEach(function (m) { m.node.style.transform = ''; m.node.style.transformOrigin = ''; m.hide.style.visibility = ''; });
+  }
+  // Pair what the two slides share; each pair glides from the old place to the new.
+  function startMagic(f) {
+    var sw = stage.clientWidth || 1, sh = stage.clientHeight || 1;
+    var used = [];
+    f.to.morphs.forEach(function (mt) {
+      var mf = null;
+      f.from.morphs.forEach(function (c) { if (!mf && used.indexOf(c) < 0 && c.link === mt.link) mf = c; });
+      if (!mf) f.from.morphs.forEach(function (c) { if (!mf && used.indexOf(c) < 0 && c.content === mt.content) mf = c; });
+      if (!mf) return;
+      used.push(mf);
+      var sx = mf.rect.w / mt.rect.w, sy = mf.rect.h / mt.rect.h;
+      // Text and numbers keep their shape: they grow or shrink with the type size.
+      if (mt.size > 0 && mf.size > 0) { sx = mf.size / mt.size; sy = sx; }
+      f.moves.push({ node: mt.node, hide: mf.node, dx: (mf.rect.x - mt.rect.x) * sw, dy: (mf.rect.y - mt.rect.y) * sh, sx: sx, sy: sy });
+      mt.node.style.transformOrigin = '0 0';
+      mf.node.style.visibility = 'hidden';
+      // Already on screen: no entrance.
+      f.to.items.forEach(function (item) {
+        if (item.node === mt.node || mt.node.contains(item.node)) { item.start = null; item.counting = false; style(item, Infinity); setValue(item, 1); }
+      });
+    });
+    stepFade(f, 0);
+  }
+
   function frame(now) {
     if (window.innerWidth !== fitW || window.innerHeight !== fitH) fit();
     readParams();
@@ -762,14 +853,19 @@ const PAGE_SCRIPT = String.raw`(function () {
           var first = shown.slide < 0;
           var forward = !first && target.slide > shown.slide;
           var prev = first ? null : slides[shown.slide];
+          if (fade) { endFade(fade); fade = null; }
           slides.forEach(function (s) { if (s !== prev && s !== next) s.root.style.opacity = '0'; s.root.classList.toggle('current', s === next); });
-          fade = (instant || !prev) ? null : { from: prev, to: next, start: now };
+          // Going forward plays the new slide's transition; going back, the one being left.
+          var kind = forward ? next.arrive : (prev ? prev.arrive : 'fade');
+          if (!prev || instant || kind === 'none') kind = null;
+          fade = kind ? { from: prev, to: next, start: now, kind: kind, dir: forward ? 1 : -1, dur: TRANSITION_MS[kind] || SLIDE_FADE_MS, moves: [] } : null;
           if (!fade) {
             if (prev) prev.root.style.opacity = '0';
             next.root.style.opacity = '1';
           }
           next.shownAt = now;
           apply(next, target.build, now, instant ? null : (first || forward ? -1 : null));
+          if (fade && fade.kind === 'magic') startMagic(fade);
         } else {
           apply(next, target.build, now, instant || target.build < shown.build ? null : shown.build);
         }
@@ -778,9 +874,9 @@ const PAGE_SCRIPT = String.raw`(function () {
       var cur = slides[shown.slide];
       var fp = 1;
       if (fade) {
-        fp = ease((now - fade.start) / SLIDE_FADE_MS);
-        fade.from.root.style.opacity = String(1 - fp);
-        fade.to.root.style.opacity = String(fp);
+        var raw = clamp01((now - fade.start) / fade.dur);
+        fp = raw >= 1 ? 1 : ease(raw);
+        stepFade(fade, raw);
       }
       if (gl) {
         gl.viewport(0, 0, canvas.width, canvas.height);
@@ -791,7 +887,7 @@ const PAGE_SCRIPT = String.raw`(function () {
       } else {
         cur.root.style.background = THUMB && THUMB.image ? 'transparent' : cur.backdrop.fill;
       }
-      if (fade && fp >= 1) { fade.from.root.style.opacity = '0'; fade = null; }
+      if (fade && fp >= 1) { endFade(fade); fade = null; }
       cur.items.forEach(function (item) {
         if (item.start != null) {
           var el = now - item.start;

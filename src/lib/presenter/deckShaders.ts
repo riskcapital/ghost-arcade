@@ -17,7 +17,9 @@
  * is used (checkBackdropShader).
  */
 
-export interface DeckShaderInfo { id: string; name: string; code: string }
+import { DECK_SHADER_LIBRARY, DECK_SHADER_MOODS, type DeckMood } from './deckShaderLibrary';
+
+export interface DeckShaderInfo { id: string; name: string; code: string; mood?: DeckMood }
 
 export const SHADER_PRELUDE = `#version 300 es
 precision highp float;
@@ -70,7 +72,7 @@ void main() {
 }
 `;
 
-export const DECK_SHADERS: readonly DeckShaderInfo[] = [
+const FIRST_SHADERS: readonly DeckShaderInfo[] = [
   {
     id: 'aurora',
     name: 'Aurora',
@@ -279,6 +281,12 @@ export const DECK_SHADERS: readonly DeckShaderInfo[] = [
   return mix(mix(uBg, uAccent, 0.55), mix(uBg, uAccent2, 0.7), smoothstep(0.0, 1.0, k));
 }`,
   },
+];
+
+/** Every built-in background, each with its mood. */
+export const DECK_SHADERS: readonly DeckShaderInfo[] = [
+  ...FIRST_SHADERS.map((s) => ({ ...s, mood: DECK_SHADER_MOODS[s.id] ?? 'abstract' })),
+  ...DECK_SHADER_LIBRARY,
 ];
 
 export function deckShader(id: string | undefined): DeckShaderInfo | null {

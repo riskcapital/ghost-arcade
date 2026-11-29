@@ -27,6 +27,8 @@ export type DeckLayoutId =
   | 'chart'
   | 'chart-insight'
   | 'quote'
+  | 'walk-in'
+  | 'closing'
   | 'blank';
 
 export type DeckTextRole = 'title' | 'subtitle' | 'body' | 'bullets' | 'quote' | 'caption';
@@ -61,6 +63,9 @@ interface DeckElementBase {
   duration?: number;
   /** Seconds after its click before it starts. */
   delay?: number;
+  /** Links copies of one element across slides (a duplicated slide keeps it),
+   *  so Magic move glides it from where it was to where it is. */
+  moveId?: string;
 }
 
 export interface DeckTextElement extends DeckElementBase {
@@ -182,8 +187,27 @@ export interface DeckSlide {
   background?: string;
   /** Overrides the theme's backdrop for this slide. */
   backdrop?: DeckBackdrop;
+  /** How this slide arrives from the one before (default: fade). */
+  transition?: DeckTransition;
   elements: DeckElement[];
 }
+
+/**
+ * How one slide becomes the next. Magic move glides every element the two
+ * slides share (a duplicated slide's elements, or the same text or picture)
+ * from its old place and size to its new one.
+ */
+export type DeckTransition = 'none' | 'fade' | 'dissolve' | 'push' | 'zoom' | 'light-sweep' | 'magic';
+
+export const DECK_TRANSITIONS: readonly { id: DeckTransition; name: string }[] = [
+  { id: 'fade', name: 'Fade' },
+  { id: 'dissolve', name: 'Dissolve' },
+  { id: 'push', name: 'Push' },
+  { id: 'zoom', name: 'Zoom through' },
+  { id: 'light-sweep', name: 'Light sweep' },
+  { id: 'magic', name: 'Magic move' },
+  { id: 'none', name: 'Cut' },
+];
 
 /** A table brought in from a spreadsheet: sheet name to rows of cells. */
 export interface DeckDataSource {
@@ -255,6 +279,11 @@ export const DECK_THEMES: readonly DeckTheme[] = [
   { id: 'terminal', name: 'Terminal', background: '#050505', ink: '#ececec', inkMuted: '#8c8c8c', accent: '#d6ff5c', accent2: '#5cffb0', displayFont: 'mono', bodyFont: 'mono', backdrop: shaderBackdrop('contours', 0.55, { grain: 0.35, vignette: 0.5 }) },
   { id: 'studio', name: 'Studio light', background: '#f7f8fb', ink: '#0f1222', inkMuted: '#5d6378', accent: '#4b5bff', accent2: '#00c2a8', displayFont: 'cabinet', bodyFont: 'general', backdrop: shaderBackdrop('mesh', 0.35, { vignette: 0, grain: 0.1 }) },
   { id: 'paper', name: 'Paper', background: '#f5f2ec', ink: '#18171a', inkMuted: '#6b665e', accent: '#2f55e6', accent2: '#e8613c', displayFont: 'serif', bodyFont: 'switzer', backdrop: { ...SOLID_BACKDROP } },
+  { id: 'gold', name: 'Gold dust', background: '#0a0806', ink: '#f8f1e4', inkMuted: '#b3a58c', accent: '#d9b26a', accent2: '#f0d9a8', displayFont: 'serif', bodyFont: 'switzer', backdrop: shaderBackdrop('gold-dust', 1, { speed: 0.5 }) },
+  { id: 'deep-sea', name: 'Deep sea', background: '#03101a', ink: '#eaf6fb', inkMuted: '#86a7b6', accent: '#3fc7e6', accent2: '#2f6bff', displayFont: 'general', bodyFont: 'manrope', backdrop: shaderBackdrop('caustics', 0.85, { speed: 0.5 }) },
+  { id: 'signal', name: 'Signal', background: '#05070d', ink: '#eef3ff', inkMuted: '#8c97b0', accent: '#4f8bff', accent2: '#39e0c8', displayFont: 'grotesk', bodyFont: 'grotesk', backdrop: shaderBackdrop('network', 1, { speed: 0.5 }) },
+  { id: 'ignite', name: 'Ignite', background: '#0a0507', ink: '#fff3ee', inkMuted: '#c7a49a', accent: '#ff5a36', accent2: '#ffb020', displayFont: 'condensed', bodyFont: 'outfit', backdrop: shaderBackdrop('spotlights', 1, { speed: 0.5 }) },
+  { id: 'velvet', name: 'Velvet', background: '#0d050c', ink: '#fbf0f7', inkMuted: '#b597aa', accent: '#b0306e', accent2: '#6a3cff', displayFont: 'serif', bodyFont: 'satoshi', backdrop: shaderBackdrop('velvet', 0.9, { speed: 0.4 }) },
   { id: 'stage', name: 'Over the stage', background: 'transparent', ink: '#ffffff', inkMuted: '#ddd8d0', accent: '#8aa2ff', accent2: '#ff7ad9', displayFont: 'condensed', bodyFont: 'sans', backdrop: { ...SOLID_BACKDROP } },
 ];
 

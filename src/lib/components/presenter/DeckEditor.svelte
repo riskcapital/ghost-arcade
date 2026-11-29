@@ -18,7 +18,7 @@
   import { deckFromTemplate, type DeckTemplate } from '../../presenter/deckTemplates';
   import { choosePictureFile, pictureFileToDataUrl } from '../../presenter/deckImages';
   import { loadDeckFonts } from '../../presenter/deckFonts';
-  import { newDeckId, type DeckElement, type DeckLayoutId, type DeckSlide, type DeckTextRole, type PresentationDeck } from '../../presenter/deckTypes';
+  import { DECK_TRANSITIONS, newDeckId, type DeckElement, type DeckLayoutId, type DeckSlide, type DeckTextRole, type DeckTransition, type PresentationDeck } from '../../presenter/deckTypes';
   import DeckBackdropPicker from './DeckBackdropPicker.svelte';
   import DeckDesignPanel from './DeckDesignPanel.svelte';
   import DeckDataPanel from './DeckDataPanel.svelte';
@@ -476,6 +476,14 @@
                   </select>
                 </label>
                 <p class="dk-muted">See-through shows the layers below the slide: shaders, video, the stage.</p>
+                <label class="dk-field"><span>Transition</span>
+                  <select value={slide.transition ?? 'fade'} onchange={(e) => { const v = (e.target as HTMLSelectElement).value as DeckTransition; if (slide) { if (v === 'fade') delete slide.transition; else slide.transition = v; changed(); playRequest++; } }}>
+                    {#each DECK_TRANSITIONS as tr (tr.id)}<option value={tr.id}>{tr.name}</option>{/each}
+                  </select>
+                </label>
+                {#if slide.transition === 'magic'}
+                  <p class="dk-muted">Magic move glides what this slide shares with the one before: duplicate a slide, then move, resize or restyle things on the copy.</p>
+                {/if}
               </div>
               <div class="dk-section">
                 <h3>Background</h3>

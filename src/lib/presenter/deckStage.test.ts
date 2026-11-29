@@ -125,3 +125,26 @@ describe('stage', () => {
     expect(slices[2].enabled).toBe(false);
   });
 });
+
+describe('the page', () => {
+  it('its script parses, with every transition and the new layouts in it', () => {
+    const deck = createDeck('Test');
+    deck.slides.push(createSlide('walk-in'), createSlide('closing'));
+    deck.slides[1].transition = 'magic';
+    const page = buildDeckPage(deck);
+    const scripts = [...page.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+    expect(scripts.length).toBe(1);
+    expect(() => new Function(scripts[0])).not.toThrow();
+    expect(page).toContain('"transition":"magic"');
+  });
+
+  it('a duplicated slide links each element to its original, for Magic move', async () => {
+    const { duplicateSlide } = await import('./deckLayouts');
+    const slide = createSlide('title');
+    const copy = duplicateSlide(slide);
+    expect(copy.elements.map((e) => e.moveId)).toEqual(slide.elements.map((e) => e.id));
+    expect(duplicateSlide(copy).elements.map((e) => e.moveId)).toEqual(slide.elements.map((e) => e.id));
+    const back = normalizeDeck({ ...createDeck('T'), slides: [copy] }).deck;
+    expect(back.slides[0].elements[0].moveId).toBe(slide.elements[0].id);
+  });
+});

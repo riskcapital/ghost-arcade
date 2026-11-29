@@ -7,6 +7,7 @@
   import { settings } from '../../stores/settings';
   import { DECK_SHADERS, backdropThumbnail, checkBackdropShader } from '../../presenter/deckShaders';
   import { writeBackdropWithAi } from '../../presenter/deckAi';
+  import { DECK_MOODS } from '../../presenter/deckShaderLibrary';
   import type { DeckBackdrop, DeckTheme } from '../../presenter/deckTypes';
 
   interface Props {
@@ -36,6 +37,10 @@
     thumbs = next;
   });
   let customThumb = $derived.by(() => (backdrop?.shader === 'custom' && backdrop.code ? backdropThumbnail(backdrop.code, colors) : null));
+
+  // Forty-odd backgrounds read better a mood at a time.
+  let mood = $state<string>('all');
+  const shown = $derived(mood === 'all' ? DECK_SHADERS : DECK_SHADERS.filter((s) => s.mood === mood));
 
   const current = $derived(backdrop?.kind === 'shader' ? backdrop.shader : backdrop?.kind ?? (allowInherit ? 'inherit' : 'solid'));
 
@@ -91,12 +96,18 @@
   }
 </script>
 
+<label class="dk-field"><span>Mood</span>
+  <select bind:value={mood} style="width:180px">
+    <option value="all">All ({DECK_SHADERS.length})</option>
+    {#each DECK_MOODS as m (m.id)}<option value={m.id}>{m.name}</option>{/each}
+  </select>
+</label>
 <div class="dk-swatches">
   {#if allowInherit}
     <button class="dk-swatch" class:active={current === 'inherit'} onclick={() => choose('inherit')} style="background:#1a1a1a"><span>Deck background</span></button>
   {/if}
   <button class="dk-swatch" class:active={current === 'solid'} onclick={() => choose('solid')} style="background:{colors.bg}"><span>Plain fill</span></button>
-  {#each DECK_SHADERS as s (s.id)}
+  {#each shown as s (s.id)}
     <button class="dk-swatch" class:active={current === s.id} onclick={() => choose(s.id)} style={thumbs[s.id] ? `background-image:url(${thumbs[s.id]})` : ''}><span>{s.name}</span></button>
   {/each}
   {#if backdrop?.shader === 'custom'}

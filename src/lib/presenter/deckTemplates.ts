@@ -3,7 +3,7 @@
  * a purpose, ready to have their words changed.
  */
 import { createSlide } from './deckLayouts';
-import { DECK_THEMES, DECK_VERSION, type DeckChartElement, type DeckLayoutId, type DeckSlide, type PresentationDeck } from './deckTypes';
+import { DECK_THEMES, DECK_VERSION, type DeckChartElement, type DeckLayoutId, type DeckSlide, type DeckTransition, type PresentationDeck } from './deckTypes';
 
 export interface DeckTemplate {
   id: string;
@@ -174,7 +174,17 @@ export function deckFromTemplate(template: DeckTemplate, aspect = { width: 1920,
     name: template.name,
     aspect: { ...aspect },
     theme: structuredClone(theme),
-    slides: template.slides(),
+    slides: template.slides().map((s) => (TEMPLATE_TRANSITIONS[s.layout] ? { ...s, transition: TEMPLATE_TRANSITIONS[s.layout] } : s)),
   };
 }
+
+/** Templates arrive with transitions that suit each kind of slide. */
+const TEMPLATE_TRANSITIONS: Partial<Record<DeckSlide['layout'], DeckTransition>> = {
+  section: 'light-sweep',
+  statement: 'dissolve',
+  'image-full': 'zoom',
+  quote: 'dissolve',
+  kpi: 'zoom',
+  closing: 'light-sweep',
+};
 

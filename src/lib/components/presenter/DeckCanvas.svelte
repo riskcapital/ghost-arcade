@@ -56,9 +56,12 @@
   }
   let playing = false;
   let playTimer: ReturnType<typeof setInterval> | null = null;
+  let playStart: ReturnType<typeof setTimeout> | null = null;
   function stopPlay() {
     if (playTimer) clearInterval(playTimer);
+    if (playStart) clearTimeout(playStart);
     playTimer = null;
+    playStart = null;
     if (playing) { playing = false; onplaying(false); }
   }
   function showStill() {
@@ -85,13 +88,27 @@
     playing = true;
     onplaying(true);
     const last = slideBuildCount(slide);
+    const at = slideIndex;
     let build = 0;
-    post({ ghostDeck: { slide: slideIndex, build: 0, instant: false, replay: true } });
-    playTimer = setInterval(() => {
-      build++;
-      if (build > last) { stopPlay(); return; }
-      post({ ghostDeck: { slide: slideIndex, build, instant: false } });
-    }, 1300);
+    const builds = () => {
+      playTimer = setInterval(() => {
+        build++;
+        if (build > last) { stopPlay(); return; }
+        post({ ghostDeck: { slide: at, build, instant: false } });
+      }, 1300);
+    };
+    // The slide arrives as it will in the show: from the one before, with its transition.
+    if (at > 0 && slide.transition !== 'none') {
+      post({ ghostDeck: { slide: at - 1, build: 999, instant: true } });
+      playStart = setTimeout(() => {
+        playStart = null;
+        post({ ghostDeck: { slide: at, build: 0, instant: false } });
+        builds();
+      }, 600);
+    } else {
+      post({ ghostDeck: { slide: at, build: 0, instant: false, replay: true } });
+      builds();
+    }
   });
   function onFrameMessage(event: MessageEvent) {
     if (!frame || event.source !== frame.contentWindow) return;
