@@ -19,7 +19,7 @@ try {
   const { EDGE_LOOKS } = await load('/src/lib/mobile/studio/looks/edgeLookCatalog.ts');
   const { MOBILE_EDGE_STROKES, MOBILE_EDGE_FILLS } = await load('/src/lib/mobile/studio/looks/renderer.ts');
   const { BLEND_MODES } = await load('/src/lib/mobile/studio/blendModes.ts');
-  const { IPAD_TIER_LIMITS, IPAD_SHOW_FORMAT_VERSION } = await load('/src/lib/ipadShow/ipadShowSchema.ts');
+  const { IPAD_TIER_LIMITS, IPAD_SHOW_VERSION } = await load('/src/lib/ipadShow/ipadShowSchema.ts');
 
   const sorted = (xs) => [...xs].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   const unavailable = (path) => mobileHeavyShaderPaths.has(path) || mobileRemovedShaderPaths.has(path);
@@ -27,9 +27,10 @@ try {
   const caps = {
     format: 'ghost-arcade-ipad-capabilities',
     version: 1,
-    showFormat: IPAD_SHOW_FORMAT_VERSION ?? 1,
-    // A shader runs on the iPad when it is in `runnable` (the importer's rule). Every tier runs the same library; what differs per tier is how many pictures play at once
-    // (limits) and the render scale of the costly shaders (shaderBudgets).
+    showFormat: IPAD_SHOW_VERSION,
+    // A shader runs on the iPad when it is in `runnable` (the importer's rule). Every tier runs the
+    // same library; what differs per tier is how many pictures play at once (limits) and the render
+    // scale of the costly shaders (shaders.budgets).
     tiers: Object.fromEntries(Object.entries(IPAD_TIER_LIMITS).map(([tier, limits]) => [tier, { limits }])),
     shaders: {
       runnable: sorted(runnable.map((s) => s.path)),
