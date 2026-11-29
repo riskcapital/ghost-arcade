@@ -24,7 +24,7 @@
   import {dragReorder} from '../../mobile/studio/reorder';
   import {secondFingerTaps} from '../../mobile/studio/secondFingerTaps';
   import {loadPreferences,savePreferences,isFirstRun,feel,INTERFACE_SCALES,type StudioPreferences} from '../../mobile/studio/preferences';
-  import { setInterfaceScale, setStatusBarHidden } from '../../mobile/studio/pro/show/showFiles';
+  import { setInterfaceScale, setOrientationLock, setStatusBarHidden } from '../../mobile/studio/pro/show/showFiles';
   import {startCoach,coachAfter,coachLaunch,coachSkip,coachSteps,coachStep,type CoachState} from '../../mobile/studio/coach';
   // Choices of this device (haptics, launch on touch-down, hints already seen). Written at once,
   // so "first run" is decided on the first launch only. A first run opens the mapping demo.
@@ -33,12 +33,15 @@
   if(firstRun)prefs={...prefs,coachTrack:'mapping'};
   savePreferences(prefs);
   function setPrefs(patch:Partial<StudioPreferences>){prefs={...prefs,...patch};savePreferences(prefs);}
-  /** Ghost Arcade Pro: the interface size from Settings, applied now and at launch. */
-  function setLayoutPrefs(patch:Partial<Pick<StudioPreferences,'interfaceScale'|'statusBarHidden'>>){
+  /** Ghost Arcade Pro: the orientation lock, interface size and status bar from Settings, applied now and at launch. */
+  function setLayoutPrefs(patch:Partial<Pick<StudioPreferences,'orientationLock'|'interfaceScale'|'statusBarHidden'>>){
     const next={...prefs,...patch};
+    if(!next.orientationLock)delete next.orientationLock;
     if(!next.interfaceScale||next.interfaceScale===1)delete next.interfaceScale;
     if(!next.statusBarHidden)delete next.statusBarHidden;
     prefs=next;savePreferences(prefs);
+    const lock=prefs.orientationLock;
+    void setOrientationLock(lock??'any').then(applied=>{if(!applied&&lock&&patch.orientationLock===lock)flash(`iPadOS keeps windowed apps turning with the iPad. The lock takes over when the app runs full screen; until then, use Rotation Lock in Control Center.`);});
     void setInterfaceScale(prefs.interfaceScale??1);
     void setStatusBarHidden(!!prefs.statusBarHidden);
   }
@@ -1592,6 +1595,7 @@
   onMount(() => {
     if(EDITION==='ipad-pro'&&prefs.interfaceScale)void setInterfaceScale(prefs.interfaceScale);
     if(EDITION==='ipad-pro'&&prefs.statusBarHidden)void setStatusBarHidden(true);
+    if(EDITION==='ipad-pro'&&prefs.orientationLock)void setOrientationLock(prefs.orientationLock);
     if(hasNativeLive())void captureCapabilities().then(c=>{lidar=!!c.lidar;setSurfaceCap({memoryGB:c.memoryGB,cores:c.cores,machine:c.machine});}).catch(()=>lidar=false);
     else setSurfaceCap({cores:navigator.hardwareConcurrency});
     const stopLayout=watchLayout(info=>{layoutInfo=info;if(info.mixer==='docked')mixerOpen=false;});
@@ -2421,6 +2425,8 @@
       </Section>
       {#if EDITION==='ipad-pro'}<Section plain title="Screen" icon="frame" tone="neutral">
       <div class="feel-card" role="group" aria-label="Screen">
+        <div class="pref-row"><span><strong>Orientation</strong><small>Keep the app one way up while you work. Any turns with the iPad.</small></span>
+          <div class="segmented" role="group" aria-label="Orientation" data-pref-orientation>{#each [{id:undefined,name:'Any'},{id:'landscape',name:'Landscape'},{id:'portrait',name:'Portrait'}] as o}<button class:active={prefs.orientationLock===o.id} aria-pressed={prefs.orientationLock===o.id} onclick={()=>setLayoutPrefs({orientationLock:o.id as StudioPreferences['orientationLock']})}>{o.name}</button>{/each}</div></div>
         <div class="pref-row"><span><strong>Interface size</strong><small>Draws every control smaller or larger. The picture keeps its resolution.</small></span>
           <div class="segmented" role="group" aria-label="Interface size" data-pref-scale>{#each INTERFACE_SCALES as k}<button class:active={(prefs.interfaceScale??1)===k} aria-pressed={(prefs.interfaceScale??1)===k} onclick={()=>setLayoutPrefs({interfaceScale:k})}>{Math.round(k*100)}%</button>{/each}</div></div>
         <div class="pref-row"><span><strong>Status bar</strong><small>Hide the clock and battery for a clean screen on a stand.</small></span>

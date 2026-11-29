@@ -293,6 +293,7 @@ public final class ShowPackagePlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPic
         CAPPluginMethod(name: "read", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "remove", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "statusBar", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "orientation", returnType: CAPPluginReturnPromise),
     ]
     private var observer: NSObjectProtocol?
     private var pickCall: CAPPluginCall?
@@ -404,6 +405,24 @@ public final class ShowPackagePlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPic
             call.resolve()
         }
     }
+
+    /// Settings → Orientation: 'any', 'landscape' or 'portrait'. Turns the window now if it must.
+    @objc func orientation(_ call: CAPPluginCall) {
+        let lock = call.getString("lock") ?? "any"
+        DispatchQueue.main.async {
+            ProOrientation.lock = ["landscape", "portrait"].contains(lock) ? lock : "any"
+            guard let controller = self.bridge?.viewController else { call.resolve(); return }
+            controller.setNeedsUpdateOfSupportedInterfaceOrientations()
+            guard let scene = controller.view.window?.windowScene, ProOrientation.lock != "any" else { call.resolve(["applied": true]); return }
+            // iPadOS refuses this while apps run in windows (Stage Manager, windowed apps); it only
+            // calls back on a refusal, so no call back in a moment means it was done.
+            var answered = false
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: ProOrientation.mask)) { _ in
+                DispatchQueue.main.async { if !answered { answered = true; call.resolve(["applied": false]) } }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { if !answered { answered = true; call.resolve(["applied": true]) } }
+        }
+    }
 }
 
 /// Whether Ghost Arcade Pro hides the status bar (Settings → Screen); the bridge view controller reads it.
@@ -433,5 +452,18 @@ final class ProPencil: NSObject, UIPencilInteractionDelegate {
     @available(iOS 17.5, *)
     func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
         if squeeze.phase == .ended && UIPencilInteraction.preferredSqueezeAction != .ignore { send("squeeze") }
+    }
+}
+
+/// The orientation lock from Settings (Ghost Arcade Pro). Every orientation is supported; the lock
+/// only narrows it while the person wants it.
+enum ProOrientation {
+    static var lock = "any"
+    static var mask: UIInterfaceOrientationMask {
+        switch lock {
+        case "landscape": return .landscape
+        case "portrait": return [.portrait, .portraitUpsideDown]
+        default: return .all
+        }
     }
 }

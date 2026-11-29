@@ -64,7 +64,7 @@ final class OutputSceneDelegate: UIResponder, UIWindowSceneDelegate {
 final class StudioBridgeViewController: CAPBridgeViewController {
     // Capacitor only reads the iPhone orientation list, so iPad is answered here: every orientation.
     // iPhone stays in portrait except while the Map workspace allows landscape.
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { UIDevice.current.userInterfaceIdiom == .pad ? .all : StudioOrientation.phoneMask }
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { UIDevice.current.userInterfaceIdiom == .pad ? StudioOrientation.padMask : StudioOrientation.phoneMask }
     #if GHOST_PRO
     override var prefersStatusBarHidden: Bool { ProStatusBar.hidden }
     override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation { .fade }

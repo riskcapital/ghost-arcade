@@ -160,3 +160,10 @@ export async function onPencil(cb: (kind: 'tap' | 'squeeze') => void): Promise<(
   const handle = await listen('pencil', (d: { kind?: string }) => cb(d?.kind === 'squeeze' ? 'squeeze' : 'tap'));
   return () => handle.remove();
 }
+
+/** Settings → Orientation lock (the native window follows; in a browser nothing to do). */
+export async function setOrientationLock(lock: 'any' | 'landscape' | 'portrait'): Promise<boolean> {
+  if (!native()) return true;
+  const r = await call<{ applied?: boolean }>('orientation', { lock }).catch(() => ({ applied: true }));
+  return r.applied !== false;
+}
