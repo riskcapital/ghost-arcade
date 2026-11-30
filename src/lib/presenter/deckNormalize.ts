@@ -7,6 +7,7 @@
 import { createSlide } from './deckLayouts';
 import { tidyRows } from './deckTable';
 import { cleanIconNodes } from './deckIcons';
+import { ICON_LOOKS, type DeckIconLook } from './deckIconArt';
 import { DECK_FONT_IDS } from './deckFonts';
 import { deckShader, lintBackdropShader } from './deckShaders';
 import {
@@ -39,7 +40,7 @@ const LAYOUTS: readonly DeckLayoutId[] = ['title', 'section', 'statement', 'bull
 const MAP_LAYOUTS: readonly DeckMapLayout[] = ['topics', 'path', 'orbit'];
 const TRANSITIONS: readonly DeckTransition[] = ['none', 'fade', 'dissolve', 'push', 'zoom', 'light-sweep', 'magic', 'fly'];
 const ROLES: readonly DeckTextRole[] = ['title', 'subtitle', 'body', 'bullets', 'quote', 'caption'];
-const ENTRANCES: readonly DeckEntrance[] = ['none', 'fade', 'rise', 'drop', 'slide-left', 'slide-right', 'zoom', 'blur', 'wipe', 'mask', 'words', 'letters', 'typewriter'];
+const ENTRANCES: readonly DeckEntrance[] = ['none', 'fade', 'rise', 'drop', 'slide-left', 'slide-right', 'zoom', 'blur', 'wipe', 'mask', 'words', 'letters', 'typewriter', 'draw'];
 const ALIGNS: readonly DeckAlign[] = ['left', 'center', 'right'];
 const CHARTS: readonly DeckChartType[] = ['column', 'bar', 'line', 'area', 'donut', 'progress'];
 const SHAPES: readonly DeckShapeType[] = ['rect', 'rounded', 'ellipse', 'triangle', 'star', 'line', 'arrow'];
@@ -290,10 +291,13 @@ function element(raw: unknown, problems: string[], where: string, used: Set<stri
         ...base,
         kind: 'icon',
         name: str(raw.name, 'icon', 80),
+        ...(typeof raw.set === 'string' && /^[a-z0-9-]{1,32}$/.test(raw.set) ? { set: raw.set } : {}),
         nodes,
+        ...(typeof raw.look === 'string' && (ICON_LOOKS as readonly string[]).includes(raw.look) && raw.look !== 'line' ? { look: raw.look as DeckIconLook } : {}),
         color: paint(raw.color, 'accent'),
+        ...(raw.color2 !== undefined ? { color2: paint(raw.color2, 'accent2') } : {}),
         strokeWidth: num(raw.strokeWidth, 2, 0.5, 3.5),
-        badge: raw.badge === 'circle' || raw.badge === 'square' ? raw.badge : 'none',
+        badge: raw.badge === 'circle' || raw.badge === 'square' || raw.badge === 'soft' ? raw.badge : 'none',
         badgeColor: paint(raw.badgeColor, 'accent'),
       };
     }

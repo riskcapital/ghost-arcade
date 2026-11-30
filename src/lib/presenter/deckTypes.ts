@@ -10,6 +10,7 @@
  * Text sizes are a percent of the slide's height, so a slide reads the same
  * at any resolution.
  */
+import type { DeckIconLook } from './deckIconArt';
 
 export const DECK_VERSION = 1;
 
@@ -47,7 +48,9 @@ export type DeckEntrance =
   | 'mask'
   | 'words'
   | 'letters'
-  | 'typewriter';
+  | 'typewriter'
+  /** Icons: the lines draw themselves, then the fills fade in. */
+  | 'draw';
 
 export type DeckAlign = 'left' | 'center' | 'right';
 
@@ -242,18 +245,24 @@ export interface DeckTableElement extends DeckElementBase {
   buildRows?: boolean;
 }
 
-/** An icon, drawn in lines, in a theme color. */
+/** An icon in a theme color: as lines, flat filled, duotone or 3D. */
 export interface DeckIconElement extends DeckElementBase {
   kind: 'icon';
   /** Its name in the icon set. */
   name: string;
+  /** The catalog set it came from (default Lucide); see deckIcons.ts. */
+  set?: string;
   /** Its drawing: SVG shapes on a 24 by 24 grid (see deckIcons.ts). */
   nodes: [string, Record<string, string>][];
+  /** How it is drawn (default lines); see deckIconArt.ts. */
+  look?: DeckIconLook;
   color: DeckPaint;
+  /** Duotone's second tone (default the second accent). */
+  color2?: DeckPaint;
   /** Line thickness on that grid (default 2). */
   strokeWidth: number;
-  /** A disc or rounded square behind it. */
-  badge: 'none' | 'circle' | 'square';
+  /** A disc, a rounded square, or a soft tinted tile behind it. */
+  badge: 'none' | 'circle' | 'square' | 'soft';
   badgeColor: DeckPaint;
 }
 

@@ -19,7 +19,7 @@
   const ENTRANCE_NAMES: [string, string][] = [
     ['fade', 'Fade'], ['rise', 'Rise'], ['drop', 'Drop'], ['slide-left', 'Slide in from right'], ['slide-right', 'Slide in from left'],
     ['zoom', 'Zoom'], ['blur', 'Blur in'], ['wipe', 'Wipe'], ['mask', 'Mask up'], ['words', 'Word by word'], ['letters', 'Letter cascade'],
-    ['typewriter', 'Typewriter'], ['none', 'Appear'],
+    ['typewriter', 'Typewriter'], ['draw', 'Draw in (icons)'], ['none', 'Appear'],
   ];
 
   function name(el: DeckElement): string {

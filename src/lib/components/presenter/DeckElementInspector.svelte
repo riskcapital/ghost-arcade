@@ -10,7 +10,8 @@
   import { parseTableText, tableText as rowsAsText } from '../../presenter/deckTable';
   import type { DeckShapeType } from '../../presenter/deckTypes';
   import DeckIconPicker from './DeckIconPicker.svelte';
-  import type { DeckIconEntry } from '../../presenter/deckIcons';
+  import { iconForLook, loadIconIndex, withDrawings, type DeckIconEntry } from '../../presenter/deckIcons';
+  import type { DeckIconLook } from '../../presenter/deckIconArt';
 
   interface Props {
     deck: PresentationDeck;
@@ -27,7 +28,7 @@
   const ENTRANCES = [
     ['fade', 'Fade'], ['rise', 'Rise'], ['drop', 'Drop'], ['slide-left', 'Slide in from right'], ['slide-right', 'Slide in from left'],
     ['zoom', 'Zoom'], ['blur', 'Blur in'], ['wipe', 'Wipe'], ['mask', 'Mask up'], ['words', 'Word by word'], ['letters', 'Letter cascade'],
-    ['typewriter', 'Typewriter'], ['none', 'None'],
+    ['typewriter', 'Typewriter'], ['draw', 'Draw in (icons)'], ['none', 'None'],
   ];
   const ALIGNS = [['left', 'Left'], ['center', 'Center'], ['right', 'Right']];
   const CHARTS = [['column', 'Columns'], ['bar', 'Bars'], ['line', 'Line'], ['area', 'Area'], ['donut', 'Donut'], ['progress', 'Progress']];
@@ -102,14 +103,39 @@
   }
   // ── Icons ──
   let changingIcon = $state(false);
-  function swapIcon(icon: DeckIconEntry) {
+  function swapIcon(icon: DeckIconEntry, look: DeckIconLook, stroke: number) {
     changingIcon = false;
     if (element.kind !== 'icon') return;
     element.name = icon.name;
-    element.nodes = icon.nodes;
+    element.set = icon.set;
+    element.nodes = icon.nodes ?? [];
+    if (look === 'line') delete element.look;
+    else element.look = look;
+    // A set drawn in thinner lines keeps its own thickness.
+    if ((element.set ?? 'lucide') !== icon.set) element.strokeWidth = stroke;
     onchange();
   }
-  function setIconPaint(which: 'color' | 'badgeColor', id: string) {
+  const ICON_LOOK_NAMES: [DeckIconLook, string][] = [['line', 'Line'], ['filled', 'Filled'], ['duotone', 'Duotone'], ['3d', '3D']];
+  function setIconLook(look: DeckIconLook) {
+    if (element.kind !== 'icon') return;
+    if (look === 'line') delete element.look;
+    else element.look = look;
+    onchange();
+    // A set with its own filled drawings swaps to them for Filled, and back.
+    const el = element;
+    const from = { set: el.set ?? 'lucide', name: el.name, words: '' };
+    void loadIconIndex().then(async (index) => {
+      const twin = iconForLook(index, from, look);
+      if (twin.set === from.set && twin.name === from.name) return;
+      const [drawn] = await withDrawings([{ ...twin }]);
+      if (element !== el || el.kind !== 'icon' || (el.look ?? 'line') !== look || !drawn.nodes?.length) return;
+      el.set = drawn.set;
+      el.name = drawn.name;
+      el.nodes = drawn.nodes;
+      onchange();
+    }).catch(() => { /* the catalog didn't load: the look applies to the drawing it has */ });
+  }
+  function setIconPaint(which: 'color' | 'badgeColor' | 'color2', id: string) {
     if (element.kind !== 'icon') return;
     element[which] = id;
     onchange();
@@ -245,7 +271,7 @@
       <span class="vid-name" translate="no">{element.name.replace(/-/g, ' ')}</span>
       <span class="tb-anchor">
         <button class="dk-btn" onclick={() => (changingIcon = !changingIcon)}>Change icon…</button>
-        {#if changingIcon}<DeckIconPicker onpick={swapIcon} onclose={() => (changingIcon = false)} />{/if}
+        {#if changingIcon}<DeckIconPicker theme={deck.theme} look={element.look ?? 'line'} onpick={swapIcon} onclose={() => (changingIcon = false)} />{/if}
       </span>
     </div>
     <div class="dk-field"><span>Color</span>
@@ -254,9 +280,22 @@
         <input type="color" title="Another color" aria-label="Another icon color" value={element.color.startsWith('#') ? element.color : '#ffffff'} oninput={(e) => setIconPaint('color', (e.target as HTMLInputElement).value)} />
       </span>
     </div>
+    <label class="dk-field"><span>Drawn as</span>
+      <select value={element.look ?? 'line'} onchange={(e) => setIconLook((e.target as HTMLSelectElement).value as DeckIconLook)}>
+        {#each ICON_LOOK_NAMES as [id, name]}<option value={id}>{name}</option>{/each}
+      </select>
+    </label>
+    {#if element.look === 'duotone'}
+      <div class="dk-field"><span>Second tone</span>
+        <span class="paints">
+          {#each PAINTS.filter(([id]) => id !== 'none') as [id, name]}<button class="paint" class:on={(element.color2 ?? 'accent2') === id} title={name} aria-label={name} style={swatch(id)} onclick={() => setIconPaint('color2', id)}></button>{/each}
+          <input type="color" title="Another color" aria-label="Another second tone" value={element.color2?.startsWith('#') ? element.color2 : '#ffffff'} oninput={(e) => setIconPaint('color2', (e.target as HTMLInputElement).value)} />
+        </span>
+      </div>
+    {/if}
     <label class="dk-field"><span>Thickness</span><input type="range" min="0.5" max="3.5" step="0.25" bind:value={element.strokeWidth} oninput={onchange} /></label>
     <label class="dk-field"><span>Behind it</span>
-      <select bind:value={element.badge} onchange={onchange}><option value="none">Nothing</option><option value="circle">A circle</option><option value="square">A rounded square</option></select>
+      <select bind:value={element.badge} onchange={onchange}><option value="none">Nothing</option><option value="circle">A circle</option><option value="square">A rounded square</option><option value="soft">A soft tile</option></select>
     </label>
     {#if element.badge !== 'none'}
       <div class="dk-field"><span>Its color</span>

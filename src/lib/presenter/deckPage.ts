@@ -19,6 +19,8 @@
 import { mapPlaces } from './deckMap';
 import { deckStage, isMultiScreen, mainScreen } from './deckStage';
 import { richRuns } from './deckRich';
+import { cleanIconNodes } from './deckIcons';
+import { iconArt } from './deckIconArt';
 import { isNumberCell, numericColumns } from './deckTable';
 import { deckFontFaces, deckFontStack, DECK_FONTS } from './deckFonts';
 import { BACKDROP_VERTEX_SOURCE, DECK_SHADERS, SHADER_MAIN, SHADER_PRELUDE, deckShader } from './deckShaders';
@@ -108,7 +110,7 @@ html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:t
 .icon-el > svg.icon{width:100%;height:100%;display:block}
 .icon-badge{width:100%;height:100%;display:grid;place-items:center}
 .icon-badge.circle{border-radius:50%}
-.icon-badge.square{border-radius:22%}
+.icon-badge.square,.icon-badge.soft{border-radius:22%}
 .icon-badge > svg.icon{width:58%;height:58%}
 .tbl{width:100%;border-collapse:collapse;line-height:1.3}
 .tbl th,.tbl td{padding:.5em .8em;text-align:left;vertical-align:middle}
@@ -385,6 +387,16 @@ const PAGE_SCRIPT = String.raw`(function () {
     if (name === 'ink') return ink;
     if (name === 'muted') return muted;
     return /^#[0-9a-f]{6}$/i.test(name) ? name : 'none';
+  }
+  // An icon's paint (see deckIconArt.ts): a theme color or the surface,
+  // with an optional '~k' shade toward black (k < 0) or white.
+  function iconPaint(p, surface) {
+    if (!p || p === 'none') return 'none';
+    var bits = String(p).split('~');
+    var c = bits[0] === 'surface' ? surface : paintOf(bits[0]);
+    if (c === 'none') return 'none';
+    var k = +bits[1] || 0;
+    return k ? mixHex(c, k < 0 ? '#000000' : '#ffffff', Math.min(1, Math.abs(k))) : c;
   }
   function lightColor(hex) {
     var m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || '');
@@ -798,7 +810,7 @@ const PAGE_SCRIPT = String.raw`(function () {
       node.style.width = (r.w * 100) + '%';
       node.style.height = (r.h * 100) + '%';
       node.style.textAlign = el.align || 'left';
-      var dur = Math.max(0.1, Math.min(6, el.duration || 0.7)) * 1000;
+      var dur = Math.max(0.1, Math.min(6, el.duration || (el.entrance === 'draw' && el.kind === 'icon' ? 1.6 : 0.7))) * 1000;
       var delay = Math.max(0, Math.min(10, el.delay || 0)) * 1000;
       var base = { node: node, build: el.build | 0, entrance: el.entrance || 'fade', dur: dur, delay: delay };
       // A described picture, icon, chart or video reads as its description.
@@ -858,23 +870,44 @@ const PAGE_SCRIPT = String.raw`(function () {
       } else if (el.kind === 'icon') {
         node.className = 'el icon-el';
         var iconHolder = node;
-        if (el.badge === 'circle' || el.badge === 'square') {
+        // What the icon sits on: light inside a filled icon is cut out in this color.
+        var surface = slide.background || theme.background;
+        if (!/^#[0-9a-f]{6}$/i.test(surface || '')) surface = '#000000';
+        if (el.badge === 'circle' || el.badge === 'square' || el.badge === 'soft') {
           var badge = document.createElement('div');
           badge.className = 'icon-badge ' + el.badge;
-          badge.style.background = paintOf(el.badgeColor) === 'none' ? 'transparent' : paintOf(el.badgeColor);
+          var badgeColor = paintOf(el.badgeColor);
+          if (el.badge === 'soft') {
+            var tint = hexRgb(badgeColor === 'none' ? accent : badgeColor);
+            badge.style.background = 'rgba(' + tint.map(function (v) { return Math.round(v * 255); }).join(',') + ',0.16)';
+            badge.style.boxShadow = 'inset 0 0 0 1px rgba(' + tint.map(function (v) { return Math.round(v * 255); }).join(',') + ',0.28)';
+          } else {
+            badge.style.background = badgeColor === 'none' ? 'transparent' : badgeColor;
+            if (badgeColor !== 'none') surface = badgeColor;
+          }
           node.appendChild(badge);
           iconHolder = badge;
         }
-        var isvg = svgEl('svg', { class: 'icon', viewBox: '0 0 24 24', fill: 'none', stroke: paintOf(el.color) === 'none' ? ink : paintOf(el.color), 'stroke-width': el.strokeWidth || 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
+        var art = el.art || { box: '0 0 24 24', parts: [] };
+        var isvg = svgEl('svg', { class: 'icon', viewBox: String(art.box || '0 0 24 24').replace(/[^0-9. -]/g, ''), 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
+        var iconWidth = Math.max(0.25, Math.min(4, +el.strokeWidth || 2));
+        var drawn = [];
         // Shapes and numbers only (checked when the deck was read): set as attributes, never as markup.
-        (el.nodes || []).forEach(function (n) {
-          if (!n || ['path', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'rect'].indexOf(n[0]) < 0) return;
+        (art.parts || []).forEach(function (part) {
+          if (!part || ['path', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'rect'].indexOf(part.tag) < 0) return;
           var attrs = {};
-          for (var k in n[1]) if (/^[a-z0-9]+$/.test(k)) attrs[k] = n[1][k];
-          svgEl(n[0], attrs, isvg);
+          for (var k in part.a) if (/^[a-z0-9]+$/.test(k)) attrs[k] = part.a[k];
+          attrs.fill = iconPaint(part.fill, surface);
+          attrs.stroke = iconPaint(part.stroke, surface);
+          if (part.stroke) attrs['stroke-width'] = iconWidth * (+part.width || 1);
+          if (+part.opacity < 1) attrs.opacity = +part.opacity;
+          if (part.dx || part.dy) attrs.transform = 'translate(' + (+part.dx || 0) + ' ' + (+part.dy || 0) + ')';
+          if (part.fillRule === 'evenodd') attrs['fill-rule'] = 'evenodd';
+          drawn.push({ el: svgEl(part.tag, attrs, isvg), fill: attrs.fill, stroke: attrs.stroke, len: null });
         });
         iconHolder.appendChild(isvg);
         if (base.entrance === 'words' || base.entrance === 'letters' || base.entrance === 'typewriter') base.entrance = 'zoom';
+        if (base.entrance === 'draw') base.drawn = drawn;
         items.push(base);
       } else if (el.kind === 'table') {
         node.className = 'el top';
@@ -1142,6 +1175,12 @@ const PAGE_SCRIPT = String.raw`(function () {
       return elapsed === Infinity || elapsed >= (count - 1) * per + span;
     }
     var p = elapsed === Infinity ? 1 : clamp01(elapsed / item.dur);
+    if (item.drawn) {
+      n.opacity = item.visible ? '1' : '0';
+      n.transform = ''; n.clipPath = ''; n.filter = '';
+      drawIcon(item.drawn, item.visible ? p : 1);
+      return p >= 1;
+    }
     var e = ease(p);
     var u = unit;
     n.opacity = item.visible ? String(item.entrance === 'none' || p >= 1 ? 1 : e) : '0';
@@ -1160,6 +1199,28 @@ const PAGE_SCRIPT = String.raw`(function () {
     }
     n.transform = t; n.clipPath = clip; n.filter = filter;
     return p >= 1;
+  }
+  // Draw in: each line draws itself along its length, then the fills fade
+  // in. A shape that is only a fill is traced in its own color first.
+  function drawIcon(parts, p) {
+    var lines = ease(clamp01(p / 0.7)), fills = ease(clamp01((p - 0.5) / 0.5));
+    parts.forEach(function (d) {
+      var s = d.el.style;
+      if (p >= 1) {
+        s.strokeDasharray = ''; s.strokeDashoffset = ''; s.fillOpacity = ''; s.strokeOpacity = '';
+        if (d.traced) { d.el.setAttribute('stroke', 'none'); d.el.removeAttribute('stroke-width'); d.traced = false; }
+        return;
+      }
+      if (d.stroke === 'none' && d.fill !== 'none' && !d.traced) {
+        d.el.setAttribute('stroke', d.fill);
+        d.el.setAttribute('stroke-width', '0.6');
+        d.traced = true;
+      }
+      if (d.len === null || !d.len) { try { d.len = d.el.getTotalLength() + 1; } catch (err) { d.len = 0; } }
+      if (d.len) { s.strokeDasharray = d.len + ' ' + d.len; s.strokeDashoffset = String(d.len * (1 - lines)); }
+      if (d.traced) s.strokeOpacity = String(1 - fills);
+      if (d.fill !== 'none') s.fillOpacity = String(fills);
+    });
   }
   function setValue(item, p) {
     if (!item.count) return;
@@ -1602,8 +1663,9 @@ export function deckForPage(deck: PresentationDeck): PresentationDeck {
       ...slide,
       backdropKey: backdropKey(slideBackdrop(deck, slide)),
       place: places[i],
-      // A video plays from the app's own file address.
-      elements: slide.elements.map((e) => (e.kind === 'video' ? { ...e, url: deckVideoUrl(e.src) } : e)),
+      // A video plays from the app's own file address; an icon comes drawn in its look.
+      elements: slide.elements.map((e) => (e.kind === 'video' ? { ...e, url: deckVideoUrl(e.src) }
+        : e.kind === 'icon' ? { ...e, art: iconArt(cleanIconNodes(e.nodes), e.look, { color: e.color, color2: e.color2 }) } : e)),
     })),
   };
 }

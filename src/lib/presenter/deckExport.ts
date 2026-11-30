@@ -15,7 +15,7 @@
 import { buildDeckPage } from './deckPage';
 import { richRuns } from './deckRich';
 import { isNumberCell, numericColumns } from './deckTable';
-import { iconSvgFile } from './deckIcons';
+import { iconPictureSvg } from './deckIcons';
 import { deckStage, isMultiScreen, mainScreen } from './deckStage';
 import { FOOTER_SKIPS } from './deckTypes';
 import { deckSteps } from './deckSteps';
@@ -159,7 +159,7 @@ export async function deckPowerPoint(deck: PresentationDeck, options: PowerPoint
     const still = options.stills?.[i] ?? null;
     if (still) s.background = { data: still };
     else s.background = { color: fill === 'transparent' ? '000000' : hex(fill) };
-    for (const el of slide.elements) addElement(s, el);
+    for (const el of slide.elements) addElement(s, el, fill);
     // The footer, along the bottom of the main screen.
     const f = deck.footer;
     if (f && !(f.skipTitles && FOOTER_SKIPS.includes(slide.layout))) {
@@ -177,7 +177,7 @@ export async function deckPowerPoint(deck: PresentationDeck, options: PowerPoint
   }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  function addElement(s: any, el: DeckElement): void {
+  function addElement(s: any, el: DeckElement, fill: string): void {
     if (el.kind === 'text') {
       const size = pt(el.size ?? DECK_TEXT_SIZES[el.role]);
       const display_ = el.role === 'title' || el.role === 'quote';
@@ -207,13 +207,19 @@ export async function deckPowerPoint(deck: PresentationDeck, options: PowerPoint
       const side = Math.min(b.w, b.h);
       const sq = { x: b.x + (b.w - side) / 2, y: b.y + (b.h - side) / 2, w: side, h: side };
       let icon = sq;
+      // What the icon sits on: light inside a filled icon is cut out in it.
+      let surface = fill === 'transparent' ? '000000' : hex(fill);
       if (el.badge !== 'none') {
-        const fill = paint(el.badgeColor);
-        s.addShape(el.badge === 'circle' ? pptx.ShapeType.ellipse : pptx.ShapeType.roundRect, { ...sq, fill: fill ? { color: fill } : { type: 'none' }, line: { type: 'none' }, ...(el.badge === 'square' ? { rectRadius: 0.22 } : {}) });
+        const badgeFill = paint(el.badgeColor);
+        const soft = el.badge === 'soft';
+        s.addShape(el.badge === 'circle' ? pptx.ShapeType.ellipse : pptx.ShapeType.roundRect, {
+          ...sq, fill: badgeFill ? { color: badgeFill, ...(soft ? { transparency: 84 } : {}) } : { type: 'none' }, line: { type: 'none' }, ...(el.badge !== 'circle' ? { rectRadius: 0.22 } : {}),
+        });
+        if (badgeFill && !soft) surface = badgeFill;
         const inner = side * 0.58;
         icon = { x: sq.x + (side - inner) / 2, y: sq.y + (side - inner) / 2, w: inner, h: inner };
       }
-      const svg = iconSvgFile(el.nodes, `#${paint(el.color) ?? ink}`, el.strokeWidth);
+      const svg = iconPictureSvg(el, { accent: `#${accent}`, accent2: `#${accent2}`, ink: `#${ink}`, muted: `#${muted}`, surface: `#${surface}` });
       s.addImage({ data: `data:image/svg+xml;base64,${btoa(svg)}`, ...icon, altText: el.alt || el.name.replace(/-/g, ' ') });
     } else if (el.kind === 'table') {
       const size = pt(el.size ?? 2.6);
