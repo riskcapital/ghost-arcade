@@ -3415,6 +3415,7 @@
       wsServerReady = false;
       mobileConnected = false;
       clientCount = 0;
+      import('./lib/sync/outputPreviewStream').then((m) => m.stopOutputPreview());
     };
 
     ws.onerror = (event) => {
@@ -3545,6 +3546,11 @@
 
       case 'select_layer':
         project.selectLayer(msg.layerId as string);
+        break;
+
+      // A paired iPad editing this mapping wants the output picture behind its outlines.
+      case 'output_preview_request':
+        import('./lib/sync/outputPreviewStream').then((m) => m.handleOutputPreviewRequest(msg as any, () => ws));
         break;
 
       case 'warp_mode': {

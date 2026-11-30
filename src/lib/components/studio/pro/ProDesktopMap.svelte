@@ -4,9 +4,10 @@
    * Points: the Pencil (or a finger) drags a corner pin or mesh point, moving with the Pencil from
    * where it was (no jump). Warp: push the mesh like clay; pressure is strength, the slider its size.
    * Every move reaches the desktop as it happens; Undo puts the layer back there too. The hovering
-   * Pencil shows a crosshair on the desktop's projection.
+   * Pencil shows a crosshair on the desktop's projection. Behind the outlines, the desktop's own
+   * output picture (a few frames a second, sent only while this is open and Picture is on).
    */
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import Icon from '../StudioIcon.svelte';
   import { desktopLink as link } from '../../../mobile/studio/pro/desktopLink.svelte';
   import { handles, hitHandle, inside, meshFromCorners, outline, pointOf, warpBrush, withPoint, type DesktopWarpLayer, type Handle, type P } from '../../../mobile/studio/pro/desktopWarp';
@@ -17,6 +18,16 @@
   let box = $state({ x: 0, y: 0, w: 1, h: 1 });
   let area = $state<HTMLDivElement>();
   let ring = $state<P | null>(null);
+  const PICTURE_KEY = 'ga-pro-desktop-picture';
+  let picture = $state((() => { try { return localStorage.getItem(PICTURE_KEY) !== '0'; } catch { return true; } })());
+  function togglePicture() { picture = !picture; try { localStorage.setItem(PICTURE_KEY, picture ? '1' : '0'); } catch { /* */ } }
+  // Frames about as wide as they are shown (sharper on the Retina screen, capped for Wi-Fi).
+  const previewWidth = $derived(Math.round(Math.min(960, Math.max(320, box.w * Math.min(2, globalThis.devicePixelRatio || 1))) / 64) * 64);
+  $effect(() => {
+    if (!picture || link.state !== 'linked') return;
+    return link.watchPreview(untrack(() => previewWidth));
+  });
+  $effect(() => link.setPreviewWidth(previewWidth));
   const undo: DesktopWarpLayer[] = [];
   let undoCount = $state(0);
 
@@ -112,6 +123,7 @@
     </div>
     {#if tool === 'warp'}<label class="size"><span>Size</span><input type="range" min="0.03" max="0.4" step="0.005" bind:value={brush} aria-label="Warp brush size" /></label>{/if}
     <span class="grow"></span>
+    <button class:active={picture} aria-pressed={picture} aria-label="Show the desktop's picture behind the outlines" onclick={togglePicture}><Icon name="output" size={17} /><span class="lbl">Picture</span></button>
     <button aria-label="Undo on the desktop" disabled={!undoCount} onclick={undoLast}><Icon name="undo" size={17} /></button>
     <button aria-label="Back to this iPad's map" onclick={onclose}><Icon name="close" size={17} /></button>
   </div>
@@ -120,7 +132,8 @@
     {:else}<span class="none">Waiting for the desktop's layers…</span>{/each}
   </div>
   <div class="area" bind:this={area} onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} onpointerleave={leave} role="presentation">
-    <svg aria-hidden="true">
+    {#if picture && link.preview}<img class="picture" src={link.preview} alt="" style:left="{box.x}px" style:top="{box.y}px" style:width="{box.w}px" style:height="{box.h}px" />{/if}
+    <svg aria-hidden="true" class:over={picture && !!link.preview}>
       <rect class="frame" x={box.x} y={box.y} width={box.w} height={box.h} />
       {#each link.warp as l (l.id)}
         {#if l.visible && l.id !== link.selected}<polygon class="other" points={pts(outline(l))} />{/if}
@@ -163,6 +176,11 @@
   .size input { width: 140px; height: 44px; accent-color: var(--ga-coral-400, #ff7759); }
   .area { position: relative; flex: 1; min-height: 0; border-radius: 12px; background: #050504; touch-action: none; overflow: hidden; }
   svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .picture { position: absolute; object-fit: fill; pointer-events: none; user-select: none; }
+  .over .frame { fill: none; }
+  .over .other { fill: none; stroke: rgba(200, 220, 255, 0.85); }
+  .over .sel { fill: rgba(255, 119, 89, 0.06); }
+  .over .grid, .over .other, .over .sel { filter: drop-shadow(0 0 1.5px rgba(0, 0, 0, 0.9)); }
   .frame { fill: #000; stroke: rgba(245, 236, 222, 0.18); stroke-width: 1; }
   .other { fill: rgba(120, 150, 200, 0.08); stroke: rgba(160, 190, 240, 0.45); stroke-width: 1.5; }
   .sel { fill: rgba(255, 119, 89, 0.1); stroke: var(--ga-coral-400, #ff7759); stroke-width: 2; }

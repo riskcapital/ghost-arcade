@@ -845,6 +845,19 @@ function handleMessage(sender, msg) {
       broadcast(sender, msg);
       break;
 
+    // Output preview for an iPad editing the mapping: the iPad asks, the
+    // desktop answers with small JPEG frames for as long as it keeps asking.
+    case 'output_preview_request':
+      if (desktopClient && desktopClient !== sender && desktopClient.readyState === WebSocket.OPEN) {
+        desktopClient.send(JSON.stringify({ type: 'output_preview_request', on: msg.on === true, width: msg.width }));
+      } else {
+        broadcast(sender, msg);
+      }
+      break;
+    case 'output_preview_frame':
+      if (sender === desktopClient || !desktopClient) broadcast(sender, msg);
+      break;
+
     // Phone Vision: WebRTC media path. The WebSocket server only
     // relays setup/control messages; camera video travels as a native
     // RTCPeerConnection media track.

@@ -29,6 +29,11 @@ class DesktopLink {
   warp = $state.raw<DesktopWarpLayer[]>([]);
   selected = $state<string | null>(null);
   size = $state({ width: 1920, height: 1080 });
+  /** The desktop's output picture (an object URL of its latest preview frame) while someone watches it. */
+  preview = $state<string | null>(null);
+  private watchers = 0;
+  private watchTimer: ReturnType<typeof setInterval> | undefined;
+  private previewWidth = 640;
   /** Layers edited here in the last moment: the desktop's sync does not overwrite them mid-gesture. */
   private held = new Map<string, number>();
   private sent = new Map<string, DesktopWarpLayer>();
@@ -107,6 +112,7 @@ class DesktopLink {
     let msg: { type?: string; layerId?: unknown; project?: { width?: unknown; height?: unknown; selectedLayerId?: unknown; layers?: { id?: unknown; name?: unknown; type?: unknown }[] } };
     try { msg = JSON.parse(data); } catch { return; }
     if (msg.type === 'select_layer' && typeof msg.layerId === 'string') { this.selected = msg.layerId; return; }
+    if (msg.type === 'output_preview_frame') { this.showFrame((msg as { jpeg?: unknown }).jpeg); return; }
     if (msg.type !== 'sync' || !Array.isArray(msg.project?.layers)) return;
     const p = msg.project!;
     if (typeof p.width === 'number' && typeof p.height === 'number' && p.width > 0 && p.height > 0) this.size = { width: p.width, height: p.height };
@@ -189,6 +195,54 @@ class DesktopLink {
   }
   hover(x: number, y: number) { if (this.painting) this.send({ type: 'lightpainting_hover', x: Math.max(0, Math.min(1, x)), y: Math.max(0, Math.min(1, y)) }); }
 
+  private showFrame(jpeg: unknown) {
+    if (!this.watchers || typeof jpeg !== 'string' || !jpeg || jpeg.length > 4_000_000) return;
+    let bytes: Uint8Array;
+    try {
+      const raw = atob(jpeg);
+      bytes = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    } catch { return; }
+    if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return; // only JPEG
+    const old = this.preview;
+    this.preview = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'image/jpeg' }));
+    if (old) setTimeout(() => URL.revokeObjectURL(old), 1000); // the img may still be decoding it
+  }
+
+  /** A new frame size for whoever is watching (asked again at once). */
+  setPreviewWidth(width: number) {
+    if (width === this.previewWidth) return;
+    this.previewWidth = width;
+    if (this.watchers) this.askPreview(true);
+  }
+
+  private askPreview(on: boolean) { this.send({ type: 'output_preview_request', on, width: this.previewWidth }); }
+
+  /**
+   * Watch the desktop's output (the desktop sends frames only while someone here is watching, and
+   * stops by itself if the asks stop). Returns the function that stops watching.
+   */
+  watchPreview(width = 640): () => void {
+    this.previewWidth = width;
+    this.watchers++;
+    if (this.watchers === 1) {
+      this.askPreview(true);
+      this.watchTimer = setInterval(() => this.askPreview(true), 2000);
+    }
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      this.watchers = Math.max(0, this.watchers - 1);
+      if (this.watchers) return;
+      clearInterval(this.watchTimer);
+      this.askPreview(false);
+      const old = this.preview;
+      this.preview = null;
+      if (old) URL.revokeObjectURL(old);
+    };
+  }
+
   close(forget = true) {
     clearTimeout(this.retry);
     if (forget) this.last = null;
@@ -196,6 +250,7 @@ class DesktopLink {
     this.ws = null;
     this.stroking = false;
     try { ws?.close(); } catch { /* */ }
+    if (this.preview) { URL.revokeObjectURL(this.preview); this.preview = null; } // a picture from a dropped link would be stale
     if (forget) { this.state = 'off'; this.layers = []; this.warp = []; }
   }
 }
