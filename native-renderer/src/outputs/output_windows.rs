@@ -113,6 +113,20 @@ pub(crate) fn set_managed_output_fullscreen(window: &Window, fullscreen: bool, _
                     NSWindowCollectionBehavior::Default
                 });
             }
+            // A projector shows nothing of the window itself. The default
+            // window background is light grey, and a borderless window that
+            // is still resizable and casts a shadow gets AppKit's edge
+            // highlight: either showed as a thin white line round the
+            // picture on a TV. Black behind the surface, no shadow and a
+            // plain borderless frame leave only the picture.
+            // SAFETY: as above, on the AppKit event thread.
+            unsafe {
+                ns_window.setBackgroundColor(Some(&objc2_app_kit::NSColor::blackColor()));
+            }
+            ns_window.setHasShadow(!fullscreen);
+            if fullscreen {
+                ns_window.setStyleMask(objc2_app_kit::NSWindowStyleMask::Borderless);
+            }
             if fullscreen {
                 if let Some(screen) = ns_window.screen() {
                     // AppKit's full frame includes the menu/Dock area. Using the
