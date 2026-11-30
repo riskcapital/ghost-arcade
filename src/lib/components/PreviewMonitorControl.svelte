@@ -11,13 +11,15 @@
   import { audioStore } from '../stores/audio';
   import { vjClipLauncher, vjCrossfader } from '../stores/vjClipLauncher';
   import type { PreviewMonitorLayout } from '../output/previewMonitorLayout';
+  import type { DisplayInfo } from '../output/displayAssignment';
+  import { readPreviewMonitorChoice, readPreviewMonitorLayout, writePreviewMonitorChoice } from '../output/previewMonitorChoice';
+  import { controlDisplay } from '../outputs/displayMap';
 
   let { recording = false }: { recording?: boolean } = $props();
 
-  interface Display { id: number; label: string; name?: string; width: number; height: number; isPrimary: boolean; scaleFactor: number }
+  type Display = DisplayInfo & { scaleFactor: number };
   interface MonitorState { supported: boolean; reason: string | null; open: boolean; waiting: boolean; displayId: number | null; layout: PreviewMonitorLayout }
 
-  const STORAGE_KEY = 'ga.previewMonitor';
   let monitor = $state<MonitorState>({ supported: true, reason: null, open: false, waiting: false, displayId: null, layout: 'multiview' });
   let menuOpen = $state(false);
   let displays = $state<Display[]>([]);
@@ -27,21 +29,17 @@
   let busy = $state(false);
   let root = $state<HTMLElement | null>(null);
 
-  function remembered(): { displayLabel?: string; layout?: PreviewMonitorLayout } {
-    try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}'); } catch { return {}; }
-  }
   function remember(display: Display | undefined) {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ displayLabel: display?.label, layout })); } catch { /* private window */ }
+    writePreviewMonitorChoice(display, displays, layout);
   }
 
   async function refreshDisplays() {
     try { displays = (await invoke('get_displays')) as Display[]; } catch { displays = []; }
-    const r = remembered();
     if (chosen === null || !displays.some((d) => d.id === chosen)) {
-      // The display it went on last time, else the first one that is not this screen.
-      chosen = (r.displayLabel ? displays.find((d) => d.label === r.displayLabel)?.id : undefined)
-        ?? displays.find((d) => !d.isPrimary)?.id
-        ?? displays[0]?.id
+      // The display it went on last time (found again after a replug), else
+      // this computer's own screen: the Rig's outputs keep the others.
+      chosen = readPreviewMonitorChoice(displays)
+        ?? controlDisplay(displays)?.id
         ?? null;
     }
   }
@@ -132,7 +130,7 @@
       if (s.layout) layout = s.layout;
     };
     void invoke('preview_monitor_get_state').then(apply).catch(() => {});
-    layout = remembered().layout === 'program' ? 'program' : 'multiview';
+    layout = readPreviewMonitorLayout() === 'program' ? 'program' : 'multiview';
     const off = onElectronEvent('preview-monitor-state', apply);
     const outside = (e: PointerEvent) => { if (menuOpen && root && !root.contains(e.target as Node)) menuOpen = false; };
     window.addEventListener('pointerdown', outside, true);

@@ -5,6 +5,7 @@
   import { screens, screenActions } from '../stores/screens';
   import { scheduleHistorySnapshot, recordDiscreteAction } from '../stores/historyHooks';
   import { noteAltArrow } from '../utils/altArrowGuard';
+  import { resolveStoredDisplay } from '../output/displayAssignment';
   import { screenAlignmentGridIds, setScreenAlignmentGrid, identifyScreen } from '../stores/screenOutputStatus';
   import {
     defaultProjectorCorners, defaultOverlap, inverseProjectorHomography, nudgeProjectorCorner, overlapBandValid,
@@ -12,8 +13,10 @@
     type OverlapBand, type ProjectorQuad,
   } from '../output/projectorCalibration';
 
-  type DisplayInfo = { id: number; width: number; height: number; scaleFactor: number };
-  let { screen, displays = [], outputOpen = false }: { screen: OutputSlice; displays?: DisplayInfo[]; outputOpen?: boolean } = $props();
+  type DisplayInfo = import('../output/displayAssignment').DisplayInfo;
+  /** `part`: the Screens inspector shows the corners on its Geometry tab and
+   *  the angled overlap band on its Blend & Color tab. */
+  let { screen, displays = [], outputOpen = false, part = 'all' }: { screen: OutputSlice; displays?: DisplayInfo[]; outputOpen?: boolean; part?: 'all' | 'geometry' | 'blend' } = $props();
 
   const CORNER_LABELS = ['Top left', 'Top right', 'Bottom right', 'Bottom left'];
   const BAND_FIELDS: [keyof OverlapBand, string][] = [['startTop', 'Left boundary · top'], ['startBottom', 'Left boundary · bottom'], ['endTop', 'Right boundary · top'], ['endBottom', 'Right boundary · bottom']];
@@ -31,7 +34,7 @@
   const bandValid = $derived(overlapBandValid(band));
   // The projector's real raster, as the render core sizes this Screen's output.
   const size = $derived.by(() => {
-    const display = displays.find(d => d.id === screen.displayId);
+    const display = resolveStoredDisplay(displays, screen.displayId ?? null, screen.displayFingerprint ?? null);
     const scale = display?.scaleFactor && display.scaleFactor > 0 ? display.scaleFactor : 1;
     return {
       width: Math.max(1, Math.round((display?.width ?? $settings.output.masterCanvasWidth ?? 1920) * scale)),
@@ -159,8 +162,9 @@
   }
   function toggleGrid() { setScreenAlignmentGrid(partner ? [screen.id, partner.id] : [screen.id], !gridOn); }
 </script>
-<section class="calibration">
-  <h4>Projector calibration</h4>
+<section class="calibration" class:bare={part !== 'all'}>
+  {#if part !== 'blend'}
+  {#if part === 'all'}<h4>Projector calibration</h4>{/if}
   <div class="aids">
     <button class:active={gridOn} disabled={!outputOpen} onclick={toggleGrid}
       title="Replaces the picture on {partner ? 'both paired projectors' : 'this projector'} with a numbered grid, circles and diagonals drawn in composition space. It is not saved with the project.">{gridOn ? 'Hide alignment grid' : 'Show alignment grid'}</button>
@@ -198,7 +202,9 @@
     {#if !valid}<p class="error">Corners must form a convex quad without crossing. Output is black until corrected.</p>{/if}
     <button onclick={() => setCalibration(true, defaultProjectorCorners())}>Reset projector corners</button>
   {/if}
-  <h4>Shared overlap blend</h4>
+  {/if}
+  {#if part !== 'geometry'}
+  {#if part === 'all'}<h4>Shared overlap blend</h4>{/if}
   <label><input type="checkbox" checked={band.enabled} onchange={e => setBand({ enabled: e.currentTarget.checked })} /> Angled two-projector overlap</label>
   {#if band.enabled}
     <label>This projector covers <select value={band.side} onchange={e => setBand({ side: e.currentTarget.value as 'left' | 'right' })}><option value="left">Left side</option><option value="right">Right side</option></select></label>
@@ -229,9 +235,10 @@
       <p>Pairing sets both source slices to Rectangle, replaces their crops, and clears rectangular edge blends. Projector calibration stays intact.</p>
     {/if}
   {/if}
+  {/if}
 </section>
 <style>
-  .calibration{padding:14px 0;border-top:1px solid var(--ga-line-2);min-width:0}
+  .calibration{padding:14px 0;border-top:1px solid var(--ga-line-2);min-width:0}.calibration.bare{padding:0;border-top:0}
   /* Eyebrow. */
   h4{font-size:var(--ga-text-eyebrow,10px);font-weight:700;letter-spacing:var(--ga-eyebrow-tracking,.08em);text-transform:uppercase;color:var(--ga-ink-2);margin:12px 0 8px}
   p{font-size:var(--ga-text-meta,11px);line-height:1.5;color:var(--ga-ink-2)}label{display:flex;align-items:center;gap:8px;font-size:var(--ga-text-control,12px);color:var(--ga-ink-1);margin:10px 0;flex-wrap:wrap}

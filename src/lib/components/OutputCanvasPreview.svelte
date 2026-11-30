@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { OutputSlice } from '../stores/settings';
+  import { overlapBandValid } from '../output/projectorCalibration';
 
   // Top-down preview of the master canvas with each slice drawn as a
   // labeled rectangle. Adjacent slices whose edge-blend regions overlap
@@ -20,6 +21,10 @@
   export let selectedId: string | null = null;
   export let onSelect: (id: string) => void = () => {};
   export let onChange: (sliceId: string, partial: Partial<OutputSlice>) => void = () => {};
+  /** Screens waiting for an unplugged display: hatched red. */
+  export let missingIds: string[] = [];
+  /** Sidebar size: no legend line. */
+  export let compact = false;
 
   const VIEW_W = 520;
   $: viewH = Math.max(80, Math.round((VIEW_W * masterHeight) / Math.max(1, masterWidth)));
@@ -81,6 +86,25 @@
           if (r) out.push(toView(r));
         }
       }
+    }
+    return out;
+  })();
+
+  // Angled shared overlap bands (Projector calibration's paired blend). They
+  // live in composition space: x at the top and bottom edge of the canvas.
+  $: bands = (() => {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const s of slices) {
+      const b = s.overlapBand;
+      if (!s.enabled || !b?.enabled || !overlapBandValid(b)) continue;
+      const key = [b.startTop, b.startBottom, b.endTop, b.endBottom].map((v) => v.toFixed(4)).join(',');
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push([
+        [b.startTop * VIEW_W, 0], [b.endTop * VIEW_W, 0],
+        [b.endBottom * VIEW_W, viewH], [b.startBottom * VIEW_W, viewH],
+      ].map(([x, y]) => `${x},${y}`).join(' '));
     }
     return out;
   })();
@@ -230,7 +254,8 @@
   }
 </script>
 
-<div class="canvas-preview">
+<div class="canvas-preview" class:compact>
+  {#if !compact}
   <div class="preview-meta">
     <span>Master canvas: <strong>{masterWidth}×{masterHeight}</strong></span>
     <span class="preview-legend">
@@ -238,6 +263,7 @@
       <span class="legend-dot disabled"></span> disabled slice
     </span>
   </div>
+  {/if}
   <svg
     width={VIEW_W}
     height={viewH}
@@ -252,6 +278,10 @@
         <rect width="20" height="20" fill="#1a1a22"/>
         <rect width="10" height="10" fill="#22222b"/>
         <rect x="10" y="10" width="10" height="10" fill="#22222b"/>
+      </pattern>
+      <pattern id="ga-missing-hatch" width="14" height="14" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+        <rect width="14" height="14" fill="rgba(80,20,30,0.35)"/>
+        <line x1="0" y1="0" x2="0" y2="14" stroke="rgba(255,90,74,0.45)" stroke-width="5"/>
       </pattern>
     </defs>
     <rect x="0" y="0" width={VIEW_W} height={viewH} fill="url(#ga-master-bg)" stroke="#444" stroke-width="1"/>
@@ -298,6 +328,12 @@
       </g>
     {/each}
 
+    {#each sliceRects.filter((r) => missingIds.includes(r.slice.id)) as { rect }}
+      <rect x={rect.x} y={rect.y} width={rect.w} height={rect.h} fill="url(#ga-missing-hatch)" stroke="#ff5a4a" stroke-width="1.5" stroke-dasharray="5 3" pointer-events="none"/>
+    {/each}
+    {#each bands as points}
+      <polygon {points} fill="rgba(255,80,80,0.35)" stroke="rgba(255,80,80,0.7)" stroke-width="0.5" pointer-events="none"/>
+    {/each}
     {#each overlaps as r}
       <rect x={r.x} y={r.y} width={r.w} height={r.h} fill="rgba(255,80,80,0.35)" stroke="rgba(255,80,80,0.7)" stroke-width="0.5" pointer-events="none"/>
     {/each}
@@ -312,6 +348,7 @@
     background: #131319;
     margin-bottom: 12px;
   }
+  .canvas-preview.compact { padding: 0; margin-bottom: 0; border-radius: var(--ga-r-hard, 4px); overflow: hidden; }
   .preview-meta {
     display: flex;
     justify-content: space-between;

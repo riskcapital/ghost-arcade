@@ -36,6 +36,8 @@ export const screenStats = writable<Record<string, ScreenStats>>({});
 export const mainOutputOpen = writable(false);
 /** The Rig setup window is open. */
 export const rigSetupOpen = writable(false);
+/** Which step Rig setup opens on (Reassign… opens the displays step). */
+export const rigSetupStep = writable<1 | 2>(1);
 
 interface MainOutputHooks { open: () => Promise<void> | void; close: () => void }
 let mainOutput: MainOutputHooks | null = null;
