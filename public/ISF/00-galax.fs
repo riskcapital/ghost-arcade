@@ -146,13 +146,17 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     int maxBlobs = int(floor(blobCount + 0.5));
     maxBlobs = clamp(maxBlobs, 10, 100);
 
+    // Each blob's projected position is needed by every pair test: compute it once.
+    vec2 proj[100];
     for (int i = 0; i < 100; i++) {
         if (i >= maxBlobs) break;
-        vec3 blob1 = getBlobPos(i, t);
-        
-        // Compute 2D distance with z-space effect
-        float dz = blob1.z + 5.0; // Shift z to positive range for perspective
-        vec2 blob1_2d = blob1.xy / (dz * 0.2 + 1.0); // Perspective projection
+        vec3 b = getBlobPos(i, t);
+        proj[i] = b.xy / ((b.z + 5.0) * 0.2 + 1.0); // Perspective projection
+    }
+
+    for (int i = 0; i < 100; i++) {
+        if (i >= maxBlobs) break;
+        vec2 blob1_2d = proj[i];
         float d = length(cent - blob1_2d);
         float blobGlow = smoothstep(blobSize, blobSize * 0.3, d);
         
@@ -168,9 +172,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
         // Connect to nearby blobs
         for (int j = i + 1; j < 100; j++) {
             if (j >= maxBlobs) break;
-            vec3 blob2 = getBlobPos(j, t);
-            float dz2 = blob2.z + 5.0;
-            vec2 blob2_2d = blob2.xy / (dz2 * 0.2 + 1.0);
+            vec2 blob2_2d = proj[j];
             float dist = length(blob1_2d - blob2_2d);
             if (dist < 0.3) { // Connect if within range
                 vec2 pa = cent - blob1_2d;

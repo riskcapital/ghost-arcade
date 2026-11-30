@@ -108,7 +108,15 @@ void main() {
             cubeRot = rotY(t) * rotX(t * 0.7) * rotZ(t * 0.4);
         }
 
-        float depth = 0.0;
+        // The shape spins about the origin, so it never leaves a sphere of radius
+        // size*sqrt(3) plus the line radius. Rays that miss that sphere cannot hit it: skip their march, and
+        // start the others where they enter it.
+        float boundR = cubeSize * 1.7321 + lineR + 0.01;
+        float bB = dot(ro, rd);
+        float bDisc = bB * bB - (dot(ro, ro) - boundR * boundR);
+        if (bDisc < 0.0) continue;
+        float depth = max(0.0, -bB - sqrt(bDisc));
+        if (depth > 10.0) continue;
         for (int i = 0; i < 64; i++) {
             vec3 p = ro + rd * depth;
             vec3 rp = cubeRot * p;

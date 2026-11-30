@@ -41,6 +41,18 @@ void main() {
     vec3 col = vec3(0.0);
     float minDist = 1000.0;
 
+    // Every curve point lies in the ring between these radii, and nothing is
+    // drawn farther than max(lineWidth, glowSize) from the curve. Pixels farther
+    // than that from the ring stay black: skip their 2000-point search.
+    float ringOut = (abs(R - r) + abs(p)) * 0.4;
+    float ringIn = abs(abs(R - r) - abs(p)) * 0.4;
+    float reach = max(lineWidth, glowSize);
+    float cr = length(center);
+    if (glowSize > 0.0 && (cr - ringOut >= reach || ringIn - cr >= reach)) {
+        gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+        return;
+    }
+
     // Draw spirograph by sampling many points
     for (float i = 0.0; i < 2000.0; i++) {
         if (i >= trailLength) break;

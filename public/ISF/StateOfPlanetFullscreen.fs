@@ -230,6 +230,15 @@ vec3 particleLayers(vec2 uv, float t) {
                 float oy = hash2(id * 2.34 + 0.2) - 0.5;
                 float oz = hash2(id * 3.45 + 0.3) - 0.5;
 
+                // The noise below can move the particle at most this far from
+                // (ox, oy) (|snoise| <= 1, with margin), and it is drawn only
+                // within 2 * size <= 4 * baseSize of its centre. Cells that cannot
+                // reach this pixel skip the five noise calls (same picture).
+                vec2 reach = vec2(0.3 * abs(waveAmplitude) + 0.15 * abs(turbulence),
+                                  0.32 * abs(waveAmplitude)) * 1.05;
+                vec2 gap = max(abs(tilePos - offset - vec2(ox, oy)) - reach, 0.0);
+                if (length(gap) >= baseSize * 4.0) continue;
+
                 // Apply noise displacement
                 float slowTime = t * 0.08 * speed;
                 float n1 = snoise(vec3(ox*0.5 + slowTime*0.4, oy*0.5 + slowTime*0.25, oz*0.5)) * waveAmplitude;
@@ -296,6 +305,17 @@ vec3 tendrils(vec2 uv, float t) {
 
         float slowTime = t * 0.1 * speed;
 
+        // Tendril thickness with variation
+        float thickness = 0.015 + sin(t * speed + phase) * 0.008;
+
+        // Every sample point lies within this box around (startX, startY)
+        // (|snoise| <= 1, with margin), and the tendril only draws within
+        // 4 * thickness of its nearest sample. Pixels farther than that from
+        // the box skip the 32 noise calls (same picture).
+        vec2 reach = vec2(abs(amp) * 1.05 + 0.4, abs(amp) * 0.8 * 1.05 + 0.3);
+        vec2 gap = max(abs(uv - vec2(startX, startY)) - reach, 0.0);
+        if (length(gap) >= thickness * 4.0) continue;
+
         // Sample points along the tendril
         float minDist = 999.0;
         float closestT = 0.0;
@@ -317,9 +337,6 @@ vec3 tendrils(vec2 uv, float t) {
                 closestT = segT;
             }
         }
-
-        // Tendril thickness with variation
-        float thickness = 0.015 + sin(t * speed + phase) * 0.008;
 
         if (minDist < thickness * 4.0) {
             // Color from palette - alternating warm/cool

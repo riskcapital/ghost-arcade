@@ -58,7 +58,19 @@ void main() {
     float edgeDist = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
     
     vec3 col = vec3(0.01, 0.015, 0.025);
-    
+
+    // The flock fills the frame in normalised coords, but boid shapes, glows,
+    // trails and lines are measured in a space scaled to the 16:9 frame they were
+    // tuned on: identical at 16:9, and not stretched again on ultrawide walls.
+    vec2 asp = vec2((RENDERSIZE.x / RENDERSIZE.y) / (16.0 / 9.0), 1.0);
+
+    // Positions are reused by every connection test: compute each once.
+    vec2 boids[100];
+    for (int k = 0; k < 100; k++) {
+        if (float(k) >= boidCount) break;
+        boids[k] = boidPos(float(k), t);
+    }
+
     // Connection lines between nearby boids
     float connections = 0.0;
     
@@ -68,14 +80,14 @@ void main() {
         if (float(i) >= boidCount) break;
         float fi = float(i);
         
-        vec2 pos = boidPos(fi, t);
-        vec2 vel = boidVel(fi, t);
-        
+        vec2 pos = boids[i];
+        vec2 vel = normalize(boidVel(fi, t) * asp);
+
         // Distance to this boid
-        float d = length(uv - pos);
-        
+        vec2 toUv = (uv - pos) * asp;
+        float d = length(toUv);
+
         // Boid shape (triangle pointing in velocity direction)
-        vec2 toUv = uv - pos;
         float along = dot(toUv, vel);
         float perp = abs(dot(toUv, vec2(-vel.y, vel.x)));
         
@@ -105,7 +117,7 @@ void main() {
                 float ftt = float(tt);
                 float trailT = t - ftt * 0.03 * trailLength;
                 vec2 trailPos = boidPos(fi, trailT);
-                float td = length(uv - trailPos);
+                float td = length((uv - trailPos) * asp);
                 float trail = exp(-td * td * 2000.0) * (1.0 - ftt / 8.0);
                 col += trailColor.rgb * trail * trailLength * 0.3;
             }
@@ -116,12 +128,12 @@ void main() {
             for (int j = 0; j < 30; j++) {
                 float fj = float(j);
                 if (fj <= fi || fj >= boidCount) continue;
-                vec2 otherPos = boidPos(fj, t);
+                vec2 otherPos = boids[j];
                 float boidDist = length(pos - otherPos);
                 if (boidDist < 0.15) {
                     // Check if pixel is near the line between boids
-                    vec2 pa = uv - pos;
-                    vec2 ba = otherPos - pos;
+                    vec2 pa = toUv;
+                    vec2 ba = (otherPos - pos) * asp;
                     float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
                     float lineDist = length(pa - ba * h);
                     float line = exp(-lineDist * lineDist * 50000.0);

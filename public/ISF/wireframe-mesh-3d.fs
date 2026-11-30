@@ -329,9 +329,26 @@ void main() {
     float closestLineDepth = 0.0;
     float closestVertexDepth = 0.0;
 
+    // Each vertex is needed by up to three cells (itself, its left and its
+    // upper neighbour): keep the current and next rows of rotated vertices so
+    // each one is evaluated once.
+    vec3 rowCur[30];
+    vec3 rowNext[30];
+    for (int gx = 0; gx < 30; gx++) {
+        if (gx >= gridRes) break;
+        rowCur[gx] = rotation * getVertexPosition(float(gx), 0.0, gridSize, time, mMode);
+    }
+
     // Scan all grid cells
     for (int gy = 0; gy < 30; gy++) {
         if (gy >= gridRes) break;
+
+        if (gy < gridRes - 1) {
+            for (int gx = 0; gx < 30; gx++) {
+                if (gx >= gridRes) break;
+                rowNext[gx] = rotation * getVertexPosition(float(gx), float(gy) + 1.0, gridSize, time, mMode);
+            }
+        }
 
         for (int gx = 0; gx < 30; gx++) {
             if (gx >= gridRes) break;
@@ -340,8 +357,7 @@ void main() {
             float fy = float(gy);
 
             // Get vertex position
-            vec3 pos = getVertexPosition(fx, fy, gridSize, time, mMode);
-            pos = rotation * pos;
+            vec3 pos = rowCur[gx];
 
             // Perspective projection
             float depth = pos.z + cameraDistance;
@@ -351,7 +367,7 @@ void main() {
 
             // Draw horizontal line to next vertex
             if (gx < gridRes - 1) {
-                vec3 posR = rotation * getVertexPosition(fx + 1.0, fy, gridSize, time, mMode);
+                vec3 posR = rowCur[gx + 1];
                 float depthR = posR.z + cameraDistance;
 
                 if (depthR > 0.1) {
@@ -370,7 +386,7 @@ void main() {
 
             // Draw vertical line to next vertex
             if (gy < gridRes - 1) {
-                vec3 posB = rotation * getVertexPosition(fx, fy + 1.0, gridSize, time, mMode);
+                vec3 posB = rowNext[gx];
                 float depthB = posB.z + cameraDistance;
 
                 if (depthB > 0.1) {
@@ -394,6 +410,11 @@ void main() {
                 closestVertexDepth = depth / cameraDistance;
                 closestVertexColor = getColor(closestVertexDepth, colMode);
             }
+        }
+
+        for (int gx = 0; gx < 30; gx++) {
+            if (gx >= gridRes) break;
+            rowCur[gx] = rowNext[gx];
         }
     }
 

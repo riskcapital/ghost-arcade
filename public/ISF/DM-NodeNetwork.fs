@@ -54,17 +54,24 @@ void main() {
     vec3 nodeColor = hsv2rgb(vec3(hue, 0.8, 1.0));
     vec3 lineColor = hsv2rgb(vec3(hue + 0.1, 0.6, 0.8));
 
+    // Node positions are reused by every pair test and the node pass: compute each once.
+    vec2 nodes[30];
+    for (int k = 0; k < 30; k++) {
+        if (float(k) >= nodeCount) break;
+        vec2 np = getNodePos(float(k), t);
+        np.x *= RENDERSIZE.x / RENDERSIZE.y;
+        nodes[k] = np;
+    }
+
     // Draw connections first
     for (float i = 0.0; i < 30.0; i++) {
         if (i >= nodeCount) break;
-        vec2 p1 = getNodePos(i, t);
-        p1.x *= RENDERSIZE.x / RENDERSIZE.y;
+        vec2 p1 = nodes[int(i)];
 
         for (float j = 0.0; j < 30.0; j++) {
             if (j <= i) continue;
             if (j >= nodeCount) break;
-            vec2 p2 = getNodePos(j, t);
-            p2.x *= RENDERSIZE.x / RENDERSIZE.y;
+            vec2 p2 = nodes[int(j)];
 
             float dist = length(p2 - p1);
             if (dist < connectionDist) {
@@ -83,8 +90,7 @@ void main() {
     // Draw nodes on top
     for (float i = 0.0; i < 30.0; i++) {
         if (i >= nodeCount) break;
-        vec2 np = getNodePos(i, t);
-        np.x *= RENDERSIZE.x / RENDERSIZE.y;
+        vec2 np = nodes[int(i)];
 
         float d = length(uv - np);
         float node = smoothstep(nodeSize, nodeSize * 0.3, d);
