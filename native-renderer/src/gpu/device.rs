@@ -398,16 +398,17 @@ impl RenderState {
         let adapter_limits = adapter.limits();
         let adapter_features = adapter.features();
         let source_frame_format = choose_source_frame_format(&adapter);
+        let source_frame_bindings = PER_SOURCE_SLOT_BINDINGS
+            .min(adapter_limits.max_binding_array_elements_per_shader_stage as usize);
+        let source_frame_mode = choose_source_frame_mode(adapter_features, source_frame_bindings);
         let source_frame_size = choose_source_frame_size(
             &adapter_limits,
             adapter_features,
             source_frame_format,
             source_frame_quality_policy,
+            source_frame_mode,
         );
         let source_frame_mip_levels = source_frame_mip_levels(source_frame_size);
-        let source_frame_bindings = PER_SOURCE_SLOT_BINDINGS
-            .min(adapter_limits.max_binding_array_elements_per_shader_stage as usize);
-        let source_frame_mode = choose_source_frame_mode(adapter_features, source_frame_bindings);
         let mut requested_features = adapter_features.intersection(native_optional_features());
         if source_frame_mode == SourceFrameMode::PerSource {
             requested_features |= PER_SOURCE_SLOT_FEATURES;
@@ -1377,8 +1378,7 @@ impl RenderState {
             shader_async_compile: false,
             pipeline_work: HashMap::new(),
             pipeline_failures: HashMap::new(),
-            native_shader_scale_texture: None,
-            native_shader_scale_size: 0,
+            native_shader_scale_targets: HashMap::new(),
             native_shader_vertex_module,
             native_shader_bind_group_layout,
             native_shader_bind_group,

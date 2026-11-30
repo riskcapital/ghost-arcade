@@ -345,7 +345,15 @@ impl App {
         // Layers that will share a render draw it at the largest size any
         // of them needs (see `isf_shared_footprints`).
         self.isf_shared_footprints.clear();
-        let max_edge = self.renderer.as_ref().map_or(1024, |renderer| renderer.source_frame_size as u32);
+        let max_edge = self.renderer.as_ref().map_or(1024, |renderer| renderer.generated_max_edge());
+        // A layer nothing shows (hidden, or faded fully out) and nothing
+        // else reads skips its render; its pipeline stays warm so it comes
+        // in on the frame it turns visible.
+        let referenced = self.isf_referenced_layer_ids();
+        let (layer_ids, idle_ids): (Vec<String>, Vec<String>) = layer_ids
+            .into_iter()
+            .partition(|layer_id| !self.isf_layer_is_idle(layer_id, &referenced));
+        self.isf_idle_layer_skips = self.isf_idle_layer_skips.saturating_add(idle_ids.len() as u64);
         for layer_id in &layer_ids {
             if let Some((key, size)) = self.isf_share_key(layer_id, max_edge) {
                 let entry = self.isf_shared_footprints.entry(key).or_insert(size);
@@ -361,9 +369,106 @@ impl App {
         for layer_id in layer_ids {
             self.apply_render_isf_to_layer(&json!({ "layer_id": layer_id }));
         }
+        for layer_id in idle_ids {
+            self.warm_idle_isf_layer(&layer_id);
+        }
         if let Some(renderer) = self.renderer.as_mut() {
             renderer.shader_async_compile = false;
             renderer.finish_native_shader_batch();
+        }
+    }
+
+    /// Layers whose pictures something besides their own composite reads:
+    /// `layer-frame:` / `shader-frame:` bindings of graph layers (the VJ
+    /// crossfade samples its bank layers this way) and queued graph jobs,
+    /// ISF image inputs, and layers showing another layer's frame.
+    pub(crate) fn isf_referenced_layer_ids(&self) -> HashSet<String> {
+        let mut ids = HashSet::new();
+        let mut note = |resource: &str| {
+            for prefix in ["layer-frame:", "shader-frame:"] {
+                if let Some(layer_id) = resource.trim().strip_prefix(prefix) {
+                    ids.insert(layer_id.to_string());
+                }
+            }
+        };
+        for graph in self.native_graph_layers.values() {
+            note(&graph.input_source_id);
+            note(&graph.source_id);
+            if let Some(template) = graph.effect_job_template.as_ref() {
+                for binding in template.render_plans.iter().flat_map(|plan| plan.bindings.iter()) {
+                    note(&binding.resource_id);
+                }
+            }
+        }
+        for job in &self.pending_native_graph_jobs {
+            for binding in job.render_plans.iter().flat_map(|plan| plan.bindings.iter()) {
+                note(&binding.resource_id);
+            }
+        }
+        for uniforms in self.isf_uniforms.values() {
+            for (_, source_id) in &uniforms.image_sources {
+                note(source_id);
+            }
+        }
+        for layer in self.scene_layers.values() {
+            for source_id in [layer.source_id.as_deref(), layer.effect_input_source_id.as_deref()].into_iter().flatten() {
+                note(source_id);
+            }
+        }
+        // A Stage3D scene names the layers it shows by id (an LED screen's
+        // source, an element's vjSource).
+        if let Some(scene) = self.stage3d_scene.as_ref() {
+            fn strings<'a>(value: &'a Value, out: &mut Vec<&'a str>) {
+                match value {
+                    Value::String(text) => out.push(text),
+                    Value::Array(items) => items.iter().for_each(|item| strings(item, out)),
+                    Value::Object(map) => map.values().for_each(|item| strings(item, out)),
+                    _ => {}
+                }
+            }
+            let mut named = Vec::new();
+            strings(scene, &mut named);
+            for text in named {
+                let text = text.trim();
+                if self.isf_layer_bindings.contains_key(text) {
+                    ids.insert(text.to_string());
+                }
+            }
+        }
+        ids
+    }
+
+    /// A shader layer nothing would see this frame: hidden, or (outside the
+    /// VJ deck, whose rows Stage3D and the mix read by index) at zero
+    /// opacity, and not read by anything else.
+    pub(crate) fn isf_layer_is_idle(&self, layer_id: &str, referenced: &HashSet<String>) -> bool {
+        let Some(layer) = self.scene_layers.get(layer_id) else {
+            return false;
+        };
+        isf_layer_idle(layer.visible, layer.opacity, layer.vj_layer_index.is_some(), referenced.contains(layer_id))
+    }
+
+    /// Keep an idle layer's shader pipeline built (it compiles on a worker
+    /// during the frame's batch) without drawing anything.
+    pub(crate) fn warm_idle_isf_layer(&mut self, layer_id: &str) {
+        let Some(shader_id) = self.isf_layer_bindings.get(layer_id).cloned() else {
+            return;
+        };
+        let Some(record) = self.shader_registry.get(&shader_id) else {
+            return;
+        };
+        let Some(source) = self.shader_sources.get(&shader_id) else {
+            return;
+        };
+        let Some(entry) = native_fragment_entry(record, source) else {
+            return;
+        };
+        let pipeline_key = native_shader_pipeline_key(record, &shader_id, &entry);
+        let kind = NativeShaderSourceKind::from_label(&record.source_kind);
+        if let Some(renderer) = self.renderer.as_mut()
+            && !renderer.native_shader_pipelines.contains_key(&pipeline_key)
+        {
+            let _ = renderer.ensure_native_shader_pipeline(&pipeline_key, kind, source, &entry);
         }
     }
 
@@ -402,11 +507,12 @@ impl App {
     /// The pixels a layer covers on the composite, for sizing what is
     /// rendered for it: the bounding box of its corners (stretched by a mesh
     /// warp that reaches past them), with a quarter more for Screens that show
-    /// it in finer detail, rounded up to 128 pixels and kept between 256 and
-    /// `max_edge`. Rounding keeps a drag from reallocating every frame.
+    /// it in finer detail, its aspect kept (see `isf_footprint_size`):
+    /// multiples of 8, at least 256 long, at most `max_edge`.
     pub(crate) fn layer_render_footprint(&self, layer_id: &str, max_edge: u32) -> (u32, u32) {
         let Some(layer) = self.scene_layers.get(layer_id) else {
-            return (max_edge, max_edge);
+            // No placement yet: the whole canvas.
+            return isf_footprint_size(1.0, 1.0, self.pending_width, self.pending_height, max_edge);
         };
         layer_render_footprint_for(layer, self.pending_width, self.pending_height, max_edge)
     }
@@ -522,13 +628,14 @@ impl App {
                 .get(&layer_id)
                 .and_then(|layer| layer.render_quality)
                 .unwrap_or(self.native_quality.quality_scale);
-            // A single-pass shader draws at the size its layer covers on the
-            // composite, not at the full source-frame size: a slice that is a
-            // sixteenth of the stage no longer renders a full 2–3K frame every
-            // frame. Multi-pass shaders keep their targets as authored.
-            let max_edge = self.renderer.as_ref().map_or(1024, |renderer| renderer.source_frame_size as u32);
+            // A shader draws at the size its layer covers on the composite,
+            // aspect kept: a full-wall layer on a 3840x1080 canvas is
+            // 3840x1080 real pixels, and a slice a sixteenth of the stage
+            // no longer renders a full frame. Multi-pass shaders size their
+            // output the same way; their targets follow it.
+            let max_edge = self.renderer.as_ref().map_or(1024, |renderer| renderer.generated_max_edge());
             let frame_size = if self.shader_isf_hosts.contains_key(&shader_id) {
-                (max_edge, max_edge)
+                self.layer_render_footprint(&layer_id, max_edge)
             } else {
                 let own = self.layer_render_footprint(&layer_id, max_edge);
                 let key = isf_share_key_for(&shader_id, source_hash, input_source_slot, quality_scale_for_key);
@@ -639,8 +746,6 @@ impl App {
                             time: shader_uniforms.resolution_time[2],
                         };
                         self.isf_multipass_renders = self.isf_multipass_renders.saturating_add(1);
-                        // It submits on its own: run the batched renders first.
-                        renderer.flush_native_shader_batch();
                         renderer.render_native_isf_pass_host_frame(
                             slot,
                             &pipeline_key,
@@ -652,6 +757,7 @@ impl App {
                             copy_slots,
                             quality_scale,
                             &audio,
+                            frame_size,
                         )
                     } else {
                         renderer.render_native_wgsl_shader_frame(
@@ -761,9 +867,50 @@ impl App {
     }
 }
 
+/// See `App::isf_layer_is_idle`.
+pub(crate) fn isf_layer_idle(visible: bool, opacity: f32, vj_row: bool, referenced: bool) -> bool {
+    let unseen = !visible || (!vj_row && !(opacity > 0.001));
+    unseen && !referenced
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hidden_and_faded_out_shader_layers_skip_their_render() {
+        use super::isf_layer_idle as idle;
+        assert!(!idle(true, 1.0, false, false));
+        assert!(idle(false, 1.0, false, false));
+        assert!(idle(true, 0.0, false, false));
+        assert!(idle(true, 0.0005, false, false));
+        // A fade starting from zero renders on its first non-zero frame.
+        assert!(!idle(true, 0.01, false, false));
+        // Read by something else (a crossfade's bank, an image input): kept.
+        assert!(!idle(false, 1.0, false, true));
+        assert!(!idle(true, 0.0, false, true));
+        // VJ rows are read by index (Stage3D, the mix) at any opacity.
+        assert!(!idle(true, 0.0, true, false));
+        assert!(idle(false, 0.0, true, false));
+    }
+
+    #[test]
+    fn quality_tiers_scale_both_sides_of_the_picture() {
+        use super::isf_quality_size;
+        // Full quality: the target itself.
+        assert_eq!(isf_quality_size((3840, 1080), 1.0), (3840, 1080));
+        // Balanced (0.72) and performance (0.56) keep the wall's 32:9
+        // instead of a 736 / 568 square stretched across it.
+        assert_eq!(isf_quality_size((3840, 1080), 0.72), (2760, 776));
+        assert_eq!(isf_quality_size((3840, 1080), 0.56), (2144, 600));
+        // Cost falls with the square of the scale, as before.
+        let (w, h) = isf_quality_size((3840, 1080), 0.5);
+        assert_eq!((w, h), (1920, 536));
+        // A banner keeps its height instead of collapsing to a tiny square.
+        assert_eq!(isf_quality_size((1024, 256), 0.9), (920, 224));
+        // Never below 64 a side (or the side itself).
+        assert_eq!(isf_quality_size((1024, 40), 0.2), (200, 40));
+    }
 
     #[test]
     fn isf_pass_state_survives_quality_and_size_changes() {
@@ -802,14 +949,24 @@ mod tests {
             layer
         };
         let small = [[0.0, 0.0], [0.1, 0.0], [0.1, 0.1], [0.0, 0.1]];
-        // An uncropped cube face a tenth of the output: drawn at its own size.
-        assert_eq!(layer_render_footprint_for(&piece(small, [0.0, 0.0, 1.0, 1.0]), 1920, 1080, 1024), (256, 256));
+        // An uncropped cube face a tenth of the output: drawn at its own
+        // size (a quarter more, at least 256 long), aspect kept.
+        assert_eq!(layer_render_footprint_for(&piece(small, [0.0, 0.0, 1.0, 1.0]), 1920, 1080, 1024), (256, 144));
         // The same face showing its tenth of a picture spread over the
-        // stage: the whole picture, at the detail of that tenth.
-        assert_eq!(layer_render_footprint_for(&piece(small, [0.3, 0.6, 0.1, 0.1]), 1920, 1080, 1024), (1024, 1024));
+        // stage: the whole picture, at the detail of that tenth, fitted
+        // into the limit as a whole.
+        assert_eq!(layer_render_footprint_for(&piece(small, [0.3, 0.6, 0.1, 0.1]), 1920, 1080, 1024), (1024, 576));
         // Half the picture on a quarter-width piece: twice its width.
         let quarter = [[0.0, 0.0], [0.25, 0.0], [0.25, 0.25], [0.0, 0.25]];
-        assert_eq!(layer_render_footprint_for(&piece(quarter, [0.0, 0.0, 0.5, 1.0]), 1920, 1080, 4096), (1280, 384));
+        assert_eq!(layer_render_footprint_for(&piece(quarter, [0.0, 0.0, 0.5, 1.0]), 1920, 1080, 4096), (1200, 344));
+        // A layer filling a two-screen wall: exactly the wall's pixels.
+        let full = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+        assert_eq!(layer_render_footprint_for(&piece(full, [0.0, 0.0, 1.0, 1.0]), 3840, 1080, 4096), (3840, 1080));
+        assert_eq!(layer_render_footprint_for(&piece(full, [0.0, 0.0, 1.0, 1.0]), 1920, 1080, 4096), (1920, 1080));
+        // Three screens wide is past the limit: shrunk as a whole, aspect kept.
+        assert_eq!(layer_render_footprint_for(&piece(full, [0.0, 0.0, 1.0, 1.0]), 5760, 1080, 4096), (4096, 768));
+        // The shared store's square edge as the limit (no per-source slots).
+        assert_eq!(layer_render_footprint_for(&piece(full, [0.0, 0.0, 1.0, 1.0]), 3840, 1080, 1024), (1024, 288));
         // Sizes are not part of the share key: one render serves every size.
         assert_eq!(isf_share_key_for("s", 7, 0, 1.0), isf_share_key_for("s", 7, 0, 1.0));
         assert_ne!(isf_share_key_for("s", 7, 0, 1.0), isf_share_key_for("s", 7, 3, 1.0));

@@ -115,6 +115,8 @@ pub(crate) struct CoreStatus {
     /// Shaders routed through the pass-aware ISF host (PASSES or audio rows).
     pub(crate) isf_pass_host_shaders: u32,
     pub(crate) isf_multipass_renders: u64,
+    /// Shader layer renders skipped: hidden or faded out, read by nothing.
+    pub(crate) isf_idle_layer_skips: u64,
     /// Layers holding multi-pass buffers, the buffers, and their VRAM.
     pub(crate) isf_pass_states: u32,
     pub(crate) isf_pass_targets: u32,
@@ -643,6 +645,9 @@ impl App {
             "source_frame_slot_ceiling": self.renderer.as_ref().map(|renderer| renderer.slots.max_capacity()).unwrap_or(INITIAL_SOURCE_FRAME_SLOTS),
             "source_frame_store": self.renderer.as_ref().map(|renderer| renderer.slots.mode().label()).unwrap_or("none"),
             "source_frame_size": self.renderer.as_ref().map(|renderer| renderer.source_frame_size).unwrap_or(SOURCE_FRAME_SIZE_DEFAULT),
+            // Longest side a picture may be stored at: the per-source limit,
+            // or the shared slot edge.
+            "source_frame_max_dimension": self.renderer.as_ref().map(|renderer| renderer.generated_max_edge()).unwrap_or(SOURCE_FRAME_SIZE_DEFAULT as u32),
             "source_frame_mip_levels": self.renderer.as_ref().map(|renderer| renderer.source_frame_mip_levels).unwrap_or(1),
             "command_queue_capacity": self.command_queue_capacity,
             "command_drain_limit": self.command_drain_limit,
@@ -1038,6 +1043,7 @@ impl App {
             isf_uniform_sets: self.isf_uniforms.len().min(1024) as u32,
             isf_pass_host_shaders: self.shader_isf_hosts.len().min(u32::MAX as usize) as u32,
             isf_multipass_renders: self.isf_multipass_renders,
+            isf_idle_layer_skips: self.isf_idle_layer_skips,
             isf_pass_states: self
                 .renderer
                 .as_ref()

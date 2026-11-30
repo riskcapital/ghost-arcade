@@ -444,16 +444,17 @@ pub fn isf_target_fixed_sides(spec: &IsfTargetSpec) -> (bool, bool) {
     (fixed(&spec.width), fixed(&spec.height))
 }
 
-/// Physical texture size for a target. The ISF output renders into a square
-/// slot of `output_edge` pixels that stands for the virtual render size, so a
-/// target keeps the same pixels-per-virtual-pixel density as the output.
+/// Physical texture size for a target. The ISF output renders into
+/// `output` pixels that stand for the virtual render size (the same size
+/// when the layer fills its canvas at full quality), so a target keeps the
+/// output's pixels-per-virtual-pixel density on each axis.
 pub fn isf_physical_target_size(
     virtual_size: (f32, f32),
     render_size: (f32, f32),
-    output_edge: u32,
+    output: (u32, u32),
 ) -> (u32, u32) {
-    let scale_x = output_edge as f32 / render_size.0.max(1.0);
-    let scale_y = output_edge as f32 / render_size.1.max(1.0);
+    let scale_x = output.0 as f32 / render_size.0.max(1.0);
+    let scale_y = output.1 as f32 / render_size.1.max(1.0);
     let edge = |value: f32| (value.round() as i64).clamp(1, ISF_PASS_TARGET_MAX_EDGE as i64) as u32;
     (edge(virtual_size.0 * scale_x), edge(virtual_size.1 * scale_y))
 }
@@ -699,14 +700,20 @@ mod tests {
 
     #[test]
     fn physical_target_size_tracks_output_density() {
-        // 1920x1080 virtual rendered into a 1024 slot.
-        assert_eq!(isf_physical_target_size((1920.0, 1080.0), (1920.0, 1080.0), 1024), (1024, 1024));
-        assert_eq!(isf_physical_target_size((960.0, 540.0), (1920.0, 1080.0), 1024), (512, 512));
-        assert_eq!(isf_physical_target_size((0.1, 0.1), (1920.0, 1080.0), 1024), (1, 1));
+        // 1920x1080 virtual rendered into a 1024 square slot (shared store).
+        assert_eq!(isf_physical_target_size((1920.0, 1080.0), (1920.0, 1080.0), (1024, 1024)), (1024, 1024));
+        assert_eq!(isf_physical_target_size((960.0, 540.0), (1920.0, 1080.0), (1024, 1024)), (512, 512));
+        assert_eq!(isf_physical_target_size((0.1, 0.1), (1920.0, 1080.0), (1024, 1024)), (1, 1));
         assert_eq!(
-            isf_physical_target_size((1.0e6, 10.0), (100.0, 100.0), 1024),
+            isf_physical_target_size((1.0e6, 10.0), (100.0, 100.0), (1024, 1024)),
             (ISF_PASS_TARGET_MAX_EDGE, 102)
         );
+        // A full-wall layer: virtual and physical are the same pixels, and
+        // a $WIDTH/4 pass keeps the wall's aspect.
+        assert_eq!(isf_physical_target_size((3840.0, 1080.0), (3840.0, 1080.0), (3840, 1080)), (3840, 1080));
+        assert_eq!(isf_physical_target_size((960.0, 270.0), (3840.0, 1080.0), (3840, 1080)), (960, 270));
+        // Reduced by a 0.5 quality tier: both axes halve.
+        assert_eq!(isf_physical_target_size((960.0, 270.0), (3840.0, 1080.0), (1920, 540)), (480, 135));
     }
 
     #[test]
