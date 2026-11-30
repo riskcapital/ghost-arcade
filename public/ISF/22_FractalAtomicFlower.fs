@@ -16,8 +16,16 @@ precision mediump float;
 
 #define PI 3.14159265359
 
+// Soft white roll-off: identity below 0.6, eases toward 1.0 above it
+// instead of hard-clipping (no flat white cores with stair-stepped rims).
+vec3 rolloffWhite(vec3 c) {
+    vec3 k = vec3(0.6);
+    return mix(c, k + 0.4 * (1.0 - exp(-max(c - k, 0.0) / 0.4)), step(k, c));
+}
+
 void main() {
     vec2 uv = (gl_FragCoord.xy - 0.5 * RENDERSIZE.xy) / RENDERSIZE.y;
+    float px = 1.5 / RENDERSIZE.y; // 1.5-pixel footprint in uv units
     float t = TIME * speed;
     
     float d = length(uv);
@@ -46,13 +54,13 @@ void main() {
         
         // Circle at this iteration
         float cd = abs(length(p) - 0.15 / scale);
-        col += 0.002 / (cd + 0.003) / scale;
+        col += 0.002 / (cd + max(0.003, px)) / scale;
         
         // Petal shapes
         float petalAngle = atan(p.y, p.x);
         float petalR = length(p);
         float petal = abs(petalR - 0.1 * (1.0 + 0.5 * cos(petalAngle * 3.0)) / scale);
-        col += 0.001 / (petal + 0.003) / scale;
+        col += 0.001 / (petal + max(0.003, px)) / scale;
         
         scale *= 2.0;
     }
@@ -65,10 +73,10 @@ void main() {
         oUV = mat2(c, -s, s, c) * oUV;
         
         float orbit = abs(length(vec2(oUV.x, oUV.y * 3.0)) - 0.2);
-        col += 0.001 / (orbit + 0.005) * 0.3;
+        col += 0.001 / (orbit + max(0.005, px)) * 0.3;
     }
     
-    col = clamp(col, 0.0, 1.0);
+    col = rolloffWhite(vec3(max(col, 0.0))).x;
     
     // Invert for white background look
     float bg = 1.0 - col * 0.8;

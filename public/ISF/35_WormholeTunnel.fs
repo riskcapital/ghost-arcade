@@ -23,8 +23,16 @@ precision mediump float;
 
 #define PI 3.14159265359
 
+// Soft white roll-off: identity below 0.6, eases toward 1.0 above it
+// instead of hard-clipping (no flat white cores with stair-stepped rims).
+vec3 rolloffWhite(vec3 c) {
+    vec3 k = vec3(0.6);
+    return mix(c, k + 0.4 * (1.0 - exp(-max(c - k, 0.0) / 0.4)), step(k, c));
+}
+
 void main() {
     vec2 uv = (gl_FragCoord.xy - 0.5 * RENDERSIZE.xy) / RENDERSIZE.y;
+    float px = 1.5 / RENDERSIZE.y; // 1.5-pixel footprint in uv units
     uv -= vec2(offsetX, offsetY);
     float t = TIME * speed;
     
@@ -45,7 +53,7 @@ void main() {
         float ringR = tunnelRadius / (ringDepth * 3.0 + convergence);
         
         float ringDist = abs(d - ringR);
-        float ringGlow = 0.001 / (ringDist + 0.002);
+        float ringGlow = 0.001 / (ringDist + max(0.002, px));
         
         float depthFade = smoothstep(0.0, 0.3, ringDepth) * smoothstep(1.0, 0.7, ringDepth);
         
@@ -60,7 +68,7 @@ void main() {
         
         float angleDiff = abs(mod(angle - lineAngle + PI, PI * 2.0) - PI);
         float lineDist = angleDiff * d;
-        float lineGlow = 0.001 / (lineDist + 0.003);
+        float lineGlow = 0.001 / (lineDist + max(0.003, px));
         lineGlow *= smoothstep(0.0, 0.1, d); // Fade near center
         
         vec3 lineCol = mix(vec3(0.2, 0.3, 0.6), vec3(0.4, 0.3, 0.7), colorShift);
@@ -79,5 +87,5 @@ void main() {
     // Depth fog
     col *= smoothstep(0.0, 0.05, d);
     
-    gl_FragColor = vec4(col, 1.0);
+    gl_FragColor = vec4(rolloffWhite(col), 1.0);
 }

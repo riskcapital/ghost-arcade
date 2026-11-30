@@ -49,14 +49,15 @@ float noise1(float x) {
     return mix(hash11(i), hash11(i + 1.0), f * f * (3.0 - 2.0 * f));
 }
 
-float stars(vec2 p, float cells) {
+// pxc: 1.5-pixel footprint in cell units, so a star never shrinks below a pixel.
+float stars(vec2 p, float cells, float pxc) {
     vec2 g = p * cells;
     vec2 id = floor(g);
     vec2 f = fract(g) - 0.5;
     float h = hash21(id);
     vec2 o = vec2(hash21(id + 7.1), hash21(id + 3.7)) - 0.5;
     float d = length(f - o * 0.7);
-    return step(0.86, h) * smoothstep(0.09, 0.0, d) * (0.3 + 0.7 * hash21(id + 1.3));
+    return step(0.86, h) * smoothstep(max(0.09, pxc), 0.0, d) * (0.3 + 0.7 * hash21(id + 1.3));
 }
 
 // One streak in radiant polar space. s = distance behind the head (negative = ahead),
@@ -195,10 +196,12 @@ void main() {
         // Night sky: deep gradient, stars, and a faint glow along the horizon.
         float yN = p.y + 0.5;
         vec3 bg = mix(ink.rgb * 0.06 + vec3(0.01, 0.012, 0.02), vec3(0.003, 0.004, 0.01), smoothstep(0.0, 0.9, yN));
-        bg += (stars(p + 1.0, 70.0) + 0.6 * stars(p * 1.6 + 7.0, 70.0)) * vec3(0.85, 0.9, 1.0) * 0.65 * smoothstep(0.02, 0.25, yN);
+        float pxs = 1.5 / res.y;
+        bg += (stars(p + 1.0, 70.0, pxs * 70.0) + 0.6 * stars(p * 1.6 + 7.0, 70.0, pxs * 112.0)) * vec3(0.85, 0.9, 1.0) * 0.65 * smoothstep(0.02, 0.25, yN);
         // A low ridge on the horizon.
         float ridge = 0.06 + 0.035 * noise1(p.x * 4.0 + 3.0) + 0.015 * noise1(p.x * 17.0);
-        float land = smoothstep(ridge + 0.002, ridge - 0.002, yN);
+        float rw = max(0.002, 0.75 / res.y);
+        float land = smoothstep(ridge + rw, ridge - rw, yN);
         bg = mix(bg, vec3(0.002), land);
         outc = col * (1.0 - land) + bg * (1.0 - alpha * (1.0 - land));
         outa = 1.0;

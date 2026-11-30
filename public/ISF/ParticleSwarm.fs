@@ -33,8 +33,16 @@ vec2 hash2(float n) {
     return vec2(hash(n), hash(n + 1.0));
 }
 
+// Soft white roll-off: identity below 0.6, eases toward 1.0 above it
+// instead of hard-clipping (no flat white cores with stair-stepped rims).
+vec3 rolloffWhite(vec3 c) {
+    vec3 k = vec3(0.6);
+    return mix(c, k + 0.4 * (1.0 - exp(-max(c - k, 0.0) / 0.4)), step(k, c));
+}
+
 void main() {
     vec2 uv = (gl_FragCoord.xy - 0.5 * RENDERSIZE) / RENDERSIZE.y;
+    float px = 1.5 / RENDERSIZE.y; // 1.5-pixel footprint in uv units
     float t = TIME * speed;
 
     float brightness = 0.0;
@@ -71,7 +79,7 @@ void main() {
         float d = length(uv - particlePos);
 
         // Particle with trail
-        float particle = 0.003 / (d + 0.001);
+        float particle = 0.003 / (d + max(0.001, px));
 
         // Trail effect (direction-based glow)
         vec2 velocity = vec2(cos(angle + PI * 0.5), sin(angle + PI * 0.5));
@@ -98,5 +106,5 @@ void main() {
     float bg = length(uv - swarmCenter) * 0.1;
     col += hsv2rgb(vec3(hue + 0.5, 0.5, 0.03)) * (1.0 - bg);
 
-    gl_FragColor = vec4(col, 1.0);
+    gl_FragColor = vec4(rolloffWhite(col), 1.0);
 }

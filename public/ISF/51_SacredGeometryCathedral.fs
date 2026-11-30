@@ -72,11 +72,20 @@ vec2 getCubeVert(float i, float cs, float cRot) {
     return v.xy * perspective;
 }
 
+// Soft white roll-off: identity below 0.6, eases toward 1.0 above it
+// instead of hard-clipping (no flat white cores with stair-stepped rims).
+vec3 rolloffWhite(vec3 c) {
+    vec3 k = vec3(0.6);
+    return mix(c, k + 0.4 * (1.0 - exp(-max(c - k, 0.0) / 0.4)), step(k, c));
+}
+
 void main() {
     vec2 uv = (gl_FragCoord.xy - 0.5*RENDERSIZE.xy)/RENDERSIZE.y;
     float t = TIME * speed;
     float col = 0.0;
     float w = 0.001 * lineGlow;
+    // Line falloff core never narrower than a 1.5-pixel footprint.
+    float wd = max(w, 1.5 / RENDERSIZE.y);
 
     // Concentric rings
     float d = length(uv);
@@ -85,22 +94,22 @@ void main() {
         float r = i * 0.035 * complexity;
         float ring = circle(uv, vec2(0.0), r);
         float alpha = 0.15 + 0.1 * sin(i * 0.5 + t);
-        col += w / (ring + w) * alpha;
+        col += w / (ring + wd) * alpha;
     }
 
     // Seed of Life
     float solR = seedOfLifeRadius;
-    col += w / (circle(uv, vec2(0.0), solR) + w) * 0.4;
+    col += w / (circle(uv, vec2(0.0), solR) + wd) * 0.4;
     for (float i = 0.0; i < 12.0; i++) {
         if (i >= flowerPetals) break;
         float a = i * PI * 2.0 / flowerPetals + t * innerRotation;
         vec2 c = solR * vec2(cos(a), sin(a));
-        col += w / (circle(uv, c, solR) + w) * 0.3;
+        col += w / (circle(uv, c, solR) + wd) * 0.3;
         vec2 c2 = solR * 2.0 * vec2(cos(a), sin(a));
-        col += w / (circle(uv, c2, solR) + w) * 0.15;
+        col += w / (circle(uv, c2, solR) + wd) * 0.15;
         float a2 = a + PI / flowerPetals;
         vec2 c3 = solR * 1.732 * vec2(cos(a2), sin(a2));
-        col += w / (circle(uv, c3, solR) + w) * 0.12;
+        col += w / (circle(uv, c3, solR) + wd) * 0.12;
     }
 
     // Metatron's Cube connections and nodes
@@ -112,7 +121,7 @@ void main() {
             float dist = length(n1 - n2);
             if (dist < metatronScale * 1.2) {
                 float ld = lineSeg(uv, n1, n2);
-                col += w * 0.5 / (ld + w * 2.0) * 0.08;
+                col += w * 0.5 / (ld + max(w * 2.0, 1.5 / RENDERSIZE.y)) * 0.08;
             }
         }
         float nd = length(uv - n1);
@@ -126,7 +135,7 @@ void main() {
         float ecc = ellipseEccentricity + 0.1 * sin(t * 0.3 + i);
         float tilt = i * 0.15 + t * 0.05;
         float eDist = ellipse(uv, vec2(0.0), r, r * ecc, tilt);
-        col += w / (eDist + w) * 0.2;
+        col += w / (eDist + wd) * 0.2;
     }
 
     // Wireframe cube
@@ -143,7 +152,7 @@ void main() {
         vec2 v1 = getCubeVert(i1, cs, cRot);
         vec2 v2 = getCubeVert(i2, cs, cRot);
         float ld = lineSeg(uv, v1, v2);
-        col += w / (ld + w) * 0.35;
+        col += w / (ld + wd) * 0.35;
     }
 
     // Cube vertices
@@ -158,7 +167,7 @@ void main() {
     for (float i = 0.0; i < 12.0; i++) {
         float a = i * PI / 6.0 + t * 0.02;
         float spoke = abs(sin(angle - a)) * d;
-        col += 0.0002 / (spoke + 0.003) * smoothstep(0.5, 0.05, d) * 0.1;
+        col += 0.0002 / (spoke + max(0.003, wd)) * smoothstep(0.5, 0.05, d) * 0.1;
     }
 
     // Triangular frame
@@ -171,10 +180,9 @@ void main() {
             vec2 p1 = r * vec2(cos(a1), sin(a1));
             vec2 p2 = r * vec2(cos(a2), sin(a2));
             float ld = lineSeg(uv, p1, p2);
-            col += w / (ld + w) * 0.15;
+            col += w / (ld + wd) * 0.15;
         }
     }
 
-    col = clamp(col, 0.0, 1.0);
-    gl_FragColor = vec4(vec3(col), 1.0);
+    gl_FragColor = vec4(rolloffWhite(vec3(max(col, 0.0))), 1.0);
 }

@@ -19,6 +19,8 @@ float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
 
 void main() {
     vec2 uv = isf_FragNormCoord;
+    // Half-pixel footprint in brick-local units (x and y differ on wide surfaces).
+    vec2 hpx = 0.75 * vec2(brickColumns, brickRows) / RENDERSIZE.xy;
     float progress = animateAuto ? (sin(TIME * 0.4) * 0.5 + 0.5) : collapseProgress;
     
     // Brick grid with offset rows
@@ -51,8 +53,10 @@ void main() {
     
     // Mortar lines
     float mortarW = 0.06;
-    float isMortar = (brickUV.x < mortarW || brickUV.x > 1.0 - mortarW || 
-                      brickUV.y < mortarW || brickUV.y > 1.0 - mortarW) ? 1.0 : 0.0;
+    // Antialiased mortar: soft one-pixel edge instead of a hard in/out test.
+    float inX = smoothstep(mortarW - hpx.x, mortarW + hpx.x, brickUV.x) * smoothstep(mortarW - hpx.x, mortarW + hpx.x, 1.0 - brickUV.x);
+    float inY = smoothstep(mortarW - hpx.y, mortarW + hpx.y, brickUV.y) * smoothstep(mortarW - hpx.y, mortarW + hpx.y, 1.0 - brickUV.y);
+    float isMortar = 1.0 - inX * inY;
     
     // Build color
     vec3 finalCol = voidColor.rgb;
@@ -90,8 +94,8 @@ void main() {
         
         // Pre-crack stress lines on bricks about to fall
         float stress = smoothstep(fallThreshold - 0.15, fallThreshold - 0.02, progress);
-        float crackLine = smoothstep(0.01, 0.0, abs(brickUV.x - 0.3 - brickHash2 * 0.4)) * stress;
-        crackLine += smoothstep(0.01, 0.0, abs(brickUV.y - 0.2 - brickHash3 * 0.6)) * stress * 0.5;
+        float crackLine = smoothstep(max(0.01, 2.0 * hpx.x), 0.0, abs(brickUV.x - 0.3 - brickHash2 * 0.4)) * stress;
+        crackLine += smoothstep(max(0.01, 2.0 * hpx.y), 0.0, abs(brickUV.y - 0.2 - brickHash3 * 0.6)) * stress * 0.5;
         finalCol -= vec3(crackLine * 0.3);
     } else {
         // Falling brick - render at offset position
@@ -124,7 +128,7 @@ void main() {
     
     // Container edge: subtle shadow frame
     float frameDist = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
-    float frameLine = smoothstep(0.004, 0.001, frameDist);
+    float frameLine = smoothstep(max(0.004, 0.001 + 1.5 / min(RENDERSIZE.x, RENDERSIZE.y)), 0.001, frameDist);
     finalCol = mix(finalCol, mortarColor.rgb * 0.5, frameLine * 0.5);
     
     finalCol = clamp(finalCol, 0.0, 1.0);

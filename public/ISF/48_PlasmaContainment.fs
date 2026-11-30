@@ -33,8 +33,16 @@ float noise(vec2 p) {
                mix(hash2(i + vec2(0,1)), hash2(i + vec2(1,1)), f.x), f.y);
 }
 
+// Soft white roll-off: identity below 0.6, eases toward 1.0 above it
+// instead of hard-clipping (no flat white cores with stair-stepped rims).
+vec3 rolloffWhite(vec3 c) {
+    vec3 k = vec3(0.6);
+    return mix(c, k + 0.4 * (1.0 - exp(-max(c - k, 0.0) / 0.4)), step(k, c));
+}
+
 void main() {
     vec2 uv = (gl_FragCoord.xy - 0.5 * RENDERSIZE.xy) / RENDERSIZE.y;
+    float px = 1.5 / RENDERSIZE.y; // 1.5-pixel footprint in uv units
     float t = TIME * speed;
     
     // Flatten view for top-down with tilt
@@ -60,7 +68,7 @@ void main() {
     
     // Plasma color by temperature
     vec3 plasmaCol = mix(vec3(0.8, 0.3, 0.1), vec3(0.3, 0.6, 1.0), plasmaTemp * 0.5);
-    plasmaCol = mix(plasmaCol, vec3(1.0, 0.9, 0.8), pow(plasmaIntensity, 3.0));
+    plasmaCol = mix(plasmaCol, vec3(1.0, 0.9, 0.8), pow(max(plasmaIntensity, 0.0), 3.0));
     col += plasmaCol * plasmaIntensity * plasmaTemp * 0.8;
     
     // Magnetic coils
@@ -72,7 +80,7 @@ void main() {
             
             // Coil as small circle
             float cd = length(uv - coilPos);
-            float coil = smoothstep(0.015, 0.01, cd) * coilVisibility;
+            float coil = smoothstep(0.0125 + max(0.0025, 0.5 * px), 0.0125 - max(0.0025, 0.5 * px), cd) * coilVisibility;
             col += vec3(0.3, 0.35, 0.5) * coil;
             
             // Coil glow
@@ -96,7 +104,7 @@ void main() {
         float pd = length(uv - particlePos);
         float pBright = hash(i * 11.1) * 0.5 + 0.5;
         
-        col += plasmaCol * pBright * 0.002 / (pd + 0.004);
+        col += plasmaCol * pBright * 0.002 / (pd + max(0.004, px));
     }
     
     // Containment field boundary
@@ -109,9 +117,9 @@ void main() {
         
         // Dashed field lines
         float dash = step(0.5, fract(angle * magneticCoils / (PI * 2.0)));
-        col += vec3(0.2, 0.3, 0.6) * containmentField * 0.001 / (fd1 + 0.003) * dash * 0.3;
-        col += vec3(0.2, 0.3, 0.6) * containmentField * 0.001 / (fd2 + 0.003) * dash * 0.3;
+        col += vec3(0.2, 0.3, 0.6) * containmentField * 0.001 / (fd1 + max(0.003, px)) * dash * 0.3;
+        col += vec3(0.2, 0.3, 0.6) * containmentField * 0.001 / (fd2 + max(0.003, px)) * dash * 0.3;
     }
     
-    gl_FragColor = vec4(col, 1.0);
+    gl_FragColor = vec4(rolloffWhite(col), 1.0);
 }

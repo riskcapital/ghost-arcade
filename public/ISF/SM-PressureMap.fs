@@ -122,13 +122,14 @@ void main() {
     }
     
     // Pulsing edge warning
-    float edgeWarn = step(edgeDist, 0.03);
+    float ew = 0.75 / min(RENDERSIZE.x, RENDERSIZE.y);
+    float edgeWarn = smoothstep(0.03 + ew, 0.03 - ew, edgeDist);
     float warnPulse = sin(t * 8.0) * 0.5 + 0.5;
     col = mix(col, hotColor.rgb * 1.5, edgeWarn * warnPulse * 0.3);
     
     // Center readout crosshair
-    float ch = smoothstep(0.002, 0.0, abs(uv.x - 0.5)) * step(abs(uv.y - 0.5), 0.03);
-    ch += smoothstep(0.002, 0.0, abs(uv.y - 0.5)) * step(abs(uv.x - 0.5), 0.03);
+    float ch = smoothstep(max(0.002, 1.5 / RENDERSIZE.x), 0.0, abs(uv.x - 0.5)) * step(abs(uv.y - 0.5), 0.03);
+    ch += smoothstep(max(0.002, 1.5 / RENDERSIZE.y), 0.0, abs(uv.y - 0.5)) * step(abs(uv.x - 0.5), 0.03);
     col += vec3(ch * 0.15);
     
     gl_FragColor = vec4(col, 1.0);

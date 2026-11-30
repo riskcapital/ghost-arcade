@@ -21,8 +21,16 @@ mat2 rot(float a) {
     return mat2(c, -s, s, c);
 }
 
+// Soft white roll-off: identity below 0.6, eases toward 1.0 above it
+// instead of hard-clipping (no flat white cores with stair-stepped rims).
+vec3 rolloffWhite(vec3 c) {
+    vec3 k = vec3(0.6);
+    return mix(c, k + 0.4 * (1.0 - exp(-max(c - k, 0.0) / 0.4)), step(k, c));
+}
+
 void main() {
     vec2 uv = (gl_FragCoord.xy - 0.5 * RENDERSIZE.xy) / RENDERSIZE.y;
+    float px = 1.5 / RENDERSIZE.y; // 1.5-pixel footprint in uv units
     float t = TIME * speed;
     vec3 col = vec3(0.0);
     
@@ -43,7 +51,7 @@ void main() {
         float ellipseDist = length(vec2(p.x / (1.0), p.y / eccentricity)) - r;
         float ring = abs(ellipseDist);
         
-        float glow = 0.001 / (ring + 0.002);
+        float glow = 0.001 / (ring + max(0.002, px));
         float alpha = 0.4 + 0.3 * sin(i * 1.5);
         
         vec3 ringCol = mix(vec3(0.6, 0.6, 0.9), vec3(0.8, 0.7, 1.0), i / ringCount);
@@ -57,5 +65,5 @@ void main() {
     // Background gradient
     col += vec3(0.15, 0.15, 0.25) * smoothstep(0.6, 0.0, d);
     
-    gl_FragColor = vec4(col, 1.0);
+    gl_FragColor = vec4(rolloffWhite(col), 1.0);
 }
