@@ -55,29 +55,101 @@ impl RenderState {
     /// completely. The blit is a single full-target draw of trivial work, which
     /// is far cheaper than the fragment shader it saves -- these shaders run
     /// 100+ raymarch steps per pixel.
-    pub(crate) fn ensure_native_shader_scale_target(&mut self, size: u32) -> wgpu::TextureView {
-        if self.native_shader_scale_size != size || self.native_shader_scale_texture.is_none() {
-            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+    pub(crate) fn ensure_native_shader_scale_target(&mut self, size: (u32, u32)) -> wgpu::TextureView {
+        // One texture per size in use: shaders of different sizes in one
+        // batch must not reallocate a single target for each other every
+        // frame. Sizes unused for a few seconds are dropped (see
+        // `prune_native_shader_scale_targets`).
+        let frame = self.gpu_frames_submitted;
+        let format = self.source_frame_format;
+        let device = &self.device;
+        let entry = self.native_shader_scale_targets.entry(size).or_insert_with(|| {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("Ghost Render Core Native Shader Scale Target"),
                 size: wgpu::Extent3d {
-                    width: size,
-                    height: size,
+                    width: size.0.max(1),
+                    height: size.1.max(1),
                     depth_or_array_layers: 1,
                 },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: self.source_frame_format,
+                format,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             });
-            self.native_shader_scale_texture = Some(texture);
-            self.native_shader_scale_size = size;
+            (texture, frame)
+        });
+        entry.1 = frame;
+        entry.0.create_view(&wgpu::TextureViewDescriptor::default())
+    }
+
+    /// Per-source devices size the shader-input array to the canvas's
+    /// aspect (the same texel count as the tier's square, never more than
+    /// the canvas): a 32:9 wall's effect read its input through a square.
+    /// Rebuilt between batches when the canvas changes; shared devices keep
+    /// the square, which their slot copies need.
+    pub(crate) fn ensure_native_shader_input_size(&mut self) {
+        if self.slots.mode() != SourceFrameMode::PerSource || self.native_shader_batch.is_some() {
+            return;
         }
-        self.native_shader_scale_texture
-            .as_ref()
-            .expect("scale target just ensured")
-            .create_view(&wgpu::TextureViewDescriptor::default())
+        let wanted = native_shader_input_size(
+            self.source_frame_size as u32,
+            (self.config.width, self.config.height),
+            self.slots.max_dimension(),
+        );
+        let current = (self.native_shader_input_texture.width(), self.native_shader_input_texture.height());
+        if wanted == current {
+            return;
+        }
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Ghost Render Core Native Shader Input Frames"),
+            size: wgpu::Extent3d { width: wanted.0, height: wanted.1, depth_or_array_layers: NATIVE_SHADER_INPUT_LAYERS as u32 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.source_frame_format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor {
+            label: Some("Ghost Render Core Native Shader Input Frame View"),
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
+        let mut entries = vec![
+            wgpu::BindGroupEntry { binding: 0, resource: self.native_shader_uniform_buffer.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&view) },
+            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.source_frame_sampler) },
+        ];
+        for binding in NATIVE_ISF_FIRST_EXTRA_BINDING..NATIVE_ISF_FIRST_EXTRA_BINDING + NATIVE_ISF_EXTRA_TEXTURE_BINDINGS {
+            entries.push(wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(&self.isf_dummy_texture_view) });
+        }
+        self.native_shader_bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Ghost Render Core Native Shader Bind Group"),
+            layout: &self.native_shader_bind_group_layout,
+            entries: &entries,
+        });
+        self.native_shader_input_texture = texture;
+        self.native_shader_input_view = view;
+        // The batch ring's bind groups name the old view: rebuilt on next use.
+        self.native_shader_ring = None;
+    }
+
+    /// Drop reduced-size targets no shader has used for a while.
+    pub(crate) fn prune_native_shader_scale_targets(&mut self) {
+        let frame = self.gpu_frames_submitted;
+        self.native_shader_scale_targets.retain(|_, (_, used)| frame.saturating_sub(*used) < 240);
+    }
+
+    /// Longest side a generated picture (a shader output) may have: the
+    /// per-source picture limit when each slot is its own texture, the
+    /// shared slot edge otherwise.
+    pub(crate) fn generated_max_edge(&self) -> u32 {
+        match self.slots.mode() {
+            SourceFrameMode::PerSource => self.slots.max_dimension(),
+            SourceFrameMode::Shared => self.source_frame_size as u32,
+        }
     }
 
     pub(crate) fn render_native_wgsl_shader_frame(
@@ -116,10 +188,12 @@ impl RenderState {
             }
         };
         let full_size = self.source_frame_size as u32;
-        // Per-source slots take the layer's own size. Shared slots are all
-        // one square, so there the size becomes a render scale instead.
+        // Per-source slots take the layer's own size (its footprint, aspect
+        // kept, up to the per-source limit). Shared slots are all one
+        // square, so there the size becomes a render scale instead.
         let per_source = self.slots.mode() == SourceFrameMode::PerSource;
-        let (frame_w, frame_h) = (frame_size.0.clamp(1, full_size), frame_size.1.clamp(1, full_size));
+        let max_edge = self.generated_max_edge();
+        let (frame_w, frame_h) = (frame_size.0.clamp(1, max_edge), frame_size.1.clamp(1, max_edge));
         // Drawn at (at least) the size it is shown, the picture needs no mip
         // chain: building one was four more passes per shader per frame.
         let output = if per_source {
@@ -127,7 +201,7 @@ impl RenderState {
         } else {
             self.slots.ensure_generated(slot, full_size, full_size)
         };
-        let footprint_scale = if per_source { 1.0 } else { frame_w.max(frame_h) as f32 / full_size as f32 };
+        let footprint_scale = if per_source { 1.0 } else { frame_w.max(frame_h).min(full_size) as f32 / full_size as f32 };
         let safe_slot = self.slots.clamp_slot(slot);
 
         /*
@@ -136,21 +210,13 @@ impl RenderState {
          * straight into the slot as before, with no extra texture and no extra
          * pass. The saving is real because these shaders are fragment-bound --
          * a tier of 0.56 is a third of the pixels, and each pixel is a full
-         * raymarch.
-         *
-         * Rounded to a multiple of 8 and floored at 128: a scale that lands on
-         * an awkward size gains nothing and can miss tile alignment, and below
-         * 128 the mip chain built from it is coarser than the mip levels the
-         * slot expects.
+         * raymarch. Both sides scale, so the reduced picture keeps the
+         * output's aspect (see `isf_quality_size`).
          */
         let scale = (quality_scale.clamp(0.2, 1.0) * footprint_scale).clamp(0.05, 1.0);
-        let full_size = output.width.min(output.height);
-        let scaled_size = if scale >= 0.995 {
-            full_size
-        } else {
-            (((full_size as f32 * scale) as u32) / 8 * 8).clamp(128, full_size)
-        };
-        let use_scaled = scaled_size < full_size;
+        let full = (output.width, output.height);
+        let scaled_size = isf_quality_size(full, scale);
+        let use_scaled = scaled_size != full;
 
         let slot_view = output.target_view("Ghost Render Core Native Shader Source Frame View", 0);
         let scale_view = if use_scaled {
@@ -230,6 +296,8 @@ impl RenderState {
         if self.native_shader_batch.is_some() {
             return;
         }
+        self.prune_native_shader_scale_targets();
+        self.ensure_native_shader_input_size();
         if self.native_shader_ring.is_none() {
             let size = std::mem::size_of::<NativeShaderUniforms>() as u64;
             let align = self.device.limits().min_uniform_buffer_offset_alignment.max(1) as u64;
@@ -291,7 +359,7 @@ impl RenderState {
         let Some(batch) = self.native_shader_batch.take() else {
             return;
         };
-        if batch.used == 0 {
+        if batch.used == 0 && batch.slots.is_empty() {
             return;
         }
         if let Some(ring) = self.native_shader_ring.as_ref() {
@@ -380,16 +448,6 @@ impl RenderState {
         row.stamp = Some(stamp);
     }
 
-    pub(crate) fn native_shader_output_edge(&self, quality_scale: f32) -> u32 {
-        let scale = quality_scale.clamp(0.2, 1.0);
-        let full_size = self.source_frame_size as u32;
-        if scale >= 0.995 {
-            full_size
-        } else {
-            (((full_size as f32 * scale) as u32) / 8 * 8).clamp(128, full_size)
-        }
-    }
-
     /// Shader inputs are packed per draw: layer k of the shader-input array
     /// holds `input_slots[k]` (the layer's own input first, then each bound
     /// image), and the shader's image codes name those layers. A shader
@@ -466,6 +524,7 @@ impl RenderState {
         input_slots: &[usize],
         quality_scale: f32,
         audio: &NativeIsfAudioFrame,
+        frame_size: (u32, u32),
     ) -> Result<(), String> {
         const INTERMEDIATE_8BIT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
         const INTERMEDIATE_FLOAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -502,11 +561,30 @@ impl RenderState {
             self.prepare_isf_audio_row(IsfAudioKind::Waveform, width, audio);
         }
 
-        let output_edge = self.native_shader_output_edge(quality_scale);
-        let full_size = self.source_frame_size as u32;
-        let use_scaled = output_edge < full_size;
         let base_w = base_uniforms.resolution_time[0].max(1.0);
         let base_h = base_uniforms.resolution_time[1].max(1.0);
+        // The output: the layer's footprint (aspect kept) when slots have
+        // their own textures, the square slot otherwise; the quality tier
+        // scales both sides (`isf_quality_size`).
+        let per_source = self.slots.mode() == SourceFrameMode::PerSource;
+        let max_edge = self.generated_max_edge();
+        let full_size = self.source_frame_size as u32;
+        let output_size = if per_source {
+            (frame_size.0.clamp(1, max_edge), frame_size.1.clamp(1, max_edge))
+        } else {
+            (full_size, full_size)
+        };
+        let scaled_output = isf_quality_size(output_size, quality_scale.clamp(0.2, 1.0));
+        let use_scaled = scaled_output != output_size;
+        // Persistent targets keep one density whatever the layer's size and
+        // the tier (a drag or a governor step must not wipe trails): the
+        // render size itself, up to the picture limit. Square slots keep
+        // the old square density.
+        let persistent_density = if per_source {
+            fit_size_within((base_w, base_h), max_edge)
+        } else {
+            (full_size, full_size)
+        };
 
         // Pass state: a signature change (shader/source, reload generation,
         // render size) drops every buffer. Output density (the quality tier)
@@ -540,8 +618,9 @@ impl RenderState {
         for (index, target) in job.targets.iter().enumerate() {
             let (virtual_w, virtual_h) = &target.size;
             let (float, fixed) = (&target.float, &target.fixed);
-            // Persistent targets stay at full density; the rest follow the tier.
-            let density = if target.persistent { full_size } else { output_edge };
+            // Persistent targets stay at full density; the rest follow the
+            // output (its footprint and the tier).
+            let density = if target.persistent { persistent_density } else { scaled_output };
             let (scaled_w, scaled_h) =
                 isf_physical_target_size((*virtual_w, *virtual_h), (base_w, base_h), density);
             // A fixed-size target (a 1x1 clock, a 128x1 history) is the same
@@ -600,17 +679,31 @@ impl RenderState {
             0.0,
         ];
 
-        let edge = self.source_frame_size as u32;
-        let output = self.slots.ensure_generated(slot, edge, edge);
+        // A mip chain only when the compositor reads mips at all.
+        let output = if per_source {
+            self.slots.ensure(slot, output_size.0, output_size.1, source_mips_enabled())
+        } else {
+            self.slots.ensure_generated(slot, full_size, full_size)
+        };
         let safe_slot = self.slots.clamp_slot(slot);
         let slot_view = output.target_view("Ghost Render Core ISF Pass Host Output View", 0);
-        let scale_view = if use_scaled { Some(self.ensure_native_shader_scale_target(output_edge)) } else { None };
+        let scale_view = if use_scaled { Some(self.ensure_native_shader_scale_target(scaled_output)) } else { None };
         let output_view = scale_view.as_ref().unwrap_or(&slot_view);
 
-        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        // Recorded into the frame's shader batch when there is one (one
+        // submit for every shader this frame): each pass state has its own
+        // uniform buffers and targets, and input copies run in encoder
+        // order, so nothing recorded here is overwritten before it is read.
+        let mut batch = self.native_shader_batch.take();
+        let mut own_encoder = batch.is_none().then(|| self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("Ghost Render Core ISF Pass Host Encoder"),
-        });
-        self.encode_native_shader_input_copies(&mut encoder, input_slots);
+        }));
+        let encoder = match (batch.as_mut(), own_encoder.as_mut()) {
+            (Some(batch), _) => &mut batch.encoder,
+            (None, Some(encoder)) => encoder,
+            (None, None) => unreachable!("an encoder exists either way"),
+        };
+        self.encode_native_shader_input_copies(encoder, input_slots);
 
         let pass_count = job.passes.len();
         let mut output_written = false;
@@ -689,6 +782,7 @@ impl RenderState {
             };
             let Some(pipeline) = self.native_shader_pipelines.get(&pipeline_key) else {
                 self.isf_pass_states.insert(state_key, state);
+                self.native_shader_batch = batch;
                 return Err(format!("ISF pass {pass_index} pipeline was not cached"));
             };
             {
@@ -721,7 +815,7 @@ impl RenderState {
                         // The final pass wrote a named buffer: that buffer is
                         // the shader's output.
                         let front = &target.views[target.front];
-                        self.source_frame_blitter.copy(&self.device, &mut encoder, front, output_view);
+                        self.source_frame_blitter.copy(&self.device, encoder, front, output_view);
                         output_written = true;
                     }
                 }
@@ -749,13 +843,55 @@ impl RenderState {
             });
         }
         if let Some(scale_view) = scale_view.as_ref() {
-            self.source_frame_blitter.copy(&self.device, &mut encoder, scale_view, &slot_view);
+            self.source_frame_blitter.copy(&self.device, encoder, scale_view, &slot_view);
         }
-        self.generate_source_frame_mips(&mut encoder, safe_slot);
-        churn_probe::submit(&self.queue, Some(encoder.finish()));
+        self.generate_source_frame_mips(encoder, safe_slot);
         self.isf_pass_states.insert(state_key, state);
-        self.mark_source_frame_slots_submitted([safe_slot]);
+        match batch {
+            Some(mut batch) => {
+                batch.slots.push(safe_slot);
+                self.native_shader_batch = Some(batch);
+            }
+            None => {
+                if let Some(encoder) = own_encoder {
+                    churn_probe::submit(&self.queue, Some(encoder.finish()));
+                }
+                self.mark_source_frame_slots_submitted([safe_slot]);
+            }
+        }
         self.last_frame_error = None;
         Ok(())
     }
 }
+
+/// Shader-input array layer size for a per-source device: `edge` squared
+/// texels at the canvas's aspect, shrunk to the canvas (no point holding
+/// more than is shown) and to `max_edge`, multiples of 8.
+pub(crate) fn native_shader_input_size(edge: u32, canvas: (u32, u32), max_edge: u32) -> (u32, u32) {
+    let (cw, ch) = (canvas.0.max(1) as f32, canvas.1.max(1) as f32);
+    let root = (cw / ch).sqrt();
+    let (mut width, mut height) = (edge as f32 * root, edge as f32 / root);
+    let fit = (cw / width).min(ch / height).min(max_edge as f32 / width).min(max_edge as f32 / height).min(1.0);
+    width *= fit;
+    height *= fit;
+    let side = |value: f32| ((value.round() as u32) / 8 * 8).clamp(8, max_edge.max(8));
+    (side(width), side(height))
+}
+
+#[cfg(test)]
+mod sizing_tests {
+    use super::*;
+
+    #[test]
+    fn shader_input_follows_the_canvas_aspect_at_the_same_texel_count() {
+        // A 32:9 wall at the 1024 tier: about 1024^2 texels at 32:9.
+        let (w, h) = native_shader_input_size(1024, (3840, 1080), 4096);
+        assert_eq!((w, h), (1928, 536));
+        assert!((w * h) as f32 <= 1024.0 * 1024.0 * 1.01);
+        // 16:9 at 2048, capped by the canvas itself.
+        assert_eq!(native_shader_input_size(2048, (1920, 1080), 4096), (1920, 1080));
+        // A square canvas keeps the square.
+        assert_eq!(native_shader_input_size(1024, (2000, 2000), 4096), (1024, 1024));
+    }
+}
+

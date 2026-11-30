@@ -380,15 +380,51 @@ pub(crate) fn layer_may_minify(layer: &SceneLayer, texels: [f32; 2], composite: 
 pub(crate) fn layer_render_footprint_for(layer: &SceneLayer, composite_w: u32, composite_h: u32, max_edge: u32) -> (u32, u32) {
     let (width, height) = layer_composite_extent(layer);
     let (span_x, span_y) = layer_source_span(layer);
-    let (width, height) = (width / span_x, height / span_y);
-    let edge = |extent: f32, composite: u32| -> u32 {
-        if !extent.is_finite() {
-            return max_edge;
-        }
-        let pixels = (extent * composite.max(1) as f32 * 1.25).ceil().max(1.0) as u32;
-        pixels.div_ceil(128).saturating_mul(128).clamp(256.min(max_edge), max_edge)
-    };
-    (edge(width, composite_w), edge(height, composite_h))
+    isf_footprint_size(width / span_x, height / span_y, composite_w, composite_h, max_edge)
+}
+
+/// The pixels a picture covering `share_x` x `share_y` of a `composite_w` x
+/// `composite_h` canvas is drawn at, keeping its aspect: a layer filling a
+/// 3840x1080 wall is 3840x1080, never a square standing in for it. A layer
+/// smaller than the canvas gets up to a quarter more for Screens that show
+/// it in finer detail (never past the canvas's own detail). At least 256 on
+/// the long side, at most `max_edge` on either (shrunk as a whole), and each
+/// side a multiple of 8.
+pub(crate) fn isf_footprint_size(share_x: f32, share_y: f32, composite_w: u32, composite_h: u32, max_edge: u32) -> (u32, u32) {
+    let max_edge = max_edge.max(8);
+    let share = |value: f32| if value.is_finite() && value > 0.0 { value } else { 1.0 };
+    let (share_x, share_y) = (share(share_x), share(share_y));
+    let headroom = (1.0 / share_x.max(share_y)).clamp(1.0, 1.25);
+    let mut width = share_x * composite_w.max(1) as f32 * headroom;
+    let mut height = share_y * composite_h.max(1) as f32 * headroom;
+    let long = width.max(height);
+    if long < 256.0 {
+        let grow = 256.0 / long.max(1.0);
+        width *= grow;
+        height *= grow;
+    }
+    let fit = (max_edge as f32 / width).min(max_edge as f32 / height).min(1.0);
+    let side = |value: f32| ((value * fit - 0.001).ceil().max(1.0) as u32).div_ceil(8).saturating_mul(8).clamp(8, max_edge / 8 * 8);
+    (side(width), side(height))
+}
+
+/// A quality tier's share of a `full` render target: both sides scaled by
+/// `scale`, so the picture keeps its aspect (a square of the short side
+/// stretched a 3840x1080 wall five times over). Multiples of 8, at least 64
+/// a side (or the full side when smaller).
+pub(crate) fn isf_quality_size(full: (u32, u32), scale: f32) -> (u32, u32) {
+    if !scale.is_finite() || scale >= 0.995 {
+        return full;
+    }
+    let side = |value: u32| ((value as f32 * scale.max(0.0)) as u32 / 8 * 8).clamp(64.min(value), value.max(1));
+    (side(full.0), side(full.1))
+}
+
+/// `size` shrunk as a whole to fit `max_edge` on both sides.
+pub(crate) fn fit_size_within(size: (f32, f32), max_edge: u32) -> (u32, u32) {
+    let (width, height) = (size.0.max(1.0), size.1.max(1.0));
+    let fit = (max_edge as f32 / width).min(max_edge as f32 / height).min(1.0);
+    (((width * fit).round() as u32).clamp(1, max_edge), ((height * fit).round() as u32).clamp(1, max_edge))
 }
 
 /// Key of a group of layers sharing one single-pass shader render (see

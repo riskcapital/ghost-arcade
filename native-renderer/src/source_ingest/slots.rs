@@ -99,11 +99,19 @@ pub(crate) fn build_source_frames_bind_group(
     })
 }
 
+/// Edge of the square stores sized by the quality tier (the shared slot
+/// array, the shader-input array, the graph depth target). The tier names a
+/// target edge; the largest step at or below it whose stores fit the tier's
+/// memory budget wins. A shared store is budgeted as the 48-slot array with
+/// mips; a per-source store has no such array (each picture is its own
+/// texture, up to `PER_SOURCE_MAX_DIMENSION`), so it is budgeted for the
+/// square stores it really has.
 pub(crate) fn choose_source_frame_size(
     limits: &wgpu::Limits,
     features: wgpu::Features,
     format: wgpu::TextureFormat,
     quality_policy: &str,
+    mode: SourceFrameMode,
 ) -> usize {
     let caps_tier = native_quality_tier(limits, features);
     let tier = source_frame_tier_for_policy(quality_policy, caps_tier);
@@ -133,8 +141,25 @@ pub(crate) fn choose_source_frame_size(
     .into_iter()
     .filter(|size| *size <= target)
     .filter(|size| *size <= max_dimension)
-    .find(|size| estimate_source_frame_texture_bytes(*size, bytes_per_texel) <= budget_bytes)
+    .find(|size| {
+        let bytes = match mode {
+            SourceFrameMode::Shared => estimate_source_frame_texture_bytes(*size, bytes_per_texel),
+            SourceFrameMode::PerSource => estimate_per_source_square_store_bytes(*size, bytes_per_texel),
+        };
+        bytes <= budget_bytes
+    })
     .unwrap_or(128.min(max_dimension.max(1)))
+}
+
+/// The square stores a per-source device keeps at the tier edge: the
+/// shader-input array (at most this many texels, see
+/// `native_shader_input_size`) and the graph depth target.
+pub(crate) fn estimate_per_source_square_store_bytes(size: usize, bytes_per_texel: usize) -> usize {
+    let texels = size.saturating_mul(size);
+    texels
+        .saturating_mul(bytes_per_texel)
+        .saturating_mul(NATIVE_SHADER_INPUT_LAYERS)
+        .saturating_add(texels.saturating_mul(4))
 }
 
 pub(crate) fn source_frame_tier_for_policy(policy: &str, caps_tier: &str) -> &'static str {
@@ -863,9 +888,15 @@ impl App {
             // The empty sentinel frame must be fully transparent: shader
             // layers bind it as their input, and any visible fill (the old
             // debug checkerboard) bleeds into the composite as ghost washes.
-            let size = renderer.source_frame_size;
-            let pixels = vec![0u8; size.saturating_mul(size).saturating_mul(4)];
-            renderer.write_source_frame(slot, &pixels);
+            // A per-source slot is its own texture: a small transparent
+            // picture is the same picture at any size.
+            if renderer.slots.mode() == SourceFrameMode::PerSource {
+                renderer.write_slot_pixels(slot, &[0u8; 16 * 16 * 4], 16, 16, false);
+            } else {
+                let size = renderer.source_frame_size;
+                let pixels = vec![0u8; size.saturating_mul(size).saturating_mul(4)];
+                renderer.write_source_frame(slot, &pixels);
+            }
         }
         self.source_frames
             .insert(EMPTY_SOURCE_FRAME_ID.to_string(), SourceFrame::full(0));
@@ -936,6 +967,46 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn per_source_stores_are_not_budgeted_as_the_shared_array() {
+        let mib = 1024 * 1024;
+        // The 48-slot shared array with mips only fits 1024 in every budget...
+        assert!(estimate_source_frame_texture_bytes(1024, 4) <= source_frame_size_budget_bytes("balanced"));
+        assert!(estimate_source_frame_texture_bytes(1536, 4) > source_frame_size_budget_bytes("insane"));
+        assert!(estimate_source_frame_texture_bytes(2048, 4) > source_frame_size_budget_bytes("ultra"));
+        // ...while a per-source device's square stores fit each tier's edge.
+        assert!(estimate_per_source_square_store_bytes(SOURCE_FRAME_SIZE_DEFAULT, 4) <= source_frame_size_budget_bytes("ultra"));
+        assert!(estimate_per_source_square_store_bytes(SOURCE_FRAME_SIZE_INSANE, 4) <= source_frame_size_budget_bytes("insane"));
+        assert!(estimate_per_source_square_store_bytes(SOURCE_FRAME_SIZE_BALANCED, 8) <= source_frame_size_budget_bytes("balanced"));
+        assert_eq!(estimate_per_source_square_store_bytes(1024, 4), 1024 * 1024 * 4 * NATIVE_SHADER_INPUT_LAYERS + 4 * mib);
+    }
+
+    #[test]
+    fn source_frame_size_follows_the_tier_on_per_source_devices() {
+        let limits = wgpu::Limits {
+            max_texture_dimension_2d: 16384,
+            max_texture_dimension_3d: 2048,
+            max_storage_buffer_binding_size: 1 << 30,
+            max_buffer_size: 1 << 31,
+            max_compute_invocations_per_workgroup: 1024,
+            ..wgpu::Limits::default()
+        };
+        let features = PER_SOURCE_SLOT_FEATURES | wgpu::Features::SHADER_F16 | wgpu::Features::FLOAT32_FILTERABLE;
+        assert_eq!(native_quality_tier(&limits, features), "insane");
+        let format = SOURCE_FRAME_FORMAT_FALLBACK;
+        let size = |policy: &str, mode| choose_source_frame_size(&limits, features, format, policy, mode);
+        // Shared: the 48-slot budget holds every tier at 1024.
+        assert_eq!(size("auto", SourceFrameMode::Shared), 1024);
+        assert_eq!(size("ultra", SourceFrameMode::Shared), 1024);
+        assert_eq!(size("insane", SourceFrameMode::Shared), 1024);
+        // Per-source: auto and performance stay at the real-time edge; the
+        // higher tiers get their own.
+        assert_eq!(size("auto", SourceFrameMode::PerSource), SOURCE_FRAME_SIZE_PERFORMANCE);
+        assert_eq!(size("balanced", SourceFrameMode::PerSource), SOURCE_FRAME_SIZE_BALANCED);
+        assert_eq!(size("ultra", SourceFrameMode::PerSource), SOURCE_FRAME_SIZE_DEFAULT);
+        assert_eq!(size("insane", SourceFrameMode::PerSource), SOURCE_FRAME_SIZE_INSANE);
+    }
 
     #[test]
     fn source_frame_auto_policy_uses_realtime_tier() {

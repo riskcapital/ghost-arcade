@@ -52,6 +52,7 @@ import { project } from '$lib/stores/layers';
 import { mediaLibrary, type MediaItem } from '$lib/stores/media';
 import { keyframeTimeline } from '$lib/stores/keyframeTimeline';
 import { settings, outputFrozen, masterWarpIsActive } from '$lib/stores/settings';
+import { stageRenderSize, screensActive } from '$lib/outputs/stageRenderSize';
 import { vjClipLauncher } from '$lib/stores/vjClipLauncher';
 import { macros } from '$lib/stores/macros';
 import { layerSequencer } from '$lib/stores/layerSequencer';
@@ -6716,6 +6717,7 @@ export class NativeRendererSync {
   private activePointCloudKeys = new Set<string>();
   private nativePointCloudUploadSignatures = new Map<string, string>();
   private nativeSourceFrameSize = SOURCE_FRAME_SIZE_FALLBACK;
+  private nativeSourceFrameMaxDimension = SOURCE_FRAME_SIZE_FALLBACK;
   /** Phone feeds given their first (see-through) frame in this core. */
   private phoneFeedsPrimed = new Set<PhoneFeedKey>();
   private latestNativeStatus: RendererStatus | null = null;
@@ -7145,6 +7147,10 @@ export class NativeRendererSync {
   private syncNativeSourceFrameSize(status: RendererStatus | null) {
     const size = Number(status?.source_frame_size ?? SOURCE_FRAME_SIZE_FALLBACK);
     this.nativeSourceFrameSize = clampNumber(Math.round(size), 512, 4096);
+    // Per-source stores keep a picture at its own size up to their limit;
+    // a shared store holds it at the slot edge.
+    const maxDimension = Number(status?.source_frame_max_dimension ?? this.nativeSourceFrameSize);
+    this.nativeSourceFrameMaxDimension = clampNumber(Math.round(maxDimension) || this.nativeSourceFrameSize, 512, 8192);
     this.dynamicSourceFrameCaptureSize = this.nativeSourceFrameSize;
   }
 
@@ -7910,13 +7916,26 @@ export class NativeRendererSync {
     };
   }
 
+  /** RENDERSIZE for shaders: the size their picture is seen at (the
+   *  master canvas while Screens stretch the project to another shape). */
+  private shaderRenderSize(): { width: number; height: number } {
+    const out = get(settings)?.output;
+    return stageRenderSize({
+      projectWidth: this.desiredWidth,
+      projectHeight: this.desiredHeight,
+      masterWidth: out?.masterCanvasWidth,
+      masterHeight: out?.masterCanvasHeight,
+      screensActive: screensActive(out?.slices),
+    });
+  }
+
   private useJsCanvasHost(
     src: NonNullable<Layer['source']>,
     outputWidth: number,
     outputHeight: number,
     now: number,
   ): void {
-    const { width, height } = jsCanvasHostSize(outputWidth, outputHeight, this.nativeSourceFrameSize);
+    const { width, height } = jsCanvasHostSize(outputWidth, outputHeight, this.nativeSourceFrameMaxDimension);
     if (!this.jsCanvasHosts.use(src, width, height, now)) return;
     // The host uploads under this source id. Effect routes wait for an
     // uploaded input before they take the layer, so record that frames flow.
@@ -12120,14 +12139,15 @@ export class NativeRendererSync {
             paused: shaderTimeAnchor.paused,
           });
         }
+        const renderSize = this.shaderRenderSize();
         commands.push({
           type: 'update_isf_uniforms',
           shader_id: shaderId,
           time: shaderTime,
           time_delta: shaderDelta,
           frame_index: shaderFrameIndex,
-          render_width: this.desiredWidth || 1920,
-          render_height: this.desiredHeight || 1080,
+          render_width: renderSize.width,
+          render_height: renderSize.height,
           date: [nowDate.getFullYear(), nowDate.getMonth() + 1, nowDate.getDate(), secsSinceMidnight],
           ...audioFields,
           audio_level: audioFields.active ? audioFields.level : 0,

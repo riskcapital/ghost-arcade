@@ -461,8 +461,8 @@ struct RenderState {
     /// Off-screen target for reduced-resolution ISF rendering. Allocated lazily
     /// and only when a quality tier below native is actually in use, so the full
     /// quality path costs nothing extra.
-    native_shader_scale_texture: Option<wgpu::Texture>,
-    native_shader_scale_size: u32,
+    /// One per size in use, with the frame it was last used on.
+    native_shader_scale_targets: HashMap<(u32, u32), (wgpu::Texture, u64)>,
     native_shader_vertex_module: wgpu::ShaderModule,
     native_shader_bind_group_layout: wgpu::BindGroupLayout,
     native_shader_bind_group: wgpu::BindGroup,
@@ -939,6 +939,8 @@ struct App {
     /// keyed like the layer's `audioSource` param); a layer without one reads `audio_visual`.
     audio_visual_sources: HashMap<String, audio_visuals::audio_data::AudioVisualData>,
     isf_multipass_renders: u64,
+    /// Shader layer renders skipped because nothing would see them.
+    isf_idle_layer_skips: u64,
     isf_audio_decode_scratch: Vec<u8>,
     shader_precompile_queue_cap: u32,
     shader_precompile_per_frame: u32,
@@ -1142,6 +1144,7 @@ impl App {
             audio_visual: audio_visuals::audio_data::AudioVisualData::default(),
             audio_visual_sources: HashMap::new(),
             isf_multipass_renders: 0,
+            isf_idle_layer_skips: 0,
             isf_audio_decode_scratch: Vec::new(),
             shader_precompile_queue_cap: 4096,
             shader_precompile_per_frame: 4,

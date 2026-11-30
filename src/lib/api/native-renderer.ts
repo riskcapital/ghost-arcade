@@ -752,6 +752,8 @@ export interface RendererStatus {
   source_preview_slots: number;
   source_preview_dirty: boolean;
   source_frame_size: number;
+  /** Longest side a picture may be stored at (per-source limit or shared slot edge). */
+  source_frame_max_dimension?: number;
   source_frame_format: string;
   source_frame_hdr: boolean;
   source_frame_mip_levels: number;

@@ -29,7 +29,7 @@ fn finish_composite(uv: vec2<f32>, pos: vec2<f32>, extra_split: vec2<f32>) -> ve
   hdr *= P.grade.z * vig;
   var ldr = srgb_encode(tone_map(hdr));
   let n = post_hash(pos, P.finish.z) + post_hash(pos + 17.0, P.finish.z) - 1.0;
-  ldr = clamp(ldr + n * P.finish.y / 255.0, vec3<f32>(0.0), vec3<f32>(1.0));
+  ldr = clamp(ldr + n * P.finish.y / 255.0 * dither_gate(ldr), vec3<f32>(0.0), vec3<f32>(1.0));
   return finish_grade(ldr);
 }
 

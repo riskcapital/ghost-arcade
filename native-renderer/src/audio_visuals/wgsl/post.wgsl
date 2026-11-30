@@ -47,6 +47,12 @@ fn post_hash(p: vec2<f32>, salt: f32) -> f32 {
   return fract((r.x + r.y) * r.x);
 }
 
+// How much of the output dither a pixel takes: none at black, all of it
+// from a few 8-bit steps up.
+fn dither_gate(ldr: vec3<f32>) -> f32 {
+  return smoothstep(0.002, 0.015, max(max(ldr.r, ldr.g), ldr.b));
+}
+
 fn flow_offset(p: vec2<f32>, t: f32) -> vec2<f32> {
   // Cheap smooth swirl field for the feedback smear (no texture reads).
   let a = sin(p.y * 3.1 + t * 0.7) + sin(p.x * 2.3 - t * 0.5) * 0.6;
@@ -192,8 +198,10 @@ fn fs_composite(in: FullOut) -> @location(0) vec4<f32> {
   let contrast = max(P.misc.w, 0.01);
   ldr = clamp((ldr - 0.5) * contrast + 0.5, vec3<f32>(0.0), vec3<f32>(1.0)) * smoothstep(0.0, 0.02, max(max(ldr.r, ldr.g), ldr.b));
   // Triangular dither, one 8-bit step wide, breaks up banding in the glow.
+  // Faded out at black so the cut stays exact 0 (colour and alpha): a dither
+  // after the cut turned black into flickering 1/255 static.
   let n = post_hash(in.position.xy, P.finish.z) + post_hash(in.position.xy + 17.0, P.finish.z) - 1.0;
-  ldr = clamp(ldr + n * P.finish.y / 255.0, vec3<f32>(0.0), vec3<f32>(1.0));
+  ldr = clamp(ldr + n * P.finish.y / 255.0 * dither_gate(ldr), vec3<f32>(0.0), vec3<f32>(1.0));
   let opacity = clamp(P.tint.w, 0.0, 1.0);
   let alpha = clamp(max(max(ldr.r, ldr.g), ldr.b) * 1.5, 0.0, 1.0) * opacity;
   return vec4<f32>(ldr * opacity, alpha);
