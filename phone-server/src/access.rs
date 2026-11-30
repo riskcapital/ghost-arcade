@@ -19,6 +19,20 @@ pub fn is_host_message(kind: &str) -> bool {
 /// What a phone may ask of a presentation being given (Stage Presenter).
 pub const DECK_COMMANDS: &[&str] = &["next", "back", "overview", "pause", "first", "last"];
 
+/// `deckInkStep`: a phone's laser pointer or pen step, as passed on.
+pub fn deck_ink_step(msg: &Map<String, Value>) -> Option<Value> {
+    let op = msg.get("op").and_then(Value::as_str)?;
+    match op {
+        "hide" | "end" | "clear" => Some(serde_json::json!({ "type": "deck_ink", "op": op })),
+        "point" | "start" | "to" => {
+            let coord = |k: &str| msg.get(k).and_then(Value::as_f64).filter(|v| v.is_finite() && (-0.1..=1.1).contains(v));
+            let (x, y) = (coord("x")?, coord("y")?);
+            Some(serde_json::json!({ "type": "deck_ink", "op": op, "x": x, "y": y }))
+        }
+        _ => None,
+    }
+}
+
 /// `deckCommandAllowed`
 pub fn deck_command_allowed(msg: &Map<String, Value>) -> bool {
     msg.get("command").and_then(Value::as_str).is_some_and(|c| DECK_COMMANDS.contains(&c))

@@ -19,7 +19,8 @@
   import SpeakerView from './SpeakerView.svelte';
   import { runDeckPolls, type PollRun } from '../../presenter/deckPolls';
   import { addSlideTime, clockText, paceDelta, paceText, rehearsalSummary, type RehearsalSummary } from '../../presenter/deckRehearsal';
-  import { deckRemotePhone, deckRemoteState, deckRemoteStateOf, setDeckRemoteHandler, type DeckCommand } from '../../presenter/deckRemote';
+  import { deckRemotePhone, deckRemoteState, deckRemoteStateOf, setDeckInkHandler, setDeckRemoteHandler, type DeckCommand } from '../../presenter/deckRemote';
+  import { createInkSender, type DeckInkMode, type DeckInkOp } from '../../presenter/deckInk';
 
   const NEXT = new Set(['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter']);
   const BACK = new Set(['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace']);
@@ -174,6 +175,30 @@
     return () => { offCommand?.(); offClosed?.(); };
   });
 
+  // ── Pointer and pen ──
+  // From the speaker view's mouse or a phone's finger, to every screen and
+  // back to the speaker view. Pages clear a drawing when the slide changes.
+  let inkMode = $state<DeckInkMode>('off');
+  const inkWatchers = new Set<(ops: DeckInkOp[]) => void>();
+  const ink = createInkSender((ops) => {
+    if (layerId) sendDeckMessage(layerId, { ghostDeckInk: ops });
+    for (const show of inkWatchers) show(ops);
+  });
+  function inkFeed(show: (ops: DeckInkOp[]) => void) {
+    inkWatchers.add(show);
+    return () => { inkWatchers.delete(show); };
+  }
+  function setInkMode(mode: DeckInkMode) {
+    if (inkMode === 'point' && mode !== 'point') ink.apply({ op: 'hide' });
+    if (inkMode === 'draw' && mode !== 'draw') ink.apply({ op: 'end' });
+    inkMode = mode;
+  }
+  $effect(() => {
+    if (!layerId) return;
+    setDeckInkHandler((op) => ink.apply(op));
+    return () => setDeckInkHandler(null);
+  });
+
   // A paired phone as the remote: it is told where the talk is, and its
   // next, back and the rest do what the speaker view's buttons do.
   function remoteCommand(command: DeckCommand) {
@@ -210,7 +235,13 @@
     if (!layerId || !deck || typing(event.target) || event.metaKey || event.ctrlKey || event.altKey) return;
     if (compact && !CLICKER.has(event.key)) return;
     let handled = true;
-    if (NEXT.has(event.key)) advanceDeck(layerId, 1);
+    const k = event.key.toLowerCase();
+    if (!compact && k === 'l') setInkMode(inkMode === 'point' ? 'off' : 'point');
+    else if (!compact && k === 'p') setInkMode(inkMode === 'draw' ? 'off' : 'draw');
+    else if (!compact && k === 'e') ink.apply({ op: 'clear' });
+    // Esc puts the pointer or pen away before it ends the show.
+    else if (event.key === 'Escape' && inkMode !== 'off') setInkMode('off');
+    else if (NEXT.has(event.key)) advanceDeck(layerId, 1);
     else if (BACK.has(event.key)) advanceDeck(layerId, -1);
     else if (event.key === 'Home') setDeckStep(layerId, { slide: 0, build: 0 });
     else if (event.key === 'End') setDeckStep(layerId, { slide: deck.slides.length - 1, build: 99 });
@@ -266,6 +297,10 @@
       {pace}
       {rehearsing}
       onrehearse={() => (rehearsing ? finishRehearsal() : startRehearsal())}
+      {inkMode}
+      oninkmode={setInkMode}
+      onink={(op) => ink.apply(op)}
+      {inkFeed}
     />
   </div>
   {#if summary && deck.rehearsal}

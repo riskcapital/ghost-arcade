@@ -315,6 +315,23 @@ describe('paired devices cannot become the host or access other phones', () => {
     } finally { host.ws!.close(); phone.ws!.close(); }
   });
 
+  it('passes a phone’s pointer and pen to the desktop, and nothing else with them', async () => {
+    const host = await openDesktop();
+    const phone = await openSocket(`?pair=${TOKEN}`);
+    try {
+      phone.ws!.send(JSON.stringify({ type: 'deck_ink', op: 'point', x: 0.5, y: 0.25, extra: 'x' }));
+      phone.ws!.send(JSON.stringify({ type: 'deck_ink', op: 'point', x: 'nope', y: 0.2 }));
+      phone.ws!.send(JSON.stringify({ type: 'deck_ink', op: 'point', x: 9, y: 0.2 }));
+      phone.ws!.send(JSON.stringify({ type: 'deck_ink', op: 'erase_disk' }));
+      phone.ws!.send(JSON.stringify({ type: 'deck_ink', op: 'clear', x: 0.1 }));
+      await waitFor(() => host.received!.find((m) => m.type === 'deck_ink' && m.op === 'clear'));
+      expect(host.received!.filter((m) => m.type === 'deck_ink')).toEqual([
+        { type: 'deck_ink', op: 'point', x: 0.5, y: 0.25 },
+        { type: 'deck_ink', op: 'clear' },
+      ]);
+    } finally { host.ws!.close(); phone.ws!.close(); }
+  });
+
   it('only lets phones select sources already advertised by the desktop', async () => {
     const host = await openDesktop(); const phone = await openSocket(`?pair=${TOKEN}`);
     try {

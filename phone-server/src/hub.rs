@@ -1104,6 +1104,14 @@ impl Hub {
                 }
                 self.send_desktop(&json!({ "type": "deck_command", "command": msg.get("command") }));
             }
+            "deck_ink" => {
+                if Some(sender) == self.desktop {
+                    return Ok(());
+                }
+                if let Some(step) = access::deck_ink_step(&msg) {
+                    self.send_desktop(&step);
+                }
+            }
             "shader_library_sync" => {
                 self.shader_library = msg.get("shaders").and_then(Value::as_array).cloned().unwrap_or_default();
                 eprintln!("[*] Shader library updated: {} shaders", self.shader_library.len());

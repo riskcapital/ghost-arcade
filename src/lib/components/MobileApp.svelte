@@ -104,6 +104,9 @@
   function sendDeckCommand(command: DeckCommand) {
     if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'deck_command', command }));
   }
+  function sendDeckInk(op: Record<string, unknown>) {
+    if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ ...op, type: 'deck_ink' }));
+  }
 
   // ─── Light Painting (iPad Apple Pencil) ─────────────────────────
   let paintLayerId: string | null = null;
@@ -4480,7 +4483,7 @@
       </div>
     {:else if mobileMode === 'present'}
       <!-- Stage Presenter: this phone as the talk's remote -->
-      <MobilePresenter talk={deckState} receivedAt={deckStateAt} {connected} send={sendDeckCommand} />
+      <MobilePresenter talk={deckState} receivedAt={deckStateAt} {connected} send={sendDeckCommand} sendInk={sendDeckInk} />
     {:else if mobileMode === 'paint'}
       <!-- Light Painting — full-screen drawing surface w/ Apple Pencil hover crosshair -->
       <div class="paint-mode">

@@ -6,6 +6,7 @@
    */
   import { onDestroy, onMount } from 'svelte';
   import type { DeckCommand, DeckRemoteState } from '../../presenter/deckRemote';
+  import { createInkSender, type DeckInkOp } from '../../presenter/deckInk';
 
   interface Props {
     talk: DeckRemoteState | null;
@@ -13,8 +14,49 @@
     receivedAt: number;
     connected: boolean;
     send: (command: DeckCommand) => void;
+    /** The finger as the laser pointer or the pen. */
+    sendInk: (op: DeckInkOp) => void;
   }
-  let { talk, receivedAt, connected, send }: Props = $props();
+  let { talk, receivedAt, connected, send, sendInk }: Props = $props();
+
+  // ── Pointing and drawing with a finger ──
+  // The notes give way to a pad shaped like the slide: where the finger is
+  // on it is where the pointer is on the audience's screens.
+  let tool = $state<'none' | 'point' | 'draw'>('none');
+  // One message a frame at most, whatever the touch rate.
+  const ink = createInkSender((ops) => { for (const op of ops) sendInk(op); });
+  let touching = false;
+  function padAt(e: PointerEvent) {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
+  }
+  function padDown(e: PointerEvent) {
+    touching = true;
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    const p = padAt(e);
+    ink.apply(tool === 'draw' ? { op: 'start', ...p } : { op: 'point', ...p });
+  }
+  function padMove(e: PointerEvent) {
+    if (!touching) return;
+    const p = padAt(e);
+    ink.apply(tool === 'draw' ? { op: 'to', ...p } : { op: 'point', ...p });
+  }
+  function padUp() {
+    if (!touching) return;
+    touching = false;
+    ink.apply(tool === 'draw' ? { op: 'end' } : { op: 'hide' });
+  }
+  function useTool(next: 'point' | 'draw') {
+    if (tool === 'point') ink.apply({ op: 'hide' });
+    tool = tool === next ? 'none' : next;
+  }
+  let padBox = $state({ w: 300, h: 300 });
+  const pad = $derived.by(() => {
+    const a = talk?.aspect && talk.aspect > 0 ? talk.aspect : 16 / 9;
+    let w = padBox.w, h = w / a;
+    if (h > padBox.h) { h = padBox.h; w = h * a; }
+    return { w: Math.floor(w), h: Math.floor(h) };
+  });
 
   let now = $state(Date.now());
   const tick = setInterval(() => (now = Date.now()), 500);
@@ -87,14 +129,24 @@
     </header>
     <div class="pr-progress" aria-hidden="true"><span style="width:{(talk.at / Math.max(1, talk.total)) * 100}%"></span></div>
 
-    <section class="pr-body" ontouchstart={onTouchStart} ontouchend={onTouchEnd}>
-      <h1 class="pr-title" translate="no">{talk.title || `Slide ${talk.slide}`}</h1>
-      {#if talk.notes}
-        <p class="pr-notes" translate="no">{talk.notes}</p>
-      {:else}
-        <p class="pr-nonotes">No notes for this slide.</p>
-      {/if}
-    </section>
+    {#if tool !== 'none'}
+      <section class="pr-padwrap" bind:clientWidth={padBox.w} bind:clientHeight={padBox.h}>
+        <div class="pr-pad" class:draw={tool === 'draw'} style="width:{pad.w}px;height:{pad.h}px"
+          role="application" aria-label={tool === 'draw' ? 'Draw on the slide' : 'Point at the slide'}
+          onpointerdown={padDown} onpointermove={padMove} onpointerup={padUp} onpointercancel={padUp}>
+          <span>{tool === 'draw' ? 'Draw here: it shows on the slide' : 'Touch and move: the pointer follows'}</span>
+        </div>
+      </section>
+    {:else}
+      <section class="pr-body" ontouchstart={onTouchStart} ontouchend={onTouchEnd}>
+        <h1 class="pr-title" translate="no">{talk.title || `Slide ${talk.slide}`}</h1>
+        {#if talk.notes}
+          <p class="pr-notes" translate="no">{talk.notes}</p>
+        {:else}
+          <p class="pr-nonotes">No notes for this slide.</p>
+        {/if}
+      </section>
+    {/if}
 
     <div class="pr-next-line">
       {#if talk.slide < talk.slides}
@@ -105,9 +157,16 @@
     </div>
 
     <div class="pr-small">
-      <button onclick={() => press('first')}>First</button>
-      <button class:on={talk.overview} onclick={() => press('overview')}>Overview</button>
-      <button onclick={() => press('last')}>Last</button>
+      {#if tool === 'none'}
+        <button onclick={() => press('first')}>First</button>
+        <button class:on={talk.overview} onclick={() => press('overview')}>Overview</button>
+        <button onclick={() => press('last')}>Last</button>
+      {:else}
+        <button onclick={() => (tool = 'none', ink.apply({ op: 'hide' }))}>Notes</button>
+        {#if tool === 'draw'}<button onclick={() => ink.apply({ op: 'clear' })}>Clear</button>{/if}
+      {/if}
+      <button class:on={tool === 'point'} aria-pressed={tool === 'point'} onclick={() => useTool('point')}>Point</button>
+      <button class:on={tool === 'draw'} aria-pressed={tool === 'draw'} onclick={() => useTool('draw')}>Draw</button>
     </div>
     <div class="pr-pads">
       <button class="pr-back" onclick={() => press('back')} disabled={!connected} aria-label="Back">
@@ -153,6 +212,9 @@
   .pr-title { margin: 4px 0 12px; font-size: 22px; line-height: 1.25; font-weight: 650; color: #fff; }
   .pr-notes { margin: 0; font-size: 20px; line-height: 1.5; white-space: pre-wrap; color: #f2efe9; -webkit-user-select: text; user-select: text; }
   .pr-nonotes { margin: 0; font-size: 15px; color: #6f6c66; }
+  .pr-padwrap { flex: 1; min-height: 0; display: grid; place-items: center; }
+  .pr-pad { display: grid; place-items: center; background: #121217; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 6px; touch-action: none; color: #6f6c66; font-size: 13px; text-align: center; padding: 8px; box-sizing: border-box; }
+  .pr-pad.draw { border-color: var(--ga-icon, #5278ff); }
   .pr-next-line { display: flex; gap: 8px; align-items: baseline; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.07); font-size: 14px; min-width: 0; }
   .pr-next-k { color: #8f8c86; flex-shrink: 0; }
   .pr-next-t { color: #d9d6d0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

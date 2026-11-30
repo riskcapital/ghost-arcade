@@ -8,6 +8,7 @@
  */
 import { writable } from 'svelte/store';
 import { plainText } from './deckRich';
+import { parseInkOp, type DeckInkOp } from './deckInk';
 import { deckSteps, stepIndex, stepLabel } from './deckSteps';
 import type { DeckSlide, DeckStep, DeckTimer, PresentationDeck } from './deckTypes';
 
@@ -35,6 +36,8 @@ export interface DeckRemoteState {
   pace: string;
   overview: boolean;
   rehearsing: boolean;
+  /** The slide's shape (width / height), for the phone's pointer pad. */
+  aspect: number;
 }
 
 /** A paired phone is connected (so the speaker view can say it is the remote). */
@@ -55,6 +58,19 @@ export function isDeckCommand(value: unknown): value is DeckCommand {
 export function runDeckRemoteCommand(value: unknown): boolean {
   if (!handler || !isDeckCommand(value)) return false;
   handler(value);
+  return true;
+}
+
+let inkHandler: ((op: DeckInkOp) => void) | null = null;
+/** Present mode takes the phone's pointing and drawing while it runs. */
+export function setDeckInkHandler(next: ((op: DeckInkOp) => void) | null): void {
+  inkHandler = next;
+}
+/** A phone's pointer or pen step. Anything malformed is ignored. */
+export function runDeckRemoteInk(raw: unknown): boolean {
+  const op = parseInkOp(raw);
+  if (!inkHandler || !op) return false;
+  inkHandler(op);
   return true;
 }
 
@@ -88,6 +104,7 @@ export function deckRemoteStateOf(
     nextTitle: slideTitle(deck.slides[step.slide + 1]),
     elapsedMs: Math.max(0, (timer.pausedAt ?? now) - timer.startedAt - timer.pausedMs),
     paused: timer.pausedAt !== null,
+    aspect: deck.aspect.width / Math.max(1, deck.aspect.height),
     ...extra,
   };
 }

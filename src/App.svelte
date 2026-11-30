@@ -84,7 +84,7 @@
   import ShowFromAudioModal from './lib/components/ShowFromAudioModal.svelte';
   import DeckEditor from './lib/components/presenter/DeckEditor.svelte';
   import DeckPresentMode from './lib/components/presenter/DeckPresentMode.svelte';
-  import { deckRemotePhone, deckRemoteState, runDeckRemoteCommand } from './lib/presenter/deckRemote';
+  import { deckRemotePhone, deckRemoteState, runDeckRemoteCommand, runDeckRemoteInk } from './lib/presenter/deckRemote';
   import SurfaceLinkModal from './lib/components/SurfaceLinkModal.svelte';
   import { pickSongForShow } from './lib/show/showFromAudio';
   import SettingsPanel from './lib/components/SettingsPanel.svelte';
@@ -5169,6 +5169,10 @@
       case 'deck_command':
         // A paired phone running the talk (Stage Presenter): next, back and the like.
         runDeckRemoteCommand((msg as { command?: unknown }).command);
+        break;
+      case 'deck_ink':
+        // Its finger as the laser pointer or the pen.
+        runDeckRemoteInk(msg);
         break;
 
       case 'set_output_freeze': {

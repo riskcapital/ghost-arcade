@@ -13,6 +13,16 @@ const DECK_COMMANDS = new Set(['next', 'back', 'overview', 'pause', 'first', 'la
 function deckCommandAllowed(msg) {
   return typeof msg.command === 'string' && DECK_COMMANDS.has(msg.command);
 }
+// A phone's finger as the talk's laser pointer or pen: one step, in slide units.
+const DECK_INK_OPS = new Set(['point', 'hide', 'start', 'to', 'end', 'clear']);
+const DECK_INK_PLACED = new Set(['point', 'start', 'to']);
+/** The step as passed on, or null when it is not one. */
+function deckInkStep(msg) {
+  if (typeof msg.op !== 'string' || !DECK_INK_OPS.has(msg.op)) return null;
+  if (!DECK_INK_PLACED.has(msg.op)) return { type: 'deck_ink', op: msg.op };
+  const ok = (v) => typeof v === 'number' && Number.isFinite(v) && v >= -0.1 && v <= 1.1;
+  return ok(msg.x) && ok(msg.y) ? { type: 'deck_ink', op: msg.op, x: msg.x, y: msg.y } : null;
+}
 const BUNDLED_SHADER = /^(\.?\/)?ISF\/([^/\\?#:]+\/)*[^/\\?#:]+\.fs$/;
 function isLoopback(address) {
   return address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1';
@@ -125,4 +135,4 @@ function describeClient(raw) {
   const client = { app: part(raw.app), version: part(raw.version), build: part(raw.build), name: part(raw.name) };
   return client.app || client.version ? client : null;
 }
-module.exports = { HOST_MESSAGES, authorizedHost, isLoopback, permittedSource, scanMessageAllowed, scanMessageEnds, depthMessageAllowed, depthMessageEnds, diagnosticsMessageAllowed, calibrationChunkAllowed, describeClient, deckCommandAllowed };
+module.exports = { HOST_MESSAGES, authorizedHost, isLoopback, permittedSource, scanMessageAllowed, scanMessageEnds, depthMessageAllowed, depthMessageEnds, diagnosticsMessageAllowed, calibrationChunkAllowed, describeClient, deckCommandAllowed, deckInkStep };

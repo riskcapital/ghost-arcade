@@ -85,6 +85,7 @@ html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:t
 .r-caption{font-weight:600;letter-spacing:.16em;text-transform:uppercase}
 .grad{-webkit-background-clip:text;background-clip:text;color:transparent!important}
 .rb{font-weight:bolder}.ri{font-style:italic}
+.ink{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:40;overflow:visible}
 .shape-el svg.shape{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
 .shape-text{position:relative;margin:auto;padding:0 6%;text-align:center;line-height:1.25;white-space:pre-wrap}
 .grad .rh{-webkit-text-fill-color:currentColor}
@@ -414,6 +415,76 @@ const PAGE_SCRIPT = String.raw`(function () {
     }
     svg.style.opacity = el.opacity == null ? 1 : el.opacity;
     node.insertBefore(svg, node.firstChild);
+  }
+
+  // ── Ink: the laser pointer and the pen ────────────────────────────────
+  // Over the whole slide, in slide units, so every screen of a stage shows
+  // its part. A drawing lasts until the slide changes or it is cleared.
+  var INK = { svg: null, strokes: null, trail: null, halo: null, dot: null, live: null, trailPts: [], slide: -1, pointAt: 0 };
+  function inkLayer() {
+    if (!INK.svg) {
+      var s = svgEl('svg', { class: 'ink', preserveAspectRatio: 'none' });
+      var f = svgEl('filter', { id: 'ink-glow', x: '-100%', y: '-100%', width: '300%', height: '300%' }, svgEl('defs', {}, s));
+      svgEl('feGaussianBlur', { stdDeviation: '0.7' }, f);
+      INK.strokes = svgEl('g', { fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, s);
+      INK.trail = svgEl('polyline', { fill: 'none', 'stroke-width': 0.9, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', opacity: 0.5, filter: 'url(#ink-glow)' }, s);
+      INK.halo = svgEl('circle', { r: 2.6, opacity: 0.7, filter: 'url(#ink-glow)' }, s);
+      INK.dot = svgEl('circle', { r: 0.85, fill: '#ffffff' }, s);
+      INK.halo.style.display = 'none';
+      INK.dot.style.display = 'none';
+      INK.svg = s;
+    }
+    // Kept on top, at the slide's current shape and color.
+    if (INK.svg.parentNode !== stage || stage.lastChild !== INK.svg) stage.appendChild(INK.svg);
+    INK.svg.setAttribute('viewBox', '0 0 ' + (aspect * 100) + ' 100');
+    INK.trail.setAttribute('stroke', accent);
+    INK.halo.setAttribute('fill', accent);
+    return INK.svg;
+  }
+  function inkClear() {
+    if (INK.strokes) while (INK.strokes.firstChild) INK.strokes.firstChild.remove();
+    INK.live = null;
+  }
+  function inkOp(o) {
+    if (!o || typeof o !== 'object' || THUMB) return;
+    inkLayer();
+    // A drawing belongs to the slide it was made on.
+    if (shown.slide !== INK.slide) { INK.slide = shown.slide; inkClear(); }
+    var x = (+o.x || 0) * aspect * 100, y = (+o.y || 0) * 100;
+    if (o.op === 'point') {
+      INK.halo.style.display = INK.dot.style.display = '';
+      INK.halo.setAttribute('cx', x); INK.halo.setAttribute('cy', y);
+      INK.dot.setAttribute('cx', x); INK.dot.setAttribute('cy', y);
+      INK.trailPts.push({ x: x, y: y, t: performance.now() });
+      INK.pointAt = performance.now();
+    } else if (o.op === 'hide') {
+      INK.halo.style.display = INK.dot.style.display = 'none';
+      INK.trailPts = [];
+      INK.trail.setAttribute('points', '');
+    } else if (o.op === 'start') {
+      // A bright pen with a soft dark edge reads on any slide, light or dark,
+      // and over the brand's own colors.
+      var d0 = 'M' + x + ' ' + y + ' l0.01 0';
+      var under = svgEl('path', { d: d0, stroke: 'rgba(0,0,0,0.35)', 'stroke-width': 1.3 }, INK.strokes);
+      var path = svgEl('path', { d: d0, stroke: '#ffd23f', 'stroke-width': 0.7 }, INK.strokes);
+      INK.live = { el: path, under: under, d: d0 };
+    } else if (o.op === 'to' && INK.live) {
+      INK.live.d += ' L' + x + ' ' + y;
+      INK.live.el.setAttribute('d', INK.live.d);
+      INK.live.under.setAttribute('d', INK.live.d);
+    } else if (o.op === 'end') {
+      INK.live = null;
+    } else if (o.op === 'clear') {
+      inkClear();
+    }
+  }
+  function inkFrame(now) {
+    if (!INK.svg) return;
+    // A new slide starts clean.
+    if (shown.slide !== INK.slide) { INK.slide = shown.slide; inkClear(); }
+    if (!INK.trailPts.length) return;
+    INK.trailPts = INK.trailPts.filter(function (p) { return now - p.t < 240; });
+    INK.trail.setAttribute('points', INK.trailPts.map(function (p) { return p.x + ',' + p.y; }).join(' '));
   }
 
   // ── Charts ────────────────────────────────────────────────────────────
@@ -1031,6 +1102,7 @@ const PAGE_SCRIPT = String.raw`(function () {
       shown = { slide: -1, build: -1 };
       wanted.instant = true;
     }
+    if (Array.isArray(data.ghostDeckInk)) data.ghostDeckInk.forEach(inkOp);
     if (data.ghostDeckPoll && typeof data.ghostDeckPoll === 'object') {
       var pm = data.ghostDeckPoll;
       var pid = String(pm.id || '');
@@ -1353,6 +1425,7 @@ const PAGE_SCRIPT = String.raw`(function () {
         if (t !== m.lastT) { m.pic.style.transform = t; m.lastT = t; }
       });
     }
+    inkFrame(performance.now());
     // A thumbnail is a still: a few frames to lay it out, then it stops.
     if (THUMB && ++thumbFrames > 3) return;
     requestAnimationFrame(frame);

@@ -12,6 +12,7 @@
   import { slideThumbPage } from '../../presenter/deckThumbs';
   import { deckSteps, nextStep, stepIndex, stepLabel } from '../../presenter/deckSteps';
   import type { DeckStep, DeckTimer, PresentationDeck } from '../../presenter/deckTypes';
+  import type { DeckInkMode, DeckInkOp } from '../../presenter/deckInk';
 
   interface Props {
     deck: PresentationDeck;
@@ -34,8 +35,14 @@
     /** A rehearsal is being timed; the button starts or finishes one. */
     rehearsing?: boolean;
     onrehearse?: () => void;
+    /** The laser pointer and the pen, drawn over "Now" and shown to the audience. */
+    inkMode?: DeckInkMode;
+    oninkmode?: (mode: DeckInkMode) => void;
+    onink?: (op: DeckInkOp) => void;
+    /** Ink from anywhere (a phone too), to show on "Now". */
+    inkFeed?: (show: (ops: DeckInkOp[]) => void) => () => void;
   }
-  let { deck, step, timer, screens = '', onnext, onback, onstop, onpause, onreset, onminimize, onedit, overview = false, onoverview, pace = '', rehearsing = false, onrehearse }: Props = $props();
+  let { deck, step, timer, screens = '', onnext, onback, onstop, onpause, onreset, onminimize, onedit, overview = false, onoverview, pace = '', rehearsing = false, onrehearse, inkMode = 'off', oninkmode, onink, inkFeed }: Props = $props();
 
   let fontsReady = $state(false);
   let now = $state(Date.now());
@@ -65,6 +72,38 @@
     if (!loaded || !frame) return;
     frame.contentWindow?.postMessage({ ghostDeck: { slide: step.slide, build: step.build } }, '*');
   });
+
+  // ── Pointer and pen over "Now" ──
+  $effect(() => {
+    if (!inkFeed) return;
+    return inkFeed((ops) => { if (loaded) frame?.contentWindow?.postMessage({ ghostDeckInk: ops }, '*'); });
+  });
+  let pressing = false;
+  function inkAt(e: PointerEvent) {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
+  }
+  function inkMove(e: PointerEvent) {
+    if (!onink) return;
+    const p = inkAt(e);
+    if (inkMode === 'point') onink({ op: 'point', ...p });
+    else if (inkMode === 'draw' && pressing) onink({ op: 'to', ...p });
+  }
+  function inkDown(e: PointerEvent) {
+    if (inkMode !== 'draw' || !onink || e.button !== 0) return;
+    pressing = true;
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    onink({ op: 'start', ...inkAt(e) });
+  }
+  function inkUp(e: PointerEvent) {
+    if (!pressing) return;
+    pressing = false;
+    try { (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId); } catch { /* already */ }
+    onink?.({ op: 'end' });
+  }
+  function inkLeave() {
+    if (inkMode === 'point') onink?.({ op: 'hide' });
+  }
 
   const steps = $derived(deckSteps(deck));
   const at = $derived(stepIndex(deck, step));
@@ -109,11 +148,25 @@
 
   <div class="sv-main">
     <section class="sv-now">
-      <span class="sv-label">Now</span>
+      <div class="sv-now-head">
+        <span class="sv-label">Now</span>
+        <span class="sv-gap"></span>
+        {#if oninkmode}
+          <span class="sv-tools" role="group" aria-label="Point and draw">
+            <button class="dk-btn" class:on={inkMode === 'point'} aria-pressed={inkMode === 'point'} onclick={() => oninkmode(inkMode === 'point' ? 'off' : 'point')} title="L: a laser pointer on the audience's screens. Move the mouse over this slide.">Pointer</button>
+            <button class="dk-btn" class:on={inkMode === 'draw'} aria-pressed={inkMode === 'draw'} onclick={() => oninkmode(inkMode === 'draw' ? 'off' : 'draw')} title="P: draw on this slide for the audience. It clears when the slide changes.">Pen</button>
+            <button class="dk-btn" onclick={() => onink?.({ op: 'clear' })} title="E: clear the drawing">Clear</button>
+          </span>
+        {/if}
+      </div>
       <div class="sv-frame" style="aspect-ratio:{aspect}">
         {#key page}
           <iframe bind:this={frame} title="Current slide" sandbox="allow-scripts" srcdoc={page} tabindex="-1" onload={() => (loaded = true)}></iframe>
         {/key}
+        {#if inkMode !== 'off'}
+          <div class="sv-ink" class:draw={inkMode === 'draw'} role="application" aria-label={inkMode === 'draw' ? 'Draw on the slide' : 'Point at the slide'}
+            onpointermove={inkMove} onpointerdown={inkDown} onpointerup={inkUp} onpointercancel={inkUp} onpointerleave={inkLeave}></div>
+        {/if}
       </div>
       <div class="sv-moves">
         <button class="sv-move" onclick={onback} disabled={at <= 0} aria-label="Back">
@@ -173,6 +226,10 @@
   .sv-frame { --mh: 62vh; position: relative; width: min(100%, calc(var(--mh) * var(--ar))); max-height: var(--mh); overflow: hidden; background: #000; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 4px; }
   .sv-frame.small { --mh: 30vh; }
   .sv-frame iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none; }
+  .sv-now-head { display: flex; align-items: center; gap: 8px; }
+  .sv-tools { display: inline-flex; gap: 6px; }
+  .sv-ink { position: absolute; inset: 0; cursor: none; touch-action: none; }
+  .sv-ink.draw { cursor: crosshair; }
   .sv-end { position: absolute; inset: 0; display: grid; place-items: center; color: #8f8c86; }
   .sv-moves { display: flex; align-items: center; gap: 12px; }
   .sv-step { flex: 1; text-align: center; color: #8f8c86; font-variant-numeric: tabular-nums; }

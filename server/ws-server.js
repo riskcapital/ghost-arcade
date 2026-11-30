@@ -31,7 +31,7 @@ const {
   pairingTokenMatches,
   presentedPairingToken,
 } = require('./pairing.cjs');
-const { HOST_MESSAGES, authorizedHost, permittedSource, scanMessageAllowed, scanMessageEnds, depthMessageAllowed, depthMessageEnds, diagnosticsMessageAllowed, calibrationChunkAllowed, describeClient, deckCommandAllowed } = require('./remote-access.cjs');
+const { HOST_MESSAGES, authorizedHost, permittedSource, scanMessageAllowed, scanMessageEnds, depthMessageAllowed, depthMessageEnds, diagnosticsMessageAllowed, calibrationChunkAllowed, describeClient, deckCommandAllowed, deckInkStep } = require('./remote-access.cjs');
 const { writeFileAtomicSync } = require('../electron/atomic-write.cjs');
 
 // Shader library directory - in packaged Electron, extraResources land in resources/
@@ -1175,6 +1175,12 @@ function handleMessage(sender, msg) {
       if (sender === desktopClient || !deckCommandAllowed(msg)) break;
       sendDesktop({ type: 'deck_command', command: msg.command });
       break;
+    case 'deck_ink': {
+      if (sender === desktopClient) break;
+      const step = deckInkStep(msg);
+      if (step) sendDesktop(step);
+      break;
+    }
 
     // ═══ Shader library sync (desktop MediaTray → mobile) ═══
     // Sent by the desktop whenever its MediaTray shader list changes so
