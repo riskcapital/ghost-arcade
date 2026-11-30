@@ -57,3 +57,28 @@ describe('painting document', () => {
     for (const b of BRUSHES) expect(['normal', 'add', 'erase']).toContain(b.blend);
   });
 });
+
+import { quickShape } from './quickShape';
+describe('quick shape (hold at the end)', () => {
+  const W = 1000, H = 500;
+  const at = (x: number, y: number, i: number) => ({ x: x / W, y: y / H, p: 0.5, alt: 1.5, az: 0, t: i * 8 });
+  it('a wobbly line becomes straight between its ends', () => {
+    const s = Array.from({ length: 40 }, (_, i) => at(100 + i * 10, 200 + Math.sin(i) * 4, i));
+    const q = quickShape(s, W, H)!;
+    expect(q.kind).toBe('line');
+    expect(q.samples[0].x * W).toBeCloseTo(100, 3);
+    expect(q.samples[q.samples.length - 1].x * W).toBeCloseTo(490, 3);
+    expect(q.samples.every((p) => Math.abs(p.y * H - (200 + ((p.x * W - 100) / 390) * (200 + Math.sin(39) * 4 - 200))) < 0.01)).toBe(true);
+  });
+  it('a rough loop becomes an ellipse', () => {
+    const s = Array.from({ length: 60 }, (_, i) => { const a = (i / 59) * Math.PI * 2; return at(500 + Math.cos(a) * (200 + (i % 3) * 3), 250 + Math.sin(a) * (100 + (i % 2) * 3), i); });
+    const q = quickShape(s, W, H)!;
+    expect(q.kind).toBe('ellipse');
+    const xs = q.samples.map((p) => p.x * W);
+    expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(395);
+  });
+  it('a scribble stays a scribble', () => {
+    const s = Array.from({ length: 40 }, (_, i) => at(100 + i * 10, 200 + (i % 2) * 80, i));
+    expect(quickShape(s, W, H)).toBeNull();
+  });
+});

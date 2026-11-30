@@ -27,7 +27,25 @@ export type Stroke = {
   beats: number;
   /** Stable random seed (grain, glitter). */
   seed: number;
+  /** Painted with symmetry about the painting's centre: mirrored, turned n times, or both. */
+  sym?: Symmetry;
 };
+
+export type Symmetry = { kind: 'mirror' | 'radial' | 'kaleido'; n: number };
+export const SYMMETRIES: readonly (Symmetry | null)[] = [null, { kind: 'mirror', n: 2 }, { kind: 'radial', n: 4 }, { kind: 'radial', n: 6 }, { kind: 'radial', n: 8 }, { kind: 'kaleido', n: 6 }];
+
+/** The 2 × 2 matrices (a, b, c, d: x' = a·x + b·y, y' = c·x + d·y) a symmetry draws a stroke with, the stroke itself first. */
+export function symmetryMatrices(sym: Symmetry | undefined): [number, number, number, number][] {
+  if (!sym) return [[1, 0, 0, 1]];
+  if (sym.kind === 'mirror') return [[1, 0, 0, 1], [-1, 0, 0, 1]];
+  const out: [number, number, number, number][] = [];
+  for (let k = 0; k < sym.n; k++) {
+    const a = (k / sym.n) * Math.PI * 2, c = Math.cos(a), s = Math.sin(a);
+    out.push([c, -s, s, c]);
+    if (sym.kind === 'kaleido') out.push([-c, -s, -s, c]); // the turn, mirrored across its own axis
+  }
+  return out;
+}
 
 export type PaintLayer = { id: string; name: string; visible: boolean; opacity: number; blend: LayerBlend; strokes: Stroke[] };
 
@@ -80,6 +98,7 @@ export function normalizeStroke(v: unknown): Stroke | null {
     size: num(v.size, 0.5, PAINT_CAPS.sizeMax, 12), opacity: num(v.opacity, 0, 1, 1), samples,
     anim: (STROKE_ANIMS as readonly unknown[]).includes(v.anim) ? (v.anim as StrokeAnim) : 'none',
     beats: num(v.beats, 0.25, 64, 4), seed: Math.round(num(v.seed, 0, 1e6, 0)),
+    ...(isObj(v.sym) && ['mirror', 'radial', 'kaleido'].includes(v.sym.kind as string) ? { sym: { kind: v.sym.kind as Symmetry['kind'], n: Math.round(num(v.sym.n, 2, 16, 6)) } } : {}),
   };
 }
 

@@ -9,7 +9,7 @@
  * a cache; when nothing moves and nothing changed, the cache is drawn as it is.
  */
 import { brushById, type BrushDef } from './brushes';
-import { docAnimates, type PaintDoc, type PaintLayer, type Stroke, type StrokeAnim } from './paintDoc';
+import { docAnimates, symmetryMatrices, type PaintDoc, type PaintLayer, type Stroke, type StrokeAnim } from './paintDoc';
 import { buildStamps, STAMP_FLOATS } from './strokeBuilder';
 
 /** Painting px → target px: scale, turn (rad) about the painting's origin, then move. */
@@ -22,7 +22,7 @@ const VERT_FLOATS = 2 + 2 + 7; // centre, corner, size angle alpha u rnd soft hu
 const STAMP_VS = `precision highp float; precision highp int;
 attribute vec2 centre; attribute vec2 corner; attribute float size; attribute float angle; attribute float alpha;
 attribute float u; attribute float rnd; attribute float soft; attribute float hue;
-uniform vec4 view; uniform vec2 target; uniform float aspect; uniform int anim; uniform float phase; uniform float time;
+uniform vec4 view; uniform vec2 target; uniform float aspect; uniform vec4 symM; uniform vec2 symC; uniform int anim; uniform float phase; uniform float time;
 varying vec2 local; varying vec2 world; varying float vAlpha; varying float vU; varying float vRnd; varying float vSoft; varying float vHue;
 void main(){
   vec2 c=centre;
@@ -30,6 +30,7 @@ void main(){
   float ca=cos(angle), sa=sin(angle);
   vec2 k=corner*vec2(1.0,aspect)*size*0.5;
   vec2 p=c+vec2(k.x*ca-k.y*sa,k.x*sa+k.y*ca);
+  p=symC+mat2(symM.x,symM.z,symM.y,symM.w)*(p-symC);
   float cr=cos(view.y), sr=sin(view.y);
   vec2 t=vec2(p.x*cr-p.y*sr,p.x*sr+p.y*cr)*view.x+view.zw;
   gl_Position=vec4(t.x/target.x*2.0-1.0,1.0-t.y/target.y*2.0,0.0,1.0);
@@ -74,8 +75,9 @@ void main(){
   gl_FragColor=vec4(col*a,a);
 }`;
 
-const PAPER_VS = `attribute vec2 pos; uniform vec2 target; void main(){gl_Position=vec4(pos.x/target.x*2.0-1.0,1.0-pos.y/target.y*2.0,0.0,1.0);}`;
-const PAPER_FS = `precision mediump float; uniform vec4 paper; void main(){gl_FragColor=paper;}`;
+const PAPER_VS = `precision highp float; attribute vec2 pos; uniform vec2 target; void main(){gl_Position=vec4(pos.x/target.x*2.0-1.0,1.0-pos.y/target.y*2.0,0.0,1.0);}`;
+const PAPER_FS = `precision highp float; uniform vec4 paper; uniform sampler2D tex; uniform vec2 target; uniform int withTex;
+void main(){ if(withTex==1){ gl_FragColor=texture2D(tex,gl_FragCoord.xy/target); } else { gl_FragColor=paper; } }`;
 const QUAD_VS = `attribute vec2 pos; varying vec2 uv; void main(){uv=pos*0.5+0.5;gl_Position=vec4(pos,0.0,1.0);}`;
 const QUAD_FS = `precision mediump float; varying vec2 uv; uniform sampler2D tex; uniform float opacity; void main(){gl_FragColor=texture2D(tex,uv)*opacity;}`;
 
@@ -122,7 +124,7 @@ export class BrushRenderer {
     this.paperProgram = this.program(PAPER_VS, PAPER_FS);
     this.paperBuffer = gl.createBuffer()!;
     for (const n of ['centre', 'corner', 'size', 'angle', 'alpha', 'u', 'rnd', 'soft', 'hue']) this.sa[n] = gl.getAttribLocation(this.stamp, n);
-    for (const n of ['view', 'target', 'aspect', 'anim', 'phase', 'time', 'color', 'shape', 'seed', 'erase']) this.su[n] = gl.getUniformLocation(this.stamp, n);
+    for (const n of ['symM', 'symC', 'view', 'target', 'aspect', 'anim', 'phase', 'time', 'color', 'shape', 'seed', 'erase']) this.su[n] = gl.getUniformLocation(this.stamp, n);
     for (const n of ['tex', 'opacity']) this.qu[n] = gl.getUniformLocation(this.quad, n);
     this.quadBuffer = gl.createBuffer()!;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quadBuffer);
@@ -239,7 +241,11 @@ export class BrushRenderer {
       if (brush.blend === 'erase') gl.blendFuncSeparate(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
       else if (brush.blend === 'add') gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       else gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      gl.drawElements(gl.TRIANGLES, b.stamps * 6, this.uint ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, 0);
+      gl.uniform2f(su.symC, o.doc.width / 2, o.doc.height / 2);
+      for (const m of symmetryMatrices(stroke.sym)) {
+        gl.uniform4f(su.symM, m[0], m[1], m[2], m[3]);
+        gl.drawElements(gl.TRIANGLES, b.stamps * 6, this.uint ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, 0);
+      }
     }
     for (const n of Object.keys(sa)) if (sa[n] >= 0) gl.disableVertexAttribArray(sa[n]);
   }
@@ -260,7 +266,7 @@ export class BrushRenderer {
   }
 
   /** The painting's rectangle, where the view puts it, in its paper colour (black: no light). */
-  private drawPaper(o: RenderOptions) {
+  private drawPaper(o: RenderOptions, tex: WebGLTexture | null = null) {
     const gl = this.gl, v = o.view, c = Math.cos(v.rotate), s = Math.sin(v.rotate);
     const at = (x: number, y: number) => [(x * c - y * s) * v.scale + v.tx, (x * s + y * c) * v.scale + v.ty];
     const { width: w, height: h } = o.doc;
@@ -273,7 +279,14 @@ export class BrushRenderer {
     gl.uniform2f(gl.getUniformLocation(this.paperProgram, 'target'), o.width, o.height);
     const [r, g, b, a] = o.doc.background;
     gl.uniform4f(gl.getUniformLocation(this.paperProgram, 'paper'), r * a, g * a, b * a, 1);
-    gl.disable(gl.BLEND);
+    gl.uniform1i(gl.getUniformLocation(this.paperProgram, 'withTex'), tex ? 1 : 0);
+    if (tex) {
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.uniform1i(gl.getUniformLocation(this.paperProgram, 'tex'), 0);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    } else gl.disable(gl.BLEND);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.disableVertexAttribArray(loc);
   }
@@ -319,7 +332,9 @@ export class BrushRenderer {
     }
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    this.blit(this.cache.tex, 1);
+    // In the studio the painting shows only on its paper (mirrored copies stop at its edge).
+    if (o.surround) this.drawPaper(o, this.cache.tex);
+    else this.blit(this.cache.tex, 1);
     gl.disable(gl.BLEND);
     return moving;
   }

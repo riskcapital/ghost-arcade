@@ -191,3 +191,7 @@
 .layer-list .lcontrols { width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .layer-list .lcontrols input { flex: 1 1 100%; min-width: 0; height: 44px; accent-color: var(--ga-coral-400, #ff7759); }
 .layer-list .lcontrols select { flex: 1; height: 44px; border-radius: 9px; border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13)); background: var(--ga-slot, #060504); color: inherit; font: inherit; font-size: 13px; padding: 0 6px; }
+
+.sym-guides { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.sym-guides line { stroke: rgba(82, 120, 255, 0.55); stroke-width: 1; stroke-dasharray: 6 6; }
+.snap-badge { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); padding: 6px 12px; border-radius: 10px; background: rgba(255, 119, 89, 0.92); color: #200e0a; font-size: 13px; font-weight: 700; pointer-events: none; }

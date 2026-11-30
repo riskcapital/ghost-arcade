@@ -9,7 +9,8 @@
   import Icon from '../StudioIcon.svelte';
   import { BRUSHES, BRUSH_GROUPS, brushById, type BrushGroup } from '../../../mobile/studio/pro/paint/brushes';
   import { BrushRenderer, type PaintView } from '../../../mobile/studio/pro/paint/brushRenderer';
-  import { newLayer, newPaintDoc, paintId, PAINT_CAPS, STROKE_ANIMS, type LayerBlend, type PaintDoc, type PaintSample, type Stroke, type StrokeAnim } from '../../../mobile/studio/pro/paint/paintDoc';
+  import { moveLineEnd, quickShape } from '../../../mobile/studio/pro/paint/quickShape';
+  import { newLayer, newPaintDoc, paintId, PAINT_CAPS, STROKE_ANIMS, SYMMETRIES, symmetryMatrices, type Symmetry, type LayerBlend, type PaintDoc, type PaintSample, type Stroke, type StrokeAnim } from '../../../mobile/studio/pro/paint/paintDoc';
   import { deletePainting, listPaintings, loadPainting, savePainting, type PaintingInfo } from '../../../mobile/studio/pro/paint/paintStore';
   import './proPaint.css';
 
@@ -75,6 +76,14 @@
   let tray = $state<'brushes' | 'color' | 'layers' | 'animate' | null>(null);
   let activeLayer = $state('');
   let fingerDraws = $state(true);
+  /** Symmetry for new strokes (mirror, radial, kaleidoscope) about the painting's centre. */
+  let symIndex = $state(0);
+  const sym = $derived(SYMMETRIES[symIndex] ?? null);
+  const symName = (x: Symmetry | null) => (!x ? 'Off' : x.kind === 'mirror' ? 'Mirror' : x.kind === 'radial' ? `${x.n} way` : `Kaleido ${x.n}`);
+  /** The QuickShape the live stroke snapped to, shown as a badge. */
+  let snapped = $state<'line' | 'ellipse' | null>(null);
+  let holdTimer: ReturnType<typeof setTimeout> | undefined;
+  let holdAt = { x: 0, y: 0 };
 
   const SWATCHES = ['#ffffff', '#ff7759', '#ff3b6b', '#ff4fd8', '#b388f5', '#5278ff', '#18c9ff', '#46d18a', '#c8ff4f', '#ffe14f', '#f0a640', '#000000'];
   const hex = (c: [number, number, number]) => '#' + c.map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('');
@@ -239,16 +248,34 @@
     const layer = doc.layers[layerIndex];
     if (!layer.visible) editLayer(layer.id, { visible: true }, false);
     strokeT0 = e.timeStamp;
-    live = { layerId: layer.id, stroke: { id: paintId('stroke'), brush: brushId, color: [...color], size, opacity, samples: [sampleOf(e, strokeT0)], anim, beats, seed: Math.floor(Math.random() * 1e6) } };
+    live = { layerId: layer.id, stroke: { id: paintId('stroke'), brush: brushId, color: [...color], size, opacity, samples: [sampleOf(e, strokeT0)], anim, beats, seed: Math.floor(Math.random() * 1e6), ...(sym ? { sym } : {}) } };
+    snapped = null;
     tray = null;
+  }
+  /** Held still for a moment: the stroke becomes a straight line or an ellipse, when it is near one. */
+  function armHold(e: PointerEvent) {
+    const p = local(e);
+    if (Math.hypot(p.x - holdAt.x, p.y - holdAt.y) < 4 * dpr) return;
+    holdAt = p;
+    clearTimeout(holdTimer);
+    holdTimer = setTimeout(() => {
+      if (!live || snapped || !doc) return;
+      const q = quickShape(live.stroke.samples, doc.width, doc.height);
+      if (q) { live.stroke.samples = q.samples; snapped = q.kind; }
+    }, 600);
   }
   function extendStroke(e: PointerEvent) {
     if (!live) return;
+    if (snapped === 'line') { live.stroke.samples = moveLineEnd(live.stroke.samples, sampleOf(e, strokeT0)); return; }
+    if (snapped === 'ellipse') return;
+    armHold(e);
     const list = (e as PointerEvent & { getCoalescedEvents?: () => PointerEvent[] }).getCoalescedEvents?.() ?? [];
     for (const c of list.length ? list : [e]) live.stroke.samples.push(sampleOf(c, strokeT0));
     if (live.stroke.samples.length > PAINT_CAPS.samplesPerStroke) endStroke();
   }
   function endStroke() {
+    clearTimeout(holdTimer);
+    snapped = null;
     if (!live || !doc) { live = null; return; }
     const { layerId, stroke } = live;
     live = null;
@@ -443,7 +470,21 @@
         {#if failed}<p class="paint-failed">{failed}</p>{/if}
         <div class="paint-hud"><span>{strokeCount} strokes</span><span>{Math.round(view.scale * 100 / dpr)}%</span>{#if Math.abs(view.rotate) > 0.001}<span>{Math.round((view.rotate * 180) / Math.PI)}°</span>{/if}
           <button class="pt-mini" onclick={fit}>Fit</button>
-          <button class="pt-mini" class:on={fingerDraws} aria-pressed={fingerDraws} onclick={() => (fingerDraws = !fingerDraws)}>Finger paints</button></div>
+          <button class="pt-mini" class:on={fingerDraws} aria-pressed={fingerDraws} onclick={() => (fingerDraws = !fingerDraws)}>Finger paints</button>
+          <button class="pt-mini" class:on={!!sym} onclick={() => (symIndex = (symIndex + 1) % SYMMETRIES.length)} aria-label={`Symmetry: ${symName(sym)}`}>Symmetry: {symName(sym)}</button></div>
+        {#if sym && doc}
+          <svg class="sym-guides" aria-hidden="true">
+            {#each symmetryMatrices(sym) as m, i (i)}
+              {@const c = { x: doc.width / 2, y: doc.height / 2 }}
+              {@const r = Math.hypot(doc.width, doc.height) / 2}
+              {@const dir = { x: m[1] * -1, y: m[3] * -1 }}
+              {@const end = { x: c.x + dir.x * r, y: c.y + dir.y * r }}
+              {@const s = (q: { x: number; y: number }) => { const cr = Math.cos(view.rotate), sr = Math.sin(view.rotate); return { x: ((q.x * cr - q.y * sr) * view.scale + view.tx) / dpr, y: ((q.x * sr + q.y * cr) * view.scale + view.ty) / dpr }; }}
+              <line x1={s(c).x} y1={s(c).y} x2={s(end).x} y2={s(end).y} />
+            {/each}
+          </svg>
+        {/if}
+        {#if snapped}<span class="snap-badge">{snapped === 'line' ? 'Line' : 'Ellipse'}</span>{/if}
       </div>
 
       {#if tray === 'brushes'}
