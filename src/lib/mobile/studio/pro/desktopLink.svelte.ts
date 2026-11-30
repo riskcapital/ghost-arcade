@@ -7,7 +7,9 @@
 import { rememberedDesktopSocket } from '../companionLink';
 import { PAIRING_RESET_CLOSE_CODE, rememberPairingToken, withPairingToken } from '../../../remote/remotePairing';
 import type { LinkTarget } from './desktopLink';
-import { diffMessages, readDesktopLayer, type DesktopWarpLayer } from './desktopWarp';
+import { CORNERS, diffMessages, readDesktopLayer, type DesktopWarpLayer, type Handle } from './desktopWarp';
+
+export type DeskTool = 'points' | 'warp' | 'curves' | 'mask';
 
 export type LinkState = 'off' | 'connecting' | 'linked' | 'lost';
 export type DesktopLayer = { id: string; name: string };
@@ -37,6 +39,11 @@ class DesktopLink {
   private watchers = 0;
   private watchTimer: ReturnType<typeof setInterval> | undefined;
   private previewWidth = 640;
+  /** Editing the desktop's mapping: the tool, the picked point and the undo steps, shared by the editor and the side panels. */
+  tool = $state<DeskTool>('points');
+  point = $state<Handle | null>(null);
+  undoCount = $state(0);
+  private undoSteps: DesktopWarpLayer[] = [];
   /** Mesh points the Warp brush leaves alone, per layer and mesh size ("row,col"); kept on this iPad. */
   pins = $state.raw<Record<string, string[]>>({});
   /** Layers edited here in the last moment: the desktop's sync does not overwrite them mid-gesture. */
@@ -195,6 +202,42 @@ class DesktopLink {
     }
     this.sent.clear();
   }
+  /** Remember the layer as it was, for Undo (60 steps). */
+  pushUndo(before: DesktopWarpLayer) {
+    this.undoSteps.push(before);
+    if (this.undoSteps.length > 60) this.undoSteps.shift();
+    this.undoCount = this.undoSteps.length;
+  }
+  /** Put the last edited layer back as it was (on the desktop too). */
+  undo() {
+    const before = this.undoSteps.pop();
+    this.undoCount = this.undoSteps.length;
+    if (!before) return;
+    const now = this.warp.find((l) => l.id === before.id);
+    if (!now) return;
+    if (now.mode === before.mode && now.mesh?.rows === before.mesh?.rows && now.mesh?.cols === before.mesh?.cols) this.editLayer(before);
+    else if (before.mode === 'mesh') this.meshLayer(before);
+    else this.cornersLayer(before);
+  }
+  /** One undo step, then the edit. */
+  commit(next: DesktopWarpLayer) {
+    const now = this.warp.find((l) => l.id === next.id);
+    if (now) this.pushUndo(now);
+    this.editLayer(next);
+  }
+  /** A layer's opacity (0..1) or visibility on the desktop. */
+  setParam(id: string, param: 'opacity' | 'visible', value: number | boolean) {
+    this.held.set(id, performance.now() + 1500);
+    this.warp = this.warp.map((l) => (l.id !== id ? l : param === 'opacity' ? { ...l, opacity: value as number } : { ...l, visible: value as boolean }));
+    this.send({ type: 'parameter', layerId: id, param, value });
+  }
+  /** Back to four corners on the desktop, the corners first so the picture does not jump. */
+  cornersLayer(l: DesktopWarpLayer) {
+    this.held.set(l.id, performance.now() + 1500);
+    this.warp = this.warp.map((x) => (x.id === l.id ? { ...l, mode: 'corners' } : x));
+    for (const c of CORNERS) this.send({ type: 'control_point', layerId: l.id, corner: c, position: { x: Math.round(l.corners[c].x * 1e5) / 1e5, y: Math.round((1 - l.corners[c].y) * 1e5) / 1e5 } });
+    this.send({ type: 'warp_mode', layerId: l.id, mode: 'corners' });
+  }
   /** Turn a corners layer into a mesh on the desktop, laid exactly on its corners. */
   meshLayer(mesh: DesktopWarpLayer) {
     if (!mesh.mesh) return;
@@ -279,7 +322,7 @@ class DesktopLink {
     this.stroking = false;
     try { ws?.close(); } catch { /* */ }
     if (this.preview) { URL.revokeObjectURL(this.preview); this.preview = null; } // a picture from a dropped link would be stale
-    if (forget) { this.state = 'off'; this.layers = []; this.warp = []; }
+    if (forget) { this.state = 'off'; this.layers = []; this.warp = []; this.undoSteps = []; this.undoCount = 0; this.point = null; }
   }
 }
 

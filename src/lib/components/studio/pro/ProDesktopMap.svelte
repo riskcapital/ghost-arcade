@@ -13,7 +13,7 @@
    */
   import { onDestroy, untrack } from 'svelte';
   import Icon from '../StudioIcon.svelte';
-  import { desktopLink as link } from '../../../mobile/studio/pro/desktopLink.svelte';
+  import { desktopLink as link, type DeskTool } from '../../../mobile/studio/pro/desktopLink.svelte';
   import {
     breakTangents, handles, hitHandle, pinKey, smoothBrush, inside, meshFromCorners, meshLines, outline, pointOf, setBezier, setTangent, straighten,
     tangentHandles, tangentsBroken, warpBrush, withPoint, type DesktopWarpLayer, type Handle, type P, type TanSide,
@@ -22,11 +22,11 @@
     addPenPoint, addShape, closeOpenShape, deletePoint, deleteShape, emptyMask, fitFreehand, hitMask, moveAnchor, moveHandle, openShape, shapePath,
     toggleSmooth, type DesktopMask,
   } from '../../../mobile/studio/pro/desktopMask';
-  let { onclose }: { onclose: () => void } = $props();
+  /** `chips`: the layer buttons above the picture (off where the side panel lists the layers). */
+  let { onclose, chips = true }: { onclose: () => void; chips?: boolean } = $props();
 
-  type Tool = 'points' | 'warp' | 'curves' | 'mask';
-  const TOOLS: { id: Tool; label: string }[] = [{ id: 'points', label: 'Points' }, { id: 'warp', label: 'Warp' }, { id: 'curves', label: 'Curves' }, { id: 'mask', label: 'Mask' }];
-  let tool = $state<Tool>('points');
+  const TOOLS: { id: DeskTool; label: string }[] = [{ id: 'points', label: 'Points' }, { id: 'warp', label: 'Warp' }, { id: 'curves', label: 'Curves' }, { id: 'mask', label: 'Mask' }];
+  const tool = $derived(link.tool);
   let brush = $state(0.12); // warp radius, 0..1 of the output's width
   type WarpMode = 'push' | 'smooth' | 'pin';
   const WARP_MODES: { id: WarpMode; label: string }[] = [{ id: 'push', label: 'Push' }, { id: 'smooth', label: 'Smooth' }, { id: 'pin', label: 'Pin' }];
@@ -48,8 +48,6 @@
     return link.watchPreview(untrack(() => previewWidth));
   });
   $effect(() => link.setPreviewWidth(previewWidth));
-  const undo: DesktopWarpLayer[] = [];
-  let undoCount = $state(0);
 
   const aspect = $derived(link.size.width / Math.max(1, link.size.height));
   const layer = $derived(link.warp.find((l) => l.id === link.selected) ?? null);
@@ -104,11 +102,8 @@
   }
   const current = () => (drag ? link.warp.find((x) => x.id === drag!.before.id) : undefined);
   /** One undo step for an edit made by a button. */
-  function commit(next: DesktopWarpLayer) {
-    if (!layer) return;
-    undo.push(layer); if (undo.length > 60) undo.shift(); undoCount = undo.length;
-    link.editLayer(next);
-  }
+  const commit = (next: DesktopWarpLayer) => link.commit(next);
+  const samePoint = (a: Handle | null, b: Handle) => !!a && (a.kind === 'corner' ? b.kind === 'corner' && a.corner === b.corner : b.kind === 'mesh' && a.row === b.row && a.col === b.col);
   const withMask = (l: DesktopWarpLayer, m: DesktopMask): DesktopWarpLayer => ({ ...l, mask: m });
 
   function down(e: PointerEvent) {
@@ -124,6 +119,7 @@
     if (tool === 'points') {
       const h = hitHandle(l, p, px(26), aspect);
       if (!h) { pickLayerAt(p); return; }
+      link.point = h;
       drag = { ...base, before: l, kind: 'point', handle: h, from: pointOf(l, h) };
     } else if (tool === 'warp') {
       if (l.mode !== 'mesh') return;
@@ -143,6 +139,7 @@
       const h = hitHandle(l, p, px(26), aspect);
       if (h?.kind === 'mesh') {
         selPt = { row: h.row, col: h.col };
+        link.point = h;
         drag = { ...base, before: l, kind: 'point', handle: h, from: pointOf(l, h) };
         return;
       }
@@ -220,17 +217,10 @@
       }
     }
     const now = link.warp.find((x) => x.id === d.before.id);
-    if (now && now !== d.before) { undo.push(d.before); if (undo.length > 60) undo.shift(); undoCount = undo.length; }
+    if (now && now !== d.before) link.pushUndo(d.before);
   }
   function leave(e: PointerEvent) { if (e.pointerType === 'pen' && !drag) ring = null; }
-  function undoLast() {
-    const before = undo.pop();
-    undoCount = undo.length;
-    if (!before) return;
-    const now = link.warp.find((x) => x.id === before.id);
-    if (now && now.mode === before.mode) link.editLayer(before);
-  }
-  function makeMesh() { if (layer) { undo.length = 0; undoCount = 0; link.meshLayer(meshFromCorners(layer, 5, 5)); } }
+  function makeMesh() { if (layer) { link.pushUndo(layer); link.meshLayer(meshFromCorners(layer, 5, 5)); } }
 
   // Curves and Mask buttons.
   const broken = $derived(!!(mesh && selPt && tangentsBroken(mesh, selPt.row, selPt.col)));
@@ -244,7 +234,7 @@
     featherBefore ??= layer;
     link.editLayer(withMask(layer, { ...(layer.mask ?? emptyMask()), feather: v }));
   }
-  function featherDone() { if (featherBefore) { undo.push(featherBefore); undoCount = undo.length; featherBefore = null; } }
+  function featherDone() { if (featherBefore) { link.pushUndo(featherBefore); featherBefore = null; } }
   onDestroy(() => link.send({ type: 'lightpainting_hover', x: -1, y: -1 }));
 </script>
 
@@ -252,17 +242,17 @@
   <div class="bar" role="toolbar" aria-label="Desktop mapping tools">
     <span class="who"><i aria-hidden="true"></i>{link.host}</span>
     <div class="seg" role="group" aria-label="Desktop tool">
-      {#each TOOLS as t (t.id)}<button class:active={tool === t.id} aria-pressed={tool === t.id} onclick={() => (tool = t.id)}>{t.label}</button>{/each}
+      {#each TOOLS as t (t.id)}<button class:active={tool === t.id} aria-pressed={tool === t.id} onclick={() => (link.tool = t.id)}>{t.label}</button>{/each}
     </div>
     <span class="grow"></span>
     <button class:active={picture} aria-pressed={picture} aria-label="Show the desktop's picture behind the outlines" onclick={togglePicture}><Icon name="output" size={17} /><span class="lbl">Picture</span></button>
-    <button aria-label="Undo on the desktop" disabled={!undoCount} onclick={undoLast}><Icon name="undo" size={17} /></button>
+    <button aria-label="Undo on the desktop" disabled={!link.undoCount} onclick={() => link.undo()}><Icon name="undo" size={17} /></button>
     <button aria-label="Back to this iPad's map" onclick={onclose}><Icon name="close" size={17} /></button>
   </div>
-  <div class="layers" role="group" aria-label="Desktop layers">
+  {#if chips}<div class="layers" role="group" aria-label="Desktop layers">
     {#each link.warp as l (l.id)}<button class:active={l.id === link.selected} aria-pressed={l.id === link.selected} class:off={!l.visible} onclick={() => link.selectLayer(l.id)}>{l.name}<small>{l.mode === 'mesh' && l.mesh ? `Mesh ${l.mesh.cols} × ${l.mesh.rows}${l.mesh.bezier ? ' · curved' : ''}` : 'Corners'}{l.mask?.enabled && l.mask.shapes.length ? ' · mask' : ''}</small></button>
     {:else}<span class="none">Waiting for the desktop's layers…</span>{/each}
-  </div>
+  </div>{/if}
   <div class="area" bind:this={area} onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} onpointerleave={leave} role="presentation">
     {#if picture && link.preview}<img class="picture" src={link.preview} alt="" style:left="{box.x}px" style:top="{box.y}px" style:width="{box.w}px" style:height="{box.h}px" />{/if}
     <svg aria-hidden="true" class:over={picture && !!link.preview}>
@@ -291,7 +281,7 @@
             <circle class="pt on" cx={sx(at)} cy={sy(at)} r="8" />
           {/if}
         {:else if tool !== 'mask'}
-          {#each handles(layer) as { h, p }, i (i)}<circle class="pt" class:pinned={h.kind === 'mesh' && pins.has(pinKey(h.row, h.col))} cx={sx(p)} cy={sy(p)} r={layer.mode === 'mesh' ? 6 : 9} />{/each}
+          {#each handles(layer) as { h, p }, i (i)}<circle class="pt" class:on={tool === 'points' && samePoint(link.point, h)} class:pinned={h.kind === 'mesh' && pins.has(pinKey(h.row, h.col))} cx={sx(p)} cy={sy(p)} r={layer.mode === 'mesh' ? 6 : 9} />{/each}
         {/if}
       {/if}
       {#if lasso}<polyline class="lasso" points={pts(lasso)} />{/if}
@@ -328,7 +318,7 @@
           <button onclick={() => commit(straighten(layer, selPt!.row, selPt!.col))}>Straighten</button>
         {/if}
       </div>
-    {:else if layer && tool === 'mask'}
+    {:else if layer && tool === 'mask' && (mask || open >= 0)}
       <div class="tray" role="toolbar" aria-label="Mask">
         {#if mask}
           <button class:active={mask.enabled} aria-pressed={mask.enabled} onclick={() => editMask((m) => ({ ...m, enabled: !m.enabled }))}>Mask on</button>

@@ -7,7 +7,7 @@
  * The desktop keeps points in 0..1 of its output with y up; here y is down (the screen's way), and
  * the messages convert back.
  */
-import { meshEdgePoint, resolveMeshTangents } from '../../../utils/meshWarp';
+import { evaluateMeshGrid, meshEdgePoint, resolveMeshTangents } from '../../../utils/meshWarp';
 import { maskOut, readMask, type DesktopMask } from './desktopMask';
 
 export type P = { x: number; y: number };
@@ -19,7 +19,7 @@ export type DesktopMesh = { rows: number; cols: number; points: P[][]; bezier: b
 export type CornerName = 'topLeft' | 'topRight' | 'bottomLeft' | 'bottomRight';
 export const CORNERS: readonly CornerName[] = ['topLeft', 'topRight', 'bottomRight', 'bottomLeft'];
 export type DesktopWarpLayer = {
-  id: string; name: string; visible: boolean; mode: 'corners' | 'mesh';
+  id: string; name: string; visible: boolean; opacity: number; mode: 'corners' | 'mesh';
   corners: Record<CornerName, P>;
   mesh: DesktopMesh | null;
   mask: DesktopMask | null;
@@ -30,7 +30,8 @@ export type WarpMessage =
   | { type: 'mesh_point'; layerId: string; row: number; col: number; position: P }
   | { type: 'mesh_bezier'; layerId: string; bezier: boolean }
   | { type: 'mesh_tangents'; layerId: string; row: number; col: number; tangents: Tan | null }
-  | { type: 'layer_mask'; layerId: string; mask: Record<string, unknown> | null };
+  | { type: 'layer_mask'; layerId: string; mask: Record<string, unknown> | null }
+  | { type: 'parameter'; layerId: string; param: 'opacity' | 'visible'; value: number | boolean };
 
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const pt = (v: unknown): P | null => (v && typeof v === 'object' && finite((v as P).x) && finite((v as P).y) ? { x: (v as P).x, y: 1 - (v as P).y } : null);
@@ -67,7 +68,7 @@ export function readDesktopLayer(raw: unknown): DesktopWarpLayer | null {
       mesh = { rows: R, cols: C, points: rows as P[][], bezier: g.bezier === true, tangents: tangents?.some((r) => r.some(Boolean)) ? tangents : null };
     }
   }
-  return { id: l.id, name: typeof l.name === 'string' && l.name ? l.name.slice(0, 60) : 'Layer', visible: l.visible !== false, mode: l.warpMode === 'mesh' && mesh ? 'mesh' : 'corners', corners, mesh, mask: readMask(l.mask) };
+  return { id: l.id, name: typeof l.name === 'string' && l.name ? l.name.slice(0, 60) : 'Layer', visible: l.visible !== false, opacity: finite(l.opacity) ? Math.min(1, Math.max(0, l.opacity)) : 1, mode: l.warpMode === 'mesh' && mesh ? 'mesh' : 'corners', corners, mesh, mask: readMask(l.mask) };
 }
 
 /** Every point the layer is edited by, in its current mode. */
@@ -199,6 +200,22 @@ export function meshFromCorners(l: DesktopWarpLayer, rows = 5, cols = 5): Deskto
   return { ...l, mode: 'mesh', mesh: { rows, cols, points, bezier: false, tangents: null } };
 }
 
+/** The mesh at a new size, laid on the old one (curves included), so the picture stays where it is. Handles start straight. */
+export function resampleMesh(l: DesktopWarpLayer, rows: number, cols: number): DesktopWarpLayer {
+  if (!l.mesh) return meshFromCorners(l, rows, cols);
+  const g = gridOf(l.mesh);
+  // The mesh maths runs y up the rows (1 at row 0); the points themselves can be either way up.
+  const points = Array.from({ length: rows }, (_, r) => Array.from({ length: cols }, (_, c) => evaluateMeshGrid(g, c / (cols - 1), 1 - r / (rows - 1))));
+  return { ...l, mode: 'mesh', mesh: { rows, cols, points, bezier: false, tangents: null } };
+}
+
+/** The four corners of a mesh (for going back to corners without a jump). */
+export function cornersOfMesh(l: DesktopWarpLayer): DesktopWarpLayer {
+  if (!l.mesh) return l;
+  const g = l.mesh.points, R = l.mesh.rows - 1, C = l.mesh.cols - 1;
+  return { ...l, mode: 'corners', corners: { topLeft: g[0][0], topRight: g[0][C], bottomRight: g[R][C], bottomLeft: g[R][0] } };
+}
+
 /** The tangent handles shown on a mesh point (every side that has a neighbour), as points. */
 export function tangentHandles(m: DesktopMesh, row: number, col: number): { side: TanSide; p: P }[] {
   const t = resolveMeshTangents(gridOf(m), row, col), at = m.points[row][col];
@@ -278,5 +295,7 @@ export function diffMessages(from: DesktopWarpLayer, to: DesktopWarpLayer): Warp
     }
   }
   if (!same(maskOut(from.mask), maskOut(to.mask))) msgs.push({ type: 'layer_mask', layerId: to.id, mask: maskOut(to.mask) });
+  if (from.opacity !== to.opacity) msgs.push({ type: 'parameter', layerId: to.id, param: 'opacity', value: to.opacity });
+  if (from.visible !== to.visible) msgs.push({ type: 'parameter', layerId: to.id, param: 'visible', value: to.visible });
   return msgs;
 }

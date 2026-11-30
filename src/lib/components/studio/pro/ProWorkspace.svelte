@@ -21,6 +21,8 @@
   import EffectBrowser from '../EffectBrowser.svelte';
   import ProSurfaceList from './ProSurfaceList.svelte';
   import ProInspector from './ProInspector.svelte';
+  import ProDesktopLayers from './ProDesktopLayers.svelte';
+  import ProDesktopInspector from './ProDesktopInspector.svelte';
   import ProContent from './ProContent.svelte';
   import ProLibraryStrip from './ProLibraryStrip.svelte';
   import ProLibraryView from './ProLibraryView.svelte';
@@ -392,9 +394,11 @@
   </header>
 
   <!-- Left column (slides in over the picture in portrait). -->
-  <aside class="pro-left" aria-label={view === 'map' ? 'Surfaces' : view === 'play' ? 'Tempo and the layer\'s visual' : 'Sources'} inert={portrait && view !== 'play' && !sideOpen} aria-hidden={portrait && view !== 'play' && !sideOpen ? 'true' : undefined}>
+  <aside class="pro-left" aria-label={view === 'map' ? (deskMap ? 'Desktop layers' : 'Surfaces') : view === 'play' ? 'Tempo and the layer\'s visual' : 'Sources'} inert={portrait && view !== 'play' && !sideOpen} aria-hidden={portrait && view !== 'play' && !sideOpen ? 'true' : undefined}>
     {#if portrait && view !== 'play'}<button class="pro-icon side-close" aria-label="Close the side panel" onclick={() => (sideOpen = false)}><Icon name="close" size={18} /></button>{/if}
-    {#if view === 'map'}
+    {#if view === 'map' && deskMap}
+      <ProDesktopLayers />
+    {:else if view === 'map'}
       <ProSurfaceList {s} {a} bind:renaming bind:adding onmenu={surfaceMenuAt} />
       {#if !portrait}<ProContent {s} {a} onlibrary={() => { libTab = 'visuals'; setView('library'); }} />{/if}
     {:else if view === 'play'}
@@ -456,7 +460,7 @@
       <RecordControl source={a.programCanvas} hidden={view !== 'play' || s.visualsDown} onsuccess={a.onRecorded} audioSource={s.audioSource} />
     </div>
     {#if s.capNotice && view === 'map'}<p class="ga-note cap" role="status">{s.capNotice}</p>{/if}
-    {#if deskMap}<ProDesktopMap onclose={() => (deskMap = false)} />{/if}
+    {#if deskMap}<ProDesktopMap chips={portrait} onclose={() => (deskMap = false)} />{/if}
   </section>
 
   <!-- Under the program: the library strip (Map), the clip grid (Play); the library grid (Library). -->
@@ -473,7 +477,9 @@
   </section>
 
   <aside class="pro-inspector" aria-label="Inspector">
-    {#if view === 'map'}
+    {#if view === 'map' && deskMap}
+      <ProDesktopInspector {portrait} />
+    {:else if view === 'map'}
       <ProInspector {s} {a} withContent={portrait} bind:focus={inspectorFocus} oneffect={openEffects} onmenu={surfaceMenuAt} onlibrary={() => { libTab = 'visuals'; setView('library'); }} onfinishpolygon={() => mappingCanvas?.finishPolygon()} />
     {:else if view === 'play'}
       <ProPlay {s} {a} part="right" {portrait} onlayermenu={layerMenuAt} oneffect={openEffects} />
