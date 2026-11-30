@@ -13,6 +13,7 @@
   import { DECK_TEXT_SIZES, newDeckId, type DeckElement, type DeckRect, type PresentationDeck } from '../../presenter/deckTypes';
   import { deckStage, isMultiScreen } from '../../presenter/deckStage';
   import { canRestack, hitElement, restack, type DeckArrange } from '../../presenter/deckArrange';
+  import { markField, markForKey, type DeckMark } from '../../presenter/deckRich';
 
   interface Props {
     deck: PresentationDeck;
@@ -457,6 +458,26 @@
     post({ ghostDeckHide: null });
     if (el && el.kind === 'text' && el.text !== editText) { el.text = editText; onchange(); }
   }
+  // Bold, italic and highlight on the chosen words while typing.
+  function markEditor(e: Event, kind: DeckMark) {
+    // Keep the typing open: the press must not take focus from it.
+    e.preventDefault();
+    e.stopPropagation();
+    if (!editor) return;
+    editText = markField(editor, kind);
+    editor.focus();
+  }
+  function onTypingKey(e: KeyboardEvent) {
+    if (e.key === 'Escape') { e.stopPropagation(); commitEdit(); return; }
+    const kind = markForKey(e);
+    if (kind) markEditor(e, kind);
+  }
+  const marksStyle = $derived.by(() => {
+    const el = editing ? slide?.elements.find((x) => x.id === editing) : null;
+    if (!el) return '';
+    // Above the text, or below it when it starts at the top of the slide.
+    return el.rect.y > 0.08 ? `left:${el.rect.x * 100}%;top:calc(${el.rect.y * 100}% - 30px)` : `left:${el.rect.x * 100}%;top:calc(${(el.rect.y + el.rect.h) * 100}% + 4px)`;
+  });
   const editStyle = $derived.by(() => {
     const el = editing ? slide?.elements.find((x) => x.id === editing) : null;
     if (!el || el.kind !== 'text') return '';
@@ -677,7 +698,12 @@
         <textarea class="typing" bind:this={editor} bind:value={editText} style={editStyle} spellcheck="true"
           onpointerdown={(e) => e.stopPropagation()}
           onblur={commitEdit}
-          onkeydown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); commitEdit(); } }}></textarea>
+          onkeydown={onTypingKey}></textarea>
+        <div class="marks" role="toolbar" aria-label="Style the chosen words" style={marksStyle}>
+          <button title="Bold ({keyName('B')})" aria-label="Bold" onpointerdown={(e) => markEditor(e, 'bold')}><b>B</b></button>
+          <button title="Italic ({keyName('I')})" aria-label="Italic" onpointerdown={(e) => markEditor(e, 'italic')}><i>I</i></button>
+          <button title="Highlight in the accent color ({keyName('Shift+H')})" aria-label="Highlight" onpointerdown={(e) => markEditor(e, 'highlight')}><span class="hl" style="color:{deck.theme.accent}">A</span></button>
+        </div>
       {/if}
     </div>
   </div>
@@ -815,6 +841,10 @@
   .zoom-sep { width: 1px; height: 14px; margin: 0 6px; background: var(--ga-line-2, rgba(245, 236, 222, 0.13)); }
   .guide.v { top: 0; bottom: 0; width: 1px; }
   .guide.hz { left: 0; right: 0; height: 1px; }
+  .marks { position: absolute; display: flex; gap: 2px; padding: 2px; background: var(--ga-card, #13161c); border: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.12)); border-radius: 5px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4); }
+  .marks button { width: 24px; height: 22px; padding: 0; font: 13px/1 Georgia, serif; color: var(--ga-ink-0, #eef0f4); background: transparent; border: none; border-radius: 3px; cursor: pointer; }
+  .marks button:hover { background: var(--ga-raise, #1d212a); }
+  .marks .hl { font-weight: 700; font-family: inherit; }
   .typing {
     position: absolute;
     box-sizing: border-box;

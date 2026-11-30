@@ -177,15 +177,35 @@ function rectOf(xml: string, w: number, h: number): DeckRect | null {
   return { x: rx, y: ry, w: Math.max(0.02, Math.min(1 - rx, cx / w)), h: Math.max(0.02, Math.min(1 - ry, cy / h)) };
 }
 
-function paragraphs(txBody: string): string[] {
+/**
+ * Each paragraph's text. With marks, words bold or italic among plain ones
+ * keep it, as **bold** and *italic* (a paragraph all in bold is just bold).
+ */
+function paragraphs(txBody: string, marks = false): string[] {
   return blocks(txBody, 'a:p')
     .map((p) => {
-      const parts: string[] = [];
-      for (const piece of p.match(/<a:t>[\s\S]*?<\/a:t>|<a:t\/>|<a:br\b[^>]*\/>/g) ?? []) {
-        if (piece.startsWith('<a:br')) parts.push(' ');
-        else parts.push(unescapeXml(piece.replace(/^<a:t>|<\/a:t>$|^<a:t\/>$/g, '')));
+      const runs: { text: string; b: boolean; i: boolean }[] = [];
+      for (const piece of p.match(/<a:r>[\s\S]*?<\/a:r>|<a:r\s[\s\S]*?<\/a:r>|<a:fld\b[\s\S]*?<\/a:fld>|<a:br\b[^>]*\/>/g) ?? []) {
+        if (piece.startsWith('<a:br')) { runs.push({ text: ' ', b: false, i: false }); continue; }
+        const text = (piece.match(/<a:t>[\s\S]*?<\/a:t>/g) ?? []).map((t) => unescapeXml(t.slice(5, -6))).join('');
+        const rPr = /<a:rPr\b[^>]*>/.exec(piece)?.[0] ?? '';
+        runs.push({ text, b: /\sb="1"/.test(rPr), i: /\si="1"/.test(rPr) });
       }
-      return parts.join('').replace(/\s+/g, ' ').trim();
+      const words = runs.filter((r) => r.text.trim());
+      const someB = marks && words.some((r) => r.b) && !words.every((r) => r.b);
+      const someI = marks && words.some((r) => r.i) && !words.every((r) => r.i);
+      return runs
+        .map((r) => {
+          let t = r.text.replace(/\s+/g, ' ');
+          const core = t.trim();
+          if (!core || !(someB && r.b) && !(someI && r.i)) return t;
+          const lead = t.slice(0, t.indexOf(core)), tail = t.slice(t.indexOf(core) + core.length);
+          let wrapped = core;
+          if (someI && r.i) wrapped = `*${wrapped}*`;
+          if (someB && r.b) wrapped = `**${wrapped}**`;
+          return lead + wrapped + tail;
+        })
+        .join('').replace(/\s+/g, ' ').trim();
     })
     .filter(Boolean);
 }
@@ -235,7 +255,7 @@ export function readPptx(bytes: Uint8Array, options: { pictures?: boolean } = {}
     const texts: PptxText[] = [];
     for (const sp of blocks(tree, 'p:sp')) {
       const body = first(sp, 'p:txBody');
-      const lines = body ? paragraphs(body) : [];
+      const lines = body ? paragraphs(body, true) : [];
       if (!lines.length) continue;
       const phTag = /<p:ph\b[^>]*>/.exec(sp)?.[0] ?? null;
       const ph = phTag ? (attr(phTag, 'type') ?? 'body') : null;

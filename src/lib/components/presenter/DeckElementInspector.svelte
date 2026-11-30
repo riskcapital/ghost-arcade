@@ -6,6 +6,7 @@
   import { get } from 'svelte/store';
   import { project } from '../../stores/layers';
   import { deckEditorLayerId, liftAboveDeck, liveLayerChoices } from '../../presenter/deckLayer';
+  import { markField, markForKey } from '../../presenter/deckRich';
 
   interface Props {
     deck: PresentationDeck;
@@ -108,7 +109,9 @@
 
   {#if element.kind === 'text'}
     <label class="dk-stack"><span>Text</span>
-      <textarea rows={element.role === 'bullets' ? 6 : 3} bind:value={element.text} oninput={onchange}></textarea>
+      <textarea rows={element.role === 'bullets' ? 6 : 3} bind:value={element.text} oninput={onchange}
+        onkeydown={(e) => { const kind = markForKey(e); if (kind && element.kind === 'text') { e.preventDefault(); element.text = markField(e.currentTarget, kind); onchange(); } }}></textarea>
+      <p class="dk-muted">Choose words, then press Ctrl+B for bold, Ctrl+I for italic or Ctrl+Shift+H to highlight (⌘ on a Mac). Or type **bold**, *italic* or ==highlight==.</p>
     </label>
     {#if element.role === 'bullets'}<p class="dk-muted">One point per line.</p>{/if}
     <label class="dk-field"><span>Style</span>

@@ -13,6 +13,7 @@
  * Live windows have nothing to show outside Ghost Arcade and are left out.
  */
 import { buildDeckPage } from './deckPage';
+import { richRuns } from './deckRich';
 import { deckSteps } from './deckSteps';
 import { DECK_TEXT_SIZES, type DeckElement, type DeckFont, type PresentationDeck } from './deckTypes';
 
@@ -155,11 +156,21 @@ export async function deckPowerPoint(deck: PresentationDeck, options: PowerPoint
       const display_ = el.role === 'title' || el.role === 'quote';
       const color = el.role === 'caption' ? accent : el.role === 'subtitle' ? muted : ink;
       const common = { ...box(el), fontFace: display_ ? display : body, fontSize: size, color, align: el.align, valign: el.role === 'title' && (el.rect.h > 0.3) ? 'middle' : 'top', margin: 0, fit: 'none' } as const;
+      // Styled words become runs of their own.
+      const runsOf = (text: string, base: Record<string, unknown>) => richRuns(text).map((r) => ({
+        text: r.text,
+        options: { ...base, ...(r.bold ? { bold: true } : {}), ...(r.italic ? { italic: true } : {}), ...(r.highlight ? { color: accent } : {}) } as Record<string, unknown>,
+      }));
       if (el.role === 'bullets') {
         const lines = el.text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-        s.addText(lines.map((line) => ({ text: line, options: { bullet: { indent: size * 0.9 }, breakLine: true, paraSpaceAfter: size * 0.5 } })), common);
+        s.addText(lines.flatMap((line) => {
+          const runs = runsOf(line, {});
+          runs[0].options = { ...runs[0].options, bullet: { indent: size * 0.9 }, paraSpaceAfter: size * 0.5 };
+          runs[runs.length - 1].options = { ...runs[runs.length - 1].options, breakLine: true };
+          return runs;
+        }), common);
       } else {
-        s.addText(el.text, { ...common, bold: el.role === 'title', charSpacing: el.role === 'caption' ? 3 : 0 });
+        s.addText(runsOf(el.text, el.role === 'title' ? { bold: true } : {}), { ...common, bold: el.role === 'title', charSpacing: el.role === 'caption' ? 3 : 0 });
       }
     } else if (el.kind === 'kpi') {
       const size = pt(el.size ?? 18);

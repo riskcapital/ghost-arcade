@@ -17,6 +17,7 @@
  * slide the page is transparent.
  */
 import { mapPlaces } from './deckMap';
+import { richRuns } from './deckRich';
 import { deckFontFaces, deckFontStack, DECK_FONTS } from './deckFonts';
 import { BACKDROP_VERTEX_SOURCE, DECK_SHADERS, SHADER_MAIN, SHADER_PRELUDE, deckShader } from './deckShaders';
 import { DECK_TEXT_SIZES, SOLID_BACKDROP, type DeckBackdrop, type DeckRect, type DeckSlide, type PresentationDeck } from './deckTypes';
@@ -83,6 +84,8 @@ html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:t
 .r-quote{font-weight:500;line-height:1.15;letter-spacing:-0.015em}
 .r-caption{font-weight:600;letter-spacing:.16em;text-transform:uppercase}
 .grad{-webkit-background-clip:text;background-clip:text;color:transparent!important}
+.rb{font-weight:bolder}.ri{font-style:italic}
+.grad .rh{-webkit-text-fill-color:currentColor}
 .w{display:inline-block;will-change:transform,opacity,filter}
 .ch{display:inline}
 .line{display:block;position:relative;padding-left:1.15em;margin:0 0 .6em}
@@ -311,19 +314,37 @@ const PAGE_SCRIPT = String.raw`(function () {
     node.style.backgroundImage = 'linear-gradient(100deg, ' + accent + ', ' + accent2 + ')';
     node.classList.add('grad');
   }
+  // Bold, italic and highlighted words (marked **, * and == in the text).
+  function styleRun(span, run) {
+    if (run.bold) span.classList.add('rb');
+    if (run.italic) span.classList.add('ri');
+    if (run.highlight) { span.classList.add('rh'); span.style.color = accent; }
+  }
+  function appendRich(node, text) {
+    richRuns(text).forEach(function (run) {
+      if (!run.bold && !run.italic && !run.highlight) { node.appendChild(document.createTextNode(run.text)); return; }
+      var span = document.createElement('span');
+      span.textContent = run.text;
+      styleRun(span, run);
+      node.appendChild(span);
+    });
+  }
   // Words / letters / typewriter: the text as spans, each animated on its own.
   function splitInto(node, text, how, gradient) {
     var parts = [];
-    var tokens = how === 'words' ? String(text).split(/(\s+)/) : Array.from(String(text));
-    tokens.forEach(function (tok) {
-      if (!tok) return;
-      if (/^\s+$/.test(tok)) { node.appendChild(document.createTextNode(tok)); return; }
-      var span = document.createElement('span');
-      span.className = how === 'typewriter' ? 'ch' : 'w';
-      span.textContent = tok;
-      if (gradient) gradientOn(span);
-      node.appendChild(span);
-      parts.push(span);
+    richRuns(text).forEach(function (run) {
+      var tokens = how === 'words' ? run.text.split(/(\s+)/) : Array.from(run.text);
+      tokens.forEach(function (tok) {
+        if (!tok) return;
+        if (/^\s+$/.test(tok)) { node.appendChild(document.createTextNode(tok)); return; }
+        var span = document.createElement('span');
+        span.className = how === 'typewriter' ? 'ch' : 'w';
+        span.textContent = tok;
+        if (gradient && !run.highlight) gradientOn(span);
+        styleRun(span, run);
+        node.appendChild(span);
+        parts.push(span);
+      });
     });
     return parts;
   }
@@ -775,7 +796,7 @@ const PAGE_SCRIPT = String.raw`(function () {
           list.forEach(function (text, i) {
             var line = document.createElement('span');
             line.className = 'line';
-            line.textContent = text;
+            appendRich(line, text);
             node.appendChild(line);
             if (el.revealLines) items.push(Object.assign({}, base, { node: line, build: (el.build | 0) + i, entrance: split ? 'rise' : base.entrance }));
           });
@@ -788,7 +809,15 @@ const PAGE_SCRIPT = String.raw`(function () {
           base.parts = splitInto(flow, el.text || '', base.entrance === 'words' ? 'words' : base.entrance, !!el.gradient);
           items.push(base);
         } else {
-          node.textContent = el.text || '';
+          var runs = richRuns(el.text || '');
+          if (runs.some(function (r) { return r.bold || r.italic || r.highlight; })) {
+            // One block inside the flex column, so styled words flow in the line.
+            var para = document.createElement('div');
+            node.appendChild(para);
+            appendRich(para, el.text || '');
+          } else {
+            node.textContent = el.text || '';
+          }
           if (el.gradient) gradientOn(node);
           items.push(base);
         }
@@ -1305,7 +1334,8 @@ export function buildDeckPage(deck: PresentationDeck, options: DeckPageOptions =
     `<script type="application/json" id="deck-glsl">${scriptSafeJson(glsl)}</script>`,
     thumb ? `<script type="application/json" id="deck-thumb">${scriptSafeJson({ image: thumb.image, build: thumb.build ?? null })}</script>` : '',
     !thumb && options.view ? `<script type="application/json" id="deck-view">${scriptSafeJson(options.view)}</script>` : '',
-    `<script>${PAGE_SCRIPT}</script>`,
+    `<script>var richRuns = ${richRuns.toString()};
+${PAGE_SCRIPT}</script>`,
     '</body></html>',
   ].join('\n');
 }
