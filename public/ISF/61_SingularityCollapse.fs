@@ -53,11 +53,7 @@ float scene(vec3 p, float t) {
     // Main collapsing sphere
     float sphereR = mix(0.8, eventHorizon, phase);
     float sphere = sdSphere(p, sphereR);
-    
-    // Distortion noise on surface
-    float noiseDist = fbm3d(p * 4.0 + t * 0.3) * 0.15 * (1.0 - phase);
-    sphere += noiseDist;
-    
+
     // Accretion rings
     float rings = 1e10;
     for(float i=0.0; i<12.0; i++){
@@ -71,6 +67,13 @@ float scene(vec3 p, float t) {
         rings = min(rings, ringD);
     }
     
+    // Distortion noise on surface. fbm3d is in [0, 1), so the noise moves the
+    // sphere distance by less than |noiseAmp|: when the rings are nearer even
+    // then, the noise cannot change the result and is skipped.
+    float noiseAmp = 0.15 * (1.0 - phase);
+    if (sphere - abs(noiseAmp) >= rings) return rings;
+    sphere += fbm3d(p * 4.0 + t * 0.3) * noiseAmp;
+
     return min(sphere, rings);
 }
 

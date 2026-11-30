@@ -41,9 +41,14 @@ float fbm(vec2 p) {
 void main() {
     vec2 uv = isf_FragNormCoord;
     float t = TIME * speed;
-    
-    float edgeL = uv.x;
-    float edgeR = 1.0 - uv.x;
+
+    // Ultrawide: terrain, water texture and edge bands keep their 16:9
+    // proportions (x scaled by the aspect relative to 16:9; unchanged at 16:9).
+    float wideK = ((RENDERSIZE.x / RENDERSIZE.y) / (16.0 / 9.0));
+    vec2 auv = vec2(0.5 + (uv.x - 0.5) * wideK, uv.y);
+
+    float edgeL = uv.x * wideK;
+    float edgeR = (1.0 - uv.x) * wideK;
     float edgeB = uv.y;
     float edgeT = 1.0 - uv.y;
     float edgeDist = min(min(edgeL, edgeR), min(edgeB, edgeT));
@@ -52,8 +57,8 @@ void main() {
     float baseElevation = edgeDist * 2.0;
     
     // Terrain features
-    float terrain = fbm(uv * 5.0 + t * 0.05) * elevation;
-    float ridges = fbm(uv * 10.0 + 50.0 + t * 0.03) * elevation * 0.3;
+    float terrain = fbm(auv * 5.0 + t * 0.05) * elevation;
+    float ridges = fbm(auv * 10.0 + 50.0 + t * 0.03) * elevation * 0.3;
     
     float elev = baseElevation + terrain * 0.4 + ridges * 0.2;
     
@@ -83,10 +88,10 @@ void main() {
     // Water fill
     float waterLevel = flood * 0.5;
     float underwater = smoothstep(waterLevel + 0.01, waterLevel, elev);
-    vec3 water = waterColor.rgb * (0.6 + 0.4 * noise(uv * 20.0 + t * 2.0));
+    vec3 water = waterColor.rgb * (0.6 + 0.4 * noise(auv * 20.0 + t * 2.0));
     
     // Water caustics
-    float caustic = pow(noise(uv * 15.0 + t) * noise(uv * 20.0 - t * 0.7), 2.0);
+    float caustic = pow(noise(auv * 15.0 + t) * noise(auv * 20.0 - t * 0.7), 2.0);
     water += caustic * 0.2 * waterColor.rgb;
     
     // Shoreline
@@ -102,8 +107,8 @@ void main() {
     
     // Hill shading (illumination from top-left)
     float eps = 0.01;
-    float elevR = fbm((uv + vec2(eps, 0.0)) * 5.0 + t * 0.05) * elevation;
-    float elevU = fbm((uv + vec2(0.0, eps)) * 5.0 + t * 0.05) * elevation;
+    float elevR = fbm((auv + vec2(eps, 0.0)) * 5.0 + t * 0.05) * elevation;
+    float elevU = fbm((auv + vec2(0.0, eps)) * 5.0 + t * 0.05) * elevation;
     vec2 gradient = vec2(elevR - terrain, elevU - terrain) / eps;
     float shade = dot(normalize(vec2(-1.0, 1.0)), gradient) * 0.3;
     col *= 1.0 + shade;

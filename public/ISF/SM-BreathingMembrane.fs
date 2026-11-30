@@ -57,10 +57,15 @@ float worley(vec2 p) {
 void main() {
     vec2 uv = isf_FragNormCoord;
     float t = TIME * speed;
-    
+
+    // Ultrawide: tissue, veins and edge bands keep their 16:9 proportions (x
+    // scaled by the aspect relative to 16:9; unchanged at 16:9).
+    float wideK = ((RENDERSIZE.x / RENDERSIZE.y) / (16.0 / 9.0));
+    vec2 auv = vec2(0.5 + (uv.x - 0.5) * wideK, uv.y);
+
     // Edge distances
-    float edgeL = uv.x;
-    float edgeR = 1.0 - uv.x;
+    float edgeL = uv.x * wideK;
+    float edgeR = (1.0 - uv.x) * wideK;
     float edgeB = uv.y;
     float edgeT = 1.0 - uv.y;
     float edgeDist = min(min(edgeL, edgeR), min(edgeB, edgeT));
@@ -72,11 +77,11 @@ void main() {
     float heartbeat = pow(sin(t * breathRate * 3.14159), 16.0);
     
     // Membrane surface with organic displacement
-    vec2 displaced = uv;
+    vec2 displaced = auv;
     float breathDisp = breath * membraneDepth * 0.05;
     displaced += vec2(
-        fbm(uv * 4.0 + t * 0.3) * breathDisp,
-        fbm(uv * 4.0 + 100.0 + t * 0.3) * breathDisp
+        fbm(auv * 4.0 + t * 0.3) * breathDisp,
+        fbm(auv * 4.0 + 100.0 + t * 0.3) * breathDisp
     );
     
     // Base membrane tissue
@@ -108,13 +113,13 @@ void main() {
     col += pulseColor.rgb * ripples * 0.4;
     
     // Center glow that breathes
-    float centerDist = length(uv - vec2(0.5));
+    float centerDist = length(auv - vec2(0.5));
     float centerGlow = exp(-centerDist * centerDist * 8.0) * breath;
     col += innerGlow.rgb * centerGlow * 0.3;
     
     // Translucent subsurface scattering effect
     float sss = exp(-edgeDist * 10.0) * translucency;
-    float sssNoise = fbm(uv * 8.0 + t * 0.5);
+    float sssNoise = fbm(auv * 8.0 + t * 0.5);
     col += pulseColor.rgb * sss * sssNoise * (0.5 + heartbeat * 0.5);
     
     // Surface tension at edges
@@ -128,7 +133,7 @@ void main() {
     
     // Peristaltic wave
     float peristalsis = sin(uv.y * 10.0 - t * 3.0) * 0.5 + 0.5;
-    peristalsis *= sin(uv.x * 10.0 - t * 2.5) * 0.5 + 0.5;
+    peristalsis *= sin(auv.x * 10.0 - t * 2.5) * 0.5 + 0.5;
     col += membraneColor.rgb * peristalsis * membraneDepth * 0.1;
     
     // Overall heartbeat brightness pulse

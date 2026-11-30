@@ -16,6 +16,10 @@ float scene(vec3 p,float t){
         vec3 center=vec3(cx,y,cz);
         // Disc
         vec3 lp=p-center;
+        // Disc and ribs all lie within 5.3*spineRadius (+0.01 rib wobble) of the
+        // centre: when that bound is already farther than the nearest surface,
+        // none of them can change the minimum, so skip them (same distance).
+        if(length(lp)-spineRadius*5.3-0.011<d){
         float disc=sdTorus(lp,vec2(spineRadius*2.0,spineRadius*0.8));
         d=min(d,disc);
         // Ribs
@@ -25,6 +29,7 @@ float scene(vec3 p,float t){
             vec3 ribEnd=center+vec3(cos(ra),0.0,sin(ra))*spineRadius*5.0;
             ribEnd.y+=sin(ra+t)*0.01;
             d=min(d,sdCapsule(p,center,ribEnd,spineRadius*0.3));
+        }
         }
         // Central cord
         if(i<vertebrae-1.0){

@@ -71,12 +71,17 @@ vec3 voronoiCell(vec2 p, float t) {
 void main() {
     vec2 uv = isf_FragNormCoord;
     float t = TIME * speed;
-    
-    float edgeDist = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
-    
+
+    // Ultrawide: cells and edge bands keep their 16:9 proportions (x scaled by
+    // the aspect relative to 16:9; unchanged at 16:9) instead of stretching.
+    float wideK = ((RENDERSIZE.x / RENDERSIZE.y) / (16.0 / 9.0));
+    vec2 auv = vec2(0.5 + (uv.x - 0.5) * wideK, uv.y);
+
+    float edgeDist = min(min(uv.x, 1.0 - uv.x) * wideK, min(uv.y, 1.0 - uv.y));
+
     // Cells compress near edges
     float compression = 1.0 + (1.0 - smoothstep(0.0, 0.15, edgeDist)) * edgePressure * 2.0;
-    vec2 cellUV = uv * cellScale * compression;
+    vec2 cellUV = auv * cellScale * compression;
     
     vec3 v = voronoiCell(cellUV, t);
     float cellDist = v.x;

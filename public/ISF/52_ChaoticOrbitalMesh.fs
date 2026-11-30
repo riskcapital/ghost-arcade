@@ -51,57 +51,61 @@ void main() {
         float tiltY = (h4 - 0.5) * PI * tiltChaos * 0.7;
         float phase = h1 * PI * 2.0 + t * (0.1 + h2 * 0.3);
         
-        // Trace orbit as point cloud
-        vec2 prevP = vec2(0.0);
+        // Trace orbit as point cloud.
+        // The ellipse point is (cos a * R, sin a * R * ecc, 0) pushed through three
+        // fixed rotations, so it is cos(a) * U + sin(a) * V with U and V the rotated
+        // axes: rotate the two axes once per orbit instead of every sample.
+        float cx = cos(tiltX), sx = sin(tiltX);
+        float cy = cos(tiltY + t*0.05), sy = sin(tiltY + t*0.05);
+        float cz = cos(t*0.02), sz = sin(t*0.02);
+        vec3 U = vec3(orbitR, 0.0, 0.0);
+        vec3 V = vec3(0.0, orbitR * ecc, 0.0);
+        U = vec3(U.x, U.y*cx - U.z*sx, U.y*sx + U.z*cx);
+        V = vec3(V.x, V.y*cx - V.z*sx, V.y*sx + V.z*cx);
+        U = vec3(U.x*cy + U.z*sy, U.y, -U.x*sy + U.z*cy);
+        V = vec3(V.x*cy + V.z*sy, V.y, -V.x*sy + V.z*cy);
+        U = vec3(U.x*cz - U.y*sz, U.x*sz + U.y*cz, U.z);
+        V = vec3(V.x*cz - V.y*sz, V.x*sz + V.y*cz, V.z);
+        float orbitSum = 0.0;
         for (float s = 0.0; s < ORBIT_SAMPLES; s++) {
             float a = s / ORBIT_SAMPLES * PI * 2.0 + phase;
-            
-            // 3D ellipse
-            vec3 p3 = vec3(cos(a) * orbitR, sin(a) * orbitR * ecc, 0.0);
-            
-            // Rotate around X
-            float cx = cos(tiltX), sx = sin(tiltX);
-            p3 = vec3(p3.x, p3.y*cx - p3.z*sx, p3.y*sx + p3.z*cx);
-            
-            // Rotate around Y
-            float cy = cos(tiltY + t*0.05), sy = sin(tiltY + t*0.05);
-            p3 = vec3(p3.x*cy + p3.z*sy, p3.y, -p3.x*sy + p3.z*cy);
-            
-            // Slow overall rotation
-            float cz = cos(t*0.02), sz = sin(t*0.02);
-            p3 = vec3(p3.x*cz - p3.y*sz, p3.x*sz + p3.y*cz, p3.z);
-            
+            vec3 p3 = cos(a) * U + sin(a) * V;
+
             float perspective = 1.0 / (1.3 + p3.z * 0.4);
             vec2 proj = p3.xy * perspective;
-            
+
             float zBright = 0.4 + 0.6 * (0.5 + 0.5 * p3.z / orbitR);
-            
+
             float pd = length(uv - proj);
-            col += w / (pd + w * 0.8) * (1.0/ORBIT_SAMPLES) * 2.5 * zBright;
-            
-            // Tangential connections between close orbits (tangled look)
-            if (tangledOverlap > 0.0 && s == 0.0) {
-                // connect to next orbit's corresponding point for mesh effect
-                float nextI = mod(i + 1.0, orbitCount);
-                float nh1 = hash(nextI * 7.3 + 1.0);
-                float nextR = mix(coreRadius, outerRadius, nh1) * meshDensity;
-                float na = phase + hash(i * 2.7) * 0.5;
-                vec3 np = vec3(cos(na)*nextR, sin(na)*nextR*0.5, 0.0);
-                float ncx = cos(hash(nextI*3.1+5.0)*PI*tiltChaos);
-                float nsx = sin(hash(nextI*3.1+5.0)*PI*tiltChaos);
-                np = vec3(np.x, np.y*ncx, np.y*nsx);
-                np = vec3(np.x*cz-np.y*sz, np.x*sz+np.y*cz, np.z);
-                vec2 nproj = np.xy / (1.3+np.z*0.4);
-                
-                // Connection line
-                vec2 pa = uv - proj, ba = nproj - proj;
-                float h = clamp(dot(pa,ba)/dot(ba,ba), 0.0, 1.0);
-                float ld = length(pa - ba*h);
-                col += w*0.5 / (ld + w*3.0) * tangledOverlap * 0.06;
-            }
+            orbitSum += w / (pd + w * 0.8) * zBright;
+        }
+        col += orbitSum * (1.0/ORBIT_SAMPLES) * 2.5;
+
+        // Tangential connections between close orbits (tangled look), drawn from
+        // the orbit's first sample (a = phase)
+        if (tangledOverlap > 0.0) {
+            vec3 p3 = cos(phase) * U + sin(phase) * V;
+            vec2 proj = p3.xy / (1.3 + p3.z * 0.4);
+            // connect to next orbit's corresponding point for mesh effect
+            float nextI = mod(i + 1.0, orbitCount);
+            float nh1 = hash(nextI * 7.3 + 1.0);
+            float nextR = mix(coreRadius, outerRadius, nh1) * meshDensity;
+            float na = phase + hash(i * 2.7) * 0.5;
+            vec3 np = vec3(cos(na)*nextR, sin(na)*nextR*0.5, 0.0);
+            float ncx = cos(hash(nextI*3.1+5.0)*PI*tiltChaos);
+            float nsx = sin(hash(nextI*3.1+5.0)*PI*tiltChaos);
+            np = vec3(np.x, np.y*ncx, np.y*nsx);
+            np = vec3(np.x*cz-np.y*sz, np.x*sz+np.y*cz, np.z);
+            vec2 nproj = np.xy / (1.3+np.z*0.4);
+
+            // Connection line
+            vec2 pa = uv - proj, ba = nproj - proj;
+            float h = clamp(dot(pa,ba)/dot(ba,ba), 0.0, 1.0);
+            float ld = length(pa - ba*h);
+            col += w*0.5 / (ld + w*3.0) * tangledOverlap * 0.06;
         }
     }
-    
+
     // === GEODESIC LATTICE (icosahedron-like) ===
     for (float i = 0.0; i < 20.0; i++) {
         if (i >= geodesicDetail) break;

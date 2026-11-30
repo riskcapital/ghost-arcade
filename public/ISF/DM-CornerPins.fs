@@ -24,7 +24,13 @@ float lseg(vec2 uv, vec2 a, vec2 b, float w) {
 }
 
 void main() {
+    // Markers stay pinned to the frame corners and edge centres, but are drawn in
+    // a space whose x is scaled by the aspect relative to 16:9 (R = right edge),
+    // so arm lengths and line widths match the 16:9 look on ultrawide walls
+    // instead of stretching (unchanged at 16:9).
+    float R = ((RENDERSIZE.x / RENDERSIZE.y) / (16.0 / 9.0));
     vec2 uv = gl_FragCoord.xy / RENDERSIZE.xy;
+    uv.x *= R;
     vec3 color = bgColor.rgb;
 
     float s = markerSize;
@@ -33,17 +39,17 @@ void main() {
 
     m += lseg(uv, vec2(0.0, 1.0), vec2(s, 1.0), w);
     m += lseg(uv, vec2(0.0, 1.0), vec2(0.0, 1.0 - s), w);
-    m += lseg(uv, vec2(1.0, 1.0), vec2(1.0 - s, 1.0), w);
-    m += lseg(uv, vec2(1.0, 1.0), vec2(1.0, 1.0 - s), w);
+    m += lseg(uv, vec2(R, 1.0), vec2(R - s, 1.0), w);
+    m += lseg(uv, vec2(R, 1.0), vec2(R, 1.0 - s), w);
     m += lseg(uv, vec2(0.0, 0.0), vec2(s, 0.0), w);
     m += lseg(uv, vec2(0.0, 0.0), vec2(0.0, s), w);
-    m += lseg(uv, vec2(1.0, 0.0), vec2(1.0 - s, 0.0), w);
-    m += lseg(uv, vec2(1.0, 0.0), vec2(1.0, s), w);
+    m += lseg(uv, vec2(R, 0.0), vec2(R - s, 0.0), w);
+    m += lseg(uv, vec2(R, 0.0), vec2(R, s), w);
 
-    m += lseg(uv, vec2(0.5, 0.0), vec2(0.5, s * 0.8), w);
-    m += lseg(uv, vec2(0.5, 1.0), vec2(0.5, 1.0 - s * 0.8), w);
+    m += lseg(uv, vec2(0.5 * R, 0.0), vec2(0.5 * R, s * 0.8), w);
+    m += lseg(uv, vec2(0.5 * R, 1.0), vec2(0.5 * R, 1.0 - s * 0.8), w);
     m += lseg(uv, vec2(0.0, 0.5), vec2(s * 0.8, 0.5), w);
-    m += lseg(uv, vec2(1.0, 0.5), vec2(1.0 - s * 0.8, 0.5), w);
+    m += lseg(uv, vec2(R, 0.5), vec2(R - s * 0.8, 0.5), w);
 
     color = mix(color, markerColor.rgb, clamp(m, 0.0, 1.0));
     gl_FragColor = vec4(color, 1.0);

@@ -128,7 +128,16 @@ void main() {
             pyrRot = rotY(t) * rotX(t * 0.7) * rotZ(t * 0.4);
         }
 
-        float depth = 0.0;
+        // The shape spins about the origin, so it never leaves a sphere of radius
+        // size*sqrt(2) plus the line radius; 0.2 more keeps the near-miss glow
+        // (minDist) sampled. Rays that miss that sphere cannot hit or glow: skip
+        // their march, and start the others where they enter it.
+        float boundR = pyrSize * 1.4143 + lineR + 0.21;
+        float bB = dot(ro, rd);
+        float bDisc = bB * bB - (dot(ro, ro) - boundR * boundR);
+        if (bDisc < 0.0) continue;
+        float depth = max(0.0, -bB - sqrt(bDisc));
+        if (depth > 8.0) continue;
         for (int i = 0; i < 80; i++) {
             vec3 p = ro + rd * depth;
             vec3 rp = pyrRot * p;

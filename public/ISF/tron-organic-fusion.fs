@@ -177,6 +177,9 @@ float scene(vec3 p, float time) {
 
     int count = int(blobCount);
 
+    // Surface distortion is the same for every blob: sample the noise once.
+    float distortion = noise(p * 3.0 + time * morphSpeed * 0.5) * 0.1;
+
     for (int i = 0; i < 8; i++) {
         if (i >= count) break;
 
@@ -193,10 +196,6 @@ float scene(vec3 p, float time) {
 
         // Organic size pulsing
         float size = blobSize * (0.8 + 0.4 * sin(time * morphSpeed + fi * PI));
-
-        // Add noise distortion
-        vec3 noisePos = p * 3.0 + time * morphSpeed * 0.5;
-        float distortion = noise(noisePos) * 0.1;
 
         float sphere = sdSphere(p, pos, size + distortion);
 

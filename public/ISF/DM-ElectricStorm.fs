@@ -61,6 +61,10 @@ float bolt(vec2 uv, float seed, float t) {
 
 void main() {
     vec2 uv = gl_FragCoord.xy / RENDERSIZE;
+    // Ultrawide: x is scaled about the centre by the aspect relative to the 16:9
+    // frame this was tuned on, so 16:9 is unchanged and wider walls show more of
+    // the pattern instead of stretching it.
+    uv.x = 0.5 + (uv.x - 0.5) * ((RENDERSIZE.x / RENDERSIZE.y) / (16.0 / 9.0));
     float t = TIME;
 
     vec3 col = vec3(0.0);

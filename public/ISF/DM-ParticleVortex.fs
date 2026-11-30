@@ -46,6 +46,10 @@ void main() {
         // Particle position
         vec2 particlePos = vec2(cos(angle), sin(angle)) * radius;
 
+        // Every trail dot sits on the circle of this radius and is drawn no
+        // wider than particleSize, so pixels off that ring get nothing from it.
+        if (abs(length(p) - radius) >= particleSize) continue;
+
         // Trail effect (was 5 iterations — trimmed to 3 for ~40% fewer inner iterations)
         for (float trail = 0.0; trail < 3.0; trail++) {
             float trailT = trail * trailLength * 0.15;

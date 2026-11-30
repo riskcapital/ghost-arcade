@@ -67,10 +67,17 @@ void main() {
     int maxParticles = int(floor(particleCount + 0.5));
     maxParticles = clamp(maxParticles, 10, 100); // Safety clamp
 
+    // Particle positions are the same for every pair test: compute each once.
+    vec2 pts[100];
+    for (int i = 0; i < 100; i++) {
+        if (i >= maxParticles) break;
+        pts[i] = getParticlePos(i, t);
+    }
+
     // Draw lines between nearby particles
     for (int i = 0; i < 100; i++) {
         if (i >= maxParticles) break;
-        vec2 p1 = getParticlePos(i, t);
+        vec2 p1 = pts[i];
         
         // Draw particle as a small dot
         float d = length(cent - p1);
@@ -80,7 +87,7 @@ void main() {
         // Check connections to other particles
         for (int j = i + 1; j < 100; j++) {
             if (j >= maxParticles) break;
-            vec2 p2 = getParticlePos(j, t);
+            vec2 p2 = pts[j];
             float dist = length(p1 - p2);
             if (dist < connectDistance) {
                 // Draw line between p1 and p2

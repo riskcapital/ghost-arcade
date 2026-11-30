@@ -364,12 +364,14 @@ void main() {
     vec2 blobScreenPos[40];
     float blobDepth[40];
     bool blobVisible[40];
+    vec3 blobPos3[40]; // rotated positions, reused by the connection pass
 
     // First pass: calculate blob field and project to screen
     for (int i = 0; i < 40; i++) {
         if (i >= blobCnt) break;
 
         vec3 pos = rotation * getBlobPosition(i, time, netMode);
+        blobPos3[i] = pos;
         float depth = pos.z + cameraDistance;
 
         if (depth > 0.1) {
@@ -408,12 +410,12 @@ void main() {
         for (int i = 0; i < 40; i++) {
             if (i >= blobCnt || !blobVisible[i]) continue;
 
-            vec3 posA = rotation * getBlobPosition(i, time, netMode);
+            vec3 posA = blobPos3[i];
 
             for (int j = i + 1; j < 40; j++) {
                 if (j >= blobCnt || !blobVisible[j]) continue;
 
-                vec3 posB = rotation * getBlobPosition(j, time, netMode);
+                vec3 posB = blobPos3[j];
 
                 // Check 3D distance
                 float dist3D = length(posB - posA);

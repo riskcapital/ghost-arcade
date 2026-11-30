@@ -50,7 +50,7 @@ vec3 voronoi(vec2 uv) {
     vec2 ip = floor(uv);
     vec2 fp = fract(uv);
     float d1 = 8.0, d2 = 8.0;
-    float id = 0.0;
+    vec2 nearest = vec2(0.0); // id is hashed once, for the winning cell
     for (int j = -1; j <= 1; j++) {
         for (int i = -1; i <= 1; i++) {
             vec2 nb = vec2(float(i), float(j));
@@ -58,11 +58,11 @@ vec3 voronoi(vec2 uv) {
             pt = 0.5 + 0.5 * sin(TIME * rotSpeed * 0.5 + 6.2831 * pt);
             vec2 diff = nb + pt - fp;
             float dist = length(diff);
-            if (dist < d1) { d2 = d1; d1 = dist; id = hash1(ip + nb); }
+            if (dist < d1) { d2 = d1; d1 = dist; nearest = nb; }
             else if (dist < d2) { d2 = dist; }
         }
     }
-    return vec3(d1, d2, id);
+    return vec3(d1, d2, hash1(ip + nearest));
 }
 
 // Folded crystal SDF with voronoi surface detail

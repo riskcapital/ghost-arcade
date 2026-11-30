@@ -186,10 +186,17 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     int maxParticles = int(floor(particleCount + 0.5));
     maxParticles = clamp(maxParticles, 50, 300);
 
+    // Each particle's position is reused by up to ten neighbour tests: compute it once.
+    vec2 pts[300];
+    for (int i = 0; i < 300; i++) {
+        if (i >= maxParticles) break;
+        pts[i] = getParticlePos(i, t);
+    }
+
     // Optimize: Only connect to a subset of particles
     for (int i = 0; i < 300; i++) {
         if (i >= maxParticles) break;
-        vec2 p1 = getParticlePos(i, t);
+        vec2 p1 = pts[i];
         
         // Draw particle with crisp vector-like rendering
         float d = length(cent - p1);
@@ -206,7 +213,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
         int endJ = min(i + 10, maxParticles);
         for (int j = startJ; j < endJ; j++) {
             if (j >= maxParticles) break;
-            vec2 p2 = getParticlePos(j, t);
+            vec2 p2 = pts[j];
             float dist = length(p1 - p2);
             if (dist < connectDistance) {
                 vec2 pa = cent - p1;

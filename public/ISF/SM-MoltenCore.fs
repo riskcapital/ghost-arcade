@@ -57,16 +57,21 @@ float voronoiCracks(vec2 p) {
 void main() {
     vec2 uv = isf_FragNormCoord;
     float t = TIME * speed;
-    
-    float edgeDist = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
-    float centerDist = length(uv - vec2(0.5));
+
+    // Ultrawide: textures, the hot core, embers and edge bands keep their 16:9
+    // proportions (x scaled by the aspect relative to 16:9; unchanged at 16:9).
+    float wideK = ((RENDERSIZE.x / RENDERSIZE.y) / (16.0 / 9.0));
+    vec2 asp = vec2(wideK, 1.0);
+    vec2 auv = vec2(0.5 + (uv.x - 0.5) * wideK, uv.y);
+    float edgeDist = min(min(uv.x, 1.0 - uv.x) * wideK, min(uv.y, 1.0 - uv.y));
+    float centerDist = length((uv - vec2(0.5)) * asp);
     float normEdge = smoothstep(0.0, 0.4, edgeDist);
     
     // Convection currents
-    vec2 convUV = uv;
+    vec2 convUV = auv;
     if (convection > 0.0) {
-        float cx = fbm(uv * 3.0 + vec2(t * 0.2, 0.0), t);
-        float cy = fbm(uv * 3.0 + vec2(0.0, t * 0.2) + 100.0, t);
+        float cx = fbm(auv * 3.0 + vec2(t * 0.2, 0.0), t);
+        float cy = fbm(auv * 3.0 + vec2(0.0, t * 0.2) + 100.0, t);
         convUV += (vec2(cx, cy) - 0.5) * convection * 0.05;
     }
     
@@ -88,7 +93,7 @@ void main() {
     
     // Crust formation at edges
     float crustMask = smoothstep(0.3 * crustThickness, 0.05, edgeDist);
-    float crustTex = fbm(uv * 8.0, t * 0.05);
+    float crustTex = fbm(auv * 8.0, t * 0.05);
     vec3 crust = crustColor.rgb * (0.6 + crustTex * 0.4);
     
     // Cracks in the crust revealing molten underneath
@@ -109,7 +114,7 @@ void main() {
         float fi = float(i);
         float ex = 0.5 + sin(t * 0.5 + fi * 2.0) * 0.3 * hash2(vec2(fi, 0.0));
         float ey = fract(hash2(vec2(fi, 1.0)) + t * (0.05 + hash2(vec2(fi, 2.0)) * 0.1));
-        float ed = length(uv - vec2(ex, ey));
+        float ed = length((uv - vec2(ex, ey)) * asp);
         float ember = exp(-ed * ed * 5000.0);
         float flicker = 0.5 + 0.5 * sin(t * 10.0 + fi * 7.0);
         col += moltenColor.rgb * ember * flicker * 0.5;
@@ -120,7 +125,7 @@ void main() {
     col += hotColor.rgb * coolGlow * (0.5 + 0.5 * sin(t * 2.0));
     
     // Heat haze distortion subtle
-    float haze = noise(uv * 30.0 + t * 2.0) * temp * 0.05;
+    float haze = noise(auv * 30.0 + t * 2.0) * temp * 0.05;
     col *= 1.0 + haze;
     
     gl_FragColor = vec4(col, 1.0);

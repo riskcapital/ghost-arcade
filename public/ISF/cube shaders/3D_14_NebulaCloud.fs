@@ -31,12 +31,13 @@ float n3(vec3 p) {
         f.z);
 }
 
-// --- FBM with 6 octaves for rich detail ---
+// --- FBM: 4 octaves; the dropped finer ones (amplitude < 0.027) are
+// replaced by their average so the cloud keeps its density ---
 float fbm(vec3 p) {
-    float v = 0.0;
+    float v = 0.0196;
     float a = 0.5;
     vec3 shift = vec3(100.0, 50.0, 75.0);
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < 4; i++) {
         v += a * n3(p);
         p = p * 2.03 + shift;
         a *= 0.48;

@@ -21,9 +21,12 @@ precision highp float;
 void main() {
     vec2 uv = gl_FragCoord.xy / RENDERSIZE;
 
-    // Distance from edges
-    float dLeft = uv.x;
-    float dRight = 1.0 - uv.x;
+    // Distance from edges. Side distances are scaled by the aspect relative to
+    // 16:9 so the side glow is as thick as the top/bottom one would be on a 16:9
+    // frame instead of widening on ultrawide walls (unchanged at 16:9).
+    float wideK = ((RENDERSIZE.x / RENDERSIZE.y) / (16.0 / 9.0));
+    float dLeft = uv.x * wideK;
+    float dRight = (1.0 - uv.x) * wideK;
     float dTop = 1.0 - uv.y;
     float dBottom = uv.y;
 
