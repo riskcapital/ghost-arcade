@@ -218,6 +218,10 @@
     outputZeroCopy: $settings.experimental?.outputZeroCopy ?? true,
     allowMidChainGpuEffects: $settings.experimental?.allowMidChainGpuEffects ?? false,
   };
+  // The desktop app renders on the native core: the browser-renderer knobs
+  // (fluid sim scale, editor/VJ preview caps, the output stream encoder)
+  // have nothing to act on there, so only the native controls show.
+  const nativeDesktop = NATIVE_ENGINE_ONLY && isDesktopApp;
   $: gpuRestartRequired = !(NATIVE_ENGINE_ONLY && isDesktopApp) && (
     $settings.experimental?.editorWebGPU !== bootRendererFlags.editorWebGPU ||
     $settings.experimental?.outputZeroCopy !== bootRendererFlags.outputZeroCopy ||
@@ -1422,6 +1426,7 @@
         <section class="settings-section">
           <h3>Render quality</h3>
 
+          {#if !nativeDesktop}
           <div class="setting-row">
             <div class="setting-label">
               <span class="label-text">Fluid quality</span>
@@ -1433,6 +1438,7 @@
               {/each}
             </select>
           </div>
+          {/if}
 
           <div class="setting-row">
             <div class="setting-label">
@@ -1961,6 +1967,7 @@
           {/if}
         </section>
 
+        {#if !nativeDesktop}
         <section class="settings-section">
           <h3>Editor render</h3>
           <div class="setting-row">
@@ -2009,12 +2016,16 @@
           </div>
         </section>
 
+        {/if}
+
         <section class="settings-section">
-          <h3>Output stream</h3>
+          <h3>{nativeDesktop ? 'Output frame rate' : 'Output stream'}</h3>
           <div class="setting-row">
             <div class="setting-label">
               <span class="label-text">Output frame rate</span>
-              <span class="label-hint">Encoder rate for the output window. 60 = silky; 30 = projector standard; 24 = cinematic.</span>
+              <span class="label-hint">{nativeDesktop
+                ? 'How often the engine draws the show: the output, Screens, sharing and the editor preview. 60 = silky; 30 = projector standard and half the GPU work; 24 = cinematic.'
+                : 'Encoder rate for the output window. 60 = silky; 30 = projector standard; 24 = cinematic.'}</span>
             </div>
             <select value={String($settings.performance.outputFrameRate)}
               onchange={(e) => settings.update(s => ({ ...s, performance: { ...s.performance, outputFrameRate: parseInt((e.target as HTMLSelectElement).value) as 60 | 30 | 24 } }))}>
@@ -2023,6 +2034,7 @@
               <option value="24">24 fps</option>
             </select>
           </div>
+          {#if !nativeDesktop}
           <div class="setting-row">
             <div class="setting-label">
               <span class="label-text">Max bitrate</span>
@@ -2072,6 +2084,7 @@
               </span>
             </div>
           </div>
+          {/if}
         </section>
 
         {/if}

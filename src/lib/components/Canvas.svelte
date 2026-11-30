@@ -7348,6 +7348,7 @@
 
         // Push sensitivity each frame (cheap; no-op if unchanged in viz)
         mk.setSensitivity(effectSource.milkdropSensitivity ?? 1.5);
+        mk.setBandGains(effectSource.milkdropBassGain ?? 1, effectSource.milkdropMidGain ?? 1, effectSource.milkdropTrebGain ?? 1);
 
         // Preset pack load / pick-first-preset
         const wantPack = effectSource.milkdropPresetPack ?? 'minimal';

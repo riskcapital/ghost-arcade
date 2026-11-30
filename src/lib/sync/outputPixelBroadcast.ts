@@ -155,10 +155,9 @@ export function startOutputPixelBroadcast(
       rotation: s.output?.outputRotation ?? 0,
       brightness: s.output?.brightness ?? 1,
       contrast: s.output?.contrast ?? 1,
-      // Default fit: 'cover' so the projector fills the surface
-      // without letterbox by default. The legacy renderer stretched;
-      // we expose this as a settable option so users can pick.
-      fit: (s.output as any)?.outputFit ?? 'cover',
+      // 'cover' so the projector fills the surface without letterbox.
+      // There is no fit setting (OutputSettings has none).
+      fit: 'cover',
     };
     const json = JSON.stringify(payload);
     if (json === lastTransformJson) return;

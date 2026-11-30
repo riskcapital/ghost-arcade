@@ -272,7 +272,7 @@ export interface IntegratedEffectSource {
   milkdropEvolveInterval?: number;       // seconds (timer mode) — 5–120, default 22
   milkdropEvolveBars?: number;           // bars (beat-sync mode, assumes 4/4) — 1–32, default 8
   milkdropSensitivity?: number;          // global audio gain into butterchurn (0.5–4, default 1.5)
-  milkdropBassGain?: number;             // per-band trim (placeholder until phase 2 routing)
+  milkdropBassGain?: number;             // per-band trim into butterchurn (three-band EQ), 1 = flat
   milkdropMidGain?: number;
   milkdropTrebGain?: number;
   milkdropHardCutEnabled?: boolean;      // cut to a fresh preset on big beats

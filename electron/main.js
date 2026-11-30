@@ -226,7 +226,9 @@ const pjlinkCredentials = createPjlinkCredentials({ safeStorage, dir: app.getPat
 // The disk paths the renderer may write, copy to, or read back through
 // ghost-asset:// (see electron/path-grants.cjs).
 const mediaLocate = require('./media-locate.cjs');
+const { appPageMode, isInAppNavigation } = require('./app-page-url.cjs');
 const { shouldRestoreEditorFocus, outputOnEditorDisplay } = require('./output-focus.cjs');
+const { MEDIA_EXTENSIONS } = require('./path-grants.cjs');
 const pathGrants = require('./path-grants.cjs').createPathGrants({
   // The old ghost-arcade folder's media too: projects made before the split
   // point there, and it is not copied (see electron/profile-migration.cjs).
@@ -235,6 +237,12 @@ const pathGrants = require('./path-grants.cjs').createPathGrants({
     path.join(LEGACY_USER_DATA_DIR, 'project-assets'),
   ],
   storePath: path.join(app.getPath('userData'), 'path-grants.json'),
+  protectedPaths: [
+    path.join(app.getPath('userData'), 'licence'),
+    path.join(app.getPath('userData'), 'updates'),
+    path.join(app.getPath('userData'), 'remote-pairing.json'),
+    path.join(app.getPath('userData'), 'pjlink-credentials.json'),
+  ],
 });
 const PATH_NOT_ALLOWED = { success: false, code: 'path-not-allowed', error: 'That location was not chosen in a file dialog, so the app will not write there.' };
 app.on('will-quit', () => pathGrants.flush());
@@ -5719,7 +5727,7 @@ function startCoreSliceSendersWatchdog() {
       if (errors.length > 0) {
         const first = errors[0];
         console.warn(`[${textureShareLabel} Core] Screen sender "${first?.name}" failed (${first?.error}); using the slice-atlas window`);
-        fallBackFromCoreSliceSenders();
+        await fallBackFromCoreSliceSenders();
         return;
       }
       if (state.slices_enabled === false && coreSliceSendersSupported()) {
@@ -5740,12 +5748,14 @@ function stopCoreSliceSenders() {
     coreSliceSendersWatchdog = null;
   }
   if (wasActive) {
-    void nativeRendererBroker.invoke('native_renderer_texture_share_slices_stop', {}).catch(() => null);
+    return nativeRendererBroker.invoke('native_renderer_texture_share_slices_stop', {}).catch(() => null);
   }
+  return Promise.resolve(null);
 }
 
-function fallBackFromCoreSliceSenders() {
-  stopCoreSliceSenders();
+async function fallBackFromCoreSliceSenders() {
+  // The atlas senders use the same names: let the core let go of them first.
+  await stopCoreSliceSenders();
   const ok = startAtlasOutput();
   notifyMainWindowAtlasStatus(ok, ok ? 'core-sender-failed' : 'unavailable', ok ? 'atlas' : null);
 }
@@ -9092,10 +9102,16 @@ function registerIpcHandlers() {
   ipcMain.handle('project_media_relink', async (_, args) => {
     const { data, dir } = mediaRequest(args);
     const replacement = assertAbsolutePath(args.replacementPath, 'replacement file');
+    // The replacement comes from the Locate dialog, which granted it; a path
+    // the renderer made up does not become readable here.
+    if (!pathGrants.canRead(replacement)) throw new Error('That file was not chosen in a file dialog.');
     await projectMedia.relinkProjectMedia(data, dir, args.id, replacement);
-    // A moved media folder: every other missing file there comes back too.
+    // A moved media folder: every other missing file there comes back too
+    // (media files only).
     const alsoFound = await projectMedia.relinkMissingInFolder(data, dir, path.dirname(replacement));
-    for (const file of [replacement, ...alsoFound]) pathGrants.registerPickedFile(file);
+    for (const file of alsoFound) {
+      if (MEDIA_EXTENSIONS.has(path.extname(file).toLowerCase())) pathGrants.registerPickedFile(file);
+    }
     return { json: JSON.stringify(data), alsoFound: alsoFound.length };
   });
   // ── Project packages: the show and its media in one .zip ──
@@ -9537,10 +9553,12 @@ function registerIpcHandlers() {
       if (!safeFilename || safeFilename !== filename) {
         throw new Error('Invalid filename');
       }
-      // Security: restrict to userData directory
-      const userDataDir = app.getPath('userData');
-      const dir = path.resolve(dir_path);
-      if (!dir.startsWith(userDataDir) && !dir.startsWith(app.getPath('temp'))) {
+      if (!/\.(png|jpe?g|webp)$/i.test(safeFilename)) throw new Error('Not an image file name');
+      // Only the app's own thumbnail folder (a folder inside it is fine).
+      const thumbRoot = path.join(app.getPath('userData'), 'shader-thumbnails');
+      const dir = path.resolve(thumbRoot, String(dir_path || ''));
+      const rel = path.relative(thumbRoot, dir);
+      if (rel.startsWith('..') || path.isAbsolute(rel)) {
         throw new Error('Path outside allowed directory');
       }
       fs.mkdirSync(dir, { recursive: true });
@@ -9557,16 +9575,16 @@ function registerIpcHandlers() {
 
   // --- CORS-free HTTP proxy (Electron 33 has native fetch) ---
   // Security: only the hosts in electron/proxy-url.cjs; everything else throws.
-  const { validateProxyUrl } = require('./proxy-url.cjs');
+  const { validateProxyUrl, fetchAllowed, readBodyCapped } = require('./proxy-url.cjs');
+  const proxyRules = { allowLocal: !app.isPackaged };
 
   ipcMain.handle('http_fetch', async (_, args) => {
     try {
       const { method, url, headers, body } = args;
       console.log('[http_fetch]', method, url);
-      validateProxyUrl(url);
       const opts = { method: method || 'GET', headers: headers || {}, signal: AbortSignal.timeout(30000) };
       if (body && method !== 'GET') opts.body = body;
-      const resp = await fetch(url, opts);
+      const resp = await fetchAllowed(url, opts, proxyRules);
       const respBody = await resp.text();
       console.log('[http_fetch] Response:', resp.status, respBody.slice(0, 100));
       return {
@@ -9589,15 +9607,14 @@ function registerIpcHandlers() {
     const sender = event.sender;
 
     try {
-      validateProxyUrl(url);
       console.log('[http_fetch_stream]', url, 'streamId:', streamId);
 
-      const resp = await fetch(url, {
+      const resp = await fetchAllowed(url, {
         method: 'POST',
         headers: { ...(headers || {}), 'Content-Type': 'application/json' },
         body: typeof body === 'string' ? body : JSON.stringify(body),
         signal: AbortSignal.timeout(120000), // 2 min timeout for long AI responses
-      });
+      }, proxyRules);
 
       if (!resp.ok) {
         const errBody = await resp.text().catch(() => '');
@@ -9672,13 +9689,11 @@ function registerIpcHandlers() {
   ipcMain.handle('http_fetch_binary', async (_, args) => {
     try {
       const { url, headers } = args;
-      validateProxyUrl(url);
-      const resp = await fetch(url, { headers: headers || {}, signal: AbortSignal.timeout(60000) });
-      const buf = await resp.arrayBuffer();
-      if (buf.byteLength > 100 * 1024 * 1024) throw new Error('Response too large (100MB max)');
+      const resp = await fetchAllowed(url, { headers: headers || {}, signal: AbortSignal.timeout(60000) }, proxyRules);
+      const buf = await readBodyCapped(resp, 100 * 1024 * 1024);
       return {
         status: resp.status,
-        data: Buffer.from(buf).toString('base64'),
+        data: buf.toString('base64'),
         headers: Object.fromEntries(resp.headers.entries()),
       };
     } catch (e) {
@@ -9690,7 +9705,6 @@ function registerIpcHandlers() {
   ipcMain.handle('http_put_binary', async (_, args) => {
     try {
       const { url, headers, data, base64Body, contentType } = args;
-      validateProxyUrl(url);
       const encoded = data || base64Body;
       if (typeof encoded !== 'string') throw new Error('Missing binary payload');
       const buf = Buffer.from(encoded, 'base64');
@@ -9699,12 +9713,12 @@ function registerIpcHandlers() {
       if (!requestHeaders['Content-Type'] && !requestHeaders['content-type']) {
         requestHeaders['Content-Type'] = contentType || 'application/octet-stream';
       }
-      const resp = await fetch(url, {
+      const resp = await fetchAllowed(url, {
         method: 'PUT',
         headers: requestHeaders,
         body: buf,
         signal: AbortSignal.timeout(60000),
-      });
+      }, proxyRules);
       return { status: resp.status };
     } catch (e) {
       throw new Error(e.message || 'Binary PUT failed');
@@ -10190,8 +10204,10 @@ function registerIpcHandlers() {
 
   ipcMain.handle('video_converter_reveal_path', async (_, args = {}) => {
     const filePath = assertAbsolutePath(args.path, 'output path');
+    // Reveal only: openPath on a folder that is really an app bundle
+    // (Something.app) would launch it.
     if (fs.existsSync(filePath)) shell.showItemInFolder(filePath);
-    else shell.openPath(path.dirname(filePath));
+    else if (fs.existsSync(path.dirname(filePath))) shell.showItemInFolder(path.dirname(filePath));
     return { success: true };
   });
 
@@ -10450,6 +10466,15 @@ function registerIpcHandlers() {
     const ext = path.extname(filePath).toLowerCase();
     if (ext !== '.gha' && ext !== '.json' && ext !== '.shrnk') {
       throw new Error(`Unsupported file type: ${ext}`);
+    }
+    // A .json can be any file on disk (a key, a config), so it has to be one
+    // the user picked, dropped or opened before. .gha / .shrnk are projects
+    // only.
+    if (!path.isAbsolute(filePath) || filePath.split(/[\\/]/).includes('..')) {
+      throw new Error('Invalid file path');
+    }
+    if (ext === '.json' && !pathGrants.canRead(filePath)) {
+      throw new Error('That file was not opened from a file dialog, so the app will not read it.');
     }
     if (!fs.existsSync(filePath)) {
       throw new Error('File not found');
@@ -10841,7 +10866,7 @@ function registerIpcHandlers() {
   ipcMain.handle('save_automap_diagnostics', (_e, args) => {
     try {
       const stamp = String(args?.stamp ?? '');
-      if (!/^[\w.-]{1,80}$/.test(stamp)) return { success: false, error: 'Invalid run name' };
+      if (!/^[\w.-]{1,80}$/.test(stamp) || /^\.+$/.test(stamp)) return { success: false, error: 'Invalid run name' };
       const dir = path.join(app.getPath('userData'), 'diagnostics', 'automap', stamp);
       fs.mkdirSync(dir, { recursive: true });
       const written = [];
@@ -11214,8 +11239,11 @@ function createMainWindow() {
   // they see a normal BrowserWindow reference and don't care how it
   // was opened.
   mainWindow.webContents.setWindowOpenHandler((details) => {
-    const isWebgpuOutput = details.url.includes('mode=webgpu-display');
-    const isSliceDisplay = details.url.includes('mode=slice-display');
+    // Only the editor's own page with one of these modes (not any URL that
+    // merely contains the text) gets the preload.
+    const openMode = appPageMode(details.url, mainWindow.webContents.getURL());
+    const isWebgpuOutput = openMode === 'webgpu-display';
+    const isSliceDisplay = openMode === 'slice-display';
     if (!isWebgpuOutput && !isSliceDisplay) {
       // Block any other window.open from the renderer — the editor
       // shouldn't be opening arbitrary windows for any other reason.
@@ -11290,8 +11318,9 @@ function createMainWindow() {
   // when the user closes the output window.
   mainWindow.webContents.on('did-create-window', (newWindow, details) => {
     const url = details.url || '';
-    const isWebgpuOutput = url.includes('mode=webgpu-display');
-    const isSliceDisplay = url.includes('mode=slice-display');
+    const createdMode = appPageMode(url, mainWindow.webContents.getURL());
+    const isWebgpuOutput = createdMode === 'webgpu-display';
+    const isSliceDisplay = createdMode === 'slice-display';
     if (!isWebgpuOutput && !isSliceDisplay) return;
     if (isSliceDisplay) {
       // Per-screen slice window opened via window.open from the editor.
@@ -11977,6 +12006,21 @@ app.on('second-instance', (_event, argv) => {
   const projectFile = projectFileFromArgs(argv);
   console.log(`[Main] Another launch handed over${projectFile ? ` ${projectFile}` : ''}`);
   queueProjectOpen(projectFile);
+});
+
+// Every web contents: no window.open unless its own handler allows it (the
+// editor's, for the output and slice windows), and an app page never
+// navigates off the app. A web link opens in the browser instead.
+app.on('web-contents-created', (_event, contents) => {
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  contents.on('will-navigate', (event, url) => {
+    let current = '';
+    try { current = contents.getURL(); } catch { /* closing */ }
+    if (!current || isInAppNavigation(url, current)) return;
+    event.preventDefault();
+    const fromAppPage = /^(file|https?):/i.test(current);
+    if (fromAppPage && /^https?:\/\//i.test(url)) shell.openExternal(url).catch(() => {});
+  });
 });
 
 app.whenReady().then(async () => {

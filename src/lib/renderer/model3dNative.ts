@@ -44,6 +44,21 @@ export interface Model3DNativeMesh {
   texture: { rgba: Uint8ClampedArray; width: number; height: number } | null;
   /** Bounding diagonal after normalization (the longest side is 4 units). */
   diagonal: number;
+  /** The file's own animations (glTF / FBX clips), when it has any. */
+  animator?: Model3DNativeAnimator | null;
+}
+
+/**
+ * Poses a model's embedded animation clips on the CPU: skinning, morph
+ * targets and animated nodes, written into the mesh's vertex buffer in
+ * place (positions and normals; uv and colour stay).
+ */
+export interface Model3DNativeAnimator {
+  clipCount: number;
+  /** The longest clip, in seconds. */
+  duration: number;
+  /** Pose every clip at `seconds` (they loop) and return the vertex buffer. */
+  pose(seconds: number): Float32Array;
 }
 
 /** A cube's diagonal at the normalized size: the fallback before a mesh loads. */
@@ -75,6 +90,7 @@ export async function loadModel3DNativeMesh(
   const THREE = await import('three');
   onProgress?.(0.05, 'Reading model data');
   let root: import('three').Object3D;
+  let clips: import('three').AnimationClip[] = [];
   const fmt = String(format || '').toLowerCase();
   if (fmt === 'obj') {
     const { OBJLoader } = await import('three/addons/loaders/OBJLoader.js');
@@ -82,15 +98,18 @@ export async function loadModel3DNativeMesh(
   } else if (fmt === 'fbx') {
     const { FBXLoader } = await import('three/addons/loaders/FBXLoader.js');
     root = await new FBXLoader().loadAsync(url);
+    clips = (root as { animations?: import('three').AnimationClip[] }).animations ?? [];
   } else {
     const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
     const gltf = await new GLTFLoader().loadAsync(url);
     root = gltf.scene;
+    clips = gltf.animations ?? [];
   }
   onProgress?.(0.45, 'Flattening geometry');
   root.updateMatrixWorld(true);
 
   type MeshEntry = {
+    mesh: import('three').Mesh;
     geom: import('three').BufferGeometry;
     color: number; // packed rgba8
     hasTex: boolean;
@@ -142,6 +161,7 @@ export async function loadModel3DNativeMesh(
     const packed = r | (g << 8) | (b << 16) | (255 << 24);
     triTotal += (geom.index ? geom.index.count : pos.count) / 3;
     entries.push({
+      mesh,
       geom,
       color: packed,
       hasTex: !!(map?.image),
@@ -170,6 +190,7 @@ export async function loadModel3DNativeMesh(
     uv: import('three').BufferAttribute | null;
     count: number;
     idxCount: number;
+    vertBase: number;
   }> = [];
   for (const e of entries) {
     const geom = e.geom;
@@ -182,6 +203,7 @@ export async function loadModel3DNativeMesh(
       uv: (geom.getAttribute('uv') as import('three').BufferAttribute) ?? null,
       count: pos.count,
       idxCount: idxAttr ? idxAttr.count : pos.count,
+      vertBase: 0,
     });
     uniqueTotal += pos.count;
     indexTotal += idxAttr ? idxAttr.count : pos.count;
@@ -214,6 +236,7 @@ export async function loadModel3DNativeMesh(
     const e = g.e;
     nm.getNormalMatrix(e.matrix);
     const vertBase = vertWrite;
+    g.vertBase = vertBase;
     for (let i = 0; i < g.count; i++) {
       v.set(g.pos.getX(i), g.pos.getY(i), g.pos.getZ(i)).applyMatrix4(e.matrix);
       if (g.nrm) n.set(g.nrm.getX(i), g.nrm.getY(i), g.nrm.getZ(i)).applyMatrix3(nm).normalize();
@@ -269,8 +292,82 @@ export async function loadModel3DNativeMesh(
     } catch { texture = null; }
   }
 
+  const vertexBuffer = buffer.subarray(0, write * MODEL3D_VERTEX_VEC4S * 4);
+  let animator: Model3DNativeAnimator | null = null;
+  if (clips.length > 0) {
+    const mixer = new THREE.AnimationMixer(root);
+    for (const clip of clips) mixer.clipAction(clip).play();
+    const stride = MODEL3D_VERTEX_VEC4S * 4;
+    const restNormals = geoms.map((g) => {
+      const out = new Float32Array(g.count * 3);
+      for (let i = 0; i < g.count; i++) {
+        if (g.nrm) { out[i * 3] = g.nrm.getX(i); out[i * 3 + 1] = g.nrm.getY(i); out[i * 3 + 2] = g.nrm.getZ(i); }
+        else out[i * 3 + 1] = 1;
+      }
+      return out;
+    });
+    // Skinned and morphing meshes change shape: their normals are rebuilt
+    // from the posed triangles. Rigid ones turn their rest normals.
+    const deforms = geoms.map((g) => {
+      const mesh = g.e.mesh as import('three').Mesh & { isSkinnedMesh?: boolean };
+      return !!mesh.isSkinnedMesh || !!g.e.geom.morphAttributes?.position?.length;
+    });
+    const scratch = geoms.map((g, k) => (deforms[k] ? new Float32Array(g.count * 3) : null));
+    const p = new THREE.Vector3();
+    const pa = new THREE.Vector3(); const pb = new THREE.Vector3(); const pc = new THREE.Vector3();
+    const nmat = new THREE.Matrix3();
+    animator = {
+      clipCount: clips.length,
+      duration: Math.max(0, ...clips.map((clip) => clip.duration || 0)),
+      pose(seconds: number) {
+        mixer.setTime(Math.max(0, Number.isFinite(seconds) ? seconds : 0));
+        root.updateMatrixWorld(true);
+        geoms.forEach((g, k) => {
+          const mesh = g.e.mesh;
+          nmat.getNormalMatrix(mesh.matrixWorld);
+          for (let i = 0; i < g.count; i++) {
+            mesh.getVertexPosition(i, p).applyMatrix4(mesh.matrixWorld);
+            const base = (g.vertBase + i) * stride;
+            vertexBuffer[base] = (p.x - cx) * norm;
+            vertexBuffer[base + 1] = (p.y - cy) * norm;
+            vertexBuffer[base + 2] = (p.z - cz) * norm;
+            if (!deforms[k]) {
+              const rn = restNormals[k];
+              n.set(rn[i * 3], rn[i * 3 + 1], rn[i * 3 + 2]).applyMatrix3(nmat).normalize();
+              vertexBuffer[base + 4] = n.x; vertexBuffer[base + 5] = n.y; vertexBuffer[base + 6] = n.z;
+            }
+          }
+          const acc = scratch[k];
+          if (!acc) return;
+          acc.fill(0);
+          const idx = g.e.geom.index;
+          const at = (i: number, out: import('three').Vector3) => {
+            const base = (g.vertBase + i) * stride;
+            return out.set(vertexBuffer[base], vertexBuffer[base + 1], vertexBuffer[base + 2]);
+          };
+          for (let t = 0; t + 2 < g.idxCount; t += 3) {
+            const a = idx ? idx.getX(t) : t;
+            const b = idx ? idx.getX(t + 1) : t + 1;
+            const c = idx ? idx.getX(t + 2) : t + 2;
+            at(a, pa); at(b, pb); at(c, pc);
+            pc.sub(pb); pa.sub(pb); pc.cross(pa); // area-weighted face normal
+            for (const vi of [a, b, c]) { acc[vi * 3] += pc.x; acc[vi * 3 + 1] += pc.y; acc[vi * 3 + 2] += pc.z; }
+          }
+          for (let i = 0; i < g.count; i++) {
+            n.set(acc[i * 3], acc[i * 3 + 1], acc[i * 3 + 2]);
+            if (n.lengthSq() < 1e-20) n.set(0, 1, 0); else n.normalize();
+            const base = (g.vertBase + i) * stride;
+            vertexBuffer[base + 4] = n.x; vertexBuffer[base + 5] = n.y; vertexBuffer[base + 6] = n.z;
+          }
+        });
+        return vertexBuffer;
+      },
+    };
+  }
+
   return {
-    buffer: buffer.subarray(0, write * MODEL3D_VERTEX_VEC4S * 4),
+    animator,
+    buffer: vertexBuffer,
     indices: indices.subarray(0, idxWrite),
     indexCount: idxWrite,
     vertexCount: write,

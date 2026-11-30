@@ -1,4 +1,4 @@
-import { describe, it, beforeAll } from 'vitest';
+import { describe, expect, it, beforeAll } from 'vitest';
 
 let effectToNativeDescriptor: any;
 let nativeEffectPassFromDescriptor: any;
@@ -89,8 +89,13 @@ describe('comprehensive effect param audit', () => {
     for (const [type, keys] of Object.entries(deadByEffect).sort()) {
       lines.push(`  ${type}: ${keys.join(', ')}`);
     }
-    const fs = await import('node:fs');
-    fs.writeFileSync('/tmp/param-audit-report.txt', lines.join('\n'));
-    console.log(lines.join('\n'));
+    if (process.env.GA_PARAM_AUDIT_REPORT === '1') console.log(lines.join('\n'));
+    // Known and accepted: the LUT strength goes through the cube-lut
+    // passthrough descriptor, not the packed uniforms this probes, and
+    // Eulerian magnify has no native pass yet. Anything new here is a
+    // control that does nothing.
+    expect(deadByEffect).toEqual({ cubeLut: ['lutStrength'] });
+    expect(routeless).toEqual(['eulerianMagnify']);
+    expect(liveParams).toBeGreaterThan(1000);
   });
 });

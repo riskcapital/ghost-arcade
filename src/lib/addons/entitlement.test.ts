@@ -167,6 +167,33 @@ describe('the licence on this computer', () => {
     expect(setup().store.machineId()).not.toBe(store.machineId());
   });
 
+  it('does not keep a machine id made while the OS id could not be read', () => {
+    const { dir } = setup();
+    let osId = '';
+    const store = ent.createAddonEntitlements({ userDataDir: dir, isPackaged: false, now: () => T0, osMachineId: () => osId, keys: KEYS, log: { warn: () => {} } });
+    const blank = store.machineId();
+    osId = 'os-id';
+    const real = store.machineId();
+    expect(real).not.toBe(blank);
+    osId = '';
+    expect(store.machineId()).toBe(real);
+  });
+
+  it('retries a refresh after the clock was set back past the last attempt', async () => {
+    const { store, clock, server } = setup();
+    await store.activate('GA-AAAA-BBBB-CCCC-DDDD');
+    clock.now += 8 * DAY;
+    server.reply = () => 'offline';
+    server.calls.length = 0;
+    store.checkpoint();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(server.calls).toHaveLength(1);
+    // Clock set back a day: the attempt now looks a day in the future.
+    clock.now -= DAY;
+    store.checkpoint();
+    expect(server.calls).toHaveLength(2);
+  });
+
   it('says why a key is refused, and lists the seats when the licence is full', async () => {
     const { store } = setup({
       reply: (path) => (path === '/api/license/activate'

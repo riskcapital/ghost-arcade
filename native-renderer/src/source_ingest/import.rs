@@ -261,6 +261,37 @@ impl RenderState {
                 "D3D12 OpenSharedHandle returned no ID3D12Resource for HANDLE=0x{shared_handle:x}"
             )
         })?;
+        // The size and format come from the sender's message; wrapping the
+        // resource as something bigger or wider per pixel than it is (a resize
+        // race, another format) reads past it. Check the resource itself.
+        {
+            use windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+            let actual = unsafe { raw_resource.GetDesc() };
+            let dxgi = actual.Format.0;
+            let format_ok = match wgpu_format {
+                wgpu::TextureFormat::Rgba8Unorm => matches!(dxgi, 27 | 28 | 29),
+                wgpu::TextureFormat::Bgra8Unorm => matches!(dxgi, 87 | 88 | 90 | 91),
+                _ => false,
+            };
+            if actual.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D
+                || actual.Width < u64::from(width)
+                || actual.Height < height
+                || actual.DepthOrArraySize < 1
+                || actual.MipLevels < 1
+                || actual.SampleDesc.Count != 1
+                || !format_ok
+            {
+                return Err(format!(
+                    "DXGI source frame HANDLE=0x{shared_handle:x} is {}x{} DXGI format {dxgi} ({} samples), not the {}x{} {} it was sent as",
+                    actual.Width,
+                    actual.Height,
+                    actual.SampleDesc.Count,
+                    width,
+                    height,
+                    texture_format_label(wgpu_format)
+                ));
+            }
+        }
         let hal_texture = unsafe {
             hal::dx12::Device::texture_from_raw(
                 raw_resource,

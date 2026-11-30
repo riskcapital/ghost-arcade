@@ -892,7 +892,9 @@ mod tests {
     /// Encodes about a second of frames to a temporary MP4 through the real
     /// path: hardware encoder, NV12 ring, encoder thread, finalize on stop.
     /// Needs a hardware GPU with a D3D11 video processor and an H.264
-    /// encoder MFT; skips, saying why, on a runner without them.
+    /// encoder MFT; skips, saying why, on a runner without them. Set
+    /// GA_REQUIRE_HW_ENCODER=1 on a machine that has them so a broken
+    /// encoder fails instead of skipping.
     #[test]
     fn windows_video_encoder_records_frames_to_an_mp4() {
         let device = match renderer_device() {
@@ -920,6 +922,11 @@ mod tests {
             match WindowsVideoEncoder::new(worker.device(), &device, &path, W, H, FPS, "web") {
                 Ok(encoder) => encoder,
                 Err(reason) => {
+                    // This is the code under test: on a machine that has the
+                    // encoder (GA_REQUIRE_HW_ENCODER=1), failing here is a bug.
+                    if std::env::var_os("GA_REQUIRE_HW_ENCODER").is_some() {
+                        panic!("WindowsVideoEncoder::new failed: {reason}");
+                    }
                     eprintln!(
                         "SKIP windows_video_encoder_records_frames_to_an_mp4: no usable H.264 encoder or video processor ({reason})"
                     );

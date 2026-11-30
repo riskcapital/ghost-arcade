@@ -429,7 +429,7 @@ fn decode(asset: Arc<Asset>, input: PathBuf) {
             .args(["-map", "0:a:0", "-vn", "-ac", "2", "-ar", "48000", "-f", "f32le", "pipe:1"])
             .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
         let mut stdout = child.stdout.take().ok_or("Audio decoder stdout unavailable")?;
-        *asset.child.lock().unwrap() = Some(child);
+        *asset.child.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
         let mut bytes = [0_u8; 32768];
         loop {
             if asset.cancelled.load(Ordering::Acquire) { break; }
@@ -442,13 +442,13 @@ fn decode(asset: Arc<Asset>, input: PathBuf) {
             output.write_all(&bytes[..count]).map_err(|e| e.to_string())?;
             asset.frames.store(asset.bytes.load(Ordering::Acquire) / 8, Ordering::Release);
         }
-        if let Some(child) = asset.child.lock().unwrap().as_mut() {
+        if let Some(child) = asset.child.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
             if asset.cancelled.load(Ordering::Acquire) { let _ = child.kill(); }
             if !child.wait().map_err(|e| e.to_string())?.success() && !asset.cancelled.load(Ordering::Acquire) { return Err("No decodable audio track, or audio decoding failed".into()); }
         }
         Ok(())
     })();
-    if let Err(error) = result { *asset.error.lock().unwrap() = error; asset.cancel(); }
+    if let Err(error) = result { *asset.error.lock().unwrap_or_else(|e| e.into_inner()) = error; asset.cancel(); }
     asset.done.store(true, Ordering::Release);
 }
 
@@ -472,7 +472,7 @@ impl ClipAudio {
         let (tx, rx) = std::sync::mpsc::sync_channel::<(Arc<Asset>, PathBuf)>(64);
         let rx = Arc::new(Mutex::new(rx));
         let mut decoders = Vec::new();
-        for _ in 0..2 { let rx = rx.clone(); decoders.push(thread::spawn(move || loop { let job = rx.lock().unwrap().recv(); match job { Ok((asset, input)) => decode(asset, input), Err(_) => break } })); }
+        for _ in 0..2 { let rx = rx.clone(); decoders.push(thread::spawn(move || loop { let job = rx.lock().unwrap_or_else(|e| e.into_inner()).recv(); match job { Ok((asset, input)) => decode(asset, input), Err(_) => break } })); }
         let mix = Arc::new(Mutex::new(empty_mix()));
         let prefetch_stop = Arc::new(AtomicBool::new(false));
         // Disk reads for the mixer happen here, ahead of need, at ordinary
@@ -544,7 +544,7 @@ impl ClipAudio {
             format => return Err(format!("Unsupported audio output format: {format:?}")),
         }.map_err(|e| e.to_string())?;
         self.spawn_mixer();
-        if let Err(error) = output.play() { self.stop_output(); return Err(error.to_string()); } self.stream = Some(output); *self.error.lock().unwrap() = String::new();
+        if let Err(error) = output.play() { self.stop_output(); return Err(error.to_string()); } self.stream = Some(output); *self.error.lock().unwrap_or_else(|e| e.into_inner()) = String::new();
         self.stream_active.store(true, Ordering::Release); Ok(())
     }
     fn start_null_output(&mut self) -> Result<(), String> {
@@ -573,7 +573,7 @@ impl ClipAudio {
                 frames += 256;
             }
         }));
-        *self.error.lock().unwrap() = String::new();
+        *self.error.lock().unwrap_or_else(|e| e.into_inner()) = String::new();
         self.stream_active.store(true, Ordering::Release); Ok(())
     }
     fn spawn_mixer(&mut self) {
@@ -703,7 +703,7 @@ impl ClipAudio {
         drop(previous);
         if self.stream.is_none() && self.null_output.is_none() && self.last_attempt.is_none_or(|at| at.elapsed() >= Duration::from_secs(2)) && voices.iter().any(|v| v.voice.playing && v.voice.gain > 0.0 && v.asset.frames.load(Ordering::Acquire) > 0) {
             self.last_attempt = Some(Instant::now());
-            if let Err(error) = self.start_output() { *self.error.lock().unwrap() = error; }
+            if let Err(error) = self.start_output() { *self.error.lock().unwrap_or_else(|e| e.into_inner()) = error; }
         }
         self.publish_mix(Arc::new(MixState { voices, at: Instant::now() }));
     }

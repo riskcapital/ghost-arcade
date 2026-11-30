@@ -229,8 +229,12 @@ function createAddonEntitlements({
     }
     let osId = '';
     try { osId = String(osMachineId() || ''); } catch { osId = ''; }
-    machineIdCache = hashMachineId(osId, installId);
-    return machineIdCache;
+    const id = hashMachineId(osId, installId);
+    // An OS id that could not be read this time (ioreg / reg query timing
+    // out) gives a different machine id: not kept, so the next look asks
+    // again instead of reading as another computer for the whole run.
+    if (osId) machineIdCache = id;
+    return id;
   }
 
   function readMeta() {
@@ -428,7 +432,10 @@ function createAddonEntitlements({
   function refreshDue() {
     if (refreshing || !storedKey()) return false;
     const meta = readMeta();
-    if (now() - meta.lastRefreshAttemptAt < REFRESH_RETRY_MS) return false;
+    // A last attempt "in the future" means the clock was set back: retry
+    // rather than wait until the clock catches up.
+    const sinceAttempt = now() - meta.lastRefreshAttemptAt;
+    if (sinceAttempt >= 0 && sinceAttempt < REFRESH_RETRY_MS) return false;
     const { payload } = storedEntitlement();
     return !payload || clock(meta) >= Date.parse(payload.refresh_after);
   }
