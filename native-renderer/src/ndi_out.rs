@@ -203,7 +203,7 @@ impl RenderState {
             }
             let sender = out.slices.get_mut(&spec.id).expect("slice sender just ensured");
             sender.set_fps(fps);
-            let export = &target.export;
+            let export = target.export();
             if let Err(error) =
                 sender.capture(&self.device, encoder, &export.texture, export.width, export.height, export.format)
             {

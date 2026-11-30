@@ -24,7 +24,15 @@ use crate::*;
 
 /// Accumulation target format: what the legacy shader keeps in f32
 /// registers. GA_CORE_RASTER_ACCUM=rgba16float picks half floats (for
-/// measuring: they round each layer's blend to 11 bits).
+/// measuring: they round each layer's blend to 11 bits). Half floats halve
+/// the bandwidth but were measured to put 4-5% of channels one 8-bit step
+/// off the legacy compositor (compositorBench raster parity allows 0.1%),
+/// so f32 stays the default.
+///
+/// One pair per view size is kept, shared by every view of that size. A
+/// single max-size pair for all sizes was not taken: a pass clears and
+/// stores its whole attachment, so a 480-wide deck monitor would have paid a
+/// 4K Screen's clear and store.
 pub(crate) fn raster_accum_format() -> wgpu::TextureFormat {
     static FORMAT: std::sync::OnceLock<wgpu::TextureFormat> = std::sync::OnceLock::new();
     *FORMAT.get_or_init(|| match std::env::var("GA_CORE_RASTER_ACCUM") {

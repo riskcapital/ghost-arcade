@@ -381,16 +381,49 @@ impl RenderState {
         })
     }
 
+    /// The texture the output presenter draws the program into. On macOS and
+    /// Windows that is the output export itself whenever it takes the
+    /// pipeline format (always, on Metal and D3D12): the presenter writes the
+    /// shared texture directly instead of drawing a mirror and then copying
+    /// the whole frame into the export.
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    pub(crate) fn create_output_mirror(
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+        format: wgpu::TextureFormat,
+        export: Option<&NativeOutputExport>,
+    ) -> (wgpu::Texture, wgpu::TextureView) {
+        match export {
+            Some(export) if export.format == format && export.width == width.max(1) && export.height == height.max(1) => {
+                (export.texture.clone(), export.view.clone())
+            }
+            _ => Self::create_offscreen_target(device, width, height, format, "Ghost Render Core Output Mirror"),
+        }
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    pub(crate) fn create_output_mirror(
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+        format: wgpu::TextureFormat,
+    ) -> (wgpu::Texture, wgpu::TextureView) {
+        Self::create_offscreen_target(device, width, height, format, "Ghost Render Core Output Mirror")
+    }
+
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     pub(crate) fn refresh_output_export(&mut self, encoder: &mut wgpu::CommandEncoder) {
         if let Some(export) = self.output_export.as_mut() {
-            let _keep_texture_alive = &export.texture;
-            export.blitter.copy(
-                &self.device,
-                encoder,
-                &self.output_mirror_view,
-                &export.view,
-            );
+            // Drawn straight into by the presenter (create_output_mirror).
+            if export.texture != self.output_mirror_texture {
+                export.blitter.copy(
+                    &self.device,
+                    encoder,
+                    &self.output_mirror_view,
+                    &export.view,
+                );
+            }
             export.frame = export.frame.saturating_add(1);
         }
     }

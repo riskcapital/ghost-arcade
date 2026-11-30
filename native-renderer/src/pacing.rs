@@ -81,8 +81,31 @@ impl App {
     }
 
     pub(crate) fn frame_duration(&self) -> Duration {
-        let refresh = if self.output_window_attached { self.paced_refresh_hz() } else { None };
+        let refresh = if self.output_window_attached || self.screens_pace_frames { self.paced_refresh_hz() } else { None };
         Duration::from_secs_f64(1.0 / paced_frame_rate(self.target_fps, refresh))
+    }
+
+    /// With no Live Output window, the display of the first open Screen the
+    /// core can find, to pace the frames by. Electron names a macOS display
+    /// by its CGDirectDisplayID, which is what winit's native id is; other
+    /// platforms' ids do not match winit's, so they keep the frame timer.
+    pub(crate) fn screen_pacing_monitor(&self) -> Option<MonitorHandle> {
+        #[cfg(target_os = "macos")]
+        {
+            use winit::platform::macos::MonitorHandleExtMacOS;
+            let renderer = self.renderer.as_ref()?;
+            let wanted: Vec<u64> = self.slice_outputs.iter()
+                .filter(|spec| spec.sender.is_none() && spec.ndi_sender.is_none())
+                .filter_map(|spec| spec.display_id)
+                .collect();
+            if wanted.is_empty() {
+                return None;
+            }
+            let monitors: Vec<MonitorHandle> = renderer.window.available_monitors().collect();
+            wanted.iter().find_map(|id| monitors.iter().find(|monitor| u64::from(monitor.native_id()) == *id).cloned())
+        }
+        #[cfg(not(target_os = "macos"))]
+        None
     }
 
     /// The output display's refresh rate: the display clock's own period
@@ -108,8 +131,18 @@ impl App {
         self.phase_lock.reset();
         self.paced_refresh_at = None;
         self.paced_frame_at = None;
-        let monitor = self.output_refresh_monitor.clone()
-            .filter(|_| self.display_pacing_enabled && self.output_window_attached && self.renderer.is_some());
+        // The Live Output window's display while it is shown; otherwise, with
+        // Screens open, a Screen's display. A Screen's presenter shows each
+        // new frame at that display's refresh, so frames timed off its clock
+        // reach it at an even pace instead of beating against it.
+        let enabled = self.display_pacing_enabled && self.renderer.is_some();
+        let screen_monitor = if enabled && !self.output_window_attached { self.screen_pacing_monitor() } else { None };
+        self.screens_pace_frames = screen_monitor.is_some();
+        let monitor = if self.output_window_attached {
+            self.output_refresh_monitor.clone().filter(|_| enabled)
+        } else {
+            screen_monitor
+        };
         let Some(monitor) = monitor else {
             self.display_clock = None;
             self.last_paced_refresh = None;
@@ -139,7 +172,7 @@ impl App {
     /// Frames are paced by the output display's refreshes right now (not
     /// by the timer): the window is shown and its refreshes are arriving.
     pub(crate) fn display_paced(&self) -> bool {
-        self.output_window_attached
+        (self.output_window_attached || self.screens_pace_frames)
             && self.display_clock.as_ref().is_some_and(|clock| clock.ticking(Instant::now()))
     }
 
@@ -148,7 +181,7 @@ impl App {
         let Some(refresh) = self.display_clock.as_ref().map(display_pacing::DisplayClock::take_refresh) else {
             return;
         };
-        if !self.output_window_attached {
+        if !self.output_window_attached && !self.screens_pace_frames {
             // Detached by closing the window: stop the clock.
             self.sync_display_clock();
             return;

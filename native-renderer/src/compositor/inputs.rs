@@ -104,7 +104,7 @@ impl RenderState {
     ) {
         let uniforms = self.frame_uniforms(command_phase, layers_seen, time_seconds, frame_count,
             audio0, audio1, audio2, output_gate, post_effects, stage);
-        churn_probe::write_buffer(&self.queue, &self.uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
+        write_uniforms_dirty(&self.queue, &self.uniform_buffer, 0, &uniforms, &mut self.program_uniforms_last);
         let (filled, upload_len) = self.stage_layer_upload(scene_layers, layers_seen);
         self.program_wants_mips = layers_want_mips(&self.layer_upload_scratch[..filled]);
         self.plan_raster_frame(filled, &uniforms);
@@ -186,7 +186,7 @@ impl RenderState {
         let (filled, upload_len) = if own_layers { (filled, upload_len) } else { (0, 0) };
         self.ensure_composite_view(key, own_layers, upload_len);
         let Some(view) = self.composite_views.get_mut(key) else { return; };
-        churn_probe::write_buffer(&self.queue, &view.uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
+        write_uniforms_dirty(&self.queue, &view.uniform_buffer, 0, &uniforms, &mut view.uniforms_last);
         let Some(layers) = view.layers.as_mut() else { return; };
         view.wants_mips = layers_want_mips(&self.layer_upload_scratch[..filled]);
         let grown = upload_composite_layers(
@@ -264,7 +264,9 @@ impl RenderState {
         if !rebuild {
             return;
         }
-        let existing = self.composite_views.remove(key);
+        let mut existing = self.composite_views.remove(key);
+        // What the kept uniform buffer holds, so its warp tables are not resent.
+        let uniforms_last = existing.as_mut().and_then(|view| view.uniforms_last.take());
         let uniform_buffer = existing.as_ref().map(|view| view.uniform_buffer.clone()).unwrap_or_else(|| {
             self.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("Ghost Render Core View Uniforms"),
@@ -333,6 +335,7 @@ impl RenderState {
         );
         self.composite_views.insert(key.to_string(), CompositeView {
             uniform_buffer,
+            uniforms_last,
             layers,
             bind_group,
             wants_mips: false,

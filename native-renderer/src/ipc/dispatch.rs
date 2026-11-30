@@ -125,6 +125,7 @@ impl App {
         }
         if matches!(req.method.as_str(), "frame_snapshot" | "get_frame_snapshot")
             && req.params.get("deck_monitor").is_some() {
+            self.note_deck_monitors_wanted();
             if let Err(error) = self.start_deck_monitor_preview(&req) { if req.id != 0 { self.send_error(req.id, error); } }
             return;
         }
@@ -217,6 +218,7 @@ impl App {
             "set_deck_monitor_width" => {
                 let width = req.params.get("width").and_then(Value::as_u64).unwrap_or(480);
                 self.deck_monitor_width = deck_monitor_width(width);
+                self.note_deck_monitors_wanted();
                 Ok(json!({ "width": self.deck_monitor_width }))
             }
             "dome_view_texture" | "get_dome_view_texture" => Ok(self.tag_presenter_info(
@@ -225,12 +227,15 @@ impl App {
                     .map(RenderState::dome_view_metadata)
                     .unwrap_or_else(|| json!({ "available": false })),
             )),
-            "deck_monitor_state" | "get_deck_monitor_state" => Ok(self.tag_presenter_info(
-                self.renderer
-                    .as_ref()
-                    .map(RenderState::deck_monitor_metadata)
-                    .unwrap_or_else(|| json!({ "available": false })),
-            )),
+            "deck_monitor_state" | "get_deck_monitor_state" => {
+                self.note_deck_monitors_wanted();
+                Ok(self.tag_presenter_info(
+                    self.renderer
+                        .as_ref()
+                        .map(RenderState::deck_monitor_metadata)
+                        .unwrap_or_else(|| json!({ "available": false })),
+                ))
+            }
             "set_stage3d_scene" => self.set_stage3d_scene(&req.params),
             "get_stage3d_scene_summary" => Ok(json!(self.stage3d_scene_summary.clone())),
             "set_projection_sim_scene" => self.set_projection_sim_scene(&req.params),

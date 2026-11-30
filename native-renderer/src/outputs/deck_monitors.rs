@@ -24,6 +24,27 @@ pub(crate) fn deck_monitor_size(width: u32, output: (u32, u32)) -> (u32, u32) {
     (width.max(16) as u32, height.max(16) as u32)
 }
 
+/// The deck monitors are drawn while something has looked at them this
+/// recently. Their presenters poll at 4-10 Hz and the panel mirror at up to
+/// 30 Hz, so a closed panel stops costing two composites a frame within this.
+pub(crate) const DECK_MONITORS_IDLE_AFTER: Duration = Duration::from_secs(3);
+
+impl App {
+    /// Something reads the deck monitors: keep drawing them, and draw them
+    /// with the next frame if they had gone idle.
+    pub(crate) fn note_deck_monitors_wanted(&mut self) {
+        let now = Instant::now();
+        if !self.deck_monitors_visible(now) {
+            self.pending_render_retry = true;
+        }
+        self.deck_monitors_wanted_at = Some(now);
+    }
+
+    pub(crate) fn deck_monitors_visible(&self, now: Instant) -> bool {
+        self.deck_monitors_wanted_at.is_some_and(|at| now.saturating_duration_since(at) <= DECK_MONITORS_IDLE_AFTER)
+    }
+}
+
 impl RenderState {
     /// Lazily (re)create the two deck-monitor targets. Returns false when a
     /// shared-texture export cannot be made where the platform has one
@@ -43,35 +64,14 @@ impl RenderState {
         ];
         let mut created: Vec<DeckMonitorTarget> = Vec::with_capacity(2);
         for label in labels {
-            let (render_texture, render_view) = Self::create_offscreen_target(
-                &self.device,
-                width,
-                height,
-                self.config.format,
-                label,
-            );
-            #[cfg(any(target_os = "macos", target_os = "windows"))]
-            let export = match Self::create_output_export_target(
-                &self.device,
-                width,
-                height,
-                native_output_export_format(self.config.format),
-            ) {
-                Ok(export) => export,
+            match DeckMonitorTarget::new(&self.device, width, height, self.config.format, label) {
+                Ok(target) => created.push(target),
                 Err(err) => {
                     eprintln!("[ghost-core] deck monitor export target failed: {err}");
                     self.deck_monitor_targets = None;
                     return false;
                 }
-            };
-            created.push(DeckMonitorTarget {
-                render_texture,
-                render_view,
-                width,
-                height,
-                #[cfg(any(target_os = "macos", target_os = "windows"))]
-                export,
-            });
+            }
         }
         let bank_b = created.pop().expect("deck monitor target B");
         let bank_a = created.pop().expect("deck monitor target A");
@@ -128,13 +128,7 @@ impl RenderState {
                     &target.render_view,
                     "Ghost Deck Monitor Pass",
                 );
-                #[cfg(any(target_os = "macos", target_os = "windows"))]
-                target.export.blitter.copy(
-                    &self.device,
-                    &mut encoder,
-                    &target.render_view,
-                    &target.export.view,
-                );
+                target.finish_draw(&self.device, &mut encoder);
             }
             self.outputs_encoder = Some(encoder);
         }

@@ -374,7 +374,7 @@ impl App {
                 source if source.starts_with("slice:") => {
                     let id = &source["slice:".len()..];
                     let target = renderer.slice_targets.get(id).ok_or_else(|| format!("screen output {id} is not rendering"))?;
-                    (&target.export, "opaque", "core-slice-output")
+                    (target.export(), "opaque", "core-slice-output")
                 }
                 _ => (renderer.output_export.as_ref().ok_or_else(|| "output export unavailable".to_string())?, "opaque", "core-output-composite"),
             };
@@ -388,7 +388,7 @@ impl App {
         let (texture, format, width, height, export_frame, alpha_mode, render_source) = {
             if let Some(id) = capture_source.strip_prefix("slice:") {
                 let target = renderer.slice_targets.get(id).ok_or_else(|| format!("screen output {id} is not rendering"))?;
-                (&target._render_texture, renderer.config.format, target.width, target.height,
+                (&target.render_texture, renderer.config.format, target.width, target.height,
                     target.frame, "opaque", "core-slice-output")
             } else if capture_source.eq_ignore_ascii_case("output") {
                 (&renderer.output_mirror_texture, renderer.config.format, renderer.config.width, renderer.config.height,
@@ -580,6 +580,7 @@ impl RenderState {
     }
 
     pub(crate) fn prepare_frame_snapshot_scaled(&mut self, max_dim: u32, live_output: bool) -> Result<PendingFrameReadback, String> {
+        self.ensure_snapshot_target();
         let out_w = self.config.width.max(1);
         let out_h = self.config.height.max(1);
         if max_dim == 0 || (out_w <= max_dim && out_h <= max_dim) {
@@ -666,6 +667,7 @@ impl RenderState {
     }
 
     pub(crate) fn read_frame_snapshot(&mut self) -> Result<FrameSnapshotReadback, String> {
+        self.ensure_snapshot_target();
         let readback = read_texture_to_frame(
             &self.device,
             &self.queue,
