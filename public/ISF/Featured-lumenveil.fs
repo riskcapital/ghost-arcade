@@ -43,7 +43,8 @@ precision highp float;
 // frames) eases them every frame drawn, so nothing steps.
 //   left texel:  x pulse (a hit, ~60 ms), y swell (~0.25 s), z morph (the hit
 //                count, gliding), w slow pulse (~0.35 s)
-//   right texel: x last TIME, y this frame's step, z the music clock
+//   right texel: x whole seconds below 1024, y 1 once started, z the fraction,
+//                w the 1024s: together the music clock
 // The music clock is the shader's time: slow in quiet parts, quicker as the
 // music swells, surging on each hit. It always moves forward, never jumps.
 const float MM_REST = 0.25;    // clock speed with the music quiet
@@ -58,12 +59,20 @@ float mmTime() { return mmT; }
 void mmEaseStep() {
     vec4 tk = IMG_NORM_PIXEL(mmEase, vec2(0.75, 0.5));
     vec4 e = IMG_NORM_PIXEL(mmEase, vec2(0.25, 0.5));
-    bool fresh = tk.x <= 0.0 && tk.z <= 0.0;
-    float dt = fresh ? 0.0 : clamp(TIME - tk.x, 0.0, 0.1);
+    // The pass is half-float, so no texel can hold a growing time: one past
+    // 64 s stops moving by a frame's worth. The clock is kept as whole seconds
+    // (x below 1024, w the 1024s, both exact) plus a fraction (z), and each
+    // frame adds TIMEDELTA rather than a stored copy of TIME.
+    bool fresh = tk.y <= 0.0;
+    float dt = fresh ? 0.0 : clamp(TIMEDELTA, 0.0, 0.1);
     bool on = mmFlow >= 0.0;
     if (gl_FragCoord.x > 1.0) {
         float rate = on ? MM_REST + MM_BY_SWELL * e.y + MM_BY_HIT * e.x : 1.0;
-        gl_FragColor = vec4(TIME, dt, fresh ? TIME : tk.z + dt * rate, 0.0);
+        float whole = fresh ? floor(TIME) : tk.w * 1024.0 + tk.x;
+        float frac = fresh ? fract(TIME) : tk.z + dt * rate;
+        whole += floor(frac);
+        frac = fract(frac);
+        gl_FragColor = vec4(mod(whole, 1024.0), 1.0, frac, floor(whole / 1024.0));
         return;
     }
     if (fresh || abs(mmMorph - e.z) > 8.0) e.z = mmMorph;
@@ -76,7 +85,8 @@ void mmEaseStep() {
 
 void mmBegin() {
     mmE = IMG_NORM_PIXEL(mmEase, vec2(0.25, 0.5));
-    mmT = IMG_NORM_PIXEL(mmEase, vec2(0.75, 0.5)).z;
+    vec4 tk = IMG_NORM_PIXEL(mmEase, vec2(0.75, 0.5));
+    mmT = tk.w * 1024.0 + tk.x + tk.z;
 }
 
 // ── helpers ─────────────────────────────────────────────────────────

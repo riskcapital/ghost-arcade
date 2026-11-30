@@ -50,7 +50,10 @@ void main() {
     float radius = length(uv);
 
     // Mandala symmetry
-    angle = mod(angle, 2.0 * 3.14159 / symmetry) * symmetry;
+    // A whole number of slices, so the last one meets the first: a
+    // fractional count left a seam running left from the centre.
+    float slices = max(floor(symmetry + 0.5), 1.0);
+    angle = mod(angle, 6.28318530718 / slices) * slices;
 
     // Chaos factor increases with zoom
     float chaos = chaos_factor * radius * TIME;
