@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
 // Execute the real Electron pump with controlled scheduling and native APIs.
@@ -10,7 +12,7 @@ function harness(mac = false) {
   const addon = { createSender: vi.fn(), destroySender: vi.fn(), sendImage: vi.fn() };
   const preview = { readSharedTexturePixels: vi.fn(), readIOSurfacePixels: vi.fn(), releaseReadback: vi.fn() };
   const metadata = vi.fn().mockResolvedValue({ available: true, shared_name: 'Local\\test', handle: 42, width: 2, height: 1, frame: 7 });
-  const context: any = { process: { platform: mac ? 'darwin' : 'win32', env: {} }, isMac: mac, isWin: !mac, console: { log() {}, warn() {}, error() {} },
+  const context: any = { require: createRequire(resolve('electron/main.js')), process: { platform: mac ? 'darwin' : 'win32', env: {} }, isMac: mac, isWin: !mac, console: { log() {}, warn() {}, error() {} },
     nativePreviewAddon: preview, loadNativePreviewAddon: () => preview, ndiAddon: addon, loadNdiAddon: () => addon,
     getNdiLoadStatus: () => ({}), ndiSenders: new Set(), OSR_PAINT_FPS: 60, getNativeOutputSharedTextureMetadata: metadata,
     setInterval: (fn: () => Promise<void>) => { ticks.push(fn); return ticks.length; }, clearInterval() {}, Date };
