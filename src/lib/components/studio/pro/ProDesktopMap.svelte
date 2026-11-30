@@ -2,7 +2,8 @@
   /**
    * Editing the desktop's mapping from the iPad (Desktop Link): its layers drawn in its output frame.
    * Points: the Pencil (or a finger) drags a corner pin or mesh point, moving with the Pencil from
-   * where it was (no jump). Warp: push the mesh like clay; pressure is strength, the slider its size.
+   * where it was (no jump). Warp: push the mesh like clay (Push), even out dents and kinks (Smooth),
+   * or tap points to Pin them so neither brush moves them; pressure is strength, the slider its size.
    * Curves: tap a mesh point and pull its handles to bend the edges through it (a Bezier mesh).
    * Mask: draw a loop round an area and it becomes a smooth mask shape, or tap point by point (drag
    * as you tap to curve); drag anchors and handles to refine it.
@@ -14,7 +15,7 @@
   import Icon from '../StudioIcon.svelte';
   import { desktopLink as link } from '../../../mobile/studio/pro/desktopLink.svelte';
   import {
-    breakTangents, handles, hitHandle, inside, meshFromCorners, meshLines, outline, pointOf, setBezier, setTangent, straighten,
+    breakTangents, handles, hitHandle, pinKey, smoothBrush, inside, meshFromCorners, meshLines, outline, pointOf, setBezier, setTangent, straighten,
     tangentHandles, tangentsBroken, warpBrush, withPoint, type DesktopWarpLayer, type Handle, type P, type TanSide,
   } from '../../../mobile/studio/pro/desktopWarp';
   import {
@@ -27,6 +28,9 @@
   const TOOLS: { id: Tool; label: string }[] = [{ id: 'points', label: 'Points' }, { id: 'warp', label: 'Warp' }, { id: 'curves', label: 'Curves' }, { id: 'mask', label: 'Mask' }];
   let tool = $state<Tool>('points');
   let brush = $state(0.12); // warp radius, 0..1 of the output's width
+  type WarpMode = 'push' | 'smooth' | 'pin';
+  const WARP_MODES: { id: WarpMode; label: string }[] = [{ id: 'push', label: 'Push' }, { id: 'smooth', label: 'Smooth' }, { id: 'pin', label: 'Pin' }];
+  let warpMode = $state<WarpMode>('push');
   let box = $state({ x: 0, y: 0, w: 1, h: 1 });
   let area = $state<HTMLDivElement>();
   let ring = $state<P | null>(null);
@@ -52,6 +56,7 @@
   const mesh = $derived(layer?.mode === 'mesh' ? layer.mesh : null);
   const mask = $derived(layer?.mask ?? null);
   const open = $derived(openShape(mask));
+  const pins = $derived(layer?.mesh ? link.pinsFor(layer) : new Set<string>());
   const sx = (p: P) => box.x + p.x * box.w, sy = (p: P) => box.y + p.y * box.h;
   const scr = (p: P): P => ({ x: sx(p), y: sy(p) });
   const pts = (ps: P[]) => ps.map((p) => `${sx(p)},${sy(p)}`).join(' ');
@@ -122,6 +127,11 @@
       drag = { ...base, before: l, kind: 'point', handle: h, from: pointOf(l, h) };
     } else if (tool === 'warp') {
       if (l.mode !== 'mesh') return;
+      if (warpMode === 'pin') {
+        const h = hitHandle(l, p, px(26), aspect);
+        if (h?.kind === 'mesh') link.togglePin(l, pinKey(h.row, h.col)); else pickLayerAt(p);
+        return;
+      }
       drag = { ...base, before: l, kind: 'warp' };
       ring = p;
     } else if (tool === 'curves') {
@@ -166,7 +176,7 @@
   function move(e: PointerEvent) {
     const p = norm(e);
     if (e.pointerType === 'pen' || e.pointerType === 'mouse') {
-      if (tool === 'warp') ring = p;
+      if (tool === 'warp' && warpMode !== 'pin') ring = p;
       if (!drag) link.send({ type: 'lightpainting_hover', x: Math.max(0, Math.min(1, p.x)), y: Math.max(0, Math.min(1, p.y)) });
     }
     if (!drag || e.pointerId !== drag.id) return;
@@ -176,7 +186,9 @@
     if (d.kind === 'point') link.editLayer(withPoint(l, d.handle, { x: d.from.x + p.x - d.start.x, y: d.from.y + p.y - d.start.y }));
     else if (d.kind === 'warp') {
       const strength = e.pointerType === 'pen' ? Math.max(0.15, e.pressure || 0.5) : 0.6;
-      const { layer: next, moved } = warpBrush(l, d.last, { x: p.x - d.last.x, y: p.y - d.last.y }, brush, strength, aspect);
+      const { layer: next, moved } = warpMode === 'smooth'
+        ? smoothBrush(l, p, brush, strength * 0.35, aspect, pins)
+        : warpBrush(l, d.last, { x: p.x - d.last.x, y: p.y - d.last.y }, brush, strength, aspect, pins);
       if (moved.length) link.editLayer(next);
     } else if (d.kind === 'tangent') link.editLayer(setTangent(l, d.row, d.col, d.side, p));
     else if (l.mask && d.kind === 'anchor') link.editLayer(withMask(l, moveAnchor(l.mask, d.shape, d.point, { x: d.from.x + p.x - d.start.x, y: d.from.y + p.y - d.start.y })));
@@ -242,7 +254,6 @@
     <div class="seg" role="group" aria-label="Desktop tool">
       {#each TOOLS as t (t.id)}<button class:active={tool === t.id} aria-pressed={tool === t.id} onclick={() => (tool = t.id)}>{t.label}</button>{/each}
     </div>
-    {#if tool === 'warp'}<label class="size"><span>Size</span><input type="range" min="0.03" max="0.4" step="0.005" bind:value={brush} aria-label="Warp brush size" /></label>{/if}
     <span class="grow"></span>
     <button class:active={picture} aria-pressed={picture} aria-label="Show the desktop's picture behind the outlines" onclick={togglePicture}><Icon name="output" size={17} /><span class="lbl">Picture</span></button>
     <button aria-label="Undo on the desktop" disabled={!undoCount} onclick={undoLast}><Icon name="undo" size={17} /></button>
@@ -280,11 +291,11 @@
             <circle class="pt on" cx={sx(at)} cy={sy(at)} r="8" />
           {/if}
         {:else if tool !== 'mask'}
-          {#each handles(layer) as { p }, i (i)}<circle class="pt" cx={sx(p)} cy={sy(p)} r={layer.mode === 'mesh' ? 6 : 9} />{/each}
+          {#each handles(layer) as { h, p }, i (i)}<circle class="pt" class:pinned={h.kind === 'mesh' && pins.has(pinKey(h.row, h.col))} cx={sx(p)} cy={sy(p)} r={layer.mode === 'mesh' ? 6 : 9} />{/each}
         {/if}
       {/if}
       {#if lasso}<polyline class="lasso" points={pts(lasso)} />{/if}
-      {#if ring && tool === 'warp'}<circle class="ring" cx={sx(ring)} cy={sy(ring)} r={brush * box.w} />{/if}
+      {#if ring && tool === 'warp' && warpMode !== 'pin'}<circle class="ring" cx={sx(ring)} cy={sy(ring)} r={brush * box.w} />{/if}
     </svg>
     {#if (tool === 'warp' || tool === 'curves') && layer && layer.mode !== 'mesh'}
       <div class="ask"><p>{tool === 'warp' ? 'Warp pushes' : 'Curves bend'} a mesh. {layer.name} is pinned by its corners.</p><button class="primary" onclick={makeMesh}>Make it a 5 × 5 mesh</button></div>
@@ -297,7 +308,19 @@
     {:else if layer && tool === 'mask' && open >= 0}
       <p class="hint">Tap to add points. Tap the first point, or Close, to finish the shape.</p>
     {/if}
-    {#if layer && tool === 'curves' && mesh}
+    {#if layer && tool === 'warp' && mesh}
+      <div class="tray" role="toolbar" aria-label="Warp">
+        <div class="seg" role="group" aria-label="Warp brush">
+          {#each WARP_MODES as m (m.id)}<button class:active={warpMode === m.id} aria-pressed={warpMode === m.id} onclick={() => { warpMode = m.id; ring = null; }}>{m.label}</button>{/each}
+        </div>
+        {#if warpMode === 'pin'}
+          <span class="note">{pins.size ? `${pins.size} pinned` : 'Tap points to pin them'}</span>
+        {:else}
+          <label class="size"><span>Size</span><input type="range" min="0.03" max="0.4" step="0.005" bind:value={brush} aria-label="Warp brush size" /></label>
+        {/if}
+        {#if pins.size}<button onclick={() => link.clearPins(layer)}>Clear pins</button>{/if}
+      </div>
+    {:else if layer && tool === 'curves' && mesh}
       <div class="tray" role="toolbar" aria-label="Curves">
         <button class:active={mesh.bezier} aria-pressed={mesh.bezier} onclick={() => commit(setBezier(layer, !mesh.bezier))}>Curved edges</button>
         {#if selPt}
@@ -355,6 +378,8 @@
   .grid { fill: none; stroke: rgba(255, 119, 89, 0.5); stroke-width: 1; }
   .pt { fill: #16140f; stroke: var(--ga-coral-400, #ff7759); stroke-width: 2; }
   .pt.on { fill: var(--ga-coral-400, #ff7759); }
+  .pt.pinned { fill: #f2ede4; stroke: #16140f; stroke-width: 2.5; r: 7px; }
+  .note { font-size: 12px; color: var(--ga-ink-1, #d8d0c4); padding: 0 6px; }
   .mask { fill: none; stroke: rgba(110, 225, 210, 0.55); stroke-width: 1.5; stroke-dasharray: 6 5; }
   .mask.live { fill: rgba(110, 225, 210, 0.14); stroke: #6ee1d2; stroke-dasharray: none; stroke-width: 2; }
   .mask.live.inv { fill: none; stroke-dasharray: 10 4; }

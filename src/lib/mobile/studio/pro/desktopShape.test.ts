@@ -98,3 +98,28 @@ describe('the desktop checks what the iPad sends', () => {
     expect(sanitizeRemoteTangents({ right: { x: 5, y: 0.1 }, bogus: { x: 1, y: 1 } })).toEqual({ right: { x: 2, y: 0.1 } });
   });
 });
+
+describe('warp brush: smooth and pin', async () => {
+  const { smoothBrush, warpBrush, pinKey } = await import('./desktopWarp');
+  it('pinned points stay put under Push', () => {
+    const m = meshFromCorners(readDesktopLayer(raw)!, 5, 5);
+    const pins = new Set([pinKey(2, 2)]);
+    const { layer, moved } = warpBrush(m, { x: 0.5, y: 0.5 }, { x: 0.1, y: 0 }, 0.3, 1, 16 / 9, pins);
+    expect(layer.mesh!.points[2][2]).toEqual(m.mesh!.points[2][2]);
+    expect(moved.length).toBeGreaterThan(0);
+    expect(moved.some((h) => h.kind === 'mesh' && h.row === 2 && h.col === 2)).toBe(false);
+  });
+  it('Smooth eases a dent back towards its neighbours, keeps the corners and pins', () => {
+    const m = meshFromCorners(readDesktopLayer(raw)!, 5, 5);
+    const dented = { ...m, mesh: { ...m.mesh!, points: m.mesh!.points.map((r, ri) => r.map((p, ci) => (ri === 2 && ci === 2 ? { x: p.x + 0.1, y: p.y } : p))) } };
+    const { layer } = smoothBrush(dented, { x: 0.55, y: 0.5 }, 0.2, 1, 16 / 9);
+    const was = dented.mesh!.points[2][2].x, flat = m.mesh!.points[2][2].x;
+    expect(Math.abs(layer.mesh!.points[2][2].x - flat)).toBeLessThan(Math.abs(was - flat));
+    // corners never move, a flat mesh does not move at all
+    const all = smoothBrush(m, { x: 0.5, y: 0.5 }, 2, 1, 16 / 9);
+    expect(all.moved).toHaveLength(0);
+    const big = smoothBrush(dented, { x: 0.5, y: 0.5 }, 2, 1, 16 / 9, new Set([pinKey(2, 2)]));
+    expect(big.layer.mesh!.points[2][2]).toEqual(dented.mesh!.points[2][2]);
+    expect(big.layer.mesh!.points[0][0]).toEqual(dented.mesh!.points[0][0]);
+  });
+});

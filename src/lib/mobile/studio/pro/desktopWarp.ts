@@ -145,15 +145,45 @@ export function withPoint(l: DesktopWarpLayer, h: Handle, p: P): DesktopWarpLaye
  * The Warp brush: mesh points within `radius` of `at` move with the Pencil by `delta`, most at the
  * centre (smooth falloff), scaled by `strength` (pressure). Border points move too: it is clay.
  */
-export function warpBrush(l: DesktopWarpLayer, at: P, delta: P, radius: number, strength: number, aspect: number): { layer: DesktopWarpLayer; moved: Handle[] } {
+export function warpBrush(l: DesktopWarpLayer, at: P, delta: P, radius: number, strength: number, aspect: number, pinned?: Pins): { layer: DesktopWarpLayer; moved: Handle[] } {
   if (l.mode !== 'mesh' || !l.mesh) return { layer: l, moved: [] };
   const moved: Handle[] = [];
   const points = l.mesh.points.map((r, row) => r.map((p, col) => {
+    if (pinned?.has(pinKey(row, col))) return p;
     const d = Math.hypot(p.x - at.x, (p.y - at.y) / aspect) / Math.max(1e-4, radius);
     if (d >= 1) return p;
     const f = (1 - d * d) ** 2 * Math.max(0, Math.min(1, strength));
     moved.push({ kind: 'mesh', row, col });
     return { x: p.x + delta.x * f, y: p.y + delta.y * f };
+  }));
+  return { layer: { ...l, mesh: { ...l.mesh, points } }, moved };
+}
+
+/** Mesh points the Warp brush leaves alone (kept on this iPad; the desktop has no pins). */
+export type Pins = ReadonlySet<string>;
+export const pinKey = (row: number, col: number) => `${row},${col}`;
+
+/**
+ * The Smooth brush: under the brush, each point eases towards the middle of its neighbours, so dents
+ * and kinks relax while the overall shape stays. Points inside the mesh use their four neighbours;
+ * points on its border slide along the border (their two border neighbours), and the mesh's four
+ * corners and pinned points stay put. `strength` 0..1 is how far one dab goes.
+ */
+export function smoothBrush(l: DesktopWarpLayer, at: P, radius: number, strength: number, aspect: number, pinned?: Pins): { layer: DesktopWarpLayer; moved: Handle[] } {
+  if (l.mode !== 'mesh' || !l.mesh) return { layer: l, moved: [] };
+  const g = l.mesh.points, R = l.mesh.rows - 1, C = l.mesh.cols - 1;
+  const moved: Handle[] = [];
+  const points = g.map((r, row) => r.map((p, col) => {
+    const edgeR = row === 0 || row === R, edgeC = col === 0 || col === C;
+    if ((edgeR && edgeC) || pinned?.has(pinKey(row, col))) return p;
+    const d = Math.hypot(p.x - at.x, (p.y - at.y) / aspect) / Math.max(1e-4, radius);
+    if (d >= 1) return p;
+    const n = edgeR ? [g[row][col - 1], g[row][col + 1]] : edgeC ? [g[row - 1][col], g[row + 1][col]] : [g[row][col - 1], g[row][col + 1], g[row - 1][col], g[row + 1][col]];
+    const mx = n.reduce((a, q) => a + q.x, 0) / n.length, my = n.reduce((a, q) => a + q.y, 0) / n.length;
+    const f = (1 - d * d) ** 2 * Math.max(0, Math.min(1, strength));
+    if (Math.hypot(mx - p.x, my - p.y) < 1e-7) return p;
+    moved.push({ kind: 'mesh', row, col });
+    return { x: p.x + (mx - p.x) * f, y: p.y + (my - p.y) * f };
   }));
   return { layer: { ...l, mesh: { ...l.mesh, points } }, moved };
 }

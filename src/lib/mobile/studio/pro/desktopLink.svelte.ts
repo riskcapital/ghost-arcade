@@ -14,6 +14,9 @@ export type DesktopLayer = { id: string; name: string };
 
 const SERVER_KEY = 'ghost-arcade_server_url';
 const TARGET_KEY = 'ga-pro-desktop-paint-layer';
+const PINS_KEY = 'ga-pro-desktop-pins';
+/** Pins belong to one mesh of one layer: a resized mesh starts with none. */
+const pinsKey = (l: DesktopWarpLayer) => (l.mesh ? `${l.id}:${l.mesh.rows}x${l.mesh.cols}` : '');
 
 class DesktopLink {
   state = $state<LinkState>('off');
@@ -34,6 +37,8 @@ class DesktopLink {
   private watchers = 0;
   private watchTimer: ReturnType<typeof setInterval> | undefined;
   private previewWidth = 640;
+  /** Mesh points the Warp brush leaves alone, per layer and mesh size ("row,col"); kept on this iPad. */
+  pins = $state.raw<Record<string, string[]>>({});
   /** Layers edited here in the last moment: the desktop's sync does not overwrite them mid-gesture. */
   private held = new Map<string, number>();
   private sent = new Map<string, DesktopWarpLayer>();
@@ -46,6 +51,10 @@ class DesktopLink {
 
   constructor() {
     try { this.target = localStorage.getItem(TARGET_KEY); } catch { /* */ }
+    try {
+      const v = JSON.parse(localStorage.getItem(PINS_KEY) || '{}');
+      if (v && typeof v === 'object') for (const [k, list] of Object.entries(v)) if (Array.isArray(list)) this.pins[k] = list.filter((x): x is string => typeof x === 'string' && /^\d{1,2},\d{1,2}$/.test(x)).slice(0, 1024);
+    } catch { /* */ }
   }
 
   /** The remembered desktop (from an earlier pairing here or in the companion), if any. */
@@ -129,6 +138,25 @@ class DesktopLink {
       .filter((l) => l && l.type === 'lightpainting' && typeof l.id === 'string')
       .map((l) => ({ id: l.id as string, name: typeof l.name === 'string' && l.name ? l.name.slice(0, 60) : 'Light painting' }));
     if (!this.layers.some((l) => l.id === this.target)) this.setTarget(this.layers[0]?.id ?? null);
+  }
+
+  pinsFor(l: DesktopWarpLayer): ReadonlySet<string> { return new Set(this.pins[pinsKey(l)] ?? []); }
+  togglePin(l: DesktopWarpLayer, key: string) {
+    const k = pinsKey(l);
+    if (!k) return;
+    const now = new Set(this.pins[k] ?? []);
+    if (now.has(key)) now.delete(key); else now.add(key);
+    this.setPins(k, [...now]);
+  }
+  clearPins(l: DesktopWarpLayer) { this.setPins(pinsKey(l), []); }
+  private setPins(k: string, list: string[]) {
+    const next = { ...this.pins };
+    if (list.length) next[k] = list; else delete next[k];
+    // Only a few dozen layers' worth are kept.
+    const keys = Object.keys(next);
+    for (const old of keys.slice(0, Math.max(0, keys.length - 64))) delete next[old];
+    this.pins = next;
+    try { localStorage.setItem(PINS_KEY, JSON.stringify(next)); } catch { /* */ }
   }
 
   setTarget(id: string | null) {
