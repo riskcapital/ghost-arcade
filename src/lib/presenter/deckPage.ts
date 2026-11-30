@@ -99,6 +99,9 @@ html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:t
 .img{position:absolute;inset:0;overflow:hidden}
 .img > div{position:absolute;inset:0;background-position:center;background-repeat:no-repeat;will-change:transform}
 .img > i{position:absolute;inset:0}
+.vid{background:#0b0b0e}
+.vid > video{position:absolute;inset:0;width:100%;height:100%;display:block}
+.vid-note{position:absolute;inset:0;display:grid;place-items:center;padding:4%;text-align:center;color:rgba(255,255,255,.6);font:500 calc(var(--u)*2.2)/1.3 system-ui,sans-serif}
 .chart svg{width:100%;height:100%;overflow:visible;display:block}
 .live-slot{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;border:calc(var(--u)*0.2) dashed currentColor;opacity:.55;font-size:calc(var(--u)*2.2);font-weight:600;letter-spacing:.06em;text-transform:uppercase}
 .poll-wrap{position:absolute;inset:0;display:flex;gap:calc(var(--u)*4);align-items:center}
@@ -420,6 +423,7 @@ const PAGE_SCRIPT = String.raw`(function () {
   // ── Ink: the laser pointer and the pen ────────────────────────────────
   // Over the whole slide, in slide units, so every screen of a stage shows
   // its part. A drawing lasts until the slide changes or it is cleared.
+  var VIDEOS = [];
   var INK = { svg: null, strokes: null, trail: null, halo: null, dot: null, live: null, trailPts: [], slide: -1, pointAt: 0 };
   function inkLayer() {
     if (!INK.svg) {
@@ -755,8 +759,10 @@ const PAGE_SCRIPT = String.raw`(function () {
   }
   function buildSlides() {
   POLLS = {};
+  VIDEOS.forEach(function (x) { try { x.v.pause(); x.v.removeAttribute('src'); x.v.load(); } catch (e) {} });
+  VIDEOS = [];
   slides.forEach(function (s) { s.root.remove(); });
-  slides = (deck.slides || []).map(function (slide) {
+  slides = (deck.slides || []).map(function (slide, slideIndex) {
     var root = document.createElement('div');
     root.className = 'slide';
     var items = [];
@@ -825,6 +831,44 @@ const PAGE_SCRIPT = String.raw`(function () {
         }
         node.appendChild(box);
         media.push({ pic: pic, motion: el.motion || 'none' });
+        if (base.entrance === 'words' || base.entrance === 'letters' || base.entrance === 'typewriter') base.entrance = 'zoom';
+        items.push(base);
+      } else if (el.kind === 'video') {
+        node.className = 'el';
+        var vbox = document.createElement('div');
+        vbox.className = 'img vid';
+        vbox.style.borderRadius = 'calc(var(--u) * ' + (el.radius || 0) + ')';
+        node.appendChild(vbox);
+        var vnote = document.createElement('div');
+        vnote.className = 'vid-note';
+        vnote.textContent = el.name || 'Video';
+        if (THUMB || !el.url) {
+          // A still: a dark tile with the file's name.
+          vbox.appendChild(vnote);
+        } else {
+          var v = document.createElement('video');
+          v.src = el.url;
+          v.playsInline = true;
+          v.preload = 'auto';
+          v.style.objectFit = el.fit === 'contain' ? 'contain' : 'cover';
+          // Sound from one page only: the screen the video sits on (and
+          // never the editor's or the speaker view's copy).
+          var cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+          var here = !VIEW || (cx >= VIEW.rect.x && cx < VIEW.rect.x + VIEW.rect.w && cy >= VIEW.rect.y && cy < VIEW.rect.y + VIEW.rect.h);
+          v.muted = !!el.muted || editing || !here;
+          vbox.appendChild(v);
+          var vid = { v: v, item: base, slide: slideIndex, start: +el.start || 0, end: +el.end || 0, loop: !!el.loop, playing: false, fresh: true, failed: false };
+          v.addEventListener('loadedmetadata', function () { if (vid.fresh) try { v.currentTime = vid.start || 0.01; } catch (e) {} });
+          v.addEventListener('error', function () { vid.failed = true; vnote.textContent = 'Video not found: ' + (el.name || 'file'); vbox.appendChild(vnote); });
+          v.addEventListener('timeupdate', function () {
+            if (vid.end && v.currentTime >= vid.end) {
+              if (vid.loop) v.currentTime = vid.start;
+              else { v.pause(); vid.done = true; }
+            }
+          });
+          v.loop = !!el.loop && !vid.end;
+          VIDEOS.push(vid);
+        }
         if (base.entrance === 'words' || base.entrance === 'letters' || base.entrance === 'typewriter') base.entrance = 'zoom';
         items.push(base);
       } else if (el.kind === 'shape') {
@@ -1425,6 +1469,23 @@ const PAGE_SCRIPT = String.raw`(function () {
         if (t !== m.lastT) { m.pic.style.transform = t; m.lastT = t; }
       });
     }
+    VIDEOS.forEach(function (x) {
+      // Plays when its slide is up and its click has come; in the editor it
+      // stays on its first frame.
+      var want = !editing && !x.failed && !x.done && x.slide === shown.slide && x.item.visible;
+      if (want && !x.playing) {
+        if (x.fresh) { try { x.v.currentTime = x.start; } catch (e) {} x.fresh = false; }
+        x.playing = true;
+        var p = x.v.play();
+        // Sound may be refused until the page is used: play silent instead.
+        if (p && p.catch) p.catch(function () { x.v.muted = true; x.v.play().catch(function () {}); });
+      } else if (!want && x.playing) {
+        x.playing = false;
+        x.v.pause();
+      }
+      // Off its slide, it starts over next time.
+      if (x.slide !== shown.slide && !x.fresh) { x.fresh = true; x.done = false; }
+    });
     inkFrame(performance.now());
     // A thumbnail is a still: a few frames to lay it out, then it stops.
     if (THUMB && ++thumbFrames > 3) return;
@@ -1440,8 +1501,23 @@ export function deckForPage(deck: PresentationDeck): PresentationDeck {
   return {
     ...deck,
     // Each slide's place on the deck's map, for Fly and Overview.
-    slides: deck.slides.map((slide, i) => ({ ...slide, backdropKey: backdropKey(slideBackdrop(deck, slide)), place: places[i] })),
+    slides: deck.slides.map((slide, i) => ({
+      ...slide,
+      backdropKey: backdropKey(slideBackdrop(deck, slide)),
+      place: places[i],
+      // A video plays from the app's own file address.
+      elements: slide.elements.map((e) => (e.kind === 'video' ? { ...e, url: deckVideoUrl(e.src) } : e)),
+    })),
   };
+}
+
+/** Where a slide page plays a video file from (the app's ghost-asset address). */
+export function deckVideoUrl(path: string): string {
+  if (!path) return '';
+  if (/^(https?|ghost-asset|blob):/i.test(path)) return path;
+  let p = path.replace(/\\/g, '/');
+  if (!p.startsWith('/')) p = '/' + p;
+  return 'ghost-asset://localhost' + p.split('/').map((part) => encodeURIComponent(part).replace(/%3A/gi, ':')).join('/');
 }
 
 /** What the editor sends a running page so it shows an edited deck without reloading. */

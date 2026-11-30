@@ -199,7 +199,28 @@ export interface DeckShapeElement extends DeckElementBase {
   size?: number;
 }
 
-export type DeckElement = DeckTextElement | DeckKpiElement | DeckImageElement | DeckChartElement | DeckLiveElement | DeckPollElement | DeckShapeElement;
+/**
+ * A video file on this computer, played on the slide. The deck keeps where
+ * the file is, not the file: a deck moved to another computer needs it too.
+ */
+export interface DeckVideoElement extends DeckElementBase {
+  kind: 'video';
+  /** The file's path on this computer. */
+  src: string;
+  /** Its file name, to show when it can't be played. */
+  name: string;
+  fit: 'cover' | 'contain';
+  /** Corner radius, percent of slide height. */
+  radius: number;
+  loop: boolean;
+  /** Silent, whatever the screen. */
+  muted: boolean;
+  /** Seconds into the file to start from, and to stop at. */
+  start?: number;
+  end?: number;
+}
+
+export type DeckElement = DeckTextElement | DeckKpiElement | DeckImageElement | DeckChartElement | DeckLiveElement | DeckPollElement | DeckShapeElement | DeckVideoElement;
 
 /** Typefaces bundled with the app (deckFonts.ts). */
 export type DeckFont = 'sans' | 'satoshi' | 'cabinet' | 'general' | 'switzer' | 'sora' | 'grotesk' | 'outfit' | 'manrope' | 'condensed' | 'mono' | 'serif';

@@ -2,7 +2,7 @@
   /** Stage Presenter: the selected element's settings. */
   import { DECK_TEXT_SIZES, type DeckElement, type PresentationDeck } from '../../presenter/deckTypes';
   import { parseDelimited, refreshChart, suggestChartType, tableToChartData } from '../../presenter/deckData';
-  import { choosePictureFile, pictureFileToDataUrl } from '../../presenter/deckImages';
+  import { choosePictureFile, chooseVideoFile, pictureFileToDataUrl } from '../../presenter/deckImages';
   import { get } from 'svelte/store';
   import { project } from '../../stores/layers';
   import { deckEditorLayerId, liftAboveDeck, liveLayerChoices } from '../../presenter/deckLayer';
@@ -30,7 +30,7 @@
   const CHARTS = [['column', 'Columns'], ['bar', 'Bars'], ['line', 'Line'], ['area', 'Area'], ['donut', 'Donut'], ['progress', 'Progress']];
   const MOTIONS = [['none', 'Still'], ['drift', 'Drift'], ['push-in', 'Push in'], ['pull-out', 'Pull out']];
 
-  const title = $derived(element.kind === 'kpi' ? 'Number' : element.kind === 'image' ? 'Picture' : element.kind === 'chart' ? 'Chart' : element.kind === 'live' ? 'Live' : element.kind === 'poll' ? 'Poll' : element.kind === 'shape' ? 'Shape' : 'Text');
+  const title = $derived(element.kind === 'kpi' ? 'Number' : element.kind === 'image' ? 'Picture' : element.kind === 'chart' ? 'Chart' : element.kind === 'live' ? 'Live' : element.kind === 'poll' ? 'Poll' : element.kind === 'shape' ? 'Shape' : element.kind === 'video' ? 'Video' : 'Text');
   // The layers a live window can show, kept current as layers come and go.
   const liveChoices = $derived.by(() => { void $project.layers; return liveLayerChoices(); });
   const liveMissing = $derived(element.kind === 'live' && !!element.layerId && !liveChoices.some((c) => c.id === (element as { layerId: string }).layerId));
@@ -84,6 +84,26 @@
   }
 
   let pictureError = $state('');
+  async function replaceVideo() {
+    if (element.kind !== 'video') return;
+    pictureError = '';
+    try {
+      const picked = await chooseVideoFile();
+      if (!picked || element.kind !== 'video') return;
+      element.src = picked.path;
+      element.name = picked.name;
+      delete element.start;
+      delete element.end;
+      onchange();
+    } catch (e) { pictureError = e instanceof Error ? e.message : String(e); }
+  }
+  function setTrim(which: 'start' | 'end', value: string) {
+    if (element.kind !== 'video') return;
+    const n = Number(value);
+    if (!value.trim() || !Number.isFinite(n) || n <= 0) delete element[which];
+    else element[which] = Math.min(86400, n);
+    onchange();
+  }
   async function replacePicture() {
     if (element.kind !== 'image') return;
     pictureError = '';
@@ -172,6 +192,21 @@
     <label class="dk-stack"><span>Label</span><input bind:value={element.label} oninput={onchange} /></label>
     <label class="dk-stack"><span>Change</span><input bind:value={element.delta} oninput={onchange} placeholder="+28% on last year" /></label>
     <label class="dk-check"><input type="checkbox" bind:checked={element.countUp} onchange={onchange} /> Count up when it appears</label>
+  {:else if element.kind === 'video'}
+    <p class="vid-name" translate="no" title={element.src}>{element.name || element.src}</p>
+    <div class="dk-row"><button class="dk-btn" onclick={() => void replaceVideo()}>Choose video…</button></div>
+    {#if pictureError}<p class="dk-error">{pictureError}</p>{/if}
+    <label class="dk-field"><span>Fit</span>
+      <select bind:value={element.fit} onchange={onchange}><option value="cover">Fill the box</option><option value="contain">Show all of it</option></select>
+    </label>
+    <label class="dk-field"><span>Corners</span><input type="range" min="0" max="8" step="0.2" bind:value={element.radius} oninput={onchange} /></label>
+    <label class="dk-check"><input type="checkbox" checked={!element.muted} onchange={(e) => { if (element.kind === 'video') { element.muted = !(e.target as HTMLInputElement).checked; onchange(); } }} /> Play its sound</label>
+    <label class="dk-check"><input type="checkbox" bind:checked={element.loop} onchange={onchange} /> Loop</label>
+    <div class="dk-grid2">
+      <label class="dk-stack"><span>Start at</span><input type="number" min="0" step="0.1" placeholder="0" value={element.start ?? ''} onchange={(e) => setTrim('start', (e.target as HTMLInputElement).value)} /></label>
+      <label class="dk-stack"><span>Stop at</span><input type="number" min="0" step="0.1" placeholder="End" value={element.end ?? ''} onchange={(e) => setTrim('end', (e.target as HTMLInputElement).value)} /></label>
+    </div>
+    <p class="dk-muted">Seconds. It plays when it appears in the show and stops when the slide changes; in the editor it shows its first frame. The video stays where it is on this computer: keep it there, or choose it again on another one.</p>
   {:else if element.kind === 'image'}
     <div class="pic" style="background-image:url({element.src})"></div>
     <div class="dk-row"><button class="dk-btn" onclick={replacePicture}>Choose picture…</button></div>
@@ -336,6 +371,7 @@
 <style>
   .pic { aspect-ratio: 16 / 9; margin: 0 0 8px; background: #111 center / cover no-repeat; border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13)); border-radius: var(--ga-r-hard, 5px); }
   .table { font-family: var(--ga-font-mono, 'Geist Mono', monospace); font-size: 11.5px; white-space: pre; overflow-x: auto; }
+  .vid-name { margin: 0 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ga-ink-0, #f2ede4); }
   .paints { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
   .paint { width: 18px; height: 18px; padding: 0; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 50%; cursor: pointer; }
   .paint.on { outline: 2px solid var(--ga-icon, #5278ff); outline-offset: 1px; }

@@ -264,6 +264,22 @@ function element(raw: unknown, problems: string[], where: string, used: Set<stri
       pulse: raw.pulse !== false,
     };
   }
+  if (raw.kind === 'video' && typeof raw.src === 'string' && raw.src.trim()) {
+    const start = raw.start === undefined ? undefined : num(raw.start, 0, 0, 86400);
+    const end = raw.end === undefined ? undefined : num(raw.end, 0, 0, 86400);
+    return {
+      ...base,
+      kind: 'video',
+      src: typeof raw.src === 'string' && !/^(javascript|data):/i.test(raw.src) ? raw.src.slice(0, 4096) : '',
+      name: str(raw.name, '', 200),
+      fit: raw.fit === 'contain' ? 'contain' : 'cover',
+      radius: num(raw.radius, 0, 0, 50),
+      loop: raw.loop === true,
+      muted: raw.muted === true,
+      ...(start ? { start } : {}),
+      ...(end && end > (start ?? 0) ? { end } : {}),
+    };
+  }
   if (raw.kind === 'shape') {
     const shape = pick(raw.shape, SHAPES, 'rect');
     const lineLike = shape === 'line' || shape === 'arrow';
@@ -291,7 +307,7 @@ function element(raw: unknown, problems: string[], where: string, used: Set<stri
       frame: raw.frame === true,
     };
   }
-  if (raw.kind !== 'text') problems.push(`${where}: kind "${String(raw.kind)}" is not text, kpi, image, chart, live, poll or shape; kept as text`);
+  if (raw.kind !== 'text') problems.push(`${where}: kind "${String(raw.kind)}" is not text, kpi, image, chart, live, poll, shape or video; kept as text`);
   const role = pick(raw.role, ROLES, 'body');
   const size = raw.size === undefined ? undefined : num(raw.size, 4, 1, 40);
   return {

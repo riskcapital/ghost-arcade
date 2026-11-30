@@ -2,6 +2,7 @@
  * Pictures for decks: a chosen file resized and kept in the deck as a data
  * URL, so the deck plays anywhere without the original file.
  */
+import { getPathForFile } from '$lib/bridge';
 
 /** A picture file as a data URL whose long side is at most maxEdge. */
 export async function pictureFileToDataUrl(file: File, maxEdge = 1920): Promise<string> {
@@ -65,6 +66,19 @@ async function svgFileToDataUrl(file: File, maxEdge: number): Promise<string> {
 /** Ask for a picture file. Resolves null when the person cancels. */
 export function choosePictureFile(): Promise<File | null> {
   return chooseFile('image/png,image/jpeg,image/webp,image/gif,image/avif,image/svg+xml,.svg');
+}
+
+/**
+ * A video file the user picks, as its path on this computer (the app may
+ * read a file the user picked). Null when cancelled; an error when the file
+ * has no path (outside the desktop app).
+ */
+export async function chooseVideoFile(): Promise<{ path: string; name: string } | null> {
+  const file = await chooseFile('video/mp4,video/webm,video/quicktime,.mp4,.m4v,.mov,.webm,.mkv');
+  if (!file) return null;
+  const path = getPathForFile(file);
+  if (!path) throw new Error('Videos can be added in the Ghost Arcade app, from a file on this computer.');
+  return { path, name: file.name };
 }
 
 export function chooseFile(accept: string): Promise<File | null> {

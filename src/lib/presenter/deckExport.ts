@@ -114,6 +114,8 @@ export interface PowerPointOptions {
   stills?: (string | null)[];
   /** Pictures PowerPoint can read (PNG or JPEG), by element id; others are left out. */
   pictures?: Map<string, string>;
+  /** Videos to put in the file, by element id: { data: 'video/mp4;base64,…', extn: 'mp4' }. Others show their name. */
+  videos?: Map<string, { data: string; extn: string }>;
 }
 
 /** The deck as an editable PowerPoint file. */
@@ -178,6 +180,11 @@ export async function deckPowerPoint(deck: PresentationDeck, options: PowerPoint
       if (el.label) parts.push({ text: el.label, options: { fontSize: pt(3.2), bold: false, color: muted, fontFace: body, breakLine: true } });
       if (el.delta) parts.push({ text: el.delta, options: { fontSize: pt(2.8), bold: true, color: accent, fontFace: body, breakLine: true } });
       s.addText(parts, { ...box(el), align: el.align, valign: 'middle', margin: 0 });
+    } else if (el.kind === 'video') {
+      const b = box(el);
+      const media = options.videos?.get(el.id);
+      if (media) s.addMedia({ type: 'video', data: media.data, extn: media.extn, ...b });
+      else s.addText(`Video: ${el.name || 'file'}`, { ...b, fill: { color: '0B0B0E' }, color: 'AAAAAA', fontFace: body, fontSize: pt(2.2), align: 'center', valign: 'middle' });
     } else if (el.kind === 'image') {
       const data = options.pictures ? options.pictures.get(el.id) : (/^data:image\/(png|jpeg)/.test(el.src) ? el.src : undefined);
       if (!data) return;

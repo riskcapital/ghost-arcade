@@ -5,6 +5,7 @@
 import { invoke, isDesktopApp } from '../bridge';
 import { deckPowerPoint, deckPrintPage, deckWebPage, printPageSize } from './deckExport';
 import { slideBackdropStillAt } from './deckThumbs';
+import { deckVideoUrl } from './deckPage';
 import type { PresentationDeck } from './deckTypes';
 
 export type DeckExportKind = 'html' | 'pdf' | 'pdf-notes' | 'pptx';
@@ -63,6 +64,33 @@ async function save(name: string, kind: DeckExportKind, content: string | Uint8A
   return 'saved';
 }
 
+/** The deck's videos, read for a PowerPoint file. Very large ones are left as their name. */
+const VIDEO_LIMIT = 300 * 1024 * 1024;
+async function officeVideos(deck: PresentationDeck): Promise<Map<string, { data: string; extn: string }>> {
+  const out = new Map<string, { data: string; extn: string }>();
+  for (const s of deck.slides) for (const e of s.elements) {
+    if (e.kind !== 'video') continue;
+    try {
+      const res = await fetch(deckVideoUrl(e.src));
+      if (!res.ok) continue;
+      const size = Number(res.headers.get('content-length') || 0);
+      if (size > VIDEO_LIMIT) { res.body?.cancel().catch(() => {}); continue; }
+      const blob = await res.blob();
+      if (blob.size > VIDEO_LIMIT) continue;
+      const extn = (e.src.split('.').pop() || 'mp4').toLowerCase().replace(/[^a-z0-9]/g, '') || 'mp4';
+      const mime = extn === 'mov' ? 'video/quicktime' : extn === 'webm' ? 'video/webm' : 'video/mp4';
+      const b64 = await new Promise<string>((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result).replace(/^data:[^,]*,/, ''));
+        r.onerror = () => reject(r.error);
+        r.readAsDataURL(blob);
+      });
+      out.set(e.id, { data: `${mime};base64,${b64}`, extn });
+    } catch { /* the file is not here: its name goes in instead */ }
+  }
+  return out;
+}
+
 /** Make and save one export of a deck. */
 export async function exportDeck(deck: PresentationDeck, kind: DeckExportKind): Promise<'saved' | 'canceled'> {
   const name = fileName(deck, kind);
@@ -75,7 +103,8 @@ export async function exportDeck(deck: PresentationDeck, kind: DeckExportKind): 
       const pic = await officePicture(e.src);
       if (pic) pictures.set(e.id, pic);
     }
-    return save(name, kind, await deckPowerPoint(deck, { stills, pictures }));
+    const videos = await officeVideos(deck);
+    return save(name, kind, await deckPowerPoint(deck, { stills, pictures, videos }));
   }
   if (!isDesktopApp) throw new Error('PDF export needs the desktop app.');
   const notes = kind === 'pdf-notes';

@@ -16,7 +16,7 @@
   import { isMultiScreen, onStageOf, stageShape, stageSummary } from '../../presenter/deckStage';
   import { writeDeckWithAi } from '../../presenter/deckAi';
   import { deckFromTemplate, type DeckTemplate } from '../../presenter/deckTemplates';
-  import { choosePictureFile, pictureFileToDataUrl } from '../../presenter/deckImages';
+  import { choosePictureFile, chooseVideoFile, pictureFileToDataUrl } from '../../presenter/deckImages';
   import { loadDeckFonts } from '../../presenter/deckFonts';
   import { clearDeckThumbs } from '../../presenter/deckThumbs';
   import { DECK_TRANSITIONS, newDeckId, type DeckElement, type DeckLayoutId, type DeckShapeType, type DeckSlide, type DeckTextRole, type DeckTransition, type PresentationDeck } from '../../presenter/deckTypes';
@@ -321,6 +321,12 @@
     if (file) { try { src = await pictureFileToDataUrl(file); } catch { /* keep the stand-in */ } }
     place({ id: newDeckId('el'), kind: 'image', src, fit: 'cover', radius: 1.2, motion: 'push-in', shade: 0, rect: { x: 0.25, y: 0.2, w: 0.5, h: 0.6 }, build: 0, entrance: 'zoom', duration: 1 });
   }
+  async function addVideo() {
+    let picked: { path: string; name: string } | null = null;
+    try { picked = await chooseVideoFile(); } catch (e) { previewError = e instanceof Error ? e.message : String(e); return; }
+    if (!picked) return;
+    place({ id: newDeckId('el'), kind: 'video', src: picked.path, name: picked.name, fit: 'cover', radius: 1.2, loop: false, muted: false, rect: { x: 0.2, y: 0.18, w: 0.6, h: 0.64 }, build: 0, entrance: 'fade', duration: 0.6 });
+  }
   function addLive() {
     // A 16:9 window, whatever the slide's shape.
     const ratio = deck ? deck.aspect.width / deck.aspect.height : 16 / 9;
@@ -496,6 +502,9 @@
           </button>
           <button class="tb" onclick={addPicture}>
             <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2" /><circle cx="9" cy="10" r="1.6" /><path d="M21 16l-5-5-8 8" /></svg><span>Picture</span>
+          </button>
+          <button class="tb" onclick={() => void addVideo()} title="A video file from this computer: it plays when it appears">
+            <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M10 9.5v5l4.5-2.5z" /></svg><span>Video</span>
           </button>
           <button class="tb" onclick={addChart}>
             <svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></svg><span>Chart</span>
