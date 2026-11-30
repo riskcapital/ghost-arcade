@@ -60,11 +60,21 @@ describe('jsCanvasHostSize', () => {
     expect(jsCanvasHostSize(1920, 1080, 1536)).toEqual({ width: 1536, height: 864 });
     expect(jsCanvasHostSize(1920, 1080, 1024)).toEqual({ width: 1024, height: 576 });
     expect(jsCanvasHostSize(1080, 1920, 2048)).toEqual({ width: 1080, height: 1920 });
-    expect(jsCanvasHostSize(5760, 1080, 2048)).toEqual({ width: 1920, height: 360 });
+    expect(jsCanvasHostSize(5760, 1080, 2048)).toEqual({ width: 2048, height: 384 });
+  });
+
+  it('renders a two-screen wall at its own pixels when slots allow it', () => {
+    // Per-source stores (4096 limit): the wall's 3840x1080.
+    expect(jsCanvasHostSize(3840, 1080, 4096)).toEqual({ width: 3840, height: 1080 });
+    // Never past 3840, nor past the output itself.
+    expect(jsCanvasHostSize(7680, 2160, 4096)).toEqual({ width: 3840, height: 1080 });
+    expect(jsCanvasHostSize(1280, 720, 4096)).toEqual({ width: 1280, height: 720 });
+    // A shared 1024 store still caps it.
+    expect(jsCanvasHostSize(3840, 1080, 1024)).toEqual({ width: 1024, height: 288 });
   });
 
   it('falls back to 16:9 when the output size is not known yet', () => {
-    expect(jsCanvasHostSize(0, 0, 2048)).toEqual({ width: 1920, height: 1080 });
+    expect(jsCanvasHostSize(0, 0, 2048)).toEqual({ width: 2048, height: 1152 });
   });
 });
 

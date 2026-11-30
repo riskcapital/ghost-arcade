@@ -30,7 +30,7 @@ const RETRY_MS = 2_000;
 const RECONCILE_MS = 2_000;
 const AUDIO_PUSH_MS = 33;
 const HOST_FPS = 60;
-const MAX_HOST_EDGE = 1920;
+const MAX_HOST_EDGE = 3840;
 
 type ParamValue = number | boolean | number[] | string;
 type Invoke = (command: string, args?: Record<string, unknown>) => Promise<any>;
@@ -83,12 +83,16 @@ export function nativeJsCanvasUri(src: JsCanvasSourceLike): string {
 
 /**
  * The page's viewport. It follows the output's aspect so the page composes
- * for the screen it lands on, and it never exceeds the core's source slot,
- * because the core writes these frames into the slot without resampling.
+ * for the screen it lands on, at the output's own size up to 3840 on the
+ * long side (a 32:9 wall gets 3840x1080, not a 1024-wide strip), and it
+ * never exceeds the core's largest stored picture, because the core writes
+ * these frames into the slot without resampling.
  */
 export function jsCanvasHostSize(outputWidth: number, outputHeight: number, slotSize: number) {
-  const aspect = outputWidth > 0 && outputHeight > 0 ? outputWidth / outputHeight : 16 / 9;
-  const edge = Math.max(256, Math.min(MAX_HOST_EDGE, Math.floor(slotSize) || MAX_HOST_EDGE));
+  const known = outputWidth > 0 && outputHeight > 0;
+  const aspect = known ? outputWidth / outputHeight : 16 / 9;
+  const outputEdge = known ? Math.max(outputWidth, outputHeight) : MAX_HOST_EDGE;
+  const edge = Math.max(256, Math.min(MAX_HOST_EDGE, Math.floor(outputEdge), Math.floor(slotSize) || MAX_HOST_EDGE));
   const width = aspect >= 1 ? edge : Math.round(edge * aspect);
   const height = aspect >= 1 ? Math.round(edge / aspect) : edge;
   return { width: Math.max(16, width - (width % 2)), height: Math.max(16, height - (height % 2)) };
