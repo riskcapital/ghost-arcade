@@ -477,8 +477,13 @@
     remember();
   }
 
-  // ── Select: lasso strokes on the current layer, then move, scale, turn, flip, copy or delete them ──
+  // ── Select: lasso strokes on the current layer (or every shown layer), then move, scale, turn, flip, copy or delete them ──
   let selectMode = $state(false);
+  /** Select across every shown layer, not only the current one (each stroke stays on its own layer). */
+  let selAcross = $state(false);
+  function toggleAcross() { selAcross = !selAcross; clearSel(); }
+  /** The layers a selection reads from. */
+  const selLayers = (d: PaintDoc) => (selAcross ? d.layers.filter((l) => l.visible) : d.layers.filter((l) => l.id === activeLayer));
   let selIds = $state.raw<Set<string> | null>(null);
   let selBox = $state<SelBox | null>(null);
   let lasso = $state<Pt[] | null>(null);
@@ -489,8 +494,10 @@
   /** Screen (CSS px) point of a painting point, for the overlay. */
   const scr = (q: Pt) => { const cr = Math.cos(view.rotate), sr = Math.sin(view.rotate); return { x: ((q.x * cr - q.y * sr) * view.scale + view.tx) / dpr, y: ((q.x * sr + q.y * cr) * view.scale + view.ty) / dpr }; };
   const TURN_LIFT = 36, HANDLE = 26; // CSS px
+  /** Apply `f` to the layers the selection is on (selected ids are unique in the painting, so others are untouched). */
   function withLayer(d: PaintDoc, f: (l: PaintDoc['layers'][number]) => PaintDoc['layers'][number]): PaintDoc {
-    return { ...d, layers: d.layers.map((l) => (l.id === activeLayer ? f(l) : l)) };
+    const on = new Set(selLayers(d).map((l) => l.id));
+    return { ...d, layers: d.layers.map((l) => (on.has(l.id) ? f(l) : l)) };
   }
   function selDown(e: PointerEvent) {
     if (!doc) return;
@@ -526,8 +533,7 @@
     selDrag = null;
     if (!d || !doc) return;
     if (d.kind === 'lasso') {
-      const layer = doc.layers[layerIndex];
-      const ids = layer && lasso ? lassoSelect(layer, lasso, doc.width, doc.height) : [];
+      const ids = lasso ? selLayers(doc).flatMap((l) => lassoSelect(l, lasso!, doc!.width, doc!.height)) : [];
       lasso = null;
       if (ids.length) pickSel(ids);
       return;
@@ -538,9 +544,9 @@
     if (!doc || layerIndex < 0) return;
     const set = new Set(ids);
     selIds = set;
-    selBox = selectionBox(doc.layers[layerIndex].strokes.filter((x) => set.has(x.id)), doc.width, doc.height);
+    selBox = selectionBox(selLayers(doc).flatMap((l) => l.strokes.filter((x) => set.has(x.id))), doc.width, doc.height);
   }
-  function selectAll() { if (doc && layerIndex >= 0) pickSel(doc.layers[layerIndex].strokes.map((x) => x.id)); }
+  function selectAll() { if (doc && layerIndex >= 0) pickSel(selLayers(doc).flatMap((l) => l.strokes.map((x) => x.id))); }
   function flipSel(x: boolean) {
     if (!doc || !selIds || !selBox) return;
     const t: Xform = { dx: 0, dy: 0, scale: 1, angle: 0, about: { x: selBox.cx, y: selBox.cy }, flipX: x, flipY: !x };
@@ -548,11 +554,13 @@
   }
   function duplicateSel() {
     if (!doc || !selIds || !selBox) return;
-    const { layer, ids } = duplicateIn(doc.layers[layerIndex], selIds);
-    if (!ids.length) return;
-    const off = 24 * dpr / view.scale, set = new Set(ids);
+    // Each layer gets copies of its own selected strokes, on top of it.
+    const set = new Set<string>(), sel = selIds;
+    const copied = withLayer(doc, (l) => { const r = duplicateIn(l, sel); for (const id of r.ids) set.add(id); return r.layer; });
+    if (!set.size) return;
+    const off = 24 * dpr / view.scale;
     const t: Xform = { dx: off, dy: off, scale: 1, angle: 0, about: { x: selBox.cx, y: selBox.cy } };
-    change(withLayer(doc, () => transformLayer(layer, set, t, doc!.width, doc!.height)));
+    change(withLayer(copied, (l) => transformLayer(l, set, t, doc!.width, doc!.height)));
     selIds = set; selBox = transformBox(selBox, t);
   }
   function deleteSel() {
@@ -806,16 +814,17 @@
           </svg>
           <div class="sel-bar" role="toolbar" aria-label="Selection">
             {#if selIds}
-              <span>{selIds.size} selected</span>
+              <span>{selIds.size} selected{selAcross ? ' on all layers' : ''}</span>
               <button onclick={() => flipSel(true)}>Flip ↔</button>
               <button onclick={() => flipSel(false)}>Flip ↕</button>
               <button onclick={duplicateSel}>Duplicate</button>
               <button onclick={deleteSel}>Delete</button>
               <button onclick={clearSel}>Deselect</button>
             {:else}
-              <span>Draw around strokes on {doc.layers[layerIndex]?.name ?? 'this layer'}</span>
+              <span>Draw around strokes on {selAcross ? 'every shown layer' : doc.layers[layerIndex]?.name ?? 'this layer'}</span>
               <button onclick={selectAll}>Select all</button>
             {/if}
+            <button class:on={selAcross} aria-pressed={selAcross} aria-label="Select on all layers" onclick={toggleAcross}>All layers</button>
             <button class="done" onclick={toggleSelect}>Done</button>
           </div>
         {/if}
