@@ -190,6 +190,43 @@
     void moving;
     dirty = false;
   }
+  /** Each brush's own stroke, drawn once by the brush engine for the brushes tray. */
+  let previews = $state<Record<string, string>>({});
+  function makePreviews() {
+    if (!gl || !renderer || Object.keys(previews).length) return;
+    const w = 240, h = 80;
+    const fb = gl.createFramebuffer()!, tex = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const ctx = c.getContext('2d')!;
+    const px = new Uint8Array(w * h * 4);
+    const out: Record<string, string> = {};
+    const tint: Record<string, [number, number, number]> = { Light: [1, 0.31, 0.85], Shader: [1, 0.47, 0.35], Paint: [0.32, 0.47, 1] };
+    for (const b of BRUSHES) {
+      const samples: PaintSample[] = Array.from({ length: 48 }, (_, i) => { const t = i / 47; return { x: 0.08 + 0.84 * t, y: 0.5 + 0.22 * Math.sin(t * Math.PI * 2), p: 0.15 + 0.85 * Math.sin(t * Math.PI), alt: 0.9, az: 0.6, t: i * 8 }; });
+      const erase = b.blend === 'erase';
+      const strokes: Stroke[] = [
+        ...(erase ? [{ id: 'bg', brush: 'marker', color: [0.32, 0.47, 1] as [number, number, number], size: 60, opacity: 1, samples: samples.map((s) => ({ ...s, y: 0.5, p: 1 })), anim: 'none' as const, beats: 4, seed: 1 }] : []),
+        { id: `pv-${b.id}`, brush: b.id, color: tint[b.group] ?? [1, 1, 1], size: Math.min(b.size, 26), opacity: 1, samples, anim: 'none', beats: 4, seed: 7 },
+      ];
+      const pdoc: PaintDoc = { ...newPaintDoc('preview', w, h), layers: [{ ...newLayer(), strokes }] };
+      renderer.render({ doc: pdoc, view: { scale: 1, rotate: 0, tx: 0, ty: 0 }, target: fb, width: w, height: h, time: 1.3, beat: 2, paper: true });
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      const img = ctx.createImageData(w, h);
+      for (let y = 0; y < h; y++) img.data.set(px.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4);
+      for (let i = 3; i < img.data.length; i += 4) img.data[i] = 255;
+      ctx.putImageData(img, 0, 0);
+      out[b.id] = c.toDataURL('image/png');
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.deleteFramebuffer(fb); gl.deleteTexture(tex);
+    renderer.forgetMissing(doc ?? newPaintDoc());
+    previews = out;
+  }
   function thumbnail(): string {
     if (!doc || !renderer || !gl || !canvas) return '';
     try {
@@ -409,6 +446,7 @@
     renderer?.dispose();
   });
   $effect(() => { if (canvas && !gl) { setupGl(); fit(); } });
+  $effect(() => { if (tray === 'brushes' && gl && renderer) makePreviews(); });
   $effect(() => { void history; void view; dirty = true; });
 
   const sizeSlider = $derived(Math.sqrt((size - 1) / (PAINT_CAPS.sizeMax - 1)));
@@ -493,7 +531,7 @@
           <div class="brush-list">
             {#each BRUSHES.filter((x) => x.group === group) as b (b.id)}
               <button class="brush" class:on={b.id === brushId} onclick={() => pickBrush(b.id)}>
-                <i class="stroke-preview" data-shape={b.shape} data-blend={b.blend}></i><span>{b.name}</span>{#if b.anim}<small>{animNames[b.anim]}</small>{/if}</button>
+                {#if previews[b.id]}<img class="stroke-preview" src={previews[b.id]} alt="" />{:else}<i class="stroke-preview" data-shape={b.shape} data-blend={b.blend}></i>{/if}<span>{b.name}</span>{#if b.anim}<small>{animNames[b.anim]}</small>{/if}</button>
             {/each}
           </div>
         </div>

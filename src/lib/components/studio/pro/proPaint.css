@@ -153,7 +153,7 @@
 .brush.on { border-color: var(--ga-coral-400, #ff7759); background: #3a1912; }
 .brush small { font-size: 12px; color: var(--ga-ink-2, #89857e); }
 /* A small picture of what the brush lays down (CSS, per shape). */
-.stroke-preview { height: 40px; border-radius: 7px; background-color: #000; position: relative; overflow: hidden; }
+.stroke-preview { width: 120px; height: 40px; object-fit: cover; display: block; border-radius: 7px; background-color: #000; position: relative; overflow: hidden; }
 .stroke-preview::after { content: ''; position: absolute; left: 10%; right: 10%; top: 45%; height: 4px; border-radius: 4px; background: #f2ede4; transform: skewY(-6deg); }
 .stroke-preview[data-shape='0']::after { height: 16px; top: 30%; filter: blur(6px); }
 .stroke-preview[data-shape='2']::after { height: 3px; opacity: 0.7; background: repeating-linear-gradient(90deg, #ddd 0 2px, #555 2px 3px); }
