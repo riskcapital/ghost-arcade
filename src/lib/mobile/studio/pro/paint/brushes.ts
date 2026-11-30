@@ -6,8 +6,8 @@
  */
 import type { StrokeAnim } from './paintDoc';
 
-export type BrushGroup = 'Sketch' | 'Ink' | 'Paint' | 'Light' | 'Shader' | 'Erase';
-export type BrushBlend = 'normal' | 'add' | 'erase';
+export type BrushGroup = 'Sketch' | 'Ink' | 'Paint' | 'Blend' | 'Light' | 'Shader' | 'Erase';
+export type BrushBlend = 'normal' | 'add' | 'erase' | 'smudge' | 'blur';
 
 export type BrushDef = {
   id: string;
@@ -62,6 +62,8 @@ export const BRUSHES: readonly BrushDef[] = [
   b({ id: 'marker', name: 'Marker', group: 'Paint', shape: SHAPE.nib, size: 26, spacing: 0.06, pressureSize: [0.9, 1], pressureOpacity: [0.7, 0.85], flow: 0.35, hardness: 0.8, aspect: 0.35, angle: 'azimuth', taper: 0 }),
   b({ id: 'airbrush', name: 'Airbrush', group: 'Paint', shape: SHAPE.soft, size: 80, spacing: 0.05, pressureSize: [0.7, 1], pressureOpacity: [0.02, 0.5], flow: 0.12, hardness: 0, taper: 0, smoothing: 0.2 }),
   b({ id: 'wash', name: 'Wash', group: 'Paint', shape: SHAPE.wash, size: 60, spacing: 0.08, pressureSize: [0.5, 1], pressureOpacity: [0.15, 0.6], flow: 0.3, hardness: 0.2, tiltSize: 1.5, taper: 0.1, jitter: { size: 0.1, angle: 0, scatter: 0, hue: 0 } }),
+  b({ id: 'smudge', name: 'Smudge', group: 'Blend', shape: SHAPE.soft, size: 40, spacing: 0.05, pressureSize: [0.6, 1], pressureOpacity: [0.25, 0.95], hardness: 0.25, blend: 'smudge', taper: 0, smoothing: 0.4 }),
+  b({ id: 'blur', name: 'Blur', group: 'Blend', shape: SHAPE.soft, size: 60, spacing: 0.08, pressureSize: [0.6, 1], pressureOpacity: [0.2, 0.8], hardness: 0.1, blend: 'blur', taper: 0, smoothing: 0.3 }),
   b({ id: 'neon', name: 'Neon tube', group: 'Light', shape: SHAPE.neon, size: 14, spacing: 0.08, pressureSize: [0.5, 1], blend: 'add', taper: 0.04, smoothing: 0.55 }),
   b({ id: 'glow', name: 'Glow', group: 'Light', shape: SHAPE.glow, size: 60, spacing: 0.1, pressureSize: [0.4, 1], pressureOpacity: [0.25, 0.8], flow: 0.35, hardness: 0, blend: 'add', taper: 0.08 }),
   b({ id: 'lightline', name: 'Light line', group: 'Light', shape: SHAPE.glow, size: 10, spacing: 0.06, pressureSize: [0.3, 1], flow: 0.9, hardness: 0.5, blend: 'add', taper: 0.12, smoothing: 0.6, anim: 'draw' }),
@@ -72,5 +74,5 @@ export const BRUSHES: readonly BrushDef[] = [
   b({ id: 'erase-hard', name: 'Hard eraser', group: 'Erase', shape: SHAPE.hard, size: 24, spacing: 0.08, pressureSize: [0.6, 1], blend: 'erase', taper: 0 }),
 ];
 
-export const BRUSH_GROUPS: readonly BrushGroup[] = ['Sketch', 'Ink', 'Paint', 'Light', 'Shader', 'Erase'];
+export const BRUSH_GROUPS: readonly BrushGroup[] = ['Sketch', 'Ink', 'Paint', 'Blend', 'Light', 'Shader', 'Erase'];
 export const brushById = (id: string): BrushDef => BRUSHES.find((x) => x.id === id) ?? BRUSHES.find((x) => x.id === 'ink')!;

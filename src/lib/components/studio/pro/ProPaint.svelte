@@ -214,7 +214,7 @@
     const tint: Record<string, [number, number, number]> = { Light: [1, 0.31, 0.85], Shader: [1, 0.47, 0.35], Paint: [0.32, 0.47, 1] };
     for (const b of BRUSHES) {
       const samples: PaintSample[] = Array.from({ length: 48 }, (_, i) => { const t = i / 47; return { x: 0.08 + 0.84 * t, y: 0.5 + 0.22 * Math.sin(t * Math.PI * 2), p: 0.15 + 0.85 * Math.sin(t * Math.PI), alt: 0.9, az: 0.6, t: i * 8 }; });
-      const erase = b.blend === 'erase';
+      const erase = b.blend === 'erase' || b.blend === 'smudge' || b.blend === 'blur';
       const strokes: Stroke[] = [
         ...(erase ? [{ id: 'bg', brush: 'marker', color: [0.32, 0.47, 1] as [number, number, number], size: 60, opacity: 1, samples: samples.map((s) => ({ ...s, y: 0.5, p: 1 })), anim: 'none' as const, beats: 4, seed: 1 }] : []),
         { id: `pv-${b.id}`, brush: b.id, color: tint[b.group] ?? [1, 1, 1], size: Math.min(b.size, 26), opacity: 1, samples, anim: 'none', beats: 4, seed: 7 },

@@ -54,7 +54,7 @@ describe('painting document', () => {
     expect(docAnimates(back)).toBe(true);
   });
   it('every brush has a group and a known blend', () => {
-    for (const b of BRUSHES) expect(['normal', 'add', 'erase']).toContain(b.blend);
+    for (const b of BRUSHES) expect(['normal', 'add', 'erase', 'smudge', 'blur']).toContain(b.blend);
   });
 });
 

@@ -23,7 +23,7 @@ const STAMP_VS = `precision highp float; precision highp int;
 attribute vec2 centre; attribute vec2 corner; attribute float size; attribute float angle; attribute float alpha;
 attribute float u; attribute float rnd; attribute float soft; attribute float hue;
 uniform vec4 view; uniform vec2 target; uniform float aspect; uniform vec4 symM; uniform vec2 symC; uniform int anim; uniform float phase; uniform float time;
-varying vec2 local; varying vec2 world; varying float vAlpha; varying float vU; varying float vRnd; varying float vSoft; varying float vHue;
+varying vec2 local; varying vec2 world; varying float vAlpha; varying float vU; varying float vRnd; varying float vSoft; varying float vHue; varying vec2 vShift;
 void main(){
   vec2 c=centre;
   if(anim==5){ c+=vec2(sin(time*2.3+u*17.0+rnd*6.0),cos(time*1.9+u*13.0))*size*0.35; }
@@ -34,12 +34,17 @@ void main(){
   float cr=cos(view.y), sr=sin(view.y);
   vec2 t=vec2(p.x*cr-p.y*sr,p.x*sr+p.y*cr)*view.x+view.zw;
   gl_Position=vec4(t.x/target.x*2.0-1.0,1.0-t.y/target.y*2.0,0.0,1.0);
+  // Smudge: where this stamp pulls paint from (behind it along the stroke), in framebuffer px (y up).
+  vec2 back=mat2(symM.x,symM.z,symM.y,symM.w)*vec2(ca,sa)*size*0.9;
+  vec2 bt=vec2(back.x*cr-back.y*sr,back.x*sr+back.y*cr)*view.x;
+  vShift=vec2(bt.x,-bt.y);
   local=corner; world=p; vAlpha=alpha; vU=u; vRnd=rnd; vSoft=soft; vHue=hue;
 }`;
 
 const STAMP_FS = `precision highp float; precision highp int;
-varying vec2 local; varying vec2 world; varying float vAlpha; varying float vU; varying float vRnd; varying float vSoft; varying float vHue;
+varying vec2 local; varying vec2 world; varying float vAlpha; varying float vU; varying float vRnd; varying float vSoft; varying float vHue; varying vec2 vShift;
 uniform vec3 color; uniform int shape; uniform int anim; uniform float phase; uniform float time; uniform float seed; uniform int erase;
+uniform int smudge; uniform sampler2D src; uniform vec2 target;
 float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);
   return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}
@@ -53,6 +58,15 @@ void main(){
   float d=length(local);
   if(d>1.0) discard;
   float edge=1.0-smoothstep(1.0-max(0.04,vSoft),1.0,d);
+  if(smudge>0){
+    // Smudge drags the paint behind the stamp forward; blur averages a ring around it.
+    vec4 s=vec4(0.0);
+    if(smudge==1){ for(int i=1;i<=6;i++){ s+=texture2D(src,(gl_FragCoord.xy-vShift*(float(i)/6.0))/target); } s=mix(texture2D(src,gl_FragCoord.xy/target),s/6.0,0.45)*0.96; }
+    else { float r=length(vShift)*0.45; for(int i=0;i<8;i++){ float an=float(i)*0.785398; s+=texture2D(src,(gl_FragCoord.xy+vec2(cos(an),sin(an))*r)/target); } s/=8.0; }
+    // Each stamp lays down only part of what it carries, so the paint thins and mixes as it travels.
+    float m=clamp(edge*vAlpha*(smudge==1?0.85:0.8),0.0,1.0);
+    gl_FragColor=s*m; return;
+  }
   float a=edge; vec3 col=shiftHue(color,vHue); float glowAdd=0.0;
   if(shape==2){ float g=noise(world*0.9+seed)*0.6+noise(world*2.7)*0.4; a*=smoothstep(0.25,0.75,g+vAlpha*0.4); }
   else if(shape==3){ float n=fbm(local*2.5+vRnd*31.0); a=1.0-smoothstep(0.55,0.95,d+(n-0.5)*0.55); a*=0.55+0.45*noise(world*0.6+seed); }
@@ -81,7 +95,7 @@ void main(){ if(withTex==1){ gl_FragColor=texture2D(tex,gl_FragCoord.xy/target);
 const QUAD_VS = `attribute vec2 pos; varying vec2 uv; void main(){uv=pos*0.5+0.5;gl_Position=vec4(pos,0.0,1.0);}`;
 const QUAD_FS = `precision mediump float; varying vec2 uv; uniform sampler2D tex; uniform float opacity; void main(){gl_FragColor=texture2D(tex,uv)*opacity;}`;
 
-type Built = { stroke: Stroke; width: number; height: number; buffer: WebGLBuffer; stamps: number };
+type Built = { stroke: Stroke; width: number; height: number; buffer: WebGLBuffer; stamps: number; /** Smudge and blur: stamp centres and sizes (painting px), for their copy rectangles. */ boxes?: Float32Array };
 type Target = { tex: WebGLTexture; fb: WebGLFramebuffer; w: number; h: number };
 export type LiveStroke = { layerId: string; stroke: Stroke };
 export type RenderOptions = {
@@ -111,6 +125,8 @@ export class BrushRenderer {
   private uint: boolean;
   private built = new Map<string, Built>();
   private scratch?: Target;
+  /** The layer as painted so far, for smudge and blur strokes to read. */
+  private snap?: Target;
   private cache?: Target;
   private cacheKey = '';
   private sa: Record<string, number> = {};
@@ -124,7 +140,7 @@ export class BrushRenderer {
     this.paperProgram = this.program(PAPER_VS, PAPER_FS);
     this.paperBuffer = gl.createBuffer()!;
     for (const n of ['centre', 'corner', 'size', 'angle', 'alpha', 'u', 'rnd', 'soft', 'hue']) this.sa[n] = gl.getAttribLocation(this.stamp, n);
-    for (const n of ['symM', 'symC', 'view', 'target', 'aspect', 'anim', 'phase', 'time', 'color', 'shape', 'seed', 'erase']) this.su[n] = gl.getUniformLocation(this.stamp, n);
+    for (const n of ['smudge', 'src', 'symM', 'symC', 'view', 'target', 'aspect', 'anim', 'phase', 'time', 'color', 'shape', 'seed', 'erase']) this.su[n] = gl.getUniformLocation(this.stamp, n);
     for (const n of ['tex', 'opacity']) this.qu[n] = gl.getUniformLocation(this.quad, n);
     this.quadBuffer = gl.createBuffer()!;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quadBuffer);
@@ -180,7 +196,12 @@ export class BrushRenderer {
     const buffer = old?.buffer ?? gl.createBuffer()!;
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.bufferData(gl.ARRAY_BUFFER, v, live ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW);
-    const b: Built = { stroke, width, height, buffer, stamps };
+    let boxes: Float32Array | undefined;
+    if (brush.blend === 'smudge' || brush.blend === 'blur') {
+      boxes = new Float32Array(stamps * 3);
+      for (let i = 0; i < stamps; i++) { boxes[i * 3] = st[i * STAMP_FLOATS]; boxes[i * 3 + 1] = st[i * STAMP_FLOATS + 1]; boxes[i * 3 + 2] = st[i * STAMP_FLOATS + 2]; }
+    }
+    const b: Built = { stroke, width, height, buffer, stamps, boxes };
     this.built.set(stroke.id, b);
     return b;
   }
@@ -210,6 +231,10 @@ export class BrushRenderer {
   private drawStrokes(layer: PaintLayer, o: RenderOptions) {
     const gl = this.gl, sa = this.sa, su = this.su;
     gl.useProgram(this.stamp);
+    // Unit 1 is the smudge source: never a texture being drawn into (WebGL refuses feedback loops).
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.activeTexture(gl.TEXTURE0);
     gl.uniform4f(su.view, o.view.scale, o.view.rotate, o.view.tx, o.view.ty);
     gl.uniform2f(su.target, o.width, o.height);
     gl.uniform1f(su.time, o.time);
@@ -238,16 +263,62 @@ export class BrushRenderer {
       gl.uniform1f(su.aspect, brush.aspect);
       gl.uniform1f(su.seed, (stroke.seed % 997) * 0.37);
       gl.uniform1i(su.erase, brush.blend === 'erase' ? 1 : 0);
+      const smudge = brush.blend === 'smudge' ? 1 : brush.blend === 'blur' ? 2 : 0;
+      gl.uniform1i(su.smudge, smudge);
+      if (smudge) {
+        this.snap = this.targetOf(this.snap, o.width, o.height);
+        if (this.scratch) gl.bindFramebuffer(gl.FRAMEBUFFER, this.scratch.fb);
+        gl.uniform1i(su.src, 1);
+      }
       if (brush.blend === 'erase') gl.blendFuncSeparate(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
       else if (brush.blend === 'add') gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       else gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      const mats = symmetryMatrices(stroke.sym);
       gl.uniform2f(su.symC, o.doc.width / 2, o.doc.height / 2);
-      for (const m of symmetryMatrices(stroke.sym)) {
+      if (smudge && b.boxes) this.drawSmudge(b, mats, o);
+      else for (const m of mats) {
         gl.uniform4f(su.symM, m[0], m[1], m[2], m[3]);
         gl.drawElements(gl.TRIANGLES, b.stamps * 6, this.uint ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, 0);
       }
     }
     for (const n of Object.keys(sa)) if (sa[n] >= 0) gl.disableVertexAttribArray(sa[n]);
+  }
+
+  /**
+   * Smudge and blur in short runs: before each run, the part of the layer it covers is copied, so
+   * paint picked up early in the stroke is carried along it (one copy for the whole stroke would
+   * only drag paint one brush length).
+   */
+  private drawSmudge(b: Built, mats: [number, number, number, number][], o: RenderOptions) {
+    const gl = this.gl, su = this.su, v = o.view, cr = Math.cos(v.rotate), sr = Math.sin(v.rotate);
+    const cx = o.doc.width / 2, cy = o.doc.height / 2, RUN = 4;
+    const bytes = this.uint ? 4 : 2;
+    for (let start = 0; start < b.stamps; start += RUN) {
+      const end = Math.min(b.stamps, start + RUN);
+      for (const m of mats) {
+        // The run's box on the target, through this symmetry copy and the view.
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (let i = start; i < end; i++) {
+          const px = b.boxes![i * 3] - cx, py = b.boxes![i * 3 + 1] - cy, r = b.boxes![i * 3 + 2] * 1.6;
+          const qx = cx + m[0] * px + m[1] * py, qy = cy + m[2] * px + m[3] * py;
+          const tx = (qx * cr - qy * sr) * v.scale + v.tx, ty = (qx * sr + qy * cr) * v.scale + v.ty, tr = r * v.scale;
+          x0 = Math.min(x0, tx - tr); y0 = Math.min(y0, ty - tr); x1 = Math.max(x1, tx + tr); y1 = Math.max(y1, ty + tr);
+        }
+        const rx = Math.max(0, Math.floor(x0)), ry = Math.max(0, Math.floor(o.height - y1));
+        const rw = Math.min(o.width, Math.ceil(x1)) - rx, rh = Math.min(o.height, Math.ceil(o.height - y0)) - ry;
+        if (rw <= 0 || rh <= 0) continue;
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, this.snap!.tex);
+        gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, rx, ry, rx, ry, rw, rh);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.uniform4f(su.symM, m[0], m[1], m[2], m[3]);
+        gl.drawElements(gl.TRIANGLES, (end - start) * 6, this.uint ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, start * 6 * bytes);
+      }
+    }
+    // Unit 1 back to nothing, so no later draw reads the copy by accident.
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.activeTexture(gl.TEXTURE0);
   }
 
   private blit(tex: WebGLTexture, opacity: number) {
@@ -343,7 +414,7 @@ export class BrushRenderer {
     const gl = this.gl;
     for (const b of this.built.values()) gl.deleteBuffer(b.buffer);
     this.built.clear();
-    for (const t of [this.scratch, this.cache]) if (t) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fb); }
+    for (const t of [this.scratch, this.cache, this.snap]) if (t) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fb); }
     gl.deleteBuffer(this.quadBuffer);
     gl.deleteBuffer(this.index);
     gl.deleteProgram(this.stamp);
