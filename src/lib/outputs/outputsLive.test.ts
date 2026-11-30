@@ -71,3 +71,10 @@ describe('screen stats adapter', () => {
     expect(rigFps({ a: { fps: 59.9 }, b: { fps: 30.2 } }, ['a', 'b'])).toBe(30);
   });
 });
+
+describe('screen stats from the core', () => {
+  it('reads the core status shape (screen_outputs.screens)', () => {
+    const stats = readScreenStats({ screen_outputs: { frame_gpu_ms: 9.1, screens: [{ id: 'screen-1', fps: 29.9, dropped_frames: 3, width: 3840, height: 2160, mode: 'shared' }] } });
+    expect(stats['screen-1']).toEqual({ fps: 29.9, dropped: 3, width: 3840, height: 2160 });
+  });
+});

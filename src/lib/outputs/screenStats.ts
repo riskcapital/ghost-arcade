@@ -1,10 +1,10 @@
 /**
  * Per-Screen output telemetry, read from the render core's status.
  *
- * The core (feat/ms-core) adds one entry per Screen it renders. Expected
- * shape on the status object returned by `getNativeRendererStatus()`:
+ * The core adds one entry per Screen it renders, under
+ * `status.screen_outputs.screens` (native-renderer/src/status.rs):
  *
- *   status.screens = [
+ *   status.screen_outputs.screens = [
  *     { id: 'screen-…',          // the Screen (slice) id
  *       fps: 59.94,              // frames presented per second, recent
  *       dropped_frames: 14,      // frames dropped since the window opened
@@ -45,7 +45,9 @@ function one(raw: unknown): ScreenStats | null {
 export function readScreenStats(status: unknown): Record<string, ScreenStats> {
   if (!status || typeof status !== 'object') return {};
   const s = status as Record<string, unknown>;
-  const source = s.screens ?? s.screen_stats ?? s.screenStats;
+  // The core reports them as screen_outputs.screens (status.rs).
+  const outputs = s.screen_outputs as Record<string, unknown> | null | undefined;
+  const source = (outputs && typeof outputs === 'object' ? outputs.screens : undefined) ?? s.screens ?? s.screen_stats ?? s.screenStats;
   const out: Record<string, ScreenStats> = {};
   if (Array.isArray(source)) {
     for (const entry of source) {

@@ -291,6 +291,13 @@ export interface OutputSlice {
    *  New Screens start as 'display'. A Screen saved without the field
    *  (older settings and .gha files) is a sender, as it was then. */
   targetType?: 'sender' | 'display';
+  /** How the render core draws this Screen. Absent or false: it samples the
+   *  shared master picture (fast). true: it re-composites every layer at the
+   *  Screen's own resolution (sharper when a small part of the canvas fills
+   *  a large display, much heavier). 'auto': full detail only when the crop
+   *  is magnified more than 1.5x. The core holds full detail back while the
+   *  frame is over its GPU budget. */
+  fullDetail?: boolean | 'auto';
   /** Electron `screen.getAllDisplays()` id when targetType === 'display'.
    *  Null/undefined means the slice falls back to sender output. */
   displayId?: number | null;

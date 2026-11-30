@@ -457,6 +457,15 @@
         </span>
       </div>
 
+      <div class="row" title="Fast: the Screen shows its part of the canvas. Sharp: it redraws every layer at the display's own resolution, sharper when a small part of the canvas fills a big display but much heavier on the GPU. Auto: sharp only when the part is enlarged a lot.">
+        <span class="lbl">Detail</span>
+        <span class="seg" role="group" aria-label="Detail">
+          <button class:on={!screen.fullDetail} onclick={() => { update({ fullDetail: false }); recordDiscreteAction(); }}>Fast</button>
+          <button class:on={screen.fullDetail === 'auto'} onclick={() => { update({ fullDetail: 'auto' }); recordDiscreteAction(); }}>Auto</button>
+          <button class:on={screen.fullDetail === true} onclick={() => { update({ fullDetail: true }); recordDiscreteAction(); }}>Sharp</button>
+        </span>
+      </div>
+
       <div class="row">
         <span class="lbl">Source</span>
         <select aria-label="Screen source" value={screen.mapSimProjectorId ?? ''}

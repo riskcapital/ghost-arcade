@@ -4081,6 +4081,7 @@
  "Fast",
  "Fast and heavy: beat cuts, strobes and hits",
  "Fast attack with a long settling tail",
+ "Fast: the Screen shows its part of the canvas. Sharp: it redraws every layer at the display's own resolution, sharper when a small part of the canvas fills a big display but much heavier on the GPU. Auto: sharp only when the part is enlarged a lot.",
  "faster",
  "Faster",
  "Faster exports, Veo loop bridges, and render-clock fixes",

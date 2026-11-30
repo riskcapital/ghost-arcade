@@ -3234,6 +3234,8 @@ export function normalizeStatus(status, previous = makeDefaultStatus()) {
     backend_ready: !!status.backend_ready,
     adapter_name: status.adapter_name ?? previous.adapter_name ?? null,
     adapter_luid: status.adapter_luid ?? previous.adapter_luid ?? null,
+    // Per-Screen numbers for the Screens list (status.rs screen_outputs).
+    screen_outputs: status.screen_outputs && typeof status.screen_outputs === 'object' ? status.screen_outputs : (previous.screen_outputs ?? null),
     // Cloud instruments' scan loads by layer (loading / ready:<points> / failed:<reason>).
     audio_visual_cloud_loads: status.audio_visual_cloud_loads && typeof status.audio_visual_cloud_loads === 'object' ? status.audio_visual_cloud_loads : {},
     // The core's own verdict, else the adapter's name (a core that predates
