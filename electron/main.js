@@ -4503,15 +4503,25 @@ async function sliceNativePumpTick() {
       // writing into the same texture. The older Windows addon presents once
       // per call, so there the frame counter has to be part of the key or
       // the Screen would freeze on its first frame.
+      // macOS: the core draws each Screen into a two-slot ring and flips
+      // the shown slot when the GPU is done; an addon that reads the flip
+      // itself is bound to the pair once. The single `handle` (the slot
+      // shown at the time of this poll) is for an older addon.
+      const ring = !isWin && Array.isArray(entry?.handles) && entry.handles.length === 2
+        && typeof addon.monitorSetIOSurfaceRing === 'function'
+        ? entry.handles.map(Number)
+        : null;
       const binding = isWin
         ? `${sharedName}:${width}x${height}${nativePump ? '' : `:${frame}`}`
-        : `${surfaceId}:${width}x${height}`;
+        : ring ? `ring:${ring.join(',')}:${width}x${height}` : `${surfaceId}:${width}x${height}`;
       if (sliceNativeLastBinding.get(sliceId) === binding) continue;
       const presented = nativePump
         ? addon.monitorSetSharedTextureSource(sliceMonitorName(sliceId), sharedName, width, height)
         : isWin
           ? addon.monitorSetSharedTexture(sliceMonitorName(sliceId), sharedName, width, height)
-          : addon.monitorSetIOSurface(sliceMonitorName(sliceId), surfaceId, width, height, false);
+          : ring
+            ? addon.monitorSetIOSurfaceRing(sliceMonitorName(sliceId), ring[0], ring[1], width, height)
+            : addon.monitorSetIOSurface(sliceMonitorName(sliceId), surfaceId, width, height, false);
       if (presented) {
         const first = !sliceNativeLastBinding.has(sliceId);
         sliceNativeLastBinding.set(sliceId, binding);

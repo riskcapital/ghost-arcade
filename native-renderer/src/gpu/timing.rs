@@ -154,6 +154,14 @@ pub(crate) fn completed_gpu_frame_schedule(last: Instant, now: Instant, period: 
     else { None }
 }
 
+/// One completed frame's whole GPU time: exact when it was queued behind the
+/// previous frame (its completion interval), else at least the GPU work left
+/// after the CPU was done, and at least the program's timed part.
+pub(crate) fn whole_frame_gpu_ms(sample: frames_in_flight::GpuFrameSample, program_gpu_ms: f64) -> f64 {
+    let measured = if sample.queued { sample.interval_ms } else { sample.tail_ms };
+    measured.max(program_gpu_ms).max(0.0)
+}
+
 pub(crate) fn wait_for_gpu_map(device: &wgpu::Device, rx: &Receiver<Result<(), String>>) -> Result<(), String> {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
@@ -197,9 +205,20 @@ impl RenderState {
         // frame's GPU work waits (on the GPU) for the encoder to have read
         // the export (windows_video_encoder.rs).
         let budget_ms = budget.as_secs_f64() * 1000.0;
+        let program_gpu_ms = self.last_render_gpu_ms().unwrap_or(0.0);
         for sample in self.gpu_frame_latency.take_samples() {
             self.frames_in_flight.observe(sample, budget_ms);
+            let gpu_ms = whole_frame_gpu_ms(sample, program_gpu_ms);
+            self.frame_gpu_ms_ema = if self.frame_gpu_ms_ema <= 0.0 { gpu_ms } else { self.frame_gpu_ms_ema * 0.8 + gpu_ms * 0.2 };
         }
+    }
+
+    /// The GPU time of a whole frame (program, Screens, monitors, record
+    /// target), smoothed. The timestamp queries time the program's encoder
+    /// only, so a rig whose Screens are the heavy part looked idle to every
+    /// budget check that read them.
+    pub(crate) fn frame_gpu_ms(&self) -> f64 {
+        self.frame_gpu_ms_ema
     }
 
     pub(crate) fn submit_frame(&mut self, encoder: wgpu::CommandEncoder) {
@@ -254,7 +273,7 @@ impl RenderState {
         self.slice_shares_submitted();
         self.slice_ndi_submitted();
         self.gpu_frames_submitted = self.gpu_frames_submitted.saturating_add(1);
-        let _ = self.gpu_completion_tx.send((submission, frame_started, Instant::now()));
+        let _ = self.gpu_completion_tx.send((submission, frame_started, Instant::now(), std::mem::take(&mut self.slice_publishes)));
         if self.test_device_loss.as_ref().is_some_and(|loss| loss.due(self.gpu_frames_submitted)) {
             if let Some(loss) = self.test_device_loss.take() {
                 eprintln!("[ghost-core] TEST: destroying the GPU device after {} frames ({TEST_DEVICE_LOSS_ENV})", loss.after_frames);

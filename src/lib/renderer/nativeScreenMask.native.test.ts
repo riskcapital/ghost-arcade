@@ -197,7 +197,10 @@ suite('Native screen masks', () => {
       const after = await rpc.send('get_slice_output_state');
       for (const original of before.slices) {
         const updated = after.slices.find((s:any)=>s.id===original.id);
-        expect(updated.shared_name ?? updated.handle).toBe(original.shared_name ?? original.handle);
+        // macOS: a two-slot ring whose shown `handle` flips every frame; the
+        // pair (`handles`) is what must stay.
+        const key = (s: any) => String(s.handles ?? s.shared_name ?? s.handle);
+        expect(key(updated)).toBe(key(original));
         expect(updated.frame).toBeGreaterThan(original.frame);
       }
       const reset = await rpc.send('output_shared_texture_snapshot',{include_pixels:true,capture_source:'slice:left'});

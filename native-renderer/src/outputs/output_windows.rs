@@ -270,7 +270,7 @@ impl App {
         }
         // A fullscreen output shows the project's composite at the display's
         // size; the composite itself stays the project's.
-        let keep_project_size = self.output_size_configured && self.output_window_fullscreen;
+        let keep_project_size = self.output_size_configured && (self.output_window_fullscreen || output_window_scales_composite());
         if let (Some(width), Some(height)) = (request.width, request.height)
             && !keep_project_size
         {
@@ -315,4 +315,10 @@ impl App {
         self.output_window_placement = plan.state;
         self.refresh_output_display_rate();
     }
+}
+
+/// The output window's swapchain may differ in size from the window, scaled
+/// onto it by the platform: macOS (CAMetalLayer) and Windows (DXGI stretch).
+pub(crate) fn output_window_scales_composite() -> bool {
+    cfg!(any(target_os = "macos", target_os = "windows"))
 }

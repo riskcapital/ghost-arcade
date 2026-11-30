@@ -460,7 +460,7 @@ impl RenderState {
                 }
             }
             let publisher = share.slices.get_mut(&spec.id).expect("slice publisher just ensured");
-            let export = &target.export;
+            let export = target.export();
             if let Err(error) =
                 publisher.capture(&self.device, encoder, &export.texture, export.width, export.height, export.format)
             {
@@ -511,7 +511,7 @@ impl RenderState {
                     }
                 }
                 let sender = share.slices.get_mut(&id).expect("slice sender just ensured");
-                if let Err(error) = sender.send(&self.device, &target.export.shared_name) {
+                if let Err(error) = sender.send(&self.device, &target.export().shared_name) {
                     eprintln!("[ghost-core] Spout send for Screen \"{name}\" failed: {error}");
                     share.slices.remove(&id);
                     share.slice_errors.insert(id, (name, error));

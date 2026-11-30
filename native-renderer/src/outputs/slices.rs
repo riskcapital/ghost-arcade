@@ -4,59 +4,96 @@
 use crate::*;
 
 impl RenderState {
-    /// Create (or resize) one slice display's offscreen target and, where the
-    /// platform has one, its shared-texture export.
+    /// Create (or resize) one slice display's target: where the platform has
+    /// shared textures, its export (macOS: a two-slot ring) drawn straight
+    /// into; on Linux, an offscreen texture the core presents from.
     pub(crate) fn ensure_slice_target(&mut self, id: &str, width: u32, height: u32) -> bool {
         if let Some(existing) = self.slice_targets.get(id) {
             if existing.size() == (width, height) {
                 return true;
             }
         }
-        let (render_texture, render_view) = Self::create_offscreen_target(
-            &self.device,
-            width,
-            height,
-            self.config.format,
-            "Ghost Slice Output Render Target",
-        );
+        // A resized Screen keeps its numbers.
+        let stats = self.slice_targets.get(id).map(|target| target.stats.clone()).unwrap_or_default();
         #[cfg(any(target_os = "macos", target_os = "windows"))]
-        let export = match Self::create_output_export_target(
-            &self.device,
-            width,
-            height,
-            native_output_export_format(self.config.format),
-        ) {
-            Ok(export) => export,
-            Err(err) => {
-                eprintln!("[ghost-core] slice output export target failed: {err}");
-                self.slice_targets.remove(id);
-                return false;
+        {
+            let export_format = native_output_export_format(self.config.format);
+            let slots = if cfg!(target_os = "macos") { 2 } else { 1 };
+            let mut exports = Vec::with_capacity(slots);
+            for _ in 0..slots {
+                match Self::create_output_export_target(&self.device, width, height, export_format) {
+                    Ok(export) => exports.push(export),
+                    Err(err) => {
+                        eprintln!("[ghost-core] slice output export target failed: {err}");
+                        self.slice_targets.remove(id);
+                        return false;
+                    }
+                }
             }
-        };
-        self.slice_targets.insert(
-            id.to_string(),
-            SliceOutputTarget {
-                _render_texture: render_texture,
-                render_view,
-                #[cfg(any(target_os = "macos", target_os = "windows"))]
-                export,
-                #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+            let staging = (export_format != self.config.format).then(|| {
+                let (texture, view) = Self::create_offscreen_target(
+                    &self.device, width, height, self.config.format, "Ghost Slice Output Render Target");
+                let blitter = TextureBlitterBuilder::new(&self.device, export_format)
+                    .sample_type(wgpu::FilterMode::Linear)
+                    .build();
+                (texture, view, blitter)
+            });
+            let (render_texture, render_view) = match staging.as_ref() {
+                Some((texture, view, _)) => (texture.clone(), view.clone()),
+                None => (exports[0].texture.clone(), exports[0].view.clone()),
+            };
+            #[cfg(target_os = "macos")]
+            let ring = Arc::new(SliceRing::new([exports[0].surface.clone(), exports[1].surface.clone()]));
+            self.slice_targets.insert(
+                id.to_string(),
+                SliceOutputTarget {
+                    render_texture,
+                    render_view,
+                    staging,
+                    exports,
+                    slot: 0,
+                    #[cfg(target_os = "macos")]
+                    ring,
+                    width,
+                    height,
+                    frame: 0,
+                    projector_view_source: None,
+                    stats,
+                },
+            );
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            let (render_texture, render_view) = Self::create_offscreen_target(
+                &self.device,
                 width,
-                #[cfg(not(any(target_os = "macos", target_os = "windows")))]
                 height,
-                #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-                frame: 0,
-                projector_view_source: None,
-            },
-        );
+                self.config.format,
+                "Ghost Slice Output Render Target",
+            );
+            self.slice_targets.insert(
+                id.to_string(),
+                SliceOutputTarget {
+                    render_texture,
+                    render_view,
+                    width,
+                    height,
+                    frame: 0,
+                    projector_view_source: None,
+                    stats,
+                },
+            );
+        }
         true
     }
 
-    /// Composite one full frame per slice display. Each pass re-runs the
-    /// compositor with that slice's output stage, so the projector gets its
-    /// region rendered at the display's own resolution rather than a crop of
-    /// a downscaled master — the reason this is a second composite rather
-    /// than a blit.
+    /// Draw every open Screen for this frame. A Screen normally samples the
+    /// one master composite the program render just made (`Shared`, see
+    /// ScreenDetail): one light output pass per Screen. A full-detail Screen
+    /// re-runs the compositor with its own output stage at its own
+    /// resolution instead, the old behaviour, now opt-in. Under a Master
+    /// Warp the shared Screens sample the master warped once for all of them
+    /// (master_warp.rs) instead of inverting the warp mesh per pixel each.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn render_slice_outputs(
         &mut self,
@@ -78,24 +115,39 @@ impl RenderState {
         let live: std::collections::HashSet<&str> =
             specs.iter().map(|spec| spec.id.as_str()).collect();
         self.slice_targets.retain(|id, _| live.contains(id.as_str()));
+        if let Some(mirror) = self.mirror.as_ref() {
+            mirror.begin_frame();
+        }
+        // The frame these Screens belong to: finish_frame counts it.
+        let core_frame = self.gpu_frames_submitted.saturating_add(1);
+        let now = Instant::now();
+        let period = self.screen_frame_period;
+        let master = (self.config.width, self.config.height);
+        let mut warped_master: Option<Option<wgpu::BindGroup>> = None;
+        self.screen_full_detail_drawn = false;
 
         for spec in specs {
             if !self.ensure_slice_target(&spec.id, spec.width, spec.height) {
                 continue;
             }
+            if let Some(target) = self.slice_targets.get_mut(&spec.id) {
+                target.begin_frame(core_frame);
+            }
             if let Some(projector_id) = spec.projector_view.as_deref() {
                 self.render_projector_view_slice(spec, projector_id, projector_views, output_gate, time_seconds);
+                self.finish_slice_frame(&spec.id, now, period, "projector-view", false);
                 continue;
             }
-            let needs_detail = spec.width as f32 > self.config.width as f32 * spec.stage.out0[2]
-                || spec.height as f32 > self.config.height as f32 * spec.stage.out0[3]
-                || spec.stage.swarp[0] > 0.5 || spec.stage.mwarp[0] > 0.5;
+            let wants_full = spec.detail.wants_full(screen_magnification(spec, master));
             // Flux resamples the finished picture, so a Screen must take the shared master while it plays.
             // So must every Screen of a dome with layers placed on it: they are
             // laid over the dome by the output stage.
-            let direct = allow_direct && needs_detail && self.output_flux[0][3] <= 0.0005
+            let can_direct = allow_direct && self.output_flux[0][3] <= 0.0005
                 && self.dome_layer_pass[0] < 0.5 && spec.mirror_mesh.is_none()
                 && spec.stage.dproj0[0] < 0.5;
+            let detail_held = wants_full && can_direct && !self.screen_full_detail_allowed;
+            let direct = wants_full && can_direct && self.screen_full_detail_allowed;
+            self.screen_full_detail_drawn |= direct;
             if let Some(mesh) = spec.mirror_mesh.as_ref() {
                 self.prepare_mirror_mesh(mesh);
             }
@@ -106,6 +158,18 @@ impl RenderState {
                 self.write_view_inputs(&view_key, (spec.width, spec.height), false, command_phase, layers.len() as u32, time_seconds, frame_count,
                     layers, audio0, audio1, audio2, output_gate, post_effects, spec.stage);
             }
+            // A shared Screen under the Master Warp reads the master warped
+            // once this frame, when the warp is all its stage would do with it.
+            let warped_input = if !direct && spec.mirror_mesh.is_none() && self.master_warp_shareable(&spec.stage) {
+                if warped_master.is_none() {
+                    let mut encoder = self.take_outputs_encoder();
+                    warped_master = Some(self.render_warped_master(&mut encoder, &spec.stage));
+                    self.outputs_encoder = Some(encoder);
+                }
+                warped_master.clone().flatten()
+            } else {
+                None
+            };
             let mut encoder = self.take_outputs_encoder();
             if let Some(target) = self.slice_targets.get(&spec.id) {
                 if let Some(mesh) = spec.mirror_mesh.as_ref() {
@@ -114,18 +178,16 @@ impl RenderState {
                         time_seconds.unwrap_or(0.0), &mesh.id);
                 } else if direct {
                     self.draw_composite_view(&mut encoder, &view_key, &target.render_view, "Full-detail slice");
+                } else if let Some(input) = warped_input.as_ref() {
+                    let stage = OutputStage { dlayer: self.dome_layer_pass, ..master_warp_applied(spec.stage) };
+                    self.output_presenter.draw_input(&self.queue, &mut encoder, &target.render_view, input,
+                        spec.width, spec.height, output_gate, stage, time_seconds.unwrap_or(0.0));
                 } else {
-                self.output_presenter.draw(&self.queue, &mut encoder, &target.render_view,
-                    self.creative_frame_index, spec.width, spec.height,
-                    output_gate, OutputStage { dlayer: self.dome_layer_pass, ..spec.stage }, time_seconds.unwrap_or(0.0));
+                    self.output_presenter.draw(&self.queue, &mut encoder, &target.render_view,
+                        self.creative_frame_index, spec.width, spec.height,
+                        output_gate, OutputStage { dlayer: self.dome_layer_pass, ..spec.stage }, time_seconds.unwrap_or(0.0));
                 }
-                #[cfg(any(target_os = "macos", target_os = "windows"))]
-                target.export.blitter.copy(
-                    &self.device,
-                    &mut encoder,
-                    &target.render_view,
-                    &target.export.view,
-                );
+                target.finish_draw(&self.device, &mut encoder);
                 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
                 if let Some(frame) = Self::blit_to_linux_slice_window(
                     &self.device, &self.wgpu_adapter, &mut self.linux_slice_windows, &spec.id, &mut encoder, &target.render_view)
@@ -136,14 +198,22 @@ impl RenderState {
             self.capture_slice_share(&mut encoder, spec);
             self.capture_slice_ndi(&mut encoder, spec);
             self.outputs_encoder = Some(encoder);
-            // The mirror pass has one uniform for every mirror Screen: send
-            // this one before the next mirror Screen rewrites it.
-            if spec.mirror_mesh.is_some() {
-                self.submit_outputs();
-            }
-            if let Some(target) = self.slice_targets.get_mut(&spec.id) {
-                target.bump_frame();
-            }
+            let mode = if spec.mirror_mesh.is_some() { "mirror-dome" } else if direct { "full-detail" } else { "shared" };
+            self.finish_slice_frame(&spec.id, now, period, mode, detail_held);
+        }
+    }
+
+    /// Book-keeping after one Screen's frame is encoded: its frame number,
+    /// stats, and (macOS) the ring flip to make when the GPU is done.
+    fn finish_slice_frame(&mut self, id: &str, now: Instant, period: Duration, mode: &'static str, detail_held: bool) {
+        let Some(target) = self.slice_targets.get_mut(id) else {
+            return;
+        };
+        target.bump_frame();
+        target.stats.note_frame(now, period, mode);
+        target.stats.detail_held = detail_held;
+        if let Some(publish) = target.publish() {
+            self.slice_publishes.push(publish);
         }
     }
 
@@ -384,8 +454,7 @@ impl RenderState {
                 spec.stage,
                 time_seconds.unwrap_or(0.0),
             );
-            #[cfg(any(target_os = "macos", target_os = "windows"))]
-            target.export.blitter.copy(&self.device, &mut encoder, &target.render_view, &target.export.view);
+            target.finish_draw(&self.device, &mut encoder);
             #[cfg(not(any(target_os = "macos", target_os = "windows")))]
             {
                 presented = Self::blit_to_linux_slice_window(
@@ -400,9 +469,6 @@ impl RenderState {
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         if let Some(frame) = presented.take() {
             self.queue.present(frame);
-        }
-        if let Some(target) = self.slice_targets.get_mut(&spec.id) {
-            target.bump_frame();
         }
     }
 
@@ -466,13 +532,23 @@ impl RenderState {
                     .slice_targets
                     .iter()
                     .map(|(id, target)| {
+                        // `handles` is the Screen's two-slot ring: a
+                        // presenter that binds both reads which one to show
+                        // from the first surface's GhostArcadeFront value at
+                        // each refresh (SliceRing). `handle` is the slot shown
+                        // now, for a presenter that binds one surface.
+                        let shown = target.ring.shown();
                         json!({
                             "id": id,
-                            "handle": target.export.surface.id().to_string(),
+                            "handle": target.exports[shown].surface.id().to_string(),
+                            "handles": target.exports.iter().map(|export| export.surface.id().to_string()).collect::<Vec<_>>(),
+                            "ring": "ghost-front-v1",
+                            "ring_front_key": SLICE_RING_FRONT_KEY,
+                            "ring_frame_key": SLICE_RING_FRAME_KEY,
                             "handle_encoding": "integer",
-                            "width": target.export.width,
-                            "height": target.export.height,
-                            "frame": target.export.frame,
+                            "width": target.width,
+                            "height": target.height,
+                            "frame": target.frame,
                         })
                     })
                     .collect();
@@ -491,10 +567,10 @@ impl RenderState {
                 .map(|(id, target)| {
                     json!({
                         "id": id,
-                        "shared_name": target.export.shared_name,
-                        "width": target.export.width,
-                        "height": target.export.height,
-                        "frame": target.export.frame,
+                        "shared_name": target.export().shared_name,
+                        "width": target.width,
+                        "height": target.height,
+                        "frame": target.frame,
                     })
                 })
                 .collect();
@@ -531,6 +607,45 @@ impl RenderState {
 }
 
 impl App {
+    /// The status JSON's `screen_outputs` (documented on CoreStatus).
+    pub(crate) fn screens_report(&self) -> Value {
+        let now = Instant::now();
+        let Some(renderer) = self.renderer.as_ref() else {
+            return json!({ "screens": [] });
+        };
+        let screens: Vec<Value> = self.slice_outputs.iter().filter_map(|spec| {
+            let target = renderer.slice_targets.get(&spec.id)?;
+            let stats = &target.stats;
+            #[cfg(target_os = "macos")]
+            let presented = target.ring.published();
+            #[cfg(not(target_os = "macos"))]
+            let presented = stats.rendered;
+            // A Screen that has not drawn for a second is not running at
+            // its last interval.
+            let stale = stats.last_at.is_none_or(|at| now.saturating_duration_since(at) > Duration::from_secs(1));
+            let fps = if stale || stats.interval_ema_ms <= 0.0 { 0.0 } else { 1000.0 / stats.interval_ema_ms };
+            Some(json!({
+                "id": spec.id,
+                "width": target.width,
+                "height": target.height,
+                "mode": if stats.mode.is_empty() { "shared" } else { stats.mode },
+                "detail_held": stats.detail_held,
+                "fps": (fps * 10.0).round() / 10.0,
+                "frames_rendered": stats.rendered,
+                "frames_presented": presented,
+                "dropped_frames": stats.dropped,
+                "display_id": spec.display_id,
+            }))
+        }).collect();
+        json!({
+            "frame_gpu_ms": (renderer.frame_gpu_ms() * 100.0).round() / 100.0,
+            "full_detail_allowed": self.screen_governor.full_detail_allowed(now),
+            "full_detail_holds": self.screen_governor.holds(),
+            "full_detail_held_for_ms": self.screen_governor.held_for_ms(now),
+            "screens": screens,
+        })
+    }
+
     /// Slices sample the master-warped composite, and copy the master's
     /// dome and warp out of the output stage when their list is applied.
     /// The editor resends that list only when a screen changes, so carry a
@@ -682,7 +797,11 @@ impl App {
                 let ndi_sender = string_at(entry, &["ndiName"])
                     .map(|name| name.trim().to_string())
                     .filter(|name| !name.is_empty());
-                specs.push(SliceOutputSpec { id, width, height, stage, projector_view, mirror_mesh_id, mirror_mesh, sender, ndi_sender });
+                let detail = ScreenDetail::from_spec(entry.get("fullDetail"));
+                let display_id = entry.get("displayId").and_then(|value| value.as_u64()
+                    .or_else(|| value.as_f64().filter(|v| v.is_finite() && *v >= 0.0).map(|v| v as u64))
+                    .or_else(|| value.as_str().and_then(|text| text.trim().parse().ok())));
+                specs.push(SliceOutputSpec { id, width, height, stage, projector_view, mirror_mesh_id, mirror_mesh, sender, ndi_sender, detail, display_id });
             }
         }
         let ids: Vec<String> = specs.iter().map(|spec| spec.id.clone()).collect();
@@ -694,7 +813,14 @@ impl App {
             renderer.retain_slice_shares(&specs);
             renderer.retain_slice_ndi(&specs);
         }
+        let displays = |specs: &[SliceOutputSpec]| specs.iter().map(|spec| (spec.display_id, spec.sender.is_some() || spec.ndi_sender.is_some())).collect::<Vec<_>>();
+        let displays_changed = displays(&self.slice_outputs) != displays(&specs);
         self.slice_outputs = Arc::new(specs);
+        // With no Live Output window, the Screens' display clock paces the
+        // frames: follow it when the Screens move to other displays.
+        if !self.output_window_attached && displays_changed {
+            self.sync_display_clock();
+        }
         Ok(json!({ "slices": ids }))
     }
 }

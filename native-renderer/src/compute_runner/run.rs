@@ -533,6 +533,8 @@ impl RenderState {
         // GPUs, which can otherwise leave depth in on-chip memory.
         store_depth: bool,
     ) -> Result<Value, String> {
+        // The snapshot target is the fallback target below: full size now.
+        self.ensure_snapshot_target();
         let (output_format, target_name, target_width, target_height, source_id, source_slot) =
             match &render_plan.target {
                 NativeComputeGraphRenderTarget::Snapshot => (

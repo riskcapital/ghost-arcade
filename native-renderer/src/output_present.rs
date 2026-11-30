@@ -17,6 +17,10 @@ struct UniformRing {
     bind_group: wgpu::BindGroup,
     slots: u64,
     next: u64,
+    /// What each slot holds from its last draw. A frame draws its outputs in
+    /// the same order every time, so a slot mostly holds the same output's
+    /// warp and mask tables already and only the per-frame part is resent.
+    last: Vec<Option<Box<Uniforms>>>,
 }
 
 pub(super) struct OutputPresenter {
@@ -177,7 +181,7 @@ impl OutputPresenter {
                 }),
             }],
         });
-        UniformRing { buffer, bind_group, slots, next: 0 }
+        UniformRing { buffer, bind_group, slots, next: 0, last: (0..slots).map(|_| None).collect() }
     }
 
     /// A new frame's draws start again at the first ring slot. Call only once
@@ -189,14 +193,15 @@ impl OutputPresenter {
     /// The next free ring slot: its buffer, bind group and offset. A full
     /// ring is replaced by one twice the size; draws already recorded keep
     /// the old buffer alive and read their own slots from it.
-    fn next_slot(&self) -> (wgpu::Buffer, wgpu::BindGroup, u64) {
+    fn next_slot(&self) -> (wgpu::Buffer, wgpu::BindGroup, u64, usize) {
         let mut ring = self.ring.borrow_mut();
         if ring.next >= ring.slots {
             *ring = Self::make_ring(&self.device, &self.uniform_layout, self.ring_stride, ring.slots * 2);
         }
+        let index = ring.next as usize;
         let offset = ring.next * self.ring_stride;
         ring.next += 1;
-        (ring.buffer.clone(), ring.bind_group.clone(), offset)
+        (ring.buffer.clone(), ring.bind_group.clone(), offset, index)
     }
 
     fn dome_texture(device: &wgpu::Device, size: u32, format: wgpu::TextureFormat) -> wgpu::Texture {
@@ -333,8 +338,15 @@ impl OutputPresenter {
             mwarp_tangents: stage.mwarp_tangents,
             ..Uniforms::zeroed()
         };
-        let (buffer, bind_group, offset) = self.next_slot();
-        crate::churn_probe::write_buffer(queue, &buffer, offset, bytemuck::bytes_of(&uniforms));
+        let (buffer, bind_group, offset, index) = self.next_slot();
+        {
+            let mut ring = self.ring.borrow_mut();
+            if let Some(last) = ring.last.get_mut(index) {
+                write_uniforms_dirty(queue, &buffer, offset, &uniforms, last);
+            } else {
+                crate::churn_probe::write_buffer(queue, &buffer, offset, bytemuck::bytes_of(&uniforms));
+            }
+        }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Calibrated output"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {

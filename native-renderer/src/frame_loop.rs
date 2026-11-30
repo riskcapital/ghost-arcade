@@ -276,7 +276,11 @@ impl App {
         let post_effects = self.composite_effect_slots();
         let output_stage = self.output_stage;
         let slice_specs = Arc::clone(&self.slice_outputs);
+        let frame_period = self.frame_duration();
         let deck_monitors_have_content = !deck_monitor_a.is_empty() || !deck_monitor_b.is_empty();
+        // Nothing shows them (no presenter or panel polled lately): skip their
+        // two composites. They draw again with the first frame after a poll.
+        let deck_monitors_visible = self.deck_monitors_visible(started);
         let deck_monitors_were_lit = self.deck_monitors_lit;
         let mut deck_monitors_rendered = false;
         if self.renderer.is_none() {
@@ -354,7 +358,7 @@ impl App {
         // drawn once: skipping the pass leaves the deleted clip's last frame
         // resident in the monitors' own textures. `deck_monitors_lit` buys
         // that one clearing pass and then lets the monitors idle again.
-        if render_result.is_ok() && (deck_monitors_have_content || deck_monitors_were_lit) {
+        if render_result.is_ok() && deck_monitors_visible && (deck_monitors_have_content || deck_monitors_were_lit) {
             let (monitor_width, monitor_height) = deck_monitor_size(
                 self.deck_monitor_width,
                 (renderer.config.width, renderer.config.height),
@@ -378,6 +382,14 @@ impl App {
         // render, so a slice costs one composite pass and no extra decode.
         renderer.retain_slice_shares(&slice_specs);
         renderer.retain_slice_ndi(&slice_specs);
+        if !slice_specs.is_empty() {
+            // Full detail only while the whole frame fits the GPU budget.
+            let now = Instant::now();
+            self.screen_governor.observe(now, renderer.frame_gpu_ms(), frame_period.as_secs_f64() * 1000.0,
+                renderer.screen_full_detail_drawn);
+            renderer.screen_full_detail_allowed = self.screen_governor.full_detail_allowed(now);
+            renderer.screen_frame_period = frame_period;
+        }
         if render_result.is_ok() && !slice_specs.is_empty() {
             renderer.render_slice_outputs(
                 self.command_phase,
@@ -509,7 +521,8 @@ impl App {
                 } else {
                     self.render_cpu_ema_ms * 0.94 + ms * 0.06
                 };
-                let gpu_ms = renderer.last_render_gpu_ms();
+                // The timestamps cover the program only: Screens and monitors count too.
+                let gpu_ms = renderer.last_render_gpu_ms().map(|ms| ms.max(renderer.frame_gpu_ms()));
                 let (
                     gpu_timing_supported,
                     last_render_gpu_ms,
@@ -558,7 +571,8 @@ impl App {
                 } else {
                     self.render_cpu_ema_ms * 0.94 + ms * 0.06
                 };
-                let gpu_ms = renderer.last_render_gpu_ms();
+                // The timestamps cover the program only: Screens and monitors count too.
+                let gpu_ms = renderer.last_render_gpu_ms().map(|ms| ms.max(renderer.frame_gpu_ms()));
                 let (
                     gpu_timing_supported,
                     last_render_gpu_ms,

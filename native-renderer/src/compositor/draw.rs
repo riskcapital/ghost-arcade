@@ -295,6 +295,7 @@ impl RenderState {
         stage: OutputStage,
         mirror_mesh: Option<Arc<MirrorMesh>>,
     ) -> Result<(), String> {
+        self.ensure_snapshot_target();
         if let Some(mesh) = mirror_mesh.as_ref() {
             self.prepare_mirror_mesh(mesh);
         }

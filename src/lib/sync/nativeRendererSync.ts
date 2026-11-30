@@ -9840,6 +9840,13 @@ export class NativeRendererSync {
         mirrorMeshId: s.mirrorMesh && s.mirrorMeshEnabled !== false ? String(s.mirrorMesh.id) : null,
         // One projector of the dome rig below: traced onto the dome and blended.
         domeProjector: !!s.domeProjector?.enabled,
+        // Full detail (true / 'auto'): this Screen re-composites every layer
+        // at its own resolution instead of sampling the shared master
+        // (ScreenDetail in the core). Absent: the shared master.
+        ...(s.fullDetail === true || s.fullDetail === 'auto' ? { fullDetail: s.fullDetail } : {}),
+        // The display it is on (macOS: the CGDirectDisplayID), so the core can
+        // pace its frames from that display with no Live Output window open.
+        ...(Number.isFinite(Number(s.displayId)) && s.displayId != null && s.displayId !== '' ? { displayId: Number(s.displayId) } : {}),
         };
         const json = JSON.stringify(entry);
         cache.set(id, { slice: s, deps, entry, json });

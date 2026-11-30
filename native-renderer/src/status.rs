@@ -247,6 +247,15 @@ pub(crate) struct CoreStatus {
     /// What paces the frames: the output display's refresh clock, or the
     /// frame timer (display_pacing.rs).
     pub(crate) output_display_pacing: Value,
+    /// Per-Screen numbers (`screens_report`), for the Screens list:
+    /// `{ frame_gpu_ms, full_detail_allowed, full_detail_holds,
+    /// full_detail_held_for_ms, screens: [{ id, width, height, mode,
+    /// detail_held, fps, frames_rendered, frames_presented, dropped_frames,
+    /// display_id }] }`. `fps` is the rate the core finishes frames for the
+    /// Screen (macOS: ring flips the presenter can show; elsewhere frames
+    /// drawn), `dropped_frames` the frame periods it missed while open,
+    /// `mode` "shared" | "full-detail" | "projector-view" | "mirror-dome".
+    pub(crate) screen_outputs: Value,
     pub(crate) frames_presented: u64,
     /// GA_CORE_CHURN_PROBE=1 only (churn_probe.rs).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1227,6 +1236,7 @@ impl App {
                 .unwrap_or_default(),
             output_pacing: self.output_pacing_report(),
             output_display_pacing: self.display_pacing_report(),
+            screen_outputs: self.screens_report(),
             frames_presented: gpu_frames_completed,
             gpu_object_churn: churn_probe::counts(),
             gpu_pass_timing: pass_timing::report(),

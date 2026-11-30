@@ -20,6 +20,7 @@ mod gpu_object_cache;
 mod pass_timing;
 mod pipeline_cache;
 mod frames_in_flight;
+mod screen_governor;
 mod present_pacing;
 mod display_pacing;
 mod effect_specialize;
@@ -363,6 +364,8 @@ struct RenderState {
     /// the device cannot blend float targets.
     raster: Option<RasterCompositor>,
     uniform_buffer: wgpu::Buffer,
+    /// What `uniform_buffer` holds (write_uniforms_dirty).
+    program_uniforms_last: Option<Box<Uniforms>>,
     native_shader_uniform_buffer: wgpu::Buffer,
     layer_buffer: wgpu::Buffer,
     source_preview_buffer: wgpu::Buffer,
@@ -544,6 +547,20 @@ struct RenderState {
     mirror: Option<MirrorRenderer>,
     /// Per-slice display targets, keyed by the editor's slice id.
     slice_targets: HashMap<String, SliceOutputTarget>,
+    /// Screen ring flips (macOS) to make when this frame's GPU work is done:
+    /// sent with the frame's submission to the completion thread.
+    slice_publishes: Vec<SlicePublish>,
+    /// The frame period Screens are drawn at, for their dropped-frame count.
+    screen_frame_period: Duration,
+    /// Full-detail Screens may composite on their own this frame; false
+    /// while the GPU is over budget (screen_governor.rs).
+    screen_full_detail_allowed: bool,
+    /// Some Screen was drawn in full detail in the last frame.
+    screen_full_detail_drawn: bool,
+    /// The Master Warp drawn once per frame for the shared Screens.
+    master_warp: Option<MasterWarpPass>,
+    /// Whole-frame GPU time, smoothed (`frame_gpu_ms`).
+    frame_gpu_ms_ema: f64,
     /// Linux Screen presenters, keyed by slice id. Kept apart from
     /// `slice_targets` because Electron attaches a Screen window before the
     /// editor has sent that Screen's first frame.
@@ -593,7 +610,7 @@ struct RenderState {
     /// Test hook (GA_CORE_TEST_DEVICE_LOSS=N): destroy the device after N
     /// frames, reported like a real device loss. None outside tests.
     test_device_loss: Option<TestDeviceLoss>,
-    gpu_completion_tx: Sender<(wgpu::SubmissionIndex, Instant, Instant)>,
+    gpu_completion_tx: Sender<(wgpu::SubmissionIndex, Instant, Instant, Vec<SlicePublish>)>,
     frames_in_flight: frames_in_flight::AdaptiveGate,
     gpu_frame_latency: Arc<frames_in_flight::FrameLatency>,
     /// How evenly the program output's frames start and present.
@@ -703,6 +720,15 @@ struct App {
     /// Mirror dome warp meshes by content id (`set_mirror_mesh`).
     mirror_meshes: HashMap<String, Arc<MirrorMesh>>,
     output_window_attached: bool,
+    /// Holds full-detail Screens to the shared master while the GPU is over
+    /// budget (screen_governor.rs).
+    screen_governor: screen_governor::ScreenGovernor,
+    /// No Live Output window, and a Screen's display clock paces the frames
+    /// (pacing.rs sync_display_clock).
+    screens_pace_frames: bool,
+    /// When something last looked at the deck monitors (their texture state,
+    /// a readback, a size). They are drawn only while something does.
+    deck_monitors_wanted_at: Option<Instant>,
     /// The composite size set by the project (set_output). While a
     /// fullscreen output window shows it, the window's own size no longer
     /// resizes the composite: opening fullscreen used to rebuild every
@@ -1004,6 +1030,9 @@ impl App {
             mirror_meshes: HashMap::new(),
             output_window_attached: false,
             output_size_configured: false,
+            screen_governor: screen_governor::ScreenGovernor::default(),
+            screens_pace_frames: false,
+            deck_monitors_wanted_at: None,
             output_window_fullscreen: false,
             output_window_placement: OutputWindowState::default(),
             editor_parent_window_handle_hex: None,
@@ -1275,8 +1304,14 @@ impl ApplicationHandler<UserEvent> for App {
             }
             WindowEvent::Resized(size) => {
                 // See output_size_configured: a fullscreen output keeps the
-                // project's composite and the window scales it.
-                if !(self.output_size_configured && self.output_window_fullscreen) {
+                // project's composite and the window scales it. On macOS and
+                // Windows a windowed one does too: the swapchain is stretched
+                // onto the window (CAMetalLayer contents / DXGI_SCALING_STRETCH),
+                // so dragging the window, or opening it on a Retina display
+                // (twice the pixels), no longer reallocates every master
+                // texture at the window's size. Linux (Vulkan surfaces must
+                // match the window) keeps following the window.
+                if !(self.output_size_configured && (self.output_window_fullscreen || output_window_scales_composite())) {
                     renderer.resize(size);
                     self.pending_width = renderer.config.width;
                     self.pending_height = renderer.config.height;

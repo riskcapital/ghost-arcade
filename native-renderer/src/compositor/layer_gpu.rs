@@ -3,6 +3,32 @@
 
 use crate::*;
 
+/// The bytes of `Uniforms` holding the warp meshes, mask polygons and
+/// tangents (~28 KiB of its ~30): they change only when a warp or mask is
+/// edited, while the rest (clock, audio, Flux, grade) changes every frame.
+pub(crate) fn uniform_static_range() -> std::ops::Range<usize> {
+    std::mem::offset_of!(Uniforms, swarp_mesh)..std::mem::offset_of!(Uniforms, clock)
+}
+
+/// Write `uniforms` at `offset` of `buffer`, sending the static warp and
+/// mask tables only when they differ from what `last` says that place holds
+/// already. `last` is updated; None means unknown (a new buffer or slot).
+pub(crate) fn write_uniforms_dirty(queue: &wgpu::Queue, buffer: &wgpu::Buffer, offset: u64, uniforms: &Uniforms, last: &mut Option<Box<Uniforms>>) {
+    let bytes = bytemuck::bytes_of(uniforms);
+    let tables = uniform_static_range();
+    let unchanged = last.as_ref().is_some_and(|last| bytemuck::bytes_of(last.as_ref())[tables.clone()] == bytes[tables.clone()]);
+    if unchanged {
+        churn_probe::write_buffer(queue, buffer, offset, &bytes[..tables.start]);
+        churn_probe::write_buffer(queue, buffer, offset + tables.end as u64, &bytes[tables.end..]);
+    } else {
+        churn_probe::write_buffer(queue, buffer, offset, bytes);
+    }
+    match last {
+        Some(last) => **last = *uniforms,
+        None => *last = Some(Box::new(*uniforms)),
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(crate) struct Uniforms {

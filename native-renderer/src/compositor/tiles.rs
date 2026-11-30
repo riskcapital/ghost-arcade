@@ -18,6 +18,8 @@ pub(crate) const COMPOSITE_VIEW_KEEP_FRAMES: u64 = 120;
 /// the program's layers and the unchanged-upload check never matched.
 pub(crate) struct CompositeView {
     pub(crate) uniform_buffer: wgpu::Buffer,
+    /// What `uniform_buffer` holds (write_uniforms_dirty).
+    pub(crate) uniforms_last: Option<Box<Uniforms>>,
     /// The view's own layers, or None when it draws the program's.
     pub(crate) layers: Option<CompositeViewLayers>,
     /// Scene bind group 0 over this view's buffers.

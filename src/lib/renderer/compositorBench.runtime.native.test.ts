@@ -612,9 +612,11 @@ function viewLayers(width: number, height: number, extra: (index: number) => Com
   ];
 }
 
-/** A Screen: `extra` sets its crop, rotation, warp, calibration or grade. */
+/** A Screen: `extra` sets its crop, rotation, warp, calibration or grade.
+ *  In full detail: these views measure a Screen's own composite (a shared
+ *  Screen only samples the master, see screenSharedMaster.native.test.ts). */
 function screen(id: string, width: number, height: number, extra: Command): Command {
-  return { id, width, height, cropX: 0, cropY: 0, cropW: 1, cropH: 1, warpMode: 'rect', ...extra };
+  return { id, width, height, cropX: 0, cropY: 0, cropW: 1, cropH: 1, warpMode: 'rect', fullDetail: true, ...extra };
 }
 
 /** A mild keystone, as the projector calibration uniforms (rows of a 3x3

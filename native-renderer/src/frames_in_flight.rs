@@ -138,14 +138,14 @@ pub struct FrameLatencyReport {
 /// Starts at one. Allows the cap only once one-at-a-time frames run clearly
 /// over budget (latency, CPU start to GPU done, 5% over the frame period)
 /// while the GPU work left after the CPU is done stays well inside it (tail
-/// under 85%): then CPU and GPU can overlap and the GPU still keeps up.
+/// under 95%): then CPU and GPU can overlap and the GPU still keeps up.
 /// With frames overlapping, a queued frame's completion interval is its exact
 /// GPU time; when most recent queued frames take 95% of the budget or more the
 /// GPU is saturated, and the gate drops back to one, remembering the tail it
 /// promoted at. It goes up again only once the tail is clearly (15%) below
 /// that, or the frame budget changes, so it does not flap on a steady scene.
 ///
-/// A GPU-bound scene whose tail is already over 85% of the budget never gets
+/// A GPU-bound scene whose tail is already over 95% of the budget never gets
 /// a second frame at all: it runs exactly as with the cap at one.
 #[derive(Clone, Debug)]
 pub struct AdaptiveGate {
@@ -162,7 +162,12 @@ pub struct AdaptiveGate {
 
 const EMA: f64 = 0.1;
 const OVER_BUDGET: f64 = 1.05;
-const TAIL_HEADROOM: f64 = 0.85;
+/// Was 0.85: a multi-Screen rig with 14-16 ms of GPU work and a few ms of CPU
+/// then stayed at one frame in flight, so CPU and GPU time added up past the
+/// refresh and a 60 Hz output ran at 30. The GPU alone fits the budget up to
+/// the saturation line; a frame that does not is caught by the saturation
+/// check (queued intervals at 95% of the budget) and latched back to one.
+const TAIL_HEADROOM: f64 = 0.95;
 const SATURATED: f64 = 0.95;
 const SATURATION_SCORE_DECAY: f64 = 0.8;
 const SATURATION_SCORE_TRIP: f64 = 0.6;
@@ -319,6 +324,17 @@ mod tests {
         // A lighter scene earns it back; so does a new frame budget.
         for _ in 0..200 { gate.observe(frame(false, 20.0, 8.0, 18.0), BUDGET); }
         assert_eq!(gate.allowed(), 2);
+    }
+
+    #[test]
+    fn a_multi_screen_frame_whose_gpu_fits_the_budget_overlaps_with_the_cpu() {
+        let mut gate = AdaptiveGate::new(2);
+        // 15 ms of GPU after 4 ms of CPU: 19 ms one at a time (30 fps on a
+        // 60 Hz display), 15 ms overlapped.
+        for _ in 0..MIN_SAMPLES { gate.observe(frame(false, 19.5, 15.0, 19.0), BUDGET); }
+        assert_eq!(gate.allowed(), 2);
+        for _ in 0..1000 { gate.observe(frame(true, 15.2, 15.0, 18.0), BUDGET); }
+        assert_eq!(gate.allowed(), 2, "a GPU inside the budget is not saturated");
     }
 
     #[test]

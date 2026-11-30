@@ -15,6 +15,8 @@ pub(crate) use record::*;
 mod export;
 pub(crate) use export::*;
 mod slices;
+mod master_warp;
+pub(crate) use master_warp::*;
 mod deck_monitors;
 pub(crate) use deck_monitors::*;
 mod output_windows;

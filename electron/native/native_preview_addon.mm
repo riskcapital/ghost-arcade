@@ -59,6 +59,11 @@ struct GhostOverlayHandle {
 - (void)setContentRect:(NSRect)rect generation:(uint64_t)generation;
 - (uint64_t)geometryGeneration;
 - (void)setGeometryCoordinateView:(NSView*)coordinateView;
+- (void)setMatchSurfaceSize:(BOOL)match;
+- (BOOL)setIOSurfaceRingAnchor:(IOSurfaceID)anchorID
+                         other:(IOSurfaceID)otherID
+                         width:(NSUInteger)width
+                        height:(NSUInteger)height;
 @end
 
 static CVReturn GhostNativePreviewDisplayLinkCallback(
@@ -69,6 +74,115 @@ static CVReturn GhostNativePreviewDisplayLinkCallback(
   CVOptionFlags* flagsOut,
   void* displayLinkContext
 );
+
+struct GhostSharedMetal {
+  id<MTLDevice> device;
+  id<MTLCommandQueue> queue;
+  id<MTLRenderPipelineState> pipeline;
+  id<MTLRenderPipelineState> overlayLinePipeline;
+  id<MTLRenderPipelineState> overlayPointPipeline;
+  NSString* error;
+};
+
+static void GhostSharedMetalBuild(GhostSharedMetal* state) {
+  state->device = MTLCreateSystemDefaultDevice();
+  if (!state->device) {
+    state->error = @"MTLCreateSystemDefaultDevice returned nil";
+    return;
+  }
+  state->queue = [state->device newCommandQueue];
+  if (!state->queue) {
+    state->error = @"Failed to create Metal command queue";
+    return;
+  }
+  NSError* error = nil;
+  NSString* source =
+    @"#include <metal_stdlib>\n"
+     "using namespace metal;\n"
+     "struct VSOut { float4 position [[position]]; float2 uv; };\n"
+     "vertex VSOut vs_main(uint vid [[vertex_id]]) {\n"
+     "  float2 pos[4] = { float2(-1.0, -1.0), float2(1.0, -1.0), float2(-1.0, 1.0), float2(1.0, 1.0) };\n"
+     "  float2 uv[4] = { float2(0.0, 1.0), float2(1.0, 1.0), float2(0.0, 0.0), float2(1.0, 0.0) };\n"
+     "  VSOut out; out.position = float4(pos[vid], 0.0, 1.0); out.uv = uv[vid]; return out;\n"
+     "}\n"
+     "fragment float4 fs_main(VSOut in [[stage_in]], texture2d<float> tex [[texture(0)]], constant uint& flipY [[buffer(0)]]) {\n"
+     "  constexpr sampler s(address::clamp_to_edge, filter::linear);\n"
+     "  float2 uv = in.uv;\n"
+     "  if (flipY != 0) uv.y = 1.0 - uv.y;\n"
+     "  return tex.sample(s, uv);\n"
+     "}\n"
+     "struct OverlayVertex { float2 position; float4 color; float4 borderColor; float4 style; };\n"
+     "struct OverlayOut { float4 position [[position]]; float4 color; float4 borderColor; float4 style; float pointSize [[point_size]]; };\n"
+     "vertex OverlayOut overlay_vs(const device OverlayVertex* vertices [[buffer(0)]], constant float4& transform [[buffer(1)]], uint vid [[vertex_id]]) {\n"
+     "  OverlayOut out; float2 p = vertices[vid].position; out.position = float4(transform.x + p.x * transform.z, transform.y - p.y * transform.w, 0.0, 1.0); out.color = vertices[vid].color; out.borderColor = vertices[vid].borderColor; out.style = vertices[vid].style; out.pointSize = vertices[vid].style.x; return out;\n"
+     "}\n"
+     "fragment float4 overlay_line_fs(OverlayOut in [[stage_in]]) { return in.color; }\n"
+     "float segmentDistance(float2 p, float2 a, float2 b) {\n"
+     "  float2 pa = p - a; float2 ba = b - a; float h = clamp(dot(pa, ba) / max(dot(ba, ba), 0.0001), 0.0, 1.0); return length(pa - ba * h);\n"
+     "}\n"
+     "fragment float4 overlay_point_fs(OverlayOut in [[stage_in]], float2 pointCoord [[point_coord]]) {\n"
+     "  float size = in.style.x / max(in.style.w, 1.0); float border = in.style.y; int kind = int(in.style.z + 0.5); float2 p = (pointCoord - 0.5) * size;\n"
+     "  float coverage = 0.0; float borderMask = 0.0;\n"
+     "  if (kind == 2) { coverage = step(abs(p.y), 6.0); borderMask = coverage * max(step(4.0, abs(p.y)), max(step(size * 0.5 - 2.0, abs(p.x)), 0.0)); }\n"
+     "  else if (kind == 3) { coverage = step(abs(p.x), 6.0); borderMask = coverage * max(step(4.0, abs(p.x)), max(step(size * 0.5 - 2.0, abs(p.y)), 0.0)); }\n"
+     "  else { float radius = size * 0.5 - 1.0; float d = length(p); coverage = step(d, radius); borderMask = coverage * step(radius - border, d); }\n"
+     "  if (coverage < 0.5) discard_fragment();\n"
+     "  float4 result = mix(in.color, in.borderColor, borderMask);\n"
+     "  if (kind == 4) {\n"
+     "    float glyph = min(min(segmentDistance(p, float2(-8.0, 0.0), float2(8.0, 0.0)), segmentDistance(p, float2(0.0, -8.0), float2(0.0, 8.0))), min(min(segmentDistance(p, float2(-8.0, 0.0), float2(-5.0, -3.0)), segmentDistance(p, float2(-8.0, 0.0), float2(-5.0, 3.0))), min(min(segmentDistance(p, float2(8.0, 0.0), float2(5.0, -3.0)), segmentDistance(p, float2(8.0, 0.0), float2(5.0, 3.0))), min(min(segmentDistance(p, float2(0.0, -8.0), float2(-3.0, -5.0)), segmentDistance(p, float2(0.0, -8.0), float2(3.0, -5.0))), min(segmentDistance(p, float2(0.0, 8.0), float2(-3.0, 5.0)), segmentDistance(p, float2(0.0, 8.0), float2(3.0, 5.0)))))));\n"
+     "    if (glyph < 1.15) result = in.borderColor;\n"
+     "  } else if (kind == 5) {\n"
+     "    float ring = abs(length(p) - 6.0); bool arc = !(p.x > 2.0 && p.y < -4.5); float arrow = min(segmentDistance(p, float2(2.5, -6.0), float2(7.0, -6.0)), segmentDistance(p, float2(7.0, -6.0), float2(7.0, -1.5)));\n"
+     "    if ((ring < 1.2 && arc) || arrow < 1.2) result = in.borderColor;\n"
+     "  } else if (kind == 6) {\n"
+     "    float glyph = min(segmentDistance(p, float2(-6.0, 6.0), float2(6.0, -6.0)), min(min(segmentDistance(p, float2(-6.0, 6.0), float2(-2.0, 6.0)), segmentDistance(p, float2(-6.0, 6.0), float2(-6.0, 2.0))), min(segmentDistance(p, float2(6.0, -6.0), float2(2.0, -6.0)), segmentDistance(p, float2(6.0, -6.0), float2(6.0, -2.0)))));\n"
+     "    if (glyph < 1.1) result = in.borderColor;\n"
+     "  }\n"
+     "  return result;\n"
+     "}\n";
+  id<MTLLibrary> library = [state->device newLibraryWithSource:source options:nil error:&error];
+  if (!library) {
+    state->error = [NSString stringWithFormat:@"Failed to compile Metal preview shaders: %@", error.localizedDescription ?: @"unknown"];
+    return;
+  }
+
+  MTLRenderPipelineDescriptor* descriptor = [[MTLRenderPipelineDescriptor alloc] init];
+  descriptor.vertexFunction = [library newFunctionWithName:@"vs_main"];
+  descriptor.fragmentFunction = [library newFunctionWithName:@"fs_main"];
+  descriptor.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
+  state->pipeline = [state->device newRenderPipelineStateWithDescriptor:descriptor error:&error];
+  if (!state->pipeline) {
+    state->error = [NSString stringWithFormat:@"Failed to create Metal preview pipeline: %@", error.localizedDescription ?: @"unknown"];
+  }
+
+  MTLRenderPipelineDescriptor* overlayLineDescriptor = [[MTLRenderPipelineDescriptor alloc] init];
+  overlayLineDescriptor.vertexFunction = [library newFunctionWithName:@"overlay_vs"];
+  overlayLineDescriptor.fragmentFunction = [library newFunctionWithName:@"overlay_line_fs"];
+  overlayLineDescriptor.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
+  overlayLineDescriptor.colorAttachments[0].blendingEnabled = YES;
+  overlayLineDescriptor.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
+  overlayLineDescriptor.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+  overlayLineDescriptor.colorAttachments[0].sourceAlphaBlendFactor = MTLBlendFactorOne;
+  overlayLineDescriptor.colorAttachments[0].destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+  state->overlayLinePipeline = [state->device newRenderPipelineStateWithDescriptor:overlayLineDescriptor error:&error];
+
+  MTLRenderPipelineDescriptor* overlayPointDescriptor = [overlayLineDescriptor copy];
+  overlayPointDescriptor.fragmentFunction = [library newFunctionWithName:@"overlay_point_fs"];
+  state->overlayPointPipeline = [state->device newRenderPipelineStateWithDescriptor:overlayPointDescriptor error:&error];
+  if (!state->overlayLinePipeline || !state->overlayPointPipeline) {
+    state->error = [NSString stringWithFormat:@"Failed to create Metal editor-overlay pipelines: %@", error.localizedDescription ?: @"unknown"];
+  }
+}
+
+static GhostSharedMetal* GhostSharedMetalGet() {
+  static GhostSharedMetal* state = nullptr;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    state = new GhostSharedMetal();
+    GhostSharedMetalBuild(state);
+  });
+  return state;
+}
 
 @implementation GhostNativePreviewView {
   id<MTLDevice> device_;
@@ -123,6 +237,25 @@ static CVReturn GhostNativePreviewDisplayLinkCallback(
   uint64_t occludedSkippedFrames_;
   uint64_t drawableTimeouts_;
   char lastGeomSig_[512];
+  // The display the display link follows (the window's screen).
+  CGDirectDisplayID linkDisplayID_;
+  // A Screen's two-slot ring (core SliceRing): the first surface carries
+  // which slot to show and the core frame in it, set when the GPU finished.
+  IOSurfaceRef ringAnchor_;
+  int64_t lastPresentedCoreFrame_;
+  // Something besides the picture changed (geometry, overlay, visibility):
+  // the next tick presents even if the core frame is the same.
+  BOOL redrawNeeded_;
+  BOOL forcedPending_;
+  uint64_t unchangedSkippedFrames_;
+  // Monitor views (Screens, deck monitors): the drawable is the shared
+  // texture's own size, not the view's points times the backing scale. A
+  // Screen on a "scaled" 4K mode otherwise allocated 5K-8K drawables.
+  BOOL matchSurfaceSize_;
+  CGSize surfaceDrawableSize_;
+  // Second texture cache slot: a ring alternates between two surfaces.
+  IOSurfaceRef cachedSurface2_;
+  id<MTLTexture> cachedSurfaceTexture2_;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -143,17 +276,17 @@ static CVReturn GhostNativePreviewDisplayLinkCallback(
     dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0)
   );
 
-  device_ = MTLCreateSystemDefaultDevice();
-  if (!device_) {
-    lastError_ = @"MTLCreateSystemDefaultDevice returned nil";
-    return self;
-  }
-
-  commandQueue_ = [device_ newCommandQueue];
-  if (!commandQueue_) {
-    lastError_ = @"Failed to create Metal command queue";
-    return self;
-  }
+  // One device, queue and set of pipelines for every presenter view (the
+  // editor preview, deck monitors, every Screen): a queue and a shader
+  // compile per view cost a Metal queue each and ~10 ms at attach.
+  GhostSharedMetal* shared = GhostSharedMetalGet();
+  device_ = shared->device;
+  commandQueue_ = shared->queue;
+  pipeline_ = shared->pipeline;
+  overlayLinePipeline_ = shared->overlayLinePipeline;
+  overlayPointPipeline_ = shared->overlayPointPipeline;
+  if (shared->error) lastError_ = shared->error;
+  if (!device_ || !commandQueue_) return self;
 
   metalLayer_ = [CAMetalLayer layer];
   metalLayer_.device = device_;
@@ -171,88 +304,13 @@ static CVReturn GhostNativePreviewDisplayLinkCallback(
   metalLayer_.allowsNextDrawableTimeout = YES;
   [self.layer addSublayer:metalLayer_];
 
-  NSError* error = nil;
-  NSString* source =
-    @"#include <metal_stdlib>\n"
-     "using namespace metal;\n"
-     "struct VSOut { float4 position [[position]]; float2 uv; };\n"
-     "vertex VSOut vs_main(uint vid [[vertex_id]]) {\n"
-     "  float2 pos[4] = { float2(-1.0, -1.0), float2(1.0, -1.0), float2(-1.0, 1.0), float2(1.0, 1.0) };\n"
-     "  float2 uv[4] = { float2(0.0, 1.0), float2(1.0, 1.0), float2(0.0, 0.0), float2(1.0, 0.0) };\n"
-     "  VSOut out; out.position = float4(pos[vid], 0.0, 1.0); out.uv = uv[vid]; return out;\n"
-     "}\n"
-     "fragment float4 fs_main(VSOut in [[stage_in]], texture2d<float> tex [[texture(0)]], constant uint& flipY [[buffer(0)]]) {\n"
-     "  constexpr sampler s(address::clamp_to_edge, filter::linear);\n"
-     "  float2 uv = in.uv;\n"
-     "  if (flipY != 0) uv.y = 1.0 - uv.y;\n"
-     "  return tex.sample(s, uv);\n"
-     "}\n"
-     "struct OverlayVertex { float2 position; float4 color; float4 borderColor; float4 style; };\n"
-     "struct OverlayOut { float4 position [[position]]; float4 color; float4 borderColor; float4 style; float pointSize [[point_size]]; };\n"
-     "vertex OverlayOut overlay_vs(const device OverlayVertex* vertices [[buffer(0)]], constant float4& transform [[buffer(1)]], uint vid [[vertex_id]]) {\n"
-     "  OverlayOut out; float2 p = vertices[vid].position; out.position = float4(transform.x + p.x * transform.z, transform.y - p.y * transform.w, 0.0, 1.0); out.color = vertices[vid].color; out.borderColor = vertices[vid].borderColor; out.style = vertices[vid].style; out.pointSize = vertices[vid].style.x; return out;\n"
-     "}\n"
-     "fragment float4 overlay_line_fs(OverlayOut in [[stage_in]]) { return in.color; }\n"
-     "float segmentDistance(float2 p, float2 a, float2 b) {\n"
-     "  float2 pa = p - a; float2 ba = b - a; float h = clamp(dot(pa, ba) / max(dot(ba, ba), 0.0001), 0.0, 1.0); return length(pa - ba * h);\n"
-     "}\n"
-     "fragment float4 overlay_point_fs(OverlayOut in [[stage_in]], float2 pointCoord [[point_coord]]) {\n"
-     "  float size = in.style.x / max(in.style.w, 1.0); float border = in.style.y; int kind = int(in.style.z + 0.5); float2 p = (pointCoord - 0.5) * size;\n"
-     "  float coverage = 0.0; float borderMask = 0.0;\n"
-     "  if (kind == 2) { coverage = step(abs(p.y), 6.0); borderMask = coverage * max(step(4.0, abs(p.y)), max(step(size * 0.5 - 2.0, abs(p.x)), 0.0)); }\n"
-     "  else if (kind == 3) { coverage = step(abs(p.x), 6.0); borderMask = coverage * max(step(4.0, abs(p.x)), max(step(size * 0.5 - 2.0, abs(p.y)), 0.0)); }\n"
-     "  else { float radius = size * 0.5 - 1.0; float d = length(p); coverage = step(d, radius); borderMask = coverage * step(radius - border, d); }\n"
-     "  if (coverage < 0.5) discard_fragment();\n"
-     "  float4 result = mix(in.color, in.borderColor, borderMask);\n"
-     "  if (kind == 4) {\n"
-     "    float glyph = min(min(segmentDistance(p, float2(-8.0, 0.0), float2(8.0, 0.0)), segmentDistance(p, float2(0.0, -8.0), float2(0.0, 8.0))), min(min(segmentDistance(p, float2(-8.0, 0.0), float2(-5.0, -3.0)), segmentDistance(p, float2(-8.0, 0.0), float2(-5.0, 3.0))), min(min(segmentDistance(p, float2(8.0, 0.0), float2(5.0, -3.0)), segmentDistance(p, float2(8.0, 0.0), float2(5.0, 3.0))), min(min(segmentDistance(p, float2(0.0, -8.0), float2(-3.0, -5.0)), segmentDistance(p, float2(0.0, -8.0), float2(3.0, -5.0))), min(segmentDistance(p, float2(0.0, 8.0), float2(-3.0, 5.0)), segmentDistance(p, float2(0.0, 8.0), float2(3.0, 5.0)))))));\n"
-     "    if (glyph < 1.15) result = in.borderColor;\n"
-     "  } else if (kind == 5) {\n"
-     "    float ring = abs(length(p) - 6.0); bool arc = !(p.x > 2.0 && p.y < -4.5); float arrow = min(segmentDistance(p, float2(2.5, -6.0), float2(7.0, -6.0)), segmentDistance(p, float2(7.0, -6.0), float2(7.0, -1.5)));\n"
-     "    if ((ring < 1.2 && arc) || arrow < 1.2) result = in.borderColor;\n"
-     "  } else if (kind == 6) {\n"
-     "    float glyph = min(segmentDistance(p, float2(-6.0, 6.0), float2(6.0, -6.0)), min(min(segmentDistance(p, float2(-6.0, 6.0), float2(-2.0, 6.0)), segmentDistance(p, float2(-6.0, 6.0), float2(-6.0, 2.0))), min(segmentDistance(p, float2(6.0, -6.0), float2(2.0, -6.0)), segmentDistance(p, float2(6.0, -6.0), float2(6.0, -2.0)))));\n"
-     "    if (glyph < 1.1) result = in.borderColor;\n"
-     "  }\n"
-     "  return result;\n"
-     "}\n";
-  id<MTLLibrary> library = [device_ newLibraryWithSource:source options:nil error:&error];
-  if (!library) {
-    lastError_ = [NSString stringWithFormat:@"Failed to compile Metal preview shaders: %@", error.localizedDescription ?: @"unknown"];
-    return self;
-  }
-
-  MTLRenderPipelineDescriptor* descriptor = [[MTLRenderPipelineDescriptor alloc] init];
-  descriptor.vertexFunction = [library newFunctionWithName:@"vs_main"];
-  descriptor.fragmentFunction = [library newFunctionWithName:@"fs_main"];
-  descriptor.colorAttachments[0].pixelFormat = metalLayer_.pixelFormat;
-  pipeline_ = [device_ newRenderPipelineStateWithDescriptor:descriptor error:&error];
-  if (!pipeline_) {
-    lastError_ = [NSString stringWithFormat:@"Failed to create Metal preview pipeline: %@", error.localizedDescription ?: @"unknown"];
-  }
-
-  MTLRenderPipelineDescriptor* overlayLineDescriptor = [[MTLRenderPipelineDescriptor alloc] init];
-  overlayLineDescriptor.vertexFunction = [library newFunctionWithName:@"overlay_vs"];
-  overlayLineDescriptor.fragmentFunction = [library newFunctionWithName:@"overlay_line_fs"];
-  overlayLineDescriptor.colorAttachments[0].pixelFormat = metalLayer_.pixelFormat;
-  overlayLineDescriptor.colorAttachments[0].blendingEnabled = YES;
-  overlayLineDescriptor.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
-  overlayLineDescriptor.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
-  overlayLineDescriptor.colorAttachments[0].sourceAlphaBlendFactor = MTLBlendFactorOne;
-  overlayLineDescriptor.colorAttachments[0].destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
-  overlayLinePipeline_ = [device_ newRenderPipelineStateWithDescriptor:overlayLineDescriptor error:&error];
-
-  MTLRenderPipelineDescriptor* overlayPointDescriptor = [overlayLineDescriptor copy];
-  overlayPointDescriptor.fragmentFunction = [library newFunctionWithName:@"overlay_point_fs"];
-  overlayPointPipeline_ = [device_ newRenderPipelineStateWithDescriptor:overlayPointDescriptor error:&error];
-  if (!overlayLinePipeline_ || !overlayPointPipeline_) {
-    lastError_ = [NSString stringWithFormat:@"Failed to create Metal editor-overlay pipelines: %@", error.localizedDescription ?: @"unknown"];
-  }
   return self;
 }
 
 - (void)dealloc {
   [self stopPump];
+  if (ringAnchor_) CFRelease(ringAnchor_);
+  ringAnchor_ = nullptr;
   [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
@@ -271,7 +329,12 @@ static CVReturn GhostNativePreviewDisplayLinkCallback(
   }
   // Show the latest frame straight away rather than waiting for the next
   // display-link tick (or for the core to produce a new frame).
-  if (becameVisible) [self schedulePresentActiveIOSurfaceForced:YES];
+  if (becameVisible) {
+    @synchronized (self) {
+      redrawNeeded_ = YES;
+    }
+    [self schedulePresentActiveIOSurfaceForced:YES];
+  }
 }
 
 - (void)windowVisibilityChanged:(NSNotification*)notification {
@@ -291,6 +354,31 @@ static CVReturn GhostNativePreviewDisplayLinkCallback(
   ]) {
     [center addObserver:self selector:@selector(windowVisibilityChanged:) name:name object:window];
   }
+  [center addObserver:self selector:@selector(windowScreenChanged:) name:NSWindowDidChangeScreenNotification object:window];
+}
+
+// The display the window is on, as CoreGraphics names it; 0 if none.
+static CGDirectDisplayID GhostDisplayIDForWindow(NSWindow* window) {
+  NSNumber* number = window.screen.deviceDescription[@"NSScreenNumber"];
+  return number ? (CGDirectDisplayID)number.unsignedIntValue : 0;
+}
+
+// Main thread. The window moved to another display: tick from that one.
+- (void)windowScreenChanged:(NSNotification*)notification {
+  const CGDirectDisplayID display = GhostDisplayIDForWindow(self.window);
+  if (displayLink_ && display != 0 && display != linkDisplayID_) {
+    if (CVDisplayLinkSetCurrentCGDisplay(displayLink_, display) == kCVReturnSuccess) {
+      linkDisplayID_ = display;
+    }
+  }
+  [self setFrame:self.frame];
+  @synchronized (self) {
+    redrawNeeded_ = YES;
+  }
+}
+
+- (void)setMatchSurfaceSize:(BOOL)match {
+  matchSurfaceSize_ = match;
 }
 
 - (void)viewDidMoveToWindow {
@@ -338,10 +426,17 @@ static CVReturn GhostNativePreviewDisplayLinkCallback(
   metalLayer_.frame = self.bounds;
   CGFloat scale = self.window.screen.backingScaleFactor ?: NSScreen.mainScreen.backingScaleFactor ?: 1.0;
   metalLayer_.contentsScale = scale;
-  metalLayer_.drawableSize = CGSizeMake(
-    MAX(1.0, self.bounds.size.width * scale),
-    MAX(1.0, self.bounds.size.height * scale)
-  );
+  CGSize surfaceSize;
+  @synchronized (self) {
+    surfaceSize = surfaceDrawableSize_;
+    redrawNeeded_ = YES;
+  }
+  metalLayer_.drawableSize = matchSurfaceSize_ && surfaceSize.width > 0 && surfaceSize.height > 0
+    ? surfaceSize
+    : CGSizeMake(
+        MAX(1.0, self.bounds.size.width * scale),
+        MAX(1.0, self.bounds.size.height * scale)
+      );
   // The native view is attached directly to the DOM canvas rectangle. Its
   // drawable content therefore always occupies the complete local view; a
   // second independently updated crop rectangle is not permitted.
@@ -416,6 +511,9 @@ static CVReturn GhostNativePreviewDisplayLinkCallback(
     @"pumpActive": @(pumpActive_),
     @"maxFps": @60,
     @"displayLinkSkippedFrames": @(skippedFrames),
+    @"unchangedSkippedFrames": @(unchangedSkippedFrames_),
+    @"displayID": @(linkDisplayID_),
+    @"ring": @(ringAnchor_ != nullptr),
     @"occludedSkippedFrames": @(occludedSkippedFrames),
     @"drawableTimeouts": @(drawableTimeouts),
     @"windowVisible": @(windowVisible),
@@ -468,6 +566,9 @@ static CVReturn GhostNativePreviewDisplayLinkCallback(
     if (cachedSurface_ && IOSurfaceGetID(cachedSurface_) == surfaceID) {
       surface = (IOSurfaceRef)CFRetain(cachedSurface_);
       texture = cachedSurfaceTexture_;
+    } else if (cachedSurface2_ && IOSurfaceGetID(cachedSurface2_) == surfaceID) {
+      surface = (IOSurfaceRef)CFRetain(cachedSurface2_);
+      texture = cachedSurfaceTexture2_;
     }
   }
   if (!surface) surface = IOSurfaceLookup(surfaceID);
@@ -500,7 +601,10 @@ static CVReturn GhostNativePreviewDisplayLinkCallback(
                                                        plane:0];
   if (texture) {
     @synchronized (self) {
-      if (cachedSurface_) CFRelease(cachedSurface_);
+      // The older entry goes; a ring's other surface stays cached.
+      if (cachedSurface2_) CFRelease(cachedSurface2_);
+      cachedSurface2_ = cachedSurface_;
+      cachedSurfaceTexture2_ = cachedSurfaceTexture_;
       cachedSurface_ = (IOSurfaceRef)CFRetain(surface);
       cachedSurfaceTexture_ = texture;
     }
@@ -511,6 +615,24 @@ static CVReturn GhostNativePreviewDisplayLinkCallback(
   if (!texture) {
     [self setLastError:@"Failed to create Metal texture from IOSurface"];
     return NO;
+  }
+
+  if (matchSurfaceSize_) {
+    const CGSize wanted = CGSizeMake((CGFloat)surfaceWidth, (CGFloat)surfaceHeight);
+    BOOL changed = NO;
+    @synchronized (self) {
+      changed = !CGSizeEqualToSize(surfaceDrawableSize_, wanted);
+      surfaceDrawableSize_ = wanted;
+    }
+    if (changed) {
+      // Layer properties change on the main thread; this frame still uses
+      // the old drawable, the next one the surface's size.
+      __weak GhostNativePreviewView* weakSelf = self;
+      dispatch_async(dispatch_get_main_queue(), ^{
+        GhostNativePreviewView* strongSelf = weakSelf;
+        if (strongSelf) strongSelf->metalLayer_.drawableSize = wanted;
+      });
+    }
   }
 
   // May block (bounded by allowsNextDrawableTimeout) while the compositor
@@ -702,6 +824,8 @@ static CVReturn GhostNativePreviewDisplayLinkCallback(
   NSUInteger width = 0;
   NSUInteger height = 0;
   BOOL flipped = NO;
+  IOSurfaceRef anchor = nullptr;
+  BOOL mustPresent = NO;
   @synchronized (self) {
     if (!windowVisible_) {
       occludedSkippedFrames_++;
@@ -711,9 +835,44 @@ static CVReturn GhostNativePreviewDisplayLinkCallback(
     width = activeWidth_;
     height = activeHeight_;
     flipped = activeFlipped_;
+    if (ringAnchor_) anchor = (IOSurfaceRef)CFRetain(ringAnchor_);
+    mustPresent = redrawNeeded_ || forcedPending_;
+    forcedPending_ = NO;
+  }
+  int64_t coreFrame = -1;
+  if (anchor) {
+    // Which slot the core finished last, and that frame's number.
+    int64_t front = 0;
+    CFTypeRef frontValue = IOSurfaceCopyValue(anchor, CFSTR("GhostArcadeFront"));
+    if (frontValue && CFGetTypeID(frontValue) == CFNumberGetTypeID()) {
+      CFNumberGetValue((CFNumberRef)frontValue, kCFNumberSInt64Type, &front);
+    }
+    if (frontValue) CFRelease(frontValue);
+    CFTypeRef frameValue = IOSurfaceCopyValue(anchor, CFSTR("GhostArcadeFrame"));
+    if (frameValue && CFGetTypeID(frameValue) == CFNumberGetTypeID()) {
+      CFNumberGetValue((CFNumberRef)frameValue, kCFNumberSInt64Type, &coreFrame);
+    }
+    if (frameValue) CFRelease(frameValue);
+    CFRelease(anchor);
+    if (front > 0) surfaceID = (IOSurfaceID)front;
+    // Nothing new from the core and nothing else changed: the layer still
+    // shows this very frame, so re-blitting it would only cost bandwidth.
+    if (!mustPresent && coreFrame >= 0 && coreFrame == lastPresentedCoreFrame_) {
+      @synchronized (self) {
+        unchangedSkippedFrames_++;
+      }
+      return NO;
+    }
   }
   if (surfaceID == 0 || width == 0 || height == 0) return NO;
-  return [self presentIOSurfaceID:surfaceID width:width height:height flipped:flipped];
+  const BOOL presented = [self presentIOSurfaceID:surfaceID width:width height:height flipped:flipped];
+  if (presented) {
+    @synchronized (self) {
+      lastPresentedCoreFrame_ = coreFrame;
+      redrawNeeded_ = NO;
+    }
+  }
+  return presented;
 }
 
 - (void)schedulePresentActiveIOSurface {
@@ -725,7 +884,10 @@ static CVReturn GhostNativePreviewDisplayLinkCallback(
 // ticks drop rather than pile up behind it.
 - (void)schedulePresentActiveIOSurfaceForced:(BOOL)forced {
   const CFTimeInterval now = CACurrentMediaTime();
-  const CFTimeInterval minInterval = 1.0 / 60.0;
+  // At most 60 presents a second, with room for the display link's own
+  // jitter: the old exact 1/60 dropped every tick that came a hair early on
+  // a 60 Hz display, turning 60 into 30.
+  const CFTimeInterval minInterval = 0.85 / 60.0;
   @synchronized (self) {
     if (!windowVisible_) {
       occludedSkippedFrames_++;
@@ -735,6 +897,7 @@ static CVReturn GhostNativePreviewDisplayLinkCallback(
       displayLinkSkippedFrames_++;
       return;
     }
+    if (forced) forcedPending_ = YES;
     if (presentScheduled_) return;
     lastPresentScheduledAt_ = now;
     presentScheduled_ = YES;
@@ -753,7 +916,14 @@ static CVReturn GhostNativePreviewDisplayLinkCallback(
 - (BOOL)ensurePump {
   if (pumpActive_) return YES;
   CVDisplayLinkRef link = nil;
-  CVReturn err = CVDisplayLinkCreateWithActiveCGDisplays(&link);
+  // Tick at the refresh of the display this view is on, not whichever the
+  // system picks: a 60 Hz projector beside a 120 Hz laptop panel.
+  const CGDirectDisplayID display = GhostDisplayIDForWindow(self.window);
+  CVReturn err = display != 0
+    ? CVDisplayLinkCreateWithCGDisplay(display, &link)
+    : CVDisplayLinkCreateWithActiveCGDisplays(&link);
+  if (err != kCVReturnSuccess && display != 0) err = CVDisplayLinkCreateWithActiveCGDisplays(&link);
+  linkDisplayID_ = display;
   if (err != kCVReturnSuccess || !link) {
     // CoreVideo can refuse a display link during app/display transitions.
     // Keep the exact same IOSurface -> Metal presentation path and substitute
@@ -833,6 +1003,36 @@ static CVReturn GhostNativePreviewDisplayLinkCallback(
                 height:(NSUInteger)height
                 flipped:(BOOL)flipped {
   if (![self publishIOSurfaceID:surfaceID width:width height:height flipped:flipped]) return NO;
+  @synchronized (self) {
+    if (ringAnchor_) CFRelease(ringAnchor_);
+    ringAnchor_ = nullptr;
+    redrawNeeded_ = YES;
+  }
+  return [self ensurePump];
+}
+
+// Main thread. Bind a Screen's two-slot ring: the first surface says which
+// one to show at each tick (presentActiveIOSurface).
+- (BOOL)setIOSurfaceRingAnchor:(IOSurfaceID)anchorID
+                         other:(IOSurfaceID)otherID
+                         width:(NSUInteger)width
+                        height:(NSUInteger)height {
+  IOSurfaceRef anchor = IOSurfaceLookup(anchorID);
+  if (!anchor) {
+    [self setLastError:[NSString stringWithFormat:@"IOSurfaceLookup(%u) returned nil", anchorID]];
+    return NO;
+  }
+  (void)otherID;
+  if (![self publishIOSurfaceID:anchorID width:width height:height flipped:NO]) {
+    CFRelease(anchor);
+    return NO;
+  }
+  @synchronized (self) {
+    if (ringAnchor_) CFRelease(ringAnchor_);
+    ringAnchor_ = anchor;
+    lastPresentedCoreFrame_ = -1;
+    redrawNeeded_ = YES;
+  }
   return [self ensurePump];
 }
 
@@ -871,6 +1071,9 @@ static CVReturn GhostNativePreviewDisplayLinkCallback(
     cachedSurfaceTexture_ = nil;
     cachedSurface = cachedSurface_;
     cachedSurface_ = nullptr;
+    if (cachedSurface2_) CFRelease(cachedSurface2_);
+    cachedSurface2_ = nullptr;
+    cachedSurfaceTexture2_ = nil;
     presentScheduled_ = NO;
     lastPresentScheduledAt_ = 0;
   }
@@ -1311,6 +1514,7 @@ static Napi::Value MonitorAttach(const Napi::CallbackInfo& info) {
     GhostNativePreviewView* view = gMonitorViews[name];
     if (!view) {
       view = [[GhostNativePreviewView alloc] initWithFrame:frame];
+      [view setMatchSurfaceSize:YES];
       gMonitorViews[name] = view;
     }
     view.autoresizingMask = NSViewNotSizable;
@@ -1349,6 +1553,25 @@ static Napi::Value MonitorSetIOSurface(const Napi::CallbackInfo& info) {
   return Napi::Boolean::New(env, ok);
 }
 
+// monitorSetIOSurfaceRing(name, anchorSurfaceId, otherSurfaceId, width, height):
+// a Screen's two-slot ring from the core (slice metadata `handles`).
+static Napi::Value MonitorSetIOSurfaceRing(const Napi::CallbackInfo& info) {
+  Napi::Env env = info.Env();
+  if (info.Length() < 5 || !info[0].IsString()) return Napi::Boolean::New(env, false);
+  NSString* name = [NSString stringWithUTF8String:info[0].As<Napi::String>().Utf8Value().c_str()];
+  IOSurfaceID anchorID = (IOSurfaceID)info[1].As<Napi::Number>().Uint32Value();
+  IOSurfaceID otherID = (IOSurfaceID)info[2].As<Napi::Number>().Uint32Value();
+  NSUInteger width = (NSUInteger)info[3].As<Napi::Number>().Uint32Value();
+  NSUInteger height = (NSUInteger)info[4].As<Napi::Number>().Uint32Value();
+  __block BOOL ok = NO;
+  std::lock_guard<std::mutex> lock(gMutex);
+  RunOnMainSync(^{
+    GhostNativePreviewView* view = gMonitorViews ? gMonitorViews[name] : nil;
+    ok = view ? [view setIOSurfaceRingAnchor:anchorID other:otherID width:width height:height] : NO;
+  });
+  return Napi::Boolean::New(env, ok);
+}
+
 static Napi::Value MonitorDetach(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
   NSString* name = info.Length() >= 1 && info[0].IsString()
@@ -1379,6 +1602,23 @@ static Napi::Value ReadIOSurfacePixels(const Napi::CallbackInfo& info) {
   IOSurfaceID surfaceID = (IOSurfaceID)info[0].As<Napi::Number>().Uint32Value();
   IOSurfaceRef surface = IOSurfaceLookup(surfaceID);
   if (!surface) return env.Null();
+  // Either surface of a Screen's two-slot ring: read the one the core
+  // finished last (its first surface names it), never the one being drawn.
+  {
+    CFTypeRef frontValue = IOSurfaceCopyValue(surface, CFSTR("GhostArcadeFront"));
+    int64_t front = 0;
+    if (frontValue && CFGetTypeID(frontValue) == CFNumberGetTypeID()) {
+      CFNumberGetValue((CFNumberRef)frontValue, kCFNumberSInt64Type, &front);
+    }
+    if (frontValue) CFRelease(frontValue);
+    if (front > 0 && (IOSurfaceID)front != surfaceID) {
+      IOSurfaceRef shown = IOSurfaceLookup((IOSurfaceID)front);
+      if (shown) {
+        CFRelease(surface);
+        surface = shown;
+      }
+    }
+  }
 
   if (IOSurfaceLock(surface, kIOSurfaceLockReadOnly, NULL) != kIOReturnSuccess) {
     CFRelease(surface);
@@ -1426,6 +1666,7 @@ Napi::Object Init(Napi::Env env, Napi::Object exports) {
   exports.Set("readIOSurfacePixels", Napi::Function::New(env, ReadIOSurfacePixels));
   exports.Set("monitorAttach", Napi::Function::New(env, MonitorAttach));
   exports.Set("monitorSetIOSurface", Napi::Function::New(env, MonitorSetIOSurface));
+  exports.Set("monitorSetIOSurfaceRing", Napi::Function::New(env, MonitorSetIOSurfaceRing));
   exports.Set("monitorDetach", Napi::Function::New(env, MonitorDetach));
   exports.Set("platform", Napi::String::New(env, "macos-native-preview"));
   return exports;

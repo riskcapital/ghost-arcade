@@ -703,13 +703,6 @@ impl RenderState {
         let composite_frame_blitter = TextureBlitterBuilder::new(&device, format)
             .sample_type(wgpu::FilterMode::Linear)
             .build();
-        let (output_mirror_texture, output_mirror_view) = Self::create_offscreen_target(
-            &device,
-            config.width,
-            config.height,
-            format,
-            "Ghost Render Core Output Mirror",
-        );
         let composite_frame_textures = [
             Self::create_composite_frame_target(&device, config.width, config.height, format),
             Self::create_composite_frame_target(&device, config.width, config.height, format),
@@ -726,10 +719,16 @@ impl RenderState {
             err
         })
         .ok();
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        let (output_mirror_texture, output_mirror_view) = Self::create_output_mirror(&device, config.width, config.height, format, output_export.as_ref());
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        let (output_mirror_texture, output_mirror_view) = Self::create_output_mirror(&device, config.width, config.height, format);
+        // One texel until a snapshot is drawn (ensure_snapshot_target): most
+        // sessions never read one, and at 4K it is 32 MiB.
         let (snapshot_texture, snapshot_view) = Self::create_offscreen_target(
             &device,
-            config.width,
-            config.height,
+            1,
+            1,
             format,
             "Ghost Render Core Snapshot Mirror",
         );
@@ -1203,7 +1202,7 @@ impl RenderState {
                 )
             });
         let gpu_frames_completed = Arc::new(AtomicU64::new(0));
-        let (gpu_completion_tx, gpu_completion_rx) = mpsc::channel::<(wgpu::SubmissionIndex, Instant, Instant)>();
+        let (gpu_completion_tx, gpu_completion_rx) = mpsc::channel::<(wgpu::SubmissionIndex, Instant, Instant, Vec<SlicePublish>)>();
         let completion_device = device.clone();
         let completion_counter = Arc::clone(&gpu_frames_completed);
         let gpu_frame_latency = Arc::new(frames_in_flight::FrameLatency::default());
@@ -1236,7 +1235,7 @@ impl RenderState {
                 const GPU_COMPLETION_WAIT_SLICE: Duration = Duration::from_secs(2);
                 const GPU_COMPLETION_HARD_LIMIT: Duration = Duration::from_secs(60);
                 let mut previous_done: Option<Instant> = None;
-                'completion: while let Ok((submission, frame_started, submitted_at)) = gpu_completion_rx.recv() {
+                'completion: while let Ok((submission, frame_started, submitted_at, slice_publishes)) = gpu_completion_rx.recv() {
                     // This thread lives for the whole session and polls the
                     // device every frame: without a pool of its own, what
                     // the poll autoreleases is never released.
@@ -1273,6 +1272,11 @@ impl RenderState {
                         }
                     }
                     let done = Instant::now();
+                    // The frame's Screens are finished: the presenters may
+                    // show the slots it drew (SliceRing).
+                    for publish in &slice_publishes {
+                        publish.apply();
+                    }
                     completion_latency.record_completion(frame_started, submitted_at, done, previous_done);
                     previous_done = Some(done);
                     let _completed = completion_counter.fetch_add(1, Ordering::Release) + 1;
@@ -1317,6 +1321,7 @@ impl RenderState {
             program_wants_mips: false,
             raster,
             uniform_buffer,
+            program_uniforms_last: None,
             native_shader_uniform_buffer,
             layer_buffer,
             source_preview_buffer,
@@ -1424,6 +1429,12 @@ impl RenderState {
             dome_view_target: None,
             mirror: None,
             slice_targets: HashMap::new(),
+            slice_publishes: Vec::new(),
+            screen_frame_period: Duration::from_micros(16_667),
+            screen_full_detail_allowed: true,
+            screen_full_detail_drawn: false,
+            master_warp: None,
+            frame_gpu_ms_ema: 0.0,
             #[cfg(not(any(target_os = "macos", target_os = "windows")))]
             linux_slice_windows: HashMap::new(),
             wgpu_instance: instance.clone(),
@@ -1498,6 +1509,23 @@ impl RenderState {
         self.surface.configure(&self.device, &self.config);
     }
 
+    /// The snapshot target at the output's size, made on first use.
+    pub(crate) fn ensure_snapshot_target(&mut self) {
+        let (width, height) = (self.config.width.max(1), self.config.height.max(1));
+        if self.snapshot_texture.width() == width && self.snapshot_texture.height() == height {
+            return;
+        }
+        let (snapshot_texture, snapshot_view) = Self::create_offscreen_target(
+            &self.device,
+            width,
+            height,
+            self.config.format,
+            "Ghost Render Core Snapshot Mirror",
+        );
+        self.snapshot_texture = snapshot_texture;
+        self.snapshot_view = snapshot_view;
+    }
+
     pub(crate) fn resize(&mut self, size: PhysicalSize<u32>) {
         if size.width == 0 || size.height == 0 { return; }
         if !output_dimensions_admitted(size.width, size.height)
@@ -1512,15 +1540,6 @@ impl RenderState {
         self.config.width = size.width;
         self.config.height = size.height;
         self.surface.configure(&self.device, &self.config);
-        let (output_mirror_texture, output_mirror_view) = Self::create_offscreen_target(
-            &self.device,
-            self.config.width,
-            self.config.height,
-            self.config.format,
-            "Ghost Render Core Output Mirror",
-        );
-        self.output_mirror_texture = output_mirror_texture;
-        self.output_mirror_view = output_mirror_view;
         self.composite_frame_textures = [
             Self::create_composite_frame_target(
                 &self.device,
@@ -1550,10 +1569,19 @@ impl RenderState {
             })
             .ok();
         }
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        let (output_mirror_texture, output_mirror_view) = Self::create_output_mirror(
+            &self.device, self.config.width, self.config.height, self.config.format, self.output_export.as_ref());
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        let (output_mirror_texture, output_mirror_view) = Self::create_output_mirror(
+            &self.device, self.config.width, self.config.height, self.config.format);
+        self.output_mirror_texture = output_mirror_texture;
+        self.output_mirror_view = output_mirror_view;
+        // Made again at the new size by the next snapshot.
         let (snapshot_texture, snapshot_view) = Self::create_offscreen_target(
             &self.device,
-            self.config.width,
-            self.config.height,
+            1,
+            1,
             self.config.format,
             "Ghost Render Core Snapshot Mirror",
         );

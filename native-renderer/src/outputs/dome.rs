@@ -141,9 +141,17 @@ pub(crate) struct MirrorMeshGpu {
     pub(crate) count: u32,
 }
 
+/// Uniform slots in the mirror ring: one per mirror Screen drawn in a frame,
+/// so they all go in one encoder and one submit (each draw reads its own
+/// slot; one shared uniform would leave every draw the last one's aspect).
+pub(crate) const MIRROR_UNIFORM_SLOTS: u64 = MAX_SLICE_OUTPUTS as u64;
+/// Bytes between slots: the largest dynamic-offset alignment wgpu allows.
+pub(crate) const MIRROR_UNIFORM_STRIDE: u64 = 256;
+
 pub(crate) struct MirrorRenderer {
     pub(crate) pipeline: wgpu::RenderPipeline,
     pub(crate) uniform: wgpu::Buffer,
+    pub(crate) next_slot: std::cell::Cell<u64>,
     pub(crate) bind_group: wgpu::BindGroup,
     pub(crate) _master: wgpu::Texture,
     pub(crate) master_view: wgpu::TextureView,
@@ -186,7 +194,7 @@ impl MirrorRenderer {
         });
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Mirror dome mesh uniforms"),
-            size: 16,
+            size: MIRROR_UNIFORM_STRIDE * MIRROR_UNIFORM_SLOTS,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -214,8 +222,8 @@ impl MirrorRenderer {
                     visibility: wgpu::ShaderStages::VERTEX,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
+                        has_dynamic_offset: true,
+                        min_binding_size: wgpu::BufferSize::new(16),
                     },
                     count: None,
                 },
@@ -227,7 +235,7 @@ impl MirrorRenderer {
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&master_view) },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&sampler) },
-                wgpu::BindGroupEntry { binding: 2, resource: uniform.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &uniform, offset: 0, size: wgpu::BufferSize::new(16) }) },
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -260,7 +268,12 @@ impl MirrorRenderer {
             multiview_mask: None,
             cache: pipeline_cache::for_device(device).as_ref(),
         });
-        Self { pipeline, uniform, bind_group, _master: master, master_view, meshes: HashMap::new() }
+        Self { pipeline, uniform, next_slot: std::cell::Cell::new(0), bind_group, _master: master, master_view, meshes: HashMap::new() }
+    }
+
+    /// A new frame's mirror Screens start again at the first uniform slot.
+    pub(crate) fn begin_frame(&self) {
+        self.next_slot.set(0);
     }
 }
 
@@ -391,7 +404,10 @@ impl RenderState {
         self.output_presenter.draw(&self.queue, encoder, &mirror.master_view, self.creative_frame_index,
             MIRROR_MASTER_SIZE, MIRROR_MASTER_SIZE, output_gate, master_stage, time);
         let aspect = width.max(1) as f32 / height.max(1) as f32;
-        churn_probe::write_buffer(&self.queue, &mirror.uniform, 0, bytemuck::cast_slice(&[aspect, 0.0f32, 0.0, 0.0]));
+        let slot = mirror.next_slot.get() % MIRROR_UNIFORM_SLOTS;
+        mirror.next_slot.set(slot + 1);
+        let offset = slot * MIRROR_UNIFORM_STRIDE;
+        churn_probe::write_buffer(&self.queue, &mirror.uniform, offset, bytemuck::cast_slice(&[aspect, 0.0f32, 0.0, 0.0]));
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Mirror dome mesh"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -406,7 +422,7 @@ impl RenderState {
             multiview_mask: None,
         });
         pass.set_pipeline(&mirror.pipeline);
-        pass.set_bind_group(0, &mirror.bind_group, &[]);
+        pass.set_bind_group(0, &mirror.bind_group, &[offset as u32]);
         pass.set_vertex_buffer(0, mesh.vertices.slice(..));
         pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
         pass.draw_indexed(0..mesh.count, 0, 0..1);
@@ -477,43 +493,21 @@ impl RenderState {
         let width = self.config.width.clamp(16, 4096);
         let height = self.config.height.clamp(16, 4096);
         if self.dome_view_target.as_ref().map(|target| (target.width, target.height)) != Some((width, height)) {
-            let (render_texture, render_view) = Self::create_offscreen_target(
-                &self.device,
-                width,
-                height,
-                self.config.format,
-                "Ghost Dome View Render Target",
-            );
-            #[cfg(any(target_os = "macos", target_os = "windows"))]
-            let export = match Self::create_output_export_target(
-                &self.device,
-                width,
-                height,
-                native_output_export_format(self.config.format),
-            ) {
-                Ok(export) => export,
+            match DeckMonitorTarget::new(&self.device, width, height, self.config.format, "Ghost Dome View Render Target") {
+                Ok(target) => self.dome_view_target = Some(target),
                 Err(err) => {
                     eprintln!("[ghost-core] dome view export target failed: {err}");
                     self.dome_view_target = None;
                     return;
                 }
-            };
-            self.dome_view_target = Some(DeckMonitorTarget {
-                render_texture,
-                render_view,
-                width,
-                height,
-                #[cfg(any(target_os = "macos", target_os = "windows"))]
-                export,
-            });
+            }
         }
         let stage = OutputStage { dlayer: self.dome_layer_pass, ..stage };
         let mut encoder = self.take_outputs_encoder();
         if let Some(target) = self.dome_view_target.as_ref() {
             self.output_presenter.draw(&self.queue, &mut encoder, &target.render_view,
                 self.creative_frame_index, width, height, output_gate, stage, time_seconds.unwrap_or(0.0));
-            #[cfg(any(target_os = "macos", target_os = "windows"))]
-            target.export.blitter.copy(&self.device, &mut encoder, &target.render_view, &target.export.view);
+            target.finish_draw(&self.device, &mut encoder);
         }
         self.outputs_encoder = Some(encoder);
         #[cfg(any(target_os = "macos", target_os = "windows"))]
