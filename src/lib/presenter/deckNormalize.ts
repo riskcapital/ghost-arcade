@@ -194,6 +194,7 @@ function element(raw: unknown, problems: string[], where: string, used: Set<stri
     ...timing(raw),
     ...(typeof raw.moveId === 'string' && /^[\w-]{1,64}$/.test(raw.moveId) ? { moveId: raw.moveId } : {}),
     ...(raw.locked === true ? { locked: true } : {}),
+    ...(typeof raw.alt === 'string' && raw.alt.trim() ? { alt: str(raw.alt, '', 300).trim() } : {}),
   };
   if (raw.kind === 'kpi') {
     return {

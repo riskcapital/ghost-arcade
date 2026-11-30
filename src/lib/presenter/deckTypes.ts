@@ -68,6 +68,8 @@ interface DeckElementBase {
   moveId?: string;
   /** Can't be moved, resized or deleted in the editor, and clicks go through it to what's beneath. */
   locked?: boolean;
+  /** What it shows, in words, for people who can't see it (screen readers, exports). */
+  alt?: string;
 }
 
 export interface DeckTextElement extends DeckElementBase {

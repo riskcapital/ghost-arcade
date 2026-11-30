@@ -801,6 +801,8 @@ const PAGE_SCRIPT = String.raw`(function () {
       var dur = Math.max(0.1, Math.min(6, el.duration || 0.7)) * 1000;
       var delay = Math.max(0, Math.min(10, el.delay || 0)) * 1000;
       var base = { node: node, build: el.build | 0, entrance: el.entrance || 'fade', dur: dur, delay: delay };
+      // A described picture, icon, chart or video reads as its description.
+      if (el.alt) { node.setAttribute('role', 'img'); node.setAttribute('aria-label', String(el.alt)); }
       // What Magic move pairs it with on the next slide: its link, or its content.
       if ((el.build | 0) === 0) morphs.push({ node: node, rect: r, link: el.moveId || el.id, content: morphKey(el), size: el.kind === 'text' ? (el.size || SIZES[el.role] || 3.6) : el.kind === 'kpi' ? (el.size || 18) : 0 });
       var alignItems = el.align === 'center' ? 'center' : el.align === 'right' ? 'flex-end' : 'flex-start';

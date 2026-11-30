@@ -207,7 +207,7 @@ export async function deckPowerPoint(deck: PresentationDeck, options: PowerPoint
         icon = { x: sq.x + (side - inner) / 2, y: sq.y + (side - inner) / 2, w: inner, h: inner };
       }
       const svg = iconSvgFile(el.nodes, `#${paint(el.color) ?? ink}`, el.strokeWidth);
-      s.addImage({ data: `data:image/svg+xml;base64,${btoa(svg)}`, ...icon });
+      s.addImage({ data: `data:image/svg+xml;base64,${btoa(svg)}`, ...icon, altText: el.alt || el.name.replace(/-/g, ' ') });
     } else if (el.kind === 'table') {
       const size = pt(el.size ?? 2.6);
       const lineColor = muted;
@@ -240,7 +240,7 @@ export async function deckPowerPoint(deck: PresentationDeck, options: PowerPoint
       const data = options.pictures ? options.pictures.get(el.id) : (/^data:image\/(png|jpeg)/.test(el.src) ? el.src : undefined);
       if (!data) return;
       const b = box(el);
-      s.addImage({ data, ...b, sizing: { type: el.fit === 'contain' ? 'contain' : 'cover', w: b.w, h: b.h }, ...(el.radius > 0 ? { rounding: false } : {}) });
+      s.addImage({ data, ...b, sizing: { type: el.fit === 'contain' ? 'contain' : 'cover', w: b.w, h: b.h }, ...(el.radius > 0 ? { rounding: false } : {}), ...(el.alt ? { altText: el.alt } : {}) });
     } else if (el.kind === 'chart') {
       if (!el.labels.length || !el.series.length) return;
       const type = el.chartType === 'line' ? pptx.ChartType.line
@@ -250,6 +250,7 @@ export async function deckPowerPoint(deck: PresentationDeck, options: PowerPoint
       const data = (el.chartType === 'donut' || el.chartType === 'progress' ? el.series.slice(0, 1) : el.series)
         .map((ser) => ({ name: ser.name, labels: el.labels, values: ser.values }));
       s.addChart(type, data, {
+        ...(el.alt ? { altText: el.alt } : {}),
         ...box(el),
         barDir: el.chartType === 'bar' ? 'bar' : 'col',
         barGrouping: el.stacked ? 'stacked' : 'clustered',

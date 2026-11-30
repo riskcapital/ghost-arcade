@@ -446,6 +446,16 @@
 
 {#if part !== 'animation'}
 
+{#if element.kind === 'image' || element.kind === 'video' || element.kind === 'chart' || element.kind === 'icon' || element.kind === 'shape'}
+<div class="dk-section">
+  <h3>Description</h3>
+  <label class="dk-stack"><span>What it shows, for people who can't see it</span>
+    <input value={element.alt ?? ''} maxlength="300" placeholder={element.kind === 'chart' ? 'Revenue grew each quarter, to $2.1M' : 'Our team at the launch'}
+      oninput={(e) => { const v = (e.target as HTMLInputElement).value; if (v.trim()) element.alt = v; else delete element.alt; onchange(); }} />
+  </label>
+</div>
+{/if}
+
 <div class="dk-section">
   <h3>Position</h3>
   <div class="dk-grid2">

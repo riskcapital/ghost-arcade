@@ -99,6 +99,14 @@ export function checkDeck(deck: PresentationDeck): DeckAdvice[] {
         }
       } else if (el.kind === 'image' && el.src === PLACEHOLDER_IMAGE) {
         out.push({ ...where, level: 'fix', message: `Slide ${n} still has the stand-in picture. Choose your own.` });
+      } else if ((el.kind === 'image' && el.role !== 'logo') || el.kind === 'video' || el.kind === 'chart') {
+        // Whole sentences, so each translates as one.
+        const message = el.kind === 'image'
+          ? `Slide ${n} has a picture with no description. A line saying what it shows helps anyone who can't see it.`
+          : el.kind === 'video'
+            ? `Slide ${n} has a video with no description. A line saying what it shows helps anyone who can't see it.`
+            : `Slide ${n} has a chart with no description. A line saying what it shows helps anyone who can't see it.`;
+        if (!el.alt) out.push({ ...where, level: 'tip', message });
       }
     }
     // Text on text.
