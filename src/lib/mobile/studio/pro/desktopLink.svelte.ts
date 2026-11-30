@@ -1,0 +1,147 @@
+/**
+ * Ghost Arcade Pro's Desktop Link: the Pro workspace talking to a Ghost Arcade desktop on the same
+ * Wi-Fi, over the paired WebSocket the phone companion uses. Linked, Paint's stage lines also stream
+ * to a light-painting layer on the desktop, with pressure, and the hovering Pencil shows a crosshair
+ * on the projection.
+ */
+import { rememberedDesktopSocket } from '../companionLink';
+import { PAIRING_RESET_CLOSE_CODE, rememberPairingToken, withPairingToken } from '../../../remote/remotePairing';
+import type { LinkTarget } from './desktopLink';
+
+export type LinkState = 'off' | 'connecting' | 'linked' | 'lost';
+export type DesktopLayer = { id: string; name: string };
+
+const SERVER_KEY = 'ghost-arcade_server_url';
+const TARGET_KEY = 'ga-pro-desktop-paint-layer';
+
+class DesktopLink {
+  state = $state<LinkState>('off');
+  host = $state('');
+  error = $state('');
+  /** The desktop's light-painting layers (from its sync). */
+  layers = $state<DesktopLayer[]>([]);
+  /** The layer strokes go to. */
+  target = $state<string | null>(null);
+  /** Stream Paint's stage lines to the desktop while linked. */
+  stream = $state(true);
+  private ws: WebSocket | null = null;
+  private last: LinkTarget | null = null;
+  private retry: ReturnType<typeof setTimeout> | undefined;
+  private tries = 0;
+  private stroking = false;
+
+  constructor() {
+    try { this.target = localStorage.getItem(TARGET_KEY); } catch { /* */ }
+  }
+
+  /** The remembered desktop (from an earlier pairing here or in the companion), if any. */
+  remembered() { return rememberedDesktopSocket(); }
+
+  connectRemembered(): boolean {
+    const r = rememberedDesktopSocket();
+    if (!r) return false;
+    const u = new URL(r.url);
+    const token = u.searchParams.get('pair') || '';
+    u.search = '';
+    this.connect({ url: u.toString(), token, host: r.host });
+    return true;
+  }
+
+  /** `retrying`: a lost link trying again (it stays "lost" until it is back). */
+  connect(t: LinkTarget, retrying = false) {
+    this.close(false);
+    this.last = t;
+    this.host = t.host;
+    this.error = '';
+    this.state = retrying ? 'lost' : 'connecting';
+    let socket: WebSocket;
+    try { socket = new WebSocket(withPairingToken(t.url, t.token)); } catch { this.fail('That desktop address is not valid.'); return; }
+    this.ws = socket;
+    const timeout = setTimeout(() => {
+      if (this.ws !== socket || this.state === 'linked') return;
+      if (this.state === 'lost') { socket.close(); return; } // onclose tries again
+      this.ws = null; socket.close(); this.fail(`No answer from ${t.host}. Is Ghost Arcade open there, on the same Wi-Fi?`);
+    }, 8000);
+    socket.onopen = () => {
+      if (this.ws !== socket) return;
+      clearTimeout(timeout);
+      this.state = 'linked';
+      this.tries = 0;
+      try { localStorage.setItem(SERVER_KEY, t.url); } catch { /* */ }
+      rememberPairingToken(t.token);
+      this.send({ type: 'sync_request' });
+    };
+    socket.onmessage = (e) => { if (this.ws === socket) this.receive(e.data); };
+    socket.onclose = (e) => {
+      clearTimeout(timeout);
+      if (this.ws !== socket) return;
+      const was = this.state === 'linked';
+      this.ws = null;
+      this.stroking = false;
+      if (e.code === PAIRING_RESET_CLOSE_CODE) { this.fail('The desktop reset its pairing. Scan its QR code again.'); this.last = null; return; }
+      if (was || this.state === 'lost') { this.state = 'lost'; this.reconnect(); return; }
+      if (this.state === 'connecting') this.fail(`Could not link to ${t.host}.`);
+    };
+  }
+
+  private reconnect() {
+    clearTimeout(this.retry);
+    if (!this.last) return;
+    const wait = Math.min(15000, 1000 * 2 ** this.tries++);
+    this.retry = setTimeout(() => { if (this.last && this.state === 'lost') this.connect(this.last, true); }, wait);
+  }
+
+  private fail(message: string) { this.state = 'off'; this.error = message; }
+
+  private receive(data: unknown) {
+    if (typeof data !== 'string' || data.length > 20_000_000) return;
+    let msg: { type?: string; project?: { layers?: { id?: unknown; name?: unknown; type?: unknown }[] } };
+    try { msg = JSON.parse(data); } catch { return; }
+    if (msg.type !== 'sync' || !Array.isArray(msg.project?.layers)) return;
+    this.layers = msg.project!.layers!
+      .filter((l) => l && l.type === 'lightpainting' && typeof l.id === 'string')
+      .map((l) => ({ id: l.id as string, name: typeof l.name === 'string' && l.name ? l.name.slice(0, 60) : 'Light painting' }));
+    if (!this.layers.some((l) => l.id === this.target)) this.setTarget(this.layers[0]?.id ?? null);
+  }
+
+  setTarget(id: string | null) {
+    this.target = id;
+    try { if (id) localStorage.setItem(TARGET_KEY, id); else localStorage.removeItem(TARGET_KEY); } catch { /* */ }
+  }
+
+  send(msg: Record<string, unknown>): boolean {
+    if (this.ws?.readyState !== WebSocket.OPEN) return false;
+    try { this.ws.send(JSON.stringify(msg)); return true; } catch { return false; }
+  }
+
+  /** Strokes go out only while linked, streaming on, and a layer chosen. */
+  get painting() { return this.state === 'linked' && this.stream && !!this.target; }
+
+  strokeStart(brush: Record<string, unknown>) {
+    if (!this.painting) return;
+    this.stroking = this.send({ type: 'lightpainting_stroke_start', layerId: this.target, brush });
+  }
+  strokePoint(x: number, y: number, pressure: number, timestamp: number) {
+    if (!this.stroking) return;
+    this.send({ type: 'lightpainting_stroke_point', layerId: this.target, x: Math.max(0, Math.min(1, x)), y: Math.max(0, Math.min(1, y)), pressure, timestamp });
+  }
+  strokeEnd() {
+    if (!this.stroking) return;
+    this.stroking = false;
+    this.send({ type: 'lightpainting_stroke_end', layerId: this.target });
+  }
+  hover(x: number, y: number) { if (this.painting) this.send({ type: 'lightpainting_hover', x: Math.max(0, Math.min(1, x)), y: Math.max(0, Math.min(1, y)) }); }
+
+  close(forget = true) {
+    clearTimeout(this.retry);
+    if (forget) this.last = null;
+    const ws = this.ws;
+    this.ws = null;
+    this.stroking = false;
+    try { ws?.close(); } catch { /* */ }
+    if (forget) { this.state = 'off'; this.layers = []; }
+  }
+}
+
+/** The one link this iPad keeps (it talks to one desktop at a time). */
+export const desktopLink = new DesktopLink();

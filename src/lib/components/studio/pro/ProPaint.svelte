@@ -20,7 +20,9 @@
   import './proPaint.css';
 
   /** `lines`: the show's stage lines (one painting over the whole output), opened straight from Map; `onsaved` after every save, so the projector follows. */
-  let { bpm = 120, onclose, onuse, onsaved, initial = null, lines = false }: { bpm?: number; onclose: () => void; onuse?: (doc: PaintDoc) => void; onsaved?: (doc: PaintDoc) => void; initial?: PaintDoc | null; lines?: boolean } = $props();
+  /** `onlive`: every stroke as it is drawn (start, each sample, end) and the hovering Pencil, painting coordinates 0..1 (the Desktop Link streams them). */
+  type PaintLive = { kind: 'start'; stroke: Stroke; width: number } | { kind: 'point'; x: number; y: number; p: number; t: number } | { kind: 'end' } | { kind: 'hover'; x: number; y: number };
+  let { bpm = 120, onclose, onuse, onsaved, onlive, initial = null, lines = false }: { bpm?: number; onclose: () => void; onuse?: (doc: PaintDoc) => void; onsaved?: (doc: PaintDoc) => void; onlive?: (e: PaintLive) => void; initial?: PaintDoc | null; lines?: boolean } = $props();
 
   // ── Paintings on this iPad ─────────────────────────────────────────────────────────────────
   let paintings = $state<PaintingInfo[]>(listPaintings());
@@ -430,6 +432,7 @@
     live = { layerId: layer.id, stroke: { id: paintId('stroke'), brush: brushId, color: [...color], size, opacity, samples: [sampleOf(e, strokeT0)], anim, beats, seed: Math.floor(Math.random() * 1e6), ...(sym ? { sym } : {}), ...(tunes[brushId] ? { tune: { ...tunes[brushId] } } : {}), ...(layer.alphaLock ? { atop: true } : {}) } };
     snapped = null;
     tray = null;
+    if (onlive && live) { onlive({ kind: 'start', stroke: live.stroke, width: doc.width }); const s0 = live.stroke.samples[0]; onlive({ kind: 'point', x: s0.x, y: s0.y, p: s0.p, t: s0.t }); }
   }
   /** Held still for a moment: the stroke becomes a straight line or an ellipse, when it is near one. */
   function armHold(e: PointerEvent) {
@@ -449,11 +452,12 @@
     if (snapped === 'ellipse') return;
     armHold(e);
     const list = (e as PointerEvent & { getCoalescedEvents?: () => PointerEvent[] }).getCoalescedEvents?.() ?? [];
-    for (const c of list.length ? list : [e]) live.stroke.samples.push(sampleOf(c, strokeT0));
+    for (const c of list.length ? list : [e]) { const q = sampleOf(c, strokeT0); live.stroke.samples.push(q); onlive?.({ kind: 'point', x: q.x, y: q.y, p: q.p, t: q.t }); }
     if (live.stroke.samples.length > PAINT_CAPS.samplesPerStroke) endStroke();
   }
   function endStroke() {
     clearTimeout(holdTimer);
+    if (live) onlive?.({ kind: 'end' });
     snapped = null;
     if (!live || !doc) { live = null; return; }
     const { layerId, stroke } = live;
@@ -572,7 +576,7 @@
     } else {
       // A second finger: whatever the first was drawing (or moving) is dropped; the fingers move the canvas.
       if (selDrag && selDrag.id !== e.pointerId) { if (selDrag.kind !== 'lasso') { doc = selDrag.doc0; selBox = selDrag.box0; } lasso = null; selDrag = null; }
-      if (live && live.stroke.samples.length < 12) live = null; else if (live) endStroke();
+      if (live && live.stroke.samples.length < 12) { live = null; onlive?.({ kind: 'end' }); } else if (live) endStroke();
       startGesture(e.timeStamp);
     }
   }
@@ -614,6 +618,7 @@
       // The Pencil hovering: show the brush where it will land.
       const p = local(e);
       hover = { x: p.x / dpr, y: p.y / dpr, r: Math.max(3, (size * view.scale) / dpr / 2) };
+      if (onlive && doc) { const q = toDoc(p); onlive({ kind: 'hover', x: q.x / doc.width, y: q.y / doc.height }); }
       return;
     }
     if (e.pointerId === penDown || (live && touches.size <= 1 && touches.has(e.pointerId)) || (live && e.pointerType === 'mouse')) {

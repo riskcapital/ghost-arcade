@@ -4055,7 +4055,10 @@
         break;
       }
       case 'lightpainting_stroke_start': {
-        const { layerId, brush } = msg as any;
+        const { layerId } = msg as any;
+        // iPads before the fix sent pressure as `pressureSensitivity`; the renderers read `pressureSensitive`.
+        const sent = (msg as any).brush;
+        const brush = sent && typeof sent === 'object' ? { ...sent, pressureSensitive: sent.pressureSensitive ?? sent.pressureSensitivity ?? false } : sent;
         (window as any).__mobileLPState = {
           layerId,
           brush,

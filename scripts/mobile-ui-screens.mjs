@@ -93,6 +93,10 @@ export const PRO_SCREENS = {
     await page.locator('[data-open-show]:not([disabled])').click();
     await page.locator('[data-go]').click();
   },
+  'pro-desktop-link': async (page) => {
+    await page.locator('.pro-link').click();
+    await page.getByLabel('Pairing link').fill('http://192.168.1.20:5173/?pair=ABCD-1234-EFGH&ws=9001');
+  },
   'pro-paint-home': async (page) => {
     await page.locator('[data-open-paint]').click();
   },

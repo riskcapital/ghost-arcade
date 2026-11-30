@@ -35,6 +35,9 @@
   import { debugAction, onPencil, onShowArrived, pickShow, useBlob } from '../../../mobile/studio/pro/show/showFiles';
   import { samplePainting } from '../../../mobile/studio/pro/paint/samplePainting';
   import { loadPainting, savePainting, saveReference } from '../../../mobile/studio/pro/paint/paintStore';
+  import { desktopLink } from '../../../mobile/studio/pro/desktopLink.svelte';
+  import { desktopBrush, streamsToDesktop } from '../../../mobile/studio/pro/desktopLink';
+  import ProDesktopLink from './ProDesktopLink.svelte';
   import { newStageLines, surfaceGuide } from '../../../mobile/studio/pro/paint/stageLines';
   import type { PaintDoc } from '../../../mobile/studio/pro/paint/paintDoc';
   import { pencilSwitch, type CanvasTool } from '../../../mobile/studio/pro/proPencil';
@@ -88,6 +91,14 @@
   let paintOpen = $state(false);
   let paintInitial = $state<PaintDoc | null>(null);
   let paintLines = $state(false);
+  let linkOpen = $state(false);
+  /** Stage lines also go to the desktop's light-painting layer while linked (with pressure). */
+  function linesLive(e: { kind: 'start'; stroke: { brush: string; color: [number, number, number]; size: number; opacity: number }; width: number } | { kind: 'point'; x: number; y: number; p: number; t: number } | { kind: 'end' } | { kind: 'hover'; x: number; y: number }) {
+    if (e.kind === 'start') { if (streamsToDesktop(e.stroke.brush)) desktopLink.strokeStart(desktopBrush(e.stroke, e.width)); }
+    else if (e.kind === 'point') desktopLink.strokePoint(e.x, e.y, e.p, e.t);
+    else if (e.kind === 'end') desktopLink.strokeEnd();
+    else desktopLink.hover(e.x, e.y);
+  }
   /** Stage lines: open the show's lines painting (made the first time) over a fresh guide of the surfaces. */
   async function openLines() {
     const w = s.mapBasis.width, h = s.mapBasis.height;
@@ -337,7 +348,7 @@
     <div class="pro-tools" role="group" aria-label="Workspace tools">
       {#if view === 'map'}
         <button class="pro-tool" class:active={adding} aria-expanded={adding} onclick={() => { adding = !adding; if (portrait) sideOpen = true; }}><Icon name="plus" size={17} /><span>Add surface</span></button>
-        <button class="pro-tool" onclick={a.openTemplates}><Icon name="library" size={17} /><span>Templates</span></button>
+        <button class="pro-tool templates" aria-label="Templates" title="Templates" onclick={a.openTemplates}><Icon name="library" size={17} /><span>Templates</span></button>
       {:else if view === 'play'}
         <button class="pro-tool" class:active={s.fluxPerform} aria-pressed={s.fluxPerform} onclick={() => a.setFluxPerform(!s.fluxPerform)}><Icon name="flux" size={17} /><span>Flux</span></button>
         <button class="pro-tool" onclick={a.scramble} title="New settings for every playing visual and effect"><Icon name="fx" size={17} /><span>Random</span></button>
@@ -350,6 +361,11 @@
     <button class="pro-output" class:live class:none={noDisplay} onclick={() => a.openOutput(noDisplay)} aria-label={noDisplay ? 'No projector connected. Connect a projector' : live ? `Projector live on ${s.outputStatus.display?.name ?? 'the display'}. Output settings` : 'Output settings'}>
       <i aria-hidden="true"></i><span>Projector</span><small>{live ? (s.outputStatus.display?.name ?? 'Live') : s.outputStatus.state === 'connecting' ? 'Connecting' : 'None'}</small>
     </button>
+    <div class="pro-tempo-anchor">
+      <button class="pro-icon pro-link" class:live={desktopLink.state === 'linked'} class:lost={desktopLink.state === 'lost' || desktopLink.state === 'connecting'} class:active={linkOpen} aria-expanded={linkOpen}
+        aria-label={desktopLink.state === 'linked' ? `Linked to the desktop ${desktopLink.host}. Desktop Link` : 'Desktop Link: work with Ghost Arcade on your computer'} title="Desktop Link" onclick={() => (linkOpen = !linkOpen)}><Icon name="link" size={18} /><i aria-hidden="true"></i></button>
+      {#if linkOpen}<div class="pro-pop link" role="dialog" aria-label="Desktop Link"><ProDesktopLink onclose={() => (linkOpen = false)} /></div>{/if}
+    </div>
     <div class="pro-tempo-anchor">
       <button class="pro-bpm" class:active={tempoOpen} aria-expanded={tempoOpen} aria-label={`Tempo ${s.show.bpm} BPM. Tempo and audio`} onclick={() => (tempoOpen = !tempoOpen)}><strong>{s.show.bpm}</strong><small>BPM</small>{#if s.audioSource !== 'off'}<i class="listening" aria-hidden="true"></i>{/if}</button>
       {#if tempoOpen}<div class="pro-pop" role="dialog" aria-label="Tempo and audio"><ProTempo {s} {a} /></div>{/if}
@@ -480,7 +496,7 @@
   {#if s.clean}<button class="pro-exit-clean" onclick={a.exitClean}>Return to the workspace</button>{/if}
 </div>
 
-{#if paintOpen}<ProPaint bpm={s.show.bpm} initial={paintInitial} lines={paintLines} onsaved={(doc) => a.paintingSaved(doc.id)} onclose={() => { paintOpen = false; paintInitial = null; paintLines = false; }} onuse={(doc) => { a.usePainting(doc); paintOpen = false; setView('map'); }} />{/if}
+{#if paintOpen}<ProPaint bpm={s.show.bpm} initial={paintInitial} lines={paintLines} onsaved={(doc) => a.paintingSaved(doc.id)} onlive={paintLines ? linesLive : undefined} onclose={() => { paintOpen = false; paintInitial = null; paintLines = false; }} onuse={(doc) => { a.usePainting(doc); paintOpen = false; setView('map'); }} />{/if}
 {#if ss.opening}<ProShowOpen tier={s.tier} chip={s.chip} onopened={() => setView('show')} />{/if}
 {#if menu}<ProMenu x={menu.x} y={menu.y} title={menu.title} items={menu.items} onpick={menu.run} onclose={() => (menu = null)} />{/if}
 {#if shortcutsOpen}<ProShortcuts onclose={() => { shortcutsOpen = false; heldOpen = false; }} />{/if}

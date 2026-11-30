@@ -715,3 +715,11 @@
 .pro-studio:is([data-size='11'], [data-orient='portrait']) .pro-canvas-tools .pro-seg[aria-label='Stage lines'] > button span { display: none; }
 /* 11-inch landscape: only the tool in use keeps its label (each has its name for VoiceOver and a tooltip). */
 .pro-studio[data-size='11'][data-orient='landscape'] .pro-canvas-tools .pro-seg[aria-label='Canvas tool'] > button:not(.active) span { display: none; }
+/* Desktop Link button: a status dot on the link icon (green linked, amber linking or lost). */
+.pro-link { position: relative; }
+.pro-link i { position: absolute; right: 8px; top: 8px; width: 7px; height: 7px; border-radius: 50%; background: transparent; }
+.pro-link.live i { background: #46d18a; box-shadow: 0 0 6px rgba(70, 209, 138, 0.8); }
+.pro-link.lost i { background: #f2b84b; }
+.pro-pop.link { width: 340px; }
+/* 11-inch landscape: Templates keeps its icon (and name for VoiceOver), so the top bar fits Desktop Link. */
+.pro-studio[data-size='11'][data-orient='landscape'] .pro-tool.templates span { display: none; }
