@@ -7,6 +7,7 @@
 import { rememberedDesktopSocket } from '../companionLink';
 import { PAIRING_RESET_CLOSE_CODE, rememberPairingToken, withPairingToken } from '../../../remote/remotePairing';
 import type { LinkTarget } from './desktopLink';
+import { diffMessages, readDesktopLayer, type DesktopWarpLayer } from './desktopWarp';
 
 export type LinkState = 'off' | 'connecting' | 'linked' | 'lost';
 export type DesktopLayer = { id: string; name: string };
@@ -24,6 +25,14 @@ class DesktopLink {
   target = $state<string | null>(null);
   /** Stream Paint's stage lines to the desktop while linked. */
   stream = $state(true);
+  /** The desktop's layers with a warp (corners or mesh), y down, and its selected layer and output size. */
+  warp = $state.raw<DesktopWarpLayer[]>([]);
+  selected = $state<string | null>(null);
+  size = $state({ width: 1920, height: 1080 });
+  /** Layers edited here in the last moment: the desktop's sync does not overwrite them mid-gesture. */
+  private held = new Map<string, number>();
+  private sent = new Map<string, DesktopWarpLayer>();
+  private flushQueued = false;
   private ws: WebSocket | null = null;
   private last: LinkTarget | null = null;
   private retry: ReturnType<typeof setTimeout> | undefined;
@@ -95,9 +104,21 @@ class DesktopLink {
 
   private receive(data: unknown) {
     if (typeof data !== 'string' || data.length > 20_000_000) return;
-    let msg: { type?: string; project?: { layers?: { id?: unknown; name?: unknown; type?: unknown }[] } };
+    let msg: { type?: string; layerId?: unknown; project?: { width?: unknown; height?: unknown; selectedLayerId?: unknown; layers?: { id?: unknown; name?: unknown; type?: unknown }[] } };
     try { msg = JSON.parse(data); } catch { return; }
+    if (msg.type === 'select_layer' && typeof msg.layerId === 'string') { this.selected = msg.layerId; return; }
     if (msg.type !== 'sync' || !Array.isArray(msg.project?.layers)) return;
+    const p = msg.project!;
+    if (typeof p.width === 'number' && typeof p.height === 'number' && p.width > 0 && p.height > 0) this.size = { width: p.width, height: p.height };
+    if (typeof p.selectedLayerId === 'string' || p.selectedLayerId === null) this.selected = p.selectedLayerId as string | null;
+    const now = performance.now();
+    const local = new Map(this.warp.map((l) => [l.id, l]));
+    this.warp = p.layers!.map((raw) => {
+      const l = readDesktopLayer(raw);
+      if (!l) return null;
+      const mine = local.get(l.id);
+      return mine && (this.held.get(l.id) ?? 0) > now ? mine : l;
+    }).filter((l): l is DesktopWarpLayer => !!l);
     this.layers = msg.project!.layers!
       .filter((l) => l && l.type === 'lightpainting' && typeof l.id === 'string')
       .map((l) => ({ id: l.id as string, name: typeof l.name === 'string' && l.name ? l.name.slice(0, 60) : 'Light painting' }));
@@ -112,6 +133,42 @@ class DesktopLink {
   send(msg: Record<string, unknown>): boolean {
     if (this.ws?.readyState !== WebSocket.OPEN) return false;
     try { this.ws.send(JSON.stringify(msg)); return true; } catch { return false; }
+  }
+
+  /** Pick the layer on the desktop too (its selection follows). */
+  selectLayer(id: string) { this.selected = id; this.send({ type: 'select_layer', layerId: id }); }
+
+  /**
+   * A layer edited here: shown at once, and the points that changed go to the desktop at most once a
+   * frame (control_point / mesh_point, the messages every desktop takes).
+   */
+  editLayer(next: DesktopWarpLayer) {
+    const before = this.warp.find((l) => l.id === next.id);
+    if (!before) return;
+    if (!this.sent.has(next.id)) this.sent.set(next.id, before);
+    this.held.set(next.id, performance.now() + 1500);
+    this.warp = this.warp.map((l) => (l.id === next.id ? next : l));
+    if (this.flushQueued) return;
+    this.flushQueued = true;
+    requestAnimationFrame(() => this.flush());
+  }
+  private flush() {
+    this.flushQueued = false;
+    for (const [id, from] of this.sent) {
+      const now = this.warp.find((l) => l.id === id);
+      if (!now) continue;
+      for (const m of diffMessages(from, now)) this.send(m);
+    }
+    this.sent.clear();
+  }
+  /** Turn a corners layer into a mesh on the desktop, laid exactly on its corners. */
+  meshLayer(mesh: DesktopWarpLayer) {
+    if (!mesh.mesh) return;
+    this.send({ type: 'warp_mode', layerId: mesh.id, mode: 'mesh' });
+    this.send({ type: 'mesh_resize', layerId: mesh.id, rows: mesh.mesh.rows, cols: mesh.mesh.cols });
+    this.held.set(mesh.id, performance.now() + 1500);
+    this.warp = this.warp.map((l) => (l.id === mesh.id ? mesh : l));
+    for (const m of diffMessages({ ...mesh, mode: 'corners' }, mesh)) this.send(m);
   }
 
   /** Strokes go out only while linked, streaming on, and a layer chosen. */
@@ -139,7 +196,7 @@ class DesktopLink {
     this.ws = null;
     this.stroking = false;
     try { ws?.close(); } catch { /* */ }
-    if (forget) { this.state = 'off'; this.layers = []; }
+    if (forget) { this.state = 'off'; this.layers = []; this.warp = []; }
   }
 }
 

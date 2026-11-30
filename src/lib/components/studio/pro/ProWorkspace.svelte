@@ -38,6 +38,7 @@
   import { desktopLink } from '../../../mobile/studio/pro/desktopLink.svelte';
   import { desktopBrush, streamsToDesktop } from '../../../mobile/studio/pro/desktopLink';
   import ProDesktopLink from './ProDesktopLink.svelte';
+  import ProDesktopMap from './ProDesktopMap.svelte';
   import { newStageLines, surfaceGuide } from '../../../mobile/studio/pro/paint/stageLines';
   import type { PaintDoc } from '../../../mobile/studio/pro/paint/paintDoc';
   import { pencilSwitch, type CanvasTool } from '../../../mobile/studio/pro/proPencil';
@@ -92,6 +93,8 @@
   let paintInitial = $state<PaintDoc | null>(null);
   let paintLines = $state(false);
   let linkOpen = $state(false);
+  let deskMap = $state(false);
+  $effect(() => { if (desktopLink.state === 'off' || view !== 'map') deskMap = false; });
   /** Stage lines also go to the desktop's light-painting layer while linked (with pressure). */
   function linesLive(e: { kind: 'start'; stroke: { brush: string; color: [number, number, number]; size: number; opacity: number }; width: number } | { kind: 'point'; x: number; y: number; p: number; t: number } | { kind: 'end' } | { kind: 'hover'; x: number; y: number }) {
     if (e.kind === 'start') { if (streamsToDesktop(e.stroke.brush)) desktopLink.strokeStart(desktopBrush(e.stroke, e.width)); }
@@ -433,7 +436,7 @@
       {#if s.blackout}<span class="state danger">Blackout</span>{:else if s.frozen}<span class="state">Held</span>{/if}
       {#if view === 'map' && !s.show.mapping}<span class="state">Mapping off: the projector shows the whole picture</span>{/if}
       {#if s.stageShown && view === 'map'}<span class="state quiet">Demo stage, only on this iPad</span>{/if}
-      {#if view === 'map'}<span class="grow"></span><label class="pro-switch small mapping-switch"><span><Icon name="power" size={14} />Mapping</span><input type="checkbox" role="switch" aria-label="Mapping" checked={s.show.mapping} onchange={(e) => a.setMapping(e.currentTarget.checked)} /></label>{/if}
+      {#if view === 'map'}<span class="grow"></span>{#if desktopLink.state === 'linked' || desktopLink.state === 'lost'}<button class="desk-edit" class:active={deskMap} aria-pressed={deskMap} onclick={() => (deskMap = !deskMap)}><Icon name="link" size={14} />Edit the desktop</button>{/if}<label class="pro-switch small mapping-switch"><span><Icon name="power" size={14} />Mapping</span><input type="checkbox" role="switch" aria-label="Mapping" checked={s.show.mapping} onchange={(e) => a.setMapping(e.currentTarget.checked)} /></label>{/if}
     </div>
     <div class="pro-stage">
       <div class="pro-frame" class:staged={!!s.stageShown} bind:this={preview}>
@@ -453,6 +456,7 @@
       <RecordControl source={a.programCanvas} hidden={view !== 'play' || s.visualsDown} onsuccess={a.onRecorded} audioSource={s.audioSource} />
     </div>
     {#if s.capNotice && view === 'map'}<p class="ga-note cap" role="status">{s.capNotice}</p>{/if}
+    {#if deskMap}<ProDesktopMap onclose={() => (deskMap = false)} />{/if}
   </section>
 
   <!-- Under the program: the library strip (Map), the clip grid (Play); the library grid (Library). -->

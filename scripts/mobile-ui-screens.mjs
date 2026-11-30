@@ -97,6 +97,11 @@ export const PRO_SCREENS = {
     await page.locator('.pro-link').click();
     await page.getByLabel('Pairing link').fill('http://192.168.1.20:5173/?pair=ABCD-1234-EFGH&ws=9001');
   },
+  'pro-desktop-map': async (page) => {
+    // Linked to a desktop that answers nothing: the editor still opens on its (empty) layers.
+    await page.evaluate(async () => { const m = await import('/src/lib/mobile/studio/pro/desktopLink.svelte.ts'); m.desktopLink.state = 'linked'; m.desktopLink.host = '192.168.1.20'; });
+    await page.getByRole('button', { name: 'Edit the desktop' }).click();
+  },
   'pro-paint-home': async (page) => {
     await page.locator('[data-open-paint]').click();
   },

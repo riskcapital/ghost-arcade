@@ -723,3 +723,6 @@
 .pro-pop.link { width: 340px; }
 /* 11-inch landscape: Templates keeps its icon (and name for VoiceOver), so the top bar fits Desktop Link. */
 .pro-studio[data-size='11'][data-orient='landscape'] .pro-tool.templates span { display: none; }
+/* Desktop Link: editing the desktop's mapping covers the program monitor. */
+.pro-monitor { position: relative; }
+.desk-edit { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 12px; font-size: 12px; }
