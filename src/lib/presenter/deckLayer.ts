@@ -11,6 +11,7 @@
  * over its screen's part of the canvas, and every step reaches all of them.
  */
 import { get, writable } from 'svelte/store';
+import { setDeckRunner } from '../show/deckBridge';
 import { project } from '../stores/layers';
 import { updateJSAnimationParams } from '../renderer/js-animation';
 import { createDefaultCorners, type Layer, type MediaSource, type WarpCorners } from '../types';
@@ -292,6 +293,39 @@ export function advanceDeck(layerId: string, direction: 1 | -1): DeckStep | null
   // From the overview, the next click flies down to the slide.
   if (deckOverviewOf(layer)) setDeckOverview(layerId, false);
   return at;
+}
+
+/**
+ * A deck moved from outside the presenter: a timeline cue, a VJ pad, a show
+ * control (MIDI, OSC, a phone). 'go' is to a slide (1-based) and click; next
+ * and back are one step. A cue that names a deck no longer in the project does
+ * nothing.
+ */
+export function runDeckStep(layerId: string, op: 'go' | 'next' | 'back', slide = 1, build = 0): DeckStep | null {
+  if (!layerId || !deckOfLayer(findLayer(layerId))) return null;
+  if (op === 'next') return advanceDeck(layerId, 1);
+  if (op === 'back') return advanceDeck(layerId, -1);
+  const at = setDeckStep(layerId, { slide: Math.max(0, Math.round(slide) - 1), build: Math.max(0, Math.round(build)) });
+  if (deckOverviewOf(findLayer(layerId))) setDeckOverview(layerId, false);
+  return at;
+}
+
+// Show control (cues, MIDI, OSC, phones, zones, VJ pads) moves decks through this.
+setDeckRunner({
+  step: (layerId, op, slide, build) => !!runDeckStep(layerId, op, slide, build),
+  defaultDeck: () => {
+    const presenting = get(presentingLayerId);
+    if (presenting) return presenting;
+    const decks = deckLayerChoices();
+    return decks.length === 1 ? decks[0].id : '';
+  },
+});
+
+/** Every deck in the project, for pickers: its layer and its name. */
+export function deckLayerChoices(): { id: string; name: string; slides: number }[] {
+  return get(project).layers
+    .filter((l) => isDeckLayer(l) && !l.source?.presenterPart)
+    .map((l) => ({ id: l.id, name: deckOfLayer(l)?.name || l.name || 'Presentation', slides: deckOfLayer(l)?.slides.length ?? 0 }));
 }
 
 /** Whether a deck layer is showing the overview of its map. */

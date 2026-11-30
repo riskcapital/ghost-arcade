@@ -72,6 +72,34 @@
   let showShapeMenu = $state(false);
   let showIconPicker = $state(false);
   let showFind = $state(false);
+  let showRunMenu = $state(false);
+  let runNote = $state('');
+  // ── Run the deck from the show ──
+  // Its clicks as cues on the show timeline, or its slides as VJ pads, so a
+  // timeline, a controller or a live set can drive the talk.
+  async function runFromTimeline() {
+    showRunMenu = false;
+    if (!layerId || !deck) return;
+    const [{ cueList, normalizeCueAction }, { deckTimelineCues }] = await Promise.all([import('../../show/cueList'), import('../../presenter/deckRun')]);
+    const markers = cueList.state.markers.filter((m) => !m.doc);
+    const start = markers.length ? Math.ceil(Math.max(...markers.map((m) => m.time)) + 2) : 0;
+    const cues = deckTimelineCues($state.snapshot(deck) as PresentationDeck, start);
+    for (const c of cues) {
+      const action = normalizeCueAction({ kind: 'deck', layerId, op: 'go', slide: c.slide, build: c.build });
+      const cueId = cueList.addCue({ name: c.name, actions: action ? [action] : [] });
+      cueList.addMarker(c.time, cueId, c.name, 'show');
+    }
+    const end = cues.length ? cues[cues.length - 1].time : start;
+    const clock = (t: number) => `${Math.floor(t / 60)}:${String(Math.round(t % 60)).padStart(2, '0')}`;
+    runNote = cues.length ? `${cues.length} cues on the show timeline, ${clock(start)} to ${clock(end)}${deck.rehearsal ? ', timed from your rehearsal' : ''}.` : '';
+  }
+  async function runFromVJ() {
+    showRunMenu = false;
+    if (!layerId || !deck) return;
+    const [{ vjClipLauncher }, { deckPads }] = await Promise.all([import('../../stores/vjClipLauncher'), import('../../presenter/deckRun')]);
+    const placed = vjClipLauncher.placeSlides(layerId, deckPads($state.snapshot(deck) as PresentationDeck));
+    runNote = placed ? `${placed.count} slide pads on row ${placed.row + 1} of the VJ deck.` : 'The VJ deck has no room for another row.';
+  }
   function jumpTo(hit: DeckFindHit) {
     if (slideIndex !== hit.slide) selectSlide(hit.slide);
     selectedId = hit.elementId ?? null;
@@ -478,6 +506,7 @@
       else if (showTextMenu) showTextMenu = false;
       else if (showShapeMenu) showShapeMenu = false;
       else if (showIconPicker) showIconPicker = false;
+      else if (showRunMenu) showRunMenu = false;
       else if (showExportMenu) showExportMenu = false;
       else if (showRedesign) showRedesign = false;
       else if (showWizard) showWizard = false;
@@ -589,7 +618,20 @@
               </div>
             {/if}
           </div>
+          <div class="tb-menu">
+            <button class="tb" onclick={() => (showRunMenu = !showRunMenu)} class:on={showRunMenu} title="Drive the talk from the show timeline or the VJ deck">
+              <svg viewBox="0 0 24 24"><path d="M4 6h10M4 12h16M4 18h7" /><path d="M17 15l4 3-4 3z" /></svg><span>Run</span>
+            </button>
+            {#if showRunMenu}
+              <div class="menu-back" role="presentation" onpointerdown={() => (showRunMenu = false)}></div>
+              <div class="menu run-menu" role="menu">
+                <button role="menuitem" onclick={() => void runFromTimeline()}><b>From the timeline</b><span>Each click becomes a cue at its time, so the talk can run with music, video or lights.</span></button>
+                <button role="menuitem" onclick={() => void runFromVJ()}><b>As a live deck</b><span>Each slide becomes a pad on the VJ deck: jump anywhere, mix visuals over it.</span></button>
+              </div>
+            {/if}
+          </div>
           {#if exportNote}<span class="tb-note" role="status">{exportNote}</span>{/if}
+          {#if runNote}<span class="tb-note" role="status">{runNote}</span>{/if}
           <span class="tb-sep"></span>
           <button class="tb" onclick={() => restore(at - 1)} disabled={!canUndo} title="Undo (Ctrl+Z)">
             <svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5" /><path d="M4 9h10a6 6 0 0 1 0 12h-3" /></svg><span>Undo</span>
@@ -815,6 +857,9 @@
   .tb:disabled { opacity: 0.35; cursor: default; }
   .tb-sep { width: 1px; height: 28px; margin: 0 6px; background: var(--ga-line-2, rgba(245, 236, 222, 0.13)); }
   .tb-menu { position: relative; }
+  .run-menu { min-width: 280px; }
+  .run-menu button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; white-space: normal; text-align: left; }
+  .run-menu span { font-size: 11.5px; color: var(--ga-ink-2, #89857e); }
   .shape-item { display: flex; align-items: center; gap: 8px; }
   .shape-item svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
   .tb-note { align-self: center; max-width: 260px; color: var(--ga-ink-1, #ada9a2); font-size: var(--ga-text-small, 0.92em); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

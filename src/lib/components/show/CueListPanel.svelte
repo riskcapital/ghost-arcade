@@ -117,6 +117,7 @@
     { value: 'projector', label: 'Projector' },
     { value: 'takeover', label: 'Take a track over live' },
     { value: 'takeoverRelease', label: 'Return a track to the timeline' },
+    { value: 'deck', label: 'Presentation slide' },
   ];
 
   function addCue() {
