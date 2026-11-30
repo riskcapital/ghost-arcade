@@ -5,7 +5,7 @@
    * still picks a colour. Strokes can move on the beat (draw on, pulse, flow, shimmer, wiggle), and a
    * painting goes onto a surface like any picture.
    */
-  import { onDestroy, onMount, tick } from 'svelte';
+  import { onDestroy, onMount, tick, untrack } from 'svelte';
   import Icon from '../StudioIcon.svelte';
   import { BRUSHES, BRUSH_GROUPS, brushById, normalizeTune, TUNE_RANGES, tunedBrush, tuneOf, type BrushDef, type BrushGroup, type BrushTune } from '../../../mobile/studio/pro/paint/brushes';
   import { BrushRenderer, type PaintView } from '../../../mobile/studio/pro/paint/brushRenderer';
@@ -22,7 +22,7 @@
   /** `lines`: the show's stage lines (one painting over the whole output), opened straight from Map; `onsaved` after every save, so the projector follows. */
   /** `onlive`: every stroke as it is drawn (start, each sample, end) and the hovering Pencil, painting coordinates 0..1 (the Desktop Link streams them). */
   type PaintLive = { kind: 'start'; stroke: Stroke; width: number } | { kind: 'point'; x: number; y: number; p: number; t: number } | { kind: 'end' } | { kind: 'hover'; x: number; y: number };
-  let { bpm = 120, onclose, onuse, onsaved, onlive, initial = null, lines = false }: { bpm?: number; onclose: () => void; onuse?: (doc: PaintDoc) => void; onsaved?: (doc: PaintDoc) => void; onlive?: (e: PaintLive) => void; initial?: PaintDoc | null; lines?: boolean } = $props();
+  let { bpm = 120, onclose, onuse, onsaved, onlive, ondoc, initial = null, lines = false }: { bpm?: number; onclose: () => void; onuse?: (doc: PaintDoc) => void; onsaved?: (doc: PaintDoc) => void; onlive?: (e: PaintLive) => void; ondoc?: (prev: PaintDoc, next: PaintDoc) => void; initial?: PaintDoc | null; lines?: boolean } = $props();
 
   // ── Paintings on this iPad ─────────────────────────────────────────────────────────────────
   let paintings = $state<PaintingInfo[]>(listPaintings());
@@ -30,6 +30,15 @@
   const undoStack: PaintDoc[] = [];
   const redoStack: PaintDoc[] = [];
   let history = $state(0);
+  /** `ondoc`: every change to the open painting (an edit, Undo, Redo), as before and after. */
+  let lastDoc: PaintDoc | null = null;
+  $effect(() => {
+    const d = doc;
+    untrack(() => {
+      if (ondoc && d && lastDoc && d !== lastDoc && d.id === lastDoc.id) ondoc(lastDoc, d);
+      lastDoc = d;
+    });
+  });
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
 
   async function openSample() {

@@ -6,7 +6,9 @@
  */
 import { rememberedDesktopSocket } from '../companionLink';
 import { PAIRING_RESET_CLOSE_CODE, rememberPairingToken, withPairingToken } from '../../../remote/remotePairing';
-import type { LinkTarget } from './desktopLink';
+import { desktopBrush, type LinkTarget } from './desktopLink';
+import { desktopPoints, linesDiff, strokeSig } from './stageLinesSync';
+import type { PaintDoc, Stroke } from './paint/paintDoc';
 import { CORNERS, diffMessages, readDesktopLayer, type DesktopWarpLayer, type Handle } from './desktopWarp';
 
 export type DeskTool = 'points' | 'warp' | 'curves' | 'mask';
@@ -55,6 +57,12 @@ class DesktopLink {
   private retry: ReturnType<typeof setTimeout> | undefined;
   private tries = 0;
   private stroking = false;
+  private liveStroke: { look: Pick<Stroke, 'id' | 'brush' | 'color' | 'size' | 'opacity'>; points: { x: number; y: number }[] } | null = null;
+  /** Strokes streamed live (id → what the desktop drew), so the painting's next change does not send them twice. */
+  private streamed = new Map<string, string>();
+  private linesFrom: PaintDoc | null = null;
+  private linesTo: PaintDoc | null = null;
+  private linesTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor() {
     try { this.target = localStorage.getItem(TARGET_KEY); } catch { /* */ }
@@ -251,18 +259,55 @@ class DesktopLink {
   /** Strokes go out only while linked, streaming on, and a layer chosen. */
   get painting() { return this.state === 'linked' && this.stream && !!this.target; }
 
-  strokeStart(brush: Record<string, unknown>) {
+  /** `live`: the iPad's stroke (its id goes to the desktop, so Undo there can find it). */
+  strokeStart(brush: Record<string, unknown>, live?: Pick<Stroke, 'id' | 'brush' | 'color' | 'size' | 'opacity'>) {
     if (!this.painting) return;
-    this.stroking = this.send({ type: 'lightpainting_stroke_start', layerId: this.target, brush });
+    this.liveStroke = live ? { look: live, points: [] } : null;
+    this.stroking = this.send({ type: 'lightpainting_stroke_start', layerId: this.target, brush, ...(live ? { strokeId: live.id } : {}) });
   }
   strokePoint(x: number, y: number, pressure: number, timestamp: number) {
     if (!this.stroking) return;
-    this.send({ type: 'lightpainting_stroke_point', layerId: this.target, x: Math.max(0, Math.min(1, x)), y: Math.max(0, Math.min(1, y)), pressure, timestamp });
+    const q = { x: Math.max(0, Math.min(1, x)), y: Math.max(0, Math.min(1, y)) };
+    this.liveStroke?.points.push(q);
+    this.send({ type: 'lightpainting_stroke_point', layerId: this.target, ...q, pressure, timestamp });
   }
   strokeEnd() {
     if (!this.stroking) return;
     this.stroking = false;
     this.send({ type: 'lightpainting_stroke_end', layerId: this.target });
+    const l = this.liveStroke;
+    this.liveStroke = null;
+    if (l && l.points.length >= 2) {
+      this.streamed.set(l.look.id, strokeSig(l.look, l.points));
+      if (this.streamed.size > 4000) this.streamed.delete(this.streamed.keys().next().value!);
+    }
+  }
+
+  /**
+   * The stage-lines painting changed on the iPad (Undo, Redo, delete, a moved selection…): strokes
+   * that went away leave the desktop's layer, new or changed ones are sent whole. Changes are gathered
+   * for a moment (a dragged selection sends its last place, not every step).
+   */
+  linesChanged(prev: PaintDoc, next: PaintDoc) {
+    if (!this.painting || prev.id !== next.id) return;
+    this.linesFrom ??= prev;
+    this.linesTo = next;
+    if (this.linesTimer) return;
+    this.linesTimer = setTimeout(() => this.flushLines(), 150);
+  }
+  private flushLines() {
+    this.linesTimer = undefined;
+    const from = this.linesFrom, to = this.linesTo;
+    this.linesFrom = this.linesTo = null;
+    if (!from || !to || !this.painting) return;
+    const { remove, add } = linesDiff(from, to, this.streamed);
+    if (remove.length) this.send({ type: 'lightpainting_stroke_remove', layerId: this.target, strokeIds: remove });
+    for (const s of add) {
+      const points = desktopPoints(s);
+      if (points.length < 2) continue;
+      this.send({ type: 'lightpainting_stroke_add', layerId: this.target, strokeId: s.id, brush: desktopBrush(s, to.width), points });
+    }
+    for (const id of remove) this.streamed.delete(id);
   }
   hover(x: number, y: number) { if (this.painting) this.send({ type: 'lightpainting_hover', x: Math.max(0, Math.min(1, x)), y: Math.max(0, Math.min(1, y)) }); }
 

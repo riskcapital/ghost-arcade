@@ -98,8 +98,8 @@
   let deskMap = $state(false);
   $effect(() => { if (desktopLink.state === 'off' || view !== 'map') deskMap = false; });
   /** Stage lines also go to the desktop's light-painting layer while linked (with pressure). */
-  function linesLive(e: { kind: 'start'; stroke: { brush: string; color: [number, number, number]; size: number; opacity: number }; width: number } | { kind: 'point'; x: number; y: number; p: number; t: number } | { kind: 'end' } | { kind: 'hover'; x: number; y: number }) {
-    if (e.kind === 'start') { if (streamsToDesktop(e.stroke.brush)) desktopLink.strokeStart(desktopBrush(e.stroke, e.width)); }
+  function linesLive(e: { kind: 'start'; stroke: { id: string; brush: string; color: [number, number, number]; size: number; opacity: number }; width: number } | { kind: 'point'; x: number; y: number; p: number; t: number } | { kind: 'end' } | { kind: 'hover'; x: number; y: number }) {
+    if (e.kind === 'start') { if (streamsToDesktop(e.stroke.brush)) desktopLink.strokeStart(desktopBrush(e.stroke, e.width), e.stroke); }
     else if (e.kind === 'point') desktopLink.strokePoint(e.x, e.y, e.p, e.t);
     else if (e.kind === 'end') desktopLink.strokeEnd();
     else desktopLink.hover(e.x, e.y);
@@ -506,7 +506,7 @@
   {#if s.clean}<button class="pro-exit-clean" onclick={a.exitClean}>Return to the workspace</button>{/if}
 </div>
 
-{#if paintOpen}<ProPaint bpm={s.show.bpm} initial={paintInitial} lines={paintLines} onsaved={(doc) => a.paintingSaved(doc.id)} onlive={paintLines ? linesLive : undefined} onclose={() => { paintOpen = false; paintInitial = null; paintLines = false; }} onuse={(doc) => { a.usePainting(doc); paintOpen = false; setView('map'); }} />{/if}
+{#if paintOpen}<ProPaint bpm={s.show.bpm} initial={paintInitial} lines={paintLines} onsaved={(doc) => a.paintingSaved(doc.id)} onlive={paintLines ? linesLive : undefined} ondoc={paintLines ? (prev, next) => desktopLink.linesChanged(prev, next) : undefined} onclose={() => { paintOpen = false; paintInitial = null; paintLines = false; }} onuse={(doc) => { a.usePainting(doc); paintOpen = false; setView('map'); }} />{/if}
 {#if ss.opening}<ProShowOpen tier={s.tier} chip={s.chip} onopened={() => setView('show')} />{/if}
 {#if menu}<ProMenu x={menu.x} y={menu.y} title={menu.title} items={menu.items} onpick={menu.run} onclose={() => (menu = null)} />{/if}
 {#if shortcutsOpen}<ProShortcuts onclose={() => { shortcutsOpen = false; heldOpen = false; }} />{/if}
