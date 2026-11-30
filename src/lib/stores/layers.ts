@@ -90,6 +90,8 @@ import type { LineElement, LineShape, LinesContent, LineDrawAnimation, LineStrok
 import { maxLayers } from './license';
 import { NATIVE_ENGINE_ONLY, settings, migrateOutputSlice, withDomeSource, PROJECT_OUTPUT_KEYS, PROJECT_OUTPUT_SETTING_KEYS, type OutputStageSnapshot } from './settings';
 import { screenSetups } from './screenSetups';
+import { venueDecision } from '../outputs/venueRig';
+import { askVenueOrProject } from '../outputs/venuePrompt';
 import { isIdentityMeshGrid, meshGridHasTangents, withMeshPointTangents } from '../utils/meshWarp';
 import { fittedMeshGrid, refitRestingMesh } from '../utils/meshShapeFit';
 import { createLineElement, createDefaultLinesContent, createDefaultDrawAnimation } from '../lines/types';
@@ -7321,8 +7323,7 @@ void main() {
           // saved, and for anything it does not carry (a file from an older
           // build) the default setup or factory default — never what the
           // previous project left behind. The live switches stay as they are.
-          settings.restoreOutputStage({
-            ...savedOutputSettings,
+          const projectScreens: OutputStageSnapshot = {
             ...(Array.isArray(incomingSlices) ? {
               slices: incomingSlices.map((sl: any) =>
                 migrateOutputSlice({ ...sl, id: sl?.id ?? `slice-${Math.random().toString(36).slice(2)}` })
@@ -7333,7 +7334,34 @@ void main() {
             ...(incomingMasterWarp && typeof incomingMasterWarp === 'object'
               ? { masterWarp: { enabled: false, mode: 'corners', ...incomingMasterWarp } }
               : {}),
+          };
+          // A machine with a venue rig keeps it when the file's screens
+          // differ, and asks (venuePrompt) unless told to always keep it.
+          const currentOutput = get(settings).output;
+          const venueState = get(screenSetups);
+          const decision = venueDecision({
+            venueRig: venueState.defaultSetup?.setup ?? null,
+            current: currentOutput,
+            project: projectScreens,
+            projectHasScreens: Array.isArray(incomingSlices) && incomingSlices.length > 0,
+            alwaysKeepVenue: venueState.alwaysKeepVenueRig === true,
+          });
+          // A file without screens takes the venue rig through the default
+          // fallback below, as before.
+          const projectHasScreens = Array.isArray(incomingSlices) && incomingSlices.length > 0;
+          const keepScreens = decision !== 'project' && projectHasScreens;
+          settings.restoreOutputStage({
+            ...savedOutputSettings,
+            ...(keepScreens ? {
+              slices: currentOutput.slices,
+              masterCanvasWidth: currentOutput.masterCanvasWidth,
+              masterCanvasHeight: currentOutput.masterCanvasHeight,
+              masterWarp: currentOutput.masterWarp,
+            } : projectScreens),
           }, PROJECT_OUTPUT_KEYS, screenSetups.defaultSnapshot());
+          if (decision === 'ask') {
+            askVenueOrProject({ projectName: String((proj as any).name ?? 'This project'), projectStage: projectScreens });
+          }
         } else if (Array.isArray(incomingSlices) || typeof incomingMW === 'number' || typeof incomingMH === 'number'
             || (incomingMasterWarp && typeof incomingMasterWarp === 'object')
             || Object.keys(savedOutputSettings).length > 0) {

@@ -8659,7 +8659,47 @@ function registerIpcHandlers() {
       y: d.bounds.y,
       isPrimary: d.id === primary.id,
       scaleFactor: d.scaleFactor,
+      // The laptop's own panel: Rig setup shows it as this computer and
+      // never offers it as an output.
+      internal: !!d.internal,
+      refreshRate: Number.isFinite(d.displayFrequency) && d.displayFrequency > 0 ? Math.round(d.displayFrequency * 100) / 100 : undefined,
     }));
+  });
+
+  // Rig setup's Identify: a big number on every display a Screen can go to,
+  // for a few seconds, before anything opens. Numbered left to right, skipping
+  // the operator's own screen (the built-in panel, else the primary), the
+  // same order the Rig setup map uses (src/lib/outputs/displayMap.ts).
+  ipcMain.handle('identify_displays', (_event, args = {}) => {
+    const ms = Math.max(1000, Math.min(10000, Math.round(Number(args?.ms) || 4000)));
+    const all = screen.getAllDisplays();
+    const primary = screen.getPrimaryDisplay();
+    const control = all.find((d) => d.internal) || primary;
+    const outputs = all
+      .filter((d) => d.id !== control.id)
+      .sort((a, b) => (a.bounds.x - b.bounds.x) || (a.bounds.y - b.bounds.y) || (a.id - b.id));
+    const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    outputs.forEach((d, i) => {
+      const win = new BrowserWindow({
+        x: d.bounds.x, y: d.bounds.y, width: d.bounds.width, height: d.bounds.height,
+        frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false,
+        alwaysOnTop: true, focusable: false, skipTaskbar: true, resizable: false, movable: false, show: false,
+        roundedCorners: false,
+        webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: false },
+      });
+      win.setIgnoreMouseEvents(true);
+      win.setAlwaysOnTop(true, 'screen-saver');
+      const w = Math.round(d.bounds.width * d.scaleFactor);
+      const h = Math.round(d.bounds.height * d.scaleFactor);
+      const label = d.label ? `${esc(d.label)} · ` : '';
+      const html = '<!doctype html><html><body style="margin:0;height:100vh;display:grid;place-items:center;background:rgba(6,8,14,.84);color:#fff;font-family:system-ui,sans-serif">'
+        + `<div style="text-align:center"><div style="font-size:46vh;font-weight:800;line-height:1;color:#5278ff">${i + 1}</div>`
+        + `<div style="margin-top:2vh;font-size:3.6vh;opacity:.85">${label}${w} × ${h}</div></div></body></html>`;
+      win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+      win.once('ready-to-show', () => { if (!win.isDestroyed()) win.showInactive(); });
+      setTimeout(() => { if (!win.isDestroyed()) win.close(); }, ms);
+    });
+    return outputs.map((d, i) => ({ id: d.id, number: i + 1 }));
   });
 
   // ── screen_sources_list ─────────────────────────────────────────────

@@ -38,9 +38,12 @@ export interface ScreenSetupsState {
   /** Applied by New Project when set. Null means factory defaults. */
   defaultSetup: SavedScreenSetup | null;
   saved: SavedScreenSetup[];
+  /** Opening a project whose screens differ keeps the venue rig without
+   *  asking ("Always keep the venue rig on this machine"). */
+  alwaysKeepVenueRig?: boolean;
 }
 
-const INITIAL: ScreenSetupsState = { defaultSetup: null, saved: [] };
+const INITIAL: ScreenSetupsState = { defaultSetup: null, saved: [], alwaysKeepVenueRig: false };
 
 function load(): ScreenSetupsState {
   if (typeof localStorage === 'undefined') return { ...INITIAL };
@@ -51,6 +54,7 @@ function load(): ScreenSetupsState {
     return {
       defaultSetup: parsed?.defaultSetup ?? null,
       saved: Array.isArray(parsed?.saved) ? parsed.saved : [],
+      alwaysKeepVenueRig: parsed?.alwaysKeepVenueRig === true,
     };
   } catch {
     // A corrupt entry must not stop the app starting; worst case the user
@@ -94,7 +98,7 @@ function createScreenSetupsStore() {
     const setup = settings.captureOutputStage();
     return {
       id: generateUUID(),
-      name: name.trim() || 'Screen setup',
+      name: name.trim() || 'Saved rig',
       setup,
       savedAt: Date.now(),
       summary: describeSetup(setup),
@@ -142,7 +146,7 @@ function createScreenSetupsStore() {
     },
 
     /** Make the CURRENT output stage what new projects start from. */
-    setCurrentAsDefault(name = 'Default screen setup'): SavedScreenSetup {
+    setCurrentAsDefault(name = 'Venue rig'): SavedScreenSetup {
       const entry = snapshotNow(name);
       update(s => commit({ ...s, defaultSetup: entry }));
       return entry;
@@ -157,6 +161,25 @@ function createScreenSetupsStore() {
       return true;
     },
 
+    /**
+     * Save the current output stage as this machine's venue rig: it joins the
+     * saved rigs (replacing one of the same name) and becomes the default,
+     * which launch and New Project restore.
+     */
+    saveVenueRig(name: string): SavedScreenSetup {
+      const entry = snapshotNow(name || 'Venue rig');
+      update(s => commit({
+        ...s,
+        saved: [...s.saved.filter(e => e.name !== entry.name), entry],
+        defaultSetup: { ...entry },
+      }));
+      return entry;
+    },
+
+    setAlwaysKeepVenueRig(on: boolean) {
+      update(s => commit({ ...s, alwaysKeepVenueRig: on }));
+    },
+
     /** Back to factory defaults for new projects. */
     clearDefault() {
       update(s => commit({ ...s, defaultSetup: null }));
@@ -165,6 +188,21 @@ function createScreenSetupsStore() {
     /** What New Project should restore, if anything. */
     defaultSnapshot(): OutputStageSnapshot | null {
       return get({ subscribe }).defaultSetup?.setup ?? null;
+    },
+
+    /**
+     * Launch: put the venue rig back. Screens, the master canvas and the
+     * master warp are not kept in this machine's settings between launches
+     * (settings.ts loadSettings), so without this a venue machine started
+     * with no screens every time. Live switches (blackout, test pattern) are
+     * left alone.
+     */
+    restoreOnLaunch(): boolean {
+      const snapshot = get({ subscribe }).defaultSetup?.setup;
+      if (!snapshot) return false;
+      const { blackout: _b, testPattern: _t, ...stage } = snapshot as Record<string, unknown>;
+      settings.applyOutputStage(stage as OutputStageSnapshot);
+      return true;
     },
 
     reset() {

@@ -629,6 +629,13 @@
   import { showState } from './lib/show/showState';
   import { liveOutput, LIVE_OUTPUT_FULLSCREEN_EVENT, LIVE_OUTPUT_WINDOW_EVENT, LIVE_OUTPUT_DISPLAY_MENU_EVENT } from './lib/stores/liveOutput';
   import { screenSetups } from './lib/stores/screenSetups';
+  import OutputsButton from './lib/components/OutputsButton.svelte';
+  import RigSetupModal from './lib/components/RigSetupModal.svelte';
+  import VenueRigPrompt from './lib/components/VenueRigPrompt.svelte';
+  import { startOutputsWatcher, registerMainOutput, mainOutputOpen, rigSetupOpen } from './lib/outputs/outputsLive';
+  // The venue rig is the machine's: back on at launch, before any project
+  // opens (a project whose screens differ then asks which to keep).
+  screenSetups.restoreOnLaunch();
   import { mcpStore } from './lib/mcp/mcpStore';
   import { checkForUpdate, type VersionCheckResult } from './lib/utils/versionCheck';
   import { fitToolbar } from './lib/utils/toolbarFit';
@@ -5885,6 +5892,17 @@
   // Output window state
   let outputMode: 'embedded' | 'window' | 'fullscreen' = 'embedded';
   $: liveOutput.set({ mode: outputIsOpen ? outputMode : 'embedded' });
+  $: mainOutputOpen.set(outputIsOpen);
+  // The Outputs button opens the single main output (the old Fullscreen)
+  // when there is no rig, and closes it with everything else.
+  onMount(() => {
+    registerMainOutput({
+      open: async () => { if (!outputIsOpen) await toggleFullscreen(); },
+      close: () => closeOutputWindow(),
+    });
+    const stop = startOutputsWatcher();
+    return () => { stop(); registerMainOutput(null); };
+  });
 
   async function openOutputWindow() {
     outputMode = 'window';
@@ -7886,26 +7904,12 @@
       />
 
       <div class="toolbar-center">
-        <button
-          class="output-btn"
-          class:active={outputMode === 'window'}
-          onclick={outputIsOpen ? closeOutputWindow : openOutputWindow}
-          title={outputIsOpen ? 'Close Output Window' : 'Open Output Window'}
-        >
-          <!-- Both labels take the same room, so the bar does not rescale on open/close. -->
-          <span class="tb-swap">
-            <span class:tb-swap-off={!outputIsOpen}>Close Output</span>
-            <span class:tb-swap-off={outputIsOpen}>Output Window</span>
-          </span>
-        </button>
-        <button
-          class="output-btn"
-          class:active={outputMode === 'fullscreen'}
-          onclick={toggleFullscreen}
-          oncontextmenu={(e) => openDisplayMenu(e, 'liveOutput')}
-        >
-          Fullscreen
-        </button>
+        <!-- One control for every output (rig Screens, or the single main
+             output with no rig); replaces Output Window + Fullscreen.
+             Right-click keeps the main output's display menu. -->
+        <span class="outputs-slot" role="presentation" oncontextmenu={(e) => openDisplayMenu(e, 'liveOutput')}>
+          <OutputsButton />
+        </span>
         <span class="tb-divider" aria-hidden="true"></span>
         <button
           class="output-btn sim-launch-btn stage-sim-btn"
@@ -9251,6 +9255,10 @@
     <!-- Offline render-to-video modal — opened from File →
          Render to Video. Owns its own progress + cancel + result
          state via the offlineRender store. -->
+    {#if $rigSetupOpen}
+      <RigSetupModal />
+    {/if}
+    <VenueRigPrompt />
     <OfflineRenderModal
       isOpen={showOfflineRender}
       onClose={() => showOfflineRender = false}
@@ -10432,6 +10440,7 @@
     flex: 1 1 auto;
     justify-content: center;
   }
+  .outputs-slot { display: inline-flex; flex: 0 0 auto; }
   /* Record and its source menu are one control: joined, same outline. */
   .rec-split {
     display: flex;

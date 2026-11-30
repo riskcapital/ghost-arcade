@@ -1,5 +1,6 @@
 <script lang="ts">
   import PreviewMonitorControl from './PreviewMonitorControl.svelte';
+  import OutputsButton from './OutputsButton.svelte';
   import MusicMotionControl from './MusicMotionControl.svelte';
   import MusicMotionMark from './MusicMotionMark.svelte';
   import { isMusicMotionInput, shaderIsMusicMotionReady } from '../audio/musicMotion';
@@ -4604,31 +4605,12 @@
            controls in the same places. Flip-layout was removed; the option
            now lives in Settings → Appearance. -->
       <div class="header-right">
-        <!-- Send the output fullscreen to the projector, the same as the
-             mapping toolbar's Fullscreen button: a template can open straight
-             into VJ mode, and this is the way out to the projector from here. -->
-        <button
-          class="minimize-btn output-send-btn"
-          class:active={$liveOutput.mode === 'fullscreen'}
-          onclick={toggleOutputFullscreen}
-          oncontextmenu={openOutputDisplayMenu}
-          title={$liveOutput.mode === 'fullscreen'
-            ? 'Take the output off the projector (right-click to choose the display)'
-            : 'Send the output fullscreen to the projector (right-click to choose the display)'}
-          aria-label={$liveOutput.mode === 'fullscreen' ? 'Stop fullscreen output' : 'Send output fullscreen to the projector'}
-          aria-pressed={$liveOutput.mode === 'fullscreen'}
-          data-midi-path="vj:output"
-          data-midi-label="Fullscreen Output"
-          data-midi-mode="toggle"
-        >
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <rect x="2.5" y="9" width="12" height="8" rx="2" />
-            <circle cx="7" cy="13" r="2.1" />
-            <path d="M14.5 11.2 21.5 7.5" />
-            <path d="M14.5 14.8 21.5 18.5" />
-            <path d="M21.5 7.5v11" />
-          </svg>
-        </button>
+        <!-- The same Outputs button as the mapping toolbar: every rig
+             Screen live at once, or the main output fullscreen on the
+             projector with no rig. Right-click picks the main output's display. -->
+        <span class="vj-outputs" role="presentation" oncontextmenu={openOutputDisplayMenu}>
+          <OutputsButton compact midiPath="vj:output" midiLabel="Outputs Go Live" />
+        </span>
         <PreviewMonitorControl recording={vjIsRecording} />
         <!-- Same glyph mapping mode's Stage Sim button uses, so the two
              modes read as the same destination. -->

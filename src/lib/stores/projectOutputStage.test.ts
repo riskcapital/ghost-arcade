@@ -8,7 +8,7 @@
  * ways a project "looks different each time it is opened".
  */
 
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { get } from 'svelte/store';
 
 let layers: typeof import('./layers');
@@ -150,5 +150,61 @@ describe('the output stage saves with the project', () => {
     setOutput(SHOW_SETUP);
     expect(layers.project.importProject(oldFile(), undefined, { live: true })).toBe(true);
     expect(output()).toMatchObject(SHOW_SETUP);
+  });
+});
+
+describe('venue rig', () => {
+  const slice = (id: string, cropX: number, cropW: number) => settingsModule.migrateOutputSlice({ ...settingsModule.createDefaultSlice(id, id, id, cropX, cropW), targetType: 'display' });
+  let STUDIO: { slices: ReturnType<typeof slice>[]; masterCanvasWidth: number; masterCanvasHeight: number };
+  beforeEach(() => { STUDIO = { slices: [slice('a', 0, 0.5), slice('b', 0.5, 0.5)], masterCanvasWidth: 3840, masterCanvasHeight: 1080 }; });
+  const fileWith = (slices: unknown[], width: number) => oldFile({ outputSlices: slices, outputMasterCanvasWidth: width, outputMasterCanvasHeight: 1080 });
+
+  it('is restored at launch', () => {
+    setOutput(STUDIO);
+    screenSetupsModule.screenSetups.saveVenueRig('Studio TVs');
+    setOutput({ slices: [], masterCanvasWidth: 1920 });
+    expect(screenSetupsModule.screenSetups.restoreOnLaunch()).toBe(true);
+    expect(output().slices.map((s) => s.id)).toEqual(['a', 'b']);
+    expect(output().masterCanvasWidth).toBe(3840);
+  });
+
+  it('keeps the venue rig and asks when the file has other screens', async () => {
+    const prompt = await import('../outputs/venuePrompt');
+    setOutput(STUDIO);
+    screenSetupsModule.screenSetups.saveVenueRig('Studio TVs');
+    const three = [slice('x', 0, 0.4), slice('y', 0.3, 0.4), slice('z', 0.6, 0.4)];
+    expect(layers.project.importProject(fileWith(three, 5184))).toBe(true);
+    expect(output().slices.map((s) => s.id)).toEqual(['a', 'b']);
+    expect(get(prompt.venuePrompt)?.projectName).toBe('Old show');
+    prompt.loadProjectScreens();
+    expect(output().slices.map((s) => s.id)).toEqual(['x', 'y', 'z']);
+    expect(output().masterCanvasWidth).toBe(5184);
+  });
+
+  it('does not ask when the file has the same screens', async () => {
+    const prompt = await import('../outputs/venuePrompt');
+    prompt.keepVenueRig();
+    setOutput(STUDIO);
+    screenSetupsModule.screenSetups.saveVenueRig('Studio TVs');
+    expect(layers.project.importProject(fileWith(STUDIO.slices, 3840))).toBe(true);
+    expect(get(prompt.venuePrompt)).toBeNull();
+  });
+
+  it('keeps the venue rig without asking when told to always keep it', async () => {
+    const prompt = await import('../outputs/venuePrompt');
+    prompt.keepVenueRig();
+    setOutput(STUDIO);
+    screenSetupsModule.screenSetups.saveVenueRig('Studio TVs');
+    screenSetupsModule.screenSetups.setAlwaysKeepVenueRig(true);
+    expect(layers.project.importProject(fileWith([slice('x', 0, 1)], 1920))).toBe(true);
+    expect(output().slices.map((s) => s.id)).toEqual(['a', 'b']);
+    expect(get(prompt.venuePrompt)).toBeNull();
+    screenSetupsModule.screenSetups.setAlwaysKeepVenueRig(false);
+  });
+
+  it('without a venue rig, opens the file\'s screens as before', () => {
+    setOutput(STUDIO);
+    expect(layers.project.importProject(fileWith([slice('x', 0, 1)], 1920))).toBe(true);
+    expect(output().slices.map((s) => s.id)).toEqual(['x']);
   });
 });
