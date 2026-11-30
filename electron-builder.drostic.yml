@@ -1,0 +1,53 @@
+# Drostic: the same app as Ghost Arcade Pro, presentation first, with its own
+# name, icon, data folder and project files, so the two install side by side.
+#
+#   npm run build:drostic          (Windows installer)
+#   npm run build:drostic:mac
+#
+# Everything not set here comes from electron-builder.yml. The renderer is
+# built with VITE_FLAVOR=drostic (see package.json), and the packaged
+# package.json says ghostFlavor: drostic, which the main process reads.
+extends: ./electron-builder.yml
+
+appId: com.drostic.app
+productName: "Drostic"
+executableName: "Drostic"
+artifactName: "Drostic-${version}-${arch}.${ext}"
+extraMetadata:
+  productName: "Drostic"
+  ghostFlavor: "drostic"
+
+# Drostic opens its own project files; Ghost Arcade keeps .gha.
+fileAssociations:
+  - ext: drostic
+    name: "Drostic Presentation"
+    description: "Drostic Presentation"
+    role: Editor
+
+win:
+  icon: build-resources/drostic/icon.ico
+
+nsis:
+  installerIcon: build-resources/drostic/icon.ico
+  uninstallerIcon: build-resources/drostic/icon.ico
+  shortcutName: "Drostic"
+  artifactName: "Drostic-Setup-${version}.${ext}"
+
+mac:
+  icon: build-resources/drostic/icon.icns
+  category: public.app-category.productivity
+
+dmg:
+  title: "Drostic"
+
+linux:
+  icon: build-resources/drostic/png
+  category: Office
+  synopsis: "Presentations for stages, screens and objects"
+  description: "Drostic: presentations that run on any number of screens, react to music, map onto physical objects, and run from a clicker, a phone, a timeline or a live deck."
+  desktop:
+    entry:
+      Name: "Drostic"
+      Comment: "Presentations for stages, screens and objects"
+      Categories: "Office;Presentation;Graphics;"
+  artifactName: "Drostic-${version}-${arch}.${ext}"

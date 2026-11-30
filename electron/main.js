@@ -48,8 +48,18 @@ import {
 } from './preview-monitor.js';
 // License system removed in OSS build — see src/lib/stores/license.ts.
 
-// The product this build is. Studio and Pro install side by side.
-const PRODUCT_NAME = 'Ghost Arcade Pro';
+// The product this build is. Studio and Pro install side by side, and so
+// does Drostic: the same app, presentation first (electron-builder.drostic.yml
+// marks its package.json ghostFlavor: "drostic"; GA_FLAVOR does it in a
+// development run).
+const APP_FLAVOR = (() => {
+  if (process.env.GA_FLAVOR === 'drostic') return 'drostic';
+  try {
+    const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+    return pkg.ghostFlavor === 'drostic' ? 'drostic' : 'ghost-arcade';
+  } catch { return 'ghost-arcade'; }
+})();
+const PRODUCT_NAME = APP_FLAVOR === 'drostic' ? 'Drostic' : 'Ghost Arcade Pro';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -68,6 +78,11 @@ const { randomUUID } = require('crypto');
 // lock with an installed copy that is open at the same time.
 if (!app.isPackaged && process.env.GA_USER_DATA_DIR) {
   app.setPath('userData', process.env.GA_USER_DATA_DIR);
+} else if (APP_FLAVOR === 'drostic') {
+  // Drostic keeps its own settings, also in a development run (whose
+  // package.json still names Ghost Arcade Pro).
+  app.setName(PRODUCT_NAME);
+  if (!app.isPackaged) app.setPath('userData', path.join(app.getPath('appData'), 'Drostic'));
 }
 
 // One copy runs at a time; the lock belongs to the userData folder, so it is
@@ -88,7 +103,8 @@ if (!isPrimaryInstance) {
 // first launch Pro copies the settings across (electron/profile-migration.cjs).
 // GA_PROFILE_MIGRATE_FROM points a development run at a test copy instead.
 const LEGACY_USER_DATA_DIR = path.join(app.getPath('appData'), 'ghost-arcade');
-{
+// Drostic starts clean: Ghost Arcade's settings are not its own.
+if (APP_FLAVOR !== 'drostic') {
   const from = !app.isPackaged ? process.env.GA_PROFILE_MIGRATE_FROM : LEGACY_USER_DATA_DIR;
   if (from) {
     try {
@@ -12072,7 +12088,8 @@ function createOutputWindow(width, height, x, y, fullscreen = false, displayId =
 // the editor asks for it, so a file that arrives while the window is still
 // loading is not lost.
 let pendingProjectOpen = null;
-const PROJECT_OPEN_EXTENSIONS = new Set(['.gha']);
+// .drostic is a Drostic project: the same file, by its own name.
+const PROJECT_OPEN_EXTENSIONS = new Set(['.gha', '.drostic']);
 function projectFileFromArgs(argv) {
   for (const arg of (argv || []).slice(1)) {
     if (typeof arg !== 'string' || arg.startsWith('-')) continue;
