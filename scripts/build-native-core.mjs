@@ -77,11 +77,17 @@ function buildPhoneServer() {
   execFileSync(process.execPath, [path.join(root, 'scripts', 'build-phone-server.mjs'), `--arch=${wantUniversal ? 'universal' : 'host'}`], { stdio: 'inherit', cwd: root });
 }
 
+// The Kinect helper too (macOS only for now; it skips itself elsewhere).
+function buildDepthd() {
+  execFileSync(process.execPath, [path.join(root, 'scripts', 'build-depthd.mjs'), `--arch=${wantUniversal ? 'universal' : 'host'}`], { stdio: 'inherit', cwd: root });
+}
+
 if (!wantUniversal) {
   cargoBuild(null);
   ensureDxc();
   console.log(`[core-build] host build -> native-renderer/target/release/${BIN}`);
   buildPhoneServer();
+  buildDepthd();
   process.exit(0);
 }
 
@@ -126,3 +132,4 @@ run('lipo', ['-info', output]);
 copyFileSync(output, path.join(releaseDir, `${BIN}.universal`));
 console.log('[core-build] universal core built (Intel Mac support is experimental/untested)');
 buildPhoneServer();
+buildDepthd();

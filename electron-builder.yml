@@ -164,6 +164,14 @@ mac:
   gatekeeperAssess: false
   extendInfo:
     NSCameraUsageDescription: "Ghost Arcade uses the selected camera as a live visual source."
+  # The Kinect helper (depthd/, scripts/build-depthd.mjs), beside the core,
+  # where native-renderer/src/depth_source.rs looks for it. macOS only for
+  # now. It is added to the shared extraResources above.
+  extraResources:
+    - from: depthd/target/release/
+      to: native-renderer/
+      filter:
+        - ga-depthd
   signIgnore:
     - '/Syphon\.framework/Syphon$'
     - '/Syphon\.framework/Versions/Current/Syphon$'

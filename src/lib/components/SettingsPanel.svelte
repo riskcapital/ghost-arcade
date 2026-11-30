@@ -419,7 +419,7 @@
       { id: 'integrations:pixelmap', label: 'Pixel mapping' },
       { id: 'integrations:dmxinput', label: 'DMX input' },
       { id: 'integrations:mediapipe', label: 'MediaPipe' },
-      { id: 'integrations:kinect', label: 'Kinect' },
+      ...(isMac ? [{ id: 'integrations:kinect' as const, label: 'Kinect' }] : []),
     ]},
     // Unattended shows: timecode chase, the schedule, start at boot and
     // PJLink projectors. The cue list itself lives beside the Show timeline.

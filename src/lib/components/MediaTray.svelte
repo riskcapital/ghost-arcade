@@ -216,7 +216,7 @@
   let ndiStatusHint = 'Open an NDI® sender in another app on this machine or network';
 
   // Check if running in desktop app (Electron)
-  import { invoke as bridgeInvoke, isDesktopApp, getTextureShareLabel, getNdiBridge } from '$lib/bridge';
+  import { invoke as bridgeInvoke, isDesktopApp, getTextureShareLabel, getNdiBridge, isMac } from '$lib/bridge';
   import { forgetLiveCaptureSession, liveCaptureImportStates, liveCaptureStatusLabel } from '$lib/renderer/liveCaptureImportState';
   const tsLabel = getTextureShareLabel();
   import { spoutSenders, textureShareInfo, scanSpoutSenders } from '$lib/stores/spout';
@@ -1101,6 +1101,9 @@
 
   /** The Kinect plugin card: in VJ a cell, in Mapping a new layer, both on Depth FX. */
   const KINECT_SHADER_ID = 'depth-fx';
+  // The Kinect helper ships on macOS for now; Windows (a USB driver step) and
+  // Linux follow (see scripts/build-depthd.mjs).
+  const kinectSupported = isMac;
   function addKinectPlugin() {
     if (vjMode) {
       addCreatorToVJDeck('kinect');
@@ -4939,7 +4942,7 @@
             </svg>
             Capture
           </button>
-          {#if isDesktop}
+          {#if isDesktop && kinectSupported}
             <button
               class="source-add-btn"
               title="Add a Kinect (Xbox 360) depth camera: depth, body mask and colour"
@@ -5271,6 +5274,7 @@
           {/if}
 
           <!-- Kinect: Depth FX on its own card, for Mapping and the VJ decks -->
+          {#if kinectSupported}
           <button
             class="plugin-card creator-card"
             data-tray-id="kinect"
@@ -5290,6 +5294,7 @@
               <span class="plugin-tier creator-tier">Depth camera</span>
             </div>
           </button>
+          {/if}
 
           <!-- Integrated plugins (from registry) -->
           {#each availablePlugins as plugin (plugin.id)}
