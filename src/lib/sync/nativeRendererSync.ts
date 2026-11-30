@@ -18,6 +18,9 @@ import { cubeLutHandle } from '../color/cubeLutAssets';
 import { nativeVideoLaunchTime, nativeVideoAnchorRate, nativeVideoMetadataPatch } from '../media/nativeTransport';
 import { get } from 'svelte/store';
 import { isAtlasSenderSlice, isNdiSenderSlice, sliceOutputSize } from '../output/atlasLayout';
+import { screenPixelSize } from '../output/screenPixelSize';
+import { connectedDisplays, openingScreenIds, openScreenWindowIds, refreshOpenScreenWindows, trackScreenWindows } from '../output/screenConnect';
+import { createFrameTask } from '../utils/frameTask';
 import { coreNdiScreensActive, coreSliceSendersActive, screenOutputError, screenAlignmentAids, screenPatternFrames, openScreenOutputList, screenRegion, autoMapTargets, mainOutputRaster, MAIN_OUTPUT_ID, type OpenScreenOutput } from '../stores/screenOutputStatus';
 import { createLayer } from '$lib/types';
 import {
@@ -6228,8 +6231,16 @@ export class NativeRendererSync {
   private sentMirrorMeshes = new Set<string>();
   private lastSliceOutputsSig: string | null = null;
   private openSliceWindowIds: string[] = [];
+  /** Screens whose windows are being opened (screenConnect): sent to the
+   *  core before their windows exist, so the first frame is ready first. */
+  private openingSliceIds: string[] = [];
   private displayBounds = new Map<number, { width: number; height: number; scaleFactor: number }>();
-  private sliceWindowPoll: ReturnType<typeof setInterval> | null = null;
+  /** Each Screen's last slice-output entry and its JSON, by Screen id. An
+   *  edit to one Screen rebuilds and re-serialises that Screen only. */
+  private sliceOutputCache = new Map<string, { slice: unknown; deps: string; entry: Record<string, unknown>; json: string }>();
+  /** Output edits arrive per mousemove from several stores; the slice
+   *  outputs are rebuilt and sent at most once per frame. */
+  private readonly sliceOutputsTask = createFrameTask(() => this.pushSliceOutputs());
   private compositeEffectsFrame: number | null = null;
   private lastOutputBlackout: boolean | null = null;
   private lastOutputFrozen: boolean | null = null;
@@ -9700,15 +9711,31 @@ export class NativeRendererSync {
     return (out?.slices ?? [])
       .filter((s: any) => s?.enabled !== false && this.openSliceWindowIds.includes(s?.id))
       .map((s: any) => {
-        const display = this.displayBounds.get(Number(s.displayId));
-        const scale = display?.scaleFactor && display.scaleFactor > 0 ? display.scaleFactor : 1;
+        const { width, height } = this.screenDisplaySize(s, out);
         return {
           id: String(s.id), name: String(s.name ?? 'Screen'),
-          width: Math.round((display?.width ?? out?.masterCanvasWidth ?? 1920) * scale),
-          height: Math.round((display?.height ?? out?.masterCanvasHeight ?? 1080) * scale),
+          width,
+          height,
           region: screenRegion(s),
         };
       });
+  }
+
+  /** The pixel size the core draws a Screen at on its display: the
+   *  display's own raster, held to a 4K panel's pixels for macOS scaled
+   *  modes (screenPixelSize.ts). The master canvas when the display is
+   *  unknown. */
+  private screenDisplaySize(s: any, out: any): { width: number; height: number } {
+    return screenPixelSize(this.displayBounds.get(Number(s?.displayId)), {
+      capScaledModes: isMac,
+      fallbackWidth: out?.masterCanvasWidth ?? 1920,
+      fallbackHeight: out?.masterCanvasHeight ?? 1080,
+    });
+  }
+
+  /** Ask for the slice outputs to be sent at the next frame. */
+  private scheduleSliceOutputs() {
+    this.sliceOutputsTask.schedule();
   }
 
   /** Mirror the open multi-output slice displays into the core, which then
@@ -9717,8 +9744,10 @@ export class NativeRendererSync {
    *  so a configured-but-closed screen must not be paying for one — plus
    *  any Screen being recorded, which renders for the take's duration. */
   private pushSliceOutputs() {
+    // Sending now covers any send still waiting for its frame.
+    this.sliceOutputsTask.cancel();
     const out = get(settings)?.output;
-    const open = new Set([...this.openSliceWindowIds, ...get(recordingScreenIds)]);
+    const open = new Set([...this.openSliceWindowIds, ...this.openingSliceIds, ...get(recordingScreenIds)]);
     // Sender Screens the core publishes itself (Syphon / Spout): rendered at
     // the size the slice-atlas path sent them at, their share of the master
     // canvas, so receivers see the same resolution under the same name.
@@ -9744,23 +9773,37 @@ export class NativeRendererSync {
     const patterns = get(screenPatternFrames);
     openScreenOutputList.set(this.openScreenOutputs());
     const screenNumber = new Map((out?.slices ?? []).map((s: any, index: number) => [s?.id, index + 1]));
+    const cache = this.sliceOutputCache;
+    const live = new Set<string>();
+    const jsonParts: string[] = [];
     const slices = (out?.slices ?? [])
       .filter((s: any) => s?.enabled !== false && (open.has(s?.id) || senders.has(String(s?.id))))
       .map((s: any) => {
-        const sender = senders.get(String(s.id));
-        // Row 4 w carries the Screen's number for the identify flash.
-        const calibration = projectorCalibrationUniforms(s);
+        const id = String(s.id);
+        const sender = senders.get(id);
         const pattern = patterns[s.id];
-        calibration[4][3] = pattern !== undefined ? pattern : aids[s.id] === 'identify' ? screenNumber.get(s.id) ?? 0 : 0;
+        const number = screenNumber.get(s.id) ?? 0;
         // The window is borderless-fullscreen on its display, so render at
         // the display's own pixel resolution — that is the whole point of a
         // native slice, versus cropping a downscaled master.
-        const display = this.displayBounds.get(Number(s.displayId));
-        const scale = display?.scaleFactor && display.scaleFactor > 0 ? display.scaleFactor : 1;
-        return {
-        id: String(s.id),
-        width: sender?.width ?? Math.round((display?.width ?? out?.masterCanvasWidth ?? 1920) * scale),
-        height: sender?.height ?? Math.round((display?.height ?? out?.masterCanvasHeight ?? 1080) * scale),
+        const size = sender ?? this.screenDisplaySize(s, out);
+        // Everything besides the Screen itself that goes into its entry.
+        // Screens are replaced, not changed in place, when edited, so an
+        // unchanged Screen object with the same deps has the same entry.
+        const deps = `${size.width}x${size.height}|${sender ? `${sender.ndi ? 'ndi' : 'tx'}:${sender.name}` : ''}|${pattern ?? ''}|${aids[s.id] ?? ''}|${number}`;
+        live.add(id);
+        const cached = cache.get(id);
+        if (cached && cached.slice === s && cached.deps === deps) {
+          jsonParts.push(cached.json);
+          return cached.entry;
+        }
+        // Row 4 w carries the Screen's number for the identify flash.
+        const calibration = projectorCalibrationUniforms(s);
+        calibration[4][3] = pattern !== undefined ? pattern : aids[s.id] === 'identify' ? number : 0;
+        const entry = {
+        id,
+        width: size.width,
+        height: size.height,
         ...(sender ? (sender.ndi ? { ndiName: sender.name } : { senderName: sender.name }) : {}),
         cropX: s.cropX ?? 0,
         cropY: nativeOutputCropY(s.cropY ?? 0, s.cropH ?? 1),
@@ -9798,7 +9841,12 @@ export class NativeRendererSync {
         // One projector of the dome rig below: traced onto the dome and blended.
         domeProjector: !!s.domeProjector?.enabled,
         };
+        const json = JSON.stringify(entry);
+        cache.set(id, { slice: s, deps, entry, json });
+        jsonParts.push(json);
+        return entry;
       });
+    for (const id of cache.keys()) if (!live.has(id)) cache.delete(id);
     // Every projector of the dome, open or not: each blends against all of them.
     const domeRig = domeRigPayload(
       (out?.slices ?? [])
@@ -9807,7 +9855,7 @@ export class NativeRendererSync {
       out?.domeBlendWidth ?? 0.25,
       out?.domeBlendGamma ?? 2.2,
     );
-    const sig = JSON.stringify({ slices, domeRig });
+    const sig = `${jsonParts.join(',')}|${JSON.stringify(domeRig)}`;
     if (sig === this.lastSliceOutputsSig) return;
     this.lastSliceOutputsSig = sig;
     // A mesh grid larger than the compositor's 16x16 cap is dropped by the
@@ -9842,36 +9890,31 @@ export class NativeRendererSync {
       });
   }
 
-  /** Which slice windows are open is main-process state, so poll it. It
-   *  changes only when the operator opens or closes a screen. */
-  private async refreshOpenSliceWindows() {
-    try {
-      // Re-read the displays on every poll. Read once, a projector plugged
-      // in (or turned to portrait, or given another resolution) after launch
-      // was unknown here, and its Screen rendered at the master canvas size
-      // instead of the projector's own raster: soft, and no longer one
-      // calibration pixel per projector pixel.
-      const displays = await invoke<Array<{ id: number; width: number; height: number; scaleFactor: number }>>('get_displays');
-      if (Array.isArray(displays) && displays.length > 0) {
-        const next = new Map<number, { width: number; height: number; scaleFactor: number }>();
-        for (const display of displays) {
-          next.set(Number(display.id), {
-            width: Number(display.width) || 1920,
-            height: Number(display.height) || 1080,
-            scaleFactor: Number(display.scaleFactor) || 1,
-          });
-        }
-        this.displayBounds = next;
-      }
-      const ids = await invoke<string[]>('output_list_slice_windows');
-      const next = Array.isArray(ids) ? ids.map(String) : [];
-      if (next.join('|') !== this.openSliceWindowIds.join('|')) {
-        this.openSliceWindowIds = next;
-      }
-      this.pushSliceOutputs();
-    } catch {
-      /* not in the desktop shell */
+  /** Which Screen windows are open is main-process state; screenConnect
+   *  keeps it (announced by the main process as windows open and close). */
+  private setOpenSliceWindowIds(ids: readonly string[]) {
+    const next = ids.map(String);
+    if (next.join('|') === this.openSliceWindowIds.join('|')) return;
+    this.openSliceWindowIds = next;
+    this.scheduleSliceOutputs();
+  }
+
+  /** The connected displays, which size each Screen. Re-read as displays
+   *  are plugged in, unplugged, turned or rescaled: read once, a projector
+   *  plugged in after launch rendered at the master canvas size instead of
+   *  its own raster. */
+  private setDisplayBounds(displays: ReadonlyArray<{ id: number; width: number; height: number; scaleFactor?: number }>) {
+    if (!Array.isArray(displays) || displays.length === 0) return;
+    const next = new Map<number, { width: number; height: number; scaleFactor: number }>();
+    for (const display of displays) {
+      next.set(Number(display.id), {
+        width: Number(display.width) || 1920,
+        height: Number(display.height) || 1080,
+        scaleFactor: Number(display.scaleFactor) || 1,
+      });
     }
+    this.displayBounds = next;
+    this.scheduleSliceOutputs();
   }
 
   async start(width: number, height: number) {
@@ -10020,13 +10063,25 @@ export class NativeRendererSync {
       const fps = Number(s?.performance?.outputFrameRate);
       if (Number.isFinite(fps) && fps > 0 && Math.round(fps) !== this.targetFps) void this.setTargetFps(fps);
     }));
-    this.outputStateUnsubs.push(settings.subscribe(() => this.pushSliceOutputs()));
-    this.outputStateUnsubs.push(recordingScreenIds.subscribe(() => this.pushSliceOutputs()));
-    this.outputStateUnsubs.push(coreSliceSendersActive.subscribe(() => this.pushSliceOutputs()));
-    this.outputStateUnsubs.push(coreNdiScreensActive.subscribe(() => this.pushSliceOutputs()));
-    this.outputStateUnsubs.push(screenAlignmentAids.subscribe(() => this.pushSliceOutputs()));
-    this.outputStateUnsubs.push(screenPatternFrames.subscribe(() => { this.pushSliceOutputs(); this.pushOutputStage(); }));
-    this.outputStateUnsubs.push(mainOutputRaster.subscribe(() => { this.pushSliceOutputs(); this.pushOutputStage(); }));
+    // Coalesced to one send per frame: a slider drag fires these per mousemove.
+    this.outputStateUnsubs.push(settings.subscribe(() => this.scheduleSliceOutputs()));
+    this.outputStateUnsubs.push(recordingScreenIds.subscribe(() => this.scheduleSliceOutputs()));
+    this.outputStateUnsubs.push(coreSliceSendersActive.subscribe(() => this.scheduleSliceOutputs()));
+    this.outputStateUnsubs.push(coreNdiScreensActive.subscribe(() => this.scheduleSliceOutputs()));
+    this.outputStateUnsubs.push(screenAlignmentAids.subscribe(() => this.scheduleSliceOutputs()));
+    this.outputStateUnsubs.push(screenPatternFrames.subscribe(() => { this.scheduleSliceOutputs(); this.pushOutputStage(); }));
+    this.outputStateUnsubs.push(mainOutputRaster.subscribe(() => { this.scheduleSliceOutputs(); this.pushOutputStage(); }));
+    this.outputStateUnsubs.push(connectedDisplays.subscribe((displays) => this.setDisplayBounds(displays)));
+    this.outputStateUnsubs.push(openScreenWindowIds.subscribe((ids) => this.setOpenSliceWindowIds(ids)));
+    // Screens being opened go to the core now, not at the next frame: the
+    // core composites them while their windows are created.
+    this.outputStateUnsubs.push(openingScreenIds.subscribe((ids) => {
+      const next = ids.map(String);
+      if (next.join('|') === this.openingSliceIds.join('|')) return;
+      this.openingSliceIds = next;
+      if (next.length) this.pushSliceOutputs();
+      else this.scheduleSliceOutputs();
+    }));
     // Map Sim projector views for Screens that show one. Loaded lazily so
     // the 3D loaders stay out of the startup path.
     {
@@ -10037,13 +10092,12 @@ export class NativeRendererSync {
         if (!torn) stopProjectorViews = startProjectionSimNativeViewSync();
       }).catch((err) => console.warn('[NativeRendererSync] Map Sim projector views unavailable', err));
     }
-    if (!this.sliceWindowPoll) {
-      void this.refreshOpenSliceWindows();
-      this.sliceWindowPoll = setInterval(() => { void this.refreshOpenSliceWindows(); }, 1000);
-      // A Screen opened from the Screens panel is drawn at once; the poll
-      // only catches windows closed some other way. It used to wait up to a
-      // second for the poll before anything appeared.
-      const onSliceWindowsChanged = () => { void this.refreshOpenSliceWindows(); };
+    {
+      // Open Screen windows and connected displays, announced by the main
+      // process as they change (one shared copy, with a slow safety poll).
+      this.outputStateUnsubs.push(trackScreenWindows());
+      // A caller that opened or closed a window itself and says so.
+      const onSliceWindowsChanged = () => { void refreshOpenScreenWindows(); };
       window.addEventListener('ghost:slice-windows-changed', onSliceWindowsChanged);
       this.outputStateUnsubs.push(() => window.removeEventListener('ghost:slice-windows-changed', onSliceWindowsChanged));
     }
@@ -10633,10 +10687,9 @@ export class NativeRendererSync {
     this.lastDomeViewSig = null;
     this.sentMirrorMeshes.clear();
     this.lastSliceOutputsSig = null;
-    if (this.sliceWindowPoll) {
-      clearInterval(this.sliceWindowPoll);
-      this.sliceWindowPoll = null;
-    }
+    this.sliceOutputsTask.cancel();
+    this.sliceOutputCache.clear();
+    this.openingSliceIds = [];
     if (this.compositeEffectsFrame !== null) {
       cancelAnimationFrame(this.compositeEffectsFrame);
       this.compositeEffectsFrame = null;

@@ -315,3 +315,25 @@ describe('adding, removing and duplicating screens keeps the layout', () => {
     expect(nudged.cropY).toBeCloseTo(0.05);
   });
 });
+
+describe('where a new Screen goes', () => {
+  const slicesNow = () => get(settingsModule.settings).output.slices;
+
+  it('new Screens and presets go to a physical display, not a sender', () => {
+    screensModule.screenActions.add();
+    expect(slicesNow().at(-1)!.targetType).toBe('display');
+    for (const layout of ['2-wide', '3-wide', '2x2'] as const) {
+      screensModule.screenActions.applyPreset(layout);
+      const made = slicesNow();
+      expect(made.length).toBeGreaterThan(0);
+      expect(made.every(s => s.targetType === 'display' && s.displayId == null)).toBe(true);
+    }
+  });
+
+  it('a Screen saved without the field stays a sender', () => {
+    const legacy = settingsModule.migrateOutputSlice({ id: 'old', name: 'Old' });
+    expect(legacy.targetType).toBe('sender');
+    const display = settingsModule.migrateOutputSlice({ id: 'tv', name: 'TV', targetType: 'display', displayId: 3 });
+    expect(display.targetType).toBe('display');
+  });
+});

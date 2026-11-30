@@ -287,7 +287,9 @@ export interface OutputSlice {
    *    'display' — a dedicated borderless fullscreen Electron window
    *                on the display identified by `displayId`. The slice
    *                renders its crop+blend at the display's native
-   *                resolution. */
+   *                resolution.
+   *  New Screens start as 'display'. A Screen saved without the field
+   *  (older settings and .gha files) is a sender, as it was then. */
   targetType?: 'sender' | 'display';
   /** Electron `screen.getAllDisplays()` id when targetType === 'display'.
    *  Null/undefined means the slice falls back to sender output. */
@@ -453,7 +455,10 @@ export function createDefaultSlice(id: string, name: string, spoutSuffix: string
     cropY: 0,
     cropW,
     cropH: 1,
-    targetType: 'sender',
+    // A new Screen goes to a physical display (picked in the inspector).
+    // As a sender, adding one on Windows started the slice-atlas window and
+    // a second renderer before anyone had chosen to send anything.
+    targetType: 'display',
     displayId: null,
     spoutName: `ghostArcade-${spoutSuffix}`,
     edgeBlendLeft: 0,

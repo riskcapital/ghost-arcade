@@ -6,12 +6,12 @@ import { describe, expect, it, vi } from 'vitest';
 // without opening windows on the test runner.
 const main = readFileSync('electron/main.js', 'utf8');
 const probe = main.slice(main.indexOf('async function probeSliceNativeAvailable()'), main.indexOf('/** Parent a native presentation layer'));
-const handler = main.slice(main.indexOf("  ipcMain.handle('output_open_slice_window'"), main.indexOf("  ipcMain.handle('output_close_slice_window'"));
+const handler = main.slice(main.indexOf('  function sliceTargetDisplay('), main.indexOf("  ipcMain.handle('output_close_slice_window'"));
 
 type Harness = {available?: boolean; attach?: boolean; setter?: boolean; probes?: Array<object|null>};
 
 function harness(platform: 'win32'|'darwin', {available = true, attach = true, setter = true, probes}: Harness = {}) {
-  let callback: any;
+  const handlers: Record<string, any> = {};
   const windows: any[] = [];
   const addon = {monitorAttach: vi.fn(), ...(setter ? {
     [platform === 'win32' ? 'monitorSetSharedTexture' : 'monitorSetIOSurface']: vi.fn(),
@@ -36,16 +36,17 @@ function harness(platform: 'win32'|'darwin', {available = true, attach = true, s
   runInNewContext(probe + handler, {
     isMac:platform==='darwin',isWin:platform==='win32',nativePreviewAddon:addon,
     loadNativePreviewAddon:()=>addon,nativeRendererBroker:broker,
-    ipcMain:{handle:(_name:string,fn:any)=>{callback=fn;}},
+    ipcMain:{handle:(name:string,fn:any)=>{handlers[name]=fn;}},
     sliceNativePending:new Set(),sliceNativeAttached:new Set(),sliceWindows,
-    BrowserWindow:Window,screen:{getAllDisplays:()=>[{id:5,bounds:{x:1920,y:0,width:1080,height:1920}}]},
+    BrowserWindow:Window,screen:{getAllDisplays:()=>[{id:5,bounds:{x:1920,y:0,width:1080,height:1920}},{id:6,bounds:{x:3000,y:0,width:1920,height:1080}}]},
     process:{platform,env:{}},app:{isPackaged:true},path:{join:(...s:string[])=>s.join('/')},__dirname:'/app/electron',
     attachSliceNativeLayer:attachLayer,enterSliceFullscreen,showOnDisplayFullscreen,detachSliceNativeLayer:vi.fn(),console,
     refreshSliceNativeLayerRects:vi.fn(),
     useRendererDevServer:()=>false,rendererIndexHtml:()=>'/app/dist/index.html',
   });
-  const openScreen = (sliceId: string) => callback(null,{sliceId,displayId:5});
-  return {openScreen,windows,attachLayer,sliceWindows,broker,showOnDisplayFullscreen,enterSliceFullscreen};
+  const openScreen = (sliceId: string, displayId: unknown = 5) => handlers.output_open_slice_window(null,{sliceId,displayId});
+  const openScreens = (screens: unknown) => handlers.output_open_screens(null,{screens});
+  return {openScreen,openScreens,windows,attachLayer,sliceWindows,broker,showOnDisplayFullscreen,enterSliceFullscreen};
 }
 
 async function open(platform: 'win32'|'darwin', available = true, attach = true, setter = true) {
@@ -58,6 +59,11 @@ describe('native Screen output window routing',()=>{
   it.each(['win32','darwin'] as const)('opens %s on the native calibrated texture before the first slice frame',async platform=>{
     const {result,windows,attachLayer,sliceWindows}=await open(platform);
     expect(result.ok).toBe(true);
+    // The core draws the Screen: the window loads the static host page, not
+    // the app (no renderer, no state or audio sync, no WebGL).
+    expect(windows[0].loadFile).toHaveBeenCalledWith('/app/electron/slice-host.html',{query:{sliceId:'left'}});
+    expect(windows[0].loadURL).not.toHaveBeenCalled();
+    expect(windows[0].options.webPreferences.webgl).toBe(false);
     expect(windows[0].options).toMatchObject({transparent:true,width:1080,height:1920,x:1920});
     expect(attachLayer).toHaveBeenCalledWith('left',windows[0]);
     expect(sliceWindows.get('left')).toBe(windows[0]);
@@ -110,6 +116,49 @@ describe('native Screen output window routing',()=>{
     expect(windows[0].destroy).toHaveBeenCalled();
     expect(windows[0].loadFile).not.toHaveBeenCalled();
     expect(sliceWindows.size).toBe(0);
+  });
+});
+
+describe('Screen display resolution and batch open', () => {
+  it('refuses a Screen whose display is not connected instead of covering the primary display', async () => {
+    const h = harness('darwin');
+    const result = await h.openScreen('left', 99);
+    expect(result).toMatchObject({ ok: false, error: 'Display not connected' });
+    expect(h.windows).toHaveLength(0);
+    // Not even the core is asked: nothing would open.
+    expect(h.broker.invoke).not.toHaveBeenCalled();
+    expect((await h.openScreen('left', null)).ok).toBe(false);
+    expect(h.windows).toHaveLength(0);
+  });
+
+  it('opens every Screen of a batch with one core probe', async () => {
+    const h = harness('win32');
+    const reply = await h.openScreens([
+      { sliceId: 'left', displayId: 5 },
+      { sliceId: 'right', displayId: 6 },
+      { sliceId: 'left', displayId: 6 },
+      { sliceId: 'gone', displayId: 42 },
+    ]);
+    expect(h.broker.invoke).toHaveBeenCalledTimes(1);
+    expect(reply.ok).toBe(false);
+    expect(reply.results.map((r: any) => [r.sliceId, r.ok])).toEqual([['left', true], ['right', true], ['gone', false]]);
+    expect(reply.results[2].error).toBe('Display not connected');
+    expect(h.windows.map(w => w.options.x)).toEqual([1920, 3000]);
+    expect([...h.sliceWindows.keys()]).toEqual(['left', 'right']);
+  });
+
+  it('reports a batch the core cannot present without opening anything', async () => {
+    const h = harness('darwin', { available: false });
+    const reply = await h.openScreens([{ sliceId: 'left', displayId: 5 }, { sliceId: 'right', displayId: 6 }]);
+    expect(reply.ok).toBe(false);
+    expect(reply.results.every((r: any) => !r.ok)).toBe(true);
+    expect(h.windows).toHaveLength(0);
+  });
+
+  it('answers an empty batch without asking the core', async () => {
+    const h = harness('darwin');
+    expect(await h.openScreens([])).toEqual({ ok: true, results: [] });
+    expect(h.broker.invoke).not.toHaveBeenCalled();
   });
 });
 

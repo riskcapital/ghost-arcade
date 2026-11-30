@@ -70,6 +70,42 @@ it('keeps presenting each new frame with an addon that has no native pump', asyn
   expect(h.addon.monitorSetSharedTexture).toHaveBeenCalledTimes(2);
 });
 
+it('binds a Screen that just opened on the core\'s first frame, not at the next steady tick', async () => {
+  // macOS: the steady pump only looks every 250 ms. A Screen that has just
+  // opened is looked for at frame rate until the core has drawn it.
+  const addon: Record<string, any> = { monitorSetIOSurface: vi.fn(() => true) };
+  const states: any[] = [
+    { available: true, slices: [] },
+    { available: true, slices: [] },
+    { available: true, slices: [{ id: 's1', handle: 42, width: 3840, height: 2160, frame: 1 }] },
+  ];
+  const invoke = vi.fn(async () => states.shift() ?? { available: true, slices: [{ id: 's1', handle: 42, width: 3840, height: 2160, frame: 2 }] });
+  const timers: Array<{ fn: () => Promise<void>; ms: number }> = [];
+  const intervals: number[] = [];
+  const context: Record<string, any> = {
+    isWin: false, isMac: true, Number, String, Array, Date, console: { log() {}, warn() {} },
+    nativePreviewAddon: addon, loadNativePreviewAddon: () => addon,
+    nativeRendererBroker: { invoke },
+    sliceNativeAttached: new Set(['s1']), sliceNativeLastBinding: new Map(),
+    sliceNativePump: null, sliceNativePumpInFlight: false,
+    sliceMonitorName: (id: string) => `slice:${id}`,
+    setInterval: (_fn: () => void, ms: number) => { intervals.push(ms); return { unref() {} }; },
+    clearInterval() {},
+    setTimeout: (fn: () => Promise<void>, ms: number) => { timers.push({ fn, ms }); return timers.length; },
+    clearTimeout() {},
+  };
+  vm.runInNewContext(`${pump}\nstartSliceNativePump();\nkickSliceNativePump();`, context);
+  expect(intervals[0]).toBe(250);
+  // Runs at once, then again each frame while the Screen is unbound.
+  expect(timers[0]!.ms).toBe(0);
+  let runs = 0;
+  while (timers.length && runs < 10) { await timers.shift()!.fn(); runs++; }
+  expect(addon.monitorSetIOSurface.mock.calls).toEqual([['slice:s1', 42, 3840, 2160, false]]);
+  // Bound on the third look (the first with a frame); then it stops.
+  expect(runs).toBe(3);
+  expect(timers).toHaveLength(0);
+});
+
 // Attaching a Screen's presenter. The Windows presenter places its window in
 // physical pixels, while Electron sizes the Screen window in DIPs.
 const attach = main.slice(main.indexOf('function sliceNativeLayerRect'), main.indexOf('/** Linux: hand the Screen window'));
@@ -93,6 +129,7 @@ async function attachHarness(platform: 'win32' | 'darwin', scaleFactor: number) 
     sliceWindows: new Map([['s1', win]]),
     sliceMonitorName: (id: string) => `slice:${id}`,
     startSliceNativePump: vi.fn(),
+    kickSliceNativePump: vi.fn(),
   };
   vm.runInNewContext(attach, context);
   return { addon, win, context };
