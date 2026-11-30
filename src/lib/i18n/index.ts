@@ -15,6 +15,7 @@
  */
 import { writable, get } from 'svelte/store';
 import './translated.css';
+import { DROSTIC_WORDS, IS_DROSTIC } from '../brand';
 
 export interface UiLanguage { code: string; name: string; english: string; beta?: boolean }
 
@@ -237,7 +238,16 @@ async function apply(code: string): Promise<void> {
   patterns = [];
   cache = new Map();
   document.documentElement.lang = code;
-  if (code === 'en') return;
+  if (code === 'en') {
+    // Drostic's own words for the shared interface (src/lib/brand.ts).
+    if (!IS_DROSTIC) return;
+    dictionary = DROSTIC_WORDS;
+    patterns = buildPatterns(DROSTIC_WORDS);
+    active = true;
+    swapTree(document.body);
+    observe();
+    return;
+  }
   const load = packs[`./locales/${code}.json`];
   if (!load) return;
   try {

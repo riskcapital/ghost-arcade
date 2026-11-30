@@ -18,8 +18,11 @@ import './lib/theming/studio-skin.css';
 // The design system's tokens and shared primitives. See src/lib/theming/system.css.
 import './lib/theming/system.css';
 import { installRangeProgressSync } from './lib/theming/rangeProgress';
+import { BRAND } from './lib/brand';
 
 installRangeProgressSync();
+// The window's name: Ghost Arcade Pro, or Drostic (src/lib/brand.ts).
+document.title = BRAND.name;
 
 // Patch THREE.Texture.toJSON before anything else — any tree walker that
 // serializes a live texture would otherwise log "Unable to serialize Texture"

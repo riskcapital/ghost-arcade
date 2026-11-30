@@ -85,6 +85,8 @@
   import DeckEditor from './lib/components/presenter/DeckEditor.svelte';
   import DeckPresentMode from './lib/components/presenter/DeckPresentMode.svelte';
   import { deckRemotePhone, deckRemoteState, runDeckRemoteCommand, runDeckRemoteInk } from './lib/presenter/deckRemote';
+  import { addDeckLayer, deckEditorLayerId, deckEditorStartWithTemplates } from './lib/presenter/deckLayer';
+  import { IS_DROSTIC } from './lib/brand';
   import SurfaceLinkModal from './lib/components/SurfaceLinkModal.svelte';
   import { pickSongForShow } from './lib/show/showFromAudio';
   import SettingsPanel from './lib/components/SettingsPanel.svelte';
@@ -2152,6 +2154,14 @@
     setFluxRegionsSource(() => fluxRegionsFor(get(vjClipLauncher), get(project).layers));
     const stopInterfaceScale = startInterfaceScale();
     const stopTranslation = startTranslation();
+    // Drostic opens into a presentation: with nothing in the project once
+    // start-up has settled (a restored or opened project has its layers by
+    // then), it starts a new deck and shows the templates.
+    const drosticStart = IS_DROSTIC ? setTimeout(() => {
+      if (!appMounted || get(project).layers.length || get(deckEditorLayerId)) return;
+      const id = addDeckLayer();
+      if (id) { deckEditorStartWithTemplates.set(true); deckEditorLayerId.set(id); }
+    }, 1500) : null;
     // Scans received from a phone in earlier sessions (Media Library, Scan tab).
     void loadPhoneScanLibrary();
     // Sim windows report where they settle so the assignment follows a drag.
@@ -3046,6 +3056,7 @@
       restorePrompts();
       stopInterfaceScale();
       stopTranslation();
+      if (drosticStart) clearTimeout(drosticStart);
       setShowTransitionSink(null);
       compositionTransition.clear();
       unsubscribeSettings();
