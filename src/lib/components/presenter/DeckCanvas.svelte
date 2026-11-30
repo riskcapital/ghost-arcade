@@ -30,6 +30,10 @@
 
   let frame = $state<HTMLIFrameElement | null>(null);
   let box = $state<HTMLDivElement | null>(null);
+  // The pointer is captured by the editing layer itself. Captured by the box
+  // around it, the release went to the box, the drag never ended, and the
+  // element went on following the mouse.
+  let overlay = $state<HTMLDivElement | null>(null);
   let W = $state(1);
   let H = $state(1);
   let availW = $state(800);
@@ -100,6 +104,22 @@
 
   const slide = $derived(deck.slides[Math.min(slideIndex, deck.slides.length - 1)]);
   const selected = $derived(slide?.elements.find((e) => e.id === selectedId) ?? null);
+  // More than one: Shift-click or a box dragged over the slide adds to the
+  // selection. The first is the one the side panel shows; all of them move,
+  // line up and go together.
+  let extra = $state<string[]>([]);
+  const group = $derived.by(() => {
+    if (!slide || !selectedId) return [] as DeckElement[];
+    const ids = [selectedId, ...extra.filter((id) => id !== selectedId)];
+    return ids.map((id) => slide!.elements.find((e) => e.id === id)).filter((e): e is DeckElement => !!e);
+  });
+  let lastSlide = -1;
+  $effect(() => {
+    // Another slide, or nothing selected: just the one again.
+    if (slideIndex !== lastSlide) { lastSlide = slideIndex; extra = []; }
+    if (!selectedId && extra.length) extra = [];
+  });
+  let marquee = $state<{ from: { x: number; y: number }; to: { x: number; y: number }; add: boolean } | null>(null);
   let hoverId = $state<string | null>(null);
 
   // ── Talking to the frame ──────────────────────────────────────────────
@@ -196,13 +216,14 @@
 
   type Handle = 'move' | 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
   const HANDLES: Handle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
-  let drag: { mode: Handle; id: string; start: DeckRect; from: { x: number; y: number }; moved: boolean } | null = null;
+  let drag: { mode: Handle; id: string; start: DeckRect; from: { x: number; y: number }; moved: boolean; others: { id: string; start: DeckRect }[] } | null = null;
   let guides = $state<{ x: number[]; y: number[] }>({ x: [], y: [] });
 
   // The stage's screens, drawn over a deck shown on more than one.
   const screens = $derived(isMultiScreen(deck) ? deckStage(deck).screens : []);
 
-  function snapLines(exclude: string) {
+  function snapLines(exclude: string | Set<string>) {
+    const skip = typeof exclude === 'string' ? new Set([exclude]) : exclude;
     const xs = [0, 0.08, 0.5, 0.92, 1];
     const ys = [0, 0.08, 0.5, 0.92, 1];
     // Each screen's edges, margins and middle.
@@ -214,7 +235,7 @@
       ys.push(r.y, r.y + my, r.y + r.h / 2, r.y + r.h - my, r.y + r.h);
     }
     for (const e of slide?.elements ?? []) {
-      if (e.id === exclude) continue;
+      if (skip.has(e.id)) continue;
       xs.push(e.rect.x, e.rect.x + e.rect.w / 2, e.rect.x + e.rect.w);
       ys.push(e.rect.y, e.rect.y + e.rect.h / 2, e.rect.y + e.rect.h);
     }
@@ -247,8 +268,30 @@
       }
       lastPress = { id: under?.id ?? '', at: now };
     }
+    // Shift-click adds an element to the selection, or takes it out.
+    if (!handle && e.shiftKey) {
+      const top = hit(p);
+      if (top) {
+        if (top.id === selectedId) { selectedId = extra[0] ?? null; extra = extra.slice(1); }
+        else if (extra.includes(top.id)) extra = extra.filter((id) => id !== top.id);
+        else if (!selectedId) selectedId = top.id;
+        else extra = [...extra, top.id];
+        e.preventDefault();
+        return;
+      }
+    }
+    // A press on empty slide starts a box: what it takes in is selected.
+    const inGroup = (x: DeckElement | null) => !!x && group.length > 1 && group.some((g) => g.id === x.id);
+    if (!handle && !hit(p)) {
+      marquee = { from: p, to: p, add: e.shiftKey };
+      if (!e.shiftKey) { selectedId = null; extra = []; }
+      try { overlay?.setPointerCapture(e.pointerId); } catch { /* moves still arrive over the slide */ }
+      e.preventDefault();
+      return;
+    }
     let el: DeckElement | null = null;
     if (handle && selected) el = selected;
+    else if (inGroup(hit(p))) el = hit(p);
     else {
       // The selected element keeps the press (so it can be dragged out from
       // under others), unless something smaller sits on top where it was pressed.
@@ -257,16 +300,20 @@
       const area = (x: DeckElement) => x.rect.w * x.rect.h;
       el = inSelected && (!top || top.id === selected!.id || area(top) >= area(selected!)) ? selected : top;
       selectedId = el?.id ?? null;
+      extra = [];
     }
     if (!el) return;
-    drag = { mode: handle ?? 'move', id: el.id, start: { ...el.rect }, from: p, moved: false };
-    try { box.setPointerCapture(e.pointerId); } catch { /* moves still arrive over the slide */ }
+    const moving = (handle ?? 'move') === 'move';
+    const others = moving ? group.filter((g) => g.id !== el!.id).map((g) => ({ id: g.id, start: { ...g.rect } })) : [];
+    drag = { mode: handle ?? 'move', id: el.id, start: { ...el.rect }, from: p, moved: false, others };
+    try { overlay?.setPointerCapture(e.pointerId); } catch { /* moves still arrive over the slide */ }
     e.preventDefault();
   }
 
   function onPointerMove(e: PointerEvent) {
     if (!box) return;
     const p = pointNorm(e);
+    if (marquee) { marquee = { ...marquee, to: p }; return; }
     if (!drag) { hoverId = hit(p)?.id ?? null; return; }
     const el = slide?.elements.find((x) => x.id === drag!.id);
     if (!el) return;
@@ -275,7 +322,7 @@
     if (!drag.moved && Math.abs(dx) * W < 3 && Math.abs(dy) * H < 3) return;
     drag.moved = true;
     const s = drag.start;
-    const { xs, ys } = snapLines(el.id);
+    const { xs, ys } = snapLines(new Set([el.id, ...drag.others.map((o) => o.id)]));
     const tx = 6 / W, ty = 6 / H;
     const gx: number[] = [], gy: number[] = [];
     let r = { ...s };
@@ -319,15 +366,72 @@
     el.rect = r;
     guides = { x: gx, y: gy };
     post({ ghostDeckRect: { id: el.id, rect: r } });
+    // The rest of the selection moves by as much.
+    const mx = r.x - s.x, my = r.y - s.y;
+    for (const o of drag.others) {
+      const other = slide?.elements.find((x) => x.id === o.id);
+      if (!other) continue;
+      other.rect = { ...o.start, x: o.start.x + mx, y: o.start.y + my };
+      post({ ghostDeckRect: { id: other.id, rect: other.rect } });
+    }
   }
 
   function onPointerUp(e: PointerEvent) {
+    if (marquee) {
+      const m = marquee;
+      marquee = null;
+      try { overlay?.releasePointerCapture(e.pointerId); } catch { /* already released */ }
+      const x0 = Math.min(m.from.x, m.to.x), x1 = Math.max(m.from.x, m.to.x);
+      const y0 = Math.min(m.from.y, m.to.y), y1 = Math.max(m.from.y, m.to.y);
+      if (x1 - x0 < 0.005 && y1 - y0 < 0.005) return;
+      // What the box touches.
+      const taken = (slide?.elements ?? []).filter((el) => el.rect.x < x1 && el.rect.x + el.rect.w > x0 && el.rect.y < y1 && el.rect.y + el.rect.h > y0).map((el) => el.id);
+      const ids = m.add ? [...new Set([...group.map((g) => g.id), ...taken])] : taken;
+      selectedId = ids[0] ?? null;
+      extra = ids.slice(1);
+      return;
+    }
     if (!drag) return;
     const moved = drag.moved;
     drag = null;
     guides = { x: [], y: [] };
-    try { box?.releasePointerCapture(e.pointerId); } catch { /* already released */ }
+    try { overlay?.releasePointerCapture(e.pointerId); } catch { /* already released */ }
     if (moved) onchange();
+  }
+
+  // ── Lining up a selection ─────────────────────────────────────────────
+  type Align = 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom';
+  function alignGroup(how: Align) {
+    if (group.length < 2) return;
+    const x0 = Math.min(...group.map((g) => g.rect.x)), x1 = Math.max(...group.map((g) => g.rect.x + g.rect.w));
+    const y0 = Math.min(...group.map((g) => g.rect.y)), y1 = Math.max(...group.map((g) => g.rect.y + g.rect.h));
+    for (const g of group) {
+      const r = { ...g.rect };
+      if (how === 'left') r.x = x0;
+      if (how === 'right') r.x = x1 - r.w;
+      if (how === 'center') r.x = (x0 + x1) / 2 - r.w / 2;
+      if (how === 'top') r.y = y0;
+      if (how === 'bottom') r.y = y1 - r.h;
+      if (how === 'middle') r.y = (y0 + y1) / 2 - r.h / 2;
+      g.rect = r;
+    }
+    onchange();
+  }
+  /** Equal space between them, the outer two staying where they are. */
+  function spreadGroup(across: boolean) {
+    if (group.length < 3) return;
+    const key = across ? 'x' : 'y';
+    const size = across ? 'w' : 'h';
+    const list = group.slice().sort((a, b) => a.rect[key] - b.rect[key]);
+    const start = list[0].rect[key];
+    const end = Math.max(...list.map((g) => g.rect[key] + g.rect[size]));
+    const gap = (end - start - list.reduce((n, g) => n + g.rect[size], 0)) / (list.length - 1);
+    let at = start;
+    for (const g of list) {
+      g.rect = { ...g.rect, [key]: at };
+      at += g.rect[size] + gap;
+    }
+    onchange();
   }
 
   // ── Typing on the slide ───────────────────────────────────────────────
@@ -385,20 +489,30 @@
       e.preventDefault();
       return;
     }
+    if (mod && e.key.toLowerCase() === 'a') {
+      selectedId = slide.elements[0]?.id ?? null;
+      extra = slide.elements.slice(1).map((x) => x.id);
+      e.preventDefault();
+      return;
+    }
     if (!selected) return;
     if (e.key === 'Delete' || e.key === 'Backspace') {
-      slide.elements = slide.elements.filter((x) => x.id !== selected.id);
+      const gone = new Set(group.map((g) => g.id));
+      slide.elements = slide.elements.filter((x) => !gone.has(x.id));
       selectedId = null;
+      extra = [];
       onchange();
       e.preventDefault();
     } else if (e.key.startsWith('Arrow')) {
       const step = e.shiftKey ? 0.025 : 0.005;
-      const r = { ...selected.rect };
-      if (e.key === 'ArrowLeft') r.x -= step;
-      if (e.key === 'ArrowRight') r.x += step;
-      if (e.key === 'ArrowUp') r.y -= step;
-      if (e.key === 'ArrowDown') r.y += step;
-      selected.rect = r;
+      for (const g of group) {
+        const r = { ...g.rect };
+        if (e.key === 'ArrowLeft') r.x -= step;
+        if (e.key === 'ArrowRight') r.x += step;
+        if (e.key === 'ArrowUp') r.y -= step;
+        if (e.key === 'ArrowDown') r.y += step;
+        g.rect = r;
+      }
       onchange();
       e.preventDefault();
     } else if (mod && e.key.toLowerCase() === 'd') {
@@ -419,7 +533,7 @@
 
   function label(el: DeckElement): string {
     if (el.kind === 'text') return el.role === 'bullets' ? 'Bullets' : el.role[0].toUpperCase() + el.role.slice(1);
-    return el.kind === 'kpi' ? 'Number' : el.kind === 'image' ? 'Picture' : 'Chart';
+    return el.kind === 'kpi' ? 'Number' : el.kind === 'image' ? 'Picture' : el.kind === 'live' ? 'Live' : el.kind === 'poll' ? 'Poll' : 'Chart';
   }
 </script>
 
@@ -447,7 +561,7 @@
         </div>
       {/each}
     {/if}
-    <div class="overlay" role="application" aria-label="Slide editor"
+    <div class="overlay" bind:this={overlay} role="application" aria-label="Slide editor"
       onpointerdown={onPointerDown} onpointermove={onPointerMove} onpointerup={onPointerUp} onpointerleave={() => (hoverId = null)} onpointercancel={onPointerUp}>
       {#if slide}
         {#each slide.elements as el (el.id)}
@@ -456,9 +570,15 @@
           {/if}
         {/each}
       {/if}
+      {#each group.slice(1) as g (g.id)}
+        <div class="sel other" style="left:{g.rect.x * 100}%;top:{g.rect.y * 100}%;width:{g.rect.w * 100}%;height:{g.rect.h * 100}%"></div>
+      {/each}
+      {#if marquee}
+        <div class="marquee" style="left:{Math.min(marquee.from.x, marquee.to.x) * 100}%;top:{Math.min(marquee.from.y, marquee.to.y) * 100}%;width:{Math.abs(marquee.to.x - marquee.from.x) * 100}%;height:{Math.abs(marquee.to.y - marquee.from.y) * 100}%"></div>
+      {/if}
       {#if selected && !editing}
         <div class="sel" style="left:{selected.rect.x * 100}%;top:{selected.rect.y * 100}%;width:{selected.rect.w * 100}%;height:{selected.rect.h * 100}%">
-          <span class="tag">{label(selected)}{selected.build > 0 ? ` · click ${selected.build}` : ''}</span>
+          <span class="tag">{group.length > 1 ? `${group.length} selected` : `${label(selected)}${selected.build > 0 ? ` · click ${selected.build}` : ''}`}</span>
           {#each HANDLES as h}<i class="h h-{h}" data-handle={h}></i>{/each}
         </div>
       {/if}
@@ -474,6 +594,19 @@
   </div>
 </div>
 <div class="zoom-bar" role="toolbar" aria-label="Zoom">
+  {#if group.length > 1}
+    <span class="line-up" role="group" aria-label="Line up">
+      <button onclick={() => alignGroup('left')} title="Line up left edges" aria-label="Line up left edges"><svg viewBox="0 0 16 16"><path d="M2 1v14M4 4h8M4 10h5" /></svg></button>
+      <button onclick={() => alignGroup('center')} title="Line up centers" aria-label="Line up centers"><svg viewBox="0 0 16 16"><path d="M8 1v14M3 4h10M5 10h6" /></svg></button>
+      <button onclick={() => alignGroup('right')} title="Line up right edges" aria-label="Line up right edges"><svg viewBox="0 0 16 16"><path d="M14 1v14M4 4h8M7 10h5" /></svg></button>
+      <button onclick={() => alignGroup('top')} title="Line up tops" aria-label="Line up tops"><svg viewBox="0 0 16 16"><path d="M1 2h14M4 4v8M10 4v5" /></svg></button>
+      <button onclick={() => alignGroup('middle')} title="Line up middles" aria-label="Line up middles"><svg viewBox="0 0 16 16"><path d="M1 8h14M4 3v10M10 5v6" /></svg></button>
+      <button onclick={() => alignGroup('bottom')} title="Line up bottoms" aria-label="Line up bottoms"><svg viewBox="0 0 16 16"><path d="M1 14h14M4 4v8M10 7v5" /></svg></button>
+      <button onclick={() => spreadGroup(true)} disabled={group.length < 3} title="Equal space across" aria-label="Equal space across"><svg viewBox="0 0 16 16"><path d="M1 2v12M15 2v12M5 5v6M11 5v6" /></svg></button>
+      <button onclick={() => spreadGroup(false)} disabled={group.length < 3} title="Equal space down" aria-label="Equal space down"><svg viewBox="0 0 16 16"><path d="M2 1h12M2 15h12M5 5h6M5 11h6" /></svg></button>
+    </span>
+    <span class="zoom-sep"></span>
+  {/if}
   {#if screens.length}
     <button class:on={zoom === 1} onclick={() => zoomTo(null, null)}>All screens</button>
     {#each screens as sc (sc.id)}
@@ -527,6 +660,11 @@
   .zoom-bar button.on { color: var(--ga-ink-0, #f2ede4); border-color: var(--ga-icon, #5278ff); }
   .zoom-bar button:disabled { opacity: 0.4; cursor: default; }
   .zoom-pct { min-width: 44px; text-align: center; color: var(--ga-ink-2, #89857e); font-variant-numeric: tabular-nums; }
+  .sel.other { outline-style: dashed; cursor: move; }
+  .marquee { position: absolute; border: 1px solid var(--ga-icon, #5278ff); background: rgba(82, 120, 255, 0.08); pointer-events: none; }
+  .line-up { display: inline-flex; gap: 2px; }
+  .line-up button { padding: 3px 5px; line-height: 0; }
+  .line-up svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; }
   .zoom-sep { width: 1px; height: 14px; margin: 0 6px; background: var(--ga-line-2, rgba(245, 236, 222, 0.13)); }
   .guide.v { top: 0; bottom: 0; width: 1px; }
   .guide.hz { left: 0; right: 0; height: 1px; }
