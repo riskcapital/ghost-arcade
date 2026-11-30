@@ -9,6 +9,8 @@
   import { markField, markForKey } from '../../presenter/deckRich';
   import { parseTableText, tableText as rowsAsText } from '../../presenter/deckTable';
   import type { DeckShapeType } from '../../presenter/deckTypes';
+  import DeckIconPicker from './DeckIconPicker.svelte';
+  import type { DeckIconEntry } from '../../presenter/deckIcons';
 
   interface Props {
     deck: PresentationDeck;
@@ -31,7 +33,7 @@
   const CHARTS = [['column', 'Columns'], ['bar', 'Bars'], ['line', 'Line'], ['area', 'Area'], ['donut', 'Donut'], ['progress', 'Progress']];
   const MOTIONS = [['none', 'Still'], ['drift', 'Drift'], ['push-in', 'Push in'], ['pull-out', 'Pull out']];
 
-  const title = $derived(element.kind === 'kpi' ? 'Number' : element.kind === 'image' ? 'Picture' : element.kind === 'chart' ? 'Chart' : element.kind === 'live' ? 'Live' : element.kind === 'poll' ? 'Poll' : element.kind === 'shape' ? 'Shape' : element.kind === 'video' ? 'Video' : element.kind === 'table' ? 'Table' : 'Text');
+  const title = $derived(element.kind === 'kpi' ? 'Number' : element.kind === 'image' ? 'Picture' : element.kind === 'chart' ? 'Chart' : element.kind === 'live' ? 'Live' : element.kind === 'poll' ? 'Poll' : element.kind === 'shape' ? 'Shape' : element.kind === 'video' ? 'Video' : element.kind === 'table' ? 'Table' : element.kind === 'icon' ? 'Icon' : 'Text');
   // The layers a live window can show, kept current as layers come and go.
   const liveChoices = $derived.by(() => { void $project.layers; return liveLayerChoices(); });
   const liveMissing = $derived(element.kind === 'live' && !!element.layerId && !liveChoices.some((c) => c.id === (element as { layerId: string }).layerId));
@@ -98,6 +100,21 @@
       onchange();
     } catch (e) { pictureError = e instanceof Error ? e.message : String(e); }
   }
+  // ── Icons ──
+  let changingIcon = $state(false);
+  function swapIcon(icon: DeckIconEntry) {
+    changingIcon = false;
+    if (element.kind !== 'icon') return;
+    element.name = icon.name;
+    element.nodes = icon.nodes;
+    onchange();
+  }
+  function setIconPaint(which: 'color' | 'badgeColor', id: string) {
+    if (element.kind !== 'icon') return;
+    element[which] = id;
+    onchange();
+  }
+
   // ── Tables ──
   // Edited as text: what is typed is kept as typed until it is left, so the
   // spaces around "|" don't jump about while typing.
@@ -223,6 +240,32 @@
     <label class="dk-stack"><span>Label</span><input bind:value={element.label} oninput={onchange} /></label>
     <label class="dk-stack"><span>Change</span><input bind:value={element.delta} oninput={onchange} placeholder="+28% on last year" /></label>
     <label class="dk-check"><input type="checkbox" bind:checked={element.countUp} onchange={onchange} /> Count up when it appears</label>
+  {:else if element.kind === 'icon'}
+    <div class="dk-row icon-row">
+      <span class="vid-name" translate="no">{element.name.replace(/-/g, ' ')}</span>
+      <span class="tb-anchor">
+        <button class="dk-btn" onclick={() => (changingIcon = !changingIcon)}>Change icon…</button>
+        {#if changingIcon}<DeckIconPicker onpick={swapIcon} onclose={() => (changingIcon = false)} />{/if}
+      </span>
+    </div>
+    <div class="dk-field"><span>Color</span>
+      <span class="paints">
+        {#each PAINTS.filter(([id]) => id !== 'none') as [id, name]}<button class="paint" class:on={element.color === id} title={name} aria-label={name} style={swatch(id)} onclick={() => setIconPaint('color', id)}></button>{/each}
+        <input type="color" title="Another color" aria-label="Another icon color" value={element.color.startsWith('#') ? element.color : '#ffffff'} oninput={(e) => setIconPaint('color', (e.target as HTMLInputElement).value)} />
+      </span>
+    </div>
+    <label class="dk-field"><span>Thickness</span><input type="range" min="0.5" max="3.5" step="0.25" bind:value={element.strokeWidth} oninput={onchange} /></label>
+    <label class="dk-field"><span>Behind it</span>
+      <select bind:value={element.badge} onchange={onchange}><option value="none">Nothing</option><option value="circle">A circle</option><option value="square">A rounded square</option></select>
+    </label>
+    {#if element.badge !== 'none'}
+      <div class="dk-field"><span>Its color</span>
+        <span class="paints">
+          {#each PAINTS.filter(([id]) => id !== 'none') as [id, name]}<button class="paint" class:on={element.badgeColor === id} title={name} aria-label={name} style={swatch(id)} onclick={() => setIconPaint('badgeColor', id)}></button>{/each}
+          <input type="color" title="Another color" aria-label="Another color behind the icon" value={element.badgeColor.startsWith('#') ? element.badgeColor : '#5278ff'} oninput={(e) => setIconPaint('badgeColor', (e.target as HTMLInputElement).value)} />
+        </span>
+      </div>
+    {/if}
   {:else if element.kind === 'table'}
     <label class="dk-stack"><span>Rows: one per line, cells split by |</span>
       <textarea class="table" rows={Math.min(12, Math.max(4, element.rows.length + 1))} spellcheck="false" value={tableValue}
@@ -425,6 +468,9 @@
 <style>
   .pic { aspect-ratio: 16 / 9; margin: 0 0 8px; background: #111 center / cover no-repeat; border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13)); border-radius: var(--ga-r-hard, 5px); }
   .table { font-family: var(--ga-font-mono, 'Geist Mono', monospace); font-size: 11.5px; white-space: pre; overflow-x: auto; }
+  .icon-row { align-items: center; justify-content: space-between; }
+  .tb-anchor { position: relative; }
+  .tb-anchor :global(.ip) { left: auto; right: 0; }
   .vid-name { margin: 0 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ga-ink-0, #f2ede4); }
   .paints { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
   .paint { width: 18px; height: 18px; padding: 0; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 50%; cursor: pointer; }

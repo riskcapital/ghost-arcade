@@ -17,6 +17,7 @@ import { projectAspect } from './deckLayer';
 import { newDeckId, type DeckStageShapeId, type PresentationDeck } from './deckTypes';
 import { STAGE_SHAPES, applyStage, deckStage, screensInOrder } from './deckStage';
 import { project } from '../stores/layers';
+import { fillIconDrawings, iconsByName } from './deckIcons';
 
 export const DECK_MCP_TOOL_NAMES = [
   'get_deck_format',
@@ -48,7 +49,7 @@ function deckFor(layerId: unknown) {
 function compactDeck(deck: PresentationDeck): unknown {
   return {
     ...deck,
-    slides: deck.slides.map((s) => ({ ...s, elements: s.elements.map((e) => (e.kind === 'image' ? { ...e, src: '(picture)' } : e)) })),
+    slides: deck.slides.map((s) => ({ ...s, elements: s.elements.map((e) => iconsByName(e.kind === 'image' ? { ...e, src: '(picture)' } : e)) })),
     ...(deck.dataSources ? {
       dataSources: deck.dataSources.map((d) => ({
         id: d.id,
@@ -69,7 +70,7 @@ export function isDeckMcpTool(name: string): boolean {
   return (DECK_MCP_TOOL_NAMES as readonly string[]).includes(name);
 }
 
-export function executeDeckMcpTool(name: string, input: Record<string, unknown>): DeckToolResult {
+export async function executeDeckMcpTool(name: string, input: Record<string, unknown>): Promise<DeckToolResult> {
   switch (name) {
     case 'get_deck_format':
       return { text: DECK_FORMAT_GUIDE };
@@ -167,7 +168,7 @@ ${DECK_SHADERS[1].code}` };
       if (!layerId) return fail('A layer could not be added.');
       if (template && input.deck === undefined) return { text: `Created deck layer ${layerId} from the ${template.name} template.` };
       if (input.deck === undefined) return { text: `Created deck layer ${layerId} with a starter deck.` };
-      const { deck, problems } = normalizeDeck(input.deck);
+      const { deck, problems } = normalizeDeck(await fillIconDrawings(input.deck, null));
       setLayerDeck(layerId, deck);
       return { text: `Created deck layer ${layerId}: ${deck.slides.length} slides.${fixed(problems)}` };
     }
@@ -176,7 +177,7 @@ ${DECK_SHADERS[1].code}` };
       const found = deckFor(input.layerId);
       if (!found) return fail('No deck on that layer. Call list_decks for the ids.');
       // Pictures sent back as "(picture)" and the imported tables are kept.
-      const { deck, problems } = normalizeDeck(restorePictures(input.deck, found.deck));
+      const { deck, problems } = normalizeDeck(await fillIconDrawings(restorePictures(input.deck, found.deck), found.deck));
       if (found.deck.dataSources && !deck.dataSources) deck.dataSources = found.deck.dataSources;
       setLayerDeck(found.layer.id, deck);
       return { text: `Wrote ${deck.slides.length} slides.${fixed(problems.filter((p) => !/dataSources/i.test(p)))}` };

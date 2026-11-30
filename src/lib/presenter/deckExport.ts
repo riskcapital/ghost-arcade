@@ -15,6 +15,7 @@
 import { buildDeckPage } from './deckPage';
 import { richRuns } from './deckRich';
 import { isNumberCell, numericColumns } from './deckTable';
+import { iconSvgFile } from './deckIcons';
 import { deckSteps } from './deckSteps';
 import { DECK_TEXT_SIZES, type DeckElement, type DeckFont, type PresentationDeck } from './deckTypes';
 
@@ -181,6 +182,21 @@ export async function deckPowerPoint(deck: PresentationDeck, options: PowerPoint
       if (el.label) parts.push({ text: el.label, options: { fontSize: pt(3.2), bold: false, color: muted, fontFace: body, breakLine: true } });
       if (el.delta) parts.push({ text: el.delta, options: { fontSize: pt(2.8), bold: true, color: accent, fontFace: body, breakLine: true } });
       s.addText(parts, { ...box(el), align: el.align, valign: 'middle', margin: 0 });
+    } else if (el.kind === 'icon') {
+      const paint = (name: string) => name === 'none' ? null : name === 'accent' ? accent : name === 'accent2' ? accent2 : name === 'ink' ? ink : name === 'muted' ? muted : hex(name, accent);
+      const b = box(el);
+      // Square, in the middle of its box, as on the slide.
+      const side = Math.min(b.w, b.h);
+      const sq = { x: b.x + (b.w - side) / 2, y: b.y + (b.h - side) / 2, w: side, h: side };
+      let icon = sq;
+      if (el.badge !== 'none') {
+        const fill = paint(el.badgeColor);
+        s.addShape(el.badge === 'circle' ? pptx.ShapeType.ellipse : pptx.ShapeType.roundRect, { ...sq, fill: fill ? { color: fill } : { type: 'none' }, line: { type: 'none' }, ...(el.badge === 'square' ? { rectRadius: 0.22 } : {}) });
+        const inner = side * 0.58;
+        icon = { x: sq.x + (side - inner) / 2, y: sq.y + (side - inner) / 2, w: inner, h: inner };
+      }
+      const svg = iconSvgFile(el.nodes, `#${paint(el.color) ?? ink}`, el.strokeWidth);
+      s.addImage({ data: `data:image/svg+xml;base64,${btoa(svg)}`, ...icon });
     } else if (el.kind === 'table') {
       const size = pt(el.size ?? 2.6);
       const lineColor = muted;

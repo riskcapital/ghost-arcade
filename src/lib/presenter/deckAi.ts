@@ -14,6 +14,7 @@ import { BACKDROP_SHADER_GUIDE, DECK_SHADERS, checkBackdropShader } from './deck
 import { DECK_FONTS } from './deckFonts';
 import { PLACEHOLDER_IMAGE } from './deckLayouts';
 import type { DeckTheme, PresentationDeck } from './deckTypes';
+import { fillIconDrawings, iconsByName } from './deckIcons';
 
 /** The deck format, written for a model. */
 export const DECK_FORMAT_GUIDE = `A deck is JSON:
@@ -30,6 +31,7 @@ Every element has "rect": { "x", "y", "w", "h" } as fractions of the slide (0..1
 Text: { "kind": "text", "role": "title" | "subtitle" | "body" | "bullets" | "quote" | "caption", "text": string, "align": "left" | "center" | "right", "size": optional percent of slide height (title 9, subtitle 4.4, body 3.6, bullets 3.8, quote 6, caption 2.4), "gradient": true for an accent gradient fill on a big title, "revealLines": bullets only, one line per click }. Bullets are one per line ("\\n"). Inside any text, **bold**, *italic* and ==highlight== (the accent color) style a few key words: use them sparingly, for the one number or phrase the audience must remember. "words" and "letters" suit titles and statements.
 Number: { "kind": "kpi", "value": number, "decimals": 0-6, "prefix": "$", "suffix": "M" or "%", "label": string, "delta": "+28% on last year", "countUp": true, "align", "size": optional (18) }.
 Chart: { "kind": "chart", "chartType": "column" | "bar" | "line" | "area" | "donut" | "progress", "labels": [categories], "series": [ { "name", "values": [numbers, one per label] } ], "highlight": index to light up or -1, "showValues": true, "prefix", "suffix", "decimals", "stacked": false, "buildSeries": false }. Use line/area for time, donut for parts of a whole (one series), bar for many or long labels, progress for percentages toward 100.
+Icon: { "kind": "icon", "name": a Lucide icon name (e.g. "rocket", "users", "shield-check", "trending-up", "globe", "lightbulb", "target", "clock", "dollar-sign"), "color": a paint as for shapes (default "accent"), "badge": "none" | "circle" | "square" (a disc behind it), "badgeColor" }. Keep icons square (w and h equal in pixels) and small; one per point in a row of points reads well. Leave "nodes" out: the app draws it.
 Table: { "kind": "table", "rows": [ [cells], … ] (first row the header; up to 8 rows and 6 columns read well), "header": true, "firstColumn": true when the first column names the rows, "striped": false, "lines": "rows" | "grid" | "none", "highlightRow": index of the row to pick out, "buildRows": true to show a row per click }. Use a table for comparisons a chart can't show (features, plans, options); a chart for trends.
 Shape: { "kind": "shape", "shape": "rect" | "rounded" | "ellipse" | "triangle" | "star" | "line" | "arrow", "fill" and "stroke": "accent" | "accent2" | "ink" | "muted" | "none" | "#rrggbb", "strokeWidth": percent of slide height (0.3 outline, 0.5 line), "radius" (rounded corners), "opacity": 0..1, "direction" for lines and arrows: "across" | "down" | "diagonal" | "diagonal-up", "reverse": true to point an arrow back, "text": optional words centered inside, "size": its text size }. Use shapes for simple diagrams (steps in boxes joined by arrows, a process, a before and after), never as decoration.
 Pictures can't be written by a model; leave image layouts' pictures to the person.
@@ -73,7 +75,7 @@ function deckForPrompt(deck: PresentationDeck): unknown {
   return {
     ...deck,
     dataSources: undefined,
-    slides: deck.slides.map((s) => ({ ...s, elements: s.elements.map((e) => (e.kind === 'image' ? { ...e, src: '(picture)' } : e)) })),
+    slides: deck.slides.map((s) => ({ ...s, elements: s.elements.map((e) => iconsByName(e.kind === 'image' ? { ...e, src: '(picture)' } : e)) })),
   };
 }
 
@@ -105,7 +107,7 @@ export async function writeDeckWithAi(brief: string, current: PresentationDeck |
   try {
     const reply = await completeWithAI({ ...options, system: DECK_SYSTEM, prompt: deckAiPrompt(brief, current), maxTokens: 20000 });
     if (reply.truncated) return { ok: false, error: 'The reply was cut off before the deck was finished. Try asking for fewer slides.' };
-    const result = normalizeDeck(restorePictures(deckJsonFromReply(reply.text), current));
+    const result = normalizeDeck(await fillIconDrawings(restorePictures(deckJsonFromReply(reply.text), current), current));
     if (current?.dataSources && !result.deck.dataSources) result.deck.dataSources = current.dataSources;
     return { ok: true, ...result };
   } catch (err) {

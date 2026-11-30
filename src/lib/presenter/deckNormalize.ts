@@ -6,6 +6,7 @@
  */
 import { createSlide } from './deckLayouts';
 import { tidyRows } from './deckTable';
+import { cleanIconNodes } from './deckIcons';
 import { DECK_FONT_IDS } from './deckFonts';
 import { deckShader, lintBackdropShader } from './deckShaders';
 import {
@@ -281,6 +282,23 @@ function element(raw: unknown, problems: string[], where: string, used: Set<stri
       ...(end && end > (start ?? 0) ? { end } : {}),
     };
   }
+  if (raw.kind === 'icon') {
+    const nodes = cleanIconNodes(raw.nodes);
+    if (nodes.length) {
+      return {
+        ...base,
+        kind: 'icon',
+        name: str(raw.name, 'icon', 80),
+        nodes,
+        color: paint(raw.color, 'accent'),
+        strokeWidth: num(raw.strokeWidth, 2, 0.5, 3.5),
+        badge: raw.badge === 'circle' || raw.badge === 'square' ? raw.badge : 'none',
+        badgeColor: paint(raw.badgeColor, 'accent'),
+      };
+    }
+    problems.push(`${where}: an icon with no drawing ("${str(raw.name, '', 40)}" is not an icon in the set), dropped`);
+    return null;
+  }
   if (raw.kind === 'table') {
     const rows = tidyRows(raw.rows);
     if (rows.length) {
@@ -326,7 +344,7 @@ function element(raw: unknown, problems: string[], where: string, used: Set<stri
       frame: raw.frame === true,
     };
   }
-  if (raw.kind !== 'text') problems.push(`${where}: kind "${String(raw.kind)}" is not text, kpi, image, chart, live, poll, shape, video or table; kept as text`);
+  if (raw.kind !== 'text') problems.push(`${where}: kind "${String(raw.kind)}" is not text, kpi, image, chart, live, poll, shape, video, table or icon; kept as text`);
   const role = pick(raw.role, ROLES, 'body');
   const size = raw.size === undefined ? undefined : num(raw.size, 4, 1, 40);
   return {

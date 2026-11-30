@@ -25,6 +25,8 @@
   import DeckDesignPanel from './DeckDesignPanel.svelte';
   import DeckDataPanel from './DeckDataPanel.svelte';
   import DeckElementInspector from './DeckElementInspector.svelte';
+  import DeckIconPicker from './DeckIconPicker.svelte';
+  import type { DeckIconEntry } from '../../presenter/deckIcons';
   import DeckTemplateGallery from './DeckTemplateGallery.svelte';
   import DeckFilmstrip from './DeckFilmstrip.svelte';
   import DeckCanvas from './DeckCanvas.svelte';
@@ -66,6 +68,7 @@
   let showLayouts = $state(false);
   let showTextMenu = $state(false);
   let showShapeMenu = $state(false);
+  let showIconPicker = $state(false);
   const SHAPE_KINDS: { shape: DeckShapeType; name: string; icon: string }[] = [
     { shape: 'rect', name: 'Box', icon: 'M4 6h16v12H4z' },
     { shape: 'rounded', name: 'Rounded box', icon: 'M8 6h8a4 4 0 0 1 4 4v4a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4v-4a4 4 0 0 1 4-4z' },
@@ -321,6 +324,12 @@
     if (file) { try { src = await pictureFileToDataUrl(file); } catch { /* keep the stand-in */ } }
     place({ id: newDeckId('el'), kind: 'image', src, fit: 'cover', radius: 1.2, motion: 'push-in', shade: 0, rect: { x: 0.25, y: 0.2, w: 0.5, h: 0.6 }, build: 0, entrance: 'zoom', duration: 1 });
   }
+  function addIcon(icon: DeckIconEntry) {
+    showIconPicker = false;
+    const ratio = deck ? deck.aspect.width / deck.aspect.height : 16 / 9;
+    const h = 0.16, w = h / ratio;
+    place({ id: newDeckId('el'), kind: 'icon', name: icon.name, nodes: icon.nodes, color: 'accent', strokeWidth: 2, badge: 'none', badgeColor: 'accent', rect: { x: 0.5 - w / 2, y: 0.5 - h / 2, w, h }, build: 0, entrance: 'zoom' });
+  }
   function addTable() {
     place({
       id: newDeckId('el'), kind: 'table',
@@ -452,6 +461,7 @@
       event.stopPropagation();
       if (showTextMenu) showTextMenu = false;
       else if (showShapeMenu) showShapeMenu = false;
+      else if (showIconPicker) showIconPicker = false;
       else if (showExportMenu) showExportMenu = false;
       else if (showRedesign) showRedesign = false;
       else if (showWizard) showWizard = false;
@@ -511,6 +521,12 @@
           <button class="tb" onclick={addPicture}>
             <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2" /><circle cx="9" cy="10" r="1.6" /><path d="M21 16l-5-5-8 8" /></svg><span>Picture</span>
           </button>
+          <div class="tb-menu">
+            <button class="tb" onclick={() => (showIconPicker = !showIconPicker)} class:on={showIconPicker} title="Icons: search 1,500 of them by name or meaning">
+              <svg viewBox="0 0 24 24"><path d="M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.4 6.8 19.1l1-5.8L3.5 9.2l5.9-.9z" /></svg><span>Icon</span>
+            </button>
+            {#if showIconPicker}<DeckIconPicker onpick={addIcon} onclose={() => (showIconPicker = false)} />{/if}
+          </div>
           <button class="tb" onclick={addTable} title="Rows and columns: type them, or paste from a spreadsheet">
             <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="1.5" /><path d="M3 10h18M3 14.5h18M9 5v14" /></svg><span>Table</span>
           </button>

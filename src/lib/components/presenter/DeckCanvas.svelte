@@ -642,7 +642,7 @@
 
   function label(el: DeckElement): string {
     if (el.kind === 'text') return el.role === 'bullets' ? 'Bullets' : el.role[0].toUpperCase() + el.role.slice(1);
-    return el.kind === 'kpi' ? 'Number' : el.kind === 'image' ? 'Picture' : el.kind === 'live' ? 'Live' : el.kind === 'poll' ? 'Poll' : el.kind === 'shape' ? 'Shape' : el.kind === 'video' ? 'Video' : el.kind === 'table' ? 'Table' : 'Chart';
+    return el.kind === 'kpi' ? 'Number' : el.kind === 'image' ? 'Picture' : el.kind === 'live' ? 'Live' : el.kind === 'poll' ? 'Poll' : el.kind === 'shape' ? 'Shape' : el.kind === 'video' ? 'Video' : el.kind === 'table' ? 'Table' : el.kind === 'icon' ? 'Icon' : 'Chart';
   }
 </script>
 

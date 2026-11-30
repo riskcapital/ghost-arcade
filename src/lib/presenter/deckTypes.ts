@@ -240,7 +240,22 @@ export interface DeckTableElement extends DeckElementBase {
   buildRows?: boolean;
 }
 
-export type DeckElement = DeckTextElement | DeckKpiElement | DeckImageElement | DeckChartElement | DeckLiveElement | DeckPollElement | DeckShapeElement | DeckVideoElement | DeckTableElement;
+/** An icon, drawn in lines, in a theme color. */
+export interface DeckIconElement extends DeckElementBase {
+  kind: 'icon';
+  /** Its name in the icon set. */
+  name: string;
+  /** Its drawing: SVG shapes on a 24 by 24 grid (see deckIcons.ts). */
+  nodes: [string, Record<string, string>][];
+  color: DeckPaint;
+  /** Line thickness on that grid (default 2). */
+  strokeWidth: number;
+  /** A disc or rounded square behind it. */
+  badge: 'none' | 'circle' | 'square';
+  badgeColor: DeckPaint;
+}
+
+export type DeckElement = DeckTextElement | DeckKpiElement | DeckImageElement | DeckChartElement | DeckLiveElement | DeckPollElement | DeckShapeElement | DeckVideoElement | DeckTableElement | DeckIconElement;
 
 /** Typefaces bundled with the app (deckFonts.ts). */
 export type DeckFont = 'sans' | 'satoshi' | 'cabinet' | 'general' | 'switzer' | 'sora' | 'grotesk' | 'outfit' | 'manrope' | 'condensed' | 'mono' | 'serif';

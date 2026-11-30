@@ -101,6 +101,12 @@ html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:t
 .img > div{position:absolute;inset:0;background-position:center;background-repeat:no-repeat;will-change:transform}
 .img > i{position:absolute;inset:0}
 .vid{background:#0b0b0e}
+.icon-el{align-items:center;justify-content:center}
+.icon-el > svg.icon{width:100%;height:100%;display:block}
+.icon-badge{width:100%;height:100%;display:grid;place-items:center}
+.icon-badge.circle{border-radius:50%}
+.icon-badge.square{border-radius:22%}
+.icon-badge > svg.icon{width:58%;height:58%}
 .tbl{width:100%;border-collapse:collapse;line-height:1.3}
 .tbl th,.tbl td{padding:.5em .8em;text-align:left;vertical-align:middle}
 .tbl th{font-weight:650;border-bottom:calc(var(--u)*.3) solid var(--accent)}
@@ -842,6 +848,27 @@ const PAGE_SCRIPT = String.raw`(function () {
         }
         node.appendChild(box);
         media.push({ pic: pic, motion: el.motion || 'none' });
+        if (base.entrance === 'words' || base.entrance === 'letters' || base.entrance === 'typewriter') base.entrance = 'zoom';
+        items.push(base);
+      } else if (el.kind === 'icon') {
+        node.className = 'el icon-el';
+        var iconHolder = node;
+        if (el.badge === 'circle' || el.badge === 'square') {
+          var badge = document.createElement('div');
+          badge.className = 'icon-badge ' + el.badge;
+          badge.style.background = paintOf(el.badgeColor) === 'none' ? 'transparent' : paintOf(el.badgeColor);
+          node.appendChild(badge);
+          iconHolder = badge;
+        }
+        var isvg = svgEl('svg', { class: 'icon', viewBox: '0 0 24 24', fill: 'none', stroke: paintOf(el.color) === 'none' ? ink : paintOf(el.color), 'stroke-width': el.strokeWidth || 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
+        // Shapes and numbers only (checked when the deck was read): set as attributes, never as markup.
+        (el.nodes || []).forEach(function (n) {
+          if (!n || ['path', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'rect'].indexOf(n[0]) < 0) return;
+          var attrs = {};
+          for (var k in n[1]) if (/^[a-z0-9]+$/.test(k)) attrs[k] = n[1][k];
+          svgEl(n[0], attrs, isvg);
+        });
+        iconHolder.appendChild(isvg);
         if (base.entrance === 'words' || base.entrance === 'letters' || base.entrance === 'typewriter') base.entrance = 'zoom';
         items.push(base);
       } else if (el.kind === 'table') {
