@@ -111,7 +111,7 @@
 
   $: sliceRects = slices.map((s, i) => ({
     slice: s,
-    color: COLORS[i % COLORS.length],
+    color: compact ? '#5d7bff' : COLORS[i % COLORS.length],
     rect: toView({
       x: s.cropX * masterWidth,
       y: s.cropY * masterHeight,
@@ -284,7 +284,7 @@
         <line x1="0" y1="0" x2="0" y2="14" stroke="rgba(255,90,74,0.45)" stroke-width="5"/>
       </pattern>
     </defs>
-    <rect x="0" y="0" width={VIEW_W} height={viewH} fill="url(#ga-master-bg)" stroke="#444" stroke-width="1"/>
+    <rect x="0" y="0" width={VIEW_W} height={viewH} fill={compact ? '#0b0c12' : 'url(#ga-master-bg)'} stroke="#444" stroke-width="1"/>
 
     {#each sliceRects as { slice, color, rect } (slice.id)}
       <g

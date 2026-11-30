@@ -28,7 +28,7 @@
   import { coreNdiScreensActive } from '../stores/screenOutputStatus';
   import { leftSidebarTab } from '../stores/uiState';
   import { overlapBandValid, pairedOverlapPatches, type OverlapBand } from '../output/projectorCalibration';
-  import { detectSeams, outerEdgeBlendFix, seamBlendPatches } from '../outputs/rigLayouts';
+  import { detectSeams, outerEdgeBlendFix, seamBlendPatches, seamWidthPatches } from '../outputs/rigLayouts';
   import { controlDisplay, displayNumber, displayPixels, outputDisplays, shortDisplayName } from '../outputs/displayMap';
   import { screenChip } from '../outputs/outputsStatus';
   import { identifyDisplays, missingSince, rigSetupOpen, rigSetupStep, screenStats, stopWaiting, wantedScreenIds } from '../outputs/outputsLive';
@@ -262,7 +262,8 @@
   const maxOverlap = $derived(seams ? Math.max(0, ...seamEdges.map((e) => seams[e])) : 0);
   const band = $derived(screen.overlapBand?.enabled && overlapBandValid(screen.overlapBand) ? screen.overlapBand : null);
   const seamOn = $derived(!!band || seamEdges.some((e) => Number(screen[BLEND_KEY[e]] ?? 0) > 0));
-  const seamWidth = $derived(seamEdges.length ? Math.max(...seamEdges.map((e) => Number(screen[BLEND_KEY[e]] ?? 0))) : 0);
+  /** The seam's width as a share of this Screen: the band's, else the crops' overlap. */
+  const seamWidth = $derived(band ? (band.endTop - band.startTop) / Math.max(1e-6, screen.cropW) : maxOverlap);
   const outerRamps = $derived(outerEdgeBlendFix($screens)[screen.id] ?? null);
   /** Two Screens side by side: the seam can be angled (the paired overlap band). */
   const pairPartner = $derived.by(() => {
@@ -281,30 +282,50 @@
     for (const [id, patch] of Object.entries(patches)) screenActions.update(id, patch);
   }
 
-  function setSeam(enabled: boolean, width = seamWidth || maxOverlap, angle = seamAngle) {
-    if (enabled && angle !== 0 && pairPartner) {
-      setAngledSeam(width, angle);
-      return;
-    }
-    // Back to straight ramps: the angled band goes on both sides.
-    if (band && pairPartner) {
-      screenActions.update(screen.id, { overlapBand: { ...band, enabled: false } });
-      screenActions.update(pairPartner.id, { overlapBand: pairPartner.overlapBand ? { ...pairPartner.overlapBand, enabled: false } : undefined });
-    }
-    applyPatches(seamBlendPatches($screens, screen.id, { enabled, width: Math.max(0.005, width) }) as Record<string, Partial<OutputSlice>>);
+  /** Seam blend on (ramps across the whole overlap) or off. */
+  function setSeam(enabled: boolean) {
+    if (band && pairPartner && !enabled) disableBand(pairPartner);
+    applyPatches(seamBlendPatches($screens, screen.id, { enabled }) as Record<string, Partial<OutputSlice>>);
   }
 
-  /** The seam as a band through the overlap, tilted by `angle` degrees. */
-  function setAngledSeam(width: number, angle: number) {
+  function disableBand(partner: OutputSlice) {
+    if (screen.overlapBand) screenActions.update(screen.id, { overlapBand: { ...screen.overlapBand, enabled: false } });
+    if (partner.overlapBand) screenActions.update(partner.id, { overlapBand: { ...partner.overlapBand, enabled: false } });
+  }
+
+  /** Width: the crops move so they overlap by exactly this much, and the ramps follow. */
+  function setSeamWidth(width: number) {
+    if (band && pairPartner) setAngledSeam(width * screen.cropW, seamAngle);
+    else applyPatches(seamWidthPatches($screens, screen.id, width) as Record<string, Partial<OutputSlice>>);
+  }
+
+  /** Angle: 0 is the plain ramps; anything else tilts the seam (the paired overlap band). */
+  function setSeamAngle(angle: number) {
+    const partner = pairPartner;
+    if (!partner) return;
+    const overlap = seamWidth * screen.cropW;
+    if (angle === 0) {
+      if (!band) return;
+      disableBand(partner);
+      // Back to straight ramps over a matching overlap, about the same centre.
+      const fresh = $screens.map((s) => (s.id === screen.id || s.id === partner.id ? { ...s, overlapBand: undefined } : s));
+      applyPatches(seamWidthPatches(fresh, screen.id, overlap / screen.cropW) as Record<string, Partial<OutputSlice>>);
+      return;
+    }
+    setAngledSeam(overlap, angle);
+  }
+
+  /** The seam as a band `overlap` wide (canvas share) through its centre, tilted by `angle` degrees. */
+  function setAngledSeam(overlap: number, angle: number) {
     const partner = pairPartner;
     if (!partner) return;
     const selfLeft = screen.cropX < partner.cropX;
     const left = selfLeft ? screen : partner;
     const right = selfLeft ? partner : screen;
-    const start = right.cropX;
-    const end = left.cropX + left.cropW;
-    const center = (start + end) / 2;
-    const half = Math.max(0.002, (width * screen.cropW) / 2);
+    const center = band
+      ? (band.startTop + band.endTop + band.startBottom + band.endBottom) / 4
+      : (right.cropX + left.cropX + left.cropW) / 2;
+    const half = Math.max(0.002, overlap / 2);
     const shift = (Math.tan((angle * Math.PI) / 180) * masterH) / masterW / 2;
     const clamp = (v: number) => Math.max(0, Math.min(1, v));
     const next: OverlapBand = {
@@ -325,7 +346,7 @@
       screenActions.update(screen.id, { edgeBlendGamma: g, overlapBand: { ...band, gamma: g } });
       if (pairPartner.overlapBand) screenActions.update(pairPartner.id, { edgeBlendGamma: g, overlapBand: { ...pairPartner.overlapBand, gamma: g } });
     } else {
-      applyPatches(seamBlendPatches($screens, screen.id, { enabled: seamOn, width: seamWidth || maxOverlap, gamma: g }) as Record<string, Partial<OutputSlice>>);
+      applyPatches(seamBlendPatches($screens, screen.id, { enabled: seamOn, gamma: g }) as Record<string, Partial<OutputSlice>>);
       if (!seamOn) screenActions.update(screen.id, { edgeBlendGamma: g });
     }
     scheduleHistorySnapshot(`screen-seam:${screen.id}:gamma`);
@@ -672,8 +693,8 @@
         <div class="control-stack">
           <div class="range-row">
             <span class="range-label">Width</span>
-            <input aria-label="Seam blend width" type="range" min="0" max={maxOverlap} step="0.005" value={seamWidth} disabled={!seamOn}
-              oninput={(e) => { setSeam(true, numberFromEvent(e)); scheduleHistorySnapshot(`screen-seam:${screen.id}:width`); }} />
+            <input aria-label="Seam blend width" type="range" min="0.02" max="0.4" step="0.005" value={seamWidth} disabled={!seamOn}
+              oninput={(e) => { setSeamWidth(numberFromEvent(e, seamWidth)); scheduleHistorySnapshot(`screen-seam:${screen.id}:width`); }} />
             <span class="value-wrap"><span class="val mono">{Math.round(seamWidth * 100)}%</span></span>
           </div>
           <div class="range-row">
@@ -686,13 +707,13 @@
             <div class="range-row">
               <span class="range-label">Angle</span>
               <input aria-label="Seam angle" type="range" min="-30" max="30" step="1" value={seamAngle} disabled={!seamOn}
-                oninput={(e) => { setSeam(true, seamWidth || maxOverlap, Math.round(numberFromEvent(e))); scheduleHistorySnapshot(`screen-seam:${screen.id}:angle`); }}
-                ondblclick={() => setSeam(true, seamWidth || maxOverlap, 0)} />
+                oninput={(e) => { setSeamAngle(Math.round(numberFromEvent(e))); scheduleHistorySnapshot(`screen-seam:${screen.id}:angle`); }}
+                ondblclick={() => { setSeamAngle(0); recordDiscreteAction(); }} />
               <span class="value-wrap"><span class="val mono">{seamAngle}°</span></span>
             </div>
           {/if}
         </div>
-        <p class="hint">Only shared edges blend. Outer edges stay hard. On a flat gray image, raise Gamma if the seam looks dark, lower it if bright.</p>
+        <p class="hint">Only shared edges blend. Outer edges stay hard. Width is how far the projectors overlap: both crops and ramps follow it. On a flat gray image, raise Gamma if the seam looks dark, lower it if bright.</p>
       {/if}
       {#if outerRamps}
         <p class="warn-banner">This Screen fades an outer edge that overlaps nothing, which darkens the rig's border.</p>

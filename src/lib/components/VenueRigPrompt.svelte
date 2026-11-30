@@ -83,7 +83,7 @@
             <svg class="pic" viewBox="-4 -4 168 52" aria-hidden="true">
               <defs><pattern id="venue-hatch" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="4" height="4" fill="#2a1f1c" /><line x1="0" y1="0" x2="0" y2="4" stroke="#d58a5a" stroke-width="1.6" /></pattern></defs>
               {#each filePic.rects as r}<rect x={r.x} y={r.y} width={r.w} height={r.h} class:missing={r.missing} />{/each}
-              {#each filePic.hatches as h}<rect x={h.x} y={h.y} width={h.w} height={h.h} fill="url(#venue-hatch)" stroke="none" />{/each}
+              {#each filePic.hatches as h}<rect x={h.x} y={h.y} width={h.w} height={h.h} class="hatch" style:fill="url(#venue-hatch)" />{/each}
             </svg>
             <span class="kv"><span>{fromFile.screens} screens</span><span class="mono">{fromFile.displays} displays</span></span>
             <span class="kv"><span>Canvas</span><span class="mono">{fromFile.width} × {fromFile.height}</span></span>
@@ -122,6 +122,8 @@
   .pill { padding: 1px 6px; border: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.15)); border-radius: 3px; font-family: var(--ga-font-mono, ui-monospace, monospace); font-size: 10px; color: var(--ga-ink-2, #999); }
   .pic { width: 100%; height: 70px; padding: 12px 20%; box-sizing: border-box; background: #08090b; border-radius: 3px; }
   .pic rect { fill: #121a33; stroke: #5d7bff; stroke-width: 1.2; }
+  .pic rect.hatch { stroke: #d58a5a; stroke-width: 0.8; }
+  .pic pattern rect { fill: #2a1f1c; stroke: none; }
   .pic rect.missing { fill: none; stroke: #e39a5c; stroke-dasharray: 3 2; }
   .kv { display: flex; justify-content: space-between; font-size: 12px; color: var(--ga-ink-1, #bbb); }
   .mono { font-family: var(--ga-font-mono, ui-monospace, monospace); color: var(--ga-ink-0, #eee); }

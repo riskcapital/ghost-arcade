@@ -281,7 +281,7 @@
                   <rect x={q.x} y={q.y} width={q.w} height={q.h} rx="1" class:dim={'dim' in q && q.dim} />
                 {/each}
                 {#each sil.hatches as h}
-                  <rect x={h.x} y={h.y} width={h.w} height={h.h} fill="url(#hatch-{r.id})" stroke="none" />
+                  <rect x={h.x} y={h.y} width={h.w} height={h.h} class="hatch" style:fill="url(#hatch-{r.id})" />
                 {/each}
                 {#if 'lines' in sil && sil.lines}
                   {#each sil.lines as lx}<line x1={lx} y1="18" x2={lx} y2="62" class="ledline" />{/each}
@@ -333,7 +333,7 @@
         <button class="btn primary" onclick={goToDisplays}>Next: Displays</button>
       </footer>
     {:else}
-      <div class="body">
+      <div class="body wide-side">
         <div class="map-col">
           <div class="map-head">
             <span class="eyebrow">Connected displays <span class="badge">{displays.length}</span></span>
@@ -353,7 +353,7 @@
               {#if d}
                 {@const px = displayPixels(d)}
                 {#if control && d.id === control.id}
-                  <div class="disp control" style:left="{(box.x / mapBox.width) * 100}%" style:top="{(box.y / mapBox.height) * 100}%" style:width="{(box.width / mapBox.width) * 100}%" style:height="{(box.height / mapBox.height) * 100}%">
+                  <div class="disp control" style:left="calc({(box.x / mapBox.width) * 100}% + 3px)" style:top="calc({(box.y / mapBox.height) * 100}% + 3px)" style:width="calc({(box.width / mapBox.width) * 100}% - 6px)" style:height="calc({(box.height / mapBox.height) * 100}% - 6px)">
                     <span class="disp-name">{d.label || thisComputer}</span>
                     <span class="disp-big dim">{thisComputer}</span>
                     <span class="disp-meta">{px.width} × {px.height} · controls, not an output</span>
@@ -364,7 +364,7 @@
                     class="disp"
                     class:assigned={at >= 0}
                     role="listitem"
-                    style:left="{(box.x / mapBox.width) * 100}%" style:top="{(box.y / mapBox.height) * 100}%" style:width="{(box.width / mapBox.width) * 100}%" style:height="{(box.height / mapBox.height) * 100}%"
+                    style:left="calc({(box.x / mapBox.width) * 100}% + 3px)" style:top="calc({(box.y / mapBox.height) * 100}% + 3px)" style:width="calc({(box.width / mapBox.width) * 100}% - 6px)" style:height="calc({(box.height / mapBox.height) * 100}% - 6px)"
                     ondragover={(e) => e.preventDefault()}
                     ondrop={() => dropOn(d.id)}
                   >
@@ -498,12 +498,15 @@
   .x:hover { color: var(--ga-ink-0, #fff); }
 
   .body { display: grid; grid-template-columns: minmax(0, 1fr) 300px; min-height: 0; overflow: auto; }
+  .body.wide-side { grid-template-columns: minmax(0, 1fr) 380px; }
   .rooms { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; padding: 16px 18px; align-content: start; }
   .room { display: flex; flex-direction: column; gap: 6px; padding: 10px; background: rgba(255, 255, 255, 0.025); border: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.12)); border-radius: var(--ga-r-soft, 6px); cursor: pointer; text-align: left; }
   .room:hover { border-color: var(--ga-line-3, rgba(255, 255, 255, 0.24)); }
   .room.selected { border-color: var(--ga-selection-line, #5278ff); background: var(--ga-selection-bg, rgba(82, 120, 255, 0.12)); box-shadow: 0 0 0 1px var(--ga-selection-line, #5278ff); }
   .sil { width: 100%; aspect-ratio: 2 / 1; background: #08090b; border-radius: 3px; }
   .sil rect { fill: #121a33; stroke: #5d7bff; stroke-width: 1.4; }
+  .sil rect.hatch { stroke: #d58a5a; stroke-width: 0.8; }
+  .sil pattern rect { fill: #2a1f1c; stroke: none; }
   .sil rect.dim { fill: #15161a; stroke: #6b6f78; }
   .sil .ledline { stroke: #5d7bff; stroke-width: 0.8; opacity: 0.7; }
   .room-title { color: var(--ga-ink-0, #eef0f4); font-size: 13px; font-weight: 600; }

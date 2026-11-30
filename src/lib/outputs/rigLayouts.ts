@@ -285,3 +285,53 @@ export function outerEdgeBlendFix(
   }
   return out;
 }
+
+/**
+ * Change the overlap of a Screen's side-by-side seams to `width` (a share of
+ * this Screen's width), keeping each seam's centre where it is: both crops
+ * move so they overlap by exactly that much, and both ramps cover exactly
+ * that overlap. A ramp narrower than the crops' overlap would leave a strip
+ * both projectors show at full brightness, so the two always change
+ * together. Top and bottom seams keep their crops and only re-ramp.
+ */
+export function seamWidthPatches(
+  slices: readonly CropRect[],
+  screenId: string,
+  width: number,
+): Record<string, BlendPatch & { cropX?: number; cropW?: number }> {
+  const working = new Map(slices.map((s) => [s.id, { ...s }]));
+  const seams = detectSeams(slices)[screenId];
+  const self = working.get(screenId);
+  const out: Record<string, BlendPatch & { cropX?: number; cropW?: number }> = {};
+  if (!seams || !self) return out;
+  const set = (id: string, patch: BlendPatch & { cropX?: number; cropW?: number }) => {
+    out[id] = { ...(out[id] ?? {}), ...patch };
+    Object.assign(working.get(id)!, patch);
+  };
+  const share = Math.max(0.005, Math.min(0.5, width));
+  for (const edge of ['left', 'right'] as const) {
+    const partnerId = seams.partners[edge];
+    if (!(seams[edge] > 0) || !partnerId || !working.has(partnerId)) continue;
+    const left = edge === 'right' ? self : working.get(partnerId)!;
+    const right = edge === 'right' ? working.get(partnerId)! : self;
+    const leftEnd = left.cropX + left.cropW;
+    const rightEnd = right.cropX + right.cropW;
+    const center = (right.cropX + leftEnd) / 2;
+    const overlap = share * self.cropW;
+    const newLeftW = Math.min(1 - left.cropX, center + overlap / 2 - left.cropX);
+    const newRightX = Math.max(0, center - overlap / 2);
+    const newRightW = rightEnd - newRightX;
+    set(left.id, { cropW: roundShare(newLeftW), edgeBlendRight: Math.min(0.5, roundShare(overlap / newLeftW)) });
+    set(right.id, { cropX: roundShare(newRightX), cropW: roundShare(newRightW), edgeBlendLeft: Math.min(0.5, roundShare(overlap / newRightW)) });
+  }
+  if (seams.top > 0 || seams.bottom > 0) {
+    const vertical = seamBlendPatches([...working.values()], screenId, { enabled: true, width: share });
+    for (const [id, patch] of Object.entries(vertical)) {
+      const keep: BlendPatch = {};
+      if (patch.edgeBlendTop !== undefined) keep.edgeBlendTop = patch.edgeBlendTop;
+      if (patch.edgeBlendBottom !== undefined) keep.edgeBlendBottom = patch.edgeBlendBottom;
+      if (Object.keys(keep).length) set(id, keep);
+    }
+  }
+  return out;
+}

@@ -27,6 +27,9 @@
 
   const tsLabel = getTextureShareLabel();
 
+  /** `compact`: the VJ header's narrower size. `midiPath`: MIDI-learnable as a toggle. */
+  let { compact = false, midiPath = undefined, midiLabel = undefined }: { compact?: boolean; midiPath?: string; midiLabel?: string } = $props();
+
   let menuOpen = $state(false);
   let busy = $state(false);
   let anchor = $state<HTMLElement | null>(null);
@@ -133,6 +136,10 @@
 <div class="outputs" bind:this={anchor} data-help="Outputs: open or close every output at once. The arrow opens Rig setup and per-screen switches.">
   <button
     class="outputs-main"
+    class:compact
+    data-midi-path={midiPath}
+    data-midi-label={midiLabel}
+    data-midi-mode={midiPath ? 'toggle' : undefined}
     class:live={pill.kind === 'live'}
     class:missing={pill.kind === 'missing'}
     disabled={busy}
@@ -253,6 +260,7 @@
     padding: 0 12px;
     border-radius: var(--ga-r-hard, 2px) 0 0 var(--ga-r-hard, 2px);
   }
+  .outputs-main.compact { width: 168px; font-size: 12px; }
   .outputs-chev {
     width: 26px;
     padding: 0;

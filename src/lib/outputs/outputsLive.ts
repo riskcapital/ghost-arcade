@@ -140,6 +140,12 @@ export async function goLive(): Promise<void> {
     await mainOutput?.open();
     return;
   }
+  // Screens with no display picked yet: ask where they go first.
+  if (!rig.some((s) => s.displayId != null)) {
+    rigSetupStep.set(2);
+    rigSetupOpen.set(true);
+    return;
+  }
   const ids = rig.map((s) => s.id);
   wantedScreenIds.set(ids);
   for (const id of ids) { seenOpen.delete(id); inFlight.add(id); }

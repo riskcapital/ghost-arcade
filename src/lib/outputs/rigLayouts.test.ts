@@ -6,6 +6,7 @@ import {
   rigCanvasSize,
   rigRoom,
   seamBlendPatches,
+  seamWidthPatches,
   RIG_ROOMS,
 } from './rigLayouts';
 
@@ -104,5 +105,23 @@ describe('seams', () => {
       a: { edgeBlendLeft: 0, edgeBlendTop: 0 },
       b: { edgeBlendRight: 0, edgeBlendTop: 0 },
     });
+  });
+});
+
+describe('seam width', () => {
+  it('moves both crops about the seam centre and ramps exactly the overlap', () => {
+    const rig = buildRigGeometry(rigRoom('blend-2'), HD);
+    const slices = rig.screens.map((s, i) => ({ ...s, id: String(i) }));
+    const centre = (slices[1].cropX + slices[0].cropX + slices[0].cropW) / 2;
+    const patches = seamWidthPatches(slices, '0', 0.1);
+    const left = { ...slices[0], ...patches['0'] };
+    const right = { ...slices[1], ...patches['1'] };
+    expect((right.cropX + left.cropX + left.cropW) / 2).toBeCloseTo(centre, 4);
+    const overlap = left.cropX + left.cropW - right.cropX;
+    expect(overlap).toBeCloseTo(0.1 * slices[0].cropW, 3);
+    expect(left.edgeBlendRight * left.cropW).toBeCloseTo(overlap, 3);
+    expect(right.edgeBlendLeft * right.cropW).toBeCloseTo(overlap, 3);
+    expect(right.cropX + right.cropW).toBeCloseTo(1, 6);
+    expect(left.edgeBlendLeft).toBe(0);
   });
 });

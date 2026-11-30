@@ -94,6 +94,7 @@ async function requestOpens(requests: { sliceId: string; displayId: number }[]):
   if (!batchUnavailable) {
     try {
       const reply = await invoke<{ ok: boolean; results?: ScreenOpenResult[] }>('output_open_screens', { screens: requests });
+      if (!reply || !Array.isArray(reply.results)) throw new Error('No handler registered for output_open_screens');
       const byId = new Map((reply?.results ?? []).map((r) => [String(r?.sliceId ?? ''), r]));
       return requests.map((r) => byId.get(r.sliceId) ?? { sliceId: r.sliceId, ok: false, error: 'Screen output could not open.' });
     } catch (error) {

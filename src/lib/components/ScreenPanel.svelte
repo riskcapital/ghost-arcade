@@ -267,6 +267,7 @@
       <button class="top-btn" onclick={openRig} title="Rig setup">Rig…</button>
     </div>
 
+    {#if $screens.length}
     <div class="preview-host">
       <OutputCanvasPreview
         slices={$screens}
@@ -279,11 +280,12 @@
         onChange={(id, partial) => { screenActions.update(id, partial); scheduleHistorySnapshot(`screen:${id}:${Object.keys(partial).sort().join(',')}`); }}
       />
     </div>
+    {/if}
 
     {#if $screens.length === 0}
       <div class="empty">
         <p>No screens yet. Rig setup builds them from the room: single screen, walls, blended projectors.</p>
-        <button class="add-btn solid" onclick={openRig}>Rig setup…</button>
+        <button class="add-screen solid" onclick={openRig}>Rig setup…</button>
       </div>
     {/if}
 
@@ -330,7 +332,7 @@
       {/each}
     </div>
 
-    <button class="add-btn" onclick={add} disabled={$screens.length >= $maxOutputSlices}>+ Add screen</button>
+    <button class="add-screen" onclick={add} disabled={$screens.length >= $maxOutputSlices}>+ Add screen</button>
 
     {#if missingIds.length}
       <p class="missing-note">
@@ -523,7 +525,7 @@
   .chip-missing { color: #ff8a7a; border-color: color-mix(in srgb, #ff5a4a 55%, transparent); background: color-mix(in srgb, #ff5a4a 10%, transparent); }
   .chip-ndi { color: var(--ga-blue-300, #8aa4ff); border-color: color-mix(in srgb, var(--ga-blue-300, #8aa4ff) 45%, transparent); }
 
-  .add-btn {
+  .add-screen {
     width: 100%; height: var(--ga-control-h, 26px); padding: 0 10px;
     background: transparent;
     border: 1px dashed var(--ga-line-2, rgba(255, 255, 255, 0.14));
@@ -532,9 +534,9 @@
     font-size: var(--ga-text-control, 12px); font-weight: var(--ga-weight-control, 600); font-family: inherit;
     cursor: pointer;
   }
-  .add-btn.solid { border-style: solid; color: var(--ga-ink-0, #fff); }
-  .add-btn:hover:not(:disabled) { border-color: var(--ga-line-3, rgba(255, 255, 255, 0.24)); }
-  .add-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  .add-screen.solid { border-style: solid; color: var(--ga-ink-0, #fff); }
+  .add-screen:hover:not(:disabled) { border-color: var(--ga-line-3, rgba(255, 255, 255, 0.24)); }
+  .add-screen:disabled { opacity: 0.4; cursor: not-allowed; }
   .missing-note { margin: 2px 0; font-size: var(--ga-text-meta, 11px); color: var(--ga-ink-2, #888); line-height: 1.45; }
 
   .fold {
