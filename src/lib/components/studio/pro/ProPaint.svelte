@@ -10,6 +10,9 @@
   import { BRUSHES, BRUSH_GROUPS, brushById, type BrushGroup } from '../../../mobile/studio/pro/paint/brushes';
   import { BrushRenderer, type PaintView } from '../../../mobile/studio/pro/paint/brushRenderer';
   import { samplePainting } from '../../../mobile/studio/pro/paint/samplePainting';
+  import { exportFilename, exportLoop, exportStill, seamlessBars } from '../../../mobile/studio/pro/paint/paintExport';
+  import { shareFile } from '../../../mobile/studio/nativeShare';
+  import type { RecordingResult } from '../../../mobile/studio/programRecorder';
   import { moveLineEnd, quickShape } from '../../../mobile/studio/pro/paint/quickShape';
   import { newLayer, newPaintDoc, paintId, PAINT_CAPS, STROKE_ANIMS, SYMMETRIES, symmetryMatrices, type Symmetry, type LayerBlend, type PaintDoc, type PaintSample, type Stroke, type StrokeAnim } from '../../../mobile/studio/pro/paint/paintDoc';
   import { deletePainting, listPaintings, loadPainting, savePainting, type PaintingInfo } from '../../../mobile/studio/pro/paint/paintStore';
@@ -80,7 +83,41 @@
   let anim = $state<StrokeAnim>('none');
   let beats = $state(4);
   let group = $state<BrushGroup>('Ink');
-  let tray = $state<'brushes' | 'color' | 'layers' | 'animate' | null>(null);
+  let tray = $state<'brushes' | 'color' | 'layers' | 'animate' | 'export' | null>(null);
+  // ── Export ─────────────────────────────────────────────────────────────────────────────────
+  let stillWidth = $state(1920);
+  let transparent = $state(false);
+  let loopBars = $state<number | null>(null);
+  let exporting = $state<{ kind: 'still' | 'loop'; progress: number } | null>(null);
+  let loopResult = $state<RecordingResult | null>(null);
+  let exportError = $state('');
+  let exportAbort: AbortController | null = null;
+  let shareButton = $state<HTMLButtonElement>();
+  const suggestedBars = $derived(doc ? seamlessBars(doc) : 4);
+  async function shareStill() {
+    if (!doc || exporting) return;
+    exportError = ''; exporting = { kind: 'still', progress: 0 };
+    try {
+      const blob = await exportStill(doc, { width: stillWidth, transparent });
+      await shareFile(exportFilename(doc, 'png'), blob, 'image/png', shareButton);
+    } catch (e) { exportError = e instanceof Error ? e.message : 'The picture could not be made.'; }
+    finally { exporting = null; }
+  }
+  async function recordLoop() {
+    if (!doc || exporting) return;
+    exportError = ''; loopResult = null; exportAbort = new AbortController();
+    exporting = { kind: 'loop', progress: 0 };
+    try {
+      loopResult = await exportLoop(doc, { bars: loopBars ?? suggestedBars, bpm, width: 1920 }, (p) => { if (exporting) exporting = { kind: 'loop', progress: p }; }, exportAbort.signal);
+    } catch (e) { if (!(e instanceof DOMException && e.name === 'AbortError')) exportError = e instanceof Error ? e.message : 'The loop could not be recorded.'; }
+    finally { exporting = null; exportAbort = null; }
+  }
+  async function shareLoop() {
+    if (!loopResult?.blob) return;
+    try { await shareFile(loopResult.filename, loopResult.blob, loopResult.mimeType, shareButton); }
+    catch (e) { exportError = e instanceof Error ? e.message : 'The video could not be shared.'; }
+  }
+  function dropLoop() { if (loopResult?.url) URL.revokeObjectURL(loopResult.url); loopResult = null; }
   let activeLayer = $state('');
   let fingerDraws = $state(true);
   /** Symmetry for new strokes (mirror, radial, kaleidoscope) about the painting's centre. */
@@ -500,6 +537,7 @@
       <button class="pt-swatch" style:--c={hex(color)} class:on={tray === 'color'} onclick={() => (tray = tray === 'color' ? null : 'color')} aria-label="Colour" aria-expanded={tray === 'color'}></button>
       <button class="pt-btn" class:on={tray === 'animate'} onclick={() => (tray = tray === 'animate' ? null : 'animate')} aria-expanded={tray === 'animate'}><Icon name="tempo" size={18} /><span>{animNames[anim]}</span></button>
       <button class="pt-btn" class:on={tray === 'layers'} onclick={() => (tray = tray === 'layers' ? null : 'layers')} aria-expanded={tray === 'layers'}><Icon name="layers" size={18} /><span>Layers</span></button>
+      <button class="pt-btn" class:on={tray === 'export'} onclick={() => (tray = tray === 'export' ? null : 'export')} aria-expanded={tray === 'export'} data-paint-export><Icon name="upload" size={18} /><span>Export</span></button>
       {#if onuse}<button class="pt-btn primary" onclick={async () => { await saveNow(); onuse(doc!); }}><Icon name="surface" size={18} /><span>Put on surface</span></button>{/if}
     </header>
     <div class="paint-body">
@@ -564,6 +602,26 @@
           <div class="anim-grid beats">{#each [1, 2, 4, 8, 16] as n (n)}<button class:on={beats === n} onclick={() => (beats = n)}>{n} {n === 1 ? 'beat' : 'beats'}</button>{/each}</div>
           <p class="tray-hint">At {bpm} BPM. Strokes keep the motion they were painted with.</p>
           <button class="pt-btn wide" onclick={animateLayer} disabled={layerIndex < 0}>Give every stroke on this layer: {animNames[anim]}</button>
+        </div>
+      {:else if tray === 'export'}
+        <div class="paint-tray" role="dialog" aria-label="Export">
+          <h3>Still picture</h3>
+          <div class="anim-grid two">{#each [[1920, '1080p'], [3840, '4K']] as [w, n] (w)}<button class:on={stillWidth === w} onclick={() => (stillWidth = +w)}>{n}</button>{/each}</div>
+          <div class="anim-grid two"><button class:on={!transparent} onclick={() => (transparent = false)}>On black</button><button class:on={transparent} onclick={() => (transparent = true)}>Transparent</button></div>
+          <button class="pt-btn wide" bind:this={shareButton} disabled={!!exporting} onclick={shareStill}>{exporting?.kind === 'still' ? 'Making the picture…' : 'Share PNG'}</button>
+          <h3 class="gap">Moving loop</h3>
+          <div class="anim-grid beats">{#each [1, 2, 4, 8, 16] as n (n)}<button class:on={(loopBars ?? suggestedBars) === n} onclick={() => (loopBars = n)}>{n} {n === 1 ? 'bar' : 'bars'}</button>{/each}</div>
+          <p class="tray-hint">{(loopBars ?? suggestedBars) * 4} beats at {bpm} BPM, {Math.round(((loopBars ?? suggestedBars) * 4 * 60) / bpm)} s. {(loopBars ?? suggestedBars) % suggestedBars === 0 ? 'It repeats without a jump.' : `${suggestedBars} bars repeat without a jump.`}</p>
+          {#if exporting?.kind === 'loop'}
+            <div class="export-progress" role="progressbar" aria-valuenow={Math.round(exporting.progress * 100)} aria-valuemin={0} aria-valuemax={100}><i style:width={`${exporting.progress * 100}%`}></i></div>
+            <button class="pt-btn wide" onclick={() => exportAbort?.abort()}>Cancel</button>
+          {:else if loopResult}
+            <video class="export-preview" src={loopResult.url} autoplay loop muted playsinline></video>
+            <div class="anim-grid two"><button onclick={shareLoop}>Share video</button><button onclick={dropLoop}>Discard</button></div>
+          {:else}
+            <button class="pt-btn wide" disabled={!!exporting} onclick={recordLoop}>Record the loop (1080p)</button>
+          {/if}
+          {#if exportError}<p class="tray-hint error" role="alert">{exportError}</p>{/if}
         </div>
       {:else if tray === 'layers'}
         <div class="paint-tray" role="dialog" aria-label="Layers">

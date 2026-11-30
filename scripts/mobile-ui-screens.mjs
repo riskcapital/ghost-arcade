@@ -106,6 +106,11 @@ export const PRO_SCREENS = {
     await page.getByRole('button', { name: 'Try the sample' }).click();
     await page.locator('.paint-top button[aria-expanded]').nth(0).click();
   },
+  'pro-paint-export': async (page) => {
+    await page.locator('[data-open-paint]').click();
+    await page.getByRole('button', { name: 'Try the sample' }).click();
+    await page.locator('[data-paint-export]').click();
+  },
   'pro-paint-layers': async (page) => {
     await page.locator('[data-open-paint]').click();
     await page.getByRole('button', { name: 'Try the sample' }).click();

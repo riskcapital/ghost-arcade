@@ -235,6 +235,9 @@ export class BrushRenderer {
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, null);
     gl.activeTexture(gl.TEXTURE0);
+    // The smudge sampler always reads unit 1: left at its default (unit 0) it would point at whatever
+    // texture unit 0 holds, possibly the one being drawn into.
+    gl.uniform1i(su.src, 1);
     gl.uniform4f(su.view, o.view.scale, o.view.rotate, o.view.tx, o.view.ty);
     gl.uniform2f(su.target, o.width, o.height);
     gl.uniform1f(su.time, o.time);
@@ -255,7 +258,8 @@ export class BrushRenderer {
       attr('centre', 2, 0); attr('corner', 2, 2);
       ['size', 'angle', 'alpha', 'u', 'rnd', 'soft', 'hue'].forEach((n, k) => attr(n, 1, 4 + k));
       const beats = Math.max(0.25, stroke.beats);
-      const cycle = stroke.anim === 'draw' ? (o.beat % (beats * 1.5)) / beats : (o.beat % beats) / beats;
+      // Draw on: draws over `beats`, holds for `beats` (a cycle of twice its beats, so loops come out even).
+      const cycle = stroke.anim === 'draw' ? (o.beat % (beats * 2)) / beats : (o.beat % beats) / beats;
       gl.uniform1i(su.anim, ANIM_CODE[stroke.anim]);
       gl.uniform1f(su.phase, stroke.anim === 'draw' ? Math.min(1.02, cycle) : cycle);
       gl.uniform3f(su.color, stroke.color[0], stroke.color[1], stroke.color[2]);

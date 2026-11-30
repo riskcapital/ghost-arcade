@@ -82,3 +82,18 @@ describe('quick shape (hold at the end)', () => {
     expect(quickShape(s, W, H)).toBeNull();
   });
 });
+
+import { seamlessBars } from './paintExport';
+describe('export: a loop that repeats cleanly', () => {
+  it('is long enough for every moving stroke (draw on counts twice its beats)', () => {
+    const doc = newPaintDoc();
+    const s = (anim: Stroke['anim'], beats: number): Stroke => ({ ...stroke(line(3, () => 0.5)), anim, beats });
+    expect(seamlessBars(doc)).toBe(1);
+    doc.layers[0].strokes = [s('pulse', 2), s('flow', 8)];
+    expect(seamlessBars(doc)).toBe(2);
+    doc.layers[0].strokes.push(s('draw', 8));
+    expect(seamlessBars(doc)).toBe(4);
+    doc.layers[0].strokes.push(s('pulse', 3));
+    expect(seamlessBars(doc)).toBe(12);
+  });
+});
