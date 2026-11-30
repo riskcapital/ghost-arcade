@@ -1318,6 +1318,8 @@
     spoutName?: string;
     pluginName?: string;
     effectType?: IntegratedEffectType;
+    /** A GPU cell that starts on this shader (the Kinect card: 'depth-fx'). */
+    shaderId?: string;
   };
 
   type MediaTrayMediaPayload = {
@@ -1365,6 +1367,8 @@
     type: 'gpu' | 'text' | 'synthvision';
     name: string;
     src: 'gpu-layer' | 'text-layer' | 'performer';
+    /** GPU cells only: the shader to start on instead of the default. */
+    shaderId?: string;
   };
 
   type MediaTrayPresetPayload = {
@@ -3188,6 +3192,7 @@
 
     if (payload.type === 'gpu') {
       const gpuLayerContent = createDefaultGPULayerContent();
+      if (payload.shaderId) gpuLayerContent.shaderId = payload.shaderId;
       const shaderDef = getShaderDef(gpuLayerContent.shaderId);
       gpuLayerContent.params = { ...(shaderDef?.defaultParams || {}) };
       return {
@@ -3584,12 +3589,13 @@
       vjClipLauncher.setClip(layerIndex, columnIndex, vjClip, bank);
     } else if (draggedClip.type === 'gpu') {
       const gpuLayerContent = createDefaultGPULayerContent();
+      if (draggedClip.shaderId) gpuLayerContent.shaderId = draggedClip.shaderId;
       const shaderDef = getShaderDef(gpuLayerContent.shaderId);
       gpuLayerContent.params = { ...(shaderDef?.defaultParams || {}) };
       const vjClip: VJClip = {
         id: generateUUID(),
         type: 'gpu',
-        name: 'GPU Shader',
+        name: draggedClip.pluginName || 'GPU Shader',
         src: 'gpu-layer',
         gpuLayerContent,
       };

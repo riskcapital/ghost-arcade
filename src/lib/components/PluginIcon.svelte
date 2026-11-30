@@ -171,6 +171,16 @@
     <path d="M5 20.5h14" stroke="currentColor" stroke-width="0.8" opacity="0.38"/>
   </svg>
 
+{:else if resolvedId === 'kinect'}
+  <!-- Kinect: the sensor bar on its stand, with depth rings ahead of it. -->
+  <svg class="plugin-icon-svg" width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <rect x="4" y="13" width="16" height="4" rx="1.6" stroke="currentColor" stroke-width="1.45"/>
+    <circle cx="9" cy="15" r="0.9" fill="currentColor"/>
+    <circle cx="15" cy="15" r="0.9" fill="currentColor"/>
+    <path d="M12 17v2.5M9 20.5h6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+    <path d="M8.5 10a5 5 0 0 1 7 0M6.2 7.6a8.2 8.2 0 0 1 11.6 0" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.62"/>
+  </svg>
+
 {:else}
   <!-- Fallback: manifest's unicode icon char -->
   <span class="plugin-icon-emoji" style="font-size:{Math.round(size * 0.66) + 2}px">{fallbackGlyph}</span>

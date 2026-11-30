@@ -135,6 +135,8 @@
     type: 'gpu' | 'text' | 'synthvision';
     name: string;
     src: 'gpu-layer' | 'text-layer' | 'performer';
+    /** GPU cells only: the shader to start on instead of the default. */
+    shaderId?: string;
   };
 
   type VJTrayMediaPayload = {
@@ -396,7 +398,9 @@
     };
   }
 
-  function vjCreatorPayload(type: 'gpu' | 'text' | 'synthvision'): VJTrayCreatorPayload {
+  function vjCreatorPayload(type: 'gpu' | 'text' | 'synthvision' | 'kinect'): VJTrayCreatorPayload {
+    // Kinect: a GPU cell on Depth FX, which the core draws from the Kinect itself.
+    if (type === 'kinect') return { id: 'gpu-shader', type: 'gpu', name: 'Kinect', src: 'gpu-layer', shaderId: KINECT_SHADER_ID };
     if (type === 'gpu') return { id: 'gpu-shader', type: 'gpu', name: 'GPU Shader', src: 'gpu-layer' };
     if (type === 'text') return { id: 'text-creator', type: 'text', name: 'Text Creator', src: 'text-layer' };
     return { id: 'performer', type: 'synthvision', name: 'Performer', src: 'performer' };
@@ -1090,9 +1094,20 @@
     onVJAddPayload?.(vjPluginPayload(plugin));
   }
 
-  function addCreatorToVJDeck(type: 'gpu' | 'text' | 'synthvision') {
+  function addCreatorToVJDeck(type: 'gpu' | 'text' | 'synthvision' | 'kinect') {
     if (!vjMode) return;
     onVJAddPayload?.(vjCreatorPayload(type));
+  }
+
+  /** The Kinect plugin card: in VJ a cell, in Mapping a new layer, both on Depth FX. */
+  const KINECT_SHADER_ID = 'depth-fx';
+  function addKinectPlugin() {
+    if (vjMode) {
+      addCreatorToVJDeck('kinect');
+      return;
+    }
+    project.addGPULayer('Kinect', KINECT_SHADER_ID);
+    showToast('Kinect layer added: pick a look in its properties. Plug the Kinect in with its power adapter.', 'info');
   }
 
   function liveSourceCardTitle(source: LiveSource): string {
@@ -1139,7 +1154,7 @@
     e.dataTransfer.setData('text/plain', plugin.id);
   }
 
-  function onCreatorCardDragStart(type: 'gpu' | 'text' | 'synthvision', e: DragEvent) {
+  function onCreatorCardDragStart(type: 'gpu' | 'text' | 'synthvision' | 'kinect', e: DragEvent) {
     if (!vjMode || !e.dataTransfer) return;
     const payload = vjCreatorPayload(type);
     (window as any).__ghostVJMediaTrayDragPayload = payload;
@@ -1149,6 +1164,7 @@
       type: payload.type,
       id: payload.id,
       pluginName: payload.name,
+      shaderId: payload.shaderId,
     }));
     e.dataTransfer.setData('text/plain', payload.id);
   }
@@ -5253,6 +5269,27 @@
               </div>
             </button>
           {/if}
+
+          <!-- Kinect: Depth FX on its own card, for Mapping and the VJ decks -->
+          <button
+            class="plugin-card creator-card"
+            data-tray-id="kinect"
+            class:midi-cursor={midiCursorId === 'kinect'}
+            onclick={addKinectPlugin}
+            draggable={vjMode ? 'true' : 'false'}
+            ondragstart={(e) => onCreatorCardDragStart('kinect', e)}
+            ondragend={clearVJMediaTrayDragPayload}
+            title={vjMode ? 'Click or drag to add Kinect to the VJ deck' : 'Add a Kinect layer'}
+          >
+            <div class="plugin-preview creator-icon">
+              <PluginIcon pluginId="kinect" size={34} />
+            </div>
+            <div class="plugin-info">
+              <span class="plugin-name">Kinect</span>
+              <span class="plugin-desc">Twenty depth-camera looks that react to the people in front of it</span>
+              <span class="plugin-tier creator-tier">Depth camera</span>
+            </div>
+          </button>
 
           <!-- Integrated plugins (from registry) -->
           {#each availablePlugins as plugin (plugin.id)}
