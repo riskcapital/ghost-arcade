@@ -146,3 +146,12 @@ describe('selection', () => {
     expect(doc?.layers[0].strokes[0].atop).toBe(true);
   });
 });
+
+describe('clipping layers', async () => {
+  const { normalizePaintDoc, newPaintDoc, newLayer } = await import('./paintDoc');
+  it('keeps clip on layers above the first, never on the bottom one', () => {
+    const d = newPaintDoc('c');
+    const doc = normalizePaintDoc({ ...d, layers: [{ ...newLayer('a'), clip: true }, { ...newLayer('b'), clip: true }, { ...newLayer('c'), clip: 'yes' }] })!;
+    expect(doc.layers.map((l) => !!l.clip)).toEqual([false, true, false]);
+  });
+});

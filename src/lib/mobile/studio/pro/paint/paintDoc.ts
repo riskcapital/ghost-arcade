@@ -53,8 +53,12 @@ export function symmetryMatrices(sym: Symmetry | undefined): [number, number, nu
   return out;
 }
 
-/** `alphaLock`: new strokes on the layer only colour paint already there (each stroke keeps `atop`). */
-export type PaintLayer = { id: string; name: string; visible: boolean; opacity: number; blend: LayerBlend; strokes: Stroke[]; alphaLock?: boolean };
+/**
+ * `alphaLock`: new strokes on the layer only colour paint already there (each stroke keeps `atop`).
+ * `clip`: the layer shows only where the layer it rests on has paint (the nearest unclipped layer
+ * below; clipped layers stack on the same one), so colour and glow can be laid over a shape.
+ */
+export type PaintLayer = { id: string; name: string; visible: boolean; opacity: number; blend: LayerBlend; strokes: Stroke[]; alphaLock?: boolean; clip?: boolean };
 
 /**
  * A photo to paint over (a venue, a stage set, a sketch): shown only in the Paint studio, never on the
@@ -126,6 +130,7 @@ export function normalizePaintDoc(v: unknown): PaintDoc | null {
     blend: (BLENDS as readonly unknown[]).includes(l.blend) ? (l.blend as LayerBlend) : 'normal',
     strokes: (Array.isArray(l.strokes) ? l.strokes : []).slice(0, PAINT_CAPS.strokesPerLayer).map(normalizeStroke).filter((s): s is Stroke => !!s),
     ...(l.alphaLock === true ? { alphaLock: true } : {}),
+    ...(l.clip === true && i > 0 ? { clip: true } : {}),
   }));
   return {
     format: 'ghost-arcade-painting', version: 1, id: str(v.id, paintId('paint')), name: str(v.name, 'Painting'),

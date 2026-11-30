@@ -899,14 +899,15 @@
           <div class="layer-actions"><button class="pt-btn" onclick={addLayer} disabled={doc.layers.length >= PAINT_CAPS.layers}><Icon name="plus" size={16} /><span>Layer</span></button></div>
           <ol class="layer-list">
             {#each [...doc.layers].reverse() as l (l.id)}
-              <li class:on={l.id === activeLayer}>
+              <li class:on={l.id === activeLayer} class:clipped={!!l.clip && doc.layers.indexOf(l) > 0}>
                 <button class="pt-icon" aria-label={l.visible ? `Hide ${l.name}` : `Show ${l.name}`} onclick={() => editLayer(l.id, { visible: !l.visible })}><Icon name="eye" size={16} /></button>
-                <button class="lname" onclick={() => (activeLayer = l.id)}><strong class:off={!l.visible}>{l.name}</strong><small>{l.strokes.length} strokes · {blendNames[l.blend]} · {Math.round(l.opacity * 100)}%{l.alphaLock ? ' · Alpha lock' : ''}</small></button>
+                <button class="lname" onclick={() => (activeLayer = l.id)}><strong class:off={!l.visible}>{l.name}</strong><small>{l.strokes.length} strokes · {blendNames[l.blend]} · {Math.round(l.opacity * 100)}%{l.alphaLock ? ' · Alpha lock' : ''}{l.clip ? ' · Clipped' : ''}</small></button>
                 {#if l.id === activeLayer}
                   <div class="lcontrols">
                     <input type="range" min="0" max="1" step="0.01" value={l.opacity} aria-label="Layer opacity" oninput={(e) => editLayer(l.id, { opacity: +e.currentTarget.value }, false)} />
                     <select value={l.blend} aria-label="Layer blend" onchange={(e) => editLayer(l.id, { blend: e.currentTarget.value as LayerBlend })}>{#each Object.entries(blendNames) as [v, n] (v)}<option value={v}>{n}</option>{/each}</select>
                     <button class="pt-icon" class:on={!!l.alphaLock} aria-pressed={!!l.alphaLock} aria-label="Alpha lock: paint only on what is already here" onclick={() => editLayer(l.id, { alphaLock: !l.alphaLock })}><Icon name={l.alphaLock ? 'lock' : 'unlock'} size={16} /></button>
+                    <button class="pt-icon" class:on={!!l.clip} aria-pressed={!!l.clip} aria-label="Clip to the layer below: show only where it has paint" disabled={doc.layers.indexOf(l) === 0} onclick={() => editLayer(l.id, { clip: !l.clip })}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4v9a3 3 0 0 0 3 3h9" /><path d="M14 12l4 4-4 4" /></svg></button>
                     <button class="pt-icon" aria-label="Move up" onclick={() => moveLayer(l.id, 1)}>↑</button>
                     <button class="pt-icon" aria-label="Move down" onclick={() => moveLayer(l.id, -1)}>↓</button>
                     <button class="pt-icon" aria-label="Clear layer" onclick={() => editLayer(l.id, { strokes: [] })}><Icon name="close" size={16} /></button>

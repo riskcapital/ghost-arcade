@@ -125,6 +125,8 @@ export class BrushRenderer {
   private uint: boolean;
   private built = new Map<string, Built>();
   private scratch?: Target;
+  /** The paint of the layer clipped layers rest on. */
+  private base?: Target;
   /** The layer as painted so far, for smudge and blur strokes to read. */
   private snap?: Target;
   private cache?: Target;
@@ -382,7 +384,7 @@ export class BrushRenderer {
   render(o: RenderOptions): boolean {
     const gl = this.gl;
     const moving = docAnimates(o.doc) || !!(o.live && o.live.stroke.anim !== 'none');
-    const key = `${o.width}x${o.height}|${o.view.scale},${o.view.rotate},${o.view.tx},${o.view.ty}|${o.doc.layers.map((l) => `${l.id}:${l.visible}:${l.opacity}:${l.blend}:${this.listId(l.strokes)}`).join(',')}|${o.doc.background.join(',')}`;
+    const key = `${o.width}x${o.height}|${o.view.scale},${o.view.rotate},${o.view.tx},${o.view.ty}|${o.doc.layers.map((l) => `${l.id}:${l.visible}:${l.opacity}:${l.blend}:${l.clip ? 'c' : ''}:${this.listId(l.strokes)}`).join(',')}|${o.doc.background.join(',')}`;
     this.cache = this.targetOf(this.cache, o.width, o.height);
     if (moving || o.live || key !== this.cacheKey) {
       this.scratch = this.targetOf(this.scratch, o.width, o.height);
@@ -391,19 +393,38 @@ export class BrushRenderer {
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.cache.fb);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
-      for (const layer of o.doc.layers) {
-        if (!layer.visible || (!layer.strokes.length && o.live?.layerId !== layer.id)) continue;
-        gl.bindFramebuffer(gl.FRAMEBUFFER, this.scratch.fb);
+      const clips = o.doc.layers.some((l, i) => l.clip && i > 0);
+      if (clips) this.base = this.targetOf(this.base, o.width, o.height);
+      /** Whether the layer clipped layers rest on has anything to show (they show nothing otherwise). */
+      let baseShown = false;
+      o.doc.layers.forEach((layer, i) => {
+        const clipped = !!layer.clip && i > 0;
+        const empty = !layer.visible || (!layer.strokes.length && o.live?.layerId !== layer.id);
+        if (!clipped) baseShown = !empty;
+        if (empty || (clipped && !baseShown)) return;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.scratch!.fb);
         gl.clearColor(0, 0, 0, 0);
         gl.clear(gl.COLOR_BUFFER_BIT);
         this.drawStrokes(layer, o);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, this.cache.fb);
+        if (clips && !clipped) {
+          // Keep this layer's paint for the clipped layers above it.
+          gl.bindFramebuffer(gl.FRAMEBUFFER, this.base!.fb);
+          gl.disable(gl.BLEND);
+          this.blit(this.scratch!.tex, 1);
+          gl.enable(gl.BLEND);
+        } else if (clipped) {
+          // Only where the base has paint: the clipped layer times the base's coverage.
+          gl.bindFramebuffer(gl.FRAMEBUFFER, this.scratch!.fb);
+          gl.blendFunc(gl.ZERO, gl.SRC_ALPHA);
+          this.blit(this.base!.tex, 1);
+        }
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.cache!.fb);
         if (layer.blend === 'add') gl.blendFunc(gl.ONE, gl.ONE);
         else if (layer.blend === 'screen') gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_COLOR);
         else if (layer.blend === 'multiply') gl.blendFunc(gl.DST_COLOR, gl.ONE_MINUS_SRC_ALPHA);
         else gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-        this.blit(this.scratch.tex, layer.opacity);
-      }
+        this.blit(this.scratch!.tex, layer.opacity);
+      });
       this.cacheKey = moving || o.live ? '' : key;
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, o.target);
@@ -430,7 +451,7 @@ export class BrushRenderer {
     const gl = this.gl;
     for (const b of this.built.values()) gl.deleteBuffer(b.buffer);
     this.built.clear();
-    for (const t of [this.scratch, this.cache, this.snap]) if (t) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fb); }
+    for (const t of [this.scratch, this.cache, this.snap, this.base]) if (t) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fb); }
     gl.deleteBuffer(this.quadBuffer);
     gl.deleteBuffer(this.index);
     gl.deleteProgram(this.stamp);

@@ -184,6 +184,7 @@
 .layer-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .layer-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px; border-radius: 10px; border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13)); background: var(--ga-raise, #26221c); }
 .layer-list li.on { border-color: var(--ga-coral-400, #ff7759); }
+.layer-list li.clipped { margin-left: 18px; border-left: 3px solid var(--ga-coral-400, #ff7759); }
 .layer-list .lname { flex: 1; min-width: 0; min-height: 44px; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; border: 0; background: none; text-align: left; }
 .layer-list .lname strong { font-size: 14px; }
 .layer-list .lname strong.off { opacity: 0.45; }
