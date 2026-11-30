@@ -12,7 +12,7 @@
 
 import { get, writable, type Readable } from 'svelte/store';
 import { isStudioPlaying, musicStudio, type MusicStudioState } from './musicStudioStore';
-import { ensureMusicRuntime, freshStart, launchRow, launchScene, onKill, stopAll } from './musicRuntime';
+import { ensureMusicRuntime, freshStart, launchRow, launchScene, onKill, registerHostSongHooks, stopAll } from './musicRuntime';
 import { nextBar } from './loops';
 import {
   MAX_SONG_BPM,
@@ -484,6 +484,19 @@ export function songPlaybackPosition(): { index: number; bar: number } | null {
 }
 
 onKill(stopSongPlay);
+
+/** Play the current song on from a section and bar (an Audio Lab cell launched again). */
+export function resumeSongAt(at: { index: number; bar: number }): boolean {
+  const s = get(musicStudio);
+  const song = s.songs.find((x) => x.id === s.currentSongId);
+  if (!song?.grid?.sections[at.index]) return false;
+  if (!beginSection(song.id, at.index, true)) return false;
+  // The section has already played `bar` bars: it starts that far back.
+  const done = Math.max(0, Math.floor(at.bar));
+  playback.update((p) => (p ? { ...p, startBeat: p.startBeat - done * 4 } : p));
+  return true;
+}
+registerHostSongHooks({ capture: songPlaybackPosition, resume: (at) => { resumeSongAt(at); } });
 
 // A song waiting when the studio closes, or whose song went (deleted, another project), never comes up.
 let wasOpen = false;

@@ -1,7 +1,8 @@
 /**
  * The studio plays for the clips and layers that host it. When the last one
  * goes (its cell cleared with X, its deck row or the whole deck stopped, its
- * mapping layer removed), the music stops with it.
+ * mapping layer removed), the music pauses with it; when a host comes back
+ * (the cell launched again) it picks up where it was.
  */
 
 import { isStudioSource } from './studioPlugin';
@@ -25,11 +26,17 @@ export function studioHosted(vj: HostState, layers: readonly LayerLike[]): boole
   return playing(vj.layerStates) || playing(vj.bankBLayerStates) || layers.some((l) => isStudioSource(l.source?.effectSource));
 }
 
-/** Calls `onGone` each time hosting goes from somewhere to nowhere. */
-export function hostWatch(onGone: () => void): (hosted: boolean) => void {
+/**
+ * Calls `onGone` each time hosting goes from somewhere to nowhere, and
+ * `onBack` each time it comes back after that (a stopped Audio Lab cell
+ * launched again), so the music can pause and pick up where it was.
+ */
+export function hostWatch(onGone: () => void, onBack?: () => void): (hosted: boolean) => void {
   let was = false;
+  let gone = false;
   return (hosted) => {
-    if (was && !hosted) onGone();
+    if (was && !hosted) { gone = true; onGone(); }
+    if (!was && hosted && gone) onBack?.();
     was = hosted;
   };
 }

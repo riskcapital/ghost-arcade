@@ -537,6 +537,7 @@ export function killAll(): void {
   stopPreview();
   stopAll();
   resumable = null;
+  hostPause = null;
   audio.kill();
   killLoopStation();
   bandVisuals.releaseAll();
@@ -2598,11 +2599,46 @@ function writeNoteInputs(notes: boolean): void {
  * replay and every sounding note stop. Minimizing the panel keeps playing.
  */
 /** Everything the studio is doing stops, as Kill does: beat, drum machine, loops, builds, echoes, a count-in or take, held notes. */
+/**
+ * Where the music was when its last host went (an Audio Lab cell stopped):
+ * what Stop keeps for Play, plus the song's section and bar. Launching a
+ * host again picks it up there; Kill forgets it.
+ */
+let hostPause: { song: { index: number; bar: number } | null } | null = null;
+const hostSongHooks: {
+  capture?: () => { index: number; bar: number } | null;
+  resume?: (at: { index: number; bar: number }) => void;
+} = {};
+/** The song player (songRuntime.ts) reports where it is and resumes there. */
+export function registerHostSongHooks(hooks: typeof hostSongHooks): void {
+  Object.assign(hostSongHooks, hooks);
+}
+
 function stopForGoneHost(): void {
   cancelLoopRecord();
   if (recorder.recording) stopRecording();
   stopTake();
-  killAll();
+  const playing = studioTransportPlaying();
+  const song = hostSongHooks.capture?.() ?? null;
+  // A pause, not a kill: stopAll keeps what was playing for Play.
+  stopDropFx();
+  cancelBuild();
+  stopPreview();
+  stopAll();
+  audio.kill();
+  bandVisuals.releaseAll();
+  hostPause = playing || song ? { song } : null;
+}
+
+function resumeForHost(): void {
+  const pause = hostPause;
+  hostPause = null;
+  if (!pause) return;
+  // On the next bar line, as a launched cell's own setup comes in then.
+  const beat = launchClockPosition().beat;
+  const atBeat = Math.ceil(beat / 4 - 1e-6) * 4;
+  playAll({ resumeOnly: true, atBeat });
+  if (pause.song) hostSongHooks.resume?.(pause.song);
 }
 
 function stopEverything(): void {
@@ -3055,8 +3091,9 @@ export function ensureMusicRuntime(): void {
   started = true;
   setStudioDriver(drivenForStudio, () => voices.feel(), () => get(musicStudio).key);
   setVoiceSourceAudioFeed(voiceAudioFor, studioMasterFor);
-  // The music stops with its last host: a studio clip cleared or stopped on the deck, or its mapping layer removed.
-  const hosted = hostWatch(stopForGoneHost);
+  // The music pauses with its last host (a studio clip cleared or stopped on
+  // the deck, or its mapping layer removed) and picks up when one is back.
+  const hosted = hostWatch(stopForGoneHost, resumeForHost);
   // One studio cell plays at a time, each with its own setup.
   watchStudioCells();
   derived([vjClipLauncher, project], ([vj, p]) => studioHosted(vj, p.layers)).subscribe(hosted);

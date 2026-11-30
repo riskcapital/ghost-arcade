@@ -25,4 +25,17 @@ describe('studio hosts', () => {
     update(false);
     expect(gone).toHaveBeenCalledTimes(1);
   });
+  it('picks the music back up when a host returns after going', () => {
+    const gone = vi.fn();
+    const back = vi.fn();
+    const update = hostWatch(gone, back);
+    update(true);
+    expect(back).not.toHaveBeenCalled(); // first host: nothing to pick up
+    update(false);
+    update(true);
+    expect(gone).toHaveBeenCalledTimes(1);
+    expect(back).toHaveBeenCalledTimes(1);
+    update(true);
+    expect(back).toHaveBeenCalledTimes(1);
+  });
 });
