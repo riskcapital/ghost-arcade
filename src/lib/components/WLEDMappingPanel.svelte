@@ -324,7 +324,7 @@
           ['matrix', 'Matrix'],
           ['custom', 'Custom'],
         ] as option}
-          <button
+          <button class="secondary-btn"
             class:active={mapping.mode === option[0]}
             onclick={() => setMappingMode(option[0] as WLEDMappingMode)}
           >{option[1]}</button>
@@ -391,12 +391,12 @@
       </div>
 
       <div class="tool-row">
-        <button onclick={makeCustomFromCurrent}>Edit points</button>
+        <button class="secondary-btn" onclick={makeCustomFromCurrent}>Edit points</button>
         {#if mapping.mode === 'custom'}
-          <button onclick={rotateCustomPoints}>Rotate 90°</button>
-          <button onclick={centerCustomPoints}>Generate grid</button>
+          <button class="secondary-btn" onclick={rotateCustomPoints}>Rotate 90°</button>
+          <button class="secondary-btn" onclick={centerCustomPoints}>Generate grid</button>
         {/if}
-        <button onclick={resetMapping}>Reset map</button>
+        <button class="secondary-btn" onclick={resetMapping}>Reset map</button>
       </div>
 
       <div class="subsection-title">Source region</div>
@@ -426,7 +426,7 @@
 
       <div class="subsection-title range-title">
         <span>Physical ranges</span>
-        <button onclick={addRange}>+ Add strip</button>
+        <button class="secondary-btn" onclick={addRange}>+ Add strip</button>
       </div>
       <p class="section-note">Split one WLED controller into named strips or fixtures, then target each range independently from LED FX.</p>
       <div class="physical-ranges">
@@ -535,7 +535,7 @@
         {/each}
       </div>
       <div class="tool-row">
-        <button onclick={() => {
+        <button class="secondary-btn" onclick={() => {
           updateController({ brightness: 1, gamma: 1 });
           updateCalibration({
             redGain: 1,
@@ -558,7 +558,7 @@
           ['rainbow', 'LED order'],
           ['chase', 'Chase'],
         ] as option}
-          <button
+          <button class="secondary-btn"
             class:active={(controller.testPattern ?? 'off') === option[0]}
             onclick={() => updateController({ testPattern: option[0] as WLEDTestPattern })}
           >{option[1]}</button>
@@ -1019,7 +1019,7 @@
     margin-bottom: 12px;
   }
 
-  .color-panel .red input { accent-color: #ff6b6b; }
+  .color-panel .red input { accent-color: var(--gs-danger, var(--ga-rec, #ff4438)); }
   .color-panel .green input { accent-color: var(--ga-green, #46d18a); }
   .color-panel .blue input { accent-color: var(--ga-blue-300); }
 

@@ -578,9 +578,9 @@
 
           <div class="tool-row">
             {#if selected.type !== 'custom'}
-              <button onclick={makeCustomFromCurrent}>Edit points</button>
+              <button class="secondary-btn" onclick={makeCustomFromCurrent}>Edit points</button>
             {/if}
-            <button onclick={resetMapping}>Reset map</button>
+            <button class="secondary-btn" onclick={resetMapping}>Reset map</button>
           </div>
 
           <div class="subsection-title">Source region</div>
@@ -921,7 +921,7 @@
   }
 
   .stats-row .warn b {
-    color: #fbbf24;
+    color: var(--gs-warn, var(--ga-amber, #e0a63a));
   }
 
   .error-text,
@@ -1014,7 +1014,7 @@
   }
 
   .badge.warn {
-    color: #fbbf24;
+    color: var(--gs-warn, var(--ga-amber, #e0a63a));
   }
 
   .badge.danger {

@@ -148,7 +148,7 @@
     {#if status?.active}
       <div class="in-banner on" data-install-banner>
         Install mode is running. To get out: press <kbd>{accelerator}</kbd> (this session), or switch Install mode off below (for good).
-        <button onclick={leave} disabled={busy} data-install-leave>Leave for this session</button>
+        <button class="secondary-btn" onclick={leave} disabled={busy} data-install-leave>Leave for this session</button>
       </div>
     {:else if status?.paused || $installPaused}
       <div class="in-banner">Install mode was left for this session. It starts again at the next launch while the switch below is on.</div>
@@ -196,8 +196,8 @@
           <span class="sc-hint in-path" translate="no">{config.projectPath || 'None chosen'}</span>
         </div>
         <div class="in-buttons">
-          <button onclick={browse} disabled={busy}>Choose…</button>
-          {#if config.projectPath}<button onclick={() => patch({ projectPath: '' })} disabled={busy}>Clear</button>{/if}
+          <button class="secondary-btn" onclick={browse} disabled={busy}>Choose…</button>
+          {#if config.projectPath}<button class="secondary-btn" onclick={() => patch({ projectPath: '' })} disabled={busy}>Clear</button>{/if}
         </div>
       </div>
     {:else}
@@ -210,14 +210,14 @@
               <option value="show">Show</option>
               <option value="timeline">Timeline</option>
             </select>
-            <button onclick={() => moveItem(i, -1)} disabled={busy || i === 0} aria-label="Move up">↑</button>
-            <button onclick={() => moveItem(i, 1)} disabled={busy || i === config.playlist.length - 1} aria-label="Move down">↓</button>
-            <button onclick={() => setPlaylist(config.playlist.filter((_, j) => j !== i))} disabled={busy} aria-label="Remove">✕</button>
+            <button class="secondary-btn" onclick={() => moveItem(i, -1)} disabled={busy || i === 0} aria-label="Move up">↑</button>
+            <button class="secondary-btn" onclick={() => moveItem(i, 1)} disabled={busy || i === config.playlist.length - 1} aria-label="Move down">↓</button>
+            <button class="secondary-btn" onclick={() => setPlaylist(config.playlist.filter((_, j) => j !== i))} disabled={busy} aria-label="Remove">✕</button>
           </div>
         {:else}
           <p class="sc-hint">No projects yet. Each plays once, then the next; after the last, the first again.</p>
         {/each}
-        <div class="in-buttons"><button onclick={addPlaylistItem} disabled={busy}>Add project…</button></div>
+        <div class="in-buttons"><button class="secondary-btn" onclick={addPlaylistItem} disabled={busy}>Add project…</button></div>
       </div>
     {/if}
     {#if playChoice === 'show' || playChoice === 'timeline'}
@@ -350,7 +350,7 @@
           {/each}
         </div>
       {/if}
-      <div class="in-buttons"><button onclick={() => api?.invoke('install_reveal_log')}>Show the health log</button></div>
+      <div class="in-buttons"><button class="secondary-btn" onclick={() => api?.invoke('install_reveal_log')}>Show the health log</button></div>
       <p class="sc-hint in-path" translate="no">{status.logFile}</p>
     {/if}
   {/if}
@@ -380,7 +380,7 @@
     border-radius: var(--ga-r-hard, 5px);
     border: 1px solid rgba(240, 198, 116, 0.4);
     background: rgba(240, 198, 116, 0.08);
-    color: #f0c674;
+    color: var(--gs-warn, var(--ga-amber, #e0a63a));
     font-size: var(--ga-text-control, 12px);
     display: flex;
     flex-wrap: wrap;
@@ -412,7 +412,7 @@
   .in-status { display: grid; grid-template-columns: 1fr; gap: 4px; font-size: var(--ga-text-control, 12px); }
   .in-status > div { display: flex; justify-content: space-between; gap: 12px; color: var(--ga-ink-2, #888); }
   .in-status b { color: var(--ga-ink-0, #ddd); font-weight: 500; text-align: right; }
-  .in-status b.bad { color: #ff8a80; }
+  .in-status b.bad { color: var(--gs-danger, var(--ga-rec, #ff4438)); }
   .in-log {
     max-height: 180px;
     overflow: auto;
@@ -426,6 +426,6 @@
     color: var(--ga-ink-1, #bbb);
   }
   .in-log span { color: var(--ga-ink-2, #777); }
-  .in-log em { color: #f0c674; font-style: normal; }
-  .in-error { color: #ff8a80; font-size: var(--ga-text-control, 12px); }
+  .in-log em { color: var(--gs-warn, var(--ga-amber, #e0a63a)); font-style: normal; }
+  .in-error { color: var(--gs-danger, var(--ga-rec, #ff4438)); font-size: var(--ga-text-control, 12px); }
 </style>

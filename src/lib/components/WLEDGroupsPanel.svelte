@@ -35,7 +35,7 @@
       <h4>Fixture groups</h4>
       <p>Combine WLED controllers, named ranges and Art-Net or sACN fixtures into reusable LED FX targets.</p>
     </div>
-    <button onclick={addGroup}>+ Add group</button>
+    <button class="secondary-btn" onclick={addGroup}>+ Add group</button>
   </header>
 
   {#each $project.wledGroups ?? [] as group (group.id)}
@@ -219,7 +219,7 @@
   }
 
   .fixture-member {
-    color: #7fe3b0;
+    color: var(--gs-ok, var(--ga-green, #46d18a));
   }
 
   .empty {

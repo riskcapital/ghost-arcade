@@ -18,7 +18,7 @@
   const tabs: { value: LedsTab; label: string }[] = [
     { value: 'wled', label: 'WLED' },
     { value: 'pixelmap', label: 'Art-Net / sACN' },
-    { value: 'groups', label: 'LED groups' },
+    { value: 'groups', label: 'Fixture groups' },
   ];
 
   const controllers = $derived($project.wledControllers ?? []);

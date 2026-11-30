@@ -113,11 +113,11 @@
         {/if}
       </div>
       <div class="pj-buttons">
-        <button disabled={busy[p.id] || !p.host} onclick={() => run(p, 'power-on')} data-projector-cmd="power-on">Power on</button>
-        <button disabled={busy[p.id] || !p.host} onclick={() => run(p, 'power-off')} data-projector-cmd="power-off">Power off</button>
-        <button disabled={busy[p.id] || !p.host} onclick={() => run(p, 'shutter-close')} data-projector-cmd="shutter-close">Shutter close</button>
-        <button disabled={busy[p.id] || !p.host} onclick={() => run(p, 'shutter-open')} data-projector-cmd="shutter-open">Shutter open</button>
-        <button disabled={busy[p.id] || !p.host} onclick={() => poll(p)} data-projector-cmd="poll">Check status</button>
+        <button class="secondary-btn" disabled={busy[p.id] || !p.host} onclick={() => run(p, 'power-on')} data-projector-cmd="power-on">Power on</button>
+        <button class="secondary-btn" disabled={busy[p.id] || !p.host} onclick={() => run(p, 'power-off')} data-projector-cmd="power-off">Power off</button>
+        <button class="secondary-btn" disabled={busy[p.id] || !p.host} onclick={() => run(p, 'shutter-close')} data-projector-cmd="shutter-close">Shutter close</button>
+        <button class="secondary-btn" disabled={busy[p.id] || !p.host} onclick={() => run(p, 'shutter-open')} data-projector-cmd="shutter-open">Shutter open</button>
+        <button class="secondary-btn" disabled={busy[p.id] || !p.host} onclick={() => poll(p)} data-projector-cmd="poll">Check status</button>
       </div>
     </div>
   {/each}
@@ -138,8 +138,8 @@
   .pj-card { background: var(--ga-card, #111116); border: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.12)); border-radius: var(--ga-r-soft, 6px); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
   .pj-head { display: flex; align-items: center; gap: 8px; }
   .pj-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--ga-ink-3, #555); flex-shrink: 0; }
-  .pj-dot.online { background: #5fdc76; box-shadow: 0 0 6px #5fdc76; }
-  .pj-dot.offline { background: #f87171; }
+  .pj-dot.online { background: var(--gs-ok, var(--ga-green, #46d18a)); box-shadow: 0 0 6px var(--gs-ok, var(--ga-green, #46d18a)); }
+  .pj-dot.offline { background: var(--gs-danger, var(--ga-rec, #ff4438)); }
   .pj-name { flex: 1; font-weight: var(--ga-weight-control, 600); }
   .pj-enabled { font-size: var(--ga-text-control, 12px); color: var(--ga-ink-1, #aaa); display: inline-flex; align-items: center; gap: 6px; }
   .pj-remove { background: none; border: none; color: var(--ga-ink-2, #888); font-size: 16px; cursor: pointer; }
@@ -159,12 +159,12 @@
     color: var(--ga-ink-1, #ddd);
     cursor: pointer;
   }
-  .pj-cred-note { font-size: var(--ga-text-meta, 11px); color: #f0c674; }
-  .pj-cred-error { font-size: var(--ga-text-meta, 11px); color: #ff8a80; display: flex; gap: 8px; align-items: center; }
+  .pj-cred-note { font-size: var(--ga-text-meta, 11px); color: var(--gs-warn, var(--ga-amber, #e0a63a)); }
+  .pj-cred-error { font-size: var(--ga-text-meta, 11px); color: var(--gs-danger, var(--ga-rec, #ff4438)); display: flex; gap: 8px; align-items: center; }
   .pj-status { font-size: var(--ga-text-meta, 11px); color: var(--ga-ink-1, #bbb); display: flex; flex-direction: column; gap: 2px; }
-  .pj-faults { color: #f0c674; }
+  .pj-faults { color: var(--gs-warn, var(--ga-amber, #e0a63a)); }
   .pj-last { color: var(--ga-ink-2, #888); }
-  .pj-last.bad { color: #ff8a80; }
+  .pj-last.bad { color: var(--gs-danger, var(--ga-rec, #ff4438)); }
   .pj-buttons { display: flex; gap: 6px; flex-wrap: wrap; }
   .pj-buttons button, .pj-add {
     height: var(--ga-control-h, 26px);

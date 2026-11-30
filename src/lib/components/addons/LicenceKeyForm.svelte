@@ -69,7 +69,7 @@
         <li>
           <span class="seat-name" translate="no">{seat.hostname || 'Unnamed computer'}</span>
           <span class="seat-when">{when(seat.lastSeenAt ?? seat.activatedAt)}</span>
-          <button type="button" onclick={() => free(seat)} disabled={busy} title="Deactivate that computer and activate this one">Move here</button>
+          <button class="secondary-btn" type="button" onclick={() => free(seat)} disabled={busy} title="Deactivate that computer and activate this one">Move here</button>
         </li>
       {/each}
     </ul>
@@ -107,7 +107,7 @@
   }
   button.primary { border-color: var(--ga-selection-line, #5278ff); background: color-mix(in srgb, var(--ga-selection-line, #5278ff) 22%, transparent); }
   button:disabled { opacity: 0.45; cursor: default; }
-  .licence-error { margin: 6px 0 0; color: #ff8a80; font-size: var(--ga-text-control, 12px); line-height: 1.4; }
+  .licence-error { margin: 6px 0 0; color: var(--gs-danger, var(--ga-rec, #ff4438)); font-size: var(--ga-text-control, 12px); line-height: 1.4; }
   .licence-seats { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
   .licence-seats li { display: flex; align-items: center; gap: 8px; font-size: var(--ga-text-control, 12px); }
   .seat-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ga-ink-0, #ddd); }

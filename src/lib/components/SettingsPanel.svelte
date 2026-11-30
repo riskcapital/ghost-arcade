@@ -219,6 +219,7 @@
 </script>
 
 {#if isOpen}
+  <!-- svelte-ignore a11y_click_events_have_key_events (Escape closes it, from the window listener) -->
   <div data-help-page="settings" class="settings-overlay" onclick={handleOverlayClick} role="dialog" aria-modal="true" aria-label="Settings" tabindex="-1">
     <div class="settings-panel ga-settings">
       <header class="settings-header">
@@ -349,7 +350,7 @@
               </PanelSection>
             {:else if selectedSection === 'lighting:projectors'}
               <PanelSection anchor="projectors"
-                introText="PJLink (class 1, TCP 4352) power, shutter and input control with password authentication and status polling. Cues and the show schedule can command these. Saved with the project.">
+                introText="PJLink class 1 over TCP 4352, with password authentication. Cues and the show schedule can command these projectors. Saved with the project.">
                 <ProjectorSettings />
               </PanelSection>
             {:else if selectedSection === 'automation:schedule'}
@@ -503,7 +504,7 @@
   .settings-footer .primary-btn { min-width: 84px; }
 
   @media (max-width: 1360px) {
-    .settings-sidebar { width: 184px; }
+    .settings-sidebar { width: 200px; }
   }
   @media (max-height: 820px) {
     .settings-overlay { padding: 12px; }

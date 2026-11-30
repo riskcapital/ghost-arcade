@@ -64,7 +64,7 @@
         </div>
         {#if entry.state.kind === 'locked' || entry.state.kind === 'trial' || (entry.state.kind === 'expired' && entry.state.why === 'trial-ended')}
           <div class="row-buttons">
-            {#if entry.state.kind === 'locked'}<button onclick={() => startAddonTrial(id)} data-addon-try>Try free for {ADDON_TRIAL_DAYS} days</button>{/if}
+            {#if entry.state.kind === 'locked'}<button class="secondary-btn" onclick={() => startAddonTrial(id)} data-addon-try>Try free for {ADDON_TRIAL_DAYS} days</button>{/if}
             <button class="primary" onclick={() => buyAddon(id)} data-addon-buy>Buy (${info.price})</button>
           </div>
         {/if}
@@ -79,7 +79,7 @@
           This computer hasn't checked its licence with ghostarcade.live for a while. Connect to the internet and press Check now; without a check-in the add-ons lock once 30 days have passed.
         {/if}
         {#if licence?.emergency.available}
-          <button onclick={() => run(extendAddonLicence, 'extended')} disabled={busy} data-addons-extend title="Once per licence, for a computer that can't go online">Add 14 days (once)</button>
+          <button class="secondary-btn" onclick={() => run(extendAddonLicence, 'extended')} disabled={busy} data-addons-extend title="Once per licence, for a computer that can't go online">Add 14 days (once)</button>
         {/if}
       </div>
     {/if}
@@ -99,8 +99,8 @@
           </span>
         </div>
         <div class="row-buttons">
-          <button onclick={() => run(refreshAddonLicence, 'checked')} disabled={busy} data-addons-check>{busy ? 'Checking…' : 'Check now'}</button>
-          <button onclick={() => (changeKey = true)} disabled={busy}>Use another key</button>
+          <button class="secondary-btn" onclick={() => run(refreshAddonLicence, 'checked')} disabled={busy} data-addons-check>{busy ? 'Checking…' : 'Check now'}</button>
+          <button class="secondary-btn" onclick={() => (changeKey = true)} disabled={busy}>Use another key</button>
         </div>
       </div>
     {:else}
@@ -124,12 +124,12 @@
         {#if licence?.key}
           {#if confirmDeactivate}
             <button class="danger" onclick={() => run(deactivateAddonLicence, 'deactivated')} disabled={busy} data-addons-deactivate-confirm>Deactivate</button>
-            <button onclick={() => (confirmDeactivate = false)} disabled={busy}>Cancel</button>
+            <button class="secondary-btn" onclick={() => (confirmDeactivate = false)} disabled={busy}>Cancel</button>
           {:else}
-            <button onclick={() => (confirmDeactivate = true)} disabled={busy} data-addons-deactivate>Deactivate…</button>
+            <button class="secondary-btn" onclick={() => (confirmDeactivate = true)} disabled={busy} data-addons-deactivate>Deactivate…</button>
           {/if}
         {/if}
-        <button onclick={manageAddonsOnline}>Manage on ghostarcade.live</button>
+        <button class="secondary-btn" onclick={manageAddonsOnline}>Manage on ghostarcade.live</button>
       </div>
     </div>
 
@@ -156,15 +156,15 @@
     border-radius: var(--ga-r-hard, 5px);
     border: 1px solid rgba(240, 198, 116, 0.4);
     background: rgba(240, 198, 116, 0.08);
-    color: #f0c674;
+    color: var(--gs-warn, var(--ga-amber, #e0a63a));
     font-size: var(--ga-text-control, 12px);
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
     align-items: center;
   }
-  .dev-server { margin: 0 0 4px; font-size: var(--ga-text-meta, 11px); color: #f0c674; font-family: var(--ga-font-mono, ui-monospace, monospace); }
-  .error { margin: 6px 0 0; color: #ff8a80; font-size: var(--ga-text-control, 12px); }
+  .dev-server { margin: 0 0 4px; font-size: var(--ga-text-meta, 11px); color: var(--gs-warn, var(--ga-amber, #e0a63a)); font-family: var(--ga-font-mono, ui-monospace, monospace); }
+  .error { margin: 6px 0 0; color: var(--gs-danger, var(--ga-rec, #ff4438)); font-size: var(--ga-text-control, 12px); }
   .ok { margin: 6px 0 0; color: var(--ga-ink-1, #bbb); font-size: var(--ga-text-control, 12px); }
   button {
     height: var(--ga-control-h, 26px);
@@ -179,7 +179,7 @@
     white-space: nowrap;
   }
   button.primary { border-color: var(--ga-selection-line, #5278ff); background: color-mix(in srgb, var(--ga-selection-line, #5278ff) 22%, transparent); }
-  button.danger { border-color: rgba(255, 138, 128, 0.6); color: #ff8a80; }
+  button.danger { border-color: rgba(255, 138, 128, 0.6); color: var(--gs-danger, var(--ga-rec, #ff4438)); }
   button:hover:not(:disabled) { border-color: var(--ga-line-3, rgba(255, 255, 255, 0.24)); }
   button:disabled { opacity: 0.45; cursor: default; }
   button.link { align-self: flex-start; height: auto; padding: 4px 0 0; border: none; background: none; color: var(--ga-ink-2, #999); text-decoration: underline; font-weight: 500; }

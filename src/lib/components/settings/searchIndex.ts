@@ -75,7 +75,7 @@ export const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
   // Lighting & stage
   { section: 'lighting:leds', tab: 'wled', label: 'WLED controllers', anchor: 'wled', keywords: 'wled leds strip udp' },
   { section: 'lighting:leds', tab: 'pixelmap', label: 'Art-Net / sACN pixel mapping', anchor: 'pixelmap', keywords: 'artnet sacn e1.31 fixtures universes pixel mapping dmx out' },
-  { section: 'lighting:leds', tab: 'groups', label: 'LED groups', anchor: 'led-groups', keywords: 'fixture groups led fx chase strobe' },
+  { section: 'lighting:leds', tab: 'groups', label: 'Fixture groups', anchor: 'led-groups', keywords: 'led groups fx chase strobe' },
   { section: 'lighting:dmx', label: 'DMX input', anchor: 'dmx', keywords: 'dmx desk lighting console artnet sacn' },
   { section: 'lighting:projectors', label: 'Projectors (PJLink)', anchor: 'projectors', keywords: 'pjlink power shutter projector' },
   // Automation & AI

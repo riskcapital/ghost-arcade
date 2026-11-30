@@ -230,15 +230,20 @@
 .ga-settings .setting-control { display: flex; align-items: center; justify-content: flex-end; flex: 0 0 auto; max-width: 60%; }
 .ga-settings .setting-row.stacked .setting-control { justify-content: flex-start; max-width: none; }
 .ga-settings .gs-row-title { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.ga-settings .gs-card > .setting-row:last-child { border-bottom: none; }
+.ga-settings .gs-card > .setting-row:last-child { border-bottom-color: transparent !important; }
 .ga-settings .setting-control > select,
 .ga-settings .setting-control > .button-group > select { min-width: var(--gs-control-min); }
 
 /* A row or card a search landed on. */
-.ga-settings .gs-flash { animation: gsFlash 1.2s ease-out; border-radius: var(--ga-r-hard, 5px); }
+.ga-settings .gs-flash {
+  outline: 2px solid transparent;
+  outline-offset: 4px;
+  border-radius: var(--ga-r-hard, 5px);
+  animation: gsFlash 1.2s ease-out;
+}
 @keyframes gsFlash {
-  0%, 30% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--gs-accent) 70%, transparent); background-color: color-mix(in srgb, var(--gs-accent) 8%, transparent); }
-  100% { box-shadow: 0 0 0 2px transparent; background-color: transparent; }
+  0%, 35% { outline-color: color-mix(in srgb, var(--gs-accent) 75%, transparent); background-color: color-mix(in srgb, var(--gs-accent) 7%, transparent); }
+  100% { outline-color: transparent; background-color: transparent; }
 }
 
 /* Pills: status beside a title. */
@@ -1680,7 +1685,7 @@
    installation, LEDs, DMX, camera, Kinect, MIDI inputs) draw it as the
    same switch as SettingsToggle, small size, so Settings has one on/off
    control. `!important` because the arcade theme restyles every checkbox. */
-.ga-settings input[type='checkbox']:not(.toggle > input) {
+.ga-settings input[type='checkbox']:not(:is(.toggle, .power-toggle) > input) {
   -webkit-appearance: none !important;
   appearance: none !important;
   position: relative;
@@ -1695,7 +1700,7 @@
   cursor: pointer;
   transition: background 0.15s, border-color 0.15s;
 }
-.ga-settings input[type='checkbox']:not(.toggle > input)::before {
+.ga-settings input[type='checkbox']:not(:is(.toggle, .power-toggle) > input)::before {
   content: '';
   position: absolute;
   left: 2px;
@@ -1706,17 +1711,58 @@
   background: var(--ga-ink-2, #5e6571);
   transition: transform 0.15s, background 0.15s;
 }
-.ga-settings input[type='checkbox']:not(.toggle > input)::after { display: none !important; }
-.ga-settings input[type='checkbox']:not(.toggle > input):checked {
+.ga-settings input[type='checkbox']:not(:is(.toggle, .power-toggle) > input)::after { display: none !important; }
+.ga-settings input[type='checkbox']:not(:is(.toggle, .power-toggle) > input):checked {
   background: var(--ga-violet-soft, rgba(155, 135, 245, 0.10)) !important;
   border-color: var(--ga-violet-line, rgba(155, 135, 245, 0.36)) !important;
 }
-.ga-settings input[type='checkbox']:not(.toggle > input):checked::before {
+.ga-settings input[type='checkbox']:not(:is(.toggle, .power-toggle) > input):checked::before {
   transform: translateX(12px);
   background: var(--ga-violet, #9b87f5);
 }
-.ga-settings input[type='checkbox']:not(.toggle > input):disabled { opacity: 0.45; cursor: default; }
-.ga-settings input[type='checkbox']:not(.toggle > input):focus-visible {
+.ga-settings input[type='checkbox']:not(:is(.toggle, .power-toggle) > input):disabled { opacity: 0.45; cursor: default; }
+.ga-settings input[type='checkbox']:not(:is(.toggle, .power-toggle) > input):focus-visible {
   outline: 2px solid var(--ga-focus, var(--ga-selection-line, #5278ff));
   outline-offset: 2px;
 }
+
+/* The LED and DMX panels' own power switches, in the same colours and size. */
+.ga-settings .power-toggle > input + span {
+  width: 30px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--ga-slot, #050607);
+  border: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.12));
+  box-sizing: border-box;
+}
+.ga-settings .power-toggle > input + span::after {
+  width: 12px;
+  height: 12px;
+  left: 2px;
+  top: 2px;
+  background: var(--ga-ink-2, #5e6571);
+}
+.ga-settings .power-toggle > input:checked + span {
+  background: var(--ga-violet-soft, rgba(155, 135, 245, 0.10)) !important;
+  border-color: var(--ga-violet-line, rgba(155, 135, 245, 0.36));
+}
+.ga-settings .power-toggle > input:checked + span::after {
+  transform: translateX(12px) !important;
+  background: var(--ga-violet, #9b87f5) !important;
+}
+.ga-settings .power-toggle > input:focus-visible + span { outline: 2px solid var(--ga-focus, var(--ga-selection-line, #5278ff)); outline-offset: 2px; }
+
+/* The OSC template sits in its card, not in a box of its own. */
+.ga-settings .gs-card .osc-template {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 10px 0 12px;
+  background: none;
+  border: none;
+}
+.ga-settings .gs-card .osc-template p { margin: 0 0 4px; }
+.ga-settings .key-input { width: 240px; }
+
+/* Empty states inside a card are a line of text, not a box in a box. */
+.ga-settings .gs-card .osc-empty { border: none; background: none; padding: 12px 0 14px; text-align: left; }
