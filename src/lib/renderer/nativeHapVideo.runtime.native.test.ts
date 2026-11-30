@@ -282,10 +282,15 @@ testSuite('HAP compressed textures through native output', () => {
       ]);
       const shader=await rpc.send('frame_snapshot',{source_id:'browser-shader-id',layer_id:'crop-shader',max_dim:64});
       const shaderPixels=Buffer.from(shader.rgba_b64,'base64');
-      expect(shaderPixels[(32*64+8)*4]).toBeLessThan(60);
-      expect(shaderPixels[(32*64+56)*4]).toBeGreaterThan(200);
-      expect(shaderPixels[(32*64+56)*4+2]).toBeGreaterThan(180);
-      expect(shader.width).toBe(64);
+      // A shader renders at its layer's shape: this layer is a quarter of
+      // the canvas wide, so its picture is tall and narrow, longest side 64.
+      const w=shader.width, h=shader.height;
+      expect(Math.max(w,h)).toBe(64);
+      expect(w).toBeLessThan(h);
+      const at=(fx:number)=>(Math.floor(h/2)*w+Math.floor(fx*(w-1)))*4;
+      expect(shaderPixels[at(0.1)]).toBeLessThan(60);
+      expect(shaderPixels[at(0.9)]).toBeGreaterThan(200);
+      expect(shaderPixels[at(0.9)+2]).toBeGreaterThan(180);
     } finally { await rpc.close(); }
   });
 
