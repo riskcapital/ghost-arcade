@@ -58,13 +58,46 @@ pub(crate) fn classify_native_shader_source(source: &str) -> NativeShaderSourceK
     }
 }
 
-/// Whether a shader samples any image (its input, an image input, a pass
-/// buffer). One that does not (a generator) needs no input copies.
+/// Whether a shader samples a picture the host copies in for it: its input
+/// or an image input. One that does not (a generator, or a multi-pass
+/// shader reading only its own pass buffers) needs no input copies. An ISF
+/// shader is judged by its INPUTS (`TYPE: image`) and the images its body
+/// names that are not pass buffers or other declared inputs; anything else
+/// by the old markers.
 pub(crate) fn native_shader_reads_inputs(source: &str) -> bool {
     let (body, _) = strip_isf_json_header(source);
-    ["IMG_", "texture", "sampler", "inputImage", "ghost_source_frames", "textureSample"]
+    let Some(metadata) = native_isf_metadata(source) else {
+        return ["IMG_", "texture", "sampler", "inputImage", "ghost_source_frames", "textureSample"]
+            .iter()
+            .any(|marker| body.contains(marker));
+    };
+    let inputs = metadata.get("INPUTS").and_then(Value::as_array).cloned().unwrap_or_default();
+    let input_type = |input: &Value| input.get("TYPE").and_then(Value::as_str).unwrap_or("").trim().to_ascii_lowercase();
+    if inputs.iter().any(|input| input_type(input) == "image") {
+        return true;
+    }
+    let mut not_pictures: Vec<String> = inputs
         .iter()
-        .any(|marker| body.contains(marker))
+        .filter_map(|input| input.get("NAME").and_then(Value::as_str).map(str::to_string))
+        .collect();
+    not_pictures.extend(parse_isf_pass_plan(&metadata).targets.into_iter().map(|target| target.name));
+    not_pictures.extend(["audioFFT", "audioWaveform"].map(str::to_string));
+    let mut named = collect_isf_image_arg_names(body);
+    for marker in ["IMG_THIS_PIXEL(", "IMG_THIS_NORM_PIXEL("] {
+        let mut search = 0usize;
+        while let Some(found) = body[search..].find(marker) {
+            let start = search + found + marker.len();
+            search = start;
+            let rest = &body[start..];
+            let name = rest[..rest.find([',', ')']).unwrap_or(rest.len())].trim();
+            if is_valid_glsl_identifier(name) {
+                named.push(name.to_string());
+            }
+        }
+    }
+    named.iter().any(|name| !not_pictures.contains(name))
+        || glsl_references_identifier(body, "inputImage")
+        || body.contains("ghost_source_frames")
 }
 
 pub(crate) fn looks_like_isf_glsl(source: &str) -> bool {
@@ -701,6 +734,11 @@ pub(crate) fn preprocess_native_isf_glsl_body(
     }
     let output = replace_glsl_identifier(&output, "centroid", "ghost_centroid");
     let output = replace_glsl_identifier(&output, "gl_FragCoord", "ghost_FragCoord");
+    let output = if glsl_defines_own_pow(&output) {
+        output
+    } else {
+        replace_glsl_identifier(&output, "pow", "ghost_pow")
+    };
     let mut all_bindings = input_bindings.to_vec();
     let mut target_consts = String::new();
     if let Some(host) = host {
@@ -935,6 +973,7 @@ layout(set = 0, binding = 2) uniform sampler ghost_source_sampler;
             } else {
                 NATIVE_ISF_SINGLE_PASS_PRELUDE
             });
+            prelude.push_str(NATIVE_ISF_SAFE_POW);
             for (name, expr) in [
                 ("IMG_THIS_PIXEL", "#define IMG_THIS_PIXEL(img) IMG_NORM_PIXEL(img, isf_FragNormCoord)\n"),
                 ("IMG_THIS_NORM_PIXEL", "#define IMG_THIS_NORM_PIXEL(img) IMG_NORM_PIXEL(img, isf_FragNormCoord)\n"),
@@ -955,6 +994,48 @@ layout(location = 0) out vec4 gl_FragColor;
     };
     Cow::Owned(format!("{prelude}\n{body}"))
 }
+
+/// Whether a shader body defines `pow` itself (a function or a macro), in
+/// which case its calls are left alone.
+pub(crate) fn glsl_defines_own_pow(body: &str) -> bool {
+    if has_glsl_define(body, "pow") {
+        return true;
+    }
+    let bytes = body.as_bytes();
+    let mut search = 0usize;
+    while let Some(found) = body[search..].find("pow") {
+        let start = search + found;
+        let end = start + 3;
+        search = end;
+        let before_ok = start == 0 || !(bytes[start - 1] == b'_' || bytes[start - 1].is_ascii_alphanumeric());
+        let after = body[end..].trim_start();
+        if !before_ok || !after.starts_with('(') {
+            continue;
+        }
+        // `<type> pow(`: a declaration, not a call.
+        let before = body[..start].trim_end();
+        let word_start = before.rfind(|c: char| !(c == '_' || c.is_ascii_alphanumeric())).map_or(0, |i| i + 1);
+        let word = &before[word_start..];
+        if matches!(word, "float" | "vec2" | "vec3" | "vec4" | "int" | "double" | "dvec2" | "dvec3" | "dvec4") {
+            return true;
+        }
+    }
+    false
+}
+
+/// `pow` for every ISF shader: a negative base is undefined in GLSL and
+/// gives NaN on Metal and D3D12 (sparkling pixels that also poison FLOAT
+/// feedback buffers for good), so the base is clamped at zero. Shaders call
+/// it through the `pow` -> `ghost_pow` rename in the body pass; overloads
+/// cover the GLSL forms (and a scalar exponent on a vector).
+pub(crate) const NATIVE_ISF_SAFE_POW: &str = r#"float ghost_pow(float b, float e) { return pow(max(b, 0.0), e); }
+vec2 ghost_pow(vec2 b, vec2 e) { return pow(max(b, vec2(0.0)), e); }
+vec3 ghost_pow(vec3 b, vec3 e) { return pow(max(b, vec3(0.0)), e); }
+vec4 ghost_pow(vec4 b, vec4 e) { return pow(max(b, vec4(0.0)), e); }
+vec2 ghost_pow(vec2 b, float e) { return pow(max(b, vec2(0.0)), vec2(e)); }
+vec3 ghost_pow(vec3 b, float e) { return pow(max(b, vec3(0.0)), vec3(e)); }
+vec4 ghost_pow(vec4 b, float e) { return pow(max(b, vec4(0.0)), vec4(e)); }
+"#;
 
 /// Original single-pass image macros: every image is a source-frame layer.
 pub(crate) const NATIVE_ISF_SINGLE_PASS_PRELUDE: &str = r#"#define PASSINDEX 0
@@ -1163,6 +1244,62 @@ pub(crate) fn all_wgsl_attribute_indices_at_most(source: &str, attribute: &str, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn isf_pow_is_safe_for_negative_bases_in_every_form() {
+        let source = r#"/*{"INPUTS":[{"NAME":"gain","TYPE":"float","DEFAULT":1.0}]}*/
+float safePow(float a, float b) { return pow(abs(a), b); }
+void main() {
+  vec2 uv = isf_FragNormCoord - 0.5;
+  float a = pow(uv.x, 2.2);
+  vec3 c = pow(vec3(uv, uv.x), vec3(0.4545));
+  vec3 d = pow(c, 2.0);
+  vec4 e = pow(vec4(c, 1.0), vec4(gain));
+  gl_FragColor = vec4(d * a + e.rgb + safePow(uv.y, 3.0), 1.0);
+}
+"#;
+        let native = native_glsl_probe_source(source, NativeShaderSourceKind::IsfGlsl);
+        assert!(native.contains("float ghost_pow(float b, float e) { return pow(max(b, 0.0), e); }"));
+        assert!(native.contains("float a = ghost_pow(uv.x, 2.2);"));
+        assert!(native.contains("vec3 d = ghost_pow(c, 2.0);"));
+        // A helper named like pow is left alone; its own pow call is made safe too.
+        assert!(native.contains("float safePow(float a, float b) { return ghost_pow(abs(a), b); }"));
+        probe_native_glsl_source_with_stage(source, NativeShaderSourceKind::IsfGlsl, naga::ShaderStage::Fragment)
+            .expect("every pow form compiles through ghost_pow");
+    }
+
+    #[test]
+    fn isf_shader_defining_its_own_pow_keeps_it() {
+        let own_fn = "/*{}*/\nfloat pow(float a, float b) { return exp2(b * log2(abs(a))); }\nvoid main() { gl_FragColor = vec4(pow(-2.0, 2.0)); }\n";
+        let own_macro = "/*{}*/\n#define pow(a, b) exp2((b) * log2(abs(a)))\nvoid main() { gl_FragColor = vec4(pow(-2.0, 2.0)); }\n";
+        assert!(glsl_defines_own_pow(own_fn));
+        assert!(glsl_defines_own_pow(own_macro));
+        assert!(!glsl_defines_own_pow("void main() { float x = pow(2.0, 3.0); float power = 1.0; }"));
+        let native = native_glsl_probe_source(own_macro, NativeShaderSourceKind::IsfGlsl);
+        assert!(!native.contains("ghost_pow(-2.0"));
+    }
+
+    #[test]
+    fn only_real_picture_inputs_cost_input_copies() {
+        // A multi-pass generator reads only its own buffer.
+        let generator = r#"/*{"PASSES":[{"TARGET":"trail","PERSISTENT":true},{}]}*/
+void main() {
+  vec4 prev = IMG_NORM_PIXEL(trail, isf_FragNormCoord);
+  gl_FragColor = PASSINDEX == 0 ? prev * 0.9 : IMG_THIS_PIXEL(trail);
+}
+"#;
+        assert!(!native_shader_reads_inputs(generator));
+        // A declared image input, or the conventional inputImage, does.
+        let effect = r#"/*{"INPUTS":[{"NAME":"inputImage","TYPE":"image"}]}*/
+void main() { gl_FragColor = IMG_THIS_PIXEL(inputImage); }
+"#;
+        assert!(native_shader_reads_inputs(effect));
+        let undeclared = "/*{}*/\nvoid main() { gl_FragColor = IMG_NORM_PIXEL(inputImage, isf_FragNormCoord); }\n";
+        assert!(native_shader_reads_inputs(undeclared));
+        // A generator whose comments mention textures does not.
+        let plain = "/*{\"INPUTS\":[{\"NAME\":\"speed\",\"TYPE\":\"float\"}]}*/\n// texture-free\nvoid main() { gl_FragColor = vec4(speed); }\n";
+        assert!(!native_shader_reads_inputs(plain));
+    }
 
     #[test]
     fn native_shader_source_classifier_separates_wgsl_isf_and_glsl() {
