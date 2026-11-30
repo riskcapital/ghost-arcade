@@ -452,8 +452,11 @@
   $: selectedStrokeId = content?.selectedStrokeId ?? null;
   $: selectedStroke = content?.strokes.find(s => s.id === selectedStrokeId) ?? null;
 
-  // Track whether we're editing vs drawing (to avoid pushing brush changes during draw)
-  let isEditingStroke = false;
+  // Brush changes go to the selected stroke. This follows the selection in
+  // the project store rather than a local flag: the canvas overlay and the
+  // sidebar are separate instances of this panel, and the overlay is the
+  // one that draws while the sidebar holds the colour and brush controls.
+  $: isEditingStroke = !!selectedStroke;
 
   function selectStroke(strokeId: string | null) {
     if (!layerId) return;
@@ -462,13 +465,11 @@
       const stroke = content?.strokes.find(s => s.id === strokeId);
       if (stroke) {
         // Load the stroke's brush into the panel
-        isEditingStroke = true;
         _sharedBrush.set({ ...stroke.brush });
         // Switch to brush tab so user can see/edit settings
         activeSection = 'brush';
       }
     } else {
-      isEditingStroke = false;
       // Exiting selection also exits path-edit mode.
       isPathEditMode = false;
     }
@@ -481,12 +482,10 @@
   function editNewStroke(strokeId: string) {
     if (!layerId) return;
     project.updateLightPaintingContent(layerId, { selectedStrokeId: strokeId });
-    isEditingStroke = true;
   }
 
   function deselectStroke() {
     selectStroke(null);
-    isEditingStroke = false;
     isPathEditMode = false;
   }
 
