@@ -404,7 +404,7 @@ export class StudioCompositor {
    * `surfaceInputs` holds the clips surfaces play by themselves: a picture, or null while it loads
    * (the surface stays dark). A surface whose clip is not in it shows its deck source.
    */
-  render(show: Show, inputs: (TextureInput | null)[], blackout = false, testGrid = false, time = 0, audio = 0, transportBeat = time * show.bpm / 60, postProcess?: (input:TextureInput)=>TextureInput, surfaceInputs?: ReadonlyMap<string, TextureInput | null>, outputProcess?: (input: TextureInput) => TextureInput) {
+  render(show: Show, inputs: (TextureInput | null)[], blackout = false, testGrid = false, time = 0, audio = 0, transportBeat = time * show.bpm / 60, postProcess?: (input:TextureInput)=>TextureInput, surfaceInputs?: ReadonlyMap<string, TextureInput | null>, outputProcess?: (input: TextureInput) => TextureInput, overlay?: { input: TextureInput; gain: number } | null) {
     const g = this.gl;
     if (show.dualDeck && this.targets.length === 2) {
       for (let i = 0; i < 8; i++) this.targets.push({ texture: this.texture(), frame: g.createFramebuffer()! });
@@ -604,6 +604,12 @@ export class StudioCompositor {
         g.enable(g.BLEND);
         g.blendFuncSeparate(g.SRC_ALPHA, g.ONE_MINUS_SRC_ALPHA, g.ONE, g.ONE_MINUS_SRC_ALPHA);
       }
+    // Stage lines (Ghost Arcade Pro): one painting over the whole output, so a line crosses surfaces.
+    if (overlay) {
+      g.enable(g.BLEND);
+      g.blendFuncSeparate(g.ONE, g.ONE_MINUS_SRC_ALPHA, g.ONE, g.ONE_MINUS_SRC_ALPHA);
+      this.draw(overlay.input.texture, this.sources[0], -2, outputGain * overlay.gain, undefined, false, overlay.input.width / overlay.input.height, 'stretch', true);
+    }
     if (stage) {
       g.disable(g.BLEND);
       // Output effects (Ghost Arcade Pro) take the whole stage, then the correction.

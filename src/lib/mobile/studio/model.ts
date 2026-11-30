@@ -117,7 +117,10 @@ export type Show = {
   output?: ShowOutput;
   /** Effects over the whole output, after the surfaces, from a desktop show (Ghost Arcade Pro). */
   outputEffects?: EffectChain;
+  /** Lines over the whole stage (Ghost Arcade Pro): a painting drawn in output space, across every surface. */
+  lines?: ShowLines;
 };
+export type ShowLines = { paintingId: string; visible: boolean; opacity: number };
 export const uid = () => crypto.randomUUID();
 export const clamp = (v: number, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, Number.isFinite(v) ? v : lo));
 export const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v));
@@ -386,6 +389,8 @@ function normalizeStored(raw: unknown): Show {
     paint: normalizePaint(r.paint),
     ...(EDITION === 'ipad-pro' && normalizeShowOutput(r.output) ? { output: normalizeShowOutput(r.output) } : {}),
     ...(EDITION === 'ipad-pro' && normalizeEffects(r.outputEffects).length ? { outputEffects: normalizeEffects(r.outputEffects) } : {}),
+    ...(EDITION === 'ipad-pro' && r.lines && typeof r.lines.paintingId === 'string' && /^[A-Za-z0-9._:-]{1,160}$/.test(r.lines.paintingId)
+      ? { lines: { paintingId: r.lines.paintingId, visible: r.lines.visible !== false, opacity: clamp(typeof r.lines.opacity === 'number' ? r.lines.opacity : 1) } } : {}),
     ...(EDITION === 'ipad-pro' && typeof r.showId === 'string' && /^[A-Za-z0-9._:-]{1,160}$/.test(r.showId) ? { showId: r.showId } : {}),
     ...(stageId(r.stage) && r.mapping ? { stage: stageId(r.stage) } : {}),
   };

@@ -710,3 +710,8 @@
   border-right: 0;
   padding-top: 0;
 }
+
+/* Stage lines: icon only where the canvas tools are tight (11-inch landscape, portrait). */
+.pro-studio:is([data-size='11'], [data-orient='portrait']) .pro-canvas-tools .pro-seg[aria-label='Stage lines'] > button span { display: none; }
+/* 11-inch landscape: only the tool in use keeps its label (each has its name for VoiceOver and a tooltip). */
+.pro-studio[data-size='11'][data-orient='landscape'] .pro-canvas-tools .pro-seg[aria-label='Canvas tool'] > button:not(.active) span { display: none; }

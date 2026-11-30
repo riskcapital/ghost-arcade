@@ -1517,6 +1517,14 @@
       assignSurface(Math.max(0, Math.min(selectedSurface, show.surfaces.length - 1)), { clip: id });
       engine?.reloadPainting(doc.id);
     },
+    setLines: (lines) => {
+      checkpoint();
+      if (lines) show = { ...show, lines };
+      else { const { lines: _gone, ...rest } = show; show = rest; }
+      persist();
+      if (lines) engine?.reloadPainting(lines.paintingId);
+    },
+    paintingSaved: (id) => engine?.reloadPainting(id),
     setView: (view) => { tab = view === 'play' ? 'perform' : 'map'; clipControlsOpen = false; mixerOpen = false; },
     selectSurface: (index, point = 0, selection = []) => { selectedSurface = index; selectedPoint = point; mapSelection = selection; },
     mapChange, mapBegin, mapCanvasBegin, mapApply, persist, checkpoint, mapMaskSet,

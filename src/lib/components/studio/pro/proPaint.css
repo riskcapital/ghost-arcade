@@ -238,3 +238,4 @@
 .sel-bar span { font-size: 13px; color: var(--ga-ink-1, #ada9a2); padding: 0 8px; }
 .sel-bar button { min-height: 44px; min-width: 44px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13)); background: var(--ga-slot, #060504); font-size: 13px; }
 .sel-bar button.done { border-color: var(--ga-coral-400, #ff7759); color: #ffc1af; }
+.pt-lines-note { font-size: 12px; color: var(--ga-ink-2, #89857e); padding: 0 6px; }

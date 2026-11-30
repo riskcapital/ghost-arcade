@@ -19,7 +19,8 @@
   import { deletePainting, deleteReference, listPaintings, loadPainting, loadReference, saveReference, savePainting, type PaintingInfo } from '../../../mobile/studio/pro/paint/paintStore';
   import './proPaint.css';
 
-  let { bpm = 120, onclose, onuse, initial = null }: { bpm?: number; onclose: () => void; onuse?: (doc: PaintDoc) => void; initial?: PaintDoc | null } = $props();
+  /** `lines`: the show's stage lines (one painting over the whole output), opened straight from Map; `onsaved` after every save, so the projector follows. */
+  let { bpm = 120, onclose, onuse, onsaved, initial = null, lines = false }: { bpm?: number; onclose: () => void; onuse?: (doc: PaintDoc) => void; onsaved?: (doc: PaintDoc) => void; initial?: PaintDoc | null; lines?: boolean } = $props();
 
   // ── Paintings on this iPad ─────────────────────────────────────────────────────────────────
   let paintings = $state<PaintingInfo[]>(listPaintings());
@@ -70,7 +71,8 @@
   async function saveNow() {
     clearTimeout(saveTimer);
     if (!doc) return;
-    await savePainting(doc, thumbnail()).catch(() => undefined);
+    const saved = doc;
+    await savePainting(saved, thumbnail()).then(() => onsaved?.(saved)).catch(() => undefined);
   }
 
   // ── Brush, colour, animation ───────────────────────────────────────────────────────────────
@@ -729,7 +731,8 @@
     </div>
   {:else}
     <header class="paint-top">
-      <button class="pt-btn" onclick={close} aria-label="Back to paintings"><Icon name="left" size={18} /><span>Paintings</span></button>
+      {#if lines}<button class="pt-btn" onclick={async () => { await close(); onclose(); }} aria-label="Done with the stage lines"><Icon name="left" size={18} /><span>Map</span></button>
+      {:else}<button class="pt-btn" onclick={close} aria-label="Back to paintings"><Icon name="left" size={18} /><span>Paintings</span></button>{/if}
       <input class="pt-name" value={doc.name} aria-label="Painting name" onchange={(e) => change({ ...doc!, name: e.currentTarget.value.slice(0, 80) || 'Painting' }, false)} />
       <span class="grow"></span>
       <button class="pt-btn" class:on={tray === 'brushes'} onclick={() => (tray = tray === 'brushes' ? null : 'brushes')} aria-expanded={tray === 'brushes'}><Icon name="paint" size={18} /><span>{brush.name}</span></button>
@@ -737,7 +740,8 @@
       <button class="pt-btn" class:on={tray === 'animate'} onclick={() => (tray = tray === 'animate' ? null : 'animate')} aria-expanded={tray === 'animate'}><Icon name="tempo" size={18} /><span>{animNames[anim]}</span></button>
       <button class="pt-btn" class:on={tray === 'layers'} onclick={() => (tray = tray === 'layers' ? null : 'layers')} aria-expanded={tray === 'layers'}><Icon name="layers" size={18} /><span>Layers</span></button>
       <button class="pt-btn" class:on={tray === 'export'} onclick={() => (tray = tray === 'export' ? null : 'export')} aria-expanded={tray === 'export'} data-paint-export><Icon name="upload" size={18} /><span>Export</span></button>
-      {#if onuse}<button class="pt-btn primary" onclick={async () => { await saveNow(); onuse(doc!); }}><Icon name="surface" size={18} /><span>Put on surface</span></button>{/if}
+      {#if lines}<span class="pt-lines-note">On the projector as you draw</span>{/if}
+      {#if onuse && !lines}<button class="pt-btn primary" onclick={async () => { await saveNow(); onuse(doc!); }}><Icon name="surface" size={18} /><span>Put on surface</span></button>{/if}
     </header>
     <div class="paint-body">
       <div class="paint-rail" aria-label="Brush size and opacity">

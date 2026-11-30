@@ -96,6 +96,10 @@ export type ProActions = {
   syncShowMedia: (clipId: string, seconds: number, playing: boolean) => number | null;
   /** A Paint studio painting onto the selected surface (its clip made or refreshed). */
   usePainting: (doc: { id: string; name: string }) => void;
+  /** The show's stage lines: which painting, shown or not, how strong; null removes them. */
+  setLines: (lines: { paintingId: string; visible: boolean; opacity: number } | null) => void;
+  /** A painting was saved in the Paint studio: whatever shows it reads it again. */
+  paintingSaved: (id: string) => void;
   /** Which part of the studio is in front, for the engine's editor-only views. */
   setView: (view: 'map' | 'play' | 'library') => void;
   selectSurface: (index: number, point?: number, selection?: number[]) => void;

@@ -96,6 +96,9 @@ export class StudioEngine {
   private compositionFX: StandaloneRenderer;
   /** Paintings' brushes (Ghost Arcade Pro), made the first time a painting plays. */
   private brushes?: BrushRenderer;
+  /** The show's stage lines (Ghost Arcade Pro), drawn like a painting clip at the output's height. */
+  private linesSlot: { painting?: Slot['painting'] } = {};
+  private linesLoading = '';
   /** Effects over the whole output (Ghost Arcade Pro's shows); made the first time a set has some. */
   private outputFX?: StandaloneRenderer;
   private raf = 0;
@@ -326,7 +329,8 @@ export class StudioEngine {
   }
   /** A painting changed in the Paint studio: every slot showing it reads it again. */
   reloadPainting(paintingId: string) {
-    for (const s of [...this.slots, ...this.surfaceSlots.values()]) {
+    if (this.linesSlot.painting?.doc.id === paintingId) this.linesLoading = '';
+    for (const s of [...this.slots, ...this.surfaceSlots.values(), this.linesSlot as Slot]) {
       if (s.painting?.doc.id !== paintingId) continue;
       void loadPainting(paintingId).then((doc) => { if (doc && s.painting?.doc.id === paintingId) s.painting = { ...s.painting, doc }; });
     }
@@ -352,6 +356,25 @@ export class StudioEngine {
     if (!this.frozen || !p.w) this.brushes.render({ doc: p.doc, view: { scale: w / p.doc.width, rotate: 0, tx: 0, ty: 0 }, target: p.fb!, width: w, height: h, time: this.lookTime, beat: this.lookBeat, paper: true });
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     return { texture: p.tex, width: w, height: h };
+  }
+  /** The stage lines, or null while they load or are hidden. */
+  private drawLines(show: Show): { input: TextureInput; gain: number } | null {
+    const l = show.lines;
+    if (!l || !l.visible || l.opacity <= 0) return null;
+    const slot = this.linesSlot as Slot;
+    if (slot.painting?.doc.id !== l.paintingId) {
+      if (this.linesLoading !== l.paintingId) {
+        this.linesLoading = l.paintingId;
+        void loadPainting(l.paintingId).then((doc) => {
+          if (!doc || this.linesLoading !== doc.id) return;
+          this.releasePainting(slot);
+          slot.painting = { doc, w: 0, h: 0 };
+        });
+      }
+      return null;
+    }
+    const input = this.drawPainting(slot, this.compositor.canvas.height || 720);
+    return input ? { input, gain: l.opacity } : null;
   }
   private releasePainting(s: Slot) {
     const p = s.painting;
@@ -531,7 +554,7 @@ export class StudioEngine {
         const gesture=fluxEffect(this.flux,this.fluxGain,this.lookBeat);
         const composition=[...(show.effects||[]),...(gesture.enabled?[gesture]:[])];
         this.compositor.mappingView = this.mappingView;
-        this.compositor.render(show, inputs, this.blackout, this.testGrid || !this.hadClip, this.lookTime, audio.audioBeat, this.lookBeat, composition.some(e=>e.enabled) ? input => {this.compositionFX.setAudio(audio);return this.compositionFX.processTexture(input,composition,this.lookTime);} : undefined, surfaceInputs, show.outputEffects?.some(e=>e.enabled) ? input => {const fx=this.outputFX??=this.newOutputFX();fx.setAudio(audio);return fx.processTexture(input,show.outputEffects!,this.lookTime);} : undefined);
+        this.compositor.render(show, inputs, this.blackout, this.testGrid || !this.hadClip, this.lookTime, audio.audioBeat, this.lookBeat, composition.some(e=>e.enabled) ? input => {this.compositionFX.setAudio(audio);return this.compositionFX.processTexture(input,composition,this.lookTime);} : undefined, surfaceInputs, show.outputEffects?.some(e=>e.enabled) ? input => {const fx=this.outputFX??=this.newOutputFX();fx.setAudio(audio);return fx.processTexture(input,show.outputEffects!,this.lookTime);} : undefined, this.testGrid || this.blackout ? null : this.drawLines(show));
         this.afterFrame?.(this.compositor.canvas);
       } catch (e) {
         this.contextFailed = true;
@@ -659,6 +682,7 @@ export class StudioEngine {
     this.compositor.canvas.removeEventListener('webglcontextlost', this.contextLost);
     this.compositor.canvas.removeEventListener('webglcontextrestored', this.contextRestored);
     this.compositionFX.destroy();
+    this.releasePainting(this.linesSlot as Slot);
     this.brushes?.dispose();
     this.outputFX?.destroy();
     this.compositor.destroy(!keepContext);

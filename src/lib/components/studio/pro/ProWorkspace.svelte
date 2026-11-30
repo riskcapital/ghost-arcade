@@ -34,7 +34,8 @@
   import { showSession as ss } from '../../../mobile/studio/pro/show/showSession.svelte';
   import { debugAction, onPencil, onShowArrived, pickShow, useBlob } from '../../../mobile/studio/pro/show/showFiles';
   import { samplePainting } from '../../../mobile/studio/pro/paint/samplePainting';
-  import { savePainting } from '../../../mobile/studio/pro/paint/paintStore';
+  import { loadPainting, savePainting, saveReference } from '../../../mobile/studio/pro/paint/paintStore';
+  import { newStageLines, surfaceGuide } from '../../../mobile/studio/pro/paint/stageLines';
   import type { PaintDoc } from '../../../mobile/studio/pro/paint/paintDoc';
   import { pencilSwitch, type CanvasTool } from '../../../mobile/studio/pro/proPencil';
   import { samplePackage } from '../../../ipadShow/sampleShow';
@@ -86,6 +87,20 @@
   /** The Paint studio, full screen over the workspace. */
   let paintOpen = $state(false);
   let paintInitial = $state<PaintDoc | null>(null);
+  let paintLines = $state(false);
+  /** Stage lines: open the show's lines painting (made the first time) over a fresh guide of the surfaces. */
+  async function openLines() {
+    const w = s.mapBasis.width, h = s.mapBasis.height;
+    let doc = s.show.lines ? await loadPainting(s.show.lines.paintingId) : null;
+    if (!doc || doc.width !== w || doc.height !== h) doc = doc ? { ...doc, width: w, height: h } : newStageLines(w, h);
+    try {
+      await saveReference(doc.id, await surfaceGuide(s.show.surfaces, w, h));
+      doc = { ...doc, reference: doc.reference ?? { visible: true, opacity: 0.55, mode: 'behind', fit: 'contain' } };
+    } catch { /* no guide: the lines still paint */ }
+    await savePainting(doc);
+    if (!s.show.lines || s.show.lines.paintingId !== doc.id) a.setLines({ paintingId: doc.id, visible: true, opacity: 1 });
+    paintInitial = doc; paintLines = true; paintOpen = true;
+  }
   let menu = $state<{ x: number; y: number; title: string; items: MenuItem[]; run: (id: string) => void } | null>(null);
   let now = $state(new Date());
 
@@ -378,10 +393,14 @@
     {#if view === 'map'}
       <div class="pro-canvas-tools" role="toolbar" aria-label="Canvas tools">
         <div class="pro-seg" role="group" aria-label="Canvas tool">
-          <button class:active={!s.mapMulti && !s.mapDraw} aria-pressed={!s.mapMulti && !s.mapDraw} onclick={() => { a.setMulti(false); a.setDraw(false); }}><MapIcon name="point" size={16} /><span>Points</span></button>
-          <button class:active={s.mapMulti} aria-pressed={s.mapMulti} onclick={() => { a.setDraw(false); a.setMulti(!s.mapMulti); }}><MapIcon name="group" size={16} /><span>Select several</span></button>
-          <button class:active={s.mapDraw} aria-pressed={s.mapDraw} onclick={() => { a.setMulti(false); a.setDraw(!s.mapDraw); }}><MapIcon name="draw" size={16} /><span>Draw a shape</span></button>
-          <button onclick={() => (inspectorFocus = 'mask')}><MapIcon name="mask" size={16} /><span>Mask</span></button>
+          <button class:active={!s.mapMulti && !s.mapDraw} aria-pressed={!s.mapMulti && !s.mapDraw} aria-label="Points" title="Points" onclick={() => { a.setMulti(false); a.setDraw(false); }}><MapIcon name="point" size={16} /><span>Points</span></button>
+          <button class:active={s.mapMulti} aria-pressed={s.mapMulti} aria-label="Select several" title="Select several" onclick={() => { a.setDraw(false); a.setMulti(!s.mapMulti); }}><MapIcon name="group" size={16} /><span>Several</span></button>
+          <button class:active={s.mapDraw} aria-pressed={s.mapDraw} aria-label="Draw a shape" title="Draw a shape" onclick={() => { a.setMulti(false); a.setDraw(!s.mapDraw); }}><MapIcon name="draw" size={16} /><span>Draw</span></button>
+          <button aria-label="Mask" title="Mask" onclick={() => (inspectorFocus = 'mask')}><MapIcon name="mask" size={16} /><span>Mask</span></button>
+        </div>
+        <div class="pro-seg" role="group" aria-label="Stage lines">
+          <button onclick={openLines} disabled={ss.locked} data-open-lines aria-label="Stage lines: draw across every surface" title="Stage lines: draw across every surface"><Icon name="paint" size={16} /><span>Lines</span></button>
+          <button class:active={!!s.show.lines?.visible} aria-pressed={!!s.show.lines?.visible} disabled={!s.show.lines} aria-label="Show the stage lines on the projector" title="Show the stage lines on the projector" onclick={() => s.show.lines && a.setLines({ ...s.show.lines, visible: !s.show.lines.visible })}><Icon name="eye" size={16} /></button>
         </div>
         <span class="grow"></span>
         <div class="pro-seg" role="group" aria-label="Guides">
@@ -461,7 +480,7 @@
   {#if s.clean}<button class="pro-exit-clean" onclick={a.exitClean}>Return to the workspace</button>{/if}
 </div>
 
-{#if paintOpen}<ProPaint bpm={s.show.bpm} initial={paintInitial} onclose={() => { paintOpen = false; paintInitial = null; }} onuse={(doc) => { a.usePainting(doc); paintOpen = false; setView('map'); }} />{/if}
+{#if paintOpen}<ProPaint bpm={s.show.bpm} initial={paintInitial} lines={paintLines} onsaved={(doc) => a.paintingSaved(doc.id)} onclose={() => { paintOpen = false; paintInitial = null; paintLines = false; }} onuse={(doc) => { a.usePainting(doc); paintOpen = false; setView('map'); }} />{/if}
 {#if ss.opening}<ProShowOpen tier={s.tier} chip={s.chip} onopened={() => setView('show')} />{/if}
 {#if menu}<ProMenu x={menu.x} y={menu.y} title={menu.title} items={menu.items} onpick={menu.run} onclose={() => (menu = null)} />{/if}
 {#if shortcutsOpen}<ProShortcuts onclose={() => { shortcutsOpen = false; heldOpen = false; }} />{/if}
