@@ -83,7 +83,9 @@
       if (info?.nativeWidth && info?.nativeHeight) {
         project.setProjectDimensions(info.nativeWidth, info.nativeHeight);
         showCustomInputs = false;
-        matchResLabel = `Matched ${info.label ?? 'the output display'}: ${info.nativeWidth}×${info.nativeHeight}`;
+        matchResLabel = info.label
+          ? `Matched ${info.label}: ${info.nativeWidth}×${info.nativeHeight}`
+          : `Matched the output display: ${info.nativeWidth}×${info.nativeHeight}`;
       } else {
         matchResLabel = 'No display info returned';
       }
