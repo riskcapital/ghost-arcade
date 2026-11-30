@@ -233,6 +233,42 @@ describe('resolveStoredDisplay', () => {
   });
 
   it('records physical size, so a scale change reads as a different display', () => {
-    expect(displayFingerprint(laptop)).toEqual({ label: 'Built-in', width: 3024, height: 1964, scaleFactor: 2 });
+    expect(displayFingerprint(laptop)).toMatchObject({ label: 'Built-in', width: 3024, height: 1964, scaleFactor: 2 });
+  });
+
+  it('tells two identical projectors apart by position when their ids swap on a replug', () => {
+    const left = { ...projector, id: 21, x: 1512 };
+    const right = { ...projector, id: 22, x: 3432 };
+    const all = [laptop, left, right];
+    const leftPrint = displayFingerprint(left, all);
+    const rightPrint = displayFingerprint(right, all);
+    expect(leftPrint).toMatchObject({ x: 1512, sortIndex: 0 });
+    // Same ids: each finds its own.
+    expect(resolveStoredDisplay(all, 21, leftPrint)?.id).toBe(21);
+    expect(resolveStoredDisplay(all, 22, rightPrint)?.id).toBe(22);
+    // Replugged: the OS handed the ids out the other way round.
+    const swapped = [laptop, { ...left, id: 22 }, { ...right, id: 21 }];
+    expect(resolveStoredDisplay(swapped, 21, leftPrint)?.id).toBe(22);
+    expect(resolveStoredDisplay(swapped, 22, rightPrint)?.id).toBe(21);
+  });
+
+  it('falls back to the left-to-right place when the desktop moved', () => {
+    const left = { ...projector, id: 21, x: 1512 };
+    const right = { ...projector, id: 22, x: 3432 };
+    const leftPrint = displayFingerprint(left, [laptop, left, right]);
+    // The whole arrangement shifted (laptop now on the right) and ids are new.
+    const moved = [{ ...laptop, x: 3840 }, { ...right, id: 31, x: 1920 }, { ...left, id: 30, x: 0 }];
+    expect(resolveStoredDisplay(moved, 21, leftPrint)?.id).toBe(30);
+  });
+
+  it('one of two identical projectors unplugged: the other one is not taken for it', () => {
+    const left = { ...projector, id: 21, x: 1512 };
+    const right = { ...projector, id: 22, x: 3432 };
+    const all = [laptop, left, right];
+    const rightPrint = displayFingerprint(right, all);
+    // Only the left one is still connected. It matches by name and size, but
+    // sits elsewhere under another id: the right Screen waits instead of
+    // doubling up on the left projector.
+    expect(resolveStoredDisplay([laptop, left], 22, rightPrint)).toBeNull();
   });
 });
