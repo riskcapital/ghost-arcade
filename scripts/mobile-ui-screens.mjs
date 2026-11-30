@@ -123,6 +123,12 @@ export const PRO_SCREENS = {
     await page.locator('.settings-open').click();
     await page.locator('.stroke-preview.big').waitFor();
   },
+  'pro-paint-select': async (page) => {
+    await page.locator('[data-open-paint]').click();
+    await page.getByRole('button', { name: 'Try the sample' }).click();
+    await page.getByRole('button', { name: 'Select and move strokes' }).click();
+    await page.locator('.sel-bar button', { hasText: 'Select all' }).click();
+  },
   'pro-paint-reference': async (page) => {
     await page.locator('[data-open-paint]').click();
     await page.getByRole('button', { name: 'Try the sample' }).click();

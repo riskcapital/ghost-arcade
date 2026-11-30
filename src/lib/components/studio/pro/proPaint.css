@@ -227,3 +227,14 @@
 .tune b { font-family: var(--ga-font-mono, ui-monospace); font-weight: 500; color: var(--ga-ink-1, #ada9a2); }
 .tune input { height: 44px; margin: 0; accent-color: var(--ga-coral-400, #ff7759); }
 .tune small { font-size: 12px; color: var(--ga-ink-2, #89857e); margin-top: -6px; }
+
+/* Select: the lasso, the box and its handles (drawn only; the canvas takes the touches). */
+.sel-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.sel-overlay polyline, .sel-overlay polygon { fill: rgba(255, 119, 89, 0.08); stroke: var(--ga-coral-400, #ff7759); stroke-width: 1.5; stroke-dasharray: 6 4; }
+.sel-overlay line { stroke: var(--ga-coral-400, #ff7759); stroke-width: 1.5; }
+.sel-overlay .h { fill: #16140f; stroke: var(--ga-coral-400, #ff7759); stroke-width: 2; }
+.sel-overlay .h.turn { fill: var(--ga-coral-400, #ff7759); }
+.sel-bar { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 6px; border-radius: 14px; background: rgba(22, 20, 15, 0.94); border: 1px solid var(--ga-line-3, rgba(245, 236, 222, 0.24)); box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5); max-width: calc(100% - 24px); flex-wrap: wrap; justify-content: center; }
+.sel-bar span { font-size: 13px; color: var(--ga-ink-1, #ada9a2); padding: 0 8px; }
+.sel-bar button { min-height: 44px; min-width: 44px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13)); background: var(--ga-slot, #060504); font-size: 13px; }
+.sel-bar button.done { border-color: var(--ga-coral-400, #ff7759); color: #ffc1af; }

@@ -33,6 +33,8 @@ export type Stroke = {
   sym?: Symmetry;
   /** The painter's brush settings when this stroke was painted (see BrushTune). */
   tune?: BrushTune;
+  /** Painted with the layer's alpha locked: lands only where the layer already had paint. */
+  atop?: boolean;
 };
 
 export type Symmetry = { kind: 'mirror' | 'radial' | 'kaleido'; n: number };
@@ -51,7 +53,8 @@ export function symmetryMatrices(sym: Symmetry | undefined): [number, number, nu
   return out;
 }
 
-export type PaintLayer = { id: string; name: string; visible: boolean; opacity: number; blend: LayerBlend; strokes: Stroke[] };
+/** `alphaLock`: new strokes on the layer only colour paint already there (each stroke keeps `atop`). */
+export type PaintLayer = { id: string; name: string; visible: boolean; opacity: number; blend: LayerBlend; strokes: Stroke[]; alphaLock?: boolean };
 
 /**
  * A photo to paint over (a venue, a stage set, a sketch): shown only in the Paint studio, never on the
@@ -110,6 +113,7 @@ export function normalizeStroke(v: unknown): Stroke | null {
     anim: (STROKE_ANIMS as readonly unknown[]).includes(v.anim) ? (v.anim as StrokeAnim) : 'none',
     beats: num(v.beats, 0.25, 64, 4), seed: Math.round(num(v.seed, 0, 1e6, 0)),
     ...(() => { const t = normalizeTune(v.tune, brushById(str(v.brush, 'ink', 40))); return t ? { tune: t } : {}; })(),
+    ...(v.atop === true ? { atop: true } : {}),
     ...(isObj(v.sym) && ['mirror', 'radial', 'kaleido'].includes(v.sym.kind as string) ? { sym: { kind: v.sym.kind as Symmetry['kind'], n: Math.round(num(v.sym.n, 2, 16, 6)) } } : {}),
   };
 }
@@ -121,6 +125,7 @@ export function normalizePaintDoc(v: unknown): PaintDoc | null {
     id: str(l.id, paintId('layer')), name: str(l.name, `Layer ${i + 1}`), visible: l.visible !== false, opacity: num(l.opacity, 0, 1, 1),
     blend: (BLENDS as readonly unknown[]).includes(l.blend) ? (l.blend as LayerBlend) : 'normal',
     strokes: (Array.isArray(l.strokes) ? l.strokes : []).slice(0, PAINT_CAPS.strokesPerLayer).map(normalizeStroke).filter((s): s is Stroke => !!s),
+    ...(l.alphaLock === true ? { alphaLock: true } : {}),
   }));
   return {
     format: 'ghost-arcade-painting', version: 1, id: str(v.id, paintId('paint')), name: str(v.name, 'Painting'),

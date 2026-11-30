@@ -13,6 +13,7 @@
   import { exportFilename, exportLoop, exportStill, seamlessBars } from '../../../mobile/studio/pro/paint/paintExport';
   import { shareFile } from '../../../mobile/studio/nativeShare';
   import type { RecordingResult } from '../../../mobile/studio/programRecorder';
+  import { boxPoints, duplicateIn, inBox, lassoSelect, selectionBox, transformBox, transformLayer, type Pt, type SelBox, type Xform } from '../../../mobile/studio/pro/paint/selection';
   import { moveLineEnd, quickShape } from '../../../mobile/studio/pro/paint/quickShape';
   import { newLayer, newPaintDoc, paintId, PAINT_CAPS, STROKE_ANIMS, SYMMETRIES, symmetryMatrices, type Symmetry, type LayerBlend, type PaintDoc, type PaintSample, type Stroke, type StrokeAnim } from '../../../mobile/studio/pro/paint/paintDoc';
   import { deletePainting, deleteReference, listPaintings, loadPainting, loadReference, saveReference, savePainting, type PaintingInfo } from '../../../mobile/studio/pro/paint/paintStore';
@@ -63,8 +64,8 @@
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => void saveNow(), 1200);
   }
-  function undo() { if (!doc || !undoStack.length) return; redoStack.push(doc); doc = undoStack.pop()!; history++; dirty = true; queueSave(); }
-  function redo() { if (!doc || !redoStack.length) return; undoStack.push(doc); doc = redoStack.pop()!; history++; dirty = true; queueSave(); }
+  function undo() { clearSel(); if (!doc || !undoStack.length) return; redoStack.push(doc); doc = undoStack.pop()!; history++; dirty = true; queueSave(); }
+  function redo() { clearSel(); if (!doc || !redoStack.length) return; undoStack.push(doc); doc = redoStack.pop()!; history++; dirty = true; queueSave(); }
   function queueSave() { clearTimeout(saveTimer); saveTimer = setTimeout(() => void saveNow(), 1200); }
   async function saveNow() {
     clearTimeout(saveTimer);
@@ -248,8 +249,12 @@
   let live: { layerId: string; stroke: Stroke } | null = null;
   const start = performance.now();
 
+  let glCanvas: HTMLCanvasElement | null = null;
   function setupGl() {
-    if (!canvas || gl) return;
+    if (!canvas || (gl && glCanvas === canvas)) return;
+    // A painting reopened gets a new canvas: the old context and its renderer go with the old one.
+    if (gl) { renderer?.dispose(); renderer = null; gl.getExtension('WEBGL_lose_context')?.loseContext(); gl = null; previews = {}; }
+    glCanvas = canvas;
     gl = canvas.getContext('webgl', { alpha: false, antialias: false, premultipliedAlpha: true, preserveDrawingBuffer: false });
     if (!gl) { failed = 'This iPad could not start the painting canvas.'; return; }
     try { renderer = new BrushRenderer(gl); } catch (e) { failed = e instanceof Error ? e.message : 'The brushes could not start.'; }
@@ -420,7 +425,7 @@
     const layer = doc.layers[layerIndex];
     if (!layer.visible) editLayer(layer.id, { visible: true }, false);
     strokeT0 = e.timeStamp;
-    live = { layerId: layer.id, stroke: { id: paintId('stroke'), brush: brushId, color: [...color], size, opacity, samples: [sampleOf(e, strokeT0)], anim, beats, seed: Math.floor(Math.random() * 1e6), ...(sym ? { sym } : {}), ...(tunes[brushId] ? { tune: { ...tunes[brushId] } } : {}) } };
+    live = { layerId: layer.id, stroke: { id: paintId('stroke'), brush: brushId, color: [...color], size, opacity, samples: [sampleOf(e, strokeT0)], anim, beats, seed: Math.floor(Math.random() * 1e6), ...(sym ? { sym } : {}), ...(tunes[brushId] ? { tune: { ...tunes[brushId] } } : {}), ...(layer.alphaLock ? { atop: true } : {}) } };
     snapped = null;
     tray = null;
   }
@@ -457,6 +462,91 @@
     remember();
   }
 
+  // ── Select: lasso strokes on the current layer, then move, scale, turn, flip, copy or delete them ──
+  let selectMode = $state(false);
+  let selIds = $state.raw<Set<string> | null>(null);
+  let selBox = $state<SelBox | null>(null);
+  let lasso = $state<Pt[] | null>(null);
+  let selDrag: { id: number; kind: 'lasso' | 'move' | 'scale' | 'turn'; start: Pt; doc0: PaintDoc; box0: SelBox | null } | null = null;
+  function clearSel() { selIds = null; selBox = null; lasso = null; selDrag = null; }
+  function toggleSelect() { selectMode = !selectMode; clearSel(); tray = null; hover = null; }
+  const docPt = (e: PointerEvent): Pt => toDoc(local(e));
+  /** Screen (CSS px) point of a painting point, for the overlay. */
+  const scr = (q: Pt) => { const cr = Math.cos(view.rotate), sr = Math.sin(view.rotate); return { x: ((q.x * cr - q.y * sr) * view.scale + view.tx) / dpr, y: ((q.x * sr + q.y * cr) * view.scale + view.ty) / dpr }; };
+  const TURN_LIFT = 36, HANDLE = 26; // CSS px
+  function withLayer(d: PaintDoc, f: (l: PaintDoc['layers'][number]) => PaintDoc['layers'][number]): PaintDoc {
+    return { ...d, layers: d.layers.map((l) => (l.id === activeLayer ? f(l) : l)) };
+  }
+  function selDown(e: PointerEvent) {
+    if (!doc) return;
+    const p = docPt(e), k = dpr / view.scale;
+    let kind: 'lasso' | 'move' | 'scale' | 'turn' = 'lasso';
+    if (selBox && selIds) {
+      const bp = boxPoints(selBox, TURN_LIFT * k), near = (q: Pt) => Math.hypot(q.x - p.x, q.y - p.y) < HANDLE * k;
+      kind = near(bp.turn) ? 'turn' : bp.corners.some(near) ? 'scale' : inBox(selBox, p) ? 'move' : 'lasso';
+    }
+    if (kind === 'lasso') { clearSel(); lasso = [p]; }
+    selDrag = { id: e.pointerId, kind, start: p, doc0: doc, box0: selBox };
+  }
+  function selMove(e: PointerEvent) {
+    if (!selDrag || !doc) return;
+    const p = docPt(e);
+    if (selDrag.kind === 'lasso') { if (lasso) lasso = [...lasso, p]; return; }
+    const b = selDrag.box0!, c = { x: b.cx, y: b.cy }, a = selDrag.start;
+    const t: Xform = { dx: 0, dy: 0, scale: 1, angle: 0, about: c };
+    if (selDrag.kind === 'move') { t.dx = p.x - a.x; t.dy = p.y - a.y; }
+    else if (selDrag.kind === 'scale') t.scale = Math.min(20, Math.max(0.05, Math.hypot(p.x - c.x, p.y - c.y) / Math.max(1, Math.hypot(a.x - c.x, a.y - c.y))));
+    else {
+      let ang = Math.atan2(p.y - c.y, p.x - c.x) - Math.atan2(a.y - c.y, a.x - c.x);
+      // Turning snaps to the nearest 45° (counting the box's own turn) within 3°.
+      const total = b.angle + ang, snap = Math.round(total / (Math.PI / 4)) * (Math.PI / 4);
+      if (Math.abs(total - snap) < (3 * Math.PI) / 180) ang = snap - b.angle;
+      t.angle = ang;
+    }
+    doc = withLayer(selDrag.doc0, (l) => transformLayer(l, selIds!, t, doc!.width, doc!.height));
+    selBox = transformBox(b, t);
+  }
+  function selUp() {
+    const d = selDrag;
+    selDrag = null;
+    if (!d || !doc) return;
+    if (d.kind === 'lasso') {
+      const layer = doc.layers[layerIndex];
+      const ids = layer && lasso ? lassoSelect(layer, lasso, doc.width, doc.height) : [];
+      lasso = null;
+      if (ids.length) pickSel(ids);
+      return;
+    }
+    if (doc !== d.doc0) { undoStack.push(d.doc0); redoStack.length = 0; history++; dirty = true; queueSave(); }
+  }
+  function pickSel(ids: string[]) {
+    if (!doc || layerIndex < 0) return;
+    const set = new Set(ids);
+    selIds = set;
+    selBox = selectionBox(doc.layers[layerIndex].strokes.filter((x) => set.has(x.id)), doc.width, doc.height);
+  }
+  function selectAll() { if (doc && layerIndex >= 0) pickSel(doc.layers[layerIndex].strokes.map((x) => x.id)); }
+  function flipSel(x: boolean) {
+    if (!doc || !selIds || !selBox) return;
+    const t: Xform = { dx: 0, dy: 0, scale: 1, angle: 0, about: { x: selBox.cx, y: selBox.cy }, flipX: x, flipY: !x };
+    change(withLayer(doc, (l) => transformLayer(l, selIds!, t, doc!.width, doc!.height)));
+  }
+  function duplicateSel() {
+    if (!doc || !selIds || !selBox) return;
+    const { layer, ids } = duplicateIn(doc.layers[layerIndex], selIds);
+    if (!ids.length) return;
+    const off = 24 * dpr / view.scale, set = new Set(ids);
+    const t: Xform = { dx: off, dy: off, scale: 1, angle: 0, about: { x: selBox.cx, y: selBox.cy } };
+    change(withLayer(doc, () => transformLayer(layer, set, t, doc!.width, doc!.height)));
+    selIds = set; selBox = transformBox(selBox, t);
+  }
+  function deleteSel() {
+    if (!doc || !selIds) return;
+    const ids = selIds;
+    change(withLayer(doc, (l) => ({ ...l, strokes: l.strokes.filter((x) => !ids.has(x.id)) })));
+    clearSel();
+  }
+
   function down(e: PointerEvent) {
     if (!doc) return;
     try { canvas!.setPointerCapture(e.pointerId); } catch { /* a pointer the browser no longer tracks; its moves still arrive */ }
@@ -464,6 +554,7 @@
       penDown = e.pointerId;
       fingerDraws = false; // a Pencil is here: fingers move the canvas
       cancelGesture();
+      if (selectMode) { selDown(e); return; }
       beginStroke(e);
       return;
     }
@@ -472,11 +563,13 @@
     touches.set(e.pointerId, { ...p, x0: p.x, y0: p.y, t0: e.timeStamp });
     clearTimeout(pressTimer);
     if (touches.size === 1) {
+      if (selectMode && (fingerDraws || e.pointerType === 'mouse')) { selDown(e); return; }
       if (fingerDraws && e.pointerType === 'touch') { beginStroke(e); armEyedropper(e); return; }
       if (e.pointerType === 'mouse') { beginStroke(e); return; }
       armEyedropper(e);
     } else {
-      // A second finger: whatever the first was drawing is dropped; the fingers move the canvas.
+      // A second finger: whatever the first was drawing (or moving) is dropped; the fingers move the canvas.
+      if (selDrag && selDrag.id !== e.pointerId) { if (selDrag.kind !== 'lasso') { doc = selDrag.doc0; selBox = selDrag.box0; } lasso = null; selDrag = null; }
       if (live && live.stroke.samples.length < 12) live = null; else if (live) endStroke();
       startGesture(e.timeStamp);
     }
@@ -508,7 +601,14 @@
   }
   function cancelGesture() { touches.clear(); gesture = null; clearTimeout(pressTimer); }
   function move(e: PointerEvent) {
+    if (selDrag && e.pointerId === selDrag.id) {
+      selMove(e);
+      const t = touches.get(e.pointerId);
+      if (t) { const p = local(e); t.x = p.x; t.y = p.y; }
+      return;
+    }
     if (e.pointerType === 'pen' && penDown === null) {
+      if (selectMode) return;
       // The Pencil hovering: show the brush where it will land.
       const p = local(e);
       hover = { x: p.x / dpr, y: p.y / dpr, r: Math.max(3, (size * view.scale) / dpr / 2) };
@@ -544,6 +644,7 @@
   }
   function up(e: PointerEvent) {
     clearTimeout(pressTimer);
+    if (selDrag && e.pointerId === selDrag.id) { selUp(); touches.delete(e.pointerId); if (e.pointerId === penDown) penDown = null; return; }
     if (e.pointerId === penDown) { penDown = null; endStroke(); return; }
     const had = touches.get(e.pointerId);
     if (!had) { if (live && e.pointerType === 'mouse') endStroke(); return; }
@@ -561,10 +662,13 @@
     if (!doc || (e.target as HTMLElement)?.closest('input, textarea')) return;
     const cmd = e.metaKey || e.ctrlKey;
     if (e.key === 'Escape' && tray) { tray = null; return; }
+    if (e.key === 'Escape' && selectMode) { toggleSelect(); return; }
     if (cmd && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
     else if (e.key === '[') sizes = { ...sizes, [brushId]: Math.max(1, size / 1.25) };
     else if (e.key === ']') sizes = { ...sizes, [brushId]: Math.min(PAINT_CAPS.sizeMax, size * 1.25) };
     else if (e.key === 'e') pickBrush('erase-soft');
+    else if (e.key === 'v') toggleSelect();
+    else if ((e.key === 'Backspace' || e.key === 'Delete') && selIds) deleteSel();
     else if (e.key === 'b') tray = tray === 'brushes' ? null : 'brushes';
     else if (e.key === '0') fit();
   }
@@ -583,8 +687,9 @@
     clearTimeout(previewTimer);
     setRefUrl('');
   });
-  $effect(() => { if (canvas && !gl) { setupGl(); fit(); } });
+  $effect(() => { if (canvas && (!gl || glCanvas !== canvas)) { setupGl(); fit(); } });
   $effect(() => { if (tray === 'brushes' && gl && renderer) makePreviews(); });
+  $effect(() => { void activeLayer; clearSel(); });
   $effect(() => { if (tray === 'brush-settings') { void brushId; queuePreview(); } });
   $effect(() => { void history; void view; dirty = true; });
 
@@ -642,6 +747,7 @@
           <input type="range" min="0.02" max="1" step="0.01" value={opacity} oninput={(e) => (opacities = { ...opacities, [brushId]: +e.currentTarget.value })} /><span>Opacity</span></label>
         <button class="pt-icon" aria-label="Undo" disabled={!canUndo} onclick={undo}><Icon name="undo" size={18} /></button>
         <button class="pt-icon" aria-label="Redo" disabled={!canRedo} onclick={redo}><Icon name="redo" size={18} /></button>
+        <button class="pt-icon" class:on={selectMode} aria-pressed={selectMode} aria-label="Select and move strokes" onclick={toggleSelect}><Icon name="frame" size={18} /></button>
       </div>
       <div class="paint-canvas" bind:this={wrap}>
         <canvas bind:this={canvas} onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} onpointerleave={leave} aria-label="Painting canvas"></canvas>
@@ -651,6 +757,7 @@
         <div class="paint-hud"><span>{strokeCount} strokes</span><span>{Math.round(view.scale * 100 / dpr)}%</span>{#if Math.abs(view.rotate) > 0.001}<span>{Math.round((view.rotate * 180) / Math.PI)}°</span>{/if}
           <button class="pt-mini" onclick={fit}>Fit</button>
           <button class="pt-mini" class:on={fingerDraws} aria-pressed={fingerDraws} onclick={() => (fingerDraws = !fingerDraws)}>Finger paints</button>
+          {#if doc.layers[layerIndex]?.alphaLock}<button class="pt-mini on" aria-pressed="true" onclick={() => editLayer(activeLayer, { alphaLock: false })}>Alpha lock</button>{/if}
           {#if doc.reference && refUrl}<button class="pt-mini" class:on={doc.reference.visible} aria-pressed={doc.reference.visible} onclick={() => editReference({ visible: !doc!.reference!.visible })}>Reference</button>{/if}
           <button class="pt-mini" class:on={!!sym} onclick={() => (symIndex = (symIndex + 1) % SYMMETRIES.length)} aria-label={`Symmetry: ${symName(sym)}`}>Symmetry: {symName(sym)}</button></div>
         {#if sym && doc}
@@ -664,6 +771,35 @@
               <line x1={s(c).x} y1={s(c).y} x2={s(end).x} y2={s(end).y} />
             {/each}
           </svg>
+        {/if}
+        {#if selectMode && doc}
+          <svg class="sel-overlay" aria-hidden="true">
+            {#if lasso && lasso.length > 1}<polyline points={lasso.map((q) => { const v = scr(q); return `${v.x},${v.y}`; }).join(' ')} />{/if}
+            {#if selBox}
+              {@const bp = boxPoints(selBox, (TURN_LIFT * dpr) / view.scale)}
+              {@const cs = bp.corners.map(scr)}
+              {@const tp = scr(bp.top)}
+              {@const tn = scr(bp.turn)}
+              <polygon points={cs.map((v) => `${v.x},${v.y}`).join(' ')} />
+              <line x1={tp.x} y1={tp.y} x2={tn.x} y2={tn.y} />
+              {#each cs as v, i (i)}<circle class="h" cx={v.x} cy={v.y} r="7" />{/each}
+              <circle class="h turn" cx={tn.x} cy={tn.y} r="8" />
+            {/if}
+          </svg>
+          <div class="sel-bar" role="toolbar" aria-label="Selection">
+            {#if selIds}
+              <span>{selIds.size} selected</span>
+              <button onclick={() => flipSel(true)}>Flip ↔</button>
+              <button onclick={() => flipSel(false)}>Flip ↕</button>
+              <button onclick={duplicateSel}>Duplicate</button>
+              <button onclick={deleteSel}>Delete</button>
+              <button onclick={clearSel}>Deselect</button>
+            {:else}
+              <span>Draw around strokes on {doc.layers[layerIndex]?.name ?? 'this layer'}</span>
+              <button onclick={selectAll}>Select all</button>
+            {/if}
+            <button class="done" onclick={toggleSelect}>Done</button>
+          </div>
         {/if}
         {#if snapped}<span class="snap-badge">{snapped === 'line' ? 'Line' : 'Ellipse'}</span>{/if}
       </div>
@@ -747,11 +883,12 @@
             {#each [...doc.layers].reverse() as l (l.id)}
               <li class:on={l.id === activeLayer}>
                 <button class="pt-icon" aria-label={l.visible ? `Hide ${l.name}` : `Show ${l.name}`} onclick={() => editLayer(l.id, { visible: !l.visible })}><Icon name="eye" size={16} /></button>
-                <button class="lname" onclick={() => (activeLayer = l.id)}><strong class:off={!l.visible}>{l.name}</strong><small>{l.strokes.length} strokes · {blendNames[l.blend]} · {Math.round(l.opacity * 100)}%</small></button>
+                <button class="lname" onclick={() => (activeLayer = l.id)}><strong class:off={!l.visible}>{l.name}</strong><small>{l.strokes.length} strokes · {blendNames[l.blend]} · {Math.round(l.opacity * 100)}%{l.alphaLock ? ' · Alpha lock' : ''}</small></button>
                 {#if l.id === activeLayer}
                   <div class="lcontrols">
                     <input type="range" min="0" max="1" step="0.01" value={l.opacity} aria-label="Layer opacity" oninput={(e) => editLayer(l.id, { opacity: +e.currentTarget.value }, false)} />
                     <select value={l.blend} aria-label="Layer blend" onchange={(e) => editLayer(l.id, { blend: e.currentTarget.value as LayerBlend })}>{#each Object.entries(blendNames) as [v, n] (v)}<option value={v}>{n}</option>{/each}</select>
+                    <button class="pt-icon" class:on={!!l.alphaLock} aria-pressed={!!l.alphaLock} aria-label="Alpha lock: paint only on what is already here" onclick={() => editLayer(l.id, { alphaLock: !l.alphaLock })}><Icon name={l.alphaLock ? 'lock' : 'unlock'} size={16} /></button>
                     <button class="pt-icon" aria-label="Move up" onclick={() => moveLayer(l.id, 1)}>↑</button>
                     <button class="pt-icon" aria-label="Move down" onclick={() => moveLayer(l.id, -1)}>↓</button>
                     <button class="pt-icon" aria-label="Clear layer" onclick={() => editLayer(l.id, { strokes: [] })}><Icon name="close" size={16} /></button>

@@ -274,7 +274,10 @@ export class BrushRenderer {
         if (this.scratch) gl.bindFramebuffer(gl.FRAMEBUFFER, this.scratch.fb);
         gl.uniform1i(su.src, 1);
       }
-      if (brush.blend === 'erase') gl.blendFuncSeparate(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
+      // Alpha locked (source-atop): colour only where the layer has paint; its coverage stays as it was.
+      if (stroke.atop && brush.blend === 'add') gl.blendFuncSeparate(gl.DST_ALPHA, gl.ONE, gl.ZERO, gl.ONE);
+      else if (stroke.atop && brush.blend === 'normal') gl.blendFuncSeparate(gl.DST_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+      else if (brush.blend === 'erase') gl.blendFuncSeparate(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
       else if (brush.blend === 'add') gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       else gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       const mats = symmetryMatrices(stroke.sym);
@@ -367,10 +370,19 @@ export class BrushRenderer {
   }
 
   /** Draw the painting into the target. Returns true while it moves (call again next frame). */
+  /** Each stroke list a number of its own: a painting changes by new lists, so any edit (a moved stroke too) redraws. */
+  private lists = new WeakMap<readonly Stroke[], number>();
+  private nextList = 1;
+  private listId(l: readonly Stroke[]) {
+    let n = this.lists.get(l);
+    if (!n) { n = this.nextList++; this.lists.set(l, n); }
+    return n;
+  }
+
   render(o: RenderOptions): boolean {
     const gl = this.gl;
     const moving = docAnimates(o.doc) || !!(o.live && o.live.stroke.anim !== 'none');
-    const key = `${o.width}x${o.height}|${o.view.scale},${o.view.rotate},${o.view.tx},${o.view.ty}|${o.doc.layers.map((l) => `${l.id}:${l.visible}:${l.opacity}:${l.blend}:${l.strokes.length}:${l.strokes[l.strokes.length - 1]?.id ?? ''}`).join(',')}|${o.doc.background.join(',')}`;
+    const key = `${o.width}x${o.height}|${o.view.scale},${o.view.rotate},${o.view.tx},${o.view.ty}|${o.doc.layers.map((l) => `${l.id}:${l.visible}:${l.opacity}:${l.blend}:${this.listId(l.strokes)}`).join(',')}|${o.doc.background.join(',')}`;
     this.cache = this.targetOf(this.cache, o.width, o.height);
     if (moving || o.live || key !== this.cacheKey) {
       this.scratch = this.targetOf(this.scratch, o.width, o.height);

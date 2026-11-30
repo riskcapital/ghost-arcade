@@ -116,3 +116,33 @@ describe('brush settings', () => {
     expect(doc?.reference).toEqual({ visible: true, opacity: 1, mode: 'over', fit: 'cover' });
   });
 });
+
+describe('selection', () => {
+  it('lassos, moves, turns and flips strokes; alpha lock and duplicates survive a save', async () => {
+    const { lassoSelect, selectionBox, transformLayer, transformBox, duplicateIn, inBox } = await import('./selection');
+    const a = { ...stroke(line(10, () => 1)), id: 'a' }; // y 0.5, x 0.1..0.9
+    const b = { ...stroke(line(10, () => 1).map((q) => ({ ...q, y: 0.9 }))), id: 'b' };
+    const layer = { id: 'l', name: 'L', visible: true, opacity: 1, blend: 'normal' as const, strokes: [a, b] };
+    // A lasso around the middle band (painting 1000 × 500) takes only stroke a.
+    expect(lassoSelect(layer, [{ x: 0, y: 200 }, { x: 1000, y: 200 }, { x: 1000, y: 300 }, { x: 0, y: 300 }], 1000, 500)).toEqual(['a']);
+    const box = selectionBox([a], 1000, 500)!;
+    expect(box.cx).toBeCloseTo(500, 0);
+    expect(inBox(box, { x: 500, y: 250 })).toBe(true);
+    // Half a turn about the centre puts the first sample where the last was; double size doubles the brush.
+    const t = { dx: 0, dy: 10, scale: 2, angle: Math.PI, about: { x: box.cx, y: box.cy } };
+    const moved = transformLayer(layer, new Set(['a']), t, 1000, 500);
+    expect(moved.strokes[0].samples[0].x * 1000).toBeCloseTo(500 + 400 * 2, 3);
+    expect(moved.strokes[0].samples[0].y * 500).toBeCloseTo(260, 3);
+    expect(moved.strokes[0].size).toBe(40);
+    expect(moved.strokes[1]).toBe(b);
+    expect(transformBox(box, t).cy).toBeCloseTo(260, 3);
+    const flipped = transformLayer(layer, new Set(['a']), { dx: 0, dy: 0, scale: 1, angle: 0, flipX: true, about: { x: 500, y: 250 } }, 1000, 500);
+    expect(flipped.strokes[0].samples[0].x).toBeCloseTo(0.9, 6);
+    const dup = duplicateIn(layer, new Set(['a']));
+    expect(dup.layer.strokes).toHaveLength(3);
+    expect(dup.ids[0]).not.toBe('a');
+    const doc = normalizePaintDoc({ format: 'ghost-arcade-painting', layers: [{ alphaLock: true, strokes: [{ ...a, atop: true }] }] });
+    expect(doc?.layers[0].alphaLock).toBe(true);
+    expect(doc?.layers[0].strokes[0].atop).toBe(true);
+  });
+});
