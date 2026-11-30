@@ -24,9 +24,13 @@ use crate::compute_graph::{
 use super::shaders::{CoreShader, HDR_POST, core_shader};
 
 pub const BLOOM_LEVELS: usize = 6;
-/// Largest accumulation side: 4K-wide output still renders at most this wide.
-pub const MAX_ACCUM_WIDTH: u32 = 2560;
-pub const MAX_ACCUM_HEIGHT: u32 = 1440;
+/// Most pixels an accumulation target holds: a two-screen 3840x1080 wall
+/// renders at its real size; bigger outputs scale down, keeping their aspect.
+/// A pixel budget rather than a width cap, so a wide wall is not squeezed to
+/// a 16:9 width while a 16:9 output of the same area would not be.
+pub const MAX_ACCUM_PIXELS: u32 = 3840 * 1080;
+/// Longest accumulation side.
+pub const MAX_ACCUM_EDGE: u32 = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HdrPostSettings {
@@ -76,7 +80,11 @@ impl Default for HdrPostSettings {
 pub fn accumulation_size(output_width: u32, output_height: u32, scale: f32) -> (u32, u32) {
     let w = (output_width.max(16) as f32 * scale.clamp(0.25, 1.0)).round();
     let h = (output_height.max(16) as f32 * scale.clamp(0.25, 1.0)).round();
-    let fit = (MAX_ACCUM_WIDTH as f32 / w).min(MAX_ACCUM_HEIGHT as f32 / h).min(1.0);
+    let fit = (MAX_ACCUM_PIXELS as f32 / (w * h))
+        .sqrt()
+        .min(MAX_ACCUM_EDGE as f32 / w)
+        .min(MAX_ACCUM_EDGE as f32 / h)
+        .min(1.0);
     (((w * fit).round() as u32).max(16), ((h * fit).round() as u32).max(16))
 }
 
@@ -330,8 +338,34 @@ mod tests {
         assert_eq!(accumulation_size(1920, 1080, 1.0), (1920, 1080));
         assert_eq!(accumulation_size(1920, 1080, 0.5), (960, 540));
         let (w, h) = accumulation_size(7680, 4320, 1.0);
-        assert!(w <= MAX_ACCUM_WIDTH && h <= MAX_ACCUM_HEIGHT);
+        assert!(w * h <= MAX_ACCUM_PIXELS && w <= MAX_ACCUM_EDGE && h <= MAX_ACCUM_EDGE);
         assert!((w as f32 / h as f32 - 16.0 / 9.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_two_screen_wall_renders_at_its_real_size_and_shape() {
+        // 32:9 at full size: no fixed 16:9 width cap squeezing it to 2560x720.
+        assert_eq!(accumulation_size(3840, 1080, 1.0), (3840, 1080));
+        assert_eq!(accumulation_size(3840, 1080, 0.5), (1920, 540));
+        // Wider than the pixel budget: scaled down, still its own shape.
+        let (w, h) = accumulation_size(5760, 1080, 1.0);
+        assert!(w * h <= MAX_ACCUM_PIXELS + w + h, "{w}x{h}");
+        assert!((w as f32 / h as f32 - 5760.0 / 1080.0).abs() < 0.02, "{w}x{h}");
+        // A tall portrait output keeps its shape too.
+        let (w, h) = accumulation_size(1080, 3840, 1.0);
+        assert_eq!((w, h), (1080, 3840));
+        // UHD is over the budget: scaled evenly on both sides.
+        let (w, h) = accumulation_size(3840, 2160, 1.0);
+        assert!(w * h <= MAX_ACCUM_PIXELS + w + h && w > 2560, "{w}x{h}");
+        assert!((w as f32 / h as f32 - 16.0 / 9.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn texture_memory_is_bounded_on_a_two_screen_wall() {
+        let (w, h) = accumulation_size(3840, 1080, 1.0);
+        let p = plan_hdr_post("t", w, h, false, &HdrPostSettings::default(), 1.0 / 60.0, 0.0, 0, NativeComputeGraphRenderTarget::Snapshot);
+        let bytes: u64 = p.textures.iter().map(|t| t.width as u64 * t.height as u64 * 8).sum();
+        assert!(bytes < 96 * 1024 * 1024, "{bytes}");
     }
 
     #[test]
