@@ -12,6 +12,8 @@
   import {
     activeSetlist,
     callSong,
+    playOrPauseSong,
+    songIsPlaying,
     clearAllSongs,
     currentSetlistCursor,
     loadDemoSongs,
@@ -141,9 +143,13 @@
   const callTitle = (songId: string, at = -2) => (isWaiting(songId, at) ? 'Bring it up now' : 'Call it up on the next bar (press again for now)');
 </script>
 
-{#snippet play(waitingNow: boolean, label: string, title: string, run: () => void)}
-  <button class="go" class:waiting={waitingNow} onclick={run} aria-label={label} {title}>
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4l14 8-14 8z" /></svg>
+{#snippet play(waitingNow: boolean, label: string, title: string, run: () => void, playing = false)}
+  <button class="go" class:waiting={waitingNow} class:playing onclick={run} aria-label={label} {title}>
+    {#if playing}
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h4v16H6zM14 4h4v16h-4z" /></svg>
+    {:else}
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4l14 8-14 8z" /></svg>
+    {/if}
   </button>
 {/snippet}
 
@@ -171,7 +177,7 @@
         <div class="song" class:up class:waiting={isWaiting(song.id)}>
           <div class="line">
             <div class="name-cell">
-              {@render play(isWaiting(song.id), `Call up ${song.name}`, callTitle(song.id), () => callSong(song.id, { history: true }))}
+              {@render play(isWaiting(song.id), songIsPlaying($musicStudio, song.id) ? `Pause ${song.name}` : `Play ${song.name}`, songIsPlaying($musicStudio, song.id) ? 'Pause it; press again to pick up where it was' : 'Play it now: its sounds, tempo and visuals come up and it starts', () => playOrPauseSong(song.id), songIsPlaying($musicStudio, song.id))}
               <input class="name" value={song.name} onchange={(e) => rename(song, (e.target as HTMLInputElement).value)} aria-label="Song name" maxlength="60" />
             </div>
             <span class="tempo" title={linkTempo ? 'Ableton Link has the tempo while it has peers, so this is left to it' : ''}>

@@ -12,7 +12,7 @@
 
 import { get, writable, type Readable } from 'svelte/store';
 import { isStudioPlaying, musicStudio, type MusicStudioState } from './musicStudioStore';
-import { ensureMusicRuntime, freshStart, launchRow, launchScene, onKill, registerHostSongHooks, stopAll } from './musicRuntime';
+import { ensureMusicRuntime, freshStart, launchRow, launchScene, onKill, playAll, registerHostSongHooks, stopAll, studioTransportPlaying } from './musicRuntime';
 import { nextBar } from './loops';
 import {
   MAX_SONG_BPM,
@@ -497,6 +497,46 @@ export function resumeSongAt(at: { index: number; bar: number }): boolean {
   return true;
 }
 registerHostSongHooks({ capture: songPlaybackPosition, resume: (at) => { resumeSongAt(at); } });
+
+/** Where a song paused from its ▶ was, so pressing ▶ again picks it up there. */
+let songPause: { songId: string; at: { index: number; bar: number } | null } | null = null;
+onKill(() => { songPause = null; });
+
+/** Whether `id` is the song up now with music playing (its ▶ shows pause). */
+export function songIsPlaying(s: MusicStudioState, id: string): boolean {
+  return s.currentSongId === id && isStudioPlaying(s);
+}
+
+/**
+ * The ▶ on a song row: one click plays it. Another song is called up now
+ * (with what it brings back and its tempo) and starts from its first
+ * section; the song playing pauses, keeping its place; pressed again it
+ * picks up there.
+ */
+export function playOrPauseSong(id: string): boolean {
+  const s = get(musicStudio);
+  if (!s.songs.some((x) => x.id === id)) return false;
+  ensureMusicRuntime();
+  if (s.currentSongId === id && studioTransportPlaying()) {
+    songPause = { songId: id, at: songPlaybackPosition() };
+    stopSongPlay();
+    stopAll();
+    return true;
+  }
+  if (s.currentSongId === id && songPause?.songId === id) {
+    const pause = songPause;
+    songPause = null;
+    playAll({ resumeOnly: true });
+    if (pause.at) resumeSongAt(pause.at);
+    else if (!studioTransportPlaying()) playAll();
+    return true;
+  }
+  songPause = null;
+  if (s.currentSongId !== id && !callSong(id, { now: true, history: true })) return false;
+  // Called up (or already up but stopped): start it.
+  if (!playSong(0)) playAll();
+  return true;
+}
 
 // A song waiting when the studio closes, or whose song went (deleted, another project), never comes up.
 let wasOpen = false;

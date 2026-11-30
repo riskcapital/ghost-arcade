@@ -420,4 +420,29 @@ describe('undo history', () => {
       layers.project.removeLayer(layerId);
     }
   });
+
+  it('plays a song from its ▶ in one press, pauses it on the next and picks it up again', () => {
+    const a = songs.saveSong('A')!;
+    const b = songs.saveSong('B')!;
+    studio.musicStudio.setCurrentSong(null, -1);
+    expect(runtime.studioTransportPlaying()).toBe(false);
+    // Another song, nothing playing: it comes up and starts.
+    expect(songs.playOrPauseSong(a.id)).toBe(true);
+    expect(state().currentSongId).toBe(a.id);
+    expect(runtime.studioTransportPlaying()).toBe(true);
+    expect(songs.songIsPlaying(state(), a.id)).toBe(true);
+    // The song playing: it pauses.
+    songs.playOrPauseSong(a.id);
+    expect(runtime.studioTransportPlaying()).toBe(false);
+    expect(state().currentSongId).toBe(a.id);
+    // Pressed again: it plays on, still the same song.
+    songs.playOrPauseSong(a.id);
+    expect(runtime.studioTransportPlaying()).toBe(true);
+    expect(state().currentSongId).toBe(a.id);
+    // Another song's ▶ takes over at once.
+    songs.playOrPauseSong(b.id);
+    expect(state().currentSongId).toBe(b.id);
+    expect(runtime.studioTransportPlaying()).toBe(true);
+    runtime.killAll();
+  });
 });
