@@ -40,7 +40,8 @@ float fbm(vec2 p) {
 }
 
 // Dendrite / frost pattern
-float dendrite(vec2 p, float seed) {
+// pf: 1.5-pixel footprint in p units, so edges never go sub-pixel.
+float dendrite(vec2 p, float seed, float pf) {
     float angle = atan(p.y, p.x);
     float r = length(p);
     
@@ -51,7 +52,7 @@ float dendrite(vec2 p, float seed) {
     
     // Main branch
     float branch = abs(folded.y) - thickness * 0.02 * (1.0 - folded.x * 2.0);
-    branch = smoothstep(0.01, -0.005, branch) * step(0.0, folded.x);
+    branch = smoothstep(max(0.01, pf), -max(0.005, 0.5 * pf), branch) * step(0.0, folded.x);
     
     // Sub-branches
     float subBranch = 0.0;
@@ -71,7 +72,7 @@ float dendrite(vec2 p, float seed) {
         float bLen = (0.15 - fi * 0.02) * branchDetail;
         float bLine = abs(rotBp.y) - thickness * 0.008 * (1.0 - rotBp.x / bLen);
         float bMask = step(0.0, rotBp.x) * step(rotBp.x, bLen);
-        subBranch += smoothstep(0.005, -0.002, bLine) * bMask;
+        subBranch += smoothstep(max(0.005, pf), -max(0.002, 0.5 * pf), bLine) * bMask;
     }
     
     return min(branch + subBranch, 1.0);
@@ -79,6 +80,7 @@ float dendrite(vec2 p, float seed) {
 
 void main() {
     vec2 uv = isf_FragNormCoord;
+    float pf = 1.5 * crystalScale / min(RENDERSIZE.x, RENDERSIZE.y);
     float t = TIME * speed;
     
     // Edge distance
@@ -99,19 +101,19 @@ void main() {
     
     // Bottom edge growth
     vec2 pB = vec2(uv.x - 0.5, uv.y) * crystalScale;
-    frost += dendrite(pB + vec2(0.0, -0.1), 0.0) * smoothstep(growthFront, 0.0, edgeB);
+    frost += dendrite(pB + vec2(0.0, -0.1), 0.0, pf) * smoothstep(growthFront, 0.0, edgeB);
     
     // Top edge growth
     vec2 pT = vec2(uv.x - 0.5, -(1.0 - uv.y)) * crystalScale;
-    frost += dendrite(pT + vec2(0.0, -0.1), 100.0) * smoothstep(growthFront, 0.0, edgeT);
+    frost += dendrite(pT + vec2(0.0, -0.1), 100.0, pf) * smoothstep(growthFront, 0.0, edgeT);
     
     // Left edge growth
     vec2 pL = vec2(uv.y - 0.5, uv.x) * crystalScale;
-    frost += dendrite(pL + vec2(0.0, -0.1), 200.0) * smoothstep(growthFront, 0.0, edgeL);
+    frost += dendrite(pL + vec2(0.0, -0.1), 200.0, pf) * smoothstep(growthFront, 0.0, edgeL);
     
     // Right edge growth
     vec2 pR = vec2(uv.y - 0.5, -(1.0 - uv.x)) * crystalScale;
-    frost += dendrite(pR + vec2(0.0, -0.1), 300.0) * smoothstep(growthFront, 0.0, edgeR);
+    frost += dendrite(pR + vec2(0.0, -0.1), 300.0, pf) * smoothstep(growthFront, 0.0, edgeR);
     
     // Corner crystallizations
     vec2 corners[4];
@@ -122,7 +124,7 @@ void main() {
     
     for (int i = 0; i < 4; i++) {
         vec2 cp = (uv - corners[i]) * crystalScale * 0.7;
-        float cornerFrost = dendrite(cp, float(i) * 50.0 + 500.0);
+        float cornerFrost = dendrite(cp, float(i) * 50.0 + 500.0, pf * 0.7);
         float cornerDist = length(uv - corners[i]);
         frost += cornerFrost * smoothstep(growthFront * 1.5, 0.0, cornerDist);
     }

@@ -50,8 +50,18 @@ vec3 palette(float t,float shift){
   return a+b*cos(6.28318*(c*t+d));
 }
 
+// Soft white roll-off: identity below 0.6, eases toward 1.0 above it
+// instead of hard-clipping (no flat white cores with stair-stepped rims).
+vec3 rolloffWhite(vec3 c) {
+    vec3 k = vec3(0.6);
+    return mix(c, k + 0.4 * (1.0 - exp(-max(c - k, 0.0) / 0.4)), step(k, c));
+}
+
 void main(){
   vec2 uv=(gl_FragCoord.xy-RENDERSIZE*.5)/(min(RENDERSIZE.x,RENDERSIZE.y)*.45)*zoom;
+  // 1.5-pixel footprint in uv units: the floor for every falloff core below,
+  // so lines and orbs never go sub-pixel at low render sizes or high zoom.
+  float px=1.5*zoom/(min(RENDERSIZE.x,RENDERSIZE.y)*.45);
   int steps=quality==0?80:quality==1?150:200;
   float dt=PER/float(steps);
   float finalSpeed=speed*svSpeed;
@@ -92,7 +102,8 @@ void main(){
   vec3 col=vec3(0);
 
   if(effectStyle==0){
-    col+=c1*(0.008/(md1+0.005))+c2*(0.008/(md2+0.005))+c3*(0.008/(md3+0.005));
+    float e0=max(0.005,px);
+    col+=c1*(0.008/(md1+e0))+c2*(0.008/(md2+e0))+c3*(0.008/(md3+e0));
   }else if(effectStyle==1){
     float r1=smoothstep(0.06,0.0,md1),r2=smoothstep(0.06,0.0,md2),r3=smoothstep(0.06,0.0,md3);
     col+=c1*r1+c2*r2+c3*r3;
@@ -102,29 +113,35 @@ void main(){
     col*=0.8+0.4*sparkle;
   }else if(effectStyle==3){
     float f=fbm(uv*3.0+TIME*0.5);
-    col+=c1*(0.01/(md1+0.005))*f*3.0+c2*(0.01/(md2+0.005))*f*3.0+c3*(0.01/(md3+0.005))*f*3.0;
+    float e3=max(0.005,px);
+    col+=c1*(0.01/(md1+e3))*f*3.0+c2*(0.01/(md2+e3))*f*3.0+c3*(0.01/(md3+e3))*f*3.0;
     col+=vec3(1.0,0.3,0.05)*f*0.15;
   }else if(effectStyle==4){
-    float n1=0.02/(md1*md1+0.0004),n2=0.02/(md2*md2+0.0004),n3=0.02/(md3*md3+0.0004);
+    float e4=max(0.0004,px*px);
+    float n1=0.02/(md1*md1+e4),n2=0.02/(md2*md2+e4),n3=0.02/(md3*md3+e4);
     col+=c1*n1+c2*n2+c3*n3;
     col=min(col,vec3(2.0));
   }else if(effectStyle==5){
-    float arc1=0.005/(abs(md1-md2)+0.005);
-    float arc2=0.005/(abs(md2-md3)+0.005);
-    float arc3=0.005/(abs(md1-md3)+0.005);
+    float e5=max(0.005,px);
+    float arc1=0.005/(abs(md1-md2)+e5);
+    float arc2=0.005/(abs(md2-md3)+e5);
+    float arc3=0.005/(abs(md1-md3)+e5);
     float n=fbm(uv*8.0+TIME*2.0);
     col+=(c1+c2)*arc1*n+(c2+c3)*arc2*n+(c1+c3)*arc3*n;
   }else if(effectStyle==6){
     float n=fbm(uv*4.0-TIME*0.3);
     float dust=n*0.3;
-    col+=c1*(0.012/(md1+0.008))+c2*(0.012/(md2+0.008))+c3*(0.012/(md3+0.008));
+    float e6=max(0.008,px);
+    col+=c1*(0.012/(md1+e6))+c2*(0.012/(md2+e6))+c3*(0.012/(md3+e6));
     col+=vec3(0.1,0.05,0.2)*dust;
   }else if(effectStyle==7){
-    float line1=0.003/(abs(md1-md2)+0.003);
-    float line2=0.003/(abs(md2-md3)+0.003);
-    float line3=0.003/(abs(md1-md3)+0.003);
+    float e7=max(0.003,px);
+    float line1=0.003/(abs(md1-md2)+e7);
+    float line2=0.003/(abs(md2-md3)+e7);
+    float line3=0.003/(abs(md1-md3)+e7);
     col+=(c1+c2)*0.5*line1+(c2+c3)*0.5*line2+(c1+c3)*0.5*line3;
-    col+=c1*(0.005/(md1+0.005))+c2*(0.005/(md2+0.005))+c3*(0.005/(md3+0.005));
+    float e7b=max(0.005,px);
+    col+=c1*(0.005/(md1+e7b))+c2*(0.005/(md2+e7b))+c3*(0.005/(md3+e7b));
   }else if(effectStyle==8){
     vec2 kuv=uv;
     float ang=atan(kuv.y,kuv.x);
@@ -132,13 +149,17 @@ void main(){
     ang=mod(ang,1.0472)-0.5236;
     kuv=vec2(cos(ang),sin(ang))*rad;
     float kd1=length(kuv-lp1.xy),kd2=length(kuv-lp2.xy),kd3=length(kuv-lp3.xy);
-    col+=c1*(0.01/(kd1+0.005))+c2*(0.01/(kd2+0.005))+c3*(0.01/(kd3+0.005));
+    float e8=max(0.005,px);
+    col+=c1*(0.01/(kd1+e8))+c2*(0.01/(kd2+e8))+c3*(0.01/(kd3+e8));
   }else if(effectStyle==9){
     float scan=0.8+0.2*sin(gl_FragCoord.y*3.0+TIME*10.0);
     float shift=0.02*sin(TIME*5.0);
-    col.r+=0.01/(md1+shift+0.005);col.g+=0.01/(md2+0.005);col.b+=0.01/(md3-shift+0.005);
+    float e9=max(0.005,px);
+    col.r+=0.01/(md1+shift+e9);col.g+=0.01/(md2+e9);col.b+=0.01/(md3-shift+e9);
     col*=scan;
-    col+=vec3(hash(uv+TIME))*0.05;
+    // Zero-mean signal noise on the lit trails only: black stays black
+    // (was +0.05 positive snow over the whole frame).
+    col+=(hash(gl_FragCoord.xy+fract(TIME)*97.0)-0.5)*0.1*smoothstep(0.02,0.15,dot(col,vec3(0.299,0.587,0.114)));
   }else if(effectStyle==10){
     float n1=fbm(uv*2.0+lp1.xy);
     float n2=fbm(uv*2.0+lp2.xy);
@@ -147,7 +168,8 @@ void main(){
     col+=c1*n1*0.3+c2*n2*0.3+c3*n3*0.3;
     col*=1.0+g*0.5;
   }else if(effectStyle==11){
-    float b1=0.01/(md1+0.005),b2=0.01/(md2+0.005),b3=0.01/(md3+0.005);
+    float e11=max(0.005,px);
+    float b1=0.01/(md1+e11),b2=0.01/(md2+e11),b3=0.01/(md3+e11);
     col+=c1*b1+c2*b2+c3*b3;
     float bloom=(b1+b2+b3)*0.15;
     col+=vec3(bloom);
@@ -165,6 +187,6 @@ void main(){
   // Pump brightness flash
   col*=1.0+svPump*3.0;
 
-  col=clamp(col,0.0,1.0);
+  col=clamp(rolloffWhite(max(col,0.0)),0.0,1.0);
   gl_FragColor=vec4(col,1.0);
 }

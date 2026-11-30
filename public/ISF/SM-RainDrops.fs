@@ -20,6 +20,8 @@ void main() {
     vec2 uv = isf_FragNormCoord;
     float t = TIME * fallSpeed;
     vec3 col = vec3(0.01, 0.01, 0.02);
+    // Feather never thinner than 1.5 px of the surface's smaller side.
+    float pxn = 1.5 / min(RENDERSIZE.x, RENDERSIZE.y);
     int density = int(rainDensity);
     
     // Rain streaks
@@ -43,7 +45,7 @@ void main() {
         vec2 closest = dropBot + param * d;
         float dist = length(uv - closest);
         
-        float brightness = smoothstep(0.003, 0.001, dist) * speed_var;
+        float brightness = smoothstep(max(0.003, 0.001 + pxn), 0.001, dist) * speed_var;
         col += rainColor.rgb * brightness * 0.5;
         
         // Splash at bottom
@@ -52,7 +54,7 @@ void main() {
             float splashRadius = splashSize * splashPhase;
             float splashDist = length(vec2(uv.x - xPos, uv.y - puddleHeight));
             float ring = abs(splashDist - splashRadius);
-            float splash = smoothstep(0.004, 0.001, ring) * (1.0 - splashPhase);
+            float splash = smoothstep(max(0.004, 0.001 + pxn), 0.001, ring) * (1.0 - splashPhase);
             col += rainColor.rgb * splash * 0.6;
         }
     }
@@ -69,7 +71,7 @@ void main() {
     
     // Surface highlight
     float surfDist = abs(uv.y - puddleSurface);
-    col += rainColor.rgb * smoothstep(0.005, 0.0, surfDist) * 0.4;
+    col += rainColor.rgb * smoothstep(max(0.005, 1.5 / RENDERSIZE.y), 0.0, surfDist) * 0.4;
     
     // Side wall wetness
     float sideWet = smoothstep(0.05, 0.0, uv.x) + smoothstep(0.95, 1.0, uv.x);

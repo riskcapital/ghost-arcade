@@ -94,7 +94,7 @@ void main() {
         // Synaptic lightning: brightness wavefronts crawling OUT along the
         // filament distance field from the heart, launched by the beat.
         float wave = fract(tr.z * 2.2 - pulseClock - fs * 0.33);
-        float synapse = pow(1.0 - wave, 7.0) * neural * (0.4 + beat * 1.6);
+        float synapse = pow(max(1.0 - wave, 0.0), 7.0) * neural * (0.4 + beat * 1.6);
 
         // Filament glow — cyan-white nerves, the structural element.
         vec3 nerveCol = mix(vec3(0.25, 0.85, 1.0), vec3(0.9, 0.5, 1.0), fract(hue + fs * 0.13));
@@ -136,7 +136,8 @@ void main() {
     float blinkSeed = floor(t / 4.3);
     float blinkAt = hash11(blinkSeed) * 3.0;
     float blinkT = fract(t / 4.3) * 4.3 - blinkAt;
-    float lid = 1.0 - exp(-pow(blinkT / 0.09, 2.0));     // closed→open spike
+    float blinkQ = blinkT / 0.09;                         // squared by hand: pow() of a negative base is NaN on Metal
+    float lid = 1.0 - exp(-blinkQ * blinkQ);             // closed→open spike
     lid = min(lid, 1.0);
 
     float pupil = socket * (0.30 + 0.25 * level);        // music dilates it
@@ -181,7 +182,8 @@ void main() {
     // Socket shadow: tissue parts around the eye — grounds it in the flesh.
     col *= 1.0 - smoothstep(socket * 2.1, socket * 1.0, er) * 0.45 * eyeAmt * (1.0 - irisMask);
     // Faint glow cast BY the eye onto the surrounding tissue.
-    col += vec3(1.0, 0.55, 0.15) * exp(-pow((er - socket) / 0.1, 2.0)) * 0.12 * eyeAmt * lid;
+    float glowQ = (er - socket) / 0.1;
+    col += vec3(1.0, 0.55, 0.15) * exp(-glowQ * glowQ) * 0.12 * eyeAmt * lid;
 
     // ── Finish ───────────────────────────────────────────────────────────
     // Chromatic pull toward the edges: the void lenses the light.
@@ -192,9 +194,11 @@ void main() {
     col *= 0.9 + beat * 0.15;
 
     col = col / (col + 0.75);
-    col = pow(col, vec3(0.92));
+    col = pow(max(col, 0.0), vec3(0.92));
     col = col * col * (3.0 - 2.0 * col); // s-curve: deep blacks, luminous peaks
-    col += (hash21(gl_FragCoord.xy + fract(t)) - 0.5) / 220.0;
+    // Grain only where there is light: black stays black.
+    float lumaGate = smoothstep(0.02, 0.15, dot(col, vec3(0.299, 0.587, 0.114)));
+    col += (hash21(gl_FragCoord.xy + fract(t)) - 0.5) / 220.0 * lumaGate;
 
     gl_FragColor = vec4(col, 1.0);
 }

@@ -27,8 +27,16 @@ vec2 getVertex(float i, float r, float rotOffset) {
     return r * vec2(cos(a), sin(a));
 }
 
+// Soft white roll-off: identity below 0.6, eases toward 1.0 above it
+// instead of hard-clipping (no flat white cores with stair-stepped rims).
+vec3 rolloffWhite(vec3 c) {
+    vec3 k = vec3(0.6);
+    return mix(c, k + 0.4 * (1.0 - exp(-max(c - k, 0.0) / 0.4)), step(k, c));
+}
+
 void main() {
     vec2 uv = (gl_FragCoord.xy - 0.5 * RENDERSIZE.xy) / RENDERSIZE.y;
+    float px = 1.5 / RENDERSIZE.y; // 1.5-pixel footprint in uv units
     float t = TIME * speed;
     float col = 0.0;
 
@@ -43,7 +51,7 @@ void main() {
             vec2 v0 = getVertex(i, r, rotOffset);
             vec2 v1 = getVertex(mod(i + 1.0, 5.0), r, rotOffset);
             float d = line(uv, v0, v1);
-            col += 0.001 / (d + 0.002) * 0.5;
+            col += 0.001 / (d + max(0.002, px)) * 0.5;
         }
 
         // Draw diagonals (pentagram)
@@ -51,7 +59,7 @@ void main() {
             vec2 v0 = getVertex(i, r, rotOffset);
             vec2 v1 = getVertex(mod(i + 2.0, 5.0), r, rotOffset);
             float d = line(uv, v0, v1);
-            col += 0.0005 / (d + 0.002) * 0.3;
+            col += 0.0005 / (d + max(0.002, px)) * 0.3;
         }
 
         // Vertex dots
@@ -63,5 +71,5 @@ void main() {
     }
 
     col *= glow;
-    gl_FragColor = vec4(vec3(col), 1.0);
+    gl_FragColor = vec4(rolloffWhite(vec3(col)), 1.0);
 }

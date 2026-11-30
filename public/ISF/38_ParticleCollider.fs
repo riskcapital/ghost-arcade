@@ -25,8 +25,16 @@ precision mediump float;
 
 float hash(float n) { return fract(sin(n) * 43758.5453); }
 
+// Soft white roll-off: identity below 0.6, eases toward 1.0 above it
+// instead of hard-clipping (no flat white cores with stair-stepped rims).
+vec3 rolloffWhite(vec3 c) {
+    vec3 k = vec3(0.6);
+    return mix(c, k + 0.4 * (1.0 - exp(-max(c - k, 0.0) / 0.4)), step(k, c));
+}
+
 void main() {
     vec2 uv = (gl_FragCoord.xy - 0.5 * RENDERSIZE.xy) / RENDERSIZE.y;
+    float px = 1.5 / RENDERSIZE.y; // 1.5-pixel footprint in uv units
     float t = TIME * speed;
     float eventPhase = fract(t * eventRate);
     float eventIdx = floor(t * eventRate);
@@ -46,8 +54,8 @@ void main() {
         float segAngle = mod(angle, PI * 2.0 / segments) - PI / segments;
         float segDist = abs(segAngle * d);
         
-        float detector = smoothstep(0.003, 0.0, ring) * detectorOpacity * 0.3;
-        detector += smoothstep(0.002, 0.0, segDist) * smoothstep(r + 0.003, r - 0.003, d) * detectorOpacity * 0.15;
+        float detector = smoothstep(max(0.003, px), 0.0, ring) * detectorOpacity * 0.3;
+        detector += smoothstep(max(0.002, px), 0.0, segDist) * smoothstep(r + max(0.003, px), r - max(0.003, px), d) * detectorOpacity * 0.15;
         
         col += vec3(0.15, 0.2, 0.35) * detector;
     }
@@ -80,7 +88,7 @@ void main() {
         float startArcAngle = atan(-arcCenter.y, -arcCenter.x);
         
         float brightness = trackBrightness * (0.3 + 0.7 * trackPt);
-        float track = 0.001 / (arcDist + 0.002) * trackMask * brightness;
+        float track = 0.001 / (arcDist + max(0.002, px)) * trackMask * brightness;
         
         // Color by particle type
         vec3 trackCol;
@@ -123,5 +131,5 @@ void main() {
     float vertexPulse = exp(-eventPhase * 5.0);
     col += vec3(0.8, 0.8, 1.0) * 0.01 / (d * d + 0.002) * vertexPulse;
     
-    gl_FragColor = vec4(col, 1.0);
+    gl_FragColor = vec4(rolloffWhite(col), 1.0);
 }

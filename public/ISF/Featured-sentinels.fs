@@ -198,7 +198,9 @@ void main() {
     float vig = 1.0 - vignette * dot(uv, uv) * 0.45;
     col *= clamp(vig, 0.0, 1.0);
 
-    col += (hash21(gl_FragCoord.xy + fract(TIME) * 131.0) - 0.5) * grain;
+    // Grain only where there is light: black stays black.
+    float lumaGate = smoothstep(0.02, 0.15, dot(col, vec3(0.299, 0.587, 0.114)));
+    col += (hash21(gl_FragCoord.xy + fract(TIME) * 131.0) - 0.5) * grain * lumaGate;
 
     gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }

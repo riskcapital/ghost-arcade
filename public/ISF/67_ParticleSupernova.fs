@@ -6,8 +6,16 @@ precision highp float;
 float hash(float n){return fract(sin(n)*43758.5453);}
 float hash3(vec3 p){return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453);}
 float noise3(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(mix(hash3(i),hash3(i+vec3(1,0,0)),f.x),mix(hash3(i+vec3(0,1,0)),hash3(i+vec3(1,1,0)),f.x),f.y),mix(mix(hash3(i+vec3(0,0,1)),hash3(i+vec3(1,0,1)),f.x),mix(hash3(i+vec3(0,1,1)),hash3(i+vec3(1,1,1)),f.x),f.y),f.z);}
+// Soft white roll-off: identity below 0.6, eases toward 1.0 above it
+// instead of hard-clipping (no flat white cores with stair-stepped rims).
+vec3 rolloffWhite(vec3 c) {
+    vec3 k = vec3(0.6);
+    return mix(c, k + 0.4 * (1.0 - exp(-max(c - k, 0.0) / 0.4)), step(k, c));
+}
+
 void main(){
     vec2 uv=(gl_FragCoord.xy-0.5*RENDERSIZE.xy)/RENDERSIZE.y;
+    float px=1.5/RENDERSIZE.y; // 1.5-pixel footprint in uv units
     float t=TIME*speed;
     float phase=explosionPhase+sin(t*0.3)*0.2;
     float camA=t*0.2;
@@ -43,13 +51,13 @@ void main(){
         float age=length(pPos)/2.0;
         vec3 pCol=mix(coreColor.rgb,shockColor.rgb,age);
         col+=pCol*trail*zBright*0.03;
-        col+=pCol*0.001/(pd+0.003)*zBright;
+        col+=pCol*0.001/(pd+max(0.003,px))*zBright;
     }
     // Shockwave shell
     float shellR=phase*1.5;
     float shellDist=abs(coreDist-shellR*0.3);
     float shell=exp(-shellDist*shellDist*200.0)*phase;
     col+=shockColor.rgb*shell*0.5;
-    col=pow(col,vec3(0.85));
-    gl_FragColor=vec4(col,1.0);
+    col=pow(max(col,0.0),vec3(0.85));
+    gl_FragColor=vec4(rolloffWhite(col),1.0);
 }

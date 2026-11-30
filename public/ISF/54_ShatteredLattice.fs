@@ -53,11 +53,21 @@ vec2 getTriangleVertex(float v, vec2 center, float shardSize, float shardAngle, 
     return center + vr * vec2(cos(va), sin(va));
 }
 
+// Soft white roll-off: identity below 0.6, eases toward 1.0 above it
+// instead of hard-clipping (no flat white cores with stair-stepped rims).
+vec3 rolloffWhite(vec3 c) {
+    vec3 k = vec3(0.6);
+    return mix(c, k + 0.4 * (1.0 - exp(-max(c - k, 0.0) / 0.4)), step(k, c));
+}
+
 void main() {
     vec2 uv = (gl_FragCoord.xy - 0.5*RENDERSIZE.xy)/RENDERSIZE.y;
     float t = TIME * speed;
     float col = 0.0;
     float w = 0.0008 * lineGlow;
+    // Line falloff core never narrower than a 1.5-pixel footprint.
+    float px = 1.5 / RENDERSIZE.y;
+    float wd = max(w, px);
 
     // === NESTED ROTATING SQUARES ===
     for (float level = 0.0; level < 10.0; level++) {
@@ -74,17 +84,17 @@ void main() {
         vec2 c3 = getSquareCorner(3.0, size, angle);
 
         // Draw square edges
-        col += w / (lineSeg(uv, c0, c1) + w) * opacity;
-        col += w / (lineSeg(uv, c1, c2) + w) * opacity;
-        col += w / (lineSeg(uv, c2, c3) + w) * opacity;
-        col += w / (lineSeg(uv, c3, c0) + w) * opacity;
+        col += w / (lineSeg(uv, c0, c1) + wd) * opacity;
+        col += w / (lineSeg(uv, c1, c2) + wd) * opacity;
+        col += w / (lineSeg(uv, c2, c3) + wd) * opacity;
+        col += w / (lineSeg(uv, c3, c0) + wd) * opacity;
 
         // Diagonals
         if (diagonals > 0.0) {
             float d1 = lineSeg(uv, c0, c2);
             float d2 = lineSeg(uv, c1, c3);
-            col += w*0.5 / (d1 + w*2.0) * diagonals * opacity * 0.4;
-            col += w*0.5 / (d2 + w*2.0) * diagonals * opacity * 0.4;
+            col += w*0.5 / (d1 + max(w*2.0, px)) * diagonals * opacity * 0.4;
+            col += w*0.5 / (d2 + max(w*2.0, px)) * diagonals * opacity * 0.4;
         }
 
         // Inter-level connections
@@ -95,10 +105,10 @@ void main() {
             vec2 pc1 = getSquareCorner(1.0, prevSize, prevAngle);
             vec2 pc2 = getSquareCorner(2.0, prevSize, prevAngle);
             vec2 pc3 = getSquareCorner(3.0, prevSize, prevAngle);
-            col += w*0.3 / (lineSeg(uv, pc0, c0) + w*3.0) * connectLines * opacity * 0.3;
-            col += w*0.3 / (lineSeg(uv, pc1, c1) + w*3.0) * connectLines * opacity * 0.3;
-            col += w*0.3 / (lineSeg(uv, pc2, c2) + w*3.0) * connectLines * opacity * 0.3;
-            col += w*0.3 / (lineSeg(uv, pc3, c3) + w*3.0) * connectLines * opacity * 0.3;
+            col += w*0.3 / (lineSeg(uv, pc0, c0) + max(w*3.0, px)) * connectLines * opacity * 0.3;
+            col += w*0.3 / (lineSeg(uv, pc1, c1) + max(w*3.0, px)) * connectLines * opacity * 0.3;
+            col += w*0.3 / (lineSeg(uv, pc2, c2) + max(w*3.0, px)) * connectLines * opacity * 0.3;
+            col += w*0.3 / (lineSeg(uv, pc3, c3) + max(w*3.0, px)) * connectLines * opacity * 0.3;
         }
 
         // Corner nodes
@@ -134,7 +144,7 @@ void main() {
 
         float td = triangle(uv, tv0, tv1, tv2);
         float shardAlpha = 0.2 + h3 * 0.3;
-        col += w*0.8 / (td + w*1.5) * shardAlpha;
+        col += w*0.8 / (td + max(w*1.5, px)) * shardAlpha;
     }
     
     // === SCATTERED PARTICLES (star-like) ===
@@ -156,6 +166,5 @@ void main() {
         col += bright * 0.0002 / (pd*pd + 0.00003);
     }
     
-    col = min(col, 1.0);
-    gl_FragColor = vec4(vec3(col), 1.0);
+    gl_FragColor = vec4(rolloffWhite(vec3(max(col, 0.0))), 1.0);
 }

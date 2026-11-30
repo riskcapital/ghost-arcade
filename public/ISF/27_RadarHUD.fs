@@ -16,8 +16,16 @@ precision mediump float;
 
 #define PI 3.14159265359
 
+// Soft white roll-off: identity below 0.6, eases toward 1.0 above it
+// instead of hard-clipping (no flat white cores with stair-stepped rims).
+vec3 rolloffWhite(vec3 c) {
+    vec3 k = vec3(0.6);
+    return mix(c, k + 0.4 * (1.0 - exp(-max(c - k, 0.0) / 0.4)), step(k, c));
+}
+
 void main() {
     vec2 uv = (gl_FragCoord.xy - 0.5 * RENDERSIZE.xy) / RENDERSIZE.y;
+    float px = 1.5 / RENDERSIZE.y; // 1.5-pixel footprint in uv units
     float t = TIME * speed;
     
     float d = length(uv);
@@ -32,7 +40,7 @@ void main() {
         float r = i * 0.04;
         float ring = abs(d - r);
         float alpha = 0.3 + 0.3 * (1.0 - i / rings);
-        col += lineCol * 0.001 / (ring + 0.002) * alpha;
+        col += lineCol * 0.001 / (ring + max(0.002, px)) * alpha;
     }
     
     // Radial lines
@@ -40,7 +48,7 @@ void main() {
         float a = i * PI / 4.0;
         vec2 dir = vec2(cos(a), sin(a));
         float lineDist = abs(dot(uv, vec2(-dir.y, dir.x)));
-        col += lineCol * 0.0003 / (lineDist + 0.003) * 0.3;
+        col += lineCol * 0.0003 / (lineDist + max(0.003, px)) * 0.3;
     }
     
     // Scanning beam
@@ -51,7 +59,8 @@ void main() {
     col += lineCol * beam * 0.3 * smoothstep(0.5, 0.0, d);
     
     // Leading edge of beam
-    float edge = smoothstep(0.02, 0.0, abs(beamAngle));
+    // Angular feather never thinner than a pixel at this radius.
+    float edge = smoothstep(max(0.02, px / max(d, 1e-3)), 0.0, abs(beamAngle));
     col += lineCol * edge * 0.5;
     
     // Blips
@@ -71,5 +80,5 @@ void main() {
     // Center dot
     col += vec3(0.5, 0.6, 1.0) * 0.005 / (d * d + 0.002);
     
-    gl_FragColor = vec4(col, 1.0);
+    gl_FragColor = vec4(rolloffWhite(col), 1.0);
 }

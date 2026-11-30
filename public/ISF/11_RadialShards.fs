@@ -18,8 +18,16 @@ precision mediump float;
 
 float hash(float n) { return fract(sin(n) * 43758.5453); }
 
+// Soft white roll-off: identity below 0.6, eases toward 1.0 above it
+// instead of hard-clipping (no flat white cores with stair-stepped rims).
+vec3 rolloffWhite(vec3 c) {
+    vec3 k = vec3(0.6);
+    return mix(c, k + 0.4 * (1.0 - exp(-max(c - k, 0.0) / 0.4)), step(k, c));
+}
+
 void main() {
     vec2 uv = (gl_FragCoord.xy - 0.5 * RENDERSIZE.xy) / RENDERSIZE.y;
+    float px = 1.5 / RENDERSIZE.y; // 1.5-pixel footprint in uv units
     float t = TIME * speed;
     float col = 0.0;
     
@@ -39,7 +47,8 @@ void main() {
         
         // Tapered shard shape
         float widthAtDist = shardWidth * (1.0 - d / shardLen);
-        float shard = smoothstep(widthAtDist, 0.0, angleDiff * d);
+        // Keep at least a pixel of feather so thin tips fade instead of stair-stepping.
+        float shard = smoothstep(max(widthAtDist, 0.0) + px, 0.0, angleDiff * d);
         shard *= smoothstep(shardLen, 0.02, d);
         shard *= smoothstep(0.01, 0.03, d);
         
@@ -60,8 +69,8 @@ void main() {
         vec2 dp = uv - pos;
         float rect = max(abs(dp.x), abs(dp.y));
         float sz = 0.005 + 0.01 * hash(i);
-        col += smoothstep(sz, sz - 0.002, rect) * 0.3;
+        col += smoothstep(sz, sz - max(0.002, px), rect) * 0.3;
     }
     
-    gl_FragColor = vec4(vec3(col), 1.0);
+    gl_FragColor = vec4(rolloffWhite(vec3(col)), 1.0);
 }

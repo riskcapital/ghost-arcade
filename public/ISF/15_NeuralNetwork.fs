@@ -35,25 +35,39 @@ vec2 getNodePos(float i, float t) {
     );
 }
 
+// Soft white roll-off: identity below 0.6, eases toward 1.0 above it
+// instead of hard-clipping (no flat white cores with stair-stepped rims).
+vec3 rolloffWhite(vec3 c) {
+    vec3 k = vec3(0.6);
+    return mix(c, k + 0.4 * (1.0 - exp(-max(c - k, 0.0) / 0.4)), step(k, c));
+}
+
 void main() {
     vec2 uv = (gl_FragCoord.xy - 0.5 * RENDERSIZE.xy) / RENDERSIZE.y;
     float t = TIME * speed;
     vec3 col = vec3(0.0);
+    float px = 1.5 / RENDERSIZE.y; // 1.5-pixel footprint in uv units
+
+    // Node positions once per pixel (was recomputed for every pair).
+    vec2 nodePos[30];
+    for (int k = 0; k < 30; k++) {
+        if (float(k) >= nodes) break;
+        nodePos[k] = getNodePos(float(k), t);
+    }
 
     // Draw connections
     for (float i = 0.0; i < 30.0; i++) {
         if (i >= nodes) break;
-        vec2 posI = getNodePos(i, t);
-        for (float j = 0.0; j < 30.0; j++) {
-            if (j <= i) continue;
+        vec2 posI = nodePos[int(i)];
+        for (float j = i + 1.0; j < 30.0; j++) {
             if (j >= nodes) break;
-            vec2 posJ = getNodePos(j, t);
+            vec2 posJ = nodePos[int(j)];
             float dist = length(posI - posJ);
             if (dist < threshold) {
                 float ld = line(uv, posI, posJ);
                 float alpha = (1.0 - dist / threshold);
                 float pulse = 0.5 + 0.5 * sin(t * 2.0 + (i + j) * 0.5);
-                col += vec3(0.4, 0.5, 1.0) * 0.001 / (ld + 0.003) * alpha * pulse;
+                col += vec3(0.4, 0.5, 1.0) * 0.001 / (ld + max(0.003, px)) * alpha * pulse;
             }
         }
     }
@@ -61,11 +75,11 @@ void main() {
     // Draw nodes
     for (float i = 0.0; i < 30.0; i++) {
         if (i >= nodes) break;
-        vec2 pos = getNodePos(i, t);
+        vec2 pos = nodePos[int(i)];
         float d = length(uv - pos);
         float pulse = 0.8 + 0.2 * sin(t * 3.0 + i * 1.5);
         col += vec3(0.6, 0.7, 1.0) * 0.003 / (d * d + 0.001) * pulse;
     }
 
-    gl_FragColor = vec4(col, 1.0);
+    gl_FragColor = vec4(rolloffWhite(col), 1.0);
 }

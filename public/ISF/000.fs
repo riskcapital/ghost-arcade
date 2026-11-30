@@ -146,9 +146,20 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     maxParticles = clamp(maxParticles, 50, 300);
 
     // Optimize: Only connect to a subset of particles
+    // Each particle position costs several fbm calls and was recomputed for
+    // up to ten neighbours. A sliding window holding particles i..i+9 keeps it
+    // to one evaluation per particle (same picture, ~10x less work).
+    vec2 win[16];
+    for (int k = 0; k < 10; k++) {
+        if (k >= maxParticles) break;
+        win[k] = getParticlePos(k, t);
+    }
+    // Line feather never thinner than a 1.5-pixel footprint (cent spans 2/width per px).
+    float lineFeather = max(0.003, 3.0 / RENDERSIZE.x);
+
     for (int i = 0; i < 300; i++) {
         if (i >= maxParticles) break;
-        vec2 p1 = getParticlePos(i, t);
+        vec2 p1 = win[i - 16 * (i / 16)];
         
         // Draw particle
         float d = length(cent - p1);
@@ -160,17 +171,19 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
         int endJ = min(i + 10, maxParticles);
         for (int j = startJ; j < endJ; j++) {
             if (j >= maxParticles) break;
-            vec2 p2 = getParticlePos(j, t);
+            vec2 p2 = win[j - 16 * (j / 16)];
             float dist = length(p1 - p2);
             if (dist < connectDistance) {
                 vec2 pa = cent - p1;
                 vec2 ba = p2 - p1;
                 float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
                 float lineDist = length(pa - ba * h);
-                float lineGlow = smoothstep(0.003, 0.0, lineDist) * (1.0 - dist / connectDistance);
+                float lineGlow = smoothstep(lineFeather, 0.0, lineDist) * (1.0 - dist / connectDistance);
                 col += vec3(0.5, 0.7, 1.0) * lineGlow * 0.2;
             }
         }
+        int nx = i + 10;
+        if (nx < maxParticles) win[nx - 16 * (nx / 16)] = getParticlePos(nx, t);
     }
 
     fragColor = vec4(col, 1.0);

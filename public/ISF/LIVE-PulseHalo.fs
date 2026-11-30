@@ -17,7 +17,9 @@ precision highp float;
 #endif
 
 float ringShape(float r, float target, float width) {
-    return exp(-pow((r - target) / max(width, 0.002), 2.0));
+    // Squared by hand: pow() of a negative base is NaN on Metal/DX12.
+    float q = (r - target) / max(width, 0.002);
+    return exp(-q * q);
 }
 
 vec3 tintOf(float h) {
@@ -66,17 +68,18 @@ void main() {
 
     // Hairline crosshair — barely-there stage geometry.
     float cross = max(
-        exp(-pow(uv.y / 0.0016, 2.0)) * smoothstep(1.1, 0.2, abs(uv.x)),
-        exp(-pow(uv.x / 0.0016, 2.0)) * smoothstep(1.1, 0.2, abs(uv.y))
+        exp(-(uv.y * uv.y) / (0.0016 * 0.0016)) * smoothstep(1.1, 0.2, abs(uv.x)),
+        exp(-(uv.x * uv.x) / (0.0016 * 0.0016)) * smoothstep(1.1, 0.2, abs(uv.y))
     );
     col += tint * cross * 0.12 * (1.0 + beat);
 
-    // Off-beat micro-grain in the darkness keeps blacks alive on LED walls.
+    // Micro-grain rides the light only: pure black stays black on LED walls.
     float grain = fract(sin(dot(gl_FragCoord.xy + fract(TIME), vec2(12.9898, 78.233))) * 43758.5453);
-    col += vec3(grain) * 0.012;
+    float lumaGate = smoothstep(0.02, 0.15, dot(col, vec3(0.299, 0.587, 0.114)));
+    col += vec3(grain - 0.5) * 0.024 * lumaGate;
 
     col = col / (col + 0.7);
-    col = pow(col, vec3(0.85));
+    col = pow(max(col, 0.0), vec3(0.85));
 
     gl_FragColor = vec4(col, 1.0);
 }

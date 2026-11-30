@@ -40,8 +40,16 @@ vec2 getStar(float c, float i, vec2 groupCenter, float t, float driftAmt) {
     return star;
 }
 
+// Soft white roll-off: identity below 0.6, eases toward 1.0 above it
+// instead of hard-clipping (no flat white cores with stair-stepped rims).
+vec3 rolloffWhite(vec3 c) {
+    vec3 k = vec3(0.6);
+    return mix(c, k + 0.4 * (1.0 - exp(-max(c - k, 0.0) / 0.4)), step(k, c));
+}
+
 void main() {
     vec2 uv = (gl_FragCoord.xy - 0.5 * RENDERSIZE.xy) / RENDERSIZE.y;
+    float px = 1.5 / RENDERSIZE.y; // 1.5-pixel footprint in uv units
     float t = TIME * speed;
     vec3 col = vec3(0.01, 0.01, 0.03);
 
@@ -51,9 +59,9 @@ void main() {
         float gx = abs(fract(grid.x) - 0.5);
         float gy = abs(fract(grid.y) - 0.5);
         float gridLine = min(gx, gy);
-        col += vec3(0.1, 0.12, 0.2) * smoothstep(0.02, 0.0, gridLine) * gridOverlay;
-        col += vec3(0.08, 0.1, 0.15) * smoothstep(0.005, 0.0, abs(uv.x)) * gridOverlay;
-        col += vec3(0.08, 0.1, 0.15) * smoothstep(0.005, 0.0, abs(uv.y)) * gridOverlay;
+        col += vec3(0.1, 0.12, 0.2) * smoothstep(max(0.02, px * 8.0), 0.0, gridLine) * gridOverlay;
+        col += vec3(0.08, 0.1, 0.15) * smoothstep(max(0.005, px), 0.0, abs(uv.x)) * gridOverlay;
+        col += vec3(0.08, 0.1, 0.15) * smoothstep(max(0.005, px), 0.0, abs(uv.y)) * gridOverlay;
     }
 
     // Background star field
@@ -88,7 +96,7 @@ void main() {
             vec2 s0 = getStar(c, i, groupCenter, t, drift);
             vec2 s1 = getStar(c, i + 1.0, groupCenter, t, drift);
             float ld = line(uv, s0, s1);
-            col += vec3(0.2, 0.25, 0.5) * 0.0005 / (ld + 0.003) * connectionOpacity;
+            col += vec3(0.2, 0.25, 0.5) * 0.0005 / (ld + max(0.003, px)) * connectionOpacity;
         }
 
         // Close the shape
@@ -96,7 +104,7 @@ void main() {
             vec2 s0 = getStar(c, 0.0, groupCenter, t, drift);
             vec2 s1 = getStar(c, starsPerGroup - 1.0, groupCenter, t, drift);
             float ld = line(uv, s0, s1);
-            col += vec3(0.15, 0.2, 0.4) * 0.0003 / (ld + 0.003) * connectionOpacity * 0.5;
+            col += vec3(0.15, 0.2, 0.4) * 0.0003 / (ld + max(0.003, px)) * connectionOpacity * 0.5;
         }
 
         // Draw stars
@@ -119,5 +127,5 @@ void main() {
         }
     }
 
-    gl_FragColor = vec4(col, 1.0);
+    gl_FragColor = vec4(rolloffWhite(col), 1.0);
 }
