@@ -188,8 +188,6 @@ export interface AISettings {
   lumaModel: string;
   /** The Google video model (Gemini Omni). Named for the Veo models it replaced, so saved settings still load. */
   veoModel: string;
-  // Replicate (SAM2 segmentation)
-  replicateApiKey: string;
 }
 
 export interface GridSettings {
@@ -1207,7 +1205,6 @@ function createDefaultSettings(): AppSettings {
       lumaModel: DEFAULT_LUMA_MODEL,
       // The Google video model. The key keeps its old name so saved settings load.
       veoModel: DEFAULT_OMNI_MODEL,
-      replicateApiKey: '',
     },
     defaultLayerShader: 'grid',
     // Default 'top' matches legacy behavior (new layers prepended).
@@ -1343,6 +1340,18 @@ export function withDomeSource<T extends Record<string, unknown>>(output: T): T 
   };
 }
 
+/**
+ * Saved AI settings without the keys nothing reads any more. The Replicate
+ * key was stored unencrypted and has had no use, so it is dropped on load
+ * and goes from storage at the next save.
+ */
+function withoutRetiredAiKeys(ai: unknown): Record<string, unknown> {
+  if (!ai || typeof ai !== 'object') return {};
+  const { replicateApiKey: _retired, ...rest } = ai as Record<string, unknown>;
+  void _retired;
+  return rest;
+}
+
 function loadSettings(): AppSettings {
   try {
     const stored = localStorage.getItem(STORAGE_KEY);
@@ -1390,7 +1399,7 @@ function loadSettings(): AppSettings {
         },
         ai: {
           ...defaults.ai,
-          ...(parsed.ai || {}),
+          ...withoutRetiredAiKeys(parsed.ai),
           // Migration: pull from old localStorage keys if new ai section doesn't have them
           claudeApiKey: parsed.ai?.claudeApiKey || legacyClaude || '',
           geminiApiKey: parsed.ai?.geminiApiKey || legacyGemini || '',
@@ -1515,10 +1524,10 @@ async function decryptApiKeys(ai: AppSettings['ai']): Promise<AppSettings['ai']>
 
 // Create the store
 function createSettingsStore() {
-  const { subscribe, set, update } = writable<AppSettings>(loadSettings());
+  const initial = loadSettings();
+  const { subscribe, update } = writable<AppSettings>(initial);
 
   // Decrypt API keys asynchronously after initial load
-  const initial = loadSettings();
   if (initial.ai.claudeApiKey || initial.ai.geminiApiKey || initial.ai.lumaApiKey) {
     decryptApiKeys(initial.ai).then(decryptedAi => {
       update(s => ({ ...s, ai: { ...s.ai, ...decryptedAi } }));
@@ -1709,13 +1718,17 @@ function createSettingsStore() {
       surface: 'liveOutput' | 'stageSim' | 'mapSim',
       displayId: number | 'windowed' | null,
     ) {
-      update((s) => ({
-        ...s,
-        output: {
-          ...s.output,
-          displayAssignments: { ...s.output.displayAssignments, [surface]: displayId },
-        },
-      }));
+      update((s) => {
+        const next = {
+          ...s,
+          output: {
+            ...s.output,
+            displayAssignments: { ...s.output.displayAssignments, [surface]: displayId },
+          },
+        };
+        saveSettings(next);
+        return next;
+      });
     },
 
     setOutputWindowOpen(open: boolean) {
@@ -1923,14 +1936,6 @@ function createSettingsStore() {
       });
     },
 
-    setReplicateApiKey(key: string) {
-      update(s => {
-        const newSettings = { ...s, ai: { ...s.ai, replicateApiKey: key } };
-        saveSettings(newSettings);
-        return newSettings;
-      });
-    },
-
     // Global master warp — merge-patch so callers can set just
     // { enabled } or just { corners } without clobbering the rest.
     setMasterWarp(patch: Partial<OutputWarp>) {
@@ -2103,12 +2108,28 @@ function createSettingsStore() {
       });
     },
 
-    // Reset to defaults
-    reset() {
+    /**
+     * Back to the default preferences for this computer (Settings > System >
+     * Reset). The open project's output stage (its Screens, master warp and
+     * dome, OUTPUT_STAGE_KEYS) is part of the project, not a preference, so
+     * it is kept, as is whether the output window is open. The AI keys are
+     * kept unless `clearAiKeys`.
+     */
+    resetPreferences(options: { clearAiKeys?: boolean } = {}) {
       const defaults = createDefaultSettings();
-      applyColorScheme(getColorScheme(defaults.ui.colorScheme));
-      set(defaults);
-      saveSettings(defaults);
+      update((s) => {
+        const output = { ...defaults.output } as unknown as Record<string, unknown>;
+        const current = s.output as unknown as Record<string, unknown>;
+        for (const key of OUTPUT_STAGE_KEYS) output[key] = current[key];
+        output.outputWindowOpen = current.outputWindowOpen;
+        const ai = options.clearAiKeys
+          ? defaults.ai
+          : { ...defaults.ai, claudeApiKey: s.ai.claudeApiKey, geminiApiKey: s.ai.geminiApiKey, lumaApiKey: s.ai.lumaApiKey };
+        const next = enforceNativeEngineOnly({ ...defaults, output: output as unknown as OutputSettings, ai });
+        applyColorScheme(getColorScheme(next.ui.colorScheme));
+        saveSettings(next);
+        return next;
+      });
     },
 
     // Generic update — for settings sections without dedicated setters
