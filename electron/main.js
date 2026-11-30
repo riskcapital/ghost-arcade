@@ -8952,6 +8952,9 @@ function registerIpcHandlers() {
       backgroundColor: useNative ? '#00000000' : '#000000',
       transparent: useNative,
       hasShadow: false,
+      // macOS gives a frameless window rounded corners and a thin light
+      // edge, which showed as a white line along the top of every TV.
+      roundedCorners: false,
       webPreferences: {
         preload: path.join(__dirname, 'preload.cjs'),
         contextIsolation: true,
@@ -11845,6 +11848,9 @@ function createOutputWindow(width, height, x, y, fullscreen = false, displayId =
     skipTaskbar: false,
     backgroundColor: '#000000',
     hasShadow: !(isMac && fullscreen),
+    // Full screen on macOS: no rounded corners or light window edge, which
+    // show as a thin white line round the picture.
+    roundedCorners: !(isMac && fullscreen),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
