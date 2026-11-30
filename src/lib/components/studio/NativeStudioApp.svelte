@@ -6,6 +6,12 @@
  /** Ghost Arcade Pro for iPad passes its workspace in (native-mobile-main.ts); the phone app passes nothing. */
  export let proWorkspace:import('svelte').Component<any>|null=null;
 
+ /** A pairing link the app was opened with; reviewed as soon as the studio starts. */
+ export let launchLink='';
+ /** Called whenever a pairing link is put up for review, so the welcome screen can step aside. */
+ export let onpairing:()=>void=()=>{};
+ /** The studio's home button. */
+ export let onhome:(()=>void)|null=null;
  let remote=false,dialog=false,scanning=false,link='',draft='',error='',note='';
  // A pairing link is never acted on by itself. It waits here until the performer confirms the
  // host, so a stray QR code or a tapped link cannot pull them out of a running set.
@@ -18,7 +24,7 @@
  function closeDialog(){dialog=false;pending=null;error='';note='';}
  /** Decode a scanned, pasted or deep-linked pairing link and ask before using it. */
  function review(raw:string){
-  note='';
+  note='';onpairing();
   try{const next=parseCompanionLink(raw);pending={link:next,host:companionHost(next)};error='';}
   catch(e){pending=null;error=e instanceof Error?e.message:'That is not a pairing link.';}
   dialog=true;
@@ -34,13 +40,14 @@
  async function scan(){
   scanning=true;error='';note='';
   try{
-   if(cap?.getPlatform?.()!=='ios')throw new Error('Use your camera to scan the desktop QR, or paste its pairing link below. In-app scanning is currently available on iPhone and iPad.');
+   if(cap?.getPlatform?.()!=='ios')throw new Error('Use your camera to scan the QR code in the desktop’s Mobile Control, or paste its URL below. In-app scanning is currently available on iPhone and iPad.');
    const result=await cap.nativePromise('StudioCapture','scanPairingCode',{});
    if(result.url)review(result.url);
   }catch(e){error=e instanceof Error?e.message:'Could not open camera.';}
   finally{scanning=false;}
  }
  onMount(()=>{
+  if(launchLink)review(launchLink);
   let disposed=false,busy=false;
   const poll=async()=>{
    if(busy||disposed||!native())return;
@@ -59,9 +66,9 @@
   return()=>{disposed=true;clearInterval(timer);window.removeEventListener('ghost-pairing-link',poll);document.removeEventListener('visibilitychange',wake);window.removeEventListener('focus',wake);};
  });
 </script>
-{#if remote}{#key link}<MobileApp nativeShell pairingLink={link} onExit={()=>{remote=false;remembered=rememberedDesktop();}}/>{/key}{:else}<MobileStudio oncompanion={openDialog} {proWorkspace}/>{/if}
-{#if dialog}<div class="backdrop"><div class="pair-panel" role="dialog" tabindex="-1" aria-modal="true" aria-label="Desktop Companion">
- <header><h2>Desktop Connect</h2><button onclick={closeDialog} aria-label="Close companion setup">×</button></header>
+{#if remote}{#key link}<MobileApp nativeShell pairingLink={link} onExit={()=>{remote=false;remembered=rememberedDesktop();}}/>{/key}{:else}<MobileStudio oncompanion={openDialog} {onhome} {proWorkspace}/>{/if}
+{#if dialog}<div class="backdrop"><div class="pair-panel" role="dialog" tabindex="-1" aria-modal="true" aria-label="Mobile Control">
+ <header><h2>Mobile Control</h2><button onclick={closeDialog} aria-label="Close Mobile Control">×</button></header>
  {#if pending}
   <div class="confirm" data-pair-confirm role="alertdialog" aria-label="Confirm desktop">
    <h3>Connect to {pending.host}?</h3>
@@ -70,10 +77,10 @@
    <button class="plain" onclick={()=>pending=null}>Cancel</button>
   </div>
  {:else}
-  <p>On your desktop, open Connect Mobile → App Connect. Keep both devices on the same Wi-Fi network.</p>
+  <p>On your desktop, click Mobile in the toolbar to open Mobile Control. Keep both devices on the same Wi-Fi network.</p>
   <button class="connect" disabled={scanning} onclick={scan}>{scanning?"Scanner open…":"Scan desktop QR"}</button>
-  <p>Or paste the desktop pairing link below.</p>
-  <label>Pairing link<input type="url" bind:value={draft} placeholder="Paste desktop pairing link" autocapitalize="off" autocomplete="off" spellcheck="false"/></label>
+  <p>Or paste the URL from Mobile Control below.</p>
+  <label>Pairing link<input type="url" bind:value={draft} placeholder="Paste the URL from Mobile Control" autocapitalize="off" autocomplete="off" spellcheck="false"/></label>
   {#if error}<p role="alert">{error}</p>{/if}
   <button class="connect" disabled={!draft.trim()} onclick={()=>review(draft)}>Connect to desktop</button>
   {#if remembered}<div class="remembered" data-remembered><span>Last desktop<strong>{remembered.host}</strong></span><button data-reconnect onclick={()=>remembered&&review(remembered.link)}>Reconnect</button><button data-forget onclick={forget}>Forget this desktop</button></div>{/if}

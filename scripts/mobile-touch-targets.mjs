@@ -100,6 +100,13 @@ try {
       await page.route('**/ISF/**/*.fs', (r) => r.fulfill({ body: '/*{"INPUTS":[]}*/\nvoid main(){gl_FragColor=vec4(.2,.2,.3,1.);}', contentType: 'text/plain' }));
       try {
         await page.goto(url);
+        if (!PRO) {
+          // The phone opens on its welcome screen: pick a path to reach the studio.
+          await page.waitForSelector('[data-phone-welcome] [data-choice], .studio nav.tabs');
+          // Mapping, not VJ: on the perform tab the bar calls it Mix, and the screens tap Perform.
+          const pick = page.locator('[data-phone-welcome] [data-choice="mapping"]');
+          if (await pick.isVisible()) { await pick.click(); await page.waitForSelector('[data-phone-welcome]', { state: 'detached' }); }
+        }
         await page.waitForSelector(PRO ? '.pro-studio' : '.studio nav.tabs');
         await page.waitForTimeout(300);
         await go(page);
