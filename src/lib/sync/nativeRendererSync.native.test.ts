@@ -3258,9 +3258,9 @@ describe('sender screens published by the core', () => {
     const command = () => (submit.mock.calls.at(-1)?.[0] as any[] | undefined)?.find(c => c.type === 'set_slice_outputs');
     try {
       settings.update(s => ({ ...s, output: { ...s.output, masterCanvasWidth: 1920, masterCanvasHeight: 1080, slices: [
-        { ...createDefaultSlice('left', 'Left', 'Left', 0, 0.5), outputType: 'syphon' },
-        { ...createDefaultSlice('turned', 'Turned', 'Turned', 0.5, 0.5), outputType: 'spout', rotation: 90 },
-        { ...createDefaultSlice('ndi', 'NDI', 'NDI'), outputType: 'ndi' },
+        { ...createDefaultSlice('left', 'Left', 'Left', 0, 0.5), targetType: 'sender', outputType: 'syphon' },
+        { ...createDefaultSlice('turned', 'Turned', 'Turned', 0.5, 0.5), targetType: 'sender', outputType: 'spout', rotation: 90 },
+        { ...createDefaultSlice('ndi', 'NDI', 'NDI'), targetType: 'sender', outputType: 'ndi' },
         { ...createDefaultSlice('off', 'Off', 'Off'), enabled: false },
         { ...createDefaultSlice('wall', 'Wall', 'Wall'), targetType: 'display' },
       ] } }));
@@ -3306,9 +3306,9 @@ describe('NDI screens sent by the core one by one', () => {
     const command = () => (submit.mock.calls.at(-1)?.[0] as any[] | undefined)?.find(c => c.type === 'set_slice_outputs');
     try {
       settings.update(s => ({ ...s, output: { ...s.output, masterCanvasWidth: 1920, masterCanvasHeight: 1080, slices: [
-        { ...createDefaultSlice('left', 'Left', 'Left', 0, 0.5), outputType: 'ndi' },
-        { ...createDefaultSlice('right', 'Right', 'Right', 0.5, 0.5), outputType: 'ndi' },
-        { ...createDefaultSlice('syphon', 'Syphon', 'Syphon'), outputType: 'syphon' },
+        { ...createDefaultSlice('left', 'Left', 'Left', 0, 0.5), targetType: 'sender', outputType: 'ndi' },
+        { ...createDefaultSlice('right', 'Right', 'Right', 0.5, 0.5), targetType: 'sender', outputType: 'ndi' },
+        { ...createDefaultSlice('syphon', 'Syphon', 'Syphon'), targetType: 'sender', outputType: 'syphon' },
         { ...createDefaultSlice('off', 'Off', 'Off'), outputType: 'ndi', enabled: false },
       ] } }));
       coreSliceSendersActive.set(false);
@@ -3340,6 +3340,82 @@ describe('NDI screens sent by the core one by one', () => {
       submit.mockRestore();
       coreSliceSendersActive.set(false);
       coreNdiScreensActive.set(false);
+      settings.update(s => ({ ...s, output: original }));
+    }
+  });
+});
+
+describe('slice outputs sent once per frame, one Screen at a time', () => {
+  it('coalesces a burst of edits into one send at the next frame', async () => {
+    const api = await import('../api/native-renderer');
+    const { settings, createDefaultSlice } = await import('../stores/settings');
+    const { get } = await import('svelte/store');
+    const submit = vi.spyOn(api, 'submitNativeRendererCommands').mockResolvedValue({ applied: 1, dropped: 0, errors: [] } as any);
+    const original = get(settings).output;
+    const sync = new NativeRendererSyncCtor() as any;
+    try {
+      settings.update(s => ({ ...s, output: { ...s.output, slices: [createDefaultSlice('a', 'A', 'A')] } }));
+      sync.openSliceWindowIds = ['a'];
+      submit.mockClear();
+      // A slider drag: several store updates per frame.
+      for (let i = 0; i < 8; i++) sync.scheduleSliceOutputs();
+      expect(submit).not.toHaveBeenCalled();
+      sync.sliceOutputsTask.flush();
+      expect(submit).toHaveBeenCalledTimes(1);
+      // A direct send drops the one waiting for its frame.
+      sync.scheduleSliceOutputs();
+      sync.lastSliceOutputsSig = null;
+      sync.pushSliceOutputs();
+      expect(sync.sliceOutputsTask.pending).toBe(false);
+      expect(submit).toHaveBeenCalledTimes(2);
+    } finally {
+      sync.sliceOutputsTask.cancel();
+      submit.mockRestore();
+      settings.update(s => ({ ...s, output: original }));
+    }
+  });
+
+  it('rebuilds only the Screen that changed', async () => {
+    const api = await import('../api/native-renderer');
+    const { settings, createDefaultSlice } = await import('../stores/settings');
+    const { get } = await import('svelte/store');
+    const submit = vi.spyOn(api, 'submitNativeRendererCommands').mockResolvedValue({ applied: 1, dropped: 0, errors: [] } as any);
+    const original = get(settings).output;
+    const sync = new NativeRendererSyncCtor() as any;
+    const command = () => (submit.mock.calls.at(-1)?.[0] as any[] | undefined)?.find(c => c.type === 'set_slice_outputs');
+    try {
+      settings.update(s => ({ ...s, output: { ...s.output, slices: [
+        createDefaultSlice('a', 'A', 'A', 0, 0.5), createDefaultSlice('b', 'B', 'B', 0.5, 0.5),
+      ] } }));
+      sync.openSliceWindowIds = ['a', 'b'];
+      sync.displayBounds = new Map([[7, { width: 1280, height: 720, scaleFactor: 1 }]]);
+      sync.pushSliceOutputs();
+      const [a1, b1] = command()!.slices;
+      settings.update(s => ({ ...s, output: { ...s.output, slices: s.output.slices.map((sl: any) => (sl.id === 'b' ? { ...sl, brightness: 1.4 } : sl)) } }));
+      sync.pushSliceOutputs();
+      const [a2, b2] = command()!.slices;
+      expect(a2).toBe(a1);
+      expect(b2).not.toBe(b1);
+      expect(b2.brightness).toBe(1.4);
+      // An outside input of a Screen (its display's size) rebuilds it too.
+      settings.update(s => ({ ...s, output: { ...s.output, slices: s.output.slices.map((sl: any) => (sl.id === 'a' ? { ...sl, displayId: 7 } : sl)) } }));
+      sync.pushSliceOutputs();
+      expect(command()!.slices[0]).toMatchObject({ id: 'a', width: 1280, height: 720 });
+      // Nothing changed: nothing is sent.
+      const sends = submit.mock.calls.length;
+      sync.pushSliceOutputs();
+      expect(submit.mock.calls.length).toBe(sends);
+      // A Screen being opened is sent before its window exists.
+      sync.openSliceWindowIds = ['a'];
+      sync.openingSliceIds = ['b'];
+      sync.pushSliceOutputs();
+      expect(submit.mock.calls.length).toBe(sends);
+      sync.openingSliceIds = [];
+      sync.pushSliceOutputs();
+      expect(command()!.slices.map((s: any) => s.id)).toEqual(['a']);
+      expect([...sync.sliceOutputCache.keys()]).toEqual(['a']);
+    } finally {
+      submit.mockRestore();
       settings.update(s => ({ ...s, output: original }));
     }
   });

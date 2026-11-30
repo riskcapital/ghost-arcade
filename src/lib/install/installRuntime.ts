@@ -30,7 +30,7 @@ import { projectors } from '../show/projectors';
 import { setBlackout } from '../show/showControlRuntime';
 import { setWLEDForceBlack } from '../wled/sender';
 import { screens } from '../stores/screens';
-import { resolveStoredDisplay, type DisplayInfo } from '../output/displayAssignment';
+import { isDisplayScreen, openScreens } from '../output/screenConnect';
 
 export interface InstallAppDeps {
   openProject(path: string): Promise<boolean>;
@@ -54,21 +54,19 @@ export function openInstallScreens(): Promise<{ opened: string[]; expected: numb
 }
 
 async function openScreensNow(): Promise<{ opened: string[]; expected: number }> {
-  const wanted = get(screens).filter((s) => s.enabled && (s.targetType ?? 'sender') === 'display' && s.displayId != null);
+  const all = get(screens);
+  const wanted = all.filter((s) => isDisplayScreen(s));
   if (!wanted.length) return { opened: [], expected: 0 };
-  const displays = ((await invoke('get_displays').catch(() => [])) as DisplayInfo[]) || [];
-  const open = new Set(((await invoke('output_list_slice_windows').catch(() => [])) as string[]) || []);
+  // One batch: every closed Screen whose display is connected opens at once.
+  // A Screen whose display is not connected (yet) is tried at the next check.
+  const { results } = await openScreens({ retarget: false, reportErrors: false });
+  const names = new Map(all.map((s) => [s.id, s.name || s.id]));
   const opened: string[] = [];
-  for (const s of wanted) {
-    if (open.has(s.id)) continue;
-    const target = resolveStoredDisplay(displays, s.displayId, s.displayFingerprint ?? null);
-    // Its display is not connected (yet): try again at the next check.
-    if (!target) continue;
-    const r = (await invoke('output_open_slice_window', { sliceId: s.id, displayId: target.id }).catch((e) => ({ ok: false, error: String(e) }))) as { ok: boolean; error?: string };
-    if (r?.ok) opened.push(s.name || s.id);
-    else sendLog('outputs', `Screen ${s.name || s.id} did not open: ${r?.error ?? 'unknown error'}`);
+  for (const r of results) {
+    const name = names.get(r.sliceId) ?? r.sliceId;
+    if (r.ok) opened.push(name);
+    else sendLog('outputs', `Screen ${name} did not open: ${r.error ?? 'unknown error'}`);
   }
-  if (opened.length && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('ghost:slice-windows-changed'));
   return { opened, expected: wanted.length };
 }
 

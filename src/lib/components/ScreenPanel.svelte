@@ -14,8 +14,11 @@
   import { maxOutputSlices } from '../stores/license';
   import { screenSetups } from '../stores/screenSetups';
   import { recordDiscreteAction, scheduleHistorySnapshot } from '../stores/historyHooks';
-  import { isDesktopApp, getTextureShareLabel, invoke } from '$lib/bridge';
-  import { displayFingerprint, resolveStoredDisplay } from '../output/displayAssignment';
+  import { isDesktopApp, getTextureShareLabel } from '$lib/bridge';
+  import {
+    closeScreenWindow, connectedDisplays, openScreenWindowIds, openScreens,
+    refreshConnectedDisplays, refreshOpenScreenWindows, trackScreenWindows,
+  } from '../output/screenConnect';
   import OutputCanvasPreview from './OutputCanvasPreview.svelte';
   import ScreenInspector from './ScreenInspector.svelte';
   import DomePanel from './DomePanel.svelte';
@@ -23,40 +26,29 @@
   const tsLabel = getTextureShareLabel();
 
   // ─── Display enumeration ─────────────────────────────────────────────
-  // Re-fetched each time the panel mounts (operators hot-plug projectors).
+  // Shared with the render-core sync (screenConnect.ts) and kept current by
+  // the main process's display events, so a projector plugged in after the
+  // panel opened appears in the picker without polling.
   type DisplayInfo = {
     id: number; label: string; name?: string; width: number; height: number;
     x: number; y: number; isPrimary: boolean; scaleFactor: number;
   };
-  let displays: DisplayInfo[] = [];
+  $: displays = $connectedDisplays as DisplayInfo[];
   async function refreshDisplays() {
     if (!isDesktopApp) return;
-    try {
-      const next = ((await invoke('get_displays')) as DisplayInfo[]) || [];
-      // Polled, so only touch the list (and the pickers bound to it) on a real change.
-      if (JSON.stringify(next) !== JSON.stringify(displays)) displays = next;
-    } catch { displays = []; }
+    await refreshConnectedDisplays();
   }
-  onMount(() => { refreshDisplays(); });
 
   // ─── Open-on-display window tracking ────────────────────────────────
-  let openWindowIds: string[] = [];
+  // A screen window can also close on its own (Esc in the window, or the
+  // display going away); the main process announces it, which keeps the
+  // Open / Close button honest.
+  $: openWindowIds = $openScreenWindowIds;
   async function refreshOpenWindows() {
     if (!isDesktopApp) return;
-    try {
-      const ids = (await invoke('output_list_slice_windows')) as string[];
-      openWindowIds = Array.isArray(ids) ? ids : [];
-    } catch { openWindowIds = []; }
+    await refreshOpenScreenWindows();
   }
-  onMount(() => {
-    refreshOpenWindows();
-    // A screen window can also close on its own (Esc in the window, or the
-    // display going away), so keep the Open / Close button honest.
-    // Displays too: a projector plugged in after the panel opened should
-    // appear in the picker (and size the calibration editor) without ↻.
-    const poll = setInterval(() => { void refreshOpenWindows(); void refreshDisplays(); }, 2000);
-    return () => clearInterval(poll);
-  });
+  onMount(() => trackScreenWindows());
 
   // Auto-close any windows whose backing screen got removed/disabled/retargeted.
   $: if (isDesktopApp && openWindowIds.length > 0) {
@@ -65,45 +57,25 @@
       .map(s => s.id);
     const stale = openWindowIds.filter(id => !live.includes(id));
     if (stale.length > 0) {
-      Promise.all(stale.map(id => invoke('output_close_slice_window', { sliceId: id }).catch(() => {})))
-        .then(() => refreshOpenWindows());
+      Promise.all(stale.map(id => closeScreenWindow(id)));
     }
   }
 
   async function openOnDisplay(s: OutputSlice) {
     if (!isDesktopApp || s.displayId == null) return;
     // Windows renumbers displays on a re-plug, and can give the projector's
-    // old id to another display. Re-resolve against what is connected now,
-    // and keep the Screen pointed at the display it was set up for.
-    await refreshDisplays();
-    const target = resolveStoredDisplay(displays, s.displayId, s.displayFingerprint);
-    // Its display is not connected. The stored id may name another display
-    // now (the laptop panel), and opening there would cover the editor; the
-    // inspector says so and asks for a pick instead.
-    if (!target && displays.length > 0) return;
-    if (target && (target.id !== s.displayId || !s.displayFingerprint)) {
-      screenActions.update(s.id, { displayId: target.id, displayFingerprint: displayFingerprint(target) });
-    }
-    // Always use the native Screen texture. The legacy VideoFrame window
+    // old id to another display: openScreens re-resolves against what is
+    // connected now and keeps the Screen pointed at the display it was set
+    // up for. A Screen whose display is not connected is not opened (the
+    // stored id may name another display now, the laptop panel, and opening
+    // there would cover the editor); the inspector says so and asks for a pick.
+    // Always the native Screen texture: the legacy VideoFrame window
     // bypasses destination calibration, source warp and screen masks.
-    try {
-      const result = await invoke<{ ok: boolean; error?: string }>('output_open_slice_window', {
-        sliceId: s.id, displayId: target?.id ?? s.displayId,
-      });
-      if (!result?.ok) throw new Error(result?.error || 'Screen output could not open.');
-      screenOutputError.set(null);
-      // The render core starts drawing this Screen now, not at its next poll.
-      window.dispatchEvent(new CustomEvent('ghost:slice-windows-changed'));
-    } catch (error) {
-      screenOutputError.set(error instanceof Error ? error.message : String(error));
-    }
-    await refreshOpenWindows();
+    await openScreens({ only: [s.id] });
   }
   async function closeOnDisplay(s: OutputSlice) {
     if (!isDesktopApp) return;
-    await invoke('output_close_slice_window', { sliceId: s.id }).catch(() => {});
-    window.dispatchEvent(new CustomEvent('ghost:slice-windows-changed'));
-    await refreshOpenWindows();
+    await closeScreenWindow(s.id);
   }
 
   // ─── Master-canvas helpers ──────────────────────────────────────────

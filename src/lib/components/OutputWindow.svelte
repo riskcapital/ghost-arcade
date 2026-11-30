@@ -4,6 +4,7 @@
   import { mainOutputRaster } from '$lib/stores/screenOutputStatus';
   import { liveOutputDisplay, resolveDisplayForSurface } from '$lib/output/displayAssignment';
   import { invoke, isDesktopApp, isMac, isWindows } from '$lib/bridge';
+  import { getConnectedDisplays } from '$lib/output/screenConnect';
   import {
     getNativeRendererCapabilities,
     getNativeRendererReadinessReport,
@@ -27,7 +28,10 @@
   const NATIVE_OUTPUT_READY_WAIT_MS = 1500;
   const NATIVE_OUTPUT_ACTIVE_WAIT_MS = 5000;
   const NATIVE_OUTPUT_READY_POLL_MS = 40;
-  const NATIVE_OUTPUT_MONITOR_MS = 250;
+  // Only notices the operator closing the native output window (the button
+  // state follows); a status RPC four times a second for the whole session
+  // bought nothing a second's delay costs.
+  const NATIVE_OUTPUT_MONITOR_MS = 1000;
   let nativeOutputMonitor: ReturnType<typeof setInterval> | null = null;
 
   // NOTE: rotation / cropRegion / showCursor used to be props bound from
@@ -241,7 +245,9 @@
     const marks: string[] = [];
     const mark = (step: string) => marks.push(`${step} ${Math.round(performance.now() - openedAt)}ms`);
     try {
-      const displays: any[] = await invoke('get_displays');
+      // The copy display events keep current (App has usually just read it to
+      // see which surface yields the display), else a fresh read.
+      const displays: any[] = await getConnectedDisplays();
       // The display chosen for Live Output in its display menu, or auto. This
       // used to be the first non-primary display the OS listed, whatever had
       // been assigned.
@@ -284,8 +290,9 @@
         resizable: !fullscreen,
       });
       mark('window set');
-      // The runtime panel's handshake needs no wait: it runs alongside.
-      void publishNativeRuntimeHandshake(configuredStatus).catch(() => {});
+      // The runtime panel shows the new window state with the capabilities
+      // and readiness just read by ensureNativeCoreReady (no second round).
+      void publishNativeRuntimeHandshake(configuredStatus, true).catch(() => {});
       const expectedLayerCount = expectedNativeOutputLayerCount();
       requestNativeOutputSceneResync('managed-output-open');
 
@@ -296,7 +303,7 @@
         console.warn(
           `[Output] Native render-core output did not present the app scene. Closing native output because no fallback output is available. ${nativeOutputActivationDetail(activeStatus, expectedLayerCount)}`,
         );
-        if (activeStatus) await publishNativeRuntimeHandshake(activeStatus).catch(() => {});
+        if (activeStatus) await publishNativeRuntimeHandshake(activeStatus, true).catch(() => {});
         await setNativeRendererOutputWindow({ attached: false, visible: false }).catch(() => {});
         isOpen = false;
         if (NATIVE_ENGINE_ONLY && typeof window !== 'undefined') {
@@ -325,11 +332,24 @@
     }
   }
 
-  async function publishNativeRuntimeHandshake(status: Awaited<ReturnType<typeof getNativeRendererStatus>>) {
-    const [capabilities, readiness] = await Promise.all([
-      getNativeRendererCapabilities().catch(() => null),
-      getNativeRendererReadinessReport().catch(() => null),
-    ]);
+  /** The capabilities and readiness last read, reused for a status-only
+   *  update while the output opens. */
+  let lastRuntimeHandshake: {
+    capabilities: Awaited<ReturnType<typeof getNativeRendererCapabilities>> | null;
+    readiness: Awaited<ReturnType<typeof getNativeRendererReadinessReport>> | null;
+  } | null = null;
+
+  async function publishNativeRuntimeHandshake(
+    status: Awaited<ReturnType<typeof getNativeRendererStatus>>,
+    reuse = false,
+  ) {
+    const [capabilities, readiness] = reuse && lastRuntimeHandshake
+      ? [lastRuntimeHandshake.capabilities, lastRuntimeHandshake.readiness]
+      : await Promise.all([
+        getNativeRendererCapabilities().catch(() => null),
+        getNativeRendererReadinessReport().catch(() => null),
+      ]);
+    lastRuntimeHandshake = { capabilities, readiness };
     const graphFlags = inferNativeGraphRuntimeFlags(capabilities, readiness);
     updateNativeRendererRuntimeFromStartup(
       status,
