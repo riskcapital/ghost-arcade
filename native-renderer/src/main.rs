@@ -55,6 +55,7 @@ mod depth_track;
 mod ndi_out;
 #[cfg(target_os = "windows")]
 mod win_spout;
+mod spout_sched;
 #[cfg(target_os = "macos")]
 mod video_texture;
 mod native_graph_manifest;

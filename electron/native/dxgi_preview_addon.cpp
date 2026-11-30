@@ -372,13 +372,121 @@ uint64_t CoreFrameCounter() {
   return (uint64_t)*(const volatile LONG64*)(g_frameCounterView + 8);
 }
 
+std::string HexOfHr(HRESULT hr) {
+  char buf[32];
+  sprintf_s(buf, "%08lX", (unsigned long)hr);
+  return std::string(buf);
+}
+
+// GA_DXGI_PREVIEW_COPY=1 brings back the private sampling copy of the core's
+// texture (one CopyResource per present) for diagnosis.
+bool ForceSampleCopy() {
+  static const bool force = [] {
+    char value[8] = {};
+    const DWORD len = GetEnvironmentVariableA("GA_DXGI_PREVIEW_COPY", value, sizeof(value));
+    return len > 0 && len < sizeof(value) && value[0] == '1';
+  }();
+  return force;
+}
+
+// ── One D3D11 device for every surface ───────────────────────────────────
+// Each surface (the editor backdrop, every Screen and deck monitor) used to
+// make its own device on the core's adapter: nine and more devices, each
+// opening the same shared textures again. Now they share one per adapter.
+// The immediate context is not thread-safe and its pipeline state is shared,
+// so every sequence that records on it holds contextMutex. Presents use
+// DXGI_PRESENT_DO_NOT_WAIT on flip-model swapchains, so the lock is only ever
+// held for command recording, never across a wait for a display.
+struct SharedDevice {
+  ID3D11Device* device = nullptr;
+  ID3D11Device1* device1 = nullptr;
+  ID3D11DeviceContext* context = nullptr;
+  // The adapter asked for (if any) and the one the device ended up on.
+  bool requestedSet = false;
+  LUID requested = {};
+  bool luidKnown = false;
+  LUID luid = {};
+  std::mutex contextMutex;
+
+  ~SharedDevice() {
+    if (context) {
+      context->ClearState();
+      context->Flush();
+    }
+    SafeRelease(context);
+    SafeRelease(device1);
+    SafeRelease(device);
+  }
+
+  bool Serves(const LUID* wanted) const {
+    if (!wanted) return true;
+    if (requestedSet && SameLuid(requested, *wanted)) return true;
+    return luidKnown && SameLuid(luid, *wanted);
+  }
+};
+
+std::mutex g_sharedDeviceMutex;
+std::weak_ptr<SharedDevice> g_sharedDevice;
+
+// The device on `luid` (the core's adapter), made on first use. nullptr luid:
+// whatever device exists, else one on the default adapter.
+std::shared_ptr<SharedDevice> AcquireSharedDevice(const LUID* luid, std::string* error) {
+  std::lock_guard<std::mutex> lock(g_sharedDeviceMutex);
+  if (std::shared_ptr<SharedDevice> existing = g_sharedDevice.lock()) {
+    if (existing->Serves(luid)) return existing;
+  }
+  auto made = std::make_shared<SharedDevice>();
+  UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+  D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
+  D3D_FEATURE_LEVEL obtained;
+  // The core's adapter when it has been published; the default adapter
+  // until then, or if that adapter has gone (a GPU switched off).
+  IDXGIAdapter* adapter = luid ? AdapterForLuid(*luid) : nullptr;
+  HRESULT hr = D3D11CreateDevice(
+      adapter, adapter ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE, nullptr, flags,
+      levels, ARRAYSIZE(levels), D3D11_SDK_VERSION,
+      &made->device, &obtained, &made->context);
+  SafeRelease(adapter);
+  if (FAILED(hr) || !made->device || !made->context) {
+    *error = "D3D11CreateDevice failed (hr=0x" + HexOfHr(hr) + ")";
+    return nullptr;
+  }
+  if (luid) {
+    made->requestedSet = true;
+    made->requested = *luid;
+  }
+  IDXGIDevice* dxgiDevice = nullptr;
+  if (SUCCEEDED(made->device->QueryInterface(__uuidof(IDXGIDevice), (void**)&dxgiDevice)) && dxgiDevice) {
+    IDXGIAdapter* used = nullptr;
+    DXGI_ADAPTER_DESC desc = {};
+    if (SUCCEEDED(dxgiDevice->GetAdapter(&used)) && used && SUCCEEDED(used->GetDesc(&desc))) {
+      made->luid = desc.AdapterLuid;
+      made->luidKnown = true;
+    }
+    SafeRelease(used);
+    dxgiDevice->Release();
+  }
+  hr = made->device->QueryInterface(__uuidof(ID3D11Device1), (void**)&made->device1);
+  if (FAILED(hr) || !made->device1) {
+    *error = "ID3D11Device1 is unavailable; OpenSharedResourceByName requires D3D11.1";
+    return nullptr;
+  }
+  g_sharedDevice = made;
+  return made;
+}
+
 // One presentation surface: an underlay HWND plus its swapchain.
 // The primary editor preview uses one of these; each deck monitor / slice
 // output gets its own, keyed by name.
 class PreviewSurface {
  public:
   explicit PreviewSurface(bool fullHostBackdrop = true) : fullHostBackdrop_(fullHostBackdrop) {}
-  ~PreviewSurface() { Detach(); }
+  // A surface whose window is already gone (detached on the UI thread) may be
+  // destroyed on a pump thread; it then has only its device reference left.
+  ~PreviewSurface() {
+    if (child_ || host_) Detach();
+    else ReleaseDevice();
+  }
 
   bool Attach(HWND host, const Rect& rect, std::string* error) {
     if (!IsWindow(host)) {
@@ -425,24 +533,33 @@ class PreviewSurface {
   }
 
   bool ClearBackdrop(std::string* error) {
-    if (!EnsureSwapchain(error)) return false;
-    ID3D11Texture2D* buffer = nullptr;
-    ID3D11RenderTargetView* target = nullptr;
-    HRESULT hr = swapchain_->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&buffer);
-    if (SUCCEEDED(hr)) hr = device_->CreateRenderTargetView(buffer, nullptr, &target);
-    SafeRelease(buffer);
-    if (FAILED(hr) || !target) {
-      *error = "Could not initialize the native preview backdrop";
+    if (!dev_) {
+      *error = "preview surface has no device";
       return false;
     }
-    const float black[4] = {5.0f / 255.0f, 7.0f / 255.0f, 11.0f / 255.0f, 1.0f};
-    context_->ClearRenderTargetView(target, black);
-    SafeRelease(target);
-    // The backdrop replaced whatever frame was on screen.
-    presentedCoreFrame_ = 0;
-    if (FAILED(swapchain_->Present(0, 0))) {
-      *error = "Could not present the native preview backdrop";
-      return false;
+    {
+      std::lock_guard<std::mutex> ctx(dev_->contextMutex);
+      if (!EnsureSwapchain(error)) return false;
+      ID3D11Texture2D* buffer = nullptr;
+      ID3D11RenderTargetView* target = nullptr;
+      HRESULT hr = swapchain_->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&buffer);
+      if (SUCCEEDED(hr)) hr = device_->CreateRenderTargetView(buffer, nullptr, &target);
+      SafeRelease(buffer);
+      if (FAILED(hr) || !target) {
+        *error = "Could not initialize the native preview backdrop";
+        return false;
+      }
+      const float black[4] = {5.0f / 255.0f, 7.0f / 255.0f, 11.0f / 255.0f, 1.0f};
+      context_->ClearRenderTargetView(target, black);
+      SafeRelease(target);
+      // The backdrop replaced whatever frame was on screen.
+      presentedCoreFrame_ = 0;
+      // A fresh swapchain has buffers free; the rare wait here happens on the
+      // UI thread that asked for it.
+      if (FAILED(swapchain_->Present(0, 0))) {
+        *error = "Could not present the native preview backdrop";
+        return false;
+      }
     }
     backingReady_ = true;
     PositionBehind();
@@ -558,6 +675,10 @@ class PreviewSurface {
   // Everything made from the D3D11 device, and the device. The window stays.
   void ReleaseDevice() {
     ReleaseShared();
+    // Everything below belongs to the shared device; its context may be
+    // recording for another surface right now.
+    std::unique_lock<std::mutex> ctx;
+    if (dev_) ctx = std::unique_lock<std::mutex>(dev_->contextMutex);
     SafeRelease(overlayVS_);
     SafeRelease(overlayPS_);
     SafeRelease(overlayLayout_);
@@ -574,13 +695,20 @@ class PreviewSurface {
     if (context_) {
       // A flip-model swapchain is only released once the context lets go of
       // its back buffer; a new one for the same window fails until then.
+      // Every recording sequence sets all the state it uses, so clearing the
+      // shared context under its lock disturbs no other surface.
       context_->ClearState();
       context_->Flush();
     }
     SafeRelease(swapchain_);
-    SafeRelease(context_);
-    SafeRelease(device1_);
-    SafeRelease(device_);
+    flipModel_ = false;
+    // Borrowed from dev_, which owns them.
+    context_ = nullptr;
+    device1_ = nullptr;
+    device_ = nullptr;
+    // The lock lives in dev_: let go of it before possibly destroying dev_.
+    if (ctx.owns_lock()) ctx.unlock();
+    dev_.reset();
     backingReady_ = false;
     sourceWidth_ = 0;
     sourceHeight_ = 0;
@@ -592,14 +720,19 @@ class PreviewSurface {
     LUID wanted = {};
     uint64_t generation = 0;
     const bool published = PublishedAdapterLuid(&wanted, &generation);
-    if (device_) {
+    if (dev_) {
       if (generation == deviceGeneration_) return true;
       deviceGeneration_ = generation;
-      if (!published || (deviceLuidKnown_ && SameLuid(deviceLuid_, wanted))) return true;
+      if (!published || dev_->Serves(&wanted)) return true;
       ReleaseDevice();
     }
     deviceGeneration_ = generation;
-    return CreateDevice(published ? &wanted : nullptr, error);
+    dev_ = AcquireSharedDevice(published ? &wanted : nullptr, error);
+    if (!dev_) return false;
+    device_ = dev_->device;
+    device1_ = dev_->device1;
+    context_ = dev_->context;
+    return true;
   }
 
   // Opens (or reuses) the named shared texture and blits it to the swapchain.
@@ -634,9 +767,11 @@ class PreviewSurface {
       sourceWidth_ = width;
       sourceHeight_ = height;
     }
+    lastPresentBusy_ = false;
+    std::unique_lock<std::mutex> ctx(dev_->contextMutex);
     // The swapchain tracks the preview rect, not the composite size.
     if (!EnsureSwapchain(error)) return false;
-    if (!shared_ || !sampleTex_ || !swapchain_ || !EnsureBlitPipeline()) {
+    if (!shared_ || !sampleSRV_ || !swapchain_ || !EnsureBlitPipeline()) {
       *error = "shared texture, swapchain or blit pipeline is unavailable";
       return false;
     }
@@ -672,7 +807,8 @@ class PreviewSurface {
     const float blendFactor[4] = {0, 0, 0, 0};
     context_->IASetInputLayout(nullptr);
     context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    context_->CopyResource(sampleTex_, shared_);
+    // Only when the shared texture cannot be sampled directly (see OpenShared).
+    if (sampleTex_) context_->CopyResource(sampleTex_, shared_);
     context_->RSSetState(rasterizer_);
     context_->VSSetShader(blitVS_, nullptr, 0);
     context_->PSSetShader(blitPS_, nullptr, 0);
@@ -691,7 +827,16 @@ class PreviewSurface {
     rtv->Release();
     backBuffer->Release();
 
-    hr = swapchain_->Present(syncInterval, 0);
+    // Never wait for a display here: other surfaces share this context and
+    // its lock. A display that still holds every buffer drops this frame and
+    // the next vblank tries again.
+    hr = swapchain_->Present(syncInterval, flipModel_ ? DXGI_PRESENT_DO_NOT_WAIT : 0);
+    ctx.unlock();
+    if (hr == DXGI_ERROR_WAS_STILL_DRAWING) {
+      lastPresentBusy_ = true;
+      framesBusy_++;
+      return true;
+    }
     if (FAILED(hr)) {
       *error = "swapchain Present failed (hr=0x" + HexOf(hr) + ")";
       return false;
@@ -723,6 +868,11 @@ class PreviewSurface {
 
   bool attached() const { return attached_; }
   uint64_t framesPresented() const { return framesPresented_; }
+  // Frames dropped because the display still held every buffer.
+  uint64_t framesBusy() const { return framesBusy_; }
+  // The last Present was dropped that way: not shown, so not "presented".
+  bool presentBusy() const { return lastPresentBusy_; }
+  bool samplesDirectly() const { return shared_ && !sampleTex_; }
 
   // Presenting now would show nothing new: the core has completed no frame
   // since this surface last presented, and nothing about the surface or its
@@ -732,7 +882,7 @@ class PreviewSurface {
   bool UpToDate(const std::string& sharedName, uint32_t width, uint32_t height,
                 uint64_t coreFrame) const {
     if (coreFrame == 0 || coreFrame != presentedCoreFrame_) return false;
-    if (!backingReady_ || !device_ || !swapchain_ || !shared_) return false;
+    if (!backingReady_ || !dev_ || !swapchain_ || !shared_) return false;
     if (deviceGeneration_ != g_adapterGeneration.load()) return false;
     if (sharedName != sharedName_ || width != sourceWidth_ || height != sourceHeight_) return false;
     if (swapWidth_ != (std::max)(1u, hostClientW_) || swapHeight_ != (std::max)(1u, hostClientH_)) return false;
@@ -888,50 +1038,7 @@ class PreviewSurface {
     return std::string(buf);
   }
 
-  static std::string HexOf(HRESULT hr) {
-    char buf[32];
-    sprintf_s(buf, "%08lX", (unsigned long)hr);
-    return std::string(buf);
-  }
-
-  bool CreateDevice(const LUID* luid, std::string* error) {
-    UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
-    D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
-    D3D_FEATURE_LEVEL obtained;
-    // The core's adapter when it has been published; the default adapter
-    // until then, or if that adapter has gone (a GPU switched off).
-    IDXGIAdapter* adapter = luid ? AdapterForLuid(*luid) : nullptr;
-    HRESULT hr = D3D11CreateDevice(
-        adapter, adapter ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE, nullptr, flags,
-        levels, ARRAYSIZE(levels), D3D11_SDK_VERSION,
-        &device_, &obtained, &context_);
-    SafeRelease(adapter);
-    if (FAILED(hr)) {
-      *error = "D3D11CreateDevice failed (hr=0x" + HexOf(hr) + ")";
-      return false;
-    }
-    deviceLuidKnown_ = false;
-    IDXGIDevice* dxgiDevice = nullptr;
-    if (SUCCEEDED(device_->QueryInterface(__uuidof(IDXGIDevice), (void**)&dxgiDevice)) && dxgiDevice) {
-      IDXGIAdapter* used = nullptr;
-      DXGI_ADAPTER_DESC desc = {};
-      if (SUCCEEDED(dxgiDevice->GetAdapter(&used)) && used && SUCCEEDED(used->GetDesc(&desc))) {
-        deviceLuid_ = desc.AdapterLuid;
-        deviceLuidKnown_ = true;
-      }
-      SafeRelease(used);
-      dxgiDevice->Release();
-    }
-    hr = device_->QueryInterface(__uuidof(ID3D11Device1), (void**)&device1_);
-    if (FAILED(hr) || !device1_) {
-      // Do not keep a half-made device: the next call would take it as ready.
-      SafeRelease(context_);
-      SafeRelease(device_);
-      *error = "ID3D11Device1 is unavailable; OpenSharedResourceByName requires D3D11.1";
-      return false;
-    }
-    return true;
-  }
+  static std::string HexOf(HRESULT hr) { return HexOfHr(hr); }
 
   bool OpenShared(const std::string& sharedName, std::string* error) {
     std::wstring wide = Widen(sharedName);
@@ -945,12 +1052,21 @@ class PreviewSurface {
     D3D11_TEXTURE2D_DESC desc = {};
     shared_->GetDesc(&desc);
     sourceFormat_ = desc.Format;
-    // A resource opened across the D3D12->D3D11 boundary is reliable as a copy
-    // source but not as a shader resource, so mirror it into a texture we own
-    // and sample that. This matches what the Metal presenter does: it samples a
-    // texture it created from the IOSurface rather than the surface itself.
     SafeRelease(sampleSRV_);
     SafeRelease(sampleTex_);
+    // The core's export is plain BGRA8 UNORM, made with
+    // ALLOW_SIMULTANEOUS_ACCESS and without DENY_SHADER_RESOURCE, so it can be
+    // sampled where it is: no keyed mutex to take, no format to reinterpret.
+    // That saves a full-resolution copy per Screen per frame. Any other format
+    // (an sRGB one would decode twice through a UNORM back buffer) still goes
+    // through the private UNORM copy below, as does GA_DXGI_PREVIEW_COPY=1.
+    const bool directFormat =
+        desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM || desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM;
+    if (directFormat && !ForceSampleCopy() &&
+        SUCCEEDED(device_->CreateShaderResourceView(shared_, nullptr, &sampleSRV_)) && sampleSRV_) {
+      return true;
+    }
+    SafeRelease(sampleSRV_);
     D3D11_TEXTURE2D_DESC td = {};
     td.Width = desc.Width;
     td.Height = desc.Height;
@@ -1014,6 +1130,7 @@ class PreviewSurface {
     return blitVS_ && blitPS_ && sampler_ && rasterizer_;
   }
 
+  // Callers hold dev_->contextMutex.
   bool EnsureSwapchain(std::string* error) {
     // Sized to the whole host client area — see PositionBehind().
     const uint32_t wantW = (std::max)(1u, hostClientW_);
@@ -1065,17 +1182,27 @@ class PreviewSurface {
     desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
     desc.SampleDesc.Count = 1;
     desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-    desc.BufferCount = 2;
+    // Three buffers, flip-discard: a display that is a frame behind still
+    // leaves a buffer to draw into, and every frame redraws the whole buffer,
+    // so nothing needs the previous contents.
+    desc.BufferCount = 3;
     desc.Scaling = DXGI_SCALING_STRETCH;
-    desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+    desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
     desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+    flipModel_ = true;
 
     HRESULT hr = factory->CreateSwapChainForHwnd(device_, child_, &desc, nullptr, nullptr, &swapchain_);
+    if (FAILED(hr) || !swapchain_) {
+      // FLIP_DISCARD needs Windows 10.
+      desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+      hr = factory->CreateSwapChainForHwnd(device_, child_, &desc, nullptr, nullptr, &swapchain_);
+    }
     if (FAILED(hr) || !swapchain_) {
       // FLIP_SEQUENTIAL + STRETCH is unsupported on some older runtimes; fall
       // back to the bitblt model rather than losing the preview entirely.
       desc.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
       desc.BufferCount = 1;
+      flipModel_ = false;
       hr = factory->CreateSwapChainForHwnd(device_, child_, &desc, nullptr, nullptr, &swapchain_);
     }
     factory->Release();
@@ -1097,13 +1224,16 @@ class PreviewSurface {
   HWND host_ = nullptr;
   const bool fullHostBackdrop_;
   uint64_t deviceGeneration_ = 0;
-  LUID deviceLuid_ = {};
-  bool deviceLuidKnown_ = false;
   HWND child_ = nullptr;
+  std::shared_ptr<SharedDevice> dev_;
+  // Borrowed from dev_ (not AddRef'd): short names for the shared device.
   ID3D11Device* device_ = nullptr;
   ID3D11Device1* device1_ = nullptr;
   ID3D11DeviceContext* context_ = nullptr;
   IDXGISwapChain1* swapchain_ = nullptr;
+  bool flipModel_ = false;
+  bool lastPresentBusy_ = false;
+  uint64_t framesBusy_ = 0;
   ID3D11Texture2D* shared_ = nullptr;
   DXGI_FORMAT sourceFormat_ = DXGI_FORMAT_B8G8R8A8_UNORM;
   std::string sharedName_;
@@ -1240,16 +1370,19 @@ void PumpMain() {
     const uint64_t coreFrame = CoreFrameCounter();
     bool ok = false;
     bool upToDate = false;
+    bool busy = false;
     {
       std::lock_guard<std::mutex> lock(g_surfaceMutex);
       upToDate = g_primary.UpToDate(name, width, height, coreFrame);
       if (!upToDate) {
         ok = g_primary.Present(name, width, height, 0, /*allowReposition=*/false, &lastError);
-        if (ok) g_primary.MarkPresented(coreFrame);
+        // A busy display dropped the frame: present it again next vblank.
+        busy = ok && g_primary.presentBusy();
+        if (ok && !busy) g_primary.MarkPresented(coreFrame);
       }
     }
     // Nothing new since the last present: the vblank wait already paced us.
-    if (upToDate) continue;
+    if (upToDate || busy) continue;
     if (ok) {
       g_pumpFrames.fetch_add(1, std::memory_order_relaxed);
       if (failing) {
@@ -1276,7 +1409,6 @@ void StopPumpThread() {
   if (!g_pumpRunning.exchange(false, std::memory_order_acq_rel)) return;
   if (g_pumpThread.joinable()) g_pumpThread.join();
 }
-std::map<std::string, std::unique_ptr<PreviewSurface>> g_monitors;
 std::string g_lastError;
 
 // ── Monitor pumps (Screens and deck monitors) ────────────────────────────
@@ -1291,17 +1423,43 @@ std::string g_lastError;
 // projector next to a 60Hz panel presented at 60 and juddered, and a Screen
 // on a 144Hz display was held to whatever the first one ran at.
 //
-// g_monitorMutex serialises every touch of g_monitors and of the surfaces in
-// it. The vblank wait happens outside it, and presents use syncInterval 0, so
-// a JS-thread call waits at most for one copy.
+// Each monitor has its own lock (MonitorEntry::mutex) over its surface and
+// source. One global lock used to wrap every monitor's copy, draw and Present,
+// so one display that was slow to give back a buffer held up every Screen and
+// deck monitor. g_monitorMutex now guards only the map itself and is never
+// held while a surface is touched. The vblank wait happens outside every
+// lock, and presents use syncInterval 0 and never wait for a buffer, so a
+// JS-thread call waits at most for one monitor's recording.
 struct MonitorSource {
   std::string sharedName;
   uint32_t width = 0;
   uint32_t height = 0;
 };
+struct MonitorEntry {
+  std::mutex mutex;
+  PreviewSurface surface{false};
+  bool hasSource = false;
+  MonitorSource source;
+};
 std::mutex g_monitorMutex;
-std::map<std::string, MonitorSource> g_monitorSources;
+std::map<std::string, std::shared_ptr<MonitorEntry>> g_monitors;
+
+std::shared_ptr<MonitorEntry> FindMonitor(const std::string& name) {
+  std::lock_guard<std::mutex> lock(g_monitorMutex);
+  auto it = g_monitors.find(name);
+  return it == g_monitors.end() ? nullptr : it->second;
+}
+
+std::vector<std::shared_ptr<MonitorEntry>> AllMonitors() {
+  std::lock_guard<std::mutex> lock(g_monitorMutex);
+  std::vector<std::shared_ptr<MonitorEntry>> out;
+  out.reserve(g_monitors.size());
+  for (auto& entry : g_monitors) out.push_back(entry.second);
+  return out;
+}
+
 std::atomic<uint64_t> g_monitorPumpFrames{0};
+std::atomic<uint64_t> g_monitorPumpBusy{0};
 std::atomic<uint64_t> g_monitorPumpFailures{0};
 
 struct MonitorPump {
@@ -1309,7 +1467,7 @@ struct MonitorPump {
   std::atomic<bool> running{true};
 };
 // Guarded by g_monitorPumpsMutex, which is never held while joining or while
-// taking g_monitorMutex.
+// taking a monitor's lock.
 std::mutex g_monitorPumpsMutex;
 std::map<std::string, std::unique_ptr<MonitorPump>> g_monitorPumps;
 
@@ -1317,13 +1475,12 @@ void MonitorPumpMain(std::string name, MonitorPump* self) {
   while (self->running.load(std::memory_order_acquire)) {
     IDXGIOutput* output = nullptr;
     bool showable = false;
-    {
-      std::lock_guard<std::mutex> lock(g_monitorMutex);
-      auto it = g_monitors.find(name);
-      if (g_monitorSources.count(name) && it != g_monitors.end() && it->second->attached() &&
-          !it->second->HostMinimized()) {
+    std::shared_ptr<MonitorEntry> entry = FindMonitor(name);
+    if (entry) {
+      std::lock_guard<std::mutex> lock(entry->mutex);
+      if (entry->hasSource && entry->surface.attached() && !entry->surface.HostMinimized()) {
         showable = true;
-        output = it->second->AcquireVBlankOutput();
+        output = entry->surface.AcquireVBlankOutput();
       }
     }
     if (!showable) {
@@ -1340,20 +1497,23 @@ void MonitorPumpMain(std::string name, MonitorPump* self) {
     const uint64_t coreFrame = CoreFrameCounter();
     bool failed = false;
     {
-      std::lock_guard<std::mutex> lock(g_monitorMutex);
-      auto source = g_monitorSources.find(name);
-      auto it = g_monitors.find(name);
-      if (source != g_monitorSources.end() && it != g_monitors.end() && it->second->attached() &&
-          !it->second->HostMinimized()) {
-        const MonitorSource current = source->second;
+      std::lock_guard<std::mutex> lock(entry->mutex);
+      PreviewSurface& surface = entry->surface;
+      if (entry->hasSource && surface.attached() && !surface.HostMinimized()) {
+        const MonitorSource current = entry->source;
         std::string error;
         // allowReposition=false: SetWindowPos on a window the UI thread owns
         // must not run here (see Present). JS re-asserts placement instead.
-        if (it->second->UpToDate(current.sharedName, current.width, current.height, coreFrame)) {
+        if (surface.UpToDate(current.sharedName, current.width, current.height, coreFrame)) {
           // The core has drawn nothing new: keep the frame on screen.
-        } else if (it->second->Present(current.sharedName, current.width, current.height, 0, false, &error)) {
-          it->second->MarkPresented(coreFrame);
-          g_monitorPumpFrames.fetch_add(1, std::memory_order_relaxed);
+        } else if (surface.Present(current.sharedName, current.width, current.height, 0, false, &error)) {
+          if (surface.presentBusy()) {
+            // The display still holds every buffer: retry at the next vblank.
+            g_monitorPumpBusy.fetch_add(1, std::memory_order_relaxed);
+          } else {
+            surface.MarkPresented(coreFrame);
+            g_monitorPumpFrames.fetch_add(1, std::memory_order_relaxed);
+          }
         } else {
           g_monitorPumpFailures.fetch_add(1, std::memory_order_relaxed);
           RecordPumpError(&g_monitorPumpLastError, name + ": " + error);
@@ -1375,7 +1535,8 @@ void StartMonitorPump(const std::string& name) {
   g_monitorPumps[name] = std::move(pump);
 }
 
-// Never call while holding g_monitorMutex: the pump needs it to finish a round.
+// Never call while holding g_monitorMutex or a monitor's lock: the pump needs
+// them to finish a round.
 void StopMonitorPump(const std::string& name) {
   std::unique_ptr<MonitorPump> pump;
   {
@@ -1439,6 +1600,8 @@ Napi::Object StatusObject(Napi::Env env, const PreviewSurface& surface) {
   // failed, and why the last one failed while it is still failing.
   out.Set("pumpFrames", Napi::Number::New(env, (double)g_pumpFrames.load()));
   out.Set("pumpFailures", Napi::Number::New(env, (double)g_pumpFailures.load()));
+  out.Set("framesBusy", Napi::Number::New(env, (double)surface.framesBusy()));
+  out.Set("samplesDirectly", Napi::Boolean::New(env, surface.samplesDirectly()));
   const std::string pumpError = PumpError(&g_pumpLastError);
   if (!pumpError.empty()) out.Set("pumpError", Napi::String::New(env, pumpError));
   return out;
@@ -1453,11 +1616,11 @@ Napi::Value StabilizeHost(const Napi::CallbackInfo& info) {
     ok = host && g_primary.Stabilize(host, &error);
   }
   if (!ok) g_lastError = error;
-  // Monitors have their own lock (the monitor pump presents them), separate
-  // from the editor pump's, so re-stacking never holds up the editor preview.
-  {
-    std::lock_guard<std::mutex> lock(g_monitorMutex);
-    for (auto& entry : g_monitors) entry.second->Restack();
+  // Monitors have their own locks (their pumps present them), separate from
+  // the editor pump's, so re-stacking never holds up the editor preview.
+  for (auto& entry : AllMonitors()) {
+    std::lock_guard<std::mutex> lock(entry->mutex);
+    entry->surface.Restack();
   }
   return Napi::Boolean::New(info.Env(), ok);
 }
@@ -1731,14 +1894,16 @@ Napi::Value MonitorAttach(const Napi::CallbackInfo& info) {
   }
   std::string error;
   bool ok;
+  std::shared_ptr<MonitorEntry> entry;
   {
     std::lock_guard<std::mutex> lock(g_monitorMutex);
-    auto it = g_monitors.find(name);
-    if (it == g_monitors.end()) {
-      g_monitors[name] = std::make_unique<PreviewSurface>(false);
-      it = g_monitors.find(name);
-    }
-    ok = it->second->Attach(host, rect, &error);
+    std::shared_ptr<MonitorEntry>& slot = g_monitors[name];
+    if (!slot) slot = std::make_shared<MonitorEntry>();
+    entry = slot;
+  }
+  {
+    std::lock_guard<std::mutex> lock(entry->mutex);
+    ok = entry->surface.Attach(host, rect, &error);
   }
   if (!ok) {
     g_lastError = error;
@@ -1757,13 +1922,13 @@ Napi::Value MonitorSetSharedTexture(const Napi::CallbackInfo& info) {
   uint32_t height = info[3].IsNumber() ? info[3].As<Napi::Number>().Uint32Value() : 0;
   std::string error;
   bool ok;
+  std::shared_ptr<MonitorEntry> entry = FindMonitor(name);
+  if (!entry) return Napi::Boolean::New(env, false);
   {
-    std::lock_guard<std::mutex> lock(g_monitorMutex);
-    auto it = g_monitors.find(name);
-    if (it == g_monitors.end()) return Napi::Boolean::New(env, false);
+    std::lock_guard<std::mutex> lock(entry->mutex);
     // Presented from the JS thread, so syncInterval 0 — blocking here would
     // stall the Electron main thread.
-    ok = it->second->Present(shared, width, height, 0, /*allowReposition=*/true, &error);
+    ok = entry->surface.Present(shared, width, height, 0, /*allowReposition=*/true, &error);
   }
   if (!ok) {
     g_lastError = error;
@@ -1786,12 +1951,14 @@ Napi::Value MonitorSetSharedTextureSource(const Napi::CallbackInfo& info) {
   source.width = info[2].IsNumber() ? info[2].As<Napi::Number>().Uint32Value() : 0;
   source.height = info[3].IsNumber() ? info[3].As<Napi::Number>().Uint32Value() : 0;
   if (source.sharedName.empty() || source.width == 0 || source.height == 0) return Napi::Boolean::New(env, false);
+  std::shared_ptr<MonitorEntry> entry = FindMonitor(name);
+  if (!entry) return Napi::Boolean::New(env, false);
   {
-    std::lock_guard<std::mutex> lock(g_monitorMutex);
-    auto it = g_monitors.find(name);
-    if (it == g_monitors.end() || !it->second->attached()) return Napi::Boolean::New(env, false);
-    g_monitorSources[name] = source;
-    it->second->Reposition();
+    std::lock_guard<std::mutex> lock(entry->mutex);
+    if (!entry->surface.attached()) return Napi::Boolean::New(env, false);
+    entry->source = source;
+    entry->hasSource = true;
+    entry->surface.Reposition();
   }
   StartMonitorPump(name);
   return Napi::Boolean::New(env, true);
@@ -1806,10 +1973,11 @@ Napi::Value MonitorPumpStatus(const Napi::CallbackInfo& info) {
   out.Set("pumps", Napi::Number::New(env, (double)pumps));
   out.Set("framesPresented", Napi::Number::New(env, (double)g_monitorPumpFrames.load()));
   out.Set("failures", Napi::Number::New(env, (double)g_monitorPumpFailures.load()));
+  out.Set("busy", Napi::Number::New(env, (double)g_monitorPumpBusy.load()));
   size_t sources = 0;
-  {
-    std::lock_guard<std::mutex> lock(g_monitorMutex);
-    sources = g_monitorSources.size();
+  for (auto& entry : AllMonitors()) {
+    std::lock_guard<std::mutex> lock(entry->mutex);
+    if (entry->hasSource) sources++;
   }
   out.Set("sources", Napi::Number::New(env, (double)sources));
   const std::string lastError = PumpError(&g_monitorPumpLastError);
@@ -1863,8 +2031,10 @@ Napi::Value SetFrameCounter(const Napi::CallbackInfo& info) {
 
 // monitorRestack() — keep every deck/slice monitor directly behind its host.
 Napi::Value MonitorRestack(const Napi::CallbackInfo& info) {
-  std::lock_guard<std::mutex> lock(g_monitorMutex);
-  for (auto& entry : g_monitors) entry.second->Restack();
+  for (auto& entry : AllMonitors()) {
+    std::lock_guard<std::mutex> lock(entry->mutex);
+    entry->surface.Restack();
+  }
   return Napi::Boolean::New(info.Env(), true);
 }
 
@@ -1877,11 +2047,9 @@ Napi::Value RestackIfDisplaced(const Napi::CallbackInfo& info) {
     std::unique_lock<std::mutex> lock(g_surfaceMutex, std::try_to_lock);
     if (lock.owns_lock()) g_primary.RestackIfDisplaced();
   }
-  {
-    std::unique_lock<std::mutex> lock(g_monitorMutex, std::try_to_lock);
-    if (lock.owns_lock()) {
-      for (auto& entry : g_monitors) entry.second->RestackIfDisplaced();
-    }
+  for (auto& entry : AllMonitors()) {
+    std::unique_lock<std::mutex> lock(entry->mutex, std::try_to_lock);
+    if (lock.owns_lock()) entry->surface.RestackIfDisplaced();
   }
   return Napi::Boolean::New(info.Env(), true);
 }
@@ -1890,18 +2058,24 @@ Napi::Value MonitorDetach(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
   if (info.Length() < 1 || !info[0].IsString()) return Napi::Boolean::New(env, false);
   std::string name = info[0].As<Napi::String>().Utf8Value();
-  bool found = false;
+  std::shared_ptr<MonitorEntry> entry;
   {
     std::lock_guard<std::mutex> lock(g_monitorMutex);
-    g_monitorSources.erase(name);
     auto it = g_monitors.find(name);
     if (it != g_monitors.end()) {
-      it->second->Detach();
+      entry = it->second;
       g_monitors.erase(it);
-      found = true;
     }
   }
-  // Outside the lock: the pump takes it to finish its round.
+  const bool found = entry != nullptr;
+  if (entry) {
+    // Here, on the UI thread that made the window: the pump may still hold
+    // the entry and would otherwise destroy it, window and all, on its own.
+    std::lock_guard<std::mutex> lock(entry->mutex);
+    entry->hasSource = false;
+    entry->surface.Detach();
+  }
+  // Outside the locks: the pump takes the monitor's to finish its round.
   StopMonitorPump(name);
   return Napi::Boolean::New(env, found);
 }
