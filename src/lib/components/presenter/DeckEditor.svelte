@@ -323,7 +323,7 @@
     place(sampleChart({ x: 0.1, y: 0.25, w: 0.8, h: 0.62 }));
   }
   function removeElement() {
-    if (!slide || !selectedId) return;
+    if (!slide || !selectedId || slide.elements.find((e) => e.id === selectedId)?.locked) return;
     slide.elements = slide.elements.filter((e) => e.id !== selectedId);
     selectedId = null;
     changed();

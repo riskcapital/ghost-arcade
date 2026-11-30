@@ -245,15 +245,18 @@
   <div class="dk-grid2">
     {#each [['x', 'Left'], ['y', 'Top'], ['w', 'Width'], ['h', 'Height']] as [key, label]}
       <label class="dk-stack"><span>{label}</span>
-        <input type="number" min="0" max="100" step="1" value={Math.round(element.rect[key as 'x'] * 1000) / 10}
+        <input type="number" min="0" max="100" step="1" value={Math.round(element.rect[key as 'x'] * 1000) / 10} disabled={element.locked}
           oninput={(e) => setRect(key as 'x', (e.target as HTMLInputElement).value)} />
       </label>
     {/each}
   </div>
   <p class="dk-muted">Percent of the slide.</p>
+  <label class="dk-check"><input type="checkbox" checked={!!element.locked}
+    onchange={(e) => { if ((e.target as HTMLInputElement).checked) element.locked = true; else delete element.locked; onchange(); }} /> Locked</label>
+  <p class="dk-muted">A locked element stays where it is, and clicks go through it to what's beneath. Right-click the slide to bring things to the front or send them back.</p>
 </div>
 
-<button class="dk-btn danger" onclick={onremove}>Delete</button>
+<button class="dk-btn danger" onclick={onremove} disabled={element.locked}>Delete</button>
 {/if}
 
 <style>

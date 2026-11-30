@@ -12,6 +12,7 @@
   import { slideBuildCount } from '../../presenter/deckSteps';
   import { DECK_TEXT_SIZES, newDeckId, type DeckElement, type DeckRect, type PresentationDeck } from '../../presenter/deckTypes';
   import { deckStage, isMultiScreen } from '../../presenter/deckStage';
+  import { canRestack, hitElement, restack, type DeckArrange } from '../../presenter/deckArrange';
 
   interface Props {
     deck: PresentationDeck;
@@ -206,12 +207,7 @@
     return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
   }
   function hit(p: { x: number; y: number }): DeckElement | null {
-    if (!slide) return null;
-    for (let i = slide.elements.length - 1; i >= 0; i--) {
-      const r = slide.elements[i].rect;
-      if (p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h) return slide.elements[i];
-    }
-    return null;
+    return slide ? hitElement(slide.elements, p) : null;
   }
 
   type Handle = 'move' | 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
@@ -253,6 +249,7 @@
   let lastPress = { id: '', at: 0 };
   function onPointerDown(e: PointerEvent) {
     if (editing) commitEdit();
+    menu = null;
     if (e.button !== 0 || !box) return;
     const target = e.target as HTMLElement;
     const handle = target.dataset.handle as Handle | undefined;
@@ -296,15 +293,16 @@
       // The selected element keeps the press (so it can be dragged out from
       // under others), unless something smaller sits on top where it was pressed.
       const top = hit(p);
-      const inSelected = !!selected && p.x >= selected.rect.x && p.x <= selected.rect.x + selected.rect.w && p.y >= selected.rect.y && p.y <= selected.rect.y + selected.rect.h;
+      // A locked one doesn't: clicks go through it.
+      const inSelected = !!selected && !selected.locked && p.x >= selected.rect.x && p.x <= selected.rect.x + selected.rect.w && p.y >= selected.rect.y && p.y <= selected.rect.y + selected.rect.h;
       const area = (x: DeckElement) => x.rect.w * x.rect.h;
       el = inSelected && (!top || top.id === selected!.id || area(top) >= area(selected!)) ? selected : top;
       selectedId = el?.id ?? null;
       extra = [];
     }
-    if (!el) return;
+    if (!el || el.locked) { e.preventDefault(); return; }
     const moving = (handle ?? 'move') === 'move';
-    const others = moving ? group.filter((g) => g.id !== el!.id).map((g) => ({ id: g.id, start: { ...g.rect } })) : [];
+    const others = moving ? group.filter((g) => g.id !== el!.id && !g.locked).map((g) => ({ id: g.id, start: { ...g.rect } })) : [];
     drag = { mode: handle ?? 'move', id: el.id, start: { ...el.rect }, from: p, moved: false, others };
     try { overlay?.setPointerCapture(e.pointerId); } catch { /* moves still arrive over the slide */ }
     e.preventDefault();
@@ -385,7 +383,7 @@
       const y0 = Math.min(m.from.y, m.to.y), y1 = Math.max(m.from.y, m.to.y);
       if (x1 - x0 < 0.005 && y1 - y0 < 0.005) return;
       // What the box touches.
-      const taken = (slide?.elements ?? []).filter((el) => el.rect.x < x1 && el.rect.x + el.rect.w > x0 && el.rect.y < y1 && el.rect.y + el.rect.h > y0).map((el) => el.id);
+      const taken = (slide?.elements ?? []).filter((el) => !el.locked && el.rect.x < x1 && el.rect.x + el.rect.w > x0 && el.rect.y < y1 && el.rect.y + el.rect.h > y0).map((el) => el.id);
       const ids = m.add ? [...new Set([...group.map((g) => g.id), ...taken])] : taken;
       selectedId = ids[0] ?? null;
       extra = ids.slice(1);
@@ -406,6 +404,7 @@
     const x0 = Math.min(...group.map((g) => g.rect.x)), x1 = Math.max(...group.map((g) => g.rect.x + g.rect.w));
     const y0 = Math.min(...group.map((g) => g.rect.y)), y1 = Math.max(...group.map((g) => g.rect.y + g.rect.h));
     for (const g of group) {
+      if (g.locked) continue;
       const r = { ...g.rect };
       if (how === 'left') r.x = x0;
       if (how === 'right') r.x = x1 - r.w;
@@ -428,7 +427,7 @@
     const gap = (end - start - list.reduce((n, g) => n + g.rect[size], 0)) / (list.length - 1);
     let at = start;
     for (const g of list) {
-      g.rect = { ...g.rect, [key]: at };
+      if (!g.locked) g.rect = { ...g.rect, [key]: at };
       at += g.rect[size] + gap;
     }
     onchange();
@@ -472,40 +471,126 @@
   });
 
   // ── Keyboard ──────────────────────────────────────────────────────────
-  let clipboard: DeckElement | null = null;
+  let clipboard = $state.raw<DeckElement[] | null>(null);
   function typing(t: EventTarget | null) {
     const el = t as HTMLElement | null;
     return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
   }
+  function placeCopies(list: DeckElement[]) {
+    if (!slide || !list.length) return;
+    const copies = list.map((el) => {
+      const copy = { ...structuredClone(el), id: newDeckId('el') };
+      delete copy.moveId;
+      copy.rect = { ...copy.rect, x: Math.min(0.95, copy.rect.x + 0.02), y: Math.min(0.95, copy.rect.y + 0.02) };
+      return copy;
+    });
+    slide.elements.push(...copies);
+    selectedId = copies[0].id;
+    extra = copies.slice(1).map((c) => c.id);
+    onchange();
+  }
+  const snapshotGroup = () => group.map((g) => structuredClone($state.snapshot(g) as DeckElement));
+  function copySelection() { if (group.length) clipboard = snapshotGroup(); }
+  function paste() { if (clipboard?.length) placeCopies(structuredClone(clipboard)); }
+  function duplicate() { placeCopies(snapshotGroup()); }
+  function removeSelection() {
+    if (!slide) return;
+    // Locked elements stay.
+    const gone = new Set(group.filter((g) => !g.locked).map((g) => g.id));
+    if (!gone.size) return;
+    slide.elements = slide.elements.filter((x) => !gone.has(x.id));
+    selectedId = null;
+    extra = [];
+    onchange();
+  }
+  function cut() { copySelection(); removeSelection(); }
+  function selectAll() {
+    if (!slide) return;
+    const free = slide.elements.filter((x) => !x.locked);
+    selectedId = free[0]?.id ?? null;
+    extra = free.slice(1).map((x) => x.id);
+  }
+  function arrange(how: DeckArrange) {
+    if (!slide || !group.length) return;
+    const ids = group.map((g) => g.id);
+    if (!canRestack(slide.elements, ids, how)) return;
+    slide.elements = restack(slide.elements, ids, how);
+    onchange();
+  }
+  const allLocked = $derived(group.length > 0 && group.every((g) => g.locked));
+  function toggleLock() {
+    if (!group.length) return;
+    const lock = !allLocked;
+    for (const g of group) {
+      if (lock) g.locked = true;
+      else delete g.locked;
+    }
+    onchange();
+  }
+
+  // ── Right-click menu ──────────────────────────────────────────────────
+  let menu = $state<{ x: number; y: number } | null>(null);
+  let menuBox = $state<HTMLDivElement | null>(null);
+  function onContextMenu(e: MouseEvent) {
+    e.preventDefault();
+    if (editing) commitEdit();
+    // A right-click outside the selection selects what is under it first.
+    const p = pointNorm(e);
+    const under = hit(p);
+    if (under && !group.some((g) => g.id === under.id)) { selectedId = under.id; extra = []; }
+    if (!under) { selectedId = null; extra = []; }
+    menu = { x: e.clientX, y: e.clientY };
+    // Kept inside the window once its size is known.
+    requestAnimationFrame(() => {
+      if (!menu || !menuBox) return;
+      const r = menuBox.getBoundingClientRect();
+      menu = { x: Math.min(menu.x, window.innerWidth - r.width - 6), y: Math.min(menu.y, window.innerHeight - r.height - 6) };
+    });
+  }
+  function choose(action: () => void) {
+    menu = null;
+    action();
+  }
+  function onWindowPointerDown(e: PointerEvent) {
+    if (menu && !(e.target as HTMLElement).closest?.('.deck-menu')) menu = null;
+  }
+  const isMac = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform);
+  const keyName = (k: string) => (isMac ? `⌘${k}` : `Ctrl+${k}`);
+
   function onKey(e: KeyboardEvent) {
+    if (menu && e.key === 'Escape') { menu = null; e.preventDefault(); return; }
     if (!active || editing || typing(e.target) || !slide) return;
     const mod = e.ctrlKey || e.metaKey;
     if (mod && e.key.toLowerCase() === 'v' && clipboard) {
-      const copy = { ...structuredClone(clipboard), id: newDeckId('el') };
-      copy.rect = { ...copy.rect, x: Math.min(0.95, copy.rect.x + 0.02), y: Math.min(0.95, copy.rect.y + 0.02) };
-      slide.elements.push(copy);
-      selectedId = copy.id;
-      onchange();
+      paste();
       e.preventDefault();
       return;
     }
     if (mod && e.key.toLowerCase() === 'a') {
-      selectedId = slide.elements[0]?.id ?? null;
-      extra = slide.elements.slice(1).map((x) => x.id);
+      selectAll();
       e.preventDefault();
       return;
     }
     if (!selected) return;
+    // Ctrl+] forward, Ctrl+[ backward; with Shift, all the way.
+    if (mod && (e.code === 'BracketRight' || e.code === 'BracketLeft')) {
+      const up = e.code === 'BracketRight';
+      arrange(e.shiftKey ? (up ? 'front' : 'back') : up ? 'forward' : 'backward');
+      e.preventDefault();
+      return;
+    }
+    if (mod && e.key.toLowerCase() === 'l') {
+      toggleLock();
+      e.preventDefault();
+      return;
+    }
     if (e.key === 'Delete' || e.key === 'Backspace') {
-      const gone = new Set(group.map((g) => g.id));
-      slide.elements = slide.elements.filter((x) => !gone.has(x.id));
-      selectedId = null;
-      extra = [];
-      onchange();
+      removeSelection();
       e.preventDefault();
     } else if (e.key.startsWith('Arrow')) {
       const step = e.shiftKey ? 0.025 : 0.005;
       for (const g of group) {
+        if (g.locked) continue;
         const r = { ...g.rect };
         if (e.key === 'ArrowLeft') r.x -= step;
         if (e.key === 'ArrowRight') r.x += step;
@@ -516,14 +601,13 @@
       onchange();
       e.preventDefault();
     } else if (mod && e.key.toLowerCase() === 'd') {
-      const copy = { ...structuredClone($state.snapshot(selected) as DeckElement), id: newDeckId('el') };
-      copy.rect = { ...copy.rect, x: Math.min(0.95, copy.rect.x + 0.02), y: Math.min(0.95, copy.rect.y + 0.02) };
-      slide.elements.push(copy);
-      selectedId = copy.id;
-      onchange();
+      duplicate();
       e.preventDefault();
     } else if (mod && e.key.toLowerCase() === 'c') {
-      clipboard = structuredClone($state.snapshot(selected) as DeckElement);
+      copySelection();
+      e.preventDefault();
+    } else if (mod && e.key.toLowerCase() === 'x') {
+      cut();
       e.preventDefault();
     } else if (e.key === 'Enter' && selected.kind === 'text') {
       startEdit(selected.id);
@@ -537,7 +621,7 @@
   }
 </script>
 
-<svelte:window onmessage={onFrameMessage} onkeydown={onKey} />
+<svelte:window onmessage={onFrameMessage} onkeydown={onKey} onpointerdown={onWindowPointerDown} onblur={() => (menu = null)} />
 
 <div class="canvas-col">
 <div class="stage-wrap" class:zoomed={zoom > 1} bind:this={wrap} bind:clientWidth={availW} bind:clientHeight={availH} onwheel={onWheel}>
@@ -562,7 +646,8 @@
       {/each}
     {/if}
     <div class="overlay" bind:this={overlay} role="application" aria-label="Slide editor"
-      onpointerdown={onPointerDown} onpointermove={onPointerMove} onpointerup={onPointerUp} onpointerleave={() => (hoverId = null)} onpointercancel={onPointerUp}>
+      onpointerdown={onPointerDown} onpointermove={onPointerMove} onpointerup={onPointerUp} onpointerleave={() => (hoverId = null)} onpointercancel={onPointerUp}
+      oncontextmenu={onContextMenu}>
       {#if slide}
         {#each slide.elements as el (el.id)}
           {#if el.id === hoverId && el.id !== selectedId}
@@ -577,9 +662,9 @@
         <div class="marquee" style="left:{Math.min(marquee.from.x, marquee.to.x) * 100}%;top:{Math.min(marquee.from.y, marquee.to.y) * 100}%;width:{Math.abs(marquee.to.x - marquee.from.x) * 100}%;height:{Math.abs(marquee.to.y - marquee.from.y) * 100}%"></div>
       {/if}
       {#if selected && !editing}
-        <div class="sel" style="left:{selected.rect.x * 100}%;top:{selected.rect.y * 100}%;width:{selected.rect.w * 100}%;height:{selected.rect.h * 100}%">
-          <span class="tag">{group.length > 1 ? `${group.length} selected` : `${label(selected)}${selected.build > 0 ? ` · click ${selected.build}` : ''}`}</span>
-          {#each HANDLES as h}<i class="h h-{h}" data-handle={h}></i>{/each}
+        <div class="sel" class:locked={selected.locked} style="left:{selected.rect.x * 100}%;top:{selected.rect.y * 100}%;width:{selected.rect.w * 100}%;height:{selected.rect.h * 100}%">
+          <span class="tag">{#if selected.locked && group.length === 1}<svg class="lock" viewBox="0 0 12 12" aria-hidden="true"><rect x="2" y="5.5" width="8" height="5.5" rx="1" /><path d="M4 5.5V4a2 2 0 0 1 4 0v1.5" /></svg>Locked ·&nbsp;{/if}{group.length > 1 ? `${group.length} selected` : `${label(selected)}${selected.build > 0 ? ` · click ${selected.build}` : ''}`}</span>
+          {#if !selected.locked}{#each HANDLES as h}<i class="h h-{h}" data-handle={h}></i>{/each}{/if}
         </div>
       {/if}
       {#each guides.x as gx}<div class="guide v" style="left:{gx * 100}%"></div>{/each}
@@ -621,6 +706,31 @@
 </div>
 </div>
 
+{#if menu}
+  <div class="deck-menu" bind:this={menuBox} role="menu" tabindex="-1" style="left:{menu.x}px;top:{menu.y}px" oncontextmenu={(e) => e.preventDefault()}>
+    {#if group.length}
+      <button role="menuitem" onclick={() => choose(cut)} disabled={allLocked}>Cut<kbd>{keyName('X')}</kbd></button>
+      <button role="menuitem" onclick={() => choose(copySelection)}>Copy<kbd>{keyName('C')}</kbd></button>
+      <button role="menuitem" onclick={() => choose(paste)} disabled={!clipboard?.length}>Paste<kbd>{keyName('V')}</kbd></button>
+      <button role="menuitem" onclick={() => choose(duplicate)}>Duplicate<kbd>{keyName('D')}</kbd></button>
+      <button role="menuitem" onclick={() => choose(removeSelection)} disabled={allLocked}>Delete<kbd>Del</kbd></button>
+      <hr />
+      <button role="menuitem" onclick={() => choose(() => arrange('front'))} disabled={!slide || !canRestack(slide.elements, group.map((g) => g.id), 'front')}>Bring to front<kbd>{keyName('Shift+]')}</kbd></button>
+      <button role="menuitem" onclick={() => choose(() => arrange('forward'))} disabled={!slide || !canRestack(slide.elements, group.map((g) => g.id), 'forward')}>Bring forward<kbd>{keyName(']')}</kbd></button>
+      <button role="menuitem" onclick={() => choose(() => arrange('backward'))} disabled={!slide || !canRestack(slide.elements, group.map((g) => g.id), 'backward')}>Send backward<kbd>{keyName('[')}</kbd></button>
+      <button role="menuitem" onclick={() => choose(() => arrange('back'))} disabled={!slide || !canRestack(slide.elements, group.map((g) => g.id), 'back')}>Send to back<kbd>{keyName('Shift+[')}</kbd></button>
+      <hr />
+      <button role="menuitem" onclick={() => choose(toggleLock)}>{allLocked ? 'Unlock' : 'Lock'}<kbd>{keyName('L')}</kbd></button>
+      {#if selected?.kind === 'text' && group.length === 1 && !selected.locked}
+        <button role="menuitem" onclick={() => choose(() => startEdit(selected!.id))}>Edit text<kbd>Enter</kbd></button>
+      {/if}
+    {:else}
+      <button role="menuitem" onclick={() => choose(paste)} disabled={!clipboard?.length}>Paste<kbd>{keyName('V')}</kbd></button>
+      <button role="menuitem" onclick={() => choose(selectAll)} disabled={!slide?.elements.some((x) => !x.locked)}>Select all<kbd>{keyName('A')}</kbd></button>
+    {/if}
+  </div>
+{/if}
+
 <style>
   .canvas-col { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
   .stage-wrap { flex: 1; min-height: 0; display: flex; overflow: hidden; }
@@ -661,6 +771,39 @@
   .zoom-bar button:disabled { opacity: 0.4; cursor: default; }
   .zoom-pct { min-width: 44px; text-align: center; color: var(--ga-ink-2, #89857e); font-variant-numeric: tabular-nums; }
   .sel.other { outline-style: dashed; cursor: move; }
+  .sel.locked { cursor: default; outline-color: var(--ga-ink-2, #89857e); }
+  .sel.locked .tag { background: var(--ga-ink-2, #89857e); }
+  .lock { width: 10px; height: 10px; margin: 0 4px -1px 0; fill: none; stroke: currentColor; stroke-width: 1.3; }
+  .deck-menu {
+    position: fixed;
+    z-index: 9000;
+    min-width: 220px;
+    padding: 4px;
+    background: var(--ga-card, #13161c);
+    border: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.12));
+    border-radius: var(--ga-r-soft, 7px);
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+  }
+  .deck-menu button {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+    padding: 5px 10px;
+    font: inherit;
+    font-size: 12.5px;
+    text-align: left;
+    color: var(--ga-ink-0, #eef0f4);
+    background: transparent;
+    border: none;
+    border-radius: var(--ga-r-hard, 3px);
+    cursor: pointer;
+  }
+  .deck-menu button:hover:not(:disabled) { background: var(--ga-raise, #1d212a); }
+  .deck-menu button:disabled { opacity: 0.4; cursor: default; }
+  .deck-menu kbd { font: inherit; font-size: 11px; color: var(--ga-ink-2, #89857e); }
+  .deck-menu hr { margin: 4px 6px; border: 0; border-top: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.12)); }
   .marquee { position: absolute; border: 1px solid var(--ga-icon, #5278ff); background: rgba(82, 120, 255, 0.08); pointer-events: none; }
   .line-up { display: inline-flex; gap: 2px; }
   .line-up button { padding: 3px 5px; line-height: 0; }

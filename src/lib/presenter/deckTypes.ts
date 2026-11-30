@@ -66,6 +66,8 @@ interface DeckElementBase {
   /** Links copies of one element across slides (a duplicated slide keeps it),
    *  so Magic move glides it from where it was to where it is. */
   moveId?: string;
+  /** Can't be moved, resized or deleted in the editor, and clicks go through it to what's beneath. */
+  locked?: boolean;
 }
 
 export interface DeckTextElement extends DeckElementBase {

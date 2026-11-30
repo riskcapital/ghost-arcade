@@ -183,6 +183,7 @@ function element(raw: unknown, problems: string[], where: string, used: Set<stri
     entrance: pick(raw.entrance, ENTRANCES, 'fade'),
     ...timing(raw),
     ...(typeof raw.moveId === 'string' && /^[\w-]{1,64}$/.test(raw.moveId) ? { moveId: raw.moveId } : {}),
+    ...(raw.locked === true ? { locked: true } : {}),
   };
   if (raw.kind === 'kpi') {
     return {
