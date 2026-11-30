@@ -199,7 +199,12 @@
       searchEl?.focus();
       return;
     }
-    if (e.key === 'Escape') onClose();
+  }
+
+  // Escape closes Settings, after any field that uses Escape itself (search,
+  // learn forms) has had it: those stop it, so it never bubbles here.
+  function handleEscape(e: KeyboardEvent) {
+    if (isOpen && e.key === 'Escape' && !e.defaultPrevented) onClose();
   }
 
   onMount(() => {
@@ -217,6 +222,8 @@
       : nativeRendererModeLabel($nativeRendererRuntime.driverMode),
   );
 </script>
+
+<svelte:window onkeydown={handleEscape} />
 
 {#if isOpen}
   <!-- svelte-ignore a11y_click_events_have_key_events (Escape closes it, from the window listener) -->
