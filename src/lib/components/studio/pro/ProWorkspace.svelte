@@ -452,7 +452,7 @@
   {#if s.clean}<button class="pro-exit-clean" onclick={a.exitClean}>Return to the workspace</button>{/if}
 </div>
 
-{#if paintOpen}<ProPaint bpm={s.show.bpm} onclose={() => (paintOpen = false)} />{/if}
+{#if paintOpen}<ProPaint bpm={s.show.bpm} onclose={() => (paintOpen = false)} onuse={(doc) => { a.usePainting(doc); paintOpen = false; setView('map'); }} />{/if}
 {#if ss.opening}<ProShowOpen tier={s.tier} chip={s.chip} onopened={() => setView('show')} />{/if}
 {#if menu}<ProMenu x={menu.x} y={menu.y} title={menu.title} items={menu.items} onpick={menu.run} onclose={() => (menu = null)} />{/if}
 {#if shortcutsOpen}<ProShortcuts onclose={() => { shortcutsOpen = false; heldOpen = false; }} />{/if}

@@ -94,6 +94,8 @@ export type ProActions = {
   openSet: (set: Show) => Promise<boolean>;
   /** A show clip's video kept at the timeline's media time; its length, or null. */
   syncShowMedia: (clipId: string, seconds: number, playing: boolean) => number | null;
+  /** A Paint studio painting onto the selected surface (its clip made or refreshed). */
+  usePainting: (doc: { id: string; name: string }) => void;
   /** Which part of the studio is in front, for the engine's editor-only views. */
   setView: (view: 'map' | 'play' | 'library') => void;
   selectSurface: (index: number, point?: number, selection?: number[]) => void;

@@ -23,7 +23,9 @@ export type Clip = {
   effects?: EffectChain;
   id: string;
   name: string;
-  kind: 'shader' | 'video' | 'image' | 'camera' | 'depth';
+  kind: 'shader' | 'video' | 'image' | 'camera' | 'depth' | 'painting';
+  /** A painting from the Paint studio (Ghost Arcade Pro): its id in the paintings store. */
+  paintingId?: string;
   facing?: 'user'|'environment';
   shaderId?: string;
   assetId?: string;
@@ -151,7 +153,7 @@ export function cornerPoints(topLeft: Point, topRight: Point, bottomRight: Point
   });
 }
 /** Kinds of clip a surface can play by itself. Live cameras stay on the deck, which owns the capture. */
-export const SURFACE_CLIP_KINDS: readonly Clip['kind'][] = ['shader', 'video', 'image'];
+export const SURFACE_CLIP_KINDS: readonly Clip['kind'][] = ['shader', 'video', 'image', 'painting'];
 /** True when `clip` can be put on a surface of its own in this build. */
 export const surfaceClipAllowed = (clip: Clip | undefined): clip is Clip =>
   !!clip && SURFACE_CLIP_KINDS.includes(clip.kind) && !clipUnavailable(clip);
@@ -300,7 +302,7 @@ function normalizeStored(raw: unknown): Show {
     r={...r,clips:[...r.clips,...base.clips.filter(c=>!r.clips.some(old=>old.id===c.id))],launchGrid:grid};
   }
   const clips = r.clips
-    .filter((c) => c && typeof c.id === 'string' && ['shader', 'image', 'video','camera','depth'].includes(c.kind))
+    .filter((c) => c && typeof c.id === 'string' && (['shader', 'image', 'video','camera','depth'].includes(c.kind) || (EDITION === 'ipad-pro' && c.kind === 'painting' && typeof c.paintingId === 'string')))
     .slice(0, 2048)
     .map((c) => { const out = { ...c, params: normalizeLookParams(c.params), effects: normalizeEffects(c.effects), name: String(c.name || 'Untitled clip').slice(0, 100) }; if (out.src !== undefined && !(out.src = clipSrc(out.src))) delete out.src; return out; });
   const layers = (items: Layer[]) =>

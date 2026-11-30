@@ -25,7 +25,7 @@
   import {secondFingerTaps} from '../../mobile/studio/secondFingerTaps';
   import {loadPreferences,savePreferences,isFirstRun,feel,INTERFACE_SCALES,type StudioPreferences} from '../../mobile/studio/preferences';
   import { setInterfaceScale, setOrientationLock, setStatusBarHidden } from '../../mobile/studio/pro/show/showFiles';
-  import { paintingAssetIds } from '../../mobile/studio/pro/paint/paintStore';
+  import { listPaintings, paintingAssetIds } from '../../mobile/studio/pro/paint/paintStore';
   import {startCoach,coachAfter,coachLaunch,coachSkip,coachSteps,coachStep,type CoachState} from '../../mobile/studio/coach';
   // Choices of this device (haptics, launch on touch-down, hints already seen). Written at once,
   // so "first run" is decided on the first launch only. A first run opens the mapping demo.
@@ -1508,6 +1508,15 @@
   const proActions: ProActions = {
     openSet,
     syncShowMedia: (clipId, seconds, playing) => engine?.syncVideo(clipId, seconds, playing) ?? null,
+    usePainting: (doc) => {
+      const id = `painting-${doc.id}`.slice(0, 120);
+      const thumbnail = listPaintings().find((p) => p.id === doc.id)?.thumb || undefined;
+      const clip: Clip = { id, name: doc.name, kind: 'painting', paintingId: doc.id, ...(thumbnail ? { thumbnail } : {}) };
+      checkpoint();
+      show = { ...show, clips: show.clips.some((c) => c.id === id) ? show.clips.map((c) => (c.id === id ? clip : c)) : [...show.clips, clip] };
+      assignSurface(Math.max(0, Math.min(selectedSurface, show.surfaces.length - 1)), { clip: id });
+      engine?.reloadPainting(doc.id);
+    },
     setView: (view) => { tab = view === 'play' ? 'perform' : 'map'; clipControlsOpen = false; mixerOpen = false; },
     selectSurface: (index, point = 0, selection = []) => { selectedSurface = index; selectedPoint = point; mapSelection = selection; },
     mapChange, mapBegin, mapCanvasBegin, mapApply, persist, checkpoint, mapMaskSet,

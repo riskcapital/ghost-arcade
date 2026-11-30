@@ -40,7 +40,7 @@
       {#if inline || capped}<div class="mp-head"><strong><Icon name="play" size={16} />Content</strong>{#if capped}<span class="mp-label warn">Over this iPad's limit</span>{/if}</div>{/if}
       <div class="content-now">
         <ProSurfaceThumb {surface} clips={s.show.clips} dualDeck={s.show.dualDeck} />
-        <span><strong>{contentName}</strong><small>{clip ? (clip.kind === 'shader' ? 'Visual' : clip.kind === 'video' ? 'Video' : 'Photo') : 'Follows what plays in Play'}</small></span>
+        <span><strong>{contentName}</strong><small>{clip ? (clip.kind === 'shader' ? 'Visual' : clip.kind === 'video' ? 'Video' : clip.kind === 'painting' ? 'Painting' : 'Photo') : 'Follows what plays in Play'}</small></span>
         <button onclick={onlibrary}>Change</button>
       </div>
       <label class="pp-row"><span>Shows</span>

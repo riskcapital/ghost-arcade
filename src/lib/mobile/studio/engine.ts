@@ -11,13 +11,16 @@ import { StandaloneAudio, SILENT_AUDIO, type AudioUniforms } from '../standalone
 import type { AudioSourceKind } from '../nativeAudio';
 import { parseISF, type ISFInput } from '../../isf/parser';
 import { StudioCompositor, type TextureInput } from './compositor';
+import { BrushRenderer } from './pro/paint/brushRenderer';
+import { loadPainting } from './pro/paint/paintStore';
+import type { PaintDoc } from './pro/paint/paintDoc';
 import { getAsset } from './assets';
 import { type Show, type Clip, type Layer, layerGain, clipUnavailable } from './model';
 import { QualityGovernor, shaderRenderHeight, SURFACE_CLIP_CAP } from './qualityGovernor';
 import { planSurfaceClips, planKey, type SurfaceClipPlan } from './surfaceClips';
 import { VoiceSignals, isVoiceDrivenInput, prepareVoiceSource } from '../studioVoices';
 
-type Prepared = { native?:NativeLiveSource; releaseCapture?:()=>void; clip: Clip; source?: string; media?: HTMLImageElement | HTMLVideoElement; url?: string };
+type Prepared = { native?:NativeLiveSource; releaseCapture?:()=>void; clip: Clip; source?: string; media?: HTMLImageElement | HTMLVideoElement; url?: string; painting?: PaintDoc };
 type Slot = {
   /** A studio voice: the sound it follows by default (its vxSource), when the clip is one. */
   voice?: number;
@@ -33,6 +36,8 @@ type Slot = {
   releaseCapture?:()=>void;
   prepared?: Prepared;
   preparation: number;
+  /** A Paint studio painting (Ghost Arcade Pro), drawn by the engine's brush renderer into its own target. */
+  painting?: { doc: PaintDoc; tex?: WebGLTexture; fb?: WebGLFramebuffer; w: number; h: number };
   canvas: HTMLCanvasElement;
   renderer: StandaloneRenderer;
   effects: StandaloneRenderer;
@@ -89,6 +94,8 @@ export class StudioEngine {
   onSurfacePlan: (plan: SurfaceClipPlan) => void = () => {};
   private compositor: StudioCompositor;
   private compositionFX: StandaloneRenderer;
+  /** Paintings' brushes (Ghost Arcade Pro), made the first time a painting plays. */
+  private brushes?: BrushRenderer;
   /** Effects over the whole output (Ghost Arcade Pro's shows); made the first time a set has some. */
   private outputFX?: StandaloneRenderer;
   private raf = 0;
@@ -187,6 +194,15 @@ export class StudioEngine {
     const p: Prepared = { clip };
     const stale = () => this.dead || s.preparation !== generation;
     try {
+      // A painting (Ghost Arcade Pro's Paint studio): its strokes, drawn here every frame.
+      if (clip.kind === 'painting') {
+        const doc = clip.paintingId ? await loadPainting(clip.paintingId) : null;
+        if (!doc) throw new Error(`${clip.name}: this painting is no longer on this iPad.`);
+        if (stale()) return false;
+        p.painting = doc;
+        s.prepared = p;
+        return true;
+      }
       // A show package's own shader (Ghost Arcade Pro) is compiled from its file; the rest come from the library.
       if (clip.kind === 'shader') p.source = !clip.shaderId && clip.src ? await packageShaderSource(clip) : await shaderSource(clip.shaderId!);
       if(clip.kind==='depth'||(clip.kind==='camera'&&hasNativeLive())) {
@@ -267,6 +283,7 @@ export class StudioEngine {
     if (!p || p.clip.id !== clip.id) return false;
     s.prepared = undefined;
     try {
+      if (p.painting) { this.releaseMedia(s); s.painting = { doc: p.painting, w: 0, h: 0 }; s.params = []; s.budget = undefined; s.voice = undefined; s.clipId = clip.id; return true; }
       if(p.native){s.params=clip.kind==='depth'?depthInputs:[];} else if (p.source) {
         const shader = clip.shaderId ? findShader(clip.shaderId) : undefined;
         await s.renderer.loadShaderSource(p.source, shader?.audioNative, shader?.audioInject, shader?.motion);
@@ -307,7 +324,45 @@ export class StudioEngine {
     this.disposePrepared(s.prepared);
     s.prepared = undefined;
   }
+  /** A painting changed in the Paint studio: every slot showing it reads it again. */
+  reloadPainting(paintingId: string) {
+    for (const s of [...this.slots, ...this.surfaceSlots.values()]) {
+      if (s.painting?.doc.id !== paintingId) continue;
+      void loadPainting(paintingId).then((doc) => { if (doc && s.painting?.doc.id === paintingId) s.painting = { ...s.painting, doc }; });
+    }
+  }
+  /** A painting at the output's height, moving on the set's beat. */
+  private drawPainting(s: Slot, quality: number): TextureInput | null {
+    const p = s.painting!, gl = this.compositor.context;
+    try { this.brushes ??= new BrushRenderer(gl); } catch (e) { this.onError(e instanceof Error ? e.message : 'Paintings cannot be drawn on this device.'); return null; }
+    const h = Math.max(180, quality), w = Math.round((h * p.doc.width) / p.doc.height);
+    if (!p.tex || p.w !== w || p.h !== h) {
+      p.tex ??= gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D, p.tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      p.fb ??= gl.createFramebuffer()!;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, p.fb);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, p.tex, 0);
+      p.w = w; p.h = h;
+    }
+    if (!this.frozen || !p.w) this.brushes.render({ doc: p.doc, view: { scale: w / p.doc.width, rotate: 0, tx: 0, ty: 0 }, target: p.fb!, width: w, height: h, time: this.lookTime, beat: this.lookBeat, paper: true });
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return { texture: p.tex, width: w, height: h };
+  }
+  private releasePainting(s: Slot) {
+    const p = s.painting;
+    if (!p) return;
+    const gl = this.compositor.context;
+    if (p.tex) gl.deleteTexture(p.tex);
+    if (p.fb) gl.deleteFramebuffer(p.fb);
+    s.painting = undefined;
+  }
   private releaseMedia(s: Slot) {
+    this.releasePainting(s);
     s.drift?.destroy();s.drift=undefined;s.ghostMotion=undefined;s.ghostBass=0;s.ghostTime=undefined;
     s.cameraFx?.destroy();s.cameraFx=undefined;s.cameraFxFailed=false;
     s.native?.destroy();s.native=undefined;
@@ -504,6 +559,7 @@ export class StudioEngine {
    * `chainClip` the clip whose look and effects apply (the same, except mid-launch on a layer).
    */
   private drawSlot(s:Slot,clip:Clip|undefined,chainClip:Clip|undefined,l:SlotLook,active:boolean,audio:AudioUniforms,now:number,shaderHeight:number,quality:number):TextureInput|null{
+    if (s.painting) return this.drawPainting(s, quality);
     if (active && !this.frozen && s.native) s.native.draw(l.params);
     if (active && !this.frozen && !s.native) {
       s.renderer.setAudio(audio);
@@ -603,6 +659,7 @@ export class StudioEngine {
     this.compositor.canvas.removeEventListener('webglcontextlost', this.contextLost);
     this.compositor.canvas.removeEventListener('webglcontextrestored', this.contextRestored);
     this.compositionFX.destroy();
+    this.brushes?.dispose();
     this.outputFX?.destroy();
     this.compositor.destroy(!keepContext);
   }
