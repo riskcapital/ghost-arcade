@@ -11,6 +11,7 @@
   import { mediaPipeStore } from '../stores/mediaPipe';
   import { SIGNAL_DEFS, type SignalFrame } from '../mediapipe/signals';
   import { mediaPipeBus, type MediaPipeBinding } from '../mediapipe/mediaPipeBus';
+  import SettingsConfirmBtn from './settings/SettingsConfirmBtn.svelte';
 
   let devices: { deviceId: string; label: string }[] = [];
   let pickedDeviceId = '';
@@ -207,16 +208,15 @@
       try { window.dispatchEvent(new CustomEvent('mediapipe-open-learn')); } catch {}
     }, 30);
   }
+  // Replacing bindings asks first, in place (never a browser confirm()).
   function loadDefaults() {
-    if (state.bindings.length > 0 && !confirm('Replace existing bindings with the default set?')) return;
     mediaPipeBus.loadDefaults();
   }
 </script>
 
 <section data-help-page="midi-audio" class="mp-panel">
   <header class="mp-head">
-    <span class="mp-title">MediaPipe</span>
-    <span class="mp-sub">Camera gesture input · powered by @mediapipe/tasks-vision · Apache-2.0</span>
+    <span class="mp-sub">Powered by MediaPipe (@mediapipe/tasks-vision, Apache-2.0).</span>
   </header>
 
   {#if !state.running}
@@ -299,9 +299,13 @@
 
     <div class="mp-bind-actions">
       <button class="mp-btn small primary" onclick={openLearn}>+ Add binding</button>
-      <button class="mp-btn small" onclick={loadDefaults} title="Wire 4 hand signals to Macros 1-4">Load defaults</button>
       {#if state.bindings.length > 0}
-        <button class="mp-btn small ghost" onclick={() => mediaPipeBus.clear()}>Clear all</button>
+        <SettingsConfirmBtn buttonText="Load defaults" questionText="Replace the {state.bindings.length} bindings with the default set?"
+          confirmText="Replace" onconfirm={loadDefaults} />
+        <SettingsConfirmBtn danger buttonText="Clear all" questionText="Remove all {state.bindings.length} bindings?"
+          confirmText="Clear all" onconfirm={() => mediaPipeBus.clear()} />
+      {:else}
+        <button class="mp-btn small" onclick={loadDefaults} title="Wire 4 hand signals to Macros 1-4">Load defaults</button>
       {/if}
     </div>
 
@@ -339,7 +343,6 @@
   }
   .mp-head { display: flex; flex-direction: column; gap: 2px; }
   /* Eyebrow section label, same as every layer editor. */
-  .mp-title { font-size: var(--ga-text-eyebrow); color: var(--ga-ink-2); letter-spacing: var(--ga-eyebrow-tracking); text-transform: uppercase; font-weight: 700; }
   .mp-sub   { font-size: var(--ga-text-meta); color: var(--ga-ink-2); }
 
   .mp-row { display: flex; align-items: center; gap: 8px; }
@@ -381,7 +384,7 @@
   .mp-btn.small { height: var(--ga-control-h-sm); padding: 0 8px; }
 
   .mp-hint { font-size: var(--ga-text-meta); color: var(--ga-ink-2); line-height: 1.45; }
-  .mp-err { font-size: var(--ga-text-meta); color: #f87171; padding: 6px 8px; background: rgba(248, 113, 113, 0.08); border-radius: var(--ga-r-hard); }
+  .mp-err { font-size: var(--ga-text-meta); color: var(--gs-danger, var(--ga-rec, #ff4438)); padding: 6px 8px; background: rgba(248, 113, 113, 0.08); border-radius: var(--ga-r-hard); }
 
   .mp-active {
     display: flex;
@@ -521,6 +524,4 @@
   .mp-bind-del:hover { color: var(--ga-rec); }
 
   .mp-bind-actions { display: flex; gap: 4px; flex-wrap: wrap; }
-  .mp-btn.ghost { background: transparent; color: var(--ga-ink-2); }
-  .mp-btn.ghost:hover:not(:disabled) { color: var(--ga-rec); border-color: color-mix(in srgb, var(--ga-rec) 45%, transparent); }
 </style>

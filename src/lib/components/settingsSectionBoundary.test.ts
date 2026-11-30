@@ -24,6 +24,7 @@ import { join } from 'node:path';
 
 const panel = readFileSync(join(process.cwd(), 'src', 'lib', 'components', 'SettingsPanel.svelte'), 'utf8');
 const reporter = readFileSync(join(process.cwd(), 'src', 'lib', 'utils', 'errorReporter.ts'), 'utf8');
+const aiSection = readFileSync(join(process.cwd(), 'src', 'lib', 'components', 'settings', 'sections', 'AiMcpSection.svelte'), 'utf8');
 
 const keyOpen = panel.indexOf('{#key selectedSection}');
 const boundaryOpen = panel.indexOf('<svelte:boundary onerror={handleSectionError}>');
@@ -49,6 +50,7 @@ describe('settings section error boundary', () => {
 
   it('puts every section inside the boundary', () => {
     const sections = [...panel.matchAll(/\{(?:#if|:else if) selectedSection === '([a-z:-]+)'\}/g)];
+    expect(new Set(sections.map((m) => m[1])).size, 'a section is rendered twice').toBe(sections.length);
     expect(sections.length, 'no section blocks found').toBeGreaterThan(10);
     const outside = sections
       .filter((m) => (m.index ?? 0) < boundaryOpen || (m.index ?? 0) > boundaryClose)
@@ -57,7 +59,7 @@ describe('settings section error boundary', () => {
   });
 
   it('keeps the sidebar outside the boundary so navigation survives a failure', () => {
-    const sidebar = panel.indexOf('{#each SIDEBAR as cat (cat.id)}');
+    const sidebar = panel.indexOf('{#each SIDEBAR as group (group.id)}');
     expect(sidebar).toBeGreaterThan(-1);
     expect(sidebar).toBeLessThan(boundaryOpen);
   });
@@ -101,7 +103,7 @@ describe('settings section error boundary', () => {
   });
 
   it('keys MCP recent calls on something that cannot collide', () => {
-    expect(panel).toContain('as call (call.seq)');
-    expect(panel).not.toContain('as call (call.at)');
+    expect(aiSection).toContain('as call (call.seq)');
+    expect(aiSection).not.toContain('as call (call.at)');
   });
 });

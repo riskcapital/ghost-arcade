@@ -278,7 +278,7 @@ export function manageAddonsOnline(): void {
 export function openAddonsSettings(): void {
   if (typeof window === 'undefined') return;
   window.dispatchEvent(new CustomEvent('open-settings'));
-  setTimeout(() => window.dispatchEvent(new CustomEvent('ga-settings-section', { detail: { section: 'app:addons' } })), 0);
+  setTimeout(() => window.dispatchEvent(new CustomEvent('ga-settings-section', { detail: { section: 'system:addons' } })), 0);
 }
 
 /** For tests: set the status as if the main process had sent it. */

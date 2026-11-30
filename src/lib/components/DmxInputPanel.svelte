@@ -741,7 +741,7 @@
   }
 
   .stats-row .warn b {
-    color: #fbbf24;
+    color: var(--gs-warn, var(--ga-amber, #e0a63a));
   }
 
   .stats-row .source {
@@ -826,8 +826,8 @@
   }
 
   .learn-button.active {
-    border-color: #fbbf24;
-    color: #fbbf24;
+    border-color: var(--gs-warn, var(--ga-amber, #e0a63a));
+    color: var(--gs-warn, var(--ga-amber, #e0a63a));
     background: rgba(251, 191, 36, 0.08);
   }
 
@@ -875,7 +875,7 @@
     height: 8px;
     flex: 0 0 8px;
     border-radius: 50%;
-    background: #fbbf24;
+    background: var(--gs-warn, var(--ga-amber, #e0a63a));
     animation: dmx-pulse 1s ease-in-out infinite;
   }
 

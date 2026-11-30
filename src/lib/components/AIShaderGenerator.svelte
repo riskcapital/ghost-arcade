@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { openSettingsAt } from './settings/sections';
   import { generateWithAI, type GenerationType } from '../api/ai-client';
   import { jsAnimationFromHtml } from '../renderer/jsAnimationPage';
   import type { MediaSource, JSAnimationSource, ISFInputDef } from '../types';
@@ -10,8 +11,9 @@
 
   // Props for editing existing content
   export let editingItem: MediaSource | null = null;
-  // Optional callback to open the Settings panel
-  export let onOpenSettings: (() => void) | null = null;
+  // Opens Settings at AI & MCP. No caller passed this before, so the
+  // Configure button never showed; it now does by default.
+  export let onOpenSettings: (() => void) | null = () => openSettingsAt('automation:ai');
 
   const dispatch = createEventDispatcher<{
     generated: { item: MediaSource; isEdit: boolean };

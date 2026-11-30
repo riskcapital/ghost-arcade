@@ -706,7 +706,7 @@
   } from './lib/stores/nativeRenderer';
   import { startSpoutScanner, stopSpoutScanner } from './lib/stores/spout';
   import { preloadShaderLibrary, populateShaderListForSync } from './lib/preload';
-  import { invoke, isMac, isLinux, isDesktopApp, openExternalUrl } from './lib/bridge';
+  import { invoke, isMac, isLinux, isDesktopApp, openExternalUrl, onElectronEvent } from './lib/bridge';
   import LinuxGpuNotice from './lib/components/LinuxGpuNotice.svelte';
   import {
     DEFAULT_REMOTE_HTTP_PORT,
@@ -2477,6 +2477,8 @@
     // Allow child components (e.g. VJ mode) to open settings via custom event
     const handleOpenSettings = () => { showSettings = true; };
     window.addEventListener('open-settings', handleOpenSettings);
+    // The macOS app menu's Settings item (Cmd+,) arrives over IPC.
+    const stopMenuOpenSettings = onElectronEvent('open-settings', handleOpenSettings);
     // The Timeline's Help menu opens the keyboard sheet.
     const handleOpenShortcuts = () => { showShortcutHelp = true; };
     window.addEventListener('ga-open-shortcuts', handleOpenShortcuts);
@@ -3067,6 +3069,7 @@
       if (typeof stopQuitRequests === 'function') stopQuitRequests();
       window.removeEventListener('hashchange', handleHashChange);
       window.removeEventListener('open-settings', handleOpenSettings);
+      stopMenuOpenSettings?.();
       window.removeEventListener('ga-open-shortcuts', handleOpenShortcuts);
       window.removeEventListener('open-stage3d', handleOpenStage3D);
       window.removeEventListener('ga-open-output-window', handleTourOpenOutput);
