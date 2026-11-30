@@ -171,7 +171,35 @@ export interface DeckPollElement extends DeckElementBase {
   pulse: boolean;
 }
 
-export type DeckElement = DeckTextElement | DeckKpiElement | DeckImageElement | DeckChartElement | DeckLiveElement | DeckPollElement;
+export type DeckShapeType = 'rect' | 'rounded' | 'ellipse' | 'triangle' | 'star' | 'line' | 'arrow';
+/** Which way a line or arrow runs inside its box. */
+export type DeckShapeDirection = 'across' | 'down' | 'diagonal' | 'diagonal-up';
+/** A theme color by name ('accent', 'accent2', 'ink', 'muted'), a #hex, or 'none'. */
+export type DeckPaint = string;
+
+/** Boxes, circles, lines and arrows, for diagrams and emphasis. */
+export interface DeckShapeElement extends DeckElementBase {
+  kind: 'shape';
+  shape: DeckShapeType;
+  fill: DeckPaint;
+  stroke: DeckPaint;
+  /** Outline (or line) thickness, percent of slide height. */
+  strokeWidth: number;
+  /** Corners of a rounded box, percent of slide height. */
+  radius: number;
+  /** 0..1 */
+  opacity: number;
+  /** Lines and arrows. */
+  direction?: DeckShapeDirection;
+  /** An arrow points the other way. */
+  reverse?: boolean;
+  /** Words inside it, centered (styled words allowed). */
+  text?: string;
+  /** Text size, percent of slide height (default 3). */
+  size?: number;
+}
+
+export type DeckElement = DeckTextElement | DeckKpiElement | DeckImageElement | DeckChartElement | DeckLiveElement | DeckPollElement | DeckShapeElement;
 
 /** Typefaces bundled with the app (deckFonts.ts). */
 export type DeckFont = 'sans' | 'satoshi' | 'cabinet' | 'general' | 'switzer' | 'sora' | 'grotesk' | 'outfit' | 'manrope' | 'condensed' | 'mono' | 'serif';

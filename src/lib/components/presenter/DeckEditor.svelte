@@ -19,7 +19,7 @@
   import { choosePictureFile, pictureFileToDataUrl } from '../../presenter/deckImages';
   import { loadDeckFonts } from '../../presenter/deckFonts';
   import { clearDeckThumbs } from '../../presenter/deckThumbs';
-  import { DECK_TRANSITIONS, newDeckId, type DeckElement, type DeckLayoutId, type DeckSlide, type DeckTextRole, type DeckTransition, type PresentationDeck } from '../../presenter/deckTypes';
+  import { DECK_TRANSITIONS, newDeckId, type DeckElement, type DeckLayoutId, type DeckShapeType, type DeckSlide, type DeckTextRole, type DeckTransition, type PresentationDeck } from '../../presenter/deckTypes';
   import { exportDeck, type DeckExportKind } from '../../presenter/deckExportFiles';
   import DeckBackdropPicker from './DeckBackdropPicker.svelte';
   import DeckDesignPanel from './DeckDesignPanel.svelte';
@@ -65,6 +65,16 @@
   let elementTab = $state<'format' | 'animate'>('format');
   let showLayouts = $state(false);
   let showTextMenu = $state(false);
+  let showShapeMenu = $state(false);
+  const SHAPE_KINDS: { shape: DeckShapeType; name: string; icon: string }[] = [
+    { shape: 'rect', name: 'Box', icon: 'M4 6h16v12H4z' },
+    { shape: 'rounded', name: 'Rounded box', icon: 'M8 6h8a4 4 0 0 1 4 4v4a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4v-4a4 4 0 0 1 4-4z' },
+    { shape: 'ellipse', name: 'Circle', icon: 'M12 5a7 7 0 1 0 0 14a7 7 0 1 0 0-14z' },
+    { shape: 'triangle', name: 'Triangle', icon: 'M12 5l8 14H4z' },
+    { shape: 'star', name: 'Star', icon: 'M12 4l2.4 5 5.6.6-4.2 3.8 1.2 5.6L12 16.2 7 19l1.2-5.6L4 9.6 9.6 9z' },
+    { shape: 'line', name: 'Line', icon: 'M4 12h16' },
+    { shape: 'arrow', name: 'Arrow', icon: 'M4 12h15M14 7l5 5-5 5' },
+  ];
   // Export: a web page, a PDF (with or without notes), PowerPoint.
   let showExportMenu = $state(false);
   let exporting = $state(false);
@@ -316,6 +326,22 @@
     const ratio = deck ? deck.aspect.width / deck.aspect.height : 16 / 9;
     place({ id: newDeckId('el'), kind: 'live', layerId: null, label: '', frame: false, rect: { x: 0.55, y: 0.2, w: 0.38, h: Math.min(0.7, 0.38 * ratio * 9 / 16) }, build: 0, entrance: 'fade', duration: 0.5 });
   }
+  function addShape(shape: DeckShapeType) {
+    showShapeMenu = false;
+    const line = shape === 'line' || shape === 'arrow';
+    const ratio = deck ? deck.aspect.width / deck.aspect.height : 16 / 9;
+    // Round shapes start round, whatever the slide's shape.
+    const square = shape === 'ellipse' || shape === 'star' || shape === 'triangle';
+    const w = line ? 0.3 : square ? 0.22 / ratio : 0.3;
+    const h = line ? 0.08 : 0.22;
+    place({
+      id: newDeckId('el'), kind: 'shape', shape,
+      fill: line ? 'none' : 'accent', stroke: line ? 'ink' : 'none', strokeWidth: line ? 0.5 : 0.3,
+      radius: shape === 'rounded' ? 2 : 0, opacity: 1,
+      ...(line ? { direction: 'across' as const } : {}),
+      rect: { x: 0.5 - w / 2, y: 0.5 - h / 2, w, h }, build: 0, entrance: line ? 'wipe' : 'zoom',
+    });
+  }
   function addPoll() {
     place({ id: newDeckId('el'), kind: 'poll', question: 'Which should we build next?', options: ['Faster exports', 'More templates', 'Live captions'], qr: true, pulse: true, rect: { x: 0.08, y: 0.3, w: 0.84, h: 0.58 }, build: 0, entrance: 'rise' });
   }
@@ -411,6 +437,7 @@
     if (event.key === 'Escape') {
       event.stopPropagation();
       if (showTextMenu) showTextMenu = false;
+      else if (showShapeMenu) showShapeMenu = false;
       else if (showExportMenu) showExportMenu = false;
       else if (showRedesign) showRedesign = false;
       else if (showWizard) showWizard = false;
@@ -450,6 +477,17 @@
               <div class="menu-back" role="presentation" onpointerdown={() => (showTextMenu = false)}></div>
               <div class="menu" role="menu">
                 {#each TEXT_KINDS as k}<button role="menuitem" onclick={() => addText(k)}>{k.name}</button>{/each}
+              </div>
+            {/if}
+          </div>
+          <div class="tb-menu">
+            <button class="tb" onclick={() => (showShapeMenu = !showShapeMenu)} class:on={showShapeMenu} title="Boxes, circles, lines and arrows">
+              <svg viewBox="0 0 24 24"><rect x="3" y="4" width="10" height="10" rx="1.5" /><circle cx="16" cy="15" r="5" /></svg><span>Shape</span>
+            </button>
+            {#if showShapeMenu}
+              <div class="menu-back" role="presentation" onpointerdown={() => (showShapeMenu = false)}></div>
+              <div class="menu" role="menu">
+                {#each SHAPE_KINDS as k}<button role="menuitem" class="shape-item" onclick={() => addShape(k.shape)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={k.icon} /></svg>{k.name}</button>{/each}
               </div>
             {/if}
           </div>
@@ -722,6 +760,8 @@
   .tb:disabled { opacity: 0.35; cursor: default; }
   .tb-sep { width: 1px; height: 28px; margin: 0 6px; background: var(--ga-line-2, rgba(245, 236, 222, 0.13)); }
   .tb-menu { position: relative; }
+  .shape-item { display: flex; align-items: center; gap: 8px; }
+  .shape-item svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
   .tb-note { align-self: center; max-width: 260px; color: var(--ga-ink-1, #ada9a2); font-size: var(--ga-text-small, 0.92em); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .menu-back { position: fixed; inset: 0; z-index: 19; }
   .menu {

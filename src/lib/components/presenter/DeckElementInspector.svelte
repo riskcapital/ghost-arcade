@@ -7,6 +7,7 @@
   import { project } from '../../stores/layers';
   import { deckEditorLayerId, liftAboveDeck, liveLayerChoices } from '../../presenter/deckLayer';
   import { markField, markForKey } from '../../presenter/deckRich';
+  import type { DeckShapeType } from '../../presenter/deckTypes';
 
   interface Props {
     deck: PresentationDeck;
@@ -29,7 +30,7 @@
   const CHARTS = [['column', 'Columns'], ['bar', 'Bars'], ['line', 'Line'], ['area', 'Area'], ['donut', 'Donut'], ['progress', 'Progress']];
   const MOTIONS = [['none', 'Still'], ['drift', 'Drift'], ['push-in', 'Push in'], ['pull-out', 'Pull out']];
 
-  const title = $derived(element.kind === 'kpi' ? 'Number' : element.kind === 'image' ? 'Picture' : element.kind === 'chart' ? 'Chart' : element.kind === 'live' ? 'Live' : element.kind === 'poll' ? 'Poll' : 'Text');
+  const title = $derived(element.kind === 'kpi' ? 'Number' : element.kind === 'image' ? 'Picture' : element.kind === 'chart' ? 'Chart' : element.kind === 'live' ? 'Live' : element.kind === 'poll' ? 'Poll' : element.kind === 'shape' ? 'Shape' : 'Text');
   // The layers a live window can show, kept current as layers come and go.
   const liveChoices = $derived.by(() => { void $project.layers; return liveLayerChoices(); });
   const liveMissing = $derived(element.kind === 'live' && !!element.layerId && !liveChoices.some((c) => c.id === (element as { layerId: string }).layerId));
@@ -43,6 +44,35 @@
     onchange();
   }
   const textOnly = $derived(element.kind === 'text' && element.role !== 'bullets');
+
+  // ── Shapes ──
+  const SHAPES: [DeckShapeType, string][] = [['rect', 'Box'], ['rounded', 'Rounded box'], ['ellipse', 'Circle'], ['triangle', 'Triangle'], ['star', 'Star'], ['line', 'Line'], ['arrow', 'Arrow']];
+  const DIRECTIONS = [['across', 'Across'], ['down', 'Down'], ['diagonal', 'Diagonally down'], ['diagonal-up', 'Diagonally up']];
+  const PAINTS = [['accent', 'Accent'], ['accent2', 'Second accent'], ['ink', 'Text color'], ['muted', 'Soft text color'], ['none', 'None']];
+  function paintColor(id: string): string {
+    const t = deck.theme;
+    return id === 'accent' ? t.accent : id === 'accent2' ? t.accent2 : id === 'ink' ? t.ink : id === 'muted' ? t.inkMuted : id;
+  }
+  function swatch(id: string): string {
+    return id === 'none' ? 'background: repeating-linear-gradient(135deg, transparent 0 4px, rgba(255,255,255,.35) 4px 5px)' : `background:${paintColor(id)}`;
+  }
+  function setPaint(which: 'fill' | 'stroke', id: string) {
+    if (element.kind !== 'shape') return;
+    element[which] = id;
+    // An outline chosen with no thickness: give it one.
+    if (which === 'stroke' && id !== 'none' && element.strokeWidth === 0) element.strokeWidth = 0.3;
+    onchange();
+  }
+  function setShape(shape: DeckShapeType) {
+    if (element.kind !== 'shape') return;
+    const wasLine = element.shape === 'line' || element.shape === 'arrow';
+    const isLine = shape === 'line' || shape === 'arrow';
+    element.shape = shape;
+    if (isLine && !wasLine) { element.direction = 'across'; if (element.stroke === 'none') element.stroke = element.fill === 'none' ? 'ink' : element.fill; if (!element.strokeWidth) element.strokeWidth = 0.5; }
+    if (!isLine && wasLine) { delete element.direction; delete element.reverse; if (element.fill === 'none') element.fill = 'accent'; }
+    if (shape === 'rounded' && !element.radius) element.radius = 2;
+    onchange();
+  }
 
   function num(v: string, fallback: number): number {
     const n = Number(v);
@@ -154,6 +184,47 @@
     </label>
     <label class="dk-field"><span>Shade for text</span><input type="range" min="0" max="1" step="0.05" bind:value={element.shade} oninput={onchange} /></label>
     <label class="dk-field"><span>Corners</span><input type="range" min="0" max="8" step="0.2" bind:value={element.radius} oninput={onchange} /></label>
+  {:else if element.kind === 'shape'}
+    <label class="dk-field"><span>Shape</span>
+      <select value={element.shape} onchange={(e) => setShape((e.target as HTMLSelectElement).value as DeckShapeType)}>
+        {#each SHAPES as [id, name]}<option value={id}>{name}</option>{/each}
+      </select>
+    </label>
+    {#if element.shape === 'line' || element.shape === 'arrow'}
+      <label class="dk-field"><span>Runs</span>
+        <select bind:value={element.direction} onchange={onchange}>{#each DIRECTIONS as [id, name]}<option value={id}>{name}</option>{/each}</select>
+      </label>
+      {#if element.shape === 'arrow'}<label class="dk-check"><input type="checkbox" checked={!!element.reverse} onchange={(e) => { if (element.kind === 'shape') { element.reverse = (e.target as HTMLInputElement).checked || undefined; onchange(); } }} /> Point the other way</label>{/if}
+    {:else}
+      <div class="dk-field"><span>Fill</span>
+        <span class="paints">
+          {#each PAINTS as [id, name]}<button class="paint" class:on={element.fill === id} title={name} aria-label={name} style={swatch(id)} onclick={() => setPaint('fill', id)}></button>{/each}
+          <input type="color" title="Another color" aria-label="Another fill color" value={element.fill.startsWith('#') ? element.fill : '#5278ff'} oninput={(e) => setPaint('fill', (e.target as HTMLInputElement).value)} />
+        </span>
+      </div>
+    {/if}
+    <div class="dk-field"><span>{element.shape === 'line' || element.shape === 'arrow' ? 'Color' : 'Outline'}</span>
+      <span class="paints">
+        {#each PAINTS.filter(([id]) => !(id === 'none' && (element.kind === 'shape' && (element.shape === 'line' || element.shape === 'arrow')))) as [id, name]}<button class="paint" class:on={element.stroke === id} title={name} aria-label={name} style={swatch(id)} onclick={() => setPaint('stroke', id)}></button>{/each}
+        <input type="color" title="Another color" aria-label="Another outline color" value={element.stroke.startsWith('#') ? element.stroke : '#ffffff'} oninput={(e) => setPaint('stroke', (e.target as HTMLInputElement).value)} />
+      </span>
+    </div>
+    <label class="dk-field"><span>Thickness</span><input type="range" min="0" max="3" step="0.05" bind:value={element.strokeWidth} oninput={onchange} /></label>
+    {#if element.shape === 'rounded' || element.shape === 'rect'}
+      <label class="dk-field"><span>Corners</span><input type="range" min="0" max="20" step="0.25" bind:value={element.radius} oninput={onchange} /></label>
+    {/if}
+    <label class="dk-field"><span>Opacity</span><input type="range" min="0.05" max="1" step="0.05" bind:value={element.opacity} oninput={onchange} /></label>
+    {#if element.shape !== 'line' && element.shape !== 'arrow'}
+      <label class="dk-stack"><span>Words inside</span>
+        <textarea rows="2" value={element.text ?? ''} placeholder="Optional"
+          oninput={(e) => { if (element.kind === 'shape') { const v = (e.target as HTMLTextAreaElement).value; if (v.trim()) element.text = v; else delete element.text; onchange(); } }}
+          onkeydown={(e) => { const kind = markForKey(e); if (kind && element.kind === 'shape') { e.preventDefault(); element.text = markField(e.currentTarget, kind); onchange(); } }}></textarea>
+      </label>
+      {#if element.text}
+        <label class="dk-field"><span>Text size</span><input type="number" min="1" max="20" step="0.2" value={element.size ?? 3}
+          oninput={(e) => { if (element.kind === 'shape') { element.size = Math.max(1, Math.min(20, num((e.target as HTMLInputElement).value, 3))); onchange(); } }} /></label>
+      {/if}
+    {/if}
   {:else if element.kind === 'poll'}
     <label class="dk-stack"><span>Question</span><input bind:value={element.question} oninput={onchange} maxlength="200" placeholder="Which should we build next?" /></label>
     <label class="dk-stack"><span>Answers, one per line (2 to 6)</span>
@@ -209,7 +280,7 @@
     {/if}
   {/if}
 
-  {#if element.kind !== 'image' && element.kind !== 'chart' && element.kind !== 'live' && element.kind !== 'poll'}
+  {#if element.kind === 'text' || element.kind === 'kpi'}
     <label class="dk-field"><span>Align</span>
       <select bind:value={element.align} onchange={onchange}>{#each ALIGNS as [id, name]}<option value={id}>{name}</option>{/each}</select>
     </label>
@@ -265,5 +336,9 @@
 <style>
   .pic { aspect-ratio: 16 / 9; margin: 0 0 8px; background: #111 center / cover no-repeat; border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13)); border-radius: var(--ga-r-hard, 5px); }
   .table { font-family: var(--ga-font-mono, 'Geist Mono', monospace); font-size: 11.5px; white-space: pre; overflow-x: auto; }
+  .paints { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+  .paint { width: 18px; height: 18px; padding: 0; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 50%; cursor: pointer; }
+  .paint.on { outline: 2px solid var(--ga-icon, #5278ff); outline-offset: 1px; }
+  .paints input[type='color'] { width: 22px; height: 20px; padding: 0; border: none; background: none; cursor: pointer; }
   .danger:hover { color: #ff8a7a !important; border-color: #ff8a7a !important; }
 </style>

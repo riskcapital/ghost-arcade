@@ -21,6 +21,8 @@ import {
   type DeckImageMotion,
   type DeckLayoutId,
   type DeckRect,
+  type DeckShapeDirection,
+  type DeckShapeType,
   type DeckSlide,
   type DeckStage,
   type DeckStageShapeId,
@@ -38,6 +40,12 @@ const ROLES: readonly DeckTextRole[] = ['title', 'subtitle', 'body', 'bullets', 
 const ENTRANCES: readonly DeckEntrance[] = ['none', 'fade', 'rise', 'drop', 'slide-left', 'slide-right', 'zoom', 'blur', 'wipe', 'mask', 'words', 'letters', 'typewriter'];
 const ALIGNS: readonly DeckAlign[] = ['left', 'center', 'right'];
 const CHARTS: readonly DeckChartType[] = ['column', 'bar', 'line', 'area', 'donut', 'progress'];
+const SHAPES: readonly DeckShapeType[] = ['rect', 'rounded', 'ellipse', 'triangle', 'star', 'line', 'arrow'];
+const DIRECTIONS: readonly DeckShapeDirection[] = ['across', 'down', 'diagonal', 'diagonal-up'];
+const PAINT_NAMES = ['none', 'accent', 'accent2', 'ink', 'muted'];
+/** A theme color by name, a #hex, or 'none'. */
+const paint = (v: unknown, fallback: string): string =>
+  typeof v === 'string' && (PAINT_NAMES.includes(v) || /^#[\da-f]{6}$/i.test(v)) ? v.toLowerCase() : fallback;
 const MOTIONS: readonly DeckImageMotion[] = ['none', 'drift', 'push-in', 'pull-out'];
 const STAGE_SHAPES: readonly DeckStageShapeId[] = ['single', 'wall', 'two', 'three', 'wings', 'confidence'];
 
@@ -256,6 +264,24 @@ function element(raw: unknown, problems: string[], where: string, used: Set<stri
       pulse: raw.pulse !== false,
     };
   }
+  if (raw.kind === 'shape') {
+    const shape = pick(raw.shape, SHAPES, 'rect');
+    const lineLike = shape === 'line' || shape === 'arrow';
+    return {
+      ...base,
+      kind: 'shape',
+      shape,
+      fill: paint(raw.fill, lineLike ? 'none' : 'accent'),
+      stroke: paint(raw.stroke, lineLike ? 'ink' : 'none'),
+      strokeWidth: num(raw.strokeWidth, lineLike ? 0.5 : 0.3, 0, 5),
+      radius: num(raw.radius, shape === 'rounded' ? 2 : 0, 0, 50),
+      opacity: num(raw.opacity, 1, 0, 1),
+      ...(lineLike ? { direction: pick(raw.direction, DIRECTIONS, 'across') } : {}),
+      ...(raw.reverse === true ? { reverse: true } : {}),
+      ...(typeof raw.text === 'string' && raw.text.trim() ? { text: str(raw.text, '', 400) } : {}),
+      ...(raw.size === undefined ? {} : { size: num(raw.size, 3, 1, 20) }),
+    };
+  }
   if (raw.kind === 'live') {
     return {
       ...base,
@@ -265,7 +291,7 @@ function element(raw: unknown, problems: string[], where: string, used: Set<stri
       frame: raw.frame === true,
     };
   }
-  if (raw.kind !== 'text') problems.push(`${where}: kind "${String(raw.kind)}" is not text, kpi, image, chart, live or poll; kept as text`);
+  if (raw.kind !== 'text') problems.push(`${where}: kind "${String(raw.kind)}" is not text, kpi, image, chart, live, poll or shape; kept as text`);
   const role = pick(raw.role, ROLES, 'body');
   const size = raw.size === undefined ? undefined : num(raw.size, 4, 1, 40);
   return {

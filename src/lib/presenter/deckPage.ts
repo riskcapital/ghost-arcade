@@ -85,6 +85,8 @@ html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:t
 .r-caption{font-weight:600;letter-spacing:.16em;text-transform:uppercase}
 .grad{-webkit-background-clip:text;background-clip:text;color:transparent!important}
 .rb{font-weight:bolder}.ri{font-style:italic}
+.shape-el svg.shape{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.shape-text{position:relative;margin:auto;padding:0 6%;text-align:center;line-height:1.25;white-space:pre-wrap}
 .grad .rh{-webkit-text-fill-color:currentColor}
 .w{display:inline-block;will-change:transform,opacity,filter}
 .ch{display:inline}
@@ -347,6 +349,71 @@ const PAGE_SCRIPT = String.raw`(function () {
       });
     });
     return parts;
+  }
+
+  // ── Shapes ────────────────────────────────────────────────────────────
+  // Drawn in slide units (the slide is 100 high), so a shape never stretches
+  // and an outline is as thick on a wide box as on a tall one.
+  function paintOf(name) {
+    if (!name || name === 'none') return 'none';
+    if (name === 'accent') return accent;
+    if (name === 'accent2') return accent2;
+    if (name === 'ink') return ink;
+    if (name === 'muted') return muted;
+    return /^#[0-9a-f]{6}$/i.test(name) ? name : 'none';
+  }
+  function lightColor(hex) {
+    var m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || '');
+    if (!m) return false;
+    var l = (0.2126 * parseInt(m[1], 16) + 0.7152 * parseInt(m[2], 16) + 0.0722 * parseInt(m[3], 16)) / 255;
+    return l > 0.62;
+  }
+  function drawShape(node, el, r) {
+    var old = node.querySelector('svg.shape');
+    if (old) old.remove();
+    var W = Math.max(0.01, r.w * aspect * 100), H = Math.max(0.01, r.h * 100);
+    var sw = Math.max(0, +el.strokeWidth || 0);
+    var fill = paintOf(el.fill), stroke = sw > 0 ? paintOf(el.stroke) : 'none';
+    var svg = svgEl('svg', { class: 'shape', viewBox: '0 0 ' + W + ' ' + H, preserveAspectRatio: 'none' });
+    var half = stroke === 'none' ? 0 : sw / 2;
+    var common = { fill: fill, stroke: stroke, 'stroke-width': sw, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' };
+    var kind = el.shape || 'rect';
+    if (kind === 'rect' || kind === 'rounded') {
+      var rad = Math.min(+el.radius || 0, Math.min(W, H) / 2);
+      svgEl('rect', Object.assign({ x: half, y: half, width: Math.max(0, W - sw * (half ? 1 : 0)), height: Math.max(0, H - sw * (half ? 1 : 0)), rx: rad, ry: rad }, common), svg);
+    } else if (kind === 'ellipse') {
+      svgEl('ellipse', Object.assign({ cx: W / 2, cy: H / 2, rx: Math.max(0, W / 2 - half), ry: Math.max(0, H / 2 - half) }, common), svg);
+    } else if (kind === 'triangle') {
+      svgEl('polygon', Object.assign({ points: [W / 2, half, W - half, H - half, half, H - half].join(' ') }, common), svg);
+    } else if (kind === 'star') {
+      var pts = [];
+      for (var k = 0; k < 10; k++) {
+        var a = -Math.PI / 2 + k * Math.PI / 5, rr = k % 2 ? 0.4 : 1;
+        pts.push(W / 2 + Math.cos(a) * (W / 2 - half) * rr, H / 2 + 0.05 * H + Math.sin(a) * (H / 2 - half) * rr);
+      }
+      svgEl('polygon', Object.assign({ points: pts.join(' ') }, common), svg);
+    } else {
+      // A line or an arrow, along its box.
+      var line = paintOf(el.stroke === 'none' ? 'ink' : el.stroke);
+      var t = Math.max(0.1, sw || 0.5);
+      var dir = el.direction || 'across';
+      var x1 = t, y1 = H / 2, x2 = W - t, y2 = H / 2;
+      if (dir === 'down') { x1 = W / 2; y1 = t; x2 = W / 2; y2 = H - t; }
+      else if (dir === 'diagonal') { x1 = t; y1 = t; x2 = W - t; y2 = H - t; }
+      else if (dir === 'diagonal-up') { x1 = t; y1 = H - t; x2 = W - t; y2 = t; }
+      if (el.reverse) { var tx = x1, ty = y1; x1 = x2; y1 = y2; x2 = tx; y2 = ty; }
+      var len = Math.hypot(x2 - x1, y2 - y1) || 1;
+      var ux = (x2 - x1) / len, uy = (y2 - y1) / len;
+      var head = kind === 'arrow' ? Math.min(len * 0.45, Math.max(t * 3.4, 2.2)) : 0;
+      var stroke2 = { stroke: line, 'stroke-width': t, 'stroke-linecap': 'round', fill: 'none' };
+      svgEl('line', Object.assign({ x1: x1, y1: y1, x2: x2 - ux * head * 0.6, y2: y2 - uy * head * 0.6, 'data-draw': '1' }, stroke2), svg);
+      if (head) {
+        var bx = x2 - ux * head, by = y2 - uy * head, px = -uy * head * 0.55, py = ux * head * 0.55;
+        svgEl('polygon', { points: [x2, y2, bx + px, by + py, bx - px, by - py].join(' '), fill: line, stroke: line, 'stroke-width': t * 0.5, 'stroke-linejoin': 'round' }, svg);
+      }
+    }
+    svg.style.opacity = el.opacity == null ? 1 : el.opacity;
+    node.insertBefore(svg, node.firstChild);
   }
 
   // ── Charts ────────────────────────────────────────────────────────────
@@ -689,6 +756,22 @@ const PAGE_SCRIPT = String.raw`(function () {
         media.push({ pic: pic, motion: el.motion || 'none' });
         if (base.entrance === 'words' || base.entrance === 'letters' || base.entrance === 'typewriter') base.entrance = 'zoom';
         items.push(base);
+      } else if (el.kind === 'shape') {
+        node.className = 'el shape-el';
+        node.__shape = el;
+        drawShape(node, el, r);
+        if (el.text) {
+          var label = document.createElement('div');
+          label.className = 'shape-text';
+          label.style.fontSize = 'calc(var(--u) * ' + (el.size || 3) + ')';
+          label.style.fontFamily = FONTS[theme.bodyFont] || FONTS.sans;
+          var f = paintOf(el.fill);
+          label.style.color = f === 'none' ? ink : lightColor(f) ? '#111111' : '#ffffff';
+          appendRich(label, el.text);
+          node.appendChild(label);
+        }
+        if (base.entrance === 'words' || base.entrance === 'letters' || base.entrance === 'typewriter') base.entrance = 'zoom';
+        items.push(base);
       } else if (el.kind === 'poll') {
         node.className = 'el';
         node.style.fontFamily = FONTS[theme.bodyFont] || FONTS.sans;
@@ -960,6 +1043,7 @@ const PAGE_SCRIPT = String.raw`(function () {
       if (node && r) {
         node.style.left = (r.x * 100) + '%'; node.style.top = (r.y * 100) + '%';
         node.style.width = (r.w * 100) + '%'; node.style.height = (r.h * 100) + '%';
+        if (node.__shape) drawShape(node, node.__shape, r);
       }
     }
     if ('ghostDeckHide' in data) {

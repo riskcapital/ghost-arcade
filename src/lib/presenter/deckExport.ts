@@ -134,6 +134,11 @@ export async function deckPowerPoint(deck: PresentationDeck, options: PowerPoint
   const body = PPT_FONTS[t.bodyFont] ?? 'Aptos';
   // Percent of slide height to points.
   const pt = (percent: number) => Math.max(6, Math.round((percent / 100) * H * 72 * 10) / 10);
+  // Styled words become runs of their own.
+  const runsOf = (text: string, base: Record<string, unknown>) => richRuns(text).map((r) => ({
+    text: r.text,
+    options: { ...base, ...(r.bold ? { bold: true } : {}), ...(r.italic ? { italic: true } : {}), ...(r.highlight ? { color: accent } : {}) } as Record<string, unknown>,
+  }));
 
   deck.slides.forEach((slide, i) => {
     const s = pptx.addSlide();
@@ -156,11 +161,6 @@ export async function deckPowerPoint(deck: PresentationDeck, options: PowerPoint
       const display_ = el.role === 'title' || el.role === 'quote';
       const color = el.role === 'caption' ? accent : el.role === 'subtitle' ? muted : ink;
       const common = { ...box(el), fontFace: display_ ? display : body, fontSize: size, color, align: el.align, valign: el.role === 'title' && (el.rect.h > 0.3) ? 'middle' : 'top', margin: 0, fit: 'none' } as const;
-      // Styled words become runs of their own.
-      const runsOf = (text: string, base: Record<string, unknown>) => richRuns(text).map((r) => ({
-        text: r.text,
-        options: { ...base, ...(r.bold ? { bold: true } : {}), ...(r.italic ? { italic: true } : {}), ...(r.highlight ? { color: accent } : {}) } as Record<string, unknown>,
-      }));
       if (el.role === 'bullets') {
         const lines = el.text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
         s.addText(lines.flatMap((line) => {
@@ -209,6 +209,38 @@ export async function deckPowerPoint(deck: PresentationDeck, options: PowerPoint
         valGridLine: { style: 'none' },
         holeSize: 62,
       });
+    } else if (el.kind === 'shape') {
+      const paint = (name: string) => name === 'none' ? null : name === 'accent' ? accent : name === 'accent2' ? accent2 : name === 'ink' ? ink : name === 'muted' ? muted : hex(name, accent);
+      const fill = paint(el.fill);
+      const stroke = paint(el.stroke);
+      const transparency = Math.round((1 - el.opacity) * 100);
+      const ptW = (el.strokeWidth * H * 72) / 100; // percent of slide height, in points
+      const line = el.shape === 'line' || el.shape === 'arrow';
+      if (line) {
+        const b = box(el);
+        const dir = el.direction ?? 'across';
+        const geo = dir === 'down' ? { x: b.x + b.w / 2, y: b.y, w: 0, h: b.h } : dir === 'across' ? { x: b.x, y: b.y + b.h / 2, w: b.w, h: 0 } : b;
+        s.addShape(pptx.ShapeType.line, {
+          ...geo,
+          ...(dir === 'diagonal-up' ? { flipV: true } : {}),
+          line: { color: stroke ?? ink, width: Math.max(0.5, ptW), transparency, ...(el.shape === 'arrow' ? (el.reverse ? { beginArrowType: 'triangle' } : { endArrowType: 'triangle' }) : {}) },
+        });
+      } else {
+        const type = { rect: pptx.ShapeType.rect, rounded: pptx.ShapeType.roundRect, ellipse: pptx.ShapeType.ellipse, triangle: pptx.ShapeType.triangle, star: pptx.ShapeType.star5 }[el.shape as 'rect'];
+        const b = box(el);
+        const opts = {
+          ...b,
+          fill: fill ? { color: fill, transparency } : { type: 'none' },
+          line: stroke && el.strokeWidth > 0 ? { color: stroke, width: Math.max(0.25, ptW), transparency } : { type: 'none' },
+          ...(el.shape === 'rounded' ? { rectRadius: Math.min(0.5, (el.radius * H) / 100 / Math.max(0.01, Math.min(b.w, b.h))) } : {}),
+        };
+        if (el.text) {
+          const light = fill ? parseInt(fill.slice(0, 2), 16) * 0.2126 + parseInt(fill.slice(2, 4), 16) * 0.7152 + parseInt(fill.slice(4, 6), 16) * 0.0722 > 158 : false;
+          s.addText(runsOf(el.text, {}), { ...opts, shape: type, fontFace: body, fontSize: pt(el.size ?? 3), color: fill ? (light ? '111111' : 'FFFFFF') : ink, align: 'center', valign: 'middle', margin: 4 });
+        } else {
+          s.addShape(type, opts);
+        }
+      }
     }
     // Live windows: nothing to show outside Ghost Arcade.
   }
