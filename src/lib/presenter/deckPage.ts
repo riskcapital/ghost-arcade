@@ -1611,7 +1611,7 @@ export function deckForPage(deck: PresentationDeck): PresentationDeck {
 /** Where a slide page plays a video file from (the app's ghost-asset address). */
 export function deckVideoUrl(path: string): string {
   if (!path) return '';
-  if (/^(https?|ghost-asset|blob):/i.test(path)) return path;
+  if (/^(https?|ghost-asset|blob):/i.test(path) || /^data:video\//i.test(path)) return path;
   let p = path.replace(/\\/g, '/');
   if (!p.startsWith('/')) p = '/' + p;
   return 'ghost-asset://localhost' + p.split('/').map((part) => encodeURIComponent(part).replace(/%3A/gi, ':')).join('/');

@@ -37,3 +37,14 @@ describe('videos on slides', () => {
     expect(strFromU8(files['ppt/slides/slide1.xml'])).toContain('Video: Missing.mov');
   });
 });
+
+describe('videos in the web page', () => {
+  it('go inside the page when given, and play from there', async () => {
+    const { deckWebPage } = await import('./deckExport');
+    const { deck } = normalizeDeck({ slides: [{ elements: [video({ id: 'v1' }), video({ id: 'v2' })] }] });
+    const page = deckWebPage(deck, new Map([['v1', 'data:video/mp4;base64,AAAA']]));
+    expect(page).toContain('data:video/mp4;base64,AAAA');
+    // The other still points at the file (it says so if it can't be found).
+    expect(page).toContain('ghost-asset://localhost/C:/Users/me/Videos/Launch%20day%20%232.mp4');
+  });
+});

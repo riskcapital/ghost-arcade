@@ -66,6 +66,8 @@ async function save(name: string, kind: DeckExportKind, content: string | Uint8A
 
 /** The deck's videos, read for a PowerPoint file. Very large ones are left as their name. */
 const VIDEO_LIMIT = 300 * 1024 * 1024;
+/** All the videos in one web page, as text (base64 is a third bigger than the files). */
+const WEB_VIDEO_LIMIT = 200 * 1024 * 1024;
 async function officeVideos(deck: PresentationDeck): Promise<Map<string, { data: string; extn: string }>> {
   const out = new Map<string, { data: string; extn: string }>();
   for (const s of deck.slides) for (const e of s.elements) {
@@ -94,7 +96,18 @@ async function officeVideos(deck: PresentationDeck): Promise<Map<string, { data:
 /** Make and save one export of a deck. */
 export async function exportDeck(deck: PresentationDeck, kind: DeckExportKind): Promise<'saved' | 'canceled'> {
   const name = fileName(deck, kind);
-  if (kind === 'html') return save(name, kind, deckWebPage(deck));
+  if (kind === 'html') {
+    // Videos go inside the page, up to a size a browser opens comfortably.
+    const read = await officeVideos(deck);
+    const videos = new Map<string, string>();
+    let size = 0;
+    for (const [id, v] of read) {
+      if (size + v.data.length > WEB_VIDEO_LIMIT) continue;
+      size += v.data.length;
+      videos.set(id, `data:${v.data}`);
+    }
+    return save(name, kind, deckWebPage(deck, videos));
+  }
   if (kind === 'pptx') {
     const stills = deck.slides.map((_s, i) => slideBackdropStillAt(deck, i, 1920));
     const pictures = new Map<string, string>();

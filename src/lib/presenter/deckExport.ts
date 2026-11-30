@@ -30,7 +30,11 @@ function escapeHtml(s: string): string {
 }
 
 /** The deck as one .html file that plays anywhere. */
-export function deckWebPage(deck: PresentationDeck): string {
+/**
+ * The deck as one web page. `videos` (by element id, as data: URLs) go
+ * inside the page, so they play wherever it is opened.
+ */
+export function deckWebPage(deck: PresentationDeck, videos?: Map<string, string>): string {
   const steps = deckSteps(deck).map((s) => [s.slide, s.build]);
   const nav = `<script>(function () {
   var S = ${scriptJson(steps)}, i = 0, overview = false;
@@ -47,7 +51,10 @@ export function deckWebPage(deck: PresentationDeck): string {
   addEventListener('click', function () { go(i + 1); });
   document.documentElement.style.background = '#000';
 })();</script>`;
-  const page = buildDeckPage(deck);
+  const withVideos = videos?.size
+    ? { ...deck, slides: deck.slides.map((s) => ({ ...s, elements: s.elements.map((e) => (e.kind === 'video' && videos.has(e.id) ? { ...e, src: videos.get(e.id)! } : e)) })) }
+    : deck;
+  const page = buildDeckPage(withVideos);
   const titled = page.includes('<title>') ? page : page.replace('<head>', `<head><title>${escapeHtml(deck.name)}</title>`);
   return titled.includes('</body>') ? titled.replace('</body>', `${nav}</body>`) : titled + nav;
 }
