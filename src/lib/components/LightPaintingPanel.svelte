@@ -413,7 +413,9 @@
     // Cap point count to bound memory (higher limit to preserve smooth curves)
     finalPoints = resamplePoints(finalPoints, 800);
 
-    project.addLightPaintingStroke(layerId, { id: generateUUID(), points: finalPoints, brush: { ...currentBrush }, duration: performance.now() - strokeStartTime, visible: true, locked: false, drawMode: 'freehand' });
+    const strokeId = generateUUID();
+    project.addLightPaintingStroke(layerId, { id: strokeId, points: finalPoints, brush: { ...currentBrush }, duration: performance.now() - strokeStartTime, visible: true, locked: false, drawMode: 'freehand' });
+    editNewStroke(strokeId);
     project.updateLightPaintingContent(layerId, { isRecording: false, livePreviewStroke: null });
     isDrawing = false; currentStrokePoints = []; livePreviewPoints = []; lastSmoothedPoint = null;
   }
@@ -421,6 +423,8 @@
   function handlePenClick(e: PointerEvent) {
     if (drawMode !== 'pen' || !layer || !content || e.button !== 0) return;
     e.preventDefault(); e.stopPropagation();
+    // A new path starts: brush changes now belong to it, not the last stroke.
+    if (penPoints.length === 0 && isEditingStroke && !isPathEditMode) deselectStroke();
     penPoints = [...penPoints, { x: getCanvasCoords(e).x, y: getCanvasCoords(e).y, handleIn: null, handleOut: null }];
     isDraggingHandle = true;
   }
@@ -438,7 +442,9 @@
     if (!layerId || penPoints.length < 2) { penPoints = []; penPreviewPoint = null; return; }
     const pts = penPointsToStrokePoints(penPoints);
     if (pts.length < 2) { penPoints = []; penPreviewPoint = null; return; }
-    project.addLightPaintingStroke(layerId, { id: generateUUID(), points: pts, brush: { ...currentBrush }, duration: Math.max(pts[pts.length - 1].timestamp, 500), visible: true, locked: false, drawMode: 'pen', penPoints: [...penPoints] });
+    const strokeId = generateUUID();
+    project.addLightPaintingStroke(layerId, { id: strokeId, points: pts, brush: { ...currentBrush }, duration: Math.max(pts[pts.length - 1].timestamp, 500), visible: true, locked: false, drawMode: 'pen', penPoints: [...penPoints] });
+    editNewStroke(strokeId);
     penPoints = []; penPreviewPoint = null;
   }
 
@@ -446,8 +452,11 @@
   $: selectedStrokeId = content?.selectedStrokeId ?? null;
   $: selectedStroke = content?.strokes.find(s => s.id === selectedStrokeId) ?? null;
 
-  // Track whether we're editing vs drawing (to avoid pushing brush changes during draw)
-  let isEditingStroke = false;
+  // Brush changes go to the selected stroke. This follows the selection in
+  // the project store rather than a local flag: the canvas overlay and the
+  // sidebar are separate instances of this panel, and the overlay is the
+  // one that draws while the sidebar holds the colour and brush controls.
+  $: isEditingStroke = !!selectedStroke;
 
   function selectStroke(strokeId: string | null) {
     if (!layerId) return;
@@ -456,21 +465,27 @@
       const stroke = content?.strokes.find(s => s.id === strokeId);
       if (stroke) {
         // Load the stroke's brush into the panel
-        isEditingStroke = true;
         _sharedBrush.set({ ...stroke.brush });
         // Switch to brush tab so user can see/edit settings
         activeSection = 'brush';
       }
     } else {
-      isEditingStroke = false;
       // Exiting selection also exits path-edit mode.
       isPathEditMode = false;
     }
   }
 
+  // A stroke just drawn is the one being edited: colour and brush changes
+  // go straight to it, with no trip to the Strokes tab to select it. The
+  // panel's brush is already the stroke's, so nothing needs loading; the
+  // next stroke drawn takes over.
+  function editNewStroke(strokeId: string) {
+    if (!layerId) return;
+    project.updateLightPaintingContent(layerId, { selectedStrokeId: strokeId });
+  }
+
   function deselectStroke() {
     selectStroke(null);
-    isEditingStroke = false;
     isPathEditMode = false;
   }
 

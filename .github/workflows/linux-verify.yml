@@ -213,10 +213,8 @@ jobs:
         id: cargo
         continue-on-error: true
         run: xvfb-run -a cargo test --release --manifest-path native-renderer/Cargo.toml
-      - name: Preview/output golden
-        id: golden
-        continue-on-error: true
-        run: xvfb-run -a node scripts/native-preview-output-golden.mjs
+      # No preview/output golden here: it needs the shared output texture,
+      # which Linux does not export, so the script only prints that it skipped.
       - name: Render core smoke
         id: smoke
         continue-on-error: true
@@ -233,10 +231,10 @@ jobs:
           {
             echo "## Picture slots (${{ matrix.source_frames }})"
             echo '```'; cat picture-slots-mode.txt 2>/dev/null || echo "no mode probe output"; echo '```'
-            echo "mode probe: ${{ steps.mode.outcome }}, cargo test: ${{ steps.cargo.outcome }}, golden: ${{ steps.golden.outcome }}, smoke: ${{ steps.smoke.outcome }}, video: ${{ steps.video.outcome }}"
+            echo "mode probe: ${{ steps.mode.outcome }}, cargo test: ${{ steps.cargo.outcome }}, smoke: ${{ steps.smoke.outcome }}, video: ${{ steps.video.outcome }}"
           } >> "$GITHUB_STEP_SUMMARY"
           test "${{ steps.mode.outcome }}" = "success" && test "${{ steps.cargo.outcome }}" = "success" \
-            && test "${{ steps.golden.outcome }}" = "success" && test "${{ steps.smoke.outcome }}" = "success" \
+            && test "${{ steps.smoke.outcome }}" = "success" \
             && test "${{ steps.video.outcome }}" = "success"
 
   # ── Raster compositor against the legacy one ────────────────────────────

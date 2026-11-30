@@ -35,7 +35,7 @@ const REF_FIELDS = ['_assetRef', '_textureAssetRef', '_sourceAssetRef', 'assetRe
 const MEDIA_FIELDS = ['src', 'mediaSrc', 'modelData', 'filePath', 'texturePath', 'sourceUrl', 'assetUrl', 'url', 'thumbnail'];
 const PERSIST_LIMIT = 20000;
 
-function createPathGrants({ assetDirs = [], storePath = null, platform = process.platform } = {}) {
+function createPathGrants({ assetDirs = [], storePath = null, protectedPaths = [], platform = process.platform } = {}) {
   const pathApi = platform === 'win32' ? path.win32 : path.posix;
   const caseless = platform === 'win32';
 
@@ -48,12 +48,23 @@ function createPathGrants({ assetDirs = [], storePath = null, platform = process
     const resolved = pathApi.normalize(value).replace(/[\\/]+$/, '') || pathApi.sep;
     return caseless ? resolved.toLowerCase() : resolved;
   }
+  /** canon(), refusing the fenced paths. */
+  function grantable(value) {
+    const key = canon(value);
+    return key && !isFenced(key) ? key : null;
+  }
   function isInside(dir, target) {
     if (target === dir) return true;
     return target.startsWith(dir.endsWith(pathApi.sep) ? dir : dir + pathApi.sep);
   }
 
   const fixedDirs = assetDirs.map(canon).filter(Boolean);
+  // The app's own keys, licence, updates and this store: never readable or
+  // writable through a grant, whatever a project or the renderer names.
+  const fencedPaths = [...protectedPaths, storePath].map(canon).filter(Boolean);
+  function isFenced(key) {
+    return fencedPaths.some(fenced => isInside(fenced, key));
+  }
   const writeFiles = new Set();
   const writeDirs = new Set();
   const readFiles = new Set();
@@ -126,7 +137,7 @@ function createPathGrants({ assetDirs = [], storePath = null, platform = process
 
   /** A file the user picked, dropped, or opened: readable from now on. */
   function allowRead(value) {
-    const key = canon(value);
+    const key = grantable(value);
     if (!key) return false;
     remember(persistedReads, key);
     rememberModelFolder(key);
@@ -134,14 +145,14 @@ function createPathGrants({ assetDirs = [], storePath = null, platform = process
   }
   /** A folder the user picked to read from (an image sequence). */
   function allowReadDir(value) {
-    const key = canon(value);
+    const key = grantable(value);
     if (!key) return false;
     readDirs.add(key);
     return true;
   }
   /** A file the user named in a save dialog. Project files stay writable across launches. */
   function allowWriteFile(value) {
-    const key = canon(value);
+    const key = grantable(value);
     if (!key) return false;
     if (isProjectFile(key)) remember(projectFiles, key);
     else writeFiles.add(key);
@@ -149,14 +160,14 @@ function createPathGrants({ assetDirs = [], storePath = null, platform = process
   }
   /** A folder the user picked to export into, or a temp folder the main process made. */
   function allowWriteDir(value) {
-    const key = canon(value);
+    const key = grantable(value);
     if (!key) return false;
     writeDirs.add(key);
     return true;
   }
 
   function canWrite(value) {
-    const key = canon(value);
+    const key = grantable(value);
     if (!key) return false;
     if (writeFiles.has(key) || projectFiles.has(key)) return true;
     for (const dir of fixedDirs) if (isInside(dir, key)) return true;
@@ -164,7 +175,7 @@ function createPathGrants({ assetDirs = [], storePath = null, platform = process
     return false;
   }
   function canRead(value) {
-    const key = canon(value);
+    const key = grantable(value);
     if (!key) return false;
     if (readFiles.has(key) || persistedReads.has(key)) return true;
     for (const dir of readDirs) if (isInside(dir, key)) return true;
@@ -189,7 +200,7 @@ function createPathGrants({ assetDirs = [], storePath = null, platform = process
       if (!projectDir) return null;
       candidate = pathApi.join(projectDir, candidate);
     }
-    const key = canon(candidate);
+    const key = grantable(candidate);
     if (!key || !MEDIA_EXTENSIONS.has(pathApi.extname(key).toLowerCase())) return null;
     return key;
   }
@@ -227,7 +238,7 @@ function createPathGrants({ assetDirs = [], storePath = null, platform = process
    * `content` is the file's text, or its already parsed data.
    */
   function registerProjectFile(value, content) {
-    const key = canon(value);
+    const key = grantable(value);
     if (!key || !isProjectFile(key)) return false;
     remember(projectFiles, key);
     try {
@@ -240,7 +251,7 @@ function createPathGrants({ assetDirs = [], storePath = null, platform = process
   }
   /** A path from preload's getPathForFile: a file the user picked or dropped. */
   function registerPickedFile(value) {
-    const key = canon(value);
+    const key = grantable(value);
     if (!key) return false;
     remember(persistedReads, key);
     rememberModelFolder(key);

@@ -47,7 +47,7 @@ suite('Live capture in the render core', () => {
       await rpc.send('start', { config });
       const caps = await rpc.send('capabilities');
       expect(caps.implemented_methods).toEqual(expect.arrayContaining(['live_capture_start', 'live_capture_stop', 'live_capture_state', 'live_capture_list_cameras']));
-      expect(caps.native_features?.native_live_capture ?? true).toBe(true);
+      expect(caps.features?.native_live_capture).toBe(true);
       expect(Array.isArray(await rpc.send('live_capture_list_cameras'))).toBe(true);
       await expect(rpc.send('live_capture_start', { kind: 'screen', source_id: 'screen:1:0' })).rejects.toThrow(/session_id/);
       await expect(rpc.send('live_capture_start', { session_id: 's', kind: 'microphone' })).rejects.toThrow(/unknown kind/);

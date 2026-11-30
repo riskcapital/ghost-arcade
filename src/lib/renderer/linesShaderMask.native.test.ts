@@ -1,0 +1,186 @@
+/**
+ * Lines Shader Mask on the native core: the lines become windows onto
+ * another layer's picture, upright, keeping their own shape.
+ */
+import { spawn } from 'node:child_process';
+import { describe, expect, it } from 'vitest';
+// @ts-expect-error The Electron side is plain ESM JavaScript.
+import { encodeCoreRequest } from '../../../electron/core-ipc-frames.js';
+import { gpuTestPlatform, rpcDeadlineScale } from './nativeHardwareTestPlatform';
+import {
+  createDefaultLinesContent,
+  createDefaultPointClickLine,
+  createLineElement,
+  type LineElement,
+  type LinesContent,
+} from '../lines/types';
+import { LINES_NATIVE_SHADER_ID, LINES_NATIVE_WGSL, buildLinesNativeComputeGraph, linesShaderMaskLayerId } from './linesNative';
+
+const PROBE_SHADER_ID = 'lines-mask-test/probe';
+const W = 320;
+const H = 180;
+
+const PROBE_WGSL = /* wgsl */`
+struct ProbeUniforms { width: u32, height: u32, pixel_count: u32, _pad0: u32 }
+@group(0) @binding(0) var<storage, read_write> output_words: array<u32>;
+@group(0) @binding(1) var<uniform> probe: ProbeUniforms;
+@group(0) @binding(2) var source_tex: texture_2d<f32>;
+@group(0) @binding(3) var source_sampler: sampler;
+fn pack_channel(v: f32) -> u32 { return u32(round(clamp(v, 0.0, 1.0) * 255.0)); }
+@compute @workgroup_size(64)
+fn cs_probe(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let i = gid.x;
+  if (i >= probe.pixel_count) { return; }
+  let uv = (vec2<f32>(f32(i % probe.width), f32(i / probe.width)) + vec2<f32>(0.5))
+    / vec2<f32>(f32(probe.width), f32(probe.height));
+  let c = textureSampleLevel(source_tex, source_sampler, uv, 0.0);
+  output_words[i] = pack_channel(c.r) | (pack_channel(c.g) << 8u) | (pack_channel(c.b) << 16u) | (pack_channel(c.a) << 24u);
+}
+`;
+
+type Rpc = { send(method: string, params?: Record<string, unknown>, timeoutMs?: number): Promise<any>; close(): Promise<void> };
+
+function createRpc(): Rpc {
+  const child = spawn(gpuTestPlatform.binary, [], { stdio: ['pipe', 'pipe', 'pipe'] });
+  let nextId = 1;
+  let stdout = '';
+  let stderr = '';
+  const pending = new Map<number, { resolve(v: unknown): void; reject(e: Error): void; timer: ReturnType<typeof setTimeout> }>();
+  child.stdout!.setEncoding('utf8');
+  child.stdout!.on('data', (chunk: string) => {
+    stdout += chunk;
+    let nl = stdout.indexOf('\n');
+    while (nl >= 0) {
+      const line = stdout.slice(0, nl).trim();
+      stdout = stdout.slice(nl + 1);
+      if (line) {
+        const msg = JSON.parse(line) as { id?: number; ok?: boolean; result?: unknown; error?: string };
+        const wait = typeof msg.id === 'number' ? pending.get(msg.id) : undefined;
+        if (wait) {
+          clearTimeout(wait.timer);
+          pending.delete(msg.id!);
+          if (msg.ok) wait.resolve(msg.result); else wait.reject(new Error(msg.error || 'rpc failed'));
+        }
+      }
+      nl = stdout.indexOf('\n');
+    }
+  });
+  child.stderr!.setEncoding('utf8');
+  child.stderr!.on('data', (chunk: string) => { stderr += chunk; });
+  const send: Rpc['send'] = (method, params = {}, timeoutMs = 8000) => new Promise((resolve, reject) => {
+    const id = nextId++;
+    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`native core timed out on ${method}: ${stderr.trim()}`)); }, timeoutMs * rpcDeadlineScale);
+    pending.set(id, { resolve, reject, timer });
+    child.stdin!.write(encodeCoreRequest({ id, method, params }).payload);
+  });
+  return { send, async close() { try { await send('shutdown', {}, 1000); } catch { /* gone */ } child.kill(); } };
+}
+
+const FULLSCREEN_CORNERS = {
+  topLeft: { x: 0, y: 1 },
+  topRight: { x: 1, y: 1 },
+  bottomRight: { x: 1, y: 0 },
+  bottomLeft: { x: 0, y: 0 },
+};
+
+function hline(id: string, y: number): LineElement {
+  const element = createLineElement(createDefaultPointClickLine([{ x: 0.05, y }, { x: 0.95, y }]));
+  element.id = id;
+  element.blendMode = 'normal';
+  element.stroke = { type: 'solid', color: [1, 1, 1, 1], width: 12, cap: 'round', join: 'round' };
+  return element;
+}
+
+describe('Lines Shader Mask', () => {
+  it('finds the layer whose source the panel picked', () => {
+    const lines = { id: 'l', linesContent: { sharedShaderMode: true, sharedShaderSourceId: 'clip.mp4' } };
+    const layers = [lines as any, { id: 'a', source: { src: 'other.mp4' } }, { id: 'b', source: { src: 'clip.mp4' } }];
+    expect(linesShaderMaskLayerId(lines, layers)).toBe('b');
+    expect(linesShaderMaskLayerId({ ...lines, linesContent: { ...lines.linesContent, sharedShaderMode: false } }, layers)).toBeNull();
+    expect(linesShaderMaskLayerId({ ...lines, linesContent: { sharedShaderMode: true, sharedShaderSourceId: 'gone' } }, layers)).toBeNull();
+    expect(linesShaderMaskLayerId(lines, [{ id: 'l', source: { src: 'clip.mp4' } }])).toBeNull();
+  });
+
+  const itIfCore = gpuTestPlatform.runnable ? it : it.skip;
+
+  itIfCore('shows the masked layer through the lines, upright', async () => {
+    const rpc = createRpc();
+    let frame = 0;
+    try {
+      await rpc.send('start', { config: { backend: gpuTestPlatform.rendererBackend, width: W, height: H, target_fps: 30 } }, 12000);
+      const maskLayer = 'mask-source';
+      await rpc.send('submit_commands', {
+        commands: [
+          { type: 'precompile_shader', shader_id: LINES_NATIVE_SHADER_ID, stage: 'render', entry: 'fs_lines', source: LINES_NATIVE_WGSL },
+          { type: 'precompile_shader', shader_id: PROBE_SHADER_ID, stage: 'compute', entry: 'cs_probe', source: PROBE_WGSL },
+          // Red in the top half of the picture, blue in the bottom half.
+          { type: 'precompile_shader', shader_id: 'lines-mask-test/split', stage: 'pixel', entry: 'main',
+            source: '/*{"ISFVSN":"2","INPUTS":[]}*/ void main() { vec2 uv = isf_FragNormCoord; gl_FragColor = uv.y > 0.5 ? vec4(1.0, 0.0, 0.0, 1.0) : vec4(0.0, 0.0, 1.0, 1.0); }' },
+          { type: 'upsert_layer', layer_id: maskLayer, z_index: 0, blend_mode: 'normal', opacity: 1, corners: FULLSCREEN_CORNERS },
+          { type: 'set_layer_visibility', layer_id: maskLayer, visible: true },
+          { type: 'bind_isf_shader', layer_id: maskLayer, shader_id: 'lines-mask-test/split' },
+          { type: 'render_isf_to_layer', layer_id: maskLayer },
+        ],
+      }, 15000);
+      await rpc.send('submit_commands', { commands: [{ type: 'render_isf_to_layer', layer_id: maskLayer }, { type: 'present' }] }, 15000);
+
+      const render = async (content: LinesContent, maskLayerId: string | null): Promise<Uint8Array> => {
+        frame += 1;
+        const sourceId = 'lines-mask-test';
+        const graph = buildLinesNativeComputeGraph({ sourceId, content, width: W, height: H, time: 1, frameDelta: 1 / 30, frameIndex: frame, maskLayerId });
+        await rpc.send('compute_graph', graph.config as Record<string, unknown>, 15000);
+        const pixels = W * H;
+        const out = 'lines-mask-test:probe';
+        const result = await rpc.send('compute_graph', {
+          buffers: [
+            { id: out, kind: 'storage', byte_length: pixels * 4 },
+            { id: `${out}:u`, kind: 'uniform', byte_length: 16, initial_u32: [W, H, pixels, 0] },
+          ],
+          passes: [{
+            name: 'lines-mask-probe', shader_id: PROBE_SHADER_ID, entry: 'cs_probe',
+            dispatch: [Math.ceil(pixels / 64), 1, 1],
+            bindings: [
+              { binding: 0, resource: out, kind: 'storage' },
+              { binding: 1, resource: `${out}:u`, kind: 'uniform' },
+              { binding: 2, kind: 'source-frame-texture', source_id: sourceId },
+              { binding: 3, kind: 'source-frame-sampler' },
+            ],
+          }],
+          readbacks: [{ id: out, include_bytes: true }],
+        }, 10000);
+        return new Uint8Array(Buffer.from(result.readbacks[out].bytes_b64, 'base64'));
+      };
+      const at = (px: Uint8Array, xn: number, yn: number) => {
+        const i = (Math.floor(yn * H) * W + Math.floor(xn * W)) * 4;
+        return [px[i], px[i + 1], px[i + 2], px[i + 3]];
+      };
+      const content = (mask: boolean): LinesContent => ({
+        ...createDefaultLinesContent(),
+        elements: [hline('top', 0.25), hline('bottom', 0.75)],
+        sharedShaderMode: mask,
+        sharedShaderSourceId: 'x',
+      });
+
+      // Off: plain white lines.
+      const plain = await render(content(false), maskLayer);
+      expect(at(plain, 0.5, 0.25)).toEqual([255, 255, 255, 255]);
+
+      // On: the top line shows the top of the picture (red), the bottom line blue.
+      const masked = await render(content(true), maskLayer);
+      const top = at(masked, 0.5, 0.25);
+      const bottom = at(masked, 0.5, 0.75);
+      expect(top[0], `top ${top}`).toBeGreaterThan(200);
+      expect(top[2], `top ${top}`).toBeLessThan(40);
+      expect(bottom[2], `bottom ${bottom}`).toBeGreaterThan(200);
+      expect(bottom[0], `bottom ${bottom}`).toBeLessThan(40);
+      // Between the lines nothing shows.
+      expect(at(masked, 0.5, 0.5)[3]).toBeLessThan(10);
+
+      // A mask layer that is not there draws nothing rather than failing.
+      const missing = await render(content(true), 'no-such-layer');
+      expect(at(missing, 0.5, 0.25)[3]).toBeLessThan(10);
+    } finally {
+      await rpc.close();
+    }
+  }, 60000);
+});

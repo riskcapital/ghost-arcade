@@ -44,8 +44,8 @@ use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory2, IDXGIAdapter, IDXGIFactory4, IDXGIResource, DXGI_CREATE_FACTORY_FLAGS,
 };
 use windows::Win32::System::Memory::{
-    CreateFileMappingA, MapViewOfFile, UnmapViewOfFile, FILE_MAP_ALL_ACCESS, MEMORY_MAPPED_VIEW_ADDRESS,
-    PAGE_READWRITE,
+    CreateFileMappingA, MapViewOfFile, UnmapViewOfFile, VirtualQuery, FILE_MAP_ALL_ACCESS, MEMORY_BASIC_INFORMATION,
+    MEMORY_MAPPED_VIEW_ADDRESS, PAGE_READWRITE,
 };
 use windows::Win32::System::Registry::{RegGetValueA, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows::Win32::System::Threading::{
@@ -112,6 +112,18 @@ impl SharedMap {
             if view.Value.is_null() {
                 let _ = CloseHandle(map);
                 return Err(format!("Spout: map shared memory {name}"));
+            }
+            // Another app may have made this block first, smaller than ours:
+            // the view is then that size, and `with` must not reach past it.
+            let mut region = MEMORY_BASIC_INFORMATION::default();
+            let queried = VirtualQuery(Some(view.Value), &mut region, std::mem::size_of::<MEMORY_BASIC_INFORMATION>());
+            if queried == 0 || region.RegionSize < size {
+                let _ = UnmapViewOfFile(view);
+                let _ = CloseHandle(map);
+                return Err(format!(
+                    "Spout: shared memory {name} is {} bytes, {size} needed (made by another app?)",
+                    region.RegionSize
+                ));
             }
             let mutex = match CreateMutexA(None, false, PCSTR(mutex_c.as_ptr() as *const u8)) {
                 Ok(mutex) => mutex,
@@ -437,15 +449,20 @@ impl SpoutSender {
             // A receiver may hold the texture: skip this frame rather than wait.
             let waited = WaitForSingleObject(self.access, ACCESS_LOCK_MS);
             let locked = waited == WAIT_OBJECT_0 || waited.0 == 0x80;
-            self.context.Wait(&self.frame_done11, value).map_err(|e| win_error("wait for the frame", e))?;
-            if locked {
-                self.context.CopyResource(&target, &source);
-            }
-            self.context.Signal(&self.copied11, value).map_err(|e| win_error("signal the copy", e))?;
-            self.context.Flush();
+            // Released whatever happens below: a mutex left held wedges every receiver.
+            let copied = (|| -> Result<(), String> {
+                self.context.Wait(&self.frame_done11, value).map_err(|e| win_error("wait for the frame", e))?;
+                if locked {
+                    self.context.CopyResource(&target, &source);
+                }
+                self.context.Signal(&self.copied11, value).map_err(|e| win_error("signal the copy", e))?;
+                self.context.Flush();
+                Ok(())
+            })();
             if locked {
                 let _ = ReleaseMutex(self.access);
             }
+            copied?;
             // The core's next writes to the output wait for the copy.
             let raw = wgpu_device
                 .as_hal::<Dx12>()

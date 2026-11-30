@@ -10,10 +10,10 @@ import type {
   LightPaintingStroke,
 } from '$lib/types';
 
-export const LIGHT_PAINTING_NATIVE_SHADER_ID = 'light-painting/render-v8';
+export const LIGHT_PAINTING_NATIVE_SHADER_ID = 'light-painting/render-v9';
 
 export const LIGHT_PAINTING_MAX_STROKES = 16;
-export const LIGHT_PAINTING_STROKE_VEC4S = 10;
+export const LIGHT_PAINTING_STROKE_VEC4S = 11;
 export const LIGHT_PAINTING_MAX_POINTS = 640;
 // header0-2 + bg + fx0-fx5 (layer FX: pulse/strobe, breathe, wave,
 // sparkle, hue shift, flow pulse, afterglow, echo, motion blur,
@@ -49,6 +49,11 @@ const BRUSH_CODES: Record<string, number> = Object.fromEntries(
 );
 
 const NATIVE_BRUSH_SET = new Set<LightPaintingBrushType>(NATIVE_LIGHT_PAINTING_BRUSHES);
+
+/** The particle brushes the panel offers a glass tube for. */
+export const LIGHT_PAINTING_TUBE_BRUSHES = new Set<string>([
+  'spiral', 'firefly', 'sap-flow', 'water', 'smoke', 'galaxy', 'nebula', 'sparkle', 'vortex', 'plasma',
+]);
 
 export function isNativeLightPaintingBrush(type: LightPaintingBrushType): boolean {
   return NATIVE_BRUSH_SET.has(type);
@@ -342,8 +347,9 @@ export function buildLightPaintingNativeComputeGraph(options: LightPaintingNativ
     // before durations were recorded take the historical 4.5s.
     const durMs = finite(stroke.duration, 0);
     const durationSec = durMs > 1 ? clamp(durMs / 1000, 0.15, 60) : 4.5;
-    data[e + 21] = 0;
-    data[e + 22] = 0;
+    // Particle brushes: the Particles slider is a density, 800 = 1x.
+    data[e + 21] = clamp(finite(brush.gpuParticleCount, 800), 50, 4000) / 800;
+    data[e + 22] = brush.gpuSpiralShowCore ? 1 : 0;
     data[e + 23] = 0;
     data[e + 24] = 1;
     data[e + 25] = snakeOn ? 1 - snakeAmount : clamp(finite(content.trailLength, 0.3), 0, 1);
@@ -353,6 +359,15 @@ export function buildLightPaintingNativeComputeGraph(options: LightPaintingNativ
     // visible energy. Falling/rising particle brushes travel further.
     let reach = widthPx * (4 + glow * 3) + 90;
     if (brushCode === 16 || brushCode === 27) reach += 240;
+    // Glass tube around a particle brush: e9 = tube rgb, radius scale (0 = off).
+    const tubeScale = brush.gpuGlassTube && LIGHT_PAINTING_TUBE_BRUSHES.has(String(brush.type))
+      ? clamp(finite(brush.gpuGlassTubeRadiusScale, 1.25), 0.5, 3) : 0;
+    if (tubeScale > 0) reach = Math.max(reach, widthPx * tubeScale * 2.4 + 40);
+    const tubeColor = Array.isArray(brush.gpuGlassTubeColor) ? brush.gpuGlassTubeColor : [220, 230, 255];
+    data[e + 40] = clamp(finite(tubeColor[0], 220), 0, 255) / 255;
+    data[e + 41] = clamp(finite(tubeColor[1], 230), 0, 255) / 255;
+    data[e + 42] = clamp(finite(tubeColor[2], 255), 0, 255) / 255;
+    data[e + 43] = tubeScale;
     data[e + 28] = Math.max(1, cum);
     data[e + 29] = reach;
     data[e + 30] = clamp(finite(brush.taperStart, 1), 0, 2); // width mult at stroke start
@@ -687,6 +702,8 @@ struct VsOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32
     let e6 = paint.strokes[base + 6]; // drawProgress (from the CPU timeline), trailLength, _, phase
     let e7 = paint.strokes[base + 7]; // totalLen, reach, taperStart, taperEnd
     let e8 = paint.strokes[base + 9]; // gpuSpiralSpeed, gpuSpiralPitch, gpuSpiralRadius, gpuAux
+    let e9 = paint.strokes[base + 10]; // glass tube rgb, tube radius scale (0 = off)
+    let density = clamp(e5.y, 0.0625, 5.0); // gpuParticleCount / 800
     let brush = i32(e0.x + 0.5);
     let bw = max(0.75, e0.y);
     let point_start = i32(e0.z + 0.5);
@@ -917,8 +934,9 @@ struct VsOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32
       additive = brush == 5;
     } else if (brush == 6) { // smoke — curling wisps
       let drift = t * speed * 1.4 * clamp(e8.w, 0.05, 1.5); // gpuSmokeRise (0.5 default => legacy 0.7 rate)
+      let fine = sqrt(density);
       let n = lp_fbm_t(vec2<f32>(s * 0.012 + drift * 0.3, sd * 0.02 - drift));
-      let n2 = lp_fbm_t(vec2<f32>(s * 0.03 - drift * 0.2, sd * 0.05 - drift * 1.7) + vec2<f32>(seed));
+      let n2 = lp_fbm_t(vec2<f32>((s * 0.03 - drift * 0.2) * fine, (sd * 0.05 - drift * 1.7) * fine) + vec2<f32>(seed));
       let env = w * (2.5 + softness * 3.5);
       let wisp = clamp(1.0 - d / env, 0.0, 1.0) * (0.35 + n * 0.5 + n2 * 0.3);
       out_rgb = mix(color.rgb, color2.rgb, n);
@@ -968,12 +986,22 @@ struct VsOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32
     } else if (brush == 13) { // spiral — candy wrap bands
       let sp_pitch = max(0.25, e8.y * 0.125); // gpuSpiralPitch, 8 = 1x
       let phase = s * (0.06 + speed * 0.04) * sp_pitch - t * speed * 3.33333 * e8.x + sd * (3.14159 / max(w, 1.0));
-      let band = pow(0.5 + 0.5 * sin(phase), 6.0);
+      var band = pow(0.5 + 0.5 * sin(phase), 6.0);
+      // Fewer particles break the bands into grains; more add glints.
+      let grain_cell = floor(vec2<f32>(s, sd) / max(1.5, w * 0.22));
+      let grain_h = lp_hash2(grain_cell + vec2<f32>(seed, seed * 1.7));
+      if (density < 1.0) { band = band * step(1.0 - density, grain_h); }
+      let glints = step(1.0 - (density - 1.0) * 0.03, grain_h) * band;
       let body = 1.0 - smoothstep(w * 0.9, w * 1.15, d);
-      out_rgb = mix(color2.rgb, color.rgb, band) + vec3<f32>(band * 0.3);
-      out_a = body * (0.35 + band * 0.85) + lp_gauss(d, w * 1.8) * glow * 0.25;
+      out_rgb = mix(color2.rgb, color.rgb, band) + vec3<f32>(band * 0.3 + glints);
+      out_a = body * (0.35 + band * 0.85 + glints) + lp_gauss(d, w * 1.8) * glow * 0.25;
+      if (e5.z > 0.5) { // gpuSpiralShowCore — the hot centre line the bands wrap
+        let core = lp_gauss(d, max(0.7, w * 0.16));
+        out_rgb = mix(out_rgb, vec3<f32>(1.0), core * 0.7);
+        out_a = max(out_a, core);
+      }
     } else if (brush == 14) { // firefly — drifting twinkles
-      let spacing = max(8.0, w * 2.4);
+      let spacing = max(8.0, w * 2.4) / density;
       var energy = 0.0;
       var warm = 0.0;
       for (var k = -1; k <= 1; k = k + 1) {
@@ -993,8 +1021,10 @@ struct VsOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32
       out_a = energy;
     } else if (brush == 15) { // sap-flow — travelling luminous droplets
       var energy = 0.0;
-      for (var k = 0; k < 5; k = k + 1) {
-        let head = fract(t * speed * 0.14 + f32(k) * 0.2 + seed * 0.05) * total_len;
+      let drops = clamp(i32(round(5.0 * density)), 1, 24);
+      for (var k = 0; k < 24; k = k + 1) {
+        if (k >= drops) { break; }
+        let head = fract(t * speed * 0.14 + f32(k) / f32(drops) + seed * 0.05) * total_len;
         let rel = s - head;
         let drop = lp_gauss(length(vec2<f32>(max(rel, rel * 0.35), sd)), w * 0.6);
         let drift_scale = clamp(e8.w * 20.0, 0.1, 6.0); // gpuParticleDrift, 0.05 = 1x
@@ -1007,7 +1037,7 @@ struct VsOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32
     } else if (brush == 16) { // water — droplets raining off the stroke
       let dx = p.x - best_q.x;
       let dy = p.y - best_q.y;
-      let spacing = max(9.0, w * 2.2);
+      let spacing = max(9.0, w * 2.2) / density;
       var energy = 0.0;
       for (var k = -1; k <= 1; k = k + 1) {
         let cell = floor((s + dx) / spacing) + f32(k);
@@ -1022,7 +1052,7 @@ struct VsOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32
       out_rgb = mix(color.rgb, vec3<f32>(0.85, 0.95, 1.0), 0.5);
       out_a = energy + sheen;
     } else if (brush == 17) { // sparkle — 4-point star glints
-      let spacing = max(6.0, w * (1.4 + jitter * 1.6));
+      let spacing = max(6.0, w * (1.4 + jitter * 1.6)) / density;
       var energy = 0.0;
       for (var k = -1; k <= 1; k = k + 1) {
         let cell = floor(s / spacing) + f32(k);
@@ -1039,13 +1069,13 @@ struct VsOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32
       let n = lp_fbm_t(vec2<f32>(s * 0.02, sd * 0.03) + vec2<f32>(t * speed * 0.5, seed));
       let env = w * (1.8 + glow);
       let body = clamp(1.0 - d / env, 0.0, 1.0);
-      let iso = pow(0.5 + 0.5 * sin(n * 12.0 - t * speed * 3.0), 2.0);
+      let iso = pow(0.5 + 0.5 * sin(n * 12.0 * sqrt(density) - t * speed * 3.0), 2.0); // more particles, finer filaments
       out_rgb = mix(color.rgb, color2.rgb, iso) + vec3<f32>(pow(body * iso, 3.0) * 0.6);
       out_a = body * (0.3 + iso * 0.8);
     } else if (brush == 19) { // galaxy — spiral-arm starfield
       let ang = atan2(sd, 12.0) + s * 0.01 - t * speed * 0.4;
       let arms = pow(0.5 + 0.5 * sin(ang * 3.0 + d * 0.08), 2.0);
-      let stars = step(0.965, lp_hash2(floor(vec2<f32>(s * 0.45, sd * 0.45)))) *
+      let stars = step(1.0 - clamp(0.035 * density, 0.002, 0.3), lp_hash2(floor(vec2<f32>(s * 0.45, sd * 0.45)))) *
         (0.5 + 0.5 * sin(t * 3.0 + s));
       let coreg = lp_gauss(d, w * 0.8);
       out_rgb = mix(color.rgb, color2.rgb, arms) + vec3<f32>(stars);
@@ -1063,7 +1093,7 @@ struct VsOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32
       out_a = energy * strike + lp_gauss(d, w * 2.4) * 0.12 * strike;
     } else if (brush == 21) { // vortex — swirling pull
       let ang = atan2(sd, max(6.0, w * 0.5));
-      let swirl = pow(0.5 + 0.5 * sin(ang * 4.0 + d * 0.12 - t * speed * 5.0 + s * 0.02), 3.0);
+      let swirl = pow(0.5 + 0.5 * sin(ang * 4.0 * sqrt(density) + d * 0.12 - t * speed * 5.0 + s * 0.02), 3.0);
       let body = exp(-d / (w * 2.6));
       out_rgb = mix(color.rgb, color2.rgb, swirl);
       out_a = body * (0.25 + swirl * 0.9);
@@ -1073,7 +1103,7 @@ struct VsOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32
       let n2 = lp_fbm_t(vec2<f32>(s * 0.02 - drift * 0.6, sd * 0.03) + vec2<f32>(9.0));
       let env = w * (3.2 + softness * 3.0);
       let cloud = clamp(1.0 - d / env, 0.0, 1.0) * (0.3 + n * 0.6 + n2 * 0.3);
-      let dust = step(0.975, lp_hash2(floor(vec2<f32>(s * 0.6, sd * 0.6)))) * cloud;
+      let dust = step(1.0 - clamp(0.025 * density, 0.0015, 0.25), lp_hash2(floor(vec2<f32>(s * 0.6, sd * 0.6)))) * cloud;
       out_rgb = mix(color.rgb, color2.rgb, n) * (0.6 + n2 * 0.6) + vec3<f32>(dust);
       out_a = cloud * cloud * 1.1 + dust;
     } else if (brush == 23) { // kaleido — mirrored jewel bands
@@ -1190,6 +1220,20 @@ struct VsOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32
       let band = 0.5 + 0.5 * sin(s * 0.05 + t * speed);
       out_rgb = mix(color.rgb, color2.rgb, band * 0.5) + vec3<f32>(hot * 0.9);
       out_a = energy + hot * 0.6;
+    }
+
+    // Glass tube — a clear shell the particles read as flowing inside:
+    // faint body, bright walls and one specular line along the top.
+    if (e9.w > 0.001) {
+      let tube_r = max(2.0, w * 1.5 * e9.w);
+      let shell = 1.0 - smoothstep(tube_r * 0.96, tube_r * 1.04, d);
+      let wall = lp_gauss(abs(d - tube_r * 0.9), max(0.8, tube_r * 0.07));
+      let spec = lp_gauss(abs(sd + tube_r * 0.45), max(0.6, tube_r * 0.05)) * shell;
+      let tube_a = clamp(shell * 0.07 + wall * 0.5 + spec * 0.45, 0.0, 1.0);
+      let tube_rgb = e9.rgb * (0.8 + spec * 0.4);
+      let sum_a = out_a + tube_a;
+      if (sum_a > 0.0001) { out_rgb = mix(out_rgb, tube_rgb, tube_a / sum_a); }
+      out_a = out_a + tube_a * (1.0 - clamp(out_a, 0.0, 1.0));
     }
 
     // Sparkle overlay — white glints scattered across the visible stroke.

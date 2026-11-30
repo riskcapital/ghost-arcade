@@ -43,6 +43,10 @@ export class MilkdropVisualizer {
   private pixelRatio: number;
   private meshSize: number;
   private connectedNode: AudioNode | null = null;
+  // Bass / Mid / Treble trim: a three-band EQ between the source and
+  // butterchurn, so presets react more (or less) to each band.
+  private trim: { input: AudioNode; low: BiquadFilterNode; mid: BiquadFilterNode; high: BiquadFilterNode } | null = null;
+  private trimSource: AudioNode | null = null;
   private currentPresetName: string | null = null;
 
   constructor(audioCtx: AudioContext, opts: MilkdropVisualizerOptions) {
@@ -92,19 +96,60 @@ export class MilkdropVisualizer {
   /** Optional — fluid/particles classes have this hook; we keep parity. */
   init(_renderer: THREE.WebGLRenderer): void { /* nothing — created lazily in ctor */ }
 
+  private ensureTrim() {
+    if (this.trim) return this.trim;
+    try {
+      const low = this.audioCtx.createBiquadFilter();
+      low.type = 'lowshelf'; low.frequency.value = 250;
+      const mid = this.audioCtx.createBiquadFilter();
+      mid.type = 'peaking'; mid.frequency.value = 1200; mid.Q.value = 0.7;
+      const high = this.audioCtx.createBiquadFilter();
+      high.type = 'highshelf'; high.frequency.value = 4000;
+      low.connect(mid); mid.connect(high);
+      this.trim = { input: low, low, mid, high };
+    } catch { this.trim = null; }
+    return this.trim;
+  }
+
   /** Replace the audio source feeding butterchurn. Pass null to detach. */
   connectAudio(node: AudioNode | null): void {
-    if (this.connectedNode === node) return;
+    if (this.trimSource === node) return;
+    if (this.trimSource && this.trim) {
+      try { this.trimSource.disconnect(this.trim.input); } catch {}
+    }
     if (this.connectedNode) {
       try { this.visualizer.disconnectAudio(this.connectedNode); } catch {}
     }
-    this.connectedNode = node;
-    if (node) {
-      try { this.visualizer.connectAudio(node); } catch (e) {
-        console.warn('[Milkdrop] connectAudio failed', e);
-        this.connectedNode = null;
-      }
+    this.trimSource = node;
+    this.connectedNode = null;
+    if (!node) return;
+    const trim = this.ensureTrim();
+    // Through the trim EQ when it could be built, straight in otherwise.
+    let feed: AudioNode = node;
+    if (trim) {
+      try { node.connect(trim.input); feed = trim.high; } catch { feed = node; }
     }
+    try {
+      this.visualizer.connectAudio(feed);
+      this.connectedNode = feed;
+    } catch (e) {
+      console.warn('[Milkdrop] connectAudio failed', e);
+      this.trimSource = null;
+    }
+  }
+
+  /** Per-band trims, 1 = flat, 0 = that band muted, up to 3 (≈ +9.5 dB). */
+  setBandGains(bass: number, mid: number, treble: number): void {
+    const trim = this.ensureTrim();
+    if (!trim) return;
+    const db = (gain: number) => 20 * Math.log10(Math.max(0.01, Number.isFinite(gain) ? gain : 1));
+    const set = (filter: BiquadFilterNode, gain: number) => {
+      const value = db(gain);
+      if (Math.abs(filter.gain.value - value) > 0.01) {
+        try { filter.gain.setTargetAtTime(value, this.audioCtx.currentTime, 0.03); } catch { filter.gain.value = value; }
+      }
+    };
+    set(trim.low, bass); set(trim.mid, mid); set(trim.high, treble);
   }
 
   /** Load a butterchurn preset with optional crossfade. */
@@ -189,6 +234,14 @@ export class MilkdropVisualizer {
     if (this.connectedNode) {
       try { this.visualizer.disconnectAudio(this.connectedNode); } catch {}
       this.connectedNode = null;
+    }
+    if (this.trimSource && this.trim) {
+      try { this.trimSource.disconnect(this.trim.input); } catch {}
+    }
+    this.trimSource = null;
+    if (this.trim) {
+      try { this.trim.low.disconnect(); this.trim.mid.disconnect(); this.trim.high.disconnect(); } catch {}
+      this.trim = null;
     }
     try { this.visualizer = null; } catch {}
     this.texture.dispose();

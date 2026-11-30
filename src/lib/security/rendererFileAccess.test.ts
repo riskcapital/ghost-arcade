@@ -49,6 +49,46 @@ describe('paths the renderer may write and read', () => {
     expect(g.canWrite('/data/remote-pairing.json')).toBe(false);
   });
 
+  it('never grants the app\'s own licence, update and key files', () => {
+    const g = createPathGrants({
+      platform: 'linux',
+      storePath: '/data/path-grants.json',
+      protectedPaths: ['/data/licence', '/data/updates', '/data/remote-pairing.json'],
+    });
+    g.allowRead('/data/licence/licence.json');
+    g.allowWriteFile('/data/updates/state.json');
+    g.allowWriteDir('/data');
+    g.registerPickedFile('/data/remote-pairing.json');
+    expect(g.canRead('/data/licence/licence.json')).toBe(false);
+    expect(g.canWrite('/data/updates/state.json')).toBe(false);
+    expect(g.canWrite('/data/remote-pairing.json')).toBe(false);
+    expect(g.canWrite('/data/path-grants.json')).toBe(false);
+    // The rest of the folder the user picked is still theirs.
+    expect(g.canWrite('/data/export/take.mp4')).toBe(true);
+    expect(g.canRead('/data/licence-notes.txt')).toBe(true);
+  });
+
+  it('reads a .json project only when it was granted', () => {
+    const handler = mainHandler('read_project_file');
+    expect(handler).toContain("ext === '.json' && !pathGrants.canRead(filePath)");
+    expect(handler.indexOf('pathGrants.canRead(filePath)')).toBeLessThan(handler.indexOf('fs.readFileSync('));
+  });
+
+  it('relinks media only to a file the Locate dialog granted', () => {
+    const handler = mainHandler('project_media_relink');
+    expect(handler.indexOf('pathGrants.canRead(replacement)')).toBeGreaterThan(-1);
+    expect(handler.indexOf('pathGrants.canRead(replacement)')).toBeLessThan(handler.indexOf('relinkProjectMedia('));
+    expect(handler).not.toContain('[replacement, ...alsoFound]');
+  });
+
+  it('writes shader thumbnails only into their own folder', () => {
+    const handler = mainHandler('save_shader_thumbnail');
+    expect(handler).toContain("path.join(app.getPath('userData'), 'shader-thumbnails')");
+    expect(handler).toContain('path.relative(thumbRoot, dir)');
+    expect(handler).not.toContain('dir.startsWith(userDataDir)');
+    expect(handler).toMatch(/png\|jpe\?g\|webp/);
+  });
+
   it('allows exactly the file named in a save dialog', () => {
     const g = grants();
     g.allowWriteFile('/home/user/Movies/take.mp4');

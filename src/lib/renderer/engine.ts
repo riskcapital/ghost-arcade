@@ -828,117 +828,6 @@ export class RenderEngine {
     }
   }
 
-  // Apply shape control point warping (currently unused - shape masking uses SDF post-process)
-  // This modifies the geometry positions based on user-moved control points
-  /* eslint-disable @typescript-eslint/no-unused-vars */
-  /* istanbul ignore next -- reserved for future use */
-  applyShapeWarp(
-    geometry: THREE.BufferGeometry,
-    shapeType: LayerShapeType | 'quad',
-    controlPoints: Point2D[],
-    defaultControlPoints: Point2D[],
-    corners: WarpCorners
-  ): void {
-    if (!controlPoints.length || !defaultControlPoints.length) return;
-    if (shapeType === 'quad' || shapeType === 'rectangle') return;
-
-    const positions = geometry.attributes.position;
-
-    // For triangle, we have direct vertex correspondence
-    if (shapeType === 'triangle') {
-      // Triangle has 3 vertices that directly map to 3 control points
-      for (let i = 0; i < 3 && i < controlPoints.length; i++) {
-        // Apply corner warp to the control point position
-        const cp = controlPoints[i];
-        const topX = corners.topLeft.x + (corners.topRight.x - corners.topLeft.x) * cp.x;
-        const topY = corners.topLeft.y + (corners.topRight.y - corners.topLeft.y) * cp.x;
-        const bottomX = corners.bottomLeft.x + (corners.bottomRight.x - corners.bottomLeft.x) * cp.x;
-        const bottomY = corners.bottomLeft.y + (corners.bottomRight.y - corners.bottomLeft.y) * cp.x;
-        const finalX = bottomX + (topX - bottomX) * cp.y;
-        const finalY = bottomY + (topY - bottomY) * cp.y;
-
-        // Convert to clip space
-        positions.setXY(i, finalX * 2 - 1, finalY * 2 - 1);
-      }
-      positions.needsUpdate = true;
-      return;
-    }
-
-    // For circular/radial shapes (circle, ellipse, polygon, star)
-    // The geometry has rings, with control points being the outer edge
-    // We need to interpolate inner vertices based on control point movement
-
-    // Calculate deltas between default and current control points
-    const deltas: Point2D[] = controlPoints.map((cp, i) => ({
-      x: cp.x - defaultControlPoints[i].x,
-      y: cp.y - defaultControlPoints[i].y,
-    }));
-
-    // Get the number of segments (control points on outer edge)
-    const numControlPoints = controlPoints.length;
-
-    // Iterate through all vertices in the geometry
-    for (let i = 0; i < positions.count; i++) {
-      // Get original position in clip space
-      const posX = positions.getX(i);
-      const posY = positions.getY(i);
-
-      // Convert to normalized coordinates (0-1)
-      const normX = (posX + 1) / 2;
-      const normY = (posY + 1) / 2;
-
-      // For center point (very close to 0.5, 0.5), don't warp
-      const distFromCenter = Math.sqrt(Math.pow(normX - 0.5, 2) + Math.pow(normY - 0.5, 2));
-      if (distFromCenter < 0.01) {
-        // Apply corner warp only
-        const topX = corners.topLeft.x + (corners.topRight.x - corners.topLeft.x) * normX;
-        const topY = corners.topLeft.y + (corners.topRight.y - corners.topLeft.y) * normX;
-        const bottomX = corners.bottomLeft.x + (corners.bottomRight.x - corners.bottomLeft.x) * normX;
-        const bottomY = corners.bottomLeft.y + (corners.bottomRight.y - corners.bottomLeft.y) * normX;
-        const finalX = bottomX + (topX - bottomX) * normY;
-        const finalY = bottomY + (topY - bottomY) * normY;
-        positions.setXY(i, finalX * 2 - 1, finalY * 2 - 1);
-        continue;
-      }
-
-      // Calculate angle from center (to find which control points influence this vertex)
-      const angle = Math.atan2(normY - 0.5, normX - 0.5);
-      // Normalize angle to 0-1 range (matching control point distribution)
-      const normalizedAngle = (angle + Math.PI) / (2 * Math.PI);
-
-      // Find the two nearest control points
-      const cpIndexFloat = normalizedAngle * numControlPoints;
-      const cpIndex0 = Math.floor(cpIndexFloat) % numControlPoints;
-      const cpIndex1 = (cpIndex0 + 1) % numControlPoints;
-      const t = cpIndexFloat - Math.floor(cpIndexFloat);
-
-      // Interpolate delta from the two control points
-      const delta = {
-        x: deltas[cpIndex0].x * (1 - t) + deltas[cpIndex1].x * t,
-        y: deltas[cpIndex0].y * (1 - t) + deltas[cpIndex1].y * t,
-      };
-
-      // Scale delta by distance from center (outer = full effect, center = no effect)
-      const maxDist = 0.5; // maximum distance from center in normalized space
-      const warpStrength = Math.min(1, distFromCenter / maxDist);
-
-      // Apply the warped position
-      const warpedX = normX + delta.x * warpStrength;
-      const warpedY = normY + delta.y * warpStrength;
-
-      // Apply corner warp
-      const topX = corners.topLeft.x + (corners.topRight.x - corners.topLeft.x) * warpedX;
-      const topY = corners.topLeft.y + (corners.topRight.y - corners.topLeft.y) * warpedX;
-      const bottomX = corners.bottomLeft.x + (corners.bottomRight.x - corners.bottomLeft.x) * warpedX;
-      const bottomY = corners.bottomLeft.y + (corners.bottomRight.y - corners.bottomLeft.y) * warpedX;
-      const finalX = bottomX + (topX - bottomX) * warpedY;
-      const finalY = bottomY + (topY - bottomY) * warpedY;
-
-      positions.setXY(i, finalX * 2 - 1, finalY * 2 - 1);
-    }
-
-    positions.needsUpdate = true;
-  }
 
   public updateLayerCorners(layerId: string, corners: WarpCorners): void {
     const obj = this.layerObjects.get(layerId);
@@ -2104,7 +1993,6 @@ export class RenderEngine {
       let origChildTexture: any = null;
       let origContentFit: any = null;
       let origCropRegion: any = null;
-      let origCropEnabled: boolean = false;
       if (useGroupTexture) {
         if (!child.source) {
           (child as any).source = { texture: groupSourceTexture, type: 'shader', src: '', id: 'group-inject', name: 'group' };
@@ -2582,7 +2470,7 @@ export class RenderEngine {
    * @param displayW  Optional CSS display width (from container). If omitted, CSS is not touched.
    * @param displayH  Optional CSS display height (from container). If omitted, CSS is not touched.
    */
-  public resize(projectW: number, projectH: number, displayW?: number, displayH?: number): void {
+  public resize(projectW: number, projectH: number, _displayW?: number, _displayH?: number): void {
     this.width = projectW;
     this.height = projectH;
 
@@ -2797,7 +2685,6 @@ export class RenderEngine {
       // Composite edge effect onto current texture using the effect's blend mode
       // Copy current texture to temp target
       this.swapTargets();
-      const tempTex = this.tempTarget.texture;
 
       // First copy currentTexture to a known target
       const copyMat = this.blendMaterials.get('normal')!;

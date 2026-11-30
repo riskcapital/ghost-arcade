@@ -12,7 +12,7 @@
   export let containerHeight = 1080;
   export let zoom = 1;
 
-  type GizmoMode = 'move' | 'rotate' | 'scale';
+  type GizmoMode = 'move' | 'rotate' | 'scale' | 'orbit';
   type GizmoAxis = 'free' | 'x' | 'y' | 'z';
   type DragState = {
     pointerId: number;
@@ -29,6 +29,8 @@
     rotationY: number;
     rotationZ: number;
     scaleUniform: number;
+    orbitX: number;
+    orbitY: number;
   };
 
   let mode: GizmoMode = 'move';
@@ -40,6 +42,10 @@
   let dragMoved = false;
 
   $: layer = $selectedLayer;
+  // Splat "Enable orbit controls": an Orbit mode that turns the camera
+  // around the splat (drag) and moves it in and out (wheel).
+  $: canOrbit = layer?.type === 'splat' && layer.splatContent?.cameraOrbitEnabled !== false;
+  $: if (mode === 'orbit' && !canOrbit) mode = 'move';
   $: isSvg = layer?.type === 'svg';
   // An SVG layer reads through the same fields: pan is its position, Scale
   // its size and Rotate X/Y/Z its rotation (degrees).
@@ -108,6 +114,12 @@
     }
   }
 
+  function updateSplatCamera(updates: Pick<Partial<SplatContent>, 'cameraOrbitX' | 'cameraOrbitY' | 'cameraDistance'>) {
+    if (!layer || layer.type !== 'splat') return;
+    project.updateSplatContent(layer.id, updates);
+    for (const [key, value] of Object.entries(updates)) recordAutomatable(key, value);
+  }
+
   function selectMode(nextMode: GizmoMode) {
     mode = nextMode;
     axis = nextMode === 'rotate' ? 'y' : 'free';
@@ -153,6 +165,8 @@
       rotationY: content.rotationY,
       rotationZ: content.rotationZ,
       scaleUniform: content.scaleUniform,
+      orbitX: layer.type === 'splat' ? Number(layer.splatContent?.cameraOrbitX ?? 0) : 0,
+      orbitY: layer.type === 'splat' ? Number(layer.splatContent?.cameraOrbitY ?? 0) : 0,
     };
     dragMoved = false;
     // The whole drag is one undo step, however long it rests on the way:
@@ -172,6 +186,15 @@
 
     if (isSvg) {
       dragSvg(event, dx, dy);
+      return;
+    }
+
+    if (mode === 'orbit') {
+      if (!canOrbit) return;
+      updateSplatCamera({
+        cameraOrbitY: wrapDegrees(drag.orbitY - dx * 0.4),
+        cameraOrbitX: Math.max(-89, Math.min(89, drag.orbitX + dy * 0.4)),
+      });
       return;
     }
 
@@ -241,6 +264,15 @@
     } else {
       updateTransform({ scaleUniform: drag.scaleUniform * Math.exp((dx - dy) * 0.008) });
     }
+  }
+
+  function orbitWheel(event: WheelEvent) {
+    if (mode !== 'orbit' || !canOrbit || layer?.type !== 'splat') return;
+    event.preventDefault();
+    event.stopPropagation();
+    const current = Number(layer.splatContent?.cameraDistance ?? 5);
+    const next = Math.max(1.5, Math.min(30, current * Math.exp(event.deltaY * 0.0015)));
+    if (Math.abs(next - current) > 1e-4) updateSplatCamera({ cameraDistance: next });
   }
 
   function endDrag(event: PointerEvent) {
@@ -364,6 +396,16 @@
         aria-label="Scale object"
         ><span class="tool-icon" aria-hidden="true">↗</span><span>Scale</span><kbd>S</kbd></button
       >
+      {#if canOrbit}
+        <button
+          class:active={mode === 'orbit'}
+          on:pointerdown|stopPropagation
+          on:click|stopPropagation={() => selectMode('orbit')}
+          title="Orbit the camera: drag to turn, scroll to zoom"
+          aria-label="Orbit camera"
+          ><span class="tool-icon" aria-hidden="true">◎</span><span>Orbit</span></button
+        >
+      {/if}
       <button
         on:pointerdown|stopPropagation
         on:click={frameObject}
@@ -412,13 +454,16 @@
 
     <div
       class="drag-surface {mode}"
-      on:pointerdown={(event) => beginDrag(event, mode === 'rotate' ? 'free' : axis)}
+      on:pointerdown={(event) => beginDrag(event, mode === 'rotate' || mode === 'orbit' ? 'free' : axis)}
+      on:wheel={orbitWheel}
       role="slider"
       tabindex="0"
       aria-valuenow={mode === 'scale' ? content.scaleUniform : 0}
       aria-valuemin={mode === 'scale' ? 0.02 : -50}
       aria-valuemax="50"
-      title={mode === 'move'
+      title={mode === 'orbit'
+        ? 'Drag to orbit the camera; scroll to move it in and out'
+        : mode === 'move'
         ? 'Drag center for X/Y; drag an axis for constrained movement'
         : mode === 'rotate'
           ? 'Drag a colored ring to rotate on that axis'
@@ -481,6 +526,9 @@
           on:pointerleave={() => setHoverAxis(null)}
           on:pointerdown={(event) => beginDrag(event, 'y')}
         ></span>
+        <span class="axis-origin"></span>
+      {:else if mode === 'orbit'}
+        <span class="orbit-ring" class:highlighted={!!drag}></span>
         <span class="axis-origin"></span>
       {:else}
         <span class="scale-line"></span>
@@ -786,6 +834,19 @@
   }
 
   .rotate-ring.highlighted {
+    border-color: #fff66b;
+    box-shadow: 0 0 11px rgba(255, 246, 107, 0.95);
+  }
+
+  .orbit-ring {
+    position: absolute;
+    inset: 14px;
+    border: 2px dashed #6bc7ff;
+    border-radius: 50%;
+    pointer-events: none;
+  }
+
+  .orbit-ring.highlighted {
     border-color: #fff66b;
     box-shadow: 0 0 11px rgba(255, 246, 107, 0.95);
   }

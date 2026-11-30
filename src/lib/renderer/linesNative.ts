@@ -7,7 +7,7 @@ import type { LinesContent, LineElement, LineStroke, LineMotionFxMode } from '..
 import type { Point2D } from '../types';
 import { lineShapeRenderPoints } from '../lines/geometry';
 
-export const LINES_NATIVE_SHADER_ID = 'lines/render';
+export const LINES_NATIVE_SHADER_ID = 'lines/render-v2';
 
 // 32 lines and 2048 points keep the table at about 38 KB, inside the 64 KB a
 // uniform buffer may bind.
@@ -193,6 +193,11 @@ export interface LinesNativeGraphOptions {
   shaderId?: string;
   passName?: string;
   uniformPrefix?: string;
+  /**
+   * Shader Mask: the layer whose picture shows through the lines. The
+   * lines keep their shape and coverage; their colour comes from it.
+   */
+  maskLayerId?: string | null;
 }
 
 export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
@@ -381,7 +386,8 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
   data[12] = Math.max(0, Math.min(1, finite(content.afterglow, 0)));
   data[13] = Math.max(1, Math.round(finite(content.waveWindowSize, 3)));
   data[14] = Math.max(0, LINES_STAGGER_MODE_LIST.indexOf(String(content.staggerMode ?? 'simultaneous')));
-  data[15] = 0;
+  const maskLayerId = content.sharedShaderMode ? String(options.maskLayerId ?? '').trim() : '';
+  data[15] = maskLayerId ? 1 : 0;
   data[16] = finite(bg[0], 0);
   data[17] = finite(bg[1], 0);
   data[18] = finite(bg[2], 0);
@@ -423,6 +429,11 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
         instance_count: 1,
         bindings: [
           { binding: 0, resource: uniformId, kind: 'uniform' },
+          // Shader Mask source: what that layer displays, or an empty frame.
+          maskLayerId
+            ? { binding: 1, kind: 'source-frame-texture', source_id: `layer-frame:${maskLayerId}`, allow_missing: true }
+            : { binding: 1, kind: 'source-frame-texture', allow_missing: true },
+          { binding: 2, kind: 'source-frame-sampler' },
         ],
       }],
       readbacks: [],
@@ -430,6 +441,26 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
     sourceId,
     passCount: 1,
   };
+}
+
+/**
+ * The layer a Lines layer's Shader Mask shows through its lines. The panel
+ * stores the source's file (or its id for generated sources); the first
+ * other layer whose source matches is the one.
+ */
+export function linesShaderMaskLayerId(
+  linesLayer: { id: string; linesContent?: Partial<LinesContent> | null },
+  layers: ReadonlyArray<{ id: string; source?: { src?: string; id?: string; name?: string } | null }>,
+): string | null {
+  const content = linesLayer.linesContent;
+  const wanted = String(content?.sharedShaderSourceId ?? '').trim();
+  if (!content?.sharedShaderMode || !wanted) return null;
+  for (const other of layers) {
+    if (other.id === linesLayer.id || !other.source) continue;
+    const { src, id, name } = other.source;
+    if (src === wanted || id === wanted || name === wanted) return other.id;
+  }
+  return null;
 }
 
 export function getLinesNativeShaderSource() {
@@ -457,7 +488,7 @@ struct LinesData {
   header0: vec4<f32>, // width, height, time, delta
   header1: vec4<f32>, // elementCount, bloom, bass, treble
   header2: vec4<f32>, // beat, globalSpeed, sequentialFlag, staggerDelay
-  header3: vec4<f32>, // afterglow, waveWindow, staggerMode, 0
+  header3: vec4<f32>, // afterglow, waveWindow, staggerMode, shaderMask
   bg: vec4<f32>,
   reveal0: vec4<f32>, // Light Up: mode, speed, share lit, fade
   reveal1: vec4<f32>, // Light Up: dim level, 0, 0, 0
@@ -466,6 +497,8 @@ struct LinesData {
 }
 
 @group(0) @binding(0) var<uniform> lines: LinesData;
+@group(0) @binding(1) var mask_tex: texture_2d<f32>;
+@group(0) @binding(2) var mask_sampler: sampler;
 
 // Every caller feeds these hashes the clock (flicker ticks, Light Up and
 // electric/fire/sparkle noise). sin() of a huge argument keeps no fraction in
@@ -598,6 +631,9 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
 
   var col = lines.bg.rgb * lines.bg.a;
   var acc_a = lines.bg.a;
+  // Shader Mask: lines are windows onto another layer's picture.
+  let mask_on = lines.header3.w > 0.5;
+  let mask_px = textureSampleLevel(mask_tex, mask_sampler, in.uv, 0.0);
 
   for (var e = 0; e < ${LINES_MAX_ELEMENTS}; e = e + 1) {
     if (e >= element_count) { break; }
@@ -920,6 +956,11 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
       out_a = clamp(out_a + bloom * 0.5 * exp(-d * d / (2.0 * width * width * 16.0)) * vis * e5.w * light, 0.0, 1.0);
     }
     if (out_a <= 0.0015) { continue; }
+    if (mask_on) {
+      out_rgb = mask_px.rgb;
+      out_a = out_a * mask_px.a;
+      if (out_a <= 0.0015) { continue; }
+    }
 
     let blend_mode = i32(floor(e6.x + 0.5));
     if (blend_mode == 1) {

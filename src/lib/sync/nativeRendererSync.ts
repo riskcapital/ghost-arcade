@@ -119,6 +119,7 @@ import {
 } from '$lib/renderer/shaders/webgpuPlanet';
 import {
   buildLinesNativeComputeGraph,
+  linesShaderMaskLayerId,
   buildLinesNativePrecompileCommands,
 } from '$lib/renderer/linesNative';
 import { linesAnimationTime } from '$lib/lines/linesClock';
@@ -533,9 +534,9 @@ const NATIVE_GRAPH_ROUTE_REQUIREMENTS: ReadonlyArray<NativeGraphRouteRequirement
   { kind: 'mesh-shatter', feature: 'native_mesh_shatter_graph', instrument: 'mesh-shatter', shaderIds: ['mesh-shatter/shards-v1', 'mesh-shatter/points-v1', 'mesh-shatter/draw-v2'] },
   { kind: 'depth-fx', feature: 'native_depth_fx_graph', instrument: 'depth-fx', shaderIds: ['depth-fx/smoke-sim-v1', 'depth-fx/smoke-draw-v1', 'depth-fx/mesh-v1'] },
   { kind: 'planet', feature: 'native_planet_graph', instrument: 'planet', shaderIds: ['planet/render'] },
-  { kind: 'lines', feature: 'native_lines_graph', instrument: 'lines', shaderIds: ['lines/render'] },
+  { kind: 'lines', feature: 'native_lines_graph', instrument: 'lines', shaderIds: ['lines/render-v2'] },
   { kind: 'svg', feature: 'native_svg_graph', instrument: 'svg', shaderIds: ['svg/render-v6', 'svg/transform-v6'] },
-  { kind: 'light-painting', feature: 'native_light_painting_graph', instrument: 'light-painting', shaderIds: ['light-painting/render-v8'] },
+  { kind: 'light-painting', feature: 'native_light_painting_graph', instrument: 'light-painting', shaderIds: ['light-painting/render-v9'] },
   { kind: 'text', feature: 'native_text_graph', instrument: 'text', shaderIds: ['text/render-v1'] },
   { kind: 'splat', feature: 'native_splat_graph', instrument: 'splat', shaderIds: ['splat/render-v1', 'splat/shadowvol-v1'] },
   { kind: 'model3d', feature: 'native_model3d_graph', instrument: 'model3d', shaderIds: ['model3d/render-v1'] },
@@ -6560,12 +6561,15 @@ export class NativeRendererSync {
     textureUploadedSig: string;
     textureSeq: number;
     mesh: Model3DNativeMesh | null;
+    /** Clock of the file's own animation, advanced while it plays. */
+    animTime: number;
+    lastPoseFrame: number;
   }>();
 
   private nativeModel3DStateFor(layerId: string) {
     let state = this.nativeModel3DState.get(layerId);
     if (!state) {
-      state = { fileSig: '', meshUploadedSig: '', textureUploadedSig: '', textureSeq: 0, mesh: null };
+      state = { fileSig: '', meshUploadedSig: '', textureUploadedSig: '', textureSeq: 0, mesh: null, animTime: 0, lastPoseFrame: -1 };
       this.nativeModel3DState.set(layerId, state);
     }
     return state;
@@ -6584,12 +6588,16 @@ export class NativeRendererSync {
       state.mesh = mesh;
       state.meshUploadedSig = '';
       state.textureUploadedSig = '';
+      state.animTime = 0;
+      state.lastPoseFrame = -1;
       try {
         const { project } = await import('$lib/stores/layers');
         (project as unknown as { updateModel3DContent?: (id: string, updates: Partial<Model3DContent>) => void })
           .updateModel3DContent?.(layerId, {
             vertexCount: mesh.sourceVertexCount,
             faceCount: mesh.faceCount,
+            // Shows the panel's File Animation controls.
+            hasFileAnimations: !!mesh.animator,
           });
       } catch { /* store unavailable in tests */ }
     } catch (err) {
@@ -6684,6 +6692,8 @@ export class NativeRendererSync {
   private nativeGraphRouteFailures = 0;
   private nativeGraphRouteSuppressedFailures = 0;
   private nativeGraphRouteLastFailure: string | null = null;
+  /** The last reason the composition effects graph could not be built, reported once. */
+  private compositeFxReportedFailure: string | null = null;
   private nativeBlockedLayerCount = 0;
   private nativeBlockedEffectLayerCount = 0;
   private nativeBlockedSourceLayerCount = 0;
@@ -8446,6 +8456,7 @@ export class NativeRendererSync {
             return buildLinesNativeComputeGraph({
               sourceId: graphSource.id,
               content: layer.linesContent ?? { elements: [] } as any,
+              maskLayerId: linesShaderMaskLayerId(layer, layers),
               width,
               height,
               // Measured from the layer's last Reset All Animations.
@@ -8763,6 +8774,20 @@ export class NativeRendererSync {
               } as unknown as RendererCommand);
               state.textureUploadedSig = fileSig;
             }
+            // The file's own clips: posed on the CPU while File Animation is
+            // on (off holds the pose). Dense meshes re-pose every few frames.
+            let posed = false;
+            const animator = state.mesh?.animator;
+            if (animator && content.useFileAnimation !== false) {
+              const speed = Number(content.fileAnimationSpeed ?? content.animationSpeed ?? 1);
+              state.animTime += Math.max(0, graphDelta) * (Number.isFinite(speed) ? speed : 1);
+              const every = Math.max(1, Math.ceil((state.mesh?.vertexCount ?? 0) / 150_000));
+              if (state.lastPoseFrame < 0 || graphFrameIndex - state.lastPoseFrame >= every || graphFrameIndex < state.lastPoseFrame) {
+                animator.pose(state.animTime);
+                state.lastPoseFrame = graphFrameIndex;
+                posed = true;
+              }
+            }
             const audio = getVisualAudioSnapshot();
             const graph = buildModel3DNativeComputeGraph({
               sourceId: graphSource.id,
@@ -8770,7 +8795,7 @@ export class NativeRendererSync {
               vertexCount: state.mesh?.vertexCount ?? 0,
               indexCount: state.mesh?.indexCount ?? 0,
               meshBufferId: `model3d:${nativeGraphBufferSafeId(graphSource.id)}:mesh`,
-              meshB64: state.mesh && state.meshUploadedSig !== fileSig
+              meshB64: state.mesh && (state.meshUploadedSig !== fileSig || posed)
                 ? encodeSplatBufferBase64(state.mesh.buffer)
                 : null,
               meshByteLength: (state.mesh?.vertexCount ?? 0) * MODEL3D_VERTEX_VEC4S * 16,
@@ -9559,7 +9584,15 @@ export class NativeRendererSync {
         type: 'queue_compute_graph',
         ...(graph.config as unknown as Record<string, unknown>),
       } as RendererCommand;
-    } catch {
+    } catch (err) {
+      // Every composition effect is off this frame: say why, once per reason.
+      const message = err instanceof Error ? err.message : String(err);
+      this.nativeGraphRouteFailures += 1;
+      this.nativeGraphRouteLastFailure = `composite-fx:${message}`.slice(0, 240);
+      if (this.compositeFxReportedFailure !== message) {
+        this.compositeFxReportedFailure = message;
+        console.warn(`[NativeRendererSync] composition effects are off: their graph could not be built (${message})`, err);
+      }
       return noChain();
     }
   }
@@ -9978,6 +10011,11 @@ export class NativeRendererSync {
     this.outputStateUnsubs.push(settings.subscribe(() => this.pushOutputStage()));
     this.outputStateUnsubs.push(settings.subscribe(() => this.pushDomeView()));
     this.outputStateUnsubs.push(domeView.subscribe(() => this.pushDomeView()));
+    // Settings > Output frame rate is the engine's draw rate (default 60).
+    this.outputStateUnsubs.push(settings.subscribe((s) => {
+      const fps = Number(s?.performance?.outputFrameRate);
+      if (Number.isFinite(fps) && fps > 0 && Math.round(fps) !== this.targetFps) void this.setTargetFps(fps);
+    }));
     this.outputStateUnsubs.push(settings.subscribe(() => this.pushSliceOutputs()));
     this.outputStateUnsubs.push(recordingScreenIds.subscribe(() => this.pushSliceOutputs()));
     this.outputStateUnsubs.push(coreSliceSendersActive.subscribe(() => this.pushSliceOutputs()));
