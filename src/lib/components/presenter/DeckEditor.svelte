@@ -321,6 +321,14 @@
     if (file) { try { src = await pictureFileToDataUrl(file); } catch { /* keep the stand-in */ } }
     place({ id: newDeckId('el'), kind: 'image', src, fit: 'cover', radius: 1.2, motion: 'push-in', shade: 0, rect: { x: 0.25, y: 0.2, w: 0.5, h: 0.6 }, build: 0, entrance: 'zoom', duration: 1 });
   }
+  function addTable() {
+    place({
+      id: newDeckId('el'), kind: 'table',
+      rows: [['', 'Q1', 'Q2', 'Q3'], ['Revenue', '$1.2M', '$1.6M', '$2.1M'], ['Customers', '840', '1,120', '1,530'], ['Churn', '4.1%', '3.2%', '2.4%']],
+      header: true, firstColumn: true, striped: false, lines: 'rows',
+      rect: { x: 0.1, y: 0.28, w: 0.8, h: 0.5 }, build: 0, entrance: 'rise',
+    });
+  }
   async function addVideo() {
     let picked: { path: string; name: string } | null = null;
     try { picked = await chooseVideoFile(); } catch (e) { previewError = e instanceof Error ? e.message : String(e); return; }
@@ -502,6 +510,9 @@
           </button>
           <button class="tb" onclick={addPicture}>
             <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2" /><circle cx="9" cy="10" r="1.6" /><path d="M21 16l-5-5-8 8" /></svg><span>Picture</span>
+          </button>
+          <button class="tb" onclick={addTable} title="Rows and columns: type them, or paste from a spreadsheet">
+            <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="1.5" /><path d="M3 10h18M3 14.5h18M9 5v14" /></svg><span>Table</span>
           </button>
           <button class="tb" onclick={() => void addVideo()} title="A video file from this computer: it plays when it appears">
             <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M10 9.5v5l4.5-2.5z" /></svg><span>Video</span>

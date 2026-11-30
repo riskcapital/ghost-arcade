@@ -31,6 +31,7 @@
     if (el.kind === 'image') return 'Picture';
     if (el.kind === 'live') return el.label ? `Live · ${el.label}` : 'Live';
     if (el.kind === 'poll') return `Poll · ${el.question || 'question'}`;
+    if (el.kind === 'table') return `Table · ${el.rows[0]?.slice(0, 3).join(', ') ?? ''}`;
     if (el.kind === 'video') return `Video · ${el.name || 'file'}`;
     if (el.kind === 'shape') return el.text ? `Shape · ${el.text.slice(0, 30)}` : 'Shape';
     return `Chart · ${el.labels.slice(0, 3).join(', ')}`;

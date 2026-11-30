@@ -16,6 +16,7 @@ import { unzipSync, strFromU8 } from 'fflate';
 import { brandTheme, contrastRatio, luminance, mixHex } from './deckBrand';
 import { createDeck } from './deckLayouts';
 import { normalizeDeck } from './deckNormalize';
+import { tidyRows } from './deckTable';
 import {
   newDeckId,
   type DeckElement,
@@ -47,6 +48,8 @@ export interface PptxPicture { rect: DeckRect | null; src: string }
 export interface PptxSlide {
   texts: PptxText[];
   pictures: PptxPicture[];
+  /** Tables: their place and their cells' words. */
+  tables: { rect: DeckRect | null; rows: string[][] }[];
   notes: string;
   /** A solid fill the slide sets for itself. */
   background: string | null;
@@ -282,6 +285,14 @@ export function readPptx(bytes: Uint8Array, options: { pictures?: boolean } = {}
       const src = data ? bytesToDataUrl(data, media) : null;
       if (src) pictures.push({ rect: rectOf(first(pic, 'p:spPr'), width, height), src });
     }
+    const tables: PptxSlide['tables'] = [];
+    for (const frame of blocks(tree, 'p:graphicFrame')) {
+      const tbl = first(frame, 'a:tbl');
+      if (!tbl) continue;
+      const rows = blocks(tbl, 'a:tr').map((tr) => blocks(tr, 'a:tc').map((tc) => paragraphs(first(tc, 'a:txBody'), true).join(' ')));
+      const tidy = tidyRows(rows);
+      if (tidy.length) tables.push({ rect: rectOf(first(frame, 'p:xfrm').replace(/p:xfrm/g, 'a:xfrm'), width, height), rows: tidy });
+    }
     const notesRel = [...rels.values()].find((r) => r.type.endsWith('/notesSlide'));
     let notes = '';
     if (notesRel) {
@@ -292,7 +303,7 @@ export function readPptx(bytes: Uint8Array, options: { pictures?: boolean } = {}
         .join('\n').trim();
     }
     const bg = first(xml, 'p:bg');
-    slides.push({ texts, pictures, notes, background: bg ? colorOf(first(bg, 'a:solidFill'), theme.colors) : null });
+    slides.push({ texts, pictures, tables, notes, background: bg ? colorOf(first(bg, 'a:solidFill'), theme.colors) : null });
   }
   if (!slides.length) throw new Error('No slides were found in that presentation.');
   return { width, height, theme, slides };
@@ -374,6 +385,9 @@ export function deckFromPptx(content: PptxContent, base: DeckTheme, options: { n
     const elements: DeckElement[] = [];
     for (const p of s.pictures) {
       elements.push({ id: newDeckId('el'), kind: 'image', src: p.src, fit: 'cover', radius: 0, motion: 'none', shade: 0, rect: p.rect ?? { x: 0, y: 0, w: 1, h: 1 }, build: 0, entrance: 'fade' });
+    }
+    for (const t of s.tables) {
+      elements.push({ id: newDeckId('el'), kind: 'table', rows: t.rows, header: true, firstColumn: false, striped: false, lines: 'rows', rect: t.rect ?? { x: 0.08, y: 0.25, w: 0.84, h: 0.6 }, build: 0, entrance: 'rise' });
     }
     for (const t of s.texts) {
       // Point size as percent of the slide's height, as the deck measures text.

@@ -220,7 +220,27 @@ export interface DeckVideoElement extends DeckElementBase {
   end?: number;
 }
 
-export type DeckElement = DeckTextElement | DeckKpiElement | DeckImageElement | DeckChartElement | DeckLiveElement | DeckPollElement | DeckShapeElement | DeckVideoElement;
+/** A table of words and numbers. */
+export interface DeckTableElement extends DeckElementBase {
+  kind: 'table';
+  /** Rows of cells, all the same width. Styled words allowed. */
+  rows: string[][];
+  /** The first row is the header. */
+  header: boolean;
+  /** The first column is bold (row names). */
+  firstColumn: boolean;
+  /** Every other row shaded. */
+  striped: boolean;
+  lines: 'rows' | 'grid' | 'none';
+  /** A row picked out in the brand color (index into rows), or none. */
+  highlightRow?: number;
+  /** Text size, percent of slide height (default 2.6). */
+  size?: number;
+  /** After the header, each row on its own click. */
+  buildRows?: boolean;
+}
+
+export type DeckElement = DeckTextElement | DeckKpiElement | DeckImageElement | DeckChartElement | DeckLiveElement | DeckPollElement | DeckShapeElement | DeckVideoElement | DeckTableElement;
 
 /** Typefaces bundled with the app (deckFonts.ts). */
 export type DeckFont = 'sans' | 'satoshi' | 'cabinet' | 'general' | 'switzer' | 'sora' | 'grotesk' | 'outfit' | 'manrope' | 'condensed' | 'mono' | 'serif';

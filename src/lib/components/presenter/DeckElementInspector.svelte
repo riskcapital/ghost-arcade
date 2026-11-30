@@ -7,6 +7,7 @@
   import { project } from '../../stores/layers';
   import { deckEditorLayerId, liftAboveDeck, liveLayerChoices } from '../../presenter/deckLayer';
   import { markField, markForKey } from '../../presenter/deckRich';
+  import { parseTableText, tableText as rowsAsText } from '../../presenter/deckTable';
   import type { DeckShapeType } from '../../presenter/deckTypes';
 
   interface Props {
@@ -30,7 +31,7 @@
   const CHARTS = [['column', 'Columns'], ['bar', 'Bars'], ['line', 'Line'], ['area', 'Area'], ['donut', 'Donut'], ['progress', 'Progress']];
   const MOTIONS = [['none', 'Still'], ['drift', 'Drift'], ['push-in', 'Push in'], ['pull-out', 'Pull out']];
 
-  const title = $derived(element.kind === 'kpi' ? 'Number' : element.kind === 'image' ? 'Picture' : element.kind === 'chart' ? 'Chart' : element.kind === 'live' ? 'Live' : element.kind === 'poll' ? 'Poll' : element.kind === 'shape' ? 'Shape' : element.kind === 'video' ? 'Video' : 'Text');
+  const title = $derived(element.kind === 'kpi' ? 'Number' : element.kind === 'image' ? 'Picture' : element.kind === 'chart' ? 'Chart' : element.kind === 'live' ? 'Live' : element.kind === 'poll' ? 'Poll' : element.kind === 'shape' ? 'Shape' : element.kind === 'video' ? 'Video' : element.kind === 'table' ? 'Table' : 'Text');
   // The layers a live window can show, kept current as layers come and go.
   const liveChoices = $derived.by(() => { void $project.layers; return liveLayerChoices(); });
   const liveMissing = $derived(element.kind === 'live' && !!element.layerId && !liveChoices.some((c) => c.id === (element as { layerId: string }).layerId));
@@ -97,6 +98,36 @@
       onchange();
     } catch (e) { pictureError = e instanceof Error ? e.message : String(e); }
   }
+  // ── Tables ──
+  // Edited as text: what is typed is kept as typed until it is left, so the
+  // spaces around "|" don't jump about while typing.
+  let tableDraft = $state<string | null>(null);
+  const tableValue = $derived(element.kind === 'table' ? (tableDraft ?? rowsAsText(element.rows)) : '');
+  function typeTable(value: string) {
+    if (element.kind !== 'table') return;
+    tableDraft = value;
+    const rows = parseTableText(value);
+    if (!rows.length) return;
+    element.rows = rows;
+    if (element.highlightRow !== undefined && element.highlightRow >= rows.length) delete element.highlightRow;
+    onchange();
+  }
+  function tableSize(): { rows: number; cols: number } {
+    return element.kind === 'table' ? { rows: element.rows.length, cols: element.rows[0]?.length ?? 0 } : { rows: 0, cols: 0 };
+  }
+  function addRow() {
+    if (element.kind !== 'table') return;
+    element.rows = [...element.rows, Array(tableSize().cols).fill('')];
+    tableDraft = null;
+    onchange();
+  }
+  function addColumn() {
+    if (element.kind !== 'table') return;
+    element.rows = element.rows.map((r, i) => [...r, i === 0 && element.kind === 'table' && element.header ? 'New' : '']);
+    tableDraft = null;
+    onchange();
+  }
+
   function setTrim(which: 'start' | 'end', value: string) {
     if (element.kind !== 'video') return;
     const n = Number(value);
@@ -192,6 +223,29 @@
     <label class="dk-stack"><span>Label</span><input bind:value={element.label} oninput={onchange} /></label>
     <label class="dk-stack"><span>Change</span><input bind:value={element.delta} oninput={onchange} placeholder="+28% on last year" /></label>
     <label class="dk-check"><input type="checkbox" bind:checked={element.countUp} onchange={onchange} /> Count up when it appears</label>
+  {:else if element.kind === 'table'}
+    <label class="dk-stack"><span>Rows: one per line, cells split by |</span>
+      <textarea class="table" rows={Math.min(12, Math.max(4, element.rows.length + 1))} spellcheck="false" value={tableValue}
+        oninput={(e) => typeTable((e.target as HTMLTextAreaElement).value)} onblur={() => (tableDraft = null)}
+        onkeydown={(e) => { const kind = markForKey(e); if (kind) { e.preventDefault(); typeTable(markField(e.currentTarget, kind)); } }}></textarea>
+    </label>
+    <p class="dk-muted">Paste straight from a spreadsheet. {tableSize().rows} rows, {tableSize().cols} columns.</p>
+    <div class="dk-row"><button class="dk-btn" onclick={addRow}>Add a row</button><button class="dk-btn" onclick={addColumn}>Add a column</button></div>
+    <label class="dk-check"><input type="checkbox" bind:checked={element.header} onchange={onchange} /> First row is the header</label>
+    <label class="dk-check"><input type="checkbox" bind:checked={element.firstColumn} onchange={onchange} /> Bold first column</label>
+    <label class="dk-check"><input type="checkbox" bind:checked={element.striped} onchange={onchange} /> Shade every other row</label>
+    <label class="dk-field"><span>Lines</span>
+      <select bind:value={element.lines} onchange={onchange}><option value="rows">Between rows</option><option value="grid">Grid</option><option value="none">None</option></select>
+    </label>
+    <label class="dk-field"><span>Pick out</span>
+      <select value={element.highlightRow ?? -1} onchange={(e) => { if (element.kind === 'table') { const v = Number((e.target as HTMLSelectElement).value); if (v >= 0) element.highlightRow = v; else delete element.highlightRow; onchange(); } }}>
+        <option value={-1}>No row</option>
+        {#each element.rows as row, i (i)}<option value={i}>Row {i + 1}{row[0] ? `: ${row[0].slice(0, 24)}` : ''}</option>{/each}
+      </select>
+    </label>
+    <label class="dk-field"><span>Text size</span><input type="number" min="1" max="12" step="0.1" value={element.size ?? 2.6}
+      oninput={(e) => { if (element.kind === 'table') { element.size = Math.max(1, Math.min(12, num((e.target as HTMLInputElement).value, 2.6))); onchange(); } }} /></label>
+    <label class="dk-check"><input type="checkbox" checked={!!element.buildRows} onchange={(e) => { if (element.kind === 'table') { element.buildRows = (e.target as HTMLInputElement).checked || undefined; onchange(); } }} /> One row per click</label>
   {:else if element.kind === 'video'}
     <p class="vid-name" translate="no" title={element.src}>{element.name || element.src}</p>
     <div class="dk-row"><button class="dk-btn" onclick={() => void replaceVideo()}>Choose video…</button></div>

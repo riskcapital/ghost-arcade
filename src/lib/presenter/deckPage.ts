@@ -18,6 +18,7 @@
  */
 import { mapPlaces } from './deckMap';
 import { richRuns } from './deckRich';
+import { isNumberCell, numericColumns } from './deckTable';
 import { deckFontFaces, deckFontStack, DECK_FONTS } from './deckFonts';
 import { BACKDROP_VERTEX_SOURCE, DECK_SHADERS, SHADER_MAIN, SHADER_PRELUDE, deckShader } from './deckShaders';
 import { DECK_TEXT_SIZES, SOLID_BACKDROP, type DeckBackdrop, type DeckRect, type DeckSlide, type PresentationDeck } from './deckTypes';
@@ -100,6 +101,16 @@ html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:t
 .img > div{position:absolute;inset:0;background-position:center;background-repeat:no-repeat;will-change:transform}
 .img > i{position:absolute;inset:0}
 .vid{background:#0b0b0e}
+.tbl{width:100%;border-collapse:collapse;line-height:1.3}
+.tbl th,.tbl td{padding:.5em .8em;text-align:left;vertical-align:middle}
+.tbl th{font-weight:650;border-bottom:calc(var(--u)*.3) solid var(--accent)}
+.tbl .num{text-align:right;font-variant-numeric:tabular-nums}
+.tbl.lines-rows td{border-bottom:1px solid color-mix(in srgb,currentColor 16%,transparent)}
+.tbl.lines-grid th,.tbl.lines-grid td{border:1px solid color-mix(in srgb,currentColor 22%,transparent)}
+.tbl.lines-grid th{border-bottom:calc(var(--u)*.3) solid var(--accent)}
+.tbl.striped tbody tr:nth-child(even) td{background:color-mix(in srgb,currentColor 6%,transparent)}
+.tbl.first-col td:first-child{font-weight:650}
+.tbl tr.hl td,.tbl tr.hl th{background:color-mix(in srgb,var(--accent) 26%,transparent);font-weight:650}
 .vid > video{position:absolute;inset:0;width:100%;height:100%;display:block}
 .vid-note{position:absolute;inset:0;display:grid;place-items:center;padding:4%;text-align:center;color:rgba(255,255,255,.6);font:500 calc(var(--u)*2.2)/1.3 system-ui,sans-serif}
 .chart svg{width:100%;height:100%;overflow:visible;display:block}
@@ -833,6 +844,38 @@ const PAGE_SCRIPT = String.raw`(function () {
         media.push({ pic: pic, motion: el.motion || 'none' });
         if (base.entrance === 'words' || base.entrance === 'letters' || base.entrance === 'typewriter') base.entrance = 'zoom';
         items.push(base);
+      } else if (el.kind === 'table') {
+        node.className = 'el top';
+        node.style.fontFamily = FONTS[theme.bodyFont] || FONTS.sans;
+        node.style.fontSize = 'calc(var(--u) * ' + (el.size || 2.6) + ')';
+        var tbl = document.createElement('table');
+        tbl.className = 'tbl lines-' + (el.lines || 'rows') + (el.striped ? ' striped' : '') + (el.firstColumn ? ' first-col' : '');
+        tbl.style.setProperty('--accent', accent);
+        var trows = el.rows || [];
+        var buildRows = !!el.buildRows;
+        var own = Object.assign({}, base, { entrance: buildRows ? 'none' : base.entrance });
+        items.push(own);
+        var bodyIndex = 0;
+        var numCols = numericColumns(trows, !!el.header, isNumberCell);
+        trows.forEach(function (cells, ri) {
+          var head = !!el.header && ri === 0;
+          var tr = document.createElement('tr');
+          if (el.highlightRow === ri) tr.className = 'hl';
+          cells.forEach(function (text, ci) {
+            var cell = document.createElement(head ? 'th' : 'td');
+            if (numCols[ci]) cell.className = 'num';
+            appendRich(cell, String(text || ''));
+            tr.appendChild(cell);
+          });
+          (head ? (tbl.tHead || tbl.createTHead()) : (tbl.tBodies[0] || tbl.createTBody())).appendChild(tr);
+          if (buildRows && !head) {
+            // The first row comes with the table, the rest a click each.
+            if (bodyIndex > 0) items.push(Object.assign({}, base, { node: tr, build: (el.build | 0) + bodyIndex, entrance: base.entrance === 'words' || base.entrance === 'letters' || base.entrance === 'typewriter' ? 'rise' : base.entrance }));
+            bodyIndex++;
+          }
+        });
+        node.appendChild(tbl);
+        if (!buildRows && (own.entrance === 'words' || own.entrance === 'letters' || own.entrance === 'typewriter')) own.entrance = 'rise';
       } else if (el.kind === 'video') {
         node.className = 'el';
         var vbox = document.createElement('div');
@@ -1568,6 +1611,8 @@ export function buildDeckPage(deck: PresentationDeck, options: DeckPageOptions =
     thumb ? `<script type="application/json" id="deck-thumb">${scriptSafeJson({ image: thumb.image, build: thumb.build ?? null })}</script>` : '',
     !thumb && options.view ? `<script type="application/json" id="deck-view">${scriptSafeJson(options.view)}</script>` : '',
     `<script>var richRuns = ${richRuns.toString()};
+var isNumberCell = ${isNumberCell.toString()};
+var numericColumns = ${numericColumns.toString()};
 ${PAGE_SCRIPT}</script>`,
     '</body></html>',
   ].join('\n');

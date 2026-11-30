@@ -5,6 +5,7 @@
  * the deck shows are reported, so a model can be told what it got wrong.
  */
 import { createSlide } from './deckLayouts';
+import { tidyRows } from './deckTable';
 import { DECK_FONT_IDS } from './deckFonts';
 import { deckShader, lintBackdropShader } from './deckShaders';
 import {
@@ -280,6 +281,24 @@ function element(raw: unknown, problems: string[], where: string, used: Set<stri
       ...(end && end > (start ?? 0) ? { end } : {}),
     };
   }
+  if (raw.kind === 'table') {
+    const rows = tidyRows(raw.rows);
+    if (rows.length) {
+      const hl = raw.highlightRow === undefined ? undefined : Math.round(num(raw.highlightRow, -1, -1, rows.length - 1));
+      return {
+        ...base,
+        kind: 'table',
+        rows,
+        header: raw.header !== false,
+        firstColumn: raw.firstColumn === true,
+        striped: raw.striped === true,
+        lines: raw.lines === 'grid' || raw.lines === 'none' ? raw.lines : 'rows',
+        ...(hl !== undefined && hl >= 0 ? { highlightRow: hl } : {}),
+        ...(raw.size === undefined ? {} : { size: num(raw.size, 2.6, 1, 12) }),
+        ...(raw.buildRows === true ? { buildRows: true } : {}),
+      };
+    }
+  }
   if (raw.kind === 'shape') {
     const shape = pick(raw.shape, SHAPES, 'rect');
     const lineLike = shape === 'line' || shape === 'arrow';
@@ -307,7 +326,7 @@ function element(raw: unknown, problems: string[], where: string, used: Set<stri
       frame: raw.frame === true,
     };
   }
-  if (raw.kind !== 'text') problems.push(`${where}: kind "${String(raw.kind)}" is not text, kpi, image, chart, live, poll, shape or video; kept as text`);
+  if (raw.kind !== 'text') problems.push(`${where}: kind "${String(raw.kind)}" is not text, kpi, image, chart, live, poll, shape, video or table; kept as text`);
   const role = pick(raw.role, ROLES, 'body');
   const size = raw.size === undefined ? undefined : num(raw.size, 4, 1, 40);
   return {

@@ -14,6 +14,7 @@
  */
 import { buildDeckPage } from './deckPage';
 import { richRuns } from './deckRich';
+import { isNumberCell, numericColumns } from './deckTable';
 import { deckSteps } from './deckSteps';
 import { DECK_TEXT_SIZES, type DeckElement, type DeckFont, type PresentationDeck } from './deckTypes';
 
@@ -180,6 +181,29 @@ export async function deckPowerPoint(deck: PresentationDeck, options: PowerPoint
       if (el.label) parts.push({ text: el.label, options: { fontSize: pt(3.2), bold: false, color: muted, fontFace: body, breakLine: true } });
       if (el.delta) parts.push({ text: el.delta, options: { fontSize: pt(2.8), bold: true, color: accent, fontFace: body, breakLine: true } });
       s.addText(parts, { ...box(el), align: el.align, valign: 'middle', margin: 0 });
+    } else if (el.kind === 'table') {
+      const size = pt(el.size ?? 2.6);
+      const lineColor = muted;
+      const numCols = numericColumns(el.rows, el.header, isNumberCell);
+      const rows = el.rows.map((cells, ri) => cells.map((text, ci) => {
+        const head = el.header && ri === 0;
+        const bold = head || (el.firstColumn && ci === 0) || el.highlightRow === ri;
+        const shade = el.highlightRow === ri ? accent : el.striped && !head && ri % 2 === (el.header ? 0 : 1) ? muted : null;
+        return {
+          text: runsOf(text, bold ? { bold: true } : {}),
+          options: {
+            align: numCols[ci] ? 'right' : 'left',
+            ...(shade ? { fill: { color: shade, transparency: el.highlightRow === ri ? 70 : 88 } } : {}),
+            border: head
+              ? [{ type: 'none' }, { type: 'none' }, { type: 'solid', pt: 2, color: accent }, { type: 'none' }]
+              : el.lines === 'grid' ? { type: 'solid', pt: 0.75, color: lineColor }
+              : el.lines === 'rows' ? [{ type: 'none' }, { type: 'none' }, { type: 'solid', pt: 0.5, color: lineColor }, { type: 'none' }]
+              : { type: 'none' },
+          },
+        };
+      }));
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      s.addTable(rows as any, { ...box(el), fontFace: body, fontSize: size, color: ink, valign: 'middle', margin: 4, autoPage: false });
     } else if (el.kind === 'video') {
       const b = box(el);
       const media = options.videos?.get(el.id);

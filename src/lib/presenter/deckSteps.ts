@@ -11,6 +11,8 @@ import type { DeckElement, DeckSlide, DeckStep, PresentationDeck } from './deckT
 export function elementLastBuild(el: DeckElement): number {
   if (el.kind === 'text' && el.revealLines) return el.build + Math.max(0, splitLines(el.text).length - 1);
   if (el.kind === 'chart' && el.buildSeries) return el.build + Math.max(0, el.series.length - 1);
+  // After the header, each row is a click.
+  if (el.kind === 'table' && el.buildRows) return el.build + Math.max(0, el.rows.length - (el.header ? 1 : 0) - 1);
   return el.build;
 }
 
