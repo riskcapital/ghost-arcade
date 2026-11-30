@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
+  import { sanitizeRemoteMask, sanitizeRemoteTangents } from './lib/sync/remoteMapEdits';
   import { get } from 'svelte/store';
   import Canvas from './lib/components/Canvas.svelte';
   import { projectionSimHistoryVersion } from './lib/projectionSim/store';
@@ -3552,6 +3553,27 @@
       case 'output_preview_request':
         import('./lib/sync/outputPreviewStream').then((m) => m.handleOutputPreviewRequest(msg as any, () => ws));
         break;
+
+      // Curves and masks from a paired iPad (Ghost Arcade Pro's "Edit the desktop").
+      case 'mesh_bezier': {
+        const { layerId, bezier } = msg as any;
+        if (typeof layerId === 'string') project.setMeshBezier(layerId, bezier === true);
+        break;
+      }
+      case 'mesh_tangents': {
+        const { layerId, row, col, tangents } = msg as any;
+        if (typeof layerId !== 'string' || !Number.isInteger(row) || !Number.isInteger(col) || row < 0 || col < 0) break;
+        const t = sanitizeRemoteTangents(tangents);
+        if (t !== undefined) project.setMeshPointTangents(layerId, row, col, t);
+        break;
+      }
+      case 'layer_mask': {
+        const { layerId, mask } = msg as any;
+        if (typeof layerId !== 'string') break;
+        const clean = sanitizeRemoteMask(mask);
+        if (clean !== undefined) project.updateLayer(layerId, { mask: clean });
+        break;
+      }
 
       case 'warp_mode': {
         const { layerId, mode } = (msg as unknown) as { layerId: string; mode: 'corners' | 'mesh' };
