@@ -52,7 +52,7 @@
     else if (id === 'solid') onchange({ ...base(), kind: 'solid' });
     else onchange({ ...base(), kind: 'shader', shader: id, code: undefined });
   }
-  function tune(key: 'speed' | 'intensity' | 'vignette' | 'grain', value: number) {
+  function tune(key: 'speed' | 'intensity' | 'vignette' | 'grain' | 'react', value: number) {
     if (!backdrop) return;
     onchange({ ...backdrop, [key]: value });
   }
@@ -121,6 +121,7 @@
     <label class="dk-field"><span>Strength</span><input type="range" min="0" max="1" step="0.02" value={backdrop.intensity} oninput={(e) => tune('intensity', +(e.target as HTMLInputElement).value)} /></label>
     <label class="dk-field"><span>Vignette</span><input type="range" min="0" max="1" step="0.02" value={backdrop.vignette} oninput={(e) => tune('vignette', +(e.target as HTMLInputElement).value)} /></label>
     <label class="dk-field"><span>Grain</span><input type="range" min="0" max="1" step="0.02" value={backdrop.grain} oninput={(e) => tune('grain', +(e.target as HTMLInputElement).value)} /></label>
+    <label class="dk-field" title="Swells with the show's audio: music playing, a mic or a line in"><span>With the music</span><input type="range" min="0" max="1" step="0.05" value={backdrop.react ?? 0} oninput={(e) => tune('react', +(e.target as HTMLInputElement).value)} /></label>
   </div>
 {/if}
 {#if previewError}<p class="dk-error">{previewError}</p>{/if}

@@ -1,3 +1,4 @@
+// @ui-text: the advice and pace lines show in the speaker view.
 /**
  * Rehearsal coach. A rehearsal times every slide while the presenter runs
  * the talk; afterwards it says how long it ran and which slides ran long or
@@ -58,9 +59,12 @@ export function rehearsalSummary(deck: PresentationDeck, rehearsal: DeckRehearsa
     advice.push(`Slide ${s.index + 1} took ${clockText(s.ms)}, far longer than the others: split it, or say less on it.`);
   }
   const rushed = slides.filter((x) => x.flag === 'rushed');
-  if (rushed.length) advice.push(`${rushed.length === 1 ? `Slide ${rushed[0].index + 1} went` : `Slides ${rushed.map((x) => x.index + 1).join(', ')} went`} by too fast to read: slow down, or cut words.`);
+  // Whole sentences, so each translates as one.
+  if (rushed.length === 1) advice.push(`Slide ${rushed[0].index + 1} went by too fast to read: slow down, or cut words.`);
+  else if (rushed.length > 1) advice.push(`Slides ${rushed.map((x) => x.index + 1).join(', ')} went by too fast to read: slow down, or cut words.`);
   const skipped = times.map((t, i) => (t === 0 ? i + 1 : 0)).filter(Boolean);
-  if (skipped.length && skipped.length < times.length) advice.push(`Not reached: slide${skipped.length > 1 ? 's' : ''} ${skipped.join(', ')}.`);
+  if (skipped.length === 1 && times.length > 1) advice.push(`Not reached: slide ${skipped[0]}.`);
+  else if (skipped.length > 1 && skipped.length < times.length) advice.push(`Not reached: slides ${skipped.join(', ')}.`);
   if (!advice.length) advice.push('Even pacing all the way through.');
   return { totalMs, slides, advice };
 }

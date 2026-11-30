@@ -58,3 +58,13 @@ describe('the deck map', () => {
     expect(buildDeckPage(deck)).toContain('overviewCam');
   });
 });
+
+describe('backgrounds with the music', () => {
+  it('keeps how much a background moves with the music, and the page reads the show’s audio', () => {
+    const { deck } = normalizeDeck({ theme: { backdrop: { kind: 'shader', shader: 'aurora', react: 0.7 } }, slides: [{ layout: 'title', backdrop: { kind: 'shader', shader: 'aurora', react: 3 } }] });
+    expect(deck.theme.backdrop?.react).toBe(0.7);
+    expect(deck.slides[0].backdrop?.react).toBe(1);
+    expect(normalizeDeck({ slides: [{ backdrop: { kind: 'shader', shader: 'aurora' } }] }).deck.slides[0].backdrop?.react).toBeUndefined();
+    expect(buildDeckPage(deck)).toContain('window.ghostAudio');
+  });
+});

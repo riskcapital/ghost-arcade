@@ -193,6 +193,8 @@ export interface DeckBackdrop {
   vignette: number;
   /** Film grain. 0..1. */
   grain: number;
+  /** 0..1: how much it swells with the show's music (bass and kick). Absent = still. */
+  react?: number;
 }
 
 export interface DeckTheme {

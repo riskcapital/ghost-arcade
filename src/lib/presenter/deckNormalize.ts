@@ -144,6 +144,7 @@ export function normalizeBackdrop(raw: unknown, problems: string[], where: strin
     intensity: num(raw.intensity, 1, 0, 1),
     vignette: num(raw.vignette, 0.35, 0, 1),
     grain: num(raw.grain, 0.2, 0, 1),
+    ...(num(raw.react, 0, 0, 1) > 0 ? { react: num(raw.react, 0, 0, 1) } : {}),
   };
   if (raw.kind === 'solid') return { kind: 'solid', ...base };
   if (raw.kind === 'gradient') return { kind: 'gradient', ...base };

@@ -268,8 +268,13 @@ const PAGE_SCRIPT = String.raw`(function () {
     gl.uniform3fv(pr.u.uAccent, hexRgb(accent));
     gl.uniform3fv(pr.u.uAccent2, hexRgb(accent2));
     gl.uniform3fv(pr.u.uInk, hexRgb(ink));
-    gl.uniform1f(pr.u.uIntensity, key === '__solid' ? 1 : (bd.b.intensity == null ? 1 : bd.b.intensity) * (1 + votePulse * 0.55));
-    gl.uniform1f(pr.u.uVignette, key === '__solid' ? 0 : (bd.b.vignette || 0));
+    // With the music: the show's bass and kick swell it and open its edges.
+    // Read fresh each frame (no state of its own), so every screen of a stage swells alike.
+    var drive = 0;
+    var heard = window.ghostAudio;
+    if (bd.b.react > 0 && heard && heard.active) drive = bd.b.react * Math.min(1.5, (heard.bass || 0) * 0.9 + (heard.kick || 0) * 0.7 + (heard.level || 0) * 0.3);
+    gl.uniform1f(pr.u.uIntensity, key === '__solid' ? 1 : (bd.b.intensity == null ? 1 : bd.b.intensity) * (1 + votePulse * 0.55 + drive * 0.6));
+    gl.uniform1f(pr.u.uVignette, key === '__solid' ? 0 : (bd.b.vignette || 0) * (1 - Math.min(0.6, drive * 0.35)));
     gl.uniform1f(pr.u.uGrain, key === '__solid' ? 0 : (bd.b.grain || 0));
     gl.uniform1f(pr.u.uAlpha, alpha);
     gl.uniform1f(pr.u.uSeeThrough, see ? 1 : 0);
