@@ -46,6 +46,8 @@ import {
 import type { Layer, MeshWarpGrid, Model3DContent, SplatContent } from '$lib/types';
 import { buildEdgeEffectContext, nativeEdgeEffectPayload, type EdgeEffectContext, type EdgeEffectLayerContext } from '$lib/drawing/edgeEffects';
 import { childCornersInGroup } from './groupWarp';
+import { addonAccess } from '../addons/addonAccess';
+import { videosynthPrecompileCommands } from '../videosynth/shaders';
 import { layerRenderMeshGrid, meshGridHasTangents, meshHasRest, resolveMeshTangents } from '$lib/utils/meshWarp';
 import { nativePaintStroke } from '$lib/utils/paintMask';
 import { project } from '$lib/stores/layers';
@@ -6292,6 +6294,8 @@ export class NativeRendererSync {
   private nativeSceneAdopted = false;
   private precompiledShaders = new Set<string>();
   private nativeWgslStdlibWarmed = false;
+  /** The Analog Synth's shaders reached this core (see ensureVideosynthShaders). */
+  private videosynthShadersSent = false;
   private nativeCoreMethods = new Set<string>();
   private nativeFeatureFlags: Record<string, boolean> = {};
   private nativeGraphInstruments = new Set<string>();
@@ -10091,6 +10095,8 @@ export class NativeRendererSync {
     }));
     // Coalesced to one send per frame: a slider drag fires these per mousemove.
     this.outputStateUnsubs.push(settings.subscribe(() => this.scheduleSliceOutputs()));
+    // An add-on unlocked after start-up (the licence check is async) gets its shaders now.
+    this.outputStateUnsubs.push(addonAccess.subscribe(() => { void this.ensureVideosynthShaders(); }));
     this.outputStateUnsubs.push(recordingScreenIds.subscribe(() => this.scheduleSliceOutputs()));
     this.outputStateUnsubs.push(coreSliceSendersActive.subscribe(() => this.scheduleSliceOutputs()));
     this.outputStateUnsubs.push(coreNdiScreensActive.subscribe(() => this.scheduleSliceOutputs()));
@@ -10289,6 +10295,7 @@ export class NativeRendererSync {
     this.nativePointCloudUploadSignatures.clear();
     this.nativeGraphInstruments.clear();
     this.nativeWgslStdlibWarmed = false;
+    this.videosynthShadersSent = false;
     this.latestRenderClockSeconds = null;
     this.lastRenderClockSentSeconds = null;
     // A render that was still in flight when this sync was torn down must
@@ -12939,6 +12946,24 @@ export class NativeRendererSync {
     return fallback;
   }
 
+  /**
+   * The Analog Synth's graph names its shaders; their code reaches the core
+   * only as precompile commands. The start-up warm-up sends them only when
+   * the add-on is already unlocked, and the licence check often finishes
+   * after it, which left the synth drawing black for the whole session.
+   * Send them whenever the add-on is usable and this core has not had them.
+   */
+  private async ensureVideosynthShaders() {
+    if (!this.running || !this.nativeWgslStdlibWarmed || this.videosynthShadersSent) return;
+    if (!get(addonAccess)['addon.analog-synth']) return;
+    this.videosynthShadersSent = true;
+    try {
+      await submitNativeRendererBatch({ frame_id: ++this.frameId, commands: videosynthPrecompileCommands() });
+    } catch {
+      this.videosynthShadersSent = false;
+    }
+  }
+
   private async warmNativeWgslStdlib() {
     if (!this.running || this.nativeWgslStdlibWarmed) return;
     const commands: RendererCommand[] = Object.entries(WGSL_STDLIB).map(([name, source]) => ({
@@ -12992,6 +13017,7 @@ fn fs_main() -> @location(0) vec4<f32> {
       commands,
     });
     this.nativeWgslStdlibWarmed = true;
+    void this.ensureVideosynthShaders();
     void this.warmNativeEffectPassPipeline();
     void this.warmNativeVjPipelines();
     const status = await getNativeRendererStatus().catch(() => null);
