@@ -15,6 +15,7 @@
    */
   import { onDestroy, onMount, tick } from 'svelte';
   import { get } from 'svelte/store';
+  import { openSettingsAt } from '../components/settings/sections';
   import { undo, redo } from '@codemirror/commands';
   import type { EditorView } from '@codemirror/view';
   import type { Diagnostic } from '@codemirror/lint';
@@ -664,8 +665,7 @@
   }
 
   function openAiSettings() {
-    window.location.hash = '#ai';
-    window.dispatchEvent(new CustomEvent('open-settings'));
+    openSettingsAt('automation:ai');
   }
 
   // ── Proposed changes ───────────────────────────────────────────────────

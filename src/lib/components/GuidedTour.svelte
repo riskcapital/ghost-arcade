@@ -53,10 +53,12 @@
   function closeSettings() {
     window.dispatchEvent(new CustomEvent('ga-close-settings'));
   }
+  /** MIDI Learn is on the MIDI page; MIDI clock and Ableton Link on Sync & Timecode. */
   async function openMidiSettings(target: string) {
+    const section = target === 'midi-learn' ? 'controls:midi' : 'controls:sync';
     window.dispatchEvent(new CustomEvent('open-settings'));
     await tick();
-    window.dispatchEvent(new CustomEvent('ga-settings-section', { detail: { section: 'integrations:midi' } }));
+    window.dispatchEvent(new CustomEvent('ga-settings-section', { detail: { section } }));
     await wait(150);
     document.querySelector(`[data-tour="${target}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
   }

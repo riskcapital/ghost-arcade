@@ -25,22 +25,27 @@ import { settings } from '../stores/settings';
 /**
  * Recording audio has always been on by default and the recorder and the
  * native clip audio tap both honour `recording.includeAudio`, but nothing in
- * the UI could change it. The Settings panel's Recording section carries the
- * toggle now.
+ * the UI could change it. Settings > Recording carries the toggle, and the
+ * audio bitrate the recorder already read (`recording.audioBitrate`) has a
+ * menu under it.
  */
-const panel = readFileSync(join(process.cwd(), 'src', 'lib', 'components', 'SettingsPanel.svelte'), 'utf8');
-const sectionStart = panel.indexOf("{#if selectedSection === 'recording'}");
-const section = panel.slice(sectionStart, panel.indexOf('</section>', sectionStart));
+const section = readFileSync(join(process.cwd(), 'src', 'lib', 'components', 'settings', 'sections', 'RecordingSection.svelte'), 'utf8');
 
 describe('recording settings', () => {
   it('shows an Include audio toggle in the Recording section', () => {
-    expect(section).toContain('<span class="label-text">Include audio</span>');
-    const row = section.slice(section.indexOf('Include audio'), section.indexOf('Auto-download'));
-    expect(row).toContain('class="toggle"');
+    const row = section.slice(section.indexOf('title="Include audio"'), section.indexOf('title="Audio bitrate"'));
+    expect(row).toContain('<SettingsToggle');
     expect(row).toContain('checked={$settings.recording.includeAudio !== false}');
     expect(row).toContain('onchange={handleIncludeAudioChange}');
-    const handler = panel.slice(panel.indexOf('function handleIncludeAudioChange'), panel.indexOf('async function handlePickDirectory'));
+    const handler = section.slice(section.indexOf('function handleIncludeAudioChange'), section.indexOf('</script>'));
     expect(handler).toContain('settings.setIncludeAudio(checked)');
+  });
+
+  it('exposes the audio bitrate the recorder reads', () => {
+    const row = section.slice(section.indexOf('title="Audio bitrate"'), section.indexOf('title="Ask where to save"'));
+    expect(row).toContain('$settings.recording.audioBitrate');
+    expect(row).toContain('setRecording({ audioBitrate: Number(e.currentTarget.value) })');
+    for (const kbps of [128000, 192000, 256000, 320000]) expect(section).toContain(`value: ${kbps}`);
   });
 
   it('defaults to on and the setter turns it off and on', () => {
@@ -49,5 +54,10 @@ describe('recording settings', () => {
     expect(settings.get().recording.includeAudio).toBe(false);
     settings.setIncludeAudio(true);
     expect(settings.get().recording.includeAudio).toBe(true);
+  });
+
+  it('keeps a chosen recording audio bitrate', () => {
+    settings.update((s) => ({ ...s, recording: { ...s.recording, audioBitrate: 256000 } }));
+    expect(settings.get().recording.audioBitrate).toBe(256000);
   });
 });

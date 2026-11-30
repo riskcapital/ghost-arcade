@@ -138,7 +138,7 @@
   function openTimecodeSettings() {
     menu = null;
     window.dispatchEvent(new CustomEvent('open-settings'));
-    setTimeout(() => window.dispatchEvent(new CustomEvent('ga-settings-section', { detail: { section: 'show:timecode' } })), 0);
+    setTimeout(() => window.dispatchEvent(new CustomEvent('ga-settings-section', { detail: { section: 'controls:sync' } })), 0);
   }
   function startTour() {
     menu = null;

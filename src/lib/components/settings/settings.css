@@ -1,0 +1,1722 @@
+/*
+ * Settings: one stylesheet for the dialog's pages and every panel shown in
+ * it. Scoped under .ga-settings (the dialog), so the section files and the
+ * child panels share one row, card, switch and button style instead of each
+ * carrying its own copy.
+ *
+ * Status colours come from the theme: --gs-ok / --gs-warn / --gs-danger /
+ * --gs-info, never a hard-coded hex.
+ */
+.ga-settings {
+  --gs-ok: var(--ga-green, #46d18a);
+  --gs-warn: var(--ga-amber, #e0a63a);
+  --gs-danger: var(--ga-rec, #ff4438);
+  --gs-info: var(--ga-blue, #6cb6c9);
+  --gs-accent: var(--ga-violet, #ff7a66);
+  --gs-control-min: 180px;
+}
+
+/* ── Sidebar ─────────────────────────────────────────────────────────── */
+.ga-settings .gs-nav-group {
+  padding: 14px 8px 4px;
+  font-size: var(--ga-text-eyebrow, 10px);
+  font-weight: 700;
+  letter-spacing: var(--ga-eyebrow-tracking, 0.08em);
+  text-transform: uppercase;
+  color: var(--ga-ink-2, #89857e);
+  user-select: none;
+}
+.ga-settings .gs-nav-group:first-child { padding-top: 8px; }
+.ga-settings .gs-nav-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  text-align: left;
+  background: none;
+  border: none;
+  border-radius: var(--ga-r-hard, 5px);
+  color: var(--ga-ink-1, #ada9a2);
+  font: inherit;
+  font-size: var(--ga-text-body, 13px);
+  font-weight: var(--ga-weight-body, 500);
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+.ga-settings .gs-nav-item:hover { color: var(--ga-ink-0, #f2ede4); background: color-mix(in srgb, var(--ga-ink-0, #fff) 5%, transparent); }
+.ga-settings .gs-nav-item.active {
+  color: var(--ga-ink-0, #f2ede4);
+  background: var(--ga-violet-soft, rgba(155, 135, 245, 0.10));
+}
+.ga-settings .gs-nav-item.active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--gs-accent);
+}
+.ga-settings .gs-nav-item:focus-visible { outline: 2px solid var(--ga-focus, var(--ga-selection-line, #5278ff)); outline-offset: -2px; }
+.ga-settings .gs-nav-icon { display: inline-flex; flex: 0 0 auto; color: var(--ga-ink-2, #89857e); }
+.ga-settings .gs-nav-item.active .gs-nav-icon { color: var(--gs-accent); }
+.ga-settings .gs-nav-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ga-settings .gs-nav-status { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+.ga-settings .gs-nav-count {
+  font-family: var(--ga-font-mono, 'Geist Mono', ui-monospace, monospace);
+  font-size: var(--ga-text-meta, 11px);
+  color: var(--ga-ink-2, #89857e);
+}
+.ga-settings .gs-nav-count.warn { color: var(--gs-warn); }
+.ga-settings .gs-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ga-ink-3, #444); }
+.ga-settings .gs-dot.ok { background: var(--gs-ok); box-shadow: 0 0 5px color-mix(in srgb, var(--gs-ok) 55%, transparent); }
+.ga-settings .gs-dot.warn { background: var(--gs-warn); }
+.ga-settings .gs-dot.error { background: var(--gs-danger); }
+.ga-settings .gs-dot.info { background: var(--gs-info); }
+
+/* ── Search ──────────────────────────────────────────────────────────── */
+.ga-settings .gs-search {
+  position: relative;
+  flex: 0 1 340px;
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+}
+.ga-settings .gs-search-icon {
+  position: absolute;
+  left: 9px;
+  display: inline-flex;
+  color: var(--ga-ink-2, #89857e);
+  pointer-events: none;
+}
+.ga-settings input.gs-search-input {
+  width: 100%;
+  height: 30px;
+  padding: 0 52px 0 30px;
+  font-size: var(--ga-text-control, 12px);
+  -webkit-appearance: none;
+  appearance: none;
+}
+.ga-settings input.gs-search-input::-webkit-search-cancel-button { display: none; }
+.ga-settings .gs-kbd {
+  position: absolute;
+  right: 8px;
+  padding: 1px 5px;
+  border: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.12));
+  border-radius: 4px;
+  font-family: var(--ga-font-mono, 'Geist Mono', ui-monospace, monospace);
+  font-size: var(--ga-text-micro, 9px);
+  color: var(--ga-ink-2, #89857e);
+  pointer-events: none;
+}
+.ga-settings .gs-results {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  width: max(100%, 380px);
+  max-height: min(420px, 60vh);
+  overflow-y: auto;
+  padding: 4px;
+  z-index: 10;
+  background: var(--ga-raise, #1d212a);
+  border: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.12));
+  border-radius: var(--ga-r-soft, 8px);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.5);
+}
+.ga-settings .gs-results-empty { padding: 12px; font-size: var(--ga-text-control, 12px); color: var(--ga-ink-2, #89857e); }
+.ga-settings .gs-result {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 8px;
+  background: none;
+  border: none;
+  border-radius: var(--ga-r-hard, 5px);
+  text-align: left;
+  font: inherit;
+  color: var(--ga-ink-1, #ada9a2);
+  cursor: pointer;
+}
+.ga-settings .gs-result.active { background: var(--ga-violet-soft, rgba(155, 135, 245, 0.10)); color: var(--ga-ink-0, #f2ede4); }
+.ga-settings .gs-result-icon { display: inline-flex; color: var(--ga-ink-2, #89857e); }
+.ga-settings .gs-result.active .gs-result-icon { color: var(--gs-accent); }
+.ga-settings .gs-result-text { display: flex; flex-direction: column; min-width: 0; }
+.ga-settings .gs-result-label { font-size: var(--ga-text-body, 13px); color: inherit; }
+.ga-settings .gs-result-crumb { font-size: var(--ga-text-meta, 11px); color: var(--ga-ink-2, #89857e); }
+
+/* ── Page header (sticky) ────────────────────────────────────────────── */
+.ga-settings .gs-page-head {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 24px 12px;
+  background: var(--ga-panel, #0b0d11);
+  border-bottom: 1px solid var(--ga-line-1, rgba(255, 255, 255, 0.07));
+}
+.ga-settings .gs-page-titles { min-width: 0; }
+.ga-settings .gs-crumb {
+  font-size: var(--ga-text-eyebrow, 10px);
+  font-weight: 700;
+  letter-spacing: var(--ga-eyebrow-tracking, 0.08em);
+  text-transform: uppercase;
+  color: var(--ga-ink-2, #89857e);
+}
+.ga-settings h3.gs-page-title {
+  margin: 2px 0 0;
+  font-size: var(--ga-text-heading, 16px);
+  font-weight: var(--ga-weight-title, 650);
+  line-height: 1.3;
+  color: var(--ga-ink-0, #f2ede4);
+  text-transform: none;
+  letter-spacing: 0;
+}
+.ga-settings .gs-page-sub { margin: 2px 0 0; font-size: var(--ga-text-control, 12px); color: var(--ga-ink-2, #89857e); line-height: 1.4; }
+.ga-settings .gs-scope {
+  flex: 0 0 auto;
+  margin-top: 16px;
+  padding: 2px 8px;
+  border: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.12));
+  border-radius: var(--ga-r-pill, 999px);
+  font-size: var(--ga-text-meta, 11px);
+  color: var(--ga-ink-1, #9aa0ac);
+  white-space: nowrap;
+  cursor: help;
+}
+.ga-settings .gs-scope-project { border-color: var(--ga-blue-line, rgba(108, 182, 201, 0.34)); color: var(--gs-info); }
+.ga-settings .gs-page-body { padding: 16px 24px 28px; display: flex; flex-direction: column; gap: 14px; }
+
+/* ── Cards and rows ──────────────────────────────────────────────────── */
+.ga-settings .gs-card {
+  padding: 4px 16px;
+  background: var(--ga-card, #13161c);
+  border: 1px solid var(--ga-line-1, rgba(255, 255, 255, 0.07));
+  border-radius: var(--ga-r-soft, 8px);
+  transition: box-shadow 0.2s;
+}
+.ga-settings .gs-card.danger { border-color: color-mix(in srgb, var(--gs-danger) 30%, transparent); }
+.ga-settings .gs-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0 8px;
+  border-bottom: 1px solid var(--ga-line-1, rgba(255, 255, 255, 0.07));
+}
+.ga-settings .gs-card-head:last-child { border-bottom: none; }
+.ga-settings .gs-card-heading { min-width: 0; }
+.ga-settings h4.gs-card-title {
+  margin: 0;
+  font-size: var(--ga-text-title, 14px);
+  font-weight: var(--ga-weight-title, 650);
+  line-height: 1.3;
+  color: var(--ga-ink-0, #f2ede4);
+  text-transform: none;
+  letter-spacing: 0;
+}
+.ga-settings .gs-card.danger h4.gs-card-title { color: var(--gs-danger); }
+.ga-settings .gs-card-hint { margin: 3px 0 0; font-size: var(--ga-text-meta, 11px); line-height: 1.45; color: var(--ga-ink-2, #89857e); }
+.ga-settings .gs-card-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+
+.ga-settings .setting-row.stacked { flex-direction: column; align-items: stretch; gap: 8px; }
+.ga-settings .setting-control { display: flex; align-items: center; justify-content: flex-end; flex: 0 0 auto; max-width: 60%; }
+.ga-settings .setting-row.stacked .setting-control { justify-content: flex-start; max-width: none; }
+.ga-settings .gs-row-title { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ga-settings .gs-card > .setting-row:last-child { border-bottom: none; }
+.ga-settings .setting-control > select,
+.ga-settings .setting-control > .button-group > select { min-width: var(--gs-control-min); }
+
+/* A row or card a search landed on. */
+.ga-settings .gs-flash { animation: gsFlash 1.2s ease-out; border-radius: var(--ga-r-hard, 5px); }
+@keyframes gsFlash {
+  0%, 30% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--gs-accent) 70%, transparent); background-color: color-mix(in srgb, var(--gs-accent) 8%, transparent); }
+  100% { box-shadow: 0 0 0 2px transparent; background-color: transparent; }
+}
+
+/* Pills: status beside a title. */
+.ga-settings .gs-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 7px;
+  border: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.12));
+  border-radius: var(--ga-r-pill, 999px);
+  font-size: var(--ga-text-meta, 11px);
+  font-weight: var(--ga-weight-control, 600);
+  color: var(--ga-ink-1, #9aa0ac);
+  white-space: nowrap;
+}
+.ga-settings .gs-pill.ok { color: var(--gs-ok); border-color: color-mix(in srgb, var(--gs-ok) 40%, transparent); }
+.ga-settings .gs-pill.warn { color: var(--gs-warn); border-color: color-mix(in srgb, var(--gs-warn) 40%, transparent); }
+.ga-settings .gs-pill.error { color: var(--gs-danger); border-color: color-mix(in srgb, var(--gs-danger) 40%, transparent); }
+.ga-settings .gs-pill.info { color: var(--gs-info); border-color: color-mix(in srgb, var(--gs-info) 40%, transparent); }
+.ga-settings .gs-pill.muted { color: var(--ga-ink-2, #89857e); }
+.ga-settings .gs-text-warn { color: var(--gs-warn); }
+
+/* Segmented control and hub tabs. */
+.ga-settings .gs-seg {
+  display: inline-flex;
+  padding: 2px;
+  gap: 2px;
+  background: var(--ga-slot, #050607);
+  border: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.12));
+  border-radius: var(--ga-r-hard, 5px);
+}
+.ga-settings .gs-seg-btn {
+  height: 24px;
+  min-width: 44px;
+  padding: 0 10px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: calc(var(--ga-r-hard, 5px) - 1px);
+  font: inherit;
+  font-size: var(--ga-text-control, 12px);
+  color: var(--ga-ink-1, #9aa0ac);
+  cursor: pointer;
+}
+.ga-settings .gs-seg-btn:hover { color: var(--ga-ink-0, #f2ede4); }
+.ga-settings .gs-seg-btn.on {
+  background: var(--ga-violet-soft, rgba(155, 135, 245, 0.10));
+  border-color: var(--ga-violet-line, rgba(155, 135, 245, 0.36));
+  color: var(--ga-ink-0, #f2ede4);
+}
+.ga-settings .gs-seg.tabs .gs-seg-btn { height: 26px; padding: 0 14px; }
+.ga-settings .gs-hub-tabs { display: flex; }
+.ga-settings .gs-hub-intro { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.ga-settings .gs-hub-intro .settings-hint { margin: 0; max-width: 72ch; }
+
+/* Two-step confirm. */
+.ga-settings .gs-confirm { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.ga-settings .gs-confirm-q { font-size: var(--ga-text-control, 12px); color: var(--ga-ink-0, #f2ede4); }
+.ga-settings .secondary-btn.gs-danger-outline:hover:not(:disabled) { color: var(--gs-danger) !important; border-color: color-mix(in srgb, var(--gs-danger) 45%, transparent) !important; }
+.ga-settings .secondary-btn.gs-danger-btn {
+  color: var(--gs-danger) !important;
+  border-color: color-mix(in srgb, var(--gs-danger) 55%, transparent) !important;
+  background: color-mix(in srgb, var(--gs-danger) 10%, transparent) !important;
+}
+
+/* A link that is a button (opens in the browser). */
+.ga-settings .gs-link {
+  padding: 0;
+  background: none;
+  border: none;
+  font: inherit;
+  color: var(--ga-blue-300, var(--gs-info));
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.ga-settings .gs-link:hover { color: var(--ga-ink-0, #f2ede4); }
+
+.ga-settings .gs-inline-field { display: inline-flex; align-items: center; gap: 6px; font-size: var(--ga-text-control, 12px); color: var(--ga-ink-1, #9aa0ac); }
+
+.ga-settings .gs-details { padding: 0 0 10px; }
+.ga-settings .gs-details > summary {
+  text-transform: none;
+  letter-spacing: 0;
+  cursor: pointer;
+  padding: 8px 0;
+  font-size: var(--ga-text-control, 12px);
+  color: var(--ga-ink-1, #9aa0ac);
+}
+.ga-settings .gs-details > summary:hover { color: var(--ga-ink-0, #f2ede4); }
+
+.ga-settings .decode-state.hardware { color: var(--gs-ok); }
+.ga-settings .decode-state.software { color: var(--gs-warn); }
+.ga-settings .decode-state.failed { color: var(--gs-danger); }
+.ga-settings .gs-file-row .label-text { font-weight: var(--ga-weight-body, 500); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.ga-settings .footer-placeholder { display: none; }
+.ga-settings .gs-footer-meta { display: inline-flex; align-items: center; gap: 10px; min-width: 0; font-size: var(--ga-text-meta, 11px); color: var(--ga-ink-2, #89857e); }
+.ga-settings .gs-footer-engine {
+  padding: 1px 7px;
+  border: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.12));
+  border-radius: var(--ga-r-pill, 999px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 420px;
+}
+.ga-settings .gs-footer-engine.ok { color: var(--gs-ok); border-color: color-mix(in srgb, var(--gs-ok) 35%, transparent); }
+
+/* ── Child panels' row classes (show control, installation) ──────────── */
+.ga-settings .sc-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  min-height: var(--ga-control-h);
+  padding: 10px 0;
+  border-bottom: 1px solid var(--ga-line-1, rgba(255, 255, 255, 0.07));
+}
+.ga-settings .sc-row:last-child { border-bottom: none; }
+.ga-settings .sc-label { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.ga-settings .sc-title { font-size: var(--ga-text-body, 13px); font-weight: var(--ga-weight-control, 600); color: var(--ga-ink-0, #eee); }
+.ga-settings .sc-hint { font-size: var(--ga-text-meta, 11px); line-height: 1.45; color: var(--ga-ink-2, #777); }
+.ga-settings .sc-sub {
+  margin: 18px 0 2px;
+  font-size: var(--ga-text-eyebrow, 10px);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: var(--ga-eyebrow-tracking, 0.08em);
+  color: var(--ga-ink-2, #9a9aa6);
+}
+.ga-settings :is(.show-settings, .gs-card) :is(input[type='time'], input[type='date']) {
+  height: var(--ga-control-h, 26px);
+  box-sizing: border-box;
+  padding: 0 8px;
+  font: inherit;
+  font-size: var(--ga-text-control, 12px);
+  color-scheme: dark;
+}
+.ga-settings .show-settings :is(select, input[type='text'], input[type='number']) {
+  height: var(--ga-control-h, 26px);
+  box-sizing: border-box;
+  padding: 0 8px;
+  font: inherit;
+  font-size: var(--ga-text-control, 12px);
+}
+
+/* Small switch, for tables and dense lists. */
+.ga-settings .toggle.small { width: 30px; height: 18px; }
+.ga-settings .toggle.small .toggle-slider::before { width: 12px; height: 12px; left: 2px; top: 2px; }
+.ga-settings .toggle.small input:checked + .toggle-slider::before { transform: translateX(12px); }
+
+@media (max-width: 1360px) {
+  .ga-settings .gs-page-head { padding: 12px 18px 10px; }
+  .ga-settings .gs-page-body { padding: 14px 18px 24px; }
+  .ga-settings { --gs-control-min: 160px; }
+}
+
+/* ── Rows, controls and tables carried over from the single-file panel ── */
+
+
+/* One section-heading style: the eyebrow. */
+.ga-settings .settings-section {
+  margin-bottom: 24px;
+}
+
+.ga-settings .settings-section:last-child {
+  margin-bottom: 0;
+}
+
+.ga-settings .settings-section h3,
+.ga-settings .settings-section h4 {
+  margin: 0 0 4px;
+  font-size: var(--ga-text-eyebrow);
+  font-weight: 700;
+  letter-spacing: var(--ga-eyebrow-tracking);
+  text-transform: uppercase;
+  line-height: 1.2;
+  color: var(--ga-ink-2, #89857e);
+}
+
+.ga-settings .settings-section > h3:not(:first-child),
+.ga-settings .settings-section > h4:not(:first-child) {
+  margin-top: 24px;
+}
+
+/* One row layout: label left, hint under it, control right. */
+.ga-settings .setting-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  min-height: var(--ga-control-h);
+  padding: 10px 0;
+  border-bottom: 1px solid var(--ga-line-1, rgba(245, 236, 222, 0.07));
+}
+
+.ga-settings .setting-row:last-of-type {
+  border-bottom: none;
+}
+
+/* Rows that only show under a parent toggle. */
+.ga-settings .setting-row.sub-row {
+  padding-left: 16px;
+}
+.ga-settings .setting-row.sub-row input[type="range"] {
+  width: 160px;
+}
+.ga-settings .setting-row.sub-row input[type="color"] {
+  width: 40px;
+  height: var(--ga-control-h-sm);
+  padding: 0;
+  border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13));
+  border-radius: var(--ga-r-hard, 5px);
+  background: transparent;
+  cursor: pointer;
+}
+.ga-settings .native-runtime-row {
+  align-items: flex-start;
+}
+.ga-settings .native-runtime-detail {
+  overflow-wrap: anywhere;
+}
+.ga-settings .native-runtime-warning {
+  color: var(--gs-warn);
+}
+.ga-settings .native-runtime-pill {
+  flex: 0 0 auto;
+  min-width: 84px;
+  max-width: 140px;
+  padding: 4px 8px;
+  border: 1px solid color-mix(in srgb, var(--gs-warn) 45%, transparent);
+  border-radius: var(--ga-r-hard, 5px);
+  color: var(--gs-warn);
+  background: color-mix(in srgb, var(--gs-warn) 8%, transparent);
+  font-size: var(--ga-text-meta);
+  font-weight: 700;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.ga-settings .native-runtime-pill.ok {
+  border-color: color-mix(in srgb, var(--ga-green, #46d18a) 45%, transparent);
+  color: var(--ga-green, #46d18a);
+  background: color-mix(in srgb, var(--ga-green, #46d18a) 8%, transparent);
+}
+.ga-settings .native-runtime-pill.warn {
+  border-color: color-mix(in srgb, var(--gs-warn) 45%, transparent);
+  color: var(--gs-warn);
+  background: color-mix(in srgb, var(--gs-warn) 8%, transparent);
+}
+.ga-settings .native-runtime-gates {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  gap: 6px;
+  margin: 0 0 12px;
+  padding: 0 0 12px;
+  border-bottom: 1px solid var(--ga-line-1, rgba(245, 236, 222, 0.07));
+}
+.ga-settings .native-runtime-gate {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: var(--ga-control-h);
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--gs-warn) 28%, transparent);
+  border-radius: var(--ga-r-hard, 5px);
+  background: color-mix(in srgb, var(--gs-warn) 6%, transparent);
+  color: var(--gs-warn);
+  font-size: var(--ga-text-meta);
+  line-height: 1.2;
+}
+.ga-settings .native-runtime-gate.ok {
+  border-color: color-mix(in srgb, var(--ga-green, #46d18a) 32%, transparent);
+  background: color-mix(in srgb, var(--ga-green, #46d18a) 7%, transparent);
+  color: var(--ga-green, #46d18a);
+}
+.ga-settings .native-runtime-gate-state {
+  flex: 0 0 auto;
+  font-size: var(--ga-text-eyebrow);
+  font-weight: 700;
+}
+.ga-settings .native-runtime-gate-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ga-settings .native-runtime-blockers {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--gs-warn) 25%, transparent);
+  border-radius: var(--ga-r-hard, 5px);
+  background: color-mix(in srgb, var(--gs-warn) 6%, transparent);
+  color: var(--gs-warn);
+  font-size: var(--ga-text-meta);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.ga-settings .setting-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.ga-settings .label-text {
+  font-size: var(--ga-text-body);
+  font-weight: var(--ga-weight-control);
+  line-height: 1.35;
+  color: var(--ga-ink-0, #f2ede4);
+}
+
+.ga-settings .label-hint,
+.ga-settings .settings-hint,
+.ga-settings .hint {
+  font-size: var(--ga-text-meta);
+  line-height: 1.45;
+  color: var(--ga-ink-2, #89857e);
+}
+
+.ga-settings .settings-hint {
+  margin: 0 0 12px;
+}
+
+/* Fields: 26px, the slot surface, hard corners. */
+.ga-settings select,
+.ga-settings .text-input,
+.ga-settings .port-input {
+  box-sizing: border-box;
+  height: var(--ga-control-h);
+  background-color: var(--ga-slot, #060504);
+  border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13));
+  border-radius: var(--ga-r-hard, 5px);
+  color: var(--ga-ink-0, #f2ede4);
+  font-family: inherit;
+  font-size: var(--ga-text-control);
+  font-weight: var(--ga-weight-body);
+}
+
+.ga-settings select {
+  min-width: 180px;
+  max-width: 280px;
+  padding: 0 26px 0 8px;
+  cursor: pointer;
+}
+
+.ga-settings .text-input {
+  min-width: 180px;
+  padding: 0 8px;
+}
+
+.ga-settings .port-input {
+  width: 90px;
+  padding: 0 8px;
+  font-family: var(--ga-font-mono, 'Geist Mono', ui-monospace, monospace);
+}
+
+.ga-settings select:hover,
+.ga-settings .text-input:hover,
+.ga-settings .port-input:hover {
+  border-color: var(--ga-line-3, rgba(245, 236, 222, 0.24));
+}
+
+.ga-settings select:focus,
+.ga-settings .text-input:focus,
+.ga-settings .port-input:focus {
+  outline: none;
+  border-color: var(--ga-selection-line, #5278ff);
+}
+
+.ga-settings select option:disabled {
+  color: var(--ga-ink-3, #39342c);
+}
+
+/* ── OSC settings styles ── */
+.ga-settings .osc-status-dot {
+  display: inline-block;
+  width: 8px; height: 8px;
+  border-radius: 50%;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+/* Section render failure. Amber like the other notices in this panel:
+   it reports a problem, it is not an alarm the user caused. */
+.ga-settings .settings-section-failed {
+  border: 1px solid color-mix(in srgb, var(--gs-warn) 35%, transparent);
+  border-radius: var(--ga-r-hard, 5px);
+  padding: 12px 16px;
+}
+.ga-settings .settings-failed-text {
+  margin: 6px 0 10px;
+  font-size: var(--ga-text-meta);
+  line-height: 1.5;
+  color: var(--ga-ink-1, #ada9a2);
+}
+.ga-settings .settings-failed-message {
+  display: block;
+  margin-bottom: 12px;
+  padding: 8px 10px;
+  border-radius: var(--ga-r-hard, 5px);
+  background: var(--ga-slot, #060504);
+  color: var(--gs-warn);
+  font-size: var(--ga-text-meta);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.ga-settings .settings-failed-actions {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+/* Names what an agent has been doing, so its work is visible rather than
+   inferred from the output changing on its own. */
+.ga-settings .mcp-call {
+  display: inline-block;
+  margin: 0 4px 2px 0;
+  padding: 1px 5px;
+  border-radius: 2px;
+  background: rgba(163, 230, 53, 0.12);
+  border: 1px solid rgba(163, 230, 53, 0.3);
+  color: #a3e635;
+  font-size: var(--ga-text-micro);
+}
+.ga-settings .mcp-call.failed {
+  background: color-mix(in srgb, var(--gs-warn) 12%, transparent);
+  border-color: color-mix(in srgb, var(--gs-warn) 35%, transparent);
+  color: var(--gs-warn);
+}
+
+.ga-settings .osc-status-dot.listening { background: var(--ga-green, #46d18a); box-shadow: 0 0 6px color-mix(in srgb, var(--ga-green, #46d18a) 60%, transparent); }
+.ga-settings .osc-status-dot.error     { background: var(--ga-rec, #ff3b30); }
+.ga-settings .osc-status-dot.idle      { background: var(--ga-ink-3, #39342c); }
+.ga-settings .osc-last {
+  font-family: var(--ga-font-mono, 'Geist Mono', ui-monospace, monospace);
+  color: var(--ga-ink-0, #f2ede4);
+  font-size: var(--ga-text-meta);
+  background: var(--ga-slot, #060504);
+  padding: 1px 4px;
+  border-radius: 3px;
+}
+.ga-settings .osc-learn-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0;
+  padding: 6px 6px 6px 10px;
+  background: color-mix(in srgb, var(--gs-warn) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--gs-warn) 40%, transparent);
+  border-radius: var(--ga-r-hard, 5px);
+  color: var(--gs-warn);
+  font-size: var(--ga-text-control);
+}
+.ga-settings .osc-learn-pulse {
+  width: 8px; height: 8px;
+  border-radius: 50%;
+  background: var(--gs-warn);
+  animation: oscPulse 1s infinite;
+}
+@keyframes oscPulse {
+  0%, 100% { opacity: 1; box-shadow: 0 0 0 0 color-mix(in srgb, var(--gs-warn) 60%, transparent); }
+  50% { opacity: 0.6; box-shadow: 0 0 0 6px color-mix(in srgb, var(--gs-warn) 0%, transparent); }
+}
+.ga-settings .osc-learn-cancel {
+  margin-left: auto;
+  height: var(--ga-control-h-sm);
+  padding: 0 10px;
+  background: transparent;
+  border: 1px solid color-mix(in srgb, var(--gs-warn) 40%, transparent);
+  border-radius: var(--ga-r-hard, 5px);
+  color: var(--gs-warn);
+  font: inherit;
+  font-size: var(--ga-text-control);
+  font-weight: var(--ga-weight-control);
+  cursor: pointer;
+}
+.ga-settings .osc-learn-cancel:hover { background: color-mix(in srgb, var(--gs-warn) 15%, transparent); color: var(--ga-ink-0, #f2ede4); }
+
+.ga-settings .osc-empty {
+  padding: 12px 16px;
+  background: var(--ga-card, #16140f);
+  border: 1px dashed var(--ga-line-2, rgba(245, 236, 222, 0.13));
+  border-radius: var(--ga-r-hard, 5px);
+  font-size: var(--ga-text-meta);
+  line-height: 1.5;
+  color: var(--ga-ink-2, #89857e);
+  text-align: center;
+}
+.ga-settings .osc-empty strong { color: var(--ga-ink-1, #ada9a2); }
+.ga-settings .osc-bindings {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ga-settings .osc-binding-head, .ga-settings .osc-binding-row {
+  display: grid;
+  grid-template-columns: minmax(130px, 2fr) minmax(130px, 2fr) 82px 60px 60px 32px 28px;
+  gap: 6px;
+  align-items: center;
+}
+.ga-settings .osc-binding-head {
+  padding: 4px 0;
+  font-size: var(--ga-text-eyebrow);
+  font-weight: 700;
+  letter-spacing: var(--ga-eyebrow-tracking);
+  text-transform: uppercase;
+  color: var(--ga-ink-2, #89857e);
+}
+/* Table cells use the compact 22px height. */
+.ga-settings .osc-binding-row input[type="text"],
+.ga-settings .osc-binding-row input[type="number"],
+.ga-settings .osc-binding-row select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  height: var(--ga-control-h-sm);
+  background-color: var(--ga-slot, #060504);
+  border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13));
+  color: var(--ga-ink-0, #f2ede4);
+  border-radius: var(--ga-r-hard, 5px);
+  font-size: var(--ga-text-meta);
+}
+.ga-settings .osc-binding-row input[type="text"],
+.ga-settings .osc-binding-row input[type="number"] {
+  padding: 0 6px;
+  font-family: var(--ga-font-mono, 'Geist Mono', ui-monospace, monospace);
+}
+.ga-settings .osc-binding-row select {
+  padding: 0 20px 0 6px;
+}
+.ga-settings .osc-binding-row input:focus, .ga-settings .osc-binding-row select:focus { border-color: var(--ga-selection-line, #5278ff); outline: none; }
+.ga-settings .osc-binding-row input.invalid-path, .ga-settings .osc-learn-form input.invalid-path {
+  border-color: var(--gs-danger);
+  box-shadow: 0 0 0 1px rgba(255, 104, 104, 0.18);
+}
+.ga-settings .osc-inv { display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.ga-settings .osc-binding-del {
+  display: inline-grid;
+  place-items: center;
+  width: var(--ga-control-h-sm);
+  height: var(--ga-control-h-sm);
+  padding: 0;
+  background: transparent;
+  border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13));
+  border-radius: var(--ga-r-hard, 5px);
+  color: var(--ga-ink-2, #89857e);
+  cursor: pointer;
+}
+.ga-settings .osc-binding-del:hover { background: color-mix(in srgb, var(--ga-rec, #ff3b30) 15%, transparent); color: var(--ga-rec, #ff3b30); }
+.ga-settings .osc-add-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+}
+.ga-settings .osc-template {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px;
+  margin-top: 12px;
+  border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13));
+  background: var(--ga-card, #16140f);
+  border-radius: var(--ga-r-hard, 5px);
+}
+.ga-settings .osc-template strong { color: var(--ga-ink-0, #f2ede4); font-size: var(--ga-text-body); font-weight: var(--ga-weight-control); }
+.ga-settings .osc-template p { color: var(--ga-ink-2, #89857e); font-size: var(--ga-text-meta); line-height: 1.45; margin: 4px 0 8px; }
+.ga-settings .osc-template code { color: var(--ga-blue-300, #8aa4ff); font-size: var(--ga-text-meta); }
+.ga-settings .osc-template span { color: var(--ga-ink-2, #89857e); font-size: var(--ga-text-meta); margin-left: 6px; }
+.ga-settings .osc-add-btn {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  height: var(--ga-control-h);
+  padding: 0 12px;
+  background: var(--ga-raise, #26221c);
+  border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13));
+  border-radius: var(--ga-r-hard, 5px);
+  color: var(--ga-ink-1, #ada9a2);
+  font: inherit;
+  font-size: var(--ga-text-control);
+  font-weight: var(--ga-weight-control);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ga-settings .osc-add-btn:hover:not(:disabled) { border-color: var(--ga-line-3, rgba(245, 236, 222, 0.24)); color: var(--ga-ink-0, #f2ede4); }
+.ga-settings .osc-add-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.ga-settings .osc-add-btn.template { flex: 0 0 auto; }
+.ga-settings .osc-add-btn.learn { border-color: color-mix(in srgb, var(--gs-warn) 50%, transparent); color: var(--gs-warn); }
+.ga-settings .osc-add-btn.learn:hover:not(:disabled) { background: color-mix(in srgb, var(--gs-warn) 10%, transparent); color: var(--ga-ink-0, #f2ede4); }
+.ga-settings .osc-add-btn.learn.active {
+  background: color-mix(in srgb, var(--gs-warn) 22%, transparent);
+  border-color: var(--gs-warn);
+  color: var(--ga-ink-0, #f2ede4);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--gs-warn) 22%, transparent);
+}
+.ga-settings .osc-learn-form {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 12px;
+  border: 1px solid color-mix(in srgb, var(--gs-warn) 35%, transparent);
+  background: color-mix(in srgb, var(--gs-warn) 5%, transparent);
+  border-radius: var(--ga-r-hard, 5px);
+}
+.ga-settings .osc-learn-form label {
+  color: var(--ga-ink-0, #f2ede4);
+  font-size: var(--ga-text-control);
+  font-weight: var(--ga-weight-control);
+}
+.ga-settings .osc-learn-controls {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) auto auto;
+  gap: 6px;
+}
+.ga-settings .osc-learn-controls input {
+  box-sizing: border-box;
+  min-width: 0;
+  height: var(--ga-control-h);
+  padding: 0 8px;
+  color: var(--ga-ink-0, #f2ede4);
+  background: var(--ga-slot, #060504);
+  border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13));
+  border-radius: var(--ga-r-hard, 5px);
+  font-family: var(--ga-font-mono, 'Geist Mono', ui-monospace, monospace);
+  font-size: var(--ga-text-control);
+}
+.ga-settings .osc-path-valid, .ga-settings .osc-path-error { font-size: var(--ga-text-meta); }
+.ga-settings .osc-path-valid { color: var(--ga-green, #46d18a); }
+.ga-settings .osc-path-error { color: var(--gs-danger); }
+.ga-settings .osc-path-reference {
+  margin-top: 12px;
+  color: var(--ga-ink-2, #89857e);
+  font-size: var(--ga-text-meta);
+}
+.ga-settings .osc-path-reference summary { cursor: pointer; color: var(--ga-ink-1, #ada9a2); font-size: var(--ga-text-control); font-weight: var(--ga-weight-control); }
+.ga-settings .osc-path-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  margin-top: 8px;
+}
+.ga-settings .osc-path-grid button {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: 6px 8px;
+  text-align: left;
+  background: var(--ga-card, #16140f);
+  border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13));
+  border-radius: var(--ga-r-hard, 5px);
+  color: var(--ga-ink-2, #89857e);
+  font: inherit;
+  font-size: var(--ga-text-meta);
+  cursor: pointer;
+}
+.ga-settings .osc-path-grid button:hover { border-color: var(--ga-line-3, rgba(245, 236, 222, 0.24)); color: var(--ga-ink-1, #ada9a2); }
+.ga-settings .osc-path-grid code { color: var(--ga-blue-300, #8aa4ff); overflow-wrap: anywhere; }
+.ga-settings .keyboard-add-bindings { margin-top: 8px; }
+.ga-settings .keyboard-edit-row {
+  align-items: center;
+  margin-bottom: 8px;
+}
+.ga-settings .keyboard-edit-hint {
+  margin: 0;
+}
+
+/* Keyboard binding combo cell — a click-to-rebind chip. */
+.ga-settings .kbd-combo {
+  box-sizing: border-box;
+  height: var(--ga-control-h-sm);
+  padding: 0 8px;
+  background: var(--ga-raise, #26221c);
+  border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13));
+  border-radius: var(--ga-r-hard, 5px);
+  color: var(--ga-ink-0, #f2ede4);
+  cursor: pointer;
+  font-family: var(--ga-font-mono, ui-monospace, monospace);
+  font-size: var(--ga-text-meta);
+  font-weight: var(--ga-weight-control);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ga-settings .kbd-combo:hover { border-color: var(--gs-warn); color: var(--gs-warn); }
+.ga-settings .kbd-combo:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+.ga-settings .kbd-combo:disabled:hover {
+  border-color: var(--ga-line-2, rgba(245, 236, 222, 0.13));
+  color: var(--ga-ink-0, #f2ede4);
+}
+
+/* ── MIDI mappings table ────────────────────────────────────────
+   A block per physical control with its bindings under it, rather than
+   a flat list of parameters: the question people arrive with is "what is
+   this pad doing", and a flat list makes them answer it themselves. */
+.ga-settings .mm-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.ga-settings .mm-group {
+  border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13));
+  border-radius: var(--ga-r-hard, 5px);
+  overflow: hidden;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+/* The control the user just pressed while finding. */
+.ga-settings .mm-group.found {
+  border-color: var(--ga-selection-line, #5278ff);
+  box-shadow: 0 0 0 1px var(--ga-selection-line, #5278ff);
+}
+
+.ga-settings .mm-group-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--ga-control-h);
+  padding: 4px 6px 4px 10px;
+  background: var(--ga-card, #16140f);
+}
+
+.ga-settings .mm-control {
+  font-family: var(--ga-font-mono, ui-monospace, monospace);
+  font-size: var(--ga-text-control);
+  color: var(--ga-ink-0, #f2ede4);
+  font-weight: var(--ga-weight-control);
+}
+
+.ga-settings .mm-channel,
+.ga-settings .mm-count {
+  font-size: var(--ga-text-meta);
+  color: var(--ga-ink-2, #89857e);
+}
+
+.ga-settings .mm-count {
+  margin-left: auto;
+}
+
+.ga-settings .mm-clear,
+.ga-settings .mm-del {
+  box-sizing: border-box;
+  height: var(--ga-control-h-sm);
+  background: none;
+  border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13));
+  color: var(--ga-ink-2, #89857e);
+  border-radius: var(--ga-r-hard, 5px);
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--ga-text-meta);
+  font-weight: var(--ga-weight-control);
+  padding: 0 8px;
+}
+
+.ga-settings .mm-clear:hover,
+.ga-settings .mm-del:hover {
+  color: var(--ga-rec, #ff3b30);
+  border-color: color-mix(in srgb, var(--ga-rec, #ff3b30) 40%, transparent);
+}
+
+.ga-settings .mm-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 6px 4px 10px;
+  border-top: 1px solid var(--ga-line-1, rgba(245, 236, 222, 0.07));
+  font-size: var(--ga-text-control);
+}
+
+.ga-settings .mm-target {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ga-settings .mm-context {
+  color: var(--ga-ink-2, #89857e);
+}
+
+.ga-settings .mm-context::after {
+  content: ' ·';
+}
+
+.ga-settings .mm-label {
+  color: var(--ga-ink-0, #f2ede4);
+}
+
+/* The mapping points at an effect that is not in the open project. It
+   still holds the control, which is exactly why it is worth showing. */
+.ga-settings .mm-orphan {
+  font-size: var(--ga-text-meta);
+  color: #e0a458;
+  border: 1px solid #e0a45844;
+  border-radius: 3px;
+  padding: 0 5px;
+}
+
+.ga-settings .mm-mode {
+  font-size: var(--ga-text-meta);
+  color: var(--ga-ink-2, #89857e);
+}
+
+.ga-settings .mm-del {
+  width: var(--ga-control-h-sm);
+  padding: 0;
+  font-size: var(--ga-text-title);
+  line-height: 1;
+}
+
+/* Routing is paused while this is up, so it says so. */
+.ga-settings .mm-identify {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  border: 1px solid var(--ga-selection-line, #5278ff);
+  border-radius: var(--ga-r-hard, 5px);
+  background: var(--ga-selection-bg, #1f3170);
+  font-size: var(--ga-text-control);
+  color: var(--ga-selection-ink, #e0e8ff);
+}
+
+.ga-settings .mm-identify-pulse {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ga-selection-ink, #e0e8ff);
+  animation: mm-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes mm-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.25; }
+}
+
+/* Toggle switch: the same 26px height as the fields beside it. */
+.ga-settings .toggle {
+  position: relative;
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 44px;
+  height: var(--ga-control-h);
+}
+
+.ga-settings .toggle input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+/* Scoped to .toggle on purpose. These rules are what give the slider its
+   size, and it is absolutely positioned with all four offsets pinned: on a
+   label that is not .toggle (no position, no width) the containing block
+   becomes .settings-overlay and one slider paints an opaque box over the
+   whole window, swallowing every click. That shipped in 2.0.3 as two
+   toggles in the OSC section written with a class that has no CSS, and read
+   as "the OSC tab blanks the app". Requiring the parent makes a stray
+   slider render nothing instead of a full-screen blackout. */
+.ga-settings .toggle .toggle-slider {
+  position: absolute;
+  cursor: pointer;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background-color: var(--ga-slot, #060504);
+  border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13));
+  transition: 0.2s;
+  border-radius: var(--ga-control-h);
+}
+
+.ga-settings .toggle .toggle-slider::before {
+  position: absolute;
+  content: "";
+  height: 18px;
+  width: 18px;
+  left: 3px;
+  top: 3px;
+  background-color: var(--ga-ink-2, #89857e);
+  transition: 0.2s;
+  border-radius: 50%;
+}
+
+.ga-settings .toggle input:checked + .toggle-slider {
+  background-color: var(--ga-selection-bg, #1f3170);
+  border-color: var(--ga-selection-line, #5278ff);
+}
+
+.ga-settings .toggle input:checked + .toggle-slider::before {
+  transform: translateX(18px);
+  background-color: var(--ga-selection-ink, #e0e8ff);
+}
+
+.ga-settings .toggle input:focus-visible + .toggle-slider {
+  outline: 2px solid var(--ga-focus, #8aa4ff);
+  outline-offset: 1px;
+}
+
+.ga-settings .toggle input:disabled + .toggle-slider {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.ga-settings .button-group {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.ga-settings .output-send-row {
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+.ga-settings .output-send-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ga-settings .output-send {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+/* Live output keeps its green over the theme's button skin. */
+.ga-settings .output-send-buttons .secondary-btn.active {
+  color: var(--ga-live, #46d18a) !important;
+  border-color: color-mix(in srgb, var(--ga-live, #46d18a) 60%, transparent) !important;
+  background: color-mix(in srgb, var(--ga-live, #46d18a) 14%, transparent) !important;
+}
+
+/* Buttons. In a row: 26px, 12px/600. The footer pair is 30px. */
+.ga-settings .secondary-btn,
+.ga-settings .primary-btn,
+.ga-settings .text-btn,
+.ga-settings .btn-check-update,
+.ga-settings .btn-update-link {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: var(--ga-control-h);
+  padding: 0 12px;
+  border-radius: var(--ga-r-hard, 5px);
+  font: inherit;
+  font-size: var(--ga-text-control);
+  font-weight: var(--ga-weight-control);
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+  transition: color 0.12s, background 0.12s, border-color 0.12s, filter 0.12s;
+}
+
+.ga-settings .secondary-btn,
+.ga-settings .btn-check-update {
+  background: var(--ga-raise, #26221c);
+  border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13));
+  color: var(--ga-ink-1, #ada9a2);
+}
+
+.ga-settings .secondary-btn:hover:not(:disabled),
+.ga-settings .btn-check-update:hover:not(:disabled) {
+  color: var(--ga-ink-0, #f2ede4);
+  border-color: var(--ga-line-3, rgba(245, 236, 222, 0.24));
+}
+
+.ga-settings .text-btn {
+  background: none;
+  border: 1px solid transparent;
+  color: var(--ga-ink-2, #89857e);
+}
+
+.ga-settings .text-btn:hover:not(:disabled) {
+  color: var(--ga-ink-0, #f2ede4);
+}
+
+.ga-settings .primary-btn,
+.ga-settings .btn-update-link {
+  background: var(--ga-ink-0, #f2ede4);
+  border: 1px solid var(--ga-ink-0, #f2ede4);
+  color: var(--ga-void, #0a0908);
+}
+
+.ga-settings .primary-btn:hover:not(:disabled),
+.ga-settings .btn-update-link:hover {
+  filter: brightness(1.06);
+}
+
+.ga-settings .secondary-btn:disabled,
+.ga-settings .primary-btn:disabled,
+.ga-settings .text-btn:disabled,
+.ga-settings .btn-check-update:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.ga-settings .info-box {
+  display: flex;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-top: 12px;
+  background: var(--ga-card, #16140f);
+  border: 1px solid var(--ga-line-1, rgba(245, 236, 222, 0.07));
+  border-radius: var(--ga-r-hard, 5px);
+}
+
+.ga-settings .info-box svg {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  margin-top: 1px;
+  color: var(--ga-ink-2, #89857e);
+}
+
+.ga-settings .info-box p {
+  margin: 0;
+  font-size: var(--ga-text-meta);
+  color: var(--ga-ink-1, #ada9a2);
+  line-height: 1.5;
+}
+
+.ga-settings .info-box strong {
+  color: var(--ga-ink-0, #f2ede4);
+}
+
+/* Footer: Diagnostics on the left, the secondary + primary pair on the
+   right, the same as every other dialog. */
+
+.ga-settings .custom-size-row {
+  flex-wrap: wrap;
+}
+
+.ga-settings .custom-size-inputs,
+.ga-settings .custom-res-inputs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ga-settings .size-input,
+.ga-settings .small-input {
+  width: 72px !important;
+  min-width: 72px;
+  text-align: center;
+}
+
+.ga-settings .size-separator,
+.ga-settings .custom-res-inputs span {
+  color: var(--ga-ink-2, #89857e);
+  font-size: var(--ga-text-control);
+}
+
+/* Theme Template cards — bigger preview than the accent cards
+   because they need to convey font + surface + accent at once. */
+.ga-settings .theme-template-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 10px;
+  margin: 12px 0 14px;
+}
+.ga-settings .theme-template-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 8px 8px 12px;
+  background: var(--ga-card, #16140f);
+  border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13));
+  border-radius: var(--ga-r-hard, 5px);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+  text-align: left;
+}
+.ga-settings .theme-template-card:hover { border-color: var(--ga-line-3, rgba(245, 236, 222, 0.24)); }
+.ga-settings .theme-template-card.active {
+  background: var(--ga-selection-bg, #1f3170);
+  border-color: var(--ga-selection-line, #5278ff);
+}
+.ga-settings .theme-preview {
+  width: 100%;
+  height: 64px;
+  border-radius: var(--ga-r-hard, 5px);
+  border: 1px solid;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.ga-settings .theme-bar {
+  height: 16px;
+  border-bottom: 1px solid;
+}
+.ga-settings .theme-body { flex: 1; display: flex; padding: 8px; }
+.ga-settings .theme-panel {
+  flex: 1;
+  border-radius: 4px;
+  padding: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.ga-settings .theme-card {
+  background: rgba(255,255,255,.04);
+  border-radius: 4px;
+  padding: 6px 10px;
+  display: flex;
+  gap: 6px;
+}
+.ga-settings .theme-card i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  box-shadow: 0 0 8px currentColor;
+}
+.ga-settings .theme-name { margin-top: 2px; padding: 0 4px; font-size: var(--ga-text-body); font-weight: var(--ga-weight-control); color: var(--ga-ink-0, #f2ede4); }
+.ga-settings .theme-desc { padding: 0 4px; font-size: var(--ga-text-meta); color: var(--ga-ink-2, #89857e); line-height: 1.4; }
+
+/* Color Scheme Selector */
+.ga-settings .color-scheme-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+  margin: 12px 0 14px;
+}
+
+.ga-settings .color-scheme-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 8px 12px;
+  background: var(--ga-card, #16140f);
+  border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13));
+  border-radius: var(--ga-r-hard, 5px);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.ga-settings .color-scheme-card:hover {
+  border-color: var(--ga-line-3, rgba(245, 236, 222, 0.24));
+}
+
+.ga-settings .color-scheme-card.active {
+  background: var(--ga-selection-bg, #1f3170);
+  border-color: var(--ga-selection-line, #5278ff);
+}
+
+.ga-settings .scheme-preview {
+  width: 100%;
+  height: 44px;
+  border-radius: var(--ga-r-hard, 5px);
+  border: 1px solid;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px;
+  box-sizing: border-box;
+}
+
+.ga-settings .scheme-accent {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  box-shadow: 0 0 10px currentColor;
+}
+
+.ga-settings .scheme-accent-secondary {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  opacity: 0.8;
+}
+
+.ga-settings .scheme-name {
+  font-size: var(--ga-text-control);
+  font-weight: var(--ga-weight-control);
+  color: var(--ga-ink-0, #f2ede4);
+}
+
+.ga-settings .scheme-desc {
+  font-size: var(--ga-text-meta);
+  color: var(--ga-ink-2, #89857e);
+  text-align: center;
+}
+
+/* AI Settings */
+.ga-settings .key-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.ga-settings .key-input {
+  flex: 1;
+  font-family: var(--ga-font-mono, 'Geist Mono', ui-monospace, monospace);
+  min-width: 120px;
+}
+
+.ga-settings .key-badge {
+  display: inline-block;
+  font-size: var(--ga-text-meta);
+  font-weight: var(--ga-weight-control);
+  padding: 0 6px;
+  border-radius: 3px;
+  margin-left: 6px;
+}
+
+.ga-settings .key-badge.valid {
+  background: color-mix(in srgb, var(--ga-green, #46d18a) 18%, transparent);
+  color: var(--ga-green, #46d18a);
+}
+
+.ga-settings .key-badge.invalid {
+  background: color-mix(in srgb, var(--ga-rec, #ff3b30) 18%, transparent);
+  color: var(--ga-rec, #ff3b30);
+}
+
+.ga-settings .settings-link {
+  color: var(--ga-blue-300, #8aa4ff);
+  text-decoration: none;
+}
+
+.ga-settings .settings-link:hover {
+  text-decoration: underline;
+}
+
+.ga-settings .accent-text {
+  color: var(--ga-blue-300, #8aa4ff);
+}
+
+.ga-settings .ai-divider {
+  height: 1px;
+  background: var(--ga-line-2, rgba(245, 236, 222, 0.13));
+  margin: 8px 0;
+}
+
+/* Rotation: a segmented control. */
+.ga-settings .rotation-buttons {
+  display: inline-flex;
+  height: var(--ga-control-h);
+  padding: 2px;
+  gap: 2px;
+  box-sizing: border-box;
+  background: var(--ga-slot, #060504);
+  border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13));
+  border-radius: var(--ga-r-hard, 5px);
+}
+
+.ga-settings .rot-btn {
+  min-width: 40px;
+  padding: 0 8px;
+  background: transparent;
+  border: 0;
+  border-radius: calc(var(--ga-r-hard, 5px) - 1px);
+  color: var(--ga-ink-1, #ada9a2);
+  font: inherit;
+  font-size: var(--ga-text-control);
+  font-weight: var(--ga-weight-control);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: color 0.12s, background 0.12s;
+}
+
+.ga-settings .rot-btn:hover:not(.active) {
+  color: var(--ga-ink-0, #f2ede4);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.ga-settings .rot-btn.active {
+  background: var(--ga-selection-bg, #1f3170);
+  color: var(--ga-selection-ink, #e0e8ff);
+  box-shadow: inset 0 0 0 1px var(--ga-selection-line, #5278ff);
+}
+
+/* Crop grid */
+.ga-settings .crop-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 24px;
+  max-width: 560px;
+  padding: 0 0 4px;
+}
+
+.ga-settings .crop-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ga-settings .crop-label {
+  font-size: var(--ga-text-control);
+  color: var(--ga-ink-2, #89857e);
+  min-width: 14px;
+  font-weight: var(--ga-weight-control);
+}
+
+.ga-settings .crop-item input[type="range"] {
+  flex: 1;
+}
+
+.ga-settings .crop-value {
+  font-size: var(--ga-text-meta);
+  color: var(--ga-ink-1, #ada9a2);
+  min-width: 32px;
+  text-align: right;
+  font-family: var(--ga-font-mono, 'Geist Mono', ui-monospace, monospace);
+}
+
+.ga-settings .crop-grid :is(.secondary-btn, .text-btn) {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+
+/* MIDI learn button */
+/* On, in the selection colours, over the theme's button skin. */
+.ga-settings .secondary-btn.midi-learn-btn.active {
+  background: var(--ga-selection-bg, #1f3170) !important;
+  color: var(--ga-selection-ink, #e0e8ff) !important;
+  border-color: var(--ga-selection-line, #5278ff) !important;
+}
+
+/* MIDI Clock running indicator — pulses when transport is active */
+.ga-settings .clock-status-dot {
+  flex: 0 0 auto;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--ga-ink-3, #39342c);
+  transition: background 0.2s;
+}
+.ga-settings .clock-status-dot.on {
+  background: var(--ga-green, #46d18a);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--ga-green, #46d18a) 55%, transparent);
+  animation: clockPulse 0.5s ease-in-out infinite;
+}
+@keyframes clockPulse {
+  0%, 100% { opacity: 0.7; }
+  50%      { opacity: 1; }
+}
+
+/* Diagnostics: a quiet disclosure in the footer. */
+
+.ga-settings .decode-table { border-collapse: collapse; margin: 0 0 8px; }
+.ga-settings .decode-table th { text-align: left; font-weight: var(--ga-weight-control); color: var(--ga-ink-1, #ada9a2); padding: 1px 12px 1px 0; white-space: nowrap; }
+.ga-settings .decode-table td { padding: 1px 12px 1px 0; vertical-align: top; }
+.ga-settings .decode-reason { opacity: 0.7; }
+.ga-settings .decode-file { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-top: 6px; }
+
+.ga-settings .diagnostics {
+  margin-top: 4px;
+}
+
+.ga-settings .diagnostics .hint {
+  margin: 4px 0;
+}
+
+.ga-settings .error-log {
+  max-height: 200px;
+  overflow-y: auto;
+  font-size: var(--ga-text-meta);
+  background: var(--ga-slot, #060504);
+  border: 1px solid var(--ga-line-1, rgba(245, 236, 222, 0.07));
+  border-radius: var(--ga-r-hard, 5px);
+  padding: 6px 8px;
+  margin-top: 4px;
+}
+
+.ga-settings .error-entry {
+  padding: 4px 0;
+  border-bottom: 1px solid var(--ga-line-1, rgba(245, 236, 222, 0.07));
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ga-settings .error-time,
+.ga-settings .error-source {
+  color: var(--ga-ink-2, #89857e);
+  font-size: var(--ga-text-meta);
+}
+
+.ga-settings .error-msg {
+  color: #ff6b6b;
+  word-break: break-word;
+}
+
+.ga-settings .diag-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+/* Update banner */
+
+/* Banner shown above the GPU toggles when any of them has diverged
+   from its boot-time value. Amber, attention-grabbing, but not as
+   red as an error state — this is a "do this before continuing"
+   prompt, not a failure. */
+.ga-settings .gpu-restart-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 12px 0;
+  padding: 10px 12px;
+  background: color-mix(in srgb, var(--gs-warn) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--gs-warn) 45%, transparent);
+  border-radius: var(--ga-r-hard, 5px);
+}
+.ga-settings .gpu-restart-text {
+  flex: 1;
+  color: #e6c66a;
+  font-size: var(--ga-text-meta);
+  line-height: 1.45;
+}
+.ga-settings .gpu-restart-text strong {
+  color: var(--gs-warn);
+}
+
+/* ── One switch everywhere ───────────────────────────────────────────────
+   Panels shown in Settings that still use a plain checkbox (show control,
+   installation, LEDs, DMX, camera, Kinect, MIDI inputs) draw it as the
+   same switch as SettingsToggle, small size, so Settings has one on/off
+   control. `!important` because the arcade theme restyles every checkbox. */
+.ga-settings input[type='checkbox']:not(.toggle > input) {
+  -webkit-appearance: none !important;
+  appearance: none !important;
+  position: relative;
+  flex: 0 0 auto;
+  width: 30px !important;
+  height: 18px !important;
+  margin: 0;
+  padding: 0;
+  background: var(--ga-slot, #050607) !important;
+  border: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.12)) !important;
+  border-radius: 999px !important;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.ga-settings input[type='checkbox']:not(.toggle > input)::before {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--ga-ink-2, #5e6571);
+  transition: transform 0.15s, background 0.15s;
+}
+.ga-settings input[type='checkbox']:not(.toggle > input)::after { display: none !important; }
+.ga-settings input[type='checkbox']:not(.toggle > input):checked {
+  background: var(--ga-violet-soft, rgba(155, 135, 245, 0.10)) !important;
+  border-color: var(--ga-violet-line, rgba(155, 135, 245, 0.36)) !important;
+}
+.ga-settings input[type='checkbox']:not(.toggle > input):checked::before {
+  transform: translateX(12px);
+  background: var(--ga-violet, #9b87f5);
+}
+.ga-settings input[type='checkbox']:not(.toggle > input):disabled { opacity: 0.45; cursor: default; }
+.ga-settings input[type='checkbox']:not(.toggle > input):focus-visible {
+  outline: 2px solid var(--ga-focus, var(--ga-selection-line, #5278ff));
+  outline-offset: 2px;
+}

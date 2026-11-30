@@ -798,7 +798,6 @@ html[data-theme] .vj-header .minimize-btn.output-send-btn.active {
 .panel-header h3,
 .tray-header h3,
 .settings-header h2,
-.settings-section h3,
 .modal-header h2,
 .modal-head h2,
 .shader-params-overlay-title,
@@ -811,7 +810,6 @@ html[data-theme] .vj-header .minimize-btn.output-send-btn.active {
   letter-spacing: 0 !important;
 }
 
-.settings-section h3,
 .section-title,
 .panel-title,
 .tray-title,
@@ -950,31 +948,12 @@ html[data-theme] .vj-header .minimize-btn.output-send-btn.active {
 
 /* ============================================================
    SETTINGS
+   The dialog's pages style themselves (components/settings/settings.css)
+   from the theme tokens; only the shared row and switch surfaces are here.
    ============================================================ */
-.settings-panel {
-  max-width: 980px !important;
-  border-radius: var(--ga-r-soft, 7px) !important;
-}
-
 .settings-sidebar {
   background: var(--ga-bar, #0e1014) !important;
   border-right: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.12)) !important;
-}
-
-.sidebar-category {
-  color: var(--ga-ink-2) !important;
-  font-family: var(--ga-font-ui, inherit) !important;
-  letter-spacing: var(--ga-eyebrow-tracking, 0.08em) !important;
-}
-
-.sidebar-section {
-  border-left: 2px solid transparent !important;
-  color: var(--ga-ink-1, #9aa0ac) !important;
-  border-radius: 0 !important;
-}
-
-.sidebar-section.active {
-  border-left-color: var(--ga-violet, #9b87f5) !important;
 }
 
 .settings-content {
@@ -1376,7 +1355,6 @@ html[data-theme="arcade"] :is(
   .panel-header h3,
   .tray-header h3,
   .settings-header h2,
-  .settings-section h3,
   .modal-header h2,
   .modal-head h2,
   .shader-params-overlay-title,
@@ -1395,7 +1373,6 @@ html[data-theme="arcade"] :is(
 }
 
 html[data-theme="arcade"] :is(
-  .settings-section h3,
   .section-title,
   .panel-title,
   .tray-title,
@@ -2204,7 +2181,6 @@ html.native-primary-presenter .viewport-content {
 }
 
 :is(
-  .settings-section h3,
   .section-title,
   .panel-title,
   .tray-title,
