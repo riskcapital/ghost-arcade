@@ -5189,21 +5189,21 @@ function ndiOutputPumpStatus() {
 }
 
 // ── NDI sent by the render core ──────────────────────────────────────────────
+const CORE_OUTPUT_GATES = require('./core-output-gates.cjs').coreOutputGates(process.platform, process.env);
 // The core sends the program over NDI itself (native-renderer/src/ndi_out.rs):
 // it reads its own output texture back into a small ring and hands the frames
 // to NDI on a thread of its own, so no pixels pass through this process and
 // the pump above does not run. The core opens the NDI runtime at run time,
 // so this works wherever the runtime is installed, with or without the addon.
 // Same sender name, so receivers keep their connections.
-// macOS: on whenever the running core says it can; GA_CORE_NDI=0 keeps the
-// addon pump. Windows: opt in with GA_CORE_NDI=1 until it has been checked
-// against receivers on a Windows machine. A core that cannot open the runtime
-// or the sender hands it back to the addon pump.
+// macOS and Windows: on whenever the running core says it can; GA_CORE_NDI=0
+// keeps the addon pump (see core-output-gates.cjs). A core that cannot open
+// the runtime or the sender hands it back to the addon pump.
 // GA_CORE_NDI_SCREENS=1 sends each NDI Screen's own picture (its crop, warp
 // and grade) under its own name, instead of the full composition under the
 // first NDI Screen's name.
-const CORE_NDI_ALLOWED = isMac ? process.env.GA_CORE_NDI !== '0' : isWin && process.env.GA_CORE_NDI === '1';
-const CORE_NDI_SCREENS = CORE_NDI_ALLOWED && process.env.GA_CORE_NDI_SCREENS === '1';
+const CORE_NDI_ALLOWED = CORE_OUTPUT_GATES.ndi;
+const CORE_NDI_SCREENS = CORE_OUTPUT_GATES.ndiScreens;
 const CORE_NDI_CHECK_MS = 2000;
 const CORE_NDI_PROMOTE_MS = 1000;
 const CORE_NDI_PROMOTE_TRIES = 60;
@@ -5572,12 +5572,10 @@ function createSpoutSender(name, width, height, { startOsr = true } = {}) {
 // (native-renderer/src/texture_share.rs): no per-frame RPC poll, no addon
 // call on this thread, no OSR window. The sender keeps the same name,
 // settings and status fields either way.
-// macOS: on whenever the running core says it can; GA_CORE_SYPHON=0 keeps
-// the addon pump below. Windows: opt in with GA_CORE_SPOUT=1 until it has
-// been checked against Spout receivers on a Windows machine.
-const CORE_TEXTURE_SHARE_ALLOWED = isMac
-  ? process.env.GA_CORE_SYPHON !== '0'
-  : isWin && process.env.GA_CORE_SPOUT === '1';
+// macOS and Windows: on whenever the running core says it can;
+// GA_CORE_SYPHON=0 (macOS) / GA_CORE_SPOUT=0 (Windows) keeps the addon pump
+// below (see core-output-gates.cjs).
+const CORE_TEXTURE_SHARE_ALLOWED = CORE_OUTPUT_GATES.textureShare;
 const CORE_TEXTURE_SHARE_CHECK_MS = 2000;
 let coreTextureShareActive = false;
 let coreTextureShareName = null;
@@ -5676,10 +5674,10 @@ function fallBackFromCoreTextureShare() {
 // slice-atlas window, which rendered the whole project a second time in the
 // browser just to feed these senders, is then not created. Same sender
 // names, so receivers keep their connections.
-// Follows the whole-output rule above (macOS on, Windows with
-// GA_CORE_SPOUT=1); GA_CORE_SLICE_SENDERS=0 keeps the atlas window path, and
-// a core that cannot publish (old core, Linux) falls back to it.
-const CORE_SLICE_SENDERS_ALLOWED = CORE_TEXTURE_SHARE_ALLOWED && process.env.GA_CORE_SLICE_SENDERS !== '0';
+// Follows the whole-output rule above; GA_CORE_SLICE_SENDERS=0 keeps the
+// atlas window path, and a core that cannot publish (old core, Linux) falls
+// back to it.
+const CORE_SLICE_SENDERS_ALLOWED = CORE_OUTPUT_GATES.sliceSenders;
 let coreSliceSendersActive = false;
 let coreSliceSendersState = null;
 let coreSliceSendersWatchdog = null;
@@ -5689,6 +5687,10 @@ let coreSliceSendersCheckInFlight = false;
 let coreSliceSendersPromoteTimer = null;
 const CORE_SLICE_SENDERS_PROMOTE_MS = 1000;
 const CORE_SLICE_SENDERS_PROMOTE_TRIES = 60;
+// Waiting for a core that is still starting, with no atlas window meanwhile:
+// booting that window (a second WebGL renderer of the whole project) for the
+// few seconds before the core can take the senders cost more than it gave.
+let coreSliceSendersAwaited = false;
 
 function coreSliceSendersSupported() {
   if (!CORE_SLICE_SENDERS_ALLOWED || !nativeRendererBroker?.coreCapabilitiesConfirmed) return false;
@@ -5771,16 +5773,31 @@ function startCoreSliceSendersPromotion() {
   if (coreSliceSendersPromoteTimer || !CORE_SLICE_SENDERS_ALLOWED) return;
   let tries = 0;
   let inFlight = false;
+  const wanted = () => atlasState.active || coreSliceSendersAwaited;
+  // The core cannot take the senders after all. With the atlas window
+  // already running nothing changes; while waiting without it, start it now.
+  const giveUp = () => {
+    stopCoreSliceSendersPromotion();
+    if (!coreSliceSendersAwaited) return;
+    coreSliceSendersAwaited = false;
+    const ok = startAtlasOutput();
+    console.warn(`[${textureShareLabel} Core] the render core did not take the Screen senders; using the slice-atlas window`);
+    notifyMainWindowAtlasStatus(ok, ok ? 'core-unavailable' : 'unavailable', ok ? 'atlas' : null);
+  };
   coreSliceSendersPromoteTimer = setInterval(async () => {
     if (inFlight) return;
-    if (++tries > CORE_SLICE_SENDERS_PROMOTE_TRIES || !atlasState.active) {
+    if (!wanted()) {
       stopCoreSliceSendersPromotion();
+      return;
+    }
+    if (++tries > CORE_SLICE_SENDERS_PROMOTE_TRIES) {
+      giveUp();
       return;
     }
     // Only once the core says what it can do: an old core keeps the atlas.
     if (!nativeRendererBroker?.coreCapabilitiesConfirmed) return;
     if (!coreSliceSendersSupported()) {
-      stopCoreSliceSendersPromotion();
+      giveUp();
       return;
     }
     inFlight = true;
@@ -5789,13 +5806,20 @@ function startCoreSliceSendersPromotion() {
       // framework, say) keeps refusing, so the atlas window stays.
       stopCoreSliceSendersPromotion();
       if (await startCoreSliceSenders()) {
-        if (!atlasState.active) {
+        if (!wanted()) {
           // The senders were stopped while the core was being asked.
           stopCoreSliceSenders();
           return;
         }
-        stopAtlasOutput('moved-to-core', { notify: false });
-        notifyMainWindowAtlasStatus(true, 'moved-to-core', 'core');
+        if (coreSliceSendersAwaited) {
+          coreSliceSendersAwaited = false;
+          notifyMainWindowAtlasStatus(true, 'core-ready', 'core');
+        } else {
+          stopAtlasOutput('moved-to-core', { notify: false });
+          notifyMainWindowAtlasStatus(true, 'moved-to-core', 'core');
+        }
+      } else {
+        giveUp();
       }
     } finally {
       inFlight = false;
@@ -5807,9 +5831,17 @@ function startCoreSliceSendersPromotion() {
  *  and the core can publish them, otherwise the slice-atlas window. */
 async function startSliceSenders({ core = false } = {}) {
   stopCoreSliceSendersPromotion();
+  coreSliceSendersAwaited = false;
   if (core && await startCoreSliceSenders()) {
     if (atlasState.active) stopAtlasOutput('moved-to-core', { notify: false });
     return { ok: true, publisher: 'core' };
+  }
+  // The core is still starting and should take the senders once it says
+  // what it can do: wait for it instead of booting the atlas window first.
+  if (core && CORE_SLICE_SENDERS_ALLOWED && !atlasState.active && !nativeRendererBroker?.coreCapabilitiesConfirmed) {
+    coreSliceSendersAwaited = true;
+    startCoreSliceSendersPromotion();
+    return { ok: true, publisher: 'core', pending: true };
   }
   if (coreSliceSendersActive) stopCoreSliceSenders();
   const ok = startAtlasOutput();
@@ -5819,6 +5851,7 @@ async function startSliceSenders({ core = false } = {}) {
 
 function stopSliceSenders(reason = 'stopped') {
   stopCoreSliceSendersPromotion();
+  coreSliceSendersAwaited = false;
   stopCoreSliceSenders();
   stopAtlasOutput(reason);
 }
