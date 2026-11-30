@@ -93,4 +93,22 @@ export const PRO_SCREENS = {
     await page.locator('[data-open-show]:not([disabled])').click();
     await page.locator('[data-go]').click();
   },
+  'pro-paint-home': async (page) => {
+    await page.locator('[data-open-paint]').click();
+  },
+  'pro-paint-studio': async (page) => {
+    await page.locator('[data-open-paint]').click();
+    await page.getByRole('button', { name: 'Try the sample' }).click();
+    await page.locator('.paint-canvas canvas').waitFor();
+  },
+  'pro-paint-brushes': async (page) => {
+    await page.locator('[data-open-paint]').click();
+    await page.getByRole('button', { name: 'Try the sample' }).click();
+    await page.locator('.paint-top button[aria-expanded]').nth(0).click();
+  },
+  'pro-paint-layers': async (page) => {
+    await page.locator('[data-open-paint]').click();
+    await page.getByRole('button', { name: 'Try the sample' }).click();
+    await page.locator('.paint-top button[aria-expanded]').nth(3).click();
+  },
 };
