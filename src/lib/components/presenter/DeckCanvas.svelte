@@ -310,6 +310,10 @@
 
   function onPointerMove(e: PointerEvent) {
     if (!box) return;
+    // No button held: whatever drag was going is over, even if its release
+    // never arrived (let go outside the window, or the capture was lost).
+    // An element must never go on following the mouse.
+    if ((drag || marquee) && e.buttons === 0) { onPointerUp(e); return; }
     const p = pointNorm(e);
     if (marquee) { marquee = { ...marquee, to: p }; return; }
     if (!drag) { hoverId = hit(p)?.id ?? null; return; }
@@ -646,7 +650,7 @@
       {/each}
     {/if}
     <div class="overlay" bind:this={overlay} role="application" aria-label="Slide editor"
-      onpointerdown={onPointerDown} onpointermove={onPointerMove} onpointerup={onPointerUp} onpointerleave={() => (hoverId = null)} onpointercancel={onPointerUp}
+      onpointerdown={onPointerDown} onpointermove={onPointerMove} onpointerup={onPointerUp} onpointerleave={() => (hoverId = null)} onpointercancel={onPointerUp} onlostpointercapture={onPointerUp}
       oncontextmenu={onContextMenu}>
       {#if slide}
         {#each slide.elements as el (el.id)}
