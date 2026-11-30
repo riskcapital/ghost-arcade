@@ -26,6 +26,8 @@
   import DeckDataPanel from './DeckDataPanel.svelte';
   import DeckElementInspector from './DeckElementInspector.svelte';
   import DeckIconPicker from './DeckIconPicker.svelte';
+  import DeckFindBar from './DeckFindBar.svelte';
+  import type { DeckFindHit } from '../../presenter/deckFind';
   import type { DeckIconEntry } from '../../presenter/deckIcons';
   import DeckTemplateGallery from './DeckTemplateGallery.svelte';
   import DeckFilmstrip from './DeckFilmstrip.svelte';
@@ -69,6 +71,13 @@
   let showTextMenu = $state(false);
   let showShapeMenu = $state(false);
   let showIconPicker = $state(false);
+  let showFind = $state(false);
+  function jumpTo(hit: DeckFindHit) {
+    if (slideIndex !== hit.slide) selectSlide(hit.slide);
+    selectedId = hit.elementId ?? null;
+    // A hit in the notes opens them.
+    if (!hit.elementId) showNotes = true;
+  }
   const SHAPE_KINDS: { shape: DeckShapeType; name: string; icon: string }[] = [
     { shape: 'rect', name: 'Box', icon: 'M4 6h16v12H4z' },
     { shape: 'rounded', name: 'Rounded box', icon: 'M8 6h8a4 4 0 0 1 4 4v4a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4v-4a4 4 0 0 1 4-4z' },
@@ -450,6 +459,12 @@
   }
   function onKey(event: KeyboardEvent) {
     if (!deck) return;
+    // Ctrl+F: find (and replace) across the deck.
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'f' && !overlayOpen) {
+      event.preventDefault();
+      showFind = true;
+      return;
+    }
     const mod = event.ctrlKey || event.metaKey;
     if (mod && !typing(event.target) && event.key.toLowerCase() === 'z') {
       event.preventDefault();
@@ -459,7 +474,8 @@
     if (mod && !typing(event.target) && event.key.toLowerCase() === 'y') { event.preventDefault(); restore(at + 1); return; }
     if (event.key === 'Escape') {
       event.stopPropagation();
-      if (showTextMenu) showTextMenu = false;
+      if (showFind) showFind = false;
+      else if (showTextMenu) showTextMenu = false;
       else if (showShapeMenu) showShapeMenu = false;
       else if (showIconPicker) showIconPicker = false;
       else if (showExportMenu) showExportMenu = false;
@@ -625,6 +641,9 @@
         </aside>
 
         <main class="de-center">
+          {#if showFind}
+            <DeckFindBar {deck} onjump={jumpTo} onreplaced={() => changed()} onclose={() => (showFind = false)} />
+          {/if}
           <DeckCanvas
             bind:deck
             bind:selectedId
@@ -835,7 +854,7 @@
 
   .de-body { flex: 1; display: grid; grid-template-columns: 200px 1fr 300px; min-height: 0; }
   .de-strip { min-height: 0; border-right: 1px solid var(--ga-line-1, rgba(245, 236, 222, 0.07)); background: color-mix(in srgb, var(--ga-void, #0a0908) 40%, transparent); }
-  .de-center { display: flex; flex-direction: column; gap: 10px; padding: 18px 18px 10px; min-width: 0; min-height: 0; background: color-mix(in srgb, var(--ga-void, #0a0908) 55%, transparent); }
+  .de-center { position: relative; display: flex; flex-direction: column; gap: 10px; padding: 18px 18px 10px; min-width: 0; min-height: 0; background: color-mix(in srgb, var(--ga-void, #0a0908) 55%, transparent); }
   .notes { flex: 0 0 auto; }
   .notes-head { display: flex; align-items: center; gap: 6px; padding: 2px 0; font: inherit; font-size: 12px; color: var(--ga-ink-2, #89857e); background: none; border: none; cursor: pointer; }
   .notes textarea { margin-top: 4px; }
