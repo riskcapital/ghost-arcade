@@ -357,7 +357,21 @@ export interface PresentationDeck {
   map?: { layout: DeckMapLayout };
   /** The last rehearsal's time on each slide, for pacing the real show. */
   rehearsal?: DeckRehearsal;
+  /** A line along the bottom of every slide: words, the slide's number, or both. */
+  footer?: DeckFooter;
 }
+
+export interface DeckFooter {
+  /** Words on the left, e.g. the company and the date. */
+  text: string;
+  /** The slide's number on the right. */
+  numbers: boolean;
+  /** Left off title, section, walk-in and closing slides. */
+  skipTitles: boolean;
+}
+
+/** Slides a footer leaves alone when it skips title slides. */
+export const FOOTER_SKIPS: readonly string[] = ['title', 'section', 'walk-in', 'closing'];
 
 export interface DeckRehearsal {
   /** When it was rehearsed (ISO time). */

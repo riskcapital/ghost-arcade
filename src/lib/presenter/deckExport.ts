@@ -16,6 +16,8 @@ import { buildDeckPage } from './deckPage';
 import { richRuns } from './deckRich';
 import { isNumberCell, numericColumns } from './deckTable';
 import { iconSvgFile } from './deckIcons';
+import { deckStage, isMultiScreen, mainScreen } from './deckStage';
+import { FOOTER_SKIPS } from './deckTypes';
 import { deckSteps } from './deckSteps';
 import { DECK_TEXT_SIZES, type DeckElement, type DeckFont, type PresentationDeck } from './deckTypes';
 
@@ -151,6 +153,15 @@ export async function deckPowerPoint(deck: PresentationDeck, options: PowerPoint
     if (still) s.background = { data: still };
     else s.background = { color: fill === 'transparent' ? '000000' : hex(fill) };
     for (const el of slide.elements) addElement(s, el);
+    // The footer, along the bottom of the main screen.
+    const f = deck.footer;
+    if (f && !(f.skipTitles && FOOTER_SKIPS.includes(slide.layout))) {
+      const fr = isMultiScreen(deck) ? mainScreen(deckStage(deck)).rect : { x: 0, y: 0, w: 1, h: 1 };
+      const fb = { x: (fr.x + fr.w * 0.04) * W, y: (fr.y + fr.h * 0.93) * H, w: fr.w * 0.92 * W, h: fr.h * 0.05 * H };
+      const common = { ...fb, fontFace: body, fontSize: pt(1.5), color: muted, valign: 'middle', margin: 0 } as const;
+      if (f.text) s.addText(f.text, { ...common, align: 'left' });
+      if (f.numbers) s.addText(String(i + 1), { ...common, align: 'right' });
+    }
     if (slide.notes.trim()) s.addNotes(slide.notes.trim());
   });
 

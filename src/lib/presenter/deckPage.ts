@@ -17,6 +17,7 @@
  * slide the page is transparent.
  */
 import { mapPlaces } from './deckMap';
+import { deckStage, isMultiScreen, mainScreen } from './deckStage';
 import { richRuns } from './deckRich';
 import { isNumberCell, numericColumns } from './deckTable';
 import { deckFontFaces, deckFontStack, DECK_FONTS } from './deckFonts';
@@ -101,6 +102,8 @@ html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:t
 .img > div{position:absolute;inset:0;background-position:center;background-repeat:no-repeat;will-change:transform}
 .img > i{position:absolute;inset:0}
 .vid{background:#0b0b0e}
+.footer{position:absolute;display:flex;justify-content:space-between;gap:2em;transform:translateY(-50%);font-size:calc(var(--u)*1.5);letter-spacing:.02em;opacity:.8;pointer-events:none;white-space:nowrap}
+.footer-n{font-variant-numeric:tabular-nums}
 .icon-el{align-items:center;justify-content:center}
 .icon-el > svg.icon{width:100%;height:100%;display:block}
 .icon-badge{width:100%;height:100%;display:grid;place-items:center}
@@ -1092,6 +1095,26 @@ const PAGE_SCRIPT = String.raw`(function () {
       }
       root.appendChild(node);
     });
+    if (deck.footer && !(deck.footer.skipTitles && ['title', 'section', 'walk-in', 'closing'].indexOf(slide.layout) >= 0)) {
+      var fr = deck.footerRect || { x: 0, y: 0, w: 1, h: 1 };
+      var foot = document.createElement('div');
+      foot.className = 'footer';
+      foot.style.left = ((fr.x + fr.w * 0.04) * 100) + '%';
+      foot.style.width = (fr.w * 0.92 * 100) + '%';
+      foot.style.top = ((fr.y + fr.h * 0.955) * 100) + '%';
+      foot.style.color = muted;
+      foot.style.fontFamily = FONTS[theme.bodyFont] || FONTS.sans;
+      var ft = document.createElement('span');
+      ft.textContent = deck.footer.text || '';
+      foot.appendChild(ft);
+      if (deck.footer.numbers) {
+        var fn = document.createElement('span');
+        fn.className = 'footer-n';
+        fn.textContent = String(slideIndex + 1);
+        foot.appendChild(fn);
+      }
+      root.appendChild(foot);
+    }
     stage.appendChild(root);
     return { root: root, items: items, media: media, charts: charts, morphs: morphs, arrive: slide.transition || 'fade', backdrop: backdropOf(slide), shownAt: 0, place: slide.place || null };
   });
@@ -1571,6 +1594,8 @@ export function deckForPage(deck: PresentationDeck): PresentationDeck {
   return {
     ...deck,
     // Each slide's place on the deck's map, for Fly and Overview.
+    // The footer runs along the bottom of the main screen.
+    ...(deck.footer ? { footerRect: isMultiScreen(deck) ? mainScreen(deckStage(deck)).rect : { x: 0, y: 0, w: 1, h: 1 } } : {}),
     slides: deck.slides.map((slide, i) => ({
       ...slide,
       backdropKey: backdropKey(slideBackdrop(deck, slide)),

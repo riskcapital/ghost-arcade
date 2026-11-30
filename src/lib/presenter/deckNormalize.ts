@@ -404,6 +404,14 @@ function dataSources(raw: unknown, problems: string[]): DeckDataSource[] | undef
 }
 
 /** Rehearsal times, kept only for slides the deck still has. */
+function footerOf(raw: unknown): { footer?: PresentationDeck['footer'] } {
+  if (!isObject(raw)) return {};
+  const text = str(raw.text, '', 160).replace(/[\r\n]+/g, ' ').trim();
+  const numbers = raw.numbers === true;
+  if (!text && !numbers) return {};
+  return { footer: { text, numbers, skipTitles: raw.skipTitles !== false } };
+}
+
 function rehearsal(raw: unknown, slides: DeckSlide[]): { rehearsal?: PresentationDeck['rehearsal'] } {
   if (!isObject(raw) || !isObject(raw.slides)) return {};
   const ids = new Set(slides.map((s) => s.id));
@@ -458,6 +466,7 @@ export function normalizeDeck(raw: unknown): DeckNormalizeResult {
       ...(sources && sources.length ? { dataSources: sources } : {}),
       ...(stage ? { stage } : {}),
       ...(isObject(input.map) && MAP_LAYOUTS.includes(input.map.layout as DeckMapLayout) ? { map: { layout: input.map.layout as DeckMapLayout } } : {}),
+      ...footerOf(input.footer),
       ...rehearsal(input.rehearsal, slides),
     },
     problems,

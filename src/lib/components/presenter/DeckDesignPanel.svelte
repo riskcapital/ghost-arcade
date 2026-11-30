@@ -14,6 +14,13 @@
   }
   let { deck = $bindable(), previewError = '', onchange }: Props = $props();
 
+  function setFooter(change: Partial<{ text: string; numbers: boolean; skipTitles: boolean }>) {
+    const next = { text: '', numbers: false, skipTitles: true, ...(deck.footer ?? {}), ...change };
+    if (!next.text.trim() && !next.numbers) delete deck.footer;
+    else deck.footer = next;
+    onchange();
+  }
+
   const COLORS: [keyof PresentationDeck['theme'], string][] = [
     ['background', 'Slide fill'],
     ['ink', 'Text'],
@@ -122,6 +129,17 @@
     {previewError}
     onchange={(b) => { deck.theme.backdrop = b; onchange(); }}
   />
+</div>
+
+<div class="dk-section">
+  <h3>Footer</h3>
+  <label class="dk-stack"><span>Words along the bottom</span>
+    <input value={deck.footer?.text ?? ''} maxlength="160" placeholder="Acme · Q3 review" oninput={(e) => setFooter({ text: (e.target as HTMLInputElement).value })} />
+  </label>
+  <label class="dk-check"><input type="checkbox" checked={!!deck.footer?.numbers} onchange={(e) => setFooter({ numbers: (e.target as HTMLInputElement).checked })} /> Slide numbers</label>
+  {#if deck.footer}
+    <label class="dk-check"><input type="checkbox" checked={deck.footer.skipTitles} onchange={(e) => setFooter({ skipTitles: (e.target as HTMLInputElement).checked })} /> Not on title and section slides</label>
+  {/if}
 </div>
 
 <div class="dk-section">
