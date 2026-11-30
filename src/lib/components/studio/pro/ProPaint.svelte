@@ -7,7 +7,7 @@
    */
   import { onDestroy, onMount, tick } from 'svelte';
   import Icon from '../StudioIcon.svelte';
-  import { BRUSHES, BRUSH_GROUPS, brushById, type BrushGroup } from '../../../mobile/studio/pro/paint/brushes';
+  import { BRUSHES, BRUSH_GROUPS, brushById, normalizeTune, TUNE_RANGES, tunedBrush, tuneOf, type BrushDef, type BrushGroup, type BrushTune } from '../../../mobile/studio/pro/paint/brushes';
   import { BrushRenderer, type PaintView } from '../../../mobile/studio/pro/paint/brushRenderer';
   import { samplePainting } from '../../../mobile/studio/pro/paint/samplePainting';
   import { exportFilename, exportLoop, exportStill, seamlessBars } from '../../../mobile/studio/pro/paint/paintExport';
@@ -15,7 +15,7 @@
   import type { RecordingResult } from '../../../mobile/studio/programRecorder';
   import { moveLineEnd, quickShape } from '../../../mobile/studio/pro/paint/quickShape';
   import { newLayer, newPaintDoc, paintId, PAINT_CAPS, STROKE_ANIMS, SYMMETRIES, symmetryMatrices, type Symmetry, type LayerBlend, type PaintDoc, type PaintSample, type Stroke, type StrokeAnim } from '../../../mobile/studio/pro/paint/paintDoc';
-  import { deletePainting, listPaintings, loadPainting, savePainting, type PaintingInfo } from '../../../mobile/studio/pro/paint/paintStore';
+  import { deletePainting, deleteReference, listPaintings, loadPainting, loadReference, saveReference, savePainting, type PaintingInfo } from '../../../mobile/studio/pro/paint/paintStore';
   import './proPaint.css';
 
   let { bpm = 120, onclose, onuse, initial = null }: { bpm?: number; onclose: () => void; onuse?: (doc: PaintDoc) => void; initial?: PaintDoc | null } = $props();
@@ -39,6 +39,7 @@
     if (!d) return;
     doc = d;
     activeLayer = d.layers[d.layers.length - 1].id;
+    void showReference(d);
     undoStack.length = 0; redoStack.length = 0; history++;
     await tick();
     fit();
@@ -46,6 +47,7 @@
   async function close() {
     if (doc) await saveNow();
     doc = null;
+    setRefUrl('');
     paintings = listPaintings();
   }
   async function remove(id: string) {
@@ -73,6 +75,48 @@
   // ── Brush, colour, animation ───────────────────────────────────────────────────────────────
   let brushId = $state('ink');
   const brush = $derived(brushById(brushId));
+
+  // Brush settings: the painter's own, per brush, kept on this iPad and on every stroke painted with them.
+  const TUNES = 'ga-pro-brush-tunes-v1';
+  function loadTunes(): Record<string, BrushTune> {
+    try {
+      const raw = JSON.parse(localStorage.getItem(TUNES) ?? '{}');
+      const out: Record<string, BrushTune> = {};
+      for (const b of BRUSHES) { const t = normalizeTune(raw?.[b.id], b); if (t) out[b.id] = t; }
+      return out;
+    } catch { return {}; }
+  }
+  let tunes = $state<Record<string, BrushTune>>(loadTunes());
+  const tuned = $derived(tunedBrush(brush, tunes[brushId]));
+  function setTune(k: keyof BrushTune, v: number) {
+    const t = normalizeTune({ ...tunes[brushId], [k]: v }, brush);
+    const next = { ...tunes };
+    if (t) next[brushId] = t; else delete next[brushId];
+    tunes = next;
+    try { localStorage.setItem(TUNES, JSON.stringify(next)); } catch { /* settings stay for this session */ }
+    queuePreview();
+  }
+  function resetTune() {
+    const next = { ...tunes }; delete next[brushId]; tunes = next;
+    try { localStorage.setItem(TUNES, JSON.stringify(next)); } catch { /* */ }
+    queuePreview();
+  }
+  // The pressure curve slider: 0..1 ↔ curve 0.3..3 (log), left soft, right firm.
+  const CURVE = TUNE_RANGES.curve;
+  const curveToSlider = (c: number) => Math.log(c / CURVE[0]) / Math.log(CURVE[1] / CURVE[0]);
+  const sliderToCurve = (v: number) => CURVE[0] * Math.pow(CURVE[1] / CURVE[0], v);
+  const curvePath = (c: number) => Array.from({ length: 21 }, (_, i) => { const x = i / 20; return `${i ? 'L' : 'M'}${(x * 100).toFixed(1)},${(100 - Math.pow(x, c) * 100).toFixed(1)}`; }).join('');
+  type TuneRow = { k: keyof BrushTune; name: string; hint: string; show: (v: number) => string };
+  const TUNE_ROWS: TuneRow[] = [
+    { k: 'smoothing', name: 'Streamline', hint: 'Steadies the line behind the Pencil', show: (v) => `${Math.round(v * 100)}%` },
+    { k: 'spacing', name: 'Spacing', hint: 'Gap between dabs; wide spacing makes dotted lines', show: (v) => `${Math.round(v * 100)}%` },
+    { k: 'taper', name: 'Taper', hint: 'Thin ends at the start and finish', show: (v) => `${Math.round(v * 200)}%` },
+    { k: 'lightSize', name: 'Light touch: size', hint: 'How big a stroke is at the lightest pressure', show: (v) => `${Math.round(v * 100)}%` },
+    { k: 'lightOpacity', name: 'Light touch: opacity', hint: 'How strong a stroke is at the lightest pressure', show: (v) => `${Math.round(v * 100)}%` },
+    { k: 'tiltSize', name: 'Tilt shading', hint: 'Lay the Pencil flat for a broader mark', show: (v) => `×${(1 + v).toFixed(1)}` },
+    { k: 'jitterSize', name: 'Size jitter', hint: 'Each dab a different size', show: (v) => `${Math.round(v * 100)}%` },
+    { k: 'scatter', name: 'Scatter', hint: 'Dabs thrown off the line', show: (v) => `${Math.round(v * 100)}%` },
+  ];
   let sizes = $state<Record<string, number>>({});
   let opacities = $state<Record<string, number>>({});
   const size = $derived(sizes[brushId] ?? brush.size);
@@ -83,7 +127,7 @@
   let anim = $state<StrokeAnim>('none');
   let beats = $state(4);
   let group = $state<BrushGroup>('Ink');
-  let tray = $state<'brushes' | 'color' | 'layers' | 'animate' | 'export' | null>(null);
+  let tray = $state<'brushes' | 'brush-settings' | 'color' | 'layers' | 'animate' | 'export' | null>(null);
   // ── Export ─────────────────────────────────────────────────────────────────────────────────
   let stillWidth = $state(1920);
   let transparent = $state(false);
@@ -236,8 +280,13 @@
   }
   /** Each brush's own stroke, drawn once by the brush engine for the brushes tray. */
   let previews = $state<Record<string, string>>({});
-  function makePreviews() {
-    if (!gl || !renderer || Object.keys(previews).length) return;
+  let tunedPreview = $state('');
+  let previewTimer: ReturnType<typeof setTimeout> | undefined;
+  function queuePreview() { clearTimeout(previewTimer); previewTimer = setTimeout(() => { tunedPreview = previewImages([brush], tunes[brushId])[brushId] ?? ''; }, 60); }
+  /** Each brush's own stroke (an S, light to heavy pressure), drawn by the brush engine. */
+  function previewImages(list: readonly BrushDef[], tune?: BrushTune): Record<string, string> {
+    const out: Record<string, string> = {};
+    if (!gl || !renderer) return out;
     const w = 240, h = 80;
     const fb = gl.createFramebuffer()!, tex = gl.createTexture()!;
     gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -247,14 +296,14 @@
     const c = document.createElement('canvas'); c.width = w; c.height = h;
     const ctx = c.getContext('2d')!;
     const px = new Uint8Array(w * h * 4);
-    const out: Record<string, string> = {};
     const tint: Record<string, [number, number, number]> = { Light: [1, 0.31, 0.85], Shader: [1, 0.47, 0.35], Paint: [0.32, 0.47, 1] };
-    for (const b of BRUSHES) {
+    let n = 0;
+    for (const b of list) {
       const samples: PaintSample[] = Array.from({ length: 48 }, (_, i) => { const t = i / 47; return { x: 0.08 + 0.84 * t, y: 0.5 + 0.22 * Math.sin(t * Math.PI * 2), p: 0.15 + 0.85 * Math.sin(t * Math.PI), alt: 0.9, az: 0.6, t: i * 8 }; });
       const erase = b.blend === 'erase' || b.blend === 'smudge' || b.blend === 'blur';
       const strokes: Stroke[] = [
         ...(erase ? [{ id: 'bg', brush: 'marker', color: [0.32, 0.47, 1] as [number, number, number], size: 60, opacity: 1, samples: samples.map((s) => ({ ...s, y: 0.5, p: 1 })), anim: 'none' as const, beats: 4, seed: 1 }] : []),
-        { id: `pv-${b.id}`, brush: b.id, color: tint[b.group] ?? [1, 1, 1], size: Math.min(b.size, 26), opacity: 1, samples, anim: 'none', beats: 4, seed: 7 },
+        { id: `pv-${b.id}-${tune ? `t${n++}${Date.now()}` : ''}`, brush: b.id, color: tint[b.group] ?? [1, 1, 1], size: Math.min(b.size, 26), opacity: 1, samples, anim: 'none', beats: 4, seed: 7, ...(tune ? { tune } : {}) },
       ];
       const pdoc: PaintDoc = { ...newPaintDoc('preview', w, h), layers: [{ ...newLayer(), strokes }] };
       renderer.render({ doc: pdoc, view: { scale: 1, rotate: 0, tx: 0, ty: 0 }, target: fb, width: w, height: h, time: 1.3, beat: 2, paper: true });
@@ -269,8 +318,50 @@
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.deleteFramebuffer(fb); gl.deleteTexture(tex);
     renderer.forgetMissing(doc ?? newPaintDoc());
-    previews = out;
+    dirty = true;
+    return out;
   }
+  function makePreviews() {
+    if (!gl || !renderer || Object.keys(previews).length) return;
+    previews = previewImages(BRUSHES);
+  }
+
+  // ── Reference photo (only in the studio: never on the output or in an export) ─────────────
+  let refUrl = $state('');
+  let refInput = $state<HTMLInputElement>();
+  let refError = $state('');
+  function setRefUrl(u: string) { if (refUrl) URL.revokeObjectURL(refUrl); refUrl = u; }
+  async function showReference(d: PaintDoc) {
+    setRefUrl('');
+    if (!d.reference) return;
+    const blob = await loadReference(d.id).catch(() => undefined);
+    if (doc?.id === d.id && blob) setRefUrl(URL.createObjectURL(blob));
+  }
+  async function addReference(file: File | undefined) {
+    if (!file || !doc) return;
+    refError = '';
+    try {
+      await saveReference(doc.id, file);
+      change({ ...doc, reference: doc.reference ? { ...doc.reference, visible: true } : { visible: true, opacity: 0.5, mode: 'behind', fit: 'cover' } }, false);
+      await showReference(doc);
+    } catch { refError = 'That photo could not be opened.'; }
+  }
+  function editReference(patch: Partial<NonNullable<PaintDoc['reference']>>) {
+    if (doc?.reference) change({ ...doc, reference: { ...doc.reference, ...patch } }, false);
+  }
+  async function removeReference() {
+    if (!doc) return;
+    const { reference: _r, ...rest } = doc;
+    change(rest, false);
+    setRefUrl('');
+    await deleteReference(doc.id).catch(() => undefined);
+  }
+  /** The reference placed over the painting where the view puts it (CSS px). */
+  const refTransform = $derived.by(() => {
+    const k = view.scale / dpr, c = Math.cos(view.rotate) * k, s = Math.sin(view.rotate) * k;
+    return `matrix(${c}, ${s}, ${-s}, ${c}, ${view.tx / dpr}, ${view.ty / dpr})`;
+  });
+
   function thumbnail(): string {
     if (!doc || !renderer || !gl || !canvas) return '';
     try {
@@ -329,7 +420,7 @@
     const layer = doc.layers[layerIndex];
     if (!layer.visible) editLayer(layer.id, { visible: true }, false);
     strokeT0 = e.timeStamp;
-    live = { layerId: layer.id, stroke: { id: paintId('stroke'), brush: brushId, color: [...color], size, opacity, samples: [sampleOf(e, strokeT0)], anim, beats, seed: Math.floor(Math.random() * 1e6), ...(sym ? { sym } : {}) } };
+    live = { layerId: layer.id, stroke: { id: paintId('stroke'), brush: brushId, color: [...color], size, opacity, samples: [sampleOf(e, strokeT0)], anim, beats, seed: Math.floor(Math.random() * 1e6), ...(sym ? { sym } : {}), ...(tunes[brushId] ? { tune: { ...tunes[brushId] } } : {}) } };
     snapped = null;
     tray = null;
   }
@@ -489,9 +580,12 @@
     clearTimeout(saveTimer);
     if (doc) void savePainting(doc);
     renderer?.dispose();
+    clearTimeout(previewTimer);
+    setRefUrl('');
   });
   $effect(() => { if (canvas && !gl) { setupGl(); fit(); } });
   $effect(() => { if (tray === 'brushes' && gl && renderer) makePreviews(); });
+  $effect(() => { if (tray === 'brush-settings') { void brushId; queuePreview(); } });
   $effect(() => { void history; void view; dirty = true; });
 
   const sizeSlider = $derived(Math.sqrt((size - 1) / (PAINT_CAPS.sizeMax - 1)));
@@ -551,11 +645,13 @@
       </div>
       <div class="paint-canvas" bind:this={wrap}>
         <canvas bind:this={canvas} onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} onpointerleave={leave} aria-label="Painting canvas"></canvas>
+        {#if refUrl && doc.reference?.visible}<img class="paint-ref" class:over={doc.reference.mode === 'over'} src={refUrl} alt="" style:width={`${doc.width}px`} style:height={`${doc.height}px`} style:transform={refTransform} style:opacity={doc.reference.opacity} style:object-fit={doc.reference.fit} />{/if}
         {#if hover}<i class="hover-ring" style:left={`${hover.x}px`} style:top={`${hover.y}px`} style:width={`${hover.r * 2}px`} style:height={`${hover.r * 2}px`}></i>{/if}
         {#if failed}<p class="paint-failed">{failed}</p>{/if}
         <div class="paint-hud"><span>{strokeCount} strokes</span><span>{Math.round(view.scale * 100 / dpr)}%</span>{#if Math.abs(view.rotate) > 0.001}<span>{Math.round((view.rotate * 180) / Math.PI)}°</span>{/if}
           <button class="pt-mini" onclick={fit}>Fit</button>
           <button class="pt-mini" class:on={fingerDraws} aria-pressed={fingerDraws} onclick={() => (fingerDraws = !fingerDraws)}>Finger paints</button>
+          {#if doc.reference && refUrl}<button class="pt-mini" class:on={doc.reference.visible} aria-pressed={doc.reference.visible} onclick={() => editReference({ visible: !doc!.reference!.visible })}>Reference</button>{/if}
           <button class="pt-mini" class:on={!!sym} onclick={() => (symIndex = (symIndex + 1) % SYMMETRIES.length)} aria-label={`Symmetry: ${symName(sym)}`}>Symmetry: {symName(sym)}</button></div>
         {#if sym && doc}
           <svg class="sym-guides" aria-hidden="true">
@@ -574,6 +670,7 @@
 
       {#if tray === 'brushes'}
         <div class="paint-tray" role="dialog" aria-label="Brushes">
+          <button class="pt-btn wide settings-open" onclick={() => (tray = 'brush-settings')}><Icon name="sliders" size={16} /><span>{brush.name} settings{tunes[brushId] ? ' · changed' : ''}</span></button>
           <div class="tray-tabs">{#each BRUSH_GROUPS as g (g)}<button class:on={group === g} onclick={() => (group = g)}>{g}</button>{/each}</div>
           <div class="brush-list">
             {#each BRUSHES.filter((x) => x.group === group) as b (b.id)}
@@ -581,6 +678,26 @@
                 {#if previews[b.id]}<img class="stroke-preview" src={previews[b.id]} alt="" />{:else}<i class="stroke-preview" data-shape={b.shape} data-blend={b.blend}></i>{/if}<span>{b.name}</span>{#if b.anim}<small>{animNames[b.anim]}</small>{/if}</button>
             {/each}
           </div>
+        </div>
+      {:else if tray === 'brush-settings'}
+        {@const t = tuneOf(tuned)}
+        <div class="paint-tray" role="dialog" aria-label={`${brush.name} settings`}>
+          <div class="settings-head"><button class="pt-icon" aria-label="Back to brushes" onclick={() => (tray = 'brushes')}><Icon name="left" size={18} /></button><h3>{brush.name}</h3>
+            <button class="pt-mini" disabled={!tunes[brushId]} onclick={resetTune}>Reset</button></div>
+          {#if tunedPreview}<img class="stroke-preview big" src={tunedPreview} alt="" />{/if}
+          <div class="curve-row">
+            <svg viewBox="-4 -4 108 108" class="curve" aria-hidden="true"><path class="grid" d="M0,100 L100,0" /><path d={curvePath(t.curve)} /></svg>
+            <label class="tune"><span><strong>Pressure curve</strong><b>{t.curve < 0.75 ? 'Soft' : t.curve > 1.3 ? 'Firm' : 'Even'}</b></span>
+              <input type="range" min="0" max="1" step="0.005" value={curveToSlider(t.curve)} oninput={(e) => setTune('curve', sliderToCurve(+e.currentTarget.value))} aria-label="Pressure curve" />
+              <small>Soft: light touches go further. Firm: it takes a press.</small></label>
+          </div>
+          {#each TUNE_ROWS as r (r.k)}
+            {@const [lo, hi] = TUNE_RANGES[r.k]}
+            <label class="tune"><span><strong>{r.name}</strong><b>{r.show(t[r.k])}</b></span>
+              <input type="range" min={lo} max={hi} step={(hi - lo) / 200} value={t[r.k]} oninput={(e) => setTune(r.k, +e.currentTarget.value)} aria-label={r.name} />
+              <small>{r.hint}</small></label>
+          {/each}
+          <p class="tray-hint">Strokes you have painted keep the settings they were painted with.</p>
         </div>
       {:else if tray === 'color'}
         <div class="paint-tray" role="dialog" aria-label="Colour">
@@ -644,6 +761,24 @@
               </li>
             {/each}
           </ol>
+          <div class="ref-block">
+            <h3 class="gap">Reference photo</h3>
+            <input bind:this={refInput} type="file" accept="image/*" hidden onchange={(e) => { void addReference(e.currentTarget.files?.[0]); e.currentTarget.value = ''; }} />
+            {#if doc.reference}
+              <div class="ref-row">
+                {#if refUrl}<img class="ref-thumb" src={refUrl} alt="" />{/if}
+                <button class="pt-icon" aria-label={doc.reference.visible ? 'Hide the reference' : 'Show the reference'} class:on={doc.reference.visible} onclick={() => editReference({ visible: !doc!.reference!.visible })}><Icon name="eye" size={16} /></button>
+                <input type="range" min="0.05" max="1" step="0.01" value={doc.reference.opacity} aria-label="Reference opacity" oninput={(e) => editReference({ opacity: +e.currentTarget.value })} />
+              </div>
+              <div class="anim-grid two"><button class:on={doc.reference.mode === 'behind'} onclick={() => editReference({ mode: 'behind' })}>Behind the paint</button><button class:on={doc.reference.mode === 'over'} onclick={() => editReference({ mode: 'over' })}>On top (trace)</button></div>
+              <div class="anim-grid three"><button class:on={doc.reference.fit === 'cover'} onclick={() => editReference({ fit: 'cover' })}>Fill</button><button class:on={doc.reference.fit === 'contain'} onclick={() => editReference({ fit: 'contain' })}>Fit</button><button onclick={() => refInput?.click()}>Replace</button></div>
+              <button class="pt-btn wide" onclick={removeReference}><Icon name="trash" size={16} /><span>Remove the reference</span></button>
+            {:else}
+              <button class="pt-btn wide" onclick={() => refInput?.click()}><Icon name="camera" size={16} /><span>Add a photo to paint over</span></button>
+            {/if}
+            <p class="tray-hint">A photo of the stage or venue to trace. Only you see it here: it is never on the projector or in an export.</p>
+            {#if refError}<p class="tray-hint error" role="alert">{refError}</p>{/if}
+          </div>
         </div>
       {/if}
     </div>

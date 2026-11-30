@@ -23,8 +23,8 @@ export function seeded(seed: number) {
   };
 }
 
-/** Pressure feels better a little eased: light touches stay light, mid pressure reaches mid size. */
-export const pressureCurve = (p: number) => Math.pow(Math.min(1, Math.max(0, p)), 0.85);
+/** Pressure through the brush's curve (0.85 by default: light touches stay light, mid pressure reaches mid size). */
+export const pressureCurve = (p: number, curve = 0.85) => Math.pow(Math.min(1, Math.max(0, p)), curve);
 
 /** The stroke's line, steadied: each point eases towards the Pencil by (1 − smoothing). The last point is the Pencil's. */
 export function steady(samples: readonly PaintSample[], smoothing: number, width: number, height: number): PaintSample[] {
@@ -56,7 +56,7 @@ export function buildStamps(stroke: Stroke, brush: BrushDef, width: number, heig
   const out: number[] = [];
   const stamp = (x: number, y: number, s: PaintSample, dist: number, dir: number) => {
     const flat = Math.max(0, 1 - s.alt / UPRIGHT);
-    const p = pressureCurve(s.p);
+    const p = pressureCurve(s.p, brush.curve);
     const u = total > 0 ? dist / total : 0;
     const tp = brush.taper > 0 && total > 0 ? Math.min(1, u / brush.taper, (1 - u) / brush.taper) : 1;
     const taper = tp * tp * (3 - 2 * tp);

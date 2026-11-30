@@ -202,3 +202,28 @@
 .export-progress i { display: block; height: 100%; background: linear-gradient(90deg, #b0482f, var(--ga-coral-400, #ff7759)); }
 .export-preview { width: 100%; aspect-ratio: 16 / 9; margin-top: 10px; border-radius: 8px; background: #000; }
 .tray-hint.error { color: #ff9d84; }
+
+/* Reference photo: under the cursor, never takes touches. Behind the paint it lightens (black paper
+   shows the photo, bright paint stays bright); on top it is a plain see-through layer for tracing. */
+.paint-ref { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; mix-blend-mode: screen; max-width: none; }
+.paint-ref.over { mix-blend-mode: normal; }
+.ref-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.ref-row input { flex: 1; min-width: 0; height: 44px; accent-color: var(--ga-coral-400, #ff7759); }
+.ref-thumb { width: 64px; height: 36px; object-fit: cover; border-radius: 6px; border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13)); }
+.anim-grid.three { grid-template-columns: repeat(3, 1fr); }
+.pt-icon.on { color: #ffc1af; }
+
+/* Brush settings */
+.settings-open { margin-bottom: 10px; }
+.settings-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.settings-head h3 { flex: 1; margin: 0; font-size: 15px; color: var(--ga-ink-0, #f2ede4); }
+.stroke-preview.big { display: block; width: 100%; height: auto; aspect-ratio: 3 / 1; border-radius: 10px; margin-bottom: 10px; }
+.curve-row { display: flex; gap: 12px; align-items: center; }
+.curve { flex: 0 0 76px; width: 76px; height: 76px; border-radius: 8px; background: var(--ga-slot, #060504); border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13)); }
+.curve path { fill: none; stroke: var(--ga-coral-400, #ff7759); stroke-width: 4; stroke-linecap: round; }
+.curve path.grid { stroke: var(--ga-line-2, rgba(245, 236, 222, 0.13)); stroke-width: 2; stroke-dasharray: 4 4; }
+.tune { display: flex; flex-direction: column; flex: 1; min-width: 0; margin-bottom: 6px; }
+.tune > span { display: flex; justify-content: space-between; font-size: 13px; }
+.tune b { font-family: var(--ga-font-mono, ui-monospace); font-weight: 500; color: var(--ga-ink-1, #ada9a2); }
+.tune input { height: 44px; margin: 0; accent-color: var(--ga-coral-400, #ff7759); }
+.tune small { font-size: 12px; color: var(--ga-ink-2, #89857e); margin-top: -6px; }

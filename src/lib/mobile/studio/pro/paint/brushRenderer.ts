@@ -8,7 +8,7 @@
  * Layers: each visible layer is drawn into a scratch target, then composited (opacity, blend) into
  * a cache; when nothing moves and nothing changed, the cache is drawn as it is.
  */
-import { brushById, type BrushDef } from './brushes';
+import { brushById, tunedBrush, type BrushDef } from './brushes';
 import { docAnimates, symmetryMatrices, type PaintDoc, type PaintLayer, type Stroke, type StrokeAnim } from './paintDoc';
 import { buildStamps, STAMP_FLOATS } from './strokeBuilder';
 
@@ -244,7 +244,7 @@ export class BrushRenderer {
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.index);
     const strokes = o.live && o.live.layerId === layer.id ? [...layer.strokes, o.live.stroke] : layer.strokes;
     for (const stroke of strokes) {
-      const brush = brushById(stroke.brush);
+      const brush = tunedBrush(brushById(stroke.brush), stroke.tune);
       const b = this.buildStroke(stroke, brush, o.doc.width, o.doc.height, stroke === o.live?.stroke);
       if (!b.stamps) continue;
       this.ensureIndex(b.stamps);

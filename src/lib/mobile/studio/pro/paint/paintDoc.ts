@@ -6,6 +6,8 @@
  * Coordinates: x 0..1 across the painting, y 0..1 down it; the painting has the output's aspect.
  * Sizes are in painting pixels at `width` (a 1920-wide painting draws a 12 px brush 12 px wide).
  */
+import { brushById, normalizeTune, type BrushTune } from './brushes';
+
 export type StrokeAnim = 'none' | 'draw' | 'pulse' | 'flow' | 'shimmer' | 'wiggle';
 export type LayerBlend = 'normal' | 'add' | 'screen' | 'multiply';
 
@@ -29,6 +31,8 @@ export type Stroke = {
   seed: number;
   /** Painted with symmetry about the painting's centre: mirrored, turned n times, or both. */
   sym?: Symmetry;
+  /** The painter's brush settings when this stroke was painted (see BrushTune). */
+  tune?: BrushTune;
 };
 
 export type Symmetry = { kind: 'mirror' | 'radial' | 'kaleido'; n: number };
@@ -49,6 +53,12 @@ export function symmetryMatrices(sym: Symmetry | undefined): [number, number, nu
 
 export type PaintLayer = { id: string; name: string; visible: boolean; opacity: number; blend: LayerBlend; strokes: Stroke[] };
 
+/**
+ * A photo to paint over (a venue, a stage set, a sketch): shown only in the Paint studio, never on the
+ * output or in an export. The image is in the media store (paintStore's referenceAssetId).
+ */
+export type PaintReference = { visible: boolean; opacity: number; mode: 'behind' | 'over'; fit: 'cover' | 'contain' };
+
 export type PaintDoc = {
   format: 'ghost-arcade-painting';
   version: 1;
@@ -59,6 +69,7 @@ export type PaintDoc = {
   /** Paper colour behind the layers; [0,0,0,0] for none (the projector shows black as no light). */
   background: [number, number, number, number];
   layers: PaintLayer[];
+  reference?: PaintReference;
 };
 
 export const PAINT_CAPS = { layers: 16, strokesPerLayer: 4000, samplesPerStroke: 20000, sizeMax: 800 } as const;
@@ -98,6 +109,7 @@ export function normalizeStroke(v: unknown): Stroke | null {
     size: num(v.size, 0.5, PAINT_CAPS.sizeMax, 12), opacity: num(v.opacity, 0, 1, 1), samples,
     anim: (STROKE_ANIMS as readonly unknown[]).includes(v.anim) ? (v.anim as StrokeAnim) : 'none',
     beats: num(v.beats, 0.25, 64, 4), seed: Math.round(num(v.seed, 0, 1e6, 0)),
+    ...(() => { const t = normalizeTune(v.tune, brushById(str(v.brush, 'ink', 40))); return t ? { tune: t } : {}; })(),
     ...(isObj(v.sym) && ['mirror', 'radial', 'kaleido'].includes(v.sym.kind as string) ? { sym: { kind: v.sym.kind as Symmetry['kind'], n: Math.round(num(v.sym.n, 2, 16, 6)) } } : {}),
   };
 }
@@ -115,6 +127,10 @@ export function normalizePaintDoc(v: unknown): PaintDoc | null {
     width: Math.round(num(v.width, 64, 8192, 1920)), height: Math.round(num(v.height, 64, 8192, 1080)),
     background: [num(bg[0], 0, 1, 0), num(bg[1], 0, 1, 0), num(bg[2], 0, 1, 0), num(bg[3], 0, 1, 0)],
     layers: layers.length ? layers : [newLayer()],
+    ...(isObj(v.reference) ? { reference: {
+      visible: v.reference.visible !== false, opacity: num(v.reference.opacity, 0.05, 1, 0.5),
+      mode: v.reference.mode === 'over' ? 'over' as const : 'behind' as const, fit: v.reference.fit === 'contain' ? 'contain' as const : 'cover' as const,
+    } } : {}),
   };
 }
 

@@ -9,6 +9,8 @@ import { normalizePaintDoc, type PaintDoc } from './paintDoc';
 export type PaintingInfo = { id: string; name: string; updated: number; thumb: string; strokes: number };
 const INDEX = 'ga-pro-paintings-v1';
 const assetId = (id: string) => `painting-${id}`;
+/** A painting's reference photo, in the media store. */
+export const referenceAssetId = (id: string) => `painting-ref-${id}`;
 
 type Store = { getItem(k: string): string | null; setItem(k: string, v: string): void };
 const store = (): Store | undefined => {
@@ -44,9 +46,23 @@ export async function loadPainting(id: string): Promise<PaintDoc | null> {
 }
 
 export async function deletePainting(id: string): Promise<void> {
-  await deleteAssets([assetId(id)]);
+  await deleteAssets([assetId(id), referenceAssetId(id)]);
   writeIndex(listPaintings().filter((p) => p.id !== id));
 }
 
 /** The asset ids paintings use (the media store's clean-up keeps them). */
-export const paintingAssetIds = () => new Set(listPaintings().map((p) => assetId(p.id)));
+export const paintingAssetIds = () => new Set(listPaintings().flatMap((p) => [assetId(p.id), referenceAssetId(p.id)]));
+
+/** A photo for a painting's reference layer, made smaller (at most 2560 px) and stored as JPEG. */
+export async function saveReference(id: string, file: Blob): Promise<void> {
+  const img = await createImageBitmap(file);
+  const k = Math.min(1, 2560 / Math.max(img.width, img.height));
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(img.width * k)); c.height = Math.max(1, Math.round(img.height * k));
+  c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
+  img.close();
+  const blob = await new Promise<Blob>((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('The photo could not be read.'))), 'image/jpeg', 0.88));
+  await putAsset(referenceAssetId(id), blob);
+}
+export const loadReference = (id: string) => getAsset(referenceAssetId(id));
+export const deleteReference = (id: string) => deleteAssets([referenceAssetId(id)]);

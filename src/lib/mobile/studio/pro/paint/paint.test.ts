@@ -97,3 +97,22 @@ describe('export: a loop that repeats cleanly', () => {
     expect(seamlessBars(doc)).toBe(12);
   });
 });
+
+describe('brush settings', () => {
+  it('a stroke keeps the settings it was painted with', async () => {
+    const { tunedBrush, normalizeTune } = await import('./brushes');
+    const ink = brushById('ink');
+    const plain = buildStamps(stroke(line(50, () => 1)), ink, 1000, 500).length / STAMP_FLOATS;
+    const wide = buildStamps(stroke(line(50, () => 1)), tunedBrush(ink, { spacing: 0.24 }), 1000, 500).length / STAMP_FLOATS;
+    expect(wide).toBeLessThan(plain * 0.4);
+    // A firm curve keeps a light touch thinner.
+    const light = (curve: number) => at(buildStamps(stroke(line(40, () => 0.3)), tunedBrush(ink, { curve, taper: 0 }), 1000, 500), 10, 2);
+    expect(light(2.5)).toBeLessThan(light(0.5));
+    // Only what differs from the brush, in range, is kept.
+    expect(normalizeTune({ spacing: 99, taper: ink.taper, curve: 'x' }, ink)).toEqual({ spacing: 1.5 });
+    expect(normalizeTune({ taper: ink.taper }, ink)).toBeUndefined();
+    const doc = normalizePaintDoc({ format: 'ghost-arcade-painting', layers: [{ strokes: [{ brush: 'ink', samples: line(3, () => 1), tune: { smoothing: 0.9 } }] }], reference: { opacity: 3, mode: 'over' } });
+    expect(doc?.layers[0].strokes[0].tune).toEqual({ smoothing: 0.9 });
+    expect(doc?.reference).toEqual({ visible: true, opacity: 1, mode: 'over', fit: 'cover' });
+  });
+});

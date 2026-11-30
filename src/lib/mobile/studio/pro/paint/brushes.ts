@@ -39,6 +39,8 @@ export type BrushDef = {
   taper: number;
   /** Pull towards a steadier line, 0..1. */
   smoothing: number;
+  /** Pressure response: pressure^curve (below 1 light touches reach further; above 1 it takes a firm press). */
+  curve: number;
   blend: BrushBlend;
   /** Default size and the animation a new stroke gets. */
   size: number;
@@ -47,7 +49,7 @@ export type BrushDef = {
 
 const b = (d: Partial<BrushDef> & Pick<BrushDef, 'id' | 'name' | 'group' | 'shape'>): BrushDef => ({
   spacing: 0.12, pressureSize: [0.25, 1], pressureOpacity: [1, 1], flow: 1, hardness: 0.9, tiltSize: 0, tiltSoft: 0,
-  angle: 'travel', aspect: 1, jitter: { size: 0, angle: 0, scatter: 0, hue: 0 }, taper: 0.06, smoothing: 0.35, blend: 'normal', size: 12, ...d,
+  angle: 'travel', aspect: 1, jitter: { size: 0, angle: 0, scatter: 0, hue: 0 }, taper: 0.06, smoothing: 0.35, curve: 0.85, blend: 'normal', size: 12, ...d,
 });
 
 /** Stamp shapes (the shader's switch). */
@@ -76,3 +78,52 @@ export const BRUSHES: readonly BrushDef[] = [
 
 export const BRUSH_GROUPS: readonly BrushGroup[] = ['Sketch', 'Ink', 'Paint', 'Blend', 'Light', 'Shader', 'Erase'];
 export const brushById = (id: string): BrushDef => BRUSHES.find((x) => x.id === id) ?? BRUSHES.find((x) => x.id === 'ink')!;
+
+/**
+ * A painter's own settings for a brush (the brush settings sheet). Kept on each stroke, so a painting
+ * draws the same after the brush is changed again. Every field is optional: unset keeps the brush's own.
+ */
+export type BrushTune = {
+  spacing?: number; smoothing?: number; taper?: number; curve?: number;
+  /** Size and opacity at the lightest touch (full pressure stays the brush's). */
+  lightSize?: number; lightOpacity?: number;
+  tiltSize?: number; jitterSize?: number; scatter?: number;
+};
+export const TUNE_RANGES: Record<keyof BrushTune, [number, number]> = {
+  spacing: [0.02, 1.5], smoothing: [0, 1], taper: [0, 0.5], curve: [0.3, 3], lightSize: [0, 1], lightOpacity: [0, 1], tiltSize: [0, 6], jitterSize: [0, 1], scatter: [0, 2],
+};
+
+/** The brush with a painter's settings on it. */
+export function tunedBrush(b: BrushDef, t?: BrushTune): BrushDef {
+  if (!t) return b;
+  return {
+    ...b,
+    spacing: t.spacing ?? b.spacing, smoothing: t.smoothing ?? b.smoothing, taper: t.taper ?? b.taper, curve: t.curve ?? b.curve,
+    pressureSize: [t.lightSize ?? b.pressureSize[0], b.pressureSize[1]],
+    pressureOpacity: [t.lightOpacity ?? b.pressureOpacity[0], b.pressureOpacity[1]],
+    tiltSize: t.tiltSize ?? b.tiltSize,
+    jitter: { ...b.jitter, size: t.jitterSize ?? b.jitter.size, scatter: t.scatter ?? b.jitter.scatter },
+  };
+}
+
+/** The settings a brush has now (its own where the painter has not changed it). */
+export const tuneOf = (b: BrushDef): Required<BrushTune> => ({
+  spacing: b.spacing, smoothing: b.smoothing, taper: b.taper, curve: b.curve, lightSize: b.pressureSize[0], lightOpacity: b.pressureOpacity[0],
+  tiltSize: b.tiltSize, jitterSize: b.jitter.size, scatter: b.jitter.scatter,
+});
+
+/** Only valid, in-range fields that differ from the brush; undefined when nothing does. */
+export function normalizeTune(v: unknown, b?: BrushDef): BrushTune | undefined {
+  if (!v || typeof v !== 'object') return undefined;
+  const own = b ? tuneOf(b) : undefined;
+  const out: BrushTune = {};
+  for (const k of Object.keys(TUNE_RANGES) as (keyof BrushTune)[]) {
+    const x = (v as Record<string, unknown>)[k];
+    if (typeof x !== 'number' || !Number.isFinite(x)) continue;
+    const [lo, hi] = TUNE_RANGES[k];
+    const c = Math.min(hi, Math.max(lo, x));
+    if (own && Math.abs(own[k] - c) < 1e-4) continue;
+    out[k] = Math.round(c * 1e4) / 1e4;
+  }
+  return Object.keys(out).length ? out : undefined;
+}

@@ -116,4 +116,31 @@ export const PRO_SCREENS = {
     await page.getByRole('button', { name: 'Try the sample' }).click();
     await page.locator('.paint-top button[aria-expanded]').nth(3).click();
   },
+  'pro-paint-brush-settings': async (page) => {
+    await page.locator('[data-open-paint]').click();
+    await page.getByRole('button', { name: 'Try the sample' }).click();
+    await page.locator('.paint-top button[aria-expanded]').nth(0).click();
+    await page.locator('.settings-open').click();
+    await page.locator('.stroke-preview.big').waitFor();
+  },
+  'pro-paint-reference': async (page) => {
+    await page.locator('[data-open-paint]').click();
+    await page.getByRole('button', { name: 'Try the sample' }).click();
+    await page.locator('.paint-top button[aria-expanded]').nth(3).click();
+    // A made-up stage photo: a floor, a back wall, two truss towers.
+    await page.evaluate(async () => {
+      const c = document.createElement('canvas'); c.width = 1600; c.height = 900;
+      const x = c.getContext('2d');
+      const g = x.createLinearGradient(0, 0, 0, 900); g.addColorStop(0, '#2a3140'); g.addColorStop(1, '#6b5a48');
+      x.fillStyle = g; x.fillRect(0, 0, 1600, 900);
+      x.fillStyle = '#c9c2b6'; x.fillRect(260, 160, 1080, 520);
+      x.fillStyle = '#3b332b'; x.fillRect(0, 680, 1600, 220);
+      x.strokeStyle = '#9aa3ad'; x.lineWidth = 14; for (const tx of [180, 1400]) { x.strokeRect(tx, 80, 40, 600); }
+      const b = await new Promise((r) => c.toBlob(r, 'image/png'));
+      const dt = new DataTransfer(); dt.items.add(new File([b], 'stage.png', { type: 'image/png' }));
+      const input = document.querySelector('.ref-block input[type=file]');
+      input.files = dt.files; input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await page.locator('.paint-ref').waitFor();
+  },
 };
