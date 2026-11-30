@@ -182,9 +182,19 @@ export function startAudioBroadcastReceiver(hooks: AudioReceiverHooks): () => vo
     }
   };
   console.log('[AudioSync] Receiver started');
-  return () => {
+  let stopped = false;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    if (typeof window !== 'undefined') window.removeEventListener('pagehide', stop);
     try { ch.postMessage({ type: 'audio-receiver-bye' }); } catch { /* */ }
     try { ch.close(); } catch { /* */ }
     if (receiverChannel === ch) receiverChannel = null;
   };
+  // Output windows start the receiver and never stop it themselves: they
+  // just close. Without a bye the editor kept counting the closed window and
+  // broadcast every audio frame (~1 MB/s of structured clone) for the rest of
+  // the session. A closing or reloading page always says goodbye.
+  if (typeof window !== 'undefined') window.addEventListener('pagehide', stop);
+  return stop;
 }

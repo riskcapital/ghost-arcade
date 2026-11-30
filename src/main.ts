@@ -93,10 +93,14 @@ async function init() {
     return;
   }
   if (isSliceDisplay) {
-    // Per-slice multi-output window. Lazy-load so the slice-only
-    // bundle doesn't ship to the editor process. Also needs the audio
-    // + modulation broadcast receivers because Canvas.svelte (mounted
-    // inside SliceOutputApp) reads from those stores during render.
+    // Per-slice multi-output window that renders the slice itself: only
+    // when the render core cannot present the Screen (a natively presented
+    // Screen loads electron/slice-host.html instead, with none of this).
+    // Lazy-load so the slice-only bundle doesn't ship to the editor
+    // process. Also needs the audio + modulation broadcast receivers
+    // because Canvas.svelte (mounted inside SliceOutputApp) reads from
+    // those stores during render; the audio receiver says goodbye itself
+    // when the window closes (audioBroadcast.ts).
     const [
       { default: SliceOutputApp },
       { startAudioBroadcastReceiver },
