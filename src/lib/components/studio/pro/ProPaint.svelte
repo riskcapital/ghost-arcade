@@ -9,12 +9,13 @@
   import Icon from '../StudioIcon.svelte';
   import { BRUSHES, BRUSH_GROUPS, brushById, type BrushGroup } from '../../../mobile/studio/pro/paint/brushes';
   import { BrushRenderer, type PaintView } from '../../../mobile/studio/pro/paint/brushRenderer';
+  import { samplePainting } from '../../../mobile/studio/pro/paint/samplePainting';
   import { moveLineEnd, quickShape } from '../../../mobile/studio/pro/paint/quickShape';
   import { newLayer, newPaintDoc, paintId, PAINT_CAPS, STROKE_ANIMS, SYMMETRIES, symmetryMatrices, type Symmetry, type LayerBlend, type PaintDoc, type PaintSample, type Stroke, type StrokeAnim } from '../../../mobile/studio/pro/paint/paintDoc';
   import { deletePainting, listPaintings, loadPainting, savePainting, type PaintingInfo } from '../../../mobile/studio/pro/paint/paintStore';
   import './proPaint.css';
 
-  let { bpm = 120, onclose, onuse }: { bpm?: number; onclose: () => void; onuse?: (doc: PaintDoc) => void } = $props();
+  let { bpm = 120, onclose, onuse, initial = null }: { bpm?: number; onclose: () => void; onuse?: (doc: PaintDoc) => void; initial?: PaintDoc | null } = $props();
 
   // ── Paintings on this iPad ─────────────────────────────────────────────────────────────────
   let paintings = $state<PaintingInfo[]>(listPaintings());
@@ -24,6 +25,12 @@
   let history = $state(0);
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
 
+  async function openSample() {
+    const d = samplePainting();
+    await savePainting(d);
+    paintings = listPaintings();
+    await open(d.id);
+  }
   async function open(id: string | null) {
     const d = id ? await loadPainting(id) : newPaintDoc(`Painting ${paintings.length + 1}`);
     if (!d) return;
@@ -435,6 +442,7 @@
   }
 
   onMount(() => {
+    if (initial) { void savePainting(initial).then(() => open(initial.id)); }
     window.addEventListener('keydown', key);
     raf = requestAnimationFrame(frame);
   });
@@ -463,6 +471,7 @@
       <button class="pt-btn" onclick={onclose} aria-label="Close Paint"><Icon name="close" size={18} /><span>Done</span></button>
       <h1>Paint</h1>
       <span class="grow"></span>
+      <button class="pt-btn" onclick={openSample}><Icon name="play" size={18} /><span>Try the sample</span></button>
       <button class="pt-btn primary" onclick={() => open(null)}><Icon name="plus" size={18} /><span>New painting</span></button>
     </header>
     <div class="paint-home">

@@ -293,6 +293,7 @@ public final class ShowPackagePlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPic
         CAPPluginMethod(name: "read", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "remove", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "statusBar", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "debugAction", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "orientation", returnType: CAPPluginReturnPromise),
     ]
     private var observer: NSObjectProtocol?
@@ -394,6 +395,17 @@ public final class ShowPackagePlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPic
     @objc func remove(_ call: CAPPluginCall) {
         guard let folder = call.getString("folder") else { call.reject("No show."); return }
         DispatchQueue.global(qos: .userInitiated).async { do { try ShowStore.remove(folder); call.resolve() } catch { call.reject(error.localizedDescription) } }
+    }
+
+    /// Debug builds only: `-GhostDebug <action>` at launch (tests on the simulator without taps); once.
+    @objc func debugAction(_ call: CAPPluginCall) {
+        #if DEBUG
+        let action = UserDefaults.standard.string(forKey: "GhostDebug") ?? ""
+        UserDefaults.standard.removeObject(forKey: "GhostDebug")
+        call.resolve(["action": action])
+        #else
+        call.resolve(["action": ""])
+        #endif
     }
 
     /// Settings → Screen → Status bar: hide the clock and battery for a clean screen on a stand.

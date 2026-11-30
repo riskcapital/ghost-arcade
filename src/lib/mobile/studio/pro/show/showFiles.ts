@@ -167,3 +167,10 @@ export async function setOrientationLock(lock: 'any' | 'landscape' | 'portrait')
   const r = await call<{ applied?: boolean }>('orientation', { lock }).catch(() => ({ applied: true }));
   return r.applied !== false;
 }
+
+/** Debug builds: an action asked for at launch (`-GhostDebug paint-sample`), or ''. */
+export async function debugAction(): Promise<string> {
+  if (!native()) return '';
+  const r = await call<{ action?: string }>('debugAction').catch(() => ({ action: '' }));
+  return r.action ?? '';
+}

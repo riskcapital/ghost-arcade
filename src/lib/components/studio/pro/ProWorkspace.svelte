@@ -32,7 +32,10 @@
   import ProShowOpen from './ProShowOpen.svelte';
   import ProPaint from './ProPaint.svelte';
   import { showSession as ss } from '../../../mobile/studio/pro/show/showSession.svelte';
-  import { onPencil, onShowArrived, pickShow, useBlob } from '../../../mobile/studio/pro/show/showFiles';
+  import { debugAction, onPencil, onShowArrived, pickShow, useBlob } from '../../../mobile/studio/pro/show/showFiles';
+  import { samplePainting } from '../../../mobile/studio/pro/paint/samplePainting';
+  import { savePainting } from '../../../mobile/studio/pro/paint/paintStore';
+  import type { PaintDoc } from '../../../mobile/studio/pro/paint/paintDoc';
   import { pencilSwitch, type CanvasTool } from '../../../mobile/studio/pro/proPencil';
   import { samplePackage } from '../../../ipadShow/sampleShow';
   import { touchSliders } from '../../../mobile/studio/touchSliders';
@@ -82,6 +85,7 @@
   let shortcutsOpen = $state(false);
   /** The Paint studio, full screen over the workspace. */
   let paintOpen = $state(false);
+  let paintInitial = $state<PaintDoc | null>(null);
   let menu = $state<{ x: number; y: number; title: string; items: MenuItem[]; run: (id: string) => void } | null>(null);
   let now = $state(new Date());
 
@@ -126,6 +130,11 @@
     let stop = () => {};
     let stopPencil = () => {};
     void onPencil(pencilTool).then((f) => (stopPencil = f));
+    // Debug builds on the simulator: open the sample painting in Paint, or put it on a surface.
+    void debugAction().then(async (action) => {
+      if (action === 'paint-sample') { paintInitial = samplePainting(); paintOpen = true; }
+      else if (action === 'paint-surface') { const d = samplePainting(); await savePainting(d); a.usePainting(d); console.info('[debug] sample painting on surface 1'); }
+    });
     void onShowArrived(() => void showWaiting()).then((f) => (stop = f));
     void showWaiting();
     void ss.refresh();
@@ -452,7 +461,7 @@
   {#if s.clean}<button class="pro-exit-clean" onclick={a.exitClean}>Return to the workspace</button>{/if}
 </div>
 
-{#if paintOpen}<ProPaint bpm={s.show.bpm} onclose={() => (paintOpen = false)} onuse={(doc) => { a.usePainting(doc); paintOpen = false; setView('map'); }} />{/if}
+{#if paintOpen}<ProPaint bpm={s.show.bpm} initial={paintInitial} onclose={() => { paintOpen = false; paintInitial = null; }} onuse={(doc) => { a.usePainting(doc); paintOpen = false; setView('map'); }} />{/if}
 {#if ss.opening}<ProShowOpen tier={s.tier} chip={s.chip} onopened={() => setView('show')} />{/if}
 {#if menu}<ProMenu x={menu.x} y={menu.y} title={menu.title} items={menu.items} onpick={menu.run} onclose={() => (menu = null)} />{/if}
 {#if shortcutsOpen}<ProShortcuts onclose={() => { shortcutsOpen = false; heldOpen = false; }} />{/if}
