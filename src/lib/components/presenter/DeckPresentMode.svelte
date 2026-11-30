@@ -6,7 +6,7 @@
    * their outputs; a speaker monitor, when the stage has one, gets the
    * speaker view too. "Show the app" folds the speaker view to a small bar.
    */
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import { project } from '../../stores/layers';
   import { invoke, isDesktopApp, onElectronEvent } from '$lib/bridge';
   import { advanceDeck, deckEditorLayerId, deckOfLayer, deckOverviewOf, deckStepOfLayer, presentingLayerId, sendDeckMessage, setDeckOverview, setDeckStep, setLayerDeck } from '../../presenter/deckLayer';
@@ -19,6 +19,7 @@
   import SpeakerView from './SpeakerView.svelte';
   import { runDeckPolls, type PollRun } from '../../presenter/deckPolls';
   import { addSlideTime, clockText, paceDelta, paceText, rehearsalSummary, type RehearsalSummary } from '../../presenter/deckRehearsal';
+  import { deckRemotePhone, deckRemoteState, deckRemoteStateOf, setDeckRemoteHandler, type DeckCommand } from '../../presenter/deckRemote';
 
   const NEXT = new Set(['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter']);
   const BACK = new Set(['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace']);
@@ -173,6 +174,28 @@
     return () => { offCommand?.(); offClosed?.(); };
   });
 
+  // A paired phone as the remote: it is told where the talk is, and its
+  // next, back and the rest do what the speaker view's buttons do.
+  function remoteCommand(command: DeckCommand) {
+    if (!layerId || !deck) return;
+    if (command === 'next') advanceDeck(layerId, 1);
+    else if (command === 'back') advanceDeck(layerId, -1);
+    else if (command === 'overview') toggleOverview();
+    else if (command === 'pause') togglePause();
+    else if (command === 'first') setDeckStep(layerId, { slide: 0, build: 0 });
+    else if (command === 'last') setDeckStep(layerId, { slide: deck.slides.length - 1, build: 99 });
+  }
+  $effect(() => {
+    if (!layerId) return;
+    setDeckRemoteHandler(remoteCommand);
+    return () => { setDeckRemoteHandler(null); deckRemoteState.set(null); };
+  });
+  $effect(() => {
+    if (!layerId || !deck) { deckRemoteState.set(null); return; }
+    const state = deckRemoteStateOf(deck, step, timer, untrack(() => Date.now()), { pace, overview, rehearsing });
+    deckRemoteState.set(state);
+  });
+
   function typing(target: EventTarget | null): boolean {
     const el = target as HTMLElement | null;
     if (!el) return false;
@@ -230,7 +253,7 @@
       {deck}
       {step}
       {timer}
-      screens={screensLine}
+      screens={[screensLine, $deckRemotePhone ? 'Phone remote connected' : ''].filter(Boolean).join(' · ')}
       onnext={() => layerId && advanceDeck(layerId, 1)}
       onback={() => layerId && advanceDeck(layerId, -1)}
       onstop={() => presentingLayerId.set(null)}

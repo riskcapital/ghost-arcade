@@ -9,11 +9,19 @@ pub const HOST_MESSAGES: &[&str] = &[
     "beat_pulse", "output_freeze_state", "studio_scene_status", "studio_capabilities",
     "studio_calibration_status", "studio_scan_status", "studio_depth_capture_status", "studio_depth_scan_request", "phone_camera_answer",
     "studio_automap_reply",
-    "phone_vision_status", "show_state",
+    "phone_vision_status", "show_state", "deck_state",
 ];
 
 pub fn is_host_message(kind: &str) -> bool {
     HOST_MESSAGES.contains(&kind)
+}
+
+/// What a phone may ask of a presentation being given (Stage Presenter).
+pub const DECK_COMMANDS: &[&str] = &["next", "back", "overview", "pause", "first", "last"];
+
+/// `deckCommandAllowed`
+pub fn deck_command_allowed(msg: &Map<String, Value>) -> bool {
+    msg.get("command").and_then(Value::as_str).is_some_and(|c| DECK_COMMANDS.contains(&c))
 }
 
 /// The address as Node reports `socket.remoteAddress`.

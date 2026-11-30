@@ -114,6 +114,8 @@ pub struct Hub {
     compositions: Value,
     output_frozen: bool,
     show_state: Option<Value>,
+    /// The presentation being given, for a phone used as its remote.
+    deck_state: Option<Value>,
     shader_library: Vec<Value>,
     /// `privateRoutes`, in insertion order (the oldest is dropped first).
     routes: IndexMap<String, u64>,
@@ -340,6 +342,7 @@ impl Hub {
             compositions: json!([]),
             output_frozen: false,
             show_state: None,
+            deck_state: None,
             shader_library: Vec::new(),
             routes: IndexMap::new(),
         }
@@ -509,6 +512,9 @@ impl Hub {
         if let Some(state) = &self.show_state {
             self.reply(id, &json!({ "type": "show_state", "state": state }));
         }
+        if let Some(state) = &self.deck_state {
+            self.reply(id, &json!({ "type": "deck_state", "state": state }));
+        }
         if !self.shader_library.is_empty() {
             let msg = json!({ "type": "shader_library_sync", "shaders": self.shader_library });
             let shared = serialize(&msg).into();
@@ -533,6 +539,7 @@ impl Hub {
         if Some(id) == self.desktop {
             self.desktop = None;
             self.show_state = None;
+            self.deck_state = None;
             eprintln!("[!] Desktop client disconnected");
         }
         self.broadcast_client_count();
@@ -1081,6 +1088,21 @@ impl Hub {
                 }
                 self.show_state = state.cloned();
                 self.broadcast(sender, &json!({ "type": "show_state", "state": state }));
+            }
+            // Stage Presenter: where the talk is (desktop), next and back (phones).
+            "deck_state" => {
+                let state = msg.get("state");
+                if !matches!(state, Some(Value::Object(_))) {
+                    return Ok(());
+                }
+                self.deck_state = state.cloned();
+                self.broadcast(sender, &json!({ "type": "deck_state", "state": state }));
+            }
+            "deck_command" => {
+                if Some(sender) == self.desktop || !access::deck_command_allowed(&msg) {
+                    return Ok(());
+                }
+                self.send_desktop(&json!({ "type": "deck_command", "command": msg.get("command") }));
             }
             "shader_library_sync" => {
                 self.shader_library = msg.get("shaders").and_then(Value::as_array).cloned().unwrap_or_default();

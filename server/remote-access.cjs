@@ -6,8 +6,13 @@ const HOST_MESSAGES = new Set([
   'beat_pulse', 'output_freeze_state', 'studio_scene_status', 'studio_capabilities',
   'studio_calibration_status', 'studio_scan_status', 'studio_depth_capture_status', 'studio_depth_scan_request', 'phone_camera_answer',
   'studio_automap_reply',
-  'phone_vision_status', 'show_state',
+  'phone_vision_status', 'show_state', 'deck_state',
 ]);
+// What a phone may ask of a presentation being given (Stage Presenter).
+const DECK_COMMANDS = new Set(['next', 'back', 'overview', 'pause', 'first', 'last']);
+function deckCommandAllowed(msg) {
+  return typeof msg.command === 'string' && DECK_COMMANDS.has(msg.command);
+}
 const BUNDLED_SHADER = /^(\.?\/)?ISF\/([^/\\?#:]+\/)*[^/\\?#:]+\.fs$/;
 function isLoopback(address) {
   return address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1';
@@ -120,4 +125,4 @@ function describeClient(raw) {
   const client = { app: part(raw.app), version: part(raw.version), build: part(raw.build), name: part(raw.name) };
   return client.app || client.version ? client : null;
 }
-module.exports = { HOST_MESSAGES, authorizedHost, isLoopback, permittedSource, scanMessageAllowed, scanMessageEnds, depthMessageAllowed, depthMessageEnds, diagnosticsMessageAllowed, calibrationChunkAllowed, describeClient };
+module.exports = { HOST_MESSAGES, authorizedHost, isLoopback, permittedSource, scanMessageAllowed, scanMessageEnds, depthMessageAllowed, depthMessageEnds, diagnosticsMessageAllowed, calibrationChunkAllowed, describeClient, deckCommandAllowed };

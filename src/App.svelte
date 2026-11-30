@@ -84,6 +84,7 @@
   import ShowFromAudioModal from './lib/components/ShowFromAudioModal.svelte';
   import DeckEditor from './lib/components/presenter/DeckEditor.svelte';
   import DeckPresentMode from './lib/components/presenter/DeckPresentMode.svelte';
+  import { deckRemotePhone, deckRemoteState, runDeckRemoteCommand } from './lib/presenter/deckRemote';
   import SurfaceLinkModal from './lib/components/SurfaceLinkModal.svelte';
   import { pickSongForShow } from './lib/show/showFromAudio';
   import SettingsPanel from './lib/components/SettingsPanel.svelte';
@@ -5165,6 +5166,11 @@
         break;
       }
 
+      case 'deck_command':
+        // A paired phone running the talk (Stage Presenter): next, back and the like.
+        runDeckRemoteCommand((msg as { command?: unknown }).command);
+        break;
+
       case 'set_output_freeze': {
         // Mobile pressed the pause/play pill. Reuse the exact same path
         // the desktop's freeze button takes — set the store + broadcast
@@ -5643,6 +5649,19 @@
     }
   }
   $: linkShowStateToPhone(phoneLinked);
+
+  // The talk being given, for a phone used as its remote (Stage Presenter).
+  let stopDeckStateToPhone: (() => void) | null = null;
+  function linkDeckStateToPhone(linked: boolean) {
+    if (linked && !stopDeckStateToPhone) {
+      stopDeckStateToPhone = deckRemoteState.subscribe((state) => sendToPhone({ type: 'deck_state', state: state ?? { active: false } }));
+    } else if (!linked && stopDeckStateToPhone) {
+      stopDeckStateToPhone();
+      stopDeckStateToPhone = null;
+    }
+  }
+  $: linkDeckStateToPhone(phoneLinked);
+  $: deckRemotePhone.set(phoneLinked);
   onDestroy(() => linkShowStateToPhone(false));
 
   // Sync the MediaTray's canonical shader list to mobile. This is the

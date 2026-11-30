@@ -7,6 +7,8 @@
   import { EFFECT_CATALOG } from '../effects/effectCatalog';
   import { EFFECT_PARAM_DEFS } from '../effects/effectParamDefs';
   import MobileVJController from './mobile/MobileVJController.svelte';
+  import MobilePresenter from './mobile/MobilePresenter.svelte';
+  import type { DeckCommand, DeckRemoteState } from '../presenter/deckRemote';
   import {
     addNativeVisionListeners,
     getNativeVisionCapabilities,
@@ -93,7 +95,15 @@
   }
 
   // Mobile mode switcher: mapping, VJ, phone vision, or paint.
-  let mobileMode: 'mapping' | 'vj' | 'vision' | 'paint' = 'mapping';
+  let mobileMode: 'mapping' | 'vj' | 'vision' | 'paint' | 'present' = 'mapping';
+  // Stage Presenter: the talk being given on the desktop, when there is one.
+  // The phone goes to the remote when a talk starts, and back when it ends.
+  let deckState: DeckRemoteState | null = null;
+  let deckStateAt = 0;
+  let modeBeforeTalk: 'mapping' | 'vj' | 'vision' | 'paint' | 'present' = 'mapping';
+  function sendDeckCommand(command: DeckCommand) {
+    if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'deck_command', command }));
+  }
 
   // ─── Light Painting (iPad Apple Pencil) ─────────────────────────
   let paintLayerId: string | null = null;
@@ -1789,6 +1799,16 @@
         libraryItems = (msg.library as LibraryItem[]) || [];
         break;
 
+      case 'deck_state': {
+        const next = (msg as { state?: DeckRemoteState }).state ?? null;
+        const was = !!deckState?.active;
+        deckState = next && typeof next === 'object' ? next : null;
+        deckStateAt = Date.now();
+        if (deckState?.active && !was && mobileMode !== 'present') { modeBeforeTalk = mobileMode; mobileMode = 'present'; }
+        if (!deckState?.active && was && mobileMode === 'present') mobileMode = modeBeforeTalk;
+        break;
+      }
+
       case 'output_freeze_state':
         // Desktop telling us its current output-frozen state. Sent on
         // initial connect and every time the freeze toggles (whether the
@@ -3321,6 +3341,13 @@
           class:active={mobileMode === 'paint'}
           onclick={() => mobileMode = 'paint'}
         >Paint</button>
+        {#if deckState?.active || mobileMode === 'present'}
+          <button
+            class="mode-pill"
+            class:active={mobileMode === 'present'}
+            onclick={() => mobileMode = 'present'}
+          >Present</button>
+        {/if}
       </div>
       {#if mobileMode === 'mapping'}
         <!-- Output freeze pill — pause/play the output canvas from the
@@ -4451,6 +4478,9 @@
           </div>
         </div>
       </div>
+    {:else if mobileMode === 'present'}
+      <!-- Stage Presenter: this phone as the talk's remote -->
+      <MobilePresenter talk={deckState} receivedAt={deckStateAt} {connected} send={sendDeckCommand} />
     {:else if mobileMode === 'paint'}
       <!-- Light Painting — full-screen drawing surface w/ Apple Pencil hover crosshair -->
       <div class="paint-mode">
