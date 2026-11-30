@@ -205,7 +205,9 @@ void main() {
     float outA = 1.0;
     vec3 outC = bg + lightC * (1.0 - bg);
     float grain = hash21(fragPx + fract(TIME * 7.13) * 97.0) - 0.5;
-    outC += grain * (0.01 + 0.015 * max(outC.g, max(outC.r, outC.b)));
+    // Grain only where there is light: the night sky stays clean black.
+    float lumaGate = smoothstep(0.02, 0.15, dot(outC, vec3(0.299, 0.587, 0.114)));
+    outC += grain * (0.01 + 0.015 * max(outC.g, max(outC.r, outC.b))) * lumaGate;
     if (vxClear) {
         // Only the lights: cores solid, glows soft, coverage following the light.
         vec3 Lt = L * 3.2;

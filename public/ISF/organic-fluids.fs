@@ -305,8 +305,10 @@ void main() {
     color += vec3(edge);
 
     // Add subtle Film grain
+    // Grain only where there is light: black stays black.
     float grain = (hash(uv + time * 0.1) - 0.5) * 0.05;
-    color += vec3(grain);
+    float lumaGate = smoothstep(0.02, 0.15, dot(color, vec3(0.299, 0.587, 0.114)));
+    color += vec3(grain) * lumaGate;
 
     // Vignette for focus
     float vignette = length(uv - 0.5);

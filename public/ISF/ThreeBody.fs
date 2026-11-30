@@ -52,6 +52,8 @@ void main(){
     int numSteps=quality==0?150:(quality==1?250:350);
     vec2 uv=(gl_FragCoord.xy-0.5*RENDERSIZE)/RENDERSIZE.y/zoom;
     vec2 uvOrig=uv;
+    // One-pixel footprint in uv units: line widths never drop below it.
+    float pxw=1.0/(RENDERSIZE.y*zoom);
 
     // Pre-loop UV transforms
     if(effectStyle==3) uv+=vec2(0,fbm(uv*10.0+TIME*3.0)*lineScale*0.02);
@@ -134,7 +136,7 @@ void main(){
     float w;
 
     if(effectStyle==0){ // Orbits — clean glowing lines + body markers
-        w=0.006*lineScale;
+        w=max(0.006*lineScale,pxw);
         col+=color1.rgb*exp(-md1*md1/(w*w))*1.2;
         col+=color2.rgb*exp(-md2*md2/(w*w))*1.2;
         col+=color3.rgb*exp(-md3*md3/(w*w))*1.2;
@@ -146,7 +148,7 @@ void main(){
         col+=color3.rgb*bs/(length(uv-sc3)+bs*0.08)*0.4;
     }
     else if(effectStyle==1){ // Ribbons — wide smooth bands
-        w=0.025*lineScale;
+        w=max(0.025*lineScale,pxw);
         col+=color1.rgb*smoothstep(w,w*0.3,md1)*glowAmount*0.7;
         col+=color2.rgb*smoothstep(w,w*0.3,md2)*glowAmount*0.7;
         col+=color3.rgb*smoothstep(w,w*0.3,md3)*glowAmount*0.7;
@@ -187,7 +189,7 @@ void main(){
         col+=color2.rgb*exp(-md2*md2/(w*w));
         col+=color3.rgb*exp(-md3*md3/(w*w));
         float da=sdSeg(uv,sc1,sc2),db=sdSeg(uv,sc2,sc3),dc=sdSeg(uv,sc3,sc1);
-        float aw=0.01*lineScale;float n=fbm(uv*20.0+TIME*5.0);
+        float aw=max(0.01*lineScale,pxw);float n=fbm(uv*20.0+TIME*5.0);
         col+=(color1.rgb+color2.rgb)*0.5*exp(-da*da/(aw*aw))*n*glowAmount;
         col+=(color2.rgb+color3.rgb)*0.5*exp(-db*db/(aw*aw))*n*glowAmount;
         col+=(color3.rgb+color1.rgb)*0.5*exp(-dc*dc/(aw*aw))*n*glowAmount;
@@ -206,12 +208,12 @@ void main(){
         col+=color3.rgb*exp(-md3*md3/(w*w))*0.5;
     }
     else if(effectStyle==7){ // Wireframe — triangulated mesh between bodies
-        w=0.004*lineScale;
+        w=max(0.004*lineScale,pxw);
         col+=color1.rgb*exp(-md1*md1/(w*w));
         col+=color2.rgb*exp(-md2*md2/(w*w));
         col+=color3.rgb*exp(-md3*md3/(w*w));
         float da=sdSeg(uv,sc1,sc2),db=sdSeg(uv,sc2,sc3),dc=sdSeg(uv,sc3,sc1);
-        float ww=0.003*lineScale;vec3 wc=(color1.rgb+color2.rgb+color3.rgb)*0.33;
+        float ww=max(0.003*lineScale,pxw);vec3 wc=(color1.rgb+color2.rgb+color3.rgb)*0.33;
         col+=wc*(exp(-da*da/(ww*ww))+exp(-db*db/(ww*ww))+exp(-dc*dc/(ww*ww)))*glowAmount;
         float vs=0.01*bodySize;
         col+=color1.rgb*vs/(length(uv-sc1)+vs*0.1)*0.3;
@@ -219,7 +221,7 @@ void main(){
         col+=color3.rgb*vs/(length(uv-sc3)+vs*0.1)*0.3;
     }
     else if(effectStyle==8){ // Kaleidoscope — mirrored symmetry
-        w=0.008*lineScale;
+        w=max(0.008*lineScale,pxw);
         col+=color1.rgb*exp(-md1*md1/(w*w))*glowAmount;
         col+=color2.rgb*exp(-md2*md2/(w*w))*glowAmount;
         col+=color3.rgb*exp(-md3*md3/(w*w))*glowAmount;
@@ -228,7 +230,7 @@ void main(){
         col+=color3.rgb*bl3*5.0*glowAmount;
     }
     else if(effectStyle==9){ // Glitch — RGB shift + scanlines
-        w=0.006*lineScale;float sh=0.008*glowAmount;
+        w=max(0.006*lineScale,pxw);float sh=0.008*glowAmount;
         col.r+=color1.r*exp(-(md1+sh)*(md1+sh)/(w*w))+color2.r*exp(-(md2+sh)*(md2+sh)/(w*w))+color3.r*exp(-(md3+sh)*(md3+sh)/(w*w));
         col.g+=color1.g*exp(-md1*md1/(w*w))+color2.g*exp(-md2*md2/(w*w))+color3.g*exp(-md3*md3/(w*w));
         col.b+=color1.b*exp(-(md1-sh)*(md1-sh)/(w*w))+color2.b*exp(-(md2-sh)*(md2-sh)/(w*w))+color3.b*exp(-(md3-sh)*(md3-sh)/(w*w));
@@ -247,7 +249,7 @@ void main(){
         col+=vec3(0.04)*step(0.99,hash2(floor(uvOrig*200.0)));
     }
     else if(effectStyle==11){ // Bloom — soft photographic glow
-        w=0.006*lineScale;
+        w=max(0.006*lineScale,pxw);
         col+=color1.rgb*exp(-md1*md1/(w*w))*1.5;
         col+=color2.rgb*exp(-md2*md2/(w*w))*1.5;
         col+=color3.rgb*exp(-md3*md3/(w*w))*1.5;
@@ -261,7 +263,7 @@ void main(){
         col=col/(1.0+col*0.5);col=pow(col,vec3(0.9));
     }
     else if(effectStyle==12){ // Tendrils — organic vine-like displacement
-        w=0.008*lineScale;
+        w=max(0.008*lineScale,pxw);
         float n1=sin(md1*80.0+TIME*4.0)*0.003*trailLength;
         float n2=sin(md2*80.0+TIME*4.3)*0.003*trailLength;
         float n3=sin(md3*80.0+TIME*4.7)*0.003*trailLength;
@@ -275,7 +277,7 @@ void main(){
         col*=0.7+vine*0.6;
     }
     else if(effectStyle==13){ // Lasers — ultra-thin bright beams
-        w=0.002*lineScale;
+        w=max(0.002*lineScale,pxw);
         float core1=exp(-md1*md1/(w*w*0.3));
         float core2=exp(-md2*md2/(w*w*0.3));
         float core3=exp(-md3*md3/(w*w*0.3));
@@ -289,7 +291,7 @@ void main(){
         col+=color3.rgb*bs*1.5/(length(uv-sc3)+bs*0.05)*0.3;
     }
     else if(effectStyle==14){ // Echoes — time-offset ghost copies
-        w=0.006*lineScale;
+        w=max(0.006*lineScale,pxw);
         col+=color1.rgb*exp(-md1*md1/(w*w))*1.5;
         col+=color2.rgb*exp(-md2*md2/(w*w))*1.5;
         col+=color3.rgb*exp(-md3*md3/(w*w))*1.5;
@@ -309,7 +311,7 @@ void main(){
         col+=color3.rgb*bs/(length(uv-sc3)+bs*0.08)*0.5;
     }
     else if(effectStyle==15){ // Trails — fading gradient tails (uses stepFade in loop)
-        w=0.008*lineScale;
+        w=max(0.008*lineScale,pxw);
         col+=color1.rgb*exp(-md1*md1/(w*w))*0.8;
         col+=color2.rgb*exp(-md2*md2/(w*w))*0.8;
         col+=color3.rgb*exp(-md3*md3/(w*w))*0.8;
@@ -321,7 +323,7 @@ void main(){
         col+=color3.rgb*bs*1.5/(length(uv-sc3)+bs*0.06)*0.6;
     }
     else if(effectStyle==16){ // Lightning — jagged noise-displaced paths
-        w=0.005*lineScale;
+        w=max(0.005*lineScale,pxw);
         float jag=vnoise(uv*50.0+TIME*8.0)*0.01*trailLength;
         col+=color1.rgb*exp(-(md1+jag)*(md1+jag)/(w*w))*glowAmount*1.5;
         col+=color2.rgb*exp(-(md2+jag)*(md2+jag)/(w*w))*glowAmount*1.5;
@@ -329,7 +331,8 @@ void main(){
         float flash=step(0.98,hash2(floor(uv*5.0+floor(TIME*12.0))));
         col+=(color1.rgb+color2.rgb+color3.rgb)*0.33*flash*3.0*glowAmount;
         float spark=step(0.995,hash2(floor(uv*100.0+TIME*20.0)));
-        col+=vec3(1)*spark*2.0;
+        // Sparks only crackle on the lit bolts, not as white snow on the black.
+        col+=vec3(1)*spark*2.0*smoothstep(0.02,0.15,dot(col,vec3(0.299,0.587,0.114)));
     }
     else if(effectStyle==17){ // Smoke — soft diffused volumetric
         float dens=(bl1+bl2+bl3)*glowAmount*12.0;
@@ -339,16 +342,16 @@ void main(){
         col+=color2.rgb*bl2*turb*glowAmount*10.0;
         col+=color3.rgb*bl3*turb*glowAmount*10.0;
         col*=0.6+fbm(uvOrig*3.0-TIME*0.5)*0.8;
-        w=0.02*lineScale;
+        w=max(0.02*lineScale,pxw);
         col+=color1.rgb*exp(-md1/(w*4.0))*0.15;
         col+=color2.rgb*exp(-md2/(w*4.0))*0.15;
         col+=color3.rgb*exp(-md3/(w*4.0))*0.15;
     }
     else if(effectStyle==18){ // Crystal — faceted geometric hard-edge
-        w=0.012*lineScale;
-        float f1=step(md1,w)*glowAmount;
-        float f2=step(md2,w)*glowAmount;
-        float f3=step(md3,w)*glowAmount;
+        w=max(0.012*lineScale,pxw);
+        float f1=smoothstep(w+0.5*pxw,w-0.5*pxw,md1)*glowAmount;
+        float f2=smoothstep(w+0.5*pxw,w-0.5*pxw,md2)*glowAmount;
+        float f3=smoothstep(w+0.5*pxw,w-0.5*pxw,md3)*glowAmount;
         col+=color1.rgb*f1*0.8;col+=color2.rgb*f2*0.8;col+=color3.rgb*f3*0.8;
         // Specular edge
         float edge1=smoothstep(w,w*0.8,md1)-smoothstep(w*0.8,w*0.6,md1);
@@ -372,7 +375,7 @@ void main(){
         col+=color3.rgb*exp(-md3*md3/(w*w))*0.5;
     }
     else if(effectStyle==20){ // Spiral — spiraling displacement around paths
-        w=0.006*lineScale;
+        w=max(0.006*lineScale,pxw);
         float sp=sin(md1*120.0*trailLength-TIME*6.0)*0.004;
         col+=color1.rgb*exp(-(md1+sp)*(md1+sp)/(w*w))*glowAmount;
         sp=sin(md2*120.0*trailLength-TIME*6.0)*0.004;
@@ -384,7 +387,7 @@ void main(){
         col+=color3.rgb*bl3*4.0*glowAmount;
     }
     else if(effectStyle==21){ // Pulse — rhythmic brightness waves along orbit
-        w=0.006*lineScale;
+        w=max(0.006*lineScale,pxw);
         float pulse=sin(TIME*8.0*speed)*0.5+0.5;
         float pulse2=sin(TIME*8.0*speed+2.094)*0.5+0.5;
         float pulse3=sin(TIME*8.0*speed+4.189)*0.5+0.5;
@@ -402,7 +405,7 @@ void main(){
         vec2 grid=floor(uv*40.0)/40.0;
         float rain=step(0.96,hash2(grid+floor(TIME*6.0)));
         col+=vec3(0.0,0.15,0.0)*rain;
-        w=0.008*lineScale;
+        w=max(0.008*lineScale,pxw);
         vec3 mc=vec3(0.1,1.0,0.2);
         col+=mc*exp(-md1*md1/(w*w))*0.8;
         col+=mc*exp(-md2*md2/(w*w))*0.8;
@@ -413,7 +416,7 @@ void main(){
         col*=0.8+0.2*step(0.5,fract(gl_FragCoord.y/3.0));
     }
     else if(effectStyle==23){ // Void — inverted dark orbits in bright field
-        w=0.008*lineScale;
+        w=max(0.008*lineScale,pxw);
         float orb=exp(-md1*md1/(w*w))+exp(-md2*md2/(w*w))+exp(-md3*md3/(w*w));
         float glow=(bl1+bl2+bl3)*glowAmount*5.0;
         vec3 bg=(color1.rgb+color2.rgb+color3.rgb)*0.15;
@@ -422,7 +425,7 @@ void main(){
         col=max(col,vec3(0));
     }
     else if(effectStyle==24){ // Prism — rainbow spectrum splitting
-        w=0.006*lineScale;
+        w=max(0.006*lineScale,pxw);
         for(int c=0;c<6;c++){
             float hue=float(c)/6.0;
             vec3 rc=hsv2rgb(vec3(hue,1.0,1.0));
@@ -435,7 +438,7 @@ void main(){
     }
     else if(effectStyle==25){ // Ink — watercolor/ink wash with paper texture
         float paper=fbm(uvOrig*15.0)*0.15+0.85;
-        w=0.015*lineScale;
+        w=max(0.015*lineScale,pxw);
         float ink1=smoothstep(w,w*0.1,md1);
         float ink2=smoothstep(w,w*0.1,md2);
         float ink3=smoothstep(w,w*0.1,md3);
@@ -449,10 +452,10 @@ void main(){
         col*=paper;
     }
     else if(effectStyle==26){ // Circuit — PCB-trace geometric + solder dots
-        w=0.004*lineScale;
-        float trace1=step(md1,w);
-        float trace2=step(md2,w);
-        float trace3=step(md3,w);
+        w=max(0.004*lineScale,pxw);
+        float trace1=smoothstep(w+0.5*pxw,w-0.5*pxw,md1);
+        float trace2=smoothstep(w+0.5*pxw,w-0.5*pxw,md2);
+        float trace3=smoothstep(w+0.5*pxw,w-0.5*pxw,md3);
         col+=color1.rgb*trace1*0.9;col+=color2.rgb*trace2*0.9;col+=color3.rgb*trace3*0.9;
         // Glow around traces
         col+=color1.rgb*exp(-md1/(w*6.0))*0.08*glowAmount;
@@ -479,7 +482,7 @@ void main(){
         // Render warped grid + orbits
         float grid=step(0.97,fract(wuv.x*15.0))+step(0.97,fract(wuv.y*15.0));
         col+=vec3(0.04)*grid;
-        w=0.006*lineScale;
+        w=max(0.006*lineScale,pxw);
         col+=color1.rgb*exp(-md1*md1/(w*w))*glowAmount;
         col+=color2.rgb*exp(-md2*md2/(w*w))*glowAmount;
         col+=color3.rgb*exp(-md3*md3/(w*w))*glowAmount;
@@ -488,7 +491,7 @@ void main(){
         col+=color3.rgb*0.02*bodySize/(dl3*dl3+0.001)*0.3;
     }
     else if(effectStyle==28){ // Comet — bright head + fading directional tail (uses stepFade)
-        w=0.005*lineScale;
+        w=max(0.005*lineScale,pxw);
         col+=color1.rgb*exp(-md1*md1/(w*w))*0.6;
         col+=color2.rgb*exp(-md2*md2/(w*w))*0.6;
         col+=color3.rgb*exp(-md3*md3/(w*w))*0.6;
@@ -505,7 +508,7 @@ void main(){
         col+=vec3(1.0)*head*0.5/(length(uv-sc3)+head*0.02)*0.3;
     }
     else{ // 29: Hologram — scan-line holographic + flicker
-        w=0.007*lineScale;
+        w=max(0.007*lineScale,pxw);
         float scanline=sin(gl_FragCoord.y*2.0+TIME*15.0)*0.3+0.7;
         float flicker=0.85+0.15*sin(TIME*30.0);
         col+=color1.rgb*exp(-md1*md1/(w*w))*glowAmount*scanline;

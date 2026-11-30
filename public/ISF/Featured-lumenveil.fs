@@ -198,7 +198,9 @@ void main() {
 
     // Film grain.
     float gr = hash21(gl_FragCoord.xy + fract(TIME) * 97.0);
-    outc += (gr - 0.5) * grain;
+    // Grain only where there is light: black stays black.
+    float lumaGate = smoothstep(0.02, 0.15, dot(outc, vec3(0.299, 0.587, 0.114)));
+    outc += (gr - 0.5) * grain * lumaGate;
 
     gl_FragColor = vec4(clamp(outc, 0.0, 1.0), 1.0);
 }

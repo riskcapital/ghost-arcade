@@ -177,7 +177,9 @@ void main() {
     col = 1.0 - exp(-col * 1.7);
     col = pow(col, vec3(gamma));
 
-    col += (hash21(gl_FragCoord.xy + fract(TIME) * 131.0) - 0.5) * grain;
+    // Grain only where there is light: black stays black.
+    float lumaGate = smoothstep(0.02, 0.15, dot(col, vec3(0.299, 0.587, 0.114)));
+    col += (hash21(gl_FragCoord.xy + fract(TIME) * 131.0) - 0.5) * grain * lumaGate;
     col = clamp(col, 0.0, 1.0);
 
     gl_FragColor = vec4(col, clamp(acc.a * opacity, 0.0, 1.0));

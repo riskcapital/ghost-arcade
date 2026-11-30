@@ -14,7 +14,7 @@
     ],
     "PERSISTENT_BUFFERS": ["trailBuffer"],
     "PASSES": [
-        {"TARGET": "trailBuffer", "PERSISTENT": true},
+        {"TARGET": "trailBuffer", "PERSISTENT": true, "FLOAT": true},
         {}
     ]
 }*/
@@ -60,8 +60,14 @@ void main() {
 
         // Blend: keep trails, add new particles
         vec3 result = shiftedTrail * trailLength + current.rgb * (1.0 + brightness * trailBrightness);
+        // Float buffer: clamp like the old 8-bit target did, and cut the decay
+        // tail to true black so old trails cannot linger as dark grey static.
+        result = clamp(result, 0.0, 1.0);
+        float trailA = max(prevTrail.a * trailLength, current.a);
+        if (max(result.r, max(result.g, result.b)) < 0.002) result = vec3(0.0);
+        if (trailA < 0.002) trailA = 0.0;
 
-        gl_FragColor = vec4(result, max(prevTrail.a * trailLength, current.a));
+        gl_FragColor = vec4(result, trailA);
     } else {
         // Output pass with glow
         vec4 trail = IMG_NORM_PIXEL(trailBuffer, uv);
