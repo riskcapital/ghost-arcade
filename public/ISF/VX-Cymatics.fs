@@ -17,8 +17,8 @@
         {
             "TARGET": "modeField",
             "FLOAT": true,
-            "WIDTH": 512,
-            "HEIGHT": 512
+            "WIDTH": "$HEIGHT/2",
+            "HEIGHT": "$HEIGHT/2"
         },
         {}
     ],

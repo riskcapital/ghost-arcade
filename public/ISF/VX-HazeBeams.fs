@@ -17,8 +17,8 @@
         {
             "TARGET": "smokeField",
             "FLOAT": true,
-            "WIDTH": "$WIDTH/2",
-            "HEIGHT": "$HEIGHT/2"
+            "WIDTH": "$WIDTH",
+            "HEIGHT": "$HEIGHT"
         },
         {}
     ],

@@ -17,8 +17,8 @@
         {
             "TARGET": "veils",
             "FLOAT": true,
-            "WIDTH": "$WIDTH/2",
-            "HEIGHT": "$HEIGHT/2"
+            "WIDTH": "$WIDTH*3/4",
+            "HEIGHT": "$HEIGHT*3/4"
         },
         {}
     ],
@@ -160,9 +160,11 @@ void main() {
         vec4 st = IMG_NORM_PIXEL(seedState, vec2(0.5));
         float s = st.r + st.g;
         vec2 p = (uv - 0.5) * vec2(aspect, 1.0) * (1.8 / scale);
+        // The veils render at three-quarter size: crisp on a 3840x1080 wall at well
+        // under the cost of full size (the five-octave warps are the heavy part).
         // Near veil: kept as raw fields so the final pass can draw sharp filaments.
         vec2 nearF = veilFields(p + drift * t * 0.2, t, s, warp, 5);
-        // Far veils: finer, dimmer, slower, finished here at half size.
+        // Far veils: finer, dimmer, slower, finished here.
         float farW = clamp(veilLayers - 1.0, 0.0, 1.0);
         float midW = clamp(veilLayers - 2.0, 0.0, 1.0);
         float farL = 0.0;

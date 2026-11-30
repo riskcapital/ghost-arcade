@@ -94,9 +94,30 @@ vec3 spectralWeight(float t) {
     return max(1.0 - abs(t * 2.0 - vec3(0.0, 1.0, 2.0)), 0.0);
 }
 
+// The liquid read back for drawing: a smooth cubic B-spline over its coarse grid
+// (four filtered taps) rather than straight bilinear, so the lip and the glints
+// that follow its slope stay smooth curves on a big screen instead of showing
+// the grid's steps. The simulation itself is untouched.
+vec4 fluidSmooth(vec2 uv) {
+    vec2 grid = IMG_SIZE(fluid);
+    vec2 st = uv * grid - 0.5;
+    vec2 i = floor(st);
+    vec2 f = st - i;
+    vec2 w0 = (1.0 - f) * (1.0 - f) * (1.0 - f) / 6.0;
+    vec2 w1 = (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0;
+    vec2 w3 = f * f * f / 6.0;
+    vec2 w2 = 1.0 - w0 - w1 - w3;
+    vec2 g0 = w0 + w1;
+    vec2 g1 = w2 + w3;
+    vec2 h0 = (i - 0.5 + w1 / g0) / grid;
+    vec2 h1 = (i + 1.5 + w3 / g1) / grid;
+    return (IMG_NORM_PIXEL(fluid, h0) * g0.x + IMG_NORM_PIXEL(fluid, vec2(h1.x, h0.y)) * g1.x) * g0.y
+         + (IMG_NORM_PIXEL(fluid, vec2(h0.x, h1.y)) * g0.x + IMG_NORM_PIXEL(fluid, h1) * g1.x) * g1.y;
+}
+
 // The liquid's surface height at a point, from how much lies there and how fast it moves.
 float surfaceHeight(vec2 uv) {
-    vec4 s = IMG_NORM_PIXEL(fluid, uv);
+    vec4 s = fluidSmooth(uv);
     return s.z * 0.6 + length(s.xy) * 0.35 * smoothstep(0.0, 0.3, s.z);
 }
 
@@ -182,7 +203,7 @@ void main() {
     vec2 ty = vec2(0.0, simTexel.y);
     vec2 grad = vec2(surfaceHeight(uv + tx) - surfaceHeight(uv - tx), surfaceHeight(uv + ty) - surfaceHeight(uv - ty)) * 0.5;
     vec3 nrm = normalize(vec3(-grad * 9.0, 1.0));
-    vec4 s = IMG_NORM_PIXEL(fluid, uv);
+    vec4 s = fluidSmooth(uv);
     vec2 disp = IMG_NORM_PIXEL(drag, uv).xy;
     float mask = smoothstep(0.05, 0.4, s.z);
 

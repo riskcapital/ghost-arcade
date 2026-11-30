@@ -17,8 +17,8 @@
         {
             "TARGET": "czField",
             "FLOAT": true,
-            "WIDTH": "$WIDTH/2",
-            "HEIGHT": "$HEIGHT/2"
+            "WIDTH": "$WIDTH",
+            "HEIGHT": "$HEIGHT"
         },
         {}
     ],
@@ -44,7 +44,7 @@
 }*/
 
 // czState = (threshold shift now, its target, contrast, note count + 100).
-// czField = the luma field, soft and smooth, at half size.
+// czField = the luma field, soft and smooth, at full size so the contours cut from it stay clean.
 
 float hash21(vec2 p) {
     vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -134,7 +134,7 @@ void main() {
     float k = floor(q);
     float f = q - k;
     // Slope of the field from a wide central difference, so edge widths stay
-    // smooth over the half-size field's texels.
+    // smooth from pixel to pixel.
     vec2 e = 1.5 / RENDERSIZE;
     float gx = IMG_NORM_PIXEL(czField, uv + vec2(e.x, 0.0)).r - IMG_NORM_PIXEL(czField, uv - vec2(e.x, 0.0)).r;
     float gy = IMG_NORM_PIXEL(czField, uv + vec2(0.0, e.y)).r - IMG_NORM_PIXEL(czField, uv - vec2(0.0, e.y)).r;

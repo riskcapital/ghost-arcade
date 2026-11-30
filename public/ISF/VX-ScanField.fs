@@ -17,8 +17,8 @@
         {
             "TARGET": "terrain",
             "FLOAT": true,
-            "WIDTH": 512,
-            "HEIGHT": 512
+            "WIDTH": "$WIDTH",
+            "HEIGHT": "$HEIGHT"
         },
         {}
     ],

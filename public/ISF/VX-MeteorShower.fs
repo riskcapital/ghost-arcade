@@ -130,10 +130,13 @@ void main() {
             float travel = mix(0.35, 0.95, h3) * depth;
             float headR = startR + life * travel;
             float w = w0 * depth * (0.7 + 0.6 * h);
+            // Never thinner than a pixel: a thinner streak keeps its light but
+            // spreads over one pixel, so far meteors glide instead of crawling.
+            float wPx = max(w, 1.0 / res.y);
             float len = mix(0.08, 0.5, trail) * depth * (0.6 + 0.8 * h2) * smoothstep(0.0, 0.35, life);
             float dp = (a - laneC) * r;
             float s = headR - r;
-            vec2 st = streak(s, dp, w, len);
+            vec2 st = streak(s, dp, wPx, len) * (w / wPx);
             float env = sin(PI * life);
             env *= env;
             float b = env * depth * on * (1.0 + hitK * 1.6 + swell * 0.8);

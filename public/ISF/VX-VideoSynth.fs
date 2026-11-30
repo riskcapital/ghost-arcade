@@ -11,8 +11,8 @@
             "TARGET": "trail",
             "PERSISTENT": true,
             "FLOAT": true,
-            "WIDTH": "$WIDTH/2",
-            "HEIGHT": "$HEIGHT/2"
+            "WIDTH": "$WIDTH",
+            "HEIGHT": "$HEIGHT"
         },
         {}
     ],
