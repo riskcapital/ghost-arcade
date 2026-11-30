@@ -42,6 +42,7 @@ import {
 } from '$lib/renderer/vjMixNative';
 import type { Layer, MeshWarpGrid, Model3DContent, SplatContent } from '$lib/types';
 import { buildEdgeEffectContext, nativeEdgeEffectPayload, type EdgeEffectContext, type EdgeEffectLayerContext } from '$lib/drawing/edgeEffects';
+import { childCornersInGroup } from './groupWarp';
 import { layerRenderMeshGrid, meshGridHasTangents, meshHasRest, resolveMeshTangents } from '$lib/utils/meshWarp';
 import { nativePaintStroke } from '$lib/utils/paintMask';
 import { project } from '$lib/stores/layers';
@@ -8191,6 +8192,9 @@ export class NativeRendererSync {
           (child as { contentFit: Layer['contentFit'] }).contentFit = group.contentFit;
         }
       }
+      // The group's warp carries the child (after the unified crop above,
+      // which reads the child's own, unwarped corners).
+      (child as { corners: Layer['corners'] }).corners = childCornersInGroup(layer, group);
       out.push(child);
     }
     return out.map(expandCustomScreenRenderBounds);
