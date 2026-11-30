@@ -42,6 +42,51 @@
     if (h > availH - 28) { h = Math.max(60, availH - 28); w = h * aspect; }
     return { w: Math.floor(w), h: Math.floor(h) };
   });
+  // Zoom: 1 fits the whole slide. A wide stage (three screens) fits so small
+  // that its text can't be edited, so each screen has a button that zooms
+  // straight to it; Ctrl + scroll zooms too, and the canvas scrolls.
+  let zoom = $state(1);
+  let focus = $state<string | null>(null);
+  let wrap = $state<HTMLDivElement | null>(null);
+  const shown = $derived({ w: Math.round(fitSize.w * zoom), h: Math.round(fitSize.h * zoom) });
+  // What 100% means: the slide at its own pixel size.
+  const actual = $derived(Math.round((shown.w / deck.aspect.width) * 100));
+  function setZoom(next: number, keepFocus = false) {
+    zoom = Math.max(1, Math.min(12, next));
+    if (!keepFocus) focus = null;
+  }
+  function zoomTo(rect: { x: number; y: number; w: number; h: number } | null, id: string | null) {
+    if (!rect) { setZoom(1); return; }
+    const z = Math.min((availW - 24) / (fitSize.w * rect.w), (availH - 40) / (fitSize.h * rect.h));
+    setZoom(z, true);
+    focus = id;
+    // Once the canvas has its new size, the screen goes in the middle of the view.
+    requestAnimationFrame(() => {
+      if (!wrap) return;
+      const w = fitSize.w * zoom, h = fitSize.h * zoom;
+      wrap.scrollLeft = rect.x * w - (wrap.clientWidth - rect.w * w) / 2;
+      wrap.scrollTop = rect.y * h - (wrap.clientHeight - rect.h * h) / 2;
+    });
+  }
+  function onWheel(e: WheelEvent) {
+    if (!e.ctrlKey && !e.metaKey) return;
+    e.preventDefault();
+    // Zoom about the pointer: the spot under it stays under it.
+    const r = wrap?.getBoundingClientRect();
+    const before = zoom;
+    setZoom(zoom * Math.exp(-e.deltaY * 0.0015));
+    if (!wrap || !r || zoom === before) return;
+    const k = zoom / before;
+    const px = e.clientX - r.left, py = e.clientY - r.top;
+    const left = (wrap.scrollLeft + px) * k - px, top = (wrap.scrollTop + py) * k - py;
+    requestAnimationFrame(() => { if (wrap) { wrap.scrollLeft = left; wrap.scrollTop = top; } });
+  }
+  // A new deck shape (stage set up): back to the whole slide.
+  let lastShape = '';
+  $effect(() => {
+    const key = `${deck.aspect.width}x${deck.aspect.height}`;
+    if (key !== lastShape) { lastShape = key; zoom = 1; focus = null; }
+  });
   let loaded = $state(false);
   // The frame is built once; edits reach it as messages. If the typefaces
   // were not read yet, it is built once more when they are.
@@ -380,9 +425,10 @@
 
 <svelte:window onmessage={onFrameMessage} onkeydown={onKey} />
 
-<div class="stage-wrap" bind:clientWidth={availW} bind:clientHeight={availH}>
+<div class="canvas-col">
+<div class="stage-wrap" class:zoomed={zoom > 1} bind:this={wrap} bind:clientWidth={availW} bind:clientHeight={availH} onwheel={onWheel}>
   <div class="stage" bind:this={box} bind:clientWidth={W} bind:clientHeight={H}
-    style="width:{fitSize.w}px;height:{fitSize.h}px">
+    style="width:{shown.w}px;height:{shown.h}px">
     <iframe bind:this={frame} title="Slide" sandbox="allow-scripts" srcdoc={initialPage} onload={() => { loaded = true; sendDeck(); }}></iframe>
     {#if screens.length}
       <!-- What the audience sees: the screens. Between them is stage nobody sees. -->
@@ -427,12 +473,30 @@
     </div>
   </div>
 </div>
+<div class="zoom-bar" role="toolbar" aria-label="Zoom">
+  {#if screens.length}
+    <button class:on={zoom === 1} onclick={() => zoomTo(null, null)}>All screens</button>
+    {#each screens as sc (sc.id)}
+      <button class:on={focus === sc.id} onclick={() => zoomTo(sc.rect, sc.id)}>{sc.name}</button>
+    {/each}
+    <span class="zoom-sep"></span>
+  {/if}
+  <button onclick={() => setZoom(zoom / 1.25)} disabled={zoom <= 1} aria-label="Zoom out">−</button>
+  <span class="zoom-pct" title="Ctrl + scroll to zoom">{actual}%</span>
+  <button onclick={() => setZoom(zoom * 1.25)} disabled={zoom >= 12} aria-label="Zoom in">+</button>
+  {#if !screens.length}<button class:on={zoom === 1} onclick={() => setZoom(1)}>Fit</button>{/if}
+</div>
+</div>
 
 <style>
-  .stage-wrap { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
+  .canvas-col { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+  .stage-wrap { flex: 1; min-height: 0; display: flex; overflow: hidden; }
+  .stage-wrap.zoomed { overflow: auto; }
   .stage {
     position: relative;
     flex: 0 0 auto;
+    /* Centered while it fits; scrolls from its edge once it is bigger. */
+    margin: auto;
     background-color: #1c1c1c;
     background-image: linear-gradient(45deg, #232323 25%, transparent 25%, transparent 75%, #232323 75%), linear-gradient(45deg, #232323 25%, transparent 25%, transparent 75%, #232323 75%);
     background-size: 20px 20px;
@@ -457,6 +521,13 @@
   .h-sw { left: -5px; bottom: -5px; cursor: nesw-resize; }
   .h-w { left: -5px; top: calc(50% - 5px); cursor: ew-resize; }
   .guide { position: absolute; background: #ff4fa3; pointer-events: none; }
+  .zoom-bar { flex: 0 0 auto; display: flex; align-items: center; justify-content: center; gap: 4px; padding: 6px 8px 0; font-size: 12px; }
+  .zoom-bar button { padding: 2px 9px; font: inherit; color: var(--ga-ink-1, #ada9a2); background: transparent; border: 1px solid transparent; border-radius: 4px; cursor: pointer; }
+  .zoom-bar button:hover:not(:disabled) { color: var(--ga-ink-0, #f2ede4); }
+  .zoom-bar button.on { color: var(--ga-ink-0, #f2ede4); border-color: var(--ga-icon, #5278ff); }
+  .zoom-bar button:disabled { opacity: 0.4; cursor: default; }
+  .zoom-pct { min-width: 44px; text-align: center; color: var(--ga-ink-2, #89857e); font-variant-numeric: tabular-nums; }
+  .zoom-sep { width: 1px; height: 14px; margin: 0 6px; background: var(--ga-line-2, rgba(245, 236, 222, 0.13)); }
   .guide.v { top: 0; bottom: 0; width: 1px; }
   .guide.hz { left: 0; right: 0; height: 1px; }
   .typing {
