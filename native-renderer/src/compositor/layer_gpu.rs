@@ -408,6 +408,18 @@ pub(crate) fn isf_footprint_size(share_x: f32, share_y: f32, composite_w: u32, c
     (side(width), side(height))
 }
 
+/// Whether a layer can keep rendering at `previous` when it now needs
+/// `wanted`: both sides within an eighth, and never past `max_edge`. Dragging
+/// or resizing a layer changes the size it needs a little every frame; each
+/// new size is a new set of targets, so small changes keep the old one.
+pub(crate) fn footprint_close_enough(previous: (u32, u32), wanted: (u32, u32), max_edge: u32) -> bool {
+    let near = |a: u32, b: u32| {
+        let (a, b) = (a.max(1) as f32, b.max(1) as f32);
+        (a - b).abs() <= b * 0.125
+    };
+    previous.0 <= max_edge && previous.1 <= max_edge && near(previous.0, wanted.0) && near(previous.1, wanted.1)
+}
+
 /// A quality tier's share of a `full` render target: both sides scaled by
 /// `scale`, so the picture keeps its aspect (a square of the short side
 /// stretched a 3840x1080 wall five times over). Multiples of 8, at least 64

@@ -514,7 +514,12 @@ impl App {
             // No placement yet: the whole canvas.
             return isf_footprint_size(1.0, 1.0, self.pending_width, self.pending_height, max_edge);
         };
-        layer_render_footprint_for(layer, self.pending_width, self.pending_height, max_edge)
+        let wanted = layer_render_footprint_for(layer, self.pending_width, self.pending_height, max_edge);
+        let mut memo = self.isf_footprint_memo.borrow_mut();
+        let kept = memo.get(layer_id).copied().filter(|&previous| footprint_close_enough(previous, wanted, max_edge));
+        let size = kept.unwrap_or(wanted);
+        memo.insert(layer_id.to_string(), size);
+        size
     }
 
     /// How much of the full decode size a video needs: the largest share of
@@ -892,6 +897,13 @@ mod tests {
         // VJ rows are read by index (Stage3D, the mix) at any opacity.
         assert!(!idle(true, 0.0, true, false));
         assert!(idle(false, 0.0, true, false));
+    }
+
+    #[test]
+    fn small_footprint_changes_keep_the_previous_size() {
+        assert!(footprint_close_enough((3840, 1080), (3800, 1072), 4096));
+        assert!(!footprint_close_enough((3840, 1080), (1920, 1080), 4096));
+        assert!(!footprint_close_enough((3840, 1080), (3840, 1080), 2048));
     }
 
     #[test]

@@ -899,6 +899,10 @@ struct App {
     /// so the group is one render instead of one per size class (eighty cube
     /// faces of a few sizes were six renders of every shader).
     isf_shared_footprints: HashMap<String, (u32, u32)>,
+    /// The render size each shader layer last used (isf_host/passes.rs
+    /// `layer_render_footprint`): kept while the size it needs stays close,
+    /// so moving or resizing a layer does not re-create its targets each frame.
+    isf_footprint_memo: std::cell::RefCell<HashMap<String, (u32, u32)>>,
     isf_uniforms: HashMap<String, IsfUniformState>,
     /// Shaders whose TIME follows an anchor (`set_isf_time_anchor`) instead
     /// of the render clock, by shader id.
@@ -1127,6 +1131,7 @@ impl App {
             isf_layer_bindings: HashMap::new(),
             isf_frame_outputs: HashMap::new(),
             isf_shared_footprints: HashMap::new(),
+            isf_footprint_memo: std::cell::RefCell::new(HashMap::new()),
             isf_uniforms: HashMap::new(),
             isf_time_anchors: HashMap::new(),
             shader_registry: HashMap::new(),
