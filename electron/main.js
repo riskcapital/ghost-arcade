@@ -686,7 +686,37 @@ let projectionSimWindow = null; // Projection Simulator pop-out (?mode=projectio
 // display. Phase 2 multi-output system — see SliceOutputApp.svelte
 // for the renderer side and the `output_open_slice_window` /
 // `output_close_slice_window` IPC handlers below.
-const sliceWindows = new Map();
+// Every change is announced to the editor (slice-windows-changed), so it
+// learns that a Screen opened or closed (Esc, display unplugged) at once
+// instead of polling for the list.
+class SliceWindowMap extends Map {
+  set(key, value) {
+    super.set(key, value);
+    notifySliceWindowsChanged();
+    return this;
+  }
+  delete(key) {
+    const removed = super.delete(key);
+    if (removed) notifySliceWindowsChanged();
+    return removed;
+  }
+}
+const sliceWindows = new SliceWindowMap();
+let sliceWindowsNotifyQueued = false;
+function openSliceWindowIds() {
+  return Array.from(sliceWindows.entries())
+    .filter(([, win]) => win && !win.isDestroyed())
+    .map(([id]) => id);
+}
+function notifySliceWindowsChanged() {
+  if (sliceWindowsNotifyQueued) return;
+  sliceWindowsNotifyQueued = true;
+  setImmediate(() => {
+    sliceWindowsNotifyQueued = false;
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    try { mainWindow.webContents.send('slice-windows-changed', openSliceWindowIds()); } catch { /* closing */ }
+  });
+}
 // Placement config staged by `configure_next_output_window` IPC and
 // consumed by the next setWindowOpenHandler call for the WebGPU
 // zero-copy output window. Cleared after consumption (or after a 5s
@@ -4295,6 +4325,7 @@ function attachSliceNativeLayer(sliceId, win) {
     if (!addon.monitorAttach(sliceMonitorName(sliceId), handle, rect)) return false;
     sliceNativeAttached.add(sliceId);
     startSliceNativePump();
+    kickSliceNativePump();
     console.log(`[SliceNative] attached ${sliceId} (${rect.width}x${rect.height})`);
     return true;
   } catch (err) {
@@ -4438,71 +4469,113 @@ function syncPresenterCore(addon, info) {
   }
 }
 
+/** One pass of the Screen pump: read where the core keeps each Screen's
+ *  texture and bind any Screen whose texture is new or changed. */
+let sliceNativePumpNative = false;
+let sliceNativePumpTicks = 0;
+async function sliceNativePumpTick() {
+  if (sliceNativePumpInFlight || sliceNativeAttached.size === 0) return;
+  sliceNativePumpInFlight = true;
+  try {
+    const nativePump = sliceNativePumpNative;
+    const addon = nativePreviewAddon;
+    const setter = nativePump ? 'monitorSetSharedTextureSource' : isWin ? 'monitorSetSharedTexture' : 'monitorSetIOSurface';
+    if (!addon || typeof addon[setter] !== 'function') return;
+    // The native pump cannot move windows the UI thread owns, so keep each
+    // Screen's presenter placed behind its window from here.
+    if (nativePump && ++sliceNativePumpTicks % 5 === 0) addon.monitorRestack?.();
+    const state = await nativeRendererBroker.invoke('native_renderer_get_slice_output_state', {});
+    if (!state?.available || !Array.isArray(state.slices)) return;
+    syncPresenterCore(addon, state);
+    for (const entry of state.slices) {
+      const sliceId = typeof entry?.id === 'string' ? entry.id : '';
+      if (!sliceId || !sliceNativeAttached.has(sliceId)) continue;
+      const surfaceId = Number(entry?.handle ?? 0);
+      // Windows addresses the texture by name; its handle is process-local.
+      const sharedName = String(entry?.shared_name ?? '');
+      const width = Number(entry?.width ?? 0);
+      const height = Number(entry?.height ?? 0);
+      const frame = Number(entry?.frame ?? 0);
+      if ((isWin ? !sharedName : !Number.isFinite(surfaceId) || surfaceId <= 0)
+        || width <= 0 || height <= 0) continue;
+      // macOS installs a display-link source and Windows' native pump
+      // presents at vblank, so binding once is enough while the core keeps
+      // writing into the same texture. The older Windows addon presents once
+      // per call, so there the frame counter has to be part of the key or
+      // the Screen would freeze on its first frame.
+      const binding = isWin
+        ? `${sharedName}:${width}x${height}${nativePump ? '' : `:${frame}`}`
+        : `${surfaceId}:${width}x${height}`;
+      if (sliceNativeLastBinding.get(sliceId) === binding) continue;
+      const presented = nativePump
+        ? addon.monitorSetSharedTextureSource(sliceMonitorName(sliceId), sharedName, width, height)
+        : isWin
+          ? addon.monitorSetSharedTexture(sliceMonitorName(sliceId), sharedName, width, height)
+          : addon.monitorSetIOSurface(sliceMonitorName(sliceId), surfaceId, width, height, false);
+      if (presented) {
+        const first = !sliceNativeLastBinding.has(sliceId);
+        sliceNativeLastBinding.set(sliceId, binding);
+        if (first) {
+          console.log(`[SliceNative] ${sliceId} bound `
+            + `${isWin ? sharedName : `iosurface:${surfaceId}`} ${width}x${height}`);
+        }
+      }
+    }
+  } catch {
+    // Broker restarts surface as transient failures; keep polling.
+  } finally {
+    sliceNativePumpInFlight = false;
+  }
+}
+
 function startSliceNativePump() {
   if (sliceNativePump) return;
   const nativePump = windowsNativeMonitorPump(nativePreviewAddon || loadNativePreviewAddon());
-  let ticks = 0;
-  sliceNativePump = setInterval(async () => {
-    if (sliceNativePumpInFlight || sliceNativeAttached.size === 0) return;
-    sliceNativePumpInFlight = true;
-    try {
-      const addon = nativePreviewAddon;
-      const setter = nativePump ? 'monitorSetSharedTextureSource' : isWin ? 'monitorSetSharedTexture' : 'monitorSetIOSurface';
-      if (!addon || typeof addon[setter] !== 'function') return;
-      // The native pump cannot move windows the UI thread owns, so keep each
-      // Screen's presenter placed behind its window from here.
-      if (nativePump && ++ticks % 5 === 0) addon.monitorRestack?.();
-      const state = await nativeRendererBroker.invoke('native_renderer_get_slice_output_state', {});
-      if (!state?.available || !Array.isArray(state.slices)) return;
-      syncPresenterCore(addon, state);
-      for (const entry of state.slices) {
-        const sliceId = typeof entry?.id === 'string' ? entry.id : '';
-        if (!sliceId || !sliceNativeAttached.has(sliceId)) continue;
-        const surfaceId = Number(entry?.handle ?? 0);
-        // Windows addresses the texture by name; its handle is process-local.
-        const sharedName = String(entry?.shared_name ?? '');
-        const width = Number(entry?.width ?? 0);
-        const height = Number(entry?.height ?? 0);
-        const frame = Number(entry?.frame ?? 0);
-        if ((isWin ? !sharedName : !Number.isFinite(surfaceId) || surfaceId <= 0)
-          || width <= 0 || height <= 0) continue;
-        // macOS installs a display-link source and Windows' native pump
-        // presents at vblank, so binding once is enough while the core keeps
-        // writing into the same texture. The older Windows addon presents once
-        // per call, so there the frame counter has to be part of the key or
-        // the Screen would freeze on its first frame.
-        const binding = isWin
-          ? `${sharedName}:${width}x${height}${nativePump ? '' : `:${frame}`}`
-          : `${surfaceId}:${width}x${height}`;
-        if (sliceNativeLastBinding.get(sliceId) === binding) continue;
-        const presented = nativePump
-          ? addon.monitorSetSharedTextureSource(sliceMonitorName(sliceId), sharedName, width, height)
-          : isWin
-            ? addon.monitorSetSharedTexture(sliceMonitorName(sliceId), sharedName, width, height)
-            : addon.monitorSetIOSurface(sliceMonitorName(sliceId), surfaceId, width, height, false);
-        if (presented) {
-          const first = !sliceNativeLastBinding.has(sliceId);
-          sliceNativeLastBinding.set(sliceId, binding);
-          if (first) {
-            console.log(`[SliceNative] ${sliceId} bound `
-              + `${isWin ? sharedName : `iosurface:${surfaceId}`} ${width}x${height}`);
-          }
-        }
-      }
-    } catch {
-      // Broker restarts surface as transient failures; keep polling.
-    } finally {
-      sliceNativePumpInFlight = false;
-    }
-  }, nativePump ? 100 : isWin ? 1000 / 30 : 250);
+  sliceNativePumpNative = nativePump;
+  sliceNativePumpTicks = 0;
+  sliceNativePump = setInterval(sliceNativePumpTick, nativePump ? 100 : isWin ? 1000 / 30 : 250);
   sliceNativePump.unref?.();
   console.log(`[SliceNative] pump started (${nativePump ? 'dxgi native vblank pump' : isWin ? 'dxgi per-frame' : 'iosurface bind'})`);
+}
+
+// A Screen that has just opened is bound as soon as the core has drawn its
+// first frame, instead of at the pump's next steady tick (up to 250 ms on
+// macOS): the pump runs at frame rate until every attached Screen is bound,
+// for a few seconds at most, then falls back to its steady interval.
+const SLICE_FAST_BIND_MS = 16;
+const SLICE_FAST_BIND_FOR_MS = 3000;
+let sliceNativeFastBind = null;
+let sliceNativeFastBindUntil = 0;
+
+function sliceNativeHasUnbound() {
+  for (const sliceId of sliceNativeAttached) {
+    if (!sliceNativeLastBinding.has(sliceId)) return true;
+  }
+  return false;
+}
+
+function kickSliceNativePump() {
+  sliceNativeFastBindUntil = Date.now() + SLICE_FAST_BIND_FOR_MS;
+  if (sliceNativeFastBind) return;
+  const step = async () => {
+    sliceNativeFastBind = null;
+    if (!sliceNativePump) return;
+    await sliceNativePumpTick();
+    if (sliceNativePump && sliceNativeHasUnbound() && Date.now() < sliceNativeFastBindUntil) {
+      sliceNativeFastBind = setTimeout(step, SLICE_FAST_BIND_MS);
+    }
+  };
+  sliceNativeFastBind = setTimeout(step, 0);
 }
 
 function stopSliceNativePump() {
   if (!sliceNativePump) return;
   clearInterval(sliceNativePump);
   sliceNativePump = null;
+  if (sliceNativeFastBind) {
+    clearTimeout(sliceNativeFastBind);
+    sliceNativeFastBind = null;
+  }
   console.log('[SliceNative] pump stopped');
 }
 
@@ -8891,36 +8964,48 @@ function registerIpcHandlers() {
   // --- Per-slice multi-output windows (Phase 2) -------------------------
   //
   // Opens a borderless fullscreen BrowserWindow on a specific physical
-  // display for one OutputSlice. Each window mounts SliceOutputApp via
-  // `?mode=slice-display&sliceId=X`; that component mirrors the editor
-  // via BroadcastChannel state-sync and CSS-clips to the slice's crop.
+  // display for one OutputSlice. When the render core presents the Screen
+  // (macOS, Windows, and Linux with a capable core) the window only hosts
+  // the native presentation layer: it loads electron/slice-host.html, a
+  // static page that is transparent, closes on Esc and shows a short close
+  // hint, with no app bundle, renderer or state-sync behind it. Without a
+  // native presenter (Linux fallback) the window mounts SliceOutputApp via
+  // `?mode=slice-display&sliceId=X`, which renders the slice itself.
   //
   // Multiple slice windows can be open simultaneously — one per slice
   // assigned `targetType: 'display'`. The `sliceWindows` Map keeps the
   // references so we can close/move them later without re-opening.
-  ipcMain.handle('output_open_slice_window', async (_e, args) => {
+
+  /** The display a Screen asks for, or null when it is not connected. A
+   *  Screen never falls back to another display: the primary one is usually
+   *  the operator's own, and a fullscreen projector window would cover it. */
+  function sliceTargetDisplay(displayId) {
+    const id = typeof displayId === 'number' ? displayId
+      : typeof displayId === 'string' && displayId.trim() !== '' ? Number(displayId) : NaN;
+    if (!Number.isFinite(id)) return null;
+    return screen.getAllDisplays().find(d => d.id === id) || null;
+  }
+
+  /** Open one Screen window. `useNative` is the core's answer, asked once
+   *  per batch by output_open_screens; a single open asks it here. */
+  async function openSliceWindow(args, presentation = {}) {
     const { sliceId, displayId } = args || {};
     if (!sliceId || typeof sliceId !== 'string') {
       return { ok: false, error: 'sliceId required' };
     }
+    const target = sliceTargetDisplay(displayId);
+    if (!target) return { ok: false, sliceId, error: 'Display not connected' };
     // Decide the presentation path before creating the window: a native
     // slice needs a transparent window (the layer sits under the page),
     // while the WebGL fallback needs opaque black so the desktop never
     // shows through before its first painted frame.
-    const useNative = await probeSliceNativeAvailable();
+    const useNative = typeof presentation.useNative === 'boolean'
+      ? presentation.useNative
+      : await probeSliceNativeAvailable();
     if ((isMac || isWin) && !useNative) {
-      return { ok: false, error: 'Native Screen output is unavailable. Wait for the renderer to start, then open the screen again. No uncalibrated fallback output was opened.' };
+      return { ok: false, sliceId, error: 'Native Screen output is unavailable. Wait for the renderer to start, then open the screen again. No uncalibrated fallback output was opened.' };
     }
     if (useNative) sliceNativePending.add(sliceId);
-
-    // Resolve the target display. Falls back to the primary display if
-    // the requested id is gone (operator unplugged a projector between
-    // configuration and open).
-    let target = null;
-    if (typeof displayId === 'number') {
-      target = screen.getAllDisplays().find(d => d.id === displayId) || null;
-    }
-    if (!target) target = screen.getPrimaryDisplay();
 
     // Close any existing window for this slice — re-opening should
     // always present a fresh state to the operator.
@@ -8959,44 +9044,46 @@ function registerIpcHandlers() {
         preload: path.join(__dirname, 'preload.cjs'),
         contextIsolation: true,
         nodeIntegration: false,
-        webgl: true,
+        // The native host page draws nothing; only the fallback renders.
+        webgl: !useNative,
         backgroundThrottling: false,
       },
     });
     win.setMenuBarVisibility(false);
     if (isMac) enterSliceFullscreen(win);
     else showOnDisplayFullscreen(win, target);
-    // Claim the window for native presentation before the page loads, so
-    // the slice renderer's first state query already has the answer.
+    // Claim the window for native presentation before the page loads.
     const attached = useNative && (process.platform === 'linux'
       ? await attachSliceNativeLayerLinux(sliceId, win)
       : attachSliceNativeLayer(sliceId, win));
     if (useNative && !attached) {
       sliceNativePending.delete(sliceId);
       win.destroy();
-      return { ok: false, error: 'Could not attach the native Screen presenter. Close and reopen the screen; if this persists, export diagnostics. Calibration was not bypassed.' };
+      return { ok: false, sliceId, error: 'Could not attach the native Screen presenter. Close and reopen the screen; if this persists, export diagnostics. Calibration was not bypassed.' };
     }
 
-    const devUrl = process.env.VITE_DEV_SERVER_URL || 'http://localhost:1420';
-    const isDev = useRendererDevServer();
-    // The slice window doesn't use the S4 WebGPU pilot (it runs the
-    // legacy Three.js Canvas via state-sync). The webgpu-disable URL
-    // flag keeps the capability probe from spinning up GPU resources
-    // we don't need.
-    const queryParts = [`mode=slice-display`, `sliceId=${encodeURIComponent(sliceId)}`, 'webgpu-disable=1'];
-    if (isDev) {
-      win.loadURL(`${devUrl}?${queryParts.join('&')}`);
+    if (useNative) {
+      // The core draws this Screen into the layer under the page; the page
+      // only has to stay transparent and close on Esc.
+      win.loadFile(path.join(__dirname, 'slice-host.html'), { query: { sliceId } });
     } else {
-      const filePath = rendererIndexHtml();
-      win.loadFile(filePath, { query: { mode: 'slice-display', sliceId, 'webgpu-disable': '1' } });
+      const devUrl = process.env.VITE_DEV_SERVER_URL || 'http://localhost:1420';
+      // The fallback window doesn't use the S4 WebGPU pilot (it runs the
+      // legacy Three.js Canvas via state-sync). The webgpu-disable URL
+      // flag keeps the capability probe from spinning up GPU resources
+      // we don't need.
+      const queryParts = [`mode=slice-display`, `sliceId=${encodeURIComponent(sliceId)}`, 'webgpu-disable=1'];
+      if (useRendererDevServer()) {
+        win.loadURL(`${devUrl}?${queryParts.join('&')}`);
+      } else {
+        win.loadFile(rendererIndexHtml(), { query: { mode: 'slice-display', sliceId, 'webgpu-disable': '1' } });
+      }
     }
 
     sliceWindows.set(sliceId, win);
     // The presenter is sized in physical pixels; a resize or a move to a
     // display with another scale has to reach it.
     if (useNative && isWin) win.on('resize', refreshSliceNativeLayerRects);
-    // Attach the native presentation layer once the page exists, so the
-    // addon has a real content view to parent into.
     // Re-attach after load as a safety net; monitorAttach reuses the view
     // already registered under this name, so a second call is a no-op.
     win.webContents.once('did-finish-load', () => {
@@ -9013,6 +9100,32 @@ function registerIpcHandlers() {
     });
 
     return { ok: true, sliceId, displayId: target.id };
+  }
+
+  ipcMain.handle('output_open_slice_window', (_e, args) => openSliceWindow(args));
+
+  // Open several Screens in one call: the core is asked once whether it can
+  // present them, and every window is created and attached at once rather
+  // than one IPC round trip (and one core probe) after another. The editor
+  // sends the Screens' outputs to the core before calling, so the core
+  // composites them while the windows come up.
+  ipcMain.handle('output_open_screens', async (_e, args) => {
+    const requested = Array.isArray(args?.screens) ? args.screens : [];
+    const seen = new Set();
+    const screens = [];
+    for (const entry of requested) {
+      const sliceId = typeof entry?.sliceId === 'string' ? entry.sliceId : '';
+      if (!sliceId || seen.has(sliceId)) continue;
+      seen.add(sliceId);
+      screens.push({ sliceId, displayId: entry.displayId });
+    }
+    if (screens.length === 0) return { ok: true, results: [] };
+    // A Screen whose display is gone fails on its own; the rest still open.
+    const anyConnected = screens.some((entry) => sliceTargetDisplay(entry.displayId));
+    const useNative = anyConnected ? await probeSliceNativeAvailable() : false;
+    const results = await Promise.all(screens.map((entry) => openSliceWindow(entry, { useNative })
+      .catch((err) => ({ ok: false, sliceId: entry.sliceId, error: err?.message || String(err) }))));
+    return { ok: results.every((result) => result.ok), results };
   });
 
   ipcMain.handle('output_close_slice_window', (_e, args) => {
@@ -9030,9 +9143,7 @@ function registerIpcHandlers() {
     // Returns the currently-open slice window IDs. The renderer uses
     // this to render an "Open / Close" toggle state per slice without
     // having to track window state locally.
-    return Array.from(sliceWindows.entries())
-      .filter(([, win]) => !win.isDestroyed())
-      .map(([id]) => id);
+    return openSliceWindowIds();
   });
 
 
@@ -12199,6 +12310,22 @@ app.whenReady().then(async () => {
   // Screen moved to another display): its presenter must cover the new
   // physical client area.
   screen.on('display-metrics-changed', () => refreshSliceNativeLayerRects());
+
+  // The editor re-reads the displays when one is plugged in, unplugged or
+  // changes resolution or scale, instead of polling get_displays.
+  let displaysChangedQueued = false;
+  const notifyDisplaysChanged = () => {
+    if (displaysChangedQueued) return;
+    displaysChangedQueued = true;
+    setImmediate(() => {
+      displaysChangedQueued = false;
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      try { mainWindow.webContents.send('displays-changed'); } catch { /* closing */ }
+    });
+  };
+  screen.on('display-added', notifyDisplaysChanged);
+  screen.on('display-removed', notifyDisplaysChanged);
+  screen.on('display-metrics-changed', notifyDisplaysChanged);
 
   // The Preview monitor's display unplugged: close it, and remember it so it
   // comes back when that display does.

@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+  <title>Ghost Arcade Screen</title>
+  <!--
+    The page of a Screen window the render core presents natively. The core
+    draws the Screen into a layer under this page, so the page stays
+    transparent and draws nothing: no app bundle, no renderer, no state or
+    audio sync. It only closes the Screen on Esc and says so for a moment.
+  -->
+  <style>
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: transparent;
+      cursor: none;
+    }
+    .esc-hint {
+      position: fixed;
+      top: 16px;
+      right: 16px;
+      padding: 8px 14px;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      background: rgba(0, 0, 0, 0.75);
+      color: #fff;
+      font: 12px/1.3 ui-monospace, Menlo, Consolas, monospace;
+      pointer-events: none;
+      opacity: 0;
+      animation: esc-fade 5s ease-out forwards;
+    }
+    .esc-hint kbd {
+      margin: 0 2px;
+      padding: 1px 6px;
+      border-radius: 3px;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      background: rgba(255, 255, 255, 0.15);
+      font: inherit;
+    }
+    @keyframes esc-fade {
+      0% { opacity: 0; transform: translateY(-4px); }
+      8% { opacity: 1; transform: translateY(0); }
+      80% { opacity: 1; }
+      100% { opacity: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="esc-hint" id="esc-hint">Press <kbd>Esc</kbd> to close</div>
+  <script>
+    (() => {
+      const sliceId = new URLSearchParams(window.location.search).get('sliceId') || '';
+      const hint = document.getElementById('esc-hint');
+      hint.addEventListener('animationend', () => hint.remove(), { once: true });
+      // Esc closes this Screen through the same IPC the Screens panel uses,
+      // so the main process detaches the presenter and the editor hears of it.
+      window.addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape') return;
+        event.preventDefault();
+        const api = window.electronAPI;
+        if (!api || typeof api.invoke !== 'function' || !sliceId) {
+          window.close();
+          return;
+        }
+        api.invoke('output_close_slice_window', { sliceId }).catch(() => window.close());
+      });
+    })();
+  </script>
+</body>
+</html>
