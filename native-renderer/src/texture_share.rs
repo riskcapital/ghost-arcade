@@ -562,7 +562,7 @@ impl RenderState {
                     .iter()
                     .map(|(id, sender)| {
                         let (width, height) = sender.size();
-                        json!({ "id": id, "name": sender.name(), "width": width, "height": height, "frames_published": sender.frames })
+                        json!({ "id": id, "name": sender.name(), "width": width, "height": height, "frames_published": sender.frames(), "frames_dropped": sender.dropped() })
                     })
                     .collect(),
             )
@@ -595,7 +595,8 @@ impl RenderState {
                 "name": sender.name(),
                 "width": width,
                 "height": height,
-                "frames_published": sender.frames,
+                "frames_published": sender.frames(),
+                "frames_dropped": sender.dropped(),
                 "last_error": self.texture_share.last_error,
             });
         }
