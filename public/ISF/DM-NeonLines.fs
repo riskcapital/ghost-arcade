@@ -29,16 +29,23 @@ void main() {
     float coord = horizontal ? uv.y : uv.x;
     float perpCoord = horizontal ? uv.x : uv.y;
 
+    // Ultrawide: line thickness and wave length keep their 16:9 size (x is
+    // scaled by the aspect relative to 16:9; unchanged at 16:9). Line spacing
+    // still spreads across the whole frame.
+    float wideK = ((RENDERSIZE.x / RENDERSIZE.y) / (16.0 / 9.0));
+    float wavePerp = horizontal ? 0.5 + (uv.x - 0.5) * wideK : uv.y;
+    float distK = horizontal ? 1.0 : wideK;
+
     for (float i = 0.0; i < 20.0; i++) {
         if (i >= lineCount) break;
 
         float linePos = (i + 0.5) / lineCount;
 
         // Wave distortion
-        float wave = sin(perpCoord * 10.0 + t * 2.0 + i * 1.5) * waveAmount * 0.1;
-        wave += sin(perpCoord * 5.0 - t + i * 0.7) * waveAmount * 0.05;
+        float wave = sin(wavePerp * 10.0 + t * 2.0 + i * 1.5) * waveAmount * 0.1;
+        wave += sin(wavePerp * 5.0 - t + i * 0.7) * waveAmount * 0.05;
 
-        float dist = abs(coord - linePos - wave);
+        float dist = abs(coord - linePos - wave) * distK;
 
         // Sharp line
         float line = smoothstep(lineWidth, lineWidth * 0.3, dist);

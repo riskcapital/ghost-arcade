@@ -95,7 +95,8 @@ void main() {
     vec2 uv = gl_FragCoord.xy / RENDERSIZE;
     if (PASSINDEX == 0) {
         float n = 8.0 + floor(blockSize * 40.0);
-        vec2 cell = floor(uv * n);
+        // Blocks keep their 16:9 proportions on wider walls (unchanged at 16:9).
+        vec2 cell = floor(vec2(0.5 + (uv.x - 0.5) * ((RENDERSIZE.x / RENDERSIZE.y) / (16.0 / 9.0)), uv.y) * n);
         float seed = floor(noteEvolve * 3.0);
         // Each block slides its own way, the way broken motion vectors do.
         vec2 motion = (vec2(hash(cell + seed), hash(cell - seed)) - 0.5) * smear * 0.02 * (0.3 + noteLevel);

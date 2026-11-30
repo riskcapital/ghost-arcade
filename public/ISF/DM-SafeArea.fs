@@ -15,9 +15,10 @@
 precision highp float;
 #endif
 
-float rectLine(vec2 uv, vec2 minV, vec2 maxV, float w) {
+// kx scales x distances so vertical lines keep their 16:9 thickness on wider frames.
+float rectLine(vec2 uv, vec2 minV, vec2 maxV, float w, float kx) {
     float inside = step(minV.x, uv.x) * step(minV.y, uv.y) * step(uv.x, maxV.x) * step(uv.y, maxV.y);
-    float edge = step(abs(uv.x - minV.x), w) + step(abs(uv.x - maxV.x), w) + step(abs(uv.y - minV.y), w) + step(abs(uv.y - maxV.y), w);
+    float edge = step(abs(uv.x - minV.x) * kx, w) + step(abs(uv.x - maxV.x) * kx, w) + step(abs(uv.y - minV.y), w) + step(abs(uv.y - maxV.y), w);
     return clamp(inside * edge, 0.0, 1.0);
 }
 
@@ -25,14 +26,17 @@ void main() {
     vec2 uv = gl_FragCoord.xy / RENDERSIZE.xy;
     vec3 color = background.rgb;
 
-    float outer = rectLine(uv, vec2(0.025), vec2(0.975), lineWidth);
-    float inner = rectLine(uv, vec2(0.05), vec2(0.95), lineWidth);
+    // Safe areas stay a percentage of the frame; only line thickness is kept
+    // at its 16:9 size on wider frames (unchanged at 16:9).
+    float wideK = ((RENDERSIZE.x / RENDERSIZE.y) / (16.0 / 9.0));
+    float outer = rectLine(uv, vec2(0.025), vec2(0.975), lineWidth, wideK);
+    float inner = rectLine(uv, vec2(0.05), vec2(0.95), lineWidth, wideK);
 
     color = mix(color, guideColor.rgb, outer);
     color = mix(color, guideColor.rgb * 0.75, inner);
 
     if (showCenter) {
-        float cx = 1.0 - smoothstep(lineWidth, lineWidth * 2.0, abs(uv.x - 0.5));
+        float cx = 1.0 - smoothstep(lineWidth, lineWidth * 2.0, abs(uv.x - 0.5) * wideK);
         float cy = 1.0 - smoothstep(lineWidth, lineWidth * 2.0, abs(uv.y - 0.5));
         color = mix(color, vec3(1.0), max(cx, cy) * 0.7);
     }

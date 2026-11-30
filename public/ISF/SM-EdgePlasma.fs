@@ -40,10 +40,14 @@ float fbm(vec2 p) {
 void main() {
     vec2 uv = isf_FragNormCoord;
     float t = TIME * speed;
-    
+
+    // Ultrawide: the plasma band keeps its 16:9 thickness on the side edges and
+    // the tendril noise keeps its 16:9 proportions (x scaled by the aspect
+    // relative to 16:9; unchanged at 16:9).
+    float wideK = ((RENDERSIZE.x / RENDERSIZE.y) / (16.0 / 9.0));
     // Distance to each edge
-    float dLeft = uv.x;
-    float dRight = 1.0 - uv.x;
+    float dLeft = uv.x * wideK;
+    float dRight = (1.0 - uv.x) * wideK;
     float dBottom = uv.y;
     float dTop = 1.0 - uv.y;
     float dEdge = min(min(dLeft, dRight), min(dBottom, dTop));
@@ -55,9 +59,9 @@ void main() {
     } else if (dRight <= dLeft && dRight <= dBottom && dRight <= dTop) {
         edgeCoord = 1.0 - uv.y;
     } else if (dBottom <= dLeft && dBottom <= dRight && dBottom <= dTop) {
-        edgeCoord = 1.0 - uv.x;
+        edgeCoord = (1.0 - uv.x) * wideK;
     } else {
-        edgeCoord = uv.x;
+        edgeCoord = uv.x * wideK;
     }
     
     // Plasma noise along edges
@@ -69,7 +73,7 @@ void main() {
     float plasmaShape = edgeFalloff * plasma * intensity;
     
     // Tendril extensions
-    float tendril = fbm(vec2(uv.x * complexity * 2.0 + t * 0.7, uv.y * complexity * 2.0 - t * 0.5));
+    float tendril = fbm(vec2((0.5 + (uv.x - 0.5) * wideK) * complexity * 2.0 + t * 0.7, uv.y * complexity * 2.0 - t * 0.5));
     float tendrilShape = smoothstep(edgeWidth * 2.0, 0.0, dEdge) * tendril * 0.5;
     
     float combined = plasmaShape + tendrilShape;
@@ -83,7 +87,7 @@ void main() {
     col += vec3(core) * mix(primaryColor.rgb, vec3(1.0), 0.5);
     
     // Corner intensification
-    float cornerDist = min(min(uv.x, 1.0 - uv.x), 1.0) * min(min(uv.y, 1.0 - uv.y), 1.0);
+    float cornerDist = min(min(uv.x, 1.0 - uv.x) * wideK, 1.0) * min(min(uv.y, 1.0 - uv.y), 1.0);
     float cornerBoost = smoothstep(0.05, 0.0, cornerDist) * 0.5;
     col += mix(primaryColor.rgb, secondaryColor.rgb, 0.5) * cornerBoost * intensity;
     

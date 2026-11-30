@@ -21,11 +21,14 @@ void main() {
     vec3 base = vec3(uv.x, uv.y, 0.5);
 
     vec2 g = fract(uv * grid);
-    float lx = min(g.x, 1.0 - g.x);
+    // Vertical lines measured in x are scaled by the aspect relative to 16:9 so
+    // they stay as thin as on a 16:9 frame on ultrawide walls (unchanged at 16:9).
+    float wideK = ((RENDERSIZE.x / RENDERSIZE.y) / (16.0 / 9.0));
+    float lx = min(g.x, 1.0 - g.x) * wideK;
     float ly = min(g.y, 1.0 - g.y);
     float line = 1.0 - smoothstep(lineWidth, lineWidth * 1.6, min(lx, ly));
 
-    float axisX = 1.0 - smoothstep(lineWidth, lineWidth * 1.8, abs(c.x));
+    float axisX = 1.0 - smoothstep(lineWidth, lineWidth * 1.8, abs(c.x) * wideK);
     float axisY = 1.0 - smoothstep(lineWidth, lineWidth * 1.8, abs(c.y));
 
     vec3 color = mix(base, vec3(1.0), line * 0.6);

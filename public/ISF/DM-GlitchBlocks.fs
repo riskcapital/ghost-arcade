@@ -27,9 +27,11 @@ void main() {
 
     float t = floor(TIME * glitchRate);
 
-    // Block grid
-    vec2 blockUV = floor(uv * blockSize) / blockSize;
-    vec2 blockId = floor(uv * blockSize);
+    // Block grid. Blocks keep their 16:9 proportions on wider walls (x scaled
+    // about the centre by the aspect relative to 16:9; unchanged at 16:9).
+    vec2 buv = vec2(0.5 + (uv.x - 0.5) * ((RENDERSIZE.x / RENDERSIZE.y) / (16.0 / 9.0)), uv.y);
+    vec2 blockUV = floor(buv * blockSize) / blockSize;
+    vec2 blockId = floor(buv * blockSize);
 
     // Random values per block per time
     float rnd = hash2(blockId + t);
@@ -49,7 +51,7 @@ void main() {
         // Color channel shift
         if (colorShift > 0.0) {
             float shift = (hash(t + blockId.y) - 0.5) * colorShift * 0.1;
-            vec2 shiftUV = uv + vec2(shift, 0.0);
+            vec2 shiftUV = buv + vec2(shift, 0.0);
             vec2 shiftBlockId = floor(shiftUV * blockSize);
             float shiftRnd = hash2(shiftBlockId + t);
 
