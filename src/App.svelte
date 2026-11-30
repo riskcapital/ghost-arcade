@@ -3071,7 +3071,8 @@
     }
   }
 
-  async function publishPhoneCameraMedia(stream: MediaStream, sessionId: string) {
+  /** A live picture from a paired device: its camera, or (Ghost Arcade Pro) the stage lines it draws. */
+  async function publishPhoneCameraMedia(stream: MediaStream, sessionId: string, name = 'Phone Camera') {
     const video = document.createElement('video');
     video.autoplay = true;
     video.muted = true;
@@ -3088,7 +3089,7 @@
     const existing = get(mediaLibrary).find(item => item.id === PHONE_CAMERA_MEDIA_ID);
     const mediaItem = {
       id: PHONE_CAMERA_MEDIA_ID,
-      name: 'Phone Camera',
+      name,
       src: phoneVisionMediaSrc(sessionId),
       type: 'video' as const,
       videoElement: video,
@@ -3100,7 +3101,7 @@
       ...state,
       status: 'live',
       sessionId,
-      label: 'Phone Camera',
+      label: name,
       error: '',
     }));
     sendPhoneVisionStatus('live');
@@ -3330,6 +3331,10 @@
       lastEffect: null,
     });
 
+    // Ghost Arcade Pro's stage lines come as a named picture, not a camera.
+    const feed = isPhoneVisionRecord(detail.studioFeed) ? detail.studioFeed : null;
+    const feedName = feed?.kind === 'stage-lines' ? 'iPad stage lines' : 'Phone Camera';
+    if (feed?.kind === 'stage-lines') phoneVision.update((st) => ({ ...st, label: feedName }));
     const peer = new RTCPeerConnection();
     phoneVisionPeer = peer;
 
@@ -3346,7 +3351,7 @@
 
     peer.ontrack = (event) => {
       const stream = event.streams[0] || new MediaStream([event.track]);
-      void publishPhoneCameraMedia(stream, sessionId);
+      void publishPhoneCameraMedia(stream, sessionId, feedName);
     };
 
     peer.onconnectionstatechange = () => {

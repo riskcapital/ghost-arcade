@@ -9,6 +9,8 @@ import { PAIRING_RESET_CLOSE_CODE, rememberPairingToken, withPairingToken } from
 import { desktopBrush, type LinkTarget } from './desktopLink';
 import { desktopPoints, linesDiff, strokeSig } from './stageLinesSync';
 import type { PaintDoc, Stroke } from './paint/paintDoc';
+import type { LiveStroke } from './paint/brushRenderer';
+import { feedSourceSrc, LinesFeed, LINES_FEED_NAME, type FeedStatus } from './linesFeed';
 import { CORNERS, diffMessages, readDesktopLayer, type DesktopWarpLayer, type Handle } from './desktopWarp';
 
 export type DeskTool = 'points' | 'warp' | 'curves' | 'mask';
@@ -19,6 +21,8 @@ export type DesktopLayer = { id: string; name: string };
 const SERVER_KEY = 'ghost-arcade_server_url';
 const TARGET_KEY = 'ga-pro-desktop-paint-layer';
 const PINS_KEY = 'ga-pro-desktop-pins';
+const LINES_AS_KEY = 'ga-pro-lines-as';
+const FEED_LAYER_KEY = 'ga-pro-lines-feed-layer';
 /** Pins belong to one mesh of one layer: a resized mesh starts with none. */
 const pinsKey = (l: DesktopWarpLayer) => (l.mesh ? `${l.id}:${l.mesh.rows}x${l.mesh.cols}` : '');
 
@@ -41,6 +45,15 @@ class DesktopLink {
   private watchers = 0;
   private watchTimer: ReturnType<typeof setInterval> | undefined;
   private previewWidth = 640;
+  /**
+   * How stage lines reach the desktop: as strokes on its light-painting layer (editable there), or as
+   * a picture drawn by this iPad (exactly as here: draw-on timing, shader brushes) on any of its layers.
+   */
+  linesAs = $state<'strokes' | 'picture'>('strokes');
+  feedLayer = $state<string | null>(null);
+  feedStatus = $state<FeedStatus>('off');
+  feedError = $state('');
+  private feed: LinesFeed | null = null;
   /** Editing the desktop's mapping: the tool, the picked point and the undo steps, shared by the editor and the side panels. */
   tool = $state<DeskTool>('points');
   point = $state<Handle | null>(null);
@@ -66,6 +79,7 @@ class DesktopLink {
 
   constructor() {
     try { this.target = localStorage.getItem(TARGET_KEY); } catch { /* */ }
+    try { this.linesAs = localStorage.getItem(LINES_AS_KEY) === 'picture' ? 'picture' : 'strokes'; this.feedLayer = localStorage.getItem(FEED_LAYER_KEY); } catch { /* */ }
     try {
       const v = JSON.parse(localStorage.getItem(PINS_KEY) || '{}');
       if (v && typeof v === 'object') for (const [k, list] of Object.entries(v)) if (Array.isArray(list)) this.pins[k] = list.filter((x): x is string => typeof x === 'string' && /^\d{1,2},\d{1,2}$/.test(x)).slice(0, 1024);
@@ -136,6 +150,7 @@ class DesktopLink {
     let msg: { type?: string; layerId?: unknown; project?: { width?: unknown; height?: unknown; selectedLayerId?: unknown; layers?: { id?: unknown; name?: unknown; type?: unknown }[] } };
     try { msg = JSON.parse(data); } catch { return; }
     if (msg.type === 'select_layer' && typeof msg.layerId === 'string') { this.selected = msg.layerId; return; }
+    if (msg.type === 'phone_camera_answer' || msg.type === 'phone_camera_ice' || msg.type === 'phone_vision_status') { void this.feed?.receive(msg as never).catch(() => undefined); return; }
     if (msg.type === 'output_preview_frame') { this.showFrame((msg as { jpeg?: unknown }).jpeg); return; }
     if (msg.type !== 'sync' || !Array.isArray(msg.project?.layers)) return;
     const p = msg.project!;
@@ -256,8 +271,53 @@ class DesktopLink {
     for (const m of diffMessages({ ...mesh, mode: 'corners' }, mesh)) this.send(m);
   }
 
-  /** Strokes go out only while linked, streaming on, and a layer chosen. */
-  get painting() { return this.state === 'linked' && this.stream && !!this.target; }
+  /** Strokes go out only while linked, streaming on, sending strokes (not the picture), and a layer chosen. */
+  get painting() { return this.state === 'linked' && this.stream && this.linesAs === 'strokes' && !!this.target; }
+
+  setLinesAs(v: 'strokes' | 'picture') {
+    this.linesAs = v;
+    try { localStorage.setItem(LINES_AS_KEY, v); } catch { /* */ }
+  }
+  setFeedLayer(id: string | null) {
+    this.feedLayer = id;
+    try { if (id) localStorage.setItem(FEED_LAYER_KEY, id); else localStorage.removeItem(FEED_LAYER_KEY); } catch { /* */ }
+    this.placeFeed();
+  }
+  /** Start sending the lines as a picture (once; later calls only update the painting and tempo). */
+  async startLinesFeed(doc: PaintDoc | null, bpm: number) {
+    if (this.feed) { this.feed.doc = doc; this.feed.bpm = bpm; return; }
+    if (this.state !== 'linked') return;
+    try {
+      const feed = new LinesFeed((m) => this.send(m), doc, bpm, (st, err) => {
+        if (this.feed !== feed) return;
+        this.feedStatus = st;
+        this.feedError = err ?? '';
+        if (st === 'live') this.placeFeed();
+      });
+      this.feed = feed;
+      this.feedStatus = 'connecting';
+      this.feedError = '';
+      await feed.start();
+    } catch (e) {
+      this.feed?.stop(false);
+      this.feed = null;
+      this.feedStatus = 'failed';
+      this.feedError = e instanceof Error ? e.message : 'The picture could not start.';
+    }
+  }
+  stopLinesFeed() {
+    this.feed?.stop(this.state === 'linked');
+    this.feed = null;
+    this.feedStatus = 'off';
+  }
+  /** The painting changed (or a stroke is being drawn): the picture follows at once. */
+  feedDoc(doc: PaintDoc) { if (this.feed) this.feed.doc = doc; }
+  feedLive(live: LiveStroke | null) { if (this.feed) this.feed.live = live; }
+  /** Put the live picture on the chosen desktop layer. */
+  private placeFeed() {
+    if (!this.feed || this.feedStatus !== 'live' || !this.feedLayer) return;
+    this.send({ type: 'set_layer_source', layerId: this.feedLayer, sourceType: 'video', sourceSrc: feedSourceSrc(this.feed.sessionId), sourceName: LINES_FEED_NAME });
+  }
 
   /** `live`: the iPad's stroke (its id goes to the desktop, so Undo there can find it). */
   strokeStart(brush: Record<string, unknown>, live?: Pick<Stroke, 'id' | 'brush' | 'color' | 'size' | 'opacity'>) {
@@ -361,6 +421,9 @@ class DesktopLink {
 
   close(forget = true) {
     clearTimeout(this.retry);
+    this.feed?.stop(false);
+    this.feed = null;
+    this.feedStatus = 'off';
     if (forget) this.last = null;
     const ws = this.ws;
     this.ws = null;

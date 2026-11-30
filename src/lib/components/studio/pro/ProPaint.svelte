@@ -21,7 +21,7 @@
 
   /** `lines`: the show's stage lines (one painting over the whole output), opened straight from Map; `onsaved` after every save, so the projector follows. */
   /** `onlive`: every stroke as it is drawn (start, each sample, end) and the hovering Pencil, painting coordinates 0..1 (the Desktop Link streams them). */
-  type PaintLive = { kind: 'start'; stroke: Stroke; width: number } | { kind: 'point'; x: number; y: number; p: number; t: number } | { kind: 'end' } | { kind: 'hover'; x: number; y: number };
+  type PaintLive = { kind: 'start'; stroke: Stroke; layerId: string; width: number } | { kind: 'point'; x: number; y: number; p: number; t: number } | { kind: 'end' } | { kind: 'hover'; x: number; y: number };
   let { bpm = 120, onclose, onuse, onsaved, onlive, ondoc, initial = null, lines = false }: { bpm?: number; onclose: () => void; onuse?: (doc: PaintDoc) => void; onsaved?: (doc: PaintDoc) => void; onlive?: (e: PaintLive) => void; ondoc?: (prev: PaintDoc, next: PaintDoc) => void; initial?: PaintDoc | null; lines?: boolean } = $props();
 
   // ── Paintings on this iPad ─────────────────────────────────────────────────────────────────
@@ -441,7 +441,7 @@
     live = { layerId: layer.id, stroke: { id: paintId('stroke'), brush: brushId, color: [...color], size, opacity, samples: [sampleOf(e, strokeT0)], anim, beats, seed: Math.floor(Math.random() * 1e6), ...(sym ? { sym } : {}), ...(tunes[brushId] ? { tune: { ...tunes[brushId] } } : {}), ...(layer.alphaLock ? { atop: true } : {}) } };
     snapped = null;
     tray = null;
-    if (onlive && live) { onlive({ kind: 'start', stroke: live.stroke, width: doc.width }); const s0 = live.stroke.samples[0]; onlive({ kind: 'point', x: s0.x, y: s0.y, p: s0.p, t: s0.t }); }
+    if (onlive && live) { onlive({ kind: 'start', stroke: live.stroke, layerId: live.layerId, width: doc.width }); const s0 = live.stroke.samples[0]; onlive({ kind: 'point', x: s0.x, y: s0.y, p: s0.p, t: s0.t }); }
   }
   /** Held still for a moment: the stroke becomes a straight line or an ellipse, when it is near one. */
   function armHold(e: PointerEvent) {

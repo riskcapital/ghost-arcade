@@ -9,7 +9,7 @@
   import './proShow.css';
   import '../mapping/mappingPanel.css';
   import '../../../mobile/studio/touchSliders.css';
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import Icon from '../StudioIcon.svelte';
   import MapIcon from '../mapping/MapIcon.svelte';
   import InfoTip from '../ui/InfoTip.svelte';
@@ -42,7 +42,7 @@
   import ProDesktopLink from './ProDesktopLink.svelte';
   import ProDesktopMap from './ProDesktopMap.svelte';
   import { newStageLines, surfaceGuide } from '../../../mobile/studio/pro/paint/stageLines';
-  import type { PaintDoc } from '../../../mobile/studio/pro/paint/paintDoc';
+  import type { PaintDoc, Stroke } from '../../../mobile/studio/pro/paint/paintDoc';
   import { pencilSwitch, type CanvasTool } from '../../../mobile/studio/pro/proPencil';
   import { samplePackage } from '../../../ipadShow/sampleShow';
   import { touchSliders } from '../../../mobile/studio/touchSliders';
@@ -98,12 +98,23 @@
   let deskMap = $state(false);
   $effect(() => { if (desktopLink.state === 'off' || view !== 'map') deskMap = false; });
   /** Stage lines also go to the desktop's light-painting layer while linked (with pressure). */
-  function linesLive(e: { kind: 'start'; stroke: { id: string; brush: string; color: [number, number, number]; size: number; opacity: number }; width: number } | { kind: 'point'; x: number; y: number; p: number; t: number } | { kind: 'end' } | { kind: 'hover'; x: number; y: number }) {
-    if (e.kind === 'start') { if (streamsToDesktop(e.stroke.brush)) desktopLink.strokeStart(desktopBrush(e.stroke, e.width), e.stroke); }
+  function linesLive(e: { kind: 'start'; stroke: Stroke; layerId: string; width: number } | { kind: 'point'; x: number; y: number; p: number; t: number } | { kind: 'end' } | { kind: 'hover'; x: number; y: number }) {
+    if (e.kind === 'start') { if (streamsToDesktop(e.stroke.brush)) desktopLink.strokeStart(desktopBrush(e.stroke, e.width), e.stroke); desktopLink.feedLive({ layerId: e.layerId, stroke: e.stroke }); }
     else if (e.kind === 'point') desktopLink.strokePoint(e.x, e.y, e.p, e.t);
     else if (e.kind === 'end') desktopLink.strokeEnd();
     else desktopLink.hover(e.x, e.y);
   }
+  function linesDoc(prev: PaintDoc, next: PaintDoc) {
+    desktopLink.linesChanged(prev, next);
+    desktopLink.feedDoc(next);
+    desktopLink.feedLive(null);
+  }
+  // Stage lines as a picture on the desktop: sent while linked with Picture chosen and the show has lines.
+  $effect(() => {
+    const id = s.show.lines?.paintingId, bpm = s.show.bpm;
+    if (desktopLink.state === 'linked' && desktopLink.linesAs === 'picture' && id) untrack(() => void loadPainting(id).then((d) => desktopLink.startLinesFeed(d, bpm)));
+    else untrack(() => desktopLink.stopLinesFeed());
+  });
   /** Stage lines: open the show's lines painting (made the first time) over a fresh guide of the surfaces. */
   async function openLines() {
     const w = s.mapBasis.width, h = s.mapBasis.height;
@@ -506,7 +517,7 @@
   {#if s.clean}<button class="pro-exit-clean" onclick={a.exitClean}>Return to the workspace</button>{/if}
 </div>
 
-{#if paintOpen}<ProPaint bpm={s.show.bpm} initial={paintInitial} lines={paintLines} onsaved={(doc) => a.paintingSaved(doc.id)} onlive={paintLines ? linesLive : undefined} ondoc={paintLines ? (prev, next) => desktopLink.linesChanged(prev, next) : undefined} onclose={() => { paintOpen = false; paintInitial = null; paintLines = false; }} onuse={(doc) => { a.usePainting(doc); paintOpen = false; setView('map'); }} />{/if}
+{#if paintOpen}<ProPaint bpm={s.show.bpm} initial={paintInitial} lines={paintLines} onsaved={(doc) => a.paintingSaved(doc.id)} onlive={paintLines ? linesLive : undefined} ondoc={paintLines ? linesDoc : undefined} onclose={() => { paintOpen = false; paintInitial = null; paintLines = false; }} onuse={(doc) => { a.usePainting(doc); paintOpen = false; setView('map'); }} />{/if}
 {#if ss.opening}<ProShowOpen tier={s.tier} chip={s.chip} onopened={() => setView('show')} />{/if}
 {#if menu}<ProMenu x={menu.x} y={menu.y} title={menu.title} items={menu.items} onpick={menu.run} onclose={() => (menu = null)} />{/if}
 {#if shortcutsOpen}<ProShortcuts onclose={() => { shortcutsOpen = false; heldOpen = false; }} />{/if}
