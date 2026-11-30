@@ -90,6 +90,8 @@
   import { shaderLibrary } from '../stores/shaderLibrary';
   import { videoLibrary } from '../stores/videoLibrary';
   import { NATIVE_ENGINE_ONLY, settings } from '../stores/settings';
+  import { stageRenderSize, screensActive } from '../outputs/stageRenderSize';
+  import { previewAspect } from '../outputs/previewAspect';
   import { startRecording as startRec, formatRecordingDuration, type RecorderHandle } from '../recording/recorder';
   import RecordingSourcePicker from './RecordingSourcePicker.svelte';
   import { showLoading } from '../stores/loading';
@@ -665,6 +667,16 @@
     return active;
   })();
 
+  // The program and deck monitors take the shape of the composition's
+  // output: the project canvas, or the master canvas when Screens show the
+  // picture at another shape (a 3840x1080 wall is a 32:9 monitor).
+  $: outputAspect = previewAspect(stageRenderSize({
+    projectWidth: $project.width,
+    projectHeight: $project.height,
+    masterWidth: $settings.output?.masterCanvasWidth,
+    masterHeight: $settings.output?.masterCanvasHeight,
+    screensActive: screensActive($settings.output?.slices),
+  }));
   $: deckMonitorsVisible = nativeEngineActive
     && $vjClipLauncher.isOpen
     && $vjClipLauncher.crossfaderEnabled
@@ -5256,7 +5268,7 @@
         </div>
 
         <!-- CENTER: Preview 16:9 (+ stacked deck confidence monitors in split-deck mode) -->
-        <div class="preview-wrapper" class:ab-monitoring={deckMonitorsVisible} bind:this={previewWrapperEl}>
+        <div class="preview-wrapper" class:ab-monitoring={deckMonitorsVisible} style:--vj-out-aspect={outputAspect} bind:this={previewWrapperEl}>
           <VJFluxPanel wrapperEl={previewWrapperEl} previewEl={previewContainerEl} reversed={!!$settings.ui.vjLayoutReversed} layoutKey={`${abDeckCentre}:${deckMonitorsVisible}`} />
           <div class="preview-layout" style:--ab-cx-measured={abDeckCentre === null ? null : `${abDeckCentre}px`}>
             <div class="preview-container program-preview" class:native-hole={nativePreviewActive} bind:this={previewContainerEl}>
@@ -8979,13 +8991,16 @@
 
   .preview-container {
     position: absolute;
-    top: 0;
-    bottom: 0;
+    top: 50%;
     left: calc(50% + ((var(--vj-media-tray-center-offset) - var(--vj-effects-center-offset)) / 2));
-    transform: translateX(-50%);
-    height: 100%;
-    aspect-ratio: 16 / 9;
+    transform: translate(-50%, -50%);
+    /* The output's shape, letterboxed: as wide as fits the height, or as
+       tall as fits the width for a wide wall. */
+    aspect-ratio: var(--vj-out-aspect, 1.7778);
+    width: min(100cqw, calc(100cqh * var(--vj-out-aspect, 1.7778)));
+    height: auto;
     max-width: 100%;
+    max-height: 100%;
     background: #000;
     border: 2px solid var(--ga-line-2, rgba(245, 236, 222, 0.13));
     border-radius: 4px;
@@ -8998,6 +9013,7 @@
   .preview-layout {
     position: absolute;
     inset: 0;
+    container-type: size;
   }
 
   /* A/B monitoring: the program stays centred over the decks below (the
@@ -9011,10 +9027,10 @@
     min-width: 0;
     --ab-cx: var(--ab-cx-measured, calc(50cqw + ((var(--vj-media-tray-center-offset) - var(--vj-effects-center-offset)) / 2)));
     /* 178px = the narrowest Flux panel (170) and its gap. */
-    --ab-pw: min(calc(100cqh * 16 / 9), calc(100cqw - var(--ab-cx) - 3px), calc((var(--ab-cx) - 178px) * 2));
+    --ab-pw: min(calc(100cqh * var(--vj-out-aspect, 1.7778)), calc(100cqw - var(--ab-cx) - 3px), calc((var(--ab-cx) - 178px) * 2));
   }
   .vj-preview-section.reversed .preview-wrapper.ab-monitoring .preview-layout {
-    --ab-pw: min(calc(100cqh * 16 / 9), calc(var(--ab-cx) - 3px), calc((100cqw - var(--ab-cx) - 178px) * 2));
+    --ab-pw: min(calc(100cqh * var(--vj-out-aspect, 1.7778)), calc(var(--ab-cx) - 3px), calc((100cqw - var(--ab-cx) - 178px) * 2));
   }
 
   .preview-wrapper.ab-monitoring .program-preview {
@@ -9023,7 +9039,7 @@
     bottom: auto;
     left: var(--ab-cx);
     transform: translate(-50%, -50%);
-    aspect-ratio: 16 / 9;
+    aspect-ratio: var(--vj-out-aspect, 1.7778);
     width: var(--ab-pw);
     height: auto;
     max-width: none;
@@ -9035,7 +9051,8 @@
     top: 50%;
     left: calc(var(--ab-cx) + var(--ab-pw) / 2 + 10px);
     transform: translateY(-50%);
-    width: calc(var(--ab-pw) / 2 - 7.12px);
+    /* Two monitors and the 8px gap as tall as the program (previewAspect.ts deckMonitorWidth). */
+    width: calc(var(--ab-pw) / 2 - 4px * var(--vj-out-aspect, 1.7778));
     min-width: 0;
     display: flex;
     flex-direction: column;
@@ -9043,12 +9060,12 @@
     gap: 8px;
   }
   .vj-preview-section.reversed .deck-preview-stack {
-    left: calc(var(--ab-cx) - var(--ab-pw) / 2 - 10px - (var(--ab-pw) / 2 - 7.12px));
+    left: calc(var(--ab-cx) - var(--ab-pw) / 2 - 10px - (var(--ab-pw) / 2 - 4px * var(--vj-out-aspect, 1.7778)));
   }
 
   .deck-preview-container {
     position: relative;
-    aspect-ratio: 16 / 9;
+    aspect-ratio: var(--vj-out-aspect, 1.7778);
     min-height: 0;
     overflow: hidden;
     background: #000;
