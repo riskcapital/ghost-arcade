@@ -74,6 +74,25 @@ pub(super) fn find(id: &str) -> Option<&'static CoreShader> {
 mod tests {
     use super::*;
 
+    /// Pure black stays exact 0 (colour and alpha) through the finish: the
+    /// one-step output dither is gated off at black in both composites.
+    #[test]
+    fn output_dither_leaves_black_exactly_black() {
+        for (name, src) in [("post.wgsl", POST_SRC), ("av2_finish.wgsl", FINISH_SRC)] {
+            let dithers = src.lines().filter(|line| line.contains("P.finish.y / 255.0")).collect::<Vec<_>>();
+            assert!(!dithers.is_empty(), "{name}: dither line");
+            for line in dithers {
+                assert!(line.contains("dither_gate(ldr)"), "{name}: ungated dither: {line}");
+            }
+        }
+        assert!(POST_SRC.contains("smoothstep(0.002, 0.015, max(max(ldr.r, ldr.g), ldr.b))"));
+        // The gate's curve: none at black, all of it a few steps up.
+        let gate = |x: f32| { let t = ((x - 0.002) / (0.015 - 0.002)).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) };
+        assert_eq!(gate(0.0), 0.0);
+        assert_eq!(gate(0.0015), 0.0);
+        assert_eq!(gate(0.02), 1.0);
+    }
+
     #[test]
     fn every_second_set_shader_parses_and_validates() {
         for shader in all() {
