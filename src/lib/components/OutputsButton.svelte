@@ -189,7 +189,11 @@
 
     <div class="eyebrow">Screens</div>
     {#if $screens.length === 0}
-      <p class="empty">No rig set up. Go Live opens the main output{outputCount ? ' on the external display' : ''}.</p>
+      {#if outputCount}
+        <p class="empty">No rig set up. Go Live opens the main output on the external display.</p>
+      {:else}
+        <p class="empty">No rig set up. Go Live opens the main output.</p>
+      {/if}
     {:else}
       {#each $screens as s (s.id)}
         {@const chip = screenChip(s, ctx)}
