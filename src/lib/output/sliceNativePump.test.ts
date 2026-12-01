@@ -7,8 +7,8 @@ import { expect, it, vi } from 'vitest';
 // of copying and presenting every frame on the Electron main thread.
 const main = readFileSync('electron/main.js', 'utf8');
 const pump = main.slice(main.indexOf('function windowsNativeMonitorPump'), main.indexOf('const deckMonitorAttachedNames'));
-const restackStart = main.indexOf('function restackDisplacedMonitors');
-const restack = main.slice(restackStart, main.indexOf('\n}\n', restackStart) + 3);
+// The helper the pump calls, up to its closing brace (CRLF on a Windows checkout).
+const restack = main.match(/function restackDisplacedMonitors[\s\S]*?\r?\n\}\r?\n/)?.[0] ?? '';
 
 function harness(nativePump: boolean, displacedRestack = false) {
   const ticks: Array<() => Promise<void>> = [];
