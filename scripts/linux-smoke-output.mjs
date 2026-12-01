@@ -80,13 +80,16 @@ const outputStatus = async (c) => {
 const OUTPUT_TITLE = '^Ghost Arcade Native Output$';
 
 export const stepOutputAndQuit = {
-  id: 'h', title: 'Output Window opens, fullscreen toggles, the app quits cleanly',
+  id: 'h', title: 'Outputs opens the output full-screen and closes it, the app quits cleanly',
   async run(t) {
     const { c } = t;
     // Back to mapping through the VJ header's half of the Mapping | VJ switch.
     const toMapping = el.byTitle('Switch to mapping (stops the live output)');
     if (await c.exists(toMapping)) { await c.clickElement(toMapping); await sleep(1500); }
-    await c.clickElement(el.byTitle('Open Output Window'));
+    // The top bar's Outputs button. With no rig it opens the single main
+    // output full-screen (it replaced Output Window + Fullscreen), and
+    // pressed again it closes every output.
+    await c.clickElement(el.byTitle('Open every output'));
     let out = null;
     const deadline = Date.now() + 60000;
     while (Date.now() < deadline) {
@@ -94,56 +97,46 @@ export const stepOutputAndQuit = {
       if (out.attached && out.presented > 0) break;
       await sleep(1000);
     }
-    t.check('Output Window is attached to the core', out.attached && out.ready, JSON.stringify(out));
+    t.check('the output is attached to the core', out.attached && out.ready, JSON.stringify(out));
     const later = (await sleep(3000), await outputStatus(c));
     t.number('outputPresent', `${out.presented} -> ${later.presented} frames presented in 3 s (last result ${later.last})`);
     if (t.isLinux) {
-      t.check('core presents frames into the Output Window', later.presented > out.presented, `${out.presented} -> ${later.presented}, last ${later.last} ${later.error || ''}`);
-      const id = findWindows(OUTPUT_TITLE).map((entry) => windowInfo(entry)).find((info) => info?.viewable && info.width > 100);
-      t.number('x11OutputWindow', id ? `${id.id} ${id.width}x${id.height}+${id.x}+${id.y}` : 'not found');
-      t.check('Output Window is on the X display', !!id, 'no viewable "Ghost Arcade Native Output" window');
-      const root = rootScreenshot(path.join(t.outDir, 'h-x11-output-window.png'));
-      if (id && root) {
-        const shown = stats(root, { x: id.x, y: id.y, width: id.width, height: id.height });
-        t.number('x11OutputPicture', `meanLuma=${shown.meanLuma} nonBlack=${shown.nonBlackFraction}`);
-        t.check('Output Window shows the picture on the display', shown.nonBlackFraction > 0.02, JSON.stringify(shown));
-      }
-      // Opening the fullscreen output waits on the core between frames: 23 s
-      // on a runner at 0.7 fps. Pressing Fullscreen again before it is up
-      // would open it a second time instead of leaving.
-      await c.clickElement(el.button('Fullscreen'));
+      t.check('core presents frames into the output', later.presented > out.presented, `${out.presented} -> ${later.presented}, last ${later.last} ${later.error || ''}`);
+      // Going full-screen waits on the core between frames: 23 s on a
+      // runner at 0.7 fps.
       const size = rootSize();
       const fullBy = Date.now() + 60000;
       let full = null;
       while (Date.now() < fullBy) {
-        await sleep(500);
         full = findWindows(OUTPUT_TITLE).map((entry) => ({ ...windowInfo(entry), state: windowState(entry) })).find((info) => info?.viewable && info.width === size?.width && info.height === size?.height) || null;
         if (full) break;
+        await sleep(500);
       }
       t.number('x11Fullscreen', full ? `${full.width}x${full.height}+${full.x}+${full.y} ${full.state}` : `no window at ${size?.width}x${size?.height}`);
-      t.check('Fullscreen makes the output cover the display', !!full, full ? '' : JSON.stringify(findWindows(OUTPUT_TITLE).map((entry) => windowInfo(entry))));
+      t.check('the output covers the display', !!full, full ? '' : JSON.stringify(findWindows(OUTPUT_TITLE).map((entry) => windowInfo(entry))));
+      const root = rootScreenshot(path.join(t.outDir, 'h-x11-fullscreen.png'));
+      if (full && root) {
+        const shown = stats(root, { x: full.x, y: full.y, width: full.width, height: full.height });
+        t.number('x11OutputPicture', `meanLuma=${shown.meanLuma} nonBlack=${shown.nonBlackFraction}`);
+        t.check('the output shows the picture on the display', shown.nonBlackFraction > 0.02, JSON.stringify(shown));
+      }
       const fullOut = await outputStatus(c);
       let fullLater = fullOut;
       const presentBy = Date.now() + 15000;
       while (Date.now() < presentBy && fullLater.presented <= fullOut.presented) { await sleep(1000); fullLater = await outputStatus(c); }
       t.check('frames keep being presented in fullscreen', fullLater.presented > fullOut.presented, `${fullOut.presented} -> ${fullLater.presented}`);
-      rootScreenshot(path.join(t.outDir, 'h-x11-fullscreen.png'));
     } else {
       t.note(`presented ${out.presented} -> ${later.presented}; another window may cover the output on this desktop, so presentation is not asserted here`);
-      await c.clickElement(el.button('Fullscreen'));
-      await sleep(2500);
-      t.check('output stays attached in fullscreen', (await outputStatus(c)).attached);
     }
-    // In the native build the Fullscreen button, pressed again, closes the output.
     // Detaching waits for the core between frames: after the earlier steps a
     // software adapter takes 20-50 s, so allow two minutes.
-    await c.clickElement(el.button('Fullscreen'));
+    await c.clickElement(el.byTitle('Close every output'));
     const leaving = Date.now();
     let closed = false;
     let last = null;
     while (!closed && Date.now() - leaving < 120000) { await sleep(500); last = await outputStatus(c); closed = !last.attached; }
     t.number('outputClose', closed ? `${round((Date.now() - leaving) / 1000, 1)} s` : 'still attached after 120 s');
-    t.check('leaving fullscreen closes the output', closed, closed ? '' : JSON.stringify(last));
+    t.check('Close every output closes it', closed, closed ? '' : JSON.stringify(last));
 
     if (t.args.attach || t.args.keepOpen) { t.skip('quit: attached to an app this run did not start'); return; }
     const before = t.descendants();
