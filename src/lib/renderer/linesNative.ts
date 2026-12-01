@@ -13,6 +13,16 @@ export const LINES_NATIVE_SHADER_ID = 'lines/render-v2';
 // uniform buffer may bind.
 export const LINES_MAX_ELEMENTS = 32;
 export const LINES_ELEMENT_VEC4S = 10;
+
+/**
+ * Whether a line's corners join sharp (mitred, bevelled when very acute)
+ * rather than round. A point-click line set to Sharp or Chamfer; Rounded
+ * and freehand lines keep round joins. (The corner geometry itself, the arc
+ * or the cut, is made on the points: lines/geometry.ts.)
+ */
+export function lineHasSharpJoins(element: { shape: { type: string; cornerStyle?: string } }): boolean {
+  return element.shape.type === 'pointClick' && (element.shape.cornerStyle ?? 'sharp') !== 'rounded';
+}
 export const LINES_MAX_POINTS = 2048;
 const HEADER_VEC4S = 7;
 const POINTS_OFFSET_VEC4 = HEADER_VEC4S + LINES_MAX_ELEMENTS * LINES_ELEMENT_VEC4S;
@@ -334,7 +344,8 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
     data[e + 32] = motionMode;
     data[e + 33] = Math.max(0, Math.min(1, finite(motion.amount, 0.5)));
     data[e + 34] = Math.max(0, Math.min(4, finite(motion.speed, 1)));
-    data[e + 35] = 0;
+    // Sharp corners (and Chamfer's cut corners) join mitred, not round.
+    data[e + 35] = lineHasSharpJoins(element) ? 1 : 0;
     // e9: Light Up position (set below, once every centre is known), seed,
     // and the draw animation's head feather and taper.
     data[e + 37] = lineSeed(String(element.id ?? index));
@@ -679,6 +690,7 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
     let point_start = i32(floor(e0.z + 0.5));
     let point_count = i32(floor(e0.w + 0.5));
     let closed = e6.y > 0.5;
+    let sharp_joins = e8.w > 0.5;
     let total_len = max(1.0, e6.z);
     if (point_count < 2) { continue; }
 
@@ -697,14 +709,50 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
       let b = pb.xy;
       let ab = b - a;
       let seg_len = max(length(ab), 0.0001);
-      let h = clamp(dot(q - a, ab) / (seg_len * seg_len), 0.0, 1.0);
-      let d = length(q - a - ab * h);
+      let h_raw = dot(q - a, ab) / (seg_len * seg_len);
+      let h = clamp(h_raw, 0.0, 1.0);
+      var d = length(q - a - ab * h);
+      if (sharp_joins) {
+        // Flat ends where segments meet (the join below fills the corner);
+        // round ends only at an open line's own two ends.
+        let start_joint = closed || j > 0;
+        let end_joint = closed || j < seg_count - 1;
+        if ((h_raw < 0.0 && start_joint) || (h_raw > 1.0 && end_joint)) { d = 1e9; }
+      }
       if (d < best_d) {
         best_d = d;
         var seg_end_cum = pb.z;
         if (j == point_count - 1) { seg_end_cum = total_len; }
         best_s = pa.z + h * (seg_end_cum - pa.z + select(0.0, seg_len, seg_end_cum < pa.z));
         if (j == point_count - 1) { best_s = pa.z + h * seg_len; }
+      }
+    }
+
+    if (sharp_joins) {
+      // Mitred corners: the outer wedge between the two segments, out to the
+      // point where their outer edges meet, cut flat (bevel) beyond four half
+      // widths so a very acute corner does not spike.
+      let half_join = width * 0.5;
+      let joints = select(point_count - 2, point_count, closed);
+      for (var k = 0; k < ${LINES_MAX_POINTS}; k = k + 1) {
+        if (k >= joints) { break; }
+        var vi = k + 1;
+        if (closed) { vi = k; }
+        let iv = point_start + vi;
+        var ip = iv - 1;
+        if (vi == 0) { ip = point_start + point_count - 1; }
+        var inx = iv + 1;
+        if (vi == point_count - 1) { inx = point_start; }
+        let corner = lines.points[iv].xy;
+        let u = normalize(corner - lines.points[ip].xy + vec2<f32>(1e-6, 0.0));
+        let v = normalize(lines.points[inx].xy - corner + vec2<f32>(1e-6, 0.0));
+        let r = q - corner;
+        if (dot(r, u) >= 0.0 && dot(r, v) <= 0.0) {
+          let perp = max(abs(u.x * r.y - u.y * r.x), abs(v.x * r.y - v.y * r.x));
+          let bis = normalize(u - v + vec2<f32>(1e-6, 0.0));
+          let dj = max(perp, dot(r, bis) - 3.0 * half_join);
+          if (dj < best_d) { best_d = dj; best_s = lines.points[iv].z; }
+        }
       }
     }
 

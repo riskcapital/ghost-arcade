@@ -500,8 +500,8 @@
           </div>
 
           <!-- Type-specific controls -->
-          <!-- Solid lines always draw with round caps and joins (both
-               renderers); there are no cap/join choices to offer. -->
+          <!-- Line ends are always round; how corners join follows Corner
+               style above (Sharp and Chamfer mitre, Rounded is round). -->
           {#if selectedEl.stroke.type === 'dashed'}
             <div class="sec-label">Dash Options</div>
             <div class="control-row">
