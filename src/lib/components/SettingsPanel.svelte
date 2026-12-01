@@ -9,7 +9,9 @@
    * resolveSection(), so ids from before the reorganisation still land.
    */
   import { onMount, tick } from 'svelte';
-  import { isMac } from '$lib/bridge';
+  import { isLinux, isMac } from '$lib/bridge';
+  // The Kinect helper ships on macOS and Windows; Linux follows.
+  const hasKinect = !isLinux;
   import './settings/settings.css';
   import SettingsIcon from './settings/SettingsIcon.svelte';
   import {
@@ -46,13 +48,13 @@
 
   let { isOpen = false, onClose = () => {} }: { isOpen?: boolean; onClose?: () => void } = $props();
 
-  const SIDEBAR = visibleGroups(isMac);
+  const SIDEBAR = visibleGroups(hasKinect);
   const STORAGE_KEY = 'ghostarcade-settings-section';
   const appVersion: string = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '?';
 
   function initialSection(): SectionId {
     try {
-      return resolveSection(localStorage.getItem(STORAGE_KEY), isMac)?.section ?? DEFAULT_SECTION;
+      return resolveSection(localStorage.getItem(STORAGE_KEY), hasKinect)?.section ?? DEFAULT_SECTION;
     } catch {
       return DEFAULT_SECTION;
     }
@@ -63,7 +65,7 @@
   let automationTab = $state<AutomationTab>('schedule');
   let contentEl = $state<HTMLElement | null>(null);
 
-  const current = $derived(findSection(selectedSection, isMac) ?? findSection(DEFAULT_SECTION)!);
+  const current = $derived(findSection(selectedSection, hasKinect) ?? findSection(DEFAULT_SECTION)!);
   const scope = $derived(SCOPE_LABELS[scopeFor(current, selectedSection === 'automation:schedule' ? automationTab : null)]);
 
   $effect(() => {
@@ -81,7 +83,7 @@
   }
 
   function goTo(raw: string | null | undefined): boolean {
-    const target = resolveSection(raw, isMac);
+    const target = resolveSection(raw, hasKinect);
     if (!target) return false;
     void go(target);
     return true;
@@ -163,7 +165,7 @@
   let searchEl = $state<HTMLInputElement | null>(null);
   let query = $state('');
   let activeResult = $state(0);
-  const results = $derived<SearchResult[]>(query.trim() ? searchSettings(query, isMac) : []);
+  const results = $derived<SearchResult[]>(query.trim() ? searchSettings(query, hasKinect) : []);
   const searchOpen = $derived(query.trim().length > 0);
 
   function pick(result: SearchResult) {

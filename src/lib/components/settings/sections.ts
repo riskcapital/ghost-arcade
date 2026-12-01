@@ -42,8 +42,8 @@ export interface SettingsSection {
   /** One sentence under the title. */
   subtitle: string;
   scope: SettingsScope;
-  /** Only on macOS. */
-  macOnly?: boolean;
+  /** Only where the Kinect helper ships (macOS and Windows, not Linux yet). */
+  kinectOnly?: boolean;
 }
 
 export interface SettingsGroup {
@@ -80,7 +80,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
       subtitle: 'Computer keys as dedicated controls.' },
     { id: 'controls:mediapipe', label: 'Camera & Body', icon: 'scan-face', scope: 'mixed',
       subtitle: 'A webcam as a control input: hands, face, body and gestures.' },
-    { id: 'controls:kinect', label: 'Kinect', icon: 'person-standing', scope: 'mixed', macOnly: true,
+    { id: 'controls:kinect', label: 'Kinect', icon: 'person-standing', scope: 'mixed', kinectOnly: true,
       subtitle: 'A Kinect depth camera as a control input, with air zones.' },
   ]},
   { id: 'lighting', label: 'Lighting & Stage', sections: [
@@ -108,16 +108,16 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
 export const DEFAULT_SECTION: SectionId = 'general:appearance';
 
 /** The groups with sections this platform cannot use left out. */
-export function visibleGroups(isMac: boolean): SettingsGroup[] {
-  return SETTINGS_GROUPS.map((g) => ({ ...g, sections: g.sections.filter((s) => isMac || !s.macOnly) }));
+export function visibleGroups(hasKinect: boolean): SettingsGroup[] {
+  return SETTINGS_GROUPS.map((g) => ({ ...g, sections: g.sections.filter((s) => hasKinect || !s.kinectOnly) }));
 }
 
-export function allSections(isMac = true): SettingsSection[] {
-  return visibleGroups(isMac).flatMap((g) => g.sections);
+export function allSections(hasKinect = true): SettingsSection[] {
+  return visibleGroups(hasKinect).flatMap((g) => g.sections);
 }
 
-export function findSection(id: string, isMac = true): SettingsSection | null {
-  return allSections(isMac).find((s) => s.id === id) ?? null;
+export function findSection(id: string, hasKinect = true): SettingsSection | null {
+  return allSections(hasKinect).find((s) => s.id === id) ?? null;
 }
 
 export function groupOf(id: SectionId): SettingsGroup | null {
@@ -197,15 +197,15 @@ export const SECTION_ALIASES: Record<string, SectionTarget> = {
  * ignored. Null for anything unknown, and for a section this platform does
  * not have (Kinect off macOS).
  */
-export function resolveSection(raw: string | null | undefined, isMac = true): SectionTarget | null {
+export function resolveSection(raw: string | null | undefined, hasKinect = true): SectionTarget | null {
   if (typeof raw !== 'string') return null;
   const id = raw.trim().replace(/^#/, '');
   if (!id) return null;
-  const direct = findSection(id, isMac);
+  const direct = findSection(id, hasKinect);
   if (direct) return { section: direct.id };
   const alias = SECTION_ALIASES[id];
   if (!alias) return null;
-  if (!findSection(alias.section, isMac)) return null;
+  if (!findSection(alias.section, hasKinect)) return null;
   return { ...alias };
 }
 

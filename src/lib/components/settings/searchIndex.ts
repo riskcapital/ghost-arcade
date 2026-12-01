@@ -137,11 +137,11 @@ export function scoreEntry(entry: SearchEntry, query: string, sectionLabel = '')
   return total;
 }
 
-/** Matching settings, best first. `isMac` leaves out sections this platform lacks. */
-export function searchSettings(query: string, isMac = true, limit = 12): SearchResult[] {
+/** Matching settings, best first. `hasKinect` false leaves out the Kinect section (Linux). */
+export function searchSettings(query: string, hasKinect = true, limit = 12): SearchResult[] {
   const results: SearchResult[] = [];
   for (const entry of SETTINGS_SEARCH_INDEX) {
-    const section = findSection(entry.section, isMac);
+    const section = findSection(entry.section, hasKinect);
     if (!section) continue;
     const score = scoreEntry(entry, query, section.label);
     if (!score) continue;
