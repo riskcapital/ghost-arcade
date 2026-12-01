@@ -18,6 +18,7 @@
   import FluxPad from './studio/FluxPad.svelte';
   import { FLUX_BLENDS, FLUX_MODULES, type FluxState } from '../mobile/studio/flux';
   import { deskFlux } from '../stores/deskFlux';
+  import { vjFluxWidth, FLUX_DEFAULT_OPEN } from '../stores/vjFluxWidth';
   import { scrambleNow } from '../ableton/scrambleDecks';
   import type { ScrambleTarget } from '../ableton/beatScramble';
 
@@ -67,6 +68,40 @@
   // preview needs the room.
   $: width = Math.min(FULL_MAX, room);
   $: live = flux.active && flux.modules.length > 0;
+
+  // ── Pull-out handle: drag to give Flux room; the preview scales down beside it.
+  $: shown = mode === 'full' ? width : mode === 'compact' ? 56 : 0;
+  let lastOpen = FLUX_DEFAULT_OPEN;
+  $: if ($vjFluxWidth > 0) lastOpen = $vjFluxWidth;
+  let drag: { x: number; from: number } | null = null;
+  function gripDown(e: PointerEvent) {
+    if (e.button !== 0) return;
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    drag = { x: e.clientX, from: Math.max($vjFluxWidth, shown) };
+    e.preventDefault();
+  }
+  function gripMove(e: PointerEvent) {
+    if (!drag) return;
+    const delta = reversed ? drag.x - e.clientX : e.clientX - drag.x;
+    vjFluxWidth.preview(drag.from + delta);
+  }
+  function gripUp(e: PointerEvent) {
+    if (!drag) return;
+    const delta = reversed ? drag.x - e.clientX : e.clientX - drag.x;
+    vjFluxWidth.set(drag.from + delta);
+    drag = null;
+  }
+  function gripToggle() { vjFluxWidth.set($vjFluxWidth > 0 ? 0 : lastOpen); }
+  function gripKey(e: KeyboardEvent) {
+    const out = reversed ? 'ArrowLeft' : 'ArrowRight';
+    const back = reversed ? 'ArrowRight' : 'ArrowLeft';
+    const step = e.shiftKey ? 64 : 16;
+    if (e.key === out) vjFluxWidth.set(Math.max($vjFluxWidth, shown) + step);
+    else if (e.key === back) vjFluxWidth.set(Math.max($vjFluxWidth, shown) - step);
+    else if (e.key === 'Enter' || e.key === ' ') gripToggle();
+    else return;
+    e.preventDefault();
+  }
 
   function change(next: FluxState) { deskFlux.set(next); }
   function patch(p: Partial<FluxState>) { deskFlux.update((s) => ({ ...s, ...p })); }
@@ -118,7 +153,7 @@
 
   let observer: ResizeObserver | null = null;
   $: if (observer) { observer.disconnect(); if (wrapperEl) observer.observe(wrapperEl); if (previewEl) observer.observe(previewEl); measure(); }
-  $: reversed, layoutKey, void tick().then(measure);
+  $: reversed, layoutKey, $vjFluxWidth, void tick().then(measure);
 
   onMount(() => {
     observer = new ResizeObserver(() => measure());
@@ -138,6 +173,26 @@
 
 <svelte:window onkeydown={onKey} onpointerdown={closeOptions} />
 
+<button
+  type="button"
+  class="flux-grip"
+  class:reversed
+  class:dragging={!!drag}
+  style={reversed ? `right:${shown}px` : `left:${shown}px`}
+  role="separator"
+  aria-orientation="vertical"
+  aria-label="Flux panel width"
+  aria-valuemin={0}
+  aria-valuemax={640}
+  aria-valuenow={$vjFluxWidth}
+  title="Drag to pull Flux out (the preview scales to fit); double-click to open or close"
+  onpointerdown={gripDown}
+  onpointermove={gripMove}
+  onpointerup={gripUp}
+  onpointercancel={gripUp}
+  ondblclick={gripToggle}
+  onkeydown={gripKey}
+><span aria-hidden="true"></span></button>
 {#if mode !== 'none'}
   <div class="vj-flux" class:compact={mode === 'compact'} class:narrow={mode === 'full' && width < 230} class:reversed style={`width:${mode === 'full' ? width : 56}px`}>
     {#if mode === 'full'}
@@ -205,6 +260,34 @@
 {/if}
 
 <style>
+  .flux-grip {
+    position: absolute;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 4;
+    width: 12px;
+    height: 56px;
+    padding: 0;
+    border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13));
+    border-radius: 6px;
+    background: var(--ga-panel, #100f0d);
+    cursor: ew-resize;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    touch-action: none;
+  }
+  .flux-grip.reversed { transform: translate(50%, -50%); }
+  .flux-grip span {
+    width: 2px;
+    height: 22px;
+    border-left: 1px solid var(--ga-ink-2, #89857e);
+    border-right: 1px solid var(--ga-ink-2, #89857e);
+    box-sizing: content-box;
+  }
+  .flux-grip:hover, .flux-grip.dragging, .flux-grip:focus-visible {
+    border-color: var(--ga-selection-line, #5278ff);
+  }
   /* One button family for the whole panel: 26px, hairline, sentence case;
      the chosen state uses the selection colours. */
   .vj-flux {
