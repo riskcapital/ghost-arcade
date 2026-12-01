@@ -5682,7 +5682,7 @@
  "Kinect",
  "Kinect added: double-click a card to put it on the selected layer.",
  "Kinect is running",
- "Kinect layer added: pick a look in its properties. Plug the Kinect in with its power adapter.",
+ "Kinect layer added: pick a look in its properties. {0}",
  "Kinect lost, reconnecting…",
  "Kinect sources go on Mapping layers for now.",
  "Kinetic",
