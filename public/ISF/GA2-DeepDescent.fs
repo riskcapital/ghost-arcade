@@ -28,7 +28,7 @@
 
 /* ------------------------------------------------------------------
    Deep Descent
-   Generated from the shader running behind justinwood.com, so the two
+   Generated from the shader running behind justinwood.art, so the two
    stay identical. Everything the site drives from scroll position is
    driven here by `journey`: 0 is the surface, 1 is the deep.
    ------------------------------------------------------------------ */
