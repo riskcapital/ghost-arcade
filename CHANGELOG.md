@@ -1,3 +1,7 @@
+# Ghost Arcade Pro 2.2.2 — December 1, 2026
+
+Multi-screen rebuilt: an Outputs button and Rig setup, one shared master that every Screen samples, per-display clocks and outputs in VJ mode; shaders that render at their real pixels and stay sharp on ultrawide walls, with over a hundred checked and fixed; Kinect v1 as a free live source on macOS and Windows with Depth FX, tracking and air zones; a new Settings with search; Audio Lab in time with Ableton Link; cleaner Lines corners, group warps that carry their layers, and a faster, steadier render core. See [release notes](docs/releases/v2.2.2.md).
+
 # Ghost Arcade Pro 2.2.1 — November 25, 2026
 
 Updates that install in place without a full download, signed and with an automatic way back; Interactive Studio back on with Fluid, a real liquid simulation, and Drip Blobs; auto map that lands on turned and warped Screens and maps the tops of shapes; an Audio Lab looper that starts on your first note, with clear record lights, one drum beat in every set and undo and redo across Audio Lab; group effects that work in Mapping mode; a steadier Timeline and a faster render core. See [release notes](docs/releases/v2.2.1.md).
