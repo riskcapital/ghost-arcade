@@ -4483,7 +4483,7 @@ async function sliceNativePumpTick() {
     if (!addon || typeof addon[setter] !== 'function') return;
     // The native pump cannot move windows the UI thread owns, so keep each
     // Screen's presenter placed behind its window from here.
-    if (nativePump && ++sliceNativePumpTicks % 5 === 0) addon.monitorRestack?.();
+    if (nativePump && ++sliceNativePumpTicks % 5 === 0) restackDisplacedMonitors(addon);
     const state = await nativeRendererBroker.invoke('native_renderer_get_slice_output_state', {});
     if (!state?.available || !Array.isArray(state.slices)) return;
     syncPresenterCore(addon, state);
@@ -4614,7 +4614,7 @@ function startDeckMonitorPump() {
       if (!addon || typeof addon[setter] !== 'function') return;
       // Windows monitors are separate windows kept behind the editor; re-stack
       // them twice a second even when the decks produce no new frames.
-      if (windows && ++deckMonitorPumpTicks % (nativePump ? 5 : 15) === 0) addon.monitorRestack?.();
+      if (windows && ++deckMonitorPumpTicks % (nativePump ? 5 : 15) === 0) restackDisplacedMonitors(addon);
       const state = await nativeRendererBroker.invoke('native_renderer_get_deck_monitor_state', {});
       if (generation !== deckMonitorPumpGeneration) return;
       if (!state?.available || !Array.isArray(state.banks)) return;
@@ -4789,7 +4789,7 @@ function startPreviewMonitorPump() {
       if (!a || typeof a[setter] !== 'function') return;
       ticks++;
       // Windows presenter windows sit behind their host; keep them there.
-      if (isWin && ticks % 5 === 0) a.monitorRestack?.();
+      if (isWin && ticks % 5 === 0) restackDisplacedMonitors(a);
       // A restarted core starts again at the small deck size.
       if (previewMonitorWidthCore !== nativeRendererBroker.coreInstance) setCoreDeckMonitorWidth(PREVIEW_MONITOR_DECK_WIDTH);
       const output = await getNativeOutputSharedTextureMetadata();
@@ -4998,6 +4998,16 @@ function stabilizeNativeEditorHost() {
     console.warn('[NativePreview] failed to stabilize AppKit host:', nativePreviewAddonLoadError);
     return false;
   }
+}
+
+/** Windows presenters sit directly behind their host windows. Only those
+ *  that were displaced (a window came between, or the host moved) are put
+ *  back: re-placing an undisturbed full-screen Screen presenter every tick
+ *  re-orders it under its window, which shows as flicker, and waits on each
+ *  presenter's lock while its frame is being presented. */
+function restackDisplacedMonitors(addon) {
+  if (typeof addon?.restackIfDisplaced === 'function') addon.restackIfDisplaced();
+  else addon?.monitorRestack?.();
 }
 
 function restackNativeEditorUnderlays() {
