@@ -54,7 +54,7 @@ import { project } from '$lib/stores/layers';
 import { mediaLibrary, type MediaItem } from '$lib/stores/media';
 import { keyframeTimeline } from '$lib/stores/keyframeTimeline';
 import { settings, outputFrozen, masterWarpIsActive } from '$lib/stores/settings';
-import { stageRenderSize, screensActive } from '$lib/outputs/stageRenderSize';
+import { shaderRenderSize as shaderRenderSizeFor } from '$lib/outputs/stageRenderSize';
 import { vjClipLauncher } from '$lib/stores/vjClipLauncher';
 import { macros } from '$lib/stores/macros';
 import { layerSequencer } from '$lib/stores/layerSequencer';
@@ -7923,14 +7923,7 @@ export class NativeRendererSync {
   /** RENDERSIZE for shaders: the size their picture is seen at (the
    *  master canvas while Screens stretch the project to another shape). */
   private shaderRenderSize(): { width: number; height: number } {
-    const out = get(settings)?.output;
-    return stageRenderSize({
-      projectWidth: this.desiredWidth,
-      projectHeight: this.desiredHeight,
-      masterWidth: out?.masterCanvasWidth,
-      masterHeight: out?.masterCanvasHeight,
-      screensActive: screensActive(out?.slices),
-    });
+    return shaderRenderSizeFor(this.desiredWidth, this.desiredHeight);
   }
 
   private useJsCanvasHost(

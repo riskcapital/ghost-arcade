@@ -3719,4 +3719,30 @@ describe('image previews for the layer aspect', () => {
       expect(made.length).toBe(1);
     } finally { (globalThis as any).Image = previous; }
   });
+
+  it('fits a shader layer as footage of the canvas shape at 16:9 and 32:9', () => {
+    const sync = new NativeRendererSyncCtor() as any;
+    const source = { id: 'shader-a', src: 'Featured-tide.fs', type: 'shader', shaderCode: 'void main(){}' };
+    const nativeSource = { id: source.id, uri: source.src, sourceType: 'shader', source, shouldPrefetch: false, shouldPreview: false };
+    // A layer covering the left half of the canvas.
+    const half = {
+      contentFit: 'stretch', flipH: false, flipV: false, cropRegion: null,
+      corners: { topLeft: { x: 0, y: 0 }, topRight: { x: 0.5, y: 0 }, bottomRight: { x: 0.5, y: 1 }, bottomLeft: { x: 0, y: 1 } },
+    };
+    for (const [w, h] of [[1920, 1080], [3840, 1080]]) {
+      const canvas = w / h;
+      const layer = (w / 2) / h;
+      const ratio = (fit: string) => sync.nativeLayerUvState({ ...half, contentFit: fit }, nativeSource, w, h).uvFlags;
+      // Stretch fills the layer whatever its shape.
+      expect(ratio('stretch')[0]).toBe(0);
+      // Fill and Contain see the shader as canvas-shaped footage.
+      expect(ratio('fill')[0]).toBe(1);
+      expect(ratio('fill')[1]).toBeCloseTo(canvas / layer, 4);
+      expect(ratio('crop')[0]).toBe(2);
+      expect(ratio('crop')[1]).toBeCloseTo(canvas / layer, 4);
+    }
+    // Shaders are told the project canvas, the same shape the fit uses.
+    sync.desiredWidth = 1920; sync.desiredHeight = 1080;
+    expect(sync.shaderRenderSize()).toEqual({ width: 1920, height: 1080 });
+  });
 });

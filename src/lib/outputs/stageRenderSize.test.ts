@@ -29,3 +29,12 @@ describe('stageRenderSize', () => {
     expect(screensActive([{ enabled: false }, {}])).toBe(true);
   });
 });
+
+import { shaderRenderSize } from './stageRenderSize';
+describe('shader RENDERSIZE', () => {
+  it('is the project canvas, whatever the master canvas is', () => {
+    expect(shaderRenderSize(1920, 1080)).toEqual({ width: 1920, height: 1080 });
+    expect(shaderRenderSize(3840, 1080)).toEqual({ width: 3840, height: 1080 });
+    expect(shaderRenderSize(0, 0)).toEqual({ width: 1920, height: 1080 });
+  });
+});
