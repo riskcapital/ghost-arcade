@@ -99,7 +99,7 @@
   // --- Plugin System (Integrated) ---
   import { getAllPlugins, getPlugin, type PluginManifest } from '../plugins/registry';
   import { isNativePluginId } from '$lib/renderer/nativePluginInventory';
-  import { addonAccess, addonUsable, offerAddon } from '$lib/addons/addonAccess';
+  import { addonAccess, addonsStatus, addonTierLabel, addonUsable, offerAddon } from '$lib/addons/addonAccess';
   import AddonLock from './addons/AddonLock.svelte';
 
   // Ghost 2.0 intentionally exposes only plugins with an enabled native graph.
@@ -5326,7 +5326,7 @@
               <div class="plugin-info">
                 <span class="plugin-name">{plugin.name}</span>
                 <span class="plugin-desc">{plugin.description}</span>
-                <span class="plugin-tier">{plugin.tier}</span>
+                <span class="plugin-tier">{plugin.addon ? addonTierLabel($addonsStatus.products[plugin.addon]?.state) : plugin.tier}</span>
               </div>
             </button>
             {/if}

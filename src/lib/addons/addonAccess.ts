@@ -289,3 +289,12 @@ export function setAddonsStatusForTests(next: Partial<Record<AddonProductId, boo
   }
   status.set(s);
 }
+
+/**
+ * The word an add-on's card shows for its tier: "Pro" when it is licensed
+ * here, "Pro trial" while on trial. Never "free": add-ons
+ * are paid. Locked cards show the lock offer instead of a tier.
+ */
+export function addonTierLabel(state: AddonState | null | undefined): string {
+  return state?.kind === 'trial' ? 'Pro trial' : 'Pro';
+}

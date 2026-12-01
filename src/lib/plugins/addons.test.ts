@@ -254,3 +254,12 @@ describe('access within one run', () => {
     }
   });
 });
+
+import { addonTierLabel } from '../addons/addonAccess';
+describe('add-on card tier', () => {
+  it('reads Pro when licensed, Pro trial on trial, never free', () => {
+    expect(addonTierLabel({ kind: 'licensed' })).toBe('Pro');
+    expect(addonTierLabel({ kind: 'trial', daysLeft: 5, endsAt: '2026-12-10' })).toBe('Pro trial');
+    expect(addonTierLabel(null)).toBe('Pro');
+  });
+});
