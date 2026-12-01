@@ -113,6 +113,14 @@ win:
         - LICENSE
         - README.txt
         - provenance.json
+    # The Kinect helper and the libusb DLL it links (depthd/,
+    # scripts/build-depthd.mjs), beside the core, where
+    # native-renderer/src/depth_source.rs looks for it.
+    - from: depthd/target/release/
+      to: native-renderer/
+      filter:
+        - ga-depthd.exe
+        - libusb-1.0.dll
   target: nsis
   icon: build-resources/icons/icon.ico
   # Azure Trusted Signing — short-lived certs issued per-build, RFC 3161
@@ -165,8 +173,8 @@ mac:
   extendInfo:
     NSCameraUsageDescription: "Ghost Arcade uses the selected camera as a live visual source."
   # The Kinect helper (depthd/, scripts/build-depthd.mjs), beside the core,
-  # where native-renderer/src/depth_source.rs looks for it. macOS only for
-  # now. It is added to the shared extraResources above.
+  # where native-renderer/src/depth_source.rs looks for it (Windows: see
+  # win.extraResources). It is added to the shared extraResources above.
   extraResources:
     - from: depthd/target/release/
       to: native-renderer/

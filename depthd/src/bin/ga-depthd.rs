@@ -14,10 +14,26 @@ use std::time::{Duration, Instant};
 
 static STOP: AtomicBool = AtomicBool::new(false);
 
+extern "C" fn on_signal(_: libc::c_int) { STOP.store(true, Ordering::SeqCst); }
+
 /// The helper must never outlive the process that started it (the render
 /// core): an orphan would keep the Kinect open and lock out the next one.
-fn parent_gone(parent: libc::pid_t) -> bool { unsafe { libc::getppid() != parent } }
-extern "C" fn on_signal(_: libc::c_int) { STOP.store(true, Ordering::SeqCst); }
+#[cfg(unix)]
+fn watch_parent() {
+    let parent = unsafe { libc::getppid() };
+    std::thread::spawn(move || loop {
+        if unsafe { libc::getppid() } != parent { STOP.store(true, Ordering::SeqCst); return; }
+        std::thread::sleep(Duration::from_millis(250));
+    });
+}
+#[cfg(windows)]
+fn watch_parent() {
+    // Stop when the core asks (ga_depth::terminate) or when it is gone.
+    ga_depth::on_terminate(|| STOP.store(true, Ordering::SeqCst));
+    if let Some(parent) = ga_depth::sys::open_parent() {
+        std::thread::spawn(move || { parent.wait(); STOP.store(true, Ordering::SeqCst); });
+    }
+}
 
 struct Args { device: usize, video: bool, registered: bool, tilt: Option<f64>, fake: bool, shm: Option<String> }
 
@@ -39,6 +55,22 @@ fn args() -> Args {
     a
 }
 
+/// A JSON string literal (Windows names carry backslashes).
+fn js(s: &str) -> String {
+    let mut o = String::with_capacity(s.len() + 2);
+    o.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => o.push_str("\\\""),
+            '\\' => o.push_str("\\\\"),
+            c if (c as u32) < 0x20 => o.push_str(&format!("\\u{:04x}", c as u32)),
+            c => o.push(c),
+        }
+    }
+    o.push('"');
+    o
+}
+
 fn emit(kind: &str, extra: &str) {
     let mut o = std::io::stdout().lock();
     let _ = writeln!(o, "{{\"event\":\"{kind}\"{}{extra}}}", if extra.is_empty() { "" } else { "," });
@@ -54,14 +86,10 @@ fn main() {
     let name = a.shm.clone().unwrap_or_else(|| ga_depth::shm_name(a.device));
     let shm = match Shm::create(&name) {
         Ok(s) => s,
-        Err(e) => { emit("error", &format!("\"message\":\"shared memory {name}: {e}\"")); std::process::exit(1) }
+        Err(e) => { emit("error", &format!("\"message\":{}", js(&format!("shared memory {name}: {e}")))); std::process::exit(1) }
     };
-    emit("ready", &format!("\"shm\":\"{name}\",\"width\":{W},\"height\":{H}"));
-    let parent = unsafe { libc::getppid() };
-    std::thread::spawn(move || loop {
-        if parent_gone(parent) { STOP.store(true, Ordering::SeqCst); return; }
-        std::thread::sleep(Duration::from_millis(250));
-    });
+    emit("ready", &format!("\"shm\":{},\"width\":{W},\"height\":{H}", js(&name)));
+    watch_parent();
     let t0 = Instant::now();
     let ms = || t0.elapsed().as_millis() as u64;
     let h = shm.header();
@@ -77,7 +105,7 @@ fn main() {
             Ok(k) => k,
             Err(e) => {
                 if h.status.swap(STATUS_SEARCHING, Ordering::Relaxed) != STATUS_SEARCHING || backoff >= Duration::from_secs(2) {
-                    emit("searching", &format!("\"reason\":\"{e}\""));
+                    emit("searching", &format!("\"reason\":{}", js(&e)));
                 }
                 sleep_unless_stopped(backoff, &shm, &ms);
                 backoff = (backoff * 2).min(Duration::from_secs(2));
@@ -89,7 +117,7 @@ fn main() {
         shm.set_serial(&k.serial());
         h.has_motor.store(k.has_motor() as u32, Ordering::Relaxed);
         h.status.store(STATUS_STREAMING, Ordering::Relaxed);
-        emit("open", &format!("\"serial\":\"{}\",\"motor\":{},\"video\":{}", k.serial(), k.has_motor(), k.video_started()));
+        emit("open", &format!("\"serial\":{},\"motor\":{},\"video\":{}", js(&k.serial()), k.has_motor(), k.video_started()));
 
         let (mut last_d, mut last_v) = (0u64, 0u64);
         let mut last_frame_at = Instant::now();

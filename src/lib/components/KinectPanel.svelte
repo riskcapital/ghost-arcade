@@ -11,6 +11,7 @@
   import { onDestroy, onMount } from 'svelte';
   import { midiStore } from '../midi/midiStore';
   import { cueList } from '../show/cueList';
+  import { isWindows } from '$lib/bridge';
   import {
     kinectBus, kinectBindings, kinectLive, kinectOutputs, kinectZones,
     type KinectBindingMode,
@@ -38,6 +39,8 @@
   }
   $: if (canvas) draw(live, zones, selectedZoneId);
 
+  const WINDOWS_SETUP = 'No Kinect found. On Windows it needs the libusbK driver (install it with Zadig) and its power adapter plugged in.';
+
   function statusText(l: typeof live): { text: string; ok: boolean } {
     if (l.error) return { text: l.error, ok: false };
     const d = l.reading?.device;
@@ -48,6 +51,8 @@
     }
     if (d.error) return { text: String(d.error), ok: false };
     if (st === 'lost') return { text: 'Kinect lost, reconnecting…', ok: false };
+    // Windows has a setup step the Mac does not: say what it is.
+    if (isWindows && st === 'searching') return { text: WINDOWS_SETUP, ok: false };
     return { text: 'Looking for a Kinect…', ok: false };
   }
 

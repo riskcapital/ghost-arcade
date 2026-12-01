@@ -10,10 +10,22 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(_WIN32)
+#include <windows.h>
+#else
 #include <sys/time.h>
+#endif
 #include "libfreenect.h"
 #if defined(__APPLE__)
 #include <pthread/qos.h>
+#endif
+
+/* Windows needs a driver step the other platforms do not: say so whenever
+   the Kinect cannot be found or opened. */
+#if defined(_WIN32)
+#define GA_HINT " (on Windows the Kinect needs the libusbK driver, installed with Zadig, and its power adapter plugged in)"
+#else
+#define GA_HINT ""
 #endif
 
 #define GA_W 640
@@ -51,6 +63,8 @@ void ga_kn_usb_counters(uint64_t *lost_msgs, uint64_t *lost_pkts, uint64_t *resy
 void ga_kn_boost_thread(void) {
 #if defined(__APPLE__)
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+#elif defined(_WIN32)
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
 #endif
 }
 
@@ -100,7 +114,7 @@ void *ga_kn_open(int index, int want_video, int registered, char *err, size_t er
     if (rc == 0) k->has_motor = 1;
     else if (rc == -3) rc = try_open(k, index, FREENECT_DEVICE_CAMERA);
     if (rc != 0) {
-        set_err(err, errcap, rc == -1 ? "libusb init failed" : rc == -2 ? "no Kinect found" : "could not open the Kinect (in use, or no permission)");
+        set_err(err, errcap, rc == -1 ? "libusb init failed" : rc == -2 ? "no Kinect found" GA_HINT : "could not open the Kinect (in use, or no permission)" GA_HINT);
         free(k);
         return NULL;
     }

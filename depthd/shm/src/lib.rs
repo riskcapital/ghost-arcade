@@ -9,8 +9,10 @@
 //! (640×480×3). Each slot has a sequence number used as a seqlock: odd while
 //! the writer fills it, even when complete. A reader takes `latest_*`,
 //! checks the slot's sequence is even, copies, and re-checks it is unchanged.
+//!
+//! Unix: POSIX shared memory (`/ga-depth-N`). Windows: a named file mapping
+//! backed by the paging file (`Local\ga-depth-N`). Same layout on both.
 
-#![cfg(unix)]
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 pub const MAGIC: u32 = u32::from_le_bytes(*b"GADP");
@@ -58,13 +60,20 @@ pub struct Header {
 
 const _: () = assert!(std::mem::size_of::<Header>() <= HEADER_BYTES);
 
-pub fn shm_name(device: usize) -> String { format!("/ga-depth-{device}") }
+pub fn shm_name(device: usize) -> String {
+    if cfg!(windows) { format!("Local\\ga-depth-{device}") } else { format!("/ga-depth-{device}") }
+}
 
 pub struct Shm {
     ptr: *mut u8,
+    #[cfg_attr(windows, allow(dead_code))]
     len: usize,
+    #[cfg(unix)]
     name: std::ffi::CString,
+    #[cfg(unix)]
     owner: bool,
+    #[cfg(windows)]
+    mapping: win::Handle,
 }
 unsafe impl Send for Shm {}
 
@@ -72,6 +81,7 @@ impl Shm {
     pub fn create(name: &str) -> std::io::Result<Self> { Self::open_impl(name, true) }
     pub fn open(name: &str) -> std::io::Result<Self> { Self::open_impl(name, false) }
 
+    #[cfg(unix)]
     fn open_impl(name: &str, create: bool) -> std::io::Result<Self> {
         let cname = std::ffi::CString::new(name).unwrap();
         unsafe {
@@ -86,20 +96,77 @@ impl Shm {
             libc::close(fd);
             if p == libc::MAP_FAILED { return Err(std::io::Error::last_os_error()); }
             let s = Shm { ptr: p as *mut u8, len: TOTAL_BYTES, name: cname, owner: create };
-            if create {
-                let h = s.header();
-                h.latest_depth.store(u32::MAX, Ordering::Relaxed);
-                h.latest_video.store(u32::MAX, Ordering::Relaxed);
-                h.width.store(W as u32, Ordering::Relaxed);
-                h.height.store(H as u32, Ordering::Relaxed);
-                h.version.store(VERSION, Ordering::Relaxed);
-                h.writer_pid.store(std::process::id(), Ordering::Relaxed);
-                h.magic.store(MAGIC, Ordering::Release);
-            } else if s.header().magic.load(Ordering::Acquire) != MAGIC || s.header().version.load(Ordering::Relaxed) != VERSION {
-                return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "not a ga-depth v1 buffer"));
-            }
+            s.finish_open(create, false)?;
             Ok(s)
         }
+    }
+
+    /// A named mapping lives while any process holds a handle to it, so a
+    /// new writer can find the last one's buffer still there (its reader has
+    /// not let go yet). It takes that buffer over and resets it, unless the
+    /// writer that made it is still running.
+    #[cfg(windows)]
+    fn open_impl(name: &str, create: bool) -> std::io::Result<Self> {
+        let wname = win::wide(name);
+        unsafe {
+            let (mapping, existed) = if create {
+                let h = win::CreateFileMappingW(win::INVALID_HANDLE_VALUE, std::ptr::null_mut(), win::PAGE_READWRITE,
+                    (TOTAL_BYTES as u64 >> 32) as u32, TOTAL_BYTES as u32, wname.as_ptr());
+                let existed = win::GetLastError() == win::ERROR_ALREADY_EXISTS;
+                if h.is_null() { return Err(std::io::Error::last_os_error()); }
+                (h, existed)
+            } else {
+                let h = win::OpenFileMappingW(win::FILE_MAP_ALL_ACCESS, 0, wname.as_ptr());
+                if h.is_null() { return Err(std::io::Error::last_os_error()); }
+                (h, false)
+            };
+            let p = win::MapViewOfFile(mapping, win::FILE_MAP_ALL_ACCESS, 0, 0, TOTAL_BYTES);
+            if p.is_null() {
+                let e = std::io::Error::last_os_error(); win::CloseHandle(mapping); return Err(e);
+            }
+            let s = Shm { ptr: p as *mut u8, len: TOTAL_BYTES, mapping };
+            if existed {
+                let pid = s.header().writer_pid.load(Ordering::Relaxed);
+                if s.header().magic.load(Ordering::Acquire) == MAGIC && pid != std::process::id() && process_alive(pid) {
+                    return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, format!("{name} is in use by ga-depthd (pid {pid})")));
+                }
+            }
+            s.finish_open(create, existed)?;
+            Ok(s)
+        }
+    }
+
+    /// Writer: fill in the header (a reused buffer is reset first). Reader:
+    /// check it is a buffer this version understands.
+    fn finish_open(&self, create: bool, reused: bool) -> std::io::Result<()> {
+        let h = self.header();
+        if create {
+            if reused {
+                h.magic.store(0, Ordering::Release);
+                for i in 0..SLOTS {
+                    // Keep the sequence numbers even, and moved on, so a reader
+                    // mid-copy sees the change.
+                    for seq in [&h.depth_seq[i], &h.video_seq[i]] {
+                        let v = seq.load(Ordering::Relaxed);
+                        seq.store((v + 2) & !1, Ordering::Release);
+                    }
+                    for a in [&h.depth_frame[i], &h.video_frame[i], &h.depth_ms[i], &h.video_ms[i]] { a.store(0, Ordering::Relaxed); }
+                }
+                for a in [&h.status, &h.reconnects, &h.has_motor] { a.store(0, Ordering::Relaxed); }
+                for a in &h.serial { a.store(0, Ordering::Relaxed); }
+                h.heartbeat_ms.store(0, Ordering::Relaxed);
+            }
+            h.latest_depth.store(u32::MAX, Ordering::Relaxed);
+            h.latest_video.store(u32::MAX, Ordering::Relaxed);
+            h.width.store(W as u32, Ordering::Relaxed);
+            h.height.store(H as u32, Ordering::Relaxed);
+            h.version.store(VERSION, Ordering::Relaxed);
+            h.writer_pid.store(std::process::id(), Ordering::Relaxed);
+            h.magic.store(MAGIC, Ordering::Release);
+        } else if h.magic.load(Ordering::Acquire) != MAGIC || h.version.load(Ordering::Relaxed) != VERSION {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "not a ga-depth v1 buffer"));
+        }
+        Ok(())
     }
 
     pub fn header(&self) -> &Header { unsafe { &*(self.ptr as *const Header) } }
@@ -176,10 +243,18 @@ impl Shm {
 fn next_slot(latest: u32) -> usize { if latest as usize >= SLOTS { 0 } else { (latest as usize + 1) % SLOTS } }
 
 impl Drop for Shm {
+    #[cfg(unix)]
     fn drop(&mut self) {
         unsafe {
             libc::munmap(self.ptr as *mut libc::c_void, self.len);
             if self.owner { libc::shm_unlink(self.name.as_ptr()); }
+        }
+    }
+    #[cfg(windows)]
+    fn drop(&mut self) {
+        unsafe {
+            win::UnmapViewOfFile(self.ptr as *const _);
+            win::CloseHandle(self.mapping);
         }
     }
 }
@@ -189,7 +264,7 @@ mod tests {
     use super::*;
     #[test]
     fn frames_round_trip_through_the_triple_buffer() {
-        let name = format!("/ga-depth-t{}", std::process::id());
+        let name = shm_name(1000 + std::process::id() as usize);
         let w = Shm::create(&name).unwrap();
         let r = Shm::open(&name).unwrap();
         let mut out = vec![0u16; W * H];
@@ -204,6 +279,27 @@ mod tests {
         w.set_serial("A00365A12345678A");
         assert_eq!(r.serial(), "A00365A12345678A");
     }
+
+    /// A reader still holds the mapping when its helper restarts: the new
+    /// helper takes the same buffer over, starting from empty.
+    #[cfg(windows)]
+    #[test]
+    fn a_restarted_writer_resets_a_buffer_its_reader_still_holds() {
+        let name = shm_name(2000 + std::process::id() as usize);
+        let w = Shm::create(&name).unwrap();
+        let r = Shm::open(&name).unwrap();
+        w.write_depth(&vec![7u16; W * H], 1, 33);
+        w.set_serial("OLD");
+        drop(w);
+        let w2 = Shm::create(&name).unwrap();
+        let mut out = vec![0u16; W * H];
+        assert_eq!(r.read_depth(&mut out, u64::MAX), None, "no frame yet from the new writer");
+        assert_eq!(r.serial(), "");
+        w2.write_depth(&vec![9u16; W * H], 1, 33);
+        assert_eq!(r.read_depth(&mut out, u64::MAX), Some(1));
+        assert!(out.iter().all(|&v| v == 9));
+        assert!(Shm::open(&shm_name(3000 + std::process::id() as usize)).is_err(), "no buffer, no reader");
+    }
 }
 
 /// The pid of the helper that last created `name`, if that process is still
@@ -211,13 +307,97 @@ mod tests {
 pub fn live_writer(name: &str) -> Option<u32> {
     let shm = Shm::open(name).ok()?;
     let pid = shm.header().writer_pid.load(Ordering::Relaxed);
-    if pid == 0 { return None; }
-    let alive = unsafe { libc::kill(pid as libc::pid_t, 0) } == 0;
-    alive.then_some(pid)
+    process_alive(pid).then_some(pid)
+}
+
+#[cfg(unix)]
+fn process_alive(pid: u32) -> bool { pid != 0 && unsafe { libc::kill(pid as libc::pid_t, 0) } == 0 }
+
+#[cfg(windows)]
+fn process_alive(pid: u32) -> bool {
+    if pid == 0 { return false; }
+    unsafe {
+        let h = win::OpenProcess(win::PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() { return false; }
+        let mut code = 0u32;
+        let ok = win::GetExitCodeProcess(h, &mut code) != 0;
+        win::CloseHandle(h);
+        ok && code == win::STILL_ACTIVE
+    }
 }
 
 /// Ask a helper process to shut down cleanly (SIGTERM), so it can release the
 /// device and unlink its shared memory.
+#[cfg(unix)]
 pub fn terminate(pid: u32) {
     unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM); }
+}
+
+/// Ask a helper process to shut down cleanly, so it can release the device.
+/// Windows has no SIGTERM: the helper waits on a named event instead (see
+/// `on_terminate`). A process without one is ended outright.
+#[cfg(windows)]
+pub fn terminate(pid: u32) {
+    unsafe {
+        let ev = win::OpenEventW(win::EVENT_MODIFY_STATE, 0, win::wide(&stop_event_name(pid)).as_ptr());
+        if !ev.is_null() {
+            win::SetEvent(ev);
+            win::CloseHandle(ev);
+            return;
+        }
+        let h = win::OpenProcess(win::PROCESS_TERMINATE, 0, pid);
+        if !h.is_null() { win::TerminateProcess(h, 1); win::CloseHandle(h); }
+    }
+}
+
+#[cfg(windows)]
+fn stop_event_name(pid: u32) -> String { format!("Local\\ga-depthd-stop-{pid}") }
+
+/// Helper side (Windows): run `f` on its own thread when `terminate` is
+/// called for this process.
+#[cfg(windows)]
+pub fn on_terminate(f: impl FnOnce() + Send + 'static) {
+    let ev = unsafe { win::CreateEventW(std::ptr::null_mut(), 1, 0, win::wide(&stop_event_name(std::process::id())).as_ptr()) };
+    if ev.is_null() { return; }
+    let ev = ev as usize;
+    std::thread::spawn(move || {
+        unsafe { win::WaitForSingleObject(ev as win::Handle, win::INFINITE); }
+        f();
+    });
+}
+
+/// The few kernel32 calls this needs, declared here rather than pulling in a
+/// bindings crate.
+#[cfg(windows)]
+#[allow(non_snake_case)]
+pub mod win {
+    use std::ffi::c_void;
+    pub type Handle = *mut c_void;
+    pub const INVALID_HANDLE_VALUE: Handle = -1isize as Handle;
+    pub const PAGE_READWRITE: u32 = 0x04;
+    pub const FILE_MAP_ALL_ACCESS: u32 = 0xF001F;
+    pub const ERROR_ALREADY_EXISTS: u32 = 183;
+    pub const PROCESS_TERMINATE: u32 = 0x0001;
+    pub const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    pub const SYNCHRONIZE: u32 = 0x0010_0000;
+    pub const EVENT_MODIFY_STATE: u32 = 0x0002;
+    pub const STILL_ACTIVE: u32 = 259;
+    pub const INFINITE: u32 = 0xFFFF_FFFF;
+    #[link(name = "kernel32")]
+    extern "system" {
+        pub fn CreateFileMappingW(file: Handle, attrs: *mut c_void, protect: u32, size_hi: u32, size_lo: u32, name: *const u16) -> Handle;
+        pub fn OpenFileMappingW(access: u32, inherit: i32, name: *const u16) -> Handle;
+        pub fn MapViewOfFile(mapping: Handle, access: u32, off_hi: u32, off_lo: u32, bytes: usize) -> *mut c_void;
+        pub fn UnmapViewOfFile(base: *const c_void) -> i32;
+        pub fn CloseHandle(h: Handle) -> i32;
+        pub fn GetLastError() -> u32;
+        pub fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
+        pub fn GetExitCodeProcess(h: Handle, code: *mut u32) -> i32;
+        pub fn TerminateProcess(h: Handle, code: u32) -> i32;
+        pub fn CreateEventW(attrs: *mut c_void, manual_reset: i32, initial: i32, name: *const u16) -> Handle;
+        pub fn OpenEventW(access: u32, inherit: i32, name: *const u16) -> Handle;
+        pub fn SetEvent(h: Handle) -> i32;
+        pub fn WaitForSingleObject(h: Handle, ms: u32) -> u32;
+    }
+    pub fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() }
 }

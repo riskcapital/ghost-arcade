@@ -13,6 +13,8 @@ naga = { version = "30.0.0", features = ["wgsl-in", "glsl-in"] }
 pollster = "0.4.0"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+# Kinect / depth camera frames from the ga-depthd helper (depthd/).
+ga-depth-shm = { path = "../depthd/shm" }
 snap = "1.1.1"
 # NOTE: the `static-dxc` feature would bundle DXC into the binary, but it needs
 # ATL (`atls.lib`), which the VS Build Tools install here does not ship. We use
@@ -20,10 +22,6 @@ snap = "1.1.1"
 # the executable — see the shader_compiler setting in main.rs.
 wgpu = { version = "30.0.0", features = ["glsl"] }
 winit = "0.30.12"
-
-[target.'cfg(unix)'.dependencies]
-# Kinect / depth camera frames from the ga-depthd helper (depthd/).
-ga-depth-shm = { path = "../depthd/shm" }
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["CFDictionary", "CFNumber", "CFString"] }

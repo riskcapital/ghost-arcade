@@ -216,7 +216,7 @@
   let ndiStatusHint = 'Open an NDI® sender in another app on this machine or network';
 
   // Check if running in desktop app (Electron)
-  import { invoke as bridgeInvoke, isDesktopApp, getTextureShareLabel, getNdiBridge, isMac } from '$lib/bridge';
+  import { invoke as bridgeInvoke, isDesktopApp, getTextureShareLabel, getNdiBridge, isMac, isWindows } from '$lib/bridge';
   import { forgetLiveCaptureSession, liveCaptureImportStates, liveCaptureStatusLabel } from '$lib/renderer/liveCaptureImportState';
   const tsLabel = getTextureShareLabel();
   import { spoutSenders, textureShareInfo, scanSpoutSenders } from '$lib/stores/spout';
@@ -1101,16 +1101,19 @@
 
   /** The Kinect plugin card: in VJ a cell, in Mapping a new layer, both on Depth FX. */
   const KINECT_SHADER_ID = 'depth-fx';
-  // The Kinect helper ships on macOS for now; Windows (a USB driver step) and
-  // Linux follow (see scripts/build-depthd.mjs).
-  const kinectSupported = isMac;
+  // The Kinect helper ships on macOS and Windows; Linux (a udev rule) follows
+  // (see scripts/build-depthd.mjs).
+  const kinectSupported = isMac || (isWindows && isDesktopApp);
+  const KINECT_PLUG_IN = isWindows
+    ? 'Plug the Kinect in with its power adapter, and install the libusbK driver for it with Zadig.'
+    : 'Plug the Kinect in with its power adapter.';
   function addKinectPlugin() {
     if (vjMode) {
       addCreatorToVJDeck('kinect');
       return;
     }
     project.addGPULayer('Kinect', KINECT_SHADER_ID);
-    showToast('Kinect layer added: pick a look in its properties. Plug the Kinect in with its power adapter.', 'info');
+    showToast(`Kinect layer added: pick a look in its properties. ${KINECT_PLUG_IN}`, 'info');
   }
 
   function liveSourceCardTitle(source: LiveSource): string {

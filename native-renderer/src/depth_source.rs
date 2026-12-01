@@ -37,7 +37,7 @@ const BACKGROUND_LEARN_FRAMES: u32 = 45;
 /// A pixel is body when it is at least this much nearer than the background.
 const BACKGROUND_MARGIN_MM: f32 = 120.0;
 
-pub(crate) fn implemented() -> bool { cfg!(unix) }
+pub(crate) fn implemented() -> bool { cfg!(any(unix, windows)) }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DepthView { Depth, Mask, Color, Data }
@@ -297,7 +297,6 @@ pub(crate) struct DepthDevice {
     index: usize,
     child: Option<std::process::Child>,
     log: std::sync::Arc<std::sync::Mutex<HelperLog>>,
-    #[cfg(unix)]
     shm: Option<ga_depth_shm::Shm>,
     started_at: Option<Instant>,
     restart_at: Option<Instant>,
@@ -326,7 +325,6 @@ impl DepthDevice {
             index,
             child: None,
             log: Default::default(),
-            #[cfg(unix)]
             shm: None,
             started_at: None,
             restart_at: None,
@@ -364,7 +362,6 @@ impl DepthDevice {
         };
         // A helper left over from an earlier core (crashed, killed) would
         // still hold the device: stop it first.
-        #[cfg(unix)]
         if let Some(pid) = ga_depth_shm::live_writer(&ga_depth_shm::shm_name(self.index)) {
             eprintln!("[depth] stopping a leftover ga-depthd (pid {pid}) for device {}", self.index);
             ga_depth_shm::terminate(pid);
@@ -375,6 +372,12 @@ impl DepthDevice {
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::inherit());
+        #[cfg(windows)]
+        {
+            // No console window of its own.
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
         match cmd.spawn() {
             Ok(mut child) => {
                 if let Some(out) = child.stdout.take() {
@@ -419,10 +422,8 @@ impl DepthDevice {
     }
 
     fn stop(&mut self) {
-        #[cfg(unix)]
         { self.shm = None; }
         if let Some(mut child) = self.child.take() {
-            #[cfg(unix)]
             ga_depth_shm::terminate(child.id());
             let deadline = Instant::now() + Duration::from_millis(800);
             while Instant::now() < deadline {
@@ -439,7 +440,6 @@ impl DepthDevice {
     fn pump(&mut self) -> bool {
         self.last_used = Instant::now();
         if !self.running() {
-            #[cfg(unix)]
             { self.shm = None; }
             if self.started_at.is_some() && self.restart_at.is_none() {
                 // It was running and is gone: back off, then start it again.
@@ -454,7 +454,6 @@ impl DepthDevice {
             }
             return false;
         }
-        #[cfg(unix)]
         {
             if self.shm.is_none() {
                 match ga_depth_shm::Shm::open(&ga_depth_shm::shm_name(self.index)) {
@@ -488,14 +487,11 @@ impl DepthDevice {
             self.processed += 1;
             true
         }
-        #[cfg(not(unix))]
-        { false }
     }
 
     fn state(&mut self) -> Value {
         let running = self.running();
         let log = self.log.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        #[cfg(unix)]
         let (status, reconnects) = self.shm.as_ref().map(|s| {
             let h = s.header();
             let st = match h.status.load(std::sync::atomic::Ordering::Relaxed) {
@@ -506,8 +502,6 @@ impl DepthDevice {
             };
             (st, h.reconnects.load(std::sync::atomic::Ordering::Relaxed))
         }).unwrap_or((if running { "starting" } else { "stopped" }, 0));
-        #[cfg(not(unix))]
-        let (status, reconnects) = ("unsupported", 0u32);
         json!({
             "device": self.index,
             "running": running,

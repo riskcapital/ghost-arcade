@@ -77,7 +77,7 @@ function buildPhoneServer() {
   execFileSync(process.execPath, [path.join(root, 'scripts', 'build-phone-server.mjs'), `--arch=${wantUniversal ? 'universal' : 'host'}`], { stdio: 'inherit', cwd: root });
 }
 
-// The Kinect helper too (macOS only for now; it skips itself elsewhere).
+// The Kinect helper too (macOS and Windows; it skips itself on Linux).
 function buildDepthd() {
   execFileSync(process.execPath, [path.join(root, 'scripts', 'build-depthd.mjs'), `--arch=${wantUniversal ? 'universal' : 'host'}`], { stdio: 'inherit', cwd: root });
 }

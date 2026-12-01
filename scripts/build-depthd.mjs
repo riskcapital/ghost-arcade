@@ -3,9 +3,14 @@
  * Build the Kinect helper (depthd/, `ga-depthd`), which the render core starts
  * for a depth camera and finds beside its own binary.
  *
- * macOS only for now: the Kinect plan (P6) brings Windows (a WinUSB driver
- * step) and Linux (a udev rule) up later, and the core's depth module is a
- * stub on Windows. Elsewhere this prints why and exits cleanly.
+ * macOS and Windows. Linux (a udev rule) comes later with the Kinect plan;
+ * there this prints why and exits cleanly.
+ *
+ * Windows: links libusb's official release DLL, from GA_LIBUSB_DIR (the
+ * unpacked release: include/ and VS20xx/MS64/dll/) or, without it, the
+ * pinned release archive fetched into depthd/vendor. libusb-1.0.dll ships
+ * beside ga-depthd.exe (electron-builder.yml, win.extraResources). The user
+ * still installs the libusbK driver for the Kinect with Zadig.
  *
  * --arch=host  one build for this Mac, linking Homebrew's libusb (dev).
  * default      a universal arm64 + x86_64 binary for the installers. Homebrew
@@ -19,7 +24,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
@@ -51,8 +56,61 @@ function run(cmd, args, opts = {}) {
   execFileSync(cmd, args, { stdio: 'inherit', cwd: root, ...opts });
 }
 
+// libusb's Windows release (prebuilt DLLs for MSVC), checked against its pinned hash.
+const WIN_LIBUSB_VERSION = '1.0.27';
+const WIN_LIBUSB_URL = `https://github.com/libusb/libusb/releases/download/v${WIN_LIBUSB_VERSION}/libusb-${WIN_LIBUSB_VERSION}.7z`;
+const WIN_LIBUSB_SHA256 = '19835e290f46fab6bd8ce4be6ab7dc5209f1c04bad177065df485e51dc4118c8';
+
+function windowsLibusb() {
+  if (process.env.GA_LIBUSB_DIR) return process.env.GA_LIBUSB_DIR;
+  const winVendor = path.join(depthd, 'vendor');
+  const dir = path.join(winVendor, `libusb-win-${WIN_LIBUSB_VERSION}`);
+  if (existsSync(path.join(dir, 'include', 'libusb.h'))) return dir;
+  mkdirSync(winVendor, { recursive: true });
+  const archive = path.join(winVendor, `libusb-${WIN_LIBUSB_VERSION}.7z`);
+  if (!existsSync(archive)) run('curl.exe', ['-fsSL', '-o', archive, WIN_LIBUSB_URL]);
+  const sum = createHash('sha256').update(readFileSync(archive)).digest('hex');
+  if (sum !== WIN_LIBUSB_SHA256) {
+    rmSync(archive, { force: true });
+    throw new Error(`[depthd-build] libusb ${WIN_LIBUSB_VERSION} checksum mismatch: ${sum}`);
+  }
+  mkdirSync(dir, { recursive: true });
+  // Windows' own tar (libarchive) reads 7z; a Git Bash tar earlier on PATH does not.
+  run(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe'), ['-xf', archive, '-C', dir]);
+  return dir;
+}
+
+function buildWindows() {
+  const libusb = windowsLibusb();
+  run('cargo', ['build', '--manifest-path', manifest, '--release', '--locked', '--bin', BIN], {
+    env: { ...process.env, GA_LIBUSB_DIR: libusb },
+  });
+  // build.rs copies the DLL too; do it here as well so the staged pair is
+  // always the one this build linked.
+  const releaseDir = path.join(targetDir, 'release');
+  const dll = ['VS2022', 'VS2019', 'VS2017', 'VS2015']
+    .map((vs) => path.join(libusb, vs, 'MS64', 'dll', 'libusb-1.0.dll'))
+    .find((p) => existsSync(p));
+  if (!dll) throw new Error(`[depthd-build] no libusb-1.0.dll under ${libusb}`);
+  copyFileSync(dll, path.join(releaseDir, 'libusb-1.0.dll'));
+  for (const f of [`${BIN}.exe`, 'libusb-1.0.dll']) {
+    if (!existsSync(path.join(releaseDir, f))) throw new Error(`[depthd-build] missing ${f} in ${releaseDir}`);
+  }
+  console.log(`[depthd-build] -> depthd/target/release/${BIN}.exe + libusb-1.0.dll`);
+}
+
+if (process.platform === 'win32') {
+  try {
+    buildWindows();
+  } catch (e) {
+    // The app still builds and runs without it, just with no Kinect.
+    console.warn(`[depthd-build] Windows build failed — the Kinect will not be available in this build: ${e.message}`);
+  }
+  process.exit(0);
+}
+
 if (process.platform !== 'darwin') {
-  console.log('[depthd-build] skipped: the Kinect helper ships on macOS for now (Windows and Linux come with the Kinect plan, P6).');
+  console.log('[depthd-build] skipped: the Kinect helper ships on macOS and Windows for now (Linux comes with the Kinect plan, P6).');
   process.exit(0);
 }
 
