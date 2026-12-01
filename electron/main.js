@@ -629,7 +629,7 @@ function showEditorRecoveryMessage(win, recovery, info) {
 //   requests for video seek, supportFetchAPI, stream). The handler
 //   resolves the URL back to a disk path and streams the bytes.
 //
-//   URL shape: `ghost-asset:///C:/Users/justi/Videos/clip.mp4`
+//   URL shape: `ghost-asset:///C:/Users/me/Videos/clip.mp4`
 //   The third slash after the scheme makes the rest look like a path
 //   to net.fetch + Web Standards URL parsing. Spaces and other special
 //   characters are percent-encoded by pathToGhostAssetUrl in the

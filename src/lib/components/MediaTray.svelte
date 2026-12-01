@@ -2369,19 +2369,9 @@
       document.addEventListener('click', handleGlobalClick);
     }, 0);
 
-    // Dev-only: Ctrl+Shift+G generates all shader thumbnails and saves as JPGs
-    const handleDevKeydown = async (e: KeyboardEvent) => {
-      if (e.ctrlKey && e.shiftKey && e.key === 'G') {
-        e.preventDefault();
-        await generateAndSaveAllThumbnails();
-      }
-    };
-    document.addEventListener('keydown', handleDevKeydown);
-
     return () => {
       clearTimeout(id);
       document.removeEventListener('click', handleGlobalClick);
-      document.removeEventListener('keydown', handleDevKeydown);
     };
   });
 
@@ -2775,93 +2765,6 @@
       // Recordings deliberately survive: see the registry comment above.
     };
   });
-
-  /**
-   * Dev utility: Generate thumbnails for ALL shaders and save as JPGs via Tauri.
-   * Triggered by Ctrl+Shift+G. Downloads a zip or saves individually via Tauri IPC.
-   */
-  async function generateAndSaveAllThumbnails() {
-    if (!shaders || shaders.length === 0) {
-      console.warn('[Thumbnails] No shaders loaded yet');
-      return;
-    }
-
-    console.log(`[Thumbnails] Generating ${shaders.length} thumbnails...`);
-    let saved = 0;
-    let failed = 0;
-
-    for (const shader of shaders) {
-      try {
-        const baseName = shader.src.split('/').pop()?.replace('.fs', '') || shader.name;
-        const dataUrl = await generateShaderThumbnail(shader.shaderCode, 0.5);
-
-        // Convert data URL to binary
-        const base64Data = dataUrl.split(',')[1];
-        const binaryString = atob(base64Data);
-        const bytes = new Uint8Array(binaryString.length);
-        for (let i = 0; i < binaryString.length; i++) {
-          bytes[i] = binaryString.charCodeAt(i);
-        }
-
-        // Try to save via desktop IPC to the public/ISF/thumbnails directory
-        try {
-          // Use window location to determine the project's public dir (dev server serves from public/)
-          // In dev mode, the dev server serves from the project root's public/ directory
-          const dirPath = 'C:/Users/justi/OneDrive/Documents/001RISKCAPITAL/CustomPlugins/ghost-arcade/public/ISF/thumbnails';
-          await bridgeInvoke('save_shader_thumbnail', {
-            dirPath,
-            filename: `${baseName}.jpg`,
-            data: Array.from(bytes),
-          });
-          saved++;
-        } catch (desktopErr) {
-          console.warn('[Thumbnails] Desktop save failed, trying browser download:', desktopErr);
-          // Fallback: trigger browser download
-          const blob = new Blob([bytes], { type: 'image/jpeg' });
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = `${baseName}.jpg`;
-          a.click();
-          URL.revokeObjectURL(url);
-          saved++;
-        }
-
-        if (saved % 10 === 0) {
-          console.log(`[Thumbnails] Progress: ${saved}/${shaders.length}`);
-        }
-
-        // Small delay to not overwhelm GPU
-        await new Promise(r => setTimeout(r, 100));
-      } catch (err) {
-        console.warn(`[Thumbnails] Failed for ${shader.name}:`, err);
-        failed++;
-      }
-    }
-
-    // Generate manifest.json for the pre-generated thumbnails
-    const manifest: Record<string, string> = {};
-    for (const shader of shaders) {
-      const baseName = shader.src.split('/').pop()?.replace('.fs', '') || shader.name;
-      manifest[baseName] = `${baseName}.jpg`;
-    }
-
-    try {
-      const dirPath = 'C:/Users/justi/OneDrive/Documents/001RISKCAPITAL/CustomPlugins/ghost-arcade/public/ISF/thumbnails';
-      const manifestJson = JSON.stringify({ thumbnails: manifest }, null, 2);
-      const manifestBytes = new TextEncoder().encode(manifestJson);
-      await bridgeInvoke('save_shader_thumbnail', {
-        dirPath,
-        filename: 'manifest.json',
-        data: Array.from(manifestBytes),
-      });
-      console.log('[Thumbnails] Saved manifest.json');
-    } catch (e) {
-      console.warn('[Thumbnails] Failed to save manifest.json:', e);
-    }
-
-    console.log(`[Thumbnails] Done! Saved: ${saved}, Failed: ${failed}`);
-  }
 
   // Shader param modulation — cached layer index, shared helpers from modulation.ts
   $: selectedLayerIdx = $layers.findIndex(l => l.id === $selectedLayerId);
