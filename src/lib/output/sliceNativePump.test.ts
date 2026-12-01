@@ -7,11 +7,14 @@ import { expect, it, vi } from 'vitest';
 // of copying and presenting every frame on the Electron main thread.
 const main = readFileSync('electron/main.js', 'utf8');
 const pump = main.slice(main.indexOf('function windowsNativeMonitorPump'), main.indexOf('const deckMonitorAttachedNames'));
+const restackStart = main.indexOf('function restackDisplacedMonitors');
+const restack = main.slice(restackStart, main.indexOf('\n}\n', restackStart) + 3);
 
-function harness(nativePump: boolean) {
+function harness(nativePump: boolean, displacedRestack = false) {
   const ticks: Array<() => Promise<void>> = [];
   const addon: Record<string, any> = { monitorSetSharedTexture: vi.fn(() => true), monitorRestack: vi.fn() };
   if (nativePump) addon.monitorSetSharedTextureSource = vi.fn(() => true);
+  if (displacedRestack) addon.restackIfDisplaced = vi.fn();
   const invoke = vi.fn().mockResolvedValue({ available: true, slices: [{ id: 's1', shared_name: 'S1', width: 1920, height: 1080, frame: 1 }] });
   const intervals: number[] = [];
   const context: Record<string, any> = {
@@ -24,7 +27,7 @@ function harness(nativePump: boolean) {
     setInterval: (fn: () => Promise<void>, ms: number) => { ticks.push(fn); intervals.push(ms); return { unref() {} }; },
     clearInterval() {},
   };
-  vm.runInNewContext(`${pump}\nstartSliceNativePump();`, context);
+  vm.runInNewContext(`${restack}\n${pump}\nstartSliceNativePump();`, context);
   return { addon, invoke, tick: () => ticks[0](), intervals };
 }
 
@@ -41,6 +44,13 @@ it('publishes a Windows Screen to the native vblank pump once per texture', asyn
   // Placement behind the Screen window is re-asserted from here.
   await h.tick(); await h.tick();
   expect(h.addon.monitorRestack).toHaveBeenCalled();
+});
+
+it('re-stacks only displaced presenters when the addon can tell', async () => {
+  const h = harness(true, true);
+  await h.tick(); await h.tick(); await h.tick(); await h.tick(); await h.tick();
+  expect(h.addon.restackIfDisplaced).toHaveBeenCalled();
+  expect(h.addon.monitorRestack).not.toHaveBeenCalled();
 });
 
 it('opens Screen textures on the render core\'s adapter', async () => {
