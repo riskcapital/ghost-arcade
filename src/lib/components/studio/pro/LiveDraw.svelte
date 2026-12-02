@@ -11,6 +11,7 @@
   import { onDestroy } from 'svelte';
   import { brushById } from '../../../mobile/studio/pro/paint/brushes';
   import type { LiveTools } from './liveTools';
+  import { DEFAULT_PLAYBACK, type PaintPlayback } from '../../../mobile/studio/pro/paint/sequence';
   import { newLayer, paintId, PAINT_CAPS, type PaintDoc, type PaintSample, type Stroke } from '../../../mobile/studio/pro/paint/paintDoc';
   import { loadPainting, savePainting } from '../../../mobile/studio/pro/paint/paintStore';
   import type { LiveStroke } from '../../../mobile/studio/pro/paint/brushRenderer';
@@ -49,6 +50,17 @@
   });
 
   const brush = $derived(brushById(tools.brushId));
+  /** The painting's draw mode follows the bar's mode (Stays drawn leaves it as it was). */
+  function withMode(d: PaintDoc): PaintDoc {
+    if (tools.mode === 'stay') return d;
+    const base = d.playback ?? DEFAULT_PLAYBACK;
+    const next: PaintPlayback = tools.mode === 'together' ? { ...base, stagger: false } : { ...base, stagger: true, order: tools.mode };
+    return JSON.stringify(next) === JSON.stringify(d.playback) ? d : { ...d, playback: next };
+  }
+  $effect(() => {
+    void tools.mode;
+    if (doc) { const next = withMode(doc); if (next !== doc) commit(next); }
+  });
 
   function where(e: PointerEvent) {
     const r = box!.getBoundingClientRect();
@@ -76,7 +88,7 @@
     box!.setPointerCapture(e.pointerId);
     t0 = e.timeStamp;
     const top = doc.layers.at(-1);
-    const stroke: Stroke = { id: paintId('stroke'), brush: tools.brushId, color: [...tools.color], size: tools.size, opacity: 1, samples: [sampleOf(e)], anim: brush?.anim ?? 'none', beats: 4, seed: Math.floor(Math.random() * 1e6) };
+    const stroke: Stroke = { id: paintId('stroke'), brush: tools.brushId, color: [...tools.color], size: tools.size, opacity: 1, samples: [sampleOf(e)], anim: tools.mode === 'stay' ? (brush?.anim ?? 'none') : 'draw', beats: tools.mode === 'stay' ? 4 : 2, seed: Math.floor(Math.random() * 1e6) };
     live = { layerId: top?.id ?? 'live', stroke };
     onlive(paintingId, live);
     show(e, false);
@@ -102,7 +114,7 @@
     const top = layers[layers.length - 1];
     if (top.strokes.length >= PAINT_CAPS.strokesPerLayer) return;
     layers = layers.map((l, i) => (i === layers.length - 1 ? { ...l, visible: true, strokes: [...l.strokes, stroke] } : l));
-    commit({ ...doc, layers });
+    commit(withMode({ ...doc, layers }));
     added = [...added, stroke.id];
   }
   function leave(e: PointerEvent) { if (e.pointerType === 'pen' && !live) { marker = null; onhover(null); } }

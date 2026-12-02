@@ -1,3 +1,4 @@
+import { DEFAULT_PLAYBACK, LOOP_MODES, SEQUENCE_ORDERS, type PaintPlayback } from './sequence';
 /**
  * A painting (Ghost Arcade Pro's Paint studio): layers of Pencil strokes, kept as the samples the
  * Pencil gave (not pixels), so a painting stays sharp at any output size and every stroke can be
@@ -77,6 +78,8 @@ export type PaintDoc = {
   background: [number, number, number, number];
   layers: PaintLayer[];
   reference?: PaintReference;
+  /** How draw-on strokes play together (the desktop's draw modes). Absent: each draws and holds alone. */
+  playback?: PaintPlayback;
 };
 
 export const PAINT_CAPS = { layers: 16, strokesPerLayer: 4000, samplesPerStroke: 20000, sizeMax: 800 } as const;
@@ -122,6 +125,18 @@ export function normalizeStroke(v: unknown): Stroke | null {
   };
 }
 
+function normalizePlayback(v: Record<string, unknown>): PaintPlayback {
+  const d = DEFAULT_PLAYBACK;
+  return {
+    stagger: v.stagger !== false,
+    order: SEQUENCE_ORDERS.some((o) => o.id === v.order) ? (v.order as PaintPlayback['order']) : d.order,
+    gapBeats: num(v.gapBeats, 0, 16, d.gapBeats),
+    loop: LOOP_MODES.some((o) => o.id === v.loop) ? (v.loop as PaintPlayback['loop']) : d.loop,
+    holdBeats: num(v.holdBeats, 0, 32, d.holdBeats),
+    seed: Math.round(num(v.seed, 0, 1e9, d.seed)),
+  };
+}
+
 export function normalizePaintDoc(v: unknown): PaintDoc | null {
   if (!isObj(v) || v.format !== 'ghost-arcade-painting') return null;
   const bg = Array.isArray(v.background) ? v.background : [];
@@ -137,6 +152,7 @@ export function normalizePaintDoc(v: unknown): PaintDoc | null {
     width: Math.round(num(v.width, 64, 8192, 1920)), height: Math.round(num(v.height, 64, 8192, 1080)),
     background: [num(bg[0], 0, 1, 0), num(bg[1], 0, 1, 0), num(bg[2], 0, 1, 0), num(bg[3], 0, 1, 0)],
     layers: layers.length ? layers : [newLayer()],
+    ...(isObj(v.playback) ? { playback: normalizePlayback(v.playback) } : {}),
     ...(isObj(v.reference) ? { reference: {
       visible: v.reference.visible !== false, opacity: num(v.reference.opacity, 0.05, 1, 0.5),
       mode: v.reference.mode === 'over' ? 'over' as const : 'behind' as const, fit: v.reference.fit === 'contain' ? 'contain' as const : 'cover' as const,

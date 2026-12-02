@@ -1,3 +1,4 @@
+import { playbackProgress } from './sequence';
 /**
  * Draws a painting with WebGL 1 (the iPad's compositor context, or the Paint studio's own canvas).
  *
@@ -260,10 +261,13 @@ export class BrushRenderer {
       attr('centre', 2, 0); attr('corner', 2, 2);
       ['size', 'angle', 'alpha', 'u', 'rnd', 'soft', 'hue'].forEach((n, k) => attr(n, 1, 4 + k));
       const beats = Math.max(0.25, stroke.beats);
-      // Draw on: draws over `beats`, holds for `beats` (a cycle of twice its beats, so loops come out even).
+      // Draw on: draws over `beats`, holds for `beats` (a cycle of twice its beats, so loops come out even),
+      // unless the painting has a draw mode: then the strokes play together (sequence.ts), and the one
+      // being drawn now shows whole.
       const cycle = stroke.anim === 'draw' ? (o.beat % (beats * 2)) / beats : (o.beat % beats) / beats;
+      const played = stroke.anim === 'draw' && this.progress ? (stroke === o.live?.stroke ? 1 : this.progress.get(stroke.id)) : undefined;
       gl.uniform1i(su.anim, ANIM_CODE[stroke.anim]);
-      gl.uniform1f(su.phase, stroke.anim === 'draw' ? Math.min(1.02, cycle) : cycle);
+      gl.uniform1f(su.phase, played !== undefined ? (played >= 1 ? 1.02 : played) : stroke.anim === 'draw' ? Math.min(1.02, cycle) : cycle);
       gl.uniform3f(su.color, stroke.color[0], stroke.color[1], stroke.color[2]);
       gl.uniform1i(su.shape, brush.shape);
       gl.uniform1f(su.aspect, brush.aspect);
@@ -381,8 +385,14 @@ export class BrushRenderer {
     return n;
   }
 
+  /** Draw-on progress by stroke id for this frame, when the painting has a draw mode. */
+  private progress: Map<string, number> | null = null;
+
   render(o: RenderOptions): boolean {
     const gl = this.gl;
+    this.progress = o.doc.playback
+      ? playbackProgress(o.doc.layers.filter((l) => l.visible).flatMap((l) => l.strokes.filter((s) => s.anim === 'draw')), o.doc.playback, o.beat)
+      : null;
     const moving = docAnimates(o.doc) || !!(o.live && o.live.stroke.anim !== 'none');
     const key = `${o.width}x${o.height}|${o.view.scale},${o.view.rotate},${o.view.tx},${o.view.ty}|${o.doc.layers.map((l) => `${l.id}:${l.visible}:${l.opacity}:${l.blend}:${l.clip ? 'c' : ''}:${this.listId(l.strokes)}`).join(',')}|${o.doc.background.join(',')}`;
     this.cache = this.targetOf(this.cache, o.width, o.height);

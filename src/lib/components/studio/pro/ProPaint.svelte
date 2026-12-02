@@ -6,6 +6,7 @@
    * painting goes onto a surface like any picture.
    */
   import { onDestroy, onMount, tick, untrack } from 'svelte';
+  import { DEFAULT_PLAYBACK, LOOP_MODES, SEQUENCE_ORDERS, type PaintPlayback } from '../../../mobile/studio/pro/paint/sequence';
   import Icon from '../StudioIcon.svelte';
   import { BRUSHES, BRUSH_GROUPS, brushById, normalizeTune, TUNE_RANGES, tunedBrush, tuneOf, type BrushDef, type BrushGroup, type BrushTune } from '../../../mobile/studio/pro/paint/brushes';
   import { BrushRenderer, type PaintView } from '../../../mobile/studio/pro/paint/brushRenderer';
@@ -242,6 +243,11 @@
     const layers = [...doc.layers];
     [layers[i], layers[j]] = [layers[j], layers[i]];
     change({ ...doc, layers });
+  }
+  function setPlayback(p: PaintPlayback | null) {
+    if (!doc) return;
+    if (p) change({ ...doc, playback: p });
+    else { const { playback: _gone, ...rest } = doc; change(rest); }
   }
   function animateLayer() {
     if (!doc || layerIndex < 0) return;
@@ -882,6 +888,27 @@
           <div class="anim-grid beats">{#each [1, 2, 4, 8, 16] as n (n)}<button class:on={beats === n} onclick={() => (beats = n)}>{n} {n === 1 ? 'beat' : 'beats'}</button>{/each}</div>
           <p class="tray-hint">At {bpm} BPM. Strokes keep the motion they were painted with.</p>
           <button class="pt-btn wide" onclick={animateLayer} disabled={layerIndex < 0}>Give every stroke on this layer: {animNames[anim]}</button>
+          <h3 class="gap">Draw-on strokes play</h3>
+          <div class="anim-grid two">
+            <button class:on={!doc?.playback} onclick={() => setPlayback(null)}>Each on its own</button>
+            <button class:on={!!doc?.playback} onclick={() => setPlayback(doc?.playback ?? DEFAULT_PLAYBACK)}>As a sequence</button>
+          </div>
+          {#if doc?.playback}
+            {@const pb = doc.playback}
+            <div class="anim-grid two">
+              <button class:on={!pb.stagger} onclick={() => setPlayback({ ...pb, stagger: false })}>All at once</button>
+              <button class:on={pb.stagger} onclick={() => setPlayback({ ...pb, stagger: true })}>One after another</button>
+            </div>
+            {#if pb.stagger}
+              <h3>Order</h3>
+              <div class="anim-grid">{#each SEQUENCE_ORDERS as o (o.id)}<button class:on={pb.order === o.id} onclick={() => setPlayback({ ...pb, order: o.id, ...(o.id === 'random' ? { seed: Math.floor(Math.random() * 1e6) } : {}) })}>{o.label}</button>{/each}</div>
+              <h3>Gap between strokes</h3>
+              <div class="anim-grid beats">{#each [0, 0.25, 0.5, 1, 2] as g (g)}<button class:on={pb.gapBeats === g} onclick={() => setPlayback({ ...pb, gapBeats: g })}>{g === 0 ? 'None' : `${g} ${g === 1 ? 'beat' : 'beats'}`}</button>{/each}</div>
+            {/if}
+            <h3>Loop</h3>
+            <div class="anim-grid">{#each LOOP_MODES as l (l.id)}<button class:on={pb.loop === l.id} onclick={() => setPlayback({ ...pb, loop: l.id })}>{l.long}</button>{/each}</div>
+            <p class="tray-hint">Like the desktop's Light Painting draw modes. Only strokes with Draw on take part.</p>
+          {/if}
         </div>
       {:else if tray === 'export'}
         <div class="paint-tray" role="dialog" aria-label="Export">

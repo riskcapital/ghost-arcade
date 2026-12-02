@@ -2,7 +2,7 @@
   /** The bar under the program while drawing live: brush, colour, size, "Finger draws", Undo, Done. */
   import Icon from '../StudioIcon.svelte';
   import { brushById } from '../../../mobile/studio/pro/paint/brushes';
-  import { LIVE_BRUSHES, LIVE_SWATCHES, type LiveTools } from './liveTools';
+  import { LIVE_BRUSHES, LIVE_MODES, LIVE_SWATCHES, type LiveMode, type LiveTools } from './liveTools';
 
   let { tools = $bindable(), canUndo, onundo, onclose }: { tools: LiveTools; canUndo: boolean; onundo: () => void; onclose: () => void } = $props();
   const css = (c: [number, number, number]) => `rgb(${c.map((v) => Math.round(v * 255)).join(',')})`;
@@ -12,6 +12,9 @@
 <div class="live-bar" role="toolbar" aria-label="Live drawing">
   <select aria-label="Brush" value={tools.brushId} onchange={(e) => pickBrush(e.currentTarget.value)}>
     {#each LIVE_BRUSHES as b (b.id)}<option value={b.id}>{b.name}</option>{/each}
+  </select>
+  <select aria-label="How live strokes play" value={tools.mode} onchange={(e) => (tools = { ...tools, mode: e.currentTarget.value as LiveMode })}>
+    {#each LIVE_MODES as m (m.id)}<option value={m.id}>{m.label}</option>{/each}
   </select>
   <div class="swatches" role="radiogroup" aria-label="Colour">
     {#each LIVE_SWATCHES as c, i (i)}<button role="radio" class="swatch" aria-checked={c.join() === tools.color.join()} aria-label={`Colour ${i + 1}`} class:on={c.join() === tools.color.join()} style:background={css(c)} onclick={() => (tools = { ...tools, color: c })}></button>{/each}
@@ -30,7 +33,7 @@
     border: 1px solid var(--ga-line-2); border-radius: 8px; background: color-mix(in srgb, var(--ga-panel) 92%, transparent);
   }
   .live-bar > * { flex: none; }
-  select { min-height: 34px; max-width: 140px; }
+  select { min-height: 34px; max-width: 170px; }
   .swatches { display: flex; gap: 5px; }
   .swatch { width: 24px; height: 24px; min-height: 0 !important; padding: 0 !important; border-radius: 50% !important; border: 2px solid transparent !important; box-shadow: none !important; }
   .swatch.on { border-color: #fff !important; }
