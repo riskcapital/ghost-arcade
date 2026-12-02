@@ -13,12 +13,18 @@
    * The panel sizes itself to the gap between the panel edge and the
    * preview, so the preview never moves; with too little room it shrinks to
    * two buttons.
+   *
+   * Pulling it out with the handle gives it room: the preview scales down
+   * beside it once the drag ends (never on every move, which made the native
+   * preview resize many times a second). With the A/B deck monitors up the
+   * preview never moves for Flux: the handle slides the full panel out over
+   * the preview instead, and slides it back.
    */
   import { onDestroy, onMount, tick } from 'svelte';
   import FluxPad from './studio/FluxPad.svelte';
   import { FLUX_BLENDS, FLUX_MODULES, type FluxState } from '../mobile/studio/flux';
   import { deskFlux } from '../stores/deskFlux';
-  import { vjFluxWidth, FLUX_DEFAULT_OPEN } from '../stores/vjFluxWidth';
+  import { vjFluxWidth, FLUX_DEFAULT_OPEN, snapFluxWidth } from '../stores/vjFluxWidth';
   import { scrambleNow } from '../ableton/scrambleDecks';
   import type { ScrambleTarget } from '../ableton/beatScramble';
 
@@ -29,6 +35,8 @@
   export let reversed = false;
   /** Changes whenever the preview moves without resizing (A/B centring). */
   export let layoutKey: unknown = null;
+  /** A/B deck monitors are up: slide out over the preview, never resize it. */
+  export let overlay = false;
 
   const FULL_MIN = 170;
   const FULL_MAX = 640;
@@ -63,36 +71,57 @@
   let scrambleTimer: ReturnType<typeof setTimeout> | undefined;
 
   $: flux = $deskFlux;
-  $: mode = room >= FULL_MIN ? 'full' : room >= COMPACT_MIN ? 'compact' : 'none';
+  let wrapperWidth = 0;
+  /** Slid out over the preview (overlay mode). */
+  let slidOut = false;
+  $: overlayDrawer = overlay;
+  $: if (!overlayDrawer) slidOut = false;
+  $: drawerWidth = Math.max(FULL_MIN, Math.min(FULL_MAX, lastOpen, Math.floor(wrapperWidth * 0.6)));
+  $: mode = overlayDrawer && slidOut ? 'full'
+    : room >= FULL_MIN ? 'full' : room >= COMPACT_MIN ? 'compact' : 'none';
   // The panel fills the whole gap up to the preview, narrower when the
-  // preview needs the room.
-  $: width = Math.min(FULL_MAX, room);
+  // preview needs the room; slid out it takes at least its own width.
+  $: width = overlayDrawer && slidOut ? Math.max(drawerWidth, Math.min(FULL_MAX, room)) : Math.min(FULL_MAX, room);
   $: live = flux.active && flux.modules.length > 0;
 
   // ── Pull-out handle: drag to give Flux room; the preview scales down beside it.
   $: shown = mode === 'full' ? width : mode === 'compact' ? 56 : 0;
   let lastOpen = FLUX_DEFAULT_OPEN;
   $: if ($vjFluxWidth > 0) lastOpen = $vjFluxWidth;
-  let drag: { x: number; from: number } | null = null;
+  // While dragging only the handle and a guide move; the width is applied
+  // once, on release.
+  let drag: { x: number; from: number; moved: boolean } | null = null;
+  let dragPx = 0;
   function gripDown(e: PointerEvent) {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || overlayDrawer) return;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    drag = { x: e.clientX, from: Math.max($vjFluxWidth, shown) };
+    drag = { x: e.clientX, from: Math.max($vjFluxWidth, shown), moved: false };
+    dragPx = drag.from;
     e.preventDefault();
   }
   function gripMove(e: PointerEvent) {
     if (!drag) return;
     const delta = reversed ? drag.x - e.clientX : e.clientX - drag.x;
-    vjFluxWidth.preview(drag.from + delta);
+    if (Math.abs(delta) > 3) drag.moved = true;
+    dragPx = Math.max(0, Math.min(FULL_MAX, drag.from + delta));
   }
   function gripUp(e: PointerEvent) {
     if (!drag) return;
     const delta = reversed ? drag.x - e.clientX : e.clientX - drag.x;
-    vjFluxWidth.set(drag.from + delta);
+    if (drag.moved && e.type === 'pointerup') vjFluxWidth.set(drag.from + delta);
     drag = null;
   }
-  function gripToggle() { vjFluxWidth.set($vjFluxWidth > 0 ? 0 : lastOpen); }
+  function gripClick() { if (overlayDrawer) slidOut = !slidOut; }
+  function gripToggle() {
+    if (overlayDrawer) return;
+    vjFluxWidth.set($vjFluxWidth > 0 ? 0 : lastOpen);
+  }
   function gripKey(e: KeyboardEvent) {
+    if (overlayDrawer) {
+      if (e.key === 'Enter' || e.key === ' ') { slidOut = !slidOut; e.preventDefault(); }
+      else if (e.key === 'Escape' && slidOut) { slidOut = false; e.preventDefault(); }
+      return;
+    }
     const out = reversed ? 'ArrowLeft' : 'ArrowRight';
     const back = reversed ? 'ArrowRight' : 'ArrowLeft';
     const step = e.shiftKey ? 64 : 16;
@@ -126,6 +155,7 @@
     if (!wrapperEl || !previewEl) { room = 0; return; }
     const outer = wrapperEl.getBoundingClientRect();
     const inner = previewEl.getBoundingClientRect();
+    wrapperWidth = outer.width;
     const gap = reversed ? outer.right - inner.right : inner.left - outer.left;
     room = Math.max(0, Math.floor(gap - 8));
   }
@@ -173,19 +203,27 @@
 
 <svelte:window onkeydown={onKey} onpointerdown={closeOptions} />
 
+{#if drag}
+  <div class="flux-guide" class:reversed style={reversed ? `right:0;width:${dragPx}px` : `left:0;width:${dragPx}px`} aria-hidden="true"></div>
+{/if}
 <button
   type="button"
   class="flux-grip"
   class:reversed
   class:dragging={!!drag}
-  style={reversed ? `right:${shown}px` : `left:${shown}px`}
+  class:slide={overlayDrawer}
+  style={reversed ? `right:${drag ? dragPx : shown}px` : `left:${drag ? dragPx : shown}px`}
   role="separator"
   aria-orientation="vertical"
   aria-label="Flux panel width"
   aria-valuemin={0}
   aria-valuemax={640}
   aria-valuenow={$vjFluxWidth}
-  title="Drag to pull Flux out (the preview scales to fit); double-click to open or close"
+  aria-expanded={overlayDrawer ? slidOut : undefined}
+  title={overlayDrawer
+    ? (slidOut ? 'Slide Flux back' : 'Slide Flux out over the preview')
+    : 'Drag to pull Flux out (the preview scales to fit when you let go); double-click to open or close'}
+  onclick={gripClick}
   onpointerdown={gripDown}
   onpointermove={gripMove}
   onpointerup={gripUp}
@@ -194,7 +232,7 @@
   onkeydown={gripKey}
 ><span aria-hidden="true"></span></button>
 {#if mode !== 'none'}
-  <div class="vj-flux" class:compact={mode === 'compact'} class:narrow={mode === 'full' && width < 230} class:reversed style={`width:${mode === 'full' ? width : 56}px`}>
+  <div class="vj-flux" class:slid={overlayDrawer && slidOut} class:compact={mode === 'compact'} class:narrow={mode === 'full' && width < 230} class:reversed style={`width:${mode === 'full' ? width : 56}px`}>
     {#if mode === 'full'}
       <div class="head">
         <div class="randomize" class:flash={scrambled}>
@@ -278,6 +316,18 @@
     touch-action: none;
   }
   .flux-grip.reversed { transform: translate(50%, -50%); }
+  .flux-grip.slide { cursor: pointer; }
+  /* Where a drag will put the panel's edge, until release. */
+  .flux-guide {
+    position: absolute; top: 0; bottom: 0; z-index: 3; pointer-events: none;
+    border: 1px dashed var(--ga-selection-line, #5278ff); border-radius: 6px;
+    background: color-mix(in srgb, var(--ga-selection-line, #5278ff) 8%, transparent);
+  }
+  /* Slid out over the preview: above it, with a shadow, sliding in. */
+  .vj-flux.slid { z-index: 5; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.65); animation: flux-slide 0.18s ease-out; }
+  .vj-flux.slid.reversed { animation-name: flux-slide-r; }
+  @keyframes flux-slide { from { transform: translateX(-24px); opacity: 0; } to { transform: none; opacity: 1; } }
+  @keyframes flux-slide-r { from { transform: translateX(24px); opacity: 0; } to { transform: none; opacity: 1; } }
   .flux-grip span {
     width: 2px;
     height: 22px;

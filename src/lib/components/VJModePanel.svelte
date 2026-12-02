@@ -680,7 +680,9 @@
   }));
   // Flux pulled out on the preview's left moves the preview's area right by
   // its width (on the right, reversed, the area just ends sooner).
-  $: fluxShift = $vjFluxWidth > 0 && !$settings.ui.vjLayoutReversed ? $vjFluxWidth + 8 : 0;
+  // With the A/B deck monitors up Flux slides out over the preview instead.
+  $: fluxPushes = $vjFluxWidth > 0 && !deckMonitorsVisible;
+  $: fluxShift = fluxPushes && !$settings.ui.vjLayoutReversed ? $vjFluxWidth + 8 : 0;
   $: deckMonitorsVisible = nativeEngineActive
     && $vjClipLauncher.isOpen
     && $vjClipLauncher.crossfaderEnabled
@@ -5273,8 +5275,8 @@
 
         <!-- CENTER: Preview 16:9 (+ stacked deck confidence monitors in split-deck mode) -->
         <div class="preview-wrapper" class:ab-monitoring={deckMonitorsVisible} style:--vj-out-aspect={outputAspect} bind:this={previewWrapperEl}>
-          <VJFluxPanel wrapperEl={previewWrapperEl} previewEl={previewContainerEl} reversed={!!$settings.ui.vjLayoutReversed} layoutKey={`${abDeckCentre}:${deckMonitorsVisible}`} />
-          <div class="preview-layout" style:--ab-cx-measured={abDeckCentre === null ? null : `${abDeckCentre - fluxShift}px`} style:left={fluxShift ? `${fluxShift}px` : null} style:right={$vjFluxWidth > 0 && $settings.ui.vjLayoutReversed ? `${$vjFluxWidth + 8}px` : null}>
+          <VJFluxPanel wrapperEl={previewWrapperEl} previewEl={previewContainerEl} reversed={!!$settings.ui.vjLayoutReversed} layoutKey={`${abDeckCentre}:${deckMonitorsVisible}`} overlay={deckMonitorsVisible} />
+          <div class="preview-layout" style:--ab-cx-measured={abDeckCentre === null ? null : `${abDeckCentre - fluxShift}px`} style:left={fluxShift ? `${fluxShift}px` : null} style:right={fluxPushes && $settings.ui.vjLayoutReversed ? `${$vjFluxWidth + 8}px` : null}>
             <div class="preview-container program-preview" class:native-hole={nativePreviewActive} bind:this={previewContainerEl}>
               <canvas bind:this={previewCanvas} class="preview-canvas" class:hidden-for-native={nativePreviewActive}></canvas>
               <AbletonCountdown />
