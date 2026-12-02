@@ -105,8 +105,13 @@
     };
   }
 
+  // Only opening and closing restart the status line. Every state broadcast
+  // replaces `monitor`; restarting on each one sent "no decks" from the
+  // cleanup, which made the main process broadcast again, and the Preview
+  // monitor's layout flipped between with and without decks without end.
+  const monitorOpen = $derived(monitor.open);
   $effect(() => {
-    if (!monitor.open) return;
+    if (!monitorOpen) return;
     lastSent = '';
     const timer = setInterval(() => {
       const status = statusNow();
