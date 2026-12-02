@@ -30,6 +30,7 @@
 #include <d3dcompiler.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -433,7 +434,8 @@ std::weak_ptr<SharedDevice> g_sharedDevice;
 std::shared_ptr<SharedDevice> AcquireSharedDevice(const LUID* luid, std::string* error) {
   std::lock_guard<std::mutex> lock(g_sharedDeviceMutex);
   if (std::shared_ptr<SharedDevice> existing = g_sharedDevice.lock()) {
-    if (existing->Serves(luid)) return existing;
+    // A removed device (a GPU reset, a driver update) never works again.
+    if (existing->Serves(luid) && SUCCEEDED(existing->device->GetDeviceRemovedReason())) return existing;
   }
   auto made = std::make_shared<SharedDevice>();
   UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
@@ -720,6 +722,14 @@ class PreviewSurface {
     LUID wanted = {};
     uint64_t generation = 0;
     const bool published = PublishedAdapterLuid(&wanted, &generation);
+    if (dev_ && FAILED(dev_->device->GetDeviceRemovedReason())) {
+      // The GPU was reset or the driver changed: every call on this device
+      // now fails. Let it go and make a new one, with a new swapchain, so
+      // the picture comes back instead of freezing on its last frame.
+      fprintf(stderr, "[NativePreview] presenter device removed (reason=0x%s); recreating\n",
+              HexOfHr(dev_->device->GetDeviceRemovedReason()).c_str());
+      ReleaseDevice();
+    }
     if (dev_) {
       if (generation == deviceGeneration_) return true;
       deviceGeneration_ = generation;
