@@ -25,8 +25,8 @@
 <style>
   /* One row along the bottom of the program, so the picture keeps its size. */
   .live-bar {
-    position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 7; display: flex; align-items: center; gap: 10px;
-    padding: 6px 8px; overflow-x: auto; scrollbar-width: none;
+    position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 7; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px;
+    padding: 6px 8px;
     border: 1px solid var(--ga-line-2); border-radius: 8px; background: color-mix(in srgb, var(--ga-panel) 92%, transparent);
   }
   .live-bar > * { flex: none; }
