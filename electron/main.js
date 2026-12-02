@@ -4733,6 +4733,11 @@ function setCoreDeckMonitorWidth(width) {
   void nativeRendererBroker.invoke('native_renderer_set_deck_monitor_width', { width }).catch(() => {});
 }
 
+/** Where a parked deck picture goes: far off every display. */
+const PREVIEW_MONITOR_PARKED = -32000;
+/** Each tile's last on-screen size in CSS pixels, for parking it at that size. */
+const previewMonitorPlacedCss = new Map();
+
 function detachPreviewMonitorTile(tile) {
   if (!previewMonitorAttached.has(tile)) return;
   previewMonitorAttached.delete(tile);
@@ -4751,24 +4756,45 @@ function placePreviewMonitorTiles(tiles, pixelRatio) {
   // presenter window in physical pixels.
   const ratio = isWin ? (Number(pixelRatio) > 0 ? Number(pixelRatio) : screen.getDisplayMatching(win.getBounds())?.scaleFactor || 1) : 1;
   const wanted = new Set();
-  for (const tile of PREVIEW_MONITOR_TILES) {
-    const rect = tiles?.[tile];
-    if (!rect) continue;
-    wanted.add(tile);
+  const attach = (tile, rect, parked) => {
     const css = normalizeNativePreviewRect({
       x: rect.x, y: rect.y, width: rect.width, height: rect.height,
       contentX: 0, contentY: 0, contentWidth: rect.width, contentHeight: rect.height,
     }, Date.now() & 0x7fffffff);
+    const device = nativePreviewRectToDevicePixels(css, ratio);
     try {
-      if (addon.monitorAttach(previewMonitorViewName(tile), handle, nativePreviewRectToDevicePixels(css, ratio))) {
+      if (addon.monitorAttach(previewMonitorViewName(tile), handle,
+        parked ? { ...device, x: PREVIEW_MONITOR_PARKED, y: PREVIEW_MONITOR_PARKED } : device)) {
         if (!previewMonitorAttached.has(tile)) previewMonitorLastBinding.delete(tile);
         previewMonitorAttached.add(tile);
       }
     } catch (err) {
       console.warn(`[PreviewMonitor] could not place ${tile}:`, err?.message || err);
     }
+  };
+  for (const tile of PREVIEW_MONITOR_TILES) {
+    const rect = tiles?.[tile];
+    if (!rect) continue;
+    wanted.add(tile);
+    previewMonitorPlacedCss.set(tile, { width: rect.width, height: rect.height });
+    attach(tile, rect, false);
   }
-  for (const tile of [...previewMonitorAttached]) if (!wanted.has(tile)) detachPreviewMonitorTile(tile);
+  // Windows: a deck picture the layout no longer shows is parked off-screen at
+  // its size, not destroyed. Making and tearing down its presenter window and
+  // swapchain on every A/B switch, while the VJ panel's deck panes attach to
+  // the same textures, sometimes hung the presenter's GPU device for seconds
+  // (DXGI_ERROR_DEVICE_HUNG). The decks are made parked up front, at half the
+  // program's size (their size in the multiview), so A/B on only moves them.
+  if (isWin) {
+    const program = previewMonitorPlacedCss.get('program');
+    for (const tile of ['deck-a', 'deck-b']) {
+      if (wanted.has(tile)) continue;
+      const size = previewMonitorPlacedCss.get(tile)
+        ?? (program && { width: program.width / 2, height: program.height / 2 });
+      if (size) attach(tile, { x: 0, y: 0, ...size }, true);
+    }
+  }
+  for (const tile of [...previewMonitorAttached]) if (!wanted.has(tile) && !(isWin && tile !== 'program')) detachPreviewMonitorTile(tile);
   startPreviewMonitorPump();
   return previewMonitorAttached.size > 0;
 }
@@ -4841,6 +4867,7 @@ function openPreviewMonitor(display, layout) {
     // the old one go without them.
     const old = previewMonitorWindow;
     for (const tile of [...previewMonitorAttached]) detachPreviewMonitorTile(tile);
+    previewMonitorPlacedCss.clear();
     stopPreviewMonitorPump();
     previewMonitorWindow = null;
     try { old.close(); } catch { /* already going */ }
@@ -4883,6 +4910,7 @@ function openPreviewMonitor(display, layout) {
   win.on('closed', () => {
     if (previewMonitorWindow === win) {
       for (const tile of [...previewMonitorAttached]) detachPreviewMonitorTile(tile);
+      previewMonitorPlacedCss.clear();
       // Closed while its display is still there (by the operator, not by an
       // unplug): it stays closed.
       if (screen.getAllDisplays().some((d) => d.id === previewMonitorDisplayId)) previewMonitorWanted = null;
