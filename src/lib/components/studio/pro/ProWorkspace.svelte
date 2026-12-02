@@ -484,8 +484,9 @@
         {#if view === 'play' && s.fluxPerform && !s.visualsDown && !liveDraw}<FluxPad value={s.flux} onchange={a.setFlux} />{/if}
         {#if view === 'play' && liveDraw && livePainting}<LiveDraw bind:this={liveDrawer} paintingId={livePainting} tools={liveTools} onlive={a.paintLive} ondoc={(d) => { a.paintDoc(d); liveUndo = !!liveDrawer?.canUndo(); }}
           onhover={(p) => { if (desktopLink.state === 'linked') { if (p) desktopLink.hover(p.x, p.y); } }} />{/if}
+        {#if view === 'play' && liveDraw && livePainting}<LiveDrawBar bind:tools={liveTools} canUndo={liveUndo} onundo={() => liveDrawer?.undo()} onclose={() => (liveDraw = false)} />{/if}
+
       </div>
-      {#if view === 'play' && liveDraw && livePainting}<LiveDrawBar bind:tools={liveTools} canUndo={liveUndo} onundo={() => liveDrawer?.undo()} onclose={() => (liveDraw = false)} />{/if}
       <RecordControl source={a.programCanvas} hidden={view !== 'play' || s.visualsDown} onsuccess={a.onRecorded} audioSource={s.audioSource} />
     </div>
     {#if s.capNotice && view === 'map'}<p class="ga-note cap" role="status">{s.capNotice}</p>{/if}
