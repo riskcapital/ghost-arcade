@@ -1,3 +1,7 @@
+# Ghost Arcade Pro 2.2.4 — December 2, 2026
+
+A Windows patch for multi-screen output: Screens no longer flash black, switching A/B with the Preview monitor open no longer stalls the outputs, and the previews come back by themselves after a graphics reset. See [release notes](docs/releases/v2.2.4.md).
+
 # Ghost Arcade Pro 2.2.3 — December 2, 2026
 
 A patch for VJ mode and outputs: the Preview monitor holds its A/B layout without flickering; Flux slides out over the preview in A/B mode and resizes it once, when you let go; and a slow first frame no longer closes the output. See [release notes](docs/releases/v2.2.3.md).
