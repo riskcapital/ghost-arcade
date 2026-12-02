@@ -30,7 +30,8 @@ impl RenderState {
                     }
                 }
             }
-            let staging = (export_format != self.config.format).then(|| {
+            // Windows always stages: see SliceOutputTarget.
+            let staging = (export_format != self.config.format || cfg!(target_os = "windows")).then(|| {
                 let (texture, view) = Self::create_offscreen_target(
                     &self.device, width, height, self.config.format, "Ghost Slice Output Render Target");
                 let blitter = TextureBlitterBuilder::new(&self.device, export_format)

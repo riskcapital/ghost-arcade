@@ -30,10 +30,10 @@ impl Drop for NativeOutputExport {
 }
 
 /// One deck confidence monitor (or the dome's Inside view): the composite
-/// renders into `render_view`. On macOS and Windows that IS the
-/// shared-texture `export` the presenter imports zero-copy, whenever the
-/// pipeline format is the export's (always, on Metal and D3D12); otherwise it
-/// is a texture of its own, blitted into the export (`finish_draw`). Linux
+/// renders into `render_view`. On macOS that IS the shared-texture `export`
+/// the presenter imports zero-copy, whenever the pipeline format is the
+/// export's; on Windows, and otherwise, it is a texture of its own, blitted
+/// into the export (`finish_draw`; see SliceOutputTarget for why). Linux
 /// has no shared-texture path, so there the panel reads `render_texture`
 /// back.
 pub(crate) struct DeckMonitorTarget {
@@ -53,7 +53,8 @@ impl DeckMonitorTarget {
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         {
             let export = RenderState::create_output_export_target(device, width, height, native_output_export_format(format))?;
-            let direct = export.format == format;
+            // Windows draws apart and blits, for the reason SliceOutputTarget gives.
+            let direct = export.format == format && !cfg!(target_os = "windows");
             let (render_texture, render_view) = if direct {
                 (export.texture.clone(), export.view.clone())
             } else {
@@ -86,13 +87,17 @@ impl DeckMonitorTarget {
 /// into a child window parented inside the Screen window
 /// (`LinuxSliceWindow`).
 ///
-/// The Screen's pass draws straight into its export, with no second copy: on
-/// macOS into a two-slot IOSurface ring whose shown slot flips only once the
-/// GPU has finished the frame (`SliceRing`), so the presenter never reads a
-/// half-drawn picture; on Windows into its one DXGI texture, which the blit
-/// used to write at the same point of the frame. `render_*` is what this
-/// frame draws into: the export slot, or a texture of its own (`staging`)
-/// only where the pipeline format is not the export's.
+/// On macOS the Screen's pass draws straight into its export, a two-slot
+/// IOSurface ring whose shown slot flips only once the GPU has finished the
+/// frame (`SliceRing`), so the presenter never reads a half-drawn picture.
+/// Windows has one DXGI texture per Screen, which the presenter reads at its
+/// own vblank with no fence: the pass there draws into a texture of its own
+/// (`staging`) and the finished picture is blitted into the export. The pass
+/// starts by clearing to black, so drawing it in the export showed black
+/// blocks whenever the presenter read between the clear and the draw; the
+/// blit loads instead of clearing, so a read mid-copy mixes two finished
+/// frames at worst. `render_*` is what this frame draws into: the export
+/// slot, or `staging`.
 pub(crate) struct SliceOutputTarget {
     pub(crate) render_texture: wgpu::Texture,
     pub(crate) render_view: wgpu::TextureView,
