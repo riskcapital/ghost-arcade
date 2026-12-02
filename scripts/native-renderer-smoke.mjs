@@ -2086,7 +2086,13 @@ async function main() {
     graphSourceFrameSnapshot = await snapshot(rpc, 'graph-source-frame', 0.12, 1);
     assertFrame('native graph source-frame layer', graphSourceFrameSnapshot, 0.012);
     assertDifferent('native graph source-frame vs baseline', baseline, graphSourceFrameSnapshot);
-    const graphSourceStatus = await rpc.send('status', {}, 5000);
+    // The frame loop counts the layer once it has applied the commands; on a
+    // software adapter its first frame can still be drawing, so poll.
+    let graphSourceStatus = await rpc.send('status', {}, 5000);
+    for (const until = Date.now() + 30000; Number(graphSourceStatus?.native_graph_source_frame_layers ?? 0) < 1 && Date.now() < until;) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      graphSourceStatus = await rpc.send('status', {}, 5000);
+    }
     if (Number(graphSourceStatus?.native_graph_source_frame_layers ?? 0) < 1) {
       throw new Error(`native graph source frame was not counted as a graph layer: ${JSON.stringify(graphSourceStatus)}`);
     }
