@@ -54,7 +54,7 @@
 
 <section {...rest} id={id || undefined} class={`ga-section ${className}`} class:flush class:plain data-tone={tone} aria-labelledby={headingId}>
   <header class="ga-section-head">
-    {#if icon}<span class="chip" aria-hidden="true"><Icon name={icon} size={16} /></span>{/if}
+    {#if icon}<span class="chip" aria-hidden="true"><Icon name={icon} size={20} /></span>{/if}
     <h3 id={headingId}><span class="title">{title}</span>{#if subtitle}<small>{subtitle}</small>{/if}</h3>
     {#if info}
       {#if typeof info === 'string'}<InfoTip label={infoLabel || `About ${title}`} {title} text={info} />
@@ -89,18 +89,15 @@
     padding: 2px var(--ga-space-1) 2px var(--ga-space-3);
     border-bottom: 1px solid var(--ga-section-head-line);
     border-radius: calc(var(--ga-r-section) - 1px) calc(var(--ga-r-section) - 1px) 0 0;
-    background: linear-gradient(90deg, var(--tone-soft), transparent 75%);
   }
+  /* The group's icon: the selection blue, no tile behind it. */
   .chip {
-    --ga-icon-tone: var(--tone);
+    --ga-icon-tone: var(--ga-tone-deck);
     display: grid;
     place-items: center;
     flex: none;
-    width: 28px;
-    height: 28px;
-    border-radius: 8px;
-    background: var(--tone-soft);
-    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+    width: 24px;
+    height: 24px;
   }
   h3 {
     display: flex;

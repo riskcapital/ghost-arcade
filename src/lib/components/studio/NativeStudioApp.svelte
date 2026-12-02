@@ -3,6 +3,8 @@
  import MobileStudio from './MobileStudio.svelte';
  import MobileApp from '../MobileApp.svelte';
  import {parseCompanionLink,companionHost,rememberedDesktop,forgetDesktop} from '../../mobile/studio/companionLink';
+ /** Ghost Arcade Pro for iPad passes its workspace in (native-mobile-main.ts); the phone app passes nothing. */
+ export let proWorkspace:import('svelte').Component<any>|null=null;
 
  /** A pairing link the app was opened with; reviewed as soon as the studio starts. */
  export let launchLink='';
@@ -64,7 +66,7 @@
   return()=>{disposed=true;clearInterval(timer);window.removeEventListener('ghost-pairing-link',poll);document.removeEventListener('visibilitychange',wake);window.removeEventListener('focus',wake);};
  });
 </script>
-{#if remote}{#key link}<MobileApp nativeShell pairingLink={link} onExit={()=>{remote=false;remembered=rememberedDesktop();}}/>{/key}{:else}<MobileStudio oncompanion={openDialog} {onhome}/>{/if}
+{#if remote}{#key link}<MobileApp nativeShell pairingLink={link} onExit={()=>{remote=false;remembered=rememberedDesktop();}}/>{/key}{:else}<MobileStudio oncompanion={openDialog} {onhome} {proWorkspace}/>{/if}
 {#if dialog}<div class="backdrop"><div class="pair-panel" role="dialog" tabindex="-1" aria-modal="true" aria-label="Mobile Control">
  <header><h2>Mobile Control</h2><button onclick={closeDialog} aria-label="Close Mobile Control">×</button></header>
  {#if pending}
@@ -86,4 +88,4 @@
   <small>Your standalone set stays saved. Desktop mode controls the desktop’s show.</small>
  {/if}
 </div></div>{/if}
-<style>.backdrop{position:fixed;inset:0;z-index:200;background:#000b;display:grid;place-items:center;padding:20px}.pair-panel{max-width:480px;width:100%;max-height:calc(100dvh - 40px);overflow:auto;padding:24px;background:var(--ga-inspector-bg);border:1px solid var(--ga-line-3);border-radius:12px;color:var(--ga-ink-0);font:14px system-ui}header{display:flex;align-items:center;justify-content:space-between}h2{font-size:18px}h3{font-size:17px;margin:14px 0 6px;overflow-wrap:anywhere}p{line-height:1.5;color:var(--ga-ink-1)}label{display:grid;gap:8px}input,button{font:inherit;color:inherit;background:var(--ga-slot);border:1px solid var(--ga-line-3);border-radius:5px;min-height:44px;padding:8px}input{min-width:0}header button{min-width:44px}.connect{width:100%;margin:16px 0;background:var(--ga-selection-bg)}.plain{width:100%}.confirm .connect{margin-bottom:8px}.remembered{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:4px 0 14px;padding-top:14px;border-top:1px solid var(--ga-line-2)}.remembered span{flex:1 1 140px;min-width:0;display:grid;gap:2px;font-size:12px;color:var(--ga-ink-2)}.remembered strong{font-size:14px;color:var(--ga-ink-0);overflow-wrap:anywhere}small{display:block;color:var(--ga-ink-2);line-height:1.5}</style>
+<style>.backdrop{position:fixed;inset:0;z-index:200;background:#000b;display:grid;place-items:center;padding:20px}.pair-panel{max-width:480px;width:100%;max-height:calc(100dvh - 40px);overflow:auto;padding:24px;background:var(--ga-inspector-bg);border:1px solid var(--ga-line-3);border-radius:12px;color:var(--ga-ink-0);font:14px system-ui}header{display:flex;align-items:center;justify-content:space-between}h2{font-size:18px}h3{font-size:17px;margin:14px 0 6px;overflow-wrap:anywhere}p{line-height:1.4;color:var(--ga-ink-1)}label{display:grid;gap:8px}input,button{font:inherit;color:inherit;background:var(--ga-slot);border:1px solid var(--ga-line-3);border-radius:5px;min-height:44px;padding:8px}input{min-width:0}header button{min-width:44px}.connect{width:100%;margin:16px 0;background:var(--ga-selection-bg)}.plain{width:100%}.confirm .connect{margin-bottom:8px}.remembered{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:4px 0 14px;padding-top:14px;border-top:1px solid var(--ga-line-2)}.remembered span{flex:1 1 140px;min-width:0;display:grid;gap:2px;font-size:12px;color:var(--ga-ink-2)}.remembered strong{font-size:14px;color:var(--ga-ink-0);overflow-wrap:anywhere}small{display:block;color:var(--ga-ink-2);line-height:1.4}</style>

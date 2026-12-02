@@ -35,6 +35,25 @@ export const MOBILE_EDGE_FILLS = [
   'origami',
   'grid',
 ];
+/** Animations this renderer draws: echoes of the outline, and a flip. */
+export const MOBILE_EDGE_ANIMATIONS = ['none', 'concentric', 'flipY'];
+/** Parameters this renderer reads, so an editor shows only the controls that change the picture. */
+export const MOBILE_EDGE_PARAM_KEYS = new Set([
+  'color', 'color2', 'width', 'speed', 'glowSize', 'glowIntensity', 'snakeCount', 'length', 'tailLength', 'dash1', 'dashLength',
+  'gap1', 'gapLength', 'beatLock', 'spacing', 'count', 'arcIntensity', 'radius', 'wavelength', 'amplitude', 'angle',
+  'rotateSpeed', 'lineWidth', 'opacity', 'stripeWidth', 'cell', 'band',
+]);
+/** True when this renderer can draw an edge effect of a user's stack. */
+export function drawableEdgeEffect(e: EdgeEffect): boolean {
+  return e.enabled !== false && MOBILE_EDGE_STROKES.includes(e.stroke?.type) && MOBILE_EDGE_FILLS.includes(e.fill?.type) && MOBILE_EDGE_ANIMATIONS.includes(e.animation?.type ?? 'none');
+}
+/** A short key for a stack, so each edit compiles once and is then reused. */
+function stackKey(stack: EdgeEffect[] | undefined): string {
+  const text = JSON.stringify(stack ?? []);
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return `${(h >>> 0).toString(36)}:${text.length}`;
+}
 const number = (v: unknown, fallback = 0) => (Number.isFinite(Number(v)) ? Number(v) : fallback);
 const f = (v: unknown, fallback = 0) => number(v, fallback).toFixed(5);
 const color = (v: number[] | undefined) => `vec4(${(v || [1, 1, 1, 1]).map((x) => f(x)).join(',')})`;
@@ -153,12 +172,14 @@ export class EdgeLookRenderer {
   ) {
     if (!config?.enabled || config.amount <= 0 || gain <= 0) return;
     const gl = this.gl,
-      key = [config.id, config.palette, config.stroke, config.fill].join(':');
+      key = config.id === 'stack' ? `stack:${stackKey(config.stack)}` : [config.id, config.palette, config.stroke, config.fill].join(':');
     let passes = this.cache.get(key);
     if (!passes) {
       const look = EDGE_LOOKS.find((l) => l.id === config.id);
       const effects =
-        config.id === 'custom'
+        config.id === 'stack'
+          ? (config.stack ?? []).filter(drawableEdgeEffect)
+          : config.id === 'custom'
           ? [
               {
                 id: 'custom',

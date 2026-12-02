@@ -508,6 +508,21 @@ final class StudioCaptureScheme: NSObject, WKURLSchemeHandler {
     func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
         let id = ObjectIdentifier(urlSchemeTask); tasks.insert(id)
         let source = urlSchemeTask.request.url?.lastPathComponent ?? ""
+        #if GHOST_PRO
+        if urlSchemeTask.request.url?.host == "show" {
+            // ghostcapture://show/<folder>/<path>: a file of an imported desktop show, with byte ranges.
+            let request = urlSchemeTask.request
+            DispatchQueue.global(qos: .userInitiated).async {
+                let r = ShowStore.serve(request)
+                DispatchQueue.main.async {
+                    guard self.tasks.remove(id) != nil, let url = request.url,
+                          let response = HTTPURLResponse(url: url, statusCode: r.status, httpVersion: "HTTP/1.1", headerFields: r.headers) else { return }
+                    urlSchemeTask.didReceive(response); urlSchemeTask.didReceive(r.body); urlSchemeTask.didFinish()
+                }
+            }
+            return
+        }
+        #endif
         if urlSchemeTask.request.url?.host == "audio" {
             // ghostcapture://audio/frame: one analysis frame of the visuals' audio, or 204 when off.
             finish(urlSchemeTask, id: id, data: GhostAudio.shared.frameData(), error: nil); return

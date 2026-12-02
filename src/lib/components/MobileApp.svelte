@@ -122,6 +122,8 @@
     smoothing: 0.5,
     speed: 1,
     taper: false,
+    pressureSensitive: true,
+    // Read by desktops before the field's name was fixed.
     pressureSensitivity: true,
     secondaryGlow: false,
   };

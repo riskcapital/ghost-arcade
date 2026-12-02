@@ -1,0 +1,2824 @@
+{
+  "format": "ghost-arcade-ipad-capabilities",
+  "version": 1,
+  "showFormat": 1,
+  "tiers": {
+    "economy": {
+      "limits": {
+        "program": {
+          "width": 1280,
+          "height": 720,
+          "fps": 30
+        },
+        "pictures": 4,
+        "videos": 2,
+        "surfaces": 32
+      }
+    },
+    "balanced": {
+      "limits": {
+        "program": {
+          "width": 1920,
+          "height": 1080,
+          "fps": 30
+        },
+        "pictures": 6,
+        "videos": 4,
+        "surfaces": 64
+      }
+    },
+    "high": {
+      "limits": {
+        "program": {
+          "width": 2560,
+          "height": 1440,
+          "fps": 60
+        },
+        "pictures": 12,
+        "videos": 8,
+        "surfaces": 128
+      }
+    }
+  },
+  "shaders": {
+    "runnable": [
+      "ISF/00-flowerz.fs",
+      "ISF/00-refikky.fs",
+      "ISF/01_OrbitalWireframe.fs",
+      "ISF/04_SacredGeometryGlow.fs",
+      "ISF/08_ArmillarySphere.fs",
+      "ISF/11_RadialShards.fs",
+      "ISF/14_PentagonGeometry.fs",
+      "ISF/17_IridescentPebbles.fs",
+      "ISF/18_SpiralGalaxy.fs",
+      "ISF/22_FractalAtomicFlower.fs",
+      "ISF/23_StarCluster.fs",
+      "ISF/24_KineticSculpture.fs",
+      "ISF/25_PlasmaTendrils.fs",
+      "ISF/26_DNAHelix.fs",
+      "ISF/27_RadarHUD.fs",
+      "ISF/31_QuantumField.fs",
+      "ISF/33_SignalPropagation.fs",
+      "ISF/35_WormholeTunnel.fs",
+      "ISF/38_ParticleCollider.fs",
+      "ISF/40_HolographicMoire.fs",
+      "ISF/43_CosmicWeb.fs",
+      "ISF/47_FractalDimension.fs",
+      "ISF/48_PlasmaContainment.fs",
+      "ISF/62_HypercubeTesseract.fs",
+      "ISF/74_QuantumTunnel.fs",
+      "ISF/84_ImageReliefTerrain.fs",
+      "ISF/85_ImageDepthLayers.fs",
+      "ISF/86_ImageLitSurface.fs",
+      "ISF/87_ImageTileExtrude.fs",
+      "ISF/88_ImageDepthRipple.fs",
+      "ISF/90_CircuitTrace.fs",
+      "ISF/91_StainedGlass.fs",
+      "ISF/92_WovenFabric.fs",
+      "ISF/93_MosaicTiles.fs",
+      "ISF/94_NeonOutline.fs",
+      "ISF/95_PixelSort.fs",
+      "ISF/96_LinocutPrint.fs",
+      "ISF/97_TopoContour.fs",
+      "ISF/98_LEDMatrix.fs",
+      "ISF/AR-CrystalGrowth.fs",
+      "ISF/AR-CymaticPatterns.fs",
+      "ISF/AR-DisplacementSphere.fs",
+      "ISF/AR-FrequencyRings.fs",
+      "ISF/AR-HarmonicVoronoi.fs",
+      "ISF/AR-ReactionDiffusion.fs",
+      "ISF/AR-SDFMorph.fs",
+      "ISF/AR-SmokeTendrils.fs",
+      "ISF/AR-SpectralAurora.fs",
+      "ISF/AR-SpectralFluid.fs",
+      "ISF/AR-TopoMesh.fs",
+      "ISF/AR-WaveletDecomp.fs",
+      "ISF/AuroraWaves.fs",
+      "ISF/BlobbyMetal.fs",
+      "ISF/ChromeFlow.fs",
+      "ISF/CircuitBoard.fs",
+      "ISF/CloudFlow.fs",
+      "ISF/ColorCycle.fs",
+      "ISF/ConcentricRings.fs",
+      "ISF/CopperPatina.fs",
+      "ISF/CosmicVoronoiTunnel.fs",
+      "ISF/DM-AuroraBorealis.fs",
+      "ISF/DM-CellularNoise.fs",
+      "ISF/DM-CenterCrosshair.fs",
+      "ISF/DM-CircuitBoard.fs",
+      "ISF/DM-ColorBreath.fs",
+      "ISF/DM-CornerPins.fs",
+      "ISF/DM-DNAHelix.fs",
+      "ISF/DM-DigitalRain.fs",
+      "ISF/DM-EdgeGlow.fs",
+      "ISF/DM-ElectricStorm.fs",
+      "ISF/DM-EnergyField.fs",
+      "ISF/DM-FireParticles.fs",
+      "ISF/DM-FluidSimulation.fs",
+      "ISF/DM-FractalZoom.fs",
+      "ISF/DM-GeometricPulse.fs",
+      "ISF/DM-GlitchBlocks.fs",
+      "ISF/DM-GradientWave.fs",
+      "ISF/DM-GridMatrix.fs",
+      "ISF/DM-HexGrid.fs",
+      "ISF/DM-InfiniteZoom.fs",
+      "ISF/DM-Kaleidoscope.fs",
+      "ISF/DM-LaserBeams.fs",
+      "ISF/DM-LiquidMetal.fs",
+      "ISF/DM-MandelbrotPulse.fs",
+      "ISF/DM-MorphingShapes.fs",
+      "ISF/DM-NeonLines.fs",
+      "ISF/DM-NoiseCloud.fs",
+      "ISF/DM-Oscilloscope.fs",
+      "ISF/DM-PixelRain.fs",
+      "ISF/DM-PlasmaFlow.fs",
+      "ISF/DM-PrismLight.fs",
+      "ISF/DM-RadialPulse.fs",
+      "ISF/DM-RetroSun.fs",
+      "ISF/DM-SacredGeometry.fs",
+      "ISF/DM-SafeArea.fs",
+      "ISF/DM-SmokeWisp.fs",
+      "ISF/DM-SolidColor.fs",
+      "ISF/DM-SpectrumWaves.fs",
+      "ISF/DM-Spotlight.fs",
+      "ISF/DM-Strobe.fs",
+      "ISF/DM-TestBars.fs",
+      "ISF/DM-TestPattern.fs",
+      "ISF/DM-Tunnel.fs",
+      "ISF/DM-UVGrid.fs",
+      "ISF/DM-VoronoiFlow.fs",
+      "ISF/DM-WaterRipple.fs",
+      "ISF/DM-WaveformBars.fs",
+      "ISF/DM-WormholeTravel.fs",
+      "ISF/DataPulse.fs",
+      "ISF/DataStream.fs",
+      "ISF/ElectricStorm.fs",
+      "ISF/EmberCloud.fs",
+      "ISF/Featured-chladniplate.fs",
+      "ISF/Featured-chrysalis.fs",
+      "ISF/Featured-crystallon.fs",
+      "ISF/Featured-dispersion.fs",
+      "ISF/Featured-drift.fs",
+      "ISF/Featured-lumenstrata.fs",
+      "ISF/Featured-lumenveil.fs",
+      "ISF/Featured-prism.fs",
+      "ISF/Featured-pulse.fs",
+      "ISF/Featured-quantumchamber.fs",
+      "ISF/Featured-tendril.fs",
+      "ISF/FluidMorph.fs",
+      "ISF/FractalZoom.fs",
+      "ISF/GA-GhostFX.fs",
+      "ISF/GA2-Apollonian.fs",
+      "ISF/GA2-Cathedral.fs",
+      "ISF/GA2-DeepDescent.fs",
+      "ISF/GA2-DriftVeil.fs",
+      "ISF/GA2-HopfFibration.fs",
+      "ISF/GA2-MinimalSurface.fs",
+      "ISF/GA2-Quasicrystal.fs",
+      "ISF/GA2-QuaternionJulia.fs",
+      "ISF/GA2-SphericalHarmonics.fs",
+      "ISF/GeometricWall.fs",
+      "ISF/GlitchBlocks.fs",
+      "ISF/HexGrid.fs",
+      "ISF/InfiniteOrigami.fs",
+      "ISF/LIVE-AuroraSpectrum.fs",
+      "ISF/LIVE-FractalBloom.fs",
+      "ISF/LIVE-LaserLattice.fs",
+      "ISF/LIVE-NebulaCathedral.fs",
+      "ISF/LIVE-ObsidianFlow.fs",
+      "ISF/LIVE-PrismStorm.fs",
+      "ISF/LIVE-PulseHalo.fs",
+      "ISF/LIVE-TheWitness.fs",
+      "ISF/LaserBeams.fs",
+      "ISF/LiquidDepth.fs",
+      "ISF/LiquidMetal.fs",
+      "ISF/MeltingBlobs.fs",
+      "ISF/MercuryPool.fs",
+      "ISF/MetalParticles.fs",
+      "ISF/ModularGrid.fs",
+      "ISF/MoirePattern.fs",
+      "ISF/MorphingLava.fs",
+      "ISF/MyceliumNetwork.fs",
+      "ISF/NeonPulse.fs",
+      "ISF/NeuralVoronoiMatrix.fs",
+      "ISF/OceanWaves.fs",
+      "ISF/ParticleSwarm.fs",
+      "ISF/PlasmaCalligraphy.fs",
+      "ISF/Quotron.fs",
+      "ISF/RadialBurst.fs",
+      "ISF/RetroSun.fs",
+      "ISF/SM-AsymmetricLightning.fs",
+      "ISF/SM-AuroraCurtain.fs",
+      "ISF/SM-BouncingBalls.fs",
+      "ISF/SM-BreathingMembrane.fs",
+      "ISF/SM-BrickCollapse.fs",
+      "ISF/SM-BubbleRise.fs",
+      "ISF/SM-CellularMitosis.fs",
+      "ISF/SM-ConcentricEcho.fs",
+      "ISF/SM-DigitalRain.fs",
+      "ISF/SM-EdgePlasma.fs",
+      "ISF/SM-ErosionGrowth.fs",
+      "ISF/SM-FacadeCrack.fs",
+      "ISF/SM-Fireflies.fs",
+      "ISF/SM-GeometricAbyss.fs",
+      "ISF/SM-GravitationalLensing.fs",
+      "ISF/SM-GravityDropBalls.fs",
+      "ISF/SM-GyroscopeRings.fs",
+      "ISF/SM-LavaLampBlobs.fs",
+      "ISF/SM-LiquidFill.fs",
+      "ISF/SM-MagneticFilings.fs",
+      "ISF/SM-MoltenCore.fs",
+      "ISF/SM-ParticleNodes.fs",
+      "ISF/SM-PressureMap.fs",
+      "ISF/SM-RadarSweep.fs",
+      "ISF/SM-RainDrops.fs",
+      "ISF/SM-RippleTank.fs",
+      "ISF/SM-SeismicPulse.fs",
+      "ISF/SM-ShatterGlass.fs",
+      "ISF/SM-SmokeChamber.fs",
+      "ISF/SM-SpiderWeb.fs",
+      "ISF/SM-SurfaceShatter.fs",
+      "ISF/SM-TidalPool.fs",
+      "ISF/SM-TopographicFlood.fs",
+      "ISF/SM-TunnelDepth.fs",
+      "ISF/SM-WaveformWalls.fs",
+      "ISF/SM-WireframeCorridor.fs",
+      "ISF/SacredGeometry.fs",
+      "ISF/SpiralVortex.fs",
+      "ISF/StarDrift.fs",
+      "ISF/StrobeFlash.fs",
+      "ISF/ThreeBody-ButterflyI.fs",
+      "ISF/TitaniumRipple.fs",
+      "ISF/TreeRings.fs",
+      "ISF/TriangleMesh.fs",
+      "ISF/Trippy Mandala.fs",
+      "ISF/TrippyMandala.fs",
+      "ISF/VX-Aperture.fs",
+      "ISF/VX-AuroraWater.fs",
+      "ISF/VX-BaitBall.fs",
+      "ISF/VX-BeamOrgan.fs",
+      "ISF/VX-EventHorizon.fs",
+      "ISF/VX-InkBloom.fs",
+      "ISF/VX-Inkwell.fs",
+      "ISF/VX-JuliaJewel.fs",
+      "ISF/VX-Louvers.fs",
+      "ISF/VX-Mandala.fs",
+      "ISF/VX-Marbling.fs",
+      "ISF/VX-Nebula.fs",
+      "ISF/VX-Northlight.fs",
+      "ISF/VX-OpBands.fs",
+      "ISF/VX-OpDisc.fs",
+      "ISF/VX-Paisley.fs",
+      "ISF/VX-Pillars.fs",
+      "ISF/VX-RingedPlanet.fs",
+      "ISF/VX-Riverlight.fs",
+      "ISF/VX-Shallows.fs",
+      "ISF/VX-Slabs.fs",
+      "ISF/VX-SoapFilm.fs",
+      "ISF/VX-SpiralGalaxy.fs",
+      "ISF/VX-Undertow.fs",
+      "ISF/VoronoiPulse.fs",
+      "ISF/WarpTunnel.fs",
+      "ISF/WaterRipples.fs",
+      "ISF/WaveMatrix.fs",
+      "ISF/WaveformScope.fs",
+      "ISF/cube shaders/3D_06_MetaballBlob.fs",
+      "ISF/cube shaders/3D_12_PlasmaSphere.fs",
+      "ISF/cube shaders/3D_13_TorusKnot.fs",
+      "ISF/cube shaders/3D_15_MorphCube.fs",
+      "ISF/cube shaders/3D_16_VoxelTerrain.fs",
+      "ISF/cube shaders/3D_18_LatticeWorld.fs",
+      "ISF/cube shaders/ROOM_01_EmberDrift.fs",
+      "ISF/cube shaders/ROOM_02_SmokeLayers.fs",
+      "ISF/cube shaders/ROOM_03_LavaLampDepth.fs",
+      "ISF/cube shaders/ROOM_04_FireflyGarden.fs",
+      "ISF/cube shaders/ROOM_05_CrystalRain.fs",
+      "ISF/cube shaders/ROOM_06_NeonGrid.fs",
+      "ISF/cube shaders/ROOM_07_AuroraCurtains.fs",
+      "ISF/cube shaders/ROOM_08_ElectricTendrils.fs",
+      "ISF/cube shaders/ROOM_09_LiquidChrome.fs",
+      "ISF/cube shaders/ROOM_10_JellyfishFloat.fs",
+      "ISF/cube shaders/ROOM_11_StormCell.fs",
+      "ISF/cube shaders/ROOM_13_PortalVortex.fs",
+      "ISF/cube shaders/ROOM_14_PlasmaWalls.fs",
+      "ISF/cube shaders/ROOM_15_FogCathedral.fs",
+      "ISF/cube shaders/ROOM_16_CascadePour.fs",
+      "ISF/cube shaders/ROOM_17_SporeCloud.fs",
+      "ISF/cube shaders/ROOM_18_GlitchDepth.fs",
+      "ISF/cube shaders/ROOM_19_CosmicNebula.fs",
+      "ISF/cube shaders/ROOM_20_MoltenCore.fs",
+      "ISF/gpt.fs",
+      "ISF/organic-fluids.fs"
+    ],
+    "heavy": [
+      "ISF/15_NeuralNetwork.fs",
+      "ISF/16_AtomicOrbital.fs",
+      "ISF/36_ConstellationMap.fs",
+      "ISF/37_TorusKnot.fs",
+      "ISF/39_TensorField.fs",
+      "ISF/42_GyroscopicRings.fs",
+      "ISF/44_Oscilloscope.fs",
+      "ISF/51_SacredGeometryCathedral.fs",
+      "ISF/52_ChaoticOrbitalMesh.fs",
+      "ISF/54_ShatteredLattice.fs",
+      "ISF/56_ConnectedCubes.fs",
+      "ISF/61_SingularityCollapse.fs",
+      "ISF/67_ParticleSupernova.fs",
+      "ISF/68_MoebiusPortal.fs",
+      "ISF/70_LiquidMetal.fs",
+      "ISF/71_CosmicSpine.fs",
+      "ISF/72_ShatteredReality.fs",
+      "ISF/78_PlasmaVortex.fs",
+      "ISF/79_FractalFoldExplorer.fs",
+      "ISF/83_CosineCaveMarcher.fs",
+      "ISF/AR-DoublePendulum.fs",
+      "ISF/AR-Ferrofluid.fs",
+      "ISF/AR-FrequencyTerrain.fs",
+      "ISF/AR-GeodesicBloom.fs",
+      "ISF/AR-Lissajous.fs",
+      "ISF/AR-MobiusStrip.fs",
+      "ISF/AR-StrangeAttractor.fs",
+      "ISF/AR-WaveformHelix.fs",
+      "ISF/AbyssalHelix.fs",
+      "ISF/AstralCrystal.fs",
+      "ISF/AstralJellyfish.fs",
+      "ISF/DM-NodeNetwork.fs",
+      "ISF/DM-ParticleVortex.fs",
+      "ISF/DM-Spirograph.fs",
+      "ISF/DM-Starfield.fs",
+      "ISF/DeepMetalBlobs.fs",
+      "ISF/DimensionalRift.fs",
+      "ISF/Featured-aurora.fs",
+      "ISF/Featured-murmur.fs",
+      "ISF/Featured-sentinels.fs",
+      "ISF/Featured-tide.fs",
+      "ISF/FireEmber.fs",
+      "ISF/FractalVoronoiBloom.fs",
+      "ISF/InfiniteGrid.fs",
+      "ISF/LeWittPyramid.fs",
+      "ISF/LithoponicErosion.fs",
+      "ISF/MirrorRealm.fs",
+      "ISF/MoltenVoronoiCore.fs",
+      "ISF/NestedCubes.fs",
+      "ISF/OrganicMetal.fs",
+      "ISF/OssiferousRadiolaria.fs",
+      "ISF/ParticleField.fs",
+      "ISF/PrismaticVoid.fs",
+      "ISF/QuantumLattice.fs",
+      "ISF/SM-ElectricFence.fs",
+      "ISF/SM-PongArena.fs",
+      "ISF/SM-RicochetLaser.fs",
+      "ISF/SM-SwarmIntelligence.fs",
+      "ISF/SM-VineCrawl.fs",
+      "ISF/SolLeWittCubes.fs",
+      "ISF/StellarNursery.fs",
+      "ISF/ThreeBody.fs",
+      "ISF/VoronoiCrystalExtrusion.fs",
+      "ISF/VoronoiTerrainFlyover.fs",
+      "ISF/VoronoiWarpDrive.fs",
+      "ISF/crystal-dimension.fs",
+      "ISF/cube shaders/3D_01_SphereCluster.fs",
+      "ISF/cube shaders/3D_02_ChromeSpheres.fs",
+      "ISF/cube shaders/3D_03_WireframeGeo.fs",
+      "ISF/cube shaders/3D_04_CubeField.fs",
+      "ISF/cube shaders/3D_05_NeonCubes.fs",
+      "ISF/cube shaders/3D_07_FluidCube.fs",
+      "ISF/cube shaders/3D_08_OrganicSculpt.fs",
+      "ISF/cube shaders/3D_10_ShatteredCube.fs",
+      "ISF/cube shaders/3D_11_InfiniteHall.fs",
+      "ISF/cube shaders/3D_14_NebulaCloud.fs",
+      "ISF/cube shaders/3D_17_BubbleMass.fs",
+      "ISF/cube shaders/3D_19_AbstractPillars.fs",
+      "ISF/cube shaders/3D_20_MoltenCore.fs",
+      "ISF/fractal-dimension-supreme.fs",
+      "ISF/fractal-tunnel-cosmos.fs",
+      "ISF/mega-blob-fusion.fs",
+      "ISF/organic-dimension.fs",
+      "ISF/psychedelic-noise-flow.fs",
+      "ISF/quantum-grids.fs",
+      "ISF/tron-organic-fusion.fs",
+      "ISF/wireframe-mesh-3d.fs"
+    ],
+    "removed": [
+      "ISF/AnotherGridThingy.fs",
+      "ISF/Galaxy of Universes+.fs",
+      "ISF/InnerDimensionalMatrix.fs",
+      "ISF/Melty Boi.fs",
+      "ISF/Neon psy.fs",
+      "ISF/Pegasus Galaxy.fs",
+      "ISF/Untitled Shader.fs",
+      "ISF/grigM_gs61327.fs"
+    ],
+    "voices": [
+      "ISF/VX-Aperture.fs",
+      "ISF/VX-AuroraWater.fs",
+      "ISF/VX-BaitBall.fs",
+      "ISF/VX-BeamOrgan.fs",
+      "ISF/VX-EventHorizon.fs",
+      "ISF/VX-InkBloom.fs",
+      "ISF/VX-Inkwell.fs",
+      "ISF/VX-JuliaJewel.fs",
+      "ISF/VX-Louvers.fs",
+      "ISF/VX-Mandala.fs",
+      "ISF/VX-Marbling.fs",
+      "ISF/VX-Nebula.fs",
+      "ISF/VX-Northlight.fs",
+      "ISF/VX-OpBands.fs",
+      "ISF/VX-OpDisc.fs",
+      "ISF/VX-Paisley.fs",
+      "ISF/VX-Pillars.fs",
+      "ISF/VX-RingedPlanet.fs",
+      "ISF/VX-Riverlight.fs",
+      "ISF/VX-Shallows.fs",
+      "ISF/VX-Slabs.fs",
+      "ISF/VX-SoapFilm.fs",
+      "ISF/VX-SpiralGalaxy.fs",
+      "ISF/VX-Undertow.fs"
+    ],
+    "needsImage": [
+      "ISF/00-flowerz.fs",
+      "ISF/00-refikky.fs",
+      "ISF/84_ImageReliefTerrain.fs",
+      "ISF/85_ImageDepthLayers.fs",
+      "ISF/86_ImageLitSurface.fs",
+      "ISF/87_ImageTileExtrude.fs",
+      "ISF/88_ImageDepthRipple.fs"
+    ],
+    "inLibrary": [
+      "ISF/01_OrbitalWireframe.fs",
+      "ISF/04_SacredGeometryGlow.fs",
+      "ISF/08_ArmillarySphere.fs",
+      "ISF/11_RadialShards.fs",
+      "ISF/14_PentagonGeometry.fs",
+      "ISF/17_IridescentPebbles.fs",
+      "ISF/18_SpiralGalaxy.fs",
+      "ISF/22_FractalAtomicFlower.fs",
+      "ISF/23_StarCluster.fs",
+      "ISF/24_KineticSculpture.fs",
+      "ISF/25_PlasmaTendrils.fs",
+      "ISF/26_DNAHelix.fs",
+      "ISF/27_RadarHUD.fs",
+      "ISF/31_QuantumField.fs",
+      "ISF/33_SignalPropagation.fs",
+      "ISF/35_WormholeTunnel.fs",
+      "ISF/38_ParticleCollider.fs",
+      "ISF/40_HolographicMoire.fs",
+      "ISF/43_CosmicWeb.fs",
+      "ISF/47_FractalDimension.fs",
+      "ISF/48_PlasmaContainment.fs",
+      "ISF/62_HypercubeTesseract.fs",
+      "ISF/74_QuantumTunnel.fs",
+      "ISF/90_CircuitTrace.fs",
+      "ISF/91_StainedGlass.fs",
+      "ISF/92_WovenFabric.fs",
+      "ISF/93_MosaicTiles.fs",
+      "ISF/94_NeonOutline.fs",
+      "ISF/95_PixelSort.fs",
+      "ISF/96_LinocutPrint.fs",
+      "ISF/97_TopoContour.fs",
+      "ISF/98_LEDMatrix.fs",
+      "ISF/AR-CrystalGrowth.fs",
+      "ISF/AR-CymaticPatterns.fs",
+      "ISF/AR-DisplacementSphere.fs",
+      "ISF/AR-FrequencyRings.fs",
+      "ISF/AR-HarmonicVoronoi.fs",
+      "ISF/AR-ReactionDiffusion.fs",
+      "ISF/AR-SDFMorph.fs",
+      "ISF/AR-SmokeTendrils.fs",
+      "ISF/AR-SpectralAurora.fs",
+      "ISF/AR-SpectralFluid.fs",
+      "ISF/AR-TopoMesh.fs",
+      "ISF/AR-WaveletDecomp.fs",
+      "ISF/AuroraWaves.fs",
+      "ISF/BlobbyMetal.fs",
+      "ISF/ChromeFlow.fs",
+      "ISF/CircuitBoard.fs",
+      "ISF/CloudFlow.fs",
+      "ISF/ColorCycle.fs",
+      "ISF/ConcentricRings.fs",
+      "ISF/CopperPatina.fs",
+      "ISF/CosmicVoronoiTunnel.fs",
+      "ISF/DM-AuroraBorealis.fs",
+      "ISF/DM-CellularNoise.fs",
+      "ISF/DM-CenterCrosshair.fs",
+      "ISF/DM-CircuitBoard.fs",
+      "ISF/DM-ColorBreath.fs",
+      "ISF/DM-CornerPins.fs",
+      "ISF/DM-DNAHelix.fs",
+      "ISF/DM-DigitalRain.fs",
+      "ISF/DM-EdgeGlow.fs",
+      "ISF/DM-ElectricStorm.fs",
+      "ISF/DM-EnergyField.fs",
+      "ISF/DM-FireParticles.fs",
+      "ISF/DM-FluidSimulation.fs",
+      "ISF/DM-FractalZoom.fs",
+      "ISF/DM-GeometricPulse.fs",
+      "ISF/DM-GlitchBlocks.fs",
+      "ISF/DM-GradientWave.fs",
+      "ISF/DM-GridMatrix.fs",
+      "ISF/DM-HexGrid.fs",
+      "ISF/DM-InfiniteZoom.fs",
+      "ISF/DM-Kaleidoscope.fs",
+      "ISF/DM-LaserBeams.fs",
+      "ISF/DM-LiquidMetal.fs",
+      "ISF/DM-MandelbrotPulse.fs",
+      "ISF/DM-MorphingShapes.fs",
+      "ISF/DM-NeonLines.fs",
+      "ISF/DM-NoiseCloud.fs",
+      "ISF/DM-Oscilloscope.fs",
+      "ISF/DM-PixelRain.fs",
+      "ISF/DM-PlasmaFlow.fs",
+      "ISF/DM-PrismLight.fs",
+      "ISF/DM-RadialPulse.fs",
+      "ISF/DM-RetroSun.fs",
+      "ISF/DM-SacredGeometry.fs",
+      "ISF/DM-SafeArea.fs",
+      "ISF/DM-SmokeWisp.fs",
+      "ISF/DM-SolidColor.fs",
+      "ISF/DM-SpectrumWaves.fs",
+      "ISF/DM-Spotlight.fs",
+      "ISF/DM-Strobe.fs",
+      "ISF/DM-TestBars.fs",
+      "ISF/DM-TestPattern.fs",
+      "ISF/DM-Tunnel.fs",
+      "ISF/DM-UVGrid.fs",
+      "ISF/DM-VoronoiFlow.fs",
+      "ISF/DM-WaterRipple.fs",
+      "ISF/DM-WaveformBars.fs",
+      "ISF/DM-WormholeTravel.fs",
+      "ISF/DataPulse.fs",
+      "ISF/DataStream.fs",
+      "ISF/ElectricStorm.fs",
+      "ISF/EmberCloud.fs",
+      "ISF/Featured-chladniplate.fs",
+      "ISF/Featured-chrysalis.fs",
+      "ISF/Featured-crystallon.fs",
+      "ISF/Featured-dispersion.fs",
+      "ISF/Featured-drift.fs",
+      "ISF/Featured-lumenstrata.fs",
+      "ISF/Featured-lumenveil.fs",
+      "ISF/Featured-prism.fs",
+      "ISF/Featured-pulse.fs",
+      "ISF/Featured-quantumchamber.fs",
+      "ISF/Featured-tendril.fs",
+      "ISF/FluidMorph.fs",
+      "ISF/FractalZoom.fs",
+      "ISF/GA-GhostFX.fs",
+      "ISF/GeometricWall.fs",
+      "ISF/GlitchBlocks.fs",
+      "ISF/HexGrid.fs",
+      "ISF/InfiniteOrigami.fs",
+      "ISF/LaserBeams.fs",
+      "ISF/LiquidDepth.fs",
+      "ISF/LiquidMetal.fs",
+      "ISF/MeltingBlobs.fs",
+      "ISF/MercuryPool.fs",
+      "ISF/MetalParticles.fs",
+      "ISF/ModularGrid.fs",
+      "ISF/MoirePattern.fs",
+      "ISF/MorphingLava.fs",
+      "ISF/MyceliumNetwork.fs",
+      "ISF/NeonPulse.fs",
+      "ISF/NeuralVoronoiMatrix.fs",
+      "ISF/OceanWaves.fs",
+      "ISF/ParticleSwarm.fs",
+      "ISF/PlasmaCalligraphy.fs",
+      "ISF/RadialBurst.fs",
+      "ISF/RetroSun.fs",
+      "ISF/SM-AsymmetricLightning.fs",
+      "ISF/SM-AuroraCurtain.fs",
+      "ISF/SM-BouncingBalls.fs",
+      "ISF/SM-BreathingMembrane.fs",
+      "ISF/SM-BrickCollapse.fs",
+      "ISF/SM-BubbleRise.fs",
+      "ISF/SM-CellularMitosis.fs",
+      "ISF/SM-ConcentricEcho.fs",
+      "ISF/SM-DigitalRain.fs",
+      "ISF/SM-EdgePlasma.fs",
+      "ISF/SM-ErosionGrowth.fs",
+      "ISF/SM-FacadeCrack.fs",
+      "ISF/SM-Fireflies.fs",
+      "ISF/SM-GeometricAbyss.fs",
+      "ISF/SM-GravitationalLensing.fs",
+      "ISF/SM-GravityDropBalls.fs",
+      "ISF/SM-GyroscopeRings.fs",
+      "ISF/SM-LavaLampBlobs.fs",
+      "ISF/SM-LiquidFill.fs",
+      "ISF/SM-MagneticFilings.fs",
+      "ISF/SM-MoltenCore.fs",
+      "ISF/SM-ParticleNodes.fs",
+      "ISF/SM-PressureMap.fs",
+      "ISF/SM-RadarSweep.fs",
+      "ISF/SM-RainDrops.fs",
+      "ISF/SM-RippleTank.fs",
+      "ISF/SM-SeismicPulse.fs",
+      "ISF/SM-ShatterGlass.fs",
+      "ISF/SM-SmokeChamber.fs",
+      "ISF/SM-SpiderWeb.fs",
+      "ISF/SM-SurfaceShatter.fs",
+      "ISF/SM-TidalPool.fs",
+      "ISF/SM-TopographicFlood.fs",
+      "ISF/SM-TunnelDepth.fs",
+      "ISF/SM-WaveformWalls.fs",
+      "ISF/SM-WireframeCorridor.fs",
+      "ISF/SacredGeometry.fs",
+      "ISF/SpiralVortex.fs",
+      "ISF/StarDrift.fs",
+      "ISF/StrobeFlash.fs",
+      "ISF/ThreeBody-ButterflyI.fs",
+      "ISF/TitaniumRipple.fs",
+      "ISF/TreeRings.fs",
+      "ISF/TriangleMesh.fs",
+      "ISF/Trippy Mandala.fs",
+      "ISF/TrippyMandala.fs",
+      "ISF/VX-Aperture.fs",
+      "ISF/VX-AuroraWater.fs",
+      "ISF/VX-BaitBall.fs",
+      "ISF/VX-BeamOrgan.fs",
+      "ISF/VX-EventHorizon.fs",
+      "ISF/VX-InkBloom.fs",
+      "ISF/VX-Inkwell.fs",
+      "ISF/VX-JuliaJewel.fs",
+      "ISF/VX-Louvers.fs",
+      "ISF/VX-Mandala.fs",
+      "ISF/VX-Marbling.fs",
+      "ISF/VX-Nebula.fs",
+      "ISF/VX-Northlight.fs",
+      "ISF/VX-OpBands.fs",
+      "ISF/VX-OpDisc.fs",
+      "ISF/VX-Paisley.fs",
+      "ISF/VX-Pillars.fs",
+      "ISF/VX-RingedPlanet.fs",
+      "ISF/VX-Riverlight.fs",
+      "ISF/VX-Shallows.fs",
+      "ISF/VX-Slabs.fs",
+      "ISF/VX-SoapFilm.fs",
+      "ISF/VX-SpiralGalaxy.fs",
+      "ISF/VX-Undertow.fs",
+      "ISF/VoronoiPulse.fs",
+      "ISF/WarpTunnel.fs",
+      "ISF/WaterRipples.fs",
+      "ISF/WaveMatrix.fs",
+      "ISF/WaveformScope.fs",
+      "ISF/cube shaders/3D_06_MetaballBlob.fs",
+      "ISF/cube shaders/3D_12_PlasmaSphere.fs",
+      "ISF/cube shaders/3D_13_TorusKnot.fs",
+      "ISF/cube shaders/3D_15_MorphCube.fs",
+      "ISF/cube shaders/3D_16_VoxelTerrain.fs",
+      "ISF/cube shaders/3D_18_LatticeWorld.fs",
+      "ISF/cube shaders/ROOM_01_EmberDrift.fs",
+      "ISF/cube shaders/ROOM_02_SmokeLayers.fs",
+      "ISF/cube shaders/ROOM_03_LavaLampDepth.fs",
+      "ISF/cube shaders/ROOM_04_FireflyGarden.fs",
+      "ISF/cube shaders/ROOM_05_CrystalRain.fs",
+      "ISF/cube shaders/ROOM_06_NeonGrid.fs",
+      "ISF/cube shaders/ROOM_07_AuroraCurtains.fs",
+      "ISF/cube shaders/ROOM_08_ElectricTendrils.fs",
+      "ISF/cube shaders/ROOM_09_LiquidChrome.fs",
+      "ISF/cube shaders/ROOM_10_JellyfishFloat.fs",
+      "ISF/cube shaders/ROOM_11_StormCell.fs",
+      "ISF/cube shaders/ROOM_13_PortalVortex.fs",
+      "ISF/cube shaders/ROOM_14_PlasmaWalls.fs",
+      "ISF/cube shaders/ROOM_15_FogCathedral.fs",
+      "ISF/cube shaders/ROOM_16_CascadePour.fs",
+      "ISF/cube shaders/ROOM_17_SporeCloud.fs",
+      "ISF/cube shaders/ROOM_18_GlitchDepth.fs",
+      "ISF/cube shaders/ROOM_19_CosmicNebula.fs",
+      "ISF/cube shaders/ROOM_20_MoltenCore.fs",
+      "ISF/gpt.fs",
+      "ISF/organic-fluids.fs"
+    ],
+    "standalonePaths": [
+      "ISF/01_OrbitalWireframe.fs",
+      "ISF/04_SacredGeometryGlow.fs",
+      "ISF/08_ArmillarySphere.fs",
+      "ISF/11_RadialShards.fs",
+      "ISF/14_PentagonGeometry.fs",
+      "ISF/17_IridescentPebbles.fs",
+      "ISF/18_SpiralGalaxy.fs",
+      "ISF/22_FractalAtomicFlower.fs",
+      "ISF/23_StarCluster.fs",
+      "ISF/24_KineticSculpture.fs",
+      "ISF/25_PlasmaTendrils.fs",
+      "ISF/26_DNAHelix.fs",
+      "ISF/27_RadarHUD.fs",
+      "ISF/31_QuantumField.fs",
+      "ISF/33_SignalPropagation.fs",
+      "ISF/35_WormholeTunnel.fs",
+      "ISF/38_ParticleCollider.fs",
+      "ISF/40_HolographicMoire.fs",
+      "ISF/43_CosmicWeb.fs",
+      "ISF/47_FractalDimension.fs",
+      "ISF/48_PlasmaContainment.fs",
+      "ISF/62_HypercubeTesseract.fs",
+      "ISF/74_QuantumTunnel.fs",
+      "ISF/80_ResonantWaveWeb.fs",
+      "ISF/81_FlowFieldMosaic.fs",
+      "ISF/82_SineVortexField.fs",
+      "ISF/89_BrailleGrid.fs",
+      "ISF/90_CircuitTrace.fs",
+      "ISF/91_StainedGlass.fs",
+      "ISF/92_WovenFabric.fs",
+      "ISF/93_MosaicTiles.fs",
+      "ISF/94_NeonOutline.fs",
+      "ISF/95_PixelSort.fs",
+      "ISF/96_LinocutPrint.fs",
+      "ISF/97_TopoContour.fs",
+      "ISF/98_LEDMatrix.fs",
+      "ISF/AR-CrystalGrowth.fs",
+      "ISF/AR-CymaticPatterns.fs",
+      "ISF/AR-DisplacementSphere.fs",
+      "ISF/AR-FrequencyRings.fs",
+      "ISF/AR-HarmonicVoronoi.fs",
+      "ISF/AR-ReactionDiffusion.fs",
+      "ISF/AR-SDFMorph.fs",
+      "ISF/AR-SmokeTendrils.fs",
+      "ISF/AR-SpectralAurora.fs",
+      "ISF/AR-SpectralFluid.fs",
+      "ISF/AR-TopoMesh.fs",
+      "ISF/AR-WaveletDecomp.fs",
+      "ISF/AuroraWaves.fs",
+      "ISF/BlobbyMetal.fs",
+      "ISF/CellularLife.fs",
+      "ISF/ChromeFlow.fs",
+      "ISF/CircuitBoard.fs",
+      "ISF/CloudFlow.fs",
+      "ISF/ColorCycle.fs",
+      "ISF/ConcentricRings.fs",
+      "ISF/CopperPatina.fs",
+      "ISF/CosmicVoronoiTunnel.fs",
+      "ISF/DM-AuroraBorealis.fs",
+      "ISF/DM-CellularNoise.fs",
+      "ISF/DM-CenterCrosshair.fs",
+      "ISF/DM-CircuitBoard.fs",
+      "ISF/DM-ColorBreath.fs",
+      "ISF/DM-ConcentricRipples.fs",
+      "ISF/DM-CornerPins.fs",
+      "ISF/DM-DNAHelix.fs",
+      "ISF/DM-DigitalRain.fs",
+      "ISF/DM-EdgeGlow.fs",
+      "ISF/DM-ElectricStorm.fs",
+      "ISF/DM-EnergyField.fs",
+      "ISF/DM-FireParticles.fs",
+      "ISF/DM-FluidSimulation.fs",
+      "ISF/DM-FractalZoom.fs",
+      "ISF/DM-GeometricPulse.fs",
+      "ISF/DM-GlitchBlocks.fs",
+      "ISF/DM-GradientWave.fs",
+      "ISF/DM-GridMatrix.fs",
+      "ISF/DM-HexGrid.fs",
+      "ISF/DM-InfiniteZoom.fs",
+      "ISF/DM-Kaleidoscope.fs",
+      "ISF/DM-LaserBeams.fs",
+      "ISF/DM-LiquidMetal.fs",
+      "ISF/DM-MandelbrotPulse.fs",
+      "ISF/DM-MorphingShapes.fs",
+      "ISF/DM-NeonLines.fs",
+      "ISF/DM-NoiseCloud.fs",
+      "ISF/DM-Oscilloscope.fs",
+      "ISF/DM-PixelRain.fs",
+      "ISF/DM-PlasmaFlow.fs",
+      "ISF/DM-PrismLight.fs",
+      "ISF/DM-RadialPulse.fs",
+      "ISF/DM-RetroSun.fs",
+      "ISF/DM-SacredGeometry.fs",
+      "ISF/DM-SafeArea.fs",
+      "ISF/DM-SmokeWisp.fs",
+      "ISF/DM-SolidColor.fs",
+      "ISF/DM-SpectrumWaves.fs",
+      "ISF/DM-Spotlight.fs",
+      "ISF/DM-Strobe.fs",
+      "ISF/DM-TestBars.fs",
+      "ISF/DM-TestPattern.fs",
+      "ISF/DM-Tunnel.fs",
+      "ISF/DM-UVGrid.fs",
+      "ISF/DM-VoronoiFlow.fs",
+      "ISF/DM-WaterRipple.fs",
+      "ISF/DM-WaveformBars.fs",
+      "ISF/DM-WormholeTravel.fs",
+      "ISF/DataPulse.fs",
+      "ISF/DataStream.fs",
+      "ISF/DiamondPattern.fs",
+      "ISF/ElectricStorm.fs",
+      "ISF/EmberCloud.fs",
+      "ISF/Featured-chladniplate.fs",
+      "ISF/Featured-chrysalis.fs",
+      "ISF/Featured-crystallon.fs",
+      "ISF/Featured-dispersion.fs",
+      "ISF/Featured-drift.fs",
+      "ISF/Featured-lumenstrata.fs",
+      "ISF/Featured-lumenveil.fs",
+      "ISF/Featured-prism.fs",
+      "ISF/Featured-pulse.fs",
+      "ISF/Featured-quantumchamber.fs",
+      "ISF/Featured-tendril.fs",
+      "ISF/FluidMorph.fs",
+      "ISF/FractalZoom.fs",
+      "ISF/GA-GhostFX.fs",
+      "ISF/GeometricWall.fs",
+      "ISF/GlitchBlocks.fs",
+      "ISF/HexGrid.fs",
+      "ISF/InfiniteOrigami.fs",
+      "ISF/LaserBeams.fs",
+      "ISF/LiquidDepth.fs",
+      "ISF/LiquidMetal.fs",
+      "ISF/MeltingBlobs.fs",
+      "ISF/MercuryPool.fs",
+      "ISF/MetalParticles.fs",
+      "ISF/ModularGrid.fs",
+      "ISF/MoirePattern.fs",
+      "ISF/MorphingLava.fs",
+      "ISF/MyceliumNetwork.fs",
+      "ISF/NeonPulse.fs",
+      "ISF/NeuralVoronoiMatrix.fs",
+      "ISF/OceanWaves.fs",
+      "ISF/ParticleSwarm.fs",
+      "ISF/PlasmaCalligraphy.fs",
+      "ISF/RadialBurst.fs",
+      "ISF/RetroSun.fs",
+      "ISF/SM-AsymmetricLightning.fs",
+      "ISF/SM-AuroraCurtain.fs",
+      "ISF/SM-BouncingBalls.fs",
+      "ISF/SM-BreathingMembrane.fs",
+      "ISF/SM-BrickCollapse.fs",
+      "ISF/SM-BubbleRise.fs",
+      "ISF/SM-CellularMitosis.fs",
+      "ISF/SM-ConcentricEcho.fs",
+      "ISF/SM-DigitalRain.fs",
+      "ISF/SM-EdgePlasma.fs",
+      "ISF/SM-ErosionGrowth.fs",
+      "ISF/SM-FacadeCrack.fs",
+      "ISF/SM-Fireflies.fs",
+      "ISF/SM-GeometricAbyss.fs",
+      "ISF/SM-GravitationalLensing.fs",
+      "ISF/SM-GravityDropBalls.fs",
+      "ISF/SM-GyroscopeRings.fs",
+      "ISF/SM-LavaLampBlobs.fs",
+      "ISF/SM-LiquidFill.fs",
+      "ISF/SM-MagneticFilings.fs",
+      "ISF/SM-MoltenCore.fs",
+      "ISF/SM-ParticleNodes.fs",
+      "ISF/SM-PressureMap.fs",
+      "ISF/SM-RadarSweep.fs",
+      "ISF/SM-RainDrops.fs",
+      "ISF/SM-RippleTank.fs",
+      "ISF/SM-SandClock.fs",
+      "ISF/SM-SeismicPulse.fs",
+      "ISF/SM-ShatterGlass.fs",
+      "ISF/SM-SmokeChamber.fs",
+      "ISF/SM-SpiderWeb.fs",
+      "ISF/SM-SurfaceShatter.fs",
+      "ISF/SM-TidalPool.fs",
+      "ISF/SM-TopographicFlood.fs",
+      "ISF/SM-TunnelDepth.fs",
+      "ISF/SM-WaveformWalls.fs",
+      "ISF/SM-WireframeCorridor.fs",
+      "ISF/SacredGeometry.fs",
+      "ISF/SolarForge.fs",
+      "ISF/SpiralVortex.fs",
+      "ISF/StarDrift.fs",
+      "ISF/StrobeFlash.fs",
+      "ISF/ThreeBody-ButterflyI.fs",
+      "ISF/ThreeBody-ButterflyII.fs",
+      "ISF/ThreeBody-ButterflyIII.fs",
+      "ISF/ThreeBody-Cascade.fs",
+      "ISF/ThreeBody-CelticBraid.fs",
+      "ISF/ThreeBody-CloverLeaf.fs",
+      "ISF/ThreeBody-CrownLoop.fs",
+      "ISF/ThreeBody-CrystalStar.fs",
+      "ISF/ThreeBody-DoubleHelix.fs",
+      "ISF/ThreeBody-Dragonfly.fs",
+      "ISF/ThreeBody-FigureEight.fs",
+      "ISF/ThreeBody-GalaxyArm.fs",
+      "ISF/ThreeBody-InfinityCross.fs",
+      "ISF/ThreeBody-LabyrinthI.fs",
+      "ISF/ThreeBody-LabyrinthII.fs",
+      "ISF/ThreeBody-Lotus.fs",
+      "ISF/ThreeBody-Mandala.fs",
+      "ISF/ThreeBody-MothII.fs",
+      "ISF/ThreeBody-MothIII.fs",
+      "ISF/ThreeBody-Pendulum.fs",
+      "ISF/ThreeBody-RibbonDance.fs",
+      "ISF/ThreeBody-Serpentine.fs",
+      "ISF/ThreeBody-SolarFlare.fs",
+      "ISF/ThreeBody-StarWeave.fs",
+      "ISF/ThreeBody-TidalFlow.fs",
+      "ISF/ThreeBody-TrefoilKnot.fs",
+      "ISF/ThreeBody-Vortex.fs",
+      "ISF/ThreeBody-Whirlpool.fs",
+      "ISF/ThreeBody-Windmill.fs",
+      "ISF/ThreeBody-YinYang.fs",
+      "ISF/TitaniumRipple.fs",
+      "ISF/TreeRings.fs",
+      "ISF/TriangleMesh.fs",
+      "ISF/Trippy Mandala.fs",
+      "ISF/TrippyMandala.fs",
+      "ISF/VX-Aperture.fs",
+      "ISF/VX-AuroraWater.fs",
+      "ISF/VX-BaitBall.fs",
+      "ISF/VX-BeamOrgan.fs",
+      "ISF/VX-EventHorizon.fs",
+      "ISF/VX-InkBloom.fs",
+      "ISF/VX-Inkwell.fs",
+      "ISF/VX-JuliaJewel.fs",
+      "ISF/VX-Louvers.fs",
+      "ISF/VX-Mandala.fs",
+      "ISF/VX-Marbling.fs",
+      "ISF/VX-Nebula.fs",
+      "ISF/VX-Northlight.fs",
+      "ISF/VX-OpBands.fs",
+      "ISF/VX-OpDisc.fs",
+      "ISF/VX-Paisley.fs",
+      "ISF/VX-Pillars.fs",
+      "ISF/VX-RingedPlanet.fs",
+      "ISF/VX-Riverlight.fs",
+      "ISF/VX-Shallows.fs",
+      "ISF/VX-Slabs.fs",
+      "ISF/VX-SoapFilm.fs",
+      "ISF/VX-SpiralGalaxy.fs",
+      "ISF/VX-Undertow.fs",
+      "ISF/VoronoiPulse.fs",
+      "ISF/WarpTunnel.fs",
+      "ISF/WaterRipples.fs",
+      "ISF/WaveMatrix.fs",
+      "ISF/WaveformScope.fs",
+      "ISF/cube shaders/3D_06_MetaballBlob.fs",
+      "ISF/cube shaders/3D_09_CrystalCluster.fs",
+      "ISF/cube shaders/3D_12_PlasmaSphere.fs",
+      "ISF/cube shaders/3D_13_TorusKnot.fs",
+      "ISF/cube shaders/3D_15_MorphCube.fs",
+      "ISF/cube shaders/3D_16_VoxelTerrain.fs",
+      "ISF/cube shaders/3D_18_LatticeWorld.fs",
+      "ISF/cube shaders/ROOM_01_EmberDrift.fs",
+      "ISF/cube shaders/ROOM_02_SmokeLayers.fs",
+      "ISF/cube shaders/ROOM_03_LavaLampDepth.fs",
+      "ISF/cube shaders/ROOM_04_FireflyGarden.fs",
+      "ISF/cube shaders/ROOM_05_CrystalRain.fs",
+      "ISF/cube shaders/ROOM_06_NeonGrid.fs",
+      "ISF/cube shaders/ROOM_07_AuroraCurtains.fs",
+      "ISF/cube shaders/ROOM_08_ElectricTendrils.fs",
+      "ISF/cube shaders/ROOM_09_LiquidChrome.fs",
+      "ISF/cube shaders/ROOM_10_JellyfishFloat.fs",
+      "ISF/cube shaders/ROOM_11_StormCell.fs",
+      "ISF/cube shaders/ROOM_12_DustShafts.fs",
+      "ISF/cube shaders/ROOM_13_PortalVortex.fs",
+      "ISF/cube shaders/ROOM_14_PlasmaWalls.fs",
+      "ISF/cube shaders/ROOM_15_FogCathedral.fs",
+      "ISF/cube shaders/ROOM_16_CascadePour.fs",
+      "ISF/cube shaders/ROOM_17_SporeCloud.fs",
+      "ISF/cube shaders/ROOM_18_GlitchDepth.fs",
+      "ISF/cube shaders/ROOM_19_CosmicNebula.fs",
+      "ISF/cube shaders/ROOM_20_MoltenCore.fs",
+      "ISF/gpt.fs",
+      "ISF/organic-fluids.fs"
+    ],
+    "budgets": {
+      "ISF/11_RadialShards.fs": {
+        "scale": 0.8,
+        "detail": 0.85
+      },
+      "ISF/23_StarCluster.fs": {
+        "scale": 0.6,
+        "detail": 0.85
+      },
+      "ISF/25_PlasmaTendrils.fs": {
+        "scale": 0.7,
+        "detail": 0.85
+      },
+      "ISF/38_ParticleCollider.fs": {
+        "scale": 0.85,
+        "detail": 0.85
+      },
+      "ISF/48_PlasmaContainment.fs": {
+        "scale": 0.75,
+        "detail": 0.85
+      },
+      "ISF/80_ResonantWaveWeb.fs": {
+        "scale": 0.9,
+        "detail": 0.85
+      },
+      "ISF/81_FlowFieldMosaic.fs": {
+        "scale": 0.9,
+        "detail": 0.85
+      },
+      "ISF/82_SineVortexField.fs": {
+        "scale": 0.8,
+        "detail": 0.85
+      },
+      "ISF/AR-CrystalGrowth.fs": {
+        "scale": 0.75,
+        "detail": 0.85
+      },
+      "ISF/AR-DisplacementSphere.fs": {
+        "scale": 0.8,
+        "detail": 0.85
+      },
+      "ISF/AR-SmokeTendrils.fs": {
+        "scale": 0.6,
+        "detail": 0.85
+      },
+      "ISF/AR-WaveletDecomp.fs": {
+        "scale": 0.85,
+        "detail": 0.85
+      },
+      "ISF/DM-AuroraBorealis.fs": {
+        "scale": 0.7,
+        "detail": 0.85
+      },
+      "ISF/DM-DNAHelix.fs": {
+        "scale": 0.8,
+        "detail": 0.85
+      },
+      "ISF/Featured-pulse.fs": {
+        "scale": 0.85,
+        "detail": 0.85
+      },
+      "ISF/Featured-quantumchamber.fs": {
+        "scale": 0.6,
+        "detail": 0.85
+      },
+      "ISF/GA-GhostFX.fs": {
+        "scale": 0.6,
+        "detail": 0.7
+      },
+      "ISF/LiquidDepth.fs": {
+        "scale": 0.6,
+        "detail": 0.85
+      },
+      "ISF/NeuralVoronoiMatrix.fs": {
+        "scale": 0.85,
+        "detail": 0.85
+      },
+      "ISF/PlasmaCalligraphy.fs": {
+        "scale": 0.95,
+        "detail": 0.85
+      },
+      "ISF/SM-ErosionGrowth.fs": {
+        "scale": 0.95,
+        "detail": 0.85
+      },
+      "ISF/VX-AuroraWater.fs": {
+        "scale": 0.9,
+        "detail": 1
+      },
+      "ISF/VX-BaitBall.fs": {
+        "scale": 0.7,
+        "detail": 1
+      },
+      "ISF/VX-Louvers.fs": {
+        "scale": 0.85,
+        "detail": 1
+      },
+      "ISF/VX-Nebula.fs": {
+        "scale": 0.65,
+        "detail": 1
+      },
+      "ISF/VX-Northlight.fs": {
+        "scale": 0.65,
+        "detail": 1
+      },
+      "ISF/VX-Pillars.fs": {
+        "scale": 0.65,
+        "detail": 1
+      },
+      "ISF/VX-Riverlight.fs": {
+        "scale": 0.8,
+        "detail": 1
+      },
+      "ISF/VX-SoapFilm.fs": {
+        "scale": 0.65,
+        "detail": 1
+      },
+      "ISF/VX-SpiralGalaxy.fs": {
+        "scale": 0.85,
+        "detail": 1
+      },
+      "ISF/cube shaders/3D_09_CrystalCluster.fs": {
+        "scale": 0.9,
+        "detail": 0.85
+      },
+      "ISF/cube shaders/3D_12_PlasmaSphere.fs": {
+        "scale": 0.9,
+        "detail": 0.85
+      },
+      "ISF/cube shaders/ROOM_02_SmokeLayers.fs": {
+        "scale": 0.8,
+        "detail": 0.85
+      },
+      "ISF/cube shaders/ROOM_17_SporeCloud.fs": {
+        "scale": 0.9,
+        "detail": 0.85
+      }
+    }
+  },
+  "effects": {
+    "anamorphicStreak": {
+      "label": "Anamorphic Streak",
+      "category": "Light & Glow",
+      "params": [
+        "anaAngle",
+        "anaIntensity",
+        "anaLength",
+        "anaMix",
+        "anaSamples",
+        "anaThreshold",
+        "anaTintB",
+        "anaTintG",
+        "anaTintR"
+      ]
+    },
+    "ascii": {
+      "label": "ASCII",
+      "category": "Advanced Stylize",
+      "params": [
+        "asciiCellSize",
+        "asciiColorMix",
+        "asciiContrast",
+        "asciiInvert",
+        "asciiMode",
+        "asciiTintB",
+        "asciiTintG",
+        "asciiTintR"
+      ]
+    },
+    "audioShockBloom": {
+      "label": "Audio Shock Bloom",
+      "category": "New Hero",
+      "params": [
+        "asbAudioGate",
+        "asbBloomRadius",
+        "asbBloomThreshold",
+        "asbChromaSplit",
+        "asbIntensity",
+        "asbShockAmplitude",
+        "asbShockSpeed",
+        "asbStrobeAmount",
+        "asbTintB",
+        "asbTintG",
+        "asbTintR"
+      ]
+    },
+    "binaryCode": {
+      "label": "Binary Code",
+      "category": "Advanced Text & Pattern",
+      "params": [
+        "binBgMix",
+        "binCellSize",
+        "binColorB",
+        "binColorG",
+        "binColorR",
+        "binContrast",
+        "binDensity",
+        "binSpeed"
+      ]
+    },
+    "blockMosaic": {
+      "label": "Block Mosaic",
+      "category": "Advanced Text & Pattern",
+      "params": [
+        "mosaicColorJitter",
+        "mosaicGrout",
+        "mosaicGroutB",
+        "mosaicGroutG",
+        "mosaicGroutR",
+        "mosaicMode",
+        "mosaicTileSize"
+      ]
+    },
+    "bloom": {
+      "label": "Bloom",
+      "category": "Light & Glow",
+      "params": [
+        "amount",
+        "bloomAnamorphic",
+        "bloomIntensity",
+        "bloomKnee",
+        "bloomRadius",
+        "blue",
+        "green",
+        "red",
+        "threshold"
+      ]
+    },
+    "blur": {
+      "label": "Blur",
+      "category": "Blur & Focus",
+      "params": [
+        "blurAngle",
+        "blurEdgeProtect",
+        "blurMix",
+        "blurMode",
+        "blurQuality",
+        "blurRadius"
+      ]
+    },
+    "brightness": {
+      "label": "brightness",
+      "category": "Effects",
+      "params": [
+        "brightnessAmount"
+      ]
+    },
+    "chromaKey": {
+      "label": "Chroma Key",
+      "category": "Keying",
+      "params": [
+        "chromaKeyB",
+        "chromaKeyG",
+        "chromaKeyMatte",
+        "chromaKeyMode",
+        "chromaKeyR",
+        "chromaKeySoftness",
+        "chromaKeySpill",
+        "chromaKeyTolerance"
+      ]
+    },
+    "chromaticAberration": {
+      "label": "Chromatic Aberration",
+      "category": "Light & Glow",
+      "params": [
+        "caAmount",
+        "caAngle",
+        "caCenterX",
+        "caCenterY",
+        "caEdgeFalloff",
+        "caMix",
+        "caMode"
+      ]
+    },
+    "clubLaserGrid": {
+      "label": "Club Laser Grid",
+      "category": "New Hero",
+      "params": [
+        "clgAudioReact",
+        "clgGridDensity",
+        "clgIntensity",
+        "clgIntersectionGlow",
+        "clgLineWidth",
+        "clgMode",
+        "clgPerspective",
+        "clgSpeed",
+        "clgTintB",
+        "clgTintG",
+        "clgTintR"
+      ]
+    },
+    "colorBalance": {
+      "label": "Color Balance",
+      "category": "Color",
+      "params": [
+        "cbHighB",
+        "cbHighG",
+        "cbHighR",
+        "cbMidB",
+        "cbMidG",
+        "cbMidR",
+        "cbMix",
+        "cbPreserveLuma",
+        "cbShadowB",
+        "cbShadowG",
+        "cbShadowR"
+      ]
+    },
+    "colorama": {
+      "label": "Colorama",
+      "category": "Color",
+      "params": [
+        "coloramaAudioReact",
+        "coloramaBands",
+        "coloramaContrast",
+        "coloramaHueShift",
+        "coloramaMix",
+        "coloramaOffset",
+        "coloramaPalette",
+        "coloramaSpeed"
+      ]
+    },
+    "comicInk": {
+      "label": "Comic Ink",
+      "category": "Advanced Stylize",
+      "params": [
+        "comicInkB",
+        "comicInkColorMix",
+        "comicInkG",
+        "comicInkHalftone",
+        "comicInkHalftoneSize",
+        "comicInkPosterize",
+        "comicInkR",
+        "comicInkStrength",
+        "comicInkThreshold"
+      ]
+    },
+    "compressionArtifacts": {
+      "label": "Compression Artifacts",
+      "category": "Advanced Stylize",
+      "params": [
+        "compArtBlockNoise",
+        "compArtBlockSize",
+        "compArtChromaSubsample",
+        "compArtMix",
+        "compArtMode",
+        "compArtQuality"
+      ]
+    },
+    "contrast": {
+      "label": "contrast",
+      "category": "Effects",
+      "params": [
+        "contrastAmount"
+      ]
+    },
+    "crosshatch": {
+      "label": "Crosshatch",
+      "category": "Advanced Text & Pattern",
+      "params": [
+        "hatchAngle",
+        "hatchContrast",
+        "hatchDensity",
+        "hatchInkB",
+        "hatchInkG",
+        "hatchInkR",
+        "hatchLineWidth",
+        "hatchPaperB",
+        "hatchPaperG",
+        "hatchPaperR"
+      ]
+    },
+    "crt": {
+      "label": "CRT",
+      "category": "Generate & Texture",
+      "params": [
+        "crtChromatic",
+        "crtCurvature",
+        "crtGlow",
+        "crtMask",
+        "crtMaskType",
+        "crtRollingBar",
+        "crtScanCount",
+        "crtScanlines",
+        "crtVignette"
+      ]
+    },
+    "crystalRefract": {
+      "label": "Crystal Refract",
+      "category": "Advanced Depth",
+      "params": [
+        "crystalEdgeGlow",
+        "crystalMode",
+        "crystalRefraction",
+        "crystalScale",
+        "crystalSparkle",
+        "crystalTintB",
+        "crystalTintG",
+        "crystalTintR"
+      ]
+    },
+    "curves": {
+      "label": "Curves",
+      "category": "Color",
+      "params": [
+        "curvesBlackCrush",
+        "curvesContrast",
+        "curvesMix",
+        "curvesShoulder",
+        "curvesToe"
+      ]
+    },
+    "defocusBokeh": {
+      "label": "Defocus Bokeh",
+      "category": "Blur & Focus",
+      "params": [
+        "bokehBrightWeight",
+        "bokehChromaFringe",
+        "bokehMix",
+        "bokehRadius",
+        "bokehRotation",
+        "bokehSamples",
+        "bokehShape",
+        "bokehThreshold"
+      ]
+    },
+    "depthParallax": {
+      "label": "Depth Parallax (Fake)",
+      "category": "New Hero",
+      "params": [
+        "dpChromatic",
+        "dpDepthBoost",
+        "dpDepthStrength",
+        "dpLayers",
+        "dpMode",
+        "dpPanX",
+        "dpPanY",
+        "dpPushIn"
+      ]
+    },
+    "differenceKey": {
+      "label": "Difference Key",
+      "category": "Keying",
+      "params": [
+        "diffKeyB",
+        "diffKeyG",
+        "diffKeyInvert",
+        "diffKeyMatte",
+        "diffKeyMode",
+        "diffKeyR",
+        "diffKeySoftness",
+        "diffKeyTolerance"
+      ]
+    },
+    "diffusionPromist": {
+      "label": "Diffusion / Pro-Mist",
+      "category": "Light & Glow",
+      "params": [
+        "diffAmount",
+        "diffHaze",
+        "diffHazeWarmth",
+        "diffHighlightBloom",
+        "diffMix",
+        "diffRadius",
+        "diffShadowLift",
+        "diffThreshold"
+      ]
+    },
+    "dilate": {
+      "label": "Dilate Matte",
+      "category": "Keying",
+      "params": [
+        "dilateChannel",
+        "dilateMix",
+        "dilateRadius",
+        "dilateShape"
+      ]
+    },
+    "directionalBlur": {
+      "label": "Directional Blur",
+      "category": "Blur & Focus",
+      "params": [
+        "dirBlurAmount",
+        "dirBlurAngle",
+        "dirBlurCenterBias",
+        "dirBlurFalloff",
+        "dirBlurMix",
+        "dirBlurSamples"
+      ]
+    },
+    "displacement": {
+      "label": "Displacement",
+      "category": "Distort",
+      "params": [
+        "dispAmount",
+        "dispChromatic",
+        "dispMode",
+        "dispScale",
+        "dispSpeed",
+        "dispTurbulence"
+      ]
+    },
+    "dither": {
+      "label": "Dither",
+      "category": "Stylize",
+      "params": [
+        "ditherColorDepth",
+        "ditherIntensity",
+        "ditherPalette",
+        "ditherPixelLock",
+        "ditherScale",
+        "ditherType"
+      ]
+    },
+    "dotMatrix": {
+      "label": "Dot Matrix",
+      "category": "Advanced Text & Pattern",
+      "params": [
+        "dmBgB",
+        "dmBgG",
+        "dmBgR",
+        "dmDotShape",
+        "dmDotSize",
+        "dmGap",
+        "dmGlow",
+        "dmPosterize"
+      ]
+    },
+    "dreamDiffusion": {
+      "label": "Dream Diffusion Look",
+      "category": "New Hero",
+      "params": [
+        "ddBloomAmount",
+        "ddBloomRadius",
+        "ddChromaticBlur",
+        "ddHalation",
+        "ddPastelRolloff",
+        "ddShadowLift",
+        "ddSoftness",
+        "ddTintB",
+        "ddTintG",
+        "ddTintR"
+      ]
+    },
+    "drosteRecursive": {
+      "label": "Droste Recursive",
+      "category": "Advanced Warp",
+      "params": [
+        "drosteFrameSize",
+        "drosteIterations",
+        "drosteMix",
+        "drosteOffsetX",
+        "drosteOffsetY",
+        "drosteRotation",
+        "drosteZoom"
+      ]
+    },
+    "echoRepeat": {
+      "label": "Echo Repeat",
+      "category": "Advanced Trails",
+      "params": [
+        "echoCount",
+        "echoDecay",
+        "echoHueShift",
+        "echoMode",
+        "echoOffsetX",
+        "echoOffsetY"
+      ]
+    },
+    "edgeDetect": {
+      "label": "Edge Detect",
+      "category": "Stylize",
+      "params": [
+        "edgeGlow",
+        "edgeInvert",
+        "edgeMode",
+        "edgeOnlyAlpha",
+        "edgeThickness",
+        "edgeThreshold",
+        "edgeTintB",
+        "edgeTintEdges",
+        "edgeTintG",
+        "edgeTintR"
+      ]
+    },
+    "edgeFeather": {
+      "label": "Edge Feather",
+      "category": "Masking",
+      "params": [
+        "featherBottom",
+        "featherGamma",
+        "featherLeft",
+        "featherMattePreview",
+        "featherRight",
+        "featherSoftness",
+        "featherTop"
+      ]
+    },
+    "emboss": {
+      "label": "Emboss",
+      "category": "Stylize",
+      "params": [
+        "embossAngle",
+        "embossHeight",
+        "embossHighlightB",
+        "embossHighlightG",
+        "embossHighlightR",
+        "embossMetallicness",
+        "embossNormalMode",
+        "embossShadowB",
+        "embossShadowG",
+        "embossShadowR",
+        "embossStrength"
+      ]
+    },
+    "embossRelight": {
+      "label": "Emboss Relight",
+      "category": "Advanced Atmosphere",
+      "params": [
+        "embRelAmbient",
+        "embRelAngle",
+        "embRelColorPreserve",
+        "embRelDetail",
+        "embRelHeight",
+        "embRelSpecular",
+        "embRelStrength"
+      ]
+    },
+    "erode": {
+      "label": "Erode Matte",
+      "category": "Keying",
+      "params": [
+        "erodeChannel",
+        "erodeMix",
+        "erodeRadius",
+        "erodeShape"
+      ]
+    },
+    "exposure": {
+      "label": "Exposure",
+      "category": "Color",
+      "params": [
+        "exposureHighlightProtect",
+        "exposureRollOff",
+        "exposureStops"
+      ]
+    },
+    "falseColor": {
+      "label": "False Color",
+      "category": "Advanced Color",
+      "params": [
+        "falseColorMidpoint",
+        "falseColorMix",
+        "falseColorMode",
+        "falseColorRange",
+        "falseColorShowOriginal"
+      ]
+    },
+    "filmGrain": {
+      "label": "Film Grain",
+      "category": "Generate & Texture",
+      "params": [
+        "grainAmount",
+        "grainAnimSpeed",
+        "grainColorJitter",
+        "grainHigh",
+        "grainMid",
+        "grainMono",
+        "grainShadow",
+        "grainSize",
+        "grainStock"
+      ]
+    },
+    "filmicTonemap": {
+      "label": "Filmic Tonemap",
+      "category": "Color",
+      "params": [
+        "tonemapContrast",
+        "tonemapCurve",
+        "tonemapExposure",
+        "tonemapMix"
+      ]
+    },
+    "fisheye": {
+      "label": "Fisheye",
+      "category": "Distort",
+      "params": [
+        "fisheyeCenterX",
+        "fisheyeCenterY",
+        "fisheyeChromaEdge",
+        "fisheyeMode",
+        "fisheyeRadius",
+        "fisheyeStrength",
+        "fisheyeZoom"
+      ]
+    },
+    "flowFieldTrails": {
+      "label": "Flow Field Trails",
+      "category": "New Hero",
+      "params": [
+        "fftChromaSplit",
+        "fftColorCycle",
+        "fftContrast",
+        "fftFlowScale",
+        "fftMode",
+        "fftSamples",
+        "fftSpeed",
+        "fftTrailLength"
+      ]
+    },
+    "fluidDistort": {
+      "label": "Fluid Distort",
+      "category": "Advanced Warp",
+      "params": [
+        "fluidDistAmount",
+        "fluidDistMode",
+        "fluidDistScale",
+        "fluidDistSpeed",
+        "fluidDistTurbulence"
+      ]
+    },
+    "fmScanlines": {
+      "label": "FM Lines",
+      "category": "Stylize",
+      "params": [
+        "fmLinesAmp",
+        "fmLinesColorMix",
+        "fmLinesCount",
+        "fmLinesFmDepth",
+        "fmLinesFreq",
+        "fmLinesInvert",
+        "fmLinesMode",
+        "fmLinesSpeed",
+        "fmLinesWidth"
+      ]
+    },
+    "fractalWarp": {
+      "label": "Fractal Warp",
+      "category": "Advanced Warp",
+      "params": [
+        "fractalWarpAmount",
+        "fractalWarpChromatic",
+        "fractalWarpMode",
+        "fractalWarpOctaves",
+        "fractalWarpScale",
+        "fractalWarpSpeed"
+      ]
+    },
+    "gamma": {
+      "label": "Gamma",
+      "category": "Color",
+      "params": [
+        "gammaHighlights",
+        "gammaMids",
+        "gammaMix",
+        "gammaShadows"
+      ]
+    },
+    "geometricTile": {
+      "label": "Geometric Tile",
+      "category": "Advanced 3D",
+      "params": [
+        "geomMix",
+        "geomMode",
+        "geomOffsetX",
+        "geomRotation",
+        "geomTiles"
+      ]
+    },
+    "ghostDouble": {
+      "label": "Ghost Double",
+      "category": "Advanced Trails",
+      "params": [
+        "ghostBlend",
+        "ghostMirror",
+        "ghostOffsetX",
+        "ghostOffsetY",
+        "ghostOpacity",
+        "ghostTintB",
+        "ghostTintG",
+        "ghostTintR"
+      ]
+    },
+    "glintStarburst": {
+      "label": "Glint / Starburst",
+      "category": "Advanced Atmosphere",
+      "params": [
+        "glintColorB",
+        "glintColorG",
+        "glintColorR",
+        "glintIntensity",
+        "glintLength",
+        "glintPoints",
+        "glintRotation",
+        "glintThreshold"
+      ]
+    },
+    "glitch": {
+      "label": "Glitch",
+      "category": "Stylize",
+      "params": [
+        "glitchBlockHold",
+        "glitchBlockSize",
+        "glitchFreezeBurst",
+        "glitchIntensity",
+        "glitchJitter",
+        "glitchRGBSplit",
+        "glitchSpeed",
+        "glitchTearChance",
+        "glitchTriggerMode",
+        "glitchVerticalSlice"
+      ]
+    },
+    "godRays": {
+      "label": "God Rays",
+      "category": "Light & Glow",
+      "params": [
+        "godRaysCenterX",
+        "godRaysCenterY",
+        "godRaysDecay",
+        "godRaysDensity",
+        "godRaysExposure",
+        "godRaysIntensity",
+        "godRaysMix",
+        "godRaysSamples",
+        "godRaysThreshold",
+        "godRaysTintB",
+        "godRaysTintG",
+        "godRaysTintR"
+      ]
+    },
+    "halation": {
+      "label": "Halation",
+      "category": "Light & Glow",
+      "params": [
+        "halationAmount",
+        "halationMix",
+        "halationMode",
+        "halationRadius",
+        "halationThreshold",
+        "halationTintB",
+        "halationTintG",
+        "halationTintR"
+      ]
+    },
+    "heatHaze": {
+      "label": "Heat Haze",
+      "category": "Generate & Texture",
+      "params": [
+        "hazeAmount",
+        "hazeDirectionY",
+        "hazeFocusBand",
+        "hazeFocusY",
+        "hazeMode",
+        "hazeScale",
+        "hazeSpeed",
+        "hazeTurbulence"
+      ]
+    },
+    "highlightRolloff": {
+      "label": "Highlight Roll-off",
+      "category": "Advanced Color",
+      "params": [
+        "highRolloffAmount",
+        "highRolloffMaxValue",
+        "highRolloffMix",
+        "highRolloffPreserveHue",
+        "highRolloffSoftness",
+        "highRolloffThreshold"
+      ]
+    },
+    "hologramScan": {
+      "label": "Hologram Scan",
+      "category": "New Hero",
+      "params": [
+        "hsBrokenBands",
+        "hsEdgeGlow",
+        "hsGridSpacing",
+        "hsIntensity",
+        "hsOpacityFlicker",
+        "hsRGBFlicker",
+        "hsScanFreq",
+        "hsScanSpeed",
+        "hsTintB",
+        "hsTintG",
+        "hsTintR"
+      ]
+    },
+    "hue": {
+      "label": "hue",
+      "category": "Effects",
+      "params": [
+        "hueShift"
+      ]
+    },
+    "infiniteMirror": {
+      "label": "Infinite Mirror",
+      "category": "Advanced Depth",
+      "params": [
+        "infMirrorHueShift",
+        "infMirrorIterations",
+        "infMirrorMode",
+        "infMirrorOffsetX",
+        "infMirrorOffsetY",
+        "infMirrorRotation",
+        "infMirrorShrink",
+        "infMirrorTintFade"
+      ]
+    },
+    "invert": {
+      "label": "Invert",
+      "category": "Color",
+      "params": [
+        "invertAmount",
+        "invertMode",
+        "invertStrobeRate",
+        "invertThreshold"
+      ]
+    },
+    "kaleidoscope": {
+      "label": "Kaleidoscope",
+      "category": "Distort",
+      "params": [
+        "kaleidoscopeAngle",
+        "kaleidoscopeAnimSpeed",
+        "kaleidoscopeCenterX",
+        "kaleidoscopeCenterY",
+        "kaleidoscopeMix",
+        "kaleidoscopeMode",
+        "kaleidoscopeSegments",
+        "kaleidoscopeSpiral",
+        "kaleidoscopeZoom"
+      ]
+    },
+    "kuwahara": {
+      "label": "Kuwahara",
+      "category": "Stylize",
+      "params": [
+        "kuwaharaColorPunch",
+        "kuwaharaEdgeSharpness",
+        "kuwaharaRadius"
+      ]
+    },
+    "ledVolume": {
+      "label": "LED Volume",
+      "category": "New Hero",
+      "params": [
+        "ledBgB",
+        "ledBgG",
+        "ledBgR",
+        "ledDepthPulse",
+        "ledDepthSpeed",
+        "ledGlow",
+        "ledMode",
+        "ledPerspective",
+        "ledPosterize",
+        "ledVoxelSize"
+      ]
+    },
+    "lensDirt": {
+      "label": "Lens Dirt",
+      "category": "Light & Glow",
+      "params": [
+        "dirtAmount",
+        "dirtAnimSpeed",
+        "dirtMode",
+        "dirtScale",
+        "dirtScratches",
+        "dirtSpots",
+        "dirtThreshold",
+        "dirtTintWarmth"
+      ]
+    },
+    "lensDistortion": {
+      "label": "Lens Distortion",
+      "category": "Distort",
+      "params": [
+        "lensDistAmount",
+        "lensDistAnamorphicX",
+        "lensDistCenterX",
+        "lensDistCenterY",
+        "lensDistChromaFringe",
+        "lensDistCubic",
+        "lensDistEdgeFade",
+        "lensDistMode"
+      ]
+    },
+    "liftGammaGain": {
+      "label": "Lift / Gamma / Gain",
+      "category": "Color",
+      "params": [
+        "lggGainB",
+        "lggGainG",
+        "lggGainR",
+        "lggGammaB",
+        "lggGammaG",
+        "lggGammaR",
+        "lggLiftB",
+        "lggLiftG",
+        "lggLiftR",
+        "lggLumaOnly",
+        "lggMix"
+      ]
+    },
+    "lightPaint": {
+      "label": "Light Paint",
+      "category": "Advanced Trails",
+      "params": [
+        "lightPaintChromaShift",
+        "lightPaintFlowAngle",
+        "lightPaintFlowScale",
+        "lightPaintIntensity",
+        "lightPaintThreshold",
+        "lightPaintTintB",
+        "lightPaintTintG",
+        "lightPaintTintR",
+        "lightPaintTrailLength"
+      ]
+    },
+    "liquidGlass": {
+      "label": "Liquid Glass",
+      "category": "New Hero",
+      "params": [
+        "lgBlobSize",
+        "lgBlobs",
+        "lgCausticAmount",
+        "lgChromatic",
+        "lgRefraction",
+        "lgSpecular",
+        "lgSpeed",
+        "lgTintB",
+        "lgTintG",
+        "lgTintR"
+      ]
+    },
+    "lumaKey": {
+      "label": "Luma Key",
+      "category": "Keying",
+      "params": [
+        "lumaKeyGamma",
+        "lumaKeyHighCut",
+        "lumaKeyInvert",
+        "lumaKeyLowCut",
+        "lumaKeyMatte",
+        "lumaKeyPremultiply"
+      ]
+    },
+    "matrixRain": {
+      "label": "Matrix Rain",
+      "category": "Advanced Text & Pattern",
+      "params": [
+        "matrixBgMix",
+        "matrixCellSize",
+        "matrixColorB",
+        "matrixColorG",
+        "matrixColorR",
+        "matrixDensity",
+        "matrixSpeed",
+        "matrixTrailLength"
+      ]
+    },
+    "mirror": {
+      "label": "Mirror",
+      "category": "Distort",
+      "params": [
+        "mirrorFlipSide",
+        "mirrorMix",
+        "mirrorMode",
+        "mirrorOffset",
+        "mirrorPosition"
+      ]
+    },
+    "motionTrails": {
+      "label": "Motion Trails",
+      "category": "Advanced Trails",
+      "params": [
+        "motionTrailsAngle",
+        "motionTrailsChromaSplit",
+        "motionTrailsFalloff",
+        "motionTrailsLength",
+        "motionTrailsMode",
+        "motionTrailsSamples"
+      ]
+    },
+    "neonTubeTrace": {
+      "label": "Neon Tube Trace",
+      "category": "New Hero",
+      "params": [
+        "ntBg",
+        "ntChase",
+        "ntChaseSpeed",
+        "ntEdgeThreshold",
+        "ntFlicker",
+        "ntGlow",
+        "ntGlowRadius",
+        "ntTintB",
+        "ntTintG",
+        "ntTintR",
+        "ntTubeWidth"
+      ]
+    },
+    "nightVision": {
+      "label": "Night Vision",
+      "category": "Color",
+      "params": [
+        "nightVisionBloom",
+        "nightVisionIntensity",
+        "nightVisionNoise",
+        "nightVisionPhosphor",
+        "nightVisionRollingNoise",
+        "nightVisionScopeMask",
+        "nightVisionVignette"
+      ]
+    },
+    "noise": {
+      "label": "Noise",
+      "category": "Generate & Texture",
+      "params": [
+        "noiseAmount",
+        "noiseAnimSpeed",
+        "noiseHigh",
+        "noiseMid",
+        "noiseMode",
+        "noiseMono",
+        "noiseScale",
+        "noiseShadow",
+        "noiseType"
+      ]
+    },
+    "paintPeel": {
+      "label": "Paint Peel",
+      "category": "New Hero",
+      "params": [
+        "ppAmount",
+        "ppBgB",
+        "ppBgG",
+        "ppBgR",
+        "ppCurl",
+        "ppLumaBias",
+        "ppMode",
+        "ppScale",
+        "ppShadow"
+      ]
+    },
+    "particleOverlayFx": {
+      "label": "3D Particles",
+      "category": "Advanced Atmosphere",
+      "params": [
+        "partBlend",
+        "partColorB",
+        "partColorG",
+        "partColorR",
+        "partDensity",
+        "partMode",
+        "partSize",
+        "partSpeed",
+        "partTwinkle"
+      ]
+    },
+    "phaseLab": {
+      "label": "Phase Lab",
+      "category": "Stylize",
+      "params": [
+        "phaseLabAudioDrive",
+        "phaseLabAudioReactive",
+        "phaseLabColorGain",
+        "phaseLabConeLift",
+        "phaseLabDistortion",
+        "phaseLabEdgeBoost",
+        "phaseLabFocus",
+        "phaseLabIntensity",
+        "phaseLabLineDensity",
+        "phaseLabMirrorRadius",
+        "phaseLabMix",
+        "phaseLabMode",
+        "phaseLabPhase",
+        "phaseLabPolarizerAngle",
+        "phaseLabScale",
+        "phaseLabSourceBleed",
+        "phaseLabSpectralShift",
+        "phaseLabSpeed"
+      ]
+    },
+    "pinchBulge": {
+      "label": "Pinch / Bulge",
+      "category": "Distort",
+      "params": [
+        "pinchAmount",
+        "pinchCenterX",
+        "pinchCenterY",
+        "pinchChromatic",
+        "pinchFalloff",
+        "pinchMix",
+        "pinchRadius"
+      ]
+    },
+    "pixelate": {
+      "label": "Pixelate",
+      "category": "Stylize",
+      "params": [
+        "pixelateAnimAmount",
+        "pixelateAnimSpeed",
+        "pixelateGrid",
+        "pixelateMode",
+        "pixelateSize"
+      ]
+    },
+    "plasma": {
+      "label": "Plasma",
+      "category": "Color",
+      "params": [
+        "plasmaAudioReact",
+        "plasmaBlendMode",
+        "plasmaComplexity",
+        "plasmaMix",
+        "plasmaMode",
+        "plasmaPalette",
+        "plasmaScale",
+        "plasmaSpeed",
+        "plasmaWarpAmount"
+      ]
+    },
+    "pointCloudDissolve": {
+      "label": "Point Cloud Dissolve",
+      "category": "New Hero",
+      "params": [
+        "pcdAttract",
+        "pcdBgB",
+        "pcdBgG",
+        "pcdBgR",
+        "pcdDissolve",
+        "pcdDotSize",
+        "pcdHueShift",
+        "pcdMode",
+        "pcdScatterRadius",
+        "pcdTurbulence"
+      ]
+    },
+    "polarTransform": {
+      "label": "Polar Transform",
+      "category": "Distort",
+      "params": [
+        "polarCenterX",
+        "polarCenterY",
+        "polarMix",
+        "polarMode",
+        "polarRotation",
+        "polarZoom"
+      ]
+    },
+    "posterTear": {
+      "label": "Poster Tear",
+      "category": "New Hero",
+      "params": [
+        "ptMode",
+        "ptOffsetX",
+        "ptOffsetY",
+        "ptShiftBelow",
+        "ptTearAmount",
+        "ptTearAngle",
+        "ptTearGlow",
+        "ptTearJitter"
+      ]
+    },
+    "posterize": {
+      "label": "Posterize",
+      "category": "Color",
+      "params": [
+        "posterizeAnimSpeed",
+        "posterizeDither",
+        "posterizeLevels",
+        "posterizePalette"
+      ]
+    },
+    "radialBlur": {
+      "label": "Radial Blur",
+      "category": "Blur & Focus",
+      "params": [
+        "radialBlurAmount",
+        "radialBlurCenterX",
+        "radialBlurCenterY",
+        "radialBlurFalloff",
+        "radialBlurMix",
+        "radialBlurRadiusInner",
+        "radialBlurRadiusOuter",
+        "radialBlurSamples"
+      ]
+    },
+    "rainFogSnowOverlay": {
+      "label": "Rain / Snow",
+      "category": "Advanced Atmosphere",
+      "params": [
+        "weatherAngle",
+        "weatherColorB",
+        "weatherColorG",
+        "weatherColorR",
+        "weatherDensity",
+        "weatherFog",
+        "weatherSize",
+        "weatherSpeed",
+        "weatherType"
+      ]
+    },
+    "recursiveEcho": {
+      "label": "Recursive Echo",
+      "category": "Advanced Trails",
+      "params": [
+        "recEchoDepth",
+        "recEchoHueShift",
+        "recEchoMode",
+        "recEchoOffsetX",
+        "recEchoOffsetY",
+        "recEchoOpacity",
+        "recEchoRotation",
+        "recEchoZoom"
+      ]
+    },
+    "rgbShift": {
+      "label": "RGB Shift",
+      "category": "Stylize",
+      "params": [
+        "rgbShiftAmount",
+        "rgbShiftAngle",
+        "rgbShiftCenterX",
+        "rgbShiftCenterY",
+        "rgbShiftMode",
+        "rgbShiftPrismSpread"
+      ]
+    },
+    "rippleCaustics": {
+      "label": "Ripple Caustics",
+      "category": "Advanced Warp",
+      "params": [
+        "causticsIntensity",
+        "causticsMode",
+        "causticsRefraction",
+        "causticsScale",
+        "causticsSpeed",
+        "causticsTintB",
+        "causticsTintG",
+        "causticsTintR"
+      ]
+    },
+    "rorschachMirror": {
+      "label": "Rorschach Mirror",
+      "category": "New Hero",
+      "params": [
+        "rmBgB",
+        "rmBgG",
+        "rmBgR",
+        "rmFluidEdges",
+        "rmInkAmount",
+        "rmMixOriginal",
+        "rmMode",
+        "rmTintB",
+        "rmTintG",
+        "rmTintR"
+      ]
+    },
+    "saturation": {
+      "label": "saturation",
+      "category": "Effects",
+      "params": [
+        "saturationAmount"
+      ]
+    },
+    "scanlineDrift": {
+      "label": "Scanline Drift",
+      "category": "Advanced Stylize",
+      "params": [
+        "scanDriftChromaSplit",
+        "scanDriftChunkiness",
+        "scanDriftFrequency",
+        "scanDriftIntensity",
+        "scanDriftSpeed",
+        "scanDriftWaveform"
+      ]
+    },
+    "scanlines": {
+      "label": "Scanlines",
+      "category": "Stylize",
+      "params": [
+        "scanlinesCount",
+        "scanlinesCurvature",
+        "scanlinesIntensity",
+        "scanlinesInterlace",
+        "scanlinesPhosphor",
+        "scanlinesRollingBar",
+        "scanlinesSpeed"
+      ]
+    },
+    "selectiveColor": {
+      "label": "Selective Color",
+      "category": "Color",
+      "params": [
+        "selColorFeather",
+        "selColorMode",
+        "selColorRange",
+        "selColorReplaceHue",
+        "selColorSatBoost",
+        "selColorTargetHue"
+      ]
+    },
+    "shadowRecovery": {
+      "label": "Shadow Recovery",
+      "category": "Advanced Color",
+      "params": [
+        "shadowAmount",
+        "shadowColorRecovery",
+        "shadowHighlightProtect",
+        "shadowMix",
+        "shadowSoftness",
+        "shadowThreshold"
+      ]
+    },
+    "sharpen": {
+      "label": "Sharpen",
+      "category": "Blur & Focus",
+      "params": [
+        "sharpenAmount",
+        "sharpenClarity",
+        "sharpenEdgeProtect",
+        "sharpenMode",
+        "sharpenRadius"
+      ]
+    },
+    "shimmerCloth": {
+      "label": "Shimmer Cloth",
+      "category": "New Hero",
+      "params": [
+        "clothAmplitude",
+        "clothFrequency",
+        "clothMode",
+        "clothShimmer",
+        "clothSpeed",
+        "clothThreadDensity",
+        "clothThreadDepth"
+      ]
+    },
+    "shockwave": {
+      "label": "Shockwave",
+      "category": "Advanced Warp",
+      "params": [
+        "shockAmplitude",
+        "shockCenterX",
+        "shockCenterY",
+        "shockChromatic",
+        "shockMode",
+        "shockRingWidth",
+        "shockSpeed",
+        "shockTriggerTime"
+      ]
+    },
+    "slitScan": {
+      "label": "Slit-Scan",
+      "category": "Advanced Warp",
+      "params": [
+        "slitScanChromaSplit",
+        "slitScanIntensity",
+        "slitScanMode",
+        "slitScanPattern",
+        "slitScanSpeed"
+      ]
+    },
+    "smokeDisintegrate": {
+      "label": "Smoke Disintegrate",
+      "category": "New Hero",
+      "params": [
+        "smokeAmount",
+        "smokeColorB",
+        "smokeColorG",
+        "smokeColorR",
+        "smokeDirection",
+        "smokeEdgeFade",
+        "smokeMode",
+        "smokeScale",
+        "smokeSpeed"
+      ]
+    },
+    "spectralPrismTunnel": {
+      "label": "Spectral Prism Tunnel",
+      "category": "New Hero",
+      "params": [
+        "sptFade",
+        "sptPrismSpread",
+        "sptRotation",
+        "sptSlices",
+        "sptSpeed",
+        "sptTunnelDepth"
+      ]
+    },
+    "strobeFlash": {
+      "label": "Strobe Flash",
+      "category": "Advanced Trails",
+      "params": [
+        "strobeDuty",
+        "strobeIntensity",
+        "strobeMode",
+        "strobeRate",
+        "strobeTintB",
+        "strobeTintG",
+        "strobeTintR"
+      ]
+    },
+    "strobeSequencer": {
+      "label": "Strobe Sequencer",
+      "category": "New Hero",
+      "params": [
+        "ssBPM",
+        "ssIntensity",
+        "ssMode",
+        "ssPattern",
+        "ssSteps",
+        "ssSwing",
+        "ssTintB",
+        "ssTintG",
+        "ssTintR"
+      ]
+    },
+    "tapeDropout": {
+      "label": "Tape Dropout",
+      "category": "Advanced Stylize",
+      "params": [
+        "tapeDropoutColor",
+        "tapeDropoutDensity",
+        "tapeDropoutLength",
+        "tapeDropoutMix",
+        "tapeDropoutNoise",
+        "tapeDropoutSpeed"
+      ]
+    },
+    "temperatureTint": {
+      "label": "Temperature / Tint",
+      "category": "Color",
+      "params": [
+        "tempAutoCycle",
+        "tempHighlight",
+        "tempShadow",
+        "tempSplitTone",
+        "tempTemperature",
+        "tempTint"
+      ]
+    },
+    "thermal": {
+      "label": "Thermal",
+      "category": "Color",
+      "params": [
+        "thermalIntensity",
+        "thermalPalette",
+        "thermalSensorNoise",
+        "thermalShimmer"
+      ]
+    },
+    "thermalContour": {
+      "label": "Thermal Contour",
+      "category": "New Hero",
+      "params": [
+        "tcContourCount",
+        "tcContourGlow",
+        "tcContourWidth",
+        "tcIntensity",
+        "tcMix",
+        "tcPalette",
+        "tcTrackBlobs"
+      ]
+    },
+    "tiltShift": {
+      "label": "Tilt Shift",
+      "category": "Blur & Focus",
+      "params": [
+        "tiltShiftAngle",
+        "tiltShiftFalloff",
+        "tiltShiftFocusBand",
+        "tiltShiftFocusX",
+        "tiltShiftFocusY",
+        "tiltShiftMaxBlur",
+        "tiltShiftMode",
+        "tiltShiftSaturation"
+      ]
+    },
+    "toon": {
+      "label": "Toon",
+      "category": "Stylize",
+      "params": [
+        "toonColorPop",
+        "toonOutline",
+        "toonRampSoftness",
+        "toonShadowBand",
+        "toonSteps",
+        "uOutlineColor"
+      ]
+    },
+    "topoWarp": {
+      "label": "Topographic Depth Warp",
+      "category": "New Hero",
+      "params": [
+        "twChromaticEdge",
+        "twColorB",
+        "twColorG",
+        "twColorR",
+        "twContourCount",
+        "twContourWidth",
+        "twDisplacement",
+        "twMix",
+        "twShadowRidges"
+      ]
+    },
+    "tunnelFlight": {
+      "label": "Tunnel Flight",
+      "category": "Advanced Depth",
+      "params": [
+        "tunnelCenterX",
+        "tunnelCenterY",
+        "tunnelChromatic",
+        "tunnelDepth",
+        "tunnelMode",
+        "tunnelSpeed",
+        "tunnelTwist"
+      ]
+    },
+    "twirl": {
+      "label": "Twirl",
+      "category": "Distort",
+      "params": [
+        "twirlAngle",
+        "twirlAnimSpeed",
+        "twirlCenterX",
+        "twirlCenterY",
+        "twirlFalloff",
+        "twirlMix",
+        "twirlRadius"
+      ]
+    },
+    "vhs": {
+      "label": "VHS",
+      "category": "Stylize",
+      "params": [
+        "vhsChromaDelay",
+        "vhsColorBleed",
+        "vhsDistortion",
+        "vhsDropout",
+        "vhsHeadSwitch",
+        "vhsNoise",
+        "vhsSaturation",
+        "vhsScanlines",
+        "vhsTapeWobble",
+        "vhsTracking",
+        "vhsTrackingJump"
+      ]
+    },
+    "vhsFullDeck": {
+      "label": "VHS Full Deck",
+      "category": "New Hero",
+      "params": [
+        "vhsFdChromaBleed",
+        "vhsFdColorBleed",
+        "vhsFdDropouts",
+        "vhsFdHeadSwitch",
+        "vhsFdMode",
+        "vhsFdSaturation",
+        "vhsFdScanlines",
+        "vhsFdTapeNoise",
+        "vhsFdTracking",
+        "vhsFdTrackingJump"
+      ]
+    },
+    "vibrance": {
+      "label": "Vibrance",
+      "category": "Color",
+      "params": [
+        "vibranceAmount",
+        "vibranceCeiling",
+        "vibranceHighlightProtect",
+        "vibranceSkinProtect"
+      ]
+    },
+    "vignette": {
+      "label": "Vignette",
+      "category": "Masking",
+      "params": [
+        "vignetteAspect",
+        "vignetteBreathSpeed",
+        "vignetteBreathing",
+        "vignetteCenterX",
+        "vignetteCenterY",
+        "vignetteColorB",
+        "vignetteColorG",
+        "vignetteColorR",
+        "vignetteRoundness",
+        "vignetteShape",
+        "vignetteSize",
+        "vignetteSoftness",
+        "vignetteTintAmount"
+      ]
+    },
+    "volumetricFogOverlay": {
+      "label": "Volumetric Fog",
+      "category": "Advanced Atmosphere",
+      "params": [
+        "fogColorB",
+        "fogColorG",
+        "fogColorR",
+        "fogDensity",
+        "fogDepthSim",
+        "fogHeightFalloff",
+        "fogMode",
+        "fogScale",
+        "fogSpeed",
+        "fogTurbulence"
+      ]
+    },
+    "watercolor": {
+      "label": "Watercolor",
+      "category": "Stylize",
+      "params": [
+        "watercolorBleed",
+        "watercolorEdgeDarken",
+        "watercolorGranulation",
+        "watercolorPaperHue",
+        "watercolorPaperScale",
+        "watercolorPaperTexture",
+        "watercolorWetness"
+      ]
+    },
+    "wave": {
+      "label": "Wave",
+      "category": "Distort",
+      "params": [
+        "waveAmplitude",
+        "waveChromaSplit",
+        "waveFrequency",
+        "wavePhase",
+        "waveSecondary",
+        "waveSpeed",
+        "waveType",
+        "waveWaveform"
+      ]
+    },
+    "wormhole": {
+      "label": "Wormhole",
+      "category": "Advanced Warp",
+      "params": [
+        "wormholeAnimSpeed",
+        "wormholeCenterX",
+        "wormholeCenterY",
+        "wormholeChromatic",
+        "wormholePullStrength",
+        "wormholeRotation",
+        "wormholeTwist"
+      ]
+    },
+    "zoomBlur": {
+      "label": "Zoom Blur",
+      "category": "Blur & Focus",
+      "params": [
+        "zoomBlurAmount",
+        "zoomBlurCenterX",
+        "zoomBlurCenterY",
+        "zoomBlurChromatic",
+        "zoomBlurFalloff",
+        "zoomBlurMix",
+        "zoomBlurSamples"
+      ]
+    }
+  },
+  "looks": [
+    "beat-step",
+    "clock-wipe",
+    "comet-chase",
+    "echo-rings",
+    "electric-nodes",
+    "flip-cards",
+    "gradient-glow",
+    "halftone-breathe",
+    "hue-hop",
+    "hypno-rings",
+    "iris-pop",
+    "kick-strobe",
+    "laser-grid",
+    "marching-ants",
+    "mosaic-shimmer",
+    "neon-pulse",
+    "radar-scan",
+    "rush-hour",
+    "stripe-sweep",
+    "twin-snakes",
+    "wireframe-origami",
+    "zigzag"
+  ],
+  "strokes": [
+    "comet",
+    "corners",
+    "dashed",
+    "dotted",
+    "electric",
+    "glow",
+    "marchingAnts",
+    "neon",
+    "none",
+    "offset",
+    "snake",
+    "solid",
+    "vertexDots",
+    "wireframe",
+    "zigzag"
+  ],
+  "fills": [
+    "clockWipe",
+    "doubleStripes",
+    "gradient",
+    "grid",
+    "halftone",
+    "hypnotic",
+    "iris",
+    "mosaic",
+    "none",
+    "origami",
+    "scanLine",
+    "solid",
+    "stripes"
+  ],
+  "blendModes": [
+    "normal",
+    "add",
+    "multiply",
+    "screen",
+    "overlay",
+    "difference",
+    "subtract",
+    "darken",
+    "lighten",
+    "exclusion",
+    "hardlight",
+    "softlight",
+    "color-dodge",
+    "color-burn",
+    "hue",
+    "saturation",
+    "color",
+    "luminosity",
+    "divide",
+    "average",
+    "negation",
+    "phoenix",
+    "linear-light",
+    "hard-mix",
+    "vivid-light",
+    "pin-light"
+  ]
+}

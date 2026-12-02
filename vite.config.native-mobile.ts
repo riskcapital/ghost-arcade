@@ -7,6 +7,10 @@ import { fileURLToPath } from 'url';
 
 const rootDir = fileURLToPath(new URL('.', import.meta.url));
 const pkg = JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf-8'));
+// Which app the bundle is for (src/lib/mobile/edition.ts): the phone app unless the build asks for
+// Ghost Arcade Pro for iPad with VITE_GA_EDITION=ipad-pro. Each edition builds into its own folder.
+const edition = process.env.VITE_GA_EDITION === 'ipad-pro' ? 'ipad-pro' : 'phone';
+const outName = edition === 'ipad-pro' ? 'dist-native-ipad-pro' : 'dist-native-mobile';
 
 export default defineConfig({
   root: rootDir,
@@ -16,20 +20,21 @@ export default defineConfig({
     {
       name: 'ghost-native-mobile-index',
       writeBundle() {
-        const source = resolve(rootDir, 'dist-native-mobile/native-mobile.html');
-        const target = resolve(rootDir, 'dist-native-mobile/index.html');
+        const source = resolve(rootDir, outName, 'native-mobile.html');
+        const target = resolve(rootDir, outName, 'index.html');
         if (existsSync(source)) copyFileSync(source, target);
         // These desktop assets explicitly prohibit commercial redistribution.
         const excluded: string[] = JSON.parse(readFileSync(resolve(rootDir, 'native-mobile/release-exclusions.json'), 'utf8'));
         for (const path of excluded) {
-          rmSync(resolve(rootDir, 'dist-native-mobile', path), { force: true });
-          rmSync(resolve(rootDir, 'dist-native-mobile/ISF/thumbnails', path.slice(4, -3).replaceAll('/', '_') + '.jpg'), { force: true });
+          rmSync(resolve(rootDir, outName, path), { force: true });
+          rmSync(resolve(rootDir, outName, 'ISF/thumbnails', path.slice(4, -3).replaceAll('/', '_') + '.jpg'), { force: true });
         }
       },
     },
   ],
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
+    __GA_EDITION__: JSON.stringify(edition),
     global: 'globalThis',
   },
   base: './',
@@ -40,7 +45,7 @@ export default defineConfig({
     },
   },
   server: {
-    port: 1421,
+    port: edition === 'ipad-pro' ? 1422 : 1421,
     strictPort: true,
     host: true,
     headers: {
@@ -55,7 +60,7 @@ export default defineConfig({
     target: 'safari16',
     minify: 'esbuild',
     sourcemap: false,
-    outDir: resolve(rootDir, 'dist-native-mobile'),
+    outDir: resolve(rootDir, outName),
     emptyOutDir: true,
     rollupOptions: {
       input: {

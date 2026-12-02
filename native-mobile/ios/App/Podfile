@@ -20,6 +20,11 @@ target 'App' do
   # Add your Pods here
 end
 
+# Ghost Arcade Pro for iPad: a second app from the same project, with the same native plugins.
+target 'GhostArcadePro' do
+  capacitor_pods
+end
+
 post_install do |installer|
   assertDeploymentTarget(installer)
 end

@@ -22,6 +22,25 @@ npm run open:ios
 npm run open:android
 ```
 
+## Ghost Arcade Pro for iPad
+
+A second iOS app from the same project: the `GhostArcadePro` target in `ios/App/App.xcodeproj`
+(`com.ghostarcade.ipadpro`, iPad only). It compiles the same Swift sources, storyboards and Pods
+as the `App` target and has its own `ios/App/GhostArcadePro/Info.plist`, Pro icon
+(`scripts/ipad-pro-icon.py`) and web bundle. The web build is the same code with
+`VITE_GA_EDITION=ipad-pro` (`src/lib/mobile/edition.ts`), which adds the pro workspace.
+
+From the repo root:
+
+```sh
+npm run native-ipad-pro:sync   # build dist-native-ipad-pro, copy it into the Pro target, pod install
+xcodebuild -workspace native-mobile/ios/App/App.xcworkspace -scheme GhostArcadePro \
+  -destination 'platform=iOS Simulator,name=<an iPad simulator>' build
+```
+
+`native-ipad-pro:copy` skips the pod step. The phone app's `native-mobile:sync` and the `App`
+scheme are unchanged.
+
 ## iOS TestFlight
 
 The iOS wrapper can be archived, exported, validated, and uploaded from the command line. The lane uses Xcode automatic signing and App Store Connect API keys, so do not commit certificates, `.p8` files, or exported IPAs.

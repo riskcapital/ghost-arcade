@@ -11,3 +11,8 @@ capacitor-cordova-ios-plugins
 # Generated Config files
 App/App/capacitor.config.json
 App/App/config.xml
+
+# Ghost Arcade Pro for iPad: written by native-mobile/scripts/ipad-pro-copy.mjs
+App/GhostArcadePro/public
+App/GhostArcadePro/capacitor.config.json
+App/GhostArcadePro/config.xml

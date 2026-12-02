@@ -504,6 +504,43 @@ function handleMessage(sender, msg) {
       break;
     }
 
+    // Curves and masks from a paired iPad editing the mapping. Checked like
+    // mesh_point: bounded sizes and finite numbers only, then kept in the
+    // cached project (for clients that connect later) and forwarded.
+    case 'mesh_bezier': {
+      if (typeof msg.layerId !== 'string') break;
+      const bezier = msg.bezier === true;
+      const l = projectState.layers.find(x => x.id === msg.layerId);
+      if (l && l.meshGrid) l.meshGrid.bezier = bezier;
+      broadcast(sender, { type: 'mesh_bezier', layerId: msg.layerId, bezier });
+      break;
+    }
+
+    case 'mesh_tangents': {
+      if (typeof msg.layerId !== 'string' || !Number.isInteger(msg.row) || !Number.isInteger(msg.col)) break;
+      if (msg.row < 0 || msg.col < 0 || msg.row >= 32 || msg.col >= 32) break;
+      const tangents = cleanTangents(msg.tangents);
+      if (tangents === undefined) break;
+      const l = projectState.layers.find(x => x.id === msg.layerId);
+      const g = l && l.meshGrid;
+      if (g && msg.row < g.rows && msg.col < g.cols) {
+        if (!Array.isArray(g.tangents)) g.tangents = Array.from({ length: g.rows }, () => Array(g.cols).fill(null));
+        if (Array.isArray(g.tangents[msg.row])) g.tangents[msg.row][msg.col] = tangents;
+      }
+      broadcast(sender, { type: 'mesh_tangents', layerId: msg.layerId, row: msg.row, col: msg.col, tangents });
+      break;
+    }
+
+    case 'layer_mask': {
+      if (typeof msg.layerId !== 'string') break;
+      const mask = cleanMask(msg.mask);
+      if (mask === undefined) break;
+      const l = projectState.layers.find(x => x.id === msg.layerId);
+      if (l) l.mask = mask;
+      broadcast(sender, { type: 'layer_mask', layerId: msg.layerId, mask });
+      break;
+    }
+
     case 'parameter': {
       // Mobile sends parameter update. Whitelist param names and coerce value
       // types to prevent injection/pollution.
@@ -842,7 +879,22 @@ function handleMessage(sender, msg) {
     case 'lightpainting_stroke_start':
     case 'lightpainting_stroke_point':
     case 'lightpainting_stroke_end':
+    case 'lightpainting_stroke_add':
+    case 'lightpainting_stroke_remove':
       broadcast(sender, msg);
+      break;
+
+    // Output preview for an iPad editing the mapping: the iPad asks, the
+    // desktop answers with small JPEG frames for as long as it keeps asking.
+    case 'output_preview_request':
+      if (desktopClient && desktopClient !== sender && desktopClient.readyState === WebSocket.OPEN) {
+        desktopClient.send(JSON.stringify({ type: 'output_preview_request', on: msg.on === true, width: msg.width }));
+      } else {
+        broadcast(sender, msg);
+      }
+      break;
+    case 'output_preview_frame':
+      if (sender === desktopClient || !desktopClient) broadcast(sender, msg);
       break;
 
     // Phone Vision: WebRTC media path. The WebSocket server only
@@ -946,6 +998,40 @@ function handleMessage(sender, msg) {
     default:
       console.log('[?] Unknown message type:', msg.type);
   }
+}
+
+// ═══ Checks for iPad mapping edits (same rules as src/lib/sync/remoteMapEdits.ts) ═══
+const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
+const clampNum = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+function cleanPoint(v, lo = -2, hi = 3) {
+  return v && typeof v === 'object' && isNum(v.x) && isNum(v.y) ? { x: clampNum(v.x, lo, hi), y: clampNum(v.y, lo, hi) } : null;
+}
+function cleanTangents(v) {
+  if (v === null) return null;
+  if (!v || typeof v !== 'object') return undefined;
+  const out = {};
+  for (const side of ['right', 'down', 'left', 'up']) {
+    const p = cleanPoint(v[side], -2, 2);
+    if (p) out[side] = p;
+  }
+  return Object.keys(out).length ? out : null;
+}
+function cleanMask(v) {
+  if (v === null) return null;
+  if (!v || typeof v !== 'object' || !Array.isArray(v.shapes)) return undefined;
+  const shapes = [];
+  for (const s of v.shapes.slice(0, 16)) {
+    if (!s || typeof s !== 'object' || !Array.isArray(s.points)) continue;
+    const points = [];
+    for (const q of s.points.slice(0, 256)) {
+      const a = cleanPoint(q);
+      if (!a) continue;
+      const cpIn = cleanPoint(q.cpIn), cpOut = cleanPoint(q.cpOut);
+      points.push({ ...a, ...(cpIn ? { cpIn } : {}), ...(cpOut ? { cpOut } : {}) });
+    }
+    if (points.length) shapes.push({ points, closed: s.closed !== false });
+  }
+  return { enabled: v.enabled !== false, inverted: v.inverted === true, feather: isNum(v.feather) ? clampNum(v.feather, 0, 1) : 0, shapes };
 }
 
 // Broadcast to all clients except sender

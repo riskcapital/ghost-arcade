@@ -1,6 +1,7 @@
 node_modules
 dist/
 dist-native-mobile/
+dist-native-ipad-pro/
 dist-electron*/
 dist-release/
 build-resources/ffmpeg/

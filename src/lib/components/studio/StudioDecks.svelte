@@ -204,7 +204,7 @@ hold={id:e.pointerId,x:e.clientX,y:e.clientY,el:e.currentTarget as HTMLElement,r
  .deck-options{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;}
  .arrange-toggle{display:flex;align-items:center;gap:6px;margin-left:auto;}
  .deck-toolbar .deck-options button,.deck-toolbar .arrange-toggle{min-height:44px;}
- .arrange-help{font-size:12px;line-height:1.5;color:#bdc6d4;margin:0 0 8px;}
+ .arrange-help{font-size:12px;line-height:1.4;color:#bdc6d4;margin:0 0 8px;}
  .arranging .pad:not(.empty){touch-action:none;cursor:grab;}
  .arranging .pad.picked,.arranging .pad.drop-target{outline:2px solid #b7f375;outline-offset:-3px;}
  .arranging .pad.drag-source{opacity:.35;}
@@ -241,7 +241,7 @@ hold={id:e.pointerId,x:e.clientX,y:e.clientY,el:e.currentTarget as HTMLElement,r
   @media(max-width:760px){header{display:none}.deck-toolbar{margin-bottom:6px}.deck-toolbar button{padding:4px 7px;min-height:44px;font-size:12px}.decks{gap:6px}}
   .deck-mix{display:flex;align-items:center;gap:12px;border:1px solid var(--ga-line-2);border-radius:var(--ga-r-soft);padding:10px 12px;background:var(--ga-faceplate-bg)}
   .deck-mix>div{flex:1;min-width:0}.deck-mix button{width:44px;font-weight:650}.deck-mix label{display:flex;justify-content:space-between;font-size:12px;color:var(--ga-ink-1)}
-  .deck-hint{font-size:12px;line-height:1.5;color:var(--ga-ink-2)}
+  .deck-hint{font-size:12px;line-height:1.4;color:var(--ga-ink-2)}
   input[type=range]{appearance:none;-webkit-appearance:none;background:transparent;width:100%;height:44px;cursor:pointer;touch-action:pan-y}
   input[type=range]::-webkit-slider-runnable-track{height:8px;border-radius:3px;background:repeating-linear-gradient(90deg,transparent 0 calc(12.5% - 1px),var(--ga-line-2) calc(12.5% - 1px) 12.5%),linear-gradient(90deg,var(--ga-slider-fill) 0 calc(10px + (100% - 20px)*var(--range-fill,0)),var(--ga-slot) calc(10px + (100% - 20px)*var(--range-fill,0)) 100%);box-shadow:inset 0 1px 3px #000d}
   input[type=range]::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;width:20px;height:26px;margin-top:-9px;border:1px solid #000;border-radius:2px;background:linear-gradient(var(--ga-slider-fill),var(--ga-slider-fill)) center/10px 2px no-repeat,linear-gradient(180deg,#46433d,#1b1916);box-shadow:0 2px 4px #0009,inset 0 1px 0 #ffffff38}

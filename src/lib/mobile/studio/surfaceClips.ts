@@ -27,12 +27,14 @@ export function planSurfaceClips(show: Pick<Show, 'mapping' | 'surfaces' | 'clip
     capped: number[] = [],
     wanted = new Set<string>();
   show.surfaces.forEach((surface, index) => {
-    const id = surface.clipId;
-    if (!surface.enabled || !id || !surfaceClipAllowed(show.clips.find((c) => c.id === id))) return;
-    wanted.add(id);
-    if (playing.includes(id)) return;
-    if (playing.length < limit) playing.push(id);
-    else capped.push(index);
+    // A show's crossfade plays the clip it is leaving too (Ghost Arcade Pro; never set in the phone app).
+    for (const id of [surface.clipId, surface.fadeFrom?.clipId]) {
+      if (!surface.enabled || !id || !surfaceClipAllowed(show.clips.find((c) => c.id === id))) continue;
+      wanted.add(id);
+      if (playing.includes(id)) continue;
+      if (playing.length < limit) playing.push(id);
+      else if (id === surface.clipId) capped.push(index);
+    }
   });
   return { playing, capped, wanted: wanted.size, cap: limit };
 }

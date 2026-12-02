@@ -11,13 +11,16 @@ import { StandaloneAudio, SILENT_AUDIO, type AudioUniforms } from '../standalone
 import type { AudioSourceKind } from '../nativeAudio';
 import { parseISF, type ISFInput } from '../../isf/parser';
 import { StudioCompositor, type TextureInput } from './compositor';
+import { BrushRenderer, type LiveStroke } from './pro/paint/brushRenderer';
+import { loadPainting } from './pro/paint/paintStore';
+import type { PaintDoc } from './pro/paint/paintDoc';
 import { getAsset } from './assets';
 import { type Show, type Clip, type Layer, layerGain, clipUnavailable } from './model';
 import { QualityGovernor, shaderRenderHeight, SURFACE_CLIP_CAP } from './qualityGovernor';
 import { planSurfaceClips, planKey, type SurfaceClipPlan } from './surfaceClips';
 import { VoiceSignals, isVoiceDrivenInput, prepareVoiceSource } from '../studioVoices';
 
-type Prepared = { native?:NativeLiveSource; releaseCapture?:()=>void; clip: Clip; source?: string; media?: HTMLImageElement | HTMLVideoElement; url?: string };
+type Prepared = { native?:NativeLiveSource; releaseCapture?:()=>void; clip: Clip; source?: string; media?: HTMLImageElement | HTMLVideoElement; url?: string; painting?: PaintDoc };
 type Slot = {
   /** A studio voice: the sound it follows by default (its vxSource), when the clip is one. */
   voice?: number;
@@ -33,6 +36,8 @@ type Slot = {
   releaseCapture?:()=>void;
   prepared?: Prepared;
   preparation: number;
+  /** A Paint studio painting (Ghost Arcade Pro), drawn by the engine's brush renderer into its own target. */
+  painting?: { doc: PaintDoc; tex?: WebGLTexture; fb?: WebGLFramebuffer; w: number; h: number };
   canvas: HTMLCanvasElement;
   renderer: StandaloneRenderer;
   effects: StandaloneRenderer;
@@ -49,6 +54,12 @@ type Slot = {
 type SlotLook = Pick<Layer, 'params' | 'speed' | 'intensity' | 'effects'>;
 const shaderSources = new Map<string, Promise<string>>();
 /** A library shader's source, fetched once. Also used by the clip picker's preview. */
+/** A show package's shader file, fetched from the package (Ghost Arcade Pro). */
+async function packageShaderSource(clip: Clip) {
+  const r = await fetch(clip.src!);
+  if (!r.ok) throw new Error(`Could not load ${clip.name} from the show.`);
+  return r.text();
+}
 export function shaderSource(id: string) {
   let p = shaderSources.get(id);
   if (!p) {
@@ -83,6 +94,13 @@ export class StudioEngine {
   onSurfacePlan: (plan: SurfaceClipPlan) => void = () => {};
   private compositor: StudioCompositor;
   private compositionFX: StandaloneRenderer;
+  /** Paintings' brushes (Ghost Arcade Pro), made the first time a painting plays. */
+  private brushes?: BrushRenderer;
+  /** The show's stage lines (Ghost Arcade Pro), drawn like a painting clip at the output's height. */
+  private linesSlot: { painting?: Slot['painting'] } = {};
+  private linesLoading = '';
+  /** Effects over the whole output (Ghost Arcade Pro's shows); made the first time a set has some. */
+  private outputFX?: StandaloneRenderer;
   private raf = 0;
   private dead = false;
   private audio = new StandaloneAudio();
@@ -179,7 +197,17 @@ export class StudioEngine {
     const p: Prepared = { clip };
     const stale = () => this.dead || s.preparation !== generation;
     try {
-      if (clip.kind === 'shader') p.source = await shaderSource(clip.shaderId!);
+      // A painting (Ghost Arcade Pro's Paint studio): its strokes, drawn here every frame.
+      if (clip.kind === 'painting') {
+        const doc = clip.paintingId ? await loadPainting(clip.paintingId) : null;
+        if (!doc) throw new Error(`${clip.name}: this painting is no longer on this iPad.`);
+        if (stale()) return false;
+        p.painting = doc;
+        s.prepared = p;
+        return true;
+      }
+      // A show package's own shader (Ghost Arcade Pro) is compiled from its file; the rest come from the library.
+      if (clip.kind === 'shader') p.source = !clip.shaderId && clip.src ? await packageShaderSource(clip) : await shaderSource(clip.shaderId!);
       if(clip.kind==='depth'||(clip.kind==='camera'&&hasNativeLive())) {
         const kind=clip.kind==='depth'?'depth':clip.facing==='user'?'front':'rear';
         if(s.native&&canReplaceNativeFeed(s.native.kind,kind)){
@@ -196,11 +224,12 @@ export class StudioEngine {
         await new Promise<void>((resolve,reject)=>{if(video.readyState>=2){resolve();return;}const timer=setTimeout(()=>reject(new Error('The camera did not deliver a frame. Try launching it again.')),10000);video.onloadeddata=()=>{clearTimeout(timer);resolve();};video.onerror=()=>{clearTimeout(timer);reject(new Error('Camera preview could not start.'));};});
       }
       if ((clip.kind !== 'shader' && clip.kind !== 'camera' && clip.kind !== 'depth') || clip.assetId) {
-        const blob = await getAsset(clip.assetId!);
-        if (!blob) throw new Error(`${clip.name}: media is missing on this device. Import the original file again.`);
+        // A show package's file plays from where it is; everything else from the media store.
+        const blob = clip.src ? undefined : await getAsset(clip.assetId!);
+        if (!clip.src && !blob) throw new Error(`${clip.name}: media is missing on this device. Import the original file again.`);
         if (stale()) return false;
-        p.url = URL.createObjectURL(blob);
-        if (blob.type.startsWith('video/')) {
+        const src = clip.src ?? (p.url = URL.createObjectURL(blob!));
+        if (clip.src ? clip.kind === 'video' : blob!.type.startsWith('video/')) {
           const video = document.createElement('video');
           p.media = video;
           video.muted = true;
@@ -220,13 +249,17 @@ export class StudioEngine {
               clearTimeout(timer);
               reject(new Error('This device cannot decode this video. Try an H.264 MP4.'));
             };
-            video.src = p.url!;
+            // A package file comes from the app's own scheme: ask for CORS so WebGL may read it.
+            if (clip.src) video.crossOrigin = 'anonymous';
+            video.src = src;
             video.load();
           });
         } else {
           const image = new Image();
           p.media = image;
-          image.src = p.url;
+          // Package files need CORS for WebGL; a data URL (a show's colour layer) must not ask for it.
+          if (clip.src && !clip.src.startsWith('data:')) image.crossOrigin = 'anonymous';
+          image.src = src;
           await image.decode();
         }
       }
@@ -253,17 +286,18 @@ export class StudioEngine {
     if (!p || p.clip.id !== clip.id) return false;
     s.prepared = undefined;
     try {
+      if (p.painting) { this.releaseMedia(s); s.painting = { doc: p.painting, w: 0, h: 0 }; s.params = []; s.budget = undefined; s.voice = undefined; s.clipId = clip.id; return true; }
       if(p.native){s.params=clip.kind==='depth'?depthInputs:[];} else if (p.source) {
-        const shader = findShader(clip.shaderId!)!;
-        await s.renderer.loadShaderSource(p.source, shader.audioNative, shader.audioInject, shader.motion);
+        const shader = clip.shaderId ? findShader(clip.shaderId) : undefined;
+        await s.renderer.loadShaderSource(p.source, shader?.audioNative, shader?.audioInject, shader?.motion);
         if (this.dead || s.generation !== generation) return false;
         if (p.media instanceof HTMLVideoElement) await p.media.play();
         if (this.dead || s.generation !== generation) { this.disposePrepared(p); return false; }
         s.renderer.setShaderImage(p.media ?? null);
         s.params = parseISF(p.source).metadata.INPUTS;
-        s.budget = mobileShaderBudgets[shader.path];
+        s.budget = shader ? mobileShaderBudgets[shader.path] : undefined;
         const follows = s.params.find((input) => input.NAME === 'vxSource');
-        s.voice = shader.voice ? Number(shader.defaults?.vxSource ?? follows?.DEFAULT ?? 0) : undefined;
+        s.voice = shader?.voice ? Number(shader.defaults?.vxSource ?? follows?.DEFAULT ?? 0) : undefined;
       } else if (p.media) {
         if (p.media instanceof HTMLVideoElement) await p.media.play();
         if (this.dead || s.generation !== generation) {
@@ -293,7 +327,77 @@ export class StudioEngine {
     this.disposePrepared(s.prepared);
     s.prepared = undefined;
   }
+  /** The stroke being drawn live over the program (Play's Draw), drawn into its painting's slots. */
+  private paintLive: { paintingId: string; live: LiveStroke } | null = null;
+  setPaintingLive(paintingId: string, live: LiveStroke | null) {
+    this.paintLive = live ? { paintingId, live: { layerId: live.layerId, stroke: { ...live.stroke, samples: [...live.stroke.samples] } } } : null;
+  }
+  /** A painting changed here (a live stroke kept or undone): every slot showing it takes it now. */
+  setPaintingDoc(doc: PaintDoc) {
+    for (const s of [...this.slots, ...this.surfaceSlots.values(), this.linesSlot as Slot]) {
+      if (s.painting?.doc.id === doc.id) s.painting = { ...s.painting, doc };
+    }
+  }
+  /** A painting changed in the Paint studio: every slot showing it reads it again. */
+  reloadPainting(paintingId: string) {
+    if (this.linesSlot.painting?.doc.id === paintingId) this.linesLoading = '';
+    for (const s of [...this.slots, ...this.surfaceSlots.values(), this.linesSlot as Slot]) {
+      if (s.painting?.doc.id !== paintingId) continue;
+      void loadPainting(paintingId).then((doc) => { if (doc && s.painting?.doc.id === paintingId) s.painting = { ...s.painting, doc }; });
+    }
+  }
+  /** A painting at the output's height, moving on the set's beat. */
+  private drawPainting(s: Slot, quality: number): TextureInput | null {
+    const p = s.painting!, gl = this.compositor.context;
+    try { this.brushes ??= new BrushRenderer(gl); } catch (e) { this.onError(e instanceof Error ? e.message : 'Paintings cannot be drawn on this device.'); return null; }
+    const h = Math.max(180, quality), w = Math.round((h * p.doc.width) / p.doc.height);
+    if (!p.tex || p.w !== w || p.h !== h) {
+      p.tex ??= gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D, p.tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      p.fb ??= gl.createFramebuffer()!;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, p.fb);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, p.tex, 0);
+      p.w = w; p.h = h;
+    }
+    const live = this.paintLive?.paintingId === p.doc.id ? this.paintLive.live : null;
+    if (!this.frozen || !p.w || live) this.brushes.render({ doc: p.doc, view: { scale: w / p.doc.width, rotate: 0, tx: 0, ty: 0 }, target: p.fb!, width: w, height: h, time: this.lookTime, beat: this.lookBeat, paper: true, live });
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return { texture: p.tex, width: w, height: h };
+  }
+  /** The stage lines, or null while they load or are hidden. */
+  private drawLines(show: Show): { input: TextureInput; gain: number } | null {
+    const l = show.lines;
+    if (!l || !l.visible || l.opacity <= 0) return null;
+    const slot = this.linesSlot as Slot;
+    if (slot.painting?.doc.id !== l.paintingId) {
+      if (this.linesLoading !== l.paintingId) {
+        this.linesLoading = l.paintingId;
+        void loadPainting(l.paintingId).then((doc) => {
+          if (!doc || this.linesLoading !== doc.id) return;
+          this.releasePainting(slot);
+          slot.painting = { doc, w: 0, h: 0 };
+        });
+      }
+      return null;
+    }
+    const input = this.drawPainting(slot, this.compositor.canvas.height || 720);
+    return input ? { input, gain: l.opacity } : null;
+  }
+  private releasePainting(s: Slot) {
+    const p = s.painting;
+    if (!p) return;
+    const gl = this.compositor.context;
+    if (p.tex) gl.deleteTexture(p.tex);
+    if (p.fb) gl.deleteFramebuffer(p.fb);
+    s.painting = undefined;
+  }
   private releaseMedia(s: Slot) {
+    this.releasePainting(s);
     s.drift?.destroy();s.drift=undefined;s.ghostMotion=undefined;s.ghostBass=0;s.ghostTime=undefined;
     s.cameraFx?.destroy();s.cameraFx=undefined;s.cameraFxFailed=false;
     s.native?.destroy();s.native=undefined;
@@ -342,6 +446,39 @@ export class StudioEngine {
     const slot = this.slots[index];
     // A studio voice's signals are written every frame from what the phone hears: no control shows for them.
     return slot.params.filter(p=>!p.NAME.startsWith('_ghost')&&!(slot.voice!==undefined&&isVoiceDrivenInput(p.NAME)));
+  }
+  /** The shader inputs of a surface's own clip (none until it has loaded, or while it is over the cap). */
+  surfaceParameters(clipId: string) {
+    const slot = this.surfaceSlots.get(clipId);
+    if (!slot || slot.clipId !== clipId) return [];
+    return slot.params.filter(p=>!p.NAME.startsWith('_ghost')&&!(slot.voice!==undefined&&isVoiceDrivenInput(p.NAME)));
+  }
+  private newOutputFX() {
+    const fx = new StandaloneRenderer(this.compositor.canvas, this.compositor.context);
+    fx.onEffectError = (message) => this.onError(message);
+    return fx;
+  }
+  /**
+   * Ghost Arcade Pro's show runner: keep a surface clip's video at the timeline's media time. Far off
+   * (over a quarter second, or paused), it seeks; a little off, the rate leans toward the timeline.
+   * Returns the video's length, or null while it has none (not a video, not loaded, over the cap).
+   */
+  syncVideo(clipId: string, seconds: number, playing: boolean): number | null {
+    const slot = this.surfaceSlots.get(clipId);
+    const v = slot && slot.clipId === clipId ? slot.video : undefined;
+    if (!v || !Number.isFinite(v.duration) || v.duration <= 0) return null;
+    const target = ((seconds % v.duration) + v.duration) % v.duration;
+    let diff = target - v.currentTime;
+    if (Math.abs(diff) > v.duration / 2) diff -= Math.sign(diff) * v.duration;
+    if (!playing) {
+      if (!v.paused) v.pause();
+      if (Math.abs(diff) > 0.04) v.currentTime = target;
+      return v.duration;
+    }
+    if (Math.abs(diff) > 0.25) { v.currentTime = target; v.playbackRate = 1; }
+    else v.playbackRate = Math.abs(diff) > 0.08 ? 1 + Math.max(-0.15, Math.min(0.15, diff * 0.8)) : 1;
+    if (v.paused) void v.play().catch(() => undefined);
+    return v.duration;
   }
   videoTime(index: number) {
     const v = this.slots[index].video;
@@ -429,7 +566,7 @@ export class StudioEngine {
         const gesture=fluxEffect(this.flux,this.fluxGain,this.lookBeat);
         const composition=[...(show.effects||[]),...(gesture.enabled?[gesture]:[])];
         this.compositor.mappingView = this.mappingView;
-        this.compositor.render(show, inputs, this.blackout, this.testGrid || !this.hadClip, this.lookTime, audio.audioBeat, this.lookBeat, composition.some(e=>e.enabled) ? input => {this.compositionFX.setAudio(audio);return this.compositionFX.processTexture(input,composition,this.lookTime);} : undefined, surfaceInputs);
+        this.compositor.render(show, inputs, this.blackout, this.testGrid || !this.hadClip, this.lookTime, audio.audioBeat, this.lookBeat, composition.some(e=>e.enabled) ? input => {this.compositionFX.setAudio(audio);return this.compositionFX.processTexture(input,composition,this.lookTime);} : undefined, surfaceInputs, show.outputEffects?.some(e=>e.enabled) ? input => {const fx=this.outputFX??=this.newOutputFX();fx.setAudio(audio);return fx.processTexture(input,show.outputEffects!,this.lookTime);} : undefined, this.testGrid || this.blackout ? null : this.drawLines(show));
         this.afterFrame?.(this.compositor.canvas);
       } catch (e) {
         this.contextFailed = true;
@@ -457,6 +594,7 @@ export class StudioEngine {
    * `chainClip` the clip whose look and effects apply (the same, except mid-launch on a layer).
    */
   private drawSlot(s:Slot,clip:Clip|undefined,chainClip:Clip|undefined,l:SlotLook,active:boolean,audio:AudioUniforms,now:number,shaderHeight:number,quality:number):TextureInput|null{
+    if (s.painting) return this.drawPainting(s, quality);
     if (active && !this.frozen && s.native) s.native.draw(l.params);
     if (active && !this.frozen && !s.native) {
       s.renderer.setAudio(audio);
@@ -556,6 +694,9 @@ export class StudioEngine {
     this.compositor.canvas.removeEventListener('webglcontextlost', this.contextLost);
     this.compositor.canvas.removeEventListener('webglcontextrestored', this.contextRestored);
     this.compositionFX.destroy();
+    this.releasePainting(this.linesSlot as Slot);
+    this.brushes?.dispose();
+    this.outputFX?.destroy();
     this.compositor.destroy(!keepContext);
   }
 }
