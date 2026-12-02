@@ -4929,6 +4929,97 @@
       "featured": true,
       "defaultLoad": true,
       "enabled": true
+    },
+    {
+      "file": "HOL-01_WarmTungstenGarland.fs",
+      "tier": "demo",
+      "category": "Generator",
+      "tags": [
+        "holiday",
+        "christmas",
+        "winter",
+        "architectural",
+        "house-mapping",
+        "lights",
+        "garland"
+      ],
+      "defaults": {},
+      "featured": true,
+      "defaultLoad": true,
+      "enabled": true
+    },
+    {
+      "file": "HOL-06_NordicSnowfall.fs",
+      "tier": "demo",
+      "category": "Generator",
+      "tags": [
+        "holiday",
+        "christmas",
+        "winter",
+        "architectural",
+        "house-mapping",
+        "snow",
+        "overlay"
+      ],
+      "defaults": {},
+      "featured": true,
+      "defaultLoad": true,
+      "enabled": true
+    },
+    {
+      "file": "HOL-07_FrostCrystallize.fs",
+      "tier": "demo",
+      "category": "Generator",
+      "tags": [
+        "holiday",
+        "christmas",
+        "winter",
+        "architectural",
+        "house-mapping",
+        "frost",
+        "ice",
+        "window"
+      ],
+      "defaults": {},
+      "featured": true,
+      "defaultLoad": true,
+      "enabled": true
+    },
+    {
+      "file": "HOL-16_StarOfBethlehem.fs",
+      "tier": "demo",
+      "category": "Generator",
+      "tags": [
+        "holiday",
+        "christmas",
+        "winter",
+        "architectural",
+        "house-mapping",
+        "star",
+        "celestial"
+      ],
+      "defaults": {},
+      "featured": true,
+      "defaultLoad": true,
+      "enabled": true
+    },
+    {
+      "file": "HOL-26_WindowpaneWarmth.fs",
+      "tier": "demo",
+      "category": "Generator",
+      "tags": [
+        "holiday",
+        "christmas",
+        "winter",
+        "architectural",
+        "house-mapping",
+        "window",
+        "hearth"
+      ],
+      "defaults": {},
+      "featured": true,
+      "defaultLoad": true,
+      "enabled": true
     }
   ]
 }
