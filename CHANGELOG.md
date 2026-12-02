@@ -1,3 +1,7 @@
+# Ghost Arcade Pro 2.2.3 — December 2, 2026
+
+A patch for VJ mode and outputs: the Preview monitor holds its A/B layout without flickering; Flux slides out over the preview in A/B mode and resizes it once, when you let go; and a slow first frame no longer closes the output. See [release notes](docs/releases/v2.2.3.md).
+
 # Ghost Arcade Pro 2.2.2 — December 1, 2026
 
 Multi-screen rebuilt: an Outputs button and Rig setup, one shared master that every Screen samples, per-display clocks and outputs in VJ mode; shaders that render at their real pixels and stay sharp on ultrawide walls, with over a hundred checked and fixed; Kinect v1 as a free live source on macOS and Windows with Depth FX, tracking and air zones; a new Settings with search; Audio Lab in time with Ableton Link; cleaner Lines corners, group warps that carry their layers, and a faster, steadier render core. See [release notes](docs/releases/v2.2.2.md).
