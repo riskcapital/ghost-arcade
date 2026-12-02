@@ -38,10 +38,10 @@ describe('model lists', () => {
 
   it('offers Gemini 4, current Flash and Flash-Lite, and no model Google has scheduled for shutdown', () => {
     const ids = GEMINI_MODELS.map((m) => m.id);
-    expect(ids.slice(0, 4)).toEqual(['gemini-4-carbon', 'gemini-4-argon', 'gemini-4-neon', 'gemini-4-hydrogen']);
+    expect(ids.slice(0, 3)).toEqual(['gemini-4-carbon', 'gemini-4-neon', 'gemini-4-hydrogen']);
     expect(ids).toContain('gemini-3.8-flash');
     expect(ids).toContain('gemini-3.5-flash-lite');
-    for (const gone of ['gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-3.5-flash', 'gemini-3.1-flash-lite', 'gemini-3-flash-preview']) {
+    for (const gone of ['gemini-4-argon', 'gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-3.5-flash', 'gemini-3.1-flash-lite', 'gemini-3-flash-preview']) {
       expect(ids).not.toContain(gone);
     }
     expect(ids).toContain(DEFAULT_GEMINI_MODEL);

@@ -12,7 +12,6 @@
     "default": "gemini-4-hydrogen",
     "models": [
       { "id": "gemini-4-carbon", "label": "Gemini 4 Carbon", "thinkingLevel": "medium" },
-      { "id": "gemini-4-argon", "label": "Gemini 4 Argon", "thinkingLevel": "medium" },
       { "id": "gemini-4-neon", "label": "Gemini 4 Neon", "thinkingLevel": "high" },
       { "id": "gemini-4-hydrogen", "label": "Gemini 4 Hydrogen", "thinkingLevel": "high" },
       { "id": "gemini-3.8-flash", "label": "Gemini 3.8 Flash" },
@@ -21,6 +20,7 @@
       { "id": "gemini-3.1-pro-preview", "label": "Gemini 3.1 Pro Preview" }
     ],
     "replacements": {
+      "gemini-4-argon": "gemini-4-carbon",
       "gemini-3.7-flash": "gemini-3.8-flash",
       "gemini-3.5-flash": "gemini-3.6-flash",
       "gemini-3-flash-preview": "gemini-3.6-flash",
