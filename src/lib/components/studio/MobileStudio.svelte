@@ -2518,7 +2518,7 @@
   .auto-amount input{grid-column:1/-1;}
   .auto-amount output{color:#b7f375;font:12px ui-monospace;}
   .auto-rows button{flex:1;min-height:44px;}
-  .auto-options p{font-size:12px;color:#a6adb9;line-height:1.5;margin:4px 0;}
+  .auto-options p{font-size:12px;color:#a6adb9;line-height:1.4;margin:4px 0;}
 
   .performance-hidden { display: none !important; }
   :global(html),
@@ -3304,7 +3304,7 @@
   }
   .empty-state p {
     font-size: 12px;
-    line-height: 1.8;
+    line-height: 1.45;
     max-width: 330px;
     margin: auto;
   }
@@ -3566,7 +3566,7 @@
   .switch-row input:checked::after { transform: translateX(20px); background: #fff; }
   .switch-row input:focus-visible { outline: 2px solid var(--ga-focus); outline-offset: 2px; }
   .storage-card { padding: 14px; border: 1px solid var(--ga-line-2); border-radius: var(--ga-r-soft); background: var(--ga-sub); }
-  .storage-card p { margin: 0; font-size: 12px; line-height: 1.5; color: var(--ga-ink-1); }
+  .storage-card p { margin: 0; font-size: 12px; line-height: 1.4; color: var(--ga-ink-1); }
   .storage-card > button { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; }
   .set-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
   .set-row button { min-height: 44px; font-size: 12px; }

@@ -689,7 +689,7 @@
 }
 .interactive-workspace.handheld .hint:not(:where(.param *, .mt *, .studio-timeline *)) {
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 1.4;
 }
 .interactive-workspace.handheld .group-label {
   font-size: 12px;

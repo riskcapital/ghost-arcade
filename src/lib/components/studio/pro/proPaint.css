@@ -38,7 +38,7 @@
   white-space: nowrap;
 }
 .pt-btn.on { border-color: var(--ga-coral-400, #ff7759); color: #ffc1af; background: #3a1912; }
-.pt-btn.primary { border-color: var(--ga-coral-400, #ff7759); background: linear-gradient(180deg, #e0623f, #b0482f); color: #fff; }
+.pt-btn.primary { border-color: var(--ga-coral-400, #ff7759); background: #d0583a; color: #fff; }
 .pt-btn.wide { width: 100%; justify-content: center; margin-top: 10px; }
 .pt-btn:disabled, .pt-icon:disabled { opacity: 0.4; }
 .pt-icon {

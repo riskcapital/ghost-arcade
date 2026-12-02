@@ -89,11 +89,11 @@
   gap: 4px;
   border: 1px solid rgba(70, 200, 120, 0.7);
   border-radius: 12px;
-  background: linear-gradient(180deg, #2f9a5a, #23764a);
+  background: #2a8a52;
   box-shadow: 0 0 18px rgba(70, 200, 120, 0.25);
   color: #fff;
 }
-.pro-studio .show-go:not(:disabled):hover { background: linear-gradient(180deg, #36a964, #278353); border-color: rgba(70, 200, 120, 0.9); }
+.pro-studio .show-go:not(:disabled):hover { background: #31a060; border-color: rgba(70, 200, 120, 0.9); }
 .show-go strong { font-size: 44px; line-height: 1; letter-spacing: 0.02em; }
 .show-go span { font-size: 14px; font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .show-go kbd { font-family: var(--ga-font-mono); font-size: 11px; padding: 1px 6px; border: 1px solid rgba(255, 255, 255, 0.5); border-radius: 4px; }
@@ -144,7 +144,7 @@
   color: var(--ga-ink-0);
   font-size: 13px;
 }
-.show-open-top { display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 6px 14px; border-bottom: 1px solid var(--ga-line); background: linear-gradient(180deg, var(--ga-card), var(--ga-bar)); }
+.show-open-top { display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 6px 14px; border-bottom: 1px solid var(--ga-line); background: var(--ga-bar); }
 .show-open-top .title { font-size: 16px; }
 .show-open-top .grow { flex: 1; }
 .show-open-top button { min-height: 44px; padding: 0 16px; }

@@ -168,7 +168,7 @@
  .sheet::backdrop{background:#000b;}
  header{display:flex;align-items:center;gap:10px;padding:6px 6px 6px 14px;border-bottom:1px solid var(--ga-line-2);}
  header strong{flex:1;font-size:17px;font-weight:650;}
- header .ga-chip{--ga-icon-tone:var(--ga-record);background:rgba(255,75,62,.14);}
+
  .body{display:grid;gap:12px;padding:16px 18px 18px;}
  p{margin:0;color:var(--ga-ink-1);}
  button{display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:8px 12px;font:600 13px/1.2 system-ui,-apple-system,sans-serif;color:inherit;border:1px solid var(--ga-line-2);border-radius:6px;background:var(--ga-hardware-bg);touch-action:manipulation;}

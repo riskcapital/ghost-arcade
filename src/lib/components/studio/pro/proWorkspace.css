@@ -120,7 +120,7 @@
   min-width: 0;
   padding: 0 8px;
   border-bottom: 1px solid var(--ga-line);
-  background: linear-gradient(180deg, var(--ga-card), var(--ga-bar));
+  background: var(--ga-bar);
 }
 .pro-set { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 220px; flex: 0 1 auto; }
 .pro-set .mark { width: 30px; height: 30px; border-radius: 8px; flex: none; }
@@ -193,7 +193,7 @@
 .pro-studio[data-view='library'] .pro-monitor { height: calc(var(--insp) * 9 / 16 + 64px); padding-left: 0; }
 .pro-canvas-tools { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .pro-canvas-tools .pro-seg > button span { white-space: nowrap; }
-.pro-monitor-head { display: flex; align-items: center; gap: 8px; min-height: 22px; font-size: 12px; color: var(--ga-ink-2); }
+.pro-monitor-head { display: flex; align-items: center; gap: 8px; min-height: 22px; padding: 0 12px; font-size: 12px; color: var(--ga-ink-2); }
 .pro-monitor-head .out { display: inline-flex; align-items: center; gap: 6px; font-weight: 650; color: var(--ga-ink-1); }
 .pro-monitor-head .out small { font-family: var(--ga-font-mono); font-size: 12px; font-weight: 500; color: var(--ga-ink-2); }
 .pro-monitor-head .out.live i { background: #46d18a; }
@@ -222,7 +222,8 @@
   display: flex;
   align-items: center;
   gap: 14px;
-  padding: 0 14px;
+  /* Clear the screen's rounded corners at both ends. */
+  padding: 0 max(28px, env(safe-area-inset-right)) 0 max(28px, env(safe-area-inset-left));
   border-top: 1px solid var(--ga-line);
   background: var(--ga-bar);
   font-family: var(--ga-font-mono);
@@ -543,7 +544,7 @@
 
 /* The inspector: jump chips over groups that are always open. */
 .pro-studio .insp-jump { position: sticky; top: -10px; z-index: 3; display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: 4px; margin: -10px -10px 4px; padding: 8px 10px; background: color-mix(in srgb, var(--ga-card) 92%, transparent); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); border-bottom: 1px solid var(--ga-section-head-line); }
-.pro-studio .insp-jump > button:where(:not([class*='svelte-']):not([class*=' s-']):not([class^='s-'])) { min-height: 44px; padding: 0 9px; gap: 5px; border-radius: 22px; font-size: 12px; color: var(--ga-ink-1); }
+.pro-studio .insp-jump > button:where(:not([class*='svelte-']):not([class*=' s-']):not([class^='s-'])) { flex: none; min-height: 44px; padding: 0 14px; gap: 6px; border-radius: 22px; font-size: 12px; color: var(--ga-ink-1); }
 .pro-studio .pro-inspector-box, .pro-studio .pro-clip { flex: 0 0 auto; }
 .pro-studio .pro-inspector > .pro-box { overflow: visible; }
 
@@ -726,3 +727,6 @@
 /* Desktop Link: editing the desktop's mapping covers the program monitor. */
 .pro-monitor { position: relative; }
 .desk-edit { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 12px; font-size: 12px; }
+
+/* An icon never shrinks away in a tight row of buttons (it drew as a dot); the label gives way. */
+.pro-studio button > svg { flex: none; }
