@@ -16,13 +16,13 @@
   <select aria-label="How live strokes play" value={tools.mode} onchange={(e) => (tools = { ...tools, mode: e.currentTarget.value as LiveMode })}>
     {#each LIVE_MODES as m (m.id)}<option value={m.id}>{m.label}</option>{/each}
   </select>
+  <button class="icon" aria-label="Undo the last live stroke" disabled={!canUndo} onclick={onundo}><Icon name="undo" size={18} /></button>
+  <button class="done" onclick={onclose}>Done</button>
   <div class="swatches" role="radiogroup" aria-label="Colour">
     {#each LIVE_SWATCHES as c, i (i)}<button role="radio" class="swatch" aria-checked={c.join() === tools.color.join()} aria-label={`Colour ${i + 1}`} class:on={c.join() === tools.color.join()} style:background={css(c)} onclick={() => (tools = { ...tools, color: c })}></button>{/each}
   </div>
   <input class="size" type="range" min="2" max="120" step="1" value={tools.size} oninput={(e) => (tools = { ...tools, size: Number(e.currentTarget.value) })} aria-label="Brush size" title="Size" />
   <label class="pro-switch small"><span>Finger</span><input type="checkbox" role="switch" checked={tools.fingerDraws} onchange={(e) => (tools = { ...tools, fingerDraws: e.currentTarget.checked })} aria-label="A finger draws too" /></label>
-  <button class="icon" aria-label="Undo the last live stroke" disabled={!canUndo} onclick={onundo}><Icon name="undo" size={18} /></button>
-  <button class="done" onclick={onclose}>Done</button>
 </div>
 
 <style>
@@ -39,5 +39,5 @@
   .swatch.on { border-color: #fff !important; }
   .size { width: 90px; accent-color: var(--ga-selection-line); }
   .icon { display: grid; place-items: center; width: 38px; min-height: 34px; padding: 0; }
-  .done { min-height: 34px; padding: 0 14px; font-weight: 650; }
+  .done { min-height: 34px; padding: 0 14px; font-weight: 650; margin-right: auto; }
 </style>
