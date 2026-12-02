@@ -11,7 +11,7 @@ import { StandaloneAudio, SILENT_AUDIO, type AudioUniforms } from '../standalone
 import type { AudioSourceKind } from '../nativeAudio';
 import { parseISF, type ISFInput } from '../../isf/parser';
 import { StudioCompositor, type TextureInput } from './compositor';
-import { BrushRenderer } from './pro/paint/brushRenderer';
+import { BrushRenderer, type LiveStroke } from './pro/paint/brushRenderer';
 import { loadPainting } from './pro/paint/paintStore';
 import type { PaintDoc } from './pro/paint/paintDoc';
 import { getAsset } from './assets';
@@ -327,6 +327,17 @@ export class StudioEngine {
     this.disposePrepared(s.prepared);
     s.prepared = undefined;
   }
+  /** The stroke being drawn live over the program (Play's Draw), drawn into its painting's slots. */
+  private paintLive: { paintingId: string; live: LiveStroke } | null = null;
+  setPaintingLive(paintingId: string, live: LiveStroke | null) {
+    this.paintLive = live ? { paintingId, live: { layerId: live.layerId, stroke: { ...live.stroke, samples: [...live.stroke.samples] } } } : null;
+  }
+  /** A painting changed here (a live stroke kept or undone): every slot showing it takes it now. */
+  setPaintingDoc(doc: PaintDoc) {
+    for (const s of [...this.slots, ...this.surfaceSlots.values(), this.linesSlot as Slot]) {
+      if (s.painting?.doc.id === doc.id) s.painting = { ...s.painting, doc };
+    }
+  }
   /** A painting changed in the Paint studio: every slot showing it reads it again. */
   reloadPainting(paintingId: string) {
     if (this.linesSlot.painting?.doc.id === paintingId) this.linesLoading = '';
@@ -353,7 +364,8 @@ export class StudioEngine {
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, p.tex, 0);
       p.w = w; p.h = h;
     }
-    if (!this.frozen || !p.w) this.brushes.render({ doc: p.doc, view: { scale: w / p.doc.width, rotate: 0, tx: 0, ty: 0 }, target: p.fb!, width: w, height: h, time: this.lookTime, beat: this.lookBeat, paper: true });
+    const live = this.paintLive?.paintingId === p.doc.id ? this.paintLive.live : null;
+    if (!this.frozen || !p.w || live) this.brushes.render({ doc: p.doc, view: { scale: w / p.doc.width, rotate: 0, tx: 0, ty: 0 }, target: p.fb!, width: w, height: h, time: this.lookTime, beat: this.lookBeat, paper: true, live });
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     return { texture: p.tex, width: w, height: h };
   }

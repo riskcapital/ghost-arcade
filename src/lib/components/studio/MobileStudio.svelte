@@ -27,7 +27,8 @@
   import {secondFingerTaps} from '../../mobile/studio/secondFingerTaps';
   import {loadPreferences,savePreferences,isFirstRun,feel,INTERFACE_SCALES,type StudioPreferences} from '../../mobile/studio/preferences';
   import { setInterfaceScale, setOrientationLock, setStatusBarHidden } from '../../mobile/studio/pro/show/showFiles';
-  import { listPaintings, paintingAssetIds } from '../../mobile/studio/pro/paint/paintStore';
+  import { listPaintings, paintingAssetIds, savePainting } from '../../mobile/studio/pro/paint/paintStore';
+  import { newPaintDoc } from '../../mobile/studio/pro/paint/paintDoc';
   import {startCoach,coachAfter,coachLaunch,coachSkip,coachSteps,coachStep,type CoachState} from '../../mobile/studio/coach';
   // Choices of this device (haptics, launch on touch-down, hints already seen). Written at once,
   // so "first run" is decided on the first launch only. A first run opens the mapping demo.
@@ -1523,6 +1524,13 @@
     noteUnavailable();
     return true;
   }
+  /** The show's clip for a painting (made once, renamed and re-thumbed when it changes). */
+  function paintingClip(paintingId: string, name: string, thumb: string): Clip {
+    const id = `painting-${paintingId}`.slice(0, 120);
+    const clip: Clip = { id, name, kind: 'painting', paintingId, ...(thumb ? { thumbnail: thumb } : {}) };
+    show = { ...show, clips: show.clips.some((c) => c.id === id) ? show.clips.map((c) => (c.id === id ? clip : c)) : [...show.clips, clip] };
+    return clip;
+  }
   const proActions: ProActions = {
     openSet,
     syncShowMedia: (clipId, seconds, playing) => engine?.syncVideo(clipId, seconds, playing) ?? null,
@@ -1594,6 +1602,26 @@
     closePicker,
     pickerVisual: addShader,
     pickerClip: (clip) => assignClip(clip),
+    pickerPainting: (paintingId) => {
+      const info = listPaintings().find((p) => p.id === paintingId);
+      if (!info) return;
+      const clip = paintingClip(paintingId, info.name, info.thumb);
+      assignClip(clip);
+      engine?.reloadPainting(paintingId);
+    },
+    paintLive: (paintingId, live) => engine?.setPaintingLive(paintingId, live),
+    paintDoc: (doc) => {
+      engine?.setPaintingDoc(doc);
+      const clip = show.clips.find((c) => c.kind === 'painting' && c.paintingId === doc.id);
+      if (clip && clip.name !== doc.name) paintingClip(doc.id, doc.name, clip.thumbnail ?? '');
+    },
+    pickerNewPainting: () => {
+      const taken = new Set(listPaintings().map((p) => p.name));
+      let n = 1;
+      while (taken.has(`Live painting ${n}`)) n++;
+      const doc = newPaintDoc(`Live painting ${n}`, Math.round(mapBasis.width), Math.round(mapBasis.height));
+      void savePainting(doc).then(() => { assignClip(paintingClip(doc.id, doc.name, '')); engine?.reloadPainting(doc.id); });
+    },
     pickerImport: (kind) => (kind === 'video' ? videoInput : kind === 'photo' ? photoInput : mediaInput).click(),
     pickerCamera: addCamera,
     pickerDepth: addDepth,

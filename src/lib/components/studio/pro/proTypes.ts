@@ -1,3 +1,5 @@
+import type { PaintDoc } from '../../../mobile/studio/pro/paint/paintDoc';
+import type { LiveStroke } from '../../../mobile/studio/pro/paint/brushRenderer';
 /**
  * What the iPad pro workspace receives from the studio (MobileStudio.svelte), which keeps owning the
  * set, the engine, undo and saving. The workspace only arranges the screen and calls these, so a
@@ -152,6 +154,14 @@ export type ProActions = {
   closePicker: () => void;
   pickerVisual: (id: string) => void;
   pickerClip: (clip: Clip) => void;
+  /** A painting from this device on the deck (Paintings tab). */
+  pickerPainting: (id: string) => void;
+  /** A new empty painting at the output size, on the deck, ready to draw on live. */
+  pickerNewPainting: () => void;
+  /** Play's Draw: the stroke being drawn over the program, into this painting (null when it ends). */
+  paintLive: (paintingId: string, live: LiveStroke | null) => void;
+  /** Play's Draw: the painting with a live stroke kept or undone (already saving). */
+  paintDoc: (doc: PaintDoc) => void;
   pickerImport: (kind: 'video' | 'photo' | 'any') => void;
   pickerCamera: (facing: 'user' | 'environment') => void;
   pickerDepth: () => void;

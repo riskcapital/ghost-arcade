@@ -27,6 +27,9 @@
   import ProLibraryStrip from './ProLibraryStrip.svelte';
   import ProLibraryView from './ProLibraryView.svelte';
   import ProPlay from './ProPlay.svelte';
+  import LiveDraw from './LiveDraw.svelte';
+  import LiveDrawBar from './LiveDrawBar.svelte';
+  import { newLiveTools } from './liveTools';
   import ProMenu from './ProMenu.svelte';
   import ProShortcuts from './ProShortcuts.svelte';
   import ProTempo from './ProTempo.svelte';
@@ -36,7 +39,7 @@
   import { showSession as ss } from '../../../mobile/studio/pro/show/showSession.svelte';
   import { debugAction, onPencil, onShowArrived, pickShow, useBlob } from '../../../mobile/studio/pro/show/showFiles';
   import { samplePainting } from '../../../mobile/studio/pro/paint/samplePainting';
-  import { loadPainting, savePainting, saveReference } from '../../../mobile/studio/pro/paint/paintStore';
+  import { listPaintings, loadPainting, savePainting, saveReference } from '../../../mobile/studio/pro/paint/paintStore';
   import { desktopLink } from '../../../mobile/studio/pro/desktopLink.svelte';
   import { desktopBrush, streamsToDesktop } from '../../../mobile/studio/pro/desktopLink';
   import ProDesktopLink from './ProDesktopLink.svelte';
@@ -96,6 +99,17 @@
   let paintLines = $state(false);
   let linkOpen = $state(false);
   let deskMap = $state(false);
+  /** Play's Draw: draw over the program into the painting the selected deck row plays. */
+  let liveDraw = $state(false);
+  let liveTools = $state(newLiveTools());
+  let liveDrawer: LiveDraw | undefined = $state();
+  let liveUndo = $state(false);
+  const livePainting = $derived.by(() => {
+    const clipId = s.show.layers[s.selectedLayer]?.clipId;
+    const clip = clipId ? s.show.clips.find((c) => c.id === clipId) : undefined;
+    return clip?.kind === 'painting' && clip.paintingId ? clip.paintingId : null;
+  });
+  $effect(() => { if (view !== 'play' || !livePainting) liveDraw = false; });
   $effect(() => { if (desktopLink.state === 'off' || view !== 'map') deskMap = false; });
   /** Stage lines also go to the desktop's light-painting layer while linked (with pressure). */
   function linesLive(e: { kind: 'start'; stroke: Stroke; layerId: string; width: number } | { kind: 'point'; x: number; y: number; p: number; t: number } | { kind: 'end' } | { kind: 'hover'; x: number; y: number }) {
@@ -451,6 +465,7 @@
       {#if s.blackout}<span class="state danger">Blackout</span>{:else if s.frozen}<span class="state">Held</span>{/if}
       {#if view === 'map' && !s.show.mapping}<span class="state">Mapping off: the projector shows the whole picture</span>{/if}
       {#if s.stageShown && view === 'map'}<span class="state quiet">Demo stage, only on this iPad</span>{/if}
+      {#if view === 'play' && livePainting}<span class="grow"></span><button class="desk-edit" class:active={liveDraw} aria-pressed={liveDraw} title="Draw on the painting this row plays, over the program" onclick={() => (liveDraw = !liveDraw)}><Icon name="paint" size={14} />Draw</button>{/if}
       {#if view === 'map'}<span class="grow"></span>{#if desktopLink.state === 'linked' || desktopLink.state === 'lost'}<button class="desk-edit" class:active={deskMap} aria-pressed={deskMap} onclick={() => (deskMap = !deskMap)}><Icon name="link" size={14} />Edit the desktop</button>{/if}<label class="pro-switch small mapping-switch"><span><Icon name="power" size={14} />Mapping</span><input type="checkbox" role="switch" aria-label="Mapping" checked={s.show.mapping} onchange={(e) => a.setMapping(e.currentTarget.checked)} /></label>{/if}
     </div>
     <div class="pro-stage">
@@ -466,8 +481,11 @@
             onselect={(index, point, selection) => a.selectSurface(index, point, selection)}
             oncontext={(index, x, y) => { if (index !== null) surfaceMenuAt(index, x, y); }} />
         {/if}
-        {#if view === 'play' && s.fluxPerform && !s.visualsDown}<FluxPad value={s.flux} onchange={a.setFlux} />{/if}
+        {#if view === 'play' && s.fluxPerform && !s.visualsDown && !liveDraw}<FluxPad value={s.flux} onchange={a.setFlux} />{/if}
+        {#if view === 'play' && liveDraw && livePainting}<LiveDraw bind:this={liveDrawer} paintingId={livePainting} tools={liveTools} onlive={a.paintLive} ondoc={(d) => { a.paintDoc(d); liveUndo = !!liveDrawer?.canUndo(); }}
+          onhover={(p) => { if (desktopLink.state === 'linked') { if (p) desktopLink.hover(p.x, p.y); } }} />{/if}
       </div>
+      {#if view === 'play' && liveDraw && livePainting}<LiveDrawBar bind:tools={liveTools} canUndo={liveUndo} onundo={() => liveDrawer?.undo()} onclose={() => (liveDraw = false)} />{/if}
       <RecordControl source={a.programCanvas} hidden={view !== 'play' || s.visualsDown} onsuccess={a.onRecorded} audioSource={s.audioSource} />
     </div>
     {#if s.capNotice && view === 'map'}<p class="ga-note cap" role="status">{s.capNotice}</p>{/if}
@@ -521,6 +539,6 @@
 {#if ss.opening}<ProShowOpen tier={s.tier} chip={s.chip} onopened={() => setView('show')} />{/if}
 {#if menu}<ProMenu x={menu.x} y={menu.y} title={menu.title} items={menu.items} onpick={menu.run} onclose={() => (menu = null)} />{/if}
 {#if shortcutsOpen}<ProShortcuts onclose={() => { shortcutsOpen = false; heldOpen = false; }} />{/if}
-{#if s.pickerOpen}<ClipPicker target={s.pickerTarget} visuals={s.libraryShaders} media={s.show.clips.filter((c) => c.kind === 'video' || c.kind === 'image')}
+{#if s.pickerOpen}<ClipPicker target={s.pickerTarget} visuals={s.libraryShaders} media={s.show.clips.filter((c) => c.kind === 'video' || c.kind === 'image')} paintings={listPaintings()} onpainting={a.pickerPainting} onnewpainting={a.pickerNewPainting}
   depth={s.depth} depthReason={s.depthReason} onvisual={a.pickerVisual} onclip={a.pickerClip} onimport={a.pickerImport} oncamera={a.pickerCamera} ondepth={a.pickerDepth} onremove={a.pickerRemove} onclose={a.closePicker} />{/if}
 {#if fxTarget}<EffectBrowser effects={MOBILE_EFFECTS} scope={fxTarget.scope} onadd={(type) => { const t = fxTarget!.target; fxTarget = null; a.addEffect(t, type); }} onclose={() => (fxTarget = null)} />{/if}
