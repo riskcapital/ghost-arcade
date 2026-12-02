@@ -27,6 +27,7 @@
 
   const NATIVE_OUTPUT_READY_WAIT_MS = 1500;
   const NATIVE_OUTPUT_ACTIVE_WAIT_MS = 5000;
+  const NATIVE_OUTPUT_FIRST_FRAME_WAIT_MS = 30000;
   const NATIVE_OUTPUT_READY_POLL_MS = 40;
   // Only notices the operator closing the native output window (the button
   // state follows); a status RPC four times a second for the whole session
@@ -435,11 +436,19 @@
   ): Promise<Awaited<ReturnType<typeof getNativeRendererStatus>> | null> {
     const startedAt = Date.now();
     let last = await getNativeRendererStatus().catch(() => null);
+    // A slow GPU (or a heavy scene compiling its pipelines) can take longer
+    // than the normal wait to present its first frame. While the window is
+    // attached and nothing has failed yet, keep waiting up to the longer limit.
+    const stillWarming = (s: typeof last) =>
+      !!s?.output_window_attached &&
+      Number(s.swapchain_presented ?? 0) <= 0 &&
+      Number(s.output_present_consecutive_failures ?? 0) === 0;
     while (
       last?.running &&
       last.backend_ready &&
       !nativeManagedOutputIsActive(last, expectedLayerCount) &&
-      Date.now() - startedAt < deadlineMs
+      (Date.now() - startedAt < deadlineMs ||
+        (stillWarming(last) && Date.now() - startedAt < NATIVE_OUTPUT_FIRST_FRAME_WAIT_MS))
     ) {
       await new Promise((resolve) => setTimeout(resolve, NATIVE_OUTPUT_READY_POLL_MS));
       last = await getNativeRendererStatus().catch(() => null);

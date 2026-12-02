@@ -130,7 +130,17 @@ export const stepOutputAndQuit = {
     }
     // Detaching waits for the core between frames: after the earlier steps a
     // software adapter takes 20-50 s, so allow two minutes.
-    await c.clickElement(el.byTitle('Close every output'));
+    // The Outputs button reads "Close every output" while the app counts the
+    // output as live. If the app gave up on it (no first frame in time) the
+    // button is back to "Open every output", which is a failure of its own.
+    const closeBtn = el.byTitle('Close every output');
+    let live = await c.exists(closeBtn);
+    const liveBy = Date.now() + 10000;
+    while (!live && Date.now() < liveBy) { await sleep(500); live = await c.exists(closeBtn); }
+    t.check('the app keeps the output open (Outputs shows Close every output)', live,
+      live ? '' : `Outputs reads "${await c.eval("document.querySelector('.outputs button[title]')?.title || 'none'").catch(() => 'unknown')}"`);
+    if (!live) return;
+    await c.clickElement(closeBtn);
     const leaving = Date.now();
     let closed = false;
     let last = null;
