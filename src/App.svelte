@@ -3,6 +3,8 @@
   import { mobileConnectionUrl, mobileControlAppLink, IPHONE_APP_STORE_URL } from './lib/remote/mobileConnectionUrl';
   import { onMount, onDestroy } from 'svelte';
   import { get } from 'svelte/store';
+  import { sanitizeRemoteMask, sanitizeRemoteTangents } from './lib/sync/remoteMapEdits';
+  import { DESKTOP_LINK_CAPABILITIES, remoteBrush, remoteStroke, remoteStrokeBatch, remoteStrokeId, sanitizeRemotePlayback, sanitizeRemotePoints, type RemotePoint } from './lib/sync/remoteLightPainting';
   import Canvas from './lib/components/Canvas.svelte';
   import { projectionSimHistoryVersion } from './lib/projectionSim/store';
   import { startProjectionSimSceneSync } from './lib/projectionSim/sceneSync';
@@ -107,7 +109,7 @@
   import {calibrationEscape,isTypingTarget,studioModalKeyAction} from './lib/utils/studioModalKeys';
   import { isTextEntryTarget, undoShortcut } from './lib/utils/undoShortcut';
   import {createNativeSourcePreview} from './lib/sync/nativeSourcePreview';
-  import {recordDiscreteAction,scheduleHistorySnapshot} from './lib/stores/historyHooks';
+  import {recordDiscreteAction,runAsOneStep,scheduleHistorySnapshot} from './lib/stores/historyHooks';
 
   // ── Interactive Studio (desktop editor) ───────────────────────────────
   let pendingPhoneCalibration='';
@@ -3824,6 +3826,16 @@
     return result;
   }
 
+  /** A finished stroke from the iPad: smoothed as the desktop's own, replacing one with the same id (one undo step). */
+  function addRemoteLightPaintingStroke(layerId: string, brush: unknown, points: RemotePoint[], duration: number, strokeId: string | null) {
+    const layer = get(project).layers.find((l) => l.id === layerId);
+    if (!layer?.lightPaintingContent) return;
+    runAsOneStep(() => {
+      if (strokeId && layer.lightPaintingContent!.strokes.some((st) => st.id === strokeId)) project.removeLightPaintingStroke(layerId, strokeId);
+      project.addLightPaintingStroke(layerId, remoteStroke(strokeId ?? generateUUID(), brush, points, duration));
+    });
+  }
+
   function cancelMobileLightPaintingPreview(state: any) {
     if (state?.previewRafId !== null && state?.previewRafId !== undefined) {
       cancelAnimationFrame(state.previewRafId);
@@ -4628,6 +4640,7 @@
       mobileConnected = false;
       clientCount = 0;
       phoneLastSent = new Map();
+      import('./lib/sync/outputPreviewStream').then((m) => m.stopOutputPreview());
     };
 
     ws.onerror = (event) => {
@@ -4855,6 +4868,34 @@
         };
         project.setMeshPoint(layerId, row, col, position);
         scheduleHistorySnapshot(`remote-mesh:${layerId}:${row}:${col}`);
+        break;
+      }
+
+      // A paired iPad editing this mapping wants the output picture behind its outlines.
+      case 'output_preview_request':
+        import('./lib/sync/outputPreviewStream').then((m) => m.handleOutputPreviewRequest(msg as any, () => ws));
+        break;
+
+      // Curves and masks from a paired iPad (Ghost Arcade Pro's "Edit the desktop").
+      case 'mesh_bezier': {
+        const { layerId, bezier } = msg as any;
+        if (typeof layerId === 'string') project.setMeshBezier(layerId, bezier === true);
+        break;
+      }
+      case 'mesh_tangents': {
+        const { layerId, row, col, tangents } = msg as any;
+        if (typeof layerId !== 'string' || !Number.isInteger(row) || !Number.isInteger(col) || row < 0 || col < 0) break;
+        const t = sanitizeRemoteTangents(tangents);
+        if (t === undefined) break;
+        project.setMeshPointTangents(layerId, row, col, t);
+        scheduleHistorySnapshot(`remote-tangents:${layerId}:${row}:${col}`);
+        break;
+      }
+      case 'layer_mask': {
+        const { layerId, mask } = msg as any;
+        if (typeof layerId !== 'string') break;
+        const clean = sanitizeRemoteMask(mask);
+        if (clean !== undefined) project.updateLayer(layerId, { mask: clean });
         break;
       }
 
@@ -5394,10 +5435,14 @@
         break;
       }
       case 'lightpainting_stroke_start': {
-        const { layerId, brush } = msg as any;
+        const { layerId } = msg as any;
+        // iPads before the fix sent pressure as `pressureSensitivity`; the renderers read `pressureSensitive`.
+        const brush = remoteBrush((msg as any).brush);
         (window as any).__mobileLPState = {
           layerId,
           brush,
+          // Ghost Arcade Pro sends its own stroke id, so its Undo can remove the stroke here.
+          strokeId: remoteStrokeId((msg as any).strokeId),
           points: [],
           startTime: performance.now(),
           previewRafId: null,
@@ -5430,43 +5475,46 @@
           break;
         }
         cancelMobileLightPaintingPreview(state);
-        // Finalize stroke with smoothing
-        let finalPoints = [...state.points];
-        const smoothing = state.brush.smoothing ?? 0.5;
-        // Simple Chaikin smoothing inline (same algorithm as LightPaintingPanel):
-        // keeps both endpoints so the stroke reaches where the pen went down
-        // and lifted, and blends pressure along with position.
-        const passes = Math.ceil(smoothing * 3);
-        for (let p = 0; p < passes && finalPoints.length >= 3; p++) {
-          const smoothed: typeof finalPoints = [finalPoints[0]];
-          for (let i = 0; i < finalPoints.length - 1; i++) {
-            const a = finalPoints[i], b = finalPoints[i + 1];
-            smoothed.push({ x: a.x * 0.75 + b.x * 0.25, y: a.y * 0.75 + b.y * 0.25, pressure: a.pressure * 0.75 + b.pressure * 0.25, timestamp: a.timestamp * 0.75 + b.timestamp * 0.25 });
-            smoothed.push({ x: a.x * 0.25 + b.x * 0.75, y: a.y * 0.25 + b.y * 0.75, pressure: a.pressure * 0.25 + b.pressure * 0.75, timestamp: a.timestamp * 0.25 + b.timestamp * 0.75 });
-          }
-          smoothed.push(finalPoints[finalPoints.length - 1]);
-          finalPoints = smoothed;
-        }
-        // Cap at 800 points
-        if (finalPoints.length > 800) {
-          const step = finalPoints.length / 800;
-          const resampled: typeof finalPoints = [];
-          for (let i = 0; i < 800; i++) resampled.push(finalPoints[Math.floor(i * step)]);
-          finalPoints = resampled;
-        }
-        project.addLightPaintingStroke(state.layerId, {
-          id: generateUUID(),
-          points: finalPoints,
-          brush: state.brush,
-          duration: performance.now() - state.startTime,
-          visible: true,
-          locked: false,
-          drawMode: 'freehand',
-        });
+        addRemoteLightPaintingStroke(state.layerId, state.brush, state.points, performance.now() - state.startTime, state.strokeId);
         project.updateLightPaintingContent(state.layerId, { isRecording: false, livePreviewStroke: null });
         (window as any).__mobileLPState = null;
         // Clear cursor from output
         broadcastCursorClear();
+        break;
+      }
+      // A whole stroke again (Ghost Arcade Pro's Redo, or a stroke changed there), or strokes its Undo took away.
+      case 'lightpainting_stroke_add': {
+        const { layerId } = msg as any;
+        const id = remoteStrokeId((msg as any).strokeId);
+        const points = sanitizeRemotePoints((msg as any).points);
+        if (typeof layerId !== 'string' || !id || points.length < 2) break;
+        addRemoteLightPaintingStroke(layerId, (msg as any).brush, points, Math.max(0, points[points.length - 1].timestamp - points[0].timestamp), id);
+        break;
+      }
+      case 'lightpainting_stroke_remove': {
+        const { layerId, strokeIds } = msg as any;
+        if (typeof layerId !== 'string' || !Array.isArray(strokeIds)) break;
+        const have = new Set((get(project).layers.find((l) => l.id === layerId)?.lightPaintingContent?.strokes ?? []).map((st) => st.id));
+        const gone = strokeIds.slice(0, 4000).map(remoteStrokeId).filter((id: string | null): id is string => !!id && have.has(id));
+        if (gone.length) runAsOneStep(() => { for (const id of gone) project.removeLightPaintingStroke(layerId, id); });
+        break;
+      }
+      // A whole painting from the iPad ("Send to desktop"): one undo step; layerId 'new' makes the layer.
+      case 'lightpainting_strokes_add': {
+        const { layerId, requestId } = msg as any;
+        if (typeof layerId !== 'string') break;
+        const strokes = remoteStrokeBatch((msg as any).strokes, generateUUID);
+        const playback = sanitizeRemotePlayback((msg as any).playback);
+        const target = strokes.length || layerId === 'new' ? project.addLightPaintingStrokes(layerId, strokes, playback) : null;
+        if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({
+          type: 'lightpainting_strokes_added',
+          ...(typeof requestId === 'string' && requestId.length <= 100 ? { requestId } : {}),
+          layerId: target,
+          created: layerId === 'new' && target !== null,
+          count: target ? strokes.length : 0,
+          ...(target ? {} : { error: layerId === 'new' ? 'The desktop could not make a Light Painting layer.' : strokes.length ? 'That Light Painting layer is not on the desktop.' : 'No strokes to add.' }),
+        }));
+        if (target) syncState();
         break;
       }
       case 'lightpainting_undo': {
@@ -5527,6 +5575,8 @@
         sendToPhone({
           type: 'sync',
           project: $project,
+          // What this desktop understands, so a linked iPad only sends what arrives (released desktops drop unknown types).
+          capabilities: DESKTOP_LINK_CAPABILITIES,
         }, _sanitizeForSync);
       } catch (err) {
         // Belt-and-suspenders: even with the replacer, an exotic

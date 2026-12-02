@@ -23,7 +23,7 @@ import { writable, type Readable } from 'svelte/store';
 
 export const PHONE_FEED_URI_PREFIX = 'live://phone-camera/';
 
-export type PhoneFeedKey = 'rear' | 'front' | 'dual' | 'depth' | 'contours' | 'points' | 'interactive' | 'camera';
+export type PhoneFeedKey = 'rear' | 'front' | 'dual' | 'depth' | 'contours' | 'points' | 'interactive' | 'stage-lines' | 'camera';
 
 export const PHONE_FEED_LABELS: Readonly<Record<PhoneFeedKey, string>> = {
   rear: 'Mobile Rear Camera',
@@ -33,6 +33,8 @@ export const PHONE_FEED_LABELS: Readonly<Record<PhoneFeedKey, string>> = {
   contours: 'Mobile Depth Contours',
   points: 'Mobile Point Cloud',
   interactive: 'Mobile Interactive Studio',
+  // Ghost Arcade Pro (iPad): the stage lines it draws, sent as a picture.
+  'stage-lines': 'iPad Stage Lines',
   // A phone that sends its camera without naming a Studio feed (Phone Vision).
   camera: 'Phone Camera',
 };
@@ -87,8 +89,12 @@ export function phoneFeedMediaId(key: PhoneFeedKey): string {
 export function phoneFeedKeyFromOffer(detail: Record<string, unknown>): { key: PhoneFeedKey } | { error: string } {
   const feed = detail.studioFeed as Record<string, unknown> | undefined | null;
   if (feed === undefined || feed === null) return { key: 'camera' };
+  // The iPad's stage lines are always a plain picture; its first builds left out the two fields.
+  const picture = feed && typeof feed === 'object' && feed.kind === 'stage-lines'
+    && (feed.metricDepth === undefined || feed.metricDepth === false)
+    && (feed.content === undefined || feed.content === 'visual-rgba');
   if (typeof feed !== 'object' || feed.schema !== 'ghost-mobile-feed' || feed.version !== 1
-    || feed.metricDepth !== false || feed.content !== 'visual-rgba'
+    || (!picture && (feed.metricDepth !== false || feed.content !== 'visual-rgba'))
     || !isPhoneFeedKey(feed.kind) || feed.kind === 'camera') {
     return { error: 'Unsupported Studio feed.' };
   }

@@ -53,6 +53,16 @@ describe('phone feed names and addresses', () => {
     expect(phoneFeedKeyFromOffer(feedOffer('camera'))).toEqual({ error: 'Unsupported Studio feed.' });
   });
 
+  it("takes the iPad's stage lines as their own picture, with or without the two picture fields", () => {
+    expect(phoneFeedKeyFromOffer(feedOffer('stage-lines'))).toEqual({ key: 'stage-lines' });
+    expect(phoneFeedKeyFromOffer({ studioFeed: { schema: 'ghost-mobile-feed', version: 1, kind: 'stage-lines', name: 'Stage lines' } })).toEqual({ key: 'stage-lines' });
+    expect(phoneFeedKeyFromOffer(feedOffer('stage-lines', { metricDepth: true }))).toEqual({ error: 'Unsupported Studio feed.' });
+    // Other feeds still need both fields.
+    expect(phoneFeedKeyFromOffer({ studioFeed: { schema: 'ghost-mobile-feed', version: 1, kind: 'depth' } })).toEqual({ error: 'Unsupported Studio feed.' });
+    expect(PHONE_FEED_LABELS['stage-lines']).toBe('iPad Stage Lines');
+    expect(phoneFeedKeyFromUri(phoneFeedUri('stage-lines'))).toBe('stage-lines');
+  });
+
   it('names the feed, not the session, so a cell survives a reconnect', () => {
     expect(phoneFeedUri('dual')).toBe('live://phone-camera/dual');
     expect(phoneFeedKeyFromUri('live://phone-camera/dual')).toBe('dual');
