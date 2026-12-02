@@ -284,6 +284,7 @@ jobs:
         env:
           GA_CORE_COMPOSITOR_BENCH_MEASURE: '1'
           GA_CORE_COMPOSITOR_BENCH_TRACE: ${{ github.workspace }}/raster-views.txt
+          GA_CORE_COMPOSITOR_BENCH_DUMP: ${{ github.workspace }}/raster-dump
         run: xvfb-run -a npx vitest run --config vitest.native.config.ts src/lib/renderer/compositorBench.runtime.native.test.ts -t "draws the composite views the same with the raster compositor"
       - name: Composite views, raster against legacy (within tolerance)
         id: views

@@ -816,7 +816,7 @@ function difference(a: Run, b: Run) {
     if (d > 0) differing++;
     if (d > max) max = d;
   }
-  return { max, differing: differing / Math.max(1, a.pixels.length) };
+  return { max, differing: differing / Math.max(1, a.pixels.length), channels: Math.max(1, a.pixels.length) };
 }
 
 /** Where two runs differ by more than the raster tolerance, and by how much. */
@@ -850,10 +850,11 @@ function compareEnvs(): Record<string, Env> {
  * may differ more there: allow that, on a small share of the picture only.
  */
 const softwareVulkan = process.env.GA_TEST_SOFTWARE_VULKAN === '1';
-function expectSameDrawing(diff: { max: number; differing: number }, over: number, tag: string) {
+function expectSameDrawing(diff: { max: number; differing: number; channels: number }, over: number, tag: string) {
   if (softwareVulkan) {
     expect(diff.max, `${tag}: max channel difference (software Vulkan)`).toBeLessThanOrEqual(48);
-    expect(diff.differing, `${tag}: share of channels that differ (software Vulkan)`).toBeLessThan(0.005);
+    // Off by one is rounding; count only what differs by more.
+    expect(over / diff.channels, `${tag}: share of channels off by more than one (software Vulkan)`).toBeLessThan(0.005);
     return;
   }
   expect(diff.max, `${tag}: max channel difference`).toBeLessThanOrEqual(1);
