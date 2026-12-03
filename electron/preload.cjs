@@ -486,7 +486,8 @@ try {
 // Stage Sim / Map Sim: the core's output texture, handed over by main
 // (sim_shared_texture_attach). The imported texture stays here in the
 // preload; the page gets one VideoFrame per draw from frame() and closes it.
-const isSimWindow = typeof window !== 'undefined' && /[?&]mode=(stage-3d|projection-sim)\b/.test(window.location.search);
+// The editor (no mode) gets it too, for the mapping loupe.
+const isSimWindow = typeof window !== 'undefined' && (/[?&]mode=(stage-3d|projection-sim)\b/.test(window.location.search) || !/[?&]mode=/.test(window.location.search));
 if (isSimWindow) {
   let simTexture = null;
   let simTextureError = '';

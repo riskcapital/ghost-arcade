@@ -1,5 +1,7 @@
 <script lang="ts">
   import { getRawElectronApi } from '$lib/bridge';
+  import MappingLoupe from './lib/components/MappingLoupe.svelte';
+  import { mappingLoupeEnabled } from './lib/stores/mappingLoupe';
   import { mobileConnectionUrl, mobileControlAppLink, IPHONE_APP_STORE_URL } from './lib/remote/mobileConnectionUrl';
   import { onMount, onDestroy } from 'svelte';
   import { get } from 'svelte/store';
@@ -1350,6 +1352,7 @@
 
   // Viewport pan/zoom state
   let viewportZoom = 1;
+  let loupeCanvasBox: HTMLDivElement | undefined;
   let viewportPanX = 0;
   let viewportPanY = 0;
   let isPanning = false;
@@ -8403,6 +8406,9 @@
         <!-- Live edit: a red frame round the canvas and a bar saying where
              edits go, with Update / Discard for held changes. -->
         <LiveEditBar canvasX={canvasOffsetX} canvasY={canvasOffsetY} canvasWidth={canvasWidth} canvasHeight={canvasHeight} />
+        <!-- The canvas's own box, for the mapping loupe to find the point under the cursor. -->
+        <div bind:this={loupeCanvasBox} class="loupe-canvas-box" style="position: absolute; pointer-events: none; left: {canvasOffsetX}px; top: {canvasOffsetY}px; width: {canvasWidth}px; height: {canvasHeight}px;"></div>
+        <MappingLoupe canvasEl={loupeCanvasBox} />
         <!-- A block's ⇄ Where: choosing its pieces on the canvas. -->
         <WherePickOverlay canvasX={canvasOffsetX} canvasY={canvasOffsetY} canvasWidth={canvasWidth} canvasHeight={canvasHeight} />
         <div class="chase-badges-offset" style="position: absolute; pointer-events: none; left: {canvasOffsetX}px; top: {canvasOffsetY}px;">
@@ -9059,6 +9065,9 @@
           <button class="viewport-zoom-btn" onclick={() => zoomViewportStep(1)} title="Zoom in (Ctrl/Cmd +)" aria-label="Zoom in">+</button>
           <button class="viewport-zoom-fit" class:viewport-zoom-fit-active={viewportZoom !== 1 || viewportPanX !== 0 || viewportPanY !== 0}
             onclick={resetViewportTransform} title="Fit the canvas in view (Ctrl/Cmd 0)">Fit</button>
+          <button class="viewport-zoom-fit" class:viewport-zoom-fit-active={$mappingLoupeEnabled}
+            onclick={() => mappingLoupeEnabled.update((on) => !on)}
+            title="Loupe: show a magnified circle of the output while you drag a point">Loupe</button>
         </div>
 
         <!-- Light Painting draw overlay (inside viewport for correct
