@@ -27,6 +27,8 @@ export interface ProjectionSimObject {
   locked: boolean;
   castShadow: boolean;
   receiveProjection: boolean;
+  /** Glass (windows): dark and glossy, takes no projection. */
+  finish?: 'matte' | 'glass';
   assetUrl?: string;
   assetRef?: AssetRef;
   assetName?: string;
@@ -104,7 +106,7 @@ export interface ProjectionSimEnvironment {
   background: string;
   ambient: number;
   roomExposure: number;
-  surfaceStyle: 'original' | 'white' | 'light-gray' | 'dark-gray' | 'plaster' | 'concrete';
+  surfaceStyle: 'original' | 'white' | 'light-gray' | 'dark-gray' | 'plaster' | 'concrete' | 'brick' | 'limestone';
   floorColor: string;
   showFloorProjection: boolean;
   showGrid: boolean;

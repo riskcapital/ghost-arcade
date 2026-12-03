@@ -168,7 +168,7 @@ export async function autoMapProjectionSim(
   // Leave room for the layers the user made themselves.
   const ownLayers = get(project).layers.filter((layer) => layer.autoMap !== AUTO_MAP_TAG).length;
   const budget = Math.max(0, Math.min(options.maxSurfaces ?? CORE_LAYER_LIMIT, CORE_LAYER_LIMIT - ownLayers));
-  const objects = scene.objects.filter((o) => o.visible && o.receiveProjection && o.type === 'primitive');
+  const objects = scene.objects.filter((o) => o.visible && o.receiveProjection && o.finish !== 'glass' && o.type === 'primitive');
   const projectors = scene.projectors.filter((p) => p.enabled);
   if (!objects.length || !projectors.length) return { surfaces: 0, skipped: 0, overBudget: 0, budget };
 

@@ -177,7 +177,7 @@ export function buildProjectorViewScene(
     objects.push({
       mesh,
       matrix: projectionSimObjectMatrix(object),
-      receive: object.receiveProjection !== false,
+      receive: object.receiveProjection !== false && object.finish !== 'glass',
     });
   }
   const ids = new Set(scene.projectors.map((p) => p.id));

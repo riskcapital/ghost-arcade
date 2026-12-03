@@ -23,7 +23,7 @@ export function cropAspect(crop: Crop, composition: Size): number {
 
 /** Rough world bounds of what the projectors light (primitives by their scale; models by a unit box at their scale). */
 export function sceneBounds(objects: readonly ProjectionSimObject[]): Bounds {
-  const lit = objects.filter((o) => o.visible && o.receiveProjection);
+  const lit = objects.filter((o) => o.visible && o.receiveProjection && o.finish !== 'glass');
   if (!lit.length) return { min: [-4, 0, -1], max: [4, 4.5, 1] };
   const min: ProjectionSimVec3 = [Infinity, Infinity, Infinity];
   const max: ProjectionSimVec3 = [-Infinity, -Infinity, -Infinity];

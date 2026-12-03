@@ -1435,6 +1435,8 @@
             <option value="dark-gray">Dark gray mapping surface</option>
             <option value="plaster">Plaster wall</option>
             <option value="concrete">Concrete</option>
+            <option value="brick">Brick</option>
+            <option value="limestone">Limestone</option>
             <option value="original">Preset material colors</option>
           </select>
         </label>
@@ -1551,6 +1553,10 @@
           <label class="check-row">
             <input type="checkbox" checked={selectedObject.receiveProjection} disabled={selectedObject.type === 'pointcloud'} onchange={(e) => updateObject(selectedObject.id, { receiveProjection: (e.target as HTMLInputElement).checked })} />
             <span>Receive projection</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" checked={selectedObject.finish === 'glass'} disabled={selectedObject.type === 'pointcloud'} onchange={(e) => updateObject(selectedObject.id, { finish: (e.target as HTMLInputElement).checked ? 'glass' : 'matte' })} />
+            <span>Glass (windows: reflects, takes no picture)</span>
           </label>
           <label class="check-row">
             <input type="checkbox" checked={selectedObject.visible} onchange={(e) => updateObject(selectedObject.id, { visible: (e.target as HTMLInputElement).checked })} />

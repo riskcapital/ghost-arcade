@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { scuffTexture } from '../stage3d/venueSurfaces';
+import { brickMaps, limestoneMaps } from './surfaceTextures';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
@@ -149,6 +150,8 @@ function resolveSurfaceColor(object: ProjectionSimObject, style: ProjectionSimSc
     case 'light-gray': return '#cfd3d6';
     case 'plaster': return '#d8d1c3';
     case 'concrete': return '#85847f';
+    case 'brick':
+    case 'limestone': return '#ffffff'; // the colour map carries the colour
     case 'original':
     default:
       return object.color || '#c8c2b7';
@@ -169,6 +172,7 @@ export function objectStructureHash(scene: ProjectionSimScene): string {
       type: obj.type,
       primitive: obj.primitive,
       receiveProjection: obj.receiveProjection,
+      finish: obj.finish ?? 'matte',
       castShadow: obj.castShadow,
       assetUrl: obj.assetUrl,
       assetName: obj.assetName,
@@ -296,6 +300,33 @@ function makeProjectionMaterial(
   }) as ProjectionMaterial;
   // Colour and roughness follow the object unless they come from the file.
   material.userData.psimFollowsObject = !(sourceStandard && useOriginal);
+  // Glass: dark and glossy; it reflects instead of taking the picture.
+  if (object.finish === 'glass') {
+    material.color.set('#0b0f15');
+    material.roughness = 0.06;
+    material.metalness = 0.0;
+    material.envMapIntensity = 1.2;
+    material.userData.psimFollowsObject = false;
+    return material;
+  }
+  // Masonry: a colour map with mortar or joints, and a roughness/bump map to match.
+  if (surfaceStyle === 'brick' || surfaceStyle === 'limestone') {
+    const maps = surfaceStyle === 'brick' ? brickMaps() : limestoneMaps();
+    const extent = Math.max(...object.scale.map((v) => Math.abs(v)), 0.5);
+    const rep = Math.max(1, Math.min(60, extent / (surfaceStyle === 'brick' ? 0.6 : 2)));
+    const color = maps.color.clone();
+    const rough = maps.rough.clone();
+    color.repeat.set(rep, rep);
+    rough.repeat.set(rep, rep);
+    material.map = color;
+    material.roughnessMap = rough;
+    material.bumpMap = rough;
+    material.bumpScale = surfaceStyle === 'brick' ? 1.2 : 0.5;
+    material.roughness = 1;
+    // The picture lands in the masonry's colour: mortar lines and dark bricks show through.
+    material.defines = { ...(material.defines ?? {}), PSIM_ALBEDO: 1 };
+    material.userData.psimFollowsObject = false;
+  }
   // Real wall finishes: grain and wear in the roughness, a faint bump.
   if (surfaceStyle === 'plaster' || surfaceStyle === 'concrete') {
     const t = scuffTexture().clone();
@@ -464,8 +495,12 @@ for (int i = 0; i < ${MAX_PROJECTORS}; i++) {
   vec3 projected = texture2D(uProjectionTexture, croppedUv).rgb;
   psimProjectedLight += projected * uProjectorTints[i] * uProjectorIntensities[i] * w * psimIrradiance(uProjectorPositions[i], uProjectorFocus[i]);
 }
+#ifdef PSIM_ALBEDO
+totalEmissiveRadiance += psimProjectedLight * psimSurfaceColor * 1.15;
+#else
 float psimReflectance = clamp(max(max(psimSurfaceColor.r, psimSurfaceColor.g), psimSurfaceColor.b), 0.45, 1.0);
 totalEmissiveRadiance += psimProjectedLight * psimReflectance;
+#endif
 `);
 
     material.userData.projectionShader = shader;
