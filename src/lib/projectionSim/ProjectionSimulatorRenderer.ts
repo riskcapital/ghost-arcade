@@ -83,6 +83,8 @@ interface ProjectorRenderData {
   mapPosition: THREE.Vector3;
   mapCrop: THREE.Vector4;
   mapDepthSlot: number;
+  /** Distance to the point the projector is aimed at (full brightness there). */
+  focus: number;
 }
 
 interface DepthCamera {
@@ -315,6 +317,7 @@ function makeProjectionMaterial(
     shader.uniforms.uProjectorCount = { value: 0 };
     shader.uniforms.uProjectorMatrices = { value: Array.from({ length: MAX_PROJECTORS }, () => IDENTITY.clone()) };
     shader.uniforms.uProjectorPositions = { value: Array.from({ length: MAX_PROJECTORS }, () => new THREE.Vector3()) };
+    shader.uniforms.uProjectorFocus = { value: new Array(MAX_PROJECTORS).fill(10) };
     shader.uniforms.uProjectorBlends = { value: Array.from({ length: MAX_PROJECTORS }, () => ZERO_BLEND.clone()) };
     shader.uniforms.uProjectorTints = { value: Array.from({ length: MAX_PROJECTORS }, () => WHITE.clone()) };
     shader.uniforms.uProjectorOpacities = { value: new Array(MAX_PROJECTORS).fill(0) };
@@ -331,7 +334,7 @@ function makeProjectionMaterial(
 
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vProjectionWorldPosition;\nvarying vec3 vProjectionWorldNormal;')
-      .replace('#include <skinnormal_vertex>', '#include <skinnormal_vertex>\nvProjectionWorldNormal = normalize(mat3(modelMatrix) * objectNormal);')
+      .replace('#include <skinnormal_vertex>', '#include <skinnormal_vertex>\nvProjectionWorldNormal = normalize(transpose(inverse(mat3(modelMatrix))) * objectNormal);')
       .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
 vec4 psimWorldPosition = vec4(transformed, 1.0);
 #ifdef USE_BATCHING
@@ -350,6 +353,7 @@ uniform sampler2D uProjectionTexture;
 uniform int uProjectorCount;
 uniform mat4 uProjectorMatrices[${MAX_PROJECTORS}];
 uniform vec3 uProjectorPositions[${MAX_PROJECTORS}];
+uniform float uProjectorFocus[${MAX_PROJECTORS}];
 uniform vec4 uProjectorBlends[${MAX_PROJECTORS}];
 uniform vec3 uProjectorTints[${MAX_PROJECTORS}];
 uniform float uProjectorOpacities[${MAX_PROJECTORS}];
@@ -401,6 +405,17 @@ float psimFacing(vec3 lensPosition) {
     dot(normalize(vProjectionWorldNormal), normalize(lensPosition - vProjectionWorldPosition))
   );
 }
+
+// How much of a projector's light lands here: the cosine law (light grazing
+// a surface spreads over more of it) and the inverse square of the throw,
+// both 1 for a face-on surface at the distance the projector is aimed at.
+float psimIrradiance(vec3 lensPosition, float focus) {
+  vec3 toLens = lensPosition - vProjectionWorldPosition;
+  float dist = max(0.05, length(toLens));
+  float cosine = max(dot(normalize(vProjectionWorldNormal), toLens / dist), 0.0);
+  float falloff = clamp((focus * focus) / (dist * dist), 0.2, 3.0);
+  return cosine * falloff;
+}
 `)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
 vec3 psimSurfaceColor = diffuseColor.rgb;
@@ -426,7 +441,7 @@ for (int i = 0; i < ${MAX_PROJECTORS}; i++) {
   vec4 crop = uProjectorMapCrops[i];
   vec2 croppedUv = vec2(crop.x + mapped.x * crop.z, 1.0 - (crop.y + (1.0 - mapped.y) * crop.w));
   vec3 projected = texture2D(uProjectionTexture, croppedUv).rgb;
-  psimProjectedLight += projected * uProjectorTints[i] * uProjectorIntensities[i] * w;
+  psimProjectedLight += projected * uProjectorTints[i] * uProjectorIntensities[i] * w * psimIrradiance(uProjectorPositions[i], uProjectorFocus[i]);
 }
 float psimReflectance = clamp(max(max(psimSurfaceColor.r, psimSurfaceColor.g), psimSurfaceColor.b), 0.45, 1.0);
 totalEmissiveRadiance += psimProjectedLight * psimReflectance;
@@ -497,6 +512,7 @@ export class ProjectionSimulatorRenderer {
   private projectorLights = new Map<string, { light: THREE.SpotLight; target: THREE.Object3D }>();
   private uniformMatrices = Array.from({ length: MAX_PROJECTORS }, () => IDENTITY.clone());
   private uniformPositions = Array.from({ length: MAX_PROJECTORS }, () => new THREE.Vector3());
+  private uniformFocus = new Array(MAX_PROJECTORS).fill(10);
   private uniformBlends = Array.from({ length: MAX_PROJECTORS }, () => ZERO_BLEND.clone());
   private uniformTints = Array.from({ length: MAX_PROJECTORS }, () => WHITE.clone());
   private uniformOpacities = new Array(MAX_PROJECTORS).fill(0);
@@ -1744,6 +1760,7 @@ export class ProjectionSimulatorRenderer {
           mapPosition: new THREE.Vector3(),
           mapCrop: DEFAULT_CROP.clone(),
           mapDepthSlot: 0,
+          focus: 10,
         };
         this.projectorDataById.set(projector.id, data);
       }
@@ -1751,6 +1768,8 @@ export class ProjectionSimulatorRenderer {
       this.applyLensToCamera(data.camera, projector);
       data.matrix.multiplyMatrices(data.camera.projectionMatrix, data.camera.matrixWorldInverse);
       data.position.set(...projector.position);
+      // Distance to what the projector is aimed at: full brightness there.
+      data.focus = Math.max(0.5, data.position.distanceTo(new THREE.Vector3(...projector.target)));
       data.depthSlot = Math.max(0, depthIds.indexOf(projector.id));
 
       const mapping = (projector.contentFrom && byId.get(projector.contentFrom)) || projector;
@@ -1934,6 +1953,7 @@ export class ProjectionSimulatorRenderer {
       if (projector) {
         this.uniformMatrices[i].copy(projector.matrix);
         this.uniformPositions[i].copy(projector.position);
+        this.uniformFocus[i] = projector.focus;
         this.uniformBlends[i].copy(projector.blend);
         this.uniformTints[i].copy(projector.tint);
         this.uniformOpacities[i] = projector.opacity;
@@ -1968,6 +1988,7 @@ export class ProjectionSimulatorRenderer {
       shader.uniforms.uProjectorCount.value = this.sourceTexture && atlas ? this.projectors.length : 0;
       shader.uniforms.uProjectorMatrices.value = this.uniformMatrices;
       shader.uniforms.uProjectorPositions.value = this.uniformPositions;
+      shader.uniforms.uProjectorFocus.value = this.uniformFocus;
       shader.uniforms.uProjectorBlends.value = this.uniformBlends;
       shader.uniforms.uProjectorTints.value = this.uniformTints;
       shader.uniforms.uProjectorOpacities.value = this.uniformOpacities;
