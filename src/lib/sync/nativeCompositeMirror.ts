@@ -198,6 +198,9 @@ let lastPumpStart = 0;
  *  drawn is dropped, so frames never go backwards. */
 let pumpRequestSeq = 0;
 let drawnRequestSeq = 0;
+/** The core frame the mirror last drew, and at what size (for `since_frame`). */
+let lastFrameIndex: number | null = null;
+let lastFrameDim = 0;
 
 async function pumpOnce(maxDim: number): Promise<void> {
   if (inFlight) return;
@@ -215,6 +218,8 @@ async function pumpOnce(maxDim: number): Promise<void> {
       include_pixels: true,
       max_dim: maxDim,
       live_output: true,
+      // The core answers "unchanged" (no readback) when it has not drawn since.
+      ...(lastFrameIndex !== null && maxDim === lastFrameDim ? { since_frame: lastFrameIndex } : {}),
       ...(useJpeg ? { encoding: 'jpeg', quality: 82 } : {}),
     }) as (Parameters<typeof decodeSnapshotInto>[0] & { jpeg_b64?: string }) | null;
   } catch (err) {
@@ -233,6 +238,8 @@ async function pumpOnce(maxDim: number): Promise<void> {
     }
   }
   if (!snap) return;
+  const snapMeta = snap as { unchanged?: boolean; frame_index?: number };
+  if (snapMeta.unchanged) return;
   try {
     let decoded: boolean;
     if (snap.jpeg_b64) {
@@ -242,6 +249,8 @@ async function pumpOnce(maxDim: number): Promise<void> {
     }
     if (decoded) {
       drawnRequestSeq = requestSeq;
+      lastFrameIndex = typeof snapMeta.frame_index === 'number' ? snapMeta.frame_index : null;
+      lastFrameDim = maxDim;
       failureStreak = 0;
       // Lets a consumer that draws every animation frame skip re-uploading
       // a picture it already has (the pump runs slower than the display).

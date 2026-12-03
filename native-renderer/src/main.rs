@@ -582,7 +582,10 @@ struct RenderState {
     /// Cached downscale target for preview-sized snapshot readbacks
     /// (composite mirror: projection sim, WLED sampling). Recreated only
     /// when the requested size changes.
-    snapshot_preview: Option<(wgpu::Texture, TextureBlitter, u32, u32)>,
+    /// Scaled preview targets by size (Stage Sim, Map Sim and WLED ask for
+    /// different sizes; one slot rebuilt the texture and pipeline whenever two
+    /// alternated), newest last, with the one blitter they share.
+    snapshot_preview: Option<(Vec<(wgpu::Texture, u32, u32)>, TextureBlitter)>,
     source_crop_preview: Option<(wgpu::Texture, wgpu::Texture, TextureBlitter, u32, u32, u32, u32)>,
     last_frame_metrics: Option<SnapshotMetrics>,
     bind_group: wgpu::BindGroup,

@@ -228,8 +228,15 @@ impl App {
             .is_some_and(|value| value.eq_ignore_ascii_case("jpeg"))
             .then(|| number_at(&req.params, &["quality"]).unwrap_or(80.0).clamp(30.0, 95.0) as u8);
         let renderer = self.renderer.as_mut().ok_or("native renderer unavailable")?;
-        let pending = renderer.prepare_frame_snapshot_scaled(max_dim, true)?;
+        // The mirror already has this frame (it polls faster than the core
+        // draws, or the show is held): say so instead of reading it back again.
         let frame_index = renderer.creative_frame_index as u64;
+        if number_at(&req.params, &["since_frame"]).is_some_and(|since| since as u64 == frame_index) {
+            drop(permit);
+            self.send_ok(req.id, json!({ "unchanged": true, "frame_index": frame_index, "render_source": "core-output-mirror" }));
+            return Ok(());
+        }
+        let pending = renderer.prepare_frame_snapshot_scaled(max_dim, true)?;
         let response_tx = self.response_tx.clone();
         let id = req.id;
         thread::spawn(move || {
@@ -591,23 +598,33 @@ impl RenderState {
         let scale = max_dim as f32 / out_w.max(out_h) as f32;
         let w = ((out_w as f32 * scale).round() as u32).clamp(1, out_w);
         let h = ((out_h as f32 * scale).round() as u32).clamp(1, out_h);
-        let needs_new = !matches!(&self.snapshot_preview, Some((_, _, pw, ph)) if *pw == w && *ph == h);
-        if needs_new {
-            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("Ghost Snapshot Preview Target"),
-                size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: self.config.format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-                view_formats: &[],
-            });
+        if self.snapshot_preview.is_none() {
             let blitter = TextureBlitterBuilder::new(&self.device, self.config.format).build();
-            self.snapshot_preview = Some((texture, blitter, w, h));
+            self.snapshot_preview = Some((Vec::new(), blitter));
         }
+        let format = self.config.format;
+        let device = &self.device;
+        let (targets, blitter) = self.snapshot_preview.as_mut().expect("snapshot preview just ensured");
+        let index = match targets.iter().position(|(_, pw, ph)| *pw == w && *ph == h) {
+            Some(i) => i,
+            None => {
+                let texture = device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("Ghost Snapshot Preview Target"),
+                    size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                    view_formats: &[],
+                });
+                if targets.len() >= 3 { targets.remove(0); }
+                targets.push((texture, w, h));
+                targets.len() - 1
+            }
+        };
         {
-            let (texture, blitter, _, _) = self.snapshot_preview.as_ref().expect("snapshot preview just ensured");
+            let texture = &targets[index].0;
             let source = if live_output { &self.output_mirror_texture } else { &self.snapshot_texture };
             let src_view = source.create_view(&wgpu::TextureViewDescriptor::default());
             let dst_view = texture.create_view(&wgpu::TextureViewDescriptor::default());
@@ -617,7 +634,8 @@ impl RenderState {
             blitter.copy(&self.device, &mut encoder, &src_view, &dst_view);
             churn_probe::submit(&self.queue, Some(encoder.finish()));
         }
-        let (texture, _, w, h) = self.snapshot_preview.as_ref().expect("snapshot preview present");
+        let (targets, _) = self.snapshot_preview.as_ref().expect("snapshot preview present");
+        let (texture, w, h) = &targets[index];
         prepare_texture_readback(
             &self.device,
             &self.queue,
