@@ -521,6 +521,9 @@ export class ProjectionSimulatorRenderer {
   private projectorRoot = new THREE.Group();
   private grid: THREE.GridHelper | null = null;
   private roomHemi = new THREE.HemisphereLight('#f4efe4', '#10131a', 0.32);
+  /** Faint cool moonlight from behind and above: a rim on the model's edges, as at a night mapping. */
+  private moonlight = new THREE.DirectionalLight('#9fb4dc', 0.12);
+  private nightSky: THREE.Texture | null = null;
   private selectionOutline = new THREE.BoxHelper(new THREE.Object3D(), '#ff725f');
   private multiTransformGroup = new THREE.Group();
   private multiSelectionBox = new THREE.Box3Helper(new THREE.Box3(), '#ff725f');
@@ -653,6 +656,10 @@ export class ProjectionSimulatorRenderer {
     this.multiTransformGroup.visible = false;
     this.scene.add(this.multiTransformGroup);
     this.scene.add(this.roomHemi);
+    this.moonlight.position.set(-18, 26, -30);
+    this.scene.add(this.moonlight);
+    this.scene.add(this.moonlight.target);
+    this.buildNightSky();
     this.selectionOutline.visible = false;
     this.selectionOutline.userData.projectionSimPickable = false;
     this.scene.add(this.selectionOutline);
@@ -673,6 +680,48 @@ export class ProjectionSimulatorRenderer {
   private viewSize: { w: number; h: number } | null = null;
   private resizeObserver: ResizeObserver | null = null;
 
+  /**
+   * A night sky as the scene's image-based light: deep blue overhead, a
+   * faint warm city glow at the horizon, dark ground. Glossy and glass
+   * surfaces reflect it; matte ones take almost nothing, so the projected
+   * picture still carries the scene.
+   */
+  private buildNightSky(): void {
+    try {
+      const sky = new THREE.Scene();
+      const dome = new THREE.Mesh(
+        new THREE.SphereGeometry(50, 32, 16),
+        new THREE.ShaderMaterial({
+          side: THREE.BackSide,
+          depthWrite: false,
+          vertexShader: 'varying vec3 vDir; void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+          fragmentShader: `varying vec3 vDir;
+            void main() {
+              float h = vDir.y;
+              vec3 zenith = vec3(0.020, 0.032, 0.070);
+              vec3 horizon = vec3(0.090, 0.070, 0.060);
+              vec3 ground = vec3(0.010, 0.010, 0.012);
+              vec3 c = h > 0.0 ? mix(horizon, zenith, pow(h, 0.45)) : mix(horizon * 0.5, ground, pow(-h, 0.4));
+              // The moon, high behind the stage.
+              float moon = smoothstep(0.9975, 0.999, dot(vDir, normalize(vec3(-0.45, 0.62, -0.64))));
+              c += vec3(0.6, 0.66, 0.78) * moon * 3.0;
+              gl_FragColor = vec4(c, 1.0);
+            }`,
+        }),
+      );
+      sky.add(dome);
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      this.nightSky = pmrem.fromScene(sky, 0).texture;
+      pmrem.dispose();
+      dome.geometry.dispose();
+      (dome.material as THREE.Material).dispose();
+      this.scene.environment = this.nightSky;
+      this.scene.environmentIntensity = 1.0;
+    } catch (err) {
+      console.warn('[ProjectionSim] night sky unavailable:', err);
+    }
+  }
+
   /** Any input on the view asks for a redraw. */
   private readonly wake = (): void => { this.renderRequested = true; };
 
@@ -684,6 +733,8 @@ export class ProjectionSimulatorRenderer {
     for (const type of WAKE_EVENTS) this.canvas.removeEventListener(type, this.wake);
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
+    this.nightSky?.dispose();
+    this.nightSky = null;
     this.transformControls.detach();
     this.controls.dispose();
     (this.transformControls as any).dispose?.();
@@ -1304,6 +1355,7 @@ export class ProjectionSimulatorRenderer {
     const roomExposure = sceneState.environment.roomExposure ?? 1.15;
     this.renderer.toneMappingExposure = roomExposure;
     this.roomHemi.intensity = 0.18 + roomExposure * 0.18;
+    this.moonlight.intensity = 0.06 + roomExposure * 0.06;
     this.camera.fov = sceneState.camera.fov;
     this.camera.updateProjectionMatrix();
   }
