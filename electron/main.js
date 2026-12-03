@@ -6440,7 +6440,8 @@ async function getNativeEditorPreviewTextureMetadata() {
 const simSharedTextureSent = new Map();
 
 function isSimWindowContents(wc) {
-  return [stage3dWindow, projectionSimWindow].some((w) => w && !w.isDestroyed() && w.webContents === wc);
+  // The editor too: its mapping loupe magnifies the output under a dragged point.
+  return [stage3dWindow, projectionSimWindow, mainWindow].some((w) => w && !w.isDestroyed() && w.webContents === wc);
 }
 
 // A handle Electron can import, local to this process, plus how to free it.
