@@ -77,6 +77,8 @@ import {
 import { drumPadForKey } from './keyboardLayout';
 import { attachMusicKeyboard, musicKeysArmed } from './musicKeyboard';
 import { DRUM_CHANNEL, MusicMidiInput, type MidiNoteMessage } from './midiNotes';
+import { noteRouter, startMidiNoteOut } from './midiNoteOut';
+import { requestMidiAccess } from '../midi/midiAccess';
 import { LOOP_REC_OFF, musicStudio, musicTransport, nextTakeName, sceneSound, type MusicStudioState, type MusicTransportState } from './musicStudioStore';
 import { captureScene, dominantColumn, liveSceneFor, nextSceneName, sceneLaunchActions, studioSceneForLive, type PlayingNow } from './scenes';
 import { abletonBridge } from '../ableton/abletonBridge';
@@ -203,7 +205,8 @@ function send(event: NoteEvent): void {
 }
 
 noteBus.subscribe((event) => {
-  audio.play(event);
+  // Played into Live (midiNoteOut.ts): Audio Lab's own sound is left out unless asked for.
+  if (noteRouter.route(event)) audio.play(event);
   if (event.type === 'on' && latchesArp(event)) {
     latchedArps.add(event.instrument);
     publishSustaining();
@@ -395,6 +398,7 @@ export function panic(): void {
   for (const { instrument, note, loopTrack } of held.all()) noteBus.emit({ ...noteOff(instrument, note, 'keyboard', time), ...(loopTrack !== undefined ? { loopTrack } : {}) });
   held.clear();
   audio.allNotesOff();
+  noteRouter.releaseAll();
   latchedArps.clear();
   visuals.releaseAll();
   voices.releaseAll();
@@ -652,6 +656,7 @@ function onMidi(message: MidiNoteMessage, inputId = ''): void {
   }
   if (message.kind === 'expr') {
     audio.expression(message);
+    noteRouter.expression(message);
     return;
   }
   // In the drum machine set, a pad controller's notes play the pads.
@@ -3195,6 +3200,7 @@ export function ensureMusicRuntime(): void {
       // MIDI keeps playing once the studio has been opened, panel shown or not.
       midi = new MusicMidiInput(onMidi);
       void midi.start();
+      void startMidiNoteOut(() => requestMidiAccess({ sysex: false }));
     }
     midi?.select(s.midiInput);
     if (s.isOpen) ensureFrameLoop();

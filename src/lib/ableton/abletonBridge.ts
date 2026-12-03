@@ -94,6 +94,11 @@ const DEVICE_REQUEST_MS = 2000;
 /** The script protocol with locators by name and a launch quantise per
  *  scene launch (the Timeline's sections and phrases). */
 export const LIVE_PHRASE_PROTOCOL = 6;
+/** The script protocol that can get a MIDI track ready for Audio Lab's keyboard (`playTrack`). */
+export const LIVE_KEYS_PROTOCOL = 7;
+
+/** What Live did to get a track ready to be played (`abletonBridge.playTrack`). */
+export interface PlayTrackResult { armed: boolean; input: string | null; error: string | null; needsUpdate?: boolean }
 
 /** What Live did with a set of locators (`abletonBridge.setLocators`). */
 export interface LocatorsResult { added: number; moved: number; kept: number; errors: string[] }
@@ -373,6 +378,7 @@ function createAbletonBridge() {
   let setupId = 0;
   /** Locator requests waiting for Live's answer, by id. */
   const locatorRequests = new Map<number, (result: LocatorsResult) => void>();
+  const playTrackRequests = new Map<number, (result: PlayTrackResult) => void>();
 
   // High-rate values stay out of the store.
   const paramValues = new Map<string, number>();
@@ -1142,6 +1148,14 @@ function createAbletonBridge() {
         }
         break;
       }
+      case 'play_track_done': {
+        const done = playTrackRequests.get(Number(message.i));
+        if (done) {
+          playTrackRequests.delete(Number(message.i));
+          done({ armed: !!message.armed, input: typeof message.input === 'string' ? message.input : null, error: message.error ? String(message.error) : null });
+        }
+        break;
+      }
       case 'locators_done': {
         const done = locatorRequests.get(Number(message.id));
         if (done) {
@@ -1340,6 +1354,25 @@ function createAbletonBridge() {
     /** Add or remove a locator at Live's song position. */
     toggleLocator() {
       send({ t: 'toggle_cue' });
+    },
+    /**
+     * Get a Live MIDI track ready to play from Audio Lab's keyboard: its
+     * input set to `input` (the port Audio Lab sends to), armed, monitoring
+     * on, selected. `prev`: the track picked before, disarmed when
+     * `prevArmed` (Audio Lab armed it). Script protocol 7.
+     */
+    playTrack(track: number, input: string, prev = -2, prevArmed = false): Promise<PlayTrackResult> {
+      if (read().protocol < LIVE_KEYS_PROTOCOL) return Promise.resolve({ armed: false, input: null, error: null, needsUpdate: true });
+      return new Promise((resolve) => {
+        playTrackRequests.get(track)?.({ armed: false, input: null, error: 'replaced' });
+        playTrackRequests.set(track, resolve);
+        send({ t: 'play_track', i: track, input, prev, prev_armed: prevArmed });
+        setTimeout(() => {
+          if (playTrackRequests.get(track) !== resolve) return;
+          playTrackRequests.delete(track);
+          resolve({ armed: false, input: null, error: 'Live did not answer' });
+        }, 3000);
+      });
     },
     /** Add a MIDI track named "Ghost Arcade" to the Live set. */
     createScoreTrack() {

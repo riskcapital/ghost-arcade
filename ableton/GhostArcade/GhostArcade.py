@@ -29,7 +29,7 @@ except ImportError:
 
 APP_ADDRESS = ("127.0.0.1", 11050)
 SCRIPT_ADDRESS = ("127.0.0.1", 11051)
-PROTOCOL = 6
+PROTOCOL = 7
 NAME_LIMIT = 64
 # update_display runs roughly ten times a second.
 HEARTBEAT_TICKS = 10
@@ -53,6 +53,11 @@ RESET_ERRORS = (errno.ECONNRESET, 10054)
 
 def _name(value):
     return (value or "")[:NAME_LIMIT]
+
+
+def _key(value):
+    """A port name to compare: lower case, letters and digits only."""
+    return "".join(c for c in (value or "").lower() if c.isalnum())
 
 
 def _dumps(value):
@@ -299,6 +304,8 @@ class GhostArcade(ControlSurface):
                 self._send({"t": "error", "what": "create_score_track", "detail": str(error)})
         elif kind == "setup":
             self._setup(message)
+        elif kind == "play_track":
+            self._play_track(message)
         elif kind == "devices":
             self._send_devices(int(message.get("i", -2)))
         elif kind == "watch":
@@ -389,6 +396,48 @@ class GhostArcade(ControlSurface):
             except Exception as error:
                 self._log("Ghost Arcade: jump failed (%s)" % error)
         self._pending_jumps = waiting
+
+    def _play_track(self, message):
+        """Get a MIDI track ready to be played from Ghost Arcade's keyboard:
+        its input set to the port Ghost Arcade sends to, armed and selected.
+        `prev` is the track picked before, disarmed if Ghost Arcade armed it.
+        Never touches any other track."""
+        song = self._song
+        index = int(message.get("i", -2))
+        port = _key(message.get("input"))
+        result = {"t": "play_track_done", "i": index, "armed": False, "input": None, "error": None}
+        previous = self._track(int(message.get("prev", -2)))
+        if previous is not None and previous != song.master_track and message.get("prev_armed"):
+            try:
+                previous.arm = False
+            except Exception:
+                pass
+        track = self._track(index)
+        if track is None or track == song.master_track or not track.has_midi_input:
+            result["error"] = "not a MIDI track"
+            self._send(result)
+            return
+        if port:
+            try:
+                for routing in track.available_input_routing_types:
+                    name = _key(routing.display_name)
+                    if name and (port in name or name in port):
+                        track.input_routing_type = routing
+                        result["input"] = _name(routing.display_name)
+                        break
+            except Exception as error:
+                result["error"] = str(error)
+        try:
+            if track.can_be_armed:
+                track.arm = True
+                result["armed"] = True
+            # Monitoring Off would play nothing: Auto plays it while armed.
+            if track.current_monitoring_state == 2:
+                track.current_monitoring_state = 1
+            song.view.selected_track = track
+        except Exception as error:
+            result["error"] = result["error"] or str(error)
+        self._send(result)
 
     def _set_locators(self, message):
         """Arrangement locators by name (protocol 6): one that exists moves to
