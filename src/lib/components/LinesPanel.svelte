@@ -18,6 +18,7 @@
     LineLoopMode,
     LinesRevealMode,
   } from '../lines/types';
+  import { LINE_STYLE2, LINE_EFFECTS, type LineEffect, type LineEffectType } from '../lines/types';
   import { createDefaultDrawAnimation, LINES_REVEAL_DEFAULTS, LINES_SHADER_DEFAULTS, type LinesShaderMapping, type LinesShaderAcross, type LinesShaderCombine } from '../lines/types';
   import { restartLinesAnimation } from '../lines/linesClock';
   import { nextLineZIndex } from '../lines/geometry';
@@ -59,6 +60,7 @@
     { type: 'rainbow', label: 'Rainbow' },
     { type: 'laser', label: 'Laser' },
     { type: 'pipe', label: 'Pipe' },
+    ...Object.entries(LINE_STYLE2).map(([type, d]) => ({ type: type as LineStrokeType, label: d.label })),
   ];
 
   // === Reactive derivations ===
@@ -247,6 +249,22 @@
     window.dispatchEvent(new CustomEvent('lines-mode-change', { detail: { mode } }));
   }
 
+  // === Per-line effects ===
+  function writeEffects(effects: LineEffect[]) {
+    if (!selectedEl) return;
+    const id = selectedEl.id;
+    updateElements(elements.map((e) => (e.id === id ? { ...e, effects } : e)));
+  }
+  function addLineEffect(type: LineEffectType) {
+    writeEffects([...(selectedEl?.effects ?? []), { type, amount: type === 'strobe' ? 1 : 0.5, speed: type === 'strobe' ? 4 : 1 }]);
+  }
+  function setLineEffect(type: LineEffectType, patch: Partial<LineEffect>) {
+    writeEffects((selectedEl?.effects ?? []).map((f) => (f.type === type ? { ...f, ...patch } : f)));
+  }
+  function removeLineEffect(type: LineEffectType) {
+    writeEffects((selectedEl?.effects ?? []).filter((f) => f.type !== type));
+  }
+
   // === Stroke type switching ===
   function changeStrokeType(type: LineStrokeType) {
     if (!selectedEl) return;
@@ -299,7 +317,9 @@
         stroke = { type: 'pipe', color: currentColor, width: currentWidth, depth: 0.5, edgeLight: 1, edgeLightColor: [1, 1, 1, 0.5], specular: 0.5, roughness: 0.3 };
         break;
       default:
-        stroke = { type: 'solid', color: currentColor, width: currentWidth, cap: 'round', join: 'round' };
+        stroke = LINE_STYLE2[type]
+          ? ({ type, color: currentColor, width: currentWidth, ...LINE_STYLE2[type].defaults } as LineStroke)
+          : { type: 'solid', color: currentColor, width: currentWidth, cap: 'round', join: 'round' };
     }
     updateSelectedStroke(stroke);
   }
@@ -880,6 +900,19 @@
               <span class="control-value">{selectedEl.stroke.flicker.toFixed(2)}</span>
             </div>
 
+          {:else if LINE_STYLE2[selectedEl.stroke.type]}
+            {@const style2 = LINE_STYLE2[selectedEl.stroke.type]}
+            <div class="sec-label">{style2.label} Options</div>
+            {#each style2.params as prm}
+              {@const val = Number((selectedEl.stroke as unknown as Record<string, number>)[prm.key] ?? style2.defaults[prm.key])}
+              <div class="control-row">
+                <span class="control-label">{prm.label}</span>
+                <input type="range" min={prm.min} max={prm.max} step={prm.step} value={val}
+                  oninput={(e) => updateStrokeProp(prm.key, parseFloat((e.target as HTMLInputElement).value))} />
+                <span class="control-value">{prm.step >= 1 ? Math.round(val) : val.toFixed(2)}</span>
+              </div>
+            {/each}
+
           {:else if selectedEl.stroke.type === 'pipe'}
             <div class="sec-label">Pipe Options</div>
             <div class="control-row">
@@ -926,6 +959,40 @@
             <button class="apply-all-btn" onclick={applyStrokeToAll}>
               Apply Stroke to All Lines
             </button>
+          {/if}
+
+          <!-- Effects on this line -->
+          <div class="sec-label">Effects</div>
+          {#each selectedEl.effects ?? [] as fx (fx.type)}
+            {@const def = LINE_EFFECTS.find((d) => d.type === fx.type)}
+            <div class="fx-chip">
+              <div class="fx-head">
+                <span title={def?.title}>{def?.label ?? fx.type}</span>
+                <button class="icon-btn del" title="Remove effect" onclick={() => removeLineEffect(fx.type)}>&#10005;</button>
+              </div>
+              <div class="control-row">
+                <span class="control-label">Amount</span>
+                <input type="range" min="0" max="1" step="0.01" value={fx.amount}
+                  oninput={(e) => setLineEffect(fx.type, { amount: parseFloat((e.target as HTMLInputElement).value) })} />
+                <span class="control-value">{fx.amount.toFixed(2)}</span>
+              </div>
+              <div class="control-row">
+                <span class="control-label">{def?.speedLabel ?? 'Speed'}</span>
+                <input type="range" min="0.1" max="8" step="0.05" value={fx.speed}
+                  oninput={(e) => setLineEffect(fx.type, { speed: parseFloat((e.target as HTMLInputElement).value) })} />
+                <span class="control-value">{fx.speed.toFixed(2)}</span>
+              </div>
+            </div>
+          {/each}
+          {#if (selectedEl.effects?.length ?? 0) < LINE_EFFECTS.length}
+            <div class="control-row">
+              <select class="param-select" value="" onchange={(e) => { const v = (e.target as HTMLSelectElement).value as LineEffectType; (e.target as HTMLSelectElement).value = ''; if (v) addLineEffect(v); }}>
+                <option value="">+ Add effect…</option>
+                {#each LINE_EFFECTS.filter((d) => !(selectedEl.effects ?? []).some((f) => f.type === d.type)) as d}
+                  <option value={d.type} title={d.title}>{d.label}</option>
+                {/each}
+              </select>
+            </div>
           {/if}
 
           <!-- Compositing -->
@@ -1676,4 +1743,6 @@
   .seq-legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11px; align-items: center; opacity: 0.85; }
   .seq-legend i.seq-cell { width: 12px; height: 10px; vertical-align: -1px; cursor: default; }
   .group-input { width: 70px; font-size: 11px; padding: 2px 4px; }
+  .fx-chip { border: 1px solid rgba(255,255,255,0.10); border-radius: 6px; padding: 4px 6px; margin: 4px 0; }
+  .fx-head { display: flex; justify-content: space-between; align-items: center; font-size: 11px; }
 </style>

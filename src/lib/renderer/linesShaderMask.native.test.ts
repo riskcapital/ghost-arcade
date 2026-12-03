@@ -14,7 +14,7 @@ import {
   type LineElement,
   type LinesContent,
 } from '../lines/types';
-import { LINES_NATIVE_SHADER_ID, LINES_NATIVE_WGSL, buildLinesNativeComputeGraph, linesShaderMaskLayerId } from './linesNative';
+import { LINES_NATIVE_SHADER_ID, LINES_NATIVE_WGSL, LINES_TRAIL_SHADER_ID, LINES_TRAIL_WGSL, buildLinesNativeComputeGraph, linesShaderMaskLayerId } from './linesNative';
 
 const PROBE_SHADER_ID = 'lines-mask-test/probe';
 const W = 320;
@@ -212,6 +212,74 @@ describe('Lines Shader Mask', () => {
       const maskOnly = await render(glowContent('mask'), maskLayer);
       expect(at(withGlow, 0.5, 0.5 + off)[3], 'glow reaches past the line').toBeGreaterThan(10);
       expect(at(maskOnly, 0.5, 0.5 + off)[3], 'mask only stops at the line').toBeLessThan(5);
+    } finally {
+      await rpc.close();
+    }
+  }, 60000);
+
+  itIfCore('afterglow leaves a fading trail; strobe and jitter act per line', async () => {
+    const rpc = createRpc();
+    let frame = 0;
+    try {
+      await rpc.send('start', { config: { backend: gpuTestPlatform.rendererBackend, width: W, height: H, target_fps: 30 } }, 12000);
+      await rpc.send('submit_commands', { commands: [
+        { type: 'precompile_shader', shader_id: LINES_NATIVE_SHADER_ID, stage: 'render', entry: 'fs_lines', source: LINES_NATIVE_WGSL },
+        { type: 'precompile_shader', shader_id: LINES_TRAIL_SHADER_ID, stage: 'render', entry: 'fs_trail', source: LINES_TRAIL_WGSL },
+        { type: 'precompile_shader', shader_id: PROBE_SHADER_ID, stage: 'compute', entry: 'cs_probe', source: PROBE_WGSL },
+      ] }, 15000);
+      const sourceId = 'lines-trail-test';
+      const render = async (content: LinesContent, time = 1): Promise<Uint8Array> => {
+        frame += 1;
+        const graph = buildLinesNativeComputeGraph({ sourceId, content, width: W, height: H, time, frameDelta: 1 / 60, frameIndex: frame });
+        await rpc.send('compute_graph', graph.config as Record<string, unknown>, 15000);
+        const pixels = W * H;
+        const out = 'lines-trail-test:probe';
+        const result = await rpc.send('compute_graph', {
+          buffers: [{ id: out, kind: 'storage', byte_length: pixels * 4 }, { id: `${out}:u`, kind: 'uniform', byte_length: 16, initial_u32: [W, H, pixels, 0] }],
+          passes: [{ name: 'lines-trail-probe', shader_id: PROBE_SHADER_ID, entry: 'cs_probe', dispatch: [Math.ceil(pixels / 64), 1, 1],
+            bindings: [{ binding: 0, resource: out, kind: 'storage' }, { binding: 1, resource: `${out}:u`, kind: 'uniform' },
+              { binding: 2, kind: 'source-frame-texture', source_id: sourceId }, { binding: 3, kind: 'source-frame-sampler' }] }],
+          readbacks: [{ id: out, include_bytes: true }],
+        }, 10000);
+        return new Uint8Array(Buffer.from(result.readbacks[out].bytes_b64, 'base64'));
+      };
+      const at = (px: Uint8Array, xn: number, yn: number) => {
+        const i = (Math.floor(yn * H) * W + Math.floor(xn * W)) * 4;
+        return [px[i], px[i + 1], px[i + 2], px[i + 3]];
+      };
+      const content = (y: number, afterglow: number, effects?: LineElement['effects']): LinesContent => {
+        const el = hline('t', y);
+        if (effects) el.effects = effects;
+        return { ...createDefaultLinesContent(), elements: [el], afterglow };
+      };
+      // Readback rows run top-down; line y runs bottom-up (row = 1 - y).
+      // Trails: the line moves from y 0.25 to 0.75; its old place still glows, then fades.
+      await render(content(0.25, 0.9));
+      const moved = await render(content(0.75, 0.9));
+      const ghost = at(moved, 0.5, 0.75)[3];
+      expect(ghost, 'trail left behind').toBeGreaterThan(60);
+      expect(at(moved, 0.5, 0.25)[3], 'line at its new place').toBeGreaterThan(200);
+      let later = moved;
+      for (let k = 0; k < 120; k++) later = await render(content(0.75, 0.9));
+      expect(at(later, 0.5, 0.75)[3], 'trail fades out').toBeLessThan(ghost / 3);
+      expect(at(later, 0.5, 0.25)[3], 'the line itself stays').toBeGreaterThan(200);
+      // No afterglow: no trail, and the line sits where it does with trails.
+      await render(content(0.25, 0));
+      const clean = await render(content(0.75, 0));
+      expect(at(clean, 0.5, 0.75)[3]).toBeLessThan(5);
+      expect(at(clean, 0.5, 0.25)[3]).toBe(at(moved, 0.5, 0.25)[3]);
+
+      // Strobe (rate 1, full): on in the first half second, off in the second.
+      const strobe = [{ type: 'strobe' as const, amount: 1, speed: 1 }];
+      expect(at(await render(content(0.5, 0, strobe), 10.25), 0.5, 0.5)[3]).toBeLessThan(5);
+      expect(at(await render(content(0.5, 0, strobe), 10.75), 0.5, 0.5)[3]).toBeGreaterThan(200);
+      // Jitter moves the line off its place at some point.
+      const jitter = [{ type: 'jitter' as const, amount: 1, speed: 2 }];
+      let moves = 0;
+      for (const tt of [1, 1.3, 1.7, 2.2, 2.9]) {
+        if (at(await render(content(0.5, 0, jitter), tt), 0.5, 0.5)[3] < 128) moves += 1;
+      }
+      expect(moves, 'jitter shifts the line').toBeGreaterThan(0);
     } finally {
       await rpc.close();
     }

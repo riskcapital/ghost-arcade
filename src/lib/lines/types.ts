@@ -322,7 +322,23 @@ export interface LineElement {
   motionFx?: LineMotionFx;
   /** Group name, for sequencing lines together (empty = none). */
   group?: string;
+  /** Effects on this line, one of each kind at most. */
+  effects?: LineEffect[];
 }
+
+export type LineEffectType = 'flicker' | 'jitter' | 'audioWidth' | 'hueCycle' | 'strobe';
+export interface LineEffect {
+  type: LineEffectType;
+  amount: number;   // 0-1
+  speed: number;    // 0.1-8
+}
+export const LINE_EFFECTS: { type: LineEffectType; label: string; title: string; speedLabel: string }[] = [
+  { type: 'flicker', label: 'Flicker', title: 'Drops out at random, like a failing tube', speedLabel: 'Rate' },
+  { type: 'jitter', label: 'Jitter', title: 'Shakes the whole line, with the odd glitch jump', speedLabel: 'Rate' },
+  { type: 'audioWidth', label: 'Width by audio', title: 'Thickens with the bass', speedLabel: 'Response' },
+  { type: 'hueCycle', label: 'Hue cycle', title: 'Colour turns round the wheel, along the line and over time', speedLabel: 'Speed' },
+  { type: 'strobe', label: 'Strobe', title: 'Blinks on and off', speedLabel: 'Rate' },
+];
 
 // ============================================================================
 // LINES CONTENT (replaces GenerativeContent on the Layer)
@@ -369,6 +385,34 @@ export interface LinesContent {
   revealFade?: number;           // softness of the fade in and out 0-1
   revealFloor?: number;          // how bright an unlit line stays 0-1
 }
+
+/** Starting values for the newer styles (also their panel slider ranges). */
+export const LINE_STYLE2: Record<string, { label: string; defaults: Record<string, number>; params: { key: string; label: string; min: number; max: number; step: number }[] }> = {
+  neonTube: { label: 'Neon tube', defaults: { gap: 0.35, glowSize: 14, clipSpacing: 0, buzz: 0.3 }, params: [
+    { key: 'gap', label: 'Gap', min: 0.1, max: 0.8, step: 0.01 }, { key: 'glowSize', label: 'Glow', min: 1, max: 60, step: 1 },
+    { key: 'clipSpacing', label: 'Clips every', min: 0, max: 600, step: 10 }, { key: 'buzz', label: 'Buzz', min: 0, max: 1, step: 0.05 }] },
+  fiber: { label: 'Fiber optic', defaults: { sheath: 2, shimmer: 0.5, leak: 0.8 }, params: [
+    { key: 'sheath', label: 'Sheath', min: 1.2, max: 4, step: 0.1 }, { key: 'shimmer', label: 'Shimmer', min: 0, max: 1, step: 0.05 },
+    { key: 'leak', label: 'End glow', min: 0, max: 2, step: 0.05 }] },
+  comet: { label: 'Comet', defaults: { speed: 1, tail: 0.35, sparks: 0.5 }, params: [
+    { key: 'speed', label: 'Speed', min: -4, max: 4, step: 0.05 }, { key: 'tail', label: 'Tail', min: 0.02, max: 1, step: 0.01 },
+    { key: 'sparks', label: 'Sparks', min: 0, max: 1, step: 0.05 }] },
+  ribbon: { label: 'Ribbon', defaults: { twists: 3, taper: 0.3, speed: 0.5 }, params: [
+    { key: 'twists', label: 'Twists', min: 0, max: 20, step: 0.5 }, { key: 'taper', label: 'Taper', min: 0, max: 1, step: 0.05 },
+    { key: 'speed', label: 'Spin', min: -4, max: 4, step: 0.05 }] },
+  blueprint: { label: 'Blueprint', defaults: { tickSpacing: 16, tickLength: 6, scanSpeed: 1 }, params: [
+    { key: 'tickSpacing', label: 'Tick spacing', min: 4, max: 80, step: 1 }, { key: 'tickLength', label: 'Tick length', min: 2, max: 30, step: 1 },
+    { key: 'scanSpeed', label: 'Scan', min: 0, max: 4, step: 0.05 }] },
+  dataStream: { label: 'Data stream', defaults: { bitLength: 10, speed: 1, density: 0.5 }, params: [
+    { key: 'bitLength', label: 'Bit length', min: 2, max: 60, step: 1 }, { key: 'speed', label: 'Speed', min: -4, max: 4, step: 0.05 },
+    { key: 'density', label: 'Density', min: 0.05, max: 0.95, step: 0.05 }] },
+  chromatic: { label: 'Chromatic', defaults: { split: 4, speed: 1, glow: 0.4 }, params: [
+    { key: 'split', label: 'Split', min: 0, max: 30, step: 0.5 }, { key: 'speed', label: 'Breathe', min: 0, max: 4, step: 0.05 },
+    { key: 'glow', label: 'Glow', min: 0, max: 1, step: 0.05 }] },
+  chrome: { label: 'Chrome', defaults: { ripple: 0.4, speed: 0.6, tint: 0.3 }, params: [
+    { key: 'ripple', label: 'Ripple', min: 0, max: 1, step: 0.05 }, { key: 'speed', label: 'Flow', min: -4, max: 4, step: 0.05 },
+    { key: 'tint', label: 'Tint', min: 0, max: 1, step: 0.05 }] },
+};
 
 export type LinesShaderMapping = 'window' | 'stretch' | 'repeat' | 'crop';
 /** Across the line: the picture's full height fitted to the line's width, a 1:1 strip from its middle, or mirrored from the centre out. */

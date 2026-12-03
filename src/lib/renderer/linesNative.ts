@@ -13,7 +13,7 @@ export const LINES_NATIVE_SHADER_ID = 'lines/render-v3';
 // 32 lines and 2048 points keep the table at about 38 KB, inside the 64 KB a
 // uniform buffer may bind.
 export const LINES_MAX_ELEMENTS = 32;
-export const LINES_ELEMENT_VEC4S = 11;
+export const LINES_ELEMENT_VEC4S = 13;
 
 /**
  * Whether a line's corners join sharp (mitred, bevelled when very acute)
@@ -409,6 +409,16 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
     // e10: where this line starts on the joined shader path.
     data[e + 40] = pathCursor;
     data[e + 41] = rank;
+    // e11-e12: effects (flicker amount/rate, jitter amount/rate; width by
+    // audio, hue cycle speed, strobe rate/amount).
+    const fx = (type: string) => (element.effects ?? []).find((f) => f.type === type);
+    const fxAmt = (type: string) => Math.max(0, Math.min(1, finite(fx(type)?.amount, 0)));
+    const fxSpd = (type: string) => Math.max(0.1, Math.min(8, finite(fx(type)?.speed, 1)));
+    data[e + 44] = fxAmt('flicker'); data[e + 45] = fxSpd('flicker');
+    data[e + 46] = fxAmt('jitter'); data[e + 47] = fxSpd('jitter');
+    data[e + 48] = fxAmt('audioWidth') * fxSpd('audioWidth');
+    data[e + 49] = fx('hueCycle') ? fxSpd('hueCycle') * (0.25 + fxAmt('hueCycle')) : 0;
+    data[e + 50] = fx('strobe') ? fxSpd('strobe') : 0; data[e + 51] = fxAmt('strobe');
     pathCursor += Math.max(1, totalLen);
     // Bounding box (pixels), padded by stroke reach for early-out culling.
     let minX = Infinity; let minY = Infinity; let maxX = -Infinity; let maxY = -Infinity;
@@ -419,7 +429,7 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
       maxY = Math.max(maxY, (1 - point.y) * height);
     }
     const styleReach = element.stroke.type === 'neonTube' ? p[1] * 4 : element.stroke.type === 'fiber' ? strokeWidth * 8 : element.stroke.type === 'comet' ? strokeWidth * 8 : 0;
-    const reach = strokeWidth * 2 + Math.max(element.stroke.type === 'neonTube' ? 0 : p[0], 24) + styleReach + finite(content.bloom, 0) * 40 + 24
+    const reach = fxAmt('jitter') * strokeWidth * 4 + 20 * fxAmt('jitter') + strokeWidth * 2 * (1 + 2 * fxAmt('audioWidth')) + Math.max(element.stroke.type === 'neonTube' ? 0 : p[0], 24) + styleReach + finite(content.bloom, 0) * 40 + 24
       + finite(motion.amount, 0) * 80;
     // Spin/orbit/wave move the whole line — disable culling for them.
     if (motionMode === 1 || motionMode === 4 || motionMode === 5) {
@@ -477,13 +487,67 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
   data[32] = Math.max(0, (LINES_SHADER_COMBINE_LIST as readonly string[]).indexOf(String(content.shaderCombine ?? 'replace')));
   data[33] = content.shaderPath === 'joined' ? 1 : 0;
   data[34] = Math.max(1, pathCursor);
+  // Afterglow trails: how much of the last frame stays, per 60th of a second.
+  const afterglow = Math.max(0, Math.min(1, finite(content.afterglow, 0)));
+  data[35] = afterglow > 0.001 ? Math.pow(0.8 + 0.19 * Math.sqrt(afterglow), Math.max(0.25, Math.min(6, finite(options.frameDelta, 1 / 60) * 60))) : 0;
 
   const sourceId = String(options.sourceId || 'lines-native-source');
   const uniformPrefix = String(options.uniformPrefix || 'lines');
   const uniformId = `${uniformPrefix}:${sourceId.replace(/[^a-zA-Z0-9:_-]+/g, '_')}:uniform`;
+  const trails = afterglow > 0.001;
+  const tex = (name: string) => `${uniformPrefix}:${sourceId.replace(/[^a-zA-Z0-9:_-]+/g, '_')}:${name}`;
+  const frameIndex = Math.max(0, Math.round(options.frameIndex ?? 0));
+  const cur = frameIndex % 2 === 0 ? tex('trail-a') : tex('trail-b');
+  const prev = frameIndex % 2 === 0 ? tex('trail-b') : tex('trail-a');
+  const linesPass: Record<string, unknown> = {
+    name: String(options.passName || 'lines-render'),
+    shader_id: String(options.shaderId || LINES_NATIVE_SHADER_ID),
+    vertex_entry: 'vs_full',
+    fragment_entry: 'fs_lines',
+    ...(trails ? { target: 'texture', texture: tex('fresh') } : { target: 'source_frame', source_id: sourceId, include_snapshot: !!options.includeSnapshot }),
+    seq: frameIndex,
+    clear: true,
+    clear_color: [0, 0, 0, 0],
+    blend: 'replace',
+    primitive: 'triangle-list',
+    vertex_count: 3,
+    instance_count: 1,
+    bindings: [
+      { binding: 0, resource: uniformId, kind: 'uniform' },
+      // Shader Mask source: what that layer displays, or an empty frame.
+      maskLayerId
+        ? { binding: 1, kind: 'source-frame-texture', source_id: `layer-frame:${maskLayerId}`, allow_missing: true }
+        : { binding: 1, kind: 'source-frame-texture', allow_missing: true },
+      { binding: 2, kind: 'source-frame-sampler' },
+    ],
+  };
+  const renderPasses: Record<string, unknown>[] = [linesPass];
+  if (trails) {
+    // Afterglow: this frame's lines over the last trail, faded; then shown.
+    renderPasses.push({
+      name: 'lines-trail', shader_id: LINES_TRAIL_SHADER_ID, vertex_entry: 'vs_full', fragment_entry: 'fs_trail',
+      target: 'texture', texture: cur, seq: frameIndex, clear: true, clear_color: [0, 0, 0, 0], blend: 'replace',
+      primitive: 'triangle-list', vertex_count: 3, instance_count: 1,
+      bindings: [
+        { binding: 0, resource: uniformId, kind: 'uniform' },
+        { binding: 1, kind: 'graph-texture', texture: tex('fresh') },
+        { binding: 2, kind: 'graph-texture', texture: prev },
+        { binding: 3, kind: 'source-frame-sampler' },
+      ],
+    }, {
+      name: 'lines-trail-show', shader_id: LINES_TRAIL_SHADER_ID, vertex_entry: 'vs_full', fragment_entry: 'fs_show',
+      target: 'source_frame', source_id: sourceId, include_snapshot: !!options.includeSnapshot, seq: frameIndex,
+      clear: true, clear_color: [0, 0, 0, 0], blend: 'replace', primitive: 'triangle-list', vertex_count: 3, instance_count: 1,
+      bindings: [
+        { binding: 1, kind: 'graph-texture', texture: cur },
+        { binding: 3, kind: 'source-frame-sampler' },
+      ],
+    });
+  }
   return {
     state: null as null,
     config: {
+      ...(trails ? { textures: ['fresh', 'trail-a', 'trail-b'].map((n) => ({ id: tex(n), width, height, format: 'rgba16float' })) } : {}),
       buffers: [{
         id: uniformId,
         kind: 'uniform',
@@ -491,34 +555,11 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
         initial_f32: data,
       }],
       passes: [],
-      render_passes: [{
-        name: String(options.passName || 'lines-render'),
-        shader_id: String(options.shaderId || LINES_NATIVE_SHADER_ID),
-        vertex_entry: 'vs_full',
-        fragment_entry: 'fs_lines',
-        target: 'source_frame',
-        source_id: sourceId,
-        seq: Math.max(0, Math.round(options.frameIndex ?? 0)),
-        clear: true,
-        clear_color: [0, 0, 0, 0],
-        include_snapshot: !!options.includeSnapshot,
-        blend: 'replace',
-        primitive: 'triangle-list',
-        vertex_count: 3,
-        instance_count: 1,
-        bindings: [
-          { binding: 0, resource: uniformId, kind: 'uniform' },
-          // Shader Mask source: what that layer displays, or an empty frame.
-          maskLayerId
-            ? { binding: 1, kind: 'source-frame-texture', source_id: `layer-frame:${maskLayerId}`, allow_missing: true }
-            : { binding: 1, kind: 'source-frame-texture', allow_missing: true },
-          { binding: 2, kind: 'source-frame-sampler' },
-        ],
-      }],
+      render_passes: renderPasses,
       readbacks: [],
     },
     sourceId,
-    passCount: 1,
+    passCount: renderPasses.length,
   };
 }
 
@@ -542,6 +583,46 @@ export function linesShaderMaskLayerId(
   return null;
 }
 
+export const LINES_TRAIL_SHADER_ID = 'lines/trail-v1';
+export const LINES_TRAIL_WGSL = /* wgsl */`
+struct TrailHeader { h: array<vec4<f32>, 9> }
+@group(0) @binding(0) var<uniform> hdr: TrailHeader;
+@group(0) @binding(1) var fresh_tex: texture_2d<f32>;
+@group(0) @binding(2) var prev_tex: texture_2d<f32>;
+@group(0) @binding(3) var samp: sampler;
+
+struct VsOut {
+  @builtin(position) position: vec4<f32>,
+  @location(0) uv: vec2<f32>,
+}
+
+@vertex
+fn vs_full(@builtin(vertex_index) vertex_index: u32) -> VsOut {
+  var positions = array<vec2<f32>, 3>(vec2<f32>(-1.0, -3.0), vec2<f32>(-1.0, 1.0), vec2<f32>(3.0, 1.0));
+  let pos = positions[vertex_index];
+  var out: VsOut;
+  out.position = vec4<f32>(pos, 0.0, 1.0);
+  out.uv = vec2<f32>(pos.x * 0.5 + 0.5, 0.5 - pos.y * 0.5);
+  return out;
+}
+
+// This frame's lines over the last trail, which fades a little each frame.
+@fragment
+fn fs_trail(in: VsOut) -> @location(0) vec4<f32> {
+  let decay = hdr.h[8].w;
+  let now = textureSampleLevel(fresh_tex, samp, in.uv, 0.0);
+  let before = textureSampleLevel(prev_tex, samp, in.uv, 0.0) * decay;
+  // Cut the last faint tail to zero so it never sits as a stain.
+  let kept = select(before, vec4<f32>(0.0), before.a < 0.004);
+  return max(now, kept);
+}
+
+@fragment
+fn fs_show(in: VsOut) -> @location(0) vec4<f32> {
+  return clamp(textureSampleLevel(fresh_tex, samp, in.uv, 0.0), vec4<f32>(0.0), vec4<f32>(1.0));
+}
+`;
+
 export function getLinesNativeShaderSource() {
   return {
     shaderId: LINES_NATIVE_SHADER_ID,
@@ -559,6 +640,12 @@ export function buildLinesNativePrecompileCommands() {
     stage: shader.stage,
     entry: shader.entry,
     source: shader.source,
+  }, {
+    type: 'precompile_shader' as const,
+    shader_id: LINES_TRAIL_SHADER_ID,
+    stage: 'render' as const,
+    entry: 'fs_trail',
+    source: LINES_TRAIL_WGSL,
   }];
 }
 
@@ -758,6 +845,17 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
     } else if (motion_mode == 6) {
       width = width * (1.0 + bass * motion_amt * 1.2);
     }
+    // Effects (e11, e12).
+    let e11 = lines.elements[base + 11];
+    let e12 = lines.elements[base + 12];
+    if (e11.z > 0.001) {
+      // Jitter: a smooth shake, with an occasional jump.
+      let js = e11.w * t;
+      let shake = vec2<f32>(ln_value_noise1(js * 6.0 + e9.y * 30.0), ln_value_noise1(js * 6.0 + e9.y * 30.0 + 71.0)) - vec2<f32>(0.5);
+      let jump = step(0.9, ln_hash(floor(js * 4.0) + e9.y * 13.0)) * (vec2<f32>(ln_hash(floor(js * 4.0) * 1.3), ln_hash(floor(js * 4.0) * 2.1)) - vec2<f32>(0.5));
+      q = q - (shake * 2.0 + jump * 6.0) * e11.z * max(4.0, width);
+    }
+    if (e12.x > 0.001) { width = width * (1.0 + bass * e12.x * 1.5); }
     let point_start = i32(floor(e0.z + 0.5));
     let point_count = i32(floor(e0.w + 0.5));
     let closed = e6.y > 0.5;
@@ -1141,21 +1239,21 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
       let major = 1.0 - step(0.5 / 5.0, fract(best_s / (spacing * 5.0) + 0.5 / 5.0));
       let tick_len = max(2.0, e2.y) * mix(1.0, 1.8, major);
       let tick = (1.0 - smoothstep(0.4, 0.4 + aa, abs(fract(best_s / spacing + 0.5) - 0.5) * spacing)) * (1.0 - smoothstep(tick_len - aa, tick_len, d));
-      var cross = 0.0;
+      var marks = 0.0;
       for (var k = 0; k < ${LINES_MAX_POINTS}; k = k + 1) {
         if (k >= point_count) { break; }
         let r = q - lines.points[point_start + k].xy;
         let arm = width * 2.5 + 6.0;
         if (abs(r.x) < arm && abs(r.y) < arm) {
-          cross = max(cross, (1.0 - smoothstep(0.4, 0.4 + aa, min(abs(r.x), abs(r.y)))));
+          marks = max(marks, (1.0 - smoothstep(0.4, 0.4 + aa, min(abs(r.x), abs(r.y)))));
           let ring = abs(length(r) - arm * 0.45);
-          cross = max(cross, 1.0 - smoothstep(0.4, 0.4 + aa, ring));
+          marks = max(marks, 1.0 - smoothstep(0.4, 0.4 + aa, ring));
         }
       }
       let scan_s = fract(t * e2.z * 0.2) * total_len;
       let scan = exp(-pow(best_s - scan_s, 2.0) / (2.0 * 400.0)) * (1.0 - smoothstep(0.0, tick_len * 2.0, d));
       out_rgb = mix(e1.rgb, vec3<f32>(1.0), scan * 0.6);
-      out_a = clamp(e1.a * (hair + tick * 0.85 + cross * 0.9 + scan * 0.8), 0.0, 1.0);
+      out_a = clamp(e1.a * (hair + tick * 0.85 + marks * 0.9 + scan * 0.8), 0.0, 1.0);
     } else if (stroke_type == 19) {
       // data stream: bits along the line, short and long, flowing at a set rate
       let bit_len = max(2.0, e2.x);
@@ -1197,16 +1295,27 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
       out_a = e1.a * cov;
     }
 
-    // Afterglow approximation: travelling strokes leave a faint whole-path
-    // ghost (no frame-history texture exists in this single pass).
-    if (afterglow > 0.001 && (stroke_type == 7 || stroke_type == 8 || stroke_type == 9 || stroke_type == 10)) {
-      out_a = max(out_a, e1.a * cov * afterglow * 0.3);
-    }
+    // Afterglow: real trails from the previous frames (the trail passes below).
     if (motion_mode == 3) {
       let sparkle = 0.55 + 0.45 * ln_noise(vec2<f32>(best_s * 0.05, t * motion_speed * 6.0));
       out_a = out_a * mix(1.0, sparkle, motion_amt);
     } else if (motion_mode == 6) {
       out_a = clamp(out_a * (1.0 + beat * motion_amt * 0.6), 0.0, 1.0);
+    }
+    if (e11.x > 0.001) {
+      // Flicker: random drop-outs, more of them as the amount rises.
+      let tick = floor(t * e11.y * 14.0) + e9.y * 57.0;
+      let drop = step(1.0 - e11.x * 0.6, ln_hash(tick));
+      out_a = out_a * (1.0 - drop * mix(0.5, 1.0, e11.x)) * (1.0 - e11.x * 0.15 * ln_hash(tick * 1.7));
+    }
+    if (e12.y > 0.001) {
+      // Hue cycle: turn the colour round the wheel along the line and over time.
+      let k = vec3<f32>(0.57735);
+      let ang = (s_norm + t * e12.y * 0.2) * 6.28318;
+      out_rgb = clamp(out_rgb * cos(ang) + cross(k, out_rgb) * sin(ang) + k * dot(k, out_rgb) * (1.0 - cos(ang)), vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+    if (e12.z > 0.001) {
+      out_a = out_a * mix(1.0, step(0.5, fract(t * e12.z)), e12.w);
     }
     out_a = out_a * vis * e5.w * light;
     if (bloom > 0.001) {
