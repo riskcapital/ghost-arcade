@@ -410,7 +410,7 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
     data[e + 40] = pathCursor;
     data[e + 41] = rank;
     const motion2 = String(anim?.motion ?? 'draw');
-    const motionCode = motion2 === 'boomerang' ? 1 : motion2 === 'chase' ? 2 : 0;
+    const motionCode = motion2 === 'boomerang' ? 1 : motion2 === 'chase' ? 2 : motion2 === 'yoyo' ? 3 : 0;
     data[e + 42] = motionCode + 4 * Math.max(1, Math.min(32, Math.round(finite(anim?.chaseCount, 4))));
     data[e + 43] = Math.max(0.02, Math.min(0.98, finite(anim?.segment, 0.25)));
     // e11-e12: effects (flicker amount/rate, jitter amount/rate; width by
@@ -986,6 +986,27 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
         pos = ln_ease(pos, i32(floor(e4.w + 0.5)));
         let centre = mix(seg * 0.5, 1.0 - seg * 0.5, pos);
         vis = 1.0 - smoothstep(-soft, soft, abs(s_norm - centre) - seg * 0.5);
+      } else if (move_mode == 3) {
+        // Yoyo: draws on from the start, then wipes off into the end; with
+        // ping-pong it then comes back the other way. Always on the line.
+        var p = fract(raw * 0.5) * 4.0;
+        if (loop_mode == 0) { p = clamp(raw, 0.0, 1.0) * 2.0; }
+        if (loop_mode == 1 || loop_mode == 3) { p = fract(raw) * 2.0; }
+        let phase = min(3, i32(floor(p)));
+        let q = ln_ease(clamp(p - f32(phase), 0.0, 1.0), i32(floor(e4.w + 0.5)));
+        var a = 0.0;
+        var b = q;
+        if (phase == 1) { a = q; b = 1.0; }
+        if (phase == 2) { a = 1.0 - q; b = 1.0; }
+        if (phase == 3) { a = 0.0; b = 1.0 - q; }
+        if (p >= 2.0 && loop_mode != 2) { a = 1.0; b = 1.0; }
+        let ys = max(0.003, e9.z * 0.15);
+        var lo = 1.0;
+        if (a > 0.0) { lo = smoothstep(a - ys, a, s_norm); }
+        var hi = 1.0;
+        if (b < 1.0) { hi = 1.0 - smoothstep(b, b + ys, s_norm); }
+        vis = lo * hi;
+        if (b - a < 0.0005) { vis = 0.0; }
       } else if (move_mode == 2) {
         // Chase: evenly spaced pieces travelling along the line.
         let u = fract(s_norm * move_count - raw);

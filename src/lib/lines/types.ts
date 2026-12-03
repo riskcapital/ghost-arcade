@@ -265,9 +265,10 @@ export interface LineDrawAnimation {
   /**
    * How the line is revealed: 'draw' grows it from its start; 'boomerang'
    * runs a lit piece end to end and back; 'chase' runs evenly spaced pieces
-   * along it. All of them stay on the line.
+   * along it; 'yoyo' draws on, then wipes off into the far end (and, with
+   * ping-pong, comes back). All of them stay on the line.
    */
-  motion?: 'draw' | 'boomerang' | 'chase';
+  motion?: 'draw' | 'boomerang' | 'chase' | 'yoyo';
   /** Boomerang / chase: length of each lit piece, share of the line 0.02-0.98. */
   segment?: number;
   /** Chase: how many pieces 1-32. */

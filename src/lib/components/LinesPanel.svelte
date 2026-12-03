@@ -86,10 +86,11 @@
     { id: 'steps', label: 'Steps', title: 'A step sequencer on the beat: rows of lines or groups' },
   ];
   const STEP_ACTION_LABELS = ['Off', 'Draw on', 'Flash', 'Draw off'];
-  const DRAW_MOTIONS: { id: 'draw' | 'boomerang' | 'chase'; label: string; title: string }[] = [
+  const DRAW_MOTIONS: { id: 'draw' | 'boomerang' | 'chase' | 'yoyo'; label: string; title: string }[] = [
     { id: 'draw', label: 'Draw on', title: 'The line grows from its start (Trail makes it a moving stroke)' },
     { id: 'boomerang', label: 'Boomerang', title: 'A lit piece runs from end to end and back' },
     { id: 'chase', label: 'Chase', title: 'Evenly spaced pieces run along the line' },
+    { id: 'yoyo', label: 'Yoyo', title: 'Draws on, then wipes off into the far end; Ping-pong brings it back' },
   ];
   function setSeq(updates: Partial<LinesSequence>) {
     updateContent({ sequence: normalizeLinesSequence({ ...seq, ...updates }) });
@@ -1050,7 +1051,7 @@
                 {/each}
               </div>
             </div>
-            {#if (animEl.drawAnimation.motion ?? 'draw') !== 'draw'}
+            {#if animEl.drawAnimation.motion === 'boomerang' || animEl.drawAnimation.motion === 'chase'}
               <div class="slider-col">
                 <div class="sc">
                   <label>Piece length <b>{Math.round((animEl.drawAnimation.segment ?? 0.25) * 100)}%</b></label>

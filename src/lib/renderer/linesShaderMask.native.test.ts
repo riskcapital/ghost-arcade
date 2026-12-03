@@ -295,6 +295,24 @@ describe('Lines Shader Mask', () => {
       const runs = boomed.reduce((n: number, v, i) => n + (v && !boomed[i - 1] ? 1 : 0), 0);
       expect(runs, `boomerang pieces ${boomed.join('')}`).toBe(1);
       expect(boomed.filter(Boolean).length / 60).toBeLessThan(0.3);
+      // Yoyo (ping-pong, 8 s cycle at speed 1): grows from the start, then
+      // wipes off into the end, then comes back from the end.
+      const yo = hline('y', 0.5);
+      yo.drawAnimation = { ...yo.drawAnimation, enabled: true, motion: 'yoyo', loopMode: 'pingpong', drawSpeed: 1, easing: 'linear', headFeather: 0 };
+      const yoAt = async (t: number) => along(await render({ ...createDefaultLinesContent(), elements: [yo] }, t), 0.5).map((a) => (a > 128 ? 1 : 0));
+      const share = (v: number[], from: number, to: number) => v.slice(from, to).filter(Boolean).length / (to - from);
+      const grow = await yoAt(1);
+      expect(share(grow, 0, 20), `yoyo grows from the start ${grow.join('')}`).toBeGreaterThan(0.9);
+      expect(share(grow, 40, 60), `yoyo not yet at the end ${grow.join('')}`).toBeLessThan(0.1);
+      const wipe = await yoAt(3);
+      expect(share(wipe, 0, 20), `yoyo wiped off the start ${wipe.join('')}`).toBeLessThan(0.1);
+      expect(share(wipe, 40, 60), `yoyo still lit at the end ${wipe.join('')}`).toBeGreaterThan(0.9);
+      const back = await yoAt(5);
+      expect(share(back, 0, 20), `yoyo returns from the end ${back.join('')}`).toBeLessThan(0.1);
+      expect(share(back, 40, 60), `yoyo returns from the end ${back.join('')}`).toBeGreaterThan(0.9);
+      const home = await yoAt(7);
+      expect(share(home, 0, 20), `yoyo shrinks home ${home.join('')}`).toBeGreaterThan(0.9);
+      expect(share(home, 40, 60), `yoyo shrinks home ${home.join('')}`).toBeLessThan(0.1);
     } finally {
       await rpc.close();
     }
