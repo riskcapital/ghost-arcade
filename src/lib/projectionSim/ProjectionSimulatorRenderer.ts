@@ -508,6 +508,8 @@ export class ProjectionSimulatorRenderer {
   private uniformMapDepthSlots = new Array(MAX_PROJECTORS).fill(0);
   private uniformMapSelf = new Array(MAX_PROJECTORS).fill(1);
   private projectorShadowStrength = 1;
+  /** projectorDepthHash of the scene last rendered (recomputed only when the scene changes). */
+  private sceneDepthHash = '';
   private selected: ProjectionSimSelection = null;
   private selectedTargets: NonNullable<ProjectionSimSelection>[] = [];
   private attachedSelection: ProjectionSimSelection | '__multi__' = null;
@@ -1028,6 +1030,7 @@ export class ProjectionSimulatorRenderer {
       && outputSlices === this.lastRenderedSlices
       && now - this.lastRenderAt < 500;
     if (idle) return;
+    const sceneChanged = sceneState !== this.lastRenderedScene;
     if (contentChanged
       || sceneState !== this.lastRenderedScene
       || outputSlices !== this.lastRenderedSlices
@@ -1039,18 +1042,22 @@ export class ProjectionSimulatorRenderer {
     this.lastRenderedScene = sceneState;
     this.lastRenderedSlices = outputSlices;
 
-    const hash = objectStructureHash(sceneState);
-    const appearance = objectAppearanceHash(sceneState);
-    if (hash !== this.lastHash) {
-      this.lastHash = hash;
-      this.lastAppearanceHash = appearance;
-      this.rebuild(sceneState);
-    } else if (appearance !== this.lastAppearanceHash) {
-      this.lastAppearanceHash = appearance;
-      this.applyAppearance(sceneState);
+    // The scene's hashes only change with the scene; a new video frame alone
+    // reuses them (they stringify the whole scene).
+    if (sceneChanged || !this.lastHash) {
+      const hash = objectStructureHash(sceneState);
+      const appearance = objectAppearanceHash(sceneState);
+      if (hash !== this.lastHash) {
+        this.lastHash = hash;
+        this.lastAppearanceHash = appearance;
+        this.rebuild(sceneState);
+      } else if (appearance !== this.lastAppearanceHash) {
+        this.lastAppearanceHash = appearance;
+        this.applyAppearance(sceneState);
+      }
+      this.sceneDepthHash = projectorDepthHash(sceneState);
     }
-
-    const depthHash = projectorDepthHash(sceneState);
+    const depthHash = this.sceneDepthHash;
     this.syncCamera(sceneState);
     this.syncTransforms(sceneState);
     this.refreshSelectionAttachment();
@@ -1853,9 +1860,13 @@ export class ProjectionSimulatorRenderer {
 
   private syncProjectorLights(sceneState: ProjectionSimScene): void {
     const liveIds = new Set<string>();
-    const active = this.projectorShadowStrength > 0
-      ? sceneState.projectors.filter((p) => p.enabled).slice(0, MAX_PROJECTORS)
-      : [];
+    // No white stand-in lights: a projector lights the room only with the
+    // picture it throws (the projection pass, with its own occlusion), so a
+    // black frame leaves the model dark as it would be in the room. The old
+    // spotlights flooded the model white whatever was playing and cost a
+    // shadow pass each.
+    void sceneState;
+    const active: ProjectionSimProjector[] = [];
 
     for (const projector of active) {
       liveIds.add(projector.id);
