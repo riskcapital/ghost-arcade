@@ -2649,6 +2649,32 @@
           </div>
         </div>
 
+        <!-- How the four corners pin the picture: stretched, or in perspective
+             (a flat wall seen at an angle: straight lines stay straight). -->
+        {#if layer.warpMode !== 'mesh'}
+          <div class="property-row">
+            <label>Corners</label>
+            <div class="warp-mode-buttons">
+              <button
+                class="warp-mode-btn"
+                class:active={layer.cornerPerspective !== true}
+                title="Stretch the picture between the corners (bilinear): even spacing along each edge"
+                onclick={() => project.updateLayer(layer.id, { cornerPerspective: false })}
+              >
+                Stretch
+              </button>
+              <button
+                class="warp-mode-btn"
+                class:active={layer.cornerPerspective === true}
+                title="Perspective: the picture lies on a flat surface seen at an angle, so straight lines stay straight and the far side gets smaller"
+                onclick={() => project.updateLayer(layer.id, { cornerPerspective: true })}
+              >
+                Perspective
+              </button>
+            </div>
+          </div>
+        {/if}
+
         <!-- Mesh Grid Size (only show when in mesh mode) -->
         {#if layer.warpMode === 'mesh' && layer.meshGrid}
           <div class="property-row">

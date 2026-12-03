@@ -7,7 +7,7 @@
   import type { Point2D, BezierPoint } from '../types';
   import { onDestroy } from 'svelte';
   import { layerOutlineMeshGrid } from '../utils/meshWarp';
-  import { canvasToLayerUv, layerUvToCanvas } from '../utils/layerQuad';
+  import { canvasToLayerUv, layerUsesPerspective, layerUvToCanvas } from '../utils/layerQuad';
   import { advanceDragTravel, beginDragTravel, dragTravelNormalized, type DragTravel } from '../utils/mappingSnap';
   import { clearMappingPointSelection, mappingPointSelection, selectMappingPoint } from '../stores/mappingPointSelection';
 
@@ -81,17 +81,19 @@
   // Custom Shape, not the shape, so the handles go through the corners only
   // (layerOutlineMeshGrid gives no mesh here).
   $: renderMesh = $selectedLayer ? layerOutlineMeshGrid($selectedLayer) : null;
+  /* A Perspective layer's corners pin it with the homography the core draws. */
+  $: perspective = layerUsesPerspective($selectedLayer);
 
   let toPixel: (point: Point2D) => { x: number; y: number };
   $: toPixel = (point: Point2D): { x: number; y: number } => {
-    const c = layerUvToCanvas(corners, renderMesh, point);
+    const c = layerUvToCanvas(corners, renderMesh, point, perspective);
     return { x: c.x * containerWidth, y: (1 - c.y) * containerHeight };
   };
 
   // Pixel → layer UV: back through the corner pin, then the mesh.
   function toNormalized(px: number, py: number): Point2D {
     const canvas = { x: px / containerWidth, y: 1 - py / containerHeight };
-    return canvasToLayerUv(corners, renderMesh, canvas) ?? canvas;
+    return canvasToLayerUv(corners, renderMesh, canvas, perspective) ?? canvas;
   }
 
   // Distance from point to line segment
@@ -383,7 +385,7 @@
       cpIn: pt.cpIn ? { ...pt.cpIn } : undefined,
       cpOut: pt.cpOut ? { ...pt.cpOut } : undefined,
     };
-    dragStartCanvas = layerUvToCanvas(corners, renderMesh, at);
+    dragStartCanvas = layerUvToCanvas(corners, renderMesh, at, perspective);
     dragTravel = beginDragTravel(clientX, clientY);
   }
 
@@ -407,7 +409,7 @@
     const norm = canvasToLayerUv(corners, renderMesh, {
       x: dragStartCanvas.x + travel.x,
       y: dragStartCanvas.y + travel.y,
-    });
+    }, perspective);
     if (!norm) return;
     const start = dragStartPoint;
 

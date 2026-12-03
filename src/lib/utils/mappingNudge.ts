@@ -1,5 +1,5 @@
 import type { BezierPoint, Layer, MaskShape, MeshPointTangents, Point2D, WarpCorners } from '../types';
-import { layerUvToCanvas, canvasToLayerUv, quadInverse, quadPoint } from './layerQuad';
+import { layerUvToCanvas, canvasToLayerUv, layerUsesPerspective, quadInverse, quadPoint } from './layerQuad';
 import {
   layerOutlineMeshGrid,
   meshTangentSides,
@@ -243,7 +243,8 @@ export function nudgeMappingPoint(
       const mesh = layerOutlineMeshGrid({ warpMode: layer.warpMode ?? 'corners', meshGrid: layer.meshGrid ?? null, layerShape: shape });
       const from = ref.handle ? point[ref.handle] : point;
       if (!from) return null;
-      const to = canvasToLayerUv(layer.corners, mesh, add(layerUvToCanvas(layer.corners, mesh, from), offset));
+      const persp = layerUsesPerspective(layer);
+      const to = canvasToLayerUv(layer.corners, mesh, add(layerUvToCanvas(layer.corners, mesh, from, persp), offset), persp);
       if (!to) return null;
       const moved = ref.handle ? moveBezierHandle(point, ref.handle, to, unlink) : moveBezierAnchor(point, to);
       return {
@@ -259,7 +260,7 @@ export function nudgeMappingPoint(
       const shape = layer.layerShape;
       const p = shape?.controlPoints?.[ref.index];
       if (!shape?.controlPoints || !p) return null;
-      const next = dragQuadPoint(layer.corners, p, offset);
+      const next = dragQuadPoint(layer.corners, p, offset, layerUsesPerspective(layer));
       if (!next) return null;
       return { layerShape: { ...shape, controlPoints: shape.controlPoints.map((q, i) => (i === ref.index ? next : q)) } };
     }

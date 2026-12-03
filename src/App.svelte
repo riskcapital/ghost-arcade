@@ -592,6 +592,7 @@
   import { arrowDirection, classifyKeyTarget, planMappingArrowKey } from './lib/utils/mappingNudge';
   import { advanceDragTravel, beginDragTravel, dragTravelNormalized, type DragTravel } from './lib/utils/mappingSnap';
   import { dragCanvasPoint, dragQuadPoint, moveBezierAnchor, moveBezierHandle } from './lib/utils/warpDrag';
+  import { layerUsesPerspective } from './lib/utils/layerQuad';
   import { guardAltRelease, noteAltArrow } from './lib/utils/altArrowGuard';
   import { paintMaskLayerId } from './lib/stores/paintMaskTool';
   import PaintMaskOverlay from './lib/components/PaintMaskOverlay.svelte';
@@ -3256,7 +3257,7 @@
     const travel = pointTravelTo(e);
     const corners = $selectedLayer.corners;
     const next = corners
-      ? dragQuadPoint(corners, shapeControlDragStart, travel)
+      ? dragQuadPoint(corners, shapeControlDragStart, travel, layerUsesPerspective($selectedLayer))
       : dragCanvasPoint(shapeControlDragStart, travel);
     if (next) project.setShapeControlPoint($selectedLayer.id, draggingShapeControlPointIndex, next);
   }

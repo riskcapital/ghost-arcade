@@ -20,6 +20,7 @@
  */
 
 import type { Layer, PaintMaskConfig, PaintMaskStroke, Point2D, WarpCorners } from '../types';
+import { layerUsesPerspective, quadInverse } from './layerQuad';
 import { invertLayerMesh, layerRenderMeshGrid } from './meshWarp';
 
 /** Encoded point range (matches POINT_RANGE_* in paint_mask.rs). */
@@ -168,7 +169,7 @@ export function inverseCornerQuad(p: Point2D, c: WarpCorners): Point2D | null {
   return Number.isFinite(u) && Number.isFinite(v) ? { x: u, y: v } : null;
 }
 
-type ContentGeometry = Pick<Layer, 'corners' | 'warpMode' | 'meshGrid'>;
+type ContentGeometry = Pick<Layer, 'corners' | 'warpMode' | 'meshGrid'> & Partial<Pick<Layer, 'cornerPerspective'>>;
 
 /**
  * Editor canvas point (0..1, y UP, the layer-corner convention) -> the
@@ -178,7 +179,9 @@ type ContentGeometry = Pick<Layer, 'corners' | 'warpMode' | 'meshGrid'>;
  */
 export function canvasToLayerContent(layer: ContentGeometry, canvas: Point2D): Point2D | null {
   if (!layer.corners) return null;
-  const local = inverseCornerQuad(canvas, layer.corners);
+  /* A Perspective layer is pinned by the homography the core draws it with. */
+  const persp = layerUsesPerspective(layer) ? quadInverse(layer.corners, canvas, undefined, true) : null;
+  const local = persp ? { x: persp.x, y: 1 - persp.y } : inverseCornerQuad(canvas, layer.corners);
   if (!local) return null;
   const grid = layerRenderMeshGrid(layer);
   if (grid && grid.rows >= 2 && grid.cols >= 2) {

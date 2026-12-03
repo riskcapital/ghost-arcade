@@ -32,6 +32,7 @@ export const MAP_SURFACE_GEOMETRY_KEYS = [
   'flipV',
   'warpMode',
   'corners',
+  'cornerPerspective',
   'meshGrid',
   'mask',
   'paintMask',
