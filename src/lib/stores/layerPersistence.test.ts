@@ -317,6 +317,7 @@ const RUNTIME_ONLY_LAYER_FIELDS = new Set([
   '_showOpacityMul',     // show layer tracks, set on the scene copies
   '_showParams',
   '_showClipId',
+  '_textClip',           // a Timeline text clip's clock, on the scene copies
   '_interactiveLiveParams', // Auto on an Interactive scene, set by the frame sync on its copy
   '_xfadeFrame',         // crossfader-driven values, tagged on the scene copies
   '_compFadeFrame',      // composition crossfade side, tagged on the scene copies
