@@ -232,6 +232,12 @@ const LED_FRAGMENT = `
     return mix(higher, lower, vec3(cutoff));
   }
 
+  // A texture marked sRGB is decoded by the GPU when sampled; decoding it
+  // again here crushed every midtone (x^2.2 twice). Only pictures held as
+  // sRGB values in a linear texture are decoded in the shader.
+  uniform float uDecodeSrgb;
+  vec3 decodeSource(vec3 c) { return uDecodeSrgb > 0.5 ? sRGBToLinear(c) : c; }
+
   void main() {
     if (uHasTexture < 0.5) {
       vec3 col = fallbackPattern(vUv);
@@ -245,7 +251,7 @@ const LED_FRAGMENT = `
     // corners), so it applies directly to vUv.
     if (uUnifiedCrop > 0.5) {
       vec2 srcUv = uCropRegion.xy + uCropRegion.zw * vUv;
-      vec3 sampled = sRGBToLinear(texture2D(uTexture, srcUv).rgb);
+      vec3 sampled = decodeSource(texture2D(uTexture, srcUv).rgb);
       vec3 lit = sampled * uStageTint * uBrightness;
       lit = applyEdgeEffect(lit, vUv);
       gl_FragColor = vec4(lit, 1.0);
@@ -254,7 +260,7 @@ const LED_FRAGMENT = `
     float panelMask;
     vec3 fit = applyDisplayFit(vUv, panelMask);
     vec2 srcUv = fit.xy;
-    vec3 sampled = sRGBToLinear(texture2D(uTexture, srcUv).rgb);
+    vec3 sampled = decodeSource(texture2D(uTexture, srcUv).rgb);
     vec3 lit = sampled * uStageTint * uBrightness * panelMask;
     lit = applyEdgeEffect(lit, vUv);
     gl_FragColor = vec4(lit, 1.0);
@@ -616,6 +622,7 @@ function ledMaterialUniforms(): Record<string, THREE.IUniform> {
     uPanelSize:    { value: new THREE.Vector2(1, 1) },
     uUnifiedCrop:  { value: 0 },
     uCropRegion:   { value: new THREE.Vector4(0, 0, 1, 1) },
+    uDecodeSrgb:   { value: 1 },
   };
 }
 
@@ -735,6 +742,7 @@ export class Stage3DRenderer {
   private bloomPass: UnrealBloomPass | null = null;
   private renderPass: RenderPass | null = null;
   private outputPass: OutputPass | null = null;
+  private composerSize = '';
   private pmrem: THREE.PMREMGenerator | null = null;
   private envTexture: THREE.Texture | null = null;
   private renderer: THREE.WebGLRenderer | null = null;
@@ -1279,6 +1287,7 @@ export class Stage3DRenderer {
       if (!texture) texture = textureForLayer(layer, masterTexture);
 
       u.uTexture.value = texture ?? this.fallbackTexture;
+      u.uDecodeSrgb.value = (u.uTexture.value as THREE.Texture | null)?.colorSpace === THREE.SRGBColorSpace ? 0 : 1;
       u.uHasTexture.value = texture ? 1 : 0;
       u.uUnifiedCrop.value = useUnifiedCrop ? 1 : 0;
       const finish = override.finish ?? 'led';
@@ -1293,7 +1302,7 @@ export class Stage3DRenderer {
       const fxBrightness = stageFx.brightness;
       const stageTint = u.uStageTint.value as THREE.Color;
       if (stageFx.color) {
-        stageTint.set(stageFx.color).convertSRGBToLinear();
+        stageTint.set(stageFx.color);
       } else {
         stageTint.setRGB(1, 1, 1);
       }
@@ -1663,6 +1672,7 @@ export class Stage3DRenderer {
     this.renderer = renderer;
     this.composerFailed = false;
     this.downsampleFailed = false;
+    this.composerSize = '';
     // LinearToneMapping is just `color *= toneMappingExposure` inside
     // every built-in material's fragment shader. No filmic S-curve, no
     // gamma. At exposure 1.0 it's indistinguishable from NoToneMapping,
@@ -1670,12 +1680,18 @@ export class Stage3DRenderer {
     // (which sets toneMapped:false) doesn't see. The LED applies the
     // same exposure factor manually in its uBrightness, so screens and
     // scenery scale together.
-    renderer.toneMapping = THREE.LinearToneMapping;
+    // AgX: bright fixtures, beams and lasers roll off instead of clipping flat
+    // white. LED screens are not tone mapped (toneMapped: false), so the
+    // picture on them keeps its exact colours.
+    renderer.toneMapping = THREE.AgXToneMapping;
     renderer.toneMappingExposure = 1.0;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
-    this.composer = new EffectComposer(renderer);
+    // One colour pipeline for every frame (bloom or not) into a 4x multisampled
+    // half-float target: trusses, rails and lasers no longer shimmer.
+    const msaa = new THREE.WebGLRenderTarget(this.canvas.width || 1920, this.canvas.height || 1080, { type: THREE.HalfFloatType, samples: 4 });
+    this.composer = new EffectComposer(renderer, msaa);
     this.renderPass = new RenderPass(this.scene, this.camera);
     this.composer.addPass(this.renderPass);
     // Bloom kept available but defaults to 0; venues opt in via
@@ -1733,7 +1749,8 @@ export class Stage3DRenderer {
 
   private renderScene(renderer: THREE.WebGLRenderer, width: number, height: number): void {
     const bloomActive = (this.bloomPass?.strength ?? 0) > 0.001;
-    const useComposer = !!this.composer && bloomActive && !this.composerFailed;
+    if (this.bloomPass) this.bloomPass.enabled = bloomActive;
+    const useComposer = !!this.composer && !this.composerFailed;
     this.lastSceneTarget = null;
     if (!useComposer) {
       this.renderSceneDirect(renderer, width, height);
@@ -1742,8 +1759,11 @@ export class Stage3DRenderer {
       return;
     }
     try {
-      this.composer!.setSize(width, height);
-      this.bloomPass?.setSize(width, height);
+      if (this.composerSize !== `${width}x${height}`) {
+        // EffectComposer.setSize sizes every pass, bloom included.
+        this.composer!.setSize(width, height);
+        this.composerSize = `${width}x${height}`;
+      }
       this.prepareFinalRender(renderer, width, height);
       // The scene pass draws into the read buffer and bloom adds onto it in
       // place; the output pass then copies it to the screen.
