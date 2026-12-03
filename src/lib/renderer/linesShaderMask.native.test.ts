@@ -14,7 +14,7 @@ import {
   type LineElement,
   type LinesContent,
 } from '../lines/types';
-import { LINES_NATIVE_SHADER_ID, LINES_NATIVE_WGSL, buildLinesNativeComputeGraph, linesShaderMaskLayerId } from './linesNative';
+import { LINES_NATIVE_SHADER_ID, LINES_NATIVE_WGSL, LINES_TRAIL_SHADER_ID, LINES_TRAIL_WGSL, buildLinesNativeComputeGraph, linesShaderMaskLayerId } from './linesNative';
 
 const PROBE_SHADER_ID = 'lines-mask-test/probe';
 const W = 320;
@@ -179,6 +179,140 @@ describe('Lines Shader Mask', () => {
       // A mask layer that is not there draws nothing rather than failing.
       const missing = await render(content(true), 'no-such-layer');
       expect(at(missing, 0.5, 0.25)[3]).toBeLessThan(10);
+
+      // Shader on line, Stretch: the picture lies along a vertical line, so
+      // its top/bottom split runs across the line's width (one side red, the
+      // other blue) the same at every height, where Window shows red above
+      // and blue below.
+      const vline = hline('v', 0.5);
+      vline.shape = createDefaultPointClickLine([{ x: 0.5, y: 0.05 }, { x: 0.5, y: 0.95 }]);
+      const along = (mapping: LinesContent['shaderMapping']): LinesContent => ({
+        ...createDefaultLinesContent(), elements: [vline], sharedShaderMode: true, sharedShaderSourceId: 'x', shaderMapping: mapping,
+      });
+      const dx = 3 / W;
+      const win = await render(along('window'), maskLayer);
+      const wl = at(win, 0.5 - dx, 0.25), wr = at(win, 0.5 + dx, 0.25), wb = at(win, 0.5 - dx, 0.75);
+      expect(wl[0] > 200 && wr[0] > 200, `window top ${wl} ${wr}`).toBe(true);
+      expect(wb[2], `window bottom ${wb}`).toBeGreaterThan(200);
+      const st = await render(along('stretch'), maskLayer);
+      const sides = [at(st, 0.5 - dx, 0.25), at(st, 0.5 + dx, 0.25), at(st, 0.5 - dx, 0.75), at(st, 0.5 + dx, 0.75)];
+      const red = (c: number[]) => c[0] > 200 && c[2] < 40;
+      const blue = (c: number[]) => c[2] > 200 && c[0] < 40;
+      // Left and right differ, and each side keeps its colour along the line.
+      expect(red(sides[0]) !== red(sides[1]), `stretch sides ${JSON.stringify(sides)}`).toBe(true);
+      expect(red(sides[0]) === red(sides[2]) && blue(sides[1]) === blue(sides[3]), `stretch along ${JSON.stringify(sides)}`).toBe(true);
+      // Mask only: no glow outside the line's solid width.
+      const glowLine = hline('g', 0.5);
+      glowLine.stroke = { type: 'glow', color: [1, 1, 1, 1], width: 8, glowSize: 30, glowIntensity: 1, pulseSpeed: 0 } as LineElement['stroke'];
+      const glowContent = (combine: LinesContent['shaderCombine']): LinesContent => ({
+        ...createDefaultLinesContent(), elements: [glowLine], sharedShaderMode: true, sharedShaderSourceId: 'x', shaderMapping: 'stretch', shaderCombine: combine,
+      });
+      const off = 14 / H;
+      const withGlow = await render(glowContent('replace'), maskLayer);
+      const maskOnly = await render(glowContent('mask'), maskLayer);
+      expect(at(withGlow, 0.5, 0.5 + off)[3], 'glow reaches past the line').toBeGreaterThan(10);
+      expect(at(maskOnly, 0.5, 0.5 + off)[3], 'mask only stops at the line').toBeLessThan(5);
+    } finally {
+      await rpc.close();
+    }
+  }, 60000);
+
+  itIfCore('afterglow leaves a fading trail; strobe and jitter act per line', async () => {
+    const rpc = createRpc();
+    let frame = 0;
+    try {
+      await rpc.send('start', { config: { backend: gpuTestPlatform.rendererBackend, width: W, height: H, target_fps: 30 } }, 12000);
+      await rpc.send('submit_commands', { commands: [
+        { type: 'precompile_shader', shader_id: LINES_NATIVE_SHADER_ID, stage: 'render', entry: 'fs_lines', source: LINES_NATIVE_WGSL },
+        { type: 'precompile_shader', shader_id: LINES_TRAIL_SHADER_ID, stage: 'render', entry: 'fs_trail', source: LINES_TRAIL_WGSL },
+        { type: 'precompile_shader', shader_id: PROBE_SHADER_ID, stage: 'compute', entry: 'cs_probe', source: PROBE_WGSL },
+      ] }, 15000);
+      const sourceId = 'lines-trail-test';
+      const render = async (content: LinesContent, time = 1): Promise<Uint8Array> => {
+        frame += 1;
+        const graph = buildLinesNativeComputeGraph({ sourceId, content, width: W, height: H, time, frameDelta: 1 / 60, frameIndex: frame });
+        await rpc.send('compute_graph', graph.config as Record<string, unknown>, 15000);
+        const pixels = W * H;
+        const out = 'lines-trail-test:probe';
+        const result = await rpc.send('compute_graph', {
+          buffers: [{ id: out, kind: 'storage', byte_length: pixels * 4 }, { id: `${out}:u`, kind: 'uniform', byte_length: 16, initial_u32: [W, H, pixels, 0] }],
+          passes: [{ name: 'lines-trail-probe', shader_id: PROBE_SHADER_ID, entry: 'cs_probe', dispatch: [Math.ceil(pixels / 64), 1, 1],
+            bindings: [{ binding: 0, resource: out, kind: 'storage' }, { binding: 1, resource: `${out}:u`, kind: 'uniform' },
+              { binding: 2, kind: 'source-frame-texture', source_id: sourceId }, { binding: 3, kind: 'source-frame-sampler' }] }],
+          readbacks: [{ id: out, include_bytes: true }],
+        }, 10000);
+        return new Uint8Array(Buffer.from(result.readbacks[out].bytes_b64, 'base64'));
+      };
+      const at = (px: Uint8Array, xn: number, yn: number) => {
+        const i = (Math.floor(yn * H) * W + Math.floor(xn * W)) * 4;
+        return [px[i], px[i + 1], px[i + 2], px[i + 3]];
+      };
+      const content = (y: number, afterglow: number, effects?: LineElement['effects']): LinesContent => {
+        const el = hline('t', y);
+        if (effects) el.effects = effects;
+        return { ...createDefaultLinesContent(), elements: [el], afterglow };
+      };
+      // Readback rows run top-down; line y runs bottom-up (row = 1 - y).
+      // Trails: the line moves from y 0.25 to 0.75; its old place still glows, then fades.
+      await render(content(0.25, 0.9));
+      const moved = await render(content(0.75, 0.9));
+      const ghost = at(moved, 0.5, 0.75)[3];
+      expect(ghost, 'trail left behind').toBeGreaterThan(60);
+      expect(at(moved, 0.5, 0.25)[3], 'line at its new place').toBeGreaterThan(200);
+      let later = moved;
+      for (let k = 0; k < 120; k++) later = await render(content(0.75, 0.9));
+      expect(at(later, 0.5, 0.75)[3], 'trail fades out').toBeLessThan(ghost / 3);
+      expect(at(later, 0.5, 0.25)[3], 'the line itself stays').toBeGreaterThan(200);
+      // No afterglow: no trail, and the line sits where it does with trails.
+      await render(content(0.25, 0));
+      const clean = await render(content(0.75, 0));
+      expect(at(clean, 0.5, 0.75)[3]).toBeLessThan(5);
+      expect(at(clean, 0.5, 0.25)[3]).toBe(at(moved, 0.5, 0.25)[3]);
+
+      // Strobe (rate 1, full): on in the first half second, off in the second.
+      const strobe = [{ type: 'strobe' as const, amount: 1, speed: 1 }];
+      expect(at(await render(content(0.5, 0, strobe), 10.25), 0.5, 0.5)[3]).toBeLessThan(5);
+      expect(at(await render(content(0.5, 0, strobe), 10.75), 0.5, 0.5)[3]).toBeGreaterThan(200);
+      // Glitch cuts pieces out of the line but never moves it.
+      const along = (px: Uint8Array, row: number) => Array.from({ length: 60 }, (_, k) => at(px, 0.07 + 0.86 * (k / 59), row)[3]);
+      const glitched = await render(content(0.5, 0, [{ type: 'jitter' as const, amount: 1, speed: 2 }]), 1.37);
+      const cutCount = along(glitched, 0.5).filter((a) => a < 5).length;
+      expect(cutCount, 'glitch cuts some pieces').toBeGreaterThan(0);
+      expect(cutCount, 'glitch keeps most of the line').toBeLessThan(45);
+      expect(Math.max(...along(glitched, 0.45), ...along(glitched, 0.55)), 'nothing off the line').toBeLessThan(5);
+
+      // Chase: four pieces, a quarter of the line each.
+      const chase = hline('c', 0.5);
+      chase.drawAnimation = { ...chase.drawAnimation, enabled: true, motion: 'chase', chaseCount: 4, segment: 0.25 };
+      const chased = await render({ ...createDefaultLinesContent(), elements: [chase] }, 2.1);
+      const litShare = along(chased, 0.5).filter((a) => a > 128).length / 60;
+      expect(litShare, `chase lit share ${litShare}`).toBeGreaterThan(0.15);
+      expect(litShare, `chase lit share ${litShare}`).toBeLessThan(0.4);
+      // Boomerang: one piece, about a fifth of the line.
+      const boom = hline('b', 0.5);
+      boom.drawAnimation = { ...boom.drawAnimation, enabled: true, motion: 'boomerang', segment: 0.2 };
+      const boomed = along(await render({ ...createDefaultLinesContent(), elements: [boom] }, 2.6), 0.5).map((a) => (a > 128 ? 1 : 0));
+      const runs = boomed.reduce((n: number, v, i) => n + (v && !boomed[i - 1] ? 1 : 0), 0);
+      expect(runs, `boomerang pieces ${boomed.join('')}`).toBe(1);
+      expect(boomed.filter(Boolean).length / 60).toBeLessThan(0.3);
+      // Yoyo (ping-pong, 8 s cycle at speed 1): grows from the start, then
+      // wipes off into the end, then comes back from the end.
+      const yo = hline('y', 0.5);
+      yo.drawAnimation = { ...yo.drawAnimation, enabled: true, motion: 'yoyo', loopMode: 'pingpong', drawSpeed: 1, easing: 'linear', headFeather: 0 };
+      const yoAt = async (t: number) => along(await render({ ...createDefaultLinesContent(), elements: [yo] }, t), 0.5).map((a) => (a > 128 ? 1 : 0));
+      const share = (v: number[], from: number, to: number) => v.slice(from, to).filter(Boolean).length / (to - from);
+      const grow = await yoAt(1);
+      expect(share(grow, 0, 20), `yoyo grows from the start ${grow.join('')}`).toBeGreaterThan(0.9);
+      expect(share(grow, 40, 60), `yoyo not yet at the end ${grow.join('')}`).toBeLessThan(0.1);
+      const wipe = await yoAt(3);
+      expect(share(wipe, 0, 20), `yoyo wiped off the start ${wipe.join('')}`).toBeLessThan(0.1);
+      expect(share(wipe, 40, 60), `yoyo still lit at the end ${wipe.join('')}`).toBeGreaterThan(0.9);
+      const back = await yoAt(5);
+      expect(share(back, 0, 20), `yoyo returns from the end ${back.join('')}`).toBeLessThan(0.1);
+      expect(share(back, 40, 60), `yoyo returns from the end ${back.join('')}`).toBeGreaterThan(0.9);
+      const home = await yoAt(7);
+      expect(share(home, 0, 20), `yoyo shrinks home ${home.join('')}`).toBeGreaterThan(0.9);
+      expect(share(home, 40, 60), `yoyo shrinks home ${home.join('')}`).toBeLessThan(0.1);
     } finally {
       await rpc.close();
     }

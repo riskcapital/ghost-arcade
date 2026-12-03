@@ -56,7 +56,16 @@ export type LineStrokeType =
   | 'rainbow'
   // Projection mapping specials
   | 'laser'        // Clean bright projection line
-  | 'pipe';        // 3D cylindrical tube illusion for PVC pipe mapping
+  | 'pipe'         // 3D cylindrical tube illusion for PVC pipe mapping
+  // Line styles 2
+  | 'neonTube'     // Two glass rails with a dark gap and mounting clips
+  | 'fiber'        // White-hot filament in a glass sheath, light leaking at the ends
+  | 'comet'        // A head running along the line, fading tail, sparks
+  | 'ribbon'       // A flat band twisting along the line
+  | 'blueprint'    // Hairline with ruler ticks and corner crosshairs
+  | 'dataStream'   // Bits flowing along the line
+  | 'chromatic'    // Red, green and blue split side by side
+  | 'chrome';      // Mirrored tube reflecting a glowing horizon
 
 // ── Existing stroke interfaces (from drawing/types.ts) ──
 
@@ -199,6 +208,16 @@ export interface PipeStroke {
   roughness: number;         // Surface roughness 0-1
 }
 
+type Rgba = [number, number, number, number];
+export interface NeonTubeStroke { type: 'neonTube'; color: Rgba; width: number; gap: number; glowSize: number; clipSpacing: number; buzz: number }
+export interface FiberStroke { type: 'fiber'; color: Rgba; width: number; sheath: number; shimmer: number; leak: number }
+export interface CometStroke { type: 'comet'; color: Rgba; width: number; speed: number; tail: number; sparks: number }
+export interface RibbonStroke { type: 'ribbon'; color: Rgba; width: number; twists: number; taper: number; speed: number }
+export interface BlueprintStroke { type: 'blueprint'; color: Rgba; width: number; tickSpacing: number; tickLength: number; scanSpeed: number }
+export interface DataStreamStroke { type: 'dataStream'; color: Rgba; width: number; bitLength: number; speed: number; density: number }
+export interface ChromaticStroke { type: 'chromatic'; color: Rgba; width: number; split: number; speed: number; glow: number }
+export interface ChromeStroke { type: 'chrome'; color: Rgba; width: number; ripple: number; speed: number; tint: number }
+
 // ── Line stroke union (no 'none' — lines must have a stroke) ──
 
 export type LineStroke =
@@ -215,7 +234,15 @@ export type LineStroke =
   | RainbowStroke
   | LaserStroke
   | PipeStroke
-  | FireStroke;
+  | FireStroke
+  | NeonTubeStroke
+  | FiberStroke
+  | CometStroke
+  | RibbonStroke
+  | BlueprintStroke
+  | DataStreamStroke
+  | ChromaticStroke
+  | ChromeStroke;
 
 // ============================================================================
 // DRAW ANIMATION (progress-based, borrowed from light painting)
@@ -235,6 +262,17 @@ export interface LineDrawAnimation {
   headFeather?: number;      // 0-1
   /** Thins the line toward the leading edge (0 = full width to the tip). */
   headTaper?: number;        // 0-1
+  /**
+   * How the line is revealed: 'draw' grows it from its start; 'boomerang'
+   * runs a lit piece end to end and back; 'chase' runs evenly spaced pieces
+   * along it; 'yoyo' draws on, then wipes off into the far end (and, with
+   * ping-pong, comes back). All of them stay on the line.
+   */
+  motion?: 'draw' | 'boomerang' | 'chase' | 'yoyo';
+  /** Boomerang / chase: length of each lit piece, share of the line 0.02-0.98. */
+  segment?: number;
+  /** Chase: how many pieces 1-32. */
+  chaseCount?: number;
 }
 
 // ============================================================================
@@ -293,7 +331,25 @@ export interface LineElement {
   opacity: number;
   // Whole-line motion (wave/breathe/shimmer/spin/orbit/audio pulse)
   motionFx?: LineMotionFx;
+  /** Group name, for sequencing lines together (empty = none). */
+  group?: string;
+  /** Effects on this line, one of each kind at most. */
+  effects?: LineEffect[];
 }
+
+export type LineEffectType = 'flicker' | 'jitter' | 'audioWidth' | 'hueCycle' | 'strobe';
+export interface LineEffect {
+  type: LineEffectType;
+  amount: number;   // 0-1
+  speed: number;    // 0.1-8
+}
+export const LINE_EFFECTS: { type: LineEffectType; label: string; title: string; speedLabel: string }[] = [
+  { type: 'flicker', label: 'Flicker', title: 'Drops out at random, like a failing tube', speedLabel: 'Rate' },
+  { type: 'jitter', label: 'Glitch', title: 'Pieces of the line cut out and flash; the line stays where it is', speedLabel: 'Rate' },
+  { type: 'audioWidth', label: 'Width by audio', title: 'Thickens with the bass', speedLabel: 'Response' },
+  { type: 'hueCycle', label: 'Hue cycle', title: 'Colour turns round the wheel, along the line and over time', speedLabel: 'Speed' },
+  { type: 'strobe', label: 'Strobe', title: 'Blinks on and off', speedLabel: 'Rate' },
+];
 
 // ============================================================================
 // LINES CONTENT (replaces GenerativeContent on the Layer)
@@ -314,6 +370,24 @@ export interface LinesContent {
   // Shared shader mask mode
   sharedShaderMode: boolean;     // When true, lines act as mask windows into a shared shader
   sharedShaderSourceId: string;  // ISF shader or video sourceId to render through all lines
+  /**
+   * How the shader sits on the lines. 'window' looks through the lines at
+   * the picture where it is on screen; the others lay it along each line:
+   * 'stretch' once end to end, 'repeat' every shaderTile pixels, 'crop' at
+   * its own size from the start (the rest of the line goes dark).
+   */
+  shaderMapping?: LinesShaderMapping;
+  shaderTile?: number;           // repeat length in output pixels 20-4000
+  shaderScroll?: number;         // movement along the line, lengths per second -2..2
+  shaderAcross?: LinesShaderAcross;
+  /** 'joined': one path through every line in order, instead of each line on its own. */
+  shaderPath?: 'each' | 'joined';
+  shaderCombine?: LinesShaderCombine;
+  /** Which line goes first in the stagger modes, or 'steps' for the step sequencer. */
+  sequenceOrder?: import('./sequence').LinesOrder;
+  /** From point's point (canvas 0-1, y down). */
+  sequenceOrigin?: Point2D;
+  sequence?: import('./sequence').LinesSequence;
   // Light Up: lines fade in and out by position (a wave across them) or at
   // random times. Combines with the draw animation.
   revealMode?: LinesRevealMode;
@@ -322,6 +396,49 @@ export interface LinesContent {
   revealFade?: number;           // softness of the fade in and out 0-1
   revealFloor?: number;          // how bright an unlit line stays 0-1
 }
+
+/** Starting values for the newer styles (also their panel slider ranges). */
+export const LINE_STYLE2: Record<string, { label: string; defaults: Record<string, number>; params: { key: string; label: string; min: number; max: number; step: number }[] }> = {
+  neonTube: { label: 'Neon tube', defaults: { gap: 0.35, glowSize: 14, clipSpacing: 0, buzz: 0.3 }, params: [
+    { key: 'gap', label: 'Gap', min: 0.1, max: 0.8, step: 0.01 }, { key: 'glowSize', label: 'Glow', min: 1, max: 60, step: 1 },
+    { key: 'clipSpacing', label: 'Clips every', min: 0, max: 600, step: 10 }, { key: 'buzz', label: 'Buzz', min: 0, max: 1, step: 0.05 }] },
+  fiber: { label: 'Fiber optic', defaults: { sheath: 2, shimmer: 0.5, leak: 0.8 }, params: [
+    { key: 'sheath', label: 'Sheath', min: 1.2, max: 4, step: 0.1 }, { key: 'shimmer', label: 'Shimmer', min: 0, max: 1, step: 0.05 },
+    { key: 'leak', label: 'End glow', min: 0, max: 2, step: 0.05 }] },
+  comet: { label: 'Comet', defaults: { speed: 1, tail: 0.35, sparks: 0.5 }, params: [
+    { key: 'speed', label: 'Speed', min: -4, max: 4, step: 0.05 }, { key: 'tail', label: 'Tail', min: 0.02, max: 1, step: 0.01 },
+    { key: 'sparks', label: 'Sparks', min: 0, max: 1, step: 0.05 }] },
+  ribbon: { label: 'Ribbon', defaults: { twists: 3, taper: 0.3, speed: 0.5 }, params: [
+    { key: 'twists', label: 'Twists', min: 0, max: 20, step: 0.5 }, { key: 'taper', label: 'Taper', min: 0, max: 1, step: 0.05 },
+    { key: 'speed', label: 'Spin', min: -4, max: 4, step: 0.05 }] },
+  blueprint: { label: 'Blueprint', defaults: { tickSpacing: 16, tickLength: 6, scanSpeed: 1 }, params: [
+    { key: 'tickSpacing', label: 'Tick spacing', min: 4, max: 80, step: 1 }, { key: 'tickLength', label: 'Tick length', min: 2, max: 30, step: 1 },
+    { key: 'scanSpeed', label: 'Scan', min: 0, max: 4, step: 0.05 }] },
+  dataStream: { label: 'Data stream', defaults: { bitLength: 10, speed: 1, density: 0.5 }, params: [
+    { key: 'bitLength', label: 'Bit length', min: 2, max: 60, step: 1 }, { key: 'speed', label: 'Speed', min: -4, max: 4, step: 0.05 },
+    { key: 'density', label: 'Density', min: 0.05, max: 0.95, step: 0.05 }] },
+  chromatic: { label: 'Chromatic', defaults: { split: 4, speed: 1, glow: 0.4 }, params: [
+    { key: 'split', label: 'Split', min: 0, max: 30, step: 0.5 }, { key: 'speed', label: 'Breathe', min: 0, max: 4, step: 0.05 },
+    { key: 'glow', label: 'Glow', min: 0, max: 1, step: 0.05 }] },
+  chrome: { label: 'Chrome', defaults: { ripple: 0.4, speed: 0.6, tint: 0.3 }, params: [
+    { key: 'ripple', label: 'Ripple', min: 0, max: 1, step: 0.05 }, { key: 'speed', label: 'Flow', min: -4, max: 4, step: 0.05 },
+    { key: 'tint', label: 'Tint', min: 0, max: 1, step: 0.05 }] },
+};
+
+export type LinesShaderMapping = 'window' | 'stretch' | 'repeat' | 'crop';
+/** Across the line: the picture's full height fitted to the line's width, a 1:1 strip from its middle, or mirrored from the centre out. */
+export type LinesShaderAcross = 'fit' | 'strip' | 'mirror';
+/** 'replace': the shader's colour on the style's shape and glow; 'glow': the style's brightness tinted by the shader; 'mask': the shader on the line's solid shape, no glow. */
+export type LinesShaderCombine = 'replace' | 'glow' | 'mask';
+
+export const LINES_SHADER_DEFAULTS = {
+  shaderMapping: 'window' as LinesShaderMapping,
+  shaderTile: 240,
+  shaderScroll: 0,
+  shaderAcross: 'fit' as LinesShaderAcross,
+  shaderPath: 'each' as 'each' | 'joined',
+  shaderCombine: 'replace' as LinesShaderCombine,
+};
 
 export type LinesRevealMode = 'off' | 'waveRight' | 'waveLeft' | 'wavePingPong' | 'random';
 

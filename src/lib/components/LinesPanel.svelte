@@ -1,5 +1,10 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
+  import { launchClockPosition } from '../stores/launchClock';
+  import {
+    createDefaultLinesSequence, currentStep, LINE_STEP_ACTIONS, LINES_STEP_DIVISIONS, normalizeLinesSequence, sequenceBeat,
+    type LineStepAction, type LinesOrder, type LinesSequence, type LinesStepDivision,
+  } from '../lines/sequence';
   import { project, selectedLayer, layers, scheduleHistorySnapshot } from '../stores/layers';
   import { linesStore } from '../stores/lines';
   import { generateUUID } from '../types';
@@ -13,7 +18,8 @@
     LineLoopMode,
     LinesRevealMode,
   } from '../lines/types';
-  import { createDefaultDrawAnimation, LINES_REVEAL_DEFAULTS } from '../lines/types';
+  import { LINE_STYLE2, LINE_EFFECTS, type LineEffect, type LineEffectType } from '../lines/types';
+  import { createDefaultDrawAnimation, LINES_REVEAL_DEFAULTS, LINES_SHADER_DEFAULTS, type LinesShaderMapping, type LinesShaderAcross, type LinesShaderCombine } from '../lines/types';
   import { restartLinesAnimation } from '../lines/linesClock';
   import { nextLineZIndex } from '../lines/geometry';
 
@@ -54,6 +60,7 @@
     { type: 'rainbow', label: 'Rainbow' },
     { type: 'laser', label: 'Laser' },
     { type: 'pipe', label: 'Pipe' },
+    ...Object.entries(LINE_STYLE2).map(([type, d]) => ({ type: type as LineStrokeType, label: d.label })),
   ];
 
   // === Reactive derivations ===
@@ -67,6 +74,80 @@
   // or the first when editing all lines with none selected.
   $: animEl = selectedEl ?? (drawScope === 'all' ? elements[0] ?? null : null);
   $: revealMode = (lc?.revealMode ?? 'off') as LinesRevealMode;
+  // ── Order and the step sequencer ──
+  $: lineOrder = (lc?.sequenceOrder ?? 'drawn') as LinesOrder;
+  $: seq = normalizeLinesSequence(lc?.sequence);
+  $: groups = [...new Set(elements.map((e) => (e.group ?? '').trim()).filter(Boolean))].sort();
+  const ORDERS: { id: LinesOrder; label: string; title: string }[] = [
+    { id: 'drawn', label: 'Drawn', title: 'In the order the lines were drawn' },
+    { id: 'leftRight', label: 'Left → right', title: 'Across the canvas from left to right' },
+    { id: 'fromPoint', label: 'From point', title: 'Outward from a point' },
+    { id: 'random', label: 'Random', title: 'A shuffled order' },
+    { id: 'steps', label: 'Steps', title: 'A step sequencer on the beat: rows of lines or groups' },
+  ];
+  const STEP_ACTION_LABELS = ['Off', 'Draw on', 'Flash', 'Draw off'];
+  const DRAW_MOTIONS: { id: 'draw' | 'boomerang' | 'chase' | 'yoyo'; label: string; title: string }[] = [
+    { id: 'draw', label: 'Draw on', title: 'The line grows from its start (Trail makes it a moving stroke)' },
+    { id: 'boomerang', label: 'Boomerang', title: 'A lit piece runs from end to end and back' },
+    { id: 'chase', label: 'Chase', title: 'Evenly spaced pieces run along the line' },
+    { id: 'yoyo', label: 'Yoyo', title: 'Draws on, then wipes off into the far end; Ping-pong brings it back' },
+  ];
+  function setSeq(updates: Partial<LinesSequence>) {
+    updateContent({ sequence: normalizeLinesSequence({ ...seq, ...updates }) });
+  }
+  function setCell(r: number, k: number, action: LineStepAction) {
+    const rows = seq.rows.map((row, i) => (i === r ? { ...row, cells: row.cells.map((c, j) => (j === k ? action : c)) } : row));
+    setSeq({ rows });
+  }
+  function cycleCell(r: number, k: number) {
+    setCell(r, k, (((seq.rows[r].cells[k] ?? 0) + 1) % LINE_STEP_ACTIONS) as LineStepAction);
+  }
+  function addRow(value: string) {
+    const [kind, ...rest] = value.split(':');
+    const id = rest.join(':');
+    setSeq({ rows: [...seq.rows, { id: `${value}:${Date.now().toString(36)}`, target: { kind: kind as 'line' | 'group', id }, cells: new Array(seq.steps).fill(0) }] });
+  }
+  function removeRow(r: number) {
+    setSeq({ rows: seq.rows.filter((_, i) => i !== r) });
+  }
+  function rowLabel(row: LinesSequence['rows'][number]): string {
+    if (row.target.kind === 'group') return row.target.id;
+    return elements.find((e) => e.id === row.target.id)?.name ?? 'Missing line';
+  }
+  function setElementGroup(id: string, group: string) {
+    updateElements(elements.map((e) => (e.id === id ? { ...e, group: group.trim() || undefined } : e)));
+  }
+  // The playhead: the app's beat, sampled a few times a second.
+  let playStep = -1;
+  let playTimer: ReturnType<typeof setInterval> | null = null;
+  $: if (lineOrder === 'steps' && !playTimer) {
+    playTimer = setInterval(() => {
+      const s = normalizeLinesSequence(lc?.sequence);
+      playStep = currentStep(s, sequenceBeat(s, launchClockPosition(performance.now()).beat, performance.now() / 1000));
+    }, 50);
+  } else if (lineOrder !== 'steps' && playTimer) {
+    clearInterval(playTimer);
+    playTimer = null;
+    playStep = -1;
+  }
+  onDestroy(() => { if (playTimer) clearInterval(playTimer); });
+  $: shaderMapping = (lc?.shaderMapping ?? 'window') as LinesShaderMapping;
+  const SHADER_MAPPINGS: { id: LinesShaderMapping; label: string; title: string }[] = [
+    { id: 'window', label: 'Window', title: 'Look through the lines at the picture where it is on screen' },
+    { id: 'stretch', label: 'Stretch', title: 'The whole picture once along each line, end to end' },
+    { id: 'repeat', label: 'Repeat', title: 'The picture repeats along the line every tile length' },
+    { id: 'crop', label: 'Crop', title: 'The picture at its own size from the start of the line; the rest of the line goes dark' },
+  ];
+  const SHADER_ACROSS: { id: LinesShaderAcross; label: string; title: string }[] = [
+    { id: 'fit', label: 'Fit width', title: "The picture's full height fitted to the line's width" },
+    { id: 'strip', label: 'Centre strip', title: 'A 1:1 strip from the middle of the picture' },
+    { id: 'mirror', label: 'Mirror', title: 'Mirrored from the centre of the line out to both edges' },
+  ];
+  const SHADER_COMBINES: { id: LinesShaderCombine; label: string; title: string }[] = [
+    { id: 'replace', label: 'Replace colour', title: "The shader's colour on the style's shape and glow" },
+    { id: 'glow', label: 'Colour the glow', title: "The style's brightness, tinted by the shader (white cores stay white)" },
+    { id: 'mask', label: 'Mask only', title: "The shader on the line's solid shape, with no glow" },
+  ];
   $: toolMode = $linesStore.toolMode;
   $: newLine = $linesStore.newLine;
 
@@ -174,6 +255,22 @@
     window.dispatchEvent(new CustomEvent('lines-mode-change', { detail: { mode } }));
   }
 
+  // === Per-line effects ===
+  function writeEffects(effects: LineEffect[]) {
+    if (!selectedEl) return;
+    const id = selectedEl.id;
+    updateElements(elements.map((e) => (e.id === id ? { ...e, effects } : e)));
+  }
+  function addLineEffect(type: LineEffectType) {
+    writeEffects([...(selectedEl?.effects ?? []), { type, amount: type === 'strobe' ? 1 : 0.5, speed: type === 'strobe' ? 4 : 1 }]);
+  }
+  function setLineEffect(type: LineEffectType, patch: Partial<LineEffect>) {
+    writeEffects((selectedEl?.effects ?? []).map((f) => (f.type === type ? { ...f, ...patch } : f)));
+  }
+  function removeLineEffect(type: LineEffectType) {
+    writeEffects((selectedEl?.effects ?? []).filter((f) => f.type !== type));
+  }
+
   // === Stroke type switching ===
   function changeStrokeType(type: LineStrokeType) {
     if (!selectedEl) return;
@@ -226,7 +323,9 @@
         stroke = { type: 'pipe', color: currentColor, width: currentWidth, depth: 0.5, edgeLight: 1, edgeLightColor: [1, 1, 1, 0.5], specular: 0.5, roughness: 0.3 };
         break;
       default:
-        stroke = { type: 'solid', color: currentColor, width: currentWidth, cap: 'round', join: 'round' };
+        stroke = LINE_STYLE2[type]
+          ? ({ type, color: currentColor, width: currentWidth, ...LINE_STYLE2[type].defaults } as LineStroke)
+          : { type: 'solid', color: currentColor, width: currentWidth, cap: 'round', join: 'round' };
     }
     updateSelectedStroke(stroke);
   }
@@ -449,17 +548,15 @@
             {/if}
           {/if}
 
-          <div class="sec-label">Stroke Type</div>
-          <div class="control-row">
-            <span class="control-label">Type</span>
-            <select
-              value={selectedEl.stroke.type}
-              onchange={(e) => changeStrokeType((e.target as HTMLSelectElement).value as LineStrokeType)}
-            >
-              {#each strokeTypes as st}
-                <option value={st.type}>{st.label}</option>
-              {/each}
-            </select>
+          <div class="sec-label">Style</div>
+          <div class="style-grid" role="listbox" aria-label="Line style">
+            {#each strokeTypes as st}
+              <button class="style-card" class:on={selectedEl.stroke.type === st.type} role="option" aria-selected={selectedEl.stroke.type === st.type}
+                title={st.label} onclick={() => changeStrokeType(st.type)}>
+                <img src={`${import.meta.env.BASE_URL}lines-styles/${st.type}.jpg`} alt="" loading="lazy" draggable="false" />
+                <span>{st.label}</span>
+              </button>
+            {/each}
           </div>
 
           <!-- Color (all types except rainbow) -->
@@ -807,6 +904,19 @@
               <span class="control-value">{selectedEl.stroke.flicker.toFixed(2)}</span>
             </div>
 
+          {:else if LINE_STYLE2[selectedEl.stroke.type]}
+            {@const style2 = LINE_STYLE2[selectedEl.stroke.type]}
+            <div class="sec-label">{style2.label} Options</div>
+            {#each style2.params as prm}
+              {@const val = Number((selectedEl.stroke as unknown as Record<string, number>)[prm.key] ?? style2.defaults[prm.key])}
+              <div class="control-row">
+                <span class="control-label">{prm.label}</span>
+                <input type="range" min={prm.min} max={prm.max} step={prm.step} value={val}
+                  oninput={(e) => updateStrokeProp(prm.key, parseFloat((e.target as HTMLInputElement).value))} />
+                <span class="control-value">{prm.step >= 1 ? Math.round(val) : val.toFixed(2)}</span>
+              </div>
+            {/each}
+
           {:else if selectedEl.stroke.type === 'pipe'}
             <div class="sec-label">Pipe Options</div>
             <div class="control-row">
@@ -855,6 +965,40 @@
             </button>
           {/if}
 
+          <!-- Effects on this line -->
+          <div class="sec-label">Effects</div>
+          {#each selectedEl.effects ?? [] as fx (fx.type)}
+            {@const def = LINE_EFFECTS.find((d) => d.type === fx.type)}
+            <div class="fx-chip">
+              <div class="fx-head">
+                <span title={def?.title}>{def?.label ?? fx.type}</span>
+                <button class="icon-btn del" title="Remove effect" onclick={() => removeLineEffect(fx.type)}>&#10005;</button>
+              </div>
+              <div class="control-row">
+                <span class="control-label">Amount</span>
+                <input type="range" min="0" max="1" step="0.01" value={fx.amount}
+                  oninput={(e) => setLineEffect(fx.type, { amount: parseFloat((e.target as HTMLInputElement).value) })} />
+                <span class="control-value">{fx.amount.toFixed(2)}</span>
+              </div>
+              <div class="control-row">
+                <span class="control-label">{def?.speedLabel ?? 'Speed'}</span>
+                <input type="range" min="0.1" max="8" step="0.05" value={fx.speed}
+                  oninput={(e) => setLineEffect(fx.type, { speed: parseFloat((e.target as HTMLInputElement).value) })} />
+                <span class="control-value">{fx.speed.toFixed(2)}</span>
+              </div>
+            </div>
+          {/each}
+          {#if (selectedEl.effects?.length ?? 0) < LINE_EFFECTS.length}
+            <div class="control-row">
+              <select class="param-select" value="" onchange={(e) => { const v = (e.target as HTMLSelectElement).value as LineEffectType; (e.target as HTMLSelectElement).value = ''; if (v) addLineEffect(v); }}>
+                <option value="">+ Add effect…</option>
+                {#each LINE_EFFECTS.filter((d) => !(selectedEl.effects ?? []).some((f) => f.type === d.type)) as d}
+                  <option value={d.type} title={d.title}>{d.label}</option>
+                {/each}
+              </select>
+            </div>
+          {/if}
+
           <!-- Compositing -->
           <div class="sec-label">Compositing</div>
           <div class="control-row">
@@ -898,6 +1042,31 @@
           </div>
 
           {#if animEl.drawAnimation.enabled}
+            <div class="control-row">
+              <span class="control-label">Motion</span>
+              <div class="seg">
+                {#each DRAW_MOTIONS as m}
+                  <button class:on={(animEl.drawAnimation.motion ?? 'draw') === m.id} title={m.title}
+                    onclick={() => updateSelectedDrawAnimation({ motion: m.id })}>{m.label}</button>
+                {/each}
+              </div>
+            </div>
+            {#if animEl.drawAnimation.motion === 'boomerang' || animEl.drawAnimation.motion === 'chase'}
+              <div class="slider-col">
+                <div class="sc">
+                  <label>Piece length <b>{Math.round((animEl.drawAnimation.segment ?? 0.25) * 100)}%</b></label>
+                  <input type="range" min="0.02" max="0.98" step="0.01" value={animEl.drawAnimation.segment ?? 0.25}
+                    oninput={(e) => updateSelectedDrawAnimation({ segment: parseFloat((e.target as HTMLInputElement).value) })} />
+                </div>
+                {#if animEl.drawAnimation.motion === 'chase'}
+                  <div class="sc">
+                    <label>Pieces <b>{animEl.drawAnimation.chaseCount ?? 4}</b></label>
+                    <input type="range" min="1" max="32" step="1" value={animEl.drawAnimation.chaseCount ?? 4}
+                      oninput={(e) => updateSelectedDrawAnimation({ chaseCount: parseInt((e.target as HTMLInputElement).value) })} />
+                  </div>
+                {/if}
+              </div>
+            {/if}
             <div class="slider-col">
               <div class="sc">
                 <label>Draw speed <b>{animEl.drawAnimation.drawSpeed.toFixed(1)}</b></label>
@@ -971,12 +1140,13 @@
             <select value={motionFx.mode}
               onchange={(e) => updateSelectedMotionFx({ mode: (e.target as HTMLSelectElement).value as import('../lines/types').LineMotionFxMode })}>
               <option value="none">None</option>
-              <option value="wave">Wave</option>
               <option value="breathe">Breathe</option>
               <option value="shimmer">Shimmer</option>
-              <option value="spin">Spin</option>
-              <option value="orbit">Orbit</option>
               <option value="audioPulse">Audio pulse</option>
+              <!-- These move lines off the surface they are mapped to: only listed so an old project can switch them off. -->
+              {#if motionFx.mode === 'wave' || motionFx.mode === 'spin' || motionFx.mode === 'orbit'}
+                <option value={motionFx.mode}>{motionFx.mode === 'wave' ? 'Wave' : motionFx.mode === 'spin' ? 'Spin' : 'Orbit'} (moves off the surface)</option>
+              {/if}
             </select>
           </div>
           {#if motionFx.mode !== 'none'}
@@ -1077,6 +1247,102 @@
           </div>
         {/if}
 
+        <!-- Order: which line goes first, or the step sequencer. -->
+        <div class="control-row">
+          <span class="control-label">Order</span>
+          <div class="seg">
+            {#each ORDERS as o}
+              <button class:on={lineOrder === o.id} title={o.title} onclick={() => updateContent({ sequenceOrder: o.id, ...(o.id === 'steps' && !lc.sequence ? { sequence: createDefaultLinesSequence() } : {}) })}>{o.label}</button>
+            {/each}
+          </div>
+        </div>
+        {#if lineOrder === 'fromPoint'}
+          <div class="slider-col">
+            <div class="sc">
+              <label>Point across <b>{Math.round((lc.sequenceOrigin?.x ?? 0.5) * 100)}%</b></label>
+              <input type="range" min="0" max="1" step="0.01" value={lc.sequenceOrigin?.x ?? 0.5}
+                oninput={(e) => updateContent({ sequenceOrigin: { x: parseFloat((e.target as HTMLInputElement).value), y: lc.sequenceOrigin?.y ?? 0.5 } })} />
+            </div>
+            <div class="sc">
+              <label>Point down <b>{Math.round((1 - (lc.sequenceOrigin?.y ?? 0.5)) * 100)}%</b></label>
+              <input type="range" min="0" max="1" step="0.01" value={1 - (lc.sequenceOrigin?.y ?? 0.5)}
+                oninput={(e) => updateContent({ sequenceOrigin: { x: lc.sequenceOrigin?.x ?? 0.5, y: 1 - parseFloat((e.target as HTMLInputElement).value) } })} />
+            </div>
+          </div>
+        {/if}
+
+        {#if lineOrder === 'steps'}
+          <div class="seq-bar">
+            <select value={String(seq.steps)} title="Steps in the loop"
+              onchange={(e) => setSeq({ steps: parseInt((e.target as HTMLSelectElement).value) })}>
+              {#each [4, 8, 12, 16, 24, 32, 48, 64] as n}<option value={String(n)}>{n} steps</option>{/each}
+            </select>
+            <select value={seq.division} title="Length of a step"
+              onchange={(e) => setSeq({ division: (e.target as HTMLSelectElement).value as LinesStepDivision })}>
+              {#each LINES_STEP_DIVISIONS as d}<option value={d}>{d}</option>{/each}
+            </select>
+            <label class="toggle-row" title="Follow the app's tempo (and Link); off runs at its own BPM">
+              <input type="checkbox" checked={seq.followTempo} onchange={(e) => setSeq({ followTempo: (e.target as HTMLInputElement).checked })} />
+              <span>Follow BPM</span>
+            </label>
+            {#if !seq.followTempo}
+              <input class="bpm-input" type="number" min="20" max="300" step="0.1" value={seq.bpm}
+                onchange={(e) => setSeq({ bpm: parseFloat((e.target as HTMLInputElement).value) })} aria-label="BPM" />
+            {/if}
+          </div>
+          <div class="slider-col">
+            <div class="sc">
+              <label>Swing <b>{Math.round(seq.swing * 200)}%</b></label>
+              <input type="range" min="0" max="0.5" step="0.01" value={seq.swing} oninput={(e) => setSeq({ swing: parseFloat((e.target as HTMLInputElement).value) })} />
+            </div>
+            <div class="sc">
+              <label>Draw length <b>{seq.drawSteps} step{seq.drawSteps === 1 ? '' : 's'}</b></label>
+              <input type="range" min="0.25" max="8" step="0.25" value={seq.drawSteps} oninput={(e) => setSeq({ drawSteps: parseFloat((e.target as HTMLInputElement).value) })} />
+            </div>
+            <div class="sc">
+              <label>Flash fade <b>{seq.flashSteps} step{seq.flashSteps === 1 ? '' : 's'}</b></label>
+              <input type="range" min="0.25" max="8" step="0.25" value={seq.flashSteps} oninput={(e) => setSeq({ flashSteps: parseFloat((e.target as HTMLInputElement).value) })} />
+            </div>
+          </div>
+
+          <div class="seq-grid" style="--steps: {seq.steps}">
+            {#each seq.rows as row, r (row.id)}
+              <div class="seq-row">
+                <span class="seq-name" title={rowLabel(row)}>{rowLabel(row)}</span>
+                <div class="seq-cells">
+                  {#each row.cells as cell, k}
+                    <button class="seq-cell a{cell}" class:beat={k % 4 === 0} class:now={k === playStep}
+                      title={STEP_ACTION_LABELS[cell] + ' (click to change, right-click to clear)'}
+                      onclick={() => cycleCell(r, k)}
+                      oncontextmenu={(e) => { e.preventDefault(); setCell(r, k, 0); }}
+                      aria-label={`${rowLabel(row)} step ${k + 1}: ${STEP_ACTION_LABELS[cell]}`}></button>
+                  {/each}
+                </div>
+                <button class="icon-btn del" title="Remove row" onclick={() => removeRow(r)}>&#10005;</button>
+              </div>
+            {/each}
+          </div>
+          <div class="control-row">
+            <select class="param-select" value="" onchange={(e) => { const v = (e.target as HTMLSelectElement).value; (e.target as HTMLSelectElement).value = ''; if (v) addRow(v); }}>
+              <option value="">+ Add row…</option>
+              {#if groups.length}
+                <optgroup label="Groups">
+                  {#each groups as g}<option value={'group:' + g}>{g}</option>{/each}
+                </optgroup>
+              {/if}
+              <optgroup label="Lines">
+                {#each elements as el}<option value={'line:' + el.id}>{el.name}</option>{/each}
+              </optgroup>
+            </select>
+          </div>
+          <div class="seq-legend">
+            <span><i class="seq-cell a1"></i> Draw on</span>
+            <span><i class="seq-cell a2"></i> Flash</span>
+            <span><i class="seq-cell a3"></i> Draw off</span>
+            <span class="hint-text">Lines in no row play as usual. Name groups in Settings → Elements.</span>
+          </div>
+        {/if}
+
         <button class="reset-btn" onclick={resetAllAnimations}
           title="Every line's draw animation, motion, stagger and Light Up back to the defaults, restarted">
           Reset All Animations
@@ -1088,6 +1354,7 @@
         {#if elements.length === 0}
           <div class="empty-msg">No elements yet. Use the Draw tab to add lines.</div>
         {:else}
+          <datalist id="lines-groups">{#each groups as g}<option value={g}></option>{/each}</datalist>
           <div class="elements-list">
             {#each elements as el}
               <div class="element-row" class:selected={selectedElementId === el.id} onclick={() => selectElement(el.id)}>
@@ -1095,6 +1362,10 @@
                   <span class="el-name">{el.name}</span>
                   <span class="el-meta">{el.shape.type} / {el.stroke.type}</span>
                 </div>
+                <input class="group-input" list="lines-groups" placeholder="Group" value={el.group ?? ''}
+                  title="Group: lines with the same group name can be sequenced together"
+                  onclick={(e) => e.stopPropagation()}
+                  onchange={(e) => setElementGroup(el.id, (e.target as HTMLInputElement).value)} />
                 <button class="icon-btn" class:off={!el.visible} title="Visibility"
                   onclick={(e) => { e.stopPropagation(); toggleElementVisibility(el.id); }}>
                   {#if el.visible}&#128065;{:else}&#128064;{/if}
@@ -1143,20 +1414,17 @@
           </div>
         </div>
 
-        <!-- Shared Shader Mask Mode -->
-        <div class="sec-label">Shader Mask</div>
+        <!-- Shader on line: a shader or video layer laid on the lines. -->
+        <div class="sec-label">Shader on line</div>
         <div class="control-row">
           <label class="toggle-row">
             <input type="checkbox"
               checked={lc.sharedShaderMode ?? false}
               onchange={(e) => updateContent({ sharedShaderMode: (e.target as HTMLInputElement).checked })} />
-            <span>Lines as mask windows</span>
+            <span>Draw a shader or video on the lines</span>
           </label>
         </div>
         {#if lc.sharedShaderMode}
-          <div class="hint-text" style="margin-bottom: 6px;">
-            Lines reveal a shared shader/video underneath — like looking through line-shaped windows.
-          </div>
           <div class="control-row">
             <span class="control-label">Source layer</span>
             <select class="param-select"
@@ -1169,8 +1437,56 @@
             </select>
           </div>
           {#if sharedShaderSources.length === 0}
-            <div class="hint-text" style="color: #f59e0b;">Add a shader or video layer to the project to use as a mask source.</div>
+            <div class="hint-text" style="color: #f59e0b;">Add a shader or video layer to the project to use as the source.</div>
           {/if}
+          <div class="control-row">
+            <span class="control-label">Mapping</span>
+            <div class="seg">
+              {#each SHADER_MAPPINGS as m}
+                <button class:on={shaderMapping === m.id} title={m.title} onclick={() => updateContent({ shaderMapping: m.id })}>{m.label}</button>
+              {/each}
+            </div>
+          </div>
+          {#if shaderMapping !== 'window'}
+            <div class="slider-col">
+              {#if shaderMapping === 'repeat'}
+                <div class="sc">
+                  <label>Tile <b>{Math.round(lc.shaderTile ?? LINES_SHADER_DEFAULTS.shaderTile)} px</b></label>
+                  <input type="range" min="20" max="2000" step="1" value={lc.shaderTile ?? LINES_SHADER_DEFAULTS.shaderTile}
+                    oninput={(e) => updateContent({ shaderTile: parseFloat((e.target as HTMLInputElement).value) })} />
+                </div>
+              {/if}
+              <div class="sc">
+                <label>Scroll <b>{(lc.shaderScroll ?? 0).toFixed(2)}</b></label>
+                <input type="range" min="-2" max="2" step="0.01" value={lc.shaderScroll ?? 0}
+                  title="Moves the picture along the line (lengths per second; minus runs backwards)"
+                  oninput={(e) => updateContent({ shaderScroll: parseFloat((e.target as HTMLInputElement).value) })} />
+              </div>
+            </div>
+            <div class="control-row">
+              <span class="control-label">Across width</span>
+              <div class="seg">
+                {#each SHADER_ACROSS as m}
+                  <button class:on={(lc.shaderAcross ?? 'fit') === m.id} title={m.title} onclick={() => updateContent({ shaderAcross: m.id })}>{m.label}</button>
+                {/each}
+              </div>
+            </div>
+            <div class="control-row">
+              <span class="control-label">Path</span>
+              <div class="seg">
+                <button class:on={(lc.shaderPath ?? 'each') === 'each'} title="Each line gets the whole picture" onclick={() => updateContent({ shaderPath: 'each' })}>Each line</button>
+                <button class:on={lc.shaderPath === 'joined'} title="One path runs through every line in order, so the picture continues from line to line" onclick={() => updateContent({ shaderPath: 'joined' })}>One path through all</button>
+              </div>
+            </div>
+          {/if}
+          <div class="control-row">
+            <span class="control-label">With style</span>
+            <div class="seg">
+              {#each SHADER_COMBINES as m}
+                <button class:on={(lc.shaderCombine ?? 'replace') === m.id} title={m.title} onclick={() => updateContent({ shaderCombine: m.id })}>{m.label}</button>
+              {/each}
+            </div>
+          </div>
         {/if}
       {/if}
     </div>
@@ -1438,4 +1754,32 @@
     font-size: var(--ga-text-meta); color: var(--ga-ink-2);
     padding: 2px 0 4px; line-height: 1.4;
   }
+  .seg { display: inline-flex; flex-wrap: wrap; border: 1px solid rgba(255,255,255,0.14); border-radius: 6px; overflow: hidden; }
+  .seg button { font-size: 11px; padding: 4px 8px; background: transparent; border: 0; border-right: 1px solid rgba(255,255,255,0.08); color: inherit; opacity: 0.75; cursor: pointer; }
+  .seg button:last-child { border-right: 0; }
+  .seg button.on { background: rgba(99,140,255,0.22); opacity: 1; }
+  .seq-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0 6px; }
+  .bpm-input { width: 64px; }
+  .seq-grid { display: flex; flex-direction: column; gap: 3px; margin: 6px 0; }
+  .seq-row { display: grid; grid-template-columns: 72px 1fr auto; gap: 6px; align-items: center; }
+  .seq-name { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0.85; }
+  .seq-cells { display: grid; grid-template-columns: repeat(var(--steps), minmax(0, 1fr)); gap: 2px; }
+  .seq-cell { display: inline-block; height: 16px; min-width: 6px; padding: 0; border-radius: 3px; border: 1px solid rgba(255,255,255,0.10); background: rgba(255,255,255,0.05); cursor: pointer; }
+  .seq-cell.beat { background: rgba(255,255,255,0.09); }
+  .seq-cell.a1 { background: #5DCAA5; border-color: #1D9E75; }
+  .seq-cell.a2 { background: #AFA9EC; border-color: #7F77DD; }
+  .seq-cell.a3 { background: #F0997B; border-color: #D85A30; }
+  .seq-cell.now { outline: 1px solid rgba(255,255,255,0.85); outline-offset: 0; }
+  .seq-legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11px; align-items: center; opacity: 0.85; }
+  .seq-legend i.seq-cell { width: 12px; height: 10px; vertical-align: -1px; cursor: default; }
+  .group-input { width: 70px; font-size: 11px; padding: 2px 4px; }
+  .fx-chip { border: 1px solid rgba(255,255,255,0.10); border-radius: 6px; padding: 4px 6px; margin: 4px 0; }
+  .fx-head { display: flex; justify-content: space-between; align-items: center; font-size: 11px; }
+  .style-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(78px, 1fr)); gap: 5px; margin: 4px 0 8px; }
+  .style-card { display: flex; flex-direction: column; gap: 2px; padding: 3px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.10); background: rgba(0,0,0,0.25); color: inherit; cursor: pointer; text-align: center; }
+  .style-card img { width: 100%; aspect-ratio: 240 / 136; object-fit: cover; border-radius: 4px; display: block; background: #05050a; }
+  .style-card span { font-size: 10.5px; opacity: 0.85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .style-card:hover { border-color: rgba(255,255,255,0.28); }
+  .style-card.on { border-color: rgba(120,160,255,0.9); background: rgba(99,140,255,0.16); }
+  .style-card.on span { opacity: 1; }
 </style>

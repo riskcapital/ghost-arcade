@@ -3,16 +3,17 @@
 // lengths) is baked CPU-side into a packed uniform table; every stroke look
 // and draw animation is evaluated per-pixel on the GPU against the core
 // clock, so line animations stay silky even when the UI thread is busy.
+import { LINES_ORDER_LIST, lineOrderRanks, lineStepStates, normalizeLinesSequence, sequenceBeat } from '../lines/sequence';
 import type { LinesContent, LineElement, LineStroke, LineMotionFxMode } from '../lines/types';
 import type { Point2D } from '../types';
 import { lineShapeRenderPoints } from '../lines/geometry';
 
-export const LINES_NATIVE_SHADER_ID = 'lines/render-v2';
+export const LINES_NATIVE_SHADER_ID = 'lines/render-v3';
 
 // 32 lines and 2048 points keep the table at about 38 KB, inside the 64 KB a
 // uniform buffer may bind.
 export const LINES_MAX_ELEMENTS = 32;
-export const LINES_ELEMENT_VEC4S = 10;
+export const LINES_ELEMENT_VEC4S = 13;
 
 /**
  * Whether a line's corners join sharp (mitred, bevelled when very acute)
@@ -24,7 +25,10 @@ export function lineHasSharpJoins(element: { shape: { type: string; cornerStyle?
   return element.shape.type === 'pointClick' && (element.shape.cornerStyle ?? 'sharp') !== 'rounded';
 }
 export const LINES_MAX_POINTS = 2048;
-const HEADER_VEC4S = 7;
+export const LINES_SHADER_MAPPING_LIST = ['window', 'stretch', 'repeat', 'crop'] as const;
+export const LINES_SHADER_ACROSS_LIST = ['fit', 'strip', 'mirror'] as const;
+export const LINES_SHADER_COMBINE_LIST = ['replace', 'glow', 'mask'] as const;
+const HEADER_VEC4S = 9;
 const POINTS_OFFSET_VEC4 = HEADER_VEC4S + LINES_MAX_ELEMENTS * LINES_ELEMENT_VEC4S;
 const TOTAL_VEC4S = POINTS_OFFSET_VEC4 + LINES_MAX_POINTS;
 export const LINES_UNIFORM_BYTES = TOTAL_VEC4S * 16;
@@ -32,6 +36,7 @@ export const LINES_UNIFORM_BYTES = TOTAL_VEC4S * 16;
 const STROKE_CODES: Record<LineStroke['type'], number> = {
   solid: 0, dashed: 1, dotted: 2, glow: 3, neon: 4, electric: 5, fire: 6,
   snake: 7, multiTail: 8, pulse: 9, scanner: 10, rainbow: 11, laser: 12, pipe: 13,
+  neonTube: 14, fiber: 15, comet: 16, ribbon: 17, blueprint: 18, dataStream: 19, chromatic: 20, chrome: 21,
 };
 
 // Canonical control enums (index = packed code; the arrays also feed the
@@ -175,6 +180,31 @@ function strokeParams(stroke: LineStroke): { color: number[]; width: number; p: 
       p[0] = Math.max(0.1, finite(stroke.intensity, 1.5)); p[1] = finite(stroke.scatter, 0.4);
       p[2] = finite(stroke.flicker, 0.2);
       break;
+    case 'neonTube':
+      p[0] = finite(stroke.gap, 0.35); p[1] = Math.max(1, finite(stroke.glowSize, 14));
+      p[2] = Math.max(0, finite(stroke.clipSpacing, 0)); p[3] = finite(stroke.buzz, 0.3);
+      break;
+    case 'fiber':
+      p[0] = finite(stroke.sheath, 2); p[1] = finite(stroke.shimmer, 0.5); p[2] = finite(stroke.leak, 0.8);
+      break;
+    case 'comet':
+      p[0] = finite(stroke.speed, 1); p[1] = finite(stroke.tail, 0.35); p[2] = finite(stroke.sparks, 0.5);
+      break;
+    case 'ribbon':
+      p[0] = finite(stroke.twists, 3); p[1] = finite(stroke.taper, 0.3); p[2] = finite(stroke.speed, 0.5);
+      break;
+    case 'blueprint':
+      p[0] = finite(stroke.tickSpacing, 16); p[1] = finite(stroke.tickLength, 6); p[2] = finite(stroke.scanSpeed, 1);
+      break;
+    case 'dataStream':
+      p[0] = finite(stroke.bitLength, 10); p[1] = finite(stroke.speed, 1); p[2] = finite(stroke.density, 0.5);
+      break;
+    case 'chromatic':
+      p[0] = finite(stroke.split, 4); p[1] = finite(stroke.speed, 1); p[2] = finite(stroke.glow, 0.5);
+      break;
+    case 'chrome':
+      p[0] = finite(stroke.ripple, 0.4); p[1] = finite(stroke.speed, 0.6); p[2] = finite(stroke.tint, 0.3);
+      break;
     case 'pipe': {
       p[0] = finite(stroke.depth, 0.7); p[1] = finite(stroke.edgeLight, 1);
       p[2] = finite(stroke.specular, 0.6); p[3] = finite(stroke.roughness, 0.3);
@@ -208,6 +238,8 @@ export interface LinesNativeGraphOptions {
    * lines keep their shape and coverage; their colour comes from it.
    */
   maskLayerId?: string | null;
+  /** The app's beat (launch clock), for the step sequencer. */
+  beat?: number;
 }
 
 export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
@@ -223,12 +255,35 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
     .sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0))
     .slice(0, LINES_MAX_ELEMENTS);
 
+  // Order and Steps (lines/sequence.ts).
+  const lineOrder = (LINES_ORDER_LIST as readonly string[]).includes(String(content.sequenceOrder)) ? content.sequenceOrder! : 'drawn';
+  const drawnIndex = new Map((content.elements ?? []).map((el, i) => [el.id, i]));
+  const byDrawn = visible.map((el, i) => ({ el, i })).sort((a, b) => (drawnIndex.get(a.el.id) ?? a.i) - (drawnIndex.get(b.el.id) ?? b.i));
+  const ranks = new Map<string, number>();
+  if (lineOrder !== 'steps') {
+    const centreOf = (el: LineElement): Point2D => {
+      const pts = el.shape.points;
+      let x = 0; let y = 0;
+      for (const p of pts) { x += p.x; y += p.y; }
+      return { x: x / pts.length + finite(el.position?.x, 0), y: y / pts.length + finite(el.position?.y, 0) };
+    };
+    const r = lineOrderRanks(lineOrder, byDrawn.map((d) => d.el.id), byDrawn.map((d) => centreOf(d.el)), content.sequenceOrigin ?? { x: 0.5, y: 0.5 });
+    byDrawn.forEach((d, k) => ranks.set(d.el.id, r[k]));
+  }
+  const sequence = lineOrder === 'steps' ? normalizeLinesSequence(content.sequence) : null;
+  const stepStates = sequence ? lineStepStates(sequence, visible, sequenceBeat(sequence, finite(options.beat, 0), time)) : null;
+
   let pointCursor = 0;
   let packedCount = 0;
+  // Shader on line, one path through all: where each line starts on it.
+  let pathCursor = 0;
   // Each packed line's horizontal centre (pixels), for Light Up's wave order.
   const centres: number[] = [];
   for (let index = 0; index < visible.length; index++) {
     const element = visible[index];
+    const step = stepStates?.get(element.id);
+    if (step && (step.progress <= 0.0005 || step.opacity <= 0.002)) continue;
+    const rank = ranks.get(element.id) ?? packedCount;
     const closed = element.shape.type === 'pointClick' && !!element.shape.closed;
     // Freehand smoothing and point-click corners, shared with WebGL.
     let pts: Point2D[] = lineShapeRenderPoints(element, width, height);
@@ -304,12 +359,12 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
     let phaseOffset = 0;
     let animEnabledOverride: boolean | null = null;
     if (stagger === 'cascade') {
-      phaseOffset = -packedCount * staggerDelaySec * cycleRate;
+      phaseOffset = -rank * staggerDelaySec * cycleRate;
     } else if (stagger === 'wave') {
       const windowSize = Math.max(1, Math.round(finite(content.waveWindowSize, 3)));
-      phaseOffset = -(packedCount % windowSize) * staggerDelaySec * cycleRate;
+      phaseOffset = -(rank % windowSize) * staggerDelaySec * cycleRate;
     } else if (stagger === 'random') {
-      const seed = Math.abs(Math.sin((packedCount + 1) * 12.9898) * 43758.5453) % 1;
+      const seed = Math.abs(Math.sin((rank + 1) * 12.9898) * 43758.5453) % 1;
       phaseOffset = -seed * Math.max(staggerDelaySec, 0.05) * 8 * cycleRate;
     } else if (stagger === 'solo') {
       // Solo: only the selected line animates; the rest hold fully drawn.
@@ -326,14 +381,14 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
     data[e + 6] = finite(color[2], 1);
     data[e + 7] = finite(color[3], 1);
     for (let i = 0; i < 8; i++) data[e + 8 + i] = p[i];
-    data[e + 16] = (animEnabledOverride === null ? !!anim?.enabled : (!!anim?.enabled && animEnabledOverride)) ? 1 : 0;
+    data[e + 16] = step ? 0 : (animEnabledOverride === null ? !!anim?.enabled : (!!anim?.enabled && animEnabledOverride)) ? 1 : 0;
     data[e + 17] = Math.max(0.05, finite(anim?.drawSpeed, 1));
     data[e + 18] = LOOP_CODES[String(anim?.loopMode ?? 'loop')] ?? 1;
     data[e + 19] = EASE_CODES[String(anim?.easing ?? 'linear')] ?? 0;
-    data[e + 20] = Math.max(0, Math.min(1, finite(anim?.drawProgress, 1)));
+    data[e + 20] = step ? step.progress : Math.max(0, Math.min(1, finite(anim?.drawProgress, 1)));
     data[e + 21] = Math.max(0, Math.min(1, finite(anim?.trailLength, 0)));
     data[e + 22] = anim?.reverse ? 1 : 0;
-    data[e + 23] = Math.max(0, Math.min(1, finite(element.opacity, 1)));
+    data[e + 23] = Math.max(0, Math.min(1, finite(element.opacity, 1))) * (step ? step.opacity : 1);
     data[e + 24] = BLEND_CODES[String(element.blendMode ?? 'add')] ?? 1;
     data[e + 25] = closed ? 1 : 0;
     data[e + 26] = Math.max(1, totalLen);
@@ -351,6 +406,24 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
     data[e + 37] = lineSeed(String(element.id ?? index));
     data[e + 38] = Math.max(0, Math.min(1, finite(anim?.headFeather, 0)));
     data[e + 39] = Math.max(0, Math.min(1, finite(anim?.headTaper, 0)));
+    // e10: where this line starts on the joined shader path.
+    data[e + 40] = pathCursor;
+    data[e + 41] = rank;
+    const motion2 = String(anim?.motion ?? 'draw');
+    const motionCode = motion2 === 'boomerang' ? 1 : motion2 === 'chase' ? 2 : motion2 === 'yoyo' ? 3 : 0;
+    data[e + 42] = motionCode + 4 * Math.max(1, Math.min(32, Math.round(finite(anim?.chaseCount, 4))));
+    data[e + 43] = Math.max(0.02, Math.min(0.98, finite(anim?.segment, 0.25)));
+    // e11-e12: effects (flicker amount/rate, jitter amount/rate; width by
+    // audio, hue cycle speed, strobe rate/amount).
+    const fx = (type: string) => (element.effects ?? []).find((f) => f.type === type);
+    const fxAmt = (type: string) => Math.max(0, Math.min(1, finite(fx(type)?.amount, 0)));
+    const fxSpd = (type: string) => Math.max(0.1, Math.min(8, finite(fx(type)?.speed, 1)));
+    data[e + 44] = fxAmt('flicker'); data[e + 45] = fxSpd('flicker');
+    data[e + 46] = fxAmt('jitter'); data[e + 47] = fxSpd('jitter');
+    data[e + 48] = fxAmt('audioWidth') * fxSpd('audioWidth');
+    data[e + 49] = fx('hueCycle') ? fxSpd('hueCycle') * (0.25 + fxAmt('hueCycle')) : 0;
+    data[e + 50] = fx('strobe') ? fxSpd('strobe') : 0; data[e + 51] = fxAmt('strobe');
+    pathCursor += Math.max(1, totalLen);
     // Bounding box (pixels), padded by stroke reach for early-out culling.
     let minX = Infinity; let minY = Infinity; let maxX = -Infinity; let maxY = -Infinity;
     for (const point of pts) {
@@ -359,7 +432,8 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
       maxX = Math.max(maxX, point.x * width);
       maxY = Math.max(maxY, (1 - point.y) * height);
     }
-    const reach = strokeWidth * 2 + Math.max(p[0], 24) + finite(content.bloom, 0) * 40 + 24
+    const styleReach = element.stroke.type === 'neonTube' ? p[1] * 4 : element.stroke.type === 'fiber' ? strokeWidth * 8 : element.stroke.type === 'comet' ? strokeWidth * 8 : 0;
+    const reach = strokeWidth * 2 * (1 + 2 * fxAmt('audioWidth')) + Math.max(element.stroke.type === 'neonTube' ? 0 : p[0], 24) + styleReach + finite(content.bloom, 0) * 40 + 24
       + finite(motion.amount, 0) * 80;
     // Spin/orbit/wave move the whole line — disable culling for them.
     if (motionMode === 1 || motionMode === 4 || motionMode === 5) {
@@ -409,13 +483,75 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
   data[22] = Math.max(0.02, Math.min(1, finite(content.revealWidth, 0.3)));
   data[23] = Math.max(0, Math.min(1, finite(content.revealFade, 0.6)));
   data[24] = Math.max(0, Math.min(1, finite(content.revealFloor, 0)));
+  // Shader on line (header 7-8): mapping, tile px, scroll, across; combine, joined, joined length.
+  data[28] = Math.max(0, (LINES_SHADER_MAPPING_LIST as readonly string[]).indexOf(String(content.shaderMapping ?? 'window')));
+  data[29] = Math.max(20, Math.min(4000, finite(content.shaderTile, 240)));
+  data[30] = Math.max(-2, Math.min(2, finite(content.shaderScroll, 0)));
+  data[31] = Math.max(0, (LINES_SHADER_ACROSS_LIST as readonly string[]).indexOf(String(content.shaderAcross ?? 'fit')));
+  data[32] = Math.max(0, (LINES_SHADER_COMBINE_LIST as readonly string[]).indexOf(String(content.shaderCombine ?? 'replace')));
+  data[33] = content.shaderPath === 'joined' ? 1 : 0;
+  data[34] = Math.max(1, pathCursor);
+  // Afterglow trails: how much of the last frame stays, per 60th of a second.
+  const afterglow = Math.max(0, Math.min(1, finite(content.afterglow, 0)));
+  data[35] = afterglow > 0.001 ? Math.pow(0.8 + 0.19 * Math.sqrt(afterglow), Math.max(0.25, Math.min(6, finite(options.frameDelta, 1 / 60) * 60))) : 0;
 
   const sourceId = String(options.sourceId || 'lines-native-source');
   const uniformPrefix = String(options.uniformPrefix || 'lines');
   const uniformId = `${uniformPrefix}:${sourceId.replace(/[^a-zA-Z0-9:_-]+/g, '_')}:uniform`;
+  const trails = afterglow > 0.001;
+  const tex = (name: string) => `${uniformPrefix}:${sourceId.replace(/[^a-zA-Z0-9:_-]+/g, '_')}:${name}`;
+  const frameIndex = Math.max(0, Math.round(options.frameIndex ?? 0));
+  const cur = frameIndex % 2 === 0 ? tex('trail-a') : tex('trail-b');
+  const prev = frameIndex % 2 === 0 ? tex('trail-b') : tex('trail-a');
+  const linesPass: Record<string, unknown> = {
+    name: String(options.passName || 'lines-render'),
+    shader_id: String(options.shaderId || LINES_NATIVE_SHADER_ID),
+    vertex_entry: 'vs_full',
+    fragment_entry: 'fs_lines',
+    ...(trails ? { target: 'texture', texture: tex('fresh') } : { target: 'source_frame', source_id: sourceId, include_snapshot: !!options.includeSnapshot }),
+    seq: frameIndex,
+    clear: true,
+    clear_color: [0, 0, 0, 0],
+    blend: 'replace',
+    primitive: 'triangle-list',
+    vertex_count: 3,
+    instance_count: 1,
+    bindings: [
+      { binding: 0, resource: uniformId, kind: 'uniform' },
+      // Shader Mask source: what that layer displays, or an empty frame.
+      maskLayerId
+        ? { binding: 1, kind: 'source-frame-texture', source_id: `layer-frame:${maskLayerId}`, allow_missing: true }
+        : { binding: 1, kind: 'source-frame-texture', allow_missing: true },
+      { binding: 2, kind: 'source-frame-sampler' },
+    ],
+  };
+  const renderPasses: Record<string, unknown>[] = [linesPass];
+  if (trails) {
+    // Afterglow: this frame's lines over the last trail, faded; then shown.
+    renderPasses.push({
+      name: 'lines-trail', shader_id: LINES_TRAIL_SHADER_ID, vertex_entry: 'vs_full', fragment_entry: 'fs_trail',
+      target: 'texture', texture: cur, seq: frameIndex, clear: true, clear_color: [0, 0, 0, 0], blend: 'replace',
+      primitive: 'triangle-list', vertex_count: 3, instance_count: 1,
+      bindings: [
+        { binding: 0, resource: uniformId, kind: 'uniform' },
+        { binding: 1, kind: 'graph-texture', texture: tex('fresh') },
+        { binding: 2, kind: 'graph-texture', texture: prev },
+        { binding: 3, kind: 'source-frame-sampler' },
+      ],
+    }, {
+      name: 'lines-trail-show', shader_id: LINES_TRAIL_SHADER_ID, vertex_entry: 'vs_full', fragment_entry: 'fs_show',
+      target: 'source_frame', source_id: sourceId, include_snapshot: !!options.includeSnapshot, seq: frameIndex,
+      clear: true, clear_color: [0, 0, 0, 0], blend: 'replace', primitive: 'triangle-list', vertex_count: 3, instance_count: 1,
+      bindings: [
+        { binding: 1, kind: 'graph-texture', texture: cur },
+        { binding: 3, kind: 'source-frame-sampler' },
+      ],
+    });
+  }
   return {
     state: null as null,
     config: {
+      ...(trails ? { textures: ['fresh', 'trail-a', 'trail-b'].map((n) => ({ id: tex(n), width, height, format: 'rgba16float' })) } : {}),
       buffers: [{
         id: uniformId,
         kind: 'uniform',
@@ -423,34 +559,11 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
         initial_f32: data,
       }],
       passes: [],
-      render_passes: [{
-        name: String(options.passName || 'lines-render'),
-        shader_id: String(options.shaderId || LINES_NATIVE_SHADER_ID),
-        vertex_entry: 'vs_full',
-        fragment_entry: 'fs_lines',
-        target: 'source_frame',
-        source_id: sourceId,
-        seq: Math.max(0, Math.round(options.frameIndex ?? 0)),
-        clear: true,
-        clear_color: [0, 0, 0, 0],
-        include_snapshot: !!options.includeSnapshot,
-        blend: 'replace',
-        primitive: 'triangle-list',
-        vertex_count: 3,
-        instance_count: 1,
-        bindings: [
-          { binding: 0, resource: uniformId, kind: 'uniform' },
-          // Shader Mask source: what that layer displays, or an empty frame.
-          maskLayerId
-            ? { binding: 1, kind: 'source-frame-texture', source_id: `layer-frame:${maskLayerId}`, allow_missing: true }
-            : { binding: 1, kind: 'source-frame-texture', allow_missing: true },
-          { binding: 2, kind: 'source-frame-sampler' },
-        ],
-      }],
+      render_passes: renderPasses,
       readbacks: [],
     },
     sourceId,
-    passCount: 1,
+    passCount: renderPasses.length,
   };
 }
 
@@ -474,6 +587,46 @@ export function linesShaderMaskLayerId(
   return null;
 }
 
+export const LINES_TRAIL_SHADER_ID = 'lines/trail-v1';
+export const LINES_TRAIL_WGSL = /* wgsl */`
+struct TrailHeader { h: array<vec4<f32>, 9> }
+@group(0) @binding(0) var<uniform> hdr: TrailHeader;
+@group(0) @binding(1) var fresh_tex: texture_2d<f32>;
+@group(0) @binding(2) var prev_tex: texture_2d<f32>;
+@group(0) @binding(3) var samp: sampler;
+
+struct VsOut {
+  @builtin(position) position: vec4<f32>,
+  @location(0) uv: vec2<f32>,
+}
+
+@vertex
+fn vs_full(@builtin(vertex_index) vertex_index: u32) -> VsOut {
+  var positions = array<vec2<f32>, 3>(vec2<f32>(-1.0, -3.0), vec2<f32>(-1.0, 1.0), vec2<f32>(3.0, 1.0));
+  let pos = positions[vertex_index];
+  var out: VsOut;
+  out.position = vec4<f32>(pos, 0.0, 1.0);
+  out.uv = vec2<f32>(pos.x * 0.5 + 0.5, 0.5 - pos.y * 0.5);
+  return out;
+}
+
+// This frame's lines over the last trail, which fades a little each frame.
+@fragment
+fn fs_trail(in: VsOut) -> @location(0) vec4<f32> {
+  let decay = hdr.h[8].w;
+  let now = textureSampleLevel(fresh_tex, samp, in.uv, 0.0);
+  let before = textureSampleLevel(prev_tex, samp, in.uv, 0.0) * decay;
+  // Cut the last faint tail to zero so it never sits as a stain.
+  let kept = select(before, vec4<f32>(0.0), before.a < 0.004);
+  return max(now, kept);
+}
+
+@fragment
+fn fs_show(in: VsOut) -> @location(0) vec4<f32> {
+  return clamp(textureSampleLevel(fresh_tex, samp, in.uv, 0.0), vec4<f32>(0.0), vec4<f32>(1.0));
+}
+`;
+
 export function getLinesNativeShaderSource() {
   return {
     shaderId: LINES_NATIVE_SHADER_ID,
@@ -491,6 +644,12 @@ export function buildLinesNativePrecompileCommands() {
     stage: shader.stage,
     entry: shader.entry,
     source: shader.source,
+  }, {
+    type: 'precompile_shader' as const,
+    shader_id: LINES_TRAIL_SHADER_ID,
+    stage: 'render' as const,
+    entry: 'fs_trail',
+    source: LINES_TRAIL_WGSL,
   }];
 }
 
@@ -503,6 +662,8 @@ struct LinesData {
   bg: vec4<f32>,
   reveal0: vec4<f32>, // Light Up: mode, speed, share lit, fade
   reveal1: vec4<f32>, // Light Up: dim level, 0, 0, 0
+  map0: vec4<f32>, // shader on line: mapping, tile px, scroll, across
+  map1: vec4<f32>, // shader on line: combine, joined, joined length, 0
   elements: array<vec4<f32>, ${LINES_MAX_ELEMENTS * LINES_ELEMENT_VEC4S}>,
   points: array<vec4<f32>, ${LINES_MAX_POINTS}>,
 }
@@ -644,7 +805,8 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
   var acc_a = lines.bg.a;
   // Shader Mask: lines are windows onto another layer's picture.
   let mask_on = lines.header3.w > 0.5;
-  let mask_px = textureSampleLevel(mask_tex, mask_sampler, in.uv, 0.0);
+  let map_mode = i32(floor(lines.map0.x + 0.5));
+  let window_px = textureSampleLevel(mask_tex, mask_sampler, in.uv, 0.0);
 
   for (var e = 0; e < ${LINES_MAX_ELEMENTS}; e = e + 1) {
     if (e >= element_count) { break; }
@@ -687,6 +849,10 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
     } else if (motion_mode == 6) {
       width = width * (1.0 + bass * motion_amt * 1.2);
     }
+    // Effects (e11, e12).
+    let e11 = lines.elements[base + 11];
+    let e12 = lines.elements[base + 12];
+    if (e12.x > 0.001) { width = width * (1.0 + bass * e12.x * 1.5); }
     let point_start = i32(floor(e0.z + 0.5));
     let point_count = i32(floor(e0.w + 0.5));
     let closed = e6.y > 0.5;
@@ -697,6 +863,7 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
     // Nearest segment: distance + arc position at projection.
     var best_d = 1e9;
     var best_s = 0.0;
+    var best_side = 1.0;
     let seg_count = point_count - 1 + select(0, 1, closed);
     for (var j = 0; j < ${LINES_MAX_POINTS}; j = j + 1) {
       if (j >= seg_count) { break; }
@@ -721,6 +888,7 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
       }
       if (d < best_d) {
         best_d = d;
+        best_side = select(-1.0, 1.0, ab.x * (q.y - a.y) - ab.y * (q.x - a.x) >= 0.0);
         var seg_end_cum = pb.z;
         if (j == point_count - 1) { seg_end_cum = total_len; }
         best_s = pa.z + h * (seg_end_cum - pa.z + select(0.0, seg_len, seg_end_cum < pa.z));
@@ -775,10 +943,12 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
       let total = slot_len * n;
       let local = t - floor(t / total) * total;
       let slot = i32(floor(local / slot_len));
-      if (slot < e) {
+      // This line's place in the order (Order: drawn, left to right, ...).
+      let rank = i32(floor(lines.elements[base + 10].y + 0.5));
+      if (slot < rank) {
         vis = 0.0;
-      } else if (slot == e) {
-        let in_slot = local - f32(e) * slot_len;
+      } else if (slot == rank) {
+        let in_slot = local - f32(rank) * slot_len;
         var prog = clamp(in_slot / draw_dur, 0.0, 1.0);
         prog = ln_ease(prog, i32(floor(e4.w + 0.5)));
         if (s_norm > prog) {
@@ -801,7 +971,47 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
       // defaults to 1) finished before it began.
       let raw = (t * e4.y * global_speed * 0.25) + e6.w;
       var prog = e5.x;
-      if (loop_mode == 0) {
+      // Motion along the line (e10.z: kind + 4 x count, e10.w: segment).
+      let e10m = lines.elements[base + 10];
+      let move_code = i32(floor(e10m.z + 0.5));
+      let move_mode = move_code % 4;
+      let move_count = f32(max(1, move_code / 4));
+      let seg = clamp(e10m.w, 0.02, 0.98);
+      let soft = max(0.003, e9.z * seg * 0.5);
+      if (move_mode == 1) {
+        // Boomerang: a lit piece runs from end to end and back.
+        var pos = 1.0 - abs(1.0 - 2.0 * fract(raw * 0.5));
+        if (loop_mode == 0) { pos = clamp(raw, 0.0, 1.0); }
+        if (loop_mode == 1 || loop_mode == 3) { pos = fract(raw); }
+        pos = ln_ease(pos, i32(floor(e4.w + 0.5)));
+        let centre = mix(seg * 0.5, 1.0 - seg * 0.5, pos);
+        vis = 1.0 - smoothstep(-soft, soft, abs(s_norm - centre) - seg * 0.5);
+      } else if (move_mode == 3) {
+        // Yoyo: draws on from the start, then wipes off into the end; with
+        // ping-pong it then comes back the other way. Always on the line.
+        var p = fract(raw * 0.5) * 4.0;
+        if (loop_mode == 0) { p = clamp(raw, 0.0, 1.0) * 2.0; }
+        if (loop_mode == 1 || loop_mode == 3) { p = fract(raw) * 2.0; }
+        let phase = min(3, i32(floor(p)));
+        let q = ln_ease(clamp(p - f32(phase), 0.0, 1.0), i32(floor(e4.w + 0.5)));
+        var a = 0.0;
+        var b = q;
+        if (phase == 1) { a = q; b = 1.0; }
+        if (phase == 2) { a = 1.0 - q; b = 1.0; }
+        if (phase == 3) { a = 0.0; b = 1.0 - q; }
+        if (p >= 2.0 && loop_mode != 2) { a = 1.0; b = 1.0; }
+        let ys = max(0.003, e9.z * 0.15);
+        var lo = 1.0;
+        if (a > 0.0) { lo = smoothstep(a - ys, a, s_norm); }
+        var hi = 1.0;
+        if (b < 1.0) { hi = 1.0 - smoothstep(b, b + ys, s_norm); }
+        vis = lo * hi;
+        if (b - a < 0.0005) { vis = 0.0; }
+      } else if (move_mode == 2) {
+        // Chase: evenly spaced pieces travelling along the line.
+        let u = fract(s_norm * move_count - raw);
+        vis = (1.0 - smoothstep(seg - soft * move_count, seg, u)) * smoothstep(0.0, soft * move_count, u);
+      } else if (loop_mode == 0) {
         prog = clamp(raw, 0.0, 1.0);
       } else if (loop_mode == 2) {
         prog = 1.0 - abs(1.0 - 2.0 * fract(raw * 0.5));
@@ -809,7 +1019,9 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
         prog = fract(raw);
       }
       prog = ln_ease(prog, i32(floor(e4.w + 0.5)));
-      if (s_norm > prog) {
+      if (move_mode != 0) {
+        // vis set by the motion above
+      } else if (s_norm > prog) {
         vis = 0.0;
       } else {
         var trail = e5.y;
@@ -986,18 +1198,173 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
       let edge_rgb = vec3<f32>(e3.x, e3.y, e3.z);
       out_rgb = clamp(e1.rgb * depth_shade + vec3<f32>(spec) + edge_rgb * edge * 0.6, vec3<f32>(0.0), vec3<f32>(1.0));
       out_a = e1.a * cov;
+    } else if (stroke_type == 14) {
+      // neon tube: two glass rails with a dark gap, mounting clips, gas buzz
+      let gap = clamp(e2.x, 0.1, 0.8) * half_w;
+      let rail_w = max(0.75, (half_w - gap) * 0.5);
+      let rail_c = gap + rail_w;
+      let rd = abs(d - rail_c);
+      let rail = 1.0 - smoothstep(rail_w - aa, rail_w + aa, rd);
+      let glow_size = max(1.0, e2.y);
+      let halo = exp(-rd * rd / (2.0 * glow_size * glow_size)) * 0.85;
+      let buzz = 1.0 - e2.w * 0.35 * step(0.8, ln_hash(floor(t * 30.0) + e9.y * 97.0));
+      var clip = 1.0;
+      if (e2.z > 1.0) {
+        let local = abs(fract(best_s / e2.z) - 0.5) * e2.z;
+        clip = smoothstep(width * 0.3, width * 0.42, local);
+      }
+      // Clips: short dark sleeves over the glass; the glow carries on behind them.
+      let sleeve = (1.0 - clip) * (1.0 - smoothstep(half_w + 1.0, half_w + 2.5, d));
+      out_rgb = mix(mix(e1.rgb, vec3<f32>(1.0), rail * 0.55), vec3<f32>(0.04), sleeve);
+      out_a = clamp(e1.a * (rail * (1.0 - sleeve) + halo * (1.0 - sleeve * 0.6) + sleeve * 0.9) * buzz, 0.0, 1.0);
+    } else if (stroke_type == 15) {
+      // fiber optic: white-hot filament in a soft glass sheath, light leaking at bends and ends
+      let core_w = max(0.6, half_w * 0.22);
+      let core = exp(-d * d / (2.0 * core_w * core_w));
+      let sheath = (1.0 - smoothstep(half_w * 0.6, half_w * max(1.2, e2.x), d)) * 0.35;
+      let shimmer = 1.0 + e2.y * 0.5 * (ln_noise(vec2<f32>(best_s * 0.04 - t * 1.5, t * 0.7)) - 0.5);
+      // Light leaking out of the two cut ends (an open line only), round from each end point.
+      var leak = 0.0;
+      if (!closed) {
+        let sigma = max(3.0, width * 1.6);
+        let r0 = q - lines.points[point_start].xy;
+        let r1 = q - lines.points[point_start + point_count - 1].xy;
+        leak = e2.z * (exp(-dot(r0, r0) / (2.0 * sigma * sigma)) + exp(-dot(r1, r1) / (2.0 * sigma * sigma)));
+      }
+      out_rgb = mix(e1.rgb, vec3<f32>(1.0), clamp(core * 0.9 + leak * 0.5, 0.0, 1.0));
+      out_a = clamp(e1.a * (core * 1.2 + sheath) * shimmer + leak, 0.0, 1.0);
+    } else if (stroke_type == 16) {
+      // comet: a head running along the line, a fading tail, sparks thrown off behind it
+      let speed = e2.x;
+      let head_s = fract(t * speed * 0.25 + e9.y) * total_len;
+      var behind = head_s - best_s;
+      if (closed && behind < 0.0) { behind = behind + total_len; }
+      let tail_len = max(4.0, e2.y * total_len);
+      var tail = 0.0;
+      if (behind >= 0.0) { tail = exp(-behind / tail_len * 3.0); }
+      let head = exp(-(behind * behind + d * d) / (2.0 * width * width));
+      var sparks = 0.0;
+      if (e2.z > 0.001 && behind >= 0.0 && behind < tail_len) {
+        // One possible spark per 7 px of tail: thrown sideways, drifting out and fading.
+        let cell = floor(best_s / 7.0);
+        let age = clamp(behind / tail_len, 0.0, 1.0);
+        let alive = step(1.0 - e2.z * 0.6, ln_hash(cell * 3.7 + e9.y * 41.0));
+        let side = select(-1.0, 1.0, ln_hash(cell * 5.3 + 2.0) > 0.5);
+        let throw_out = side * (half_w + age * width * (2.0 + 4.0 * ln_hash(cell * 7.1 + 5.0)));
+        let along = (fract(best_s / 7.0) - 0.5) * 7.0 - (ln_hash(cell * 9.7) - 0.5) * 4.0;
+        let across = best_side * d - throw_out;
+        let r = 0.9 + 0.8 * (1.0 - age);
+        sparks = alive * exp(-(along * along + across * across) / (2.0 * r * r)) * (1.0 - age) * 1.6;
+      }
+      out_rgb = mix(e1.rgb, vec3<f32>(1.0), clamp(head * 0.9 + sparks * 0.5, 0.0, 1.0));
+      out_a = clamp(e1.a * (cov * tail + head * 1.5 + sparks), 0.0, 1.0);
+    } else if (stroke_type == 17) {
+      // ribbon: a flat band that twists along the line, with a sheen where it faces you
+      let turns = e2.x;
+      let phase = (best_s / total_len) * turns * 6.28318 + t * e2.z * 2.0;
+      let facing = cos(phase);
+      let taper = mix(1.0, 1.0 - abs(s_norm * 2.0 - 1.0), clamp(e2.y, 0.0, 1.0));
+      let band = max(0.08, abs(facing)) * half_w * taper;
+      let rc = 1.0 - smoothstep(band - aa, band + aa, d);
+      let side = select(0.55, 1.0, facing > 0.0);
+      let sheen = pow(abs(facing), 8.0) * (1.0 - clamp(d / max(band, 0.5), 0.0, 1.0));
+      out_rgb = clamp(e1.rgb * side + vec3<f32>(sheen * 0.7), vec3<f32>(0.0), vec3<f32>(1.0));
+      out_a = e1.a * rc;
+    } else if (stroke_type == 18) {
+      // blueprint: hairline, ruler ticks across it and crosshairs at the corners, a scan running along
+      let hair = 1.0 - smoothstep(0.5, 0.5 + aa, d);
+      let spacing = max(4.0, e2.x);
+      // A tick every tick-spacing px across the line; every fifth one longer.
+      let major = 1.0 - step(0.5 / 5.0, fract(best_s / (spacing * 5.0) + 0.5 / 5.0));
+      let tick_len = max(2.0, e2.y) * mix(1.0, 1.8, major);
+      let tick = (1.0 - smoothstep(0.4, 0.4 + aa, abs(fract(best_s / spacing + 0.5) - 0.5) * spacing)) * (1.0 - smoothstep(tick_len - aa, tick_len, d));
+      var marks = 0.0;
+      for (var k = 0; k < ${LINES_MAX_POINTS}; k = k + 1) {
+        if (k >= point_count) { break; }
+        let r = q - lines.points[point_start + k].xy;
+        let arm = width * 2.5 + 6.0;
+        if (abs(r.x) < arm && abs(r.y) < arm) {
+          marks = max(marks, (1.0 - smoothstep(0.4, 0.4 + aa, min(abs(r.x), abs(r.y)))));
+          let ring = abs(length(r) - arm * 0.45);
+          marks = max(marks, 1.0 - smoothstep(0.4, 0.4 + aa, ring));
+        }
+      }
+      let scan_s = fract(t * e2.z * 0.2) * total_len;
+      let scan = exp(-pow(best_s - scan_s, 2.0) / (2.0 * 400.0)) * (1.0 - smoothstep(0.0, tick_len * 2.0, d));
+      out_rgb = mix(e1.rgb, vec3<f32>(1.0), scan * 0.6);
+      out_a = clamp(e1.a * (hair + tick * 0.85 + marks * 0.9 + scan * 0.8), 0.0, 1.0);
+    } else if (stroke_type == 19) {
+      // data stream: bits along the line, short and long, flowing at a set rate
+      let bit_len = max(2.0, e2.x);
+      let flow = best_s - t * e2.y * 60.0;
+      let cell = floor(flow / bit_len);
+      let in_cell = fract(flow / bit_len);
+      let on = step(1.0 - clamp(e2.z, 0.05, 0.95), ln_hash(cell + e9.y * 131.0));
+      let long_bit = step(0.6, ln_hash(cell * 1.7 + 11.0));
+      let fill = select(0.45, 0.88, long_bit > 0.5);
+      let mark = on * step(in_cell, fill) * step(0.04, in_cell);
+      let header = step(0.97, ln_hash(floor(flow / (bit_len * 16.0)) + 7.0));
+      out_rgb = mix(e1.rgb, vec3<f32>(1.0), header * 0.6);
+      out_a = e1.a * cov * clamp(mark + header * 0.6, 0.0, 1.0) + e1.a * 0.12 * (1.0 - smoothstep(0.5, 0.5 + aa, d));
+    } else if (stroke_type == 20) {
+      // chromatic: the line split into red, green and blue side by side, the split breathing
+      let split = e2.x * (1.0 + 0.5 * sin(t * e2.y * 3.0) * step(0.001, e2.y)) * (1.0 + bass * 0.5);
+      let ds = best_side * d;
+      let r = 1.0 - smoothstep(half_w - aa, half_w + aa, abs(ds - split));
+      let g = 1.0 - smoothstep(half_w - aa, half_w + aa, abs(ds));
+      let b = 1.0 - smoothstep(half_w - aa, half_w + aa, abs(ds + split));
+      let glow = e2.z * exp(-d * d / (2.0 * pow(half_w + split, 2.0) * 4.0));
+      let rgb = vec3<f32>(r, g, b) * mix(vec3<f32>(1.0), e1.rgb * 1.5, 0.35);
+      out_rgb = clamp(rgb + e1.rgb * glow * 0.5, vec3<f32>(0.0), vec3<f32>(1.0));
+      out_a = clamp(max(max(r, g), b) * e1.a + glow * 0.5, 0.0, 1.0);
+    } else if (stroke_type == 21) {
+      // chrome: a mirrored tube reflecting a glowing horizon, ripples running along it
+      let h = clamp(best_side * d / max(half_w, 0.5), -1.0, 1.0);
+      let facing = sqrt(max(0.0, 1.0 - h * h));
+      // What the tube reflects: sky above the horizon, dark ground below.
+      let r = h + e2.x * 0.3 * sin(best_s * 0.06 - t * e2.y * 4.0) * facing;
+      let glow_col = mix(vec3<f32>(1.0, 0.35, 0.8), e1.rgb, clamp(e2.z, 0.0, 1.0));
+      let sky = mix(glow_col * 0.9 + vec3<f32>(0.25), vec3<f32>(0.12, 0.22, 0.55), smoothstep(0.1, 0.85, r));
+      let ground = mix(glow_col * 0.25, vec3<f32>(0.02, 0.02, 0.05), smoothstep(-0.05, -0.6, r));
+      var env = select(ground, sky, r > 0.04);
+      env = env + glow_col * exp(-pow((r - 0.04) * 18.0, 2.0)) * 1.2;
+      env = env + vec3<f32>(1.0) * pow(max(0.0, 1.0 - abs(r - 0.6) * 4.0), 3.0) * 0.9;
+      // Edges of a curved mirror go dark.
+      out_rgb = clamp(env * mix(0.25, 1.0, pow(facing, 0.6)), vec3<f32>(0.0), vec3<f32>(1.0));
+      out_a = e1.a * cov;
     }
 
-    // Afterglow approximation: travelling strokes leave a faint whole-path
-    // ghost (no frame-history texture exists in this single pass).
-    if (afterglow > 0.001 && (stroke_type == 7 || stroke_type == 8 || stroke_type == 9 || stroke_type == 10)) {
-      out_a = max(out_a, e1.a * cov * afterglow * 0.3);
-    }
+    // Afterglow: real trails from the previous frames (the trail passes below).
     if (motion_mode == 3) {
       let sparkle = 0.55 + 0.45 * ln_noise(vec2<f32>(best_s * 0.05, t * motion_speed * 6.0));
       out_a = out_a * mix(1.0, sparkle, motion_amt);
     } else if (motion_mode == 6) {
       out_a = clamp(out_a * (1.0 + beat * motion_amt * 0.6), 0.0, 1.0);
+    }
+    if (e11.x > 0.001) {
+      // Flicker: random drop-outs, more of them as the amount rises.
+      let tick = floor(t * e11.y * 14.0) + e9.y * 57.0;
+      let drop = step(1.0 - e11.x * 0.6, ln_hash(tick));
+      out_a = out_a * (1.0 - drop * mix(0.5, 1.0, e11.x)) * (1.0 - e11.x * 0.15 * ln_hash(tick * 1.7));
+    }
+    if (e11.z > 0.001) {
+      // Glitch: pieces of the line cut out or flash, the line itself stays put.
+      let tick = floor(t * e11.w * 10.0);
+      let block = floor(best_s / (6.0 + 34.0 * ln_hash(tick * 1.9 + e9.y * 7.0)));
+      let h = ln_hash(block * 3.1 + tick * 17.0 + e9.y * 29.0);
+      let cut = step(1.0 - e11.z * 0.45, h);
+      let flash = step(1.0 - e11.z * 0.12, ln_hash(block * 5.7 + tick * 3.0));
+      out_a = out_a * (1.0 - cut);
+      out_rgb = mix(out_rgb, vec3<f32>(1.0), flash * 0.8);
+    }
+    if (e12.y > 0.001) {
+      // Hue cycle: turn the colour round the wheel along the line and over time.
+      let k = vec3<f32>(0.57735);
+      let ang = (s_norm + t * e12.y * 0.2) * 6.28318;
+      out_rgb = clamp(out_rgb * cos(ang) + cross(k, out_rgb) * sin(ang) + k * dot(k, out_rgb) * (1.0 - cos(ang)), vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+    if (e12.z > 0.001) {
+      out_a = out_a * mix(1.0, step(0.5, fract(t * e12.z)), e12.w);
     }
     out_a = out_a * vis * e5.w * light;
     if (bloom > 0.001) {
@@ -1005,7 +1372,44 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
     }
     if (out_a <= 0.0015) { continue; }
     if (mask_on) {
-      out_rgb = mask_px.rgb;
+      var mask_px = window_px;
+      if (map_mode > 0) {
+        // Shader on line: u runs along the line, v across it.
+        let e10 = lines.elements[base + 10];
+        let joined = lines.map1.y > 0.5;
+        let s_px = select(best_s, best_s + e10.x, joined);
+        let path_len = select(total_len, max(1.0, lines.map1.z), joined);
+        let scroll = lines.map0.z * t;
+        var u = 0.0;
+        if (map_mode == 1) {
+          u = s_px / path_len;
+          if (abs(scroll) > 0.0) { u = fract(u + scroll); }
+        } else if (map_mode == 2) {
+          u = fract(s_px / max(1.0, lines.map0.y) + scroll);
+        } else {
+          u = s_px / res.x + scroll;
+          if (abs(scroll) > 0.0) { u = fract(u); }
+        }
+        let across = i32(floor(lines.map0.w + 0.5));
+        let ds = best_side * d;
+        var v = 0.5 + ds / max(1.0, width);
+        if (across == 1) { v = 0.5 + ds / res.y; }
+        if (across == 2) { v = 0.5 + abs(ds) / max(1.0, width); }
+        mask_px = textureSampleLevel(mask_tex, mask_sampler, vec2<f32>(clamp(u, 0.0, 1.0), clamp(v, 0.0, 1.0)), 0.0);
+        if (map_mode == 3 && u > 1.0) { mask_px = vec4<f32>(0.0); }
+      }
+      let combine = i32(floor(lines.map1.x + 0.5));
+      if (combine == 1) {
+        // The style's brightness, tinted by the shader; its white core stays white.
+        let luma = dot(out_rgb, vec3<f32>(0.299, 0.587, 0.114));
+        out_rgb = clamp(mask_px.rgb * luma * 1.6 + vec3<f32>(max(luma - 0.8, 0.0) * 2.5), vec3<f32>(0.0), vec3<f32>(1.0));
+      } else if (combine == 2) {
+        // The line's solid shape only, no glow.
+        out_rgb = mask_px.rgb;
+        out_a = (1.0 - smoothstep(width * 0.5 - 0.75, width * 0.5 + 0.75, d)) * vis * e5.w * light;
+      } else {
+        out_rgb = mask_px.rgb;
+      }
       out_a = out_a * mask_px.a;
       if (out_a <= 0.0015) { continue; }
     }
