@@ -777,6 +777,8 @@ const dmxInput = createDmxInput({
   dgram,
   onChanges: (batch) => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('dmx-input-changes', batch);
+    // Stage Sim plays lights set to the DMX desk pattern from the same input.
+    if (stage3dWindow && !stage3dWindow.isDestroyed()) stage3dWindow.webContents.send('dmx-input-changes', batch);
   },
   onStatus: (status) => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('dmx-input-status', status);

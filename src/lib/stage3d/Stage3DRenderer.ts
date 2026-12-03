@@ -24,6 +24,7 @@ import { FloorReflection } from './floorReflection';
 import { applySurfaceDetail } from './venueSurfaces';
 import { paintPixelMapStrips } from './pixelMapStrips';
 import type { PixelMapFixture } from '../types';
+import { DmxUniverses, fixtureAddress, readDmxFixture, strobeGate } from './dmxFixtures';
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
@@ -1721,6 +1722,8 @@ export class Stage3DRenderer {
     this.envTexture?.dispose();
     this.screenEnvTarget?.dispose();
     this.screenEnvTarget = null;
+    this.dmxUniverses?.dispose();
+    this.dmxUniverses = null;
     this.pmrem?.dispose();
     this.composer?.dispose?.();
     this.bloomPass?.dispose?.();
@@ -3056,6 +3059,42 @@ export class Stage3DRenderer {
     anim.spread = paramNumber(p, 'spread', anim.spread || 0.65);
     anim.angle = THREE.MathUtils.degToRad(paramNumber(p, 'beamAngle', THREE.MathUtils.radToDeg(anim.angle || THREE.MathUtils.degToRad(28))));
     anim.distance = paramNumber(p, 'distance', anim.distance || 28);
+    anim.dmxUniverse = paramNumber(p, 'dmxUniverse', anim.dmxUniverse ?? 0);
+    anim.dmxAddress = paramNumber(p, 'dmxAddress', anim.dmxAddress ?? 1);
+  }
+
+  /** The desk's universes, for lights on the DMX desk pattern (made on first use). */
+  private dmxUniverses: DmxUniverses | null = null;
+
+  /** A light on the DMX desk pattern: colour, level, zoom and (movers) pan/tilt straight from the desk. */
+  private applyDmxLight(anim: UserLightAnim, time: number, color: THREE.Color): void {
+    this.dmxUniverses ??= new DmxUniverses();
+    const data = this.dmxUniverses.get(anim.dmxUniverse ?? 0);
+    const state = readDmxFixture(anim.kind, data, fixtureAddress(anim.kind, anim.dmxAddress ?? 1, anim.index));
+    const level = state ? state.dimmer * strobeGate(state.strobeHz, time) : 0;
+    color.setRGB(state?.r ?? 0, state?.g ?? 0, state?.b ?? 0, THREE.SRGBColorSpace);
+    const kindGain = anim.kind === 'blinder' ? 5.5 : anim.kind === 'wash' ? 3.0 : 4.2;
+    if (anim.light) {
+      anim.light.color.copy(color);
+      anim.light.distance = Math.max(1, anim.distance);
+      // Zoom spans the fixture's own range: 6-50 degrees on a mover, 15-80 on a wash.
+      const zoom = state?.zoom ?? 0.5;
+      const angle = anim.kind === 'mover' ? 6 + zoom * 44 : anim.kind === 'wash' ? 15 + zoom * 65 : THREE.MathUtils.radToDeg(anim.angle);
+      // Same convention as the show patterns: the field's beam angle goes to the light as is.
+      anim.light.angle = THREE.MathUtils.degToRad(Math.max(4, angle));
+      anim.light.intensity = anim.intensity * level * kindGain;
+    }
+    const mat = anim.lens ? (anim.lens.material as THREE.MeshStandardMaterial | undefined) : undefined;
+    if (mat) {
+      mat.color.copy(color);
+      mat.emissive.copy(color);
+      mat.emissiveIntensity = 0.05 + anim.intensity * level * (anim.kind === 'blinder' ? 1.7 : 1.15);
+    }
+    if (anim.kind === 'mover' && anim.yoke && anim.head && state) {
+      // 540 degrees of pan and 270 of tilt, centred on the light's rest pose.
+      anim.yoke.rotation.y = (anim.restPan ?? 0) + anim.pan + (state.pan - 0.5) * Math.PI * 3;
+      anim.head.rotation.x = (anim.restTilt ?? 0.5) + anim.tilt + (state.tilt - 0.5) * Math.PI * 1.5;
+    }
   }
 
   private updateUserLightAnims(time: number, audio: VisualAudioState): void {
@@ -3065,6 +3104,10 @@ export class Stage3DRenderer {
     const color = new THREE.Color();
     for (const anim of this.userLightAnims) {
       this.refreshUserLightAnim(anim);
+      if (anim.pattern === 'dmx') {
+        this.applyDmxLight(anim, time, color);
+        continue;
+      }
       const phase = this.lightPhase(anim, audio, time);
       const gain = Math.max(0, Math.min(1.35, this.lightPatternGain(anim, phase, audio)));
       colorA.set(anim.color || '#ffffff');

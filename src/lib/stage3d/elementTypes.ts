@@ -60,6 +60,9 @@ export interface UserLightAnim {
   spread: number;
   angle: number;
   distance: number;
+  /** With pattern 'dmx': the desk universe and first channel (1-based) of the element. */
+  dmxUniverse?: number;
+  dmxAddress?: number;
 }
 
 const LIGHT_PATTERN_OPTIONS = [
@@ -71,6 +74,7 @@ const LIGHT_PATTERN_OPTIONS = [
   { value: 'sweep', label: 'Sweep' },
   { value: 'strobe', label: 'Strobe' },
   { value: 'blackout', label: 'Blackout' },
+  { value: 'dmx', label: 'DMX desk' },
 ] as const;
 
 const TIMING_OPTIONS = [
@@ -128,6 +132,8 @@ function userLightAnim(
     spread: num(p, 'spread', 0.65),
     angle: THREE.MathUtils.degToRad(num(p, 'beamAngle', 28)),
     distance: num(p, 'distance', 28),
+    dmxUniverse: num(p, 'dmxUniverse', 0),
+    dmxAddress: num(p, 'dmxAddress', 1),
     ...extras,
   };
 }
@@ -144,6 +150,8 @@ const MOVING_LIGHT_FIELDS: ElementField[] = [
   { k: 'spread', l: 'Sweep Width', min: 0, max: 1.5, step: 0.02 },
   { k: 'beamAngle', l: 'Beam Angle', min: 8, max: 55, step: 1 },
   { k: 'distance', l: 'Throw', min: 4, max: 80, step: 1 },
+  { k: 'dmxUniverse', l: 'DMX universe', min: 0, max: 63, step: 1, int: true },
+  { k: 'dmxAddress', l: 'DMX address', min: 1, max: 512, step: 1, int: true },
 ];
 
 const WASH_LIGHT_FIELDS: ElementField[] = [
@@ -155,6 +163,8 @@ const WASH_LIGHT_FIELDS: ElementField[] = [
   { k: 'speed', l: 'Speed', min: 0, max: 4, step: 0.05 },
   { k: 'beamAngle', l: 'Wash Angle', min: 18, max: 90, step: 1 },
   { k: 'distance', l: 'Throw', min: 4, max: 60, step: 1 },
+  { k: 'dmxUniverse', l: 'DMX universe', min: 0, max: 63, step: 1, int: true },
+  { k: 'dmxAddress', l: 'DMX address', min: 1, max: 512, step: 1, int: true },
 ];
 
 const BLINDER_FIELDS: ElementField[] = [
@@ -166,6 +176,8 @@ const BLINDER_FIELDS: ElementField[] = [
   { k: 'speed', l: 'Speed', min: 0, max: 4, step: 0.05 },
   { k: 'beamAngle', l: 'Beam Angle', min: 20, max: 90, step: 1 },
   { k: 'distance', l: 'Throw', min: 4, max: 70, step: 1 },
+  { k: 'dmxUniverse', l: 'DMX universe', min: 0, max: 63, step: 1, int: true },
+  { k: 'dmxAddress', l: 'DMX address', min: 1, max: 512, step: 1, int: true },
 ];
 
 // ── Shared material helpers ─────────────────────────────────────────────
