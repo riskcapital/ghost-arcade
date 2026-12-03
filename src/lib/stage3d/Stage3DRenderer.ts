@@ -19,6 +19,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { FloorReflection } from './floorReflection';
 import { applySurfaceDetail } from './venueSurfaces';
 import { paintPixelMapStrips } from './pixelMapStrips';
@@ -615,9 +616,9 @@ function cabinetMaterial(): THREE.MeshStandardMaterial {
 
 /** Width / height of a texture's picture, or null while it has none. */
 function textureAspect(tex: THREE.Texture | null): number | null {
-  const img = tex?.image as { width?: number; height?: number; videoWidth?: number; videoHeight?: number } | undefined;
-  const w = img?.videoWidth || img?.width || 0;
-  const h = img?.videoHeight || img?.height || 0;
+  const img = tex?.image as { width?: number; height?: number; videoWidth?: number; videoHeight?: number; displayWidth?: number; displayHeight?: number } | undefined;
+  const w = img?.videoWidth || img?.displayWidth || img?.width || 0;
+  const h = img?.videoHeight || img?.displayHeight || img?.height || 0;
   return w > 1 && h > 1 ? w / h : null;
 }
 
@@ -1714,6 +1715,20 @@ export class Stage3DRenderer {
     this.composer = new EffectComposer(renderer, msaa);
     this.renderPass = new RenderPass(this.scene, this.camera);
     this.composer.addPass(this.renderPass);
+    // A pixel that overflows half float (a laser core or lens flare stacked
+    // additively) or goes NaN is clamped here. Left in, the bloom blur
+    // spreads it into black squares across the view, even at zero strength.
+    this.composer.addPass(new ShaderPass({
+      uniforms: { tDiffuse: { value: null } },
+      vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: `uniform sampler2D tDiffuse; varying vec2 vUv;
+        void main() {
+          vec4 c = texture2D(tDiffuse, vUv);
+          // NaN goes to black, overflow to a bright but finite value.
+          c = vec4(isnan(c.r) ? 0.0 : c.r, isnan(c.g) ? 0.0 : c.g, isnan(c.b) ? 0.0 : c.b, isnan(c.a) ? 1.0 : c.a);
+          gl_FragColor = clamp(c, 0.0, 64.0);
+        }`,
+    }));
     // Bloom kept available but defaults to 0; venues opt in via
     // `bloomStrength`. Strength updated on venue swap.
     this.bloomPass = new UnrealBloomPass(
