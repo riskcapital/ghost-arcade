@@ -129,6 +129,11 @@ struct VertexOut {
   @location(2) view_z: f32,
   @location(3) uv: vec2<f32>,
   @location(4) material: vec4<f32>,
+  // Cubes: the face is found per fragment (every cube vertex is a corner,
+  // where all three axes tie, so a per-vertex normal picked +-X for all six).
+  @location(5) local: vec3<f32>,
+  @location(6) rotation: vec3<f32>,
+  @location(7) shape: f32,
 }
 
 fn cube_vertex(index: u32) -> vec3<f32> {
@@ -342,30 +347,38 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32, @builtin(instance_index) in
   let aspect = max(0.1, u.params.y);
 
   var out: VertexOut;
-  if (view.z <= near) {
-    out.position = vec4<f32>(-4.0, -4.0, 1.0, 1.0);
-  } else {
-    let ndc = vec2<f32>(
-      view.x / (view.z * tan_half * aspect),
-      view.y / (view.z * tan_half)
-    );
-    let depth = clamp((view.z - near) / (far - near), 0.0, 1.0);
-    out.position = vec4<f32>(ndc, depth, 1.0);
-  }
+  // A real perspective projection (w = view depth): textures stay straight
+  // across a screen seen at an angle, and the GPU clips triangles at the
+  // near plane instead of a vertex behind it flinging the triangle away.
+  let a = far / (far - near);
+  let b = -near * far / (far - near);
+  out.position = vec4<f32>(
+    view.x / (tan_half * aspect),
+    view.y / tan_half,
+    a * view.z + b,
+    view.z
+  );
   out.color = item.color;
   out.normal = normalize(rotate_xyz(mesh_normal(local, shape), item.rotation.xyz));
   out.view_z = view.z;
   out.uv = stage_uv(mesh_base_uv(local, shape), item.material, item.uv);
   out.material = item.material;
+  out.local = local;
+  out.rotation = item.rotation.xyz;
+  out.shape = shape;
   return out;
 }
 
 @fragment
 fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
   let light = ghost_safe_normalize3(vec3<f32>(-0.3, 0.75, 0.55), vec3<f32>(0.0, 1.0, 0.0));
-  let shade = ghost_apply_directional_light(
+  var normal = in.normal;
+  if (in.shape > 0.5 && in.shape < 1.5) {
+    normal = normalize(rotate_xyz(cube_normal(in.local), in.rotation));
+  }
+  let lit_shade = ghost_apply_directional_light(
     vec3<f32>(1.0),
-    ghost_safe_normalize3(in.normal + vec3<f32>(0.0, 0.15, 0.0), vec3<f32>(0.0, 1.0, 0.0)),
+    ghost_safe_normalize3(normal + vec3<f32>(0.0, 0.15, 0.0), vec3<f32>(0.0, 1.0, 0.0)),
     light,
     vec3<f32>(1.0),
     0.48,
@@ -390,6 +403,8 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     alpha = clamp(in.color.a * opacity * tex.a, 0.0, 1.0);
   }
   rgb *= max(0.0, in.material.y) * light_mul;
+  // A screen gives off its picture; only the room's surfaces are shaded by the key light.
+  let shade = mix(lit_shade, 1.0, source_active);
   return vec4<f32>(rgb * shade * haze * alpha, alpha);
 }
 "#

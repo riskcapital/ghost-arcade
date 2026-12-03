@@ -404,7 +404,23 @@ pub(crate) struct ProjectorViewRequest<'a> {
     /// applies its own edge blend in the output stage, so it passes false
     /// (blending in both places squared the ramp: a dark seam).
     pub own_blend: bool,
+    /// The uniform slot: `next_frame_slot()` for a view in a frame, 0 for a one-off snapshot.
+    pub slot: usize,
 }
+
+/// Views drawn into one encoder each need their own uniforms (and, when a
+/// projector maps another's image, their own mapping-lens depth), so every
+/// view in a frame takes a slot. Slot 0 is kept for one-off snapshots.
+struct ViewSlot {
+    main_uniforms: wgpu::Buffer,
+    depth_uniforms: wgpu::Buffer,
+    depth_bind_group: wgpu::BindGroup,
+    /// The mapping lens's depth, and what it was drawn from (redrawn only when that changes).
+    map_depth: Option<(wgpu::Texture, wgpu::TextureView, u64)>,
+}
+
+/// Anti-aliasing for the projector view's colour pass.
+pub(crate) const PROJECTOR_VIEW_MSAA: u32 = 4;
 
 pub(crate) struct ProjectorViewRenderer {
     format: wgpu::TextureFormat,
@@ -412,13 +428,19 @@ pub(crate) struct ProjectorViewRenderer {
     depth_pipeline: wgpu::RenderPipeline,
     overlay_pipeline: wgpu::RenderPipeline,
     main_layout: wgpu::BindGroupLayout,
-    depth_bind_group: wgpu::BindGroup,
-    main_uniforms: wgpu::Buffer,
-    depth_uniforms: wgpu::Buffer,
+    depth_layout: wgpu::BindGroupLayout,
     objects: wgpu::Buffer,
-    map_depth_view: wgpu::TextureView,
-    _map_depth: wgpu::Texture,
-    main_depth: Option<(wgpu::Texture, wgpu::TextureView, u32, u32)>,
+    /// The object list last uploaded (all views in a frame share it).
+    last_objects: Vec<u8>,
+    slots: Vec<ViewSlot>,
+    next_slot: usize,
+    map_depth_size: u32,
+    /// Bound where a view has no separate mapping lens (the shader does not read it then).
+    unused_map_depth_view: wgpu::TextureView,
+    _unused_map_depth: wgpu::Texture,
+    /// Multisampled colour and depth per view size, and the frame each was last used.
+    targets: HashMap<(u32, u32), (wgpu::Texture, wgpu::TextureView, wgpu::Texture, wgpu::TextureView, u64)>,
+    frame: u64,
     content_sampler: wgpu::Sampler,
     blank_content_view: wgpu::TextureView,
     _blank_content: wgpu::Texture,
@@ -556,7 +578,7 @@ impl ProjectorViewRenderer {
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
             }),
-            multisample: wgpu::MultisampleState::default(),
+            multisample: wgpu::MultisampleState { count: PROJECTOR_VIEW_MSAA, ..Default::default() },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
                 entry_point: Some("fs_main"),
@@ -595,36 +617,15 @@ impl ProjectorViewRenderer {
             multiview_mask: None,
             cache: crate::pipeline_cache::for_device(device).as_ref(),
         });
-        let uniform_size = std::mem::size_of::<ViewUniformsGpu>() as u64;
-        let main_uniforms = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Map Sim projector view uniforms"),
-            size: uniform_size,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let depth_uniforms = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Map Sim projector depth uniforms"),
-            size: uniform_size,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
         let objects = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Map Sim projector view objects"),
             size: (std::mem::size_of::<ObjectGpu>() * PROJECTOR_VIEW_MAX_OBJECTS) as u64,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let depth_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Map Sim projector depth bind group"),
-            layout: &depth_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: depth_uniforms.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: objects.as_entire_binding() },
-            ],
-        });
-        let map_depth = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Map Sim mapping lens depth"),
-            size: wgpu::Extent3d { width: map_depth_size, height: map_depth_size, depth_or_array_layers: 1 },
+        let unused_map_depth = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Map Sim mapping lens depth (unused)"),
+            size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -632,7 +633,7 @@ impl ProjectorViewRenderer {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
-        let map_depth_view = map_depth.create_view(&wgpu::TextureViewDescriptor::default());
+        let unused_map_depth_view = unused_map_depth.create_view(&wgpu::TextureViewDescriptor::default());
         let content_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Map Sim projector content"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -663,13 +664,16 @@ impl ProjectorViewRenderer {
             depth_pipeline,
             overlay_pipeline,
             main_layout,
-            depth_bind_group,
-            main_uniforms,
-            depth_uniforms,
+            depth_layout,
             objects,
-            map_depth_view,
-            _map_depth: map_depth,
-            main_depth: None,
+            last_objects: Vec::new(),
+            slots: Vec::new(),
+            next_slot: 1,
+            map_depth_size,
+            unused_map_depth_view,
+            _unused_map_depth: unused_map_depth,
+            targets: HashMap::new(),
+            frame: 0,
             content_sampler,
             blank_content_view,
             _blank_content: blank_content,
@@ -710,22 +714,72 @@ impl ProjectorViewRenderer {
         }
     }
 
-    fn ensure_main_depth(&mut self, device: &wgpu::Device, width: u32, height: u32) {
-        if self.main_depth.as_ref().is_some_and(|(_, _, w, h)| *w == width && *h == height) {
+    /// Start a frame of views: they take slots from 1 up, and view-size
+    /// targets not used for a few seconds are let go.
+    pub fn begin_frame(&mut self) {
+        self.next_slot = 1;
+        self.frame = self.frame.wrapping_add(1);
+        let frame = self.frame;
+        self.targets.retain(|_, (.., used)| frame.wrapping_sub(*used) < 300);
+    }
+
+    /// The slot for the next view drawn this frame.
+    pub fn next_frame_slot(&mut self) -> usize {
+        let slot = self.next_slot;
+        self.next_slot += 1;
+        slot
+    }
+
+    fn ensure_slot(&mut self, device: &wgpu::Device, slot: usize) {
+        while self.slots.len() <= slot {
+            let uniform_size = std::mem::size_of::<ViewUniformsGpu>() as u64;
+            let main_uniforms = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Map Sim projector view uniforms"),
+                size: uniform_size,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let depth_uniforms = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Map Sim projector depth uniforms"),
+                size: uniform_size,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let depth_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Map Sim projector depth bind group"),
+                layout: &self.depth_layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: depth_uniforms.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: self.objects.as_entire_binding() },
+                ],
+            });
+            self.slots.push(ViewSlot { main_uniforms, depth_uniforms, depth_bind_group, map_depth: None });
+        }
+    }
+
+    fn ensure_targets(&mut self, device: &wgpu::Device, width: u32, height: u32) {
+        let frame = self.frame;
+        if let Some(entry) = self.targets.get_mut(&(width, height)) {
+            entry.4 = frame;
             return;
         }
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Map Sim projector view depth"),
-            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: PROJECTOR_VIEW_DEPTH_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-        });
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        self.main_depth = Some((texture, view, width, height));
+        let make = |label: &str, format: wgpu::TextureFormat| {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: PROJECTOR_VIEW_MSAA,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            (texture, view)
+        };
+        let (color, color_view) = make("Map Sim projector view colour (MSAA)", self.format);
+        let (depth, depth_view) = make("Map Sim projector view depth (MSAA)", PROJECTOR_VIEW_DEPTH_FORMAT);
+        self.targets.insert((width, height), (color, color_view, depth, depth_view, frame));
     }
 
     fn draw_objects<'p>(&self, pass: &mut wgpu::RenderPass<'p>, scene: &ProjectorViewScene) {
@@ -741,9 +795,8 @@ impl ProjectorViewRenderer {
     }
 
     /// Render one projector's view into `target`. Returns false (after
-    /// clearing to black) when the projector is not in the scene. The
-    /// caller submits the encoder before rendering another view, since the
-    /// uniforms are shared.
+    /// clearing to black) when the projector is not in the scene. Views in
+    /// one encoder each use their own slot (see `next_frame_slot`).
     pub fn render(
         &mut self,
         device: &wgpu::Device,
@@ -754,7 +807,9 @@ impl ProjectorViewRenderer {
     ) -> bool {
         let width = request.width.max(1);
         let height = request.height.max(1);
-        self.ensure_main_depth(device, width, height);
+        let slot = request.slot;
+        self.ensure_slot(device, slot);
+        self.ensure_targets(device, width, height);
         let scene = request.scene;
         let Some(camera) = scene.camera(request.projector_id) else {
             let _ = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -789,8 +844,12 @@ impl ProjectorViewRenderer {
                 ],
             })
             .collect();
-        if !objects.is_empty() {
-            crate::churn_probe::write_buffer(queue, &self.objects, 0, bytemuck::cast_slice(&objects));
+        // Every view in a frame shares the object list: upload it when it changed.
+        let object_bytes: &[u8] = bytemuck::cast_slice(&objects);
+        if !objects.is_empty() && object_bytes != self.last_objects.as_slice() {
+            crate::churn_probe::write_buffer(queue, &self.objects, 0, object_bytes);
+            self.last_objects.clear();
+            self.last_objects.extend_from_slice(object_bytes);
         }
 
         let mode = request.overlay.map(|overlay| overlay.mode).unwrap_or(ProjectorViewMode::Content);
@@ -824,52 +883,103 @@ impl ProjectorViewRenderer {
                 *slot = [uv[0], uv[1], if *selected { 1.0 } else { 0.0 }, 0.0];
             }
         }
-        crate::churn_probe::write_buffer(queue, &self.main_uniforms, 0, bytemuck::bytes_of(&uniforms));
+        crate::churn_probe::write_buffer(queue, &self.slots[slot].main_uniforms, 0, bytemuck::bytes_of(&uniforms));
 
         if separate_mapping {
-            let mut depth_uniforms = ViewUniformsGpu::zeroed();
-            depth_uniforms.view_proj = to_f32_mat(&mapping.view_proj);
-            crate::churn_probe::write_buffer(queue, &self.depth_uniforms, 0, bytemuck::bytes_of(&depth_uniforms));
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("Map Sim mapping lens depth"),
-                color_attachments: &[],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.map_depth_view,
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
-                    stencil_ops: None,
-                }),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            pass.set_pipeline(&self.depth_pipeline);
-            pass.set_bind_group(0, &self.depth_bind_group, &[]);
-            self.draw_objects(&mut pass, scene);
+            // The mapping lens's depth only changes with the lens or the
+            // scene: a still rig draws it once, not every frame.
+            let key = {
+                use std::hash::{Hash, Hasher};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                for row in mapping.view_proj.iter() {
+                    for v in row.iter() {
+                        v.to_bits().hash(&mut h);
+                    }
+                }
+                self.last_objects.hash(&mut h);
+                for object in scene.objects.iter().take(PROJECTOR_VIEW_MAX_OBJECTS) {
+                    object.mesh.hash(&mut h);
+                    if let Some(mesh) = self.meshes.get(&object.mesh) {
+                        (Arc::as_ptr(&mesh.source) as usize).hash(&mut h);
+                    }
+                }
+                h.finish()
+            };
+            let size = self.map_depth_size;
+            let entry = &mut self.slots[slot].map_depth;
+            let stale = entry.as_ref().is_none_or(|(texture, _, drawn)| *drawn != key || texture.width() != size);
+            if entry.as_ref().is_none_or(|(texture, ..)| texture.width() != size) {
+                let texture = device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("Map Sim mapping lens depth"),
+                    size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: PROJECTOR_VIEW_DEPTH_FORMAT,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                });
+                let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+                *entry = Some((texture, view, 0));
+            }
+            if stale {
+                let mut depth_uniforms = ViewUniformsGpu::zeroed();
+                depth_uniforms.view_proj = to_f32_mat(&mapping.view_proj);
+                let slot_ref = &self.slots[slot];
+                crate::churn_probe::write_buffer(queue, &slot_ref.depth_uniforms, 0, bytemuck::bytes_of(&depth_uniforms));
+                let map_view = &slot_ref.map_depth.as_ref().expect("map depth made above").1;
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("Map Sim mapping lens depth"),
+                    color_attachments: &[],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: map_view,
+                        depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                pass.set_pipeline(&self.depth_pipeline);
+                pass.set_bind_group(0, &slot_ref.depth_bind_group, &[]);
+                self.draw_objects(&mut pass, scene);
+                drop(pass);
+                if let Some(entry) = self.slots[slot].map_depth.as_mut() {
+                    entry.2 = key;
+                }
+            }
         }
 
         let content = request.content.unwrap_or(&self.blank_content_view);
+        let slot_ref = &self.slots[slot];
+        let map_depth_view = match (separate_mapping, slot_ref.map_depth.as_ref()) {
+            (true, Some((_, view, _))) => view,
+            _ => &self.unused_map_depth_view,
+        };
         // Same buffers and views frame after frame: reuse the bind group.
         let bind_group = crate::gpu_object_cache::bind_group(
             device,
             Some("Map Sim projector view bind group"),
             &self.main_layout,
             &[
-                wgpu::BindGroupEntry { binding: 0, resource: self.main_uniforms.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 0, resource: slot_ref.main_uniforms.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: self.objects.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&self.map_depth_view) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(map_depth_view) },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(content) },
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&self.content_sampler) },
             ],
         );
-        let depth_view = &self.main_depth.as_ref().expect("main depth allocated above").1;
+        let (_, msaa_view, _, depth_view, _) = self.targets.get(&(width, height)).expect("targets made above");
         {
+            // Drawn multisampled and resolved into the target: model edges and
+            // the picture's edges on them no longer stair-step.
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Map Sim projector view"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target,
-                    resolve_target: None,
+                    view: msaa_view,
+                    resolve_target: Some(target),
                     depth_slice: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Discard },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: depth_view,

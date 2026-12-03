@@ -463,7 +463,7 @@ fn render(fixture: &Fixture, projector: &str, overlay: Option<&ProjectorViewOver
         &queue,
         &mut encoder,
         &target_view,
-        &ProjectorViewRequest { scene: &scene, projector_id: projector, content: Some(&content_view), overlay, width: W, height: H, own_blend: true },
+        &ProjectorViewRequest { scene: &scene, projector_id: projector, content: Some(&content_view), overlay, width: W, height: H, own_blend: true, slot: 0 },
     );
     assert!(drawn);
     queue.submit(Some(encoder.finish()));
@@ -651,4 +651,60 @@ fn parses_the_view_and_resolves_the_mapping_lens() {
     assert_eq!(overlay.mode, ProjectorViewMode::Model);
     assert_eq!(overlay.cursor, Some([0.5, 0.25]));
     assert_eq!(overlay.markers, vec![([0.1, 0.2], true), ([0.3, 0.4], false)]);
+}
+
+/// Every listed view drawn into ONE encoder by one renderer (one submit), as
+/// the Screens of a frame are.
+fn render_batch(fixture: &Fixture, projectors: &[&str]) -> Option<Vec<Vec<u8>>> {
+    let (device, queue) = device()?;
+    let (meshes_command, view_command) = scene_commands(fixture);
+    let batch = parse_projector_view_meshes(&meshes_command).unwrap();
+    let meshes: HashMap<String, Arc<ProjectorViewMeshData>> = batch.upserts.into_iter().collect();
+    let scene = parse_projector_view_scene(&view_command).unwrap().unwrap();
+    let content = content_texture(&device, &queue);
+    let content_view = content.create_view(&wgpu::TextureViewDescriptor::default());
+    let mut renderer = ProjectorViewRenderer::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
+    renderer.sync_meshes(&device, &meshes);
+    renderer.begin_frame();
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let mut targets = Vec::new();
+    for projector in projectors {
+        let target = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("test target"),
+            size: wgpu::Extent3d { width: W, height: H, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+        let slot = renderer.next_frame_slot();
+        assert!(renderer.render(
+            &device,
+            &queue,
+            &mut encoder,
+            &view,
+            &ProjectorViewRequest { scene: &scene, projector_id: projector, content: Some(&content_view), overlay: None, width: W, height: H, own_blend: true, slot },
+        ));
+        targets.push(target);
+    }
+    queue.submit(Some(encoder.finish()));
+    Some(targets.iter().map(|t| read_rgba(&device, &queue, t)).collect())
+}
+
+#[test]
+fn views_batched_in_one_submit_match_views_drawn_alone() {
+    let fixture = fixture();
+    let (Some(alone_out), Some(alone_map)) = (render(&fixture, "out", None), render(&fixture, "map", None)) else {
+        eprintln!("no GPU adapter; skipping the batched projector view test");
+        return;
+    };
+    let batched = render_batch(&fixture, &["out", "map", "out"]).expect("adapter found above");
+    let diff = |a: &[u8], b: &[u8]| a.iter().zip(b).map(|(x, y)| (*x as i32 - *y as i32).abs()).max().unwrap_or(0);
+    assert!(diff(&alone_out, &alone_map) > 16, "the two projectors should see different pictures");
+    assert!(diff(&batched[0], &alone_out) <= 1, "first view changed when batched");
+    assert!(diff(&batched[1], &alone_map) <= 1, "second view took the first view's uniforms");
+    assert!(diff(&batched[2], &alone_out) <= 1, "third view changed when batched");
 }

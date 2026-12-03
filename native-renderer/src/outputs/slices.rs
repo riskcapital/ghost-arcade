@@ -126,6 +126,9 @@ impl RenderState {
         let master = (self.config.width, self.config.height);
         let mut warped_master: Option<Option<wgpu::BindGroup>> = None;
         self.screen_full_detail_drawn = false;
+        if let Some(renderer) = self.projector_view.as_mut() {
+            renderer.begin_frame();
+        }
 
         for spec in specs {
             if !self.ensure_slice_target(&spec.id, spec.width, spec.height) {
@@ -415,20 +418,22 @@ impl RenderState {
         }
         self.ensure_projector_view_renderer();
         let content_view = gpu_object_cache::view(&self.composite_frame_textures[self.creative_frame_index], &Default::default());
-        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        let mut presented: Option<wgpu::SurfaceTexture> = None;
-        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("Map Sim projector view slice encoder"),
-        });
+        // Into the frame's outputs encoder with the other Screens: each view
+        // has its own uniform slot, so every projector view Screen goes to
+        // the GPU in the frame's one submit.
+        let mut encoder = self.take_outputs_encoder();
         {
             let Some(target) = self.slice_targets.get(&spec.id) else {
+                self.outputs_encoder = Some(encoder);
                 return;
             };
             let Some((_, source_view, source_input)) = target.projector_view_source.as_ref() else {
+                self.outputs_encoder = Some(encoder);
                 return;
             };
             let renderer = self.projector_view.as_mut().expect("projector view renderer ensured");
             renderer.sync_meshes(&self.device, inputs.meshes);
+            let slot = renderer.next_frame_slot();
             let empty = projector_view::ProjectorViewScene::default();
             renderer.render(
                 &self.device,
@@ -443,6 +448,7 @@ impl RenderState {
                     width: spec.width,
                     height: spec.height,
                     own_blend: false,
+                    slot,
                 },
             );
             self.output_presenter.draw_input(
@@ -458,20 +464,15 @@ impl RenderState {
             );
             target.finish_draw(&self.device, &mut encoder);
             #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+            if let Some(frame) = Self::blit_to_linux_slice_window(
+                &self.device, &self.wgpu_adapter, &mut self.linux_slice_windows, &spec.id, &mut encoder, &target.render_view)
             {
-                presented = Self::blit_to_linux_slice_window(
-                    &self.device, &self.wgpu_adapter, &mut self.linux_slice_windows, &spec.id, &mut encoder, &target.render_view);
+                self.pending_slice_presents.push(frame);
             }
         }
         self.capture_slice_share(&mut encoder, spec);
         self.capture_slice_ndi(&mut encoder, spec);
-        // Its own submit: the projector view renderer has one set of
-        // uniforms. Nothing in the outputs encoder reads what it draws.
-        self.frame_submission = Some(churn_probe::submit(&self.queue, Some(encoder.finish())));
-        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        if let Some(frame) = presented.take() {
-            self.queue.present(frame);
-        }
+        self.outputs_encoder = Some(encoder);
     }
 
     /// Read back one Map Sim projector view, rendered from the last
@@ -519,6 +520,8 @@ impl RenderState {
                 width,
                 height,
                 own_blend: true,
+                // Its own submit, so it keeps slot 0 apart from the frame's views.
+                slot: 0,
             },
         );
         churn_probe::submit(&self.queue, Some(encoder.finish()));
