@@ -4,8 +4,34 @@ import { currentLineFrame } from '../timeline/lines/lineRuntime';
 import { timelineCompositionEffects } from '../timeline/stagefx/stageFxState';
 import { applyLookLines, lineBlockValues, lineLayerValues, wearsLookWithLines } from '../timeline/lines/lineTargets';
 import { IsfAnchorResend } from './isfAnchorResend';
+import { showTrackFrame } from '../stores/showTrackFrame';
 
 const sharedIsfAnchors = new IsfAnchorResend();
+
+/**
+ * A Timeline text clip's time this frame. The scene hands over the clip's
+ * time when it was built; it then moves exactly as the Timeline's playhead
+ * does (still when paused, back on a scrub back), until a new scene brings
+ * a new one. Falls back to the frame clock when no show frame is known.
+ */
+function textClipTime(
+  state: { textClipAnchor?: { key: string; at: number; show: number | null } },
+  clip: { clipId: string; localTime: number; rate: number; paused: boolean },
+  graphTime: number,
+): number {
+  const frame = get(showTrackFrame);
+  const show = frame ? frame.time : null;
+  // Keyed on the clip and the time handed over, not the object: the scene
+  // copies are made again on every build, from the same evaluation.
+  const key = `${clip.clipId}|${clip.localTime}`;
+  if (state.textClipAnchor?.key !== key) state.textClipAnchor = { key, at: graphTime, show };
+  const anchor = state.textClipAnchor;
+  // Playing: the frame clock carries it on (the show's frame store is not
+  // written every frame). Stopped: it follows the playhead (scrubbing).
+  const playing = frame ? frame.playing : !clip.paused;
+  const moved = playing ? graphTime - anchor.at : show !== null && anchor.show !== null ? show - anchor.show : 0;
+  return Math.max(0, clip.localTime + moved * (clip.rate || 1));
+}
 import { applyStageOverrides } from '../timeline/lines/stageLedParams';
 import { setTransformAspect } from '../keyframes/layerParamKeys';
 import {interactiveParamsAreValues, type InteractiveGraphBuildResult, type InteractiveGraphMeta, type InteractiveLiveInput, type InteractiveLiveParams} from '../renderer/nativeInteractiveGraph';
@@ -6341,6 +6367,8 @@ export class NativeRendererSync {
     audioAt?: number;
     beatPhase?: number;
     beatPulse?: number;
+    /** The Timeline text clip whose time this layer is running on, and the frame clock when it arrived. */
+    textClipAnchor?: { key: string; at: number; show: number | null };
     beatCount?: number;
     beatAt?: number;
     readerStep?: number;
@@ -8641,9 +8669,11 @@ export class NativeRendererSync {
               letters: state.letters,
               width,
               height,
-              time: reading ? reading.time : graphTime,
+              // A Timeline text clip runs the animation and word highlight on its own clock.
+              time: layer._textClip ? textClipTime(state, layer._textClip, graphTime) : reading ? reading.time : graphTime,
               clockTime: graphTime,
               audioDrive: state.audioDrive,
+              words: layer._textClip?.words,
               frameDelta: graphDelta,
               frameIndex: graphFrameIndex,
             });

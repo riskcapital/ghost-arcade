@@ -1806,7 +1806,7 @@ function normalizeClip(raw: unknown): ShowPresetClip | null {
   };
 }
 
-const CLIP_MEDIA_KINDS = new Set(['video', 'image', 'shader', 'sketch', 'layer']);
+const CLIP_MEDIA_KINDS = new Set(['video', 'image', 'shader', 'sketch', 'layer', 'text']);
 const END_BEHAVIOURS = new Set(['stop', 'loop', 'hold']);
 const SNAP_GRIDS = new Set<ShowSnapGrid>(['off', 'bar', 'beat', 'half', 'quarter', 'sixteenth', 'seconds']);
 
@@ -1829,6 +1829,22 @@ export function normalizeClipMedia(raw: unknown): ShowClipMedia | null {
   const d = Number(m.sourceDuration);
   if (Number.isFinite(d) && d > 0) media.sourceDuration = d;
   else delete media.sourceDuration;
+  if (media.kind === 'text') {
+    media.text = typeof m.text === 'string' ? m.text : '';
+    const words = Array.isArray(m.words)
+      ? (m.words as unknown[]).flatMap((w) => {
+        const r = (w ?? {}) as Record<string, unknown>;
+        const start = Number(r.start), end = Number(r.end);
+        return typeof r.text === 'string' && Number.isFinite(start) && Number.isFinite(end) && end >= start
+          ? [{ text: r.text, start: Math.max(0, start), end: Math.max(0, end) }] : [];
+      })
+      : [];
+    if (words.length) media.words = words;
+    else delete media.words;
+  } else {
+    delete media.text;
+    delete media.words;
+  }
   return media;
 }
 
@@ -3501,6 +3517,31 @@ export const showTimeline = {
     recordShowEdit();
     republishTracks();
     return clip.id;
+  },
+
+  /**
+   * Lay a lyric sheet on a Text layer's row as text clips (one per line):
+   * clips already under the lyrics' span are cleared first. One undo step.
+   * Returns the new clips' ids.
+   */
+  placeTextClips(trackId: string, clips: ShowLayerClip[]): string[] {
+    const track = get(store).layerTracks.find((t) => t.id === trackId);
+    if (!track || track.locked || !clips.length) return [];
+    const from = Math.min(...clips.map((c) => c.startTime));
+    const to = Math.max(...clips.map((c) => c.startTime + c.duration));
+    let next = clearRange(track.clips, from, to);
+    const ids: string[] = [];
+    for (const clip of sortClips([...clips])) {
+      const placed = insertClip(next, clip);
+      if (!placed) continue;
+      next = placed;
+      ids.push(clip.id);
+    }
+    if (!ids.length) return [];
+    this._setTrackClips(trackId, next);
+    store.update((s) => ({ ...s, selectedClipIds: ids, selection: { kind: 'layerClip', id: ids[0] } }));
+    recordShowEdit();
+    return ids;
   },
 
   /**

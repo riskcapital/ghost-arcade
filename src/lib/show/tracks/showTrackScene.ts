@@ -122,6 +122,15 @@ function drive(layer: Layer, state: ShowTrackState, source: MediaSource | null):
   if (state.clip?.blendMode) next.blendMode = state.clip.blendMode;
   if (state.clip) next._showClipId = state.clip.clipId;
   else delete next._showClipId;
+  // A text clip on a Text layer: the clip's line replaces the text, and the
+  // text's animation and word highlight run on the clip's own clock.
+  const media = state.clip?.media;
+  if (media?.kind === 'text' && layer.type === 'text' && layer.textContent) {
+    next.textContent = { ...layer.textContent, text: media.text ?? layer.textContent.text };
+    next._textClip = { clipId: state.clip!.clipId, localTime: state.clip!.localTime, rate: state.clip!.rate || 1, paused: state.clip!.paused, words: media.words };
+  } else if (next._textClip) {
+    delete next._textClip;
+  }
   if (state.opacity < 1) next._showOpacityMul = Math.max(0, state.opacity);
   if (state.params && Object.keys(state.params).length) next._showParams = state.params;
   return next;

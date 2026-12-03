@@ -11,6 +11,7 @@ import { showToast } from '../../../stores/errorToast';
 import { clipEnd } from '../../../show/tracks/showTrackEval';
 import { clipMediaFromFile, clipMediaFromTrayPayload, isTrackMediaFile, MEDIA_SOURCE_DRAG_TYPE, withShaderDefaults } from './clipMedia';
 import { focusedTrackId } from './trackLayout';
+import { dropLyricFile, isLyricFile } from '../../../show/lyrics/lyricsPlace';
 
 /** The drag may carry something a track can take (types only: dragover). */
 export function mayCarryTrackMedia(dt: DataTransfer): boolean {
@@ -21,7 +22,7 @@ export function mayCarryTrackMedia(dt: DataTransfer): boolean {
 /** The drop carries a tray card or files a track can take. */
 export function carriesTrackMedia(dt: DataTransfer): boolean {
   if (dt.getData(MEDIA_SOURCE_DRAG_TYPE)) return true;
-  return Array.from(dt.files ?? []).some((f) => isTrackMediaFile(f));
+  return Array.from(dt.files ?? []).some((f) => isTrackMediaFile(f) || isLyricFile(f));
 }
 
 function stem(name: string): string {
@@ -80,7 +81,14 @@ export async function dropTrackMedia(dt: DataTransfer, trackId: string | null, a
     return;
   }
   // Read the list now: the DataTransfer empties once the drop event ends.
-  const files = Array.from(dt.files ?? []).filter((f) => isTrackMediaFile(f));
+  const all = Array.from(dt.files ?? []);
+  // A lyric file (.lrc .srt .vtt .txt) on a Text layer's row: a text block per line.
+  const lyrics = all.find((f) => isLyricFile(f) && !isTrackMediaFile(f));
+  if (lyrics) {
+    await dropLyricFile(lyrics, trackId, at);
+    return;
+  }
+  const files = all.filter((f) => isTrackMediaFile(f));
   let target = trackId;
   let cursor = at;
   for (const file of files) {

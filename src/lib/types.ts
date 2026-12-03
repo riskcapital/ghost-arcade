@@ -1888,6 +1888,8 @@ export interface TextContent {
   outlineEnabled?: boolean;
   outlineColor?: string;
   outlineWidth?: number;
+  /** How a timed lyric line marks the words being sung (Timeline text clips with word timings). */
+  highlight?: TextHighlight;
   /** A font file brought in for this text (Add font file...): its family name and the file. */
   fontFile?: { family: string; src: string; _assetRef?: import('./storage/assetRegistry').AssetRef };
 }
@@ -1902,6 +1904,17 @@ export function effectiveTextShadowColor(content: Pick<TextContent, 'shadowColor
   if (!c || c === 'transparent' || /^rgba\([^)]*,0(\.0+)?\)$/.test(c)) return 'rgba(0,0,0,0.65)';
   return content.shadowColor;
 }
+
+export interface TextHighlight {
+  /** karaoke: sung words take the colour, sweeping letter by letter; pop: the word being sung
+   *  grows and glows; off: no marking. */
+  mode: 'karaoke' | 'pop' | 'off';
+  color: string;
+  /** Brightness of words not sung yet, 0..1. */
+  dim: number;
+}
+
+export const DEFAULT_TEXT_HIGHLIGHT: TextHighlight = { mode: 'karaoke', color: '#ffd23f', dim: 0.4 };
 
 export function createDefaultTextContent(): TextContent {
   return {
@@ -3304,6 +3317,10 @@ export interface Layer {
   _interactiveLiveParams?: Record<string, number>;
   /** The Timeline block this scene copy shows right now (its lines apply). */
   _showClipId?: string;
+  /** A Timeline text clip on this Text layer: seconds into the clip when the
+   *  scene was built (the frame clock carries it on from there at `rate`,
+   *  held while `paused`) and the words' timings. Never saved. */
+  _textClip?: { clipId: string; localTime: number; rate: number; paused: boolean; words?: LyricWord[] };
   /** Values on this scene layer that follow the A/B crossfader; the frame
    *  sync puts the fader's position into them on every frame
    *  (renderer/vjCrossfadeFrame.ts). Never saved. */
@@ -5535,7 +5552,14 @@ export type ShowSnapGrid = 'off' | 'bar' | 'beat' | 'half' | 'quarter' | 'sixtee
 
 /** What a show clip plays. 'layer' means "the layer's own content", which
  *  makes start, end and fades available to any layer type. */
-export type ShowClipMediaKind = 'video' | 'image' | 'shader' | 'sketch' | 'layer';
+export type ShowClipMediaKind = 'video' | 'image' | 'shader' | 'sketch' | 'layer' | 'text';
+
+/** One sung word of a lyric line, timed from the start of its clip (seconds). */
+export interface LyricWord {
+  text: string;
+  start: number;
+  end: number;
+}
 
 export interface ShowClipMedia {
   kind: ShowClipMediaKind;
@@ -5553,6 +5577,10 @@ export interface ShowClipMedia {
   shaderValues?: Record<string, number | boolean | number[]>;
   shaderImageInputs?: Record<string, ImageInputRef>;
   jsAnimation?: JSAnimationSource;
+  /** 'text': what a Text layer row shows during the clip (a lyric line, a title). */
+  text?: string;
+  /** 'text': when each word is sung, for the karaoke / word highlight. */
+  words?: LyricWord[];
 }
 
 /** What a video clip does when its media runs out before the clip ends. */
