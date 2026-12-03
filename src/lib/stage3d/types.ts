@@ -462,6 +462,8 @@ export interface Stage3DLighting {
   floorDarkness: number;
   /** Screens, beams and lasers reflected in a glossy floor (0 = off). */
   floorReflection?: number;
+  /** An audience on the floor in front of the stage, for scale. */
+  crowd?: boolean;
   /** Multiplier on LED brightness (screen boost). 1 = baseline. */
   screenBoost: number;
   /** Tone-mapping exposure override. 0 = use venue's default exposure;
