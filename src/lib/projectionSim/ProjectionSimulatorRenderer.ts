@@ -192,8 +192,12 @@ export function objectAppearanceHash(scene: ProjectionSimScene): string {
 }
 
 /** Projector looks that are drawn into its lens and beam. */
+const WAKE_EVENTS = ['pointerdown', 'pointermove', 'pointerup', 'wheel'] as const;
+
 function projectorBeamKey(projector: ProjectionSimProjector): string {
-  return JSON.stringify([projector.color, projector.fov, projector.aspect, projector.lensShift ?? null]);
+  // The beam's length follows the throw, so moving the projector or its aim rebuilds it.
+  const throwDistance = Math.round(vec3(projector.position).distanceTo(vec3(projector.target)) * 100) / 100;
+  return JSON.stringify([projector.color, projector.fov, projector.aspect, projector.lensShift ?? null, throwDistance, projector.showFrustum ?? null]);
 }
 
 function modelCacheKey(object: ProjectionSimObject): string {
@@ -392,7 +396,8 @@ float psimEdgeFade(vec2 uv, vec4 blend) {
   float r = blend.y <= 0.0001 ? 1.0 : smoothstep(0.0, blend.y, 1.0 - uv.x);
   float t = blend.z <= 0.0001 ? 1.0 : smoothstep(0.0, blend.z, 1.0 - uv.y);
   float b = blend.w <= 0.0001 ? 1.0 : smoothstep(0.0, blend.w, uv.y);
-  return clamp(min(min(l, r), min(t, b)), 0.0, 1.0);
+  // Multiplied, not the smallest: two bands meet in a soft corner instead of a crease.
+  return clamp(l * r * t * b, 0.0, 1.0);
 }
 
 float psimDepthAt(float slot, vec2 uv) {
@@ -585,9 +590,7 @@ export class ProjectionSimulatorRenderer {
     this.camera.position.set(9, 6, 11);
     this.camera.lookAt(0, 2, 0);
 
-    for (const type of ['pointerdown', 'pointermove', 'pointerup', 'wheel'] as const) {
-      canvas.addEventListener(type, () => { this.renderRequested = true; }, { passive: true });
-    }
+    for (const type of WAKE_EVENTS) canvas.addEventListener(type, this.wake, { passive: true });
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
@@ -629,11 +632,23 @@ export class ProjectionSimulatorRenderer {
     canvas.addEventListener('pointerup', this.handlePointerUp, { passive: true });
   }
 
+  private selectionOutlineKey = '';
+  private readonly resizeScratch = new THREE.Vector2();
+  /** The canvas's CSS size, kept by a ResizeObserver instead of read every frame. */
+  private viewSize: { w: number; h: number } | null = null;
+  private resizeObserver: ResizeObserver | null = null;
+
+  /** Any input on the view asks for a redraw. */
+  private readonly wake = (): void => { this.renderRequested = true; };
+
   dispose(): void {
     this.disposed = true;
     cancelAnimationFrame(this.raf);
     this.canvas.removeEventListener('pointerdown', this.handlePointerDown);
     this.canvas.removeEventListener('pointerup', this.handlePointerUp);
+    for (const type of WAKE_EVENTS) this.canvas.removeEventListener(type, this.wake);
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
     this.transformControls.detach();
     this.controls.dispose();
     (this.transformControls as any).dispose?.();
@@ -1149,9 +1164,19 @@ export class ProjectionSimulatorRenderer {
   }
 
   private resize(width?: number, height?: number, force = false): void {
-    const targetW = width ?? Math.max(1, Math.floor(this.canvas.clientWidth || 1280));
-    const targetH = height ?? Math.max(1, Math.floor(this.canvas.clientHeight || 720));
-    const size = new THREE.Vector2();
+    if (!this.viewSize) {
+      this.viewSize = { w: this.canvas.clientWidth, h: this.canvas.clientHeight };
+      if (typeof ResizeObserver !== 'undefined' && !this.resizeObserver) {
+        this.resizeObserver = new ResizeObserver(() => {
+          this.viewSize = { w: this.canvas.clientWidth, h: this.canvas.clientHeight };
+          this.renderRequested = true;
+        });
+        this.resizeObserver.observe(this.canvas);
+      }
+    }
+    const targetW = width ?? Math.max(1, Math.floor(this.viewSize.w || 1280));
+    const targetH = height ?? Math.max(1, Math.floor(this.viewSize.h || 720));
+    const size = this.resizeScratch;
     this.renderer.getSize(size);
     // Draw at the display's real resolution (capped at 2x) so projected
     // content and edges look as sharp as they will on the object; a
@@ -1447,7 +1472,7 @@ export class ProjectionSimulatorRenderer {
     sourceMaterial?: THREE.Material | null,
   ): ProjectionMaterial {
     const surfaceStyle = this.currentScene?.environment.surfaceStyle;
-    const material = makeProjectionMaterial({ ...object, receiveProjection: true }, surfaceStyle, sourceMaterial);
+    const material = makeProjectionMaterial(object, surfaceStyle, sourceMaterial);
     material.side = THREE.DoubleSide;
 
     // Imported models are mapping receivers first. In neutral receiver modes,
@@ -1720,7 +1745,15 @@ export class ProjectionSimulatorRenderer {
       return;
     }
 
-    this.selectionOutline.setFromObject(selectedObject);
+    // Walking every vertex of an imported model each frame cost more than the
+    // whole draw; redo it only when the object moved or its parts changed.
+    let parts = 0;
+    selectedObject.traverse(() => { parts++; });
+    const key = `${this.selected}|${parts}|${selectedObject.matrixWorld.elements.join(',')}`;
+    if (key !== this.selectionOutlineKey || !this.selectionOutline.visible) {
+      this.selectionOutlineKey = key;
+      this.selectionOutline.setFromObject(selectedObject);
+    }
     this.selectionOutline.visible = true;
   }
 
