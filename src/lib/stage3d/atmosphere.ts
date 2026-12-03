@@ -1,3 +1,4 @@
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 // Atmosphere rig + show director — the "full rock show" layer.
 //
 // Not lights flying around: a lighting-designer brain that runs
@@ -176,9 +177,76 @@ interface BeamUnit {
 interface LaserUnit {
   group: THREE.Group;
   blades: THREE.Mesh[];
-  mat: THREE.MeshBasicMaterial;
+  mat: THREE.ShaderMaterial;
+  /** The hot spot at the aperture. */
+  source: THREE.Sprite;
   colorTarget: THREE.Color;
   phase: number;
+  /** Left-to-right position among the lasers, 0..1 (for chases). */
+  slot: number;
+  /** On the stage lip, aimed up and out (the truss units aim down over the crowd). */
+  floor: boolean;
+}
+
+/*
+ * A laser blade: two crossed planes along +z drawn with a Gaussian profile,
+ * a white-hot core inside a saturated glow, breaking up in the haze and
+ * fading with distance. Additive, so crossing blades build up like light.
+ */
+const LASER_VERT = `
+  varying vec2 vUv;
+  varying float vDist;
+  void main() {
+    vUv = uv;
+    vDist = position.z;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+const LASER_FRAG = `
+  uniform vec3 uColor;
+  uniform float uIntensity;
+  uniform float uHaze;
+  uniform float uTime;
+  uniform float uLength;
+  varying vec2 vUv;
+  varying float vDist;
+  float hash(float n) { return fract(sin(n) * 43758.5453); }
+  float noise(float x) { float i = floor(x), f = fract(x); return mix(hash(i), hash(i + 1.0), f * f * (3.0 - 2.0 * f)); }
+  void main() {
+    float x = (vUv.x - 0.5) * 2.0;
+    float core = exp(-x * x * 220.0);
+    float glow = exp(-x * x * 14.0);
+    float along = clamp(vDist / uLength, 0.0, 1.0);
+    // Light scattered by the haze: brighter near the head, drifting breakup along the beam.
+    float fall = exp(-along * 2.8) * smoothstep(0.0, 0.01, along);
+    float breakup = mix(1.0, 0.55 + 0.9 * noise(vDist * 0.9 - uTime * 1.7) * noise(vDist * 0.23 + uTime * 0.6), uHaze);
+    vec3 hot = mix(uColor, vec3(1.0), 0.2);
+    vec3 col = hot * core * 1.8 + uColor * glow * (0.25 + 0.55 * uHaze) * breakup;
+    gl_FragColor = vec4(col * fall * uIntensity, 1.0);
+  }
+`;
+
+/** A laser's colour: the palette's hue at full saturation (lasers are single wavelengths). */
+function laserHue(c: THREE.Color): THREE.Color {
+  const hsl = { h: 0, s: 0, l: 0 };
+  c.getHSL(hsl);
+  return new THREE.Color().setHSL(hsl.h, 1, 0.5);
+}
+
+let laserSourceTex: THREE.Texture | null = null;
+function laserSourceTexture(): THREE.Texture {
+  if (laserSourceTex) return laserSourceTex;
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d')!;
+  const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grad.addColorStop(0, 'rgba(255,255,255,1)');
+  grad.addColorStop(0.25, 'rgba(255,255,255,0.55)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 64, 64);
+  laserSourceTex = new THREE.CanvasTexture(c);
+  return laserSourceTex;
 }
 
 /** A user-placed `ledstrip` element discovered in the scene. */
@@ -295,7 +363,12 @@ export class AtmosphereRig {
   setFlags(flags: Stage3DAtmosphere): void {
     const next = { ...DEFAULT_ATMOSPHERE, ...flags };
     if (next.beams !== this.flags.beams) next.beams ? this.buildBeams() : this.teardownBeams();
-    if (next.lasers !== this.flags.lasers) next.lasers ? this.buildLasers() : this.teardownLasers();
+    const laserRig = (f: Stage3DAtmosphere) => `${f.lasers}|${f.laserHeads ?? 6}|${f.laserFloor !== false}`;
+    if (laserRig(next) !== laserRig(this.flags)) {
+      this.teardownLasers();
+      this.flags = next;
+      if (next.lasers) this.buildLasers();
+    }
     if (next.strips !== this.flags.strips) next.strips ? this.buildStrips() : this.teardownStrips();
     this.flags = next;
   }
@@ -430,7 +503,9 @@ export class AtmosphereRig {
   }
 
   private buildLasers(): void {
-    const mounts: THREE.Vector3[] = [];
+    // Laser heads hang on the main truss among the moving lights, and two sit
+    // on the stage lip; all of them fire out over the crowd.
+    const mounts: { pos: THREE.Vector3; floor: boolean }[] = [];
     let bestTruss: THREE.Object3D | null = null;
     let bestY = -Infinity;
     this.venue.group.traverse(obj => {
@@ -439,48 +514,66 @@ export class AtmosphereRig {
       const wp = obj.getWorldPosition(new THREE.Vector3());
       if (wp.y > bestY) { bestY = wp.y; bestTruss = obj; }
     });
+    const fz = this.venue.frontZ;
+    const w = this.venue.stageW;
     if (bestTruss) {
       const t = bestTruss as THREE.Object3D;
       const len = t.userData.trussLen as number;
       const wp = t.getWorldPosition(new THREE.Vector3());
       const alongX = Math.abs(Math.sin(t.rotation.y)) < 0.5;
-      for (const s of [-1, 1]) {
-        mounts.push(alongX
-          ? new THREE.Vector3(wp.x + s * len * 0.38, wp.y - 0.6, wp.z)
-          : new THREE.Vector3(wp.x, wp.y - 0.6, wp.z + s * len * 0.38));
+      const HEADS = Math.max(0, Math.min(12, Math.round(this.flags.laserHeads ?? 6)));
+      for (let i = 0; i < HEADS; i++) {
+        const u = (HEADS > 1 ? i / (HEADS - 1) - 0.5 : 0) * len * 0.78;
+        mounts.push({ pos: alongX ? new THREE.Vector3(wp.x + u, wp.y - 0.55, wp.z + 0.4) : new THREE.Vector3(wp.x + 0.4, wp.y - 0.55, wp.z + u), floor: false });
       }
-    } else {
-      const fz = this.venue.frontZ;
-      const w = this.venue.stageW;
-      mounts.push(new THREE.Vector3(-w * 0.42, 2.4, fz - 1));
-      mounts.push(new THREE.Vector3(w * 0.42, 2.4, fz - 1));
     }
+    if (this.flags.laserFloor !== false) for (const s of [-1, 1]) mounts.push({ pos: new THREE.Vector3(s * w * 0.4, 1.6, fz - 0.4), floor: true });
+    if (!mounts.length) return;
 
-    const BLADES = 9;
-    const LEN = 38;
-    const bladeGeo = new THREE.BoxGeometry(0.035, 0.035, LEN).translate(0, 0, LEN / 2);
-    mounts.forEach((pos, mi) => {
-      const color = this.palette[1].clone();
-      const mat = new THREE.MeshBasicMaterial({
-        color,
+    const BLADES = 7;
+    const LEN = 70;
+    const W = 0.24;
+    const plane = new THREE.PlaneGeometry(W, LEN, 1, 24).rotateX(-Math.PI / 2).translate(0, 0, LEN / 2);
+    const bladeGeo = mergeGeometries([plane, plane.clone().rotateZ(Math.PI / 2)], false)!;
+    plane.dispose();
+    const xs = mounts.map((m) => m.pos.x);
+    const minX = Math.min(...xs), maxX = Math.max(...xs);
+    mounts.forEach(({ pos, floor }, mi) => {
+      const color = laserHue(this.palette[1]);
+      const mat = new THREE.ShaderMaterial({
+        vertexShader: LASER_VERT,
+        fragmentShader: LASER_FRAG,
+        uniforms: {
+          uColor: { value: color.clone() },
+          uIntensity: { value: 1 },
+          uHaze: { value: 1 },
+          uTime: { value: 0 },
+          uLength: { value: LEN },
+        },
         transparent: true,
-        opacity: 0.55,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        side: THREE.DoubleSide,
+        toneMapped: false,
       });
       const group = new THREE.Group();
       group.position.copy(pos);
-      group.rotation.x = -0.1;
       const blades: THREE.Mesh[] = [];
       for (let b = 0; b < BLADES; b++) {
         const blade = new THREE.Mesh(bladeGeo, mat);
         blade.castShadow = false;
+        blade.frustumCulled = false;
         blade.raycast = () => {};
         group.add(blade);
         blades.push(blade);
       }
+      const source = new THREE.Sprite(new THREE.SpriteMaterial({ map: laserSourceTexture(), color, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false }));
+      source.scale.setScalar(0.9);
+      source.raycast = () => {};
+      group.add(source);
       this.scene.add(group);
-      this.lasers.push({ group, blades, mat, colorTarget: color.clone(), phase: mi * 2.4 });
+      const slot = maxX > minX ? (pos.x - minX) / (maxX - minX) : 0.5;
+      this.lasers.push({ group, blades, mat, source, colorTarget: color.clone(), phase: mi * 1.37, slot, floor });
     });
   }
 
@@ -488,6 +581,7 @@ export class AtmosphereRig {
     for (const l of this.lasers) {
       this.scene.remove(l.group);
       l.mat.dispose();
+      (l.source.material as THREE.SpriteMaterial).dispose();
     }
     this.lasers[0]?.blades[0]?.geometry.dispose();
     this.lasers = [];
@@ -646,13 +740,13 @@ export class AtmosphereRig {
           pan += Math.sin(t * 0.5 + b.phase) * 0.35;
           tilt += Math.cos(t * 0.4 + b.phase) * 0.2;
           const pulse = Math.max(0, Math.sin(t * sweep * 2.2 - i * 0.9));
-          inten *= 0.22 + pulse * pulse * 1.1;
+          inten *= 0.45 + pulse * pulse * 0.8;
           break;
         }
         case 'punch':
           tilt = b.restTilt + 0.45;
           pan += Math.sin(t * 0.3 + b.phase) * 0.12;
-          inten = 0.1 + kick * 1.5;
+          inten = 0.35 + kick * 1.1;
           break;
       }
       b.yoke.rotation.y = pan;
@@ -664,29 +758,56 @@ export class AtmosphereRig {
     }
 
     // ── Lasers ──
+    // Driven by the same look, tempo and kick as the moving heads, so the
+    // lasers and the lights play one show.
     const laserPalette = this.paletteFor('laser');
     const forcedLaser = this.flags.laserPattern;
+    const hazeK = this.flags.haze ? Math.min(1, 0.55 + 0.3 * hazeAmount) : 0.25;
     for (const l of this.lasers) {
       const mode = forcedLaser === 'auto'
         ? this.look.laser
         : forcedLaser === 'fan'
           ? 'sweep'
           : forcedLaser;
-      const fanBase = forcedLaser === 'fan' ? 0.42 : 0.12;
-      const fanRange = forcedLaser === 'fan' ? 0.72 : 0.55;
-      const fan = fanBase + (active ? audio.lfoBeat : (Math.sin(t * 0.5) * 0.5 + 0.5)) * fanRange;
+      const wide = forcedLaser === 'fan' || look === 'fan';
+      const fan = (wide ? 0.28 : 0.05) + (active ? audio.lfoBeat : (Math.sin(t * 0.5) * 0.5 + 0.5)) * (wide ? 0.4 : 0.3);
       const bn = l.blades.length;
       for (let b = 0; b < bn; b++) {
         l.blades[b].rotation.y = (b - (bn - 1) / 2) * (fan / (bn - 1)) * 2;
+        // A sheet: blades share one plane; a tilt per blade opens it into a cone.
+        l.blades[b].rotation.x = look === 'chase' ? Math.sin(b * 0.7 + t * 2) * 0.06 : 0;
       }
-      l.group.rotation.y = Math.sin(t * sweep * 0.5 + l.phase) * (forcedLaser === 'fan' ? 0.38 : 0.85);
-      l.group.rotation.x = -0.1 + Math.sin(t * sweep * 0.31 + l.phase * 2.1) * 0.12;
-      let op = 0.28 + treble * 0.45 + kick * 0.2;
-      if (mode === 'off') op = 0.05;
-      if (mode === 'strobe') op = 0.06 + kick * 0.9;
-      l.mat.opacity = Math.min(0.92, op * hazeGlow * laserBrightness);
-      l.colorTarget.copy(laserPalette[1]);
-      l.mat.color.lerp(l.colorTarget, colorEase);
+      const side = l.slot * 2 - 1;
+      let pan = Math.sin(t * sweep * 0.5 + l.phase) * 0.6;
+      let tilt = l.floor ? -0.38 : 0.26;
+      let inten = 0.55 + treble * 0.5 + kick * 0.45;
+      switch (look) {
+        case 'unison': pan = Math.sin(t * sweep * 0.5) * 0.55; break;
+        case 'alternate': pan = (l.phase % 2.74 < 1.37 ? 1 : -1) * Math.sin(t * sweep * 0.5) * 0.6; break;
+        case 'fan': pan = side * (0.25 + 0.35 * (Math.sin(t * sweep * 0.3) * 0.5 + 0.5)); break;
+        case 'chase': {
+          const pulse = Math.max(0, Math.sin(t * sweep * 2.2 - l.slot * 5.5));
+          inten *= 0.35 + pulse * pulse * 1.0;
+          break;
+        }
+        case 'punch': tilt += 0.12; inten = 0.4 + kick * 1.1; break;
+        case 'searchlight': inten *= 0.6; break;
+      }
+      tilt += Math.sin(t * sweep * 0.31 + l.phase * 2.1) * (l.floor ? 0.08 : 0.1);
+      // Auto never leaves the lasers dark (the idle look slows them right
+      // down instead) and a strobe dips rather than blinking out.
+      if (mode === 'off') { inten *= 0.45; pan = Math.sin(t * 0.18 + l.phase) * 0.5; }
+      if (mode === 'strobe') inten = 0.35 + kick * 1.2;
+      l.group.rotation.set(tilt, pan, 0, 'YXZ');
+      const level = inten * laserBrightness;
+      l.mat.uniforms.uIntensity.value = level * (0.45 + 0.75 * hazeK);
+      l.mat.uniforms.uHaze.value = hazeK;
+      l.mat.uniforms.uTime.value = t;
+      l.colorTarget.copy(laserHue(laserPalette[(Math.round(l.slot * 4) % laserPalette.length) || 0] ?? laserPalette[1]));
+      (l.mat.uniforms.uColor.value as THREE.Color).lerp(l.colorTarget, colorEase);
+      const sm = l.source.material as THREE.SpriteMaterial;
+      sm.color.copy(l.mat.uniforms.uColor.value as THREE.Color);
+      sm.opacity = Math.min(1, level * 1.2);
     }
 
     // ── Venue strips ──

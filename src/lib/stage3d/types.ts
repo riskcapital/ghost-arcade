@@ -397,6 +397,10 @@ export interface Stage3DAtmosphere {
   hazeDensity: number;
   /** Master output level for laser fans. */
   laserBrightness: number;
+  /** Laser heads on the main truss (0–12). */
+  laserHeads?: number;
+  /** Two more lasers on the stage lip, firing up over the crowd. */
+  laserFloor?: boolean;
   /** Custom laser color used when laserPalette === 'custom'. */
   laserColor: string;
   /** Color-combo source for laser looks. */
@@ -420,6 +424,8 @@ export const DEFAULT_ATMOSPHERE: Stage3DAtmosphere = {
   beamPattern: 'auto',
   hazeDensity: 1,
   laserBrightness: 1,
+  laserHeads: 6,
+  laserFloor: true,
   laserColor: '#ff3df0',
   laserPalette: 'screen',
   laserPattern: 'auto',

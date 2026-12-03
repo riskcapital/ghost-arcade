@@ -265,6 +265,21 @@
     <span class="val">{atmosphere.laserBrightness.toFixed(2)}×</span>
   </label>
 
+  <label class="row">
+    <span>Heads</span>
+    <input type="range" min="0" max="12" step="1"
+      value={atmosphere.laserHeads ?? 6}
+      oninput={(e) => patchFx('laserHeads', parseInt((e.target as HTMLInputElement).value, 10))} />
+    <span class="val">{atmosphere.laserHeads ?? 6}</span>
+  </label>
+
+  <label class="row">
+    <span>Stage lip</span>
+    <input type="checkbox" checked={atmosphere.laserFloor !== false}
+      onchange={(e) => patchFx('laserFloor', (e.target as HTMLInputElement).checked)} />
+    <span class="val">{atmosphere.laserFloor !== false ? '2 lasers' : 'Off'}</span>
+  </label>
+
   <label class="row select-row">
     <span>Palette</span>
     <select
