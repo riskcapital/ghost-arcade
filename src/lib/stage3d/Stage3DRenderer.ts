@@ -21,6 +21,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { FloorReflection } from './floorReflection';
 import { Crowd } from './crowd';
+import { applySurfaceDetail } from './venueSurfaces';
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
@@ -2288,6 +2289,7 @@ export class Stage3DRenderer {
     this.venueBuild = build;
     this.currentVenue = venue;
     this.scene.add(build.group);
+    applySurfaceDetail(build.group);
     this.dropCrowd();
     if (this.floorReflection) { this.scene.remove(this.floorReflection.mesh); this.floorReflection.dispose(); }
     this.floorReflection = new FloorReflection(build.floor, this.canvas.width || 1920, this.canvas.height || 1080);
