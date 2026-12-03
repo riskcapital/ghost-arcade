@@ -7,6 +7,7 @@
  *   shader:<input>           a shader input value
  *   fx:<effectId>:<param>    a layer effect parameter (or `enabled`)
  *   edge:<effectId>:<path>   an edge effect field, `enabled` or a dot path
+ *   text:<path>              a field of the text (TextContent dot path)
  *   splat:<path>             a field of the splat content
  *   model3d:<path>           a field of the 3D model content
  * Interactive scenes take the whole set through their own applier.
@@ -19,7 +20,7 @@
  * (source.id, media elements) are carried by reference so decode sessions
  * and prefetch keys stay stable across frames.
  */
-import type { Layer } from '../types';
+import { DEFAULT_TEXT_HIGHLIGHT, type Layer } from '../types';
 import { applyInteractiveOverrides } from '../mobile/studio/interactiveEffects';
 import { applyLayerExtra, extraApplyState, finishLayerExtras, isLayerExtraKey, type ExtraApplyState } from './layerParamKeys';
 import { addonUsable } from '../addons/addonAccess';
@@ -108,6 +109,13 @@ export function applyParamOverrides(target: Layer, overrides: ParamOverrideSet):
         edgeEffects[edgeIndex] = edited as any;
         next.edgeEffects = { ...next.edgeEffects, effects: edgeEffects };
       }
+    } else if (key.startsWith('text:') && next.textContent) {
+      const path = key.slice('text:'.length);
+      // A highlight that was never set starts from its defaults.
+      const base = path.startsWith('highlight.') && !next.textContent.highlight
+        ? { ...next.textContent, highlight: { ...DEFAULT_TEXT_HIGHLIGHT } }
+        : next.textContent;
+      next.textContent = setDotPathClone(base, path, value) as typeof next.textContent;
     } else if (key.startsWith('splat:') && next.splatContent) {
       next.splatContent = setDotPathClone(next.splatContent, key.slice('splat:'.length), value);
     } else if (key.startsWith('model3d:') && next.model3dContent) {

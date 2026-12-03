@@ -6,6 +6,7 @@ import type { Layer } from '../types';
 import { effectParamLabels } from '../effects/effectUX';
 import { getShaderDef } from '../renderer/gpuShaderCatalog';
 import { SPLAT_AUTOMATABLE_PARAMS } from '../splat/splatParamSchema';
+import { readTextParam, TEXT_AUTOMATABLE_PARAMS } from '../text/textParamSchema';
 import { MODEL3D_AUTOMATABLE_PARAMS } from '../model3d/model3dParamSchema';
 import { BLEND_MODE_ORDER } from '../types';
 import { CORNER_KEYS, MESH_DISCOVERY_MAX_POINTS, blendIndex, type ParamKind } from './layerParamKeys';
@@ -103,6 +104,22 @@ export function discoverKeyframeableParams(layer: Layer): KeyframeableParam[] {
         step: def.step,
         defaultValue: typeof cur === 'number' ? cur : 0,
         group: def.group,
+      });
+    }
+  }
+
+  if (layer.type === 'text' && layer.textContent) {
+    for (const def of TEXT_AUTOMATABLE_PARAMS) {
+      const value = readTextParam(layer.textContent, def.key);
+      params.push({
+        key: `text:${def.key}`,
+        label: def.label,
+        type: 'number',
+        min: def.min,
+        max: def.max,
+        step: def.step,
+        defaultValue: value ?? def.fallback,
+        group: `Text · ${def.group}`,
       });
     }
   }
