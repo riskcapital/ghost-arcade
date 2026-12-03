@@ -2023,6 +2023,7 @@ html[data-theme="arcade"] .stage3d-root :is(.multi-banner, .badge, .multi-pill) 
   border-color: var(--ga-coral-line, rgba(255, 111, 94, 0.50)) !important;
 }
 
+html[data-theme="arcade"] .projection-sim-root input[type="range"],
 html[data-theme="arcade"] .stage3d-root input[type="range"] {
   -webkit-appearance: none !important;
   appearance: none !important;
@@ -2048,6 +2049,7 @@ html[data-theme="arcade"] .stage3d-root input[type="range"] {
     inset 0 -1px 0 rgba(255, 255, 255, 0.04) !important;
 }
 
+html[data-theme="arcade"] .projection-sim-root input[type="range"]::-webkit-slider-thumb,
 html[data-theme="arcade"] .stage3d-root input[type="range"]::-webkit-slider-thumb {
   -webkit-appearance: none !important;
   appearance: none !important;
@@ -2070,6 +2072,7 @@ html[data-theme="arcade"] .stage3d-root input[type="range"]::-webkit-slider-thum
     0 0 5px var(--ga-slider-glow, var(--ga-blue-a45)) !important;
 }
 
+html[data-theme="arcade"] .projection-sim-root input[type="range"]::-moz-range-thumb,
 html[data-theme="arcade"] .stage3d-root input[type="range"]::-moz-range-thumb {
   width: 15px !important;
   height: 22px !important;

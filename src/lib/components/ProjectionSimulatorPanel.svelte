@@ -1402,9 +1402,10 @@
           <input type="checkbox" bind:checked={snapEqualSpacing} disabled={!snapEnabled} />
           <span>Match gaps</span>
         </label>
-        <label class="field">
-          <span>Snap distance {snapThreshold.toFixed(2)}</span>
+        <label class="field slider-row">
+          <span>Snap distance</span>
           <input type="range" min="0.02" max="0.5" step="0.01" bind:value={snapThreshold} disabled={!snapEnabled} />
+          <b class="val">{snapThreshold.toFixed(2)}</b>
         </label>
         <div class="arrange-grid">
           <button class="build-btn" onclick={() => spaceEvenly('x')}>Space X</button>
@@ -1419,9 +1420,10 @@
           <span>Name</span>
           <input value={$projectionSimScene.name} oninput={(e) => projectionSimScene.setName((e.target as HTMLInputElement).value)} />
         </label>
-        <label class="field">
-          <span>Room exposure {($projectionSimScene.environment.roomExposure ?? 1.15).toFixed(2)}</span>
+        <label class="field slider-row">
+          <span>Room exposure</span>
           <input type="range" min="0.25" max="2.4" step="0.05" value={$projectionSimScene.environment.roomExposure ?? 1.15} oninput={(e) => projectionSimScene.setEnvironment({ roomExposure: parseFloat((e.target as HTMLInputElement).value) })} />
+          <b class="val">{($projectionSimScene.environment.roomExposure ?? 1.15).toFixed(2)}</b>
         </label>
         <label class="field">
           <span>Surface style</span>
@@ -1440,9 +1442,10 @@
           <input type="checkbox" checked={$projectionSimScene.environment.showFloorProjection ?? true} onchange={(e) => projectionSimScene.setEnvironment({ showFloorProjection: (e.target as HTMLInputElement).checked })} />
           <span>Projection on floor</span>
         </label>
-        <label class="field">
-          <span>Shadow strength {Math.round(($projectionSimScene.environment.shadowStrength ?? 1) * 100)}%</span>
+        <label class="field slider-row">
+          <span>Shadow strength</span>
           <input type="range" min="0" max="1" step="0.01" value={$projectionSimScene.environment.shadowStrength ?? 1} oninput={(e) => projectionSimScene.setEnvironment({ shadowStrength: parseFloat((e.target as HTMLInputElement).value) })} />
+          <b class="val">{Math.round(($projectionSimScene.environment.shadowStrength ?? 1) * 100)}%</b>
         </label>
         <label class="check-row">
           <input type="checkbox" checked={$projectionSimScene.environment.showGrid} onchange={(e) => projectionSimScene.setEnvironment({ showGrid: (e.target as HTMLInputElement).checked })} />
@@ -1535,9 +1538,10 @@
             <input type="color" value={selectedObject.color} oninput={(e) => updateObject(selectedObject.id, { color: (e.target as HTMLInputElement).value })} />
           </label>
           {#if selectedObject.type === 'pointcloud'}
-            <label class="field">
+            <label class="field slider-row">
               <span>Point size</span>
               <input type="range" min="0.005" max="0.12" step="0.005" value={selectedObject.pointSize ?? 0.035} oninput={(e) => updateObject(selectedObject.id, { pointSize: parseFloat((e.target as HTMLInputElement).value) })} />
+              <b class="val">{(selectedObject.pointSize ?? 0.035).toFixed(3)}</b>
             </label>
           {/if}
           <label class="check-row">
@@ -1583,18 +1587,20 @@
             <label>Y<input type="number" step="0.1" value={selectedProjector.target[1]} disabled={selectedProjector.locked} oninput={(e) => updateProjectorVec(selectedProjector.id, 'target', 1, (e.target as HTMLInputElement).value)} /></label>
             <label>Z<input type="number" step="0.1" value={selectedProjector.target[2]} disabled={selectedProjector.locked} oninput={(e) => updateProjectorVec(selectedProjector.id, 'target', 2, (e.target as HTMLInputElement).value)} /></label>
           </div>
-          <label class="field">
-            <span>FOV {selectedProjector.fov.toFixed(1)}°</span>
+          <label class="field slider-row">
+            <span>FOV</span>
             <input type="range" min="5" max="120" step="0.1" value={selectedProjector.fov} disabled={selectedProjector.locked} oninput={(e) => updateProjector(selectedProjector.id, { fov: parseFloat((e.target as HTMLInputElement).value) })} />
+            <b class="val">{selectedProjector.fov.toFixed(1)}°</b>
           </label>
           <div class="triple">
             <label>Throw ratio<input type="number" min="0.1" max="10" step="0.01" value={projectorThrowRatio(selectedProjector).toFixed(3)} disabled={selectedProjector.locked} onchange={(e) => updateProjectorThrowRatio(selectedProjector.id, (e.target as HTMLInputElement).value)} /></label>
             <label>Shift X %<input type="number" step="1" value={Math.round((selectedProjector.lensShift?.[0] ?? 0) * 1000) / 10} disabled={selectedProjector.locked} onchange={(e) => updateProjectorLens(selectedProjector.id, 0, (e.target as HTMLInputElement).value)} /></label>
             <label>Shift Y %<input type="number" step="1" value={Math.round((selectedProjector.lensShift?.[1] ?? 0) * 1000) / 10} disabled={selectedProjector.locked} onchange={(e) => updateProjectorLens(selectedProjector.id, 1, (e.target as HTMLInputElement).value)} /></label>
           </div>
-          <label class="field">
-            <span>Roll {(selectedProjector.roll ?? 0).toFixed(1)}°</span>
+          <label class="field slider-row">
+            <span>Roll</span>
             <input type="range" min="-180" max="180" step="0.1" value={selectedProjector.roll ?? 0} disabled={selectedProjector.locked} oninput={(e) => updateProjector(selectedProjector.id, { roll: parseFloat((e.target as HTMLInputElement).value) })} />
+            <b class="val">{(selectedProjector.roll ?? 0).toFixed(1)}°</b>
           </label>
           <label class="field">
             <span>Content from</span>
@@ -1617,13 +1623,15 @@
           {#if selectedProjector.calibration?.result?.ok}
             <p class="empty">Calibrated: {selectedProjector.calibration.result.rms.toFixed(2)} px RMS over {Object.keys(selectedProjector.calibration.result.errors).length} points.</p>
           {/if}
-          <label class="field">
-            <span>Intensity {selectedProjector.intensity.toFixed(1)}</span>
+          <label class="field slider-row">
+            <span>Intensity</span>
             <input type="range" min="0" max="20" step="0.1" value={selectedProjector.intensity} oninput={(e) => updateProjector(selectedProjector.id, { intensity: parseFloat((e.target as HTMLInputElement).value) })} />
+            <b class="val">{selectedProjector.intensity.toFixed(1)}</b>
           </label>
-          <label class="field">
-            <span>Opacity {Math.round(selectedProjector.opacity * 100)}%</span>
+          <label class="field slider-row">
+            <span>Opacity</span>
             <input type="range" min="0" max="1" step="0.01" value={selectedProjector.opacity} oninput={(e) => updateProjector(selectedProjector.id, { opacity: parseFloat((e.target as HTMLInputElement).value) })} />
+            <b class="val">{Math.round(selectedProjector.opacity * 100)}%</b>
           </label>
           <label class="field">
             <span>Source</span>
@@ -2049,6 +2057,7 @@
   .wide-btn {
     width: 100%;
     margin-top: 6px;
+    margin-bottom: 10px;
   }
   .wide-btn.danger {
     border-color: color-mix(in srgb, var(--ga-rec, #ff3b30) 38%, transparent);
@@ -2058,14 +2067,15 @@
     min-height: 28px;
     padding: 0 8px;
     display: grid;
-    grid-template-columns: 56px 1fr;
-    gap: 8px;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 10px;
     align-items: center;
     text-align: left;
   }
+  .tree-item .tree-lock { padding: 0 10px; }
   .tree-item {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 56px 28px;
+    grid-template-columns: minmax(0, 1fr) auto 28px;
     gap: 4px;
   }
   .tree-item .tree-row {
@@ -2137,6 +2147,25 @@
   .field input[type="color"] {
     padding: 2px;
   }
+  /* Label, slider, value on one line, as in the rest of the app: the value
+     never sits on the slider and labels keep their own column. */
+  .field.slider-row {
+    grid-template-columns: minmax(108px, max-content) minmax(72px, 1fr) minmax(40px, auto);
+    align-items: center;
+    gap: 10px;
+    min-height: var(--ga-control-h, 26px);
+    font-size: var(--ga-text-control, 12px);
+  }
+  .field.slider-row .val {
+    font-weight: 500;
+    text-align: right;
+    font-family: var(--ga-font-mono, ui-monospace, monospace);
+    font-size: var(--ga-text-meta, 11px);
+    color: var(--ga-ink-1);
+    white-space: nowrap;
+  }
+  .field.slider-row > span { white-space: nowrap; }
+  .field.slider-row input[type="range"] { width: 100%; margin: 0; }
   .field input[type="range"] {
     height: auto;
     padding: 0;

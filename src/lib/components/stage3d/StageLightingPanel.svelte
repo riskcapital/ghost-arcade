@@ -116,13 +116,6 @@
   </label>
 
   <label class="row">
-    <span>Crowd</span>
-    <input type="checkbox" checked={!!lighting.crowd}
-      onchange={(e) => patch('crowd', (e.target as HTMLInputElement).checked)} />
-    <span class="val">{lighting.crowd ? 'On' : 'Off'}</span>
-  </label>
-
-  <label class="row">
     <span>Screen boost</span>
     <input type="range" min="0.2" max="20" step="0.1"
       value={lighting.screenBoost}
