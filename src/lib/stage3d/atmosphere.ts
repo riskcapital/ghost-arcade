@@ -172,7 +172,42 @@ interface BeamUnit {
    *  spatially: fan from center, chase left→right, alternate odd/even. */
   rigIndex: number;
   phase: number;
+  /** The lit lens at the aperture. */
+  lens: THREE.Sprite;
+  /** Where the beam lands on the floor: a soft pool with the gobo in it. */
+  pool: THREE.Mesh;
+  poolMat: THREE.ShaderMaterial;
 }
+
+/** A gobo pool on the floor: a soft disc broken up by a rotating gobo. */
+const POOL_VERT = `
+  varying vec2 vUv;
+  void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+`;
+const POOL_FRAG = `
+  uniform vec3 uColor;
+  uniform float uIntensity;
+  uniform float uSpin;
+  uniform float uGobo;
+  varying vec2 vUv;
+  void main() {
+    vec2 p = vUv * 2.0 - 1.0;
+    float r = length(p);
+    float a = atan(p.y, p.x) + uSpin;
+    float disc = 1.0 - smoothstep(0.62, 1.0, r);
+    // Petals and a ring: a common rotating gobo. uGobo 0 = open beam.
+    float petals = 0.55 + 0.45 * smoothstep(-0.2, 0.6, sin(a * 7.0) * (1.0 - r * 0.4));
+    float ring = 1.0 - 0.6 * smoothstep(0.05, 0.0, abs(r - 0.42));
+    float gobo = mix(1.0, petals * ring, uGobo);
+    float hot = 0.35 + 0.65 * (1.0 - r * r);
+    gl_FragColor = vec4(uColor * disc * gobo * hot * uIntensity, 1.0);
+  }
+`;
+/** Half the beam cone's spread (bottom radius 2.1 over BEAM_LENGTH). */
+const BEAM_HALF_ANGLE = Math.atan(2.1 / BEAM_LENGTH);
+const _poolOrigin = new THREE.Vector3();
+const _poolDir = new THREE.Vector3();
+const _poolQuat = new THREE.Quaternion();
 
 interface LaserUnit {
   group: THREE.Group;
@@ -455,7 +490,22 @@ export class AtmosphereRig {
 
   // ── Builders / teardown ─────────────────────────────────────────────
 
+  /** Large flat surfaces a beam can land on (the floor and the decks). */
+  private grounds: THREE.Object3D[] = [];
+  private groundRay = new THREE.Raycaster();
+  private collectGrounds(): void {
+    const box = new THREE.Box3(), size = new THREE.Vector3();
+    this.grounds = [];
+    this.venue.group.updateMatrixWorld(true);
+    this.venue.group.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh) return;
+      box.setFromObject(obj).getSize(size);
+      if (size.y < 1.5 && size.x * size.z > 6) this.grounds.push(obj);
+    });
+  }
+
   private buildBeams(): void {
+    this.collectGrounds();
     const coneGeo = new THREE.CylinderGeometry(0.09, 2.1, BEAM_LENGTH, 10, 1, true)
       .translate(0, -BEAM_LENGTH / 2, 0);
     const found: { obj: THREE.Object3D; x: number }[] = [];
@@ -491,8 +541,28 @@ export class AtmosphereRig {
       cone.receiveShadow = false;
       cone.raycast = () => {};
       head.add(cone);
+      const lens = new THREE.Sprite(new THREE.SpriteMaterial({ map: laserSourceTexture(), color, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false }));
+      lens.scale.setScalar(0.75);
+      lens.position.set(0, -0.05, 0);
+      lens.raycast = () => {};
+      head.add(lens);
+      const poolMat = new THREE.ShaderMaterial({
+        vertexShader: POOL_VERT,
+        fragmentShader: POOL_FRAG,
+        uniforms: { uColor: { value: color.clone() }, uIntensity: { value: 0 }, uSpin: { value: 0 }, uGobo: { value: i % 3 === 0 ? 0 : 1 } },
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+      });
+      const pool = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), poolMat);
+      pool.raycast = () => {};
+      pool.renderOrder = 2;
+      this.scene.add(pool);
       this.beams.push({
-        yoke, head, cone, mat,
+        yoke, head, cone, mat, lens, pool, poolMat,
         restPan: rest?.pan ?? 0,
         restTilt: rest?.tilt ?? 0.5,
         colorTarget: color.clone(),
@@ -502,9 +572,44 @@ export class AtmosphereRig {
     });
   }
 
+  /** The lens glows with the beam; the pool lands where the beam axis meets the floor. */
+  private updateLensAndPool(b: BeamUnit, level: number, t: number): void {
+    const color = b.mat.uniforms.uColor.value as THREE.Color;
+    const lm = b.lens.material as THREE.SpriteMaterial;
+    lm.color.copy(color);
+    lm.opacity = Math.min(1, 0.25 + level * 0.9);
+    b.head.updateWorldMatrix(true, false);
+    b.head.getWorldPosition(_poolOrigin);
+    b.head.getWorldQuaternion(_poolQuat);
+    _poolDir.set(0, -1, 0).applyQuaternion(_poolQuat);
+    if (_poolDir.y > -0.05) { b.pool.visible = false; return; }
+    // The first deck or floor the beam axis meets.
+    this.groundRay.set(_poolOrigin, _poolDir);
+    this.groundRay.far = 80;
+    const hit = this.groundRay.intersectObjects(this.grounds, false)[0];
+    if (!hit || hit.distance < 0.5) { b.pool.visible = false; return; }
+    const dist = hit.distance;
+    b.pool.visible = true;
+    b.pool.position.copy(hit.point);
+    b.pool.position.y += 0.012;
+    // Grazing beams stretch into ellipses along their direction.
+    const radius = Math.tan(BEAM_HALF_ANGLE) * dist;
+    const stretch = Math.min(4, 1 / Math.max(0.25, -_poolDir.y));
+    b.pool.rotation.set(0, Math.atan2(_poolDir.x, _poolDir.z), 0);
+    b.pool.scale.set(radius * 2, 1, radius * 2 * stretch);
+    b.poolMat.uniforms.uColor.value.copy(color);
+    b.poolMat.uniforms.uIntensity.value = Math.min(2.5, level * 4.0 * Math.min(1, 160 / (dist * dist)));
+    b.poolMat.uniforms.uSpin.value = t * 0.6 + b.phase;
+  }
+
   private teardownBeams(): void {
     for (const b of this.beams) {
       b.head.remove(b.cone);
+      b.head.remove(b.lens);
+      (b.lens.material as THREE.SpriteMaterial).dispose();
+      this.scene.remove(b.pool);
+      b.pool.geometry.dispose();
+      b.poolMat.dispose();
       b.mat.dispose();
       b.yoke.rotation.y = b.restPan;
       b.head.rotation.x = b.restTilt;
@@ -766,6 +871,7 @@ export class AtmosphereRig {
       b.mat.uniforms.uIntensity.value = Math.min(0.95, beamLevel);
       b.colorTarget.copy(this.beamColor(i, n));
       (b.mat.uniforms.uColor.value as THREE.Color).lerp(b.colorTarget, colorEase);
+      this.updateLensAndPool(b, beamLevel, t);
     }
 
     // ── Lasers ──
