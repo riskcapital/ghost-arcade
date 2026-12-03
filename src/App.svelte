@@ -3335,7 +3335,7 @@
   // Viewport pan/zoom handlers
   /** Zoom the mapping canvas by `factor`, keeping the point (x, y) of the viewport still. */
   function zoomViewportAt(factor: number, x: number, y: number) {
-    const newZoom = Math.max(0.1, Math.min(5, viewportZoom * factor));
+    const newZoom = Math.max(0.1, Math.min(16, viewportZoom * factor));
     const zoomRatio = newZoom / viewportZoom;
     viewportPanX = x - (x - viewportPanX) * zoomRatio;
     viewportPanY = y - (y - viewportPanY) * zoomRatio;

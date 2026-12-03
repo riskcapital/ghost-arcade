@@ -17,6 +17,7 @@ import { vjGroupSourceId, buildVJGroupedMixGraph, type VJGroupedMixOptions } fro
 import { cubeLutHandle } from '../color/cubeLutAssets';
 import { nativeVideoLaunchTime, nativeVideoAnchorRate, nativeVideoMetadataPatch } from '../media/nativeTransport';
 import { get } from 'svelte/store';
+import { mappingSolo, hiddenBySolo } from '../stores/mappingSolo';
 import { isAtlasSenderSlice, isNdiSenderSlice, sliceOutputSize } from '../output/atlasLayout';
 import { screenPixelSize } from '../output/screenPixelSize';
 import { connectedDisplays, openingScreenIds, openScreenWindowIds, refreshOpenScreenWindows, trackScreenWindows } from '../output/screenConnect';
@@ -10081,6 +10082,7 @@ export class NativeRendererSync {
     this.outputStateUnsubs.push(settings.subscribe(() => this.pushOutputStage()));
     this.outputStateUnsubs.push(settings.subscribe(() => this.pushDomeView()));
     this.outputStateUnsubs.push(domeView.subscribe(() => this.pushDomeView()));
+    this.outputStateUnsubs.push(mappingSolo.subscribe(() => this.requestFrame()));
     // Settings > Output frame rate is the engine's draw rate (default 60).
     this.outputStateUnsubs.push(settings.subscribe((s) => {
       const fps = Number(s?.performance?.outputFrameRate);
@@ -10961,6 +10963,8 @@ export class NativeRendererSync {
   private lastFlushFailureAtMs = 0;
 
   private async flushOnce(width: number, height: number, layers: Layer[]) {
+    const soloId = get(mappingSolo);
+    const soloLayerIds = soloId ? layers.map((l) => l.id) : [];
     if (!this.running || !this.startupReady) return;
 
     const lifecycleGeneration = this.lifecycleGeneration;
@@ -11153,7 +11157,7 @@ export class NativeRendererSync {
         if (unsupportedNativeSource) blockedSourceLayerCount += 1;
         blockedLayerLastReason = `${layer.id}:${nativeBlockSig}`.slice(0, 240);
       }
-      const effectiveVisible = layer.visible && !nativeLayerBlocked;
+      const effectiveVisible = layer.visible && !nativeLayerBlocked && !hiddenBySolo(soloId, layer.id, soloLayerIds);
       const nativeGraphRoute = nativeLayerBlocked ? null : nativeGraphRouteCandidate;
       if (effectiveVisible && nativeGraphRoute && NATIVE_AUDIO_VISUAL_KINDS.has(nativeGraphRoute.kind)) {
         this.audioVisualSeen = true;
