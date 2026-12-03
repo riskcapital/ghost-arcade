@@ -1193,6 +1193,9 @@ export class ProjectionSimulatorRenderer {
     if (sceneState.environment.background !== this.lastBackground) {
       this.lastBackground = sceneState.environment.background;
       this.scene.background = new THREE.Color(sceneState.environment.background);
+      // Distance haze toward the background: the floor fades out instead of
+      // ending at a hard edge, and depth reads in large scenes.
+      this.scene.fog = new THREE.FogExp2(new THREE.Color(sceneState.environment.background), 0.012);
     }
     this.projectorShadowStrength = sceneState.environment.shadows
       ? THREE.MathUtils.clamp(sceneState.environment.shadowStrength ?? 1, 0, 1)
@@ -1610,20 +1613,36 @@ export class ProjectionSimulatorRenderer {
       [2, 3],
       [3, 0],
     ];
+    const along: number[] = [];
     for (const [aIdx, bIdx] of faces) {
       const a = corners[aIdx];
       const b = corners[bIdx];
       volumePositions.push(origin.x, origin.y, origin.z, a.x, a.y, a.z, b.x, b.y, b.z);
+      along.push(0, 1, 1);
     }
     const volumeGeometry = new THREE.BufferGeometry();
     volumeGeometry.setAttribute('position', new THREE.Float32BufferAttribute(volumePositions, 3));
+    volumeGeometry.setAttribute('along', new THREE.Float32BufferAttribute(along, 1));
     volumeGeometry.computeVertexNormals();
+    // Light in the air: brightest at the lens, thinning with the throw, with
+    // a drift of dust; additive, so overlapping beams build up.
     const volume = new THREE.Mesh(
       volumeGeometry,
-      new THREE.MeshBasicMaterial({
-        color: projector.color,
+      new THREE.ShaderMaterial({
+        uniforms: { uColor: { value: new THREE.Color(projector.color) } },
+        vertexShader: `attribute float along; varying float vAlong; varying vec3 vWorld;
+          void main() { vAlong = along; vec4 w = modelMatrix * vec4(position, 1.0); vWorld = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+        fragmentShader: `uniform vec3 uColor; varying float vAlong; varying vec3 vWorld;
+          float h(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
+          float n(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+            return mix(mix(mix(h(i), h(i + vec3(1,0,0)), f.x), mix(h(i + vec3(0,1,0)), h(i + vec3(1,1,0)), f.x), f.y),
+                       mix(mix(h(i + vec3(0,0,1)), h(i + vec3(1,0,1)), f.x), mix(h(i + vec3(0,1,1)), h(i + vec3(1,1,1)), f.x), f.y), f.z); }
+          void main() {
+            float fade = pow(1.0 - vAlong, 1.6) * 0.16 + 0.012;
+            float dust = 0.7 + 0.6 * n(vWorld * 1.3);
+            gl_FragColor = vec4(uColor * fade * dust, 1.0);
+          }`,
         transparent: true,
-        opacity: 0.055,
         side: THREE.DoubleSide,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
