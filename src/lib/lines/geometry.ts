@@ -128,6 +128,52 @@ export function lineShapeRenderPoints(element: LineElement, width: number, heigh
   return pts;
 }
 
+/**
+ * For each rendered point, the placed edge (0, 1, ...) that the segment
+ * starting there belongs to: the stretch between two points the user put
+ * down. Rounded or chamfered corners go to the nearer edge; a freehand line
+ * is one edge. For a closed line the last point's segment is the closing
+ * edge.
+ */
+export function lineRenderEdges(element: LineElement, rendered: readonly Point2D[], closed: boolean, width = 1, height = 1): number[] {
+  const shape = element.shape;
+  const placed = shape.points;
+  if (shape.type !== 'pointClick' || placed.length < 2) return rendered.map(() => 0);
+  const edgeCount = placed.length - 1 + (closed && placed.length >= 3 ? 1 : 0);
+  // Placed segment k -> border edge: how many corners come at or before it.
+  const corners = Array.isArray(shape.corners) && shape.corners.length > 0
+    ? [...new Set(shape.corners.filter((c) => c >= 0 && c < placed.length))].sort((x, y) => x - y)
+    : null;
+  const edgeOfSegment = (k: number) => {
+    if (!corners) return k;
+    let n = 0;
+    for (const c of corners) if (c <= k) n++;
+    // Segments before the first corner of a closed line close its last edge.
+    return n === 0 ? (closed ? corners.length - 1 : 0) : n - 1;
+  };
+  const out: number[] = [];
+  for (let i = 0; i < rendered.length; i++) {
+    const a = rendered[i];
+    const b = i + 1 < rendered.length ? rendered[i + 1] : closed ? rendered[0] : rendered[i];
+    const mx = ((a.x + b.x) / 2) * width;
+    const my = ((a.y + b.y) / 2) * height;
+    let best = 0;
+    let bestD = Infinity;
+    for (let k = 0; k < edgeCount; k++) {
+      const p = placed[k];
+      const q = placed[(k + 1) % placed.length];
+      const px = p.x * width, py = p.y * height, qx = q.x * width, qy = q.y * height;
+      const dx = qx - px, dy = qy - py;
+      const len2 = dx * dx + dy * dy || 1e-12;
+      const t = Math.max(0, Math.min(1, ((mx - px) * dx + (my - py) * dy) / len2));
+      const d = Math.hypot(mx - (px + dx * t), my - (py + dy * t));
+      if (d < bestD - 1e-9) { bestD = d; best = k; }
+    }
+    out.push(edgeOfSegment(best));
+  }
+  return out;
+}
+
 // ============================================================================
 // ELEMENT TRANSFORM (position / rotation / scale)
 // ============================================================================

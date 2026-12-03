@@ -24,6 +24,11 @@ const BEATS_PER_STEP: Record<LinesStepDivision, number> = {
   '1/1': 4, '1/2': 2, '1/4': 1, '1/8': 0.5, '1/16': 0.25, '1/8T': 1 / 3, '1/16T': 1 / 6,
 };
 
+/** Beats in one step of `division`. */
+export function beatsPerDivision(division: LinesStepDivision | string | undefined): number {
+  return BEATS_PER_STEP[division as LinesStepDivision] ?? 1;
+}
+
 export interface LinesSequenceRow {
   id: string;
   /** A line (by id) or a group (by name). */

@@ -3,10 +3,11 @@
 // lengths) is baked CPU-side into a packed uniform table; every stroke look
 // and draw animation is evaluated per-pixel on the GPU against the core
 // clock, so line animations stay silky even when the UI thread is busy.
-import { LINES_ORDER_LIST, lineOrderRanks, lineStepStates, normalizeLinesSequence, sequenceBeat } from '../lines/sequence';
-import type { LinesContent, LineElement, LineStroke, LineMotionFxMode } from '../lines/types';
+import { LINES_ORDER_LIST, beatsPerDivision, lineOrderRanks, lineStepStates, normalizeLinesSequence, sequenceBeat } from '../lines/sequence';
+import { LINES_BORDER_MODE_LIST } from '../lines/types';
+import type { LinesBorderMode, LinesContent, LineElement, LineStroke, LineMotionFxMode } from '../lines/types';
 import type { Point2D } from '../types';
-import { lineShapeRenderPoints } from '../lines/geometry';
+import { lineRenderEdges, lineShapeRenderPoints } from '../lines/geometry';
 
 export const LINES_NATIVE_SHADER_ID = 'lines/render-v3';
 
@@ -277,6 +278,8 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
   let packedCount = 0;
   // Shader on line, one path through all: where each line starts on it.
   let pathCursor = 0;
+  // Border: edges numbered through all lines in drawn order.
+  let edgeCursor = 0;
   // Each packed line's horizontal centre (pixels), for Light Up's wave order.
   const centres: number[] = [];
   for (let index = 0; index < visible.length; index++) {
@@ -287,6 +290,8 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
     const closed = element.shape.type === 'pointClick' && !!element.shape.closed;
     // Freehand smoothing and point-click corners, shared with WebGL.
     let pts: Point2D[] = lineShapeRenderPoints(element, width, height);
+    // Which of the placed edges each rendered segment belongs to (Border).
+    let edges = lineRenderEdges(element, pts, closed, width, height);
     // Bake element transform: scale/rotate around center, then offset.
     const rot = (finite(element.rotation, 0) * Math.PI) / 180;
     const cosR = Math.cos(rot);
@@ -313,11 +318,16 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
     const budget = Math.max(4, Math.floor((LINES_MAX_POINTS - pointCursor) / remainingElements));
     if (pts.length > budget) {
       const sampled: Point2D[] = [];
+      const sampledEdges: number[] = [];
       for (let i = 0; i < budget; i++) {
-        sampled.push(pts[Math.min(pts.length - 1, Math.floor((i * pts.length) / budget))]);
+        const src = Math.min(pts.length - 1, Math.floor((i * pts.length) / budget));
+        sampled.push(pts[src]);
+        sampledEdges.push(edges[src]);
       }
       sampled[budget - 1] = pts[pts.length - 1];
+      sampledEdges[budget - 1] = edges[pts.length - 1];
       pts = sampled;
+      edges = sampledEdges;
     }
     if (pts.length < 2 || pointCursor + pts.length > LINES_MAX_POINTS) continue;
 
@@ -336,7 +346,7 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
       data[base] = px;
       data[base + 1] = py;
       data[base + 2] = cum;
-      data[base + 3] = 0;
+      data[base + 3] = edgeCursor + (edges[i] ?? 0);
       pointCursor += 1;
     }
     let totalLen = cum;
@@ -424,6 +434,7 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
     data[e + 49] = fx('hueCycle') ? fxSpd('hueCycle') * (0.25 + fxAmt('hueCycle')) : 0;
     data[e + 50] = fx('strobe') ? fxSpd('strobe') : 0; data[e + 51] = fxAmt('strobe');
     pathCursor += Math.max(1, totalLen);
+    edgeCursor += Math.max(0, ...edges.slice(0, pts.length)) + 1;
     // Bounding box (pixels), padded by stroke reach for early-out culling.
     let minX = Infinity; let minY = Infinity; let maxX = -Infinity; let maxY = -Infinity;
     for (const point of pts) {
@@ -483,6 +494,11 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
   data[22] = Math.max(0.02, Math.min(1, finite(content.revealWidth, 0.3)));
   data[23] = Math.max(0, Math.min(1, finite(content.revealFade, 0.6)));
   data[24] = Math.max(0, Math.min(1, finite(content.revealFloor, 0)));
+  // Border: mode, the step it is on (from the app's beat), unlit brightness.
+  const borderMode = Math.max(0, LINES_BORDER_MODE_LIST.indexOf(String(content.borderMode ?? 'off') as LinesBorderMode));
+  data[25] = borderMode;
+  data[26] = borderMode ? Math.floor(finite(options.beat, 0) / beatsPerDivision(content.borderRate ?? '1/4') + 1e-6) : 0;
+  data[27] = Math.max(0, Math.min(1, finite(content.borderDim, 0)));
   // Shader on line (header 7-8): mapping, tile px, scroll, across; combine, joined, joined length.
   data[28] = Math.max(0, (LINES_SHADER_MAPPING_LIST as readonly string[]).indexOf(String(content.shaderMapping ?? 'window')));
   data[29] = Math.max(20, Math.min(4000, finite(content.shaderTile, 240)));
@@ -661,7 +677,7 @@ struct LinesData {
   header3: vec4<f32>, // afterglow, waveWindow, staggerMode, shaderMask
   bg: vec4<f32>,
   reveal0: vec4<f32>, // Light Up: mode, speed, share lit, fade
-  reveal1: vec4<f32>, // Light Up: dim level, 0, 0, 0
+  reveal1: vec4<f32>, // Light Up: dim level; Border: mode, step, dim
   map0: vec4<f32>, // shader on line: mapping, tile px, scroll, across
   map1: vec4<f32>, // shader on line: combine, joined, joined length, 0
   elements: array<vec4<f32>, ${LINES_MAX_ELEMENTS * LINES_ELEMENT_VEC4S}>,
@@ -864,6 +880,7 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
     var best_d = 1e9;
     var best_s = 0.0;
     var best_side = 1.0;
+    var best_edge = 0.0;
     let seg_count = point_count - 1 + select(0, 1, closed);
     for (var j = 0; j < ${LINES_MAX_POINTS}; j = j + 1) {
       if (j >= seg_count) { break; }
@@ -889,6 +906,7 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
       if (d < best_d) {
         best_d = d;
         best_side = select(-1.0, 1.0, ab.x * (q.y - a.y) - ab.y * (q.x - a.x) >= 0.0);
+        best_edge = pa.w;
         var seg_end_cum = pb.z;
         if (j == point_count - 1) { seg_end_cum = total_len; }
         best_s = pa.z + h * (seg_end_cum - pa.z + select(0.0, seg_len, seg_end_cum < pa.z));
@@ -1037,6 +1055,17 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
       }
     } else {
       if (s_norm > e5.x) { vis = 0.0; }
+    }
+    // Border: edges lit in a pattern on the beat.
+    let border_mode = i32(floor(lines.reveal1.y + 0.5));
+    if (border_mode > 0) {
+      let bstep = i32(floor(lines.reveal1.z + 0.5));
+      let edge = i32(floor(best_edge + 0.5));
+      var lit = true;
+      if (border_mode == 1) { lit = (bstep % 2) == 0; }
+      if (border_mode == 2) { lit = ((edge + bstep) % 2) == 0; }
+      if (border_mode == 3) { lit = (((edge - bstep) % 4) + 4) % 4 == 0; }
+      if (!lit) { vis = vis * clamp(lines.reveal1.w, 0.0, 1.0); }
     }
     if (vis <= 0.001 && stroke_type != 7 && stroke_type != 8) { continue; }
 
