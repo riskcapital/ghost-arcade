@@ -463,7 +463,7 @@ fn render(fixture: &Fixture, projector: &str, overlay: Option<&ProjectorViewOver
         &queue,
         &mut encoder,
         &target_view,
-        &ProjectorViewRequest { scene: &scene, projector_id: projector, content: Some(&content_view), overlay, width: W, height: H },
+        &ProjectorViewRequest { scene: &scene, projector_id: projector, content: Some(&content_view), overlay, width: W, height: H, own_blend: true },
     );
     assert!(drawn);
     queue.submit(Some(encoder.finish()));

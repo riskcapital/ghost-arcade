@@ -181,9 +181,10 @@ fn normal_matrix(model: &Mat4) -> [[f32; 4]; 3] {
         return [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]];
     }
     // Cofactor matrix / det = inverse transpose.
+    // The two indices other than `i` (no allocation: this runs per object per frame).
+    const OTHER: [[usize; 2]; 3] = [[1, 2], [0, 2], [0, 1]];
     let cof = |r: usize, c: usize| {
-        let rows: Vec<usize> = (0..3).filter(|&i| i != r).collect();
-        let cols: Vec<usize> = (0..3).filter(|&i| i != c).collect();
+        let (rows, cols) = (OTHER[r], OTHER[c]);
         let minor = m[rows[0]][cols[0]] * m[rows[1]][cols[1]] - m[rows[0]][cols[1]] * m[rows[1]][cols[0]];
         if (r + c) % 2 == 0 { minor } else { -minor }
     };
@@ -399,6 +400,10 @@ pub(crate) struct ProjectorViewRequest<'a> {
     pub overlay: Option<&'a ProjectorViewOverlay>,
     pub width: u32,
     pub height: u32,
+    /// Fade the image by the projector's edge blend. A Screen fed by the view
+    /// applies its own edge blend in the output stage, so it passes false
+    /// (blending in both places squared the ramp: a dark seam).
+    pub own_blend: bool,
 }
 
 pub(crate) struct ProjectorViewRenderer {
@@ -800,7 +805,7 @@ impl ProjectorViewRenderer {
         ];
         uniforms.map_params = [mapping.near as f32, mapping.far as f32, MAP_DEPTH_BIAS_REL, MAP_DEPTH_BIAS_ABS];
         uniforms.crop = mapping.crop;
-        uniforms.blend = camera.blend;
+        uniforms.blend = if request.own_blend { camera.blend } else { [0.0; 4] };
         uniforms.params = [
             match mode {
                 ProjectorViewMode::Content => 0.0,

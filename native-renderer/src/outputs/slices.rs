@@ -442,6 +442,7 @@ impl RenderState {
                     overlay: inputs.overlays.get(projector_id),
                     width: spec.width,
                     height: spec.height,
+                    own_blend: false,
                 },
             );
             self.output_presenter.draw_input(
@@ -517,6 +518,7 @@ impl RenderState {
                 overlay: inputs.overlays.get(projector_id),
                 width,
                 height,
+                own_blend: true,
             },
         );
         churn_probe::submit(&self.queue, Some(encoder.finish()));

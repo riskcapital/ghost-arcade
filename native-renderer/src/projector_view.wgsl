@@ -122,12 +122,21 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
   var visible = 1.0;
   if (u.map_position.w > 0.5) {
     let size = vec2<f32>(textureDimensions(map_depth));
-    let texel = vec2<i32>(clamp(uv * size, vec2<f32>(0.0), size - vec2<f32>(1.0)));
-    let nearest = map_linear_depth(textureLoad(map_depth, texel, 0));
+    let centre = vec2<i32>(clamp(uv * size, vec2<f32>(0.0), size - vec2<f32>(1.0)));
+    let last = vec2<i32>(size) - vec2<i32>(1);
+    // 3x3 percentage-closer test: the share of neighbouring depth texels this
+    // point is not behind. One texel wide, so occlusion edges stay sharp but
+    // lose the staircase of a single nearest test.
     // p.w is this point's distance along the mapping lens axis.
-    if (p.w > nearest + u.map_params.w + u.map_params.z * p.w) {
-      visible = 0.0;
+    let limit = p.w - (u.map_params.w + u.map_params.z * p.w);
+    var lit_taps = 0.0;
+    for (var dy = -1; dy <= 1; dy = dy + 1) {
+      for (var dx = -1; dx <= 1; dx = dx + 1) {
+        let texel = clamp(centre + vec2<i32>(dx, dy), vec2<i32>(0), last);
+        if (limit <= map_linear_depth(textureLoad(map_depth, texel, 0))) { lit_taps = lit_taps + 1.0; }
+      }
     }
+    visible = lit_taps / 9.0;
   }
   let facing = smoothstep(0.01, 0.08, dot(n, normalize(u.map_position.xyz - in.world)));
   let tex = vec2<f32>(u.crop.x + uv.x * u.crop.z, u.crop.y + uv.y * u.crop.w);
