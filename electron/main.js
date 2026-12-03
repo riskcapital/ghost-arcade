@@ -713,6 +713,7 @@ function notifySliceWindowsChanged() {
   sliceWindowsNotifyQueued = true;
   setImmediate(() => {
     sliceWindowsNotifyQueued = false;
+    syncSimWindowLayers();
     if (!mainWindow || mainWindow.isDestroyed()) return;
     try { mainWindow.webContents.send('slice-windows-changed', openSliceWindowIds()); } catch { /* closing */ }
   });
@@ -8477,11 +8478,10 @@ function registerIpcHandlers() {
   // flowing through the editor's layers appear on the LED-screen meshes.
   ipcMain.handle('open_stage3d_window', (_event, args = {}) => {
     if (stage3dWindow && !stage3dWindow.isDestroyed()) {
-      stage3dWindow.show();
-      stage3dWindow.focus();
+      revealSimWindow(stage3dWindow);
       return { alreadyOpen: true };
     }
-    createStage3DWindow(args?.displayId ?? null);
+    createStage3DWindow(args?.displayId ?? null, args?.explicit === true);
     return { alreadyOpen: false };
   });
 
@@ -8522,11 +8522,10 @@ function registerIpcHandlers() {
   // available while the 3D simulation lives on another monitor.
   ipcMain.handle('open_projection_sim_window', (_event, args = {}) => {
     if (projectionSimWindow && !projectionSimWindow.isDestroyed()) {
-      projectionSimWindow.show();
-      projectionSimWindow.focus();
+      revealSimWindow(projectionSimWindow);
       return { alreadyOpen: true };
     }
-    createProjectionSimWindow(args?.displayId ?? null);
+    createProjectionSimWindow(args?.displayId ?? null, args?.explicit === true);
     return { alreadyOpen: false };
   });
 
@@ -11756,12 +11755,81 @@ function reportSimWindowDisplay(surface, win) {
   } catch { /* window torn down mid-report */ }
 }
 
+/*
+ * Sims and the show's full-screen windows. A full-screen output or Screen sits
+ * at a raised window level (macOS projector level, see enterMacProjector), so a
+ * sim opened or dragged onto that display at the normal level ends up behind
+ * it, where show()/focus() cannot bring it back. A sim only sits on a show
+ * display when someone put it there; then it is raised above the show, and it
+ * drops back to normal as soon as it leaves or the show window closes.
+ */
+function showWindowDisplayIds() {
+  const ids = new Set();
+  const add = (win) => {
+    if (!win || win.isDestroyed() || !win.isVisible() || !isOutputFullScreen(win)) return;
+    try { ids.add(screen.getDisplayMatching(win.getBounds()).id); } catch { /* closing */ }
+  };
+  add(outputWindow);
+  for (const win of sliceWindows.values()) add(win);
+  return ids;
+}
+
+/** The display a sim opens on: the one asked for, unless the show covers it and nobody chose it. */
+function simTargetDisplay(targetDisplayId, explicit) {
+  const allDisplays = screen.getAllDisplays();
+  const primary = screen.getPrimaryDisplay();
+  // No display asked for means "windowed": beside the editor.
+  const asked = allDisplays.find((d) => d.id === targetDisplayId) || null;
+  if (!asked) return primary;
+  if (!explicit && showWindowDisplayIds().has(asked.id)) {
+    const free = allDisplays.find((d) => d.id !== primary.id && !showWindowDisplayIds().has(d.id));
+    return free || primary;
+  }
+  return asked;
+}
+
+function syncSimWindowLayer(win) {
+  if (!win || win.isDestroyed()) return;
+  let onShow = false;
+  try { onShow = showWindowDisplayIds().has(screen.getDisplayMatching(win.getBounds()).id); } catch { /* closing */ }
+  if (onShow && !win.isFullScreen()) {
+    // One level above the projector windows ('status', 1).
+    if (isMac) {
+      win.setAlwaysOnTop(true, 'status', 2);
+      win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+    } else {
+      win.setAlwaysOnTop(true, 'pop-up-menu');
+    }
+    win.__gaAboveShow = true;
+    win.moveTop();
+  } else if (win.__gaAboveShow) {
+    win.setAlwaysOnTop(false);
+    if (isMac) win.setVisibleOnAllWorkspaces(false, { skipTransformProcessType: true });
+    win.__gaAboveShow = false;
+  }
+}
+
+/** A show window opened, closed or changed full-screen: re-layer both sims. */
+function syncSimWindowLayers() {
+  syncSimWindowLayer(stage3dWindow);
+  syncSimWindowLayer(projectionSimWindow);
+}
+
+/** Bring an open sim to the front, above the show if it sits on a show display. */
+function revealSimWindow(win) {
+  if (!win || win.isDestroyed()) return;
+  syncSimWindowLayer(win);
+  win.show();
+  win.moveTop();
+  win.focus();
+}
+
 function trackSimWindowMoves(surface, win) {
   if (!win) return;
   let timer = null;
   const schedule = () => {
     if (timer) clearTimeout(timer);
-    timer = setTimeout(() => { timer = null; reportSimWindowDisplay(surface, win); }, 400);
+    timer = setTimeout(() => { timer = null; reportSimWindowDisplay(surface, win); syncSimWindowLayer(win); }, 400);
   };
   win.on('moved', schedule);
   win.on('close', () => {
@@ -11770,7 +11838,7 @@ function trackSimWindowMoves(surface, win) {
   });
 }
 
-function createStage3DWindow(targetDisplayId = null) {
+function createStage3DWindow(targetDisplayId = null, explicit = false) {
   // Default size: a wide 16:10 that's bigger than typical editor
   // sidebars but doesn't try to fill the whole screen. Users can
   // resize or drag to a second monitor freely.
@@ -11783,11 +11851,7 @@ function createStage3DWindow(targetDisplayId = null) {
    * is what made Live Output, Stage Sim and Map Sim all land on the same screen
    * on a projector-plus-monitor rig.
    */
-  const allDisplays = screen.getAllDisplays();
-  const primary = screen.getPrimaryDisplay();
-  const target = allDisplays.find(d => d.id === targetDisplayId)
-    || allDisplays.find(d => d.id !== primary.id)
-    || primary;
+  const target = simTargetDisplay(targetDisplayId, explicit);
   const winX = Math.round(target.bounds.x + (target.bounds.width - winW) / 2);
   const winY = Math.round(target.bounds.y + (target.bounds.height - winH) / 2);
 
@@ -11858,6 +11922,7 @@ function createStage3DWindow(targetDisplayId = null) {
   }
 
   trackSimWindowMoves('stageSim', stage3dWindow);
+  stage3dWindow.webContents.once('did-finish-load', () => syncSimWindowLayer(stage3dWindow));
 
   stage3dWindow.on('closed', () => {
     stage3dWindow = null;
@@ -11877,16 +11942,12 @@ function createStage3DWindow(targetDisplayId = null) {
   stage3dWindow.on('leave-full-screen', () => publishStage3DFullscreenState(false));
 }
 
-function createProjectionSimWindow(targetDisplayId = null) {
+function createProjectionSimWindow(targetDisplayId = null, explicit = false) {
   const winW = 1400;
   const winH = 900;
 
   // Same as Stage Sim: the renderer owns the assignment, this honours it.
-  const allDisplays = screen.getAllDisplays();
-  const primary = screen.getPrimaryDisplay();
-  const target = allDisplays.find(d => d.id === targetDisplayId)
-    || allDisplays.find(d => d.id !== primary.id)
-    || primary;
+  const target = simTargetDisplay(targetDisplayId, explicit);
   const winX = Math.round(target.bounds.x + (target.bounds.width - winW) / 2);
   const winY = Math.round(target.bounds.y + (target.bounds.height - winH) / 2);
 
@@ -11921,6 +11982,8 @@ function createProjectionSimWindow(targetDisplayId = null) {
   }
 
   trackSimWindowMoves('mapSim', projectionSimWindow);
+  projectionSimWindow.once('ready-to-show', () => syncSimWindowLayer(projectionSimWindow));
+  projectionSimWindow.webContents.once('did-finish-load', () => syncSimWindowLayer(projectionSimWindow));
 
   projectionSimWindow.on('closed', () => {
     projectionSimWindow = null;
@@ -11988,9 +12051,14 @@ function setOutputFullScreen(win, on) {
   if (isMac && macProjectorCapable.has(win)) {
     if (on && !macProjectorWindows.has(win)) enterMacProjector(win);
     else if (!on && macProjectorWindows.has(win)) leaveMacProjector(win);
-    return;
+  } else {
+    win.setFullScreen(!!on);
   }
-  win.setFullScreen(!!on);
+  setImmediate(syncSimWindowLayers);
+  if (!win.__gaSimLayerHooked) {
+    win.__gaSimLayerHooked = true;
+    for (const ev of ['enter-full-screen', 'leave-full-screen', 'closed', 'hide', 'show']) win.on(ev, () => setImmediate(syncSimWindowLayers));
+  }
 }
 
 function isOutputFullScreen(win) {

@@ -928,6 +928,7 @@
   let showStage3D = false;
   import {
     isWindowed,
+    assignedDisplay,
     resolveDisplayForSurface,
     surfacesDisplacedBy,
     SURFACE_LABELS,
@@ -1035,7 +1036,7 @@
         const target = isWindowed(assignments, 'stageSim')
           ? null
           : resolveDisplayForSurface(displays, assignments, 'stageSim');
-        await invoke('open_stage3d_window', { displayId: target?.id ?? null });
+        await invoke('open_stage3d_window', { displayId: target?.id ?? null, explicit: !!assignedDisplay(displays, assignments, 'stageSim') });
         stage3DWindowOpen = true;
         return;
       } catch (e) {
@@ -1059,7 +1060,7 @@
         const target = isWindowed(assignments, 'mapSim')
           ? null
           : resolveDisplayForSurface(displays, assignments, 'mapSim');
-        await invoke('open_projection_sim_window', { displayId: target?.id ?? null });
+        await invoke('open_projection_sim_window', { displayId: target?.id ?? null, explicit: !!assignedDisplay(displays, assignments, 'mapSim') });
         projectionSimWindowOpen = true;
         return;
       } catch (e) {
