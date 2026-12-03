@@ -1,3 +1,4 @@
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 // Venue presets for Ghost Stage. Each venue returns the static scenery
 // (decks/truss/PA wings/lighting fixtures/atmospherics) plus an
 // `ledWall` mounting region telling the renderer where auto-built LED
@@ -182,19 +183,21 @@ function makeDeck(w: number, d: number, h: number, z: number): THREE.Group {
  *  Material tagged via userData.role so the renderer can recolour the
  *  entire rig live from the Lighting panel. */
 function festivalTruss(len: number, vertical = false): THREE.Group {
+  // One mesh per truss: the four chords and every brace are merged into a
+  // single geometry (a 34 m truss was ~160 meshes, each drawn again for shadows).
   const g = new THREE.Group();
   const size = 0.55, off = size / 2, r = 0.055;
   const trussMat = new THREE.MeshStandardMaterial({ color: 0x9aa3ad, roughness: 0.35, metalness: 0.9 });
   trussMat.userData.role = 'truss';
-  const chord = new THREE.CylinderGeometry(r, r, len, 8);
+  const parts: THREE.BufferGeometry[] = [];
+  const place = (geo: THREE.BufferGeometry, m: THREE.Matrix4) => { parts.push(geo.applyMatrix4(m)); };
   for (const [a, b] of [[off, off], [-off, off], [off, -off], [-off, -off]]) {
-    const m = mesh(chord, trussMat);
-    m.rotation.z = Math.PI / 2;
-    m.position.set(0, b, a);
-    g.add(m);
+    const m = new THREE.Matrix4().makeRotationZ(Math.PI / 2).setPosition(0, b, a);
+    place(new THREE.CylinderGeometry(r, r, len, 8), m);
   }
   const n = Math.max(2, Math.round(len / 0.85));
   const step = len / n;
+  const up = new THREE.Vector3(0, 1, 0);
   for (let i = 0; i < n; i++) {
     const x0 = -len / 2 + i * step;
     const x1 = x0 + step;
@@ -208,12 +211,14 @@ function festivalTruss(len: number, vertical = false): THREE.Group {
       const a = new THREE.Vector3(...p0);
       const b = new THREE.Vector3(...p1);
       const L = a.distanceTo(b);
-      const m = mesh(new THREE.CylinderGeometry(r * 0.55, r * 0.55, L, 6), trussMat);
-      m.position.copy(a).lerp(b, 0.5);
-      m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
-      g.add(m);
+      const q = new THREE.Quaternion().setFromUnitVectors(up, b.clone().sub(a).normalize());
+      const m = new THREE.Matrix4().compose(a.clone().lerp(b, 0.5), q, new THREE.Vector3(1, 1, 1));
+      place(new THREE.CylinderGeometry(r * 0.55, r * 0.55, L, 6), m);
     }
   }
+  const merged = mergeGeometries(parts, false);
+  for (const p of parts) p.dispose();
+  if (merged) g.add(mesh(merged, trussMat));
   if (vertical) g.rotation.z = Math.PI / 2;
   // Length + orientation hints for the atmosphere rig's LED strips.
   g.userData.trussLen = len;

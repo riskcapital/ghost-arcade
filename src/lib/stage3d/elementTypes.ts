@@ -1,3 +1,4 @@
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 // Stage 3D element-type registry — the parametric library of trusses,
 // lights, speakers, and decks that the user places by hand.
 //
@@ -396,21 +397,20 @@ function smokeTexture(): THREE.Texture {
  *  override can recolour all trusses (venue scenery AND user-placed
  *  library elements) in one pass. */
 export function buildTruss(len: number): THREE.Group {
+  // Chords and braces merged into one mesh (one draw, one shadow draw).
   const g = new THREE.Group();
   const size = 0.5;
   const off = size / 2;
   const r = 0.05;
   const m = MAT.metal();
   m.userData.role = 'truss';
-  const chord = new THREE.CylinderGeometry(r, r, len, 8);
+  const parts: THREE.BufferGeometry[] = [];
   for (const [a, b] of [[off, off], [-off, off], [off, -off], [-off, -off]]) {
-    const c = mesh(chord, m);
-    c.rotation.z = Math.PI / 2;
-    c.position.set(0, b, a);
-    g.add(c);
+    parts.push(new THREE.CylinderGeometry(r, r, len, 8).applyMatrix4(new THREE.Matrix4().makeRotationZ(Math.PI / 2).setPosition(0, b, a)));
   }
   const n = Math.max(2, Math.round(len / 0.8));
   const step = len / n;
+  const up = new THREE.Vector3(0, 1, 0);
   for (let i = 0; i < n; i++) {
     const x0 = -len / 2 + i * step;
     const x1 = x0 + step;
@@ -424,12 +424,13 @@ export function buildTruss(len: number): THREE.Group {
       const A = new THREE.Vector3(...p0);
       const B = new THREE.Vector3(...p1);
       const L = A.distanceTo(B);
-      const b = mesh(new THREE.CylinderGeometry(r * 0.55, r * 0.55, L, 6), m);
-      b.position.copy(A).lerp(B, 0.5);
-      b.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), B.clone().sub(A).normalize());
-      g.add(b);
+      const q = new THREE.Quaternion().setFromUnitVectors(up, B.clone().sub(A).normalize());
+      parts.push(new THREE.CylinderGeometry(r * 0.55, r * 0.55, L, 6).applyMatrix4(new THREE.Matrix4().compose(A.clone().lerp(B, 0.5), q, new THREE.Vector3(1, 1, 1))));
     }
   }
+  const merged = mergeGeometries(parts, false);
+  for (const p of parts) p.dispose();
+  if (merged) g.add(mesh(merged, m));
   return g;
 }
 
