@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { buildLinesNativeComputeGraph, lineHasSharpJoins } from './linesNative';
 import { createDefaultLinesContent, createDefaultPointClickLine, createLineElement } from '../lines/types';
 
-const HEADER_VEC4S = 7;
+const HEADER_VEC4S = 9;
 
 function packFirst(stroke: any) {
   const el = createLineElement(createDefaultPointClickLine([{ x: 0, y: 0.5 }, { x: 1, y: 0.5 }]));

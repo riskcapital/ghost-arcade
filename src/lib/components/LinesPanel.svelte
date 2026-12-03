@@ -13,7 +13,7 @@
     LineLoopMode,
     LinesRevealMode,
   } from '../lines/types';
-  import { createDefaultDrawAnimation, LINES_REVEAL_DEFAULTS } from '../lines/types';
+  import { createDefaultDrawAnimation, LINES_REVEAL_DEFAULTS, LINES_SHADER_DEFAULTS, type LinesShaderMapping, type LinesShaderAcross, type LinesShaderCombine } from '../lines/types';
   import { restartLinesAnimation } from '../lines/linesClock';
   import { nextLineZIndex } from '../lines/geometry';
 
@@ -67,6 +67,23 @@
   // or the first when editing all lines with none selected.
   $: animEl = selectedEl ?? (drawScope === 'all' ? elements[0] ?? null : null);
   $: revealMode = (lc?.revealMode ?? 'off') as LinesRevealMode;
+  $: shaderMapping = (lc?.shaderMapping ?? 'window') as LinesShaderMapping;
+  const SHADER_MAPPINGS: { id: LinesShaderMapping; label: string; title: string }[] = [
+    { id: 'window', label: 'Window', title: 'Look through the lines at the picture where it is on screen' },
+    { id: 'stretch', label: 'Stretch', title: 'The whole picture once along each line, end to end' },
+    { id: 'repeat', label: 'Repeat', title: 'The picture repeats along the line every tile length' },
+    { id: 'crop', label: 'Crop', title: 'The picture at its own size from the start of the line; the rest of the line goes dark' },
+  ];
+  const SHADER_ACROSS: { id: LinesShaderAcross; label: string; title: string }[] = [
+    { id: 'fit', label: 'Fit width', title: "The picture's full height fitted to the line's width" },
+    { id: 'strip', label: 'Centre strip', title: 'A 1:1 strip from the middle of the picture' },
+    { id: 'mirror', label: 'Mirror', title: 'Mirrored from the centre of the line out to both edges' },
+  ];
+  const SHADER_COMBINES: { id: LinesShaderCombine; label: string; title: string }[] = [
+    { id: 'replace', label: 'Replace colour', title: "The shader's colour on the style's shape and glow" },
+    { id: 'glow', label: 'Colour the glow', title: "The style's brightness, tinted by the shader (white cores stay white)" },
+    { id: 'mask', label: 'Mask only', title: "The shader on the line's solid shape, with no glow" },
+  ];
   $: toolMode = $linesStore.toolMode;
   $: newLine = $linesStore.newLine;
 
@@ -1143,20 +1160,17 @@
           </div>
         </div>
 
-        <!-- Shared Shader Mask Mode -->
-        <div class="sec-label">Shader Mask</div>
+        <!-- Shader on line: a shader or video layer laid on the lines. -->
+        <div class="sec-label">Shader on line</div>
         <div class="control-row">
           <label class="toggle-row">
             <input type="checkbox"
               checked={lc.sharedShaderMode ?? false}
               onchange={(e) => updateContent({ sharedShaderMode: (e.target as HTMLInputElement).checked })} />
-            <span>Lines as mask windows</span>
+            <span>Draw a shader or video on the lines</span>
           </label>
         </div>
         {#if lc.sharedShaderMode}
-          <div class="hint-text" style="margin-bottom: 6px;">
-            Lines reveal a shared shader/video underneath — like looking through line-shaped windows.
-          </div>
           <div class="control-row">
             <span class="control-label">Source layer</span>
             <select class="param-select"
@@ -1169,8 +1183,56 @@
             </select>
           </div>
           {#if sharedShaderSources.length === 0}
-            <div class="hint-text" style="color: #f59e0b;">Add a shader or video layer to the project to use as a mask source.</div>
+            <div class="hint-text" style="color: #f59e0b;">Add a shader or video layer to the project to use as the source.</div>
           {/if}
+          <div class="control-row">
+            <span class="control-label">Mapping</span>
+            <div class="seg">
+              {#each SHADER_MAPPINGS as m}
+                <button class:on={shaderMapping === m.id} title={m.title} onclick={() => updateContent({ shaderMapping: m.id })}>{m.label}</button>
+              {/each}
+            </div>
+          </div>
+          {#if shaderMapping !== 'window'}
+            <div class="slider-col">
+              {#if shaderMapping === 'repeat'}
+                <div class="sc">
+                  <label>Tile <b>{Math.round(lc.shaderTile ?? LINES_SHADER_DEFAULTS.shaderTile)} px</b></label>
+                  <input type="range" min="20" max="2000" step="1" value={lc.shaderTile ?? LINES_SHADER_DEFAULTS.shaderTile}
+                    oninput={(e) => updateContent({ shaderTile: parseFloat((e.target as HTMLInputElement).value) })} />
+                </div>
+              {/if}
+              <div class="sc">
+                <label>Scroll <b>{(lc.shaderScroll ?? 0).toFixed(2)}</b></label>
+                <input type="range" min="-2" max="2" step="0.01" value={lc.shaderScroll ?? 0}
+                  title="Moves the picture along the line (lengths per second; minus runs backwards)"
+                  oninput={(e) => updateContent({ shaderScroll: parseFloat((e.target as HTMLInputElement).value) })} />
+              </div>
+            </div>
+            <div class="control-row">
+              <span class="control-label">Across width</span>
+              <div class="seg">
+                {#each SHADER_ACROSS as m}
+                  <button class:on={(lc.shaderAcross ?? 'fit') === m.id} title={m.title} onclick={() => updateContent({ shaderAcross: m.id })}>{m.label}</button>
+                {/each}
+              </div>
+            </div>
+            <div class="control-row">
+              <span class="control-label">Path</span>
+              <div class="seg">
+                <button class:on={(lc.shaderPath ?? 'each') === 'each'} title="Each line gets the whole picture" onclick={() => updateContent({ shaderPath: 'each' })}>Each line</button>
+                <button class:on={lc.shaderPath === 'joined'} title="One path runs through every line in order, so the picture continues from line to line" onclick={() => updateContent({ shaderPath: 'joined' })}>One path through all</button>
+              </div>
+            </div>
+          {/if}
+          <div class="control-row">
+            <span class="control-label">With style</span>
+            <div class="seg">
+              {#each SHADER_COMBINES as m}
+                <button class:on={(lc.shaderCombine ?? 'replace') === m.id} title={m.title} onclick={() => updateContent({ shaderCombine: m.id })}>{m.label}</button>
+              {/each}
+            </div>
+          </div>
         {/if}
       {/if}
     </div>
@@ -1438,4 +1500,8 @@
     font-size: var(--ga-text-meta); color: var(--ga-ink-2);
     padding: 2px 0 4px; line-height: 1.4;
   }
+  .seg { display: inline-flex; flex-wrap: wrap; border: 1px solid rgba(255,255,255,0.14); border-radius: 6px; overflow: hidden; }
+  .seg button { font-size: 11px; padding: 4px 8px; background: transparent; border: 0; border-right: 1px solid rgba(255,255,255,0.08); color: inherit; opacity: 0.75; cursor: pointer; }
+  .seg button:last-child { border-right: 0; }
+  .seg button.on { background: rgba(99,140,255,0.22); opacity: 1; }
 </style>

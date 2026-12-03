@@ -314,6 +314,19 @@ export interface LinesContent {
   // Shared shader mask mode
   sharedShaderMode: boolean;     // When true, lines act as mask windows into a shared shader
   sharedShaderSourceId: string;  // ISF shader or video sourceId to render through all lines
+  /**
+   * How the shader sits on the lines. 'window' looks through the lines at
+   * the picture where it is on screen; the others lay it along each line:
+   * 'stretch' once end to end, 'repeat' every shaderTile pixels, 'crop' at
+   * its own size from the start (the rest of the line goes dark).
+   */
+  shaderMapping?: LinesShaderMapping;
+  shaderTile?: number;           // repeat length in output pixels 20-4000
+  shaderScroll?: number;         // movement along the line, lengths per second -2..2
+  shaderAcross?: LinesShaderAcross;
+  /** 'joined': one path through every line in order, instead of each line on its own. */
+  shaderPath?: 'each' | 'joined';
+  shaderCombine?: LinesShaderCombine;
   // Light Up: lines fade in and out by position (a wave across them) or at
   // random times. Combines with the draw animation.
   revealMode?: LinesRevealMode;
@@ -322,6 +335,21 @@ export interface LinesContent {
   revealFade?: number;           // softness of the fade in and out 0-1
   revealFloor?: number;          // how bright an unlit line stays 0-1
 }
+
+export type LinesShaderMapping = 'window' | 'stretch' | 'repeat' | 'crop';
+/** Across the line: the picture's full height fitted to the line's width, a 1:1 strip from its middle, or mirrored from the centre out. */
+export type LinesShaderAcross = 'fit' | 'strip' | 'mirror';
+/** 'replace': the shader's colour on the style's shape and glow; 'glow': the style's brightness tinted by the shader; 'mask': the shader on the line's solid shape, no glow. */
+export type LinesShaderCombine = 'replace' | 'glow' | 'mask';
+
+export const LINES_SHADER_DEFAULTS = {
+  shaderMapping: 'window' as LinesShaderMapping,
+  shaderTile: 240,
+  shaderScroll: 0,
+  shaderAcross: 'fit' as LinesShaderAcross,
+  shaderPath: 'each' as 'each' | 'joined',
+  shaderCombine: 'replace' as LinesShaderCombine,
+};
 
 export type LinesRevealMode = 'off' | 'waveRight' | 'waveLeft' | 'wavePingPong' | 'random';
 

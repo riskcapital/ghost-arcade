@@ -7,12 +7,12 @@ import type { LinesContent, LineElement, LineStroke, LineMotionFxMode } from '..
 import type { Point2D } from '../types';
 import { lineShapeRenderPoints } from '../lines/geometry';
 
-export const LINES_NATIVE_SHADER_ID = 'lines/render-v2';
+export const LINES_NATIVE_SHADER_ID = 'lines/render-v3';
 
 // 32 lines and 2048 points keep the table at about 38 KB, inside the 64 KB a
 // uniform buffer may bind.
 export const LINES_MAX_ELEMENTS = 32;
-export const LINES_ELEMENT_VEC4S = 10;
+export const LINES_ELEMENT_VEC4S = 11;
 
 /**
  * Whether a line's corners join sharp (mitred, bevelled when very acute)
@@ -24,7 +24,10 @@ export function lineHasSharpJoins(element: { shape: { type: string; cornerStyle?
   return element.shape.type === 'pointClick' && (element.shape.cornerStyle ?? 'sharp') !== 'rounded';
 }
 export const LINES_MAX_POINTS = 2048;
-const HEADER_VEC4S = 7;
+export const LINES_SHADER_MAPPING_LIST = ['window', 'stretch', 'repeat', 'crop'] as const;
+export const LINES_SHADER_ACROSS_LIST = ['fit', 'strip', 'mirror'] as const;
+export const LINES_SHADER_COMBINE_LIST = ['replace', 'glow', 'mask'] as const;
+const HEADER_VEC4S = 9;
 const POINTS_OFFSET_VEC4 = HEADER_VEC4S + LINES_MAX_ELEMENTS * LINES_ELEMENT_VEC4S;
 const TOTAL_VEC4S = POINTS_OFFSET_VEC4 + LINES_MAX_POINTS;
 export const LINES_UNIFORM_BYTES = TOTAL_VEC4S * 16;
@@ -225,6 +228,8 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
 
   let pointCursor = 0;
   let packedCount = 0;
+  // Shader on line, one path through all: where each line starts on it.
+  let pathCursor = 0;
   // Each packed line's horizontal centre (pixels), for Light Up's wave order.
   const centres: number[] = [];
   for (let index = 0; index < visible.length; index++) {
@@ -351,6 +356,9 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
     data[e + 37] = lineSeed(String(element.id ?? index));
     data[e + 38] = Math.max(0, Math.min(1, finite(anim?.headFeather, 0)));
     data[e + 39] = Math.max(0, Math.min(1, finite(anim?.headTaper, 0)));
+    // e10: where this line starts on the joined shader path.
+    data[e + 40] = pathCursor;
+    pathCursor += Math.max(1, totalLen);
     // Bounding box (pixels), padded by stroke reach for early-out culling.
     let minX = Infinity; let minY = Infinity; let maxX = -Infinity; let maxY = -Infinity;
     for (const point of pts) {
@@ -409,6 +417,14 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
   data[22] = Math.max(0.02, Math.min(1, finite(content.revealWidth, 0.3)));
   data[23] = Math.max(0, Math.min(1, finite(content.revealFade, 0.6)));
   data[24] = Math.max(0, Math.min(1, finite(content.revealFloor, 0)));
+  // Shader on line (header 7-8): mapping, tile px, scroll, across; combine, joined, joined length.
+  data[28] = Math.max(0, (LINES_SHADER_MAPPING_LIST as readonly string[]).indexOf(String(content.shaderMapping ?? 'window')));
+  data[29] = Math.max(20, Math.min(4000, finite(content.shaderTile, 240)));
+  data[30] = Math.max(-2, Math.min(2, finite(content.shaderScroll, 0)));
+  data[31] = Math.max(0, (LINES_SHADER_ACROSS_LIST as readonly string[]).indexOf(String(content.shaderAcross ?? 'fit')));
+  data[32] = Math.max(0, (LINES_SHADER_COMBINE_LIST as readonly string[]).indexOf(String(content.shaderCombine ?? 'replace')));
+  data[33] = content.shaderPath === 'joined' ? 1 : 0;
+  data[34] = Math.max(1, pathCursor);
 
   const sourceId = String(options.sourceId || 'lines-native-source');
   const uniformPrefix = String(options.uniformPrefix || 'lines');
@@ -503,6 +519,8 @@ struct LinesData {
   bg: vec4<f32>,
   reveal0: vec4<f32>, // Light Up: mode, speed, share lit, fade
   reveal1: vec4<f32>, // Light Up: dim level, 0, 0, 0
+  map0: vec4<f32>, // shader on line: mapping, tile px, scroll, across
+  map1: vec4<f32>, // shader on line: combine, joined, joined length, 0
   elements: array<vec4<f32>, ${LINES_MAX_ELEMENTS * LINES_ELEMENT_VEC4S}>,
   points: array<vec4<f32>, ${LINES_MAX_POINTS}>,
 }
@@ -644,7 +662,8 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
   var acc_a = lines.bg.a;
   // Shader Mask: lines are windows onto another layer's picture.
   let mask_on = lines.header3.w > 0.5;
-  let mask_px = textureSampleLevel(mask_tex, mask_sampler, in.uv, 0.0);
+  let map_mode = i32(floor(lines.map0.x + 0.5));
+  let window_px = textureSampleLevel(mask_tex, mask_sampler, in.uv, 0.0);
 
   for (var e = 0; e < ${LINES_MAX_ELEMENTS}; e = e + 1) {
     if (e >= element_count) { break; }
@@ -697,6 +716,7 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
     // Nearest segment: distance + arc position at projection.
     var best_d = 1e9;
     var best_s = 0.0;
+    var best_side = 1.0;
     let seg_count = point_count - 1 + select(0, 1, closed);
     for (var j = 0; j < ${LINES_MAX_POINTS}; j = j + 1) {
       if (j >= seg_count) { break; }
@@ -721,6 +741,7 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
       }
       if (d < best_d) {
         best_d = d;
+        best_side = select(-1.0, 1.0, ab.x * (q.y - a.y) - ab.y * (q.x - a.x) >= 0.0);
         var seg_end_cum = pb.z;
         if (j == point_count - 1) { seg_end_cum = total_len; }
         best_s = pa.z + h * (seg_end_cum - pa.z + select(0.0, seg_len, seg_end_cum < pa.z));
@@ -1005,7 +1026,44 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
     }
     if (out_a <= 0.0015) { continue; }
     if (mask_on) {
-      out_rgb = mask_px.rgb;
+      var mask_px = window_px;
+      if (map_mode > 0) {
+        // Shader on line: u runs along the line, v across it.
+        let e10 = lines.elements[base + 10];
+        let joined = lines.map1.y > 0.5;
+        let s_px = select(best_s, best_s + e10.x, joined);
+        let path_len = select(total_len, max(1.0, lines.map1.z), joined);
+        let scroll = lines.map0.z * t;
+        var u = 0.0;
+        if (map_mode == 1) {
+          u = s_px / path_len;
+          if (abs(scroll) > 0.0) { u = fract(u + scroll); }
+        } else if (map_mode == 2) {
+          u = fract(s_px / max(1.0, lines.map0.y) + scroll);
+        } else {
+          u = s_px / res.x + scroll;
+          if (abs(scroll) > 0.0) { u = fract(u); }
+        }
+        let across = i32(floor(lines.map0.w + 0.5));
+        let ds = best_side * d;
+        var v = 0.5 + ds / max(1.0, width);
+        if (across == 1) { v = 0.5 + ds / res.y; }
+        if (across == 2) { v = 0.5 + abs(ds) / max(1.0, width); }
+        mask_px = textureSampleLevel(mask_tex, mask_sampler, vec2<f32>(clamp(u, 0.0, 1.0), clamp(v, 0.0, 1.0)), 0.0);
+        if (map_mode == 3 && u > 1.0) { mask_px = vec4<f32>(0.0); }
+      }
+      let combine = i32(floor(lines.map1.x + 0.5));
+      if (combine == 1) {
+        // The style's brightness, tinted by the shader; its white core stays white.
+        let luma = dot(out_rgb, vec3<f32>(0.299, 0.587, 0.114));
+        out_rgb = clamp(mask_px.rgb * luma * 1.6 + vec3<f32>(max(luma - 0.8, 0.0) * 2.5), vec3<f32>(0.0), vec3<f32>(1.0));
+      } else if (combine == 2) {
+        // The line's solid shape only, no glow.
+        out_rgb = mask_px.rgb;
+        out_a = (1.0 - smoothstep(width * 0.5 - 0.75, width * 0.5 + 0.75, d)) * vis * e5.w * light;
+      } else {
+        out_rgb = mask_px.rgb;
+      }
       out_a = out_a * mask_px.a;
       if (out_a <= 0.0015) { continue; }
     }

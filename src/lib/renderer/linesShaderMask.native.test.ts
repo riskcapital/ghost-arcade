@@ -179,6 +179,39 @@ describe('Lines Shader Mask', () => {
       // A mask layer that is not there draws nothing rather than failing.
       const missing = await render(content(true), 'no-such-layer');
       expect(at(missing, 0.5, 0.25)[3]).toBeLessThan(10);
+
+      // Shader on line, Stretch: the picture lies along a vertical line, so
+      // its top/bottom split runs across the line's width (one side red, the
+      // other blue) the same at every height, where Window shows red above
+      // and blue below.
+      const vline = hline('v', 0.5);
+      vline.shape = createDefaultPointClickLine([{ x: 0.5, y: 0.05 }, { x: 0.5, y: 0.95 }]);
+      const along = (mapping: LinesContent['shaderMapping']): LinesContent => ({
+        ...createDefaultLinesContent(), elements: [vline], sharedShaderMode: true, sharedShaderSourceId: 'x', shaderMapping: mapping,
+      });
+      const dx = 3 / W;
+      const win = await render(along('window'), maskLayer);
+      const wl = at(win, 0.5 - dx, 0.25), wr = at(win, 0.5 + dx, 0.25), wb = at(win, 0.5 - dx, 0.75);
+      expect(wl[0] > 200 && wr[0] > 200, `window top ${wl} ${wr}`).toBe(true);
+      expect(wb[2], `window bottom ${wb}`).toBeGreaterThan(200);
+      const st = await render(along('stretch'), maskLayer);
+      const sides = [at(st, 0.5 - dx, 0.25), at(st, 0.5 + dx, 0.25), at(st, 0.5 - dx, 0.75), at(st, 0.5 + dx, 0.75)];
+      const red = (c: number[]) => c[0] > 200 && c[2] < 40;
+      const blue = (c: number[]) => c[2] > 200 && c[0] < 40;
+      // Left and right differ, and each side keeps its colour along the line.
+      expect(red(sides[0]) !== red(sides[1]), `stretch sides ${JSON.stringify(sides)}`).toBe(true);
+      expect(red(sides[0]) === red(sides[2]) && blue(sides[1]) === blue(sides[3]), `stretch along ${JSON.stringify(sides)}`).toBe(true);
+      // Mask only: no glow outside the line's solid width.
+      const glowLine = hline('g', 0.5);
+      glowLine.stroke = { type: 'glow', color: [1, 1, 1, 1], width: 8, glowSize: 30, glowIntensity: 1, pulseSpeed: 0 } as LineElement['stroke'];
+      const glowContent = (combine: LinesContent['shaderCombine']): LinesContent => ({
+        ...createDefaultLinesContent(), elements: [glowLine], sharedShaderMode: true, sharedShaderSourceId: 'x', shaderMapping: 'stretch', shaderCombine: combine,
+      });
+      const off = 14 / H;
+      const withGlow = await render(glowContent('replace'), maskLayer);
+      const maskOnly = await render(glowContent('mask'), maskLayer);
+      expect(at(withGlow, 0.5, 0.5 + off)[3], 'glow reaches past the line').toBeGreaterThan(10);
+      expect(at(maskOnly, 0.5, 0.5 + off)[3], 'mask only stops at the line').toBeLessThan(5);
     } finally {
       await rpc.close();
     }
