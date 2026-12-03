@@ -1,5 +1,10 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
+  import { launchClockPosition } from '../stores/launchClock';
+  import {
+    createDefaultLinesSequence, currentStep, LINE_STEP_ACTIONS, LINES_STEP_DIVISIONS, normalizeLinesSequence, sequenceBeat,
+    type LineStepAction, type LinesOrder, type LinesSequence, type LinesStepDivision,
+  } from '../lines/sequence';
   import { project, selectedLayer, layers, scheduleHistorySnapshot } from '../stores/layers';
   import { linesStore } from '../stores/lines';
   import { generateUUID } from '../types';
@@ -67,6 +72,57 @@
   // or the first when editing all lines with none selected.
   $: animEl = selectedEl ?? (drawScope === 'all' ? elements[0] ?? null : null);
   $: revealMode = (lc?.revealMode ?? 'off') as LinesRevealMode;
+  // ── Order and the step sequencer ──
+  $: lineOrder = (lc?.sequenceOrder ?? 'drawn') as LinesOrder;
+  $: seq = normalizeLinesSequence(lc?.sequence);
+  $: groups = [...new Set(elements.map((e) => (e.group ?? '').trim()).filter(Boolean))].sort();
+  const ORDERS: { id: LinesOrder; label: string; title: string }[] = [
+    { id: 'drawn', label: 'Drawn', title: 'In the order the lines were drawn' },
+    { id: 'leftRight', label: 'Left → right', title: 'Across the canvas from left to right' },
+    { id: 'fromPoint', label: 'From point', title: 'Outward from a point' },
+    { id: 'random', label: 'Random', title: 'A shuffled order' },
+    { id: 'steps', label: 'Steps', title: 'A step sequencer on the beat: rows of lines or groups' },
+  ];
+  const STEP_ACTION_LABELS = ['Off', 'Draw on', 'Flash', 'Draw off'];
+  function setSeq(updates: Partial<LinesSequence>) {
+    updateContent({ sequence: normalizeLinesSequence({ ...seq, ...updates }) });
+  }
+  function setCell(r: number, k: number, action: LineStepAction) {
+    const rows = seq.rows.map((row, i) => (i === r ? { ...row, cells: row.cells.map((c, j) => (j === k ? action : c)) } : row));
+    setSeq({ rows });
+  }
+  function cycleCell(r: number, k: number) {
+    setCell(r, k, (((seq.rows[r].cells[k] ?? 0) + 1) % LINE_STEP_ACTIONS) as LineStepAction);
+  }
+  function addRow(value: string) {
+    const [kind, ...rest] = value.split(':');
+    const id = rest.join(':');
+    setSeq({ rows: [...seq.rows, { id: `${value}:${Date.now().toString(36)}`, target: { kind: kind as 'line' | 'group', id }, cells: new Array(seq.steps).fill(0) }] });
+  }
+  function removeRow(r: number) {
+    setSeq({ rows: seq.rows.filter((_, i) => i !== r) });
+  }
+  function rowLabel(row: LinesSequence['rows'][number]): string {
+    if (row.target.kind === 'group') return row.target.id;
+    return elements.find((e) => e.id === row.target.id)?.name ?? 'Missing line';
+  }
+  function setElementGroup(id: string, group: string) {
+    updateElements(elements.map((e) => (e.id === id ? { ...e, group: group.trim() || undefined } : e)));
+  }
+  // The playhead: the app's beat, sampled a few times a second.
+  let playStep = -1;
+  let playTimer: ReturnType<typeof setInterval> | null = null;
+  $: if (lineOrder === 'steps' && !playTimer) {
+    playTimer = setInterval(() => {
+      const s = normalizeLinesSequence(lc?.sequence);
+      playStep = currentStep(s, sequenceBeat(s, launchClockPosition(performance.now()).beat, performance.now() / 1000));
+    }, 50);
+  } else if (lineOrder !== 'steps' && playTimer) {
+    clearInterval(playTimer);
+    playTimer = null;
+    playStep = -1;
+  }
+  onDestroy(() => { if (playTimer) clearInterval(playTimer); });
   $: shaderMapping = (lc?.shaderMapping ?? 'window') as LinesShaderMapping;
   const SHADER_MAPPINGS: { id: LinesShaderMapping; label: string; title: string }[] = [
     { id: 'window', label: 'Window', title: 'Look through the lines at the picture where it is on screen' },
@@ -1094,6 +1150,102 @@
           </div>
         {/if}
 
+        <!-- Order: which line goes first, or the step sequencer. -->
+        <div class="control-row">
+          <span class="control-label">Order</span>
+          <div class="seg">
+            {#each ORDERS as o}
+              <button class:on={lineOrder === o.id} title={o.title} onclick={() => updateContent({ sequenceOrder: o.id, ...(o.id === 'steps' && !lc.sequence ? { sequence: createDefaultLinesSequence() } : {}) })}>{o.label}</button>
+            {/each}
+          </div>
+        </div>
+        {#if lineOrder === 'fromPoint'}
+          <div class="slider-col">
+            <div class="sc">
+              <label>Point across <b>{Math.round((lc.sequenceOrigin?.x ?? 0.5) * 100)}%</b></label>
+              <input type="range" min="0" max="1" step="0.01" value={lc.sequenceOrigin?.x ?? 0.5}
+                oninput={(e) => updateContent({ sequenceOrigin: { x: parseFloat((e.target as HTMLInputElement).value), y: lc.sequenceOrigin?.y ?? 0.5 } })} />
+            </div>
+            <div class="sc">
+              <label>Point down <b>{Math.round((1 - (lc.sequenceOrigin?.y ?? 0.5)) * 100)}%</b></label>
+              <input type="range" min="0" max="1" step="0.01" value={1 - (lc.sequenceOrigin?.y ?? 0.5)}
+                oninput={(e) => updateContent({ sequenceOrigin: { x: lc.sequenceOrigin?.x ?? 0.5, y: 1 - parseFloat((e.target as HTMLInputElement).value) } })} />
+            </div>
+          </div>
+        {/if}
+
+        {#if lineOrder === 'steps'}
+          <div class="seq-bar">
+            <select value={String(seq.steps)} title="Steps in the loop"
+              onchange={(e) => setSeq({ steps: parseInt((e.target as HTMLSelectElement).value) })}>
+              {#each [4, 8, 12, 16, 24, 32, 48, 64] as n}<option value={String(n)}>{n} steps</option>{/each}
+            </select>
+            <select value={seq.division} title="Length of a step"
+              onchange={(e) => setSeq({ division: (e.target as HTMLSelectElement).value as LinesStepDivision })}>
+              {#each LINES_STEP_DIVISIONS as d}<option value={d}>{d}</option>{/each}
+            </select>
+            <label class="toggle-row" title="Follow the app's tempo (and Link); off runs at its own BPM">
+              <input type="checkbox" checked={seq.followTempo} onchange={(e) => setSeq({ followTempo: (e.target as HTMLInputElement).checked })} />
+              <span>Follow BPM</span>
+            </label>
+            {#if !seq.followTempo}
+              <input class="bpm-input" type="number" min="20" max="300" step="0.1" value={seq.bpm}
+                onchange={(e) => setSeq({ bpm: parseFloat((e.target as HTMLInputElement).value) })} aria-label="BPM" />
+            {/if}
+          </div>
+          <div class="slider-col">
+            <div class="sc">
+              <label>Swing <b>{Math.round(seq.swing * 200)}%</b></label>
+              <input type="range" min="0" max="0.5" step="0.01" value={seq.swing} oninput={(e) => setSeq({ swing: parseFloat((e.target as HTMLInputElement).value) })} />
+            </div>
+            <div class="sc">
+              <label>Draw length <b>{seq.drawSteps} step{seq.drawSteps === 1 ? '' : 's'}</b></label>
+              <input type="range" min="0.25" max="8" step="0.25" value={seq.drawSteps} oninput={(e) => setSeq({ drawSteps: parseFloat((e.target as HTMLInputElement).value) })} />
+            </div>
+            <div class="sc">
+              <label>Flash fade <b>{seq.flashSteps} step{seq.flashSteps === 1 ? '' : 's'}</b></label>
+              <input type="range" min="0.25" max="8" step="0.25" value={seq.flashSteps} oninput={(e) => setSeq({ flashSteps: parseFloat((e.target as HTMLInputElement).value) })} />
+            </div>
+          </div>
+
+          <div class="seq-grid" style="--steps: {seq.steps}">
+            {#each seq.rows as row, r (row.id)}
+              <div class="seq-row">
+                <span class="seq-name" title={rowLabel(row)}>{rowLabel(row)}</span>
+                <div class="seq-cells">
+                  {#each row.cells as cell, k}
+                    <button class="seq-cell a{cell}" class:beat={k % 4 === 0} class:now={k === playStep}
+                      title={STEP_ACTION_LABELS[cell] + ' (click to change, right-click to clear)'}
+                      onclick={() => cycleCell(r, k)}
+                      oncontextmenu={(e) => { e.preventDefault(); setCell(r, k, 0); }}
+                      aria-label={`${rowLabel(row)} step ${k + 1}: ${STEP_ACTION_LABELS[cell]}`}></button>
+                  {/each}
+                </div>
+                <button class="icon-btn del" title="Remove row" onclick={() => removeRow(r)}>&#10005;</button>
+              </div>
+            {/each}
+          </div>
+          <div class="control-row">
+            <select class="param-select" value="" onchange={(e) => { const v = (e.target as HTMLSelectElement).value; (e.target as HTMLSelectElement).value = ''; if (v) addRow(v); }}>
+              <option value="">+ Add row…</option>
+              {#if groups.length}
+                <optgroup label="Groups">
+                  {#each groups as g}<option value={'group:' + g}>{g}</option>{/each}
+                </optgroup>
+              {/if}
+              <optgroup label="Lines">
+                {#each elements as el}<option value={'line:' + el.id}>{el.name}</option>{/each}
+              </optgroup>
+            </select>
+          </div>
+          <div class="seq-legend">
+            <span><i class="seq-cell a1"></i> Draw on</span>
+            <span><i class="seq-cell a2"></i> Flash</span>
+            <span><i class="seq-cell a3"></i> Draw off</span>
+            <span class="hint-text">Lines in no row play as usual. Name groups in Settings → Elements.</span>
+          </div>
+        {/if}
+
         <button class="reset-btn" onclick={resetAllAnimations}
           title="Every line's draw animation, motion, stagger and Light Up back to the defaults, restarted">
           Reset All Animations
@@ -1105,6 +1257,7 @@
         {#if elements.length === 0}
           <div class="empty-msg">No elements yet. Use the Draw tab to add lines.</div>
         {:else}
+          <datalist id="lines-groups">{#each groups as g}<option value={g}></option>{/each}</datalist>
           <div class="elements-list">
             {#each elements as el}
               <div class="element-row" class:selected={selectedElementId === el.id} onclick={() => selectElement(el.id)}>
@@ -1112,6 +1265,10 @@
                   <span class="el-name">{el.name}</span>
                   <span class="el-meta">{el.shape.type} / {el.stroke.type}</span>
                 </div>
+                <input class="group-input" list="lines-groups" placeholder="Group" value={el.group ?? ''}
+                  title="Group: lines with the same group name can be sequenced together"
+                  onclick={(e) => e.stopPropagation()}
+                  onchange={(e) => setElementGroup(el.id, (e.target as HTMLInputElement).value)} />
                 <button class="icon-btn" class:off={!el.visible} title="Visibility"
                   onclick={(e) => { e.stopPropagation(); toggleElementVisibility(el.id); }}>
                   {#if el.visible}&#128065;{:else}&#128064;{/if}
@@ -1504,4 +1661,19 @@
   .seg button { font-size: 11px; padding: 4px 8px; background: transparent; border: 0; border-right: 1px solid rgba(255,255,255,0.08); color: inherit; opacity: 0.75; cursor: pointer; }
   .seg button:last-child { border-right: 0; }
   .seg button.on { background: rgba(99,140,255,0.22); opacity: 1; }
+  .seq-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0 6px; }
+  .bpm-input { width: 64px; }
+  .seq-grid { display: flex; flex-direction: column; gap: 3px; margin: 6px 0; }
+  .seq-row { display: grid; grid-template-columns: 72px 1fr auto; gap: 6px; align-items: center; }
+  .seq-name { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0.85; }
+  .seq-cells { display: grid; grid-template-columns: repeat(var(--steps), minmax(0, 1fr)); gap: 2px; }
+  .seq-cell { display: inline-block; height: 16px; min-width: 6px; padding: 0; border-radius: 3px; border: 1px solid rgba(255,255,255,0.10); background: rgba(255,255,255,0.05); cursor: pointer; }
+  .seq-cell.beat { background: rgba(255,255,255,0.09); }
+  .seq-cell.a1 { background: #5DCAA5; border-color: #1D9E75; }
+  .seq-cell.a2 { background: #AFA9EC; border-color: #7F77DD; }
+  .seq-cell.a3 { background: #F0997B; border-color: #D85A30; }
+  .seq-cell.now { outline: 1px solid rgba(255,255,255,0.85); outline-offset: 0; }
+  .seq-legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11px; align-items: center; opacity: 0.85; }
+  .seq-legend i.seq-cell { width: 12px; height: 10px; vertical-align: -1px; cursor: default; }
+  .group-input { width: 70px; font-size: 11px; padding: 2px 4px; }
 </style>

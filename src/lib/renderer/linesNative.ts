@@ -3,6 +3,7 @@
 // lengths) is baked CPU-side into a packed uniform table; every stroke look
 // and draw animation is evaluated per-pixel on the GPU against the core
 // clock, so line animations stay silky even when the UI thread is busy.
+import { LINES_ORDER_LIST, lineOrderRanks, lineStepStates, normalizeLinesSequence, sequenceBeat } from '../lines/sequence';
 import type { LinesContent, LineElement, LineStroke, LineMotionFxMode } from '../lines/types';
 import type { Point2D } from '../types';
 import { lineShapeRenderPoints } from '../lines/geometry';
@@ -211,6 +212,8 @@ export interface LinesNativeGraphOptions {
    * lines keep their shape and coverage; their colour comes from it.
    */
   maskLayerId?: string | null;
+  /** The app's beat (launch clock), for the step sequencer. */
+  beat?: number;
 }
 
 export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
@@ -226,6 +229,24 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
     .sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0))
     .slice(0, LINES_MAX_ELEMENTS);
 
+  // Order and Steps (lines/sequence.ts).
+  const lineOrder = (LINES_ORDER_LIST as readonly string[]).includes(String(content.sequenceOrder)) ? content.sequenceOrder! : 'drawn';
+  const drawnIndex = new Map((content.elements ?? []).map((el, i) => [el.id, i]));
+  const byDrawn = visible.map((el, i) => ({ el, i })).sort((a, b) => (drawnIndex.get(a.el.id) ?? a.i) - (drawnIndex.get(b.el.id) ?? b.i));
+  const ranks = new Map<string, number>();
+  if (lineOrder !== 'steps') {
+    const centreOf = (el: LineElement): Point2D => {
+      const pts = el.shape.points;
+      let x = 0; let y = 0;
+      for (const p of pts) { x += p.x; y += p.y; }
+      return { x: x / pts.length + finite(el.position?.x, 0), y: y / pts.length + finite(el.position?.y, 0) };
+    };
+    const r = lineOrderRanks(lineOrder, byDrawn.map((d) => d.el.id), byDrawn.map((d) => centreOf(d.el)), content.sequenceOrigin ?? { x: 0.5, y: 0.5 });
+    byDrawn.forEach((d, k) => ranks.set(d.el.id, r[k]));
+  }
+  const sequence = lineOrder === 'steps' ? normalizeLinesSequence(content.sequence) : null;
+  const stepStates = sequence ? lineStepStates(sequence, visible, sequenceBeat(sequence, finite(options.beat, 0), time)) : null;
+
   let pointCursor = 0;
   let packedCount = 0;
   // Shader on line, one path through all: where each line starts on it.
@@ -234,6 +255,9 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
   const centres: number[] = [];
   for (let index = 0; index < visible.length; index++) {
     const element = visible[index];
+    const step = stepStates?.get(element.id);
+    if (step && (step.progress <= 0.0005 || step.opacity <= 0.002)) continue;
+    const rank = ranks.get(element.id) ?? packedCount;
     const closed = element.shape.type === 'pointClick' && !!element.shape.closed;
     // Freehand smoothing and point-click corners, shared with WebGL.
     let pts: Point2D[] = lineShapeRenderPoints(element, width, height);
@@ -309,12 +333,12 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
     let phaseOffset = 0;
     let animEnabledOverride: boolean | null = null;
     if (stagger === 'cascade') {
-      phaseOffset = -packedCount * staggerDelaySec * cycleRate;
+      phaseOffset = -rank * staggerDelaySec * cycleRate;
     } else if (stagger === 'wave') {
       const windowSize = Math.max(1, Math.round(finite(content.waveWindowSize, 3)));
-      phaseOffset = -(packedCount % windowSize) * staggerDelaySec * cycleRate;
+      phaseOffset = -(rank % windowSize) * staggerDelaySec * cycleRate;
     } else if (stagger === 'random') {
-      const seed = Math.abs(Math.sin((packedCount + 1) * 12.9898) * 43758.5453) % 1;
+      const seed = Math.abs(Math.sin((rank + 1) * 12.9898) * 43758.5453) % 1;
       phaseOffset = -seed * Math.max(staggerDelaySec, 0.05) * 8 * cycleRate;
     } else if (stagger === 'solo') {
       // Solo: only the selected line animates; the rest hold fully drawn.
@@ -331,14 +355,14 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
     data[e + 6] = finite(color[2], 1);
     data[e + 7] = finite(color[3], 1);
     for (let i = 0; i < 8; i++) data[e + 8 + i] = p[i];
-    data[e + 16] = (animEnabledOverride === null ? !!anim?.enabled : (!!anim?.enabled && animEnabledOverride)) ? 1 : 0;
+    data[e + 16] = step ? 0 : (animEnabledOverride === null ? !!anim?.enabled : (!!anim?.enabled && animEnabledOverride)) ? 1 : 0;
     data[e + 17] = Math.max(0.05, finite(anim?.drawSpeed, 1));
     data[e + 18] = LOOP_CODES[String(anim?.loopMode ?? 'loop')] ?? 1;
     data[e + 19] = EASE_CODES[String(anim?.easing ?? 'linear')] ?? 0;
-    data[e + 20] = Math.max(0, Math.min(1, finite(anim?.drawProgress, 1)));
+    data[e + 20] = step ? step.progress : Math.max(0, Math.min(1, finite(anim?.drawProgress, 1)));
     data[e + 21] = Math.max(0, Math.min(1, finite(anim?.trailLength, 0)));
     data[e + 22] = anim?.reverse ? 1 : 0;
-    data[e + 23] = Math.max(0, Math.min(1, finite(element.opacity, 1)));
+    data[e + 23] = Math.max(0, Math.min(1, finite(element.opacity, 1))) * (step ? step.opacity : 1);
     data[e + 24] = BLEND_CODES[String(element.blendMode ?? 'add')] ?? 1;
     data[e + 25] = closed ? 1 : 0;
     data[e + 26] = Math.max(1, totalLen);
@@ -358,6 +382,7 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
     data[e + 39] = Math.max(0, Math.min(1, finite(anim?.headTaper, 0)));
     // e10: where this line starts on the joined shader path.
     data[e + 40] = pathCursor;
+    data[e + 41] = rank;
     pathCursor += Math.max(1, totalLen);
     // Bounding box (pixels), padded by stroke reach for early-out culling.
     let minX = Infinity; let minY = Infinity; let maxX = -Infinity; let maxY = -Infinity;
@@ -796,10 +821,12 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
       let total = slot_len * n;
       let local = t - floor(t / total) * total;
       let slot = i32(floor(local / slot_len));
-      if (slot < e) {
+      // This line's place in the order (Order: drawn, left to right, ...).
+      let rank = i32(floor(lines.elements[base + 10].y + 0.5));
+      if (slot < rank) {
         vis = 0.0;
-      } else if (slot == e) {
-        let in_slot = local - f32(e) * slot_len;
+      } else if (slot == rank) {
+        let in_slot = local - f32(rank) * slot_len;
         var prog = clamp(in_slot / draw_dur, 0.0, 1.0);
         prog = ln_ease(prog, i32(floor(e4.w + 0.5)));
         if (s_norm > prog) {

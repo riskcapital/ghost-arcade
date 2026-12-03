@@ -293,6 +293,8 @@ export interface LineElement {
   opacity: number;
   // Whole-line motion (wave/breathe/shimmer/spin/orbit/audio pulse)
   motionFx?: LineMotionFx;
+  /** Group name, for sequencing lines together (empty = none). */
+  group?: string;
 }
 
 // ============================================================================
@@ -327,6 +329,11 @@ export interface LinesContent {
   /** 'joined': one path through every line in order, instead of each line on its own. */
   shaderPath?: 'each' | 'joined';
   shaderCombine?: LinesShaderCombine;
+  /** Which line goes first in the stagger modes, or 'steps' for the step sequencer. */
+  sequenceOrder?: import('./sequence').LinesOrder;
+  /** From point's point (canvas 0-1, y down). */
+  sequenceOrigin?: Point2D;
+  sequence?: import('./sequence').LinesSequence;
   // Light Up: lines fade in and out by position (a wave across them) or at
   // random times. Combines with the draw animation.
   revealMode?: LinesRevealMode;

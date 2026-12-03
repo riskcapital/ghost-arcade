@@ -8497,6 +8497,7 @@ export class NativeRendererSync {
               audioBass: audio.bass,
               audioTreble: audio.treble,
               audioBeat: audio.beat,
+              beat: launchClockPosition(performance.now() + this.beatClockLatencyMs).beat,
             });
           }
           if (route.kind === 'svg') {
