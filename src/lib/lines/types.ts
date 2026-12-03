@@ -56,7 +56,16 @@ export type LineStrokeType =
   | 'rainbow'
   // Projection mapping specials
   | 'laser'        // Clean bright projection line
-  | 'pipe';        // 3D cylindrical tube illusion for PVC pipe mapping
+  | 'pipe'         // 3D cylindrical tube illusion for PVC pipe mapping
+  // Line styles 2
+  | 'neonTube'     // Two glass rails with a dark gap and mounting clips
+  | 'fiber'        // White-hot filament in a glass sheath, light leaking at the ends
+  | 'comet'        // A head running along the line, fading tail, sparks
+  | 'ribbon'       // A flat band twisting along the line
+  | 'blueprint'    // Hairline with ruler ticks and corner crosshairs
+  | 'dataStream'   // Bits flowing along the line
+  | 'chromatic'    // Red, green and blue split side by side
+  | 'chrome';      // Mirrored tube reflecting a glowing horizon
 
 // ── Existing stroke interfaces (from drawing/types.ts) ──
 
@@ -199,6 +208,16 @@ export interface PipeStroke {
   roughness: number;         // Surface roughness 0-1
 }
 
+type Rgba = [number, number, number, number];
+export interface NeonTubeStroke { type: 'neonTube'; color: Rgba; width: number; gap: number; glowSize: number; clipSpacing: number; buzz: number }
+export interface FiberStroke { type: 'fiber'; color: Rgba; width: number; sheath: number; shimmer: number; leak: number }
+export interface CometStroke { type: 'comet'; color: Rgba; width: number; speed: number; tail: number; sparks: number }
+export interface RibbonStroke { type: 'ribbon'; color: Rgba; width: number; twists: number; taper: number; speed: number }
+export interface BlueprintStroke { type: 'blueprint'; color: Rgba; width: number; tickSpacing: number; tickLength: number; scanSpeed: number }
+export interface DataStreamStroke { type: 'dataStream'; color: Rgba; width: number; bitLength: number; speed: number; density: number }
+export interface ChromaticStroke { type: 'chromatic'; color: Rgba; width: number; split: number; speed: number; glow: number }
+export interface ChromeStroke { type: 'chrome'; color: Rgba; width: number; ripple: number; speed: number; tint: number }
+
 // ── Line stroke union (no 'none' — lines must have a stroke) ──
 
 export type LineStroke =
@@ -215,7 +234,15 @@ export type LineStroke =
   | RainbowStroke
   | LaserStroke
   | PipeStroke
-  | FireStroke;
+  | FireStroke
+  | NeonTubeStroke
+  | FiberStroke
+  | CometStroke
+  | RibbonStroke
+  | BlueprintStroke
+  | DataStreamStroke
+  | ChromaticStroke
+  | ChromeStroke;
 
 // ============================================================================
 // DRAW ANIMATION (progress-based, borrowed from light painting)
