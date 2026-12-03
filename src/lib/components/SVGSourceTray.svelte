@@ -8,6 +8,8 @@
   import { isUsableSvgSource } from '../svg/svgSourceCheck';
   import { createDefaultSVGContent, createLegacySVGContent } from '../types';
   import { showToast } from '../stores/errorToast';
+  import { svgToLineElements } from '../svg/svgToLines';
+  import { createDefaultLinesContent } from '../lines/types';
 
   // Tray state
   export let isOpen = false;
@@ -187,6 +189,22 @@
   }
 
   // Clear SVG source
+  /** A new Lines layer tracing this SVG's outlines. */
+  function copyToLinesLayer() {
+    const svgLayer = $selectedSVGLayer;
+    const source = svgLayer?.svgContent?.svgSource ?? '';
+    if (!svgLayer || !source) return;
+    const aspect = ($project.width || 1920) / Math.max(1, $project.height || 1080);
+    const { elements, dropped } = svgToLineElements(source, aspect);
+    if (!elements.length) { showToast('No outlines found in this SVG.', 'info'); return; }
+    const id = project.addLayer(`${svgLayer.name} outlines`, 'lines');
+    if (!id) return;
+    project.updateLayer(id, { linesContent: { ...createDefaultLinesContent(), elements } });
+    showToast(dropped
+      ? `Lines layer made from the ${elements.length} longest outlines (a Lines layer holds 32; ${dropped} small ones left out).`
+      : `Lines layer made from ${elements.length} outline${elements.length === 1 ? '' : 's'}.`, 'info');
+  }
+
   function clearSVGSource() {
     if ($selectedSVGLayer) {
       project.setSVGSource($selectedSVGLayer.id, '');
@@ -470,6 +488,12 @@
                   </label>
                   <button class="action-btn clear" onclick={clearSVGSource}>
                     Clear
+                  </button>
+                </div>
+                <div class="svg-actions">
+                  <button class="action-btn trace" onclick={copyToLinesLayer}
+                    title="Make a Lines layer from this SVG's outlines, to draw them on, glow and animate with the Lines tools">
+                    Copy outlines to a Lines layer
                   </button>
                 </div>
               </div>
@@ -2094,6 +2118,7 @@
     transition: border-color 0.15s, color 0.15s, background 0.15s;
   }
 
+  .action-btn.trace:hover,
   .action-btn.replace:hover {
     border-color: var(--ga-line-3, rgba(255, 255, 255, 0.20));
     color: var(--ga-ink-0, #eef0f4);

@@ -385,7 +385,7 @@ function polygonArea(points: SvgPoint[]): number {
  * artwork's bbox. Never dropped when it is the only shape: a single rect IS
  * the artwork.
  */
-function withoutBackground(contours: SvgNativeContour[]): SvgNativeContour[] {
+export function withoutBackground(contours: SvgNativeContour[]): SvgNativeContour[] {
   if (contours.length < 2) return contours;
   let minX = Infinity; let minY = Infinity; let maxX = -Infinity; let maxY = -Infinity;
   const boxes = contours.map((contour) => {
