@@ -3741,6 +3741,7 @@
             if (!nativeMaster) engine.render(layersToRender, null, compEffects, macroBundles);
             if (stage3DOutput) {
               if (!stage3DRenderer) stage3DRenderer = new Stage3DRenderer(glCanvas);
+              stage3DRenderer.setPixelMapFixtures($project.pixelMap?.fixtures);
               stage3DRenderer.render(
                 engine.getRenderer(),
                 get(stage3dScene),

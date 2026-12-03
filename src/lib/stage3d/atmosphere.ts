@@ -287,7 +287,9 @@ function laserSourceTexture(): THREE.Texture {
 /** A user-placed `ledstrip` element discovered in the scene. */
 export interface UserStripAnim {
   strip: PixelStrip;
-  mode: number;      // 0 fill · 1 chase · 2 pulse · 3 solid
+  mode: number;      // 0 fill · 1 chase · 2 pulse · 3 solid · 4 Pixel Map (live)
+  /** With mode 4: which enabled Pixel Map fixture it shows (1-based). */
+  fixture?: number;
   glow: number;
   speed: number;
   sync: boolean;
@@ -939,6 +941,7 @@ export class AtmosphereRig {
     // ── User-placed ledstrip elements ──
     const MODES = ['fill', 'chase', 'pulse', 'solid'] as const;
     for (const u of this.userStrips) {
+      if (u.mode === 4) continue; // painted from the Pixel Map (pixelMapStrips.ts)
       const color = u.sync ? this.palette[0] : u.base;
       const alt = u.sync ? this.palette[1] : u.base;
       const stripTime = u.timing === 'bpm' && active && audio.bpm > 0

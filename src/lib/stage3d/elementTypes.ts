@@ -921,12 +921,13 @@ export const ELEMENT_TYPES: Record<string, ElementTypeDef> = {
 
   ledstrip: {
     group: 'Lighting', label: 'LED Strip', icon: '▬',
-    defaults: { len: 12, pixels: 24, color: '#4af2ff', mode: 1, glow: 1.6, speed: 1, sync: 1, timing: 'bpm' },
+    defaults: { len: 12, pixels: 24, color: '#4af2ff', mode: 1, glow: 1.6, speed: 1, sync: 1, timing: 'bpm', fixture: 1 },
     fields: [
       { k: 'len', l: 'Length', min: 1, max: 40, step: 0.5 },
       { k: 'pixels', l: 'Pixels', min: 8, max: 64, step: 1, int: true },
       { k: 'color', l: 'Color', type: 'color' },
-      { k: 'mode', l: 'Pattern', type: 'select', options: [...LED_MODE_OPTIONS] },
+      { k: 'mode', l: 'Pattern', type: 'select', options: [...LED_MODE_OPTIONS, { value: 4, label: 'Pixel Map (live)' }] },
+      { k: 'fixture', l: 'Pixel Map fixture #', min: 1, max: 64, step: 1, int: true },
       { k: 'timing', l: 'Timing', type: 'select', options: [...TIMING_OPTIONS] },
       { k: 'glow', l: 'Glow', min: 0.2, max: 4, step: 0.1 },
       { k: 'speed', l: 'Chase Speed', min: 0.1, max: 4, step: 0.05 },
@@ -957,6 +958,7 @@ export const ELEMENT_TYPES: Record<string, ElementTypeDef> = {
       holder.userData.ledStripAnim = {
         strip,
         mode: Math.round(p.mode),
+        fixture: Math.round(p.fixture ?? 1),
         glow: p.glow,
         speed: p.speed,
         sync: Math.round(p.sync) === 1,

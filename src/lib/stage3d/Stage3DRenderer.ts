@@ -21,6 +21,8 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { FloorReflection } from './floorReflection';
 import { applySurfaceDetail } from './venueSurfaces';
+import { paintPixelMapStrips } from './pixelMapStrips';
+import type { PixelMapFixture } from '../types';
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
@@ -1224,9 +1226,11 @@ export class Stage3DRenderer {
           });
         }
         this.atmosphereRig.setUserStrips(list);
+        this.userStrips = list;
       }
 
       this.atmosphereRig.update(atmoDt, visualAudio, clockIsManual ? renderClockTime : undefined);
+      paintPixelMapStrips(this.userStrips, this.pixelMapFixtures, masterTexture, performance.now());
 
       // Guarantee enough bloom for the show elements to glow even in
       // venues that run bloom-free at idle (festival/arena).
@@ -1763,6 +1767,11 @@ export class Stage3DRenderer {
     gl.colorMask(true, true, true, true);
   }
 
+  /** The user-placed LED strips, for the ones that show a Pixel Map fixture. */
+  private userStrips: UserStripAnim[] = [];
+  private pixelMapFixtures: readonly PixelMapFixture[] = [];
+  /** The project's Pixel Map fixtures (the window that owns the renderer passes them in). */
+  setPixelMapFixtures(fixtures: readonly PixelMapFixture[] | undefined): void { this.pixelMapFixtures = fixtures ?? []; }
   private shadowFrame = 0;
   private floorReflection: FloorReflection | null = null;
   private renderScene(renderer: THREE.WebGLRenderer, width: number, height: number): void {
