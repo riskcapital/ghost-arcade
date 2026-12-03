@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { scuffTexture } from '../stage3d/venueSurfaces';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
@@ -145,6 +146,8 @@ function resolveSurfaceColor(object: ProjectionSimObject, style: ProjectionSimSc
     case 'white': return '#f2f0e8';
     case 'dark-gray': return '#3c4047';
     case 'light-gray': return '#cfd3d6';
+    case 'plaster': return '#d8d1c3';
+    case 'concrete': return '#85847f';
     case 'original':
     default:
       return object.color || '#c8c2b7';
@@ -288,6 +291,18 @@ function makeProjectionMaterial(
   }) as ProjectionMaterial;
   // Colour and roughness follow the object unless they come from the file.
   material.userData.psimFollowsObject = !(sourceStandard && useOriginal);
+  // Real wall finishes: grain and wear in the roughness, a faint bump.
+  if (surfaceStyle === 'plaster' || surfaceStyle === 'concrete') {
+    const t = scuffTexture().clone();
+    const extent = Math.max(...object.scale.map((v) => Math.abs(v)), 0.5);
+    const rep = Math.max(1, Math.min(40, extent / (surfaceStyle === 'plaster' ? 2 : 1.2)));
+    t.repeat.set(rep, rep);
+    material.roughnessMap = t;
+    material.bumpMap = t;
+    material.bumpScale = surfaceStyle === 'plaster' ? 0.35 : 0.9;
+    material.roughness = surfaceStyle === 'plaster' ? 0.9 : 0.95;
+    material.userData.psimFollowsObject = false;
+  }
 
   if (sourceStandard) {
     if (useOriginal || sourceStandard.transparent || sourceStandard.alphaTest > 0) {

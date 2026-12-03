@@ -17,7 +17,7 @@ function vnoise(x: number, y: number) {
 
 let scuffTex: THREE.CanvasTexture | null = null;
 /** Grey = roughness: mostly satin with matte scuffs, scratches and worn patches. Tiles. */
-function scuffTexture(): THREE.CanvasTexture {
+export function scuffTexture(): THREE.CanvasTexture {
   if (scuffTex) return scuffTex;
   const N = 256;
   const c = document.createElement('canvas');

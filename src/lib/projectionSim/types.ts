@@ -104,7 +104,7 @@ export interface ProjectionSimEnvironment {
   background: string;
   ambient: number;
   roomExposure: number;
-  surfaceStyle: 'original' | 'white' | 'light-gray' | 'dark-gray';
+  surfaceStyle: 'original' | 'white' | 'light-gray' | 'dark-gray' | 'plaster' | 'concrete';
   floorColor: string;
   showFloorProjection: boolean;
   showGrid: boolean;

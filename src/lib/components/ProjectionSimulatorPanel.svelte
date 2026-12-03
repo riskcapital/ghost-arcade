@@ -1431,6 +1431,8 @@
             <option value="light-gray">Light gray mapping surface</option>
             <option value="white">White mapping surface</option>
             <option value="dark-gray">Dark gray mapping surface</option>
+            <option value="plaster">Plaster wall</option>
+            <option value="concrete">Concrete</option>
             <option value="original">Preset material colors</option>
           </select>
         </label>
