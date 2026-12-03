@@ -1888,6 +1888,19 @@ export interface TextContent {
   outlineEnabled?: boolean;
   outlineColor?: string;
   outlineWidth?: number;
+  /** A font file brought in for this text (Add font file...): its family name and the file. */
+  fontFile?: { family: string; src: string; _assetRef?: import('./storage/assetRegistry').AssetRef };
+}
+
+/**
+ * The shadow colour to draw. Text made before 2026-12 defaulted to a fully
+ * transparent shadow, so raising Blur or Offset showed nothing until the
+ * colour was picked again; such a shadow draws as 65% black.
+ */
+export function effectiveTextShadowColor(content: Pick<TextContent, 'shadowColor'>): string {
+  const c = (content.shadowColor ?? '').replace(/\s+/g, '').toLowerCase();
+  if (!c || c === 'transparent' || /^rgba\([^)]*,0(\.0+)?\)$/.test(c)) return 'rgba(0,0,0,0.65)';
+  return content.shadowColor;
 }
 
 export function createDefaultTextContent(): TextContent {
@@ -1904,7 +1917,8 @@ export function createDefaultTextContent(): TextContent {
     letterSpacing: 0,
     lineHeight: 1.2,
     backgroundColor: 'transparent',
-    shadowColor: 'rgba(0,0,0,0)',
+    // Visible as soon as Blur or Offset is raised (a fully transparent default showed nothing).
+    shadowColor: 'rgba(0,0,0,0.65)',
     shadowBlur: 0,
     shadowOffsetX: 0,
     shadowOffsetY: 0,
