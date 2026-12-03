@@ -9,6 +9,8 @@ const ALLOWED_PROXY_HOSTS = [
   'replicate.com', 'api.replicate.com', 'replicate.delivery',
   'storage.googleapis.com', 'pbxt.replicate.delivery',
   'ghostarcade.live', 'ghostarcade.app',
+  // LRCLIB: timed lyrics by song name (Text layer > Find lyrics).
+  'lrclib.net',
 ];
 // A Director server under development: unpackaged builds only.
 const LOCAL_PROXY_HOSTS = ['127.0.0.1', 'localhost'];

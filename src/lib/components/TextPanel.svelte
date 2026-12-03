@@ -1,9 +1,14 @@
 <script lang="ts">
   import { project, selectedLayer } from '../stores/layers';
-  import type { TextAnimationType } from '../types';
+  import { DEFAULT_TEXT_HIGHLIGHT, type TextAnimationType, type TextHighlight } from '../types';
   import TextMotionControls from './TextMotionControls.svelte';
+  import FontSelect from './FontSelect.svelte';
+  import { get } from 'svelte/store';
+  import { showTimeline } from '../stores/showTimeline';
+  import { showToast } from '../stores/errorToast';
+  import { findLyrics } from '../show/lyrics/lyricsLookup';
+  import { placeLyricLines, songOnTimeline } from '../show/lyrics/lyricsPlace';
   import { TEXT_ANIMATIONS, TEXT_ANIMATION_GROUPS, TEXT_EDIT_LIMIT, wordCount } from '../text/textMotionCatalog';
-  import { installedFontChoices, isFontInstalled } from '../text/fontAvailability';
 
   // System font list (common cross-platform fonts + variable fonts)
   const systemFonts = [
@@ -15,6 +20,27 @@
     'Garamond', 'Bookman Old Style', 'Brush Script MT',
     'Copperplate', 'Papyrus', 'Luminari',
   ];
+
+  let findingLyrics = false;
+  async function findLyricsForLayer() {
+    const layerId = layer?.id;
+    if (!layerId || findingLyrics) return;
+    const song = songOnTimeline();
+    if (!song) { showToast('Put the song on the Timeline first (drop the audio file there).', 'info'); return; }
+    const track = get(showTimeline).layerTracks.find((t) => t.layerId === layerId && !t.subRow);
+    if (!track) { showToast('This layer has no row on the Timeline yet.', 'info'); return; }
+    findingLyrics = true;
+    try {
+      const found = await findLyrics(song.name, song.duration || null);
+      if (!found) { showToast(`No lyrics found for ${song.name}. Drop a .lrc or .srt file on the row instead.`, 'info'); return; }
+      placeLyricLines(track.id, found.lines, found.source || song.name);
+      if (!found.timed) showToast('Only untimed lyrics were found: lines are spread over the song. Drag the blocks into place.', 'info');
+    } catch (err) {
+      showToast(`Lyrics lookup failed: ${err instanceof Error ? err.message : String(err)}`, 'warning');
+    } finally {
+      findingLyrics = false;
+    }
+  }
 
   // Detected system fonts
   let availableFonts: string[] = [...systemFonts];
@@ -47,7 +73,6 @@
   $: layer = $selectedLayer;
   $: tc = layer?.textContent;
   // Only fonts this computer has: a missing one draws as the default font.
-  $: fontChoices = installedFontChoices(availableFonts, tc?.fontFamily);
   $: anim = tc?.animation;
 </script>
 
@@ -86,15 +111,13 @@
 
       <div class="property-row">
         <label>Family</label>
-        <select
+        <FontSelect
           value={tc.fontFamily}
-          onclick={() => detectFonts()}
-          onchange={(e) => project.updateTextContent(layer.id, { fontFamily: (e.target as HTMLSelectElement).value })}
-        >
-          {#each fontChoices as font}
-            <option value={font} style="font-family: '{font}'">{isFontInstalled(font) ? font : `${font} (not installed)`}</option>
-          {/each}
-        </select>
+          fontFile={tc.fontFile}
+          systemFonts={availableFonts}
+          onopen={() => detectFonts()}
+          onchange={(updates) => project.updateTextContent(layer.id, updates)}
+        />
       </div>
 
       <div class="property-row">
@@ -207,6 +230,38 @@
           onclick={() => project.updateTextContent(layer.id, { backgroundColor: 'transparent' })}
         >Clear</button>
       </div>
+    </div>
+
+    <!-- Lyric highlight: Timeline text blocks with word timing -->
+    <div class="section">
+      <label class="section-label">Lyric highlight</label>
+      <div class="property-row">
+        <label>Style</label>
+        <select value={(tc.highlight ?? DEFAULT_TEXT_HIGHLIGHT).mode}
+          onchange={(e) => project.updateTextContent(layer.id, { highlight: { ...(tc.highlight ?? DEFAULT_TEXT_HIGHLIGHT), mode: (e.target as HTMLSelectElement).value as TextHighlight['mode'] } })}>
+          <option value="karaoke">Karaoke sweep</option>
+          <option value="pop">Word pop</option>
+          <option value="off">Off</option>
+        </select>
+      </div>
+      <div class="property-row">
+        <label>Colour</label>
+        <input type="color" value={(tc.highlight ?? DEFAULT_TEXT_HIGHLIGHT).color}
+          oninput={(e) => project.updateTextContent(layer.id, { highlight: { ...(tc.highlight ?? DEFAULT_TEXT_HIGHLIGHT), color: (e.target as HTMLInputElement).value } })} />
+      </div>
+      <div class="property-row">
+        <label>Words to come</label>
+        <input type="range" min="0" max="1" step="0.05" value={(tc.highlight ?? DEFAULT_TEXT_HIGHLIGHT).dim}
+          oninput={(e) => project.updateTextContent(layer.id, { highlight: { ...(tc.highlight ?? DEFAULT_TEXT_HIGHLIGHT), dim: parseFloat((e.target as HTMLInputElement).value) } })} />
+        <span class="value">{Math.round((tc.highlight ?? DEFAULT_TEXT_HIGHLIGHT).dim * 100)}%</span>
+      </div>
+      <div class="property-row">
+        <button class="btn-small" disabled={findingLyrics} onclick={() => findLyricsForLayer()}
+          title="Look up timed lyrics for the song on the Timeline (lrclib.net) and put them on this layer's row">
+          {findingLyrics ? 'Looking…' : 'Find lyrics'}
+        </button>
+      </div>
+      <p class="hint">Finds timed lyrics for the song on the Timeline, or drop a .lrc, .srt or .vtt on this layer's row there: each line becomes a block and the words light up as they are sung.</p>
     </div>
 
     <!-- Shadow -->
@@ -434,6 +489,7 @@
 {/if}
 
 <style>
+  .hint { margin: 6px 0 0; font-size: 11px; line-height: 1.4; color: var(--ga-ink-2, #8a867f); }
   .long-text { display: flex; gap: 8px; align-items: flex-start; padding: 8px; font-size: var(--ga-text-meta); line-height: 1.4; border-radius: var(--ga-r-hard); color: var(--ga-ink-1); background: var(--ga-card); border: 1px solid var(--ga-line-1); }
   .long-text span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .long-text button { flex: none; height: var(--ga-control-h-sm); padding: 0 10px; background: var(--ga-sub); border: 1px solid var(--ga-line-2); border-radius: var(--ga-r-hard); color: var(--ga-ink-1); font-size: var(--ga-text-control); font-weight: var(--ga-weight-control); cursor: pointer; }

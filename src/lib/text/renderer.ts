@@ -7,8 +7,9 @@
  * Supports 18 animation types from subtle reveals to wild 3D effects.
  */
 
+import { fontLoadEpoch } from './bundledFonts';
 import * as THREE from 'three';
-import type { TextContent } from '../types';
+import { effectiveTextShadowColor, type TextContent } from '../types';
 
 interface LetterMetrics {
   char: string;
@@ -134,7 +135,7 @@ export class TextRenderer {
       ctx.lineJoin = 'round';
     }
     if (content.shadowBlur > 0 || content.shadowOffsetX !== 0 || content.shadowOffsetY !== 0) {
-      ctx.shadowColor = content.shadowColor;
+      ctx.shadowColor = effectiveTextShadowColor(content);
       ctx.shadowBlur = content.shadowBlur;
       ctx.shadowOffsetX = content.shadowOffsetX;
       ctx.shadowOffsetY = content.shadowOffsetY;
@@ -206,26 +207,10 @@ export class TextRenderer {
     // and skip both the canvas redraw AND the needsUpdate flag when they
     // haven't moved. This is the dirty-flag the perf review asked for.
     if (content.animation.type === 'none') {
-      const sig = JSON.stringify({
-        t: content.text,
-        f: content.fontFamily,
-        s: content.fontSize,
-        w: content.fontWeight,
-        c: content.color,
-        bg: content.backgroundColor,
-        a: content.textAlign,
-        v: content.verticalAlign,
-        ls: content.letterSpacing,
-        lh: content.lineHeight,
-        s3: content.enable3D,
-        ed: content.extrudeDepth,
-        sh: content.shadowEnabled,
-        out: content.outlineEnabled,
-        oc: content.outlineColor,
-        ow: content.outlineWidth,
-        w_: this.width,
-        h: this.height,
-      });
+      // Every field of the text (stroke, shadow, glow, bevel, reader ...)
+      // plus the canvas size and the fonts that have arrived: keyed on a
+      // hand-picked list, edits to anything not in it never showed.
+      const sig = `${this.width}x${this.height}|${fontLoadEpoch()}|${JSON.stringify(content)}`;
       if (sig === this.lastStaticSig) {
         // No-op — texture already on the GPU, nothing changed.
         return this.texture;

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { spreadWords } from '../../../show/lyrics/lyricsImport';
   /**
    * The selected block in the side column's Inspector: a title row (its
    * picture, name, where it is, ⋯ for the block menu), Replace and Show in
@@ -62,6 +63,25 @@
 
   const locked = $derived(!!track?.locked);
   const isVideo = $derived(clip?.media.kind === 'video');
+  const isText = $derived(clip?.media.kind === 'text');
+
+  /** A text block's line: new words lose their old timings and are spread over the block. */
+  function setLine(value: string) {
+    if (!clip) return;
+    const text = value.replace(/\s+/g, ' ').trim();
+    const sameWords = text.split(' ').length === (clip.media.text ?? '').trim().split(/\s+/).length;
+    const media = { ...clip.media, text, name: text.length > 40 ? `${text.slice(0, 39)}…` : text || 'Text' };
+    if (!sameWords || !clip.media.words?.length) {
+      media.words = spreadWords({ start: 0, end: clip.duration, text });
+    } else {
+      media.words = clip.media.words.map((w, i) => ({ ...w, text: text.split(' ')[i] ?? w.text }));
+    }
+    showTimeline.replaceLayerClipMedia(clip.id, media);
+  }
+  function respread() {
+    if (!clip) return;
+    showTimeline.replaceLayerClipMedia(clip.id, { ...clip.media, words: spreadWords({ start: 0, end: clip.duration, text: clip.media.text ?? '' }) });
+  }
   const prev = $derived(clip && track ? findJunctionPredecessor(track.clips, clip) : null);
   const maxXfade = $derived(clip && prev ? Math.min(prev.duration, clip.duration) : 0);
   const xfadeOn = $derived(clip?.transitionIn === 'dissolve' && maxXfade > 0);
@@ -220,11 +240,23 @@
       <button class="ci-icon" onclick={openMenu} title="Block menu: split, duplicate, group, colour, at the end, delete…" aria-label="Block menu" data-clip-inspector-menu><TimelineIcon name="more" /></button>
       <button class="ci-icon" onclick={onclose} title="Let go of the block" aria-label="Close block inspector"><TimelineIcon name="close" size={14} /></button>
     </div>
+    {#if isText}
+      <section class="ci-sec">
+        <h4 class="ci-eyebrow">Lyric</h4>
+        <textarea class="ci-lyric" rows="2" value={clip.media.text ?? ''} disabled={locked}
+          onchange={(e) => setLine((e.currentTarget as HTMLTextAreaElement).value)} aria-label="Line text" data-clip-lyric></textarea>
+        <div class="ci-two">
+          <span class="ci-note">{clip.media.words?.length ? `${clip.media.words.length} timed words` : 'No word timing'}</span>
+          <button class="ci-btn" disabled={locked || !(clip.media.text ?? '').trim()} onclick={respread} title="Time the words evenly across the block">Spread words</button>
+        </div>
+      </section>
+    {:else}
     <div class="ci-two">
       <button class="ci-btn" disabled={locked} onclick={() => fileInput?.click()} title="Replace the media with a file from this computer (or drop a Media Library card on the picture)"><TimelineIcon name="media" size={14} />Replace…</button>
       <button class="ci-btn" disabled={!clip.media.libraryId} onclick={showInMedia} title="Find this block's card in the Media tab"><TimelineIcon name="out" size={14} />Show in Media</button>
       <input class="hidden-file" type="file" accept="video/*,image/*,.fs,.isf,.mov,.mkv,.mxf,.hap" bind:this={fileInput} onchange={replaceFromFile} />
     </div>
+    {/if}
 
     <section class="ci-sec">
       <h4 class="ci-eyebrow">Timing</h4>
@@ -418,6 +450,13 @@
   .ci-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .ci-f { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   .ci-l { font-size: var(--ga-text-meta, 11px); color: var(--ga-ink-2, #89857e); }
+  .ci-lyric {
+    width: 100%; box-sizing: border-box; resize: vertical; min-height: 44px; padding: 7px 9px;
+    font: inherit; font-size: var(--ga-text-control, 12px); line-height: 1.35; color: var(--ga-ink-0, #f5ecde);
+    background: var(--ga-field, rgba(0, 0, 0, 0.25)); border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13)); border-radius: 6px;
+  }
+  .ci-lyric:focus { outline: none; border-color: var(--ga-selection-line, #5278ff); }
+  .ci-note { align-self: center; font-size: 11px; color: var(--ga-ink-2, #8a867f); }
   .ci-row { display: grid; grid-template-columns: 76px minmax(0, 1fr); align-items: center; gap: 8px; }
   .ci-row > .ci-l { font-size: var(--ga-text-control, 12px); color: var(--ga-ink-1, #ada9a2); }
   .ci-field {
