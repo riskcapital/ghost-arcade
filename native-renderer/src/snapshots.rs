@@ -227,15 +227,19 @@ impl App {
         let jpeg_quality = string_at(&req.params, &["encoding"])
             .is_some_and(|value| value.eq_ignore_ascii_case("jpeg"))
             .then(|| number_at(&req.params, &["quality"]).unwrap_or(80.0).clamp(30.0, 95.0) as u8);
-        let renderer = self.renderer.as_mut().ok_or("native renderer unavailable")?;
         // The mirror already has this frame (it polls faster than the core
         // draws, or the show is held): say so instead of reading it back again.
-        let frame_index = renderer.creative_frame_index as u64;
-        if number_at(&req.params, &["since_frame"]).is_some_and(|since| since as u64 == frame_index) {
+        // `frame_seq` counts every frame the core submits; creative_frame_index
+        // is only which of a few slots was drawn (it repeats), so it can't say
+        // whether the picture changed.
+        let frame_seq = self.stats.gpu_frames_submitted as u64;
+        if number_at(&req.params, &["since_frame"]).is_some_and(|since| since >= 0.0 && since as u64 == frame_seq) {
             drop(permit);
-            self.send_ok(req.id, json!({ "unchanged": true, "frame_index": frame_index, "render_source": "core-output-mirror" }));
+            self.send_ok(req.id, json!({ "unchanged": true, "frame_seq": frame_seq, "render_source": "core-output-mirror" }));
             return Ok(());
         }
+        let renderer = self.renderer.as_mut().ok_or("native renderer unavailable")?;
+        let frame_index = renderer.creative_frame_index as u64;
         let pending = renderer.prepare_frame_snapshot_scaled(max_dim, true)?;
         let response_tx = self.response_tx.clone();
         let id = req.id;
@@ -249,6 +253,7 @@ impl App {
                     None => frame.to_json(include_pixels),
                 };
                 value["frame_index"] = json!(frame_index);
+                value["frame_seq"] = json!(frame_seq);
                 value["render_source"] = json!("core-output-mirror");
                 Ok(value)
             });

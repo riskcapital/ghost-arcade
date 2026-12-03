@@ -26,19 +26,26 @@ suite('Output mirror frame reuse', () => {
       await sleep(500);
       const ask = (since?: number) => broker.invoke('native_renderer_get_frame_snapshot', { include_pixels: true, max_dim: 256, live_output: true, ...(since !== undefined ? { since_frame: since } : {}) });
       const first = await ask();
-      expect(typeof first?.frame_index).toBe('number');
+      expect(typeof first?.frame_seq).toBe('number');
       expect(first?.unchanged).toBeFalsy();
       // Freeze the frame count by asking for the same frame immediately; at 60 fps a new frame may land, so try a few times.
       let same = null;
       for (let i = 0; i < 20 && !same; i++) {
         const probe = await ask();
-        const again = await ask(probe.frame_index);
+        const again = await ask(probe.frame_seq);
         if (again?.unchanged) same = again;
       }
       expect(same?.unchanged).toBe(true);
       expect(same?.pixels_b64 ?? same?.jpeg_b64).toBeUndefined();
-      const stale = await ask(first.frame_index + 1e9);
+      const stale = await ask(first.frame_seq + 1e9);
       expect(stale?.unchanged).toBeFalsy();
+      // A running core draws new frames, so a mirror asking with the frame it
+      // has gets a new one shortly (a slot index here froze every mirror).
+      const held = await ask();
+      await sleep(400);
+      const next = await ask(held.frame_seq);
+      expect(next?.unchanged).toBeFalsy();
+      expect(next?.frame_seq).toBeGreaterThan(held.frame_seq);
     } finally {
       await broker.invoke('native_renderer_stop').catch(() => {});
     }

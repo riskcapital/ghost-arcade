@@ -238,7 +238,7 @@ async function pumpOnce(maxDim: number): Promise<void> {
     }
   }
   if (!snap) return;
-  const snapMeta = snap as { unchanged?: boolean; frame_index?: number };
+  const snapMeta = snap as { unchanged?: boolean; frame_seq?: number };
   if (snapMeta.unchanged) return;
   try {
     let decoded: boolean;
@@ -249,7 +249,7 @@ async function pumpOnce(maxDim: number): Promise<void> {
     }
     if (decoded) {
       drawnRequestSeq = requestSeq;
-      lastFrameIndex = typeof snapMeta.frame_index === 'number' ? snapMeta.frame_index : null;
+      lastFrameIndex = typeof snapMeta.frame_seq === 'number' ? snapMeta.frame_seq : null;
       lastFrameDim = maxDim;
       failureStreak = 0;
       // Lets a consumer that draws every animation frame skip re-uploading
