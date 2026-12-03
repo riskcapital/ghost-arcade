@@ -273,13 +273,28 @@ describe('Lines Shader Mask', () => {
       const strobe = [{ type: 'strobe' as const, amount: 1, speed: 1 }];
       expect(at(await render(content(0.5, 0, strobe), 10.25), 0.5, 0.5)[3]).toBeLessThan(5);
       expect(at(await render(content(0.5, 0, strobe), 10.75), 0.5, 0.5)[3]).toBeGreaterThan(200);
-      // Jitter moves the line off its place at some point.
-      const jitter = [{ type: 'jitter' as const, amount: 1, speed: 2 }];
-      let moves = 0;
-      for (const tt of [1, 1.3, 1.7, 2.2, 2.9]) {
-        if (at(await render(content(0.5, 0, jitter), tt), 0.5, 0.5)[3] < 128) moves += 1;
-      }
-      expect(moves, 'jitter shifts the line').toBeGreaterThan(0);
+      // Glitch cuts pieces out of the line but never moves it.
+      const along = (px: Uint8Array, row: number) => Array.from({ length: 60 }, (_, k) => at(px, 0.07 + 0.86 * (k / 59), row)[3]);
+      const glitched = await render(content(0.5, 0, [{ type: 'jitter' as const, amount: 1, speed: 2 }]), 1.37);
+      const cutCount = along(glitched, 0.5).filter((a) => a < 5).length;
+      expect(cutCount, 'glitch cuts some pieces').toBeGreaterThan(0);
+      expect(cutCount, 'glitch keeps most of the line').toBeLessThan(45);
+      expect(Math.max(...along(glitched, 0.45), ...along(glitched, 0.55)), 'nothing off the line').toBeLessThan(5);
+
+      // Chase: four pieces, a quarter of the line each.
+      const chase = hline('c', 0.5);
+      chase.drawAnimation = { ...chase.drawAnimation, enabled: true, motion: 'chase', chaseCount: 4, segment: 0.25 };
+      const chased = await render({ ...createDefaultLinesContent(), elements: [chase] }, 2.1);
+      const litShare = along(chased, 0.5).filter((a) => a > 128).length / 60;
+      expect(litShare, `chase lit share ${litShare}`).toBeGreaterThan(0.15);
+      expect(litShare, `chase lit share ${litShare}`).toBeLessThan(0.4);
+      // Boomerang: one piece, about a fifth of the line.
+      const boom = hline('b', 0.5);
+      boom.drawAnimation = { ...boom.drawAnimation, enabled: true, motion: 'boomerang', segment: 0.2 };
+      const boomed = along(await render({ ...createDefaultLinesContent(), elements: [boom] }, 2.6), 0.5).map((a) => (a > 128 ? 1 : 0));
+      const runs = boomed.reduce((n: number, v, i) => n + (v && !boomed[i - 1] ? 1 : 0), 0);
+      expect(runs, `boomerang pieces ${boomed.join('')}`).toBe(1);
+      expect(boomed.filter(Boolean).length / 60).toBeLessThan(0.3);
     } finally {
       await rpc.close();
     }

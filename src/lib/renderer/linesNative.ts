@@ -409,6 +409,10 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
     // e10: where this line starts on the joined shader path.
     data[e + 40] = pathCursor;
     data[e + 41] = rank;
+    const motion2 = String(anim?.motion ?? 'draw');
+    const motionCode = motion2 === 'boomerang' ? 1 : motion2 === 'chase' ? 2 : 0;
+    data[e + 42] = motionCode + 4 * Math.max(1, Math.min(32, Math.round(finite(anim?.chaseCount, 4))));
+    data[e + 43] = Math.max(0.02, Math.min(0.98, finite(anim?.segment, 0.25)));
     // e11-e12: effects (flicker amount/rate, jitter amount/rate; width by
     // audio, hue cycle speed, strobe rate/amount).
     const fx = (type: string) => (element.effects ?? []).find((f) => f.type === type);
@@ -429,7 +433,7 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
       maxY = Math.max(maxY, (1 - point.y) * height);
     }
     const styleReach = element.stroke.type === 'neonTube' ? p[1] * 4 : element.stroke.type === 'fiber' ? strokeWidth * 8 : element.stroke.type === 'comet' ? strokeWidth * 8 : 0;
-    const reach = fxAmt('jitter') * strokeWidth * 4 + 20 * fxAmt('jitter') + strokeWidth * 2 * (1 + 2 * fxAmt('audioWidth')) + Math.max(element.stroke.type === 'neonTube' ? 0 : p[0], 24) + styleReach + finite(content.bloom, 0) * 40 + 24
+    const reach = strokeWidth * 2 * (1 + 2 * fxAmt('audioWidth')) + Math.max(element.stroke.type === 'neonTube' ? 0 : p[0], 24) + styleReach + finite(content.bloom, 0) * 40 + 24
       + finite(motion.amount, 0) * 80;
     // Spin/orbit/wave move the whole line — disable culling for them.
     if (motionMode === 1 || motionMode === 4 || motionMode === 5) {
@@ -848,13 +852,6 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
     // Effects (e11, e12).
     let e11 = lines.elements[base + 11];
     let e12 = lines.elements[base + 12];
-    if (e11.z > 0.001) {
-      // Jitter: a smooth shake, with an occasional jump.
-      let js = e11.w * t;
-      let shake = vec2<f32>(ln_value_noise1(js * 6.0 + e9.y * 30.0), ln_value_noise1(js * 6.0 + e9.y * 30.0 + 71.0)) - vec2<f32>(0.5);
-      let jump = step(0.9, ln_hash(floor(js * 4.0) + e9.y * 13.0)) * (vec2<f32>(ln_hash(floor(js * 4.0) * 1.3), ln_hash(floor(js * 4.0) * 2.1)) - vec2<f32>(0.5));
-      q = q - (shake * 2.0 + jump * 6.0) * e11.z * max(4.0, width);
-    }
     if (e12.x > 0.001) { width = width * (1.0 + bass * e12.x * 1.5); }
     let point_start = i32(floor(e0.z + 0.5));
     let point_count = i32(floor(e0.w + 0.5));
@@ -974,7 +971,26 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
       // defaults to 1) finished before it began.
       let raw = (t * e4.y * global_speed * 0.25) + e6.w;
       var prog = e5.x;
-      if (loop_mode == 0) {
+      // Motion along the line (e10.z: kind + 4 x count, e10.w: segment).
+      let e10m = lines.elements[base + 10];
+      let move_code = i32(floor(e10m.z + 0.5));
+      let move_mode = move_code % 4;
+      let move_count = f32(max(1, move_code / 4));
+      let seg = clamp(e10m.w, 0.02, 0.98);
+      let soft = max(0.003, e9.z * seg * 0.5);
+      if (move_mode == 1) {
+        // Boomerang: a lit piece runs from end to end and back.
+        var pos = 1.0 - abs(1.0 - 2.0 * fract(raw * 0.5));
+        if (loop_mode == 0) { pos = clamp(raw, 0.0, 1.0); }
+        if (loop_mode == 1 || loop_mode == 3) { pos = fract(raw); }
+        pos = ln_ease(pos, i32(floor(e4.w + 0.5)));
+        let centre = mix(seg * 0.5, 1.0 - seg * 0.5, pos);
+        vis = 1.0 - smoothstep(-soft, soft, abs(s_norm - centre) - seg * 0.5);
+      } else if (move_mode == 2) {
+        // Chase: evenly spaced pieces travelling along the line.
+        let u = fract(s_norm * move_count - raw);
+        vis = (1.0 - smoothstep(seg - soft * move_count, seg, u)) * smoothstep(0.0, soft * move_count, u);
+      } else if (loop_mode == 0) {
         prog = clamp(raw, 0.0, 1.0);
       } else if (loop_mode == 2) {
         prog = 1.0 - abs(1.0 - 2.0 * fract(raw * 0.5));
@@ -982,7 +998,9 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
         prog = fract(raw);
       }
       prog = ln_ease(prog, i32(floor(e4.w + 0.5)));
-      if (s_norm > prog) {
+      if (move_mode != 0) {
+        // vis set by the motion above
+      } else if (s_norm > prog) {
         vis = 0.0;
       } else {
         var trail = e5.y;
@@ -1307,6 +1325,16 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
       let tick = floor(t * e11.y * 14.0) + e9.y * 57.0;
       let drop = step(1.0 - e11.x * 0.6, ln_hash(tick));
       out_a = out_a * (1.0 - drop * mix(0.5, 1.0, e11.x)) * (1.0 - e11.x * 0.15 * ln_hash(tick * 1.7));
+    }
+    if (e11.z > 0.001) {
+      // Glitch: pieces of the line cut out or flash, the line itself stays put.
+      let tick = floor(t * e11.w * 10.0);
+      let block = floor(best_s / (6.0 + 34.0 * ln_hash(tick * 1.9 + e9.y * 7.0)));
+      let h = ln_hash(block * 3.1 + tick * 17.0 + e9.y * 29.0);
+      let cut = step(1.0 - e11.z * 0.45, h);
+      let flash = step(1.0 - e11.z * 0.12, ln_hash(block * 5.7 + tick * 3.0));
+      out_a = out_a * (1.0 - cut);
+      out_rgb = mix(out_rgb, vec3<f32>(1.0), flash * 0.8);
     }
     if (e12.y > 0.001) {
       // Hue cycle: turn the colour round the wheel along the line and over time.

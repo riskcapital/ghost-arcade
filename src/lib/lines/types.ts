@@ -262,6 +262,16 @@ export interface LineDrawAnimation {
   headFeather?: number;      // 0-1
   /** Thins the line toward the leading edge (0 = full width to the tip). */
   headTaper?: number;        // 0-1
+  /**
+   * How the line is revealed: 'draw' grows it from its start; 'boomerang'
+   * runs a lit piece end to end and back; 'chase' runs evenly spaced pieces
+   * along it. All of them stay on the line.
+   */
+  motion?: 'draw' | 'boomerang' | 'chase';
+  /** Boomerang / chase: length of each lit piece, share of the line 0.02-0.98. */
+  segment?: number;
+  /** Chase: how many pieces 1-32. */
+  chaseCount?: number;
 }
 
 // ============================================================================
@@ -334,7 +344,7 @@ export interface LineEffect {
 }
 export const LINE_EFFECTS: { type: LineEffectType; label: string; title: string; speedLabel: string }[] = [
   { type: 'flicker', label: 'Flicker', title: 'Drops out at random, like a failing tube', speedLabel: 'Rate' },
-  { type: 'jitter', label: 'Jitter', title: 'Shakes the whole line, with the odd glitch jump', speedLabel: 'Rate' },
+  { type: 'jitter', label: 'Glitch', title: 'Pieces of the line cut out and flash; the line stays where it is', speedLabel: 'Rate' },
   { type: 'audioWidth', label: 'Width by audio', title: 'Thickens with the bass', speedLabel: 'Response' },
   { type: 'hueCycle', label: 'Hue cycle', title: 'Colour turns round the wheel, along the line and over time', speedLabel: 'Speed' },
   { type: 'strobe', label: 'Strobe', title: 'Blinks on and off', speedLabel: 'Rate' },

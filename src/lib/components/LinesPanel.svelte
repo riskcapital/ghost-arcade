@@ -86,6 +86,11 @@
     { id: 'steps', label: 'Steps', title: 'A step sequencer on the beat: rows of lines or groups' },
   ];
   const STEP_ACTION_LABELS = ['Off', 'Draw on', 'Flash', 'Draw off'];
+  const DRAW_MOTIONS: { id: 'draw' | 'boomerang' | 'chase'; label: string; title: string }[] = [
+    { id: 'draw', label: 'Draw on', title: 'The line grows from its start (Trail makes it a moving stroke)' },
+    { id: 'boomerang', label: 'Boomerang', title: 'A lit piece runs from end to end and back' },
+    { id: 'chase', label: 'Chase', title: 'Evenly spaced pieces run along the line' },
+  ];
   function setSeq(updates: Partial<LinesSequence>) {
     updateContent({ sequence: normalizeLinesSequence({ ...seq, ...updates }) });
   }
@@ -542,17 +547,15 @@
             {/if}
           {/if}
 
-          <div class="sec-label">Stroke Type</div>
-          <div class="control-row">
-            <span class="control-label">Type</span>
-            <select
-              value={selectedEl.stroke.type}
-              onchange={(e) => changeStrokeType((e.target as HTMLSelectElement).value as LineStrokeType)}
-            >
-              {#each strokeTypes as st}
-                <option value={st.type}>{st.label}</option>
-              {/each}
-            </select>
+          <div class="sec-label">Style</div>
+          <div class="style-grid" role="listbox" aria-label="Line style">
+            {#each strokeTypes as st}
+              <button class="style-card" class:on={selectedEl.stroke.type === st.type} role="option" aria-selected={selectedEl.stroke.type === st.type}
+                title={st.label} onclick={() => changeStrokeType(st.type)}>
+                <img src={`${import.meta.env.BASE_URL}lines-styles/${st.type}.jpg`} alt="" loading="lazy" draggable="false" />
+                <span>{st.label}</span>
+              </button>
+            {/each}
           </div>
 
           <!-- Color (all types except rainbow) -->
@@ -1038,6 +1041,31 @@
           </div>
 
           {#if animEl.drawAnimation.enabled}
+            <div class="control-row">
+              <span class="control-label">Motion</span>
+              <div class="seg">
+                {#each DRAW_MOTIONS as m}
+                  <button class:on={(animEl.drawAnimation.motion ?? 'draw') === m.id} title={m.title}
+                    onclick={() => updateSelectedDrawAnimation({ motion: m.id })}>{m.label}</button>
+                {/each}
+              </div>
+            </div>
+            {#if (animEl.drawAnimation.motion ?? 'draw') !== 'draw'}
+              <div class="slider-col">
+                <div class="sc">
+                  <label>Piece length <b>{Math.round((animEl.drawAnimation.segment ?? 0.25) * 100)}%</b></label>
+                  <input type="range" min="0.02" max="0.98" step="0.01" value={animEl.drawAnimation.segment ?? 0.25}
+                    oninput={(e) => updateSelectedDrawAnimation({ segment: parseFloat((e.target as HTMLInputElement).value) })} />
+                </div>
+                {#if animEl.drawAnimation.motion === 'chase'}
+                  <div class="sc">
+                    <label>Pieces <b>{animEl.drawAnimation.chaseCount ?? 4}</b></label>
+                    <input type="range" min="1" max="32" step="1" value={animEl.drawAnimation.chaseCount ?? 4}
+                      oninput={(e) => updateSelectedDrawAnimation({ chaseCount: parseInt((e.target as HTMLInputElement).value) })} />
+                  </div>
+                {/if}
+              </div>
+            {/if}
             <div class="slider-col">
               <div class="sc">
                 <label>Draw speed <b>{animEl.drawAnimation.drawSpeed.toFixed(1)}</b></label>
@@ -1111,12 +1139,13 @@
             <select value={motionFx.mode}
               onchange={(e) => updateSelectedMotionFx({ mode: (e.target as HTMLSelectElement).value as import('../lines/types').LineMotionFxMode })}>
               <option value="none">None</option>
-              <option value="wave">Wave</option>
               <option value="breathe">Breathe</option>
               <option value="shimmer">Shimmer</option>
-              <option value="spin">Spin</option>
-              <option value="orbit">Orbit</option>
               <option value="audioPulse">Audio pulse</option>
+              <!-- These move lines off the surface they are mapped to: only listed so an old project can switch them off. -->
+              {#if motionFx.mode === 'wave' || motionFx.mode === 'spin' || motionFx.mode === 'orbit'}
+                <option value={motionFx.mode}>{motionFx.mode === 'wave' ? 'Wave' : motionFx.mode === 'spin' ? 'Spin' : 'Orbit'} (moves off the surface)</option>
+              {/if}
             </select>
           </div>
           {#if motionFx.mode !== 'none'}
@@ -1745,4 +1774,11 @@
   .group-input { width: 70px; font-size: 11px; padding: 2px 4px; }
   .fx-chip { border: 1px solid rgba(255,255,255,0.10); border-radius: 6px; padding: 4px 6px; margin: 4px 0; }
   .fx-head { display: flex; justify-content: space-between; align-items: center; font-size: 11px; }
+  .style-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(78px, 1fr)); gap: 5px; margin: 4px 0 8px; }
+  .style-card { display: flex; flex-direction: column; gap: 2px; padding: 3px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.10); background: rgba(0,0,0,0.25); color: inherit; cursor: pointer; text-align: center; }
+  .style-card img { width: 100%; aspect-ratio: 240 / 136; object-fit: cover; border-radius: 4px; display: block; background: #05050a; }
+  .style-card span { font-size: 10.5px; opacity: 0.85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .style-card:hover { border-color: rgba(255,255,255,0.28); }
+  .style-card.on { border-color: rgba(120,160,255,0.9); background: rgba(99,140,255,0.16); }
+  .style-card.on span { opacity: 1; }
 </style>
