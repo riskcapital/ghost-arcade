@@ -8576,7 +8576,21 @@ function registerIpcHandlers() {
   let stage3dRelaySceneTick = 0;
   let stage3dRelaySettingsTick = 0;
   let stage3dRelayPatchTick = 0;
+  // The sims used to poll stage3d_get_state 20 times a second whether or not
+  // anything changed; now they are told, once per burst of publishes.
+  let stage3dRelayNotifyQueued = false;
+  const notifyStage3DRelayChanged = () => {
+    if (stage3dRelayNotifyQueued) return;
+    stage3dRelayNotifyQueued = true;
+    setImmediate(() => {
+      stage3dRelayNotifyQueued = false;
+      for (const win of [stage3dWindow, projectionSimWindow]) {
+        if (win && !win.isDestroyed()) { try { win.webContents.send('stage3d-relay-changed'); } catch { /* closing */ } }
+      }
+    });
+  };
   ipcMain.handle('stage3d_publish_state', (_, payload) => {
+    notifyStage3DRelayChanged();
     const kind = payload && typeof payload === 'object' ? payload.kind : 'full';
     const state = payload && typeof payload === 'object' && 'state' in payload ? payload.state : payload;
     if (kind === 'live') {

@@ -16,7 +16,7 @@ import { vjClipLauncher, vjCrossfader, vjClipLauncherNow, vjGridStructureId } fr
 import { vjLayerSequencer } from '$lib/stores/vjLayerSequencer';
 import { stage3dScene } from '$lib/stage3d/store';
 import { DEFAULT_ATMOSPHERE, DEFAULT_LIGHTING } from '$lib/stage3d/types';
-import { invoke, isDesktopApp } from '$lib/bridge';
+import { invoke, isDesktopApp, hasElectronEventApi, onElectronEvent } from '$lib/bridge';
 
 const CHANNEL_NAME = 'ghostarcade-state-sync';
 
@@ -1282,15 +1282,24 @@ async function pollStage3DRelayState() {
     }
   } finally {
     stage3dRelayPollInFlight = false;
+    // A change arrived while this poll was out: fetch it now.
+    if (stage3dRelayPollAgain) { stage3dRelayPollAgain = false; void pollStage3DRelayState(); }
   }
 }
+let stage3dRelayPollAgain = false;
 
 function startStage3DRelayPolling() {
   if (!isDesktopApp || stage3dRelayPollTimer) return;
   void pollStage3DRelayState();
+  // Main says when the editor published; the slow poll only covers a missed
+  // event. (It polled every 50 ms, idle or not.)
+  const pushed = hasElectronEventApi() && !!onElectronEvent('stage3d-relay-changed', () => {
+    if (stage3dRelayPollInFlight) stage3dRelayPollAgain = true;
+    else void pollStage3DRelayState();
+  });
   stage3dRelayPollTimer = setInterval(() => {
     void pollStage3DRelayState();
-  }, 50);
+  }, pushed ? 1000 : 50);
   console.log('[StateSync] Stage 3D IPC relay polling started');
 }
 
