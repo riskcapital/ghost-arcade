@@ -593,6 +593,14 @@ function textureForLayer(layer: Layer | undefined, masterTexture: THREE.Texture 
   return direct ?? masterTexture;
 }
 
+/** Width / height of a texture's picture, or null while it has none. */
+function textureAspect(tex: THREE.Texture | null): number | null {
+  const img = tex?.image as { width?: number; height?: number; videoWidth?: number; videoHeight?: number } | undefined;
+  const w = img?.videoWidth || img?.width || 0;
+  const h = img?.videoHeight || img?.height || 0;
+  return w > 1 && h > 1 ? w / h : null;
+}
+
 function ledMaterialUniforms(): Record<string, THREE.IUniform> {
   return {
     uTexture:      { value: null },
@@ -1301,10 +1309,12 @@ export class Stage3DRenderer {
       u.uBrightness.value = (finish === 'projection' ? base * 0.6 : base) * screenBoost * fxBrightness;
       u.uTime.value = time;
       u.uScreenAspect.value = entry.defaultWidth / Math.max(0.0001, entry.defaultHeight);
-      // A slice of the 16:9 picture has the slice's own shape.
+      // The picture's own shape (a 3840x1080 two-Screen canvas is 32:9), from the texture
+      // it arrives in; a slice of it has the slice's shape.
+      const pictureAspect = textureAspect(u.uTexture.value as THREE.Texture | null) ?? 16 / 9;
       u.uSourceAspect.value = useUnifiedCrop
-        ? (16 / 9) * u.uCropRegion.value.z / Math.max(0.0001, u.uCropRegion.value.w)
-        : 16 / 9;
+        ? pictureAspect * u.uCropRegion.value.z / Math.max(0.0001, u.uCropRegion.value.w)
+        : pictureAspect;
       u.uDisplayFit.value = FIT_INDEX[override.displayFit ?? 'stretch'] ?? 0;
       u.uEdgeEffect.value = EDGE_INDEX[override.edgeEffect ?? 'none'] ?? 0;
       u.uPanelSize.value.set(entry.defaultWidth, entry.defaultHeight);
