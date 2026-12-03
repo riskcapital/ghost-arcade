@@ -43,6 +43,8 @@ const ALLOWED_IPC_COMMANDS = new Set([
   // Projection Simulator pop-out window
   'open_projection_sim_window', 'projection_sim_window_closing', 'projection_sim_is_open',
   'projection_sim_set_fullscreen', 'projection_sim_get_fullscreen',
+  // Core output straight into the sim windows (see simSharedTexture below)
+  'sim_shared_texture_attach',
   // SRC tab Capture chooser — enumerates screens + app windows
   // with thumbnails so the renderer can show a Zoom/Slack-style picker.
   'screen_sources_list',
@@ -479,6 +481,42 @@ try {
   contextBridge.exposeInMainWorld('ghostAddons', { launch: addons || null });
 } catch {
   contextBridge.exposeInMainWorld('ghostAddons', { launch: null });
+}
+
+// Stage Sim / Map Sim: the core's output texture, handed over by main
+// (sim_shared_texture_attach). The imported texture stays here in the
+// preload; the page gets one VideoFrame per draw from frame() and closes it.
+const isSimWindow = typeof window !== 'undefined' && /[?&]mode=(stage-3d|projection-sim)\b/.test(window.location.search);
+if (isSimWindow) {
+  let simTexture = null;
+  let simTextureError = '';
+  let sharedTexture = null;
+  try { ({ sharedTexture } = require('electron')); } catch (err) { simTextureError = String(err?.message || err); }
+  const available = typeof sharedTexture?.setSharedTextureReceiver === 'function';
+  if (available) {
+    sharedTexture.setSharedTextureReceiver(async (data, info) => {
+      const previous = simTexture;
+      simTexture = { imported: data.importedSharedTexture, info: info || null };
+      try { previous?.imported.release(); } catch { /* already gone */ }
+    });
+  } else if (!simTextureError) {
+    simTextureError = 'sharedTexture is not available in this preload';
+  }
+  contextBridge.exposeInMainWorld('simSharedTexture', {
+    available,
+    error: () => simTextureError,
+    attach: (force = false) => ipcRenderer.invoke('sim_shared_texture_attach', { force: !!force }),
+    info: () => (simTexture?.info ? { ...simTexture.info } : null),
+    /** A VideoFrame of the core's output as it is right now, or null. The caller closes it. */
+    frame: () => {
+      if (!simTexture) return null;
+      try { return simTexture.imported.getVideoFrame(); } catch (err) { simTextureError = String(err?.message || err); return null; }
+    },
+    detach: () => {
+      try { simTexture?.imported.release(); } catch { /* already gone */ }
+      simTexture = null;
+    },
+  });
 }
 
 // Also set a detection flag (replaces __TAURI_INTERNALS__)

@@ -29,6 +29,7 @@ import {
   projectorWorldMatrix,
 } from './projectorLens';
 import { projectorContentCrop, projectorOutputBlend } from './projectorViewPayload';
+import type { SimSharedTextureFeed } from '../sync/simSharedTexture';
 
 const MAX_PROJECTORS = 4;
 /** Depth maps live in one atlas so the projection shader needs a single
@@ -495,6 +496,9 @@ export class ProjectionSimulatorRenderer {
   private previewTarget: THREE.WebGLRenderTarget | null = null;
   private viewInsetBottom = 0;
   private sourceTexture: THREE.CanvasTexture | null = null;
+  /** The core's output shared into this window, while that feed is live. */
+  private sharedSource: THREE.Texture | null = null;
+  private lastSharedGrab = -Infinity;
   private sourceCanvas: HTMLCanvasElement | null = null;
   private lastHash = '';
   private lastAppearanceHash = '';
@@ -1045,10 +1049,15 @@ export class ProjectionSimulatorRenderer {
     this.renderRequested = true;
   }
 
-  render(sceneState: ProjectionSimScene, sourceCanvas: HTMLCanvasElement | null, outputSlices: OutputSlice[]): void {
+  render(
+    sceneState: ProjectionSimScene,
+    sourceCanvas: HTMLCanvasElement | null,
+    outputSlices: OutputSlice[],
+    sharedFeed: SimSharedTextureFeed | null = null,
+  ): void {
     this.currentScene = sceneState;
     this.resize();
-    const contentChanged = this.updateSourceTexture(sourceCanvas);
+    const contentChanged = this.updateSharedSource(sharedFeed) || (!this.sharedSource && this.updateSourceTexture(sourceCanvas));
     const viewMoved = this.controls.update();
     const now = performance.now();
     const idle = !this.recordingMode
@@ -1176,6 +1185,22 @@ export class ProjectionSimulatorRenderer {
     const shift = (this.recordingMode ? 0 : this.viewInsetBottom * scale) / 2;
     if (shift > 0) this.camera.setViewOffset(width, height, 0, shift, width, height);
     else this.camera.clearViewOffset();
+  }
+
+  /**
+   * Take the core's shared output when it is live; returns whether a new
+   * picture was taken. Capped at 30 a second, the mirror's old rate, so the
+   * scene is not redrawn on every display refresh for a picture.
+   */
+  private updateSharedSource(feed: SimSharedTextureFeed | null): boolean {
+    if (!feed?.supported) { this.sharedSource = null; return false; }
+    const now = performance.now();
+    if (this.sharedSource && now - this.lastSharedGrab < 1000 / 30) return false;
+    const texture = feed.texture();
+    this.sharedSource = texture;
+    if (!texture) return false;
+    this.lastSharedGrab = now;
+    return true;
   }
 
   /** Upload the content picture; returns whether it changed. */
@@ -1621,49 +1646,6 @@ export class ProjectionSimulatorRenderer {
     );
     group.add(wire);
 
-    const volumePositions: number[] = [];
-    const faces = [
-      [0, 1],
-      [1, 2],
-      [2, 3],
-      [3, 0],
-    ];
-    const along: number[] = [];
-    for (const [aIdx, bIdx] of faces) {
-      const a = corners[aIdx];
-      const b = corners[bIdx];
-      volumePositions.push(origin.x, origin.y, origin.z, a.x, a.y, a.z, b.x, b.y, b.z);
-      along.push(0, 1, 1);
-    }
-    const volumeGeometry = new THREE.BufferGeometry();
-    volumeGeometry.setAttribute('position', new THREE.Float32BufferAttribute(volumePositions, 3));
-    volumeGeometry.setAttribute('along', new THREE.Float32BufferAttribute(along, 1));
-    volumeGeometry.computeVertexNormals();
-    // Light in the air: brightest at the lens, thinning with the throw, with
-    // a drift of dust; additive, so overlapping beams build up.
-    const volume = new THREE.Mesh(
-      volumeGeometry,
-      new THREE.ShaderMaterial({
-        uniforms: { uColor: { value: new THREE.Color(projector.color) } },
-        vertexShader: `attribute float along; varying float vAlong; varying vec3 vWorld;
-          void main() { vAlong = along; vec4 w = modelMatrix * vec4(position, 1.0); vWorld = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
-        fragmentShader: `uniform vec3 uColor; varying float vAlong; varying vec3 vWorld;
-          float h(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
-          float n(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-            return mix(mix(mix(h(i), h(i + vec3(1,0,0)), f.x), mix(h(i + vec3(0,1,0)), h(i + vec3(1,1,0)), f.x), f.y),
-                       mix(mix(h(i + vec3(0,0,1)), h(i + vec3(1,0,1)), f.x), mix(h(i + vec3(0,1,1)), h(i + vec3(1,1,1)), f.x), f.y), f.z); }
-          void main() {
-            float fade = pow(1.0 - vAlong, 1.6) * 0.16 + 0.012;
-            float dust = 0.7 + 0.6 * n(vWorld * 1.3);
-            gl_FragColor = vec4(uColor * fade * dust, 1.0);
-          }`,
-        transparent: true,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-      }),
-    );
-    group.add(volume);
     group.traverse((child) => {
       child.userData.projectionSimPickable = false;
       child.userData.projectionSimBeam = true;
@@ -2018,8 +2000,9 @@ export class ProjectionSimulatorRenderer {
     for (const material of this.projectionMaterials) {
       const shader = material.userData.projectionShader;
       if (!shader) continue;
-      shader.uniforms.uProjectionTexture.value = this.sourceTexture;
-      shader.uniforms.uProjectorCount.value = this.sourceTexture && atlas ? this.projectors.length : 0;
+      const source = this.sharedSource ?? this.sourceTexture;
+      shader.uniforms.uProjectionTexture.value = source;
+      shader.uniforms.uProjectorCount.value = source && atlas ? this.projectors.length : 0;
       shader.uniforms.uProjectorMatrices.value = this.uniformMatrices;
       shader.uniforms.uProjectorPositions.value = this.uniformPositions;
       shader.uniforms.uProjectorFocus.value = this.uniformFocus;

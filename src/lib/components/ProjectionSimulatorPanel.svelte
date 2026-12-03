@@ -57,6 +57,8 @@
   } from '../projectionSim/snapping';
 
   export let sourceCanvas: HTMLCanvasElement | null = null;
+  /** The core's output shared into this window (zero copy), preferred over sourceCanvas while live. */
+  export let sharedFeed: import('$lib/sync/simSharedTexture').SimSharedTextureFeed | null = null;
   export let onClose: (() => void) | null = null;
   export let nativeWindowMode = false;
 
@@ -1149,7 +1151,7 @@
   }
 
   function tick(now: number = performance.now()) {
-    renderer?.render($projectionSimScene, sourceCanvas, $settings.output.slices);
+    renderer?.render($projectionSimScene, sourceCanvas, $settings.output.slices, sharedFeed);
     if (calibratingId) refreshPadPreview(now);
     raf = requestAnimationFrame(tick);
   }

@@ -2090,8 +2090,66 @@ Napi::Value MonitorDetach(const Napi::CallbackInfo& info) {
   return Napi::Boolean::New(env, found);
 }
 
+// The core's named output texture as an NT handle owned by this process,
+// for Electron's sharedTexture.importSharedTexture (Stage Sim / Map Sim).
+// Arg: { name: string }. Returns a Buffer holding the HANDLE, or null.
+// The caller closes it with closeSharedNtHandle once Electron lets go.
+Napi::Value OpenSharedNtHandle(const Napi::CallbackInfo& info) {
+  Napi::Env env = info.Env();
+  if (info.Length() < 1 || !info[0].IsObject()) return env.Null();
+  Napi::Object args = info[0].As<Napi::Object>();
+  if (!args.Has("name") || !args.Get("name").IsString()) return env.Null();
+  std::string name = args.Get("name").As<Napi::String>().Utf8Value();
+  if (name.empty()) return env.Null();
+  LUID luid = {};
+  uint64_t generation = 0;
+  const bool haveLuid = PublishedAdapterLuid(&luid, &generation);
+  std::string error;
+  std::shared_ptr<SharedDevice> device = AcquireSharedDevice(haveLuid ? &luid : nullptr, &error);
+  if (!device || !device->device1) {
+    printf("[DXGIPreview] openSharedNtHandle: %s\n", error.c_str());
+    return env.Null();
+  }
+  std::wstring wide = Widen(name);
+  ID3D11Texture2D* texture = nullptr;
+  HRESULT hr = device->device1->OpenSharedResourceByName(
+      wide.c_str(), DXGI_SHARED_RESOURCE_READ, __uuidof(ID3D11Texture2D), (void**)&texture);
+  if (FAILED(hr) || !texture) {
+    printf("[DXGIPreview] openSharedNtHandle: OpenSharedResourceByName(\"%s\") failed hr=0x%s\n",
+           name.c_str(), HexOfHr(hr).c_str());
+    return env.Null();
+  }
+  IDXGIResource1* resource = nullptr;
+  HANDLE handle = nullptr;
+  hr = texture->QueryInterface(__uuidof(IDXGIResource1), (void**)&resource);
+  if (SUCCEEDED(hr) && resource) {
+    hr = resource->CreateSharedHandle(nullptr, DXGI_SHARED_RESOURCE_READ, nullptr, &handle);
+    resource->Release();
+  }
+  texture->Release();
+  if (FAILED(hr) || !handle) {
+    printf("[DXGIPreview] openSharedNtHandle: CreateSharedHandle failed hr=0x%s\n", HexOfHr(hr).c_str());
+    return env.Null();
+  }
+  uint64_t value = (uint64_t)(uintptr_t)handle;
+  return Napi::Buffer<uint8_t>::Copy(env, reinterpret_cast<uint8_t*>(&value), sizeof(value));
+}
+
+Napi::Value CloseSharedNtHandle(const Napi::CallbackInfo& info) {
+  Napi::Env env = info.Env();
+  if (info.Length() < 1 || !info[0].IsBuffer()) return Napi::Boolean::New(env, false);
+  Napi::Buffer<uint8_t> buf = info[0].As<Napi::Buffer<uint8_t>>();
+  if (buf.Length() < sizeof(uint64_t)) return Napi::Boolean::New(env, false);
+  uint64_t value = 0;
+  memcpy(&value, buf.Data(), sizeof(value));
+  if (!value) return Napi::Boolean::New(env, false);
+  return Napi::Boolean::New(env, CloseHandle((HANDLE)(uintptr_t)value) != 0);
+}
+
 Napi::Object Init(Napi::Env env, Napi::Object exports) {
   exports.Set("readSharedTexturePixels", Napi::Function::New(env, ghost_readback::Read));
+  exports.Set("openSharedNtHandle", Napi::Function::New(env, OpenSharedNtHandle));
+  exports.Set("closeSharedNtHandle", Napi::Function::New(env, CloseSharedNtHandle));
   exports.Set("releaseReadback", Napi::Function::New(env, ghost_readback::Release));
   env.AddCleanupHook([]() { ghost_readback::capture.Reset(); });
   // A joinable std::thread left at exit terminates the process: the editor

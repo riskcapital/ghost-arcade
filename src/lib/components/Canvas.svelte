@@ -242,8 +242,23 @@
       stage3DMirrorRequested = false;
     }
   }, 1000);
+  // The core's own output texture, shared into this window (zero copy).
+  // While it is live the readback mirror is not needed at all.
+  let stage3DSharedFeed: import('$lib/sync/simSharedTexture').SimSharedTextureFeed | null = null;
+  let stage3DSharedFeedRequested = false;
   function nativeStage3DMasterTexture(): THREE.Texture | null {
     if (!isDesktopApp) return null;
+    if (!stage3DSharedFeedRequested && stage3DOutput) {
+      stage3DSharedFeedRequested = true;
+      void import('$lib/sync/simSharedTexture').then(({ SimSharedTextureFeed }) => {
+        if (!canvasDestroyed) stage3DSharedFeed = new SimSharedTextureFeed(true);
+      });
+    }
+    if (stage3DSharedFeed?.supported) {
+      const shared = stage3DSharedFeed.texture();
+      if (shared) return shared;
+      // Not attached yet: keep showing the mirror meanwhile.
+    }
     stage3DMirrorUsedAt = performance.now();
     if (!stage3DMirror) {
       if (!stage3DMirrorRequested) {
@@ -4190,6 +4205,8 @@
       stage3DRenderer?.dispose();
       stage3DRenderer = null;
       clearInterval(stage3DMirrorIdle);
+      stage3DSharedFeed?.dispose();
+      stage3DSharedFeed = null;
       stage3DMirror?.release();
       stage3DMirror = null;
       stage3DMirrorTexture?.dispose();
@@ -4533,6 +4550,8 @@
     cancelAnimationFrame(animationId);
     // The Stage Sim mirror timer runs from script start, whichever path mounted.
     clearInterval(stage3DMirrorIdle);
+    stage3DSharedFeed?.dispose();
+    stage3DSharedFeed = null;
     stage3DMirror?.release();
     stage3DMirror = null;
     stage3DMirrorTexture?.dispose();

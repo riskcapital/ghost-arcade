@@ -6434,6 +6434,76 @@ async function getNativeEditorPreviewTextureMetadata() {
   return getNativeOutputSharedTextureMetadata();
 }
 
+// Per sim window: the texture last sent to it (key = handle + size).
+const simSharedTextureSent = new Map();
+
+function isSimWindowContents(wc) {
+  return [stage3dWindow, projectionSimWindow].some((w) => w && !w.isDestroyed() && w.webContents === wc);
+}
+
+// A handle Electron can import, local to this process, plus how to free it.
+function simSharedTextureHandle(texture) {
+  const addon = loadNativePreviewAddon();
+  if (isMac) {
+    if (String(texture.platform).toLowerCase() !== 'iosurface') return { reason: `platform ${texture.platform}` };
+    if (typeof addon?.lookupIOSurfaceRef !== 'function') return { reason: 'preview addon has no lookupIOSurfaceRef' };
+    const ref = addon.lookupIOSurfaceRef(Number(texture.handle));
+    if (!ref) return { reason: `IOSurface ${texture.handle} not found` };
+    return { handle: { ioSurface: ref }, release: () => { try { addon.releaseIOSurfaceRef(ref); } catch { /* gone */ } } };
+  }
+  if (isWin) {
+    if (String(texture.platform).toLowerCase() !== 'dxgi') return { reason: `platform ${texture.platform}` };
+    if (typeof addon?.openSharedNtHandle !== 'function') return { reason: 'preview addon has no openSharedNtHandle' };
+    // The core's handle is local to the core; its texture's session name is not.
+    const name = String(texture.shared_name ?? texture.sharedName ?? '');
+    if (!name) return { reason: 'core gave no shared texture name' };
+    const nt = addon.openSharedNtHandle({ name });
+    if (!nt) return { reason: 'could not open the shared texture' };
+    return { handle: { ntHandle: nt }, release: () => { try { addon.closeSharedNtHandle(nt); } catch { /* gone */ } } };
+  }
+  return { reason: 'zero-copy sim texture is macOS and Windows only' };
+}
+
+async function attachSimSharedTexture(wc, args = {}) {
+  if (!wc || wc.isDestroyed() || !isSimWindowContents(wc)) return { ok: false, reason: 'not a sim window' };
+  let sharedTexture = null;
+  try { ({ sharedTexture } = require('electron')); } catch { /* old Electron */ }
+  if (typeof sharedTexture?.importSharedTexture !== 'function') return { ok: false, reason: 'no sharedTexture API' };
+  const texture = await getNativeOutputSharedTextureMetadata();
+  const width = Math.round(Number(texture?.width) || 0);
+  const height = Math.round(Number(texture?.height) || 0);
+  if (!texture || !texture.handle || width <= 0 || height <= 0) return { ok: false, reason: 'core has no shared output' };
+  const format = String(texture.format ?? '').toLowerCase();
+  if (format && !format.startsWith('bgra8')) return { ok: false, reason: `format ${format}` };
+  const key = `${texture.platform}:${texture.handle}:${texture.shared_name ?? ''}:${width}x${height}`;
+  const info = { key, width, height, flipped: !!texture.flipped, srgbEncoded: /srgb/.test(String(texture.storage_encoding ?? format)) };
+  if (!args.force && simSharedTextureSent.get(wc.id) === key) return { ok: true, unchanged: true, ...info };
+  const local = simSharedTextureHandle(texture);
+  if (!local.handle) return { ok: false, reason: local.reason };
+  let imported = null;
+  try {
+    imported = sharedTexture.importSharedTexture({
+      textureInfo: { pixelFormat: 'bgra', codedSize: { width, height }, handle: local.handle },
+      allReferencesReleased: local.release,
+    });
+  } catch (err) {
+    local.release();
+    return { ok: false, reason: `import failed: ${err?.message || err}` };
+  }
+  try {
+    await sharedTexture.sendSharedTexture({ frame: wc.mainFrame, importedSharedTexture: imported }, info);
+  } catch (err) {
+    imported.release();
+    return { ok: false, reason: `send failed: ${err?.message || err}` };
+  }
+  // The window holds its own reference now; the surface is freed once it lets go.
+  imported.release();
+  const id = wc.id;
+  if (!simSharedTextureSent.has(id)) wc.once('destroyed', () => simSharedTextureSent.delete(id));
+  simSharedTextureSent.set(id, key);
+  return { ok: true, ...info };
+}
+
 async function getNativeOutputSharedTextureMetadata() {
   try {
     return await nativeRendererBroker.invoke('native_renderer_get_output_shared_texture', {});
@@ -8468,6 +8538,16 @@ function registerIpcHandlers() {
   ipcMain.handle('create_output_window', (_, { width, height, x, y, fullscreen, displayId, experimentalWebRTC, experimentalZeroCopy }) => {
     createOutputWindow(width, height, x, y, fullscreen, displayId, !!experimentalWebRTC, !!experimentalZeroCopy);
   });
+
+  // ── Core output straight into the sim windows (zero copy) ──────────
+  // Stage Sim and Map Sim ask for the core's output texture; it is
+  // imported here and handed to the window's GPU process, so the sims
+  // sample the very surface the core renders into (no readback, no
+  // JPEG). The handle is stable across frames; the sims ask again every
+  // couple of seconds and only get a new texture when the core replaced
+  // it (resize, restart). Anything that fails returns a reason and the
+  // sim keeps the readback mirror.
+  ipcMain.handle('sim_shared_texture_attach', async (event, args = {}) => attachSimSharedTexture(event.sender, args));
 
   // ── Stage 3D pop-out window ────────────────────────────────────────
   // Opens the 3D Stage Designer in its own BrowserWindow so the editor

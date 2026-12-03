@@ -1384,6 +1384,32 @@ static Napi::Value PresentIOSurface(const Napi::CallbackInfo& info) {
   return Napi::Boolean::New(env, ok);
 }
 
+// Zero-copy to Stage Sim / Map Sim: Electron's sharedTexture.importSharedTexture
+// wants a process-local IOSurfaceRef (pointer bytes in a Buffer), not the
+// global IOSurfaceID the render core shares. IOSurfaceLookup returns a +1
+// reference; the caller hands the Buffer back to releaseIOSurfaceRef once
+// Electron reports every reference released.
+static Napi::Value LookupIOSurfaceRef(const Napi::CallbackInfo& info) {
+  Napi::Env env = info.Env();
+  if (info.Length() < 1 || !info[0].IsNumber()) return env.Null();
+  IOSurfaceID surfaceID = (IOSurfaceID)info[0].As<Napi::Number>().Uint32Value();
+  IOSurfaceRef surface = IOSurfaceLookup(surfaceID);
+  if (!surface) return env.Null();
+  uintptr_t ptr = (uintptr_t)surface;
+  return Napi::Buffer<uint8_t>::Copy(env, reinterpret_cast<uint8_t*>(&ptr), sizeof(ptr));
+}
+
+static Napi::Value ReleaseIOSurfaceRef(const Napi::CallbackInfo& info) {
+  Napi::Env env = info.Env();
+  if (info.Length() < 1 || !info[0].IsBuffer()) return Napi::Boolean::New(env, false);
+  auto buf = info[0].As<Napi::Buffer<uint8_t>>();
+  if (buf.Length() < sizeof(uintptr_t)) return Napi::Boolean::New(env, false);
+  uintptr_t ptr = 0;
+  memcpy(&ptr, buf.Data(), sizeof(ptr));
+  if (ptr) CFRelease((IOSurfaceRef)ptr);
+  return Napi::Boolean::New(env, true);
+}
+
 static Napi::Value SetIOSurface(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
   if (info.Length() < 3) return Napi::Boolean::New(env, false);
@@ -1659,6 +1685,8 @@ Napi::Object Init(Napi::Env env, Napi::Object exports) {
   exports.Set("stabilizeHost", Napi::Function::New(env, StabilizeHost));
   exports.Set("presentIOSurface", Napi::Function::New(env, PresentIOSurface));
   exports.Set("setIOSurface", Napi::Function::New(env, SetIOSurface));
+  exports.Set("lookupIOSurfaceRef", Napi::Function::New(env, LookupIOSurfaceRef));
+  exports.Set("releaseIOSurfaceRef", Napi::Function::New(env, ReleaseIOSurfaceRef));
   exports.Set("setOverlay", Napi::Function::New(env, SetOverlay));
   exports.Set("stopPump", Napi::Function::New(env, StopPump));
   exports.Set("detach", Napi::Function::New(env, Detach));

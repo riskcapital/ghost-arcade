@@ -19,6 +19,7 @@
   import { NATIVE_ENGINE_ONLY } from '$lib/stores/settings';
   import { acquireNativeCompositeMirror, type CompositeMirrorHandle } from '$lib/sync/nativeCompositeMirror';
   import { startProjectionSimSceneSync } from '$lib/projectionSim/sceneSync';
+  import { SimSharedTextureFeed } from '$lib/sync/simSharedTexture';
 
   let canvasComponent: Canvas | null = null;
   let sourceCanvas: HTMLCanvasElement | null = null;
@@ -32,8 +33,20 @@
   // starved the GPU for this window and the editor alike.
   const useNativeMirror = isDesktopApp && NATIVE_ENGINE_ONLY;
   let mirror: CompositeMirrorHandle | null = null;
+  // Better still: the core's own output texture shared into this window (no
+  // readback at all). The mirror runs only until that is live, or for good
+  // where it cannot be shared.
+  const sharedFeed = useNativeMirror ? new SimSharedTextureFeed(true) : null;
+
+  function wantMirror(): boolean {
+    return useNativeMirror && !document.hidden && !(sharedFeed?.isLive && sharedFeed.supported);
+  }
 
   function refreshSourceCanvas() {
+    if (useNativeMirror) {
+      if (wantMirror() && !mirror) mirror = acquireNativeCompositeMirror({ maxDim: 1280, fps: 30 });
+      else if (!wantMirror() && mirror) { mirror.release(); mirror = null; }
+    }
     if (mirror && mirror.canvas.width > 16) {
       if (sourceCanvas !== mirror.canvas) sourceCanvas = mirror.canvas;
       return;
@@ -75,8 +88,7 @@
   /** Minimised or hidden: stop pulling frames from the core until it is seen again. */
   function followVisibility() {
     if (!useNativeMirror) return;
-    if (document.hidden && mirror) { mirror.release(); mirror = null; }
-    else if (!document.hidden && !mirror) { mirror = acquireNativeCompositeMirror({ maxDim: 1280, fps: 30 }); refreshSourceCanvas(); }
+    refreshSourceCanvas();
   }
 
   onDestroy(() => {
@@ -85,6 +97,7 @@
     stopSceneSync = null;
     mirror?.release();
     mirror = null;
+    sharedFeed?.dispose();
     window.removeEventListener('beforeunload', notifyClosing);
     if (sourceCanvasPoll) {
       clearInterval(sourceCanvasPoll);
@@ -110,6 +123,7 @@
   {/if}
   <ProjectionSimulatorPanel
     {sourceCanvas}
+    {sharedFeed}
     onClose={closeWindow}
     nativeWindowMode={true}
   />
