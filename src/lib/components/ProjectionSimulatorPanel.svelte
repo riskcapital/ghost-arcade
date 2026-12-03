@@ -46,6 +46,9 @@
   } from '../projectionSim/types';
   import { PROJECTION_SIM_PRESETS, buildProjectionSimPreset } from '../projectionSim/presets';
   import { requestAutoMap } from '../projectionSim/autoMap';
+  import { cropAspect, framedPose, rigMismatch, sceneBounds } from '../projectionSim/rigMatch';
+  import { stageRenderSize, screensActive } from '../outputs/stageRenderSize';
+  import { project } from '../stores/layers';
   import {
     snapProjectionSimObjectTransform,
     spaceProjectionSimObjectsEvenly,
@@ -515,15 +518,33 @@
     loadedPresetId = BLANK_PRESET_ID;
   }
 
+  /** The composition the Screens crop: the master canvas while Screens are on, else the project canvas. */
+  function compositionSize() {
+    const out = get(settings).output;
+    const p = get(project);
+    return stageRenderSize({ projectWidth: p.width, projectHeight: p.height, masterWidth: out?.masterCanvasWidth, masterHeight: out?.masterCanvasHeight, screensActive: screensActive(out?.slices) });
+  }
+  $: rigNote = rigMismatch($projectionSimScene.projectors, $settings.output.slices ?? [], compositionSize());
+
+  /** One projector per Screen, each the shape of its picture and aimed at its share of the model. */
   function syncProjectorsFromSlices() {
     const slices = get(settings).output.slices.filter((slice) => slice.enabled !== false);
+    const comp = compositionSize();
+    const bounds = sceneBounds($projectionSimScene.objects);
     if (!slices.length) {
-      alert('No output slices configured yet. Add slices in the Screens tab, then sync projectors here.');
+      // No Screens: one projector the shape of the whole picture.
+      const keep = $projectionSimScene.projectors.find((p) => p.enabled) ?? makeProjectionSimProjector('Projector');
+      const aspect = cropAspect([0, 0, 1, 1], comp);
+      const pose = framedPose([0, 0, 1, 1], bounds, keep.fov, aspect);
+      projectionSimScene.setProjectors([{ ...keep, source: 'master', sliceId: null, crop: [0, 0, 1, 1], aspect, ...pose }]);
       return;
     }
-    const center = (slices.length - 1) / 2;
     const projectors = slices.map((slice, index) => {
-      const p = makeProjectionSimProjector(slice.name || `Slice ${index + 1}`, [(index - center) * 5, 4.7, 9], [(index - center) * 2.4, 2.3, 0]);
+      const crop = [slice.cropX, slice.cropY, slice.cropW, slice.cropH] as const;
+      const aspect = cropAspect(crop, comp);
+      const p = makeProjectionSimProjector(slice.name || `Slice ${index + 1}`);
+      Object.assign(p, framedPose(crop, bounds, p.fov, aspect));
+      p.aspect = aspect;
       p.source = 'slice';
       p.sliceId = slice.id;
       p.crop = [slice.cropX, slice.cropY, slice.cropW, slice.cropH];
@@ -1293,7 +1314,7 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h9a3 3 0 0 1 3 3v2a3 3 0 0 1-3 3H4z"/><path d="M16 10l5-3v10l-5-3"/><path d="M7 12h3"/></svg>
           <span>Projectors</span>
         </button>
-        <button class="tbtn" onclick={syncProjectorsFromSlices} title="Sync projectors from screen slices">
+        <button class="tbtn" onclick={syncProjectorsFromSlices} title="One projector per Screen, each the shape of its picture and aimed at its part of the model">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10"/><path d="M10 3l4 4-4 4"/><path d="M20 17H10"/><path d="M14 13l-4 4 4 4"/></svg>
           <span>Sync slices</span>
         </button>
@@ -1303,6 +1324,9 @@
         </button>
       </div>
 
+      {#if rigNote}
+        <span class="rig-note" role="status">{rigNote}<button class="tbtn" onclick={syncProjectorsFromSlices}>Match Screens</button></span>
+      {/if}
       <div class="spacer"></div>
 
       {#if isRecording}
@@ -2310,4 +2334,5 @@
     border-color: var(--ga-selection-line) !important;
     color: var(--ga-selection-ink) !important;
   }
+  .rig-note { display: inline-flex; align-items: center; gap: 8px; margin-left: 8px; padding: 2px 4px 2px 10px; border-left: 2px solid #ffc570; font-size: 12px; color: var(--ga-ink-0, #eee); white-space: nowrap; }
 </style>

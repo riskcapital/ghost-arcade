@@ -182,30 +182,40 @@ export async function autoMapProjectionSim(
   try {
     for (const [objectIndex, object] of objects.entries()) {
       for (const face of objectFaces(object)) {
-        // Lay the face through the projector that sees it most squarely.
-        let best: { projector: ProjectionSimProjector; facing: number } | null = null;
+        // Lay the face through the projector that sees it most squarely, among those whose picture
+        // holds the whole face. A corner outside a projector's picture would land in the next
+        // Screen's part of the composition; only when no projector holds the face whole is it
+        // squeezed into the best projector's own part.
+        type Pick = { projector: ProjectionSimProjector; facing: number; points: Array<[number, number]>; whole: boolean };
+        let best: Pick | null = null;
+        const centre = face.corners.reduce((s, c) => s.add(c), new THREE.Vector3()).multiplyScalar(0.25);
         for (const projector of projectors) {
           if (!faceVisible(face, object.id, projector, occluders, raycaster)) continue;
-          const centre = face.corners.reduce((s, c) => s.add(c), new THREE.Vector3()).multiplyScalar(0.25);
           const facing = face.normal.dot(new THREE.Vector3(...projector.position).sub(centre).normalize());
-          if (!best || facing > best.facing) best = { projector, facing };
+          const [width, height] = projectorImageSize(projector);
+          const model = projectorCameraModel(projector, width, height);
+          const [cx, cy, cw, ch] = projectorContentCrop(projector, slices);
+          const pts: Array<[number, number]> = [];
+          let whole = true;
+          for (const corner of face.corners) {
+            const pixel = projectToImage(model, [corner.x, corner.y, corner.z]);
+            if (!pixel) break;
+            const u = pixel[0] / width, v = pixel[1] / height;
+            if (u < -0.002 || u > 1.002 || v < -0.002 || v > 1.002) whole = false;
+            const cu = Math.min(1, Math.max(0, u)), cv = Math.min(1, Math.max(0, v));
+            // Projector image -> composition (y down) -> layer corners (y up).
+            pts.push([cx + cu * cw, 1 - (cy + cv * ch)]);
+          }
+          if (pts.length !== 4) continue;
+          const better = !best || (whole && !best.whole) || (whole === best.whole && facing > best.facing);
+          if (better) best = { projector, facing, points: pts, whole };
         }
         if (!best) continue;
-        const [width, height] = projectorImageSize(best.projector);
-        const model = projectorCameraModel(best.projector, width, height);
-        const [cx, cy, cw, ch] = projectorContentCrop(best.projector, slices);
-        const points: Array<[number, number]> = [];
-        for (const corner of face.corners) {
-          const pixel = projectToImage(model, [corner.x, corner.y, corner.z]);
-          if (!pixel) break;
-          // Projector image -> composition (y down) -> layer corners (y up).
-          points.push([cx + (pixel[0] / width) * cw, 1 - (cy + (pixel[1] / height) * ch)]);
-        }
+        const points = best.points;
         if (points.length !== 4) continue;
         const area = polygonArea(points);
         if (area < minArea) { skipped++; continue; }
         const [tl, tr, br, bl] = points;
-        const centre = face.corners.reduce((sum, c) => sum.add(c), new THREE.Vector3()).multiplyScalar(0.25);
         candidates.push({
           name: `${object.name} · ${face.name}`,
           area,
