@@ -894,6 +894,10 @@
 
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.clearRect(0, 0, w, h);
+    // Stage Sim draws the 3D stage in this canvas: the output test pattern
+    // and blend ramps belong on its LED screens (they are in the picture it
+    // shows), not painted across the whole stage view.
+    if (stage3DOutput) return;
 
     // Draw test pattern if active. Under the native driver the core's
     // output stage draws the pattern into the composite itself (so it

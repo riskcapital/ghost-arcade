@@ -19,6 +19,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { FloorReflection } from './floorReflection';
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
@@ -1083,6 +1084,8 @@ export class Stage3DRenderer {
         floorMat.envMapIntensity = this.venueFloorBaseEnvMapIntensity * (1 - dark) * roomVisible;
         floorMat.roughness = this.venueFloorBaseRoughness * (1 - dark) + 1.0 * dark;
         this.venueBuild.floor.visible = dark < 0.995 && roomDark < 0.995;
+        this.floorReflection?.setFloorVisible(this.venueBuild.floor.visible);
+        this.floorReflection?.setStrength((lighting.floorReflection ?? 0.6) * (1 - dark) * roomVisible);
       }
       if (this.bloomPass) {
         this.bloomPass.strength = this.venueBuild.bloomStrength;
@@ -1614,6 +1617,7 @@ export class Stage3DRenderer {
   }
 
   dispose(): void {
+    if (this.floorReflection) { this.scene.remove(this.floorReflection.mesh); this.floorReflection.dispose(); this.floorReflection = null; }
     this.endRecording();
     if (this.pendingCapture) {
       this.pendingCapture.reject(new Error('renderer disposed'));
@@ -1748,7 +1752,9 @@ export class Stage3DRenderer {
   }
 
   private shadowFrame = 0;
+  private floorReflection: FloorReflection | null = null;
   private renderScene(renderer: THREE.WebGLRenderer, width: number, height: number): void {
+    this.floorReflection?.tag(this.scene);
     // Shadows at 10 Hz on a 60 fps view: the scenery is static, so drawing
     // every shadow-casting mesh again each frame mostly redrew the same map.
     // Edits and moving fixtures still show within a tenth of a second.
@@ -2251,6 +2257,9 @@ export class Stage3DRenderer {
     this.venueBuild = build;
     this.currentVenue = venue;
     this.scene.add(build.group);
+    if (this.floorReflection) { this.scene.remove(this.floorReflection.mesh); this.floorReflection.dispose(); }
+    this.floorReflection = new FloorReflection(build.floor, this.canvas.width || 1920, this.canvas.height || 1080);
+    this.scene.add(this.floorReflection.mesh);
     this.controls.minDistance = build.cameraBounds?.minDistance ?? 0;
     this.controls.maxDistance = build.cameraBounds?.maxDistance ?? Infinity;
     for (const l of build.lights) { this.scene.add(l); this.venueLights.push(l); }

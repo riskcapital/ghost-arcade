@@ -108,6 +108,14 @@
   </label>
 
   <label class="row">
+    <span>Floor reflection</span>
+    <input type="range" min="0" max="1.5" step="0.05"
+      value={lighting.floorReflection ?? 0.6}
+      oninput={(e) => patch('floorReflection', parseFloat((e.target as HTMLInputElement).value))} />
+    <span class="val">{Math.round((lighting.floorReflection ?? 0.6) * 100)}%</span>
+  </label>
+
+  <label class="row">
     <span>Screen boost</span>
     <input type="range" min="0.2" max="20" step="0.1"
       value={lighting.screenBoost}

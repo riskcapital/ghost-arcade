@@ -460,6 +460,8 @@ export interface Stage3DLighting {
   roomDarkness: number;
   /** 0 = floor as venue defined, 1 = pitch-black floor. Linear darken. */
   floorDarkness: number;
+  /** Screens, beams and lasers reflected in a glossy floor (0 = off). */
+  floorReflection?: number;
   /** Multiplier on LED brightness (screen boost). 1 = baseline. */
   screenBoost: number;
   /** Tone-mapping exposure override. 0 = use venue's default exposure;
@@ -491,6 +493,7 @@ export const DEFAULT_LIGHTING: Stage3DLighting = {
   roomIntensity: 1,
   roomDarkness: 0,
   floorDarkness: 0,
+  floorReflection: 0.6,
   screenBoost: 1,
   exposure: 0,
   trussColor: '',
