@@ -7,6 +7,7 @@
  *   shader:<input>           a shader input value
  *   fx:<effectId>:<param>    a layer effect parameter (or `enabled`)
  *   edge:<effectId>:<path>   an edge effect field, `enabled` or a dot path
+ *   svg:<field>              a field of the SVG content
  *   splat:<path>             a field of the splat content
  *   model3d:<path>           a field of the 3D model content
  * Interactive scenes take the whole set through their own applier.
@@ -108,6 +109,8 @@ export function applyParamOverrides(target: Layer, overrides: ParamOverrideSet):
         edgeEffects[edgeIndex] = edited as any;
         next.edgeEffects = { ...next.edgeEffects, effects: edgeEffects };
       }
+    } else if (key.startsWith('svg:') && next.svgContent) {
+      next.svgContent = { ...next.svgContent, [key.slice('svg:'.length)]: value } as typeof next.svgContent;
     } else if (key.startsWith('splat:') && next.splatContent) {
       next.splatContent = setDotPathClone(next.splatContent, key.slice('splat:'.length), value);
     } else if (key.startsWith('model3d:') && next.model3dContent) {

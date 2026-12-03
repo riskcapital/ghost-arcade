@@ -139,12 +139,55 @@ export async function rasterizeSvg(
     const drawHeight = box.height * scale * (edge / outH);
     context.clearRect(0, 0, edge, edge);
     context.drawImage(image, (edge - drawWidth) / 2, (edge - drawHeight) / 2, drawWidth, drawHeight);
+    const rgba = context.getImageData(0, 0, edge, edge).data;
+    bleedEdgeColour(rgba, edge, edge);
     return {
       size: edge,
-      rgba: context.getImageData(0, 0, edge, edge).data,
+      rgba,
       signature: svgRasterSignature(svgSource, edge, outW, outH),
     };
   } finally {
     URL.revokeObjectURL(url);
+  }
+}
+
+/**
+ * Give fully transparent pixels next to the artwork the colour of their
+ * opaque neighbours (alpha stays 0). The raster is straight alpha and is
+ * sampled with filtering, so a transparent pixel's black colour used to be
+ * blended into every anti-aliased edge: a dark halo round bright logos.
+ * A few passes cover the filter footprint at any scale the layer is drawn.
+ */
+export function bleedEdgeColour(rgba: Uint8ClampedArray, width: number, height: number, passes = 4): void {
+  let filled = new Uint8Array(width * height);
+  for (let i = 0; i < width * height; i++) filled[i] = rgba[i * 4 + 3] > 0 ? 1 : 0;
+  for (let pass = 0; pass < passes; pass++) {
+    const next = filled.slice();
+    let changed = false;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const i = y * width + x;
+        if (filled[i]) continue;
+        let r = 0, g = 0, b = 0, n = 0;
+        for (let dy = -1; dy <= 1; dy++) {
+          const yy = y + dy;
+          if (yy < 0 || yy >= height) continue;
+          for (let dx = -1; dx <= 1; dx++) {
+            const xx = x + dx;
+            if ((dx === 0 && dy === 0) || xx < 0 || xx >= width) continue;
+            const j = yy * width + xx;
+            if (!filled[j]) continue;
+            r += rgba[j * 4]; g += rgba[j * 4 + 1]; b += rgba[j * 4 + 2]; n++;
+          }
+        }
+        if (n) {
+          rgba[i * 4] = r / n; rgba[i * 4 + 1] = g / n; rgba[i * 4 + 2] = b / n;
+          next[i] = 1;
+          changed = true;
+        }
+      }
+    }
+    filled = next;
+    if (!changed) break;
   }
 }

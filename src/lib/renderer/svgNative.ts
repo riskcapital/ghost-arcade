@@ -1,5 +1,6 @@
 // Native SVG layer renderer. Geometry and authored paint are parsed on the app
 // side; animation, materials, effects, extrusion, and compositing run in core.
+import { ellipseContourOf, fitToPointBudget, parsePathData, rectContour, svgLength } from '../svg/svgPath';
 import type { SVGContent } from '../types';
 
 export const SVG_NATIVE_SHADER_ID = 'svg/render-v6';
@@ -22,6 +23,7 @@ export const SVG_UNIFORM_BYTES = HEADER_VEC4S * 16;
 const META_VEC4S = 4;
 
 type SvgPoint = { x: number; y: number };
+type BareContour = { points: SvgPoint[]; closed: boolean };
 type SvgColor = [number, number, number, number];
 type SvgMatrix = [number, number, number, number, number, number];
 export type SvgNativeContour = {
@@ -241,7 +243,7 @@ function styleForTag(
   return {
     fill: parseColor(defaultFill, fillOpacity),
     stroke: parseColor(defaultStroke, strokeOpacity),
-    strokeWidth: Math.max(0, finite(style['stroke-width'], defaultStroke ? 1 : 0)),
+    strokeWidth: Math.max(0, svgLength(style['stroke-width'], defaultStroke ? 1 : 0, 100)),
   };
 }
 
@@ -259,97 +261,18 @@ function resolvedStyle(
   return style;
 }
 
-function sampleCubic(a: SvgPoint, b: SvgPoint, c: SvgPoint, d: SvgPoint, count = 12): SvgPoint[] {
-  return Array.from({ length: count }, (_, index) => {
-    const t = (index + 1) / count;
-    const q = 1 - t;
-    return { x: q ** 3 * a.x + 3 * q ** 2 * t * b.x + 3 * q * t ** 2 * c.x + t ** 3 * d.x,
-      y: q ** 3 * a.y + 3 * q ** 2 * t * b.y + 3 * q * t ** 2 * c.y + t ** 3 * d.y };
-  });
-}
-function sampleQuadratic(a: SvgPoint, b: SvgPoint, c: SvgPoint, count = 10): SvgPoint[] {
-  return Array.from({ length: count }, (_, index) => {
-    const t = (index + 1) / count;
-    const q = 1 - t;
-    return { x: q ** 2 * a.x + 2 * q * t * b.x + t ** 2 * c.x,
-      y: q ** 2 * a.y + 2 * q * t * b.y + t ** 2 * c.y };
-  });
-}
-
-type BareContour = Pick<SvgNativeContour, 'points' | 'closed'>;
-function parsePathContours(path: string): BareContour[] {
-  const tokens = path.match(/[a-zA-Z]|[-+]?(?:\d*\.)?\d+(?:e[-+]?\d+)?/gi) ?? [];
-  const contours: BareContour[] = [];
-  let tokenIndex = 0;
-  let command = '';
-  let current: SvgPoint = { x: 0, y: 0 };
-  let start: SvgPoint = { x: 0, y: 0 };
-  let cubicControl: SvgPoint | null = null;
-  let quadraticControl: SvgPoint | null = null;
-  let points: SvgPoint[] = [];
-  const isCommand = (token: string | undefined) => !!token && /^[a-zA-Z]$/.test(token);
-  const hasNumbers = (count: number) => tokenIndex + count <= tokens.length
-    && !tokens.slice(tokenIndex, tokenIndex + count).some(isCommand);
-  const read = () => finite(tokens[tokenIndex++], 0);
-  const point = (relative: boolean): SvgPoint => {
-    const x = read(); const y = read();
-    return relative ? { x: current.x + x, y: current.y + y } : { x, y };
-  };
-  const finish = (closed: boolean) => {
-    if (points.length >= (closed ? 3 : 2)) contours.push({ points, closed });
-    points = [];
-  };
-  while (tokenIndex < tokens.length) {
-    if (isCommand(tokens[tokenIndex])) command = tokens[tokenIndex++];
-    if (!command) break;
-    const relative = command === command.toLowerCase();
-    const upper = command.toUpperCase();
-    if (upper === 'Z') { finish(true); current = { ...start }; command = ''; continue; }
-    if (upper === 'M' && hasNumbers(2)) {
-      if (points.length) finish(false);
-      current = point(relative); start = { ...current }; points = [{ ...current }];
-      command = relative ? 'l' : 'L'; continue;
-    }
-    if (upper === 'L' && hasNumbers(2)) { current = point(relative); points.push({ ...current }); continue; }
-    if (upper === 'H' && hasNumbers(1)) { const x = read(); current = { x: relative ? current.x + x : x, y: current.y }; points.push({ ...current }); continue; }
-    if (upper === 'V' && hasNumbers(1)) { const y = read(); current = { x: current.x, y: relative ? current.y + y : y }; points.push({ ...current }); continue; }
-    if (upper === 'C' && hasNumbers(6)) {
-      const c1 = point(relative); const c2 = point(relative); const end = point(relative);
-      points.push(...sampleCubic(current, c1, c2, end)); current = end; cubicControl = c2; quadraticControl = null; continue;
-    }
-    if (upper === 'S' && hasNumbers(4)) {
-      const c1 = cubicControl ? { x: current.x * 2 - cubicControl.x, y: current.y * 2 - cubicControl.y } : { ...current };
-      const c2 = point(relative); const end = point(relative);
-      points.push(...sampleCubic(current, c1, c2, end)); current = end; cubicControl = c2; quadraticControl = null; continue;
-    }
-    if (upper === 'Q' && hasNumbers(4)) {
-      const control = point(relative); const end = point(relative);
-      points.push(...sampleQuadratic(current, control, end)); current = end; quadraticControl = control; cubicControl = null; continue;
-    }
-    if (upper === 'T' && hasNumbers(2)) {
-      const control: SvgPoint = quadraticControl
-        ? { x: current.x * 2 - quadraticControl.x, y: current.y * 2 - quadraticControl.y }
-        : { ...current };
-      const end = point(relative); points.push(...sampleQuadratic(current, control, end));
-      current = end; quadraticControl = control; cubicControl = null; continue;
-    }
-    if (upper === 'A' && hasNumbers(7)) {
-      read(); read(); read(); read(); read(); current = point(relative); points.push({ ...current }); continue;
-    }
-    tokenIndex += 1;
-  }
-  if (points.length) finish(false);
-  return contours;
-}
-function ellipseContour(cx: number, cy: number, rx: number, ry: number): BareContour {
-  return { closed: true, points: Array.from({ length: 48 }, (_, index) => {
-    const angle = index / 48 * Math.PI * 2;
-    return { x: cx + Math.cos(angle) * rx, y: cy + Math.sin(angle) * ry };
-  }) };
-}
-
 export function parseSvgNativeContours(source: string): SvgNativeContour[] {
   const contours: SvgNativeContour[] = [];
+  /* The artwork's own size: percentages resolve against it, and curves are
+     flattened to a tolerance that keeps them smooth at any scale of logo. */
+  const rootTag = source.match(/<svg\b[^>]*>/i)?.[0] ?? '';
+  const rootAttrs = attributesFromTag(rootTag);
+  const vb = numberList(rootAttrs.viewbox);
+  const vw = vb.length >= 4 ? vb[2] : svgLength(rootAttrs.width, 300);
+  const vh = vb.length >= 4 ? vb[3] : svgLength(rootAttrs.height, 150);
+  const vd = Math.hypot(vw, vh) / Math.SQRT2;
+  const tolerance = Math.max(Math.max(vw, vh) / 1600, 1e-3);
+  const len = (v: string | undefined, fallback: number, of: number) => svgLength(v, fallback, of);
   let nextGroup = 0;
   const classes = cssClassRules(source);
   type Context = { name: string; style: Record<string, string>; opacity: number; transform: SvgMatrix; hidden: boolean };
@@ -375,27 +298,30 @@ export function parseSvgNativeContours(source: string): SvgNativeContour[] {
     const transform = multiplyMatrix(parent.transform, parseTransform(attributes.transform));
     const hidden = parent.hidden || hiddenNames.has(name) || attributes.display === 'none' || attributes.visibility === 'hidden';
     let shapes: BareContour[] = [];
-    if (name === 'path') shapes = parsePathContours(attributes.d ?? '');
+    if (name === 'path') shapes = parsePathData(attributes.d ?? '', tolerance);
     else if (name === 'polygon' || name === 'polyline') {
       const values = numberList(attributes.points);
       const points: SvgPoint[] = [];
       for (let index = 0; index + 1 < values.length; index += 2) points.push({ x: values[index], y: values[index + 1] });
       if (points.length >= 2) shapes = [{ points, closed: name === 'polygon' }];
     } else if (name === 'rect') {
-      const x = finite(attributes.x, 0); const y = finite(attributes.y, 0);
-      const width = Math.max(0, finite(attributes.width, 0)); const height = Math.max(0, finite(attributes.height, 0));
-      if (width > 0 && height > 0) shapes = [{ closed: true, points: [
-        { x, y }, { x: x + width, y }, { x: x + width, y: y + height }, { x, y: y + height },
-      ] }];
+      const r = rectContour(
+        len(attributes.x, 0, vw), len(attributes.y, 0, vh),
+        Math.max(0, len(attributes.width, 0, vw)), Math.max(0, len(attributes.height, 0, vh)),
+        len(attributes.rx, 0, vw), len(attributes.ry, 0, vh), tolerance,
+      );
+      if (r) shapes = [r];
     } else if (name === 'circle') {
-      const r = Math.max(0, finite(attributes.r, 0));
-      if (r > 0) shapes = [ellipseContour(finite(attributes.cx, 0), finite(attributes.cy, 0), r, r)];
+      const r = Math.max(0, len(attributes.r, 0, vd));
+      const e = ellipseContourOf(len(attributes.cx, 0, vw), len(attributes.cy, 0, vh), r, r, tolerance);
+      if (e) shapes = [e];
     } else if (name === 'ellipse') {
-      const rx = Math.max(0, finite(attributes.rx, 0)); const ry = Math.max(0, finite(attributes.ry, 0));
-      if (rx > 0 && ry > 0) shapes = [ellipseContour(finite(attributes.cx, 0), finite(attributes.cy, 0), rx, ry)];
+      const e = ellipseContourOf(len(attributes.cx, 0, vw), len(attributes.cy, 0, vh),
+        Math.max(0, len(attributes.rx, 0, vw)), Math.max(0, len(attributes.ry, 0, vh)), tolerance);
+      if (e) shapes = [e];
     } else if (name === 'line') shapes = [{ closed: false, points: [
-      { x: finite(attributes.x1, 0), y: finite(attributes.y1, 0) },
-      { x: finite(attributes.x2, 0), y: finite(attributes.y2, 0) },
+      { x: len(attributes.x1, 0, vw), y: len(attributes.y1, 0, vh) },
+      { x: len(attributes.x2, 0, vw), y: len(attributes.y2, 0, vh) },
     ] }];
     if (!hidden && shapeNames.has(name) && shapes.length) {
       const group = nextGroup;
@@ -410,7 +336,9 @@ export function parseSvgNativeContours(source: string): SvgNativeContour[] {
     const selfClosing = /\/\s*>$/.test(tag);
     if (!selfClosing && !shapeNames.has(name) && !['style', 'stop'].includes(name)) stack.push({ name, style, opacity, transform, hidden });
   }
-  return contours.filter((contour) => contour.points.every((point) => Number.isFinite(point.x) && Number.isFinite(point.y)));
+  const finiteOnly = contours.filter((contour) => contour.points.every((point) => Number.isFinite(point.x) && Number.isFinite(point.y)));
+  /* Fit the point budget by simplifying the finest outlines, never by dropping shapes. */
+  return fitToPointBudget(finiteOnly, SVG_MAX_POINTS, Math.max(vw, vh));
 }
 
 function effectBits(content: SVGContent): number {
@@ -770,8 +698,11 @@ fn cs_points(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (index >= u32(svg.h1.y + 0.5)) { return; }
   let art = raw_pts[index].xy;
   let depth = svg.h21.x;
-  let front = transform_point(art, depth * 0.5);
-  let back = transform_point(art, -depth * 0.5);
+  // The camera looks along +z (perspective = focal / (focal + z)), so the
+  // front cap -- drawn over everything -- is the NEAR one, at -depth/2. It
+  // sat at +depth/2, which drew the front face smaller than the back.
+  let front = transform_point(art, -depth * 0.5);
+  let back = transform_point(art, depth * 0.5);
   out_pts[index] = vec4<f32>(front, back);
 }
 
