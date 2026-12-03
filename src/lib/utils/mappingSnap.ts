@@ -1,6 +1,6 @@
 import type { BezierPoint, Layer, Point2D } from '../types';
 import { layerOutlineMeshGrid } from './meshWarp';
-import { layerUvToCanvas } from './layerQuad';
+import { layerUsesPerspective, layerUvToCanvas } from './layerQuad';
 
 /**
  * Snapping for points dragged on the mapping canvas.
@@ -114,7 +114,7 @@ function projectOnSegment(view: SnapView, p: Point2D, a: Point2D, b: Point2D): {
 // ─── Targets ──────────────────────────────────────────────────────────────
 
 type SnapLayer = Pick<Layer, 'id' | 'type' | 'visible' | 'corners'> &
-  Partial<Pick<Layer, 'warpMode' | 'meshGrid' | 'layerShape' | 'parentGroupId'>>;
+  Partial<Pick<Layer, 'warpMode' | 'meshGrid' | 'layerShape' | 'parentGroupId' | 'cornerPerspective'>>;
 
 const CURVE_STEPS = 12;
 const MESH_SIDE_STEPS = 16;
@@ -135,7 +135,8 @@ function cubicAt(a: Point2D, c1: Point2D, c2: Point2D, b: Point2D, t: number): P
 export function layerSnapOutline(layer: SnapLayer): SnapOutline | null {
   if (!layer.corners || layer.type === 'group' || layer.type === 'mask') return null;
   const mesh = layer.meshGrid ? layerOutlineMeshGrid({ warpMode: layer.warpMode ?? 'corners', meshGrid: layer.meshGrid, layerShape: layer.layerShape ?? null }) : null;
-  const map = (uv: Point2D) => layerUvToCanvas(layer.corners, mesh, uv);
+  const persp = layerUsesPerspective(layer);
+  const map = (uv: Point2D) => layerUvToCanvas(layer.corners, mesh, uv, persp);
   const shape = layer.layerShape;
   if (shape?.enabled && shape.type && shape.type !== 'rectangle') {
     if (shape.type !== 'custom') return null;

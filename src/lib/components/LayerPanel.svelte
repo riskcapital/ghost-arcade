@@ -39,6 +39,8 @@
   import type { BlendMode, MediaSource, Effect, EffectType, ContentFitMode, VideoPlaybackMode, StageEffectType, Layer } from '../types';
   import { createDefaultMappingCompositionState, VJ_MIX_SOURCE_INDEX } from '../types';
   import { onDestroy, onMount } from 'svelte';
+  import { mappingSolo, toggleMappingSolo } from '../stores/mappingSolo';
+  import type { WarpCorners } from '../types';
   // ShapeType import removed — Lines layer uses pen tools instead of shape library
   import { getDefaultEffectParams } from '../renderer/effects';
   import { applyPresetToEffect, getEffectPresets, getNumericEffectParams, effectParamLabels } from '../effects/effectUX';
@@ -115,6 +117,22 @@
   ];
 
   // Set when "Outline" could not follow the shape and the bounds were used.
+
+  const CORNER_FIELDS: { key: keyof WarpCorners; label: string }[] = [
+    { key: 'topLeft', label: 'Top left' },
+    { key: 'topRight', label: 'Top right' },
+    { key: 'bottomLeft', label: 'Bottom left' },
+    { key: 'bottomRight', label: 'Bottom right' },
+  ];
+  let copiedCorners: WarpCorners | null = null;
+  const cornerPercent = (v: number) => Math.round(v * 1000) / 10;
+  function setCornerValue(id: string, corners: WarpCorners, key: keyof WarpCorners, axis: 'x' | 'y', text: string) {
+    const pct = Number(text);
+    if (!Number.isFinite(pct)) return;
+    const v = pct / 100;
+    project.setCorners(id, { ...corners, [key]: { ...corners[key], [axis]: axis === 'y' ? 1 - v : v } });
+  }
+
   let meshFitNote: { layerId: string; text: string } | null = null;
   function fitMesh(layerId: string, fit: 'shape' | 'outline' | 'layer') {
     const { fitted, spansInnerCorners } = project.fitMeshGrid(layerId, fit);
@@ -2648,6 +2666,54 @@
             </button>
           </div>
         </div>
+
+        <!-- How the four corners pin the picture: stretched, or in perspective
+             (a flat wall seen at an angle: straight lines stay straight). -->
+        {#if layer.warpMode !== 'mesh'}
+          <div class="property-row">
+            <label>Corners</label>
+            <div class="warp-mode-buttons">
+              <button
+                class="warp-mode-btn"
+                class:active={layer.cornerPerspective !== true}
+                title="Stretch the picture between the corners (bilinear): even spacing along each edge"
+                onclick={() => project.updateLayer(layer.id, { cornerPerspective: false })}
+              >
+                Stretch
+              </button>
+              <button
+                class="warp-mode-btn"
+                class:active={layer.cornerPerspective === true}
+                title="Perspective: the picture lies on a flat surface seen at an angle, so straight lines stay straight and the far side gets smaller"
+                onclick={() => project.updateLayer(layer.id, { cornerPerspective: true })}
+              >
+                Perspective
+              </button>
+            </div>
+          </div>
+
+          <!-- Exact corner positions, % of the canvas from its top-left. -->
+          <div class="corner-grid">
+            {#each CORNER_FIELDS as c}
+              <div class="corner-cell">
+                <span class="corner-name">{c.label}</span>
+                <input type="number" step="0.1" aria-label="{c.label} X %" title="{c.label}: % across the canvas"
+                  value={cornerPercent(layer.corners[c.key].x)}
+                  onchange={(e) => setCornerValue(layer.id, layer.corners, c.key, 'x', (e.target as HTMLInputElement).value)} />
+                <input type="number" step="0.1" aria-label="{c.label} Y %" title="{c.label}: % down the canvas"
+                  value={cornerPercent(1 - layer.corners[c.key].y)}
+                  onchange={(e) => setCornerValue(layer.id, layer.corners, c.key, 'y', (e.target as HTMLInputElement).value)} />
+              </div>
+            {/each}
+          </div>
+          <div class="property-row corner-actions">
+            <button class="warp-mode-btn" title="Copy this layer's four corners" onclick={() => (copiedCorners = structuredClone(layer.corners))}>Copy corners</button>
+            <button class="warp-mode-btn" disabled={!copiedCorners} title="Put the copied corners on this layer" onclick={() => copiedCorners && project.setCorners(layer.id, structuredClone(copiedCorners))}>Paste corners</button>
+            <button class="warp-mode-btn" class:active={$mappingSolo === layer.id}
+              title="Show only this layer on the outputs while you line it up (not saved)"
+              onclick={() => toggleMappingSolo(layer.id)}>Solo</button>
+          </div>
+        {/if}
 
         <!-- Mesh Grid Size (only show when in mesh mode) -->
         {#if layer.warpMode === 'mesh' && layer.meshGrid}
@@ -5906,4 +5972,9 @@
   .media-properties .vt-time { font-size: var(--ga-text-meta, 11px); font-variant-numeric: tabular-nums; margin-left: auto; }
   .media-properties .vt-audio-num { color: var(--ga-ink-1, #9aa0ac); }
   .media-properties button:focus-visible, .media-properties select:focus-visible { outline: 2px solid var(--ga-focus, var(--ga-blue-300)); outline-offset: 2px; }
+  .corner-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; margin: 4px 0 6px; }
+  .corner-cell { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+  .corner-name { grid-column: 1 / -1; font-size: 11px; opacity: 0.7; }
+  .corner-cell input { width: 100%; min-width: 0; }
+  .corner-actions { gap: 6px; flex-wrap: wrap; }
 </style>

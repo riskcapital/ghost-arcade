@@ -5788,6 +5788,8 @@ export interface MapSurfaceGeometry {
   flipV: boolean;
   warpMode: WarpMode;
   corners: WarpCorners;
+  /** The corners pin with a homography (Perspective). Absent: bilinear. */
+  cornerPerspective?: boolean;
   meshGrid: MeshWarpGrid | null;
   mask: MaskConfig | null;
   /** Absent in surfaces saved before painted masks. */

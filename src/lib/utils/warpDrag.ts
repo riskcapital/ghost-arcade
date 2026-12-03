@@ -131,8 +131,8 @@ export function dragCanvasPoint(start: Point2D, travel: Point2D): Point2D {
  * with the pointer however the layer is warped, and stays on the layer.
  * Null when the quad is folded flat there.
  */
-export function dragQuadPoint(corners: WarpCorners, startUv: Point2D, travel: Point2D): Point2D | null {
-  const local = quadInverse(corners, add(quadPoint(corners, startUv.x, startUv.y), travel));
+export function dragQuadPoint(corners: WarpCorners, startUv: Point2D, travel: Point2D, perspective = false): Point2D | null {
+  const local = quadInverse(corners, add(quadPoint(corners, startUv.x, startUv.y, perspective), travel), undefined, perspective);
   return local ? { x: clamp01(local.x), y: clamp01(local.y) } : null;
 }
 

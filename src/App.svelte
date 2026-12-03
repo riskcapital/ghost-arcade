@@ -592,6 +592,7 @@
   import { arrowDirection, classifyKeyTarget, planMappingArrowKey } from './lib/utils/mappingNudge';
   import { advanceDragTravel, beginDragTravel, dragTravelNormalized, type DragTravel } from './lib/utils/mappingSnap';
   import { dragCanvasPoint, dragQuadPoint, moveBezierAnchor, moveBezierHandle } from './lib/utils/warpDrag';
+  import { layerUsesPerspective } from './lib/utils/layerQuad';
   import { guardAltRelease, noteAltArrow } from './lib/utils/altArrowGuard';
   import { paintMaskLayerId } from './lib/stores/paintMaskTool';
   import PaintMaskOverlay from './lib/components/PaintMaskOverlay.svelte';
@@ -3257,7 +3258,7 @@
     const travel = pointTravelTo(e);
     const corners = $selectedLayer.corners;
     const next = corners
-      ? dragQuadPoint(corners, shapeControlDragStart, travel)
+      ? dragQuadPoint(corners, shapeControlDragStart, travel, layerUsesPerspective($selectedLayer))
       : dragCanvasPoint(shapeControlDragStart, travel);
     if (next) project.setShapeControlPoint($selectedLayer.id, draggingShapeControlPointIndex, next);
   }
@@ -3335,7 +3336,7 @@
   // Viewport pan/zoom handlers
   /** Zoom the mapping canvas by `factor`, keeping the point (x, y) of the viewport still. */
   function zoomViewportAt(factor: number, x: number, y: number) {
-    const newZoom = Math.max(0.1, Math.min(5, viewportZoom * factor));
+    const newZoom = Math.max(0.1, Math.min(16, viewportZoom * factor));
     const zoomRatio = newZoom / viewportZoom;
     viewportPanX = x - (x - viewportPanX) * zoomRatio;
     viewportPanY = y - (y - viewportPanY) * zoomRatio;
