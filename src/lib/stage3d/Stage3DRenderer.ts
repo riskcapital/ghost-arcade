@@ -1110,6 +1110,7 @@ export class Stage3DRenderer {
       // scene map. Material envMapIntensity alone does not dim this studio
       // fill. Let Room controls lift it, with a dark show-ready baseline.
       this.scene.environmentIntensity = 0.035 * lighting.roomIntensity * (1 - roomDark);
+      this.roomEnvIntensity = this.scene.environmentIntensity;
       for (let i = 0; i < this.venueLights.length; i++) {
         // Lights scale by roomIntensity only — exposure is applied
         // downstream via toneMappingExposure so the metals + IBL
@@ -1511,6 +1512,7 @@ export class Stage3DRenderer {
       for (const e of this.ledEntries) e.ambientLight.intensity = 0;
     }
     this.frameTick++;
+    this.updateScreenReflections(renderer, lightInfluence);
 
     this.drawFrame(renderer, width, height);
 
@@ -1717,6 +1719,8 @@ export class Stage3DRenderer {
     this.atmosphereRig = null;
     this.fallbackTexture.dispose();
     this.envTexture?.dispose();
+    this.screenEnvTarget?.dispose();
+    this.screenEnvTarget = null;
     this.pmrem?.dispose();
     this.composer?.dispose?.();
     this.bloomPass?.dispose?.();
@@ -2657,6 +2661,65 @@ export class Stage3DRenderer {
       cabinet.raycast = () => {};
       entry.group.add(cabinet);
       entry.cabinet = cabinet;
+    }
+  }
+
+  // ── Screen reflections ────────────────────────────────────────────────
+  // Trusses, decks, speakers and metal catch the LED walls: a small cube
+  // map of just the screens, seen from the front of house, redrawn 10 times
+  // a second and used as the scene's environment. Glossy surfaces show the
+  // picture's colours moving across them; rough ones take a soft tint.
+  private roomEnvIntensity = 0.035;
+  private screenEnvTarget: THREE.WebGLCubeRenderTarget | null = null;
+  private screenEnvCamera: THREE.CubeCamera | null = null;
+  private screenEnvFailed = false;
+  private readonly screenEnvBackground = new THREE.Color();
+  private static readonly SCREEN_LAYER = 5;
+
+  private updateScreenReflections(renderer: THREE.WebGLRenderer, lightInfluence: number): void {
+    const wanted = this.ledEntries.length > 0 && lightInfluence > 0.001 && !this.screenEnvFailed && !!this.envTexture;
+    if (!wanted) {
+      if (this.envTexture && this.scene.environment !== this.envTexture) this.scene.environment = this.envTexture;
+      return;
+    }
+    try {
+      if (!this.screenEnvTarget) {
+        this.screenEnvTarget = new THREE.WebGLCubeRenderTarget(96, { type: THREE.HalfFloatType, generateMipmaps: false });
+        this.screenEnvCamera = new THREE.CubeCamera(0.5, 400, this.screenEnvTarget);
+        for (const child of this.screenEnvCamera.children) child.layers.set(Stage3DRenderer.SCREEN_LAYER);
+        this.scene.add(this.screenEnvCamera);
+      }
+      const wall = this.venueBuild?.ledWall;
+      // Front of house, at head height: where the audience sees the stage from.
+      this.screenEnvCamera!.position.set(wall?.centerX ?? 0, 3, (wall?.centerZ ?? -14) + 22);
+      if (this.frameTick % 6 === 0) {
+        for (const entry of this.ledEntries) {
+          if (entry.group.userData.screenLayerTagged) continue;
+          entry.group.traverse((o) => o.layers.enable(Stage3DRenderer.SCREEN_LAYER));
+          entry.group.userData.screenLayerTagged = true;
+        }
+        const background = this.scene.background;
+        const fog = this.scene.fog;
+        this.scene.fog = null;
+        // Room fill as a flat grey around the screens, scaled so the room's
+        // share of the environment matches the studio map it replaces.
+        const total = this.roomEnvIntensity + 0.45 * lightInfluence;
+        const fill = total > 0 ? (0.6 * this.roomEnvIntensity) / total : 0;
+        this.screenEnvBackground.setRGB(fill, fill, fill);
+        this.scene.background = this.screenEnvBackground;
+        this.screenEnvCamera!.update(renderer, this.scene);
+        this.scene.background = background;
+        this.scene.fog = fog;
+        this.screenEnvTarget.texture.needsPMREMUpdate = true;
+      }
+      this.scene.environment = this.screenEnvTarget.texture;
+      // The room's own fill stays (the venue background in the cube) and the
+      // screens add their light, both under the Screen glow slider.
+      this.scene.environmentIntensity = this.roomEnvIntensity + 0.45 * lightInfluence;
+    } catch (err) {
+      this.screenEnvFailed = true;
+      if (this.envTexture) this.scene.environment = this.envTexture;
+      console.warn('[Stage3D] screen reflections disabled:', err);
     }
   }
 
