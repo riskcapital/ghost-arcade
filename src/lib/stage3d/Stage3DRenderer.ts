@@ -41,6 +41,10 @@ interface LedEntry {
   layer: Layer;
   group: THREE.Group;
   surface: THREE.Mesh;
+  /** The touring cabinet behind a flat or curved screen (frameDepth), and the
+   *  shape it and the surface were last built for. */
+  cabinet?: THREE.Mesh;
+  bodyKey?: string;
   material: THREE.ShaderMaterial;
   defaultPosition: [number, number, number];
   defaultRotation: [number, number, number];
@@ -598,6 +602,12 @@ function textureForLayer(layer: Layer | undefined, masterTexture: THREE.Texture 
   // so screens are never blank just because the layer has no VJ
   // binding. The user can override per-screen later via Source picker.
   return direct ?? masterTexture;
+}
+
+let sharedCabinetMaterial: THREE.MeshStandardMaterial | null = null;
+/** Powder-coated black aluminium, as LED touring cabinets are. */
+function cabinetMaterial(): THREE.MeshStandardMaterial {
+  return (sharedCabinetMaterial ??= new THREE.MeshStandardMaterial({ color: 0x0d0f12, roughness: 0.55, metalness: 0.6 }));
 }
 
 /** Width / height of a texture's picture, or null while it has none. */
@@ -1294,6 +1304,7 @@ export class Stage3DRenderer {
       u.uHasTexture.value = texture ? 1 : 0;
       u.uUnifiedCrop.value = useUnifiedCrop ? 1 : 0;
       const finish = override.finish ?? 'led';
+      if (!entry.dome && !entry.surface.userData.shaped) this.applyScreenBody(entry, override.curvature ?? 0, override.frameDepth ?? (finish === 'led' ? 0.12 : 0));
       const base = override.brightness ?? 1.0;
       const screenBoost = lighting.screenBoost;
       // Stage-FX modulation: if this screen is bound to a Surface slice
@@ -2478,7 +2489,7 @@ export class Stage3DRenderer {
         geometry.computeVertexNormals();
       }
       const surface = new THREE.Mesh(geometry, material);
-      surface.userData = { layerId: layer.id };
+      surface.userData = { layerId: layer.id, shaped: !!shape };
       group.add(surface);
 
       this.scene.add(group);
@@ -2529,6 +2540,50 @@ export class Stage3DRenderer {
     }
     console.log(`[Stage3D] Built ${this.ledEntries.length} LED screen(s) from project layers`);
     this.applySelection(get(selectedStage3DNodeId));
+  }
+
+  /**
+   * A screen's physical body: the panel bent to `curvature` (radius in
+   * metres; positive bows toward the audience, negative wraps around it,
+   * 0 flat) and a dark touring cabinet `frameDepth` deep behind it, following
+   * the same curve. Rebuilt only when either changes.
+   */
+  private applyScreenBody(entry: LedEntry, curvature: number, frameDepth: number): void {
+    const w = entry.defaultWidth, h = entry.defaultHeight;
+    const radius = Math.abs(curvature) < 0.01 ? 0 : Math.sign(curvature) * Math.max(Math.abs(curvature), w / Math.PI);
+    const depth = Math.max(0, Math.min(1.5, frameDepth));
+    const key = `${w}|${h}|${radius.toFixed(3)}|${depth.toFixed(3)}`;
+    if (entry.bodyKey === key) return;
+    entry.bodyKey = key;
+    const cols = radius ? 48 : 1;
+    const bend = (geo: THREE.BufferGeometry, inset: number) => {
+      if (!radius) return geo;
+      const p = geo.attributes.position;
+      const r = Math.abs(radius) + inset;
+      for (let i = 0; i < p.count; i++) {
+        const x = p.getX(i), z = p.getZ(i);
+        const a = x / Math.abs(radius);
+        // Bow: edges fall back from the audience (convex) or come forward (concave).
+        p.setXYZ(i, Math.sin(a) * (r - z * 0), p.getY(i), z + Math.sign(radius) * -(r - Math.cos(a) * r));
+      }
+      p.needsUpdate = true;
+      geo.computeVertexNormals();
+      return geo;
+    };
+    const old = entry.surface.geometry;
+    entry.surface.geometry = bend(new THREE.PlaneGeometry(w, h, cols, 1), 0);
+    old.dispose();
+    if (entry.cabinet) { entry.group.remove(entry.cabinet); entry.cabinet.geometry.dispose(); entry.cabinet = undefined; }
+    if (depth > 0.001) {
+      // Slim black frame proud of the panel by a few millimetres, the cabinet body behind.
+      const box = new THREE.BoxGeometry(w + 0.04, h + 0.04, depth, cols, 1, 1).translate(0, 0, -depth / 2 - 0.004);
+      const cabinet = new THREE.Mesh(bend(box, 0), cabinetMaterial());
+      cabinet.castShadow = true;
+      cabinet.receiveShadow = true;
+      cabinet.raycast = () => {};
+      entry.group.add(cabinet);
+      entry.cabinet = cabinet;
+    }
   }
 
   /** Lazily build the shared downsample apparatus. One scene + ortho
