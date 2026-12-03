@@ -53,12 +53,18 @@
     // Open on the project's scene, and hand every edit (calibration
     // included) back to the editor, which saves it with the project.
     stopSceneSync = startProjectionSimSceneSync('popout');
-    startAudioBroadcastReceiver({ onFrame: (frame) => audioStore.injectBroadcastedFrame(frame) });
-    startModulationBroadcastReceiver();
+    // Audio and modulation only feed the editor canvas; with the native
+    // mirror there is none here, and the 60 Hz audio stream cost the editor
+    // a structured clone per frame for nothing.
+    if (!useNativeMirror) {
+      startAudioBroadcastReceiver({ onFrame: (frame) => audioStore.injectBroadcastedFrame(frame) });
+      startModulationBroadcastReceiver();
+    }
     initLicense().catch((e) => console.warn('[ProjectionSimWindow] License init:', e));
 
     if (useNativeMirror) {
       mirror = acquireNativeCompositeMirror({ maxDim: 1280, fps: 30 });
+      document.addEventListener('visibilitychange', followVisibility);
     }
     refreshSourceCanvas();
     requestAnimationFrame(refreshSourceCanvas);
@@ -66,7 +72,15 @@
     window.addEventListener('beforeunload', notifyClosing);
   });
 
+  /** Minimised or hidden: stop pulling frames from the core until it is seen again. */
+  function followVisibility() {
+    if (!useNativeMirror) return;
+    if (document.hidden && mirror) { mirror.release(); mirror = null; }
+    else if (!document.hidden && !mirror) { mirror = acquireNativeCompositeMirror({ maxDim: 1280, fps: 30 }); refreshSourceCanvas(); }
+  }
+
   onDestroy(() => {
+    document.removeEventListener('visibilitychange', followVisibility);
     stopSceneSync?.();
     stopSceneSync = null;
     mirror?.release();
