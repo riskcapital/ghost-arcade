@@ -7,6 +7,7 @@ import { effectParamLabels } from '../effects/effectUX';
 import { getShaderDef } from '../renderer/gpuShaderCatalog';
 import { SPLAT_AUTOMATABLE_PARAMS } from '../splat/splatParamSchema';
 import { readTextParam, TEXT_AUTOMATABLE_PARAMS } from '../text/textParamSchema';
+import { SVG_AUTOMATABLE_PARAMS } from '../svg/svgParamSchema';
 import { MODEL3D_AUTOMATABLE_PARAMS } from '../model3d/model3dParamSchema';
 import { BLEND_MODE_ORDER } from '../types';
 import { CORNER_KEYS, MESH_DISCOVERY_MAX_POINTS, blendIndex, type ParamKind } from './layerParamKeys';
@@ -120,6 +121,23 @@ export function discoverKeyframeableParams(layer: Layer): KeyframeableParam[] {
         step: def.step,
         defaultValue: value ?? def.fallback,
         group: `Text · ${def.group}`,
+      });
+    }
+  }
+
+  if (layer.type === 'svg' && layer.svgContent) {
+    const content = layer.svgContent as unknown as Record<string, unknown>;
+    for (const def of SVG_AUTOMATABLE_PARAMS) {
+      const value = content[def.key];
+      params.push({
+        key: `svg:${def.key}`,
+        label: def.label,
+        type: 'number',
+        min: def.min,
+        max: def.max,
+        step: def.step,
+        defaultValue: typeof value === 'number' && Number.isFinite(value) ? value : def.fallback,
+        group: `SVG · ${def.group}`,
       });
     }
   }

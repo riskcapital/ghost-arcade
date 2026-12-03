@@ -8,6 +8,7 @@
  *   fx:<effectId>:<param>    a layer effect parameter (or `enabled`)
  *   edge:<effectId>:<path>   an edge effect field, `enabled` or a dot path
  *   text:<path>              a field of the text (TextContent dot path)
+ *   svg:<field>              a field of the SVG content
  *   splat:<path>             a field of the splat content
  *   model3d:<path>           a field of the 3D model content
  * Interactive scenes take the whole set through their own applier.
@@ -116,6 +117,8 @@ export function applyParamOverrides(target: Layer, overrides: ParamOverrideSet):
         ? { ...next.textContent, highlight: { ...DEFAULT_TEXT_HIGHLIGHT } }
         : next.textContent;
       next.textContent = setDotPathClone(base, path, value) as typeof next.textContent;
+    } else if (key.startsWith('svg:') && next.svgContent) {
+      next.svgContent = { ...next.svgContent, [key.slice('svg:'.length)]: value } as typeof next.svgContent;
     } else if (key.startsWith('splat:') && next.splatContent) {
       next.splatContent = setDotPathClone(next.splatContent, key.slice('splat:'.length), value);
     } else if (key.startsWith('model3d:') && next.model3dContent) {
