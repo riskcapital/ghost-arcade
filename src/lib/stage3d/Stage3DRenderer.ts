@@ -1747,7 +1747,13 @@ export class Stage3DRenderer {
     gl.colorMask(true, true, true, true);
   }
 
+  private shadowFrame = 0;
   private renderScene(renderer: THREE.WebGLRenderer, width: number, height: number): void {
+    // Shadows at 10 Hz on a 60 fps view: the scenery is static, so drawing
+    // every shadow-casting mesh again each frame mostly redrew the same map.
+    // Edits and moving fixtures still show within a tenth of a second.
+    renderer.shadowMap.autoUpdate = false;
+    if (this.shadowFrame++ % 6 === 0) renderer.shadowMap.needsUpdate = true;
     const bloomActive = (this.bloomPass?.strength ?? 0) > 0.001;
     if (this.bloomPass) this.bloomPass.enabled = bloomActive;
     const useComposer = !!this.composer && !this.composerFailed;

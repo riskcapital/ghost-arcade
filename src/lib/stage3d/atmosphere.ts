@@ -227,10 +227,10 @@ const LASER_FRAG = `
 `;
 
 /** A laser's colour: the palette's hue at full saturation (lasers are single wavelengths). */
-function laserHue(c: THREE.Color): THREE.Color {
-  const hsl = { h: 0, s: 0, l: 0 };
-  c.getHSL(hsl);
-  return new THREE.Color().setHSL(hsl.h, 1, 0.5);
+const laserHsl = { h: 0, s: 0, l: 0 };
+function laserHue(c: THREE.Color, out = new THREE.Color()): THREE.Color {
+  c.getHSL(laserHsl);
+  return out.setHSL(laserHsl.h, 1, 0.5);
 }
 
 let laserSourceTex: THREE.Texture | null = null;
@@ -393,7 +393,18 @@ export class AtmosphereRig {
     }
   }
 
+  /** paletteFor, built again only when its inputs change (it ran every frame, allocating each time). */
+  private paletteCache = new Map<string, { key: string; colors: THREE.Color[] }>();
   private paletteFor(kind: 'beam' | 'laser'): THREE.Color[] {
+    const key = `${kind === 'beam' ? this.flags.beamPalette : this.flags.laserPalette}|${kind === 'beam' ? this.flags.beamColor : this.flags.laserColor}|${this.palette.map((c) => c.getHex()).join(',')}`;
+    const hit = this.paletteCache.get(kind);
+    if (hit && hit.key === key) return hit.colors;
+    const colors = this.buildPalette(kind);
+    this.paletteCache.set(kind, { key, colors });
+    return colors;
+  }
+
+  private buildPalette(kind: 'beam' | 'laser'): THREE.Color[] {
     const palette = kind === 'beam' ? this.flags.beamPalette : this.flags.laserPalette;
     const custom = new THREE.Color(kind === 'beam' ? this.flags.beamColor : this.flags.laserColor);
     const wash = custom.clone().lerp(new THREE.Color(0xffffff), 0.35).multiplyScalar(0.45);
@@ -803,7 +814,7 @@ export class AtmosphereRig {
       l.mat.uniforms.uIntensity.value = level * (0.45 + 0.75 * hazeK);
       l.mat.uniforms.uHaze.value = hazeK;
       l.mat.uniforms.uTime.value = t;
-      l.colorTarget.copy(laserHue(laserPalette[(Math.round(l.slot * 4) % laserPalette.length) || 0] ?? laserPalette[1]));
+      laserHue(laserPalette[(Math.round(l.slot * 4) % laserPalette.length) || 0] ?? laserPalette[1], l.colorTarget);
       (l.mat.uniforms.uColor.value as THREE.Color).lerp(l.colorTarget, colorEase);
       const sm = l.source.material as THREE.SpriteMaterial;
       sm.color.copy(l.mat.uniforms.uColor.value as THREE.Color);
