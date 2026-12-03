@@ -217,10 +217,29 @@ const LED_FRAGMENT = `
       return baseColor * (0.85 + 0.15 * sin(uv.y * 220.0));
     }
     if (uEdgeEffect == 4) {
+      // LED diodes: a round emitter per pixel, RGB sub-pixels up close. As
+      // the cells shrink toward a screen pixel the pattern fades to the
+      // plain picture (a hard grid at that size is what made the moire).
       vec2 cells = vec2(uPanelSize.x * 60.0, uPanelSize.y * 60.0);
-      vec2 cellUv = fract(uv * cells);
-      vec2 d = min(cellUv, 1.0 - cellUv);
-      return baseColor * mix(0.35, 1.0, smoothstep(0.0, 0.08, min(d.x, d.y)));
+      vec2 p = uv * cells;
+      vec2 fw = fwidth(p);
+      float cellsPerPixel = max(fw.x, fw.y);
+      vec2 cellUv = fract(p);
+      float aa = max(cellsPerPixel, 0.02);
+      float r = length(cellUv - 0.5);
+      float lit = 1.0 - smoothstep(0.36 - aa, 0.36 + aa, r);
+      // Same average brightness as the plain picture (the emitter is ~41% of the cell).
+      vec3 diode = baseColor * (0.2 + 0.8 * lit) * 1.9;
+      float third = 1.0 / 3.0;
+      vec3 sub = vec3(
+        1.0 - smoothstep(third - aa, third + aa, cellUv.x),
+        smoothstep(third - aa, third + aa, cellUv.x) * (1.0 - smoothstep(2.0 * third - aa, 2.0 * third + aa, cellUv.x)),
+        smoothstep(2.0 * third - aa, 2.0 * third + aa, cellUv.x)
+      ) * 3.0;
+      float close = 1.0 - smoothstep(0.08, 0.2, cellsPerPixel);
+      diode *= mix(vec3(1.0), sub, close * 0.55);
+      float detail = 1.0 - smoothstep(0.3, 0.6, cellsPerPixel);
+      return mix(baseColor, diode, detail);
     }
     return baseColor;
   }
@@ -324,8 +343,25 @@ function buildShapeFromLayer(layer: Layer, width: number, height: number): THREE
   return shape;
 }
 
-function screenLayerPlacement(layer: Layer, wall: VenueBuild['ledWall']):
+/**
+ * The part of the venue's LED wall the project canvas covers: the canvas's
+ * own shape fitted inside the wall, standing on the wall's base. A 32:9
+ * two-Screen canvas fills the wall's width at half its height, so each
+ * Screen keeps its 16:9 shape instead of being squeezed to fit a 16:9 wall.
+ */
+export function canvasAreaOnWall(wall: Pick<VenueBuild['ledWall'], 'width' | 'height' | 'centerX' | 'centerY'>, canvasAspect: number):
+  { width: number; height: number; centerX: number; centerY: number } {
+  const aspect = Number.isFinite(canvasAspect) && canvasAspect > 0 ? canvasAspect : wall.width / wall.height;
+  const wallAspect = wall.width / Math.max(1e-6, wall.height);
+  const width = aspect >= wallAspect ? wall.width : wall.height * aspect;
+  const height = aspect >= wallAspect ? wall.width / aspect : wall.height;
+  const bottom = wall.centerY - wall.height / 2;
+  return { width, height, centerX: wall.centerX, centerY: bottom + height / 2 };
+}
+
+function screenLayerPlacement(layer: Layer, wallIn: VenueBuild['ledWall'], canvasAspect = 16 / 9):
   { position: [number, number, number]; width: number; height: number } | null {
+  const wall = { ...wallIn, ...canvasAreaOnWall(wallIn, canvasAspect) };
   const corners = (layer as any).corners as
     | { topLeft: { x: number; y: number }; topRight: { x: number; y: number }; bottomLeft: { x: number; y: number }; bottomRight: { x: number; y: number } }
     | undefined;
@@ -1019,7 +1055,7 @@ export class Stage3DRenderer {
 
     // Build LEDs from project.layers when the set changes.
     const screenLayers = sourceLayers.filter(l => l.type === 'screen' && l.visible !== false);
-    const ledSig = screenLayers.map(l => l.id).join('|');
+    const ledSig = `${this.canvasAspect.toFixed(4)}|${screenLayers.map(l => l.id).join('|')}`;
     if (ledSig !== this.currentLedSignature) {
       this.currentLedSignature = ledSig;
       this.rebuildLeds(screenLayers);
@@ -1419,6 +1455,11 @@ export class Stage3DRenderer {
       ) {
         try {
           this.downsampleMaterial.uniforms.uSrc.value = inputTex;
+          // A screen showing one slice lights the room with that slice's colour, not the whole picture's.
+          const crop = led.material.uniforms.uCropRegion?.value as THREE.Vector4 | undefined;
+          const cropped = (led.material.uniforms.uUnifiedCrop?.value ?? 0) > 0.5;
+          if (crop && cropped) this.downsampleMaterial.uniforms.uCrop.value.copy(crop);
+          else this.downsampleMaterial.uniforms.uCrop.value.set(0, 0, 1, 1);
           renderer.setRenderTarget(led.averageRT);
           renderer.render(this.downsampleScene, this.downsampleCamera);
           renderer.setRenderTarget(null);
@@ -2371,6 +2412,12 @@ export class Stage3DRenderer {
 
   // ── LED build ────────────────────────────────────────────────────────
 
+  /** The project canvas's width / height; Screens are laid out on the wall in that shape. */
+  private canvasAspect = 16 / 9;
+  setCanvasAspect(aspect: number): void {
+    if (Number.isFinite(aspect) && aspect > 0) this.canvasAspect = aspect;
+  }
+
   private rebuildLeds(screenLayers: Layer[]): void {
     for (const entry of this.ledEntries) {
       this.scene.remove(entry.group);
@@ -2477,7 +2524,7 @@ export class Stage3DRenderer {
         continue;
       }
 
-      const placement = screenLayerPlacement(layer, wall!);
+      const placement = screenLayerPlacement(layer, wall!, this.canvasAspect);
       if (!placement) continue;
 
       const group = new THREE.Group();
@@ -2621,13 +2668,18 @@ export class Stage3DRenderer {
     this.downsampleScene = new THREE.Scene();
     this.downsampleCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
     this.downsampleMaterial = new THREE.ShaderMaterial({
-      uniforms: { uSrc: { value: null as THREE.Texture | null } },
+      uniforms: {
+        uSrc: { value: null as THREE.Texture | null },
+        // The screen's own part of the picture (offset xy, scale zw), as its LED shader samples it.
+        uCrop: { value: new THREE.Vector4(0, 0, 1, 1) },
+      },
       vertexShader: `
         void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }
       `,
       fragmentShader: `
         precision highp float;
         uniform sampler2D uSrc;
+        uniform vec4 uCrop;
         void main() {
           // 8×8 grid sample = 64 reads. Good-enough average for a
           // light's colour; cheaper than a true mip-pyramid chain.
@@ -2635,7 +2687,7 @@ export class Stage3DRenderer {
           const float N = 8.0;
           for (float y = 0.0; y < N; y++) {
             for (float x = 0.0; x < N; x++) {
-              avg += texture2D(uSrc, vec2((x + 0.5) / N, (y + 0.5) / N)).rgb;
+              avg += texture2D(uSrc, uCrop.xy + uCrop.zw * vec2((x + 0.5) / N, (y + 0.5) / N)).rgb;
             }
           }
           gl_FragColor = vec4(avg / (N * N), 1.0);

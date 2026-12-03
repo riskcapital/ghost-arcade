@@ -502,6 +502,12 @@ if (isSimWindow) {
   } else if (!simTextureError) {
     simTextureError = 'sharedTexture is not available in this preload';
   }
+  // Let go of the texture before the page goes (reload, close), so the GPU
+  // process is not left holding a reference for a renderer that is gone.
+  window.addEventListener('pagehide', () => {
+    try { simTexture?.imported.release(); } catch { /* already gone */ }
+    simTexture = null;
+  });
   contextBridge.exposeInMainWorld('simSharedTexture', {
     available,
     error: () => simTextureError,

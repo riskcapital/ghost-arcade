@@ -3757,6 +3757,7 @@
             if (stage3DOutput) {
               if (!stage3DRenderer) stage3DRenderer = new Stage3DRenderer(glCanvas);
               stage3DRenderer.setPixelMapFixtures($project.pixelMap?.fixtures);
+              stage3DRenderer.setCanvasAspect(($project.width || 1920) / Math.max(1, $project.height || 1080));
               stage3DRenderer.render(
                 engine.getRenderer(),
                 get(stage3dScene),
