@@ -5988,22 +5988,17 @@
   .corner-cell { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
   .corner-name { font-size: var(--ga-text-meta, 11px); color: var(--ga-ink-1, #9aa0ac); }
   .corner-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
-  .corner-field {
-    display: flex; align-items: center; min-width: 0;
-    height: var(--ga-control-h, 26px);
-    border: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.12));
-    border-radius: var(--ga-r-hard, 5px);
-    background: var(--ga-field-bg, rgba(0, 0, 0, 0.35));
-    cursor: text;
+  /* The input is the field (the app theme draws every number box); the
+     X / Y letter sits inside its left edge. */
+  .corner-field { position: relative; display: block; min-width: 0; }
+  .corner-axis {
+    position: absolute; left: 7px; top: 50%; transform: translateY(-50%);
+    font-size: 10px; font-weight: 600; color: var(--ga-ink-2, #5e6571); pointer-events: none;
   }
-  .corner-field:focus-within { border-color: var(--ga-selection-line, var(--ga-blue-500)); }
-  .corner-axis { flex: none; padding: 0 2px 0 7px; font-size: 10px; font-weight: 600; color: var(--ga-ink-2, #5e6571); }
   .media-properties .corner-field input[type='number'], .media-properties .corner-field input {
-    flex: 1; width: 100%; min-width: 0; height: 100%;
-    border: none; border-radius: 0; background: transparent; outline: none; box-shadow: none;
-    padding: 0 7px 0 4px; text-align: right;
+    width: 100%; min-width: 0; height: var(--ga-control-h, 26px);
+    padding: 0 7px 0 20px; text-align: right;
     font-size: var(--ga-text-control, 12px); font-variant-numeric: tabular-nums;
-    color: var(--ga-ink-0, #eef0f4);
     appearance: textfield; -moz-appearance: textfield;
   }
   .corner-field input::-webkit-outer-spin-button,
