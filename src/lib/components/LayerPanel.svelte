@@ -2697,21 +2697,33 @@
             {#each CORNER_FIELDS as c}
               <div class="corner-cell">
                 <span class="corner-name">{c.label}</span>
-                <input type="number" step="0.1" aria-label="{c.label} X %" title="{c.label}: % across the canvas"
-                  value={cornerPercent(layer.corners[c.key].x)}
-                  onchange={(e) => setCornerValue(layer.id, layer.corners, c.key, 'x', (e.target as HTMLInputElement).value)} />
-                <input type="number" step="0.1" aria-label="{c.label} Y %" title="{c.label}: % down the canvas"
-                  value={cornerPercent(1 - layer.corners[c.key].y)}
-                  onchange={(e) => setCornerValue(layer.id, layer.corners, c.key, 'y', (e.target as HTMLInputElement).value)} />
+                <div class="corner-pair">
+                  <label class="corner-field" title="{c.label}: % across the canvas">
+                    <span class="corner-axis" aria-hidden="true">X</span>
+                    <input type="number" step="0.1" aria-label="{c.label} X %"
+                      value={cornerPercent(layer.corners[c.key].x)}
+                      onchange={(e) => setCornerValue(layer.id, layer.corners, c.key, 'x', (e.target as HTMLInputElement).value)} />
+                  </label>
+                  <label class="corner-field" title="{c.label}: % down the canvas">
+                    <span class="corner-axis" aria-hidden="true">Y</span>
+                    <input type="number" step="0.1" aria-label="{c.label} Y %"
+                      value={cornerPercent(1 - layer.corners[c.key].y)}
+                      onchange={(e) => setCornerValue(layer.id, layer.corners, c.key, 'y', (e.target as HTMLInputElement).value)} />
+                  </label>
+                </div>
               </div>
             {/each}
           </div>
-          <div class="property-row corner-actions">
-            <button class="warp-mode-btn" title="Copy this layer's four corners" onclick={() => (copiedCorners = structuredClone(layer.corners))}>Copy corners</button>
-            <button class="warp-mode-btn" disabled={!copiedCorners} title="Put the copied corners on this layer" onclick={() => copiedCorners && project.setCorners(layer.id, structuredClone(copiedCorners))}>Paste corners</button>
-            <button class="warp-mode-btn" class:active={$mappingSolo === layer.id}
-              title="Show only this layer on the outputs while you line it up (not saved)"
-              onclick={() => toggleMappingSolo(layer.id)}>Solo</button>
+          <div class="corner-actions">
+            <div class="warp-mode-buttons corner-clipboard">
+              <button class="warp-mode-btn" title="Copy this layer's four corners" onclick={() => (copiedCorners = structuredClone(layer.corners))}>Copy</button>
+              <button class="warp-mode-btn" disabled={!copiedCorners} title="Put the copied corners on this layer" onclick={() => copiedCorners && project.setCorners(layer.id, structuredClone(copiedCorners))}>Paste</button>
+            </div>
+            <div class="warp-mode-buttons corner-solo">
+              <button class="warp-mode-btn" class:active={$mappingSolo === layer.id}
+                title="Show only this layer on the outputs while you line it up (not saved)"
+                onclick={() => toggleMappingSolo(layer.id)}>Solo</button>
+            </div>
           </div>
         {/if}
 
@@ -5972,9 +5984,32 @@
   .media-properties .vt-time { font-size: var(--ga-text-meta, 11px); font-variant-numeric: tabular-nums; margin-left: auto; }
   .media-properties .vt-audio-num { color: var(--ga-ink-1, #9aa0ac); }
   .media-properties button:focus-visible, .media-properties select:focus-visible { outline: 2px solid var(--ga-focus, var(--ga-blue-300)); outline-offset: 2px; }
-  .corner-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; margin: 4px 0 6px; }
-  .corner-cell { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
-  .corner-name { grid-column: 1 / -1; font-size: 11px; opacity: 0.7; }
-  .corner-cell input { width: 100%; min-width: 0; }
-  .corner-actions { gap: 6px; flex-wrap: wrap; }
+  .corner-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; margin: 6px 0 8px; }
+  .corner-cell { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .corner-name { font-size: var(--ga-text-meta, 11px); color: var(--ga-ink-1, #9aa0ac); }
+  .corner-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+  .corner-field {
+    display: flex; align-items: center; min-width: 0;
+    height: var(--ga-control-h, 26px);
+    border: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.12));
+    border-radius: var(--ga-r-hard, 5px);
+    background: var(--ga-field-bg, rgba(0, 0, 0, 0.35));
+    cursor: text;
+  }
+  .corner-field:focus-within { border-color: var(--ga-selection-line, var(--ga-blue-500)); }
+  .corner-axis { flex: none; padding: 0 2px 0 7px; font-size: 10px; font-weight: 600; color: var(--ga-ink-2, #5e6571); }
+  .media-properties .corner-field input {
+    flex: 1; width: 100%; min-width: 0; height: 100%;
+    border: none; background: transparent; outline: none; box-shadow: none;
+    padding: 0 7px 0 4px; text-align: right;
+    font-size: var(--ga-text-control, 12px); font-variant-numeric: tabular-nums;
+    color: var(--ga-ink-0, #eef0f4);
+    appearance: textfield; -moz-appearance: textfield;
+  }
+  .corner-field input::-webkit-outer-spin-button,
+  .corner-field input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+  .corner-actions { display: flex; gap: 8px; margin-bottom: 6px; }
+  .corner-actions .warp-mode-buttons { flex: none; }
+  .corner-actions .corner-clipboard { flex: 1; }
+  .corner-actions .warp-mode-btn { white-space: nowrap; padding: 3px 12px; }
 </style>

@@ -9,6 +9,8 @@
   import SettingsToggle from '../SettingsToggle.svelte';
   import { isMac } from '$lib/bridge';
   import { settings, DEFAULT_LAYER_SHADERS, type AppSettings } from '../../../stores/settings';
+  import { mappingLoupeEnabled } from '../../../stores/mappingLoupe';
+  import { linkSharedCorners } from '../../../stores/mappingTools';
 
   const mod = isMac ? 'Cmd' : 'Ctrl';
 
@@ -67,6 +69,14 @@
       <option value="10px">10 pixels</option>
       <option value="free">Free (no snap)</option>
     </select>
+  </SettingsRow>
+  <SettingsRow title="Loupe while dragging" anchor="mapping-loupe"
+    hintText="Show a magnified circle of the output beside the pointer while you drag a corner or point. Also the Loupe button by the canvas zoom.">
+    <SettingsToggle ariaLabel="Loupe while dragging" checked={$mappingLoupeEnabled} onchange={(v) => mappingLoupeEnabled.set(v)} />
+  </SettingsRow>
+  <SettingsRow title="Linked corners" anchor="linked-corners"
+    hintText="Dragging a corner also moves other surfaces' corners on the same spot, so shared seams stay closed. Also the Linked button by the canvas zoom.">
+    <SettingsToggle ariaLabel="Linked corners" checked={$linkSharedCorners} onchange={(v) => linkSharedCorners.set(v)} />
   </SettingsRow>
 </SettingsCard>
 
