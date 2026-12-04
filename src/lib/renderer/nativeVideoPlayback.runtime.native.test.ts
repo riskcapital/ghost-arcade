@@ -116,8 +116,10 @@ nativeDescribe('native video startup and handoff', () => {
       await start(rpc);
       await arm(rpc, 'library:clip:g1');
       await rpc.commands([layer(), { type: 'set_media_source_playback', ...playback('clip'), paused: false }, bind('clip')]);
-      const before = await rpc.send('status');
-      expect(before.native_video_sessions.find((s: any) => s.source_id === 'clip')?.frames_presented).toBeGreaterThan(0);
+      // Playing from the warm session: its first frame is on screen. A slow
+      // (software) core may answer status before that frame, so wait for it.
+      const before = await waitUntil(() => rpc.send('status'), status => Number(status.native_video_sessions
+        .find((s: any) => s.source_id === 'clip')?.frames_presented) > 0, 'clip presents a frame');
       // The normal scene sync arrives after the urgent trigger, using an old
       // seek generation. It is a warm-up hint, never a transport command.
       const after = await rpc.send('prefetch_media', { ...playback('clip'), seek_generation: 0 });
