@@ -56,6 +56,7 @@
   import LooksIcon from './LooksIcon.svelte';
   import StageFxChaseControls from './StageFxChaseControls.svelte';
   import { isLookTarget } from '../looks/edgeLooks';
+  import { layerSides } from '../lines/linkedLines';
   import EffectParamRow from './EffectParamRow.svelte';
   import CubeLutControls from './CubeLutControls.svelte';
   import PluginIcon from './PluginIcon.svelte';
@@ -241,6 +242,14 @@
     ctxGroupSubmenu = false;
   }
   function closeContextMenu() { ctxMenu = null; ctxGroupSubmenu = false; }
+  // Layers whose mapped edges can become lines (not groups, masks or Lines).
+  function traceableIds(ids: string[]): string[] {
+    return ids.filter((id) => {
+      const l = $layers.find((x) => x.id === id);
+      return !!l && l.type !== 'lines' && l.type !== 'group' && l.type !== 'mask' && !!layerSides(l);
+    });
+  }
+  $: selectionTraceable = $selectedLayerIds.length > 1 ? traceableIds($selectedLayerIds) : [];
   let shapeWarpEditing = false;
   $: if (!$selectedLayer || !$selectedLayer.layerShape || !($selectedLayer.layerShape.type === 'circle' || $selectedLayer.layerShape.type === 'triangle')) {
     shapeWarpEditing = false;
@@ -1574,6 +1583,13 @@
       </div>
     {/if}
 
+    {#if selectionTraceable.length > 0}
+      <div class="multi-select-bar">
+        <span>{$selectedLayerIds.length} layers selected</span>
+        <button type="button" title="A new Lines layer with a line along every edge of the selected layers. The lines follow the layers when you re-pin them."
+          onclick={() => project.addLinesFromLayers(selectionTraceable, 'edges')}>Lines from edges</button>
+      </div>
+    {/if}
     <div class="layer-list">
     {#each $layers as layer, index (layer.id)}
       {@const isChild = !!layer.parentGroupId}
@@ -1843,6 +1859,16 @@
       {/if}
       {#if ctxLayer?.type === 'group'}
         <button class="ctx-item" onclick={() => { project.dissolveGroup(ctxId); closeContextMenu(); }}>Dissolve group</button>
+      {/if}
+      {#if traceableIds(snap.length > 1 ? snap : [ctxId]).length > 0}
+        {@const traceIds = traceableIds(snap.length > 1 ? snap : [ctxId])}
+        <div class="ctx-divider"></div>
+        <button class="ctx-item" onclick={() => { project.addLinesFromLayers(traceIds, 'edges'); closeContextMenu(); }}>
+          Lines from edges{traceIds.length > 1 ? ` (${traceIds.length} layers)` : ''}
+        </button>
+        <button class="ctx-item" onclick={() => { project.addLinesFromLayers(traceIds, 'outline'); closeContextMenu(); }}>
+          Lines from outlines{traceIds.length > 1 ? ` (${traceIds.length} layers)` : ''}
+        </button>
       {/if}
       <div class="ctx-divider"></div>
       <button class="ctx-item" onclick={() => { project.duplicateLayer(ctxId); closeContextMenu(); }}>Duplicate</button>
@@ -4408,6 +4434,27 @@
     position: fixed;
     inset: 0;
     z-index: 9998;
+  }
+  .multi-select-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 0 8px 6px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--ga-selection-line);
+    background: var(--ga-blue-a08);
+    font-size: 12px;
+  }
+  .multi-select-bar button {
+    padding: 4px 10px;
+    border-radius: 4px;
+    border: 1px solid var(--ga-selection-line);
+    background: var(--ga-selection-line);
+    color: #fff;
+    font-size: 12px;
+    cursor: pointer;
   }
   .layer-ctx-menu {
     position: fixed;

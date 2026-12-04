@@ -97,6 +97,7 @@ import { isIdentityMeshGrid, meshGridHasTangents, withMeshPointTangents } from '
 import { fittedMeshGrid, refitRestingMesh } from '../utils/meshShapeFit';
 import { createLineElement, createDefaultLinesContent, createDefaultDrawAnimation } from '../lines/types';
 import { nextLineZIndex, syncLineZIndex } from '../lines/geometry';
+import { traceLayers, type TraceMode } from '../lines/linkedLines';
 import { syncTrimmedVideoPlayback } from '../utils/videoTrimPlayback';
 import { recoverVJClipAssetRef } from '../storage/vjAssetPersistence';
 import { primaryForSelection, selectionForPrimary } from './layerSelection';
@@ -965,6 +966,39 @@ void main() {
         };
       });
       recordDiscreteAction();
+    },
+
+    /**
+     * A new Lines layer whose lines trace the given layers' edges (one line
+     * per side, or one closed outline each) and follow them when they are
+     * re-pinned. Layers with no outline (groups, masks, other Lines layers)
+     * are skipped. Returns how many lines it made; 0 adds nothing.
+     */
+    addLinesFromLayers(layerIds: string[], mode: TraceMode = 'edges'): number {
+      if (blockNativePendingLayerType('lines')) return 0;
+      let made = 0;
+      update((project) => {
+        const picked = project.layers.filter((l) => layerIds.includes(l.id)
+          && l.type !== 'lines' && l.type !== 'group' && l.type !== 'mask');
+        const id = generateUUID();
+        const layerName = `Lines ${project.layers.filter(l => l.type === 'lines').length + 1}`;
+        const newLayer = createLinesLayer(id, layerName);
+        const traced = traceLayers(picked, mode, newLayer.corners, true);
+        if (!traced.length) return project;
+        traced.forEach((el, i) => { el.zIndex = i; });
+        newLayer.linesContent = { ...(newLayer.linesContent ?? createDefaultLinesContent()), elements: traced, selectedElementId: traced[0].id };
+        made = traced.length;
+        return {
+          ...project,
+          layers: placeNewLayer(project.layers, newLayer, project.selectedLayerId),
+          selectedLayerId: id,
+        };
+      });
+      if (made) {
+        selectedLayerIdsState.set([get({ subscribe }).selectedLayerId!]);
+        recordDiscreteAction();
+      }
+      return made;
     },
 
     addSVGLayer(name?: string) {
