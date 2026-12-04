@@ -5998,9 +5998,9 @@
   }
   .corner-field:focus-within { border-color: var(--ga-selection-line, var(--ga-blue-500)); }
   .corner-axis { flex: none; padding: 0 2px 0 7px; font-size: 10px; font-weight: 600; color: var(--ga-ink-2, #5e6571); }
-  .media-properties .corner-field input {
+  .media-properties .corner-field input[type='number'], .media-properties .corner-field input {
     flex: 1; width: 100%; min-width: 0; height: 100%;
-    border: none; background: transparent; outline: none; box-shadow: none;
+    border: none; border-radius: 0; background: transparent; outline: none; box-shadow: none;
     padding: 0 7px 0 4px; text-align: right;
     font-size: var(--ga-text-control, 12px); font-variant-numeric: tabular-nums;
     color: var(--ga-ink-0, #eef0f4);
@@ -6012,4 +6012,5 @@
   .corner-actions .warp-mode-buttons { flex: none; }
   .corner-actions .corner-clipboard { flex: 1; }
   .corner-actions .warp-mode-btn { white-space: nowrap; padding: 3px 12px; }
+  .corner-actions .warp-mode-btn:disabled { opacity: 0.4; cursor: default; }
 </style>
