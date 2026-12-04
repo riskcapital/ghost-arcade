@@ -22,6 +22,7 @@ function identifiedEntries(raw: unknown): any[] {
     : [];
 }
 import { normalizeStoredSVGContent } from '../svg/svgContentDefaults';
+import { SVG_AUTOMATABLE_PARAM_MAP, svgParamValue } from '../svg/svgParamSchema';
 import { createLayer, createProject, createDefaultCorners, createLinesLayer, createSVGLayer, createColorLayer, createLightPaintingLayer, createAdvLightPaintingLayer, createTextLayer, createSplatLayer, createDefaultSVGContent, createDefaultCropRegion, createDefaultLayerShape, createDefaultVJModeState, createDefaultMappingCompositionState, createDefaultTimeline, generateUUID, createDefaultModel3DContent, createDefaultEdgeEffect, convertShapeToCustom, createGroupLayer, createDefaultPixelFXContent, createDefaultGPULayerContent } from '../types';
 import type { GroupConfig, Surface } from '../types';
 import { instantiateEdgeEffects } from './edgeEffectPresets';
@@ -3661,6 +3662,27 @@ void main() {
     /** Set or clear the Auto playhead config for a splat / point-cloud
      * parameter. The sidecar lives with splatContent so project saves
      * preserve automation without introducing a second state owner. */
+    setSvgParamAuto(layerId: string, paramKey: string, auto: AutoConfig | null) {
+      update((project) => ({
+        ...project,
+        layers: project.layers.map((l) => {
+          if (l.id !== layerId || !l.svgContent) return l;
+          const nextAuto = { ...(l.svgContent.paramAuto ?? {}) };
+          if (auto === null) delete nextAuto[paramKey];
+          else nextAuto[paramKey] = auto;
+          const { paramAuto: _drop, ...rest } = l.svgContent;
+          return {
+            ...l,
+            svgContent: Object.keys(nextAuto).length > 0 ? { ...rest, paramAuto: nextAuto } : rest,
+          };
+        }),
+      }));
+      scheduleHistorySnapshot(editKey('auto', `${layerId}:svg`, paramKey));
+    },
+
+    /** Set or clear the Auto playhead config for a splat / point-cloud
+     * parameter. The sidecar lives with splatContent so project saves
+     * preserve automation without introducing a second state owner. */
     setSplatParamAuto(layerId: string, paramKey: string, auto: AutoConfig | null) {
       update((project) => ({
         ...project,
@@ -5916,6 +5938,8 @@ void main() {
           // as an empty cell, not merely an unresolved asset.
           gpuLayerContent: (clip as any).gpuLayerContent,
           textContent: (clip as any).textContent,
+          // SVG clips carry their artwork inline in svgContent.
+          svgContent: clip.svgContent,
           // Preset clips fire a saved composition by id.
           presetId: (clip as any).presetId,
           shaderValueAuto: (clip as any).shaderValueAuto,
@@ -6758,6 +6782,7 @@ void main() {
               model3dContent: clipModel3dContent,
               gpuLayerContent: clip.gpuLayerContent,
               textContent: clip.textContent,
+              svgContent: clip.svgContent ? normalizeStoredSVGContent(clip.svgContent) : undefined,
               presetId: clip.presetId,
               shaderValueAuto: clip.shaderValueAuto,
               musicMotion: normalizeMusicMotion((clip as any).musicMotion),
@@ -7931,6 +7956,20 @@ registerMappingLayerCallbacks(
     const layer = p.layers[layerIndex];
     const value = (layer?.splatContent as unknown as Record<string, unknown> | undefined)?.[paramKey];
     return typeof value === 'number' ? value : undefined;
+  },
+  // svgUpdater: write released modulation values back into svg content.
+  (layerIndex: number, values: Record<string, number>) => {
+    const layer = get(project).layers[layerIndex];
+    if (!layer?.svgContent) return;
+    project.updateSVGContent(layer.id, values as Partial<SVGContent>);
+  },
+  // svgReader: capture the current SVG value as the modulation base, or the
+  // renderer's default when the field was never set.
+  (layerIndex: number, paramKey: string) => {
+    const layer = get(project).layers[layerIndex];
+    const param = SVG_AUTOMATABLE_PARAM_MAP.get(paramKey);
+    if (!layer?.svgContent || !param) return undefined;
+    return svgParamValue(layer.svgContent, param);
   },
 );
 

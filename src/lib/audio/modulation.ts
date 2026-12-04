@@ -52,6 +52,7 @@ interface ParsedModEntry {
   isEdgeEffect: boolean; // true for edge effects (`layer.edgeEffects.effects[]`)
   isGPU: boolean;        // true for GPU shader-layer params (`layer.gpuLayerContent.params[]`)
   isSplat: boolean;      // true for splat / point-cloud content params
+  isSvg?: boolean;       // true for SVG layer content params (`layer.svgContent`)
   effectId: string;      // '' for shader params
   paramName: string;     // for edge effects this is the nested path, e.g. 'stroke.width'
 }
@@ -162,6 +163,16 @@ export function modKeySplat(
   return `${layerIndex}:splat:${paramKey}`;
 }
 
+/** SVG layer content params (`layer.svgContent`). Mapping-only, like splat. */
+export function modKeySvg(
+  layerIndex: number,
+  paramKey: string,
+  target: ModTarget = 'mapping',
+): string {
+  if (target === 'mapping') return `map:${layerIndex}:svg:${paramKey}`;
+  return `${layerIndex}:svg:${paramKey}`;
+}
+
 export const MOD_KEY_XFADE_VALUE = 'xfade:value';
 
 // Pre-parsed cache rebuilt on store change — avoids per-frame string parsing
@@ -225,6 +236,15 @@ export function registerSplatParamRange(
   max: number,
 ) {
   paramRanges.set(`map:${layerIndex}:splat:${paramKey}`, { min, max });
+}
+
+export function registerSvgParamRange(
+  layerIndex: number,
+  paramKey: string,
+  min: number,
+  max: number,
+) {
+  paramRanges.set(`map:${layerIndex}:svg:${paramKey}`, { min, max });
 }
 
 /** Drop every GPU-range entry for a layer. Call when the layer's
@@ -595,6 +615,20 @@ function parseModKey(key: string, mod: ParamModulation): ParsedModEntry | null {
       effectId: '',
       paramName: parts.slice(cursor + 2).join(':'),
     });
+  } else if (parts[cursor + 1] === 'svg') {
+    return withKey({
+      mod,
+      bank,
+      target,
+      layerIndex,
+      isEffect: false,
+      isEdgeEffect: false,
+      isGPU: false,
+      isSplat: false,
+      isSvg: true,
+      effectId: '',
+      paramName: parts.slice(cursor + 2).join(':'),
+    });
   } else {
     return withKey({
       mod,
@@ -823,6 +857,27 @@ function createModulationStore() {
     getSplatParamModulation(layerIndex: number, paramKey: string): ParamModulation | undefined {
       const map = get({ subscribe });
       return map.get(modKeySplat(layerIndex, paramKey, 'mapping'));
+    },
+
+    /** Set modulation on an SVG layer content param. Mapping-only, like splat. */
+    setSvgParamModulation(layerIndex: number, paramKey: string, mod: ParamModulation) {
+      const stored: ParamModulation = { ...mod, target: 'mapping' };
+      update(map => {
+        const newMap = new Map(map);
+        const key = modKeySvg(layerIndex, paramKey, 'mapping');
+        noteAssignment(key, stored);
+        if (stored.source === 'manual') {
+          newMap.delete(key);
+        } else {
+          newMap.set(key, stored);
+        }
+        return newMap;
+      });
+    },
+
+    getSvgParamModulation(layerIndex: number, paramKey: string): ParamModulation | undefined {
+      const map = get({ subscribe });
+      return map.get(modKeySvg(layerIndex, paramKey, 'mapping'));
     },
 
     /** Set modulation on the global VJ A/B crossfader value (0..1).
@@ -1177,6 +1232,7 @@ class ModulationEngine {
     // updater call writes all modulated entries for the frame.
     const mappingGPUBatch = new Map<number, Record<string, number>>();
     const mappingSplatBatch = new Map<number, Record<string, number>>();
+    const mappingSvgBatch = new Map<number, Record<string, number>>();
 
     const entries = releaseQueue.length > 0 ? releaseQueue.concat(parsedCache) : parsedCache;
     releaseQueue = [];
@@ -1184,7 +1240,7 @@ class ModulationEngine {
       // Per-iteration shadowing of bank/layerIndex — clip-keyed
       // entries override these from the runtime deck search below.
       let { bank, layerIndex } = entry;
-      const { mod, isEffect, isEdgeEffect, isGPU, isSplat, effectId, paramName, special } = entry;
+      const { mod, isEffect, isEdgeEffect, isGPU, isSplat, isSvg, effectId, paramName, special } = entry;
 
       // Auto-source modulations are handled exclusively by autoEngine.ts
       // now — state lives on the layer / clip data itself. Legacy
@@ -1388,6 +1444,34 @@ class ModulationEngine {
         } else liveLayer(layerIndex, `splat:${paramName}`, modulatedSplat);
         if (release) forgetModCache(splatKey);
         else lastModulatedValues.set(splatKey, modulatedSplat);
+      } else if (isSvg) {
+        // SVG layer content param: same base capture and formula as splat,
+        // written as the live `svg:<field>` value the frame sync puts on.
+        const svgKey = entry.key;
+        const svgRange = paramRanges.get(`map:${layerIndex}:svg:${paramName}`);
+        const vMin = svgRange?.min ?? 0;
+        const vMax = svgRange?.max ?? 1;
+        let vBase = baseValues.get(svgKey);
+        if (vBase === undefined) {
+          if (release) continue;
+          const sourceValue = modulationHandlers.mappingSvgReader
+            ? modulationHandlers.mappingSvgReader(layerIndex, paramName)
+            : undefined;
+          if (typeof sourceValue !== 'number') continue;
+          vBase = sourceValue;
+          baseValues.set(svgKey, vBase);
+        }
+        const modulatedSvg = release ? vBase : computeModulatedValue(mod, unit, vBase, vMin, vMax);
+        if (release) {
+          let svgBatch = mappingSvgBatch.get(layerIndex);
+          if (!svgBatch) {
+            svgBatch = {};
+            mappingSvgBatch.set(layerIndex, svgBatch);
+          }
+          svgBatch[paramName] = modulatedSvg;
+        } else liveLayer(layerIndex, `svg:${paramName}`, modulatedSvg);
+        if (release) forgetModCache(svgKey);
+        else lastModulatedValues.set(svgKey, modulatedSvg);
       } else if (isEffect) {
         // Effect param modulation. Mapping mode + VJ mode share the same
         // math (capture base on first hit, signal-driven offset, clamp to
@@ -1590,6 +1674,12 @@ class ModulationEngine {
     if (modulationHandlers.mappingSplatUpdater) {
       for (const [layerIndex, values] of mappingSplatBatch) {
         modulationHandlers.mappingSplatUpdater(layerIndex, values);
+      }
+    }
+
+    if (modulationHandlers.mappingSvgUpdater) {
+      for (const [layerIndex, values] of mappingSvgBatch) {
+        modulationHandlers.mappingSvgUpdater(layerIndex, values);
       }
     }
   }

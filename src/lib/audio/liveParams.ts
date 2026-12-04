@@ -17,7 +17,7 @@
  *
  * Targets and their keys (the keyframe keys, see applyParamOverrides.ts):
  *   mapping layer, by layer id: shader:<input>, fx:<effectId>:<param>,
- *     edge:<effectId>:<path>, gpu:<param>, splat:<field>,
+ *     edge:<effectId>:<path>, gpu:<param>, splat:<field>, svg:<field>,
  *     interactive:<effectId>:<param>
  *   VJ deck row, by deck and row, for the clip it was worked out for:
  *     shader:<input>, fx:<effectId>:<param>, interactive:<effectId>:<param>

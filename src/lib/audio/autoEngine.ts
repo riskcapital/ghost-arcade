@@ -9,6 +9,8 @@
  * Auto settings live directly on the data being automated:
  *   - `layer.effects[i].paramAuto[paramName]` for mapping effects
  *   - `layer.source.shaderValueAuto[paramName]` for mapping shader params
+ *   - `layer.gpuLayerContent.paramAuto`, `layer.splatContent.paramAuto` and
+ *     `layer.svgContent.paramAuto` for GPU, splat and SVG layer params
  *   - `clip.shaderValueAuto[paramName]` for VJ clip shader params
  * If there's an AutoConfig on the thing, the engine animates it.
  *
@@ -219,6 +221,27 @@ function autoStep(now: number) {
       const value = autoValue(`${base}:${key}`, auto, clock, clipPosition,
         v => pauses.push(() => project.updateGPULayerParams(layer.id, { [paramKey]: v })));
       if (value !== null) emit(key, value);
+    }
+
+    // Splat and SVG content params — paramAuto sidecar on the content, the
+    // keyframe `splat:` / `svg:` keys.
+    for (const [paramKey, auto] of Object.entries(layer.splatContent?.paramAuto ?? {})) {
+      if (!auto) continue;
+      const key = `splat:${paramKey}`;
+      const value = autoValue(`${base}:${key}`, auto, clock, clipPosition,
+        v => pauses.push(() => project.updateSplatContent(layer.id, { [paramKey]: v })));
+      if (value === null) continue;
+      emit(key, value);
+      record(layer.id, key, paramKey, value);
+    }
+    for (const [paramKey, auto] of Object.entries(layer.svgContent?.paramAuto ?? {})) {
+      if (!auto) continue;
+      const key = `svg:${paramKey}`;
+      const value = autoValue(`${base}:${key}`, auto, clock, clipPosition,
+        v => pauses.push(() => project.updateSVGContent(layer.id, { [paramKey]: v })));
+      if (value === null) continue;
+      emit(key, value);
+      record(layer.id, key, paramKey, value);
     }
   };
   for (const layer of p.layers) {

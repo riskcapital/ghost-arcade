@@ -6,6 +6,7 @@
   import { keyframeTimeline } from '../stores/keyframeTimeline';
   import { SPLAT_AUTOMATABLE_PARAM_MAP } from '../splat/splatParamSchema';
   import { MODEL3D_AUTOMATABLE_PARAM_MAP } from '../model3d/model3dParamSchema';
+  import { SVG_AUTOMATABLE_PARAM_MAP } from '../svg/svgParamSchema';
   import type { Model3DContent, SplatContent, SVGContent } from '../types';
 
   export let containerWidth = 1920;
@@ -86,6 +87,9 @@
     } else if (layer.type === 'model3d') {
       const descriptor = MODEL3D_AUTOMATABLE_PARAM_MAP.get(key);
       if (descriptor) keyframeTimeline.autoRecord(layer.id, `model3d:${key}`, value, descriptor.label, 'number');
+    } else if (layer.type === 'svg') {
+      const descriptor = SVG_AUTOMATABLE_PARAM_MAP.get(key);
+      if (descriptor) keyframeTimeline.autoRecord(layer.id, `svg:${key}`, value, descriptor.label, 'number');
     }
   }
 
@@ -100,6 +104,7 @@
       if (updates.rotationZ !== undefined) svg.rotateZ = wrapDegrees(updates.rotationZ);
       if (updates.scaleUniform !== undefined) svg.contentScale = clampSvgScale(updates.scaleUniform);
       project.updateSVGContent(layer.id, svg);
+      for (const [key, value] of Object.entries(svg)) recordAutomatable(key, value);
       return;
     }
     if (layer.type === 'splat') {
