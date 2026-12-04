@@ -1,6 +1,7 @@
 <script lang="ts">
   import { getRawElectronApi } from '$lib/bridge';
   import MappingLoupe from './lib/components/MappingLoupe.svelte';
+  import AllOutlinesOverlay from './lib/components/AllOutlinesOverlay.svelte';
   import { mappingLoupeEnabled } from './lib/stores/mappingLoupe';
   import { mobileConnectionUrl, mobileControlAppLink, IPHONE_APP_STORE_URL } from './lib/remote/mobileConnectionUrl';
   import { onMount, onDestroy } from 'svelte';
@@ -592,7 +593,9 @@
   import { showToast } from './lib/stores/errorToast';
   import { sketchEditorTarget } from './lib/sketchEditor/sketchEditorStore';
   import { maskEditingLayerId } from './lib/stores/maskEditing';
-  import { clearMappingPointSelection, mappingPointSelection, selectMappingPoint } from './lib/stores/mappingPointSelection';
+  import { clearMappingPointSelection, mappingCornerGroup, mappingPointSelection, selectMappingPoint } from './lib/stores/mappingPointSelection';
+  import { linkSharedCorners, showAllOutlines, surfaceTestCards, toggleSurfaceTestCard } from './lib/stores/mappingTools';
+  import { followCornerMove, layersAtPoint } from './lib/utils/mappingSeams';
   import { arrowDirection, classifyKeyTarget, planMappingArrowKey } from './lib/utils/mappingNudge';
   import { advanceDragTravel, beginDragTravel, dragTravelNormalized, type DragTravel } from './lib/utils/mappingSnap';
   import { dragCanvasPoint, dragQuadPoint, moveBezierAnchor, moveBezierHandle } from './lib/utils/warpDrag';
@@ -3328,6 +3331,27 @@
     }
     e.preventDefault();
     noteAltArrow(e);
+    // A nudged corner takes its Shift-click group and, with linked corners
+    // on, the other surfaces' corners on the same spot along with it.
+    const sel = get(mappingPointSelection);
+    const followed = sel?.kind === 'corner' && layer && sel.layerId === layer.id
+      ? plan.patches.find((p) => p.layerId === layer.id && (p.patch as any).corners)
+      : null;
+    if (followed && sel?.kind === 'corner' && layer) {
+      const moving = new Set(get(selectedLayerIds));
+      const moves = followCornerMove(
+        proj.layers, layer.id, sel.corner, layer.corners, (followed.patch as any).corners,
+        get(mappingCornerGroup), get(linkSharedCorners), proj.width, proj.height, moving,
+      );
+      for (const { layerId, patch } of plan.patches) {
+        if (!moves.has(layerId)) project.updateLayer(layerId, patch);
+      }
+      for (const [layerId, corners] of moves) {
+        const patch = plan.patches.find((p) => p.layerId === layerId)?.patch ?? {};
+        project.updateLayer(layerId, { ...patch, corners });
+      }
+      return;
+    }
     // updateLayer schedules one history snapshot after the last press.
     for (const { layerId, patch } of plan.patches) project.updateLayer(layerId, patch);
   }
@@ -3520,6 +3544,28 @@
     '[role="checkbox"]',
     '[data-viewport-ui]',
   ].join(', ');
+
+  // Right-click on the canvas: the surfaces under the pointer, topmost
+  // first, to pick one hidden behind others or show a test card on it.
+  let layersHereMenu: { x: number; y: number; items: Array<{ id: string; name: string; locked: boolean }> } | null = null;
+
+  function handleViewportContextMenu(e: MouseEvent) {
+    if (e.defaultPrevented || linesDrawingMode !== 'none') return;
+    if (get(leftSidebarTab) === 'screens') return;
+    const target = e.target instanceof Element ? e.target : null;
+    if (target?.closest('.viewport-zoom, .handle, input, textarea, select, button')) return;
+    const at = viewportClientToCanvasCoords(e.clientX, e.clientY);
+    if (!pointIsInsideCanvas(at)) return;
+    const items = layersAtPoint(get(project).layers, at).map((l) => ({ id: l.id, name: l.name, locked: !!l.locked }));
+    if (items.length === 0) return;
+    e.preventDefault();
+    layersHereMenu = { x: e.clientX, y: e.clientY, items };
+  }
+
+  function pickLayerHere(id: string) {
+    project.selectLayer(id);
+    layersHereMenu = null;
+  }
 
   function viewportClientToCanvasCoords(clientX: number, clientY: number): Point2D {
     const rect = viewportEl.getBoundingClientRect();
@@ -8304,6 +8350,7 @@
         bind:this={viewportEl}
         onpointerdown={handleViewportPointerDown}
         onmousedown={handleViewportMouseDown}
+        oncontextmenu={handleViewportContextMenu}
         onmousemove={handleViewportMouseMove}
         onmouseup={handleViewportMouseUp}
         onmouseleave={(e) => { handleViewportMouseUp(e); handleViewportMouseLeave(); }}
@@ -8413,6 +8460,9 @@
         <!-- The canvas's own box, for the mapping loupe to find the point under the cursor. -->
         <div bind:this={loupeCanvasBox} class="loupe-canvas-box" style="position: absolute; pointer-events: none; left: {canvasOffsetX}px; top: {canvasOffsetY}px; width: {canvasWidth}px; height: {canvasHeight}px;"></div>
         <MappingLoupe canvasEl={loupeCanvasBox} />
+        {#if $leftSidebarTab !== 'screens'}
+          <AllOutlinesOverlay canvasX={canvasOffsetX} canvasY={canvasOffsetY} canvasWidth={canvasWidth} canvasHeight={canvasHeight} zoom={viewportZoom} />
+        {/if}
         <!-- A block's ⇄ Where: choosing its pieces on the canvas. -->
         <WherePickOverlay canvasX={canvasOffsetX} canvasY={canvasOffsetY} canvasWidth={canvasWidth} canvasHeight={canvasHeight} />
         <div class="chase-badges-offset" style="position: absolute; pointer-events: none; left: {canvasOffsetX}px; top: {canvasOffsetY}px;">
@@ -9072,6 +9122,17 @@
           <button class="viewport-zoom-fit" class:viewport-zoom-fit-active={$mappingLoupeEnabled}
             onclick={() => mappingLoupeEnabled.update((on) => !on)}
             title="Loupe: show a magnified circle of the output while you drag a point">Loupe</button>
+          <button class="viewport-zoom-fit" class:viewport-zoom-fit-active={$linkSharedCorners}
+            onclick={() => linkSharedCorners.update((on) => !on)}
+            title="Linked corners: dragging a corner also moves other surfaces' corners on the same spot, so shared seams stay closed">Linked</button>
+          <button class="viewport-zoom-fit" class:viewport-zoom-fit-active={$showAllOutlines}
+            onclick={() => showAllOutlines.update((on) => !on)}
+            title="Show every surface's outline and name. Right-click the canvas to pick a surface under the pointer">Outlines</button>
+          {#if $surfaceTestCards.size > 0}
+            <button class="viewport-zoom-fit viewport-zoom-fit-active"
+              onclick={() => surfaceTestCards.set(new Set())}
+              title="Turn every surface test card off">Cards off</button>
+          {/if}
         </div>
 
         <!-- Light Painting draw overlay (inside viewport for correct
@@ -9291,6 +9352,27 @@
     {#if showProjectPackage && isDesktopApp}
       <ProjectPackageModal projectPath={currentProjectPath} projectName={$project.name}
         exportProject={() => project.exportProjectJSONForSave()} onClose={() => showProjectPackage = false} />
+    {/if}
+
+    {#if layersHereMenu}
+      {@const _here = layersHereMenu}
+      <div class="display-menu-backdrop" onclick={() => (layersHereMenu = null)} oncontextmenu={(e) => { e.preventDefault(); layersHereMenu = null; }} role="presentation"></div>
+      <div class="display-menu layers-here-menu" style="left:{_here.x}px; top:{_here.y}px;" role="menu">
+        <div class="display-menu-title">Layers here</div>
+        {#each _here.items as item (item.id)}
+          <div class="layers-here-row">
+            <button class="display-menu-item" class:checked={$selectedLayer?.id === item.id} role="menuitem"
+              onclick={() => pickLayerHere(item.id)}>
+              <span class="display-menu-check">{$selectedLayer?.id === item.id ? '✓' : ''}</span>
+              <span class="layer-name" translate="no">{item.name}</span>
+              {#if item.locked}<span class="display-menu-dim">Locked</span>{/if}
+            </button>
+            <button class="layers-here-card" class:on={$surfaceTestCards.has(item.id)}
+              onclick={() => toggleSurfaceTestCard(item.id)}
+              title="Show a test card on this surface in the output, in place of its content">Test card</button>
+          </div>
+        {/each}
+      </div>
     {/if}
 
     <!-- Display picker for the output and the sims. At the top level so it
@@ -10484,6 +10566,34 @@
   }
 
   /* Display picker (right-click on the output buttons). */
+  .layers-here-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .layers-here-row .display-menu-item {
+    flex: 1;
+    min-width: 0;
+  }
+  .layers-here-card {
+    flex: none;
+    padding: 3px 8px;
+    border-radius: 4px;
+    border: 1px solid var(--ga-border, rgba(255, 255, 255, 0.14));
+    background: transparent;
+    color: inherit;
+    font-size: 11px;
+    opacity: 0.75;
+    cursor: pointer;
+  }
+  .layers-here-card:hover {
+    opacity: 1;
+  }
+  .layers-here-card.on {
+    opacity: 1;
+    border-color: var(--ga-selection-line, #4d9bff);
+    color: var(--ga-selection-line, #4d9bff);
+  }
   .display-menu-backdrop {
     position: fixed;
     inset: 0;

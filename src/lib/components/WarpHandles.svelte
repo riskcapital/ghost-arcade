@@ -23,7 +23,9 @@
   import { EDGE_CORNERS, dragEdge, dragPoint, rigidDragDelta, translateCorners, type PixelGrid, type WarpEdge } from '../utils/warpDrag';
   import { fineTuneNudgedPoint, warpDragStepPixels, type FineTuneArrow } from '../utils/warpNudge';
   import { scheduleHistorySnapshot } from '../stores/historyHooks';
-  import { clearMappingPointSelection, mappingPointSelection, selectMappingPoint } from '../stores/mappingPointSelection';
+  import { clearMappingPointSelection, mappingCornerGroup, mappingPointSelection, selectMappingPoint, toggleCornerInGroup } from '../stores/mappingPointSelection';
+  import { linkSharedCorners } from '../stores/mappingTools';
+  import { sharedCornerRefs, type CornerRef } from '../utils/mappingSeams';
   import { releaseFormControlFocus } from '../utils/formFocus';
   import { insetEdgeHandle } from '../utils/warpHandleLayout';
   import {
@@ -210,9 +212,10 @@
   }
 
   /** Start snapping the points this drag moves. */
-  function startSnap(points: Point2D[] | null) {
+  function startSnap(points: Point2D[] | null, alsoExcluded: Iterable<string> = []) {
     const all = get(layers);
     const excluded = snapExcludedLayerIds(all, $selectedLayer?.id, get(selectedLayerIds));
+    for (const id of alsoExcluded) excluded.add(id);
     snapOutlines = collectSnapOutlines(all, excluded);
     snapSession = points && points.length > 0 ? beginSnapSession(points, snapOutlines, snapConfig(), snapView()) : null;
     activeSnapHit = null;
@@ -282,7 +285,12 @@
     releaseFormControlFocus();
     dragging = 'corner';
     dragTarget = corner;
-    if ($selectedLayer) selectMappingPoint({ kind: 'corner', layerId: $selectedLayer.id, corner });
+    if ($selectedLayer) {
+      // Shift-click adds the corner to the group (or takes it out); the
+      // group then drags and nudges as one.
+      if (e.shiftKey) toggleCornerInGroup($selectedLayer.id, corner);
+      else selectMappingPoint({ kind: 'corner', layerId: $selectedLayer.id, corner });
+    }
     beginCornerDrag(corner, e.clientX, e.clientY);
     listenMouseDrag();
   }
@@ -293,8 +301,65 @@
   function beginCornerDrag(corner: keyof WarpCorners, clientX: number, clientY: number) {
     const start = $selectedLayer?.corners[corner];
     dragStartCorner = start ? { x: start.x, y: start.y } : null;
+    captureCornerGroup(corner);
     startTravel(clientX, clientY);
-    startSnap(dragStartCorner ? [dragStartCorner] : null);
+    startSnap(dragStartCorner ? [dragStartCorner] : null, seamPartners.map((p) => p.ref.layerId));
+  }
+
+  // A corner drag also moves the rest of the corner group (by the same
+  // amount) and, with linked corners on, every other surface's corner
+  // sitting on a moved corner (onto where that corner lands).
+  let groupStart: Array<{ corner: keyof WarpCorners; start: Point2D }> = [];
+  let seamPartners: Array<{ corner: keyof WarpCorners; ref: CornerRef }> = [];
+
+  function captureCornerGroup(corner: keyof WarpCorners) {
+    groupStart = [];
+    seamPartners = [];
+    const layer = $selectedLayer;
+    if (!layer) return;
+    const group = get(mappingCornerGroup);
+    if (group.includes(corner)) {
+      for (const other of group) {
+        if (other !== corner) groupStart.push({ corner: other, start: { ...layer.corners[other] } });
+      }
+    }
+    if (!get(linkSharedCorners)) return;
+    const proj = get(project);
+    const moving = new Set(get(selectedLayerIds));
+    moving.add(layer.id);
+    for (const c of [corner, ...groupStart.map((g) => g.corner)]) {
+      for (const ref of sharedCornerRefs(get(layers), layer.id, c, proj.width, proj.height, moving)) {
+        seamPartners.push({ corner: c, ref });
+      }
+    }
+  }
+
+  function clearCornerGroupDrag() {
+    groupStart = [];
+    seamPartners = [];
+  }
+
+  /** The selected layer's corner at `point`, its group moved with it, and
+   *  the shared corners following, written as one update. */
+  function setDraggedCorner(layer: Layer, corner: keyof WarpCorners, point: Point2D, start: Point2D) {
+    if (groupStart.length === 0 && seamPartners.length === 0) {
+      project.setCorner(layer.id, corner, point);
+      return;
+    }
+    const dx = point.x - start.x;
+    const dy = point.y - start.y;
+    const own: WarpCorners = { ...layer.corners, [corner]: point };
+    for (const g of groupStart) own[g.corner] = { x: g.start.x + dx, y: g.start.y + dy };
+    const updates = new Map<string, WarpCorners>([[layer.id, own]]);
+    const all = get(layers);
+    for (const { corner: c, ref } of seamPartners) {
+      const target = all.find((l) => l.id === ref.layerId);
+      if (!target) continue;
+      const next = updates.get(ref.layerId) ?? { ...target.corners };
+      next[ref.corner] = { ...own[c] };
+      updates.set(ref.layerId, next);
+    }
+    project.setCornersBatch(updates);
   }
 
   function beginMoveDrag(clientX: number, clientY: number) {
@@ -391,7 +456,7 @@
     if (dragging === 'corner' && dragTarget && dragStartCorner) {
       const { point, hit } = dragPoint(snapSession, dragStartCorner, travel.offset, travel.px, bypass, pixelGrid(), fine);
       activeSnapHit = hit;
-      project.setCorner($selectedLayer.id, dragTarget as keyof WarpCorners, point);
+      setDraggedCorner($selectedLayer, dragTarget as keyof WarpCorners, point, dragStartCorner);
     } else if (dragging === 'edge' && dragTarget && initialCorners) {
       const edge = dragTarget as WarpEdge;
       if (batchEdgeBounds && batchInitialCorners.size > 1) {
@@ -499,6 +564,7 @@
     batchScaleCenter = null;
     batchEdgeBounds = null;
     clearDragSnap();
+    clearCornerGroupDrag();
     batchInitialCorners.clear();
     window.removeEventListener('mousemove', handleMouseMove);
     window.removeEventListener('mouseup', handleMouseUp);
@@ -602,6 +668,7 @@
     dragStartPos = null;
     initialCorners = null;
     clearDragSnap();
+    clearCornerGroupDrag();
     batchScaleCenter = null;
     batchInitialCorners.clear();
     window.removeEventListener('touchmove', handleTouchMove);
@@ -841,7 +908,7 @@
         <div
           class="handle corner-handle"
           class:dragging={dragging === 'corner' && dragTarget === corner}
-          class:selected={selectedCorner === corner && dragging !== 'corner'}
+          class:selected={(selectedCorner === corner || $mappingCornerGroup.includes(corner as keyof WarpCorners)) && dragging !== 'corner'}
           class:locked={$selectedLayer.locked}
           style="left: {insetEdgeHandle(pos.x, containerWidth, 10)}px; top: {insetEdgeHandle(pos.y, containerHeight, 10)}px;"
           onmousedown={(e) => handleCornerMouseDown(corner as keyof WarpCorners, e)}

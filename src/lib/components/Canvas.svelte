@@ -2,6 +2,8 @@
   import { localServerFetch } from '../remote/remotePairing';
   import { onMount, onDestroy } from 'svelte';
   import { get } from 'svelte/store';
+  import { surfaceTestCards } from '../stores/mappingTools';
+  import { withSurfaceTestCards } from '../utils/surfaceTestCard';
   import { engineNowMs } from '../recording/renderClock';
   import { RenderEngine, loadImageTexture, createVideoTexture, getThreeJSIframeContext, createThreeJSIframeContext, disposeThreeJSIframeContext, getJSAnimationContext, createJSAnimationContext, disposeJSAnimationContext } from '../renderer/engine';
   import { project, layers, compositions } from '../stores/layers';
@@ -159,7 +161,9 @@
    *  clip transitions and composition crossfades (their progress), and this
    *  frame's Screen FX (stageFxFrame.ts). None of these rebuild the scene. */
   function nativeFrameLayers(list: Layer[]): Layer[] {
-    let out = applyCrossfadeFrame(withStudioVoices(list), vjClipLauncherNow());
+    // Surfaces with a test card on show the card in place of their content.
+    let out = withSurfaceTestCards(list, get(surfaceTestCards));
+    out = applyCrossfadeFrame(withStudioVoices(out), vjClipLauncherNow());
     out = applyClipFadeFrame(out, engineNowMs());
     out = applyCompositionFadeFrame(out, compositionTransition.current());
     return applyStageFxFrame(out, stageFxFrameValues);
@@ -2496,6 +2500,7 @@
       };
       stageFxNativeRaf = requestAnimationFrame(stageFxNativeTick);
       const nativeVjLayersUnsub = vjOutputLayers.subscribe(() => scheduleNativeLayersSync());
+      const nativeTestCardsUnsub = surfaceTestCards.subscribe(() => scheduleNativeLayersSync());
       const nativeVjStateUnsub = vjClipLauncher.subscribe(() => scheduleNativeLayersSync());
       // A moving fader goes to the core as values the frame sync sets on
       // every frame (setFrameLayers below). The scene is built again only when
@@ -2561,6 +2566,7 @@
         deferredVideoSources.clear();
         previousNativeProjectUnsub();
         nativeVjLayersUnsub();
+        nativeTestCardsUnsub();
         nativeVjStateUnsub();
         nativeCrossfaderUnsub();
         nativeClipTransitionsUnsub();
