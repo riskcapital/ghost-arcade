@@ -28,7 +28,18 @@ async function settledSliceState(c, id, attempts = 8) {
   return null;
 }
 
-/** Screens tab > + Add Screen > Send to: Physical display > the first display. Returns the Screen's name. */
+// The Screen inspector: Output, Geometry and Blend & Color tabs; each setting
+// is a `.row` with its caption in `.lbl`.
+const inspectorTab = async (c, name) => {
+  await c.clickElement(`[...document.querySelectorAll('.inspector [role="tab"]')].find(b=>b.textContent.trim()===${JSON.stringify(name)})`);
+  await sleep(300);
+};
+const inspectorRow = (caption) => `[...document.querySelectorAll('.inspector .row')].find(r=>r.querySelector('.lbl')?.textContent.trim()===${JSON.stringify(caption)})`;
+/** The Window row's Open / Close button (Output tab, Send to Display). */
+const windowButton = (text) => `[...(${inspectorRow('Window')})?.querySelectorAll('button') ?? []].find(b=>b.textContent.trim()===${JSON.stringify(text)}&&!b.disabled)`;
+const displaySelect = "document.querySelector('.inspector select[aria-label=\"Display\"]')";
+
+/** Screens tab > + Add screen > Send to: Display > the first display. Returns the Screen's name. */
 export async function addDisplayScreen(c) {
   await openTab(c, 'Screens');
   const before = await screenRows(c);
@@ -36,12 +47,19 @@ export async function addDisplayScreen(c) {
   await c.waitFor(`document.querySelectorAll('.screen-row').length>${before.length}`, 5000, 'new Screen row');
   const name = (await screenRows(c)).find((n) => !before.includes(n)) || (await screenRows(c)).at(-1);
   await selectScreen(c, name);
-  const target = await chooseField(c, 'Send to', 'Phy');
-  if (!/Physical/.test(String(target))) throw new Error(`Send to stayed on "${target}"`);
+  await inspectorTab(c, 'Output');
+  const sendTo = `[...document.querySelectorAll('.inspector [aria-label="Send to"] button')]`;
+  await c.clickElement(`${sendTo}.find(b=>b.textContent.trim()==='Display')`);
+  await c.waitFor(`!!${displaySelect}`, 5000, 'Display picker');
+  const target = await c.eval(`${sendTo}.find(b=>b.classList.contains('on'))?.textContent.trim() || ''`);
+  if (target !== 'Display') throw new Error(`Send to stayed on "${target}"`);
   const displays = await rpc(c, 'get_displays');
-  const label = String(displays[0]?.label || `Display ${displays[0]?.id}`);
-  const chosen = await chooseField(c, 'Display', label.slice(0, 4));
-  if (!chosen || /pick/.test(chosen)) throw new Error(`no display chosen (options start with "${label}", got "${chosen}")`);
+  // The first display's option: "Display 1 · …", or "This computer (covers
+  // the editor)" when it is the only one. Typed as a person would.
+  const option = String(await c.eval(`${displaySelect}.options[1]?.textContent.trim() || ''`));
+  if (!option) throw new Error('the Display picker lists no display');
+  const chosen = await typeAheadSelect(c, displaySelect, null, option.slice(0, 4));
+  if (!chosen || /pick/i.test(chosen)) throw new Error(`no display chosen (first option "${option}", got "${chosen}")`);
   return { name, display: displays[0], chosen };
 }
 
@@ -49,17 +67,18 @@ export async function addDisplayScreen(c) {
 export async function openScreen(c, name, known = []) {
   await openTab(c, 'Screens');
   await selectScreen(c, name);
+  await inspectorTab(c, 'Output');
   // A window that closed on its own (Esc) reaches the panel at its next
-  // two-second poll; until then the button still reads "Close on display".
-  await c.waitFor(`!!(${el.buttonStarting('Open on display')})`, 10000, '"Open on display"');
-  await c.clickElement(el.buttonStarting('Open on display'));
+  // two-second poll; until then the Window row still offers Close.
+  await c.waitFor(`!!(${windowButton('Open')})`, 10000, 'Window row "Open"');
+  await c.clickElement(windowButton('Open'));
   const deadline = Date.now() + 45000;
   let id = null;
   while (Date.now() < deadline && !id) {
     id = (await openIds(c)).find((entry) => !known.includes(entry)) || null;
     if (!id) await sleep(500);
   }
-  if (!id) throw new Error(`"${name}" did not open: ${await c.eval("document.querySelector('.screen-panel')?.innerText.match(/(unavailable|Could not|error)[^\\n]*/i)?.[0] || ''")}`);
+  if (!id) throw new Error(`"${name}" did not open: ${await c.eval("document.querySelector('.inspector')?.innerText.match(/(unavailable|Could not|error)[^\\n]*/i)?.[0] || ''")}`);
   const until = Date.now() + 60000;
   while (Date.now() < until) {
     const state = await sliceState(c, id);
@@ -72,7 +91,8 @@ export async function openScreen(c, name, known = []) {
 export async function closeScreen(c, name) {
   await openTab(c, 'Screens');
   await selectScreen(c, name);
-  if (await c.exists(el.buttonStarting('Close on display'))) await c.clickElement(el.buttonStarting('Close on display'));
+  await inspectorTab(c, 'Output');
+  if (await c.exists(windowButton('Close'))) await c.clickElement(windowButton('Close'));
   await sleep(800);
 }
 
@@ -231,6 +251,7 @@ export const stepCalibration = {
 
     await openTab(c, 'Screens');
     await selectScreen(c, a.name);
+    await inspectorTab(c, 'Geometry');
     const geometry = "[...document.querySelectorAll('.calibration label')].find(l=>l.textContent.trim().startsWith('Correct output geometry'))?.querySelector('input')";
     t.check('"Correct output geometry" ticks', await setCheckbox(c, geometry, true));
     const corners = [{ x: 0, y: 0 }, { x: 0.9, y: 0.1 }, { x: 1, y: 1 }, { x: 0.05, y: 0.95 }];
@@ -261,11 +282,13 @@ export const stepCalibration = {
     }
     await c.clickElement(el.buttonStarting('Reset projector corners'));
     await setCheckbox(c, geometry, false);
+    t.check('"Correct output geometry" unticks', !(await c.eval(`!!(${geometry})?.checked`)));
 
     // Paired overlap: two Screens, an angled band, fade weights that must add up.
     const second = await addDisplayScreen(c);
     const idB = await openScreen(c, second.name, [a.id]);
     await selectScreen(c, a.name);
+    await inspectorTab(c, 'Blend & Color');
     const overlap = "[...document.querySelectorAll('.calibration label')].find(l=>l.textContent.trim().startsWith('Angled two-projector overlap'))?.querySelector('input')";
     await setCheckbox(c, overlap, true);
     const band = { startTop: 0.46, startBottom: 0.40, endTop: 0.54, endBottom: 0.60 };
