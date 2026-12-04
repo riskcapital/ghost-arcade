@@ -89,6 +89,20 @@
     e.dataTransfer.effectAllowed = 'copy';
   }
 
+  // A press anywhere outside the gallery closes it. The buttons that open
+  // it toggle it themselves, so they are left to do that.
+  let galleryEl = $state<HTMLElement | null>(null);
+  $effect(() => {
+    const onDown = (e: PointerEvent) => {
+      const target = e.target as Element | null;
+      if (!galleryEl || !target || galleryEl.contains(target)) return;
+      if (target.closest('.btn-looks, .vj-looks-btn')) return;
+      onClose();
+    };
+    window.addEventListener('pointerdown', onDown, true);
+    return () => window.removeEventListener('pointerdown', onDown, true);
+  });
+
   function removeLook() {
     const count = mapSurfaces ? project.clearSurfaceLooks() : project.clearLook(targets);
     message = count
@@ -97,7 +111,7 @@
   }
 </script>
 
-<div class="looks-gallery" class:lifted={mapSurfaces} role="dialog" aria-label="Looks" data-help-page="edge-effects" use:liftAboveTray={mapSurfaces}>
+<div bind:this={galleryEl} class="looks-gallery" class:lifted={mapSurfaces} role="dialog" aria-label="Looks" data-help-page="edge-effects" use:liftAboveTray={mapSurfaces}>
   <header class="looks-head">
     <div>
       <h3>Looks</h3>
