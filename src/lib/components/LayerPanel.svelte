@@ -250,6 +250,10 @@
     });
   }
   $: selectionTraceable = $selectedLayerIds.length > 1 ? traceableIds($selectedLayerIds) : [];
+  $: linesLayers = $layers.filter((l) => l.type === 'lines');
+  // Where "Lines from edges" puts its lines: '' = a new Lines layer.
+  let traceInto = '';
+  $: if (traceInto && !linesLayers.some((l) => l.id === traceInto)) traceInto = '';
   let shapeWarpEditing = false;
   $: if (!$selectedLayer || !$selectedLayer.layerShape || !($selectedLayer.layerShape.type === 'circle' || $selectedLayer.layerShape.type === 'triangle')) {
     shapeWarpEditing = false;
@@ -1583,11 +1587,23 @@
       </div>
     {/if}
 
-    {#if selectionTraceable.length > 0}
+    {#if $selectedLayerIds.length > 1}
       <div class="multi-select-bar">
-        <span>{$selectedLayerIds.length} layers selected</span>
-        <button type="button" title="A new Lines layer with a line along every edge of the selected layers. The lines follow the layers when you re-pin them."
-          onclick={() => project.addLinesFromLayers(selectionTraceable, 'edges')}>Lines from edges</button>
+        <div class="msb-row">
+          <span>{$selectedLayerIds.length} layers selected</span>
+          <button type="button" class="msb-group" title="Put the selected layers in a new group"
+            onclick={() => project.createGroupFromIds([...$selectedLayerIds])}>Group ({$selectedLayerIds.length})</button>
+        </div>
+        {#if selectionTraceable.length > 0}
+          <div class="msb-row">
+            <button type="button" title="A line along every edge of the selected layers. The lines follow the layers when you re-pin them."
+              onclick={() => project.addLinesFromLayers(selectionTraceable, 'edges', traceInto || undefined)}>Lines from edges</button>
+            <select bind:value={traceInto} title="Where the lines go" aria-label="Where the lines go">
+              <option value="">into a new Lines layer</option>
+              {#each linesLayers as l (l.id)}<option value={l.id}>into {l.name}</option>{/each}
+            </select>
+          </div>
+        {/if}
       </div>
     {/if}
     <div class="layer-list">
@@ -1803,7 +1819,7 @@
     <div class="layer-ctx-menu" style="left:{ctxMenu.x}px;top:{ctxMenu.y}px">
       {#if snap.length > 1}
         <button
-          class="ctx-item"
+          class="ctx-item ctx-glow"
           onclick={(e) => {
             e.stopPropagation();
             console.log('[ctxmenu] Group selected — snapshot=', snap);
@@ -1862,13 +1878,22 @@
       {/if}
       {#if traceableIds(snap.length > 1 ? snap : [ctxId]).length > 0}
         {@const traceIds = traceableIds(snap.length > 1 ? snap : [ctxId])}
+        {@const many = traceIds.length > 1 ? ` (${traceIds.length} layers)` : ''}
         <div class="ctx-divider"></div>
         <button class="ctx-item" onclick={() => { project.addLinesFromLayers(traceIds, 'edges'); closeContextMenu(); }}>
-          Lines from edges{traceIds.length > 1 ? ` (${traceIds.length} layers)` : ''}
+          Lines from edges{many} in a new Lines layer
         </button>
         <button class="ctx-item" onclick={() => { project.addLinesFromLayers(traceIds, 'outline'); closeContextMenu(); }}>
-          Lines from outlines{traceIds.length > 1 ? ` (${traceIds.length} layers)` : ''}
+          Lines from outlines{many} in a new Lines layer
         </button>
+        {#each linesLayers as l (l.id)}
+          <button class="ctx-item" onclick={() => { project.addLinesFromLayers(traceIds, 'edges', l.id); closeContextMenu(); }}>
+            Add edges{many} to {l.name}
+          </button>
+          <button class="ctx-item" onclick={() => { project.addLinesFromLayers(traceIds, 'outline', l.id); closeContextMenu(); }}>
+            Add outlines{many} to {l.name}
+          </button>
+        {/each}
       {/if}
       <div class="ctx-divider"></div>
       <button class="ctx-item" onclick={() => { project.duplicateLayer(ctxId); closeContextMenu(); }}>Duplicate</button>
@@ -4437,9 +4462,8 @@
   }
   .multi-select-bar {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
+    flex-direction: column;
+    gap: 6px;
     margin: 0 8px 6px;
     padding: 6px 8px;
     border-radius: 6px;
@@ -4447,14 +4471,30 @@
     background: var(--ga-blue-a08);
     font-size: 12px;
   }
+  .msb-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
   .multi-select-bar button {
+    flex-shrink: 0;
     padding: 4px 10px;
     border-radius: 4px;
     border: 1px solid var(--ga-selection-line);
-    background: var(--ga-selection-line);
-    color: #fff;
+    background: transparent;
+    color: var(--ga-ink-0, #f2ede4);
     font-size: 12px;
     cursor: pointer;
+  }
+  .multi-select-bar select { flex: 1; min-width: 0; height: 24px; font-size: 12px; }
+  .multi-select-bar .msb-group,
+  .layer-ctx-menu .ctx-item.ctx-glow {
+    background: var(--ga-selection-line);
+    color: #fff;
+    animation: group-ready-glow 1.6s ease-in-out infinite;
+  }
+  @keyframes group-ready-glow {
+    0%, 100% { box-shadow: 0 0 0 0 var(--ga-blue-a28); }
+    50% { box-shadow: 0 0 10px 2px var(--ga-blue-a45); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .multi-select-bar .msb-group, .layer-ctx-menu .ctx-item.ctx-glow { animation: none; box-shadow: 0 0 8px 1px var(--ga-blue-a45); }
   }
   .layer-ctx-menu {
     position: fixed;

@@ -99,4 +99,27 @@ describe('addLinesFromLayers', () => {
     expect(p.addLinesFromLayers(linesIds)).toBe(0);
     expect(get(p).layers.length).toBe(count);
   });
+
+  it('adds to an existing Lines layer after its own lines, without a new layer', () => {
+    const p = layers.project;
+    const colour = get(p).layers.filter((l) => l.type === 'color').map((l) => l.id);
+    const target = get(p).layers.find((l) => l.type === 'lines')!;
+    const had = target.linesContent!.elements.length;
+    const count = get(p).layers.length;
+    expect(p.addLinesFromLayers([colour[0]], 'edges', target.id)).toBe(4);
+    const state = get(p);
+    expect(state.layers.length).toBe(count);
+    expect(state.selectedLayerId).toBe(target.id);
+    const els = state.layers.find((l) => l.id === target.id)!.linesContent!.elements;
+    expect(els).toHaveLength(had + 4);
+    expect(els.slice(had).map((e) => e.zIndex)).toEqual([had, had + 1, had + 2, had + 3]);
+  });
+
+  it('changes nothing when the target is not a Lines layer', () => {
+    const p = layers.project;
+    const colour = get(p).layers.filter((l) => l.type === 'color').map((l) => l.id);
+    const before = get(p);
+    expect(p.addLinesFromLayers(colour, 'edges', colour[0])).toBe(0);
+    expect(get(p)).toBe(before);
+  });
 });

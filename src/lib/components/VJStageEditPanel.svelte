@@ -58,6 +58,10 @@
     groupSelection = groupSelection.includes(id) ? groupSelection.filter(item => item !== id) : [...groupSelection, id];
   }
 
+  $: allChecked = screens.length > 0 && screens.every((screen) => groupSelection.includes(screen.id));
+  function toggleSelectAll() {
+    groupSelection = allChecked ? [] : screens.map((screen) => screen.id);
+  }
   function groupScreens() {
     const ids = groupSelection.filter(id => screens.some(screen => screen.id === id));
     if (ids.length < 2) return;
@@ -132,7 +136,7 @@
 </aside>
 
 <aside class="stage-list" aria-label="Live stage screens">
-  <div class="list-head"><span class="eyebrow">Screens <b>{screens.length}</b></span><button onclick={() => addScreen()} title="Add a screen">+ Add</button></div>
+  <div class="list-head"><span class="eyebrow">Screens <b>{screens.length}</b></span><span class="head-actions">{#if screens.length > 1}<button onclick={toggleSelectAll} title={allChecked ? 'Untick every screen' : 'Tick every screen, ready to group'}>{allChecked ? 'Deselect all' : 'Select all'}</button>{/if}<button onclick={() => addScreen()} title="Add a screen">+ Add</button></span></div>
   <div class="screen-list">
     {#each screens.filter(screen => !screen.parentGroupId) as screen (screen.id)}
       <div class="screen-row" class:chosen={screen.id === $project.selectedLayerId}>
@@ -156,7 +160,7 @@
     {#if screens.length === 0}<div class="empty">Choose a shape on the left to add your first screen.</div>{/if}
   </div>
   <div class="list-footer">
-    <button disabled={groupSelection.length < 2} onclick={groupScreens}>Group selected {groupSelection.length > 1 ? `(${groupSelection.length})` : ''}</button>
+    <button class:ready={groupSelection.length > 1} disabled={groupSelection.length < 2} onclick={groupScreens}>Group selected {groupSelection.length > 1 ? `(${groupSelection.length})` : ''}</button>
     {#if $activeSurfaceSlices.length}<button class="surface-action" onclick={sync2DLayout} title="Import unlinked slices from a saved 2D layout while preserving live screen edits">Import saved layout · {$activeSurfaceSlices.length} slices</button>{/if}
     {#if importError}<p class="error">{importError}</p>{/if}
     <p>Presets and SVGs add live screens. Select one to edit its routing and warp.</p>
@@ -184,6 +188,13 @@
   button { font-family: inherit; }
   .list-head button, .list-footer button { height: var(--ga-control-h, 26px); box-sizing: border-box; padding: 0 10px; border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13)); background: var(--ga-card, #16140f); color: var(--ga-ink-1, #ada9a2); border-radius: var(--ga-r-hard, 5px); cursor: pointer; font-size: var(--ga-text-control, 12px); font-weight: var(--ga-weight-control, 600); }
   .list-head button { height: var(--ga-control-h-sm, 22px); padding: 0 8px; }
+  .head-actions { display: flex; gap: 4px; }
+  .list-footer button.ready { background: var(--ga-selection-line, #5278ff); border-color: var(--ga-selection-line, #5278ff); color: #fff; animation: group-ready-glow 1.6s ease-in-out infinite; }
+  @keyframes group-ready-glow {
+    0%, 100% { box-shadow: 0 0 0 0 var(--ga-blue-a28, rgba(82, 120, 255, 0.28)); }
+    50% { box-shadow: 0 0 10px 2px var(--ga-blue-a45, rgba(82, 120, 255, 0.45)); }
+  }
+  @media (prefers-reduced-motion: reduce) { .list-footer button.ready { animation: none; box-shadow: 0 0 8px 1px var(--ga-blue-a45, rgba(82, 120, 255, 0.45)); } }
   .list-head button:hover, .list-footer button:hover:not(:disabled) { border-color: var(--ga-line-3, rgba(245, 236, 222, 0.24)); color: var(--ga-ink-0, #f2ede4); }
   p { font-size: var(--ga-text-meta, 11px); line-height: 1.45; color: var(--ga-ink-2, #89857e); margin: 0; }
 

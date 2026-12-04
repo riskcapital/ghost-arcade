@@ -969,28 +969,34 @@ void main() {
     },
 
     /**
-     * A new Lines layer whose lines trace the given layers' edges (one line
-     * per side, or one closed outline each) and follow them when they are
-     * re-pinned. Layers with no outline (groups, masks, other Lines layers)
-     * are skipped. Returns how many lines it made; 0 adds nothing.
+     * Lines that trace the given layers' edges (one line per side, or one
+     * closed outline each) and follow them when they are re-pinned: in a new
+     * Lines layer, or added to the Lines layer `intoId`. Layers with no
+     * outline (groups, masks, other Lines layers) are skipped. Returns how
+     * many lines it made; 0 changes nothing.
      */
-    addLinesFromLayers(layerIds: string[], mode: TraceMode = 'edges'): number {
-      if (blockNativePendingLayerType('lines')) return 0;
+    addLinesFromLayers(layerIds: string[], mode: TraceMode = 'edges', intoId?: string): number {
+      if (!intoId && blockNativePendingLayerType('lines')) return 0;
       let made = 0;
       update((project) => {
         const picked = project.layers.filter((l) => layerIds.includes(l.id)
           && l.type !== 'lines' && l.type !== 'group' && l.type !== 'mask');
-        const id = generateUUID();
-        const layerName = `Lines ${project.layers.filter(l => l.type === 'lines').length + 1}`;
-        const newLayer = createLinesLayer(id, layerName);
-        const traced = traceLayers(picked, mode, newLayer.corners, true);
+        const target = intoId ? project.layers.find((l) => l.id === intoId && l.type === 'lines') : undefined;
+        if (intoId && !target) return project;
+        const id = target?.id ?? generateUUID();
+        const lines = target ?? createLinesLayer(id, `Lines ${project.layers.filter(l => l.type === 'lines').length + 1}`);
+        const traced = traceLayers(picked, mode, lines.corners, true);
         if (!traced.length) return project;
-        traced.forEach((el, i) => { el.zIndex = i; });
-        newLayer.linesContent = { ...(newLayer.linesContent ?? createDefaultLinesContent()), elements: traced, selectedElementId: traced[0].id };
+        const content = lines.linesContent ?? createDefaultLinesContent();
+        let z = nextLineZIndex(content.elements);
+        for (const el of traced) el.zIndex = z++;
+        const linesContent = { ...content, elements: [...content.elements, ...traced], selectedElementId: traced[0].id };
         made = traced.length;
         return {
           ...project,
-          layers: placeNewLayer(project.layers, newLayer, project.selectedLayerId),
+          layers: target
+            ? project.layers.map((l) => (l.id === id ? { ...l, linesContent } : l))
+            : placeNewLayer(project.layers, { ...lines, linesContent }, project.selectedLayerId),
           selectedLayerId: id,
         };
       });

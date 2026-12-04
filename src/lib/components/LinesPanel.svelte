@@ -557,6 +557,11 @@
           {#if traceable.length === 0}
             <div class="drawing-hint">Map a layer first: its edges can then be traced into lines here.</div>
           {:else}
+            {@const allPicked = tracePicked.length === traceable.length}
+            <div class="trace-all">
+              <span>{tracePicked.length} of {traceable.length} picked</span>
+              <button type="button" onclick={() => (tracePicked = allPicked ? [] : traceable.map((l) => l.id))}>{allPicked ? 'Deselect all' : 'Select all'}</button>
+            </div>
             <div class="trace-list">
               {#each traceable as l (l.id)}
                 <label class="trace-item"><input type="checkbox" checked={tracePicked.includes(l.id)} onchange={() => toggleTrace(l.id)} /> {l.name}</label>
@@ -1875,6 +1880,9 @@
   .style-card:hover { border-color: rgba(255,255,255,0.28); }
   .style-card.on { border-color: rgba(120,160,255,0.9); background: rgba(99,140,255,0.16); }
   .style-card.on span { opacity: 1; }
+  .trace-all { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 4px; font-size: 11px; color: rgba(255,255,255,0.6); }
+  .trace-all button { padding: 2px 8px; font-size: 11px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.14); background: transparent; color: #fff; cursor: pointer; }
+  .trace-all button:hover { border-color: var(--ga-selection-line); }
   .trace-list { display: flex; flex-direction: column; gap: 2px; max-height: 140px; overflow-y: auto; margin: 4px 0 6px; padding: 4px 6px; border: 1px solid rgba(255,255,255,0.08); border-radius: 4px; }
   .trace-item { display: flex; align-items: center; gap: 6px; font-size: 11px; cursor: pointer; }
   .trace-btn { width: 100%; margin-top: 6px; padding: 6px; font-size: 11px; border-radius: 4px; border: 1px solid var(--ga-selection-line); background: var(--ga-selection-line); color: #fff; cursor: pointer; }
