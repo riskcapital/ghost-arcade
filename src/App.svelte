@@ -606,7 +606,7 @@
   import { compositions, resetProjectOwnedStores } from './lib/stores/layers';
   import { EDGE_LOOKS } from './lib/looks/edgeLookCatalog';
   import { automatedRecalls, project, selectedLayer, selectedLayerIds, selectedLinesLayer, selectedLineElement, selectedLightPaintingLayer, selectedAdvLightPaintingLayer, selectedTextLayer, selectedSVGLayer, selectedMediaLayer, selectedSplatLayer, selectedModel3DLayer, selectedPixelFXLayer, selectedGPULayer, selectedGroupLayer, setHistoryCallback, flushPendingHistorySnapshot, isProjectFileData } from './lib/stores/layers';
-  import { startLinkedLinesSync } from './lib/lines/linkedLines';
+  import { layerSides, startLinkedLinesSync } from './lib/lines/linkedLines';
   import { keyframeTimeline, keyframeTrayOpen } from './lib/stores/keyframeTimeline';
   import ChaseOrderBadges from './lib/components/ChaseOrderBadges.svelte';
   import WhereStageHighlight from './lib/components/show/timeline/WhereStageHighlight.svelte';
@@ -3565,7 +3565,7 @@
 
   // Right-click on the canvas: the surfaces under the pointer, topmost
   // first, to pick one hidden behind others or show a test card on it.
-  let layersHereMenu: { x: number; y: number; items: Array<{ id: string; name: string; locked: boolean }> } | null = null;
+  let layersHereMenu: { x: number; y: number; items: Array<{ id: string; name: string; locked: boolean }>; selection: string[]; traceable: string[] } | null = null;
 
   function handleViewportContextMenu(e: MouseEvent) {
     if (e.defaultPrevented || linesDrawingMode !== 'none') return;
@@ -3574,10 +3574,18 @@
     if (target?.closest('.viewport-zoom, .handle, input, textarea, select, button')) return;
     const at = viewportClientToCanvasCoords(e.clientX, e.clientY);
     if (!pointIsInsideCanvas(at)) return;
-    const items = layersAtPoint(get(project).layers, at).map((l) => ({ id: l.id, name: l.name, locked: !!l.locked }));
-    if (items.length === 0) return;
+    const all = get(project).layers;
+    const items = layersAtPoint(all, at).map((l) => ({ id: l.id, name: l.name, locked: !!l.locked }));
+    // With several layers selected, the menu also acts on the selection.
+    const ids = get(selectedLayerIds);
+    const selection = ids.length > 1 ? [...ids] : [];
+    const traceable = selection.filter((id) => {
+      const l = all.find((x) => x.id === id);
+      return !!l && l.type !== 'lines' && l.type !== 'group' && l.type !== 'mask' && !!layerSides(l);
+    });
+    if (items.length === 0 && selection.length === 0) return;
     e.preventDefault();
-    layersHereMenu = { x: e.clientX, y: e.clientY, items };
+    layersHereMenu = { x: e.clientX, y: e.clientY, items, selection, traceable };
   }
 
   function pickLayerHere(id: string) {
@@ -9375,8 +9383,31 @@
     {#if layersHereMenu}
       {@const _here = layersHereMenu}
       <div class="display-menu-backdrop" onclick={() => (layersHereMenu = null)} oncontextmenu={(e) => { e.preventDefault(); layersHereMenu = null; }} role="presentation"></div>
-      <div class="display-menu layers-here-menu" style="left:{_here.x}px; top:{_here.y}px;" role="menu">
-        <div class="display-menu-title">Layers here</div>
+      <div class="display-menu layers-here-menu" data-keep-layer-selection style="left:{_here.x}px; top:{_here.y}px;" role="menu">
+        {#if _here.selection.length > 1}
+          {@const many = ` (${_here.traceable.length})`}
+          <div class="display-menu-title">{_here.selection.length} layers selected</div>
+          <button class="display-menu-item here-glow" role="menuitem" onclick={() => { project.createGroupFromIds(_here.selection); layersHereMenu = null; }}>
+            <span class="display-menu-check"></span>Group selected ({_here.selection.length})
+          </button>
+          {#if _here.traceable.length > 0}
+            <button class="display-menu-item" role="menuitem" onclick={() => { project.addLinesFromLayers(_here.traceable, 'edges'); layersHereMenu = null; }}>
+              <span class="display-menu-check"></span>Lines from edges{many} in a new Lines layer
+            </button>
+            <button class="display-menu-item" role="menuitem" onclick={() => { project.addLinesFromLayers(_here.traceable, 'outline'); layersHereMenu = null; }}>
+              <span class="display-menu-check"></span>Lines from outlines{many} in a new Lines layer
+            </button>
+            {#each $project.layers.filter((l) => l.type === 'lines') as l (l.id)}
+              <button class="display-menu-item" role="menuitem" onclick={() => { project.addLinesFromLayers(_here.traceable, 'edges', l.id); layersHereMenu = null; }}>
+                <span class="display-menu-check"></span>Add edges{many} to <span class="layer-name" translate="no">{l.name}</span>
+              </button>
+              <button class="display-menu-item" role="menuitem" onclick={() => { project.addLinesFromLayers(_here.traceable, 'outline', l.id); layersHereMenu = null; }}>
+                <span class="display-menu-check"></span>Add outlines{many} to <span class="layer-name" translate="no">{l.name}</span>
+              </button>
+            {/each}
+          {/if}
+        {/if}
+        {#if _here.items.length > 0}<div class="display-menu-title">Layers here</div>{/if}
         {#each _here.items as item (item.id)}
           <div class="layers-here-row">
             <button class="display-menu-item" class:checked={$selectedLayer?.id === item.id} role="menuitem"
@@ -10589,6 +10620,16 @@
     align-items: center;
     gap: 4px;
   }
+  .layers-here-menu .here-glow {
+    background: var(--ga-selection-line);
+    color: #fff;
+    animation: here-group-glow 1.6s ease-in-out infinite;
+  }
+  @keyframes here-group-glow {
+    0%, 100% { box-shadow: 0 0 0 0 var(--ga-blue-a28); }
+    50% { box-shadow: 0 0 10px 2px var(--ga-blue-a45); }
+  }
+  @media (prefers-reduced-motion: reduce) { .layers-here-menu .here-glow { animation: none; } }
   .layers-here-row .display-menu-item {
     flex: 1;
     min-width: 0;

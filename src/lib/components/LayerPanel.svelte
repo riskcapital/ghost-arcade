@@ -1588,7 +1588,7 @@
     {/if}
 
     {#if $selectedLayerIds.length > 1}
-      <div class="multi-select-bar">
+      <div class="multi-select-bar" data-keep-layer-selection>
         <div class="msb-row">
           <span>{$selectedLayerIds.length} layers selected</span>
           <button type="button" class="msb-group" title="Put the selected layers in a new group"
@@ -1816,7 +1816,7 @@
     {@const hasMultiSelect = $selectedLayerIds.length > 1}
     {@const snap = ctxMenu.selectionSnapshot}
     <div class="ctx-backdrop" onclick={closeContextMenu}></div>
-    <div class="layer-ctx-menu" style="left:{ctxMenu.x}px;top:{ctxMenu.y}px">
+    <div class="layer-ctx-menu" data-keep-layer-selection style="left:{ctxMenu.x}px;top:{ctxMenu.y}px">
       {#if snap.length > 1}
         <button
           class="ctx-item ctx-glow"
