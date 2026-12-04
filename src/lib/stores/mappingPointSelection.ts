@@ -18,6 +18,16 @@ export const mappingPointSelection = writable<MappingPointRef | null>(null);
  */
 export const mappingCornerGroup = writable<Array<keyof WarpCorners>>([]);
 
+/** The same for mesh points: points Shift-clicked on the selected layer's
+ *  mesh move together with the one dragged or nudged. */
+export type MeshCell = { row: number; col: number };
+export const mappingMeshGroup = writable<MeshCell[]>([]);
+
+const sameCell = (a: MeshCell, b: MeshCell) => a.row === b.row && a.col === b.col;
+export function meshGroupHas(group: readonly MeshCell[], cell: MeshCell): boolean {
+  return group.some((g) => sameCell(g, cell));
+}
+
 export function selectMappingPoint(ref: MappingPointRef | null): void {
   // Pressing a corner of the group keeps the group (so it drags as one);
   // pressing anything else lets go of it.
@@ -25,6 +35,9 @@ export function selectMappingPoint(ref: MappingPointRef | null): void {
   const current = get(mappingPointSelection);
   const keep = ref?.kind === 'corner' && current?.layerId === ref.layerId && group.includes(ref.corner);
   if (!keep && group.length) mappingCornerGroup.set([]);
+  const meshGroup = get(mappingMeshGroup);
+  const keepMesh = ref?.kind === 'mesh' && !ref.tangent && current?.layerId === ref.layerId && meshGroupHas(meshGroup, ref);
+  if (!keepMesh && meshGroup.length) mappingMeshGroup.set([]);
   mappingPointSelection.set(ref);
 }
 
@@ -46,9 +59,31 @@ export function toggleCornerInGroup(layerId: string, corner: keyof WarpCorners):
   mappingPointSelection.set({ kind: 'corner', layerId, corner });
 }
 
+/** Shift-click on a mesh point: add it to the group (with the point
+ *  selected before it), or take it out if it is in already. */
+export function toggleMeshPointInGroup(layerId: string, row: number, col: number): void {
+  const current = get(mappingPointSelection);
+  const cell = { row, col };
+  let group = [...get(mappingMeshGroup)];
+  if (current?.kind === 'mesh' && current.layerId === layerId && !meshGroupHas(group, current)) {
+    group.push({ row: current.row, col: current.col });
+  }
+  if (meshGroupHas(group, cell) && group.length > 1) {
+    group = group.filter((g) => !sameCell(g, cell));
+    const last = group[group.length - 1];
+    mappingMeshGroup.set(group.length > 1 ? group : []);
+    mappingPointSelection.set({ kind: 'mesh', layerId, row: last.row, col: last.col });
+    return;
+  }
+  if (!meshGroupHas(group, cell)) group.push(cell);
+  mappingMeshGroup.set(group.length > 1 ? group : []);
+  mappingPointSelection.set({ kind: 'mesh', layerId, row, col });
+}
+
 export function clearMappingPointSelection(): void {
   mappingPointSelection.set(null);
   mappingCornerGroup.set([]);
+  mappingMeshGroup.set([]);
 }
 
 let lastLayerId: string | null | undefined;
@@ -56,6 +91,7 @@ selectedLayerId.subscribe((id) => {
   if (lastLayerId !== undefined && id !== lastLayerId) {
     mappingPointSelection.set(null);
     mappingCornerGroup.set([]);
+    mappingMeshGroup.set([]);
   }
   lastLayerId = id;
 });

@@ -378,3 +378,30 @@ export function planMappingArrowKey(press: MappingKeyPress, state: MappingKeySta
     .map((l) => ({ layerId: l.id, patch: { corners: translateCorners(l.corners, offset) } as Partial<Layer> }));
   return { type: 'nudge', patches };
 }
+
+/**
+ * Mesh points moved together by one offset on the canvas (normalized, y up):
+ * each point moves where it is drawn and maps back through the corner quad,
+ * so a group moves as one across the screen however the quad is turned.
+ * `from` is where the points started (the grid at a drag's press).
+ */
+export function meshPointsMovedBy(
+  from: Point2D[][],
+  corners: WarpCorners,
+  cells: ReadonlyArray<{ row: number; col: number }>,
+  offset: Point2D,
+  current: Point2D[][] = from,
+): Point2D[][] | null {
+  const points = current.map((row) => row.slice());
+  let moved = false;
+  for (const { row, col } of cells) {
+    const p = from[row]?.[col];
+    if (!p || !points[row]) continue;
+    const drawn = quadPoint(corners, p.x, p.y);
+    const local = quadInverse(corners, { x: drawn.x + offset.x, y: drawn.y + offset.y });
+    if (!local) continue;
+    points[row][col] = local;
+    moved = true;
+  }
+  return moved ? points : null;
+}

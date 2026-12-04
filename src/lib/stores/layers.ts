@@ -3383,6 +3383,14 @@ void main() {
       }));
     },
 
+    /** Every mesh point at once (a group drag); history is recorded on release. */
+    setMeshPoints(id: string, points: Point2D[][]) {
+      update((project) => ({
+        ...project,
+        layers: project.layers.map((l) => (l.id !== id || !l.meshGrid ? l : { ...l, meshGrid: { ...l.meshGrid, points } })),
+      }));
+    },
+
     setMeshGridSize(id: string, rows: number, cols: number) {
       update((project) => ({
         ...project,

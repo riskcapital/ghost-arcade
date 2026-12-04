@@ -593,13 +593,13 @@
   import { showToast } from './lib/stores/errorToast';
   import { sketchEditorTarget } from './lib/sketchEditor/sketchEditorStore';
   import { maskEditingLayerId } from './lib/stores/maskEditing';
-  import { clearMappingPointSelection, mappingCornerGroup, mappingPointSelection, selectMappingPoint } from './lib/stores/mappingPointSelection';
+  import { clearMappingPointSelection, mappingCornerGroup, mappingMeshGroup, mappingPointSelection, meshGroupHas, selectMappingPoint } from './lib/stores/mappingPointSelection';
   import { linkSharedCorners, showAllOutlines, surfaceTestCards, toggleSurfaceTestCard } from './lib/stores/mappingTools';
   import { followCornerMove, layersAtPoint } from './lib/utils/mappingSeams';
-  import { arrowDirection, classifyKeyTarget, planMappingArrowKey } from './lib/utils/mappingNudge';
+  import { arrowDirection, classifyKeyTarget, meshPointsMovedBy, planMappingArrowKey } from './lib/utils/mappingNudge';
   import { advanceDragTravel, beginDragTravel, dragTravelNormalized, type DragTravel } from './lib/utils/mappingSnap';
   import { dragCanvasPoint, dragQuadPoint, moveBezierAnchor, moveBezierHandle } from './lib/utils/warpDrag';
-  import { layerUsesPerspective } from './lib/utils/layerQuad';
+  import { layerUsesPerspective, quadPoint } from './lib/utils/layerQuad';
   import { guardAltRelease, noteAltArrow } from './lib/utils/altArrowGuard';
   import { paintMaskLayerId } from './lib/stores/paintMaskTool';
   import PaintMaskOverlay from './lib/components/PaintMaskOverlay.svelte';
@@ -3351,6 +3351,24 @@
         project.updateLayer(layerId, { ...patch, corners });
       }
       return;
+    }
+    // A nudged mesh point takes its Shift-click group along: each grouped
+    // point moves by the same step on the screen.
+    const meshGroup = get(mappingMeshGroup);
+    if (sel?.kind === 'mesh' && !sel.tangent && layer?.meshGrid && sel.layerId === layer.id
+      && meshGroup.length > 1 && meshGroupHas(meshGroup, sel)) {
+      const own = plan.patches.find((p) => p.layerId === layer.id)?.patch as Partial<Layer> | undefined;
+      const before = layer.meshGrid.points[sel.row]?.[sel.col];
+      const after = own?.meshGrid?.points[sel.row]?.[sel.col];
+      if (own && before && after) {
+        const a0 = quadPoint(layer.corners, before.x, before.y);
+        const a1 = quadPoint(layer.corners, after.x, after.y);
+        const points = meshPointsMovedBy(layer.meshGrid.points, layer.corners, meshGroup, { x: a1.x - a0.x, y: a1.y - a0.y });
+        for (const { layerId, patch } of plan.patches) {
+          project.updateLayer(layerId, layerId === layer.id && points ? { ...patch, meshGrid: { ...layer.meshGrid, ...(patch as any).meshGrid, points } } : patch);
+        }
+        return;
+      }
     }
     // updateLayer schedules one history snapshot after the last press.
     for (const { layerId, patch } of plan.patches) project.updateLayer(layerId, patch);

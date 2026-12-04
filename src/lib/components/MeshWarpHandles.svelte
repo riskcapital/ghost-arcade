@@ -20,7 +20,8 @@
     type SnapView,
   } from '../utils/mappingSnap';
   import { quadInverse, quadPoint } from '../utils/layerQuad';
-  import { mappingPointSelection, selectMappingPoint } from '../stores/mappingPointSelection';
+  import { mappingMeshGroup, mappingPointSelection, meshGroupHas, selectMappingPoint, toggleMeshPointInGroup } from '../stores/mappingPointSelection';
+  import { meshPointsMovedBy } from '../utils/mappingNudge';
   import { releaseFormControlFocus } from '../utils/formFocus';
   import { insetEdgeHandle } from '../utils/warpHandleLayout';
   import {
@@ -57,6 +58,8 @@
     : null;
   $: selectedPoint = meshRef ? { row: meshRef.row, col: meshRef.col } : null;
   $: selectedTangent = meshRef?.tangent && meshGrid?.bezier ? meshRef.tangent : null;
+  // Shift-clicked points that move with the pressed one (see mappingMeshGroup).
+  $: meshGroup = meshRef ? $mappingMeshGroup : [];
 
   /** Select a point; pressing the selected point again keeps its handle. */
   function selectPoint(row: number, col: number, tangent: MeshTangentSide | null = null) {
@@ -75,6 +78,9 @@
   let snapSession: SnapSession | null = null;
   let snapOutlines: SnapOutline[] = [];
   let activeSnapHit: SnapHit | null = null;
+  // A group drag: every grouped point moves by the pressed point's travel,
+  // from where the points were at the press.
+  let groupDrag: { points: Point2D[][]; cells: { row: number; col: number }[] } | null = null;
 
   // Bezier mesh: the tangent handle being dragged.
   let tangentDrag: { row: number; col: number; side: MeshTangentSide } | null = null;
@@ -165,6 +171,10 @@
     dragStart = quadPoint(layer.corners, point.x, point.y);
     dragTravel = beginDragTravel(clientX, clientY);
     activeSnapHit = null;
+    const group = get(mappingMeshGroup);
+    groupDrag = group.length > 1 && meshGroupHas(group, { row, col }) && layer.meshGrid
+      ? { points: layer.meshGrid.points.map((r) => r.slice()), cells: group.slice() }
+      : null;
     if (!isBoundaryPoint(row, col)) {
       snapOutlines = [];
       snapSession = null;
@@ -189,6 +199,12 @@
       const snapped = snapPoint(snapSession, target, travel.px, bypass, fine);
       target = snapped.point;
       activeSnapHit = snapped.hit;
+    }
+    if (groupDrag && $selectedLayer.meshGrid) {
+      const offset = { x: target.x - dragStart.x, y: target.y - dragStart.y };
+      const points = meshPointsMovedBy(groupDrag.points, $selectedLayer.corners, groupDrag.cells, offset);
+      if (points) project.setMeshPoints($selectedLayer.id, points);
+      return;
     }
     const local = quadInverse($selectedLayer.corners, target);
     if (local) project.setMeshPoint($selectedLayer.id, dragging.row, dragging.col, local);
@@ -233,7 +249,10 @@
     releaseFormControlFocus();
     cancelDrag(false);
     dragging = { row, col };
-    selectPoint(row, col);
+    // Shift-click adds the point to the group (or takes it out); the group
+    // then drags and nudges as one.
+    if (e.shiftKey && $selectedLayer) toggleMeshPointInGroup($selectedLayer.id, row, col);
+    else selectPoint(row, col);
     beginPointDrag(row, col, e.clientX, e.clientY);
     window.addEventListener('mousemove', handleMouseMove);
     window.addEventListener('mouseup', handleMouseUp);
@@ -269,6 +288,7 @@
     tangentDrag = null;
     dragStart = null;
     dragTravel = null;
+    groupDrag = null;
     snapSession = null;
     snapOutlines = [];
     activeSnapHit = null;
@@ -485,7 +505,7 @@
           class:edge={isEdge && !isCorner}
           class:inner={!isEdge}
           class:dragging={dragging?.row === rowIndex && dragging?.col === colIndex}
-          class:selected={selectedPoint?.row === rowIndex && selectedPoint?.col === colIndex && !dragging}
+          class:selected={((selectedPoint?.row === rowIndex && selectedPoint?.col === colIndex) || meshGroupHas(meshGroup, { row: rowIndex, col: colIndex })) && !dragging}
           class:locked={$selectedLayer.locked}
           style="left: {insetEdgeHandle(pos.x, containerWidth, isCorner ? 8 : isEdge ? 6 : 5)}px; top: {insetEdgeHandle(pos.y, containerHeight, isCorner ? 8 : isEdge ? 6 : 5)}px;"
           onmousedown={(e) => handleMouseDown(rowIndex, colIndex, e)}
