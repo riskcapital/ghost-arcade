@@ -6,7 +6,7 @@
   import { midiStore } from '../midi/midiStore';
   import { vjClipLauncher, type VJClip } from '../stores/vjClipLauncher';
   import { get, writable, type Writable } from 'svelte/store';
-  import { project, selectedLayerId, selectedLayer, layers } from '../stores/layers';
+  import { project, selectedLayerId, selectedLayerIds, selectedLayer, layers } from '../stores/layers';
   import MusicMotionControl from './MusicMotionControl.svelte';
   import MusicMotionMark from './MusicMotionMark.svelte';
   import { isMusicMotionInput, shaderIsMusicMotionReady } from '../audio/musicMotion';
@@ -2067,7 +2067,7 @@
   }
 
   function getTargetMediaLayerIds(): string[] {
-    return activeMediaTargetLayerIds($selectedLayerId, $layers);
+    return activeMediaTargetLayerIds($selectedLayerId, $layers, $selectedLayerIds);
   }
 
   async function applySourceToTargetMediaLayers(
@@ -4367,7 +4367,7 @@
 {/if}
 
 <!-- Slide-out tray -->
-<div data-help-page="custom-shaders" class="media-tray" class:open={isOpen || embedded} class:embedded>
+<div data-help-page="custom-shaders" data-keep-layer-selection class="media-tray" class:open={isOpen || embedded} class:embedded>
   <div class="tray-header">
     <h3>Media Library</h3>
   </div>

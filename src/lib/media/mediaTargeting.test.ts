@@ -19,3 +19,15 @@ describe('activeMediaTargetLayerIds', () => {
     expect(activeMediaTargetLayerIds('color', [layer('color', 'color')])).toEqual([]);
   });
 });
+
+describe('activeMediaTargetLayerIds with several layers selected', () => {
+  it('targets every selected layer that takes media, in layer order', () => {
+    const layers = [layer('a'), layer('c', 'color'), layer('b'), layer('d')];
+    expect(activeMediaTargetLayerIds('b', layers, ['b', 'c', 'a'])).toEqual(['a', 'b']);
+  });
+
+  it('falls back to the active layer for a single selection', () => {
+    const layers = [layer('a'), layer('b')];
+    expect(activeMediaTargetLayerIds('b', layers, ['b'])).toEqual(['b']);
+  });
+});
