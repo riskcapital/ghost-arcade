@@ -45,7 +45,7 @@
       {/each}
     </svg>
     {#each outlines as o (o.id)}
-      <span class="pill" class:selected={o.selected} style="left: {o.label.x}px; top: {o.label.y}px; transform: translate(-50%, -50%) scale({1 / Math.max(0.1, zoom)});">
+      <span class="pill" class:selected={o.selected} style="left: {o.label.x}px; top: {o.label.y}px; transform: scale({1 / Math.max(0.1, zoom)}) translate(-50%, 26px);">
         <b>{o.number}</b><span class="layer-name" translate="no">{o.name}</span>{#if o.locked}<i>Locked</i>{/if}{#if o.card}<i>Test card</i>{/if}
       </span>
     {/each}
@@ -90,7 +90,7 @@
     font-size: 11px;
     line-height: 16px;
     white-space: nowrap;
-    transform-origin: center;
+    transform-origin: 0 0;
   }
   .pill b {
     min-width: 16px;
