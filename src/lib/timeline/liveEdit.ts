@@ -287,9 +287,38 @@ export function discardHeldEdits(): boolean {
 
 const CANT_DISCARD = "Discard can't put these changes back. Undo them, or press Update to keep them.";
 
+// ── Project edits ──────────────────────────────────────────────────────────
+// Adding or deleting pieces, regrouping them or re-running Auto map changes
+// the project, not the Timeline: while Live key is on, the bar names such an
+// edit for a while (projectEdits.ts), so nobody expects it at the playhead.
+
+/** How long the bar names a project edit. */
+export const PROJECT_EDIT_NOTE_MS = 8000;
+const projectNote = writable<{ text: string; at: number } | null>(null);
+let projectNoteTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** The project edit the Live key bar names now, or null. */
+export const projectEditNote = derived(projectNote, (n) => n?.text ?? null);
+
+/** A project edit was made while Live key is on: the bar names it. */
+export function noteProjectEdit(text: string): void {
+  if (get(state).kind === 'off') return;
+  if (projectNoteTimer) clearTimeout(projectNoteTimer);
+  projectNote.set({ text, at: Date.now() });
+  projectNoteTimer = setTimeout(() => { projectNoteTimer = null; projectNote.set(null); }, PROJECT_EDIT_NOTE_MS);
+}
+
+function clearProjectNote(): void {
+  if (projectNoteTimer) clearTimeout(projectNoteTimer);
+  projectNoteTimer = null;
+  if (get(projectNote)) projectNote.set(null);
+}
+state.subscribe((s) => { if (s.kind === 'off') clearProjectNote(); });
+
 /** For tests. */
 export function _resetLiveEditForTest(): void {
   hooks = {};
   settling = false;
   state.set({ kind: 'off' });
+  clearProjectNote();
 }

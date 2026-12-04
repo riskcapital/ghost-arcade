@@ -13,7 +13,7 @@
  *   and pieces that are off the stage; the sound rows are a registered scope.
  */
 import { get, writable } from 'svelte/store';
-import { heldEdits, heldTouches, holdContentEdit, holdParamEdit, installLiveEditHooks, resetLiveEdit, setLiveEditArmed, type HeldEdit, type RevertResult } from '../liveEdit';
+import { heldEdits, heldTouches, holdContentEdit, holdParamEdit, installLiveEditHooks, liveEditOn, noteProjectEdit, resetLiveEdit, setLiveEditArmed, type HeldEdit, type RevertResult } from '../liveEdit';
 import { planDiscard, putBackParams } from '../liveEditRevert';
 import {
   onShowDocChange,
@@ -38,6 +38,7 @@ import { soundRowsFor } from '../sound/soundModel';
 import { soundLineScope } from '../sound/soundParams';
 import { registerParamScope } from './lineExtensions';
 import { createContentRecorder } from './contentRecorder';
+import { createProjectEditWatcher } from '../projectEdits';
 import { LiveTraceTable } from './liveTrace';
 import { beginHistoryRestore, cancelPendingHistorySnapshot, endHistoryRestore, isAutomation, isRestoringHistory, recordDiscreteAction } from '../../stores/historyHooks';
 
@@ -202,6 +203,13 @@ const contentRecorder = createContentRecorder({
   },
   notAPerson: () => isAutomation() || isRestoringHistory(),
 });
+// Live key names what it cannot key (adding or deleting pieces, regrouping,
+// Auto map): those change the project, so they are in the whole show.
+const projectEdits = createProjectEditWatcher({
+  on: () => get(liveEditOn),
+  notAPerson: () => isAutomation() || isRestoringHistory(),
+  notice: noteProjectEdit,
+});
 let lastPlaying = false;
 let lastSongsKey = '';
 let traceTick = 0;
@@ -256,7 +264,10 @@ function startSession(): void {
   // Converted ◆ lanes and old files: ranges fit the parameters.
   const fitted = fitLineRanges(s.lines, describeLineParam);
   if (fitted !== s.lines) showTimeline.setLines(fitted, { quiet: true });
-  unsubContent = project.subscribe(() => contentRecorder.observe());
+  unsubContent = project.subscribe((p) => {
+    contentRecorder.observe();
+    projectEdits.observe((p as { layers?: Layer[] } | null)?.layers ?? []);
+  });
   next.setFollowEdits(get(lineRecordState).followEdits);
   if (get(lineRecordState).armed) next.arm(mode);
   void refreshSongs(true);

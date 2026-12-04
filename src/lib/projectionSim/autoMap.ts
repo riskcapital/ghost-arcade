@@ -16,6 +16,7 @@ import { primitiveParts } from './geometry';
 import { projectorCameraModel, projectorImageSize, projectToImage } from './projectorLens';
 import { projectionSimObjectMatrix, projectorContentCrop } from './projectorViewPayload';
 import type { ProjectionSimObject, ProjectionSimProjector, ProjectionSimScene } from './types';
+import { asProjectEdit } from '../timeline/projectEdits';
 
 /** Layers made by auto-map carry this so a re-run replaces them. */
 export const AUTO_MAP_TAG = 'projection-sim-auto-map';
@@ -159,7 +160,15 @@ const CORE_LAYER_LIMIT = 1024;
  * Faces smaller than `minArea` (fraction of the frame) are left out, since
  * trims and edges that small are not worth a layer of their own.
  */
-export async function autoMapProjectionSim(
+export function autoMapProjectionSim(
+  scene: ProjectionSimScene,
+  options: { shaderFile?: string; minArea?: number; maxSurfaces?: number } = {},
+): Promise<AutoMapResult> {
+  // What it adds and deletes is one project edit, named so under Live key.
+  return asProjectEdit('Auto map', () => autoMapScene(scene, options));
+}
+
+async function autoMapScene(
   scene: ProjectionSimScene,
   options: { shaderFile?: string; minArea?: number; maxSurfaces?: number } = {},
 ): Promise<AutoMapResult> {
