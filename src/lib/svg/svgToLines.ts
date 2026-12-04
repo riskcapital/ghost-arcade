@@ -4,17 +4,19 @@
  *
  * Each closed or open outline becomes one point-click line in the Lines
  * layer's space (0..1, y up), fitted with the same margin the SVG layer
- * uses. The Lines layer holds 32 lines and 2048 points: the longest outlines
- * are kept, and they are simplified (finest first) to fit.
+ * uses. An import keeps up to 128 outlines and 8,192 points (what the SVG
+ * layer itself draws): the longest outlines are kept, and they are
+ * simplified (finest first) to fit.
  */
-import { parseSvgNativeContours, withoutBackground, type SvgNativeContour } from '../renderer/svgNative';
+import { SVG_MAX_POINTS, parseSvgNativeContours, withoutBackground, type SvgNativeContour } from '../renderer/svgNative';
 import { createLineElement, type LineElement } from '../lines/types';
 import { fitToPointBudget } from './svgPath';
 
 const FIT = 0.78;
-/* The import keeps its own budget (the layer itself now holds far more). */
-const LINES_MAX_ELEMENTS = 32;
-const LINES_MAX_POINTS = 2048;
+/* The import keeps its own budget, below the layer's own limit, so a traced
+   logo stays light enough to play in real time. */
+export const SVG_IMPORT_MAX_LINES = 128;
+const LINES_MAX_POINTS = SVG_MAX_POINTS;
 
 function perimeter(c: SvgNativeContour): number {
   let n = 0;
@@ -26,7 +28,7 @@ function perimeter(c: SvgNativeContour): number {
 export function svgToLineElements(svgSource: string, aspect = 16 / 9): { elements: LineElement[]; dropped: number } {
   const all = withoutBackground(parseSvgNativeContours(svgSource)).filter((c) => c.points.length >= 2);
   if (!all.length) return { elements: [], dropped: 0 };
-  const kept = [...all].sort((a, b) => perimeter(b) - perimeter(a)).slice(0, LINES_MAX_ELEMENTS);
+  const kept = [...all].sort((a, b) => perimeter(b) - perimeter(a)).slice(0, SVG_IMPORT_MAX_LINES);
   const dropped = all.length - kept.length;
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (const c of kept) for (const p of c.points) {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { svgToLineElements } from './svgToLines';
+import { SVG_IMPORT_MAX_LINES, svgToLineElements } from './svgToLines';
+import { SVG_MAX_POINTS } from '../renderer/svgNative';
 
 describe('SVG to Lines', () => {
   it('turns each outline into a line in the layer space, fitted, y up, with its colour', () => {
@@ -18,11 +19,18 @@ describe('SVG to Lines', () => {
     expect(rect.shape.type === 'pointClick' && rect.shape.closed).toBe(true);
   });
 
-  it('keeps within the Lines layer limits', () => {
+  it('keeps within the import budget', () => {
+    const shapes = Array.from({ length: 160 }, (_, i) => `<circle cx="${(i % 16) * 12}" cy="${Math.floor(i / 16) * 12}" r="${3 + (i % 5)}"/>`).join('');
+    const { elements, dropped } = svgToLineElements(`<svg viewBox="0 0 200 130">${shapes}</svg>`);
+    expect(elements.length).toBe(SVG_IMPORT_MAX_LINES);
+    expect(dropped).toBe(160 - SVG_IMPORT_MAX_LINES);
+    expect(elements.reduce((n, e) => n + e.shape.points.length, 0)).toBeLessThanOrEqual(SVG_MAX_POINTS);
+  });
+
+  it('keeps every outline of a typical logo', () => {
     const shapes = Array.from({ length: 60 }, (_, i) => `<circle cx="${(i % 10) * 20}" cy="${Math.floor(i / 10) * 20}" r="${5 + (i % 7)}"/>`).join('');
     const { elements, dropped } = svgToLineElements(`<svg viewBox="0 0 200 120">${shapes}</svg>`);
-    expect(elements.length).toBeLessThanOrEqual(32);
-    expect(dropped).toBe(28);
-    expect(elements.reduce((n, e) => n + e.shape.points.length, 0)).toBeLessThanOrEqual(2048);
+    expect(elements.length).toBe(60);
+    expect(dropped).toBe(0);
   });
 });

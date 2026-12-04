@@ -228,7 +228,7 @@
     if (!id) return;
     project.updateLayer(id, { linesContent: { ...createDefaultLinesContent(), elements } });
     showToast(dropped
-      ? `Lines layer made from the ${elements.length} longest outlines (a Lines layer holds 32; ${dropped} small ones left out).`
+      ? `Lines layer made from the ${elements.length} longest outlines (an import keeps 128; ${dropped} small ones left out).`
       : `Lines layer made from ${elements.length} outline${elements.length === 1 ? '' : 's'}.`, 'info');
   }
 
