@@ -10,7 +10,8 @@
   import MusicMotionControl from './MusicMotionControl.svelte';
   import MusicMotionMark from './MusicMotionMark.svelte';
   import { isMusicMotionInput, shaderIsMusicMotionReady } from '../audio/musicMotion';
-  import { activeMediaTargetLayerIds } from '../media/mediaTargeting';
+  import { activeMediaTargetLayerIds, applyToMediaTargets } from '../media/mediaTargeting';
+  import { runAsOneStep } from '../stores/historyHooks';
   import PluginIcon from './PluginIcon.svelte';
   import VideoDecodeBadge from './VideoDecodeBadge.svelte';
   import { clipFilePath } from '../vj/clipFiles';
@@ -458,7 +459,7 @@
       alert('Please select one or more media layers first');
       return;
     }
-    for (const layerId of targetIds) {
+    void applyToMediaTargets(targetIds, (layerId) => {
       project.setLayerSource(layerId, {
         id: `${phoneFeedMediaId(feed.key)}-${layerId}-${Date.now()}`,
         type: 'video',
@@ -467,7 +468,7 @@
         isPlaying: true,
         mirrorX: false,
       });
-    }
+    });
   }
 
   function onPhoneFeedCardDragStart(feed: PhoneFeedSummary, e: DragEvent) {
@@ -1004,67 +1005,70 @@
       return;
     }
 
-    for (const layerId of targetIds) {
-      if (source.type === 'depth') {
-        const [device, view] = source.id.split('/');
-        const ms: MediaSource = {
-          id: `kinect-${device}-${view}-${layerId}-${Date.now()}`,
-          type: 'video',
-          src: `live://depth/${device}/${view}`,
-          name: source.name,
-          isPlaying: true,
-          liveSourceType: 'depth',
-        } as MediaSource;
-        project.setLayerSource(layerId, ms);
-        continue;
+    // One undo step however many layers it goes to.
+    runAsOneStep(() => {
+      for (const layerId of targetIds) {
+        if (source.type === 'depth') {
+          const [device, view] = source.id.split('/');
+          const ms: MediaSource = {
+            id: `kinect-${device}-${view}-${layerId}-${Date.now()}`,
+            type: 'video',
+            src: `live://depth/${device}/${view}`,
+            name: source.name,
+            isPlaying: true,
+            liveSourceType: 'depth',
+          } as MediaSource;
+          project.setLayerSource(layerId, ms);
+          continue;
+        }
+        if (source.type === 'spout') {
+          const senderName = (source as any).spoutSenderName || source.name.replace('Spout: ', '');
+          const ms: MediaSource = {
+            id: `${source.id}-${layerId}-${Date.now()}`,
+            type: 'spout',
+            src: `live://spout/${source.id}`,
+            name: source.name,
+            spoutSource: {
+              senderName,
+              width: 1920,
+              height: 1080,
+            },
+            liveSourceType: 'syphon',
+            liveSourceSessionId: source.id,
+          };
+          project.setLayerSource(layerId, ms);
+        } else if (source.type === 'ndi') {
+          const senderName = source.ndiSourceName || source.name.replace('NDI: ', '');
+          const ms: MediaSource = {
+            id: `${source.id}-${layerId}-${Date.now()}`,
+            type: 'spout',
+            src: `live://ndi/${source.id}`,
+            name: source.name,
+            ndiSource: {
+              senderName,
+              width: 1920,
+              height: 1080,
+            },
+            liveSourceType: 'ndi',
+            liveSourceSessionId: source.id,
+          };
+          project.setLayerSource(layerId, ms);
+        } else {
+          const ms: MediaSource = {
+            id: `${source.id}-${layerId}-${Date.now()}`,
+            type: 'video',
+            src: `live://${source.type}/${source.id}`,
+            name: source.name,
+            videoElement: source.videoEl,
+            isPlaying: true,
+            mirrorX: source.type === 'webcam',
+            liveSourceType: source.type,
+            liveSourceSessionId: source.nativeSessionId || source.id,
+          };
+          project.setLayerSource(layerId, ms);
+        }
       }
-      if (source.type === 'spout') {
-        const senderName = (source as any).spoutSenderName || source.name.replace('Spout: ', '');
-        const ms: MediaSource = {
-          id: `${source.id}-${layerId}-${Date.now()}`,
-          type: 'spout',
-          src: `live://spout/${source.id}`,
-          name: source.name,
-          spoutSource: {
-            senderName,
-            width: 1920,
-            height: 1080,
-          },
-          liveSourceType: 'syphon',
-          liveSourceSessionId: source.id,
-        };
-        project.setLayerSource(layerId, ms);
-      } else if (source.type === 'ndi') {
-        const senderName = source.ndiSourceName || source.name.replace('NDI: ', '');
-        const ms: MediaSource = {
-          id: `${source.id}-${layerId}-${Date.now()}`,
-          type: 'spout',
-          src: `live://ndi/${source.id}`,
-          name: source.name,
-          ndiSource: {
-            senderName,
-            width: 1920,
-            height: 1080,
-          },
-          liveSourceType: 'ndi',
-          liveSourceSessionId: source.id,
-        };
-        project.setLayerSource(layerId, ms);
-      } else {
-        const ms: MediaSource = {
-          id: `${source.id}-${layerId}-${Date.now()}`,
-          type: 'video',
-          src: `live://${source.type}/${source.id}`,
-          name: source.name,
-          videoElement: source.videoEl,
-          isPlaying: true,
-          mirrorX: source.type === 'webcam',
-          liveSourceType: source.type,
-          liveSourceSessionId: source.nativeSessionId || source.id,
-        };
-        project.setLayerSource(layerId, ms);
-      }
-    }
+    });
   }
 
   function addLiveSourceToCurrentMode(source: LiveSource) {
@@ -2078,9 +2082,7 @@
       alert('Please select a media layer first');
       return;
     }
-    for (const layerId of targetIds) {
-      await applyToLayerId(layerId);
-    }
+    await applyToMediaTargets(targetIds, applyToLayerId);
   }
 
   // Apply media to selected layer

@@ -1,4 +1,5 @@
 import type { Layer } from '../types';
+import { runAsOneStep } from '../stores/historyHooks';
 
 const MEDIA_TARGET_LAYER_TYPES = new Set(['media', 'screen', 'group']);
 
@@ -22,4 +23,17 @@ export function activeMediaTargetLayerIds(
   }
   if (!selectedLayerId) return [];
   return takesMedia(selectedLayerId) ? [selectedLayerId] : [];
+}
+
+/**
+ * Apply a pick to each target layer as ONE undo step, however many layers
+ * it goes to (and whatever else each apply sets, such as render quality).
+ * Every apply starts at once, so the edits all land inside the one step.
+ */
+export async function applyToMediaTargets(
+  layerIds: readonly string[],
+  apply: (layerId: string) => Promise<void> | void,
+): Promise<void> {
+  const pending = runAsOneStep(() => layerIds.map((layerId) => apply(layerId)));
+  await Promise.all(pending);
 }

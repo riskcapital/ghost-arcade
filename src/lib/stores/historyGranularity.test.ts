@@ -516,3 +516,33 @@ describe('LED FX latching', () => {
     for (const id of ids) layers.project.removeWLEDEffect(id);
   });
 });
+
+describe('media picked for several layers', () => {
+  it('is one undo step, and each layer keeps its own source through a save', async () => {
+    const { applyToMediaTargets } = await import('../media/mediaTargeting');
+    const media = [types.createLayer('m1', 'M1', 'media'), types.createLayer('m2', 'M2', 'media')];
+    await openProject('media', media);
+    resetHistory();
+    const shader = (id: string) => ({
+      id: `pick-${id}`, type: 'shader' as const, src: 'builtin:plasma', name: 'Plasma',
+      shaderCode: 'void main(){}', shaderInputs: [], shaderValues: { speed: 1 }, shaderImageInputs: {},
+    });
+    await applyToMediaTargets(['m1', 'm2'], (id) => {
+      layers.project.setLayerSource(id, shader(id) as any);
+      layers.project.setRenderQuality(id, 0.5);
+    });
+    expect(steps()).toBe(1);
+    undo();
+    expect(layerById('m1')!.source?.id).not.toBe('pick-m1');
+    expect(layerById('m2')!.source?.id).not.toBe('pick-m2');
+    redo();
+    expect(layerById('m1')!.source?.id).toBe('pick-m1');
+    expect(layerById('m2')!.renderQuality).toBe(0.5);
+
+    const saved = JSON.parse(JSON.stringify(layers.project.exportProject()));
+    expect(layers.project.importProject(saved)).toBe(true);
+    layers.project.updateLayer('m1', { source: { ...layerById('m1')!.source!, shaderValues: { speed: 3 } } });
+    expect(layerById('m2')!.source?.shaderValues).toEqual({ speed: 1 });
+    expect(layerById('m2')!.source?.id).toBe('pick-m2');
+  });
+});
