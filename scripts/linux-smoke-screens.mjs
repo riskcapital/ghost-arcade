@@ -143,8 +143,11 @@ export const stepScreen = {
     const sliceStats = stats(slice.image);
     t.number('screenSnapshot', `meanLuma=${sliceStats.meanLuma} nonBlack=${sliceStats.nonBlackFraction} colours=${sliceStats.distinctColours}`);
     t.check('the Screen\'s own picture is not black', sliceStats.nonBlackFraction > 0.02, JSON.stringify(sliceStats));
-    const page = await t.connectTo((target) => String(target.url).includes('mode=slice-display'), 20000).catch(() => null);
-    t.check('Screen window loaded its page', !!page, page ? page.url.slice(0, 120) : 'no slice-display target');
+    // A core-presented Screen loads the transparent slice-host page; the
+    // fallback window loads the app in slice-display mode.
+    const isScreenPage = (url) => url.includes('slice-host.html') || url.includes('mode=slice-display');
+    const page = await t.connectTo((target) => isScreenPage(String(target.url)), 20000).catch(() => null);
+    t.check('Screen window loaded its page', !!page, page ? page.url.slice(0, 120) : 'no slice-host or slice-display target');
     page?.close();
     if (t.isLinux) {
       t.check('core presents the Screen itself (X11 child window)', second?.presented === true, JSON.stringify(second));
@@ -252,6 +255,23 @@ function compareToPrediction(image, inverse) {
 export const stepCalibration = {
   id: 'd', title: 'Projector calibration: corner homography and paired overlap blend',
   async run(t) {
+    const { c } = t;
+    const before = await layerNames(c).catch(() => []);
+    try {
+      await this.calibrate(t);
+    } finally {
+      // Hand the next steps the editor c found: no Screens presenting, the
+      // earlier layers showing and the coordinate image hidden, even when a
+      // check above threw part-way.
+      try {
+        await removeAllScreens(c);
+        for (const name of await layerNames(c)) await setLayerVisible(c, name, before.includes(name));
+      } catch (error) {
+        t.note(`clean-up after d: ${error.message}`);
+      }
+    }
+  },
+  async calibrate(t) {
     const { c } = t;
     const a = t.shared.screenA;
     if (!a) throw new Error('step c did not leave a Screen open');
