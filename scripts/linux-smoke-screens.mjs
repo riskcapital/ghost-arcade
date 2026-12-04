@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { el, sleep } from './linux-smoke-cdp.mjs';
-import { encodePng, meanBox, meanDifference, srgbToLinear, stats } from './linux-smoke-image.mjs';
+import { crop, encodePng, meanBox, meanDifference, srgbToLinear, stats } from './linux-smoke-image.mjs';
 import { rootScreenshot, windowChildren, windowInfo, windowTree, xKey } from './linux-smoke-x11.mjs';
 import {
   addLayer, chooseField, coreSnapshot, dropFile, layerNames, openTab, round, rpc, setCheckbox, setLayerVisible,
@@ -60,7 +60,12 @@ export async function addDisplayScreen(c) {
   if (!option) throw new Error('the Display picker lists no display');
   const chosen = await typeAheadSelect(c, displaySelect, null, option.slice(0, 4));
   if (!chosen || /pick/i.test(chosen)) throw new Error(`no display chosen (first option "${option}", got "${chosen}")`);
-  return { name, display: displays[0], chosen };
+  // The picker offers output displays only, never the one the editor runs on
+  // (the Linux job gives Xvfb a second monitor for this).
+  const id = Number(await c.eval(`${displaySelect}.value`));
+  const display = displays.find((d) => d.id === id) || null;
+  if (!display) throw new Error(`chosen display ${id} is not in get_displays: ${JSON.stringify(displays)}`);
+  return { name, display, chosen };
 }
 
 /** Open on display, and wait until the core renders that Screen. Returns its id. */
@@ -94,6 +99,21 @@ export async function closeScreen(c, name) {
   await inspectorTab(c, 'Output');
   if (await c.exists(windowButton('Close'))) await c.clickElement(windowButton('Close'));
   await sleep(800);
+}
+
+/** Remove every Screen (inspector ··· > Remove), so the project has no rig. Returns how many went. */
+export async function removeAllScreens(c) {
+  await openTab(c, 'Screens');
+  let removed = 0;
+  for (const name of await screenRows(c)) {
+    await selectScreen(c, name);
+    await c.clickElement(`document.querySelector('.inspector [aria-label=${JSON.stringify(`More for ${name}`)}]')`);
+    await c.waitFor("!!document.querySelector('.inspector .more-menu')", 3000, 'Screen menu');
+    await c.clickElement(`[...document.querySelectorAll('.inspector .more-menu [role="menuitem"]')].find(b=>b.textContent.trim()==='Remove')`);
+    await sleep(400);
+    removed++;
+  }
+  return removed;
 }
 
 // ── c ──────────────────────────────────────────────────────────────────────
@@ -134,9 +154,12 @@ export const stepScreen = {
       if (xid) {
         const parent = windowInfo(xid);
         const children = windowChildren(xid) || [];
-        const root = t.shared.root = rootScreenshot(path.join(t.outDir, 'c-x11-root.png'));
+        const full = rootScreenshot(path.join(t.outDir, 'c-x11-root.png'));
+        const d = screen.display;
+        const root = t.shared.root = full ? crop(full, d) : null;
         t.number('x11ScreenWindow', `${xid} ${parent?.width}x${parent?.height}+${parent?.x}+${parent?.y} children=${children.map((child) => `${child.name || 'unnamed'} ${child.width}x${child.height}`).join(',')}`);
-        t.check('Screen window covers the display', !!parent && !!root && parent.width === root.width && parent.height === root.height, `${parent?.width}x${parent?.height} on a ${root?.width}x${root?.height} display`);
+        t.check('Screen window covers its display', !!parent && parent.x === d.x && parent.y === d.y && parent.width === d.width && parent.height === d.height,
+          `${parent?.width}x${parent?.height}+${parent?.x}+${parent?.y} on a ${d.width}x${d.height}+${d.x}+${d.y} display`);
         t.check('core\'s child window fills the Screen window', children.some((child) => child.width === parent?.width && child.height === parent?.height), JSON.stringify(children));
         if (root) {
           const onScreen = stats(root);
@@ -149,8 +172,8 @@ export const stepScreen = {
       }
       fs.writeFileSync(path.join(t.outDir, 'c-x11-window-tree.txt'), windowTree());
       // The Screen covers the only display, and the app says Esc closes it.
-      const root = t.shared.root;
-      xKey('Escape', Math.round((root?.width || 1920) / 2), Math.round((root?.height || 1080) / 2));
+      const d = screen.display;
+      xKey('Escape', Math.round(d.x + d.width / 2), Math.round(d.y + d.height / 2));
       let closed = false;
       for (let i = 0; i < 60 && !closed; i++) { await sleep(500); closed = !(await openIds(c).catch(() => [id])).includes(id); }
       t.check('Esc in the Screen window closes it', closed, closed ? '' : 'still open 30 s after a real Escape key press over the Screen');
@@ -275,8 +298,8 @@ export const stepCalibration = {
     t.check('moving corners changes the Screen\'s output', moved > 2, `${moved}/255 mean change`);
     t.check('output matches the homography of the typed corners', prediction.worst <= 8 && prediction.inside >= 30 && prediction.outside >= 3, prediction.failures.slice(0, 3).join('; '));
     if (t.isLinux) {
-      const root = rootScreenshot(path.join(t.outDir, 'd-x11-calibrated.png'));
-      const onDisplay = root ? compareToPrediction(root, inverse) : null;
+      const full = rootScreenshot(path.join(t.outDir, 'd-x11-calibrated.png'));
+      const onDisplay = full ? compareToPrediction(crop(full, a.display), inverse) : null;
       t.number('x11Homography', onDisplay ? `worst channel error ${onDisplay.worst}/255 on the X11 display` : 'no screenshot');
       t.check('the display itself shows the calibrated picture', !!onDisplay && onDisplay.worst <= 10, onDisplay?.failures.slice(0, 3).join('; ') || '');
     }

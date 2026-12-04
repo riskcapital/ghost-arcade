@@ -178,3 +178,16 @@ export function meanDifference(a, b, step = 4) {
   }
   return Math.round((sum / Math.max(1, n)) * 100) / 100;
 }
+
+/** The part of `image` inside `rect` (one monitor of a multi-monitor root), as a new image. */
+export function crop(image, rect) {
+  const x0 = Math.max(0, Math.round(rect.x)), y0 = Math.max(0, Math.round(rect.y));
+  const width = Math.max(0, Math.min(image.width - x0, Math.round(rect.width)));
+  const height = Math.max(0, Math.min(image.height - y0, Math.round(rect.height)));
+  const rgba = new Uint8Array(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    const from = ((y0 + y) * image.width + x0) * 4;
+    rgba.set(image.rgba.subarray(from, from + width * 4), y * width * 4);
+  }
+  return { width, height, rgba };
+}

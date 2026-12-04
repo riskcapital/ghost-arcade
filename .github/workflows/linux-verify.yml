@@ -31,7 +31,7 @@ env:
   # smoke run measures with.
   GA_TEST_SOFTWARE_VULKAN: '1'
   APT_RUNTIME: >-
-    xvfb openbox dbus-x11 xdotool x11-utils imagemagick ffmpeg
+    xvfb openbox dbus-x11 xdotool x11-utils x11-xserver-utils imagemagick ffmpeg
     mesa-vulkan-drivers libvulkan1 vulkan-tools
     libxkbcommon-x11-0 libasound2t64 libgtk-3-0t64 libnss3 libxss1 libxtst6 libnotify4
     libatspi2.0-0t64 libsecret-1-0 libgbm1 libfuse2t64
@@ -378,8 +378,16 @@ jobs:
         id: smoke
         continue-on-error: true
         timeout-minutes: 30
+        # Two monitors, as at a show: the editor on the left, an output
+        # display on the right. Screens never go on the editor's own display
+        # (it is offered only to a Screen already on it), so steps c and d
+        # need the second one. xrandr splits Xvfb's one framebuffer into two
+        # RandR monitors, which Electron and openbox each see as a display.
         run: |
-          dbus-run-session -- xvfb-run -a -s "-screen 0 1920x1080x24" bash -c '
+          dbus-run-session -- xvfb-run -a -s "-screen 0 3840x1080x24" bash -c '
+            xrandr --setmonitor GA-EDITOR 1920/508x1080/286+0+0 screen
+            xrandr --setmonitor GA-OUTPUT 1920/508x1080/286+1920+0 none
+            xrandr --listmonitors | tee linux-smoke-out/monitors.txt
             openbox > linux-smoke-out/openbox.log 2>&1 &
             sleep 1
             node scripts/linux-smoke.mjs --dev-url http://localhost:1420 --out linux-smoke-out
