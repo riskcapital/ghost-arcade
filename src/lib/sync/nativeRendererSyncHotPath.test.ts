@@ -577,3 +577,76 @@ describe('effect and instrument param values', () => {
     expect(sentOfType('update_native_graph_buffer').map((update) => update.buffer_id).some((id) => id.includes(':lut:'))).toBe(false);
   });
 });
+
+describe('Lines storage tables', () => {
+  async function linesLayer() {
+    const lines = await import('../lines/types');
+    const layer = types.createLinesLayer('lines-1', 'Lines') as any;
+    layer.visible = true;
+    layer.linesContent.elements = [
+      lines.createLineElement(lines.createDefaultPointClickLine([{ x: 0.1, y: 0.5 }, { x: 0.9, y: 0.5 }])),
+    ];
+    return layer;
+  }
+  const geometrySent = () => sentOfType('queue_compute_graph')
+    .flatMap((graph) => graph.buffers ?? [])
+    .some((buffer: any) => String(buffer.id).endsWith(':points') && buffer.initial_f32);
+  const moved = (layer: any, y: number) => ({
+    ...layer,
+    linesContent: {
+      ...layer.linesContent,
+      elements: layer.linesContent.elements.map((el: any) => ({
+        ...el, shape: { ...el.shape, points: [{ x: 0.1, y }, { x: 0.9, y }] },
+      })),
+    },
+  });
+
+  it('sends the geometry again when the frame that carried it was abandoned for a clip trigger', async () => {
+    const sync = makeSync(['native_lines_graph']);
+    sync.nativeGraphReadyKinds = new Set(['lines']);
+    const layer = await linesLayer();
+    await sync.flush(1920, 1080, [layer]);
+    expect(geometrySent()).toBe(true);
+    h.batches.length = 0;
+    await sync.flush(1920, 1080, [layer]);
+    expect(geometrySent()).toBe(false);
+
+    // An undo / preset recall moves the line while a clip fires mid-frame:
+    // the frame holding the only copy of the new geometry is thrown away.
+    const edited = moved(layer, 0.25);
+    const original = sync.renderNativeGraphSources.bind(sync);
+    const once = vi.spyOn(sync, 'renderNativeGraphSources').mockImplementationOnce(async (...args: any[]) => {
+      const commands = await original(...args);
+      sync.urgentVideoRevision += 1;
+      return commands;
+    });
+    h.batches.length = 0;
+    await sync.flush(1920, 1080, [edited]);
+    expect(once).toHaveBeenCalled();
+    once.mockRestore();
+    // The flush rebuilds the frame at once; that rebuild must carry the
+    // geometry, since the abandoned one never reached the core.
+    expect(geometrySent()).toBe(true);
+  });
+
+  it('sends the geometry again after the core reported an error for the batch', async () => {
+    const sync = makeSync(['native_lines_graph']);
+    sync.nativeGraphReadyKinds = new Set(['lines']);
+    const layer = await linesLayer();
+    await sync.flush(1920, 1080, [layer]);
+    const bridge = await import('../bridge');
+    const invoke = vi.mocked(bridge.invoke);
+    const impl = invoke.getMockImplementation()!;
+    invoke.mockImplementationOnce(async (command: string, args?: any) => {
+      if (command === 'native_renderer_submit_batch') {
+        return { total: args.batch.commands.length, applied: 0, dropped: 0, errors: [{ type: 'queue_compute_graph', message: 'boom' }] };
+      }
+      return impl(command, args);
+    });
+    const edited = moved(layer, 0.75);
+    await sync.flush(1920, 1080, [edited]);
+    h.batches.length = 0;
+    await sync.flush(1920, 1080, [edited]);
+    expect(geometrySent()).toBe(true);
+  });
+});

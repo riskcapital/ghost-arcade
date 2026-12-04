@@ -6409,6 +6409,12 @@ export class NativeRendererSync {
    * it, so the next install sends the points, mesh or raster again instead of
    * rendering from buffers that no longer exist.
    */
+  /** Lines tables are sent only when they change: after a frame that may
+   *  not have reached the core, send every layer's tables again. */
+  private forgetLinesUploads() {
+    for (const routeState of this.nativeGraphRoutes.values()) routeState.linesUploads = undefined;
+  }
+
   private forgetNativeGraphUploads(layerId: string) {
     const splat = this.nativeSplatState.get(layerId);
     if (splat) {
@@ -12312,8 +12318,14 @@ export class NativeRendererSync {
     // A clip was fired while this expensive scene frame was being assembled.
     // Do not let stale pre-trigger commands overwrite the urgent warm-session
     // handoff; the flush loop will immediately rebuild from latestLayers.
-    if (!this.running || lifecycleGeneration !== this.lifecycleGeneration) return;
+    if (!this.running || lifecycleGeneration !== this.lifecycleGeneration) {
+      this.forgetLinesUploads();
+      return;
+    }
     if (urgentVideoRevisionAtStart !== this.urgentVideoRevision) {
+      // The graphs built this frame (and any Lines tables they carried) are
+      // never sent.
+      this.forgetLinesUploads();
       this.flushAgain = true;
       return;
     }
@@ -12334,8 +12346,16 @@ export class NativeRendererSync {
       commands: ahead.commands,
     };
 
-    const batchSummary = await submitNativeRendererBatch(batch);
+    let batchSummary: Awaited<ReturnType<typeof submitNativeRendererBatch>>;
+    try {
+      batchSummary = await submitNativeRendererBatch(batch);
+    } catch (err) {
+      this.forgetLinesUploads();
+      throw err;
+    }
     this.warnNativeCommandDrops(batchSummary, 'frame-batch');
+    // A batch the core refused in part may have lost a Lines table upload.
+    if (batchSummary?.invalid_payload || batchSummary?.errors?.length) this.forgetLinesUploads();
     if (ahead.dropped && batchSummary) batchSummary.dropped = Number(batchSummary.dropped ?? 0) + ahead.dropped;
     if (!this.running || lifecycleGeneration !== this.lifecycleGeneration) return;
     // Old LUT tables go only once a frame without them has landed.
@@ -12347,7 +12367,7 @@ export class NativeRendererSync {
     }
     if (Number(batchSummary?.dropped ?? 0) > 0) {
       // A dropped graph may have carried a Lines layer's only table upload.
-      for (const routeState of this.nativeGraphRoutes.values()) routeState.linesUploads = undefined;
+      this.forgetLinesUploads();
       for (const id of current.keys()) this.nativeSceneLayerIds.add(id);
       this.lastLayers.clear();
     } else {
