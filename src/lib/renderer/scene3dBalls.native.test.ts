@@ -348,7 +348,14 @@ suite('Relief world balls on the GPU', () => {
       const frames = async (n: number) => { for (let i = 0; i < n; i++) { await rpc.send('submit_commands', { commands: [{ type: 'present' }] }); await wait(20); } };
       await frames(10);
       await rpc.send('submit_commands', { commands: [input([{ point: { x: 0.17, y: 0.2 }, number: 1 }, { point: { x: 0.2, y: 0.15 }, number: 2 }])] });
-      await frames(5);
+      // The app keeps a throw listed for THROW_KEEP seconds, several frames
+      // on any GPU. Here: until the layer's graph has run a few times with
+      // it. Five presents at a fixed pace are not that on software Vulkan,
+      // where the graph runs about three times a second: the throws were
+      // cleared before a frame read them, and no ball ever came.
+      const runs = async () => Number((await rpc.send('status')).compute_graph_runs ?? 0);
+      const listedAt = await runs();
+      for (let tries = 0; tries < 200 && (await runs()) < listedAt + 3; tries++) await frames(1);
       await rpc.send('submit_commands', { commands: [input([])] });
       let counts: number[] = [];
       for (let tries = 0; tries < 60 && !(counts[0] >= 2); tries++) {
