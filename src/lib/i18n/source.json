@@ -1278,7 +1278,7 @@
  "Audio is silent during {0} playback.",
  "Audio is silent during bounce playback.",
  "Audio Lab",
- "Audio Lab (${0}) and Analog Synth (${1}) are paid add-ons, each with a free {2}-day trial. Buy once and keep them; a licence works on {3} computers. They check in with ghostarcade.live about once a week and keep working for {4} days offline.",
+ "Audio Lab (${0}) is a paid add-on with a free {1}-day trial. Buy once and keep it; a licence works on {2} computers. It checks in with ghostarcade.live about once a week and keeps working for {3} days offline. The Analog Synth is included free.",
  "Audio Lab {0}",
  "Audio Lab already plays early by your audio device's latency to land on the session's beats. If its loops still sound late against your other Link app, raise this; early, lower it (ms).",
  "Audio Lab FX pad {0}",
