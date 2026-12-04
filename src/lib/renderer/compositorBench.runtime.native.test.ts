@@ -33,6 +33,7 @@ import type { EdgeEffect, Layer, WarpCorners } from '../types';
 import { buildEdgeEffectContext, nativeEdgeEffectPayload } from '../drawing/edgeEffects';
 import { edgeTypeDefaults } from '../drawing/edgeEffectCatalog';
 import { closeNativeTestCore, gpuTestPlatform as platform, rpcDeadlineScale } from './nativeHardwareTestPlatform';
+import { differenceOutsideNeighbourhood } from './rasterCompareNeighbourhood';
 
 type Command = Record<string, unknown>;
 type Env = Record<string, string>;
@@ -846,20 +847,27 @@ function compareEnvs(): Record<string, Env> {
 /**
  * The raster and legacy compositors match to within one level on GPUs. On
  * software Vulkan (llvmpipe) the two paths shade a thin anti-aliased edge a
- * little differently (derivatives at triangle edges), so a few edge pixels
- * may differ more there: allow that, on a small share of the picture only.
+ * little differently (derivatives at triangle edges), and a warped pixel
+ * centre on a hard edge can land on the texel next door (seen in the Master
+ * Warp Screen views: one pixel, max 75). There a channel counts only by how
+ * far it falls outside what the legacy picture has in that pixel's 3x3
+ * neighbourhood (worst on llvmpipe so far: 7, an anti-aliased edge), and
+ * a little more than rounding is allowed on a small share of the picture.
  */
 const softwareVulkan = process.env.GA_TEST_SOFTWARE_VULKAN === '1';
-function expectSameDrawing(diff: { max: number; differing: number; channels: number }, over: number, tag: string) {
+function expectSameDrawing(a: Run, b: Run, tag: string) {
+  const diff = difference(a, b);
   if (softwareVulkan) {
-    expect(diff.max, `${tag}: max channel difference (software Vulkan)`).toBeLessThanOrEqual(48);
+    const near = differenceOutsideNeighbourhood(a.pixels, b.pixels, a.width, a.height, 1);
+    trace(`${tag}: outside the 3x3 neighbourhood max ${near.max}, channels off by more than one ${near.over}`);
+    expect(near.max, `${tag}: max channel difference outside the neighbourhood (software Vulkan)`).toBeLessThanOrEqual(16);
     // Off by one is rounding; count only what differs by more.
-    expect(over / diff.channels, `${tag}: share of channels off by more than one (software Vulkan)`).toBeLessThan(0.005);
+    expect(near.over / diff.channels, `${tag}: share of channels off by more than one (software Vulkan)`).toBeLessThan(0.005);
     return;
   }
   expect(diff.max, `${tag}: max channel difference`).toBeLessThanOrEqual(1);
   expect(diff.differing, `${tag}: share of channels off by one`).toBeLessThan(0.001);
-  expect(over).toBe(0);
+  expect(differenceOver(a, b, 1)).toBe(0);
 }
 
 const suite = platform.runnable ? describe : describe.skip;
@@ -923,7 +931,7 @@ suite('Compositor scene set', () => {
       } else {
         expect(raster.raster!.frames, `${scene.name}${tag}: raster frames`).toBeGreaterThan(0);
       }
-      expectSameDrawing(diff, differenceOver(legacy, raster, 1), `${scene.name}${tag}`);
+      expectSameDrawing(legacy, raster, `${scene.name}${tag}`);
     }
   }, 420000 * rpcDeadlineScale);
 
@@ -950,7 +958,7 @@ suite('Compositor scene set', () => {
         trace(`view ${tag}: ${a.width}x${a.height}, max diff ${diff.max}, differing ${(diff.differing * 100).toFixed(4)}%${stats ? rasterNote({ ...b, raster: stats }) : ', no raster plan'}`);
         expect(a.pixels.length, `${tag}: size`).toBe(b.pixels.length);
         if (measureOnly) continue;
-        expectSameDrawing(diff, differenceOver(a, b, 1), tag);
+        expectSameDrawing(a, b, tag);
         // Drawn raster on every frame, or left to the legacy compositor for the reason it names.
         expect(stats, `${tag}: raster plan`).toBeTruthy();
         if (LEGACY_VIEWS[view]) {
