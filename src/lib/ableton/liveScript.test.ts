@@ -59,7 +59,7 @@ const requests = [
 describe.skipIf(!py)('the Live script and Timeline launches', () => {
   it('protocol 5: a launch quantise per fire, a jump to the block position once playing, unquantised stops', () => {
     const { protocol, calls } = run(script, requests);
-    expect(protocol).toBe(6);
+    expect(protocol).toBe(7);
     expect(calls).toEqual([
       ['fire', 0, 1, [], {}, 4],
       ['fire', 1, 2, [], { launch_quantization: 7 }, 4],
@@ -106,7 +106,7 @@ describe.skipIf(!py)('the Live script and Timeline launches', () => {
       { t: 'jump', time: 12 },
       { t: 'set_locators', id: 3, items: [{ name: 'Intro', beat: 0 }, { name: 'Drop', beat: 32 }, { name: 'Build', beat: 16 }, { name: 'Mine', beat: 8 }] },
     ], false, { stopped: true, cues: [['Drop', 64], ['Mine', 8]] });
-    expect(r.protocol).toBe(6);
+    expect(r.protocol).toBe(7);
     expect(r.cues).toEqual([['Intro', 0], ['Mine', 8], ['Build', 16], ['Drop', 32]]);
     expect(r.replies).toEqual([{ t: 'locators_done', id: 3, added: 2, moved: 1, kept: 1, errors: [] }]);
     expect(r.song_time).toBe(12);
@@ -152,4 +152,33 @@ describe.skipIf(!py)('the Live script and Timeline launches', () => {
       ]);
     });
   }
+
+  it('protocol 7: a MIDI track made ready for the Audio Lab keyboard, the one before disarmed, audio tracks left alone', () => {
+    const r = run(script, [
+      { t: 'play_track', i: 2, input: 'IAC Driver Bus 1' },
+      { t: 'play_track', i: 0, input: 'Ghost Arcade', prev: 2, prev_armed: true },
+      { t: 'play_track', i: 2, input: 'Ghost Arcade', prev: 2, prev_armed: false },
+    ]);
+    expect(r.protocol).toBe(7);
+    const calls = r.calls.filter((c) => ['arm', 'monitor', 'input', 'select', 'error'].includes(String(c[0])));
+    expect(calls).toEqual([
+      ['input', 2, 'IAC Driver (Bus 1)'], ['arm', 2, true], ['monitor', 2, 1], ['select', 2],
+      // An audio track is refused; the previous track is disarmed first all the same.
+      ['arm', 2, false],
+      ['input', 2, 'Ghost Arcade'], ['arm', 2, true], ['select', 2],
+    ]);
+    const done = r.replies.filter((m) => m.t === 'play_track_done');
+    expect(done).toEqual([
+      { t: 'play_track_done', i: 2, armed: true, input: 'IAC Driver (Bus 1)', error: null },
+      { t: 'play_track_done', i: 0, armed: false, input: null, error: 'not a MIDI track' },
+      { t: 'play_track_done', i: 2, armed: true, input: 'Ghost Arcade', error: null },
+    ]);
+  });
+
+  it('an older script ignores play_track (the app asks for an update instead)', () => {
+    const old = oldScript();
+    if (!old) return;
+    const r = run(old, [{ t: 'play_track', i: 2, input: 'Ghost Arcade' }]);
+    expect(r.calls.filter((c) => c[0] === 'arm' || c[0] === 'error')).toEqual([]);
+  });
 });

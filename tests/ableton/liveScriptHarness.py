@@ -83,6 +83,40 @@ class FakeTrack(Listeners):
         self.fired_slot_index = -1
         self.devices = []
         self.mixer_device = types.SimpleNamespace(crossfade_assign=1)
+        # Track 2 is a MIDI track, ready to be armed and routed.
+        self.has_midi_input = index == 2
+        self.can_be_armed = True
+        self._arm = False
+        self._monitoring = 2 if index == 2 else 1
+        self.available_input_routing_types = [types.SimpleNamespace(display_name=n) for n in ("All Ins", "Computer Keyboard", "Ghost Arcade", "IAC Driver (Bus 1)")]
+        self._input = self.available_input_routing_types[0]
+
+    @property
+    def arm(self):
+        return self._arm
+
+    @arm.setter
+    def arm(self, value):
+        record("arm", self.index, bool(value))
+        self._arm = bool(value)
+
+    @property
+    def current_monitoring_state(self):
+        return self._monitoring
+
+    @current_monitoring_state.setter
+    def current_monitoring_state(self, value):
+        record("monitor", self.index, int(value))
+        self._monitoring = int(value)
+
+    @property
+    def input_routing_type(self):
+        return self._input
+
+    @input_routing_type.setter
+    def input_routing_type(self, value):
+        record("input", self.index, value.display_name)
+        self._input = value
 
     def stop_all_clips(self, *args):
         if LIVE10 and args:
@@ -110,6 +144,20 @@ class FakeScene(Listeners):
         record("fire_scene", self.index, list(args), song.clip_trigger_quantization)
 
 
+class FakeView(object):
+    def __init__(self):
+        self._selected = None
+
+    @property
+    def selected_track(self):
+        return self._selected
+
+    @selected_track.setter
+    def selected_track(self, track):
+        record("select", track.index)
+        self._selected = track
+
+
 class FakeSong(Listeners):
     def __init__(self):
         self.tracks = [FakeTrack(i) for i in range(3)]
@@ -124,6 +172,7 @@ class FakeSong(Listeners):
         fader = Listeners()
         fader.min, fader.max, fader.value = 0.0, 1.0, 0.5
         self.master_track = types.SimpleNamespace(mixer_device=types.SimpleNamespace(crossfader=fader))
+        self.view = FakeView()
 
     @property
     def clip_trigger_quantization(self):

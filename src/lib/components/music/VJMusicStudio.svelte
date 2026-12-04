@@ -23,6 +23,7 @@
   import { installAudioLabUndoKeys } from '../../music/audioLabHistory';
   import './studioTokens.css';
   import StudioModule from './StudioModule.svelte';
+  import MidiOutControl from './MidiOutControl.svelte';
   import PlayModule from './PlayModule.svelte';
   import BeatModule from './BeatModule.svelte';
   import SessionGrid from './SessionGrid.svelte';
@@ -150,6 +151,7 @@
         </select>
       </div>
       <div class="group">
+        <MidiOutControl />
         <button class="text-btn" onclick={() => musicStudio.setStudioView(true)} title="Open Audio Lab full screen">Full view</button>
         <button class="kill-btn" onclick={killAll} title="Silence everything now, echoes and reverb included">Kill</button>
       </div>

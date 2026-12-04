@@ -12,6 +12,7 @@
 
 import { get, writable } from 'svelte/store';
 import { heardControllerNote } from './controllerKeys';
+import { isOurOutputEcho } from './midiNoteOut';
 import { midiStore } from '../midi/midiStore';
 import { midiAccessPossible, requestMidiAccess } from '../midi/midiAccess';
 import { mappingHearsDevice, midiInputSetup, midiInputsInUse, type MidiInputsInUse } from '../midi/midiInputs';
@@ -96,6 +97,8 @@ export class MusicMidiInput {
     if (this.selected && input.id !== this.selected) return;
     // The band's keys play with their own settings (bandKeys.ts); an input set to Off plays nothing.
     if (this.inUse.keys.includes(input.id) || midiInputSetup(input.name ?? undefined)?.use === 'off') return;
+    // The bus Audio Lab sends to (an IAC bus hands its notes straight back): not played twice.
+    if (isOurOutputEcho(input.name)) return;
     const message = parseMidiNoteMessage(e.data);
     if (!message || claimedByControlMapping(input, message, this.inUse)) return;
     this.listener(message, input.id);
