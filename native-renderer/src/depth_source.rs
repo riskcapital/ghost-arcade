@@ -19,6 +19,13 @@
 //! The editor binds a layer source with `bind_depth_source`
 //! (`{source_id, device, view, seq}`); `depth_state`, `depth_set`,
 //! `depth_learn_background` and `depth_clear_background` are RPCs.
+//!
+//! A LiDAR phone or tablet can stand in for a Kinect: the editor pushes its
+//! frames with `depth_push_frame` to a device numbered from
+//! `push::PUSHED_BASE`, which starts no helper (see `push`).
+
+mod push;
+pub(crate) use push::{is_pushed, PUSHED_BASE};
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -318,6 +325,9 @@ pub(crate) struct DepthDevice {
     clear_button: Option<bool>,
     tracker: crate::depth_track::DepthTracker,
     zones: Vec<crate::depth_track::Zone>,
+    /// Set for a pushed device (a phone): frames come from the editor, there
+    /// is no helper.
+    pushed: Option<push::PushedInput>,
 }
 
 impl DepthDevice {
@@ -346,7 +356,14 @@ impl DepthDevice {
             clear_button: None,
             tracker: Default::default(),
             zones: Vec::new(),
+            pushed: is_pushed(index).then(Default::default),
         }
+    }
+
+    /// A pushed device with frames arriving recently enough to keep it (and
+    /// its learned background) even while nothing uses it.
+    fn pushed_recently(&self) -> bool {
+        self.pushed.as_ref().and_then(|p| p.last_push_at).is_some_and(|t| t.elapsed() < IDLE_STOP)
     }
 
     fn running(&mut self) -> bool {
@@ -438,6 +455,13 @@ impl DepthDevice {
     /// frame was processed.
     fn pump(&mut self) -> bool {
         self.last_used = Instant::now();
+        if let Some(input) = self.pushed.as_mut() {
+            let Some(seq) = input.take(&mut self.depth, &mut self.rgb) else { return false };
+            self.depth_frame = seq;
+            self.processor.process(&self.depth);
+            self.processed += 1;
+            return true;
+        }
         if !self.running() {
             #[cfg(unix)]
             { self.shm = None; }
@@ -493,6 +517,20 @@ impl DepthDevice {
     }
 
     fn state(&mut self) -> Value {
+        if let Some(input) = self.pushed.as_ref() {
+            let mut v = input.state();
+            v["device"] = json!(self.index);
+            v["running"] = json!(input.streaming());
+            v["frames"] = json!(self.depth_frame);
+            v["processed"] = json!(self.processed);
+            v["mask_pixels"] = json!(self.processor.mask_pixels);
+            v["near_mm"] = json!(self.processor.near_mm);
+            v["far_mm"] = json!(self.processor.far_mm);
+            v["background_learned"] = json!(self.processor.background_learned);
+            v["background_learning"] = json!(self.processor.learning());
+            v["error"] = json!(self.error);
+            return v;
+        }
         let running = self.running();
         let log = self.log.lock().unwrap_or_else(|e| e.into_inner()).clone();
         #[cfg(unix)]
@@ -601,7 +639,7 @@ impl App {
             if self.depth.device(index).pump() { fresh.insert(index); }
         }
         // Stop helpers nothing has used for a while.
-        self.depth.devices.retain(|index, d| used.contains(index) || d.last_used.elapsed() < IDLE_STOP);
+        self.depth.devices.retain(|index, d| used.contains(index) || d.last_used.elapsed() < IDLE_STOP || d.pushed_recently());
 
         let mut picture = std::mem::take(&mut self.depth.picture);
         let mut uploaded = false;
@@ -687,6 +725,7 @@ impl App {
             "depth_learn_background" => self.depth.device(device).processor.learn_background(),
             "depth_clear_background" => self.depth.device(device).processor.clear_background(),
             "depth_track" => return Ok(self.depth_track(device, params)),
+            "depth_push_frame" => return self.depth_push_frame(device, params),
             _ => return Err(format!("unknown depth method {method}")),
         }
         Ok(self.depth_state_value())
@@ -722,13 +761,36 @@ impl App {
         v
     }
 
+    /// `depth_push_frame {device, stream?, label?, seq, width, height, fx, fy,
+    /// cx, cy, rotate?, depth_b64, color_b64?, color_width?, color_height?,
+    /// color_format?, color_video_range?, color_bt709?, received_at_ms?,
+    /// capture_age_ms?}`: one frame from a phone (see `push`). Only stores
+    /// it: the frame clock reprojects and processes the newest one, and only
+    /// while something uses the device. Replies small, it runs at 30-60 fps.
+    fn depth_push_frame(&mut self, device: usize, params: &Value) -> Result<Value, String> {
+        if !is_pushed(device) { return Err(format!("device {device} does not take pushed frames")); }
+        let (frame, color) = push::parse_push(params)?;
+        let text = |k: &str, max: usize| params.get(k).and_then(Value::as_str).unwrap_or("").chars().take(max).collect::<String>();
+        let (stream, label) = (text("stream", 64), text("label", 80));
+        let d = self.depth.device(device);
+        let input = d.pushed.as_mut().expect("pushed devices have an input");
+        let accepted = input.push(&stream, &label, frame, color);
+        let (processed, streaming) = (d.processed, input.streaming());
+        // Wake the frame clock only when something shows or reads this device.
+        let in_use = self.depth.bindings.values().any(|b| b.device == device)
+            || self.depth.data_users.contains_key(&device)
+            || self.depth.track_users.contains_key(&device);
+        if accepted && in_use { self.request_present(); }
+        Ok(json!({ "accepted": accepted, "processed": processed, "streaming": streaming }))
+    }
+
     fn depth_state_value(&mut self) -> Value {
         let mut devices = serde_json::Map::new();
         for (index, d) in self.depth.devices.iter_mut() { devices.insert(index.to_string(), d.state()); }
         let sources = self.depth.bindings.iter().map(|(id, b)| json!({
             "source_id": id, "device": b.device, "view": b.view.name(), "uploaded_frame": b.uploaded_frame,
         })).collect::<Vec<_>>();
-        json!({ "implemented": implemented(), "helper": helper_path().map(|p| p.display().to_string()), "devices": devices, "sources": sources })
+        json!({ "implemented": implemented(), "push": true, "push_devices": [PUSHED_BASE, PUSHED_BASE + push::PUSHED_COUNT - 1], "helper": helper_path().map(|p| p.display().to_string()), "devices": devices, "sources": sources })
     }
 }
 
@@ -796,6 +858,28 @@ mod tests {
         // A 60x60 patch moves 25 cm: motion.
         p.process(&frame(|x, y| if (290..350).contains(&x) && (210..270).contains(&y) { 1250 } else { 1500 }));
         assert!(p.motion_at(240 * W + 320) > 0.9);
+    }
+
+    #[test]
+    fn a_pushed_device_processes_pushed_frames_and_starts_no_helper() {
+        let mut d = DepthDevice::new(PUSHED_BASE);
+        assert!(!d.pump(), "nothing pushed yet");
+        assert!(d.child.is_none() && d.started_at.is_none(), "no helper for a phone");
+        assert_eq!(d.state()["status"], "waiting");
+        let (sw, sh) = (256usize, 192usize);
+        let depth: Vec<u8> = (0..sw * sh).flat_map(|_| 1600u16.to_le_bytes()).collect();
+        use base64::Engine as _;
+        let params = json!({ "seq": 3, "width": sw, "height": sh, "fx": 211.0, "fy": 211.0, "cx": 128.0, "cy": 96.0,
+            "depth_b64": base64::engine::general_purpose::STANDARD.encode(depth) });
+        let (frame, color) = push::parse_push(&params).unwrap();
+        assert!(d.pushed.as_mut().unwrap().push("s", "iPad Pro", frame, color));
+        assert!(d.pump());
+        assert!(!d.pump(), "each frame is processed once");
+        assert_eq!(d.processed, 1);
+        assert_eq!(d.processor.mask_pixels > W * H * 9 / 10, true, "a wall at 1.6 m is inside 0.4–3.0 m");
+        let st = d.state();
+        assert_eq!((st["status"].as_str(), st["label"].as_str(), st["frames"].as_u64()), (Some("streaming"), Some("iPad Pro"), Some(3)));
+        assert!(!is_pushed(0) && DepthDevice::new(0).pushed.is_none(), "Kinects stay helpers");
     }
 
     #[test]
