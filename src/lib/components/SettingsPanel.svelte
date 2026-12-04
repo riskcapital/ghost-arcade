@@ -368,7 +368,7 @@
               <AiMcpSection />
             {:else if selectedSection === 'system:addons'}
               <PanelSection anchor="addons"
-                introText="Audio Lab ($25) and Analog Synth ($10) are paid add-ons, each with a free 3-day trial. Buy once and keep them; a licence works on 2 computers. They check in with ghostarcade.live about once a week and keep working for 30 days offline.">
+                introText="Audio Lab ($25) is a paid add-on with a free 3-day trial. Buy once and keep it; a licence works on 2 computers. It checks in with ghostarcade.live about once a week and keeps working for 30 days offline. The Analog Synth is included free.">
                 <AddonsSettings />
               </PanelSection>
             {:else if selectedSection === 'system:diagnostics'}

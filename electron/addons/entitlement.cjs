@@ -30,6 +30,8 @@ const { trustedLicenceKeys } = require('./keys.cjs');
 
 const DAY_MS = 86_400_000;
 const ADDON_PRODUCTS = Object.freeze(['addon.audio-lab', 'addon.analog-synth']);
+// Add-ons that ship free (stock plugins): always usable, no licence or trial.
+const STOCK_ADDONS = new Set(['addon.analog-synth']);
 const WARN_AFTER_DAYS = 23;
 const EMERGENCY_DAYS = 14;
 /** After a quiet refresh fails (offline), wait this long before trying again. */
@@ -306,6 +308,7 @@ function createAddonEntitlements({
     let offlineDaysLeft = null;
     let needsExtension = false;
     for (const id of ADDON_PRODUCTS) {
+      if (STOCK_ADDONS.has(id)) { products[id] = { state: { kind: 'licensed' }, usable: true }; continue; }
       const state = addonState({ payload, productId: id, now: at, emergencyUntil, trialEndsAt: meta.trials[id] ?? null });
       if (stateIsUsable(state)) usedThisRun.add(id);
       if (state.kind === 'offline-grace') offlineDaysLeft = Math.min(offlineDaysLeft ?? Infinity, state.daysLeft);

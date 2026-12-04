@@ -153,49 +153,39 @@ describe('add-ons unlocked on this computer', () => {
   });
 });
 
-describe('add-ons locked on this computer', () => {
-  it('still lists both, marked as add-ons, so their cards can offer a trial', async () => {
+describe('Audio Lab locked on this computer', () => {
+  it('still lists Audio Lab as an add-on; the Analog Synth is a stock plugin', async () => {
     const b = await build(false);
-    expect(b.registry.getPlugin('analog-synth')?.addon).toBe('addon.analog-synth');
+    expect(b.registry.getPlugin('analog-synth')?.addon).toBeUndefined();
     expect(b.registry.getPlugin('musicstudio')?.addon).toBe('addon.audio-lab');
     expect(b.registry.getPlugin('ghostfx')?.addon).toBeUndefined();
     expect(b.inventory.isNativePluginId('analog-synth')).toBe(true);
     expect(b.inventory.isNativePluginId('ghostfx')).toBe(true);
   });
 
-  it('names the missing add-on for each saved layer kind, and nothing for built-in ones', async () => {
+  it('names the missing add-on only for Audio Lab layers', async () => {
     const b = await build(false);
-    expect(b.addons.missingAddon('videosynth')).toBe('Analog Synth');
+    expect(b.addons.missingAddon('videosynth')).toBeNull();
     expect(b.addons.missingAddon('music-studio')).toBe('Audio Lab');
     expect(b.addons.missingAddon('ghostfx')).toBeNull();
     expect(b.addons.missingAddon(undefined)).toBeNull();
   });
 
-  it('offers no synth controls to Timeline lines and leaves a saved line from touching the layer', async () => {
+  it('still offers the synth controls to Timeline lines and applies them', async () => {
     const b = await build(false);
     const layer = synthLayer(b);
     const params = b.discovery.discoverKeyframeableParams(layer);
-    expect(params.some((p) => p.key.startsWith('vsynth:'))).toBe(false);
-    // The layer's own controls (opacity…) are still there.
-    expect(params.some((p) => p.key === 'layer:opacity')).toBe(true);
-    const copy = structuredClone(layer);
-    b.overrides.applyParamOverrides(copy, { 'vsynth:vsFeedback': 0.9 });
-    expect(copy.source.effectSource).toEqual(layer.source.effectSource);
+    expect(params.some((p) => p.key.startsWith('vsynth:'))).toBe(true);
   });
 
-  it('does not compile the synth shader or draw a saved synth layer, and keeps its settings', async () => {
+  it('still compiles the synth shader and draws a synth layer', async () => {
     const b = await build(false);
-    expect(synthShaders(b)).toHaveLength(0);
+    expect(synthShaders(b).map((c: any) => c.shader_id)).toEqual(['videosynth/clock', 'videosynth/analog-synth']);
     const sync = graphSync(b);
     const layer = synthLayer(b);
-    const saved = structuredClone(layer);
-    expect(b.inventory.nativePluginUnavailableReason(layer.source.effectSource)).toBe('addon:videosynth:locked');
-    expect(b.sync.nativeUnsupportedSourceReason(layer, false)).toBe('addon:videosynth:locked');
+    expect(b.inventory.nativePluginUnavailableReason(layer.source.effectSource)).toBeNull();
     await sync.flush(1920, 1080, [layer]);
-    await sync.flush(1920, 1080, [layer]);
-    expect(synthInstalls()).toHaveLength(0);
-    expect(sent().some((c) => JSON.stringify(c).includes('native-graph://videosynth'))).toBe(false);
-    expect(layer).toEqual(saved);
+    expect(synthInstalls()).toHaveLength(1);
   });
 });
 
@@ -223,19 +213,6 @@ describe('Audio Lab engine voices', () => {
 });
 
 describe('access within one run', () => {
-  it('draws a saved synth layer once the add-on is unlocked, without touching its settings', async () => {
-    const b = await build(false);
-    const sync = graphSync(b);
-    const layer = synthLayer(b);
-    const saved = structuredClone(layer);
-    await sync.flush(1920, 1080, [layer]);
-    expect(synthInstalls()).toHaveLength(0);
-    b.access.setAddonsStatusForTests({ 'addon.analog-synth': true });
-    await sync.flush(1920, 1080, [layer]);
-    expect(synthInstalls()).toHaveLength(1);
-    expect(layer).toEqual(saved);
-  });
-
   it('keeps an add-on usable until quit when a later look says it is locked', async () => {
     const b = await build(false);
     const licensed = { products: { 'addon.audio-lab': { state: { kind: 'licensed' }, usable: true } } };
@@ -244,7 +221,7 @@ describe('access within one run', () => {
     const next = b.access.applyAddonsStatus({ products: { 'addon.audio-lab': { state: { kind: 'expired', why: 'trial-ended' }, usable: false } } });
     expect(next.products['addon.audio-lab']).toEqual({ state: { kind: 'expired', why: 'trial-ended' }, usable: true });
     expect(b.access.addonUsable('addon.audio-lab')).toBe(true);
-    expect(b.access.addonUsable('addon.analog-synth')).toBe(false);
+    expect(b.access.addonUsable('addon.analog-synth')).toBe(true);
   });
 
   it('reads anything odd from the main process as locked', async () => {

@@ -153,7 +153,8 @@ describe('the licence on this computer', () => {
     expect(server.calls[0]).toMatchObject({ path: '/api/license/activate', body: { licenseKey: 'GA-AAAA-BBBB-CCCC-DDDD', hostname: 'Stage Mac', v: 2 } });
     expect(server.calls[0].body.machineId).toBe(store.machineId());
     expect(product(r.status, 'addon.audio-lab')).toEqual({ state: { kind: 'licensed' }, usable: true });
-    expect(product(r.status, 'addon.analog-synth').state).toMatchObject({ kind: 'trial', daysLeft: 3 });
+    // The Analog Synth is a stock plugin: included whatever the licence says.
+    expect(product(r.status, 'addon.analog-synth')).toEqual({ state: { kind: 'licensed' }, usable: true });
     expect(r.status.licence).toMatchObject({ key: 'GA-••••-••••-••••-DDDD', email: 'buyer@example.com' });
     expect(JSON.parse(readFileSync(join(dir, 'licence', 'entitlement.json'), 'utf8')).entitlement.format).toBe('ghost-arcade-entitlement');
     // The full key never goes to the renderer.
@@ -224,13 +225,13 @@ describe('the licence on this computer', () => {
     expect(product(s, 'addon.audio-lab').usable).toBe(false);
   });
 
-  it('keeps an add-on usable until quit after it locks mid-run, but not in the next run', async () => {
+  it('includes the Analog Synth free: with no licence, after any time, in every run', async () => {
     const { store, clock, make } = setup();
-    await store.activate('GA-AAAA-BBBB-CCCC-DDDD');
-    expect(product(store.status(), 'addon.analog-synth').usable).toBe(true);
-    clock.now += 4 * DAY; // the synth trial ends
-    expect(product(store.status(), 'addon.analog-synth')).toEqual({ state: { kind: 'expired', why: 'trial-ended' }, usable: true });
-    expect(product(make().status(), 'addon.analog-synth')).toEqual({ state: { kind: 'expired', why: 'trial-ended' }, usable: false });
+    const included = { state: { kind: 'licensed' }, usable: true };
+    expect(product(store.status(), 'addon.analog-synth')).toEqual(included);
+    clock.now += 40 * DAY;
+    expect(product(store.status(), 'addon.analog-synth')).toEqual(included);
+    expect(product(make().status(), 'addon.analog-synth')).toEqual(included);
   });
 
   it('refreshes quietly once a week, at a check, and not again for hours when offline', async () => {

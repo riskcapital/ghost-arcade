@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// A release ships the paid add-ons (Audio Lab, Analog Synth) locked behind
-// this computer's licence (src/lib/addons/addonAccess.ts, electron/addons/).
+// A release ships Audio Lab (paid) locked behind this computer's licence
+// (src/lib/addons/addonAccess.ts, electron/addons/) and the Analog Synth as
+// a free stock plugin.
 // Fail the build when the add-ons or their licence check are missing from
 // the packaged app, or when no production key can check a licence (only the
 // development key, which a packaged app refuses, would leave every buyer
@@ -74,4 +75,4 @@ if (problems.length) {
   console.error('Release content check failed:\n- ' + problems.join('\n- '));
   process.exit(1);
 }
-console.log('Release content check: Audio Lab and Analog Synth are in the build, behind the licence check.');
+console.log('Release content check: Audio Lab (behind the licence check) and the free Analog Synth are in the build.');

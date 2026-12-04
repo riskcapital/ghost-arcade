@@ -6,7 +6,7 @@
    */
   import { onMount } from 'svelte';
   import {
-    ADDON_PRODUCT_IDS, ADDON_PRODUCTS, ADDON_TRIAL_DAYS, addonsStatus, buyAddon, checkAddons, deactivateAddonLicence,
+    SOLD_ADDON_IDS, ADDON_PRODUCTS, ADDON_TRIAL_DAYS, addonsStatus, buyAddon, checkAddons, deactivateAddonLicence,
     extendAddonLicence, manageAddonsOnline, refreshAddonLicence, startAddonTrial,
     type AddonActionResult,
   } from '../../addons/addonAccess';
@@ -54,7 +54,7 @@
       <p class="dev-server" translate="no">Development licence server: {status.server}</p>
     {/if}
 
-    {#each ADDON_PRODUCT_IDS as id (id)}
+    {#each SOLD_ADDON_IDS as id (id)}
       {@const entry = status.products[id]}
       {@const info = ADDON_PRODUCTS[id]}
       <div class="sc-row" data-addon-row={id}>

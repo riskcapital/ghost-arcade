@@ -88,7 +88,7 @@ export const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
   { section: 'automation:ai', label: 'Luma API key', anchor: 'ai-luma', keywords: 'luma ray dream machine key keys api' },
   { section: 'automation:ai', label: 'AI control (MCP)', anchor: 'mcp', keywords: 'mcp claude desktop ai agent token server' },
   // App & system
-  { section: 'system:addons', label: 'Add-ons', anchor: 'addons', keywords: 'audio lab analog synth trial buy purchase' },
+  { section: 'system:addons', label: 'Add-ons', anchor: 'addons', keywords: 'audio lab trial buy purchase licence' },
   { section: 'system:addons', label: 'Licence', anchor: 'addons', keywords: 'license licence key activate seat deactivate' },
   { section: 'system:diagnostics', label: 'Check for updates', anchor: 'updates', keywords: 'update version download release' },
   { section: 'system:diagnostics', label: 'App code', anchor: 'app-code', keywords: 'revert rollback built in code update' },

@@ -737,13 +737,12 @@ registerPlugin({
   get defaultSourceParams() { return defaultStudioSource(); },
 });
 
-// ─── Analog Synth — a video synthesizer, add-on ──────────────────────
+// ─── Analog Synth — a video synthesizer, stock (free) ─────────────────
 // Three raster oscillators, a mixer, feedback and a tube finish, drawn by
 // the native core. Every control is a plain parameter, so MIDI learn,
 // presets and Timeline lines reach all of them.
 registerPlugin({
   id: 'analog-synth',
-  addon: 'addon.analog-synth',
   name: 'Analog Synth',
   description: 'A video synthesizer. Three oscillators draw across the picture like a beam, locked into bands or drifting free, bent by each other, the music and their own feedback, and finished like a tube.',
   category: 'Generators',

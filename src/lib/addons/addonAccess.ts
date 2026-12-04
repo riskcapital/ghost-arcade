@@ -1,5 +1,5 @@
 /**
- * The paid add-ons, renderer side: Audio Lab and Analog Synth ship in the
+ * The add-ons, renderer side: Audio Lab (paid) and Analog Synth (free, stock) ship in the
  * app and stay locked until this computer has a licence or a trial for them.
  *
  * The main process owns the licence (electron/addons/entitlement.cjs): it
@@ -21,6 +21,18 @@ import { showToast } from '../stores/errorToast';
 export type AddonProductId = 'addon.audio-lab' | 'addon.analog-synth';
 
 export const ADDON_PRODUCT_IDS: readonly AddonProductId[] = ['addon.audio-lab', 'addon.analog-synth'];
+
+/**
+ * Add-ons that ship free with the app (stock plugins): always usable, never
+ * offered for sale, no licence or trial. The Analog Synth became one after 2.2.4;
+ * its id stays so saved projects and the licence server keep agreeing.
+ */
+export const STOCK_ADDON_IDS: ReadonlySet<AddonProductId> = new Set(['addon.analog-synth']);
+
+/** The add-ons that are sold: what Settings → Add-ons and the offers list. */
+export const SOLD_ADDON_IDS: readonly AddonProductId[] = ADDON_PRODUCT_IDS.filter((id) => !STOCK_ADDON_IDS.has(id));
+
+const INCLUDED: AddonAccessEntry = { state: { kind: 'licensed' }, usable: true };
 
 export interface AddonProduct {
   id: AddonProductId;
@@ -104,7 +116,7 @@ const LOCKED: AddonAccessEntry = { state: { kind: 'locked' }, usable: false };
 
 function lockedStatus(): AddonsStatus {
   return {
-    products: { 'addon.audio-lab': LOCKED, 'addon.analog-synth': LOCKED },
+    products: { 'addon.audio-lab': LOCKED, 'addon.analog-synth': INCLUDED },
     licence: null,
     problem: null,
     offlineDaysLeft: null,
@@ -120,7 +132,7 @@ export function normalizeAddonsStatus(raw: unknown): AddonsStatus {
   const base = lockedStatus();
   if (!raw || typeof raw !== 'object') return base;
   const r = raw as Partial<AddonsStatus>;
-  for (const id of ADDON_PRODUCT_IDS) {
+  for (const id of SOLD_ADDON_IDS) {
     const entry = r.products?.[id];
     if (entry && typeof entry === 'object' && entry.state && KINDS.has(entry.state.kind)) {
       base.products[id] = { state: entry.state, usable: entry.usable === true };
@@ -148,9 +160,9 @@ export const addonsStatus: Readable<AddonsStatus> = { subscribe: status.subscrib
 /** Which add-ons can be used now, by product id. Changes only when access changes. */
 export const addonAccess: Readable<Record<AddonProductId, boolean>> = derived(status, ($s, set) => {
   set({ 'addon.audio-lab': $s.products['addon.audio-lab'].usable, 'addon.analog-synth': $s.products['addon.analog-synth'].usable });
-}, { 'addon.audio-lab': false, 'addon.analog-synth': false } as Record<AddonProductId, boolean>);
+}, { 'addon.audio-lab': false, 'addon.analog-synth': true } as Record<AddonProductId, boolean>);
 
-let usable: Record<AddonProductId, boolean> = { 'addon.audio-lab': false, 'addon.analog-synth': false };
+let usable: Record<AddonProductId, boolean> = { 'addon.audio-lab': false, 'addon.analog-synth': true };
 addonAccess.subscribe((value) => { usable = value; });
 
 /** True when this add-on can be used now. Synchronous: safe in render paths. */
@@ -161,7 +173,7 @@ export function addonUsable(id: AddonProductId): boolean {
 /** The add-on an effect type belongs to, or null for one that is built in. */
 export function addonForEffectType(effectType: unknown): AddonProduct | null {
   const type = String(effectType ?? '').trim().toLowerCase();
-  for (const id of ADDON_PRODUCT_IDS) if (ADDON_PRODUCTS[id].effectType === type) return ADDON_PRODUCTS[id];
+  for (const id of SOLD_ADDON_IDS) if (ADDON_PRODUCTS[id].effectType === type) return ADDON_PRODUCTS[id];
   return null;
 }
 
