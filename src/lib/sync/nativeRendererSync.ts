@@ -1,4 +1,6 @@
 import { engineDate } from '../recording/renderClock';
+import { followLinkedLines } from '../lines/linkedLines';
+import { setLiveClockOrigin } from './liveClock';
 import { applyParamOverrides, type ParamOverrideSet } from '../keyframes/applyParamOverrides';
 import { currentLineFrame } from '../timeline/lines/lineRuntime';
 import { timelineCompositionEffects } from '../timeline/stagefx/stageFxState';
@@ -6302,7 +6304,7 @@ export class NativeRendererSync {
   /** One-way command latency estimate (half the submit round trip), so the
    *  anchor names the beat at the moment the core applies it. */
   private beatClockLatencyMs = 0;
-  private liveClockOriginMs = performance.now();
+  private liveClockOriginMs = (() => { const now = performance.now(); setLiveClockOrigin(now); return now; })();
   private latestRenderClockSeconds: number | null = null;
   private lastRenderClockSentSeconds: number | null = null;
   /** >0 while an offline render owns the clock. The per-frame sync RAF is
@@ -10084,6 +10086,7 @@ export class NativeRendererSync {
     );
     this.running = true;
     this.liveClockOriginMs = performance.now();
+    setLiveClockOrigin(this.liveClockOriginMs);
     this.latestRenderClockSeconds = null;
     this.lastRenderClockSentSeconds = null;
     this.lastAudioSig = '';
@@ -10946,7 +10949,7 @@ export class NativeRendererSync {
       delete next._showParams;
       return next as Layer;
     });
-    return changed ? mapped : layers;
+    return changed ? followLinkedLines(mapped) : layers;
   }
 
   /** Applied to the published scene on every frame sent, before the

@@ -3139,6 +3139,11 @@ export interface EdgeEffect {
    *  or top-level `opacity`). Same role as Effect.paramAuto — see
    *  AutoConfig above. */
   paramAuto?: Record<string, AutoConfig>;
+  /** Seconds taken off this effect's animation clock, as [a, b]: the
+   *  offset is a + b x the shape's chase delay. A Look re-tuned to a new
+   *  speed sets it so every shape's pattern carries on from where it is
+   *  instead of jumping. */
+  timeWarp?: [number, number];
   /** Radial effects, rotation and origami turn about this point (layer UV,
    *  y up) instead of the outline's centroid. */
   customCenter?: boolean;

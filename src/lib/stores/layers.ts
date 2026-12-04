@@ -27,6 +27,7 @@ import { createLayer, createProject, createDefaultCorners, createLinesLayer, cre
 import type { EdgeLookRef, GroupConfig, LookParams, Surface } from '../types';
 import { instantiateEdgeEffects } from './edgeEffectPresets';
 import { buildLookEffects, lookPalette, normalizeLookParams } from '../looks/edgeLooks';
+import { liveClockSeconds } from '../sync/liveClock';
 import { edgeLook } from '../looks/edgeLookCatalog';
 import { mediaLibrary } from './media';
 import { isPhoneFeedUri } from '../mobile/phoneFeeds';
@@ -2580,7 +2581,19 @@ void main() {
           // the core updates the stack in place instead of rebuilding it.
           const prev = layer.edgeEffects;
           if (prev?.look?.id === look.id && prev.effects.length === effects.length) {
-            effects = effects.map((effect, i) => ({ ...effect, id: prev.effects[i].id }));
+            // A new speed keeps each pattern where it is: the effect's clock
+            // shifts so speed x (time - chase delay - offset) is unchanged
+            // now, for every shape whatever its chase delay (timeWarp).
+            const s0 = prev.look.params?.speed ?? 1;
+            const s1 = tuned?.speed ?? 1;
+            const now = s0 !== s1 ? liveClockSeconds() : 0;
+            const r = s0 / s1;
+            effects = effects.map((effect, i) => {
+              const [a0, b0] = prev.effects[i].timeWarp ?? [0, 0];
+              const warp: [number, number] = s0 === s1 ? [a0, b0] : [now * (1 - r) + r * a0, r * b0 - (1 - r)];
+              const keep = warp[0] !== 0 || warp[1] !== 0;
+              return { ...effect, id: prev.effects[i].id, ...(keep ? { timeWarp: warp } : {}) };
+            });
           }
           const ref: EdgeLookRef = { id: look.id, paletteId: palette, ...(tuned ? { params: tuned } : {}) };
           const config: EdgeEffectsConfig = { enabled: true, effects, look: ref };

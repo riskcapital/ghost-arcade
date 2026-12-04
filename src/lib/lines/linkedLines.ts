@@ -139,6 +139,18 @@ export function linkedLinesUpdates(layers: readonly Layer[]): Array<[string, Lin
   return out;
 }
 
+/** Lines that trace layer edges follow those layers as this frame shows
+ *  them, so corners moved by keyframes, the Timeline or live values carry
+ *  their lines along (the stored lines follow only stored corners). Only
+ *  this frame's copies change; nothing is written back. */
+export function followLinkedLines(layers: Layer[]): Layer[] {
+  if (!layers.some((l) => l.type === 'lines' && l.linesContent?.elements.some((e) => e.link))) return layers;
+  const updates = linkedLinesUpdates(layers);
+  if (!updates.length) return layers;
+  const byId = new Map(updates);
+  return layers.map((l) => (byId.has(l.id) ? { ...l, linesContent: byId.get(l.id)! } : l));
+}
+
 /** Keeps linked lines on their layers while the app runs. Returns a stop function. */
 export function startLinkedLinesSync(store: {
   subscribe: (fn: (p: { layers: Layer[] }) => void) => () => void;

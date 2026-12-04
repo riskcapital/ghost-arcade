@@ -419,7 +419,7 @@ export function packNativeEdgeEffect(
     reactSlots.chase,
     [cap, join, finite(stroke.miterLimit, 4), stroke.widthMode === 'surface' ? 1 : 0],
     [trimStart, trimEnd, finite(stroke.trimOffset, 0), TRIM_CODE[String(stroke.trimMode ?? 'none')] ?? 0],
-    [finite(stroke.trimSpeed, 0.5), chaseDelay, 0, customCenter ? 1 : 0],
+    [finite(stroke.trimSpeed, 0.5), chaseDelay, timeWarpOffset(effect.timeWarp, chaseDelay), customCenter ? 1 : 0],
     [center.x, center.y, PROGRESS_CODE[String(fill.progressMode ?? 'loop')] ?? 0, finite(fill.progress, 1)],
     dash,
     frame.context?.groupBounds ?? [frame.outline.bbox[0], frame.outline.bbox[1], frame.outline.bbox[2], frame.outline.bbox[3]],
@@ -427,6 +427,13 @@ export function packNativeEdgeEffect(
     [0, 0, 0, 0],
     reactSlots.react,
   ];
+}
+
+/** An effect's clock offset for a shape with this chase delay (EdgeEffect.timeWarp). */
+export function timeWarpOffset(warp: readonly number[] | undefined, chaseDelay: number): number {
+  if (!warp) return 0;
+  const v = finite(warp[0], 0) + finite(warp[1], 0) * chaseDelay;
+  return Number.isFinite(v) ? v : 0;
 }
 
 const REACT_MODE_CODE: Record<string, number> = { none: 0, pulse: 1, boost: 2, step: 3, strobe: 4 };

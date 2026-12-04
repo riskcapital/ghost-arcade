@@ -3429,7 +3429,9 @@ fn edge_effect_fragment(li: u32, e: i32, p: vec2<f32>, base: EdgeHit, ctx: EdgeC
   let res = ctx.res;
   let rx = res.x;
   let total = ctx.total;
-  let t = u.time - misc.y;
+  // misc.y: the group chase delay; misc.z: the effect's own time offset
+  // (a re-tuned Look's speed change, kept continuous).
+  let t = u.time - misc.y - misc.z;
   let center = select(ctx.centroid, cen.xy, misc.w > 0.5);
   let anim_count = an.y;
   let anim_spacing = an.z;

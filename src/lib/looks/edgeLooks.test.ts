@@ -261,6 +261,32 @@ describe('Look settings (the Looks tray)', () => {
   });
 });
 
+describe('re-tuning a Look\'s speed', () => {
+  it('keeps every shape\'s pattern where it is, whatever its chase delay', async () => {
+    const clock = await import('../sync/liveClock');
+    const { timeWarpOffset } = await import('../drawing/edgeEffects');
+    clock.setLiveClockOrigin(performance.now() - 12_000);
+    const ids = sixShapes();
+    layers.project.applyLook(ids, 'comet-chase');
+    const before = layerById(ids[0]).edgeEffects!.effects[1];
+    const T = clock.liveClockSeconds();
+    const phase = (speed: number, warp: number[] | undefined, cd: number) => speed * (T - cd - timeWarpOffset(warp, cd));
+    layers.project.applyLook(ids, 'comet-chase', 'ice', { ...looks.DEFAULT_LOOK_PARAMS, speed: 2.5 }, { history: false });
+    const after = layerById(ids[0]).edgeEffects!.effects[1];
+    expect(after.timeWarp).toBeDefined();
+    const s0 = (before.stroke as any).speed, s1 = (after.stroke as any).speed;
+    for (const cd of [0, 0.4, 1.2]) {
+      expect(phase(s1, after.timeWarp, cd)).toBeCloseTo(phase(s0, before.timeWarp, cd), 1);
+    }
+    // Another change keeps it continuous again.
+    layers.project.applyLook(ids, 'comet-chase', 'ice', { ...looks.DEFAULT_LOOK_PARAMS, speed: 0.5 }, { history: false });
+    const third = layerById(ids[0]).edgeEffects!.effects[1];
+    for (const cd of [0, 0.8]) {
+      expect(phase((third.stroke as any).speed, third.timeWarp, cd)).toBeCloseTo(phase(s1, after.timeWarp, cd), 1);
+    }
+  });
+});
+
 describe('Screen FX colour chase settings', () => {
   it('records a chase order from selection clicks and saves it with the project', async () => {
     const recorder = await import('../stores/chaseOrderRecorder');
