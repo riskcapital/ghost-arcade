@@ -34,6 +34,9 @@
   let activeTab: 'tools' | 'stroke' | 'animation' | 'settings' = 'tools';
   // Draw Animation edits every line unless "This line" is picked.
   let drawScope: 'all' | 'one' = 'all';
+  // Shape (Closed, corners, smoothing) edits every line of the same kind,
+  // unless "This line" is picked.
+  let shapeScope: 'all' | 'one' = 'all';
 
   // Listen for lines mode resets from App.svelte
   onMount(() => {
@@ -226,6 +229,17 @@
 
   function updateShapeProp(key: string, value: unknown) {
     if (!selectedEl) return;
+    if (shapeScope === 'all' && elements.length > 1) {
+      // Only the changed setting goes to every line of the same kind; a
+      // line too short to close stays open.
+      const kind = selectedEl.shape.type;
+      updateElements(elements.map((e) => {
+        if (e.shape.type !== kind) return e;
+        if (key === 'closed' && value && e.shape.points.length < 3) return e;
+        return { ...e, shape: { ...e.shape, [key]: value } as LineElement['shape'] };
+      }));
+      return;
+    }
     updateSelectedElement({ shape: { ...selectedEl.shape, [key]: value } as LineElement['shape'] });
   }
 
@@ -587,6 +601,14 @@
       {:else if activeTab === 'stroke'}
         {#if selectedEl}
           <div class="sec-label">Shape</div>
+          {#if elements.length > 1}
+            <div class="scope-toggle" role="group" aria-label="Which lines the shape settings change">
+              <button class:active={shapeScope === 'all'} onclick={() => (shapeScope = 'all')}
+                title="Change every line of this kind">All lines</button>
+              <button class:active={shapeScope === 'one'} onclick={() => (shapeScope = 'one')}
+                title="Change only the selected line">This line</button>
+            </div>
+          {/if}
           {#if selectedEl.shape.type === 'freehand'}
             <div class="control-row">
               <span class="control-label">Smoothing</span>
