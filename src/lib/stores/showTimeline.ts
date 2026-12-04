@@ -76,7 +76,9 @@ import type {
   ShowPresetClip,
   ShowSnapGrid,
   ShowTempoMap,
+  LookParams,
 } from '../types';
+import { normalizeLookParams } from '../looks/edgeLooks';
 // Type-only: keeps this store loadable in vitest's node environment without
 // dragging the renderer (and three.js behind it) into an arrangement test.
 import type { ActiveCompositionTransition } from '../renderer/compositionTransitionLayers';
@@ -1990,10 +1992,17 @@ export function normalizeLookClip(raw: unknown): ShowLookClip | null {
     paletteId: typeof c.paletteId === 'string' && c.paletteId ? c.paletteId : '',
     scope: c.scope === 'pieces' ? 'pieces' : 'all',
     ...(c.scope === 'pieces' ? { layerIds } : {}),
+    ...lookParamsField(c.params),
     fadeIn: Math.max(0, Math.min(duration, finiteOr(c.fadeIn, 0))),
     fadeOut: Math.max(0, Math.min(duration, finiteOr(c.fadeOut, 0))),
     ...whereField(c.where),
   };
+}
+
+/** A block's Looks-tray settings, when it has any. */
+function lookParamsField(raw: unknown): { params?: LookParams } {
+  const params = normalizeLookParams(raw);
+  return params ? { params } : {};
 }
 
 /** A block's where line, when it has one. */
@@ -4118,7 +4127,7 @@ export const showTimeline = {
   },
 
   /** A Look dropped on the Looks row at `startTime` (snapped). Returns its id. */
-  addLookClip(lookId: string, paletteId: string, startTime: number, opts: { duration?: number; scope?: ShowLookClip['scope']; layerIds?: string[] } = {}): string | null {
+  addLookClip(lookId: string, paletteId: string, startTime: number, opts: { duration?: number; scope?: ShowLookClip['scope']; layerIds?: string[]; params?: LookParams } = {}): string | null {
     const id = generateUUID();
     const at = Math.max(0, snapShowTime(startTime, this._snapEdges(new Set()), this._snapOptions()));
     const clip = normalizeLookClip({
@@ -4129,6 +4138,7 @@ export const showTimeline = {
       duration: opts.duration ?? SHOW_DEFAULT_LOOK_SECONDS,
       scope: opts.scope ?? 'all',
       layerIds: opts.layerIds,
+      params: opts.params,
       fadeIn: 0,
       fadeOut: 0,
     });

@@ -208,6 +208,43 @@ describe('applying a Look', () => {
   });
 });
 
+describe('Look settings (the Looks tray)', () => {
+  it('scales the recipe: reaction depth, speed, width, glow, spread and chase beats', () => {
+    const def = catalog.edgeLook('neon-pulse')!;
+    const plain = looks.buildLookEffects(def, 'neon');
+    const tuned = looks.buildLookEffects(def, 'neon', { intensity: 0.5, speed: 2, width: 2, glow: 0.5, spread: 2, beat: 2 });
+    const s0 = plain[0].stroke as any, s1 = tuned[0].stroke as any;
+    expect(s1.width).toBeCloseTo(s0.width * 2);
+    expect(s1.glowSize).toBeCloseTo(s0.glowSize * 0.5);
+    expect(tuned[0].react!.amount).toBeCloseTo(plain[0].react!.amount * 0.5);
+    expect(tuned[0].react!.chaseBeats).toBeCloseTo(plain[0].react!.chaseBeats! * 4);
+    const comet = catalog.edgeLook('comet-chase')!;
+    const c0 = looks.buildLookEffects(comet, 'ice')[1], c1 = looks.buildLookEffects(comet, 'ice', { ...looks.DEFAULT_LOOK_PARAMS, speed: 2, spread: 0.5 })[1];
+    expect((c1.stroke as any).speed).toBeCloseTo((c0.stroke as any).speed * 2);
+    expect(c1.chaseSpread).toBeCloseTo(c0.chaseSpread! * 0.5);
+  });
+
+  it('reads settings safely: defaults drop out, bad values clamp', () => {
+    expect(looks.normalizeLookParams({ intensity: 1, speed: 1 })).toBeUndefined();
+    expect(looks.normalizeLookParams({ speed: 99, width: 'x' })).toEqual({ ...looks.DEFAULT_LOOK_PARAMS, speed: 4 });
+    expect(looks.lookParamsKey(undefined)).toBe('');
+  });
+
+  it('keeps the effect ids when re-tuned, saves the settings, and a slider drag merges into one step', () => {
+    const ids = sixShapes();
+    layers.project.applyLook(ids, 'neon-pulse');
+    const effectIds = layerById(ids[0]).edgeEffects!.effects.map((e) => e.id);
+    layers.project.applyLook(ids, 'neon-pulse', 'neon', { ...looks.DEFAULT_LOOK_PARAMS, width: 2 }, { history: false });
+    const tuned = layerById(ids[0]).edgeEffects!;
+    expect(tuned.effects.map((e) => e.id)).toEqual(effectIds);
+    expect(tuned.look).toEqual({ id: 'neon-pulse', paletteId: 'neon', params: { ...looks.DEFAULT_LOOK_PARAMS, width: 2 } });
+    const saved = JSON.parse(JSON.stringify(layers.project.exportProject()));
+    layers.project.applyLook(ids, 'zigzag');
+    expect(layers.project.importProject(saved)).toBe(true);
+    expect(layerById(ids[0]).edgeEffects!.look!.params!.width).toBe(2);
+  });
+});
+
 describe('Screen FX colour chase settings', () => {
   it('records a chase order from selection clicks and saves it with the project', async () => {
     const recorder = await import('../stores/chaseOrderRecorder');

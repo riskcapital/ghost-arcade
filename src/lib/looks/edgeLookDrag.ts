@@ -2,9 +2,14 @@
 
 export const EDGE_LOOK_DRAG_TYPE = 'application/x-ghost-edge-look';
 
+import type { LookParams } from '../types';
+import { normalizeLookParams } from './edgeLooks';
+
 export interface EdgeLookDragPayload {
   lookId: string;
   paletteId: string;
+  /** The Looks tray's settings for the card. */
+  params?: LookParams;
   scope: 'all' | 'pieces';
   layerIds?: string[];
 }
@@ -16,9 +21,11 @@ export function readEdgeLookDrag(dt: DataTransfer | null | undefined): EdgeLookD
   try {
     const p = JSON.parse(raw) as Partial<EdgeLookDragPayload>;
     if (typeof p.lookId !== 'string' || !p.lookId) return null;
+    const params = normalizeLookParams(p.params);
     return {
       lookId: p.lookId,
       paletteId: typeof p.paletteId === 'string' ? p.paletteId : '',
+      ...(params ? { params } : {}),
       scope: p.scope === 'pieces' ? 'pieces' : 'all',
       ...(p.scope === 'pieces' && Array.isArray(p.layerIds) ? { layerIds: p.layerIds.filter((id) => typeof id === 'string') } : {}),
     };

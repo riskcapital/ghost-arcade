@@ -802,7 +802,7 @@
         showToast('Looks go on the Timeline\'s Looks row: open Timeline and drop it there.', 'info');
         return;
       }
-      showTimeline.addLookClip(look.lookId, look.paletteId, dropTime, { scope: look.scope, layerIds: look.layerIds });
+      showTimeline.addLookClip(look.lookId, look.paletteId, dropTime, { scope: look.scope, layerIds: look.layerIds, params: look.params });
       return;
     }
 

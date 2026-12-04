@@ -24,9 +24,9 @@ function identifiedEntries(raw: unknown): any[] {
 import { normalizeStoredSVGContent } from '../svg/svgContentDefaults';
 import { SVG_AUTOMATABLE_PARAM_MAP, svgParamValue } from '../svg/svgParamSchema';
 import { createLayer, createProject, createDefaultCorners, createLinesLayer, createSVGLayer, createColorLayer, createLightPaintingLayer, createAdvLightPaintingLayer, createTextLayer, createSplatLayer, createDefaultSVGContent, createDefaultCropRegion, createDefaultLayerShape, createDefaultVJModeState, createDefaultMappingCompositionState, createDefaultTimeline, generateUUID, createDefaultModel3DContent, createDefaultEdgeEffect, convertShapeToCustom, createGroupLayer, createDefaultPixelFXContent, createDefaultGPULayerContent } from '../types';
-import type { GroupConfig, Surface } from '../types';
+import type { EdgeLookRef, GroupConfig, LookParams, Surface } from '../types';
 import { instantiateEdgeEffects } from './edgeEffectPresets';
-import { buildLookEffects, lookPalette } from '../looks/edgeLooks';
+import { buildLookEffects, lookPalette, normalizeLookParams } from '../looks/edgeLooks';
 import { edgeLook } from '../looks/edgeLookCatalog';
 import { mediaLibrary } from './media';
 import { isPhoneFeedUri } from '../mobile/phoneFeeds';
@@ -2563,23 +2563,32 @@ void main() {
      *  step. The Look replaces the whole stack, so re-picking (or picking
      *  another palette) swaps rather than piles on. Each layer gets its own
      *  effects with fresh ids. Returns how many layers changed. */
-    applyLook(layerIds: readonly string[], lookId: string, paletteId?: string): number {
+    applyLook(layerIds: readonly string[], lookId: string, paletteId?: string, params?: LookParams, options: { history?: boolean } = {}): number {
       const look = edgeLook(lookId);
       const targets = new Set(layerIds);
       if (!look || !targets.size) return 0;
       const palette = lookPalette(paletteId ?? look.palette).id;
+      const tuned = normalizeLookParams(params);
       let changed = 0;
       update((project) => ({
         ...project,
         layers: project.layers.map((layer) => {
           if (!targets.has(layer.id)) return layer;
           changed += 1;
-          const config: EdgeEffectsConfig = { enabled: true, effects: buildLookEffects(look, palette), look: { id: look.id, paletteId: palette } };
+          let effects = buildLookEffects(look, palette, tuned);
+          // Re-tuning the Look a layer already wears keeps its effect ids, so
+          // the core updates the stack in place instead of rebuilding it.
+          const prev = layer.edgeEffects;
+          if (prev?.look?.id === look.id && prev.effects.length === effects.length) {
+            effects = effects.map((effect, i) => ({ ...effect, id: prev.effects[i].id }));
+          }
+          const ref: EdgeLookRef = { id: look.id, paletteId: palette, ...(tuned ? { params: tuned } : {}) };
+          const config: EdgeEffectsConfig = { enabled: true, effects, look: ref };
           if (look.cornerRadius) config.cornerRadius = look.cornerRadius;
           return { ...layer, edgeEffects: config };
         }),
       }));
-      if (changed) recordDiscreteAction();
+      if (changed && options.history !== false) recordDiscreteAction();
       return changed;
     },
 

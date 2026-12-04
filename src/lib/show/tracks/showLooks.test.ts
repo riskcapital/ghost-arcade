@@ -122,3 +122,18 @@ describe('the shapes wear the look in the scene', () => {
     expect(prepared.build(live.map((l) => ({ ...l }))).find((l) => l.id === 'Left')!.edgeEffects?.look?.id).toBe('neon-pulse');
   });
 });
+
+describe('look blocks with Looks-tray settings', () => {
+  it('plays the block with its settings and re-signs when they change', () => {
+    const params = { intensity: 1, speed: 1, width: 2, glow: 1, spread: 1, beat: 1 };
+    const plain = evaluateShowLooks([look('a', 0, 4)], 1);
+    const tuned = evaluateShowLooks([look('a', 0, 4, { params })], 1);
+    expect(tuned[0].params).toEqual(params);
+    expect(showLooksSignature(tuned)).not.toBe(showLooksSignature(plain));
+    const wide = applyShowLooks([shape('s')], tuned)[0].edgeEffects!;
+    _resetShowLookCaches();
+    const thin = applyShowLooks([shape('s')], plain)[0].edgeEffects!;
+    expect((wide.effects[0].stroke as any).width).toBeCloseTo((thin.effects[0].stroke as any).width * 2);
+    expect(wide.look!.params).toEqual(params);
+  });
+});

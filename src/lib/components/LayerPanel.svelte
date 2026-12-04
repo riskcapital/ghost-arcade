@@ -52,11 +52,11 @@
   import EffectPickerModal from './EffectPickerModal.svelte';
   import EffectChainPresets from './EffectChainPresets.svelte';
   import EdgeEffectsPanel from './EdgeEffectsPanel.svelte';
-  import LooksGallery from './LooksGallery.svelte';
   import LooksIcon from './LooksIcon.svelte';
   import StageFxChaseControls from './StageFxChaseControls.svelte';
   import { isLookTarget } from '../looks/edgeLooks';
   import { layerSides } from '../lines/linkedLines';
+  import { looksTrayOpen } from '../stores/looksTray';
   import EffectParamRow from './EffectParamRow.svelte';
   import CubeLutControls from './CubeLutControls.svelte';
   import PluginIcon from './PluginIcon.svelte';
@@ -211,7 +211,8 @@
 
   // Layer type dropdown state
   let showAddLayerMenu = false;
-  let showLooks = false;
+  // The Looks button opens the Looks tray along the bottom of the canvas.
+  $: showLooks = $looksTrayOpen;
   // Invite a first pick: shapes drawn but none dressed yet.
   $: looksInvite = !showLooks && $project.layers.some(isLookTarget) && !$project.layers.some((layer) => layer.edgeEffects?.effects?.length);
   let addMenuPos = { top: 0, left: 0 };
@@ -1024,10 +1025,9 @@
       <h3>Layers</h3>
       <button class="btn-add btn-looks" class:invite={looksInvite} class:active={showLooks} type="button"
         title="One-click beat-synced looks for your shapes" aria-expanded={showLooks}
-        onclick={() => { showLooks = !showLooks; showAddLayerMenu = false; }}>
+        onclick={() => { looksTrayOpen.update((open) => !open); showAddLayerMenu = false; }}>
         <LooksIcon /> Looks
       </button>
-      {#if showLooks}<LooksGallery onClose={() => (showLooks = false)} />{/if}
       <div class="add-layer-wrapper">
         <button class="btn-add" bind:this={addLayerBtnEl} onclick={(e) => {
           showAddLayerMenu = !showAddLayerMenu;

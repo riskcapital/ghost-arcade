@@ -607,6 +607,9 @@
   import { EDGE_LOOKS } from './lib/looks/edgeLookCatalog';
   import { automatedRecalls, project, selectedLayer, selectedLayerIds, selectedLinesLayer, selectedLineElement, selectedLightPaintingLayer, selectedAdvLightPaintingLayer, selectedTextLayer, selectedSVGLayer, selectedMediaLayer, selectedSplatLayer, selectedModel3DLayer, selectedPixelFXLayer, selectedGPULayer, selectedGroupLayer, setHistoryCallback, flushPendingHistorySnapshot, isProjectFileData } from './lib/stores/layers';
   import { layerSides, startLinkedLinesSync } from './lib/lines/linkedLines';
+  import LooksTray from './lib/components/LooksTray.svelte';
+  import LooksIcon from './lib/components/LooksIcon.svelte';
+  import { looksTrayOpen } from './lib/stores/looksTray';
   import { keyframeTimeline, keyframeTrayOpen } from './lib/stores/keyframeTimeline';
   import ChaseOrderBadges from './lib/components/ChaseOrderBadges.svelte';
   import WhereStageHighlight from './lib/components/show/timeline/WhereStageHighlight.svelte';
@@ -1537,14 +1540,15 @@
   // fixed slot above the dock, and the viewport only reserves room for one
   // of them, so they are exclusive: opening one closes the others. Before,
   // the Show tray could sit on top of Presets and hide its "+ Save".
-  type BottomTray = 'presets' | 'sequencer' | 'keyframes' | 'show';
-  let _prevBottomTrays: Record<BottomTray, boolean> = { presets: false, sequencer: false, keyframes: false, show: false };
+  type BottomTray = 'presets' | 'sequencer' | 'keyframes' | 'show' | 'looks';
+  let _prevBottomTrays: Record<BottomTray, boolean> = { presets: false, sequencer: false, keyframes: false, show: false, looks: false };
   $: {
     const open: Record<BottomTray, boolean> = {
       presets: presetTrayOpen,
       sequencer: $layerSequencer.isOpen,
       keyframes: $keyframeTrayOpen,
       show: $showTimeline.isOpen,
+      looks: $looksTrayOpen,
     };
     const opened = (Object.keys(open) as BottomTray[]).filter((tray) => open[tray] && !_prevBottomTrays[tray]);
     const keep = opened[opened.length - 1];
@@ -1553,6 +1557,7 @@
       if (keep !== 'sequencer' && open.sequencer) { layerSequencer.setOpen(false); open.sequencer = false; }
       if (keep !== 'keyframes' && open.keyframes) { keyframeTimeline.setOpen(false); open.keyframes = false; }
       if (keep !== 'show' && open.show) { showTimeline.setOpen(false); open.show = false; }
+      if (keep !== 'looks' && open.looks) { looksTrayOpen.set(false); open.looks = false; }
     }
     _prevBottomTrays = open;
   }
@@ -8354,6 +8359,7 @@
       class:vj-native-hidden={vjNativeUnderlayActive}
       class:native-primary-presenter={nativePreviewGlassActive}
       class:preset-tray-open={presetTrayOpen}
+      class:looks-tray-open={$looksTrayOpen && !vjNativeUnderlayActive && !$vjStageEdit}
       class:seq-tray-open={$layerSequencer.isOpen}
       class:kf-tray-open={$keyframeTrayOpen}
       class:show-tray-open={$showTimeline.isOpen && $showTimeline.doc !== 'timeline'}
@@ -9301,6 +9307,9 @@
       }}
     />
 
+    <!-- Looks tray (slide-up panel): every Look in a row, with its settings. -->
+    {#if $looksTrayOpen && !vjNativeUnderlayActive && !$vjStageEdit}<LooksTray />{/if}
+
     <!-- Layer Sequencer (slide-up panel, next to Presets) -->
     <LayerSequencer />
 
@@ -9629,6 +9638,16 @@
           <path class="ga-neon-stroke" d="M4 8.4h16v10.2H4zM6.3 8.4l1.8-3h5.1l1.7 3M7.2 12h9.6M7.2 15.5h6.6"/>
         </svg>
         Presets
+      </button>
+      <button
+        class="status-pill"
+        class:on={$looksTrayOpen}
+        aria-pressed={$looksTrayOpen}
+        onclick={() => looksTrayOpen.update((open) => !open)}
+        title="Looks: one-click beat-synced looks for your shapes"
+      >
+        <LooksIcon />
+        Looks
       </button>
       <button
         class="status-pill"
@@ -11677,6 +11696,9 @@
      here left a 74 px empty strip between the preview and the tray. */
   .main-content.preset-tray-open {
     margin-bottom: 180px;
+  }
+  .main-content.looks-tray-open {
+    margin-bottom: 196px;
   }
   .main-content.seq-tray-open {
     margin-bottom: 280px;

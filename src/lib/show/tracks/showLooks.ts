@@ -22,13 +22,15 @@
  */
 import type { EdgeEffect, EdgeEffectsConfig, Layer, ShowLookClip } from '../../types';
 import { edgeLook } from '../../looks/edgeLookCatalog';
-import { buildLookEffects, isLookTarget, lookPalette, lookTargetLayerIds } from '../../looks/edgeLooks';
+import { buildLookEffects, isLookTarget, lookParamsKey, lookPalette, lookTargetLayerIds, type LookParams } from '../../looks/edgeLooks';
 
 /** One look block at one instant. */
 export interface ShowLookState {
   clipId: string;
   lookId: string;
   paletteId: string;
+  /** The block's Looks-tray settings; absent = as made. */
+  params?: LookParams;
   scope: ShowLookClip['scope'];
   layerIds: readonly string[];
   /** 0..1: fades × crossfade ramps. */
@@ -86,6 +88,7 @@ export function evaluateShowLooks(clips: readonly ShowLookClip[], t: number): Sh
       clipId: clip.id,
       lookId: clip.lookId,
       paletteId: lookPalette(clip.paletteId).id,
+      ...(clip.params ? { params: clip.params } : {}),
       scope: clip.scope === 'pieces' ? 'pieces' : 'all',
       layerIds: clip.scope === 'pieces' ? clip.layerIds ?? [] : [],
       weight,
@@ -102,7 +105,7 @@ function weightStep(weight: number): number {
 /** What decides whether the scene must be rebuilt for the looks. */
 export function showLooksSignature(looks: readonly ShowLookState[] | undefined): string {
   if (!looks?.length) return '';
-  return looks.map((l) => `${l.clipId}/${l.lookId}/${l.paletteId}/${l.scope}/${l.layerIds.join(',')}/${weightStep(l.weight)}${whereSignature(l.where)}`).join(';');
+  return looks.map((l) => `${l.clipId}/${l.lookId}/${l.paletteId}/${lookParamsKey(l.params)}/${l.scope}/${l.layerIds.join(',')}/${weightStep(l.weight)}${whereSignature(l.where)}`).join(';');
 }
 
 function whereSignature(where: ReadonlyMap<string, number> | undefined): string {
@@ -123,13 +126,13 @@ const fullStacks = new Map<string, EdgeEffectsConfig>();
 const FULL_STACK_LIMIT = 2048;
 
 function fullStack(look: ShowLookState, layerId: string): EdgeEffectsConfig | null {
-  const key = `${look.clipId}|${look.lookId}|${look.paletteId}|${layerId}`;
+  const key = `${look.clipId}|${look.lookId}|${look.paletteId}|${lookParamsKey(look.params)}|${layerId}`;
   const hit = fullStacks.get(key);
   if (hit) return hit;
   const def = edgeLook(look.lookId);
   if (!def) return null;
-  const effects = buildLookEffects(def, look.paletteId).map((effect, i) => ({ ...effect, id: `showlook:${look.clipId}:${layerId}:${i}` }));
-  const config: EdgeEffectsConfig = { enabled: true, effects, look: { id: def.id, paletteId: look.paletteId } };
+  const effects = buildLookEffects(def, look.paletteId, look.params).map((effect, i) => ({ ...effect, id: `showlook:${look.clipId}:${layerId}:${i}` }));
+  const config: EdgeEffectsConfig = { enabled: true, effects, look: { id: def.id, paletteId: look.paletteId, ...(look.params ? { params: look.params } : {}) } };
   if (def.cornerRadius) config.cornerRadius = def.cornerRadius;
   if (fullStacks.size >= FULL_STACK_LIMIT) fullStacks.clear();
   fullStacks.set(key, config);
@@ -147,7 +150,7 @@ const mixed = new Map<string, { sig: string; own: EdgeEffectsConfig | null; conf
 
 function mixedStack(layer: Layer, looks: readonly ShowLookState[], piece = layer.id): EdgeEffectsConfig | null {
   const own = layer.edgeEffects?.enabled ? layer.edgeEffects : null;
-  const sig = looks.map((l) => `${l.clipId}/${l.lookId}/${l.paletteId}/${weightStep(l.weight)}`).join(';');
+  const sig = looks.map((l) => `${l.clipId}/${l.lookId}/${l.paletteId}/${lookParamsKey(l.params)}/${weightStep(l.weight)}`).join(';');
   const memo = mixed.get(layer.id);
   if (memo && memo.sig === sig && memo.own === own) return memo.config;
   const total = Math.min(1, looks.reduce((sum, l) => sum + l.weight, 0));

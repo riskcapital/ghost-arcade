@@ -3177,6 +3177,24 @@ export interface EdgeEffectReact {
 export interface EdgeLookRef {
   id: string;
   paletteId: string;
+  /** The Looks tray's settings for this Look; absent = the recipe as made. */
+  params?: LookParams;
+}
+
+/** A Look's settings, each a multiplier on the recipe (1 = as made). */
+export interface LookParams {
+  /** Depth of the beat reaction. */
+  intensity: number;
+  /** Speed of moving strokes, fills and animations. */
+  speed: number;
+  /** Stroke width. */
+  width: number;
+  /** Glow size. */
+  glow: number;
+  /** How far the effect ripples from shape to shape. */
+  spread: number;
+  /** Beat length of the group chase: 0.25 = four times as fast, 4 = four times slower. */
+  beat: number;
 }
 
 export interface EdgeEffectsConfig {
@@ -5691,6 +5709,8 @@ export interface ShowLookClip {
   /** Every shape, or only `layerIds` (a group brings its members). */
   scope: 'all' | 'pieces';
   layerIds?: string[];
+  /** The Looks tray's settings the block plays with; absent = as made. */
+  params?: LookParams;
   fadeIn: number;
   fadeOut: number;
   /** A where line: which shapes (and LED fixtures) wear it, over time. */
