@@ -3195,6 +3195,14 @@ export interface LookParams {
   spread: number;
   /** Beat length of the group chase: 0.25 = four times as fast, 4 = four times slower. */
   beat: number;
+  /** Size of the pattern: ring and stripe width, grid and dot spacing, dash and tail length. */
+  size?: number;
+  /** How many: echoes, snakes. */
+  count?: number;
+  /** Depth of the shape: zig-zag height, fold depth, arc strength. */
+  depth?: number;
+  /** How long a strobe flash lasts. */
+  flash?: number;
 }
 
 export interface EdgeEffectsConfig {

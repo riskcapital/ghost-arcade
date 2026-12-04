@@ -224,6 +224,22 @@ describe('Look settings (the Looks tray)', () => {
     expect(c1.chaseSpread).toBeCloseTo(c0.chaseSpread! * 0.5);
   });
 
+  it('offers only settings that change each Look, and every Look has some', () => {
+    const report: Record<string, string[]> = {};
+    for (const def of catalog.EDGE_LOOKS) {
+      const keys = looks.lookParamKeys(def);
+      report[def.id] = keys;
+      expect(keys.length, def.id).toBeGreaterThanOrEqual(2);
+    }
+    expect(report['hypno-rings']).toContain('size');
+    expect(report['twin-snakes']).toEqual(expect.arrayContaining(['count', 'size']));
+    expect(report['echo-rings']).toContain('count');
+    expect(report['kick-strobe']).not.toContain('spread');
+    const hypno = catalog.edgeLook('hypno-rings')!;
+    const band = (p?: any) => (looks.buildLookEffects(hypno, 'candy', p)[0].fill as any).band;
+    expect(band({ ...looks.DEFAULT_LOOK_PARAMS, size: 0.5 })).toBeCloseTo(band() * 0.5);
+  });
+
   it('reads settings safely: defaults drop out, bad values clamp', () => {
     expect(looks.normalizeLookParams({ intensity: 1, speed: 1 })).toBeUndefined();
     expect(looks.normalizeLookParams({ speed: 99, width: 'x' })).toEqual({ ...looks.DEFAULT_LOOK_PARAMS, speed: 4 });

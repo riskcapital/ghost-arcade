@@ -81,11 +81,15 @@ const part = (kind: 'stroke' | 'fill' | 'animation', spec?: Record<string, unkno
 
 export type { LookParams };
 
-export const DEFAULT_LOOK_PARAMS: LookParams = { intensity: 1, speed: 1, width: 1, glow: 1, spread: 1, beat: 1 };
+export const DEFAULT_LOOK_PARAMS: Required<LookParams> = { intensity: 1, speed: 1, width: 1, glow: 1, spread: 1, beat: 1, size: 1, count: 1, depth: 1, flash: 1 };
+
+export type LookParamKey = keyof Required<LookParams>;
+const PARAM_KEYS = Object.keys(DEFAULT_LOOK_PARAMS) as LookParamKey[];
 
 /** Ranges the tray offers; anything else is clamped into them. */
-export const LOOK_PARAM_RANGES: Record<keyof LookParams, [number, number]> = {
+export const LOOK_PARAM_RANGES: Record<LookParamKey, [number, number]> = {
   intensity: [0, 2], speed: [0.25, 4], width: [0.25, 3], glow: [0, 3], spread: [0, 3], beat: [0.25, 4],
+  size: [0.25, 3], count: [0.25, 3], depth: [0, 3], flash: [0.25, 4],
 };
 
 export const LOOK_BEAT_STEPS = [0.25, 0.5, 1, 2, 4] as const;
@@ -94,58 +98,92 @@ export const LOOK_BEAT_STEPS = [0.25, 0.5, 1, 2, 4] as const;
 export function normalizeLookParams(raw: unknown): LookParams | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const r = raw as Record<string, unknown>;
-  const out = { ...DEFAULT_LOOK_PARAMS };
-  for (const key of Object.keys(out) as (keyof LookParams)[]) {
+  const out: Required<LookParams> = { ...DEFAULT_LOOK_PARAMS };
+  for (const key of PARAM_KEYS) {
     const v = Number(r[key]);
     const [lo, hi] = LOOK_PARAM_RANGES[key];
-    if (Number.isFinite(v)) out[key] = Math.min(hi, Math.max(lo, v));
+    if (r[key] !== undefined && Number.isFinite(v)) out[key] = Math.min(hi, Math.max(lo, v));
   }
   return isDefaultLookParams(out) ? undefined : out;
 }
 
+const paramOf = (params: LookParams | undefined, key: LookParamKey) => params?.[key] ?? 1;
+
 export function isDefaultLookParams(params: LookParams | undefined): boolean {
-  return !params || (Object.keys(DEFAULT_LOOK_PARAMS) as (keyof LookParams)[]).every((k) => Math.abs(params[k] - 1) < 1e-6);
+  return !params || PARAM_KEYS.every((k) => Math.abs(paramOf(params, k) - 1) < 1e-6);
 }
 
 /** A short key for caches and signatures; '' for the recipe as made. */
 export function lookParamsKey(params: LookParams | undefined): string {
   if (isDefaultLookParams(params)) return '';
-  const p = params!;
-  return [p.intensity, p.speed, p.width, p.glow, p.spread, p.beat].map((v) => Math.round(v * 1000)).join(',');
+  return PARAM_KEYS.map((k) => Math.round(paramOf(params, k) * 1000)).join(',');
 }
 
 const SPEED_KEYS = ['speed', 'flickerSpeed', 'pulseSpeed', 'rotateSpeed', 'scrollSpeed', 'spinSpeed'];
+/** Pattern sizes (px, or a share of the edge for dashes, snakes and tails). */
+const SIZE_KEYS = ['band', 'spacing', 'cell', 'stripeWidth', 'wavelength', 'dash1', 'gap1', 'dashLength', 'gapLength', 'length', 'radius', 'tailLength', 'headSize'];
+const COUNT_KEYS = ['count', 'snakeCount'];
+const DEPTH_KEYS = ['amplitude', 'depth', 'arcIntensity', 'burst'];
 
-function scaleSpeeds(part: Record<string, unknown>, by: number): Record<string, unknown> {
-  if (by === 1) return part;
-  const out = { ...part };
-  for (const key of SPEED_KEYS) if (typeof out[key] === 'number') out[key] = (out[key] as number) * by;
-  return out;
+function scaleKeys(part: Record<string, unknown>, keys: readonly string[], by: number, round = false): void {
+  if (by === 1) return;
+  for (const key of keys) {
+    if (typeof part[key] !== 'number') continue;
+    const v = (part[key] as number) * by;
+    part[key] = round ? Math.max(1, Math.round(v)) : v;
+  }
 }
 
 /** The recipe's effects with the tray's settings applied. */
 export function applyLookParams(effects: EdgeEffect[], params: LookParams | undefined): EdgeEffect[] {
   if (isDefaultLookParams(params)) return effects;
-  const p = params!;
+  const p = (key: LookParamKey) => paramOf(params, key);
   return effects.map((effect) => {
-    const stroke = scaleSpeeds(effect.stroke as unknown as Record<string, unknown>, p.speed);
-    if (typeof stroke.width === 'number') stroke.width = Math.max(0.25, (stroke.width as number) * p.width);
-    if (typeof stroke.glowSize === 'number') stroke.glowSize = (stroke.glowSize as number) * p.glow;
-    const fill = scaleSpeeds(effect.fill as unknown as Record<string, unknown>, p.speed);
-    const animation = scaleSpeeds(effect.animation as unknown as Record<string, unknown>, p.speed);
+    const parts = (['stroke', 'fill', 'animation'] as const).map((kind) => {
+      const part = { ...(effect[kind] as unknown as Record<string, unknown>) };
+      scaleKeys(part, SPEED_KEYS, p('speed'));
+      scaleKeys(part, SIZE_KEYS, p('size'));
+      scaleKeys(part, COUNT_KEYS, p('count'), true);
+      scaleKeys(part, DEPTH_KEYS, p('depth'));
+      if (kind === 'stroke' && typeof part.width === 'number') part.width = Math.max(0.25, (part.width as number) * p('width'));
+      if (kind === 'fill' && typeof part.lineWidth === 'number') part.lineWidth = Math.max(0.25, (part.lineWidth as number) * p('width'));
+      if (typeof part.glowSize === 'number') part.glowSize = (part.glowSize as number) * p('glow');
+      return part;
+    });
     const next: EdgeEffect = {
       ...effect,
-      stroke: stroke as unknown as EdgeEffect['stroke'],
-      fill: fill as unknown as EdgeEffect['fill'],
-      animation: animation as unknown as EdgeEffect['animation'],
+      stroke: parts[0] as unknown as EdgeEffect['stroke'],
+      fill: parts[1] as unknown as EdgeEffect['fill'],
+      animation: parts[2] as unknown as EdgeEffect['animation'],
     };
-    if (typeof effect.chaseSpread === 'number') next.chaseSpread = effect.chaseSpread * p.spread;
+    if (typeof effect.chaseSpread === 'number') next.chaseSpread = effect.chaseSpread * p('spread');
     if (effect.react) {
-      next.react = { ...effect.react, amount: Math.min(1, effect.react.amount * p.intensity) };
-      if (typeof effect.react.chaseBeats === 'number') next.react.chaseBeats = effect.react.chaseBeats * p.spread * p.beat;
+      next.react = { ...effect.react, amount: Math.min(1, effect.react.amount * p('intensity')) };
+      if (typeof effect.react.chaseBeats === 'number') next.react.chaseBeats = effect.react.chaseBeats * p('spread') * p('beat');
+      // A strobe's flash: a longer flash is a slower decay.
+      if (effect.react.mode === 'strobe' && p('flash') !== 1) next.react.decay = (effect.react.decay ?? 1) / p('flash');
     }
     return next;
   });
+}
+
+const appliesCache = new Map<string, LookParamKey[]>();
+
+/** The settings that change `look` at all, so the tray shows only those. */
+export function lookParamKeys(look: LookDef): LookParamKey[] {
+  const hit = appliesCache.get(look.id);
+  if (hit) return hit;
+  const plain = JSON.stringify(stripIds(buildLookEffects(look)));
+  const keys = PARAM_KEYS.filter((key) => {
+    const probe = key === 'intensity' ? 0.5 : key === 'count' ? 2 : 1.7;
+    return JSON.stringify(stripIds(buildLookEffects(look, undefined, { ...DEFAULT_LOOK_PARAMS, [key]: probe }))) !== plain;
+  });
+  appliesCache.set(look.id, keys);
+  return keys;
+}
+
+function stripIds(effects: EdgeEffect[]): unknown[] {
+  return effects.map(({ id: _id, ...rest }) => rest);
 }
 
 /** A Look's effects for `paletteId`, each with a fresh id. */

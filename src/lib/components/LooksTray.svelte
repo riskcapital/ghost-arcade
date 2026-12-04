@@ -1,7 +1,7 @@
 <script lang="ts">
-  // The Looks tray: every Look in one row along the bottom of the mapping
-  // canvas, so a show can flip between them with one click (or keys 1-9
-  // while the tray is open). The Look playing on the targets gets its own
+  // The Looks tray: every Look in two scrolling rows along the bottom of the
+  // mapping canvas, so a show can flip between them with one click (or keys
+  // 1-9 while the tray is open). The Look playing on the targets gets its own
   // settings on the right; the tray remembers each Look's settings, and the
   // shapes carry the ones they play with (saved with the project, undoable,
   // and taken onto the Timeline when a card is dragged there).
@@ -10,7 +10,8 @@
   import { EDGE_LOOKS } from '../looks/edgeLookCatalog';
   import {
     DEFAULT_LOOK_PARAMS, LOOK_BEAT_STEPS, LOOK_PALETTES, LOOK_PARAM_RANGES,
-    isLookTarget, lookTargetLayerIds, normalizeLookParams, type LookScope, type Rgba,
+    isLookTarget, lookParamKeys, lookTargetLayerIds, normalizeLookParams,
+    type LookParamKey, type LookScope, type Rgba,
   } from '../looks/edgeLooks';
   import { EDGE_LOOK_DRAG_TYPE, type EdgeLookDragPayload } from '../looks/edgeLookDrag';
   import { lookTrayParams, looksTrayOpen } from '../stores/looksTray';
@@ -42,11 +43,14 @@
   const focus = $derived(EDGE_LOOKS.find((look) => look.id === (wearing?.id ?? focusId)) ?? EDGE_LOOKS[0]);
   // The panel shows what the shapes play with; for a Look they do not wear,
   // what the tray remembers for it.
-  const params = $derived<LookParams>(
-    wearing && wearing.id === focus.id
+  // While a change glides in, the sliders show where it is going.
+  let glideTarget = $state<Required<LookParams> | null>(null);
+  const params = $derived<Required<LookParams>>(
+    glideTarget ?? (wearing && wearing.id === focus.id
       ? { ...DEFAULT_LOOK_PARAMS, ...(wearing.params ?? {}) }
-      : { ...DEFAULT_LOOK_PARAMS, ...($lookTrayParams[focus.id] ?? {}) },
+      : { ...DEFAULT_LOOK_PARAMS, ...($lookTrayParams[focus.id] ?? {}) }),
   );
+  const shownKeys = $derived(lookParamKeys(focus));
 
   function pickLook(id: string) {
     focusId = id;
@@ -61,23 +65,59 @@
     if (wearing) project.applyLook(targets, wearing.id, id, wearing.params);
   }
 
-  // A slider drag re-dresses the shapes live and leaves one undo step.
-  function setParam(key: keyof LookParams, value: number) {
-    const next = normalizeLookParams({ ...params, [key]: value });
+  // A change glides to its new value over about a tenth of a second
+  // instead of jumping, re-dressing the shapes each frame without undo
+  // steps; the finished change is one undo step.
+  let glideFrame = 0;
+  let applied: Required<LookParams> = { ...DEFAULT_LOOK_PARAMS };
+  let glideLook = '';
+
+  function setParam(key: LookParamKey, value: number) {
+    const target = { ...params, [key]: value };
+    const stored = normalizeLookParams(target);
     lookTrayParams.update((all) => {
       const out = { ...all };
-      if (next) out[focus.id] = next; else delete out[focus.id];
+      if (stored) out[focus.id] = stored; else delete out[focus.id];
       return out;
     });
-    if (wearing && wearing.id === focus.id) {
-      project.applyLook(targets, wearing.id, wearing.paletteId, next, { history: false });
-      scheduleHistorySnapshot(`look-params:${focus.id}`);
+    glideTo(target);
+  }
+
+  function glideTo(target: Required<LookParams>) {
+    if (!wearing || wearing.id !== focus.id) { glideTarget = null; return; }
+    if (!glideFrame || glideLook !== focus.id) {
+      applied = { ...DEFAULT_LOOK_PARAMS, ...(wearing.params ?? {}) };
+      glideLook = focus.id;
+    }
+    glideTarget = target;
+    if (!glideFrame) glideFrame = requestAnimationFrame(glideStep);
+  }
+
+  function glideStep() {
+    glideFrame = 0;
+    const target = glideTarget;
+    if (!target || !wearing || wearing.id !== glideLook) { glideTarget = null; return; }
+    let done = true;
+    const next = { ...applied };
+    for (const key of Object.keys(target) as LookParamKey[]) {
+      const gap = target[key] - applied[key];
+      if (Math.abs(gap) > 0.004) { next[key] = applied[key] + gap * 0.35; done = false; } else next[key] = target[key];
+    }
+    applied = next;
+    project.applyLook(targets, wearing.id, wearing.paletteId, normalizeLookParams(next), { history: false });
+    if (done) {
+      glideTarget = null;
+      scheduleHistorySnapshot(`look-params:${glideLook}`);
+    } else {
+      glideFrame = requestAnimationFrame(glideStep);
     }
   }
 
+  $effect(() => () => { if (glideFrame) cancelAnimationFrame(glideFrame); });
+
   function resetParams() {
     lookTrayParams.update((all) => { const out = { ...all }; delete out[focus.id]; return out; });
-    if (wearing && wearing.id === focus.id) project.applyLook(targets, wearing.id, wearing.paletteId, undefined);
+    glideTo({ ...DEFAULT_LOOK_PARAMS });
   }
 
   function removeLook() {
@@ -116,13 +156,37 @@
     return () => window.removeEventListener('keydown', onKey);
   });
 
-  const SLIDERS: { key: Exclude<keyof LookParams, 'beat'>; label: string; title: string; fmt: (v: number) => string }[] = [
-    { key: 'intensity', label: 'Intensity', title: 'How hard it reacts to the beat', fmt: (v) => `${Math.round(v * 100)}%` },
-    { key: 'speed', label: 'Speed', title: 'How fast strokes and fills move', fmt: (v) => `${v.toFixed(2)}×` },
-    { key: 'width', label: 'Line width', title: 'Stroke thickness', fmt: (v) => `${Math.round(v * 100)}%` },
-    { key: 'glow', label: 'Glow', title: 'Glow size', fmt: (v) => `${Math.round(v * 100)}%` },
-    { key: 'spread', label: 'Spread', title: 'How far the effect ripples from shape to shape', fmt: (v) => `${Math.round(v * 100)}%` },
-  ];
+  type Slider = { label: string; title: string; fmt: (v: number) => string };
+  const pct = (v: number) => `${Math.round(v * 100)}%`;
+  const SLIDERS: Record<Exclude<LookParamKey, 'beat'>, Slider> = {
+    intensity: { label: 'Intensity', title: 'How hard it reacts to the beat', fmt: pct },
+    speed: { label: 'Speed', title: 'How fast strokes and fills move', fmt: (v) => `${v.toFixed(2)}×` },
+    width: { label: 'Line width', title: 'Stroke and line thickness', fmt: pct },
+    glow: { label: 'Glow', title: 'Glow size', fmt: pct },
+    spread: { label: 'Spread', title: 'How far the effect ripples from shape to shape', fmt: pct },
+    size: { label: 'Size', title: 'Size of the pattern', fmt: pct },
+    count: { label: 'Count', title: 'How many', fmt: pct },
+    depth: { label: 'Depth', title: 'Depth of the shape', fmt: pct },
+    flash: { label: 'Flash length', title: 'How long each strobe flash lasts', fmt: pct },
+  };
+  // What a setting means on a particular Look.
+  const LOOK_LABELS: Record<string, Partial<Record<LookParamKey, string>>> = {
+    'hypno-rings': { size: 'Ring width' },
+    'laser-grid': { size: 'Grid spacing' },
+    'halftone-breathe': { size: 'Dot size' },
+    'stripe-sweep': { size: 'Stripe width' },
+    'rush-hour': { size: 'Stripe width' },
+    'mosaic-shimmer': { size: 'Tile size' },
+    'marching-ants': { size: 'Dash length' },
+    'comet-chase': { size: 'Tail length' },
+    'twin-snakes': { size: 'Snake length', count: 'Snakes' },
+    'echo-rings': { size: 'Echo gap', count: 'Echoes' },
+    'zigzag': { size: 'Wavelength', depth: 'Height' },
+    'wireframe-origami': { depth: 'Fold depth' },
+    'electric-nodes': { size: 'Node size', depth: 'Arcs' },
+  };
+  const labelFor = (key: LookParamKey) => LOOK_LABELS[focus.id]?.[key] ?? SLIDERS[key as Exclude<LookParamKey, 'beat'>]?.label ?? key;
+  const sliderKeys = $derived(shownKeys.filter((key): key is Exclude<LookParamKey, 'beat'> => key !== 'beat'));
   const beatLabel = (v: number) => (v === 0.25 ? '¼' : v === 0.5 ? '½' : String(v));
 </script>
 
@@ -152,14 +216,13 @@
   <div class="strip">
     {#each EDGE_LOOKS as look, i (look.id)}
       <button type="button" class="card" class:on={wearing?.id === look.id} class:focus={!wearing && focus.id === look.id}
-        title={look.blurb} aria-label={`Apply ${look.name}`} aria-pressed={wearing?.id === look.id} data-look-id={look.id}
+        title={`${look.name}${i < 9 ? ` (${i + 1})` : ''}: ${look.blurb}`} aria-label={`Apply ${look.name}`} aria-pressed={wearing?.id === look.id} data-look-id={look.id}
         onclick={() => pickLook(look.id)} draggable="true" ondragstart={(e) => dragLook(e, look.id)}>
         <span class="thumb">
           <img src={thumb(look.id)} alt="" draggable="false" />
           {#if wearing?.id === look.id}<span class="live">LIVE</span>{/if}
           {#if $lookTrayParams[look.id]}<span class="tuned" title="Has its own settings">●</span>{/if}
         </span>
-        <span class="nm"><span class="nm-text">{look.name}</span>{#if i < 9}<span class="key">{i + 1}</span>{/if}</span>
       </button>
     {/each}
   </div>
@@ -169,14 +232,15 @@
       <span class="params-name">{focus.name}</span>
       <small>{wearing?.id === focus.id ? `on ${plural(targets.length)}` : 'not playing'}</small>
     </div>
-    {#each SLIDERS as s (s.key)}
-      <label class="prm" title={s.title}>
-        <span>{s.label}</span>
-        <input type="range" min={LOOK_PARAM_RANGES[s.key][0]} max={LOOK_PARAM_RANGES[s.key][1]} step="0.05" value={params[s.key]}
-          oninput={(e) => setParam(s.key, Number((e.target as HTMLInputElement).value))} />
-        <output>{s.fmt(params[s.key])}</output>
+    {#each sliderKeys as key (key)}
+      <label class="prm" title={SLIDERS[key].title}>
+        <span>{labelFor(key)}</span>
+        <input type="range" min={LOOK_PARAM_RANGES[key][0]} max={LOOK_PARAM_RANGES[key][1]} step="0.05" value={params[key]}
+          oninput={(e) => setParam(key, Number((e.target as HTMLInputElement).value))} />
+        <output>{SLIDERS[key].fmt(params[key])}</output>
       </label>
     {/each}
+    {#if shownKeys.includes('beat')}
     <div class="beat" title="Beats between shapes in the chase">
       <span>Beat</span>
       <div class="seg" role="radiogroup" aria-label="Beat">
@@ -186,6 +250,7 @@
         {/each}
       </div>
     </div>
+    {/if}
     <div class="prow">
       <button type="button" onclick={resetParams}>Reset</button>
       <button type="button" disabled={!targets.length} onclick={removeLook}>Remove look</button>
@@ -216,19 +281,16 @@
   .pal span { flex: 1; border-radius: 2px; }
   .pal.on { border-color: var(--ga-selection-line, #5278ff); box-shadow: 0 0 0 1px var(--ga-selection-line, #5278ff); }
   .tray-msg { margin-top: auto; color: var(--ga-ink-2, #89857e); font-size: var(--ga-text-meta, 11px); line-height: 1.35; }
-  .strip { display: flex; gap: 8px; overflow-x: auto; overflow-y: hidden; padding: 10px 12px; align-items: flex-start; scrollbar-width: thin; }
-  .card { flex: 0 0 132px; display: flex; flex-direction: column; gap: 4px; padding: 0; background: none; border: 0; color: inherit; cursor: pointer; text-align: left; font: inherit; }
-  .thumb { position: relative; display: block; aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--ga-r-tile, 6px); background: #000; border: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.12)); }
+  /* Two rows that scroll sideways together. */
+  .strip { display: grid; grid-auto-flow: column; grid-template-rows: repeat(2, minmax(0, 1fr)); grid-auto-columns: max-content; gap: 8px; overflow-x: auto; overflow-y: hidden; padding: 10px 12px; align-content: stretch; scrollbar-width: thin; }
+  .card { display: block; height: 100%; min-height: 0; padding: 0; background: none; border: 0; color: inherit; cursor: pointer; font: inherit; }
+  .thumb { position: relative; display: block; height: 100%; width: auto; aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--ga-r-tile, 6px); background: #000; border: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.12)); }
   .thumb img { position: absolute; left: 0; top: 0; height: 100%; width: 800%; max-width: none; animation: look-strip 1s steps(8) infinite; }
   .card:hover .thumb { border-color: var(--ga-line-3, rgba(255, 255, 255, 0.24)); }
   .card.focus .thumb { border-color: var(--ga-line-3, rgba(255, 255, 255, 0.4)); }
   .card.on .thumb { border-color: var(--ga-selection-line, #5278ff); box-shadow: 0 0 0 2px var(--ga-selection-line, #5278ff); }
   .live { position: absolute; top: 4px; left: 4px; padding: 1px 5px; border-radius: 3px; background: var(--ga-selection-line, #5278ff); color: #fff; font-size: 9px; font-weight: 700; letter-spacing: 0.06em; }
   .tuned { position: absolute; top: 2px; right: 5px; color: var(--ga-selection-line, #5278ff); font-size: 10px; }
-  .nm { display: flex; justify-content: space-between; align-items: center; gap: 4px; color: var(--ga-ink-1, #d5d8e0); }
-  .nm-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .card.on .nm { color: #fff; font-weight: var(--ga-weight-control, 600); }
-  .key { flex-shrink: 0; padding: 0 4px; border: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.12)); border-radius: 3px; color: var(--ga-ink-2, #89857e); font-size: 10px; }
   .params { display: flex; flex-direction: column; gap: 6px; padding: 10px 14px; border-left: 1px solid var(--ga-line, rgba(255, 255, 255, 0.07)); min-height: 0; overflow-y: auto; }
   .params-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
   .params-name { font-size: var(--ga-text-title, 13px); font-weight: var(--ga-weight-title, 650); }
