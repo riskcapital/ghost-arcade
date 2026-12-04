@@ -1651,6 +1651,9 @@ async function main() {
     if (!capabilities.features?.command_drain_policy || !capabilities.features?.auto_present_policy) {
       throw new Error(`native command presentation policy features missing: ${JSON.stringify(capabilities.features)}`);
     }
+    // Reconfiguring the surface waits for the GPU to go idle: on software
+    // Vulkan that is the end of the first frame, still compiling.
+    const presentAsked = Date.now();
     const presentStatus = await rpc.send('set_present_policy', {
       config: {
         present_mode: 'vsync',
@@ -1659,6 +1662,7 @@ async function main() {
         use_waitable_object: false,
       },
     }, 5000);
+    console.log(`set_present_policy answered in ${Date.now() - presentAsked} ms`);
     if (
       presentStatus?.present_mode !== 'vsync' ||
       Number(presentStatus?.max_frame_latency ?? 0) !== 1 ||
