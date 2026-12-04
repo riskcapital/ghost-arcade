@@ -8,11 +8,13 @@
  * are kept, and they are simplified (finest first) to fit.
  */
 import { parseSvgNativeContours, withoutBackground, type SvgNativeContour } from '../renderer/svgNative';
-import { LINES_MAX_ELEMENTS, LINES_MAX_POINTS } from '../renderer/linesNative';
 import { createLineElement, type LineElement } from '../lines/types';
 import { fitToPointBudget } from './svgPath';
 
 const FIT = 0.78;
+/* The import keeps its own budget (the layer itself now holds far more). */
+const LINES_MAX_ELEMENTS = 32;
+const LINES_MAX_POINTS = 2048;
 
 function perimeter(c: SvgNativeContour): number {
   let n = 0;

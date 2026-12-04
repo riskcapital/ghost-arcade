@@ -2,15 +2,20 @@ import { describe, it, expect } from 'vitest';
 import { buildLinesNativeComputeGraph, lineHasSharpJoins } from './linesNative';
 import { createDefaultLinesContent, createDefaultPointClickLine, createLineElement } from '../lines/types';
 
-const HEADER_VEC4S = 9;
+/** The packed per-line table (13 vec4s per line), from the graph's storage buffer. */
+function elementTable(graph: ReturnType<typeof buildLinesNativeComputeGraph>): ArrayLike<number> {
+  const buffer = graph.config.buffers.find((b: any) => String(b.id).endsWith(':elements')) as any;
+  return buffer.initial_f32 as ArrayLike<number>;
+}
+
 
 function packFirst(stroke: any) {
   const el = createLineElement(createDefaultPointClickLine([{ x: 0, y: 0.5 }, { x: 1, y: 0.5 }]));
   el.stroke = stroke;
   const content = { ...createDefaultLinesContent(), elements: [el] };
   const graph = buildLinesNativeComputeGraph({ content, width: 1000, height: 500, time: 0 } as any);
-  const data = Array.from(graph.config.buffers[0].initial_f32 as ArrayLike<number>);
-  const e = HEADER_VEC4S * 4;
+  const data = Array.from(elementTable(graph));
+  const e = 0;
   return { p: data.slice(e + 8, e + 16), totalLen: data[e + 26] };
 }
 
@@ -38,8 +43,8 @@ describe('native lines corner style', () => {
     el.shape = { ...el.shape, cornerStyle } as typeof el.shape;
     const content = { ...createDefaultLinesContent(), elements: [el] };
     const graph = buildLinesNativeComputeGraph({ content, width: 1000, height: 500, time: 0 } as any);
-    const data = Array.from(graph.config.buffers[0].initial_f32 as ArrayLike<number>);
-    return data[HEADER_VEC4S * 4 + 35];
+    const data = Array.from(elementTable(graph));
+    return data[35];
   };
 
   it('packs the mitred-joins flag for Sharp and Chamfer, not for Rounded', () => {

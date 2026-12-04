@@ -14,7 +14,7 @@ import {
   type LineElement,
   type LinesContent,
 } from '../lines/types';
-import { LINES_NATIVE_SHADER_ID, LINES_NATIVE_WGSL, LINES_TRAIL_SHADER_ID, LINES_TRAIL_WGSL, buildLinesNativeComputeGraph, linesShaderMaskLayerId } from './linesNative';
+import { LINES_MAX_ELEMENTS, LINES_NATIVE_SHADER_ID, LINES_NATIVE_WGSL, LINES_TRAIL_SHADER_ID, LINES_TRAIL_WGSL, buildLinesNativeComputeGraph, linesShaderMaskLayerId } from './linesNative';
 
 const PROBE_SHADER_ID = 'lines-mask-test/probe';
 const W = 320;
@@ -334,4 +334,100 @@ describe('Lines Shader Mask', () => {
       await rpc.close();
     }
   }, 60000);
+
+  itIfCore('draws 1,024 lines of 64 points each, sending the tables only when they change', async () => {
+    expect(LINES_MAX_ELEMENTS).toBeGreaterThanOrEqual(1024);
+    const SW = 640;
+    const SH = 360;
+    const COLS = 32;
+    const ROWS = 32;
+    const rpc = createRpc();
+    try {
+      await rpc.send('start', { config: { backend: gpuTestPlatform.rendererBackend, width: SW, height: SH, target_fps: 30 } }, 12000);
+      await rpc.send('submit_commands', { commands: [
+        { type: 'precompile_shader', shader_id: LINES_NATIVE_SHADER_ID, stage: 'render', entry: 'fs_lines', source: LINES_NATIVE_WGSL },
+        { type: 'precompile_shader', shader_id: PROBE_SHADER_ID, stage: 'compute', entry: 'cs_probe', source: PROBE_WGSL },
+      ] }, 15000);
+      // A 32 x 32 grid of short wavy lines, 64 points (63 segments) each:
+      // 1,024 lines, 65,536 points. Each line's colour names its cell.
+      const cellW = 1 / COLS;
+      const cellH = 1 / ROWS;
+      const grid = (shift = 0): LinesContent => {
+        const elements: LineElement[] = [];
+        for (let r = 0; r < ROWS; r++) {
+          for (let c = 0; c < COLS; c++) {
+            const y = 1 - (r + 0.5) * cellH;
+            const points = Array.from({ length: 64 }, (_, k) => ({
+              x: (c + 0.15 + 0.7 * (k / 63)) * cellW + shift,
+              y: y + Math.sin(k * 0.4) * cellH * 0.08,
+            }));
+            const el = createLineElement(createDefaultPointClickLine(points));
+            el.id = `g${r}-${c}`;
+            el.blendMode = 'normal';
+            el.shape = { ...el.shape, cornerStyle: 'rounded' } as LineElement['shape'];
+            el.stroke = { type: 'solid', color: [(c + 0.5) / COLS, (r + 0.5) / ROWS, 1, 1], width: 4, cap: 'round', join: 'round' };
+            elements.push(el);
+          }
+        }
+        return { ...createDefaultLinesContent(), elements };
+      };
+      const sourceId = 'lines-scale-test';
+      let frame = 0;
+      let uploads: ReturnType<typeof buildLinesNativeComputeGraph>['uploads'] | null = null;
+      const sent: boolean[] = [];
+      const render = async (content: LinesContent, time: number): Promise<Uint8Array> => {
+        frame += 1;
+        const graph = buildLinesNativeComputeGraph({ sourceId, content, width: SW, height: SH, time, frameDelta: 1 / 30, frameIndex: frame, uploaded: uploads });
+        uploads = graph.uploads;
+        const tables = graph.config.buffers.filter((b: any) => b.kind === 'storage-read') as any[];
+        sent.push(tables.some((b) => b.initial_f32));
+        await rpc.send('compute_graph', graph.config as Record<string, unknown>, 30000);
+        const pixels = SW * SH;
+        const out = `${sourceId}:probe`;
+        const result = await rpc.send('compute_graph', {
+          buffers: [{ id: out, kind: 'storage', byte_length: pixels * 4 }, { id: `${out}:u`, kind: 'uniform', byte_length: 16, initial_u32: [SW, SH, pixels, 0] }],
+          passes: [{ name: 'lines-scale-probe', shader_id: PROBE_SHADER_ID, entry: 'cs_probe', dispatch: [Math.ceil(pixels / 64), 1, 1],
+            bindings: [{ binding: 0, resource: out, kind: 'storage' }, { binding: 1, resource: `${out}:u`, kind: 'uniform' },
+              { binding: 2, kind: 'source-frame-texture', source_id: sourceId }, { binding: 3, kind: 'source-frame-sampler' }] }],
+          readbacks: [{ id: out, include_bytes: true }],
+        }, 30000);
+        return new Uint8Array(Buffer.from(result.readbacks[out].bytes_b64, 'base64'));
+      };
+      // Every line shows at its cell's centre, in its own colour.
+      const check = (px: Uint8Array, shift = 0) => {
+        const wrong: string[] = [];
+        for (let r = 0; r < ROWS; r++) {
+          for (let c = 0; c < COLS; c++) {
+            const x = Math.floor(((c + 0.5) * cellW + shift) * SW);
+            // Readback rows run top-down; the line sits on its cell's middle row (k = 31.5 is near a sine zero).
+            const yTop = (r + 0.5) * cellH * SH;
+            let best = [0, 0, 0, 0];
+            for (let dy = -2; dy <= 2; dy++) {
+              const i = (Math.floor(yTop + dy) * SW + x) * 4;
+              if (px[i + 3] > best[3]) best = [px[i], px[i + 1], px[i + 2], px[i + 3]];
+            }
+            const ok = best[3] > 200
+              && Math.abs(best[0] - ((c + 0.5) / COLS) * 255) <= 3
+              && Math.abs(best[1] - ((r + 0.5) / ROWS) * 255) <= 3
+              && best[2] > 250;
+            if (!ok) wrong.push(`${r},${c}:${best.join('/')}`);
+          }
+        }
+        return wrong;
+      };
+      const content = grid();
+      const first = await render(content, 1);
+      expect(check(first), 'every line drawn in its colour').toEqual([]);
+      // Unchanged: the tables are referenced, not sent, and the picture holds.
+      const again = await render(content, 2);
+      expect(sent).toEqual([true, false]);
+      expect(Buffer.compare(Buffer.from(first), Buffer.from(again))).toBe(0);
+      // Moved: the tables go again and the lines follow.
+      const moved = await render(grid(0.25 * cellW), 3);
+      expect(sent[2]).toBe(true);
+      expect(check(moved, 0.25 * cellW), 'every line drawn after the move').toEqual([]);
+    } finally {
+      await rpc.close();
+    }
+  }, 120000);
 });
