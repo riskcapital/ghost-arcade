@@ -1,0 +1,40 @@
+import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+
+/**
+ * The SVG layer's panels reach the shared systems the way splat's do. These
+ * components have no DOM harness here, so the wiring is checked in their
+ * source: each route the 'svg' kind needs is present.
+ */
+const read = (file: string) => readFileSync(`src/lib/components/${file}`, 'utf8');
+
+describe('SVG layer wiring in the panels', () => {
+  it('EffectParamRow routes the svg kind to its own modulation, Auto, range and MIDI path', () => {
+    const row = read('EffectParamRow.svelte');
+    expect(row).toContain(`effectKind: 'fx' | 'edge' | 'gpu' | 'splat' | 'svg'`);
+    expect(row).toContain('registerSvgParamRange(layerIndex, paramName, min, max)');
+    expect(row).toContain('modulationStore.setSvgParamModulation(layerIndex, paramName, mod)');
+    expect(row).toContain('project.setSvgParamAuto(currentMappingLayer.id, paramName, auto)');
+    expect(row).toContain('`map:${layerIndex}:svg:${paramName}`');
+    expect(row).toContain('`map:svg:${paramName}`');
+    expect(row).toContain('svgContent?.paramAuto');
+  });
+
+  it('the transform gizmo records SVG moves into armed keyframe tracks', () => {
+    const gizmo = read('Object3DTransformGizmo.svelte');
+    expect(gizmo).toContain("keyframeTimeline.autoRecord(layer.id, `svg:${key}`");
+    expect(gizmo).toMatch(/project\.updateSVGContent\(layer\.id, svg\);\s*for \(const \[key, value\] of Object\.entries\(svg\)\) recordAutomatable\(key, value\);/);
+  });
+
+  it('VJ mode shows an SVG clip panel learnable per deck row, and drops .svg files in as SVG clips', () => {
+    const vj = read('VJModePanel.svelte');
+    expect(vj).toContain("activeClip?.type === 'svg'");
+    expect(vj).toContain('<VJSVGClipPanel');
+    expect(vj).toContain("midiPrefix={`${paramDeck === 'B' ? 'vj-b' : 'vj'}:${selectedLayerIndex}`}");
+    expect(vj).toContain('vjClipLauncher.updateActiveClipSVGContent(selectedLayerIndex!, updates, paramDeck)');
+    expect(vj).toContain('const svgClip = await svgClipFromFile(file)');
+    const panel = read('VJSVGClipPanel.svelte');
+    expect(panel).toContain('data-midi-path={`${midiPrefix}:svg:${param.key}`}');
+    expect(panel).toContain('SVG_AUTOMATABLE_PARAMS');
+  });
+});

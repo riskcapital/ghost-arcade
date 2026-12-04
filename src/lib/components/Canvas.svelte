@@ -3612,6 +3612,10 @@
               const prop = key.slice('splat:'.length);
               kfStash.push({ layer, key, orig: (layer.splatContent as any)[prop], target: layer.splatContent, prop });
               (layer.splatContent as any)[prop] = value;
+            } else if (key.startsWith('svg:') && layer.svgContent) {
+              const prop = key.slice('svg:'.length);
+              kfStash.push({ layer, key, orig: (layer.svgContent as any)[prop], target: layer.svgContent, prop });
+              (layer.svgContent as any)[prop] = value;
             } else if (key.startsWith('model3d:') && layer.model3dContent) {
               // Dot-path support: model3d:echo.count → layer.model3dContent.echo.count
               const path = key.slice('model3d:'.length).split('.');

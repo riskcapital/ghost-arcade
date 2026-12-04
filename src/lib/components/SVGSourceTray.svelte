@@ -10,6 +10,9 @@
   import { showToast } from '../stores/errorToast';
   import { svgToLineElements } from '../svg/svgToLines';
   import { createDefaultLinesContent } from '../lines/types';
+  import { keyframeTimeline } from '../stores/keyframeTimeline';
+  import EffectParamRow from './EffectParamRow.svelte';
+  import { SVG_AUTOMATABLE_PARAM_MAP, svgParamValue } from '../svg/svgParamSchema';
 
   // Tray state
   export let isOpen = false;
@@ -110,11 +113,33 @@
     isOpen = !isOpen;
   }
 
-  // Update a numeric parameter
+  // Update a numeric parameter. A schema param also goes to the keyframe
+  // timeline (autoRecord is a no-op unless its track is armed), as in
+  // SplatPanel and Model3DPanel.
   function updateParam(key: keyof SVGContent, value: number | boolean | string) {
     if ($selectedSVGLayer) {
       project.setSVGParam($selectedSVGLayer.id, key, value);
+      const descriptor = SVG_AUTOMATABLE_PARAM_MAP.get(key);
+      if (descriptor && typeof value === 'number') {
+        keyframeTimeline.autoRecord($selectedSVGLayer.id, `svg:${key}`, value, descriptor.label, 'number');
+      }
     }
+  }
+
+  // The layer's place in the project: modulation is keyed by layer index.
+  $: svgLayerIndex = $selectedSVGLayer ? $project.layers.findIndex((candidate) => candidate.id === $selectedSVGLayer.id) : -1;
+
+  /** MIDI learn attributes for a schema param's slider (map:svg:<field>). */
+  function svgMidi(key: string): Record<string, string | number> {
+    const param = SVG_AUTOMATABLE_PARAM_MAP.get(key);
+    if (!param) return {};
+    return {
+      'data-midi-path': `map:svg:${key}`,
+      'data-midi-label': param.label,
+      'data-midi-min': param.min,
+      'data-midi-max': param.max,
+      'data-midi-step': param.step,
+    };
   }
 
   // Toggle a boolean parameter
@@ -129,7 +154,9 @@
   // per-field param key needs threading). Clamps to the slider's range.
   function syncFromNumber(e: Event) {
     const num = e.currentTarget as HTMLInputElement;
-    const range = num.previousElementSibling as HTMLInputElement | null;
+    // A modulated param's slider is the modulation row's own (EffectParamRow
+    // hides the original), so a typed value moves its base too.
+    const range = (num.parentElement?.querySelector('input.epr-slider') ?? num.previousElementSibling) as HTMLInputElement | null;
     if (!range || range.type !== 'range') return;
     let v = parseFloat(num.value);
     if (Number.isNaN(v)) return;
@@ -424,6 +451,26 @@
   $: svgLayers = $layers.filter(l => l.type === 'svg') as Layer[];
 </script>
 
+{#snippet svgModButton(key: string)}
+  {@const param = SVG_AUTOMATABLE_PARAM_MAP.get(key)}
+  {#if param && svgLayerIndex >= 0 && $selectedSVGContent}
+    <EffectParamRow
+      buttonOnly={true}
+      label={param.label}
+      value={svgParamValue($selectedSVGContent, param)}
+      min={param.min}
+      max={param.max}
+      step={param.step}
+      layerIndex={svgLayerIndex}
+      effectId=""
+      paramName={param.key}
+      effectKind="svg"
+      target="mapping"
+      onChange={(nextValue) => updateParam(param.key as keyof SVGContent, nextValue)}
+    />
+  {/if}
+{/snippet}
+
 {#if !embedded}
 <!-- Toggle button -->
 <button data-help-page="layers" class="tray-toggle" class:open={isOpen} onclick={toggleTray}>
@@ -532,7 +579,9 @@
                 step="0.01"
                 value={$selectedSVGContent.panX ?? 0}
                 oninput={(e) => updateParam('panX', parseFloat((e.target as HTMLInputElement).value))}
+                {...svgMidi('panX')}
               />
+              {@render svgModButton('panX')}
               <input class="value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={($selectedSVGContent.panX ?? 0).toFixed(2)} />
             </div>
             <div class="param-row">
@@ -544,7 +593,9 @@
                 step="0.01"
                 value={$selectedSVGContent.panY ?? 0}
                 oninput={(e) => updateParam('panY', parseFloat((e.target as HTMLInputElement).value))}
+                {...svgMidi('panY')}
               />
+              {@render svgModButton('panY')}
               <input class="value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={($selectedSVGContent.panY ?? 0).toFixed(2)} />
             </div>
             <div class="param-row">
@@ -556,28 +607,33 @@
                 step="0.01"
                 value={$selectedSVGContent.contentScale ?? 1}
                 oninput={(e) => updateParam('contentScale', parseFloat((e.target as HTMLInputElement).value))}
+                {...svgMidi('contentScale')}
               />
+              {@render svgModButton('contentScale')}
               <input class="value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={($selectedSVGContent.contentScale ?? 1).toFixed(2)} />
             </div>
             <div class="param-row">
               <label>Rotate X</label>
               <input type="range" min="-180" max="180" step="1"
                 value={$selectedSVGContent.rotateX ?? 0}
-                oninput={(e) => updateParam('rotateX', parseFloat((e.target as HTMLInputElement).value))} />
+                oninput={(e) => updateParam('rotateX', parseFloat((e.target as HTMLInputElement).value))} {...svgMidi('rotateX')} />
+              {@render svgModButton('rotateX')}
               <input class="value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={Math.round($selectedSVGContent.rotateX ?? 0)} />
             </div>
             <div class="param-row">
               <label>Rotate Y</label>
               <input type="range" min="-180" max="180" step="1"
                 value={$selectedSVGContent.rotateY ?? 0}
-                oninput={(e) => updateParam('rotateY', parseFloat((e.target as HTMLInputElement).value))} />
+                oninput={(e) => updateParam('rotateY', parseFloat((e.target as HTMLInputElement).value))} {...svgMidi('rotateY')} />
+              {@render svgModButton('rotateY')}
               <input class="value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={Math.round($selectedSVGContent.rotateY ?? 0)} />
             </div>
             <div class="param-row">
               <label>Rotate Z</label>
               <input type="range" min="-180" max="180" step="1"
                 value={$selectedSVGContent.rotateZ ?? 0}
-                oninput={(e) => updateParam('rotateZ', parseFloat((e.target as HTMLInputElement).value))} />
+                oninput={(e) => updateParam('rotateZ', parseFloat((e.target as HTMLInputElement).value))} {...svgMidi('rotateZ')} />
+              {@render svgModButton('rotateZ')}
               <input class="value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={Math.round($selectedSVGContent.rotateZ ?? 0)} />
             </div>
             <div class="param-hint">Or use the transform gizmo on the canvas: Move, Rotate, Scale.</div>
@@ -627,7 +683,8 @@
                 <label>Depth</label>
                 <input type="range" min="0" max="120" step="1"
                   value={$selectedSVGContent.extrudeDepth ?? 28}
-                  oninput={(e) => updateParam('extrudeDepth', parseFloat((e.target as HTMLInputElement).value))} />
+                  oninput={(e) => updateParam('extrudeDepth', parseFloat((e.target as HTMLInputElement).value))} {...svgMidi('extrudeDepth')} />
+                {@render svgModButton('extrudeDepth')}
                 <input class="value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={Math.round($selectedSVGContent.extrudeDepth ?? 28)} />
               </div>
               <div class="param-row">
@@ -642,7 +699,8 @@
                   <label>Bevel size</label>
                   <input type="range" min="0" max="6" step="0.1"
                     value={$selectedSVGContent.bevelSize ?? 2}
-                    oninput={(e) => updateParam('bevelSize', parseFloat((e.target as HTMLInputElement).value))} />
+                    oninput={(e) => updateParam('bevelSize', parseFloat((e.target as HTMLInputElement).value))} {...svgMidi('bevelSize')} />
+                  {@render svgModButton('bevelSize')}
                   <input class="value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={($selectedSVGContent.bevelSize ?? 2).toFixed(1)} />
                 </div>
               {/if}
@@ -651,7 +709,8 @@
                   <label>Iridescence</label>
                   <input type="range" min="0" max="1" step="0.01"
                     value={$selectedSVGContent.iridescence ?? 1}
-                    oninput={(e) => updateParam('iridescence', parseFloat((e.target as HTMLInputElement).value))} />
+                    oninput={(e) => updateParam('iridescence', parseFloat((e.target as HTMLInputElement).value))} {...svgMidi('iridescence')} />
+                  {@render svgModButton('iridescence')}
                   <input class="value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={($selectedSVGContent.iridescence ?? 1).toFixed(2)} />
                 </div>
               {/if}
@@ -660,7 +719,8 @@
                   <label>Transmission</label>
                   <input type="range" min="0" max="1" step="0.01"
                     value={$selectedSVGContent.glassTransmission ?? 0.9}
-                    oninput={(e) => updateParam('glassTransmission', parseFloat((e.target as HTMLInputElement).value))} />
+                    oninput={(e) => updateParam('glassTransmission', parseFloat((e.target as HTMLInputElement).value))} {...svgMidi('glassTransmission')} />
+                  {@render svgModButton('glassTransmission')}
                   <input class="value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={($selectedSVGContent.glassTransmission ?? 0.9).toFixed(2)} />
                 </div>
               {/if}
@@ -668,21 +728,24 @@
                 <label>Metalness</label>
                 <input type="range" min="0" max="1" step="0.01"
                   value={$selectedSVGContent.materialMetalness ?? 0.6}
-                  oninput={(e) => updateParam('materialMetalness', parseFloat((e.target as HTMLInputElement).value))} />
+                  oninput={(e) => updateParam('materialMetalness', parseFloat((e.target as HTMLInputElement).value))} {...svgMidi('materialMetalness')} />
+                {@render svgModButton('materialMetalness')}
                 <input class="value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={($selectedSVGContent.materialMetalness ?? 0.6).toFixed(2)} />
               </div>
               <div class="param-row">
                 <label>Roughness</label>
                 <input type="range" min="0" max="1" step="0.01"
                   value={$selectedSVGContent.materialRoughness ?? 0.25}
-                  oninput={(e) => updateParam('materialRoughness', parseFloat((e.target as HTMLInputElement).value))} />
+                  oninput={(e) => updateParam('materialRoughness', parseFloat((e.target as HTMLInputElement).value))} {...svgMidi('materialRoughness')} />
+                {@render svgModButton('materialRoughness')}
                 <input class="value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={($selectedSVGContent.materialRoughness ?? 0.25).toFixed(2)} />
               </div>
               <div class="param-row">
                 <label>Reflections</label>
                 <input type="range" min="0" max="2" step="0.01"
                   value={$selectedSVGContent.envIntensity ?? 1}
-                  oninput={(e) => updateParam('envIntensity', parseFloat((e.target as HTMLInputElement).value))} />
+                  oninput={(e) => updateParam('envIntensity', parseFloat((e.target as HTMLInputElement).value))} {...svgMidi('envIntensity')} />
+                {@render svgModButton('envIntensity')}
                 <input class="value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={($selectedSVGContent.envIntensity ?? 1).toFixed(2)} />
               </div>
               <div class="param-row">
@@ -698,14 +761,16 @@
                 <label>Light power</label>
                 <input type="range" min="0" max="3" step="0.05"
                   value={$selectedSVGContent.lightIntensity ?? 1}
-                  oninput={(e) => updateParam('lightIntensity', parseFloat((e.target as HTMLInputElement).value))} />
+                  oninput={(e) => updateParam('lightIntensity', parseFloat((e.target as HTMLInputElement).value))} {...svgMidi('lightIntensity')} />
+                {@render svgModButton('lightIntensity')}
                 <input class="value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={($selectedSVGContent.lightIntensity ?? 1).toFixed(2)} />
               </div>
               <div class="param-row">
                 <label>FOV</label>
                 <input type="range" min="25" max="75" step="1"
                   value={$selectedSVGContent.cameraFov ?? 40}
-                  oninput={(e) => updateParam('cameraFov', parseFloat((e.target as HTMLInputElement).value))} />
+                  oninput={(e) => updateParam('cameraFov', parseFloat((e.target as HTMLInputElement).value))} {...svgMidi('cameraFov')} />
+                {@render svgModButton('cameraFov')}
                 <input class="value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={Math.round($selectedSVGContent.cameraFov ?? 40)} />
               </div>
               <div class="param-subhead">Auto-spin (speed)</div>
@@ -713,28 +778,32 @@
                 <label>Spin X</label>
                 <input type="range" min="-1.5" max="1.5" step="0.01"
                   value={$selectedSVGContent.rotateSpeedX ?? 0}
-                  oninput={(e) => updateParam('rotateSpeedX', parseFloat((e.target as HTMLInputElement).value))} />
+                  oninput={(e) => updateParam('rotateSpeedX', parseFloat((e.target as HTMLInputElement).value))} {...svgMidi('rotateSpeedX')} />
+                {@render svgModButton('rotateSpeedX')}
                 <input class="value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={($selectedSVGContent.rotateSpeedX ?? 0).toFixed(2)} />
               </div>
               <div class="param-row">
                 <label>Spin Y</label>
                 <input type="range" min="-1.5" max="1.5" step="0.01"
                   value={$selectedSVGContent.rotateSpeedY ?? 0.25}
-                  oninput={(e) => updateParam('rotateSpeedY', parseFloat((e.target as HTMLInputElement).value))} />
+                  oninput={(e) => updateParam('rotateSpeedY', parseFloat((e.target as HTMLInputElement).value))} {...svgMidi('rotateSpeedY')} />
+                {@render svgModButton('rotateSpeedY')}
                 <input class="value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={($selectedSVGContent.rotateSpeedY ?? 0.25).toFixed(2)} />
               </div>
               <div class="param-row">
                 <label>Spin Z</label>
                 <input type="range" min="-1.5" max="1.5" step="0.01"
                   value={$selectedSVGContent.rotateSpeedZ ?? 0}
-                  oninput={(e) => updateParam('rotateSpeedZ', parseFloat((e.target as HTMLInputElement).value))} />
+                  oninput={(e) => updateParam('rotateSpeedZ', parseFloat((e.target as HTMLInputElement).value))} {...svgMidi('rotateSpeedZ')} />
+                {@render svgModButton('rotateSpeedZ')}
                 <input class="value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={($selectedSVGContent.rotateSpeedZ ?? 0).toFixed(2)} />
               </div>
               <div class="param-row">
                 <label>Float</label>
                 <input type="range" min="0" max="40" step="1"
                   value={$selectedSVGContent.floatAmount ?? 8}
-                  oninput={(e) => updateParam('floatAmount', parseFloat((e.target as HTMLInputElement).value))} />
+                  oninput={(e) => updateParam('floatAmount', parseFloat((e.target as HTMLInputElement).value))} {...svgMidi('floatAmount')} />
+                {@render svgModButton('floatAmount')}
                 <input class="value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={Math.round($selectedSVGContent.floatAmount ?? 8)} />
               </div>
             {/if}
@@ -744,7 +813,8 @@
                 <label>Bloom</label>
                 <input type="range" min="0" max="4" step="0.05"
                   value={$selectedSVGContent.bloomStrength ?? 0}
-                  oninput={(e) => updateParam('bloomStrength', parseFloat((e.target as HTMLInputElement).value))} />
+                  oninput={(e) => updateParam('bloomStrength', parseFloat((e.target as HTMLInputElement).value))} {...svgMidi('bloomStrength')} />
+                {@render svgModButton('bloomStrength')}
                 <input class="value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={($selectedSVGContent.bloomStrength ?? 0).toFixed(2)} />
               </div>
             {/if}
@@ -838,7 +908,9 @@
                   step="1"
                   value={$selectedSVGContent.gradientAngle}
                   oninput={(e) => updateParam('gradientAngle', parseFloat((e.target as HTMLInputElement).value))}
+                  {...svgMidi('gradientAngle')}
                 />
+                {@render svgModButton('gradientAngle')}
                 <input class="value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={$selectedSVGContent.gradientAngle} />
               </div>
               <div class="param-row">
@@ -1046,7 +1118,9 @@
                 step="0.5"
                 value={$selectedSVGContent.outlineThickness}
                 oninput={(e) => updateParam('outlineThickness', parseFloat((e.target as HTMLInputElement).value))}
+                {...svgMidi('outlineThickness')}
               />
+              {@render svgModButton('outlineThickness')}
               <input class="value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={$selectedSVGContent.outlineThickness.toFixed(1)} />
             </div>
           </div>
@@ -1083,7 +1157,9 @@
                   step="1"
                   value={$selectedSVGContent.monochromeHue}
                   oninput={(e) => updateParam('monochromeHue', parseFloat((e.target as HTMLInputElement).value))}
+                  {...svgMidi('monochromeHue')}
                 />
+                {@render svgModButton('monochromeHue')}
                 <input class="value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={$selectedSVGContent.monochromeHue} />
               </div>
             {/if}
@@ -1680,7 +1756,9 @@
                       step="0.05"
                       value={$selectedSVGContent.echoOpacity}
                       oninput={(e) => updateParam('echoOpacity', parseFloat((e.target as HTMLInputElement).value))}
+                      {...svgMidi('echoOpacity')}
                     />
+                    {@render svgModButton('echoOpacity')}
                     <input class="mini-value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={$selectedSVGContent.echoOpacity?.toFixed(2)} />
                   </div>
                 </div>
@@ -1752,7 +1830,8 @@
                     <span>Amount</span>
                     <input type="range" min="0" max="30" step="0.5"
                       value={$selectedSVGContent.warpAmount ?? 6}
-                      oninput={(e) => updateParam('warpAmount', parseFloat((e.target as HTMLInputElement).value))} />
+                      oninput={(e) => updateParam('warpAmount', parseFloat((e.target as HTMLInputElement).value))} {...svgMidi('warpAmount')} />
+                    {@render svgModButton('warpAmount')}
                     <input class="mini-value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={($selectedSVGContent.warpAmount ?? 6).toFixed(1)} />
                   </div>
                   <div class="mini-param">
@@ -1779,7 +1858,8 @@
                     <span>Amount</span>
                     <input type="range" min="0" max="0.3" step="0.01"
                       value={$selectedSVGContent.breatheAmount ?? 0.08}
-                      oninput={(e) => updateParam('breatheAmount', parseFloat((e.target as HTMLInputElement).value))} />
+                      oninput={(e) => updateParam('breatheAmount', parseFloat((e.target as HTMLInputElement).value))} {...svgMidi('breatheAmount')} />
+                    {@render svgModButton('breatheAmount')}
                     <input class="mini-value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={($selectedSVGContent.breatheAmount ?? 0.08).toFixed(2)} />
                   </div>
                   <div class="mini-param">
@@ -2328,6 +2408,11 @@
     min-width: 0;
   }
   .mini-param:last-child { margin-bottom: 2px; }
+  .param-row :global(.epr.button-only),
+  .mini-param :global(.epr.button-only) {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
 
   .mini-param span {
     flex: 0 0 52px;

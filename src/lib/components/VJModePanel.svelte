@@ -63,7 +63,7 @@
   import { parseISF, getInputDefault } from '../isf/parser';
   import { generateCachedThumbnail as generateShaderThumbnail } from '../isf/thumbnail';
   import type { BlendMode, Effect, EffectType, ISFInputDef, JSAnimationSource, SplatContent, Model3DContent, Model3DFormat, SplatAnimationType, SplatDisplacementType, Model3DAnimationType, Model3DDeformationType, Model3DMaterialType, Model3DWireframeMode, Model3DLightingPreset } from '../types';
-  import { BLEND_MODE_ORDER, blendModeLabel, generateUUID, createDefaultSplatContent, createDefaultModel3DContent, createDefaultGPULayerContent, createDefaultTextContent } from '../types';
+  import { BLEND_MODE_ORDER, blendModeLabel, generateUUID, createDefaultSplatContent, createDefaultModel3DContent, createDefaultGPULayerContent, createDefaultTextContent, createDefaultSVGContent } from '../types';
   import { audioStore, audioBpm, audioManualBpm } from '../stores/audio';
   import { createDurableAssetRefFromFile, createAssetRefFromGeneratedBlob, pathToFileUrl } from '../storage/assetRegistry';
   import ClipPreviewPanel from './ClipPreviewPanel.svelte';
@@ -143,6 +143,8 @@
   import Model3DPanel from './Model3DPanel.svelte';
   import VJGPUClipPanel from './VJGPUClipPanel.svelte';
   import VJTextClipPanel from './VJTextClipPanel.svelte';
+  import VJSVGClipPanel from './VJSVGClipPanel.svelte';
+  import { isUsableSvgSource } from '../svg/svgSourceCheck';
   import LEDFXPanel from './LEDFXPanel.svelte';
   import { getShaderDef } from '../renderer/gpuShaderCatalog';
   // Same build-time JS animation catalog used by mapping-mode MediaTray.
@@ -3345,24 +3347,44 @@
     return state.numColumns;
   }
 
+  /** An SVG file as an SVG clip (its own look, 3D, MIDI and params), or
+   *  null when it is not usable artwork (it then imports as an image). */
+  async function svgClipFromFile(file: File): Promise<VJClip | null> {
+    if (!/\.svg$/i.test(file.name) && file.type !== 'image/svg+xml') return null;
+    const svgSource = await file.text().catch(() => '');
+    if (!isUsableSvgSource(svgSource)) return null;
+    return {
+      id: generateUUID(),
+      type: 'svg',
+      name: file.name.replace(/\.[^.]+$/, ''),
+      src: 'svg-layer',
+      // The artwork itself as the cell picture, unless it is big enough to
+      // bloat the saved show (it is saved again in svgContent).
+      thumbnail: svgSource.length <= 200_000 ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgSource)}` : undefined,
+      svgContent: { ...createDefaultSVGContent(), svgSource },
+    };
+  }
+
   // Finder / Explorer files can go straight to the performance deck. The
   // target cell receives the first supported file and the rest fill along
   // the same row, adding columns when the row runs out. A batch never spills
-  // onto another layer. Every file also enters the Media Library.
+  // onto another layer. Every file also enters the Media Library, except an
+  // SVG, which becomes an SVG clip carrying its artwork.
   // (Async because the native import path awaits video loadeddata before
   // the clip element is deck-ready.)
   async function importDroppedFilesToDeck(files: File[], layerIndex: number, columnIndex: number, bank: VJDeck) {
     let placed = 0;
     let column: number | null = columnIndex;
     for (const file of files) {
-      const item = await vjAddMediaFile(file);
-      if (!item) continue;
+      const svgClip = await svgClipFromFile(file);
+      const item = svgClip ? null : await vjAddMediaFile(file);
+      if (!svgClip && !item) continue;
       if (placed > 0) column = nextRowColumn(layerIndex, column ?? columnIndex, bank);
       if (column === null) {
         showToast('Media imported, but that layer has no more columns.', 'warning');
         break;
       }
-      vjClipLauncher.setClip(layerIndex, column, createVJClipFromMediaItem(item), bank);
+      vjClipLauncher.setClip(layerIndex, column, svgClip ?? createVJClipFromMediaItem(item!), bank);
       placed += 1;
     }
     if (placed > 0) {
@@ -5711,6 +5733,26 @@
                 <VJTextClipPanel
                   content={vjTextContent}
                   onUpdate={(updates) => vjClipLauncher.updateActiveClipTextContent(selectedLayerIndex!, updates, paramDeck)}
+                />
+              </div>
+            </div>
+          {/if}
+
+          {#if selectedLayerIndex !== null && selectedLayerState?.activeClip?.type === 'svg'}
+            {@const svgClip = selectedLayerState.activeClip}
+            {@const vjSvgContent = svgClip.svgContent || createDefaultSVGContent()}
+            <div class="shader-params-panel svg-params-panel">
+              <div class="shader-params-panel-header">
+                <span class="shader-params-overlay-title">
+                  {svgClip.name || 'SVG'}
+                  <span class="shader-params-layer-badge" style="background: var(--ga-blue-a28); color: var(--ga-blue-300);">SVG</span>
+                </span>
+              </div>
+              <div class="shader-params-panel-list">
+                <VJSVGClipPanel
+                  content={vjSvgContent}
+                  midiPrefix={`${paramDeck === 'B' ? 'vj-b' : 'vj'}:${selectedLayerIndex}`}
+                  onUpdate={(updates) => vjClipLauncher.updateActiveClipSVGContent(selectedLayerIndex!, updates, paramDeck)}
                 />
               </div>
             </div>

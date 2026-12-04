@@ -20,8 +20,8 @@ import { videoBeatFit } from '../media/videoBeatFit';
 import { writable, derived, get, type Readable } from 'svelte/store';
 import { clipFilePath } from '../vj/clipFiles';
 import { pathToFileUrl } from '../storage/assetRegistry';
-import type { BlendMode, Layer, MediaSource, Effect, JSAnimationSource, IntegratedEffectSource, SplatContent, Model3DContent, GPULayerContent, TextContent, ISFInputDef } from '../types';
-import { createDefaultSplatContent, createDefaultModel3DContent, createDefaultGPULayerContent, createDefaultTextContent } from '../types';
+import type { BlendMode, Layer, MediaSource, Effect, JSAnimationSource, IntegratedEffectSource, SplatContent, Model3DContent, GPULayerContent, TextContent, SVGContent, ISFInputDef } from '../types';
+import { createDefaultSplatContent, createDefaultModel3DContent, createDefaultGPULayerContent, createDefaultTextContent, createDefaultSVGContent } from '../types';
 import { createThreeJSIframeContext, getThreeJSIframeContext, disposeThreeJSIframeContext, createJSAnimationContext, disposeJSAnimationContext, updateJSAnimationParams } from '../renderer/engine';
 import { isLiveControl, runAsLiveControl } from './historyHooks';
 import { launchClock, launchClockPosition, launchClockTempo, launchClockFollowsLink, launchGrid, nextLaunchBoundary, onLaunchClockResync, releaseTempoNudgeInputs } from './launchClock';
@@ -108,7 +108,7 @@ export interface VJClip {
   transitionDuration?: number;
   transitionStyle?: CrossfaderTransition;
   id: string;
-  type: 'shader' | 'video' | 'image' | 'threejs' | 'p5js' | 'jsanimation' | 'synthvision' | 'spout' | 'effect' | 'splat' | 'model3d' | 'gpu' | 'text' | 'preset';
+  type: 'shader' | 'video' | 'image' | 'threejs' | 'p5js' | 'jsanimation' | 'synthvision' | 'spout' | 'effect' | 'splat' | 'model3d' | 'gpu' | 'text' | 'svg' | 'preset';
   /** For type='preset' clips: id of the saved Composition (mapping preset)
    *  this cell shows when fired. In MAP the row renders the preset over the
    *  shared map and project.layers is left alone; in MIX / STAGE firing it
@@ -225,6 +225,8 @@ export interface VJClip {
   gpuLayerContent?: GPULayerContent;
   // For live typography clips
   textContent?: TextContent;
+  // For SVG clips (logos, marks): the artwork and its look
+  svgContent?: SVGContent;
   // Per-clip effects
   effects?: Effect[];
   /** Set on clips Performer launches onto its layer. Their shader params are
@@ -958,7 +960,7 @@ function mediaTypeForClip(clip: VJClip): 'shader' | 'video' | 'image' | 'threejs
   if (clip.type === 'p5js') return 'p5js';
   if (clip.type === 'spout') return 'spout';
   if (clip.type === 'effect') return 'effect';
-  if (clip.type === 'gpu' || clip.type === 'text') return 'color';
+  if (clip.type === 'gpu' || clip.type === 'text' || clip.type === 'svg') return 'color';
   return 'image';
 }
 
@@ -3021,6 +3023,26 @@ function createVJClipLauncherStore() {
       });
     },
 
+    updateActiveClipSVGContent(layerIndex: number, updates: Partial<SVGContent>, deck: VJDeck = 'A') {
+      edit(state => {
+        const targetLayerStates = pickLayerStates(state, deck);
+        const newLayerStates = [...targetLayerStates];
+        if (layerIndex < 0 || layerIndex >= newLayerStates.length) return state;
+        const activeClip = newLayerStates[layerIndex]?.activeClip;
+        if (!activeClip || activeClip.type !== 'svg') return state;
+
+        const newClip = {
+          ...activeClip,
+          svgContent: { ...(activeClip.svgContent || createDefaultSVGContent()), ...updates },
+        };
+        newLayerStates[layerIndex] = { ...newLayerStates[layerIndex], activeClip: newClip };
+
+        const placed = placeActiveClipEdit(state, deck, layerIndex, activeClip.id, newClip);
+        const next = withDeck(state, deck, newLayerStates, placed?.grid);
+        return placed ? { ...next, blocks: placed.blocks } : next;
+      });
+    },
+
     // Update video playback props (playbackMode / playbackRate / trimStart /
     // trimEnd / isPlaying) on the active clip of a layer. Mirrors the
     // splat/model3d shape so the VJ video controls panel can write through to
@@ -4835,6 +4857,7 @@ export function buildVJClipLayer(activeLayer: ActiveVJLayer, launcherState: VJCl
   else if (clip.type === 'model3d') layerType = 'model3d';
   else if (clip.type === 'gpu') layerType = 'gpu';
   else if (clip.type === 'text') layerType = 'text';
+  else if (clip.type === 'svg') layerType = 'svg';
 
   // Create Layer object with all required properties.
   // ID includes the bank suffix when in dual-bank mode so the render
@@ -4914,7 +4937,7 @@ export function buildVJClipLayer(activeLayer: ActiveVJLayer, launcherState: VJCl
     blendMode: activeLayer.blendMode,
     source,
     linesContent: null,
-    svgContent: null,
+    svgContent: clip.type === 'svg' ? (clip.svgContent || createDefaultSVGContent()) : null,
     colorContent: null,
     lightPaintingContent: null,
     advLightPaintingContent: null,

@@ -33,6 +33,9 @@ export const modulationHandlers: {
   /** Splat / point-cloud params, written into layer.splatContent. */
   mappingSplatUpdater: LayerValues | null;
   mappingSplatReader: LayerValue | null;
+  /** SVG layer params, written into layer.svgContent. */
+  mappingSvgUpdater: LayerValues | null;
+  mappingSvgReader: LayerValue | null;
   /** The mapping layers by index, read once per frame for their live values. */
   mappingLayers: (() => ReadonlyArray<{ id: string; source?: { id?: string; shaderValues?: unknown } | null }>) | null;
   /** Keyframe tracks armed to record, by `<owner>:<trackKey>`. */
@@ -53,6 +56,8 @@ export const modulationHandlers: {
   mappingGPUReader: null,
   mappingSplatUpdater: null,
   mappingSplatReader: null,
+  mappingSvgUpdater: null,
+  mappingSvgReader: null,
   mappingLayers: null,
   armedTracks: null,
   recordArmed: null,
@@ -90,6 +95,8 @@ export function registerMappingLayerCallbacks(
   gpuReader?: LayerValue,
   splatUpdater?: LayerValues,
   splatReader?: LayerValue,
+  svgUpdater?: LayerValues,
+  svgReader?: LayerValue,
 ) {
   const h = modulationHandlers;
   h.mappingLayerUpdater = updater;
@@ -103,4 +110,6 @@ export function registerMappingLayerCallbacks(
   if (gpuReader) h.mappingGPUReader = gpuReader;
   if (splatUpdater) h.mappingSplatUpdater = splatUpdater;
   if (splatReader) h.mappingSplatReader = splatReader;
+  if (svgUpdater) h.mappingSvgUpdater = svgUpdater;
+  if (svgReader) h.mappingSvgReader = svgReader;
 }

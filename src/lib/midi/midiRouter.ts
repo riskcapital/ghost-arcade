@@ -25,6 +25,7 @@ import { runAsLiveControl } from '../stores/historyHooks';
 import { mappingHearsDevice, midiInputsInUse } from './midiInputs';
 import { STUDIO_SCOPE, runStudioControl, studioControl } from '../music/studioControls';
 import { missingAddon } from '../plugins/addons';
+import { svgControlPatch } from '../svg/svgControl';
 
 // Controller, OSC, DMX and keyboard writes are performance, not edits: they
 // must not become undo steps (a fader would fill the undo history in a
@@ -552,6 +553,13 @@ class MidiRouter {
       return;
     }
 
+    // SVG layer settings: map:svg:<field> (toggles, selects and numbers alike).
+    if (contentType === 'svg') {
+      const patch = svgControlPatch(layer.svgContent, exactProperty, value, mapping);
+      if (patch) project.updateSVGContent(layer.id, patch);
+      return;
+    }
+
     // Handle toggle mode for content properties
     if (mapping.mode === 'toggle') {
       if (contentType === 'splat' && layer.splatContent) {
@@ -1053,6 +1061,15 @@ class MidiRouter {
         if (splatProp) {
           vjClipLauncher.updateActiveClipSplatContent(layerIndex, { [splatProp]: value }, bank);
         }
+        break;
+      }
+      case 'svg': {
+        // parts: ['vj', '0', 'svg', 'extrudeDepth'] — the row's playing SVG clip.
+        const st = get(vjClipLauncher);
+        const activeSvg = (bank === 'B' ? st.bankBLayerStates : st.layerStates)[layerIndex]?.activeClip;
+        if (activeSvg?.type !== 'svg') break;
+        const patch = svgControlPatch(activeSvg.svgContent, names.slice(3).join(':'), value, mapping);
+        if (patch) vjClipLauncher.updateActiveClipSVGContent(layerIndex, patch, bank);
         break;
       }
       case 'model3d': {

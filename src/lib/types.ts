@@ -1233,6 +1233,10 @@ export interface SVGContent {
   bloomThreshold: number; // 0-0.5
   chromatic: number; // 0-0.008
   vignette: number; // 0-0.6
+
+  // Per-parameter Auto playheads (keys from svgParamSchema.ts). Audio/LFO
+  // routing lives in the modulation store; Auto persists with the layer.
+  paramAuto?: Record<string, AutoConfig>;
 }
 
 // Solid color layer content
