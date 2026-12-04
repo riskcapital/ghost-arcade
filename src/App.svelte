@@ -12040,7 +12040,8 @@
   :global(.preset-tray),
   :global(.seq-tray),
   :global(.kf-tray),
-  :global(.show-tray) {
+  :global(.show-tray),
+  :global(.looks-tray) {
     bottom: 30px !important;
   }
 
