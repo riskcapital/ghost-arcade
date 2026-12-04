@@ -195,7 +195,7 @@
 
 <style>
   .looks-tray {
-    position: fixed; left: 0; right: 0; bottom: var(--ga-bottom-rail-offset, 74px); height: 196px; z-index: 90;
+    position: fixed; left: 0; right: 0; bottom: var(--ga-bottom-rail-offset, 74px); height: 224px; z-index: 90;
     display: grid; grid-template-columns: 220px minmax(0, 1fr) 300px;
     background: var(--ga-panel, #0a0a0c); border-top: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.12));
     color: var(--ga-ink-0, #f2ede4); font-size: var(--ga-text-control, 12px);

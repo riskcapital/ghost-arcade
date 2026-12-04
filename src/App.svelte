@@ -11698,7 +11698,7 @@
     margin-bottom: 180px;
   }
   .main-content.looks-tray-open {
-    margin-bottom: 196px;
+    margin-bottom: 224px;
   }
   .main-content.seq-tray-open {
     margin-bottom: 280px;
