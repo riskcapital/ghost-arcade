@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { clipNameById, clipScopeAllows, clipSettingRow, playingClipIdFor } from './midiClipScope';
-import { mergeMappings } from './mappingFile';
+import { mergeMappings, parseMappingFile, serializeMappingFile } from './mappingFile';
 import type { MidiMapping } from './midiTypes';
 
 const state = (aId: string | null, bId: string | null = null) => ({
@@ -49,6 +49,13 @@ describe('clip-scoped mappings', () => {
     const merged = mergeMappings([a, b], [{ ...mapping('vj:0:shader:speed', 'c1'), number: 9 }]);
     expect(merged.filter((m) => m.clipId === 'c1').map((m) => m.number)).toEqual([9]);
     expect(merged.some((m) => m.clipId === 'c2')).toBe(true);
+  });
+
+  it('a saved mapping file keeps each mapping\'s clip', () => {
+    let n = 0;
+    const text = serializeMappingFile([mapping('vj:0:shader:speed', 'c1'), mapping('vj:0:shader:speed')]);
+    const parsed = parseMappingFile(text, () => `id-${n++}`);
+    expect(parsed.mappings.map((m) => m.clipId)).toEqual(['c1', undefined]);
   });
 });
 

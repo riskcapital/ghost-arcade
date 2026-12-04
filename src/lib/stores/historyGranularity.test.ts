@@ -517,6 +517,84 @@ describe('LED FX latching', () => {
   });
 });
 
+describe('lines traced from layers', () => {
+  const linesLayer = () => get(layers.project).layers.find((l) => l.type === 'lines');
+  const moveA = (dx: number) => {
+    const c = layerById('a')!.corners;
+    const shift = (p: { x: number; y: number }) => ({ x: p.x + dx, y: p.y });
+    layers.project.updateLayer('a', {
+      corners: { topLeft: shift(c.topLeft), topRight: shift(c.topRight), bottomLeft: shift(c.bottomLeft), bottomRight: shift(c.bottomRight) },
+    });
+  };
+  const firstX = () => (linesLayer()!.linesContent!.elements[0].shape.points[0].x);
+
+  it('adds the Lines layer as one step that undo takes away and redo brings back linked', async () => {
+    expect(layers.project.addLinesFromLayers(['a'], 'edges')).toBe(4);
+    await Promise.resolve();
+    expect(steps()).toBe(1);
+    undo();
+    expect(linesLayer()).toBeUndefined();
+    redo();
+    expect(linesLayer()!.linesContent!.elements.every((e) => e.link?.layerId === 'a')).toBe(true);
+  });
+
+  it('keeps following its layer through a move, undo and redo without steps of its own', async () => {
+    const { startLinkedLinesSync } = await import('../lines/linkedLines');
+    const stop = startLinkedLinesSync(layers.project);
+    try {
+      vi.useFakeTimers();
+      layers.project.addLinesFromLayers(['a'], 'edges');
+      const x0 = firstX();
+      moveA(0.1);
+      vi.advanceTimersByTime(700);
+      expect(firstX()).toBeCloseTo(x0 + 0.1, 6);
+      expect(steps()).toBe(2);
+
+      undo();
+      expect(firstX()).toBeCloseTo(x0, 6);
+      redo();
+      expect(firstX()).toBeCloseTo(x0 + 0.1, 6);
+      vi.advanceTimersByTime(700);
+      expect(steps()).toBe(2);
+    } finally {
+      stop();
+    }
+  });
+
+  it('come back on their layer from a stage preset, and keep their shape when it is deleted', async () => {
+    const { startLinkedLinesSync } = await import('../lines/linkedLines');
+    const stop = startLinkedLinesSync(layers.project);
+    try {
+      layers.project.addLinesFromLayers(['a'], 'outline');
+      const x0 = firstX();
+      const preset = layers.project.saveStagePreset('Traced');
+      moveA(0.2);
+      expect(firstX()).toBeCloseTo(x0 + 0.2, 6);
+      layers.project.loadStagePreset(preset);
+      expect(firstX()).toBeCloseTo(x0, 6);
+      expect(linesLayer()!.linesContent!.elements[0].link).toEqual({ layerId: 'a', edge: 'outline' });
+
+      layers.project.removeLayer('a');
+      expect(firstX()).toBeCloseTo(x0, 6);
+      undo();
+      moveA(0.05);
+      expect(firstX()).toBeCloseTo(x0 + 0.05, 6);
+    } finally {
+      stop();
+    }
+  });
+
+  it('survive a save and reopen still linked to the same layer', async () => {
+    layers.project.addLinesFromLayers(['a', 'b'], 'edges');
+    const saved = JSON.parse(JSON.stringify(layers.project.exportProject()));
+    expect(layers.project.importProject(saved)).toBe(true);
+    const els = linesLayer()!.linesContent!.elements;
+    expect(els).toHaveLength(8);
+    expect(new Set(els.map((e) => e.link?.layerId))).toEqual(new Set(['a', 'b']));
+    expect(els.filter((e) => e.link?.layerId === 'a').map((e) => e.link?.edge)).toEqual([0, 1, 2, 3]);
+  });
+});
+
 describe('media picked for several layers', () => {
   it('is one undo step, and each layer keeps its own source through a save', async () => {
     const { applyToMediaTargets } = await import('../media/mediaTargeting');
@@ -544,5 +622,62 @@ describe('media picked for several layers', () => {
     layers.project.updateLayer('m1', { source: { ...layerById('m1')!.source!, shaderValues: { speed: 3 } } });
     expect(layerById('m2')!.source?.shaderValues).toEqual({ speed: 1 });
     expect(layerById('m2')!.source?.id).toBe('pick-m2');
+  });
+});
+
+describe('a mesh point group drag', () => {
+  it('is one undo step for the whole group', async () => {
+    const mesh = types.createLayer('mesh', 'Mesh', 'color') as any;
+    mesh.meshGrid = {
+      rows: 2, cols: 2, points: [[{ x: 0, y: 0 }, { x: 1, y: 0 }], [{ x: 0, y: 1 }, { x: 1, y: 1 }]],
+    };
+    await openProject('mesh', [mesh]);
+    resetHistory();
+    const { meshPointsMovedBy } = await import('../utils/mappingNudge');
+    const from = layerById('mesh')!.meshGrid!.points;
+    const cells = [{ row: 0, col: 0 }, { row: 1, col: 1 }];
+    // As MeshWarpHandles drags: setMeshPoints on every move, one step on release.
+    for (const dx of [0.01, 0.02, 0.03]) {
+      layers.project.setMeshPoints('mesh', meshPointsMovedBy(from, layerById('mesh')!.corners, cells, { x: dx, y: 0 })!);
+    }
+    hooks.recordDiscreteAction();
+    expect(steps()).toBe(1);
+    undo();
+    expect(layerById('mesh')!.meshGrid!.points).toEqual(from);
+    redo();
+    expect(layerById('mesh')!.meshGrid!.points[1][1].x).not.toBe(1);
+  });
+});
+
+describe('a Lines layer at the SVG import cap', () => {
+  it('records, undoes and saves 128 outlines of 8,192 points without stalling', async () => {
+    const lineTypes = await import('../lines/types');
+    const big = types.createLayer('big', 'Big', 'lines') as any;
+    big.linesContent.elements = Array.from({ length: 128 }, (_, i) => {
+      const pts = Array.from({ length: 64 }, (_, k) => ({ x: (i + k / 64) / 128, y: 0.5 + 0.4 * Math.sin(k / 10 + i) }));
+      return lineTypes.createLineElement(lineTypes.createDefaultFreehandLine(pts));
+    });
+    await openProject('big', [big]);
+    resetHistory();
+    const started = performance.now();
+    for (let n = 0; n < 10; n++) {
+      const content = layerById('big')!.linesContent!;
+      layers.project.updateLayer('big', {
+        linesContent: { ...content, elements: content.elements.map((e, i) => (i === n ? { ...e, name: `edit ${n}` } : e)) },
+      }, { history: false });
+      hooks.recordDiscreteAction();
+    }
+    for (let n = 0; n < 10; n++) undo();
+    for (let n = 0; n < 10; n++) redo();
+    const elapsed = performance.now() - started;
+    expect(steps()).toBe(10);
+    expect(layerById('big')!.linesContent!.elements[9].name).toBe('edit 9');
+    expect(elapsed).toBeLessThan(3000);
+
+    const saved = JSON.parse(JSON.stringify(layers.project.exportProject()));
+    expect(layers.project.importProject(saved)).toBe(true);
+    const els = layerById('big')!.linesContent!.elements;
+    expect(els).toHaveLength(128);
+    expect(els.reduce((n, e) => n + e.shape.points.length, 0)).toBe(8192);
   });
 });
