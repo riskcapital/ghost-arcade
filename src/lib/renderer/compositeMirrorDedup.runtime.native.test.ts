@@ -5,10 +5,13 @@
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error The Electron broker is authored as ESM JavaScript; this test exercises it directly.
 import { createNativeRendererBroker } from '../../../electron/native-renderer-broker.js';
-import { gpuTestPlatform as platform } from './nativeHardwareTestPlatform';
+import { gpuTestPlatform as platform, softwareVulkanRunner } from './nativeHardwareTestPlatform';
 
 const full = { topLeft: { x: 0, y: 0 }, topRight: { x: 1, y: 0 }, bottomRight: { x: 1, y: 1 }, bottomLeft: { x: 0, y: 1 } };
-const config = { backend: platform.rendererBackend, width: 640, height: 360, target_fps: 60, source_frame_size: 128 };
+// The test is about the protocol, not speed. On software Vulkan a frame
+// lands while the probe's readback is still on its way back, every time, so
+// the core is paced slower there.
+const config = { backend: platform.rendererBackend, width: 640, height: 360, target_fps: softwareVulkanRunner ? 10 : 60, source_frame_size: 128 };
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const suite = platform.runnable ? describe : describe.skip;
@@ -30,12 +33,14 @@ suite('Output mirror frame reuse', () => {
       expect(first?.unchanged).toBeFalsy();
       // Freeze the frame count by asking for the same frame immediately; at 60 fps a new frame may land, so try a few times.
       let same = null;
+      const gaps: number[] = [];
       for (let i = 0; i < 20 && !same; i++) {
         const probe = await ask();
         const again = await ask(probe.frame_seq);
         if (again?.unchanged) same = again;
+        else gaps.push(Number(again?.frame_seq) - Number(probe?.frame_seq));
       }
-      expect(same?.unchanged).toBe(true);
+      expect(same?.unchanged, `frames between probe and re-ask: ${gaps.join(',')}`).toBe(true);
       expect(same?.pixels_b64 ?? same?.jpeg_b64).toBeUndefined();
       const stale = await ask(first.frame_seq + 1e9);
       expect(stale?.unchanged).toBeFalsy();
