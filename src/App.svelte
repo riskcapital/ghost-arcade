@@ -9145,13 +9145,13 @@
           <button class="viewport-zoom-btn" onclick={() => zoomViewportStep(1)} title="Zoom in (Ctrl/Cmd +)" aria-label="Zoom in">+</button>
           <button class="viewport-zoom-fit" class:viewport-zoom-fit-active={viewportZoom !== 1 || viewportPanX !== 0 || viewportPanY !== 0}
             onclick={resetViewportTransform} title="Fit the canvas in view (Ctrl/Cmd 0)">Fit</button>
-          <button class="viewport-zoom-fit" class:viewport-zoom-fit-active={$mappingLoupeEnabled}
+          <button class="viewport-zoom-fit" class:viewport-toggle-on={$mappingLoupeEnabled} aria-pressed={$mappingLoupeEnabled}
             onclick={() => mappingLoupeEnabled.update((on) => !on)}
             title="Loupe: show a magnified circle of the output while you drag a point">Loupe</button>
-          <button class="viewport-zoom-fit" class:viewport-zoom-fit-active={$linkSharedCorners}
+          <button class="viewport-zoom-fit" class:viewport-toggle-on={$linkSharedCorners} aria-pressed={$linkSharedCorners}
             onclick={() => linkSharedCorners.update((on) => !on)}
             title="Linked corners: dragging a corner also moves other surfaces' corners on the same spot, so shared seams stay closed">Linked</button>
-          <button class="viewport-zoom-fit" class:viewport-zoom-fit-active={$showAllOutlines}
+          <button class="viewport-zoom-fit" class:viewport-toggle-on={$showAllOutlines} aria-pressed={$showAllOutlines}
             onclick={() => showAllOutlines.update((on) => !on)}
             title="Show every surface's outline and name. Right-click the canvas to pick a surface under the pointer">Outlines</button>
           {#if $surfaceTestCards.size > 0}
@@ -11821,6 +11821,11 @@
   .viewport-zoom-level { min-width: 44px; font-variant-numeric: tabular-nums; }
   .viewport-zoom-fit { border-left: 1px solid var(--ga-line, rgba(255, 255, 255, 0.07)) !important; }
   .viewport-zoom-fit-active { color: var(--ga-ink-0, #eef0f4) !important; }
+  /* Loupe, Linked and Outlines: switched on reads blue, like other toggles. */
+  .viewport-toggle-on {
+    color: #fff !important;
+    background: var(--ga-selection-line, #5278ff) !important;
+  }
 
   /* Grid controls */
   .grid-controls {
