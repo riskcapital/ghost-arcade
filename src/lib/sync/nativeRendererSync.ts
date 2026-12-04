@@ -153,6 +153,7 @@ import {
 } from '$lib/renderer/shaders/webgpuPlanet';
 import {
   buildLinesNativeComputeGraph,
+  type LinesNativeUploads,
   linesShaderMaskLayerId,
   buildLinesNativePrecompileCommands,
 } from '$lib/renderer/linesNative';
@@ -568,7 +569,7 @@ const NATIVE_GRAPH_ROUTE_REQUIREMENTS: ReadonlyArray<NativeGraphRouteRequirement
   { kind: 'mesh-shatter', feature: 'native_mesh_shatter_graph', instrument: 'mesh-shatter', shaderIds: ['mesh-shatter/shards-v1', 'mesh-shatter/points-v1', 'mesh-shatter/draw-v2'] },
   { kind: 'depth-fx', feature: 'native_depth_fx_graph', instrument: 'depth-fx', shaderIds: ['depth-fx/smoke-sim-v1', 'depth-fx/smoke-draw-v1', 'depth-fx/mesh-v1'] },
   { kind: 'planet', feature: 'native_planet_graph', instrument: 'planet', shaderIds: ['planet/render'] },
-  { kind: 'lines', feature: 'native_lines_graph', instrument: 'lines', shaderIds: ['lines/render-v3', 'lines/trail-v1'] },
+  { kind: 'lines', feature: 'native_lines_graph', instrument: 'lines', shaderIds: ['lines/render-v4', 'lines/trail-v1'] },
   { kind: 'svg', feature: 'native_svg_graph', instrument: 'svg', shaderIds: ['svg/render-v6', 'svg/transform-v6'] },
   { kind: 'light-painting', feature: 'native_light_painting_graph', instrument: 'light-painting', shaderIds: ['light-painting/render-v9'] },
   { kind: 'text', feature: 'native_text_graph', instrument: 'text', shaderIds: ['text/render-v1'] },
@@ -846,6 +847,8 @@ type NativeGraphRouteState = {
   interactiveParamsLive?: boolean;
   /** Message of the build failure already reported for this route. */
   reportedBuildFailure?: string;
+  /** Lines: the storage tables the core holds (sent again only on change). */
+  linesUploads?: LinesNativeUploads;
 };
 
 type NativeGraphManifestEntry = NonNullable<NativeRendererCapabilities['native_graph_instrument_manifest']>[number];
@@ -6426,6 +6429,9 @@ export class NativeRendererSync {
     if (text) text.atlasUploaded = false;
     this.nativePointCloudUploadSignatures.delete(layerId);
     this.coreOwnedFxAudioKeys.delete(layerId);
+    for (const routeState of this.nativeGraphRoutes.values()) {
+      if (routeState.layerId === layerId) routeState.linesUploads = undefined;
+    }
   }
 
   private nativeSplatStateFor(layerId: string) {
@@ -8513,7 +8519,8 @@ export class NativeRendererSync {
         const graph = await (async () => {
           if (route.kind === 'lines') {
             const audio = getVisualAudioSnapshot();
-            return buildLinesNativeComputeGraph({
+            const linesGraph = buildLinesNativeComputeGraph({
+              uploaded: routeState.linesUploads,
               sourceId: graphSource.id,
               content: layer.linesContent ?? { elements: [] } as any,
               maskLayerId: linesShaderMaskLayerId(layer, layers),
@@ -8528,6 +8535,8 @@ export class NativeRendererSync {
               audioBeat: audio.beat,
               beat: launchClockPosition(performance.now() + this.beatClockLatencyMs).beat,
             });
+            routeState.linesUploads = linesGraph.uploads;
+            return linesGraph;
           }
           if (route.kind === 'svg') {
             const content = layer.svgContent!;
@@ -12337,6 +12346,8 @@ export class NativeRendererSync {
       void this.clearNativeGraphBuffers(prefixes);
     }
     if (Number(batchSummary?.dropped ?? 0) > 0) {
+      // A dropped graph may have carried a Lines layer's only table upload.
+      for (const routeState of this.nativeGraphRoutes.values()) routeState.linesUploads = undefined;
       for (const id of current.keys()) this.nativeSceneLayerIds.add(id);
       this.lastLayers.clear();
     } else {

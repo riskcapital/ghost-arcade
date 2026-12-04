@@ -1,19 +1,21 @@
 // Native Lines layer — renders the whole LinesContent as a single WGSL pass
 // on the render core. Geometry (element transforms, warps, smoothing, arc
-// lengths) is baked CPU-side into a packed uniform table; every stroke look
-// and draw animation is evaluated per-pixel on the GPU against the core
-// clock, so line animations stay silky even when the UI thread is busy.
+// lengths) is baked CPU-side into read-only storage buffers that are sent
+// only when they change; a small uniform carries what moves every frame
+// (clock, audio, beat step). Every stroke look and draw animation is
+// evaluated per-pixel on the GPU against the core clock, so line animations
+// stay silky even when the UI thread is busy.
 import { LINES_ORDER_LIST, beatsPerDivision, lineOrderRanks, lineStepStates, normalizeLinesSequence, sequenceBeat } from '../lines/sequence';
 import { LINES_BORDER_MODE_LIST } from '../lines/types';
 import type { LinesBorderMode, LinesContent, LineElement, LineStroke, LineMotionFxMode } from '../lines/types';
 import type { Point2D } from '../types';
 import { lineRenderEdges, lineShapeRenderPoints } from '../lines/geometry';
 
-export const LINES_NATIVE_SHADER_ID = 'lines/render-v3';
+export const LINES_NATIVE_SHADER_ID = 'lines/render-v4';
 
-// 32 lines and 2048 points keep the table at about 38 KB, inside the 64 KB a
-// uniform buffer may bind.
-export const LINES_MAX_ELEMENTS = 32;
+// Lines and points live in storage buffers (no 64 KB uniform cap): up to
+// 1,024 lines and 131,072 points per layer, about 2.2 MB when full.
+export const LINES_MAX_ELEMENTS = 1024;
 export const LINES_ELEMENT_VEC4S = 13;
 
 /**
@@ -25,14 +27,101 @@ export const LINES_ELEMENT_VEC4S = 13;
 export function lineHasSharpJoins(element: { shape: { type: string; cornerStyle?: string } }): boolean {
   return element.shape.type === 'pointClick' && (element.shape.cornerStyle ?? 'sharp') !== 'rounded';
 }
-export const LINES_MAX_POINTS = 2048;
+export const LINES_MAX_POINTS = 131072;
 export const LINES_SHADER_MAPPING_LIST = ['window', 'stretch', 'repeat', 'crop'] as const;
 export const LINES_SHADER_ACROSS_LIST = ['fit', 'strip', 'mirror'] as const;
 export const LINES_SHADER_COMBINE_LIST = ['replace', 'glow', 'mask'] as const;
-const HEADER_VEC4S = 9;
-const POINTS_OFFSET_VEC4 = HEADER_VEC4S + LINES_MAX_ELEMENTS * LINES_ELEMENT_VEC4S;
-const TOTAL_VEC4S = POINTS_OFFSET_VEC4 + LINES_MAX_POINTS;
-export const LINES_UNIFORM_BYTES = TOTAL_VEC4S * 16;
+/** The per-frame uniform: 9 vec4s (clock, audio, Light Up, Border, shader on line). */
+export const LINES_HEADER_VEC4S = 9;
+export const LINES_UNIFORM_BYTES = LINES_HEADER_VEC4S * 16;
+/**
+ * Per line, the values the step sequencer moves every frame, kept out of the
+ * element table so it is only re-sent when the shape or style changes:
+ * x = draw animation on, y = draw progress, z = opacity.
+ */
+export const LINES_LIVE_VEC4S = 1;
+
+// Element slots 16 (draw on), 20 (draw progress) and 23 (opacity) moved to
+// the live table. Slot 16 now holds where the line's chunk boxes start and
+// slot 20 its culling-box padding (-1 when the box is unbounded).
+
+// Reused packing space; only the used part is copied out when it is sent.
+let scratchElements: Float32Array | null = null;
+let scratchPoints: Float32Array | null = null;
+let scratchLive: Float32Array | null = null;
+
+/** A 64-bit content key of the first `count` floats (bit patterns). */
+function hashFloats(values: Float32Array, count: number): string {
+  const words = new Uint32Array(values.buffer, values.byteOffset, count);
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9 ^ count;
+  for (let i = 0; i < count; i++) {
+    const w = words[i];
+    h1 = Math.imul(h1 ^ w, 0x01000193);
+    h2 = Math.imul(h2 ^ (w >>> 16) ^ (w << 16), 0x85ebca6b);
+    h2 ^= h2 >>> 13;
+  }
+  return `${count}:${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}`;
+}
+
+// Border edge numbers cost O(rendered x placed points) per line; with
+// hundreds of lines that is most of a frame. They only change with the
+// line's shape (or the output size), so keep them per line, keyed by an
+// exact hash of everything they are worked out from.
+const edgeMemo = new Map<string, { key: string; edges: number[] }>();
+const hashF64 = new Float64Array(1);
+const hashU32 = new Uint32Array(hashF64.buffer);
+function shapeEdgeKey(element: LineElement, rendered: readonly Point2D[], closed: boolean, width: number, height: number): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x27d4eb2f;
+  const add = (v: number) => {
+    hashF64[0] = v;
+    h1 = Math.imul(h1 ^ hashU32[0], 0x01000193);
+    h1 = Math.imul(h1 ^ hashU32[1], 0x01000193);
+    h2 = Math.imul(h2 ^ hashU32[1] ^ (hashU32[0] >>> 7), 0x85ebca6b);
+    h2 ^= h2 >>> 13;
+  };
+  const shape = element.shape;
+  for (const p of shape.points) { add(p.x); add(p.y); }
+  add(-1);
+  for (const p of rendered) { add(p.x); add(p.y); }
+  add(-2);
+  const corners = (shape as { corners?: unknown }).corners;
+  if (Array.isArray(corners)) for (const c of corners) add(Number(c));
+  return `${shape.type}|${closed ? 1 : 0}|${width}x${height}|${shape.points.length}|${rendered.length}|${Array.isArray(corners) ? corners.length : -1}|${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}`;
+}
+function memoLineRenderEdges(element: LineElement, rendered: Point2D[], closed: boolean, width: number, height: number): number[] {
+  const id = String(element.id ?? '');
+  const key = shapeEdgeKey(element, rendered, closed, width, height);
+  const hit = edgeMemo.get(id);
+  if (hit && hit.key === key) return hit.edges;
+  const edges = lineRenderEdges(element, rendered, closed, width, height);
+  if (edgeMemo.size > 8192) edgeMemo.clear();
+  edgeMemo.set(id, { key, edges });
+  return edges;
+}
+
+/** Segments per culling chunk: the nearest-segment search skips whole chunks. */
+export const LINES_CHUNK_SEGMENTS = 16;
+/** Screen tiles (pixels) for binning lines by their culling boxes. */
+export const LINES_TILE_PX = 64;
+
+/** Storage sizes grow in powers of two so small edits keep the same buffer. */
+function storageBytes(floats: number, minBytes: number): number {
+  let bytes = minBytes;
+  while (bytes < floats * 4) bytes *= 2;
+  return bytes;
+}
+
+/**
+ * What a layer's storage buffers last received, by buffer id + content key.
+ * Hand back what the previous build returned (`uploads`) and unchanged
+ * tables are referenced without their data; with none, everything is sent.
+ */
+export interface LinesNativeUploads {
+  geometry: string;
+  live: string;
+}
 
 const STROKE_CODES: Record<LineStroke['type'], number> = {
   solid: 0, dashed: 1, dotted: 2, glow: 3, neon: 4, electric: 5, fire: 6,
@@ -241,6 +330,8 @@ export interface LinesNativeGraphOptions {
   maskLayerId?: string | null;
   /** The app's beat (launch clock), for the step sequencer. */
   beat?: number;
+  /** What the core already holds for this layer (the last build's `uploads`). */
+  uploaded?: LinesNativeUploads | null;
 }
 
 export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
@@ -248,7 +339,13 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
   const height = Math.max(2, Math.round(options.height || 1080));
   const time = Math.max(0, finite(options.time, 0));
   const content = options.content;
-  const data = new Float32Array(TOTAL_VEC4S * 4);
+  const data = new Float32Array(LINES_HEADER_VEC4S * 4);
+  scratchElements ??= new Float32Array(LINES_MAX_ELEMENTS * LINES_ELEMENT_VEC4S * 4);
+  scratchPoints ??= new Float32Array(LINES_MAX_POINTS * 4);
+  scratchLive ??= new Float32Array(LINES_MAX_ELEMENTS * LINES_LIVE_VEC4S * 4);
+  const elements = scratchElements;
+  const points = scratchPoints;
+  const live = scratchLive;
 
   const visible = (content.elements ?? [])
     .filter((element) => element.visible !== false && (element.shape?.points?.length ?? 0) >= 2)
@@ -275,6 +372,7 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
   const stepStates = sequence ? lineStepStates(sequence, visible, sequenceBeat(sequence, finite(options.beat, 0), time)) : null;
 
   let pointCursor = 0;
+  let chunkCursor = 0;
   let packedCount = 0;
   // Shader on line, one path through all: where each line starts on it.
   let pathCursor = 0;
@@ -291,7 +389,7 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
     // Freehand smoothing and point-click corners, shared with WebGL.
     let pts: Point2D[] = lineShapeRenderPoints(element, width, height);
     // Which of the placed edges each rendered segment belongs to (Border).
-    let edges = lineRenderEdges(element, pts, closed, width, height);
+    let edges = memoLineRenderEdges(element, pts, closed, width, height);
     // Bake element transform: scale/rotate around center, then offset.
     const rot = (finite(element.rotation, 0) * Math.PI) / 180;
     const cosR = Math.cos(rot);
@@ -342,11 +440,11 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
         const qy = (1 - pts[i - 1].y) * height;
         cum += Math.hypot(px - qx, py - qy);
       }
-      const base = (POINTS_OFFSET_VEC4 + pointCursor) * 4;
-      data[base] = px;
-      data[base + 1] = py;
-      data[base + 2] = cum;
-      data[base + 3] = edgeCursor + (edges[i] ?? 0);
+      const base = pointCursor * 4;
+      points[base] = px;
+      points[base + 1] = py;
+      points[base + 2] = cum;
+      points[base + 3] = edgeCursor + (edges[i] ?? 0);
       pointCursor += 1;
     }
     let totalLen = cum;
@@ -381,60 +479,69 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
       animEnabledOverride = element.id === content.selectedElementId;
     }
 
-    const e = (HEADER_VEC4S + packedCount * LINES_ELEMENT_VEC4S) * 4;
-    data[e] = STROKE_CODES[element.stroke.type] ?? 0;
-    data[e + 1] = strokeWidth;
-    data[e + 2] = pointStart;
-    data[e + 3] = pts.length;
-    data[e + 4] = finite(color[0], 1);
-    data[e + 5] = finite(color[1], 1);
-    data[e + 6] = finite(color[2], 1);
-    data[e + 7] = finite(color[3], 1);
-    for (let i = 0; i < 8; i++) data[e + 8 + i] = p[i];
-    data[e + 16] = step ? 0 : (animEnabledOverride === null ? !!anim?.enabled : (!!anim?.enabled && animEnabledOverride)) ? 1 : 0;
-    data[e + 17] = Math.max(0.05, finite(anim?.drawSpeed, 1));
-    data[e + 18] = LOOP_CODES[String(anim?.loopMode ?? 'loop')] ?? 1;
-    data[e + 19] = EASE_CODES[String(anim?.easing ?? 'linear')] ?? 0;
-    data[e + 20] = step ? step.progress : Math.max(0, Math.min(1, finite(anim?.drawProgress, 1)));
-    data[e + 21] = Math.max(0, Math.min(1, finite(anim?.trailLength, 0)));
-    data[e + 22] = anim?.reverse ? 1 : 0;
-    data[e + 23] = Math.max(0, Math.min(1, finite(element.opacity, 1))) * (step ? step.opacity : 1);
-    data[e + 24] = BLEND_CODES[String(element.blendMode ?? 'add')] ?? 1;
-    data[e + 25] = closed ? 1 : 0;
-    data[e + 26] = Math.max(1, totalLen);
-    data[e + 27] = phaseOffset;
+    const e = packedCount * LINES_ELEMENT_VEC4S * 4;
+    elements.fill(0, e, e + LINES_ELEMENT_VEC4S * 4);
+    // Slot 16: where this line's chunk boxes start (the shader skips a whole
+    // chunk of segments that cannot hold the nearest one).
+    elements[e + 16] = chunkCursor;
+    chunkCursor += Math.ceil((pts.length - 1 + (closed ? 1 : 0)) / LINES_CHUNK_SEGMENTS);
+    elements[e] = STROKE_CODES[element.stroke.type] ?? 0;
+    elements[e + 1] = strokeWidth;
+    elements[e + 2] = pointStart;
+    elements[e + 3] = pts.length;
+    elements[e + 4] = finite(color[0], 1);
+    elements[e + 5] = finite(color[1], 1);
+    elements[e + 6] = finite(color[2], 1);
+    elements[e + 7] = finite(color[3], 1);
+    for (let i = 0; i < 8; i++) elements[e + 8 + i] = p[i];
+    const lv = packedCount * LINES_LIVE_VEC4S * 4;
+    live[lv] = step ? 0 : (animEnabledOverride === null ? !!anim?.enabled : (!!anim?.enabled && animEnabledOverride)) ? 1 : 0;
+    elements[e + 17] = Math.max(0.05, finite(anim?.drawSpeed, 1));
+    elements[e + 18] = LOOP_CODES[String(anim?.loopMode ?? 'loop')] ?? 1;
+    elements[e + 19] = EASE_CODES[String(anim?.easing ?? 'linear')] ?? 0;
+    live[lv + 1] = step ? step.progress : Math.max(0, Math.min(1, finite(anim?.drawProgress, 1)));
+    elements[e + 21] = Math.max(0, Math.min(1, finite(anim?.trailLength, 0)));
+    elements[e + 22] = anim?.reverse ? 1 : 0;
+    live[lv + 2] = Math.max(0, Math.min(1, finite(element.opacity, 1))) * (step ? step.opacity : 1);
+    live[lv + 3] = 0;
+    elements[e + 24] = BLEND_CODES[String(element.blendMode ?? 'add')] ?? 1;
+    elements[e + 25] = closed ? 1 : 0;
+    elements[e + 26] = Math.max(1, totalLen);
+    elements[e + 27] = phaseOffset;
     // Motion FX
     const motion = element.motionFx ?? { mode: 'none' as const, amount: 0.5, speed: 1 };
     const motionMode = MOTION_CODES[motion.mode] ?? 0;
-    data[e + 32] = motionMode;
-    data[e + 33] = Math.max(0, Math.min(1, finite(motion.amount, 0.5)));
-    data[e + 34] = Math.max(0, Math.min(4, finite(motion.speed, 1)));
+    elements[e + 32] = motionMode;
+    elements[e + 33] = Math.max(0, Math.min(1, finite(motion.amount, 0.5)));
+    elements[e + 34] = Math.max(0, Math.min(4, finite(motion.speed, 1)));
     // Sharp corners (and Chamfer's cut corners) join mitred, not round.
-    data[e + 35] = lineHasSharpJoins(element) ? 1 : 0;
+    elements[e + 35] = lineHasSharpJoins(element) ? 1 : 0;
     // e9: Light Up position (set below, once every centre is known), seed,
     // and the draw animation's head feather and taper.
-    data[e + 37] = lineSeed(String(element.id ?? index));
-    data[e + 38] = Math.max(0, Math.min(1, finite(anim?.headFeather, 0)));
-    data[e + 39] = Math.max(0, Math.min(1, finite(anim?.headTaper, 0)));
+    elements[e + 37] = lineSeed(String(element.id ?? index));
+    elements[e + 38] = Math.max(0, Math.min(1, finite(anim?.headFeather, 0)));
+    elements[e + 39] = Math.max(0, Math.min(1, finite(anim?.headTaper, 0)));
     // e10: where this line starts on the joined shader path.
-    data[e + 40] = pathCursor;
-    data[e + 41] = rank;
+    elements[e + 40] = pathCursor;
+    elements[e + 41] = rank;
     const motion2 = String(anim?.motion ?? 'draw');
     const motionCode = motion2 === 'boomerang' ? 1 : motion2 === 'chase' ? 2 : motion2 === 'yoyo' ? 3 : 0;
-    data[e + 42] = motionCode + 4 * Math.max(1, Math.min(32, Math.round(finite(anim?.chaseCount, 4))));
-    data[e + 43] = Math.max(0.02, Math.min(0.98, finite(anim?.segment, 0.25)));
+    elements[e + 42] = motionCode + 4 * Math.max(1, Math.min(32, Math.round(finite(anim?.chaseCount, 4))));
+    elements[e + 43] = Math.max(0.02, Math.min(0.98, finite(anim?.segment, 0.25)));
     // e11-e12: effects (flicker amount/rate, jitter amount/rate; width by
     // audio, hue cycle speed, strobe rate/amount).
     const fx = (type: string) => (element.effects ?? []).find((f) => f.type === type);
     const fxAmt = (type: string) => Math.max(0, Math.min(1, finite(fx(type)?.amount, 0)));
     const fxSpd = (type: string) => Math.max(0.1, Math.min(8, finite(fx(type)?.speed, 1)));
-    data[e + 44] = fxAmt('flicker'); data[e + 45] = fxSpd('flicker');
-    data[e + 46] = fxAmt('jitter'); data[e + 47] = fxSpd('jitter');
-    data[e + 48] = fxAmt('audioWidth') * fxSpd('audioWidth');
-    data[e + 49] = fx('hueCycle') ? fxSpd('hueCycle') * (0.25 + fxAmt('hueCycle')) : 0;
-    data[e + 50] = fx('strobe') ? fxSpd('strobe') : 0; data[e + 51] = fxAmt('strobe');
+    elements[e + 44] = fxAmt('flicker'); elements[e + 45] = fxSpd('flicker');
+    elements[e + 46] = fxAmt('jitter'); elements[e + 47] = fxSpd('jitter');
+    elements[e + 48] = fxAmt('audioWidth') * fxSpd('audioWidth');
+    elements[e + 49] = fx('hueCycle') ? fxSpd('hueCycle') * (0.25 + fxAmt('hueCycle')) : 0;
+    elements[e + 50] = fx('strobe') ? fxSpd('strobe') : 0; elements[e + 51] = fxAmt('strobe');
     pathCursor += Math.max(1, totalLen);
-    edgeCursor += Math.max(0, ...edges.slice(0, pts.length)) + 1;
+    let lastEdge = 0;
+    for (let i = 0; i < pts.length && i < edges.length; i++) lastEdge = Math.max(lastEdge, edges[i]);
+    edgeCursor += lastEdge + 1;
     // Bounding box (pixels), padded by stroke reach for early-out culling.
     let minX = Infinity; let minY = Infinity; let maxX = -Infinity; let maxY = -Infinity;
     for (const point of pts) {
@@ -448,12 +555,15 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
       + finite(motion.amount, 0) * 80;
     // Spin/orbit/wave move the whole line — disable culling for them.
     if (motionMode === 1 || motionMode === 4 || motionMode === 5) {
-      data[e + 28] = -1e6; data[e + 29] = -1e6; data[e + 30] = 1e6; data[e + 31] = 1e6;
+      elements[e + 28] = -1e6; elements[e + 29] = -1e6; elements[e + 30] = 1e6; elements[e + 31] = 1e6;
+      elements[e + 20] = -1;
     } else {
-      data[e + 28] = minX - reach;
-      data[e + 29] = minY - reach;
-      data[e + 30] = maxX + reach;
-      data[e + 31] = maxY + reach;
+      elements[e + 28] = minX - reach;
+      elements[e + 29] = minY - reach;
+      elements[e + 30] = maxX + reach;
+      elements[e + 31] = maxY + reach;
+      // Slot 20: the padding, so the shader has the box round the points too.
+      elements[e + 20] = reach;
     }
     centres.push((minX + maxX) / 2);
     packedCount += 1;
@@ -463,7 +573,7 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
   // evenly by rank so a cluster of lines still lights one after another.
   const order = centres.map((x, i) => ({ x, i })).sort((a, b) => a.x - b.x || a.i - b.i);
   order.forEach(({ i }, rank) => {
-    data[(HEADER_VEC4S + i * LINES_ELEMENT_VEC4S) * 4 + 36] = order.length > 1 ? rank / (order.length - 1) : 0.5;
+    elements[i * LINES_ELEMENT_VEC4S * 4 + 36] = order.length > 1 ? rank / (order.length - 1) : 0.5;
   });
 
   const bg = Array.isArray(content.backgroundColor) ? content.backgroundColor : [0, 0, 0, 0];
@@ -514,6 +624,37 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
   const sourceId = String(options.sourceId || 'lines-native-source');
   const uniformPrefix = String(options.uniformPrefix || 'lines');
   const uniformId = `${uniformPrefix}:${sourceId.replace(/[^a-zA-Z0-9:_-]+/g, '_')}:uniform`;
+  const elementsId = `${uniformPrefix}:${sourceId.replace(/[^a-zA-Z0-9:_-]+/g, '_')}:elements`;
+  const pointsId = `${uniformPrefix}:${sourceId.replace(/[^a-zA-Z0-9:_-]+/g, '_')}:points`;
+  const liveId = `${uniformPrefix}:${sourceId.replace(/[^a-zA-Z0-9:_-]+/g, '_')}:live`;
+  // Storage tables: sent only when their content (or the buffer) changed.
+  const elementFloats = Math.max(4, packedCount * LINES_ELEMENT_VEC4S * 4);
+  const pointFloats = Math.max(4, pointCursor * 4);
+  const liveFloats = Math.max(4, packedCount * LINES_LIVE_VEC4S * 4);
+  const tilesId = `${uniformPrefix}:${sourceId.replace(/[^a-zA-Z0-9:_-]+/g, '_')}:tiles`;
+  const chunksId = `${uniformPrefix}:${sourceId.replace(/[^a-zA-Z0-9:_-]+/g, '_')}:chunks`;
+  if (packedCount === 0) { elements.fill(0, 0, 4); live.fill(0, 0, 4); }
+  if (pointCursor === 0) points.fill(0, 0, 4);
+  const elementBytes = storageBytes(elementFloats, 4096);
+  const pointBytes = storageBytes(pointFloats, 4096);
+  const liveBytes = storageBytes(liveFloats, 256);
+  // Tiles and chunk boxes follow from the tables and the output size.
+  const geometryKey = `${width}x${height}|${elementsId}@${elementBytes}|${pointsId}@${pointBytes}|${hashFloats(elements, elementFloats)}|${hashFloats(points, pointFloats)}`;
+  const liveKey = `${liveId}@${liveBytes}|${hashFloats(live, liveFloats)}`;
+  const sendGeometry = options.uploaded?.geometry !== geometryKey;
+  const sendLive = options.uploaded?.live !== liveKey;
+  const storage = (id: string, bytes: number, values: Float32Array, floats: number, send: boolean): Record<string, unknown> => ({
+    id,
+    kind: 'storage-read',
+    byte_length: bytes,
+    persistent: true,
+    ...(send ? { initial_f32: values.slice(0, floats) } : {}),
+  });
+  const binned = binLines(elements, points, packedCount, chunkCursor, width, height, sendGeometry);
+  const tilesBuffer: Record<string, unknown> = { id: tilesId, kind: 'storage-read', byte_length: binned.tileBytes, persistent: true };
+  if (binned.tiles) tilesBuffer.initial_u32 = binned.tiles;
+  const chunksBuffer: Record<string, unknown> = { id: chunksId, kind: 'storage-read', byte_length: binned.chunkBytes, persistent: true };
+  if (binned.chunks) chunksBuffer.initial_f32 = binned.chunks;
   const trails = afterglow > 0.001;
   const tex = (name: string) => `${uniformPrefix}:${sourceId.replace(/[^a-zA-Z0-9:_-]+/g, '_')}:${name}`;
   const frameIndex = Math.max(0, Math.round(options.frameIndex ?? 0));
@@ -539,6 +680,11 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
         ? { binding: 1, kind: 'source-frame-texture', source_id: `layer-frame:${maskLayerId}`, allow_missing: true }
         : { binding: 1, kind: 'source-frame-texture', allow_missing: true },
       { binding: 2, kind: 'source-frame-sampler' },
+      { binding: 3, resource: elementsId, kind: 'read-only-storage' },
+      { binding: 4, resource: pointsId, kind: 'read-only-storage' },
+      { binding: 5, resource: liveId, kind: 'read-only-storage' },
+      { binding: 6, resource: tilesId, kind: 'read-only-storage' },
+      { binding: 7, resource: chunksId, kind: 'read-only-storage' },
     ],
   };
   const renderPasses: Record<string, unknown>[] = [linesPass];
@@ -568,19 +714,118 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
     state: null as null,
     config: {
       ...(trails ? { textures: ['fresh', 'trail-a', 'trail-b'].map((n) => ({ id: tex(n), width, height, format: 'rgba16float' })) } : {}),
-      buffers: [{
-        id: uniformId,
-        kind: 'uniform',
-        byte_length: LINES_UNIFORM_BYTES,
-        initial_f32: data,
-      }],
+      buffers: [
+        { id: uniformId, kind: 'uniform', byte_length: LINES_UNIFORM_BYTES, initial_f32: data },
+        storage(elementsId, elementBytes, elements, elementFloats, sendGeometry),
+        storage(pointsId, pointBytes, points, pointFloats, sendGeometry),
+        storage(liveId, liveBytes, live, liveFloats, sendLive),
+        tilesBuffer,
+        chunksBuffer,
+      ],
       passes: [],
       render_passes: renderPasses,
       readbacks: [],
     },
     sourceId,
     passCount: renderPasses.length,
+    /** Hand back as `uploaded` next frame so unchanged tables are not re-sent. */
+    uploads: { geometry: geometryKey, live: liveKey } as LinesNativeUploads,
   };
+}
+
+/**
+ * Culling tables, built only when the geometry is sent:
+ * - tiles: per screen tile of LINES_TILE_PX, the lines whose culling box
+ *   reaches it, in drawing order. Layout (u32): tileCount + 1 offsets into
+ *   this same array, then the line indices. A pixel only visits its tile's
+ *   lines; every line it skips would have failed its box test anyway, so
+ *   the picture is the same as visiting them all.
+ * - chunks: per line, one box (min x, min y, max x, max y) per
+ *   LINES_CHUNK_SEGMENTS segments, from the very f32 points the shader reads.
+ * Sizes are reported either way so the buffers keep their size.
+ */
+function binLines(
+  elements: Float32Array,
+  points: Float32Array,
+  count: number,
+  chunkCount: number,
+  width: number,
+  height: number,
+  build: boolean,
+): { tiles: Uint32Array | null; tileBytes: number; chunks: Float32Array | null; chunkBytes: number } {
+  const tilesX = Math.ceil(width / LINES_TILE_PX);
+  const tilesY = Math.ceil(height / LINES_TILE_PX);
+  const tileCount = tilesX * tilesY;
+  // Each line's tile range (or none).
+  const ranges = new Int32Array(count * 4);
+  let listLength = 0;
+  for (let i = 0; i < count; i++) {
+    const b = i * LINES_ELEMENT_VEC4S * 4 + 28;
+    const minX = Math.fround(elements[b]);
+    const minY = Math.fround(elements[b + 1]);
+    const maxX = Math.fround(elements[b + 2]);
+    const maxY = Math.fround(elements[b + 3]);
+    let x0 = 0; let y0 = 0; let x1 = tilesX - 1; let y1 = tilesY - 1;
+    const finiteBox = Number.isFinite(minX) && Number.isFinite(minY) && Number.isFinite(maxX) && Number.isFinite(maxY);
+    if (finiteBox) {
+      if (maxX < 0 || maxY < 0 || minX > width || minY > height || minX > maxX || minY > maxY) {
+        ranges[i * 4] = 1; ranges[i * 4 + 2] = 0; // empty
+        continue;
+      }
+      x0 = Math.max(0, Math.min(tilesX - 1, Math.floor(minX / LINES_TILE_PX)));
+      y0 = Math.max(0, Math.min(tilesY - 1, Math.floor(minY / LINES_TILE_PX)));
+      x1 = Math.max(0, Math.min(tilesX - 1, Math.floor(maxX / LINES_TILE_PX)));
+      y1 = Math.max(0, Math.min(tilesY - 1, Math.floor(maxY / LINES_TILE_PX)));
+    }
+    ranges[i * 4] = x0; ranges[i * 4 + 1] = y0; ranges[i * 4 + 2] = x1; ranges[i * 4 + 3] = y1;
+    if (x1 >= x0) listLength += (x1 - x0 + 1) * (y1 - y0 + 1);
+  }
+  const tileWords = tileCount + 1 + listLength;
+  const tileBytes = storageBytes(tileWords, 4096);
+  const chunkFloats = Math.max(4, chunkCount * 4);
+  const chunkBytes = storageBytes(chunkFloats, 4096);
+  if (!build) return { tiles: null, tileBytes, chunks: null, chunkBytes };
+
+  const tiles = new Uint32Array(tileWords);
+  // Count, then offsets, then fill in drawing order.
+  for (let i = 0; i < count; i++) {
+    const x0 = ranges[i * 4]; const y0 = ranges[i * 4 + 1]; const x1 = ranges[i * 4 + 2]; const y1 = ranges[i * 4 + 3];
+    if (x1 < x0) continue;
+    for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) tiles[ty * tilesX + tx + 1] += 1;
+  }
+  tiles[0] = tileCount + 1;
+  for (let t = 1; t <= tileCount; t++) tiles[t] += tiles[t - 1];
+  const fill = tiles.slice(0, tileCount);
+  for (let i = 0; i < count; i++) {
+    const x0 = ranges[i * 4]; const y0 = ranges[i * 4 + 1]; const x1 = ranges[i * 4 + 2]; const y1 = ranges[i * 4 + 3];
+    if (x1 < x0) continue;
+    for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) tiles[fill[ty * tilesX + tx]++] = i;
+  }
+
+  const chunks = new Float32Array(chunkFloats);
+  for (let i = 0; i < count; i++) {
+    const e = i * LINES_ELEMENT_VEC4S * 4;
+    const pointStart = Math.round(elements[e + 2]);
+    const pointCount = Math.round(elements[e + 3]);
+    const closed = elements[e + 25] > 0.5;
+    const chunkStart = Math.round(elements[e + 16]);
+    const segCount = pointCount - 1 + (closed ? 1 : 0);
+    for (let c = 0; c * LINES_CHUNK_SEGMENTS < segCount; c++) {
+      const j0 = c * LINES_CHUNK_SEGMENTS;
+      const j1 = Math.min(segCount, j0 + LINES_CHUNK_SEGMENTS);
+      let minX = Infinity; let minY = Infinity; let maxX = -Infinity; let maxY = -Infinity;
+      // Segment j runs from point j to point j + 1 (the closing one to point 0).
+      for (let j = j0; j <= j1; j++) {
+        const k = pointStart + (j >= pointCount ? 0 : j);
+        const x = points[k * 4]; const y = points[k * 4 + 1];
+        if (x < minX) minX = x; if (x > maxX) maxX = x;
+        if (y < minY) minY = y; if (y > maxY) maxY = y;
+      }
+      const o = (chunkStart + c) * 4;
+      chunks[o] = minX; chunks[o + 1] = minY; chunks[o + 2] = maxX; chunks[o + 3] = maxY;
+    }
+  }
+  return { tiles, tileBytes, chunks, chunkBytes };
 }
 
 /**
@@ -679,14 +924,22 @@ struct LinesData {
   reveal0: vec4<f32>, // Light Up: mode, speed, share lit, fade
   reveal1: vec4<f32>, // Light Up: dim level; Border: mode, step, dim
   map0: vec4<f32>, // shader on line: mapping, tile px, scroll, across
-  map1: vec4<f32>, // shader on line: combine, joined, joined length, 0
-  elements: array<vec4<f32>, ${LINES_MAX_ELEMENTS * LINES_ELEMENT_VEC4S}>,
-  points: array<vec4<f32>, ${LINES_MAX_POINTS}>,
+  map1: vec4<f32>, // shader on line: combine, joined, joined length; afterglow decay
 }
 
 @group(0) @binding(0) var<uniform> lines: LinesData;
 @group(0) @binding(1) var mask_tex: texture_2d<f32>;
 @group(0) @binding(2) var mask_sampler: sampler;
+// ${LINES_ELEMENT_VEC4S} vec4s per line (shape, stroke, animation, culling box).
+@group(0) @binding(3) var<storage, read> elements: array<vec4<f32>>;
+// Per point: x, y (pixels), arc length to here, Border edge number.
+@group(0) @binding(4) var<storage, read> points: array<vec4<f32>>;
+// Per line: draw animation on, draw progress, opacity (the step sequencer's).
+@group(0) @binding(5) var<storage, read> live: array<vec4<f32>>;
+// Per ${LINES_TILE_PX} px screen tile: offsets, then the lines whose culling box reaches it.
+@group(0) @binding(6) var<storage, read> tiles: array<u32>;
+// Per ${LINES_CHUNK_SEGMENTS} segments of a line: the box round their points.
+@group(0) @binding(7) var<storage, read> chunks: array<vec4<f32>>;
 
 // Every caller feeds these hashes the clock (flicker ticks, Light Up and
 // electric/fire/sparkle noise). sin() of a huge argument keeps no fraction in
@@ -778,6 +1031,34 @@ fn ln_head_width(behind: f32, taper: f32) -> f32 {
   return mix(0.08, 1.0, smoothstep(0.0, taper * 0.35, behind));
 }
 
+// Whether a line whose points are all at least near_d from the pixel gives
+// it nothing: a segment is never nearer than near_d, and a mitred corner's
+// distance is at least (distance to its corner - 3 half widths) / 2.5.
+// Past half the width + the 1.5 px edge the hard-edged styles have exactly
+// no coverage, and the glow, neon and laser halos are bounded under the
+// 0.0015 cut-off the line loop skips at. So skipping changes nothing.
+fn ln_beyond_line(near_d: f32, width: f32, sharp: bool, hard_edge: bool, stroke_type: i32, e1: vec4<f32>, e2: vec4<f32>,
+  opacity: f32, light: f32, beat: f32, motion_mode: i32, motion_amt: f32) -> bool {
+  var lb = near_d;
+  if (sharp) { lb = min(lb, (near_d - 1.5 * width) / 2.5); }
+  lb = lb - 0.1;
+  if (!(lb >= width * 0.5 + 1.5)) { return false; }
+  if (hard_edge) { return true; }
+  var gain = max(opacity, 1.0) * max(light, 1.0);
+  if (motion_mode == 6) { gain = gain * (1.0 + max(beat * motion_amt * 0.6, 0.0)); }
+  var upper = 1.0;
+  if (stroke_type == 3) {
+    let g = max(1.0, e2.x) * (1.0 + beat * 0.35);
+    upper = max(e1.a, 0.0) * max(e2.y, 0.0) * exp(-lb * lb / (2.0 * g * g)) * gain;
+  } else if (stroke_type == 4) {
+    let g = max(1.0, e2.x);
+    upper = max(e1.a, 0.0) * 0.8 * exp(-lb * lb / (2.0 * g * g)) * max(1.0, 1.0 - e2.z) * (1.0 + max(beat * 0.2, 0.0)) * gain;
+  } else {
+    upper = max(e1.a, 0.0) * max(e2.y, 0.0) * exp(-lb / max(2.0, width * 4.0)) * gain;
+  }
+  return upper < 0.00147;
+}
+
 fn ln_ease(p: f32, mode: i32) -> f32 {
   if (mode == 1) { return p * p; }
   if (mode == 2) { return 1.0 - (1.0 - p) * (1.0 - p); }
@@ -824,22 +1105,29 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
   let map_mode = i32(floor(lines.map0.x + 0.5));
   let window_px = textureSampleLevel(mask_tex, mask_sampler, in.uv, 0.0);
 
-  for (var e = 0; e < ${LINES_MAX_ELEMENTS}; e = e + 1) {
-    if (e >= element_count) { break; }
+  // Only the lines binned to this pixel's tile, in drawing order.
+  let tiles_x = u32(ceil(res.x / ${LINES_TILE_PX}.0));
+  let tiles_y = u32(ceil(res.y / ${LINES_TILE_PX}.0));
+  let tile = min(u32(max(p.y, 0.0) / ${LINES_TILE_PX}.0), tiles_y - 1u) * tiles_x
+    + min(u32(max(p.x, 0.0) / ${LINES_TILE_PX}.0), tiles_x - 1u);
+  let tile_end = tiles[tile + 1u];
+  for (var ti = tiles[tile]; ti < tile_end; ti = ti + 1u) {
+    let e = i32(tiles[ti]);
     let base = e * ${LINES_ELEMENT_VEC4S};
-    let e7 = lines.elements[base + 7];
+    let e7 = elements[base + 7];
     if (p.x < e7.x || p.y < e7.y || p.x > e7.z || p.y > e7.w) { continue; }
-    let e9 = lines.elements[base + 9];
+    let e9 = elements[base + 9];
     let light = ln_light_up(e9.x, e9.y, t);
     if (light <= 0.001) { continue; }
-    let e0 = lines.elements[base];
-    let e1 = lines.elements[base + 1];
-    let e2 = lines.elements[base + 2];
-    let e3 = lines.elements[base + 3];
-    let e4 = lines.elements[base + 4];
-    let e5 = lines.elements[base + 5];
-    let e6 = lines.elements[base + 6];
-    let e8 = lines.elements[base + 8];
+    let lv = live[e];
+    let e0 = elements[base];
+    let e1 = elements[base + 1];
+    let e2 = elements[base + 2];
+    let e3 = elements[base + 3];
+    let e4 = elements[base + 4];
+    let e5 = elements[base + 5];
+    let e6 = elements[base + 6];
+    let e8 = elements[base + 8];
     let stroke_type = i32(floor(e0.x + 0.5));
     let motion_mode = i32(floor(e8.x + 0.5));
     let motion_amt = e8.y;
@@ -866,8 +1154,8 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
       width = width * (1.0 + bass * motion_amt * 1.2);
     }
     // Effects (e11, e12).
-    let e11 = lines.elements[base + 11];
-    let e12 = lines.elements[base + 12];
+    let e11 = elements[base + 11];
+    let e12 = elements[base + 12];
     if (e12.x > 0.001) { width = width * (1.0 + bass * e12.x * 1.5); }
     let point_start = i32(floor(e0.z + 0.5));
     let point_count = i32(floor(e0.w + 0.5));
@@ -882,35 +1170,77 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
     var best_side = 1.0;
     var best_edge = 0.0;
     let seg_count = point_count - 1 + select(0, 1, closed);
-    for (var j = 0; j < ${LINES_MAX_POINTS}; j = j + 1) {
-      if (j >= seg_count) { break; }
-      let ia = point_start + j;
-      var ib = ia + 1;
-      if (j == point_count - 1) { ib = point_start; }
-      let pa = lines.points[ia];
-      let pb = lines.points[ib];
-      let a = pa.xy;
-      let b = pb.xy;
-      let ab = b - a;
-      let seg_len = max(length(ab), 0.0001);
-      let h_raw = dot(q - a, ab) / (seg_len * seg_len);
-      let h = clamp(h_raw, 0.0, 1.0);
-      var d = length(q - a - ab * h);
-      if (sharp_joins) {
-        // Flat ends where segments meet (the join below fills the corner);
-        // round ends only at an open line's own two ends.
-        let start_joint = closed || j > 0;
-        let end_joint = closed || j < seg_count - 1;
-        if ((h_raw < 0.0 && start_joint) || (h_raw > 1.0 && end_joint)) { d = 1e9; }
+    // The search ends on the first segment at the smallest distance, so a
+    // segment farther than that can be skipped without changing anything.
+    // Whole chunks are skipped when their box is farther (by a margin that
+    // covers rounding) than the nearest found so far, or than a point of
+    // the line: a round-ended segment is never farther than its own start.
+    // (Sharp lines cut their segment ends flat, so only the first test.)
+    let chunk_start = i32(floor(e4.x + 0.5));
+    let chunk_count = (seg_count + ${LINES_CHUNK_SEGMENTS - 1}) / ${LINES_CHUNK_SEGMENTS};
+    var reach_d = 1e9;
+    // Nothing of this line can reach the pixel: skip it before the search
+    // (ln_beyond_line). Not with Bloom, whose halo has no edge.
+    let hard_edge = stroke_type <= 2 || (stroke_type >= 7 && stroke_type <= 11) || stroke_type == 13 || stroke_type == 17 || stroke_type == 21;
+    let can_cull = bloom <= 0.001 && (hard_edge || stroke_type == 3 || stroke_type == 4 || stroke_type == 12);
+    if (can_cull) {
+      // First the box round all the points (the culling box less its
+      // padding), then, if that is not enough, the chunk boxes.
+      var near_d = 0.0;
+      if (e5.x >= 0.0) {
+        let tight = e7 + vec4<f32>(e5.x, e5.x, -e5.x, -e5.x);
+        near_d = length(max(max(tight.xy - q, q - tight.zw), vec2<f32>(0.0)));
       }
-      if (d < best_d) {
-        best_d = d;
-        best_side = select(-1.0, 1.0, ab.x * (q.y - a.y) - ab.y * (q.x - a.x) >= 0.0);
-        best_edge = pa.w;
-        var seg_end_cum = pb.z;
-        if (j == point_count - 1) { seg_end_cum = total_len; }
-        best_s = pa.z + h * (seg_end_cum - pa.z + select(0.0, seg_len, seg_end_cum < pa.z));
-        if (j == point_count - 1) { best_s = pa.z + h * seg_len; }
+      var gone = ln_beyond_line(near_d, width, sharp_joins, hard_edge, stroke_type, e1, e2, lv.z, light, beat, motion_mode, motion_amt);
+      if (!gone && chunk_count > 1) {
+        near_d = 1e9;
+        for (var c = 0; c < chunk_count; c = c + 1) {
+          let box = chunks[chunk_start + c];
+          near_d = min(near_d, length(max(max(box.xy - q, q - box.zw), vec2<f32>(0.0))));
+        }
+        gone = ln_beyond_line(near_d, width, sharp_joins, hard_edge, stroke_type, e1, e2, lv.z, light, beat, motion_mode, motion_amt);
+      }
+      if (gone) { continue; }
+    }
+    if (!sharp_joins && chunk_count > 1) {
+      for (var c = 0; c < chunk_count; c = c + 1) {
+        reach_d = min(reach_d, length(q - points[point_start + c * ${LINES_CHUNK_SEGMENTS}].xy));
+      }
+    }
+    for (var c = 0; c < chunk_count; c = c + 1) {
+      let box = chunks[chunk_start + c];
+      let out_d = max(max(box.xy - q, q - box.zw), vec2<f32>(0.0));
+      if (length(out_d) > min(best_d, reach_d) + 0.05) { continue; }
+      let j_end = min(seg_count, (c + 1) * ${LINES_CHUNK_SEGMENTS});
+      for (var j = c * ${LINES_CHUNK_SEGMENTS}; j < j_end; j = j + 1) {
+        let ia = point_start + j;
+        var ib = ia + 1;
+        if (j == point_count - 1) { ib = point_start; }
+        let pa = points[ia];
+        let pb = points[ib];
+        let a = pa.xy;
+        let b = pb.xy;
+        let ab = b - a;
+        let seg_len = max(length(ab), 0.0001);
+        let h_raw = dot(q - a, ab) / (seg_len * seg_len);
+        let h = clamp(h_raw, 0.0, 1.0);
+        var d = length(q - a - ab * h);
+        if (sharp_joins) {
+          // Flat ends where segments meet (the join below fills the corner);
+          // round ends only at an open line's own two ends.
+          let start_joint = closed || j > 0;
+          let end_joint = closed || j < seg_count - 1;
+          if ((h_raw < 0.0 && start_joint) || (h_raw > 1.0 && end_joint)) { d = 1e9; }
+        }
+        if (d < best_d) {
+          best_d = d;
+          best_side = select(-1.0, 1.0, ab.x * (q.y - a.y) - ab.y * (q.x - a.x) >= 0.0);
+          best_edge = pa.w;
+          var seg_end_cum = pb.z;
+          if (j == point_count - 1) { seg_end_cum = total_len; }
+          best_s = pa.z + h * (seg_end_cum - pa.z + select(0.0, seg_len, seg_end_cum < pa.z));
+          if (j == point_count - 1) { best_s = pa.z + h * seg_len; }
+        }
       }
     }
 
@@ -920,8 +1250,7 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
       // widths so a very acute corner does not spike.
       let half_join = width * 0.5;
       let joints = select(point_count - 2, point_count, closed);
-      for (var k = 0; k < ${LINES_MAX_POINTS}; k = k + 1) {
-        if (k >= joints) { break; }
+      for (var k = 0; k < joints; k = k + 1) {
         var vi = k + 1;
         if (closed) { vi = k; }
         let iv = point_start + vi;
@@ -929,15 +1258,15 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
         if (vi == 0) { ip = point_start + point_count - 1; }
         var inx = iv + 1;
         if (vi == point_count - 1) { inx = point_start; }
-        let corner = lines.points[iv].xy;
-        let u = normalize(corner - lines.points[ip].xy + vec2<f32>(1e-6, 0.0));
-        let v = normalize(lines.points[inx].xy - corner + vec2<f32>(1e-6, 0.0));
+        let corner = points[iv].xy;
+        let u = normalize(corner - points[ip].xy + vec2<f32>(1e-6, 0.0));
+        let v = normalize(points[inx].xy - corner + vec2<f32>(1e-6, 0.0));
         let r = q - corner;
         if (dot(r, u) >= 0.0 && dot(r, v) <= 0.0) {
           let perp = max(abs(u.x * r.y - u.y * r.x), abs(v.x * r.y - v.y * r.x));
           let bis = normalize(u - v + vec2<f32>(1e-6, 0.0));
           let dj = max(perp, dot(r, bis) - 3.0 * half_join);
-          if (dj < best_d) { best_d = dj; best_s = lines.points[iv].z; }
+          if (dj < best_d) { best_d = dj; best_s = points[iv].z; }
         }
       }
     }
@@ -948,7 +1277,7 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
     // Draw animation window.
     var vis = 1.0;
     var head_width = 1.0;
-    let anim_enabled = e4.x > 0.5;
+    let anim_enabled = lv.x > 0.5;
     let loop_mode = i32(floor(e4.z + 0.5));
     let sequential = lines.header2.z > 0.5;
     if (anim_enabled && sequential) {
@@ -962,7 +1291,7 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
       let local = t - floor(t / total) * total;
       let slot = i32(floor(local / slot_len));
       // This line's place in the order (Order: drawn, left to right, ...).
-      let rank = i32(floor(lines.elements[base + 10].y + 0.5));
+      let rank = i32(floor(elements[base + 10].y + 0.5));
       if (slot < rank) {
         vis = 0.0;
       } else if (slot == rank) {
@@ -984,13 +1313,13 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
         }
       }
     } else if (anim_enabled) {
-      // An animated line draws from its start. Draw Progress (e5.x) is the
+      // An animated line draws from its start. Draw Progress (live y) is the
       // static amount; adding it here left a Once animation (Draw Progress
       // defaults to 1) finished before it began.
       let raw = (t * e4.y * global_speed * 0.25) + e6.w;
-      var prog = e5.x;
+      var prog = lv.y;
       // Motion along the line (e10.z: kind + 4 x count, e10.w: segment).
-      let e10m = lines.elements[base + 10];
+      let e10m = elements[base + 10];
       let move_code = i32(floor(e10m.z + 0.5));
       let move_mode = move_code % 4;
       let move_count = f32(max(1, move_code / 4));
@@ -1054,7 +1383,7 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
         }
       }
     } else {
-      if (s_norm > e5.x) { vis = 0.0; }
+      if (s_norm > lv.y) { vis = 0.0; }
     }
     // Border: edges lit in a pattern on the beat.
     let border_mode = i32(floor(lines.reveal1.y + 0.5));
@@ -1256,8 +1585,8 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
       var leak = 0.0;
       if (!closed) {
         let sigma = max(3.0, width * 1.6);
-        let r0 = q - lines.points[point_start].xy;
-        let r1 = q - lines.points[point_start + point_count - 1].xy;
+        let r0 = q - points[point_start].xy;
+        let r1 = q - points[point_start + point_count - 1].xy;
         leak = e2.z * (exp(-dot(r0, r0) / (2.0 * sigma * sigma)) + exp(-dot(r1, r1) / (2.0 * sigma * sigma)));
       }
       out_rgb = mix(e1.rgb, vec3<f32>(1.0), clamp(core * 0.9 + leak * 0.5, 0.0, 1.0));
@@ -1308,9 +1637,8 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
       let tick_len = max(2.0, e2.y) * mix(1.0, 1.8, major);
       let tick = (1.0 - smoothstep(0.4, 0.4 + aa, abs(fract(best_s / spacing + 0.5) - 0.5) * spacing)) * (1.0 - smoothstep(tick_len - aa, tick_len, d));
       var marks = 0.0;
-      for (var k = 0; k < ${LINES_MAX_POINTS}; k = k + 1) {
-        if (k >= point_count) { break; }
-        let r = q - lines.points[point_start + k].xy;
+      for (var k = 0; k < point_count; k = k + 1) {
+        let r = q - points[point_start + k].xy;
         let arm = width * 2.5 + 6.0;
         if (abs(r.x) < arm && abs(r.y) < arm) {
           marks = max(marks, (1.0 - smoothstep(0.4, 0.4 + aa, min(abs(r.x), abs(r.y)))));
@@ -1395,16 +1723,16 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
     if (e12.z > 0.001) {
       out_a = out_a * mix(1.0, step(0.5, fract(t * e12.z)), e12.w);
     }
-    out_a = out_a * vis * e5.w * light;
+    out_a = out_a * vis * lv.z * light;
     if (bloom > 0.001) {
-      out_a = clamp(out_a + bloom * 0.5 * exp(-d * d / (2.0 * width * width * 16.0)) * vis * e5.w * light, 0.0, 1.0);
+      out_a = clamp(out_a + bloom * 0.5 * exp(-d * d / (2.0 * width * width * 16.0)) * vis * lv.z * light, 0.0, 1.0);
     }
     if (out_a <= 0.0015) { continue; }
     if (mask_on) {
       var mask_px = window_px;
       if (map_mode > 0) {
         // Shader on line: u runs along the line, v across it.
-        let e10 = lines.elements[base + 10];
+        let e10 = elements[base + 10];
         let joined = lines.map1.y > 0.5;
         let s_px = select(best_s, best_s + e10.x, joined);
         let path_len = select(total_len, max(1.0, lines.map1.z), joined);
@@ -1435,7 +1763,7 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
       } else if (combine == 2) {
         // The line's solid shape only, no glow.
         out_rgb = mask_px.rgb;
-        out_a = (1.0 - smoothstep(width * 0.5 - 0.75, width * 0.5 + 0.75, d)) * vis * e5.w * light;
+        out_a = (1.0 - smoothstep(width * 0.5 - 0.75, width * 0.5 + 0.75, d)) * vis * lv.z * light;
       } else {
         out_rgb = mask_px.rgb;
       }
