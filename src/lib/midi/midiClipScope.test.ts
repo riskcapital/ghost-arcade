@@ -80,3 +80,23 @@ describe('MIDI learn with "this clip only"', () => {
     midiStore.setLearnToClip(false);
   });
 });
+
+describe('"this clip only" after a missing file is relinked', () => {
+  it('moves mappings to the clip\'s new id and leaves the rest', async () => {
+    vi.resetModules();
+    const { midiStore, setLearnClipResolver } = await import('./midiStore');
+    const { get } = await import('svelte/store');
+    midiStore.clearAllMappings();
+    let playing = 'old';
+    setLearnClipResolver(() => playing);
+    midiStore.setLearnToClip(true);
+    midiStore.startLearn('vj:0:shader:speed', 'Speed', 0, 1, 0, 'absolute');
+    midiStore.completeLearn(0, 'cc', 1);
+    playing = 'other';
+    midiStore.startLearn('vj:0:shader:speed', 'Speed', 0, 1, 0, 'absolute');
+    midiStore.completeLearn(0, 'cc', 2);
+    midiStore.remapMappingClips(new Map([['old', 'new']]));
+    expect(get(midiStore).mappings.map((m) => [m.number, m.clipId])).toEqual([[1, 'new'], [2, 'other']]);
+    midiStore.setLearnToClip(false);
+  });
+});

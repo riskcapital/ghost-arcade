@@ -32,6 +32,8 @@ function remembered(key: string, fallback: boolean): Writable<boolean> {
 
 export const linkSharedCorners = remembered('ghost-arcade_mapping_link_corners', true);
 export const showAllOutlines = remembered('ghost-arcade_mapping_all_outlines', false);
+/** With Outlines on: each surface's number and name tag too. */
+export const showOutlineNames = remembered('ghost-arcade_mapping_outline_names', true);
 
 export const surfaceTestCards = writable<ReadonlySet<string>>(new Set());
 

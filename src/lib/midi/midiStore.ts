@@ -284,6 +284,15 @@ function createMidiStore() {
       return { ...s, mappings: newMappings };
     }),
 
+    /** Clips that got new ids (a missing file relinked): "this clip only"
+     *  mappings follow them to the new id. */
+    remapMappingClips: (ids: ReadonlyMap<string, string>) => update(s => {
+      if (!ids.size || !s.mappings.some(m => m.clipId && ids.has(m.clipId))) return s;
+      const newMappings = s.mappings.map(m => (m.clipId && ids.has(m.clipId) ? { ...m, clipId: ids.get(m.clipId)! } : m));
+      saveMappings(newMappings);
+      return { ...s, mappings: newMappings };
+    }),
+
     setLearnToClip: (on: boolean) => update(s => {
       try { localStorage.setItem(LEARN_TO_CLIP_KEY, on ? '1' : '0'); } catch { /* optional storage */ }
       return { ...s, learnToClip: on };

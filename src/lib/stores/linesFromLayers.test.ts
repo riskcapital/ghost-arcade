@@ -122,4 +122,24 @@ describe('addLinesFromLayers', () => {
     expect(p.addLinesFromLayers(colour, 'edges', colour[0])).toBe(0);
     expect(get(p)).toBe(before);
   });
+
+  it('a copied group\'s Lines follow the copied layers, not the originals', () => {
+    const p = layers.project;
+    p.addColorLayer('Face');
+    const face = get(p).selectedLayerId!;
+    p.addLinesFromLayers([face], 'edges');
+    const lines = get(p).selectedLayerId!;
+    p.createGroupFromIds([face, lines]);
+    const group = get(p).layers.find((l) => l.type === 'group' && l.id !== face)!.id;
+    p.duplicateLayer(group);
+    const state = get(p);
+    const copyGroup = state.selectedLayerId!;
+    const kids = state.layers.filter((l) => l.parentGroupId === copyGroup);
+    const copyFace = kids.find((l) => l.type === 'color')!;
+    const copyLines = kids.find((l) => l.type === 'lines')!;
+    expect(copyLines.linesContent!.elements.every((e) => e.link?.layerId === copyFace.id)).toBe(true);
+    const original = state.layers.find((l) => l.id === lines)!;
+    expect(original.linesContent!.elements.every((e) => e.link?.layerId === face)).toBe(true);
+  });
 });
+

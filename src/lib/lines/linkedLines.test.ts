@@ -81,3 +81,17 @@ describe('render edges', () => {
     expect(lineRenderEdges(outline, rendered, true, 1920, 1080)).toEqual([0, 1, 2, 3]);
   });
 });
+
+describe('linked lines keep the user\'s shape settings when the layer moves', () => {
+  it('keeps Closed and the corner style on a re-pin', () => {
+    const layer = quadLayer('a');
+    const [outline] = traceLayers([layer], 'outline');
+    if (outline.shape.type !== 'pointClick') throw new Error('point-click expected');
+    outline.shape = { ...outline.shape, closed: false, cornerStyle: 'rounded', cornerRadius: 12 };
+    const content = { ...createDefaultLinesContent(), elements: [outline] };
+    const moved = { ...layer, corners: { ...layer.corners, topLeft: { x: 0.05, y: 0.95 } } };
+    const next = refreshLinkedLines(content, [moved])!;
+    const shape = next.elements[0].shape;
+    expect(shape.type === 'pointClick' && [shape.closed, shape.cornerStyle, shape.cornerRadius]).toEqual([false, 'rounded', 12]);
+  });
+});

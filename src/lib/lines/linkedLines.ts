@@ -122,8 +122,8 @@ export function refreshLinkedLines(content: LinesContent, layers: readonly Outli
     if (!shape || el.shape.type !== 'pointClick') return el;
     if (samePoints(el.shape.points, shape.points)) return el;
     changed = true;
-    // Keep the user's corner style on the traced points.
-    return { ...el, shape: { ...el.shape, points: shape.points, corners: shape.corners, closed: shape.closed } };
+    // Keep the user's corner style and Closed on the traced points.
+    return { ...el, shape: { ...el.shape, points: shape.points, corners: shape.corners } };
   });
   return changed ? { ...content, elements } : null;
 }

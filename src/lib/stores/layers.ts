@@ -2994,6 +2994,20 @@ void main() {
               console.warn('[duplicateLayer] failed to clone child', child.id, err);
             }
           }
+          // Lines in the copy that trace edges of layers in the group follow
+          // the copied layers, not the originals.
+          const copyOf = new Map(children.map((child, i) => [child.id, clonedChildren[i]?.id]));
+          for (const copy of clonedChildren) {
+            const lc = copy.linesContent;
+            if (!lc?.elements.some((e) => e.link && copyOf.get(e.link.layerId))) continue;
+            copy.linesContent = {
+              ...lc,
+              elements: lc.elements.map((e) => {
+                const to = e.link ? copyOf.get(e.link.layerId) : undefined;
+                return to ? { ...e, link: { ...e.link!, layerId: to } } : e;
+              }),
+            };
+          }
           let blockEnd = index;
           for (let i = index + 1; i < project.layers.length; i++) {
             if (project.layers[i].parentGroupId === id) blockEnd = i;

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { layers, selectedLayerId } from '../stores/layers';
-  import { showAllOutlines, surfaceTestCards } from '../stores/mappingTools';
+  import { showAllOutlines, showOutlineNames, surfaceTestCards } from '../stores/mappingTools';
   import { layerSnapOutline } from '../utils/mappingSnap';
 
   /**
@@ -44,7 +44,7 @@
         <polygon points={o.points} class="outline" class:selected={o.selected} class:locked={o.locked} vector-effect="non-scaling-stroke" />
       {/each}
     </svg>
-    {#each outlines as o (o.id)}
+    {#each $showOutlineNames ? outlines : [] as o (o.id)}
       <span class="pill" class:selected={o.selected} style="left: {o.label.x}px; top: {o.label.y}px; transform: scale({1 / Math.max(0.1, zoom)}) translate(-50%, 26px);">
         <b>{o.number}</b><span class="layer-name" translate="no">{o.name}</span>{#if o.locked}<i>Locked</i>{/if}{#if o.card}<i>Test card</i>{/if}
       </span>

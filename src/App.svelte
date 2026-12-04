@@ -594,7 +594,7 @@
   import { sketchEditorTarget } from './lib/sketchEditor/sketchEditorStore';
   import { maskEditingLayerId } from './lib/stores/maskEditing';
   import { clearMappingPointSelection, mappingCornerGroup, mappingMeshGroup, mappingPointSelection, meshGroupHas, selectMappingPoint } from './lib/stores/mappingPointSelection';
-  import { linkSharedCorners, showAllOutlines, surfaceTestCards, toggleSurfaceTestCard } from './lib/stores/mappingTools';
+  import { linkSharedCorners, showAllOutlines, showOutlineNames, surfaceTestCards, toggleSurfaceTestCard } from './lib/stores/mappingTools';
   import { followCornerMove, layersAtPoint } from './lib/utils/mappingSeams';
   import { arrowDirection, classifyKeyTarget, meshPointsMovedBy, planMappingArrowKey } from './lib/utils/mappingNudge';
   import { advanceDragTravel, beginDragTravel, dragTravelNormalized, type DragTravel } from './lib/utils/mappingSnap';
@@ -9160,6 +9160,11 @@
           <button class="viewport-zoom-fit" class:viewport-toggle-on={$showAllOutlines} aria-pressed={$showAllOutlines}
             onclick={() => showAllOutlines.update((on) => !on)}
             title="Show every surface's outline and name. Right-click the canvas to pick a surface under the pointer">Outlines</button>
+          {#if $showAllOutlines}
+            <button class="viewport-zoom-fit" class:viewport-toggle-on={$showOutlineNames} aria-pressed={$showOutlineNames}
+              onclick={() => showOutlineNames.update((on) => !on)}
+              title="Each surface's number and name over its outline">Names</button>
+          {/if}
           {#if $surfaceTestCards.size > 0}
             <button class="viewport-zoom-fit viewport-zoom-fit-active"
               onclick={() => surfaceTestCards.set(new Set())}

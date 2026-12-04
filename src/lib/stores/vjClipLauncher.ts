@@ -3841,6 +3841,11 @@ function createVJClipLauncherStore() {
           bankBLayerStates: remapLive(state.bankBLayerStates),
         };
       });
+      // "This clip only" MIDI mappings follow the relinked clips' new ids.
+      if (relinked.size) {
+        const ids = new Map([...relinked].map(([from, clip]) => [from, clip.id]));
+        void import('../midi/midiStore').then(({ midiStore }) => midiStore.remapMappingClips(ids)).catch(() => {});
+      }
       return relinked.size;
     },
 
