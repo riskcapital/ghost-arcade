@@ -1244,10 +1244,17 @@ impl RenderState {
                     let started = Instant::now();
                     let mut slow_reported = false;
                     loop {
-                        match completion_device.poll(wgpu::PollType::Wait {
-                            submission_index: Some(submission.clone()),
-                            timeout: Some(GPU_COMPLETION_WAIT_SLICE),
-                        }) {
+                        // `None`: wgpu-core's queue-empty race, the frame is
+                        // done (completion_race.rs).
+                        let Some(polled) = super::completion_race::absorb_queue_empty_race(|| {
+                            completion_device.poll(wgpu::PollType::Wait {
+                                submission_index: Some(submission.clone()),
+                                timeout: Some(GPU_COMPLETION_WAIT_SLICE),
+                            })
+                        }) else {
+                            break;
+                        };
+                        match polled {
                             Ok(_) => break,
                             Err(wgpu::PollError::Timeout) => {
                                 let waited = started.elapsed();
