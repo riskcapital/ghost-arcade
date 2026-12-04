@@ -3,14 +3,14 @@ import { ControllerLights, feedbackFrame, pairedOutput, clipPadState } from './c
 import { controllerProfiles, controllerCell, detectControllerProfile } from './controllerProfiles';
 import type { VJClipLauncherState } from '../stores/vjClipLauncher';
 import type { MidiStoreState, MidiMapping } from './midiTypes';
-import type { ControllerLightsSettings } from './controllerLightsStore';
+import { DEFAULT_PAD_COLORS, type ControllerLightsSettings } from './controllerLightsStore';
 const clip = (id: string) => ({ id, type: 'image', name: id, src: `/${id}.png` });
 const state = () => ({ isOpen: true, isLive: true, selectedDeck: 'A', crossfaderEnabled: true,
   clipGrid: [[clip('a'), clip('b'), null]], bankBClipGrid: [[clip('c')]],
   layerStates: [{ activeClip: clip('a') }], bankBLayerStates: [{ activeClip: clip('c') }],
   pendingTriggers: [], blocks: [], activeBlockId: 'main', crossfaderValue: 0 } as unknown as VJClipLauncherState);
 const settings = (): ControllerLightsSettings => ({ enabled: true, outputId: 'out', profile: 'apc-mini-mk2',
-  deck: 'selected', columnPage: 0, rowPage: 0, gridInput: true, status: '' });
+  deck: 'selected', columnPage: 0, rowPage: 0, gridInput: true, colors: { ...DEFAULT_PAD_COLORS }, status: '' });
 const midi = (): MidiStoreState => ({ devices: [], mappings: [], selectedDeviceId: null } as unknown as MidiStoreState);
 const output = () => ({ id: 'out', name: 'APC mini mk2', state: 'connected' as const, send: vi.fn() });
 const mapping = (number: number, path: string) => ({ number, path, type: 'note', channel: 0 } as MidiMapping);
@@ -58,9 +58,16 @@ describe('controller protocols and feedback', () => {
     s.crossfaderEnabled = false;
     expect(feedbackFrame(s, conf, profile, [], true)[0].value).toBe(0);
     s.selectedDeck = 'A'; conf.columnPage = 1; s.clipGrid[0][8] = clip('page') as any;
-    expect(feedbackFrame(s, conf, profile, [], true)[0].value).toBe(23);
+    expect(feedbackFrame(s, conf, profile, [], true)[0].value).toBe(2);
     s.layerStates[0].activeClip = clip('old-block') as any;
     expect(clipPadState(s, 'A', 0, 0)).toBe('loaded');
+  });
+  it('uses the chosen pad colours', () => {
+    const s = state(), conf = settings(), profile = controllerProfiles['apc-mini-mk2'];
+    conf.colors = { loadedA: 3, playingA: 53, loadedB: 1, playingB: 37, queued: 5 };
+    expect(feedbackFrame(s, conf, profile, [], true).find(l => l.note === 56)?.value).toBe(53);
+    s.layerStates[0].activeClip = null;
+    expect(feedbackFrame(s, conf, profile, [], true).find(l => l.note === 56)?.value).toBe(3);
   });
   it('renders learned clip and toggle feedback from current app state', () => {
     const s = state(), conf = settings(), generic = controllerProfiles.generic;

@@ -1,6 +1,6 @@
 import type { MidiDevice, MidiMapping, MidiStoreState } from './midiTypes';
 import type { VJClipLauncherState, VJDeck } from '../stores/vjClipLauncher';
-import type { ControllerLightsSettings } from './controllerLightsStore';
+import { DEFAULT_PAD_COLORS, type ControllerLightsSettings, type PadColors } from './controllerLightsStore';
 import { controllerProfiles, detectControllerProfile, type ControllerProfile } from './controllerProfiles';
 export type PadState = 'empty' | 'loaded' | 'playing' | 'queued';
 export type LightOutput = Pick<MIDIOutput, 'id' | 'name' | 'state' | 'send'>;
@@ -23,11 +23,12 @@ export function clipPadState(state: VJClipLauncherState, deck: VJDeck, row: numb
     (p.kind === 'column' ? (!p.layerIndices || p.layerIndices.includes(row)) : p.layerIndex === row))) return 'queued';
   return rows[row]?.activeClip?.id === clip.id ? 'playing' : 'loaded';
 }
-function color(state: PadState, deck: VJDeck, blink: boolean, generic: boolean): number {
+function color(state: PadState, deck: VJDeck, blink: boolean, generic: boolean, colors: PadColors = DEFAULT_PAD_COLORS): number {
   if (state === 'empty' || (state === 'queued' && !blink)) return 0;
+  // Unknown controllers: plain on/dim velocities, no palette.
   if (generic) return state === 'loaded' ? 20 : 127;
-  if (state === 'queued') return 13;
-  return deck === 'A' ? (state === 'playing' ? 21 : 23) : (state === 'playing' ? 45 : 47);
+  if (state === 'queued') return colors.queued;
+  return deck === 'A' ? (state === 'playing' ? colors.playingA : colors.loadedA) : (state === 'playing' ? colors.playingB : colors.loadedB);
 }
 function mappingState(path: string, state: VJClipLauncherState): { state: PadState; deck: VJDeck } | null {
   const clip = /^(vj|vj-b):(\d+):trigger:(\d+)$/.exec(path);
@@ -52,7 +53,7 @@ export function feedbackFrame(state: VJClipLauncherState, settings: ControllerLi
   for (let row = 0; row < profile.rows; row++) for (let col = 0; col < profile.columns; col++) {
     const note = profile.note(row, col);
     leds.set(`note:${note}`, { status: 0x90 | profile.channel, note,
-      value: color(clipPadState(state, deck, row + settings.rowPage * profile.rows, col + settings.columnPage * profile.columns), deck, blink, false) });
+      value: color(clipPadState(state, deck, row + settings.rowPage * profile.rows, col + settings.columnPage * profile.columns), deck, blink, false, settings.colors) });
   }
   for (const m of mappings) {
     if (m.type !== 'note' || !Number.isInteger(m.number) || m.number < 0 || m.number > 127) continue;
@@ -62,7 +63,7 @@ export function feedbackFrame(state: VJClipLauncherState, settings: ControllerLi
     const grid = leds.has(`note:${m.number}`);
     const status = 0x90 | (grid ? profile.channel : Math.max(0, Math.min(15, m.channel)));
     const id = grid ? `note:${m.number}` : `${status}:${m.number}`;
-    const value = color(pad.state, pad.deck, blink, profile.id === 'generic' || !grid);
+    const value = color(pad.state, pad.deck, blink, profile.id === 'generic' || !grid, settings.colors);
     const previous = leds.get(id);
     if (!previous || grid || value > previous.value) leds.set(id, { status, note: m.number, value });
   }

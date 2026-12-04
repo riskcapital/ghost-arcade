@@ -32,3 +32,30 @@ export function controllerCell(profile: ControllerProfile, note: number): [numbe
   }
   return null;
 }
+
+/**
+ * Pad colours the RGB grid controllers share: the APC40 mkII, APC mini mk2
+ * and the Launchpads all read a note's velocity as an index into the same
+ * 128-colour palette. These are the clear, distinct entries of it.
+ */
+export const PAD_COLORS: { label: string; value: number; css: string }[] = [
+  { label: 'Off', value: 0, css: '#000000' },
+  { label: 'Grey', value: 1, css: '#3a3a3a' },
+  { label: 'Light grey', value: 2, css: '#8a8a8a' },
+  { label: 'White', value: 3, css: '#ffffff' },
+  { label: 'Red', value: 5, css: '#ff2020' },
+  { label: 'Dim red', value: 7, css: '#5a0b0b' },
+  { label: 'Orange', value: 9, css: '#ff7a10' },
+  { label: 'Yellow', value: 13, css: '#ffe010' },
+  { label: 'Lime', value: 17, css: '#9aff20' },
+  { label: 'Green', value: 21, css: '#20ff30' },
+  { label: 'Dim green', value: 23, css: '#0b5a10' },
+  { label: 'Mint', value: 29, css: '#20ffa0' },
+  { label: 'Cyan', value: 37, css: '#20e8ff' },
+  { label: 'Sky blue', value: 41, css: '#2090ff' },
+  { label: 'Blue', value: 45, css: '#2030ff' },
+  { label: 'Dim blue', value: 47, css: '#0b105a' },
+  { label: 'Purple', value: 49, css: '#8a30ff' },
+  { label: 'Magenta', value: 53, css: '#ff30ff' },
+  { label: 'Pink', value: 57, css: '#ff3090' },
+];

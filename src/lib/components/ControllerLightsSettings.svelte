@@ -2,7 +2,20 @@
   import { midiStore } from '../midi/midiStore';
   import { midiManager } from '../midi/midiManager';
   import { controllerLightsStore } from '../midi/controllerLightsStore';
-  import { controllerProfiles } from '../midi/controllerProfiles';
+  import { controllerProfiles, PAD_COLORS } from '../midi/controllerProfiles';
+  import { DEFAULT_PAD_COLORS, type PadColors } from '../midi/controllerLightsStore';
+
+  const colorRows: { key: keyof PadColors; label: string }[] = [
+    { key: 'loadedA', label: 'Loaded, deck A' },
+    { key: 'playingA', label: 'Playing, deck A' },
+    { key: 'loadedB', label: 'Loaded, deck B' },
+    { key: 'playingB', label: 'Playing, deck B' },
+    { key: 'queued', label: 'Queued (blinks)' },
+  ];
+  const swatch = (value: number) => PAD_COLORS.find((c) => c.value === value)?.css ?? '#666';
+  function setColor(key: keyof PadColors, value: number) {
+    controllerLightsStore.configure({ colors: { ...$controllerLightsStore.colors, [key]: value } });
+  }
   import SettingsCard from './settings/SettingsCard.svelte';
   import SettingsRow from './settings/SettingsRow.svelte';
   import SettingsToggle from './settings/SettingsToggle.svelte';
@@ -10,7 +23,7 @@
 
 <div data-help-page="midi-audio">
   <SettingsCard title="Controller lights" anchor="controller-lights"
-    hintText="Dim pads are loaded, bright pads are playing, and blinking yellow pads are queued. Deck A is green; deck B is blue.">
+    hintText="Pads show which clips are loaded, playing and queued, in the colours set below.">
     <SettingsRow title="Enable controller lights" anchor="controller-lights-enable"
       hintText="Lights are a separate MIDI output from MIDI clock. Launchpads enter Programmer mode, and go back to Live mode when this is off. Turn it on for each session.">
       <SettingsToggle ariaLabel="Enable controller lights" checked={$controllerLightsStore.enabled}
@@ -50,6 +63,21 @@
         </label>
       </div>
     </SettingsRow>
+    <SettingsRow title="Pad colours" hintText="For the APC40 mkII, APC mini mk2 and Launchpads. Learned pads on other controllers light on or dim.">
+      <div class="pad-colors">
+        {#each colorRows as row (row.key)}
+          <label class="pad-color">
+            <span class="pad-swatch" style="background: {swatch($controllerLightsStore.colors[row.key])}" aria-hidden="true"></span>
+            <span class="pad-color-name">{row.label}</span>
+            <select aria-label="{row.label} colour" value={$controllerLightsStore.colors[row.key]}
+              onchange={(e) => setColor(row.key, Number(e.currentTarget.value))}>
+              {#each PAD_COLORS as c (c.value)}<option value={c.value}>{c.label}</option>{/each}
+            </select>
+          </label>
+        {/each}
+        <button type="button" class="secondary-btn" onclick={() => controllerLightsStore.configure({ colors: DEFAULT_PAD_COLORS })}>Reset colours</button>
+      </div>
+    </SettingsRow>
     <SettingsRow title="Pads launch the displayed grid" hintText="Learned controls on the same pads take priority.">
       <SettingsToggle ariaLabel="Pads launch the displayed grid" checked={$controllerLightsStore.gridInput}
         onchange={(on) => controllerLightsStore.configure({ gridInput: on })} />
@@ -61,3 +89,11 @@
     {/if}
   </SettingsCard>
 </div>
+
+<style>
+  .pad-colors { display: grid; gap: 6px; }
+  .pad-color { display: grid; grid-template-columns: 14px 1fr auto; align-items: center; gap: 8px; }
+  .pad-swatch { width: 14px; height: 14px; border-radius: 3px; border: 1px solid rgba(255, 255, 255, 0.25); }
+  .pad-color-name { font-size: 12px; }
+  .pad-colors button { justify-self: start; }
+</style>
