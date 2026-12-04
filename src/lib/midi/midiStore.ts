@@ -12,6 +12,18 @@ const OUTPUT_KEY = 'ghost-arcade_midi_output';
 const CLOCK_IN_KEY = 'ghost-arcade_midi_clock_in';
 const CLOCK_OUT_KEY = 'ghost-arcade_midi_clock_out';
 
+const LEARN_TO_CLIP_KEY = 'ghost-arcade_midi_learn_to_clip';
+function loadLearnToClip(): boolean {
+  try { return localStorage.getItem(LEARN_TO_CLIP_KEY) === '1'; } catch { return false; }
+}
+
+/** The clip playing where a clip-setting path acts (set by the router, which
+ *  can see the clip launcher without an import cycle). */
+let learnClipResolver: ((path: string) => string | undefined) | null = null;
+export function setLearnClipResolver(fn: (path: string) => string | undefined): void {
+  learnClipResolver = fn;
+}
+
 function loadMappings(): MidiMapping[] {
   try {
     const stored = localStorage.getItem(STORAGE_KEY);
@@ -107,6 +119,7 @@ function createDefaultState(): MidiStoreState {
     selectedClockInputId: loadSelectedClockDevice(),
     selectedOutputId: loadSelectedOutput(),
     mappings: loadMappings(),
+    learnToClip: loadLearnToClip(),
     editMode: false,
     identifyMode: false,
     learn: createDefaultLearn(),
@@ -235,9 +248,15 @@ function createMidiStore() {
         discreteValues: s.learn.targetDiscreteValues,
         ...(device ? { device } : {}),
       };
+      // "Learn to this clip only": tie a clip setting to the clip playing now.
+      if (s.learnToClip) {
+        const clipId = learnClipResolver?.(mapping.path);
+        if (clipId) mapping.clipId = clipId;
+      }
 
-      // Remove any existing mapping for same path (one CC per control)
-      const filtered = s.mappings.filter(m => m.path !== mapping.path);
+      // One control per parameter: replace the mapping on the same path and
+      // the same clip (each clip may keep its own control for a setting).
+      const filtered = s.mappings.filter(m => m.path !== mapping.path || (m.clipId ?? '') !== (mapping.clipId ?? ''));
       const newMappings = [...filtered, mapping];
       saveMappings(newMappings);
 
@@ -252,6 +271,22 @@ function createMidiStore() {
       const newMappings = s.mappings.filter(m => m.path !== path);
       saveMappings(newMappings);
       return { ...s, mappings: newMappings };
+    }),
+
+    /** Tie a mapping to one clip (or back to whichever clip plays: null). */
+    setMappingClip: (id: string, clipId: string | null) => update(s => {
+      const newMappings = s.mappings.map(m => {
+        if (m.id !== id) return m;
+        const { clipId: _old, ...rest } = m;
+        return clipId ? { ...rest, clipId } : rest;
+      });
+      saveMappings(newMappings);
+      return { ...s, mappings: newMappings };
+    }),
+
+    setLearnToClip: (on: boolean) => update(s => {
+      try { localStorage.setItem(LEARN_TO_CLIP_KEY, on ? '1' : '0'); } catch { /* optional storage */ }
+      return { ...s, learnToClip: on };
     }),
 
     removeMappingById: (id: string) => update(s => {

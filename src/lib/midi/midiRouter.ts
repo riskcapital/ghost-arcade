@@ -4,7 +4,8 @@ import { releaseTempoNudgeInputs, setTempoNudgeInput, resyncLaunchClock } from '
 // MIDI Router - Routes MIDI messages to correct store update functions
 // Uses a prebuilt lookup table for O(1) dispatch with 16ms throttle per path
 import { get } from 'svelte/store';
-import { midiStore } from './midiStore';
+import { midiStore, setLearnClipResolver } from './midiStore';
+import { clipScopeAllows, playingClipIdFor } from './midiClipScope';
 import { project, selectedLayer } from '../stores/layers';
 import { vjClipLauncher } from '../stores/vjClipLauncher';
 import { synthVisionStore } from '../stores/synthVision';
@@ -196,10 +197,13 @@ class MidiRouter {
     // Holds are released per input, so the input is part of the hold's id.
     const inputPrefix = from?.id ? `midi:${from.id}:` : 'midi:';
 
+    const clips = get(vjClipLauncher);
     for (const mapping of mappings) {
       // Channel filter
       if (mapping.channel !== -1 && mapping.channel !== channel) continue;
       if (!mappingHearsDevice(mapping, from?.name, controlNames)) continue;
+      // "This clip only": acts only while its clip plays on its row.
+      if (!clipScopeAllows(mapping, clips)) continue;
 
       const path = normalizeControlPath(mapping.path);
       const isClipTrigger = /^(vj|vj-b):\d+:trigger:\d+$/.test(path);
@@ -224,6 +228,7 @@ class MidiRouter {
             const at = performance.now();
             lastUpdateTime.set(mapping.path, at);
             if (at < (userInteractingPaths.get(mapping.path) || 0)) return;
+            if (!clipScopeAllows(mapping, get(vjClipLauncher))) return;
             this.dispatch(mapping.path, this.convertValue(value, mapping, type), mapping, inputId);
           }, wait));
           continue;
@@ -1329,3 +1334,5 @@ class MidiRouter {
 }
 
 export const midiRouter = new MidiRouter();
+
+setLearnClipResolver((path) => playingClipIdFor(normalizeControlPath(path), get(vjClipLauncher)));

@@ -1054,6 +1054,12 @@
   padding: 0 5px;
 }
 
+.ga-settings .mm-scope {
+  max-width: 220px;
+  flex-shrink: 1;
+  min-width: 0;
+}
+
 .ga-settings .mm-mode {
   font-size: var(--ga-text-meta);
   color: var(--ga-ink-2, #89857e);

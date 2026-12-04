@@ -88,6 +88,8 @@ function coerceMapping(raw: unknown, index: number, makeId: () => string, seenId
       ...(discrete ? { discreteValues: discrete } : {}),
       // The input it was learned on. Left out, it answers any input.
       ...(typeof r.device === 'string' && r.device ? { device: clip(r.device, MAX_CONTROLLER_LENGTH) } : {}),
+      // "This clip only": the clip it acts on.
+      ...(typeof r.clipId === 'string' && r.clipId ? { clipId: clip(r.clipId, 128) } : {}),
     },
   };
 }
@@ -153,16 +155,17 @@ export function serializeMappingFile(mappings: MidiMapping[], controller?: strin
 }
 
 /**
- * Merge: incoming rows replace existing rows on the same path (one control
- * per path, same rule as MIDI learn); everything else the user mapped is kept.
+ * Merge: incoming rows replace existing rows on the same path and clip (one
+ * control per path per clip, same rule as MIDI learn); everything else the user mapped is kept.
  */
 export function mergeMappings(
   existing: MidiMapping[],
   incoming: MidiMapping[],
   makeId?: () => string,
 ): MidiMapping[] {
-  const paths = new Set(incoming.map(m => m.path));
-  const kept = existing.filter(m => !paths.has(m.path));
+  const slot = (m: MidiMapping) => `${m.path}\u0000${m.clipId ?? ''}`;
+  const paths = new Set(incoming.map(slot));
+  const kept = existing.filter(m => !paths.has(slot(m)));
   if (!makeId) return [...kept, ...incoming];
   // Loading the same file twice, or a file saved from this machine, brings ids
   // that rows on other paths may still hold. Ids must stay unique.

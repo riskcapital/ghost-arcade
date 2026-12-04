@@ -6,7 +6,7 @@ const harness = vi.hoisted(() => ({ selected: null as any, project: null as any,
 vi.mock('../stores/launchClock', () => ({ releaseTempoNudgeInputs: vi.fn(), setTempoNudgeInput: vi.fn(), resyncLaunchClock: vi.fn() }));
 vi.mock('./midiStore', async () => {
   const { writable } = await import('svelte/store');
-  return { midiStore: writable({ mappings: [] }) };
+  return { midiStore: writable({ mappings: [] }), setLearnClipResolver: () => {} };
 });
 vi.mock('../stores/layers', async () => {
   const { writable } = await import('svelte/store');

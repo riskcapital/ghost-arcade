@@ -16,6 +16,25 @@
   import { midiStore } from '../../../midi/midiStore';
   import { midiBackendInfo, setNativeMidiSetting } from '../../../midi/midiAccess';
   import { groupMappingsByControl, groupMatchesMessage, describeTarget, type MidiControlGroup } from '../../../midi/midiMappingView';
+  import { vjClipLauncher } from '../../../stores/vjClipLauncher';
+  import { clipNameById, isClipSettingPath, playingClipIdFor } from '../../../midi/midiClipScope';
+  import { normalizeControlPath } from '../../../control/controlPaths';
+  import type { MidiMapping } from '../../../midi/midiTypes';
+
+  /** The "Controls" choices for a clip-setting mapping: whichever clip plays,
+   *  or one clip only (the one it is tied to, or the one playing now). */
+  function clipChoices(m: MidiMapping): { value: string; label: string }[] {
+    const out = [{ value: '', label: 'Whichever clip plays' }];
+    if (m.clipId) {
+      const name = clipNameById($vjClipLauncher, m.clipId);
+      out.push({ value: m.clipId, label: name ? `Only “${name}”` : 'Only a removed clip' });
+    }
+    const playing = playingClipIdFor(normalizeControlPath(m.path), $vjClipLauncher);
+    if (playing && playing !== m.clipId) {
+      out.push({ value: playing, label: `Only “${clipNameById($vjClipLauncher, playing) ?? 'Clip'}” (playing now)` });
+    }
+    return out;
+  }
 
   const midiDevices = $derived($midiStore.devices.filter((d: { state?: string }) => d.state === 'connected'));
   const midiEditMode = $derived($midiStore.editMode);
@@ -82,6 +101,11 @@
         onclick={() => midiStore.setIdentifyMode(!$midiStore.identifyMode)}
       >{$midiStore.identifyMode ? 'Stop finding' : 'Find a control'}</button>
     </SettingsRow>
+    <SettingsRow title="Learn clip settings to this clip only" anchor="midi-learn-clip"
+      hintText="On: a knob learned on a clip setting (a shader's speed, say) only moves it while that clip plays, so each clip can have its own knobs. Off: it controls whichever clip plays on that layer.">
+      <SettingsToggle ariaLabel="Learn clip settings to this clip only" checked={$midiStore.learnToClip}
+        onchange={(on) => midiStore.setLearnToClip(on)} />
+    </SettingsRow>
     {#if $midiStore.identifyMode}
       <div class="mm-identify">
         <span class="mm-identify-pulse"></span>
@@ -133,6 +157,12 @@
                     <span class="mm-orphan" title="This effect is not in the project that is open. The mapping still holds the control.">not in this project</span>
                   {/if}
                 </span>
+                {#if isClipSettingPath(normalizeControlPath(m.path))}
+                  <select class="mm-scope" aria-label="Which clip this mapping controls" value={m.clipId ?? ''}
+                    onchange={(e) => midiStore.setMappingClip(m.id, e.currentTarget.value || null)}>
+                    {#each clipChoices(m) as choice (choice.value)}<option value={choice.value}>{choice.label}</option>{/each}
+                  </select>
+                {/if}
                 <span class="mm-mode">{m.mode}</span>
                 <button class="mm-del" onclick={() => midiStore.removeMappingById(m.id)} title="Remove this mapping" aria-label="Remove this mapping">×</button>
               </div>

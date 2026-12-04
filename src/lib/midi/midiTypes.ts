@@ -47,6 +47,10 @@ export interface MidiMapping {
   /** The input it was learned on, by name (ids change between sessions).
    *  It answers only that input while it is plugged in. Absent: any input. */
   device?: string;
+  /** "This clip only": a clip-setting mapping (vj:<row>:shader:… and the
+   *  like) acts only while this clip plays on its row. Absent: it controls
+   *  whichever clip is playing there. See midiClipScope.ts. */
+  clipId?: string;
 }
 
 /**
@@ -95,6 +99,8 @@ export interface MidiStoreState {
   selectedClockInputId: string | null; // Optional separate input for MIDI clock; null = selectedDeviceId
   selectedOutputId: string | null;  // Currently selected output device for clock send
   mappings: MidiMapping[];     // All current mappings
+  /** MIDI Learn on a clip setting makes a "This clip only" mapping. */
+  learnToClip: boolean;
   editMode: boolean;           // Is MIDI edit/overlay mode active
   /** Settings > MIDI is waiting for a control to be pressed so it can
    *  show what that control is bound to. Routing is suppressed while it

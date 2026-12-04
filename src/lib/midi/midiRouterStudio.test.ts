@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../stores/launchClock', () => ({ releaseTempoNudgeInputs: vi.fn(), setTempoNudgeInput: vi.fn(), resyncLaunchClock: vi.fn() }));
 vi.mock('./midiStore', async () => {
   const { writable } = await import('svelte/store');
-  return { midiStore: writable({ mappings: [] }) };
+  return { midiStore: writable({ mappings: [] }), setLearnClipResolver: () => {} };
 });
 vi.mock('../stores/layers', async () => {
   const { writable } = await import('svelte/store');
