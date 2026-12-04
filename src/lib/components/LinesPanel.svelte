@@ -22,6 +22,8 @@
   import { createDefaultDrawAnimation, LINES_REVEAL_DEFAULTS, LINES_SHADER_DEFAULTS, type LinesShaderMapping, type LinesShaderAcross, type LinesShaderCombine } from '../lines/types';
   import { restartLinesAnimation } from '../lines/linesClock';
   import { nextLineZIndex } from '../lines/geometry';
+  import { layerSides, traceLayers, type TraceMode } from '../lines/linkedLines';
+  import { LINES_BORDER_MODE_LIST, type LinesBorderMode } from '../lines/types';
 
   // Dual-mode props: no props = mapping mode, with props = VJ mode
   export let content: LinesContent | undefined = undefined;
@@ -74,6 +76,34 @@
   // or the first when editing all lines with none selected.
   $: animEl = selectedEl ?? (drawScope === 'all' ? elements[0] ?? null : null);
   $: revealMode = (lc?.revealMode ?? 'off') as LinesRevealMode;
+  // ── Trace mapped layers ──
+  let traceMode: TraceMode = 'edges';
+  let traceFollow = true;
+  let tracePicked: string[] = [];
+  $: traceable = content ? [] : $layers.filter((l) => l.id !== layerId && l.type !== 'lines' && l.type !== 'group' && l.type !== 'mask' && !!layerSides(l));
+  $: tracePicked = tracePicked.filter((id) => traceable.some((l) => l.id === id));
+  function toggleTrace(id: string) {
+    tracePicked = tracePicked.includes(id) ? tracePicked.filter((x) => x !== id) : [...tracePicked, id];
+  }
+  function addTraced() {
+    if (!lc) return;
+    const picked = traceable.filter((l) => tracePicked.includes(l.id));
+    const traced = traceLayers(picked, traceMode, layer?.corners, traceFollow);
+    if (!traced.length) return;
+    let z = nextLineZIndex(elements);
+    for (const el of traced) el.zIndex = z++;
+    updateContent({ elements: [...elements, ...traced], selectedElementId: traced[0].id });
+    tracePicked = [];
+  }
+  $: linkedLayerName = selectedEl?.link ? ($layers.find((l) => l.id === selectedEl!.link!.layerId)?.name ?? null) : null;
+  // ── Border ──
+  $: borderMode = (lc?.borderMode ?? 'off') as LinesBorderMode;
+  const BORDER_LABELS: Record<LinesBorderMode, { label: string; title: string }> = {
+    off: { label: 'Off', title: 'Every edge lit' },
+    blink: { label: 'Blink', title: 'All edges on, then all off, on the beat' },
+    half: { label: 'Half', title: 'Every other edge lit, swapping on the beat' },
+    quarter: { label: 'Quarter', title: 'Every fourth edge lit, stepping round on the beat' },
+  };
   // ── Order and the step sequencer ──
   $: lineOrder = (lc?.sequenceOrder ?? 'drawn') as LinesOrder;
   $: seq = normalizeLinesSequence(lc?.sequence);
@@ -510,6 +540,42 @@
 
         {#if toolMode === 'select'}
           <div class="drawing-hint">Click elements on canvas to select. Use Freehand or Point-click to draw new lines.</div>
+        {/if}
+
+        {#if selectedEl?.link}
+          <div class="sec-label">Traced line</div>
+          <div class="control-row">
+            <span class="control-label">Follows</span>
+            <span class="link-name">{linkedLayerName ?? 'a deleted layer'}{selectedEl.link.edge === 'outline' ? ', outline' : `, edge ${Number(selectedEl.link.edge) + 1}`}</span>
+            <button class="mini-btn" title="Stop following the layer; the line keeps its place and its points can be edited"
+              onclick={() => updateSelectedElement({ link: undefined })}>Unlink</button>
+          </div>
+        {/if}
+
+        {#if !content}
+          <div class="sec-label">Trace mapped layers</div>
+          {#if traceable.length === 0}
+            <div class="drawing-hint">Map a layer first: its edges can then be traced into lines here.</div>
+          {:else}
+            <div class="trace-list">
+              {#each traceable as l (l.id)}
+                <label class="trace-item"><input type="checkbox" checked={tracePicked.includes(l.id)} onchange={() => toggleTrace(l.id)} /> {l.name}</label>
+              {/each}
+            </div>
+            <div class="control-row">
+              <span class="control-label">Make</span>
+              <div class="seg">
+                <button class:on={traceMode === 'edges'} title="One line for each side, so they can draw on one after another" onclick={() => (traceMode = 'edges')}>A line per edge</button>
+                <button class:on={traceMode === 'outline'} title="One closed line round each layer" onclick={() => (traceMode = 'outline')}>One outline</button>
+              </div>
+            </div>
+            <div class="check-row">
+              <label title="When the layer is re-pinned, its lines move with it"><input type="checkbox" bind:checked={traceFollow} /> Follow the layers</label>
+            </div>
+            <button class="trace-btn" disabled={tracePicked.length === 0} onclick={addTraced}>
+              Add {tracePicked.length > 1 ? `lines for ${tracePicked.length} layers` : 'lines'}
+            </button>
+          {/if}
         {/if}
 
       <!-- ============ TAB 2: STROKE EFFECTS ============ -->
@@ -1166,6 +1232,33 @@
         {/if}
 
         {#if elements.length > 0}
+          <div class="sec-label">Border (all lines)</div>
+          <div class="control-row">
+            <span class="control-label">Mode</span>
+            <div class="seg">
+              {#each LINES_BORDER_MODE_LIST as m}
+                <button class:on={borderMode === m} title={BORDER_LABELS[m].title} onclick={() => updateContent({ borderMode: m })}>{BORDER_LABELS[m].label}</button>
+              {/each}
+            </div>
+          </div>
+          {#if borderMode !== 'off'}
+            <div class="control-row">
+              <span class="control-label">Every</span>
+              <select value={lc?.borderRate ?? '1/4'}
+                onchange={(e) => updateContent({ borderRate: (e.target as HTMLSelectElement).value as LinesStepDivision })}>
+                {#each LINES_STEP_DIVISIONS as d}<option value={d}>{d}</option>{/each}
+              </select>
+            </div>
+            <div class="slider-col">
+              <div class="sc">
+                <label>Unlit brightness <b>{Math.round((lc?.borderDim ?? 0) * 100)}%</b></label>
+                <input type="range" min="0" max="1" step="0.05" value={lc?.borderDim ?? 0}
+                  oninput={(e) => updateContent({ borderDim: parseFloat((e.target as HTMLInputElement).value) })} />
+              </div>
+            </div>
+            <div class="drawing-hint">Edges are the stretches between the points you placed; Half and Quarter count them through every line, in drawn order.</div>
+          {/if}
+
           <div class="sec-label">Light Up (all lines)</div>
           <div class="control-row">
             <span class="control-label">Mode</span>
@@ -1782,4 +1875,10 @@
   .style-card:hover { border-color: rgba(255,255,255,0.28); }
   .style-card.on { border-color: rgba(120,160,255,0.9); background: rgba(99,140,255,0.16); }
   .style-card.on span { opacity: 1; }
+  .trace-list { display: flex; flex-direction: column; gap: 2px; max-height: 140px; overflow-y: auto; margin: 4px 0 6px; padding: 4px 6px; border: 1px solid rgba(255,255,255,0.08); border-radius: 4px; }
+  .trace-item { display: flex; align-items: center; gap: 6px; font-size: 11px; cursor: pointer; }
+  .trace-btn { width: 100%; margin-top: 6px; padding: 6px; font-size: 11px; border-radius: 4px; border: 1px solid var(--ga-selection-line); background: var(--ga-selection-line); color: #fff; cursor: pointer; }
+  .trace-btn:disabled { opacity: 0.4; cursor: default; }
+  .link-name { flex: 1; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mini-btn { font-size: 10px; padding: 2px 8px; border-radius: 3px; border: 1px solid rgba(255,255,255,0.15); background: transparent; color: inherit; cursor: pointer; }
 </style>

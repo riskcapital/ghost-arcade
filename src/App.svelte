@@ -335,6 +335,8 @@
   }
   // An add-on licence near its offline limit says so once, after the launch settles.
   onMount(() => { const t = setTimeout(() => warnIfOffline(), 4000); return () => clearTimeout(t); });
+  // Lines traced from mapped layers follow those layers when they are re-pinned.
+  onMount(() => startLinkedLinesSync(project));
   onMount(()=>{
     const open=(event:Event)=>openInteractiveStudio((event as CustomEvent).detail?.layerId);
     window.addEventListener('open-interactive-studio',open);
@@ -601,6 +603,7 @@
   import { compositions, resetProjectOwnedStores } from './lib/stores/layers';
   import { EDGE_LOOKS } from './lib/looks/edgeLookCatalog';
   import { automatedRecalls, project, selectedLayer, selectedLayerIds, selectedLinesLayer, selectedLineElement, selectedLightPaintingLayer, selectedAdvLightPaintingLayer, selectedTextLayer, selectedSVGLayer, selectedMediaLayer, selectedSplatLayer, selectedModel3DLayer, selectedPixelFXLayer, selectedGPULayer, selectedGroupLayer, setHistoryCallback, flushPendingHistorySnapshot, isProjectFileData } from './lib/stores/layers';
+  import { startLinkedLinesSync } from './lib/lines/linkedLines';
   import { keyframeTimeline, keyframeTrayOpen } from './lib/stores/keyframeTimeline';
   import ChaseOrderBadges from './lib/components/ChaseOrderBadges.svelte';
   import WhereStageHighlight from './lib/components/show/timeline/WhereStageHighlight.svelte';

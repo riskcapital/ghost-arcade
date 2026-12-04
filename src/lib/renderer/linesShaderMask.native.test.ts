@@ -228,9 +228,9 @@ describe('Lines Shader Mask', () => {
         { type: 'precompile_shader', shader_id: PROBE_SHADER_ID, stage: 'compute', entry: 'cs_probe', source: PROBE_WGSL },
       ] }, 15000);
       const sourceId = 'lines-trail-test';
-      const render = async (content: LinesContent, time = 1): Promise<Uint8Array> => {
+      const render = async (content: LinesContent, time = 1, beat = 0): Promise<Uint8Array> => {
         frame += 1;
-        const graph = buildLinesNativeComputeGraph({ sourceId, content, width: W, height: H, time, frameDelta: 1 / 60, frameIndex: frame });
+        const graph = buildLinesNativeComputeGraph({ sourceId, content, width: W, height: H, time, beat, frameDelta: 1 / 60, frameIndex: frame });
         await rpc.send('compute_graph', graph.config as Record<string, unknown>, 15000);
         const pixels = W * H;
         const out = 'lines-trail-test:probe';
@@ -310,6 +310,23 @@ describe('Lines Shader Mask', () => {
       const back = await yoAt(5);
       expect(share(back, 0, 20), `yoyo returns from the end ${back.join('')}`).toBeLessThan(0.1);
       expect(share(back, 40, 60), `yoyo returns from the end ${back.join('')}`).toBeGreaterThan(0.9);
+      // Border on a closed square (edges: top, right, bottom, left).
+      const sq = createLineElement({ ...createDefaultPointClickLine([{ x: 0.2, y: 0.8 }, { x: 0.8, y: 0.8 }, { x: 0.8, y: 0.2 }, { x: 0.2, y: 0.2 }]), closed: true, cornerStyle: 'sharp' });
+      sq.id = 'sq';
+      sq.blendMode = 'normal';
+      sq.stroke = { type: 'solid', color: [1, 1, 1, 1], width: 12, cap: 'butt', join: 'miter' };
+      const lit = async (mode: 'half' | 'quarter' | 'blink', beat: number) => {
+        const px = await render({ ...createDefaultLinesContent(), elements: [sq], borderMode: mode, borderRate: '1/4' }, 1, beat);
+        // Readback rows run top-down: top edge at row 0.2.
+        return [at(px, 0.5, 0.2)[3], at(px, 0.8, 0.5)[3], at(px, 0.5, 0.8)[3], at(px, 0.2, 0.5)[3]].map((a) => (a > 128 ? 1 : 0)).join('');
+      };
+      expect(await lit('half', 0.5)).toBe('1010');
+      expect(await lit('half', 1.5)).toBe('0101');
+      expect(await lit('quarter', 0.5)).toBe('1000');
+      expect(await lit('quarter', 1.5)).toBe('0100');
+      expect(await lit('quarter', 3.5)).toBe('0001');
+      expect(await lit('blink', 0.5)).toBe('1111');
+      expect(await lit('blink', 1.5)).toBe('0000');
       const home = await yoAt(7);
       expect(share(home, 0, 20), `yoyo shrinks home ${home.join('')}`).toBeGreaterThan(0.9);
       expect(share(home, 40, 60), `yoyo shrinks home ${home.join('')}`).toBeLessThan(0.1);

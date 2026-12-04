@@ -28,6 +28,12 @@ export interface PointClickLine {
   closed: boolean;
   cornerStyle: 'sharp' | 'rounded' | 'chamfer';
   cornerRadius?: number;
+  /**
+   * Which points are corners, for Border's edges (indices into `points`).
+   * Absent: every point is a corner. A line traced from a curved or mesh
+   * side has many points but one edge per side.
+   */
+  corners?: number[];
 }
 
 export type LineShape = FreehandLine | PointClickLine;
@@ -333,6 +339,12 @@ export interface LineElement {
   motionFx?: LineMotionFx;
   /** Group name, for sequencing lines together (empty = none). */
   group?: string;
+  /**
+   * Traced from a mapped layer and following it: the line is rebuilt from
+   * that layer's outline whenever the layer is re-pinned. `edge` is one side
+   * (0 = from its first corner), or 'outline' for the whole closed outline.
+   */
+  link?: { layerId: string; edge: number | 'outline' };
   /** Effects on this line, one of each kind at most. */
   effects?: LineEffect[];
 }
@@ -395,7 +407,18 @@ export interface LinesContent {
   revealWidth?: number;          // share of lines lit at once 0.05-1
   revealFade?: number;           // softness of the fade in and out 0-1
   revealFloor?: number;          // how bright an unlit line stays 0-1
+  // Border: lights the edges in a pattern on the beat (edges are the
+  // stretches between the points you placed). Blink: all on, all off.
+  // Half: every other edge, swapping. Quarter: every fourth edge, stepping
+  // round.
+  borderMode?: LinesBorderMode;
+  borderRate?: import('./sequence').LinesStepDivision;
+  /** How bright an unlit edge stays 0-1. */
+  borderDim?: number;
 }
+
+export type LinesBorderMode = 'off' | 'blink' | 'half' | 'quarter';
+export const LINES_BORDER_MODE_LIST: readonly LinesBorderMode[] = ['off', 'blink', 'half', 'quarter'];
 
 /** Starting values for the newer styles (also their panel slider ranges). */
 export const LINE_STYLE2: Record<string, { label: string; defaults: Record<string, number>; params: { key: string; label: string; min: number; max: number; step: number }[] }> = {
