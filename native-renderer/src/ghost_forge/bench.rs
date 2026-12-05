@@ -7,6 +7,7 @@
 //!   the BLAS: wgpu 30's Metal path has no barrier between them);
 //! - a compute BVH tracer (CPU-built BVH in a storage buffer);
 //! - an SDF raymarcher (smooth-union blobs over a rippled plane).
+//!
 //! Coherent rays (camera primaries) and incoherent ones (random
 //! hemisphere bounces off the first hit) are timed separately.
 

@@ -16,6 +16,7 @@
 pub(crate) mod camera;
 pub(crate) mod gbuffer;
 pub(crate) mod optics;
+pub(crate) mod pathtrace;
 pub(crate) mod volumetrics;
 
 #[cfg(test)]
@@ -298,6 +299,20 @@ impl FrameUniforms {
             optics: [o.bloom, o.streak, o.dispersion, o.exposure],
             optics2: [o.shutter, o.vignette, o.dither, o.max_coc],
         }
+    }
+}
+
+impl FrameUniforms {
+    /// Only what the optics read (lens, size, optics settings): for producers
+    /// other than the raster G-buffer (the path tracer).
+    pub(crate) fn for_optics(camera: &Camera, optics: &OpticsSettings, width: u32, height: u32) -> Self {
+        let mut uniforms: Self = bytemuck::Zeroable::zeroed();
+        uniforms.cam_pos = [camera.position[0], camera.position[1], camera.position[2], camera.near];
+        uniforms.cam_params = [camera.far, width as f32, height as f32, 0.0];
+        uniforms.lens = [camera.focus_distance, camera.focal_length_mm / 1000.0, camera.f_stop, camera.sensor_width_mm / 1000.0];
+        uniforms.optics = [optics.bloom, optics.streak, optics.dispersion, optics.exposure];
+        uniforms.optics2 = [optics.shutter, optics.vignette, optics.dither, optics.max_coc];
+        uniforms
     }
 }
 

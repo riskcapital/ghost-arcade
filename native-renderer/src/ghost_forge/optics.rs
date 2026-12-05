@@ -313,6 +313,11 @@ impl Optics {
         &self.scene_a.1
     }
 
+    /// The same texture, for a copy from another producer (the path tracer).
+    pub(crate) fn scene_texture(&self) -> &wgpu::Texture {
+        &self.scene_a.0
+    }
+
     pub(crate) fn encode(
         &self,
         device: &wgpu::Device,
