@@ -242,7 +242,7 @@ pub(crate) const INDIRECT_DRAW_INDEXED_BYTES: u64 = 20;
 /// Whether `bytes` of arguments at `offset` fit a buffer of `byte_length`
 /// (offsets must be 4-byte aligned).
 pub(crate) fn indirect_args_fit(offset: u64, bytes: u64, byte_length: u64) -> bool {
-    offset % 4 == 0 && offset.saturating_add(bytes) <= byte_length
+    offset.is_multiple_of(4) && offset.saturating_add(bytes) <= byte_length
 }
 
 /// An index buffer a render draws with (`draw_indexed` /
@@ -596,19 +596,6 @@ impl NativeComputeGraphTextureSpec {
             dimension: NativeComputeGraphTextureDimension::D2,
             depth: 1,
             storage: false,
-        }
-    }
-
-    pub(crate) fn new_volume(id: String, size: [u32; 3], format: NativeGraphTextureFormat) -> Self {
-        Self {
-            id,
-            width: size[0],
-            height: size[1],
-            format,
-            mips: false,
-            dimension: NativeComputeGraphTextureDimension::D3,
-            depth: size[2],
-            storage: true,
         }
     }
 

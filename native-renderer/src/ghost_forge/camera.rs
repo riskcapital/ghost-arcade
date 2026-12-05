@@ -190,10 +190,10 @@ mod tests {
         let camera = Camera::default();
         let m = camera.view_projection(16.0 / 9.0);
         let product = mul(&m, &inverse(&m));
-        for column in 0..4 {
-            for row in 0..4 {
+        for (column, values) in product.iter().enumerate() {
+            for (row, value) in values.iter().enumerate() {
                 let expected = if column == row { 1.0 } else { 0.0 };
-                assert!((product[column][row] - expected).abs() < 1e-4);
+                assert!((value - expected).abs() < 1e-4);
             }
         }
     }
@@ -207,7 +207,9 @@ mod tests {
         let far = camera.coc_pixels(1000.0, 1920.0);
         assert!(far > 10.0 && far < 40.0, "{far}");
         let vp = camera.view_projection(1.0);
-        let at_near = transform_point(&vp, [0.0, 1.6, 6.0 - camera.near]);
+        let forward = normalize(sub(camera.target, camera.position));
+        let near_point = std::array::from_fn(|i| camera.position[i] + forward[i] * camera.near);
+        let at_near = transform_point(&vp, near_point);
         assert!((at_near[2] / at_near[3]).abs() < 1e-3);
     }
 }

@@ -66,7 +66,7 @@ pub(crate) fn spec_bytes(spec: &NativeComputeGraphTextureSpec) -> u64 {
 /// The usages a graph texture is made with. Volumes are written from compute
 /// and sampled; 2D textures are drawn into, and storage ones written too.
 pub(crate) fn texture_usage(spec: &NativeComputeGraphTextureSpec) -> wgpu::TextureUsages {
-    let mut usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC;
+    let mut usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST;
     if !spec.is_volume() {
         usage |= wgpu::TextureUsages::RENDER_ATTACHMENT;
     }
@@ -429,6 +429,7 @@ impl GraphTexturePool {
     }
 
     /// The raw texture (copies, readbacks).
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn texture(&self, id: &str) -> Option<&wgpu::Texture> {
         self.get(id).map(|texture| &texture._texture)
     }
@@ -501,6 +502,8 @@ impl GraphTexturePool {
 
     /// Write `texels` (RGBA f32 each) into one row of the data texture,
     /// starting at column 0. Longer rows are cut at the texture width.
+    /// The DataHub stream's entry point (Wave 5); tested, not yet called.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn write_data_row(
         &mut self,
         device: &wgpu::Device,

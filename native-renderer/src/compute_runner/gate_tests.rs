@@ -233,6 +233,18 @@ fn indirect_volume_fill_and_half_million_instance_indirect_draws() {
     // More than one instance per pixel at some spots, from both draws.
     assert!(peak > 0.005, "peak {peak}");
 
+    // The shared data texture takes a dataset row and reads it back.
+    let row: Vec<[f32; 4]> = (0..300).map(|i| [i as f32, -1.5, 1e6, 0.25]).collect();
+    pool.write_data_row(device, &gpu.queue, 7, &row).unwrap();
+    let data = read_texture(&gpu, pool.texture(crate::graph_textures::DATA_TEXTURE_ID).unwrap(), 16);
+    let texel = |x: usize, y: usize| -> [f32; 4] {
+        let i = (y * crate::graph_textures::DATA_TEXTURE_WIDTH as usize + x) * 16;
+        bytemuck::pod_read_unaligned(&data[i..i + 16])
+    };
+    assert_eq!(texel(299, 7), [299.0, -1.5, 1e6, 0.25]);
+    assert_eq!(texel(300, 7), [0.0; 4]);
+    assert!(pool.write_data_row(device, &gpu.queue, 256, &row).is_err());
+
     let _ = device.poll(wgpu::PollType::wait_indefinitely());
     let scoped = pollster::block_on(scope.pop());
     assert!(scoped.is_none(), "validation error: {scoped:?}");
