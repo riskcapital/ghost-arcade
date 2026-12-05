@@ -2735,7 +2735,10 @@ class NativeRendererBroker {
       this.cleanupTempFrameDir();
       return;
     }
-    try { this.child.kill('SIGTERM'); } catch {}
+    const pid = this.child.pid;
+    let sent = false;
+    try { sent = this.child.kill('SIGTERM'); } catch {}
+    console.log(`[NativeRenderer] stopping the core (pid ${pid}): SIGTERM ${sent ? 'sent' : 'not delivered'}`);
     this.child = null;
     this.rejectPending(new Error('Native render core stopped'));
     this.cleanupTempFrameDir();

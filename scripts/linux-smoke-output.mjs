@@ -95,6 +95,13 @@ function dumpStuckQuit(t, before) {
   const parts = [
     `main process ${main}, state ${t.procState(main)}`,
     run('ps', ['-o', 'pid,ppid,stat,wchan:32,etime,args', '-p', pids]),
+    '--- signal masks (hex; SigPnd/ShdPnd = pending, SigBlk = blocked, SigIgn = ignored, SigCgt = caught; SIGTERM is bit 15)',
+    ...[main, ...before.map((p) => p.pid)].map((pid) => {
+      let status = '';
+      try { status = fs.readFileSync(`/proc/${pid}/status`, 'utf8'); } catch { return `${pid}: gone`; }
+      const field = (name) => status.match(new RegExp(`^${name}:\\s*(\\S+)`, 'm'))?.[1] ?? '?';
+      return `${pid} ${field('Name')} state=${field('State')} SigPnd=${field('SigPnd')} ShdPnd=${field('ShdPnd')} SigBlk=${field('SigBlk')} SigIgn=${field('SigIgn')} SigCgt=${field('SigCgt')}`;
+    }),
     '--- main process threads (state, wait channel)',
     run('ps', ['-L', '-o', 'tid,stat,wchan:32,comm', '-p', String(main)]),
     '--- gdb: every thread of the main process',
