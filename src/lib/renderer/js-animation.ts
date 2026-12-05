@@ -20,6 +20,8 @@ import {
   loadPageLibraries,
   newNonce,
   NO_LIBRARIES,
+  pageAddress,
+  type PageAddress,
   pageRuntimeScript,
   postToFrame,
   THREE_CORE_SPECIFIER,
@@ -314,7 +316,7 @@ export function createJSAnimationContext(
   let page: IframePage | null = null;
   let runningHtml = jsAnimation.htmlCode;
   let nonce = '';
-  let blobUrl = '';
+  let address: PageAddress | null = null;
   let loaded = false;
   let errors = new PageErrors();
   let params: Record<string, ParamValue> = { ...(jsAnimation.paramValues ?? {}) };
@@ -384,7 +386,7 @@ export function createJSAnimationContext(
     loaded = false;
     errors = new PageErrors();
     params = { ...(next.paramValues ?? {}), ...params };
-    void loadPageLibraries().then((libraries) => {
+    void loadPageLibraries().then(async (libraries) => {
       if (disposed || serial !== startSerial) return;
       nonce = newNonce();
       try {
@@ -394,10 +396,12 @@ export function createJSAnimationContext(
         errors.add({ type: 'error', message: err instanceof Error ? err.message : String(err), line: null });
         return;
       }
-      const previousUrl = blobUrl;
-      blobUrl = URL.createObjectURL(new Blob([page.html], { type: 'text/html' }));
-      iframe.src = blobUrl;
-      if (previousUrl) URL.revokeObjectURL(previousUrl);
+      const nextAddress = await pageAddress(page.html);
+      if (disposed || serial !== startSerial) { nextAddress.release(); return; }
+      const previousAddress = address;
+      address = nextAddress;
+      iframe.src = nextAddress.url;
+      previousAddress?.release();
     });
   };
 
@@ -441,7 +445,8 @@ export function createJSAnimationContext(
     stopListening();
     texture.dispose();
     iframe.remove();
-    if (blobUrl) URL.revokeObjectURL(blobUrl);
+    address?.release();
+    address = null;
     if (jsAnimationCache.get(id) === context) jsAnimationCache.delete(id);
   };
 
@@ -571,7 +576,7 @@ async function playBriefly<T>(
   const nonce = newNonce();
   const built = iframePage(asSource(page), { libraries, nonce, muted: true, heartbeat: options.heartbeat });
   const iframe = createSandboxedFrame(options.width, options.height);
-  const url = URL.createObjectURL(new Blob([built.html], { type: 'text/html' }));
+  const { url, release } = await pageAddress(built.html);
   const listeners: Array<(data: PageMessage) => void> = [];
   const stop = listenToFrame(iframe, (data) => {
     if (data.ghost !== nonce) return;
@@ -589,7 +594,7 @@ async function playBriefly<T>(
   } finally {
     stop();
     iframe.remove();
-    URL.revokeObjectURL(url);
+    release();
   }
 }
 

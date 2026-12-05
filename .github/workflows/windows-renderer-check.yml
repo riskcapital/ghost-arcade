@@ -96,16 +96,42 @@ jobs:
         run: node scripts/native-core-start-check.mjs
       - name: Test the import check
         run: npx vitest run src/lib/renderer/windowsCoreImports.test.ts src/lib/renderer/nativeCoreExit.test.ts
+  native-changed:
+    # Whether a pull request touches the render core: raster-compare runs
+    # for those (and when started by hand), not for every PR this workflow
+    # takes.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      native: ${{ steps.files.outputs.native }}
+    steps:
+      - id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" --paginate --jq '.[].filename' | grep -q '^native-renderer/'; then
+            echo native=true >> "$GITHUB_OUTPUT"
+          else
+            echo native=false >> "$GITHUB_OUTPUT"
+          fi
+
   raster-compare:
     # The compositor scene set drawn by the raster and the legacy compositor,
     # compared pixel for pixel (within one 8-bit step). The hosted runner has
     # no GPU: the core falls back to the D3D12 software adapter (WARP,
     # "Microsoft Basic Render Driver"), where so far not even the legacy
-    # compositor's first frame retires (the first step reports it), so this
-    # job only runs when started by hand (for a runner with a real GPU).
+    # compositor's first frame retires (the first step reports it), so its
+    # steps report rather than fail. Runs on pull requests that touch
+    # native-renderer/ and when started by hand (for a runner with a real GPU).
     # Without float32 blending the raster compositor is not made and the
     # trace says so.
-    if: github.event_name == 'workflow_dispatch'
+    needs: native-changed
+    if: >-
+      always() && (github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'pull_request' && needs.native-changed.outputs.native == 'true'))
     runs-on: windows-2022
     timeout-minutes: 90
     env:
