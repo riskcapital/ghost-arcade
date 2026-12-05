@@ -1066,7 +1066,9 @@
                   step="0.01"
                   value={$selectedSVGContent.noiseContrast ?? 0.5}
                   oninput={(e) => updateParam('noiseContrast', parseFloat((e.target as HTMLInputElement).value))}
+                  {...svgMidi('noiseContrast')}
                 />
+                {@render svgModButton('noiseContrast')}
                 <input class="value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={($selectedSVGContent.noiseContrast ?? 0.5).toFixed(2)} />
               </div>
             {/if}
@@ -1298,7 +1300,9 @@
                       step="0.05"
                       value={$selectedSVGContent.energySize}
                       oninput={(e) => updateParam('energySize', parseFloat((e.target as HTMLInputElement).value))}
+                      {...svgMidi('energySize')}
                     />
+                    {@render svgModButton('energySize')}
                     <input class="mini-value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={$selectedSVGContent.energySize?.toFixed(2)} />
                   </div>
                 </div>
@@ -1399,7 +1403,9 @@
                       step="0.05"
                       value={$selectedSVGContent.glowSize}
                       oninput={(e) => updateParam('glowSize', parseFloat((e.target as HTMLInputElement).value))}
+                      {...svgMidi('glowSize')}
                     />
+                    {@render svgModButton('glowSize')}
                     <input class="mini-value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={$selectedSVGContent.glowSize?.toFixed(2)} />
                   </div>
                   <div class="mini-param">
@@ -1411,7 +1417,9 @@
                       step="0.01"
                       value={$selectedSVGContent.glowIntensity}
                       oninput={(e) => updateParam('glowIntensity', parseFloat((e.target as HTMLInputElement).value))}
+                      {...svgMidi('glowIntensity')}
                     />
+                    {@render svgModButton('glowIntensity')}
                     <input class="mini-value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={$selectedSVGContent.glowIntensity?.toFixed(2)} />
                   </div>
                 </div>
@@ -1451,7 +1459,9 @@
                       step="0.05"
                       value={$selectedSVGContent.rippleSize}
                       oninput={(e) => updateParam('rippleSize', parseFloat((e.target as HTMLInputElement).value))}
+                      {...svgMidi('rippleSize')}
                     />
+                    {@render svgModButton('rippleSize')}
                     <input class="mini-value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={$selectedSVGContent.rippleSize?.toFixed(2)} />
                   </div>
                   <div class="mini-param">
@@ -1463,7 +1473,9 @@
                       step="0.01"
                       value={$selectedSVGContent.rippleOpacity}
                       oninput={(e) => updateParam('rippleOpacity', parseFloat((e.target as HTMLInputElement).value))}
+                      {...svgMidi('rippleOpacity')}
                     />
+                    {@render svgModButton('rippleOpacity')}
                     <input class="mini-value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={$selectedSVGContent.rippleOpacity?.toFixed(2)} />
                   </div>
                 </div>
