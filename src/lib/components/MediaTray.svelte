@@ -1211,6 +1211,24 @@
   // AI Generator state
   let showAIGenerator = false;
   let showVideoGenerator = false;
+
+  function toggleAIGenerator() {
+    showAIGenerator = !showAIGenerator;
+    if (showAIGenerator) { showVideoGenerator = false; showP5Import = false; }
+  }
+  function toggleVideoGenerator() {
+    showVideoGenerator = !showVideoGenerator;
+    if (showVideoGenerator) { showAIGenerator = false; showP5Import = false; }
+  }
+
+  // A short window (an interface size of 150% or more, or a bottom tray
+  // taking the room) gets a compact header: the AI buttons move up beside
+  // the title and the tabs drop their icon row.
+  const COMPACT_VIEWPORT_H = 800;
+  const COMPACT_TRAY_H = 420;
+  let viewportH = typeof window === 'undefined' ? 1000 : window.innerHeight;
+  let trayH = 0;
+  $: compactHeader = viewportH <= COMPACT_VIEWPORT_H || (trayH > 0 && trayH < COMPACT_TRAY_H);
   const FOLDER_TABS = ['videos', 'images', 'shaders'] as const;
   type FolderTab = (typeof FOLDER_TABS)[number];
 
@@ -4369,9 +4387,27 @@
 {/if}
 
 <!-- Slide-out tray -->
-<div data-help-page="custom-shaders" data-keep-layer-selection class="media-tray" class:open={isOpen || embedded} class:embedded>
+<svelte:window bind:innerHeight={viewportH} />
+<div data-help-page="custom-shaders" data-keep-layer-selection class="media-tray" class:open={isOpen || embedded} class:embedded
+  class:compact-header={compactHeader} bind:clientHeight={trayH}>
   <div class="tray-header">
     <h3>Media Library</h3>
+    {#if compactHeader}
+      <div class="tray-header-actions">
+        <button class="ai-generate-btn secondary-btn" class:active={showAIGenerator} aria-pressed={showAIGenerator} onclick={toggleAIGenerator}>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/>
+          </svg>
+          AI generate
+        </button>
+        <button class="ai-generate-btn secondary-btn" class:active={showVideoGenerator} aria-pressed={showVideoGenerator} onclick={toggleVideoGenerator}>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polygon points="5 3 19 12 5 21 5 3"/>
+          </svg>
+          AI video
+        </button>
+      </div>
+    {/if}
   </div>
 
   {#if midiEditMode}
@@ -4431,22 +4467,24 @@
     </div>
   </div>
 
-  <!-- AI Generator Buttons -->
+  <!-- AI Generator Buttons (in the header when it is compact) -->
+  {#if !compactHeader}
   <div class="ai-generator-section">
     <!-- Toggles: the open generator shows as pressed rather than renaming the button. -->
-    <button class="ai-generate-btn secondary-btn" class:active={showAIGenerator} aria-pressed={showAIGenerator} onclick={() => { showAIGenerator = !showAIGenerator; if (showAIGenerator) { showVideoGenerator = false; showP5Import = false; } }}>
+    <button class="ai-generate-btn secondary-btn" class:active={showAIGenerator} aria-pressed={showAIGenerator} onclick={toggleAIGenerator}>
       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
         <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/>
       </svg>
       AI generate
     </button>
-    <button class="ai-generate-btn secondary-btn" class:active={showVideoGenerator} aria-pressed={showVideoGenerator} onclick={() => { showVideoGenerator = !showVideoGenerator; if (showVideoGenerator) { showAIGenerator = false; showP5Import = false; } }}>
+    <button class="ai-generate-btn secondary-btn" class:active={showVideoGenerator} aria-pressed={showVideoGenerator} onclick={toggleVideoGenerator}>
       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
         <polygon points="5 3 19 12 5 21 5 3"/>
       </svg>
       AI video
     </button>
   </div>
+  {/if}
 
   {#if showAIGenerator}
     <div class="ai-generator-container">
@@ -6128,6 +6166,46 @@
     line-height: 1.2;
     color: var(--ga-ink-0, #eef0f4);
     letter-spacing: 0;
+  }
+
+  /* Compact header: title and AI buttons share one row, tabs are one line. */
+  .media-tray.compact-header .tray-header {
+    min-height: 30px;
+    gap: 8px;
+    padding: 0 8px 0 12px;
+  }
+  .media-tray.compact-header .tray-header h3 {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tray-header-actions {
+    display: flex;
+    flex: 0 0 auto;
+    gap: 4px;
+  }
+  .tray-header-actions .ai-generate-btn {
+    width: auto;
+    height: var(--ga-control-h-sm, 22px);
+    padding: 0 7px;
+    gap: 5px;
+    font-size: var(--ga-text-meta, 11px);
+  }
+  .tray-header-actions .ai-generate-btn.active {
+    background: var(--ga-selection-bg, #1f3170) !important;
+    border-color: var(--ga-selection-line, #5278ff) !important;
+    color: var(--ga-selection-ink, #e0e8ff) !important;
+  }
+  .media-tray.compact-header .tab {
+    flex-direction: row;
+    justify-content: center;
+    padding: 5px 2px 4px;
+  }
+  .media-tray.compact-header .tab-glyph:not(:has(.tab-live)),
+  .media-tray.compact-header .tab-glyph svg {
+    display: none;
   }
 
   .tabs {
