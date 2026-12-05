@@ -247,10 +247,40 @@ export const AUTO_SHOW_CATALOG: AutoShowContent[] = [
     tiers: ['drive', 'peak'], moods: ['mono'], texture: 'geometric', scale: ['span'],
     cost: 'low',
   },
+  // ── Glitch pack: each breaks a lit subject on its own beat clock ──
   {
-    id: 'glitch-blocks', kind: 'shader', ref: 'GlitchBlocks.fs',
-    tiers: ['peak'], moods: ['acid'], texture: 'glitch', scale: ['span'],
-    params: { intensity: 0.9 },
+    id: 'glx-datamosh', kind: 'shader', ref: 'GLX-Datamosh.fs',
+    tiers: ['drive', 'peak'], moods: ['acid', 'warm', 'cool', 'dark', 'mono'], texture: 'glitch', scale: ['span', 'piece'],
+    params: { colorMode: 0 },
+    variants: [{ mood: 'acid', params: { colorMode: 5 } }, { mood: 'warm', params: { colorMode: 1 } }, { mood: 'cool', params: { colorMode: 2 } }, { mood: 'dark', params: { colorMode: 3 } }, { mood: 'mono', params: { colorMode: 4 } }],
+    cost: 'mid',
+  },
+  {
+    id: 'glx-chroma-tear', kind: 'shader', ref: 'GLX-ChromaTear.fs',
+    tiers: ['groove', 'drive', 'peak'], moods: ['acid', 'warm', 'cool', 'dark', 'mono'], texture: 'glitch', scale: ['piece', 'span'],
+    params: { colorMode: 0 },
+    variants: [{ mood: 'acid', params: { colorMode: 5 } }, { mood: 'warm', params: { colorMode: 1 } }, { mood: 'cool', params: { colorMode: 2 } }, { mood: 'dark', params: { colorMode: 3 } }, { mood: 'mono', params: { colorMode: 4 } }],
+    cost: 'low',
+  },
+  {
+    id: 'glx-vhs-roll', kind: 'shader', ref: 'GLX-VHSRoll.fs',
+    tiers: ['groove', 'drive'], moods: ['acid', 'warm', 'cool', 'dark', 'mono'], texture: 'glitch', scale: ['piece', 'span'],
+    params: { colorMode: 0 },
+    variants: [{ mood: 'acid', params: { colorMode: 5 } }, { mood: 'warm', params: { colorMode: 1 } }, { mood: 'cool', params: { colorMode: 2 } }, { mood: 'dark', params: { colorMode: 3 } }, { mood: 'mono', params: { colorMode: 4 } }],
+    cost: 'mid',
+  },
+  {
+    id: 'glx-pixel-sort', kind: 'shader', ref: 'GLX-PixelSort.fs',
+    tiers: ['drive', 'peak'], moods: ['acid', 'warm', 'cool', 'dark', 'mono'], texture: 'glitch', scale: ['piece', 'span'],
+    params: { colorMode: 0 },
+    variants: [{ mood: 'acid', params: { colorMode: 5 } }, { mood: 'warm', params: { colorMode: 1 } }, { mood: 'cool', params: { colorMode: 2 } }, { mood: 'dark', params: { colorMode: 3 } }, { mood: 'mono', params: { colorMode: 4 } }],
+    cost: 'mid',
+  },
+  {
+    id: 'glx-dropout', kind: 'shader', ref: 'GLX-Dropout.fs',
+    tiers: ['drive', 'peak'], moods: ['acid', 'warm', 'cool', 'dark', 'mono'], texture: 'glitch', scale: ['span', 'piece'],
+    params: { colorMode: 0 },
+    variants: [{ mood: 'acid', params: { colorMode: 5 } }, { mood: 'warm', params: { colorMode: 1 } }, { mood: 'cool', params: { colorMode: 2 } }, { mood: 'dark', params: { colorMode: 3 } }, { mood: 'mono', params: { colorMode: 4 } }],
     cost: 'low',
   },
   {
