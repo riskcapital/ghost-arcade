@@ -47,8 +47,8 @@ export interface PluginParamDef {
  *  use only the `author` field. The rule: if any meaningful rendering
  *  work is done by external code, it MUST be credited here. */
 export interface PluginCredit {
-  engine: string;        // e.g. "Butterchurn"
-  authors?: string;      // e.g. "Jordan Berg · Milkdrop by Ryan Geiss"
+  engine: string;        // e.g. "@foobar404/wave"
+  authors?: string;      // e.g. "Curtis Hutten · Austin Michaud"
   url?: string;          // upstream project page
   license?: string;      // e.g. "MIT", "AGPL-3.0"
 }
@@ -162,84 +162,6 @@ registerPlugin({
     fluidGlow: 0.5,
     fluidColor: [0.2, 0.5, 1.0],
     fluidBgColor: [0.0, 0.0, 0.0],
-  },
-});
-
-registerPlugin({
-  id: 'milkdrop',
-  name: 'Milkdrop',
-  description: 'Auto-evolving Milkdrop 2 visualizer with beat-sync, preset browser, and stem routing',
-  category: 'Generators',
-  version: '1.0.0',
-  // Ghost Arcade only built the layer integration + panel UI + preset
-  // cycling around butterchurn. All rendering and equation evaluation
-  // is butterchurn's; the visual aesthetic is Ryan Geiss's Milkdrop.
-  author: 'Ghost Arcade (integration)',
-  poweredBy: {
-    engine: 'Butterchurn',
-    authors: 'Jordan Berg · Milkdrop engine by Ryan Geiss',
-    url: 'https://github.com/jberg/butterchurn',
-    license: 'MIT',
-  },
-  tier: 'free',
-  icon: '🌀',
-  previewCSS: 'linear-gradient(135deg, #06001a, #7c3aed 25%, #f43f5e 55%, #fb923c 80%, #06001a)',
-  effectType: 'milkdrop',
-  paramDefs: [
-    // Stem source + routing matrix live in a custom panel block in
-    // PluginLayerPanel — keeping them out of paramDefs because the generic
-    // slider/select renderer can't express a matrix. Everything else is
-    // plain params so the standard panel still renders them.
-    { name: 'Preset pack', param: 'milkdropPresetPack', type: 'select', default: 'full',
-      options: [
-        { value: 'minimal', label: 'Minimal' },
-        { value: 'full', label: 'Full' },
-        { value: 'extra', label: 'Extra' },
-        { value: 'extra2', label: 'Extra 2' },
-        { value: 'md1', label: 'MD1 (classic)' },
-      ]},
-    { name: 'Auto evolve', param: 'milkdropAutoEvolve', type: 'toggle', default: true },
-    { name: 'Evolve mode', param: 'milkdropEvolveMode', type: 'select', default: 1,
-      options: [
-        { value: 0, label: 'Timer' },
-        { value: 1, label: 'Beat-sync' },
-      ]},
-    { name: 'Evolve interval (s)', param: 'milkdropEvolveInterval', type: 'slider', min: 5, max: 120, step: 1, default: 22 },
-    { name: 'Evolve bars', param: 'milkdropEvolveBars', type: 'slider', min: 1, max: 32, step: 1, default: 8 },
-    { name: 'Preset blend (s)', param: 'milkdropBlendTime', type: 'slider', min: 0, max: 10, step: 0.1, default: 2.7 },
-    { name: 'Audio sensitivity', param: 'milkdropSensitivity', type: 'slider', min: 0.5, max: 4, step: 0.05, default: 1.5 },
-    { name: 'Bass trim', param: 'milkdropBassGain', type: 'slider', min: 0, max: 3, step: 0.05, default: 1.0 },
-    { name: 'Mid trim', param: 'milkdropMidGain', type: 'slider', min: 0, max: 3, step: 0.05, default: 1.0 },
-    { name: 'Treble trim', param: 'milkdropTrebGain', type: 'slider', min: 0, max: 3, step: 0.05, default: 1.0 },
-    { name: 'Hard cut on beat', param: 'milkdropHardCutEnabled', type: 'toggle', default: false },
-    { name: 'Hard cut sensitivity', param: 'milkdropHardCutThreshold', type: 'slider', min: 0.3, max: 1.5, step: 0.05, default: 0.8 },
-    { name: 'Warp mesh', param: 'milkdropMeshSize', type: 'slider', min: 32, max: 96, step: 4, default: 48 },
-    { name: 'Render scale', param: 'milkdropPixelRatio', type: 'slider', min: 0.5, max: 2, step: 0.1, default: 1.0 },
-  ],
-  defaultSourceParams: {
-    milkdropPresetPack: 'full',
-    milkdropPresetName: '',
-    milkdropBlendTime: 2.7,
-    milkdropAutoEvolve: true,
-    milkdropEvolveMode: 1,
-    milkdropEvolveInterval: 22,
-    milkdropEvolveBars: 8,
-    milkdropSensitivity: 1.5,
-    milkdropBassGain: 1.0,
-    milkdropMidGain: 1.0,
-    milkdropTrebGain: 1.0,
-    milkdropHardCutEnabled: false,
-    milkdropHardCutThreshold: 0.8,
-    milkdropMeshSize: 48,
-    milkdropPixelRatio: 1.0,
-    milkdropStemSourceId: '',
-    milkdropRoutingMatrix: {
-      full:   { bass: 1, mid: 1, treb: 1 },
-      drums:  { bass: 1, mid: 0, treb: 0.6 },
-      bass:   { bass: 1, mid: 0, treb: 0 },
-      vocals: { bass: 0, mid: 1, treb: 0.3 },
-      other:  { bass: 0, mid: 0.5, treb: 1 },
-    },
   },
 });
 

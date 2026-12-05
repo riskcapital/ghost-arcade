@@ -1,7 +1,7 @@
 <!--
   Hydra custom panel: sketch browser + transport + favorites + sketch
   source viewer. Rendered inside PluginLayerPanel when the selected
-  layer's effect is 'hydra'. D/R hotkeys mirror Milkdrop's pattern.
+  layer's effect is 'hydra'. D/R hotkeys step through sketches.
 -->
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';

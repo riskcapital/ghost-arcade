@@ -2321,3 +2321,55 @@ describe('Audio-reactive instrument layers', () => {
     expect(reopened.gpuLayerContent!.params).toMatchObject({ shape: 'polygon', sides: 6, zoom: 1.25, colorA: [255, 227, 160] });
   });
 });
+
+describe('Layers from a plugin this build no longer ships', () => {
+  it('open empty instead of failing the project, in every place a layer or clip is stored', async () => {
+    const { resetRetiredEffectWarning } = await import('../plugins/retiredEffects');
+    const { vjClipLauncherNow } = await import('./vjClipLauncher');
+    resetRetiredEffectWarning();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const retired = (id: string) => ({
+      id, name: `Old ${id}`, type: 'media', visible: true, opacity: 0.7,
+      corners: { topLeft: { x: 0.1, y: 0.9 }, topRight: { x: 0.9, y: 0.9 }, bottomRight: { x: 0.9, y: 0.1 }, bottomLeft: { x: 0.1, y: 0.1 } },
+      source: { id: `${id}-src`, type: 'effect', src: 'plugin://milkdrop', name: 'Milkdrop', effectSource: { effectType: 'milkdrop', milkdropPresetPack: 'full' } },
+    });
+    const image = (id: string) => ({ id, type: 'image', name: id, src: `/show/${id}.png` });
+    const retiredClip = { id: 'md-clip', type: 'effect', name: 'Milkdrop', src: 'milkdrop', effectSource: { effectType: 'milkdrop' } };
+    const payload = {
+      version: '2.2.0',
+      project: {
+        id: 'retired-plugin', name: 'Retired plugin', width: 1920, height: 1080,
+        layers: [retired('l-md'), { id: 'l-ok', name: 'Kept', type: 'media', source: null }],
+        vjMode: { compositions: [{ id: 'c1', name: 'Preset', layers: [retired('c-md')] }] },
+        stagePresets: [{ id: 'sp1', name: 'Stage', layers: [retired('s-md')] }],
+      },
+      vjClipLauncher: {
+        numLayers: 1, numColumns: 2, activeBlockId: 'main',
+        blocks: [{ id: 'main', name: 'Main', clipGrid: [[retiredClip, image('b')]] }],
+        layerStates: [{ opacity: 1, blendMode: 'normal', effects: [], activeColumn: 0, activeClip: retiredClip }],
+      },
+    };
+
+    expect(layers.project.importProject(JSON.parse(JSON.stringify(payload)) as any)).toBe(true);
+    const project: any = get(layers.project);
+    const layer = project.layers.find((l: any) => l.id === 'l-md');
+    expect(layer).toBeTruthy();
+    expect(layer.source).toBeNull();
+    expect(layer.name).toBe('Old l-md');
+    expect(layer.opacity).toBe(0.7);
+    expect(layer.corners.topLeft).toEqual({ x: 0.1, y: 0.9 });
+    expect(project.layers.find((l: any) => l.id === 'l-ok')).toBeTruthy();
+    expect(project.vjMode.compositions[0].layers[0].source).toBeNull();
+    expect(project.stagePresets[0].layers[0].source).toBeNull();
+
+    const launcher = vjClipLauncherNow();
+    const grid = launcher.blocks.find((b) => b.id === 'main')!.clipGrid;
+    expect(grid[0][0]).toBeNull();
+    expect(grid[0][1]?.id).toBe('b');
+    expect(launcher.layerStates[0].activeClip).toBeNull();
+
+    const notes = warn.mock.calls.filter((args) => String(args[0]).includes('"milkdrop" is no longer available'));
+    expect(notes).toHaveLength(1);
+    warn.mockRestore();
+  });
+});
