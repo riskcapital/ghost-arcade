@@ -9,6 +9,18 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import type { SVGContent } from '../types';
+import { SVG_RASTER_FIT, bleedEdgeColour, loadSvgImage } from '../renderer/svgRaster';
+import type { Pt } from './svgPath';
+import { allRings, boundsOf, readSvgVectors, withoutBackgroundItems } from './svgVectorIR';
+import { connectEdges } from './svgEdgeGraph';
+
+type RingSet = { outer: Pt[]; holes: Pt[][]; closed: boolean };
+
+/** The render mode, falling back the way the native layer does (a missing
+ *  mode is the authored picture). */
+const modeOf = (p: Pick<SVGContent, 'renderMode'> | undefined) => p?.renderMode ?? 'source';
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+const num = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
 
 // ============================================================================
 // TYPES
@@ -17,6 +29,10 @@ import type { SVGContent } from '../types';
 interface ParsedPolygon {
   id: number;
   points: THREE.Vector3[];
+  /** Rings cut out of the fill (the inside of an O). */
+  holes: THREE.Vector3[][];
+  /** False for an open line (no fill, no closing edge). */
+  closed: boolean;
   centroid: THREE.Vector3;
   bounds: { min: THREE.Vector3; max: THREE.Vector3; width: number; height: number };
   edges: { start: THREE.Vector3; end: THREE.Vector3; polyId: number }[];
@@ -210,8 +226,6 @@ const FillShader = {
 
       vec4 color = vec4(uColor, uOpacity);
 
-      // Apply heartbeat effect
-      float heartbeatScale = 1.0 + uHeartbeat * 0.1;
 
       if (uFillMode == 0) {
         // Liquid fill
@@ -279,10 +293,20 @@ const FillShader = {
         color.rgb += pow(bands, 6.0) * 0.6;
       }
 
+      // Heartbeat: a sharp beat brightens the fill (same curve as the
+      // native layer).
+      color.rgb *= 1.0 + uHeartbeat;
+
       gl_FragColor = color;
     }
   `
 };
+
+function hashText(value: string): string {
+  let hash = 5381;
+  for (let i = 0; i < value.length; i += 1) hash = ((hash << 5) + hash + value.charCodeAt(i)) >>> 0;
+  return hash.toString(36);
+}
 
 // ============================================================================
 // SVG LAYER RENDERER CLASS
@@ -331,7 +355,6 @@ export class SVGLayerRenderer {
   // ── 3D mode: perspective camera + light rig + IBL + bloom ────────────
   private perspCamera: THREE.PerspectiveCamera;
   private lightRig: THREE.Group;
-  private pmrem: THREE.PMREMGenerator | null = null;
   private envTexture: THREE.Texture | null = null;
   private envRequested = false;
   private composer: EffectComposer | null = null;
@@ -362,6 +385,24 @@ export class SVGLayerRenderer {
   private scaleX = 0.55;
   private scaleY = 0.55;
   private sceneRoot: THREE.Group;
+
+  // Original SVG mode: the browser-drawn picture on a plane.
+  private viewBox = { x: 0, y: 0, width: 100, height: 100 };
+  private sourceForRaster = '';
+  private sourcePlane: THREE.Mesh | null = null;
+  private sourceTexture: THREE.CanvasTexture | null = null;
+  private sourceTextureKey = '';
+  private sourceLoadKey = '';
+  private sourceBox = { width: 100, height: 100 };
+  /** Draw through the perspective camera (3D mode, or a turned picture). */
+  private usePerspective = false;
+  private lastLightIntensity = NaN;
+  // Scratch values reused every frame instead of allocating.
+  private readonly tmpV = new THREE.Vector3();
+  private readonly tmpDir = new THREE.Vector3();
+  private readonly tmpPerp = new THREE.Vector3();
+  private readonly tmpColor = new THREE.Color();
+  private readonly prevClearColor = new THREE.Color();
 
   constructor(width: number, height: number, externalRenderer?: THREE.WebGLRenderer) {
     // Ensure dimensions are valid integers (at least 1 pixel)
@@ -398,7 +439,9 @@ export class SVGLayerRenderer {
 
     // Create scene and camera
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x000000);
+    // Transparent, like the native layer: the SVG composites over what is
+    // below it instead of a black card.
+    this.scene.background = null;
 
     // Camera frustum matches render target dimensions exactly
     // Y-down convention to match SVG coordinates (top is negative, bottom is positive)
@@ -416,7 +459,7 @@ export class SVGLayerRenderer {
     // reveals the depth. Y-down to match the ortho/SVG convention (we look
     // from +Z toward -Z with an inverted up vector).
     this.perspCamera = new THREE.PerspectiveCamera(40, width / height, 1, 5000);
-    this.updatePerspectiveCamera(40);
+    this.updatePerspectiveCamera(45);
 
     // Light rig lives in scene space (NOT inside mainGroup) so the content
     // can rotate THROUGH the lighting. Populated per-preset in buildScene.
@@ -448,347 +491,78 @@ export class SVGLayerRenderer {
     this.perspCamera.updateProjectionMatrix();
   }
 
-  // Parse SVG source and extract polygons
+  /**
+   * Read the artwork. Geometry comes from the shared vector reader
+   * (svgVectorIR.ts): arcs, S/T curves, nested transforms, <use>, CSS and
+   * compound holes all read as a browser reads them. Framing matches the
+   * native layer's generated modes: background plates dropped, the
+   * artwork's box fitted at SVG_RASTER_FIT, so switching renderer or mode
+   * does not jump.
+   */
   parseSVG(svgSource: string): void {
     if (!svgSource) return;
 
-    const parser = new DOMParser();
-    const doc = parser.parseFromString(svgSource, 'image/svg+xml');
-
-    // Get viewBox dimensions
-    const svg = doc.querySelector('svg');
-    if (svg) {
-      const viewBox = svg.getAttribute('viewBox');
-      if (viewBox) {
-        // ViewBox format: minX minY width height (can be space or comma separated)
-        const parts = viewBox.split(/[\s,]+/).map(Number).filter(n => !isNaN(n));
-        if (parts.length >= 4) {
-          this.svgMinX = parts[0];
-          this.svgMinY = parts[1];
-          this.svgWidth = parts[2];
-          this.svgHeight = parts[3];
-        }
-      } else {
-        // Reset to defaults if no viewBox
-        this.svgMinX = 0;
-        this.svgMinY = 0;
-      }
-
-      // Also try width/height attributes if no viewBox
-      const w = svg.getAttribute('width');
-      const h = svg.getAttribute('height');
-      if (w && h && !viewBox) {
-        this.svgWidth = parseFloat(w) || 1000;
-        this.svgHeight = parseFloat(h) || 1000;
-        this.svgMinX = 0;
-        this.svgMinY = 0;
-      }
-    }
-
-    // Store the initial dimensions when SVG is parsed - geometry is built for these dimensions
+    // Geometry is built for the current size.
     this.initialWidth = this.width;
     this.initialHeight = this.height;
-    // Reset rebuild flag since we're rebuilding now
     this._needsRebuild = false;
-    // Reset scene root scale since we're rebuilding geometry for current size
     this.sceneRoot.scale.set(1, 1, 1);
 
-    // Calculate scale using "contain" behavior (uniform scale to fit without cropping)
-    // This will be recalculated after we get actual content bounds
-    const initialScaleX = this.width / this.svgWidth;
-    const initialScaleY = this.height / this.svgHeight;
-    const initialUniformScale = Math.min(initialScaleX, initialScaleY);
-    this.scaleX = initialUniformScale;
-    this.scaleY = initialUniformScale;
-
-    // Debug logging moved to after we calculate actual content bounds
-
-    // Parse polygons
-    const svgPolygons: { points: string; fill: boolean; id: number }[] = [];
-
-    // Parse polygon elements
-    doc.querySelectorAll('polygon').forEach((poly, idx) => {
-      const points = poly.getAttribute('points');
-      if (points) {
-        svgPolygons.push({ points, fill: true, id: idx });
-      }
-    });
-
-    // Parse polyline elements
-    doc.querySelectorAll('polyline').forEach((poly, _idx) => {
-      const points = poly.getAttribute('points');
-      if (points) {
-        svgPolygons.push({ points, fill: false, id: svgPolygons.length });
-      }
-    });
-
-    // Parse rect elements (convert to polygon points)
-    doc.querySelectorAll('rect').forEach((rect, _idx) => {
-      const x = parseFloat(rect.getAttribute('x') || '0');
-      const y = parseFloat(rect.getAttribute('y') || '0');
-      const w = parseFloat(rect.getAttribute('width') || '0');
-      const h = parseFloat(rect.getAttribute('height') || '0');
-      if (w > 0 && h > 0) {
-        const points = `${x},${y} ${x + w},${y} ${x + w},${y + h} ${x},${y + h}`;
-        svgPolygons.push({ points, fill: true, id: svgPolygons.length });
-      }
-    });
-
-    // Parse circle elements (approximate as polygon)
-    doc.querySelectorAll('circle').forEach((circle, _idx) => {
-      const cx = parseFloat(circle.getAttribute('cx') || '0');
-      const cy = parseFloat(circle.getAttribute('cy') || '0');
-      const r = parseFloat(circle.getAttribute('r') || '0');
-      if (r > 0) {
-        const segments = 32;
-        const pts: string[] = [];
-        for (let i = 0; i < segments; i++) {
-          const angle = (i / segments) * Math.PI * 2;
-          pts.push(`${cx + Math.cos(angle) * r},${cy + Math.sin(angle) * r}`);
-        }
-        svgPolygons.push({ points: pts.join(' '), fill: true, id: svgPolygons.length });
-      }
-    });
-
-    // Parse ellipse elements (approximate as polygon)
-    doc.querySelectorAll('ellipse').forEach((ellipse, _idx) => {
-      const cx = parseFloat(ellipse.getAttribute('cx') || '0');
-      const cy = parseFloat(ellipse.getAttribute('cy') || '0');
-      const rx = parseFloat(ellipse.getAttribute('rx') || '0');
-      const ry = parseFloat(ellipse.getAttribute('ry') || '0');
-      if (rx > 0 && ry > 0) {
-        const segments = 32;
-        const pts: string[] = [];
-        for (let i = 0; i < segments; i++) {
-          const angle = (i / segments) * Math.PI * 2;
-          pts.push(`${cx + Math.cos(angle) * rx},${cy + Math.sin(angle) * ry}`);
-        }
-        svgPolygons.push({ points: pts.join(' '), fill: true, id: svgPolygons.length });
-      }
-    });
-
-    // Parse line elements
-    doc.querySelectorAll('line').forEach((line, _idx) => {
-      const x1 = parseFloat(line.getAttribute('x1') || '0');
-      const y1 = parseFloat(line.getAttribute('y1') || '0');
-      const x2 = parseFloat(line.getAttribute('x2') || '0');
-      const y2 = parseFloat(line.getAttribute('y2') || '0');
-      svgPolygons.push({ points: `${x1},${y1} ${x2},${y2}`, fill: false, id: svgPolygons.length });
-    });
-
-    // Parse path elements (basic M, L, H, V, Z commands + curves)
-    doc.querySelectorAll('path').forEach((path, _idx) => {
-      const d = path.getAttribute('d');
-      if (d) {
-        const points = this.parsePathToPoints(d);
-        if (points) {
-          svgPolygons.push({ points, fill: true, id: svgPolygons.length });
-        }
-      }
-    });
-
-    // Calculate actual polygon bounds (not viewBox bounds)
-    // This ensures we scale based on actual content, not viewBox padding
-    let rawMinX = Infinity, rawMaxX = -Infinity, rawMinY = Infinity, rawMaxY = -Infinity;
-    svgPolygons.forEach(poly => {
-      const coords = poly.points.trim().replace(/,/g, ' ').split(/\s+/).map(Number);
-      for (let i = 0; i < coords.length; i += 2) {
-        rawMinX = Math.min(rawMinX, coords[i]);
-        rawMaxX = Math.max(rawMaxX, coords[i]);
-        rawMinY = Math.min(rawMinY, coords[i + 1]);
-        rawMaxY = Math.max(rawMaxY, coords[i + 1]);
-      }
-    });
-
-    if (svgPolygons.length > 0) {
-      // Use actual content bounds instead of viewBox for scaling
-      const contentWidth = rawMaxX - rawMinX;
-      const contentHeight = rawMaxY - rawMinY;
-
-      // Override viewBox-based values with actual content bounds
-      // Store the actual bounds for use in coordinate transformation
-      this.svgMinX = rawMinX;
-      this.svgMinY = rawMinY;
-      this.svgWidth = contentWidth;
-      this.svgHeight = contentHeight;
-
-      // Use "contain" behavior: uniform scale to fit content within canvas
-      // Pick the smaller scale factor so the entire SVG fits without cropping
-      const scaleToFitX = this.width / this.svgWidth;
-      const scaleToFitY = this.height / this.svgHeight;
-      const uniformScale = Math.min(scaleToFitX, scaleToFitY);
-
-      // Apply padding factor to leave room for effects (glow, outlines, particles)
-      // 0.75 = content uses 75% of canvas, leaving 12.5% padding on each edge
-      const paddingFactor = 0.75;
-      this.scaleX = uniformScale * paddingFactor;
-      this.scaleY = uniformScale * paddingFactor;
+    const doc = readSvgVectors(svgSource);
+    this.viewBox = doc.viewBox;
+    this.sourceForRaster = svgSource;
+    const art = withoutBackgroundItems(doc);
+    const bounds = boundsOf(allRings(art));
+    if (!bounds) {
+      this.buildPolygons([]);
+      return;
     }
+    this.svgMinX = bounds.minX;
+    this.svgMinY = bounds.minY;
+    this.svgWidth = Math.max(1e-6, bounds.maxX - bounds.minX);
+    this.svgHeight = Math.max(1e-6, bounds.maxY - bounds.minY);
+    const fit = Math.min(this.width / this.svgWidth, this.height / this.svgHeight) * SVG_RASTER_FIT;
+    this.scaleX = fit;
+    this.scaleY = fit;
 
-    this.buildPolygons(svgPolygons);
-  }
-
-  private parsePathToPoints(d: string): string | null {
-    const points: number[] = [];
-    let currentX = 0;
-    let currentY = 0;
-    let startX = 0;
-    let startY = 0;
-
-    // Full path parsing — handles M, L, H, V, C, S, Q, T, A, Z
-    const commands = d.match(/[MLHVCSQTAZmlhvcsqtaz][^MLHVCSQTAZmlhvcsqtaz]*/gi) || [];
-
-    for (const cmd of commands) {
-      const type = cmd[0];
-      // Parse numbers including negatives and decimals like "0-8.86" → [0, -8.86]
-      const args = (cmd.slice(1).match(/-?\d*\.?\d+(?:e[+-]?\d+)?/gi) || []).map(Number);
-      const isRel = type === type.toLowerCase();
-
-      switch (type.toUpperCase()) {
-        case 'M':
-          for (let i = 0; i < args.length; i += 2) {
-            currentX = isRel ? currentX + args[i] : args[i];
-            currentY = isRel ? currentY + args[i + 1] : args[i + 1];
-            if (i === 0) { startX = currentX; startY = currentY; }
-            points.push(currentX, currentY);
-          }
-          break;
-        case 'L':
-          for (let i = 0; i < args.length; i += 2) {
-            currentX = isRel ? currentX + args[i] : args[i];
-            currentY = isRel ? currentY + args[i + 1] : args[i + 1];
-            points.push(currentX, currentY);
-          }
-          break;
-        case 'H':
-          for (let i = 0; i < args.length; i++) {
-            currentX = isRel ? currentX + args[i] : args[i];
-            points.push(currentX, currentY);
-          }
-          break;
-        case 'V':
-          for (let i = 0; i < args.length; i++) {
-            currentY = isRel ? currentY + args[i] : args[i];
-            points.push(currentX, currentY);
-          }
-          break;
-        case 'C': {
-          // Cubic bezier: 6 args per segment (x1,y1,x2,y2,x,y)
-          const STEPS = 8;
-          for (let i = 0; i + 5 < args.length; i += 6) {
-            const x0 = currentX, y0 = currentY;
-            const x1 = isRel ? x0 + args[i] : args[i];
-            const y1 = isRel ? y0 + args[i + 1] : args[i + 1];
-            const x2 = isRel ? x0 + args[i + 2] : args[i + 2];
-            const y2 = isRel ? y0 + args[i + 3] : args[i + 3];
-            const x3 = isRel ? x0 + args[i + 4] : args[i + 4];
-            const y3 = isRel ? y0 + args[i + 5] : args[i + 5];
-            for (let t = 1; t <= STEPS; t++) {
-              const s = t / STEPS;
-              const s2 = s * s, s3 = s2 * s;
-              const u = 1 - s, u2 = u * u, u3 = u2 * u;
-              points.push(
-                u3 * x0 + 3 * u2 * s * x1 + 3 * u * s2 * x2 + s3 * x3,
-                u3 * y0 + 3 * u2 * s * y1 + 3 * u * s2 * y2 + s3 * y3
-              );
-            }
-            currentX = x3; currentY = y3;
-          }
-          break;
-        }
-        case 'S': {
-          // Smooth cubic: 4 args per segment (x2,y2,x,y) — reflects previous control point
-          const STEPS = 8;
-          for (let i = 0; i + 3 < args.length; i += 4) {
-            const x0 = currentX, y0 = currentY;
-            // Reflection of last control point (simplified — use current as control)
-            const x1 = x0, y1 = y0;
-            const x2 = isRel ? x0 + args[i] : args[i];
-            const y2 = isRel ? y0 + args[i + 1] : args[i + 1];
-            const x3 = isRel ? x0 + args[i + 2] : args[i + 2];
-            const y3 = isRel ? y0 + args[i + 3] : args[i + 3];
-            for (let t = 1; t <= STEPS; t++) {
-              const s = t / STEPS;
-              const s2 = s * s, s3 = s2 * s;
-              const u = 1 - s, u2 = u * u, u3 = u2 * u;
-              points.push(
-                u3 * x0 + 3 * u2 * s * x1 + 3 * u * s2 * x2 + s3 * x3,
-                u3 * y0 + 3 * u2 * s * y1 + 3 * u * s2 * y2 + s3 * y3
-              );
-            }
-            currentX = x3; currentY = y3;
-          }
-          break;
-        }
-        case 'Q': {
-          // Quadratic bezier: 4 args per segment (x1,y1,x,y)
-          const STEPS = 8;
-          for (let i = 0; i + 3 < args.length; i += 4) {
-            const x0 = currentX, y0 = currentY;
-            const x1 = isRel ? x0 + args[i] : args[i];
-            const y1 = isRel ? y0 + args[i + 1] : args[i + 1];
-            const x2 = isRel ? x0 + args[i + 2] : args[i + 2];
-            const y2 = isRel ? y0 + args[i + 3] : args[i + 3];
-            for (let t = 1; t <= STEPS; t++) {
-              const s = t / STEPS;
-              const u = 1 - s;
-              points.push(
-                u * u * x0 + 2 * u * s * x1 + s * s * x2,
-                u * u * y0 + 2 * u * s * y1 + s * s * y2
-              );
-            }
-            currentX = x2; currentY = y2;
-          }
-          break;
-        }
-        case 'T': {
-          // Smooth quadratic: 2 args (x,y) — reflects previous control point
-          for (let i = 0; i + 1 < args.length; i += 2) {
-            currentX = isRel ? currentX + args[i] : args[i];
-            currentY = isRel ? currentY + args[i + 1] : args[i + 1];
-            points.push(currentX, currentY);
-          }
-          break;
-        }
-        case 'A': {
-          // Arc: 7 args (rx,ry,rotation,large-arc,sweep,x,y) — approximate with line to endpoint
-          for (let i = 0; i + 6 < args.length; i += 7) {
-            currentX = isRel ? currentX + args[i + 5] : args[i + 5];
-            currentY = isRel ? currentY + args[i + 6] : args[i + 6];
-            points.push(currentX, currentY);
-          }
-          break;
-        }
-        case 'Z':
-          currentX = startX;
-          currentY = startY;
-          break;
+    const rings: RingSet[] = [];
+    for (const item of art.items) {
+      for (const shape of item.shapes) rings.push({ outer: shape.outer, holes: shape.holes, closed: true });
+      // A filled and stroked shape already has its outline; add strokes
+      // only for what the fill does not cover (open lines, stroke-only art).
+      for (const stroke of item.strokes) {
+        if (item.shapes.length && stroke.closed) continue;
+        if (stroke.points.length >= 2) rings.push({ outer: stroke.points, holes: [], closed: stroke.closed });
       }
     }
-
-    if (points.length < 4) return null;
-    return points.join(' ');
+    this.buildPolygons(rings);
   }
 
-  private buildPolygons(svgPolygons: { points: string; fill: boolean; id: number }[]): void {
+  private buildPolygons(rings: RingSet[]): void {
     this.polygons = [];
     this.allEdges = [];
     this.sharedVertices = [];
     this.allVertices = [];
 
-    svgPolygons.forEach((poly, idx) => {
-      const points = this.parsePolygonPoints(poly.points);
+    rings.forEach((ring, idx) => {
+      const points = this.toScene(ring.outer);
+      const holes = ring.holes.map((h) => this.toScene(h));
       const centroid = this.getCentroid(points);
       const bounds = this.getBounds(points);
       const perimeter = this.getPerimeter(points);
 
       const edges: { start: THREE.Vector3; end: THREE.Vector3; polyId: number }[] = [];
-      for (let i = 0; i < points.length; i++) {
-        const p1 = points[i];
-        const p2 = points[(i + 1) % points.length];
-        edges.push({ start: p1.clone(), end: p2.clone(), polyId: idx });
-        this.allEdges.push({ start: p1.clone(), end: p2.clone(), polyId: idx, edgeId: this.allEdges.length });
-      }
+      const addEdges = (loop: THREE.Vector3[], closed: boolean) => {
+        const count = closed ? loop.length : loop.length - 1;
+        for (let i = 0; i < count; i++) {
+          const p1 = loop[i];
+          const p2 = loop[(i + 1) % loop.length];
+          edges.push({ start: p1.clone(), end: p2.clone(), polyId: idx });
+          this.allEdges.push({ start: p1.clone(), end: p2.clone(), polyId: idx, edgeId: this.allEdges.length });
+        }
+      };
+      addEdges(points, ring.closed);
+      holes.forEach((h) => addEdges(h, true));
 
       points.forEach(p => this.allVertices.push(p.clone()));
 
@@ -798,6 +572,8 @@ export class SVGLayerRenderer {
       this.polygons.push({
         id: idx,
         points,
+        holes,
+        closed: ring.closed,
         centroid,
         bounds,
         edges,
@@ -833,40 +609,17 @@ export class SVGLayerRenderer {
       }
     });
 
-    // Build edge connectivity
-    this.edgeConnections = new Map();
-    for (let i = 0; i < this.allEdges.length; i++) {
-      const edge = this.allEdges[i];
-      const connected: number[] = [];
-      for (let j = 0; j < this.allEdges.length; j++) {
-        if (i !== j && this.allEdges[j].start.distanceTo(edge.end) < 5) {
-          connected.push(j);
-        }
-      }
-      this.edgeConnections.set(i, connected);
-    }
+    this.edgeConnections = connectEdges(this.allEdges, 5);
   }
 
-  private parsePolygonPoints(pointsStr: string): THREE.Vector3[] {
-    // Accept both "x,y x,y" (comma-separated pairs — very common in real
-    // logos) and "x y x y": normalise commas to spaces before splitting.
-    const coords = pointsStr.trim().replace(/,/g, ' ').split(/\s+/).map(Number);
-    const points: THREE.Vector3[] = [];
-    for (let i = 0; i < coords.length; i += 2) {
-      // Transform SVG coordinates to Three.js scene coordinates:
-      // 1. Subtract content minX/minY to normalize to (0,0) origin
-      // 2. Center the geometry (subtract half of content width/height)
-      // 3. Scale to fit canvas with padding
-      // Note: Camera uses Y-down convention (matching SVG), so NO Y negation needed
-      const svgX = coords[i] - this.svgMinX;
-      const svgY = coords[i + 1] - this.svgMinY;
-      points.push(new THREE.Vector3(
-        (svgX - this.svgWidth / 2) * this.scaleX,
-        (svgY - this.svgHeight / 2) * this.scaleY,
-        0
-      ));
-    }
-    return points;
+  /** Root user units to scene pixels: content box centred, fitted, Y down
+   *  (the cameras use the SVG's Y-down convention). */
+  private toScene(points: Pt[]): THREE.Vector3[] {
+    return points.map((p) => new THREE.Vector3(
+      (p.x - this.svgMinX - this.svgWidth / 2) * this.scaleX,
+      (p.y - this.svgMinY - this.svgHeight / 2) * this.scaleY,
+      0,
+    ));
   }
 
   private getCentroid(points: THREE.Vector3[]): THREE.Vector3 {
@@ -899,15 +652,21 @@ export class SVGLayerRenderer {
   buildScene(params: SVGContent): void {
     this.clearScene();
 
-    // The scene background is set to black in the constructor via scene.background
 
+    // Original SVG: the authored picture itself, drawn by the browser, framed
+    // like the native layer's raster. No generated geometry or effects.
+    if (modeOf(params) === 'source') {
+      this.setup3DLighting(params);
+      this.buildSourcePlane();
+      return;
+    }
 
     if (this.polygons.length === 0) return;
 
     // 3D mode: build the light rig and request the IBL env map. Both are
     // no-ops (rig emptied, no env request) in flat mode.
     this.setup3DLighting(params);
-    if ((params.renderMode ?? 'flat') === 'extrude') this.ensureEnvMap();
+    if (modeOf(params) === 'extrude') this.ensureEnvMap();
 
     // Create visual elements based on enabled features
     if (params.nebulaEnabled) {
@@ -1004,48 +763,113 @@ export class SVGLayerRenderer {
     this.particleLinkPool = [];
     this.fillParticles = null;
     this.extrudeMeshes = [];
+    this.sourcePlane = null;
   }
 
-  private hslToColor(h: number, s: number, l: number): THREE.Color {
-    return new THREE.Color().setHSL(h / 360, s, l);
+  /** The authored picture, framed like the native raster: the SVG's box
+   *  fitted into the output at SVG_RASTER_FIT, centred. */
+  private buildSourcePlane(): void {
+    const key = `${this.sourceForRaster.length}:${hashText(this.sourceForRaster)}:${this.width}x${this.height}`;
+    const box = this.sourceBox;
+    const fit = Math.min(this.width / box.width, this.height / box.height) * SVG_RASTER_FIT;
+    const geometry = new THREE.PlaneGeometry(box.width * fit, box.height * fit);
+    const material = new THREE.MeshBasicMaterial({
+      map: this.sourceTextureKey === key ? this.sourceTexture : null,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      opacity: this.sourceTextureKey === key ? 1 : 0,
+    });
+    const plane = new THREE.Mesh(geometry, material);
+    plane.userData.sourcePlane = true;
+    this.mainGroup.add(plane);
+    this.sourcePlane = plane;
+    if (this.sourceTextureKey !== key && this.sourceLoadKey !== key) void this.loadSourceTexture(key);
   }
 
-  private getColorForShape(idx: number, time: number, params: SVGContent): THREE.Color {
+  private async loadSourceTexture(key: string): Promise<void> {
+    this.sourceLoadKey = key;
+    const source = this.sourceForRaster;
+    try {
+      const { image, box, release } = await loadSvgImage(source);
+      try {
+        if (this.sourceLoadKey !== key) return; // superseded
+        const fit = Math.min(this.width / box.width, this.height / box.height) * SVG_RASTER_FIT;
+        const w = Math.max(1, Math.min(4096, Math.round(box.width * fit)));
+        const h = Math.max(1, Math.min(4096, Math.round(box.height * fit)));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        if (!ctx) return;
+        ctx.drawImage(image, 0, 0, w, h);
+        // Transparent edge pixels take the artwork's colour: no dark halo.
+        const data = ctx.getImageData(0, 0, w, h);
+        bleedEdgeColour(data.data, w, h);
+        ctx.putImageData(data, 0, 0);
+        const texture = new THREE.CanvasTexture(canvas);
+        // The scene is Y-down: the image's top row belongs at -y.
+        texture.flipY = false;
+        texture.minFilter = THREE.LinearFilter;
+        texture.magFilter = THREE.LinearFilter;
+        texture.generateMipmaps = false;
+        this.sourceTexture?.dispose();
+        this.sourceTexture = texture;
+        this.sourceTextureKey = key;
+        this.sourceBox = box;
+        // Rebuild the plane at the decoded box (the parse used a guess).
+        if (this.sourcePlane) {
+          this.mainGroup.remove(this.sourcePlane);
+          this.sourcePlane.geometry.dispose();
+          (this.sourcePlane.material as THREE.Material).dispose();
+          this.sourcePlane = null;
+          this.buildSourcePlane();
+        }
+      } finally {
+        release();
+      }
+    } catch (error) {
+      if (this.sourceLoadKey === key) this.sourceLoadKey = '';
+      console.warn('[SVG] picture failed to decode', error);
+    }
+  }
+
+  private getColorForShape(idx: number, time: number, params: SVGContent, out = new THREE.Color()): THREE.Color {
     const poly = this.polygons[idx];
 
     if (params.colorMode === 'white') {
-      return new THREE.Color(1, 1, 1);
+      return out.setRGB(1, 1, 1);
     }
 
     if (params.colorMode === 'rainbow') {
       const hue = ((idx / this.polygons.length) + time * params.colorCycleSpeed) % 1;
-      return new THREE.Color().setHSL(hue, params.colorCycleSaturation, params.colorCycleLightness);
+      return out.setHSL(hue, params.colorCycleSaturation, params.colorCycleLightness);
     }
 
     if (params.colorMode === 'monochrome') {
       const lightness = 0.3 + (idx / this.polygons.length) * 0.4;
-      return new THREE.Color().setHSL(params.monochromeHue / 360, 0.8, lightness);
+      return out.setHSL(params.monochromeHue / 360, 0.8, lightness);
     }
 
     if (params.colorMode === 'complementary') {
       const baseHue = params.monochromeHue / 360;
       const hue = idx % 2 === 0 ? baseHue : (baseHue + 0.5) % 1;
-      return new THREE.Color().setHSL(hue, params.colorCycleSaturation, params.colorCycleLightness);
+      return out.setHSL(hue, params.colorCycleSaturation, params.colorCycleLightness);
     }
 
     if (params.colorMode === 'analogous') {
       const baseHue = params.monochromeHue / 360;
       const offset = ((idx % 3) - 1) * 0.08;
-      return new THREE.Color().setHSL((baseHue + offset + 1) % 1, params.colorCycleSaturation, params.colorCycleLightness);
+      return out.setHSL((baseHue + offset + 1) % 1, params.colorCycleSaturation, params.colorCycleLightness);
     }
 
     // perShape mode
     if (params.colorCycleEnabled) {
       const cycleHue = (poly.colorHue / 360 + time * params.colorCycleSpeed) % 1;
-      return new THREE.Color().setHSL(cycleHue, params.colorCycleSaturation, params.colorCycleLightness);
+      return out.setHSL(cycleHue, params.colorCycleSaturation, params.colorCycleLightness);
     }
 
-    return this.hslToColor(poly.colorHue, poly.colorSat, poly.colorLight);
+    return out.setHSL(poly.colorHue / 360, poly.colorSat, poly.colorLight);
   }
 
   // ============================================================================
@@ -1062,7 +886,7 @@ export class SVGLayerRenderer {
       const l = this.lightRig.children[0];
       this.lightRig.remove(l);
     }
-    if ((params.renderMode ?? 'flat') !== 'extrude') return;
+    if (modeOf(params) !== 'extrude') return;
 
     const intensity = params.lightIntensity ?? 1;
     const D = Math.max(this.width, this.height);
@@ -1106,14 +930,20 @@ export class SVGLayerRenderer {
     this.envRequested = true;
     import('three/examples/jsm/environments/RoomEnvironment.js')
       .then(({ RoomEnvironment }) => {
+        if (this.disposed) return;
+        const room = new RoomEnvironment();
+        const pmrem = new THREE.PMREMGenerator(this.renderer);
         try {
-          const pmrem = new THREE.PMREMGenerator(this.renderer);
-          const env = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+          const env = pmrem.fromScene(room, 0.04).texture;
           this.scene.environment = env;
           this.envTexture = env;
-          this.pmrem = pmrem;
         } catch (e) {
           console.warn('[SVG3D] env map generation failed', e);
+        } finally {
+          // The room scene and the generator are only needed to bake the
+          // map: free their geometry, materials and render targets now.
+          (room as unknown as { dispose?: () => void }).dispose?.();
+          pmrem.dispose();
         }
       })
       .catch(err => console.warn('[SVG3D] RoomEnvironment load failed', err));
@@ -1122,43 +952,42 @@ export class SVGLayerRenderer {
   /** PBR material for an extruded shape, per the material preset. */
   private makePBRMaterial(color: THREE.Color, params: SVGContent): THREE.MeshPhysicalMaterial {
     const preset = params.materialPreset ?? 'holographic';
-    const base: THREE.MeshPhysicalMaterialParameters = {
-      color,
-      metalness: params.materialMetalness ?? 0.6,
-      roughness: params.materialRoughness ?? 0.25,
-      envMapIntensity: params.envIntensity ?? 1,
-      side: THREE.DoubleSide,
-    };
+    const material = new THREE.MeshPhysicalMaterial({ color, side: THREE.DoubleSide });
     if (preset === 'holographic') {
-      base.metalness = 0.4;
-      base.roughness = 0.15;
-      base.iridescence = params.iridescence ?? 1;
-      base.iridescenceIOR = 1.6;
-      base.iridescenceThicknessRange = [120, 520];
-      base.clearcoat = 0.6;
-      base.clearcoatRoughness = 0.2;
-    } else if (preset === 'chrome') {
-      base.metalness = 1.0;
-      base.roughness = Math.min(params.materialRoughness ?? 0.08, 0.15);
-      base.envMapIntensity = Math.max(1.2, params.envIntensity ?? 1);
+      material.iridescenceIOR = 1.6;
+      material.iridescenceThicknessRange = [120, 520];
+      material.clearcoat = 0.6;
+      material.clearcoatRoughness = 0.2;
     } else if (preset === 'glass') {
-      base.metalness = 0;
-      base.roughness = params.materialRoughness ?? 0.08;
-      base.transmission = params.glassTransmission ?? 0.9;
-      base.thickness = (params.extrudeDepth ?? 28) * 0.5;
-      base.ior = 1.45;
-      base.transparent = true;
+      material.ior = 1.45;
+      material.transparent = true;
     } else if (preset === 'neon') {
-      base.metalness = 0.1;
-      base.roughness = 0.4;
-      base.emissive = color.clone();
-      base.emissiveIntensity = 1.8;
+      material.emissive = color.clone();
+      material.emissiveIntensity = 1.8;
     }
-    // matte = plain values from `base`.
-    return new THREE.MeshPhysicalMaterial(base);
+    this.applyPBR(material, params);
+    return material;
   }
 
-  /** Random point-in-polygon test (even-odd) against a polygon's 2D points. */
+  /**
+   * The material sliders, applied live (every frame) so dragging Metalness,
+   * Roughness, Iridescence, Environment or Glass updates the picture without
+   * a rebuild. The preset picks the character (iridescent film, glass,
+   * emissive neon); the sliders set the values, which each preset's button
+   * also sets in the panel.
+   */
+  private applyPBR(material: THREE.MeshPhysicalMaterial, params: SVGContent): void {
+    const preset = params.materialPreset ?? 'holographic';
+    material.metalness = clamp(num(params.materialMetalness, 0.4), 0, 1);
+    material.roughness = clamp(num(params.materialRoughness, 0.2), 0, 1);
+    material.envMapIntensity = Math.max(0, num(params.envIntensity, 1));
+    material.iridescence = preset === 'holographic' ? clamp(num(params.iridescence, 0.8), 0, 1) : 0;
+    if (preset === 'glass') {
+      material.transmission = clamp(num(params.glassTransmission, 0.9), 0, 1);
+      material.thickness = Math.max(0, num(params.extrudeDepth, 24)) * 0.5;
+    }
+  }
+
   private pointInPolygon(x: number, y: number, pts: THREE.Vector3[]): boolean {
     let inside = false;
     for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
@@ -1177,13 +1006,14 @@ export class SVGLayerRenderer {
     const perShape = Math.round(params.particleFillDensity ?? 200);
     const seeds: { x: number; y: number; poly: number; phase: number; speed: number }[] = [];
     this.polygons.forEach((poly, pIdx) => {
+      if (!poly.closed) return;
       const b = poly.bounds;
       let placed = 0, guard = 0;
       while (placed < perShape && guard < perShape * 30) {
         guard++;
         const x = b.min.x + Math.random() * b.width;
         const y = b.min.y + Math.random() * b.height;
-        if (this.pointInPolygon(x, y, poly.points)) {
+        if (this.pointInPolygon(x, y, poly.points) && !poly.holes.some((h) => this.pointInPolygon(x, y, h))) {
           seeds.push({ x, y, poly: pIdx, phase: Math.random() * Math.PI * 2, speed: 0.5 + Math.random() });
           placed++;
         }
@@ -1243,16 +1073,21 @@ export class SVGLayerRenderer {
     'pulse': 4, 'noise': 5, 'particles': 6, 'fluid': 7, 'flow': 8,
   };
 
+  /** A filled outline with its holes cut out, for fills and extrusion. */
+  private shapeOf(poly: ParsedPolygon): THREE.Shape {
+    const shape = new THREE.Shape(poly.points.map((p) => new THREE.Vector2(p.x, p.y)));
+    for (const hole of poly.holes) {
+      if (hole.length >= 3) shape.holes.push(new THREE.Path(hole.map((p) => new THREE.Vector2(p.x, p.y))));
+    }
+    return shape;
+  }
+
   private createPolygonFills(params: SVGContent): void {
-    const extrude = (params.renderMode ?? 'flat') === 'extrude';
+    const extrude = modeOf(params) === 'extrude';
 
     this.polygons.forEach((poly, idx) => {
-      const shape = new THREE.Shape();
-      shape.moveTo(poly.points[0].x, poly.points[0].y);
-      for (let i = 1; i < poly.points.length; i++) {
-        shape.lineTo(poly.points[i].x, poly.points[i].y);
-      }
-      shape.closePath();
+      if (!poly.closed) return;
+      const shape = this.shapeOf(poly);
       const color = this.getColorForShape(idx, 0, params);
 
       // ── 3D extrude path: solid beveled mesh with a PBR material ──────
@@ -1325,9 +1160,25 @@ export class SVGLayerRenderer {
   private createPolygonOutlines(params: SVGContent): void {
     const style = params.outlineStyle ?? 'solid';
     this.polygons.forEach((poly, idx) => {
+      // The outline, then each hole's outline (the inside edge of an O).
+      const loops = [{ pts: poly.points, closed: poly.closed }, ...poly.holes.map((h) => ({ pts: h, closed: true }))];
+      for (const loop of loops) this.createOutlineLoop(params, style, poly, idx, loop.pts, loop.closed);
+    });
+  }
+
+  private createOutlineLoop(
+    params: SVGContent,
+    style: NonNullable<SVGContent['outlineStyle']>,
+    poly: ParsedPolygon,
+    idx: number,
+    loopPoints: THREE.Vector3[],
+    closed: boolean,
+  ): void {
+    {
+      if (loopPoints.length < 2) return;
       const positions: number[] = [];
-      poly.points.forEach(p => positions.push(p.x, p.y, 0));
-      positions.push(poly.points[0].x, poly.points[0].y, 0); // close loop
+      loopPoints.forEach(p => positions.push(p.x, p.y, 0));
+      if (closed) positions.push(loopPoints[0].x, loopPoints[0].y, 0); // close loop
       const color = this.getColorForShape(idx, 0, params);
       const res = new THREE.Vector2(this.width, this.height);
 
@@ -1359,7 +1210,7 @@ export class SVGLayerRenderer {
         // Per-vertex colours: gradient cycles hue around the loop; taper
         // ramps brightness so the stroke fades along its length.
         const colors: number[] = [];
-        const n = poly.points.length + 1;
+        const n = positions.length / 3;
         for (let i = 0; i < n; i++) {
           const t = i / (n - 1);
           let c: THREE.Color;
@@ -1392,7 +1243,7 @@ export class SVGLayerRenderer {
         const line = makeLine({});
         this.mainGroup.add(line); this.outlines.push(line);
       }
-    });
+    }
   }
 
   private createEchoLayers(params: SVGContent): void {
@@ -1406,7 +1257,7 @@ export class SVGLayerRenderer {
           const offset = dir.multiplyScalar(layer * params.echoSpacing);
           positions.push(p.x + offset.x, p.y + offset.y, 0);
         });
-        positions.push(positions[0], positions[1], 0);
+        if (poly.closed) positions.push(positions[0], positions[1], 0);
 
         const geometry = new LineGeometry();
         geometry.setPositions(positions);
@@ -1430,12 +1281,8 @@ export class SVGLayerRenderer {
 
   private createInnerGlows(params: SVGContent): void {
     this.polygons.forEach((poly, idx) => {
-      const shape = new THREE.Shape();
-      shape.moveTo(poly.points[0].x, poly.points[0].y);
-      for (let i = 1; i < poly.points.length; i++) {
-        shape.lineTo(poly.points[i].x, poly.points[i].y);
-      }
-      shape.closePath();
+      if (!poly.closed) return;
+      const shape = this.shapeOf(poly);
 
       const geometry = new THREE.ShapeGeometry(shape);
       const color = this.getColorForShape(idx, 0, params);
@@ -1812,7 +1659,7 @@ export class SVGLayerRenderer {
     this.animationTime += deltaTime;
     this.frameCount++;
 
-    const extrude = (params.renderMode ?? 'flat') === 'extrude';
+    const extrude = modeOf(params) === 'extrude';
 
     // Apply user pan and scale transforms to mainGroup
     // Pan: convert -1 to 1 range to pixel offset (half canvas size)
@@ -1825,43 +1672,50 @@ export class SVGLayerRenderer {
     this.mainGroup.position.x = panOffsetX;
     this.mainGroup.position.y = panOffsetY + floatY;
 
-    // Breathing — per-scene scale pulse (organic).
+    // Breathing — per-scene scale pulse, `breatheSpeed` cycles a second
+    // (same curve and limits as the native layer).
     const breathe = params.breatheEnabled
-      ? 1 + Math.sin(this.animationTime * (params.breatheSpeed ?? 1)) * (params.breatheAmount ?? 0.08)
+      ? 1 + Math.sin(this.animationTime * num(params.breatheSpeed, 1) * Math.PI * 2) * clamp(num(params.breatheAmount, 0.08), 0, 0.5)
       : 1;
     // Scale: apply user scale multiplier (default 1) × breathe. In 3D mode
     // scale Z too so the extrude depth scales with the content.
     const userScale = (params.contentScale || 1) * breathe;
     this.mainGroup.scale.set(userScale, userScale, extrude ? userScale : 1);
 
-    // 3D rotation — manual base orientation (degrees) PLUS accumulated
-    // auto-spin. With all spin speeds at 0 the manual angles drive the
-    // orientation directly (hand-pose the logo); non-zero speeds spin on
-    // top of that pose.
+    // Rotation: the manual angles turn the picture in every mode (as the
+    // native layer does); auto-spin belongs to the 3D look and accumulates
+    // per frame, so changing a spin speed never snaps the angle.
+    const sx = num(params.rotateSpeedX, 0), sy = num(params.rotateSpeedY, 0), sz = num(params.rotateSpeedZ, 0);
+    const wrap = (a: number) => ((a % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
     if (extrude) {
-      // Per-axis: a non-zero speed accumulates spin; a zero speed resets
-      // its accumulator so the manual angle is ABSOLUTE (Rotate Y=40 with
-      // Spin Y=0 means exactly 40°, not 40° + leftover spin).
-      const sx = params.rotateSpeedX ?? 0, sy = params.rotateSpeedY ?? 0, sz = params.rotateSpeedZ ?? 0;
-      this.spinX = sx ? this.spinX + deltaTime * sx : 0;
-      this.spinY = sy ? this.spinY + deltaTime * sy : 0;
-      this.spinZ = sz ? this.spinZ + deltaTime * sz : 0;
-      const d2r = Math.PI / 180;
-      this.mainGroup.rotation.set(
-        (params.rotateX ?? 0) * d2r + this.spinX,
-        (params.rotateY ?? 0) * d2r + this.spinY,
-        (params.rotateZ ?? 0) * d2r + this.spinZ,
-      );
-    } else if (this.mainGroup.rotation.x || this.mainGroup.rotation.y || this.mainGroup.rotation.z) {
-      this.mainGroup.rotation.set(0, 0, 0); // reset when leaving 3D mode
+      this.spinX = wrap(this.spinX + deltaTime * sx);
+      this.spinY = wrap(this.spinY + deltaTime * sy);
+      this.spinZ = wrap(this.spinZ + deltaTime * sz);
+    } else {
       this.spinX = this.spinY = this.spinZ = 0;
     }
+    const d2r = Math.PI / 180;
+    this.mainGroup.rotation.set(
+      num(params.rotateX, 0) * d2r + this.spinX,
+      num(params.rotateY, 0) * d2r + this.spinY,
+      num(params.rotateZ, 0) * d2r + this.spinZ,
+    );
+    const turned = this.mainGroup.rotation.x !== 0 || this.mainGroup.rotation.y !== 0;
+    this.usePerspective = extrude || turned;
+    // Field of view, live (the native layer clamps to 20-90 degrees).
+    const fov = clamp(num(params.cameraFov, 45), 20, 90);
+    if (Math.abs(this.perspCamera.fov - fov) > 1e-3) this.updatePerspectiveCamera(fov);
+    // Light strength, live.
+    if (extrude && num(params.lightIntensity, 1) !== this.lastLightIntensity) {
+      this.lastLightIntensity = num(params.lightIntensity, 1);
+      this.setup3DLighting(params);
+    }
+    for (const mesh of this.extrudeMeshes) this.applyPBR(mesh.material as THREE.MeshPhysicalMaterial, params);
 
-    // Heartbeat effect
+    // Heartbeat: a sharp beat every 1/heartbeatSpeed seconds that brightens
+    // the picture (same curve as the native layer).
     if (params.heartbeatEnabled) {
-      this.heartbeatPhase += deltaTime * params.heartbeatSpeed * 2 * Math.PI;
-      // heartbeat value computed from phase (used for future heartbeat scale animation)
-      void Math.sin(this.heartbeatPhase);
+      this.heartbeatPhase = wrap(this.heartbeatPhase + deltaTime * num(params.heartbeatSpeed, 1) * Math.PI * 2);
     }
 
     // Color cycling
@@ -1879,7 +1733,7 @@ export class SVGLayerRenderer {
 
     // Update fills
     const heartbeatValue = params.heartbeatEnabled
-      ? Math.sin(this.heartbeatPhase) * params.heartbeatIntensity
+      ? Math.pow(Math.max(0, Math.sin(this.heartbeatPhase)), 8) * num(params.heartbeatIntensity, 0.3)
       : 0;
 
     // Map fillMode string to shader int (shared map incl. fluid/flow).
@@ -1893,8 +1747,7 @@ export class SVGLayerRenderer {
       mat.uniforms.uHeartbeat.value = heartbeatValue;
 
       // Update color
-      const color = this.getColorForShape(mesh.userData.polyIdx, this.animationTime, params);
-      mat.uniforms.uColor.value = color;
+      (mat.uniforms.uColor.value as THREE.Color).copy(this.getColorForShape(mesh.userData.polyIdx, this.animationTime, params, this.tmpColor));
 
       // Update fill mode and all effect parameters from params
       mat.uniforms.uFillMode.value = fillModeValue;
@@ -1941,7 +1794,8 @@ export class SVGLayerRenderer {
         const a = this.animationTime * s.speed + s.phase;
         x += Math.cos(a * 1.3) * spd * deltaTime;
         y += Math.sin(a) * spd * deltaTime;
-        if (!this.pointInPolygon(x, y, this.polygons[s.poly].points)) { x = s.x; y = s.y; }
+        const poly = this.polygons[s.poly];
+        if (!this.pointInPolygon(x, y, poly.points) || poly.holes.some((h) => this.pointInPolygon(x, y, h))) { x = s.x; y = s.y; }
         arr[i * 3] = x; arr[i * 3 + 1] = y;
       }
       this.fillParticles.geometry.attributes.position.needsUpdate = true;
@@ -1964,7 +1818,8 @@ export class SVGLayerRenderer {
       const style = line.userData.style ?? 'solid';
       // Gradient/taper drive colour per-vertex, so don't overwrite it.
       if (style !== 'gradient' && style !== 'taper') {
-        mat.color = this.getColorForShape(line.userData.polyIdx, this.animationTime, params);
+        mat.color.copy(this.getColorForShape(line.userData.polyIdx, this.animationTime, params, this.tmpColor))
+          .multiplyScalar(1 + heartbeatValue);
       }
       mat.linewidth = params.outlineThickness;
       if (style === 'dashed') {
@@ -1986,8 +1841,7 @@ export class SVGLayerRenderer {
     // Update inner glows
     this.innerGlows.forEach((mesh, idx) => {
       (mesh.material as THREE.MeshBasicMaterial).opacity = params.innerGlowIntensity * 0.3;
-      const color = this.getColorForShape(idx, this.animationTime, params);
-      (mesh.material as THREE.MeshBasicMaterial).color = color;
+      (mesh.material as THREE.MeshBasicMaterial).color.copy(this.getColorForShape(idx, this.animationTime, params, this.tmpColor));
     });
 
     // Update echo layers
@@ -2012,8 +1866,7 @@ export class SVGLayerRenderer {
 
       const edge = this.allEdges[mesh.userData.edgeIdx];
       if (edge) {
-        const pos = new THREE.Vector3().lerpVectors(edge.start, edge.end, mesh.userData.t);
-        mesh.position.copy(pos);
+        mesh.position.lerpVectors(edge.start, edge.end, mesh.userData.t);
       }
 
       // Update energy pulse size
@@ -2050,7 +1903,7 @@ export class SVGLayerRenderer {
 
         const edge = this.allEdges[data.edgeIdx];
         if (edge) {
-          const pos = new THREE.Vector3().lerpVectors(edge.start, edge.end, data.t);
+          const pos = this.tmpV.lerpVectors(edge.start, edge.end, data.t);
           positions[i * 3] = pos.x;
           positions[i * 3 + 1] = pos.y;
           positions[i * 3 + 2] = pos.z;
@@ -2153,8 +2006,8 @@ export class SVGLayerRenderer {
           const positions: number[] = [];
           for (let k = 0; k <= 14; k++) {
             const t = k / 14;
-            const p = new THREE.Vector3().lerpVectors(p1, p2, t);
-            if (k > 0 && k < 14) p.add(perp.clone().multiplyScalar((Math.random() - 0.5) * dist * 0.18));
+            const p = this.tmpV.lerpVectors(p1, p2, t);
+            if (k > 0 && k < 14) p.addScaledVector(perp, (Math.random() - 0.5) * dist * 0.18);
             positions.push(p.x, p.y, p.z);
           }
           (l.geometry as LineGeometry).setPositions(positions);
@@ -2209,15 +2062,15 @@ export class SVGLayerRenderer {
       const phase = line.userData.phase + this.animationTime * params.plasmaSpeed;
 
       const segments = 20;
+      const dir = this.tmpDir.subVectors(target, start).normalize();
+      const perp = this.tmpPerp.set(-dir.y, dir.x, 0);
       for (let i = 0; i < segments; i++) {
         const t = i / (segments - 1);
-        const pos = new THREE.Vector3().lerpVectors(start, target, t);
+        const pos = this.tmpV.lerpVectors(start, target, t);
 
         // Add perpendicular wobble
-        const dir = new THREE.Vector3().subVectors(target, start).normalize();
-        const perp = new THREE.Vector3(-dir.y, dir.x, 0);
         const wobble = Math.sin(t * 10 + phase) * params.plasmaIntensity * 5 * (1 - Math.abs(t - 0.5) * 2);
-        pos.add(perp.multiplyScalar(wobble));
+        pos.addScaledVector(perp, wobble);
 
         positions[i * 3] = pos.x;
         positions[i * 3 + 1] = pos.y;
@@ -2297,8 +2150,8 @@ export class SVGLayerRenderer {
   }
 
   render(params?: SVGContent): THREE.Texture {
-    const extrude = (params?.renderMode ?? 'flat') === 'extrude';
-    const cam = extrude ? this.perspCamera : this.camera;
+    const extrude = modeOf(params) === 'extrude';
+    const cam = this.usePerspective ? this.perspCamera : this.camera;
     // Bloom is part of the 3D level-up only — flat mode keeps its exact
     // prior look (the bloom params were inert before, and existing layers
     // ship a non-zero default, so gating on extrude avoids regressing them).
@@ -2315,6 +2168,9 @@ export class SVGLayerRenderer {
     const currentScissorTest = this.renderer.getScissorTest();
     const currentToneMapping = this.renderer.toneMapping;
     const currentExposure = this.renderer.toneMappingExposure;
+    this.renderer.getClearColor(this.prevClearColor);
+    const currentClearAlpha = this.renderer.getClearAlpha();
+    this.renderer.setClearColor(0x000000, 0);
 
     this.renderer.autoClear = true;
     // PBR tone mapping only in extrude mode — flat mode keeps its additive
@@ -2360,6 +2216,7 @@ export class SVGLayerRenderer {
     this.renderer.autoClear = currentAutoClear;
     this.renderer.toneMapping = currentToneMapping;
     this.renderer.toneMappingExposure = currentExposure;
+    this.renderer.setClearColor(this.prevClearColor, currentClearAlpha);
 
     return outTex;
   }
@@ -2423,17 +2280,21 @@ export class SVGLayerRenderer {
 
   private _needsRebuild = false;
 
+  private disposed = false;
+
   dispose(): void {
+    this.disposed = true;
     this.clearScene();
+    this.sourceTexture?.dispose();
+    this.sourceTexture = null;
+    this.sourceTextureKey = this.sourceLoadKey = '';
     this.composer?.dispose?.();
     this.bloomPass?.dispose?.();
     this.composer = null;
     this.bloomPass = null;
     this.renderPass = null;
     this.envTexture?.dispose();
-    this.pmrem?.dispose();
     this.envTexture = null;
-    this.pmrem = null;
     this.scene.environment = null;
     // Only dispose renderer if we own it
     if (this.ownsRenderer) {
