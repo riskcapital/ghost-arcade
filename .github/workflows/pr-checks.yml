@@ -40,13 +40,15 @@ jobs:
         include:
           - name: macOS
             os: macos-14
+            software_vulkan: ''
           - name: Linux
             os: ubuntu-24.04
+            software_vulkan: '1'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     env:
       # Linux: lavapipe. RPC and read-back deadlines are stretched for it.
-      GA_TEST_SOFTWARE_VULKAN: ${{ runner.os == 'Linux' && '1' || '' }}
+      GA_TEST_SOFTWARE_VULKAN: ${{ matrix.software_vulkan }}
     steps:
       - uses: actions/checkout@v4
 
