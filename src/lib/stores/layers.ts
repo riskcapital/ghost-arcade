@@ -1,4 +1,5 @@
 import {sanitizeStoredInteractive} from '../mobile/studio/interactive';
+import { safetyList } from '../community/blocklist';
 import { addonUsable, checkAddons } from '../addons/addonAccess';
 import {introScene} from '../mobile/studio/interactiveLibrary';
 import { buildWorld, WORLDS, type StageShape, type WorldId } from '../scene3d/worlds';
@@ -190,6 +191,11 @@ function exportMediaSource(source: MediaSource): Record<string, unknown> {
   for (const [field, value] of Object.entries(source)) {
     if (value === undefined || isRuntimeOnlySourceField(field) || isLiveObject(value)) continue;
     out[field] = value;
+  }
+  // A presentation's page is built from its deck (with every typeface in it):
+  // the deck is saved, and the page is built again when the project opens.
+  if ((source.presenterDeck || source.presenterPart) && source.jsAnimation && typeof source.jsAnimation === 'object') {
+    out.jsAnimation = { ...source.jsAnimation, htmlCode: '' };
   }
   return out;
 }
@@ -1889,6 +1895,60 @@ void main() {
         ),
       }));
       recordDiscreteAction();
+    },
+
+    /**
+     * A whole painting at once (a paired iPad's "Send to desktop"): every stroke and the playback
+     * settings in ONE undo step. A stroke whose id the layer already has is replaced in place.
+     * `layerId` 'new' makes a Light Painting layer for them in the same step. Returns the layer's
+     * id, or null when there is no such light-painting layer (or a new one could not be made).
+     */
+    addLightPaintingStrokes(
+      layerId: string,
+      strokes: readonly LightPaintingStroke[],
+      playback: Partial<Pick<LightPaintingContent, 'sequenceMode' | 'staggerStrokes' | 'staggerDelay' | 'loopMode'>> = {},
+    ): string | null {
+      let target: string | null = null;
+      let created: Layer | null = null;
+      if (layerId === 'new') {
+        if (blockNativePendingLayerType('lightpainting')) return null;
+        const project = get({ subscribe });
+        created = createLightPaintingLayer(generateUUID(), `Light Paint ${project.layers.filter(l => l.type === 'lightpainting').length + 1}`);
+        target = created.id;
+      } else {
+        const layer = get({ subscribe }).layers.find(l => l.id === layerId);
+        if (!layer?.lightPaintingContent) return null;
+        target = layerId;
+      }
+      const id = target;
+      const withStrokes = (lp: LightPaintingContent): LightPaintingContent => {
+        const incoming = new Map(strokes.map(s => [s.id, s]));
+        const kept = lp.strokes.map(s => incoming.get(s.id) ?? s);
+        const have = new Set(lp.strokes.map(s => s.id));
+        return {
+          ...lp,
+          ...playback,
+          strokes: [...kept, ...strokes.filter(s => !have.has(s.id))],
+          isRecording: false,
+          livePreviewStroke: null,
+        };
+      };
+      update((project) => {
+        if (created) {
+          const layer = { ...created, lightPaintingContent: withStrokes(created.lightPaintingContent!) };
+          return { ...project, layers: placeNewLayer(project.layers, layer, project.selectedLayerId), selectedLayerId: id };
+        }
+        return {
+          ...project,
+          layers: project.layers.map((layer) =>
+            layer.id === id && layer.lightPaintingContent
+              ? { ...layer, lightPaintingContent: withStrokes(layer.lightPaintingContent) }
+              : layer
+          ),
+        };
+      });
+      recordDiscreteAction();
+      return id;
     },
 
     updateLightPaintingStrokeBrush(layerId: string, strokeId: string, brush: import('../types').LightPaintingBrush) {
@@ -6026,6 +6086,10 @@ void main() {
           svgContent: clip.svgContent,
           // Preset clips fire a saved composition by id.
           presetId: (clip as any).presetId,
+          // Slide pads move a presentation deck: which deck, slide and click.
+          deckLayerId: clip.deckLayerId,
+          slide: clip.slide,
+          build: clip.build,
           shaderValueAuto: (clip as any).shaderValueAuto,
           musicMotion: normalizeMusicMotion((clip as any).musicMotion),
           mirrorX: (clip as any).mirrorX,
@@ -6868,6 +6932,9 @@ void main() {
               textContent: clip.textContent,
               svgContent: clip.svgContent ? normalizeStoredSVGContent(clip.svgContent) : undefined,
               presetId: clip.presetId,
+              deckLayerId: typeof clip.deckLayerId === 'string' ? clip.deckLayerId : undefined,
+              slide: Number.isInteger(clip.slide) && clip.slide >= 1 ? clip.slide : undefined,
+              build: Number.isInteger(clip.build) && clip.build >= 0 ? clip.build : undefined,
               shaderValueAuto: clip.shaderValueAuto,
               musicMotion: normalizeMusicMotion((clip as any).musicMotion),
               mirrorX: clip.mirrorX,
@@ -7290,6 +7357,21 @@ void main() {
             }
         };
 
+        // A project opening is when a newly fetched safety blocklist takes
+        // effect (never mid-show). A layer whose file is blocked keeps its
+        // place but loses the file: "Removed for safety" shows instead.
+        if (openingFile) safetyList.activate();
+        const withoutBlocked = (layer: any) => {
+          if (layer?.source && typeof layer.source === 'object') {
+            const safe = safetyList.safeSource(layer.source);
+            if (safe !== layer.source) {
+              console.warn(`[Import] "${layer.name ?? layer.id}": its file was blocked for safety and was removed`);
+              layer.source = safe;
+            }
+          }
+          return layer;
+        };
+
         // Reconstruct the project with proper defaults
         const importedProject: Project = {
           id: proj.id || generateUUID(),
@@ -7300,7 +7382,7 @@ void main() {
           layers: (proj.layers || []).map(layer => {
             const imported = this._importLayer(layer);
             resolveLayerMedia(imported);
-            return imported;
+            return withoutBlocked(imported);
           }),
           mappingComposition: normalizeMappingCompositionState(proj.mappingComposition),
           vjMode: importedVjMode,
@@ -7312,7 +7394,7 @@ void main() {
               ? {
                   ...preset,
                   layers: sanitizeInteractiveLayers(preset.layers.map(migrateStageLayerCorners), 'stage preset')
-                    .map((layer: any) => { resolveLayerMedia(layer); return layer; }),
+                    .map((layer: any) => { resolveLayerMedia(layer); return withoutBlocked(layer); }),
                 }
               : preset
           )),

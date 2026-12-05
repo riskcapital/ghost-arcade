@@ -11,6 +11,7 @@
   import { validateControlPath } from '../../control/controlPaths';
   import { showTimeline } from '../../stores/showTimeline';
   import { vjClipLauncher } from '../../stores/vjClipLauncher';
+  import { deckLayerChoices } from '../../presenter/deckLayer';
 
   export let cueId: string;
   export let action: CueAction;
@@ -29,6 +30,7 @@
     projector: 'Projector',
     takeover: 'Take over live',
     takeoverRelease: 'Return to timeline',
+    deck: 'Slide',
   };
   const RELEASE_LABELS: Record<string, string> = {
     default: 'As set in the show',
@@ -50,6 +52,9 @@
     return (e.currentTarget as HTMLInputElement | HTMLSelectElement).value;
   }
 
+  // The presentations in the project, kept current as layers come and go.
+  $: decks = ($project.layers, deckLayerChoices());
+  $: deckSlides = action.kind === 'deck' ? (decks.find((d) => d.id === action.layerId)?.slides ?? 0) : 0;
   $: pathCheck = action.kind === 'param' && action.path ? validateControlPath(action.path) : null;
 </script>
 
@@ -126,6 +131,24 @@
       <input type="number" min="0" step="0.1" value={action.fade} onchange={(e) => set({ fade: num(e) })} />
       <span class="ca-unit">s</span>
     </label>
+  {:else if action.kind === 'deck'}
+    <select class="ca-wide" value={action.layerId} onchange={(e) => set({ layerId: val(e) })} aria-label="Presentation">
+      <option value="">Choose presentation</option>
+      {#each decks as d (d.id)}<option value={d.id}>{d.name}</option>{/each}
+    </select>
+    <select value={action.op} onchange={(e) => set({ op: val(e) })} aria-label="Slide action">
+      <option value="next">Next click</option>
+      <option value="back">Back a click</option>
+      <option value="go">Go to slide</option>
+    </select>
+    {#if action.op === 'go'}
+      <label class="ca-field">Slide
+        <input type="number" min="1" max={deckSlides || 999} step="1" value={action.slide} onchange={(e) => set({ slide: num(e) })} />
+      </label>
+      <label class="ca-field">Click
+        <input type="number" min="0" max="99" step="1" value={action.build} onchange={(e) => set({ build: num(e) })} />
+      </label>
+    {/if}
   {:else if action.kind === 'timeline'}
     <select value={action.op} onchange={(e) => set({ op: val(e) })} aria-label="Timeline action">
       <option value="play">Play</option>

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  applyCoreIpcFramesEnv,
   coreIpcFramesWanted,
+  coreIpcRawReplies,
   createCoreOutputReader,
   decodeCoreLine,
   encodeCoreRequest,
@@ -144,7 +146,43 @@ describe('core IPC frames: replies', () => {
 
   it('recognises the core\'s hello', () => {
     expect(isCoreIpcFramesHello({ id: 0, ipc_frames: 1 })).toBe(true);
+    expect(isCoreIpcFramesHello({ id: 0, ipc_frames: 2 })).toBe(true);
     expect(isCoreIpcFramesHello({ id: 3, ok: true })).toBe(false);
+    expect(coreIpcRawReplies({ id: 0, ipc_frames: 1 })).toBe(false);
+    expect(coreIpcRawReplies({ id: 0, ipc_frames: 2 })).toBe(true);
+  });
+
+  it('turns raw payloads into the base64 string callers read, or Buffers when asked', () => {
+    const pixels = Buffer.alloc(1280 * 720 * 4);
+    for (let i = 0; i < pixels.length; i++) pixels[i] = (i * 31) & 0xff;
+    const line = '{"id":5,"ok":true,"result":{"width":1280,"rgba_b64":{"$blob":0},"thumbs":[{"jpeg_b64":{"$blob":1}}]}}';
+    const jpeg = Buffer.from([0xff, 0xd8, 1, 2, 0xff, 0xd9]);
+    const asText = decodeCoreLine(line, [pixels, jpeg], { raw: true, wantsBytes: () => false });
+    expect(asText.result.rgba_b64).toBe(pixels.toString('base64'));
+    expect(asText.result.thumbs[0].jpeg_b64).toBe(jpeg.toString('base64'));
+    const asked: number[] = [];
+    const asBytes = decodeCoreLine(line, [pixels, jpeg.subarray(0)], {
+      raw: true,
+      wantsBytes: (message: { id: number }) => { asked.push(message.id); return true; },
+    });
+    expect(asked).toEqual([5]);
+    expect(asBytes.result.rgba_b64).toBeUndefined();
+    expect(Buffer.compare(asBytes.result.rgba_bytes, pixels)).toBe(0);
+    expect(Buffer.compare(asBytes.result.thumbs[0].jpeg_bytes, jpeg)).toBe(0);
+    expect(asBytes.result.width).toBe(1280);
+    // A payload sliced out of a bigger chunk is copied to a Buffer of its own.
+    const chunk = Buffer.concat([Buffer.alloc(10, 9), jpeg, Buffer.alloc(10, 9)]);
+    const sliced = decodeCoreLine('{"id":1,"result":{"jpeg_b64":{"$blob":0}}}', [chunk.subarray(10, 16)], { raw: true, wantsBytes: () => true });
+    expect(sliced.result.jpeg_bytes.buffer.byteLength).toBe(6);
+    // Base64-text payloads (an older core) are never handed out as bytes.
+    const old = decodeCoreLine('{"id":1,"result":{"rgba_b64":{"$blob":0}}}', [Buffer.from('AQID')], { raw: false, wantsBytes: () => true });
+    expect(old.result).toEqual({ rgba_b64: 'AQID' });
+    expect(() => decodeCoreLine('{"id":1,"result":{"rgba_b64":{"$blob":3}}}', [pixels], { raw: true, wantsBytes: () => true })).toThrow();
+  });
+
+  it('asks for raw replies along with frames', () => {
+    expect(applyCoreIpcFramesEnv({ X: '1' }, true)).toEqual({ X: '1', GA_CORE_IPC_FRAMES: '1', GA_CORE_IPC_FRAMES_RAW: '1' });
+    expect(applyCoreIpcFramesEnv({ GA_CORE_IPC_FRAMES: '1', GA_CORE_IPC_FRAMES_RAW: '1' }, false)).toEqual({});
   });
 });
 
@@ -187,5 +225,39 @@ describe('broker transport', () => {
     expect(broker.coreIpcFrames).toBe(false);
     broker.notify('submit_commands', { commands: [{ type: 'x', buffers: [{ initial_f32: new Float32Array([3]) }] }] });
     expect(JSON.parse(writes[0] as string).params.commands[0].buffers[0].initial_f32).toEqual([3]);
+  });
+
+  it('hands snapshot bytes to callers that ask, from a raw-reply core', async () => {
+    const broker = makeBroker();
+    const writes: Array<string | Buffer> = [];
+    broker.child = { killed: false, stdin: { writable: true, write: (payload: string | Buffer) => { writes.push(payload); return true; } } };
+    broker.handleStdout('{"id":0,"ipc_frames":2}\n');
+    expect(broker.coreIpcRawReplies).toBe(true);
+    const withBytes = broker.send('frame_snapshot', { include_pixels: true, reply_bytes: true });
+    const asText = broker.send('frame_snapshot', { include_pixels: true });
+    // The option is the broker's: the core does not see it.
+    expect(JSON.parse(writes[0] as string).params).toEqual({ include_pixels: true });
+    const pixels = Buffer.alloc(64 * 64 * 4, 3);
+    const reply = (id: number) => Buffer.concat([
+      Buffer.from(`#B ${pixels.length}\n`), pixels,
+      Buffer.from(`{"id":${id},"ok":true,"result":{"width":64,"rgba_b64":{"$blob":0}}}\n`),
+    ]);
+    broker.handleStdout(reply(1));
+    broker.handleStdout(reply(2));
+    const bytes = await withBytes;
+    expect(Buffer.compare(bytes.rgba_bytes, pixels)).toBe(0);
+    expect(bytes.rgba_b64).toBeUndefined();
+    await expect(asText).resolves.toEqual({ width: 64, rgba_b64: pixels.toString('base64') });
+  });
+
+  it('reads an older core\'s base64 replies the old way', async () => {
+    const broker = makeBroker();
+    broker.child = { killed: false, stdin: { writable: true, write: () => true } };
+    broker.handleStdout('{"id":0,"ipc_frames":1}\n');
+    expect(broker.coreIpcRawReplies).toBe(false);
+    const snap = broker.send('frame_snapshot', { reply_bytes: true });
+    const b64 = Buffer.alloc(30000, 5).toString('base64');
+    broker.handleStdout(Buffer.concat([Buffer.from(`#B ${b64.length}\n${b64}`), Buffer.from('{"id":1,"ok":true,"result":{"rgba_b64":{"$blob":0}}}\n')]));
+    await expect(snap).resolves.toEqual({ rgba_b64: b64 });
   });
 });

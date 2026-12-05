@@ -18,6 +18,10 @@ import { ghostAudioCommandFieldsFromVisualAudio } from '../audio/ghostAudioUnifo
 import { nativeShaderSourceFromJavascript } from './nativeJsShaderSource';
 import { setJSAnimationParamForwarder } from './js-animation';
 import { singlePlayablePage } from '../p5sketch/wrapSketch';
+import { safetyList } from '../community/blocklist';
+import { pluginParamValues } from '../community/pluginManifest';
+import { addMidiTap } from '../midi/midiTaps';
+import { notePluginPaused, notePluginRunning, rememberPluginName } from '../community/pluginWatch';
 
 const JS_SOURCE_TYPES = new Set(['threejs', 'p5js', 'javascript']);
 const LINGER_MS = 20_000;
@@ -67,6 +71,11 @@ function describePage(jsAnimation: JSAnimationSource): { hash: string; canvas: b
   return entry;
 }
 
+/** What makes a page a different page: its text, or, for one that takes edits live, its live key. */
+function pageIdentity(jsAnimation: JSAnimationSource): string {
+  return jsAnimation.liveKey ? `live-${fnv1a(jsAnimation.liveKey)}` : describePage(jsAnimation).hash;
+}
+
 /**
  * A JavaScript source the core cannot render itself. Pages that reduce to a
  * single fragment shader take the faster shader path instead.
@@ -77,7 +86,7 @@ export function isNativeJsCanvasSource(src: JsCanvasSourceLike | null | undefine
 }
 
 export function nativeJsCanvasUri(src: JsCanvasSourceLike): string {
-  const hash = src.jsAnimation ? describePage(src.jsAnimation).hash : '0';
+  const hash = src.jsAnimation ? pageIdentity(src.jsAnimation) : '0';
   return `native-js-canvas://${encodeURIComponent(src.id)}/${hash}`;
 }
 
@@ -99,6 +108,8 @@ export function jsCanvasHostSize(outputWidth: number, outputHeight: number, slot
 }
 
 function initialParams(jsAnimation: JSAnimationSource): Record<string, ParamValue> {
+  // A plugin gets each declared param, of its declared type, and nothing else.
+  if (jsAnimation.plugin) return pluginParamValues(jsAnimation.plugin.manifest.params, jsAnimation.paramValues);
   const values: Record<string, ParamValue> = {};
   for (const param of jsAnimation.params ?? []) values[param.name] = param.default;
   return { ...values, ...(jsAnimation.paramValues ?? {}) };
@@ -116,6 +127,11 @@ interface HostRecord {
   usedFrame: number;
   /** Told to stop painting while it lingers unused. */
   paused: boolean;
+  /** A plugin that declared `midi`. */
+  midi: boolean;
+  name: string;
+  /** A plugin's declared params: values sent to it are converted to their declared types. */
+  pluginParams: import('../community/pluginManifest').PluginParam[] | null;
 }
 
 /** The fields a page reads as window.ghostAudio. */
@@ -174,10 +190,12 @@ export class NativeJsCanvasHosts {
    * Keep the host for `src` open this frame. Returns true once the host
    * exists, so its frames can be expected; false while it is still opening.
    */
-  use(src: JsCanvasSourceLike, width: number, height: number, now = Date.now()): boolean {
+  use(layerSource: JsCanvasSourceLike, width: number, height: number, now = Date.now()): boolean {
+    // A file blocked for safety plays as its placeholder.
+    const src = safetyList.safeSource(layerSource);
     const jsAnimation = src.jsAnimation;
     if (!jsAnimation?.htmlCode) return false;
-    const signature = `${describePage(jsAnimation).hash}:${width}x${height}`;
+    const signature = `${pageIdentity(jsAnimation)}:${width}x${height}`;
     const record = this.records.get(src.id);
     if (record) {
       record.lastUsedAt = now;
@@ -198,18 +216,34 @@ export class NativeJsCanvasHosts {
         if (now - record.failedAt < RETRY_MS) return false;
       }
     }
-    const next: HostRecord = { signature, lastUsedAt: now, ready: false, opening: true, failedAt: 0, params: JSON.stringify(jsAnimation.paramValues ?? {}), usedFrame: this.renderFrame, paused: false };
+    const plugin = jsAnimation.plugin;
+    const next: HostRecord = {
+      signature, lastUsedAt: now, ready: false, opening: true, failedAt: 0, params: JSON.stringify(jsAnimation.paramValues ?? {}), usedFrame: this.renderFrame, paused: false,
+      midi: !!plugin?.manifest.capabilities.includes('midi'),
+      name: plugin?.manifest.name ?? (src as { name?: string }).name ?? src.id,
+      pluginParams: plugin?.manifest.params ?? null,
+    };
     this.records.set(src.id, next);
     this.armSweepTimer();
+    if (next.midi) this.ensureMidiTap();
+    if (plugin) rememberPluginName(src.id, plugin.manifest.name);
     this.call('js_source_open', {
       id: src.id,
       // A sketch kept as files plays as one document with its files folded
-      // in: the host serves only the page and the bundled libraries.
-      html: singlePlayablePage(jsAnimation),
+      // in: the host serves only the page and the bundled libraries. A
+      // plugin is served as its own file with the plugin runtime.
+      html: plugin ? plugin.code : singlePlayablePage(jsAnimation),
+      ...(plugin
+        ? { plugin: { code: plugin.code, capabilities: plugin.manifest.capabilities, params: plugin.manifest.params, reviewed: plugin.reviewed } }
+        // Reviewed community pages (and the safety placeholder) get the
+        // walled session: no network at all.
+        : { walled: jsAnimation.origin?.kind === 'community' || !!jsAnimation.removedForSafety }),
       width,
       height,
       fps: HOST_FPS,
       params: initialParams(jsAnimation),
+      ...(jsAnimation.liveKey ? { live_key: jsAnimation.liveKey } : {}),
+      ...(jsAnimation.hostGroup ? { group: jsAnimation.hostGroup } : {}),
     })
       .then((result) => {
         next.ready = !!result?.ok;
@@ -250,6 +284,10 @@ export class NativeJsCanvasHosts {
     this.call('js_source_status')
       .then((status) => {
         const open = new Set<string>((status?.hosts ?? []).map((host: { id: string }) => host.id));
+        for (const host of (status?.hosts ?? []) as Array<{ id: string; stalled?: { reason: string } }>) {
+          const record = this.records.get(host.id);
+          if (host.stalled && record) notePluginPaused({ id: host.id, reason: host.stalled.reason, name: record.name });
+        }
         for (const [id, record] of this.records) {
           // Evicted, crashed, or closed with the core: reopen on next use.
           if (record.ready && !open.has(id)) {
@@ -306,16 +344,56 @@ export class NativeJsCanvasHosts {
     throw new Error(`A three.js / p5.js page could not be rendered frame by frame (${what}). A page can keep its own clock with <meta name="ghost-arcade-clock" content="live">.`);
   }
 
+  private midiQueue: Array<{ type: string; channel: number; number: number; value: number }> = [];
+  private midiFlush = false;
+  private midiTapOff: (() => void) | null = null;
+
+  /** Controller messages go to the plugins that declared `midi` (values only, no device). */
+  private ensureMidiTap(): void {
+    if (this.midiTapOff) return;
+    this.midiTapOff = addMidiTap((channel, type, number, value) => {
+      if (![...this.records.values()].some((r) => r.midi && r.ready)) return false;
+      if (this.midiQueue.length < 256) this.midiQueue.push({ type, channel, number, value });
+      if (!this.midiFlush) {
+        this.midiFlush = true;
+        queueMicrotask(() => {
+          this.midiFlush = false;
+          const events = this.midiQueue;
+          this.midiQueue = [];
+          if (events.length) void this.call('js_source_midi', { events }).catch(() => {});
+        });
+      }
+      return false;
+    });
+  }
+
+  /** A plugin the watchdog paused runs again: its host opens afresh on its next use. */
+  async resumePlugin(id: string): Promise<void> {
+    const record = this.records.get(id);
+    await this.call('js_source_resume', { id }).catch(() => {});
+    if (record) {
+      record.ready = false;
+      record.signature = '';
+      record.failedAt = 0;
+    }
+    notePluginRunning(id);
+  }
+
   setParams(id: string, values: Record<string, ParamValue>): void {
     const record = this.records.get(id);
     if (!record) return;
     record.params = '';
-    void this.call('js_source_params', { id, values }).catch(() => {});
+    const sent = record.pluginParams
+      ? pluginParamValues(record.pluginParams.filter((p) => Object.prototype.hasOwnProperty.call(values, p.name)), values)
+      : values;
+    void this.call('js_source_params', { id, values: sent }).catch(() => {});
   }
 
   closeAll(): void {
     for (const id of this.records.keys()) void this.call('js_source_close', { id }).catch(() => {});
     this.records.clear();
+    this.midiTapOff?.();
+    this.midiTapOff = null;
     if (this.sweepTimer !== null) {
       clearInterval(this.sweepTimer);
       this.sweepTimer = null;

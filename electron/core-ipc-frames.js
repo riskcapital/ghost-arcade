@@ -8,9 +8,18 @@
 //
 // So frame data crosses the pipe as bytes rather than as JSON numbers, and
 // the main thread no longer stringifies or parses it. The core accepts these
-// frames once it has said so (a `{"id":0,"ipc_frames":1}` hello, sent when
+// frames once it has said so (a `{"id":0,"ipc_frames":N}` hello, sent when
 // the broker sets GA_CORE_IPC_FRAMES=1), and frames its own large replies
 // the same way. GA_CORE_IPC=json keeps the plain JSON lines throughout.
+//
+// Replies come in two forms. A core that says `ipc_frames: 1` lifts base64
+// text out of its replies; one that says `2` (asked with
+// GA_CORE_IPC_FRAMES_RAW=1) sends snapshot pixels and JPEG previews as raw
+// bytes, never base64-encoded. Callers still get the `*_b64` string they
+// always did, unless the request asked for bytes with `reply_bytes: true`:
+// then the field arrives as a Buffer under `*_bytes` (`rgba_b64` becomes
+// `rgba_bytes`). A caller that asks must still accept the string, since an
+// older core, or JSON transport, sends that.
 // See native-renderer/src/ipc_frames.rs for the core's half.
 
 import os from 'os';
@@ -26,7 +35,36 @@ export function coreIpcFramesWanted(env = process.env) {
 
 /** The hello a framing core sends before anything else. */
 export function isCoreIpcFramesHello(message) {
-  return !!message && message.id === 0 && message.ipc_frames === 1;
+  return !!message && message.id === 0 && (message.ipc_frames === 1 || message.ipc_frames === 2);
+}
+
+/** True when the hello's core sends reply payloads as raw bytes. */
+export function coreIpcRawReplies(hello) {
+  return isCoreIpcFramesHello(hello) && hello.ipc_frames === 2;
+}
+
+/** The variables that ask the core for frames (and raw reply payloads). */
+export function applyCoreIpcFramesEnv(env, wanted) {
+  if (wanted) {
+    env.GA_CORE_IPC_FRAMES = '1';
+    env.GA_CORE_IPC_FRAMES_RAW = '1';
+  } else {
+    delete env.GA_CORE_IPC_FRAMES;
+    delete env.GA_CORE_IPC_FRAMES_RAW;
+  }
+  return env;
+}
+
+/**
+ * Splits the broker-only `reply_bytes` option off a request's params:
+ * returns the params to send and whether byte replies were asked for.
+ */
+export function takeReplyBytesOption(params) {
+  if (!params || typeof params !== 'object' || Array.isArray(params) || !('reply_bytes' in params)) {
+    return { params, replyBytes: false };
+  }
+  const { reply_bytes: replyBytes, ...rest } = params;
+  return { params: rest, replyBytes: replyBytes === true };
 }
 
 function isBinary(value) {
@@ -137,19 +175,46 @@ export function encodeCoreRequest(message, { frames = false } = {}) {
   return { payload, bytes: payload.length };
 }
 
-/** Puts payload text back where the core lifted it out of a reply. */
-function spliceBlobs(value, blobs, depth = 0) {
-  if (!value || typeof value !== 'object' || depth > 64) return value;
+function blobRef(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const keys = Object.keys(value);
-  if (!Array.isArray(value) && keys.length === 1 && keys[0] === '$blob') {
-    const blob = blobs[value.$blob];
+  return keys.length === 1 && keys[0] === '$blob' ? value : null;
+}
+
+/** A payload as a Buffer of its own, so passing it on copies only its bytes. */
+function ownBytes(blob) {
+  if (blob.byteOffset === 0 && blob.buffer.byteLength === blob.length) return blob;
+  // Not Buffer.from(blob): small copies land in Node's shared pool.
+  const copy = new Uint8Array(blob.length);
+  copy.set(blob);
+  return Buffer.from(copy.buffer);
+}
+
+/**
+ * Puts payloads back where the core took them out of a reply. `raw` says
+ * they are bytes (else base64 text, the original string); with `bytes` a
+ * raw payload under `x_b64` becomes a Buffer under `x_bytes`.
+ */
+function spliceBlobs(value, blobs, options, depth = 0) {
+  if (!value || typeof value !== 'object' || depth > 64) return value;
+  const restore = (ref) => {
+    const blob = blobs[ref.$blob];
     if (!blob) throw new Error('core reply names a payload it did not carry');
-    // The core lifts only base64 text, so this is the original string.
-    return blob.toString('latin1');
-  }
-  for (const key of keys) {
+    return options.raw ? blob.toString('base64') : blob.toString('latin1');
+  };
+  if (blobRef(value)) return restore(value);
+  for (const key of Object.keys(value)) {
     const item = value[key];
-    if (item && typeof item === 'object') value[key] = spliceBlobs(item, blobs, depth + 1);
+    if (!item || typeof item !== 'object') continue;
+    const ref = blobRef(item);
+    if (ref && options.raw && options.bytes && !Array.isArray(value) && key.endsWith('_b64')) {
+      const blob = blobs[ref.$blob];
+      if (!blob) throw new Error('core reply names a payload it did not carry');
+      delete value[key];
+      value[`${key.slice(0, -4)}_bytes`] = ownBytes(blob);
+      continue;
+    }
+    value[key] = ref ? restore(ref) : spliceBlobs(item, blobs, options, depth + 1);
   }
   return value;
 }
@@ -252,8 +317,14 @@ export function createCoreOutputReader(onLine) {
   };
 }
 
-/** Parses a core reply line, restoring any payloads the core framed. */
-export function decodeCoreLine(text, blobs) {
+/**
+ * Parses a core reply line, restoring any payloads the core framed.
+ * `raw`: the core sends raw payloads (hello `ipc_frames: 2`).
+ * `wantsBytes(message)`: whether this reply's request asked for Buffers.
+ */
+export function decodeCoreLine(text, blobs, { raw = false, wantsBytes = null } = {}) {
   const message = JSON.parse(text);
-  return blobs?.length ? spliceBlobs(message, blobs) : message;
+  if (!blobs?.length) return message;
+  const bytes = raw && typeof wantsBytes === 'function' ? !!wantsBytes(message) : false;
+  return spliceBlobs(message, blobs, { raw, bytes });
 }

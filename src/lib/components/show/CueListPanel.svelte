@@ -25,6 +25,7 @@
   import { timecodeChase } from '../../show/timecode/timecodeChase';
   import { formatSecondsAsTimecode, parseTimecodeToSeconds, type TimecodeRate } from '../../show/timecode/timecode';
   import CueActionEditor from './CueActionEditor.svelte';
+  import { presenterFeatureEnabled } from '../../features';
 
   /** Only the selected cue's editor (the Timeline's Perform tab has its own list and GO). */
   export let editorOnly = false;
@@ -117,6 +118,7 @@
     { value: 'projector', label: 'Projector' },
     { value: 'takeover', label: 'Take a track over live' },
     { value: 'takeoverRelease', label: 'Return a track to the timeline' },
+    { value: 'deck', label: 'Presentation slide' },
   ];
 
   function addCue() {
@@ -303,7 +305,7 @@
         </div>
         <div class="ce-row">
           <select bind:value={addKind} aria-label="Action to add">
-            {#each ACTION_KINDS as k}
+            {#each ACTION_KINDS.filter((k) => k.value !== 'deck' || presenterFeatureEnabled()) as k}
               <option value={k.value}>{k.label}</option>
             {/each}
           </select>

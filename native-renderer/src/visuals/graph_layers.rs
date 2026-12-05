@@ -1654,13 +1654,9 @@ impl App {
             .ok_or_else(|| "native graph buffer update requires layer_id".to_string())?;
         let buffer_id = string_at(command, &["buffer_id"])
             .ok_or_else(|| "native graph buffer update requires buffer_id".to_string())?;
-        let initial_b64 = string_at(command, &["initial_b64"])
-            .ok_or_else(|| "native graph buffer update requires initial_b64".to_string())?;
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(initial_b64.as_bytes())
-            .map_err(|err| {
-                format!("native graph buffer `{buffer_id}` base64 decode failed: {err}")
-            })?;
+        let bytes = crate::ipc_frames::payload_at(command, "initial_b64")
+            .ok_or_else(|| "native graph buffer update requires initial_b64".to_string())?
+            .map_err(|err| format!("native graph buffer `{buffer_id}` payload: {err}"))?;
         let layer = self
             .native_graph_layers
             .get_mut(&layer_id)
@@ -1684,7 +1680,7 @@ impl App {
                 bytes.len()
             ));
         }
-        buffer.initial_bytes = bytes;
+        buffer.initial_bytes = bytes.into_vec();
         Ok(())
     }
 

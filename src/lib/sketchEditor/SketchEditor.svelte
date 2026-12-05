@@ -498,7 +498,7 @@
     const jsAnimation = sketchWithFiles(item.jsAnimation, currentFiles());
     project.setLayerSource(layer.id, {
       id: `${item.id}-${layer.id}-${Date.now()}`,
-      type: jsAnimation.animationType,
+      type: jsAnimation.animationType === 'p5js' ? 'p5js' : 'threejs',
       src: 'js-animation',
       name,
       jsAnimation,

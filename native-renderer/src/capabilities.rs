@@ -66,6 +66,7 @@ pub const CORE_RPC_METHODS: &[&str] = &[
     "depth_learn_background",
     "depth_clear_background",
     "depth_track",
+    "depth_push_frame",
     "ndi_send_start",
     "ndi_send_stop",
     "ndi_slices_start",
@@ -943,6 +944,9 @@ mod tests {
 /// table (id + code must match its own manifest exactly), so the list is
 /// GENERATED from src/lib/renderer/nativeEffectPass.ts — never hand-edit
 /// codes here without changing them there.
+// Twirl's range is written out as ±6.28319 (what the renderer has always
+// reported), not TAU's full precision.
+#[allow(clippy::approx_constant)]
 pub fn native_effect_pass_manifest() -> Value {
     json!([
         {"id": "invert", "code": 1, "default_amount": 1, "amount_min": 0, "amount_max": 1},

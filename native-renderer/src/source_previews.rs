@@ -71,7 +71,7 @@ impl SourcePreviewRequest {
         let mut value = frame.to_json(false);
         value["encoding"] = json!("jpeg");
         value["jpeg_bytes"] = json!(jpeg.len());
-        value["jpeg_b64"] = json!(base64::engine::general_purpose::STANDARD.encode(&jpeg));
+        value["jpeg_b64"] = ipc_frames::outbound_bytes(jpeg);
         Ok(value)
     }
 }
@@ -146,11 +146,9 @@ impl App {
         let response_tx = self.response_tx.clone();
         let id = req.id;
         thread::spawn(move || {
-            let result = pending.finish().and_then(|frame| request.encode(&frame));
+            let (result, blobs) = ipc_frames::capture_outbound(|| pending.finish().and_then(|frame| request.encode(&frame)));
             if id != 0 {
-                let reply = match result { Ok(result) => json!({"id":id,"ok":true,"result":result}),
-                    Err(error) => json!({"id":id,"ok":false,"error":error}) };
-                let _ = response_tx.send(reply.to_string());
+                let _ = response_tx.send(ipc_frames::Reply::result(id, result, blobs));
             }
         });
         Ok(())

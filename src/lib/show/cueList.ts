@@ -71,7 +71,11 @@ export type CueAction =
   | { id: string; kind: 'timeline'; op: CueTimelineOp; seconds: number }
   | { id: string; kind: 'projector'; projectorId: string; command: ProjectorCommand; input: string }
   | { id: string; kind: 'takeover'; trackId: string; source: CueTakeoverSource; deck: CueDeck; row: number; groupId: string }
-  | { id: string; kind: 'takeoverRelease'; trackId: string; mode: CueReleaseMode; fade: number };
+  | { id: string; kind: 'takeoverRelease'; trackId: string; mode: CueReleaseMode; fade: number }
+  // A presentation deck (Stage Presenter): to a slide (1-based) and click, or one step on or back.
+  | { id: string; kind: 'deck'; layerId: string; op: CueDeckOp; slide: number; build: number };
+
+export type CueDeckOp = 'go' | 'next' | 'back';
 
 export type CueActionKind = CueAction['kind'];
 
@@ -164,6 +168,8 @@ export interface CueExecutor {
   takeover?(action: Extract<CueAction, { kind: 'takeover' }>): void;
   /** Hand a track back ('' = every surface). */
   takeoverRelease?(action: Extract<CueAction, { kind: 'takeoverRelease' }>): void;
+  /** Move a presentation deck: to a slide, or a step on or back. */
+  deck?(action: Extract<CueAction, { kind: 'deck' }>): void;
 }
 
 /**
@@ -215,6 +221,7 @@ export function createCueAction(kind: CueActionKind): CueAction {
     case 'projector': return { id, kind, projectorId: '*', command: 'power-on', input: '' };
     case 'takeover': return { id, kind, trackId: '', source: 'vjRow', deck: 'A', row: 0, groupId: '' };
     case 'takeoverRelease': return { id, kind, trackId: '', mode: 'default', fade: 1 };
+    case 'deck': return { id, kind, layerId: '', op: 'next', slide: 1, build: 0 };
   }
 }
 
@@ -263,6 +270,10 @@ export function normalizeCueAction(raw: unknown): CueAction | null {
     case 'takeoverRelease': {
       const mode = CUE_RELEASE_MODES.includes(r.mode as CueReleaseMode) ? (r.mode as CueReleaseMode) : 'default';
       return { id, kind: 'takeoverRelease', trackId: str(r.trackId), mode, fade: num(r.fade, 1, 0, 60) };
+    }
+    case 'deck': {
+      const op: CueDeckOp = r.op === 'go' || r.op === 'back' ? r.op : 'next';
+      return { id, kind: 'deck', layerId: str(r.layerId), op, slide: Math.round(num(r.slide, 1, 1, 999)), build: Math.round(num(r.build, 0, 0, 99)) };
     }
     default:
       return null;
@@ -834,6 +845,9 @@ export class CueEngine {
         break;
       case 'takeoverRelease':
         this.safely(() => ex.takeoverRelease?.(action));
+        break;
+      case 'deck':
+        if (action.layerId) this.safely(() => ex.deck?.(action));
         break;
     }
   }

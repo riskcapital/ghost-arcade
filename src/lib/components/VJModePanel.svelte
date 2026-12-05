@@ -50,6 +50,7 @@
   import { workspace } from '../stores/workspace';
   import { vjStageEdit } from '../stores/vjStageEdit';
   import { project, stagePresets, compositions, activeCompositionId } from '../stores/layers';
+  import { slideShowing } from '../show/deckBridge';
   import { STAGE_EFFECT_CATALOG, getEffectDef } from '../stores/stageEffects';
   import { surfaceStore, activeSurface } from '../stores/surface';
   import { synthVisionStore } from '../stores/synthVision';
@@ -6486,6 +6487,7 @@
                 {@const clip = grid[layerIdx]?.[colIdx]}
                 {@const isActive = activeClip !== null && clip != null && activeClip.id === clip.id}
                 {@const isPresetActive = !$deckMapMode && clip != null && clip.type === 'preset' && clip.presetId === $activeCompositionId}
+                {@const isSlideActive = clip != null && clip.type === 'slide' && !!clip.deckLayerId && slideShowing(clip.deckLayerId, $project.layers) === (clip.slide ?? 1)}
                 {@const isQueued = $deckPendingTriggers.some(p => (p.kind === 'column' ? (!states[layerIdx].locked && !states[layerIdx].ignoreColumnTrigger && (!p.layerIndices || p.layerIndices.includes(layerIdx))) : p.layerIndex === layerIdx) && p.columnIndex === colIdx && p.bank === bank)}
                 {@const isClipFirable = clip == null || clip.type !== 'preset' || $deckMapMode}
                 {@const isFileMissing = clipFileMissing(clip, $missingClipFiles)}
@@ -6499,7 +6501,7 @@
                   data-column={colIdx}
                   data-bank={bank}
                   class:has-clip={clip != null}
-                  class:active={isActive || isPresetActive}
+                  class:active={isActive || isPresetActive || isSlideActive}
                   class:queued={isQueued}
                   class:dragover={dragOverCell?.layer === layerIdx && dragOverCell?.column === colIdx && dragOverCell?.bank === bank}
                   class:wrong-mode={clip != null && !isClipFirable}
@@ -6536,7 +6538,7 @@
                           </div>
                         {:else}
                         <div class="clip-placeholder {clip.type}">
-                          {clip.type === 'shader' ? 'ISF' : clip.type === 'video' ? 'VID' : clip.type === 'spout' ? 'SPT' : clip.type === 'threejs' ? '3JS' : clip.type === 'splat' ? 'PLY' : clip.type === 'model3d' ? '3DM' : clip.type === 'gpu' ? 'GPU' : clip.type === 'text' ? 'TXT' : clip.type === 'effect' ? 'FX' : clip.type === 'preset' ? 'MAP' : clip.type === 'synthvision' ? 'PERF' : 'IMG'}
+                          {clip.type === 'shader' ? 'ISF' : clip.type === 'video' ? 'VID' : clip.type === 'spout' ? 'SPT' : clip.type === 'threejs' ? '3JS' : clip.type === 'splat' ? 'PLY' : clip.type === 'model3d' ? '3DM' : clip.type === 'gpu' ? 'GPU' : clip.type === 'text' ? 'TXT' : clip.type === 'effect' ? 'FX' : clip.type === 'preset' ? 'MAP' : clip.type === 'slide' ? 'SLD' : clip.type === 'synthvision' ? 'PERF' : 'IMG'}
                         </div>
                         {/if}
                       {/if}

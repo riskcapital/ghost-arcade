@@ -31,7 +31,7 @@ const {
   pairingTokenMatches,
   presentedPairingToken,
 } = require('./pairing.cjs');
-const { HOST_MESSAGES, authorizedHost, permittedSource, scanMessageAllowed, scanMessageEnds, depthMessageAllowed, depthMessageEnds, diagnosticsMessageAllowed, calibrationChunkAllowed, describeClient } = require('./remote-access.cjs');
+const { HOST_MESSAGES, authorizedHost, permittedSource, scanMessageAllowed, scanMessageEnds, depthMessageAllowed, depthMessageEnds, diagnosticsMessageAllowed, calibrationChunkAllowed, describeClient, deckCommandAllowed, deckInkStep } = require('./remote-access.cjs');
 const { writeFileAtomicSync } = require('../electron/atomic-write.cjs');
 
 // Shader library directory - in packaged Electron, extraResources land in resources/
@@ -236,6 +236,18 @@ let projectState = {
   selectedLayerId: null,
 };
 
+// What the desktop said it understands (its sync's `capabilities`), passed on
+// with every sync so a linked iPad can tell a desktop that takes its newer
+// messages from a released one that drops them.
+let desktopCapabilities = null;
+function syncMessage() {
+  return desktopCapabilities ? { type: 'sync', project: projectState, capabilities: desktopCapabilities } : { type: 'sync', project: projectState };
+}
+function cleanCapabilities(v) {
+  if (!Array.isArray(v)) return null;
+  return v.filter((c) => typeof c === 'string' && /^[a-z0-9-]{1,40}$/.test(c)).slice(0, 64);
+}
+
 // Media library state (synchronized from desktop app)
 let mediaLibraryState = [];
 
@@ -254,6 +266,8 @@ let outputFrozenState = false;
 // takeover, install health), so a phone that connects is told at once.
 // Only the desktop sends it (HOST_MESSAGES); it goes when the desktop does.
 let showStateCache = null;
+// The presentation being given, for a phone used as its remote. Desktop only.
+let deckStateCache = null;
 
 // User shader library (synchronized from desktop's shaderLibrary store).
 // Mobile shader tab uses this to mirror desktop's add/remove of custom
@@ -451,10 +465,7 @@ wss.on('connection', (ws, req) => {
   ws.on('pong', () => { ws.lastHeardAt = Date.now(); });
 
   // Send current state to new client
-  ws.send(JSON.stringify({
-    type: 'sync',
-    project: projectState,
-  }));
+  ws.send(JSON.stringify(syncMessage()));
 
   // Send media library state to new client
   if (mediaLibraryState.length > 0) {
@@ -484,6 +495,7 @@ wss.on('connection', (ws, req) => {
   }));
 
   if (showStateCache) ws.send(JSON.stringify({ type: 'show_state', state: showStateCache }));
+  if (deckStateCache) ws.send(JSON.stringify({ type: 'deck_state', state: deckStateCache }));
 
   // Send user shader library so mobile mirrors desktop's custom adds.
   if (shaderLibraryState.length > 0) {
@@ -540,6 +552,7 @@ wss.on('connection', (ws, req) => {
     if (ws === desktopClient) {
       desktopClient = null;
       showStateCache = null;
+      deckStateCache = null;
       console.log('[!] Desktop client disconnected');
     }
 
@@ -571,11 +584,9 @@ function handleMessage(sender, msg) {
     case 'sync':
       // Desktop sends full state update
       projectState = msg.project;
+      desktopCapabilities = cleanCapabilities(msg.capabilities);
       // Broadcast to all other clients
-      broadcast(sender, {
-        type: 'sync',
-        project: projectState,
-      });
+      broadcast(sender, syncMessage());
       break;
 
     case 'control_point': {
@@ -623,6 +634,43 @@ function handleMessage(sender, msg) {
       break;
     }
 
+    // Curves and masks from a paired iPad editing the mapping. Checked like
+    // mesh_point: bounded sizes and finite numbers only, then kept in the
+    // cached project (for clients that connect later) and forwarded.
+    case 'mesh_bezier': {
+      if (typeof msg.layerId !== 'string') break;
+      const bezier = msg.bezier === true;
+      const l = projectState.layers.find(x => x.id === msg.layerId);
+      if (l && l.meshGrid) l.meshGrid.bezier = bezier;
+      broadcast(sender, { type: 'mesh_bezier', layerId: msg.layerId, bezier });
+      break;
+    }
+
+    case 'mesh_tangents': {
+      if (typeof msg.layerId !== 'string' || !Number.isInteger(msg.row) || !Number.isInteger(msg.col)) break;
+      if (msg.row < 0 || msg.col < 0 || msg.row >= 32 || msg.col >= 32) break;
+      const tangents = cleanTangents(msg.tangents);
+      if (tangents === undefined) break;
+      const l = projectState.layers.find(x => x.id === msg.layerId);
+      const g = l && l.meshGrid;
+      if (g && msg.row < g.rows && msg.col < g.cols) {
+        if (!Array.isArray(g.tangents)) g.tangents = Array.from({ length: g.rows }, () => Array(g.cols).fill(null));
+        if (Array.isArray(g.tangents[msg.row])) g.tangents[msg.row][msg.col] = tangents;
+      }
+      broadcast(sender, { type: 'mesh_tangents', layerId: msg.layerId, row: msg.row, col: msg.col, tangents });
+      break;
+    }
+
+    case 'layer_mask': {
+      if (typeof msg.layerId !== 'string') break;
+      const mask = cleanMask(msg.mask);
+      if (mask === undefined) break;
+      const l = projectState.layers.find(x => x.id === msg.layerId);
+      if (l) l.mask = mask;
+      broadcast(sender, { type: 'layer_mask', layerId: msg.layerId, mask });
+      break;
+    }
+
     case 'parameter': {
       // Mobile sends parameter update. Whitelist param names and coerce value
       // types to prevent injection/pollution.
@@ -646,10 +694,7 @@ function handleMessage(sender, msg) {
 
     case 'sync_request':
       // Client requests full state
-      sender.send(JSON.stringify({
-        type: 'sync',
-        project: projectState,
-      }));
+      sender.send(JSON.stringify(syncMessage()));
       break;
 
     case 'select_layer':
@@ -964,6 +1009,24 @@ function handleMessage(sender, msg) {
     case 'lightpainting_stroke_end':
     case 'lightpainting_undo':
     case 'lightpainting_clear':
+    // Ghost Arcade Pro (iPad): a stroke sent whole again, strokes its Undo
+    // took away, and a whole painting at once ("Send to desktop").
+    case 'lightpainting_stroke_add':
+    case 'lightpainting_stroke_remove':
+    case 'lightpainting_strokes_add':
+      broadcast(sender, msg);
+      break;
+    // The desktop's answer to lightpainting_strokes_add (host only).
+    case 'lightpainting_strokes_added':
+      broadcast(sender, msg);
+      break;
+
+    // Output preview for an iPad editing the mapping: the iPad asks, the
+    // desktop answers with small JPEG frames for as long as it keeps asking.
+    case 'output_preview_request':
+      sendDesktop({ type: 'output_preview_request', on: msg.on === true, width: msg.width });
+      break;
+    case 'output_preview_frame':
       broadcast(sender, msg);
       break;
 
@@ -1159,6 +1222,25 @@ function handleMessage(sender, msg) {
       broadcast(sender, { type: 'show_state', state: showStateCache });
       break;
 
+    // ═══ Stage Presenter: a phone as the presentation's remote ═══
+    // The desktop sends where the talk is (slide, notes, clock); a phone
+    // sends next, back and the like. Nothing else passes.
+    case 'deck_state':
+      if (!msg.state || typeof msg.state !== 'object' || Array.isArray(msg.state)) break;
+      deckStateCache = msg.state;
+      broadcast(sender, { type: 'deck_state', state: deckStateCache });
+      break;
+    case 'deck_command':
+      if (sender === desktopClient || !deckCommandAllowed(msg)) break;
+      sendDesktop({ type: 'deck_command', command: msg.command });
+      break;
+    case 'deck_ink': {
+      if (sender === desktopClient) break;
+      const step = deckInkStep(msg);
+      if (step) sendDesktop(step);
+      break;
+    }
+
     // ═══ Shader library sync (desktop MediaTray → mobile) ═══
     // Sent by the desktop whenever its MediaTray shader list changes so
     // the mobile picker mirrors exactly what the user sees on desktop —
@@ -1245,6 +1327,40 @@ function sendToStudioPeer(sender, msg) {
       sendTo(client, data);
     }
   }
+}
+
+// ═══ Checks for iPad mapping edits (same rules as src/lib/sync/remoteMapEdits.ts) ═══
+const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
+const clampNum = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+function cleanPoint(v, lo = -2, hi = 3) {
+  return v && typeof v === 'object' && isNum(v.x) && isNum(v.y) ? { x: clampNum(v.x, lo, hi), y: clampNum(v.y, lo, hi) } : null;
+}
+function cleanTangents(v) {
+  if (v === null) return null;
+  if (!v || typeof v !== 'object') return undefined;
+  const out = {};
+  for (const side of ['right', 'down', 'left', 'up']) {
+    const p = cleanPoint(v[side], -2, 2);
+    if (p) out[side] = p;
+  }
+  return Object.keys(out).length ? out : null;
+}
+function cleanMask(v) {
+  if (v === null) return null;
+  if (!v || typeof v !== 'object' || !Array.isArray(v.shapes)) return undefined;
+  const shapes = [];
+  for (const s of v.shapes.slice(0, 16)) {
+    if (!s || typeof s !== 'object' || !Array.isArray(s.points)) continue;
+    const points = [];
+    for (const q of s.points.slice(0, 256)) {
+      const a = cleanPoint(q);
+      if (!a) continue;
+      const cpIn = cleanPoint(q.cpIn), cpOut = cleanPoint(q.cpOut);
+      points.push({ ...a, ...(cpIn ? { cpIn } : {}), ...(cpOut ? { cpOut } : {}) });
+    }
+    if (points.length) shapes.push({ points, closed: s.closed !== false });
+  }
+  return { enabled: v.enabled !== false, inverted: v.inverted === true, feather: isNum(v.feather) ? clampNum(v.feather, 0, 1) : 0, shapes };
 }
 
 // Broadcast to all clients except sender

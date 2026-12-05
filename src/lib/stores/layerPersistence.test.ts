@@ -214,6 +214,20 @@ describe('VJ clip transition persistence', () => {
     expect(restored.bankBClipGrid[0][1]).toMatchObject({ transitionDuration: 9.5, transitionStyle: 'liquid' });
   });
 
+  it('keeps a slide pad\'s deck, slide and click through save and reopen', async () => {
+    const { vjClipLauncher } = await import('./vjClipLauncher');
+    expect(layers.project.importProject(transitionProject())).toBe(true);
+    vjClipLauncher.setClip(0, 1, { id: 'pad-1', type: 'slide', name: '7 · Results', src: '', deckLayerId: 'deck-1', slide: 7, build: 2 } as any, 'A');
+    const saved = JSON.parse(JSON.stringify(layers.project.exportProject()));
+    expect(layers.project.importProject(saved)).toBe(true);
+    expect(get(vjClipLauncher).clipGrid[0][1]).toMatchObject({ type: 'slide', deckLayerId: 'deck-1', slide: 7, build: 2 });
+    // A damaged pad opens with nothing to go to rather than a bad slide.
+    saved.vjClipLauncher.blocks[0].clipGrid[0][1] = { ...saved.vjClipLauncher.blocks[0].clipGrid[0][1], slide: 0, build: -1, deckLayerId: 5 };
+    expect(layers.project.importProject(saved)).toBe(true);
+    const damaged = get(vjClipLauncher).clipGrid[0][1] as any;
+    expect([damaged.slide, damaged.build, damaged.deckLayerId]).toEqual([undefined, undefined, undefined]);
+  });
+
   it('opens old projects as immediate cuts and lets cleared clip overrides inherit again', async () => {
     const { vjClipLauncher } = await import('./vjClipLauncher');
     expect(layers.project.importProject(transitionProject())).toBe(true);

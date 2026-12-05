@@ -245,7 +245,7 @@ impl App {
         let id = req.id;
         thread::spawn(move || {
             let _permit = permit;
-            let result = pending.finish().and_then(|frame| {
+            let (result, blobs) = ipc_frames::capture_outbound(|| pending.finish().and_then(|frame| {
                 let mut value = match jpeg_quality.filter(|_| include_pixels) {
                     Some(quality) => SourcePreviewRequest {
                         width: None, height: None, max_dim, jpeg_quality: Some(quality), include_pixels: true,
@@ -256,12 +256,10 @@ impl App {
                 value["frame_seq"] = json!(frame_seq);
                 value["render_source"] = json!("core-output-mirror");
                 Ok(value)
-            });
+            }));
             drop(_permit);
             if id != 0 {
-                let reply = match result { Ok(result) => json!({"id":id,"ok":true,"result":result}),
-                    Err(error) => json!({"id":id,"ok":false,"error":error}) };
-                let _ = response_tx.send(reply.to_string());
+                let _ = response_tx.send(ipc_frames::Reply::result(id, result, blobs));
             }
         });
         Ok(())
@@ -299,16 +297,14 @@ impl App {
         let id = req.id;
         thread::spawn(move || {
             let _permit = permit;
-            let result = pending.finish().map(|frame| {
+            let (result, blobs) = ipc_frames::capture_outbound(|| pending.finish().map(|frame| {
                 let mut value = frame.to_json(include_pixels);
                 value["render_source"] = json!("core-deck-monitor");
                 value
-            });
+            }));
             drop(_permit);
             if id != 0 {
-                let reply = match result { Ok(result) => json!({"id":id,"ok":true,"result":result}),
-                    Err(error) => json!({"id":id,"ok":false,"error":error}) };
-                let _ = response_tx.send(reply.to_string());
+                let _ = response_tx.send(ipc_frames::Reply::result(id, result, blobs));
             }
         });
         Ok(())
@@ -427,7 +423,7 @@ impl App {
         let time = self.render_clock_time;
         thread::spawn(move || {
             let _permit = permit;
-            let result = (|| -> Result<Value, String> {
+            let (result, blobs) = ipc_frames::capture_outbound(|| -> Result<Value, String> {
                 let mut frame = pending.finish()?;
                 if swizzle_to_bgra {
                     for px in frame.pixels.chunks_exact_mut(4) { px.swap(0, 2); }
@@ -463,12 +459,10 @@ impl App {
                     value["export_frame"] = json!(export_frame);
                 }
                 Ok(value)
-            })();
+            });
             drop(_permit);
             if id != 0 {
-                let reply = match result { Ok(result) => json!({"id":id,"ok":true,"result":result}),
-                    Err(error) => json!({"id":id,"ok":false,"error":error}) };
-                let _ = response_tx.send(reply.to_string());
+                let _ = response_tx.send(ipc_frames::Reply::result(id, result, blobs));
             }
         });
         Ok(())

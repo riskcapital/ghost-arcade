@@ -1479,7 +1479,7 @@ function loadSettings(): AppSettings {
 const settingsWriter = createCoalescedWriter<AppSettings, AppSettings>(async settings => {
   const normalized = enforceNativeEngineOnly(settings);
   return { ...normalized, recording: { ...normalized.recording, saveDirectoryHandle: null },
-    ai: await encryptApiKeys(normalized.ai) };
+    ai: await persistApiKeys(normalized.ai) };
 }, value => localStorage.setItem(STORAGE_KEY, JSON.stringify(value)),
 error => console.warn('Failed to save settings:', error));
 
@@ -1492,7 +1492,18 @@ if (typeof window !== 'undefined') {
   });
 }
 
-import { encryptValue, decryptValue, isEncrypted } from '../utils/crypto';
+import { encryptValue, decryptValue, isEncrypted, forgetKeyMaterial, hasKeyMaterial } from '../utils/crypto';
+import { aiKeyVaultActive, emptyAiKeys, hasAnyAiKey, openAiKeyVault, pickAiKeys, storeAiKeys } from './aiKeyVault';
+
+/**
+ * The AI section as it is written to localStorage. In the desktop app the
+ * keys are kept by the main process (aiKeyVault.ts) and left out here;
+ * without a vault they are stored encrypted, as before.
+ */
+async function persistApiKeys(ai: AppSettings['ai']): Promise<AppSettings['ai']> {
+  if (aiKeyVaultActive() && await storeAiKeys(ai)) return { ...ai, ...emptyAiKeys() };
+  return encryptApiKeys(ai);
+}
 
 async function encryptApiKeys(ai: AppSettings['ai']): Promise<AppSettings['ai']> {
   const copy = { ...ai };
@@ -1527,12 +1538,33 @@ function createSettingsStore() {
   const initial = loadSettings();
   const { subscribe, update } = writable<AppSettings>(initial);
 
-  // Decrypt API keys asynchronously after initial load
-  if (initial.ai.claudeApiKey || initial.ai.geminiApiKey || initial.ai.lumaApiKey) {
-    decryptApiKeys(initial.ai).then(decryptedAi => {
-      update(s => ({ ...s, ai: { ...s.ai, ...decryptedAi } }));
-    }).catch(() => { /* keys stay as-is if decryption fails */ });
-  }
+  // API keys arrive asynchronously: from the main process's vault in the
+  // desktop app (moving any localStorage copies there once, then dropping
+  // them), otherwise decrypted from localStorage.
+  void (async () => {
+    let local = emptyAiKeys();
+    try { local = pickAiKeys(await decryptApiKeys(initial.ai)); } catch { /* keys stay as-is */ }
+    const vaulted = await openAiKeyVault(local);
+    if (vaulted) {
+      const leftovers = hasAnyAiKey(pickAiKeys(initial.ai)) || hasKeyMaterial();
+      update(s => {
+        const next = { ...s, ai: { ...s.ai, ...vaulted } };
+        // Rewrite localStorage without the keys now the vault has them.
+        if (leftovers) saveSettings(next);
+        return next;
+      });
+      if (leftovers) {
+        await flushSettings();
+        // Only once nothing encrypted with it is left (a vault write that
+        // failed falls back to the encrypted local copy).
+        let saved = '';
+        try { saved = localStorage.getItem(STORAGE_KEY) ?? ''; } catch { /* unreadable */ }
+        if (!saved.includes('enc:v1:')) forgetKeyMaterial();
+      }
+    } else if (hasAnyAiKey(local)) {
+      update(s => ({ ...s, ai: { ...s.ai, ...local } }));
+    }
+  })();
 
   return {
     subscribe,

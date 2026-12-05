@@ -246,7 +246,7 @@
 
       const layerSource: MediaSource = {
         id: generateUUID(),
-        type: jsAnimation.animationType,
+        type: jsAnimation.animationType === 'p5js' ? 'p5js' : 'threejs',
         src: item.src,
         name: item.name,
         jsAnimation,

@@ -45,6 +45,7 @@ import { performGo } from '../timeline/perform/performGo';
 import { launchPhrase, launchPhraseNumber, stopPhrases } from '../timeline/phrases/phraseRuntime';
 import { phraseByNumber } from '../timeline/phrases/phraseModel';
 import type { ShowLayerTrack } from '../types';
+import { runDeck } from './deckBridge';
 
 export type ShowAction =
   /** A shape Look on the shapes: every shape, or `layerIds`. Palette: the Look's own unless given. */
@@ -73,7 +74,13 @@ export type ShowAction =
   /** Blackout on or off; no `on`: toggle. */
   | { kind: 'blackout'; on?: boolean }
   /** The cue list. `fire`: cue `index` (from 0). */
-  | { kind: 'cue'; op: 'go' | 'back' | 'stop' | 'reset' | 'fire'; index?: number };
+  | { kind: 'cue'; op: 'go' | 'back' | 'stop' | 'reset' | 'fire'; index?: number }
+  /**
+   * A presentation's slides: the next click, back a click, or slide `slide`
+   * (from 1) at click `build`. `layerId`: which deck; none: the one being
+   * presented, else the only one in the project.
+   */
+  | { kind: 'slide'; op: 'next' | 'back' | 'go'; slide?: number; build?: number; layerId?: string };
 
 export type ShowActionKind = ShowAction['kind'];
 
@@ -266,6 +273,8 @@ function run(action: ShowAction): ShowActionResult {
     case 'blackout':
       setBlackout(typeof action.on === 'boolean' ? action.on : !get(settings).output.blackout);
       return OK;
+    case 'slide':
+      return runDeck(action.layerId, action.op, action.slide ?? 1, action.build ?? 0) ? OK : fail('not-found');
     case 'cue':
       switch (action.op) {
         case 'go': return cueList.go('remote') ? OK : fail('nothing-waits');

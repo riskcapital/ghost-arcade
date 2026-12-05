@@ -1,0 +1,79 @@
+/* Stage Presenter editor: shared controls. Everything sits under .dk. */
+.dk {
+  color: var(--ga-ink-1, #ada9a2);
+  font-family: var(--ga-font-ui, inherit);
+  font-size: var(--ga-text-body);
+}
+.dk input:not([type='checkbox']):not([type='range']):not([type='color']),
+.dk select,
+.dk textarea {
+  font: inherit;
+  color: var(--ga-ink-0, #f2ede4);
+  background: var(--ga-well, #0b0a09);
+  border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13));
+  border-radius: var(--ga-r-hard, 5px);
+  padding: 4px 6px;
+  min-width: 0;
+}
+.dk textarea { resize: vertical; width: 100%; box-sizing: border-box; line-height: 1.4; }
+.dk input[type='range'] { width: 120px; accent-color: var(--ga-icon, #5278ff); }
+.dk input[type='color'] { width: 34px; height: 24px; padding: 0; border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13)); border-radius: var(--ga-r-hard, 5px); background: transparent; cursor: pointer; }
+.dk .dk-field { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 8px; }
+.dk .dk-field > span, .dk .dk-stack > span { color: var(--ga-ink-2, #89857e); }
+.dk .dk-field input:not([type='checkbox']):not([type='range']):not([type='color']), .dk .dk-field select { width: 128px; }
+.dk .dk-stack { display: flex; flex-direction: column; gap: 4px; margin: 0 0 8px; }
+.dk .dk-check { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; }
+.dk .dk-btn, .dk .dk-icon {
+  font: inherit;
+  color: var(--ga-ink-1, #ada9a2);
+  background: var(--ga-raise, #1b1915);
+  border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13));
+  border-radius: var(--ga-r-hard, 5px);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.dk .dk-btn { padding: 5px 12px; }
+.dk .dk-btn:hover:not(:disabled), .dk .dk-icon:hover:not(:disabled) { color: var(--ga-ink-0, #f2ede4); border-color: var(--ga-line-3, rgba(245, 236, 222, 0.22)); }
+.dk .dk-btn.on { color: var(--ga-ink-0, #f2ede4); border-color: var(--ga-icon, #5278ff); }
+.dk .dk-btn.primary { color: #fff; background: var(--ga-icon, #5278ff); border-color: var(--ga-icon, #5278ff); }
+.dk .dk-btn.primary:hover:not(:disabled) { filter: brightness(1.1); color: #fff; }
+.dk .dk-btn:disabled, .dk .dk-icon:disabled { opacity: 0.4; cursor: not-allowed; }
+.dk .dk-icon { width: 28px; height: 28px; display: inline-grid; place-items: center; padding: 0; }
+.dk .dk-link { font: inherit; background: transparent; border: none; padding: 0; color: var(--ga-icon, #5278ff); cursor: pointer; }
+.dk .dk-muted { color: var(--ga-ink-2, #89857e); margin: 4px 0 8px; font-size: var(--ga-text-small, 0.92em); }
+.dk .dk-error { color: #ff8a7a; margin: 6px 0; white-space: pre-wrap; font-size: var(--ga-text-small, 0.92em); }
+.dk .dk-section { padding: 0 0 12px; margin: 0 0 12px; border-bottom: 1px solid var(--ga-line-1, rgba(245, 236, 222, 0.07)); }
+.dk .dk-section:last-child { border-bottom: none; }
+.dk .dk-section-head { display: flex; align-items: center; justify-content: space-between; margin: 0 0 10px; }
+.dk h3 { margin: 0 0 10px; font-size: var(--ga-text-body); font-weight: var(--ga-weight-title); color: var(--ga-ink-0, #f2ede4); }
+.dk .dk-section-head h3 { margin: 0; }
+.dk .dk-row { display: flex; gap: 6px; flex-wrap: wrap; }
+.dk .dk-row .dk-btn { flex: 1; }
+.dk .dk-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.dk .dk-tabs { display: flex; gap: 2px; padding: 3px; margin: 0 0 12px; background: var(--ga-well, #0b0a09); border: 1px solid var(--ga-line-1, rgba(245, 236, 222, 0.07)); border-radius: var(--ga-r-hard, 5px); }
+.dk .dk-tabs button { flex: 1; font: inherit; padding: 4px 6px; color: var(--ga-ink-2, #89857e); background: transparent; border: none; border-radius: calc(var(--ga-r-hard, 5px) - 2px); cursor: pointer; }
+.dk .dk-tabs button.active { color: var(--ga-ink-0, #f2ede4); background: var(--ga-raise, #1b1915); }
+.dk .dk-swatches { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+.dk .dk-swatch {
+  position: relative;
+  display: block;
+  padding: 0;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: #111 center / cover no-repeat;
+  border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13));
+  border-radius: var(--ga-r-hard, 5px);
+  cursor: pointer;
+}
+.dk .dk-swatch.active { border-color: var(--ga-icon, #5278ff); box-shadow: 0 0 0 1px var(--ga-icon, #5278ff); }
+.dk .dk-swatch span {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 10px 6px 4px;
+  font-size: 11px;
+  text-align: left;
+  color: #fff;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.75), transparent);
+}

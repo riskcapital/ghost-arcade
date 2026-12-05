@@ -803,14 +803,10 @@ impl App {
             .unwrap_or(point_count as f64)
             .round()
             .clamp(point_count as f64, 1_048_576.0) as u32;
-        let decode = |key: &str| -> Result<Vec<u8>, String> {
-            let encoded = command
-                .get(key)
-                .and_then(Value::as_str)
-                .ok_or_else(|| format!("native point cloud upload requires {key}"))?;
-            base64::engine::general_purpose::STANDARD
-                .decode(encoded.as_bytes())
-                .map_err(|err| format!("native point cloud {key} decode failed: {err}"))
+        let decode = |key: &str| -> Result<crate::ipc_frames::Payload, String> {
+            crate::ipc_frames::payload_at(command, key)
+                .ok_or_else(|| format!("native point cloud upload requires {key}"))?
+                .map_err(|err| format!("native point cloud {key}: {err}"))
         };
         let home_bytes = decode("home_b64")?;
         let live_bytes = decode("live_b64")?;
@@ -836,9 +832,9 @@ impl App {
                 point_count,
                 sort_count,
                 depth_sort_enabled: bool_at(command, &["depth_sort_enabled"]).unwrap_or(false),
-                home_bytes: home_bytes.into(),
-                live_bytes: live_bytes.into(),
-                sort_bytes: sort_bytes.into(),
+                home_bytes: home_bytes.into_vec().into(),
+                live_bytes: live_bytes.into_vec().into(),
+                sort_bytes: sort_bytes.into_vec().into(),
             },
         );
         Ok(())

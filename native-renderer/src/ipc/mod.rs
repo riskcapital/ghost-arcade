@@ -32,6 +32,11 @@ pub(crate) struct RpcRequest {
     pub(crate) method: String,
     #[serde(default)]
     pub(crate) params: Value,
+    /// Raw payloads the request carried in a binary frame. A `{"$blob": n}`
+    /// left in `params` names `attachments[n]`; handlers read it with
+    /// `ipc_frames::payload_at` while the request is handled.
+    #[serde(skip)]
+    pub(crate) attachments: ipc_frames::Attachments,
     #[serde(skip)]
     pub(crate) ingress_bytes: u64,
 }
@@ -240,7 +245,7 @@ impl RpcFastPath {
     }
 }
 
-pub(crate) fn spawn_stdout_writer(response_rx: Receiver<String>) {
+pub(crate) fn spawn_stdout_writer(response_rx: Receiver<ipc_frames::Reply>) {
     // Before any reply: tells a broker that asked for binary frames that
     // this core speaks them.
     let hello = ipc_frames::init_from_env();
@@ -251,8 +256,8 @@ pub(crate) fn spawn_stdout_writer(response_rx: Receiver<String>) {
             let _ = writeln!(lock, "{hello}");
             let _ = lock.flush();
         }
-        while let Ok(line) = response_rx.recv() {
-            let _ = ipc_frames::write_line(&mut lock, &line);
+        while let Ok(reply) = response_rx.recv() {
+            let _ = ipc_frames::write_reply(&mut lock, &reply);
             let _ = lock.flush();
         }
     });
@@ -260,7 +265,7 @@ pub(crate) fn spawn_stdout_writer(response_rx: Receiver<String>) {
 
 pub(crate) fn spawn_stdin_reader(
     proxy: winit::event_loop::EventLoopProxy<UserEvent>,
-    response_tx: Sender<String>,
+    response_tx: Sender<ipc_frames::Reply>,
     fast_path: Arc<RpcFastPath>,
 ) {
     thread::spawn(move || {
@@ -285,13 +290,17 @@ pub(crate) fn spawn_stdin_reader(
             }
             match serde_json::from_str::<RpcRequest>(&line) {
                 Ok(mut req) => {
-                    if let Err(err) = ipc_frames::splice_blobs(&mut req.params, &blobs) {
-                        if req.id != 0 {
-                            let _ = response_tx.send(json!({ "id": req.id, "ok": false, "error": err }).to_string());
+                    // Payloads stay raw for handlers that read them directly;
+                    // any other reference becomes the base64 string it was.
+                    match ipc_frames::prepare_inbound(&req.method, &mut req.params, blobs) {
+                        Ok(attachments) => req.attachments = attachments,
+                        Err(err) => {
+                            if req.id != 0 {
+                                let _ = response_tx.send(json!({ "id": req.id, "ok": false, "error": err }).to_string().into());
+                            }
+                            continue;
                         }
-                        continue;
                     }
-                    drop(blobs);
                     // Read-only queries are answered here, on the reader thread,
                     // from the snapshot the render loop republishes each frame —
                     // so a saturated GPU can no longer make `status` or
@@ -307,7 +316,8 @@ pub(crate) fn spawn_stdin_reader(
                             {
                                 let _ = response_tx.send(
                                     json!({ "id": req.id, "ok": true, "result": result })
-                                        .to_string(),
+                                        .to_string()
+                                        .into(),
                                 );
                                 // Ask the loop to refresh what we just served.
                                 // Without this a poller that only ever issues

@@ -155,6 +155,7 @@ pub(crate) struct CoreStatus {
     pub(crate) source_frame_cpu_fallback_uploads: u64,
     pub(crate) source_frame_file_uploads: u64,
     pub(crate) source_frame_base64_uploads: u64,
+    pub(crate) source_frame_attachment_uploads: u64,
     pub(crate) source_frame_json_uploads: u64,
     pub(crate) source_frame_shared_texture_uploads: u64,
     pub(crate) source_frame_shared_texture_rejected_uploads: u64,
@@ -338,6 +339,7 @@ pub(crate) struct CoreStats {
     pub(crate) source_frame_cpu_fallback_uploads: u64,
     pub(crate) source_frame_file_uploads: u64,
     pub(crate) source_frame_base64_uploads: u64,
+    pub(crate) source_frame_attachment_uploads: u64,
     pub(crate) source_frame_json_uploads: u64,
     pub(crate) source_frame_shared_texture_uploads: u64,
     pub(crate) source_frame_shared_texture_rejected_uploads: u64,
@@ -1107,6 +1109,7 @@ impl App {
             source_frame_cpu_fallback_uploads: self.stats.source_frame_cpu_fallback_uploads,
             source_frame_file_uploads: self.stats.source_frame_file_uploads,
             source_frame_base64_uploads: self.stats.source_frame_base64_uploads,
+            source_frame_attachment_uploads: self.stats.source_frame_attachment_uploads,
             source_frame_json_uploads: self.stats.source_frame_json_uploads,
             source_frame_shared_texture_uploads: self.stats.source_frame_shared_texture_uploads,
             source_frame_shared_texture_rejected_uploads: self
@@ -1360,7 +1363,7 @@ impl App {
             let mut result = serde_json::to_value(&probe).unwrap_or_else(|_| json!({}));
             result["uri"] = json!(uri);
             if id != 0 {
-                let _ = responses.send(json!({ "id": id, "ok": true, "result": result }).to_string());
+                let _ = responses.send(json!({ "id": id, "ok": true, "result": result }).to_string().into());
             }
         });
     }

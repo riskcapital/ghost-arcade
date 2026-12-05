@@ -81,6 +81,147 @@ const TOOLS = [
       + 'reads, and this is the only way to actually see the work.',
     inputSchema: { type: 'object', properties: {} },
   },
+  // Stage Presenter: decks are slides that play on a layer. These design and
+  // build decks; moving through a deck in front of an audience stays with the
+  // person presenting.
+  {
+    name: 'get_deck_format',
+    description:
+      'How a presentation deck is written: the JSON shape, layouts, text styles, '
+      + 'numbers, builds (clicks) and animations. Read it before writing a deck.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'list_decks',
+    description: 'The presentation decks in the project: each one\'s layer id, name, slide count and which slide it is on.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'get_deck',
+    description: 'One deck as JSON, with every slide and element id. Read it before changing a deck.',
+    inputSchema: {
+      type: 'object',
+      properties: { layerId: { type: 'string', description: 'From list_decks.' } },
+      required: ['layerId'],
+    },
+  },
+  {
+    name: 'create_deck',
+    description:
+      'Add a new deck layer. Give a whole deck (see get_deck_format), a template id, or '
+      + 'neither for a starter deck. Returns the layer id and anything that had to be fixed.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string' },
+        template: { type: 'string', description: 'Start from a template id (list_deck_templates) instead of a deck.' },
+        deck: { type: 'object', description: 'A complete deck, as get_deck_format describes.' },
+      },
+    },
+  },
+  {
+    name: 'write_deck',
+    description:
+      'Replace a deck with a complete new version (keep the ids of slides and elements '
+      + 'that stay). Undo in the app brings the previous one back. Returns anything that had to be fixed.',
+    inputSchema: {
+      type: 'object',
+      properties: { layerId: { type: 'string' }, deck: { type: 'object' } },
+      required: ['layerId', 'deck'],
+    },
+  },
+  {
+    name: 'update_deck_element',
+    description:
+      'Change some fields of one element by its id, e.g. { "text": "…" } or '
+      + '{ "value": 18.4, "build": 2 }. Cheaper than write_deck for small edits.',
+    inputSchema: {
+      type: 'object',
+      properties: { layerId: { type: 'string' }, elementId: { type: 'string' }, changes: { type: 'object' } },
+      required: ['layerId', 'elementId', 'changes'],
+    },
+  },
+  {
+    name: 'show_deck_slide',
+    description:
+      'Put a slide on the output, every build in, so get_output_frame shows how it '
+      + 'looks. Refused while the deck is being presented.',
+    inputSchema: {
+      type: 'object',
+      properties: { layerId: { type: 'string' }, slide: { type: 'number', description: 'Counted from 1.' } },
+      required: ['layerId', 'slide'],
+    },
+  },
+  {
+    name: 'list_deck_templates',
+    description: 'Ready-made decks (keynote, launch, investor update, data story, …) to start from with create_deck.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'get_background_shader_rules',
+    description:
+      'How to write an animated slide background in GLSL that follows the deck\'s brand colours, '
+      + 'with the built-in backgrounds and an example. Read it before writing a custom background.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'check_background_shader',
+    description: 'Compile a custom background shader and get the compiler\'s errors, before setting it.',
+    inputSchema: {
+      type: 'object',
+      properties: { code: { type: 'string', description: 'GLSL defining vec3 background(vec2 uv, float t).' } },
+      required: ['code'],
+    },
+  },
+  {
+    name: 'set_deck_background',
+    description:
+      'Set the animated background of a whole deck, or of one slide: a built-in shader by id, '
+      + 'or { "kind": "shader", "shader": "custom", "code": "…" } (it is compiled first), or { "kind": "solid" }.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        layerId: { type: 'string' },
+        slide: { type: 'number', description: 'Counted from 1. Leave out for the whole deck.' },
+        backdrop: { type: 'object', description: '{ kind, shader, code, speed 0..2, intensity 0..1, vignette 0..1, grain 0..1 }' },
+      },
+      required: ['layerId', 'backdrop'],
+    },
+  },
+  {
+    name: 'add_deck_chart',
+    description:
+      'Turn a table into a chart on a slide: the best chart type is chosen (or give chartType), the '
+      + 'largest value highlighted, and a one-line insight returned to use as a title.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        layerId: { type: 'string' },
+        slide: { type: 'number', description: 'Counted from 1.' },
+        table: { type: 'array', description: 'Rows of cells; first row headers, first column labels.', items: { type: 'array' } },
+        title: { type: 'string' },
+        chartType: { type: 'string', enum: ['column', 'bar', 'line', 'area', 'donut', 'progress'] },
+      },
+      required: ['layerId', 'slide', 'table'],
+    },
+  },
+  {
+    name: 'set_deck_stage',
+    description:
+      'Put a deck on the screens of the room: single (one screen), confidence (one screen and a speaker '
+      + 'monitor), wall (a 32:9 LED wall), two, three (three in a row) or wings (a center screen and two '
+      + 'smaller side screens). The deck becomes one picture across all of them; its slides are moved onto '
+      + 'the screens (columns of three-number and two-column slides get a screen each). Returns the screens '
+      + 'and where each sits, 0..1 of the stage, so elements can be placed on a chosen screen.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        layerId: { type: 'string' },
+        shape: { type: 'string', enum: ['single', 'confidence', 'wall', 'two', 'three', 'wings'] },
+      },
+      required: ['layerId', 'shape'],
+    },
+  },
 ];
 
 function jsonRpcError(id, code, message) {
@@ -94,7 +235,20 @@ function jsonRpcError(id, code, message) {
  * initialize, tools/list and tools/call, and keeping it here means the whole
  * protocol path is inspectable next to the auth that guards it.
  */
-function createMcpHttpServer({ token, port, callRenderer, onLog }) {
+// The Stage Presenter tools (src/lib/presenter/deckMcp.ts), offered only
+// when the app has Stage Presenter turned on.
+const DECK_TOOL_NAMES = new Set([
+  'get_deck_format', 'list_decks', 'get_deck', 'create_deck', 'write_deck', 'update_deck_element', 'show_deck_slide',
+  'list_deck_templates', 'get_background_shader_rules', 'check_background_shader', 'set_deck_background', 'add_deck_chart',
+  'set_deck_stage',
+]);
+
+/** The tools a server offers: all of them, or all but the deck tools. */
+function toolsFor({ presenter = true } = {}) {
+  return presenter ? TOOLS : TOOLS.filter((t) => !DECK_TOOL_NAMES.has(t.name));
+}
+
+function createMcpHttpServer({ token, port, callRenderer, onLog, tools = TOOLS }) {
   const log = onLog || (() => {});
 
   async function handleRpc(message) {
@@ -120,11 +274,11 @@ function createMcpHttpServer({ token, port, callRenderer, onLog }) {
         return { jsonrpc: '2.0', id, result: {} };
 
       case 'tools/list':
-        return { jsonrpc: '2.0', id, result: { tools: TOOLS } };
+        return { jsonrpc: '2.0', id, result: { tools } };
 
       case 'tools/call': {
         const name = params?.name;
-        if (!TOOLS.some((t) => t.name === name)) {
+        if (!tools.some((t) => t.name === name)) {
           return jsonRpcError(id, -32602, `Unknown tool: ${name}`);
         }
         try {
@@ -212,4 +366,4 @@ function createMcpHttpServer({ token, port, callRenderer, onLog }) {
   });
 }
 
-module.exports = { createMcpHttpServer, TOOLS, randomUUID };
+module.exports = { createMcpHttpServer, TOOLS, DECK_TOOL_NAMES, toolsFor, randomUUID };

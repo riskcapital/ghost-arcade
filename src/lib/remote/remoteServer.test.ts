@@ -290,6 +290,48 @@ describe('paired devices cannot become the host or access other phones', () => {
     } finally { host.ws!.close(); phone.ws!.close(); }
   });
 
+  it('lets a phone run a presentation: where the talk is out, next and back in', async () => {
+    const host = await openDesktop();
+    const phone = await openSocket(`?pair=${TOKEN}`);
+    try {
+      host.ws!.send(JSON.stringify({ type: 'deck_state', state: { active: true, slide: 3, slides: 12, notes: 'Pause here.' } }));
+      const got = await waitFor(() => phone.received!.find((m) => m.type === 'deck_state'));
+      expect(got.state).toMatchObject({ slide: 3, notes: 'Pause here.' });
+      // A phone that joins mid-talk is told at once.
+      const late = await openSocket(`?pair=${TOKEN}`);
+      await waitFor(() => late.received!.find((m) => m.type === 'deck_state' && m.state.slide === 3));
+      late.ws!.close();
+      // Only known commands reach the desktop, and nothing else rides along.
+      phone.ws!.send(JSON.stringify({ type: 'deck_command', command: 'delete_everything' }));
+      phone.ws!.send(JSON.stringify({ type: 'deck_command', command: 'next', extra: 'x' }));
+      const cmd = await waitFor(() => host.received!.find((m) => m.type === 'deck_command'));
+      expect(cmd).toEqual({ type: 'deck_command', command: 'next' });
+      // A phone cannot pretend to be the talk.
+      phone.ws!.send(JSON.stringify({ type: 'deck_state', state: { marker: 'untrusted' } }));
+      phone.ws!.send(JSON.stringify({ type: 'deck_command', command: 'back' }));
+      await waitFor(() => host.received!.find((m) => m.type === 'deck_command' && m.command === 'back'));
+      expect(host.received!.filter((m) => m.type === 'deck_command').map((m) => m.command)).toEqual(['next', 'back']);
+      expect(host.received!.some((m) => m.state?.marker === 'untrusted')).toBe(false);
+    } finally { host.ws!.close(); phone.ws!.close(); }
+  });
+
+  it('passes a phone’s pointer and pen to the desktop, and nothing else with them', async () => {
+    const host = await openDesktop();
+    const phone = await openSocket(`?pair=${TOKEN}`);
+    try {
+      phone.ws!.send(JSON.stringify({ type: 'deck_ink', op: 'point', x: 0.5, y: 0.25, extra: 'x' }));
+      phone.ws!.send(JSON.stringify({ type: 'deck_ink', op: 'point', x: 'nope', y: 0.2 }));
+      phone.ws!.send(JSON.stringify({ type: 'deck_ink', op: 'point', x: 9, y: 0.2 }));
+      phone.ws!.send(JSON.stringify({ type: 'deck_ink', op: 'erase_disk' }));
+      phone.ws!.send(JSON.stringify({ type: 'deck_ink', op: 'clear', x: 0.1 }));
+      await waitFor(() => host.received!.find((m) => m.type === 'deck_ink' && m.op === 'clear'));
+      expect(host.received!.filter((m) => m.type === 'deck_ink')).toEqual([
+        { type: 'deck_ink', op: 'point', x: 0.5, y: 0.25 },
+        { type: 'deck_ink', op: 'clear' },
+      ]);
+    } finally { host.ws!.close(); phone.ws!.close(); }
+  });
+
   it('only lets phones select sources already advertised by the desktop', async () => {
     const host = await openDesktop(); const phone = await openSocket(`?pair=${TOKEN}`);
     try {

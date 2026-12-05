@@ -28,6 +28,10 @@ export function actionWords(a: CueAction, names: CueNames = {}): string {
     case 'projector': return `Projector ${a.command}`;
     case 'takeover': return 'Take a row over';
     case 'takeoverRelease': return 'Return a row';
+    // Whole phrases, so each translates as one.
+    case 'deck': return a.op === 'next' ? `${names.layer?.(a.layerId) ?? 'Presentation'}: next click`
+      : a.op === 'back' ? `${names.layer?.(a.layerId) ?? 'Presentation'}: back a click`
+      : `${names.layer?.(a.layerId) ?? 'Presentation'}: slide ${a.slide}${a.build ? `, click ${a.build}` : ''}`;
   }
 }
 

@@ -1,0 +1,114 @@
+name: PR checks
+
+# Every pull request and branch push, on macOS and Linux: the vitest suite,
+# the render core's Rust tests and clippy, and a headless start of the core.
+#
+# vitest runs before the core is built, so the suites that drive a real core
+# (they skip when there is no binary) are left to linux-verify.yml and
+# windows-renderer-check.yml, which run them on a software GPU with the
+# retries and timeouts that needs. The hosted runners have no real GPU:
+# Linux uses software Vulkan (lavapipe) under Xvfb, macOS the VM's Metal.
+#
+# Windows: windows-renderer-check.yml. Releases (tags): build.yml.
+
+on:
+  pull_request:
+  push:
+    branches-ignore:
+      # Those branches run the full platform workflows instead.
+      - 'ci/**'
+      - 'diag/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  checks:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS
+            # The image build.yml releases on.
+            os: macos-26
+            software_vulkan: ''
+          - name: Linux
+            os: ubuntu-24.04
+            software_vulkan: '1'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    env:
+      # Linux: lavapipe. RPC and read-back deadlines are stretched for it.
+      GA_TEST_SOFTWARE_VULKAN: ${{ matrix.software_vulkan }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev pkg-config xvfb mesa-vulkan-drivers libvulkan1 ffmpeg \
+            libxkbcommon-x11-0
+
+      # The HAP conversion tests need an FFmpeg with the HAP encoder.
+      # ffmpeg-static's macOS build has one; on Linux it comes from apt.
+      - name: Check the HAP encoder
+        if: runner.os == 'Linux'
+        run: ffmpeg -hide_banner -encoders | grep -qw hap
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+
+      - name: vitest
+        run: npx vitest run
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native-renderer -> target
+          shared-key: pr-checks-core
+          # Pull requests read the cache their base branch saved; only branch
+          # pushes write one, so the repository's cache space is not spent on
+          # every pull request.
+          save-if: ${{ github.event_name != 'pull_request' }}
+
+      - name: cargo clippy
+        run: cargo clippy --manifest-path native-renderer/Cargo.toml --all-targets --release
+
+      - name: cargo test
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a cargo test --release --manifest-path native-renderer/Cargo.toml
+          else
+            cargo test --release --manifest-path native-renderer/Cargo.toml
+          fi
+
+      - name: Build the render core
+        run: npm run native:build
+
+      - name: Headless core smoke
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a node scripts/native-renderer-smoke.mjs
+          else
+            node scripts/native-renderer-smoke.mjs
+          fi

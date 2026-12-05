@@ -622,7 +622,7 @@ struct RenderState {
 }
 
 struct App {
-    response_tx: Sender<String>,
+    response_tx: Sender<ipc_frames::Reply>,
     /// Shared with the stdin reader thread so read-only queries can be answered
     /// without waking this loop. See `RpcFastPath` for the ordering contract.
     fast_path: Arc<RpcFastPath>,
@@ -971,7 +971,7 @@ struct App {
 
 impl App {
     fn new(
-        response_tx: Sender<String>,
+        response_tx: Sender<ipc_frames::Reply>,
         event_proxy: EventLoopProxy<UserEvent>,
         fast_path: Arc<RpcFastPath>,
     ) -> Self {
@@ -1398,7 +1398,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let event_loop = builder.build()?;
     let proxy = event_loop.create_proxy();
-    let (response_tx, response_rx) = mpsc::channel::<String>();
+    let (response_tx, response_rx) = mpsc::channel::<ipc_frames::Reply>();
     let fast_path = Arc::new(RpcFastPath::new());
     spawn_stdout_writer(response_rx);
     spawn_stdin_reader(proxy.clone(), response_tx.clone(), Arc::clone(&fast_path));

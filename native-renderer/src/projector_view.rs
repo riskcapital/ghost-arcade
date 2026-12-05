@@ -17,7 +17,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use base64::Engine;
 use bytemuck::{Pod, Zeroable};
 use serde_json::Value;
 use wgpu::util::DeviceExt;
@@ -197,14 +196,11 @@ fn normal_matrix(model: &Mat4) -> [[f32; 4]; 3] {
     out
 }
 
-fn decode_b64(command: &Value, key: &str) -> Result<Vec<u8>, String> {
-    let text = command
-        .get(key)
-        .and_then(Value::as_str)
-        .ok_or_else(|| format!("projection sim mesh needs {key}"))?;
-    base64::engine::general_purpose::STANDARD
-        .decode(text.as_bytes())
-        .map_err(|err| format!("projection sim mesh {key} is not base64: {err}"))
+/// The mesh data at `key`: an attached payload, or base64 from older senders.
+fn mesh_bytes(command: &Value, key: &str) -> Result<crate::ipc_frames::Payload, String> {
+    crate::ipc_frames::payload_at(command, key)
+        .ok_or_else(|| format!("projection sim mesh needs {key}"))?
+        .map_err(|err| format!("projection sim mesh {key}: {err}"))
 }
 
 fn f32s(bytes: &[u8]) -> Result<Vec<f32>, String> {
@@ -234,9 +230,9 @@ pub(crate) fn parse_projector_view_meshes(command: &Value) -> Result<ProjectorVi
                 .and_then(Value::as_str)
                 .filter(|key| !key.trim().is_empty())
                 .ok_or_else(|| "projection sim mesh needs a key".to_string())?;
-            let positions = f32s(&decode_b64(mesh, "positions_b64")?)?;
-            let normals = f32s(&decode_b64(mesh, "normals_b64")?)?;
-            let indices = u32s(&decode_b64(mesh, "indices_b64")?)?;
+            let positions = f32s(&mesh_bytes(mesh, "positions_b64")?)?;
+            let normals = f32s(&mesh_bytes(mesh, "normals_b64")?)?;
+            let indices = u32s(&mesh_bytes(mesh, "indices_b64")?)?;
             if positions.len() % 3 != 0 || normals.len() != positions.len() {
                 return Err(format!("projection sim mesh {key}: positions and normals must be matching xyz lists"));
             }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { interactiveFeatureEnabled } from './features';
+import { interactiveFeatureEnabled, presenterFeatureEnabled } from './features';
 
 describe('interactiveFeatureEnabled', () => {
   afterEach(() => vi.unstubAllEnvs());
@@ -14,5 +14,28 @@ describe('interactiveFeatureEnabled', () => {
     }
     vi.stubEnv('VITE_INTERACTIVE', '1');
     expect(interactiveFeatureEnabled()).toBe(true);
+  });
+});
+
+describe('presenterFeatureEnabled', () => {
+  afterEach(() => vi.unstubAllEnvs());
+  it('is off in a Ghost Arcade Pro build', () => {
+    vi.stubEnv('VITE_FLAVOR', '');
+    vi.stubEnv('VITE_PRESENTER', '');
+    expect(presenterFeatureEnabled()).toBe(false);
+    vi.stubEnv('VITE_PRESENTER', '0');
+    expect(presenterFeatureEnabled()).toBe(false);
+  });
+  it('turns on with VITE_PRESENTER=1, on or true', () => {
+    vi.stubEnv('VITE_FLAVOR', '');
+    for (const value of ['1', 'on', 'TRUE']) {
+      vi.stubEnv('VITE_PRESENTER', value);
+      expect(presenterFeatureEnabled()).toBe(true);
+    }
+  });
+  it('is always on in the Drostic build', () => {
+    vi.stubEnv('VITE_FLAVOR', 'drostic');
+    vi.stubEnv('VITE_PRESENTER', '');
+    expect(presenterFeatureEnabled()).toBe(true);
   });
 });

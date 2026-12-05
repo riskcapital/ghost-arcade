@@ -465,7 +465,8 @@ export interface NdiSource {
 }
 
 // JavaScript animation types (Three.js or p5.js)
-export type JSAnimationType = 'threejs' | 'p5js';
+/** 'plugin': a community JavaScript plugin (src/lib/community/pluginManifest.ts). */
+export type JSAnimationType = 'threejs' | 'p5js' | 'plugin';
 
 /** A page control's value: a number, a switch, a colour, or text (a text
  *  box, or the chosen option of a dropdown). */
@@ -517,12 +518,37 @@ export interface JSAnimationSource {
     label?: string;
     /** Choices for a 'select' control. */
     options?: string[];
+    /** Slider step for a 'number' control (1 for a whole-number plugin param). */
+    step?: number;
   }>;
   paramValues?: Record<string, JSAnimationParamValue>;
   aiGenerated?: boolean;
   aiPrompt?: string;  // Original prompt used to generate
   /** Where an imported page came from, for credit and a link back. */
   origin?: JSAnimationOrigin;
+  /** A community plugin (animationType 'plugin'): its file and what its manifest declares. */
+  plugin?: JSPluginInfo;
+  /** Set when the item's file was blocked for safety: it no longer runs, and shows a placeholder. */
+  removedForSafety?: { sha256: string; reason: string };
+  /** The page's own shape when it is not the output's, e.g. one screen of a
+   *  presentation stage. The page host keeps this aspect. */
+  pageSize?: { width: number; height: number };
+  /** The page takes its edits live (a deck): while this stays the same, a
+   *  change to the text reaches the running page as a message, no reload. */
+  liveKey?: string;
+  /** Pages with the same group (the screens of one stage) go to the core
+   *  together, frames of the same moment. */
+  hostGroup?: string;
+}
+
+/** A plugin as a source keeps it. The manifest is read from `code`, never from a catalog's listing. */
+export interface JSPluginInfo {
+  api: number;
+  code: string;
+  sha256: string;
+  /** False for a file the person brought in themselves ("Not reviewed"). */
+  reviewed: boolean;
+  manifest: import('./community/pluginManifest').PluginManifest;
 }
 
 /**
@@ -995,6 +1021,12 @@ export interface MediaSource {
   _timelapseTotalFrames?: number; // Internal: total frames in video
   // JavaScript animation properties (for AI-generated or custom Three.js/p5.js)
   jsAnimation?: JSAnimationSource;
+  /** Stage Presenter: the deck this source's page was built from
+   *  (src/lib/presenter). The page is rebuilt from it on every edit. */
+  presenterDeck?: import('./presenter/deckTypes').PresentationDeck;
+  /** Stage Presenter: this page draws one screen of another layer's deck
+   *  (a stage of several screens). The deck lives on that layer. */
+  presenterPart?: { deckLayerId: string; part: string };
   // AI generation metadata (for shaders)
   aiGenerated?: boolean;
   aiPrompt?: string; // Original prompt used to generate this content
