@@ -439,9 +439,10 @@ fn fs(in: V) -> @location(0) vec4f {
         if ((t.a > 0.5) != open) { w *= 1e-3; }
         if (lit) {
             // Edge-aware on the relief too: a texel across a frame, sill or
-            // column edge (a jump in height) hardly counts.
-            let dh = (textureLoad(heights, q, 0).r - o.r * P.depth) / 0.75;
-            w *= 0.1 + 0.9 / (1.0 + dh * dh);
+            // column edge (a jump of more than a few px) counts less; flutes
+            // and tooling (a px or two) do not split the light.
+            let dh = (textureLoad(heights, q, 0).r - o.r * P.depth) / 1.6;
+            w *= 0.25 + 0.75 / (1.0 + dh * dh);
         }
         acc += vec4f(t.rgb * w, w);
     }
@@ -455,21 +456,23 @@ fn fs(in: V) -> @location(0) vec4f {
         let to_out = od.x / dims.x;
         let depth = P.depth * to_out;
         let lh = P.light_h * to_out;
-        // Slopes over ±1.5 px (bilinear: a small blur) with steps capped, so
+        // Slopes over ±2 px (bilinear: a small blur) with steps capped, so
         // a sharp arris reads as a bevel, not a cliff.
-        let px = 1.5 / od;
-        let hx = (rise(in.uv + vec2f(px.x, 0.0)) - rise(in.uv - vec2f(px.x, 0.0))) / 3.0 * depth;
-        let hy = (rise(in.uv + vec2f(0.0, px.y)) - rise(in.uv - vec2f(0.0, px.y))) / 3.0 * depth;
-        let n = normalize(vec3f(-clamp(vec2f(hx, hy), vec2f(-1.2), vec2f(1.2)), 1.0));
+        let px = 2.0 / od;
+        let hx = (rise(in.uv + vec2f(px.x, 0.0)) - rise(in.uv - vec2f(px.x, 0.0))) / 4.0 * depth;
+        let hy = (rise(in.uv + vec2f(0.0, px.y)) - rise(in.uv - vec2f(0.0, px.y))) / 4.0 * depth;
+        let n = normalize(vec3f(-clamp(vec2f(hx, hy), vec2f(-0.8), vec2f(0.8)), 1.0));
         let grad = vec2f(mix(lum[1] - lum[0], lum[3] - lum[2], f.y), mix(lum[2] - lum[0], lum[3] - lum[1], f.x)) / to_out;
         let gl = length(grad);
         let l = dot(light, vec3f(0.2126, 0.7152, 0.0722));
-        let dist = clamp(2.0 * l / max(gl, 1e-6), 0.5 * lh, 8.0 * lh);
+        // Next to a tube the light is overhead (and the gradient flips
+        // across it texel by texel): distance can fall to 0 there.
+        let dist = clamp(2.0 * l / max(gl, 1e-6) - 0.5 * lh, 0.0, 8.0 * lh);
         let dir = select(vec2f(0.0), grad / gl, gl > 1e-6);
         let to_light = normalize(vec3f(dir * dist, max(lh - o.r * depth, 1.0)));
         // Fluence comes from every side, not only the brightest: faces turned
         // away keep a share of it.
-        let s = clamp(dot(n, to_light) / max(to_light.z, 0.2), 0.3, 2.0);
+        let s = clamp(dot(n, to_light) / max(to_light.z, 0.2), 0.3, 1.25);
         shade = mix(1.0, s, P.ngain);
     }
     return vec4f(albedo * (P.ambient + light * P.intensity * shade) + e * P.egain, 1.0);
