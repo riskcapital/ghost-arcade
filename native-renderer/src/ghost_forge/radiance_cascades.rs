@@ -40,7 +40,7 @@ pub(crate) struct RadianceParams {
 
 impl Default for RadianceParams {
     fn default() -> Self {
-        Self { scale: 0.32, intensity: 1.0, ambient: 0.02, emissive_gain: 1.0, threshold: 0.05, relief: 0.6, falloff: 0.0 }
+        Self { scale: 0.28, intensity: 1.0, ambient: 0.02, emissive_gain: 1.0, threshold: 0.05, relief: 0.6, falloff: 0.0 }
     }
 }
 
@@ -535,8 +535,26 @@ impl RadianceCascades {
         inputs: &RadianceInputs,
         params: &RadianceParams,
     ) {
+        self.encode_gi(device, queue, encoder, inputs.emissive, inputs.occluders, inputs.size, params);
+        self.encode_composite(device, encoder, inputs);
+    }
+
+    /// Only the light: `emissive` and `occluders` (any size, sampled) in,
+    /// the irradiance field out in `gi_view()` (`gi_rgba16f`: rgb fluence,
+    /// a = 1 open / 0 occluder) at `params.scale` of `size`. This is the half
+    /// another lighting stack consumes.
+    pub(crate) fn encode_gi(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        emissive: &wgpu::TextureView,
+        occluders: &wgpu::TextureView,
+        size: (u32, u32),
+        params: &RadianceParams,
+    ) {
         let scale = params.scale.clamp(0.125, 1.0);
-        self.ensure_sized(device, queue, inputs.size, scale);
+        self.ensure_sized(device, queue, size, scale);
         let sized = self.sized.as_ref().expect("sized above");
         let common = Params {
             gw: sized.gw,
@@ -559,8 +577,8 @@ impl RadianceCascades {
         use wgpu::BindingResource::{Sampler, TextureView};
         let seed_group = bind(device, &self.seed.layout, &[
             sized.common.as_entire_binding(),
-            TextureView(inputs.emissive),
-            TextureView(inputs.occluders),
+            TextureView(emissive),
+            TextureView(occluders),
             Sampler(&self.sampler),
             TextureView(&sized.scene),
         ]);
@@ -590,7 +608,6 @@ impl RadianceCascades {
         let block_groups = [sized.gw.div_ceil(16).div_ceil(8), sized.gh.div_ceil(16).div_ceil(8)];
         compute(encoder, "radiance-blocks", &self.blocks, &[(&sized.blocks_group, block_groups)]);
         compute(encoder, "radiance-resolve", &self.resolve, &[(&sized.resolve_group, groups)]);
-        self.encode_composite(device, encoder, inputs);
     }
 
     /// Only the composite, with the GI of the last `encode` (same size).
