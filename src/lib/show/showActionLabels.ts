@@ -20,6 +20,7 @@ export const PICKABLE_SHOW_ACTIONS: { kind: ShowActionKind; label: string }[] = 
   { kind: 'liveScene', label: 'Fire a Live scene' },
   { kind: 'blackout', label: 'Blackout' },
   { kind: 'transport', label: 'Timeline transport' },
+  { kind: 'slide', label: 'Presentation slide' },
 ];
 
 /** A ready-to-use action of each kind, for when the kind is first picked. */
@@ -37,6 +38,7 @@ export function defaultShowAction(kind: ShowActionKind, firstLookId = 'neon-edge
     case 'liveScene': return { kind: 'liveScene', scene: 0 };
     case 'blackout': return { kind: 'blackout' };
     case 'transport': return { kind: 'transport', op: 'toggle' };
+    case 'slide': return { kind: 'slide', op: 'next' };
     default: return null;
   }
 }
@@ -61,6 +63,8 @@ export function describeShowAction(action: ShowAction, names: Names = {}): strin
     case 'phrase': return action.stop ? 'Phrases · stop' : `Phrase · pad ${action.pad ?? 1}`;
     case 'blackout': return `Blackout · ${action.on === undefined ? 'toggle' : action.on ? 'on' : 'off'}`;
     case 'cue': return action.op === 'fire' ? `Cue · ${(action.index ?? 0) + 1}` : `Cue list · ${action.op}`;
+    // Whole phrases, so each translates as one.
+    case 'slide': return action.op === 'next' ? 'Slides · next click' : action.op === 'back' ? 'Slides · back a click' : `Slides · slide ${action.slide ?? 1}`;
     case 'takeover': return 'Takeover';
     case 'release': return 'Release';
   }

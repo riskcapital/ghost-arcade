@@ -48,8 +48,18 @@ import {
 } from './preview-monitor.js';
 // License system removed in OSS build — see src/lib/stores/license.ts.
 
-// The product this build is. Studio and Pro install side by side.
-const PRODUCT_NAME = 'Ghost Arcade Pro';
+// The product this build is. Studio and Pro install side by side, and so
+// does Drostic: the same app, presentation first (electron-builder.drostic.yml
+// marks its package.json ghostFlavor: "drostic"; GA_FLAVOR does it in a
+// development run).
+const APP_FLAVOR = (() => {
+  if (process.env.GA_FLAVOR === 'drostic') return 'drostic';
+  try {
+    const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+    return pkg.ghostFlavor === 'drostic' ? 'drostic' : 'ghost-arcade';
+  } catch { return 'ghost-arcade'; }
+})();
+const PRODUCT_NAME = APP_FLAVOR === 'drostic' ? 'Drostic' : 'Ghost Arcade Pro';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -68,6 +78,11 @@ const { randomUUID } = require('crypto');
 // lock with an installed copy that is open at the same time.
 if (!app.isPackaged && process.env.GA_USER_DATA_DIR) {
   app.setPath('userData', process.env.GA_USER_DATA_DIR);
+} else if (APP_FLAVOR === 'drostic') {
+  // Drostic keeps its own settings, also in a development run (whose
+  // package.json still names Ghost Arcade Pro).
+  app.setName(PRODUCT_NAME);
+  if (!app.isPackaged) app.setPath('userData', path.join(app.getPath('appData'), 'Drostic'));
 }
 
 // One copy runs at a time; the lock belongs to the userData folder, so it is
@@ -88,7 +103,8 @@ if (!isPrimaryInstance) {
 // first launch Pro copies the settings across (electron/profile-migration.cjs).
 // GA_PROFILE_MIGRATE_FROM points a development run at a test copy instead.
 const LEGACY_USER_DATA_DIR = path.join(app.getPath('appData'), 'ghost-arcade');
-{
+// Drostic starts clean: Ghost Arcade's settings are not its own.
+if (APP_FLAVOR !== 'drostic') {
   const from = !app.isPackaged ? process.env.GA_PROFILE_MIGRATE_FROM : LEGACY_USER_DATA_DIR;
   if (from) {
     try {
@@ -357,6 +373,11 @@ const ALLOW_CPU_TEXTURE_SHARE_FALLBACK =
   process.env.GA_ALLOW_CPU_TEXTURE_SHARE_FALLBACK === '1';
 const OSR_PAINT_FPS = Math.max(1, Math.min(240, Number(process.env.GA_OSR_PAINT_FPS || 60) || 60));
 app.commandLine.appendSwitch('force_high_performance_gpu');
+// After a GPU reset Chromium stops giving the app WebGL until it restarts
+// ("Web page caused context loss and was blocked"): slide backgrounds,
+// thumbnails and shader previews would all go blank mid-show. A show
+// program has to come back from a reset, so that block is off.
+app.disableDomainBlockingFor3DAPIs();
 // Linux: stay on X11 (XWayland under a Wayland session). The render core
 // presents each Screen as an X11 child of its Electron window, which needs an
 // X11 window id to parent into; Electron would otherwise go native Wayland
@@ -7407,7 +7428,7 @@ function listSpoutSenders() {
 // The protocol and its auth live in mcp-server.cjs. This is lifecycle plus
 // the bridge to the renderer: tools run there, because that is where the
 // stores are, so each call crosses IPC and waits for a reply.
-const { createMcpHttpServer } = require('./mcp-server.cjs');
+const { createMcpHttpServer, toolsFor: mcpToolsFor } = require('./mcp-server.cjs');
 
 let mcpServer = null;
 let mcpToken = null;
@@ -7433,7 +7454,7 @@ function mcpCallRenderer(win, name, args) {
   });
 }
 
-async function startMcpServer(win, port) {
+async function startMcpServer(win, port, presenter = false) {
   if (mcpServer) return { ok: true, port: mcpPort, token: mcpToken };
   mcpPort = Number(port) || 7420;
   // A fresh token per enable, so revoking access is just toggling it off and
@@ -7444,6 +7465,7 @@ async function startMcpServer(win, port) {
       token: mcpToken,
       port: mcpPort,
       callRenderer: (name, args) => mcpCallRenderer(win, name, args),
+      tools: mcpToolsFor({ presenter: presenter === true }),
       onLog: (msg) => console.log('[MCP]', msg),
     });
     return { ok: true, port: mcpPort, token: mcpToken };
@@ -7851,7 +7873,7 @@ function registerIpcHandlers() {
   ipcMain.handle('remote_pairing_reset', (event) => event.sender === mainWindow?.webContents ? resetRemotePairing() : null);
 
   // --- MCP ---
-  ipcMain.handle('mcp_start', async (_, { port } = {}) => startMcpServer(mainWindow, port));
+  ipcMain.handle('mcp_start', async (_, { port, presenter } = {}) => startMcpServer(mainWindow, port, presenter === true));
   ipcMain.handle('mcp_stop', () => { stopMcpServer(); return { ok: true }; });
   ipcMain.handle('mcp_status', () => ({
     running: mcpServer !== null,
@@ -11074,6 +11096,127 @@ function registerIpcHandlers() {
     return { attached: false };
   });
 
+  // ── Stage Presenter: which screen is which, and the speaker monitor ──
+  // Every display shows a big number for a few seconds, numbered left to
+  // right, so someone setting up a room can match screens to the stage.
+  // Stage Presenter: a deck's print layout (built in the renderer) as a PDF.
+  // A hidden window with no node access loads it from a temp file, waits for
+  // its slides to draw (the page sets its title to "ready"), and prints.
+  ipcMain.handle('deck_print_pdf', async (_event, args = {}) => {
+    const html = typeof args.html === 'string' ? args.html : '';
+    const width = Math.max(200, Math.min(4000, Number(args.width) || 1280));
+    const height = Math.max(200, Math.min(6000, Number(args.height) || 720));
+    if (!html || html.length > 400 * 1024 * 1024) return { ok: false, error: 'Nothing to print.' };
+    const dir = fs.mkdtempSync(path.join(app.getPath('temp'), 'ghost-deck-print-'));
+    const file = path.join(dir, 'deck.html');
+    let win = null;
+    try {
+      fs.writeFileSync(file, html, 'utf8');
+      win = new BrowserWindow({
+        show: false, width, height,
+        // Offscreen: a hidden window runs no animation frames, and the
+        // slides draw on their first few.
+        webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false, offscreen: true },
+      });
+      await win.loadFile(file);
+      const started = Date.now();
+      while (win.webContents.getTitle() !== 'ready' && Date.now() - started < 30000) {
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      const data = await win.webContents.printToPDF({
+        printBackground: true,
+        preferCSSPageSize: true,
+        margins: { marginType: 'none' },
+      });
+      return { ok: true, bytes: new Uint8Array(data) };
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err) };
+    } finally {
+      if (win && !win.isDestroyed()) win.destroy();
+      fs.rm(dir, { recursive: true, force: true }, () => {});
+    }
+  });
+
+  ipcMain.handle('identify_displays', (_event, args = {}) => {
+    const ms = Math.max(1000, Math.min(10000, Math.round(Number(args?.ms) || 4000)));
+    const all = screen.getAllDisplays().slice().sort((a, b) => (a.bounds.x - b.bounds.x) || (a.bounds.y - b.bounds.y));
+    const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    all.forEach((d, i) => {
+      const win = new BrowserWindow({
+        x: d.bounds.x, y: d.bounds.y, width: d.bounds.width, height: d.bounds.height,
+        frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false,
+        alwaysOnTop: true, focusable: false, skipTaskbar: true, resizable: false, movable: false, show: false,
+        webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: false },
+      });
+      win.setIgnoreMouseEvents(true);
+      win.setAlwaysOnTop(true, 'screen-saver');
+      const w = Math.round(d.bounds.width * d.scaleFactor);
+      const h = Math.round(d.bounds.height * d.scaleFactor);
+      const label = d.label ? `${esc(d.label)} · ` : '';
+      const html = '<!doctype html><html><body style="margin:0;height:100vh;display:grid;place-items:center;background:rgba(6,8,14,.84);color:#fff;font-family:Segoe UI,system-ui,sans-serif">'
+        + `<div style="text-align:center"><div style="font-size:46vh;font-weight:800;line-height:1;color:#5278ff">${i + 1}</div>`
+        + `<div style="margin-top:2vh;font-size:3.6vh;opacity:.85">${label}${w} × ${h}</div></div></body></html>`;
+      win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+      win.once('ready-to-show', () => { if (!win.isDestroyed()) win.showInactive(); });
+      setTimeout(() => { if (!win.isDestroyed()) win.close(); }, ms);
+    });
+    return all.map((d, i) => ({ id: d.id, number: i + 1 }));
+  });
+
+  // The speaker view on a monitor of its own (the floor monitor). The editor
+  // sends it what to show; it sends back the presenter's clicks.
+  ipcMain.handle('speaker_view_open', (_event, args = {}) => {
+    const displayId = Number(args?.displayId);
+    const display = screen.getAllDisplays().find((d) => d.id === displayId) || null;
+    if (!display) return { ok: false, error: 'That display is not connected.' };
+    if (speakerViewWindow && !speakerViewWindow.isDestroyed()) {
+      showOnDisplayFullscreen(speakerViewWindow, display);
+      return { ok: true };
+    }
+    const win = new BrowserWindow({
+      x: display.bounds.x, y: display.bounds.y, width: display.bounds.width, height: display.bounds.height,
+      title: 'Ghost Arcade Speaker view',
+      frame: false, show: false, autoHideMenuBar: true, backgroundColor: '#07080c',
+      webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
+    });
+    win.setMenuBarVisibility(false);
+    speakerViewWindow = win;
+    const devUrl = process.env.VITE_DEV_SERVER_URL || 'http://localhost:1420';
+    if (useRendererDevServer()) win.loadURL(`${devUrl}?mode=speaker-view`);
+    else win.loadFile(rendererIndexHtml(), { query: { mode: 'speaker-view' } });
+    win.webContents.once('did-finish-load', () => {
+      if (!win.isDestroyed()) {
+        showOnDisplayFullscreen(win, display);
+        if (speakerViewState) win.webContents.send('speaker-view-state', speakerViewState);
+      }
+    });
+    win.on('closed', () => {
+      if (speakerViewWindow === win) speakerViewWindow = null;
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('speaker-view-closed');
+    });
+    return { ok: true };
+  });
+  ipcMain.handle('speaker_view_close', () => {
+    if (speakerViewWindow && !speakerViewWindow.isDestroyed()) speakerViewWindow.close();
+    speakerViewWindow = null;
+    speakerViewState = null;
+    return { ok: true };
+  });
+  ipcMain.handle('speaker_view_state', (_event, state) => {
+    // The deck comes only when it changed; steps and the timer come every time.
+    speakerViewState = state && typeof state === 'object' ? { ...(speakerViewState || {}), ...state } : null;
+    if (speakerViewWindow && !speakerViewWindow.isDestroyed() && state && typeof state === 'object') speakerViewWindow.webContents.send('speaker-view-state', state);
+    return { ok: true };
+  });
+  // A click on the monitor's own buttons (or a clicker plugged into it).
+  ipcMain.handle('speaker_view_command', (_event, args = {}) => {
+    const command = args?.command;
+    const allowed = ['next', 'back', 'stop', 'pause', 'reset', 'overview'];
+    if (!allowed.includes(command)) return { ok: false };
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('speaker-view-command', command);
+    return { ok: true };
+  });
+
   // ── Preview monitor ──
   ipcMain.handle('preview_monitor_get_state', () => previewMonitorPublicState());
   ipcMain.handle('preview_monitor_open', (_event, args = {}) => {
@@ -11213,6 +11356,8 @@ function registerIpcHandlers() {
   ipcMain.on('ghost-js:report', (event, report) => jsSourceHost.noteReport(event.sender, report));
   ipcMain.handle('js_source_midi', (_event, args = {}) => jsSourceHost.setMidi(args?.events));
   ipcMain.handle('js_source_resume', (_event, args = {}) => jsSourceHost.resume(args?.id));
+  ipcMain.on('ghost-js:drew', (event, tick) => jsSourceHost.noteDrew(event.sender, tick));
+  ipcMain.handle('js_source_message', (_event, args = {}) => jsSourceHost.message(args));
   // Public sketches from the p5.js Web Editor. The renderer passes only a
   // username and a sketch id; the URLs are built in p5-editor-import.cjs.
   const p5EditorImport = require('./p5-editor-import.cjs');
@@ -12245,6 +12390,10 @@ function enterSliceFullscreen(win) {
  *  hidden window there first, then showing it, then going fullscreen, puts it
  *  on the display it was meant for -- and it is checked, and moved again if
  *  it is not. */
+/** Stage Presenter's speaker view window, and what it last showed. */
+let speakerViewWindow = null;
+let speakerViewState = null;
+
 function showOnDisplayFullscreen(win, display) {
   if (!win || win.isDestroyed() || !display?.bounds) return;
   win.setBounds(display.bounds);
@@ -12439,7 +12588,8 @@ function createOutputWindow(width, height, x, y, fullscreen = false, displayId =
 // the editor asks for it, so a file that arrives while the window is still
 // loading is not lost.
 let pendingProjectOpen = null;
-const PROJECT_OPEN_EXTENSIONS = new Set(['.gha']);
+// .drostic is a Drostic project: the same file, by its own name.
+const PROJECT_OPEN_EXTENSIONS = new Set(['.gha', '.drostic']);
 function projectFileFromArgs(argv) {
   for (const arg of (argv || []).slice(1)) {
     if (typeof arg !== 'string' || arg.startsWith('-')) continue;

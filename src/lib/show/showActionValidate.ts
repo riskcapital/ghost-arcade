@@ -82,6 +82,20 @@ export function validateShowAction(raw: unknown): ShowAction | null {
       }
       return op === 'go' || op === 'back' || op === 'stop' || op === 'reset' ? { kind: 'cue', op } : null;
     }
+    case 'slide': {
+      const op = a.op === 'go' || a.op === 'back' ? a.op : a.op === 'next' ? 'next' : null;
+      if (!op) return null;
+      const layerId = text(a.layerId);
+      const slide = typeof a.slide === 'number' && Number.isInteger(a.slide) && a.slide >= 1 && a.slide <= 999 ? a.slide : undefined;
+      const build = index(a.build, 99);
+      if (op === 'go' && slide === undefined) return null;
+      return {
+        kind: 'slide',
+        op,
+        ...(op === 'go' ? { slide, ...(build !== null ? { build } : {}) } : {}),
+        ...(layerId && ID.test(layerId) ? { layerId } : {}),
+      };
+    }
     case 'transport': {
       const op = a.op;
       if (op === 'seek') {

@@ -2,6 +2,7 @@ import { isPhoneFeedUri } from '../mobile/phoneFeeds';
 import { engineNowMs } from '../recording/renderClock';
 import { normalizeMusicMotion } from '../audio/musicMotion';
 import { getDefaultEffectParams } from '../renderer/effects';
+import { runDeck } from '../show/deckBridge';
 import { mergeBlockGrids } from './vjBlockMerge';
 import { NATIVE_EFFECT_PASS_LIMIT } from '../renderer/nativeEffectChainPolicy';
 import { normalizeVJGroups, removeVJGroupRow, type VJGroup } from './vjGroups';
@@ -108,7 +109,13 @@ export interface VJClip {
   transitionDuration?: number;
   transitionStyle?: CrossfaderTransition;
   id: string;
-  type: 'shader' | 'video' | 'image' | 'threejs' | 'p5js' | 'jsanimation' | 'synthvision' | 'spout' | 'effect' | 'splat' | 'model3d' | 'gpu' | 'text' | 'svg' | 'preset';
+  type: 'shader' | 'video' | 'image' | 'threejs' | 'p5js' | 'jsanimation' | 'synthvision' | 'spout' | 'effect' | 'splat' | 'model3d' | 'gpu' | 'text' | 'svg' | 'preset' | 'slide';
+  /** For type='slide' pads: the presentation deck's layer, and the slide
+   *  (from 1) and click it goes to when fired. Like a preset pad it acts
+   *  rather than plays: the deck layer moves; the VJ layer is left alone. */
+  deckLayerId?: string;
+  slide?: number;
+  build?: number;
   /** For type='preset' clips: id of the saved Composition (mapping preset)
    *  this cell shows when fired. In MAP the row renders the preset over the
    *  shared map and project.layers is left alone; in MIX / STAGE firing it
@@ -1539,6 +1546,12 @@ function createVJClipLauncherStore() {
       //     content" (the preset is filtered out of vjOutputLayers) and
       //     shader/video fires on the same layer would appear to do
       //     nothing visually.
+      if (clip.type === 'slide') {
+        // A presentation's slide: the deck moves; this layer keeps playing what it was.
+        if (clip.deckLayerId) runDeck(clip.deckLayerId, 'go', clip.slide ?? 1, clip.build ?? 0);
+        didTrigger = false;
+        return state;
+      }
       if (clip.type === 'preset') {
         vjClipTransitions.cancel(deck, layerIndex);
         if (clip.presetId && !state.mapMode) {
@@ -4026,6 +4039,34 @@ function createVJClipLauncherStore() {
     },
 
     // Add a new column to BOTH banks across ALL blocks.
+    /**
+     * A presentation's slides as a row of pads on deck A: the first empty row
+     * (a new one if none is free), one pad per slide, growing the grid to fit.
+     * Returns the row (from 0) and how many pads, or null if it could not.
+     */
+    placeSlides(deckLayerId: string, slides: { name: string; slide: number }[]): { row: number; count: number } | null {
+      if (!deckLayerId || !slides.length) return null;
+      const grid = () => pickGrid(getStore({ subscribe }), 'A');
+      let row = grid().findIndex((r) => r.every((c) => !c));
+      if (row < 0) {
+        this.addLayer();
+        row = grid().findIndex((r) => r.every((c) => !c));
+        if (row < 0) return null;
+      }
+      const wanted = Math.min(slides.length, MAX_VJ_COLUMNS);
+      while ((grid()[row]?.length ?? 0) < wanted) {
+        const before = grid()[row]?.length ?? 0;
+        this.addColumn();
+        if ((grid()[row]?.length ?? 0) === before) break;
+      }
+      const count = Math.min(wanted, grid()[row]?.length ?? 0);
+      for (let i = 0; i < count; i++) {
+        const s = slides[i];
+        this.setClip(row, i, { id: generateUUID(), type: 'slide', name: s.name, src: '', deckLayerId, slide: s.slide, build: 0 }, 'A');
+      }
+      return { row, count };
+    },
+
     addColumn() {
       edit(state => {
         if (state.numColumns >= MAX_VJ_COLUMNS) return state;
@@ -4642,8 +4683,8 @@ export const activeVJLayers = derived(
       if (!clip) continue;
       // Preset clips are side-effect-only (load mapping on fire); they
       // don't feed content into a VJ layer. Skip them so the engine
-      // doesn't try to source pixels from a preset.
-      if (clip.type === 'preset') continue;
+      // doesn't try to source pixels from a preset. Slide pads likewise.
+      if (clip.type === 'preset' || clip.type === 'slide') continue;
       out.push({
         clip,
         opacity: ls.opacity,
@@ -4662,7 +4703,7 @@ export const activeVJLayers = derived(
         if (hasSoloB && !ls.solo) continue;
         const clip = ls.activeClip;
         if (!clip) continue;
-        if (clip.type === 'preset') continue;
+        if (clip.type === 'preset' || clip.type === 'slide') continue;
         out.push({
           clip,
           opacity: ls.opacity,

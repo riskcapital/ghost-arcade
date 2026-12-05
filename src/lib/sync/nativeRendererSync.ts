@@ -7981,7 +7981,10 @@ export class NativeRendererSync {
     outputHeight: number,
     now: number,
   ): void {
-    const { width, height } = jsCanvasHostSize(outputWidth, outputHeight, this.nativeSourceFrameMaxDimension);
+    const own = src.jsAnimation?.pageSize;
+    const { width, height } = own && own.width > 0 && own.height > 0
+      ? jsCanvasHostSize(own.width, own.height, this.nativeSourceFrameMaxDimension)
+      : jsCanvasHostSize(outputWidth, outputHeight, this.nativeSourceFrameMaxDimension);
     if (!this.jsCanvasHosts.use(src, width, height, now)) return;
     // The host uploads under this source id. Effect routes wait for an
     // uploaded input before they take the layer, so record that frames flow.

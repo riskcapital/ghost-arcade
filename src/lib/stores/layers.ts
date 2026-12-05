@@ -192,6 +192,11 @@ function exportMediaSource(source: MediaSource): Record<string, unknown> {
     if (value === undefined || isRuntimeOnlySourceField(field) || isLiveObject(value)) continue;
     out[field] = value;
   }
+  // A presentation's page is built from its deck (with every typeface in it):
+  // the deck is saved, and the page is built again when the project opens.
+  if ((source.presenterDeck || source.presenterPart) && source.jsAnimation && typeof source.jsAnimation === 'object') {
+    out.jsAnimation = { ...source.jsAnimation, htmlCode: '' };
+  }
   return out;
 }
 

@@ -32,7 +32,9 @@ const ALLOWED_IPC_COMMANDS = new Set([
   // operator had no visible signal that zero-copy was off.
   'spout_osr_ready', 'spout_osr_resize',
   // Display/window
-  'get_displays', 'get_output_display_info', 'set_interface_scale', 'identify_displays',
+  'get_displays', 'get_output_display_info', 'set_interface_scale',
+  // Stage Presenter: number the displays, and the speaker monitor
+  'identify_displays', 'js_source_message', 'deck_print_pdf', 'speaker_view_open', 'speaker_view_close', 'speaker_view_state', 'speaker_view_command',
   'create_output_window', 'configure_next_output_window',
   'close_output_window', 'move_output_window',
   'resize_output_window', 'show_main_window',
@@ -252,7 +254,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
    * Returns a cleanup function that removes the listener.
    */
   on: (channel, callback) => {
-    const allowed = ['app-before-quit', 'app-quit-requested', 'director-stream-chunk', 'director-stream-end', 'demo-download-progress', 'spout-osr-status', 'texshare-atlas-status', 'stage3d-fullscreen-changed', 'stage3d-visibility-changed', 'projection-sim-fullscreen-changed', 'sim-window-moved', 'video-converter-progress', 'video-loop-progress', 'open-project-file', 'project-package-progress', 'win-maximized-changed', 'preview-monitor-state', 'preview-monitor-status', 'install-mode-paused', 'install-mode-quit-refused', 'code-update-progress', 'link-event', 'native-midi-messages', 'native-midi-ports', 'slice-windows-changed', 'displays-changed', 'open-settings', 'stage3d-relay-changed', 'js-plugin-paused'];
+    const allowed = ['app-before-quit', 'app-quit-requested', 'director-stream-chunk', 'director-stream-end', 'demo-download-progress', 'spout-osr-status', 'texshare-atlas-status', 'stage3d-fullscreen-changed', 'stage3d-visibility-changed', 'projection-sim-fullscreen-changed', 'sim-window-moved', 'video-converter-progress', 'video-loop-progress', 'open-project-file', 'project-package-progress', 'win-maximized-changed', 'preview-monitor-state', 'preview-monitor-status', 'install-mode-paused', 'install-mode-quit-refused', 'code-update-progress', 'link-event', 'native-midi-messages', 'native-midi-ports', 'slice-windows-changed', 'displays-changed', 'open-settings', 'stage3d-relay-changed', 'js-plugin-paused', 'speaker-view-state', 'speaker-view-command', 'speaker-view-closed'];
     if (!allowed.includes(channel)) return () => {};
     const handler = (_event, ...args) => callback(...args);
     ipcRenderer.on(channel, handler);
@@ -425,7 +427,7 @@ contextBridge.exposeInMainWorld('ghostRemote', {
 // (the renderer owns the stores), so main forwards each call and waits for
 // the reply this exposes.
 contextBridge.exposeInMainWorld('ghostMCP', {
-  start: ({ port } = {}) => ipcRenderer.invoke('mcp_start', { port }),
+  start: ({ port, presenter } = {}) => ipcRenderer.invoke('mcp_start', { port, presenter: presenter === true }),
   stop: () => ipcRenderer.invoke('mcp_stop'),
   status: () => ipcRenderer.invoke('mcp_status'),
   /** Register the tool executor. Returns an unsubscribe. */

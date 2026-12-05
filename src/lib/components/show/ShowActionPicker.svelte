@@ -9,6 +9,7 @@
   import { EDGE_LOOKS } from '../../looks/edgeLookCatalog';
   import type { ShowAction, ShowActionKind } from '../../show/showActions';
   import { PICKABLE_SHOW_ACTIONS, defaultShowAction } from '../../show/showActionLabels';
+  import { presenterFeatureEnabled } from '../../features';
 
   export let action: ShowAction | null = null;
   export let onchange: (action: ShowAction | null) => void;
@@ -36,7 +37,7 @@
     Do
     <select value={kind} onchange={(e) => pickKind(e.currentTarget.value as ShowActionKind)}>
       <option value="" disabled>Choose…</option>
-      {#each PICKABLE_SHOW_ACTIONS as k}
+      {#each PICKABLE_SHOW_ACTIONS.filter((k) => k.kind !== 'slide' || kind === 'slide' || presenterFeatureEnabled()) as k}
         <option value={k.kind}>{k.label}</option>
       {/each}
     </select>
@@ -149,6 +150,24 @@
         <option value="off">Off</option>
       </select>
     </label>
+  {:else if kind === 'slide' && action?.kind === 'slide'}
+    <div class="row">
+      <label>
+        Slides
+        <select value={action.op} onchange={(e) => onchange(e.currentTarget.value === 'go' ? { kind: 'slide', op: 'go', slide: 1 } : { kind: 'slide', op: e.currentTarget.value as 'next' })}>
+          <option value="next">Next click</option>
+          <option value="back">Back a click</option>
+          <option value="go">Go to slide…</option>
+        </select>
+      </label>
+      {#if action.op === 'go'}
+        <label>
+          Slide
+          <input type="number" min="1" max="999" step="1" value={action.slide ?? 1} onchange={(e) => onchange({ kind: 'slide', op: 'go', slide: Math.max(1, Math.round(Number(e.currentTarget.value) || 1)) })} />
+        </label>
+      {/if}
+    </div>
+    <p class="hint">Moves the presentation being given (or the only one in the project).</p>
   {:else if kind === 'transport' && action?.kind === 'transport'}
     <label>
       Transport
@@ -163,6 +182,7 @@
 </div>
 
 <style>
+  .hint { margin: 0; font-size: 11.5px; color: var(--ga-ink-2, #89857e); }
   .picker {
     display: grid;
     gap: 8px;

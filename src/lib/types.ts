@@ -530,6 +530,15 @@ export interface JSAnimationSource {
   plugin?: JSPluginInfo;
   /** Set when the item's file was blocked for safety: it no longer runs, and shows a placeholder. */
   removedForSafety?: { sha256: string; reason: string };
+  /** The page's own shape when it is not the output's, e.g. one screen of a
+   *  presentation stage. The page host keeps this aspect. */
+  pageSize?: { width: number; height: number };
+  /** The page takes its edits live (a deck): while this stays the same, a
+   *  change to the text reaches the running page as a message, no reload. */
+  liveKey?: string;
+  /** Pages with the same group (the screens of one stage) go to the core
+   *  together, frames of the same moment. */
+  hostGroup?: string;
 }
 
 /** A plugin as a source keeps it. The manifest is read from `code`, never from a catalog's listing. */
@@ -1012,6 +1021,12 @@ export interface MediaSource {
   _timelapseTotalFrames?: number; // Internal: total frames in video
   // JavaScript animation properties (for AI-generated or custom Three.js/p5.js)
   jsAnimation?: JSAnimationSource;
+  /** Stage Presenter: the deck this source's page was built from
+   *  (src/lib/presenter). The page is rebuilt from it on every edit. */
+  presenterDeck?: import('./presenter/deckTypes').PresentationDeck;
+  /** Stage Presenter: this page draws one screen of another layer's deck
+   *  (a stage of several screens). The deck lives on that layer. */
+  presenterPart?: { deckLayerId: string; part: string };
   // AI generation metadata (for shaders)
   aiGenerated?: boolean;
   aiPrompt?: string; // Original prompt used to generate this content

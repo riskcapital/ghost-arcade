@@ -14,3 +14,17 @@
 export function interactiveFeatureEnabled(): boolean {
   return !['0', 'off', 'false'].includes(String(import.meta.env.VITE_INTERACTIVE ?? '').toLowerCase());
 }
+
+/**
+ * Stage Presenter: presentation decks as layers. On in the Drostic build
+ * (VITE_FLAVOR=drostic) and when VITE_PRESENTER=1 (or on/true); off in a
+ * Ghost Arcade Pro build until it ships as its own add-on. Off, its entry
+ * points are hidden (Add layer, the cue and show "Presentation slide"
+ * actions, the deck tools for AI clients), and a project saved with deck
+ * layers still opens, plays, presents and saves them as they were.
+ */
+export function presenterFeatureEnabled(): boolean {
+  const env = import.meta.env ?? {};
+  if (env.VITE_FLAVOR === 'drostic') return true;
+  return ['1', 'on', 'true'].includes(String(env.VITE_PRESENTER ?? '').toLowerCase());
+}

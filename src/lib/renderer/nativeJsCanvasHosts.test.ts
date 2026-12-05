@@ -266,3 +266,24 @@ describe('pages in a render', () => {
   });
 });
 
+
+describe('pages that take their edits live', () => {
+  it('keeps a live page open when its text changes, and passes its key and frame group', async () => {
+    const h = fakeHost();
+    const first = source('deck-1', scenePage, 'threejs', { liveKey: 'deck:deck-1:main', hostGroup: 'deck-group:L1' });
+    h.hosts.use(first, 1920, 1080);
+    await settle();
+    h.hosts.use(first, 1920, 1080);
+    expect(h.of('js_source_open')).toHaveLength(1);
+    expect(h.of('js_source_open')[0].args).toMatchObject({ live_key: 'deck:deck-1:main', group: 'deck-group:L1' });
+    // Edited: same key, new text. No new open (the page gets the edit as a message).
+    h.hosts.use(source('deck-1', scenePage + '<!-- edited -->', 'threejs', { liveKey: 'deck:deck-1:main' }), 1920, 1080);
+    await settle();
+    expect(h.of('js_source_open')).toHaveLength(1);
+    expect(nativeJsCanvasUri(first)).toBe(nativeJsCanvasUri(source('deck-1', sketchPage, 'threejs', { liveKey: 'deck:deck-1:main' })));
+    // Its part of the stage changed: a different page.
+    h.hosts.use(source('deck-1', scenePage, 'threejs', { liveKey: 'deck:deck-1:left:{"x":0}' }), 1920, 1080);
+    await settle();
+    expect(h.of('js_source_open')).toHaveLength(2);
+  });
+});

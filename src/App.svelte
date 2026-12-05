@@ -85,6 +85,11 @@
   import ShowTimeline from './lib/components/ShowTimeline.svelte';
   import { timelineRowTray } from './lib/components/show/timeline/rowSelect';
   import ShowFromAudioModal from './lib/components/ShowFromAudioModal.svelte';
+  import DeckEditor from './lib/components/presenter/DeckEditor.svelte';
+  import DeckPresentMode from './lib/components/presenter/DeckPresentMode.svelte';
+  import { deckRemotePhone, deckRemoteState, runDeckRemoteCommand, runDeckRemoteInk } from './lib/presenter/deckRemote';
+  import { addDeckLayer, deckEditorLayerId, deckEditorStartWithTemplates } from './lib/presenter/deckLayer';
+  import { IS_DROSTIC } from './lib/brand';
   import SurfaceLinkModal from './lib/components/SurfaceLinkModal.svelte';
   import { pickSongForShow } from './lib/show/showFromAudio';
   import SettingsPanel from './lib/components/SettingsPanel.svelte';
@@ -2177,6 +2182,14 @@
     setFluxRegionsSource(() => fluxRegionsFor(get(vjClipLauncher), get(project).layers));
     const stopInterfaceScale = startInterfaceScale();
     const stopTranslation = startTranslation();
+    // Drostic opens into a presentation: with nothing in the project once
+    // start-up has settled (a restored or opened project has its layers by
+    // then), it starts a new deck and shows the templates.
+    const drosticStart = IS_DROSTIC ? setTimeout(() => {
+      if (!appMounted || get(project).layers.length || get(deckEditorLayerId)) return;
+      const id = addDeckLayer();
+      if (id) { deckEditorStartWithTemplates.set(true); deckEditorLayerId.set(id); }
+    }, 1500) : null;
     // Scans received from a phone in earlier sessions (Media Library, Scan tab).
     void loadPhoneScanLibrary();
     // Sim windows report where they settle so the assignment follows a drag.
@@ -3076,6 +3089,7 @@
       stopPluginWatch();
       stopInterfaceScale();
       stopTranslation();
+      if (drosticStart) clearTimeout(drosticStart);
       setShowTransitionSink(null);
       compositionTransition.clear();
       unsubscribeSettings();
@@ -5266,6 +5280,15 @@
         break;
       }
 
+      case 'deck_command':
+        // A paired phone running the talk (Stage Presenter): next, back and the like.
+        runDeckRemoteCommand((msg as { command?: unknown }).command);
+        break;
+      case 'deck_ink':
+        // Its finger as the laser pointer or the pen.
+        runDeckRemoteInk(msg);
+        break;
+
       case 'set_output_freeze': {
         // Mobile pressed the pause/play pill. Reuse the exact same path
         // the desktop's freeze button takes — set the store + broadcast
@@ -5744,6 +5767,19 @@
     }
   }
   $: linkShowStateToPhone(phoneLinked);
+
+  // The talk being given, for a phone used as its remote (Stage Presenter).
+  let stopDeckStateToPhone: (() => void) | null = null;
+  function linkDeckStateToPhone(linked: boolean) {
+    if (linked && !stopDeckStateToPhone) {
+      stopDeckStateToPhone = deckRemoteState.subscribe((state) => sendToPhone({ type: 'deck_state', state: state ?? { active: false } }));
+    } else if (!linked && stopDeckStateToPhone) {
+      stopDeckStateToPhone();
+      stopDeckStateToPhone = null;
+    }
+  }
+  $: linkDeckStateToPhone(phoneLinked);
+  $: deckRemotePhone.set(phoneLinked);
   onDestroy(() => linkShowStateToPhone(false));
 
   // Sync the MediaTray's canonical shader list to mobile. This is the
@@ -9333,6 +9369,9 @@
     <ShowTimeline />
     <!-- New show from audio (File menu, welcome screen, a song dropped on the workspace) -->
     <ShowFromAudioModal />
+    <!-- Stage Presenter: deck editor and present mode -->
+    <DeckEditor />
+    <DeckPresentMode />
     <!-- Link to existing surface (Geometry panel, a preset's menu) -->
     <SurfaceLinkModal />
 

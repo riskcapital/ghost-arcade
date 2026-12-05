@@ -25,6 +25,7 @@ import { onShowControlHydrate } from './showControlPersistence';
 import { onShowTimeJump, showTimeline, setShowChaseTransportHandler } from '../stores/showTimeline';
 import { installShowLaunchClock } from './sync/showLaunchClock';
 import { project } from '../stores/layers';
+import { runDeck } from './deckBridge';
 import { snapshots } from '../stores/snapshots';
 import { macros } from '../stores/macros';
 import { vjClipLauncher } from '../stores/vjClipLauncher';
@@ -85,6 +86,7 @@ export const appCueExecutor: CueExecutor = {
   projector: (id, command, input) => projectors.command(id, command, input),
   takeover: (action) => runAsAutomation(() => runTakeoverCue(action)),
   takeoverRelease: (action) => runAsAutomation(() => runTakeoverReleaseCue(action)),
+  deck: (action) => { runDeck(action.layerId, action.op, action.slide, action.build); },
   bpm: () => {
     try {
       return launchClockTempo();

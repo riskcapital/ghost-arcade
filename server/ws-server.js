@@ -31,7 +31,7 @@ const {
   pairingTokenMatches,
   presentedPairingToken,
 } = require('./pairing.cjs');
-const { HOST_MESSAGES, authorizedHost, permittedSource, scanMessageAllowed, scanMessageEnds, depthMessageAllowed, depthMessageEnds, diagnosticsMessageAllowed, calibrationChunkAllowed, describeClient } = require('./remote-access.cjs');
+const { HOST_MESSAGES, authorizedHost, permittedSource, scanMessageAllowed, scanMessageEnds, depthMessageAllowed, depthMessageEnds, diagnosticsMessageAllowed, calibrationChunkAllowed, describeClient, deckCommandAllowed, deckInkStep } = require('./remote-access.cjs');
 const { writeFileAtomicSync } = require('../electron/atomic-write.cjs');
 
 // Shader library directory - in packaged Electron, extraResources land in resources/
@@ -254,6 +254,8 @@ let outputFrozenState = false;
 // takeover, install health), so a phone that connects is told at once.
 // Only the desktop sends it (HOST_MESSAGES); it goes when the desktop does.
 let showStateCache = null;
+// The presentation being given, for a phone used as its remote. Desktop only.
+let deckStateCache = null;
 
 // User shader library (synchronized from desktop's shaderLibrary store).
 // Mobile shader tab uses this to mirror desktop's add/remove of custom
@@ -484,6 +486,7 @@ wss.on('connection', (ws, req) => {
   }));
 
   if (showStateCache) ws.send(JSON.stringify({ type: 'show_state', state: showStateCache }));
+  if (deckStateCache) ws.send(JSON.stringify({ type: 'deck_state', state: deckStateCache }));
 
   // Send user shader library so mobile mirrors desktop's custom adds.
   if (shaderLibraryState.length > 0) {
@@ -540,6 +543,7 @@ wss.on('connection', (ws, req) => {
     if (ws === desktopClient) {
       desktopClient = null;
       showStateCache = null;
+      deckStateCache = null;
       console.log('[!] Desktop client disconnected');
     }
 
@@ -1158,6 +1162,25 @@ function handleMessage(sender, msg) {
       showStateCache = msg.state;
       broadcast(sender, { type: 'show_state', state: showStateCache });
       break;
+
+    // ═══ Stage Presenter: a phone as the presentation's remote ═══
+    // The desktop sends where the talk is (slide, notes, clock); a phone
+    // sends next, back and the like. Nothing else passes.
+    case 'deck_state':
+      if (!msg.state || typeof msg.state !== 'object' || Array.isArray(msg.state)) break;
+      deckStateCache = msg.state;
+      broadcast(sender, { type: 'deck_state', state: deckStateCache });
+      break;
+    case 'deck_command':
+      if (sender === desktopClient || !deckCommandAllowed(msg)) break;
+      sendDesktop({ type: 'deck_command', command: msg.command });
+      break;
+    case 'deck_ink': {
+      if (sender === desktopClient) break;
+      const step = deckInkStep(msg);
+      if (step) sendDesktop(step);
+      break;
+    }
 
     // ═══ Shader library sync (desktop MediaTray → mobile) ═══
     // Sent by the desktop whenever its MediaTray shader list changes so

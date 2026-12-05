@@ -1,4 +1,5 @@
 import { writable, get } from 'svelte/store';
+import { presenterFeatureEnabled } from '../features';
 import { executeMcpTool } from './mcpTools';
 
 /**
@@ -102,7 +103,7 @@ function createMcpStore() {
       const api = (window as any).ghostMCP;
       if (!api) return;
       const s = get({ subscribe });
-      const res = await api.start({ port: s.port });
+      const res = await api.start({ port: s.port, presenter: presenterFeatureEnabled() });
       update(prev => ({
         ...prev,
         running: !!res?.ok,
