@@ -4994,6 +4994,576 @@
       "featured": true,
       "defaultLoad": true,
       "enabled": true
+    },
+    {
+      "file": "HOL-01_WarmTungstenGarland.fs",
+      "tier": "demo",
+      "category": "Generator",
+      "tags": [
+        "holiday",
+        "christmas",
+        "winter",
+        "architectural",
+        "house-mapping",
+        "lights",
+        "garland"
+      ],
+      "defaults": {},
+      "featured": true,
+      "defaultLoad": true,
+      "enabled": true
+    },
+    {
+      "file": "HOL-06_NordicSnowfall.fs",
+      "tier": "demo",
+      "category": "Generator",
+      "tags": [
+        "holiday",
+        "christmas",
+        "winter",
+        "architectural",
+        "house-mapping",
+        "snow",
+        "overlay"
+      ],
+      "defaults": {},
+      "featured": true,
+      "defaultLoad": true,
+      "enabled": true
+    },
+    {
+      "file": "HOL-07_FrostCrystallize.fs",
+      "tier": "demo",
+      "category": "Generator",
+      "tags": [
+        "holiday",
+        "christmas",
+        "winter",
+        "architectural",
+        "house-mapping",
+        "frost",
+        "ice",
+        "window"
+      ],
+      "defaults": {},
+      "featured": true,
+      "defaultLoad": true,
+      "enabled": true
+    },
+    {
+      "file": "HOL-16_StarOfBethlehem.fs",
+      "tier": "demo",
+      "category": "Generator",
+      "tags": [
+        "holiday",
+        "christmas",
+        "winter",
+        "architectural",
+        "house-mapping",
+        "star",
+        "celestial"
+      ],
+      "defaults": {},
+      "featured": true,
+      "defaultLoad": true,
+      "enabled": true
+    },
+    {
+      "file": "HOL-26_WindowpaneWarmth.fs",
+      "tier": "demo",
+      "category": "Generator",
+      "tags": [
+        "holiday",
+        "christmas",
+        "winter",
+        "architectural",
+        "house-mapping",
+        "window",
+        "hearth"
+      ],
+      "defaults": {},
+      "featured": true,
+      "defaultLoad": true,
+      "enabled": true
+    },
+    {
+      "file": "HOL-02_CandlelightHearth.fs",
+      "tier": "demo",
+      "category": "Generator",
+      "tags": [
+        "holiday",
+        "christmas",
+        "winter",
+        "architectural",
+        "house-mapping",
+        "fire",
+        "hearth",
+        "embers",
+        "warm"
+      ],
+      "defaults": {},
+      "featured": true,
+      "defaultLoad": true,
+      "enabled": true
+    },
+    {
+      "file": "HOL-03_ChampagneGoldDust.fs",
+      "tier": "demo",
+      "category": "Generator",
+      "tags": [
+        "holiday",
+        "christmas",
+        "winter",
+        "architectural",
+        "house-mapping",
+        "gold",
+        "particles",
+        "bokeh",
+        "luxury"
+      ],
+      "defaults": {},
+      "featured": true,
+      "defaultLoad": true,
+      "enabled": true
+    },
+    {
+      "file": "HOL-04_IcicleCurtain.fs",
+      "tier": "demo",
+      "category": "Generator",
+      "tags": [
+        "holiday",
+        "christmas",
+        "winter",
+        "architectural",
+        "house-mapping",
+        "icicles",
+        "ice",
+        "trim",
+        "eaves"
+      ],
+      "defaults": {},
+      "featured": true,
+      "defaultLoad": true,
+      "enabled": true
+    },
+    {
+      "file": "HOL-05_StainedGlassCathedral.fs",
+      "tier": "demo",
+      "category": "Generator",
+      "tags": [
+        "holiday",
+        "christmas",
+        "winter",
+        "architectural",
+        "house-mapping",
+        "stained-glass",
+        "windows",
+        "cathedral"
+      ],
+      "defaults": {},
+      "featured": true,
+      "defaultLoad": true,
+      "enabled": true
+    },
+    {
+      "file": "HOL-08_WinterAurora.fs",
+      "tier": "demo",
+      "category": "Generator",
+      "tags": [
+        "holiday",
+        "christmas",
+        "winter",
+        "architectural",
+        "house-mapping",
+        "aurora",
+        "sky",
+        "stars"
+      ],
+      "defaults": {},
+      "featured": true,
+      "defaultLoad": true,
+      "enabled": true
+    },
+    {
+      "file": "HOL-09_PineBoughShadows.fs",
+      "tier": "demo",
+      "category": "Generator",
+      "tags": [
+        "holiday",
+        "christmas",
+        "winter",
+        "architectural",
+        "house-mapping",
+        "pine",
+        "shadows",
+        "nature"
+      ],
+      "defaults": {},
+      "featured": true,
+      "defaultLoad": true,
+      "enabled": true
+    },
+    {
+      "file": "HOL-10_FrozenPondCaustics.fs",
+      "tier": "demo",
+      "category": "Generator",
+      "tags": [
+        "holiday",
+        "christmas",
+        "winter",
+        "architectural",
+        "house-mapping",
+        "ice",
+        "caustics",
+        "water"
+      ],
+      "defaults": {},
+      "featured": true,
+      "defaultLoad": true,
+      "enabled": true
+    },
+    {
+      "file": "HOL-11_WarmMasonryFrost.fs",
+      "tier": "demo",
+      "category": "Generator",
+      "tags": [
+        "holiday",
+        "christmas",
+        "winter",
+        "architectural",
+        "house-mapping",
+        "masonry",
+        "brick",
+        "frost"
+      ],
+      "defaults": {},
+      "featured": true,
+      "defaultLoad": true,
+      "enabled": true
+    },
+    {
+      "file": "HOL-12_SnowDriftReveal.fs",
+      "tier": "demo",
+      "category": "Generator",
+      "tags": [
+        "holiday",
+        "christmas",
+        "winter",
+        "architectural",
+        "house-mapping",
+        "snow",
+        "drift",
+        "wind"
+      ],
+      "defaults": {},
+      "featured": true,
+      "defaultLoad": true,
+      "enabled": true
+    },
+    {
+      "file": "HOL-13_WrappedSilkRibbon.fs",
+      "tier": "demo",
+      "category": "Generator",
+      "tags": [
+        "holiday",
+        "christmas",
+        "winter",
+        "architectural",
+        "house-mapping",
+        "ribbon",
+        "gift",
+        "silk"
+      ],
+      "defaults": {},
+      "featured": true,
+      "defaultLoad": true,
+      "enabled": true
+    },
+    {
+      "file": "HOL-14_KineticShutterGlow.fs",
+      "tier": "demo",
+      "category": "Generator",
+      "tags": [
+        "holiday",
+        "christmas",
+        "winter",
+        "architectural",
+        "house-mapping",
+        "shutters",
+        "louvres",
+        "windows"
+      ],
+      "defaults": {},
+      "featured": true,
+      "defaultLoad": true,
+      "enabled": true
+    },
+    {
+      "file": "HOL-15_CrackingIceFacade.fs",
+      "tier": "demo",
+      "category": "Generator",
+      "tags": [
+        "holiday",
+        "christmas",
+        "winter",
+        "architectural",
+        "house-mapping",
+        "ice",
+        "cracks",
+        "drop"
+      ],
+      "defaults": {},
+      "featured": true,
+      "defaultLoad": true,
+      "enabled": true
+    },
+    {
+      "file": "HOL-17_CrystalSnowflakeKaleido.fs",
+      "tier": "demo",
+      "category": "Generator",
+      "tags": [
+        "holiday",
+        "christmas",
+        "winter",
+        "architectural",
+        "house-mapping",
+        "snowflake",
+        "crystal",
+        "kaleidoscope"
+      ],
+      "defaults": {},
+      "featured": true,
+      "defaultLoad": true,
+      "enabled": true
+    },
+    {
+      "file": "HOL-18_BrassClockworkOrnament.fs",
+      "tier": "demo",
+      "category": "Generator",
+      "tags": [
+        "holiday",
+        "christmas",
+        "winter",
+        "architectural",
+        "house-mapping",
+        "brass",
+        "clockwork",
+        "ornament"
+      ],
+      "defaults": {},
+      "featured": true,
+      "defaultLoad": true,
+      "enabled": true
+    },
+    {
+      "file": "HOL-19_VelvetTartanWeave.fs",
+      "tier": "demo",
+      "category": "Generator",
+      "tags": [
+        "holiday",
+        "christmas",
+        "winter",
+        "architectural",
+        "house-mapping",
+        "tartan",
+        "plaid",
+        "textile"
+      ],
+      "defaults": {},
+      "featured": true,
+      "defaultLoad": true,
+      "enabled": true
+    },
+    {
+      "file": "HOL-20_MuranoGlassOrnaments.fs",
+      "tier": "demo",
+      "category": "Generator",
+      "tags": [
+        "holiday",
+        "christmas",
+        "winter",
+        "architectural",
+        "house-mapping",
+        "ornaments",
+        "glass",
+        "baubles"
+      ],
+      "defaults": {},
+      "featured": true,
+      "defaultLoad": true,
+      "enabled": true
+    },
+    {
+      "file": "HOL-21_CathedralLightBeams.fs",
+      "tier": "demo",
+      "category": "Generator",
+      "tags": [
+        "holiday",
+        "christmas",
+        "winter",
+        "architectural",
+        "house-mapping",
+        "light-beams",
+        "god-rays",
+        "mist"
+      ],
+      "defaults": {},
+      "featured": true,
+      "defaultLoad": true,
+      "enabled": true
+    },
+    {
+      "file": "HOL-22_TwinkleCanopy.fs",
+      "tier": "demo",
+      "category": "Generator",
+      "tags": [
+        "holiday",
+        "christmas",
+        "winter",
+        "architectural",
+        "house-mapping",
+        "fairy-lights",
+        "twinkle",
+        "stars"
+      ],
+      "defaults": {},
+      "featured": true,
+      "defaultLoad": true,
+      "enabled": true
+    },
+    {
+      "file": "HOL-23_SleighBellRipples.fs",
+      "tier": "demo",
+      "category": "Generator",
+      "tags": [
+        "holiday",
+        "christmas",
+        "winter",
+        "architectural",
+        "house-mapping",
+        "ripples",
+        "bells",
+        "chimes"
+      ],
+      "defaults": {},
+      "featured": true,
+      "defaultLoad": true,
+      "enabled": true
+    },
+    {
+      "file": "HOL-24_SatinStripeColumns.fs",
+      "tier": "demo",
+      "category": "Generator",
+      "tags": [
+        "holiday",
+        "christmas",
+        "winter",
+        "architectural",
+        "house-mapping",
+        "stripes",
+        "columns",
+        "satin"
+      ],
+      "defaults": {},
+      "featured": true,
+      "defaultLoad": true,
+      "enabled": true
+    },
+    {
+      "file": "HOL-25_MidnightChimeWaves.fs",
+      "tier": "demo",
+      "category": "Generator",
+      "tags": [
+        "holiday",
+        "christmas",
+        "winter",
+        "architectural",
+        "house-mapping",
+        "organ",
+        "bars",
+        "music"
+      ],
+      "defaults": {},
+      "featured": true,
+      "defaultLoad": true,
+      "enabled": true
+    },
+    {
+      "file": "HOL-27_ArchitecturalEdgeChase.fs",
+      "tier": "demo",
+      "category": "Generator",
+      "tags": [
+        "holiday",
+        "christmas",
+        "winter",
+        "architectural",
+        "house-mapping",
+        "edge",
+        "border",
+        "chase",
+        "trim"
+      ],
+      "defaults": {},
+      "featured": true,
+      "defaultLoad": true,
+      "enabled": true
+    },
+    {
+      "file": "HOL-28_GoldLeafVeil.fs",
+      "tier": "demo",
+      "category": "Generator",
+      "tags": [
+        "holiday",
+        "christmas",
+        "winter",
+        "architectural",
+        "house-mapping",
+        "silk",
+        "gold-leaf",
+        "ambient"
+      ],
+      "defaults": {},
+      "featured": true,
+      "defaultLoad": true,
+      "enabled": true
+    },
+    {
+      "file": "HOL-29_FireworkChrysalis.fs",
+      "tier": "demo",
+      "category": "Generator",
+      "tags": [
+        "holiday",
+        "christmas",
+        "winter",
+        "architectural",
+        "house-mapping",
+        "fireworks",
+        "new-year",
+        "gold"
+      ],
+      "defaults": {},
+      "featured": true,
+      "defaultLoad": true,
+      "enabled": true
+    },
+    {
+      "file": "HOL-30_WinterSolsticeSunburst.fs",
+      "tier": "demo",
+      "category": "Generator",
+      "tags": [
+        "holiday",
+        "christmas",
+        "winter",
+        "architectural",
+        "house-mapping",
+        "sunburst",
+        "solstice",
+        "horizon"
+      ],
+      "defaults": {},
+      "featured": true,
+      "defaultLoad": true,
+      "enabled": true
     }
   ]
 }
