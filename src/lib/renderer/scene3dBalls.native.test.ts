@@ -348,17 +348,28 @@ suite('Relief world balls on the GPU', () => {
       const frames = async (n: number) => { for (let i = 0; i < n; i++) { await rpc.send('submit_commands', { commands: [{ type: 'present' }] }); await wait(20); } };
       await frames(10);
       await rpc.send('submit_commands', { commands: [input([{ point: { x: 0.17, y: 0.2 }, number: 1 }, { point: { x: 0.2, y: 0.15 }, number: 2 }])] });
-      await frames(5);
+      // The app keeps a throw listed for THROW_KEEP seconds, several frames
+      // on any GPU. Here: until the layer's graph has run a few times with
+      // it. Five presents at a fixed pace are not that on software Vulkan,
+      // where the graph runs about three times a second: the throws could be
+      // cleared before a frame read them.
+      const runs = async () => Number((await rpc.send('status')).compute_graph_runs ?? 0);
+      const listedAt = await runs();
+      for (let tries = 0; tries < 200 && (await runs()) < listedAt + 3; tries++) await frames(1);
       await rpc.send('submit_commands', { commands: [input([])] });
+      // The balls move once per graph run: about 35 runs from the throw into
+      // the zone on a GPU (where 180 presents are hundreds of runs). Software
+      // Vulkan ran fewer than 20 in the old 60 polls, so wait on runs.
       let counts: number[] = [];
-      for (let tries = 0; tries < 60 && !(counts[0] >= 2); tries++) {
+      const until = Date.now() + 90000;
+      while (!(counts[0] >= 2) && (await runs()) < listedAt + 150 && Date.now() < until) {
         await frames(3);
         const taken = await rpc.send('take_graph_readbacks', { ids: [first.zoneHits!.bufferId] });
         const b64 = taken.readbacks[first.zoneHits!.bufferId];
         if (b64) { const bytes = Buffer.from(b64, 'base64'); counts = Array.from(new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4)); }
       }
       const status = await rpc.send('status');
-      expect(counts[0], `live counts ${counts.slice(0, 2)} runs ${status.compute_graph_runs} err ${status.last_shader_error} ${status.last_frame_error}`).toBe(2);
+      expect(counts[0], `live counts ${counts.slice(0, 2)} runs ${status.compute_graph_runs} (throws listed at ${listedAt}) err ${status.last_shader_error} ${status.last_frame_error}`).toBe(2);
     } finally {
       await rpc.close();
     }

@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { el, sleep } from './linux-smoke-cdp.mjs';
-import { encodePng, meanBox, meanDifference, srgbToLinear, stats } from './linux-smoke-image.mjs';
+import { crop, encodePng, meanBox, meanDifference, srgbToLinear, stats } from './linux-smoke-image.mjs';
 import { rootScreenshot, windowChildren, windowInfo, windowTree, xKey } from './linux-smoke-x11.mjs';
 import {
   addLayer, chooseField, coreSnapshot, dropFile, layerNames, openTab, round, rpc, setCheckbox, setLayerVisible,
@@ -28,7 +28,18 @@ async function settledSliceState(c, id, attempts = 8) {
   return null;
 }
 
-/** Screens tab > + Add Screen > Send to: Physical display > the first display. Returns the Screen's name. */
+// The Screen inspector: Output, Geometry and Blend & Color tabs; each setting
+// is a `.row` with its caption in `.lbl`.
+const inspectorTab = async (c, name) => {
+  await c.clickElement(`[...document.querySelectorAll('.inspector [role="tab"]')].find(b=>b.textContent.trim()===${JSON.stringify(name)})`);
+  await sleep(300);
+};
+const inspectorRow = (caption) => `[...document.querySelectorAll('.inspector .row')].find(r=>r.querySelector('.lbl')?.textContent.trim()===${JSON.stringify(caption)})`;
+/** The Window row's Open / Close button (Output tab, Send to Display). */
+const windowButton = (text) => `[...(${inspectorRow('Window')})?.querySelectorAll('button') ?? []].find(b=>b.textContent.trim()===${JSON.stringify(text)}&&!b.disabled)`;
+const displaySelect = "document.querySelector('.inspector select[aria-label=\"Display\"]')";
+
+/** Screens tab > + Add screen > Send to: Display > the first display. Returns the Screen's name. */
 export async function addDisplayScreen(c) {
   await openTab(c, 'Screens');
   const before = await screenRows(c);
@@ -36,30 +47,43 @@ export async function addDisplayScreen(c) {
   await c.waitFor(`document.querySelectorAll('.screen-row').length>${before.length}`, 5000, 'new Screen row');
   const name = (await screenRows(c)).find((n) => !before.includes(n)) || (await screenRows(c)).at(-1);
   await selectScreen(c, name);
-  const target = await chooseField(c, 'Send to', 'Phy');
-  if (!/Physical/.test(String(target))) throw new Error(`Send to stayed on "${target}"`);
+  await inspectorTab(c, 'Output');
+  const sendTo = `[...document.querySelectorAll('.inspector [aria-label="Send to"] button')]`;
+  await c.clickElement(`${sendTo}.find(b=>b.textContent.trim()==='Display')`);
+  await c.waitFor(`!!${displaySelect}`, 5000, 'Display picker');
+  const target = await c.eval(`${sendTo}.find(b=>b.classList.contains('on'))?.textContent.trim() || ''`);
+  if (target !== 'Display') throw new Error(`Send to stayed on "${target}"`);
   const displays = await rpc(c, 'get_displays');
-  const label = String(displays[0]?.label || `Display ${displays[0]?.id}`);
-  const chosen = await chooseField(c, 'Display', label.slice(0, 4));
-  if (!chosen || /pick/.test(chosen)) throw new Error(`no display chosen (options start with "${label}", got "${chosen}")`);
-  return { name, display: displays[0], chosen };
+  // The first display's option: "Display 1 · …", or "This computer (covers
+  // the editor)" when it is the only one. Typed as a person would.
+  const option = String(await c.eval(`${displaySelect}.options[1]?.textContent.trim() || ''`));
+  if (!option) throw new Error('the Display picker lists no display');
+  const chosen = await typeAheadSelect(c, displaySelect, null, option.slice(0, 4));
+  if (!chosen || /pick/i.test(chosen)) throw new Error(`no display chosen (first option "${option}", got "${chosen}")`);
+  // The picker offers output displays only, never the one the editor runs on
+  // (the Linux job gives Xvfb a second monitor for this).
+  const id = Number(await c.eval(`${displaySelect}.value`));
+  const display = displays.find((d) => d.id === id) || null;
+  if (!display) throw new Error(`chosen display ${id} is not in get_displays: ${JSON.stringify(displays)}`);
+  return { name, display, chosen };
 }
 
 /** Open on display, and wait until the core renders that Screen. Returns its id. */
 export async function openScreen(c, name, known = []) {
   await openTab(c, 'Screens');
   await selectScreen(c, name);
+  await inspectorTab(c, 'Output');
   // A window that closed on its own (Esc) reaches the panel at its next
-  // two-second poll; until then the button still reads "Close on display".
-  await c.waitFor(`!!(${el.buttonStarting('Open on display')})`, 10000, '"Open on display"');
-  await c.clickElement(el.buttonStarting('Open on display'));
+  // two-second poll; until then the Window row still offers Close.
+  await c.waitFor(`!!(${windowButton('Open')})`, 10000, 'Window row "Open"');
+  await c.clickElement(windowButton('Open'));
   const deadline = Date.now() + 45000;
   let id = null;
   while (Date.now() < deadline && !id) {
     id = (await openIds(c)).find((entry) => !known.includes(entry)) || null;
     if (!id) await sleep(500);
   }
-  if (!id) throw new Error(`"${name}" did not open: ${await c.eval("document.querySelector('.screen-panel')?.innerText.match(/(unavailable|Could not|error)[^\\n]*/i)?.[0] || ''")}`);
+  if (!id) throw new Error(`"${name}" did not open: ${await c.eval("document.querySelector('.inspector')?.innerText.match(/(unavailable|Could not|error)[^\\n]*/i)?.[0] || ''")}`);
   const until = Date.now() + 60000;
   while (Date.now() < until) {
     const state = await sliceState(c, id);
@@ -72,8 +96,24 @@ export async function openScreen(c, name, known = []) {
 export async function closeScreen(c, name) {
   await openTab(c, 'Screens');
   await selectScreen(c, name);
-  if (await c.exists(el.buttonStarting('Close on display'))) await c.clickElement(el.buttonStarting('Close on display'));
+  await inspectorTab(c, 'Output');
+  if (await c.exists(windowButton('Close'))) await c.clickElement(windowButton('Close'));
   await sleep(800);
+}
+
+/** Remove every Screen (inspector ··· > Remove), so the project has no rig. Returns how many went. */
+export async function removeAllScreens(c) {
+  await openTab(c, 'Screens');
+  let removed = 0;
+  for (const name of await screenRows(c)) {
+    await selectScreen(c, name);
+    await c.clickElement(`document.querySelector('.inspector [aria-label=${JSON.stringify(`More for ${name}`)}]')`);
+    await c.waitFor("!!document.querySelector('.inspector .more-menu')", 3000, 'Screen menu');
+    await c.clickElement(`[...document.querySelectorAll('.inspector .more-menu [role="menuitem"]')].find(b=>b.textContent.trim()==='Remove')`);
+    await sleep(400);
+    removed++;
+  }
+  return removed;
 }
 
 // ── c ──────────────────────────────────────────────────────────────────────
@@ -103,8 +143,11 @@ export const stepScreen = {
     const sliceStats = stats(slice.image);
     t.number('screenSnapshot', `meanLuma=${sliceStats.meanLuma} nonBlack=${sliceStats.nonBlackFraction} colours=${sliceStats.distinctColours}`);
     t.check('the Screen\'s own picture is not black', sliceStats.nonBlackFraction > 0.02, JSON.stringify(sliceStats));
-    const page = await t.connectTo((target) => String(target.url).includes('mode=slice-display'), 20000).catch(() => null);
-    t.check('Screen window loaded its page', !!page, page ? page.url.slice(0, 120) : 'no slice-display target');
+    // A core-presented Screen loads the transparent slice-host page; the
+    // fallback window loads the app in slice-display mode.
+    const isScreenPage = (url) => url.includes('slice-host.html') || url.includes('mode=slice-display');
+    const page = await t.connectTo((target) => isScreenPage(String(target.url)), 20000).catch(() => null);
+    t.check('Screen window loaded its page', !!page, page ? page.url.slice(0, 120) : 'no slice-host or slice-display target');
     page?.close();
     if (t.isLinux) {
       t.check('core presents the Screen itself (X11 child window)', second?.presented === true, JSON.stringify(second));
@@ -114,9 +157,12 @@ export const stepScreen = {
       if (xid) {
         const parent = windowInfo(xid);
         const children = windowChildren(xid) || [];
-        const root = t.shared.root = rootScreenshot(path.join(t.outDir, 'c-x11-root.png'));
+        const full = rootScreenshot(path.join(t.outDir, 'c-x11-root.png'));
+        const d = screen.display;
+        const root = t.shared.root = full ? crop(full, d) : null;
         t.number('x11ScreenWindow', `${xid} ${parent?.width}x${parent?.height}+${parent?.x}+${parent?.y} children=${children.map((child) => `${child.name || 'unnamed'} ${child.width}x${child.height}`).join(',')}`);
-        t.check('Screen window covers the display', !!parent && !!root && parent.width === root.width && parent.height === root.height, `${parent?.width}x${parent?.height} on a ${root?.width}x${root?.height} display`);
+        t.check('Screen window covers its display', !!parent && parent.x === d.x && parent.y === d.y && parent.width === d.width && parent.height === d.height,
+          `${parent?.width}x${parent?.height}+${parent?.x}+${parent?.y} on a ${d.width}x${d.height}+${d.x}+${d.y} display`);
         t.check('core\'s child window fills the Screen window', children.some((child) => child.width === parent?.width && child.height === parent?.height), JSON.stringify(children));
         if (root) {
           const onScreen = stats(root);
@@ -129,8 +175,8 @@ export const stepScreen = {
       }
       fs.writeFileSync(path.join(t.outDir, 'c-x11-window-tree.txt'), windowTree());
       // The Screen covers the only display, and the app says Esc closes it.
-      const root = t.shared.root;
-      xKey('Escape', Math.round((root?.width || 1920) / 2), Math.round((root?.height || 1080) / 2));
+      const d = screen.display;
+      xKey('Escape', Math.round(d.x + d.width / 2), Math.round(d.y + d.height / 2));
       let closed = false;
       for (let i = 0; i < 60 && !closed; i++) { await sleep(500); closed = !(await openIds(c).catch(() => [id])).includes(id); }
       t.check('Esc in the Screen window closes it', closed, closed ? '' : 'still open 30 s after a real Escape key press over the Screen');
@@ -210,6 +256,23 @@ export const stepCalibration = {
   id: 'd', title: 'Projector calibration: corner homography and paired overlap blend',
   async run(t) {
     const { c } = t;
+    const before = await layerNames(c).catch(() => []);
+    try {
+      await this.calibrate(t);
+    } finally {
+      // Hand the next steps the editor c found: no Screens presenting, the
+      // earlier layers showing and the coordinate image hidden, even when a
+      // check above threw part-way.
+      try {
+        await removeAllScreens(c);
+        for (const name of await layerNames(c)) await setLayerVisible(c, name, before.includes(name));
+      } catch (error) {
+        t.note(`clean-up after d: ${error.message}`);
+      }
+    }
+  },
+  async calibrate(t) {
+    const { c } = t;
     const a = t.shared.screenA;
     if (!a) throw new Error('step c did not leave a Screen open');
     // Known content: hide what is there, add one full-frame coordinate image.
@@ -231,6 +294,7 @@ export const stepCalibration = {
 
     await openTab(c, 'Screens');
     await selectScreen(c, a.name);
+    await inspectorTab(c, 'Geometry');
     const geometry = "[...document.querySelectorAll('.calibration label')].find(l=>l.textContent.trim().startsWith('Correct output geometry'))?.querySelector('input')";
     t.check('"Correct output geometry" ticks', await setCheckbox(c, geometry, true));
     const corners = [{ x: 0, y: 0 }, { x: 0.9, y: 0.1 }, { x: 1, y: 1 }, { x: 0.05, y: 0.95 }];
@@ -254,18 +318,20 @@ export const stepCalibration = {
     t.check('moving corners changes the Screen\'s output', moved > 2, `${moved}/255 mean change`);
     t.check('output matches the homography of the typed corners', prediction.worst <= 8 && prediction.inside >= 30 && prediction.outside >= 3, prediction.failures.slice(0, 3).join('; '));
     if (t.isLinux) {
-      const root = rootScreenshot(path.join(t.outDir, 'd-x11-calibrated.png'));
-      const onDisplay = root ? compareToPrediction(root, inverse) : null;
+      const full = rootScreenshot(path.join(t.outDir, 'd-x11-calibrated.png'));
+      const onDisplay = full ? compareToPrediction(crop(full, a.display), inverse) : null;
       t.number('x11Homography', onDisplay ? `worst channel error ${onDisplay.worst}/255 on the X11 display` : 'no screenshot');
       t.check('the display itself shows the calibrated picture', !!onDisplay && onDisplay.worst <= 10, onDisplay?.failures.slice(0, 3).join('; ') || '');
     }
     await c.clickElement(el.buttonStarting('Reset projector corners'));
     await setCheckbox(c, geometry, false);
+    t.check('"Correct output geometry" unticks', !(await c.eval(`!!(${geometry})?.checked`)));
 
     // Paired overlap: two Screens, an angled band, fade weights that must add up.
     const second = await addDisplayScreen(c);
     const idB = await openScreen(c, second.name, [a.id]);
     await selectScreen(c, a.name);
+    await inspectorTab(c, 'Blend & Color');
     const overlap = "[...document.querySelectorAll('.calibration label')].find(l=>l.textContent.trim().startsWith('Angled two-projector overlap'))?.querySelector('input')";
     await setCheckbox(c, overlap, true);
     const band = { startTop: 0.46, startBottom: 0.40, endTop: 0.54, endBottom: 0.60 };

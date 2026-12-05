@@ -1651,6 +1651,12 @@ async function main() {
     if (!capabilities.features?.command_drain_policy || !capabilities.features?.auto_present_policy) {
       throw new Error(`native command presentation policy features missing: ${JSON.stringify(capabilities.features)}`);
     }
+    // Reconfiguring the surface waits for the GPU to go idle: on software
+    // Vulkan that is the end of the first frame, compiling its shaders. With
+    // a cold Mesa shader cache (every CI runner) that took 7.5-8.6 s in
+    // diag runs and past the 20 s deadline in 2 of 4 CI jobs; warm, 1-210 ms.
+    // So 60 s there; GPUs keep 5 s.
+    const presentAsked = Date.now();
     const presentStatus = await rpc.send('set_present_policy', {
       config: {
         present_mode: 'vsync',
@@ -1658,7 +1664,8 @@ async function main() {
         max_frame_latency: 1,
         use_waitable_object: false,
       },
-    }, 5000);
+    }, RPC_DEADLINE_SCALE > 1 ? 15000 : 5000);
+    console.log(`set_present_policy answered in ${Date.now() - presentAsked} ms`);
     if (
       presentStatus?.present_mode !== 'vsync' ||
       Number(presentStatus?.max_frame_latency ?? 0) !== 1 ||

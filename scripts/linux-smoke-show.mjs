@@ -46,9 +46,11 @@ export const stepRecording = {
     // Stopping a take otherwise opens the OS save dialog, which input cannot reach.
     await c.clickElement(el.byTitle('Settings'));
     await c.clickElement(el.button('Recording'));
-    const row = "[...document.querySelectorAll('.setting-row')].find(r=>/^auto-download$/i.test(r.querySelector('.label-text')?.textContent.trim() ?? ''))";
+    // Settings > Recording > "Ask where to save" (the auto-download setting).
+    const row = "document.querySelector('.setting-row[data-setting=\"auto-download\"]')";
+    await c.waitFor(`!!${row}`, 5000, '"Ask where to save" setting');
     if (await c.eval(`${row}.querySelector('input').checked`)) await c.clickElement(`${row}.querySelector('.toggle')`);
-    t.check('Auto-Download switched off in Settings', (await c.eval(`${row}.querySelector('input').checked`)) === false);
+    t.check('"Ask where to save" switched off in Settings', (await c.eval(`${row}.querySelector('input').checked`)) === false);
     await c.clickElement(el.button('Done'));
     await sleep(400);
 

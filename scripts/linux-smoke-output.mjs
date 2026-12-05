@@ -6,7 +6,8 @@ import { el, sleep } from './linux-smoke-cdp.mjs';
 import { stats } from './linux-smoke-image.mjs';
 import { findTool } from './linux-smoke-live.mjs';
 import { dropFile, rpc, round } from './linux-smoke-steps.mjs';
-import { findWindows, rootScreenshot, rootSize, windowInfo, windowState } from './linux-smoke-x11.mjs';
+import { removeAllScreens } from './linux-smoke-screens.mjs';
+import { findWindows, rootScreenshot, windowInfo, windowState } from './linux-smoke-x11.mjs';
 
 const corePids = (t) => t.descendants().filter((p) => /ghost-render-core/.test(p.command)).map((p) => p.pid);
 
@@ -88,7 +89,10 @@ export const stepOutputAndQuit = {
     if (await c.exists(toMapping)) { await c.clickElement(toMapping); await sleep(1500); }
     // The top bar's Outputs button. With no rig it opens the single main
     // output full-screen (it replaced Output Window + Fullscreen), and
-    // pressed again it closes every output.
+    // pressed again it closes every output. Screens left by steps c and d
+    // would make a rig (with none on a display, Go Live opens Rig setup).
+    const removed = await removeAllScreens(c);
+    if (removed) t.note(`removed ${removed} Screen(s) left by earlier steps, so Go Live opens the main output`);
     await c.clickElement(el.byTitle('Open every output'));
     let out = null;
     const deadline = Date.now() + 60000;
@@ -104,16 +108,18 @@ export const stepOutputAndQuit = {
       t.check('core presents frames into the output', later.presented > out.presented, `${out.presented} -> ${later.presented}, last ${later.last} ${later.error || ''}`);
       // Going full-screen waits on the core between frames: 23 s on a
       // runner at 0.7 fps.
-      const size = rootSize();
+      // Full-screen on one monitor: the window has exactly that display's rectangle.
+      const displays = (await rpc(c, 'get_displays')) || [];
+      const coversDisplay = (info) => displays.some((d) => info.x === d.x && info.y === d.y && info.width === d.width && info.height === d.height);
       const fullBy = Date.now() + 60000;
       let full = null;
       while (Date.now() < fullBy) {
-        full = findWindows(OUTPUT_TITLE).map((entry) => ({ ...windowInfo(entry), state: windowState(entry) })).find((info) => info?.viewable && info.width === size?.width && info.height === size?.height) || null;
+        full = findWindows(OUTPUT_TITLE).map((entry) => ({ ...windowInfo(entry), state: windowState(entry) })).find((info) => info?.viewable && coversDisplay(info)) || null;
         if (full) break;
         await sleep(500);
       }
-      t.number('x11Fullscreen', full ? `${full.width}x${full.height}+${full.x}+${full.y} ${full.state}` : `no window at ${size?.width}x${size?.height}`);
-      t.check('the output covers the display', !!full, full ? '' : JSON.stringify(findWindows(OUTPUT_TITLE).map((entry) => windowInfo(entry))));
+      t.number('x11Fullscreen', full ? `${full.width}x${full.height}+${full.x}+${full.y} ${full.state}` : `no window covering one of ${displays.map((d) => `${d.width}x${d.height}+${d.x}+${d.y}`).join(', ')}`);
+      t.check('the output covers a display', !!full, full ? '' : JSON.stringify(findWindows(OUTPUT_TITLE).map((entry) => windowInfo(entry))));
       const root = rootScreenshot(path.join(t.outDir, 'h-x11-fullscreen.png'));
       if (full && root) {
         const shown = stats(root, { x: full.x, y: full.y, width: full.width, height: full.height });
