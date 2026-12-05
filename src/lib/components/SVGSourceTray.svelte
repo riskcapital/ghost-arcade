@@ -2426,7 +2426,8 @@
   }
 
   .param-row input[type="range"] {
-    flex: 1;
+    flex: 1 1 auto;
+    min-width: 48px;
     height: 4px;
     background: var(--ga-line-2, rgba(255, 255, 255, 0.12));
     border-radius: 2px;
@@ -2486,8 +2487,10 @@
   }
   .vnum::-webkit-inner-spin-button,
   .vnum::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
-  .param-row .value.vnum { flex: 0 0 58px; }
-  .mini-value.vnum { flex: 0 0 46px; text-align: right; font-size: var(--ga-text-meta); }
+  /* Number inputs have a ~150px intrinsic width; without an explicit width and
+     min-width they ignore the flex basis and squeeze the slider to nothing. */
+  .param-row .value.vnum { flex: 0 0 52px; width: 52px; min-width: 0; }
+  .mini-value.vnum { flex: 0 0 46px; width: 46px; min-width: 0; text-align: right; font-size: var(--ga-text-meta); }
 
   .effects-grid {
     display: flex;
