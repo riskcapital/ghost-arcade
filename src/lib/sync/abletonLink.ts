@@ -43,6 +43,9 @@ export interface AbletonLinkState {
   /** Audio Lab's Start/Stop Sync: the session's transport starts and stops
    *  the studio, and the studio's Play and Stop start and stop the session. */
   startStopSync: boolean;
+  /** A first free loop recorded while nothing in the session plays sets the
+   *  session's tempo and bar line (and starts it with Start/Stop Sync on). */
+  freeLoopSetsTempo: boolean;
   error: string | null;
 }
 
@@ -66,12 +69,14 @@ const INITIAL: AbletonLinkState = {
   quantum: 4,
   offsetMs: 0,
   startStopSync: false,
+  freeLoopSetsTempo: false,
   error: null,
 };
 
 const STORAGE_KEY = 'ghost-arcade-ableton-link-enabled';
 const OFFSET_KEY = 'ghost-arcade-ableton-link-offset-ms';
 const START_STOP_KEY = 'ghost-arcade-ableton-link-start-stop-sync';
+const FREE_LOOP_KEY = 'ghost-arcade-ableton-link-free-loop-tempo';
 /** The output trim's range, in ms either way. */
 export const LINK_OFFSET_LIMIT_MS = 100;
 
@@ -86,6 +91,13 @@ function savedOffset(): number {
     return 0;
   }
 }
+function savedFreeLoop(): boolean {
+  try {
+    return localStorage.getItem(FREE_LOOP_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 function savedStartStop(): boolean {
   try {
     return localStorage.getItem(START_STOP_KEY) === '1';
@@ -98,7 +110,7 @@ const POLL_MS = 250;
 const TEMPO_EPSILON = 0.01;
 
 function createAbletonLinkStore() {
-  const { subscribe, update } = writable<AbletonLinkState>({ ...INITIAL, offsetMs: savedOffset(), startStopSync: savedStartStop() });
+  const { subscribe, update } = writable<AbletonLinkState>({ ...INITIAL, offsetMs: savedOffset(), startStopSync: savedStartStop(), freeLoopSetsTempo: savedFreeLoop() });
   /** Link's clock against performance.now(), from the polls. */
   const clock = new LinkClockMap();
   const transportListeners = new Set<(change: LinkTransportChange) => void>();
@@ -216,6 +228,54 @@ function createAbletonLinkStore() {
     beatNow(): number {
       if (!anchor) return 0;
       return anchor.beat + (performance.now() - anchor.atMs) / 1000 * (anchor.tempo / 60);
+    },
+
+    /** The session's beat (quantum 4) at performance.now() `ms`, or null before the first poll. */
+    beatAt(ms: number): number | null {
+      if (!anchor) return null;
+      return anchor.beat + (ms - anchor.atMs) / 1000 * (anchor.tempo / 60);
+    },
+
+    /** performance.now() when the session reaches `beat` (quantum 4), or null before the first poll. */
+    perfAtBeat(beat: number): number | null {
+      if (!anchor || !(anchor.tempo > 0)) return null;
+      return anchor.atMs + (beat - anchor.beat) * 60000 / anchor.tempo;
+    },
+
+    /** Turn "a first free loop sets the session's tempo" on or off; kept for next time. */
+    setFreeLoopSetsTempo(on: boolean): void {
+      update(s => ({ ...s, freeLoopSetsTempo: on }));
+      try { localStorage.setItem(FREE_LOOP_KEY, on ? '1' : '0'); } catch { /* private mode */ }
+    },
+
+    /**
+     * May a free loop set the session's tempo now? Only with the setting on,
+     * Link on, and the session's transport stopped (Live not playing).
+     */
+    freeLoopMaySetTempo(): boolean {
+      const s = get({ subscribe });
+      return s.enabled && s.freeLoopSetsTempo && !s.playing;
+    },
+
+    /**
+     * A first free loop set the tempo: give the session `bpm`, put a bar line
+     * at `downbeatMs` (performance.now() where the loop starts over) for
+     * every peer, and start the session there when Start/Stop Sync is on.
+     * Refused (false) unless `freeLoopMaySetTempo()`; the main process checks
+     * again that nothing plays. Ghost Arcade's own tempo and clock follow on
+     * the next poll, which this makes at once (and that tempo coming in is
+     * not pushed back out).
+     */
+    async takeTempoFromLoop(bpm: number, downbeatMs: number): Promise<boolean> {
+      if (!this.freeLoopMaySetTempo() || !Number.isFinite(bpm) || bpm < 20 || bpm > 999) return false;
+      const atMicros = clock.toLinkMicros(downbeatMs);
+      if (atMicros === null) return false;
+      const s = get({ subscribe });
+      const rounded = Math.round(bpm * 100) / 100;
+      const res: any = await invoke('link_take_tempo_at', { bpm: rounded, atMicros, beat: 0, quantum: 4, start: s.startStopSync }).catch(() => null);
+      if (!res?.ok) return false;
+      void poll();
+      return true;
     },
 
     /** Beat phase 0..quantum extrapolated to "now" from the last poll —

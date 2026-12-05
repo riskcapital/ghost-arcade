@@ -7994,6 +7994,66 @@ function registerIpcHandlers() {
     }
   });
 
+  // A first free loop sets the session's tempo, puts a bar line where the
+  // loop starts over, and can start the session there. Refused while the
+  // session plays (the native side checks too).
+  ipcMain.handle('link_take_tempo_at', (_, args) => {
+    if (!linkSession) return { ok: false, error: 'Link not enabled' };
+    if (typeof linkSession.takeTempoAt !== 'function') return { ok: false, error: 'This build cannot set the bar line' };
+    const bpm = Number(args?.bpm);
+    const atMicros = Number(args?.atMicros);
+    const beat = Number(args?.beat ?? 0);
+    if (!Number.isFinite(bpm) || !Number.isFinite(atMicros) || !Number.isFinite(beat)) return { ok: false, error: 'bad arguments' };
+    try {
+      const ok = linkSession.takeTempoAt(bpm, atMicros, beat, Number(args?.quantum) || 4, !!args?.start);
+      return ok ? { ok: true } : { ok: false, error: 'the session is playing' };
+    } catch (err) {
+      return { ok: false, error: err?.message || String(err) };
+    }
+  });
+
+  // Link Audio (Live 12.1+ and other Link Audio apps): audio channels shared
+  // in the Link session. Needs Link on and an addon built with LinkAudio.
+  const linkAudio = (run) => {
+    if (!linkSession) return { ok: false, error: 'Link not enabled' };
+    if (typeof linkSession.enableAudio !== 'function') return { ok: false, error: 'This build has no Link Audio' };
+    try {
+      return run(linkSession);
+    } catch (err) {
+      return { ok: false, error: err?.message || String(err) };
+    }
+  };
+  ipcMain.handle('link_audio_enable', (_, args) => linkAudio((link) => {
+    link.enableAudio(args?.on !== false);
+    return { ok: true, enabled: link.isAudioEnabled() };
+  }));
+  ipcMain.handle('link_audio_channels', () => linkAudio((link) => ({
+    ok: true, enabled: link.isAudioEnabled(), channels: link.isAudioEnabled() ? link.audioChannels() : [],
+  })));
+  ipcMain.handle('link_audio_subscribe', (_, args) => linkAudio((link) => ({ ok: !!link.subscribeAudio(String(args?.id ?? '')) })));
+  ipcMain.handle('link_audio_unsubscribe', (_, args) => linkAudio((link) => {
+    link.unsubscribeAudio(String(args?.id ?? ''));
+    return { ok: true };
+  }));
+  ipcMain.handle('link_audio_read', (_, args) => linkAudio((link) => {
+    const read = link.readAudio(String(args?.id ?? ''), Math.max(0, Math.min(65536, Number(args?.maxFrames) || 4096)));
+    return read ? { ok: true, ...read } : { ok: false, error: 'not listening' };
+  }));
+  ipcMain.handle('link_audio_publish', (_, args) => linkAudio((link) => ({ ok: !!link.publishAudio(String(args?.name || 'Ghost Arcade').slice(0, 256)) })));
+  ipcMain.handle('link_audio_unpublish', () => linkAudio((link) => {
+    link.unpublishAudio();
+    return { ok: true };
+  }));
+  ipcMain.handle('link_audio_write', (_, args) => linkAudio((link) => {
+    const samples = args?.samples;
+    if (!(samples instanceof Float32Array)) return { ok: false, error: 'samples must be a Float32Array' };
+    const beat = Number(args?.beat);
+    const sent = Number.isFinite(beat)
+      ? link.writeAudio(samples, Number(args?.channels) || 2, Number(args?.sampleRate) || 48000, beat)
+      : link.writeAudio(samples, Number(args?.channels) || 2, Number(args?.sampleRate) || 48000);
+    return { ok: true, sent: !!sent };
+  }));
+
   ipcMain.handle('ndi_available', () => {
     const a = loadNdiAddon();
     return {
