@@ -2,6 +2,21 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <!--
+      Content-Security-Policy. Script only from the app itself: no remote
+      script, no inline script. 'unsafe-eval' stays for now: MilkDrop
+      (butterchurn compiles each preset's equations with new Function) and
+      Hydra (regl generates its draw commands) run in this document; moving
+      them into ghost-page frames is the follow-up that removes it.
+      'wasm-unsafe-eval' is WebAssembly only (video loops, offline render).
+      Sketch pages play from ghost-page:// (electron/sketch-pages.cjs) with no
+      policy but their own. Plain ws: because the phone's browser loads this
+      same page over the LAN and connects to the desktop's WebSocket port.
+      Loopback http covers the phone/remote server, MCP and the dev server.
+      Media and pictures may come from anywhere (they never run); fetch() only
+      reaches the services below.
+    -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: ghost-asset: file: https: http://localhost:* http://127.0.0.1:*; media-src 'self' data: blob: mediastream: ghost-asset: file: https: http://localhost:* http://127.0.0.1:*; font-src 'self' data:; connect-src 'self' data: blob: ghost-asset: ghost-js: ws: http://localhost:* http://127.0.0.1:* https://api.anthropic.com https://generativelanguage.googleapis.com https://agents.lumalabs.ai https://api.lumalabs.ai https://ghostarcade.live https://www.ghostarcade.live https://api.github.com https://lrclib.net https://storage.googleapis.com; worker-src 'self' blob:; frame-src 'self' blob: ghost-page:; child-src 'self' blob: ghost-page:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -118,11 +133,5 @@
 
     <div id="app"></div>
     <script type="module" src="/src/main.ts"></script>
-    <script>
-      // Register service worker for PWA installability (mobile only)
-      if ('serviceWorker' in navigator && window.location.hash.includes('mobile')) {
-        navigator.serviceWorker.register('./sw.js').catch(() => {});
-      }
-    </script>
   </body>
 </html>

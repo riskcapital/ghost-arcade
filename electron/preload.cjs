@@ -31,6 +31,10 @@ const ALLOWED_IPC_COMMANDS = new Set([
   // osrActive stayed false, the CPU send pump ran instead, and the
   // operator had no visible signal that zero-copy was off.
   'spout_osr_ready', 'spout_osr_resize',
+  // AI provider keys, kept by main in safeStorage (electron/ai-keys.cjs)
+  'ai_keys_get', 'ai_keys_set',
+  // Three.js / p5.js pages for the editor's sandboxed iframes
+  'sketch_page_put', 'sketch_page_drop',
   // Display/window
   'get_displays', 'get_output_display_info', 'set_interface_scale',
   // Stage Presenter: number the displays, and the speaker monitor

@@ -94,3 +94,25 @@ export async function decryptValue(value: string): Promise<string> {
 export function isEncrypted(value: string): boolean {
   return value.startsWith(ENC_PREFIX);
 }
+
+/** Whether the key material for the old localStorage encryption is still there. */
+export function hasKeyMaterial(): boolean {
+  try {
+    return localStorage.getItem(KEY_MATERIAL_STORAGE) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Drop the key material once the API keys live elsewhere (the desktop
+ * app's safeStorage vault): nothing encrypted with it is kept any more.
+ */
+export function forgetKeyMaterial(): void {
+  cachedKey = null;
+  try {
+    localStorage.removeItem(KEY_MATERIAL_STORAGE);
+  } catch {
+    /* storage unavailable: nothing to drop */
+  }
+}

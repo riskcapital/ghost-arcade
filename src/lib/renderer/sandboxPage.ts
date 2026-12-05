@@ -17,6 +17,7 @@
  * the app's own files.
  */
 import { bytesToBase64 } from '../p5sketch/files';
+import { invoke, isDesktopApp } from '../bridge';
 
 /** The bundled libraries a page may ask for, as text. Empty when unavailable. */
 export interface PageLibraries {
@@ -131,11 +132,11 @@ export function pageRuntimeScript(options: PageRuntimeOptions): string {
     // keeps the first one that is the author's.
     'var list=window.__ghostSketchErrors=[];',
     'function stackLines(err,first){var out=[];if(first>0)out.push(first);var st=err&&typeof err.stack==="string"?err.stack:"";'
-      + 'var re=/blob:[^\\s)]*?:(\\d+):\\d+/g,m;while((m=re.exec(st))&&out.length<10){var n=+m[1];if(out.indexOf(n)<0)out.push(n);}return out;}',
+      + 'var re=/(?:blob|ghost-page):[^\\s)]*?:(\\d+):\\d+/g,m;while((m=re.exec(st))&&out.length<10){var n=+m[1];if(out.indexOf(n)<0)out.push(n);}return out;}',
     'function report(m,lines){var line=lines.length?lines[0]:null;'
       + 'for(var i=0;i<list.length;i++){if(list[i].message===m&&list[i].line===line){list[i].count++;post({type:"error",message:m,line:line,lines:lines});return;}}'
       + 'if(list.length<12){list.push({message:m,line:line,count:1});post({type:"error",message:m,line:line,lines:lines});}}',
-    'addEventListener("error",function(e){var inPage=typeof e.filename==="string"&&e.filename.indexOf("blob:")===0;'
+    'addEventListener("error",function(e){var inPage=typeof e.filename==="string"&&/^(?:blob|ghost-page):/.test(e.filename);'
       + 'report(String(e.message||"Error"),stackLines(e.error,inPage?e.lineno:0));});',
     'addEventListener("unhandledrejection",function(e){var r=e.reason;'
       + 'report("Uncaught (in promise) "+(r&&typeof r==="object"&&"message" in r?String(r.name||"Error")+": "+String(r.message):String(r)),stackLines(r,0));});',
@@ -231,4 +232,49 @@ export function newNonce(): string {
     ? Array.from(crypto.getRandomValues(new Uint32Array(2)), (n) => n.toString(36)).join('')
     : Math.random().toString(36).slice(2);
   return `${serial.toString(36)}-${random}`;
+}
+
+/** A page's address for a sandboxed frame, and how to let it go. */
+export interface PageAddress {
+  url: string;
+  release: () => void;
+}
+
+interface PageHost {
+  invoke: (command: string, args?: Record<string, unknown>) => Promise<unknown>;
+}
+
+function pageHost(): PageHost | null {
+  return isDesktopApp ? { invoke } : null;
+}
+
+/**
+ * Where a frame loads a page from. In the app the page is served at a
+ * `ghost-page://` address of its own: a `blob:` document would take on the
+ * editor's Content-Security-Policy, which allows no inline script, so no
+ * sketch would run. Served from its own scheme, the page has no policy but
+ * its own, exactly as before. Elsewhere (tests, a browser) a blob does.
+ */
+export async function pageAddress(html: string): Promise<PageAddress> {
+  const host = pageHost();
+  if (host) {
+    try {
+      const id = await host.invoke('sketch_page_put', { html });
+      if (typeof id === 'string' && /^[a-z0-9]+$/.test(id)) {
+        let released = false;
+        return {
+          url: `ghost-page://page/${id}/index.html`,
+          release: () => {
+            if (released) return;
+            released = true;
+            void host.invoke('sketch_page_drop', { id }).catch(() => {});
+          },
+        };
+      }
+    } catch {
+      // An app without the page host: fall through to a blob.
+    }
+  }
+  const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+  return { url, release: () => URL.revokeObjectURL(url) };
 }

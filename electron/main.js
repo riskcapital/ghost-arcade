@@ -71,6 +71,7 @@ const require = createRequire(import.meta.url);
 const { createNativeMidiHost } = require('./native-midi.cjs');
 const { parseOSCPacket, encodeOSCMessage } = require('./osc-parser.cjs');
 const abletonBridge = require('./ableton-bridge.cjs');
+const { createSketchPages, SKETCH_PAGE_SCHEME } = require('./sketch-pages.cjs');
 const { randomUUID } = require('crypto');
 
 // Development runs can use a throwaway profile, so a test boot never shares
@@ -132,6 +133,27 @@ ipcMain.on('show_startup_session', (event) => {
   try { event.returnValue = installMode.sessionInfo(showStartup.get()); } catch { event.returnValue = null; }
 });
 ipcMain.handle('show_startup_get', () => showStartup.get());
+
+// Sketch pages for the editor's sandboxed iframes (see sketch-pages.cjs).
+// A window's pages go when it does.
+const sketchPages = createSketchPages();
+const sketchPageOwners = new Set();
+ipcMain.handle('sketch_page_put', (event, args) => {
+  const sender = event.sender;
+  const owner = sender.id;
+  if (!sketchPageOwners.has(owner)) {
+    sketchPageOwners.add(owner);
+    sender.once('destroyed', () => {
+      sketchPageOwners.delete(owner);
+      sketchPages.dropOwner(owner);
+    });
+  }
+  return sketchPages.put(args?.html, owner);
+});
+ipcMain.handle('sketch_page_drop', (event, args) => {
+  if (typeof args?.id === 'string') sketchPages.drop(args.id, event.sender.id);
+  return true;
+});
 ipcMain.handle('show_startup_set', (_, patch) => showStartup.set(patch));
 
 // Add-on licences (electron/addons/entitlement.cjs). The editor reads the
@@ -239,6 +261,13 @@ const { createWavStreamStore } = require('./wav-stream-store.cjs');
 const { createUserLoopsStore } = require('./user-loops-store.cjs');
 const { createPjlinkCredentials } = require('./pjlink-credentials.cjs');
 const pjlinkCredentials = createPjlinkCredentials({ safeStorage, dir: app.getPath('userData') });
+
+// AI provider keys, encrypted with safeStorage (see ai-keys.cjs). The
+// renderer migrates its old localStorage copies here once, then drops them.
+const { createAiKeyStore } = require('./ai-keys.cjs');
+const aiKeyStore = createAiKeyStore({ safeStorage, dir: app.getPath('userData') });
+ipcMain.handle('ai_keys_get', () => aiKeyStore.get());
+ipcMain.handle('ai_keys_set', (_event, patch) => aiKeyStore.set(patch));
 // The disk paths the renderer may write, copy to, or read back through
 // ghost-asset:// (see electron/path-grants.cjs).
 const mediaLocate = require('./media-locate.cjs');
@@ -681,6 +710,17 @@ protocol.registerSchemesAsPrivileged([
       stream: true,
       corsEnabled: true,
       bypassCSP: true,
+    },
+  },
+  {
+    // Three.js / p5.js pages the editor plays in sandboxed iframes
+    // (electron/sketch-pages.cjs). Not bypassCSP: a page has no policy but
+    // its own, and the editor's policy names this scheme in frame-src.
+    scheme: 'ghost-page',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
     },
   },
   {
@@ -4921,6 +4961,7 @@ function openPreviewMonitor(display, layout) {
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
+      sandbox: true,
       nodeIntegration: false,
       backgroundThrottling: false,
     },
@@ -6096,6 +6137,7 @@ function createSpoutOsrWindow(width, height) {
       webPreferences: {
         preload: path.join(__dirname, 'preload.cjs'),
         contextIsolation: true,
+        sandbox: true,
         nodeIntegration: false,
         backgroundThrottling: false,
         offscreen: {
@@ -7012,6 +7054,7 @@ function createAtlasOsrWindow(width, height) {
       webPreferences: {
         preload: path.join(__dirname, 'preload.cjs'),
         contextIsolation: true,
+        sandbox: true,
         nodeIntegration: false,
         backgroundThrottling: false,
         offscreen: {
@@ -9346,6 +9389,7 @@ function registerIpcHandlers() {
       webPreferences: {
         preload: path.join(__dirname, 'preload.cjs'),
         contextIsolation: true,
+        sandbox: true,
         nodeIntegration: false,
         // The native host page draws nothing; only the fallback renders.
         webgl: !useNative,
@@ -11575,6 +11619,7 @@ function createMainWindow() {
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
+      sandbox: true,
       nodeIntegration: false,
       webgl: true,
       zoomFactor: 1.0,
@@ -11816,6 +11861,7 @@ function createMainWindow() {
         webPreferences: {
           preload: path.join(__dirname, 'preload.cjs'),
           contextIsolation: true,
+          sandbox: true,
           nodeIntegration: false,
           webgl: true,
           backgroundThrottling: false,
@@ -12151,6 +12197,7 @@ function createStage3DWindow(targetDisplayId = null, explicit = false) {
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
+      sandbox: true,
       nodeIntegration: false,
       webgl: true,
       backgroundThrottling: false,
@@ -12247,6 +12294,7 @@ function createProjectionSimWindow(targetDisplayId = null, explicit = false) {
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
+      sandbox: true,
       nodeIntegration: false,
       webgl: true,
       backgroundThrottling: false,
@@ -12441,6 +12489,7 @@ function createOutputWindow(width, height, x, y, fullscreen = false, displayId =
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
+      sandbox: true,
       nodeIntegration: false,
       webgl: true,
       backgroundThrottling: false,
@@ -12669,6 +12718,8 @@ app.whenReady().then(async () => {
       headers,
     });
   };
+
+  protocol.handle(SKETCH_PAGE_SCHEME, (request) => sketchPages.respond(request.url));
 
   protocol.handle('ghost-asset', async (request) => {
     try {

@@ -32,6 +32,13 @@ silenceThreeSerializationNoise();
 // Install global error handlers
 initErrorReporter();
 
+// Register the service worker for PWA installability (the phone's browser
+// only). Was an inline script in index.html; the Content-Security-Policy
+// there allows none.
+if ('serviceWorker' in navigator && window.location.hash.includes('mobile')) {
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+}
+
 // Check URL mode parameter
 const urlParams = new URLSearchParams(window.location.search);
 const mode = urlParams.get('mode');
