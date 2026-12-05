@@ -72,7 +72,7 @@ export const STATE_JS = `(() => {
     tracks: sh.layerTracks.length,
     playing: !!sh.isPlaying,
     lines: (sh.lines ?? []).length,
-    outputOpen: !!document.querySelector('button.output-btn[title="Close Output Window"]'),
+    outputOpen: (() => { let v = false; window.__ghostArcade?.settings?.subscribe((s) => { v = !!s.output?.outputWindowOpen; })(); return v; })(),
     studioOpen: !!document.querySelector('[aria-label="Close Interactive Studio"]'),
     modal: S.modalOpen(),
   };
@@ -843,15 +843,14 @@ def('live', 'live.keepPlaying', 0, 60, async (ctx) => {
  *  clips (H.264 and HAP) with a column playing, then the Timeline playing. */
 async function liveSetSetup(ctx) {
   const done = [];
-  // The Output Window first: its toolbar button is under the deck once that is open.
-  // A just-started app can miss the first click while the core is still
-  // coming up: one more try before calling it a failure.
-  const isOpen = `!!document.querySelector('button.output-btn[title="Close Output Window"]')`;
-  for (let attempt = 0; attempt < 2 && !(await ctx.waitFor(isOpen, 100)); attempt++) {
-    if (!(await ctx.clickExpr(`document.querySelector('button.output-btn[title="Open Output Window"]')`))) break;
-    await ctx.waitFor(isOpen, 30000);
-  }
-  ctx.assert(await ctx.waitFor(isOpen, 100), 'the Output Window did not open');
+  // The Output Window first. The toolbar's Output Window button is gone
+  // (Screens / Go Live); the app still opens the window on the guided tour's
+  // event.
+  await ctx.page(`window.dispatchEvent(new Event('ga-open-output-window'));`);
+  // The core presents the output itself (no page of its own): the setting
+  // the editor flips once it is open is the signal.
+  const isOpen = `(() => { let v = false; window.__ghostArcade.settings.subscribe((s) => { v = !!s.output?.outputWindowOpen; })(); return v; })()`;
+  ctx.assert(await ctx.waitFor(isOpen, 30000), 'the Output Window did not open');
   ctx.rehide();
   done.push('Output Window');
   // One mapped layer with a shader, as a set's stage would have.
@@ -889,7 +888,7 @@ async function liveSetSetup(ctx) {
   await ctx.page(`G.vjClipLauncher.setCrossfaderEnabled(true); G.vjClipLauncher.triggerColumn(0);`);
   await ctx.showStep({ do: 'show.play', from: 0 });
   await sleep(2000);
-  const st = await ctx.page(`return { playing: S.show().isPlaying, output: !!document.querySelector('button.output-btn[title="Close Output Window"]') };`);
+  const st = await ctx.page(`return { playing: S.show().isPlaying, output: (() => { let v = false; G.settings.subscribe((s) => { v = !!s.output?.outputWindowOpen; })(); return v; })() };`);
   ctx.assert(st.playing, 'the Timeline is not playing');
   ctx.note(`set up: ${done.join(', ')}; Timeline playing; Output Window ${st.output ? 'open' : 'closed'}`);
 }
