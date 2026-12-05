@@ -61,6 +61,57 @@ export const WALLED_PAGE_CSP = [
   "form-action 'none'",
 ].join('; ');
 
+// Plugin watchdog. A plugin that takes longer than slowFrameMs per frame on
+// average for slowSeconds seconds in a row is too slow; one that sends no
+// report for stallMs is stuck; one whose process stays above cpuPercent of a
+// core for cpuSeconds is hogging the machine. Each is paused.
+export const PLUGIN_WATCHDOG = Object.freeze({
+  tickMs: 1000,
+  graceMs: 3000,
+  slowFrameMs: 45,
+  slowSeconds: 5,
+  stallMs: 4000,
+  cpuPercent: 95,
+  cpuSeconds: 8,
+});
+
+/**
+ * Take a plugin page's once-a-second report (frames drawn, time spent in
+ * frame()) into its watch record. A whole second without one frame drawn
+ * counts as slow too, unless the plugin is paused.
+ */
+export function notePluginReport(watch, report, paused, now) {
+  const frames = Math.max(0, Number(report?.frames) || 0);
+  const busyMs = Math.max(0, Number(report?.busyMs) || 0);
+  watch.lastReportAt = now;
+  watch.frames = frames;
+  watch.avgFrameMs = frames > 0 ? busyMs / frames : 0;
+  const slow = frames === 0 ? !paused : busyMs / frames > PLUGIN_WATCHDOG.slowFrameMs;
+  watch.slowSeconds = slow ? watch.slowSeconds + 1 : 0;
+}
+
+/**
+ * One watchdog tick for one plugin: the reason to pause it
+ * ('not-responding', 'too-slow', 'too-much-cpu') or null. Only a plugin that
+ * is loaded, painting and on the live clock is judged: a paused page
+ * throttles its own frames, and a render steps them. `cpuOf()` is asked only
+ * when the frame checks pass.
+ */
+export function judgePlugin(entry, now, cpuOf) {
+  const w = PLUGIN_WATCHDOG;
+  const watch = entry.watch;
+  if (entry.stalled || !entry.loaded || entry.paused || entry.manual || now - entry.loadedAt < w.graceMs) {
+    watch.lastReportAt = Math.max(watch.lastReportAt, now - w.tickMs);
+    return null;
+  }
+  if (now - watch.lastReportAt > w.stallMs) return 'not-responding';
+  if (watch.slowSeconds >= w.slowSeconds) return 'too-slow';
+  const usage = cpuOf();
+  watch.cpu = usage;
+  watch.hotSeconds = usage >= w.cpuPercent ? watch.hotSeconds + 1 : 0;
+  return watch.hotSeconds >= w.cpuSeconds ? 'too-much-cpu' : null;
+}
+
 /** The declared capabilities, cleaned: only known ones, each once. */
 export function cleanCapabilities(list) {
   return Array.isArray(list) ? [...new Set(list.filter((c) => PLUGIN_CAPABILITIES.includes(c)))] : [];

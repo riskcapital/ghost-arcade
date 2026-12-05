@@ -33,7 +33,7 @@ import path from 'node:path';
 import { FAILURE_LIMIT, paintFrame, sharedFrameCommand, submitRejectedFrame } from './js-source-frames.js';
 import { buildHostHtml, buildHostPage, hostLineToPageLine, renderClockScript, uncaughtErrorMessage, wantsLiveClock, wantsTransparentBackground } from './js-source-page.js';
 import {
-  buildPluginPage, buildPluginRuntime, cleanCapabilities, PLUGIN_CODE_PATH, PLUGIN_CSP, PLUGIN_RUNTIME_PATH, RENDER_CLOCK_PATH, WALLED_PAGE_CSP,
+  buildPluginPage, buildPluginRuntime, cleanCapabilities, judgePlugin, notePluginReport, PLUGIN_CODE_PATH, PLUGIN_WATCHDOG, PLUGIN_CSP, PLUGIN_RUNTIME_PATH, RENDER_CLOCK_PATH, WALLED_PAGE_CSP,
 } from './js-plugin-page.js';
 
 export const JS_SOURCE_SCHEME = 'ghost-js';
@@ -41,17 +41,6 @@ export const JS_SOURCE_SCHEME = 'ghost-js';
 const PARTITION = 'ghost-js-sources';
 const WALLED_PARTITION = 'ghost-js-walled';
 const PLUGIN_MAX_BYTES = 256 * 1024;
-// Plugin watchdog. A plugin that takes longer than SLOW_FRAME_MS per frame
-// on average for SLOW_SECONDS seconds in a row is too slow; one that sends no
-// report for STALL_MS is stuck; one whose process stays above CPU_PERCENT of a
-// core for CPU_SECONDS is hogging the machine. Each is paused.
-const WATCHDOG_TICK_MS = 1000;
-const WATCHDOG_GRACE_MS = 3000;
-const SLOW_FRAME_MS = 45;
-const SLOW_SECONDS = 5;
-const STALL_MS = 4000;
-const CPU_PERCENT = 95;
-const CPU_SECONDS = 8;
 // Schemes a walled page may load from: its own origin and what it makes itself.
 const LOCAL_SCHEMES = new Set([`${'ghost-js'}:`, 'blob:', 'data:', 'devtools:']);
 const MAX_BLOCKED_LOGGED = 20;
@@ -927,7 +916,7 @@ export function createJsSourceHost({ broker, libDir, threeDir, preloadPath, isPa
 
   function armWatchdog() {
     if (watchdogTimer) return;
-    watchdogTimer = setInterval(watchdogTick, WATCHDOG_TICK_MS);
+    watchdogTimer = setInterval(watchdogTick, PLUGIN_WATCHDOG.tickMs);
     watchdogTimer.unref?.();
   }
 
@@ -951,27 +940,13 @@ export function createJsSourceHost({ broker, libDir, threeDir, preloadPath, isPa
     const now = Date.now();
     let cpu = null;
     for (const entry of plugins) {
-      // Only a plugin that is loaded, painting and on the live clock is judged:
-      // a paused page throttles its own frames, and a render steps them.
-      if (entry.stalled || !entry.loaded || entry.paused || entry.manual || now - entry.loadedAt < WATCHDOG_GRACE_MS) {
-        entry.watch.lastReportAt = Math.max(entry.watch.lastReportAt, now - WATCHDOG_TICK_MS);
-        continue;
-      }
-      if (now - entry.watch.lastReportAt > STALL_MS) {
-        pausePlugin(entry, 'not-responding');
-        continue;
-      }
-      if (entry.watch.slowSeconds >= SLOW_SECONDS) {
-        pausePlugin(entry, 'too-slow');
-        continue;
-      }
-      if (!cpu) cpu = cpuByPid();
-      let pid = 0;
-      try { pid = entry.window.webContents.getOSProcessId(); } catch { pid = 0; }
-      const usage = cpu.get(pid) ?? 0;
-      entry.watch.cpu = usage;
-      entry.watch.hotSeconds = usage >= CPU_PERCENT ? entry.watch.hotSeconds + 1 : 0;
-      if (entry.watch.hotSeconds >= CPU_SECONDS) pausePlugin(entry, 'too-much-cpu');
+      const reason = judgePlugin(entry, now, () => {
+        if (!cpu) cpu = cpuByPid();
+        let pid = 0;
+        try { pid = entry.window.webContents.getOSProcessId(); } catch { pid = 0; }
+        return cpu.get(pid) ?? 0;
+      });
+      if (reason) pausePlugin(entry, reason);
     }
   }
 
@@ -979,14 +954,7 @@ export function createJsSourceHost({ broker, libDir, threeDir, preloadPath, isPa
   function noteReport(sender, report) {
     for (const entry of hosts.values()) {
       if (!entry.plugin || entry.window.isDestroyed() || entry.window.webContents !== sender) continue;
-      const frames = Math.max(0, Number(report?.frames) || 0);
-      const busyMs = Math.max(0, Number(report?.busyMs) || 0);
-      entry.watch.lastReportAt = Date.now();
-      entry.watch.frames = frames;
-      entry.watch.avgFrameMs = frames > 0 ? busyMs / frames : 0;
-      // A whole second without one frame drawn counts as slow too.
-      const slow = frames === 0 ? !entry.paused : busyMs / frames > SLOW_FRAME_MS;
-      entry.watch.slowSeconds = slow ? entry.watch.slowSeconds + 1 : 0;
+      notePluginReport(entry.watch, report, entry.paused, Date.now());
       return;
     }
   }
