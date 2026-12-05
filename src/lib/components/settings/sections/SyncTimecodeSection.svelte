@@ -11,11 +11,45 @@
   import TimecodeSettings from '../../show/TimecodeSettings.svelte';
   import AbletonLinkMonitor from '../../AbletonLinkMonitor.svelte';
   import { abletonLink } from '../../../sync/abletonLink';
+  import { linkAudio } from '../../../sync/linkAudio';
+  import { channelLabel } from '../../../sync/linkAudioCore';
+  import { runCalibrationPass, suggestTrim, type PassResult } from '../../../sync/linkCalibration';
   import { midiStore } from '../../../midi/midiStore';
   import { midiManager } from '../../../midi/midiManager';
 
   const midiDevices = $derived($midiStore.devices.filter((d: { state?: string }) => d.state === 'connected'));
   const connectedOutputs = $derived($midiStore.outputDevices.filter((d) => d.state === 'connected'));
+
+  // Calibrate against Live: two passes through the same input, then a trim to apply.
+  let calibrating = $state<'ga' | 'live' | null>(null);
+  let gaPass = $state<PassResult | null>(null);
+  let livePass = $state<PassResult | null>(null);
+  let calibrationNote = $state('');
+  const suggested = $derived(gaPass && livePass ? suggestTrim($abletonLink.offsetMs, gaPass, livePass, $abletonLink.tempo) : null);
+
+  async function measure(kind: 'ga' | 'live') {
+    calibrating = kind;
+    calibrationNote = kind === 'ga' ? 'Listening to Ghost Arcade’s clicks…' : 'Listening to Live’s metronome…';
+    try {
+      const result = await runCalibrationPass(kind);
+      if (kind === 'ga') gaPass = result;
+      else livePass = result;
+      calibrationNote = result
+        ? `${kind === 'ga' ? 'Ghost Arcade' : 'Live'}: ${result.offsetMs.toFixed(1)} ms from the beat (${result.count} clicks, ±${result.spreadMs.toFixed(1)} ms)`
+        : 'Not enough steady clicks heard. Turn it up or move the mic closer, and try again.';
+    } catch (err) {
+      calibrationNote = err instanceof Error ? err.message : String(err);
+    } finally {
+      calibrating = null;
+    }
+  }
+
+  function applyTrim() {
+    if (suggested === null) return;
+    abletonLink.setOffsetMs(suggested);
+    calibrationNote = `Trim set to ${suggested} ms. Measure Ghost Arcade again to check.`;
+    gaPass = null;
+  }
 </script>
 
 <SettingsCard title="Show timecode" anchor="timecode"
@@ -50,11 +84,48 @@
       <input id="link-trim" type="number" class="text-input small-input" min="-100" max="100" step="1" value={$abletonLink.offsetMs}
         onchange={(e) => { const el = e.currentTarget; el.value = String(abletonLink.setOffsetMs(Number(el.value))); }} />
     </SettingsRow>
+    <SettingsRow title="Calibrate against Live" sub anchor="link-calibrate"
+      hintText="Measures the trim instead of setting it by ear. Put a mic near the speakers (or use a loopback input that hears both apps). First let Ghost Arcade click, then start Live's metronome with Link on and measure Live.">
+      <div class="calibrate">
+        <button class="secondary-btn" disabled={calibrating !== null} onclick={() => measure('ga')}>{calibrating === 'ga' ? 'Measuring…' : gaPass ? '1. Ghost Arcade ✓' : '1. Ghost Arcade'}</button>
+        <button class="secondary-btn" disabled={calibrating !== null || $abletonLink.peers < 1} onclick={() => measure('live')}>{calibrating === 'live' ? 'Measuring…' : livePass ? '2. Live ✓' : '2. Live'}</button>
+        {#if suggested !== null}
+          <button class="secondary-btn" onclick={applyTrim}>Set trim to {suggested} ms</button>
+        {/if}
+      </div>
+      {#if calibrationNote}<p class="calibrate-note">{calibrationNote}</p>{/if}
+    </SettingsRow>
     <SettingsRow title="Audio Lab Start/Stop Sync" sub anchor="link-start-stop"
       hintText="Starting your other Link app starts Audio Lab on the same bar, and stopping it stops Audio Lab. Audio Lab's Play and Stop start and stop the session too.">
       <SettingsToggle ariaLabel="Audio Lab Start/Stop Sync" checked={$abletonLink.startStopSync}
         onchange={(on) => abletonLink.setStartStopSync(on)} />
     </SettingsRow>
+    <SettingsRow title="Link Audio" sub anchor="link-audio"
+      hintText="Audio shared in the Link session by Live and other Link Audio apps, heard here with no loopback driver.">
+      <SettingsToggle ariaLabel="Link Audio" checked={$linkAudio.enabled}
+        onchange={(on) => (on ? linkAudio.enable() : linkAudio.disable())} />
+    </SettingsRow>
+    {#if $linkAudio.enabled}
+      <SettingsRow title="Channels" sub
+        hintText={$linkAudio.channels.length ? 'Listen to one to check it arrives. The meter shows its level.' : 'No channels yet. Share a track’s audio over Link Audio in Live, or in another Link Audio app.'}>
+        <div class="link-channels">
+          {#each $linkAudio.channels as channel (channel.id)}
+            <div class="link-channel">
+              <span class="link-channel-name" translate="no">{channelLabel(channel)}</span>
+              {#if $linkAudio.listening === channel.id}
+                <span class="link-meter"><span style="transform: scaleX({$linkAudio.level})"></span></span>
+                <button class="secondary-btn" onclick={() => linkAudio.stopListening()}>Stop</button>
+              {:else}
+                <button class="secondary-btn" onclick={() => linkAudio.listen(channel.id)}>Listen</button>
+              {/if}
+            </div>
+          {/each}
+        </div>
+      </SettingsRow>
+    {/if}
+    {#if $linkAudio.error}
+      <SettingsRow sub hintText="Link Audio: {$linkAudio.error}" />
+    {/if}
   {/if}
   {#if $abletonLink.error}
     <SettingsRow sub hintText="Link unavailable: {$abletonLink.error}" />
@@ -105,3 +176,13 @@
     {/if}
   {/if}
 </SettingsCard>
+
+<style>
+  .calibrate { display: flex; gap: 6px; flex-wrap: wrap; }
+  .calibrate-note { margin: 6px 0 0; font-size: 11px; color: var(--ga-ink-2, #8a909b); }
+  .link-channels { display: flex; flex-direction: column; gap: 4px; min-width: 260px; }
+  .link-channel { display: flex; align-items: center; gap: 8px; }
+  .link-channel-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .link-meter { width: 80px; height: 6px; background: rgba(255, 255, 255, 0.08); border-radius: 3px; overflow: hidden; }
+  .link-meter span { display: block; height: 100%; background: var(--ga-selection-line, #7aa7ff); transform-origin: left center; }
+</style>

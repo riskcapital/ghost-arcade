@@ -27,8 +27,8 @@ const py = python();
 
 interface RunResult { protocol: number; calls: unknown[][]; cues: [string, number][]; replies: Record<string, unknown>[]; song_time: number }
 
-function run(scriptPath: string, requests: unknown[], live10 = false, opts: { stopped?: boolean; cues?: [string, number][] } = {}): RunResult {
-  const args = [harness, scriptPath, JSON.stringify(requests), ...(live10 ? ['--live10'] : []), ...(opts.stopped ? ['--stopped'] : []), ...(opts.cues ? ['--cues', JSON.stringify(opts.cues)] : [])];
+function run(scriptPath: string, requests: unknown[], live10 = false, opts: { stopped?: boolean; cues?: [string, number][]; live11?: boolean } = {}): RunResult {
+  const args = [harness, scriptPath, JSON.stringify(requests), ...(live10 ? ['--live10'] : []), ...(opts.stopped ? ['--stopped'] : []), ...(opts.live11 ? ['--live11'] : []), ...(opts.cues ? ['--cues', JSON.stringify(opts.cues)] : [])];
   const out = execFileSync(py!, args, { encoding: 'utf8' });
   return JSON.parse(out);
 }
@@ -59,7 +59,7 @@ const requests = [
 describe.skipIf(!py)('the Live script and Timeline launches', () => {
   it('protocol 5: a launch quantise per fire, a jump to the block position once playing, unquantised stops', () => {
     const { protocol, calls } = run(script, requests);
-    expect(protocol).toBe(7);
+    expect(protocol).toBe(8);
     expect(calls).toEqual([
       ['fire', 0, 1, [], {}, 4],
       ['fire', 1, 2, [], { launch_quantization: 7 }, 4],
@@ -106,7 +106,7 @@ describe.skipIf(!py)('the Live script and Timeline launches', () => {
       { t: 'jump', time: 12 },
       { t: 'set_locators', id: 3, items: [{ name: 'Intro', beat: 0 }, { name: 'Drop', beat: 32 }, { name: 'Build', beat: 16 }, { name: 'Mine', beat: 8 }] },
     ], false, { stopped: true, cues: [['Drop', 64], ['Mine', 8]] });
-    expect(r.protocol).toBe(7);
+    expect(r.protocol).toBe(8);
     expect(r.cues).toEqual([['Intro', 0], ['Mine', 8], ['Build', 16], ['Drop', 32]]);
     expect(r.replies).toEqual([{ t: 'locators_done', id: 3, added: 2, moved: 1, kept: 1, errors: [] }]);
     expect(r.song_time).toBe(12);
@@ -159,7 +159,7 @@ describe.skipIf(!py)('the Live script and Timeline launches', () => {
       { t: 'play_track', i: 0, input: 'Ghost Arcade', prev: 2, prev_armed: true },
       { t: 'play_track', i: 2, input: 'Ghost Arcade', prev: 2, prev_armed: false },
     ]);
-    expect(r.protocol).toBe(7);
+    expect(r.protocol).toBe(8);
     const calls = r.calls.filter((c) => ['arm', 'monitor', 'input', 'select', 'error'].includes(String(c[0])));
     expect(calls).toEqual([
       ['input', 2, 'IAC Driver (Bus 1)'], ['arm', 2, true], ['monitor', 2, 1], ['select', 2],
@@ -180,5 +180,91 @@ describe.skipIf(!py)('the Live script and Timeline launches', () => {
     if (!old) return;
     const r = run(old, [{ t: 'play_track', i: 2, input: 'Ghost Arcade' }]);
     expect(r.calls.filter((c) => c[0] === 'arm' || c[0] === 'error')).toEqual([]);
+  });
+
+  it('protocol 8: scan_loopers finds the Loopers on tracks, in racks and on returns, with their parameters', () => {
+    const r = run(script, [{ t: 'scan_loopers' }]);
+    expect(r.protocol).toBe(8);
+    const loopers = r.replies.filter((m) => m.t === 'loopers');
+    expect(loopers).toHaveLength(1);
+    expect(loopers[0]).toMatchObject({ o: 0, count: 3 });
+    const items = loopers[0].items as { p: string; tn: string; live12: boolean; params: unknown[][] }[];
+    expect(items.map((x) => [x.p, x.tn, x.live12])).toEqual([
+      ['t0/d0/c1/d0', 'Track 0', true],
+      ['t1/d0', 'Track 1', true],
+      ['r0/d0', 'A-Return', true],
+    ]);
+    expect(items[1].params[1]).toEqual(['State', 0, 0, 3, ['Stop', 'Record', 'Play', 'Overdub']]);
+    expect(items[1].params[2]).toEqual(['Speed', 0, -36, 36]);
+  });
+
+  it('protocol 8: looper_cmd presses the Live 12 Looper\'s own buttons, by path, in racks too', () => {
+    const r = run(script, [
+      { t: 'scan_loopers' },
+      { t: 'looper_cmd', p: 't1/d0', cmd: 'record' },
+      { t: 'looper_cmd', p: 't0/d0/c1/d0', cmd: 'double' },
+      { t: 'looper_cmd', p: 'r0/d0', cmd: 'clear' },
+      { t: 'looper_cmd', p: 't2/d0', cmd: 'play' },
+      { t: 'looper_cmd', p: 't1/d0', cmd: 'explode' },
+    ]);
+    expect(r.calls.filter((c) => c[0] === 'looper')).toEqual([
+      ['looper', 'track1', 'record'], ['looper', 'rack', 'double_length'], ['looper', 'return', 'clear'],
+    ]);
+    expect(r.replies.filter((m) => m.t === 'looper_done')).toEqual([
+      { t: 'looper_done', p: 't1/d0', cmd: 'record', ok: true, via: 'device', error: null },
+      { t: 'looper_done', p: 't0/d0/c1/d0', cmd: 'double', ok: true, via: 'device', error: null },
+      { t: 'looper_done', p: 'r0/d0', cmd: 'clear', ok: true, via: 'device', error: null },
+      { t: 'looper_done', p: 't2/d0', cmd: 'play', ok: false, via: null, error: 'no Looper there' },
+      { t: 'looper_done', p: 't1/d0', cmd: 'explode', ok: false, via: null, error: 'unknown command' },
+    ]);
+  });
+
+  it('protocol 8: before Live 12 a Looper is driven by its State and Reverse parameters, and changes come back', () => {
+    const r = run(script, [
+      { t: 'scan_loopers' },
+      { t: 'looper_cmd', p: 't1/d0', cmd: 'overdub' },
+      { t: 'looper_cmd', p: 't1/d0', cmd: 'reverse' },
+      { t: 'looper_cmd', p: 't1/d0', cmd: 'clear' },
+    ], false, { live11: true });
+    expect(r.calls.filter((c) => c[0] === 'param')).toEqual([
+      ['param', 'track1', 'State', 3],
+      ['param', 'track1', 'Reverse', 1],
+    ]);
+    expect(r.replies.filter((m) => m.t === 'looper_done').map((m) => [m.cmd, m.ok, m.via, m.error])).toEqual([
+      ['overdub', true, 'state', null], ['reverse', true, 'param', null], ['clear', false, null, 'needs Live 12'],
+    ]);
+    // Every change to a scanned Looper's parameters is reported (raw values).
+    expect(r.replies.filter((m) => m.t === 'lp')).toEqual([
+      { t: 'lp', p: 't1/d0', k: 1, v: 3 },
+      { t: 'lp', p: 't1/d0', k: 3, v: 1 },
+    ]);
+    expect((r.replies.find((m) => m.t === 'loopers')!.items as { live12: boolean }[])[0].live12).toBe(false);
+  });
+
+  it('protocol 8: set_param moves a parameter by path or by track and device, normalised or raw, clamped and stepped', () => {
+    const r = run(script, [
+      { t: 'set_param', p: 't1/d0', k: 4, v: 0.25 },
+      { t: 'set_param', p: 't1/d0', name: 'speed', raw: 12 },
+      { t: 'set_param', i: 1, j: 0, k: 2, raw: 99 },
+      { t: 'set_param', p: 't0/d0', k: 0, v: 0.5 },
+      { t: 'set_param', p: 't0/d0', k: 7, v: 0.5 },
+      { t: 'set_param', p: 'r0/d0', k: 1, raw: 1.6 },
+    ]);
+    expect(r.calls.filter((c) => c[0] === 'param')).toEqual([
+      ['param', 'track1', 'Feedback', 0.25],
+      ['param', 'track1', 'Speed', 12],
+      ['param', 'track1', 'Speed', 36],
+      ['param', 'rack', 'Macro 1', 63.5],
+      ['param', 'return', 'State', 2],
+    ]);
+    expect(r.replies.filter((m) => m.t === 'error')).toEqual([{ t: 'error', what: 'set_param', detail: 'no such parameter' }]);
+  });
+
+  it('an older script ignores the Looper requests', () => {
+    const old = oldScript();
+    if (!old) return;
+    const r = run(old, [{ t: 'scan_loopers' }, { t: 'looper_cmd', p: 't1/d0', cmd: 'record' }, { t: 'set_param', p: 't1/d0', k: 4, v: 0.5 }]);
+    expect(r.replies).toEqual([]);
+    expect(r.calls.filter((c) => c[0] === 'looper' || c[0] === 'param' || c[0] === 'error')).toEqual([]);
   });
 });

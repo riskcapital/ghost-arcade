@@ -217,6 +217,11 @@ const ALLOWED_IPC_COMMANDS = new Set([
   'native_midi_status', 'native_midi_start', 'native_midi_ports', 'native_midi_send',
   // Start/stop sync: Ghost Arcade's Play and Stop start and stop the session.
   'link_set_playing', 'link_set_playing_at_beat', 'link_request_beat_at_start',
+  // Link Audio: audio channels shared in the Link session (Live 12.1+).
+  'link_audio_enable', 'link_audio_channels', 'link_audio_subscribe', 'link_audio_unsubscribe',
+  'link_audio_read', 'link_audio_publish', 'link_audio_unpublish', 'link_audio_write',
+  // A first free loop sets the session's tempo and bar line (nothing playing).
+  'link_take_tempo_at',
   // Window controls for the frameless editor. The transparent BrowserWindow
   // that the native preview underlay requires has no OS title bar on
   // Windows/Linux, so the toolbar drives min/maximize/close over IPC.

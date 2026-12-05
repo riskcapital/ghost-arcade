@@ -14,6 +14,14 @@
 # Protocol 6 adds, for the Timeline: set_locators (create or move
 # arrangement locators by name, never deleting one) and a launch quantise
 # per scene launch (fire_scene with "q"). Older scripts ignore both.
+#
+# Protocol 7 adds play_track (a MIDI track made ready for Audio Lab's
+# keyboard). Protocol 8 adds Live's Looper devices: scan_loopers finds every
+# Looper on tracks, return tracks and the master, inside racks too, and
+# reports its parameters and every change to them; looper_cmd presses its
+# buttons (record, play, overdub, stop, clear, undo, half and double length
+# and speed, reverse); set_param moves any device parameter. "devices" also
+# reports each device's class name.
 
 import errno
 import json
@@ -29,7 +37,7 @@ except ImportError:
 
 APP_ADDRESS = ("127.0.0.1", 11050)
 SCRIPT_ADDRESS = ("127.0.0.1", 11051)
-PROTOCOL = 7
+PROTOCOL = 8
 NAME_LIMIT = 64
 # update_display runs roughly ten times a second.
 HEARTBEAT_TICKS = 10
@@ -49,6 +57,21 @@ NOTE_LIMIT = 512
 CHUNK_BYTES = 8000
 # Windows reports an earlier send to a closed port as a reset on recvfrom.
 RESET_ERRORS = (errno.ECONNRESET, 10054)
+# Live's Looper: its class name, and its State parameter's values.
+LOOPER_CLASS = "Looper"
+LOOPER_STATES = {"stop": 0, "record": 1, "play": 2, "overdub": 3}
+# Looper buttons Live 12 can press itself (LooperDevice functions). On an
+# older Live, record/play/overdub/stop move the State parameter instead and
+# reverse flips the Reverse parameter; the others need Live 12.
+LOOPER_METHODS = {
+    "record": "record", "play": "play", "overdub": "overdub", "stop": "stop",
+    "clear": "clear", "undo": "undo",
+    "half": "half_length", "double": "double_length",
+    "half_length": "half_length", "double_length": "double_length",
+    "half_speed": "half_speed", "double_speed": "double_speed",
+}
+# Racks nest; a Looper deeper than this is not looked for.
+RACK_DEPTH = 4
 
 
 def _name(value):
@@ -132,6 +155,12 @@ class GhostArcade(ControlSurface):
         # Clips fired from a Timeline block part way through: jumped to
         # their place once Live has started them.
         self._pending_jumps = []
+        # Live's Loopers (protocol 8): reported once the app asks, then kept
+        # up to date. path -> device, and the listeners on them.
+        self._loopers_wanted = False
+        self._loopers_dirty = False
+        self._loopers = {}
+        self._looper_listeners = []
         self._song = Live.Application.get_application().get_document()
         self._open_socket()
         self._song.add_tracks_listener(self._structure_changed)
@@ -150,6 +179,7 @@ class GhostArcade(ControlSurface):
         self._send({"t": "bye"})
         self._remove_listeners()
         self._remove_watchers()
+        self._remove_listeners(self._looper_listeners)
         self._forget_notes()
         for remove, callback in (
             (self._song.remove_tracks_listener, self._structure_changed),
@@ -178,6 +208,11 @@ class GhostArcade(ControlSurface):
             self._add_listeners()
             self._apply_watch()
             self._send_structure(force=True)
+            if self._loopers_wanted:
+                self._loopers_dirty = True
+        if self._loopers_dirty:
+            self._loopers_dirty = False
+            self._send_loopers()
         self._ticks += 1
         if self._song.is_playing:
             # The song position, so jumps and loop wraps reach Ghost
@@ -308,6 +343,17 @@ class GhostArcade(ControlSurface):
             self._play_track(message)
         elif kind == "devices":
             self._send_devices(int(message.get("i", -2)))
+        elif kind == "scan_loopers":
+            self._loopers_wanted = message.get("on", True) is not False
+            if self._loopers_wanted:
+                self._send_loopers()
+            else:
+                self._remove_listeners(self._looper_listeners)
+                self._loopers = {}
+        elif kind == "looper_cmd":
+            self._looper_cmd(message)
+        elif kind == "set_param":
+            self._set_param(message)
         elif kind == "watch":
             self._watch = {
                 "params": [list(p) for p in message.get("params", []) if len(p) == 3],
@@ -701,9 +747,202 @@ class GhostArcade(ControlSurface):
         for device in track.devices:
             devices.append({
                 "n": _name(device.name),
+                "cls": _name(getattr(device, "class_name", "")),
                 "p": [[_name(parameter.name), _normalized(parameter)] for parameter in device.parameters],
             })
         self._send({"t": "devices", "i": index, "devices": devices})
+
+    # Loopers (protocol 8)
+
+    def _track_at(self, kind, index):
+        """A track by kind ("t" track, "r" return, "m" master) and index."""
+        song = self._song
+        if kind == "m":
+            return song.master_track
+        items = song.tracks if kind == "t" else getattr(song, "return_tracks", [])
+        return items[index] if 0 <= index < len(items) else None
+
+    def _resolve(self, path):
+        """The device a path names: "t3/d1" is the second device on the
+        fourth track, "r0/d0/c1/d2" the third device in the second chain of
+        a rack on the first return track, "m/d0" the master's first. None
+        when the path no longer leads to a device."""
+        try:
+            parts = str(path).split("/")
+            head = parts[0]
+            kind = head[:1]
+            if kind not in ("t", "r", "m"):
+                return None
+            holder = self._track_at(kind, int(head[1:]) if kind != "m" else 0)
+            device = None
+            for part in parts[1:]:
+                if holder is None:
+                    return None
+                letter, index = part[:1], int(part[1:])
+                if letter == "d":
+                    devices = holder.devices
+                    if not 0 <= index < len(devices):
+                        return None
+                    device = devices[index]
+                    holder = None
+                    pending = device
+                elif letter == "c":
+                    chains = getattr(pending, "chains", None) if device is not None else None
+                    if not chains or not 0 <= index < len(chains):
+                        return None
+                    holder = chains[index]
+                    device = None
+                else:
+                    return None
+            return device
+        except (TypeError, ValueError, IndexError, AttributeError):
+            return None
+
+    def _find_loopers(self):
+        """Every Looper in the set: [(path, device, track)]."""
+        found = []
+
+        def walk(devices, prefix, track, depth):
+            for j, device in enumerate(devices):
+                path = "%s/d%d" % (prefix, j)
+                if getattr(device, "class_name", "") == LOOPER_CLASS:
+                    found.append((path, device, track))
+                if depth < RACK_DEPTH and getattr(device, "can_have_chains", False):
+                    try:
+                        chains = device.chains
+                    except Exception:
+                        chains = []
+                    for c, chain in enumerate(chains):
+                        walk(chain.devices, "%s/c%d" % (path, c), track, depth + 1)
+
+        song = self._song
+        for i, track in enumerate(song.tracks):
+            walk(track.devices, "t%d" % i, track, 0)
+        for i, track in enumerate(getattr(song, "return_tracks", [])):
+            walk(track.devices, "r%d" % i, track, 0)
+        walk(song.master_track.devices if hasattr(song.master_track, "devices") else [], "m", song.master_track, 0)
+        return found
+
+    def _looper_state(self, path, device, track):
+        parameters = []
+        for parameter in device.parameters:
+            entry = [_name(parameter.name), parameter.value, parameter.min, parameter.max]
+            if getattr(parameter, "is_quantized", False):
+                try:
+                    entry.append([_name(str(item)) for item in parameter.value_items])
+                except Exception:
+                    entry.append([])
+            parameters.append(entry)
+        return {"p": path, "n": _name(device.name), "tn": _name(getattr(track, "name", "")),
+                "tc": getattr(track, "color", 0), "live12": hasattr(device, "record"), "params": parameters}
+
+    def _send_loopers(self):
+        """Report every Looper and follow its parameters, its track's and
+        its rack's devices (a Looper added or removed rescans)."""
+        self._remove_listeners(self._looper_listeners)
+        self._loopers = {}
+        items = []
+        for path, device, track in self._find_loopers():
+            self._loopers[path] = device
+            items.append(self._looper_state(path, device, track))
+            for k, parameter in enumerate(device.parameters):
+                try:
+                    self._listen(parameter, "value", self._make_looper_callback(path, k, parameter), self._looper_listeners)
+                except Exception:
+                    pass
+        song = self._song
+        for holder in list(song.tracks) + list(getattr(song, "return_tracks", [])):
+            try:
+                self._listen(holder, "devices", self._loopers_changed, self._looper_listeners)
+            except Exception:
+                pass
+        parts = list(_chunks(items))
+        offset = 0
+        for number, part in enumerate(parts):
+            self._send({"t": "loopers", "o": offset, "count": len(items), "items": part})
+            offset += len(part)
+
+    def _loopers_changed(self):
+        self._loopers_dirty = True
+
+    def _make_looper_callback(self, path, k, parameter):
+        def callback():
+            self._send({"t": "lp", "p": path, "k": k, "v": parameter.value})
+        return callback
+
+    def _parameter(self, device, message):
+        """A device parameter by index `k`, or by name `name`."""
+        parameters = device.parameters
+        if message.get("name") is not None:
+            wanted = str(message["name"]).lower()
+            for parameter in parameters:
+                if parameter.name.lower() == wanted:
+                    return parameter
+            return None
+        k = int(message.get("k", -1))
+        return parameters[k] if 0 <= k < len(parameters) else None
+
+    def _set_param(self, message):
+        """Move a device parameter: `v` normalised 0..1, or `raw` in its own
+        range. The device by `p` (a path), or `i` (track, -1 master) and `j`."""
+        if message.get("p") is not None:
+            device = self._resolve(message["p"])
+        else:
+            track = self._track(int(message.get("i", -2)))
+            j = int(message.get("j", -1))
+            device = track.devices[j] if track is not None and 0 <= j < len(track.devices) else None
+        parameter = self._parameter(device, message) if device is not None else None
+        if parameter is None:
+            self._send({"t": "error", "what": "set_param", "detail": "no such parameter"})
+            return
+        try:
+            if message.get("raw") is not None:
+                value = float(message["raw"])
+            else:
+                value = parameter.min + max(0.0, min(1.0, float(message.get("v", 0)))) * (parameter.max - parameter.min)
+            value = max(parameter.min, min(parameter.max, value))
+            if getattr(parameter, "is_quantized", False):
+                value = round(value)
+            parameter.value = value
+        except Exception as error:
+            self._send({"t": "error", "what": "set_param", "detail": str(error)})
+
+    def _looper_cmd(self, message):
+        """Press a Looper button. Live 12 presses it itself; an older Live
+        moves the State parameter (record, play, overdub, stop) or flips
+        Reverse, and reports the rest as needing Live 12."""
+        path = message.get("p")
+        command = str(message.get("cmd", ""))
+        device = self._loopers.get(path) or self._resolve(path)
+        result = {"t": "looper_done", "p": path, "cmd": command, "ok": False, "via": None, "error": None}
+        if device is None or getattr(device, "class_name", "") != LOOPER_CLASS:
+            result["error"] = "no Looper there"
+            self._send(result)
+            return
+        method = LOOPER_METHODS.get(command)
+        try:
+            if method is not None and callable(getattr(device, method, None)):
+                getattr(device, method)()
+                result.update(ok=True, via="device")
+            elif command in LOOPER_STATES:
+                state = self._parameter(device, {"name": "State"})
+                if state is None:
+                    raise ValueError("no State parameter")
+                state.value = LOOPER_STATES[command]
+                result.update(ok=True, via="state")
+            elif command == "reverse":
+                reverse = self._parameter(device, {"name": "Reverse"})
+                if reverse is None:
+                    raise ValueError("no Reverse parameter")
+                reverse.value = reverse.min if reverse.value > reverse.min else reverse.max
+                result.update(ok=True, via="param")
+            elif method is not None:
+                result["error"] = "needs Live 12"
+            else:
+                result["error"] = "unknown command"
+        except Exception as error:
+            result["error"] = str(error)
+        self._send(result)
 
     # Launch events
 

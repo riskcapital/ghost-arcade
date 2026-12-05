@@ -2,11 +2,14 @@
   /**
    * Signals — continuous values from Live driving Ghost Arcade controls:
    * any device knob or rack macro, a track's level, how far a clip is
-   * through its loop, or the colour of whatever launched last.
+   * through its loop, the colour of whatever launched last, or what one of
+   * Live's Loopers is doing.
    */
+  import { onDestroy } from 'svelte';
   import { abletonBridge, abletonSignalLevels, type AbletonBridgeState } from '../../ableton/abletonBridge';
   import { liveColor } from '../../ableton/abletonLinks';
   import type { SignalLink, SignalSource, SignalTarget } from '../../ableton/abletonScore';
+  import { LIVE_LOOPER_PROTOCOL, pairFor } from '../../ableton/abletonLooper';
   import { macros } from '../../stores/macros';
 
   export let bridge: AbletonBridgeState;
@@ -19,6 +22,7 @@
     { kind: 'level', label: 'Track level', hint: 'How loud a track is' },
     { kind: 'phrase', label: 'Loop progress', hint: 'Rises across the playing clip' },
     { kind: 'color', label: 'Launch color', hint: 'Hue of what launched last' },
+    { kind: 'looper', label: 'Looper', hint: "What a Live Looper is doing: stopped, playing, overdubbing or recording" },
   ];
 
   let adding = false;
@@ -27,6 +31,8 @@
   let device = 0;
   let param = 0;
   let target: SignalTarget | null = null;
+  /** The Live Looper picked for a looper signal. */
+  let looperPath = '';
 
   $: tracks = [...bridge.tracks.map((t, i) => ({ index: i, name: t.name || `Track ${i + 1}`, color: t.color })),
     ...(kind === 'param' || kind === 'level' ? [{ index: -1, name: 'Master', color: 0x888780 }] : []),
@@ -37,6 +43,10 @@
   $: if (param === 0 && params[0]?.name === 'Device On' && params.length > 1) param = 1;
   $: macroTargets = $macros.macros.map((m, i) => ({ path: `vj:macro:${i + 1}:value`, label: `Macro · ${m.name}`, min: 0, max: 1 }));
   $: if (adding && kind === 'param' && bridge.connected && !bridge.devices[track]) abletonBridge.requestDevices(track);
+  // Live reports its Loopers only while something wants them.
+  $: abletonBridge.watchLoopers(adding && kind === 'looper');
+  $: if (kind === 'looper' && !bridge.loopers.some(l => l.path === looperPath)) looperPath = bridge.loopers[0]?.path ?? '';
+  onDestroy(() => abletonBridge.watchLoopers(false));
 
   function startAdding(k: Kind) {
     kind = k;
@@ -53,7 +63,11 @@
   }
 
   // Takes everything it reads so the form re-checks as devices load.
-  function sourceFor(state: AbletonBridgeState, k: Kind, t: number, list: typeof devices, d: number, p: number): SignalSource | null {
+  function sourceFor(state: AbletonBridgeState, k: Kind, t: number, list: typeof devices, d: number, p: number, path: string): SignalSource | null {
+    if (k === 'looper') {
+      const pair = pairFor(state.loopers, 0, path);
+      return pair ? { kind: 'looper', track: pair.ordinal, trackName: pair.liveTrack, loopKind: pair.kind } : null;
+    }
     const name = trackName(state, k, t);
     if (k === 'param') {
       const dev = list?.[d];
@@ -63,7 +77,7 @@
     }
     return { kind: k, track: t, trackName: name } as SignalSource;
   }
-  $: pending = sourceFor(bridge, kind, track, devices, device, param);
+  $: pending = sourceFor(bridge, kind, track, devices, device, param, looperPath);
 
   async function pick() {
     const picked = await pickTarget();
@@ -83,10 +97,12 @@
       case 'level': return { title: 'Level', sub: name };
       case 'phrase': return { title: 'Loop progress', sub: name };
       case 'color': return { title: 'Launch color', sub: name };
+      case 'looper': return { title: source.track ? `Looper ${source.track + 1}` : 'Looper', sub: source.trackName || (source.loopKind === 'm' ? 'Master' : 'Track') };
     }
   }
 
   function trackColor(state: AbletonBridgeState, source: SignalSource) {
+    if (source.kind === 'looper') return liveColor(state.loopers.find(l => l.trackName === source.trackName)?.trackColor ?? 0x888780);
     return liveColor(source.track >= 0 ? state.tracks[source.track]?.color ?? 0x888780 : 0x888780);
   }
 
@@ -106,12 +122,23 @@
 
   {#if adding}
     <div class="form">
+      {#if kind === 'looper'}
+        <label>
+          <span>Looper</span>
+          <select bind:value={looperPath} disabled={!bridge.loopers.length}>
+            {#if bridge.connected && bridge.protocol < LIVE_LOOPER_PROTOCOL}<option value="">Update the Live script</option>
+            {:else if !bridge.loopers.length}<option value="">No Loopers in the set</option>{/if}
+            {#each bridge.loopers as l (l.path)}<option value={l.path} translate="no">{l.trackName || 'Master'} · {l.name}</option>{/each}
+          </select>
+        </label>
+      {:else}
       <label>
         <span>{kind === 'color' ? 'From' : 'Track'}</span>
         <select bind:value={track} onchange={() => { device = 0; param = 0; }}>
           {#each tracks as t (t.index)}<option value={t.index} translate="no">{t.name}</option>{/each}
         </select>
       </label>
+      {/if}
       {#if kind === 'param'}
         <label>
           <span>Device</span>

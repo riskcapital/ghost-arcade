@@ -5,6 +5,10 @@
 #
 # --live10: a Live whose fire() and stop_all_clips() take no arguments.
 # --stopped: Live's transport is stopped (locators can only be set then).
+# --live11: Loopers without Live 12's LooperDevice functions (record(),
+# clear() ...), so the script falls back to their parameters.
+# The set has three Loopers: on track 1, inside a rack's second chain on
+# track 0 ("t0/d0/c1/d0"), and on return track 0 ("r0/d0").
 # --cues: the set's arrangement locators to start with. The result also
 # lists the locators at the end ("cues") and every reply the script sent
 # that isn't a heartbeat or the set ("replies").
@@ -24,6 +28,7 @@ calls = []
 replies = []
 LIVE10 = "--live10" in sys.argv[3:]
 STOPPED = "--stopped" in sys.argv[3:]
+LIVE11 = "--live11" in sys.argv[3:]
 CUES = []
 if "--cues" in sys.argv[3:]:
     CUES = json.loads(sys.argv[sys.argv.index("--cues") + 1])
@@ -59,6 +64,70 @@ class FakeClip(Listeners):
         record("jump", self.track, self.slot, beats, song.clip_trigger_quantization)
 
 
+class FakeParam(Listeners):
+    def __init__(self, owner, name, low, high, value, items=None):
+        self.owner, self.name, self.min, self.max = owner, name, float(low), float(high)
+        self._value = float(value)
+        self.is_quantized = items is not None
+        self.value_items = items or []
+        self._listeners = []
+
+    def add_value_listener(self, callback):
+        self._listeners.append(callback)
+
+    def remove_value_listener(self, callback):
+        self._listeners.remove(callback)
+
+    @property
+    def value(self):
+        return self._value
+
+    @value.setter
+    def value(self, value):
+        record("param", self.owner, self.name, value)
+        self._value = float(value)
+        for callback in list(self._listeners):
+            callback()
+
+
+class FakeLooper(Listeners):
+    class_name = "Looper"
+    can_have_chains = False
+
+    def __init__(self, label):
+        self.label = label
+        self.name = "Looper"
+        self.parameters = [
+            FakeParam(label, "Device On", 0, 1, 1, ["Off", "On"]),
+            FakeParam(label, "State", 0, 3, 0, ["Stop", "Record", "Play", "Overdub"]),
+            FakeParam(label, "Speed", -36, 36, 0),
+            FakeParam(label, "Reverse", 0, 1, 0, ["Off", "On"]),
+            FakeParam(label, "Feedback", 0, 1, 1),
+        ]
+
+    def __getattr__(self, name):
+        if name in ("record", "play", "overdub", "stop", "clear", "undo", "half_length", "double_length", "half_speed", "double_speed"):
+            if LIVE11:
+                raise AttributeError(name)
+            return lambda: record("looper", self.label, name)
+        return Listeners.__getattr__(self, name)
+
+
+class FakeChain(Listeners):
+    def __init__(self, devices):
+        self.devices = devices
+
+
+class FakeRack(Listeners):
+    class_name = "AudioEffectGroupDevice"
+    can_have_chains = True
+
+    def __init__(self):
+        self.name = "Rack"
+        self.parameters = [FakeParam("rack", "Macro 1", 0, 127, 0)]
+        self.chains = [FakeChain([]), FakeChain([FakeLooper("rack")])]
+
+
 class FakeSlot(Listeners):
     def __init__(self, track, index):
         self.track, self.index = track, index
@@ -81,7 +150,7 @@ class FakeTrack(Listeners):
         self.clip_slots = [FakeSlot(index, s) for s in range(4)]
         self.playing_slot_index = -1
         self.fired_slot_index = -1
-        self.devices = []
+        self.devices = [FakeRack()] if index == 0 else [FakeLooper("track1")] if index == 1 else []
         self.mixer_device = types.SimpleNamespace(crossfade_assign=1)
         # Track 2 is a MIDI track, ready to be armed and routed.
         self.has_midi_input = index == 2
@@ -162,6 +231,8 @@ class FakeSong(Listeners):
     def __init__(self):
         self.tracks = [FakeTrack(i) for i in range(3)]
         self.scenes = [FakeScene(i) for i in range(4)]
+        self.return_tracks = [types.SimpleNamespace(name="A-Return", color=5, devices=[FakeLooper("return")],
+                                                    add_devices_listener=lambda cb: None, remove_devices_listener=lambda cb: None)]
         self.cue_points = [FakeCue(name, beat) for name, beat in CUES]
         self.tempo = 120.0
         self.signature_numerator = 4

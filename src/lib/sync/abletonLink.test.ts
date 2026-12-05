@@ -160,3 +160,57 @@ describe('Link start/stop', () => {
     vi.unstubAllGlobals();
   });
 });
+
+describe('a first free loop setting the session tempo', () => {
+  it('maps beats and times both ways from the last poll', async () => {
+    vi.useFakeTimers();
+    let now = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    vi.mocked(invoke).mockImplementation(async (command: string) => {
+      if (command === 'link_enable') return { ok: true } as any;
+      return { enabled: true, peers: 1, beat: 8, phase: 0, quantum: 4, tempo: 120, micros: 5_000_000 } as any;
+    });
+    await abletonLink.enable();
+    expect(abletonLink.beatAt(1500)).toBe(9);
+    expect(abletonLink.perfAtBeat(12)).toBe(3000);
+    expect(abletonLink.perfAtBeat(abletonLink.beatAt(1234)!)).toBeCloseTo(1234, 9);
+    now += 10;
+  });
+
+  it('only with the setting on and the session stopped; sends the tempo, the bar line on Link\'s clock and the start', async () => {
+    vi.useFakeTimers();
+    let now = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    let playing = false;
+    let tempo = 120;
+    vi.mocked(invoke).mockImplementation(async (command: string, args?: any) => {
+      if (command === 'link_take_tempo_at') tempo = args.bpm;
+      if (command === 'link_enable' || command === 'link_take_tempo_at') return { ok: true } as any;
+      return { enabled: true, peers: 1, beat: 8, phase: 0, quantum: 4, tempo, micros: 5_000_000, playing } as any;
+    });
+    await abletonLink.enable();
+    abletonLink.setFreeLoopSetsTempo(false);
+    expect(abletonLink.freeLoopMaySetTempo()).toBe(false);
+    expect(await abletonLink.takeTempoFromLoop(97.123, 1200)).toBe(false);
+    abletonLink.setFreeLoopSetsTempo(true);
+    abletonLink.setStartStopSync(true);
+    expect(abletonLink.freeLoopMaySetTempo()).toBe(true);
+    vi.mocked(invoke).mockClear();
+    expect(await abletonLink.takeTempoFromLoop(97.123, 1200)).toBe(true);
+    // Link's clock read at 1000 ms (the poll's midpoint) was 5 s: 1200 ms is 5.2 s.
+    expect(invoke).toHaveBeenCalledWith('link_take_tempo_at', { bpm: 97.12, atMicros: 5_200_000, beat: 0, quantum: 4, start: true });
+    // The session's new tempo comes in, and does not echo back out as a user edit.
+    await vi.advanceTimersByTimeAsync(0);
+    expect(audioStore.setManualBPM).toHaveBeenLastCalledWith(97.12);
+    expect(invoke).not.toHaveBeenCalledWith('link_set_tempo', expect.anything());
+    expect(get(abletonLink).freeLoopSetsTempo).toBe(true);
+    // The session playing: refused.
+    playing = true;
+    await vi.advanceTimersByTimeAsync(250);
+    expect(abletonLink.freeLoopMaySetTempo()).toBe(false);
+    expect(await abletonLink.takeTempoFromLoop(100, 1500)).toBe(false);
+    abletonLink.setFreeLoopSetsTempo(false);
+    abletonLink.setStartStopSync(false);
+    now += 10;
+  });
+});

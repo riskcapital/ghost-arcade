@@ -11,6 +11,15 @@
  * Whether a note goes out (and whether it sounds here) is decided at its
  * note-on and kept until its note-off, so changing a setting while a key is
  * held never leaves a note stuck on either side.
+ *
+ * Beyond the keyboard: `midiTargets` sends notes, controllers and program
+ * changes to any number of outputs at once, each an `ExternalMidiTarget`
+ * (an output by name, a channel, an optional bank and program, a
+ * transpose), so a loop, a step sequence or a pad can play a hardware synth,
+ * a plug-in in Live or anything else on its own port and channel.
+ * `sendMidiNote` and `sendMidiCC` are the one-shot forms, for mapping a
+ * Ghost Arcade button or pedal to anything in Live that MIDI-learns (Live's
+ * Looper included, without the control script).
  */
 
 import { get, writable } from 'svelte/store';
@@ -217,6 +226,155 @@ export class MidiNoteRouter {
   }
 }
 
+// ── Any output, any channel ─────────────────────────────────────────────
+
+/** Where a voice beyond the keyboard plays: an output, a channel, and what to set up there. */
+export interface ExternalMidiTarget {
+  /** Output port name ('' = the first "Ghost Arcade" port, else the first output). */
+  output: string;
+  /** MIDI channel 1-16. */
+  channel: number;
+  /** Program change 0-127 sent before the first note on this output and channel, or null for none. */
+  program: number | null;
+  /** Bank select (CC 0 and CC 32) sent before the program, or null for none. */
+  bankMsb: number | null;
+  bankLsb: number | null;
+  /** Semitones added to every note (-48..48). */
+  transpose: number;
+}
+
+export const DEFAULT_TARGET: ExternalMidiTarget = { output: '', channel: 1, program: null, bankMsb: null, bankLsb: null, transpose: 0 };
+
+const optional7 = (v: unknown): number | null => {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) ? Math.max(0, Math.min(127, n)) : null;
+};
+
+export function normalizeTarget(raw: unknown): ExternalMidiTarget {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Partial<Record<keyof ExternalMidiTarget, unknown>>;
+  const channel = Math.round(Number(r.channel));
+  const transpose = Math.round(Number(r.transpose));
+  return {
+    output: typeof r.output === 'string' ? r.output : '',
+    channel: Number.isFinite(channel) ? Math.max(1, Math.min(16, channel)) : 1,
+    program: optional7(r.program),
+    bankMsb: optional7(r.bankMsb),
+    bankLsb: optional7(r.bankLsb),
+    transpose: Number.isFinite(transpose) ? Math.max(-48, Math.min(48, transpose)) : 0,
+  };
+}
+
+/** The status nibble's channel for a target. */
+const channelOf = (target: ExternalMidiTarget) => (target.channel - 1) & 0x0f;
+
+/**
+ * Notes, controllers and program changes to any number of outputs. A note
+ * is held under a key the caller chooses (a loop voice, a pad), so its
+ * note-off goes where its note-on went, with the same transpose, even when
+ * the target changed in between. Ports are looked up by name on each send,
+ * so replugging a device keeps working.
+ */
+export class MidiTargetRouter {
+  /** Held notes: key → where the note-on went. */
+  private held = new Map<string, { port: MidiSendPort; status: number; note: number }>();
+  /** The bank and program last set per output and channel ("port name:channel"). */
+  private programs = new Map<string, string>();
+
+  constructor(private resolve: (output: string) => MidiSendPort | null) {}
+
+  /** Bank select and program change for a target, once per output and channel until they change. */
+  prepare(target: ExternalMidiTarget): MidiSendPort | null {
+    const port = this.resolve(target.output);
+    if (!port || target.program === null) return port;
+    const ch = channelOf(target);
+    const slot = `${port.name ?? target.output}:${ch}`;
+    const wanted = `${target.bankMsb}:${target.bankLsb}:${target.program}`;
+    if (this.programs.get(slot) === wanted) return port;
+    this.programs.set(slot, wanted);
+    if (target.bankMsb !== null) this.write(port, [0xb0 | ch, 0, target.bankMsb]);
+    if (target.bankLsb !== null) this.write(port, [0xb0 | ch, 32, target.bankLsb]);
+    this.write(port, [0xc0 | ch, target.program]);
+    return port;
+  }
+
+  /** Start a note (velocity 0..1) held under `key`; a note already held there is let go first. Returns whether it went out. */
+  noteOn(key: string, target: ExternalMidiTarget, note: number, velocity: number): boolean {
+    this.noteOff(key);
+    const pitch = Math.round(note) + target.transpose;
+    if (pitch < 0 || pitch > 127) return false;
+    const port = this.prepare(target);
+    if (!port) return false;
+    const status = 0x90 | channelOf(target);
+    this.write(port, [status, pitch, Math.max(1, clamp7(velocity * 127))]);
+    this.held.set(key, { port, status, note: pitch });
+    return true;
+  }
+
+  noteOff(key: string): void {
+    const on = this.held.get(key);
+    if (!on) return;
+    this.held.delete(key);
+    this.write(on.port, [0x80 | (on.status & 0x0f), on.note, 0]);
+  }
+
+  /** A note that lets itself go after `ms` (a drum hit, a one-shot). */
+  hit(target: ExternalMidiTarget, note: number, velocity: number, ms = DRUM_GATE_MS): boolean {
+    const key = `hit:${target.output}:${target.channel}:${note}:${Math.random()}`;
+    if (!this.noteOn(key, target, note, velocity)) return false;
+    setTimeout(() => this.noteOff(key), Math.max(1, ms));
+    return true;
+  }
+
+  /** A controller change; `value` 0..1 (or a whole 0-127 with `raw`). */
+  cc(target: ExternalMidiTarget, controller: number, value: number, raw = false): boolean {
+    const port = this.resolve(target.output);
+    if (!port) return false;
+    this.write(port, [0xb0 | channelOf(target), clamp7(controller), clamp7(raw ? value : value * 127)]);
+    return true;
+  }
+
+  /** Pitch bend, -1..1. */
+  bend(target: ExternalMidiTarget, value: number): boolean {
+    const port = this.resolve(target.output);
+    if (!port) return false;
+    const v = Math.max(0, Math.min(16383, Math.round((Math.max(-1, Math.min(1, value)) + 1) * 8192)));
+    this.write(port, [0xe0 | channelOf(target), v & 0x7f, (v >> 7) & 0x7f]);
+    return true;
+  }
+
+  /** Keys of the notes held now (for tests and the UI). */
+  get heldKeys(): string[] {
+    return [...this.held.keys()];
+  }
+
+  /** Let go every note held under keys starting with `prefix` (a whole loop track). */
+  releaseWhere(prefix: string): void {
+    for (const key of [...this.held.keys()]) if (key.startsWith(prefix)) this.noteOff(key);
+  }
+
+  /** Let every held note go, then all-notes-off on every channel used; programs are sent again next time. */
+  releaseAll(): void {
+    const used = new Map<MidiSendPort, Set<number>>();
+    for (const [key, on] of [...this.held]) {
+      this.noteOff(key);
+      const set = used.get(on.port) ?? new Set<number>();
+      set.add(on.status & 0x0f);
+      used.set(on.port, set);
+    }
+    for (const [port, channels] of used) for (const ch of channels) this.write(port, [0xb0 | ch, 123, 0]);
+    this.programs.clear();
+  }
+
+  private write(port: MidiSendPort, data: number[]): void {
+    try {
+      port.send(data);
+    } catch (err) {
+      console.warn('[Music] MIDI out failed:', err);
+    }
+  }
+}
+
 // ── The app's instance ──────────────────────────────────────────────────
 
 export const midiNoteOut = writable<MidiNoteOutSettings>(loadSettings());
@@ -229,6 +387,19 @@ export const noteRouter = new MidiNoteRouter();
 
 let access: MIDIAccess | null = null;
 let started = false;
+
+/** Notes, controllers and programs to any output (loops, pads, sequences, pedals). */
+export const midiTargets = new MidiTargetRouter((output) => pickOutput(outputsOf(access), output));
+
+/** One note to `output` on `channel`, let go after `ms`. False when there is no such output (or MIDI is not started). */
+export function sendMidiNote(output: string, channel: number, note: number, velocity = 1, ms = DRUM_GATE_MS): boolean {
+  return midiTargets.hit(normalizeTarget({ output, channel }), note, velocity, ms);
+}
+
+/** One controller change to `output` on `channel`, `value` 0..1. */
+export function sendMidiCC(output: string, channel: number, controller: number, value: number): boolean {
+  return midiTargets.cc(normalizeTarget({ output, channel }), controller, value);
+}
 
 export function setMidiNoteOut(patch: Partial<MidiNoteOutSettings>): void {
   midiNoteOut.update((s) => {
@@ -274,7 +445,10 @@ export async function startMidiNoteOut(request: () => Promise<MIDIAccess>): Prom
   apply();
   if (typeof window !== 'undefined') {
     // Nothing held at the output survives the window going away or losing focus mid-note.
-    window.addEventListener('pagehide', () => noteRouter.releaseAll());
+    window.addEventListener('pagehide', () => {
+      noteRouter.releaseAll();
+      midiTargets.releaseAll();
+    });
   }
 }
 
