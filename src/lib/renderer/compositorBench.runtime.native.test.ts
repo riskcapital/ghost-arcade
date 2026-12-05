@@ -759,7 +759,11 @@ async function readSettledView(rpc: ReturnType<typeof core>, view: string): Prom
 }
 
 async function renderViews(env: Env, scene: ViewScene, width: number, height: number, timed: boolean): Promise<ViewRun> {
-  const rpc = core({ ...env, ...(timed ? { GA_CORE_PASS_TIMING: '1', GA_CORE_MAX_FRAMES_IN_FLIGHT: '1' } : {}) });
+  // Comparisons keep every Screen in full detail: on a software adapter each
+  // frame is far over budget and the Screen governor holds full detail to the
+  // shared master after two frames, in whichever core trips first (a lighter
+  // picture without the slice-edge lines, read against a full-detail one).
+  const rpc = core({ ...env, ...(timed ? { GA_CORE_PASS_TIMING: '1', GA_CORE_MAX_FRAMES_IN_FLIGHT: '1' } : { GA_CORE_SCREEN_FULL_DETAIL: 'always' }) });
   try {
     const started = await rpc.send('start', { config: {
       backend: platform.rendererBackend, width, height, target_fps: 60, native_quality_policy: 'fixed',
