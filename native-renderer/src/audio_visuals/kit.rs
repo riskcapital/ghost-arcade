@@ -174,11 +174,11 @@ pub fn sampler_binding(binding: u32) -> NativeComputeGraphBindingSpec {
 }
 
 pub fn hdr_texture(id: String, width: u32, height: u32) -> NativeComputeGraphTextureSpec {
-    NativeComputeGraphTextureSpec { id, width, height, format: NativeGraphTextureFormat::Rgba16Float, mips: false }
+    NativeComputeGraphTextureSpec::new_2d(id, width, height, NativeGraphTextureFormat::Rgba16Float)
 }
 
 pub fn depth_texture(id: String, width: u32, height: u32) -> NativeComputeGraphTextureSpec {
-    NativeComputeGraphTextureSpec { id, width, height, format: NativeGraphTextureFormat::Depth32Float, mips: false }
+    NativeComputeGraphTextureSpec::new_2d(id, width, height, NativeGraphTextureFormat::Depth32Float)
 }
 
 /// An instanced draw into the scene, depth-tested (and written) against a

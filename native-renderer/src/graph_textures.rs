@@ -31,6 +31,24 @@ pub(crate) const BUDGET_BYTES: u64 = 768 * 1024 * 1024;
 /// its textures still there.
 pub(crate) const RELEASE_AFTER_MS: u64 = 2000;
 
+/// The shared DataTexture slot: Rgba32Float, one row per dataset, raw
+/// floats. Kept for the renderer's life (never freed as stale) so streamed
+/// data survives graph swaps.
+pub(crate) const DATA_TEXTURE_ID: &str = "__ga_data_texture";
+pub(crate) const DATA_TEXTURE_WIDTH: u32 = 1024;
+pub(crate) const DATA_TEXTURE_ROWS: u32 = 256;
+
+pub(crate) fn data_texture_spec() -> NativeComputeGraphTextureSpec {
+    let mut spec = NativeComputeGraphTextureSpec::new_2d(
+        DATA_TEXTURE_ID.to_string(),
+        DATA_TEXTURE_WIDTH,
+        DATA_TEXTURE_ROWS,
+        NativeGraphTextureFormat::Rgba32Float,
+    );
+    spec.storage = true;
+    spec
+}
+
 pub(crate) fn mip_levels(spec: &NativeComputeGraphTextureSpec) -> u32 {
     if spec.mips { graph_texture_mip_levels(spec.width, spec.height) } else { 1 }
 }
@@ -40,9 +58,61 @@ pub(crate) fn spec_bytes(spec: &NativeComputeGraphTextureSpec) -> u64 {
         .map(|level| {
             let w = (spec.width >> level).max(1) as u64;
             let h = (spec.height >> level).max(1) as u64;
-            w * h * spec.format.bytes_per_pixel()
+            w * h * spec.depth.max(1) as u64 * spec.format.bytes_per_pixel()
         })
         .sum()
+}
+
+/// The usages a graph texture is made with. Volumes are written from compute
+/// and sampled; 2D textures are drawn into, and storage ones written too.
+pub(crate) fn texture_usage(spec: &NativeComputeGraphTextureSpec) -> wgpu::TextureUsages {
+    let mut usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC;
+    if !spec.is_volume() {
+        usage |= wgpu::TextureUsages::RENDER_ATTACHMENT;
+    }
+    if spec.storage {
+        usage |= wgpu::TextureUsages::STORAGE_BINDING;
+    }
+    usage
+}
+
+/// Make a graph texture (no pool bookkeeping): the texture, a view of every
+/// mip level and a level-0 view. Refuses a storage format the device cannot
+/// write.
+pub(crate) fn create_texture(
+    device: &wgpu::Device,
+    spec: &NativeComputeGraphTextureSpec,
+) -> Result<(wgpu::Texture, wgpu::TextureView, wgpu::TextureView), String> {
+    if spec.storage
+        && !spec.format.storage_guaranteed()
+        && !device.features().contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES)
+    {
+        return Err(format!(
+            "graph texture `{}`: {:?} storage needs adapter-specific format features",
+            spec.id, spec.format
+        ));
+    }
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(&format!("Ghost Native Graph Texture {}", spec.id)),
+        size: wgpu::Extent3d {
+            width: spec.width,
+            height: spec.height,
+            depth_or_array_layers: spec.depth.max(1),
+        },
+        mip_level_count: mip_levels(spec),
+        sample_count: 1,
+        dimension: spec.dimension.texture_dimension(),
+        format: spec.format.texture_format(),
+        usage: texture_usage(spec),
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let target_view = texture.create_view(&wgpu::TextureViewDescriptor {
+        base_mip_level: 0,
+        mip_level_count: Some(1),
+        ..Default::default()
+    });
+    Ok((texture, view, target_view))
 }
 
 /// Whether `spec` fits the budget next to the textures that would stay (every
@@ -87,6 +157,30 @@ pub(crate) fn check_binding(
         return Err(BindingProblem::KindMismatch(format));
     }
     Ok(())
+}
+
+/// The binding a `graph-volume` / `graph-storage` binding becomes for the
+/// texture it names: its format and dimension decide the layout.
+pub(crate) fn resolve_texture_binding(
+    requested: crate::compute_graph::NativeComputeGraphBindingKind,
+    spec: &NativeComputeGraphTextureSpec,
+) -> Result<crate::compute_graph::NativeComputeGraphBindingKind, String> {
+    use crate::compute_graph::NativeComputeGraphBindingKind as Kind;
+    match requested {
+        Kind::GraphVolumeTexture { .. } => {
+            if !spec.is_volume() {
+                return Err(format!("texture `{}` is not a volume", spec.id));
+            }
+            Ok(Kind::GraphVolumeTexture { filterable: spec.format.filterable() })
+        }
+        Kind::GraphStorageTexture { .. } => {
+            if !spec.storage {
+                return Err(format!("texture `{}` was not declared with storage", spec.id));
+            }
+            Ok(Kind::GraphStorageTexture { format: spec.format, dimension: spec.dimension })
+        }
+        other => Ok(other),
+    }
 }
 
 /// How a render pass uses depth once its target and `depth_texture` are known.
@@ -334,6 +428,11 @@ impl GraphTexturePool {
         Some(texture)
     }
 
+    /// The raw texture (copies, readbacks).
+    pub(crate) fn texture(&self, id: &str) -> Option<&wgpu::Texture> {
+        self.get(id).map(|texture| &texture._texture)
+    }
+
     /// The texture's format and size, without marking it used.
     pub(crate) fn spec(&self, id: &str) -> Option<&NativeComputeGraphTextureSpec> {
         self.textures.get(id).map(|texture| &texture.spec)
@@ -355,21 +454,7 @@ impl GraphTexturePool {
         if !fits_budget(spec, self.textures.values().map(|texture| &texture.spec), BUDGET_BYTES) {
             return Err(format!("graph texture `{}` exceeds the graph texture budget", spec.id));
         }
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some(&format!("Ghost Native Graph Texture {}", spec.id)),
-            size: wgpu::Extent3d {
-                width: spec.width,
-                height: spec.height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: mip_levels(spec),
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: spec.format.texture_format(),
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        });
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let (texture, view, target_view) = create_texture(device, spec)?;
         let level_view = |level: u32| {
             texture.create_view(&wgpu::TextureViewDescriptor {
                 base_mip_level: level,
@@ -377,7 +462,6 @@ impl GraphTexturePool {
                 ..Default::default()
             })
         };
-        let target_view = level_view(0);
         let (mut mip_targets, mut mip_sources) = (Vec::new(), Vec::new());
         if spec.mips {
             let format = spec.format.texture_format();
@@ -405,6 +489,43 @@ impl GraphTexturePool {
                 _texture: texture,
                 last_used: Cell::new(self.now_ms()),
             },
+        );
+        Ok(())
+    }
+
+    /// The shared data texture, made on first use.
+    pub(crate) fn data_texture(&mut self, device: &wgpu::Device) -> Result<&GraphTexture, String> {
+        self.upsert(device, &data_texture_spec())?;
+        self.get(DATA_TEXTURE_ID).ok_or_else(|| "data texture missing".to_string())
+    }
+
+    /// Write `texels` (RGBA f32 each) into one row of the data texture,
+    /// starting at column 0. Longer rows are cut at the texture width.
+    pub(crate) fn write_data_row(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        row: u32,
+        texels: &[[f32; 4]],
+    ) -> Result<(), String> {
+        if row >= DATA_TEXTURE_ROWS {
+            return Err(format!("data texture row {row} is past {DATA_TEXTURE_ROWS}"));
+        }
+        let width = (texels.len() as u32).min(DATA_TEXTURE_WIDTH);
+        if width == 0 {
+            return Ok(());
+        }
+        let texture = self.data_texture(device)?;
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture._texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d { x: 0, y: row, z: 0 },
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(&texels[..width as usize]),
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 16), rows_per_image: Some(1) },
+            wgpu::Extent3d { width, height: 1, depth_or_array_layers: 1 },
         );
         Ok(())
     }
@@ -444,7 +565,10 @@ impl GraphTexturePool {
             return;
         }
         let stale = stale_ids(
-            self.textures.iter().map(|(id, texture)| (id, texture.last_used.get())),
+            self.textures
+                .iter()
+                .filter(|(id, _)| id.as_str() != DATA_TEXTURE_ID)
+                .map(|(id, texture)| (id, texture.last_used.get())),
             self.now_ms(),
             RELEASE_AFTER_MS,
         );
@@ -467,6 +591,25 @@ mod tests {
     use super::*;
     use crate::compute_graph::parse_compute_graph_texture;
     use serde_json::json;
+
+    #[test]
+    fn volumes_parse_and_count_every_slice() {
+        let volume = parse_compute_graph_texture(&json!({
+            "id": "fog", "width": 160, "height": 90, "depth": 64, "format": "rgba16float"
+        }))
+        .unwrap();
+        assert!(volume.is_volume() && volume.storage);
+        assert_eq!(spec_bytes(&volume), 160 * 90 * 64 * 8);
+        assert!(!texture_usage(&volume).contains(wgpu::TextureUsages::RENDER_ATTACHMENT));
+        let r16 = parse_compute_graph_texture(&json!({
+            "id": "density", "size": 128, "depth": 64, "format": "r16float"
+        }))
+        .unwrap();
+        assert_eq!(spec_bytes(&r16), 128 * 128 * 64 * 2);
+        assert!(parse_compute_graph_texture(&json!({ "id": "v", "depth": 8, "mips": true })).is_err());
+        let plain = parse_compute_graph_texture(&json!({ "id": "p", "size": 64 })).unwrap();
+        assert!(!plain.is_volume() && !plain.storage);
+    }
 
     fn spec(id: &str, size: u32, format: &str) -> NativeComputeGraphTextureSpec {
         parse_compute_graph_texture(&json!({ "id": id, "size": size, "format": format })).unwrap()

@@ -566,6 +566,51 @@ impl App {
                     source_slot: None,
                 })
             }
+            Some(NativeComputeGraphBindingKind::DataTexture) => {
+                let renderer = self
+                    .renderer
+                    .as_mut()
+                    .ok_or("the data texture requires a ready renderer")?;
+                renderer.native_graph_textures.data_texture(&renderer.device)?;
+                Ok(NativeComputeGraphBindingSpec {
+                    binding: binding_number,
+                    resource_id: graph_textures::DATA_TEXTURE_ID.to_string(),
+                    kind: NativeComputeGraphBindingKind::DataTexture,
+                    source_slot: None,
+                })
+            }
+            Some(
+                kind @ (NativeComputeGraphBindingKind::GraphVolumeTexture { .. }
+                | NativeComputeGraphBindingKind::GraphStorageTexture { .. }),
+            ) => {
+                let resource_id = string_at(binding, &["texture"])
+                    .or_else(|| string_at(binding, &["texture_id"]))
+                    .or_else(|| string_at(binding, &["resource"]))
+                    .ok_or_else(|| {
+                        format!(
+                            "compute_graph {context} `{shader_id}` binding {binding_number} graph texture requires `texture`"
+                        )
+                    })?;
+                let spec = self
+                    .renderer
+                    .as_ref()
+                    .and_then(|renderer| renderer.native_graph_textures.spec(&resource_id))
+                    .cloned()
+                    .ok_or_else(|| {
+                        format!(
+                            "compute_graph {context} `{shader_id}` binding {binding_number} references undeclared texture `{resource_id}`"
+                        )
+                    })?;
+                let kind = graph_textures::resolve_texture_binding(kind, &spec).map_err(|problem| {
+                    format!("compute_graph {context} `{shader_id}` binding {binding_number}: {problem}")
+                })?;
+                Ok(NativeComputeGraphBindingSpec {
+                    binding: binding_number,
+                    resource_id,
+                    kind,
+                    source_slot: None,
+                })
+            }
             Some(NativeComputeGraphBindingKind::SourceFrameSampler) => {
                 let resource_id = string_at(binding, &["resource"])
                     .or_else(|| string_at(binding, &["resource_id"]))
@@ -752,6 +797,16 @@ impl App {
         }
         bindings.sort_by_key(|binding| binding.binding);
         let dispatch = dispatch_from_value(pass);
+        let indirect = indirect_args_at(pass, &["dispatch_indirect_buffer", "indirect_buffer", "indirectBuffer"],
+            &["dispatch_indirect_offset", "indirect_offset", "indirectOffset"]);
+        if let Some(args) = indirect.as_ref() {
+            if !buffer_kinds.contains_key(&args.buffer_id) {
+                return Err(format!(
+                    "compute_graph pass `{shader_id}` indirect dispatch references missing buffer `{}`",
+                    args.buffer_id
+                ));
+            }
+        }
         let layout_sig = bindings
             .iter()
             .map(|binding| format!("{}:{}", binding.binding, binding.kind.signature()))
@@ -768,6 +823,7 @@ impl App {
             source: source.clone(),
             entry,
             dispatch,
+            indirect,
             bindings,
         })
     }
@@ -881,6 +937,24 @@ impl App {
             .unwrap_or(0.0)
             .round()
             .max(0.0) as u64;
+        let index_buffer = string_at(render, &["index_buffer"])
+            .or_else(|| string_at(render, &["indexBuffer"]))
+            .map(|buffer_id| NativeComputeGraphIndexBuffer {
+                buffer_id,
+                index_count: number_at(render, &["index_count"])
+                    .or_else(|| number_at(render, &["indexCount"]))
+                    .unwrap_or(vertex_count as f64)
+                    .round()
+                    .clamp(1.0, u32::MAX as f64) as u32,
+            });
+        if let Some(index) = index_buffer.as_ref() {
+            if !buffer_kinds.contains_key(&index.buffer_id) {
+                return Err(format!(
+                    "compute_graph render `{shader_id}` index buffer `{}` is not a declared buffer",
+                    index.buffer_id
+                ));
+            }
+        }
         let clear_color = vec4_path_at(render, &["clear_color"])
             .or_else(|| vec4_path_at(render, &["clearColor"]))
             .or_else(|| vec4_path_at(render, &["clear_value"]))
@@ -1024,6 +1098,7 @@ impl App {
             instance_count,
             indirect_buffer_id,
             indirect_offset,
+            index_buffer,
             clear_color,
             primitive_topology,
             depth_enabled,
@@ -1035,4 +1110,17 @@ impl App {
             bindings,
         })
     }
+}
+
+/// Indirect arguments named on a step: the first of `buffer_keys` present,
+/// with the first of `offset_keys` (default 0).
+fn indirect_args_at(value: &Value, buffer_keys: &[&str], offset_keys: &[&str]) -> Option<NativeComputeGraphIndirectArgs> {
+    let buffer_id = buffer_keys.iter().find_map(|key| string_at(value, &[key]))?;
+    let offset = offset_keys
+        .iter()
+        .find_map(|key| number_at(value, &[key]))
+        .unwrap_or(0.0)
+        .round()
+        .max(0.0) as u64;
+    Some(NativeComputeGraphIndirectArgs { buffer_id, offset })
 }

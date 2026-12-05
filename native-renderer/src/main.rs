@@ -10,6 +10,7 @@ mod audio_visuals;
 mod capabilities;
 mod compositor;
 mod compute_graph;
+mod ghost_forge;
 mod graph_textures;
 mod graph_readbacks;
 mod ipc_frames;
@@ -153,6 +154,9 @@ use compute_graph::{
     NativeComputeGraphReadbackSpec, NativeComputeGraphRenderBlend, NativeComputeGraphRenderPlan,
     NativeComputeGraphRenderTarget, NativeComputeGraphTextureDimension,
     NativeComputeGraphTextureSpec, NativeGraphTextureFormat,
+    NativeComputeGraphIndexBuffer, NativeComputeGraphIndirectArgs, INDIRECT_DISPATCH_BYTES,
+    INDIRECT_DRAW_BYTES, INDIRECT_DRAW_INDEXED_BYTES, encode_graph_dispatch, encode_graph_draw,
+    indirect_args_fit,
     compute_binding_kind_from_value, compute_graph_binding_kind_from_value,
     compute_graph_binding_resource_id, compute_graph_readbacks, dispatch_from_value,
     parse_compute_graph_buffer, parse_compute_graph_texture,

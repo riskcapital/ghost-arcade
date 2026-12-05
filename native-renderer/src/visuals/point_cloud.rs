@@ -579,6 +579,7 @@ impl App {
             source: compute_source,
             entry: "cs_main".to_string(),
             dispatch: [asset.point_count.div_ceil(64).max(1), 1, 1],
+            indirect: None,
             bindings: compute_bindings,
         }];
         if should_sort {
@@ -634,6 +635,7 @@ impl App {
                 source: sort_fill_source.expect("sort fill source"),
                 entry: "cs_main".to_string(),
                 dispatch: [asset.sort_count.div_ceil(64).max(1), 1, 1],
+                indirect: None,
                 bindings: fill_bindings,
             });
             let mut pass_index = 0_u32;
@@ -684,6 +686,7 @@ impl App {
                         source: sort_step_source.clone().expect("sort step source"),
                         entry: "cs_main".to_string(),
                         dispatch: [asset.sort_count.div_ceil(64).max(1), 1, 1],
+                        indirect: None,
                         bindings,
                     });
                     pass_index += 1;
@@ -761,6 +764,7 @@ impl App {
             instance_count: asset.point_count,
             indirect_buffer_id: None,
             indirect_offset: 0,
+            index_buffer: None,
             clear_color: [0.0, 0.0, 0.0, 0.0],
             primitive_topology: NativeComputeGraphPrimitiveTopology::TriangleList,
             depth_enabled: solid_points,

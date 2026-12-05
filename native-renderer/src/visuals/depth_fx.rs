@@ -427,6 +427,7 @@ impl App {
                 source: sh.source.clone(),
                 entry: entry.to_string(),
                 dispatch: [threads.div_ceil(64), 1, 1],
+                indirect: None,
                 bindings,
             }
         };
@@ -508,6 +509,7 @@ impl App {
                         source: sim.source.clone(),
                         entry: entry.to_string(),
                         dispatch: [(SIM_W * SIM_H).div_ceil(64), 1, 1],
+                        indirect: None,
                         bindings,
                     }
                 };
@@ -946,9 +948,7 @@ impl App {
             u[47] = 0.0;
             u[48] = 0.0;
             u[38] = aim[2] / f(params, "camZoom", 0.3, 4.0, 1.0);
-            textures.push(NativeComputeGraphTextureSpec {
-                id: flat_id.clone(), width, height, format: NativeGraphTextureFormat::Rgba16Float, mips: false,
-            });
+            textures.push(NativeComputeGraphTextureSpec::new_2d(flat_id.clone(), width, height, NativeGraphTextureFormat::Rgba16Float));
             renders.push(render_plan(
                 "depth-fx-3d-clear".to_string(), shader(SHADER_MESH), "vs_full", "fs_clear", post_target(), true,
                 NativeComputeGraphRenderBlend::Replace, 3, 1,
@@ -989,12 +989,8 @@ impl App {
                 let v = colour.and_then(|c| c.get(i)).and_then(Value::as_f64).unwrap_or(fallback) as f32;
                 u[99 + i] = (v / 255.0).clamp(0.0, 1.0);
             }
-            textures.push(NativeComputeGraphTextureSpec {
-                id: lit_id.clone(), width, height, format: NativeGraphTextureFormat::Rgba16Float, mips: false,
-            });
-            textures.push(NativeComputeGraphTextureSpec {
-                id: lit_depth_id.clone(), width, height, format: NativeGraphTextureFormat::Depth32Float, mips: false,
-            });
+            textures.push(NativeComputeGraphTextureSpec::new_2d(lit_id.clone(), width, height, NativeGraphTextureFormat::Rgba16Float));
+            textures.push(NativeComputeGraphTextureSpec::new_2d(lit_depth_id.clone(), width, height, NativeGraphTextureFormat::Depth32Float));
             // Depth-tested passes into the lit texture use its own depth buffer.
             for plan in renders.iter_mut() {
                 let into_lit = matches!(&plan.target, NativeComputeGraphRenderTarget::GraphTexture { id } if *id == lit_id);

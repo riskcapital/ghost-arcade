@@ -1813,6 +1813,7 @@ mod tests {
                 target: NativeComputeGraphRenderTarget::SourceFrame { source_id: format!("out{output}"), slot: output, seq: 0 },
                 blend: NativeComputeGraphRenderBlend::Replace, vertex_count: 3, instance_count: 1,
                 indirect_buffer_id: None, indirect_offset: 0, clear_color: [0.0; 4],
+                index_buffer: None,
                 primitive_topology: NativeComputeGraphPrimitiveTopology::TriangleList,
                 depth_enabled: false, depth_write: false, depth_compare: NativeComputeGraphDepthCompare::Always,
                 depth_load: false,

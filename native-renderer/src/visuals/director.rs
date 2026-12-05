@@ -229,6 +229,7 @@ impl App {
                 source,
                 entry: "cs_poi".to_string(),
                 dispatch: [groups, groups, 1],
+                indirect: None,
                 bindings,
             });
             if let Some(renderer) = self.renderer.as_mut() {
