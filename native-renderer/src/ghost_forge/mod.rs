@@ -12,13 +12,14 @@
 //! blue-noise dither.
 //!
 //! Plain wgpu (device, queue, encoder), so a test renders it headless and the
-//! core can drive it from any layer. Not wired to a layer yet: the look is
-//! approved from stills first.
+//! core can drive it from any layer: `layer` renders a JSON scene
+//! description into a native graph layer's source frame (kind `forge`).
 #![allow(dead_code)]
 
 pub(crate) mod camera;
 pub(crate) mod gbuffer;
 pub(crate) mod ibl;
+pub(crate) mod layer;
 pub(crate) mod optics;
 pub(crate) mod pathtrace;
 pub(crate) mod volumetrics;
@@ -701,6 +702,11 @@ pub(crate) struct GhostForge {
 
 impl GhostForge {
     pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32) -> Self {
+        Self::with_output(device, queue, width, height, optics::OUTPUT_FORMAT)
+    }
+
+    /// Finishing into `output_format` (a layer's source-frame slot format).
+    pub(crate) fn with_output(device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32, output_format: wgpu::TextureFormat) -> Self {
         let lit_layout = gbuffer::lit_frame_layout(device);
         let kit = PostKit::new(device, queue);
         let uniform = |label: &str, size: usize, usage: wgpu::BufferUsages| {
@@ -716,7 +722,7 @@ impl GhostForge {
             geometry: gbuffer::GeometryPasses::new(device, &lit_layout),
             shadow: volumetrics::ShadowMap::new(device),
             fog: volumetrics::FroxelFog::new(device, &lit_layout, &kit),
-            optics: optics::Optics::new(device, &kit, width, height),
+            optics: optics::Optics::new(device, &kit, width, height, output_format),
             kit,
             lit_layout,
             frame: uniform("Forge Frame Uniforms", std::mem::size_of::<FrameUniforms>(), wgpu::BufferUsages::UNIFORM),

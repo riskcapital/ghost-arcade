@@ -2011,7 +2011,7 @@ impl FerroLake {
         }
 
         let kit = PostKit::new(device, queue);
-        let optics = Optics::new(device, &kit, ow, oh);
+        let optics = Optics::new(device, &kit, ow, oh, super::optics::OUTPUT_FORMAT);
         let targets = FrameTargets::new(device, ow, oh);
         let optics_frame = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Ferro Optics Frame"),

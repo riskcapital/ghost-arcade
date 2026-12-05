@@ -343,7 +343,9 @@ pub(crate) struct Optics {
 }
 
 impl Optics {
-    pub(crate) fn new(device: &wgpu::Device, kit: &PostKit, width: u32, height: u32) -> Self {
+    /// `output_format`: the display-encoded picture's format (`OUTPUT_FORMAT`,
+    /// or a layer slot's own, e.g. Rgba16Float).
+    pub(crate) fn new(device: &wgpu::Device, kit: &PostKit, width: u32, height: u32, output_format: wgpu::TextureFormat) -> Self {
         let module = kit.module(device, "Forge Optics", SHADER);
         let pipeline = |entry, format| kit.pipeline(device, &module, entry, format);
         let hdr = |label: &str, w: u32, h: u32| target_texture(device, label, w.max(1), h.max(1), HDR_FORMAT);
@@ -358,7 +360,7 @@ impl Optics {
             down: pipeline("fs_down", HDR_FORMAT),
             up: pipeline("fs_up", HDR_FORMAT),
             streak: pipeline("fs_streak", HDR_FORMAT),
-            composite: pipeline("fs_composite", OUTPUT_FORMAT),
+            composite: pipeline("fs_composite", output_format),
             scene_a: hdr("Forge Scene A", width, height),
             scene_b: hdr("Forge Scene B", width, height),
             dof_source_half: hdr("Forge DoF Source", width.div_ceil(2), height.div_ceil(2)),
