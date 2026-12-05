@@ -1331,6 +1331,8 @@ class NativeRendererBroker {
     // The app is quitting: its exit event may never come.
     const pid = this.child?.pid;
     this.killProcess();
+    // A core still running after SIGTERM kept the app from exiting on Linux.
+    if (pid) require('./core-stop.cjs').stopCoreOnQuit({ pid, platform: this.platform, fs });
     this.cleanupTempFrameDir();
     this.removeCoreAudioDirs(pid);
   }
