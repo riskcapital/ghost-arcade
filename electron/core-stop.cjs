@@ -54,12 +54,17 @@ function describeProcess(fs, pid) {
  */
 function stopCoreOnQuit({ pid, platform, fs, kill = (target, signal) => process.kill(target, signal), log = console.log, waitMs = 1500, stepMs = 25 }) {
   if (!Number.isSafeInteger(pid) || pid <= 0 || platform !== 'linux') return 'skipped';
-  const until = Date.now() + waitMs;
+  const started = Date.now();
+  const until = started + waitMs;
+  const ended = () => {
+    log(`[NativeRenderer] the core (pid ${pid}) ended ${Date.now() - started} ms after SIGTERM (state ${procState(fs, pid) ?? 'gone'})`);
+    return 'exited';
+  };
   while (Date.now() < until) {
-    if (gone(fs, pid)) return 'exited';
+    if (gone(fs, pid)) return ended();
     sleepSync(stepMs);
   }
-  if (gone(fs, pid)) return 'exited';
+  if (gone(fs, pid)) return ended();
   log(`[NativeRenderer] the core (pid ${pid}) is still running ${waitMs} ms after SIGTERM (${describeProcess(fs, pid)}); sending SIGKILL`);
   try { kill(pid, 'SIGKILL'); } catch { /* it went after all */ }
   return 'killed';

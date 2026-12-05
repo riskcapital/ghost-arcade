@@ -100,7 +100,7 @@ function dumpStuckQuit(t, before) {
       let status = '';
       try { status = fs.readFileSync(`/proc/${pid}/status`, 'utf8'); } catch { return `${pid}: gone`; }
       const field = (name) => status.match(new RegExp(`^${name}:\\s*(\\S+)`, 'm'))?.[1] ?? '?';
-      return `${pid} ${field('Name')} state=${field('State')} SigPnd=${field('SigPnd')} ShdPnd=${field('ShdPnd')} SigBlk=${field('SigBlk')} SigIgn=${field('SigIgn')} SigCgt=${field('SigCgt')}`;
+      return `${pid} ${field('Name')} state=${field('State')} TracerPid=${field('TracerPid')} SigPnd=${field('SigPnd')} ShdPnd=${field('ShdPnd')} SigBlk=${field('SigBlk')} SigIgn=${field('SigIgn')} SigCgt=${field('SigCgt')}`;
     }),
     '--- main process threads (state, wait channel)',
     run('ps', ['-L', '-o', 'tid,stat,wchan:32,comm', '-p', String(main)]),
