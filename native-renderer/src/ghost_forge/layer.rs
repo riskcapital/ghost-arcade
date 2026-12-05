@@ -7,10 +7,16 @@
 //! draw into the one HDR + depth G-buffer. Producers:
 //! - `primitive`: a cube, sphere or plane with a transform and material.
 //! - `mesh`: geometry another engine producer registered by id with
-//!   `ForgeLayer::set_mesh` (a loaded model, a LiDAR room mesh).
-//! - `particles`: GPU point sprites, lit by every beam and the fog.
-//! - `model`, `splat`: references kept in the description; they draw once
-//!   their producer registers geometry (`mesh`) or a splat pass exists.
+//!   `ForgeLayer::set_mesh` (a LiDAR room mesh, a generated shape).
+//! - `model`: a model the app loaded into a `model3d` source (`sourceId`):
+//!   its GPU vertex and index buffers copy into the layer each frame, so
+//!   skinned and morphing poses follow.
+//! - `depth` (or `lidar`): a depth image registered by id with
+//!   `ForgeLayer::set_depth`, meshed on the GPU (`depth.rs`): a performer
+//!   that hides what is behind them and shadows the beams.
+//! - `particles`: a GPU swarm (`swarm.rs`, up to 4M), lit by every beam,
+//!   depth-tested, drawn indirect.
+//! - `splat`: kept in the description; no Forge splat pass yet.
 //!
 //! Every field has a default, so `{}` is a lit, hazy studio.
 
@@ -19,7 +25,9 @@ use std::collections::HashMap;
 use serde_json::Value;
 
 use super::camera::{mul, rotation_x, rotation_y, scale, translation, Camera, Mat4, Vec3};
-use super::gbuffer::{GpuMesh, Material, MeshDraw, Particle, Vertex};
+use super::depth::{DepthLens, DepthSilhouette};
+use super::gbuffer::{GpuMesh, Material, MeshDraw, Vertex, VERTEX_BYTES};
+use super::swarm::{dust, Swarm};
 use super::ibl::Environment;
 use super::{Ambient, FogSettings, ForgeScene, GhostForge, OpticsSettings, SpotLight, MAX_LIGHTS};
 
@@ -60,7 +68,9 @@ pub(crate) enum Shape {
 pub(crate) enum Producer {
     Primitive { shape: Shape, transform: Transform, material: Material, casts_shadow: bool },
     Mesh { id: String, transform: Transform, material: Material, casts_shadow: bool },
-    Particles { count: u32, center: Vec3, extent: Vec3, size: f32, color: Vec3 },
+    Model { source_id: String, transform: Transform, material: Material, casts_shadow: bool },
+    Depth { id: String, transform: Transform, material: Material, casts_shadow: bool },
+    Particles { count: u32, center: Vec3, extent: Vec3, size: f32, color: Vec3, flow: f32 },
     /// Known producer kinds that have no Forge geometry yet.
     Pending { kind: String, source_id: String },
 }
@@ -105,6 +115,8 @@ fn material(v: &Value, fallback: Material) -> Material {
     }
 }
 
+const PERFORMER: Material = Material { albedo: [0.035, 0.032, 0.03], roughness: 0.7, metallic: 0.0, emissive: [0.0; 3], clearcoat: 0.0 };
+
 const MATTE: Material = Material { albedo: [0.06, 0.058, 0.055], roughness: 0.42, metallic: 0.0, emissive: [0.0; 3], clearcoat: 0.0 };
 
 impl Producer {
@@ -123,14 +135,17 @@ impl Producer {
                 casts_shadow,
             },
             "mesh" => Producer::Mesh { id: s(v, "id", "").to_string(), transform, material: material(v, MATTE), casts_shadow },
+            "model" => Producer::Model { source_id: s(v, "sourceId", "").to_string(), transform, material: material(v, MATTE), casts_shadow },
+            "depth" | "lidar" => Producer::Depth { id: s(v, "id", "").to_string(), transform, material: material(v, PERFORMER), casts_shadow },
             "particles" => Producer::Particles {
-                count: f(v, "count", 0.0, 500_000.0, 30_000.0) as u32,
+                count: f(v, "count", 0.0, 4_000_000.0, 200_000.0) as u32,
                 center: v3(v, "center", [0.0, 3.5, -0.5]),
                 extent: v3(v, "extent", [5.0, 3.5, 5.0]),
                 size: f(v, "size", 0.0005, 0.1, 0.004),
                 color: v3(v, "color", [0.7, 0.68, 0.64]),
+                flow: f(v, "flow", 0.0, 10.0, 0.08),
             },
-            kind @ ("model" | "splat" | "lidar") => {
+            kind @ "splat" => {
                 Producer::Pending { kind: kind.to_string(), source_id: s(v, "sourceId", "").to_string() }
             }
             _ => return None,
@@ -279,7 +294,7 @@ fn default_stage() -> Vec<Producer> {
         prim(Shape::Cube, [0.0, 6.0, -7.0], [40.0, 12.0, 0.2], wall, 0.0),
         prim(Shape::Cube, [0.0, 0.5, 0.0], [1.3, 1.0, 1.3], lacquer, 0.0),
         prim(Shape::Sphere, [0.0, 1.75, 0.0], [0.75; 3], gold, 0.3),
-        Producer::Particles { count: 30_000, center: [0.0, 3.5, -0.5], extent: [5.0, 3.5, 5.0], size: 0.004, color: [0.7, 0.68, 0.64] },
+        Producer::Particles { count: 200_000, center: [0.0, 3.5, -0.5], extent: [5.0, 3.5, 5.0], size: 0.004, color: [0.7, 0.68, 0.64], flow: 0.08 },
     ]
 }
 
@@ -298,7 +313,7 @@ pub(crate) fn cuboid() -> (Vec<Vertex>, Vec<u32>) {
         let base = vertices.len() as u32;
         for (su, sv) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
             let position = std::array::from_fn(|k| (n[k] + u[k] * su + v[k] * sv) * 0.5);
-            vertices.push(Vertex { position, normal: n });
+            vertices.push(Vertex::new(position, n));
         }
         indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
     }
@@ -313,7 +328,7 @@ pub(crate) fn sphere(rings: u32, segments: u32) -> (Vec<Vertex>, Vec<u32>) {
         for sgm in 0..=segments {
             let phi = std::f32::consts::TAU * sgm as f32 / segments as f32;
             let n = [theta.sin() * phi.cos(), theta.cos(), theta.sin() * phi.sin()];
-            vertices.push(Vertex { position: n.map(|x| x * 0.5), normal: n });
+            vertices.push(Vertex::new(n.map(|x| x * 0.5), n));
         }
     }
     let row = segments + 1;
@@ -328,22 +343,6 @@ pub(crate) fn sphere(rings: u32, segments: u32) -> (Vec<Vertex>, Vec<u32>) {
     (vertices, indices)
 }
 
-fn dust(count: u32, center: Vec3, extent: Vec3, size: f32, color: Vec3) -> Vec<Particle> {
-    let mut state = 0x2545_f491_4f6c_dd1du64;
-    let mut next = move || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        (state >> 40) as f32 / (1u64 << 24) as f32
-    };
-    (0..count)
-        .map(|_| {
-            let p: Vec3 = std::array::from_fn(|i| center[i] + (next() * 2.0 - 1.0) * extent[i]);
-            Particle { pos_size: [p[0], p[1].max(0.02), p[2], size * (0.5 + next())], color: [color[0], color[1], color[2], 1.0] }
-        })
-        .collect()
-}
-
 /// A Forge renderer bound to one layer: its targets, history and the
 /// geometry its producers registered.
 pub(crate) struct ForgeLayer {
@@ -354,8 +353,11 @@ pub(crate) struct ForgeLayer {
     cube: GpuMesh,
     ball: GpuMesh,
     meshes: HashMap<String, GpuMesh>,
-    particles: Option<(wgpu::Buffer, u32, Producer)>,
+    depths: HashMap<String, DepthSilhouette>,
+    swarm: Option<(Swarm, Producer)>,
     ambient: Ambient,
+    /// Stages a frame runs: 1 surfaces, 2 + fog, 3 + optics (timing).
+    pub(crate) stages: u8,
     /// Last frame's camera and model matrices, for velocity.
     prev: Option<(Camera, Vec<Mat4>)>,
 }
@@ -373,7 +375,9 @@ impl ForgeLayer {
             cube: GpuMesh::new(device, &cv, &ci),
             ball: GpuMesh::new(device, &sv, &si),
             meshes: HashMap::new(),
-            particles: None,
+            depths: HashMap::new(),
+            swarm: None,
+            stages: 3,
             ambient: Ambient { sky: [0.004, 0.0045, 0.006], ground: [0.002, 0.0018, 0.0016], strips: 0.18 },
             prev: None,
         }
@@ -383,6 +387,59 @@ impl ForgeLayer {
     /// `mesh` producers with this id.
     pub(crate) fn set_mesh(&mut self, device: &wgpu::Device, id: &str, vertices: &[Vertex], indices: &[u32]) {
         self.meshes.insert(id.to_string(), GpuMesh::new(device, vertices, indices));
+    }
+
+    /// The current pose of a model the app loaded (`model` producers with
+    /// this `source_id`): its GPU buffers (`Vertex` layout, u32 indices)
+    /// copy into the layer's mesh, reused while the sizes hold.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn sync_model(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        source_id: &str,
+        vertices: &wgpu::Buffer,
+        vertex_bytes: u64,
+        indices: &wgpu::Buffer,
+        index_bytes: u64,
+    ) {
+        let key = format!("model:{source_id}");
+        let vertex_bytes = vertex_bytes.min(vertices.size()) / VERTEX_BYTES * VERTEX_BYTES;
+        let index_count = (index_bytes.min(indices.size()) / 4 / 3 * 3) as u32;
+        match self.meshes.get(&key) {
+            Some(mesh) if mesh.vertices.size() == vertex_bytes.max(4) && mesh.index_count == index_count => {
+                if vertex_bytes > 0 && index_count > 0 {
+                    encoder.copy_buffer_to_buffer(vertices, 0, &mesh.vertices, 0, vertex_bytes);
+                    encoder.copy_buffer_to_buffer(indices, 0, &mesh.indices, 0, index_count as u64 * 4);
+                }
+            }
+            _ => {
+                let mesh = GpuMesh::copy_from(device, encoder, vertices, vertex_bytes, indices, index_count);
+                self.meshes.insert(key, mesh);
+            }
+        }
+    }
+
+    /// A depth frame for `depth` producers with this id (`width * height`
+    /// metres, 0 = no return).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn set_depth(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, id: &str, width: u32, height: u32, depth: &[f32], lens: &DepthLens) {
+        let silhouette = self.depths.entry(id.to_string()).or_insert_with(|| DepthSilhouette::new(device, width, height));
+        if (silhouette.width, silhouette.height) != (width, height) {
+            *silhouette = DepthSilhouette::new(device, width, height);
+        }
+        silhouette.upload(queue, depth, lens);
+    }
+
+    /// The shared G-buffer the last frame drew into.
+    pub(crate) fn targets(&self) -> &super::gbuffer::FrameTargets {
+        &self.forge.targets
+    }
+
+    /// Forget temporal history (a cut).
+    pub(crate) fn reset_history(&mut self) {
+        self.forge.reset_history();
+        self.prev = None;
     }
 
     /// The studio (or a loaded HDRI) the surfaces reflect.
@@ -408,19 +465,26 @@ impl ForgeLayer {
         }
         let wanted = desc.producers.iter().find(|p| matches!(p, Producer::Particles { .. }));
         match wanted {
-            Some(p @ Producer::Particles { count, center, extent, size, color }) if *count > 0 => {
-                if self.particles.as_ref().is_none_or(|(_, _, have)| have != p) {
-                    use wgpu::util::DeviceExt;
-                    let data = dust(*count, *center, *extent, *size, *color);
-                    let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("Forge Layer Particles"),
-                        contents: bytemuck::cast_slice(&data),
-                        usage: wgpu::BufferUsages::STORAGE,
-                    });
-                    self.particles = Some((buffer, *count, p.clone()));
+            Some(p @ Producer::Particles { count, center, extent, size, color, flow }) if *count > 0 => {
+                let same_cloud = |have: &Producer| matches!(have, Producer::Particles { count: c, center: o, extent: e, size: z, color: k, .. }
+                    if c == count && o == center && e == extent && z == size && k == color);
+                if self.swarm.as_ref().is_none_or(|(_, have)| !same_cloud(have)) {
+                    let data = dust(*count, *center, *extent, *size, *color, 0x2545_f491_4f6c_dd1d);
+                    self.swarm = Some((Swarm::new(device, self.forge.swarm_pass(), &data, *center, *extent, *flow), p.clone()));
+                }
+                if let Some((swarm, _)) = self.swarm.as_mut() {
+                    swarm.flow = *flow;
+                    swarm.update(queue, time);
                 }
             }
-            _ => self.particles = None,
+            _ => self.swarm = None,
+        }
+        for producer in &desc.producers {
+            if let Producer::Depth { id, .. } = producer
+                && let Some(silhouette) = self.depths.get(id)
+            {
+                silhouette.encode(encoder);
+            }
         }
         let mut models = Vec::new();
         let mut meshes = Vec::new();
@@ -438,6 +502,14 @@ impl ForgeLayer {
                 }
                 Producer::Mesh { id, transform, material, casts_shadow } => match self.meshes.get(id) {
                     Some(mesh) => (mesh, *transform, *material, *casts_shadow),
+                    None => continue,
+                },
+                Producer::Model { source_id, transform, material, casts_shadow } => match self.meshes.get(&format!("model:{source_id}")) {
+                    Some(mesh) => (mesh, *transform, *material, *casts_shadow),
+                    None => continue,
+                },
+                Producer::Depth { id, transform, material, casts_shadow } => match self.depths.get(id) {
+                    Some(silhouette) => (&silhouette.mesh, *transform, *material, *casts_shadow),
                     None => continue,
                 },
                 _ => continue,
@@ -460,12 +532,40 @@ impl ForgeLayer {
             optics: desc.optics,
             ambient: desc.ambient,
             meshes,
-            particles: self.particles.as_ref().map(|(buffer, count, _)| (buffer, *count)),
+            particles: None,
+            swarm: self.swarm.as_ref().map(|(swarm, _)| swarm),
             time,
         };
-        self.forge.render(device, queue, encoder, &scene, output);
+        {
+            let prepared = self.forge.prepare(device, queue, &scene);
+            self.forge.encode_surfaces(encoder, &prepared);
+            if self.stages >= 2 {
+                self.forge.encode_fog(device, encoder, &prepared);
+            }
+        }
+        if self.stages >= 3 {
+            self.forge.encode_optics(device, encoder, output);
+        }
         self.prev = Some((desc.camera, models));
     }
+}
+
+/// `nativeGraphBufferSafeId` (nativeRendererSync.ts): each run of other
+/// characters becomes one `_`, at most 160 characters.
+pub(crate) fn graph_buffer_safe_id(value: &str) -> String {
+    let value = if value.is_empty() { "source" } else { value };
+    let mut out = String::new();
+    let mut in_run = false;
+    for c in value.chars() {
+        if c.is_ascii_alphanumeric() || matches!(c, ':' | '_' | '-') {
+            out.push(c);
+            in_run = false;
+        } else if !in_run {
+            out.push('_');
+            in_run = true;
+        }
+    }
+    out.chars().take(160).collect()
 }
 
 impl crate::App {
@@ -495,6 +595,18 @@ impl crate::App {
         let desc = ForgeSceneDesc::from_params(&graph_layer.params);
         let view = target.target_view("Forge Layer Output", 0);
         let mut encoder = renderer.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Forge Layer") });
+        // Models the app loaded: their graph buffers (model3dNative.ts).
+        for producer in &desc.producers {
+            if let Producer::Model { source_id, .. } = producer {
+                let safe = graph_buffer_safe_id(source_id);
+                let buffers = &renderer.native_compute_graph_buffers;
+                if let (Some(vertices), Some(indices)) =
+                    (buffers.get(&format!("model3d:{safe}:mesh")), buffers.get(&format!("model3d:{safe}:indices")))
+                {
+                    layer.sync_model(&renderer.device, &mut encoder, source_id, &vertices.buffer, vertices.byte_length, &indices.buffer, indices.byte_length);
+                }
+            }
+        }
         layer.render(&renderer.device, &renderer.queue, &mut encoder, &desc, time, &view);
         renderer.generate_source_frame_mips(&mut encoder, slot);
         renderer.queue.submit([encoder.finish()]);
@@ -512,6 +624,12 @@ impl crate::App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn model_buffer_ids_match_the_app() {
+        assert_eq!(graph_buffer_safe_id("model3d native/clip #2"), "model3d_native_clip_2");
+        assert_eq!(graph_buffer_safe_id(""), "source");
+    }
 
     #[test]
     fn an_empty_description_is_the_default_studio() {
