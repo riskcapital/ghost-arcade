@@ -11195,7 +11195,7 @@ function registerIpcHandlers() {
       x: display.bounds.x, y: display.bounds.y, width: display.bounds.width, height: display.bounds.height,
       title: 'Ghost Arcade Speaker view',
       frame: false, show: false, autoHideMenuBar: true, backgroundColor: '#07080c',
-      webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
+      webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
     });
     win.setMenuBarVisibility(false);
     speakerViewWindow = win;
