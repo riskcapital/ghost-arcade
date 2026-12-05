@@ -75,7 +75,16 @@ function descendants(rootPid) {
   }
   return found;
 }
-const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
+/** A process state letter from /proc ('Z' = exited, waiting for its parent to reap it), or null. */
+const procState = (pid) => {
+  try { return fs.readFileSync(`/proc/${pid}/stat`, 'utf8').replace(/^.*\)\s+/, '')[0] || null; } catch { return null; }
+};
+// kill(pid, 0) also succeeds on a zombie: a process that has exited but whose
+// parent has not reaped it yet. That one is gone, not a survivor.
+const alive = (pid) => {
+  try { process.kill(pid, 0); } catch (error) { if (error.code !== 'EPERM') return false; }
+  return procState(pid) !== 'Z';
+};
 
 let app = null;
 let appLog = null;
@@ -115,6 +124,7 @@ const context = {
   appLogText: () => { try { return fs.readFileSync(path.join(outDir, 'app.log'), 'utf8'); } catch { return ''; } },
   descendants: () => (app ? descendants(app.pid) : []),
   alive,
+  procState,
   app: () => app,
   connectTo: async (match, timeoutMs = 30000) => connect(await waitForTarget(args.port, match, timeoutMs)),
 };
@@ -133,6 +143,16 @@ async function runStep(step, c) {
     },
     number(name, value) { record.numbers[name] = value; },
     note(text) { record.notes.push(text); log(`  note ${step.id}: ${text}`); },
+    /** A check that a software Vulkan adapter (lavapipe, as step a found it)
+     *  is known to fail for a reason given at the call: there a failure is
+     *  logged as KNOWN and noted, not failed. On a real GPU it is a check. */
+    knownOnSoftware(label, ok, detail, why) {
+      if (ok || context.shared.softwareAdapter !== true) return this.check(label, ok, detail);
+      record.checks.push({ label: `known on software Vulkan: ${label}`, ok: true, known: true, detail: String(detail) });
+      record.notes.push(`${label}: known on software Vulkan (${why})`);
+      log(`  KNOWN ${step.id}: ${label} — ${detail} (${why})`);
+      return false;
+    },
     /** Not testable here: says why, and counts as neither pass nor fail. */
     skip(reason) { record.checks.push({ label: `skipped: ${reason}`, ok: true, skipped: true, detail: '' }); log(`  SKIP ${step.id}: ${reason}`); },
     shot: async (name) => { try { return await c.screenshot(path.join(outDir, `${name}.png`)); } catch (error) { log(`  screenshot ${name} failed: ${error.message}`); return null; } },

@@ -162,27 +162,7 @@ export type MediaType =
   | 'synthvision';
 
 // Integrated effect types (FluidGen, Particles3D, Point Cloud, 3D Models running natively in WebGL)
-export type IntegratedEffectType = 'fluid' | 'particles' | 'splat' | 'model3d' | 'milkdrop' | 'audiomotion' | 'wavejs' | 'hydra' | 'ghostfx' | 'analyzerlab' | 'handfx' | 'ghostpilot' | 'vj-crossfade' | 'vj-mix' | 'performer-world' | 'music-studio' | 'scene3d' | 'videosynth';
-
-// Stem identifiers for the multi-stem routing matrix (Milkdrop plugin).
-// 'full' is the unsplit mix; the rest match standard Demucs output names plus a
-// few common DAW stem buses. Routing matrix cells are stored as
-// Record<MilkdropStem, Record<MilkdropTarget, number>>.
-export type MilkdropStem =
-  | 'full'
-  | 'drums'
-  | 'bass'
-  | 'vocals'
-  | 'other'
-  | 'ch1'
-  | 'ch2'
-  | 'ch3'
-  | 'ch4'
-  | 'ch5'
-  | 'ch6'
-  | 'ch7'
-  | 'ch8';
-export type MilkdropTarget = 'bass' | 'mid' | 'treb';
+export type IntegratedEffectType = 'fluid' | 'particles' | 'splat' | 'model3d' | 'audiomotion' | 'wavejs' | 'hydra' | 'ghostfx' | 'analyzerlab' | 'handfx' | 'ghostpilot' | 'vj-crossfade' | 'vj-mix' | 'performer-world' | 'music-studio' | 'scene3d' | 'videosynth';
 
 // Integrated effect source configuration
 export interface IntegratedEffectSource {
@@ -262,25 +242,6 @@ export interface IntegratedEffectSource {
   splatContent?: SplatContent;
   // 3D Model params (full config stored here for VJ clips)
   model3dContent?: Model3DContent;
-  // Milkdrop (Butterchurn) params
-  milkdropPresetName?: string;           // preset showing at save time; reopens on it (undefined = pick one)
-  milkdropLocked?: boolean;              // auto-evolve and hard cuts paused on the current preset
-  milkdropPresetPack?: string;           // 'minimal' | 'full' | 'extra' | 'extra2' | 'md1' (default 'minimal')
-  milkdropBlendTime?: number;            // seconds for preset crossfade (0–10, default 2.7)
-  milkdropAutoEvolve?: boolean;          // cycle through presets automatically
-  milkdropEvolveMode?: number;           // 0=timer 1=beat-sync
-  milkdropEvolveInterval?: number;       // seconds (timer mode) — 5–120, default 22
-  milkdropEvolveBars?: number;           // bars (beat-sync mode, assumes 4/4) — 1–32, default 8
-  milkdropSensitivity?: number;          // global audio gain into butterchurn (0.5–4, default 1.5)
-  milkdropBassGain?: number;             // per-band trim into butterchurn (three-band EQ), 1 = flat
-  milkdropMidGain?: number;
-  milkdropTrebGain?: number;
-  milkdropHardCutEnabled?: boolean;      // cut to a fresh preset on big beats
-  milkdropHardCutThreshold?: number;     // beat intensity threshold for hard cut (0.3–1.5)
-  milkdropMeshSize?: number;             // warp mesh resolution 32–96 (perf knob, default 48)
-  milkdropPixelRatio?: number;           // render scale 0.5–2 (perf knob, default 1)
-  milkdropStemSourceId?: string;         // id of the active stem source (multiStemStore key) — empty = use built-in single-channel audio
-  milkdropRoutingMatrix?: Record<string, Record<string, number>>;  // stem -> {bass,mid,treb} gain 0–2
   // AudioMotion params (audiomotion-analyzer by Henrique Vianna, AGPL-3.0)
   audiomotionMode?: number;             // 0=Discrete, 1..8=Octave bands, 10=Line, 11=Area
   audiomotionGradient?: string;

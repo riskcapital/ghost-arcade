@@ -758,15 +758,38 @@ async function readSettledView(rpc: ReturnType<typeof core>, view: string): Prom
   return previous;
 }
 
+/** Until no Screen is held to the shared master (see renderViews). */
+async function waitForFullDetail(rpc: ReturnType<typeof core>, scene: string): Promise<void> {
+  const until = Date.now() + 60000 * rpcDeadlineScale;
+  let report: any = null;
+  while (Date.now() < until) {
+    report = (await rpc.send('status'))?.screen_outputs;
+    if (!report) throw new Error(`${scene}: status has no screen_outputs`);
+    const held = (report?.screens ?? []).some((screen: any) => screen.detail_held);
+    if (report?.full_detail_allowed !== false && !held) {
+      if (report?.full_detail_holds) trace(`${scene}: full detail was held ${report.full_detail_holds} time(s) before the reads`);
+      return;
+    }
+    await sleep(500);
+  }
+  throw new Error(`${scene}: Screens still held to the shared master: ${JSON.stringify(report)}`);
+}
+
 async function renderViews(env: Env, scene: ViewScene, width: number, height: number, timed: boolean): Promise<ViewRun> {
-  // Comparisons keep every Screen in full detail: on a software adapter each
-  // frame is far over budget and the Screen governor holds full detail to the
-  // shared master after two frames, in whichever core trips first (a lighter
-  // picture without the slice-edge lines, read against a full-detail one).
+  // Comparisons also run the core with GA_CORE_SCREEN_FULL_DETAIL=always, so
+  // the governor never holds a Screen there; the wait below stays as a check.
   const rpc = core({ ...env, ...(timed ? { GA_CORE_PASS_TIMING: '1', GA_CORE_MAX_FRAMES_IN_FLIGHT: '1' } : { GA_CORE_SCREEN_FULL_DETAIL: 'always' }) });
+  // Screens in full detail are held to the shared master while whole frames
+  // run over the frame period (screen_governor.rs): a slow adapter or a busy
+  // machine then reads the master's sampling instead (seen on lavapipe and
+  // on a loaded Mac, either compositor, now and then). The render clock is
+  // manual, so a longer frame period changes no picture, only the budget.
+  // The timed benchmark keeps 60 fps: it measures the frame as shipped.
+  const screens = scene.views.some(view => view.startsWith('slice:'));
+  const targetFps = screens && !timed ? (softwareVulkan ? 2 : 10) : 60;
   try {
     const started = await rpc.send('start', { config: {
-      backend: platform.rendererBackend, width, height, target_fps: 60, native_quality_policy: 'fixed',
+      backend: platform.rendererBackend, width, height, target_fps: targetFps, native_quality_policy: 'fixed',
     } }, 30000);
     expect(started?.backend_ready).toBe(true);
     await waitForRaster(rpc, env);
@@ -775,6 +798,7 @@ async function renderViews(env: Env, scene: ViewScene, width: number, height: nu
     for (const [method, params] of scene.setup(width, height)) await rpc.send(method, params);
     await rpc.send('submit_commands', { commands: [{ type: 'present' }] });
     await sleep(600);
+    if (screens) await waitForFullDetail(rpc, scene.name);
     const views = new Map<string, Run>();
     // Each view's raster plan as it stood right after its read: the core
     // forgets a view's plan a few frames after the view was last drawn.

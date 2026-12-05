@@ -32,7 +32,6 @@
   import { project, selectedLayerId, selectedLayer } from '../stores/layers';
   import { getPluginByEffectType } from '../plugins/registry';
   import type { MediaSource, IntegratedEffectSource } from '../types';
-  import MilkdropPanel from './MilkdropPanel.svelte';
   import HydraPanel from './HydraPanel.svelte';
   import MusicStudioPanel from './MusicStudioPanel.svelte';
   import { addonFor } from '../plugins/addons';
@@ -215,12 +214,6 @@
     {/if}
 
     <!-- Plugin-specific custom panel (rendered above the generic controls) -->
-    {#if effectSource.effectType === 'milkdrop' && panelLayerId}
-      <MilkdropPanel
-        layerId={panelLayerId}
-        presetPack={(effectSource as any).milkdropPresetPack ?? 'minimal'}
-      />
-    {/if}
     {#if effectSource.effectType === 'hydra' && panelLayerId}
       <HydraPanel
         layerId={panelLayerId}

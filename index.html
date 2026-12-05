@@ -4,10 +4,9 @@
     <meta charset="UTF-8" />
     <!--
       Content-Security-Policy. Script only from the app itself: no remote
-      script, no inline script. 'unsafe-eval' stays for now: MilkDrop
-      (butterchurn compiles each preset's equations with new Function) and
-      Hydra (regl generates its draw commands) run in this document; moving
-      them into ghost-page frames is the follow-up that removes it.
+      script, no inline script. 'unsafe-eval' stays for now: Hydra (regl generates its draw
+      commands) runs in this document; moving it into a ghost-page frame is
+      the follow-up that removes it.
       'wasm-unsafe-eval' is WebAssembly only (video loops, offline render).
       Sketch pages play from ghost-page:// (electron/sketch-pages.cjs) with no
       policy but their own. Plain ws: because the phone's browser loads this

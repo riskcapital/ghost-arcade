@@ -1,5 +1,5 @@
 // MediaPipe camera + worker manager. Singleton (one camera per app),
-// mirrors how multiStemAnalyzer manages a single audio source.
+// one shared source for every consumer.
 //
 // Lifecycle:
 //   start(opts) — request camera, create worker, send init message,

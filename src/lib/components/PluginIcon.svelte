@@ -47,12 +47,6 @@
     <line x1="15.5" y1="14.5" x2="17.5" y2="16.5" stroke="currentColor" stroke-width="0.8" opacity="0.5"/>
   </svg>
 
-{:else if resolvedId === 'milkdrop'}
-  <svg class="plugin-icon-svg" width={size} height={size} viewBox="0 0 24 24" fill="none">
-    <circle cx="12" cy="12" r="1.4" stroke="currentColor" stroke-width="1.3"/>
-    <path d="M12 12c0-2 2-3 3-2s1 4-1 5-5-1-5-4 3-6 7-6 7 4 7 8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
-  </svg>
-
 {:else if resolvedId === 'audiomotion'}
   <svg class="plugin-icon-svg" width={size} height={size} viewBox="0 0 24 24" fill="none">
     <rect x="3"  y="14" width="2" height="6"  fill="currentColor" rx="0.5"/>

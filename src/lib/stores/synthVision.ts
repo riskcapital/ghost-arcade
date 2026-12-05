@@ -190,7 +190,7 @@ export interface SVLayer {
 export type SVReactivityMode = 'off' | 'smooth' | 'default' | 'aggressive';
 export const SV_REACTIVITY_MODES: { id: SVReactivityMode; label: string; description: string }[] = [
   { id: 'off',        label: 'OFF',        description: 'Audio silent — visuals run on their own.' },
-  { id: 'smooth',     label: 'SMOOTH',     description: 'Milkdrop-style smoothed normalized bass. Elegant, no woofer pulse.' },
+  { id: 'smooth',     label: 'SMOOTH',     description: 'Smoothed, normalized bass. Elegant, no woofer pulse.' },
   { id: 'default',    label: 'DEFAULT',    description: 'Smooth + onset envelopes for accent moments (kick/snare punches).' },
   { id: 'aggressive', label: 'AGGRESSIVE', description: 'Smooth + envelopes + BPM LFOs. Lively but busier.' },
 ];
