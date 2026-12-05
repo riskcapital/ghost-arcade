@@ -66,6 +66,7 @@ pub const CORE_RPC_METHODS: &[&str] = &[
     "depth_learn_background",
     "depth_clear_background",
     "depth_track",
+    "depth_push_frame",
     "ndi_send_start",
     "ndi_send_stop",
     "ndi_slices_start",
