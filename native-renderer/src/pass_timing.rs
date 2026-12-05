@@ -110,6 +110,14 @@ pub fn begin_frame(gpu_idle: bool) {
                             .collect();
                         let mut frame_ms = 0.0;
                         let mut radiance = 0.0;
+                        // Light Bounce: from the fence's end (its inputs are
+                        // ready) to the composite's end. Summing its passes
+                        // would count the waits in their begin stamps.
+                        let end_of = |name: &str| labels.iter().rposition(|l| l == name).map(|i| stamps[i * 2 + 1]);
+                        let span = match (end_of("radiance-fence"), end_of("radiance-composite")) {
+                            (Some(start), Some(end)) if end > start => Some((end - start) as f64 * timer.period_ns / 1.0e6),
+                            _ => None,
+                        };
                         for (index, label) in labels.iter().enumerate() {
                             let (start, end) = (stamps[index * 2], stamps[index * 2 + 1]);
                             if end <= start {
@@ -126,6 +134,7 @@ pub fn begin_frame(gpu_idle: bool) {
                         }
                         timer.frames += 1;
                         timer.total_ms += frame_ms;
+                        let radiance = span.unwrap_or(radiance);
                         if radiance > 0.0 {
                             timer.radiance_ms = Some(timer.radiance_ms.map_or(radiance, |old| old * 0.8 + radiance * 0.2));
                         }

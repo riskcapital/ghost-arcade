@@ -79,7 +79,10 @@ export function withRadiance<T extends GraphConfig>(
   if (index < 0) return config;
   const light = `radiance:${options.sourceId}:light`;
   const show = passes[index];
-  const { source_id: _source, include_snapshot: _snapshot, ...rest } = show;
+  const { source_id: _source, include_snapshot: _snapshot, seq: _seq, ...rest } = show;
+  // The picture is drawn once, into the light; the cascades then overwrite
+  // the layer's frame with the lit surface, so the frame only needs a cheap
+  // pass that keeps it this job's (seq, snapshot) for the core.
   const toLight: RenderPass = {
     ...rest,
     name: `${String(show.name ?? 'pass')}-radiance-light`,
@@ -88,30 +91,31 @@ export function withRadiance<T extends GraphConfig>(
     clear: true,
     clear_color: [0, 0, 0, 0],
   };
-  const extras: RenderPass[] = job.extraEmitterIds.map((emitter) => ({
-    name: `radiance-light-${emitter}`,
+  const copy = (name: string, target: Record<string, unknown>, blend: string, binding: Record<string, unknown>): RenderPass => ({
+    name,
     shader_id: LINES_TRAIL_SHADER_ID,
     vertex_entry: 'vs_full',
     fragment_entry: 'fs_show',
-    target: 'texture',
-    texture: light,
-    clear: false,
-    blend: 'add',
+    ...target,
+    blend,
     primitive: 'triangle-list',
     vertex_count: 3,
     instance_count: 1,
-    bindings: [
-      { binding: 1, kind: 'source-frame-texture', source_id: `layer-frame:${emitter}`, allow_missing: true },
-      { binding: 3, kind: 'source-frame-sampler' },
-    ],
-  }));
+    bindings: [{ binding: 1, ...binding }, { binding: 3, kind: 'source-frame-sampler' }],
+  });
+  const extras = job.extraEmitterIds.map((emitter) => copy(`radiance-light-${emitter}`,
+    { target: 'texture', texture: light, clear: false }, 'add',
+    { kind: 'source-frame-texture', source_id: `layer-frame:${emitter}`, allow_missing: true }));
+  const frame = copy(`${String(show.name ?? 'pass')}-radiance-frame`,
+    { target: 'source_frame', source_id: options.sourceId, include_snapshot: show.include_snapshot, seq: show.seq, clear: true, clear_color: [0, 0, 0, 0] },
+    'replace', { kind: 'graph-texture', texture: light });
   const c = job.config;
   const surface = `layer-frame:${job.surfaceLayerId}`;
   const reliefFrom = (c.relief === 'image' || c.relief === 'layer') && c.reliefLayerId ? `layer-frame:${c.reliefLayerId}` : surface;
   return {
     ...config,
     textures: [...(config.textures ?? []), { id: light, width: options.width, height: options.height, format: 'rgba16float' }],
-    render_passes: [...passes.slice(0, index), toLight, ...extras, ...passes.slice(index)],
+    render_passes: [...passes.slice(0, index), toLight, ...extras, frame, ...passes.slice(index + 1)],
     radiance: {
       emissive: light,
       occluders: reliefFrom,

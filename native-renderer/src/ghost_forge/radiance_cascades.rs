@@ -369,9 +369,11 @@ impl RadianceCascades {
         let gw = ((size.0 as f32 * scale).ceil() as u32).clamp(1, 4096);
         let gh = ((size.1 as f32 * scale).ceil() as u32).clamp(1, 4096);
         let key = (gw, gh, size.0, size.1);
+        stats::note_encode(key);
         if self.sized.as_ref().is_some_and(|sized| sized.key == key) {
             return;
         }
+        stats::note_rebuild();
         let count = cascade_count(gw, gh);
         let mips = SCENE_MIPS.min(gw.min(gh).ilog2() + 1);
         let scene_texture = device.create_texture(&scene_texture_desc(gw, gh, mips));
@@ -666,6 +668,11 @@ impl RadianceCascades {
                 pass.dispatch_workgroups(dispatch[0], dispatch[1], 1);
             }
         };
+        // One workgroup of the seed first: it waits for the inputs, so its
+        // end stamp marks where the light's own work starts (a pass's begin
+        // stamp on a tiler can come before what it waits on). The seed then
+        // rewrites those texels.
+        compute(encoder, "radiance-fence", &self.seed, &[(&seed_group, [1, 1])]);
         compute(encoder, "radiance-seed", &self.seed, &[(&seed_group, groups)]);
         let low = [sized.lw.div_ceil(8), sized.lh.div_ceil(8)];
         compute(encoder, "radiance-jfa", &self.jfa_init, &[(&sized.jfa_init_group, low)]);
@@ -725,3 +732,50 @@ impl RadianceCascades {
 #[cfg(test)]
 #[path = "radiance_tests.rs"]
 mod tests;
+
+/// Counters for the status: how often the light runs and rebuilds, and at
+/// what size (output w, h; GI w, h).
+pub(crate) mod stats {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    static ENCODES: AtomicU64 = AtomicU64::new(0);
+    static REBUILDS: AtomicU64 = AtomicU64::new(0);
+    static SIZE: AtomicU64 = AtomicU64::new(0);
+    static GI: AtomicU64 = AtomicU64::new(0);
+    static FRAMES: AtomicU64 = AtomicU64::new(0);
+    static INPUTS: std::sync::Mutex<[[u32; 2]; 3]> = std::sync::Mutex::new([[0; 2]; 3]);
+
+    /// Sizes of the light, relief and surface inputs of the last run.
+    pub(crate) fn note_inputs(sizes: [[u32; 2]; 3]) {
+        if let Ok(mut inputs) = INPUTS.lock() {
+            *inputs = sizes;
+        }
+    }
+
+    /// One core frame started (frame_loop).
+    pub(crate) fn note_frame() {
+        FRAMES.fetch_add(1, Relaxed);
+    }
+
+    pub(crate) fn note_encode(key: (u32, u32, u32, u32)) {
+        ENCODES.fetch_add(1, Relaxed);
+        SIZE.store((u64::from(key.2) << 32) | u64::from(key.3), Relaxed);
+        GI.store((u64::from(key.0) << 32) | u64::from(key.1), Relaxed);
+    }
+
+    pub(crate) fn note_rebuild() {
+        REBUILDS.fetch_add(1, Relaxed);
+    }
+
+    /// `{ encodes, rebuilds, size: [w, h], gi: [w, h] }` (running totals).
+    pub(crate) fn report() -> serde_json::Value {
+        let pair = |v: u64| [v >> 32, v & 0xffff_ffff];
+        serde_json::json!({
+            "frames": FRAMES.load(Relaxed),
+            "encodes": ENCODES.load(Relaxed),
+            "rebuilds": REBUILDS.load(Relaxed),
+            "size": pair(SIZE.load(Relaxed)),
+            "gi": pair(GI.load(Relaxed)),
+            "inputs": INPUTS.lock().map(|i| *i).unwrap_or_default(),
+        })
+    }
+}

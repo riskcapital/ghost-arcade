@@ -3704,6 +3704,7 @@ export function normalizeStatus(status, previous = makeDefaultStatus()) {
     avg_render_gpu_ms: Number(status.avg_render_gpu_ms ?? previous.avg_render_gpu_ms ?? 0),
     // Light Bounce's GPU ms (the core's radiance passes); null when none ran lately.
     radiance_gpu_ms: Number.isFinite(status.radiance_gpu_ms) ? Number(status.radiance_gpu_ms) : null,
+    radiance_stats: status.radiance_stats && typeof status.radiance_stats === 'object' ? status.radiance_stats : null,
     max_render_gpu_ms: Number(status.max_render_gpu_ms ?? previous.max_render_gpu_ms ?? 0),
     gpu_timing_samples: Number(status.gpu_timing_samples ?? previous.gpu_timing_samples ?? 0),
     gpu_timing_resolve_misses: Number(

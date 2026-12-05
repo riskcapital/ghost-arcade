@@ -55,8 +55,9 @@ describe('withRadiance', () => {
       ['texture', 'lines:a:fresh', undefined],
       ['texture', 'radiance:lines:a:light', undefined],
       ['texture', 'radiance:lines:a:light', 'add'],
-      ['source_frame', 'lines:a', undefined],
+      ['source_frame', 'lines:a', 'replace'],
     ]);
+    expect(lit.render_passes[3]).toMatchObject({ fragment_entry: 'fs_show', include_snapshot: false, bindings: [{ kind: 'graph-texture', texture: 'radiance:lines:a:light' }, { binding: 3 }] });
     expect(lit.render_passes[2].bindings[0].source_id).toBe('layer-frame:b');
     expect(lit.textures).toContainEqual({ id: 'radiance:lines:a:light', width: 1920, height: 1080, format: 'rgba16float' });
     expect(lit.radiance.intensity).toBeCloseTo(6.6);

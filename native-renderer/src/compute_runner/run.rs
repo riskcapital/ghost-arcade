@@ -440,6 +440,15 @@ impl RenderState {
                 None => graph(id)?.view.clone(),
             })
         };
+        let dims = |id: &str, slot: Option<usize>| -> [u32; 2] {
+            match slot {
+                Some(slot) => { let slot = self.slots.slot(slot); [slot.width, slot.height] }
+                None => self.native_graph_textures.get(id).map_or([0, 0], |t| [t.spec.width, t.spec.height]),
+            }
+        };
+        crate::ghost_forge::radiance_cascades::stats::note_inputs([
+            dims(&job.emissive, job.slots[0]), dims(&job.occluders, job.slots[1]), dims(&job.surface, job.slots[2]),
+        ]);
         let emissive = input(&job.emissive, job.slots[0])?;
         let occluders = input(&job.occluders, job.slots[1])?;
         let surface = input(&job.surface, job.slots[2])?;
