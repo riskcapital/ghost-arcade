@@ -1,7 +1,9 @@
 //! WGSL for the 2D radiance cascades. One source per pass, sharing a prelude.
 //!
-//! `scene` (GI size, rgba16f): emitted radiance in rgb, a = 0 open,
-//! 1 occluder, 2 emitter. `sdf` (half the GI size, rg32f): distance in its
+//! `scene` (GI size, rgba16f): emitted radiance (premultiplied by coverage)
+//! in rgb, a = 0 open, 1 occluder (flat mode only), 2 + coverage an emitter.
+//! `height` (GI size, r): how far the surface stands off the wall, GI px
+//! (2.5D mode: `light_h > 0`). `sdf` (half the GI size, rg32f): distance in its
 //! own pixels to the nearest solid (r) and to the nearest open pixel (g).
 
 pub(super) const PRELUDE: &str = r#"
@@ -11,12 +13,19 @@ struct Params {
     npw: u32, nph: u32, jump: u32, pad0: u32,
     istart: f32, iend: f32, intensity: f32, ambient: f32,
     egain: f32, threshold: f32, tex_w: f32, tex_h: f32,
-    relief: f32, falloff: f32, min_step: f32, pad3: f32,
+    relief: f32, falloff: f32, min_step: f32, light_h: f32,
+    depth: f32, soft: f32, ngain: f32, pad4: f32,
 };
 const NONE: u32 = 0xffffffffu;
 const TAU: f32 = 6.28318530718;
 const FAR: f32 = 64.0;
 fn unpack(s: u32) -> vec2f { return vec2f(f32(s & 0xffffu), f32(s >> 16u)); }
+// Scene alpha to opacity: 0 open, 1 occluder, 2 + coverage an emitter.
+fn opacity(a: f32) -> f32 {
+    if (a < 0.5) { return 0.0; }
+    if (a < 1.5) { return 1.0; }
+    return clamp(a - 2.0, 0.0, 1.0);
+}
 "#;
 
 pub(super) const SEED: &str = r#"
@@ -25,19 +34,31 @@ pub(super) const SEED: &str = r#"
 @group(0) @binding(2) var occluders: texture_2d<f32>;
 @group(0) @binding(3) var samp: sampler;
 @group(0) @binding(4) var scene: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(5) var height: texture_storage_2d<rgba16float, write>;
 
+// 2×2 bilinear samples per GI pixel: emitters keep their coverage (no stepped
+// edges along a thin tube), heights their mean.
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) id: vec3u) {
     if (id.x >= P.gw || id.y >= P.gh) { return; }
-    let uv = (vec2f(id.xy) + 0.5) / vec2f(f32(P.gw), f32(P.gh));
-    let e = max(textureSampleLevel(emissive, samp, uv, 0.0).rgb, vec3f(0.0));
-    let o = textureSampleLevel(occluders, samp, uv, 0.0);
-    let cover = max(o.r, max(o.g, o.b)) * o.a;
-    let emitter = max(e.r, max(e.g, e.b)) > P.threshold;
+    let size = vec2f(f32(P.gw), f32(P.gh));
+    var light = vec3f(0.0);
+    var hits = 0.0;
+    var rise = 0.0;
+    // Four bilinear taps, each between four source texels.
+    for (var k = 0u; k < 4u; k++) {
+        let uv = (vec2f(id.xy) + 0.25 + vec2f(f32(k & 1u), f32(k >> 1u)) * 0.5) / size;
+        let e = max(textureSampleLevel(emissive, samp, uv, 0.0).rgb, vec3f(0.0));
+        if (max(e.r, max(e.g, e.b)) > P.threshold) { light += e; hits += 1.0; }
+        rise += textureSampleLevel(occluders, samp, uv, 0.0).r;
+    }
+    let o = textureSampleLevel(occluders, samp, (vec2f(id.xy) + 0.5) / size, 0.0);
     var flag = 0.0;
-    if (cover > 0.5) { flag = 1.0; }
-    if (emitter) { flag = 2.0; }
-    textureStore(scene, id.xy, vec4f(select(vec3f(0.0), e, emitter), flag));
+    if (P.light_h <= 0.0 && max(o.r, max(o.g, o.b)) * o.a > 0.5) { flag = 1.0; }
+    if (hits > 0.0) { flag = 2.0 + hits / 4.0; }
+    textureStore(scene, id.xy, vec4f(light / 4.0, flag));
+    let h = select(0.0, rise / 4.0 * P.depth, P.light_h > 0.0);
+    textureStore(height, id.xy, vec4f(h, 0.0, 0.0, 1.0));
 }
 "#;
 
@@ -53,7 +74,7 @@ pub(super) const MIP: &str = r#"
 fn child(id: vec2u, k: u32) -> vec4f {
     let last = textureDimensions(src) - 1u;
     var m = textureLoad(src, vec2i(min(id * 2u + vec2u(k & 1u, k >> 1u), last)), 0);
-    if (P.jump == 1u) { m.a = step(0.5, m.a); }
+    if (P.jump == 1u) { m.a = opacity(m.a); }
     return m;
 }
 
@@ -75,6 +96,26 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 }
 "#;
 
+/// One mip of the height map: the highest of each 2×2 block, so a skip
+/// over open wall still sees the tallest relief it passes.
+pub(super) const HMIP: &str = r#"
+@group(0) @binding(0) var<uniform> P: Params;
+@group(0) @binding(1) var src: texture_2d<f32>;
+@group(0) @binding(2) var dst: texture_storage_2d<rgba16float, write>;
+
+@compute @workgroup_size(8, 8)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+    let size = textureDimensions(dst);
+    if (id.x >= size.x || id.y >= size.y) { return; }
+    let last = textureDimensions(src) - 1u;
+    var h = -1e4;
+    for (var k = 0u; k < 4u; k++) {
+        h = max(h, textureLoad(src, vec2i(min(id.xy * 2u + vec2u(k & 1u, k >> 1u), last)), 0).r);
+    }
+    textureStore(dst, id.xy, vec4f(h, 0.0, 0.0, 1.0));
+}
+"#;
+
 /// Jump-flood seeds at half the GI size: a pixel seeds the solid channel if
 /// any of its four scene pixels is solid, the open channel if any is open.
 pub(super) const JFA_INIT: &str = r#"
@@ -90,7 +131,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     for (var k = 0u; k < 4u; k++) {
         let q = min(id.xy * 2u + vec2u(k & 1u, k >> 1u), vec2u(P.gw - 1u, P.gh - 1u));
         let flag = textureLoad(scene, vec2i(q), 0).a;
-        solid = solid || flag > 0.5;
+        // 2.5D: only the emitters; the march reads relief from height mips.
+        solid = solid || flag > select(0.5, 1.5, P.light_h > 0.0);
         open = open || flag < 0.5;
     }
     let me = id.x | (id.y << 16u);
@@ -160,47 +202,86 @@ pub(super) const CASCADE: &str = r#"
 @group(0) @binding(3) var prev: texture_2d<f32>;
 @group(0) @binding(4) var samp: sampler;
 @group(0) @binding(5) var dst: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(6) var height: texture_2d<f32>;
 
 // Through the scene at mip `P.jump` (cells of `P.min_step` pixels), cell by
 // cell: each chord absorbs its share of the cell's opacity (a full crossing
 // averages pi/4 of a side) and adds the light that share emits. The distance
 // field skips open space. At mip 0 cells are opaque or not: exact hits.
+// 2.5D (light_h > 0): the emitters hang `light_h` off the surface under
+// them, and a ray is blocked only where the relief rises above the line from
+// the probe to the light: the march keeps the steepest slope seen so far (the
+// horizon) and a light shows by how far it clears it (`soft`, in slope).
+// Light also takes the wall's Lambert term and inverse-square falloff,
+// relative to flatland's 1/t: 2·h·t / (t² + h²).
 fn march(o: vec2f, d: vec2f, t0: f32, t1: f32) -> vec4f {
     let size = vec2f(f32(P.gw), f32(P.gh));
     let cell = P.min_step;
     let inv = 1.0 / select(d, vec2f(1e-6), abs(d) < vec2f(1e-6));
+    let lit = P.light_h > 0.0;
+    var hp = 0.0;
+    if (lit) { hp = textureSampleLevel(height, samp, o / size, 0.0).r; }
+    var hor = -1e4;
     var light = vec3f(0.0);
     var through = 1.0;
     var t = t0;
-    for (var s = 0u; s < 40u; s++) {
+    for (var s = 0u; s < 48u; s++) {
         if (t >= t1) { break; }
         let x = o + d * t;
         if (any(x < vec2f(0.0)) || any(x >= size)) { break; }
         // Distance at half size, made conservative for any pixel inside it.
         let far = textureLoad(sdf, vec2i(x * 0.5), 0).r * 2.0 - 3.0;
-        if (far >= cell) { t += far - 0.5 * cell; continue; }
+        if (far >= cell) {
+            var skip = far - 0.5 * cell;
+            if (lit) {
+                // No light in the skip, only relief: its tallest, from a
+                // max mip about the step's size, in steps that grow with
+                // the distance so the horizon stays within a few percent.
+                skip = min(skip, max(0.4 * t, cell));
+                let lv = clamp(log2(skip), 0.0, f32(textureNumLevels(height) - 1u));
+                let hs = textureSampleLevel(height, samp, (x + d * (0.5 * skip)) / size, lv).r;
+                hor = max(hor, (hs - hp) / max(t + 0.5 * skip, 0.5));
+            }
+            t += skip;
+            continue;
+        }
         let c = floor(x / cell);
         let exits = (c + step(vec2f(0.0), d)) * cell;
         let to_exit = (exits - x) * inv;
         let chord = min(min(to_exit.x, to_exit.y), t1 - t) + 1e-3;
+        let mid = x + d * (0.5 * chord);
         var m: vec4f;
         if (P.jump == 0u) {
             m = textureLoad(scene, vec2i(c), 0);
-            m.a = step(0.5, m.a);
+            m.a = opacity(m.a);
         } else {
             // Filtered at the chord's middle: soft cell edges, no blocks.
-            m = textureSampleLevel(scene, samp, (x + d * (0.5 * chord)) / size, f32(P.jump));
+            m = textureSampleLevel(scene, samp, mid / size, f32(P.jump));
         }
-        if (P.jump > 0u && m.a > 0.0) {
+        // Each chord absorbs its share of the cell's opacity.
+        if (m.a > 0.0) {
             let a = 1.0 - pow(1.0 - min(m.a, 0.999), chord / cell);
             m = vec4f(m.rgb * (a / m.a), a);
         }
         var e = m.rgb;
+        if (lit) {
+            let tm = max(t + 0.5 * chord, 0.5);
+            let hs = textureSampleLevel(height, samp, mid / size, max(f32(P.jump) - 1.0, 0.0)).r;
+            let rise = hs + P.light_h - hp;
+            let vis = clamp((rise / tm - hor) / P.soft + 0.5, 0.0, 1.0);
+            e *= vis * 2.0 * max(rise, 0.0) * tm / (tm * tm + rise * rise);
+            hor = max(hor, (hs - hp) / tm);
+        }
         if (P.falloff > 0.0) { e /= 1.0 + t / P.falloff; }
         light += through * e;
         through *= 1.0 - m.a;
         if (through < 0.02) { return vec4f(light, 0.0); }
         t += chord;
+    }
+    if (lit) {
+        // What lies past the interval shows as far as a light there would
+        // clear this interval's horizon.
+        through *= clamp(((P.light_h - hp) / max(t1, 0.5) - hor) / P.soft + 0.5, 0.0, 1.0);
     }
     return vec4f(light, through);
 }
@@ -326,29 +407,61 @@ fn vs(@builtin(vertex_index) vi: u32) -> V {
     return out;
 }
 
+fn rise(uv: vec2f) -> f32 { return textureSampleLevel(occluders, samp, uv, 0.0).r; }
+
 @fragment
 fn fs(in: V) -> @location(0) vec4f {
     let albedo = textureSampleLevel(surface, samp, in.uv, 0.0).rgb;
     let e = max(textureSampleLevel(emissive, samp, in.uv, 0.0).rgb, vec3f(0.0));
+    let lit = P.light_h > 0.0;
     // Bilinear over the GI texels on this pixel's side of the occluder mask,
-    // so light and shadow edges follow the mask at full resolution.
+    // so light and shadow edges follow the mask at full resolution (flat
+    // mode; in 2.5D every texel is open).
     let o = textureSampleLevel(occluders, samp, in.uv, 0.0);
-    let open = max(o.r, max(o.g, o.b)) * o.a <= 0.5;
+    let open = lit || max(o.r, max(o.g, o.b)) * o.a <= 0.5;
     let dims = vec2f(textureDimensions(gi));
     let g = in.uv * dims - 0.5;
     let base = floor(g);
     let f = g - base;
     var acc = vec4f(0.0);
+    var lum: array<f32, 4>;
     for (var k = 0u; k < 4u; k++) {
         let c = vec2f(f32(k & 1u), f32(k >> 1u));
         let q = vec2i(clamp(base + c, vec2f(0.0), dims - 1.0));
         let t = textureLoad(gi, q, 0);
+        lum[k] = dot(t.rgb, vec3f(0.2126, 0.7152, 0.0722));
         let wb = mix(1.0 - f, f, c);
         var w = wb.x * wb.y + 1e-4;
         if ((t.a > 0.5) != open) { w *= 1e-3; }
         acc += vec4f(t.rgb * w, w);
     }
     let light = acc.rgb / acc.a;
-    return vec4f(albedo * (P.ambient + light * P.intensity) + e * P.egain, 1.0);
+    var shade = 1.0;
+    if (lit && P.ngain > 0.0) {
+        // Relief shading: the normal from the height map, the light's
+        // direction from the fluence gradient (toward the brighter side) and
+        // its distance from that gradient's falloff (1/t²: t = 2L/|∇L|).
+        let od = vec2f(textureDimensions(occluders));
+        let to_out = od.x / dims.x;
+        let depth = P.depth * to_out;
+        let lh = P.light_h * to_out;
+        // Slopes over ±1.5 px (bilinear: a small blur) with steps capped, so
+        // a sharp arris reads as a bevel, not a cliff.
+        let px = 1.5 / od;
+        let hx = (rise(in.uv + vec2f(px.x, 0.0)) - rise(in.uv - vec2f(px.x, 0.0))) / 3.0 * depth;
+        let hy = (rise(in.uv + vec2f(0.0, px.y)) - rise(in.uv - vec2f(0.0, px.y))) / 3.0 * depth;
+        let n = normalize(vec3f(-clamp(vec2f(hx, hy), vec2f(-1.2), vec2f(1.2)), 1.0));
+        let grad = vec2f(mix(lum[1] - lum[0], lum[3] - lum[2], f.y), mix(lum[2] - lum[0], lum[3] - lum[1], f.x)) / to_out;
+        let gl = length(grad);
+        let l = dot(light, vec3f(0.2126, 0.7152, 0.0722));
+        let dist = clamp(2.0 * l / max(gl, 1e-6), 0.5 * lh, 8.0 * lh);
+        let dir = select(vec2f(0.0), grad / gl, gl > 1e-6);
+        let to_light = normalize(vec3f(dir * dist, max(lh - o.r * depth, 1.0)));
+        // Fluence comes from every side, not only the brightest: faces turned
+        // away keep a share of it.
+        let s = clamp(dot(n, to_light) / max(to_light.z, 0.2), 0.3, 2.0);
+        shade = mix(1.0, s, P.ngain);
+    }
+    return vec4f(albedo * (P.ambient + light * P.intensity * shade) + e * P.egain, 1.0);
 }
 "#;

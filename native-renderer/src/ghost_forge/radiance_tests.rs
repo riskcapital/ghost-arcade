@@ -192,7 +192,7 @@ fn merged_cascades_conserve_a_known_emitters_flux() {
         occluders: vec![[0.0; 4]; (w * h) as usize],
         surface: vec![[1.0, 1.0, 1.0, 1.0]; (w * h) as usize],
     };
-    let params = RadianceParams { scale: 1.0, ambient: 0.0, emissive_gain: 0.0, ..Default::default() };
+    let params = RadianceParams { scale: 1.0, ambient: 0.0, emissive_gain: 0.0, light_height: 0.0, ..Default::default() };
     let (_, rc) = run(&device, &queue, &scene, &params);
     let gi = rc.sized.as_ref().unwrap().gi.texture().clone();
     let gi = read(&device, &queue, &gi);
@@ -247,9 +247,9 @@ fn smooth(e0: f32, e1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Albedo and solidity (stands proud of the wall: casts shadows) of one
+/// Albedo and height off the wall plane (px; negative: recessed) of one
 /// pixel of the facade. Later features overwrite earlier ones.
-fn facade_texel(fx: f32, fy: f32) -> ([f32; 3], bool) {
+fn facade_texel(fx: f32, fy: f32) -> ([f32; 3], f32) {
     let grain = fbm(fx / 7.0, fy / 7.0, 3) - 0.5;
     let stain = fbm(fx / 230.0, fy / 120.0, 11) - 0.5;
     let stone = |base: f32, tint: [f32; 3]| tint.map(|t| t * base * (1.0 + grain * 0.12 + stain * 0.16));
@@ -257,7 +257,7 @@ fn facade_texel(fx: f32, fy: f32) -> ([f32; 3], bool) {
     let pale = [1.0, 0.96, 0.89];
     // Night sky above the roofline: open, black.
     if fy < 46.0 {
-        return ([0.004, 0.005, 0.008], false);
+        return ([0.004, 0.005, 0.008], -60.0);
     }
     // Ashlar wall: 54 px courses, 170 px blocks, staggered, fine joints.
     let course = (fy / 54.0).floor();
@@ -266,31 +266,32 @@ fn facade_texel(fx: f32, fy: f32) -> ([f32; 3], bool) {
     let joint = jx.min(170.0 - jx).min(jy.min(54.0 - jy));
     let block = hash((bx / 170.0) as u32, course as u32, 7) - 0.5;
     let mut c = stone(0.60 * (1.0 + block * 0.10), warm).map(|v| v * (0.70 + 0.30 * smooth(0.0, 1.8, joint)));
-    let mut solid = false;
+    // Ashlar relief: a little tooling texture, joints set back.
+    let mut hgt = grain * 0.9 + block * 0.8 - 2.5 * (1.0 - smooth(0.0, 2.5, joint));
     // Grime: darker toward the ground and under the cornice.
     let grime = 1.0 - 0.18 * smooth(500.0, 1080.0, fy) - 0.12 * (1.0 - smooth(150.0, 260.0, fy));
     c = c.map(|v| v * grime);
 
     // Cornice: crown, fillet, corona, drip, dentils, bed moulding, frieze.
     if (46.0..150.0).contains(&fy) {
-        let (base, s) = match fy {
-            y if y < 60.0 => (0.66 - (y - 46.0) * 0.008, true),
-            y if y < 66.0 => (0.40, true),
-            y if y < 84.0 => (0.64 - (y - 66.0) * 0.004, true),
-            y if y < 90.0 => (0.18, false),
+        let (base, h) = match fy {
+            y if y < 60.0 => (0.66 - (y - 46.0) * 0.008, 30.0 + (y - 46.0) * 0.4),
+            y if y < 66.0 => (0.40, 28.0),
+            y if y < 84.0 => (0.64 - (y - 66.0) * 0.004, 34.0),
+            y if y < 90.0 => (0.18, 20.0),
             y if y < 112.0 => {
-                if fx.rem_euclid(26.0) < 15.0 { (0.66 - (y - 90.0) * 0.004, true) } else { (0.20, false) }
+                if fx.rem_euclid(26.0) < 15.0 { (0.66 - (y - 90.0) * 0.004, 22.0) } else { (0.20, 12.0) }
             }
-            y if y < 124.0 => (0.62 * (0.8 + 0.2 * ((y - 112.0) / 12.0 * 3.14).sin()), true),
-            _ => (0.58, false),
+            y if y < 124.0 => (0.62 * (0.8 + 0.2 * ((y - 112.0) / 12.0 * 3.14).sin()), 8.0 + 6.0 * ((y - 112.0) / 12.0 * 3.14).sin()),
+            _ => (0.58, 1.0),
         };
         c = stone(base, pale);
-        solid = s;
+        hgt = h + grain;
     }
     // String course over the ground floor.
     if (860.0..884.0).contains(&fy) {
         c = stone(0.60 - (fy - 860.0) * 0.008, pale);
-        solid = true;
+        hgt = 12.0 - (fy - 872.0).abs() * 0.25;
     }
     // Rusticated ground floor: deep V channels.
     if fy >= 884.0 {
@@ -300,6 +301,7 @@ fn facade_texel(fx: f32, fy: f32) -> ([f32; 3], bool) {
         let channel = jx.min(196.0 - jx).min(jy.min(49.0 - jy));
         let tint = 1.0 + (hash((bx / 196.0) as u32, course as u32, 9) - 0.5) * 0.12;
         c = stone(0.50 * tint, warm).map(|v| v * (0.35 + 0.65 * smooth(0.0, 6.0, channel)) * grime);
+        hgt = 3.0 * (grain + 0.5) - 7.0 * (1.0 - smooth(0.0, 6.0, channel));
     }
     // Arched doorways in the three middle bays.
     for &(cx, _) in &BAYS[1..4] {
@@ -308,17 +310,17 @@ fn facade_texel(fx: f32, fy: f32) -> ([f32; 3], bool) {
         let r = if dy < 0.0 { (dx * dx + dy * dy).sqrt() } else { dx.abs() };
         if fy > 860.0 && r < 104.0 && fy >= 884.0 {
             c = [0.02, 0.022, 0.026];
-            solid = false;
+            hgt = -40.0;
         } else if fy >= 884.0 && r < 124.0 {
             // Voussoirs (radial joints) round the arch, a keystone on top.
             let a = dy.atan2(dx);
             let joints = if dy < 0.0 { ((a * 9.0 / 3.14159).rem_euclid(1.0) - 0.5).abs() * 2.0 } else { 1.0 };
             c = stone(0.62, pale).map(|v| v * (0.6 + 0.4 * smooth(0.0, 0.15, joints)));
-            solid = true;
+            hgt = 5.0 - 2.5 * (1.0 - smooth(0.0, 0.15, joints)) + grain;
         }
         if (fx - cx).abs() < 16.0 && (836.0..870.0).contains(&fy) {
             c = stone(0.68, pale);
-            solid = true;
+            hgt = 10.0;
         }
     }
     // Windows: architrave, reveal, glass, glazing bars, sill; pediments
@@ -331,11 +333,11 @@ fn facade_texel(fx: f32, fy: f32) -> ([f32; 3], bool) {
                 let edge = (fx - x0).min(x1 - fx).min(fy - y0).min(y1 - fy);
                 if edge < 12.0 {
                     c = stone(0.68, pale).map(|v| v * (0.85 + 0.15 * smooth(0.0, 4.0, edge)));
-                    solid = true;
+                    hgt = 3.0 + 4.0 * smooth(0.0, 4.0, edge) - 3.0 * smooth(8.0, 12.0, edge);
                 } else if edge < 22.0 {
                     // Reveal: the wall's depth, darker toward the glass.
                     c = stone(0.42 - (edge - 12.0) * 0.022, warm);
-                    solid = false;
+                    hgt = -(edge - 12.0) * 1.4;
                 } else {
                     let (gx0, gx1, gy0, gy1) = (x0 + 22.0, x1 - 22.0, y0 + 22.0, y1 - 22.0);
                     let u = (fx - gx0) / (gx1 - gx0);
@@ -344,12 +346,12 @@ fn facade_texel(fx: f32, fy: f32) -> ([f32; 3], bool) {
                         || [1.0 / 3.0, 0.5, 2.0 / 3.0].iter().any(|&b| (v - b).abs() * (gy1 - gy0) < if b == 0.5 { 4.5 } else { 2.5 });
                     if bar {
                         c = [0.30, 0.29, 0.27];
-                        solid = true;
+                        hgt = -10.0;
                     } else {
                         let pane = hash((u * 2.0) as u32 + cx as u32, (v * 6.0) as u32 + row as u32 * 9, 5);
                         let g = 0.055 + 0.03 * pane + 0.02 * v;
                         c = [g * 0.8, g * 0.9, g * 1.15];
-                        solid = false;
+                        hgt = -14.0;
                     }
                 }
             }
@@ -357,7 +359,7 @@ fn facade_texel(fx: f32, fy: f32) -> ([f32; 3], bool) {
             if (x0 - 20.0..x1 + 20.0).contains(&fx) {
                 if (y1..y1 + 14.0).contains(&fy) {
                     c = stone(0.66 - (fy - y1) * 0.012, pale);
-                    solid = true;
+                    hgt = 12.0 - (fy - y1) * 0.3;
                 } else if (y1 + 14.0..y1 + 90.0).contains(&fy) && (x0..x1).contains(&fx) {
                     let streak = fbm(fx / 3.0, fy / 60.0, 21);
                     let k = 1.0 - 0.3 * smooth(0.45, 0.8, streak) * (1.0 - (fy - y1 - 14.0) / 76.0);
@@ -373,30 +375,30 @@ fn facade_texel(fx: f32, fy: f32) -> ([f32; 3], bool) {
                 if (apex_y..base_y + 12.0).contains(&fy) && (fx - cx).abs() < half {
                     if fy >= base_y {
                         c = stone(0.66 - (fy - base_y) * 0.01, pale);
-                        solid = true;
+                        hgt = 12.0;
                     } else if (fx - cx).abs() < span {
                         let from_edge = (span - (fx - cx).abs()) * (base_y - apex_y) / half;
                         if from_edge < 11.0 {
                             c = stone(0.67, pale);
-                            solid = true;
+                            hgt = 9.0 + 2.0 * smooth(0.0, 5.0, from_edge);
                         } else {
                             c = stone(0.56, warm);
-                            solid = false;
+                            hgt = 1.0 + grain;
                         }
                     }
                 }
             } else if row == 0 {
                 if (228.0..240.0).contains(&fy) && (fx - cx).abs() < hw + 16.0 {
                     c = stone(0.66, pale);
-                    solid = true;
+                    hgt = 12.0;
                 }
             } else if (fx - cx).abs() < hw + 22.0 {
                 if (560.0..578.0).contains(&fy) {
                     c = stone(0.66 - (fy - 560.0) * 0.008, pale);
-                    solid = true;
+                    hgt = 14.0 - (fy - 560.0) * 0.2;
                 } else if (578.0..592.0).contains(&fy) && (fx - cx).abs() > hw + 6.0 {
                     c = stone(0.62, pale);
-                    solid = true;
+                    hgt = 9.0;
                 }
             }
         }
@@ -421,21 +423,27 @@ fn facade_texel(fx: f32, fy: f32) -> ([f32; 3], bool) {
             let flute = if fluted { 0.86 + 0.14 * ((u * 10.0 * std::f32::consts::PI).cos() * 0.5 + 0.5) } else { 1.0 };
             let base = if fy >= 884.0 { 0.52 } else { 0.70 };
             c = stone(base * shade * flute, pale).map(|v| v * grime.max(0.85));
-            solid = true;
+            // Half-round shaft (pilasters through the ground floor), flutes
+            // cut into it.
+            let body = if round { 5.0 + 15.0 * (1.0 - u * u).max(0.0).sqrt() } else if fy >= 884.0 { 9.0 } else { 18.0 };
+            let cut = if fluted { 1.8 * ((u * 10.0 * std::f32::consts::PI).cos() * 0.5 - 0.5) } else { 0.0 };
+            hgt = body + cut + grain * 0.6;
         }
     }
-    (c, solid)
+    (c, hgt)
 }
 
 fn facade(w: u32, h: u32) -> (Vec<[f32; 4]>, Vec<[f32; 4]>) {
     let mut surface = vec![[0.0; 4]; (w * h) as usize];
     let mut solid = vec![0.0f32; (w * h) as usize];
+    let mut heights = vec![0.0f32; (w * h) as usize];
     for y in 0..h {
         for x in 0..w {
-            let (c, s) = facade_texel(x as f32 + 0.5, y as f32 + 0.5);
+            let (c, hgt) = facade_texel(x as f32 + 0.5, y as f32 + 0.5);
             let i = (y * w + x) as usize;
             surface[i] = [c[0], c[1], c[2], 1.0];
-            solid[i] = if s { 1.0 } else { 0.0 };
+            heights[i] = hgt;
+            solid[i] = if hgt > 4.0 { 1.0 } else { 0.0 };
         }
     }
     // Contact shadow: open wall darkens beside what stands proud of it.
@@ -463,7 +471,8 @@ fn facade(w: u32, h: u32) -> (Vec<[f32; 4]>, Vec<[f32; 4]>) {
             }
         }
     }
-    let occluders = solid.iter().map(|&s| [s, s, s, 1.0]).collect();
+    // Height map, px off the wall (the stills set `depth` 1).
+    let occluders = heights.iter().map(|&h| [h, h, h, 1.0]).collect();
     (surface, occluders)
 }
 
@@ -480,15 +489,26 @@ fn stroke(emissive: &mut [[f32; 4]], w: u32, h: u32, points: &[(f32, f32)], colo
         let len2 = (vx * vx + vy * vy).max(1e-6);
         for y in y0..=y1 {
             for x in x0..=x1 {
-                let (px, py) = (x as f32 + 0.5 - ax, y as f32 + 0.5 - ay);
-                let t = ((px * vx + py * vy) / len2).clamp(0.0, 1.0);
-                let d = ((px - vx * t).powi(2) + (py - vy * t).powi(2)).sqrt();
-                let cover = (width * 0.5 - d + 0.5).clamp(0.0, 1.0);
-                let core = (1.0 - d / (width * 0.5)).clamp(0.0, 1.0).powi(2);
+                // 4×4 supersampled: the tube's edge and hot core without steps.
+                let top = color.iter().cloned().fold(0.0, f32::max);
+                let (mut rgb, mut cover) = ([0.0f32; 3], 0.0f32);
+                for k in 0..16 {
+                    let (sx, sy) = ((k % 4) as f32 * 0.25 + 0.125, (k / 4) as f32 * 0.25 + 0.125);
+                    let (px, py) = (x as f32 + sx - ax, y as f32 + sy - ay);
+                    let t = ((px * vx + py * vy) / len2).clamp(0.0, 1.0);
+                    let d = ((px - vx * t).powi(2) + (py - vy * t).powi(2)).sqrt();
+                    if d > width * 0.5 {
+                        continue;
+                    }
+                    let core = (1.0 - d / (width * 0.5)).powi(2);
+                    for c in 0..3 {
+                        rgb[c] += (color[c] + (top - color[c]) * 0.55 * core) * (0.8 + 0.6 * core) / 16.0;
+                    }
+                    cover += 1.0 / 16.0;
+                }
                 let px = &mut emissive[(y * w + x) as usize];
                 for c in 0..3 {
-                    let hot = color[c] + (color.iter().cloned().fold(0.0, f32::max) - color[c]) * 0.55 * core;
-                    px[c] = px[c].max(hot * cover * (0.8 + 0.6 * core));
+                    px[c] = px[c].max(rgb[c]);
                 }
                 px[3] = px[3].max(cover);
             }
@@ -594,7 +614,7 @@ fn stills_scenes(w: u32, h: u32) -> Vec<(&'static str, Scene, RadianceParams)> {
     let (surface, occluders) = facade(w, h);
     let cyan = [0.2, 2.4, 6.0];
     let magenta = [6.0, 0.3, 3.0];
-    let amber = [5.0, 1.7, 0.2];
+    let amber = [2.4, 0.8, 0.1];
     let violet = [2.2, 0.5, 6.0];
     let gold = [6.0, 3.6, 1.2];
     let blank = || vec![[0.0f32; 4]; (w * h) as usize];
@@ -617,7 +637,7 @@ fn stills_scenes(w: u32, h: u32) -> Vec<(&'static str, Scene, RadianceParams)> {
     stroke(&mut three, w, h, &curve(|t| {
         (1060.0 + t * 820.0, 780.0 - 520.0 * t + 70.0 * (t * 11.0).sin())
     }, 900), violet, 6.0);
-    let params = RadianceParams { intensity: 2.2, ambient: 0.006, falloff: 420.0, ..Default::default() };
+    let params = RadianceParams { intensity: 0.8, ambient: 0.006, depth: 1.0, normal_gain: 0.8, ..Default::default() };
     vec![
         ("neon wave", Scene { w, h, emissive: one, occluders: occluders.clone(), surface: surface.clone() }, params),
         ("script and plinth line", Scene { w, h, emissive: two, occluders: occluders.clone(), surface: surface.clone() }, params),

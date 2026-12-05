@@ -1,9 +1,12 @@
 //! 2D radiance cascades: light from one layer's emissive output falling on
 //! the mapped surfaces around it, with soft shadows behind occluders.
 //!
-//! Inputs, all sampled: an emissive texture (HDR, anything glowing), an
-//! occluder mask (any channel × alpha over one half: columns, window frames,
-//! masks) and the surface to light (its albedo). The occluder mask and the
+//! Inputs, all sampled: an emissive texture (HDR, anything glowing), the
+//! occluders and the surface to light (its albedo). In 2.5D mode (the
+//! default, `light_height > 0`) the occluders' red channel is a height map
+//! of the relief (sills, columns, cornices; negative: recessed glass) and
+//! the lights hang off the surface; in flat mode it is a mask (any channel ×
+//! alpha over one half) of walls. The occluder mask and the
 //! emitters are jump-flooded into a distance field (`occluder_sdf`), the
 //! cascades are marched and merged top-down into `gi_rgba16f`, and the
 //! composite draws `surface × (ambient + gi × intensity) + emissive` into the
@@ -36,17 +39,30 @@ pub(crate) struct RadianceParams {
     pub relief: f32,
     /// Output pixels over which light halves (0: flat 2D falloff only).
     pub falloff: f32,
+    /// 2.5D: how far the lights hang off the surface, output px. The
+    /// occluder texture's red channel is then a height map (× `depth`):
+    /// relief casts shadows only where it rises above the line to the light.
+    /// 0: flat mode, every occluder pixel a wall.
+    pub light_height: f32,
+    /// Output px of height per unit of the occluder texture's red channel.
+    pub depth: f32,
+    /// Penumbra width, as a slope (rise over distance).
+    pub softness: f32,
+    /// How much the height map's normals shade the light.
+    pub normal_gain: f32,
 }
 
 impl Default for RadianceParams {
     fn default() -> Self {
-        Self { scale: 0.28, intensity: 1.0, ambient: 0.02, emissive_gain: 1.0, threshold: 0.05, relief: 0.6, falloff: 0.0 }
+        Self { scale: 0.28, intensity: 1.0, ambient: 0.02, emissive_gain: 1.0, threshold: 0.05, relief: 0.6, falloff: 0.0,
+            light_height: 40.0, depth: 24.0, softness: 0.2, normal_gain: 0.8 }
     }
 }
 
 /// A graph's `radiance` block: graph texture ids and the light settings.
 /// `{ "emissive": id, "occluders": id, "surface": id, "output": id,
-///    "intensity", "ambient", "scale", "emissive_gain", "threshold", "relief", "falloff" }`
+///    "intensity", "ambient", "scale", "emissive_gain", "threshold", "relief", "falloff",
+///    "light_height", "depth", "softness", "normal_gain" }`
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RadianceJob {
     pub emissive: String,
@@ -82,6 +98,10 @@ impl RadianceJob {
                 threshold: number("threshold", defaults.threshold),
                 relief: number("relief", defaults.relief),
                 falloff: number("falloff", defaults.falloff),
+                light_height: number("light_height", defaults.light_height),
+                depth: number("depth", defaults.depth),
+                softness: number("softness", defaults.softness),
+                normal_gain: number("normal_gain", defaults.normal_gain),
             },
         }))
     }
@@ -122,6 +142,10 @@ struct Params {
     relief: f32,
     falloff: f32,
     min_step: f32,
+    light_h: f32,
+    depth: f32,
+    soft: f32,
+    ngain: f32,
     pad: f32,
 }
 
@@ -233,10 +257,12 @@ struct Sized {
     lh: u32,
     common: wgpu::Buffer,
     scene: wgpu::TextureView,
+    height: wgpu::TextureView,
     gi: wgpu::TextureView,
     jfa_init_group: wgpu::BindGroup,
     jfa_groups: Vec<wgpu::BindGroup>,
     mip_groups: Vec<(wgpu::BindGroup, [u32; 2])>,
+    hmip_groups: Vec<(wgpu::BindGroup, [u32; 2])>,
     cascade_params: Vec<(wgpu::Buffer, Params)>,
     sdf_group: wgpu::BindGroup,
     cascade_groups: Vec<(wgpu::BindGroup, [u32; 2])>,
@@ -250,6 +276,7 @@ pub(crate) struct RadianceCascades {
     jfa: Stage,
     sdf: Stage,
     mip: Stage,
+    hmip: Stage,
     cascade: Stage,
     blocks: Stage,
     resolve: Stage,
@@ -270,6 +297,18 @@ fn lod(c: u32, mips: u32) -> u32 {
     let lod = if c >= 4 { c + 1 } else { c.saturating_sub(1) };
     lod.min(mips - 1)
 }
+fn scene_texture_desc(gw: u32, gh: u32, mips: u32) -> wgpu::TextureDescriptor<'static> {
+    wgpu::TextureDescriptor {
+        label: Some("Radiance Scene"),
+        size: wgpu::Extent3d { width: gw, height: gh, depth_or_array_layers: 1 },
+        mip_level_count: mips,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: SCENE,
+        usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    }
+}
 const JFA: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Uint;
 const SDF: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Float;
 /// Largest jump-flood step, in half-GI pixels: distances past twice this
@@ -283,14 +322,15 @@ impl RadianceCascades {
             layout(device, "Radiance Composite", &[Uniform, Float(true), Float(true), Float(false), Sampler, Float(true)]);
         Self {
             seed: stage(device, "Radiance Seed", wgsl::SEED, &[
-                Uniform, Float(true), Float(true), Sampler, Store(SCENE),
+                Uniform, Float(true), Float(true), Sampler, Store(SCENE), Store(SCENE),
             ]),
             jfa_init: stage(device, "Radiance Jump Flood Seeds", wgsl::JFA_INIT, &[Uniform, Float(false), Store(JFA)]),
             jfa: stage(device, "Radiance Jump Flood", wgsl::JFA, &[Uniform, Uint, Store(JFA)]),
             sdf: stage(device, "Radiance SDF", wgsl::SDF, &[Uniform, Uint, Store(SDF)]),
             mip: stage(device, "Radiance Scene Mip", wgsl::MIP, &[Uniform, Float(false), Store(SCENE)]),
+            hmip: stage(device, "Radiance Height Mip", wgsl::HMIP, &[Uniform, Float(false), Store(SCENE)]),
             cascade: stage(device, "Radiance Cascade", wgsl::CASCADE, &[
-                Uniform, Float(false), Float(true), Float(true), Sampler, Store(SCENE),
+                Uniform, Float(false), Float(true), Float(true), Sampler, Store(SCENE), Float(true),
             ]),
             blocks: stage(device, "Radiance Blocks", wgsl::BLOCKS, &[Uniform, Float(false), Float(false), Store(SCENE)]),
             resolve: stage(device, "Radiance Resolve", wgsl::RESOLVE, &[
@@ -326,16 +366,7 @@ impl RadianceCascades {
         }
         let count = cascade_count(gw, gh);
         let mips = SCENE_MIPS.min(gw.min(gh).ilog2() + 1);
-        let scene_texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Radiance Scene"),
-            size: wgpu::Extent3d { width: gw, height: gh, depth_or_array_layers: 1 },
-            mip_level_count: mips,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: SCENE,
-            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        });
+        let scene_texture = device.create_texture(&scene_texture_desc(gw, gh, mips));
         let scene_level = |level: u32| {
             scene_texture.create_view(&wgpu::TextureViewDescriptor {
                 base_mip_level: level,
@@ -367,6 +398,20 @@ impl RadianceCascades {
         let sdf = texture("Radiance Occluder SDF", lw, lh, SDF);
         let cascades = [texture("Radiance Cascade A", tex_w, tex_h, SCENE), texture("Radiance Cascade B", tex_w, tex_h, SCENE)];
         let gi = texture("Radiance GI", gw, gh, SCENE);
+        let height_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Radiance Height"),
+            mip_level_count: mips,
+            ..scene_texture_desc(gw, gh, mips)
+        });
+        let height_level = |level: u32| {
+            height_texture.create_view(&wgpu::TextureViewDescriptor {
+                base_mip_level: level,
+                mip_level_count: Some(1),
+                ..Default::default()
+            })
+        };
+        let height = height_level(0);
+        let height_all = height_texture.create_view(&Default::default());
         let base = Params { gw, gh, lw, lh, count, tex_w: tex_w as f32, tex_h: tex_h as f32, ..Default::default() };
         let uniform = |params: Params| {
             let buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -408,6 +453,7 @@ impl RadianceCascades {
             TextureView(&sdf),
         ]);
         let mut mip_groups = Vec::new();
+        let mut hmip_groups = Vec::new();
         for level in 1..mips {
             let buffer = uniform(Params { jump: level, ..base });
             let (w, h) = ((gw >> level).max(1), (gh >> level).max(1));
@@ -416,6 +462,14 @@ impl RadianceCascades {
                     buffer.as_entire_binding(),
                     TextureView(&scene_level(level - 1)),
                     TextureView(&scene_level(level)),
+                ]),
+                [w.div_ceil(8), h.div_ceil(8)],
+            ));
+            hmip_groups.push((
+                bind(device, &self.hmip.layout, &[
+                    common.as_entire_binding(),
+                    TextureView(&height_level(level - 1)),
+                    TextureView(&height_level(level)),
                 ]),
                 [w.div_ceil(8), h.div_ceil(8)],
             ));
@@ -446,6 +500,7 @@ impl RadianceCascades {
                 TextureView(&cascades[(c as usize + 1) % 2]),
                 Sampler(&self.sampler),
                 TextureView(&cascades[c as usize % 2]),
+                TextureView(&height_all),
             ]);
             cascade_groups.push((group, [((1 << c) * pw).div_ceil(16), ((1 << c) * ph).div_ceil(8)]));
             cascade_params.push((buffer, params));
@@ -474,10 +529,12 @@ impl RadianceCascades {
             lh,
             common,
             scene,
+            height,
             gi,
             jfa_init_group,
             jfa_groups,
             mip_groups,
+            hmip_groups,
             cascade_params,
             sdf_group,
             cascade_groups,
@@ -567,12 +624,17 @@ impl RadianceCascades {
             egain: params.emissive_gain,
             threshold: params.threshold,
             relief: params.relief,
+            light_h: params.light_height.max(0.0) * scale,
+            depth: params.depth * scale,
+            soft: params.softness.max(1e-3),
+            ngain: params.normal_gain,
             ..Default::default()
         };
         queue.write_buffer(&sized.common, 0, bytemuck::bytes_of(&common));
         let falloff = params.falloff.max(0.0) * scale;
         for (buffer, cascade) in &sized.cascade_params {
-            queue.write_buffer(buffer, 0, bytemuck::bytes_of(&Params { falloff, ..*cascade }));
+            let params = Params { falloff, light_h: common.light_h, depth: common.depth, soft: common.soft, ..*cascade };
+            queue.write_buffer(buffer, 0, bytemuck::bytes_of(&params));
         }
         use wgpu::BindingResource::{Sampler, TextureView};
         let seed_group = bind(device, &self.seed.layout, &[
@@ -581,6 +643,7 @@ impl RadianceCascades {
             TextureView(occluders),
             Sampler(&self.sampler),
             TextureView(&sized.scene),
+            TextureView(&sized.height),
         ]);
         let groups = [sized.gw.div_ceil(8), sized.gh.div_ceil(8)];
         let compute = |encoder: &mut wgpu::CommandEncoder, label: &str, stage: &Stage, work: &[(&wgpu::BindGroup, [u32; 2])]| {
@@ -603,6 +666,8 @@ impl RadianceCascades {
         compute(encoder, "radiance-sdf", &self.sdf, &[(&sized.sdf_group, low)]);
         let mips: Vec<_> = sized.mip_groups.iter().map(|(group, dispatch)| (group, *dispatch)).collect();
         compute(encoder, "radiance-mips", &self.mip, &mips);
+        let hmips: Vec<_> = sized.hmip_groups.iter().map(|(group, dispatch)| (group, *dispatch)).collect();
+        compute(encoder, "radiance-mips", &self.hmip, &hmips);
         let cascades: Vec<_> = sized.cascade_groups.iter().map(|(group, dispatch)| (group, *dispatch)).collect();
         compute(encoder, "radiance-cascades", &self.cascade, &cascades);
         let block_groups = [sized.gw.div_ceil(16).div_ceil(8), sized.gh.div_ceil(16).div_ceil(8)];
