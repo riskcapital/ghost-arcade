@@ -109,6 +109,10 @@ pub struct Hub {
     desktop: Option<u64>,
     /// `projectState`; None is `undefined` (a sync that carried no project).
     project: Option<Value>,
+    /// What the desktop said it understands (its sync's `capabilities`), passed
+    /// on with every sync so a linked iPad can tell a desktop that takes its
+    /// newer messages from a released one that drops them.
+    capabilities: Option<Value>,
     media: Value,
     vj_clips: Option<Value>,
     compositions: Value,
@@ -337,6 +341,7 @@ impl Hub {
             project: Some(json!({
                 "id": "default", "name": "Untitled Project", "width": 1920, "height": 1080, "layers": [], "selectedLayerId": null,
             })),
+            capabilities: None,
             media: json!([]),
             vj_clips: None,
             compositions: json!([]),
@@ -489,12 +494,8 @@ impl Hub {
             id,
             Client { handle, remote, studio_address, studio_peers: Vec::new(), studio_client: None, studio_client_seen: None, asset_base },
         );
-        let mut sync = Map::new();
-        sync.insert("type".into(), "sync".into());
-        if let Some(p) = &self.project {
-            sync.insert("project".into(), p.clone());
-        }
-        self.reply(id, &obj(sync));
+        let sync = self.sync_message();
+        self.reply(id, &sync);
         if js::has_length(&self.media) {
             let msg = json!({ "type": "library_sync", "library": self.media });
             let shared = serialize(&msg).into();
@@ -685,6 +686,19 @@ impl Hub {
 
     // ── Messages ─────────────────────────────────────────────────────
 
+    /// `{ type: 'sync', project, capabilities }`, each only when known.
+    fn sync_message(&self) -> Value {
+        let mut out = Map::new();
+        out.insert("type".into(), "sync".into());
+        if let Some(p) = &self.project {
+            out.insert("project".into(), p.clone());
+        }
+        if let Some(c) = &self.capabilities {
+            out.insert("capabilities".into(), c.clone());
+        }
+        obj(out)
+    }
+
     fn handle_message(&mut self, sender: u64, msg: Map<String, Value>) {
         let kind = kind_of(&msg).to_string();
         if access::is_host_message(&kind) && Some(sender) != self.desktop {
@@ -714,12 +728,9 @@ impl Hub {
             }
             "sync" => {
                 self.project = msg.get("project").cloned();
-                let mut out = Map::new();
-                out.insert("type".into(), "sync".into());
-                if let Some(p) = &self.project {
-                    out.insert("project".into(), p.clone());
-                }
-                self.broadcast(sender, &obj(out));
+                self.capabilities = clean_capabilities(msg.get("capabilities"));
+                let out = self.sync_message();
+                self.broadcast(sender, &out);
             }
             "control_point" => {
                 let corner = msg.get("corner").and_then(Value::as_str).unwrap_or("");
@@ -772,12 +783,65 @@ impl Hub {
                 self.broadcast_all(&whole);
             }
             "sync_request" => {
-                let mut out = Map::new();
-                out.insert("type".into(), "sync".into());
-                if let Some(p) = &self.project {
-                    out.insert("project".into(), p.clone());
+                let out = self.sync_message();
+                self.reply(sender, &out);
+            }
+            // Curves and masks from a paired iPad editing the mapping: checked
+            // (bounded sizes, finite numbers), kept in the cached project for
+            // clients that connect later, and forwarded.
+            "mesh_bezier" => {
+                let Some(id) = msg.get("layerId").filter(|v| v.is_string()) else { return Ok(()) };
+                let bezier = msg.get("bezier") == Some(&Value::Bool(true));
+                if let Some(layer) = find_layer(&mut self.project, Some(id))?
+                    && js::truthy(js::get(Some(layer), "meshGrid")?) {
+                        js::set(prop_mut(layer, "meshGrid").expect("checked above"), "bezier", Some(Value::Bool(bezier)))?;
+                    }
+                self.broadcast(sender, &json!({ "type": "mesh_bezier", "layerId": id, "bezier": bezier }));
+            }
+            "mesh_tangents" => {
+                let Some(id) = msg.get("layerId").filter(|v| v.is_string()).cloned() else { return Ok(()) };
+                let (Some(row), Some(col)) = (js::integer(msg.get("row")), js::integer(msg.get("col"))) else { return Ok(()) };
+                if !(0.0..32.0).contains(&row) || !(0.0..32.0).contains(&col) {
+                    return Ok(());
                 }
-                self.reply(sender, &obj(out));
+                let Some(tangents) = clean_tangents(msg.get("tangents")) else { return Ok(()) };
+                if let Some(layer) = find_layer(&mut self.project, Some(&id))?
+                    && let Some(grid @ Value::Object(_)) = prop_mut(layer, "meshGrid") {
+                        let rows = grid.get("rows").and_then(Value::as_f64).unwrap_or(0.0);
+                        let cols = grid.get("cols").and_then(Value::as_f64).unwrap_or(0.0);
+                        if row < rows && col < cols {
+                            if !matches!(grid.get("tangents"), Some(Value::Array(_))) {
+                                let empty = vec![Value::Array(vec![Value::Null; cols as usize]); rows as usize];
+                                js::set(grid, "tangents", Some(Value::Array(empty)))?;
+                            }
+                            if let Some(Value::Array(t)) = prop_mut(grid, "tangents")
+                                && let Some(Value::Array(cells)) = t.get_mut(row as usize)
+                                    && (col as usize) < cells.len() {
+                                        cells[col as usize] = tangents.clone();
+                                    }
+                        }
+                    }
+                self.broadcast(sender, &json!({ "type": "mesh_tangents", "layerId": id, "row": num(row), "col": num(col), "tangents": tangents }));
+            }
+            "layer_mask" => {
+                let Some(id) = msg.get("layerId").filter(|v| v.is_string()).cloned() else { return Ok(()) };
+                let Some(mask) = clean_mask(msg.get("mask")) else { return Ok(()) };
+                if let Some(layer) = find_layer(&mut self.project, Some(&id))? {
+                    js::set(layer, "mask", Some(mask.clone()))?;
+                }
+                self.broadcast(sender, &json!({ "type": "layer_mask", "layerId": id, "mask": mask }));
+            }
+            // Output preview for an iPad editing the mapping: the iPad asks, the
+            // desktop answers with small JPEG frames for as long as it keeps asking.
+            "output_preview_request" => {
+                let on = msg.get("on") == Some(&Value::Bool(true));
+                let mut out = Map::new();
+                out.insert("type".into(), "output_preview_request".into());
+                out.insert("on".into(), Value::Bool(on));
+                if let Some(w) = msg.get("width") {
+                    out.insert("width".into(), w.clone());
+                }
+                self.send_desktop(&obj(out));
             }
             "select_layer" => {
                 match &mut self.project {
@@ -976,12 +1040,14 @@ impl Hub {
             | "update_vj_shader_value" | "add_vj_comp_effect" | "remove_vj_comp_effect" | "toggle_vj_comp_effect"
             | "update_vj_comp_effect_params" | "add_vj_clip_effect" | "remove_vj_clip_effect" | "toggle_vj_clip_effect"
             | "update_vj_clip_effect_params" | "lightpainting_hover" | "lightpainting_stroke_start" | "lightpainting_stroke_point"
-            | "lightpainting_stroke_end" | "lightpainting_undo" | "lightpainting_clear" | "studio_capabilities"
+            | "lightpainting_stroke_end" | "lightpainting_undo" | "lightpainting_clear" | "lightpainting_stroke_add"
+            | "lightpainting_stroke_remove" | "lightpainting_strokes_add" | "lightpainting_strokes_added" | "output_preview_frame"
+            | "studio_capabilities"
             | "set_vj_crossfader_enabled" | "set_vj_crossfader_value" | "set_vj_crossfader_transition" | "set_vj_crossfader_curve"
             | "set_vj_crossfader_blend_mode" | "vj_cut_to_a" | "vj_cut_to_b" | "set_vj_quantization" | "clear_vj_pending_triggers"
             | "set_vj_macro_value" | "recall_vj_snapshot" | "save_vj_snapshot" | "vj_tap_tempo" | "vj_clear_manual_bpm"
             | "toggle_vj_layer_solo" | "toggle_vj_layer_mute" | "beat_pulse" | "set_output_freeze" => {
-                if !kind.starts_with("lightpainting_") && !matches!(kind, "studio_capabilities" | "beat_pulse" | "set_vj_master_opacity") {
+                if !kind.starts_with("lightpainting_") && !matches!(kind, "studio_capabilities" | "beat_pulse" | "set_vj_master_opacity" | "output_preview_frame") {
                     eprintln!("[*] {kind}");
                 }
                 self.broadcast(sender, &whole);
@@ -1131,6 +1197,76 @@ fn position(msg: &Map<String, Value>) -> Option<(Value, Value)> {
     (x.is_number() && y.is_number()).then(|| (x.clone(), y.clone()))
 }
 
+/// The desktop's capability names: short lowercase words, at most 64.
+fn clean_capabilities(v: Option<&Value>) -> Option<Value> {
+    let Some(Value::Array(items)) = v else { return None };
+    let ok = |s: &str| (1..=40).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    Some(Value::Array(items.iter().filter(|c| c.as_str().is_some_and(ok)).take(64).cloned().collect()))
+}
+
+// ═══ Checks for iPad mapping edits (same rules as src/lib/sync/remoteMapEdits.ts) ═══
+
+fn finite(v: Option<&Value>) -> Option<f64> {
+    v?.as_f64().filter(|f| f.is_finite())
+}
+
+/// `{x, y}` with finite numbers, clamped to lo..hi.
+fn clean_point(v: Option<&Value>, lo: f64, hi: f64) -> Option<Value> {
+    let p = v?.as_object()?;
+    let (x, y) = (finite(p.get("x"))?, finite(p.get("y"))?);
+    Some(json!({ "x": num(x.clamp(lo, hi)), "y": num(y.clamp(lo, hi)) }))
+}
+
+/// One mesh point's tangents: Some(null) straightens it, None is not a valid message.
+fn clean_tangents(v: Option<&Value>) -> Option<Value> {
+    match v {
+        Some(Value::Null) => return Some(Value::Null),
+        Some(Value::Object(_)) => {}
+        _ => return None,
+    }
+    let mut out = Map::new();
+    for side in ["right", "down", "left", "up"] {
+        if let Some(p) = clean_point(v.and_then(|t| t.get(side)), -2.0, 2.0) {
+            out.insert(side.into(), p);
+        }
+    }
+    Some(if out.is_empty() { Value::Null } else { Value::Object(out) })
+}
+
+/// A layer's whole mask: Some(null) clears it, None is not a valid message.
+fn clean_mask(v: Option<&Value>) -> Option<Value> {
+    let m = match v {
+        Some(Value::Null) => return Some(Value::Null),
+        Some(Value::Object(m)) => m,
+        _ => return None,
+    };
+    let Some(Value::Array(raw)) = m.get("shapes") else { return None };
+    let mut shapes = Vec::new();
+    for s in raw.iter().take(16) {
+        let Some(Value::Array(pts)) = s.get("points") else { continue };
+        let mut points = Vec::new();
+        for q in pts.iter().take(256) {
+            let Some(Value::Object(mut a)) = clean_point(Some(q), -2.0, 3.0) else { continue };
+            if let Some(c) = clean_point(q.get("cpIn"), -2.0, 3.0) {
+                a.insert("cpIn".into(), c);
+            }
+            if let Some(c) = clean_point(q.get("cpOut"), -2.0, 3.0) {
+                a.insert("cpOut".into(), c);
+            }
+            points.push(Value::Object(a));
+        }
+        if !points.is_empty() {
+            shapes.push(json!({ "points": points, "closed": s.get("closed") != Some(&Value::Bool(false)) }));
+        }
+    }
+    Some(json!({
+        "enabled": m.get("enabled") != Some(&Value::Bool(false)),
+        "inverted": m.get("inverted") == Some(&Value::Bool(true)),
+        "feather": num(finite(m.get("feather")).map_or(0.0, |f| f.clamp(0.0, 1.0))),
+        "shapes": shapes,
+    }))
+}
+
 fn length_text(v: &Value) -> String {
     match v {
         Value::Array(items) => items.len().to_string(),
@@ -1176,5 +1312,168 @@ mod tests {
         assert_eq!(find_layer(&mut none, None).map(|l| l.is_some()), Err(TypeError));
         assert_eq!(vj_clip_count(Some(&json!({ "blocks": [{ "clipGrid": [[1, null], [null, 2]] }] }))), Ok(2));
         assert_eq!(vj_clip_count(Some(&json!({ "blocks": [{}] }))), Err(TypeError));
+    }
+
+    // ── iPad Desktop Link: what passes the relay and what it keeps ──
+
+    struct Peer {
+        rx: mpsc::UnboundedReceiver<Out>,
+    }
+
+    impl Peer {
+        /// Every message sent to this peer since the last call.
+        fn got(&mut self) -> Vec<Value> {
+            let mut out = Vec::new();
+            while let Ok(o) = self.rx.try_recv() {
+                if let Out::Text(t) = o {
+                    out.push(serde_json::from_str(t.as_str()).unwrap());
+                }
+            }
+            out
+        }
+        fn of(&mut self, kind: &str) -> Vec<Value> {
+            self.got().into_iter().filter(|m| m["type"] == kind).collect()
+        }
+    }
+
+    const HOST: &str = "host-credential";
+
+    fn hub() -> Hub {
+        let shared = Arc::new(Shared {
+            token: RwLock::new(None),
+            generation: AtomicU64::new(0),
+            credential: RwLock::new(Some(HOST.into())),
+            started: Instant::now(),
+            refused: std::sync::Mutex::new((0, None)),
+        });
+        let (events, _rx) = mpsc::unbounded_channel();
+        Hub::new(shared, events)
+    }
+
+    fn join(hub: &mut Hub, id: u64) -> Peer {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let handle = Handle {
+            tx,
+            queued: Arc::new(AtomicUsize::new(0)),
+            terminate: Arc::new(Notify::new()),
+            last_heard: Arc::new(AtomicU64::new(0)),
+            open: Arc::new(AtomicBool::new(true)),
+        };
+        hub.connected(id, handle, "127.0.0.1".into(), None);
+        Peer { rx }
+    }
+
+    fn send(hub: &mut Hub, id: u64, msg: Value) {
+        hub.handle_message(id, msg.as_object().unwrap().clone());
+    }
+
+    /// A registered desktop (1) whose project has a mesh layer, and a paired iPad (2).
+    fn linked() -> (Hub, Peer, Peer) {
+        let mut h = hub();
+        let mut desktop = join(&mut h, 1);
+        let mut ipad = join(&mut h, 2);
+        send(&mut h, 1, json!({ "type": "register_desktop", "credential": HOST }));
+        send(&mut h, 1, json!({
+            "type": "sync",
+            "project": { "layers": [{ "id": "L", "meshGrid": create_mesh_grid(2, 2) }, { "id": "P" }] },
+            "capabilities": ["lightpainting-bulk", "ipad-link", "Bad Name", 7],
+        }));
+        desktop.got();
+        ipad.got();
+        (h, desktop, ipad)
+    }
+
+    #[test]
+    fn every_ipad_link_message_reaches_the_desktop() {
+        let (mut h, mut desktop, mut ipad) = linked();
+        let sent = [
+            json!({ "type": "lightpainting_stroke_start", "layerId": "P", "strokeId": "s1", "brush": {} }),
+            json!({ "type": "lightpainting_stroke_point", "x": 0.1, "y": 0.2 }),
+            json!({ "type": "lightpainting_stroke_end", "layerId": "P" }),
+            json!({ "type": "lightpainting_stroke_add", "layerId": "P", "strokeId": "s1", "points": [] }),
+            json!({ "type": "lightpainting_stroke_remove", "layerId": "P", "strokeIds": ["s1"] }),
+            json!({ "type": "lightpainting_strokes_add", "layerId": "new", "strokes": [], "playback": { "loopMode": "once" } }),
+            json!({ "type": "lightpainting_hover", "x": 0.5, "y": 0.5 }),
+            json!({ "type": "mesh_bezier", "layerId": "L", "bezier": true }),
+            json!({ "type": "mesh_tangents", "layerId": "L", "row": 1, "col": 0, "tangents": { "right": { "x": 0.1, "y": 0 } } }),
+            json!({ "type": "layer_mask", "layerId": "L", "mask": null }),
+            json!({ "type": "select_layer", "layerId": "L" }),
+            json!({ "type": "warp_mode", "layerId": "L", "mode": "mesh" }),
+            json!({ "type": "parameter", "layerId": "L", "param": "opacity", "value": 0.5 }),
+        ];
+        for m in &sent {
+            send(&mut h, 2, m.clone());
+        }
+        let kinds: Vec<String> = desktop.got().iter().map(|m| m["type"].as_str().unwrap().to_string()).collect();
+        for m in &sent {
+            assert!(kinds.iter().any(|k| k == m["type"].as_str().unwrap()), "{} did not reach the desktop", m["type"]);
+        }
+        // Stroke messages are not echoed back to the iPad that drew them.
+        assert!(ipad.got().iter().all(|m| !m["type"].as_str().unwrap().starts_with("lightpainting_")));
+        // The bulk message arrives whole.
+        send(&mut h, 2, json!({ "type": "lightpainting_strokes_add", "layerId": "P", "requestId": "r1", "strokes": [{ "strokeId": "a", "points": [{ "x": 0, "y": 0 }, { "x": 1, "y": 1 }] }] }));
+        let got = desktop.of("lightpainting_strokes_add");
+        assert_eq!(got[0]["strokes"][0]["strokeId"], "a");
+        assert_eq!(got[0]["requestId"], "r1");
+    }
+
+    #[test]
+    fn the_sync_carries_the_desktops_capabilities() {
+        let (mut h, _desktop, mut ipad) = linked();
+        send(&mut h, 2, json!({ "type": "sync_request" }));
+        let sync = ipad.of("sync");
+        assert_eq!(sync[0]["capabilities"], json!(["lightpainting-bulk", "ipad-link"]));
+        // A phone that connects later gets them too.
+        let mut late = join(&mut h, 3);
+        assert_eq!(late.of("sync")[0]["capabilities"], json!(["lightpainting-bulk", "ipad-link"]));
+        // A desktop that sends none (a released one) advertises none.
+        send(&mut h, 1, json!({ "type": "sync", "project": { "layers": [] } }));
+        assert!(ipad.of("sync")[0].get("capabilities").is_none());
+    }
+
+    #[test]
+    fn only_the_desktop_answers_for_itself() {
+        let (mut h, mut desktop, mut ipad) = linked();
+        // From the iPad these are refused (host only).
+        send(&mut h, 2, json!({ "type": "lightpainting_strokes_added", "layerId": "x" }));
+        send(&mut h, 2, json!({ "type": "output_preview_frame", "jpeg": "AA" }));
+        assert!(desktop.got().is_empty());
+        // From the desktop they reach the iPad.
+        send(&mut h, 1, json!({ "type": "lightpainting_strokes_added", "requestId": "r1", "layerId": "N", "created": true, "count": 3 }));
+        send(&mut h, 1, json!({ "type": "output_preview_frame", "jpeg": "AA", "width": 2, "height": 1 }));
+        let got = ipad.got();
+        assert_eq!(got.iter().find(|m| m["type"] == "lightpainting_strokes_added").unwrap()["layerId"], "N");
+        assert!(got.iter().any(|m| m["type"] == "output_preview_frame"));
+        // The iPad's preview ask goes to the desktop only, cleaned.
+        send(&mut h, 2, json!({ "type": "output_preview_request", "on": "yes", "width": 480, "extra": 1 }));
+        assert_eq!(desktop.of("output_preview_request")[0], json!({ "type": "output_preview_request", "on": false, "width": 480 }));
+        assert!(ipad.got().is_empty());
+    }
+
+    #[test]
+    fn mapping_edits_are_checked_and_kept() {
+        let (mut h, mut desktop, _ipad) = linked();
+        send(&mut h, 2, json!({ "type": "mesh_tangents", "layerId": "L", "row": 1, "col": 1, "tangents": { "right": { "x": 9, "y": 0.5 }, "up": { "x": "a", "y": 0 } } }));
+        send(&mut h, 2, json!({ "type": "mesh_tangents", "layerId": "L", "row": 40, "col": 0, "tangents": null }));
+        send(&mut h, 2, json!({ "type": "mesh_tangents", "layerId": "L", "row": 0, "col": 0, "tangents": "x" }));
+        let t = desktop.of("mesh_tangents");
+        assert_eq!(t.len(), 1);
+        assert_eq!(t[0]["tangents"], json!({ "right": { "x": 2, "y": 0.5 } }));
+        let grid = &h.project.as_ref().unwrap()["layers"][0]["meshGrid"];
+        assert_eq!(grid["tangents"], json!([[null, null], [null, { "right": { "x": 2, "y": 0.5 } }]]));
+
+        let shapes: Vec<Value> = (0..20).map(|_| json!({ "points": [{ "x": 0.5, "y": 0.5, "cpIn": { "x": 0.4, "y": "no" } }, { "x": null }] })).collect();
+        send(&mut h, 2, json!({ "type": "layer_mask", "layerId": "L", "mask": { "shapes": shapes, "feather": 4, "inverted": true, "__proto__": 1 } }));
+        let m = &desktop.of("layer_mask")[0]["mask"];
+        assert_eq!(m["shapes"].as_array().unwrap().len(), 16);
+        assert_eq!(m["shapes"][0], json!({ "points": [{ "x": 0.5, "y": 0.5 }], "closed": true }));
+        assert_eq!((m["feather"].clone(), m["inverted"].clone(), m.get("__proto__")), (json!(1), json!(true), None));
+        assert_eq!(h.project.as_ref().unwrap()["layers"][0]["mask"], *m);
+        send(&mut h, 2, json!({ "type": "layer_mask", "layerId": "L", "mask": { "shapes": "x" } }));
+        assert!(desktop.of("layer_mask").is_empty());
+
+        send(&mut h, 2, json!({ "type": "mesh_bezier", "layerId": "L", "bezier": "true" }));
+        assert_eq!(desktop.of("mesh_bezier")[0]["bezier"], false);
+        assert_eq!(h.project.as_ref().unwrap()["layers"][0]["meshGrid"]["bezier"], false);
     }
 }

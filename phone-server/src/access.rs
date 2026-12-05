@@ -10,6 +10,7 @@ pub const HOST_MESSAGES: &[&str] = &[
     "studio_calibration_status", "studio_scan_status", "studio_depth_capture_status", "studio_depth_scan_request", "phone_camera_answer",
     "studio_automap_reply",
     "phone_vision_status", "show_state", "deck_state",
+    "output_preview_frame", "lightpainting_strokes_added",
 ];
 
 pub fn is_host_message(kind: &str) -> bool {

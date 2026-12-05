@@ -7,6 +7,7 @@ const HOST_MESSAGES = new Set([
   'studio_calibration_status', 'studio_scan_status', 'studio_depth_capture_status', 'studio_depth_scan_request', 'phone_camera_answer',
   'studio_automap_reply',
   'phone_vision_status', 'show_state', 'deck_state',
+  'output_preview_frame', 'lightpainting_strokes_added',
 ]);
 // What a phone may ask of a presentation being given (Stage Presenter).
 const DECK_COMMANDS = new Set(['next', 'back', 'overview', 'pause', 'first', 'last']);

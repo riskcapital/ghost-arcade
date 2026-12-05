@@ -1897,6 +1897,60 @@ void main() {
       recordDiscreteAction();
     },
 
+    /**
+     * A whole painting at once (a paired iPad's "Send to desktop"): every stroke and the playback
+     * settings in ONE undo step. A stroke whose id the layer already has is replaced in place.
+     * `layerId` 'new' makes a Light Painting layer for them in the same step. Returns the layer's
+     * id, or null when there is no such light-painting layer (or a new one could not be made).
+     */
+    addLightPaintingStrokes(
+      layerId: string,
+      strokes: readonly LightPaintingStroke[],
+      playback: Partial<Pick<LightPaintingContent, 'sequenceMode' | 'staggerStrokes' | 'staggerDelay' | 'loopMode'>> = {},
+    ): string | null {
+      let target: string | null = null;
+      let created: Layer | null = null;
+      if (layerId === 'new') {
+        if (blockNativePendingLayerType('lightpainting')) return null;
+        const project = get({ subscribe });
+        created = createLightPaintingLayer(generateUUID(), `Light Paint ${project.layers.filter(l => l.type === 'lightpainting').length + 1}`);
+        target = created.id;
+      } else {
+        const layer = get({ subscribe }).layers.find(l => l.id === layerId);
+        if (!layer?.lightPaintingContent) return null;
+        target = layerId;
+      }
+      const id = target;
+      const withStrokes = (lp: LightPaintingContent): LightPaintingContent => {
+        const incoming = new Map(strokes.map(s => [s.id, s]));
+        const kept = lp.strokes.map(s => incoming.get(s.id) ?? s);
+        const have = new Set(lp.strokes.map(s => s.id));
+        return {
+          ...lp,
+          ...playback,
+          strokes: [...kept, ...strokes.filter(s => !have.has(s.id))],
+          isRecording: false,
+          livePreviewStroke: null,
+        };
+      };
+      update((project) => {
+        if (created) {
+          const layer = { ...created, lightPaintingContent: withStrokes(created.lightPaintingContent!) };
+          return { ...project, layers: placeNewLayer(project.layers, layer, project.selectedLayerId), selectedLayerId: id };
+        }
+        return {
+          ...project,
+          layers: project.layers.map((layer) =>
+            layer.id === id && layer.lightPaintingContent
+              ? { ...layer, lightPaintingContent: withStrokes(layer.lightPaintingContent) }
+              : layer
+          ),
+        };
+      });
+      recordDiscreteAction();
+      return id;
+    },
+
     updateLightPaintingStrokeBrush(layerId: string, strokeId: string, brush: import('../types').LightPaintingBrush) {
       update((project) => ({
         ...project,
