@@ -512,7 +512,7 @@ impl App {
             // The compositor build that reads minified pictures' mips is made
             // on a worker after start; until then frames read level zero.
             "compositor_source_mips_ready": self.renderer.as_ref().is_some_and(|renderer| renderer.mips_pipeline.get().is_some()),
-            // GA_CORE_COMPOSITOR=raster: its pipelines are made on a worker
+            // The raster compositor (default): its pipelines are made on a worker
             // after start (the source mips build last); until then frames
             // use the legacy compositor.
             "compositor_raster_ready": self.renderer.as_ref().is_some_and(|renderer| renderer.raster.as_ref().is_some_and(RasterCompositor::all_ready)),
@@ -1580,7 +1580,7 @@ impl App {
         });
         value["gpu_sample_age_ms"] = self.renderer.as_ref().and_then(|r| r.gpu_timing.as_ref()).filter(|t| t.sampled_at_ms > 0).map_or(Value::Null, |t| json!(epoch_ms().saturating_sub(t.sampled_at_ms)));
         value["last_media_pump_cpu_ms"] = json!(self.media_pump_ms);
-        // GA_CORE_COMPOSITOR=raster: frames it drew, frames it left to the
+        // The raster compositor (default): frames it drew, frames it left to the
         // legacy compositor and why the last one was.
         value["compositor_raster"] = self.renderer.as_ref().and_then(|r| r.raster.as_ref()).map_or(Value::Null, |raster| {
             let plan = |plan: &RasterPlan| json!({

@@ -1,6 +1,8 @@
 //! Rasterised layers: the program composite drawn as one draw per layer
 //! instead of one fullscreen pass that loops over the layers per pixel.
-//! Opt-in with GA_CORE_COMPOSITOR=raster (see raster.wgsl for the shaders).
+//! On by default; GA_CORE_COMPOSITOR=legacy turns it off (see raster.wgsl
+//! for the shaders). Without float32 blending on the device it is not made
+//! and every frame is drawn by the legacy compositor.
 //!
 //! It draws the program and the views composited after it (deck monitors,
 //! the record target, Screens drawn straight from the compositor, through
@@ -27,7 +29,10 @@ use crate::*;
 /// measuring: they round each layer's blend to 11 bits). Half floats halve
 /// the bandwidth but were measured to put 4-5% of channels one 8-bit step
 /// off the legacy compositor (compositorBench raster parity allows 0.1%),
-/// so f32 stays the default.
+/// so f32 stays the default. Measured again on Apple silicon (2026-12):
+/// up to 26% of channels one step off (minified pictures through mips,
+/// 15-pass read-back stacks) and two steps off in blend-modes and three
+/// Screen views, against at most one step on 0.014% with f32.
 ///
 /// One pair per view size is kept, shared by every view of that size. A
 /// single max-size pair for all sizes was not taken: a pass clears and
@@ -75,10 +80,16 @@ pub(crate) const RASTER_TOLERANCE_LSB: u8 = 1;
 /// below it is still empty: the first pass has no copy to read.
 const RASTER_BELOW_CLEAR: u32 = 1 << 16;
 
-/// GA_CORE_COMPOSITOR=raster.
+/// The raster compositor is on unless GA_CORE_COMPOSITOR=legacy.
 pub(crate) fn raster_compositor_requested() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("GA_CORE_COMPOSITOR").is_ok_and(|value| value.trim().eq_ignore_ascii_case("raster")))
+    *ON.get_or_init(|| raster_compositor_wanted(std::env::var("GA_CORE_COMPOSITOR").ok().as_deref()))
+}
+
+/// GA_CORE_COMPOSITOR's value: "legacy" turns the raster compositor off;
+/// anything else (unset, "raster") leaves it on.
+fn raster_compositor_wanted(value: Option<&str>) -> bool {
+    !value.is_some_and(|value| value.trim().eq_ignore_ascii_case("legacy"))
 }
 
 /// The raster compositor shader: heartbeat.wgsl without generated content
@@ -707,6 +718,15 @@ impl RenderState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn raster_compositor_is_the_default_and_legacy_opts_out() {
+        assert!(raster_compositor_wanted(None));
+        assert!(raster_compositor_wanted(Some("raster")));
+        assert!(raster_compositor_wanted(Some("")));
+        assert!(!raster_compositor_wanted(Some("legacy")));
+        assert!(!raster_compositor_wanted(Some(" LEGACY ")));
+    }
 
     fn quad(x0: f32, y0: f32, x1: f32, y1: f32, mode: f32) -> LayerGpu {
         let mut layer = LayerGpu::zeroed();
