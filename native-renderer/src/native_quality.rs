@@ -198,6 +198,9 @@ pub(crate) fn native_optional_features() -> wgpu::Features {
         | wgpu::Features::FLOAT32_FILTERABLE
         // Native P010 video imports its ten-bit planes as normalized u16 textures.
         | wgpu::Features::TEXTURE_FORMAT_16BIT_NORM
+        // R16Float storage volumes (density, SDF fields) where the adapter
+        // can write them; graph_textures refuses them elsewhere.
+        | wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
         | wgpu::Features::TIMESTAMP_QUERY
         | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS
         | wgpu::Features::TIMESTAMP_QUERY_INSIDE_PASSES

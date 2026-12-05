@@ -190,6 +190,7 @@ impl App {
             source: sim.source.clone(),
             entry: "cs_main".to_string(),
             dispatch: [params.particle_count.div_ceil(64).max(1), 1, 1],
+            indirect: None,
             bindings: sim_bindings,
         }];
 
@@ -376,6 +377,7 @@ impl App {
             source: light_shader.source.clone(),
             entry: light_entry.to_string(),
             dispatch: [point_count.div_ceil(64).max(1), 1, 1],
+            indirect: None,
             bindings: light_bindings,
         });
         let output = self.audio_visual_output(&graph_layer.source_id)?;

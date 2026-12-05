@@ -299,6 +299,7 @@ pub fn flock_grid_plan(
             source: shader.source.clone(),
             entry: entry.to_string(),
             dispatch: [groups.max(1), 1, 1],
+            indirect: None,
             bindings,
         }
     };

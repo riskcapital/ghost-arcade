@@ -26,8 +26,11 @@ impl NativeComputeBufferBindingKind {
                     | wgpu::BufferUsages::COPY_SRC
                     | wgpu::BufferUsages::COPY_DST
             }
+            // INDEX too: a storage buffer a compute pass filled with u32
+            // indices can feed draw_indexed / draw_indexed_indirect.
             Self::StorageRead | Self::StorageReadWrite => {
                 wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::INDEX
                     | wgpu::BufferUsages::COPY_SRC
                     | wgpu::BufferUsages::COPY_DST
             }
@@ -61,10 +64,13 @@ pub(crate) struct NativeComputeBindingLayoutSpec {
     pub(crate) kind: NativeComputeGraphBindingKind,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NativeComputeGraphTextureDimension {
     D2,
     D2Array,
+    /// A volume (`depth_or_array_layers` = depth): froxel grids, fluid and
+    /// SDF fields. Only graph textures use it; source frames stay 2D.
+    D3,
 }
 
 impl NativeComputeGraphTextureDimension {
@@ -72,6 +78,7 @@ impl NativeComputeGraphTextureDimension {
         match self {
             Self::D2 => "texture-2d",
             Self::D2Array => "texture-2d-array",
+            Self::D3 => "texture-3d",
         }
     }
 
@@ -79,6 +86,14 @@ impl NativeComputeGraphTextureDimension {
         match self {
             Self::D2 => wgpu::TextureViewDimension::D2,
             Self::D2Array => wgpu::TextureViewDimension::D2Array,
+            Self::D3 => wgpu::TextureViewDimension::D3,
+        }
+    }
+
+    pub(crate) fn texture_dimension(self) -> wgpu::TextureDimension {
+        match self {
+            Self::D2 | Self::D2Array => wgpu::TextureDimension::D2,
+            Self::D3 => wgpu::TextureDimension::D3,
         }
     }
 }
@@ -101,6 +116,19 @@ pub(crate) enum NativeComputeGraphBindingKind {
     /// A depth texture the graph declared in `textures[]` (a shadow map, the
     /// scene depth). Read with `textureLoad`; no sampler is needed.
     GraphDepthTexture,
+    /// A declared volume texture, sampled. 32-bit float volumes are bound
+    /// unfilterable (read them with `textureLoad` or a non-filtering sampler).
+    GraphVolumeTexture { filterable: bool },
+    /// A declared 2D or 3D texture bound for compute writes
+    /// (`texture_storage_{2d,3d}<format, write>`). The format and dimension
+    /// come from the declaration, so they are part of the layout signature.
+    GraphStorageTexture {
+        format: NativeGraphTextureFormat,
+        dimension: NativeComputeGraphTextureDimension,
+    },
+    /// The shared Rgba32Float data texture (one row per dataset, raw floats,
+    /// `textureLoad` only): the slot DataHub streams live datasets into.
+    DataTexture,
 }
 
 impl NativeComputeGraphBindingKind {
@@ -112,6 +140,21 @@ impl NativeComputeGraphBindingKind {
             Self::SourceFrameSampler => "source-frame-sampler",
             Self::GraphTexture => "graph-texture",
             Self::GraphDepthTexture => "graph-depth-texture",
+            Self::GraphVolumeTexture { filterable: true } => "graph-volume",
+            Self::GraphVolumeTexture { filterable: false } => "graph-volume-unfilterable",
+            Self::GraphStorageTexture { format, dimension } => match (format, dimension) {
+                (NativeGraphTextureFormat::Rgba16Float, NativeComputeGraphTextureDimension::D3) => "graph-storage-rgba16float-3d",
+                (NativeGraphTextureFormat::R16Float, NativeComputeGraphTextureDimension::D3) => "graph-storage-r16float-3d",
+                (NativeGraphTextureFormat::R32Float, NativeComputeGraphTextureDimension::D3) => "graph-storage-r32float-3d",
+                (NativeGraphTextureFormat::Rgba32Float, NativeComputeGraphTextureDimension::D3) => "graph-storage-rgba32float-3d",
+                (NativeGraphTextureFormat::Rgba16Float, _) => "graph-storage-rgba16float-2d",
+                (NativeGraphTextureFormat::R16Float, _) => "graph-storage-r16float-2d",
+                (NativeGraphTextureFormat::R32Float, _) => "graph-storage-r32float-2d",
+                (NativeGraphTextureFormat::Rgba32Float, _) => "graph-storage-rgba32float-2d",
+                (NativeGraphTextureFormat::Rgba8Unorm, _) => "graph-storage-rgba8unorm-2d",
+                (NativeGraphTextureFormat::Depth32Float, _) => "graph-storage-invalid",
+            },
+            Self::DataTexture => "data-texture",
         }
     }
 
@@ -141,6 +184,21 @@ impl NativeComputeGraphBindingKind {
                 view_dimension: wgpu::TextureViewDimension::D2,
                 multisampled: false,
             },
+            Self::GraphVolumeTexture { filterable } => wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable },
+                view_dimension: wgpu::TextureViewDimension::D3,
+                multisampled: false,
+            },
+            Self::GraphStorageTexture { format, dimension } => wgpu::BindingType::StorageTexture {
+                access: wgpu::StorageTextureAccess::WriteOnly,
+                format: format.texture_format(),
+                view_dimension: dimension.view_dimension(),
+            },
+            Self::DataTexture => wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
         }
     }
 }
@@ -154,6 +212,77 @@ pub(crate) struct NativeComputeGraphBufferSpec {
     pub(crate) persistent: bool,
     pub(crate) clear: bool,
     pub(crate) indirect: bool,
+}
+
+impl NativeComputeGraphBufferSpec {
+    /// The usages a graph buffer is created with: its binding kind, plus
+    /// INDIRECT when a pass draws or dispatches from it.
+    pub(crate) fn usage(&self) -> wgpu::BufferUsages {
+        let mut usage = self.kind.buffer_usage();
+        if self.indirect {
+            usage |= wgpu::BufferUsages::INDIRECT;
+        }
+        usage
+    }
+}
+
+/// Indirect arguments a step reads from a graph buffer created with
+/// `indirect: true` (a compute pass writes them earlier in the frame).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NativeComputeGraphIndirectArgs {
+    pub(crate) buffer_id: String,
+    pub(crate) offset: u64,
+}
+
+/// Bytes of one argument block: dispatch is 3 u32, draw 4, indexed draw 5.
+pub(crate) const INDIRECT_DISPATCH_BYTES: u64 = 12;
+pub(crate) const INDIRECT_DRAW_BYTES: u64 = 16;
+pub(crate) const INDIRECT_DRAW_INDEXED_BYTES: u64 = 20;
+
+/// Whether `bytes` of arguments at `offset` fit a buffer of `byte_length`
+/// (offsets must be 4-byte aligned).
+pub(crate) fn indirect_args_fit(offset: u64, bytes: u64, byte_length: u64) -> bool {
+    offset.is_multiple_of(4) && offset.saturating_add(bytes) <= byte_length
+}
+
+/// An index buffer a render draws with (`draw_indexed` /
+/// `draw_indexed_indirect`): u32 indices from a graph buffer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NativeComputeGraphIndexBuffer {
+    pub(crate) buffer_id: String,
+    pub(crate) index_count: u32,
+}
+
+/// Encode a compute dispatch: direct, or from indirect arguments.
+pub(crate) fn encode_graph_dispatch(
+    pass: &mut wgpu::ComputePass<'_>,
+    dispatch: [u32; 3],
+    indirect: Option<(&wgpu::Buffer, u64)>,
+) {
+    match indirect {
+        Some((buffer, offset)) => pass.dispatch_workgroups_indirect(buffer, offset),
+        None => pass.dispatch_workgroups(dispatch[0].max(1), dispatch[1].max(1), dispatch[2].max(1)),
+    }
+}
+
+/// Encode a render draw. With an index buffer the draw is indexed; with
+/// indirect arguments the counts come from the GPU.
+pub(crate) fn encode_graph_draw(
+    pass: &mut wgpu::RenderPass<'_>,
+    vertex_count: u32,
+    instance_count: u32,
+    index: Option<(&wgpu::Buffer, u32)>,
+    indirect: Option<(&wgpu::Buffer, u64)>,
+) {
+    if let Some((buffer, _)) = index {
+        pass.set_index_buffer(buffer.slice(..), wgpu::IndexFormat::Uint32);
+    }
+    match (index, indirect) {
+        (Some(_), Some((args, offset))) => pass.draw_indexed_indirect(args, offset),
+        (Some((_, index_count)), None) => pass.draw_indexed(0..index_count, 0, 0..instance_count),
+        (None, Some((args, offset))) => pass.draw_indirect(args, offset),
+        (None, None) => pass.draw(0..vertex_count, 0..instance_count),
+    }
 }
 
 #[derive(Clone)]
@@ -179,6 +308,8 @@ pub(crate) struct NativeComputeGraphPassPlan {
     pub(crate) source: Arc<str>,
     pub(crate) entry: String,
     pub(crate) dispatch: [u32; 3],
+    /// Dispatch from arguments in a graph buffer instead of `dispatch`.
+    pub(crate) indirect: Option<NativeComputeGraphIndirectArgs>,
     pub(crate) bindings: Vec<NativeComputeGraphBindingSpec>,
 }
 
@@ -343,6 +474,9 @@ pub(crate) struct NativeComputeGraphRenderPlan {
     pub(crate) instance_count: u32,
     pub(crate) indirect_buffer_id: Option<String>,
     pub(crate) indirect_offset: u64,
+    /// Draw indexed (u32 indices from a graph buffer). With
+    /// `indirect_buffer_id` set this is `draw_indexed_indirect`.
+    pub(crate) index_buffer: Option<NativeComputeGraphIndexBuffer>,
     pub(crate) clear_color: [f64; 4],
     pub(crate) primitive_topology: NativeComputeGraphPrimitiveTopology,
     pub(crate) depth_enabled: bool,
@@ -376,6 +510,10 @@ pub(crate) enum NativeGraphTextureFormat {
     Rgba16Float,
     Rgba8Unorm,
     Depth32Float,
+    /// Volume and data formats (density, SDF, raw dataset rows).
+    R16Float,
+    R32Float,
+    Rgba32Float,
 }
 
 impl NativeGraphTextureFormat {
@@ -384,6 +522,9 @@ impl NativeGraphTextureFormat {
             "rgba16float" | "rgba16f" | "hdr" => Some(Self::Rgba16Float),
             "rgba8unorm" | "rgba8" => Some(Self::Rgba8Unorm),
             "depth32float" | "depth" => Some(Self::Depth32Float),
+            "r16float" | "r16f" => Some(Self::R16Float),
+            "r32float" | "r32f" => Some(Self::R32Float),
+            "rgba32float" | "rgba32f" => Some(Self::Rgba32Float),
             _ => None,
         }
     }
@@ -393,7 +534,22 @@ impl NativeGraphTextureFormat {
             Self::Rgba16Float => wgpu::TextureFormat::Rgba16Float,
             Self::Rgba8Unorm => wgpu::TextureFormat::Rgba8Unorm,
             Self::Depth32Float => wgpu::TextureFormat::Depth32Float,
+            Self::R16Float => wgpu::TextureFormat::R16Float,
+            Self::R32Float => wgpu::TextureFormat::R32Float,
+            Self::Rgba32Float => wgpu::TextureFormat::Rgba32Float,
         }
+    }
+
+    /// Sampled with filtering without FLOAT32_FILTERABLE.
+    pub(crate) fn filterable(self) -> bool {
+        !matches!(self, Self::R32Float | Self::Rgba32Float | Self::Depth32Float)
+    }
+
+    /// Storage-writable on every adapter. R16Float storage is an adapter
+    /// format feature (Metal, D3D12 and lavapipe have it), checked when the
+    /// texture is made.
+    pub(crate) fn storage_guaranteed(self) -> bool {
+        matches!(self, Self::Rgba16Float | Self::R32Float | Self::Rgba32Float | Self::Rgba8Unorm)
     }
 
     pub(crate) fn is_depth(self) -> bool {
@@ -403,7 +559,9 @@ impl NativeGraphTextureFormat {
     pub(crate) fn bytes_per_pixel(self) -> u64 {
         match self {
             Self::Rgba16Float => 8,
-            Self::Rgba8Unorm | Self::Depth32Float => 4,
+            Self::Rgba8Unorm | Self::Depth32Float | Self::R32Float => 4,
+            Self::R16Float => 2,
+            Self::Rgba32Float => 16,
         }
     }
 }
@@ -419,7 +577,36 @@ pub(crate) struct NativeComputeGraphTextureSpec {
     /// A full mip chain, rebuilt after every pass that draws into it, so
     /// depth of field and blur can read coarser levels. Colour formats only.
     pub(crate) mips: bool,
+    /// D2, or D3 for a volume of `depth` slices.
+    pub(crate) dimension: NativeComputeGraphTextureDimension,
+    /// Slices of a volume; 1 for a 2D texture.
+    pub(crate) depth: u32,
+    /// Also writable from compute (`graph-storage` bindings).
+    pub(crate) storage: bool,
 }
+
+impl NativeComputeGraphTextureSpec {
+    pub(crate) fn new_2d(id: String, width: u32, height: u32, format: NativeGraphTextureFormat) -> Self {
+        Self {
+            id,
+            width,
+            height,
+            format,
+            mips: false,
+            dimension: NativeComputeGraphTextureDimension::D2,
+            depth: 1,
+            storage: false,
+        }
+    }
+
+    pub(crate) fn is_volume(&self) -> bool {
+        matches!(self.dimension, NativeComputeGraphTextureDimension::D3)
+    }
+}
+
+/// Largest volume side a graph may declare (a 512^3 Rgba16Float volume is
+/// 1 GiB, over the pool budget anyway).
+pub(crate) const NATIVE_GRAPH_VOLUME_MAX_SIZE: u32 = 512;
 
 /// Mip levels of a full chain down to 1x1.
 pub(crate) fn graph_texture_mip_levels(width: u32, height: u32) -> u32 {
@@ -452,12 +639,45 @@ pub(crate) fn parse_compute_graph_texture(
     if mips && format.is_depth() {
         return Err(format!("compute_graph texture `{id}`: depth textures cannot have mips"));
     }
+    let volume = matches!(
+        string_at(value, &["dimension"]).as_deref().map(str::to_ascii_lowercase).as_deref(),
+        Some("3d" | "d3" | "volume" | "texture-3d")
+    ) || number_at(value, &["depth"]).is_some();
+    let storage = bool_at(value, &["storage"]).unwrap_or(volume);
+    if storage && format.is_depth() {
+        return Err(format!("compute_graph texture `{id}`: depth textures cannot be storage textures"));
+    }
+    if !volume {
+        return Ok(NativeComputeGraphTextureSpec {
+            id,
+            width: dimension("width"),
+            height: dimension("height"),
+            format,
+            mips,
+            dimension: NativeComputeGraphTextureDimension::D2,
+            depth: 1,
+            storage,
+        });
+    }
+    if mips || format.is_depth() {
+        return Err(format!("compute_graph texture `{id}`: volumes are colour textures without mips"));
+    }
+    let side = |key: &str| {
+        number_at(value, &[key])
+            .or(size)
+            .unwrap_or(64.0)
+            .round()
+            .clamp(1.0, NATIVE_GRAPH_VOLUME_MAX_SIZE as f64) as u32
+    };
     Ok(NativeComputeGraphTextureSpec {
         id,
-        width: dimension("width"),
-        height: dimension("height"),
+        width: side("width"),
+        height: side("height"),
         format,
-        mips,
+        mips: false,
+        dimension: NativeComputeGraphTextureDimension::D3,
+        depth: side("depth"),
+        storage,
     })
 }
 
@@ -518,6 +738,17 @@ fn compute_graph_binding_kind_from_str(kind: &str) -> Option<NativeComputeGraphB
         }
         "graph-texture" => Some(NativeComputeGraphBindingKind::GraphTexture),
         "graph-depth-texture" => Some(NativeComputeGraphBindingKind::GraphDepthTexture),
+        // Resolved against the declared texture in plans.rs.
+        "graph-volume" | "graph-volume-texture" | "volume-texture" => {
+            Some(NativeComputeGraphBindingKind::GraphVolumeTexture { filterable: true })
+        }
+        "graph-storage" | "graph-storage-texture" | "storage-texture" => {
+            Some(NativeComputeGraphBindingKind::GraphStorageTexture {
+                format: NativeGraphTextureFormat::Rgba16Float,
+                dimension: NativeComputeGraphTextureDimension::D2,
+            })
+        }
+        "data-texture" | "datatexture" => Some(NativeComputeGraphBindingKind::DataTexture),
         _ => compute_binding_kind_from_str(&kind).map(NativeComputeGraphBindingKind::Buffer),
     }
 }
@@ -542,7 +773,10 @@ fn compute_binding_kind_from_str(kind: &str) -> Option<NativeComputeBufferBindin
             Some(NativeComputeBufferBindingKind::StorageRead)
         }
         "storage" | "readwrite" | "read-write" | "read_write" | "read_write_storage"
-        | "read-write-storage" | "storage-rw" | "storage_rw" => {
+        | "read-write-storage" | "storage-rw" | "storage_rw"
+        // An indirect-argument buffer: written by compute, read by
+        // dispatch/draw indirect (`indirect` turns INDIRECT usage on).
+        | "indirect" | "indirect-args" | "indirect_args" => {
             Some(NativeComputeBufferBindingKind::StorageReadWrite)
         }
         _ => None,
@@ -589,7 +823,11 @@ pub(crate) fn parse_compute_graph_buffer(
     let indirect = bool_at(value, &["indirect"])
         .or_else(|| bool_at(value, &["draw_indirect"]))
         .or_else(|| bool_at(value, &["drawIndirect"]))
-        .unwrap_or(false);
+        .unwrap_or_else(|| {
+            string_at(value, &["kind"])
+                .or_else(|| string_at(value, &["type"]))
+                .is_some_and(|kind| kind.to_ascii_lowercase().replace('_', "-").starts_with("indirect"))
+        });
     Ok(NativeComputeGraphBufferSpec {
         id,
         byte_length,

@@ -159,7 +159,12 @@ pub(crate) fn build_graph_render_pipeline(device: &wgpu::Device, render_plan: &N
             .iter()
             .map(|spec| wgpu::BindGroupLayoutEntry {
                 binding: spec.binding,
-                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                // Writable storage textures are not allowed in the vertex stage.
+                visibility: if matches!(spec.kind, NativeComputeGraphBindingKind::GraphStorageTexture { .. }) {
+                    wgpu::ShaderStages::FRAGMENT
+                } else {
+                    wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT
+                },
                 ty: spec.kind.binding_type(),
                 count: None,
             })

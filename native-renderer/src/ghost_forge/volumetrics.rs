@@ -1,0 +1,335 @@
+//! Temporal froxel volumetric fog with god-rays from every light.
+//!
+//! A 160x90x64 frustum-aligned grid (slices spaced exponentially in view
+//! depth) is filled with in-scattered light per froxel: fog density (height
+//! falloff and gentle noise) times each spot light through its shadow map
+//! and gobo, with Henyey-Greenstein phase, plus a little ambient. Samples
+//! are jittered inside the froxel every frame (one shadow tap each) and
+//! blended into the previous frame's volume, reprojected (about 90%
+//! history), so the haze is silky while the shafts stay crisp. A second
+//! pass marches each column front to back (energy-conserving integration),
+//! storing the scattered light so far and the transmittance. The apply pass
+//! reads that at every pixel's depth: `colour * T + scattered`.
+
+use super::gbuffer::{DEPTH_FORMAT, FrameTargets, HDR_FORMAT};
+use super::{FRAME_PRELUDE, LIGHT_FNS, MAX_SHADOWED, PostBindings, PostKit};
+
+pub(crate) const SHADOW_SIZE: u32 = 2048;
+pub(crate) const FROXELS: [u32; 3] = [160, 90, 64];
+
+/// One depth layer per shadow-casting light.
+pub(crate) struct ShadowMap {
+    /// All layers, for sampling.
+    pub(crate) array: wgpu::TextureView,
+    /// One view per layer, to render into.
+    pub(crate) layers: Vec<wgpu::TextureView>,
+    pub(crate) sampler: wgpu::Sampler,
+}
+
+impl ShadowMap {
+    pub(crate) fn new(device: &wgpu::Device) -> Self {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Forge Shadow Maps"),
+            size: wgpu::Extent3d { width: SHADOW_SIZE, height: SHADOW_SIZE, depth_or_array_layers: MAX_SHADOWED as u32 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        Self {
+            array: texture.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2Array),
+                ..Default::default()
+            }),
+            layers: (0..MAX_SHADOWED as u32)
+                .map(|layer| {
+                    texture.create_view(&wgpu::TextureViewDescriptor {
+                        dimension: Some(wgpu::TextureViewDimension::D2),
+                        base_array_layer: layer,
+                        array_layer_count: Some(1),
+                        ..Default::default()
+                    })
+                })
+                .collect(),
+            sampler: device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("Forge Shadow Compare"),
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                compare: Some(wgpu::CompareFunction::LessEqual),
+                ..Default::default()
+            }),
+        }
+    }
+}
+
+const VOLUME_SHADER: &str = r#"
+@group(1) @binding(0) var froxels_in: texture_3d<f32>;
+@group(1) @binding(1) var froxels_out: texture_storage_3d<rgba16float, write>;
+@group(1) @binding(2) var history_sampler: sampler;
+
+const GRID: vec3f = vec3f(160.0, 90.0, 64.0);
+const HISTORY: f32 = 0.9;
+
+// View depth at slice coordinate w (0 = fog near, 64 = fog far).
+fn slice_depth(w: f32) -> f32 {
+    let near = frame.fog_range.x;
+    let far = frame.fog_range.y;
+    return near * pow(far / near, w / GRID.z);
+}
+
+fn forward() -> vec3f {
+    return -vec3f(frame.view[0][2], frame.view[1][2], frame.view[2][2]);
+}
+
+fn column_ray(xy: vec2f) -> vec3f {
+    let uv = xy / GRID.xy;
+    let ndc = vec2f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    let p = frame.inv_view_proj * vec4f(ndc, 1.0, 1.0);
+    return normalize(p.xyz / p.w - frame.cam_pos.xyz);
+}
+
+fn density_at(p: vec3f) -> f32 {
+    let height = max(p.y - frame.fog_range.z, 0.0);
+    let base = frame.fog.x * exp(-frame.fog.y * height);
+    // Low-contrast breakup: the haze drifts without turning into clouds.
+    let n = fbm(p * 0.35 + vec3f(0.0, -frame.cam_params.w * 0.04, frame.cam_params.w * 0.025));
+    return max(base * mix(1.0, 0.55 + n * 0.9, frame.fog.w), 0.0);
+}
+
+// The R2 sequence: well-spread jitter per frame.
+fn r2(i: f32) -> vec3f {
+    return fract(vec3f(0.5) + i * vec3f(0.8191725, 0.6710436, 0.5497005));
+}
+
+// Fill: each froxel's in-scatter and density at a jittered point, blended
+// with last frame's volume where that point was.
+@compute @workgroup_size(8, 8, 1)
+fn inject(@builtin(global_invocation_id) id: vec3u) {
+    if (any(vec3f(id) >= GRID)) { return; }
+    let frame_index = frame.misc.z;
+    let j = fract(r2(frame_index) + hash3(vec3f(id)) * 0.25);
+    let dir = column_ray(vec2f(id.xy) + j.xy);
+    let depth = slice_depth(f32(id.z) + j.z);
+    let p = frame.cam_pos.xyz + dir * (depth / max(dot(dir, forward()), 1e-3));
+    let density = density_at(p);
+    var light = vec3f(0.0);
+    if (density > 0.0) {
+        for (var i = 0u; i < light_count(); i++) {
+            let l = normalize(lights[i].pos.xyz - p);
+            light += spot_radiance(i, p, l, 1) * henyey_greenstein(dot(-l, dir) * -1.0, frame.fog.z);
+        }
+    }
+    let ambient = frame.ambient_sky.rgb * frame.fog_albedo.w / (4.0 * PI);
+    var value = vec4f(density * frame.fog_albedo.rgb * (light + ambient), density);
+    // Reproject into last frame's volume (its view depth is clip w).
+    if (frame_index > 0.5) {
+        let prev = frame.prev_view_proj * vec4f(p, 1.0);
+        let uv = prev.xy / prev.w * vec2f(0.5, -0.5) + 0.5;
+        let near = frame.fog_range.x;
+        let w = log(max(prev.w, near) / near) / log(frame.fog_range.y / near);
+        if (prev.w > 0.0 && all(uv >= vec2f(0.0)) && all(uv <= vec2f(1.0)) && w <= 1.0) {
+            let history = textureSampleLevel(froxels_in, history_sampler, vec3f(uv, w), 0.0);
+            value = mix(value, history, HISTORY);
+        }
+    }
+    textureStore(froxels_out, id, value);
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn integrate(@builtin(global_invocation_id) id: vec3u) {
+    if (any(vec2f(id.xy) >= GRID.xy)) { return; }
+    let dir = column_ray(vec2f(id.xy) + 0.5);
+    let stretch = 1.0 / max(dot(dir, forward()), 1e-3);
+    var scattered = vec3f(0.0);
+    var transmittance = 1.0;
+    var previous = 0.0;
+    for (var z = 0u; z < 64u; z++) {
+        let next = slice_depth(f32(z + 1u));
+        let step = (next - select(previous, frame.cam_pos.w, z == 0u)) * stretch;
+        previous = next;
+        let froxel = textureLoad(froxels_in, vec3u(id.xy, z), 0);
+        let sigma = max(froxel.a, 1e-6);
+        let t = exp(-sigma * step);
+        scattered += transmittance * (froxel.rgb - froxel.rgb * t) / sigma;
+        transmittance *= t;
+        textureStore(froxels_out, vec3u(id.xy, z), vec4f(scattered, transmittance));
+    }
+}
+"#;
+
+const APPLY_SHADER: &str = r#"
+@fragment
+fn fs_apply(in: FullOut) -> @location(0) vec4f {
+    let pixel = in.pos.xy;
+    let color = textureLoad(tex_a, vec2i(pixel), 0).rgb;
+    let depth = linear_depth(textureLoad(depth_tex, vec2i(pixel), 0));
+    let near = frame.fog_range.x;
+    let far = frame.fog_range.y;
+    let w = log(max(depth, near) / near) / log(far / near);
+    // Blue-noise jitter on the lookup hides the froxel grid.
+    let jitter = (vec3f(blue_noise(pixel, 0u), blue_noise(pixel, 1u), blue_noise(pixel, 2u)) - 0.5)
+        / vec3f(160.0, 90.0, 64.0);
+    let fog = textureSampleLevel(volume, lin, vec3f(in.uv, w - 0.5 / 64.0) + jitter, 0.0);
+    let lit = color * fog.a + fog.rgb;
+    // Alpha carries the circle of confusion (pixels) for depth of field.
+    return vec4f(lit, coc_pixels(depth));
+}
+"#;
+
+pub(crate) struct FroxelFog {
+    inject: wgpu::ComputePipeline,
+    integrate: wgpu::ComputePipeline,
+    apply: wgpu::RenderPipeline,
+    volume_layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    /// Injected volumes, ping-ponged: this frame's, last frame's (history).
+    injected: [(wgpu::Texture, wgpu::TextureView); 2],
+    integrated: (wgpu::Texture, wgpu::TextureView),
+}
+
+fn froxel_volume(device: &wgpu::Device, label: &str) -> (wgpu::Texture, wgpu::TextureView) {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d { width: FROXELS[0], height: FROXELS[1], depth_or_array_layers: FROXELS[2] },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D3,
+        format: HDR_FORMAT,
+        usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&Default::default());
+    (texture, view)
+}
+
+impl FroxelFog {
+    pub(crate) fn new(device: &wgpu::Device, lit_layout: &wgpu::BindGroupLayout, kit: &PostKit) -> Self {
+        let volume_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Forge Froxel Layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::StorageTexture {
+                        access: wgpu::StorageTextureAccess::WriteOnly,
+                        format: HDR_FORMAT,
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Forge Froxels"),
+            source: wgpu::ShaderSource::Wgsl(format!("{FRAME_PRELUDE}{LIGHT_FNS}{VOLUME_SHADER}").into()),
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[Some(lit_layout), Some(&volume_layout)],
+            immediate_size: 0,
+        });
+        let compute = |entry: &str| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entry),
+                layout: Some(&layout),
+                module: &module,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        let apply_module = kit.module(device, "Forge Fog Apply", APPLY_SHADER);
+        Self {
+            inject: compute("inject"),
+            integrate: compute("integrate"),
+            apply: kit.pipeline(device, &apply_module, "fs_apply", HDR_FORMAT),
+            volume_layout,
+            sampler: device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("Forge Froxel History"),
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                ..Default::default()
+            }),
+            injected: [froxel_volume(device, "Forge Froxels A"), froxel_volume(device, "Forge Froxels B")],
+            integrated: froxel_volume(device, "Forge Froxels Integrated"),
+        }
+    }
+
+    /// Fill (blending with last frame's volume) and integrate the froxel
+    /// grid, after the shadow maps are drawn.
+    pub(crate) fn encode_volume(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        lit_group: &wgpu::BindGroup,
+        frame_index: u32,
+    ) {
+        let group = |input: &wgpu::TextureView, output: &wgpu::TextureView| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &self.volume_layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(input) },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(output) },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                ],
+            })
+        };
+        let current = (frame_index % 2) as usize;
+        let inject_group = group(&self.injected[1 - current].1, &self.injected[current].1);
+        let integrate_group = group(&self.injected[current].1, &self.integrated.1);
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Forge Froxels"), timestamp_writes: None });
+        pass.set_bind_group(0, lit_group, &[]);
+        pass.set_pipeline(&self.inject);
+        pass.set_bind_group(1, &inject_group, &[]);
+        pass.dispatch_workgroups(FROXELS[0].div_ceil(8), FROXELS[1].div_ceil(8), FROXELS[2]);
+        pass.set_pipeline(&self.integrate);
+        pass.set_bind_group(1, &integrate_group, &[]);
+        pass.dispatch_workgroups(FROXELS[0].div_ceil(8), FROXELS[1].div_ceil(8), 1);
+    }
+
+    /// Composite the fog over the HDR frame into `output` (alpha: CoC).
+    pub(crate) fn encode_apply(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        kit: &PostKit,
+        frame: &wgpu::Buffer,
+        targets: &FrameTargets,
+        output: &wgpu::TextureView,
+    ) {
+        kit.run(
+            device,
+            encoder,
+            &self.apply,
+            frame,
+            PostBindings {
+                a: Some(&targets.hdr_color.1),
+                b: None,
+                c: None,
+                depth: &targets.depth.1,
+                volume: Some(&self.integrated.1),
+                params: [[0.0; 4]; 2],
+            },
+            output,
+        );
+    }
+}

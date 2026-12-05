@@ -182,6 +182,7 @@ pub(crate) fn render_plan(
         instance_count,
         indirect_buffer_id: None,
         indirect_offset: 0,
+        index_buffer: None,
         clear_color: [0.0, 0.0, 0.0, 0.0],
         primitive_topology: NativeComputeGraphPrimitiveTopology::TriangleList,
         depth_enabled: false,
@@ -195,7 +196,7 @@ pub(crate) fn render_plan(
 }
 
 fn hdr_texture(id: String, width: u32, height: u32) -> NativeComputeGraphTextureSpec {
-    NativeComputeGraphTextureSpec { id, width, height, format: NativeGraphTextureFormat::Rgba16Float, mips: false }
+    NativeComputeGraphTextureSpec::new_2d(id, width, height, NativeGraphTextureFormat::Rgba16Float)
 }
 
 /// Plan this frame's post chain. `parity` swaps the two accumulation targets.

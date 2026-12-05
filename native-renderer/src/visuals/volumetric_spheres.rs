@@ -1312,6 +1312,7 @@ impl App {
                 source,
                 entry: entry.to_string(),
                 dispatch,
+                indirect: None,
                 bindings,
             });
         }
@@ -1356,6 +1357,7 @@ impl App {
             instance_count: 1,
             indirect_buffer_id: None,
             indirect_offset: 0,
+            index_buffer: None,
             clear_color: [0.0, 0.0, 0.0, 0.0],
             primitive_topology: NativeComputeGraphPrimitiveTopology::TriangleList,
             depth_enabled: false,

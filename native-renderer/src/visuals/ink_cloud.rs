@@ -515,6 +515,7 @@ impl App {
             source: sim_source,
             entry: "cs_main".to_string(),
             dispatch: [params.particle_count.div_ceil(64).max(1), 1, 1],
+            indirect: None,
             bindings: sim_bindings,
         }];
 
@@ -573,6 +574,7 @@ impl App {
                 instance_count: 1,
                 indirect_buffer_id: None,
                 indirect_offset: 0,
+                index_buffer: None,
                 clear_color: [0.0, 0.0, 0.0, 0.0],
                 primitive_topology: NativeComputeGraphPrimitiveTopology::TriangleList,
                 depth_enabled: false,
@@ -605,6 +607,7 @@ impl App {
                 instance_count: params.particle_count.max(1),
                 indirect_buffer_id: None,
                 indirect_offset: 0,
+                index_buffer: None,
                 clear_color: [0.0, 0.0, 0.0, 0.0],
                 primitive_topology: NativeComputeGraphPrimitiveTopology::TriangleList,
                 depth_enabled: false,

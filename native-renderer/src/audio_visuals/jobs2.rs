@@ -158,6 +158,7 @@ fn compute(
         source: shader.source.clone(),
         entry: entry.to_string(),
         dispatch: [threads.div_ceil(64).max(1), 1, 1],
+        indirect: None,
         bindings,
     }
 }
