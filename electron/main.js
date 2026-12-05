@@ -11137,32 +11137,6 @@ function registerIpcHandlers() {
     }
   });
 
-  ipcMain.handle('identify_displays', (_event, args = {}) => {
-    const ms = Math.max(1000, Math.min(10000, Math.round(Number(args?.ms) || 4000)));
-    const all = screen.getAllDisplays().slice().sort((a, b) => (a.bounds.x - b.bounds.x) || (a.bounds.y - b.bounds.y));
-    const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-    all.forEach((d, i) => {
-      const win = new BrowserWindow({
-        x: d.bounds.x, y: d.bounds.y, width: d.bounds.width, height: d.bounds.height,
-        frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false,
-        alwaysOnTop: true, focusable: false, skipTaskbar: true, resizable: false, movable: false, show: false,
-        webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: false },
-      });
-      win.setIgnoreMouseEvents(true);
-      win.setAlwaysOnTop(true, 'screen-saver');
-      const w = Math.round(d.bounds.width * d.scaleFactor);
-      const h = Math.round(d.bounds.height * d.scaleFactor);
-      const label = d.label ? `${esc(d.label)} · ` : '';
-      const html = '<!doctype html><html><body style="margin:0;height:100vh;display:grid;place-items:center;background:rgba(6,8,14,.84);color:#fff;font-family:Segoe UI,system-ui,sans-serif">'
-        + `<div style="text-align:center"><div style="font-size:46vh;font-weight:800;line-height:1;color:#5278ff">${i + 1}</div>`
-        + `<div style="margin-top:2vh;font-size:3.6vh;opacity:.85">${label}${w} × ${h}</div></div></body></html>`;
-      win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
-      win.once('ready-to-show', () => { if (!win.isDestroyed()) win.showInactive(); });
-      setTimeout(() => { if (!win.isDestroyed()) win.close(); }, ms);
-    });
-    return all.map((d, i) => ({ id: d.id, number: i + 1 }));
-  });
-
   // The speaker view on a monitor of its own (the floor monitor). The editor
   // sends it what to show; it sends back the presenter's clicks.
   ipcMain.handle('speaker_view_open', (_event, args = {}) => {

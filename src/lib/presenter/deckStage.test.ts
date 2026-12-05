@@ -12,7 +12,7 @@ import { createDeck, createSlide, createSlideFor } from './deckLayouts';
 import { applyStage, deckStage, isMultiScreen, mainScreen, placeOnStage, stageFromShape, stageParts, screenOfRect } from './deckStage';
 import { normalizeDeck } from './deckNormalize';
 import { buildDeckPage } from './deckPage';
-import { stageSlices } from './deckOutputs';
+import { displayNumbers, stageSlices } from './deckOutputs';
 import type { DeckKpiElement, PresentationDeck } from './deckTypes';
 
 function deckWith(layout: Parameters<typeof createSlide>[0]): PresentationDeck {
@@ -146,5 +146,25 @@ describe('the page', () => {
     expect(duplicateSlide(copy).elements.map((e) => e.moveId)).toEqual(slide.elements.map((e) => e.id));
     const back = normalizeDeck({ ...createDeck('T'), slides: [copy] }).deck;
     expect(back.slides[0].elements[0].moveId).toBe(slide.elements[0].id);
+  });
+});
+
+describe('display numbers in stage setup', () => {
+  const display = (id: number, x: number, extra: Record<string, unknown> = {}) =>
+    ({ id, label: '', width: 1920, height: 1080, x, y: 0, isPrimary: false, scaleFactor: 1, ...extra });
+
+  it('number the screens as Identify does: the operator\'s screen has none, the rest left to right', () => {
+    const laptop = display(1, 0, { internal: true });
+    const right = display(2, 3840);
+    const left = display(3, -1920, { isPrimary: true });
+    const middle = display(4, 1920);
+    const numbers = displayNumbers([right, laptop, middle, left]);
+    expect(numbers.get(1)).toBeUndefined();
+    expect([numbers.get(3), numbers.get(4), numbers.get(2)]).toEqual([1, 2, 3]);
+  });
+
+  it('skip the primary display when there is no built-in panel', () => {
+    const numbers = displayNumbers([display(7, 0, { isPrimary: true }), display(8, 1920)]);
+    expect([...numbers]).toEqual([[8, 1]]);
   });
 });

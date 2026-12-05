@@ -26,6 +26,8 @@ export interface DisplayInfo {
   y: number;
   isPrimary: boolean;
   scaleFactor: number;
+  /** The computer's own panel (a laptop's). */
+  internal?: boolean;
 }
 
 /** Where one stage screen goes. */
@@ -54,9 +56,16 @@ export async function identifyDisplays(): Promise<Map<number, number>> {
   }
 }
 
-/** Displays numbered left to right, as identifyDisplays shows them. */
+/**
+ * Displays numbered as identifyDisplays shows them (and as Rig setup does,
+ * src/lib/outputs/displayMap.ts): the operator's own screen (the built-in
+ * panel, else the primary) has no number; the others go left to right.
+ */
 export function displayNumbers(displays: DisplayInfo[]): Map<number, number> {
-  const sorted = displays.slice().sort((a, b) => (a.x - b.x) || (a.y - b.y));
+  const control = displays.find((d) => d.internal) ?? displays.find((d) => d.isPrimary) ?? displays[0];
+  const sorted = displays
+    .filter((d) => d.id !== control?.id)
+    .sort((a, b) => (a.x - b.x) || (a.y - b.y) || (a.id - b.id));
   return new Map(sorted.map((d, i) => [d.id, i + 1]));
 }
 
