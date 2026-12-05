@@ -93,18 +93,33 @@ impl FrameTargets {
     }
 }
 
-/// Position + normal, 24 bytes.
+/// 32 bytes, the core's model vertex (model3dNative.ts): position + packed
+/// half2 uv, normal + packed rgba8 colour. A model the app loaded copies
+/// straight into a Forge mesh; Forge reads position and normal.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct Vertex {
     pub(crate) position: [f32; 3],
+    pub(crate) uv: u32,
     pub(crate) normal: [f32; 3],
+    pub(crate) color: u32,
 }
 
+impl Vertex {
+    pub(crate) fn new(position: [f32; 3], normal: [f32; 3]) -> Self {
+        Self { position, uv: 0, normal, color: 0 }
+    }
+}
+
+pub(crate) const VERTEX_BYTES: u64 = 32;
+
 const VERTEX_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
-    array_stride: 24,
+    array_stride: VERTEX_BYTES,
     step_mode: wgpu::VertexStepMode::Vertex,
-    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3],
+    attributes: &[
+        wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 0, shader_location: 0 },
+        wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 16, shader_location: 1 },
+    ],
 };
 
 pub(crate) struct GpuMesh {
@@ -129,6 +144,36 @@ impl GpuMesh {
             }),
             index_count: indices.len() as u32,
         }
+    }
+
+    /// Copy another producer's GPU geometry (`Vertex` layout, u32 indices)
+    /// into a mesh, without a CPU round trip.
+    pub(crate) fn copy_from(
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        vertices: &wgpu::Buffer,
+        vertex_bytes: u64,
+        indices: &wgpu::Buffer,
+        index_count: u32,
+    ) -> Self {
+        let buffer = |label, size: u64, usage| device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: size.max(4),
+            usage: usage | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let vertex_bytes = vertex_bytes / VERTEX_BYTES * VERTEX_BYTES;
+        let index_bytes = index_count as u64 * 4;
+        let mesh = Self {
+            vertices: buffer("Forge Mesh Vertices (copied)", vertex_bytes, wgpu::BufferUsages::VERTEX),
+            indices: buffer("Forge Mesh Indices (copied)", index_bytes, wgpu::BufferUsages::INDEX),
+            index_count,
+        };
+        if vertex_bytes > 0 && index_bytes > 0 {
+            encoder.copy_buffer_to_buffer(vertices, 0, &mesh.vertices, 0, vertex_bytes);
+            encoder.copy_buffer_to_buffer(indices, 0, &mesh.indices, 0, index_bytes);
+        }
+        mesh
     }
 }
 
@@ -631,6 +676,7 @@ impl GeometryPasses {
         frame_group: &wgpu::BindGroup,
         draws: &[(&MeshDraw, wgpu::BindGroup)],
         particles: Option<(&wgpu::BindGroup, u32)>,
+        swarm: Option<(&wgpu::BindGroup, &wgpu::Buffer)>,
     ) {
         let mut pass = targets.begin_pass(encoder, true);
         pass.set_bind_group(0, frame_group, &[]);
@@ -645,6 +691,12 @@ impl GeometryPasses {
             pass.set_pipeline(&self.particles);
             pass.set_bind_group(1, group, &[]);
             pass.draw(0..4, 0..count);
+        }
+        if let Some((group, args)) = swarm {
+            // The compacted list the swarm pass counted this frame.
+            pass.set_pipeline(&self.particles);
+            pass.set_bind_group(1, group, &[]);
+            pass.draw_indirect(args, 0);
         }
     }
 }

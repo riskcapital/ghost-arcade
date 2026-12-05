@@ -12,7 +12,7 @@ use super::gbuffer::{GpuMesh, Material, MeshDraw, Particle, Vertex};
 use super::ibl::Environment;
 use super::{Ambient, FogSettings, ForgeScene, GhostForge, OpticsSettings, SpotLight, caption, read_texture, test_gpu};
 
-fn torus_knot(p: f32, q: f32, tube: f32, segments: usize, sides: usize) -> (Vec<Vertex>, Vec<u32>) {
+pub(super) fn torus_knot(p: f32, q: f32, tube: f32, segments: usize, sides: usize) -> (Vec<Vertex>, Vec<u32>) {
     let curve = |t: f32| {
         let r = 2.0 + (q * t).cos();
         [r * (p * t).cos(), r * (p * t).sin(), -(q * t).sin()]
@@ -32,7 +32,7 @@ fn torus_knot(p: f32, q: f32, tube: f32, segments: usize, sides: usize) -> (Vec<
             let a = j as f32 / sides as f32 * tau;
             let (s, c) = a.sin_cos();
             let n = [normal[0] * c + binormal[0] * s, normal[1] * c + binormal[1] * s, normal[2] * c + binormal[2] * s];
-            vertices.push(Vertex { position: [center[0] + n[0] * tube, center[1] + n[1] * tube, center[2] + n[2] * tube], normal: n });
+            vertices.push(Vertex::new([center[0] + n[0] * tube, center[1] + n[1] * tube, center[2] + n[2] * tube], n));
         }
     }
     // The transported frame ends rotated; close the seam by matching rows.
@@ -63,7 +63,7 @@ fn cuboid() -> (Vec<Vertex>, Vec<u32>) {
         let base = vertices.len() as u32;
         for (su, sv) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
             let position = std::array::from_fn(|k| (n[k] + u[k] * su + v[k] * sv) * 0.5);
-            vertices.push(Vertex { position, normal: n });
+            vertices.push(Vertex::new(position, n));
         }
         indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
     }
@@ -313,6 +313,7 @@ fn ghost_forge_renders_the_look_development_stills() {
             ambient,
             meshes: meshes(),
             particles: Some((&particle_buffer, dust.len() as u32)),
+            swarm: None,
             time,
         };
         // Settle the fog history, then time the full frame (two in flight).
@@ -342,8 +343,12 @@ fn ghost_forge_renders_the_look_development_stills() {
         // passes, so in-frame timestamps would not bracket them.)
         let mut cut_ms = [0.0f64; 3];
         let mut cpu_optics = 0.0f64;
+        // Each cut: the fastest of several blocks of 10 pipelined frames, so
+        // other work on the GPU does not land in one stage's difference.
         for (cut, ms_out) in cut_ms.iter_mut().enumerate() {
-            let frames = 30;
+          *ms_out = f64::MAX;
+          for _block in 0..6 {
+            let frames = 10;
             let mut in_flight = std::collections::VecDeque::new();
             let _ = device.poll(wgpu::PollType::wait_indefinitely());
             let start = std::time::Instant::now();
@@ -369,10 +374,11 @@ fn ghost_forge_renders_the_look_development_stills() {
                 }
             }
             let _ = device.poll(wgpu::PollType::wait_indefinitely());
-            *ms_out = start.elapsed().as_secs_f64() * 1000.0 / frames as f64;
+            *ms_out = ms_out.min(start.elapsed().as_secs_f64() * 1000.0 / frames as f64);
+          }
         }
         let stage_ms = [cut_ms[0], cut_ms[1] - cut_ms[0], cut_ms[2] - cut_ms[1]];
-        eprintln!("[ghost-forge] optics CPU encode {:.2} ms/frame", cpu_optics / 30.0);
+        eprintln!("[ghost-forge] optics CPU encode {:.2} ms/frame", cpu_optics / 60.0);
         let stage_frames = 1;
         let [surfaces, fog, optics] = stage_ms.map(|t| t / stage_frames as f64);
         eprintln!("[ghost-forge] {}: stages ms - shadows+surfaces (4 lights, IBL, 45k particles) {surfaces:.2}, fog {fog:.2}, optics {optics:.2}", still.name);

@@ -17,11 +17,13 @@
 #![allow(dead_code)]
 
 pub(crate) mod camera;
+pub(crate) mod depth;
 pub(crate) mod gbuffer;
 pub(crate) mod ibl;
 pub(crate) mod layer;
 pub(crate) mod optics;
 pub(crate) mod pathtrace;
+pub(crate) mod swarm;
 pub(crate) mod radiance_cascades;
 mod radiance_wgsl;
 pub(crate) mod volumetrics;
@@ -30,6 +32,8 @@ pub(crate) mod volumetrics;
 mod stills;
 #[cfg(test)]
 mod bench;
+#[cfg(test)]
+mod gate;
 
 use camera::{Camera, Mat4, Vec3, inverse, mul};
 
@@ -362,6 +366,8 @@ pub(crate) struct ForgeScene<'a> {
     pub(crate) meshes: Vec<gbuffer::MeshDraw<'a>>,
     /// A storage buffer of `gbuffer::Particle` and how many to draw.
     pub(crate) particles: Option<(&'a wgpu::Buffer, u32)>,
+    /// A GPU swarm (millions), simulated, lit and drawn indirect.
+    pub(crate) swarm: Option<&'a swarm::Swarm>,
     pub(crate) time: f32,
 }
 
@@ -688,6 +694,7 @@ pub(crate) struct GhostForge {
     pub(crate) targets: gbuffer::FrameTargets,
     lit_layout: wgpu::BindGroupLayout,
     geometry: gbuffer::GeometryPasses,
+    swarm_pass: swarm::SwarmPass,
     shadow: volumetrics::ShadowMap,
     fog: volumetrics::FroxelFog,
     kit: PostKit,
@@ -722,6 +729,7 @@ impl GhostForge {
         Self {
             targets: gbuffer::FrameTargets::new(device, width, height),
             geometry: gbuffer::GeometryPasses::new(device, &lit_layout),
+            swarm_pass: swarm::SwarmPass::new(device, &lit_layout),
             shadow: volumetrics::ShadowMap::new(device),
             fog: volumetrics::FroxelFog::new(device, &lit_layout, &kit),
             optics: optics::Optics::new(device, &kit, width, height, output_format),
@@ -736,6 +744,10 @@ impl GhostForge {
             frame_index: 0,
             moving: true,
         }
+    }
+
+    pub(crate) fn swarm_pass(&self) -> &swarm::SwarmPass {
+        &self.swarm_pass
     }
 
     /// Forget temporal history (a camera cut).
@@ -796,7 +808,8 @@ impl GhostForge {
             .map(|layer| (layer, self.geometry.shadow_frame_group(device, &self.shadow_views[layer])))
             .collect();
         let particles = scene.particles.map(|(buffer, count)| (self.geometry.particle_bind_group(device, buffer), count));
-        PreparedFrame { lit_group, draws, shadow_groups, particles }
+        let swarm = scene.swarm.map(|swarm| (swarm, self.geometry.particle_bind_group(device, &swarm.visible)));
+        PreparedFrame { lit_group, draws, shadow_groups, particles, swarm }
     }
 
     /// Shadow maps, then every surface lit into the shared G-buffer.
@@ -804,12 +817,16 @@ impl GhostForge {
         for (layer, group) in &frame.shadow_groups {
             self.geometry.encode_shadows(encoder, &self.shadow.layers[*layer], group, &frame.draws);
         }
+        if let Some((swarm, _)) = &frame.swarm {
+            self.swarm_pass.encode(encoder, &frame.lit_group, swarm);
+        }
         self.geometry.encode_geometry(
             encoder,
             &self.targets,
             &frame.lit_group,
             &frame.draws,
             frame.particles.as_ref().map(|(group, count)| (group, *count)),
+            frame.swarm.as_ref().map(|(swarm, group)| (group, &swarm.args)),
         );
     }
 
@@ -832,6 +849,7 @@ pub(crate) struct PreparedFrame<'s> {
     draws: Vec<(&'s gbuffer::MeshDraw<'s>, wgpu::BindGroup)>,
     shadow_groups: Vec<(usize, wgpu::BindGroup)>,
     particles: Option<(wgpu::BindGroup, u32)>,
+    swarm: Option<(&'s swarm::Swarm, wgpu::BindGroup)>,
 }
 
 /// A headless device on the platform's own backend (Metal, D3D12, Vulkan),

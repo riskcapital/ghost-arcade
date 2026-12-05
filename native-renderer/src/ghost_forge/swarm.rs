@@ -1,0 +1,241 @@
+//! A GPU particle swarm (a million and up) in the shared G-buffer.
+//!
+//! One compute pass a frame moves every particle through a drifting flow,
+//! lights it once (every beam through its shadow map, forward-scattering
+//! dust), and appends the ones in view that light reaches to a compacted
+//! list, counting them into indirect draw arguments. The geometry pass then
+//! draws that list with `draw_indirect` through the particle pipeline:
+//! depth-tested against every surface (so a performer's depth hides what is
+//! behind them), additive, and fogged with the frame.
+
+use super::gbuffer::Particle;
+use super::{FRAME_PRELUDE, LIGHT_FNS};
+
+const SHADER: &str = r#"
+struct Particle { pos_size: vec4f, color: vec4f };
+struct Args { vertex_count: u32, instance_count: atomic<u32>, first_vertex: u32, first_instance: u32 };
+struct Swarm { center: vec4f, extent: vec4f, motion: vec4f };
+
+@group(1) @binding(0) var<storage, read_write> particles: array<Particle>;
+@group(1) @binding(1) var<storage, read_write> visible: array<Particle>;
+@group(1) @binding(2) var<storage, read_write> args: Args;
+@group(1) @binding(3) var<uniform> swarm: Swarm;
+
+@compute @workgroup_size(1)
+fn reset() {
+    args.vertex_count = 4u;
+    atomicStore(&args.instance_count, 0u);
+    args.first_vertex = 0u;
+    args.first_instance = 0u;
+}
+
+@compute @workgroup_size(256)
+fn simulate(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) groups: vec3u) {
+    let i = id.x + id.y * groups.x * 256u;
+    if (i >= arrayLength(&particles)) { return; }
+    var p = particles[i];
+    let t = swarm.motion.x;
+    let dt = swarm.motion.y;
+    let flow = swarm.motion.z;
+    // A slow divergence-light drift, different for every particle.
+    let q = p.pos_size.xyz;
+    let s = f32(i % 977u) * 0.013;
+    let v = vec3f(
+        sin(q.y * 1.3 + t * 0.41 + s) + 0.5 * sin(q.z * 2.1 - t * 0.23),
+        0.35 * sin(q.x * 0.9 + t * 0.31 + s) + 0.12,
+        cos(q.y * 1.1 + q.x * 0.7 + t * 0.53) + 0.5 * cos(q.x * 1.7 + t * 0.19 + s),
+    ) * flow;
+    var w = q + v * dt - swarm.center.xyz;
+    let e = swarm.extent.xyz;
+    w = w - 2.0 * e * floor((w + e) / (2.0 * e));
+    p.pos_size = vec4f(swarm.center.xyz + w, p.pos_size.w);
+    particles[i] = p;
+
+    let world = p.pos_size.xyz;
+    let clip = frame.view_proj * vec4f(world, 1.0);
+    let margin = clip.w * 1.02 + p.pos_size.w;
+    if (clip.w <= frame.cam_pos.w || abs(clip.x) > margin || abs(clip.y) > margin || clip.z > clip.w) { return; }
+    var color = p.color.rgb;
+    if (p.color.w > 0.0) {
+        let view = normalize(frame.cam_pos.xyz - world);
+        var lit = vec3f(0.0);
+        for (var k = 0u; k < light_count(); k++) {
+            let l = normalize(lights[k].pos.xyz - world);
+            lit += spot_radiance(k, world, l, 1) * henyey_greenstein(dot(-l, -view), 0.55);
+        }
+        color = p.color.rgb * lit * 1.6;
+        // Dust no beam reaches is invisible: leave it out of the draw.
+        if (max(color.r, max(color.g, color.b)) < 1e-4) { return; }
+    }
+    let slot = atomicAdd(&args.instance_count, 1u);
+    visible[slot] = Particle(p.pos_size, vec4f(color, 0.0));
+}
+"#;
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct SwarmUniforms {
+    center: [f32; 4],
+    extent: [f32; 4],
+    motion: [f32; 4],
+}
+
+/// The compute pipelines, shared by every swarm a Forge renders.
+pub(crate) struct SwarmPass {
+    reset: wgpu::ComputePipeline,
+    simulate: wgpu::ComputePipeline,
+    layout: wgpu::BindGroupLayout,
+}
+
+impl SwarmPass {
+    pub(crate) fn new(device: &wgpu::Device, lit_layout: &wgpu::BindGroupLayout) -> Self {
+        let storage = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: false },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Forge Swarm Layout"),
+            entries: &[
+                storage(0),
+                storage(1),
+                storage(2),
+                super::uniform_layout_entry(3, wgpu::ShaderStages::COMPUTE),
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Forge Swarm"),
+            bind_group_layouts: &[Some(lit_layout), Some(&layout)],
+            immediate_size: 0,
+        });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Forge Swarm"),
+            source: wgpu::ShaderSource::Wgsl(format!("{FRAME_PRELUDE}{LIGHT_FNS}{SHADER}").into()),
+        });
+        let compute = |entry: &str| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entry),
+                layout: Some(&pipeline_layout),
+                module: &module,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        Self { reset: compute("reset"), simulate: compute("simulate"), layout }
+    }
+
+    pub(crate) fn encode(&self, encoder: &mut wgpu::CommandEncoder, lit_group: &wgpu::BindGroup, swarm: &Swarm) {
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Forge Swarm Reset"), timestamp_writes: None });
+        pass.set_pipeline(&self.reset);
+        pass.set_bind_group(0, lit_group, &[]);
+        pass.set_bind_group(1, &swarm.group, &[]);
+        pass.dispatch_workgroups(1, 1, 1);
+        drop(pass);
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Forge Swarm"), timestamp_writes: None });
+        pass.set_pipeline(&self.simulate);
+        pass.set_bind_group(0, lit_group, &[]);
+        pass.set_bind_group(1, &swarm.group, &[]);
+        let groups = swarm.count.div_ceil(256);
+        let (x, y) = if groups <= 65_535 { (groups, 1) } else { (65_535, groups.div_ceil(65_535)) };
+        pass.dispatch_workgroups(x, y, 1);
+    }
+}
+
+/// One swarm's particles, its compacted visible list and draw arguments.
+pub(crate) struct Swarm {
+    pub(crate) count: u32,
+    pub(crate) center: [f32; 3],
+    pub(crate) extent: [f32; 3],
+    pub(crate) flow: f32,
+    _particles: wgpu::Buffer,
+    pub(crate) visible: wgpu::Buffer,
+    pub(crate) args: wgpu::Buffer,
+    uniforms: wgpu::Buffer,
+    group: wgpu::BindGroup,
+    last_time: Option<f32>,
+}
+
+impl Swarm {
+    /// `particles`: initial positions/radii and albedo (`color.w > 0`) or
+    /// radiance (`color.w <= 0`), kept inside `center ± extent`.
+    pub(crate) fn new(
+        device: &wgpu::Device,
+        pass: &SwarmPass,
+        particles: &[Particle],
+        center: [f32; 3],
+        extent: [f32; 3],
+        flow: f32,
+    ) -> Self {
+        use wgpu::util::DeviceExt;
+        let count = particles.len().max(1) as u32;
+        let source = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Forge Swarm Particles"),
+            contents: bytemuck::cast_slice(if particles.is_empty() { &[Particle { pos_size: [0.0; 4], color: [0.0; 4] }] } else { particles }),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let visible = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Forge Swarm Visible"),
+            size: count as u64 * std::mem::size_of::<Particle>() as u64,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        let args = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Forge Swarm Draw Args"),
+            size: 16,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Forge Swarm Uniforms"),
+            size: std::mem::size_of::<SwarmUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Forge Swarm"),
+            layout: &pass.layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: source.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: visible.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: args.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: uniforms.as_entire_binding() },
+            ],
+        });
+        Self { count, center, extent, flow, _particles: source, visible, args, uniforms, group, last_time: None }
+    }
+
+    /// Advance to `time` (seconds): uploads this frame's step.
+    pub(crate) fn update(&mut self, queue: &wgpu::Queue, time: f32) {
+        let dt = self.last_time.map_or(0.0, |last| (time - last).clamp(0.0, 0.1));
+        self.last_time = Some(time);
+        let u = SwarmUniforms {
+            center: [self.center[0], self.center[1], self.center[2], 0.0],
+            extent: [self.extent[0], self.extent[1], self.extent[2], 0.0],
+            motion: [time, dt, self.flow, 0.0],
+        };
+        queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&u));
+    }
+}
+
+/// Dust filling `center ± extent`: `count` grains `size` metres across.
+pub(crate) fn dust(count: u32, center: [f32; 3], extent: [f32; 3], size: f32, albedo: [f32; 3], seed: u64) -> Vec<Particle> {
+    let mut state = seed | 1;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 40) as f32 / (1u64 << 24) as f32
+    };
+    (0..count)
+        .map(|_| {
+            let p: [f32; 3] = std::array::from_fn(|i| center[i] + (next() * 2.0 - 1.0) * extent[i]);
+            Particle { pos_size: [p[0], p[1], p[2], size * (0.5 + next())], color: [albedo[0], albedo[1], albedo[2], 1.0] }
+        })
+        .collect()
+}

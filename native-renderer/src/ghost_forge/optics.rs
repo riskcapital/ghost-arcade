@@ -2,7 +2,8 @@
 //! and film would apply them:
 //!
 //! 1. tiles: 16x16 maxima of the circle of confusion (all and near field)
-//!    and the motion, so the gathers know how far to look;
+//!    and the motion, so the gathers know how far to look (reduced in two
+//!    steps, through a quarter-resolution map, for parallelism);
 //! 2. depth of field: a 16-64-tap gather (by disc area) at half resolution over a half-res
 //!    source (each 2x2 block's mean colour and nearest CoC) through a six-blade
 //!    aperture (hexagonal bokeh), scatter-as-gather weighted; background
@@ -15,10 +16,11 @@
 //!    weighted by how far each sample's own motion reaches (skipped when
 //!    nothing moved);
 //! 4. bloom: a 6-level 13-tap downsample (Karis-averaged first level against
-//!    fireflies) and tent upsample, the `hdr_post` chain generalised;
+//!    fireflies), starting from the half-resolution DoF source, and tent
+//!    upsample, the `hdr_post` chain generalised;
 //! 5. anamorphic streak: the brightest bloom level smeared horizontally;
 //! 6. composite: spectral chromatic dispersion, exposure, natural vignette,
-//!    AgX, blue-noise dither, display-encoded into Rgba8Unorm.
+//!    AgX, blue-noise dither, display-encoded into the output format.
 
 use super::gbuffer::{FrameTargets, HDR_FORMAT, target_texture};
 use super::{PostBindings, PostKit};
@@ -32,15 +34,17 @@ fn texel_a() -> vec2f { return 1.0 / vec2f(textureDimensions(tex_a)); }
 
 // --- tiles: x = max |coc| (px), yz = longest motion (px), w = largest
 // near-field (in front of focus) CoC, so the near blur can be dilated.
+// In two steps for parallelism: each quarter-resolution texel reduces its
+// 4x4 block (every other texel), then each tile reduces 4x4 of those.
 @fragment
-fn fs_tiles(in: FullOut) -> @location(0) vec4f {
-    let base = vec2i(in.pos.xy) * 16;
+fn fs_tiles_pre(in: FullOut) -> @location(0) vec4f {
+    let base = vec2i(in.pos.xy) * 4;
     let size = vec2i(textureDimensions(tex_a));
     var max_coc = 0.0;
     var near = 0.0;
     var motion = vec2f(0.0);
-    for (var y = 0; y < 16; y += 2) {
-        for (var x = 0; x < 16; x += 2) {
+    for (var y = 0; y < 4; y += 2) {
+        for (var x = 0; x < 4; x += 2) {
             let p = min(base + vec2i(x, y), size - 1);
             let coc = textureLoad(tex_a, p, 0).a;
             max_coc = max(max_coc, abs(coc));
@@ -50,6 +54,22 @@ fn fs_tiles(in: FullOut) -> @location(0) vec4f {
         }
     }
     return vec4f(max_coc, motion, near);
+}
+
+@fragment
+fn fs_tiles(in: FullOut) -> @location(0) vec4f {
+    let base = vec2i(in.pos.xy) * 4;
+    let size = vec2i(textureDimensions(tex_a));
+    var best = vec4f(0.0);
+    for (var y = 0; y < 4; y++) {
+        for (var x = 0; x < 4; x++) {
+            let s = textureLoad(tex_a, min(base + vec2i(x, y), size - 1), 0);
+            best.x = max(best.x, s.x);
+            best.w = max(best.w, s.w);
+            if (dot(s.yz, s.yz) > dot(best.yz, best.yz)) { best = vec4f(best.x, s.yz, best.w); }
+        }
+    }
+    return best;
 }
 
 /// The 3x3 tile neighbourhood: max |coc|, the longest motion, max near CoC.
@@ -181,7 +201,8 @@ fn karis(c: vec3f) -> f32 { return 1.0 / (1.0 + luma(c)); }
 
 @fragment
 fn fs_down(in: FullOut) -> @location(0) vec4f {
-    let t = texel_a();
+    // params[0].y: tap spacing in source texels (default 1).
+    let t = texel_a() * select(1.0, params[0].y, params[0].y > 0.0);
     let uv = in.uv;
     let a = textureSampleLevel(tex_a, lin, uv + t * vec2f(-2.0, -2.0), 0.0).rgb;
     let b = textureSampleLevel(tex_a, lin, uv + t * vec2f(0.0, -2.0), 0.0).rgb;
@@ -330,6 +351,8 @@ pub(crate) struct Optics {
     up: wgpu::RenderPipeline,
     streak: wgpu::RenderPipeline,
     composite: wgpu::RenderPipeline,
+    tiles_pre: wgpu::RenderPipeline,
+    tile_pre_map: (wgpu::Texture, wgpu::TextureView),
     /// Fogged scene (alpha: CoC), then ping-pong for DoF and motion blur.
     scene_a: (wgpu::Texture, wgpu::TextureView),
     scene_b: (wgpu::Texture, wgpu::TextureView),
@@ -353,6 +376,8 @@ impl Optics {
         let (sw, sh) = levels[1];
         Self {
             tiles: pipeline("fs_tiles", HDR_FORMAT),
+            tiles_pre: pipeline("fs_tiles_pre", HDR_FORMAT),
+            tile_pre_map: hdr("Forge Tiles Quarter", width.div_ceil(TILE / 4), height.div_ceil(TILE / 4)),
             dof_source: pipeline("fs_dof_source", HDR_FORMAT),
             dof: pipeline("fs_dof", HDR_FORMAT),
             dof_combine: pipeline("fs_dof_combine", HDR_FORMAT),
@@ -405,7 +430,8 @@ impl Optics {
             kit.run(device, encoder, pipeline, frame, PostBindings { a, b, c, depth, volume: None, params: [p, [0.0; 4]] }, target);
         };
         let velocity = &targets.velocity.1;
-        run(encoder, &self.tiles, Some(&self.scene_a.1), Some(velocity), None, [0.0; 4], &self.tile_map.1);
+        run(encoder, &self.tiles_pre, Some(&self.scene_a.1), Some(velocity), None, [0.0; 4], &self.tile_pre_map.1);
+        run(encoder, &self.tiles, Some(&self.tile_pre_map.1), None, None, [0.0; 4], &self.tile_map.1);
         run(encoder, &self.dof_source, Some(&self.scene_a.1), None, None, [0.0; 4], &self.dof_source_half.1);
         run(encoder, &self.dof, Some(&self.dof_source_half.1), None, Some(&self.tile_map.1), [0.0; 4], &self.dof_half.1);
         run(encoder, &self.dof_combine, Some(&self.scene_a.1), Some(&self.dof_half.1), Some(&self.tile_map.1), [0.0; 4], &self.scene_b.1);
@@ -416,9 +442,13 @@ impl Optics {
         } else {
             &self.scene_b.1
         };
-        let mut source = blurred;
+        // Bloom starts from the half-resolution DoF source (each 2x2's mean):
+        // the same footprint as the full frame at half the spacing, without
+        // a full-resolution pass. Bloom is too soft to tell the focus apart.
+        let mut source = &self.dof_source_half.1;
         for (level, target) in self.bloom_down.iter().enumerate() {
-            run(encoder, &self.down, Some(source), None, None, [if level == 0 { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0], &target.1);
+            let params = if level == 0 { [1.0, 0.5, 0.0, 0.0] } else { [0.0; 4] };
+            run(encoder, &self.down, Some(source), None, None, params, &target.1);
             source = &target.1;
         }
         let last = BLOOM_LEVELS - 1;
