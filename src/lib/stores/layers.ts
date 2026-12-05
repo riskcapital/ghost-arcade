@@ -6032,6 +6032,10 @@ void main() {
           svgContent: clip.svgContent,
           // Preset clips fire a saved composition by id.
           presetId: (clip as any).presetId,
+          // Slide pads move a presentation deck: which deck, slide and click.
+          deckLayerId: clip.deckLayerId,
+          slide: clip.slide,
+          build: clip.build,
           shaderValueAuto: (clip as any).shaderValueAuto,
           musicMotion: normalizeMusicMotion((clip as any).musicMotion),
           mirrorX: (clip as any).mirrorX,
@@ -6874,6 +6878,9 @@ void main() {
               textContent: clip.textContent,
               svgContent: clip.svgContent ? normalizeStoredSVGContent(clip.svgContent) : undefined,
               presetId: clip.presetId,
+              deckLayerId: typeof clip.deckLayerId === 'string' ? clip.deckLayerId : undefined,
+              slide: Number.isInteger(clip.slide) && clip.slide >= 1 ? clip.slide : undefined,
+              build: Number.isInteger(clip.build) && clip.build >= 0 ? clip.build : undefined,
               shaderValueAuto: clip.shaderValueAuto,
               musicMotion: normalizeMusicMotion((clip as any).musicMotion),
               mirrorX: clip.mirrorX,
