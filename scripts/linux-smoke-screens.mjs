@@ -34,6 +34,12 @@ const inspectorTab = async (c, name) => {
   await c.clickElement(`[...document.querySelectorAll('.inspector [role="tab"]')].find(b=>b.textContent.trim()===${JSON.stringify(name)})`);
   await sleep(300);
 };
+/** Open a folded inspector section (<details>) by the start of its summary. */
+const openFold = async (c, summary) => {
+  const fold = `[...document.querySelectorAll('.inspector details')].find(d=>d.querySelector('summary')?.textContent.trim().startsWith(${JSON.stringify(summary)}))`;
+  if (!(await c.eval(`!!(${fold})?.open`))) await c.clickElement(`(${fold})?.querySelector('summary')`);
+  await sleep(300);
+};
 const inspectorRow = (caption) => `[...document.querySelectorAll('.inspector .row')].find(r=>r.querySelector('.lbl')?.textContent.trim()===${JSON.stringify(caption)})`;
 /** The Window row's Open / Close button (Output tab, Send to Display). */
 const windowButton = (text) => `[...(${inspectorRow('Window')})?.querySelectorAll('button') ?? []].find(b=>b.textContent.trim()===${JSON.stringify(text)}&&!b.disabled)`;
@@ -295,6 +301,7 @@ export const stepCalibration = {
     await openTab(c, 'Screens');
     await selectScreen(c, a.name);
     await inspectorTab(c, 'Geometry');
+    await openFold(c, 'Projector keystone');
     const geometry = "[...document.querySelectorAll('.calibration label')].find(l=>l.textContent.trim().startsWith('Correct output geometry'))?.querySelector('input')";
     t.check('"Correct output geometry" ticks', await setCheckbox(c, geometry, true));
     const corners = [{ x: 0, y: 0 }, { x: 0.9, y: 0.1 }, { x: 1, y: 1 }, { x: 0.05, y: 0.95 }];
@@ -332,6 +339,7 @@ export const stepCalibration = {
     const idB = await openScreen(c, second.name, [a.id]);
     await selectScreen(c, a.name);
     await inspectorTab(c, 'Blend & Color');
+    await openFold(c, 'Angled overlap band');
     const overlap = "[...document.querySelectorAll('.calibration label')].find(l=>l.textContent.trim().startsWith('Angled two-projector overlap'))?.querySelector('input')";
     await setCheckbox(c, overlap, true);
     const band = { startTop: 0.46, startBottom: 0.40, endTop: 0.54, endBottom: 0.60 };
