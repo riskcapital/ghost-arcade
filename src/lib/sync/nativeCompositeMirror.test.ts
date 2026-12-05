@@ -39,3 +39,30 @@ it('reads at the largest live consumer and drops back when it releases', async (
   sim.release();
   led.release();
 });
+
+it('draws raw snapshot bytes the same as base64', async () => {
+  const { drawSnapshotToCanvas } = await import('./nativeCompositeMirror');
+  vi.stubGlobal('ImageData', class { data: Uint8ClampedArray; constructor(public width: number, public height: number) { this.data = new Uint8ClampedArray(width * height * 4); } });
+  const bgra = [30, 20, 10, 9, 60, 50, 40, 9];
+  const draw = (snap: object) => {
+    const drawn: ImageData[] = [];
+    const canvas = { width: 1, height: 1 } as HTMLCanvasElement;
+    const ctx = { putImageData: (image: ImageData) => drawn.push(image) } as unknown as CanvasRenderingContext2D;
+    drawSnapshotToCanvas({ width: 2, height: 1, format: 'bgra8unorm', ...snap }, canvas, ctx, null);
+    return Array.from(drawn[0]?.data ?? []);
+  };
+  const fromBytes = draw({ rgba_bytes: new Uint8Array(bgra) });
+  expect(fromBytes).toEqual([10, 20, 30, 255, 40, 50, 60, 255]);
+  expect(draw({ rgba_b64: Buffer.from(bgra).toString('base64') })).toEqual(fromBytes);
+});
+
+it('asks for snapshot pixels as bytes', async () => {
+  vi.useFakeTimers();
+  stubCanvas();
+  vi.mocked(invoke).mockResolvedValue(null);
+  const mirror = acquireNativeCompositeMirror({ maxDim: 256, fps: 30 });
+  await vi.advanceTimersByTimeAsync(40);
+  const call = vi.mocked(invoke).mock.calls.at(-1)?.[1] as { reply_bytes?: boolean };
+  expect(call.reply_bytes).toBe(true);
+  mirror.release();
+});

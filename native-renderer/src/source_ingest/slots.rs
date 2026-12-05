@@ -370,6 +370,8 @@ pub(crate) fn source_type_color(source_type: &str, id: &str) -> [f32; 4] {
 pub(crate) enum SourceFrameTransport {
     File,
     Base64,
+    /// Raw bytes attached to the RPC frame.
+    Attachment,
     Json,
     SharedTexture,
     Unknown,
@@ -380,6 +382,7 @@ impl SourceFrameTransport {
         match self {
             Self::File => "file",
             Self::Base64 => "base64",
+            Self::Attachment => "attachment",
             Self::Json => "json",
             Self::SharedTexture => "shared-texture",
             Self::Unknown => "unknown",
@@ -387,7 +390,7 @@ impl SourceFrameTransport {
     }
 
     pub(crate) fn is_cpu_fallback(self) -> bool {
-        matches!(self, Self::File | Self::Base64 | Self::Json)
+        matches!(self, Self::File | Self::Base64 | Self::Attachment | Self::Json)
     }
 }
 
@@ -401,8 +404,8 @@ pub(crate) fn source_frame_transport_from_command(command: &Value) -> SourceFram
     if command.get("rgba_file").is_some() {
         return SourceFrameTransport::File;
     }
-    if command.get("rgba_b64").is_some() {
-        return SourceFrameTransport::Base64;
+    if let Some(value) = command.get("rgba_b64") {
+        return if value.is_string() { SourceFrameTransport::Base64 } else { SourceFrameTransport::Attachment };
     }
     if command.get("rgba").is_some() {
         return SourceFrameTransport::Json;
@@ -430,11 +433,9 @@ pub(crate) fn rgba_bytes_from_command(command: &Value, width: usize, height: usi
         }
         return Some(bytes);
     }
-    if let Some(encoded) = command.get("rgba_b64").and_then(Value::as_str) {
-        let decoded = base64::engine::general_purpose::STANDARD
-            .decode(encoded.as_bytes())
-            .ok()?;
-        return (decoded.len() >= expected).then_some(decoded);
+    if let Some(payload) = crate::ipc_frames::payload_at(command, "rgba_b64") {
+        let payload = payload.ok()?;
+        return (payload.len() >= expected).then(|| payload.into_vec());
     }
     let rgba = command.get("rgba").and_then(Value::as_array)?;
     if rgba.len() < expected {
@@ -751,6 +752,10 @@ impl App {
             SourceFrameTransport::Base64 => {
                 self.stats.source_frame_base64_uploads =
                     self.stats.source_frame_base64_uploads.saturating_add(1);
+            }
+            SourceFrameTransport::Attachment => {
+                self.stats.source_frame_attachment_uploads =
+                    self.stats.source_frame_attachment_uploads.saturating_add(1);
             }
             SourceFrameTransport::Json => {
                 self.stats.source_frame_json_uploads =

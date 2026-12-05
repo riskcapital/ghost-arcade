@@ -4,6 +4,7 @@
 //! principal point) and analytic box intersections, never the 4x4 matrices
 //! the renderer consumes, so a convention slip on either side shows up.
 use super::*;
+use base64::Engine as _;
 use serde_json::json;
 
 const W: u32 = 384;
