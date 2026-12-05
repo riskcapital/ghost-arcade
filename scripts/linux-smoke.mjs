@@ -75,7 +75,16 @@ function descendants(rootPid) {
   }
   return found;
 }
-const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
+/** A process state letter from /proc ('Z' = exited, waiting for its parent to reap it), or null. */
+const procState = (pid) => {
+  try { return fs.readFileSync(`/proc/${pid}/stat`, 'utf8').replace(/^.*\)\s+/, '')[0] || null; } catch { return null; }
+};
+// kill(pid, 0) also succeeds on a zombie: a process that has exited but whose
+// parent has not reaped it yet. That one is gone, not a survivor.
+const alive = (pid) => {
+  try { process.kill(pid, 0); } catch (error) { if (error.code !== 'EPERM') return false; }
+  return procState(pid) !== 'Z';
+};
 
 let app = null;
 let appLog = null;
@@ -115,6 +124,7 @@ const context = {
   appLogText: () => { try { return fs.readFileSync(path.join(outDir, 'app.log'), 'utf8'); } catch { return ''; } },
   descendants: () => (app ? descendants(app.pid) : []),
   alive,
+  procState,
   app: () => app,
   connectTo: async (match, timeoutMs = 30000) => connect(await waitForTarget(args.port, match, timeoutMs)),
 };

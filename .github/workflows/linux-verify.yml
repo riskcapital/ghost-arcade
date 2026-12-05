@@ -31,7 +31,7 @@ env:
   # smoke run measures with.
   GA_TEST_SOFTWARE_VULKAN: '1'
   APT_RUNTIME: >-
-    xvfb xserver-xorg-core xserver-xorg-video-dummy openbox dbus-x11 xdotool x11-utils x11-xserver-utils imagemagick ffmpeg
+    xvfb xserver-xorg-core xserver-xorg-video-dummy openbox dbus-x11 xdotool x11-utils x11-xserver-utils imagemagick ffmpeg gdb
     mesa-vulkan-drivers libvulkan1 vulkan-tools
     libxkbcommon-x11-0 libasound2t64 libgtk-3-0t64 libnss3 libxss1 libxtst6 libnotify4
     libatspi2.0-0t64 libsecret-1-0 libgbm1 libfuse2t64
