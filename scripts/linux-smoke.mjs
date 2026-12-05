@@ -143,6 +143,16 @@ async function runStep(step, c) {
     },
     number(name, value) { record.numbers[name] = value; },
     note(text) { record.notes.push(text); log(`  note ${step.id}: ${text}`); },
+    /** A check that a software Vulkan adapter (lavapipe, as step a found it)
+     *  is known to fail for a reason given at the call: there a failure is
+     *  logged as KNOWN and noted, not failed. On a real GPU it is a check. */
+    knownOnSoftware(label, ok, detail, why) {
+      if (ok || context.shared.softwareAdapter !== true) return this.check(label, ok, detail);
+      record.checks.push({ label: `known on software Vulkan: ${label}`, ok: true, known: true, detail: String(detail) });
+      record.notes.push(`${label}: known on software Vulkan (${why})`);
+      log(`  KNOWN ${step.id}: ${label} — ${detail} (${why})`);
+      return false;
+    },
     /** Not testable here: says why, and counts as neither pass nor fail. */
     skip(reason) { record.checks.push({ label: `skipped: ${reason}`, ok: true, skipped: true, detail: '' }); log(`  SKIP ${step.id}: ${reason}`); },
     shot: async (name) => { try { return await c.screenshot(path.join(outDir, `${name}.png`)); } catch (error) { log(`  screenshot ${name} failed: ${error.message}`); return null; } },

@@ -128,6 +128,8 @@ export const stepHandshake = {
     t.number('methods', (caps?.implemented_methods || []).length);
     t.number('backend', status?.backend);
     t.number('adapter', status?.adapter_name);
+    // Later steps relax a few known lavapipe failures on this, never on "Linux".
+    t.shared.softwareAdapter = status?.adapter_is_software === true;
     t.number('coreVersion', caps?.core_version);
     t.check('core capability handshake confirmed', caps?.core_capabilities_confirmed === true, caps?.core_capabilities_error || '');
     t.check('capabilities are the core\'s own, not the all-false defaults', features >= 20 && (caps?.implemented_methods || []).length >= 20, `${features} features on, ${(caps?.implemented_methods || []).length} methods`);

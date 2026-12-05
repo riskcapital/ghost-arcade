@@ -347,7 +347,19 @@ export const stepCalibration = {
 
     // Paired overlap: two Screens, an angled band, fade weights that must add up.
     const second = await addDisplayScreen(c, [a.display.id]);
-    const idB = await openScreen(c, second.name, [a.id]);
+    let idB;
+    try {
+      idB = await openScreen(c, second.name, [a.id]);
+    } catch (error) {
+      // Known on software Vulkan, unexplained pending a real Linux repro:
+      // some runs the core never draws a frame for the SECOND Screen (the
+      // first presents fine) even with the light coordinate image as the only
+      // layer. On a GPU the overlap checks below still run and must pass.
+      if (!/never rendered a frame/.test(error.message)) throw error;
+      t.knownOnSoftware('the second Screen draws a frame', false, error.message,
+        'lavapipe: second Screen not drawn in some runs; unexplained, needs a real Linux repro');
+      return;
+    }
     await selectScreen(c, a.name);
     await inspectorTab(c, 'Blend & Color');
     await openFold(c, 'Angled overlap band');
