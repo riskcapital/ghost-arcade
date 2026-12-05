@@ -59,7 +59,11 @@ impl Default for RadianceParams {
     }
 }
 
-/// A graph's `radiance` block: graph texture ids and the light settings.
+/// A graph's `radiance` block: texture ids and the light settings. The
+/// inputs may be the job's graph textures or any source frame
+/// (`layer-frame:<layer>`, `shader-frame:<layer>`, a source id); the output a
+/// graph texture or a source frame one of the job's render passes targets
+/// (radiance runs after them and replaces that picture).
 /// `{ "emissive": id, "occluders": id, "surface": id, "output": id,
 ///    "intensity", "ambient", "scale", "emissive_gain", "threshold", "relief", "falloff",
 ///    "light_height", "depth", "softness", "normal_gain" }`
@@ -70,6 +74,9 @@ pub(crate) struct RadianceJob {
     pub surface: String,
     pub output: String,
     pub params: RadianceParams,
+    /// Source-frame slots of emissive, occluders, surface and output, where
+    /// they are source frames (resolved when the job is installed).
+    pub slots: [Option<usize>; 4],
 }
 
 impl RadianceJob {
@@ -103,6 +110,7 @@ impl RadianceJob {
                 softness: number("softness", defaults.softness),
                 normal_gain: number("normal_gain", defaults.normal_gain),
             },
+            slots: [None; 4],
         }))
     }
 }

@@ -420,24 +420,42 @@ impl RenderState {
         job: &crate::ghost_forge::radiance_cascades::RadianceJob,
     ) -> Result<(), String> {
         use crate::ghost_forge::radiance_cascades::{RadianceCascades, RadianceInputs};
-        let texture = |id: &str| {
-            self.native_graph_textures.get(id)
-                .filter(|texture| !texture.spec.format.is_depth())
-                .ok_or_else(|| format!("radiance needs a declared colour graph texture `{id}`"))
-        };
-        let (emissive, occluders, surface, output) =
-            (texture(&job.emissive)?, texture(&job.occluders)?, texture(&job.surface)?, texture(&job.output)?);
         if [&job.emissive, &job.occluders, &job.surface].contains(&&job.output) {
             return Err("radiance output must be its own texture".to_string());
         }
+        let graph = |id: &str| {
+            self.native_graph_textures.get(id)
+                .filter(|texture| !texture.spec.format.is_depth())
+                .ok_or_else(|| format!("radiance needs a colour graph texture or a source frame `{id}`"))
+        };
+        // An input: a source frame's slot (sampled), or a graph texture.
+        let input = |id: &str, slot: Option<usize>| -> Result<wgpu::TextureView, String> {
+            Ok(match slot {
+                Some(slot) => self.slots.slot(slot).sample_view("Radiance Source Frame"),
+                None => graph(id)?.view.clone(),
+            })
+        };
+        let emissive = input(&job.emissive, job.slots[0])?;
+        let occluders = input(&job.occluders, job.slots[1])?;
+        let surface = input(&job.surface, job.slots[2])?;
+        let (output, output_format, size) = match job.slots[3] {
+            Some(slot) => {
+                let slot = self.slots.slot(slot);
+                (slot.target_view("Radiance Output Frame", 0), slot.texture.format(), (slot.width, slot.height))
+            }
+            None => {
+                let texture = graph(&job.output)?;
+                (texture.target_view.clone(), texture.spec.format.texture_format(), (texture.spec.width, texture.spec.height))
+            }
+        };
         let radiance = self.radiance_cascades.get_or_insert_with(|| RadianceCascades::new(&self.device));
         radiance.encode(&self.device, &self.queue, encoder, &RadianceInputs {
-            emissive: &emissive.view,
-            occluders: &occluders.view,
-            surface: &surface.view,
-            output: &output.target_view,
-            output_format: output.spec.format.texture_format(),
-            size: (output.spec.width, output.spec.height),
+            emissive: &emissive,
+            occluders: &occluders,
+            surface: &surface,
+            output: &output,
+            output_format,
+            size,
         }, &job.params);
         Ok(())
     }
