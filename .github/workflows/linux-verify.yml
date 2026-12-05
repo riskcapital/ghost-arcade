@@ -374,21 +374,21 @@ jobs:
           npm run dev > linux-smoke-out/vite.log 2>&1 &
           for i in $(seq 1 90); do curl -sf http://localhost:1420/ > /dev/null && break; sleep 1; done
           curl -sf http://localhost:1420/ > /dev/null
-      - name: Smoke run (real app, Xorg dummy + openbox, two monitors, software Vulkan)
+      - name: Smoke run (real app, Xorg dummy + openbox, three monitors, software Vulkan)
         id: smoke
         continue-on-error: true
         timeout-minutes: 30
-        # Two monitors, as at a show: the editor on the left, an output
-        # display on the right. Screens never go on the editor's own display
+        # Three monitors, as at a show: the editor on the left, two output
+        # displays to its right. Screens never go on the editor's own display
         # (it is offered only to a Screen already on it), so steps c and d
-        # need the second one. Xvfb has one RandR output and ignores
+        # need the others; d's paired overlap puts a Screen on each. Xvfb has one RandR output and ignores
         # --setmonitor, so this step runs Xorg with the dummy driver, whose
         # outputs take modes through xrandr (.github/linux/).
         run: |
           sudo Xorg :99 -ac -noreset -config "$PWD/.github/linux/xorg-dummy.conf" -logfile "$PWD/linux-smoke-out/xorg.log" &
           for i in $(seq 1 30); do DISPLAY=:99 xdpyinfo > /dev/null 2>&1 && break; sleep 1; done
           export DISPLAY=:99
-          bash .github/linux/two-monitors.sh | tee linux-smoke-out/monitors.txt
+          bash .github/linux/monitors.sh | tee linux-smoke-out/monitors.txt
           dbus-run-session -- bash -c '
             openbox > linux-smoke-out/openbox.log 2>&1 &
             sleep 1

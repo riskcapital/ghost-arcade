@@ -45,8 +45,8 @@ const inspectorRow = (caption) => `[...document.querySelectorAll('.inspector .ro
 const windowButton = (text) => `[...(${inspectorRow('Window')})?.querySelectorAll('button') ?? []].find(b=>b.textContent.trim()===${JSON.stringify(text)}&&!b.disabled)`;
 const displaySelect = "document.querySelector('.inspector select[aria-label=\"Display\"]')";
 
-/** Screens tab > + Add screen > Send to: Display > the first display. Returns the Screen's name. */
-export async function addDisplayScreen(c) {
+/** Screens tab > + Add screen > Send to: Display > the first display not in `avoid` (display ids). Returns the Screen's name. */
+export async function addDisplayScreen(c, avoid = []) {
   await openTab(c, 'Screens');
   const before = await screenRows(c);
   await c.clickElement(el.button('+ Add screen'));
@@ -60,14 +60,15 @@ export async function addDisplayScreen(c) {
   const target = await c.eval(`${sendTo}.find(b=>b.classList.contains('on'))?.textContent.trim() || ''`);
   if (target !== 'Display') throw new Error(`Send to stayed on "${target}"`);
   const displays = await rpc(c, 'get_displays');
-  // The first display's option: "Display 1 · …", or "This computer (covers
-  // the editor)" when it is the only one. Typed as a person would.
-  const option = String(await c.eval(`${displaySelect}.options[1]?.textContent.trim() || ''`));
+  // The first free display's option: "Display 1 · …", or "This computer
+  // (covers the editor)" when it is the only one. Typed as a person would.
+  const option = String(await c.eval(`[...${displaySelect}.options].slice(1).find(o=>!${JSON.stringify(avoid.map(String))}.includes(o.value))?.textContent.trim() || ''`));
   if (!option) throw new Error('the Display picker lists no display');
-  const chosen = await typeAheadSelect(c, displaySelect, null, option.slice(0, 4));
-  if (!chosen || /pick/i.test(chosen)) throw new Error(`no display chosen (first option "${option}", got "${chosen}")`);
+  // Its name up to the dot ("Display 2"): the first letters alone would land on Display 1.
+  const chosen = await typeAheadSelect(c, displaySelect, null, option.split(' ·')[0].slice(0, 13));
+  if (!chosen || /pick/i.test(chosen) || chosen !== option) throw new Error(`display "${option}" not chosen (got "${chosen}")`);
   // The picker offers output displays only, never the one the editor runs on
-  // (the Linux job gives Xvfb a second monitor for this).
+  // (the Linux job runs Xorg with three monitors for this).
   const id = Number(await c.eval(`${displaySelect}.value`));
   const display = displays.find((d) => d.id === id) || null;
   if (!display) throw new Error(`chosen display ${id} is not in get_displays: ${JSON.stringify(displays)}`);
@@ -335,7 +336,7 @@ export const stepCalibration = {
     t.check('"Correct output geometry" unticks', !(await c.eval(`!!(${geometry})?.checked`)));
 
     // Paired overlap: two Screens, an angled band, fade weights that must add up.
-    const second = await addDisplayScreen(c);
+    const second = await addDisplayScreen(c, [a.display.id]);
     const idB = await openScreen(c, second.name, [a.id]);
     await selectScreen(c, a.name);
     await inspectorTab(c, 'Blend & Color');
