@@ -58,7 +58,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libasound2-dev pkg-config xvfb mesa-vulkan-drivers libvulkan1 ffmpeg
+            libasound2-dev pkg-config xvfb mesa-vulkan-drivers libvulkan1 ffmpeg \
+            libxkbcommon-x11-0
 
       # The HAP conversion tests need an FFmpeg with the HAP encoder.
       # ffmpeg-static's macOS build has one; on Linux it comes from apt.
