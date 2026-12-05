@@ -79,6 +79,10 @@
   import MapSurfaceControls from './MapSurfaceControls.svelte';
   import LEDFXPanel from './LEDFXPanel.svelte';
   import { interactiveFeatureEnabled } from '../features';
+  import {
+    splitLayout, ratioAt, clampRatio, loadSplitRatio, saveSplitRatio, loadSplitFocus, saveSplitFocus,
+    DEFAULT_SPLIT, SPLITTER_H, type SplitFocus,
+  } from '../utils/layerPanelSplit';
 
   /** Which non-group layers offer the VJ Source select. See the call site. */
   function layerShowsVJSource(layer: Layer): boolean {
@@ -724,6 +728,80 @@
   let effectPickerTarget: 'layer' | 'mappingComposition' = 'layer';
   let layerPresetSelection: Record<string, string> = {};
   let compositionPanelOpen = false;
+
+  // Layers / Properties split (utils/layerPanelSplit.ts): a divider whose
+  // spot is kept, and an accordion when there is not room for both.
+  let panelH = 0;
+  let splitRatio = loadSplitRatio();
+  let splitFocus: SplitFocus = loadSplitFocus();
+  let panelEl: HTMLDivElement;
+  let layersHeaderH = 0;
+  let compositionRowH = 0;
+  let multiSelectBarH = 0;
+  // The Composition row counts toward the fixed rows even when space is
+  // short and it hides, so hiding it can't flip the panel out of tight.
+  let compositionRowKeptH = 34;
+  $: if (compositionRowH > 0) compositionRowKeptH = compositionRowH;
+  let multiSelectBarKeptH = 0;
+  $: if (multiSelectBarH > 0) multiSelectBarKeptH = multiSelectBarH;
+  $: layersChromeH = layersHeaderH + compositionRowKeptH + ($selectedLayerIds.length > 1 ? multiSelectBarKeptH : 0);
+  let splitDragging = false;
+  $: compositionOpen = mappingComposition.enabled && compositionPanelOpen;
+  $: hasProperties = !!($activeBlock && !$activeBlock.onStage)
+    || (!!$selectedLayerId && $layers.some((l) => l.id === $selectedLayerId));
+  $: split = splitLayout(panelH, layersChromeH, splitRatio);
+  $: splitActive = hasProperties && !compositionOpen && panelH > 0;
+  $: splitTight = splitActive && split.tight;
+  $: layersFolded = splitTight && splitFocus === 'properties';
+  $: propertiesFolded = splitTight && splitFocus === 'layers';
+  $: layersSectionStyle = splitActive && !splitTight ? `flex: 0 0 ${split.layersPx}px; max-height: none; min-height: 0;` : '';
+  $: selectedLayerName = $layers.find((l) => l.id === $selectedLayerId)?.name ?? '';
+
+  function setSplitFocus(focus: SplitFocus) {
+    splitFocus = focus;
+    saveSplitFocus(focus);
+  }
+
+  function onSplitterPointerDown(e: PointerEvent) {
+    if (e.button !== 0 || !panelEl) return;
+    e.preventDefault();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    splitDragging = true;
+  }
+
+  function onSplitterPointerMove(e: PointerEvent) {
+    if (!splitDragging || !panelEl) return;
+    const top = panelEl.getBoundingClientRect().top;
+    splitRatio = ratioAt(e.clientY - top, panelH);
+  }
+
+  function onSplitterPointerUp(e: PointerEvent) {
+    if (!splitDragging) return;
+    splitDragging = false;
+    (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
+    // Keep the spot the panel actually shows, not a drag past a limit.
+    splitRatio = clampRatio(split.layersPx / Math.max(1, panelH - SPLITTER_H));
+    saveSplitRatio(splitRatio);
+  }
+
+  function onSplitterKey(e: KeyboardEvent) {
+    const step = e.shiftKey ? 64 : 16;
+    const avail = Math.max(1, panelH - SPLITTER_H);
+    let px = split.layersPx;
+    if (e.key === 'ArrowUp') px -= step;
+    else if (e.key === 'ArrowDown') px += step;
+    else if (e.key === 'Home') px = 0;
+    else if (e.key === 'End') px = avail;
+    else return;
+    e.preventDefault();
+    splitRatio = clampRatio(px / avail);
+    saveSplitRatio(splitRatio);
+  }
+
+  function resetSplit() {
+    splitRatio = DEFAULT_SPLIT;
+    saveSplitRatio(splitRatio);
+  }
   let compositionTab: 'effects' | 'stage' | 'led' = 'effects';
   let expandedCompositionEffectId: string | null = null;
   let expandedMappingStageEffectId: string | null = null;
@@ -1018,11 +1096,21 @@
   }
 </script>
 
-<div data-help-page="layers" class="layer-panel">
-  <!-- Layers Section (top half when effects are shown) -->
-  <div class="layers-section" class:composition-open={mappingComposition.enabled && compositionPanelOpen}>
-    <div class="panel-header">
-      <h3>Layers</h3>
+<div data-help-page="layers" class="layer-panel" class:split-dragging={splitDragging} bind:this={panelEl} bind:clientHeight={panelH}>
+  <!-- Layers Section (above the divider when Properties are shown) -->
+  <div class="layers-section" class:composition-open={compositionOpen} class:split-tight={splitTight} class:folded={layersFolded}
+    style={layersSectionStyle}>
+    <div class="panel-header" bind:offsetHeight={layersHeaderH}>
+      {#if splitTight}
+        <h3><button type="button" class="fold-toggle" aria-expanded={!layersFolded}
+          title={layersFolded ? 'Show the layer list' : 'Show Properties'}
+          onclick={() => setSplitFocus(layersFolded ? 'layers' : 'properties')}>
+          <svg class="fold-chevron" class:open={!layersFolded} width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M3.5 2 L7 5 L3.5 8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          Layers
+        </button></h3>
+      {:else}
+        <h3>Layers</h3>
+      {/if}
       <button class="btn-add btn-looks" class:invite={looksInvite} class:active={showLooks} type="button"
         title="One-click beat-synced looks for your shapes" aria-expanded={showLooks}
         onclick={() => { looksTrayOpen.update((open) => !open); showAddLayerMenu = false; }}>
@@ -1218,7 +1306,7 @@
       </div>
     </div>
 
-    <div class="mapping-composition-row" class:enabled={mappingComposition.enabled}>
+    <div class="mapping-composition-row" class:enabled={mappingComposition.enabled} bind:offsetHeight={compositionRowH}>
       <label class="mapping-composition-toggle">
         <input
           type="checkbox"
@@ -1588,7 +1676,7 @@
     {/if}
 
     {#if $selectedLayerIds.length > 1}
-      <div class="multi-select-bar" data-keep-layer-selection>
+      <div class="multi-select-bar" data-keep-layer-selection bind:offsetHeight={multiSelectBarH}>
         <div class="msb-row">
           <span>{$selectedLayerIds.length} layers selected</span>
           <button type="button" class="msb-group" title="Put the selected layers in a new group"
@@ -1913,17 +2001,41 @@
   </div>
   <!-- End of Layers Section -->
 
+  {#if splitActive && !splitTight}
+    <!-- Drag to share the height; double-click puts it back halfway. -->
+    <div class="panel-splitter" class:dragging={splitDragging} role="separator" aria-orientation="horizontal"
+      aria-label="Resize the layer list and Properties" tabindex="0"
+      aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(splitRatio * 100)}
+      title="Drag to resize. Double-click to reset."
+      onpointerdown={onSplitterPointerDown} onmousedown={(e) => e.preventDefault()} onpointermove={onSplitterPointerMove}
+      onpointerup={onSplitterPointerUp} onpointercancel={onSplitterPointerUp}
+      ondblclick={resetSplit} onkeydown={onSplitterKey}></div>
+  {/if}
+
   {#if $activeBlock && !$activeBlock.onStage}
     <!-- A show block on a piece the current look does not have: no layer to
          show, so the block's own opacity and blend mode are here. -->
-    <div class="properties-effects-panel"><div class="properties-effects-content"><ShowBlockBanner /></div></div>
+    <div class="properties-effects-panel" class:folded={propertiesFolded}>{#if splitTight}<button type="button" class="props-fold-bar" aria-expanded={!propertiesFolded}
+            title={propertiesFolded ? 'Show Properties' : 'Show the layer list'}
+            onclick={() => setSplitFocus(propertiesFolded ? 'properties' : 'layers')}>
+            <svg class="fold-chevron" class:open={!propertiesFolded} width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M3.5 2 L7 5 L3.5 8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span class="props-fold-title">Properties</span>
+            {#if selectedLayerName}<span class="props-fold-name">{selectedLayerName}</span>{/if}
+          </button>{/if}<div class="properties-effects-content"><ShowBlockBanner /></div></div>
   {/if}
   {#if $selectedLayerId}
     {@const layer = $layers.find((l) => l.id === $selectedLayerId)}
     {@const editBlock = $activeBlock && $activeBlock.layerId === layer?.id ? $activeBlock : null}
     {#if layer}
       <!-- Properties & Effects Panel (bottom section, scrollable) -->
-      <div class="properties-effects-panel">
+      <div class="properties-effects-panel" class:folded={propertiesFolded}>
+        {#if splitTight}<button type="button" class="props-fold-bar" aria-expanded={!propertiesFolded}
+            title={propertiesFolded ? 'Show Properties' : 'Show the layer list'}
+            onclick={() => setSplitFocus(propertiesFolded ? 'properties' : 'layers')}>
+            <svg class="fold-chevron" class:open={!propertiesFolded} width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M3.5 2 L7 5 L3.5 8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span class="props-fold-title">Properties</span>
+            {#if selectedLayerName}<span class="props-fold-name">{selectedLayerName}</span>{/if}
+          </button>{/if}
         <div class="properties-effects-content">
           {#if editBlock}<ShowBlockBanner />{/if}
 
@@ -3698,6 +3810,102 @@
     min-height: 100px;
     border-top: 1px solid var(--ga-line, rgba(255, 255, 255, 0.07));
     overflow: hidden;
+  }
+
+  /* Divider between the layer list and Properties: a hairline that lights
+     up on hover, with a taller grab area than it draws. */
+  .panel-splitter {
+    position: relative;
+    flex: 0 0 6px;
+    margin-bottom: -1px; /* sits over the Properties top border */
+    cursor: row-resize;
+    z-index: 2;
+    touch-action: none;
+  }
+  .panel-splitter::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 2px;
+    height: 2px;
+    background: transparent;
+    transition: background 0.12s ease;
+  }
+  .panel-splitter:hover::after,
+  .panel-splitter:focus-visible::after,
+  .panel-splitter.dragging::after {
+    background: var(--ga-selection-line, #5278ff);
+  }
+  .panel-splitter:focus-visible { outline: none; }
+  .layer-panel.split-dragging { cursor: row-resize; user-select: none; }
+
+  /* Not enough room for both (a tray open, a large interface size): one is
+     open, the other folds to its title bar. */
+  .layers-section.split-tight { flex: 1 1 auto; max-height: none; min-height: 0; }
+  .layers-section.folded { flex: 0 0 auto; }
+  .layers-section.folded > :is(.mapping-composition-row, .mapping-composition-panel, .multi-select-bar, .layer-list) {
+    display: none;
+  }
+  .layers-section.folded > .panel-header { border-bottom: none; }
+  /* An unused Composition switch is not worth a row when space is short. */
+  .layers-section.split-tight > .mapping-composition-row:not(.enabled) { display: none; }
+  .properties-effects-panel.folded { flex: 0 0 auto; min-height: 0; }
+  .layers-section.split-tight ~ .properties-effects-panel { min-height: 0; }
+  .properties-effects-panel.folded > .properties-effects-content { display: none; }
+
+  .fold-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0;
+    border: none;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+  .fold-chevron {
+    flex: 0 0 auto;
+    color: var(--ga-ink-2, #8b93a2);
+    transition: transform 0.12s ease;
+  }
+  .fold-chevron.open { transform: rotate(90deg); }
+  .fold-toggle:hover .fold-chevron,
+  .props-fold-bar:hover .fold-chevron { color: var(--ga-ink-0, #eef0f4); }
+
+  .props-fold-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 0 0 auto;
+    width: 100%;
+    min-height: 28px;
+    padding: 0 12px;
+    border: none;
+    border-bottom: 1px solid var(--ga-line, rgba(255, 255, 255, 0.07));
+    background: rgba(255, 255, 255, 0.02);
+    color: var(--ga-ink-1, #b7bdc9);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .properties-effects-panel.folded > .props-fold-bar { border-bottom: none; }
+  .props-fold-bar:hover { background: rgba(255, 255, 255, 0.04); }
+  .props-fold-title {
+    font-size: var(--ga-text-eyebrow, 10px);
+    font-weight: 700;
+    color: var(--ga-ink-2, #8b93a2);
+    text-transform: uppercase;
+    letter-spacing: var(--ga-eyebrow-tracking, 0.08em);
+  }
+  .props-fold-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--ga-text-meta, 11px);
+    color: var(--ga-ink-1, #b7bdc9);
   }
 
   .properties-effects-content {
