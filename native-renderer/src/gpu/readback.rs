@@ -49,7 +49,7 @@ impl FrameSnapshotReadback {
             if let Some(object) = value.as_object_mut() {
                 object.insert(
                     "rgba_b64".to_string(),
-                    Value::String(base64::engine::general_purpose::STANDARD.encode(&self.pixels)),
+                    crate::ipc_frames::outbound_bytes(self.pixels.clone()),
                 );
             }
         }

@@ -90,6 +90,8 @@ const frameListeners = new Set<() => void>();
 
 /** The pixel payload of a core frame snapshot. */
 export interface SnapshotPixels {
+  /** Raw pixels, when the request asked for `reply_bytes` and the core sent them so. */
+  rgba_bytes?: Uint8Array;
   rgba_b64?: string;
   width?: number;
   height?: number;
@@ -110,23 +112,14 @@ export function drawSnapshotToCanvas(
   ctx: CanvasRenderingContext2D,
   scratch: ImageData | null,
 ): ImageData | null {
-  if (!snap?.rgba_b64 || !snap.width || !snap.height) return null;
-  // A 1024px mirror frame is ~4MB of base64, and the obvious
-  // atob-then-charCodeAt-per-byte decode showed up in a live profile at 13%
-  // of renderer samples with another 6% in atob itself. Uint8Array.fromBase64
-  // does the whole thing in native code; the loop stays as the fallback for
-  // runtimes without it.
-  let bytes: Uint8Array;
-  const fromBase64 = (Uint8Array as unknown as {
-    fromBase64?: (s: string) => Uint8Array;
-  }).fromBase64;
-  if (typeof fromBase64 === 'function') {
-    bytes = fromBase64(snap.rgba_b64);
-  } else {
-    const raw = atob(snap.rgba_b64);
-    bytes = new Uint8Array(raw.length);
-    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-  }
+  if ((!snap?.rgba_bytes && !snap?.rgba_b64) || !snap.width || !snap.height) return null;
+  // Raw bytes when the core sent them (`reply_bytes`), else base64 from an
+  // older core or JSON transport. A 1024px mirror frame is ~4MB of base64,
+  // and the obvious atob-then-charCodeAt-per-byte decode showed up in a live
+  // profile at 13% of renderer samples with another 6% in atob itself.
+  // Uint8Array.fromBase64 does it in native code; the loop stays as the
+  // fallback for runtimes without it.
+  const bytes = snap.rgba_bytes ?? base64Bytes(snap.rgba_b64 as string);
   const w = snap.width;
   const h = snap.height;
   // The core sends rows already stripped of GPU padding, so the padded
@@ -165,9 +158,10 @@ function base64Bytes(b64: string): Uint8Array {
 
 /** JPEG frames decode off the main thread and draw in one call (unless a
  *  newer frame was drawn while this one decoded). */
-async function decodeJpegIntoIfNewer(snap: { jpeg_b64?: string }, requestSeq: number): Promise<boolean> {
-  if (!mirrorCanvas || !mirrorCtx || !snap.jpeg_b64) return false;
-  const bitmap = await createImageBitmap(new Blob([base64Bytes(snap.jpeg_b64) as BlobPart], { type: 'image/jpeg' }));
+async function decodeJpegIntoIfNewer(snap: { jpeg_b64?: string; jpeg_bytes?: Uint8Array }, requestSeq: number): Promise<boolean> {
+  if (!mirrorCanvas || !mirrorCtx || (!snap.jpeg_bytes && !snap.jpeg_b64)) return false;
+  const jpeg = snap.jpeg_bytes ?? base64Bytes(snap.jpeg_b64 as string);
+  const bitmap = await createImageBitmap(new Blob([jpeg as BlobPart], { type: 'image/jpeg' }));
   if (requestSeq <= drawnRequestSeq || !mirrorCanvas || !mirrorCtx) {
     bitmap.close();
     return false;
@@ -208,7 +202,7 @@ async function pumpOnce(maxDim: number): Promise<void> {
   lastPumpStart = performance.now();
   const requestedAt = epochMs();
   const requestSeq = ++pumpRequestSeq;
-  let snap: (Parameters<typeof decodeSnapshotInto>[0] & { jpeg_b64?: string }) | null = null;
+  let snap: (Parameters<typeof decodeSnapshotInto>[0] & { jpeg_b64?: string; jpeg_bytes?: Uint8Array }) | null = null;
   try {
     // Large frames travel as JPEG: raw pixels at 30 fps were ~150 MB/s of
     // base64 through the broker and slowed every window. Small ones (LED
@@ -218,10 +212,12 @@ async function pumpOnce(maxDim: number): Promise<void> {
       include_pixels: true,
       max_dim: maxDim,
       live_output: true,
+      // Pixels as bytes, not base64, where the broker and core support it.
+      reply_bytes: true,
       // The core answers "unchanged" (no readback) when it has not drawn since.
       ...(lastFrameIndex !== null && maxDim === lastFrameDim ? { since_frame: lastFrameIndex } : {}),
       ...(useJpeg ? { encoding: 'jpeg', quality: 82 } : {}),
-    }) as (Parameters<typeof decodeSnapshotInto>[0] & { jpeg_b64?: string }) | null;
+    }) as (Parameters<typeof decodeSnapshotInto>[0] & { jpeg_b64?: string; jpeg_bytes?: Uint8Array }) | null;
   } catch (err) {
     failureStreak += 1;
     // Transient during core restarts; only worth a log line early on.
@@ -242,7 +238,7 @@ async function pumpOnce(maxDim: number): Promise<void> {
   if (snapMeta.unchanged) return;
   try {
     let decoded: boolean;
-    if (snap.jpeg_b64) {
+    if (snap.jpeg_bytes || snap.jpeg_b64) {
       decoded = await decodeJpegIntoIfNewer(snap, requestSeq);
     } else {
       decoded = requestSeq > drawnRequestSeq && decodeSnapshotInto(snap);

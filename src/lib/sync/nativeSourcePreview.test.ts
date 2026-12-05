@@ -7,6 +7,11 @@ describe('native editor source pixels',()=>{
   expect(Array.from(sourceSnapshotPixels({width:1,height:2,format:'bgra8unorm',padded_bytes_per_row:8,rgba_b64})!)).toEqual([10,20,30,128,40,50,60,255]);
  });
  it('rejects incomplete snapshots instead of showing stale/corrupt pixels',()=>expect(sourceSnapshotPixels({width:2,height:2,rgba_b64:'AAAA'})).toBeNull());
+ it('reads raw bytes the same as base64 (reply_bytes)',()=>{
+  const rgba_bytes=new Uint8Array([30,20,10,128,0,0,0,0,60,50,40,255]);
+  expect(Array.from(sourceSnapshotPixels({width:1,height:2,format:'bgra8unorm',padded_bytes_per_row:8,rgba_bytes})!)).toEqual([10,20,30,128,40,50,60,255]);
+  expect(sourceSnapshotPixels({width:2,height:2,rgba_bytes:new Uint8Array(3)})).toBeNull();
+ });
 });
 import {beforeEach} from 'vitest';
 import {invoke} from '$lib/bridge';
@@ -37,7 +42,7 @@ describe('native editor preview cost',()=>{
   expect(await frame(canvas())).toBe(false);expect(invoke).not.toHaveBeenCalled();
   live=true;(invoke as any).mockResolvedValue(snapshot(4,2));
   expect(await frame(canvas())).toBe(true);expect(invoke).toHaveBeenCalledTimes(1);
-  expect((invoke as any).mock.calls[0][1]).toMatchObject({layer_id:'layer',width:640,height:360,encoding:'jpeg'});
+  expect((invoke as any).mock.calls[0][1]).toMatchObject({layer_id:'layer',width:640,height:360,encoding:'jpeg',reply_bytes:true});
  });
  it('reads a paused scene a few times, then stops until it is edited',async()=>{
   vi.useFakeTimers();try{

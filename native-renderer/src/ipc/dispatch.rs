@@ -10,7 +10,7 @@ impl App {
         }
         let _ = self
             .response_tx
-            .send(json!({ "id": id, "ok": true, "result": result }).to_string());
+            .send(json!({ "id": id, "ok": true, "result": result }).to_string().into());
     }
 
     pub(crate) fn send_error(&self, id: u64, err: impl ToString) {
@@ -19,7 +19,7 @@ impl App {
         }
         let _ = self
             .response_tx
-            .send(json!({ "id": id, "ok": false, "error": err.to_string() }).to_string());
+            .send(json!({ "id": id, "ok": false, "error": err.to_string() }).to_string().into());
     }
 
     /// Rebuild the payloads the stdin reader thread serves. Called after every
@@ -87,6 +87,9 @@ impl App {
             }
         }
         let _ingress = IngressPermit(self.fast_path.clone(), req.ingress_bytes);
+        // Handlers read the request's raw payloads through
+        // `ipc_frames::payload_at` while it is handled.
+        let _attachments = ipc_frames::AttachmentScope::enter(&req.attachments);
         if matches!(req.method.as_str(), "submit_commands" | "submit_batch") {
             let batch = req.params.get("batch").unwrap_or(&req.params);
             let count = batch.get("commands").unwrap_or(batch).as_array().map_or(0, Vec::len);
@@ -160,6 +163,9 @@ impl App {
             if let Err(error) = self.start_timed_video_prefetch(&req) { if req.id != 0 { self.send_error(req.id, error); } }
             return;
         }
+        // Snapshot pixels the handlers below put in their result go out as
+        // raw payloads with the reply (`ipc_frames::outbound_bytes`).
+        let outbound = ipc_frames::OutboundCollection::start();
         let result = match req.method.as_str() {
             "start" => {
                 self.apply_start_config(&req.params);
@@ -657,6 +663,7 @@ impl App {
                 req.method
             )),
         };
+        let blobs = outbound.finish();
 
         // Publish before acknowledging the mutation. Unordered status readers
         // may run immediately after the reply, even before this handler exits.
@@ -673,10 +680,7 @@ impl App {
             self.rpc_snapshot_cache = None;
         }
         if req.id != 0 {
-            match result {
-                Ok(value) => self.send_ok(req.id, value),
-                Err(err) => self.send_error(req.id, err),
-            }
+            let _ = self.response_tx.send(ipc_frames::Reply::result(req.id, result, blobs));
         }
     }
 

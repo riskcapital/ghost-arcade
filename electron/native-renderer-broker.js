@@ -4,11 +4,14 @@ import { createRequire } from 'module';
 import os from 'os';
 import path from 'path';
 import {
+  applyCoreIpcFramesEnv,
   coreIpcFramesWanted,
+  coreIpcRawReplies,
   createCoreOutputReader,
   decodeCoreLine,
   encodeCoreRequest,
   isCoreIpcFramesHello,
+  takeReplyBytesOption,
 } from './core-ipc-frames.js';
 
 const require = createRequire(import.meta.url);
@@ -652,6 +655,7 @@ class NativeRendererBroker {
     // broker starts unless GA_CORE_IPC=json, used once that core says hello.
     this.coreIpcFramesWanted = coreIpcFramesWanted(env);
     this.coreIpcFrames = false;
+    this.coreIpcRawReplies = false;
     this.tempFrameDir = null;
     this.tempFrameSerial = 1;
     this.tempFrameDirPromise = null;
@@ -2377,7 +2381,10 @@ class NativeRendererBroker {
     }
     timeoutMs *= this.rpcTimeoutScale();
     const id = this.nextId++;
-    const { payload, bytes } = this.encodeRequest(id, method, params);
+    // `reply_bytes: true` asks for snapshot payloads as Buffers (see
+    // core-ipc-frames.js); the core never sees it.
+    const { params: coreParams, replyBytes } = takeReplyBytesOption(params);
+    const { payload, bytes } = this.encodeRequest(id, method, coreParams);
     if (this.pending.size >= this.maxPendingRequests || bytes + this.pendingBytes > this.maxPendingBytes) {
       return Promise.reject(new Error('Native render core command queue is full; retry after current work completes'));
     }
@@ -2386,7 +2393,7 @@ class NativeRendererBroker {
         this.finishPending(id)?.reject(new Error(`Native render core timed out handling ${method}`));
       }, timeoutMs);
       timer.unref?.();
-      const item = { id, payload, bytes, resolve, reject, timer, method };
+      const item = { id, payload, bytes, resolve, reject, timer, method, replyBytes };
       this.pending.set(id, item);
       this.pendingBytes += bytes;
       this.writeQueue.push(item);
@@ -2397,7 +2404,7 @@ class NativeRendererBroker {
   notify(method, params = {}) {
     if (!this.child?.stdin?.writable || this.writeBlocked || this.pending.size >= this.maxPendingRequests) return false;
     const child = this.child;
-    const { payload, bytes } = this.encodeRequest(0, method, params);
+    const { payload, bytes } = this.encodeRequest(0, method, takeReplyBytesOption(params).params);
     if (bytes + this.pendingBytes > this.maxPendingBytes) return false;
     if (child.stdin.write(payload) === false) {
       this.writeBlocked = true;
@@ -2596,8 +2603,7 @@ class NativeRendererBroker {
     if (this.child && !this.child.killed) return;
     console.log(`[NativeRenderer] launching ${executable}`);
     const childEnv = { ...this.env, RUST_BACKTRACE: this.env.RUST_BACKTRACE || '1' };
-    if (this.coreIpcFramesWanted) childEnv.GA_CORE_IPC_FRAMES = '1';
-    else delete childEnv.GA_CORE_IPC_FRAMES;
+    applyCoreIpcFramesEnv(childEnv, this.coreIpcFramesWanted);
     if (!childEnv.GA_FFMPEG_PATH) {
       childEnv.GA_FFMPEG_PATH = resolveFfmpegPath(this.env, this.platform);
     }
@@ -2642,6 +2648,7 @@ class NativeRendererBroker {
     this.lastStatus = this.withCoreLifecycle(this.lastStatus);
     this.stdoutReader.reset();
     this.coreIpcFrames = false;
+    this.coreIpcRawReplies = false;
     this.writeBlocked = false;
     // Read as bytes: a reply may carry a binary payload frame.
     this.child.stdout.on('data', (chunk) => { if (this.child === child) this.handleStdout(chunk); });
@@ -2704,13 +2711,17 @@ class NativeRendererBroker {
     if (!line) return;
     let message;
     try {
-      message = decodeCoreLine(line, blobs);
+      message = decodeCoreLine(line, blobs, {
+        raw: this.coreIpcRawReplies,
+        wantsBytes: (reply) => !!this.pending.get(reply?.id)?.replyBytes,
+      });
     } catch {
       console.log(`[NativeRenderer] ${line}`);
       return;
     }
     if (isCoreIpcFramesHello(message)) {
       this.coreIpcFrames = this.coreIpcFramesWanted;
+      this.coreIpcRawReplies = this.coreIpcFramesWanted && coreIpcRawReplies(message);
       return;
     }
     const pending = this.finishPending(message.id);

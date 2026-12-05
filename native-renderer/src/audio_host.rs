@@ -46,7 +46,12 @@ impl App {
         let spectrum = &mut self.isf_audio_spectrum;
         for (key_b64, key_numbers, is_fft) in [("fft_b64", "fft", true), ("waveform_b64", "waveform", false)] {
             let target = if is_fft { &mut spectrum.fft } else { &mut spectrum.waveform };
-            if let Some(encoded) = command.get(key_b64).and_then(Value::as_str) {
+            if let Some(value) = command.get(key_b64).filter(|value| !value.is_string()) {
+                // Attached raw bytes (binary frames).
+                if let Some(Ok(bytes)) = crate::ipc_frames::payload_of(value) {
+                    IsfAudioSpectrum::set_from_bytes(target, &bytes);
+                }
+            } else if let Some(encoded) = command.get(key_b64).and_then(Value::as_str) {
                 let scratch = &mut self.isf_audio_decode_scratch;
                 scratch.clear();
                 if base64::engine::general_purpose::STANDARD.decode_vec(encoded, scratch).is_ok() {
@@ -65,6 +70,12 @@ impl App {
         if bool_at(command, &["visual_active"]) == Some(false) {
             self.audio_visual.set_inactive();
             self.audio_visual_sources.clear();
+        } else if let Some(Ok(bytes)) = command.get("visual_b64").filter(|value| !value.is_string()).and_then(crate::ipc_frames::payload_of) {
+            if let Err(err) = self.audio_visual.set_from_bytes(&bytes)
+                && self.last_shader_error.as_deref() != Some(err.as_str())
+            {
+                self.last_shader_error = Some(err);
+            }
         } else if let Some(encoded) = command.get("visual_b64").and_then(Value::as_str) {
             let scratch = &mut self.isf_audio_decode_scratch;
             scratch.clear();
