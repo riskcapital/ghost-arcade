@@ -3,40 +3,57 @@
 //
 // Seen on Linux CI: cleanup finished, the core was sent SIGTERM and
 // app.exit(0) ran, yet 20 s later the app was still up with its main thread
-// idle, the core still running, and the 750 ms hard-exit timer never fired
-// (the main event loop no longer runs timers once the exit has begun). This
-// watchdog runs on its own thread, so it does not need that loop: if the
-// process is still here `ms` after the quit began, it SIGKILLs the given
-// child processes and then the app itself. A normal quit ends the process,
-// and the watchdog with it, long before.
+// idle and the core still running. Nothing in the app ran again: the 750 ms
+// hard-exit timer never fired, and neither did a worker thread (app.exit
+// tears Node down, workers included, before whatever stalls). So the
+// watchdog is a separate, detached process: if the app is still here `ms`
+// after the quit began, it SIGKILLs the given child processes and then the
+// app. Each pid is killed only while it still runs the same executable, so a
+// pid reused after a normal quit is left alone.
 
-const WATCHDOG_SOURCE = `
-const { workerData } = require('node:worker_threads');
-Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, workerData.ms);
-process.stderr.write('[Main] quit still running ' + workerData.ms + ' ms after it began; killing the app\\n');
-for (const pid of workerData.pids) { try { process.kill(pid, 'SIGKILL'); } catch {} }
-process.kill(process.pid, 'SIGKILL');
-`;
+const WATCHDOG_SCRIPT = [
+  'sleep "$1"; shift',
+  'while [ $# -ge 2 ]; do',
+  '  if [ "$(readlink "/proc/$1/exe" 2>/dev/null)" = "$2" ]; then',
+  '    echo "[Main] quit still running; killing pid $1" >&2',
+  '    kill -KILL "$1" 2>/dev/null',
+  '  fi',
+  '  shift 2',
+  'done',
+].join('\n');
 
 /**
- * Start the watchdog. `pids`: child processes to kill with the app (the
- * render core). Returns 'started', or 'skipped' off Linux or when a worker
- * cannot be made.
+ * Start the watchdog. `pids`: processes to kill if the quit stalls, in order
+ * (the render core, then the app itself). Returns 'started', or 'skipped'
+ * off Linux or when it cannot be started.
  */
-function startQuitWatchdog({ ms = 5000, pids = [], platform = process.platform, Worker } = {}) {
+function startQuitWatchdog({
+  ms = 5000,
+  pids = [process.pid],
+  platform = process.platform,
+  fs = require('node:fs'),
+  spawn = require('node:child_process').spawn,
+} = {}) {
   if (platform !== 'linux') return 'skipped';
+  const args = [];
+  for (const pid of pids) {
+    if (!Number.isSafeInteger(pid) || pid <= 0) continue;
+    let exe = '';
+    try { exe = fs.readlinkSync(`/proc/${pid}/exe`); } catch { continue; }
+    args.push(String(pid), exe);
+  }
+  if (!args.length) return 'skipped';
   try {
-    const WorkerClass = Worker ?? require('node:worker_threads').Worker;
-    const worker = new WorkerClass(WATCHDOG_SOURCE, {
-      eval: true,
-      workerData: { ms, pids: pids.filter((pid) => Number.isSafeInteger(pid) && pid > 0) },
+    const child = spawn('/bin/sh', ['-c', WATCHDOG_SCRIPT, 'ga-quit-watchdog', String(Math.max(1, Math.round(ms / 1000))), ...args], {
+      detached: true,
+      stdio: ['ignore', 'ignore', 'inherit'],
     });
-    worker.unref?.();
-    worker.on?.('error', () => {});
+    child.on?.('error', () => {});
+    child.unref?.();
     return 'started';
   } catch {
     return 'skipped';
   }
 }
 
-module.exports = { startQuitWatchdog, WATCHDOG_SOURCE };
+module.exports = { startQuitWatchdog, WATCHDOG_SCRIPT };

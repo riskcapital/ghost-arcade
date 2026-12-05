@@ -12751,9 +12751,13 @@ function cleanupAndQuit() {
   // Schedule first so a stuck native addon/socket teardown cannot keep the
   // single-instance lock alive in Task Manager.
   scheduleHardExit(750);
-  // On Linux the exit itself has been seen to stall with the event loop no
-  // longer running timers; this one runs on its own thread (quit-watchdog.cjs).
-  runCleanupStep('startQuitWatchdog', () => startQuitWatchdog({ ms: 5000, pids: [nativeRendererBroker.child?.pid] }));
+  // On Linux the exit itself has been seen to stall after app.exit, with
+  // nothing in the app running again; a detached process ends it then
+  // (quit-watchdog.cjs).
+  runCleanupStep('startQuitWatchdog', () => {
+    const started = startQuitWatchdog({ ms: 5000, pids: [nativeRendererBroker.child?.pid, process.pid] });
+    if (started === 'started') console.log('[Main] quit watchdog armed (5 s)');
+  });
 
   runCleanupStep('stopVideoConverter', () => {
     if (!activeVideoConverterJob) return;
