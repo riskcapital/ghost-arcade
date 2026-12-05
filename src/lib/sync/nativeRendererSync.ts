@@ -2,6 +2,7 @@ import { engineDate } from '../recording/renderClock';
 import { followLinkedLines } from '../lines/linkedLines';
 import { setLiveClockOrigin } from './liveClock';
 import { applyParamOverrides, type ParamOverrideSet } from '../keyframes/applyParamOverrides';
+import { withGroupsApart } from '../renderer/groupsApart';
 import { currentLineFrame } from '../timeline/lines/lineRuntime';
 import { timelineCompositionEffects } from '../timeline/stagefx/stageFxState';
 import { applyLookLines, lineBlockValues, lineLayerValues, wearsLookWithLines } from '../timeline/lines/lineTargets';
@@ -8103,6 +8104,8 @@ export class NativeRendererSync {
   // so slice strips sample exactly their screen region — same UV machinery
   // media cropping already uses, which keeps vertical ordering correct.
   private resolveNativeGroupLayers(layers: Layer[]): Layer[] {
+    // A group that has come apart (a Timeline value) is drawn as its pieces alone.
+    layers = withGroupsApart(layers);
     let hasGroups = false;
     let hasVjFeed = false;
     for (const layer of layers) {

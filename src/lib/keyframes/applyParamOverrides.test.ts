@@ -134,4 +134,14 @@ describe("a group's Individual / Unified and Override styles as Timeline values"
     expect(discoverKeyframeableParams(piece).map((p) => p.key)).not.toContain('group:unified');
     expect(readLayerExtra(piece, 'group:unified')).toBeUndefined();
   });
+
+  it('a group coming apart is a Timeline value too', () => {
+    const g = group();
+    expect(readLayerExtra(g, 'group:apart')).toBe(false);
+    const next = { ...g } as Layer;
+    applyParamOverrides(next, { 'group:apart': true } as unknown as ParamOverrideSet);
+    expect((next as any).groupConfig.apart).toBe(true);
+    expect((g as any).groupConfig.apart).toBeUndefined();
+    expect(discoverKeyframeableParams(g).map((p) => p.key)).toContain('group:apart');
+  });
 });

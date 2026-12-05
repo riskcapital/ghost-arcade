@@ -31,7 +31,8 @@ import { derived, get, writable } from 'svelte/store';
 import { sameTarget, targetId, type ParamTarget } from './lines/paramRegistry';
 import { showTimeline } from '../stores/showTimeline';
 import { flushPendingHistorySnapshot, recordDiscreteAction, runAsOneStep } from '../stores/historyHooks';
-import type { MediaSource, ShowClipMedia } from '../types';
+import type { Layer, MediaSource, ShowClipMedia } from '../types';
+import type { ProjectEditNote } from './projectEdits';
 
 export interface HeldParamEdit {
   kind: 'param';
@@ -64,7 +65,21 @@ export interface HeldContentEdit {
   piece?: HeldPiece;
 }
 
-export type HeldEdit = HeldParamEdit | HeldContentEdit;
+/**
+ * A regroup made while parked (groupArrangement.ts): Update puts it on the
+ * Timeline from `t` (the old groups come apart, new ones become group rows)
+ * and puts the project's groups back as `before` had them; Discard only
+ * puts them back.
+ */
+export interface HeldGroupsEdit {
+  kind: 'groups';
+  id: 'groups';
+  /** The project's layers before the first held regroup. */
+  before: readonly Layer[];
+  t: number;
+}
+
+export type HeldEdit = HeldParamEdit | HeldContentEdit | HeldGroupsEdit;
 
 /** Live edit, as one value. */
 export type LiveEditState =
@@ -99,6 +114,8 @@ function merged(list: readonly HeldEdit[], edit: HeldEdit): readonly HeldEdit[] 
   } else if (old.kind === 'content' && edit.kind === 'content') {
     next = { ...edit, before: old.before, ...(old.piece ? { piece: old.piece } : {}) };
   }
+  // Regroups: the groups as they were before the first, made where the first was.
+  else if (old.kind === 'groups' && edit.kind === 'groups') next = old;
   const copy = list.slice();
   copy[at] = next;
   return copy;
@@ -134,6 +151,8 @@ export interface LiveEditHooks {
   keyAt(target: ParamTarget, key: string, value: number | boolean, t: number, was?: number | boolean): void;
   /** Cut held content in on its row at its time (the row is made when it has none). */
   cutIn(edit: HeldContentEdit): void;
+  /** Put a held regroup on the Timeline and the project's groups back. Returns the ids of the groups it made (gone from the project now). */
+  arrange(edit: HeldGroupsEdit): readonly string[];
   /** Put back what these held changes changed, as one undo step; what cannot be is kept. */
   revert(edits: readonly HeldEdit[]): RevertResult;
   /** Arm or disarm the recorder with Follow edits. */
@@ -210,6 +229,14 @@ export function holdContentEdit(trackId: string | null, media: ShowClipMedia, t:
   return true;
 }
 
+/** A parked regroup while Live key is on: held, not put on the Timeline. Returns false when Live key is off. */
+export function holdGroupsEdit(before: readonly Layer[], t: number): boolean {
+  if (get(state).kind === 'off') return false;
+  if (settling) return true;
+  dispatch({ type: 'hold', edit: { kind: 'groups', id: 'groups', before, t } });
+  return true;
+}
+
 /** Held values by line id, for the line evaluator: a held change shows as made. */
 export function heldTouches(): ReadonlyMap<string, number> {
   const held = get(heldEdits);
@@ -229,16 +256,27 @@ const EMPTY: ReadonlyMap<string, number> = new Map();
 export function updateHeldEdits(): number {
   const s = get(state);
   if (s.kind !== 'holding' || !hooks.keyAt || !hooks.cutIn) return 0;
-  const { keyAt, cutIn } = hooks;
+  const { keyAt, cutIn, arrange } = hooks;
   // Keyed first, then let go: let go first, the stage showed the lines
   // without the held values or their keys for a frame (a snap back).
   try {
     runAsOneStep(() => {
       settling = true;
       try {
+        // A regroup first: the project's groups go back, so the old groups
+        // can be keyed apart. Changes held on the groups it made (their
+        // Unified switch, their content) are what those groups are on the
+        // Timeline now: not keyed on a group that is gone.
+        const made = new Set<string>();
+        for (const e of s.edits) if (e.kind === 'groups' && arrange) for (const id of arrange(e)) made.add(id);
         for (const e of s.edits) {
-          if (e.kind === 'param') keyAt(e.target, e.key, e.value, e.t, e.was);
-          else cutIn(e);
+          if (e.kind === 'param') {
+            if (e.target.scope === 'layer' && made.has(e.target.id)) continue;
+            keyAt(e.target, e.key, e.value, e.t, e.was);
+          } else if (e.kind === 'content') {
+            if (e.piece && made.has(e.piece.layerId)) continue;
+            cutIn(e);
+          }
         }
       } finally {
         settling = false;
@@ -287,9 +325,38 @@ export function discardHeldEdits(): boolean {
 
 const CANT_DISCARD = "Discard can't put these changes back. Undo them, or press Update to keep them.";
 
+// ── Project edits ──────────────────────────────────────────────────────────
+// Adding or deleting pieces, regrouping them or re-running Auto map changes
+// the project, not the Timeline: while Live key is on, the bar names such an
+// edit for a while (projectEdits.ts), so nobody expects it at the playhead.
+
+/** How long the bar names a project edit. */
+export const PROJECT_EDIT_NOTE_MS = 8000;
+const projectNote = writable<{ note: ProjectEditNote; at: number } | null>(null);
+let projectNoteTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** The project edit the Live key bar names now, or null. */
+export const projectEditNote = derived(projectNote, (n) => n?.note ?? null);
+
+/** A project edit was made while Live key is on: the bar names it. */
+export function noteProjectEdit(note: ProjectEditNote): void {
+  if (get(state).kind === 'off') return;
+  if (projectNoteTimer) clearTimeout(projectNoteTimer);
+  projectNote.set({ note, at: Date.now() });
+  projectNoteTimer = setTimeout(() => { projectNoteTimer = null; projectNote.set(null); }, PROJECT_EDIT_NOTE_MS);
+}
+
+function clearProjectNote(): void {
+  if (projectNoteTimer) clearTimeout(projectNoteTimer);
+  projectNoteTimer = null;
+  if (get(projectNote)) projectNote.set(null);
+}
+state.subscribe((s) => { if (s.kind === 'off') clearProjectNote(); });
+
 /** For tests. */
 export function _resetLiveEditForTest(): void {
   hooks = {};
   settling = false;
   state.set({ kind: 'off' });
+  clearProjectNote();
 }

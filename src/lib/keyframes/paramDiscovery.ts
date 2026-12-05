@@ -330,6 +330,7 @@ function pushLayerExtras(layer: Layer, params: KeyframeableParam[]): void {
     params.push(
       { key: 'group:unified', label: 'Unified across the group', type: 'boolean', kind: 'bool', defaultValue: l.groupConfig?.shaderMode === 'unified', group: 'Group' },
       { key: 'group:override', label: 'Group styles override', type: 'boolean', kind: 'bool', defaultValue: l.groupConfig?.overrideStyles === true, group: 'Group' },
+      { key: 'group:apart', label: 'Apart', type: 'boolean', kind: 'bool', defaultValue: l.groupConfig?.apart === true, group: 'Group' },
     );
   }
   if (l.corners) {

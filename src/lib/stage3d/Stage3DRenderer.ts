@@ -12,6 +12,7 @@
 // Selection is keyed in selectedStage3DNodeId as `screen:<layerId>` or
 // `element:<elementId>` (parseSelection unifies the two).
 
+import { isGroupApart } from '../renderer/groupsApart';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
@@ -1322,7 +1323,8 @@ export class Stage3DRenderer {
       }
       const parentId = (layer as any).parentGroupId as string | null | undefined;
       const parent = parentId ? layerById.get(parentId) : null;
-      const parentUnified = parent?.groupConfig?.shaderMode === 'unified';
+      // A group that has come apart (a Timeline value) does not cover its pieces.
+      const parentUnified = parent?.groupConfig?.shaderMode === 'unified' && !isGroupApart(parent);
       const parentTex = (parent?.source?.texture as THREE.Texture | null | undefined) ?? null;
       if (!texture && parent && parentUnified && parentTex) {
         const c = (layer as any).corners;
