@@ -1,6 +1,6 @@
 // Hydra layer-level control store.
 //
-// Same edge-triggered command pattern as the Milkdrop store: panel
+// Edge-triggered command pattern: panel
 // buttons fire commands tagged with a monotonic counter; the Canvas
 // render loop notices a new tag and acts on it (load sketch by name,
 // next/prev/random within the curated preset library).

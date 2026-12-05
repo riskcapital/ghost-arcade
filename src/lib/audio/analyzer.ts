@@ -470,7 +470,7 @@ export class AudioAnalyzer {
     }
 
     // Keep the AudioContext alive across stop/start cycles. External
-    // consumers (Butterchurn/Milkdrop, future stem routers) attach to it
+    // consumers (visualizer plugins) attach to it
     // once at boot and need it to outlive any single source. The context
     // is only closed on full app teardown via closeAudioContext().
     this.analyserNode = null;
@@ -526,7 +526,7 @@ export class AudioAnalyzer {
   /**
    * Lazily create and return the singleton AudioContext for the whole
    * audio subsystem. Shared across the analyzer's start/stop cycles and
-   * with downstream consumers (Milkdrop, stem mixers) so they can wire
+   * with downstream consumers (visualizer plugins) so they can wire
    * themselves up before any audio source has been picked.
    */
   getOrCreateAudioContext(): AudioContext {
@@ -1012,7 +1012,7 @@ export class AudioAnalyzer {
   /**
    * Expose the underlying AudioContext for downstream consumers that need
    * to build their own audio graphs sharing this app's single context
-   * (Milkdrop/Butterchurn, future stem mixers, etc.). Returns null when no
+   * (visualizer plugins, etc.). Returns null when no
    * source is running.
    */
   getAudioContext(): AudioContext | null {
@@ -1021,7 +1021,7 @@ export class AudioAnalyzer {
 
   /**
    * Expose the live source node so external modules can connect() it into
-   * their own destinations (e.g. Butterchurn's internal analyser) without
+   * their own destinations (e.g. a visualizer's internal analyser) without
    * stealing audio from the existing analysis pipeline — Web Audio nodes
    * support multiple consumers fan-out for free.
    */

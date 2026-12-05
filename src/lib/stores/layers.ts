@@ -1,4 +1,5 @@
 import {sanitizeStoredInteractive} from '../mobile/studio/interactive';
+import { dropRetiredLayerSource, isRetiredEffectClip } from '../plugins/retiredEffects';
 import { addonUsable, checkAddons } from '../addons/addonAccess';
 import {introScene} from '../mobile/studio/interactiveLibrary';
 import { buildWorld, WORLDS, type StageShape, type WorldId } from '../scene3d/worlds';
@@ -447,7 +448,7 @@ function importDomePlacement(value: unknown): import('../types').DomePlacement |
 
 /** Layers that reach the project without _importLayer (preset copies). */
 function sanitizeInteractiveLayers<T extends { source?: { effectSource?: unknown } | null }>(layers: T[], origin: string): T[] {
-  return layers.map((layer) => {
+  return layers.map(dropRetiredLayerSource).map((layer) => {
     const effectSource = layer?.source?.effectSource as Parameters<typeof sanitizeStoredInteractive>[0];
     if ((effectSource as { scene3d?: unknown } | undefined)?.scene3d !== undefined) {
       return { ...layer, source: { ...layer.source, effectSource: sanitizeStoredScene3D(effectSource) } };
@@ -6364,7 +6365,9 @@ void main() {
     /**
      * Helper to import a layer with proper defaults
      */
-    _importLayer(layer: any): Layer {
+    _importLayer(storedLayer: any): Layer {
+      // A layer from a plugin this build no longer ships opens empty.
+      const layer = dropRetiredLayerSource(storedLayer);
       // Migrate old 'generative' type to 'lines'
       const migratedType = layer.type === 'generative' ? 'lines' : (layer.type || 'media');
 
@@ -6788,7 +6791,8 @@ void main() {
 
           // Helper to import a clip (strips runtime objects)
           const importClip = (clip: any): VJClip | null => {
-            if (!clip) return null;
+            // A cell holding a plugin this build no longer ships opens empty.
+            if (!clip || isRetiredEffectClip(clip)) return null;
             // Resolve the runtime URL via assetRef when available — without
             // this, VJ clips that were created via drag-drop come back with
             // dead blob: URLs after reload.

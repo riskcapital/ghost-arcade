@@ -80,10 +80,6 @@
   let _Model3DRendererCtor: typeof import('../model3d/Model3DRenderer').Model3DRenderer | null = null;
   let _FluidSimulationCtor: typeof import('../effects/fluidSimulation').FluidSimulation | null = null;
   let _ParticleSystem3DCtor: typeof import('../effects/particleSystem3D').ParticleSystem3D | null = null;
-  let _MilkdropVisualizerCtor: typeof import('../effects/milkdropVisualizer').MilkdropVisualizer | null = null;
-  let _milkdropLoadPresetPack: typeof import('../effects/milkdropPresets').loadPresetPack | null = null;
-  let _milkdropPickNextPreset: typeof import('../effects/milkdropPresets').pickNextPreset | null = null;
-  let _milkdropInitialPreset: typeof import('../effects/milkdropPresets').initialPreset | null = null;
   let _AudioMotionVisualizerCtor: typeof import('../effects/audiomotionVisualizer').AudioMotionVisualizer | null = null;
   let _AnalyzerLabVisualizerCtor: typeof import('../effects/analyzerLabVisualizer').AnalyzerLabVisualizer | null = null;
   let _HandFXVisualizerCtor: typeof import('../effects/handfxVisualizer').HandFXVisualizer | null = null;
@@ -102,10 +98,7 @@
   import { audioStore, getLastRawAnalysis } from '../stores/audio';
   import { audioTextures } from '../audio/audioTextures';
   import { audioAnalyzer } from '../audio/analyzer';
-  import { multiStemAnalyzer } from '../audio/multiStemAnalyzer';
-  import { StemRouter } from '../audio/stemRouter';
   import { getVisualAudioSnapshot, isVisualAudioManualClock } from '../audio/visualAudio';
-  import { milkdropStore } from '../stores/milkdrop';
   import { hydraStore } from '../stores/hydra';
   import { initStateBroadcast, destroyStateBroadcast } from '$lib/sync/stateBroadcast';
   import { stageRehearsalRender } from '$lib/show/rehearsal/stageRehearsal';
@@ -1627,10 +1620,9 @@
 
   // Integrated effects (FluidSimulation, ParticleSystem3D)
   interface IntegratedEffectContext {
-    type: 'fluid' | 'particles' | 'milkdrop' | 'audiomotion' | 'wavejs' | 'hydra' | 'ghostfx' | 'analyzerlab' | 'handfx' | 'ghostpilot';
+    type: 'fluid' | 'particles' | 'audiomotion' | 'wavejs' | 'hydra' | 'ghostfx' | 'analyzerlab' | 'handfx' | 'ghostpilot';
     fluid?: FluidSimulation;
     particles?: ParticleSystem3D;
-    milkdrop?: import('../effects/milkdropVisualizer').MilkdropVisualizer;
     audiomotion?: import('../effects/audiomotionVisualizer').AudioMotionVisualizer;
     audiomotionAudioAttached?: boolean;
     analyzerlab?: import('../effects/analyzerLabVisualizer').AnalyzerLabVisualizer;
@@ -1643,20 +1635,6 @@
     hydraLoadedPresetName?: string;
     ghostfx?: import('../effects/ghostfx/ghostfxVisualizer').GhostFXVisualizer;
     ghostpilot?: import('../effects/ghostPilot/ghostPilotVisualizer').GhostPilotVisualizer;
-    // Milkdrop preset cycling state
-    milkdropPresets?: Record<string, any>;
-    milkdropPresetNames?: string[];      // cached sorted name list for next/prev navigation
-    milkdropPresetPack?: string;
-    milkdropLoadedPresetName?: string;
-    milkdropLastEvolveAt?: number;       // performance.now()
-    milkdropLastEvolveBeat?: number;     // beatCount snapshot
-    milkdropAudioAttached?: boolean;
-    milkdropAudioSource?: 'mono' | 'stems'; // which audio source butterchurn is currently wired to
-    milkdropStemRouter?: import('../audio/stemRouter').StemRouter;  // active when audioSource='stems'
-    milkdropLastCommandTag?: number;     // for edge-triggered next/prev/random/cut/load
-    milkdropLastHardCutAt?: number;      // refractory to avoid every-beat cut on dense kicks
-    milkdropLayerId?: string;            // first layer id in the group — used for store keying
-    milkdropLockRestored?: boolean;      // the layer's saved lock has been applied to the store
     renderTarget: THREE.WebGLRenderTarget;
     simulationWidth: number;
     simulationHeight: number;
@@ -1723,31 +1701,10 @@
     ctx._camCopyCam = undefined;
   }
 
-  /**
-   * Write the Milkdrop preset showing (and the lock) onto its layers, so a
-   * saved project reopens on that preset instead of a random one. The preset
-   * changes on its own while auto-evolve runs, so this is performance state:
-   * never an undo step. Layers that are not in the project (VJ deck output)
-   * are left alone.
-   */
-  function persistMilkdropState(groupedLayers: Layer[], patch: { milkdropPresetName?: string; milkdropLocked?: boolean }): void {
-    const live = get(project).layers;
-    for (const grouped of groupedLayers) {
-      const layer = live.find((l) => l.id === grouped.id);
-      const effectSource = layer?.source?.effectSource;
-      if (!layer?.source || !effectSource) continue;
-      const changed = Object.entries(patch).some(([key, value]) => (effectSource as unknown as Record<string, unknown>)[key] !== value);
-      if (!changed) continue;
-      project.updateLayer(layer.id, { source: { ...layer.source, effectSource: { ...effectSource, ...patch } } }, { history: false });
-    }
-  }
-
   function disposeIntegratedEffectContext(ctx: IntegratedEffectContext): void {
     disposeIntegratedCameraFeed(ctx);
     try { ctx.fluid?.dispose(); } catch (e) { console.warn('[Canvas] fluid dispose error:', e); }
     try { ctx.particles?.dispose(); } catch (e) { console.warn('[Canvas] particles dispose error:', e); }
-    try { ctx.milkdrop?.dispose(); } catch (e) { console.warn('[Canvas] milkdrop dispose error:', e); }
-    try { ctx.milkdropStemRouter?.dispose(); } catch {}
     try { ctx.audiomotion?.dispose(); } catch (e) { console.warn('[Canvas] audiomotion dispose error:', e); }
     try { ctx.wavejs?.dispose(); } catch (e) { console.warn('[Canvas] wavejs dispose error:', e); }
     try { ctx.hydra?.dispose(); } catch (e) { console.warn('[Canvas] hydra dispose error:', e); }
@@ -6770,7 +6727,7 @@
       // Get or create effect context
       let effectCtx = integratedEffects.get(cacheKey);
       // Only handle integrated effect types
-      if (effectSource.effectType !== 'fluid' && effectSource.effectType !== 'particles' && effectSource.effectType !== 'milkdrop' && effectSource.effectType !== 'audiomotion' && effectSource.effectType !== 'wavejs' && effectSource.effectType !== 'hydra' && effectSource.effectType !== 'ghostfx' && effectSource.effectType !== 'analyzerlab' && effectSource.effectType !== 'handfx' && effectSource.effectType !== 'ghostpilot') continue;
+      if (effectSource.effectType !== 'fluid' && effectSource.effectType !== 'particles' && effectSource.effectType !== 'audiomotion' && effectSource.effectType !== 'wavejs' && effectSource.effectType !== 'hydra' && effectSource.effectType !== 'ghostfx' && effectSource.effectType !== 'analyzerlab' && effectSource.effectType !== 'handfx' && effectSource.effectType !== 'ghostpilot') continue;
 
       // Lazy-load the sim class chunk; skip this group until the ctor is
       // ready (only matters on the very first frame the effect appears).
@@ -6781,17 +6738,6 @@
         }
         if (effectSource.effectType === 'particles' && !_ParticleSystem3DCtor) {
           _lazyLoad('particles3d', async () => { _ParticleSystem3DCtor = (await import('../effects/particleSystem3D')).ParticleSystem3D; });
-          continue;
-        }
-        if (effectSource.effectType === 'milkdrop' && (!_MilkdropVisualizerCtor || !_milkdropLoadPresetPack)) {
-          _lazyLoad('milkdrop', async () => {
-            const mod = await import('../effects/milkdropVisualizer');
-            _MilkdropVisualizerCtor = mod.MilkdropVisualizer;
-            const pmod = await import('../effects/milkdropPresets');
-            _milkdropLoadPresetPack = pmod.loadPresetPack;
-            _milkdropPickNextPreset = pmod.pickNextPreset;
-            _milkdropInitialPreset = pmod.initialPreset;
-          });
           continue;
         }
         if (effectSource.effectType === 'audiomotion' && !_AudioMotionVisualizerCtor) {
@@ -6869,7 +6815,7 @@
         });
 
         effectCtx = {
-          type: effectSource.effectType as 'fluid' | 'particles' | 'milkdrop' | 'audiomotion' | 'wavejs' | 'hydra' | 'ghostfx' | 'analyzerlab' | 'handfx',
+          type: effectSource.effectType as 'fluid' | 'particles' | 'audiomotion' | 'wavejs' | 'hydra' | 'ghostfx' | 'analyzerlab' | 'handfx',
           renderTarget,
           simulationWidth: width,
           simulationHeight: height,
@@ -6927,20 +6873,6 @@
             rotationSpeed: effectSource.particleRotationSpeed ?? 0.15,
           });
           effectCtx.particles = ps;
-        } else if (effectSource.effectType === 'milkdrop') {
-          // Lazily create the shared AudioContext so Milkdrop can initialise
-          // before any audio source has been started. Butterchurn renders
-          // silent visuals until connectAudio() is called later (we retry
-          // each frame in the render path below).
-          const audioCtx = audioAnalyzer.getOrCreateAudioContext();
-          const pixelRatio = effectSource.milkdropPixelRatio ?? 1;
-          const meshSize = effectSource.milkdropMeshSize ?? 48;
-          const mk = new _MilkdropVisualizerCtor!(audioCtx, {
-            width, height, pixelRatio, meshSize,
-          });
-          mk.init(renderer);
-          mk.setSensitivity(effectSource.milkdropSensitivity ?? 1.5);
-          effectCtx.milkdrop = mk;
         } else if (effectSource.effectType === 'audiomotion') {
           const audioCtx = audioAnalyzer.getOrCreateAudioContext();
           const am = new _AudioMotionVisualizerCtor!(audioCtx, width, height);
@@ -7318,229 +7250,13 @@
         effectCtx.particles.renderToTarget(renderer, effectCtx.renderTarget);
       }
 
-      // ── Milkdrop path ──────────────────────────────────────────────────
-      if (effectCtx.milkdrop && effectSource.effectType === 'milkdrop') {
-        const mk = effectCtx.milkdrop;
-        const blendTime = effectSource.milkdropBlendTime ?? 2.7;
-
-        // Track first-layer id for store keying (panel commands target by layer id)
-        const layerId = groupedLayers[0]?.id ?? '';
-        effectCtx.milkdropLayerId = layerId;
-
-        // Resize on project-size change
-        if (
-          effectCtx.renderTarget.width !== width ||
-          effectCtx.renderTarget.height !== height
-        ) {
-          mk.resize(width, height, effectSource.milkdropPixelRatio ?? 1);
-        }
-
-        // Audio routing: when the multi-stem analyser is running AND the
-        // layer has a routing matrix, build a StemRouter and feed its
-        // weighted sum into butterchurn instead of the raw mono source.
-        // Otherwise late-attach the single-channel source as before.
-        const stemsRunning = multiStemAnalyzer.isRunning();
-        const wantStems = stemsRunning && !!effectSource.milkdropRoutingMatrix;
-        const wantSource: 'mono' | 'stems' = wantStems ? 'stems' : 'mono';
-        if (wantSource !== effectCtx.milkdropAudioSource) {
-          // Source mode flipped — rebuild
-          if (effectCtx.milkdropStemRouter) {
-            try { effectCtx.milkdropStemRouter.dispose(); } catch {}
-            effectCtx.milkdropStemRouter = undefined;
-          }
-          if (wantStems) {
-            const audioCtx = audioAnalyzer.getOrCreateAudioContext();
-            const router = new StemRouter(audioCtx);
-            router.setStems(multiStemAnalyzer.getStems());
-            router.setMatrix(effectSource.milkdropRoutingMatrix as any);
-            mk.connectAudio(router.getOutput());
-            effectCtx.milkdropStemRouter = router;
-            effectCtx.milkdropAudioSource = 'stems';
-            effectCtx.milkdropAudioAttached = true;
-            console.log('[Canvas] Milkdrop → stem router');
-          } else {
-            const src = audioAnalyzer.getSourceNode();
-            if (src) {
-              mk.connectAudio(src);
-              effectCtx.milkdropAudioSource = 'mono';
-              effectCtx.milkdropAudioAttached = true;
-              console.log('[Canvas] Milkdrop → mono source');
-            } else {
-              effectCtx.milkdropAudioAttached = false;
-            }
-          }
-        } else if (wantStems && effectCtx.milkdropStemRouter) {
-          // Source mode unchanged but matrix may have shifted — push
-          // current matrix every frame; setTargetAtTime smooths it.
-          effectCtx.milkdropStemRouter.setMatrix(effectSource.milkdropRoutingMatrix as any);
-        } else if (wantSource === 'mono' && !effectCtx.milkdropAudioAttached) {
-          const src = audioAnalyzer.getSourceNode();
-          if (src) {
-            mk.connectAudio(src);
-            effectCtx.milkdropAudioAttached = true;
-          }
-        }
-
-        // Push sensitivity each frame (cheap; no-op if unchanged in viz)
-        mk.setSensitivity(effectSource.milkdropSensitivity ?? 1.5);
-        mk.setBandGains(effectSource.milkdropBassGain ?? 1, effectSource.milkdropMidGain ?? 1, effectSource.milkdropTrebGain ?? 1);
-
-        // Preset pack load / pick-first-preset
-        const wantPack = effectSource.milkdropPresetPack ?? 'minimal';
-        if (effectCtx.milkdropPresetPack !== wantPack && _milkdropLoadPresetPack) {
-          effectCtx.milkdropPresetPack = wantPack;
-          // Fire-and-forget; once resolved, the next frame picks a preset.
-          _milkdropLoadPresetPack(wantPack as any).then(presets => {
-            effectCtx!.milkdropPresets = presets;
-            effectCtx!.milkdropPresetNames = Object.keys(presets).sort();
-            // Start on the preset the layer was saved showing.
-            const first = _milkdropInitialPreset
-              ? _milkdropInitialPreset(presets, effectSource.milkdropPresetName)
-              : _milkdropPickNextPreset!(presets, null);
-            if (first) {
-              mk.loadPreset(first, presets[first], 0);
-              effectCtx!.milkdropLoadedPresetName = first;
-              effectCtx!.milkdropLastEvolveAt = performance.now();
-              if (layerId) milkdropStore.reportPreset(layerId, first);
-              persistMilkdropState(groupedLayers, { milkdropPresetName: first });
-            }
-          }).catch(e => console.warn('[Canvas] milkdrop preset pack load failed', e));
-        }
-
-        // The lock is saved on the layer: restore it once, then keep the
-        // layer in step with the panel's lock button.
-        if (layerId) {
-          const storeLocked = !!get(milkdropStore).locked[layerId];
-          if (!effectCtx.milkdropLockRestored) {
-            effectCtx.milkdropLockRestored = true;
-            if (effectSource.milkdropLocked && !storeLocked) milkdropStore.setLocked(layerId, true);
-          } else if (storeLocked !== !!effectSource.milkdropLocked) {
-            persistMilkdropState(groupedLayers, { milkdropLocked: storeLocked });
-          }
-        }
-
-        const presets = effectCtx.milkdropPresets;
-        const names = effectCtx.milkdropPresetNames ?? [];
-
-        // ── Edge-triggered commands from the panel ─────────────────────
-        if (layerId && presets && names.length > 0) {
-          const cmd = milkdropStore['subscribe'] ? undefined : undefined; // no-op
-          const state = get(milkdropStore);
-          const latest = state.commands[layerId];
-          if (latest && latest.tag !== effectCtx.milkdropLastCommandTag) {
-            effectCtx.milkdropLastCommandTag = latest.tag;
-            const curName = effectCtx.milkdropLoadedPresetName ?? null;
-            let target: string | null = null;
-            let cutBlend = blendTime;
-            switch (latest.kind) {
-              case 'next': {
-                const idx = curName ? names.indexOf(curName) : -1;
-                target = names[(idx + 1 + names.length) % names.length];
-                break;
-              }
-              case 'prev': {
-                const idx = curName ? names.indexOf(curName) : 0;
-                target = names[(idx - 1 + names.length) % names.length];
-                break;
-              }
-              case 'random': {
-                target = _milkdropPickNextPreset ? _milkdropPickNextPreset(presets, curName) : null;
-                break;
-              }
-              case 'cut': {
-                // Pick a fresh random preset with zero blend (hard cut feel).
-                target = _milkdropPickNextPreset ? _milkdropPickNextPreset(presets, curName) : null;
-                cutBlend = 0;
-                break;
-              }
-              case 'load': {
-                if (latest.presetName && presets[latest.presetName]) target = latest.presetName;
-                break;
-              }
-              // lock/unlock are state-only — handled in auto-evolve gate below
-            }
-            if (target && presets[target]) {
-              mk.loadPreset(target, presets[target], cutBlend);
-              effectCtx.milkdropLoadedPresetName = target;
-              effectCtx.milkdropLastEvolveAt = performance.now();
-              effectCtx.milkdropLastEvolveBeat = (getLastRawAnalysis()?.beat?.beatCount ?? 0);
-              milkdropStore.reportPreset(layerId, target);
-              persistMilkdropState(groupedLayers, { milkdropPresetName: target });
-            }
-          }
-        }
-
-        // Locked? Skip auto-evolve and hard-cut entirely.
-        const lockedState = layerId ? get(milkdropStore).locked[layerId] : false;
-
-        // Hard-cut on beat (independent of auto-evolve; fires on strong beats only)
-        if (
-          !lockedState &&
-          presets && names.length > 0 &&
-          (effectSource.milkdropHardCutEnabled ?? false)
-        ) {
-          const audio = getLastRawAnalysis();
-          const beatIntensity = audio?.beat?.beatIntensity ?? 0;
-          const threshold = effectSource.milkdropHardCutThreshold ?? 0.8;
-          const now = performance.now();
-          // 500ms refractory — at 140 BPM that's ~1.2 beats, so we cut once
-          // per phrase-grade beat instead of every kick.
-          const refractoryOk = (now - (effectCtx.milkdropLastHardCutAt ?? 0)) > 500;
-          if (audio?.beat?.isBeat && beatIntensity >= threshold && refractoryOk && _milkdropPickNextPreset) {
-            const next = _milkdropPickNextPreset(presets, effectCtx.milkdropLoadedPresetName ?? null);
-            if (next) {
-              mk.loadPreset(next, presets[next], 0);
-              effectCtx.milkdropLoadedPresetName = next;
-              effectCtx.milkdropLastHardCutAt = now;
-              effectCtx.milkdropLastEvolveAt = now;
-              effectCtx.milkdropLastEvolveBeat = audio.beat.beatCount;
-              if (layerId) milkdropStore.reportPreset(layerId, next);
-              persistMilkdropState(groupedLayers, { milkdropPresetName: next });
-            }
-          }
-        }
-
-        // Auto-evolve presets (timer or beat-sync). Pauses while locked.
-        if (!lockedState && presets && (effectSource.milkdropAutoEvolve ?? true) && _milkdropPickNextPreset) {
-          const mode = effectSource.milkdropEvolveMode ?? 1;
-          let shouldEvolve = false;
-          if (mode === 0) {
-            const intervalMs = (effectSource.milkdropEvolveInterval ?? 22) * 1000;
-            const lastAt = effectCtx.milkdropLastEvolveAt ?? 0;
-            shouldEvolve = (performance.now() - lastAt) >= intervalMs;
-          } else {
-            const audio = getLastRawAnalysis();
-            const beatCount = audio?.beat?.beatCount ?? 0;
-            const bars = effectSource.milkdropEvolveBars ?? 8;
-            const lastBeat = effectCtx.milkdropLastEvolveBeat ?? beatCount;
-            if (effectCtx.milkdropLastEvolveBeat === undefined) {
-              effectCtx.milkdropLastEvolveBeat = beatCount;
-            }
-            shouldEvolve = beatCount - lastBeat >= bars * 4;
-          }
-          if (shouldEvolve) {
-            const next = _milkdropPickNextPreset(presets, effectCtx.milkdropLoadedPresetName ?? null);
-            if (next) {
-              mk.loadPreset(next, presets[next], blendTime);
-              effectCtx.milkdropLoadedPresetName = next;
-              if (layerId) milkdropStore.reportPreset(layerId, next);
-              persistMilkdropState(groupedLayers, { milkdropPresetName: next });
-            }
-            effectCtx.milkdropLastEvolveAt = performance.now();
-            effectCtx.milkdropLastEvolveBeat = (getLastRawAnalysis()?.beat?.beatCount ?? 0);
-          }
-        }
-
-        mk.render(renderer, effectCtx.renderTarget);
-      }
-
       // ── AudioMotion path ───────────────────────────────────────────────
       if (effectCtx.audiomotion && effectSource.effectType === 'audiomotion') {
         const am = effectCtx.audiomotion;
         if (effectCtx.renderTarget.width !== width || effectCtx.renderTarget.height !== height) {
           am.resize(width, height);
         }
-        // Late-attach audio (same pattern as Milkdrop) — connect to the
+        // Late-attach audio — connect to the
         // shared source node as soon as the user starts mic/system audio.
         if (!effectCtx.audiomotionAudioAttached) {
           const src = audioAnalyzer.getSourceNode();

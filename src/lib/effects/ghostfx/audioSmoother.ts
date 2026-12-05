@@ -101,7 +101,7 @@ export class AudioSmoother {
     const b = audio.bands;
     const k = sensitivity;
 
-    // Per-band targets — same blends Canvas uses to drive milkdrop +
+    // Per-band targets — shared band blends plus
     // a bit of low-octave overlap so bands feel connected, not
     // siloed. Each is clamped to 1 so a hot signal doesn't blow up
     // smoothed value into nonsense values that then take seconds to

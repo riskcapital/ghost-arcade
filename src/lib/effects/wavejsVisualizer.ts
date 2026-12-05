@@ -1,8 +1,8 @@
 // Wave.js — wrapper around @foobar404/wave (MIT, by Curtis Hutten /
 // Austin Michaud). The library ships 10 canvas-2D animation types
 // (Wave, Arcs, Circles, Cubes, Flower, Glob, Lines, Shine, Square,
-// Turntable) — particle/geometric flavors that don't overlap Milkdrop's
-// warp shaders or AudioMotion's spectrum bars.
+// Turntable) — particle/geometric flavors that don't overlap
+// AudioMotion's spectrum bars.
 //
 // Ghost Arcade owns none of the rendering — we instantiate Wave on a
 // 2D canvas, blit the canvas into the layer's Three.js render target
