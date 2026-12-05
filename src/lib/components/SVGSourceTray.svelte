@@ -5,6 +5,7 @@
     SVGRenderMode, SVGMaterialPreset, SVGLightPreset, SVGOutlineStyle, SVGConnectionStyle,
   } from '../types';
   import { SVG_PAN_MIN, SVG_PAN_MAX, SVG_SCALE_MIN, SVG_SCALE_MAX } from '../svg/svgTransform';
+  import { svgGizmoPrefs } from '../svg/svgGizmoPrefs';
   import { isUsableSvgSource } from '../svg/svgSourceCheck';
   import { createDefaultSVGContent, createLegacySVGContent } from '../types';
   import { showToast } from '../stores/errorToast';
@@ -637,6 +638,18 @@
               <input class="value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={Math.round($selectedSVGContent.rotateZ ?? 0)} />
             </div>
             <div class="param-hint">Or use the transform gizmo on the canvas: Move, Rotate, Scale.</div>
+            <div class="param-row">
+              <label>
+                <input type="checkbox" checked={$svgGizmoPrefs.visible}
+                  onchange={() => svgGizmoPrefs.update((p) => ({ ...p, visible: !p.visible }))} />
+                Show gizmo
+              </label>
+              <label title="On: the gizmo sits on the artwork and follows it. Off: it stays in the canvas corner.">
+                <input type="checkbox" checked={$svgGizmoPrefs.anchor === 'artwork'} disabled={!$svgGizmoPrefs.visible}
+                  onchange={() => svgGizmoPrefs.update((p) => ({ ...p, anchor: p.anchor === 'artwork' ? 'corner' : 'artwork' }))} />
+                On the artwork
+              </label>
+            </div>
             <button class="reset-position-btn" onclick={() => {
               updateParam('panX', 0);
               updateParam('panY', 0);
@@ -806,6 +819,14 @@
                 {@render svgModButton('floatAmount')}
                 <input class="value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={Math.round($selectedSVGContent.floatAmount ?? 8)} />
               </div>
+              <div class="param-row">
+                <label>Float speed</label>
+                <input type="range" min="0.1" max="3" step="0.05"
+                  value={$selectedSVGContent.floatSpeed ?? 0.8}
+                  oninput={(e) => updateParam('floatSpeed', parseFloat((e.target as HTMLInputElement).value))} {...svgMidi('floatSpeed')} />
+                {@render svgModButton('floatSpeed')}
+                <input class="value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={($selectedSVGContent.floatSpeed ?? 0.8).toFixed(2)} />
+              </div>
             {/if}
             {#if ($selectedSVGContent.renderMode ?? 'source') !== 'source'}
               <!-- Bloom runs in Flat as well as 3D, so it shows in both. -->
@@ -816,6 +837,24 @@
                   oninput={(e) => updateParam('bloomStrength', parseFloat((e.target as HTMLInputElement).value))} {...svgMidi('bloomStrength')} />
                 {@render svgModButton('bloomStrength')}
                 <input class="value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={($selectedSVGContent.bloomStrength ?? 0).toFixed(2)} />
+              </div>
+              {#if ($selectedSVGContent.bloomStrength ?? 0) > 0}
+              <div class="param-row">
+                <label>Bloom from</label>
+                <input type="range" min="0" max="1" step="0.01"
+                  value={$selectedSVGContent.bloomThreshold ?? 0.25}
+                  oninput={(e) => updateParam('bloomThreshold', parseFloat((e.target as HTMLInputElement).value))} {...svgMidi('bloomThreshold')} />
+                {@render svgModButton('bloomThreshold')}
+                <input class="value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={($selectedSVGContent.bloomThreshold ?? 0.25).toFixed(2)} />
+              </div>
+              {/if}
+              <div class="param-row">
+                <label>Vignette</label>
+                <input type="range" min="0" max="0.6" step="0.01"
+                  value={$selectedSVGContent.vignette ?? 0}
+                  oninput={(e) => updateParam('vignette', parseFloat((e.target as HTMLInputElement).value))} {...svgMidi('vignette')} />
+                {@render svgModButton('vignette')}
+                <input class="value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={($selectedSVGContent.vignette ?? 0).toFixed(2)} />
               </div>
             {/if}
           </div>
@@ -1017,6 +1056,18 @@
                   oninput={(e) => updateParam('noiseSpeed', parseFloat((e.target as HTMLInputElement).value))}
                 />
                 <input class="value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={$selectedSVGContent.noiseSpeed.toFixed(2)} />
+              </div>
+              <div class="param-row">
+                <label>Contrast</label>
+                <input
+                  type="range"
+                  min="0"
+                  max="1"
+                  step="0.01"
+                  value={$selectedSVGContent.noiseContrast ?? 0.5}
+                  oninput={(e) => updateParam('noiseContrast', parseFloat((e.target as HTMLInputElement).value))}
+                />
+                <input class="value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={($selectedSVGContent.noiseContrast ?? 0.5).toFixed(2)} />
               </div>
             {/if}
 
@@ -1238,6 +1289,18 @@
                     />
                     <input class="mini-value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={$selectedSVGContent.energySpeed} />
                   </div>
+                  <div class="mini-param">
+                    <span>Size</span>
+                    <input
+                      type="range"
+                      min="0.5"
+                      max="3"
+                      step="0.05"
+                      value={$selectedSVGContent.energySize}
+                      oninput={(e) => updateParam('energySize', parseFloat((e.target as HTMLInputElement).value))}
+                    />
+                    <input class="mini-value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={$selectedSVGContent.energySize?.toFixed(2)} />
+                  </div>
                 </div>
               {/if}
             </div>
@@ -1327,6 +1390,30 @@
                     />
                     <input class="mini-value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={$selectedSVGContent.glowPulseSpeed?.toFixed(1)} />
                   </div>
+                  <div class="mini-param">
+                    <span>Size</span>
+                    <input
+                      type="range"
+                      min="0.5"
+                      max="3"
+                      step="0.05"
+                      value={$selectedSVGContent.glowSize}
+                      oninput={(e) => updateParam('glowSize', parseFloat((e.target as HTMLInputElement).value))}
+                    />
+                    <input class="mini-value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={$selectedSVGContent.glowSize?.toFixed(2)} />
+                  </div>
+                  <div class="mini-param">
+                    <span>Strength</span>
+                    <input
+                      type="range"
+                      min="0.1"
+                      max="1"
+                      step="0.01"
+                      value={$selectedSVGContent.glowIntensity}
+                      oninput={(e) => updateParam('glowIntensity', parseFloat((e.target as HTMLInputElement).value))}
+                    />
+                    <input class="mini-value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={$selectedSVGContent.glowIntensity?.toFixed(2)} />
+                  </div>
                 </div>
               {/if}
             </div>
@@ -1354,6 +1441,30 @@
                       oninput={(e) => updateParam('rippleSpeed', parseFloat((e.target as HTMLInputElement).value))}
                     />
                     <input class="mini-value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={$selectedSVGContent.rippleSpeed?.toFixed(1)} />
+                  </div>
+                  <div class="mini-param">
+                    <span>Size</span>
+                    <input
+                      type="range"
+                      min="0.5"
+                      max="3"
+                      step="0.05"
+                      value={$selectedSVGContent.rippleSize}
+                      oninput={(e) => updateParam('rippleSize', parseFloat((e.target as HTMLInputElement).value))}
+                    />
+                    <input class="mini-value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={$selectedSVGContent.rippleSize?.toFixed(2)} />
+                  </div>
+                  <div class="mini-param">
+                    <span>Opacity</span>
+                    <input
+                      type="range"
+                      min="0.1"
+                      max="1"
+                      step="0.01"
+                      value={$selectedSVGContent.rippleOpacity}
+                      oninput={(e) => updateParam('rippleOpacity', parseFloat((e.target as HTMLInputElement).value))}
+                    />
+                    <input class="mini-value vnum" type="number" inputmode="decimal" onchange={syncFromNumber} value={$selectedSVGContent.rippleOpacity?.toFixed(2)} />
                   </div>
                 </div>
               {/if}

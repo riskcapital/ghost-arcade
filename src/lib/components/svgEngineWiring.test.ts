@@ -26,6 +26,32 @@ describe('SVG layer wiring in the panels', () => {
     expect(gizmo).toMatch(/project\.updateSVGContent\(layer\.id, svg\);\s*for \(const \[key, value\] of Object\.entries\(svg\)\) recordAutomatable\(key, value\);/);
   });
 
+  it('the SVG gizmo can sit on the artwork or in the corner, and can be hidden and shown again', () => {
+    const gizmo = read('Object3DTransformGizmo.svelte');
+    expect(gizmo).toContain("$svgGizmoPrefs.anchor === 'artwork'");
+    expect(gizmo).toContain('svgGizmoArtworkSpot(layer.corners');
+    expect(gizmo).toContain("(layer.type === 'svg' && $svgGizmoPrefs.visible)");
+    expect(gizmo).toContain('visible: false');
+    const tray = read('SVGSourceTray.svelte');
+    expect(tray).toContain('Show gizmo');
+    expect(tray).toContain('visible: !p.visible');
+  });
+
+  it('every setting the native SVG layer draws with has a control in the SVG panel', () => {
+    const native = readFileSync('src/lib/renderer/svgNative.ts', 'utf8');
+    const tray = read('SVGSourceTray.svelte');
+    const read_ = new Set([...native.matchAll(/content\.([a-zA-Z]+)/g)].map((m) => m[1]));
+    // Not a slider: the artwork itself. The rest have no control on purpose:
+    // the native draw-on sweep (growth) waits for the real draw-on feature,
+    // and chromatic is packed but not yet drawn by the native shader.
+    const noControl = new Set(['svgSource', 'growthEnabled', 'growthSpeed', 'chromatic']);
+    const missing = [...read_].filter((key) => !noControl.has(key)
+      && !tray.includes(`Param('${key}'`)
+      && !(key === 'fillMode' && tray.includes('setSVGFillMode'))
+      && !(key === 'colorMode' && tray.includes('setSVGColorMode')));
+    expect(missing).toEqual([]);
+  });
+
   it('VJ mode shows an SVG clip panel learnable per deck row, and drops .svg files in as SVG clips', () => {
     const vj = read('VJModePanel.svelte');
     expect(vj).toContain("activeClip?.type === 'svg'");

@@ -7,6 +7,8 @@
   import { SPLAT_AUTOMATABLE_PARAM_MAP } from '../splat/splatParamSchema';
   import { MODEL3D_AUTOMATABLE_PARAM_MAP } from '../model3d/model3dParamSchema';
   import { SVG_AUTOMATABLE_PARAM_MAP } from '../svg/svgParamSchema';
+  import { svgGizmoArtworkSpot, svgGizmoCornerSpot, svgGizmoPrefs } from '../svg/svgGizmoPrefs';
+  import { layerUsesPerspective } from '../utils/layerQuad';
   import type { Model3DContent, SplatContent, SVGContent } from '../types';
 
   export let containerWidth = 1920;
@@ -72,8 +74,14 @@
 
   const wrapDegrees = (deg: number) => ((((deg + 180) % 360) + 360) % 360) - 180;
   $: positionScale = Math.max(12, Math.min(containerWidth, containerHeight) * 0.075);
-  $: centerX = Math.max(76, containerWidth - 112);
-  $: centerY = Math.max(86, containerHeight - 104);
+  // An SVG layer's gizmo sits on the artwork (following it as it moves) or
+  // in the canvas corner, per the user's choice; splat and model gizmos keep
+  // the corner.
+  $: gizmoSpot = isSvg && layer && $svgGizmoPrefs.anchor === 'artwork'
+    ? svgGizmoArtworkSpot(layer.corners, layer.svgContent?.panX ?? 0, layer.svgContent?.panY ?? 0, containerWidth, containerHeight, layerUsesPerspective(layer))
+    : svgGizmoCornerSpot(containerWidth, containerHeight);
+  $: centerX = gizmoSpot.x;
+  $: centerY = gizmoSpot.y;
   $: displayScale = Math.max(0.8, Math.min(1.25, zoom || 1));
 
   // Hands a changed field to the keyframe timeline. autoRecord() itself is a
@@ -369,7 +377,7 @@
   });
 </script>
 
-{#if layer && content && (layer.type === 'splat' || layer.type === 'model3d' || layer.type === 'svg')}
+{#if layer && content && (layer.type === 'splat' || layer.type === 'model3d' || (layer.type === 'svg' && $svgGizmoPrefs.visible))}
   <div data-help-page="layers"
     class="object-gizmo"
     class:dragging={!!drag}
@@ -418,6 +426,24 @@
         aria-label="Reset object transform"
         ><span class="tool-icon" aria-hidden="true">⌖</span><span>Reset</span><kbd>F</kbd></button
       >
+      {#if isSvg}
+        <button
+          class="gizmo-place"
+          on:pointerdown|stopPropagation
+          on:click|stopPropagation={() => svgGizmoPrefs.update((p) => ({ ...p, anchor: p.anchor === 'artwork' ? 'corner' : 'artwork' }))}
+          title={$svgGizmoPrefs.anchor === 'artwork' ? 'Move the gizmo to the canvas corner' : 'Put the gizmo on the artwork'}
+          aria-label={$svgGizmoPrefs.anchor === 'artwork' ? 'Move the gizmo to the canvas corner' : 'Put the gizmo on the artwork'}
+          ><span class="tool-icon" aria-hidden="true">{$svgGizmoPrefs.anchor === 'artwork' ? '⇲' : '⊙'}</span><span>{$svgGizmoPrefs.anchor === 'artwork' ? 'Corner' : 'Centre'}</span></button
+        >
+        <button
+          class="gizmo-hide"
+          on:pointerdown|stopPropagation
+          on:click|stopPropagation={() => svgGizmoPrefs.update((p) => ({ ...p, visible: false }))}
+          title="Hide the gizmo (show it again in the SVG panel, Position)"
+          aria-label="Hide the gizmo"
+          ><span class="tool-icon" aria-hidden="true">✕</span><span>Hide</span></button
+        >
+      {/if}
     </div>
 
     {#if mode === 'rotate'}
