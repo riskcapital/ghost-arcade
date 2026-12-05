@@ -10,7 +10,7 @@ import { normalizeVJGroups } from './vjGroups';
 import { normalizeCuePoints } from './vjCuePoints';
 import { normalizeAutopilot } from './vjAutopilot';
 import { writable, derived, get } from 'svelte/store';
-import type { Layer, Project, WarpCorners, Point2D, BezierPoint, MeshPointTangents, MaskShape, MediaSource, BlendMode, WarpMode, Effect, EffectType, EffectParams, LayerType, SVGContent, SVGFillMode, SVGColorMode, ColorContent, LightPaintingContent, LightPaintingStroke, CropRegion, LayerShape, LayerShapeType, Composition, VJModeState, VJDeck, Timeline, TimelineClip, TextContent, TextAnimation, SplatContent, Model3DContent, MediaTrayFolder, StagePreset, SVKeyboardPreset, EdgeEffect, EdgeEffectsConfig, PixelFXContent, GPULayerContent, AutoConfig, WLEDController, PixelMapConfig, PixelMapFixture, WLEDEffect, WLEDEffectAutomation, WLEDGroup, StageEffect, SurfaceEffectAutomation, MappingCompositionState } from '../types';
+import type { Layer, Project, WarpCorners, Point2D, BezierPoint, MeshPointTangents, MaskShape, MediaSource, BlendMode, WarpMode, Effect, EffectType, EffectParams, LayerType, SVGContent, SVGFillMode, SVGColorMode, ColorContent, LightPaintingContent, LightPaintingStroke, CropRegion, LayerShape, LayerShapeType, Composition, VJModeState, VJDeck, Timeline, TimelineClip, TextContent, TextAnimation, SplatContent, Model3DContent, MediaTrayFolder, StagePreset, SVKeyboardPreset, EdgeEffect, EdgeEffectsConfig, LightBounceConfig, PixelFXContent, GPULayerContent, AutoConfig, WLEDController, PixelMapConfig, PixelMapFixture, WLEDEffect, WLEDEffectAutomation, WLEDGroup, StageEffect, SurfaceEffectAutomation, MappingCompositionState } from '../types';
 import { createDefaultPixelMapConfig, normalizePixelMapConfig } from '../pixelmap/fixtures';
 
 /** Relative paths into folders the app ships (public/), e.g. ./ISF/Featured-tide.fs. */
@@ -120,6 +120,7 @@ import {
 } from './historyHooks';
 import type { RecallSection } from './projectDirty';
 import { normalizeMusicMotion, type MusicMotionSettings } from '../audio/musicMotion';
+import { DEFAULT_LIGHT_BOUNCE, importLightBounce } from '../utils/lightBounce';
 export {
   setHistoryCallback,
   recordDiscreteAction,
@@ -2765,6 +2766,20 @@ void main() {
         }),
       }));
       recordDiscreteAction();
+    },
+
+    /** Change a layer's Light Bounce (created from the defaults). Slider
+     *  drags (`continuous`) fold into one undo step; picks are one each. */
+    setLightBounce(layerId: string, patch: Partial<LightBounceConfig>, continuous = false) {
+      update((project) => ({
+        ...project,
+        layers: project.layers.map((layer) => layer.id !== layerId ? layer : {
+          ...layer,
+          lightBounce: { ...DEFAULT_LIGHT_BOUNCE, ...(layer.lightBounce ?? {}), ...patch },
+        }),
+      }));
+      if (continuous) scheduleHistorySnapshot(editKey('light-bounce', layerId));
+      else recordDiscreteAction();
     },
 
     /** Round every corner of the outline the layer's edge effects trace. */
@@ -5795,6 +5810,7 @@ void main() {
         layerShape: layer.layerShape,
         effects: layer.effects,
         edgeEffects: layer.edgeEffects,
+        ...(layer.lightBounce ? { lightBounce: layer.lightBounce } : {}),
         vjLayerIndex: layer.vjLayerIndex,
         vjGroupId: layer.vjGroupId,
         surfaceId: layer.surfaceId,
@@ -6522,6 +6538,7 @@ void main() {
         cropRegion: layer.cropRegion || null,
         layerShape: layer.layerShape || null,
         edgeEffects: layer.edgeEffects || null,
+        ...(layer.lightBounce ? { lightBounce: importLightBounce(layer.lightBounce) } : {}),
         vjLayerIndex: layer.vjLayerIndex,
         vjGroupId: layer.vjGroupId,
         ...(typeof layer.surfaceId === 'string' && layer.surfaceId ? { surfaceId: layer.surfaceId } : {}),

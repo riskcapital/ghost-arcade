@@ -85,7 +85,7 @@ import { project } from '$lib/stores/layers';
 import { mediaLibrary, type MediaItem } from '$lib/stores/media';
 import { keyframeTimeline } from '$lib/stores/keyframeTimeline';
 import { settings, outputFrozen, masterWarpIsActive } from '$lib/stores/settings';
-import { withRadiance } from '$lib/renderer/radianceNative';
+import { lightBounceJobFor, withRadiance } from '$lib/renderer/radianceNative';
 import { shaderRenderSize as shaderRenderSizeFor } from '$lib/outputs/stageRenderSize';
 import { vjClipLauncher } from '$lib/stores/vjClipLauncher';
 import { macros } from '$lib/stores/macros';
@@ -9056,15 +9056,13 @@ export class NativeRendererSync {
             reset: resetGraphState,
           });
         })();
-        const radiance = get(settings)?.experimental?.radiance;
         queuedCommands.push({
           type: 'queue_compute_graph',
           ...(withRadiance(graph.config as unknown as Record<string, unknown>, {
-            layerId: layer.id,
             sourceId: graphSource.id,
             width,
             height,
-            settings: radiance,
+            job: lightBounceJobFor(get(project)?.layers ?? [], layer.id),
           }) as Record<string, unknown>),
         });
         let effectGraphConfig: Record<string, any> | null = null;

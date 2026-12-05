@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_RADIANCE_SETTINGS, withRadiance } from './radianceNative';
+import { lightBounceJobFor, withRadiance } from './radianceNative';
+import { DEFAULT_LIGHT_BOUNCE } from '$lib/utils/lightBounce';
+import type { LightBounceConfig } from '$lib/types';
 
 const graph = () => ({
   textures: [],
@@ -9,36 +11,66 @@ const graph = () => ({
     { name: 'show', target: 'source_frame', source_id: 'lines:a', include_snapshot: false },
   ],
 });
-const on = { ...DEFAULT_RADIANCE_SETTINGS, enabled: true, emitterLayerIds: ['a'], surfaceLayerId: 'facade' };
-const options = { layerId: 'a', sourceId: 'lines:a', width: 1920, height: 1080 };
+const bounce = (patch: Partial<LightBounceConfig> = {}): LightBounceConfig =>
+  ({ ...DEFAULT_LIGHT_BOUNCE, enabled: true, emitters: ['a'], ...patch });
+const scene = (patch: Partial<LightBounceConfig> = {}) => [
+  { id: 'facade', type: 'media', lightBounce: bounce(patch) },
+  { id: 'height', type: 'media' },
+  { id: 'a', type: 'lines' },
+  { id: 'b', type: 'lightpainting' },
+  { id: 'glow', type: 'media' },
+];
+const options = { sourceId: 'lines:a', width: 1920, height: 1080 };
 
-describe('withRadiance', () => {
-  it('leaves a graph alone when radiance is off or the layer does not emit', () => {
-    expect(withRadiance(graph(), { ...options, settings: DEFAULT_RADIANCE_SETTINGS })).toEqual(graph());
-    expect(withRadiance(graph(), { ...options, layerId: 'b', settings: on })).toEqual(graph());
-    expect(withRadiance(graph(), { ...options, settings: { ...on, surfaceLayerId: 'a' } })).toEqual(graph());
+describe('lightBounceJobFor', () => {
+  it('finds no job when off, for a non-emitter, or when the surface is gone', () => {
+    expect(lightBounceJobFor(scene({ enabled: false }), 'a')).toBeNull();
+    expect(lightBounceJobFor(scene(), 'b')).toBeNull();
+    expect(lightBounceJobFor(scene({ surfaceLayerId: 'missing' }), 'a')).toBeNull();
   });
 
-  it('draws the picture into a light texture and lights the surface layer into the frame', () => {
-    const lit = withRadiance(graph(), { ...options, settings: on }) as any;
-    expect(lit.render_passes.map((pass: any) => [pass.target, pass.texture ?? pass.source_id])).toEqual([
-      ['texture', 'lines:a:fresh'],
-      ['texture', 'radiance:lines:a:light'],
-      ['source_frame', 'lines:a'],
-    ]);
-    expect(lit.render_passes[1].source_id).toBeUndefined();
-    expect(lit.textures).toContainEqual({ id: 'radiance:lines:a:light', width: 1920, height: 1080, format: 'rgba16float' });
-    expect(lit.radiance).toMatchObject({
-      emissive: 'radiance:lines:a:light',
-      surface: 'layer-frame:facade',
-      occluders: 'layer-frame:facade',
-      output: 'lines:a',
-      light_height: 40,
+  it('gives the job to the first graph-drawn emitter and adds the rest to its light', () => {
+    const layers = scene({ emitters: ['glow', 'b', 'a'] });
+    expect(lightBounceJobFor(layers, 'a')).toBeNull();
+    expect(lightBounceJobFor(layers, 'b')).toMatchObject({
+      hostLayerId: 'facade', surfaceLayerId: 'facade', carrierId: 'b', extraEmitterIds: ['glow', 'a'],
     });
   });
 
-  it('takes height from its own layer when one is set', () => {
-    const lit = withRadiance(graph(), { ...options, settings: { ...on, heightLayerId: 'depth' } }) as any;
-    expect(lit.radiance.occluders).toBe('layer-frame:depth');
+  it('skips hidden emitters', () => {
+    const layers = scene({ emitters: ['b', 'a'] }).map((l) => l.id === 'b' ? { ...l, visible: false } : l);
+    expect(lightBounceJobFor(layers, 'a')?.carrierId).toBe('a');
+  });
+});
+
+describe('withRadiance', () => {
+  it('leaves a graph alone without a job', () => {
+    expect(withRadiance(graph(), { ...options, job: null })).toEqual(graph());
+  });
+
+  it('draws the picture into a light texture and lights the surface into the frame', () => {
+    const job = lightBounceJobFor(scene({ emitters: ['a', 'b'] }), 'a');
+    const lit = withRadiance(graph(), { ...options, job }) as any;
+    expect(lit.render_passes.map((pass: any) => [pass.target, pass.texture ?? pass.source_id, pass.blend])).toEqual([
+      ['texture', 'lines:a:fresh', undefined],
+      ['texture', 'radiance:lines:a:light', undefined],
+      ['texture', 'radiance:lines:a:light', 'add'],
+      ['source_frame', 'lines:a', undefined],
+    ]);
+    expect(lit.render_passes[2].bindings[0].source_id).toBe('layer-frame:b');
+    expect(lit.textures).toContainEqual({ id: 'radiance:lines:a:light', width: 1920, height: 1080, format: 'rgba16float' });
+    expect(lit.radiance).toMatchObject({
+      emissive: 'radiance:lines:a:light', surface: 'layer-frame:facade', occluders: 'layer-frame:facade',
+      output: 'lines:a', light_height: 40, depth: 24, intensity: 1.1, falloff: 260, softness: 0.2, scale: 0.28,
+    });
+  });
+
+  it('reads relief from the picked layer, or none', () => {
+    const fromImage = withRadiance(graph(), { ...options, job: lightBounceJobFor(scene({ relief: 'image', reliefLayerId: 'height' }), 'a') }) as any;
+    expect(fromImage.radiance.occluders).toBe('layer-frame:height');
+    const flat = withRadiance(graph(), { ...options, job: lightBounceJobFor(scene({ relief: 'none' }), 'a') }) as any;
+    expect(flat.radiance.depth).toBe(0);
+    const picked = withRadiance(graph(), { ...options, job: lightBounceJobFor(scene({ surfaceLayerId: 'height', quality: 'fine' }), 'a') }) as any;
+    expect(picked.radiance).toMatchObject({ surface: 'layer-frame:height', scale: 0.4 });
   });
 });

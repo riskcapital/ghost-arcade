@@ -974,6 +974,8 @@ export interface RendererStatus {
   frames_in_flight?: { cap: number; allowed: number; budget_ms: number; latency_ema_ms: number; tail_ema_ms: number; latched_tail_ms: number | null; saturations: number };
   /** Start of a frame's CPU work to the end of its GPU work; diff sum_ms/samples for a window. */
   gpu_frame_latency?: { last_ms: number; max_ms: number; sum_ms: number; samples: number };
+  /** Light Bounce's GPU ms (radiance passes, smoothed); null when none ran lately. */
+  radiance_gpu_ms?: number | null;
   frames_presented?: number;
   swapchain_present_failures: number;
   swapchain_last_present_result: string;

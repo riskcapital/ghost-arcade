@@ -1,38 +1,51 @@
-// Radiance cascades on a native graph layer: the layer's own picture becomes
-// a light, and another layer (a mapped facade photo, a height map) the
-// surface it falls on. The native core marches the light over the
-// surface's relief (its red channel as height) and replaces the layer's
-// picture with the lit surface plus the light itself.
+// Light Bounce (radiance cascades) on native graph layers. A layer's
+// lightBounce config lists light layers (emitters) and the surface they fall
+// on: the layer itself or a picked image/video layer, with relief from a
+// height image, a depth layer, the surface's own luminance, or none. The
+// first emitter drawn by a native graph (the carrier) runs the cascades: its
+// picture, plus every other emitter's frame added on top, is the light; the
+// core marches it over the relief and replaces the carrier's picture with
+// the lit surface plus the light.
 
-export interface RadianceSettings {
-  enabled: boolean;
-  /** Layers whose pictures emit light. */
-  emitterLayerIds: string[];
-  /** The layer the light falls on (its picture is albedo and height). */
-  surfaceLayerId: string | null;
-  /** Optional height map layer; the surface itself when unset. */
-  heightLayerId?: string | null;
-  /** How far the light hangs off the surface, output px. */
-  lightHeight: number;
-  /** Output px of relief per unit of height (red channel). */
-  depth: number;
-  intensity: number;
-  /** Output px over which light halves on top of the 1/r² falloff (0: off). */
-  falloff: number;
-  ambient: number;
+import type { LightBounceConfig } from '$lib/types';
+import { GRAPH_EMITTER_TYPES, QUALITY_SCALE } from '$lib/utils/lightBounce';
+import { LINES_TRAIL_SHADER_ID } from './linesNative';
+
+interface LayerLike {
+  id: string;
+  type: string;
+  visible?: boolean;
+  lightBounce?: LightBounceConfig | null;
 }
 
-export const DEFAULT_RADIANCE_SETTINGS: RadianceSettings = {
-  enabled: false,
-  emitterLayerIds: [],
-  surfaceLayerId: null,
-  heightLayerId: null,
-  lightHeight: 40,
-  depth: 24,
-  intensity: 1.1,
-  falloff: 260,
-  ambient: 0.002,
-};
+export interface LightBounceJob {
+  /** The layer whose config this is. */
+  hostLayerId: string;
+  config: LightBounceConfig;
+  /** The layer the light falls on. */
+  surfaceLayerId: string;
+  /** The graph emitter that runs the cascades. */
+  carrierId: string;
+  /** Every other emitter, added into the carrier's light. */
+  extraEmitterIds: string[];
+}
+
+/** The Light Bounce `layerId` carries, if any: the first enabled config
+ *  whose first visible graph-drawn emitter is that layer. */
+export function lightBounceJobFor(layers: readonly LayerLike[], layerId: string): LightBounceJob | null {
+  const byId = new Map(layers.map((layer) => [layer.id, layer]));
+  for (const host of layers) {
+    const config = host.lightBounce;
+    if (!config?.enabled || !config.emitters.includes(layerId)) continue;
+    const surfaceLayerId = config.surfaceLayerId ?? host.id;
+    if (!byId.has(surfaceLayerId)) continue;
+    const live = config.emitters.filter((e) => e !== surfaceLayerId && byId.get(e)?.visible !== false && byId.has(e));
+    const carrierId = live.find((e) => GRAPH_EMITTER_TYPES.has(byId.get(e)!.type));
+    if (carrierId !== layerId) continue;
+    return { hostLayerId: host.id, config, surfaceLayerId, carrierId, extraEmitterIds: live.filter((e) => e !== carrierId) };
+  }
+  return null;
+}
 
 interface RenderPass {
   target?: string;
@@ -47,19 +60,16 @@ interface GraphConfig {
   [key: string]: unknown;
 }
 
-/** `config` lit as an emitter for `layerId`, or unchanged when radiance is
- *  off, the layer does not emit, or the graph has no picture to light with.
- *  The layer's last pass into its own source frame is drawn twice: once into
- *  a light texture the cascades read, once into the frame they replace. */
+/** `config` lit by `job`, or unchanged without a job or a picture to light
+ *  with. The layer's last pass into its own source frame is drawn twice:
+ *  once into a light texture the cascades read (the other emitters' frames
+ *  added in), once into the frame they replace. */
 export function withRadiance<T extends GraphConfig>(
   config: T,
-  options: { layerId: string; sourceId: string; width: number; height: number; settings?: RadianceSettings | null },
+  options: { sourceId: string; width: number; height: number; job: LightBounceJob | null },
 ): T {
-  const settings = options.settings;
-  if (!settings?.enabled || !settings.surfaceLayerId || !settings.emitterLayerIds.includes(options.layerId)) {
-    return config;
-  }
-  if (settings.surfaceLayerId === options.layerId) return config;
+  const job = options.job;
+  if (!job) return config;
   const passes = config.render_passes ?? [];
   const index = passes.map((pass) => pass.target === 'source_frame' && pass.source_id === options.sourceId).lastIndexOf(true);
   if (index < 0) return config;
@@ -74,21 +84,42 @@ export function withRadiance<T extends GraphConfig>(
     clear: true,
     clear_color: [0, 0, 0, 0],
   };
-  const surface = `layer-frame:${settings.surfaceLayerId}`;
+  const extras: RenderPass[] = job.extraEmitterIds.map((emitter) => ({
+    name: `radiance-light-${emitter}`,
+    shader_id: LINES_TRAIL_SHADER_ID,
+    vertex_entry: 'vs_full',
+    fragment_entry: 'fs_show',
+    target: 'texture',
+    texture: light,
+    clear: false,
+    blend: 'add',
+    primitive: 'triangle-list',
+    vertex_count: 3,
+    instance_count: 1,
+    bindings: [
+      { binding: 1, kind: 'source-frame-texture', source_id: `layer-frame:${emitter}`, allow_missing: true },
+      { binding: 3, kind: 'source-frame-sampler' },
+    ],
+  }));
+  const c = job.config;
+  const surface = `layer-frame:${job.surfaceLayerId}`;
+  const reliefFrom = (c.relief === 'image' || c.relief === 'layer') && c.reliefLayerId ? `layer-frame:${c.reliefLayerId}` : surface;
   return {
     ...config,
     textures: [...(config.textures ?? []), { id: light, width: options.width, height: options.height, format: 'rgba16float' }],
-    render_passes: [...passes.slice(0, index), toLight, ...passes.slice(index)],
+    render_passes: [...passes.slice(0, index), toLight, ...extras, ...passes.slice(index)],
     radiance: {
       emissive: light,
-      occluders: settings.heightLayerId ? `layer-frame:${settings.heightLayerId}` : surface,
+      occluders: reliefFrom,
       surface,
       output: options.sourceId,
-      light_height: settings.lightHeight,
-      depth: settings.depth,
-      intensity: settings.intensity,
-      falloff: settings.falloff,
-      ambient: settings.ambient,
+      light_height: c.lightHeight,
+      depth: c.relief === 'none' ? 0 : c.depth,
+      intensity: c.intensity,
+      falloff: c.falloff,
+      softness: c.softness,
+      scale: QUALITY_SCALE[c.quality],
+      ambient: 0.002,
     },
   };
 }

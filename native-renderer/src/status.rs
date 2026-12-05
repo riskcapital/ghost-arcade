@@ -270,6 +270,8 @@ pub(crate) struct CoreStatus {
     /// GA_CORE_PASS_TIMING=1 only (pass_timing.rs).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) gpu_pass_timing: Option<pass_timing::PassTimingReport>,
+    /// Light Bounce's GPU ms (radiance passes, smoothed); null when none ran lately.
+    pub(crate) radiance_gpu_ms: Option<f64>,
     pub(crate) commands_applied: u64,
     pub(crate) commands_dropped: u64,
     pub(crate) layers_seen: u32,
@@ -1249,6 +1251,7 @@ impl App {
             frames_presented: gpu_frames_completed,
             gpu_object_churn: churn_probe::counts(),
             gpu_pass_timing: pass_timing::report(),
+            radiance_gpu_ms: pass_timing::radiance_ms(),
             effect_shader_specialised_draws: effect_specialize::draws().0,
             effect_shader_shared_draws: effect_specialize::draws().1,
             commands_applied: self.stats.commands_applied,

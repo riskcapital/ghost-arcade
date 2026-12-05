@@ -6,7 +6,9 @@
 //! readback is in flight, frames are not timed. The status then carries
 //! `gpu_pass_timing`: per pass name, the average GPU milliseconds and how
 //! many times timed frames ran it (running totals), plus the timed frames' total pass time.
-//! Off (the default) `slot` is one flag check and nothing is recorded.
+//! Off (the default) only Light Bounce's passes (`radiance-*`) are timed,
+//! for the GPU ms its panel shows (`radiance_ms`); other `slot`s are one
+//! flag check and record nothing.
 
 use serde::Serialize;
 use std::{
@@ -31,6 +33,15 @@ struct Timer {
     stats: HashMap<String, (f64, u64)>,
     frames: u64,
     total_ms: f64,
+    /// Smoothed GPU ms of a timed frame's `radiance-*` passes.
+    radiance_ms: Option<f64>,
+    /// Frames since a `radiance-*` pass last asked for a slot.
+    radiance_idle: u32,
+}
+
+/// Passes timed even with timing off: Light Bounce's readout.
+fn always_timed(label: &str) -> bool {
+    label.starts_with("radiance-")
 }
 
 static ENABLED: OnceLock<bool> = OnceLock::new();
@@ -45,7 +56,7 @@ thread_local! {
 
 /// Set up once the device exists (only when switched on and supported).
 pub fn init(device: &wgpu::Device, queue: &wgpu::Queue) {
-    if !enabled() || !device.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
+    if !device.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
         return;
     }
     let bytes = u64::from(CAPACITY) * 8;
@@ -75,6 +86,8 @@ pub fn init(device: &wgpu::Device, queue: &wgpu::Queue) {
         stats: HashMap::new(),
         frames: 0,
         total_ms: 0.0,
+        radiance_ms: None,
+        radiance_idle: 0,
     };
     TIMER.with(|cell| *cell.borrow_mut() = Some(timer));
 }
@@ -96,6 +109,7 @@ pub fn begin_frame(gpu_idle: bool) {
                             .map(|chunk| u64::from_le_bytes(chunk.try_into().unwrap()))
                             .collect();
                         let mut frame_ms = 0.0;
+                        let mut radiance = 0.0;
                         for (index, label) in labels.iter().enumerate() {
                             let (start, end) = (stamps[index * 2], stamps[index * 2 + 1]);
                             if end <= start {
@@ -103,12 +117,18 @@ pub fn begin_frame(gpu_idle: bool) {
                             }
                             let ms = (end - start) as f64 * timer.period_ns / 1.0e6;
                             frame_ms += ms;
+                            if always_timed(label) {
+                                radiance += ms;
+                            }
                             let entry = timer.stats.entry(label.clone()).or_default();
                             entry.0 += ms;
                             entry.1 += 1;
                         }
                         timer.frames += 1;
                         timer.total_ms += frame_ms;
+                        if radiance > 0.0 {
+                            timer.radiance_ms = Some(timer.radiance_ms.map_or(radiance, |old| old * 0.8 + radiance * 0.2));
+                        }
                     }
                     timer.readback.unmap();
                 }
@@ -119,6 +139,7 @@ pub fn begin_frame(gpu_idle: bool) {
                 Err(mpsc::TryRecvError::Disconnected) => {}
             }
         }
+        timer.radiance_idle = timer.radiance_idle.saturating_add(1);
         timer.active = gpu_idle && timer.pending.is_none();
         timer.next = 0;
         timer.labels.clear();
@@ -127,12 +148,15 @@ pub fn begin_frame(gpu_idle: bool) {
 
 /// Timestamp indices for one pass named `label`: (query set, begin index).
 pub fn slot(label: &str) -> Option<(wgpu::QuerySet, u32)> {
-    if !enabled() {
+    if !enabled() && !always_timed(label) {
         return None;
     }
     TIMER.with(|cell| {
         let mut guard = cell.borrow_mut();
         let timer = guard.as_mut()?;
+        if always_timed(label) {
+            timer.radiance_idle = 0;
+        }
         if !timer.active || timer.next + 2 > CAPACITY {
             return None;
         }
@@ -161,7 +185,7 @@ pub fn compute_writes(slot: &Option<(wgpu::QuerySet, u32)>) -> Option<wgpu::Comp
 
 /// This frame is being timed and has timed a pass.
 pub fn recording() -> bool {
-    enabled() && TIMER.with(|cell| cell.borrow().as_ref().is_some_and(|timer| timer.active && timer.next > 0))
+    TIMER.with(|cell| cell.borrow().as_ref().is_some_and(|timer| timer.active && timer.next > 0))
 }
 
 /// In the frame's last encoder: copy this frame's timestamps out. Passes
@@ -214,9 +238,21 @@ pub fn shutdown() {
 }
 
 pub fn report() -> Option<PassTimingReport> {
+    if !enabled() {
+        return None;
+    }
     TIMER.with(|cell| {
         let guard = cell.borrow();
         let timer = guard.as_ref()?;
         Some(PassTimingReport { frames: timer.frames, total_ms: timer.total_ms, passes: timer.stats.clone() })
+    })
+}
+
+/// Smoothed GPU ms of Light Bounce's passes in recent timed frames.
+pub fn radiance_ms() -> Option<f64> {
+    TIMER.with(|cell| {
+        let guard = cell.borrow();
+        let timer = guard.as_ref()?;
+        if timer.radiance_idle > 120 { None } else { timer.radiance_ms }
     })
 }

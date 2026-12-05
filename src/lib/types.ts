@@ -3217,6 +3217,32 @@ export interface EdgeEffectsConfig {
 
 export const VJ_MIX_SOURCE_INDEX = -1;
 
+/** Where Light Bounce reads relief (height) from. */
+export type LightBounceRelief = 'image' | 'layer' | 'luminance' | 'none';
+
+/** Light Bounce on a layer (Layer.lightBounce): the layers listed as
+ *  emitters light the surface (this layer, or a picked image/video layer)
+ *  over its relief, through the core's radiance cascades. */
+export interface LightBounceConfig {
+  enabled: boolean;
+  /** Layers whose pictures emit light, in the order picked. */
+  emitters: string[];
+  /** The layer the light falls on; null: this layer. */
+  surfaceLayerId: string | null;
+  relief: LightBounceRelief;
+  /** The height image ('image') or depth layer ('layer'). */
+  reliefLayerId: string | null;
+  /** How far the light hangs off the surface, output px. */
+  lightHeight: number;
+  intensity: number;
+  /** Output px over which light halves on top of 1/r² (0: off). */
+  falloff: number;
+  /** Output px of relief per unit of height. */
+  depth: number;
+  softness: number;
+  quality: 'fast' | 'balanced' | 'fine';
+}
+
 /** A layer's spot on the dome (Layer.domePlacement). Degrees. */
 export interface DomePlacement {
   enabled: boolean;
@@ -3284,6 +3310,9 @@ export interface Layer {
 
   // Edge effects (fill/stroke/animation applied to shape edges, composited with blend mode)
   edgeEffects: EdgeEffectsConfig | null;
+
+  /** Light Bounce: light layers cast light and soft shadows onto a surface's relief. */
+  lightBounce?: LightBounceConfig | null;
 
   // Content fit mode: how source content maps to the layer quad
   contentFit?: ContentFitMode;

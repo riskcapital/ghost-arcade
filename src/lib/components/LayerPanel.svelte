@@ -53,8 +53,6 @@
   import EffectChainPresets from './EffectChainPresets.svelte';
   import EdgeEffectsPanel from './EdgeEffectsPanel.svelte';
   import LightBounceSection from './LightBounceSection.svelte';
-  // Approval mock-up of the Light Bounce section (not wired yet).
-  const lightBounceMock = typeof localStorage !== 'undefined' && localStorage.getItem('ga-light-bounce-mock') === '1';
   import LooksIcon from './LooksIcon.svelte';
   import StageFxChaseControls from './StageFxChaseControls.svelte';
   import { isLookTarget } from '../looks/edgeLooks';
@@ -3430,9 +3428,7 @@
         {#if (layer.type as string) !== 'group' && layer.type !== 'lines'}
           <EdgeEffectsPanel />
         {/if}
-        {#if lightBounceMock}
-          <LightBounceSection />
-        {/if}
+        <LightBounceSection />
 
         </div>
         {/if}

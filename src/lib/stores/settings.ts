@@ -829,9 +829,6 @@ export const DEFAULT_LAYER_SHADERS: { id: DefaultLayerShader; label: string }[] 
  * builds force them off in `enforceNativeEngineOnly()`.
  */
 export interface ExperimentalSettings {
-  /** Radiance cascades: emissive layers light a mapped surface. Hidden
-   *  until its panel lands; absent means off. */
-  radiance?: import('$lib/renderer/radianceNative').RadianceSettings;
   /** S4 pilot: enable the WebGPU + TSL particle-flow effect.
    *  Default false. Production users never see this; only enabled
    *  via the dev preferences panel + a machine that passes
