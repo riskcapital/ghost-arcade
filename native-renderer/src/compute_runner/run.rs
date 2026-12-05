@@ -373,6 +373,9 @@ impl RenderState {
             if let Some(err) = warming {
                 return Err(err);
             }
+            if let Some(radiance) = &job.radiance {
+                self.encode_radiance(encoder, radiance)?;
+            }
             for id in &job.readback_buffer_ids {
                 // One in flight per buffer: a slow map must not pile up copies.
                 if self.pending_graph_readbacks.iter().any(|pending| &pending.id == id) {
@@ -406,6 +409,36 @@ impl RenderState {
                 });
             }
         }
+        Ok(())
+    }
+
+    /// Light a graph's surface texture by its emissive texture (radiance
+    /// cascades), drawing into its output texture. All four are graph textures.
+    pub(crate) fn encode_radiance(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        job: &crate::ghost_forge::radiance_cascades::RadianceJob,
+    ) -> Result<(), String> {
+        use crate::ghost_forge::radiance_cascades::{RadianceCascades, RadianceInputs};
+        let texture = |id: &str| {
+            self.native_graph_textures.get(id)
+                .filter(|texture| !texture.spec.format.is_depth())
+                .ok_or_else(|| format!("radiance needs a declared colour graph texture `{id}`"))
+        };
+        let (emissive, occluders, surface, output) =
+            (texture(&job.emissive)?, texture(&job.occluders)?, texture(&job.surface)?, texture(&job.output)?);
+        if [&job.emissive, &job.occluders, &job.surface].contains(&&job.output) {
+            return Err("radiance output must be its own texture".to_string());
+        }
+        let radiance = self.radiance_cascades.get_or_insert_with(|| RadianceCascades::new(&self.device));
+        radiance.encode(&self.device, &self.queue, encoder, &RadianceInputs {
+            emissive: &emissive.view,
+            occluders: &occluders.view,
+            surface: &surface.view,
+            output: &output.target_view,
+            output_format: output.spec.format.texture_format(),
+            size: (output.spec.width, output.spec.height),
+        }, &job.params);
         Ok(())
     }
 

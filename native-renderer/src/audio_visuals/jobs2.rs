@@ -129,7 +129,7 @@ fn job(
     pass_plans: Vec<NativeComputeGraphPassPlan>,
     render_plans: Vec<NativeComputeGraphRenderPlan>,
 ) -> NativeGraphFrameJob {
-    NativeGraphFrameJob { textures, buffers, pass_plans, render_plans, readback_buffer_ids: Vec::new() }
+    NativeGraphFrameJob { textures, buffers, pass_plans, render_plans, readback_buffer_ids: Vec::new(), radiance: None }
 }
 
 fn storage(id: &str, bytes: u64, clear: bool) -> NativeComputeGraphBufferSpec {

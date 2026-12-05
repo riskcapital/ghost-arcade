@@ -772,7 +772,7 @@ impl App {
                 buffers,
                 pass_plans,
                 render_plans,
-                readback_buffer_ids,
+                readback_buffer_ids, radiance: None,
             },
         ))
     }
