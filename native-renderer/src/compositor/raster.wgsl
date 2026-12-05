@@ -1,4 +1,4 @@
-// Rasterised layers (GA_CORE_COMPOSITOR=raster, compositor/raster.rs),
+// Rasterised layers (the default compositor, compositor/raster.rs),
 // appended to heartbeat.wgsl built with RASTER_LEAN (SOURCE_MIPS for the
 // build that draws minified pictures; without RASTER_LEAN for the build
 // that draws generated content).

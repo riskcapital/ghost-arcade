@@ -35,11 +35,15 @@ pub(crate) struct ScreenGovernor {
     released_at: Option<Instant>,
     next_hold: Duration,
     holds: u64,
+    /// Never hold (GA_CORE_SCREEN_FULL_DETAIL=always, for tests that compare
+    /// Screens on a software adapter, where every frame is over budget).
+    never_hold: bool,
 }
 
 impl Default for ScreenGovernor {
     fn default() -> Self {
-        Self { over_frames: 0, held_until: None, released_at: None, next_hold: FIRST_HOLD, holds: 0 }
+        Self { over_frames: 0, held_until: None, released_at: None, next_hold: FIRST_HOLD, holds: 0,
+            never_hold: std::env::var("GA_CORE_SCREEN_FULL_DETAIL").is_ok_and(|value| value.trim().eq_ignore_ascii_case("always")) }
     }
 }
 
@@ -48,6 +52,9 @@ impl ScreenGovernor {
     /// Screen was drawn in full detail (only those frames can show that full
     /// detail is too much).
     pub(crate) fn observe(&mut self, now: Instant, frame_gpu_ms: f64, budget_ms: f64, full_detail_drawn: bool) {
+        if self.never_hold {
+            return;
+        }
         if let Some(until) = self.held_until {
             if now < until {
                 return;
@@ -110,6 +117,17 @@ mod tests {
         governor.observe(tripped + Duration::from_secs(2), 5.0, BUDGET, false);
         assert!(!governor.full_detail_allowed(tripped + Duration::from_secs(2)));
         assert!(governor.full_detail_allowed(tripped + FIRST_HOLD));
+    }
+
+    #[test]
+    fn never_hold_keeps_full_detail_however_slow_the_frames() {
+        let start = Instant::now();
+        let mut governor = ScreenGovernor { never_hold: true, ..ScreenGovernor::default() };
+        for frame in 0..OVER_BUDGET_FRAMES * 2 {
+            governor.observe(start + Duration::from_secs(frame as u64), 870.0, BUDGET, true);
+        }
+        assert!(governor.full_detail_allowed(start + Duration::from_secs(60)));
+        assert_eq!(governor.holds(), 0);
     }
 
     #[test]

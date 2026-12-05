@@ -420,7 +420,7 @@ impl RenderState {
             requested_features |= adapter_features & wgpu::Features::PIPELINE_CACHE;
         }
         // The raster compositor's accumulation target blends in f32.
-        if raster_compositor_requested() {
+        if raster_compositor_on(adapter_is_software) {
             requested_features |= adapter_features & wgpu::Features::FLOAT32_BLENDABLE;
         }
         eprintln!(
@@ -867,7 +867,7 @@ impl RenderState {
             });
         }
 
-        let raster = if raster_compositor_requested() {
+        let raster = if raster_compositor_on(adapter_is_software) {
             RasterCompositor::new(&device, &bind_group_layout, &source_frames_bind_group_layout,
                 source_frame_mode, source_frame_bindings, format, source_mips_enabled())
         } else {

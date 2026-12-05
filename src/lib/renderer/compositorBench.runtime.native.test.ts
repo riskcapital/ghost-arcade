@@ -17,8 +17,8 @@
 //
 // GA_CORE_COMPOSITOR_BENCH_ENV='{"name":{"GA_X":"1"},...}' picks the
 // settings the benchmark compares (default: source mips on and off).
-// The raster compositor (GA_CORE_COMPOSITOR=raster) is compared with the
-// legacy one on every scene too; the benchmark also prints the CPU time of
+// The raster compositor (the default; GA_CORE_COMPOSITOR=legacy is the
+// legacy uber-shader) is compared with the legacy one on every scene too; the benchmark also prints the CPU time of
 // the frame's render call: the core's running average and the fast end
 // (p10) of single frames. On Apple silicon the average follows where the
 // scheduler put the core's main thread (an efficiency core takes about three
@@ -483,9 +483,19 @@ const SCENES: Scene[] = [
 type Run = {
   pixels: Buffer; width: number; height: number; bgra: boolean; gpuMs: number | null; gpuP10: number | null;
   cpuMs: number | null; cpuP10: number | null; passes: string; layerBytesPerFrame: number | null;
-  /** GA_CORE_COMPOSITOR=raster: frames it drew and why it last did not. */
+  /** The raster compositor: frames it drew and why it last did not. */
   raster: { frames: number; fallback_frames: number; last_fallback: string; last_passes?: number } | null;
 };
+
+/** The raster compositor (the default; GA_CORE_COMPOSITOR=legacy turns it
+ *  off) makes its pipelines on a worker after start: wait for them, unless
+ *  it is off or this device does not make it (no float32 blending). */
+async function waitForRaster(rpc: ReturnType<typeof core>, env: Env) {
+  if (env.GA_CORE_COMPOSITOR === 'legacy' || env.CORE_BINARY) return;
+  if ((await rpc.send('stats'))?.compositor_raster == null) return;
+  const ready = Date.now() + 30000 * rpcDeadlineScale;
+  while (!(await rpc.send('capabilities'))?.features?.compositor_raster_ready && Date.now() < ready) await sleep(50);
+}
 
 async function renderScene(env: Env, scene: Scene, width: number, height: number, timed: boolean): Promise<Run> {
   // Timed runs keep one frame in flight, so each reading is one frame's own GPU work.
@@ -501,10 +511,7 @@ async function renderScene(env: Env, scene: Scene, width: number, height: number
       while (!(await rpc.send('capabilities'))?.features?.compositor_source_mips_ready && Date.now() < ready) await sleep(50);
     }
     // So is the raster compositor.
-    if (env.GA_CORE_COMPOSITOR === 'raster' && !env.CORE_BINARY) {
-      const ready = Date.now() + 30000 * rpcDeadlineScale;
-      while (!(await rpc.send('capabilities'))?.features?.compositor_raster_ready && Date.now() < ready) await sleep(50);
-    }
+    await waitForRaster(rpc, env);
     await rpc.send('set_render_clock', { mode: 'manual', time: 1.25 });
     const commands = [...scene.build(width, height), { type: 'present' }];
     // The core takes at most 1024 commands and 64 MiB a message.
@@ -769,7 +776,9 @@ async function waitForFullDetail(rpc: ReturnType<typeof core>, scene: string): P
 }
 
 async function renderViews(env: Env, scene: ViewScene, width: number, height: number, timed: boolean): Promise<ViewRun> {
-  const rpc = core({ ...env, ...(timed ? { GA_CORE_PASS_TIMING: '1', GA_CORE_MAX_FRAMES_IN_FLIGHT: '1' } : {}) });
+  // Comparisons also run the core with GA_CORE_SCREEN_FULL_DETAIL=always, so
+  // the governor never holds a Screen there; the wait below stays as a check.
+  const rpc = core({ ...env, ...(timed ? { GA_CORE_PASS_TIMING: '1', GA_CORE_MAX_FRAMES_IN_FLIGHT: '1' } : { GA_CORE_SCREEN_FULL_DETAIL: 'always' }) });
   // Screens in full detail are held to the shared master while whole frames
   // run over the frame period (screen_governor.rs): a slow adapter or a busy
   // machine then reads the master's sampling instead (seen on lavapipe and
@@ -783,10 +792,7 @@ async function renderViews(env: Env, scene: ViewScene, width: number, height: nu
       backend: platform.rendererBackend, width, height, target_fps: targetFps, native_quality_policy: 'fixed',
     } }, 30000);
     expect(started?.backend_ready).toBe(true);
-    if (env.GA_CORE_COMPOSITOR === 'raster' && !env.CORE_BINARY) {
-      const ready = Date.now() + 30000 * rpcDeadlineScale;
-      while (!(await rpc.send('capabilities'))?.features?.compositor_raster_ready && Date.now() < ready) await sleep(50);
-    }
+    await waitForRaster(rpc, env);
     await rpc.send('set_render_clock', { mode: 'manual', time: 1.25 });
     await rpc.send('submit_commands', { commands: [...scene.build(width, height), { type: 'present' }] });
     for (const [method, params] of scene.setup(width, height)) await rpc.send(method, params);
@@ -957,10 +963,10 @@ suite('Compositor scene set', () => {
     const runs = SCENES.filter(scene => !only.length || only.includes(scene.name)).flatMap(scene => [{ scene, env: {} as Env, tag: '' },
       ...(scene.minified ? [{ scene, env: { GA_CORE_SOURCE_MIPS: '1' } as Env, tag: '-mips' }] : [])]);
     for (const { scene, env, tag } of runs) {
-      const legacy = await renderScene(env, scene, width, height, false);
+      const legacy = await renderScene({ ...env, GA_CORE_COMPOSITOR: 'legacy' }, scene, width, height, false);
       const raster = await renderScene({ ...env, GA_CORE_COMPOSITOR: 'raster' }, scene, width, height, false);
       if (process.env.GA_CORE_COMPOSITOR_BENCH_BASE) {
-        const base = await renderScene({ ...env, CORE_BINARY: process.env.GA_CORE_COMPOSITOR_BENCH_BASE }, scene, width, height, false);
+        const base = await renderScene({ ...env, GA_CORE_COMPOSITOR: 'legacy', CORE_BINARY: process.env.GA_CORE_COMPOSITOR_BENCH_BASE }, scene, width, height, false);
         expect(difference(base, legacy).max, `${scene.name}${tag}: legacy against the base build`).toBe(0);
       }
       dump(`${scene.name}${tag}-legacy`, legacy, legacy.bgra);
@@ -989,10 +995,10 @@ suite('Compositor scene set', () => {
     const width = 640;
     const height = 360;
     for (const scene of VIEW_SCENES.filter(scene => process.platform !== 'linux' || !scene.views.includes('record'))) {
-      const legacy = await renderViews({}, scene, width, height, false);
+      const legacy = await renderViews({ GA_CORE_COMPOSITOR: 'legacy' }, scene, width, height, false);
       const raster = await renderViews({ GA_CORE_COMPOSITOR: 'raster' }, scene, width, height, false);
       const base = process.env.GA_CORE_COMPOSITOR_BENCH_BASE
-        ? await renderViews({ CORE_BINARY: process.env.GA_CORE_COMPOSITOR_BENCH_BASE }, scene, width, height, false) : null;
+        ? await renderViews({ GA_CORE_COMPOSITOR: 'legacy', CORE_BINARY: process.env.GA_CORE_COMPOSITOR_BENCH_BASE }, scene, width, height, false) : null;
       for (const view of scene.views) {
         const a = legacy.views.get(view)!;
         const b = raster.views.get(view)!;
