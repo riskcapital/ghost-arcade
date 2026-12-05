@@ -88,34 +88,8 @@ export async function rasterizeSvg(
   outputHeight: number,
 ): Promise<SvgRaster> {
   const edge = Math.max(64, Math.round(size));
-  const box = intrinsicBox(svgSource);
-
-  /*
-   * An <svg> without width/height decodes to 0×0 in some Chromium paths and
-   * drawImage of a 0×0 image throws. Force explicit dimensions from the
-   * intrinsic box before decoding — a plain attribute injection on the root
-   * tag, everything else untouched.
-   */
-  let source = svgSource;
-  const rootTag = source.match(/<svg\b[^>]*>/i)?.[0];
-  if (rootTag) {
-    let patched = rootTag;
-    if (!/\swidth\s*=/i.test(patched)) patched = patched.replace(/<svg/i, `<svg width="${box.width}"`);
-    if (!/\sheight\s*=/i.test(patched)) patched = patched.replace(/<svg/i, `<svg height="${box.height}"`);
-    if (patched !== rootTag) source = source.replace(rootTag, patched);
-  }
-
-  const blob = new Blob([source], { type: 'image/svg+xml' });
-  const url = URL.createObjectURL(blob);
+  const { image, box, release } = await loadSvgImage(svgSource);
   try {
-    const image = new Image();
-    image.decoding = 'async';
-    await new Promise<void>((resolve, reject) => {
-      image.onload = () => resolve();
-      image.onerror = () => reject(new Error('SVG failed to decode'));
-      image.src = url;
-    });
-
     const canvas = document.createElement('canvas');
     canvas.width = edge;
     canvas.height = edge;
@@ -147,7 +121,50 @@ export async function rasterizeSvg(
       signature: svgRasterSignature(svgSource, edge, outW, outH),
     };
   } finally {
-    URL.revokeObjectURL(url);
+    release();
+  }
+}
+
+/**
+ * Decode an SVG file into an image the browser has drawn, plus its intrinsic
+ * box. `release` frees the object URL. Rejects only when the file does not
+ * decode at all (malformed XML).
+ */
+export async function loadSvgImage(svgSource: string): Promise<{
+  image: HTMLImageElement;
+  box: { width: number; height: number };
+  release: () => void;
+}> {
+  const box = intrinsicBox(svgSource);
+  /*
+   * An <svg> without width/height decodes to 0×0 in some Chromium paths and
+   * drawImage of a 0×0 image throws. Force explicit dimensions from the
+   * intrinsic box before decoding — a plain attribute injection on the root
+   * tag, everything else untouched.
+   */
+  let source = svgSource;
+  const rootTag = source.match(/<svg\b[^>]*>/i)?.[0];
+  if (rootTag) {
+    let patched = rootTag;
+    if (!/\swidth\s*=/i.test(patched)) patched = patched.replace(/<svg/i, `<svg width="${box.width}"`);
+    if (!/\sheight\s*=/i.test(patched)) patched = patched.replace(/<svg/i, `<svg height="${box.height}"`);
+    if (patched !== rootTag) source = source.replace(rootTag, patched);
+  }
+  const blob = new Blob([source], { type: 'image/svg+xml' });
+  const url = URL.createObjectURL(blob);
+  const release = () => URL.revokeObjectURL(url);
+  try {
+    const image = new Image();
+    image.decoding = 'async';
+    await new Promise<void>((resolve, reject) => {
+      image.onload = () => resolve();
+      image.onerror = () => reject(new Error('SVG failed to decode'));
+      image.src = url;
+    });
+    return { image, box, release };
+  } catch (error) {
+    release();
+    throw error;
   }
 }
 
