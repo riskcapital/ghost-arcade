@@ -10,6 +10,7 @@ mod audio_visuals;
 mod capabilities;
 mod compositor;
 mod compute_graph;
+mod ghost_forge;
 mod graph_textures;
 mod graph_readbacks;
 mod ipc_frames;
@@ -80,7 +81,6 @@ mod gpu;
 mod visuals;
 mod isf_host;
 mod compute_runner;
-mod ghost_forge;
 mod source_ingest;
 mod outputs;
 mod stage3d;
@@ -154,6 +154,9 @@ use compute_graph::{
     NativeComputeGraphReadbackSpec, NativeComputeGraphRenderBlend, NativeComputeGraphRenderPlan,
     NativeComputeGraphRenderTarget, NativeComputeGraphTextureDimension,
     NativeComputeGraphTextureSpec, NativeGraphTextureFormat,
+    NativeComputeGraphIndexBuffer, NativeComputeGraphIndirectArgs, INDIRECT_DISPATCH_BYTES,
+    INDIRECT_DRAW_BYTES, INDIRECT_DRAW_INDEXED_BYTES, encode_graph_dispatch, encode_graph_draw,
+    indirect_args_fit,
     compute_binding_kind_from_value, compute_graph_binding_kind_from_value,
     compute_graph_binding_resource_id, compute_graph_readbacks, dispatch_from_value,
     parse_compute_graph_buffer, parse_compute_graph_texture,
@@ -789,6 +792,7 @@ struct App {
     source_frames: HashMap<String, SourceFrame>,
     source_frame_slots: HashMap<String, usize>,
     captured_graph_holds: HashSet<String>,
+    forge_layers: HashMap<String, ghost_forge::layer::ForgeLayer>,
     source_frame_signatures: HashMap<String, String>,
     image_decode_queue: VecDeque<(String, String, PathBuf)>,
     image_decode_active: usize,
@@ -1076,6 +1080,7 @@ impl App {
             source_frames: HashMap::new(),
             source_frame_slots: HashMap::from([(EMPTY_SOURCE_FRAME_ID.to_string(), 0)]),
             captured_graph_holds: HashSet::new(),
+            forge_layers: HashMap::new(),
             source_frame_signatures: HashMap::new(),
             image_decode_queue: VecDeque::new(),
             image_decode_active: 0,

@@ -606,6 +606,7 @@ impl App {
                 source: bake_source,
                 entry: "cs_bake".to_string(),
                 dispatch: [groups, groups, groups],
+                indirect: None,
                 bindings: bake_bindings,
             });
         }
@@ -615,6 +616,7 @@ impl App {
             source: compute_source,
             entry: "cs_main".to_string(),
             dispatch: [params.particle_count.div_ceil(64).max(1), 1, 1],
+            indirect: None,
             bindings: compute_bindings,
         });
         buffers.extend(director_buffers);
@@ -688,6 +690,7 @@ impl App {
                 instance_count,
                 indirect_buffer_id: None,
                 indirect_offset: 0,
+                index_buffer: None,
                 clear_color: [0.0, 0.0, 0.0, 0.0],
                 primitive_topology: NativeComputeGraphPrimitiveTopology::TriangleList,
                 depth_enabled,

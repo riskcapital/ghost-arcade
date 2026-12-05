@@ -209,16 +209,21 @@ impl RenderState {
                 });
                 pass.set_pipeline(&cached.pipeline);
                 pass.set_bind_group(0, &bind_group, &[]);
-                pass.dispatch_workgroups(
-                    pass_plan.dispatch[0].max(1),
-                    pass_plan.dispatch[1].max(1),
-                    pass_plan.dispatch[2].max(1),
-                );
+                let indirect = match pass_plan.indirect.as_ref() {
+                    Some(args) => Some(self.indirect_args_buffer(
+                        &transient_buffers,
+                        &pass_plan.name,
+                        args,
+                        INDIRECT_DISPATCH_BYTES,
+                    )?),
+                    None => None,
+                };
+                encode_graph_dispatch(&mut pass, pass_plan.dispatch, indirect.map(|(buffer, offset)| (&buffer.buffer, offset)));
             }
             executed_passes.push(json!({
                 "name": pass_plan.name,
                 "entry": pass_plan.entry,
-                "dispatch": pass_plan.dispatch,
+                "dispatch": if pass_plan.indirect.is_some() { json!("indirect") } else { json!(pass_plan.dispatch) },
             }));
         }
 
@@ -812,24 +817,31 @@ impl RenderState {
             });
             pass.set_pipeline(&cached.pipeline);
             pass.set_bind_group(0, &bind_group, &[]);
-            if let Some(indirect_buffer_id) = render_plan.indirect_buffer_id.as_ref() {
-                let Some(buffer) = self.compute_graph_buffer(transient_buffers, indirect_buffer_id)
-                else {
-                    return Err(format!(
-                        "native compute graph render `{}` references missing indirect buffer `{}`",
-                        render_plan.name, indirect_buffer_id
-                    ));
-                };
-                if !buffer.indirect {
-                    return Err(format!(
-                        "native compute graph render `{}` indirect buffer `{}` was not created with indirect usage",
-                        render_plan.name, indirect_buffer_id
-                    ));
+            let index = match render_plan.index_buffer.as_ref() {
+                Some(index) => {
+                    let Some(buffer) = self.compute_graph_buffer(transient_buffers, &index.buffer_id) else {
+                        return Err(format!(
+                            "native compute graph render `{}` references missing index buffer `{}`",
+                            render_plan.name, index.buffer_id
+                        ));
+                    };
+                    Some((&buffer.buffer, index.index_count))
                 }
-                pass.draw_indirect(&buffer.buffer, render_plan.indirect_offset);
-            } else {
-                pass.draw(0..render_plan.vertex_count, 0..render_plan.instance_count);
-            }
+                None => None,
+            };
+            let indirect = match render_plan.indirect_buffer_id.as_ref() {
+                Some(buffer_id) => {
+                    let args = NativeComputeGraphIndirectArgs {
+                        buffer_id: buffer_id.clone(),
+                        offset: render_plan.indirect_offset,
+                    };
+                    let bytes = if index.is_some() { INDIRECT_DRAW_INDEXED_BYTES } else { INDIRECT_DRAW_BYTES };
+                    let (buffer, offset) = self.indirect_args_buffer(transient_buffers, &render_plan.name, &args, bytes)?;
+                    Some((&buffer.buffer, offset))
+                }
+                None => None,
+            };
+            encode_graph_draw(&mut pass, render_plan.vertex_count, render_plan.instance_count, index, indirect);
         }
         if let Some(slot) = source_slot.filter(|_| render_plan.generate_mips) {
             self.generate_source_frame_mips(encoder, slot);
@@ -847,7 +859,12 @@ impl RenderState {
             "bindings": render_plan.bindings.len(),
             "target": target_name,
             "blend": render_plan.blend.signature(),
-            "draw": if render_plan.indirect_buffer_id.is_some() { "indirect" } else { "direct" },
+            "draw": match (render_plan.index_buffer.is_some(), render_plan.indirect_buffer_id.is_some()) {
+                (true, true) => "indexed-indirect",
+                (true, false) => "indexed",
+                (false, true) => "indirect",
+                (false, false) => "direct",
+            },
             "primitive": render_plan.primitive_topology.signature(),
             "vertex_count": render_plan.vertex_count,
             "instance_count": render_plan.instance_count,
@@ -987,6 +1004,11 @@ impl RenderState {
                             }
                             self.slots.shared_array_view().expect("shared source-frame array")
                         }
+                        // Source frames are never volumes (the parser makes
+                        // no 3D source binding).
+                        NativeComputeGraphTextureDimension::D3 => {
+                            return Err(format!("native compute graph {context}: source frames are not volumes"));
+                        }
                     };
                     texture_views.push(view);
                     prepared.push(PreparedBinding::TextureView(texture_views.len() - 1));
@@ -1014,8 +1036,16 @@ impl RenderState {
                 NativeComputeGraphBindingKind::SourceFrameSampler => {
                     prepared.push(PreparedBinding::Sampler);
                 }
+                NativeComputeGraphBindingKind::DataTexture => {
+                    let Some(texture) = self.native_graph_textures.get(graph_textures::DATA_TEXTURE_ID) else {
+                        return Err(format!("native compute graph {context}: the data texture was not made"));
+                    };
+                    prepared.push(PreparedBinding::GraphTextureView(&texture.view));
+                }
                 NativeComputeGraphBindingKind::GraphTexture
-                | NativeComputeGraphBindingKind::GraphDepthTexture => {
+                | NativeComputeGraphBindingKind::GraphDepthTexture
+                | NativeComputeGraphBindingKind::GraphVolumeTexture { .. }
+                | NativeComputeGraphBindingKind::GraphStorageTexture { .. } => {
                     let Some(texture) = self.native_graph_textures.get(&binding.resource_id) else {
                         return Err(format!(
                             "native compute graph {context} references missing texture `{}`",
@@ -1105,31 +1135,37 @@ impl RenderState {
         &self,
         spec: &NativeComputeGraphBufferSpec,
     ) -> NativeComputeGraphGpuBuffer {
-        let mut usage = spec.kind.buffer_usage();
-        if spec.indirect {
-            usage |= wgpu::BufferUsages::INDIRECT;
-        }
-        let buffer = if spec.initial_bytes.is_empty() {
-            self.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some(&format!("Ghost Native Compute Graph Buffer {}", spec.id)),
-                size: spec.byte_length,
-                usage,
-                mapped_at_creation: false,
-            })
-        } else {
-            self.device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some(&format!("Ghost Native Compute Graph Buffer {}", spec.id)),
-                    contents: &spec.initial_bytes,
-                    usage,
-                })
+        create_graph_buffer(&self.device, spec)
+    }
+
+    /// The buffer and offset of a step's indirect arguments, checked: the
+    /// buffer exists, has INDIRECT usage and holds `bytes` at the offset.
+    pub(crate) fn indirect_args_buffer<'a>(
+        &'a self,
+        transient_buffers: &'a HashMap<String, NativeComputeGraphGpuBuffer>,
+        step: &str,
+        args: &NativeComputeGraphIndirectArgs,
+        bytes: u64,
+    ) -> Result<(&'a NativeComputeGraphGpuBuffer, u64), String> {
+        let Some(buffer) = self.compute_graph_buffer(transient_buffers, &args.buffer_id) else {
+            return Err(format!(
+                "native compute graph step `{step}` references missing indirect buffer `{}`",
+                args.buffer_id
+            ));
         };
-        NativeComputeGraphGpuBuffer {
-            buffer,
-            byte_length: spec.byte_length,
-            kind: spec.kind,
-            indirect: spec.indirect,
+        if !buffer.indirect {
+            return Err(format!(
+                "native compute graph step `{step}` indirect buffer `{}` was not created with indirect usage",
+                args.buffer_id
+            ));
         }
+        if !indirect_args_fit(args.offset, bytes, buffer.byte_length) {
+            return Err(format!(
+                "native compute graph step `{step}`: {bytes} bytes of indirect arguments at offset {} do not fit buffer `{}` ({} bytes, offsets 4-aligned)",
+                args.offset, args.buffer_id, buffer.byte_length
+            ));
+        }
+        Ok((buffer, args.offset))
     }
 
     pub(crate) fn upsert_native_graph_texture(
@@ -1329,5 +1365,34 @@ impl RenderState {
             first_words,
             bytes_b64,
         })
+    }
+}
+
+/// Make a graph buffer from its spec (usage from its kind, plus INDIRECT).
+pub(crate) fn create_graph_buffer(
+    device: &wgpu::Device,
+    spec: &NativeComputeGraphBufferSpec,
+) -> NativeComputeGraphGpuBuffer {
+    let usage = spec.usage();
+    let label = format!("Ghost Native Compute Graph Buffer {}", spec.id);
+    let buffer = if spec.initial_bytes.is_empty() {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(&label),
+            size: spec.byte_length,
+            usage,
+            mapped_at_creation: false,
+        })
+    } else {
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some(&label),
+            contents: &spec.initial_bytes,
+            usage,
+        })
+    };
+    NativeComputeGraphGpuBuffer {
+        buffer,
+        byte_length: spec.byte_length,
+        kind: spec.kind,
+        indirect: spec.indirect,
     }
 }

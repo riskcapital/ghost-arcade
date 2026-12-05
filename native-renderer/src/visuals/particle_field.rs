@@ -824,6 +824,7 @@ impl App {
             source: behavior_source,
             entry: "cs_main".to_string(),
             dispatch: [params.particle_count.div_ceil(64).max(1), 1, 1],
+            indirect: None,
             bindings: behavior_bindings,
         }];
         if params.connect_enabled {
@@ -871,6 +872,7 @@ impl App {
                 source: edge_source.expect("edge shader source"),
                 entry: "cs_edges".to_string(),
                 dispatch: [params.particle_count.div_ceil(64).max(1), 1, 1],
+                indirect: None,
                 bindings: edge_bindings,
             });
         }
@@ -913,6 +915,7 @@ impl App {
                 instance_count: 1,
                 indirect_buffer_id: None,
                 indirect_offset: 0,
+                index_buffer: None,
                 clear_color: [0.0, 0.0, 0.0, 0.0],
                 primitive_topology: NativeComputeGraphPrimitiveTopology::TriangleList,
                 depth_enabled: false,
@@ -969,6 +972,7 @@ impl App {
             instance_count: params.particle_count,
             indirect_buffer_id: None,
             indirect_offset: 0,
+            index_buffer: None,
             clear_color: [0.0, 0.0, 0.0, 0.0],
             primitive_topology: NativeComputeGraphPrimitiveTopology::TriangleList,
             depth_enabled: sphere_depth,
@@ -1028,6 +1032,7 @@ impl App {
                 instance_count: 0,
                 indirect_buffer_id: Some(indirect_id),
                 indirect_offset: 0,
+                index_buffer: None,
                 clear_color: [0.0, 0.0, 0.0, 0.0],
                 primitive_topology: NativeComputeGraphPrimitiveTopology::LineList,
                 depth_enabled: false,

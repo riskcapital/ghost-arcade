@@ -1,0 +1,650 @@
+//! The shared frame every 3D producer draws into, and the two producers the
+//! forge ships with: lit meshes (PBR under every spot light through its
+//! shadow map, plus image-based light from the prefiltered environment) and
+//! particles (soft camera-facing discs, emissive or lit dust that only shows
+//! inside the beams).
+//!
+//! Targets:
+//! - `hdr_color` Rgba16Float: linear HDR radiance, values over 1 kept;
+//! - `depth` Depth32Float: shared by every producer, read by fog and optics;
+//! - `norm_rough` Rgba16Float: world normal xyz, roughness w;
+//! - `velocity` Rg16Float: uv motion this frame (current - previous).
+
+use super::{FRAME_PRELUDE, LIGHT_FNS, uniform_layout_entry};
+
+pub(crate) const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+pub(crate) const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+pub(crate) const NORMAL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+pub(crate) const VELOCITY_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
+
+pub(crate) fn target_texture(
+    device: &wgpu::Device,
+    label: &str,
+    width: u32,
+    height: u32,
+    format: wgpu::TextureFormat,
+) -> (wgpu::Texture, wgpu::TextureView) {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&Default::default());
+    (texture, view)
+}
+
+pub(crate) struct FrameTargets {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) hdr_color: (wgpu::Texture, wgpu::TextureView),
+    pub(crate) depth: (wgpu::Texture, wgpu::TextureView),
+    pub(crate) norm_rough: (wgpu::Texture, wgpu::TextureView),
+    pub(crate) velocity: (wgpu::Texture, wgpu::TextureView),
+}
+
+impl FrameTargets {
+    pub(crate) fn new(device: &wgpu::Device, width: u32, height: u32) -> Self {
+        Self {
+            width,
+            height,
+            hdr_color: target_texture(device, "Forge HDR Color", width, height, HDR_FORMAT),
+            depth: target_texture(device, "Forge Depth", width, height, DEPTH_FORMAT),
+            norm_rough: target_texture(device, "Forge Normal Roughness", width, height, NORMAL_FORMAT),
+            velocity: target_texture(device, "Forge Velocity", width, height, VELOCITY_FORMAT),
+        }
+    }
+
+    /// Start the frame's geometry pass: clear everything (depth to far).
+    pub(crate) fn begin_pass<'e>(&self, encoder: &'e mut wgpu::CommandEncoder, clear: bool) -> wgpu::RenderPass<'e> {
+        let op = |color: wgpu::Color| wgpu::Operations {
+            load: if clear { wgpu::LoadOp::Clear(color) } else { wgpu::LoadOp::Load },
+            store: wgpu::StoreOp::Store,
+        };
+        fn attachment(view: &wgpu::TextureView, ops: wgpu::Operations<wgpu::Color>) -> Option<wgpu::RenderPassColorAttachment<'_>> {
+            Some(wgpu::RenderPassColorAttachment { view, resolve_target: None, ops, depth_slice: None })
+        }
+        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("Forge G-Buffer"),
+            color_attachments: &[
+                attachment(&self.hdr_color.1, op(wgpu::Color::BLACK)),
+                attachment(&self.norm_rough.1, op(wgpu::Color { r: 0.0, g: 0.0, b: 0.0, a: 1.0 })),
+                attachment(&self.velocity.1, op(wgpu::Color::TRANSPARENT)),
+            ],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &self.depth.1,
+                depth_ops: Some(wgpu::Operations {
+                    load: if clear { wgpu::LoadOp::Clear(1.0) } else { wgpu::LoadOp::Load },
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        })
+    }
+}
+
+/// Position + normal, 24 bytes.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct Vertex {
+    pub(crate) position: [f32; 3],
+    pub(crate) normal: [f32; 3],
+}
+
+const VERTEX_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
+    array_stride: 24,
+    step_mode: wgpu::VertexStepMode::Vertex,
+    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3],
+};
+
+pub(crate) struct GpuMesh {
+    pub(crate) vertices: wgpu::Buffer,
+    pub(crate) indices: wgpu::Buffer,
+    pub(crate) index_count: u32,
+}
+
+impl GpuMesh {
+    pub(crate) fn new(device: &wgpu::Device, vertices: &[Vertex], indices: &[u32]) -> Self {
+        use wgpu::util::DeviceExt;
+        Self {
+            vertices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Forge Mesh Vertices"),
+                contents: bytemuck::cast_slice(vertices),
+                usage: wgpu::BufferUsages::VERTEX,
+            }),
+            indices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Forge Mesh Indices"),
+                contents: bytemuck::cast_slice(indices),
+                usage: wgpu::BufferUsages::INDEX,
+            }),
+            index_count: indices.len() as u32,
+        }
+    }
+}
+
+/// A surface: base colour, roughness, metalness, emission (linear, HDR).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Material {
+    pub(crate) albedo: [f32; 3],
+    pub(crate) roughness: f32,
+    pub(crate) metallic: f32,
+    pub(crate) emissive: [f32; 3],
+    /// Clear-coat strength (lacquer over the base), 0..1.
+    pub(crate) clearcoat: f32,
+}
+
+/// One mesh drawn this frame, with last frame's transform for velocity.
+pub(crate) struct MeshDraw<'a> {
+    pub(crate) mesh: &'a GpuMesh,
+    pub(crate) model: super::camera::Mat4,
+    pub(crate) prev_model: super::camera::Mat4,
+    pub(crate) material: Material,
+    pub(crate) casts_shadow: bool,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct DrawUniforms {
+    model: [[f32; 4]; 4],
+    prev_model: [[f32; 4]; 4],
+    albedo_rough: [f32; 4],
+    emissive_metal: [f32; 4],
+    params: [f32; 4],
+}
+
+impl DrawUniforms {
+    pub(crate) fn new(draw: &MeshDraw) -> Self {
+        let m = draw.material;
+        Self {
+            model: draw.model,
+            prev_model: draw.prev_model,
+            albedo_rough: [m.albedo[0], m.albedo[1], m.albedo[2], m.roughness],
+            emissive_metal: [m.emissive[0], m.emissive[1], m.emissive[2], m.metallic],
+            params: [m.clearcoat, 0.0, 0.0, 0.0],
+        }
+    }
+}
+
+pub(crate) const DRAW_STRUCT: &str = r#"
+struct Draw {
+    model: mat4x4f,
+    prev_model: mat4x4f,
+    albedo_rough: vec4f,
+    emissive_metal: vec4f,
+    params: vec4f,
+};
+"#;
+
+const MESH_SHADER: &str = r#"
+@group(1) @binding(0) var<uniform> draw: Draw;
+
+struct VsOut {
+    @builtin(position) clip: vec4f,
+    @location(0) world: vec3f,
+    @location(1) normal: vec3f,
+    @location(2) cur: vec4f,
+    @location(3) prev: vec4f,
+};
+
+@vertex
+fn vs_mesh(@location(0) position: vec3f, @location(1) normal: vec3f) -> VsOut {
+    var out: VsOut;
+    let world = draw.model * vec4f(position, 1.0);
+    out.world = world.xyz;
+    out.normal = normalize((draw.model * vec4f(normal, 0.0)).xyz);
+    out.clip = frame.view_proj * world;
+    out.cur = out.clip;
+    out.prev = frame.prev_view_proj * (draw.prev_model * vec4f(position, 1.0));
+    return out;
+}
+
+struct GOut {
+    @location(0) color: vec4f,
+    @location(1) norm_rough: vec4f,
+    @location(2) velocity: vec2f,
+};
+
+fn d_ggx(n_h: f32, a: f32) -> f32 {
+    let a2 = a * a;
+    let d = n_h * n_h * (a2 - 1.0) + 1.0;
+    return a2 / (PI * d * d);
+}
+
+fn v_smith(n_v: f32, n_l: f32, a: f32) -> f32 {
+    let k = a * 0.5;
+    return 0.25 / ((n_v * (1.0 - k) + k) * (n_l * (1.0 - k) + k));
+}
+
+fn fresnel(f0: vec3f, v_h: f32) -> vec3f {
+    return f0 + (vec3f(1.0) - f0) * pow(1.0 - v_h, 5.0);
+}
+
+@fragment
+fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
+    var n = normalize(in.normal);
+    if (!front) { n = -n; }
+    let v = normalize(frame.cam_pos.xyz - in.world);
+    let albedo = draw.albedo_rough.rgb;
+    let rough = clamp(draw.albedo_rough.w, 0.03, 1.0);
+    let a = rough * rough;
+    let metal = draw.emissive_metal.w;
+    let f0 = mix(vec3f(0.04), albedo, metal);
+    let n_v = max(dot(n, v), 1e-4);
+    let cc = draw.params.x;
+
+    // Every spot light through its shadow map and gobo.
+    var color = vec3f(0.0);
+    for (var i = 0u; i < light_count(); i++) {
+        let l = normalize(lights[i].pos.xyz - in.world);
+        let n_l = max(dot(n, l), 0.0);
+        if (n_l <= 0.0) { continue; }
+        let radiance = spot_radiance(i, in.world, n, 12);
+        if (dot(radiance, vec3f(1.0)) <= 0.0) { continue; }
+        let h = normalize(l + v);
+        let n_h = max(dot(n, h), 0.0);
+        let f = fresnel(f0, max(dot(v, h), 0.0));
+        let spec = f * d_ggx(n_h, a) * v_smith(n_v, n_l, a);
+        let diffuse = (vec3f(1.0) - f) * (1.0 - metal) * albedo / PI;
+        var lit = (diffuse + spec) * radiance * n_l;
+        // Clear coat: a second, sharp lobe over the base.
+        if (cc > 0.0) {
+            let fc = 0.04 + 0.96 * pow(1.0 - max(dot(v, h), 0.0), 5.0);
+            lit = lit * (1.0 - cc * fc) + vec3f(cc * fc * d_ggx(n_h, 0.02) * v_smith(n_v, n_l, 0.02)) * radiance * n_l;
+        }
+        color += lit;
+    }
+
+    // Image-based light: prefiltered radiance (split sum) and irradiance.
+    let r = reflect(-v, n);
+    let occlusion = mix(0.35, 1.0, smoothstep(0.0, 0.6, in.world.y + 0.05));
+    let spec_env = env_brdf(f0, rough, n_v);
+    color += (vec3f(1.0) - spec_env) * (1.0 - metal) * albedo * env_diffuse(n) * occlusion;
+    var reflection = env_specular(r, rough) * spec_env;
+    if (cc > 0.0) {
+        let fc = env_brdf(vec3f(0.04), 0.03, n_v);
+        reflection = reflection * (1.0 - cc * fc) + env_specular(r, 0.03) * cc * fc;
+    }
+    color += reflection * occlusion;
+    color += draw.emissive_metal.rgb;
+
+    var out: GOut;
+    out.color = vec4f(color, 1.0);
+    out.norm_rough = vec4f(n, rough);
+    let cur = in.cur.xy / in.cur.w;
+    let prev = in.prev.xy / in.prev.w;
+    out.velocity = (cur - prev) * vec2f(0.5, -0.5);
+    return out;
+}
+"#;
+
+const SHADOW_SHADER: &str = r#"
+@group(0) @binding(0) var<uniform> light_view_proj: mat4x4f;
+@group(1) @binding(0) var<uniform> draw: Draw;
+
+@vertex
+fn vs_shadow(@location(0) position: vec3f, @location(1) normal: vec3f) -> @builtin(position) vec4f {
+    return light_view_proj * (draw.model * vec4f(position, 1.0));
+}
+"#;
+
+const PARTICLE_SHADER: &str = r#"
+@group(1) @binding(0) var<storage, read> particles: array<Particle>;
+
+// pos_size: world position, radius (m). color: rgb, w > 0 = dust lit by the
+// spots (rgb is its albedo), w <= 0 = emissive (rgb is radiance).
+struct Particle { pos_size: vec4f, color: vec4f };
+
+struct VsOut {
+    @builtin(position) clip: vec4f,
+    @location(0) uv: vec2f,
+    @location(1) color: vec3f,
+};
+
+@vertex
+fn vs_particle(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> VsOut {
+    let p = particles[i];
+    let corner = array(vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0), vec2f(1.0, 1.0))[v];
+    let right = vec3f(frame.view[0][0], frame.view[1][0], frame.view[2][0]);
+    let up = vec3f(frame.view[0][1], frame.view[1][1], frame.view[2][1]);
+    // Never smaller than ~1.5 pixels: sub-pixel grains alias into sparkle.
+    let dist = length(p.pos_size.xyz - frame.cam_pos.xyz);
+    let pixel = dist * 2.0 / (frame.proj[1][1] * frame.cam_params.z);
+    let radius = max(p.pos_size.w, pixel * 1.5);
+    let fade = p.pos_size.w / radius;
+    let world = p.pos_size.xyz + (right * corner.x + up * corner.y) * radius;
+    var out: VsOut;
+    out.clip = frame.view_proj * vec4f(world, 1.0);
+    out.uv = corner;
+    var color = p.color.rgb;
+    if (p.color.w > 0.0) {
+        // Forward-scattering dust: lit where the beams and shadows allow.
+        let v = normalize(frame.cam_pos.xyz - p.pos_size.xyz);
+        var lit = vec3f(0.0);
+        for (var k = 0u; k < light_count(); k++) {
+            let l = normalize(lights[k].pos.xyz - p.pos_size.xyz);
+            let phase = henyey_greenstein(dot(-l, -v), 0.55);
+            lit += spot_radiance(k, p.pos_size.xyz, l, 1) * phase;
+        }
+        color = p.color.rgb * lit * 1.6;
+    }
+    out.color = color * fade * fade;
+    return out;
+}
+
+struct POut {
+    @location(0) color: vec4f,
+    @location(1) norm_rough: vec4f,
+    @location(2) velocity: vec2f,
+};
+
+@fragment
+fn fs_particle(in: VsOut) -> POut {
+    let r2 = dot(in.uv, in.uv);
+    if (r2 > 1.0) { discard; }
+    let falloff = exp(-r2 * 3.5);
+    var out: POut;
+    out.color = vec4f(in.color * falloff, 0.0);
+    out.norm_rough = vec4f(0.0);
+    out.velocity = vec2f(0.0);
+    return out;
+}
+"#;
+
+/// Particle record: world position + radius, colour + mode (see shader).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct Particle {
+    pub(crate) pos_size: [f32; 4],
+    pub(crate) color: [f32; 4],
+}
+
+/// The bind group 0 every lit pass uses (see `LIGHT_FNS`): frame uniforms,
+/// the shadow array and its comparison sampler, the lights, the
+/// environment's radiance and irradiance and their sampler.
+pub(crate) fn lit_frame_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let visibility = wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE;
+    let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility, ty, count: None };
+    let float = |view_dimension| wgpu::BindingType::Texture {
+        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+        view_dimension,
+        multisampled: false,
+    };
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("Forge Lit Frame Layout"),
+        entries: &[
+            uniform_layout_entry(0, visibility),
+            entry(
+                1,
+                wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Depth,
+                    view_dimension: wgpu::TextureViewDimension::D2Array,
+                    multisampled: false,
+                },
+            ),
+            entry(2, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison)),
+            entry(
+                3,
+                wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+            ),
+            entry(4, float(wgpu::TextureViewDimension::D2)),
+            entry(5, float(wgpu::TextureViewDimension::D2)),
+            entry(6, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
+        ],
+    })
+}
+
+pub(crate) struct GeometryPasses {
+    mesh: wgpu::RenderPipeline,
+    shadow: wgpu::RenderPipeline,
+    particles: wgpu::RenderPipeline,
+    draw_layout: wgpu::BindGroupLayout,
+    particle_layout: wgpu::BindGroupLayout,
+    shadow_frame_layout: wgpu::BindGroupLayout,
+}
+
+impl GeometryPasses {
+    pub(crate) fn new(device: &wgpu::Device, frame_layout: &wgpu::BindGroupLayout) -> Self {
+        let draw_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Forge Draw Layout"),
+            entries: &[uniform_layout_entry(0, wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT)],
+        });
+        let particle_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Forge Particle Layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let shadow_frame_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Forge Shadow Frame Layout"),
+            entries: &[uniform_layout_entry(0, wgpu::ShaderStages::VERTEX)],
+        });
+        let module = |label: &str, body: &str| {
+            // The shadow pass binds only the light's matrix at group 0.
+            let prelude = if body.contains("vs_shadow") { String::new() } else { format!("{FRAME_PRELUDE}{LIGHT_FNS}") };
+            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(label),
+                source: wgpu::ShaderSource::Wgsl(format!("{prelude}{DRAW_STRUCT}{body}").into()),
+            })
+        };
+        let gbuffer_targets = |blend: Option<wgpu::BlendState>, all: bool| {
+            let mask = if all { wgpu::ColorWrites::ALL } else { wgpu::ColorWrites::empty() };
+            [
+                Some(wgpu::ColorTargetState { format: HDR_FORMAT, blend, write_mask: wgpu::ColorWrites::ALL }),
+                Some(wgpu::ColorTargetState { format: NORMAL_FORMAT, blend: None, write_mask: mask }),
+                Some(wgpu::ColorTargetState { format: VELOCITY_FORMAT, blend: None, write_mask: mask }),
+            ]
+        };
+        let depth = |write: bool, compare| {
+            Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(write),
+                depth_compare: Some(compare),
+                stencil: Default::default(),
+                bias: Default::default(),
+            })
+        };
+
+        let mesh_module = module("Forge Mesh", MESH_SHADER);
+        let mesh_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[Some(frame_layout), Some(&draw_layout)],
+            immediate_size: 0,
+        });
+        let opaque = gbuffer_targets(None, true);
+        let mesh = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Forge Mesh"),
+            layout: Some(&mesh_layout),
+            vertex: wgpu::VertexState {
+                module: &mesh_module,
+                entry_point: Some("vs_mesh"),
+                compilation_options: Default::default(),
+                buffers: &[Some(VERTEX_LAYOUT)],
+            },
+            primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
+            depth_stencil: depth(true, wgpu::CompareFunction::Less),
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &mesh_module,
+                entry_point: Some("fs_mesh"),
+                compilation_options: Default::default(),
+                targets: &opaque,
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        let shadow_module = module("Forge Shadow", SHADOW_SHADER);
+        let shadow_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[Some(&shadow_frame_layout), Some(&draw_layout)],
+            immediate_size: 0,
+        });
+        let shadow = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Forge Shadow"),
+            layout: Some(&shadow_layout),
+            vertex: wgpu::VertexState {
+                module: &shadow_module,
+                entry_point: Some("vs_shadow"),
+                compilation_options: Default::default(),
+                buffers: &[Some(VERTEX_LAYOUT)],
+            },
+            primitive: Default::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: Default::default(),
+                bias: wgpu::DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 },
+            }),
+            multisample: Default::default(),
+            fragment: None,
+            multiview_mask: None,
+            cache: None,
+        });
+
+        let particle_module = module("Forge Particles", PARTICLE_SHADER);
+        let particle_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[Some(frame_layout), Some(&particle_layout)],
+            immediate_size: 0,
+        });
+        let additive = wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent::OVER,
+        };
+        let particle_targets = gbuffer_targets(Some(additive), false);
+        let particles = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Forge Particles"),
+            layout: Some(&particle_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &particle_module,
+                entry_point: Some("vs_particle"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() },
+            depth_stencil: depth(false, wgpu::CompareFunction::LessEqual),
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &particle_module,
+                entry_point: Some("fs_particle"),
+                compilation_options: Default::default(),
+                targets: &particle_targets,
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        Self { mesh, shadow, particles, draw_layout, particle_layout, shadow_frame_layout }
+    }
+
+    pub(crate) fn draw_bind_group(&self, device: &wgpu::Device, draw: &MeshDraw) -> wgpu::BindGroup {
+        use wgpu::util::DeviceExt;
+        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Forge Draw Uniforms"),
+            contents: bytemuck::bytes_of(&DrawUniforms::new(draw)),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &self.draw_layout,
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() }],
+        })
+    }
+
+    /// Group 0 of a shadow pass: the light's view-projection uniform.
+    pub(crate) fn shadow_frame_group(&self, device: &wgpu::Device, light_view_proj: &wgpu::Buffer) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &self.shadow_frame_layout,
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: light_view_proj.as_entire_binding() }],
+        })
+    }
+
+    pub(crate) fn particle_bind_group(&self, device: &wgpu::Device, particles: &wgpu::Buffer) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &self.particle_layout,
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: particles.as_entire_binding() }],
+        })
+    }
+
+    /// Depth of every shadow-casting mesh from one light, into its layer.
+    pub(crate) fn encode_shadows(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        shadow_view: &wgpu::TextureView,
+        frame_group: &wgpu::BindGroup,
+        draws: &[(&MeshDraw, wgpu::BindGroup)],
+    ) {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("Forge Light Shadow"),
+            color_attachments: &[],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: shadow_view,
+                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_pipeline(&self.shadow);
+        pass.set_bind_group(0, frame_group, &[]);
+        for (draw, group) in draws.iter().filter(|(draw, _)| draw.casts_shadow) {
+            pass.set_bind_group(1, group, &[]);
+            pass.set_vertex_buffer(0, draw.mesh.vertices.slice(..));
+            pass.set_index_buffer(draw.mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..draw.mesh.index_count, 0, 0..1);
+        }
+    }
+
+    /// Opaque meshes, then particles over them (depth-tested, additive).
+    pub(crate) fn encode_geometry(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        targets: &FrameTargets,
+        frame_group: &wgpu::BindGroup,
+        draws: &[(&MeshDraw, wgpu::BindGroup)],
+        particles: Option<(&wgpu::BindGroup, u32)>,
+    ) {
+        let mut pass = targets.begin_pass(encoder, true);
+        pass.set_bind_group(0, frame_group, &[]);
+        pass.set_pipeline(&self.mesh);
+        for (draw, group) in draws {
+            pass.set_bind_group(1, group, &[]);
+            pass.set_vertex_buffer(0, draw.mesh.vertices.slice(..));
+            pass.set_index_buffer(draw.mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..draw.mesh.index_count, 0, 0..1);
+        }
+        if let Some((group, count)) = particles {
+            pass.set_pipeline(&self.particles);
+            pass.set_bind_group(1, group, &[]);
+            pass.draw(0..4, 0..count);
+        }
+    }
+}

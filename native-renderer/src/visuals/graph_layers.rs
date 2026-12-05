@@ -44,6 +44,9 @@ pub(crate) enum NativeGraphLayerKind {
     VideoSynth,
     VjCrossfade,
     VjMix,
+    /// Ghost Forge: a JSON scene description rendered by the shared HDR
+    /// G-buffer, fog, IBL, beams and optics (ghost_forge/layer.rs).
+    Forge,
     Unsupported(String),
 }
 
@@ -84,6 +87,7 @@ impl NativeGraphLayerKind {
             "videosynth" | "video-synth" => Self::VideoSynth,
             "vj-crossfade" => Self::VjCrossfade,
             "vj-mix" => Self::VjMix,
+            "forge" | "ghost-forge" => Self::Forge,
             other => Self::Unsupported(other.to_string()),
         }
     }
@@ -124,6 +128,7 @@ impl NativeGraphLayerKind {
             Self::VideoSynth => "videosynth",
             Self::VjCrossfade => "vj-crossfade",
             Self::VjMix => "vj-mix",
+            Self::Forge => "forge",
             Self::Unsupported(label) => label.as_str(),
         }
     }
@@ -180,6 +185,7 @@ impl NativeGraphLayerKind {
                 | Self::VideoSynth
                 | Self::VjCrossfade
                 | Self::VjMix
+                | Self::Forge
         )
     }
 }
@@ -658,6 +664,11 @@ impl App {
                 | NativeGraphLayerKind::VideoSynth
                 | NativeGraphLayerKind::VjCrossfade
                 | NativeGraphLayerKind::VjMix => unreachable!(),
+                // Forge runs its own wgpu passes straight into the slot.
+                NativeGraphLayerKind::Forge => {
+                    self.render_forge_layer(&graph_layer);
+                    continue;
+                }
                 NativeGraphLayerKind::Unsupported(_) => continue,
             };
             match result {
@@ -1709,6 +1720,7 @@ impl App {
         self.scheduled_transition_tokens.remove(layer_id);
         self.transition_clocks.remove(layer_id);
         let removed = self.native_graph_layers.remove(layer_id);
+        self.forge_layers.remove(layer_id);
         self.native_graph_workload.remove(layer_id);
         self.native_plugin_liquid_states.remove(layer_id);
         self.native_plugin_templates_initialized.remove(layer_id);
@@ -1815,6 +1827,7 @@ mod tests {
                 target: NativeComputeGraphRenderTarget::SourceFrame { source_id: format!("out{output}"), slot: output, seq: 0 },
                 blend: NativeComputeGraphRenderBlend::Replace, vertex_count: 3, instance_count: 1,
                 indirect_buffer_id: None, indirect_offset: 0, clear_color: [0.0; 4],
+                index_buffer: None,
                 primitive_topology: NativeComputeGraphPrimitiveTopology::TriangleList,
                 depth_enabled: false, depth_write: false, depth_compare: NativeComputeGraphDepthCompare::Always,
                 depth_load: false,
