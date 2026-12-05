@@ -22,9 +22,18 @@ function procState(fs, pid) {
   }
 }
 
+/** Gone, or a zombie with no thread left. A thread-group leader that has
+ *  exited reads 'Z' while its other threads still run (seen on Linux CI: 'Z'
+ *  at once after SIGTERM, and the core still running 20 s later). */
 function gone(fs, pid) {
   const state = procState(fs, pid);
-  return state === null || state === 'Z' || state === 'X';
+  if (state === null) return true;
+  if (state !== 'Z' && state !== 'X') return false;
+  try {
+    return !fs.readdirSync(`/proc/${pid}/task`).some((tid) => !['Z', 'X', null].includes(procState(fs, `${pid}/task/${tid}`)));
+  } catch {
+    return true;
+  }
 }
 
 function sleepSync(ms) {

@@ -109,6 +109,7 @@ const LEGACY_USER_DATA_DIR = path.join(app.getPath('appData'), 'ghost-arcade');
 // first-run prompts before its first frame.
 const { createShowStartup } = require('./show-startup.cjs');
 const { createQuitGuard } = require('./quit-guard.cjs');
+const { startQuitWatchdog } = require('./quit-watchdog.cjs');
 const showStartup = createShowStartup({ app });
 ipcMain.on('show_startup_session', (event) => {
   // Show mode as this launch runs it (fixed at launch, off once left), so a
@@ -12750,6 +12751,9 @@ function cleanupAndQuit() {
   // Schedule first so a stuck native addon/socket teardown cannot keep the
   // single-instance lock alive in Task Manager.
   scheduleHardExit(750);
+  // On Linux the exit itself has been seen to stall with the event loop no
+  // longer running timers; this one runs on its own thread (quit-watchdog.cjs).
+  runCleanupStep('startQuitWatchdog', () => startQuitWatchdog({ ms: 5000, pids: [nativeRendererBroker.child?.pid] }));
 
   runCleanupStep('stopVideoConverter', () => {
     if (!activeVideoConverterJob) return;
