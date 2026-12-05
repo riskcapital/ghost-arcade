@@ -70,6 +70,11 @@ function createSketchPages({ maxPerOwner = MAX_PAGES_PER_OWNER, maxBytes = MAX_P
       headers: {
         'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': 'no-store',
+        // The dev server sends the editor cross-origin isolated (COEP
+        // credentialless, for SharedArrayBuffer); a frame inside it has to
+        // say it fits, or Chromium blocks it. Harmless without isolation.
+        'Cross-Origin-Embedder-Policy': 'credentialless',
+        'Cross-Origin-Resource-Policy': 'cross-origin',
       },
     });
   }
