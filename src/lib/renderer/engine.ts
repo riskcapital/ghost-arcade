@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { withGroupsApart } from './groupsApart';
 import type { Layer, WarpCorners, BlendMode, MeshWarpGrid, Effect, ColorContent, MaskConfig, LayerShapeType, Point2D, ContentFitMode, EdgeEffect, GroupConfig, TransitionStyle } from '../types';
 import { GpuEffectRunner, isGpuEffect } from './gpuEffectRunner';
 import { evaluateMeshByRows, layerRenderMeshGrid, meshDomainToLayerUv, meshGridHasTangents, meshHasRest } from '../utils/meshWarp';
@@ -1644,6 +1645,8 @@ export class RenderEngine {
    */
   private buildRenderPlan(layers: Layer[]): RenderUnit[] {
     const units: RenderUnit[] = [];
+    // A group that has come apart (a Timeline value) is drawn as its pieces alone.
+    layers = withGroupsApart(layers);
 
     for (const layer of layers) {
       // Skip children — they're handled by their parent group

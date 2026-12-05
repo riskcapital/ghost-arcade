@@ -16,57 +16,98 @@
 import type { Layer } from '../types';
 
 export interface PieceChange {
+  /** Pieces (not groups) added and deleted. */
   added: string[];
   removed: string[];
   /** Pieces whose group changed (moved into, out of or between groups). */
   regrouped: string[];
+  /** A group was made or removed. */
+  groups?: boolean;
 }
 
 type PieceLike = Pick<Layer, 'id' | 'name'> & { type?: string; parentGroupId?: string | null };
 
 /** What changed among the project's pieces (names; empty lists when nothing did). */
+export type { PieceLike };
+
 export function diffPieces(before: readonly PieceLike[], after: readonly PieceLike[]): PieceChange {
   const was = new Map(before.map((l) => [l.id, l]));
   const now = new Map(after.map((l) => [l.id, l]));
   const added: string[] = [];
   const removed: string[] = [];
   const regrouped: string[] = [];
+  let groups = false;
+  const isGroup = (l: PieceLike) => String(l.type) === 'group';
   for (const l of after) {
     const old = was.get(l.id);
-    if (!old) added.push(nameOf(l));
-    else if ((old.parentGroupId ?? null) !== (l.parentGroupId ?? null)) regrouped.push(nameOf(l));
+    if (!old) { if (isGroup(l)) groups = true; else added.push(nameOf(l)); }
+    else if (!isGroup(l) && (old.parentGroupId ?? null) !== (l.parentGroupId ?? null)) regrouped.push(nameOf(l));
   }
-  for (const l of before) if (!now.has(l.id)) removed.push(nameOf(l));
-  return { added, removed, regrouped };
+  for (const l of before) if (!now.has(l.id)) { if (isGroup(l)) groups = true; else removed.push(nameOf(l)); }
+  return groups ? { added, removed, regrouped, groups } : { added, removed, regrouped };
 }
 
 export function isEmptyChange(c: PieceChange): boolean {
-  return !c.added.length && !c.removed.length && !c.regrouped.length;
+  return !c.added.length && !c.removed.length && !c.regrouped.length && !c.groups;
+}
+
+/** Only the grouping changed: no piece was added or deleted. */
+export function isRegroupOnly(c: PieceChange): boolean {
+  return !c.added.length && !c.removed.length && (c.regrouped.length > 0 || !!c.groups);
 }
 
 function nameOf(l: PieceLike): string {
   return (l.name ?? '').trim() || (l.type === 'group' ? 'a group' : 'a piece');
 }
 
-const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-
-function listed(verb: string, names: readonly string[], one: string, many: string): string {
-  return names.length === 1 ? `${verb} “${names[0]}”` : `${verb} ${count(names.length, one, many)}`;
+/** A project edit as the Live key bar shows it: each part is its own text (and translates on its own). */
+export interface ProjectEditNote {
+  /** A named operation (Auto map), or null. */
+  what: string | null;
+  /** "Added “Cube · Front”", "Deleted 2 pieces"… */
+  parts: string[];
 }
 
-export const PROJECT_EDIT_TAIL = 'Not keyed: it is in the whole show.';
+/** The words of a project edit (each translates on its own: `{0}` is a name or a count). */
+export const PROJECT_EDIT_TEXT = {
+  head: 'Project edit:',
+  tail: 'Not keyed: it is in the whole show.',
+  addedOne: 'Added “{0}”',
+  addedMany: 'Added {0} pieces',
+  deletedOne: 'Deleted “{0}”',
+  deletedMany: 'Deleted {0} pieces',
+  regroupedOne: 'Regrouped “{0}”',
+  regroupedMany: 'Regrouped {0} pieces',
+  autoMap: 'Auto map',
+} as const;
 
-/** The bar's words for a project edit; `what` names an operation (Auto map). */
-export function projectEditNotice(change: PieceChange, what?: string): string {
+export const PROJECT_EDIT_HEAD = PROJECT_EDIT_TEXT.head;
+export const PROJECT_EDIT_TAIL = PROJECT_EDIT_TEXT.tail;
+
+const fill = (text: string, value: string | number) => text.replace('{0}', String(value));
+const part = (names: readonly string[], one: string, many: string) => (names.length === 1 ? fill(one, names[0]) : fill(many, names.length));
+const addedPart = (names: readonly string[]) => part(names, PROJECT_EDIT_TEXT.addedOne, PROJECT_EDIT_TEXT.addedMany);
+const deletedPart = (names: readonly string[]) => part(names, PROJECT_EDIT_TEXT.deletedOne, PROJECT_EDIT_TEXT.deletedMany);
+const regroupedPart = (names: readonly string[]) => part(names, PROJECT_EDIT_TEXT.regroupedOne, PROJECT_EDIT_TEXT.regroupedMany);
+
+/** The bar's parts for a project edit; `what` names an operation (Auto map). */
+export function projectEditNote(change: PieceChange, what?: string): ProjectEditNote {
   const parts: string[] = [];
-  if (change.added.length) parts.push(listed('added', change.added, 'piece', 'pieces'));
-  if (change.removed.length) parts.push(listed('deleted', change.removed, 'piece', 'pieces'));
-  // Pieces a delete or add took into or out of a group are part of that edit.
-  if (change.regrouped.length && !parts.length) parts.push(listed('regrouped', change.regrouped, 'piece', 'pieces'));
-  const body = parts.join(', ');
-  const head = what ? `${what}${body ? ` (${body})` : ''}` : body.charAt(0).toUpperCase() + body.slice(1);
-  return `Project edit: ${head}. ${PROJECT_EDIT_TAIL}`;
+  if (change.added.length) parts.push(addedPart(change.added));
+  if (change.removed.length) parts.push(deletedPart(change.removed));
+  // Pieces an add or a delete took into or out of a group are part of that edit.
+  if (change.regrouped.length && !parts.length) parts.push(regroupedPart(change.regrouped));
+  return { what: what ?? null, parts };
 }
+
+/** The note as one line of text (tests, logs). */
+export function projectEditText(note: ProjectEditNote): string {
+  const body = [note.what ? `${note.what}:` : null, note.parts.join(', ')].filter(Boolean).join(' ');
+  return `${PROJECT_EDIT_HEAD} ${body}. ${PROJECT_EDIT_TAIL}`;
+}
+
+/** Auto map's name in the bar. */
+export const AUTO_MAP_EDIT = PROJECT_EDIT_TEXT.autoMap;
 
 // ── Named operations ────────────────────────────────────────────────────────
 
@@ -102,7 +143,9 @@ export interface ProjectEditWatcherHost {
   /** An undo or redo is being put back, or an engine is writing. */
   notAPerson(): boolean;
   /** Say it in the Live key bar. */
-  notice(text: string): void;
+  notice(note: ProjectEditNote): void;
+  /** Only the grouping changed, from `before`: true when Live key holds it as a group arrangement (no notice then). */
+  regroup?(before: readonly PieceLike[]): boolean;
 }
 
 export interface ProjectEditWatcher {
@@ -120,7 +163,7 @@ export function createProjectEditWatcher(host: ProjectEditWatcherHost): ProjectE
     if (!pending) return;
     const { what, change } = pending;
     pending = null;
-    host.notice(projectEditNotice(change, what));
+    host.notice(projectEditNote(change, what));
   };
   namedEnd.add(flush);
 
@@ -141,7 +184,10 @@ export function createProjectEditWatcher(host: ProjectEditWatcherHost): ProjectE
         pending = p;
         return;
       }
-      host.notice(projectEditNotice(change));
+      if (isRegroupOnly(change) && host.regroup?.(before)) return;
+      // An empty group made or removed shows nothing: nothing to name.
+      if (!change.added.length && !change.removed.length && !change.regrouped.length) return;
+      host.notice(projectEditNote(change));
     },
     stop() {
       namedEnd.delete(flush);

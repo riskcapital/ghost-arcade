@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { _resetProjectEditsForTest, asProjectEdit, createProjectEditWatcher, diffPieces, projectEditNotice } from './projectEdits';
+import { _resetProjectEditsForTest, asProjectEdit, createProjectEditWatcher, diffPieces, projectEditNote, projectEditText, type PieceChange } from './projectEdits';
+
+const projectEditNotice = (c: PieceChange, what?: string) => projectEditText(projectEditNote(c, what));
 
 type P = { id: string; name: string; type?: string; parentGroupId?: string | null };
 const piece = (id: string, name = id, parentGroupId: string | null = null): P => ({ id, name, type: 'media', parentGroupId });
@@ -7,7 +9,7 @@ const piece = (id: string, name = id, parentGroupId: string | null = null): P =>
 function harness(opts: { on?: boolean; notAPerson?: boolean } = {}) {
   const state = { on: opts.on ?? true, notAPerson: opts.notAPerson ?? false };
   const notices: string[] = [];
-  const w = createProjectEditWatcher({ on: () => state.on, notAPerson: () => state.notAPerson, notice: (t) => notices.push(t) });
+  const w = createProjectEditWatcher({ on: () => state.on, notAPerson: () => state.notAPerson, notice: (n) => notices.push(projectEditText(n)) });
   return { w, notices, state };
 }
 
@@ -23,7 +25,7 @@ describe('project edits under Live key', () => {
     expect(projectEditNotice({ added: ['Cube · Front'], removed: [], regrouped: [] })).toBe('Project edit: Added “Cube · Front”. Not keyed: it is in the whole show.');
     expect(projectEditNotice({ added: [], removed: ['a', 'b'], regrouped: [] })).toBe('Project edit: Deleted 2 pieces. Not keyed: it is in the whole show.');
     expect(projectEditNotice({ added: [], removed: [], regrouped: ['a', 'b', 'c'] })).toBe('Project edit: Regrouped 3 pieces. Not keyed: it is in the whole show.');
-    expect(projectEditNotice({ added: ['x', 'y'], removed: ['a'], regrouped: [] }, 'Auto map')).toBe('Project edit: Auto map (added 2 pieces, deleted “a”). Not keyed: it is in the whole show.');
+    expect(projectEditNotice({ added: ['x', 'y'], removed: ['a'], regrouped: [] }, 'Auto map')).toBe('Project edit: Auto map: Added 2 pieces, Deleted “a”. Not keyed: it is in the whole show.');
   });
 
   it('says it when a person adds or deletes a piece while Live key is on', () => {
@@ -72,6 +74,6 @@ describe('project edits under Live key', () => {
       w.observe([piece('own'), piece('n1', 'Cube · Top'), piece('n2', 'Cube · Left')]);
       expect(notices).toEqual([]);
     });
-    expect(notices).toEqual(['Project edit: Auto map (added 2 pieces, deleted 2 pieces). Not keyed: it is in the whole show.']);
+    expect(notices).toEqual(['Project edit: Auto map: Added 2 pieces, Deleted 2 pieces. Not keyed: it is in the whole show.']);
   });
 });

@@ -16,7 +16,7 @@ import { primitiveParts } from './geometry';
 import { projectorCameraModel, projectorImageSize, projectToImage } from './projectorLens';
 import { projectionSimObjectMatrix, projectorContentCrop } from './projectorViewPayload';
 import type { ProjectionSimObject, ProjectionSimProjector, ProjectionSimScene } from './types';
-import { asProjectEdit } from '../timeline/projectEdits';
+import { asProjectEdit, AUTO_MAP_EDIT } from '../timeline/projectEdits';
 
 /** Layers made by auto-map carry this so a re-run replaces them. */
 export const AUTO_MAP_TAG = 'projection-sim-auto-map';
@@ -165,7 +165,7 @@ export function autoMapProjectionSim(
   options: { shaderFile?: string; minArea?: number; maxSurfaces?: number } = {},
 ): Promise<AutoMapResult> {
   // What it adds and deletes is one project edit, named so under Live key.
-  return asProjectEdit('Auto map', () => autoMapScene(scene, options));
+  return asProjectEdit(AUTO_MAP_EDIT, () => autoMapScene(scene, options));
 }
 
 async function autoMapScene(

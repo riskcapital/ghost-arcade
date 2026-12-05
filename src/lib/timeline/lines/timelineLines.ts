@@ -13,7 +13,11 @@
  *   and pieces that are off the stage; the sound rows are a registered scope.
  */
 import { get, writable } from 'svelte/store';
-import { heldEdits, heldTouches, holdContentEdit, holdParamEdit, installLiveEditHooks, liveEditOn, noteProjectEdit, resetLiveEdit, setLiveEditArmed, type HeldEdit, type RevertResult } from '../liveEdit';
+import { heldEdits, heldTouches, holdContentEdit, holdGroupsEdit, holdParamEdit, installLiveEditHooks, liveEditOn, noteProjectEdit, resetLiveEdit, setLiveEditArmed, type HeldEdit, type HeldGroupsEdit, type RevertResult } from '../liveEdit';
+import { planGroupArrangement, restoreGrouping } from '../groupArrangement';
+import { slotsFromPieces } from '../where/wherePick';
+import { stageSpots } from '../where/whereRuntime';
+import { getTransformAspect } from '../../keyframes/layerParamKeys';
 import { planDiscard, putBackParams } from '../liveEditRevert';
 import {
   onShowDocChange,
@@ -209,6 +213,8 @@ const projectEdits = createProjectEditWatcher({
   on: () => get(liveEditOn),
   notAPerson: () => isAutomation() || isRestoringHistory(),
   notice: noteProjectEdit,
+  // Regrouping with the playhead parked is a group arrangement from there (groupArrangement.ts).
+  regroup: (before) => !get(showTimeline).isPlaying && holdGroupsEdit(before as Layer[], get(showTimeline).currentTime),
 });
 let lastPlaying = false;
 let lastSongsKey = '';
@@ -450,6 +456,7 @@ export function installTimelineLines(): () => void {
       const layer = edit.piece ? layerOf(edit.piece.layerId) : null;
       if (layer) showTimeline.cutInLayerMediaFor(layer, edit.media, edit.t, edit.before);
     },
+    arrange: arrangeGroups,
     revert: discardEdits,
     setArmed: (on) => {
       if (on) {
@@ -461,9 +468,14 @@ export function installTimelineLines(): () => void {
     },
   });
   const offLive = lineRecordState.subscribe((r) => setLiveEditArmed(r.armed && r.followEdits));
+  // Live key on: the pieces as they are now are what a project edit is told from.
+  const offProjectEdits = liveEditOn.subscribe((on) => {
+    projectEdits.observe(on ? ((get(project) as { layers?: Layer[] } | null)?.layers ?? []) : []);
+  });
   const offHeld = heldEdits.subscribe(() => { if (!get(showTimeline).isPlaying) retick(); });
   return () => {
     offLive();
+    offProjectEdits();
     offHeld();
     unsub();
     offDoc();
@@ -479,6 +491,60 @@ function layerOf(id: string): Layer | null {
   return ((get(project) as { layers?: Layer[] } | null)?.layers ?? []).find((l) => l.id === id) ?? null;
 }
 
+/** The project's layers with the groups a held regroup changed put back. Written as a restore: no one's edit. */
+function putGroupsBack(edit: HeldGroupsEdit): void {
+  beginHistoryRestore();
+  try {
+    project.update((p) => {
+      const layers = restoreGrouping(p.layers, edit.before as Layer[]);
+      return layers === p.layers ? p : { ...p, layers };
+    });
+  } finally {
+    endHistoryRestore();
+  }
+}
+
+function freeGroupName(name: string, used: ReadonlySet<string>): string {
+  if (!used.has(name)) return name;
+  let n = 2;
+  while (used.has(`${name} ${n}`)) n++;
+  return `${name} ${n}`;
+}
+
+/**
+ * Update for a held regroup: the project's groups go back as they were,
+ * the groups it took apart come apart at the playhead it was made at (a
+ * `group:apart` key; before it the line keeps them together), and the
+ * groups it made become Timeline group rows with a block from there to the
+ * end of the show (10 s on an empty Timeline). Returns the ids of the
+ * groups it made that are gone from the project again.
+ */
+function arrangeGroups(edit: HeldGroupsEdit): string[] {
+  const plan = planGroupArrangement(edit.before as Layer[], (get(project) as Project).layers);
+  putGroupsBack(edit);
+  for (const id of plan.apart) keyAtPlayhead({ scope: 'layer', id }, 'group:apart', true, edit.t, false);
+  const p = get(project) as Project;
+  const layers = p.layers;
+  const spots = stageSpots(layers, p.wledControllers ?? [], getTransformAspect()).filter((x) => x.kind === 'piece');
+  const used = new Set((get(showTimeline).whereOrders ?? []).map((o) => o.name));
+  for (const g of plan.formed) {
+    const slots = slotsFromPieces(g.memberIds, spots, false);
+    const host = slots.length ? layers.find((l) => l.id === slots[0][0]) : null;
+    if (!host) continue;
+    const name = freeGroupName(g.name, used);
+    used.add(name);
+    const orderId = generateUUID();
+    showTimeline.setWhereOrders([...(get(showTimeline).whereOrders ?? []), { id: orderId, name, order: 'left-right', slots }]);
+    if (!get(showTimeline).layerTracks.some((t) => t.layerId === host.id && !t.subRow)) showTimeline.addLayerTrack(host);
+    const row = showTimeline.addGroupRow(host.id, name, { orderId, unified: g.unified });
+    if (!row || !g.media) continue;
+    const dur = get(showTimeline).duration;
+    showTimeline.recordLayerBlock(row, g.media, edit.t, dur - edit.t >= 1 ? dur : edit.t + 10);
+  }
+  const still = new Set(layers.map((l) => l.id));
+  return plan.formed.map((g) => g.id).filter((id) => !still.has(id));
+}
+
 /**
  * Live edit's Discard: each held change's own setting or content goes back
  * to what it was before (liveEditRevert.ts), as one undo step, and nothing
@@ -489,6 +555,8 @@ function discardEdits(edits: readonly HeldEdit[]): RevertResult {
   const before = get(project) as Project;
   const plan = planDiscard(before, edits);
   if (!plan.ok) return { ok: false, reason: cantDiscard(plan.edit) };
+  // The project's groups first: a regroup is put back whole.
+  for (const e of edits) if (e.kind === 'groups') putGroupsBack(e);
   beginHistoryRestore();
   try {
     // The content first, then the settings on it (a setting held before a
@@ -507,13 +575,13 @@ function discardEdits(edits: readonly HeldEdit[]): RevertResult {
 }
 
 function cantDiscardKept(edit: HeldEdit): string {
-  if (edit.kind === 'content') return "The rest was put back. Discard can't put back what one piece showed: it is gone. Press Update to keep it, or Stop.";
+  if (edit.kind !== 'param') return "The rest was put back. Discard can't put back what one piece showed: it is gone. Press Update to keep it, or Stop.";
   const label = describeLineParam(edit.target, edit.key)?.label ?? 'a setting whose piece is gone';
   return `The rest was put back. Discard can't put back ${label}: Undo it, or press Update to keep it.`;
 }
 
 function cantDiscard(edit: HeldEdit): string {
-  if (edit.kind === 'content') return "Discard can't put back what that piece showed: it is gone. Press Update to keep the change, or Stop.";
+  if (edit.kind !== 'param') return "Discard can't put back what that piece showed: it is gone. Press Update to keep the change, or Stop.";
   const label = describeLineParam(edit.target, edit.key)?.label ?? 'a setting whose piece is gone';
   return `Discard can't put back ${label}. Undo it, or press Update to keep it.`;
 }

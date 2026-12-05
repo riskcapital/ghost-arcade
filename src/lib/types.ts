@@ -913,6 +913,9 @@ export interface GroupConfig {
   overrideStyles: boolean;
   /** Shader applied across (unified) or to each child (individual). */
   shaderSource: MediaSource | null;
+  /** The group has come apart (a Timeline value, `group:apart`): its pieces
+   *  play on their own content and the group's content shows nowhere. */
+  apart?: boolean;
 }
 
 export interface ISFInputDef {
