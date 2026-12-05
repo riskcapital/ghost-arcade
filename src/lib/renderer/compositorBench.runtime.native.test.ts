@@ -742,6 +742,22 @@ async function readView(rpc: ReturnType<typeof core>, view: string): Promise<any
   return snapshot(rpc, 'output_shared_texture_snapshot', { include_pixels: true, capture_source: view });
 }
 
+/** A view read until two reads in a row agree. The render clock is fixed,
+ *  so a settled view reads back the same every time; on a software adapter
+ *  a Screen set up a moment ago can still be drawing its first full-detail
+ *  frame when the first read lands (seen on lavapipe: a legacy Screen read
+ *  without its finished slice once in four runs). */
+async function readSettledView(rpc: ReturnType<typeof core>, view: string): Promise<any> {
+  let previous = await readView(rpc, view);
+  for (let attempt = 0; attempt < 8 * rpcDeadlineScale; attempt++) {
+    await sleep(400);
+    const next = await readView(rpc, view);
+    if (!previous?.rgba_b64 || next?.rgba_b64 === previous.rgba_b64) return next;
+    previous = next;
+  }
+  return previous;
+}
+
 async function renderViews(env: Env, scene: ViewScene, width: number, height: number, timed: boolean): Promise<ViewRun> {
   const rpc = core({ ...env, ...(timed ? { GA_CORE_PASS_TIMING: '1', GA_CORE_MAX_FRAMES_IN_FLIGHT: '1' } : {}) });
   try {
@@ -756,8 +772,13 @@ async function renderViews(env: Env, scene: ViewScene, width: number, height: nu
     await rpc.send('submit_commands', { commands: [{ type: 'present' }] });
     await sleep(600);
     const views = new Map<string, Run>();
+    // Each view's raster plan as it stood right after its read: the core
+    // forgets a view's plan a few frames after the view was last drawn.
+    const planAtRead: Record<string, Run['raster']> = {};
     for (const view of scene.views) {
-      const frame = await readView(rpc, view);
+      const frame = await readSettledView(rpc, view);
+      const plan = (await rpc.send('stats'))?.compositor_raster?.views?.[view];
+      if (plan) planAtRead[view] = plan;
       if (!frame?.rgba_b64) throw new Error(`${scene.name}: no pixels for ${view}`);
       views.set(view, { pixels: Buffer.from(frame.rgba_b64, 'base64'), width: Number(frame.width), height: Number(frame.height),
         bgra: String(frame.format ?? 'bgra').toLowerCase().startsWith('bgra'), gpuMs: null, gpuP10: null, cpuMs: null, cpuP10: null, passes: '',
@@ -784,7 +805,7 @@ async function renderViews(env: Env, scene: ViewScene, width: number, height: nu
       cpuMs = cpuSamples.length ? cpuSamples[Math.floor(cpuSamples.length / 2)] : null;
     }
     const stats = (await rpc.send('stats'))?.compositor_raster ?? null;
-    const raster: Record<string, Run['raster']> = {};
+    const raster: Record<string, Run['raster']> = { ...planAtRead };
     if (stats) {
       raster.program = stats;
       for (const [key, value] of Object.entries(stats.views ?? {})) raster[key] = value as Run['raster'];
