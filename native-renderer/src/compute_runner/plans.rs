@@ -176,14 +176,43 @@ impl App {
                 spec.initial_bytes = Vec::new();
             }
         }
+        let mut radiance = crate::ghost_forge::radiance_cascades::RadianceJob::parse(params)?;
+        if let Some(job) = radiance.as_mut() {
+            for (index, id) in [job.emissive.clone(), job.occluders.clone(), job.surface.clone()].iter().enumerate() {
+                job.slots[index] = self.radiance_input_slot(id, &texture_specs);
+            }
+            job.slots[3] = render_plans.iter().find_map(|plan| match &plan.target {
+                NativeComputeGraphRenderTarget::SourceFrame { source_id, slot, .. } if *source_id == job.output => Some(*slot),
+                _ => None,
+            });
+        }
         Ok(NativeGraphFrameJob {
             textures: texture_specs,
             buffers: buffer_specs,
             pass_plans,
             render_plans,
             readback_buffer_ids: live_readbacks,
-            radiance: crate::ghost_forge::radiance_cascades::RadianceJob::parse(params)?,
+            radiance,
         })
+    }
+
+    /// The source-frame slot a radiance input names, or `None` for one of the
+    /// job's own graph textures.
+    fn radiance_input_slot(&mut self, id: &str, textures: &[NativeComputeGraphTextureSpec]) -> Option<usize> {
+        if textures.iter().any(|texture| texture.id == id) {
+            return None;
+        }
+        let layer_slot = |app: &Self, layer: &str, shader: bool| {
+            app.scene_layers.get(layer).and_then(|layer| if shader { layer.shader_frame_slot } else { layer.frame_slot })
+        };
+        let slot = if let Some(layer) = id.strip_prefix("shader-frame:") {
+            layer_slot(self, layer, true)
+        } else if let Some(layer) = id.strip_prefix("layer-frame:") {
+            layer_slot(self, layer, false)
+        } else {
+            self.source_frame_slots.get(id).copied()
+        };
+        Some(slot.unwrap_or_else(|| self.ensure_empty_source_frame_slot()))
     }
 
     pub(crate) fn register_compute_graph_source_frame_targets(

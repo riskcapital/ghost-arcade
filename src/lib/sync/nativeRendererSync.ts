@@ -85,6 +85,15 @@ import { project } from '$lib/stores/layers';
 import { mediaLibrary, type MediaItem } from '$lib/stores/media';
 import { keyframeTimeline } from '$lib/stores/keyframeTimeline';
 import { settings, outputFrozen, masterWarpIsActive } from '$lib/stores/settings';
+import { lightBounceJobFor, withRadiance } from '$lib/renderer/radianceNative';
+
+/** A Light Bounce carrier shows the lit surface itself: drawn normally, not
+ *  added onto what lies under it (Lines draw additively by default). */
+function lightBounceBlend(layer: Layer): Layer['blendMode'] {
+  const layers = get(project)?.layers ?? [];
+  if (!layers.some((l) => l.lightBounce?.enabled)) return layer.blendMode;
+  return lightBounceJobFor(layers, layer.id) ? 'normal' : layer.blendMode;
+}
 import { shaderRenderSize as shaderRenderSizeFor } from '$lib/outputs/stageRenderSize';
 import { vjClipLauncher } from '$lib/stores/vjClipLauncher';
 import { macros } from '$lib/stores/macros';
@@ -9057,7 +9066,12 @@ export class NativeRendererSync {
         })();
         queuedCommands.push({
           type: 'queue_compute_graph',
-          ...(graph.config as unknown as Record<string, unknown>),
+          ...(withRadiance(graph.config as unknown as Record<string, unknown>, {
+            sourceId: graphSource.id,
+            width,
+            height,
+            job: lightBounceJobFor(get(project)?.layers ?? [], layer.id),
+          }) as Record<string, unknown>),
         });
         let effectGraphConfig: Record<string, any> | null = null;
         if (route.effectPasses?.length && route.source.id !== graphSource.id) {
@@ -10569,7 +10583,7 @@ export class NativeRendererSync {
           layer_id: layer.id,
           z_index: index,
           vj_layer_index: vjLayerIndex,
-          blend_mode: layer.type === 'mask' ? 'hierarchy-mask' : canonicalBlendMode(layer.blendMode),
+          blend_mode: layer.type === 'mask' ? 'hierarchy-mask' : canonicalBlendMode(lightBounceBlend(layer)),
           opacity: layer.opacity,
           render_quality: nativeLayerRenderQuality(layer),
           deck_monitor_bank: layer._deckMonitorBank ?? null,
@@ -11289,7 +11303,7 @@ export class NativeRendererSync {
         z: index,
         vjIndex: vjLayerIndex,
         visible: effectiveVisible,
-        blend: layer.type === 'mask' ? 'hierarchy-mask' : canonicalBlendMode(layer.blendMode),
+        blend: layer.type === 'mask' ? 'hierarchy-mask' : canonicalBlendMode(lightBounceBlend(layer)),
         opacity: layer.opacity,
         renderQuality: nativeLayerRenderQuality(layer),
         geometrySig: geometrySignature(layer),
@@ -11391,14 +11405,14 @@ export class NativeRendererSync {
         // every field an upsert leaves out, so just the opacity goes. A show
         // with a picture travelling over eighty pieces sent each whole layer
         // (corners, shape and mask points) every frame.
-        commands.push({ type: 'upsert_layer', layer_id: layer.id, z_index: index, blend_mode: layer.type === 'mask' ? 'hierarchy-mask' : canonicalBlendMode(layer.blendMode), opacity: layer.opacity });
+        commands.push({ type: 'upsert_layer', layer_id: layer.id, z_index: index, blend_mode: layer.type === 'mask' ? 'hierarchy-mask' : canonicalBlendMode(lightBounceBlend(layer)), opacity: layer.opacity });
       } else if (layerChanged || prev.opacity !== snap.opacity) {
         commands.push({
           type: 'upsert_layer',
           layer_id: layer.id,
           z_index: index,
           vj_layer_index: vjLayerIndex,
-          blend_mode: layer.type === 'mask' ? 'hierarchy-mask' : canonicalBlendMode(layer.blendMode),
+          blend_mode: layer.type === 'mask' ? 'hierarchy-mask' : canonicalBlendMode(lightBounceBlend(layer)),
           opacity: layer.opacity,
           render_quality: nativeLayerRenderQuality(layer),
           deck_monitor_bank: layer._deckMonitorBank ?? null,

@@ -44,6 +44,8 @@ export interface NativeRendererRuntimeState {
   sourceFrameFormat: string;
   sourceFrameMipLevels: number;
   averageGpuMs: number | null;
+  /** Light Bounce's GPU ms (the core's radiance passes); null when none ran lately. */
+  radianceGpuMs: number | null;
   /** True output frame rate, from the core's presented-frame counter. */
   outputFps: number | null;
   readinessDetail: string;
@@ -117,6 +119,7 @@ export const initialNativeRendererRuntimeState: NativeRendererRuntimeState = {
   sourceFrameFormat: 'unknown',
   sourceFrameMipLevels: 1,
   averageGpuMs: null,
+  radianceGpuMs: null,
   outputFps: null,
   readinessDetail: 'native renderer is offline',
   blockers: [],
@@ -529,6 +532,7 @@ export function deriveNativeRendererRuntimeState(
     sourceFrameFormat: String(status?.source_frame_format ?? 'unknown'),
     sourceFrameMipLevels: Number(status?.source_frame_mip_levels ?? capabilities?.limits?.source_frame_mip_levels ?? 1),
     averageGpuMs: Number.isFinite(status?.avg_render_gpu_ms) ? Number(status?.avg_render_gpu_ms) : null,
+    radianceGpuMs: Number.isFinite(status?.radiance_gpu_ms) ? Number(status?.radiance_gpu_ms) : null,
     outputFps: null,   /* filled per poll by updateNativeRendererRuntimeFromStatus */
     readinessDetail,
     blockers: blockersForMode(mode, readiness, localBlockers),

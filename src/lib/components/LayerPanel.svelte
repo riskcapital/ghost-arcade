@@ -52,6 +52,7 @@
   import EffectPickerModal from './EffectPickerModal.svelte';
   import EffectChainPresets from './EffectChainPresets.svelte';
   import EdgeEffectsPanel from './EdgeEffectsPanel.svelte';
+  import LightBounceSection from './LightBounceSection.svelte';
   import LooksIcon from './LooksIcon.svelte';
   import StageFxChaseControls from './StageFxChaseControls.svelte';
   import { isLookTarget } from '../looks/edgeLooks';
@@ -3427,6 +3428,7 @@
         {#if (layer.type as string) !== 'group' && layer.type !== 'lines'}
           <EdgeEffectsPanel />
         {/if}
+        <LightBounceSection />
 
         </div>
         {/if}
