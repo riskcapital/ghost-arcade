@@ -47,6 +47,22 @@ import {
 import { DEFAULT_BEAT_SCRAMBLE, sanitizeBeatScramble, type BeatScrambleSettings } from './beatScramble';
 import { scrambleNow } from './scrambleDecks';
 import {
+  LIVE_LOOPER_PROTOCOL,
+  applyLooperParam,
+  commandForPress,
+  looperCan,
+  looperState,
+  looperStateLevel,
+  mergeLooperPart,
+  pairFor,
+  pairedLooper,
+  sanitizePairs,
+  type LiveLooper,
+  type LooperCommand,
+  type LooperPair,
+  type LooperState,
+} from './abletonLooper';
+import {
   colorHue,
   defaultScoreAction,
   isScoreTrackName,
@@ -121,7 +137,13 @@ export interface ScriptStatus {
   liveVersions?: string[];
 }
 
-export interface LiveDevice { name: string; params: { name: string; value: number }[] }
+export interface LiveDevice { name: string; params: { name: string; value: number }[]; /** Live's class name ("Looper", "OriginalSimpler"...), from script protocol 8. */ className?: string }
+
+/** What Live did with a Looper button press (`abletonBridge.looperCommand`). */
+export interface LooperCommandResult { ok: boolean; via: 'device' | 'state' | 'param' | null; error: string | null; needsUpdate?: boolean }
+
+/** A Live Looper changed state: which one, and to what (null when its State is unknown). */
+export interface LooperStateChange { path: string; looper: LiveLooper; state: LooperState | null; previous: LooperState | null; pairedTracks: number[] }
 
 export interface AbletonBridgeState {
   /** Start the listener with the project (saved). */
@@ -172,6 +194,10 @@ export interface AbletonBridgeState {
   cues: LiveCue[];
   /** Device lists by track index, fetched on request. */
   devices: Record<number, LiveDevice[]>;
+  /** Live's Looper devices (script protocol 8), while something wants them. */
+  loopers: LiveLooper[];
+  /** Ghost Arcade looper tracks paired with Live Loopers (saved). */
+  looperPairs: LooperPair[];
   /** Links that match nothing in the current set. */
   missing: string[];
   /** Last time each link fired (performance.now()), for the UI flash. */
@@ -214,6 +240,8 @@ const INITIAL: AbletonBridgeState = {
   tracks: [],
   cues: [],
   devices: {},
+  loopers: [],
+  looperPairs: [],
   missing: [],
   fired: {},
   clockBeat: 0,
@@ -415,6 +443,56 @@ function createAbletonBridge() {
 
   function send(message: LiveMessage) {
     void api()?.send(message);
+  }
+
+  // ── Live's Loopers (script protocol 8) ─────────────────────────────
+
+  /** Someone asked for the Loopers (a picker is open), apart from pairs and signals. */
+  let looperScanRequested = false;
+  /** What the script was last told: following the Loopers or not. */
+  let loopersFollowed = false;
+  const looperCommands = new Map<string, (result: LooperCommandResult) => void>();
+  const looperListeners = new Set<(change: LooperStateChange) => void>();
+
+  function loopersWanted(s: AbletonBridgeState): boolean {
+    return looperScanRequested || s.looperPairs.length > 0 || s.signals.some(l => l.source.kind === 'looper');
+  }
+
+  /** Tell the script to follow the Loopers, or stop, when that changed (or `force` on a new connection). */
+  function syncLoopers(force = false) {
+    const s = read();
+    if (!s.connected || s.protocol < LIVE_LOOPER_PROTOCOL) return;
+    const wanted = loopersWanted(s);
+    if (!force && wanted === loopersFollowed) return;
+    if (!wanted && !loopersFollowed) return;
+    loopersFollowed = wanted;
+    send({ t: 'scan_loopers', on: wanted });
+    if (!wanted) update(st => ({ ...st, loopers: [] }));
+  }
+
+  function tellLooperChange(before: LiveLooper[], after: LiveLooper[]) {
+    if (!looperListeners.size) return;
+    const pairs = read().looperPairs;
+    for (const looper of after) {
+      const old = before.find(l => l.path === looper.path);
+      const state = looperState(looper);
+      const previous = old ? looperState(old) : null;
+      if (old && state === previous) continue;
+      const change: LooperStateChange = {
+        path: looper.path, looper, state, previous,
+        pairedTracks: pairs.filter(p => pairedLooper(after, p)?.path === looper.path).map(p => p.track),
+      };
+      for (const fn of [...looperListeners]) {
+        try { fn(change); } catch (err) { console.warn('[Ableton] looper listener failed:', err); }
+      }
+    }
+  }
+
+  function setLoopers(next: LiveLooper[]) {
+    const before = read().loopers;
+    if (next === before) return;
+    update(s => ({ ...s, loopers: next }));
+    tellLooperChange(before, next);
   }
 
   // ── Firing ──────────────────────────────────────────────────────────
@@ -795,6 +873,10 @@ function createAbletonBridge() {
       case 'level': return levelValues.get(source.track) ?? 0;
       case 'phrase': return loopProgress(s, source.track, beat);
       case 'color': return colorValues.get(source.track) ?? 0;
+      case 'looper': {
+        const looper = pairedLooper(s.loopers, { track: 0, kind: source.loopKind, liveTrack: source.trackName, ordinal: source.track, mode: 'live' });
+        return looper ? looperStateLevel(looperState(looper)) : 0;
+      }
     }
   }
 
@@ -843,6 +925,7 @@ function createAbletonBridge() {
     const levels = [...new Set([...s.signals.flatMap(l => l.source.kind === 'level' ? [l.source.track] : []), ...(studioFeed?.levelTracks ?? []), ...extraWatch.levels])];
     const score = [...new Set([...scoreTrackIndices(s), ...(studioFeed?.noteTracks ?? [])])];
     const watch = JSON.stringify({ params, levels, score });
+    syncLoopers();
     if (!force && watch === sentWatch) return;
     sentWatch = watch;
     send({ t: 'watch', params, levels, score });
@@ -987,6 +1070,8 @@ function createAbletonBridge() {
           sentWatch = '';
           send({ t: 'sync' });
           startConductor();
+          loopersFollowed = false;
+          syncLoopers(true);
         }
         // Starting from a locator still fires it.
         if (!wasPlaying && message.playing) conductorBeat = read().clockBeat - 0.001;
@@ -998,7 +1083,8 @@ function createAbletonBridge() {
       }
       case 'bye':
         lastHello = 0;
-        update(s => ({ ...s, connected: false }));
+        loopersFollowed = false;
+        update(s => ({ ...s, connected: false, loopers: [] }));
         stopConductor();
         break;
       case 'set': {
@@ -1126,6 +1212,7 @@ function createAbletonBridge() {
         const devices: LiveDevice[] = (Array.isArray(message.devices) ? message.devices : []).map((d: any) => ({
           name: String(d?.n ?? ''),
           params: (Array.isArray(d?.p) ? d.p : []).map((p: any) => ({ name: String(p?.[0] ?? ''), value: Number(p?.[1]) || 0 })),
+          ...(typeof d?.cls === 'string' && d.cls ? { className: d.cls } : {}),
         }));
         update(s => ({ ...s, devices: { ...s.devices, [track]: devices } }));
         relinkParams(track, devices);
@@ -1166,6 +1253,21 @@ function createAbletonBridge() {
             kept: Number(message.kept) || 0,
             errors: Array.isArray(message.errors) ? message.errors.map(String) : [],
           });
+        }
+        break;
+      }
+      case 'loopers':
+        setLoopers(mergeLooperPart(read().loopers, { o: message.o, count: message.count, items: message.items }));
+        break;
+      case 'lp':
+        setLoopers(applyLooperParam(read().loopers, String(message.p), Number(message.k), Number(message.v)));
+        break;
+      case 'looper_done': {
+        const key = `${message.p}:${message.cmd}`;
+        const done = looperCommands.get(key);
+        if (done) {
+          looperCommands.delete(key);
+          done({ ok: !!message.ok, via: message.via ?? null, error: message.error ? String(message.error) : null });
         }
         break;
       }
@@ -1384,6 +1486,97 @@ function createAbletonBridge() {
       if (now - (deviceRequests.get(track) ?? -Infinity) < DEVICE_REQUEST_MS) return;
       deviceRequests.set(track, now);
       send({ t: 'devices', i: track });
+    },
+
+    // ── Live's Loopers (script protocol 8) ──────────────────────────
+
+    /** Follow Live's Loopers while a picker is open (pairs and looper signals follow them anyway). */
+    watchLoopers(on: boolean) {
+      looperScanRequested = on;
+      syncLoopers();
+    },
+
+    /** The script in Live is too old for its Loopers (connected, protocol below 8). */
+    loopersNeedUpdate(): boolean {
+      const s = read();
+      return s.connected && s.protocol < LIVE_LOOPER_PROTOCOL;
+    },
+
+    /**
+     * Press a button on the Live Looper at `path`. Resolves with what Live
+     * did; `needsUpdate` when the script in Live is older than protocol 8.
+     */
+    looperCommand(path: string, cmd: LooperCommand): Promise<LooperCommandResult> {
+      const s = read();
+      if (!s.connected) return Promise.resolve({ ok: false, via: null, error: 'Live is not connected' });
+      if (s.protocol < LIVE_LOOPER_PROTOCOL) return Promise.resolve({ ok: false, via: null, error: null, needsUpdate: true });
+      const looper = s.loopers.find(l => l.path === path);
+      if (looper && !looperCan(looper, cmd)) return Promise.resolve({ ok: false, via: null, error: 'needs Live 12' });
+      const key = `${path}:${cmd}`;
+      return new Promise((resolve) => {
+        looperCommands.get(key)?.({ ok: false, via: null, error: 'replaced' });
+        looperCommands.set(key, resolve);
+        send({ t: 'looper_cmd', p: path, cmd });
+        setTimeout(() => {
+          if (looperCommands.get(key) !== resolve) return;
+          looperCommands.delete(key);
+          resolve({ ok: false, via: null, error: 'Live did not answer' });
+        }, 3000);
+      });
+    },
+
+    /**
+     * Move a device parameter in Live (script protocol 8): by a Looper's
+     * path or `{ track, device }`, the parameter by index or name, to `v`
+     * (0..1) or `raw` (its own range).
+     */
+    setDeviceParam(where: { path: string } | { track: number; device: number }, param: number | string, value: { v: number } | { raw: number }) {
+      if (read().protocol < LIVE_LOOPER_PROTOCOL) return false;
+      send({
+        t: 'set_param',
+        ...('path' in where ? { p: where.path } : { i: where.track, j: where.device }),
+        ...(typeof param === 'string' ? { name: param } : { k: param }),
+        ...value,
+      });
+      return true;
+    },
+
+    /** Pair a Ghost Arcade looper track with the Live Looper at `path`. */
+    pairLooper(track: number, path: string, mode: LooperPair['mode'] = 'live'): LooperPair | null {
+      const pair = pairFor(read().loopers, track, path, mode);
+      if (!pair) return null;
+      update(s => ({ ...s, looperPairs: [...s.looperPairs.filter(p => p.track !== track), pair] }));
+      syncLoopers();
+      return pair;
+    },
+
+    unpairLooper(track: number) {
+      update(s => ({ ...s, looperPairs: s.looperPairs.filter(p => p.track !== track) }));
+      syncLoopers();
+    },
+
+    /** The Live Looper a Ghost Arcade looper track is paired with, in the set as it is now. */
+    pairedLooper(track: number): { pair: LooperPair; looper: LiveLooper | null } | null {
+      const s = read();
+      const pair = s.looperPairs.find(p => p.track === track);
+      return pair ? { pair, looper: pairedLooper(s.loopers, pair) } : null;
+    },
+
+    /**
+     * A press on a paired Ghost Arcade looper track, sent to its Live
+     * Looper. Returns null when the track is not paired (the press is the
+     * Ghost Arcade looper's alone) or its Looper is not in the set.
+     */
+    pressPairedLooper(track: number, action: Parameters<typeof commandForPress>[1], hasLoop = true): Promise<LooperCommandResult> | null {
+      const found = this.pairedLooper(track);
+      if (!found?.looper) return null;
+      return this.looperCommand(found.looper.path, commandForPress(found.looper, action, hasLoop));
+    },
+
+    /** Hear a Live Looper change state (recording, playing, overdubbing, stopped). */
+    onLooperState(fn: (change: LooperStateChange) => void): () => void {
+      looperListeners.add(fn);
+      return () => { looperListeners.delete(fn); };
     },
 
     // ── Links ───────────────────────────────────────────────────────
@@ -1718,6 +1911,7 @@ function createAbletonBridge() {
         playMode: saved.playMode === 'song' || saved.playMode === 'set' ? saved.playMode : 'live',
         songPlans: sanitizePlans(saved.songPlans),
         syncLocators: saved.syncLocators === true,
+        looperPairs: sanitizePairs(saved.looperPairs),
         hold: false,
         played: [],
         currentSong: null,
@@ -1730,12 +1924,13 @@ function createAbletonBridge() {
       if (saved.deckMode) vjClipLauncher.setCrossfaderEnabled(true);
       else autoLinkDecks();
       if (read().scenes.length || read().tracks.length) scheduleRelink();
+      syncLoopers();
       if (saved.enabled && !read().listening) void startListener();
     },
 
     serialize() {
-      const { enabled, links, signals, scoreTracks, scoreMap, beatScramble, deckMode, setlistOrder, autoMixBars, playMode, songPlans, syncLocators } = read();
-      return { enabled, links, signals, scoreTracks, scoreMap, beatScramble, deckMode, deckModeChosen, setlistOrder, autoMixBars, playMode, songPlans, linkedCounts, ...(syncLocators ? { syncLocators } : {}) };
+      const { enabled, links, signals, scoreTracks, scoreMap, beatScramble, deckMode, setlistOrder, autoMixBars, playMode, songPlans, syncLocators, looperPairs } = read();
+      return { enabled, links, signals, scoreTracks, scoreMap, beatScramble, deckMode, deckModeChosen, setlistOrder, autoMixBars, playMode, songPlans, linkedCounts, ...(syncLocators ? { syncLocators } : {}), ...(looperPairs.length ? { looperPairs } : {}) };
     },
 
     reset() {
@@ -1746,7 +1941,7 @@ function createAbletonBridge() {
       scorePlayhead.clear();
       update(s => ({
         ...s, enabled: false, links: [], signals: [], scoreTracks: [], scoreMap: {}, beatScramble: DEFAULT_BEAT_SCRAMBLE, deckMode: false,
-        setlistOrder: [], autoMixBars: 8, playMode: 'live', songPlans: {}, syncLocators: false, hold: false,
+        setlistOrder: [], autoMixBars: 8, playMode: 'live', songPlans: {}, syncLocators: false, looperPairs: [], hold: false,
         played: [], currentSong: null, mix: null, missing: [], fired: {},
       }));
       pendingStops = [];

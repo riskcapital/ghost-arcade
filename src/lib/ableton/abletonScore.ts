@@ -91,7 +91,10 @@ export type SignalSource =
   /** How far the playing clip on a track is through its loop. */
   | { kind: 'phrase'; track: number; trackName: string }
   /** The hue of the scene (track -1) or clip that launched last. */
-  | { kind: 'color'; track: number; trackName: string };
+  | { kind: 'color'; track: number; trackName: string }
+  /** What a Live Looper is doing (stop 0, play 0.5, overdub 0.75, record 1). `track` is which Looper on the
+   *  Live track named `trackName` of kind `loopKind` (a track, return track or the master), so it survives tracks moving. */
+  | { kind: 'looper'; track: number; trackName: string; loopKind: 't' | 'r' | 'm' };
 
 export interface SignalTarget { path: string; label: string; min: number; max: number }
 
@@ -161,6 +164,8 @@ export function sanitizeSignals(raw: unknown): SignalLink[] {
       source = { kind: 'param', track, device: s.device, param: s.param, trackName, deviceName: String(s.deviceName ?? ''), paramName: String(s.paramName ?? '') };
     } else if (s.kind === 'level' || s.kind === 'phrase' || s.kind === 'color') {
       source = { kind: s.kind, track, trackName };
+    } else if (s.kind === 'looper' && track >= 0 && (s.loopKind === 't' || s.loopKind === 'r' || s.loopKind === 'm')) {
+      source = { kind: 'looper', track, trackName, loopKind: s.loopKind };
     }
     if (!source) continue;
     const min = Number.isFinite(t.min) ? t.min : 0;
