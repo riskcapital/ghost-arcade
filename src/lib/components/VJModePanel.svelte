@@ -3609,10 +3609,10 @@
       }
       vjClipLauncher.setClip(layerIndex, columnIndex, vjClip, bank);
     } else if (draggedClip.type === 'effect') {
-      // Handle integrated effect (FluidGen, Particles3D, Milkdrop running natively).
+      // Handle integrated effect (FluidGen, Particles3D, … running natively).
       // Seed the effectSource with the plugin's defaultSourceParams so the
       // clip behaves the same as a freshly-applied plugin layer — without
-      // this, a dropped Milkdrop clip would have no preset pack, no
+      // this, a dropped plugin clip would have no presets, no
       // sensitivity, etc., and fall back to per-field "??" defaults in the
       // Canvas hook (still works, but the panel shows empty values).
       const effectType = draggedClip.effectType || 'fluid';
@@ -12021,7 +12021,6 @@
      same coral tint so the row reads as one cohesive set of options. */
   .vj-plugin-icon.fluid,
   .vj-plugin-icon.particles,
-  .vj-plugin-icon.milkdrop,
   .vj-plugin-icon.audiomotion,
   .vj-plugin-icon.wavejs,
   .vj-plugin-icon.hydra,
