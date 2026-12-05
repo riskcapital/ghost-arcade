@@ -349,7 +349,7 @@ fn facade_texel(fx: f32, fy: f32) -> ([f32; 3], f32) {
                         hgt = -10.0;
                     } else {
                         let pane = hash((u * 2.0) as u32 + cx as u32, (v * 6.0) as u32 + row as u32 * 9, 5);
-                        let g = 0.055 + 0.03 * pane + 0.02 * v;
+                        let g = 0.13 + 0.05 * pane + 0.03 * v;
                         c = [g * 0.8, g * 0.9, g * 1.15];
                         hgt = -14.0;
                     }
@@ -637,7 +637,7 @@ fn stills_scenes(w: u32, h: u32) -> Vec<(&'static str, Scene, RadianceParams)> {
     stroke(&mut three, w, h, &curve(|t| {
         (1060.0 + t * 820.0, 780.0 - 520.0 * t + 70.0 * (t * 11.0).sin())
     }, 900), violet, 6.0);
-    let params = RadianceParams { intensity: 0.8, ambient: 0.006, depth: 1.0, normal_gain: 0.8, ..Default::default() };
+    let params = RadianceParams { intensity: 1.1, ambient: 0.002, falloff: 260.0, depth: 1.0, normal_gain: 0.8, ..Default::default() };
     vec![
         ("neon wave", Scene { w, h, emissive: one, occluders: occluders.clone(), surface: surface.clone() }, params),
         ("script and plinth line", Scene { w, h, emissive: two, occluders: occluders.clone(), surface: surface.clone() }, params),

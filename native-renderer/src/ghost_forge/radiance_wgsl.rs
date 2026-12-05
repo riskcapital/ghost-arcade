@@ -213,7 +213,7 @@ pub(super) const CASCADE: &str = r#"
 // the probe to the light: the march keeps the steepest slope seen so far (the
 // horizon) and a light shows by how far it clears it (`soft`, in slope).
 // Light also takes the wall's Lambert term and inverse-square falloff,
-// relative to flatland's 1/t: 2·h·t / (t² + h²).
+// relative to flatland's 1/t: 2·h·t / (t² + h²), held at 1 inside t < h.
 fn march(o: vec2f, d: vec2f, t0: f32, t1: f32) -> vec4f {
     let size = vec2f(f32(P.gw), f32(P.gh));
     let cell = P.min_step;
@@ -266,10 +266,13 @@ fn march(o: vec2f, d: vec2f, t0: f32, t1: f32) -> vec4f {
         var e = m.rgb;
         if (lit) {
             let tm = max(t + 0.5 * chord, 0.5);
-            let hs = textureSampleLevel(height, samp, mid / size, max(f32(P.jump) - 1.0, 0.0)).r;
+            let hs = textureSampleLevel(height, samp, mid / size, 0.0).r;
             let rise = hs + P.light_h - hp;
             let vis = clamp((rise / tm - hor) / P.soft + 0.5, 0.0, 1.0);
-            e *= vis * 2.0 * max(rise, 0.0) * tm / (tm * tm + rise * rise);
+            // Closer than the light's height, flatland's own 1/t already
+            // carries the near field: the factor holds at its peak, 1.
+            let tl = max(tm, rise);
+            e *= vis * 2.0 * max(rise, 0.0) * tl / (tl * tl + rise * rise);
             hor = max(hor, (hs - hp) / tm);
         }
         if (P.falloff > 0.0) { e /= 1.0 + t / P.falloff; }
@@ -395,6 +398,7 @@ pub(super) const COMPOSITE: &str = r#"
 @group(0) @binding(3) var gi: texture_2d<f32>;
 @group(0) @binding(4) var samp: sampler;
 @group(0) @binding(5) var occluders: texture_2d<f32>;
+@group(0) @binding(6) var heights: texture_2d<f32>;
 
 struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
 
@@ -433,6 +437,12 @@ fn fs(in: V) -> @location(0) vec4f {
         let wb = mix(1.0 - f, f, c);
         var w = wb.x * wb.y + 1e-4;
         if ((t.a > 0.5) != open) { w *= 1e-3; }
+        if (lit) {
+            // Edge-aware on the relief too: a texel across a frame, sill or
+            // column edge (a jump in height) hardly counts.
+            let dh = (textureLoad(heights, q, 0).r - o.r * P.depth) / 0.75;
+            w *= 0.1 + 0.9 / (1.0 + dh * dh);
+        }
         acc += vec4f(t.rgb * w, w);
     }
     let light = acc.rgb / acc.a;

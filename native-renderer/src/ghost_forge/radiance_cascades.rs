@@ -319,7 +319,7 @@ impl RadianceCascades {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
         use Slot::*;
         let composite_layout =
-            layout(device, "Radiance Composite", &[Uniform, Float(true), Float(true), Float(false), Sampler, Float(true)]);
+            layout(device, "Radiance Composite", &[Uniform, Float(true), Float(true), Float(false), Sampler, Float(true), Float(false)]);
         Self {
             seed: stage(device, "Radiance Seed", wgsl::SEED, &[
                 Uniform, Float(true), Float(true), Sampler, Store(SCENE), Store(SCENE),
@@ -692,6 +692,7 @@ impl RadianceCascades {
             TextureView(&sized.gi),
             Sampler(&self.sampler),
             TextureView(inputs.occluders),
+            TextureView(&sized.height),
         ]);
         let slot = pass_timing::slot("radiance-composite");
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
