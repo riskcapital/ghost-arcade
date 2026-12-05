@@ -101,7 +101,7 @@
         onchange={(on) => abletonLink.setStartStopSync(on)} />
     </SettingsRow>
     <SettingsRow title="Link Audio" sub anchor="link-audio"
-      hintText="Audio shared in the Link session by Live and other Link Audio apps, with no loopback driver. Ghost Arcade hears the channels; it sends nothing unless something publishes.">
+      hintText="Audio shared in the Link session by Live and other Link Audio apps, heard here with no loopback driver.">
       <SettingsToggle ariaLabel="Link Audio" checked={$linkAudio.enabled}
         onchange={(on) => (on ? linkAudio.enable() : linkAudio.disable())} />
     </SettingsRow>
