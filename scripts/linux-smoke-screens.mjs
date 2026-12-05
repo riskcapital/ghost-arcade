@@ -123,11 +123,28 @@ export async function removeAllScreens(c) {
   return removed;
 }
 
+// Known content for c onwards: one full-frame coordinate image as the only
+// layer. b's layers are deleted, not hidden: its 1080p GPU Shader keeps
+// software Vulkan (lavapipe) under one frame a second, and then the core
+// answers RPCs like attach_slice_window and status too late. c and d test
+// Screens, calibration and overlap, not software rendering speed. Done once.
+async function useCoordinateImage(t) {
+  if (t.shared.coordinateImage) return;
+  const { c } = t;
+  for (const name of await layerNames(c)) await deleteLayer(c, name);
+  const image = writeCoordinateImage(path.join(t.outDir, 'd-coordinates.png'));
+  await addLayer(c, 'Media layer');
+  await c.waitFor("!!document.querySelector('.media-drop-zone')", 8000, 'media drop zone');
+  await dropFile(c, "document.querySelector('.media-drop-zone')", image);
+  t.shared.coordinateImage = image;
+}
+
 // ── c ──────────────────────────────────────────────────────────────────────
 export const stepScreen = {
   id: 'c', title: 'A Screen opens on the display and the core presents it',
   async run(t) {
     const { c } = t;
+    await useCoordinateImage(t);
     const screen = await addDisplayScreen(c);
     t.number('display', `${screen.chosen}`);
     const id = await openScreen(c, screen.name);
@@ -280,16 +297,7 @@ export const stepCalibration = {
     const { c } = t;
     const a = t.shared.screenA;
     if (!a) throw new Error('step c did not leave a Screen open');
-    // Known content: one full-frame coordinate image. The earlier layers are
-    // deleted, not hidden: b's 1080p GPU Shader keeps software Vulkan
-    // (lavapipe) under one frame a second, and then the core answers RPCs
-    // like attach_slice_window too late for two Screens. This step tests
-    // calibration and overlap, not software rendering speed.
-    for (const name of await layerNames(c)) await deleteLayer(c, name);
-    const image = writeCoordinateImage(path.join(t.outDir, 'd-coordinates.png'));
-    await addLayer(c, 'Media layer');
-    await c.waitFor("!!document.querySelector('.media-drop-zone')", 8000, 'media drop zone');
-    await dropFile(c, "document.querySelector('.media-drop-zone')", image);
+    await useCoordinateImage(t);
     let base = null;
     const deadline = Date.now() + 90000;
     while (Date.now() < deadline) {
