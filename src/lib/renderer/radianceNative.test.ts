@@ -59,9 +59,10 @@ describe('withRadiance', () => {
     ]);
     expect(lit.render_passes[2].bindings[0].source_id).toBe('layer-frame:b');
     expect(lit.textures).toContainEqual({ id: 'radiance:lines:a:light', width: 1920, height: 1080, format: 'rgba16float' });
+    expect(lit.radiance.intensity).toBeCloseTo(6.6);
     expect(lit.radiance).toMatchObject({
       emissive: 'radiance:lines:a:light', surface: 'layer-frame:facade', occluders: 'layer-frame:facade',
-      output: 'lines:a', light_height: 40, depth: 24, intensity: 1.1, falloff: 260, softness: 0.2, scale: 0.28,
+      output: 'lines:a', light_height: 40, depth: 24, falloff: 260, softness: 0.2, scale: 0.28,
     });
   });
 

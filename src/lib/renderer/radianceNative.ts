@@ -11,6 +11,10 @@ import type { LightBounceConfig } from '$lib/types';
 import { GRAPH_EMITTER_TYPES, QUALITY_SCALE } from '$lib/utils/lightBounce';
 import { LINES_TRAIL_SHADER_ID } from './linesNative';
 
+/** App lights are display-range pictures (at most 1); the cascades were
+ *  tuned on HDR emitters about six times brighter. */
+const LDR_LIGHT_GAIN = 6;
+
 interface LayerLike {
   id: string;
   type: string;
@@ -115,7 +119,7 @@ export function withRadiance<T extends GraphConfig>(
       output: options.sourceId,
       light_height: c.lightHeight,
       depth: c.relief === 'none' ? 0 : c.depth,
-      intensity: c.intensity,
+      intensity: c.intensity * LDR_LIGHT_GAIN,
       falloff: c.falloff,
       softness: c.softness,
       scale: QUALITY_SCALE[c.quality],
