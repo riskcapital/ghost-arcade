@@ -1,14 +1,19 @@
 //! Physical cinema optics over the fogged HDR frame, in the order a lens
 //! and film would apply them:
 //!
-//! 1. tiles: 16x16 maxima of the circle of confusion and the motion, so the
-//!    gathers know how far to look;
-//! 2. depth of field: a 64-tap gather at half resolution through a six-blade
+//! 1. tiles: 16x16 maxima of the circle of confusion (all and near field)
+//!    and the motion, so the gathers know how far to look;
+//! 2. depth of field: a 16-64-tap gather (by disc area) at half resolution over a half-res
+//!    source (each 2x2 block's mean colour and nearest CoC) through a six-blade
 //!    aperture (hexagonal bokeh), scatter-as-gather weighted; background
 //!    samples cannot spread over a sharper pixel in front of them; blended
-//!    back over the full-resolution frame by circle of confusion;
+//!    back over the full-resolution frame by circle of confusion, plus a
+//!    near field: where the dilated near-CoC tiles and the gather say a
+//!    blurred foreground spills over a sharper pixel, the blur wins (no
+//!    halo around foreground edges);
 //! 3. motion blur: a jittered 12-tap gather along the tile's dominant motion,
-//!    weighted by how far each sample's own motion reaches;
+//!    weighted by how far each sample's own motion reaches (skipped when
+//!    nothing moved);
 //! 4. bloom: a 6-level 13-tap downsample (Karis-averaged first level against
 //!    fireflies) and tent upsample, the `hdr_post` chain generalised;
 //! 5. anamorphic streak: the brightest bloom level smeared horizontally;
@@ -25,24 +30,29 @@ const TILE: u32 = 16;
 const SHADER: &str = r#"
 fn texel_a() -> vec2f { return 1.0 / vec2f(textureDimensions(tex_a)); }
 
-// --- tiles: x = max |coc| (px), yz = longest motion (px), w = its length.
+// --- tiles: x = max |coc| (px), yz = longest motion (px), w = largest
+// near-field (in front of focus) CoC, so the near blur can be dilated.
 @fragment
 fn fs_tiles(in: FullOut) -> @location(0) vec4f {
     let base = vec2i(in.pos.xy) * 16;
     let size = vec2i(textureDimensions(tex_a));
     var max_coc = 0.0;
+    var near = 0.0;
     var motion = vec2f(0.0);
     for (var y = 0; y < 16; y += 2) {
         for (var x = 0; x < 16; x += 2) {
             let p = min(base + vec2i(x, y), size - 1);
-            max_coc = max(max_coc, abs(textureLoad(tex_a, p, 0).a));
+            let coc = textureLoad(tex_a, p, 0).a;
+            max_coc = max(max_coc, abs(coc));
+            near = max(near, -coc);
             let v = textureLoad(tex_b, p, 0).xy * vec2f(size) * frame.optics2.x;
             if (dot(v, v) > dot(motion, motion)) { motion = v; }
         }
     }
-    return vec4f(max_coc, motion, length(motion));
+    return vec4f(max_coc, motion, near);
 }
 
+/// The 3x3 tile neighbourhood: max |coc|, the longest motion, max near CoC.
 fn tile_neighbourhood(uv: vec2f) -> vec4f {
     let tiles = vec2i(textureDimensions(tex_c));
     let t = vec2i(uv * vec2f(tiles));
@@ -51,7 +61,8 @@ fn tile_neighbourhood(uv: vec2f) -> vec4f {
         for (var x = -1; x <= 1; x++) {
             let s = textureLoad(tex_c, clamp(t + vec2i(x, y), vec2i(0), tiles - 1), 0);
             best.x = max(best.x, s.x);
-            if (s.w > best.w) { best = vec4f(best.x, s.yzw); }
+            best.w = max(best.w, s.w);
+            if (dot(s.yz, s.yz) > dot(best.yz, best.yz)) { best = vec4f(best.x, s.yz, best.w); }
         }
     }
     return best;
@@ -64,25 +75,41 @@ fn aperture(a: f32) -> f32 {
     return cos(sector * 0.5) / cos(m);
 }
 
-// --- depth of field, gathered at half resolution (radii stay in
-// full-resolution pixels), then blended back over the sharp frame.
+// --- depth of field at half resolution. The source: each 2x2 block's
+// mean colour and its nearest (most negative) CoC, so the near field wins.
+@fragment
+fn fs_dof_source(in: FullOut) -> @location(0) vec4f {
+    let size = vec2i(textureDimensions(tex_a)) - 1;
+    let p = vec2i(in.pos.xy) * 2;
+    let a = textureLoad(tex_a, min(p, size), 0);
+    let b = textureLoad(tex_a, min(p + vec2i(1, 0), size), 0);
+    let c = textureLoad(tex_a, min(p + vec2i(0, 1), size), 0);
+    let d = textureLoad(tex_a, min(p + vec2i(1, 1), size), 0);
+    return vec4f((a.rgb + b.rgb + c.rgb + d.rgb) * 0.25, min(min(a.a, b.a), min(c.a, d.a)));
+}
+
+// The gather over that source (radii stay in full-resolution pixels), by
+// nearest texel: a filtered CoC across a silhouette would be neither the
+// edge's nor the background's, and speckle.
 @fragment
 fn fs_dof(in: FullOut) -> @location(0) vec4f {
-    let center = textureSampleLevel(tex_a, lin, in.uv, 0.0);
+    let size = vec2i(textureDimensions(tex_a)) - 1;
+    let center = textureLoad(tex_a, vec2i(in.pos.xy), 0);
     let coc_c = center.a;
     let radius = max(tile_neighbourhood(in.uv).x, abs(coc_c));
     if (radius < 0.75) { return center; }
-    let texel = texel_a();
     let spin = blue_noise(in.pos.xy, 0u) * 2.0 * PI;
-    let taps = 40;
+    // Taps follow the disc's area: small blurs need few.
+    let taps = i32(clamp(radius * radius * 0.25, 16.0, 64.0));
     let area = radius * radius / f32(taps);
     var sum = center.rgb / max(coc_c * coc_c, 1.0);
     var weight = 1.0 / max(coc_c * coc_c, 1.0);
+    var near_weight = 0.0;
+    var near_coc = 0.0;
     for (var i = 0; i < taps; i++) {
         let a = f32(i) * 2.39996323 + spin;
         let r = sqrt((f32(i) + 0.5) / f32(taps)) * radius * aperture(a + 0.2);
-        let uv = in.uv + vec2f(cos(a), sin(a)) * r * texel;
-        let s = textureSampleLevel(tex_a, lin, uv, 0.0);
+        let s = textureLoad(tex_a, clamp(vec2i(in.pos.xy + vec2f(cos(a), sin(a)) * r * 0.5), vec2i(0), size), 0);
         var coc_s = abs(s.a);
         // A sample behind this pixel may not blur over it beyond this
         // pixel's own blur: sharp edges stay sharp against bokeh.
@@ -91,15 +118,33 @@ fn fs_dof(in: FullOut) -> @location(0) vec4f {
         let w = cover * area / max(coc_s * coc_s, 1.0);
         sum += s.rgb * w;
         weight += w;
+        if (s.a < -0.75) { near_weight += w; near_coc += s.a * w; }
     }
-    return vec4f(sum / weight, coc_c);
+    // Alpha: this pixel's CoC, pulled toward the near field's by how much
+    // of the gather it covers (what the combine's spill test reads).
+    let near_share = clamp(near_weight / weight * 2.0, 0.0, 1.0);
+    let alpha = mix(coc_c, near_coc / max(near_weight, 1e-6), near_share);
+    return vec4f(sum / weight, alpha);
 }
 
+// Near and far fields: a pixel takes the half-res blur where it is itself
+// out of focus, and also where a blurred foreground spills over it (the
+// dilated near-CoC mask), so foreground edges spread instead of haloing.
+// tex_c: the tile map.
 @fragment
 fn fs_dof_combine(in: FullOut) -> @location(0) vec4f {
     let sharp = textureLoad(tex_a, vec2i(in.pos.xy), 0);
-    let blurred = textureSampleLevel(tex_b, lin, in.uv, 0.0);
-    let k = smoothstep(0.75, 2.5, max(abs(sharp.a), abs(blurred.a)));
+    // A 4-tap tent over the half-res gather smooths its rotated-disc noise.
+    let ht = 0.75 / vec2f(textureDimensions(tex_b));
+    let blurred = 0.25 * (textureSampleLevel(tex_b, lin, in.uv + vec2f(-ht.x, -ht.y), 0.0)
+        + textureSampleLevel(tex_b, lin, in.uv + vec2f(ht.x, -ht.y), 0.0)
+        + textureSampleLevel(tex_b, lin, in.uv + vec2f(-ht.x, ht.y), 0.0)
+        + textureSampleLevel(tex_b, lin, in.uv + vec2f(ht.x, ht.y), 0.0));
+    let own = smoothstep(0.75, 2.5, abs(sharp.a));
+    let near_tiles = tile_neighbourhood(in.uv).w;
+    // Behind focus, or sharp: only the spill of a nearer blur counts.
+    let spill = smoothstep(1.5, 4.0, near_tiles) * smoothstep(1.5, 4.0, -blurred.a);
+    let k = max(own, spill);
     return vec4f(mix(sharp.rgb, blurred.rgb, k), sharp.a);
 }
 
@@ -108,7 +153,7 @@ fn fs_dof_combine(in: FullOut) -> @location(0) vec4f {
 fn fs_motion(in: FullOut) -> @location(0) vec4f {
     let center = textureLoad(tex_a, vec2i(in.pos.xy), 0);
     let tile = tile_neighbourhood(in.uv);
-    if (tile.w < 0.75) { return center; }
+    if (dot(tile.yz, tile.yz) < 0.5625) { return center; }
     let size = vec2f(textureDimensions(tex_a));
     let v_c = length(textureLoad(tex_b, vec2i(in.pos.xy), 0).xy * size * frame.optics2.x);
     let jitter = blue_noise(in.pos.xy, 1u) - 0.5;
@@ -251,8 +296,8 @@ fn fs_composite(in: FullOut) -> @location(0) vec4f {
     let radial = center * length(center * aspect);
     var scene = vec3f(0.0);
     var norm = vec3f(0.0);
-    for (var i = 0; i < 7; i++) {
-        let t = f32(i) / 6.0;
+    for (var i = 0; i < 5; i++) {
+        let t = f32(i) / 4.0;
         let w = spectrum(t);
         let uv = in.uv - radial * frame.optics.z * (t - 0.5) * 2.0;
         scene += textureSampleLevel(tex_a, lin, uv, 0.0).rgb * w;
@@ -277,6 +322,7 @@ fn fs_composite(in: FullOut) -> @location(0) vec4f {
 
 pub(crate) struct Optics {
     tiles: wgpu::RenderPipeline,
+    dof_source: wgpu::RenderPipeline,
     dof: wgpu::RenderPipeline,
     dof_combine: wgpu::RenderPipeline,
     motion: wgpu::RenderPipeline,
@@ -287,6 +333,7 @@ pub(crate) struct Optics {
     /// Fogged scene (alpha: CoC), then ping-pong for DoF and motion blur.
     scene_a: (wgpu::Texture, wgpu::TextureView),
     scene_b: (wgpu::Texture, wgpu::TextureView),
+    dof_source_half: (wgpu::Texture, wgpu::TextureView),
     dof_half: (wgpu::Texture, wgpu::TextureView),
     tile_map: (wgpu::Texture, wgpu::TextureView),
     bloom_down: Vec<(wgpu::Texture, wgpu::TextureView)>,
@@ -304,6 +351,7 @@ impl Optics {
         let (sw, sh) = levels[1];
         Self {
             tiles: pipeline("fs_tiles", HDR_FORMAT),
+            dof_source: pipeline("fs_dof_source", HDR_FORMAT),
             dof: pipeline("fs_dof", HDR_FORMAT),
             dof_combine: pipeline("fs_dof_combine", HDR_FORMAT),
             motion: pipeline("fs_motion", HDR_FORMAT),
@@ -313,6 +361,7 @@ impl Optics {
             composite: pipeline("fs_composite", OUTPUT_FORMAT),
             scene_a: hdr("Forge Scene A", width, height),
             scene_b: hdr("Forge Scene B", width, height),
+            dof_source_half: hdr("Forge DoF Source", width.div_ceil(2), height.div_ceil(2)),
             dof_half: hdr("Forge DoF Half", width.div_ceil(2), height.div_ceil(2)),
             tile_map: hdr("Forge Tiles", width.div_ceil(TILE), height.div_ceil(TILE)),
             bloom_down: levels.iter().map(|&(w, h)| hdr("Forge Bloom Down", w, h)).collect(),
@@ -332,6 +381,7 @@ impl Optics {
         &self.scene_a.0
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn encode(
         &self,
         device: &wgpu::Device,
@@ -340,6 +390,7 @@ impl Optics {
         frame: &wgpu::Buffer,
         targets: &FrameTargets,
         output: &wgpu::TextureView,
+        moving: bool,
     ) {
         let depth = &targets.depth.1;
         let run = |encoder: &mut wgpu::CommandEncoder,
@@ -353,10 +404,17 @@ impl Optics {
         };
         let velocity = &targets.velocity.1;
         run(encoder, &self.tiles, Some(&self.scene_a.1), Some(velocity), None, [0.0; 4], &self.tile_map.1);
-        run(encoder, &self.dof, Some(&self.scene_a.1), None, Some(&self.tile_map.1), [0.0; 4], &self.dof_half.1);
-        run(encoder, &self.dof_combine, Some(&self.scene_a.1), Some(&self.dof_half.1), None, [0.0; 4], &self.scene_b.1);
-        run(encoder, &self.motion, Some(&self.scene_b.1), Some(velocity), Some(&self.tile_map.1), [0.0; 4], &self.scene_a.1);
-        let mut source = &self.scene_a.1;
+        run(encoder, &self.dof_source, Some(&self.scene_a.1), None, None, [0.0; 4], &self.dof_source_half.1);
+        run(encoder, &self.dof, Some(&self.dof_source_half.1), None, Some(&self.tile_map.1), [0.0; 4], &self.dof_half.1);
+        run(encoder, &self.dof_combine, Some(&self.scene_a.1), Some(&self.dof_half.1), Some(&self.tile_map.1), [0.0; 4], &self.scene_b.1);
+        // Motion blur only when something moved (camera or a mesh).
+        let blurred = if moving {
+            run(encoder, &self.motion, Some(&self.scene_b.1), Some(velocity), Some(&self.tile_map.1), [0.0; 4], &self.scene_a.1);
+            &self.scene_a.1
+        } else {
+            &self.scene_b.1
+        };
+        let mut source = blurred;
         for (level, target) in self.bloom_down.iter().enumerate() {
             run(encoder, &self.down, Some(source), None, None, [if level == 0 { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0], &target.1);
             source = &target.1;
@@ -370,6 +428,6 @@ impl Optics {
         run(encoder, &self.streak, Some(&self.bloom_down[1].1), None, None, [1.0, 1.0, 0.0, 0.0], &self.streak_a.1);
         run(encoder, &self.streak, Some(&self.streak_a.1), None, None, [4.0, 0.0, 0.0, 0.0], &self.streak_b.1);
         run(encoder, &self.streak, Some(&self.streak_b.1), None, None, [14.0, 0.0, 0.0, 0.0], &self.streak_a.1);
-        run(encoder, &self.composite, Some(&self.scene_a.1), Some(&self.bloom_up[0].1), Some(&self.streak_a.1), [0.0; 4], output);
+        run(encoder, &self.composite, Some(blurred), Some(&self.bloom_up[0].1), Some(&self.streak_a.1), [0.0; 4], output);
     }
 }

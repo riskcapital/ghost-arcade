@@ -2,8 +2,11 @@
 //! roughness, velocity) and the physical cinema optics that finish it.
 //!
 //! Every 3D producer (models, particles, SDFs, splats, LiDAR meshes) draws
-//! into one `gbuffer::FrameTargets`, so they share depth. `volumetrics` adds
-//! froxel fog lit by spot lights through their shadow maps, and `optics`
+//! into one `gbuffer::FrameTargets`, so they share depth. Surfaces are lit
+//! by up to `MAX_LIGHTS` spot lights (a storage buffer, so a show can drive
+//! them) and a prefiltered HDR environment (`ibl`). `volumetrics` adds
+//! temporal froxel fog lit by the same lights through their shadow maps,
+//! and `optics`
 //! turns the HDR frame into the picture: depth of field, motion blur,
 //! bloom with an anamorphic streak and chromatic dispersion, AgX and a
 //! blue-noise dither.
@@ -15,6 +18,7 @@
 
 pub(crate) mod camera;
 pub(crate) mod gbuffer;
+pub(crate) mod ibl;
 pub(crate) mod optics;
 pub(crate) mod pathtrace;
 pub(crate) mod volumetrics;
@@ -26,8 +30,8 @@ mod bench;
 
 use camera::{Camera, Mat4, Vec3, inverse, mul};
 
-/// Everything a forge pass may read about the frame: camera, lens, the spot
-/// light, fog and optics settings. One uniform for every pass.
+/// Everything a forge pass may read about the frame: camera, lens, fog and
+/// optics settings, how many lights. One uniform for every pass.
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct FrameUniforms {
@@ -36,14 +40,10 @@ pub(crate) struct FrameUniforms {
     prev_view_proj: Mat4,
     view: Mat4,
     proj: Mat4,
-    light_view_proj: Mat4,
     cam_pos: [f32; 4],
     cam_params: [f32; 4],
     lens: [f32; 4],
-    light_pos: [f32; 4],
-    light_dir: [f32; 4],
-    light_color: [f32; 4],
-    light_params: [f32; 4],
+    misc: [f32; 4],
     fog: [f32; 4],
     fog_albedo: [f32; 4],
     fog_range: [f32; 4],
@@ -62,14 +62,10 @@ struct Frame {
     prev_view_proj: mat4x4f,
     view: mat4x4f,
     proj: mat4x4f,
-    light_view_proj: mat4x4f,
     cam_pos: vec4f,       // xyz, near
     cam_params: vec4f,    // far, width, height, time
     lens: vec4f,          // focus distance m, focal length m, f-stop, sensor width m
-    light_pos: vec4f,     // xyz, shadow texel size
-    light_dir: vec4f,     // xyz (where it points), cos outer
-    light_color: vec4f,   // rgb * intensity (W/sr-ish), cos inner
-    light_params: vec4f,  // gobo amount, depth bias, pcf radius (texels), gobo scale
+    misc: vec4f,          // light count, shadow texel size, frame index, environment mips
     fog: vec4f,           // density /m, height falloff, anisotropy g, noise amount
     fog_albedo: vec4f,    // rgb, ambient amount
     fog_range: vec4f,     // froxel near, froxel far, ground height, _
@@ -132,39 +128,94 @@ fn fbm(p: vec3f) -> f32 {
 }
 "#;
 
-/// The spot light's radiance at a point, through its shadow map and gobo.
-/// Needs `shadow_map` and `shadow_sampler` (group 0, bindings 1 and 2).
+/// The lights (group 0: shadow array 1, comparison sampler 2, lights 3) and
+/// the environment (prefiltered radiance 4, irradiance 5, sampler 6).
 pub(crate) const LIGHT_FNS: &str = r#"
-fn gobo(p: vec2f) -> f32 {
-    if (frame.light_params.x <= 0.0) { return 1.0; }
+@group(0) @binding(1) var shadow_map: texture_depth_2d_array;
+@group(0) @binding(2) var shadow_sampler: sampler_comparison;
+@group(0) @binding(3) var<storage, read> lights: array<Light>;
+@group(0) @binding(4) var env_radiance: texture_2d<f32>;
+@group(0) @binding(5) var env_irradiance: texture_2d<f32>;
+@group(0) @binding(6) var env_sampler: sampler;
+
+struct Light {
+    view_proj: mat4x4f,
+    pos: vec4f,     // xyz, shadow layer (< 0: no shadow)
+    dir: vec4f,     // xyz (where it points), cos outer
+    color: vec4f,   // rgb * intensity (radiance at 1 m), cos inner
+    params: vec4f,  // gobo amount, pcf radius (texels), gobo scale, depth bias
+};
+
+fn light_count() -> u32 { return min(u32(frame.misc.x), arrayLength(&lights)); }
+
+fn gobo(li: Light, p: vec2f) -> f32 {
+    if (li.params.x <= 0.0) { return 1.0; }
     // A breakup gobo: soft leafy openings, as a stage lamp throws.
-    let n = fbm(vec3f(p * frame.light_params.w, 0.5));
+    let n = fbm(vec3f(p * li.params.z, 0.5));
     let open = smoothstep(0.42, 0.58, n);
-    return mix(1.0, open, frame.light_params.x);
+    return mix(1.0, open, li.params.x);
 }
 
-fn spot_radiance(world: vec3f, n: vec3f) -> vec3f {
-    let to_light = frame.light_pos.xyz - world;
+const PCF_TAPS = array(
+    vec2f(-0.94, -0.40), vec2f(0.95, -0.77), vec2f(-0.09, -0.93), vec2f(0.34, 0.29),
+    vec2f(-0.92, 0.46), vec2f(-0.38, 0.27), vec2f(0.12, 0.98), vec2f(0.81, 0.50),
+    vec2f(-0.52, -0.84), vec2f(0.54, -0.19), vec2f(-0.14, -0.40), vec2f(0.44, 0.88));
+
+/// Light `i`'s radiance at a point, through its shadow map and gobo. `taps`:
+/// shadow-map samples (12 for surfaces; the haze takes 1 and lets temporal
+/// accumulation soften it).
+fn spot_radiance(i: u32, world: vec3f, n: vec3f, taps: i32) -> vec3f {
+    let li = lights[i];
+    let to_light = li.pos.xyz - world;
     let d2 = max(dot(to_light, to_light), 1e-4);
     let l = to_light * inverseSqrt(d2);
-    let cone = smoothstep(frame.light_dir.w, frame.light_color.w, dot(-l, frame.light_dir.xyz));
+    let cone = smoothstep(li.dir.w, li.color.w, dot(-l, li.dir.xyz));
     if (cone <= 0.0) { return vec3f(0.0); }
     let offset = n * (0.02 + 0.02 * (1.0 - abs(dot(n, l))));
-    let lp = frame.light_view_proj * vec4f(world + offset, 1.0);
+    let lp = li.view_proj * vec4f(world + offset, 1.0);
     let ndc = lp.xyz / lp.w;
     let uv = ndc.xy * vec2f(0.5, -0.5) + 0.5;
-    var visibility = 0.0;
-    let texel = frame.light_pos.w * frame.light_params.z;
-    let taps = array(
-        vec2f(-0.94, -0.40), vec2f(0.95, -0.77), vec2f(-0.09, -0.93), vec2f(0.34, 0.29),
-        vec2f(-0.92, 0.46), vec2f(-0.38, 0.27), vec2f(0.12, 0.98), vec2f(0.81, 0.50),
-        vec2f(-0.52, -0.84), vec2f(0.54, -0.19), vec2f(-0.14, -0.40), vec2f(0.44, 0.88));
-    for (var i = 0; i < 12; i++) {
-        visibility += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + taps[i] * texel, ndc.z - frame.light_params.y);
+    var visibility = 1.0;
+    if (li.pos.w >= 0.0) {
+        let layer = i32(li.pos.w);
+        let texel = frame.misc.y * li.params.y;
+        let reference = ndc.z - li.params.w;
+        if (taps <= 1) {
+            visibility = textureSampleCompareLevel(shadow_map, shadow_sampler, uv, layer, reference);
+        } else {
+            visibility = 0.0;
+            for (var k = 0; k < 12; k++) {
+                visibility += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + PCF_TAPS[k] * texel, layer, reference);
+            }
+            visibility /= 12.0;
+        }
+        visibility *= step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
     }
-    visibility /= 12.0;
-    let inside = step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
-    return frame.light_color.rgb * cone * visibility * inside * gobo(ndc.xy) / d2;
+    return li.color.rgb * cone * visibility * gobo(li, ndc.xy) / d2;
+}
+
+/// Equirectangular lookup direction -> uv.
+fn env_uv(d: vec3f) -> vec2f {
+    return vec2f(atan2(d.z, d.x) / (2.0 * PI) + 0.5, acos(clamp(d.y, -1.0, 1.0)) / PI);
+}
+
+/// Prefiltered radiance along `r` for a GGX roughness.
+fn env_specular(r: vec3f, roughness: f32) -> vec3f {
+    return textureSampleLevel(env_radiance, env_sampler, env_uv(r), roughness * (frame.misc.w - 1.0)).rgb;
+}
+
+fn env_diffuse(n: vec3f) -> vec3f {
+    return textureSampleLevel(env_irradiance, env_sampler, env_uv(n), 0.0).rgb;
+}
+
+/// Split-sum environment BRDF (Karis' analytic fit).
+fn env_brdf(f0: vec3f, roughness: f32, n_v: f32) -> vec3f {
+    let c0 = vec4f(-1.0, -0.0275, -0.572, 0.022);
+    let c1 = vec4f(1.0, 0.0425, 1.04, -0.04);
+    let r = roughness * c0 + c1;
+    let a004 = min(r.x * r.x, exp2(-9.28 * n_v)) * r.x + r.y;
+    let ab = vec2f(-1.04, 1.04) * a004 + r.zw;
+    return f0 * ab.x + ab.y;
 }
 "#;
 
@@ -181,8 +232,13 @@ pub(crate) fn uniform_layout_entry(binding: u32, visibility: wgpu::ShaderStages)
     }
 }
 
-/// A spot light: position, aim, cone, colour and intensity (radiant
-/// intensity: radiance at 1 m), soft shadows, optional breakup gobo.
+/// Most lights a frame takes, and how many of them may cast shadows.
+pub(crate) const MAX_LIGHTS: usize = 16;
+pub(crate) const MAX_SHADOWED: usize = 4;
+
+/// A spot light (a beam, a moving head): position, aim, cone, colour and
+/// intensity (radiant intensity: radiance at 1 m), soft shadows, optional
+/// breakup gobo. Everything a show driver (audio, timeline, DMX) animates.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SpotLight {
     pub(crate) position: Vec3,
@@ -194,6 +250,49 @@ pub(crate) struct SpotLight {
     pub(crate) gobo: f32,
     pub(crate) gobo_scale: f32,
     pub(crate) softness: f32,
+    /// Takes one of the `MAX_SHADOWED` shadow layers (first come).
+    pub(crate) casts_shadow: bool,
+}
+
+/// `SpotLight` as the shaders read it (128 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct GpuLight {
+    pub(crate) view_proj: Mat4,
+    pos: [f32; 4],
+    dir: [f32; 4],
+    color: [f32; 4],
+    params: [f32; 4],
+}
+
+/// The lights packed for the GPU, shadow layers handed out in order.
+pub(crate) fn pack_lights(lights: &[SpotLight]) -> Vec<GpuLight> {
+    let mut layer = 0usize;
+    lights
+        .iter()
+        .take(MAX_LIGHTS)
+        .map(|spot| {
+            let shadow = if spot.casts_shadow && layer < MAX_SHADOWED {
+                layer += 1;
+                (layer - 1) as f32
+            } else {
+                -1.0
+            };
+            let dir = camera::normalize(camera::sub(spot.target, spot.position));
+            GpuLight {
+                view_proj: spot.view_projection(),
+                pos: [spot.position[0], spot.position[1], spot.position[2], shadow],
+                dir: [dir[0], dir[1], dir[2], spot.outer_angle.cos()],
+                color: [
+                    spot.color[0] * spot.intensity,
+                    spot.color[1] * spot.intensity,
+                    spot.color[2] * spot.intensity,
+                    spot.inner_angle.cos(),
+                ],
+                params: [spot.gobo, spot.softness, spot.gobo_scale, 0.0006],
+            }
+        })
+        .collect()
 }
 
 impl SpotLight {
@@ -252,7 +351,8 @@ pub(crate) struct Ambient {
 pub(crate) struct ForgeScene<'a> {
     pub(crate) camera: Camera,
     pub(crate) prev_camera: Camera,
-    pub(crate) spot: SpotLight,
+    /// Up to `MAX_LIGHTS`; the first `MAX_SHADOWED` that ask get shadows.
+    pub(crate) lights: Vec<SpotLight>,
     pub(crate) fog: FogSettings,
     pub(crate) optics: OpticsSettings,
     pub(crate) ambient: Ambient,
@@ -267,8 +367,6 @@ impl FrameUniforms {
         let aspect = width as f32 / height as f32;
         let cam = scene.camera;
         let view_proj = cam.view_projection(aspect);
-        let spot = scene.spot;
-        let dir = camera::normalize(camera::sub(spot.target, spot.position));
         let fog = scene.fog;
         let o = scene.optics;
         let a = scene.ambient;
@@ -278,19 +376,15 @@ impl FrameUniforms {
             prev_view_proj: scene.prev_camera.view_projection(aspect),
             view: cam.view(),
             proj: cam.projection(aspect),
-            light_view_proj: spot.view_projection(),
             cam_pos: [cam.position[0], cam.position[1], cam.position[2], cam.near],
             cam_params: [cam.far, width as f32, height as f32, scene.time],
             lens: [cam.focus_distance, cam.focal_length_mm / 1000.0, cam.f_stop, cam.sensor_width_mm / 1000.0],
-            light_pos: [spot.position[0], spot.position[1], spot.position[2], 1.0 / volumetrics::SHADOW_SIZE as f32],
-            light_dir: [dir[0], dir[1], dir[2], spot.outer_angle.cos()],
-            light_color: [
-                spot.color[0] * spot.intensity,
-                spot.color[1] * spot.intensity,
-                spot.color[2] * spot.intensity,
-                spot.inner_angle.cos(),
+            misc: [
+                scene.lights.len().min(MAX_LIGHTS) as f32,
+                1.0 / volumetrics::SHADOW_SIZE as f32,
+                0.0,
+                ibl::RADIANCE_MIPS as f32,
             ],
-            light_params: [spot.gobo, 0.0006, spot.softness, spot.gobo_scale],
             fog: [fog.density, fog.height_falloff, fog.anisotropy, fog.noise],
             fog_albedo: [fog.albedo[0], fog.albedo[1], fog.albedo[2], fog.ambient],
             fog_range: [cam.near.max(0.1), fog.far, fog.ground, 0.0],
@@ -585,7 +679,8 @@ pub(crate) fn blue_noise_rgba() -> Vec<u8> {
         .collect()
 }
 
-/// The forge: shared targets, the spot's shadow, froxel fog and optics.
+/// The forge: shared targets, the lights and their shadows, the
+/// environment, temporal froxel fog and optics.
 pub(crate) struct GhostForge {
     pub(crate) targets: gbuffer::FrameTargets,
     lit_layout: wgpu::BindGroupLayout,
@@ -595,12 +690,27 @@ pub(crate) struct GhostForge {
     kit: PostKit,
     optics: optics::Optics,
     frame: wgpu::Buffer,
+    lights: wgpu::Buffer,
+    /// One view-projection uniform per shadow layer.
+    shadow_views: Vec<wgpu::Buffer>,
+    pub(crate) environment: ibl::Environment,
+    frame_index: u32,
+    /// Whether the prepared frame moved (camera or a mesh): motion blur.
+    moving: bool,
 }
 
 impl GhostForge {
     pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32) -> Self {
         let lit_layout = gbuffer::lit_frame_layout(device);
         let kit = PostKit::new(device, queue);
+        let uniform = |label: &str, size: usize, usage: wgpu::BufferUsages| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: size as u64,
+                usage: usage | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
         Self {
             targets: gbuffer::FrameTargets::new(device, width, height),
             geometry: gbuffer::GeometryPasses::new(device, &lit_layout),
@@ -609,58 +719,111 @@ impl GhostForge {
             optics: optics::Optics::new(device, &kit, width, height),
             kit,
             lit_layout,
-            frame: device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("Forge Frame Uniforms"),
-                size: std::mem::size_of::<FrameUniforms>() as u64,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }),
+            frame: uniform("Forge Frame Uniforms", std::mem::size_of::<FrameUniforms>(), wgpu::BufferUsages::UNIFORM),
+            lights: uniform("Forge Lights", std::mem::size_of::<GpuLight>() * MAX_LIGHTS, wgpu::BufferUsages::STORAGE),
+            shadow_views: (0..MAX_SHADOWED)
+                .map(|_| uniform("Forge Shadow View", std::mem::size_of::<Mat4>(), wgpu::BufferUsages::UNIFORM))
+                .collect(),
+            environment: ibl::Environment::studio(device, queue, &Ambient { sky: [0.004, 0.0045, 0.006], ground: [0.002, 0.0018, 0.0016], strips: 0.18 }),
+            frame_index: 0,
+            moving: true,
         }
+    }
+
+    /// Forget temporal history (a camera cut).
+    pub(crate) fn reset_history(&mut self) {
+        self.frame_index = 0;
     }
 
     /// Draw the scene and finish it into `output` (an Rgba8Unorm view the
     /// size of the targets, display-encoded).
     pub(crate) fn render(
-        &self,
+        &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         scene: &ForgeScene,
         output: &wgpu::TextureView,
     ) {
-        let uniforms = FrameUniforms::new(scene, self.targets.width, self.targets.height);
+        let frame = self.prepare(device, queue, scene);
+        self.encode_surfaces(encoder, &frame);
+        self.encode_fog(device, encoder, &frame);
+        self.encode_optics(device, encoder, output);
+    }
+
+    /// Upload the frame (uniforms, lights, shadow views) and build its bind
+    /// groups. The stages below then encode it; `render` runs them all.
+    pub(crate) fn prepare<'s>(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, scene: &'s ForgeScene<'s>) -> PreparedFrame<'s> {
+        let mut uniforms = FrameUniforms::new(scene, self.targets.width, self.targets.height);
+        uniforms.misc[2] = self.frame_index as f32;
         queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&uniforms));
+        self.moving = uniforms.view_proj != uniforms.prev_view_proj
+            || scene.meshes.iter().any(|draw| draw.model != draw.prev_model);
+        let packed = pack_lights(&scene.lights);
+        if !packed.is_empty() {
+            queue.write_buffer(&self.lights, 0, bytemuck::cast_slice(&packed));
+        }
+        let mut shadowed = Vec::new();
+        for light in packed.iter().filter(|light| light.pos[3] >= 0.0) {
+            let layer = light.pos[3] as usize;
+            queue.write_buffer(&self.shadow_views[layer], 0, bytemuck::bytes_of(&light.view_proj));
+            shadowed.push(layer);
+        }
         let lit_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Forge Lit Frame"),
             layout: &self.lit_layout,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: self.frame.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&self.shadow.view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&self.shadow.array) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.shadow.sampler) },
+                wgpu::BindGroupEntry { binding: 3, resource: self.lights.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&self.environment.radiance) },
+                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&self.environment.irradiance) },
+                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(&self.environment.sampler) },
             ],
         });
-        let draws: Vec<_> = scene
-            .meshes
-            .iter()
-            .map(|draw| (draw, self.geometry.draw_bind_group(device, draw)))
+        let draws = scene.meshes.iter().map(|draw| (draw, self.geometry.draw_bind_group(device, draw))).collect();
+        let shadow_groups = shadowed
+            .into_iter()
+            .map(|layer| (layer, self.geometry.shadow_frame_group(device, &self.shadow_views[layer])))
             .collect();
-        let shadow_group = self.geometry.shadow_frame_group(device, &self.frame);
-        self.geometry.encode_shadows(encoder, &self.shadow.view, &shadow_group, &draws);
-        let particles = scene
-            .particles
-            .map(|(buffer, count)| (self.geometry.particle_bind_group(device, buffer), count));
+        let particles = scene.particles.map(|(buffer, count)| (self.geometry.particle_bind_group(device, buffer), count));
+        PreparedFrame { lit_group, draws, shadow_groups, particles }
+    }
+
+    /// Shadow maps, then every surface lit into the shared G-buffer.
+    pub(crate) fn encode_surfaces(&self, encoder: &mut wgpu::CommandEncoder, frame: &PreparedFrame) {
+        for (layer, group) in &frame.shadow_groups {
+            self.geometry.encode_shadows(encoder, &self.shadow.layers[*layer], group, &frame.draws);
+        }
         self.geometry.encode_geometry(
             encoder,
             &self.targets,
-            &lit_group,
-            &draws,
-            particles.as_ref().map(|(group, count)| (group, *count)),
+            &frame.lit_group,
+            &frame.draws,
+            frame.particles.as_ref().map(|(group, count)| (group, *count)),
         );
-        self.fog.encode_volume(device, encoder, &lit_group);
-        let fogged = self.optics.scene_view();
-        self.fog.encode_apply(device, encoder, &self.kit, &self.frame, &self.targets, fogged);
-        self.optics.encode(device, encoder, &self.kit, &self.frame, &self.targets, output);
     }
+
+    /// The froxel volume (with history) and its composite over the frame.
+    pub(crate) fn encode_fog(&self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, frame: &PreparedFrame) {
+        self.fog.encode_volume(device, encoder, &frame.lit_group, self.frame_index);
+        self.fog.encode_apply(device, encoder, &self.kit, &self.frame, &self.targets, self.optics.scene_view());
+    }
+
+    /// The optics into `output`; ends the frame.
+    pub(crate) fn encode_optics(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, output: &wgpu::TextureView) {
+        self.optics.encode(device, encoder, &self.kit, &self.frame, &self.targets, output, self.moving);
+        self.frame_index += 1;
+    }
+}
+
+/// One frame's uploads and bind groups, between `prepare` and the stages.
+pub(crate) struct PreparedFrame<'s> {
+    lit_group: wgpu::BindGroup,
+    draws: Vec<(&'s gbuffer::MeshDraw<'s>, wgpu::BindGroup)>,
+    shadow_groups: Vec<(usize, wgpu::BindGroup)>,
+    particles: Option<(wgpu::BindGroup, u32)>,
 }
 
 /// A headless device on the platform's own backend (Metal, D3D12, Vulkan),
@@ -700,7 +863,8 @@ pub(crate) fn test_gpu() -> Option<TestGpu> {
     eprintln!("[ghost-forge test] adapter {} ({:?}, {:?})", info.name, info.backend, info.device_type);
     let wanted = wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
         | wgpu::Features::FLOAT32_FILTERABLE
-        | wgpu::Features::INDIRECT_FIRST_INSTANCE;
+        | wgpu::Features::INDIRECT_FIRST_INSTANCE
+        | wgpu::Features::TIMESTAMP_QUERY;
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("Ghost Forge Test Device"),
         required_features: adapter.features() & wanted,
@@ -764,5 +928,93 @@ pub(crate) fn half_to_f32(bits: u16) -> f32 {
         0 => sign * mantissa * 2f32.powi(-24),
         31 => if mantissa == 0.0 { sign * f32::INFINITY } else { f32::NAN },
         _ => sign * (1.0 + mantissa / 1024.0) * 2f32.powi(exponent - 15),
+    }
+}
+
+/// A 5x7 debug font, A-Z, 0-9 and a little punctuation (stills captions).
+#[cfg(test)]
+pub(crate) fn glyph(c: char) -> [u8; 7] {
+    match c.to_ascii_uppercase() {
+        '0' => [0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E],
+        '1' => [0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E],
+        '2' => [0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F],
+        '3' => [0x1F, 0x02, 0x04, 0x02, 0x01, 0x11, 0x0E],
+        '4' => [0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02],
+        '5' => [0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E],
+        '6' => [0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E],
+        '7' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
+        '8' => [0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E],
+        '9' => [0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C],
+        'A' => [0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+        'B' => [0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E],
+        'C' => [0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E],
+        'D' => [0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E],
+        'E' => [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F],
+        'F' => [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10],
+        'G' => [0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F],
+        'H' => [0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+        'I' => [0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E],
+        'J' => [0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C],
+        'K' => [0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11],
+        'L' => [0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F],
+        'M' => [0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11],
+        'N' => [0x11, 0x11, 0x19, 0x15, 0x13, 0x11, 0x11],
+        'O' => [0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+        'P' => [0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10],
+        'Q' => [0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D],
+        'R' => [0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11],
+        'S' => [0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E],
+        'T' => [0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
+        'U' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+        'V' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04],
+        'W' => [0x11, 0x11, 0x11, 0x15, 0x15, 0x15, 0x0A],
+        'X' => [0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11],
+        'Y' => [0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04],
+        'Z' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F],
+        '.' => [0, 0, 0, 0, 0, 0x0C, 0x0C],
+        '/' => [0x01, 0x01, 0x02, 0x04, 0x08, 0x10, 0x10],
+        '(' => [0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02],
+        ')' => [0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08],
+        '-' => [0, 0, 0, 0x1F, 0, 0, 0],
+        '+' => [0, 0x04, 0x04, 0x1F, 0x04, 0x04, 0],
+        ':' => [0, 0x0C, 0x0C, 0, 0x0C, 0x0C, 0],
+        ',' => [0, 0, 0, 0, 0x0C, 0x04, 0x08],
+        _ => [0; 7],
+    }
+}
+
+/// Burn a caption into the bottom-left corner of an RGBA8 image.
+#[cfg(test)]
+pub(crate) fn caption(pixels: &mut [u8], width: u32, height: u32, text: &str) {
+    let scale = 2u32;
+    let (x0, y0) = (24u32, height - 24 - 7 * scale);
+    let box_w = text.len() as u32 * 6 * scale + 16;
+    for y in y0 - 8..y0 + 7 * scale + 8 {
+        for x in x0 - 8..(x0 - 8 + box_w).min(width) {
+            let i = ((y * width + x) * 4) as usize;
+            for c in 0..3 {
+                pixels[i + c] = (pixels[i + c] as u32 * 2 / 5) as u8;
+            }
+        }
+    }
+    for (k, ch) in text.chars().enumerate() {
+        for (r, bits) in glyph(ch).iter().enumerate() {
+            for col in 0..5u32 {
+                if bits & (0x10 >> col) == 0 {
+                    continue;
+                }
+                for sy in 0..scale {
+                    for sx in 0..scale {
+                        let x = x0 + (k as u32 * 6 + col) * scale + sx;
+                        let y = y0 + r as u32 * scale + sy;
+                        if x >= width {
+                            continue;
+                        }
+                        let i = ((y * width + x) * 4) as usize;
+                        pixels[i..i + 3].copy_from_slice(&[235, 235, 230]);
+                    }
+                }
+            }
+        }
     }
 }

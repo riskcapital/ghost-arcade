@@ -1,7 +1,8 @@
 //! The shared frame every 3D producer draws into, and the two producers the
-//! forge ships with: lit meshes (PBR, spot light through its shadow map,
-//! studio environment) and particles (soft camera-facing discs, emissive or
-//! lit dust that only shows inside the beam).
+//! forge ships with: lit meshes (PBR under every spot light through its
+//! shadow map, plus image-based light from the prefiltered environment) and
+//! particles (soft camera-facing discs, emissive or lit dust that only shows
+//! inside the beams).
 //!
 //! Targets:
 //! - `hdr_color` Rgba16Float: linear HDR radiance, values over 1 kept;
@@ -185,8 +186,6 @@ struct Draw {
 "#;
 
 const MESH_SHADER: &str = r#"
-@group(0) @binding(1) var shadow_map: texture_depth_2d;
-@group(0) @binding(2) var shadow_sampler: sampler_comparison;
 @group(1) @binding(0) var<uniform> draw: Draw;
 
 struct VsOut {
@@ -230,20 +229,6 @@ fn fresnel(f0: vec3f, v_h: f32) -> vec3f {
     return f0 + (vec3f(1.0) - f0) * pow(1.0 - v_h, 5.0);
 }
 
-// A dark studio: soft overhead and side strips over a near-black room, so
-// metal reads as metal. Blurred by roughness through wider smoothsteps.
-fn environment(dir: vec3f, roughness: f32) -> vec3f {
-    let w = 0.04 + roughness * 0.6;
-    let up = smoothstep(0.55 - w, 0.75 + w, dir.y);
-    let strip_a = smoothstep(0.12 + w, 0.0, abs(dir.x + 0.55)) * smoothstep(-0.2 - w, 0.25, dir.y) * step(0.0, -dir.z);
-    let strip_b = smoothstep(0.08 + w, 0.0, abs(dir.z + 0.7)) * smoothstep(0.1 - w, 0.5, dir.y);
-    // Light the spot throws on the floor, bounced back up.
-    let floor_bounce = smoothstep(0.05, -0.5, dir.y) * 0.00004;
-    let base = mix(frame.ambient_ground.rgb, frame.ambient_sky.rgb, dir.y * 0.5 + 0.5);
-    let strips = (up * 0.6 + strip_a * 1.6 + strip_b * 0.9) * frame.ambient_sky.w;
-    return base + vec3f(strips) * vec3f(1.0, 0.9, 0.76) + floor_bounce * frame.light_color.rgb;
-}
-
 @fragment
 fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
     var n = normalize(in.normal);
@@ -255,14 +240,16 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
     let metal = draw.emissive_metal.w;
     let f0 = mix(vec3f(0.04), albedo, metal);
     let n_v = max(dot(n, v), 1e-4);
+    let cc = draw.params.x;
 
-    // Spot light through its shadow map and gobo.
-    let to_light = frame.light_pos.xyz - in.world;
-    let l = normalize(to_light);
-    let radiance = spot_radiance(in.world, n);
+    // Every spot light through its shadow map and gobo.
     var color = vec3f(0.0);
-    let n_l = max(dot(n, l), 0.0);
-    if (n_l > 0.0 && dot(radiance, vec3f(1.0)) > 0.0) {
+    for (var i = 0u; i < light_count(); i++) {
+        let l = normalize(lights[i].pos.xyz - in.world);
+        let n_l = max(dot(n, l), 0.0);
+        if (n_l <= 0.0) { continue; }
+        let radiance = spot_radiance(i, in.world, n, 12);
+        if (dot(radiance, vec3f(1.0)) <= 0.0) { continue; }
         let h = normalize(l + v);
         let n_h = max(dot(n, h), 0.0);
         let f = fresnel(f0, max(dot(v, h), 0.0));
@@ -270,7 +257,6 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
         let diffuse = (vec3f(1.0) - f) * (1.0 - metal) * albedo / PI;
         var lit = (diffuse + spec) * radiance * n_l;
         // Clear coat: a second, sharp lobe over the base.
-        let cc = draw.params.x;
         if (cc > 0.0) {
             let fc = 0.04 + 0.96 * pow(1.0 - max(dot(v, h), 0.0), 5.0);
             lit = lit * (1.0 - cc * fc) + vec3f(cc * fc * d_ggx(n_h, 0.02) * v_smith(n_v, n_l, 0.02)) * radiance * n_l;
@@ -278,13 +264,17 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
         color += lit;
     }
 
-    // Environment: diffuse irradiance and a roughness-blurred reflection,
-    // with a split-sum style Fresnel.
+    // Image-based light: prefiltered radiance (split sum) and irradiance.
     let r = reflect(-v, n);
-    let env_f = f0 + (max(vec3f(1.0 - rough), f0) - f0) * pow(1.0 - n_v, 5.0);
-    let ambient_occlusion = mix(0.35, 1.0, smoothstep(0.0, 0.6, in.world.y + 0.05));
-    color += (1.0 - metal) * albedo * environment(n, 1.0) * ambient_occlusion;
-    color += env_f * environment(r, rough) * ambient_occlusion;
+    let occlusion = mix(0.35, 1.0, smoothstep(0.0, 0.6, in.world.y + 0.05));
+    let spec_env = env_brdf(f0, rough, n_v);
+    color += (vec3f(1.0) - spec_env) * (1.0 - metal) * albedo * env_diffuse(n) * occlusion;
+    var reflection = env_specular(r, rough) * spec_env;
+    if (cc > 0.0) {
+        let fc = env_brdf(vec3f(0.04), 0.03, n_v);
+        reflection = reflection * (1.0 - cc * fc) + env_specular(r, 0.03) * cc * fc;
+    }
+    color += reflection * occlusion;
     color += draw.emissive_metal.rgb;
 
     var out: GOut;
@@ -298,21 +288,20 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
 "#;
 
 const SHADOW_SHADER: &str = r#"
+@group(0) @binding(0) var<uniform> light_view_proj: mat4x4f;
 @group(1) @binding(0) var<uniform> draw: Draw;
 
 @vertex
 fn vs_shadow(@location(0) position: vec3f, @location(1) normal: vec3f) -> @builtin(position) vec4f {
-    return frame.light_view_proj * (draw.model * vec4f(position, 1.0));
+    return light_view_proj * (draw.model * vec4f(position, 1.0));
 }
 "#;
 
 const PARTICLE_SHADER: &str = r#"
-@group(0) @binding(1) var shadow_map: texture_depth_2d;
-@group(0) @binding(2) var shadow_sampler: sampler_comparison;
 @group(1) @binding(0) var<storage, read> particles: array<Particle>;
 
 // pos_size: world position, radius (m). color: rgb, w > 0 = dust lit by the
-// spot (rgb is its albedo), w <= 0 = emissive (rgb is radiance).
+// spots (rgb is its albedo), w <= 0 = emissive (rgb is radiance).
 struct Particle { pos_size: vec4f, color: vec4f };
 
 struct VsOut {
@@ -338,11 +327,15 @@ fn vs_particle(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -
     out.uv = corner;
     var color = p.color.rgb;
     if (p.color.w > 0.0) {
-        // Forward-scattering dust: lit where the beam and shadow allow.
+        // Forward-scattering dust: lit where the beams and shadows allow.
         let v = normalize(frame.cam_pos.xyz - p.pos_size.xyz);
-        let l = normalize(frame.light_pos.xyz - p.pos_size.xyz);
-        let phase = henyey_greenstein(dot(-l, -v), 0.55);
-        color = p.color.rgb * spot_radiance(p.pos_size.xyz, l) * phase * 1.6;
+        var lit = vec3f(0.0);
+        for (var k = 0u; k < light_count(); k++) {
+            let l = normalize(lights[k].pos.xyz - p.pos_size.xyz);
+            let phase = henyey_greenstein(dot(-l, -v), 0.55);
+            lit += spot_radiance(k, p.pos_size.xyz, l, 1) * phase;
+        }
+        color = p.color.rgb * lit * 1.6;
     }
     out.color = color * fade * fade;
     return out;
@@ -375,30 +368,41 @@ pub(crate) struct Particle {
     pub(crate) color: [f32; 4],
 }
 
-/// The bind group 0 every geometry pass uses: frame uniforms, the spot's
-/// shadow map and its comparison sampler.
+/// The bind group 0 every lit pass uses (see `LIGHT_FNS`): frame uniforms,
+/// the shadow array and its comparison sampler, the lights, the
+/// environment's radiance and irradiance and their sampler.
 pub(crate) fn lit_frame_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     let visibility = wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE;
+    let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility, ty, count: None };
+    let float = |view_dimension| wgpu::BindingType::Texture {
+        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+        view_dimension,
+        multisampled: false,
+    };
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("Forge Lit Frame Layout"),
         entries: &[
             uniform_layout_entry(0, visibility),
-            wgpu::BindGroupLayoutEntry {
-                binding: 1,
-                visibility,
-                ty: wgpu::BindingType::Texture {
+            entry(
+                1,
+                wgpu::BindingType::Texture {
                     sample_type: wgpu::TextureSampleType::Depth,
-                    view_dimension: wgpu::TextureViewDimension::D2,
+                    view_dimension: wgpu::TextureViewDimension::D2Array,
                     multisampled: false,
                 },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 2,
-                visibility,
-                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
-                count: None,
-            },
+            ),
+            entry(2, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison)),
+            entry(
+                3,
+                wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+            ),
+            entry(4, float(wgpu::TextureViewDimension::D2)),
+            entry(5, float(wgpu::TextureViewDimension::D2)),
+            entry(6, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
         ],
     })
 }
@@ -436,10 +440,11 @@ impl GeometryPasses {
             entries: &[uniform_layout_entry(0, wgpu::ShaderStages::VERTEX)],
         });
         let module = |label: &str, body: &str| {
-            let light = if body.contains("shadow_map") { LIGHT_FNS } else { "" };
+            // The shadow pass binds only the light's matrix at group 0.
+            let prelude = if body.contains("vs_shadow") { String::new() } else { format!("{FRAME_PRELUDE}{LIGHT_FNS}") };
             device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(label),
-                source: wgpu::ShaderSource::Wgsl(format!("{FRAME_PRELUDE}{light}{DRAW_STRUCT}{body}").into()),
+                source: wgpu::ShaderSource::Wgsl(format!("{prelude}{DRAW_STRUCT}{body}").into()),
             })
         };
         let gbuffer_targets = |blend: Option<wgpu::BlendState>, all: bool| {
@@ -571,11 +576,12 @@ impl GeometryPasses {
         })
     }
 
-    pub(crate) fn shadow_frame_group(&self, device: &wgpu::Device, frame: &wgpu::Buffer) -> wgpu::BindGroup {
+    /// Group 0 of a shadow pass: the light's view-projection uniform.
+    pub(crate) fn shadow_frame_group(&self, device: &wgpu::Device, light_view_proj: &wgpu::Buffer) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &self.shadow_frame_layout,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: frame.as_entire_binding() }],
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: light_view_proj.as_entire_binding() }],
         })
     }
 
@@ -587,7 +593,7 @@ impl GeometryPasses {
         })
     }
 
-    /// Depth of every shadow-casting mesh from the spot light.
+    /// Depth of every shadow-casting mesh from one light, into its layer.
     pub(crate) fn encode_shadows(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -596,7 +602,7 @@ impl GeometryPasses {
         draws: &[(&MeshDraw, wgpu::BindGroup)],
     ) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("Forge Spot Shadow"),
+            label: Some("Forge Light Shadow"),
             color_attachments: &[],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: shadow_view,

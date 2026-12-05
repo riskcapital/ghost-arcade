@@ -1,12 +1,16 @@
-//! Look-development stills: a gallery plinth with a gold knot, dust and
-//! embers in haze, a breakup-gobo spot through the fog, depth of field and
-//! bloom. Rendered headless on the platform backend and written as PNGs to
-//! `GA_FORGE_STILLS_DIR` (default `target/forge-stills`). Also the forge's
-//! no-validation-errors check on every backend CI runs.
+//! Look-development stills: a gallery plinth with a gold knot under a
+//! studio environment (prefiltered IBL), dust and embers in temporal haze,
+//! a breakup-gobo key and three coloured beams through the fog, depth of
+//! field and bloom. Rendered headless on the platform backend (48 frames
+//! each, so the fog history settles; the full frame's ms is burned in) and
+//! written as PNGs to `GA_FORGE_STILLS_DIR` (default `target/forge-stills`).
+//! Also the forge's no-validation-errors check on every backend CI runs,
+//! including an HDRI bake.
 
 use super::camera::{Camera, Mat4, cross, mul, normalize, rotation_x, rotation_y, scale, translation};
 use super::gbuffer::{GpuMesh, Material, MeshDraw, Particle, Vertex};
-use super::{Ambient, FogSettings, ForgeScene, GhostForge, OpticsSettings, SpotLight, read_texture, test_gpu};
+use super::ibl::Environment;
+use super::{Ambient, FogSettings, ForgeScene, GhostForge, OpticsSettings, SpotLight, caption, read_texture, test_gpu};
 
 fn torus_knot(p: f32, q: f32, tube: f32, segments: usize, sides: usize) -> (Vec<Vertex>, Vec<u32>) {
     let curve = |t: f32| {
@@ -118,7 +122,7 @@ fn particles(knot_center: [f32; 3]) -> Vec<Particle> {
 struct Still {
     name: &'static str,
     camera: Camera,
-    spot: SpotLight,
+    lights: Vec<SpotLight>,
     knot_spin: f32,
     knot_prev_spin: f32,
     optics: OpticsSettings,
@@ -135,7 +139,27 @@ fn stills() -> Vec<Still> {
         gobo: 0.85,
         gobo_scale: 3.2,
         softness: 1.6,
+        casts_shadow: true,
     };
+    // Three narrow coloured beams from the rig above and behind.
+    let beam = |position: [f32; 3], target: [f32; 3], color: [f32; 3]| SpotLight {
+        position,
+        target,
+        color,
+        intensity: 1400.0,
+        outer_angle: 0.075,
+        inner_angle: 0.03,
+        gobo: 0.0,
+        gobo_scale: 1.0,
+        softness: 1.2,
+        casts_shadow: true,
+    };
+    let beams = [
+        beam([3.6, 7.2, -3.2], [-0.3, 0.0, 0.9], [1.0, 0.16, 0.62]),
+        beam([-1.2, 7.6, -4.4], [0.9, 0.0, 1.2], [0.12, 0.62, 1.0]),
+        beam([1.0, 7.8, -5.0], [-1.6, 0.0, 0.4], [1.0, 0.55, 0.12]),
+    ];
+    let rig = |key: SpotLight| [key, beams[0], beams[1], beams[2]].to_vec();
     vec![
         Still {
             name: "forge-01-gallery",
@@ -147,7 +171,7 @@ fn stills() -> Vec<Still> {
                 focus_distance: 5.65,
                 ..Camera::default()
             },
-            spot: warm,
+            lights: rig(warm),
             knot_spin: 0.5,
             knot_prev_spin: 0.5,
             optics: OpticsSettings { exposure: 1.35, ..OpticsSettings::default() },
@@ -162,7 +186,7 @@ fn stills() -> Vec<Still> {
                 focus_distance: 4.9,
                 ..Camera::default()
             },
-            spot: SpotLight { color: [0.72, 0.84, 1.0], intensity: 1000.0, gobo: 0.6, ..warm },
+            lights: rig(SpotLight { color: [0.72, 0.84, 1.0], intensity: 1000.0, gobo: 0.6, ..warm }),
             knot_spin: 1.4,
             knot_prev_spin: 1.4,
             optics: OpticsSettings { streak: 0.08, exposure: 1.35, ..OpticsSettings::default() },
@@ -177,7 +201,7 @@ fn stills() -> Vec<Still> {
                 focus_distance: 5.0,
                 ..Camera::default()
             },
-            spot: warm,
+            lights: rig(warm),
             knot_spin: 2.1,
             knot_prev_spin: 1.95,
             optics: OpticsSettings { exposure: 1.35, ..OpticsSettings::default() },
@@ -198,7 +222,19 @@ fn ghost_forge_renders_the_look_development_stills() {
     let (width, height) = (1920u32, 1080u32);
     let device = &gpu.device;
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-    let forge = GhostForge::new(device, &gpu.queue, width, height);
+    let mut forge = GhostForge::new(device, &gpu.queue, width, height);
+    // The HDRI path bakes too (a synthetic dusk gradient with a hot sun).
+    let (hw, hh) = (256u32, 128u32);
+    let hdri: Vec<f32> = (0..hw * hh)
+        .flat_map(|i| {
+            let (x, y) = ((i % hw) as f32 / hw as f32, (i / hw) as f32 / hh as f32);
+            let sun = if (x - 0.3).abs() < 0.01 && (y - 0.45).abs() < 0.02 { 400.0 } else { 0.0 };
+            [0.2 * (1.0 - y) + sun, 0.08 * (1.0 - y) + sun * 0.8, 0.12 * y + sun * 0.6, 1.0]
+        })
+        .collect();
+    let _ = Environment::from_equirect(device, &gpu.queue, hw, hh, &hdri, 1.0, 0.25);
+    let ambient = Ambient { sky: [0.004, 0.0045, 0.006], ground: [0.002, 0.0018, 0.0016], strips: 0.18 };
+    forge.environment = Environment::studio(device, &gpu.queue, &ambient);
     let (knot_v, knot_i) = torus_knot(2.0, 3.0, 0.32, 720, 48);
     let knot = GpuMesh::new(device, &knot_v, &knot_i);
     let (box_v, box_i) = cuboid();
@@ -248,7 +284,7 @@ fn ghost_forge_renders_the_look_development_stills() {
             (fixed(compose(&translation([0.0, 0.5, 0.0]), &scale([1.3, 1.0, 1.3]))), lacquer, true),
             ((knot_model(still.knot_spin), knot_model(still.knot_prev_spin)), gold, true),
         ];
-        let meshes = pieces
+        let meshes = || pieces
             .iter()
             .enumerate()
             .map(|(i, ((model, prev_model), material, casts_shadow))| MeshDraw {
@@ -259,10 +295,10 @@ fn ghost_forge_renders_the_look_development_stills() {
                 casts_shadow: *casts_shadow,
             })
             .collect();
-        let scene = ForgeScene {
+        let scene = |time: f32| ForgeScene {
             camera: still.camera,
             prev_camera: still.camera,
-            spot: still.spot,
+            lights: still.lights.clone(),
             fog: FogSettings {
                 density: 0.03,
                 height_falloff: 0.18,
@@ -274,19 +310,83 @@ fn ghost_forge_renders_the_look_development_stills() {
                 far: 40.0,
             },
             optics: still.optics,
-            ambient: Ambient { sky: [0.004, 0.0045, 0.006], ground: [0.002, 0.0018, 0.0016], strips: 0.18 },
-            meshes,
+            ambient,
+            meshes: meshes(),
             particles: Some((&particle_buffer, dust.len() as u32)),
-            time: 3.0,
+            time,
         };
-        let mut encoder = device.create_command_encoder(&Default::default());
-        forge.render(device, &gpu.queue, &mut encoder, &scene, &output_view);
-        gpu.queue.submit([encoder.finish()]);
-        let pixels = read_texture(&gpu, &output, 4);
+        // Settle the fog history, then time the full frame (two in flight).
+        forge.reset_history();
+        let frames = 48;
+        let timed_from = 16;
+        let mut in_flight = std::collections::VecDeque::new();
+        let mut start = std::time::Instant::now();
+        for frame in 0..frames {
+            if frame == timed_from {
+                let _ = device.poll(wgpu::PollType::wait_indefinitely());
+                in_flight.clear();
+                start = std::time::Instant::now();
+            }
+            let mut encoder = device.create_command_encoder(&Default::default());
+            forge.render(device, &gpu.queue, &mut encoder, &scene(3.0 + frame as f32 / 60.0), &output_view);
+            in_flight.push_back(gpu.queue.submit([encoder.finish()]));
+            if in_flight.len() > 2 {
+                let index = in_flight.pop_front().unwrap();
+                let _ = device.poll(wgpu::PollType::Wait { submission_index: Some(index), timeout: None });
+            }
+        }
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        let ms = start.elapsed().as_secs_f64() * 1000.0 / (frames - timed_from) as f64;
+        // Per stage, by difference: the same pipelined loop with the frame
+        // cut after the surfaces, after the fog, and whole. (Backends overlap
+        // passes, so in-frame timestamps would not bracket them.)
+        let mut cut_ms = [0.0f64; 3];
+        let mut cpu_optics = 0.0f64;
+        for (cut, ms_out) in cut_ms.iter_mut().enumerate() {
+            let frames = 30;
+            let mut in_flight = std::collections::VecDeque::new();
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            let start = std::time::Instant::now();
+            for frame in 0..frames {
+                let scene = scene(4.0 + frame as f32 / 60.0);
+                let mut encoder = device.create_command_encoder(&Default::default());
+                {
+                    let prepared = forge.prepare(device, &gpu.queue, &scene);
+                    forge.encode_surfaces(&mut encoder, &prepared);
+                    if cut >= 1 {
+                        forge.encode_fog(device, &mut encoder, &prepared);
+                    }
+                }
+                if cut >= 2 {
+                    let t = std::time::Instant::now();
+                    forge.encode_optics(device, &mut encoder, &output_view);
+                    cpu_optics += t.elapsed().as_secs_f64() * 1000.0;
+                }
+                in_flight.push_back(gpu.queue.submit([encoder.finish()]));
+                if in_flight.len() > 2 {
+                    let index = in_flight.pop_front().unwrap();
+                    let _ = device.poll(wgpu::PollType::Wait { submission_index: Some(index), timeout: None });
+                }
+            }
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            *ms_out = start.elapsed().as_secs_f64() * 1000.0 / frames as f64;
+        }
+        let stage_ms = [cut_ms[0], cut_ms[1] - cut_ms[0], cut_ms[2] - cut_ms[1]];
+        eprintln!("[ghost-forge] optics CPU encode {:.2} ms/frame", cpu_optics / 30.0);
+        let stage_frames = 1;
+        let [surfaces, fog, optics] = stage_ms.map(|t| t / stage_frames as f64);
+        eprintln!("[ghost-forge] {}: stages ms - shadows+surfaces (4 lights, IBL, 45k particles) {surfaces:.2}, fog {fog:.2}, optics {optics:.2}", still.name);
+        let mut pixels = read_texture(&gpu, &output, 4);
         let mean = pixels.iter().step_by(4).map(|&v| v as f64).sum::<f64>() / (width * height) as f64;
         let bright = pixels.chunks(4).filter(|p| p[0] > 230).count();
-        eprintln!("[ghost-forge] {}: mean red {mean:.1}, {bright} near-white pixels", still.name);
+        eprintln!("[ghost-forge] {}: {ms:.2} ms/frame, mean red {mean:.1}, {bright} near-white pixels", still.name);
         assert!(mean > 2.0 && mean < 200.0, "{} is blank or blown out (mean {mean})", still.name);
+        caption(
+            &mut pixels,
+            width,
+            height,
+            &format!("GHOST FORGE - {ms:.1} MS FULL FRAME - {width}X{height} - IBL + 4 BEAMS + TEMPORAL FOG - {}", still.name.to_uppercase()),
+        );
         let path = dir.join(format!("{}.png", still.name));
         image::save_buffer(&path, &pixels, width, height, image::ColorType::Rgba8).unwrap();
         eprintln!("[ghost-forge] wrote {}", path.display());
