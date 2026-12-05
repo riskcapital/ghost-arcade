@@ -266,7 +266,7 @@ fn march(o: vec2f, d: vec2f, t0: f32, t1: f32) -> vec4f {
         var e = m.rgb;
         if (lit) {
             let tm = max(t + 0.5 * chord, 0.5);
-            let hs = textureSampleLevel(height, samp, mid / size, 0.0).r;
+            let hs = textureSampleLevel(height, samp, mid / size, max(f32(P.jump) - 2.0, 0.0)).r;
             let rise = hs + P.light_h - hp;
             let vis = clamp((rise / tm - hor) / P.soft + 0.5, 0.0, 1.0);
             // Closer than the light's height, flatland's own 1/t already
