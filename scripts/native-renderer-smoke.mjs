@@ -1413,7 +1413,9 @@ async function main() {
     }
     if (
       !!capabilities.features.shared_texture_upload !== outputExportExpected ||
-      capabilities.features.native_texture_share_sender
+      // The Syphon / Spout sender ships on macOS and Windows (texture_share.rs),
+      // as the doctor and the broker contract expect.
+      !!capabilities.features.native_texture_share_sender !== outputExportExpected
     ) {
       throw new Error(`native shared-texture capability mismatch: ${JSON.stringify(capabilities.features)}`);
     }

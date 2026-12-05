@@ -210,6 +210,9 @@ impl DisplayClock {
     }
 
     /// Follow the output window onto `monitor`.
+    // The display id is `()` where the platform has no display clock (Linux),
+    // so the comparison below is always equal there.
+    #[allow(clippy::unit_cmp)]
     pub fn follow(&mut self, monitor: &MonitorHandle) -> Result<(), String> {
         let display = imp::display_id(monitor).ok_or("no display id for the output window's monitor")?;
         if display != self.display {
