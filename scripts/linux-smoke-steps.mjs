@@ -257,6 +257,17 @@ export async function setLayerVisible(c, name, visible) {
   await sleep(300);
 }
 
+/** Delete a layer with its row's delete button. */
+export async function deleteLayer(c, name) {
+  await openTab(c, 'Layers');
+  await c.clickElement(`${layerRow(name)}?.querySelector('.btn-delete')`);
+  await sleep(500);
+  // Safe mode asks first ("Delete layer …?"): confirm, as a person would.
+  const confirm = "[...document.querySelectorAll('[role=\"dialog\"] button, .confirm-popover button')].find(b=>b.textContent.trim()==='Delete')";
+  if (await c.exists(confirm)) await c.clickElement(confirm);
+  await c.waitFor(`!(${layerRow(name)})`, 5000, `layer "${name}" deleted`);
+}
+
 /** Drop a file from disk onto an element (real drag-and-drop events). */
 export async function dropFile(c, targetExpression, file) {
   const p = await c.center(targetExpression);

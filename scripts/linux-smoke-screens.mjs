@@ -6,7 +6,7 @@ import { el, sleep } from './linux-smoke-cdp.mjs';
 import { crop, encodePng, meanBox, meanDifference, srgbToLinear, stats } from './linux-smoke-image.mjs';
 import { rootScreenshot, windowChildren, windowInfo, windowTree, xKey } from './linux-smoke-x11.mjs';
 import {
-  addLayer, chooseField, coreSnapshot, dropFile, layerNames, openTab, round, rpc, setCheckbox, setLayerVisible,
+  addLayer, chooseField, coreSnapshot, deleteLayer, dropFile, layerNames, openTab, round, rpc, setCheckbox,
   setNumberField, typeAheadSelect,
 } from './linux-smoke-steps.mjs';
 
@@ -263,16 +263,14 @@ export const stepCalibration = {
   id: 'd', title: 'Projector calibration: corner homography and paired overlap blend',
   async run(t) {
     const { c } = t;
-    const before = await layerNames(c).catch(() => []);
     try {
       await this.calibrate(t);
     } finally {
-      // Hand the next steps the editor c found: no Screens presenting, the
-      // earlier layers showing and the coordinate image hidden, even when a
-      // check above threw part-way.
+      // Hand the next steps an editor with no Screens presenting, even when
+      // a check above threw part-way. The coordinate image stays as the
+      // program: cheap content for the recording and output steps.
       try {
         await removeAllScreens(c);
-        for (const name of await layerNames(c)) await setLayerVisible(c, name, before.includes(name));
       } catch (error) {
         t.note(`clean-up after d: ${error.message}`);
       }
@@ -282,8 +280,12 @@ export const stepCalibration = {
     const { c } = t;
     const a = t.shared.screenA;
     if (!a) throw new Error('step c did not leave a Screen open');
-    // Known content: hide what is there, add one full-frame coordinate image.
-    for (const name of await layerNames(c)) await setLayerVisible(c, name, false);
+    // Known content: one full-frame coordinate image. The earlier layers are
+    // deleted, not hidden: b's 1080p GPU Shader keeps software Vulkan
+    // (lavapipe) under one frame a second, and then the core answers RPCs
+    // like attach_slice_window too late for two Screens. This step tests
+    // calibration and overlap, not software rendering speed.
+    for (const name of await layerNames(c)) await deleteLayer(c, name);
     const image = writeCoordinateImage(path.join(t.outDir, 'd-coordinates.png'));
     await addLayer(c, 'Media layer');
     await c.waitFor("!!document.querySelector('.media-drop-zone')", 8000, 'media drop zone');
