@@ -484,11 +484,16 @@ export class SVGLayerRenderer {
     this.perspCamera.fov = fovDeg;
     this.perspCamera.aspect = this.width / this.height;
     this.perspCamera.position.set(0, 0, camZ);
-    this.perspCamera.up.set(0, -1, 0); // Y-down convention
+    // Y-down like the SVG and the ortho camera: flip Y in the projection.
+    // (An upside-down `up` vector rolls the view 180 degrees, which mirrors
+    // X as well: the 3D picture came out left-right reversed.)
+    this.perspCamera.up.set(0, 1, 0);
     this.perspCamera.lookAt(0, 0, 0);
     this.perspCamera.near = Math.max(1, camZ - this.height * 2);
     this.perspCamera.far = camZ + this.height * 4;
     this.perspCamera.updateProjectionMatrix();
+    this.perspCamera.projectionMatrix.elements[5] *= -1;
+    this.perspCamera.projectionMatrixInverse.copy(this.perspCamera.projectionMatrix).invert();
   }
 
   /**

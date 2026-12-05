@@ -182,6 +182,20 @@ describe('SVG preview renderer: modes and live settings', () => {
     expect(fill.fragmentShader).toContain('1.0 + uHeartbeat');
   });
 
+  it('the 3D camera keeps left on the left and top on top (it mirrored X)', () => {
+    const r = make();
+    const cam = r.perspCamera as THREE.PerspectiveCamera;
+    cam.updateMatrixWorld();
+    // Scene is Y-down: (+x, +y) is right and below the centre.
+    const p = new THREE.Vector3(100, 100, 0).project(cam);
+    expect(p.x).toBeGreaterThan(0);
+    expect(p.y).toBeLessThan(0); // NDC y is up, so below the centre is negative
+    // Same as the flat (ortho) camera.
+    const o = new THREE.Vector3(100, 100, 0).project(r.camera);
+    expect(Math.sign(o.x)).toBe(Math.sign(p.x));
+    expect(Math.sign(o.y)).toBe(Math.sign(p.y));
+  });
+
   it('renders on a transparent background', () => {
     const r = make();
     expect(r.scene.background).toBeNull();
