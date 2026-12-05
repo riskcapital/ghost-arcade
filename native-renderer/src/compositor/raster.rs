@@ -1,8 +1,9 @@
 //! Rasterised layers: the program composite drawn as one draw per layer
 //! instead of one fullscreen pass that loops over the layers per pixel.
-//! On by default; GA_CORE_COMPOSITOR=legacy turns it off (see raster.wgsl
-//! for the shaders). Without float32 blending on the device it is not made
-//! and every frame is drawn by the legacy compositor.
+//! On by default on GPUs; GA_CORE_COMPOSITOR=legacy turns it off, and a
+//! software adapter needs GA_CORE_COMPOSITOR=raster (raster_compositor_on;
+//! see raster.wgsl for the shaders). Without float32 blending on the device
+//! it is not made and every frame is drawn by the legacy compositor.
 //!
 //! It draws the program and the views composited after it (deck monitors,
 //! the record target, Screens drawn straight from the compositor, through
@@ -80,16 +81,23 @@ pub(crate) const RASTER_TOLERANCE_LSB: u8 = 1;
 /// below it is still empty: the first pass has no copy to read.
 const RASTER_BELOW_CLEAR: u32 = 1 << 16;
 
-/// The raster compositor is on unless GA_CORE_COMPOSITOR=legacy.
-pub(crate) fn raster_compositor_requested() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| raster_compositor_wanted(std::env::var("GA_CORE_COMPOSITOR").ok().as_deref()))
+/// Whether the raster compositor is made on this adapter: on GPUs unless
+/// GA_CORE_COMPOSITOR=legacy. A software adapter (llvmpipe, WARP) keeps the
+/// legacy compositor unless GA_CORE_COMPOSITOR=raster asks for it: there its
+/// three shader builds compete with the first frames for the CPU, and its
+/// frame cost has not been measured.
+pub(crate) fn raster_compositor_on(adapter_is_software: bool) -> bool {
+    raster_compositor_wanted(std::env::var("GA_CORE_COMPOSITOR").ok().as_deref(), adapter_is_software)
 }
 
-/// GA_CORE_COMPOSITOR's value: "legacy" turns the raster compositor off;
-/// anything else (unset, "raster") leaves it on.
-fn raster_compositor_wanted(value: Option<&str>) -> bool {
-    !value.is_some_and(|value| value.trim().eq_ignore_ascii_case("legacy"))
+/// GA_CORE_COMPOSITOR's value: "legacy" turns the raster compositor off,
+/// "raster" on; unset (or anything else) leaves the adapter's default.
+fn raster_compositor_wanted(value: Option<&str>, adapter_is_software: bool) -> bool {
+    match value.map(str::trim) {
+        Some(value) if value.eq_ignore_ascii_case("legacy") => false,
+        Some(value) if value.eq_ignore_ascii_case("raster") => true,
+        _ => !adapter_is_software,
+    }
 }
 
 /// The raster compositor shader: heartbeat.wgsl without generated content
@@ -721,11 +729,15 @@ mod tests {
 
     #[test]
     fn raster_compositor_is_the_default_and_legacy_opts_out() {
-        assert!(raster_compositor_wanted(None));
-        assert!(raster_compositor_wanted(Some("raster")));
-        assert!(raster_compositor_wanted(Some("")));
-        assert!(!raster_compositor_wanted(Some("legacy")));
-        assert!(!raster_compositor_wanted(Some(" LEGACY ")));
+        assert!(raster_compositor_wanted(None, false));
+        assert!(raster_compositor_wanted(Some("raster"), false));
+        assert!(raster_compositor_wanted(Some(""), false));
+        assert!(!raster_compositor_wanted(Some("legacy"), false));
+        assert!(!raster_compositor_wanted(Some(" LEGACY "), false));
+        // Software adapters: legacy unless raster is asked for.
+        assert!(!raster_compositor_wanted(None, true));
+        assert!(!raster_compositor_wanted(Some("legacy"), true));
+        assert!(raster_compositor_wanted(Some("raster"), true));
     }
 
     fn quad(x0: f32, y0: f32, x1: f32, y1: f32, mode: f32) -> LayerGpu {
