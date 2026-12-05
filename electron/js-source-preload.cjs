@@ -22,4 +22,23 @@ contextBridge.exposeInMainWorld('ghostHost', {
   stepped: (n) => {
     if (Number.isSafeInteger(n)) ipcRenderer.send('ghost-js:stepped', n);
   },
+  // Plugins only (js-plugin-page.js): MIDI the manifest asked for, the
+  // watchdog's pause, and the runtime's once-a-second frame report.
+  onMidi: (callback) => {
+    if (typeof callback !== 'function') return;
+    ipcRenderer.on('ghost-js:midi', (_event, events) => callback(events));
+  },
+  onPause: (callback) => {
+    if (typeof callback !== 'function') return;
+    ipcRenderer.on('ghost-js:pause', () => callback());
+  },
+  report: (report) => {
+    if (!report || typeof report !== 'object') return;
+    ipcRenderer.send('ghost-js:report', {
+      frames: Number(report.frames) || 0,
+      busyMs: Number(report.busyMs) || 0,
+      maxMs: Number(report.maxMs) || 0,
+      errors: Number(report.errors) || 0,
+    });
+  },
 });

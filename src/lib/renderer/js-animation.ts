@@ -177,6 +177,11 @@ export interface IframePage {
  * instead of keeping the page busy.
  */
 export function iframePage(jsAnimation: JSAnimationSource, options: IframePageOptions = {}): IframePage {
+  // A community plugin runs only in its sandboxed offscreen host, never in
+  // an iframe inside the editor.
+  if (jsAnimation.animationType === 'plugin' || jsAnimation.plugin) {
+    throw new Error('A plugin runs only in its sandboxed host');
+  }
   const document = singlePlayableDocument(jsAnimation, { guardLoops: true });
   const { html, layout } = injectIframeRuntimeShims(document.html, options);
   return {
@@ -422,7 +427,7 @@ export function createJSAnimationContext(
 
   const restart = (next: JSAnimationSource) => {
     start(next);
-    context.animationType = next.animationType;
+    context.animationType = next.animationType === 'p5js' ? 'p5js' : 'threejs';
   };
 
   const follow = (next: JSAnimationSource) => {
@@ -455,7 +460,7 @@ export function createJSAnimationContext(
       return output;
     },
     texture,
-    animationType: jsAnimation.animationType,
+    animationType: jsAnimation.animationType === 'p5js' ? 'p5js' : 'threejs',
     updateTexture,
     updateParams,
     restart,

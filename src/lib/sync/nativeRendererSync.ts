@@ -1,6 +1,7 @@
 import { engineDate } from '../recording/renderClock';
 import { followLinkedLines } from '../lines/linkedLines';
 import { setLiveClockOrigin } from './liveClock';
+import { safetyList } from '../community/blocklist';
 import { applyParamOverrides, type ParamOverrideSet } from '../keyframes/applyParamOverrides';
 import { withGroupsApart } from '../renderer/groupsApart';
 import { currentLineFrame } from '../timeline/lines/lineRuntime';
@@ -5033,9 +5034,11 @@ function isAnimatedGifUri(uri: string | null | undefined): boolean {
 }
 
 function nativeMediaSourceUnsupportedReason(
-  src: NonNullable<Layer['source']>,
+  layerSource: NonNullable<Layer['source']>,
   options: NativeUnsupportedSourceOptions = {},
 ): string | null {
+  // A file blocked for safety plays as its placeholder, never as itself.
+  const src = safetyList.safeSource(layerSource);
   // A paired phone's camera / depth feed: frames arrive by upload under the
   // feed's own source id (phoneFeedPump). A feed that is not connected shows
   // nothing, never another layer's picture.
@@ -5053,7 +5056,7 @@ function nativeMediaSourceUnsupportedReason(
       ? null
       : 'shader:source-required';
   }
-  if (sourceType === 'threejs' || sourceType === 'p5js' || sourceType === 'javascript') {
+  if (sourceType === 'threejs' || sourceType === 'p5js' || sourceType === 'javascript' || sourceType === 'plugin') {
     // A page that reduces to one fragment shader renders in the core; any
     // other page runs in an offscreen host and arrives as frames.
     return nativeShaderSourceFromJavascript(src.jsAnimation) || isNativeJsCanvasSource(src)
@@ -5078,9 +5081,11 @@ function nativeFileSourceParamUnsupportedReason(src: Record<string, any>): strin
 }
 
 export function nativeLayerSourceFromMediaSource(
-  src: NonNullable<Layer['source']>,
+  layerSource: NonNullable<Layer['source']>,
   previewElement: CanvasImageSource | null = null,
 ): NativeLayerSource {
+  // A file blocked for safety plays as its placeholder, never as itself.
+  const src = safetyList.safeSource(layerSource);
   const phoneFeed = phoneFeedKeyFromUri(src.src);
   if (phoneFeed) {
     // Every layer and deck cell showing this feed reads the one upload; the

@@ -10,7 +10,8 @@ import type { GenerationType } from '../api/ai-client';
 import { localServerFetch } from '../remote/remotePairing';
 import { fetchCommunityCatalog, syncCommunityCatalog, type CommunitySyncResult } from '../community/communitySync';
 import { loadSketches, saveSketch, removeSketch, announceSketchChanges } from './sketchLibrary';
-import { communityEffectVersions, installCommunityEffect, removeCommunityEffect } from '../effects/customEffects';
+import { communityEffectHashes, communityEffectVersions, installCommunityEffect, removeCommunityEffect } from '../effects/customEffects';
+import { safetyList } from '../community/blocklist';
 
 export interface SavedShader {
   id: string;
@@ -60,6 +61,8 @@ export interface SyncResult {
   removed?: number;
   /** Items left out because they failed the signature or hash check. */
   rejected?: string[];
+  /** Library items removed because their file was blocked for safety. */
+  blocked?: number;
 }
 
 export interface ShaderLibraryState {
@@ -295,7 +298,7 @@ function createShaderLibraryStore() {
       // pages) when the site offers one; otherwise the shader-only feed.
       // A catalog that comes back but fails its signature check throws:
       // it is never quietly swapped for the unsigned feed.
-      const community = await fetchCommunityCatalog(base, fetch);
+      const community = await fetchCommunityCatalog(base, fetch, { lastGeneratedAt: safetyList.lastGeneratedAt() });
       if (community) return syncCommunity(community);
       return syncShaderFeed(base);
     },
@@ -342,16 +345,28 @@ function createShaderLibraryStore() {
         await deleteShaderFromDisk(id);
       },
       loadSketches: async () => (await loadSketches()).filter((s) => s.jsAnimation.origin?.kind === 'community'),
+      loadAllSketches: loadSketches,
       putSketch: saveSketch,
       removeSketch,
       sketchesChanged: announceSketchChanges,
       effectVersions: communityEffectVersions,
       putEffect: (entry, code) => installCommunityEffect(
         code,
-        { id: entry.id, version: entry.version, licence: entry.licence, ...(entry.author?.url ? { authorUrl: entry.author.url } : {}) },
+        { id: entry.id, version: entry.version, licence: entry.licence, sha256: entry.sha256, ...(entry.author?.url ? { authorUrl: entry.author.url } : {}) },
         { author: entry.author?.name },
       ),
       removeEffect: removeCommunityEffect,
+      effectHashes: communityEffectHashes,
+      safety: safetyList,
+      shaderCodes: () => new Map(get({ subscribe }).shaders.filter((s) => typeof s.code === 'string').map((s) => [s.id, s.code as string])),
+      removeBlockedShader: async (id) => {
+        update((state) => {
+          const shaders = state.shaders.filter((s) => s.id !== id);
+          saveToStorage(shaders);
+          return { ...state, shaders };
+        });
+        await deleteShaderFromDisk(id);
+      },
     });
   }
 

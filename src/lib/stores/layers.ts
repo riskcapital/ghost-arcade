@@ -1,4 +1,5 @@
 import {sanitizeStoredInteractive} from '../mobile/studio/interactive';
+import { safetyList } from '../community/blocklist';
 import { addonUsable, checkAddons } from '../addons/addonAccess';
 import {introScene} from '../mobile/studio/interactiveLibrary';
 import { buildWorld, WORLDS, type StageShape, type WorldId } from '../scene3d/worlds';
@@ -7290,6 +7291,21 @@ void main() {
             }
         };
 
+        // A project opening is when a newly fetched safety blocklist takes
+        // effect (never mid-show). A layer whose file is blocked keeps its
+        // place but loses the file: "Removed for safety" shows instead.
+        if (openingFile) safetyList.activate();
+        const withoutBlocked = (layer: any) => {
+          if (layer?.source && typeof layer.source === 'object') {
+            const safe = safetyList.safeSource(layer.source);
+            if (safe !== layer.source) {
+              console.warn(`[Import] "${layer.name ?? layer.id}": its file was blocked for safety and was removed`);
+              layer.source = safe;
+            }
+          }
+          return layer;
+        };
+
         // Reconstruct the project with proper defaults
         const importedProject: Project = {
           id: proj.id || generateUUID(),
@@ -7300,7 +7316,7 @@ void main() {
           layers: (proj.layers || []).map(layer => {
             const imported = this._importLayer(layer);
             resolveLayerMedia(imported);
-            return imported;
+            return withoutBlocked(imported);
           }),
           mappingComposition: normalizeMappingCompositionState(proj.mappingComposition),
           vjMode: importedVjMode,
@@ -7312,7 +7328,7 @@ void main() {
               ? {
                   ...preset,
                   layers: sanitizeInteractiveLayers(preset.layers.map(migrateStageLayerCorners), 'stage preset')
-                    .map((layer: any) => { resolveLayerMedia(layer); return layer; }),
+                    .map((layer: any) => { resolveLayerMedia(layer); return withoutBlocked(layer); }),
                 }
               : preset
           )),
