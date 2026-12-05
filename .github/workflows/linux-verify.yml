@@ -31,7 +31,7 @@ env:
   # smoke run measures with.
   GA_TEST_SOFTWARE_VULKAN: '1'
   APT_RUNTIME: >-
-    xvfb xserver-xorg-core xserver-xorg-video-dummy openbox dbus-x11 xdotool x11-utils x11-xserver-utils imagemagick ffmpeg
+    xvfb xserver-xorg-core xserver-xorg-video-dummy openbox dbus-x11 xdotool x11-utils x11-xserver-utils imagemagick ffmpeg gdb
     mesa-vulkan-drivers libvulkan1 vulkan-tools
     libxkbcommon-x11-0 libasound2t64 libgtk-3-0t64 libnss3 libxss1 libxtst6 libnotify4
     libatspi2.0-0t64 libsecret-1-0 libgbm1 libfuse2t64
@@ -289,6 +289,9 @@ jobs:
       - name: Composite views, raster against legacy (within tolerance)
         id: views
         continue-on-error: true
+        env:
+          GA_CORE_COMPOSITOR_BENCH_TRACE: ${{ github.workspace }}/raster-views-check.txt
+          GA_CORE_COMPOSITOR_BENCH_DUMP: ${{ github.workspace }}/raster-dump-check
         run: xvfb-run -a npx vitest run --config vitest.native.config.ts src/lib/renderer/compositorBench.runtime.native.test.ts -t "draws the composite views the same with the raster compositor"
       - uses: actions/upload-artifact@v4
         if: always()
@@ -296,8 +299,10 @@ jobs:
           name: raster-compare-${{ runner.os }}
           path: |
             raster-dump
+            raster-dump-check
             raster-scenes.txt
             raster-views.txt
+            raster-views-check.txt
           retention-days: 7
       - name: Verdict
         if: always()
@@ -374,21 +379,21 @@ jobs:
           npm run dev > linux-smoke-out/vite.log 2>&1 &
           for i in $(seq 1 90); do curl -sf http://localhost:1420/ > /dev/null && break; sleep 1; done
           curl -sf http://localhost:1420/ > /dev/null
-      - name: Smoke run (real app, Xorg dummy + openbox, two monitors, software Vulkan)
+      - name: Smoke run (real app, Xorg dummy + openbox, three monitors, software Vulkan)
         id: smoke
         continue-on-error: true
         timeout-minutes: 30
-        # Two monitors, as at a show: the editor on the left, an output
-        # display on the right. Screens never go on the editor's own display
+        # Three monitors, as at a show: the editor on the left, two output
+        # displays to its right. Screens never go on the editor's own display
         # (it is offered only to a Screen already on it), so steps c and d
-        # need the second one. Xvfb has one RandR output and ignores
+        # need the others; d's paired overlap puts a Screen on each. Xvfb has one RandR output and ignores
         # --setmonitor, so this step runs Xorg with the dummy driver, whose
         # outputs take modes through xrandr (.github/linux/).
         run: |
           sudo Xorg :99 -ac -noreset -config "$PWD/.github/linux/xorg-dummy.conf" -logfile "$PWD/linux-smoke-out/xorg.log" &
           for i in $(seq 1 30); do DISPLAY=:99 xdpyinfo > /dev/null 2>&1 && break; sleep 1; done
           export DISPLAY=:99
-          bash .github/linux/two-monitors.sh | tee linux-smoke-out/monitors.txt
+          bash .github/linux/monitors.sh | tee linux-smoke-out/monitors.txt
           dbus-run-session -- bash -c '
             openbox > linux-smoke-out/openbox.log 2>&1 &
             sleep 1
