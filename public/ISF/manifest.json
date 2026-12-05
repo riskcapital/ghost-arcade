@@ -2711,6 +2711,71 @@
       "featured": false
     },
     {
+      "file": "GLX-Datamosh.fs",
+      "tier": "demo",
+      "category": "Generator",
+      "tags": [
+        "glitch",
+        "audio",
+        "glx-pack"
+      ],
+      "defaults": {},
+      "featured": false,
+      "enabled": true
+    },
+    {
+      "file": "GLX-ChromaTear.fs",
+      "tier": "demo",
+      "category": "Generator",
+      "tags": [
+        "glitch",
+        "audio",
+        "glx-pack"
+      ],
+      "defaults": {},
+      "featured": false,
+      "enabled": true
+    },
+    {
+      "file": "GLX-VHSRoll.fs",
+      "tier": "demo",
+      "category": "Generator",
+      "tags": [
+        "glitch",
+        "audio",
+        "glx-pack"
+      ],
+      "defaults": {},
+      "featured": false,
+      "enabled": true
+    },
+    {
+      "file": "GLX-PixelSort.fs",
+      "tier": "demo",
+      "category": "Generator",
+      "tags": [
+        "glitch",
+        "audio",
+        "glx-pack"
+      ],
+      "defaults": {},
+      "featured": false,
+      "enabled": true
+    },
+    {
+      "file": "GLX-Dropout.fs",
+      "tier": "demo",
+      "category": "Generator",
+      "tags": [
+        "glitch",
+        "audio",
+        "glx-pack"
+      ],
+      "defaults": {},
+      "featured": false,
+      "enabled": true
+    },
+    {
       "file": "RetroSun.fs",
       "tier": "demo",
       "category": "Generator",
