@@ -20,6 +20,8 @@ pub(crate) mod volumetrics;
 
 #[cfg(test)]
 mod stills;
+#[cfg(test)]
+mod bench;
 
 use camera::{Camera, Mat4, Vec3, inverse, mul};
 
