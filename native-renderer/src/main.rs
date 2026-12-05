@@ -80,6 +80,7 @@ mod gpu;
 mod visuals;
 mod isf_host;
 mod compute_runner;
+mod ghost_forge;
 mod source_ingest;
 mod outputs;
 mod stage3d;
@@ -500,6 +501,8 @@ struct RenderState {
     /// Textures graphs declared in `textures[]`, by id.
     /// Graph textures (graph_textures.rs): kept by id, freed when unused.
     native_graph_textures: graph_textures::GraphTexturePool,
+    /// Made on the first graph that asks for `radiance`.
+    radiance_cascades: Option<ghost_forge::radiance_cascades::RadianceCascades>,
     /// Copies of graph buffers on their way back to the CPU. See
     /// NativeGraphFrameJob::readback_buffer_ids.
     pending_graph_readbacks: Vec<PendingGraphReadback>,

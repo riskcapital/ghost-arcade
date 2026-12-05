@@ -316,7 +316,7 @@ impl App {
                 buffers: vec![buffer_spec],
                 pass_plans: Vec::new(),
                 render_plans: vec![render_plan],
-                readback_buffer_ids: Vec::new(),
+                readback_buffer_ids: Vec::new(), radiance: None,
             },
         ))
     }

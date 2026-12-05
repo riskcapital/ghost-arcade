@@ -1415,6 +1415,7 @@ impl RenderState {
             native_graph_render_pipelines: HashMap::new(),
             native_compute_graph_buffers: HashMap::new(),
             native_graph_textures: graph_textures::GraphTexturePool::default(),
+            radiance_cascades: None,
             pending_graph_readbacks: Vec::new(),
             graph_readback_results: HashMap::new(),
             graph_live_readbacks: graph_readbacks::LiveReadbacks::default(),

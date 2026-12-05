@@ -206,6 +206,13 @@ pub struct PassTimingReport {
     pub passes: HashMap<String, (f64, u64)>,
 }
 
+/// Drop this thread's timer (tests: before the thread's locals are torn
+/// down, which wgpu objects cannot outlive).
+#[cfg(test)]
+pub fn shutdown() {
+    TIMER.with(|cell| cell.borrow_mut().take());
+}
+
 pub fn report() -> Option<PassTimingReport> {
     TIMER.with(|cell| {
         let guard = cell.borrow();

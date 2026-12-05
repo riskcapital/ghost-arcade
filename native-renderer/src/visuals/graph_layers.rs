@@ -385,6 +385,8 @@ pub(crate) struct NativeGraphFrameJob {
     /// the bytes land in `graph_readback_results` a frame or more later, and
     /// a frame never waits for them.
     pub(crate) readback_buffer_ids: Vec<String>,
+    /// Radiance cascades run after the job's passes (`radiance` in the graph).
+    pub(crate) radiance: Option<crate::ghost_forge::radiance_cascades::RadianceJob>,
 }
 
 pub(crate) fn graph_job_references_source(job: &NativeGraphFrameJob, source_id: &str) -> bool {
@@ -1805,7 +1807,7 @@ mod tests {
     }
 
     fn graph_test_job(output: usize, input: Option<usize>) -> NativeGraphFrameJob {
-        NativeGraphFrameJob { textures: Vec::new(), buffers: Vec::new(), pass_plans: Vec::new(), readback_buffer_ids: Vec::new(),
+        NativeGraphFrameJob { textures: Vec::new(), buffers: Vec::new(), pass_plans: Vec::new(), readback_buffer_ids: Vec::new(), radiance: None,
             render_plans: vec![NativeComputeGraphRenderPlan {
                 name: "test".into(), cache_key: "shader".into(), source: Arc::from(""),
                 vertex_entry: "vs".into(), fragment_entry: "fs".into(), clear: true,

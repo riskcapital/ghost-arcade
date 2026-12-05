@@ -182,6 +182,7 @@ impl App {
             pass_plans,
             render_plans,
             readback_buffer_ids: live_readbacks,
+            radiance: crate::ghost_forge::radiance_cascades::RadianceJob::parse(params)?,
         })
     }
 
