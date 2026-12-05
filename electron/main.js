@@ -12835,6 +12835,10 @@ function cleanupAndQuit() {
   runCleanupStep('stopPixelMapOutput', () => pixelMapRoute.stop());
   runCleanupStep('stopDmxInput', () => dmxInput.stop());
   runCleanupStep('killPluginProcesses', killPluginProcesses);
+  console.log('[Main] Cleanup done; exiting');
 
-  setTimeout(() => app.exit(0), 150);
+  setTimeout(() => {
+    console.log('[Main] app.exit(0)');
+    app.exit(0);
+  }, 150);
 }

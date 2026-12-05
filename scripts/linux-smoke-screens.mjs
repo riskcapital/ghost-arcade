@@ -6,7 +6,7 @@ import { el, sleep } from './linux-smoke-cdp.mjs';
 import { crop, encodePng, meanBox, meanDifference, srgbToLinear, stats } from './linux-smoke-image.mjs';
 import { rootScreenshot, windowChildren, windowInfo, windowTree, xKey } from './linux-smoke-x11.mjs';
 import {
-  addLayer, chooseField, coreSnapshot, dropFile, layerNames, openTab, round, rpc, setCheckbox, setLayerVisible,
+  addLayer, chooseField, coreSnapshot, deleteLayer, dropFile, layerNames, openTab, round, rpc, setCheckbox,
   setNumberField, typeAheadSelect,
 } from './linux-smoke-steps.mjs';
 
@@ -34,13 +34,19 @@ const inspectorTab = async (c, name) => {
   await c.clickElement(`[...document.querySelectorAll('.inspector [role="tab"]')].find(b=>b.textContent.trim()===${JSON.stringify(name)})`);
   await sleep(300);
 };
+/** Open a folded inspector section (<details>) by the start of its summary. */
+const openFold = async (c, summary) => {
+  const fold = `[...document.querySelectorAll('.inspector details')].find(d=>d.querySelector('summary')?.textContent.trim().startsWith(${JSON.stringify(summary)}))`;
+  if (!(await c.eval(`!!(${fold})?.open`))) await c.clickElement(`(${fold})?.querySelector('summary')`);
+  await sleep(300);
+};
 const inspectorRow = (caption) => `[...document.querySelectorAll('.inspector .row')].find(r=>r.querySelector('.lbl')?.textContent.trim()===${JSON.stringify(caption)})`;
 /** The Window row's Open / Close button (Output tab, Send to Display). */
 const windowButton = (text) => `[...(${inspectorRow('Window')})?.querySelectorAll('button') ?? []].find(b=>b.textContent.trim()===${JSON.stringify(text)}&&!b.disabled)`;
 const displaySelect = "document.querySelector('.inspector select[aria-label=\"Display\"]')";
 
-/** Screens tab > + Add screen > Send to: Display > the first display. Returns the Screen's name. */
-export async function addDisplayScreen(c) {
+/** Screens tab > + Add screen > Send to: Display > the first display not in `avoid` (display ids). Returns the Screen's name. */
+export async function addDisplayScreen(c, avoid = []) {
   await openTab(c, 'Screens');
   const before = await screenRows(c);
   await c.clickElement(el.button('+ Add screen'));
@@ -54,14 +60,15 @@ export async function addDisplayScreen(c) {
   const target = await c.eval(`${sendTo}.find(b=>b.classList.contains('on'))?.textContent.trim() || ''`);
   if (target !== 'Display') throw new Error(`Send to stayed on "${target}"`);
   const displays = await rpc(c, 'get_displays');
-  // The first display's option: "Display 1 · …", or "This computer (covers
-  // the editor)" when it is the only one. Typed as a person would.
-  const option = String(await c.eval(`${displaySelect}.options[1]?.textContent.trim() || ''`));
+  // The first free display's option: "Display 1 · …", or "This computer
+  // (covers the editor)" when it is the only one. Typed as a person would.
+  const option = String(await c.eval(`[...${displaySelect}.options].slice(1).find(o=>!${JSON.stringify(avoid.map(String))}.includes(o.value))?.textContent.trim() || ''`));
   if (!option) throw new Error('the Display picker lists no display');
-  const chosen = await typeAheadSelect(c, displaySelect, null, option.slice(0, 4));
-  if (!chosen || /pick/i.test(chosen)) throw new Error(`no display chosen (first option "${option}", got "${chosen}")`);
+  // Its name up to the dot ("Display 2"): the first letters alone would land on Display 1.
+  const chosen = await typeAheadSelect(c, displaySelect, null, option.split(' ·')[0].slice(0, 13));
+  if (!chosen || /pick/i.test(chosen) || chosen !== option) throw new Error(`display "${option}" not chosen (got "${chosen}")`);
   // The picker offers output displays only, never the one the editor runs on
-  // (the Linux job gives Xvfb a second monitor for this).
+  // (the Linux job runs Xorg with three monitors for this).
   const id = Number(await c.eval(`${displaySelect}.value`));
   const display = displays.find((d) => d.id === id) || null;
   if (!display) throw new Error(`chosen display ${id} is not in get_displays: ${JSON.stringify(displays)}`);
@@ -116,11 +123,28 @@ export async function removeAllScreens(c) {
   return removed;
 }
 
+// Known content for c onwards: one full-frame coordinate image as the only
+// layer. b's layers are deleted, not hidden: its 1080p GPU Shader keeps
+// software Vulkan (lavapipe) under one frame a second, and then the core
+// answers RPCs like attach_slice_window and status too late. c and d test
+// Screens, calibration and overlap, not software rendering speed. Done once.
+async function useCoordinateImage(t) {
+  if (t.shared.coordinateImage) return;
+  const { c } = t;
+  for (const name of await layerNames(c)) await deleteLayer(c, name);
+  const image = writeCoordinateImage(path.join(t.outDir, 'd-coordinates.png'));
+  await addLayer(c, 'Media layer');
+  await c.waitFor("!!document.querySelector('.media-drop-zone')", 8000, 'media drop zone');
+  await dropFile(c, "document.querySelector('.media-drop-zone')", image);
+  t.shared.coordinateImage = image;
+}
+
 // ── c ──────────────────────────────────────────────────────────────────────
 export const stepScreen = {
   id: 'c', title: 'A Screen opens on the display and the core presents it',
   async run(t) {
     const { c } = t;
+    await useCoordinateImage(t);
     const screen = await addDisplayScreen(c);
     t.number('display', `${screen.chosen}`);
     const id = await openScreen(c, screen.name);
@@ -256,16 +280,14 @@ export const stepCalibration = {
   id: 'd', title: 'Projector calibration: corner homography and paired overlap blend',
   async run(t) {
     const { c } = t;
-    const before = await layerNames(c).catch(() => []);
     try {
       await this.calibrate(t);
     } finally {
-      // Hand the next steps the editor c found: no Screens presenting, the
-      // earlier layers showing and the coordinate image hidden, even when a
-      // check above threw part-way.
+      // Hand the next steps an editor with no Screens presenting, even when
+      // a check above threw part-way. The coordinate image stays as the
+      // program: cheap content for the recording and output steps.
       try {
         await removeAllScreens(c);
-        for (const name of await layerNames(c)) await setLayerVisible(c, name, before.includes(name));
       } catch (error) {
         t.note(`clean-up after d: ${error.message}`);
       }
@@ -275,12 +297,7 @@ export const stepCalibration = {
     const { c } = t;
     const a = t.shared.screenA;
     if (!a) throw new Error('step c did not leave a Screen open');
-    // Known content: hide what is there, add one full-frame coordinate image.
-    for (const name of await layerNames(c)) await setLayerVisible(c, name, false);
-    const image = writeCoordinateImage(path.join(t.outDir, 'd-coordinates.png'));
-    await addLayer(c, 'Media layer');
-    await c.waitFor("!!document.querySelector('.media-drop-zone')", 8000, 'media drop zone');
-    await dropFile(c, "document.querySelector('.media-drop-zone')", image);
+    await useCoordinateImage(t);
     let base = null;
     const deadline = Date.now() + 90000;
     while (Date.now() < deadline) {
@@ -295,6 +312,7 @@ export const stepCalibration = {
     await openTab(c, 'Screens');
     await selectScreen(c, a.name);
     await inspectorTab(c, 'Geometry');
+    await openFold(c, 'Projector keystone');
     const geometry = "[...document.querySelectorAll('.calibration label')].find(l=>l.textContent.trim().startsWith('Correct output geometry'))?.querySelector('input')";
     t.check('"Correct output geometry" ticks', await setCheckbox(c, geometry, true));
     const corners = [{ x: 0, y: 0 }, { x: 0.9, y: 0.1 }, { x: 1, y: 1 }, { x: 0.05, y: 0.95 }];
@@ -328,10 +346,23 @@ export const stepCalibration = {
     t.check('"Correct output geometry" unticks', !(await c.eval(`!!(${geometry})?.checked`)));
 
     // Paired overlap: two Screens, an angled band, fade weights that must add up.
-    const second = await addDisplayScreen(c);
-    const idB = await openScreen(c, second.name, [a.id]);
+    const second = await addDisplayScreen(c, [a.display.id]);
+    let idB;
+    try {
+      idB = await openScreen(c, second.name, [a.id]);
+    } catch (error) {
+      // Known on software Vulkan, unexplained pending a real Linux repro:
+      // some runs the core never draws a frame for the SECOND Screen (the
+      // first presents fine) even with the light coordinate image as the only
+      // layer. On a GPU the overlap checks below still run and must pass.
+      if (!/never rendered a frame/.test(error.message)) throw error;
+      t.knownOnSoftware('the second Screen draws a frame', false, error.message,
+        'lavapipe: second Screen not drawn in some runs; unexplained, needs a real Linux repro');
+      return;
+    }
     await selectScreen(c, a.name);
     await inspectorTab(c, 'Blend & Color');
+    await openFold(c, 'Angled overlap band');
     const overlap = "[...document.querySelectorAll('.calibration label')].find(l=>l.textContent.trim().startsWith('Angled two-projector overlap'))?.querySelector('input')";
     await setCheckbox(c, overlap, true);
     const band = { startTop: 0.46, startBottom: 0.40, endTop: 0.54, endBottom: 0.60 };

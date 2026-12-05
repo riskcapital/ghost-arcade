@@ -1331,6 +1331,8 @@ class NativeRendererBroker {
     // The app is quitting: its exit event may never come.
     const pid = this.child?.pid;
     this.killProcess();
+    // A core still running after SIGTERM kept the app from exiting on Linux.
+    if (pid) require('./core-stop.cjs').stopCoreOnQuit({ pid, platform: this.platform, fs });
     this.cleanupTempFrameDir();
     this.removeCoreAudioDirs(pid);
   }
@@ -2735,7 +2737,10 @@ class NativeRendererBroker {
       this.cleanupTempFrameDir();
       return;
     }
-    try { this.child.kill('SIGTERM'); } catch {}
+    const pid = this.child.pid;
+    let sent = false;
+    try { sent = this.child.kill('SIGTERM'); } catch {}
+    console.log(`[NativeRenderer] stopping the core (pid ${pid}): SIGTERM ${sent ? 'sent' : 'not delivered'}`);
     this.child = null;
     this.rejectPending(new Error('Native render core stopped'));
     this.cleanupTempFrameDir();
