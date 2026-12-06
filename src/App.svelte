@@ -64,6 +64,7 @@
   import MapWorkspace from './lib/workspaces/MapWorkspace.svelte';
   import StudioWorkspace from './lib/workspaces/StudioWorkspace.svelte';
   import TimelineWorkspace from './lib/workspaces/TimelineWorkspace.svelte';
+  import WorkspaceSwitch from './lib/components/WorkspaceSwitch.svelte';
   import VJStageEditPanel from './lib/components/VJStageEditPanel.svelte';
   import VJStageInspector from './lib/components/VJStageInspector.svelte';
   import StageEditorHeader from './lib/components/StageEditorHeader.svelte';
@@ -2123,12 +2124,6 @@
   $: if (!hasPluginControls && prevPluginId !== null) {
     prevPluginId = null;
     if (mediaSidebarTab === 'plugin') mediaSidebarTab = 'media';
-  }
-
-  // Open VJ Mode
-  function openVJMode() {
-    vjClipLauncher.setOpen(true);
-    vjClipLauncher.setLive(true);
   }
 
   // Save current state as VJ preset (captures thumbnail)
@@ -8397,19 +8392,8 @@
       <!-- Pinned to the right at full size in both modes (data-tb-fixed: never scaled),
            so the mode switch sits in the same place whatever else the bar shows. -->
       <div class="toolbar-mode" data-tb-fixed>
-          <!-- Mode switch: the same control, in the same place, in VJ mode. -->
-          <div class="ga-mode-switch" role="group" aria-label="Mode">
-            <button class="active" aria-pressed="true" title="Mapping">Mapping</button>
-            <button
-              class="mode-vj"
-              aria-pressed="false"
-              onclick={openVJMode}
-              title="Switch to VJ"
-              data-midi-path="vj:mode"
-              data-midi-label="VJ Mode"
-              data-midi-mode="toggle"
-            >VJ</button>
-          </div>
+          <!-- Workspace switch: the same control, in the same place, in every workspace. -->
+          <WorkspaceSwitch shortcuts />
 
         {#if isDesktopApp && !isMac}
           <!-- Frameless window controls: the transparent BrowserWindow needed
