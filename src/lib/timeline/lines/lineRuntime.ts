@@ -110,8 +110,29 @@ export function lineStageOverrides(): OverrideRecord | null {
   return current?.stage ?? null;
 }
 
+// The signal bus's LED values (control/signalBusRuntime.ts) go under the
+// lines': a line wins on the same key. Never written to the project.
+let busLeds: OverrideRecord | null = null;
+let busLedKeys = '';
+let ledMemo: { bus: OverrideRecord; line: OverrideRecord; out: OverrideRecord } | null = null;
+/** Bumped when the LED keys the bus drives change (the WLED sender re-plans which controllers the core may take). */
+export const busLedDrive = writable(0);
+
+export function setBusLedOverrides(leds: OverrideRecord | null): void {
+  busLeds = leds;
+  const keys = leds ? Object.keys(leds).join('|') : '';
+  if (keys !== busLedKeys) {
+    busLedKeys = keys;
+    busLedDrive.update((n) => n + 1);
+  }
+}
+
 export function lineLedOverrides(): OverrideRecord | null {
-  return current?.leds ?? null;
+  const line = current?.leds ?? null;
+  if (!busLeds) return line;
+  if (!line) return busLeds;
+  if (ledMemo?.bus !== busLeds || ledMemo.line !== line) ledMemo = { bus: busLeds, line, out: { ...busLeds, ...line } };
+  return ledMemo.out;
 }
 
 /**

@@ -111,6 +111,7 @@ import { setStudioRecordingSource } from '../audio/clipAudioBus';
 import { buildLanding, buildProgress, rollHits } from './buildDrop';
 import { DROP_FX_PREFIX, dropFxEffects, dropFxEnvelope } from './dropFx';
 import { contribution, newFollow, stepCable, sumInput, type CableFollow } from './controlSignals';
+import { setCvReader } from '../control/signalBusCv';
 import { setStudioVoiceMods } from './studioPlugin';
 import { runAsLiveControl } from '../stores/historyHooks';
 import { getDefaultEffectParams } from '../renderer/effects';
@@ -2341,6 +2342,8 @@ function controlValue(jack: string, params: Record<string, number>): number {
 }
 
 let dropHitAt = -Infinity;
+/** The studio's params as of its last change, for the signal bus's readers. */
+let cvParams: Record<string, number> = {};
 
 let macroSyncAt = 0;
 
@@ -3096,6 +3099,8 @@ export function ensureMusicRuntime(): void {
   started = true;
   setStudioDriver(drivenForStudio, () => voices.feel(), () => get(musicStudio).key);
   setVoiceSourceAudioFeed(voiceAudioFor, studioMasterFor);
+  // The signal bus reads the control outputs as the cables do (control/signalBus.ts).
+  setCvReader((jack) => controlValue(jack, cvParams));
   // The music pauses with its last host (a studio clip cleared or stopped on
   // the deck, or its mapping layer removed) and picks up when one is back.
   const hosted = hostWatch(stopForGoneHost, resumeForHost);
@@ -3131,6 +3136,7 @@ export function ensureMusicRuntime(): void {
     return { toNextBar: ((nextBar - beat) * beatMs) / 1000, barSeconds: (4 * beatMs) / 1000 };
   });
   musicStudio.subscribe((s) => {
+    cvParams = s.params;
     if (wasOpen && !s.isOpen) {
       wasOpen = false;
       stopEverything();

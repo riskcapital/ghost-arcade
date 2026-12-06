@@ -66,6 +66,7 @@ import { surfaceStore } from './surface';
 import { migrateStageLayerCorners } from '../utils/stageTextureOrientation';
 import { createPaintMask, migratePaintMask, PAINT_MASK_MAX_STROKES } from '../utils/paintMask';
 import type { PaintMaskConfig, PaintMaskStroke } from '../types';
+import { normalizeSignalRoutes, type SignalRoute } from '../control/signalBus';
 import { applySurfaceLink, type SurfaceLinkRequest, type SurfaceLinkResult } from './mapSurfaceLinks';
 import { captureMapSurfaces, mapLookSurfaceIds, migrateMapSurfaces, presetLayersForEditing, registerMapSurfaces, setSurfaceLooks, surfaceIdOf, tagPresetSurfaces, withSurfaceRef } from './mapSurfaces';
 import {
@@ -4533,6 +4534,49 @@ void main() {
       if (Object.keys(fields).some((key) => key !== 'playing')) scheduleHistorySnapshot(editKey('wled-automation', '', fields));
     },
 
+    // ── Signal bus routes (control/signalBus.ts) ──
+    /** Patch a signal to a parameter. One undo step. */
+    addSignalRoute(route: SignalRoute) {
+      const [clean] = normalizeSignalRoutes([route]);
+      if (!clean) return;
+      update((project) => {
+        const routes = project.signalRoutes ?? [];
+        if (routes.some((r) => r.id === clean.id)) return project;
+        return { ...project, signalRoutes: normalizeSignalRoutes([...routes, clean]) };
+      });
+      recordDiscreteAction();
+    },
+    /** Change a route. `continuous` (a knob being dragged) folds the drag into one undo step. */
+    updateSignalRoute(routeId: string, patch: Partial<Omit<SignalRoute, 'id'>>, continuous = false) {
+      let changed = false;
+      update((project) => {
+        const routes = project.signalRoutes ?? [];
+        const at = routes.findIndex((r) => r.id === routeId);
+        if (at < 0) return project;
+        const [next] = normalizeSignalRoutes([{ ...routes[at], ...patch, id: routeId }]);
+        if (!next) return project;
+        changed = true;
+        const list = routes.slice();
+        list[at] = next;
+        return { ...project, signalRoutes: list };
+      });
+      if (!changed) return;
+      if (continuous) scheduleHistorySnapshot(editKey('signal-route', routeId, patch));
+      else recordDiscreteAction();
+    },
+    removeSignalRoute(routeId: string) {
+      let removed = false;
+      update((project) => {
+        const routes = project.signalRoutes ?? [];
+        if (!routes.some((r) => r.id === routeId)) return project;
+        removed = true;
+        const rest = routes.filter((r) => r.id !== routeId);
+        const { signalRoutes: _old, ...without } = project;
+        return rest.length ? { ...project, signalRoutes: rest } : without;
+      });
+      if (removed) recordDiscreteAction();
+    },
+
     saveSVKeyboardPreset(preset: SVKeyboardPreset) {
       update((project) => ({
         ...project,
@@ -6259,6 +6303,8 @@ void main() {
           wledGroups: currentProject.wledGroups || [],
           wledEffects: currentProject.wledEffects || [],
           ...(currentProject.wledEffectAutomation ? { wledEffectAutomation: currentProject.wledEffectAutomation } : {}),
+          // Signal bus routes (control/signalBus.ts): plain JSON.
+          ...(currentProject.signalRoutes?.length ? { signalRoutes: currentProject.signalRoutes } : {}),
           // Multi-output slices snapshot — saved with the project so
           // the operator's projector / display layout survives a
           // reload. Read live from $settings.output because that's
@@ -7431,6 +7477,10 @@ void main() {
           wledEffects: identifiedEntries((proj as any).wledEffects),
           ...((proj as any).wledEffectAutomation && typeof (proj as any).wledEffectAutomation === 'object'
             ? { wledEffectAutomation: (proj as any).wledEffectAutomation }
+            : {}),
+          // Junk entries are dropped; an unknown source is kept (it reads 0).
+          ...(Array.isArray((proj as any).signalRoutes) && (proj as any).signalRoutes.length
+            ? { signalRoutes: normalizeSignalRoutes((proj as any).signalRoutes) }
             : {}),
         };
 

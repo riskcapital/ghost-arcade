@@ -1,6 +1,7 @@
 import type * as THREE from 'three';
 import type { Fill, Stroke, Animation } from './drawing/types';
 import type { LineElement, LinesContent } from './lines/types';
+import type { SignalRoute } from './control/signalBus';
 import { createDefaultLinesContent } from './lines/types';
 export type { LinesContent };
 
@@ -5935,6 +5936,9 @@ export interface Project {
   /** Project-scoped LED performance effects shown in VJ mode. */
   wledEffects?: WLEDEffect[];
   wledEffectAutomation?: WLEDEffectAutomation;
+  /** Signal bus routes: live signals patched to parameters (control/signalBus.ts).
+   *  Optional so older projects load unchanged. */
+  signalRoutes?: SignalRoute[];
   /** Art-Net / sACN pixel mapping: LED fixtures sampled from the final
    *  composite and sent as DMX universes. Optional so older projects load
    *  unchanged. */

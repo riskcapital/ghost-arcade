@@ -83,6 +83,8 @@ export const kinectLive = writable<KinectLive>({
 kinectOutputs.subscribe(o => { try { localStorage.setItem(OUTPUTS_KEY, JSON.stringify(o)); } catch {} });
 
 let panelOpen = 0;
+/** Signal bus routes reading a Kinect signal (control/signalBusSources.ts). */
+let retained = 0;
 let timer: ReturnType<typeof setTimeout> | null = null;
 let pollCount = 0;
 let zonesSent = '';
@@ -97,7 +99,7 @@ const ccSent = new Map<number, number>();
 
 function wanted(): boolean {
   const o = get(kinectOutputs);
-  return panelOpen > 0 || get(kinectBindings).length > 0 || o.oscEnabled || o.midiEnabled;
+  return panelOpen > 0 || retained > 0 || get(kinectBindings).length > 0 || o.oscEnabled || o.midiEnabled;
 }
 
 function reschedule(): void {
@@ -262,7 +264,25 @@ function clampZone(z: KinectZone): KinectZone {
 
 const ACTION_MODE: KinectBindingMode = 'trigger';
 
+/** A Kinect signal's latest value (NaN before a reading), for the signal bus. Allocates nothing. */
+export function kinectSignalValue(id: string): number {
+  const v = values[id];
+  return v === undefined ? NaN : v;
+}
+
 export const kinectBus = {
+  /** Something reads the signals (a signal bus route): poll while it does. */
+  retain(): () => void {
+    retained++;
+    reschedule();
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      retained = Math.max(0, retained - 1);
+    };
+  },
+
   /** The panel is showing: poll (with the mask preview) while it is. */
   openPanel(): () => void {
     panelOpen++;
