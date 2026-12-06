@@ -42,8 +42,13 @@
     selectedMarkerId: string | null;
     onselectmarker: (id: string | null) => void;
     onaddmarker: () => void;
+    /** Perform workspace: the pads start folded under a "Pads & phrases"
+     *  header (the VJ decks are beside them). */
+    padsFolded?: boolean;
   }
-  let { selectedMarkerId, onselectmarker, onaddmarker }: Props = $props();
+  let { selectedMarkerId, onselectmarker, onaddmarker, padsFolded = false }: Props = $props();
+  let padsOpen = $state(true);
+  $effect.pre(() => { padsOpen = !padsFolded; });
 
   const sectionsS = showSlice('sections');
   const selectionS = showSlice('selection');
@@ -265,6 +270,12 @@
   </div>
 
   <div class="pf-pads" data-help="Pads: the VJ deck's clips. A row button takes the target row over with that row. Phrases: sections published as pads, launched on the next bar.">
+    {#if padsFolded}
+      <button class="pf-fold" aria-expanded={padsOpen} onclick={() => (padsOpen = !padsOpen)} data-perform-pads-fold>
+        <span class="pf-fold-caret" class:open={padsOpen}>▸</span>Pads &amp; phrases
+      </button>
+    {/if}
+    {#if padsOpen}
     <div class="pf-head">
       <span class="pf-seg" role="tablist" aria-label="Pads or phrases">
         <button role="tab" class:on={padsTab === 'pads'} aria-selected={padsTab === 'pads'} onclick={() => (padsTab = 'pads')}><TimelineIcon name="pads" size={13} />Pads</button>
@@ -277,6 +288,7 @@
       <PhrasePads variant="timeline" />
     {:else}
       <p class="pf-none">No phrases yet: publish a section as a phrase in its inspector, and it gets a pad here.</p>
+    {/if}
     {/if}
   </div>
 </section>
@@ -396,6 +408,14 @@
   }
   .pf-edit-row input[type='number'] { width: 64px; font-family: var(--ga-font-mono, 'Geist Mono', ui-monospace, monospace); }
   .pf-del { margin-left: auto; height: 22px; padding: 0 8px; border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13)); border-radius: 4px; background: transparent; color: var(--tl-on, #ff725f); font: inherit; cursor: pointer; }
+  .pf-fold {
+    display: flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none;
+    color: var(--ga-ink-1, #ada9a2); font: inherit; font-size: var(--ga-text-eyebrow, 10px);
+    letter-spacing: var(--ga-type-label-tracking, .08em); text-transform: uppercase; font-weight: 600; cursor: pointer;
+  }
+  .pf-fold:hover { color: var(--ga-ink-0, #eef0f4); }
+  .pf-fold-caret { display: inline-block; transition: transform .12s; }
+  .pf-fold-caret.open { transform: rotate(90deg); }
   .pf-pads { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13)); }
   .pf-seg { display: inline-flex; padding: 2px; gap: 2px; background: var(--ga-slot, #060504); border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13)); border-radius: 5px; }
   .pf-seg button { height: 20px; padding: 0 8px; display: inline-flex; align-items: center; gap: 5px; border: 0; border-radius: 3px; background: transparent; color: var(--ga-ink-1, #ada9a2); font: inherit; font-size: var(--ga-text-control, 12px); font-weight: 600; cursor: pointer; }

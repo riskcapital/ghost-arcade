@@ -45,6 +45,9 @@
   import { workspace } from '../stores/workspace';
   import { END_PERFORM_SET_EVENT } from '../workspaces/performSet';
   import WorkspaceSwitch from './WorkspaceSwitch.svelte';
+  import VJCueStack from './vj/VJCueStack.svelte';
+  import HardwareDock from '../workspaces/HardwareDock.svelte';
+  import BottomDrawerSlot from '../workspaces/BottomDrawerSlot.svelte';
   import { vjStageEdit } from '../stores/vjStageEdit';
   import { project, stagePresets, compositions, activeCompositionId } from '../stores/layers';
   import { slideShowing } from '../show/deckBridge';
@@ -5305,6 +5308,8 @@
 
           {#if !mediaTrayCollapsed}
           <div class="vj-right-tray-content">
+            <!-- The show's cue stack (moved here from the Timeline's side column). -->
+            <VJCueStack />
             <div class="vj-clip-controls-stack">
           <!-- Shader Parameters (above media tabs) -->
           <!-- Performer-driven clips edit their params inside Performer's own
@@ -6941,6 +6946,9 @@
       <StudioDeckStrip />
       <StudioView nativePreview={nativePreviewActive} />
     {/if}
+    <!-- Bottom drawer slot (the Patch Matrix), then the Hardware & Sensors dock. -->
+    <BottomDrawerSlot workspace="perform" />
+    <HardwareDock />
 </div>
 {/if}
 

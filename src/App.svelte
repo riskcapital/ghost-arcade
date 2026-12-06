@@ -65,6 +65,10 @@
   import StudioWorkspace from './lib/workspaces/StudioWorkspace.svelte';
   import TimelineWorkspace from './lib/workspaces/TimelineWorkspace.svelte';
   import WorkspaceSwitch from './lib/components/WorkspaceSwitch.svelte';
+  import HardwareDock from './lib/workspaces/HardwareDock.svelte';
+  import BottomDrawerSlot from './lib/workspaces/BottomDrawerSlot.svelte';
+  import { workspaceView } from './lib/stores/workspaceView';
+  import { phoneLinked as phoneLinkedStore } from './lib/stores/phoneLink';
   import VJStageEditPanel from './lib/components/VJStageEditPanel.svelte';
   import VJStageInspector from './lib/components/VJStageInspector.svelte';
   import StageEditorHeader from './lib/components/StageEditorHeader.svelte';
@@ -5771,6 +5775,7 @@
     }, PHONE_PROJECT_SYNC_MS);
   }
   $: phoneLinked = wsServerReady && mobileConnected;
+  $: phoneLinkedStore.set(phoneLinked);
 
   $: if (phoneLinked && $project) {
     schedulePhoneProjectSync();
@@ -9578,6 +9583,9 @@
     <MediaPipeLearnOverlay />
     <MediaPipeLearnHUD />
 
+    <!-- Map's bottom drawer slot (the Patch Matrix), above the status bar. -->
+    {#if $workspaceView === 'map'}<BottomDrawerSlot workspace="map" />{/if}
+
     <!-- Footer / Status bar -->
     <footer class="statusbar" class:stage-edit-status-hidden={$vjStageEdit}>
       <span>Project: {$project.name}</span>
@@ -9593,6 +9601,10 @@
       {/if}
       {#if $settings.output.testPattern && $settings.output.testPattern !== 'none'}
         <span class="test-pattern-status">Test pattern: {$settings.output.testPattern}</span>
+      {/if}
+      {#if $workspaceView === 'map'}
+        <!-- Hardware & Sensors, folded to its status dots (the full dock is in Perform). -->
+        <HardwareDock compact />
       {/if}
       <span class="spacer"></span>
 
