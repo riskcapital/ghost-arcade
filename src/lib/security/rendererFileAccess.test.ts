@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { mainProcessSource } from '../testing/mainProcessSource';
 
 /**
  * Which files the renderer may write, copy, and read back.
@@ -18,7 +19,7 @@ import { join } from 'node:path';
 const require = createRequire(import.meta.url);
 const electronDir = join(process.cwd(), 'electron');
 const { createPathGrants } = require(join(electronDir, 'path-grants.cjs'));
-const mainSource = readFileSync(join(electronDir, 'main.js'), 'utf8');
+const mainSource = mainProcessSource();
 const preloadSource = readFileSync(join(electronDir, 'preload.cjs'), 'utf8');
 
 function mainHandler(name: string): string {

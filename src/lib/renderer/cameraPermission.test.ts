@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mainProcessSource } from '../testing/mainProcessSource';
 
 /**
  * A blocked camera has to say so.
@@ -15,7 +14,7 @@ import { join } from 'node:path';
  * "camera did not start" with nothing to act on.
  */
 
-const mainSource = readFileSync(join(process.cwd(), 'electron', 'main.js'), 'utf8');
+const mainSource = mainProcessSource();
 
 function startCameraHandler(): string {
   const start = mainSource.indexOf("ipcMain.handle('native_live_capture_start_camera'");
