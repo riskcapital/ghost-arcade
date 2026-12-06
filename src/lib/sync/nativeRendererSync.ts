@@ -370,8 +370,6 @@ type NativeLayerSource = {
 
 type NativeLiveSourceType = 'webcam' | 'capture' | 'syphon' | 'ndi' | 'depth';
 
-type NativeVec4 = [number, number, number, number];
-
 type NativeLayerUvState = {
   uvTransform: NativeVec4;
   uvFlags: NativeVec4;
@@ -1017,51 +1015,6 @@ const GENERATED_LAYER_TYPES = new Set([
   'splat',
 ]);
 
-function canonicalBlendMode(mode: string): string {
-  const m = String(mode || '').trim().toLowerCase();
-  if (m === 'plus' || m === 'linear_dodge' || m === 'linear-dodge' || m === 'lineardodge') return 'add';
-  if (m === 'minus' || m === 'linear_burn' || m === 'linear-burn' || m === 'linearburn') return 'subtract';
-  if (m === 'hard_light' || m === 'hard-light') return 'hardlight';
-  if (m === 'soft_light' || m === 'soft-light') return 'softlight';
-  if (m === 'pin_light' || m === 'pin-light') return 'pin-light';
-  if (m === 'vivid_light' || m === 'vivid-light') return 'vivid-light';
-  if (m === 'linearlight' || m === 'linear_light') return 'linear-light';
-  if (m === 'hardmix' || m === 'hard_mix') return 'hard-mix';
-  if (m === 'avg') return 'average';
-  if (m === 'color_dodge' || m === 'colordodge' || m === 'dodge') return 'color-dodge';
-  if (m === 'color_burn' || m === 'colorburn' || m === 'burn') return 'color-burn';
-  if (m === 'luma') return 'luminosity';
-  return m || 'normal';
-}
-
-// Shader code and graph keys are hashed for every layer on every flush.
-// The same strings come back each frame, so long inputs are remembered
-// (Map lookups on a string reuse the engine's cached string hash).
-const longHashCache = new Map<string, string>();
-const LONG_HASH_MIN = 256;
-const LONG_HASH_LIMIT = 512;
-
-function hashString(input: string): string {
-  if (input.length >= LONG_HASH_MIN) {
-    const cached = longHashCache.get(input);
-    if (cached !== undefined) return cached;
-    const value = fnvHash(input);
-    if (longHashCache.size >= LONG_HASH_LIMIT) longHashCache.clear();
-    longHashCache.set(input, value);
-    return value;
-  }
-  return fnvHash(input);
-}
-
-function fnvHash(input: string): string {
-  let h = 2166136261 >>> 0;
-  for (let i = 0; i < input.length; i++) {
-    h ^= input.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return (h >>> 0).toString(16);
-}
-
 function drawableDimensions(element: CanvasImageSource): { width: number; height: number } | null {
   if (typeof HTMLVideoElement !== 'undefined' && element instanceof HTMLVideoElement) {
     const width = element.videoWidth || element.clientWidth;
@@ -1402,6 +1355,16 @@ import { domeView } from '$lib/stores/domeView';
 import { mirrorMeshCommand, type MirrorMesh } from '$lib/output/mirrorMesh';
 import { isPhoneFeedUri, notePhoneFeedInUse, phoneFeedActive, phoneFeedAspect, phoneFeedCoreSourceId, phoneFeedCoreUri, phoneFeedKeyFromUri, phoneFeedSummaries, type PhoneFeedKey } from '$lib/mobile/phoneFeeds';
 import { phoneFeedBlankCommand } from '$lib/mobile/phoneFeedPump';
+import {
+  canonicalBlendMode,
+  clampNumber,
+  finiteParam,
+  firstFiniteParam,
+  hashString,
+  hashUnit,
+  type NativeVec4,
+  sigNum,
+} from './native/shared';
 const NATIVE_EFFECT_PASS_IDS = new Set<NativeEffectPassId>(
   NATIVE_EFFECT_PASS_MANIFEST.map((entry) => entry.id),
 );
@@ -4273,11 +4236,6 @@ function quantizeNative(value: number, digits = 5): number {
   return Math.round((Number.isFinite(value) ? value : 0) * scale) / scale;
 }
 
-/** Change-detection key for a number at 5 decimals; cheaper than toFixed. */
-function sigNum(value: number): string {
-  return Number.isFinite(value) ? String(Math.round(value * 1e5)) : 'nan';
-}
-
 function normalizedCropRegion(layer: Layer): { x: number; y: number; width: number; height: number } | null {
   const crop = layer.cropRegion;
   if (!crop) return null;
@@ -4299,7 +4257,6 @@ function layerAspectFromCorners(layer: Layer, outputWidth: number, outputHeight:
   const height = (maxY - minY) * Math.max(1, outputHeight);
   return height > 0 ? clampNumber(width / height, 0.001, 128) : 1;
 }
-
 
 // Layer Content Fit drives how content maps into an active shape:
 //   stretch -> content stretches/follows the shape surface
@@ -4794,30 +4751,6 @@ export function nativeLayerMaskState(layer: Layer): NativeLayerMaskState {
   ];
   const signature = `${info.join(':')}:${packed.map((point) => point.join(',')).join(';')}`;
   return { info, points: packed, signature };
-}
-
-function clampNumber(value: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, value));
-}
-
-function finiteParam(value: unknown): number | null {
-  const n = Number(value);
-  return Number.isFinite(n) ? n : null;
-}
-
-function firstFiniteParam(params: Record<string, any>, keys: string[], fallback: number): number {
-  for (const key of keys) {
-    const n = finiteParam(params[key]);
-    if (n !== null) return n;
-  }
-  return fallback;
-}
-
-function hashUnit(input: string): number {
-  const hex = hashString(input);
-  const n = parseInt(hex.slice(-6), 16);
-  if (!Number.isFinite(n)) return 0;
-  return n / 0xffffff;
 }
 
 function normalizeCountParam(value: unknown): number | null {
@@ -7389,7 +7322,6 @@ export class NativeRendererSync {
     }
     return send ? command : null;
   }
-
 
   private nativeGraphRouteKey(kind: NativeGraphRouteKind, sourceId: string): string {
     return `${kind}:${sourceId}`;
