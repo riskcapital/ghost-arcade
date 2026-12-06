@@ -81,6 +81,8 @@
   import PluginIcon from './PluginIcon.svelte';
   import PluginLayerPanel from './PluginLayerPanel.svelte';
   import MediaTray from './MediaTray.svelte';
+  import VJMappingLayers from './vj/VJMappingLayers.svelte';
+  import { clipFromMappingLayer, MAPPING_LAYER_DRAG_TYPE } from '../vj/clipFromLayer';
   import VJClipTransform from './VJClipTransform.svelte';
   import VJClipLaunchOptions from './VJClipLaunchOptions.svelte';
   import VJLayerSettings from './VJLayerSettings.svelte';
@@ -3463,7 +3465,8 @@
     const externalFiles = Array.from(e.dataTransfer?.files ?? []);
     const internalDrop = draggedClip || dragSourceCell
       || mediaTrayPayloadFromDataTransfer(e.dataTransfer)
-      || e.dataTransfer?.getData('application/x-ghost-vj-clip');
+      || e.dataTransfer?.getData('application/x-ghost-vj-clip')
+      || e.dataTransfer?.getData(MAPPING_LAYER_DRAG_TYPE);
     if (externalFiles.length > 0 && !internalDrop) {
       void importDroppedFilesToDeck(externalFiles, layerIndex, columnIndex, bank);
       draggedClip = null;
@@ -3502,6 +3505,20 @@
       }
       dragSourceCell = null;
       draggedClip = null;
+      return;
+    }
+
+    // A Map layer dragged from the Layers panel or the Map layers strip:
+    // the slot plays a copy of it, through the layer's own native graph.
+    const mappingLayerId = !draggedClip ? e.dataTransfer?.getData(MAPPING_LAYER_DRAG_TYPE) : '';
+    if (mappingLayerId) {
+      const layer = $project.layers.find((l) => l.id === mappingLayerId);
+      const vjClip = layer ? clipFromMappingLayer(layer) : null;
+      if (vjClip) {
+        vjClipLauncher.setClip(layerIndex, columnIndex, vjClip, bank);
+        selectedLayerIndex = layerIndex;
+        if ($vjClipLauncher.crossfaderEnabled) vjClipLauncher.setSelectedDeck(bank);
+      }
       return;
     }
 
@@ -6046,6 +6063,7 @@
           {/if}
             </div>
             <div class="vj-shared-media-host">
+              <VJMappingLayers />
               <MediaTray
                 embedded={true}
                 vjMode={true}
