@@ -51,7 +51,9 @@ fn desc(shot: &Shot, scan: &Value) -> ForgeSceneDesc {
         let mut s = scan.clone();
         s["relight"] = json!(shot.relight);
         s["impulse"] = json!(shot.impulse);
-        s["impulseAge"] = json!(shot.age);
+        if shot.age.is_finite() {
+            s["impulseAge"] = json!(shot.age); // stills pin the age; NaN = edge-detected
+        }
         producers.push(s);
     }
     ForgeSceneDesc::from_params(&json!({ "forge": {
@@ -449,4 +451,150 @@ fn splat_4d_stage_profile() {
             deform + shadow + shade + draw
         );
     }
+}
+
+/// Luma of an RGBA8 frame, 0–255.
+fn luma(pixels: &[u8]) -> Vec<f32> {
+    pixels.chunks(4).map(|p| 0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32).collect()
+}
+
+/// W3-5 motion preview: the bust at 120 BPM under a slowly orbiting key,
+/// shattered by a bass envelope on bars 2 and 4 (through the producer's
+/// edge-detected `impulse`, as the app will drive it). Frames are piped to
+/// `GA_SPLAT_FFMPEG` (H.264) and checked frame to frame: the step between
+/// frames (motion + artefacts) and the temporal second difference
+/// |2·f(t) − f(t−1) − f(t+1)|, which stays low for smooth motion and spikes
+/// on flicker, popping or sort flips.
+#[test]
+#[ignore = "preview: renders the W3-5 motion clip"]
+fn splat_4d_motion_preview() {
+    use std::io::Write;
+    let Some(gpu) = test_gpu() else {
+        eprintln!("no GPU adapter: skipped");
+        return;
+    };
+    let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let dir = std::env::var("GA_SPLAT_MOTION_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/splat-motion"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (width, height, fps) = (1920u32, 1080u32, 30u32);
+    let seconds: f32 = std::env::var("GA_SPLAT_SECONDS").ok().and_then(|v| v.parse().ok()).unwrap_or(10.0);
+    let frames = (seconds * fps as f32).round() as usize;
+    let out = output(&gpu, width, height);
+    let view = out.create_view(&Default::default());
+    let bust = GaussianCloud::read_ply(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/default-scan.ply"), 2_000_000).unwrap();
+    let count = bust.gaussians.len();
+    let mut layer = ForgeLayer::new(&gpu.device, &gpu.queue, width, height, super::optics::OUTPUT_FORMAT);
+    layer.set_splats(&gpu.device, ID, &bust);
+    drop(bust);
+    let scan = scan_params(1.55, 1.68);
+
+    let mut ffmpeg = std::env::var("GA_SPLAT_FFMPEG").ok().map(|bin| {
+        std::process::Command::new(bin)
+            .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s"])
+            .arg(format!("{width}x{height}"))
+            .args(["-r", &fps.to_string(), "-i", "-", "-c:v", "libx264", "-preset", "slow", "-crf", "14", "-pix_fmt", "yuv420p", "-movflags", "+faststart"])
+            .arg(dir.join("splat-4d-motion.mp4"))
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .expect("ffmpeg")
+    });
+
+    // 120 BPM: a beat is 0.5 s, a bar 2 s. Bass hits open bars 2 and 4.
+    let kicks = [2.0f32, 6.0];
+    let bass = |t: f32| kicks.iter().map(|&k| if t >= k { (-(t - k) / 0.12).exp() } else { 0.0 }).fold(0.0f32, f32::max);
+    let key = |t: f32| {
+        let a = -1.15 + 2.3 * t / seconds; // front-left → front-right
+        [4.2 * a.sin(), 4.6 - 0.8 * (a * 0.5).cos(), 3.2 * a.cos()]
+    };
+    // Warm the fog history on the first pose, unrecorded.
+    let warm = desc(&Shot { impulse: 0.0, age: 100.0, ..Shot::lit(key(0.0)) }, &scan);
+    for k in 0..30 {
+        frame(&gpu, &mut layer, &warm, -1.0 + k as f32 / fps as f32, &view);
+    }
+
+    struct Stat { frame: usize, step: f32, flicker: f32, pops: usize }
+    let mut stats: Vec<Stat> = Vec::new();
+    let mut lumas: std::collections::VecDeque<Vec<f32>> = std::collections::VecDeque::new();
+    let mut rgba: std::collections::VecDeque<Vec<u8>> = std::collections::VecDeque::new();
+    let mut worst = (0.0f32, 0usize);
+    for f in 0..frames {
+        let t = f as f32 / fps as f32;
+        let d = desc(&Shot { impulse: bass(t), age: f32::NAN, ..Shot::lit(key(t)) }, &scan);
+        frame(&gpu, &mut layer, &d, t, &view);
+        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        let pixels = read_texture(&gpu, &out, 4);
+        if let Some(child) = ffmpeg.as_mut() {
+            child.stdin.as_mut().unwrap().write_all(&pixels).unwrap();
+        }
+        lumas.push_back(luma(&pixels));
+        rgba.push_back(pixels);
+        if lumas.len() > 3 {
+            lumas.pop_front();
+            rgba.pop_front();
+        }
+        if lumas.len() == 3 {
+            let (a, b, c) = (&lumas[0], &lumas[1], &lumas[2]);
+            let n = b.len() as f32;
+            let step = b.iter().zip(c).map(|(x, y)| (x - y).abs()).sum::<f32>() / n;
+            let mut flicker = 0.0;
+            let mut pops = 0;
+            for i in 0..b.len() {
+                let d2 = (2.0 * b[i] - a[i] - c[i]).abs();
+                flicker += d2;
+                if d2 > 48.0 && (a[i] - c[i]).abs() < 16.0 {
+                    pops += 1; // a pixel that jumps and comes straight back
+                }
+            }
+            let flicker = flicker / n;
+            let index = f - 1;
+            if flicker > worst.0 {
+                worst = (flicker, index);
+                for (k, p) in rgba.iter().enumerate() {
+                    image::save_buffer(dir.join(format!("worst-{k}.png")), p, width, height, image::ColorType::Rgba8).unwrap();
+                }
+            }
+            stats.push(Stat { frame: index, step, flicker, pops });
+        }
+        if f % 60 == 0 || [59, 64, 75, 120, 180, 239].contains(&f) {
+            image::save_buffer(dir.join(format!("frame-{f:03}.png")), rgba.back().unwrap(), width, height, image::ColorType::Rgba8).unwrap();
+        }
+    }
+    if let Some(mut child) = ffmpeg {
+        drop(child.stdin.take());
+        assert!(child.wait().unwrap().success(), "ffmpeg failed");
+    }
+    let phase = |f: usize| {
+        let t = f as f32 / fps as f32;
+        if kicks.iter().any(|&k| t >= k && t < k + 2.0) { "shatter" } else { "rest" }
+    };
+    let mut report = String::new();
+    for name in ["rest", "shatter"] {
+        let mut s: Vec<&Stat> = stats.iter().filter(|s| phase(s.frame) == name).collect();
+        let mean_step = s.iter().map(|s| s.step).sum::<f32>() / s.len().max(1) as f32;
+        let mean_flicker = s.iter().map(|s| s.flicker).sum::<f32>() / s.len().max(1) as f32;
+        s.sort_by(|a, b| b.flicker.total_cmp(&a.flicker));
+        report += &format!("[splat-motion] {name}: {} frames, mean step {mean_step:.3}, mean 2nd-diff {mean_flicker:.3}\n", s.len());
+        for w in s.iter().take(4) {
+            report += &format!(
+                "[splat-motion]   worst {name} frame {} (t {:.2}s): step {:.3}, 2nd-diff {:.3}, pop px {}\n",
+                w.frame,
+                w.frame as f32 / fps as f32,
+                w.step,
+                w.flicker,
+                w.pops
+            );
+        }
+        let pops = s.iter().map(|s| s.pops).max().unwrap_or(0);
+        report += &format!("[splat-motion]   max pop px in one {name} frame: {pops}\n");
+    }
+    report += &format!("[splat-motion] worst 2nd-diff overall: frame {} ({:.3}); worst-0/1/2.png are frames {}..={}\n", worst.1, worst.0, worst.1 - 1, worst.1 + 1);
+    report += &format!("[splat-motion] {count} gaussians, {frames} frames at {fps} fps, 1080p\n");
+    eprint!("{report}");
+    std::fs::write(dir.join("motion-report.txt"), &report).unwrap();
+    let csv: String = stats.iter().map(|s| format!("{},{:.4},{:.4},{}\n", s.frame, s.step, s.flicker, s.pops)).collect();
+    std::fs::write(dir.join("frame-diffs.csv"), format!("frame,step,second_diff,pop_px\n{csv}")).unwrap();
+    let scoped = pollster::block_on(scope.pop());
+    assert!(scoped.is_none(), "validation error: {scoped:?}");
 }
