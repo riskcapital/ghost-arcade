@@ -4,7 +4,6 @@
   import MusicMotionControl from './MusicMotionControl.svelte';
   import MusicMotionMark from './MusicMotionMark.svelte';
   import { isMusicMotionInput, shaderIsMusicMotionReady } from '../audio/musicMotion';
-  import VJGroups from './VJGroups.svelte';
   import VJFluxPanel from './VJFluxPanel.svelte';
   import StageFxChaseControls from './StageFxChaseControls.svelte';
   import LooksGallery from './LooksGallery.svelte';
@@ -19,8 +18,6 @@
   const timelineSectionsSlice = showSlice('sections');
   $: timelineHasSections = ($timelineDocSlice === 'timeline' ? $timelineSectionsSlice : ($parkedShowDoc.sections ?? [])).length > 0;
   $: fitTempo = $abletonLink.enabled && $abletonLink.peers > 0 ? $abletonLink.tempo : ($audioManualBpm || $audioBpm || 120) * (1 + $launchClock.nudge * TEMPO_NUDGE_AMOUNT);
-  import VJAudioOutput from './VJAudioOutput.svelte';
-  import ShowSoundtrackBar from './ShowSoundtrackBar.svelte';
   import VideoPlaybackDirection from './VideoPlaybackDirection.svelte';
   import VideoPlaybackModes from './VideoPlaybackModes.svelte';
   import { nativeVideoLaunchTime, nativeVideoTransportSnapshot } from '../media/nativeTransport';
@@ -82,7 +79,6 @@
   import PluginLayerPanel from './PluginLayerPanel.svelte';
   import MediaTray from './MediaTray.svelte';
   import VJClipTransform from './VJClipTransform.svelte';
-  import VJTempoControls from './VJTempoControls.svelte';
   import VJClipLaunchOptions from './VJClipLaunchOptions.svelte';
   import VJLayerSettings from './VJLayerSettings.svelte';
   import VJTransitionControls from './VJTransitionControls.svelte';
@@ -106,8 +102,6 @@
   import { listScreenCaptureSources, screenCaptureSourcePickerAvailable, type ScreenCaptureSource } from '$lib/capture/screenSources';
   import SynthVision from './SynthVision.svelte';
   import VJAudioBar from './VJAudioBar.svelte';
-  import AudioInputPicker from './AudioInputPicker.svelte';
-  import AudioMeterPanel from './AudioMeterPanel.svelte';
   import MacroKnobBar from './MacroKnobBar.svelte';
   import SnapshotBank from './SnapshotBank.svelte';
   import AbletonBridgePanel from './ableton/AbletonBridgePanel.svelte';
@@ -115,7 +109,6 @@
   import { parkedShowDoc } from '../stores/showTimeline';
   import { showSlice } from './show/timeline/timelineSlices';
   import AbletonCountdown from './ableton/AbletonCountdown.svelte';
-  import { abletonConnected } from '../ableton/abletonBridge';
   import VJLayerSequencer from './VJLayerSequencer.svelte';
   import { addonAccess, offerAddon, type AddonProductId } from '../addons/addonAccess';
   import AddonLock from './addons/AddonLock.svelte';
@@ -153,6 +146,7 @@
   import bundledThreeJSItems from 'virtual:threejs-bundles';
   import VJScreenPicker from './vj/VJScreenPicker.svelte';
   import VJCrossfaderDecks from './vj/VJCrossfaderDecks.svelte';
+  import VJDock from './vj/VJDock.svelte';
 
   // File menu callback (wired by parent App.svelte)
   export let onFileAction: ((action: 'new' | 'open' | 'save' | 'saveAs' | 'importPresets' | 'undo' | 'redo') => void) | null = null;
@@ -6256,71 +6250,7 @@
           </div>
         </div>
 
-      <div class="vj-dock" role="toolbar" aria-label="Deck controls">
-        <div class="grid-dimension-controls">
-          <div class="dim-group">
-            <span class="dim-label">Rows</span>
-            <button class="dim-btn" onclick={() => vjClipLauncher.removeLayer()} title="Remove row" aria-label="Remove row">−</button>
-            <span class="dim-value">{$vjClipLauncher.numLayers}</span>
-            <button class="dim-btn" onclick={() => vjClipLauncher.addLayer()} title="Add row" aria-label="Add row">+</button>
-          </div>
-          <div class="dim-group">
-            <span class="dim-label">Cols</span>
-            <button class="dim-btn" onclick={() => vjClipLauncher.removeColumn()} title="Remove column" aria-label="Remove column">−</button>
-            <span class="dim-value">{$vjClipLauncher.numColumns}</span>
-            <button class="dim-btn" onclick={() => vjClipLauncher.addColumn()} title="Add column" aria-label="Add column">+</button>
-          </div>
-        </div>
-        <VJGroups />
-        <div class="vj-dock-group">
-          <AudioMeterPanel openUp={false} alwaysShow={true} />
-          <VJTempoControls />
-
-          <!-- Same picker component mapping and Performer use; state flows
-               through audioStore, so toggling here flips every mode. -->
-          <AudioInputPicker showWaveform={false} openUp={false} />
-          {#if isDesktopApp}<VJAudioOutput />{/if}
-          <!-- The Show timeline's soundtrack, when the show has one: its
-               transport keeps running in VJ mode. -->
-          <ShowSoundtrackBar />
-
-          <!-- Launch quantization. OFF = instant trigger (default); 1/4..4bar
-               align launches to detected beats (or the virtual clock at the
-               current BPM when audio is off). -->
-          <div class="dock-quant" title="Launch quantize — clips and columns fire together on the next selected beat boundary">
-            <span class="dock-quant-label">Quantize</span>
-            <select
-              class="dock-quant-select"
-              aria-label="Launch quantization"
-              value={$vjClipLauncher.quantization}
-              onchange={(e) => vjClipLauncher.setQuantization((e.target as HTMLSelectElement).value as any)}
-              data-midi-path="vj:quantize"
-              data-midi-label="Launch Quantize"
-              data-midi-discrete="true"
-            >
-              <option value="off">Off</option>
-              <option value="1/4">1/4</option>
-              <option value="1/2">1/2</option>
-              <option value="1bar">1 bar</option>
-              <option value="2bar">2 bars</option>
-              <option value="4bar">4 bars</option>
-            </select>
-            <!-- Queued launches: a badge on the box's corner, so it never
-                 widens the bar and pushes the controls onto another line. -->
-            {#if $vjClipLauncher.pendingTriggers.length > 0}
-              <span class="dock-quant-pending" title="{$vjClipLauncher.pendingTriggers.length} launch{$vjClipLauncher.pendingTriggers.length === 1 ? '' : 'es'} queued">
-                {$vjClipLauncher.pendingTriggers.length}
-              </span>
-            {/if}
-          </div>
-          <button class="dock-ableton" class:connected={$abletonConnected} onclick={() => (abletonBridgeOpen = true)} title={$abletonConnected ? 'Ableton Live connected — link scenes and clips to visuals' : 'Link Ableton Live scenes and clips to visuals'} aria-label="Open Ableton bridge">
-            <span class="dock-ableton-dot" aria-hidden="true"></span>
-            Ableton
-          </button>
-        </div>
-
-
-      </div>
+      <VJDock bind:abletonBridgeOpen />
 
         <!-- ====================================================================
              DECK SNIPPET: renders one full deck (column triggers + layer rows
