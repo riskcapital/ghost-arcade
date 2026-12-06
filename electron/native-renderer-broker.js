@@ -395,6 +395,8 @@ const RENDERER_COMMANDS = [
   'native_renderer_set_projection_sim_scene',
   'native_renderer_get_projection_sim_scene_summary',
   'native_renderer_set_projection_sim_meshes',
+  // DataHub feeds as float textures (dataTex0..15), floats as a raw attachment.
+  'native_renderer_update_data_texture',
   'native_renderer_set_projection_sim_view',
   'native_renderer_set_projection_sim_overlay',
   'native_renderer_projection_sim_view_snapshot',
@@ -821,6 +823,8 @@ class NativeRendererBroker {
       case 'native_renderer_set_projection_sim_meshes':
         // Imported models can be large; give the upload room.
         return this.sendIfRunning('set_projection_sim_meshes', args, { fallback: null, timeoutMs: 20000 });
+      case 'native_renderer_update_data_texture':
+        return this.sendIfRunning('update_data_texture', args, { fallback: null, timeoutMs: 2500 });
       case 'native_renderer_set_projection_sim_view':
         return this.sendIfRunning('set_projection_sim_view', args, { fallback: null, timeoutMs: 2500 });
       case 'native_renderer_set_projection_sim_overlay':

@@ -1159,6 +1159,18 @@ impl RenderState {
                 count: None,
             });
         }
+        native_shader_layout_entries.push(wgpu::BindGroupLayoutEntry {
+            binding: NATIVE_ISF_DATA_TEXTURE_BINDING,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                // Rgba32Float: read with texelFetch, never filtered.
+                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                view_dimension: wgpu::TextureViewDimension::D2Array,
+                multisampled: false,
+            },
+            count: None,
+        });
+        let data_textures = data_texture::DataTextureBank::new(&device);
         let native_shader_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("Ghost Render Core Native Shader Bind Group Layout"),
@@ -1184,6 +1196,10 @@ impl RenderState {
                 resource: wgpu::BindingResource::TextureView(&isf_dummy_texture_view),
             });
         }
+        native_shader_bind_entries.push(wgpu::BindGroupEntry {
+            binding: NATIVE_ISF_DATA_TEXTURE_BINDING,
+            resource: wgpu::BindingResource::TextureView(data_textures.placeholder()),
+        });
         let native_shader_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Ghost Render Core Native Shader Bind Group"),
             layout: &native_shader_bind_group_layout,
@@ -1393,6 +1409,7 @@ impl RenderState {
             native_shader_batch: None,
             native_shader_input_view,
             isf_dummy_texture_view,
+            data_textures,
             isf_audio_rows: HashMap::new(),
             isf_audio_scratch: Vec::with_capacity(isf_passes::ISF_AUDIO_MAX_WIDTH as usize * 4),
             isf_pass_states: HashMap::new(),

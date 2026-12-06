@@ -246,6 +246,7 @@ impl App {
             "get_stage3d_scene_summary" => Ok(json!(self.stage3d_scene_summary.clone())),
             "set_projection_sim_scene" => self.set_projection_sim_scene(&req.params),
             "set_projection_sim_meshes" => self.set_projection_sim_meshes(&req.params),
+            "update_data_texture" => self.update_data_texture(&req.params),
             "set_projection_sim_view" => self.set_projection_sim_view(&req.params),
             "set_projection_sim_overlay" => self.set_projection_sim_overlay(&req.params),
             "projection_sim_view_snapshot" => self.projection_sim_view_snapshot(&req.params),
@@ -891,6 +892,13 @@ impl App {
                 }
                 "set_audio_state" => self.apply_audio_state(command),
                 "set_audio_spectrum" => self.apply_audio_spectrum(command),
+                "update_data_texture" => {
+                    if let Err(error) = self.update_data_texture(command) {
+                        if errors.len() < 16 { errors.push(json!({ "type": command_type, "message": error })); }
+                        dropped = dropped.saturating_add(1);
+                        continue;
+                    }
+                }
                 "set_render_clock" => self.apply_render_clock(command),
                 "set_clip_audio_mix" => {
                     self.clip_audio_mix = command.get("voices").cloned().unwrap_or_else(|| json!([]));

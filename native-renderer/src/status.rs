@@ -1499,6 +1499,8 @@ impl App {
             counts.insert("render.pipeline_work".into(), json!(r.pipeline_work.len()));
             counts.insert("render.pipeline_failures".into(), json!(r.pipeline_failures.len()));
             counts.insert("render.isf_audio_rows".into(), json!(r.isf_audio_rows.len()));
+            counts.insert("render.data_texture_slots".into(), json!(r.data_textures.slot_count()));
+            bytes.insert("data_textures_gpu".into(), json!(r.data_textures.gpu_bytes()));
             counts.insert("render.isf_pass_states".into(), json!(r.isf_pass_states.len()));
             counts.insert("render.native_shader_pipelines".into(), json!(r.native_shader_pipelines.len()));
             counts.insert("render.native_compute_pipelines".into(), json!(r.native_compute_pipelines.len()));

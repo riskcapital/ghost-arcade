@@ -31,6 +31,7 @@ mod autorelease_pool;
 mod hap_video;
 mod hap_texture;
 mod isf_passes;
+mod data_texture;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod hardware_video;
 #[cfg(target_os = "windows")]
@@ -336,6 +337,8 @@ const NATIVE_ISF_FIRST_EXTRA_BINDING: u32 = 3;
 const NATIVE_ISF_AUDIO_FFT_BINDING: u32 = NATIVE_ISF_FIRST_EXTRA_BINDING + MAX_ISF_PASS_TARGETS as u32;
 const NATIVE_ISF_AUDIO_WAVEFORM_BINDING: u32 = NATIVE_ISF_AUDIO_FFT_BINDING + 1;
 const NATIVE_ISF_EXTRA_TEXTURE_BINDINGS: u32 = MAX_ISF_PASS_TARGETS as u32 + 2;
+/// The data texture array (`dataTex0..15`), after the extra textures.
+const NATIVE_ISF_DATA_TEXTURE_BINDING: u32 = NATIVE_ISF_FIRST_EXTRA_BINDING + NATIVE_ISF_EXTRA_TEXTURE_BINDINGS;
 const COMPUTE_READBACK_PREVIEW_WORDS: usize = 128;
 const COMPUTE_READBACK_BYTES_MAX: u64 = 4 * 1024 * 1024;
 const NATIVE_GRAPH_BUFFER_BUDGET_MIN_BYTES: u64 = 16 * 1024 * 1024;
@@ -476,6 +479,8 @@ struct RenderState {
     native_shader_input_view: wgpu::TextureView,
     /// 1x1 placeholder bound in unused ISF pass/audio slots.
     isf_dummy_texture_view: wgpu::TextureView,
+    /// `dataTex0..15` for ISF shaders (`update_data_texture`).
+    data_textures: data_texture::DataTextureBank,
     /// ISF audio rows keyed by (kind, width): one texture per distinct MAX.
     isf_audio_rows: HashMap<(IsfAudioKind, u32), NativeIsfAudioRow>,
     /// Reused RGBA staging for audio row uploads (no per-frame allocation).

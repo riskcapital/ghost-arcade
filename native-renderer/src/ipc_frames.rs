@@ -81,7 +81,7 @@ pub(crate) type Attachments = Arc<Vec<Vec<u8>>>;
 /// Top-level methods whose handlers read their payloads with [`payload_at`]
 /// while the request is being handled. A method is added here only once its
 /// handler reads payloads that way; any other keeps getting base64 strings.
-pub(crate) const DIRECT_METHODS: &[&str] = &["set_projection_sim_meshes"];
+pub(crate) const DIRECT_METHODS: &[&str] = &["set_projection_sim_meshes", "update_data_texture"];
 
 /// Batch command types (`submit_batch`, `submit_commands`) whose handlers do.
 pub(crate) const DIRECT_COMMANDS: &[&str] = &[
@@ -89,6 +89,7 @@ pub(crate) const DIRECT_COMMANDS: &[&str] = &[
     "upload_source_frame",
     "upload_native_point_cloud",
     "set_audio_spectrum",
+    "update_data_texture",
 ];
 
 /// Bytes a handler read from a request: an attached payload, shared, or a

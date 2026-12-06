@@ -55,6 +55,8 @@
   {:else if name === 'scan-face'}
     <path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2" />
     <path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01" />
+  {:else if name === 'activity'}
+    <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
   {:else if name === 'person-standing'}
     <circle cx="12" cy="4.5" r="1.5" />
     <path d="m9 21 3-7 3 7M6 9l6 1.5L18 9M12 10.5V14" />
