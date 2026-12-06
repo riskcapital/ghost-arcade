@@ -263,7 +263,7 @@ describe('a cleared show', () => {
   });
 });
 
-describe('leaving VJ mode with vj:mode', () => {
+describe('ending the VJ set (vj:mode only switches the view)', () => {
   const shader = (id: string) => ({ id, type: 'shader', name: id, src: `./ISF/${id}.fs`, shaderCode: 'void main(){}' }) as any;
   const vj = () => get(launcher.vjClipLauncher);
   const active = () => vj().layerStates.slice(0, 2).map((ls) => ls.activeClip?.id ?? null);
@@ -276,12 +276,29 @@ describe('leaving VJ mode with vj:mode', () => {
     path('vj:mode', 1);
     expect(vj().isOpen && vj().isLive).toBe(true);
   };
+  // What End Perform set does to the launcher (VJModePanel.closeVJMode).
+  const endSet = () => {
+    launcher.vjClipLauncher.stopAllForLeave();
+    launcher.vjClipLauncher.setLive(false);
+    launcher.vjClipLauncher.setOpen(false, { fromWorkspace: true });
+  };
+
+  it('vj:mode leaves the view and the set keeps playing; pressing it again comes back', () => {
+    enterVj();
+    path('vj:mode', 1);
+    expect(vj().isOpen).toBe(false);
+    expect(vj().isLive).toBe(true);
+    expect(active()).toEqual(['red', 'blue']);
+    path('vj:mode', 1);
+    expect(vj().isOpen && vj().isLive).toBe(true);
+    expect(active()).toEqual(['red', 'blue']);
+  });
 
   it('keeps the row a takeover samples playing, stops the rest, and stops it at the hand-back', () => {
     enterVj();
     path('show:live:1:vja:2', 1);
     expect(vj().takeoverLive).toBe(true);
-    path('vj:mode', 1);
+    endSet();
     expect(vj().isOpen || vj().isLive).toBe(false);
     expect(active()).toEqual([null, 'blue']);
     path('show:release', 1);
@@ -293,7 +310,7 @@ describe('leaving VJ mode with vj:mode', () => {
     enterVj();
     const stopAll = vi.spyOn(launcher.vjClipLauncher, 'stopAll');
     try {
-      path('vj:mode', 1);
+      endSet();
       expect(stopAll).toHaveBeenCalledTimes(1);
       expect(active()).toEqual([null, null]);
     } finally {
