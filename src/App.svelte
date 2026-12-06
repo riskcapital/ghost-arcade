@@ -626,6 +626,7 @@
   import { handleShowKeydown } from './lib/show/showKeyboard';
   import { installShowTrackRuntime } from './lib/show/tracks/showTrackRuntime';
   import { installTimelineLines } from './lib/timeline/lines/timelineLines';
+  import { installVjTimelineRecorder } from './lib/timeline/vjRecord/vjTimelineRecorder';
   import { installSignalBus } from './lib/control/signalBusRuntime';
   import SignalBusUi from './lib/components/control/SignalBusUi.svelte';
   import { patchMatrix, togglePatchMatrix } from './lib/control/signalBusUi';
@@ -2244,6 +2245,9 @@
     const stopShowTracks = installShowTrackRuntime({ project });
     // Timeline control lines: ticked with the show, saved with the Timeline.
     const stopTimelineLines = installTimelineLines();
+    // VJ launches of Map-layer clips recorded onto the Timeline while it records.
+    let stopVjTimelineRecorder = () => {};
+    void installVjTimelineRecorder().then((stop) => { stopVjTimelineRecorder = stop; });
     // Signal bus routes: live signals patched to parameters (control/signalBus.ts).
     const stopSignalBus = installSignalBus();
     // Timeline sound rows (effects, fades, ducking, builds) and Live clip blocks.
@@ -3089,6 +3093,7 @@
       stopShowControl();
       stopShowTracks();
       stopTimelineLines();
+      stopVjTimelineRecorder();
       stopSignalBus();
       stopTimelineSound();
       stopTakeover();
