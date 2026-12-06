@@ -192,6 +192,15 @@ describe('a recorded block', () => {
     const blocks = get(showTimeline).layerTracks[0].clips.map((c) => [name[c.id] ?? 'cut', c.startTime, c.startTime + c.duration]);
     expect(blocks).toEqual([['a', 0, 3], ['take', 3, 9], ['cut', 9, 12]]);
   });
+
+  it('keeps a recorded transition as its fades, each at most half the block', () => {
+    showTimeline.openDoc('timeline');
+    rows([['a', 0, 1]]);
+    const row = get(showTimeline).layerTracks[0].id;
+    const id = showTimeline.recordLayerBlock(row, { kind: 'layer', name: 'Lines', src: '' }, 10, 14, { fadeIn: 0.5, fadeOut: 3 });
+    const block = get(showTimeline).layerTracks[0].clips.find((c) => c.id === id)!;
+    expect([block.fadeIn, block.fadeOut]).toEqual([0.5, 2]);
+  });
 });
 
 describe('live edit with the playhead parked', () => {
