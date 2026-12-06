@@ -144,6 +144,7 @@
   import VJCrossfaderDecks from './vj/VJCrossfaderDecks.svelte';
   import VJDock from './vj/VJDock.svelte';
   import VJBlocksBar from './vj/VJBlocksBar.svelte';
+  import VJStagePresetsBar from './vj/VJStagePresetsBar.svelte';
 
   // File menu callback (wired by parent App.svelte)
   export let onFileAction: ((action: 'new' | 'open' | 'save' | 'saveAs' | 'importPresets' | 'undo' | 'redo') => void) | null = null;
@@ -4730,87 +4731,20 @@
 
     <!-- Stage Presets Bar (visible when stage mode active, stays above overlay content) -->
     {#if $vjClipLauncher.stageMode}
-      <div class="stage-presets-bar">
-        <span class="stage-presets-label">Stage Presets</span>
-        <div class="stage-presets-list">
-          {#each allStagePresets as preset, presetIdx (preset.id)}
-            <button
-              class="stage-preset-btn"
-              class:active={$vjClipLauncher.stagePresetId === preset.id}
-              onclick={() => stageRenamingPresetId !== preset.id && loadStagePresetFromUI(preset)}
-              oncontextmenu={(e) => openStageContextMenu(e, preset)}
-              title="{preset.name} — double-click name to rename · right-click for Update / Delete"
-              data-midi-path={`vj:stage:${presetIdx}`}
-              data-midi-label={`Stage Preset: ${preset.name}`}
-              data-midi-mode="toggle"
-            >
-              {#if preset._scope === 'global'}<span class="stage-preset-scope">G</span>{/if}
-              {#if preset.thumbnail}
-                <img src={preset.thumbnail} alt={preset.name} class="stage-preset-thumb" />
-              {/if}
-              {#if stageRenamingPresetId === preset.id}
-                <input
-                  class="stage-preset-name-input"
-                  type="text"
-                  bind:value={stageRenameValue}
-                  onclick={(e) => e.stopPropagation()}
-                  onkeydown={(e) => {
-                    e.stopPropagation();
-                    if (e.key === 'Enter') commitStageRename(preset);
-                    if (e.key === 'Escape') cancelStageRename();
-                  }}
-                  onblur={() => commitStageRename(preset)}
-                  use:focusOnMount
-                />
-              {:else}
-                <span
-                  class="stage-preset-name"
-                  ondblclick={(e) => startStageRename(preset, e)}
-                  title="Double-click to rename"
-                >{preset.name}</span>
-              {/if}
-            </button>
-          {/each}
-        </div>
-        <button class="stage-preset-save-btn" onclick={() => saveStagePresetWithScope()} title="Save current mapping as a new stage preset">
-          + Save
-        </button>
-        <!-- Update — overwrites the currently-active stage preset
-             with the current layers + effects bundle. Only shown
-             when a preset is active (no surprise overwrites of the
-             "wrong" preset). Two buttons (vs one chameleon) so the
-             destructive overwrite isn't reached by muscle memory
-             when the user means "save a new one." -->
-        {#if $vjClipLauncher.stagePresetId}
-          {@const activePreset = allStagePresets.find(p => p.id === $vjClipLauncher.stagePresetId)}
-          {#if activePreset}
-            <button
-              class="stage-preset-update-btn"
-              onclick={() => updateStagePresetInPlace(activePreset)}
-              title={`Overwrite "${activePreset.name}" with the current layers + effects`}
-            >
-              ↻ Update
-            </button>
-          {/if}
-        {/if}
-        <button class="stage-scope-toggle"
-          class:global={stageSaveScope === 'global'}
-          onclick={() => stageSaveScope = stageSaveScope === 'project' ? 'global' : 'project'}
-          title={stageSaveScope === 'project' ? 'Save to project' : 'Save globally'}
-          aria-label={stageSaveScope === 'project' ? 'Save stage preset to project' : 'Save stage preset globally'}>
-          {#if stageSaveScope === 'project'}
-            <svg class="stage-scope-icon" viewBox="0 0 24 24" aria-hidden="true">
-              <path class="scope-fill" d="M3.5 8.2h17v10.2h-17z"/>
-              <path class="scope-stroke" d="M3.5 8.2h17v10.2h-17zM5.6 8.2l1.8-3h4.6l1.7 3M7.2 12.2h9.6"/>
-            </svg>
-          {:else}
-            <svg class="stage-scope-icon" viewBox="0 0 24 24" aria-hidden="true">
-              <circle class="scope-stroke" cx="12" cy="12" r="8.2"/>
-              <path class="scope-stroke" d="M3.8 12h16.4M12 3.8c2 2.3 3 5 3 8.2s-1 5.9-3 8.2M12 3.8c-2 2.3-3 5-3 8.2s1 5.9 3 8.2"/>
-            </svg>
-          {/if}
-        </button>
-      </div>
+      <VJStagePresetsBar
+        {allStagePresets}
+        {cancelStageRename}
+        {commitStageRename}
+        {focusOnMount}
+        {loadStagePresetFromUI}
+        {openStageContextMenu}
+        {saveStagePresetWithScope}
+        bind:stageRenameValue
+        {stageRenamingPresetId}
+        bind:stageSaveScope
+        {startStageRename}
+        {updateStagePresetInPlace}
+      />
     {/if}
 
     <!-- (Audio strip merged into the header above as <AudioMeterPanel /> +
