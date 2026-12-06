@@ -71,25 +71,17 @@ npm run build:desktop:mac      # macOS .dmg
 ## Architecture
 
 ```
-┌──────────────────────────────────────────────────────────────────┐
-│  Editor (Svelte 5 + Vite)                                         │
-│  ├── Layer pipeline → effect chain → mesh warp → composite        │
-│  ├── WebGL2 / WebGPU renderer (renderer/engine.ts)                │
-│  └── ISF shader runtime, AnimationMixer, splat renderer           │
-└──────────────────┬───────────────────────────────────────────────┘
-                   │ canvas.captureStream(60) + WebGPU bridge
-┌──────────────────┴───────────────────────────────────────────────┐
-│  Output Window (Electron BrowserWindow)                           │
-│  ├── Zero-copy WebGPU presenter (default)                         │
-│  ├── WebRTC fallback                                              │
-│  └── Spout sender (Windows native addon)                          │
-└──────────────────────────────────────────────────────────────────┘
-                   │ same-LAN WebSocket (port 9001)
-┌──────────────────┴───────────────────────────────────────────────┐
-│  Mobile Companion (same Svelte app, mobile route)                 │
-│  └── Mapping warps, VJ clip launcher, freeze/play, macros         │
-└──────────────────────────────────────────────────────────────────┘
+Editor UI (Svelte 5 + Vite, src/)
+   │  preload bridge: allowlisted IPC channels
+Electron main process (electron/, electron/ipc/, native addons)
+   │  JSON-RPC over stdio; preview as a shared texture
+ghost-render-core (native-renderer/, Rust + wgpu)
+   └─ compositor, effects, hardware video, output windows, NDI / Spout / Syphon, recording
+
+Phone companion: LAN WebSocket + HTTP server started by the main process (port 9001)
 ```
+
+The render core draws the show and presents every output itself; the editor sends it descriptions, not frames. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the layers and where new code goes.
 
 Key directories:
 - `src/lib/components/` — UI panels (LayerPanel, MediaTray, EffectPickerModal, VJModePanel, MobileApp…).
@@ -97,7 +89,8 @@ Key directories:
 - `src/lib/effects/` — effect catalog, parameter metadata, presets.
 - `src/lib/stores/` — Svelte stores for layers, settings, vjClipLauncher, mediaLibrary, etc.
 - `src/lib/isf/` — ISF parser + thumbnail generator.
-- `electron/` — Electron main process, native dialogs, Spout bridge.
+- `electron/` — Electron main process; IPC handlers in `electron/ipc/`, native addons in `electron/native/`.
+- `native-renderer/` — the Rust render core.
 - `server/ws-server.js` — LAN WebSocket + HTTP server for mobile companion.
 - `public/ISF/` — built-in shader manifest + .fs files.
 
