@@ -1323,10 +1323,24 @@ let stopWhenTakeoverEnds = false;
 // stops when the takeover no longer shows its row, if that clip still plays.
 const stopWhenUnsampled = new Map<string, string>();
 
-/** Feeds that also needed the VJ workspace open: a takeover runs them with
- *  the workspace closed. */
-function vjFeedsActive(s: Pick<VJClipLauncherState, 'isLive' | 'isOpen' | 'takeoverLive'>): boolean {
-  return (s.isLive && s.isOpen) || !!s.takeoverLive;
+/** Feeds that run the set: live (on screen or in the background while another
+ *  workspace is in view), or a takeover sampling them. */
+function vjFeedsActive(s: Pick<VJClipLauncherState, 'isLive' | 'takeoverLive'>): boolean {
+  return s.isLive || !!s.takeoverLive;
+}
+
+/**
+ * The Perform set is running: on screen (`isOpen`), or live in the background
+ * while Map, Timeline or Studio is in view. Leaving Perform never stops it;
+ * only ending the set (or closing the project) does.
+ */
+export function vjSetRunning(s: Pick<VJClipLauncherState, 'isOpen' | 'isLive'>): boolean {
+  return s.isOpen || s.isLive;
+}
+
+/** The set is live but Perform is not the workspace in view. */
+export function vjSetInBackground(s: Pick<VJClipLauncherState, 'isOpen' | 'isLive'>): boolean {
+  return s.isLive && !s.isOpen;
 }
 
 function vjTransitionRowIsVisible(state: VJClipLauncherState, deck: VJDeck, layerIndex: number): boolean {
@@ -1454,14 +1468,14 @@ function createVJClipLauncherStore() {
       }) };
     }
     if (before.activeBlockId !== next.activeBlockId || before.mapMode !== next.mapMode
-      || (vjFeedsRunning(before) && !vjFeedsRunning(next)) || (before.isOpen && !next.isOpen && !next.takeoverLive)) holds.clear();
+      || (vjFeedsRunning(before) && !vjFeedsRunning(next)) || (before.isOpen && !next.isOpen && !vjFeedsRunning(next))) holds.clear();
     for (const [key, hold] of holds) {
       const [deck, row] = key.split(':');
       if (pickGrid(next, deck as VJDeck)[Number(row)]?.[hold.column]?.id !== hold.clipId
         || (deck === 'B' && before.crossfaderEnabled && !next.crossfaderEnabled)) holds.delete(key);
     }
     if (!next.pendingTriggers.length) return next;
-    const leaveLive = (vjFeedsRunning(before) && !vjFeedsRunning(next)) || (before.isOpen && !next.isOpen && !next.takeoverLive);
+    const leaveLive = (vjFeedsRunning(before) && !vjFeedsRunning(next)) || (before.isOpen && !next.isOpen && !vjFeedsRunning(next));
     const changedContext = before.activeBlockId !== next.activeBlockId || before.mapMode !== next.mapMode;
     const pendingTriggers = leaveLive || changedContext ? [] : next.pendingTriggers.filter(trigger =>
       !(trigger.bank === 'B' && before.crossfaderEnabled && !next.crossfaderEnabled)
@@ -1698,11 +1712,12 @@ function createVJClipLauncherStore() {
     // avoid bouncing back through workspace and double-firing.
     setOpen(isOpen: boolean, opts?: { fromWorkspace?: boolean }) {
       if (!isOpen) releaseTempoNudgeInputs('');
-      if (!isOpen && !get({ subscribe }).takeoverLive) vjClipTransitions.clear();
-      // Closing or leaving the VJ workspace relinquishes output ownership in
-      // the same notification. Otherwise Canvas can keep presenting VJ while
-      // its transports have already stopped, leaving a frozen frame in Mapping.
-      update(state => ({ ...state, isOpen, isLive: isOpen ? state.isLive : false }));
+      if (!isOpen && !vjFeedsRunning(get({ subscribe }))) vjClipTransitions.clear();
+      // Open is the view only. A live set keeps its output, transports and
+      // feeds when another workspace comes into view (vjFeedsActive follows
+      // isLive, so Canvas never presents a stopped VJ frame). Ending the set
+      // is setLive(false) plus the panel's teardown (endPerformSet).
+      update(state => ({ ...state, isOpen }));
       if (!opts?.fromWorkspace) {
         void import('./workspace').then(({ workspace }) => {
           workspace.setActive(isOpen ? 'vj' : 'main');

@@ -175,14 +175,16 @@ function landEntry(id: string): void {
 function handOutput(on: boolean): void {
   const vj = get(vjClipLauncher);
   if (on) {
-    if (vj.isOpen && vj.isLive) {
+    if (vj.isLive) {
       vjClipLauncher.setLive(false);
       vjHandedOver = true;
       showToast('The phrase plays the Timeline on the pieces: the decks hand the output over until Stop.', 'info');
     }
   } else if (vjHandedOver) {
     vjHandedOver = false;
-    if (vj.isOpen && !vj.isLive) vjClipLauncher.setLive(true);
+    // The set may be in the background (another workspace in view): it
+    // takes its output back the same way.
+    if (!vj.isLive) vjClipLauncher.setLive(true);
   }
 }
 

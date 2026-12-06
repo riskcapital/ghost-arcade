@@ -34,7 +34,8 @@ import { edgeLook } from '../looks/edgeLookCatalog';
 import { mediaLibrary } from './media';
 import { isPhoneFeedUri } from '../mobile/phoneFeeds';
 import { closeSketchEditor } from '../sketchEditor/sketchEditorStore';
-import { vjClipLauncher, vjClipLauncherNow, type VJClip, type VJBlock, type VJLayerState, DEFAULT_VJ_LAYERS, DEFAULT_VJ_COLUMNS } from './vjClipLauncher';
+import { dispatchEndPerformSet } from '../workspaces/performSetEvent';
+import { vjSetRunning, vjClipLauncher, vjClipLauncherNow, type VJClip, type VJBlock, type VJLayerState, DEFAULT_VJ_LAYERS, DEFAULT_VJ_COLUMNS } from './vjClipLauncher';
 import { normalizedTransitionDuration, normalizedTransitionStyle } from './vjClipTransitions';
 import { disposeJSAnimationContext } from '../renderer/js-animation';
 import { synthVisionStore } from './synthVision';
@@ -5801,6 +5802,9 @@ void main() {
 
     // Project management
     newProject(name: string = 'Untitled Project') {
+      // Closing the project ends a running Perform set (it may be live in the
+      // background while another workspace is in view).
+      if (vjSetRunning(vjClipLauncherNow())) dispatchEndPerformSet();
       set(createProject(name));
     },
 
@@ -6614,6 +6618,7 @@ void main() {
      */
     importProject(data: unknown, projectDir?: string, options: { live?: boolean } = {}): boolean {
       const openingFile = !options.live;
+      if (openingFile && vjSetRunning(vjClipLauncherNow())) dispatchEndPerformSet();
       // Add-on licences are looked at when a project opens (and at launch),
       // never in between. Its layers keep their data either way.
       if (openingFile) void checkAddons();

@@ -43,6 +43,7 @@
   import { probeHasAudioTrack } from '../audio/clipAudioBus';
   import { keyframeTrayOpen } from '../stores/keyframeTimeline';
   import { workspace } from '../stores/workspace';
+  import { END_PERFORM_SET_EVENT, leavePerform } from '../workspaces/performSet';
   import { vjStageEdit } from '../stores/vjStageEdit';
   import { project, stagePresets, compositions, activeCompositionId } from '../stores/layers';
   import { slideShowing } from '../show/deckBridge';
@@ -2318,6 +2319,14 @@
   }
 
   // Load shaders on mount
+  // Ending the set (Outputs menu, a closing project) runs the teardown that
+  // leaving VJ used to run; switching workspace no longer does.
+  onMount(() => {
+    const endSet = () => closeVJMode();
+    window.addEventListener(END_PERFORM_SET_EVENT, endSet);
+    return () => window.removeEventListener(END_PERFORM_SET_EVENT, endSet);
+  });
+
   onMount(() => {
     window.addEventListener('midi-stage-preset', stagePresetHandler);
     window.addEventListener('midi-vj-rec', midiRecHandler);
@@ -2500,7 +2509,8 @@
   function handleExitVJClick(e?: MouseEvent) {
     e?.preventDefault();
     e?.stopPropagation();
-    closeVJMode();
+    // The view only: a live set keeps playing on the outputs.
+    leavePerform();
   }
 
   // === Shader Parameter Controls ===
@@ -4703,7 +4713,7 @@
         </button>
         <!-- Mode switch: the same control, in the same place, in mapping mode. -->
         <div class="ga-mode-switch" role="group" aria-label="Mode">
-          <button onclick={handleExitVJClick} aria-pressed="false" title="Switch to mapping (stops the live output)">Mapping</button>
+          <button onclick={handleExitVJClick} aria-pressed="false" title="Switch to mapping (the set keeps playing on the outputs)">Mapping</button>
           <button class="active" aria-pressed="true" title="VJ">VJ</button>
         </div>
         {#if isDesktopApp && !isMac}

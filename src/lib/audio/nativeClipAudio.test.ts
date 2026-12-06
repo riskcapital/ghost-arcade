@@ -38,8 +38,12 @@ describe('Native clip audio routing', () => {
     expect(mix.voices[0].pan).toBe(1);
     expect(mix.voices[1].gain).toBeCloseTo(Math.SQRT1_2);
   });
-  it.each([{ isOpen: false }, { isLive: false }, { stoppedAll: true }])('silences inactive output %j', patch => {
+  it.each([{ isOpen: false, isLive: false }, { isLive: false }, { stoppedAll: true }])('silences inactive output %j', patch => {
     expect(nativeClipAudioMix(state(patch)).voices).toEqual([]);
+  });
+  it('keeps clip audio while the set is live in the background (another workspace in view)', () => {
+    expect(nativeClipAudioMix(state({ isOpen: false })).voices).toEqual(nativeClipAudioMix(state()).voices);
+    expect(nativeClipAudioMix(state({ isOpen: false })).voices.length).toBeGreaterThan(0);
   });
   it('plays clip audio in MAP, where rows can hold ordinary clips', () => {
     expect(nativeClipAudioMix(state({ mapMode: true })).voices).toEqual(nativeClipAudioMix(state()).voices);
@@ -67,9 +71,10 @@ describe('Native clip audio routing', () => {
       ['A:5', { token: 2, duration: 1, startedAtMs: 0, incomingClipId: 'x', outgoingClip: clip('y') }]]));
     expect(mix.voices.map(v => v.id)).toEqual(['A:0:a']);
   });
-  it('records clip audio only from the VJ workspace, MAP included', () => {
-    expect(nativeClipAudioRecordable({ isOpen: true })).toBe(true);
-    expect(nativeClipAudioRecordable({ isOpen: false })).toBe(false);
+  it('records clip audio only from a running VJ set (on screen or in the background), MAP included', () => {
+    expect(nativeClipAudioRecordable({ isOpen: true, isLive: true })).toBe(true);
+    expect(nativeClipAudioRecordable({ isOpen: false, isLive: true })).toBe(true);
+    expect(nativeClipAudioRecordable({ isOpen: false, isLive: false })).toBe(false);
   });
   it('applies master mute to both decks while retaining prepared audio', () => {
     const mix = nativeClipAudioMix(state({ crossfaderEnabled: true }), { volume: .5, muted: true });

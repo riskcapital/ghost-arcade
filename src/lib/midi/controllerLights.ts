@@ -82,7 +82,7 @@ export class ControllerLights {
     const output = settings.outputId ? outputs.find(o => o.id === settings.outputId && o.state === 'connected')
       : pairedOutput(midi.devices.find(d => d.id === midi.selectedDeviceId), outputs);
     const profile = controllerProfiles[settings.profile === 'auto' ? detectControllerProfile(output?.name ?? '') : settings.profile];
-    if (!settings.enabled || !state.isOpen || !state.isLive) { this.clear(); if (settings.enabled) this.status('Ready — open the VJ mixer'); return; }
+    if (!settings.enabled || !state.isLive) { this.clear(); if (settings.enabled) this.status('Ready — open the VJ mixer'); return; }
     if (!output) { this.clear(); this.status('Choose a connected controller output'); return; }
     if (profile.enter.length && !sysex) { this.clear(); this.status('Enable controller lights to allow device setup'); return; }
     const key = `${output.id}:${profile.id}`;

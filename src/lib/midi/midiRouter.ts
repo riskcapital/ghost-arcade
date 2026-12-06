@@ -735,12 +735,12 @@ class MidiRouter {
     // without reaching for the UI.
     if (layerPart === 'mode' && bank === 'A') {
       if (value > 0) {
+        // Switches the view only: a live set keeps playing in the background
+        // (End Perform set in the Outputs menu stops it).
         const state = get(vjClipLauncher);
-        const enable = !(state.isOpen || state.isLive);
-        // Rows a show takeover is showing keep playing (as the VJ panel's exit does).
-        if (!enable) vjClipLauncher.stopAllForLeave();
+        const enable = !state.isOpen;
         vjClipLauncher.setOpen(enable);
-        vjClipLauncher.setLive(enable);
+        if (enable && !state.isLive) vjClipLauncher.setLive(true);
       }
       return;
     }
