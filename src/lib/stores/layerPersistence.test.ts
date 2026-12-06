@@ -1322,13 +1322,16 @@ describe('quantized VJ columns', () => {
     expect(get(launcher).pendingTriggers).toHaveLength(0);
   });
 
-  it('Stop All and leaving VJ prevent delayed automatic launches', () => {
+  it('Stop All and ending the set prevent delayed automatic launches', () => {
     enableAutopilot();
     launcher.stopAll();
     tick(20000);
     expect(activeIds()[0]).toBeNull();
     launcher.triggerClipNow(0, 0);
+    // Leaving the VJ view keeps the set live (W2-2); ending it stops it.
     launcher.setOpen(false, { fromWorkspace: true });
+    expect(get(launcher).isLive).toBe(true);
+    launcher.setLive(false);
     expect(get(launcher).isLive).toBe(false);
     tick(30000);
     expect(activeIds()[0]).toBe('a0');

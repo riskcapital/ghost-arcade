@@ -290,7 +290,7 @@ function showVisuals(visuals: SongVisuals, history: boolean): boolean {
   let mapChanged = false;
   const vj = get(vjClipLauncher);
   // Already on the bar (or called for now), so the column fires at once.
-  if (vj.isOpen && visuals.vjColumn !== null && visuals.vjColumn < vj.numColumns) vjClipLauncher.triggerColumnNow(visuals.vjColumn, 'A');
+  if ((vj.isOpen || vj.isLive) && visuals.vjColumn !== null && visuals.vjColumn < vj.numColumns) vjClipLauncher.triggerColumnNow(visuals.vjColumn, 'A');
   // A preset already on stage stays as it is (reloading it would reset the map mid-song).
   if (visuals.stagePresetId && get(vjClipLauncher).stagePresetId !== visuals.stagePresetId) {
     const found = stagePresetById(visuals.stagePresetId);

@@ -43,6 +43,11 @@
   import { probeHasAudioTrack } from '../audio/clipAudioBus';
   import { keyframeTrayOpen } from '../stores/keyframeTimeline';
   import { workspace } from '../stores/workspace';
+  import { END_PERFORM_SET_EVENT } from '../workspaces/performSet';
+  import WorkspaceSwitch from './WorkspaceSwitch.svelte';
+  import VJCueStack from './vj/VJCueStack.svelte';
+  import HardwareDock from '../workspaces/HardwareDock.svelte';
+  import BottomDrawerSlot from '../workspaces/BottomDrawerSlot.svelte';
   import { vjStageEdit } from '../stores/vjStageEdit';
   import { project, stagePresets, compositions, activeCompositionId } from '../stores/layers';
   import { slideShowing } from '../show/deckBridge';
@@ -2318,6 +2323,14 @@
   }
 
   // Load shaders on mount
+  // Ending the set (Outputs menu, a closing project) runs the teardown that
+  // leaving VJ used to run; switching workspace no longer does.
+  onMount(() => {
+    const endSet = () => closeVJMode();
+    window.addEventListener(END_PERFORM_SET_EVENT, endSet);
+    return () => window.removeEventListener(END_PERFORM_SET_EVENT, endSet);
+  });
+
   onMount(() => {
     window.addEventListener('midi-stage-preset', stagePresetHandler);
     window.addEventListener('midi-vj-rec', midiRecHandler);
@@ -2497,11 +2510,6 @@
     console.log('[VJPanel] closeVJMode: VJ closed');
   }
 
-  function handleExitVJClick(e?: MouseEvent) {
-    e?.preventDefault();
-    e?.stopPropagation();
-    closeVJMode();
-  }
 
   // === Shader Parameter Controls ===
   // Cache parsed ISF inputs per shader code hash to avoid re-parsing every frame
@@ -4701,11 +4709,8 @@
             <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>
           </svg>
         </button>
-        <!-- Mode switch: the same control, in the same place, in mapping mode. -->
-        <div class="ga-mode-switch" role="group" aria-label="Mode">
-          <button onclick={handleExitVJClick} aria-pressed="false" title="Switch to mapping (stops the live output)">Mapping</button>
-          <button class="active" aria-pressed="true" title="VJ">VJ</button>
-        </div>
+        <!-- Workspace switch: the same control, in the same place, in every workspace. -->
+        <WorkspaceSwitch />
         {#if isDesktopApp && !isMac}
           <!-- Frameless window controls, mirroring the mapping-mode toolbar's
                top-right cluster (App.svelte). VJ mode hides the mapping
@@ -5303,6 +5308,8 @@
 
           {#if !mediaTrayCollapsed}
           <div class="vj-right-tray-content">
+            <!-- The show's cue stack (moved here from the Timeline's side column). -->
+            <VJCueStack />
             <div class="vj-clip-controls-stack">
           <!-- Shader Parameters (above media tabs) -->
           <!-- Performer-driven clips edit their params inside Performer's own
@@ -6939,6 +6946,9 @@
       <StudioDeckStrip />
       <StudioView nativePreview={nativePreviewActive} />
     {/if}
+    <!-- Bottom drawer slot (the Patch Matrix), then the Hardware & Sensors dock. -->
+    <BottomDrawerSlot workspace="perform" />
+    <HardwareDock />
 </div>
 {/if}
 

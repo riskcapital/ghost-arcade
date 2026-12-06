@@ -1,11 +1,12 @@
 <script lang="ts">
   /**
    * The Timeline's side column, beside the lanes: Inspector (the selection's
-   * settings), Media (the Media Library, with a banner saying where a click
-   * puts a card) and Perform (GO, the cue list, takeover, pads). One column,
-   * so the canvas is never covered. × closes it and the lanes get the width
-   * back; a block click or the toolbar's Perform opens it again. Drag its
-   * left edge to make it wider or narrower (Perform keeps its own width).
+   * settings) and Media (the Media Library, with a banner saying where a
+   * click puts a card). One column, so the canvas is never covered. × closes
+   * it and the lanes get the width back; a block click opens it again. Drag
+   * its left edge to make it wider or narrower. The cue stack (GO, the cue
+   * list, takeover, pads) lives in the Perform workspace: a column saved on
+   * its old Perform tab opens on the Inspector.
    */
   import type { Snippet } from 'svelte';
   import MediaTray from '../../MediaTray.svelte';
@@ -13,27 +14,27 @@
   import { showSlice } from './timelineSlices';
   import { formatPrecise } from './timeFormat';
   import { followPointer } from './dragSession';
+  import { onMount } from 'svelte';
   import { sideColumn, sideWidth, type SideTab } from './sideColumn';
   import { activeMediaTarget, mediaTarget } from './rowSelect';
   import TimelineIcon, { type TimelineIconName } from './TimelineIcon.svelte';
 
   interface Props {
     inspector: Snippet;
-    perform: Snippet;
-    /** Shown on the Perform tab's header: its keys. */
-    performKeys?: Snippet;
   }
-  let { inspector, perform, performKeys }: Props = $props();
+  let { inspector }: Props = $props();
 
   const TABS: Array<{ id: SideTab; label: string; icon: TimelineIconName; title: string }> = [
     { id: 'inspector', label: 'Inspector', icon: 'control', title: 'The settings of what is selected' },
     { id: 'media', label: 'Media', icon: 'media', title: 'The Media Library, next to the rows: click a card to put it on the selected row, or drag it onto any row' },
-    { id: 'perform', label: 'Perform', icon: 'pads', title: 'GO, the cue list, pads and taking rows over live' },
   ];
+
+  // 2.3.0 saved the column on its Perform tab: that tab is now the Perform
+  // workspace's cue stack, so the column comes back on the Inspector.
+  onMount(() => { if ($sideColumn.tab === 'perform') sideColumn.send({ kind: 'show', tab: 'inspector' }); });
 
   const side = $derived($sideColumn);
   let windowWidth = $state(typeof window !== 'undefined' ? window.innerWidth : 1920);
-  // On a 1280 px laptop the 600 px Perform column would leave the lanes a sliver.
   const width = $derived(sideWidth(side, windowWidth));
 
   // The Media tab's target: the selected row a card click goes on.
@@ -76,12 +77,11 @@
         ><TimelineIcon name={tab.icon} size={15} />{tab.label}</button>
       {/each}
       <span class="side-grow"></span>
-      {#if side.tab === 'perform' && performKeys}{@render performKeys()}{/if}
       <button class="side-x" onclick={() => sideColumn.send({ kind: 'close' })} title="Close the column (the lanes get the width)" aria-label="Close the side column" data-side-close><TimelineIcon name="close" size={14} /></button>
     </div>
-    {#if side.tab === 'inspector'}
+    {#if side.tab !== 'media'}
       <div class="side-body" data-side-inspector>{@render inspector()}</div>
-    {:else if side.tab === 'media'}
+    {:else}
       <div class="side-media" data-side-media>
         {#if target}
           <div class="media-target" data-media-target={target.id}>
@@ -98,8 +98,6 @@
         {/if}
         <div class="media-tray"><MediaTray embedded={true} /></div>
       </div>
-    {:else}
-      <div class="side-body perform" data-side-perform>{@render perform()}</div>
     {/if}
   </aside>
 {/if}
@@ -152,7 +150,6 @@
   }
   .side-x:hover { background: var(--ga-raise, #26221c); color: var(--ga-ink-0, #f2ede4); }
   .side-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; box-sizing: border-box; display: flex; flex-direction: column; gap: 10px; }
-  .side-body.perform { padding: 10px 12px; }
   .side-media { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .media-target {
     margin: 10px 10px 4px;

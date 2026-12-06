@@ -246,7 +246,7 @@ export class MidiManager {
       const settings = get(controllerLightsStore);
       const state = get(vjClipLauncher);
       this.lights.render(state, get(midiStore), settings, [...(this.access?.outputs.values() ?? [])], this.access?.sysexEnabled === true, now);
-      if (settings.enabled && state.isOpen && state.pendingTriggers.length) this.scheduleControllerLights();
+      if (settings.enabled && (state.isOpen || state.isLive) && state.pendingTriggers.length) this.scheduleControllerLights();
     });
   };
 
@@ -293,7 +293,7 @@ export class MidiManager {
       midiRouter.dispatchPath(held, 0, { inputId: input }); this.gridHolds.delete(input); return true;
     }
     const settings = get(controllerLightsStore), midi = get(midiStore), state = get(vjClipLauncher);
-    if (!settings.enabled || !settings.gridInput || !state.isOpen || !state.isLive || midi.editMode || midi.identifyMode || midi.learn.active) return false;
+    if (!settings.enabled || !settings.gridInput || !state.isLive || midi.editMode || midi.identifyMode || midi.learn.active) return false;
     if (midi.mappings.some(m => m.type === type && m.number === note && (m.channel === -1 || m.channel === channel)
       && mappingHearsDevice(m, from?.name, this.inUse.controlNames))) return false;
     const outputs = [...(this.access?.outputs.values() ?? [])];

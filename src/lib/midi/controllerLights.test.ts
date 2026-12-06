@@ -91,7 +91,7 @@ describe('controller protocols and feedback', () => {
     engine.render(s, m, conf, [out, second], false, 100);
     expect(out.send).toHaveBeenCalledTimes(64);
     expect(out.send.mock.calls.every(call => call[0][2] === 0)).toBe(true);
-    second.send.mockClear(); s.isOpen = false;
+    second.send.mockClear(); s.isOpen = false; s.isLive = false; // the set ends (leaving the view alone keeps it live)
     engine.render(s, m, conf, [second], false, 100);
     expect(second.send).toHaveBeenCalledTimes(64);
     engine.clear(); expect(second.send).toHaveBeenCalledTimes(64);

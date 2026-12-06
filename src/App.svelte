@@ -64,6 +64,11 @@
   import MapWorkspace from './lib/workspaces/MapWorkspace.svelte';
   import StudioWorkspace from './lib/workspaces/StudioWorkspace.svelte';
   import TimelineWorkspace from './lib/workspaces/TimelineWorkspace.svelte';
+  import WorkspaceSwitch from './lib/components/WorkspaceSwitch.svelte';
+  import HardwareDock from './lib/workspaces/HardwareDock.svelte';
+  import BottomDrawerSlot from './lib/workspaces/BottomDrawerSlot.svelte';
+  import { workspaceView } from './lib/stores/workspaceView';
+  import { phoneLinked as phoneLinkedStore } from './lib/stores/phoneLink';
   import VJStageEditPanel from './lib/components/VJStageEditPanel.svelte';
   import VJStageInspector from './lib/components/VJStageInspector.svelte';
   import StageEditorHeader from './lib/components/StageEditorHeader.svelte';
@@ -76,7 +81,8 @@
   import ProjectPackageModal from './lib/components/ProjectPackageModal.svelte';
   import { workspace } from './lib/stores/workspace';
   import PresetTray from './lib/components/PresetTray.svelte';
-  import BottomDock from './lib/components/BottomDock.svelte';
+  import { trayShortcut } from './lib/workspaces/trayShortcuts';
+  import StudioTabs from './lib/workspaces/StudioTabs.svelte';
   import { timelineRowTray } from './lib/components/show/timeline/rowSelect';
   import DeckEditor from './lib/components/presenter/DeckEditor.svelte';
   import DeckPresentMode from './lib/components/presenter/DeckPresentMode.svelte';
@@ -1524,10 +1530,25 @@
 
   // VJ Preset name for saving from mapping mode
   let vjPresetName = '';
-  // PresetTray bottom drawer open flag, controlled by BottomDock's
-  // "Presets" pill. Bound to PresetTray so the existing toggle button
-  // inside it stays in sync.
+  // PresetTray bottom drawer open flag, controlled by the status bar's
+  // "Presets" pill and ⌘P. Bound to PresetTray so the existing toggle
+  // button inside it stays in sync.
   let presetTrayOpen = false;
+  // ⌘P / ⌘B / ⌘K open the Presets, Sequencer and Keyframes trays (the old
+  // bottom dock's shortcuts; it listened only while it was mounted).
+  function onTrayShortcut(e: KeyboardEvent) {
+    if (vjNativeUnderlayActive || $vjStageEdit) return;
+    const tray = trayShortcut(e);
+    if (!tray) return;
+    e.preventDefault();
+    if (tray === 'presets') presetTrayOpen = !presetTrayOpen;
+    else if (tray === 'sequencer') layerSequencer.toggleOpen();
+    else keyframeTimeline.toggleOpen();
+  }
+  onMount(() => {
+    window.addEventListener('keydown', onTrayShortcut);
+    return () => window.removeEventListener('keydown', onTrayShortcut);
+  });
   // VJ MAP sub-mode: surface the mapping-preset tray above the VJ overlay
   // so presets can be dragged into the deck. Auto-open on entry; the
   // user's pill toggle still works to tuck it away.
@@ -2125,12 +2146,6 @@
   $: if (!hasPluginControls && prevPluginId !== null) {
     prevPluginId = null;
     if (mediaSidebarTab === 'plugin') mediaSidebarTab = 'media';
-  }
-
-  // Open VJ Mode
-  function openVJMode() {
-    vjClipLauncher.setOpen(true);
-    vjClipLauncher.setLive(true);
   }
 
   // Save current state as VJ preset (captures thumbnail)
@@ -5778,6 +5793,7 @@
     }, PHONE_PROJECT_SYNC_MS);
   }
   $: phoneLinked = wsServerReady && mobileConnected;
+  $: phoneLinkedStore.set(phoneLinked);
 
   $: if (phoneLinked && $project) {
     schedulePhoneProjectSync();
@@ -8399,19 +8415,8 @@
       <!-- Pinned to the right at full size in both modes (data-tb-fixed: never scaled),
            so the mode switch sits in the same place whatever else the bar shows. -->
       <div class="toolbar-mode" data-tb-fixed>
-          <!-- Mode switch: the same control, in the same place, in VJ mode. -->
-          <div class="ga-mode-switch" role="group" aria-label="Mode">
-            <button class="active" aria-pressed="true" title="Mapping">Mapping</button>
-            <button
-              class="mode-vj"
-              aria-pressed="false"
-              onclick={openVJMode}
-              title="Switch to VJ"
-              data-midi-path="vj:mode"
-              data-midi-label="VJ Mode"
-              data-midi-mode="toggle"
-            >VJ</button>
-          </div>
+          <!-- Workspace switch: the same control, in the same place, in every workspace. -->
+          <WorkspaceSwitch shortcuts />
 
         {#if isDesktopApp && !isMac}
           <!-- Frameless window controls: the transparent BrowserWindow needed
@@ -9373,13 +9378,8 @@
     <!-- Link to existing surface (Geometry panel, a preset's menu) -->
     <SurfaceLinkModal />
 
-    <!-- Bottom dock pills (Presets / Sequencer / Keyframes) — coral-active. -->
-    {#if !vjNativeUnderlayActive && !$vjStageEdit}
-      <BottomDock
-        presetsOpen={presetTrayOpen}
-        onTogglePresets={() => presetTrayOpen = !presetTrayOpen}
-      />
-    {/if}
+    <!-- Studio workspace: Audio Lab, Analog Synth (docked), Light Painting. -->
+    {#if $workspaceView === 'studio'}<StudioTabs />{/if}
 
     <!-- Perform workspace: the VJ panel (full screen overlay) -->
     <PerformWorkspace
@@ -9596,6 +9596,9 @@
     <MediaPipeLearnOverlay />
     <MediaPipeLearnHUD />
 
+    <!-- Map's bottom drawer slot (the Patch Matrix), above the status bar. -->
+    {#if $workspaceView === 'map'}<BottomDrawerSlot workspace="map" />{/if}
+
     <!-- Footer / Status bar -->
     <footer class="statusbar" class:stage-edit-status-hidden={$vjStageEdit}>
       <span>Project: {$project.name}</span>
@@ -9611,6 +9614,10 @@
       {/if}
       {#if $settings.output.testPattern && $settings.output.testPattern !== 'none'}
         <span class="test-pattern-status">Test pattern: {$settings.output.testPattern}</span>
+      {/if}
+      {#if $workspaceView === 'map'}
+        <!-- Hardware & Sensors, folded to its status dots (the full dock is in Perform). -->
+        <HardwareDock compact />
       {/if}
       <span class="spacer"></span>
 
@@ -9670,10 +9677,9 @@
           </button>
         {/if}
       {/if}
-      <!-- Inline tool pills — Presets / Sequencer / Keyframes live in
-           the status bar so they're always visible and the tray panels
-           open ABOVE this bar instead of covering it. Same toggle
-           handlers as the (now hidden) floating BottomDock. -->
+      <!-- Inline tool pills — Presets and Looks live in the status bar so
+           they're always visible and the tray panels open ABOVE this bar
+           instead of covering it. -->
       <button
         class="status-pill"
         class:on={presetTrayOpen}
@@ -9696,31 +9702,9 @@
         <LooksIcon />
         Looks
       </button>
-      <button
-        class="status-pill"
-        class:on={$layerSequencer.isOpen}
-        onclick={() => layerSequencer.toggleOpen()}
-        title="Sequencer (⌘B)"
-      >
-        <svg class="status-pill-icon sequencer-icon" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
-          <path class="ga-neon-stroke" d="M3.5 18.7h17M5.5 14.6h3.1v4.1H5.5zM10.5 8h3.1v10.7h-3.1zM15.5 11.6h3.1v7.1h-3.1z"/>
-          <path class="ga-neon-stroke ga-neon-thin" d="M7.1 5.5v5.2M12.1 3.5v2.1M17.1 6.3v2.1"/>
-        </svg>
-        Sequencer
-      </button>
-      <button
-        class="status-pill"
-        class:on={$keyframeTrayOpen}
-        onclick={() => keyframeTimeline.toggleOpen()}
-        title="Keyframes (⌘K)"
-      >
-        <svg class="status-pill-icon keyframe-icon" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
-          <path class="ga-neon-stroke" d="M12 3.8l8.2 8.2-8.2 8.2L3.8 12z"/>
-          <path class="ga-neon-fill" d="M12 8.1l3.9 3.9-3.9 3.9L8.1 12z"/>
-          <path class="ga-neon-stroke ga-neon-thin" d="M2.8 21.2h18.4"/>
-        </svg>
-        Keyframes
-      </button>
+      <!-- Sequencer, Keyframes, Show and Timeline are the Timeline workspace
+           now (its Automation lanes open their editors); ⌘B / ⌘K still
+           open the Sequencer and Keyframes trays. -->
       <button class="status-pill" class:on={$patchMatrix.open} aria-pressed={$patchMatrix.open} onclick={togglePatchMatrix}
         title="Patch matrix: signals patched to parameters">
         <svg class="status-pill-icon" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
@@ -9728,34 +9712,6 @@
           <path class="ga-neon-fill" d="M10.6 11h3.3v2.5h-3.3z"/>
         </svg>
         Patch
-      </button>
-      <button
-        class="status-pill"
-        class:on={$showTimeline.isOpen && $showTimeline.doc !== 'timeline'}
-        onclick={() => showTimeline.toggleDoc('show')}
-        title="Show: presets along a timeline with music and transitions"
-        data-doc-pill="show"
-      >
-        <svg class="status-pill-icon show-icon" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
-          <path class="ga-neon-fill" d="M2.8 4.4h8v5.2h-8zM13.2 4.4h8v5.2h-8z"/>
-          <path class="ga-neon-stroke" d="M2.8 4.4h8v5.2h-8zM13.2 4.4h8v5.2h-8z"/>
-          <path class="ga-neon-stroke ga-neon-thin" d="M2.8 16.4h2.4l1.4-3.4 1.8 7 1.6-5 1.2 3.2h2.2l1.3-3 1.5 5.4 1.4-4.2h2.2"/>
-        </svg>
-        Show
-      </button>
-      <button
-        class="status-pill"
-        class:on={$showTimeline.isOpen && $showTimeline.doc === 'timeline'}
-        onclick={() => showTimeline.toggleDoc('timeline')}
-        title="Timeline: every mapping piece on its own row, blocks, keyframes and looks"
-        data-doc-pill="timeline"
-      >
-        <svg class="status-pill-icon timeline-icon" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
-          <path class="ga-neon-fill" d="M7 5.2h9v3.2H7zM4 10.4h7v3.2H4zM10 15.6h10v3.2H10z"/>
-          <path class="ga-neon-stroke" d="M7 5.2h9v3.2H7zM4 10.4h7v3.2H4zM10 15.6h10v3.2H10z"/>
-          <path class="ga-neon-stroke ga-neon-thin" d="M2.5 3v18"/>
-        </svg>
-        Timeline
       </button>
 
       <span class="spacer"></span>
@@ -11724,8 +11680,7 @@
 
   /* Main Content */
   .main-content.vj-native-hidden,
-  .toolbar.vj-native-hidden,
-  :global(.bottom-dock.vj-native-hidden) {
+  .toolbar.vj-native-hidden {
     /* visibility (not display): layout must survive so the native sync and
        geometry publishing keep running while VJ mode owns the screen. */
     visibility: hidden;
@@ -12045,10 +12000,13 @@
     border-color: var(--ga-line-3);
   }
 
-  /* Hide the floating BottomDock since the pills now live inline in
-     the status bar. The dock component itself still mounts so the
-     keyboard shortcuts it registers (⌘P / ⌘B / ⌘K) keep working. */
-  :global(.bottom-dock) { display: none !important; }
+  /* The trays' own legacy toggle buttons stay hidden: the status bar and
+     the Timeline's Automation lanes open them (this rule moved here from
+     the removed bottom dock). */
+  :global(.tray-toggle),
+  :global(.seq-toggle),
+  :global(.kf-toggle),
+  :global(.show-toggle) { display: none !important; }
 
   /* Float-up trays used to anchor at bottom:0 and cover the status bar
      with no way out. Push them up 30px so the status pills stay

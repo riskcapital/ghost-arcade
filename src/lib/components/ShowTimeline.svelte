@@ -53,15 +53,20 @@
   import CueListPanel from './show/CueListPanel.svelte';
   import TimelineIcon from './show/timeline/TimelineIcon.svelte';
   import TimelineToolbar from './show/timeline/TimelineToolbar.svelte';
-  import { performShown, sideColumn } from './show/timeline/sideColumn';
+  import { sideColumn } from './show/timeline/sideColumn';
   import TimelineSide from './show/timeline/TimelineSide.svelte';
   import { buildCueStack, markerNumber, stackItemName } from '../timeline/perform/cueStack';
   import { goNowWords, handStandby, nowId, performGo, performStack, standbyId } from '../timeline/perform/performGo';
-  import PerformPanel from './show/timeline/perform/PerformPanel.svelte';
   import TimelineStart from './show/timeline/TimelineStart.svelte';
   import RowSectionHeader from './show/timeline/RowSectionHeader.svelte';
   import RowSectionLane from './show/timeline/RowSectionLane.svelte';
   import AddRowMenu from './show/timeline/AddRowMenu.svelte';
+  import AutomationHeaders from './show/timeline/AutomationHeaders.svelte';
+  import AutomationLanes from './show/timeline/AutomationLanes.svelte';
+  import { automationOpen, automationSectionHeight, automationSummary, keyframeTimes, lyricSpans, sequencerSummary, showPresetSpans } from './show/timeline/automationLanes';
+  import { parkedShowDoc } from '../stores/showTimeline';
+  import { keyframeTimeline } from '../stores/keyframeTimeline';
+  import { layerSequencer } from '../stores/layerSequencer';
   import { SECTION_HEADER_HEIGHT, askedRows, rowPresence, sectionFolds, sendFold, setShowEveryRow, showEveryRow, stageSummary } from './show/timeline/rowSections';
   import { roomToWork, toggleRoomToWork } from './show/timeline/roomToWork';
   import { openExternalUrl } from '$lib/bridge';
@@ -397,8 +402,9 @@
     return Math.max(TRAY_MIN_HEIGHT, Math.round(Math.min(720, vh * 0.62)));
   }
 
-  /** Room the docked Timeline leaves above it (top bar and a canvas strip). */
-  const TIMELINE_CANVAS_ROOM = 300;
+  /** Room the docked Timeline leaves above it (top bar and a canvas strip).
+   *  W2-2 gives the Timeline workspace more of the window (was 300). */
+  const TIMELINE_CANVAS_ROOM = 200;
   /** The status bar and dock under the tray (App.svelte's --ga-bottom-rail-offset). */
   const BOTTOM_RAIL = 74;
   function timelineAutoHeight(vh: number): number {
@@ -526,15 +532,26 @@
   });
   // The Timeline's audio is its sound rows (their own heights, lines and footer).
   const audioStackH = $derived(isTimeline ? $soundLayout.total : audioLaneCount * AUDIO_LANE_HEIGHT);
+  // ── Automation (automationLanes.ts): Show presets, Keyframes, Sequencer, Lyrics ──
+  // A closure: compositionNames is declared further down.
+  const autoShowSpans = $derived.by(() => isTimeline ? showPresetSpans($parkedShowDoc.presetClips, Object.fromEntries([...compositionNames].map(([id, n]) => [id, n ?? '']))) : []);
+  const autoKeys = $derived(isTimeline ? keyframeTimes($keyframeTimeline.timelines) : { times: [], tracks: 0, layers: 0 });
+  const autoSeq = $derived(isTimeline ? sequencerSummary($layerSequencer.pattern) : { steps: 0, used: 0, layers: 0 });
+  const autoLyrics = $derived(isTimeline ? lyricSpans(layerTracks) : []);
+  const autoKeySummary = $derived(autoKeys.times.length ? `${autoKeys.times.length} keys · ${autoKeys.tracks} track${autoKeys.tracks === 1 ? '' : 's'} on ${autoKeys.layers} layer${autoKeys.layers === 1 ? '' : 's'}` : '');
+  const autoSeqSummary = $derived(autoSeq.used ? `${autoSeq.steps} steps · ${autoSeq.used} in use · ${autoSeq.layers} layer${autoSeq.layers === 1 ? '' : 's'}` : `${autoSeq.steps} steps, none in use. Click to open the Sequencer (⌘B).`);
+  const autoSummaryText = $derived(automationSummary({ show: autoShowSpans.length, keys: autoKeys.times.length, seqUsed: autoSeq.used, lyrics: autoLyrics.length }));
+  const autoCount = $derived([autoShowSpans.length, autoKeys.times.length, autoSeq.used, autoLyrics.length].filter((n) => n > 0).length);
+  const automationSectionH = $derived(isTimeline ? automationSectionHeight($automationOpen, SECTION_HEADER_HEIGHT) : 0);
   const laneStackH = $derived(isTimeline
-    ? HEAD_H + audioSectionH + tracksH + stageSectionH + controlSectionH + ADD_ROW_HEIGHT
+    ? HEAD_H + audioSectionH + tracksH + stageSectionH + controlSectionH + automationSectionH + ADD_ROW_HEIGHT
     : RULER_HEIGHT + topLaneH + audioStackH + cameraLaneH);
   const hasTracks = $derived(isTimeline && layerTracks.length > 0);
   /** Something to edit on the Timeline: the edit tools show once there is. */
   const hasBlocks = $derived(audioTracks.length > 0 || presetClips.length > 0 || lookClips.length > 0
     || stageClipsAll.length > 0 || ledClipsAll.length > 0 || layerTracks.some((t) => t.clips.length > 0));
-  /** The toolbar's compact GO: with sections or cues, while the Perform tab is not showing. */
-  const toolbarGoShown = $derived(isTimeline && (sections.length > 0 || cues.cues.length > 0) && !$performShown);
+  /** The toolbar's compact GO: with sections or cues (the cue stack itself is in Perform). */
+  const toolbarGoShown = $derived(isTimeline && (sections.length > 0 || cues.cues.length > 0));
   const toolbarGoWord = $derived.by(() => {
     const item = isTimeline ? $performStack.find((i) => i.id === $standbyId) : null;
     return item ? stackItemName(item) : '';
@@ -965,7 +982,7 @@
     ? autoH
     : clampTray(userHeight, within(Math.max(editorCap, userHeight)), dragCeiling(viewportH)));
   // The Timeline is a workspace of its own (rows, the side column's
-  // inspector, the Perform tab): about two thirds of the window unless
+  // inspector, the Automation lanes): about two thirds of the window unless
   // dragged, always leaving the canvas a strip above it.
   const trayHeight = $derived(isTimeline
     ? (userHeight === null ? timelineAutoHeight(viewportH) : Math.max(TRAY_MIN_HEIGHT, Math.min(userHeight, timelineDragCeiling(viewportH))))
@@ -1686,13 +1703,6 @@
   {/if}
 {/snippet}
 
-{#snippet performTab()}
-  <PerformPanel {selectedMarkerId} onselectmarker={(id) => (selectedMarkerId = id)} onaddmarker={addMarkerAtPlayhead} />
-{/snippet}
-
-{#snippet performKeys()}
-  <span class="perform-keys" title="Keys for the Perform tab">Space / Enter <kbd>GO</kbd> · Shift+Space <kbd>Back</kbd></span>
-{/snippet}
 
 {#snippet showDocTools()}
   <select class="t-select t-preset" bind:value={addPresetId} title="Preset to add">
@@ -1902,6 +1912,7 @@
               <LineHeaders groupId={STAGE_GROUP} lines={stageLines} expanded={$lineLayout.expanded.has(STAGE_GROUP)} blockNames={stageBlockNames} />
             {/if}
           {/if}
+          <AutomationHeaders summary={autoSummaryText} count={autoCount} />
           <div class="tl-addrow" style="height: {ADD_ROW_HEIGHT}px">
             <button class="cbtn box" bind:this={footRowAnchor} onclick={() => (addRowFrom = addRowFrom === 'foot' ? null : 'foot')} title="Add a row" data-add-row-foot><TimelineIcon name="plus" size={12} />Row<TimelineIcon name="caret" size={11} /></button>
             <span class="tl-addrow-hint">audio, group, looks, Screen FX, LEDs, camera, line</span>
@@ -2031,6 +2042,8 @@
               <LineLanes groupId={STAGE_GROUP} lines={stageLines} expanded={$lineLayout.expanded.has(STAGE_GROUP)} {zoom} {viewStart} {viewEnd} blockSpans={stageBlockSpans} />
             {/if}
           {/if}
+          <AutomationLanes {zoom} {viewStart} {viewEnd} showSpans={autoShowSpans} keyTimes={autoKeys.times} keyLoop={$keyframeTimeline.config.duration}
+            keySummary={autoKeySummary} seqSummary={autoSeqSummary} lyrics={autoLyrics} />
           <div class="tl-addrow-lane" style="height: {ADD_ROW_HEIGHT}px"></div>
           {:else}
           <ShowPresetLane
@@ -2098,7 +2111,7 @@
 
     </div>
     {#if isTimeline}
-      <TimelineSide inspector={timelineInspector} perform={performTab} {performKeys} />
+      <TimelineSide inspector={timelineInspector} />
     {:else if cuesOpen}
       <CueListPanel />
     {/if}
@@ -2453,8 +2466,6 @@
   .lane-preset-add:disabled { opacity: 0.4; cursor: default; }
   .lane-line-add:disabled { opacity: 0.4; cursor: default; }
 
-  .perform-keys { font-size: var(--ga-text-meta, 11px); color: var(--ga-ink-2, #89857e); white-space: nowrap; margin-right: 6px; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-  .perform-keys kbd { font-family: var(--ga-font-mono, 'Geist Mono', ui-monospace, monospace); font-size: 10px; color: var(--ga-ink-1, #ada9a2); border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13)); border-bottom-width: 2px; border-radius: 3px; padding: 0 4px; }
 
   /* ── Timeline: header column, corner cell, rows ─────────────────────── */
   .timeline-doc .lane-labels { background: var(--ga-panel, #100f0d); border-right-color: var(--ga-line-2, rgba(245, 236, 222, 0.13)); position: relative; z-index: 3; }

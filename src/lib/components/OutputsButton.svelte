@@ -10,7 +10,8 @@
    *   N Display(s) Missing  amber; a Screen waits for an unplugged display
    *
    * The chevron opens per-Screen switches, Rig setup, Identify, the
-   * alignment grid on every Screen, and Close all outputs.
+   * alignment grid on every Screen, Close all outputs, and End Perform set
+   * while a set is running (closing the outputs never ends the set).
    */
   import { onDestroy } from 'svelte';
   import { screens, screenActions } from '../stores/screens';
@@ -24,6 +25,8 @@
   } from '../outputs/outputsLive';
   import { screenChip, screenTransport } from '../outputs/outputsStatus';
   import { displayTitle, outputDisplays } from '../outputs/displayMap';
+  import { vjClipLauncher } from '../stores/vjClipLauncher';
+  import { endPerformSet } from '../workspaces/performSet';
 
   const tsLabel = getTextureShareLabel();
 
@@ -31,6 +34,9 @@
   let { compact = false, midiPath = undefined, midiLabel = undefined }: { compact?: boolean; midiPath?: string; midiLabel?: string } = $props();
 
   let menuOpen = $state(false);
+  // End Perform set asks first, in the menu, while screens show the set.
+  let confirmEnd = $state(false);
+  $effect(() => { if (!menuOpen) confirmEnd = false; });
   let busy = $state(false);
   let anchor = $state<HTMLElement | null>(null);
   let menuPos = $state({ left: 0, top: 0 });
@@ -233,6 +239,31 @@
       <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="16" height="16" rx="2" /><path d="m9 9 6 6M15 9l-6 6" /></svg>
       <span>Close all outputs</span>
     </button>
+    {#if $vjClipLauncher.isLive}
+      {#if confirmEnd}
+        <div class="end-confirm" role="group" aria-label="End Perform set">
+          <span>End set: outputs go back to the map</span>
+          <div class="lost-actions">
+            <button class="chip danger" onclick={() => { menuOpen = false; endPerformSet(); }}>End set</button>
+            <button class="chip" onclick={() => (confirmEnd = false)}>Cancel</button>
+          </div>
+        </div>
+      {:else}
+        <button
+          class="item"
+          role="menuitem"
+          data-end-perform-set
+          onclick={() => {
+            if ($openScreenWindowIds.length || $mainOutputOpen) { confirmEnd = true; return; }
+            menuOpen = false;
+            endPerformSet();
+          }}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="6" y="6" width="12" height="12" rx="1.5" /></svg>
+          <span>End Perform set</span>
+        </button>
+      {/if}
+    {/if}
   </div>
 {/if}
 
@@ -363,6 +394,8 @@
   .lost { padding: 8px 8px 6px; }
   .lost strong { display: block; color: #f3b66b; font-size: 12px; font-weight: 600; }
   .lost p { margin: 3px 0 8px; color: var(--ga-ink-1, #c8ccd4); font-size: 12px; line-height: 1.45; }
+  .end-confirm { display: flex; flex-direction: column; gap: 6px; padding: 6px 8px 4px; color: var(--ga-ink-1, #c9ced8); font-size: 12px; }
+  .chip.danger { color: var(--ga-red, #ff6b6b); }
   .lost-actions { display: flex; flex-wrap: wrap; gap: 6px; }
   .chip {
     height: var(--ga-control-h-sm, 22px);

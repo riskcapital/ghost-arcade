@@ -5,7 +5,8 @@
  *   'main'  — default mapping canvas.
  *   'vj'    — VJModePanel overlay (legacy: still mirrored by
  *             vjClipLauncher.isOpen for back-compat).
- *   'stage' — StageDesignerPanel overlay (Phase 1+).
+ *   'stage' — reserved for a stage designer overlay (none is built; the
+ *             old StageDesignerPanel was removed).
  *   'projection-sim' — 3D projection simulator for mapping practice.
  *
  * Two reasons this exists as its own store instead of a flag on
