@@ -372,10 +372,18 @@ async function main() {
       // growth can be told apart: heap, GPU/IOSurface, or shared code pages.
       if (checkpoint && process.platform === 'darwin') {
         out.vm = {};
+        // ps RSS sums a role's processes and counts a mapping they share once
+        // per process; the physical footprint of each pid does not. `vm` keeps
+        // the first pid's breakdown; `vmPids` has every pid's footprint.
+        out.vmPids = {};
         for (const role of ['main', 'renderer', 'core', 'gpu']) {
-          const pid = Object.entries(pids).find(([, info]) => info.role === role)?.[0];
-          const vm = pid ? await vmSummary(Number(pid)).catch(() => null) : null;
-          if (vm) out.vm[role] = vm;
+          const rolePids = Object.entries(pids).filter(([, info]) => info.role === role).map(([pid]) => Number(pid));
+          for (const pid of rolePids) {
+            const vm = await vmSummary(pid).catch(() => null);
+            if (!vm) continue;
+            if (!out.vm[role]) out.vm[role] = vm;
+            (out.vmPids[role] ??= []).push({ pid, footprintMB: vm.footprintMB });
+          }
         }
       }
     } catch (err) { out.procError = err.message; }
