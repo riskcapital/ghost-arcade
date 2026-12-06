@@ -134,7 +134,7 @@ const BROKER_DIRECT_CORE_METHODS = [
 ];
 
 function readNativeEffectPassManifest() {
-  const source = readFileSync(join(process.cwd(), 'src/lib/renderer/nativeEffectPass.ts'), 'utf8');
+  const source = readFileSync(join(process.cwd(), 'src/lib/renderer/nativeEffects/manifest.ts'), 'utf8');
   const entries = [];
   const pattern = /\{\s*id:\s*'([^']+)'\s*,\s*code:\s*(\d+)/g;
   let match = pattern.exec(source);
@@ -142,7 +142,7 @@ function readNativeEffectPassManifest() {
     entries.push({ id: match[1], code: Number(match[2]) });
     match = pattern.exec(source);
   }
-  assert(entries.length > 0, 'could not parse NATIVE_EFFECT_PASS_MANIFEST from nativeEffectPass.ts');
+  assert(entries.length > 0, 'could not parse NATIVE_EFFECT_PASS_MANIFEST from nativeEffects/manifest.ts');
   return entries;
 }
 

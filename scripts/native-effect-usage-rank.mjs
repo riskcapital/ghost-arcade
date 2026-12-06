@@ -8,7 +8,9 @@ import { extname, join, relative, resolve } from 'node:path';
 
 const root = process.cwd();
 const TYPES_PATH = join(root, 'src', 'lib', 'types.ts');
-const NATIVE_EFFECT_PASS_PATH = join(root, 'src', 'lib', 'renderer', 'nativeEffectPass.ts');
+const NATIVE_EFFECT_PASS_PATH = join(root, 'src', 'lib', 'renderer', 'nativeEffects', 'manifest.ts');
+// nativeEffectPass.ts and its modules list every native effect id; skip them as source fixtures.
+const NATIVE_EFFECTS_DIR = join(root, 'src', 'lib', 'renderer', 'nativeEffects');
 const DEFAULT_SCAN_TARGETS = [
   join(root, 'public'),
   join(root, 'user-shaders'),
@@ -96,7 +98,7 @@ function isSourceFile(path) {
 }
 
 function shouldSkipSource(path) {
-  return SOURCE_SKIP_BASENAMES.has(path.split('/').pop() || '');
+  return SOURCE_SKIP_BASENAMES.has(path.split('/').pop() || '') || path.startsWith(NATIVE_EFFECTS_DIR);
 }
 
 function listFiles(targets, includeSource) {

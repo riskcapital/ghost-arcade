@@ -5,6 +5,9 @@ import { join, relative, resolve, sep } from 'node:path';
 const root = process.cwd();
 const rendererRoot = join(root, 'src', 'lib', 'renderer');
 const stdlibRoot = join(rendererRoot, 'wgsl');
+// The effect pass shader: .wgsl files joined in file-name order, as
+// nativeEffects/wgsl/index.ts imports them.
+const effectPassWgslRoot = join(rendererRoot, 'nativeEffects', 'wgsl');
 const nativeRendererRoot = join(root, 'native-renderer', 'src');
 const bin = join(
   root,
@@ -342,6 +345,18 @@ function collectRecords() {
       }
     } catch (err) {
       failures.push(`${relativePath}: ${err?.message ?? err}`);
+    }
+  }
+
+  {
+    const files = readdirSync(effectPassWgslRoot).filter((name) => name.endsWith('.wgsl')).sort();
+    const id = 'src/lib/renderer/nativeEffectPass.ts:NATIVE_EFFECT_PASS_WGSL';
+    try {
+      if (!files.length) throw new Error(`no .wgsl files in ${repoPath(effectPassWgslRoot)}`);
+      const source = files.map((name) => readFileSync(join(effectPassWgslRoot, name), 'utf8')).join('');
+      records.push({ id, stage: 'module', entry: 'main', source: resolveIncludes(source, stdlib, id) });
+    } catch (err) {
+      failures.push(`${id}: ${err?.message ?? err}`);
     }
   }
 
