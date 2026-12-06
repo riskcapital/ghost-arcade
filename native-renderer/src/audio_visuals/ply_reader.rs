@@ -116,6 +116,8 @@ struct Layout {
     dc: Option<[Prop; 3]>,
     opacity: Option<Prop>,
     alpha: Option<Prop>,
+    /// Every scalar property of a vertex, by name (`read_vertex_table`).
+    props: Vec<(String, Prop)>,
 }
 
 fn parse_header(header: &str) -> Result<Layout, String> {
@@ -192,6 +194,7 @@ fn parse_header(header: &str) -> Result<Layout, String> {
             dc,
             opacity: find("opacity"),
             alpha: find("alpha"),
+            props: element.props.clone(),
         });
     }
     Err("PLY has no vertex element".to_string())
@@ -361,9 +364,98 @@ pub fn read_cloud(reader: impl Read, max_points: u32) -> Result<CloudPoints, Str
     Ok(CloudPoints { bytes, count: positions.len() as u32, source_count: layout.count as u64 })
 }
 
+/// Named vertex columns read as f32: only the asked-for names the file has
+/// are stored (`columns` values a row), at most `max_rows` rows evenly over
+/// the file.
+#[derive(Debug)]
+pub(crate) struct VertexTable {
+    pub(crate) values: Vec<f32>,
+    pub(crate) rows: usize,
+    pub(crate) columns: usize,
+    /// Per asked-for name, its column in a row (None: not in the file).
+    pub(crate) column: Vec<Option<usize>>,
+    pub(crate) source_count: u64,
+}
+
+/// Any vertex properties by name (Gaussian splat scale, rotation, SH bands),
+/// with the same bounded, even, skip-what-is-before reading as `read_cloud`.
+pub(crate) fn read_vertex_table(reader: impl Read, names: &[&str], max_rows: usize) -> Result<VertexTable, String> {
+    let mut reader = BufReader::with_capacity(1 << 20, reader);
+    let (header, _) = read_header(&mut reader)?;
+    let layout = parse_header(&header)?;
+    if layout.count == 0 {
+        return Err("PLY has no points".to_string());
+    }
+    let big = layout.format == Format::BinaryBig;
+    let ascii = layout.format == Format::Ascii;
+    let mut row: Vec<u8> = Vec::new();
+    let mut line = String::new();
+    let mut values: Vec<f32> = Vec::new();
+    for element in &layout.before {
+        for _ in 0..element.count {
+            if ascii {
+                if !read_ascii_row(&mut reader, &mut line, &mut values)? {
+                    return Err("PLY ended before its vertices".to_string());
+                }
+            } else {
+                read_binary_row(&mut reader, element.stride, &element.lists, big, &mut row).map_err(|err| err.to_string())?;
+            }
+        }
+    }
+    if !ascii && layout.vertex_lists {
+        return Err("PLY vertices with list properties are not supported in binary files".to_string());
+    }
+    let found: Vec<Option<Prop>> = names.iter().map(|name| layout.props.iter().find(|p| p.0 == *name).map(|p| p.1)).collect();
+    let props: Vec<Prop> = found.iter().flatten().copied().collect();
+    let mut next_column = 0;
+    let column = found
+        .iter()
+        .map(|p| {
+            p.map(|_| {
+                next_column += 1;
+                next_column - 1
+            })
+        })
+        .collect();
+    let wanted = max_rows.max(1).min(layout.count);
+    let columns = props.len();
+    let mut out = Vec::with_capacity(wanted * columns);
+    let mut rows = 0;
+    let mut next_pick = 0.0_f64;
+    let step = layout.count as f64 / wanted as f64;
+    for index in 0..layout.count {
+        let picked = (index as f64) >= next_pick;
+        if ascii {
+            let more = if picked {
+                read_ascii_row(&mut reader, &mut line, &mut values)?
+            } else {
+                line.clear();
+                reader.read_line(&mut line).map_err(|err| err.to_string())? > 0
+            };
+            if !more {
+                return Err(format!("PLY ended at point {index}"));
+            }
+        } else {
+            read_binary_row(&mut reader, layout.stride, &[], big, &mut row).map_err(|err| format!("PLY ended at point {index}: {err}"))?;
+        }
+        if !picked {
+            continue;
+        }
+        next_pick += step;
+        for p in &props {
+            out.push(if ascii { values.get(p.column).copied().unwrap_or(f32::NAN) } else { p.scalar.read(&row[p.offset..], big) });
+        }
+        rows += 1;
+        if rows >= wanted {
+            break;
+        }
+    }
+    Ok(VertexTable { values: out, rows, columns, column, source_count: layout.count as u64 })
+}
+
 /// Median centre and a scale that puts 96% of points within 0.5 of it, so a
 /// few stray points far away do not shrink the scan to a dot.
-fn normalisation(points: &[[f32; 3]]) -> ([f32; 3], f32) {
+pub(crate) fn normalisation(points: &[[f32; 3]]) -> ([f32; 3], f32) {
     let mut center = [0.0; 3];
     let mut axis_values: Vec<f32> = Vec::with_capacity(points.len());
     for (axis, slot) in center.iter_mut().enumerate() {

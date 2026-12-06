@@ -621,6 +621,11 @@ impl GeometryPasses {
         })
     }
 
+    /// The layout of a shadow pass's group 0 (other producers' shadows).
+    pub(crate) fn shadow_frame_layout(&self) -> &wgpu::BindGroupLayout {
+        &self.shadow_frame_layout
+    }
+
     /// Group 0 of a shadow pass: the light's view-projection uniform.
     pub(crate) fn shadow_frame_group(&self, device: &wgpu::Device, light_view_proj: &wgpu::Buffer) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -679,6 +684,12 @@ impl GeometryPasses {
         swarm: Option<(&wgpu::BindGroup, &wgpu::Buffer)>,
     ) {
         let mut pass = targets.begin_pass(encoder, true);
+        self.draw_meshes(&mut pass, frame_group, draws);
+        self.draw_particles(&mut pass, frame_group, particles, swarm);
+    }
+
+    /// The opaque meshes into an open G-buffer pass.
+    pub(crate) fn draw_meshes(&self, pass: &mut wgpu::RenderPass, frame_group: &wgpu::BindGroup, draws: &[(&MeshDraw, wgpu::BindGroup)]) {
         pass.set_bind_group(0, frame_group, &[]);
         pass.set_pipeline(&self.mesh);
         for (draw, group) in draws {
@@ -687,6 +698,18 @@ impl GeometryPasses {
             pass.set_index_buffer(draw.mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
             pass.draw_indexed(0..draw.mesh.index_count, 0, 0..1);
         }
+    }
+
+    /// The additive particles (and the swarm's indirect list) into an open
+    /// G-buffer pass, after everything that writes depth.
+    pub(crate) fn draw_particles(
+        &self,
+        pass: &mut wgpu::RenderPass,
+        frame_group: &wgpu::BindGroup,
+        particles: Option<(&wgpu::BindGroup, u32)>,
+        swarm: Option<(&wgpu::BindGroup, &wgpu::Buffer)>,
+    ) {
+        pass.set_bind_group(0, frame_group, &[]);
         if let Some((group, count)) = particles {
             pass.set_pipeline(&self.particles);
             pass.set_bind_group(1, group, &[]);
