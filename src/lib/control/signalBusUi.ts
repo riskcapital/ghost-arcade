@@ -44,6 +44,8 @@ export function openPatchMatrix(routeId?: string | null): void {
   patchMatrix.update((s) => ({ ...s, open: true, routeId: routeId ?? s.routeId }));
 }
 
+export { PATCH_MATRIX_SLOT_VIEWS, patchMatrixPlacement } from './signalBusPlacement';
+
 /** What panel controls carry to say what they drive (lineDiamond.ts). */
 export const CONTROL_SELECTOR = '[data-line-key], [data-midi-path^="map:"]';
 

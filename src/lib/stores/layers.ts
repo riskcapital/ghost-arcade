@@ -6149,6 +6149,12 @@ void main() {
           textContent: (clip as any).textContent,
           // SVG clips carry their artwork inline in svgContent.
           svgContent: clip.svgContent,
+          // Clips made from a Mapping layer keep that layer's content inline.
+          linesContent: clip.linesContent,
+          lightPaintingContent: clip.lightPaintingContent,
+          colorContent: clip.colorContent,
+          forgeWorld: clip.forgeWorld,
+          sourceLayerId: clip.sourceLayerId,
           // Preset clips fire a saved composition by id.
           presetId: (clip as any).presetId,
           // Slide pads move a presentation deck: which deck, slide and click.
@@ -7003,6 +7009,12 @@ void main() {
               gpuLayerContent: clip.gpuLayerContent,
               textContent: clip.textContent,
               svgContent: clip.svgContent ? normalizeStoredSVGContent(clip.svgContent) : undefined,
+              // Clips made from a Mapping layer: the layer's content, and the layer they copy.
+              linesContent: clipType === 'lines' && clip.linesContent && typeof clip.linesContent === 'object' ? clip.linesContent : undefined,
+              lightPaintingContent: clipType === 'lightpainting' && clip.lightPaintingContent && typeof clip.lightPaintingContent === 'object' ? clip.lightPaintingContent : undefined,
+              colorContent: clipType === 'color' && clip.colorContent && typeof clip.colorContent === 'object' ? clip.colorContent : undefined,
+              forgeWorld: clipType === 'ghworld' && clip.forgeWorld && typeof clip.forgeWorld.id === 'string' ? { id: clip.forgeWorld.id, name: typeof clip.forgeWorld.name === 'string' ? clip.forgeWorld.name : undefined } : undefined,
+              sourceLayerId: typeof clip.sourceLayerId === 'string' ? clip.sourceLayerId : undefined,
               presetId: clip.presetId,
               deckLayerId: typeof clip.deckLayerId === 'string' ? clip.deckLayerId : undefined,
               slide: Number.isInteger(clip.slide) && clip.slide >= 1 ? clip.slide : undefined,

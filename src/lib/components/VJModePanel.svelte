@@ -81,6 +81,8 @@
   import PluginIcon from './PluginIcon.svelte';
   import PluginLayerPanel from './PluginLayerPanel.svelte';
   import MediaTray from './MediaTray.svelte';
+  import VJMappingLayers from './vj/VJMappingLayers.svelte';
+  import { clipFromMappingLayer, MAPPING_LAYER_DRAG_TYPE } from '../vj/clipFromLayer';
   import VJClipTransform from './VJClipTransform.svelte';
   import VJClipLaunchOptions from './VJClipLaunchOptions.svelte';
   import VJLayerSettings from './VJLayerSettings.svelte';
@@ -3463,7 +3465,8 @@
     const externalFiles = Array.from(e.dataTransfer?.files ?? []);
     const internalDrop = draggedClip || dragSourceCell
       || mediaTrayPayloadFromDataTransfer(e.dataTransfer)
-      || e.dataTransfer?.getData('application/x-ghost-vj-clip');
+      || e.dataTransfer?.getData('application/x-ghost-vj-clip')
+      || e.dataTransfer?.getData(MAPPING_LAYER_DRAG_TYPE);
     if (externalFiles.length > 0 && !internalDrop) {
       void importDroppedFilesToDeck(externalFiles, layerIndex, columnIndex, bank);
       draggedClip = null;
@@ -3502,6 +3505,20 @@
       }
       dragSourceCell = null;
       draggedClip = null;
+      return;
+    }
+
+    // A Map layer dragged from the Layers panel or the Map layers strip:
+    // the slot plays a copy of it, through the layer's own native graph.
+    const mappingLayerId = !draggedClip ? e.dataTransfer?.getData(MAPPING_LAYER_DRAG_TYPE) : '';
+    if (mappingLayerId) {
+      const layer = $project.layers.find((l) => l.id === mappingLayerId);
+      const vjClip = layer ? clipFromMappingLayer(layer) : null;
+      if (vjClip) {
+        vjClipLauncher.setClip(layerIndex, columnIndex, vjClip, bank);
+        selectedLayerIndex = layerIndex;
+        if ($vjClipLauncher.crossfaderEnabled) vjClipLauncher.setSelectedDeck(bank);
+      }
       return;
     }
 
@@ -6046,6 +6063,7 @@
           {/if}
             </div>
             <div class="vj-shared-media-host">
+              <VJMappingLayers />
               <MediaTray
                 embedded={true}
                 vjMode={true}
@@ -6170,7 +6188,7 @@
                     <img src={activeClip.thumbnail} alt={activeClip.name} class="live-preview-thumb" />
                   {:else}
                     <div class="live-preview-placeholder {activeClip.type}">
-                      {activeClip.type === 'shader' ? 'ISF' : activeClip.type === 'video' ? 'VID' : activeClip.type === 'spout' ? 'SPT' : activeClip.type === 'threejs' ? '3JS' : activeClip.type === 'synthvision' ? 'PERF' : 'IMG'}
+                      {activeClip.type === 'shader' ? 'ISF' : activeClip.type === 'video' ? 'VID' : activeClip.type === 'spout' ? 'SPT' : activeClip.type === 'threejs' ? '3JS' : activeClip.type === 'synthvision' ? 'PERF' : activeClip.type === 'lines' ? 'LIN' : activeClip.type === 'lightpainting' ? 'LPT' : activeClip.type === 'interactive' ? 'INT' : activeClip.type === 'color' ? 'CLR' : activeClip.type === 'ghworld' ? 'WLD' : 'IMG'}
                     </div>
                   {/if}
                   <div class="live-indicator-dot"></div>
@@ -6317,7 +6335,7 @@
                           </div>
                         {:else}
                         <div class="clip-placeholder {clip.type}">
-                          {clip.type === 'shader' ? 'ISF' : clip.type === 'video' ? 'VID' : clip.type === 'spout' ? 'SPT' : clip.type === 'threejs' ? '3JS' : clip.type === 'splat' ? 'PLY' : clip.type === 'model3d' ? '3DM' : clip.type === 'gpu' ? 'GPU' : clip.type === 'text' ? 'TXT' : clip.type === 'effect' ? 'FX' : clip.type === 'preset' ? 'MAP' : clip.type === 'slide' ? 'SLD' : clip.type === 'synthvision' ? 'PERF' : 'IMG'}
+                          {clip.type === 'shader' ? 'ISF' : clip.type === 'video' ? 'VID' : clip.type === 'spout' ? 'SPT' : clip.type === 'threejs' ? '3JS' : clip.type === 'splat' ? 'PLY' : clip.type === 'model3d' ? '3DM' : clip.type === 'gpu' ? 'GPU' : clip.type === 'text' ? 'TXT' : clip.type === 'effect' ? 'FX' : clip.type === 'preset' ? 'MAP' : clip.type === 'slide' ? 'SLD' : clip.type === 'synthvision' ? 'PERF' : clip.type === 'lines' ? 'LIN' : clip.type === 'lightpainting' ? 'LPT' : clip.type === 'interactive' ? 'INT' : clip.type === 'color' ? 'CLR' : clip.type === 'ghworld' ? 'WLD' : 'IMG'}
                         </div>
                         {/if}
                       {/if}

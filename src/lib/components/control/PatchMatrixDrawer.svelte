@@ -7,8 +7,10 @@
    *
    * Self-contained: it reads and writes Project.signalRoutes through the
    * project store (each edit one undo step, a knob drag one step) and
-   * draws its open state from control/signalBusUi.ts. It sits at the
-   * bottom of the window until a workspace gives it a slot.
+   * draws its open state from control/signalBusUi.ts. In Map and Perform
+   * it mounts in the workspace's bottom drawer slot (`docked`, normal flow,
+   * filling the slot); in Timeline and Studio, which have no slot, it sits
+   * over the bottom of the window.
    */
   import { onDestroy } from 'svelte';
   import { project } from '../../stores/layers';
@@ -47,6 +49,11 @@
   const CURVE_LABELS: Record<SignalCurve, string> = { linear: 'Linear', exp: 'Exponential', log: 'Logarithmic', step: 'Step' };
   const ATTACK_MAX = 2000;
   const RELEASE_MAX = 5000;
+
+  /** In a bottom drawer slot: fill it, in normal flow, rather than float. */
+  export let docked = false;
+  /** Floating (no slot): px from the window's bottom, clear of the status bar. */
+  export let floatBottom = 0;
 
   let catalog: SignalGroup[] = signalCatalog();
   /** Rows and columns added here that have no route yet. */
@@ -226,7 +233,7 @@
 <svelte:window onkeydown={onKey} />
 
 {#if open}
-  <section class="pm-drawer" aria-label="Patch matrix">
+  <section class="pm-drawer" class:docked style:bottom={docked ? null : `${floatBottom}px`} aria-label="Patch matrix">
     <header class="pm-head">
       <span class="pm-title">Patch matrix</span>
       <span class="pm-meta">{stats.routes} routes · {stats.signals} signals · {stats.targets} targets · {stats.ms.toFixed(3)} ms a frame</span>
@@ -371,8 +378,9 @@
     position: fixed;
     left: 0;
     right: 0;
-    bottom: var(--ga-patch-drawer-bottom, 24px);
-    z-index: 90;
+    bottom: 0;
+    /* Over the workspace pages (Studio's is 900), under their modals and the menu. */
+    z-index: 950;
     height: 330px;
     display: grid;
     grid-template-rows: 38px minmax(0, 1fr);
@@ -382,6 +390,15 @@
     color: var(--ga-ink-0, #eef0f4);
     font-family: var(--ga-font-ui, inherit);
     font-size: 12px;
+  }
+  /* In the slot: the slot owns the height, the top line and the background. */
+  .pm-drawer.docked {
+    position: relative;
+    bottom: auto;
+    z-index: auto;
+    height: 100%;
+    border-top: 0;
+    box-shadow: none;
   }
   .pm-head {
     display: flex;

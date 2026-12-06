@@ -1612,6 +1612,7 @@
     flex: 1;
     min-height: 0;
     display: flex;
+    flex-direction: column;
     overflow: hidden;
     border: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.12));
     border-radius: 6px;
