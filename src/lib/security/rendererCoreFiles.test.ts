@@ -135,9 +135,10 @@ describe('files the renderer may hand to the render core', () => {
   });
 
   it('routes every renderer command through the checked entry point', () => {
-    const start = mainSource.indexOf('for (const cmd of nativeRendererCommandNames())');
+    const core = readFileSync(join(electronDir, 'ipc', 'core.cjs'), 'utf8');
+    const start = core.indexOf('for (const cmd of nativeRendererCommandNames())');
     expect(start).toBeGreaterThan(-1);
-    const loop = mainSource.slice(start, mainSource.indexOf("ipcMain.handle('js_source_open'", start));
+    const loop = core.slice(start);
     expect(loop).toContain('nativeRendererBroker.invokeFromRenderer(');
     expect(loop).not.toContain('nativeRendererBroker.invoke(');
     expect(mainSource).toContain('canWritePath: target => pathGrants.canWrite(target)');

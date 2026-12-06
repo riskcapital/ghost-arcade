@@ -112,9 +112,10 @@ const helpers = mainSource.slice(
   mainSource.indexOf('let liveCaptureAdapterLastLog'),
   mainSource.indexOf('function loadLiveCaptureAddon()'),
 );
-const handlers = mainSource.slice(
-  mainSource.indexOf("  ipcMain.handle('native_live_capture_start_camera'"),
-  mainSource.indexOf('  // --- Output fullscreen on external monitor ---'),
+const mediaSource = readFileSync('electron/ipc/media.cjs', 'utf8');
+const handlers = mediaSource.slice(
+  mediaSource.indexOf("  ipcMain.handle('native_live_capture_start_camera'"),
+  mediaSource.indexOf("  ipcMain.handle('jpeg_sequence_start'"),
 );
 
 function harness(platform: 'win32' | 'darwin', status: any = coreOnDgpu, adapters: any[] = [IGPU, DGPU],
@@ -153,6 +154,8 @@ function harness(platform: 'win32' | 'darwin', status: any = coreOnDgpu, adapter
     sharedTextureHandlePayload: () => ({ handle: '0101010101010101', handleEncoding: 'hex', handleByteLength: 8 }),
     ipcMain: { handle: (name: string, fn: Function) => { ipc[name] = fn; } },
   };
+  // The registrar reads main.js state as ctx.<name>.
+  context.ctx = context;
   vm.runInNewContext(`${helpers}\n${handlers}`, context);
   return { ipc, addon, broker, logs, context };
 }

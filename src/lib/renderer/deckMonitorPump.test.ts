@@ -3,7 +3,8 @@ import vm from 'node:vm';
 import { expect, it, vi } from 'vitest';
 const main = readFileSync('electron/main.js', 'utf8');
 const pump = main.slice(main.indexOf('const deckMonitorAttachedNames'), main.indexOf('// The rectangle the platform presenter takes.'));
-const handlers = main.slice(main.indexOf("  ipcMain.handle('deck_monitor_attach'"), main.indexOf('  // Pointer-rate viewport mutations'));
+const outputs = readFileSync('electron/ipc/outputs.cjs', 'utf8');
+const handlers = outputs.slice(outputs.indexOf("  ipcMain.handle('deck_monitor_attach'"), outputs.indexOf('  // ── Preview monitor ──'));
 function harness(platform = 'win32', nativePump = false) {
   const ticks: Array<() => Promise<void>> = [];
   const ipc: Record<string, Function> = {};
@@ -17,7 +18,8 @@ function harness(platform = 'win32', nativePump = false) {
     mainWindow: { isDestroyed: () => false, getNativeWindowHandle: () => Buffer.alloc(8) },
     normalizeNativePreviewRect: (r: any) => r, nativePreviewAddonRect: (r: any) => r,
     syncPresenterCore: vi.fn() };
-  vm.runInNewContext(pump + handlers, context);
+  // The registrar reads main.js state as ctx.<name>.
+  vm.runInNewContext(pump + handlers, Object.assign(context, { ctx: context }));
   const attach = () => ipc.deck_monitor_attach(null, { monitors: [{ name: 'deck-a', rect: {} }, { name: 'deck-b', rect: {} }] });
   return { addon, invoke, ticks, ipc, attach, syncPresenterCore: context.syncPresenterCore };
 }

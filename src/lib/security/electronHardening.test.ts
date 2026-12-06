@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openAiKeyVault, resetAiKeyVaultForTests, storeAiKeys, aiKeyVaultActive, emptyAiKeys } from '../stores/aiKeyVault';
+import { mainProcessSource } from '../testing/mainProcessSource';
 
 /**
  * W1-4 hardening: every window sandboxed, a Content-Security-Policy on the
@@ -16,7 +17,7 @@ const root = process.cwd();
 const electronDir = join(root, 'electron');
 const { createSketchPages } = require(join(electronDir, 'sketch-pages.cjs'));
 const { createAiKeyStore } = require(join(electronDir, 'ai-keys.cjs'));
-const mainSource = readFileSync(join(electronDir, 'main.js'), 'utf8');
+const mainSource = mainProcessSource();
 const preloadSource = readFileSync(join(electronDir, 'preload.cjs'), 'utf8');
 
 function cspOf(file: string): Map<string, string[]> {
@@ -32,7 +33,7 @@ function cspOf(file: string): Map<string, string[]> {
 }
 
 describe('BrowserWindow sandbox', () => {
-  it('sandboxes every window main.js opens', () => {
+  it('sandboxes every window the main process opens', () => {
     const at = [...mainSource.matchAll(/contextIsolation: true/g)].map((m) => m.index ?? 0);
     expect(at.length).toBeGreaterThan(8);
     for (const i of at) expect(mainSource.slice(i - 80, i + 80)).toMatch(/sandbox: true/);

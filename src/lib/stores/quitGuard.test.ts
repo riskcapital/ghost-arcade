@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { mainProcessSource } from '../testing/mainProcessSource';
 
 const { createQuitGuard } = createRequire(import.meta.url)('../../../electron/quit-guard.cjs');
 
@@ -103,7 +104,7 @@ describe('quit guard', () => {
 
 describe('quit wiring', () => {
   const electron = join(process.cwd(), 'electron');
-  const main = readFileSync(join(electron, 'main.js'), 'utf8');
+  const main = mainProcessSource();
   const preload = readFileSync(join(electron, 'preload.cjs'), 'utf8');
 
   it('routes before-quit through the guard', () => {

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
+import { mainProcessSource } from '../testing/mainProcessSource';
 
 /**
  * The CORS-free HTTP proxy (http_fetch and friends) had a host allowlist
@@ -11,7 +12,7 @@ import { join } from 'node:path';
 
 const require = createRequire(import.meta.url);
 const electronDir = join(process.cwd(), 'electron');
-const mainSource = readFileSync(join(electronDir, 'main.js'), 'utf8');
+const mainSource = mainProcessSource();
 
 function mainHandler(name: string): string {
   const start = mainSource.indexOf(`ipcMain.handle('${name}'`);
@@ -108,7 +109,7 @@ describe('hosts the HTTP proxy may reach', () => {
       expect(handler, name).not.toContain('await fetch(');
     }
     expect(mainSource).toContain('allowLocal: !app.isPackaged');
-    expect(mainSource).toContain("require('./proxy-url.cjs')");
+    expect(mainSource).toContain("require('../proxy-url.cjs')");
     expect(mainSource).not.toContain('function validateProxyUrl');
   });
 });

@@ -1,7 +1,5 @@
 <script lang="ts">
   import { getRawElectronApi } from '$lib/bridge';
-  import MappingLoupe from './lib/components/MappingLoupe.svelte';
-  import AllOutlinesOverlay from './lib/components/AllOutlinesOverlay.svelte';
   import { mappingLoupeEnabled } from './lib/stores/mappingLoupe';
   import { mobileConnectionUrl, mobileControlAppLink, IPHONE_APP_STORE_URL } from './lib/remote/mobileConnectionUrl';
   import { onMount, onDestroy } from 'svelte';
@@ -25,12 +23,6 @@
   import { startAutoMapHost } from './lib/projectionSim/autoMap';
   import WarpHandles from './lib/components/WarpHandles.svelte';
   import MeshWarpHandles from './lib/components/MeshWarpHandles.svelte';
-  import ScreenWarpHandles from './lib/components/ScreenWarpHandles.svelte';
-  import MasterWarpHandles from './lib/components/MasterWarpHandles.svelte';
-  import DomeGizmo from './lib/components/DomeGizmo.svelte';
-  import DomeViewControls from './lib/components/DomeViewControls.svelte';
-  import LiveEditBar from './lib/components/LiveEditBar.svelte';
-  import WherePickOverlay from './lib/components/WherePickOverlay.svelte';
   import { domeView } from './lib/stores/domeView';
   import { isPlacedOnDome } from './lib/output/domeMath';
   import Object3DTransformGizmo from './lib/components/Object3DTransformGizmo.svelte';
@@ -68,7 +60,10 @@
     try { return getOutputSharedTexturePresenterStats().targetAttached; }
     catch { return false; }
   };
-  import VJModePanel from './lib/components/VJModePanel.svelte';
+  import PerformWorkspace from './lib/workspaces/PerformWorkspace.svelte';
+  import MapWorkspace from './lib/workspaces/MapWorkspace.svelte';
+  import StudioWorkspace from './lib/workspaces/StudioWorkspace.svelte';
+  import TimelineWorkspace from './lib/workspaces/TimelineWorkspace.svelte';
   import VJStageEditPanel from './lib/components/VJStageEditPanel.svelte';
   import VJStageInspector from './lib/components/VJStageInspector.svelte';
   import StageEditorHeader from './lib/components/StageEditorHeader.svelte';
@@ -82,11 +77,7 @@
   import { workspace } from './lib/stores/workspace';
   import PresetTray from './lib/components/PresetTray.svelte';
   import BottomDock from './lib/components/BottomDock.svelte';
-  import LayerSequencer from './lib/components/LayerSequencer.svelte';
-  import KeyframeTimeline from './lib/components/KeyframeTimeline.svelte';
-  import ShowTimeline from './lib/components/ShowTimeline.svelte';
   import { timelineRowTray } from './lib/components/show/timeline/rowSelect';
-  import ShowFromAudioModal from './lib/components/ShowFromAudioModal.svelte';
   import DeckEditor from './lib/components/presenter/DeckEditor.svelte';
   import DeckPresentMode from './lib/components/presenter/DeckPresentMode.svelte';
   import { deckRemotePhone, deckRemoteState, runDeckRemoteCommand, runDeckRemoteInk } from './lib/presenter/deckRemote';
@@ -96,7 +87,6 @@
   import { pickSongForShow } from './lib/show/showFromAudio';
   import SettingsPanel from './lib/components/SettingsPanel.svelte';
   import InteractiveStudio from './lib/components/studio/InteractiveStudio.svelte';
-  import DesktopCalibrationImport from './lib/components/studio/DesktopCalibrationImport.svelte';
   import {readMobileCalibration} from './lib/output/mobileCalibrationImport';
   import { openScreenOutputList, setScreenPatternFrames } from './lib/stores/screenOutputStatus';
   import { fluxRegionsFor, receivePhoneFlux, setFluxRegionsSource } from './lib/output/phoneFlux';
@@ -600,7 +590,6 @@
   import { warnIfOffline } from './lib/addons/addonAccess';
   import { updateModalOpen, leftSidebarTab } from './lib/stores/uiState';
   import { showToast } from './lib/stores/errorToast';
-  import { sketchEditorTarget } from './lib/sketchEditor/sketchEditorStore';
   import { maskEditingLayerId } from './lib/stores/maskEditing';
   import { clearMappingPointSelection, mappingCornerGroup, mappingMeshGroup, mappingPointSelection, meshGroupHas, selectMappingPoint } from './lib/stores/mappingPointSelection';
   import { linkSharedCorners, showAllOutlines, showOutlineNames, surfaceTestCards, toggleSurfaceTestCard } from './lib/stores/mappingTools';
@@ -621,8 +610,6 @@
   import LooksIcon from './lib/components/LooksIcon.svelte';
   import { looksTrayOpen } from './lib/stores/looksTray';
   import { keyframeTimeline, keyframeTrayOpen } from './lib/stores/keyframeTimeline';
-  import ChaseOrderBadges from './lib/components/ChaseOrderBadges.svelte';
-  import WhereStageHighlight from './lib/components/show/timeline/WhereStageHighlight.svelte';
   import { beginHistoryRestore, endHistoryRestore, cancelPendingHistorySnapshot, setProjectReplacedCallback, amendLastHistoryStep, hasPendingHistorySnapshot, noteLiveChange } from './lib/stores/historyHooks';
   import { isProjectDirty, projectSettingsSections, recallSectionSignature, withRecallsAsSaved, type ProjectDirtySnapshot, type RecallSection } from './lib/stores/projectDirty';
   import { musicStudio } from './lib/music/musicStudioStore';
@@ -1374,7 +1361,6 @@
 
   // Viewport pan/zoom state
   let viewportZoom = 1;
-  let loupeCanvasBox: HTMLDivElement | undefined;
   let viewportPanX = 0;
   let viewportPanY = 0;
   let isPanning = false;
@@ -8555,46 +8541,9 @@
             {/each}
           </svg>
         {/if}
-        <!-- Screen warp overlay (Screens tab only).
-             Mounted at the same offset as the layer warp handles so
-             normalized 0..1 master-canvas coords map onto pixel coords
-             identically. Hides layer warp handles below when active so
-             the two overlays don't compete visually. -->
-        {#if $leftSidebarTab === 'screens'}
-          <div class="warp-handles-offset" style="left: {canvasOffsetX}px; top: {canvasOffsetY}px;">
-            <ScreenWarpHandles containerWidth={canvasWidth} containerHeight={canvasHeight} zoom={viewportZoom} />
-            <!-- Global master-warp handles (orange) sit above the screen
-                 handles. Self-hides unless output.masterWarp.enabled. -->
-            <MasterWarpHandles containerWidth={canvasWidth} containerHeight={canvasHeight} zoom={viewportZoom} />
-          </div>
-        {/if}
-        <!-- Dome output on: the canvas shows the dome picture, and layers
-             placed on the dome are moved, sized and turned here instead of
-             with their canvas handles (hidden below for them). -->
-        {#if $settings.output.domeEnabled}
-          <div class="warp-handles-offset" style="left: {canvasOffsetX}px; top: {canvasOffsetY}px; width: {canvasWidth}px; height: {canvasHeight}px;">
-            <DomeGizmo containerWidth={canvasWidth} containerHeight={canvasHeight} zoom={viewportZoom} inside={$domeView.inside} />
-          </div>
-          <!-- Over the whole viewport, not the canvas: its switch stays in
-               view when the canvas is zoomed or panned, and the Inside view
-               turns from a drag anywhere. -->
-          <DomeViewControls />
-        {/if}
-        <!-- Live edit: a red frame round the canvas and a bar saying where
-             edits go, with Update / Discard for held changes. -->
-        <LiveEditBar canvasX={canvasOffsetX} canvasY={canvasOffsetY} canvasWidth={canvasWidth} canvasHeight={canvasHeight} />
-        <!-- The canvas's own box, for the mapping loupe to find the point under the cursor. -->
-        <div bind:this={loupeCanvasBox} class="loupe-canvas-box" style="position: absolute; pointer-events: none; left: {canvasOffsetX}px; top: {canvasOffsetY}px; width: {canvasWidth}px; height: {canvasHeight}px;"></div>
-        <MappingLoupe canvasEl={loupeCanvasBox} />
-        {#if $leftSidebarTab !== 'screens'}
-          <AllOutlinesOverlay canvasX={canvasOffsetX} canvasY={canvasOffsetY} canvasWidth={canvasWidth} canvasHeight={canvasHeight} zoom={viewportZoom} />
-        {/if}
-        <!-- A block's ⇄ Where: choosing its pieces on the canvas. -->
-        <WherePickOverlay canvasX={canvasOffsetX} canvasY={canvasOffsetY} canvasWidth={canvasWidth} canvasHeight={canvasHeight} />
-        <div class="chase-badges-offset" style="position: absolute; pointer-events: none; left: {canvasOffsetX}px; top: {canvasOffsetY}px;">
-          <ChaseOrderBadges containerWidth={canvasWidth} containerHeight={canvasHeight} />
-          <WhereStageHighlight containerWidth={canvasWidth} containerHeight={canvasHeight} />
-        </div>
+        <!-- Map workspace: mapping overlays over the canvas (Screens warp,
+             dome, live edit, loupe, outlines, Where pickers). -->
+        <MapWorkspace {canvasOffsetX} {canvasOffsetY} {canvasWidth} {canvasHeight} {viewportZoom} />
         {#if $selectedLayer && $selectedLayer.type !== 'mask' && $leftSidebarTab !== 'screens' && !isPlacedOnDome($selectedLayer, $settings.output) && !($settings.output.domeEnabled && $domeView.inside)}
           <!-- Warp handles positioned to match the aspect-ratio-constrained canvas -->
           <div class="warp-handles-offset" style="left: {canvasOffsetX}px; top: {canvasOffsetY}px;">
@@ -9409,16 +9358,8 @@
     <!-- Looks tray (slide-up panel): every Look in a row, with its settings. -->
     {#if $looksTrayOpen && !vjNativeUnderlayActive && !$vjStageEdit}<LooksTray />{/if}
 
-    <!-- Layer Sequencer (slide-up panel, next to Presets) -->
-    <LayerSequencer />
-
-    <!-- Keyframe Timeline (slide-up panel) -->
-    {#if !showInteractiveStudio}<KeyframeTimeline />{/if}
-
-    <!-- Show Timeline (slide-up panel) — audio tracks + preset arrangement -->
-    <ShowTimeline />
-    <!-- New show from audio (File menu, welcome screen, a song dropped on the workspace) -->
-    <ShowFromAudioModal />
+    <!-- Timeline workspace: Layer Sequencer, Keyframes, Show Timeline -->
+    <TimelineWorkspace interactiveStudioOpen={showInteractiveStudio} />
     <!-- Stage Presenter: deck editor and present mode -->
     <DeckEditor />
     <DeckPresentMode />
@@ -9433,8 +9374,8 @@
       />
     {/if}
 
-    <!-- VJ Mode Panel (full screen overlay) -->
-    <VJModePanel
+    <!-- Perform workspace: the VJ panel (full screen overlay) -->
+    <PerformWorkspace
       onFileAction={(action) => {
         if (action === 'new') newComposition();
         else if (action === 'open') loadComposition();
@@ -9445,14 +9386,6 @@
         else if (action === 'redo') handleRedo();
       }}
     />
-
-    <!-- VJ Live indicator & reopen button (when minimized) -->
-    {#if $vjClipLauncher.isLive && !$vjClipLauncher.isOpen}
-      <button class="vj-reopen-btn" onclick={() => vjClipLauncher.setOpen(true)}>
-        <span class="live-dot-pulse"></span>
-        VJ Live — Open Panel
-      </button>
-    {/if}
 
     <!-- Projection simulator remains a separate workspace. -->
     {#if $workspace === 'projection-sim'}
@@ -9601,36 +9534,40 @@
     <!-- Try / Buy / licence key for a locked add-on (addons/addonAccess.ts). -->
     <AddonOfferDialog />
 
-    <!-- The p5.js sketch editor, opened from a sketch layer or a tray item.
-         Loaded on first use, so the code editor is not part of start-up. -->
-    {#if $sketchEditorTarget}
-      {#key $sketchEditorTarget}
-        {#await import('./lib/sketchEditor/SketchEditor.svelte') then { default: SketchEditor }}
-          <SketchEditor target={$sketchEditorTarget} />
-        {/await}
-      {/key}
-    {/if}
+    <!-- Studio workspace: the p5.js sketch editor and the Interactive Studio
+         / phone calibration dialog. -->
+    <StudioWorkspace
+      {showInteractiveStudio}
+      {interactiveOn}
+      bind:studioPage
+      bind:studioDialog
+      bind:studioEditor
+      {pendingPhoneCalibration}
+      {studioWatchTarget}
+      {closeInteractiveStudio}
+      {studioEditorRevision}
+      {canvasAspect}
+      {studioEditorPaused}
+      {studioNativeFrame}
+      {studioEditorActive}
+      {studioEditorScene}
+      {studioPhoneScan}
+      {editStudioScene}
+      {studioPointer}
+      {studioView}
+      {studioWorldAction}
+      {captureStudioScene}
+      {restoreStudioAnimation}
+      {studioParamRecord}
+      {studioLiveValue}
+      {studioAddKeyframe}
+      {studioToggleTimeline}
+      {studioMappingSurfaces}
+      {studioEditorLayer}
+      {studioTimelineId}
+    />
 
     <!-- Settings Panel — output transforms now read from $settings.output -->
-    {#if showInteractiveStudio}
-      <div class="studio-workshop-backdrop"><section bind:this={studioDialog} class="studio-workshop" role="dialog" aria-label={interactiveOn?'Interactive Studio tools':'Phone calibration'} aria-modal="true" tabindex="-1">
-        <nav>
-          <div class="ga-segmented" role="group" aria-label="Interactive Studio pages">
-            {#if interactiveOn}<button class:active={studioPage==='interactive'} aria-pressed={studioPage==='interactive'} onclick={()=>{studioPage='interactive';studioWatchTarget();}}>Interactive Studio</button>{/if}
-            <button class:active={studioPage==='calibration'} aria-pressed={studioPage==='calibration'} onclick={()=>studioPage='calibration'}>Phone calibration{pendingPhoneCalibration?' •':''}</button>
-          </div>
-          <!-- The editor's own header closes it; the calibration page needs a way out. -->
-          {#if studioPage==='calibration'}<button class="studio-workshop-close" onclick={closeInteractiveStudio}>Close</button>{/if}
-        </nav>
-        <!-- The editor stays mounted behind the calibration page: remounting it
-             would restore the scene it was opened with and publish that over
-             every edit made since. -->
-        {#if interactiveOn}<div class="studio-page" style:display={studioPage==='interactive'?'contents':'none'}>
-          {#key studioEditorRevision}<InteractiveStudio bind:this={studioEditor} aspect={canvasAspect} visible={studioPage==='interactive'} initialPaused={studioEditorPaused} nativeOutput nativeFrame={studioNativeFrame} initialActive={studioEditorActive} initialScene={studioEditorScene} phoneScan={studioPhoneScan} onscene={editStudioScene} onpointer={studioPointer} onview={studioView} onworldaction={studioWorldAction} captureScene={captureStudioScene} onrestore={restoreStudioAnimation} onparam={studioParamRecord} liveValue={studioLiveValue} onkeyframe={studioAddKeyframe} ontimeline={studioToggleTimeline} mappingSurfaces={studioMappingSurfaces($project.layers,studioEditorLayer)} onclose={closeInteractiveStudio}><KeyframeTimeline slot="timeline" embedded targetId={studioTimelineId}/></InteractiveStudio>{/key}
-        </div>{/if}
-        {#if studioPage==='calibration'}<DesktopCalibrationImport incoming={pendingPhoneCalibration}/>{/if}
-      </section></div>
-    {/if}
     <SettingsPanel
       isOpen={showSettings}
       onClose={() => showSettings = false}
@@ -12000,47 +11937,6 @@
     cursor: pointer;
   }
 
-  /* VJ Reopen Button */
-  .vj-reopen-btn {
-    position: fixed;
-    top: 12px;
-    right: 12px;
-    z-index: 200;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 16px;
-    background: rgba(20, 20, 24, 0.9);
-    backdrop-filter: blur(8px);
-    border: 1px solid rgba(255, 60, 60, 0.4);
-    border-radius: 8px;
-    color: #ff6b6b;
-    font-size: 13px;
-    font-weight: 600;
-    cursor: pointer;
-    transition: all 0.15s;
-  }
-
-  .vj-reopen-btn:hover {
-    background: rgba(255, 60, 60, 0.15);
-    border-color: rgba(255, 60, 60, 0.6);
-    color: #ff8888;
-  }
-
-
-  .live-dot-pulse {
-    width: 8px;
-    height: 8px;
-    background: #ff3333;
-    border-radius: 50%;
-    animation: livePulse 1.5s infinite ease-in-out;
-  }
-
-  @keyframes livePulse {
-    0%, 100% { opacity: 1; box-shadow: 0 0 4px #ff3333; }
-    50% { opacity: 0.4; box-shadow: 0 0 8px #ff3333; }
-  }
-
   /* Status Bar */
   .statusbar {
     display: flex;
@@ -12785,5 +12681,4 @@
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
   }
 
-.studio-workshop-backdrop{position:fixed;inset:0;z-index:9999;background:#000b;display:grid;place-items:center;padding:24px}.studio-workshop{width:min(1200px,96vw);max-height:94vh;overflow:auto;background:var(--ga-inspector-bg,var(--ga-card,#141414));color:var(--ga-ink-0,#eee);border:1px solid var(--ga-line-3,#444);border-radius:var(--ga-r-soft,6px)}.studio-workshop nav{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;border-bottom:1px solid var(--ga-line-2)}.studio-workshop-close{height:var(--ga-bar-control-h);padding:0 12px;background:var(--ga-card,#16140f);color:var(--ga-ink-0);border:1px solid var(--ga-line-2);border-radius:var(--ga-r-hard,5px);font:inherit;font-size:var(--ga-text-body);font-weight:600;cursor:pointer}.studio-workshop-close:hover{border-color:var(--ga-line-3)}.studio-workshop:focus{outline:none}
 </style>

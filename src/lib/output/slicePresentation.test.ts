@@ -6,7 +6,8 @@ import { describe, expect, it, vi } from 'vitest';
 // without opening windows on the test runner.
 const main = readFileSync('electron/main.js', 'utf8');
 const probe = main.slice(main.indexOf('async function probeSliceNativeAvailable()'), main.indexOf('/** Parent a native presentation layer'));
-const handler = main.slice(main.indexOf('  function sliceTargetDisplay('), main.indexOf("  ipcMain.handle('output_close_slice_window'"));
+const slices = readFileSync('electron/ipc/slices.cjs', 'utf8');
+const handler = slices.slice(slices.indexOf('  function sliceTargetDisplay('), slices.indexOf("  ipcMain.handle('output_close_slice_window'"));
 
 type Harness = {available?: boolean; attach?: boolean; setter?: boolean; probes?: Array<object|null>};
 

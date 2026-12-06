@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { engineScanFromPath, engineVoiceLayer, normalizeEngineScan } from './engineVoices';
 // @ts-expect-error The Electron broker is authored as ESM JavaScript; this test exercises it directly.
 import { guardGraphLayerReadPaths } from '../../../electron/native-renderer-broker.js';
+import { mainProcessSource } from '../testing/mainProcessSource';
 
 /**
  * A cloud voice's .ply pick, end to end in the app's own code: the real
@@ -16,14 +17,15 @@ import { guardGraphLayerReadPaths } from '../../../electron/native-renderer-brok
  */
 const require = createRequire(import.meta.url);
 const { createPathGrants } = require(join(process.cwd(), 'electron', 'path-grants.cjs'));
-const mainSource = readFileSync(join(process.cwd(), 'electron', 'main.js'), 'utf8');
+const mainSource = mainProcessSource();
 
 function registerHandler(name: string, deps: Record<string, unknown>) {
   const start = mainSource.indexOf(`  ipcMain.handle('${name}'`);
   const end = mainSource.indexOf('\n  });\n', start) + '\n  });\n'.length;
   const handlers = new Map<string, (...a: unknown[]) => unknown>();
   const ipcMain = { handle: (n: string, fn: (...a: unknown[]) => unknown) => handlers.set(n, fn) };
-  new Function('ipcMain', ...Object.keys(deps), mainSource.slice(start, end))(ipcMain, ...Object.values(deps));
+  // A registrar reads main.js state as ctx.<name>.
+  new Function('ipcMain', 'ctx', ...Object.keys(deps), mainSource.slice(start, end))(ipcMain, deps, ...Object.values(deps));
   return handlers.get(name)!;
 }
 
