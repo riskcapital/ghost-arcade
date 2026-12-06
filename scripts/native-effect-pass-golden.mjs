@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import {
   existsSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -2059,13 +2060,15 @@ const SOURCE_FIXTURE = {
 };
 const WEBGL_FIXTURES = [SOURCE_FIXTURE, ...FIXTURES.filter((fixture) => !fixture.nativeOnly)];
 
+// The effect pass shader is the .wgsl files in nativeEffects/wgsl/, joined in
+// file-name order (nativeEffects/wgsl/index.ts imports them in that order).
 function readEffectPassWgsl() {
-  const source = readFileSync(join(root, 'src', 'lib', 'renderer', 'nativeEffectPass.ts'), 'utf8');
-  const match = source.match(/const\s+NATIVE_EFFECT_PASS_WGSL\s*=\s*\/\*\s*wgsl\s*\*\/`([\s\S]*?)`;/);
-  if (!match) {
-    throw new Error('Could not extract NATIVE_EFFECT_PASS_WGSL from nativeEffectPass.ts');
+  const dir = join(root, 'src', 'lib', 'renderer', 'nativeEffects', 'wgsl');
+  const files = readdirSync(dir).filter((name) => name.endsWith('.wgsl')).sort();
+  if (!files.length) {
+    throw new Error('Could not find the effect pass WGSL in src/lib/renderer/nativeEffects/wgsl/');
   }
-  return match[1];
+  return files.map((name) => readFileSync(join(dir, name), 'utf8')).join('');
 }
 
 function readEffectPassManifest() {
