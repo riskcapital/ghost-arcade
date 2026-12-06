@@ -222,7 +222,7 @@ import {
   zoneMiddle,
 } from './native/sensors';
 import { COMPOSITE_FX_LUT_OWNER, lightBounceBlend, liveEffectAudioParams, liveValuesForSceneLayer, LUT_TABLE_PRUNE_DEBOUNCE_MS, memoizedEffectPass, nativeEffectPassAudioKeys, nativeEffectPassDescriptorIds, nativeEffectPassesForLayer, nativeEffectPassesToRender, nativeEffectPassOutputSource, nativeEffectPassReadsAudio, type NativeEffectPassRuntime, nativeEffectPassStructureKey, nativeGpuParams, nativeHeartbeatEffectDescriptors, nativeLayerEdgeEffectsState, type NativeLayerEdgeEffectsState, nativeLutTableIds, nativeUnsupportedEffectTypes, type OverrideValues, quantizeNative, sameEdgeEffectLayerContext, SHADER_ANIMATION_STALL_MS, sharedIsfAnchors, splitInteractiveOverrides, textClipTime, withLiveCompositionValues } from './native/effects';
-import { analogSynthGraph, AUDIO_REACTIVE_ROUTE_KINDS, graphParamsKey, missingNativeGraphRouteRequirements, NATIVE_AUDIO_VISUAL_KINDS, NATIVE_CORE_OWNED_GRAPH_KINDS, NATIVE_EXTERNALLY_QUEUED_GRAPH_KINDS, NATIVE_POINT_CLOUD_MAX_POINTS, nativeGraphBufferBase64, nativeGraphBufferPrefixesForRoute, nativeGraphBufferSafeId, nativeGraphCompositeSourceId, nativeGraphInstrumentIds, nativeGraphInstrumentSourceId, type NativeGraphLayerRoute, nativeGraphManifestById, nativeGraphOutputSource, nativeGraphParamsForLayer, nativeGraphReadyRouteKinds, nativeGraphRenderSource, type NativeGraphRouteKind, type NativeGraphRoutePair, type NativeGraphRouteState, nativePointCloudBufferBase64, nativeShaderCode, scene3dPluginGraph, sourceSignature, sourceValuesSignature, stableNativeGraphKey, timedNativePluginGraph } from './native/graphs';
+import { analogSynthGraph, AUDIO_REACTIVE_ROUTE_KINDS, graphParamsKey, missingNativeGraphRouteRequirements, NATIVE_AUDIO_VISUAL_KINDS, NATIVE_CORE_OWNED_GRAPH_KINDS, NATIVE_EXTERNALLY_QUEUED_GRAPH_KINDS, NATIVE_POINT_CLOUD_MAX_POINTS, nativeGraphBufferBase64, nativeGraphBufferPrefixesForRoute, nativeGraphBufferSafeId, nativeGraphCompositeSourceId, nativeGraphInstrumentIds, nativeGraphInstrumentSourceId, type NativeGraphLayerRoute, nativeGraphManifestById, nativeGraphOutputSource, nativeGraphParamsForLayer, nativeGraphReadyRouteKinds, nativeGraphRenderSource, type NativeGraphRouteKind, type NativeGraphRoutePair, type NativeGraphRouteState, nativePointCloudBufferBase64, nativeShaderCode, scene3dPluginGraph, sourceSignature, splatForgeLayerPath, sourceValuesSignature, stableNativeGraphKey, timedNativePluginGraph } from './native/graphs';
 import {
   contentFitCode,
   expandCustomScreenRenderBounds,
@@ -1830,7 +1830,7 @@ export class NativeRendererSync {
   // same instrument-vs-display split the GPU graph kinds use.
   private nativeInstrumentGraphRoute(
     layer: Layer,
-    kind: 'lines' | 'svg' | 'light-painting' | 'text' | 'splat' | 'model3d',
+    kind: 'lines' | 'svg' | 'light-painting' | 'text' | 'splat' | 'model3d' | 'forge',
     includeWarningDisabled: boolean,
   ): NativeGraphLayerRoute | null {
     const baseSource = nativeGraphOutputSource(layer, kind);
@@ -2084,6 +2084,14 @@ export class NativeRendererSync {
     }
     if (layer.type === 'text' && layer.textContent && this.supportsNativeGraphRoute('text')) {
       return this.nativeInstrumentGraphRoute(layer, 'text', includeWarningDisabled);
+    }
+    // Forge mode: the core relights and shatters the scan (splatForge.ts).
+    // Off, or with no file the core can open, the point graph draws it.
+    if (
+      layer.type === 'splat' && layer.splatContent?.filePath && layer.splatContent.forgeMode === true &&
+      this.supportsNativeGraphRoute('forge') && splatForgeLayerPath(layer.splatContent)
+    ) {
+      return this.nativeInstrumentGraphRoute(layer, 'forge', includeWarningDisabled);
     }
     if (layer.type === 'splat' && layer.splatContent?.filePath && this.supportsNativeGraphRoute('splat')) {
       return this.nativeInstrumentGraphRoute(layer, 'splat', includeWarningDisabled);

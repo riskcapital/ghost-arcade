@@ -7,6 +7,7 @@ export type { LinesContent };
 
 // Import and re-export UUID utility for easy access
 import { generateUUID } from './utils/uuid';
+import type { SplatForgeFields } from './splat/splatForge';
 export { generateUUID };
 
 // ============================================================================
@@ -2107,7 +2108,8 @@ export interface SplatCamera {
 }
 
 // Main splat content interface
-export interface SplatContent {
+/** Forge mode's fields (relight + beat shatter): splat/splatForge.ts. */
+export interface SplatContent extends SplatForgeFields {
   // Source data
   dataType: SplatDataType;        // Point cloud or gaussian splat
   filePath: string;               // Path to .ply/.splat file

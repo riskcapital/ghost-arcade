@@ -175,7 +175,8 @@ impl Producer {
                         curl_scale: f(v, "curlScale", 0.05, 40.0, d.curl_scale),
                         shard: f(v, "shardSize", 0.005, 1.0, d.shard),
                         bar: f(v, "bar", 0.1, 16.0, d.bar),
-                        spin: f(v, "spin", 0.0, 12.0, d.spin),
+                        // Not `spin`: that is the transform's turntable (rad/s).
+                        spin: f(v, "shardSpin", 0.0, 12.0, d.spin),
                         core_alpha: f(v, "coreAlpha", 0.05, 0.99, d.core_alpha),
                         flow: f(v, "flow", 0.0, 10.0, d.flow),
                     },
@@ -402,9 +403,36 @@ pub(crate) struct ForgeLayer {
     pub(crate) stages: u8,
     /// Last frame's camera and model matrices, for velocity.
     prev: Option<(Camera, Vec<Mat4>)>,
+    /// A one-thread no-op dispatch that carries the `forge-layer` timestamps
+    /// (Metal gives no usable stamps for an empty pass). Made on first use.
+    timing_fence: Option<wgpu::ComputePipeline>,
 }
 
 impl ForgeLayer {
+    /// Encode the no-op dispatch with a begin or end `forge-layer` timestamp.
+    pub(crate) fn timing_stamp(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, set: &wgpu::QuerySet, begin: Option<u32>, end: Option<u32>) {
+        let pipeline = self.timing_fence.get_or_insert_with(|| {
+            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("Forge Layer Timing Fence"),
+                source: wgpu::ShaderSource::Wgsl("@compute @workgroup_size(1) fn main() {}".into()),
+            });
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("Forge Layer Timing Fence"),
+                layout: None,
+                module: &module,
+                entry_point: Some("main"),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        });
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("Forge Layer Timing"),
+            timestamp_writes: Some(wgpu::ComputePassTimestampWrites { query_set: set, beginning_of_pass_write_index: begin, end_of_pass_write_index: end }),
+        });
+        pass.set_pipeline(pipeline);
+        pass.dispatch_workgroups(1, 1, 1);
+    }
+
     pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32, format: wgpu::TextureFormat) -> Self {
         let (cv, ci) = cuboid();
         let (sv, si) = sphere(48, 96);
@@ -426,6 +454,7 @@ impl ForgeLayer {
             stages: 3,
             ambient: Ambient { sky: [0.004, 0.0045, 0.006], ground: [0.002, 0.0018, 0.0016], strips: 0.18 },
             prev: None,
+            timing_fence: None,
         }
     }
 
@@ -608,15 +637,14 @@ impl ForgeLayer {
             let key = if id.is_empty() { path } else { id };
             let Some(cloud) = self.splat_clouds.get(key) else { continue };
             let model = transform.at(time);
-            let state = self.splat_state.entry(key.clone()).or_insert(SplatState { impulse: 0.0, kick: Kick { age: 1e3, ..Default::default() }, model, time });
+            let state = self.splat_state.entry(key.clone()).or_insert(SplatState { edge: ImpulseEdge::default(), kick: Kick { age: 1e3, ..Default::default() }, model, time });
             let dt = if time > state.time { (time - state.time).min(0.1) } else { 1.0 / 60.0 };
             state.kick.age += dt.max(0.0);
             if let Some(age) = impulse_age {
                 state.kick = Kick { age: *age, amount: *impulse, origin: *origin };
-            } else if *impulse > state.impulse + 0.05 {
+            } else if state.edge.kicks(*impulse) {
                 state.kick = Kick { age: 0.0, amount: *impulse, origin: *origin };
             }
-            state.impulse = *impulse;
             let prev_model = if self.prev.is_some() { state.model } else { model };
             splats.push(SplatDraw { cloud, model, prev_model, look: *look, kick: state.kick, time, dt });
             state.model = model;
@@ -650,10 +678,44 @@ impl ForgeLayer {
     }
 }
 
+/// A rise this far above the lowest value since the drive last fell fires a kick.
+const KICK_RISE: f32 = 0.25;
+/// After a kick the drive must fall this far below its peak to re-arm.
+const KICK_REARM: f32 = 0.1;
+
+/// Edge detection on a driven `impulse` (a bass envelope, a beat pulse, a
+/// smoothed stem): one kick per rise of `KICK_RISE`, however many frames the
+/// climb takes; then held until the value falls `KICK_REARM` from its peak.
+#[derive(Clone, Copy, Debug, Default)]
+struct ImpulseEdge {
+    /// Armed: the lowest value seen. Held: the highest since the kick.
+    level: f32,
+    held: bool,
+}
+
+impl ImpulseEdge {
+    fn kicks(&mut self, impulse: f32) -> bool {
+        if self.held {
+            if impulse < self.level - KICK_REARM {
+                *self = Self { level: impulse, held: false };
+            } else {
+                self.level = self.level.max(impulse);
+            }
+            return false;
+        }
+        if impulse - self.level > KICK_RISE {
+            *self = Self { level: impulse, held: true };
+            return true;
+        }
+        self.level = self.level.min(impulse);
+        false
+    }
+}
+
 /// A splat producer's beat and motion state between frames.
 #[derive(Clone, Copy, Debug)]
 struct SplatState {
-    impulse: f32,
+    edge: ImpulseEdge,
     kick: Kick,
     model: Mat4,
     time: f32,
@@ -704,6 +766,13 @@ impl crate::App {
         let desc = ForgeSceneDesc::from_params(&graph_layer.params);
         let view = target.target_view("Forge Layer Output", 0);
         let mut encoder = renderer.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Forge Layer") });
+        // `GA_CORE_PASS_TIMING=1`: the layer's whole GPU span as one entry
+        // (`forge-layer`), from a timestamp before its first pass to one
+        // after its last. Off, this is one flag check.
+        let span = crate::pass_timing::slot("forge-layer");
+        if let Some((set, index)) = &span {
+            layer.timing_stamp(&renderer.device, &mut encoder, set, Some(*index), None);
+        }
         // Models the app loaded: their graph buffers (model3dNative.ts).
         for producer in &desc.producers {
             if let Producer::Model { source_id, .. } = producer {
@@ -717,6 +786,15 @@ impl crate::App {
             }
         }
         layer.render(&renderer.device, &renderer.queue, &mut encoder, &desc, time, &view);
+        if let Some(err) = layer.splat_error.take() {
+            let message = format!("forge layer `{}`: {err}", graph_layer.layer_id);
+            if self.last_shader_error.as_deref() != Some(message.as_str()) {
+                self.last_shader_error = Some(message);
+            }
+        }
+        if let Some((set, index)) = &span {
+            layer.timing_stamp(&renderer.device, &mut encoder, set, None, Some(index + 1));
+        }
         renderer.generate_source_frame_mips(&mut encoder, slot);
         renderer.queue.submit([encoder.finish()]);
         renderer.mark_source_frame_slots_submitted([slot]);
@@ -733,6 +811,23 @@ impl crate::App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_driven_impulse_kicks_once_per_rise_however_slow() {
+        let mut edge = ImpulseEdge::default();
+        // A smoothed bass climbing 0.04 a frame still fires, once.
+        let kicks: Vec<bool> = (0..20).map(|k| edge.kicks(k as f32 * 0.04)).collect();
+        assert_eq!(kicks.iter().filter(|k| **k).count(), 1);
+        // Holding high, or wobbling a little, does not re-fire.
+        assert!(!(0..10).any(|k| edge.kicks(0.75 + 0.05 * (k as f32).sin())));
+        // It falls, then rises again: a second kick.
+        assert!(!edge.kicks(0.1));
+        assert!(edge.kicks(0.9));
+        // A beat pulse 0 → 1 → 0 → 1 fires on every rise.
+        let mut edge = ImpulseEdge::default();
+        let pulses: Vec<bool> = [0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0].iter().map(|v| edge.kicks(*v)).collect();
+        assert_eq!(pulses, [false, true, false, true, false, false, true]);
+    }
 
     #[test]
     fn model_buffer_ids_match_the_app() {

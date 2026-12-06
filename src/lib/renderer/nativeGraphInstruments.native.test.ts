@@ -123,6 +123,11 @@ const EXPECTED_NATIVE_GRAPH_MANIFEST: NativeGraphManifestExpectation[] = [
     shaderIds: shaderIdsFromPrecompileCommands(buildSplatNativePrecompileCommands()),
   },
   {
+    id: 'forge',
+    feature: 'native_forge_splat_4d',
+    shaderIds: ['forge/gbuffer-v1', 'forge/splat-4d-v1'],
+  },
+  {
     id: 'model3d',
     feature: 'native_model3d_graph',
     shaderIds: shaderIdsFromPrecompileCommands(buildModel3DNativePrecompileCommands()),

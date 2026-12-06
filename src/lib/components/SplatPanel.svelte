@@ -35,6 +35,8 @@
     SPLAT_AUTOMATABLE_PARAM_MAP,
     type SplatParamDescriptor,
   } from '../splat/splatParamSchema';
+  import { SPLAT_FORGE_PARAMS, splatForgeValue } from '../splat/splatForge';
+  import { splatForgeLayerPath } from '../sync/native/media';
   import {
     SPLAT_IMPORT_ORIENTATION_OPTIONS,
     bakeSplatManualRotationAsUpright,
@@ -214,6 +216,7 @@
 
   // Collapsible sections state
   let showImportOrientation = true;
+  let showForge = true;
   let showRendering = true;
   let showAnimation = true;
   let showDisplacement = false;
@@ -268,6 +271,20 @@
     }
   }
 
+  // A Shatter press: a short 0 → 1 → 0 pulse on the impulse, the same edge a
+  // bass or beat route makes. The core fires once per rise.
+  let shatterTimer: ReturnType<typeof setTimeout> | null = null;
+  // Label ids unique to this panel (two panels can be open: Layer and VJ).
+  const forgeIdBase = `forge-${Math.random().toString(36).slice(2, 8)}`;
+  function pulseShatter() {
+    doUpdate({ forgeImpulse: 1 });
+    if (shatterTimer) clearTimeout(shatterTimer);
+    shatterTimer = setTimeout(() => {
+      shatterTimer = null;
+      doUpdate({ forgeImpulse: 0 });
+    }, 120);
+  }
+
   function updateNumericControl(key: keyof SplatContent, value: number) {
     doUpdate({ [key]: value } as Partial<SplatContent>);
   }
@@ -279,7 +296,7 @@
 
   function splatParamValue(param: SplatParamDescriptor): number {
     const value = sc?.[param.key];
-    return typeof value === 'number' ? value : param.min;
+    return typeof value === 'number' ? value : param.fallback ?? param.min;
   }
 
   function formatSplatParamValue(param: SplatParamDescriptor, value: number): string {
@@ -732,6 +749,71 @@
             {/if}
           </div>
           <p class="section-note">Applied before transform, animation, and interaction.</p>
+        </div>
+      {/if}
+    </div>
+
+    <!-- Forge Section: the core relights and shatters the scan (splatForge.ts) -->
+    <div class="section collapsible" class:open={showForge}>
+      <button class="section-header" onclick={() => (showForge = !showForge)}>
+        <span>Forge</span>
+        <span class="chevron">{showForge ? '−' : '+'}</span>
+      </button>
+      {#if showForge}
+        <div class="section-content">
+          <div class="property-row checkbox">
+            <label title="Render with Ghost Forge: real spot lights, shadows and haze relight the scan, and a beat shatters it into shards that spring back.">
+              <input
+                type="checkbox"
+                checked={sc.forgeMode === true}
+                onchange={(e) => doUpdate({ forgeMode: (e.target as HTMLInputElement).checked })}
+                data-midi-path="map:splat:forgeMode"
+                data-midi-label="Forge"
+                data-midi-mode="toggle"
+              />
+              Relight and shatter
+            </label>
+          </div>
+          {#if sc.forgeMode === true}
+            {#if !splatForgeLayerPath(sc)}
+              <p class="section-note">Forge reads the file from disk. Load the file again from disk to use it.</p>
+            {/if}
+            <div class="property-row checkbox">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={splatForgeValue(sc, 'forgeStage')}
+                  onchange={(e) => doUpdate({ forgeStage: (e.target as HTMLInputElement).checked })}
+                />
+                Stage (floor, wall, plinth)
+              </label>
+            </div>
+            <div class="property-row">
+              <button class="forge-shatter" onclick={pulseShatter} title="Shatter now. Route a bass stem or the beat to Shatter to drive it from the music.">Shatter</button>
+            </div>
+            {#each SPLAT_FORGE_PARAMS as param (param.key)}
+              {@const value = splatForgeValue(sc, param.key as 'forgeImpulse')}
+              <div class="property-row">
+                <label for={`${forgeIdBase}-${param.key}`}>{param.label}</label>
+                <input
+                  id={`${forgeIdBase}-${param.key}`}
+                  type="range"
+                  min={param.min}
+                  max={param.max}
+                  step={param.step}
+                  {value}
+                  oninput={(e) => updateNumericControl(param.key, parseFloat((e.target as HTMLInputElement).value))}
+                  data-midi-path={`map:splat:${param.key}`}
+                  data-midi-label={`Forge ${param.label}`}
+                  data-midi-min={param.min}
+                  data-midi-max={param.max}
+                  data-midi-step={param.step}
+                />
+                {@render splatModButton(param.key)}
+                <span class="value">{formatSplatParamValue(param, value)}</span>
+              </div>
+            {/each}
+          {/if}
         </div>
       {/if}
     </div>
@@ -3043,5 +3125,20 @@
     padding: 20px;
     text-align: center;
     color: var(--ga-ink-2);
+  }
+
+  .forge-shatter {
+    width: 100%;
+    padding: 6px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border-color, rgba(255, 255, 255, 0.16));
+    background: var(--bg-tertiary, rgba(255, 255, 255, 0.06));
+    color: inherit;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .forge-shatter:active {
+    transform: translateY(1px);
   }
 </style>

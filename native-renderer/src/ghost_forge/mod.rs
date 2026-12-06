@@ -25,6 +25,9 @@ pub(crate) mod optics;
 pub(crate) mod pathtrace;
 pub(crate) mod swarm;
 pub(crate) mod radiance_cascades;
+/// The ids the `forge` graph instrument lists in the native graph manifest:
+/// its G-buffer/fog/optics passes and the 4D splat passes, built in here.
+pub(crate) const CORE_SHADER_IDS: &[&str] = &["forge/gbuffer-v1", "forge/splat-4d-v1"];
 pub(crate) mod splat_4d;
 mod radiance_wgsl;
 pub(crate) mod volumetrics;

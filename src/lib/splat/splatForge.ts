@@ -1,0 +1,209 @@
+/**
+ * Forge mode for a Splat layer: the scan is rendered by the core's Ghost
+ * Forge (`forge` graph layer, native-renderer/src/ghost_forge) instead of the
+ * splat point graph — relit by real spot lights with shadows and haze, and
+ * shattered on a beat into shards that spring back together by the next bar.
+ *
+ * The layer keeps its file, transform and camera. These `forge*` fields add
+ * the look and the beat; they are ordinary numeric splat params, so the
+ * Layer panel, keyframes and the signal bus (`stem:bass`, `audio:beat` →
+ * `splat:forgeImpulse`) reach them through `SPLAT_AUTOMATABLE_PARAMS`.
+ *
+ * The core reads the file itself, so Forge mode needs the file's own path
+ * (`splatForgeLayerPath`); a blob-only file keeps the point graph.
+ */
+import type { SplatContent } from '../types';
+import type { SplatParamDescriptor } from './splatParamSchema';
+
+/** The Forge fields a Splat layer may carry (all optional: older projects). */
+export interface SplatForgeFields {
+  /** Render this layer through Ghost Forge. */
+  forgeMode?: boolean;
+  /** The dark floor, back wall and plinth under the scan. */
+  forgeStage?: boolean;
+  /** Drive 0–1: a rise fires a shatter (bass envelope, beat pulse, a button). */
+  forgeImpulse?: number;
+  forgeRelight?: number;
+  forgeRoughness?: number;
+  forgeSpecular?: number;
+  forgeSubsurface?: number;
+  forgeBakedGain?: number;
+  forgeShardSize?: number;
+  forgeShardSpin?: number;
+  forgeCurl?: number;
+  /** Seconds the shards take to spring home (one bar at 120 BPM = 2). */
+  forgeBar?: number;
+  forgeKeyPower?: number;
+  forgeKeyAzimuth?: number;
+  forgeKeyElevation?: number;
+  forgeBeams?: number;
+  forgeHaze?: number;
+  forgeExposure?: number;
+}
+
+type ForgeNumberKey = Exclude<keyof SplatForgeFields, 'forgeMode' | 'forgeStage'>;
+
+/** Defaults: the look approved in the W3-5 stills. */
+export const SPLAT_FORGE_DEFAULTS: Required<SplatForgeFields> = {
+  forgeMode: false,
+  forgeStage: true,
+  forgeImpulse: 0,
+  forgeRelight: 1,
+  forgeRoughness: 0.38,
+  forgeSpecular: 0.6,
+  forgeSubsurface: 0.45,
+  forgeBakedGain: 0.9,
+  forgeShardSize: 0.06,
+  forgeShardSpin: 2.4,
+  forgeCurl: 0.004,
+  forgeBar: 2,
+  forgeKeyPower: 1,
+  forgeKeyAzimuth: -50,
+  forgeKeyElevation: 40,
+  forgeBeams: 1,
+  forgeHaze: 0.028,
+  forgeExposure: 1.1,
+};
+
+const p = (key: ForgeNumberKey, label: string, min: number, max: number, step: number, suffix?: string): SplatParamDescriptor => ({
+  key: key as SplatParamDescriptor['key'],
+  label,
+  group: 'Forge',
+  min,
+  max,
+  step,
+  suffix,
+  fallback: SPLAT_FORGE_DEFAULTS[key],
+});
+
+/** Forge's numeric controls, in panel order. */
+export const SPLAT_FORGE_PARAMS: readonly SplatParamDescriptor[] = [
+  p('forgeImpulse', 'Shatter', 0, 1, 0.01, '%'),
+  p('forgeBar', 'Re-form Time', 0.25, 8, 0.05),
+  p('forgeShardSize', 'Shard Size', 0.01, 0.3, 0.005),
+  p('forgeShardSpin', 'Shard Spin', 0, 12, 0.1),
+  p('forgeCurl', 'Drift', 0, 0.05, 0.001),
+  p('forgeRelight', 'Relight', 0, 1, 0.01, '%'),
+  p('forgeRoughness', 'Roughness', 0.04, 1, 0.01),
+  p('forgeSpecular', 'Specular', 0, 2, 0.01),
+  p('forgeSubsurface', 'Subsurface', 0, 2, 0.01),
+  p('forgeBakedGain', 'Scan Colour', 0, 4, 0.01),
+  p('forgeKeyPower', 'Key Power', 0, 4, 0.01),
+  p('forgeKeyAzimuth', 'Key Azimuth', -180, 180, 1, '°'),
+  p('forgeKeyElevation', 'Key Elevation', 5, 85, 1, '°'),
+  p('forgeBeams', 'Beams', 0, 2, 0.01),
+  p('forgeHaze', 'Haze', 0, 0.2, 0.001),
+  p('forgeExposure', 'Exposure', 0.1, 4, 0.01),
+];
+
+/** A Forge field's value on this layer, or its default. */
+export function splatForgeValue<K extends keyof SplatForgeFields>(content: Partial<SplatContent> | null | undefined, key: K): Required<SplatForgeFields>[K] {
+  const value = (content as SplatForgeFields | null | undefined)?.[key];
+  const fallback = SPLAT_FORGE_DEFAULTS[key];
+  if (typeof fallback === 'number') return (typeof value === 'number' && Number.isFinite(value) ? value : fallback) as Required<SplatForgeFields>[K];
+  return (typeof value === 'boolean' ? value : fallback) as Required<SplatForgeFields>[K];
+}
+
+/** Most Gaussians the core reads from the file: Point Density of the file's count. */
+export const SPLAT_FORGE_MAX = 2_000_000;
+
+const deg = (v: number) => (v * Math.PI) / 180;
+const num = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
+
+/** Where the scan stands on the Forge stage, and how big (the stills' framing). */
+const SUBJECT_Y = 1.68;
+const SUBJECT_SCALE = 1.55;
+const CAMERA_TARGET: [number, number, number] = [0, 1.62, 0];
+
+/**
+ * The `forge` graph layer's params for a Splat layer in Forge mode: one
+ * camera on the layer's orbit, a key on the Forge azimuth/elevation, a cool
+ * rim, two coloured beams in the haze, the stage, and the scan as a `splat`
+ * producer carrying the look and the beat.
+ */
+export function splatForgeParams(content: SplatContent, path: string): Record<string, unknown> {
+  const v = <K extends keyof SplatForgeFields>(key: K) => splatForgeValue(content, key);
+
+  // Camera: the layer's own orbit around the subject. Distance 5 / FOV 60
+  // (the splat defaults) frame it as the approved stills did (4.3 m, 50 mm).
+  const distance = 4.3 * Math.max(0.2, num(content.cameraDistance, 5)) / 5;
+  const orbitX = deg(num(content.cameraOrbitX, 0));
+  const orbitY = deg(num(content.cameraOrbitY, 0));
+  const eye: [number, number, number] = [
+    CAMERA_TARGET[0] + Math.sin(orbitY) * Math.cos(orbitX) * distance,
+    CAMERA_TARGET[1] + Math.sin(orbitX) * distance,
+    CAMERA_TARGET[2] + Math.cos(orbitY) * Math.cos(orbitX) * distance,
+  ];
+  const fov = Math.min(120, Math.max(10, num(content.cameraFov, 60)));
+  const focalLength = 50 * Math.tan(deg(30)) / Math.tan(deg(fov / 2));
+
+  // Key: on a sphere around the subject, azimuth 0 = from the camera side.
+  const az = deg(v('forgeKeyAzimuth'));
+  const el = deg(v('forgeKeyElevation'));
+  const keyDistance = 5.6;
+  const key = [
+    Math.sin(az) * Math.cos(el) * keyDistance,
+    CAMERA_TARGET[1] + Math.sin(el) * keyDistance,
+    Math.cos(az) * Math.cos(el) * keyDistance,
+  ];
+  const beams = v('forgeBeams');
+  const lights: Array<Record<string, unknown>> = [
+    { position: key, target: [0, 1.6, 0], color: [1.0, 0.86, 0.7], intensity: 1500 * v('forgeKeyPower'),
+      angle: 0.2, innerAngle: 0.11, gobo: 0.25, goboScale: 2.6, softness: 1.5 },
+    { position: [2.6, 4.6, -3.6], target: [0, 1.7, 0], color: [0.55, 0.72, 1.0], intensity: 1300,
+      angle: 0.14, innerAngle: 0.06, softness: 1.2 },
+  ];
+  if (beams > 0) {
+    lights.push(
+      { position: [-1.8, 7.4, -3.8], target: [0.9, 0, 1.4], color: [1.0, 0.2, 0.55], intensity: 1100 * beams, angle: 0.06, innerAngle: 0.025 },
+      { position: [1.6, 7.6, -4.2], target: [-1.3, 0, 1.0], color: [0.15, 0.6, 1.0], intensity: 1100 * beams, angle: 0.06, innerAngle: 0.025 },
+    );
+  }
+
+  const scale = SUBJECT_SCALE * Math.max(0.01, num(content.scaleUniform, 1));
+  const density = Math.min(1, Math.max(0.01, num(content.pointDensity, 1)));
+  const fileCount = num(content.sourcePointCount, 0) || num(content.pointCount, 0) || SPLAT_FORGE_MAX;
+  const producers: Array<Record<string, unknown>> = [];
+  if (v('forgeStage')) {
+    producers.push(
+      { kind: 'primitive', shape: 'plane', position: [0, 0, 0], scale: [40, 1, 40],
+        material: { albedo: [0.03, 0.03, 0.032], roughness: 0.55 } },
+      { kind: 'primitive', shape: 'cube', position: [0, 6, -5], scale: [40, 12, 0.2],
+        material: { albedo: [0.025, 0.025, 0.028], roughness: 0.9 } },
+      { kind: 'primitive', shape: 'cube', position: [0, 0.45, 0], scale: [0.9, 0.9, 0.9],
+        material: { albedo: [0.01, 0.01, 0.012], roughness: 0.3, clearcoat: 1.0 } },
+    );
+  }
+  producers.push({
+    kind: 'splat',
+    id: 'splat',
+    path,
+    maxSplats: Math.max(1000, Math.min(SPLAT_FORGE_MAX, Math.round(fileCount * density))),
+    position: [num(content.positionX, 0), SUBJECT_Y + num(content.positionY, 0), num(content.positionZ, 0)],
+    scale: [scale, scale, scale],
+    rotationX: deg(num(content.rotationX, 0)),
+    rotationY: deg(num(content.rotationY, 0)),
+    // Auto-rotate turns the scan under fixed lights (the light moves across it).
+    spin: content.autoRotate ? deg(num(content.autoRotateSpeed, 30)) : 0,
+    relight: v('forgeRelight'),
+    roughness: v('forgeRoughness'),
+    specular: v('forgeSpecular'),
+    subsurface: v('forgeSubsurface'),
+    bakedGain: v('forgeBakedGain'),
+    shardSize: v('forgeShardSize'),
+    shardSpin: v('forgeShardSpin'),
+    curl: v('forgeCurl'),
+    bar: v('forgeBar'),
+    impulse: v('forgeImpulse'),
+  });
+
+  return {
+    forge: {
+      camera: { position: eye, target: CAMERA_TARGET, focalLength, fStop: 2.4, focusDistance: distance },
+      lights,
+      fog: { density: v('forgeHaze'), anisotropy: 0.45 },
+      optics: { exposure: v('forgeExposure'), bloom: 0.07 },
+      producers,
+    },
+  };
+}

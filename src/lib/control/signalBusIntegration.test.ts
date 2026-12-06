@@ -246,6 +246,36 @@ describe('signal bus through the override path', () => {
     expect(live.hasLiveValues()).toBe(false);
   });
 
+  it('(d) a kick shatters a Forge splat: the bus drives its impulse into the core’s scene', async () => {
+    const payload = stage() as any;
+    const scan = types.createLayer('scan', 'Scan', 'splat') as any;
+    Object.assign(scan, { visible: true, corners: corners() });
+    scan.splatContent = { ...scan.splatContent, filePath: '/scans/bust.ply', forgeMode: true };
+    payload.project.layers.push(scan);
+    await open(payload);
+    const { isBusTarget } = await import('./signalBusTargets');
+    const { nativeGraphParamsForLayer } = await import('../sync/native/graphs');
+    expect(isBusTarget({ scope: 'layer', layerId: 'scan', key: 'splat:forgeImpulse' }, get(layers.project))).toBe(true);
+    expect(isBusTarget({ scope: 'layer', layerId: 'scan', key: 'splat:forgeRelight' }, get(layers.project))).toBe(true);
+    project().addSignalRoute({ id: 'kick-shatter', source: 'cv:drum.kick', targetPath: 'splat:forgeImpulse', layerId: 'scan', mode: 'env', amount: 1, attackMs: 0, releaseMs: 120, curve: 'linear' });
+    const splatOf = (layer: any) => (nativeGraphParamsForLayer(layer, 'forge') as any).forge.producers.at(-1);
+
+    runtime.stepSignalBus(1 / 60, 0);
+    expect(splatOf(sent('scan')[0]).impulse).toBeCloseTo(0, 5);
+    kick = 1;
+    runtime.stepSignalBus(1 / 60, 0);
+    const [hit] = sent('scan');
+    expect(hit.splatContent.forgeImpulse).toBeCloseTo(1, 5);
+    expect(splatOf(hit)).toMatchObject({ kind: 'splat', path: '/scans/bust.ply', impulse: 1 });
+    kick = 0;
+    for (let i = 0; i < 30; i++) runtime.stepSignalBus(1 / 60, 0);
+    expect(splatOf(sent('scan')[0]).impulse).toBeLessThan(0.05);
+    // Stored value untouched.
+    expect(layerById('scan').splatContent!.forgeImpulse).toBeUndefined();
+    // Only the file's own path goes to the core: a blob keeps the point graph.
+    expect(nativeGraphParamsForLayer({ ...hit, splatContent: { ...hit.splatContent, filePath: 'blob:x' } }, 'forge')).toEqual({});
+  });
+
   it('tempo LFOs follow the launch clock’s beat', () => {
     project().addSignalRoute({ id: 'lfo', source: 'lfo:saw/4', targetPath: 'layer:opacity', layerId: 'shader', mode: 'env', amount: 1, attackMs: 0, releaseMs: 0, curve: 'linear' });
     runtime.stepSignalBus(1 / 60, 1);

@@ -102,6 +102,61 @@ impl GaussianCloud {
         Self::from_reader(file, max)
     }
 
+    /// A `.ply` or `.splat` file, by extension.
+    pub(crate) fn read(path: &Path, max: usize) -> Result<Self, String> {
+        let splat = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("splat"));
+        if splat {
+            let bytes = std::fs::read(path).map_err(|err| format!("{}: {err}", path.display()))?;
+            Self::from_splat_bytes(&bytes, max)
+        } else {
+            Self::read_ply(path, max)
+        }
+    }
+
+    /// The compact `.splat` layout: 32 bytes a Gaussian — position f32×3,
+    /// linear scale f32×3, RGBA u8 (A = opacity), rotation u8×4 (w x y z,
+    /// stored as q·128+128). Long files keep an even subset.
+    pub(crate) fn from_splat_bytes(bytes: &[u8], max: usize) -> Result<Self, String> {
+        const STRIDE: usize = 32;
+        let total = bytes.len() / STRIDE;
+        if total == 0 {
+            return Err(".splat file had no Gaussians".to_string());
+        }
+        let keep = total.min(max.clamp(1, SPLAT_MAX));
+        let f = |b: &[u8], at: usize| f32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
+        let mut gaussians = Vec::with_capacity(keep);
+        for k in 0..keep {
+            let i = (k as u64 * total as u64 / keep as u64) as usize;
+            let r = &bytes[i * STRIDE..(i + 1) * STRIDE];
+            let p = [f(r, 0), f(r, 4), f(r, 8)];
+            let s = [f(r, 12), f(r, 16), f(r, 20)];
+            if !p.iter().chain(&s).all(|v| v.is_finite()) {
+                continue;
+            }
+            let q = [r[29], r[30], r[31], r[28]].map(|v| (v as f32 - 128.0) / 128.0);
+            let len = q.iter().map(|v| v * v).sum::<f32>().sqrt();
+            if len <= 1e-6 {
+                continue;
+            }
+            let mut g = GpuGaussian {
+                home: [p[0], p[1], p[2], r[27] as f32 / 255.0],
+                rot: q.map(|v| v / len),
+                scale: [s[0].abs(), s[1].abs(), s[2].abs(), hash_seed(i)],
+                ..Default::default()
+            };
+            for c in 0..3 {
+                g.set_sh(0, c, (r[24 + c] as f32 / 255.0 - 0.5) / SH_C0);
+            }
+            gaussians.push(g);
+        }
+        if gaussians.is_empty() {
+            return Err(".splat file had no usable Gaussians".to_string());
+        }
+        let mut cloud = Self { gaussians, source_count: total as u64, native: true };
+        cloud.normalise();
+        Ok(cloud)
+    }
+
     pub(crate) fn from_reader(reader: impl std::io::Read, max: usize) -> Result<Self, String> {
         use crate::audio_visuals::ply_reader::read_vertex_table;
         let mut names: Vec<String> = [
@@ -426,7 +481,9 @@ impl SplatLoad {
         let load = Arc::new(Self { path: path.clone(), state: Mutex::new(None) });
         let worker = Arc::clone(&load);
         let spawned = std::thread::Builder::new().name("forge-splat-ply".to_string()).spawn(move || {
-            let result = GaussianCloud::read_ply(Path::new(&path), max).map(Arc::new);
+            // App paths arrive as ghost-asset:// or file:// URIs.
+            let file = crate::media_decode::local_media_path_from_uri(&path).unwrap_or_else(|| path.clone().into());
+            let result = GaussianCloud::read(&file, max).map(Arc::new);
             if let Ok(mut state) = worker.state.lock() {
                 *state = Some(result);
             }

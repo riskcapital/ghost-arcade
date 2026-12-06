@@ -596,12 +596,20 @@ export function guardGraphLayerReadPaths(value, canReadPath, depth = 0) {
     return;
   }
   if (value.type === 'set_native_graph_layer' && value.params && typeof value.params === 'object') {
-    for (const key of ['path', 'plyPath']) {
-      const target = value.params[key];
+    const guard = (holder, key) => {
+      const target = holder[key];
       if (typeof target === 'string' && target && !canReadPath(target)) {
         // The core reports the layer's scan as failed (not the default scan).
         console.warn(`[native-renderer] scan path not granted, refused: ${target}`);
-        value.params[key] = DENIED_SCAN_PATH;
+        holder[key] = DENIED_SCAN_PATH;
+      }
+    };
+    for (const key of ['path', 'plyPath']) guard(value.params, key);
+    // A Forge scene names its files per producer (a splat's scan).
+    const scene = value.params.forge && typeof value.params.forge === 'object' ? value.params.forge : value.params;
+    if (Array.isArray(scene.producers)) {
+      for (const producer of scene.producers) {
+        if (producer && typeof producer === 'object') guard(producer, 'path');
       }
     }
     return;
