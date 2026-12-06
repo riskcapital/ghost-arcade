@@ -151,6 +151,7 @@
   // Same build-time JS animation catalog used by mapping-mode MediaTray.
   // @ts-expect-error virtual module supplied by vite plugin
   import bundledThreeJSItems from 'virtual:threejs-bundles';
+  import VJScreenPicker from './vj/VJScreenPicker.svelte';
 
   // File menu callback (wired by parent App.svelte)
   export let onFileAction: ((action: 'new' | 'open' | 'save' | 'saveAs' | 'importPresets' | 'undo' | 'redo') => void) | null = null;
@@ -7311,72 +7312,13 @@
 </div>
 {/if}
 
-{#if vjScreenPickerOpen}
-  <div data-help-page="vj-mode"
-    class="capture-picker-backdrop"
-    onclick={closeVjScreenPicker}
-    role="dialog"
-    aria-modal="true"
-    aria-label="Pick a screen or window to capture"
-  >
-    <div class="capture-picker-modal" onclick={(e) => e.stopPropagation()} role="document">
-      <div class="cpm-header">
-        <div class="cpm-title">Capture a screen or window</div>
-        <button class="cpm-close" onclick={closeVjScreenPicker} title="Close">x</button>
-      </div>
-
-      {#if vjScreenPickerLoading}
-        <div class="cpm-loading">Loading sources...</div>
-      {:else if vjScreenPickerSources.length === 0}
-        <div class="cpm-empty">
-          No capturable sources found. Make sure screen recording permission is enabled for Ghost Arcade.
-        </div>
-      {:else}
-        {@const screens = vjScreenPickerSources.filter(s => s.kind === 'screen')}
-        {@const windows = vjScreenPickerSources.filter(s => s.kind === 'window')}
-
-        <div class="cpm-body">
-          {#if screens.length > 0}
-            <div class="cpm-section-title">Screens</div>
-            <div class="cpm-grid">
-              {#each screens as src (src.id)}
-                <button class="cpm-card" onclick={() => vjPickScreenSource(src)} title={src.name}>
-                  {#if src.thumbnailDataUrl}
-                    <img class="cpm-thumb" src={src.thumbnailDataUrl} alt={src.name} />
-                  {:else}
-                    <div class="cpm-thumb cpm-thumb-empty">No preview</div>
-                  {/if}
-                  <div class="cpm-name">{src.name}</div>
-                </button>
-              {/each}
-            </div>
-          {/if}
-
-          {#if windows.length > 0}
-            <div class="cpm-section-title">Application windows</div>
-            <div class="cpm-grid">
-              {#each windows as src (src.id)}
-                <button class="cpm-card" onclick={() => vjPickScreenSource(src)} title={src.name}>
-                  {#if src.thumbnailDataUrl}
-                    <img class="cpm-thumb" src={src.thumbnailDataUrl} alt={src.name} />
-                  {:else}
-                    <div class="cpm-thumb cpm-thumb-empty">No preview</div>
-                  {/if}
-                  <div class="cpm-name-row">
-                    {#if src.appIconDataUrl}
-                      <img class="cpm-app-icon" src={src.appIconDataUrl} alt="" />
-                    {/if}
-                    <div class="cpm-name">{src.name}</div>
-                  </div>
-                </button>
-              {/each}
-            </div>
-          {/if}
-        </div>
-      {/if}
-    </div>
-  </div>
-{/if}
+<VJScreenPicker
+  {closeVjScreenPicker}
+  {vjPickScreenSource}
+  {vjScreenPickerLoading}
+  {vjScreenPickerOpen}
+  {vjScreenPickerSources}
+/>
 
 <!-- Performer - persists outside VJ panel lifecycle to avoid destroy/recreate on VJ close -->
 {#if performerStarted}
