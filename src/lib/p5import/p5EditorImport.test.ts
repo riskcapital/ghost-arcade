@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
+import { mainProcessSource } from '../testing/mainProcessSource';
 
 /**
  * The main process side of the p5.js Web Editor import
@@ -13,7 +14,7 @@ import { join } from 'node:path';
 const require = createRequire(import.meta.url);
 const electronDir = join(process.cwd(), 'electron');
 const editor = require(join(electronDir, 'p5-editor-import.cjs'));
-const mainSource = readFileSync(join(electronDir, 'main.js'), 'utf8');
+const mainSource = mainProcessSource();
 const preloadSource = readFileSync(join(electronDir, 'preload.cjs'), 'utf8');
 
 function project(id: string, name: string, files: unknown[]) {
