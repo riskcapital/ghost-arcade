@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { mainProcessSource } from '../testing/mainProcessSource';
 
 /**
  * Finding clip files that moved. The renderer may ask which of its own media
@@ -41,7 +42,7 @@ describe('locating media files', () => {
   });
 
   it('is only reachable through the checked handlers', () => {
-    const main = readFileSync(join(electronDir, 'main.js'), 'utf8');
+    const main = mainProcessSource();
     const status = main.slice(main.indexOf("ipcMain.handle('media_files_status'"));
     expect(status.slice(0, 400)).toContain('pathGrants.canRead');
     const find = main.slice(main.indexOf("ipcMain.handle('media_find_in_folder'"));
