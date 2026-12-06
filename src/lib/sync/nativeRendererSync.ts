@@ -137,12 +137,7 @@ import {
   noteLiveCaptureRejected,
   noteLiveCaptureSent,
 } from '$lib/renderer/liveCaptureImportState';
-import {
-  LIVE_CAPTURE_NOTICE_INTERVAL_MS,
-  LiveCaptureNoticeLimiter,
-  liveCaptureImportNotice,
-  type LiveCaptureKind,
-} from '$lib/renderer/liveCaptureImportNotice';
+import { LiveCaptureNoticeLimiter, liveCaptureImportNotice, type LiveCaptureKind } from '$lib/renderer/liveCaptureImportNotice';
 import { rasterizeSvg, svgRasterSignature, type SvgRaster } from '$lib/renderer/svgRaster';
 import { nativeShaderSourceFromJavascript } from '$lib/renderer/nativeJsShaderSource';
 import {
@@ -279,52 +274,7 @@ import {
 } from '$lib/renderer/nativePluginInventory';
 import { parsePLYPointBuffers, pointCloudBuffersFromPLYData } from '$lib/splat/plyLoader';
 import { parseSplatBuffer } from '$lib/splat/splatLoader';
-import {
-  clearNativeRendererDecodePreviewCache,
-  clearNativeRendererRuntimeCaches,
-  detachNativeRendererOutputWindow,
-  getNativeEditorPreviewStatus,
-  getNativeRendererCapabilities,
-  getNativeRendererReadinessReport,
-  getNativeRendererFrameSnapshot,
-  getNativeRendererLayersSnapshot,
-  getNativeRendererStatus,
-  prefetchNativeRendererMedia,
-  releaseNativeRendererLibraryPrerolls,
-  resetNativeRendererStats,
-  setNativeRendererDecodeCpuBackupPolicy,
-  setNativeRendererDecodeSyntheticFallbackPolicy,
-  setNativeRendererDecodePreviewPolicy,
-  setNativeRendererDecodeTargetPolicy,
-  setNativeRendererDecodeUploadPolicy,
-  setNativeRendererDecodeHandoffPolicy,
-  setNativeRendererDecodeEstimateCachePolicy,
-  setNativeRendererAutoPresentPolicy,
-  setNativeRendererCommandDrainPolicy,
-  setNativeRendererMediaDropPolicy,
-  setNativeRendererMediaPrefetchPolicy,
-  setNativeRendererPresentPolicy,
-  setNativeRendererQualityPolicy,
-  setNativeRendererShaderPrecompilePolicy,
-  type NativeQualityPolicy,
-  setNativeRendererTargetFps,
-  setNativeRendererTexturePoolCap,
-  startNativeRenderer,
-  stopNativeRenderer,
-  submitNativeRendererBatch,
-  submitNativeRendererCommands,
-  takeNativeRendererGraphReadbacks,
-  type RendererStatus,
-  type NativeRendererCapabilities,
-  type RendererReadinessReport,
-  type NativeCommandApplySummary,
-  type CommandBatch,
-  type RendererCommand,
-  type PresentPolicyConfig,
-  type BackendKind,
-  type DecodeBackendKind,
-  NATIVE_PIPELINE_CACHE_CAP,
-} from '$lib/api/native-renderer';
+import { clearNativeRendererDecodePreviewCache, clearNativeRendererRuntimeCaches, detachNativeRendererOutputWindow, getNativeEditorPreviewStatus, getNativeRendererCapabilities, getNativeRendererReadinessReport, getNativeRendererFrameSnapshot, getNativeRendererLayersSnapshot, getNativeRendererStatus, prefetchNativeRendererMedia, resetNativeRendererStats, setNativeRendererDecodeCpuBackupPolicy, setNativeRendererDecodeSyntheticFallbackPolicy, setNativeRendererDecodePreviewPolicy, setNativeRendererDecodeTargetPolicy, setNativeRendererDecodeUploadPolicy, setNativeRendererDecodeHandoffPolicy, setNativeRendererDecodeEstimateCachePolicy, setNativeRendererAutoPresentPolicy, setNativeRendererCommandDrainPolicy, setNativeRendererMediaDropPolicy, setNativeRendererMediaPrefetchPolicy, setNativeRendererPresentPolicy, setNativeRendererQualityPolicy, setNativeRendererShaderPrecompilePolicy, type NativeQualityPolicy, setNativeRendererTargetFps, setNativeRendererTexturePoolCap, startNativeRenderer, stopNativeRenderer, submitNativeRendererBatch, submitNativeRendererCommands, takeNativeRendererGraphReadbacks, type RendererStatus, type NativeRendererCapabilities, type RendererReadinessReport, type NativeCommandApplySummary, type CommandBatch, type RendererCommand, type PresentPolicyConfig, type BackendKind, type DecodeBackendKind, NATIVE_PIPELINE_CACHE_CAP } from '$lib/api/native-renderer';
 
 type LayerSnapshot = {
   id: string;
@@ -357,89 +307,11 @@ type LayerSnapshot = {
   domeSig: string;
 };
 
-type NativeLayerSource = {
-  id: string;
-  uri: string;
-  sourceType: string;
-  source: NonNullable<Layer['source']> | null;
-  shouldPrefetch: boolean;
-  shouldPreview: boolean;
-  previewElement?: CanvasImageSource | null;
-  aspect?: number;
-};
-
-type NativeLiveSourceType = 'webcam' | 'capture' | 'syphon' | 'ndi' | 'depth';
-
 type NativeLayerUvState = {
   uvTransform: NativeVec4;
   uvFlags: NativeVec4;
   signature: string;
 };
-
-type SharedTextureInfoCacheEntry = {
-  info: SpoutSharedTextureInfo;
-  updatedAt: number;
-  /** Host-side receive count; see NativeRendererSync.sharedTextureRevision. */
-  revision: number;
-};
-
-type SharedTextureUploadState = {
-  sourceId: string;
-  signature: string;
-  seq: number;
-  previousSignature: string | undefined;
-  previousSeq: number | undefined;
-  submittedAt: number;
-  /** Set for a camera or screen capture, so a rejection can be explained. */
-  liveCapture?: { kind: LiveCaptureKind; adapterLuid: string | null };
-  /** Camera / screen capture session (any platform), for MediaTray's status. */
-  liveSessionId?: string;
-  liveSessionKind?: LiveCaptureKind;
-  /** What was sent, so a rejected source is backed off until it changes. */
-  infoKey: string;
-  handle: string;
-  width: number;
-  height: number;
-};
-
-/** A shared-texture source the core rejected: not re-sent until `until`
- *  (performance.now() ms) unless its texture changes. */
-type SharedTextureRejectBackoff = {
-  until: number;
-  delayMs: number;
-  handle: string;
-  width: number;
-  height: number;
-};
-
-/** First retry of a rejected shared-texture source, doubling to the notice
- *  interval while it keeps failing. */
-const SHARED_TEXTURE_REJECT_RETRY_MIN_MS = 1000;
-/** While backed off, how often to check whether its texture changed. */
-const SHARED_TEXTURE_REJECT_POLL_MS = 1000;
-/** A camera or screen capture the render core runs itself: how often the
- *  editor checks it is still the core's (restart, fallback to the addon). */
-const CORE_CAPTURE_POLL_MS = 500;
-/** Backed-off sources remembered at once; the oldest is dropped first. */
-const SHARED_TEXTURE_REJECT_BACKOFF_MAX = 64;
-
-/**
- * Backoff after a rejection: 1 s, doubling, capped at the notice interval.
- * A different texture (new handle or size) is a fresh start.
- */
-export function nextSharedTextureRejectBackoff(
-  previous: SharedTextureRejectBackoff | undefined,
-  sent: { handle: string; width: number; height: number },
-  nowMs: number,
-  maxMs = LIVE_CAPTURE_NOTICE_INTERVAL_MS,
-): SharedTextureRejectBackoff {
-  const sameTexture = !!previous && previous.handle === sent.handle
-    && previous.width === sent.width && previous.height === sent.height;
-  const delayMs = sameTexture
-    ? Math.min(previous!.delayMs * 2, maxMs)
-    : Math.min(SHARED_TEXTURE_REJECT_RETRY_MIN_MS, maxMs);
-  return { until: nowMs + delayMs, delayMs, handle: sent.handle, width: sent.width, height: sent.height };
-}
 
 /** True while a rejected source should not be re-sent: still inside its
  *  backoff and still the same texture. */
@@ -451,33 +323,6 @@ export function sharedTextureRejectBackoffActive(
   return !!backoff && nowMs < backoff.until && backoff.handle === (current.handle ?? '')
     && backoff.width === current.width && backoff.height === current.height;
 }
-
-type NativeImageDecodeState = {
-  sourceId: string;
-  signature: string;
-  seq: number;
-  previousSignature: string | undefined;
-  previousSeq: number | undefined;
-  submittedAt: number;
-};
-
-type NativeVideoDecodeState = {
-  sourceId: string;
-  signature: string;
-  seq: number;
-  previousSignature: string | undefined;
-  previousSeq: number | undefined;
-  submittedAt: number;
-};
-
-type NativeVideoPlaybackSyncState = {
-  signature: string;
-  timeSeconds: number;
-  clockTimeSeconds: number;
-  playbackRate: number;
-  paused: boolean;
-  seekGeneration: number;
-};
 
 type NativeLayerShapeState = {
   shape: NativeVec4;
@@ -961,40 +806,12 @@ const NATIVE_AUDIO_VISUAL_KINDS: ReadonlySet<string> = new Set([
   'strands', 'cloud-pulse', 'cloud-flock', 'depth-lights',
   'ribbon-field', 'shockwave-rings', 'fluid-ink', 'lightning-arcs', 'spectral-terrain', 'mesh-shatter',
 ]);
-
-const SOURCE_PREVIEW_SIZE = 256;
-const SOURCE_FRAME_SIZE_FALLBACK = 2048;
-const SOURCE_FRAME_SIZE_OVERLOAD = 1536;
-const SOURCE_FRAME_DYNAMIC_CAPTURE_MAX = 2048;
-const STATIC_PREVIEW_RETRY_MS = 1000;
-const VIDEO_PREVIEW_REFRESH_MS = 360;
-const LIVE_SHARED_TEXTURE_REFRESH_MS = 16;
-// Live WebGL performance canvases (SynthVision, THREE.js) — 30fps capture:
-// full rate costs a GPU readback + IPC upload per frame, and 30 stays smooth
-// for projection while leaving headroom for the sim itself.
-const LIVE_CANVAS_REFRESH_MS = 33;
-const NATIVE_VIDEO_PREFETCH_REFRESH_MS = 750;
-const NATIVE_VIDEO_PREFETCH_OVERLOAD_REFRESH_MS = 1200;
-const NATIVE_VIDEO_PREFETCH_WINDOW_FRAMES = 1;
-const NATIVE_VIDEO_PREFETCH_WINDOW_FPS = 30;
-const GPU_PREVIEW_REFRESH_MS = 700;
 const NATIVE_POINT_CLOUD_MAX_POINTS = 500_000;
-// Per-source caches (prefetch marks, frame-ready seqs, aspects, decode sizes)
-// keep a source this long after the last layer stops using it, so a clip
-// that comes straight back, or a group toggled off and on, keeps its warm
-// state. Past that, a returning source starts fresh (preroll, decode).
-const SOURCE_CACHE_GRACE_MS = 30_000;
-const SOURCE_CACHE_PRUNE_INTERVAL_MS = 5_000;
 /** A replaced LUT table is freed once LUT changes pause this long. */
 const LUT_TABLE_PRUNE_DEBOUNCE_MS = 2_000;
 const COMPOSITE_FX_LUT_OWNER = 'composite-fx';
 /** The per-frame loop counts as stalled after this long without a tick. */
 const SHADER_ANIMATION_STALL_MS = 250;
-
-type PreviewFlushBudget = {
-  staticRemaining: number;
-  dynamicRemaining: number;
-};
 
 const GENERATED_LAYER_TEXTURE_KEYS = [
   '_textTexture',
@@ -1014,55 +831,6 @@ const GENERATED_LAYER_TYPES = new Set([
   'lines',
   'splat',
 ]);
-
-function drawableDimensions(element: CanvasImageSource): { width: number; height: number } | null {
-  if (typeof HTMLVideoElement !== 'undefined' && element instanceof HTMLVideoElement) {
-    const width = element.videoWidth || element.clientWidth;
-    const height = element.videoHeight || element.clientHeight;
-    return width > 0 && height > 0 ? { width, height } : null;
-  }
-  if (typeof HTMLImageElement !== 'undefined' && element instanceof HTMLImageElement) {
-    const width = element.naturalWidth || element.width;
-    const height = element.naturalHeight || element.height;
-    return width > 0 && height > 0 ? { width, height } : null;
-  }
-  if (typeof HTMLCanvasElement !== 'undefined' && element instanceof HTMLCanvasElement) {
-    return element.width > 0 && element.height > 0
-      ? { width: element.width, height: element.height }
-      : null;
-  }
-  if (typeof ImageBitmap !== 'undefined' && element instanceof ImageBitmap) {
-    return element.width > 0 && element.height > 0
-      ? { width: element.width, height: element.height }
-      : null;
-  }
-  if (typeof OffscreenCanvas !== 'undefined' && element instanceof OffscreenCanvas) {
-    return element.width > 0 && element.height > 0
-      ? { width: element.width, height: element.height }
-      : null;
-  }
-  return null;
-}
-
-function asDrawableElement(value: unknown): CanvasImageSource | null {
-  if (!value) return null;
-  const candidate = value as CanvasImageSource;
-  return drawableDimensions(candidate) ? candidate : null;
-}
-
-function textureDrawableElement(texture: unknown): CanvasImageSource | null {
-  const tex = texture as any;
-  const candidates = [
-    tex?.image,
-    tex?.source?.data,
-    tex?.canvas,
-  ];
-  for (const candidate of candidates) {
-    const drawable = asDrawableElement(candidate);
-    if (drawable) return drawable;
-  }
-  return null;
-}
 
 function generatedLayerPreview(layer: Layer): { key: string; element: CanvasImageSource; signature: string; sourceType: string } | null {
   const anyLayer = layer as any;
@@ -1365,6 +1133,76 @@ import {
   type NativeVec4,
   sigNum,
 } from './native/shared';
+import {
+  armedLibraryVideoAt,
+  armedLibraryVideoSignatures,
+  buildNativeLiveCaptureBindCommand,
+  buildNativeSharedTextureSourceFrameCommand,
+  cloudScanPath,
+  CORE_CAPTURE_POLL_MS,
+  drawableDimensions,
+  GPU_PREVIEW_REFRESH_MS,
+  isAnimatedGifUri,
+  isDynamicSourceFrameSource,
+  isNativeLocalMediaUri,
+  isNativeSharedTextureSource,
+  isNativeStaticImageDecodeUri,
+  isSharedTextureUri,
+  LIBRARY_ARM_REFRESH_MS,
+  LIVE_CANVAS_REFRESH_MS,
+  LIVE_SHARED_TEXTURE_REFRESH_MS,
+  NATIVE_LIBRARY_TRIGGER_SEEK_GENERATION,
+  NATIVE_VIDEO_PREFETCH_WINDOW_FPS,
+  nativeFileSourceParamUnsupportedReason,
+  type NativeImageDecodeState,
+  nativeIpcProbe,
+  type NativeLayerSource,
+  nativeLayerSourceAspectHint,
+  nativeLibraryArmGeneration,
+  nativeLibraryArmKey,
+  nativeLibraryArmSignature,
+  type NativeLibraryVideoArmRequest,
+  nativeLiveSourceType,
+  nativeReadableFileParamUri,
+  nativeReadableMediaUri,
+  nativeSourceIdentity,
+  type NativeUnsupportedSourceOptions,
+  type NativeVideoDecodeState,
+  type NativeVideoPlaybackSyncState,
+  nextSharedTextureRejectBackoff,
+  noteNativeIpcProbe,
+  PENDING_LIBRARY_ARM_LIMIT,
+  pendingLibraryArmRequest,
+  pendingLibraryVideoArms,
+  type PreviewFlushBudget,
+  readNativeAssetBounded,
+  SHARED_TEXTURE_REJECT_BACKOFF_MAX,
+  SHARED_TEXTURE_REJECT_POLL_MS,
+  type SharedTextureInfoCacheEntry,
+  type SharedTextureRejectBackoff,
+  type SharedTextureUploadState,
+  SOURCE_CACHE_GRACE_MS,
+  SOURCE_CACHE_PRUNE_INTERVAL_MS,
+  SOURCE_FRAME_DYNAMIC_CAPTURE_MAX,
+  SOURCE_FRAME_SIZE_FALLBACK,
+  SOURCE_FRAME_SIZE_OVERLOAD,
+  SOURCE_PREVIEW_SIZE,
+  STATIC_PREVIEW_RETRY_MS,
+  textureDrawableElement,
+  VIDEO_PREVIEW_REFRESH_MS,
+  warnCloudScanOnce,
+} from './native/media';
+
+// Moved to ./native/; re-exported so every importer keeps working.
+export {
+  buildNativeLiveCaptureBindCommand,
+  buildNativeSharedTextureSourceFrameCommand,
+  cloudScanPath,
+  nextSharedTextureRejectBackoff,
+  pendingNativeLibraryVideoArms,
+  releaseNativeLibraryPrerolls,
+} from './native/media';
+export type { NativeIpcProbe } from './native/media';
 const NATIVE_EFFECT_PASS_IDS = new Set<NativeEffectPassId>(
   NATIVE_EFFECT_PASS_MANIFEST.map((entry) => entry.id),
 );
@@ -3998,15 +3836,6 @@ export function nativeUnsupportedEffectTypes(layer: Pick<Layer, 'effects'>): str
   return [...unsupported];
 }
 
-interface NativeUnsupportedSourceOptions {
-  nativeVideoDecodePumpReady?: boolean;
-  /** True when this layer's graph route was permanently disabled by the
-   *  3-failure kill switch — a different situation from the transient
-   *  route-unavailable window during startup warm-up, and one the operator
-   *  must be able to see. */
-  routeDisabledByFailures?: boolean;
-}
-
 const NATIVE_READY_LAYER_TYPES = new Set(['interactive', 'media', 'gpu', 'color', 'lines', 'svg', 'lightpainting', 'text', 'splat', 'model3d', 'screen', 'group', 'mask']);
 
 function nativeUnsupportedGeometryReason(layer: Layer): string | null {
@@ -4867,65 +4696,6 @@ function toSourceType(layer: Layer): string {
   return nativeLayerSource(layer).sourceType;
 }
 
-function gpuNativeSourceType(shaderId: string | undefined | null): string {
-  const id = String(shaderId || 'gpu').trim().toLowerCase();
-  return `gpu:${id || 'gpu'}`;
-}
-
-// Resolved per layer per frame; keyed on the source object and checked
-// against the fields it reads, since runtime code attaches fields to sources.
-type ReadableUriInputs = { src: string; ref: unknown; originalPath: unknown; projectPath: unknown; url: unknown; dataUrl: unknown };
-const readableMediaUriMemo = new WeakMap<object, ReadableUriInputs & { uri: string }>();
-
-function nativeReadableMediaUri(src: NonNullable<Layer['source']>): string {
-  const fallbackSrc = String(src.src ?? '');
-  const ref = (src as any)._assetRef ?? (src as any).assetRef;
-  const inputs: ReadableUriInputs = {
-    src: fallbackSrc, ref,
-    originalPath: ref?.originalPath, projectPath: ref?.projectPath, url: ref?.url, dataUrl: ref?.dataUrl,
-  };
-  const hit = readableMediaUriMemo.get(src);
-  if (hit && hit.src === inputs.src && hit.ref === inputs.ref && hit.originalPath === inputs.originalPath
-    && hit.projectPath === inputs.projectPath && hit.url === inputs.url && hit.dataUrl === inputs.dataUrl) {
-    return hit.uri;
-  }
-  const uri = resolveAssetRefForRuntime(ref, undefined, fallbackSrc) ?? fallbackSrc;
-  readableMediaUriMemo.set(src, { ...inputs, uri });
-  return uri;
-}
-
-function nativeReadableFileParamUri(src: Record<string, any>): string {
-  const fallbackSrc = typeof src.url === 'string' ? src.url : '';
-  const ref = src.assetRef ?? src._assetRef;
-  return resolveAssetRefForRuntime(ref, undefined, fallbackSrc) ?? fallbackSrc;
-}
-
-function isNativeLocalMediaUri(uri: string | undefined | null): boolean {
-  const value = String(uri ?? '').trim();
-  if (!value) return false;
-  if (/^(blob:|data:|https?:)/i.test(value)) return false;
-  if (/^(ghost-asset:\/\/|file:\/\/)/i.test(value)) return true;
-  if (value.startsWith('/')) return true;
-  if (/^[A-Za-z]:[\\/]/.test(value)) return true;
-  return false;
-}
-
-function nativeLiveSourceType(
-  src: NonNullable<Layer['source']>,
-): NativeLiveSourceType | null {
-  const explicit = String((src as any).liveSourceType ?? '').trim().toLowerCase();
-  if (explicit === 'webcam' || explicit === 'capture' || explicit === 'syphon' || explicit === 'ndi' || explicit === 'depth') {
-    return explicit;
-  }
-  if (String(src.src ?? '').trim().toLowerCase().startsWith('live://depth/')) return 'depth';
-  if ((src as any).ndiSource) return 'ndi';
-  if ((src as any).spoutSource || src.type === 'spout' || isSharedTextureUri(src.src)) return 'syphon';
-  const uri = String(src.src ?? '').trim().toLowerCase();
-  if (uri.startsWith('live://webcam/')) return 'webcam';
-  if (uri.startsWith('live://capture/')) return 'capture';
-  return null;
-}
-
 /** A depth camera source (`live://depth/<device>/<view>`): which device and
  *  which picture (depth, body mask or colour). */
 export function depthSourceTarget(src: NonNullable<Layer['source']>): { device: number; view: 'depth' | 'mask' | 'color' } {
@@ -4964,15 +4734,6 @@ function nativeLiveSourceIdentity(src: NonNullable<Layer['source']>): string {
   }
   if (kind === 'syphon') return sharedTextureSenderName(src);
   return '';
-}
-
-/** Animated GIFs ride the native VIDEO pipeline: FFmpeg decodes them like
- *  any other looping clip, which gives full animation everywhere (preview,
- *  output, recording) instead of the static first frame the image path
- *  uploads. Unset playback state defaults to playing + looping, which is
- *  exactly GIF semantics; a single-frame GIF just loops its one frame. */
-function isAnimatedGifUri(uri: string | null | undefined): boolean {
-  return typeof uri === 'string' && /\.gif(\?|#|$)/i.test(uri);
 }
 
 function nativeMediaSourceUnsupportedReason(
@@ -5015,11 +4776,6 @@ function nativeMediaSourceUnsupportedReason(
     return null;
   }
   return `${sourceType || 'source'}:native-ingest-pending`;
-}
-
-function nativeFileSourceParamUnsupportedReason(src: Record<string, any>): string | null {
-  const uri = nativeReadableFileParamUri(src);
-  return isNativeLocalMediaUri(uri) ? null : 'file:native-readable-uri-required';
 }
 
 export function nativeLayerSourceFromMediaSource(
@@ -5127,26 +4883,6 @@ function nativeGraphOutputSource(layer: Layer, kind: NativeGraphRouteKind): Nati
   };
 }
 
-function nativeLayerSourceAspectHint(source: NativeLayerSource): number | undefined {
-  const previewDims = source.previewElement ? drawableDimensions(source.previewElement) : null;
-  if (previewDims) return clampNumber(previewDims.width / previewDims.height, 0.001, 128);
-  const src = source.source as any;
-  const candidates: Array<CanvasImageSource | null | undefined> = [
-    src?.videoElement,
-    src?.synthVisionCanvas,
-    src?.threejsCanvas,
-    src?.texture?.image as CanvasImageSource | undefined,
-  ];
-  for (const candidate of candidates) {
-    const dims = candidate ? drawableDimensions(candidate) : null;
-    if (dims) return clampNumber(dims.width / dims.height, 0.001, 128);
-  }
-  const width = Number(src?.width ?? src?.videoWidth ?? src?.naturalWidth ?? 0);
-  const height = Number(src?.height ?? src?.videoHeight ?? src?.naturalHeight ?? 0);
-  if (width > 0 && height > 0) return clampNumber(width / height, 0.001, 128);
-  return undefined;
-}
-
 function nativeEffectPassOutputSource(layer: Layer, inputSource: NativeLayerSource): NativeLayerSource {
   return {
     id: `effect-pass:${layer.id}`,
@@ -5158,37 +4894,6 @@ function nativeEffectPassOutputSource(layer: Layer, inputSource: NativeLayerSour
     previewElement: inputSource.previewElement ?? null,
     aspect: nativeLayerSourceAspectHint(inputSource),
   };
-}
-
-/**
- * Opt-in measurement of what the frame sync sends to the render core.
- * Set `globalThis.__gaNativeIpcProbe = {}` (dev tools or a test) and read it
- * back: bytes are the JSON length of each command, grouped by command type.
- * Costs nothing while the probe is unset.
- */
-export type NativeIpcProbe = {
-  batches?: number;
-  bytes?: number;
-  types?: Record<string, { count: number; bytes: number }>;
-  graphBuilds?: number;
-  graphBuildMs?: number;
-};
-function nativeIpcProbe(): NativeIpcProbe | null {
-  const probe = (globalThis as { __gaNativeIpcProbe?: NativeIpcProbe }).__gaNativeIpcProbe;
-  return probe && typeof probe === 'object' ? probe : null;
-}
-function noteNativeIpcProbe(commands: RendererCommand[]) {
-  const probe = nativeIpcProbe();
-  if (!probe) return;
-  probe.batches = (probe.batches ?? 0) + 1;
-  probe.types ??= {};
-  for (const command of commands) {
-    const bytes = JSON.stringify(command).length;
-    probe.bytes = (probe.bytes ?? 0) + bytes;
-    const entry = (probe.types[command.type] ??= { count: 0, bytes: 0 });
-    entry.count += 1;
-    entry.bytes += bytes;
-  }
 }
 
 function timedNativePluginGraph(options: Parameters<typeof buildNativePluginGraph>[0]) {
@@ -5296,13 +5001,6 @@ function nativeGraphBufferPrefixesForRoute(route: NativeGraphLayerRoute): string
     prefixes.push(`effect-pass:${nativeGraphBufferSafeId(route.source.id)}`);
   }
   return prefixes;
-}
-
-function nativeSourceIdentity(source: NativeLayerSource | null | undefined): string {
-  if (!source) return 'none';
-  const src = source.source;
-  if (src) return `${source.sourceType}:${src.id}:${src.src}:${src.name}`;
-  return `${source.sourceType}:${source.id}:${source.uri}`;
 }
 
 const handFxTracking = { ownsBody: false, ownsFace: false, bodyNeededAt: 0, faceNeededAt: 0 };
@@ -5534,42 +5232,6 @@ const AUDIO_REACTIVE_ROUTE_KINDS = new Set<string>([
   'ribbon-field', 'shockwave-rings', 'fluid-ink', 'lightning-arcs', 'spectral-terrain', 'mesh-shatter',
 ]);
 
-/** A cloud instrument's scan as an absolute local path, from the picked file
- *  (or an already plain path); null when there is none the core can read. */
-const warnedCloudScans = new Set<string>();
-function warnCloudScanOnce(layerId: string, value: unknown): void {
-  const key = `${layerId}|${JSON.stringify(value)}`;
-  if (warnedCloudScans.has(key) || warnedCloudScans.size > 64) return;
-  warnedCloudScans.add(key);
-  console.warn('[NativeRendererSync] cloud scan has no readable path; the default scan draws instead', layerId, value);
-}
-
-export function cloudScanPath(value: unknown): string | null {
-  let uri: string | null = null;
-  if (typeof value === 'string') uri = value;
-  else if (value && typeof value === 'object' && (value as any).type === 'file') {
-    // A picked file's own absolute path first: in the app the runtime URL is
-    // ghost-asset://, which the core cannot read.
-    const original = (value as any).assetRef?.originalPath;
-    uri = typeof original === 'string' && original ? original : nativeReadableFileParamUri(value as Record<string, any>);
-  }
-  if (!uri) return null;
-  let path = uri.trim();
-  if (/^ghost-asset:\/\/localhost\//i.test(path)) path = `file://${path.slice('ghost-asset://localhost'.length)}`;
-  if (/^file:\/\//i.test(path)) {
-    try {
-      const url = new URL(path);
-      path = decodeURIComponent(url.pathname);
-      // file:///C:/x -> C:/x
-      if (/^\/[A-Za-z]:\//.test(path)) path = path.slice(1);
-    } catch {
-      return null;
-    }
-  }
-  if (path.startsWith('/') || /^[A-Za-z]:[\\/]/.test(path)) return path;
-  return null;
-}
-
 /**
  * Input source for a webcam.
  *
@@ -5717,12 +5379,6 @@ function nativeLayerNeedsContinuousSync(layer: Layer): boolean {
   return GENERATED_LAYER_TYPES.has(String(layer.type));
 }
 
-function isSharedTextureUri(uri: string | undefined | null): boolean {
-  if (!uri) return false;
-  const u = String(uri).trim().toLowerCase();
-  return u.startsWith('sharedtex:') || u.startsWith('sharedtex://');
-}
-
 function sharedTextureSenderName(src: NonNullable<Layer['source']>): string {
   if (nativeLiveSourceType(src) !== 'syphon') return '';
   const spoutSource = (src as any).spoutSource;
@@ -5737,33 +5393,6 @@ function sharedTextureSenderName(src: NonNullable<Layer['source']>): string {
   return '';
 }
 
-function isNativeSharedTextureSource(
-  src: NonNullable<Layer['source']>,
-  sourceType: string,
-): boolean {
-  if (nativeLiveSourceType(src)) return true;
-  return (
-    src.type === 'spout' ||
-    sourceType === 'spout' ||
-    sourceType === 'syphon' ||
-    isSharedTextureUri(src.src)
-  );
-}
-
-/** Feed a layer source from a capture the render core runs itself. */
-export function buildNativeLiveCaptureBindCommand(args: {
-  sourceId: string;
-  sessionId: string;
-  seq: number;
-}): RendererCommand {
-  return {
-    type: 'bind_live_capture_source',
-    source_id: args.sourceId,
-    session_id: args.sessionId,
-    seq: args.seq,
-  };
-}
-
 /** Feed a layer source from a depth camera the render core runs. */
 export function buildNativeDepthBindCommand(args: {
   sourceId: string;
@@ -5772,61 +5401,6 @@ export function buildNativeDepthBindCommand(args: {
   seq: number;
 }): RendererCommand {
   return { type: 'bind_depth_source', source_id: args.sourceId, device: args.device, view: args.view, seq: args.seq };
-}
-
-export function buildNativeSharedTextureSourceFrameCommand(args: {
-  sourceId: string;
-  width: number;
-  height: number;
-  info: SpoutSharedTextureInfo & { handle: string };
-  senderName?: string;
-  seq: number;
-  /** Camera / screen capture: names the texture behind the handle (session
-   *  and the addon's own handle), so the core opens it once per session. */
-  cacheKey?: string;
-}): RendererCommand {
-  return {
-    type: 'upload_source_gpu_shared_texture',
-    source_id: args.sourceId,
-    width: args.width,
-    height: args.height,
-    shared_handle: args.info.handle,
-    platform: args.info.platform,
-    format: args.info.format ?? undefined,
-    handle_encoding: args.info.handleEncoding ?? 'base64',
-    handle_byte_length: args.info.handleByteLength,
-    frame: args.info.frame ?? undefined,
-    sender_name: (args.info.senderName ?? args.senderName) || undefined,
-    seq: args.seq,
-    ...(args.cacheKey ? { shared_texture_cache_key: args.cacheKey } : {}),
-  };
-}
-
-function isDynamicSourceFrameSource(
-  src: NonNullable<Layer['source']>,
-  sourceType: string,
-): boolean {
-  return sourceType === 'video' || isNativeSharedTextureSource(src, sourceType);
-}
-
-function isNativeStaticImageDecodeUri(uri: string | undefined | null): boolean {
-  const value = String(uri ?? '').trim();
-  if (!value) return false;
-  const lower = value.toLowerCase();
-  if (
-    lower.startsWith('http://') ||
-    lower.startsWith('https://') ||
-    lower.startsWith('blob:') ||
-    lower.startsWith('data:')
-  ) {
-    return false;
-  }
-  return (
-    lower.startsWith('ghost-asset://') ||
-    lower.startsWith('file://') ||
-    value.startsWith('/') ||
-    /^[A-Za-z]:[\\/]/.test(value)
-  );
 }
 
 // The Canvas-owned live sync instance, registered on start() so UI surfaces
@@ -5864,77 +5438,6 @@ export function nativeLayerRenderQuality(layer: Pick<Layer, 'renderQuality'>): n
 
 export function getActiveNativeRendererSync(): NativeRendererSync | null {
   return activeNativeRendererSync;
-}
-
-type NativeLibraryVideoArmRequest = {
-  id: string;
-  src: string;
-  /** Asset registry ref — REQUIRED to resolve a core-readable uri for
-   *  imported media whose `src` is a browser blob: URL. */
-  assetRef?: unknown;
-  videoElement?: HTMLVideoElement | null;
-  seekGeneration?: number;
-  playbackRate?: number;
-  playbackMode?: 'loop' | 'once' | 'bounce';
-  durationSeconds?: number;
-  videoWidth?: number;
-  videoHeight?: number;
-  trimStart?: number;
-  trimEnd?: number;
-};
-
-/** Arms replayed when a core starts, newest last. Every hovered tray item
- *  used to stay here for the whole session and was re-prerolled on each
- *  core restart. */
-const pendingLibraryVideoArms = new Map<string, NativeLibraryVideoArmRequest>();
-/** The core keeps at most 16 library sessions warm (NATIVE_LIBRARY_SESSION_CAP),
- *  so replaying older requests would only have them evicted again. */
-const PENDING_LIBRARY_ARM_LIMIT = 16;
-const armedLibraryVideoAt = new Map<string, number>();
-const armedLibraryVideoSignatures = new Map<string, string>();
-const LIBRARY_ARM_REFRESH_MS = 20_000;
-const NATIVE_LIBRARY_TRIGGER_SEEK_GENERATION = 1;
-
-/** The request as kept for replay: plain fields only, so it does not hold
- *  the clip's video element alive. Metadata the element already has is
- *  copied, so a replayed arm gets the same decode size as the first one. */
-function pendingLibraryArmRequest(item: NativeLibraryVideoArmRequest): NativeLibraryVideoArmRequest {
-  const { videoElement, ...rest } = item;
-  const duration = Number(item.durationSeconds ?? videoElement?.duration);
-  const width = Number(videoElement?.videoWidth) || Number(item.videoWidth ?? 0);
-  const height = Number(videoElement?.videoHeight) || Number(item.videoHeight ?? 0);
-  return {
-    ...rest,
-    durationSeconds: Number.isFinite(duration) && duration > 0 ? duration : undefined,
-    videoWidth: width > 0 ? width : undefined,
-    videoHeight: height > 0 ? height : undefined,
-  };
-}
-
-function nativeLibraryArmGeneration(item: NativeLibraryVideoArmRequest): number {
-  const generation = Number(item.seekGeneration ?? NATIVE_LIBRARY_TRIGGER_SEEK_GENERATION);
-  return Number.isFinite(generation) ? Math.max(0, Math.floor(generation)) : 1;
-}
-
-function nativeLibraryArmKey(item: NativeLibraryVideoArmRequest): string {
-  return `${item.id}\u0000${nativeLibraryArmGeneration(item)}`;
-}
-
-function nativeLibraryArmSignature(item: NativeLibraryVideoArmRequest): string {
-  const trimStart = Math.max(0, Math.min(1, Number(item.trimStart ?? 0)));
-  const trimEnd = Math.max(trimStart, Math.min(1, Number(item.trimEnd ?? 1)));
-  const duration = Number(item.durationSeconds ?? item.videoElement?.duration);
-  return JSON.stringify([
-    item.src,
-    Number(item.playbackRate ?? 1) || 1,
-    item.playbackMode ?? 'loop',
-    Number.isFinite(duration) && duration > 0 ? duration : null,
-    item.videoWidth ?? null,
-    item.videoHeight ?? null,
-    trimStart,
-    trimEnd,
-    nativeLibraryArmGeneration(item),
-  ]);
 }
 
 function prefetchArmedLibraryVideo(
@@ -6004,24 +5507,6 @@ function flushPendingLibraryVideoArms(sync: NativeRendererSync): void {
   for (const item of pendingLibraryVideoArms.values()) {
     prefetchArmedLibraryVideo(sync, item, true);
   }
-}
-
-/** The arm requests a core start would replay (for tests). */
-export function pendingNativeLibraryVideoArms(): NativeLibraryVideoArmRequest[] {
-  return [...pendingLibraryVideoArms.values()];
-}
-
-/**
- * File > New and opening a project: forget the media tray's arm requests (a
- * core start would replay them) and have the core release its pre-rolled
- * library videos that no layer is using (up to 16, ~100 MB of decoded
- * frames). Hovering a tray item arms it again.
- */
-export function releaseNativeLibraryPrerolls(): void {
-  pendingLibraryVideoArms.clear();
-  armedLibraryVideoAt.clear();
-  armedLibraryVideoSignatures.clear();
-  void releaseNativeRendererLibraryPrerolls().catch(() => { /* no core running */ });
 }
 
 /**
@@ -13579,29 +13064,4 @@ export function getProjectOutputSize() {
     width: p.width || 1920,
     height: p.height || 1080,
   };
-}
-
-// Read incrementally so a missing/incorrect Content-Length cannot bypass admission.
-async function readNativeAssetBounded(response: Response, cap: number): Promise<ArrayBuffer> {
-  if (!response.body) {
-    const buffer = await response.arrayBuffer();
-    if (buffer.byteLength > cap) throw new Error('Native asset exceeds load budget');
-    return buffer;
-  }
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let bytes = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      bytes += value.byteLength;
-      if (bytes > cap) { await reader.cancel(); throw new Error('Native asset exceeds load budget'); }
-      chunks.push(value);
-    }
-  } finally { reader.releaseLock(); }
-  const result = new Uint8Array(bytes);
-  let offset = 0;
-  for (const chunk of chunks) { result.set(chunk, offset); offset += chunk.byteLength; }
-  return result.buffer;
 }
