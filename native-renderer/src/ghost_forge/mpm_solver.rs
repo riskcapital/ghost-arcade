@@ -119,7 +119,7 @@ impl MpmMaterial {
             hardening: 0.0,
             friction: 0.5,
             appearance: Appearance::Liquid { albedo: [1.0, 1.0, 1.0], roughness: 0.04, metallic: 0.0, absorption: [900.0, 650.0, 260.0], subsurface: 0.0 },
-            radius: 1.7,
+            radius: 2.2,
             glow: 0.0,
         }
     }
@@ -1517,6 +1517,20 @@ fn liquid_z(h: vec2f, zref_in: f32) -> vec2f {
     return vec2f(sum / max(wsum, 1e-6), wsum);
 }
 
+// Bilinear read of the quarter-size thickness at half-size texel coords:
+// nearest reads cut droplet edges into 4-px blocks.
+fn liquid_thick(h: vec2f) -> f32 {
+    let ts = vec2i(textureDimensions(fluid_thick));
+    let g = h * vec2f(ts) / vec2f(textureDimensions(fluid_depth)) - 0.5;
+    let b = vec2i(floor(g));
+    let f = g - floor(g);
+    let t00 = textureLoad(fluid_thick, clamp(b, vec2i(0), ts - 1), 0).r;
+    let t10 = textureLoad(fluid_thick, clamp(b + vec2i(1, 0), vec2i(0), ts - 1), 0).r;
+    let t01 = textureLoad(fluid_thick, clamp(b + vec2i(0, 1), vec2i(0), ts - 1), 0).r;
+    let t11 = textureLoad(fluid_thick, clamp(b + vec2i(1, 1), vec2i(0), ts - 1), 0).r;
+    return mix(mix(t00, t10, f.x), mix(t01, t11, f.x), f.y);
+}
+
 struct LOut {
     @builtin(frag_depth) depth: f32,
     @location(0) color: vec4f,
@@ -1547,10 +1561,9 @@ fn fs_liquid(in: FullOut) -> LOut {
     if (zc.y < 0.5) { discard; }
     let z = zc.x;
     let c = clamp(vec2i(h), vec2i(0), size - 1);
-    let ct = vec2i(h * vec2f(textureDimensions(fluid_thick)) / vec2f(size));
-    let thick0 = textureLoad(fluid_thick, ct, 0).r;
+    let thick0 = liquid_thick(h);
     // Lone droplets (a particle or two deep) are spray, not surface.
-    if (thick0 < md.params.x * select(1.05, 1.2, md.params.w > 0.0)) { discard; }
+    if (thick0 < md.params.x * 1.2) { discard; }
     let p = view_pos(h, z);
     // Normal from the smaller of the two one-sided differences, one half
     // texel out, on the bilinear (smoothed) skin.
@@ -1601,7 +1614,7 @@ fn fs_liquid(in: FullOut) -> LOut {
         color += f * d * vis * n_l * radiance;
         // Light through the body (jelly): forward scattering toward the eye.
         if (md.look2.w > 0.0) {
-            let thick = textureLoad(fluid_thick, ct, 0).r;
+            let thick = thick0;
             let through = exp(-md.absorb.rgb * thick * 0.5);
             color += through * radiance * md.look2.w * pow(max(dot(-l, v), 0.0), 3.0) * 0.08;
             color += through * radiance * md.look2.w * max(dot(n, l) * 0.5 + 0.5, 0.0) * 0.015;
@@ -1614,13 +1627,13 @@ fn fs_liquid(in: FullOut) -> LOut {
     if (md.params.w > 0.0) {
         // Molten: the bulk glows through a thin, cooler skin, brightest
         // where the stream is thick and seen face-on.
-        let thick = textureLoad(fluid_thick, ct, 0).r;
+        let thick = thick0;
         let heat = md.params.w * clamp(thick * 18.0, 0.0, 1.0) * (0.35 + 0.65 * n_v);
         color += vec3f(1.0, 0.42, 0.1) * heat * (1.0 - 0.5 * dot(fe, vec3f(0.333))) * 2.0;
     }
     if (md.absorb.w > 0.5 && metal < 0.5) {
         // Refract the lit frame behind through the body, absorbed by its thickness.
-        let thick = textureLoad(fluid_thick, ct, 0).r;
+        let thick = thick0;
         let offset = n_view.xy * vec2f(1.0, -1.0) * min(thick, 0.3) * 120.0;
         let q = clamp(vec2i(in.pos.xy + offset), vec2i(0), vec2i(textureDimensions(scene_tex)) - 1);
         let behind = textureLoad(scene_tex, q, 0).rgb;

@@ -197,7 +197,7 @@ fn stills() -> Vec<MatterStill> {
     let pour_domain = MpmDomain { origin: [-1.0, 0.0, -1.0], dx: 0.0125, dims: [160, 192, 160], substeps: 2, gravity: 9.8, time_scale: 0.2 };
     vec![
         MatterStill {
-            name: "v3-01-dispersive-gyroid-glass",
+            name: "v4-01-dispersive-gyroid-glass",
             camera: camera([0.5, 1.05, 3.1], [0.0, 0.8, 0.0], 50.0, 2.8),
             lights: glass_lights(),
             fog: fog(0.025, [0.9, 0.9, 1.0]),
@@ -210,7 +210,7 @@ fn stills() -> Vec<MatterStill> {
             time: 0.0,
         },
         MatterStill {
-            name: "v3-02-glass-mid-morph",
+            name: "v4-02-glass-mid-morph",
             camera: camera([0.4, 1.15, 3.2], [0.0, 0.95, 0.0], 50.0, 2.8),
             lights: glass_lights(),
             fog: fog(0.02, [0.9, 0.9, 1.0]),
@@ -226,7 +226,7 @@ fn stills() -> Vec<MatterStill> {
             time: 1.6,
         },
         MatterStill {
-            name: "v3-03-molten-gold-pour",
+            name: "v4-03-molten-gold-pour",
             camera: camera([2.0, 0.85, 3.3], [0.0, 0.55, 0.0], 40.0, 3.8),
             lights: vec![
                 spot([-2.2, 5.2, -3.6], [0.0, 0.8, 0.0], [1.0, 0.72, 0.42], 3800.0, 0.22, 1.4),
@@ -255,7 +255,7 @@ fn stills() -> Vec<MatterStill> {
             time: 1.0,
         },
         MatterStill {
-            name: "v3-04-viscous-ink",
+            name: "v4-04-viscous-ink",
             camera: camera([1.6, 1.1, 3.2], [0.0, 0.7, 0.0], 45.0, 4.0),
             lights: vec![
                 spot([-2.0, 4.6, 1.8], [0.0, 0.7, 0.0], [1.0, 0.97, 0.94], 2600.0, 0.22, 1.3),
@@ -294,7 +294,7 @@ fn stills() -> Vec<MatterStill> {
             time: 0.0,
         },
         MatterStill {
-            name: "v3-05-gold-over-glass",
+            name: "v4-05-gold-over-glass",
             camera: camera([0.4, 1.15, 3.2], [0.0, 0.95, 0.0], 50.0, 2.8),
             lights: {
                 let mut l = glass_lights();
