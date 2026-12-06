@@ -13,6 +13,8 @@
  * itself thickens the pour.
  */
 import type { ParamControl } from '$lib/renderer/gpuShaderTypes';
+import { deriveDefaults } from '$lib/renderer/gpuShaderTypes';
+import type { GPULayerContent } from '$lib/types';
 
 export type ForgeMatterPreset = 'gyroid-glass' | 'morph-glass' | 'gold-pour' | 'viscous-ink' | 'gold-over-glass';
 
@@ -143,6 +145,17 @@ const STAGES: Record<ForgeMatterPreset, Stage> = {
 
 export function isForgeMatterPreset(value: unknown): value is ForgeMatterPreset {
   return typeof value === 'string' && value in STAGES;
+}
+
+/**
+ * A VJ Forge world clip (`ghworld`) whose world id names a Glass & Liquid
+ * preset (`gold-pour`, or `forge-matter:gold-pour`) plays as that GPU layer;
+ * any other world has no producer yet and gets null.
+ */
+export function forgeWorldGpuContent(worldId: string | null | undefined): GPULayerContent | null {
+  const id = String(worldId ?? '').trim().replace(/^forge-matter:/, '');
+  if (!isForgeMatterPreset(id)) return null;
+  return { shaderId: 'forge-matter', params: { ...deriveDefaults(forgeMatterParamSchema), preset: id } } as GPULayerContent;
 }
 
 const num = (value: unknown, fallback: number, min: number, max: number) => {
