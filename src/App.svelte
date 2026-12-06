@@ -81,7 +81,7 @@
   import ProjectPackageModal from './lib/components/ProjectPackageModal.svelte';
   import { workspace } from './lib/stores/workspace';
   import PresetTray from './lib/components/PresetTray.svelte';
-  import BottomDock from './lib/components/BottomDock.svelte';
+  import { trayShortcut } from './lib/workspaces/trayShortcuts';
   import { timelineRowTray } from './lib/components/show/timeline/rowSelect';
   import DeckEditor from './lib/components/presenter/DeckEditor.svelte';
   import DeckPresentMode from './lib/components/presenter/DeckPresentMode.svelte';
@@ -1527,10 +1527,25 @@
 
   // VJ Preset name for saving from mapping mode
   let vjPresetName = '';
-  // PresetTray bottom drawer open flag, controlled by BottomDock's
-  // "Presets" pill. Bound to PresetTray so the existing toggle button
-  // inside it stays in sync.
+  // PresetTray bottom drawer open flag, controlled by the status bar's
+  // "Presets" pill and ⌘P. Bound to PresetTray so the existing toggle
+  // button inside it stays in sync.
   let presetTrayOpen = false;
+  // ⌘P / ⌘B / ⌘K open the Presets, Sequencer and Keyframes trays (the old
+  // bottom dock's shortcuts; it listened only while it was mounted).
+  function onTrayShortcut(e: KeyboardEvent) {
+    if (vjNativeUnderlayActive || $vjStageEdit) return;
+    const tray = trayShortcut(e);
+    if (!tray) return;
+    e.preventDefault();
+    if (tray === 'presets') presetTrayOpen = !presetTrayOpen;
+    else if (tray === 'sequencer') layerSequencer.toggleOpen();
+    else keyframeTimeline.toggleOpen();
+  }
+  onMount(() => {
+    window.addEventListener('keydown', onTrayShortcut);
+    return () => window.removeEventListener('keydown', onTrayShortcut);
+  });
   // VJ MAP sub-mode: surface the mapping-preset tray above the VJ overlay
   // so presets can be dragged into the deck. Auto-open on entry; the
   // user's pill toggle still works to tuck it away.
@@ -9360,14 +9375,6 @@
     <!-- Link to existing surface (Geometry panel, a preset's menu) -->
     <SurfaceLinkModal />
 
-    <!-- Bottom dock pills (Presets / Sequencer / Keyframes) — coral-active. -->
-    {#if !vjNativeUnderlayActive && !$vjStageEdit}
-      <BottomDock
-        presetsOpen={presetTrayOpen}
-        onTogglePresets={() => presetTrayOpen = !presetTrayOpen}
-      />
-    {/if}
-
     <!-- Perform workspace: the VJ panel (full screen overlay) -->
     <PerformWorkspace
       onFileAction={(action) => {
@@ -11658,8 +11665,7 @@
 
   /* Main Content */
   .main-content.vj-native-hidden,
-  .toolbar.vj-native-hidden,
-  :global(.bottom-dock.vj-native-hidden) {
+  .toolbar.vj-native-hidden {
     /* visibility (not display): layout must survive so the native sync and
        geometry publishing keep running while VJ mode owns the screen. */
     visibility: hidden;
@@ -11979,10 +11985,13 @@
     border-color: var(--ga-line-3);
   }
 
-  /* Hide the floating BottomDock since the pills now live inline in
-     the status bar. The dock component itself still mounts so the
-     keyboard shortcuts it registers (⌘P / ⌘B / ⌘K) keep working. */
-  :global(.bottom-dock) { display: none !important; }
+  /* The trays' own legacy toggle buttons stay hidden: the status bar and
+     the Timeline's Automation lanes open them (this rule moved here from
+     the removed bottom dock). */
+  :global(.tray-toggle),
+  :global(.seq-toggle),
+  :global(.kf-toggle),
+  :global(.show-toggle) { display: none !important; }
 
   /* Float-up trays used to anchor at bottom:0 and cover the status bar
      with no way out. Push them up 30px so the status pills stay

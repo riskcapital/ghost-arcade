@@ -716,14 +716,6 @@ html[data-theme] .vj-header .minimize-btn.output-send-btn.active {
 }
 
 /* ============================================================
-   BOTTOM DOCK — pills already token-aware
-   ============================================================ */
-.bottom-dock {
-  background: var(--ga-bar, rgba(14, 16, 20, 0.92)) !important;
-  border-color: var(--ga-line-2, rgba(255, 255, 255, 0.12)) !important;
-}
-
-/* ============================================================
    STUDIO SYSTEM BASE - shared surfaces, controls, and dialogs
    ============================================================ */
 .app,
@@ -1883,32 +1875,6 @@ html[data-theme="arcade"] .slice-icon-btn.danger:hover {
   background: rgba(255, 59, 48, 0.10) !important;
 }
 
-html[data-theme="arcade"] .bottom-dock {
-  background: var(--ga-faceplate-bg) !important;
-  border-color: var(--ga-line-2, rgba(245, 236, 222, 0.13)) !important;
-  box-shadow:
-    inset 0 1px 0 var(--ga-metal-hi, rgba(255, 255, 255, 0.16)),
-    0 -10px 28px rgba(0, 0, 0, 0.58) !important;
-}
-
-html[data-theme="arcade"] .bottom-dock .pill {
-  background: var(--ga-hardware-bg) !important;
-  border-color: var(--ga-line-2, rgba(245, 236, 222, 0.13)) !important;
-  border-radius: var(--ga-r-hard, 3px) !important;
-  color: var(--ga-ink-1, #998f81) !important;
-  font-family: var(--ga-font-display, 'Geist', system-ui, sans-serif) !important;
-  box-shadow: var(--ga-hardware-shadow) !important;
-}
-
-html[data-theme="arcade"] .bottom-dock .pill.on {
-  background: linear-gradient(180deg, #f4f9fd, #a9c3d8) !important;
-  border-color: var(--ga-coral, #ff6f5e) !important;
-  color: var(--ga-blue-mute-800) !important;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.38),
-    0 0 14px var(--ga-coral-glow, rgba(255, 111, 94, 0.50)) !important;
-}
-
 html[data-theme="arcade"] :is(
   .add-layer-menu,
   .layer-ctx-menu,
@@ -2300,10 +2266,10 @@ html .toolbar :is(.stage-edit-icon, .sim-launch-icon) {
   color: var(--ga-icon, #5278ff) !important;
 }
 
-/* Bottom dock (Grid / Presets / Sequencer / Keyframes) keeps the green.
-   These are the always-visible workspace toggles, so the accent here is
+/* The status bar's pills (Snap / Grid / Presets / Looks) keep the accent.
+   These are the always-visible tray toggles, so the accent here is
    doing real work — it separates them from the toolbar's white chrome. */
-html :is(.statusbar, .status-bar, .bottom-dock) :is(button, .status-pill) svg {
+html :is(.statusbar, .status-bar) :is(button, .status-pill) svg {
   color: var(--ga-icon, #5278ff) !important;
 }
 
