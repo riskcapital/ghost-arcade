@@ -128,33 +128,6 @@
   }
 
   /* ===== Dual decks (crossfader on) ===== */
-  /* When the crossfader is enabled the grid splits into two complete decks
-     with a vertical fader strip between. Each deck is a full clip launcher
-     UI bound to its own bank state. */
-  .dual-decks {
-    display: flex;
-    align-items: stretch;
-    gap: 8px;
-    flex: 1;
-    min-height: 0;
-  }
-  .deck-wrapper {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13));
-    border-radius: var(--ga-r-soft, 8px);
-    background: var(--ga-void, #0a0908);
-    padding: 8px;
-    transition: border-color 0.18s, box-shadow 0.18s;
-  }
-  .deck-wrapper.deck-a { border-top: 2px solid color-mix(in srgb, var(--ga-blue-200) 55%, transparent); }
-  .deck-wrapper.deck-b { border-top: 2px solid rgba(255, 133, 119, 0.55); }
-  .deck-wrapper.focused {
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
-    border-color: var(--ga-line-3, rgba(245, 236, 222, 0.24));
-  }
   /* Eyebrow, in the deck's own colour. */
   .deck-label {
     font-size: var(--ga-text-eyebrow, 10px);
@@ -192,274 +165,23 @@
   }
   /* The header fills the wrapper's top padding so rows scrolling up
      cannot show above it. */
-  .deck-wrapper .column-headers {
+  :global(.deck-wrapper) .column-headers {
     top: -8px;
     margin-top: -8px;
     padding-top: 8px;
   }
-  .deck-wrapper.deck-a .deck-label { color: var(--ga-blue-200); }
-  .deck-wrapper.deck-b .deck-label { color: #FF8577; }
-
-  /* Vertical crossfader strip between the two decks */
-  .crossfader-strip {
-    flex: 0 0 88px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 8px;
-    padding: 12px 8px;
-    background: var(--ga-bar, #100f0d);
-    border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13));
-    border-radius: var(--ga-r-soft, 8px);
-  }
-  .xfade-mod-row {
-    width: 100%;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 3px;
-    margin-bottom: 1px;
-  }
-  /* Faceplate legends on the fader strip. */
-  .xfade-mod-label {
-    font-size: var(--ga-text-micro, 9px);
-    font-weight: 700;
-    letter-spacing: var(--ga-eyebrow-tracking, 0.08em);
-    text-transform: uppercase;
-    color: var(--ga-ink-2, #89857e);
-    line-height: 1;
-  }
-  .crossfader-strip .mod-source-chip.xfade-mod-chip {
-    width: 58px;
-    max-width: 58px;
-    height: 20px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    padding: 0 6px;
-    font-size: 10px;
-    line-height: 1;
-    text-align: center;
-  }
-  .crossfader-strip .mod-source-chip.xfade-mod-chip.active {
-    border-color: color-mix(in srgb, var(--ga-blue-200) 85%, transparent);
-    color: var(--ga-blue-100);
-    background: color-mix(in srgb, var(--ga-blue-200) 10%, transparent);
-  }
-  .crossfader-strip .mod-source-chip.xfade-mod-chip.auto {
-    border-color: color-mix(in srgb, var(--ga-blue-300) 90%, transparent);
-    color: #9af7ff;
-    background: var(--ga-blue-a08);
-  }
-  .cut-btn {
-    width: 44px;
-    height: var(--ga-control-h-sm, 22px);
-    border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13));
-    background: var(--ga-card, #16140f);
-    color: var(--ga-ink-1, #ada9a2);
-    border-radius: var(--ga-r-hard, 5px);
-    font-size: var(--ga-text-control, 12px);
-    line-height: 1;
-    cursor: pointer;
-    transition: background 0.12s, border-color 0.12s, color 0.12s;
-  }
-  .cut-btn:hover { border-color: var(--ga-line-3, rgba(245, 236, 222, 0.24)); color: var(--ga-ink-0, #f2ede4); }
-  .cut-btn.cut-a.active { background: var(--ga-blue-200); color: #000; border-color: var(--ga-blue-200); }
-  .cut-btn.cut-b.active { background: #FF8577; color: #000; border-color: #FF8577; }
-
-  .xfade-vertical-track {
-    flex: 1;
-    min-height: 140px;
-    display: flex;
-    align-items: stretch;
-    justify-content: center;
-    width: 44px;
-    position: relative;
-  }
-  /* Vertical range input. Two things were breaking it:
-       1. The global skin (App.svelte + studio-skin.css) restyles every
-          range input into a HORIZONTAL custom slider unless the element is
-          on the crossfader exemption list — this class is now exempt there.
-       2. The old `appearance: slider-vertical` keyword is removed in current
-          Chromium (Electron 33 / Chromium 130) and collapses the control to
-          an unusable horizontal sliver. We use the standards-track
-          `writing-mode: vertical-lr` + `direction: rtl` and a custom
-          `::-webkit-slider-thumb` (same recipe as SynthVision's .sv-xf-range).
-     value=0 (full Deck A) sits at the TOP, value=1 (full Deck B) at the
-     BOTTOM — matching the Cut A / Cut B buttons above and below the fader. */
-  .xfade-vertical-input {
-    position: absolute;
-    inset: 0;
-    z-index: 2;
-    writing-mode: vertical-lr;
-    direction: rtl;
-    -webkit-appearance: none;
-    appearance: none;
-    width: 44px;
-    height: 100%;
-    min-height: 140px;
-    margin: 0;
-    padding: 0;
-    background: transparent;
-    opacity: 0;
-    accent-color: var(--ga-selection-line, #5278ff);
-    cursor: pointer;
-  }
-  .xfade-vertical-rail {
-    position: absolute;
-    top: 9px;
-    bottom: 9px;
-    left: 50%;
-    width: 6px;
-    transform: translateX(-50%);
-    background: linear-gradient(to bottom, var(--ga-blue-200), #9f75ad 50%, #FF8577);
-    border-radius: 999px;
-    box-shadow:
-      inset 0 0 0 1px rgba(255, 255, 255, 0.08),
-      0 0 12px color-mix(in srgb, var(--ga-blue-200) 18%, transparent),
-      0 0 18px rgba(255, 133, 119, 0.12);
-    pointer-events: none;
-  }
-  .xfade-vertical-knob {
-    position: absolute;
-    left: 50%;
-    z-index: 1;
-    width: 34px;
-    height: 18px;
-    transform: translate(-50%, -50%);
-    background:
-      linear-gradient(90deg, rgba(255, 255, 255, 0.2), transparent 24%, transparent 76%, rgba(0, 0, 0, 0.22)),
-      linear-gradient(180deg, #f7f8fb 0%, #d8dde8 48%, #8f98ab 52%, #f4f6fb 100%);
-    border-radius: 5px;
-    border: 1px solid rgba(4, 6, 12, 0.9);
-    box-shadow:
-      0 3px 8px rgba(0, 0, 0, 0.55),
-      0 0 12px rgba(255, 255, 255, 0.22),
-      inset 0 1px 0 rgba(255, 255, 255, 0.85),
-      inset 0 -1px 1px rgba(0, 0, 0, 0.28);
-    pointer-events: none;
-  }
-  .xfade-vertical-input:active ~ .xfade-vertical-knob {
-    box-shadow:
-      0 5px 12px rgba(0, 0, 0, 0.65),
-      0 0 16px rgba(255, 255, 255, 0.32),
-      inset 0 1px 0 rgba(255, 255, 255, 0.9),
-      inset 0 -1px 1px rgba(0, 0, 0, 0.32);
-  }
-  .xfade-vertical-input:focus-visible ~ .xfade-vertical-knob {
-    outline: 2px solid color-mix(in srgb, var(--ga-blue-200) 80%, transparent);
-    outline-offset: 3px;
-  }
-  .xfade-vertical-input::-webkit-slider-runnable-track {
-    width: 6px;
-    background: linear-gradient(to bottom, var(--ga-blue-200), #9f75ad 50%, #FF8577);
-    border-radius: 3px;
-    box-shadow:
-      inset 0 0 0 1px rgba(255, 255, 255, 0.08),
-      0 0 10px color-mix(in srgb, var(--ga-blue-200) 18%, transparent);
-  }
-  .xfade-vertical-input::-webkit-slider-thumb {
-    -webkit-appearance: none;
-    appearance: none;
-    width: 34px;
-    height: 18px;
-    background:
-      linear-gradient(90deg, rgba(255, 255, 255, 0.2), transparent 24%, transparent 76%, rgba(0, 0, 0, 0.22)),
-      linear-gradient(180deg, #f7f8fb 0%, #d8dde8 48%, #8f98ab 52%, #f4f6fb 100%);
-    border-radius: 5px;
-    border: 1px solid rgba(4, 6, 12, 0.9);
-    box-shadow:
-      0 3px 8px rgba(0, 0, 0, 0.55),
-      0 0 12px rgba(255, 255, 255, 0.22),
-      inset 0 1px 0 rgba(255, 255, 255, 0.85),
-      inset 0 -1px 1px rgba(0, 0, 0, 0.28);
-    margin-left: -14px;
-    cursor: grab;
-  }
-  .xfade-vertical-input::-webkit-slider-thumb:active { cursor: grabbing; }
-  .xfade-vertical-input::-moz-range-track {
-    width: 6px;
-    background: linear-gradient(to bottom, var(--ga-blue-200), #9f75ad 50%, #FF8577);
-    border-radius: 3px;
-    border: 0;
-  }
-  .xfade-vertical-input::-moz-range-thumb {
-    width: 34px;
-    height: 18px;
-    background:
-      linear-gradient(90deg, rgba(255, 255, 255, 0.2), transparent 24%, transparent 76%, rgba(0, 0, 0, 0.22)),
-      linear-gradient(180deg, #f7f8fb 0%, #d8dde8 48%, #8f98ab 52%, #f4f6fb 100%);
-    border-radius: 5px;
-    border: 1px solid rgba(4, 6, 12, 0.9);
-    box-shadow:
-      0 3px 8px rgba(0, 0, 0, 0.55),
-      0 0 12px rgba(255, 255, 255, 0.22),
-      inset 0 1px 0 rgba(255, 255, 255, 0.85),
-      inset 0 -1px 1px rgba(0, 0, 0, 0.28);
-    cursor: grab;
-  }
-
-  .xfade-readout {
-    font-family: var(--ga-font-mono, 'Geist Mono', ui-monospace, monospace);
-    font-size: var(--ga-text-meta, 11px);
-    font-variant-numeric: tabular-nums;
-    color: var(--ga-ink-1, #ada9a2);
-    padding: 2px 6px;
-    background: var(--ga-slot, #060504);
-    border-radius: var(--ga-r-hard, 5px);
-  }
-
-  .xfade-time-control {
-    width: 76px;
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    align-items: center;
-    color: var(--ga-ink-2, #89857e);
-    font-size: var(--ga-text-micro, 9px);
-    font-weight: 700;
-    letter-spacing: var(--ga-eyebrow-tracking, 0.08em);
-    text-transform: uppercase;
-    line-height: 1;
-  }
-
-  .xfade-select {
-    width: 76px;
-    height: var(--ga-control-h-sm, 22px);
-    padding: 0 6px;
-    background: var(--ga-slot, #060504);
-    border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13));
-    border-radius: var(--ga-r-hard, 5px);
-    color: var(--ga-ink-0, #f2ede4);
-    font-size: var(--ga-text-meta, 11px);
-    font-weight: 600;
-    letter-spacing: 0;
-    text-transform: none;
-    cursor: pointer;
-    text-align: center;
-  }
-  .xfade-select:hover { border-color: var(--ga-line-3, rgba(245, 236, 222, 0.24)); }
-
-  /* When dual decks are active, individual deck-wrappers handle their own
-     horizontal + vertical scroll so the vertical fader between them stays
-     put. Column headers and layer rows scroll together because they're
-     siblings inside the same scrollable container — they stay aligned
-     at every scroll offset. */
-  .deck-wrapper {
-    overflow: auto;
-    position: relative;       /* anchor for the .scroll-hint arrow below */
-    --vj-deck-bg: var(--ga-void, #0a0908);
-  }
+  :global(.deck-wrapper.deck-a) .deck-label { color: var(--ga-blue-200); }
+  :global(.deck-wrapper.deck-b) .deck-label { color: #FF8577; }
 
   /* Lock cell + column-trigger widths inside dual-deck mode so the two
      stay perfectly aligned and ~5 columns are visible per deck before
      scroll. The natural single-deck mode keeps its flex:1 stretch
      behavior because these selectors are scoped under .deck-wrapper. */
-  .deck-wrapper .column-trigger {
+  :global(.deck-wrapper) .column-trigger {
     flex: 0 0 110px;
     width: 110px;
   }
-  .deck-wrapper .clip-cell {
+  :global(.deck-wrapper) .clip-cell {
     flex: 0 0 110px;
     width: 110px;
     min-width: 110px;
@@ -467,44 +189,13 @@
   }
   /* Headers and rows must size to the full width of all their cells so the
      wrapper detects the horizontal overflow correctly. */
-  .deck-wrapper .column-headers {
+  :global(.deck-wrapper) .column-headers {
     width: max-content;
     min-width: 100%;
   }
-  .deck-wrapper .layer-row {
+  :global(.deck-wrapper) .layer-row {
     width: max-content;
     min-width: 100%;
-  }
-
-  /* Color-coded horizontal scrollbars per deck — cyan for A, coral for B.
-     Replaces the old pulsing ▶ arrow indicator: when the scrollbar is
-     visible at all the user knows there's more content, and the accent
-     color makes it obvious which deck they're scrolling. WebKit (Chromium /
-     Electron) supports custom scrollbar styling via -webkit-scrollbar
-     pseudo-elements. */
-  .deck-wrapper::-webkit-scrollbar {
-    width: 8px;
-    height: 10px;            /* horizontal — the part users actually see */
-  }
-  .deck-wrapper::-webkit-scrollbar-track {
-    background: var(--ga-line-1, rgba(245, 236, 222, 0.07));
-    border-radius: 5px;
-  }
-  .deck-wrapper.deck-a::-webkit-scrollbar-thumb {
-    background: color-mix(in srgb, var(--ga-blue-200) 55%, transparent);
-    border-radius: 5px;
-    border: 2px solid var(--vj-deck-bg);
-  }
-  .deck-wrapper.deck-a::-webkit-scrollbar-thumb:hover {
-    background: color-mix(in srgb, var(--ga-blue-200) 85%, transparent);
-  }
-  .deck-wrapper.deck-b::-webkit-scrollbar-thumb {
-    background: rgba(255, 133, 119, 0.55);
-    border-radius: 5px;
-    border: 2px solid var(--vj-deck-bg);
-  }
-  .deck-wrapper.deck-b::-webkit-scrollbar-thumb:hover {
-    background: rgba(255, 133, 119, 0.85);
   }
 
   /* Header */
@@ -2355,23 +2046,17 @@
     padding: 12px;
     --vj-deck-bg: var(--ga-void, #0a0908);
   }
-
-  .deck-scroll {
-    flex: 1;
-    min-height: 0;
-    overflow: auto;
-  }
   /* Rows span every column so the pinned controls hold for the whole
      sideways scroll. */
-  .deck-scroll .column-headers,
-  .deck-scroll .layer-row {
+  :global(.deck-scroll) .column-headers,
+  :global(.deck-scroll) .layer-row {
     width: max-content;
     min-width: 100%;
   }
   /* One shared base width keeps the column buttons lined up with the
      cells whether the columns fit or overflow. */
-  .deck-scroll .column-trigger,
-  .deck-scroll .clip-cell {
+  :global(.deck-scroll) .column-trigger,
+  :global(.deck-scroll) .clip-cell {
     flex: 1 1 76px;
     width: 76px;
   }
@@ -3279,27 +2964,23 @@
 
   /* Scrollbar */
   .media-list::-webkit-scrollbar,
-  .grid-section::-webkit-scrollbar,
-  .deck-scroll::-webkit-scrollbar {
+  .grid-section::-webkit-scrollbar {
     width: 6px;
   }
 
   .media-list::-webkit-scrollbar-track,
-  .grid-section::-webkit-scrollbar-track,
-  .deck-scroll::-webkit-scrollbar-track {
+  .grid-section::-webkit-scrollbar-track {
     background: var(--ga-bar, #100f0d);
   }
 
   .media-list::-webkit-scrollbar-thumb,
-  .grid-section::-webkit-scrollbar-thumb,
-  .deck-scroll::-webkit-scrollbar-thumb {
+  .grid-section::-webkit-scrollbar-thumb {
     background: var(--ga-line-2, rgba(245, 236, 222, 0.13));
     border-radius: 3px;
   }
 
   .media-list::-webkit-scrollbar-thumb:hover,
-  .grid-section::-webkit-scrollbar-thumb:hover,
-  .deck-scroll::-webkit-scrollbar-thumb:hover {
+  .grid-section::-webkit-scrollbar-thumb:hover {
     background: var(--ga-line-3, rgba(245, 236, 222, 0.24));
   }
 

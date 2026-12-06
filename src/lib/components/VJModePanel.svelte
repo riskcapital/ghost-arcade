@@ -152,6 +152,7 @@
   // @ts-expect-error virtual module supplied by vite plugin
   import bundledThreeJSItems from 'virtual:threejs-bundles';
   import VJScreenPicker from './vj/VJScreenPicker.svelte';
+  import VJCrossfaderDecks from './vj/VJCrossfaderDecks.svelte';
 
   // File menu callback (wired by parent App.svelte)
   export let onFileAction: ((action: 'new' | 'open' | 'save' | 'saveAs' | 'importPresets' | 'undo' | 'redo') => void) | null = null;
@@ -6591,162 +6592,21 @@
         {/if}
 
         <!-- Render single deck or dual decks based on crossfader state -->
-        {#if $vjClipLauncher.crossfaderEnabled}
-          <div class="dual-decks">
-            <div class="deck-wrapper deck-a" class:focused={$vjClipLauncher.selectedDeck === 'A'}>
-              {@render deckUI('A')}
-            </div>
-
-            <!-- Vertical crossfader strip between the two decks -->
-            <div class="crossfader-strip" bind:this={crossfaderStripEl}>
-              <div class="xfade-mod-row">
-                <span class="xfade-mod-label">XFADE</span>
-                <button
-                  class="mod-source-chip xfade-mod-chip"
-                  class:active={crossfaderModActive}
-                  class:open={crossfaderModTrayAnchor !== null}
-                  class:auto={!!crossfaderAuto}
-                  title="Crossfader modulation - audio bands, LFO with BPM sync, auto playhead"
-                  onclick={(e) => toggleCrossfaderModTray(e.currentTarget as HTMLElement)}
-                >{modSourceLabel(crossfaderCurrentSource, !!crossfaderAuto)}</button>
-              </div>
-              <button
-                class="cut-btn cut-a"
-                class:active={$vjCrossfader === 0}
-                onclick={() => glideCrossfaderTo(0)}
-                title="Cut to Deck A"
-                data-midi-path="vj:crossfader:cut-a"
-                data-midi-label="Cut to Deck A"
-                data-midi-mode="toggle"
-              >◀</button>
-              <div class="xfade-vertical-track">
-                <input
-                  type="range"
-                  min="0"
-                  max="1"
-                  step="0.001"
-                  value={1 - $vjCrossfader}
-                  oninput={(e) => setCrossfaderManualValue(1 - parseFloat((e.target as HTMLInputElement).value))}
-                  class="xfade-vertical-input"
-                  data-midi-path="vj:crossfader:value"
-                  data-midi-label="Crossfader"
-                  data-midi-min="0"
-                  data-midi-max="1"
-                  data-midi-step="0.001"
-                />
-                <div class="xfade-vertical-rail" aria-hidden="true"></div>
-                <div
-                  class="xfade-vertical-knob"
-                  style={`top: clamp(9px, ${$vjCrossfader * 100}%, calc(100% - 9px));`}
-                  aria-hidden="true"
-                ></div>
-              </div>
-              <button
-                class="cut-btn cut-b"
-                class:active={$vjCrossfader === 1}
-                onclick={() => glideCrossfaderTo(1)}
-                title="Cut to Deck B"
-                data-midi-path="vj:crossfader:cut-b"
-                data-midi-label="Cut to Deck B"
-                data-midi-mode="toggle"
-              >▶</button>
-
-              <div class="xfade-readout">{Math.round($vjCrossfader * 100)}%</div>
-
-              <label class="xfade-time-control" title="Fade time for Cut A/B buttons">
-                <span>TIME</span>
-                <select
-                  class="xfade-select xfade-time"
-                  value={$vjClipLauncher.crossfaderFadeDuration ?? 0}
-                  onchange={(e) => vjClipLauncher.setCrossfaderFadeDuration(parseFloat((e.target as HTMLSelectElement).value))}
-                  data-midi-path="vj:crossfader:fadeDuration"
-                  data-midi-label="Crossfader Fade Time"
-                  data-midi-discrete="true"
-                >
-                  <option value={0}>0s</option>
-                  <option value={0.25}>0.25s</option>
-                  <option value={0.5}>0.5s</option>
-                  <option value={1}>1s</option>
-                  <option value={2}>2s</option>
-                  <option value={4}>4s</option>
-                  <option value={8}>8s</option>
-                </select>
-              </label>
-
-              <select
-                class="xfade-select"
-                value={$vjClipLauncher.crossfaderTransition}
-                onchange={(e) => vjClipLauncher.setCrossfaderTransition((e.target as HTMLSelectElement).value as any)}
-                title="Transition style"
-                data-midi-path="vj:crossfader:transition"
-                data-midi-label="Crossfader Transition"
-                data-midi-discrete="true"
-              >
-                <option value="dissolve">Dissolve</option>
-                <option value="wipe">Wipe</option>
-                <option value="rgb-split">RGB Split</option>
-                <option value="cube">Cube</option>
-                <option value="shatter">Shatter</option>
-                <option value="halftone">Halftone</option>
-                <option value="glitch">Glitch</option>
-                <option value="liquid">Liquid</option>
-                <option value="strobe">Strobe</option>
-                <option value="slide">Slide</option>
-              </select>
-
-              <!-- Output blend mode for the dual-deck composite. The
-                   transition shader (dissolve/wipe/etc.) above shapes the
-                   *journey* A↔B; this dropdown picks the *math* used to
-                   combine A and B at the mix point. 'normal' = transition
-                   output verbatim. multiply/screen/add/etc. replace it
-                   with a triangular sweep A → blend(A,B) → B.
-                   Replaces the old curve dropdown — operators rarely
-                   touched the curve and the blend mode is a creative knob. -->
-              <select
-                class="xfade-select xfade-curve"
-                value={$vjClipLauncher.crossfaderBlendMode || 'normal'}
-                onchange={(e) => vjClipLauncher.setCrossfaderBlendMode((e.target as HTMLSelectElement).value as any)}
-                title="Output blend mode — A↔B combination math at the mix point"
-                data-midi-path="vj:crossfader:blendMode"
-                data-midi-label="Crossfader Blend Mode"
-                data-midi-discrete="true"
-              >
-                <option value="normal">Normal</option>
-                <option value="multiply">Multiply</option>
-                <option value="screen">Screen</option>
-                <option value="add">Add</option>
-                <option value="difference">Difference</option>
-                <option value="darken">Darken</option>
-                <option value="lighten">Lighten</option>
-                <option value="overlay">Overlay</option>
-                <option value="exclusion">Exclusion</option>
-              </select>
-
-              {#if crossfaderModTrayAnchor}
-                <ModTray
-                  label="A/B Crossfader"
-                  anchor={crossfaderModTrayAnchor}
-                  source={crossfaderMod?.source ?? 'manual'}
-                  mod={crossfaderMod}
-                  auto={crossfaderAuto}
-                  autoHint="Auto sweeps the A/B fader between Deck A and Deck B."
-                  onClose={() => crossfaderModTrayAnchor = null}
-                  onSetSource={setCrossfaderSource}
-                  onPatchMod={patchCrossfaderMod}
-                  onPatchAuto={patchCrossfaderAuto}
-                />
-              {/if}
-            </div>
-
-            <div class="deck-wrapper deck-b" class:focused={$vjClipLauncher.selectedDeck === 'B'}>
-              {@render deckUI('B')}
-            </div>
-          </div>
-        {:else}
-          <div class="deck-scroll">
-            {@render deckUI('A')}
-          </div>
-        {/if}
+        <VJCrossfaderDecks
+          {crossfaderAuto}
+          {crossfaderCurrentSource}
+          {crossfaderMod}
+          {crossfaderModActive}
+          bind:crossfaderModTrayAnchor
+          bind:crossfaderStripEl
+          {deckUI}
+          {glideCrossfaderTo}
+          {patchCrossfaderAuto}
+          {patchCrossfaderMod}
+          {setCrossfaderManualValue}
+          {setCrossfaderSource}
+          {toggleCrossfaderModTray}
+        />
         {#if timelineHasSections}
           <PhrasePads variant="vj" />
         {/if}
