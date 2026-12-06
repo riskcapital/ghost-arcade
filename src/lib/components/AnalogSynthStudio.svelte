@@ -3,6 +3,7 @@
   // while it is open.
   import { onMount as onMountWindowButtons } from 'svelte';
   onMountWindowButtons(() => {
+    if (docked) return;
     const api = getRawElectronApi();
     void api?.invoke?.('set_window_buttons_visible', { visible: false })?.catch?.(() => {});
     return () => { void api?.invoke?.('set_window_buttons_visible', { visible: true })?.catch?.(() => {}); };
@@ -59,13 +60,20 @@
     midiPrefix = 'map:plugin',
     onpatch,
     onclose,
+    docked = false,
   }: {
     effectSource: Record<string, unknown>;
     layers?: { id: string; name: string }[];
     midiPrefix?: string;
     onpatch: (patch: Record<string, unknown>, gesture?: string) => void;
     onclose: () => void;
+    /** Docked as the Studio workspace's tab, under the app's header and the
+     *  tab strip: no close, no Esc, the app's window controls and header
+     *  stay. The rack, knobs, cables and monitor are the same. */
+    docked?: boolean;
   } = $props();
+  /** The bar drags the window only when the synth is the whole window. */
+  const caption = (bar: HTMLElement) => (docked ? {} : windowCaption(bar));
 
   const val = (key: string) => paramValue(effectSource, paramSpec(key));
   const sourceOf = (j: InputJack) => val(j.srcKey);
@@ -189,7 +197,7 @@
   let hole: HTMLDivElement | undefined = $state();
   let previousHost: HTMLElement | null = null;
   onMount(() => {
-    document.body.classList.add('analog-synth-open');
+    document.body.classList.add(docked ? 'analog-synth-docked' : 'analog-synth-open');
     if (!(isDesktopApp && NATIVE_ENGINE_ONLY)) return;
     let cancelled = false;
     void (async () => {
@@ -221,7 +229,7 @@
     };
   });
   onDestroy(() => {
-    document.body.classList.remove('analog-synth-open');
+    document.body.classList.remove('analog-synth-open', 'analog-synth-docked');
     // Closed mid-drag: the cable's window listeners go with it.
     window.removeEventListener('pointermove', follow);
     window.removeEventListener('pointerup', finish);
@@ -362,13 +370,13 @@
   }
 
   function onkey(e: KeyboardEvent) {
-    if (e.key === 'Escape' && !drag) {
+    if (e.key === 'Escape' && !drag && !docked) {
       e.stopPropagation();
       onclose();
     }
   }
   let closeButton: HTMLButtonElement | undefined = $state();
-  onMount(() => closeButton?.focus());
+  onMount(() => { if (!docked) closeButton?.focus(); });
 </script>
 
 <svelte:window onkeydown={onkey} onpointermove={hover} />
@@ -526,8 +534,8 @@
 {/snippet}
 
 <div style="display: contents">
-  <div class="synth-app studio-tokens set-analog" class:native={nativePreview} class:patching={!!drag} use:portal role="dialog" aria-modal="true" aria-label="Analog Synth">
-    <header class="bar" use:windowCaption use:wheelScrollsSideways>
+  <div class="synth-app studio-tokens set-analog" class:native={nativePreview} class:patching={!!drag} class:docked use:portal role={docked ? 'region' : 'dialog'} aria-modal={docked ? undefined : 'true'} aria-label="Analog Synth" data-analog-synth-docked={docked || undefined}>
+    <header class="bar" use:caption use:wheelScrollsSideways>
       <span class="bar-title">Analog Synth</span>
       <div class="group">
         <select class="preset-menu" aria-label="Preset" value="" onchange={(e) => { loadPreset(e.currentTarget.value); e.currentTarget.value = ''; }}>
@@ -543,11 +551,11 @@
       <div class="group">
         <button class="text-btn" class:on={showNormals} aria-pressed={showNormals} onclick={() => (showNormals = !showNormals)} title="Normals are the connections an input has with nothing plugged in">{showNormals ? 'Hide normals' : 'Show normals'}</button>
       </div>
-      <div class="group nav">
+      {#if !docked}<div class="group nav">
         <button class="nav-btn" bind:this={closeButton} onclick={onclose} aria-label="Close" title="Close the synth (Esc); its layer keeps playing">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
         </button>
-      </div>
+      </div>{/if}
     </header>
 
     <div class="scroll" bind:this={scrollEl}>
@@ -637,6 +645,18 @@
     background: var(--studio-ground);
     color: var(--studio-ink);
     user-select: none;
+  }
+  /* Docked, the app's header and the Studio strip stay; the rest hides as
+     it does full screen (visibility only: layout and the native sync keep
+     running), so only the output shows through the monitor. */
+  :global(body.analog-synth-docked .app > :not(.mac-window-titlebar):not(.toolbar):not(.studio-ws)),
+  :global(body.analog-synth-docked > .mapping-loupe-host) {
+    visibility: hidden;
+  }
+  /* Docked in the Studio workspace: under the app's header and tab strip. */
+  .synth-app.docked {
+    top: var(--ga-studio-top, 84px);
+    z-index: 900;
   }
   /* Wooden end cheeks down both sides, as on Audio Lab. */
   .synth-app::before,

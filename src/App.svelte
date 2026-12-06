@@ -82,6 +82,7 @@
   import { workspace } from './lib/stores/workspace';
   import PresetTray from './lib/components/PresetTray.svelte';
   import { trayShortcut } from './lib/workspaces/trayShortcuts';
+  import StudioTabs from './lib/workspaces/StudioTabs.svelte';
   import { timelineRowTray } from './lib/components/show/timeline/rowSelect';
   import DeckEditor from './lib/components/presenter/DeckEditor.svelte';
   import DeckPresentMode from './lib/components/presenter/DeckPresentMode.svelte';
@@ -9374,6 +9375,9 @@
     <DeckPresentMode />
     <!-- Link to existing surface (Geometry panel, a preset's menu) -->
     <SurfaceLinkModal />
+
+    <!-- Studio workspace: Audio Lab, Analog Synth (docked), Light Painting. -->
+    {#if $workspaceView === 'studio'}<StudioTabs />{/if}
 
     <!-- Perform workspace: the VJ panel (full screen overlay) -->
     <PerformWorkspace
