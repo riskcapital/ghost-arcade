@@ -31,7 +31,7 @@ const STATEFUL_NATIVE_GRAPH_EFFECT_TYPES = new Set([
 ]);
 
 function readNativeEffectPassManifest() {
-  const source = readFileSync(join(root, 'src/lib/renderer/nativeEffectPass.ts'), 'utf8');
+  const source = readFileSync(join(root, 'src/lib/renderer/nativeEffects/manifest.ts'), 'utf8');
   const entries = [];
   const pattern = /\{\s*id:\s*'([^']+)'\s*,\s*code:\s*(\d+)/g;
   let match = pattern.exec(source);

@@ -2072,10 +2072,10 @@ function readEffectPassWgsl() {
 }
 
 function readEffectPassManifest() {
-  const source = readFileSync(join(root, 'src', 'lib', 'renderer', 'nativeEffectPass.ts'), 'utf8');
+  const source = readFileSync(join(root, 'src', 'lib', 'renderer', 'nativeEffects', 'manifest.ts'), 'utf8');
   const match = source.match(/export\s+const\s+NATIVE_EFFECT_PASS_MANIFEST[\s\S]*?=\s*\[([\s\S]*?)\];/);
   if (!match) {
-    throw new Error('Could not extract NATIVE_EFFECT_PASS_MANIFEST from nativeEffectPass.ts');
+    throw new Error('Could not extract NATIVE_EFFECT_PASS_MANIFEST from nativeEffects/manifest.ts');
   }
   const manifest = new Map();
   const entryPattern = /\{\s*id:\s*'([^']+)',\s*code:\s*(\d+)/g;
