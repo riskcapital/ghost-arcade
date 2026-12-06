@@ -97,14 +97,14 @@ impl MpmMaterial {
             kind: MaterialKind::Fluid,
             stiffness: 1.5e5,
             poisson: 0.0,
-            viscosity: 1.0,
+            viscosity: 2.5,
             theta_c: 0.0,
             theta_s: 0.0,
             hardening: 0.0,
             friction: 0.15,
             appearance: Appearance::Liquid { albedo: [1.0, 0.74, 0.32], roughness: 0.05, metallic: 1.0, absorption: [0.0; 3], subsurface: 0.0 },
-            radius: 1.3,
-            glow: 0.35,
+            radius: 1.6,
+            glow: 0.12,
         }
     }
 
@@ -119,7 +119,7 @@ impl MpmMaterial {
             hardening: 0.0,
             friction: 0.5,
             appearance: Appearance::Liquid { albedo: [1.0, 1.0, 1.0], roughness: 0.04, metallic: 0.0, absorption: [900.0, 650.0, 260.0], subsurface: 0.0 },
-            radius: 1.3,
+            radius: 1.7,
             glow: 0.0,
         }
     }
@@ -657,12 +657,18 @@ fn grid_update(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroup
     if (idx >= n) { return; }
     // Plain loads and a plain clear: the scatter's atomics are done.
     let raw = grid[idx];
+    // Most of a dense grid is empty: read-only there. G2P reads velocities
+    // only where particles just scattered mass, so stale empty nodes are
+    // never seen.
+    if (raw.x <= 0) {
+        if (any(raw != vec4i(0))) { grid[idx] = vec4i(0); }
+        return;
+    }
     grid[idx] = vec4i(0);
     let raw_m = raw.x;
     let mx = raw.y;
     let my = raw.z;
     let mz = raw.w;
-    if (raw_m <= 0) { grid_v[idx] = vec4f(0.0); return; }
     let m = f32(raw_m) / MASS_SCALE;
     var v = vec3f(f32(mx), f32(my), f32(mz)) / MOMENTUM_SCALE / m;
     let dt = sim.step.x;
@@ -1141,7 +1147,8 @@ impl MpmSolver {
         };
         let (px, py) = split(self.active);
         let (gx, gy) = split(nodes);
-        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Forge MPM"), timestamp_writes: None });
+        let slot = crate::pass_timing::slot("matter-mpm-sim");
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Forge MPM"), timestamp_writes: crate::pass_timing::compute_writes(&slot) });
         pass.set_bind_group(0, &self.sim_groups[self.current], &[]);
         pass.set_bind_group(1, &collider_group, &[]);
         if emit.1 > emit.0 {
@@ -1162,7 +1169,8 @@ impl MpmSolver {
                 self.current = 1 - self.current;
                 drop(pass);
                 encoder.copy_buffer_to_buffer(&self.tile_live, 0, &self.tile_args, 0, 16);
-                pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Forge MPM Step"), timestamp_writes: None });
+                let slot = crate::pass_timing::slot("matter-mpm-sim");
+                pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Forge MPM Step"), timestamp_writes: crate::pass_timing::compute_writes(&slot) });
                 pass.set_bind_group(0, &self.sim_groups[self.current], &[]);
                 pass.set_bind_group(1, &collider_group, &[]);
             }
@@ -1352,13 +1360,16 @@ struct SOut { @builtin(position) clip: vec4f, @location(0) uv: vec2f };
 
 @vertex
 fn vs_shadow(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> SOut {
-    let center = md.origin.xyz + particles[i].x.xyz * md.origin.w;
+    // A liquid's shadow is one soft mass: every 4th particle (tile-sorted,
+    // so spread through it), drawn wider, covers it at a quarter the cost.
+    let stride = select(1u, 4u, md.absorb.w > 0.5);
+    let center = md.origin.xyz + particles[i * stride].x.xyz * md.origin.w;
     let corner = array(vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0), vec2f(1.0, 1.0))[v];
     let to_light = normalize(light.pos.xyz - center);
     let side = normalize(cross(to_light, select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(to_light.y) > 0.9)));
     let up = cross(side, to_light);
     // Liquid shadows from the whole (overlapping) volume; grains from each.
-    let r = md.params.x;
+    let r = md.params.x * select(1.0, 1.8, md.absorb.w > 0.5);
     var out: SOut;
     out.clip = light.view_proj * vec4f(center + (side * corner.x + up * corner.y) * r, 1.0);
     out.uv = corner;
@@ -1385,29 +1396,23 @@ struct SplatOut {
 fn vs_splat(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> SplatOut {
     let center = md.origin.xyz + particles[i].x.xyz * md.origin.w;
     let corner = array(vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0), vec2f(1.0, 1.0))[v];
-    let right = vec3f(frame.view[0][0], frame.view[1][0], frame.view[2][0]);
-    let up = vec3f(frame.view[0][1], frame.view[1][1], frame.view[2][1]);
     let r = md.params.x;
     var out: SplatOut;
-    out.clip = frame.view_proj * vec4f(center + (right * corner.x + up * corner.y) * r, 1.0);
+    // The billboard sits at the sphere's front: depth from the rasteriser,
+    // so early-z rejects the deep pool's overdraw (no frag_depth write).
+    let vc = (frame.view * vec4f(center, 1.0)).xyz;
+    out.clip = frame.proj * vec4f(vc + vec3f(corner * r, r), 1.0);
     out.uv = corner;
-    out.view_center = (frame.view * vec4f(center, 1.0)).xyz;
+    out.view_center = vc;
     return out;
 }
 
-struct DepthOut { @builtin(frag_depth) depth: f32, @location(0) linear: f32 };
-
 @fragment
-fn fs_splat_depth(in: SplatOut) -> DepthOut {
+fn fs_splat_depth(in: SplatOut) -> @location(0) f32 {
     let r2 = dot(in.uv, in.uv);
     if (r2 > 1.0) { discard; }
     let r = md.params.x;
-    let view = in.view_center + vec3f(in.uv * r, sqrt(1.0 - r2) * r);
-    let clip = frame.proj * vec4f(view, 1.0);
-    var out: DepthOut;
-    out.depth = clip.z / clip.w;
-    out.linear = -view.z;
-    return out;
+    return -(in.view_center.z + sqrt(1.0 - r2) * r);
 }
 
 @fragment
@@ -1440,7 +1445,7 @@ fn fs_filter(in: FullOut) -> @location(0) f32 {
     let c = vec2i(in.pos.xy);
     let z = textureLoad(src, c, 0).r;
     if (z <= 0.0) { return 0.0; }
-    let radius_px = clamp(fp.z * fp.w / z, 1.0, 40.0);
+    let radius_px = clamp(fp.z * fp.w / z, 1.0, 32.0);
     let sigma = radius_px * 0.5;
     let range = fp.z * 1.2;
     var sum = 0.0;
@@ -1476,10 +1481,40 @@ fn vs_full(@builtin(vertex_index) v: u32) -> FullOut {
     return out;
 }
 
-fn view_pos(px: vec2i, z: f32) -> vec3f {
+fn view_pos(h: vec2f, z: f32) -> vec3f {
     let size = vec2f(textureDimensions(fluid_depth));
-    let ndc = (vec2f(px) + 0.5) / size * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0);
+    let ndc = h / size * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0);
     return vec3f(ndc.x * z / frame.proj[0][0], ndc.y * z / frame.proj[1][1], -z);
+}
+
+fn fetch_z(q: vec2i) -> f32 {
+    let size = vec2i(textureDimensions(fluid_depth));
+    return textureLoad(fluid_depth, clamp(q, vec2i(0), size - 1), 0).r;
+}
+
+// Depth-aware bilinear read of the half-size liquid depth at texel coords
+// `h`: only taps on the same sheet as `zref` (0 = the strongest tap) mix.
+// Returns (depth, coverage).
+fn liquid_z(h: vec2f, zref_in: f32) -> vec2f {
+    let g = h - 0.5;
+    let b = vec2i(floor(g));
+    let f = g - floor(g);
+    let z = array(fetch_z(b), fetch_z(b + vec2i(1, 0)), fetch_z(b + vec2i(0, 1)), fetch_z(b + vec2i(1, 1)));
+    let w = array((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
+    var zref = zref_in;
+    if (zref <= 0.0) {
+        var best = 0.0;
+        for (var k = 0; k < 4; k++) {
+            if (z[k] > 0.0 && w[k] > best) { best = w[k]; zref = z[k]; }
+        }
+        if (zref <= 0.0) { return vec2f(0.0); }
+    }
+    var sum = 0.0;
+    var wsum = 0.0;
+    for (var k = 0; k < 4; k++) {
+        if (z[k] > 0.0 && abs(z[k] - zref) < zref * 0.04) { sum += z[k] * w[k]; wsum += w[k]; }
+    }
+    return vec2f(sum / max(wsum, 1e-6), wsum);
 }
 
 struct LOut {
@@ -1495,33 +1530,46 @@ fn d_ggx(n_h: f32, a: f32) -> f32 {
     return a2 / (PI * d * d);
 }
 
+// Anisotropic GGX: rougher along `t`, so highlights streak along the flow.
+fn d_aniso(n: vec3f, h: vec3f, t: vec3f, b: vec3f, ax: f32, ay: f32) -> f32 {
+    let th = dot(t, h) / ax;
+    let bh = dot(b, h) / ay;
+    let nh = max(dot(n, h), 0.0);
+    let d = th * th + bh * bh + nh * nh;
+    return 1.0 / (PI * ax * ay * d * d);
+}
+
 @fragment
 fn fs_liquid(in: FullOut) -> LOut {
     let size = vec2i(textureDimensions(fluid_depth));
-    let c = vec2i(in.pos.xy);
-    let z = textureLoad(fluid_depth, c, 0).r;
-    if (z <= 0.0) { discard; }
-    let p = view_pos(c, z);
-    // Normal from the smaller of the two one-sided differences, 2 px out
-    // (the smoothed skin, not the pixel grid).
-    let s = 2;
-    let zr = textureLoad(fluid_depth, min(c + vec2i(s, 0), size - 1), 0).r;
-    let zl = textureLoad(fluid_depth, max(c - vec2i(s, 0), vec2i(0)), 0).r;
-    let zu = textureLoad(fluid_depth, max(c - vec2i(0, s), vec2i(0)), 0).r;
-    let zd = textureLoad(fluid_depth, min(c + vec2i(0, s), size - 1), 0).r;
-    let edge = z * 0.04;
-    var ddx = view_pos(c + vec2i(s, 0), select(z, zr, zr > 0.0 && abs(zr - z) < edge)) - p;
-    let ddx2 = p - view_pos(c - vec2i(s, 0), select(z, zl, zl > 0.0 && abs(zl - z) < edge));
+    let h = in.pos.xy * 0.5;
+    let zc = liquid_z(h, 0.0);
+    if (zc.y < 0.5) { discard; }
+    let z = zc.x;
+    let c = clamp(vec2i(h), vec2i(0), size - 1);
+    let ct = vec2i(h * vec2f(textureDimensions(fluid_thick)) / vec2f(size));
+    let thick0 = textureLoad(fluid_thick, ct, 0).r;
+    // Lone droplets (a particle or two deep) are spray, not surface.
+    if (thick0 < md.params.x * select(1.05, 1.2, md.params.w > 0.0)) { discard; }
+    let p = view_pos(h, z);
+    // Normal from the smaller of the two one-sided differences, one half
+    // texel out, on the bilinear (smoothed) skin.
+    let zr = liquid_z(h + vec2f(1.0, 0.0), z);
+    let zl = liquid_z(h - vec2f(1.0, 0.0), z);
+    let zu = liquid_z(h - vec2f(0.0, 1.0), z);
+    let zd = liquid_z(h + vec2f(0.0, 1.0), z);
+    var ddx = view_pos(h + vec2f(1.0, 0.0), select(z, zr.x, zr.y > 0.25)) - p;
+    let ddx2 = p - view_pos(h - vec2f(1.0, 0.0), select(z, zl.x, zl.y > 0.25));
     if (abs(ddx2.z) < abs(ddx.z)) { ddx = ddx2; }
-    var ddy = view_pos(c - vec2i(0, s), select(z, zu, zu > 0.0 && abs(zu - z) < edge)) - p;
-    let ddy2 = p - view_pos(c + vec2i(0, s), select(z, zd, zd > 0.0 && abs(zd - z) < edge));
+    var ddy = view_pos(h - vec2f(0.0, 1.0), select(z, zu.x, zu.y > 0.25)) - p;
+    let ddy2 = p - view_pos(h + vec2f(0.0, 1.0), select(z, zd.x, zd.y > 0.25));
     if (abs(ddy2.z) < abs(ddy.z)) { ddy = ddy2; }
     let n_view = normalize(cross(ddx, ddy));
     let inv_rot = transpose(mat3x3f(frame.view[0].xyz, frame.view[1].xyz, frame.view[2].xyz));
     var n = normalize(inv_rot * n_view);
     let clip = frame.proj * vec4f(p, 1.0);
     let ndc_z = clip.z / clip.w;
-    let ndc = vec4f((vec2f(c) + 0.5) / vec2f(size) * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0), ndc_z, 1.0);
+    let ndc = vec4f(h / vec2f(size) * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0), ndc_z, 1.0);
     let wh = frame.inv_view_proj * ndc;
     let world = wh.xyz / wh.w;
     let v = normalize(frame.cam_pos.xyz - world);
@@ -1532,6 +1580,12 @@ fn fs_liquid(in: FullOut) -> LOut {
     let a = rough * rough;
     let metal = md.look2.x;
     let f0 = mix(vec3f(0.02), albedo, metal);
+    // Metal keeps its colour toward grazing (no white rim): f90 tinted.
+    let f90 = mix(vec3f(1.0), albedo, 0.45 * metal);
+    var up_t = vec3f(0.0, 1.0, 0.0) - n * n.y;
+    if (dot(up_t, up_t) < 1e-4) { up_t = vec3f(1.0, 0.0, 0.0) - n * n.x; }
+    let flow_t = normalize(up_t);
+    let flow_b = cross(n, flow_t);
     var color = vec3f(0.0);
     for (var k = 0u; k < light_count(); k++) {
         let l = normalize(lights[k].pos.xyz - world);
@@ -1539,13 +1593,15 @@ fn fs_liquid(in: FullOut) -> LOut {
         let radiance = spot_radiance(k, world, n, 8);
         if (dot(radiance, vec3f(1.0)) <= 0.0) { continue; }
         let hv = normalize(l + v);
-        let f = f0 + (vec3f(1.0) - f0) * pow(1.0 - max(dot(v, hv), 0.0), 5.0);
+        let f = f0 + (f90 - f0) * pow(1.0 - max(dot(v, hv), 0.0), 5.0);
         let k2 = a * 0.5;
         let vis = 0.25 / ((n_v * (1.0 - k2) + k2) * (max(n_l, 1e-3) * (1.0 - k2) + k2));
-        color += f * d_ggx(max(dot(n, hv), 0.0), a) * vis * n_l * radiance;
+        var d = d_ggx(max(dot(n, hv), 0.0), a);
+        if (metal > 0.5) { d = d_aniso(n, hv, flow_t, flow_b, max(a * 4.0, 0.03), max(a, 0.008)); }
+        color += f * d * vis * n_l * radiance;
         // Light through the body (jelly): forward scattering toward the eye.
         if (md.look2.w > 0.0) {
-            let thick = textureLoad(fluid_thick, c, 0).r;
+            let thick = textureLoad(fluid_thick, ct, 0).r;
             let through = exp(-md.absorb.rgb * thick * 0.5);
             color += through * radiance * md.look2.w * pow(max(dot(-l, v), 0.0), 3.0) * 0.08;
             color += through * radiance * md.look2.w * max(dot(n, l) * 0.5 + 0.5, 0.0) * 0.015;
@@ -1553,20 +1609,20 @@ fn fs_liquid(in: FullOut) -> LOut {
     }
     let r = reflect(-v, n);
     let horizon = clamp(1.0 + dot(r, n) * 1.5, 0.0, 1.0);
-    let fe = env_brdf(f0, rough, n_v);
+    let fe = env_brdf(f0, rough, n_v) * mix(vec3f(1.0), albedo, 0.45 * metal);
     color += env_specular(r, rough) * fe * horizon;
     if (md.params.w > 0.0) {
         // Molten: the bulk glows through a thin, cooler skin, brightest
         // where the stream is thick and seen face-on.
-        let thick = textureLoad(fluid_thick, c, 0).r;
+        let thick = textureLoad(fluid_thick, ct, 0).r;
         let heat = md.params.w * clamp(thick * 18.0, 0.0, 1.0) * (0.35 + 0.65 * n_v);
         color += vec3f(1.0, 0.42, 0.1) * heat * (1.0 - 0.5 * dot(fe, vec3f(0.333))) * 2.0;
     }
     if (md.absorb.w > 0.5 && metal < 0.5) {
         // Refract the lit frame behind through the body, absorbed by its thickness.
-        let thick = textureLoad(fluid_thick, c, 0).r;
+        let thick = textureLoad(fluid_thick, ct, 0).r;
         let offset = n_view.xy * vec2f(1.0, -1.0) * min(thick, 0.3) * 120.0;
-        let q = clamp(vec2i(vec2f(c) + offset), vec2i(0), size - 1);
+        let q = clamp(vec2i(in.pos.xy + offset), vec2i(0), vec2i(textureDimensions(scene_tex)) - 1);
         let behind = textureLoad(scene_tex, q, 0).rgb;
         color += behind * exp(-md.absorb.rgb * thick) * (vec3f(1.0) - fe) * albedo;
     } else {
@@ -1745,7 +1801,7 @@ impl MpmPasses {
             "fs_splat_thickness",
             strip,
             &thick_target,
-            depth(false, wgpu::CompareFunction::Less),
+            None,
         );
         let filter = render("Forge Liquid Filter", &layout(&[Some(&filter_layout)]), &filter_module, "vs_full", "fs_filter", Default::default(), &r32, None);
         let composite = render(
@@ -1807,7 +1863,8 @@ impl MpmPasses {
         pass.set_pipeline(&self.shadow);
         pass.set_bind_group(0, light_group, &[]);
         pass.set_bind_group(1, &draw.group, &[]);
-        pass.draw(0..4, 0..draw.count);
+        // Liquids: every 4th particle (see vs_shadow).
+        pass.draw(0..4, 0..if draw.liquid { draw.count / 4 } else { draw.count });
     }
 
     /// Grains into the G-buffer after the opaque pass: nearest grain per
@@ -1874,7 +1931,7 @@ impl MpmPasses {
         if self.liquid.as_ref().is_some_and(|t| t.width == width && t.height == height) {
             return;
         }
-        let make = |label, format| {
+        let make_sized = |label, format, width, height| {
             let texture = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
                 size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
@@ -1888,12 +1945,14 @@ impl MpmPasses {
             let view = texture.create_view(&Default::default());
             (texture, view)
         };
+        let make = |label, format| make_sized(label, format, width, height);
         self.liquid = Some(LiquidTargets {
             width,
             height,
             depth: make("Forge Liquid Depth", wgpu::TextureFormat::R32Float),
             ping: make("Forge Liquid Depth (filter)", wgpu::TextureFormat::R32Float),
-            thickness: make("Forge Liquid Thickness", wgpu::TextureFormat::R16Float),
+            // Thickness is low-frequency: half again.
+            thickness: make_sized("Forge Liquid Thickness", wgpu::TextureFormat::R16Float, width.div_ceil(2), height.div_ceil(2)),
             zbuf: make("Forge Liquid Z", DEPTH_FORMAT),
         });
     }
@@ -1901,12 +1960,15 @@ impl MpmPasses {
     /// The liquid surface's depth (smoothed) and thickness, culled by the
     /// scene depth so far. Then `draw_liquid` in the G-buffer pass.
     pub(crate) fn encode_liquid(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, targets: &FrameTargets, lit_group: &wgpu::BindGroup, draw: &MatterDrawGroup, focal_px: f32) {
-        self.liquid_targets(device, targets.width, targets.height);
+        // Half resolution: the surface is smooth by construction, so a quarter
+        // of the pixels carry it; the composite upsamples depth-aware.
+        self.liquid_targets(device, targets.width.div_ceil(2), targets.height.div_ceil(2));
         let t = self.liquid.as_ref().unwrap();
-        let size = wgpu::Extent3d { width: t.width, height: t.height, depth_or_array_layers: 1 };
-        encoder.copy_texture_to_texture(targets.depth.0.as_image_copy(), t.zbuf.0.as_image_copy(), size);
+        let focal_px = focal_px * 0.5;
         {
-            let mut p = target_pass(encoder, "Forge Liquid Thickness", &t.thickness.1, Some(&t.zbuf.1));
+            // Not culled by the scene here (that z is full size); the composite
+            // depth-tests at full resolution.
+            let mut p = target_pass(encoder, "Forge Liquid Thickness", &t.thickness.1, None);
             p.set_pipeline(&self.splat_thickness);
             p.set_bind_group(0, lit_group, &[]);
             p.set_bind_group(1, &draw.group, &[]);
@@ -1922,7 +1984,7 @@ impl MpmPasses {
         use wgpu::util::DeviceExt;
         // Wide first, then finer: melts the particle bumps into one skin
         // while the narrow range keeps silhouettes and overlaps apart.
-        let filter_radius = (draw.radius * 3.0).max(1e-3);
+        let filter_radius = (draw.radius * 4.0).max(1e-3);
         for iteration in 0..3 {
             for (dir, src, dst) in [([1.0f32, 0.0], &t.depth.1, &t.ping.1), ([0.0, 1.0], &t.ping.1, &t.depth.1)] {
                 let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1969,6 +2031,7 @@ impl MpmPasses {
 
 /// A pass clearing one colour target, optionally depth-testing against `zbuf`.
 fn target_pass<'e>(encoder: &'e mut wgpu::CommandEncoder, label: &str, view: &wgpu::TextureView, zbuf: Option<&wgpu::TextureView>) -> wgpu::RenderPass<'e> {
+    let slot = crate::pass_timing::slot(&format!("matter-{label}"));
     encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some(label),
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1979,10 +2042,10 @@ fn target_pass<'e>(encoder: &'e mut wgpu::CommandEncoder, label: &str, view: &wg
         })],
         depth_stencil_attachment: zbuf.map(|view| wgpu::RenderPassDepthStencilAttachment {
             view,
-            depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
+            depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
             stencil_ops: None,
         }),
-        timestamp_writes: None,
+        timestamp_writes: crate::pass_timing::render_writes(&slot),
         occlusion_query_set: None,
         multiview_mask: None,
     })

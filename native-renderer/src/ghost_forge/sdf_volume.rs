@@ -1029,8 +1029,17 @@ fn fs_shadow(in: BoxOut) -> @builtin(frag_depth) f32 {
     let rd = normalize(in.world - ro);
     let span = box_hit(ro, rd);
     if (span.x >= span.y) { discard; }
-    let t = march(ro, rd, span.x, span.y, 128);
-    if (t < 0.0) { discard; }
+    // Coarse: a shadow edge needs a voxel, not the secant-refined hit.
+    var t = span.x;
+    var hit = false;
+    let vox = vol.bmin.w;
+    for (var i = 0; i < 64; i++) {
+        let d = sdf(ro + rd * t);
+        if (d < vox * 0.5) { hit = true; break; }
+        t += max(d, vox * 0.75);
+        if (t > span.y) { break; }
+    }
+    if (!hit) { discard; }
     // A voxel past the surface: the bias a rasterised caster gets.
     let c = light.view_proj * vec4f(ro + rd * (t + vol.bmin.w * 0.75), 1.0);
     return clamp(c.z / c.w, 0.0, 1.0);
@@ -1569,7 +1578,8 @@ impl SdfVolume {
 
     /// Rebuild the grid (every frame the forms move).
     pub(crate) fn encode_build(&self, encoder: &mut wgpu::CommandEncoder) {
-        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Forge SDF Build"), timestamp_writes: None });
+        let slot = crate::pass_timing::slot("matter-sdf-build");
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Forge SDF Build"), timestamp_writes: crate::pass_timing::compute_writes(&slot) });
         pass.set_pipeline(&self.build);
         pass.set_bind_group(0, &self.build_group, &[]);
         pass.dispatch_workgroups(self.dims[0].div_ceil(4), self.dims[1].div_ceil(4), self.dims[2].div_ceil(4));

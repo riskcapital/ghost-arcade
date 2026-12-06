@@ -8,7 +8,7 @@ use super::depth::synthetic_performer;
 use super::gbuffer::{GpuMesh, Material, MeshDraw};
 use super::ibl::Environment;
 use super::matter::Matter;
-use super::mpm_solver::{Emitter, ForceField, GpuParticle, MpmDomain, MpmMaterial, MpmSolver, fill_where};
+use super::mpm_solver::{Emitter, ForceField, GpuParticle, MpmDomain, MpmMaterial, MpmSolver};
 use super::sdf_volume::{Blend, Form, Look, Sculpt, SdfDesc, SdfVolume, Shape, adapter_r16_storage};
 use super::{Ambient, FogSettings, ForgeScene, GhostForge, OpticsSettings, SpotLight, caption, read_texture, test_gpu};
 
@@ -28,7 +28,12 @@ fn dusk_hdri(sun_azimuth: f32, sun_elevation: f32, sun: f32, strips: f32) -> (u3
             let az = (u - 0.5) * std::f32::consts::TAU;
             let d = [theta.sin() * az.cos(), theta.cos(), theta.sin() * az.sin()];
             let elevation = d[1].clamp(-1.0, 1.0).asin();
-            let mut c = if elevation >= 0.0 {
+            let studio = sun < 0.0;
+            let sun = sun.abs();
+            let mut c = if studio {
+                // Near-black room: the strips and the sun do all the work.
+                [0.004, 0.0035, 0.003]
+            } else if elevation >= 0.0 {
                 let t = (elevation / 0.6).min(1.0).powf(0.45);
                 let horizon = [1.0, 0.42, 0.16];
                 let zenith = [0.025, 0.03, 0.075];
@@ -39,7 +44,8 @@ fn dusk_hdri(sun_azimuth: f32, sun_elevation: f32, sun: f32, strips: f32) -> (u3
             };
             let cos_sun = d[0] * sun_dir[0] + d[1] * sun_dir[1] + d[2] * sun_dir[2];
             let disc = if cos_sun > (0.012f32).cos() { sun } else { 0.0 };
-            let glow = (cos_sun.max(0.0)).powf(64.0) * 6.0 + (cos_sun.max(0.0)).powf(8.0) * 0.6;
+            let broad = if studio { 0.0 } else { (cos_sun.max(0.0)).powf(8.0) * 0.6 };
+            let glow = (cos_sun.max(0.0)).powf(64.0) * 6.0 + broad;
             for (k, tint) in [1.0, 0.72, 0.45].iter().enumerate() {
                 c[k] += (disc + glow) * tint;
             }
@@ -94,6 +100,8 @@ struct MatterStill {
     lights: Vec<SpotLight>,
     fog: FogSettings,
     optics: OpticsSettings,
+    /// Sun azimuth, elevation, intensity, strip brightness; negative
+    /// intensity: a dark studio (no dusk horizon) with the same strips.
     sun: (f32, f32, f32, f32),
     /// Extra emissive / dark meshes beside the floor: (model, material).
     props: Vec<(Mat4, Material)>,
@@ -161,19 +169,14 @@ fn gyroid_glass(t: f32) -> SdfDesc {
     }
 }
 
-/// A dark basalt plinth with a basin, for pours.
-fn plinth(t: f32) -> SdfDesc {
+/// A low, dark, mirror-polished slab the gold pools on and sheets off.
+fn dark_plinth(t: f32) -> SdfDesc {
     SdfDesc {
         min: [-1.0, 0.0, -1.0],
-        max: [1.0, 1.5, 1.0],
-        forms: vec![
-            Form::new(Shape::TwistBox { half: [0.26, 0.62, 0.22], round: 0.06, twist: 0.9 }, [0.0, 0.62, 0.0]),
-            Form::new(Shape::Blob { radius: 0.3, bumps: 0.06, frequency: 3.0 }, [0.02, 1.2, 0.0]).blend(Blend::Union, 0.26),
-            Form::new(Shape::Sphere { radius: 0.55 }, [0.0, -0.22, 0.0]).blend(Blend::Union, 0.28),
-            Form::new(Shape::Torus { major: 0.84, minor: 0.07 }, [0.0, 0.07, 0.0]).blend(Blend::Union, 0.06),
-        ],
-        sculpt: Sculpt { curl: 0.035, curl_frequency: 1.5, curl_speed: 0.06, erosion: 0.02, erosion_frequency: 7.0, ..Sculpt::default() },
-        look: Look { albedo: [0.035, 0.033, 0.032], roughness: 0.42, bump: 0.3, bump_frequency: 26.0, ..Look::default() },
+        max: [1.0, 0.5, 1.0],
+        forms: vec![Form::new(Shape::RoundBox { half: [0.62, 0.13, 0.62], round: 0.08 }, [0.0, 0.13, 0.0])],
+        sculpt: Sculpt::default(),
+        look: Look { albedo: [0.012, 0.012, 0.013], roughness: 0.05, ..Look::default() },
         casts_shadow: true,
         time: t,
         depth: None,
@@ -194,7 +197,7 @@ fn stills() -> Vec<MatterStill> {
     let pour_domain = MpmDomain { origin: [-1.0, 0.0, -1.0], dx: 0.0125, dims: [160, 192, 160], substeps: 2, gravity: 9.8, time_scale: 0.2 };
     vec![
         MatterStill {
-            name: "v2-01-dispersive-gyroid-glass",
+            name: "v3-01-dispersive-gyroid-glass",
             camera: camera([0.5, 1.05, 3.1], [0.0, 0.8, 0.0], 50.0, 2.8),
             lights: glass_lights(),
             fog: fog(0.025, [0.9, 0.9, 1.0]),
@@ -207,47 +210,7 @@ fn stills() -> Vec<MatterStill> {
             time: 0.0,
         },
         MatterStill {
-            name: "v2-02-anodised-morph",
-            camera: camera([0.0, 1.55, 3.5], [0.0, 1.45, 0.0], 50.0, 2.8),
-            lights: vec![
-                spot([-2.4, 4.8, 1.6], [0.0, 1.4, 0.0], [1.0, 0.97, 0.94], 2600.0, 0.2, 1.4),
-                spot([1.2, 4.0, -3.4], [0.0, 1.5, 0.0], [0.9, 0.95, 1.0], 3600.0, 0.18, 1.2),
-                spot([3.0, 0.6, 1.2], [0.0, 1.5, 0.0], [1.0, 0.55, 0.35], 900.0, 0.14, 1.6),
-                spot([-3.2, 0.9, -1.0], [0.0, 1.5, 0.0], [0.35, 0.7, 1.0], 900.0, 0.14, 1.6),
-            ],
-            fog: fog(0.015, [0.85, 0.88, 1.0]),
-            optics: OpticsSettings { exposure: 1.5, bloom: 0.035, streak: 0.0, ..OpticsSettings::default() },
-            sun: (1.1, 0.25, 110.0, 4.0),
-            props: backdrop.clone(),
-            volume: Some((
-                [160, 160, 160],
-                Box::new(|t| SdfDesc {
-                    min: [-1.1, 0.4, -1.1],
-                    max: [1.1, 2.6, 1.1],
-                    forms: vec![
-                        Form::new(Shape::Blob { radius: 0.34, bumps: 0.03, frequency: 2.5 }, [0.0, 1.5, 0.0]).orbit(0.12, 0.7, 0.0),
-                        Form::new(Shape::Sphere { radius: 0.21 }, [0.42, 1.72, 0.1]).orbit(0.22, 0.9, 1.1).blend(Blend::Union, 0.32),
-                        Form::new(Shape::Sphere { radius: 0.17 }, [-0.4, 1.28, 0.15]).orbit(0.25, 1.1, 2.3).blend(Blend::Union, 0.3),
-                        Form::new(Shape::Sphere { radius: 0.24 }, [0.15, 1.0, -0.2]).orbit(0.2, 0.8, 4.0).blend(Blend::Union, 0.34),
-                        Form::new(Shape::Sphere { radius: 0.13 }, [-0.25, 1.95, -0.1]).orbit(0.3, 1.3, 5.1).blend(Blend::Union, 0.26),
-                        Form::new(Shape::Torus { major: 0.66, minor: 0.075 }, [0.0, 1.5, 0.0]).rotate([1.0, 0.2, 0.4], 1.05).spin(0.3).blend(Blend::Union, 0.24),
-                    ],
-                    sculpt: Sculpt { curl: 0.07, curl_frequency: 1.7, curl_speed: 0.25, ..Sculpt::default() },
-                    // Anodised titanium: a high-index oxide film over grey metal.
-                    // Both reflections are strong, so interference swings the
-                    // colour hard; the oxide thickness drifts across the form.
-                    look: Look { albedo: [0.4, 0.4, 0.42], roughness: 0.06, metallic: 1.0, film_nm: 210.0, film_ior: 2.4, film_swirl: 150.0, ..Look::default() },
-                    casts_shadow: true,
-                    time: t,
-                    depth: None,
-                }),
-            )),
-            solver: None,
-            preroll: 0,
-            time: 2.4,
-        },
-        MatterStill {
-            name: "v2-03-glass-mid-morph",
+            name: "v3-02-glass-mid-morph",
             camera: camera([0.4, 1.15, 3.2], [0.0, 0.95, 0.0], 50.0, 2.8),
             lights: glass_lights(),
             fog: fog(0.02, [0.9, 0.9, 1.0]),
@@ -263,25 +226,22 @@ fn stills() -> Vec<MatterStill> {
             time: 1.6,
         },
         MatterStill {
-            name: "v2-04-molten-gold-pour",
-            camera: camera([2.1, 1.05, 3.6], [0.0, 0.75, 0.0], 40.0, 4.0),
+            name: "v3-03-molten-gold-pour",
+            camera: camera([2.0, 0.85, 3.3], [0.0, 0.55, 0.0], 40.0, 3.8),
             lights: vec![
                 spot([-2.2, 5.2, -3.6], [0.0, 0.8, 0.0], [1.0, 0.72, 0.42], 3800.0, 0.22, 1.4),
                 spot([0.15, 6.0, 0.6], [0.0, 1.0, 0.0], [1.0, 0.93, 0.8], 1800.0, 0.12, 1.2),
                 spot([3.4, 2.6, 3.8], [0.0, 0.8, 0.0], [0.42, 0.55, 0.9], 900.0, 0.3, 2.0),
             ],
-            fog: fog(0.02, [1.0, 0.82, 0.62]),
-            optics: OpticsSettings { exposure: 1.3, bloom: 0.08, streak: 0.0, ..OpticsSettings::default() },
-            sun: (-2.2, 0.05, 120.0, 2.5),
+            fog: fog(0.004, [1.0, 0.82, 0.62]),
+            optics: OpticsSettings { exposure: 0.9, bloom: 0.06, streak: 0.0, ..OpticsSettings::default() },
+            sun: (1.28, 0.35, -40.0, 5.0),
             props: backdrop.clone(),
-            volume: Some(([144, 112, 144], Box::new(plinth))),
+            volume: Some(([144, 64, 144], Box::new(dark_plinth))),
             solver: Some(Box::new(move || {
                 let domain = pour_domain;
-                // A pool already in the basin, and the stream feeding it.
-                let initial = fill_where(&domain, [-0.8, 0.03, -0.8], [0.8, 0.09, 0.8], [0.0; 3], 0x60_1d, |p| {
-                    let r = (p[0] * p[0] + p[2] * p[2]).sqrt();
-                    r > 0.6 && r < 0.77
-                });
+                // The stream builds its own pool on the slab.
+                let initial = Vec::new();
                 SolverSetup {
                     domain,
                     material: MpmMaterial::liquid_gold(),
@@ -291,11 +251,11 @@ fn stills() -> Vec<MatterStill> {
                     fields: Vec::new(),
                 }
             })),
-            preroll: 170,
+            preroll: 300,
             time: 1.0,
         },
         MatterStill {
-            name: "v2-05-viscous-ink",
+            name: "v3-04-viscous-ink",
             camera: camera([1.6, 1.1, 3.2], [0.0, 0.7, 0.0], 45.0, 4.0),
             lights: vec![
                 spot([-2.0, 4.6, 1.8], [0.0, 0.7, 0.0], [1.0, 0.97, 0.94], 2600.0, 0.22, 1.3),
@@ -334,7 +294,7 @@ fn stills() -> Vec<MatterStill> {
             time: 0.0,
         },
         MatterStill {
-            name: "v2-06-gold-through-glass",
+            name: "v3-05-gold-over-glass",
             camera: camera([0.4, 1.15, 3.2], [0.0, 0.95, 0.0], 50.0, 2.8),
             lights: {
                 let mut l = glass_lights();
@@ -342,20 +302,21 @@ fn stills() -> Vec<MatterStill> {
                 l
             },
             fog: fog(0.02, [0.9, 0.9, 1.0]),
-            optics: OpticsSettings { exposure: 1.3, bloom: 0.09, streak: 0.04, ..OpticsSettings::default() },
-            sun: (0.4, 0.1, 400.0, 3.0),
+            optics: OpticsSettings { exposure: 1.0, bloom: 0.06, streak: 0.0, ..OpticsSettings::default() },
+            sun: (0.4, 0.1, 150.0, 3.0),
             props: neon_strips(neon, &backdrop),
             volume: Some(([160, 176, 160], Box::new(morph_glass))),
             solver: Some(Box::new(move || SolverSetup {
-                // Gold poured just behind the lattice, seen bent through the glass.
-                domain: MpmDomain { origin: [-0.8, 0.0, -1.3], dims: [128, 160, 168], ..pour_domain },
+                // Gold poured over the glass sheets down the form; what runs
+                // behind it is seen bent through the glass.
+                domain: MpmDomain { origin: [-0.85, 0.0, -0.85], dims: [136, 176, 136], ..pour_domain },
                 material: MpmMaterial::liquid_gold(),
                 initial: Vec::new(),
                 capacity: 600_000,
-                emitter: Some(Emitter { position: [0.22, 1.95, -0.5], velocity: [0.0, -1.2, 0.0], radius: 0.1, rate: 0.0 }),
+                emitter: Some(Emitter { position: [0.3, 2.1, 0.05], velocity: [0.0, -1.0, 0.0], radius: 0.04, rate: 0.0 }),
                 fields: Vec::new(),
             })),
-            preroll: 260,
+            preroll: 130,
             time: 1.6,
         },
     ]
@@ -395,6 +356,11 @@ fn forge_matter_stills_and_budget() {
     let ambient = Ambient { sky: [0.004, 0.0045, 0.006], ground: [0.002, 0.0018, 0.0016], strips: 0.18 };
     let _ = (rotation_x(0.0), rotation_y(0.0));
 
+    // GA_CORE_PASS_TIMING=1: real GPU ms per pass from timestamp queries.
+    let timed = std::env::var("GA_CORE_PASS_TIMING").is_ok_and(|v| v == "1");
+    if timed {
+        crate::pass_timing::init(device, queue);
+    }
     for still in stills() {
         if only.as_deref().is_some_and(|o| !still.name.contains(o)) {
             continue;
@@ -489,7 +455,10 @@ fn forge_matter_stills_and_budget() {
                 forge.encode_fog(device, &mut encoder, &prepared);
             }
             forge.encode_optics(device, &mut encoder, &output_view);
-            queue.submit([encoder.finish()])
+            crate::pass_timing::resolve(&mut encoder);
+            let index = queue.submit([encoder.finish()]);
+            crate::pass_timing::after_submit();
+            index
         };
         // The still: the fog history settles over held frames.
         forge.reset_history();
@@ -523,6 +492,37 @@ fn forge_matter_stills_and_budget() {
         let sdf_ms = (cut_ms[1] - cut_ms[0]).max(0.0);
         let sim_ms = (cut_ms[2] - cut_ms[1]).max(0.0);
         let draw_ms = (cut_ms[3] - cut_ms[2]).max(0.0);
+        if timed {
+            // Per-pass GPU timestamps, averaged over frames: the scene alone
+            // (cut 0) against everything (cut 3). Printed for discrete GPUs.
+            let mut run = |cut: u32| {
+                let _ = device.poll(wgpu::PollType::wait_indefinitely());
+                crate::pass_timing::begin_frame(true);
+                let before = crate::pass_timing::report();
+                for f in 0..30 {
+                    crate::pass_timing::begin_frame(true);
+                    frame(&mut forge, &mut matter, &mut volume, &mut solver, still.time + f as f32 / 60.0, cut, true);
+                    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+                }
+                crate::pass_timing::begin_frame(true);
+                let after = crate::pass_timing::report();
+                let (Some(before), Some(after)) = (before, after) else { return std::collections::BTreeMap::new() };
+                let frames = (after.frames - before.frames).max(1) as f64;
+                after
+                    .passes
+                    .iter()
+                    .map(|(name, (ms, _))| (name.clone(), (ms - before.passes.get(name).map_or(0.0, |p| p.0)) / frames))
+                    .collect::<std::collections::BTreeMap<String, f64>>()
+            };
+            let base = run(0);
+            let full = run(3);
+            let get = |m: &std::collections::BTreeMap<String, f64>, k: &str| m.get(k).copied().unwrap_or(0.0);
+            for (name, ms) in &full {
+                eprintln!("[forge-matter]   gpu {name}: {ms:.2} ms (scene only {:.2})", get(&base, name));
+            }
+            // Not summed into the caption: on Apple GPUs pass timestamps
+            // overlap (tile-based passes straddle work before them).
+        }
         let new_ms = sdf_ms + sim_ms + draw_ms;
         let particles = solver.as_ref().map_or(0, |s| s.active);
         let substeps = solver.as_ref().map_or(0, |s| s.substeps());

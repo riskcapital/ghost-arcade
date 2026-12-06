@@ -64,6 +64,12 @@ impl FrameTargets {
 
     /// Start the frame's geometry pass: clear everything (depth to far).
     pub(crate) fn begin_pass<'e>(&self, encoder: &'e mut wgpu::CommandEncoder, clear: bool) -> wgpu::RenderPass<'e> {
+        self.begin_pass_timed(encoder, clear, "forge-gbuffer")
+    }
+
+    /// `begin_pass` with its own label in GPU pass timing.
+    pub(crate) fn begin_pass_timed<'e>(&self, encoder: &'e mut wgpu::CommandEncoder, clear: bool, timing: &str) -> wgpu::RenderPass<'e> {
+        let slot = crate::pass_timing::slot(timing);
         let op = |color: wgpu::Color| wgpu::Operations {
             load: if clear { wgpu::LoadOp::Clear(color) } else { wgpu::LoadOp::Load },
             store: wgpu::StoreOp::Store,
@@ -86,7 +92,7 @@ impl FrameTargets {
                 }),
                 stencil_ops: None,
             }),
-            timestamp_writes: None,
+            timestamp_writes: crate::pass_timing::render_writes(&slot),
             occlusion_query_set: None,
             multiview_mask: None,
         })

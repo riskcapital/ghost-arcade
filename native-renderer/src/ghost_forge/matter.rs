@@ -47,6 +47,7 @@ impl Matter {
         for (layer, group) in &frame.shadow_groups {
             let view = &forge.shadow.layers[*layer];
             forge.geometry.encode_shadows(encoder, view, group, &frame.draws);
+            let slot = crate::pass_timing::slot("matter-shadow");
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Forge Matter Shadow"),
                 color_attachments: &[],
@@ -55,7 +56,7 @@ impl Matter {
                     depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
                     stencil_ops: None,
                 }),
-                timestamp_writes: None,
+                timestamp_writes: crate::pass_timing::render_writes(&slot),
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
@@ -71,7 +72,7 @@ impl Matter {
         }
         let targets = &forge.targets;
         {
-            let mut pass = targets.begin_pass(encoder, true);
+            let mut pass = targets.begin_pass_timed(encoder, true, "matter-opaque (meshes + SDF)");
             forge.geometry.draw_meshes(&mut pass, &frame.lit_group, &frame.draws);
             for volume in volumes.iter().filter(|v| !v.is_glass()) {
                 self.sdf.draw_opaque(&mut pass, &frame.lit_group, volume);
@@ -90,7 +91,7 @@ impl Matter {
             self.sdf.copy_scene(device, encoder, targets);
         }
         if let (Some(draw), Some(scene)) = (liquids.first(), self.sdf.scene_group()) {
-            let mut pass = targets.begin_pass(encoder, false);
+            let mut pass = targets.begin_pass_timed(encoder, false, "matter-liquid-composite");
             self.mpm.draw_liquid(device, &mut pass, &frame.lit_group, scene, draw);
             drop(pass);
             // Glass refracts the liquid too: copy the frame again with it in.
@@ -98,7 +99,7 @@ impl Matter {
                 self.sdf.copy_scene(device, encoder, targets);
             }
         }
-        let mut pass = targets.begin_pass(encoder, false);
+        let mut pass = targets.begin_pass_timed(encoder, false, "matter-glass");
         for volume in volumes.iter().filter(|v| v.is_glass()) {
             self.sdf.draw_glass(&mut pass, &frame.lit_group, volume);
         }
