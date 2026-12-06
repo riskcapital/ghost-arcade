@@ -7749,7 +7749,7 @@ function watchInterfaceScale(win) {
 
 // Main-process IPC handlers live in electron/ipc/<domain>.cjs. Each exports
 // register(ctx); ctx (createIpcContext below) carries what they use from here.
-const IPC_REGISTRARS = ['midi'];
+const IPC_REGISTRARS = ['midi', 'sensors'];
 function registerIpcHandlers() {
   const ctx = createIpcContext();
   for (const name of IPC_REGISTRARS) require(`./ipc/${name}.cjs`).register(ctx);
@@ -7834,17 +7834,6 @@ function registerIpcHandlers() {
   ipcMain.handle('pixelmap_send_frame', async (_, frame) => pixelMapRoute.sendFrame(frame));
   ipcMain.handle('pixelmap_stop', async () => pixelMapRoute.stop());
   ipcMain.handle('pixelmap_get_stats', async (_, args) => pixelMapRoute.stats(args));
-
-  // --- Art-Net / sACN DMX input ---
-  // dmx-input.cjs owns the sockets, strict parsing, per-universe merge and
-  // stale-source timeout, and pushes only changed channels on
-  // 'dmx-input-changes' at the configured rate.
-  ipcMain.handle('dmx_input_start', async (_, config) => dmxInput.start(config));
-  ipcMain.handle('dmx_input_stop', async () => dmxInput.stop());
-  ipcMain.handle('dmx_input_update', async (_, patch) => dmxInput.update(patch));
-  ipcMain.handle('dmx_input_status', async () => dmxInput.status());
-  ipcMain.handle('dmx_input_resync', async () => dmxInput.resync());
-  ipcMain.handle('dmx_input_snapshot', async (_, target) => dmxInput.snapshot(target));
 
   // --- PJLink projector control (class 1, TCP 4352) ---
   // One short session per request, serialised per projector. Actions are a
@@ -9659,32 +9648,6 @@ function registerIpcHandlers() {
     });
   }
 
-  // --- Scans sent from a paired phone ---
-  // The renderer relays the transfer; this side owns the folder (inside the
-  // app's managed media folder), the file name and the integrity check. See
-  // electron/phone-scan-store.cjs for why a phone cannot write anywhere else.
-  let phoneScanStore = null;
-  const phoneScans = () => {
-    if (!phoneScanStore) {
-      phoneScanStore = createPhoneScanStore(path.join(app.getPath('userData'), 'project-assets', 'Phone Scans'));
-      phoneScanStore.cleanup();
-    }
-    return phoneScanStore;
-  };
-  for (const [channel, method] of [
-    ['phone_scan_begin', 'begin'], ['phone_scan_write', 'write'], ['phone_scan_finish', 'finish'],
-    ['phone_scan_abort', 'abort'], ['phone_scan_list', 'list'],
-  ]) {
-    ipcMain.handle(channel, async (_, args) => {
-      try {
-        const result = phoneScans()[method](args && typeof args === 'object' ? args : {});
-        return method === 'list' ? { success: true, scans: result } : { success: true, ...result };
-      } catch (err) {
-        return { success: false, error: err?.message || String(err) };
-      }
-    });
-  }
-
   // --- My loops (electron/user-loops-store.cjs) ---
   // Loops saved from the live looper, shared by every project. The renderer
   // names a loop only by the id the store issued; the folder is fixed here.
@@ -11277,8 +11240,8 @@ function registerIpcHandlers() {
  *  handler always reads and writes the current value. */
 function createIpcContext() {
   const ctx = {
-    abletonBridge, closeOscSendSocket, __dirname, loadLinkAddon, nativeMidiHost, sendOscBatch,
-    startOSC, stopOSC,
+    abletonBridge, closeOscSendSocket, createPhoneScanStore, __dirname, dmxInput, loadLinkAddon,
+    nativeMidiHost, sendOscBatch, startOSC, stopOSC,
   };
   const live = {
     linkAddonLoadError: [() => linkAddonLoadError, (value) => { linkAddonLoadError = value; }],
