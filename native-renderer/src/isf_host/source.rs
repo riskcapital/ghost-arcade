@@ -285,6 +285,9 @@ pub(crate) struct NativeIsfHostInfo {
     pub(crate) fft_width: Option<u32>,
     /// Width of the audio (waveform) row the shader samples, if any.
     pub(crate) waveform_width: Option<u32>,
+    /// Data texture slots (`dataTex0..15`) the shader reads without
+    /// declaring an input of that name.
+    pub(crate) data_slots: Vec<usize>,
 }
 
 impl NativeIsfHostInfo {
@@ -292,7 +295,10 @@ impl NativeIsfHostInfo {
     /// host (image dispatch + extra bindings). Everything else keeps the
     /// original single-pass prelude untouched.
     pub(crate) fn needs_pass_host(&self) -> bool {
-        self.plan.is_multipass() || self.fft_width.is_some() || self.waveform_width.is_some()
+        self.plan.is_multipass()
+            || self.fft_width.is_some()
+            || self.waveform_width.is_some()
+            || !self.data_slots.is_empty()
     }
 }
 
@@ -336,7 +342,13 @@ pub(crate) fn native_isf_host_info(source: &str) -> NativeIsfHostInfo {
         .or_else(|| builtin_fft.then_some(ISF_AUDIO_DEFAULT_WIDTH));
     let waveform_width = declared_width(NativeIsfInputKind::AudioWaveform)
         .or_else(|| builtin_wave.then_some(ISF_AUDIO_DEFAULT_WIDTH));
-    NativeIsfHostInfo { plan, fft_width, waveform_width }
+    let data_slots = (0..crate::data_texture::DATA_TEXTURE_SLOTS)
+        .filter(|slot| {
+            let name = format!("dataTex{slot}");
+            !declared(&name) && glsl_references_identifier(body, &name)
+        })
+        .collect();
+    NativeIsfHostInfo { plan, fft_width, waveform_width, data_slots }
 }
 
 pub(crate) fn parse_native_isf_inputs(source: &str) -> Vec<NativeIsfInputBinding> {
@@ -670,7 +682,12 @@ pub(crate) fn preprocess_native_isf_glsl_body(
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
+    // Data textures are bound by the host too.
+    let data_names = host
+        .map(|host| host.data_slots.iter().map(|slot| format!("dataTex{slot}")).collect::<Vec<_>>())
+        .unwrap_or_default();
     input_names.extend(target_names.iter().cloned());
+    input_names.extend(data_names.iter().cloned());
     let mut reserved_names = vec![
         "RENDERSIZE".to_string(),
         "renderSize".to_string(),
@@ -772,10 +789,16 @@ pub(crate) fn preprocess_native_isf_glsl_body(
             // Unknown image code: the dispatcher returns transparent black.
             target_consts.push_str(&format!("const float {name} = -99.0;\n"));
         }
+        for slot in &host.data_slots {
+            target_consts.push_str(&format!(
+                "const float dataTex{slot} = {};\n",
+                glsl_float_literal(crate::data_texture::data_texture_image_code(*slot))
+            ));
+        }
     }
     for name in collect_isf_image_arg_names(body) {
         let already_bound = all_bindings.iter().any(|binding| binding.name == name);
-        if already_bound || has_glsl_define(body, &name) || target_names.contains(&name) {
+        if already_bound || has_glsl_define(body, &name) || target_names.contains(&name) || data_names.contains(&name) {
             continue;
         }
         // Unbound synthetic image binding: offset None packs nothing, and the
@@ -1063,7 +1086,7 @@ pub(crate) const NATIVE_ISF_HOST_BLOCK_TAIL: &str = "
 
 /// Pass-aware image macros. An image is a float code: >= 0 is a source-frame
 /// array layer (inputs), -1..-8 the pass targets, -9 the audioFFT row, -10
-/// the audio waveform row. Pass targets are written y-up like the output
+/// the audio waveform row, -11..-26 the data textures `dataTex0..15`. Pass targets are written y-up like the output
 /// slot, so they are read with a flipped v.
 pub(crate) const NATIVE_ISF_HOST_PRELUDE: &str = r#"layout(set = 0, binding = 3) uniform texture2D ghost_isf_pass0;
 layout(set = 0, binding = 4) uniform texture2D ghost_isf_pass1;
@@ -1075,6 +1098,22 @@ layout(set = 0, binding = 9) uniform texture2D ghost_isf_pass6;
 layout(set = 0, binding = 10) uniform texture2D ghost_isf_pass7;
 layout(set = 0, binding = 11) uniform texture2D ghost_isf_audio_fft;
 layout(set = 0, binding = 12) uniform texture2D ghost_isf_audio_wave;
+layout(set = 0, binding = 13) uniform texture2DArray ghost_isf_data;
+vec4 ghost_isf_data_texel(ivec2 at, int layer, ivec2 size) {
+  return texelFetch(sampler2DArray(ghost_isf_data, ghost_source_sampler), ivec3(clamp(at, ivec2(0), size - 1), layer), 0);
+}
+// Data slots are Rgba32Float (not filterable): bilinear by hand. Row 0 is
+// at v = 0, column 0 at u = 0.
+vec4 ghost_isf_data_sample(int layer, vec2 coord) {
+  ivec2 size = textureSize(sampler2DArray(ghost_isf_data, ghost_source_sampler), 0).xy;
+  if (layer >= textureSize(sampler2DArray(ghost_isf_data, ghost_source_sampler), 0).z) { return vec4(0.0); }
+  vec2 p = clamp(coord, 0.0, 1.0) * vec2(size) - 0.5;
+  ivec2 i = ivec2(floor(p));
+  vec2 f = p - floor(p);
+  vec4 a = mix(ghost_isf_data_texel(i, layer, size), ghost_isf_data_texel(i + ivec2(1, 0), layer, size), f.x);
+  vec4 b = mix(ghost_isf_data_texel(i + ivec2(0, 1), layer, size), ghost_isf_data_texel(i + ivec2(1, 1), layer, size), f.x);
+  return mix(a, b, f.y);
+}
 vec4 ghost_isf_image(float img, vec2 coord) {
   if (img > -0.5) {
     return texture(sampler2DArray(ghost_source_frames, ghost_source_sampler), vec3(coord, img));
@@ -1090,6 +1129,7 @@ vec4 ghost_isf_image(float img, vec2 coord) {
   if (img > -8.5) { return textureLod(sampler2D(ghost_isf_pass7, ghost_source_sampler), flipped, 0.0); }
   if (img > -9.5) { return textureLod(sampler2D(ghost_isf_audio_fft, ghost_source_sampler), coord, 0.0); }
   if (img > -10.5) { return textureLod(sampler2D(ghost_isf_audio_wave, ghost_source_sampler), coord, 0.0); }
+  if (img > -26.5) { return ghost_isf_data_sample(int(round(-img)) - 11, coord); }
   return vec4(0.0);
 }
 vec2 ghost_isf_image_size(float img) {
@@ -1101,6 +1141,7 @@ vec2 ghost_isf_image_size(float img) {
   }
   if (img > -9.5) { return vec2(ISF_AUDIO.y, 1.0); }
   if (img > -10.5) { return vec2(ISF_AUDIO.z, 1.0); }
+  if (img > -26.5) { return vec2(textureSize(sampler2DArray(ghost_isf_data, ghost_source_sampler), 0).xy); }
   return vec2(1.0);
 }
 #define PASSINDEX int(round(ISF_PASS.x))
@@ -1574,6 +1615,34 @@ void main() {
         assert_eq!(native_isf_host_info(builtin).fft_width, Some(isf_passes::ISF_AUDIO_DEFAULT_WIDTH));
         assert!(native_glsl_probe_source(builtin, NativeShaderSourceKind::IsfGlsl).contains("audioFFT = -9.00000000;"));
         probe_native_glsl_source(builtin, naga::ShaderStage::Fragment).expect("builtin audioFFT parses");
+    }
+
+    #[test]
+    fn native_isf_data_textures_route_through_the_pass_host() {
+        let source = r#"/*{
+  "ISFVSN": "2",
+  "INPUTS": [{ "NAME": "dataTex2", "TYPE": "image" }]
+}*/
+uniform sampler2D dataTex0;
+void main() {
+  vec4 sun = IMG_NORM_PIXEL(dataTex0, vec2(0.5, 0.5));
+  vec4 wind = texture2D(dataTex15, isf_FragNormCoord) + IMG_PIXEL(dataTex0, vec2(1.0, 0.5));
+  gl_FragColor = sun + wind + IMG_NORM_PIXEL(dataTex2, isf_FragNormCoord) * IMG_SIZE(dataTex15).x;
+}"#;
+        let host = native_isf_host_info(source);
+        // dataTex2 is the shader's own image input, not a data slot.
+        assert_eq!(host.data_slots, vec![0, 15]);
+        assert!(host.needs_pass_host());
+        let native = native_glsl_probe_source(source, NativeShaderSourceKind::IsfGlsl).into_owned();
+        assert!(native.contains("const float dataTex0 = -11.00000000;"));
+        assert!(native.contains("const float dataTex15 = -26.00000000;"));
+        assert!(!native.contains("uniform sampler2D dataTex0"));
+        assert!(native.contains("uniform texture2DArray ghost_isf_data;"));
+        probe_native_glsl_source(source, naga::ShaderStage::Fragment)
+            .expect("data texture ISF should parse through the native probe");
+        // Not referenced: no pass host.
+        let plain = "/*{\"ISFVSN\":\"2\",\"INPUTS\":[]}*/\nvoid main() { gl_FragColor = vec4(1.0); }";
+        assert!(native_isf_host_info(plain).data_slots.is_empty());
     }
 
     #[test]

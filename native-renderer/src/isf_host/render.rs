@@ -125,6 +125,10 @@ impl RenderState {
         for binding in NATIVE_ISF_FIRST_EXTRA_BINDING..NATIVE_ISF_FIRST_EXTRA_BINDING + NATIVE_ISF_EXTRA_TEXTURE_BINDINGS {
             entries.push(wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(&self.isf_dummy_texture_view) });
         }
+        entries.push(wgpu::BindGroupEntry {
+            binding: NATIVE_ISF_DATA_TEXTURE_BINDING,
+            resource: wgpu::BindingResource::TextureView(self.data_textures.placeholder()),
+        });
         self.native_shader_bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Ghost Render Core Native Shader Bind Group"),
             layout: &self.native_shader_bind_group_layout,
@@ -334,6 +338,10 @@ impl RenderState {
                             resource: wgpu::BindingResource::TextureView(&self.isf_dummy_texture_view),
                         });
                     }
+                    entries.push(wgpu::BindGroupEntry {
+                        binding: NATIVE_ISF_DATA_TEXTURE_BINDING,
+                        resource: wgpu::BindingResource::TextureView(self.data_textures.placeholder()),
+                    });
                     churn_probe::bind_group();
                     self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                         label: Some("Ghost Render Core Native Shader Ring Bind Group"),
@@ -763,6 +771,10 @@ impl RenderState {
                     resource: wgpu::BindingResource::TextureView(view),
                 });
             }
+            entries.push(wgpu::BindGroupEntry {
+                binding: NATIVE_ISF_DATA_TEXTURE_BINDING,
+                resource: wgpu::BindingResource::TextureView(self.data_textures.view()),
+            });
             let bind_group = gpu_object_cache::bind_group(
                 &self.device,
                 Some("Ghost Render Core ISF Pass Bind Group"),

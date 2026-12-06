@@ -7748,6 +7748,7 @@ function watchInterfaceScale(win) {
 }
 
 function registerIpcHandlers() {
+  require('./ipc/datahub.cjs').register({ nativeRendererBroker, get mainWindow() { return mainWindow; }, pathGrants }); // merge point: W2-1 registrar loop
   // --- Diagnostics ---
   ipcMain.handle('set_interface_scale', (event, { scale } = {}) => {
     if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) {

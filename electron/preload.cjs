@@ -180,6 +180,7 @@ const ALLOWED_IPC_COMMANDS = new Set([
   'native_renderer_set_projection_sim_scene',
   'native_renderer_get_projection_sim_scene_summary',
   'native_renderer_set_projection_sim_meshes',
+  'native_renderer_update_data_texture',
   'native_renderer_set_projection_sim_view',
   'native_renderer_set_projection_sim_overlay',
   'native_renderer_projection_sim_view_snapshot',
@@ -238,6 +239,9 @@ const ALLOWED_IPC_COMMANDS = new Set([
   'win_drag_start', 'win_drag_end',
   // Public sketches from the p5.js Web Editor (p5-editor-import.cjs)
   'p5_editor_list_sketches', 'p5_editor_get_sketch',
+  // Live data feeds (electron/ipc/datahub.cjs)
+  'datahub_list_connectors', 'datahub_get_state', 'datahub_set_feeds', 'datahub_test_feed',
+  'datahub_history', 'datahub_pick_file',
 ]);
 
 // Expose a bridge that mirrors Tauri's invoke() API
@@ -258,7 +262,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
    * Returns a cleanup function that removes the listener.
    */
   on: (channel, callback) => {
-    const allowed = ['app-before-quit', 'app-quit-requested', 'director-stream-chunk', 'director-stream-end', 'demo-download-progress', 'spout-osr-status', 'texshare-atlas-status', 'stage3d-fullscreen-changed', 'stage3d-visibility-changed', 'projection-sim-fullscreen-changed', 'sim-window-moved', 'video-converter-progress', 'video-loop-progress', 'open-project-file', 'project-package-progress', 'win-maximized-changed', 'preview-monitor-state', 'preview-monitor-status', 'install-mode-paused', 'install-mode-quit-refused', 'code-update-progress', 'link-event', 'native-midi-messages', 'native-midi-ports', 'slice-windows-changed', 'displays-changed', 'open-settings', 'stage3d-relay-changed', 'js-plugin-paused', 'speaker-view-state', 'speaker-view-command', 'speaker-view-closed'];
+    const allowed = ['app-before-quit', 'app-quit-requested', 'director-stream-chunk', 'director-stream-end', 'demo-download-progress', 'spout-osr-status', 'texshare-atlas-status', 'stage3d-fullscreen-changed', 'stage3d-visibility-changed', 'projection-sim-fullscreen-changed', 'sim-window-moved', 'video-converter-progress', 'video-loop-progress', 'open-project-file', 'project-package-progress', 'win-maximized-changed', 'preview-monitor-state', 'preview-monitor-status', 'install-mode-paused', 'install-mode-quit-refused', 'code-update-progress', 'link-event', 'native-midi-messages', 'native-midi-ports', 'slice-windows-changed', 'displays-changed', 'open-settings', 'stage3d-relay-changed', 'js-plugin-paused', 'speaker-view-state', 'speaker-view-command', 'speaker-view-closed', 'datahub-frame', 'datahub-layout', 'datahub-status', 'datahub-event'];
     if (!allowed.includes(channel)) return () => {};
     const handler = (_event, ...args) => callback(...args);
     ipcRenderer.on(channel, handler);
