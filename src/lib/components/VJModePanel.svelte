@@ -7,7 +7,6 @@
   import VJFluxPanel from './VJFluxPanel.svelte';
   import StageFxChaseControls from './StageFxChaseControls.svelte';
   import LooksGallery from './LooksGallery.svelte';
-  import ShowUnderneathBanner from './show/ShowUnderneathBanner.svelte';
   import LooksIcon from './LooksIcon.svelte';
   import { videoBeatFit } from '../media/videoBeatFit';
   import { launchClock, TEMPO_NUDGE_AMOUNT } from '../stores/launchClock';
@@ -42,7 +41,6 @@
   import { isPhoneFeedUri, phoneFeedCellNotice, phoneFeedClip, phoneFeedKeyFromUri, phoneFeedSummaries, phoneFeeds, type PhoneFeedKey } from '../mobile/phoneFeeds';
   import { liveOutput, toggleOutputFullscreen, openOutputDisplayMenu } from '../stores/liveOutput';
   import { probeHasAudioTrack } from '../audio/clipAudioBus';
-  import { vjLayerSequencer } from '../stores/vjLayerSequencer';
   import { keyframeTrayOpen } from '../stores/keyframeTimeline';
   import { workspace } from '../stores/workspace';
   import { vjStageEdit } from '../stores/vjStageEdit';
@@ -103,16 +101,14 @@
   import SynthVision from './SynthVision.svelte';
   import VJAudioBar from './VJAudioBar.svelte';
   import MacroKnobBar from './MacroKnobBar.svelte';
-  import SnapshotBank from './SnapshotBank.svelte';
   import AbletonBridgePanel from './ableton/AbletonBridgePanel.svelte';
   import PhrasePads from './show/PhrasePads.svelte';
   import { parkedShowDoc } from '../stores/showTimeline';
   import { showSlice } from './show/timeline/timelineSlices';
   import AbletonCountdown from './ableton/AbletonCountdown.svelte';
   import VJLayerSequencer from './VJLayerSequencer.svelte';
-  import { addonAccess, offerAddon, type AddonProductId } from '../addons/addonAccess';
+  import { addonAccess, type AddonProductId } from '../addons/addonAccess';
   import AddonLock from './addons/AddonLock.svelte';
-  import AudioLabIcon from './AudioLabIcon.svelte';
   import VJMusicStudio from './music/VJMusicStudio.svelte';
   import StudioDeckStrip from './music/StudioDeckStrip.svelte';
   import StudioView from './music/StudioView.svelte';
@@ -147,6 +143,7 @@
   import VJScreenPicker from './vj/VJScreenPicker.svelte';
   import VJCrossfaderDecks from './vj/VJCrossfaderDecks.svelte';
   import VJDock from './vj/VJDock.svelte';
+  import VJBlocksBar from './vj/VJBlocksBar.svelte';
 
   // File menu callback (wired by parent App.svelte)
   export let onFileAction: ((action: 'new' | 'open' | 'save' | 'saveAs' | 'importPresets' | 'undo' | 'redo') => void) | null = null;
@@ -6141,114 +6138,23 @@
       <!-- Clip Grid (now takes more space without left panel) -->
       <div class="grid-section" class:reversed={$settings.ui.vjLayoutReversed}>
         <!-- Blocks Tab Bar -->
-        <div class="blocks-tab-bar">
-          <div class="blocks-tabs">
-            {#each $vjClipLauncher.blocks as block, blockIdx (block.id)}
-              <div
-                class="block-tab"
-                class:active={$vjClipLauncher.activeBlockId === block.id}
-                class:dragover={dragOverBlockIndex === blockIdx}
-                draggable={editingBlockId !== block.id}
-                onclick={() => handleSelectBlock(block.id)}
-                ondblclick={(e) => startEditingBlock(block, e)}
-                oncontextmenu={(e) => openBlockContextMenu(e, block.id)}
-                ondragstart={(e) => handleBlockDragStart(e, blockIdx)}
-                ondragover={(e) => handleBlockDragOver(e, blockIdx)}
-                ondrop={(e) => handleBlockDrop(e, blockIdx)}
-                ondragend={handleBlockDragEnd}
-                role="tab"
-                tabindex="0"
-                data-midi-path="vj:block:{blockIdx}"
-                data-midi-label="Block {blockIdx + 1}: {block.name}"
-                data-midi-mode="toggle"
-              >
-                {#if editingBlockId === block.id}
-                  <input
-                    bind:this={blockInputEl}
-                    type="text"
-                    class="block-name-input"
-                    bind:value={editingBlockName}
-                    onblur={finishEditingBlock}
-                    onkeydown={handleBlockKeyDown}
-                    onclick={(e) => e.stopPropagation()}
-                  />
-                {:else}
-                  <span class="block-name">{block.name}</span>
-                {/if}
-                {#if $vjClipLauncher.blocks.length > 1}
-                  <button
-                    class="block-delete-btn"
-                    onclick={(e) => handleDeleteBlock(block.id, e)}
-                    title="Delete block"
-                  >
-                    x
-                  </button>
-                {/if}
-              </div>
-            {/each}
-            <button class="add-block-btn" onclick={handleAddBlock} title="Add new block" aria-label="Add new block">+</button>
-          </div>
-          <!-- The show underneath and its Return live by the decks: in the
-               header they overran the MIX/STAGE/MAP toggle and the macro
-               bank below 1800 px. -->
-          <ShowUnderneathBanner />
-          <div class="grid-snaps">
-            <SnapshotBank placement="inline" />
-          </div>
-          <div class="vj-dock-group vj-dock-tools">
-            <button
-              class="vj-seq-toggle-btn dock-labelled-btn"
-              class:active={$vjLayerSequencer.isOpen}
-              onclick={() => vjLayerSequencer.toggleOpen()}
-              title="Layer sequencer"
-            >
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <rect x="3" y="5" width="4" height="14" rx="1.2" fill="currentColor"/>
-                <rect x="10" y="8" width="4" height="11" rx="1.2" fill="currentColor"/>
-                <rect x="17" y="3" width="4" height="16" rx="1.2" fill="currentColor"/>
-                <path d="M4 20h16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-              </svg>
-              Sequencer
-            </button>
-
-            {#if $addonAccess['addon.audio-lab']}
-            <button
-              class="vj-seq-toggle-btn dock-labelled-btn"
-              class:active={$musicStudio.isOpen}
-              onclick={() => musicStudio.toggleOpen()}
-              title="Audio Lab: play instruments and beats that drive note-reactive visuals"
-            >
-              <AudioLabIcon size={15} compact />
-              Audio Lab
-            </button>
-            {:else}
-            <button
-              class="vj-seq-toggle-btn dock-labelled-btn addon-locked"
-              onclick={() => offerAddon('addon.audio-lab')}
-              title="Audio Lab is a paid add-on: try it free for 3 days"
-              data-addon-dock="addon.audio-lab"
-            >
-              <AudioLabIcon size={15} compact />
-              Audio Lab
-              <svg class="dock-lock" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></svg>
-            </button>
-            {/if}
-
-            {#if $vjClipLauncher.isLive}
-              <button
-                class="ab-toggle-btn dock-labelled-btn"
-                class:active={$vjClipLauncher.crossfaderEnabled}
-                onclick={() => vjClipLauncher.setCrossfaderEnabled(!$vjClipLauncher.crossfaderEnabled)}
-                title="Split the deck into two independent banks with a transition fader between them"
-                data-midi-path="vj:crossfader:enabled"
-                data-midi-label="Crossfader Enabled"
-                data-midi-mode="toggle"
-              >
-                Split Deck A/B
-              </button>
-            {/if}
-          </div>
-        </div>
+        <VJBlocksBar
+          bind:blockInputEl
+          {dragOverBlockIndex}
+          {editingBlockId}
+          bind:editingBlockName
+          {finishEditingBlock}
+          {handleAddBlock}
+          {handleBlockDragEnd}
+          {handleBlockDragOver}
+          {handleBlockDragStart}
+          {handleBlockDrop}
+          {handleBlockKeyDown}
+          {handleDeleteBlock}
+          {handleSelectBlock}
+          {openBlockContextMenu}
+          {startEditingBlock}
+        />
 
       <VJDock bind:abletonBridgeOpen />
 
