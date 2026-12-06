@@ -3636,21 +3636,28 @@ export const showTimeline = {
   },
 
   /** recordLayerBlock on a layer's row, made with it (one step) when the layer has none. */
-  recordLayerBlockFor(layer: Layer, media: ShowClipMedia, start: number, end: number): string | null {
-    return this._onLayerRow(layer, (trackId) => this.recordLayerBlock(trackId, media, start, end));
+  recordLayerBlockFor(layer: Layer, media: ShowClipMedia, start: number, end: number, fades?: { fadeIn: number; fadeOut: number }): string | null {
+    return this._onLayerRow(layer, (trackId) => this.recordLayerBlock(trackId, media, start, end, fades));
   },
 
   /**
    * Record a block (live record): `media` on the row from `start` to `end`,
    * over whatever was there (an overwrite edit). One undo step. Returns the
-   * new block's id, or null on a locked or missing row.
+   * new block's id, or null on a locked or missing row. `fades` (seconds,
+   * each at most half the block) carry a recorded transition.
    */
-  recordLayerBlock(trackId: string, media: ShowClipMedia, start: number, end: number): string | null {
+  recordLayerBlock(trackId: string, media: ShowClipMedia, start: number, end: number, fades?: { fadeIn: number; fadeOut: number }): string | null {
     const track = get(store).layerTracks.find((t) => t.id === trackId);
     if (!track || track.locked) return null;
     const normalizedMedia = normalizeClipMedia(media);
     if (!normalizedMedia || !(end - start >= SHOW_MIN_TRACK_CLIP_SECONDS)) return null;
     const clip = recordedBlock(normalizedMedia, Math.max(0, start), end);
+    if (fades) {
+      const half = clip.duration / 2;
+      const fade = (v: number) => (Number.isFinite(v) ? Math.max(0, Math.min(half, v)) : 0);
+      clip.fadeIn = fade(fades.fadeIn);
+      clip.fadeOut = fade(fades.fadeOut);
+    }
     const clips = sortClips([...clearRange(track.clips, clip.startTime, clip.startTime + clip.duration), clip]);
     this._replaceRowClips(trackId, track.clips, clips);
     recordShowEdit();

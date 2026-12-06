@@ -85,6 +85,7 @@
     DEFAULT_SPLIT, SPLITTER_H, type SplitFocus,
   } from '../utils/layerPanelSplit';
   import { addDeckLayer, deckEditorLayerId, deckEditorStartWithTemplates, isDeckLayer, presentingLayerId } from '../presenter/deckLayer';
+  import { MAPPING_LAYER_DRAG_TYPE } from '../vj/clipFromLayer';
 
   /** Which non-group layers offer the VJ Source select. See the call site. */
   function layerShowsVJSource(layer: Layer): boolean {
@@ -337,11 +338,13 @@
 
   let dragOverZone: 'above' | 'below' | 'into' = 'above';
 
-  function handleDragStart(index: number, e: DragEvent) {
+  function handleDragStart(index: number, e: DragEvent, layerId?: string) {
     draggedIndex = index;
     if (e.dataTransfer) {
-      e.dataTransfer.effectAllowed = 'move';
+      // Moving in the list, or a copy onto a VJ clip slot or a Timeline row.
+      e.dataTransfer.effectAllowed = layerId ? 'copyMove' : 'move';
       e.dataTransfer.setData('text/plain', String(index));
+      if (layerId) e.dataTransfer.setData(MAPPING_LAYER_DRAG_TYPE, layerId);
     }
   }
 
@@ -1732,7 +1735,7 @@
         tabindex="0"
         onkeypress={(e) => e.key === 'Enter' && selectLayerWithModifiers(layer.id, index, e)}
         draggable="true"
-        ondragstart={(e) => handleDragStart(index, e)}
+        ondragstart={(e) => handleDragStart(index, e, layer.id)}
         ondragend={handleDragEnd}
         ondragover={(e) => handleLayerDragOver(index, e)}
         ondragleave={handleLayerDragLeave}

@@ -2,7 +2,9 @@
  * Media dropped on the show: a media-tray card or files from the computer,
  * onto a piece's row (at the drop time): a block on that piece. Rows are the
  * mapping layers, so media dropped anywhere else is turned away with a hint.
- * Audio files are left to the audio lanes.
+ * Audio files are left to the audio lanes. A Map layer dragged from the
+ * Layers panel or Perform's Map layers strip becomes a block of its own
+ * content on its own row, at the drop time.
  */
 import { get } from 'svelte/store';
 import type { ShowClipMedia } from '../../../types';
@@ -12,16 +14,18 @@ import { clipEnd } from '../../../show/tracks/showTrackEval';
 import { clipMediaFromFile, clipMediaFromTrayPayload, isTrackMediaFile, MEDIA_SOURCE_DRAG_TYPE, withShaderDefaults } from './clipMedia';
 import { focusedTrackId } from './trackLayout';
 import { dropLyricFile, isLyricFile } from '../../../show/lyrics/lyricsPlace';
+import { project } from '../../../stores/layers';
+import { MAPPING_LAYER_DRAG_TYPE } from '../../../vj/clipFromLayer';
 
 /** The drag may carry something a track can take (types only: dragover). */
 export function mayCarryTrackMedia(dt: DataTransfer): boolean {
   const types = Array.from(dt.types ?? []);
-  return types.includes(MEDIA_SOURCE_DRAG_TYPE) || types.includes('Files');
+  return types.includes(MEDIA_SOURCE_DRAG_TYPE) || types.includes(MAPPING_LAYER_DRAG_TYPE) || types.includes('Files');
 }
 
 /** The drop carries a tray card or files a track can take. */
 export function carriesTrackMedia(dt: DataTransfer): boolean {
-  if (dt.getData(MEDIA_SOURCE_DRAG_TYPE)) return true;
+  if (dt.getData(MEDIA_SOURCE_DRAG_TYPE) || dt.getData(MAPPING_LAYER_DRAG_TYPE)) return true;
   return Array.from(dt.files ?? []).some((f) => isTrackMediaFile(f) || isLyricFile(f));
 }
 
@@ -63,6 +67,11 @@ export function placeClipMedia(trackId: string | null, media: ShowClipMedia, at:
  * on the same track. Resolves when every file is placed.
  */
 export async function dropTrackMedia(dt: DataTransfer, trackId: string | null, at: number, opts: { pointerAt?: number } = {}): Promise<void> {
+  const layerId = dt.getData(MAPPING_LAYER_DRAG_TYPE);
+  if (layerId) {
+    dropMappingLayer(layerId, trackId, at);
+    return;
+  }
   const raw = dt.getData(MEDIA_SOURCE_DRAG_TYPE);
   if (raw) {
     let media: ShowClipMedia | null;
@@ -103,4 +112,21 @@ export async function dropTrackMedia(dt: DataTransfer, trackId: string | null, a
       showToast(`${file.name}: ${err instanceof Error ? err.message : String(err)}`, 'warning');
     }
   }
+}
+
+/**
+ * A Map layer dropped on the Timeline: a block of the layer's own content on
+ * its own row (made when it has none) at `at`. A row plays one layer, so a
+ * drop on another row still goes on the layer's own.
+ */
+export function dropMappingLayer(layerId: string, trackId: string | null, at: number): { trackId: string; clipId: string | null } | null {
+  const layer = (get(project)?.layers ?? []).find((l) => l.id === layerId);
+  if (!layer) return null;
+  const tracks = get(showTimeline).layerTracks;
+  // On one of its own rows (the piece's, or a layer added on it): that row.
+  const onOwn = trackId ? tracks.find((t) => t.id === trackId && t.layerId === layer.id) : undefined;
+  const own = onOwn ?? tracks.find((t) => t.layerId === layer.id && !t.subRow);
+  const rowId = own?.id ?? showTimeline.addLayerTrack(layer);
+  if (trackId && trackId !== rowId) showToast(`${layer.name} went on its own row: each row plays one layer.`, 'info');
+  return placeClipMedia(rowId, { kind: 'layer', name: layer.name, src: '' }, at);
 }
