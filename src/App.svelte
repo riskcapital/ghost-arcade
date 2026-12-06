@@ -621,6 +621,8 @@
   import { installShowTrackRuntime } from './lib/show/tracks/showTrackRuntime';
   import { installTimelineLines } from './lib/timeline/lines/timelineLines';
   import { installSignalBus } from './lib/control/signalBusRuntime';
+  import SignalBusUi from './lib/components/control/SignalBusUi.svelte';
+  import { patchMatrix, togglePatchMatrix } from './lib/control/signalBusUi';
   import { installTimelineSound } from './lib/timeline/sound/soundEngine';
   import { installTakeoverRuntime } from './lib/show/takeover/takeoverRuntime';
   import { installEditorRehearsal } from './lib/show/rehearsal/editorRehearsal';
@@ -9719,6 +9721,14 @@
         </svg>
         Keyframes
       </button>
+      <button class="status-pill" class:on={$patchMatrix.open} aria-pressed={$patchMatrix.open} onclick={togglePatchMatrix}
+        title="Patch matrix: signals patched to parameters">
+        <svg class="status-pill-icon" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
+          <path class="ga-neon-stroke" d="M4 5h16v14H4zM4 10h16M4 14.5h16M9.5 5v14M15 5v14"/>
+          <path class="ga-neon-fill" d="M10.6 11h3.3v2.5h-3.3z"/>
+        </svg>
+        Patch
+      </button>
       <button
         class="status-pill"
         class:on={$showTimeline.isOpen && $showTimeline.doc !== 'timeline'}
@@ -9902,6 +9912,7 @@
 
 <!-- MIDI Edit Mode Overlay -->
 <MidiOverlay />
+<SignalBusUi />
 <KeyboardOverlay />
 
 <!-- Global loading overlay (blocks interaction during heavy operations) -->

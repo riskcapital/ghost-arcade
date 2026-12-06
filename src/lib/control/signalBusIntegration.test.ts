@@ -342,3 +342,127 @@ describe('signal routes in the project', () => {
     expect(sent('shader')[0].source.shaderValues.glow).toBe(0.5);
   });
 });
+
+// ── The UI's paths: a slider's right-click, the menu, the patch matrix ──
+
+describe('signal bus UI paths', () => {
+  let ui: typeof import('./signalBusUi');
+  let targets: typeof import('./signalBusTargets');
+  beforeAll(async () => {
+    ui = await import('./signalBusUi');
+    targets = await import('./signalBusTargets');
+  });
+  beforeEach(() => {
+    hooks.setHistoryCallback(() => commit(capture()), {
+      capture, commit,
+      amend: () => { const s = capture(); historyModule.history.amend(s.project, s.keyframes, s.output); },
+      amendTo: (c: unknown) => { const s = c as Captured; historyModule.history.amend(s.project, s.keyframes, s.output, { live: true }); },
+    });
+    resetHistory();
+  });
+
+  /** A slider as the panels draw it: only its attributes matter here (the slider carries them itself). */
+  const slider = (attrs: Record<string, string>) => {
+    const el: any = { getAttribute: (n: string) => attrs[n] ?? null };
+    el.closest = () => (Object.keys(attrs).length ? el : null);
+    return el as Element;
+  };
+  const selected = (id: string) => ({ ...get(layers.project), selectedLayerId: id });
+  const at = (attrs: Record<string, string>, id: string) => ui.sliderBusTarget(slider(attrs), selected(id), null);
+
+  it('reads the bus target the way the Timeline ◆ reads a control', () => {
+    expect(at({ 'data-midi-path': 'map:layer:opacity' }, 'piece')).toEqual({ scope: 'layer', layerId: 'piece', key: 'layer:opacity' });
+    expect(at({ 'data-line-key': 'layer:opacity' }, 'piece')).toEqual({ scope: 'layer', layerId: 'piece', key: 'layer:opacity' });
+    expect(at({ 'data-midi-path': 'map:shader:glow' }, 'shader')).toEqual({ scope: 'layer', layerId: 'shader', key: 'shader:glow' });
+    expect(at({ 'data-midi-path': 'map:edge:outline:stroke.speed' }, 'piece')).toEqual({ scope: 'layer', layerId: 'piece', key: 'edge:outline:stroke.speed' });
+    expect(at({ 'data-line-key': 'vsynth:vsFeedback' }, 'synth')).toEqual({ scope: 'layer', layerId: 'synth', key: 'vsynth:vsFeedback' });
+    // Not a parameter the bus drives: transport, a shader input the layer lacks, a VJ path, nothing.
+    expect(at({ 'data-midi-path': 'map:media:play' }, 'piece')).toBeNull();
+    expect(at({ 'data-midi-path': 'map:shader:nope' }, 'shader')).toBeNull();
+    expect(at({ 'data-midi-path': 'vj:0:opacity' }, 'piece')).toBeNull();
+    expect(at({}, 'piece')).toBeNull();
+    // While a Timeline block is being edited its media's own controls belong to the block, not the bus.
+    expect(ui.sliderBusTarget(slider({ 'data-midi-path': 'map:shader:glow' }), selected('shader'), 'clip-1')).toBeNull();
+    expect(ui.sliderBusTarget(slider({ 'data-line-key': 'look:intensity', 'data-line-scope': 'look', 'data-line-target': 'l1' }), selected('piece'), null)).toBeNull();
+  });
+
+  it('a layer effect param and a Stage FX param', () => {
+    const p = structuredClone(get(layers.project)) as any;
+    p.layers.find((l: any) => l.id === 'piece').effects = [{ id: 'fx1', type: 'cubeLut', enabled: true, opacity: 1, params: { lutStrength: 0.3 } }];
+    p.mappingComposition = { ...(p.mappingComposition ?? {}), enabled: true, effects: [{ id: 'sfx', type: 'cubeLut', enabled: true, opacity: 1, params: { lutStrength: 0.2 } }], stageEffects: [], activeStageEffectId: null };
+    p.selectedLayerId = 'piece';
+    expect(ui.sliderBusTarget(slider({ 'data-midi-path': 'map:effect:fx1:lutStrength' }), p, null)).toEqual({ scope: 'layer', layerId: 'piece', key: 'fx:fx1:lutStrength' });
+    expect(ui.sliderBusTarget(slider({ 'data-midi-path': 'map:stage-effect:sfx:lutStrength' }), p, null)).toEqual({ scope: 'stage', layerId: '', key: 'stage:fx:sfx:lutStrength' });
+    // Mix is not something live composition values set.
+    expect(ui.sliderBusTarget(slider({ 'data-midi-path': 'map:stage-effect:sfx:opacity' }), p, null)).toBeNull();
+  });
+
+  it('the menu’s patch drives the slider’s parameter on output; undo takes it off', () => {
+    const target = at({ 'data-midi-path': 'map:layer:opacity' }, 'piece')!;
+    // What the menu does on a pick.
+    const route = makeRoute('cv:drum.kick', target);
+    project().addSignalRoute(route);
+    expect(routes().map(targets.routeTargetId)).toEqual([targets.busTargetId(target)]);
+
+    kick = 0;
+    runtime.stepSignalBus(1 / 60, 0);
+    expect(sent('piece')[0].opacity).toBeCloseTo(0, 5);
+    kick = 1;
+    for (let i = 0; i < 6; i++) runtime.stepSignalBus(1 / 60, 0);
+    expect(sent('piece')[0].opacity).toBeGreaterThan(0.9);
+    // The stored opacity never moved.
+    expect(layerById('piece').opacity ?? 1).toBe(1);
+
+    // The marks find the slider's target in the running patch under the same id.
+    const bus = runtime.currentSignalBus()!;
+    expect(bus.targets.map(targets.busTargetId)).toEqual([targets.busTargetId(target)]);
+
+    expect(undo()).toBe(true);
+    expect(routes()).toEqual([]);
+    expect(runtime.stepSignalBus(1 / 60, 0)).toBe(false);
+    expect(sent('piece')[0].opacity ?? 1).toBe(1);
+  });
+
+  it('the patch matrix’s edits: a drag is one undo step, a mode pick another, saved with the project', async () => {
+    vi.useFakeTimers();
+    const target = { scope: 'led' as const, layerId: '', key: 'led:strip:brightness' };
+    const route = makeRoute('lfo:sine/4', target);
+    project().addSignalRoute(route);
+    for (const amount of [0.8, 0.4, -0.2]) project().updateSignalRoute(route.id, { amount }, true);
+    hooks.flushPendingHistorySnapshot();
+    project().updateSignalRoute(route.id, { mode: 'trig', curve: 'exp' });
+    expect(routes()[0]).toMatchObject({ amount: -0.2, mode: 'trig', curve: 'exp' });
+    expect(undo()).toBe(true);
+    expect(routes()[0]).toMatchObject({ amount: -0.2, mode: 'env', curve: 'linear' });
+    expect(undo()).toBe(true);
+    expect(routes()[0]?.amount).toBe(1);
+    expect(redo()).toBe(true);
+    expect(redo()).toBe(true);
+    const saved = JSON.parse(JSON.stringify(project().exportProject()));
+    await open({ version: '2.1.12', project: saved.project });
+    expect(routes()).toEqual([{ ...route, amount: -0.2, mode: 'trig', curve: 'exp' }]);
+  });
+
+  it('names targets and signals for the menu and the matrix', () => {
+    const p = get(layers.project);
+    expect(targets.busTargetLabel({ scope: 'layer', layerId: 'piece', key: 'layer:opacity' }, p)).toEqual({ owner: 'Piece', name: 'Opacity' });
+    expect(targets.busTargetLabel({ scope: 'led', layerId: '', key: 'led:strip:brightness' }, p)).toEqual({ owner: 'LEDs · Strip', name: 'Brightness' });
+    const catalog = targets.signalCatalog();
+    expect(catalog.map((g) => g.prefix).slice(0, 2)).toEqual(['audio', 'cv']);
+    expect(targets.signalLabel('audio:bass', catalog)).toEqual({ group: 'Audio', name: 'Bass' });
+    expect(targets.signalLabel('lfo:sine/4', catalog)).toEqual({ group: 'Tempo LFOs', name: 'Sine · 4 beats' });
+    // A signal this build does not offer keeps its id.
+    expect(targets.signalLabel('pencil:nib', catalog)).toEqual({ group: 'Pencil', name: 'nib' });
+    const found = targets.filterSignalCatalog(catalog, 'sine 4');
+    expect(found.flatMap((g) => g.items.map((i) => i.id))).toEqual(['lfo:sine/4']);
+    expect(targets.filterSignalCatalog(catalog, 'zzz')).toEqual([]);
+  });
+});
+
+function makeRoute(source: string, target: import('./signalBusTargets').BusTarget) {
+  return {
+    id: `ui-${source}`, source: source as never, targetPath: target.key,
+    ...(target.scope === 'layer' ? { layerId: target.layerId } : {}),
+    mode: 'env' as const, amount: 1, attackMs: 0, releaseMs: 120, curve: 'linear' as const,
+  };
+}
