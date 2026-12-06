@@ -86,6 +86,8 @@ struct SolverSetup {
     fields: Vec<ForceField>,
 }
 
+type VolumeFn = Box<dyn Fn(f32) -> SdfDesc>;
+
 struct MatterStill {
     name: &'static str,
     camera: Camera,
@@ -95,7 +97,7 @@ struct MatterStill {
     sun: (f32, f32, f32, f32),
     /// Extra emissive / dark meshes beside the floor: (model, material).
     props: Vec<(Mat4, Material)>,
-    volume: Option<([u32; 3], Box<dyn Fn(f32) -> SdfDesc>)>,
+    volume: Option<([u32; 3], VolumeFn)>,
     solver: Option<Box<dyn Fn() -> SolverSetup>>,
     /// Sim frames (1/60 s) before the still.
     preroll: u32,
@@ -114,14 +116,16 @@ fn camera(position: [f32; 3], target: [f32; 3], focal: f32, f_stop: f32) -> Came
 
 fn basalt_monolith(t: f32) -> SdfDesc {
     SdfDesc {
-        min: [-0.95, 0.0, -0.95],
-        max: [0.95, 2.1, 0.95],
+        min: [-1.0, 0.0, -1.0],
+        max: [1.0, 2.1, 1.0],
         forms: vec![
             Form::new(Shape::TwistBox { half: [0.3, 0.86, 0.26], round: 0.07, twist: 0.85 }, [0.0, 0.86, 0.0]),
             Form::new(Shape::Blob { radius: 0.36, bumps: 0.07, frequency: 3.0 }, [0.02, 1.72, 0.0]).blend(Blend::Union, 0.28),
             Form::new(Shape::RoundBox { half: [0.46, 0.05, 0.3], round: 0.04 }, [0.22, 1.22, 0.08]).rotate([0.2, 0.3, 1.0], 0.35).blend(Blend::Union, 0.12),
             Form::new(Shape::Sphere { radius: 0.62 }, [0.0, -0.18, 0.0]).blend(Blend::Union, 0.3),
             Form::new(Shape::Torus { major: 0.42, minor: 0.06 }, [0.0, 1.72, 0.0]).rotate([1.0, 0.0, 0.3], 1.2).blend(Blend::Subtract, 0.05),
+            // A basin catches the pour.
+            Form::new(Shape::Torus { major: 0.84, minor: 0.07 }, [0.0, 0.07, 0.0]).blend(Blend::Union, 0.06),
         ],
         sculpt: Sculpt {
             curl: 0.045,
@@ -157,7 +161,7 @@ fn stills() -> Vec<MatterStill> {
     vec![
         MatterStill {
             name: "matter-01-liquid-gold-monolith",
-            camera: camera([1.55, 1.15, 3.3], [0.0, 1.05, 0.0], 45.0, 2.8),
+            camera: camera([2.3, 1.35, 4.4], [0.0, 1.0, 0.0], 35.0, 4.0),
             lights: vec![
                 spot([-2.2, 5.2, -3.6], [0.0, 1.1, 0.0], [1.0, 0.72, 0.42], 5200.0, 0.22, 1.4),
                 spot([0.15, 6.0, 0.6], [0.0, 1.4, 0.0], [1.0, 0.93, 0.8], 2400.0, 0.12, 1.2),
@@ -165,26 +169,26 @@ fn stills() -> Vec<MatterStill> {
             ],
             fog: fog(0.035, [1.0, 0.82, 0.62]),
             optics: OpticsSettings { exposure: 1.5, bloom: 0.07, streak: 0.05, ..OpticsSettings::default() },
-            sun: (-2.2, 0.05, 900.0, 2.5),
+            sun: (-2.2, 0.05, 220.0, 2.5),
             props: backdrop.clone(),
             volume: Some(([144, 160, 144], Box::new(basalt_monolith))),
             solver: Some(Box::new(|| {
-                let domain = MpmDomain { origin: [-1.25, 0.0, -1.25], dx: 2.5 / 128.0, dims: [128, 128, 128], substeps: 4, gravity: 9.8 };
+                let domain = MpmDomain { origin: [-1.0, 0.0, -1.0], dx: 0.0125, dims: [160, 192, 160], substeps: 4, gravity: 9.8, time_scale: 0.35 };
                 SolverSetup {
                     domain,
                     material: MpmMaterial::liquid_gold(),
                     initial: Vec::new(),
                     capacity: 1_000_000,
-                    emitter: Some(Emitter { position: [0.05, 2.38, 0.02], velocity: [0.0, -1.4, 0.0], radius: 0.075, rate: 260_000.0 }),
+                    emitter: Some(Emitter { position: [0.05, 2.3, 0.02], velocity: [0.0, -1.6, 0.0], radius: 0.085, rate: 0.0 }),
                     fields: Vec::new(),
                 }
             })),
-            preroll: 200,
+            preroll: 170,
             time: 3.0,
         },
         MatterStill {
             name: "matter-02-iridescent-morph",
-            camera: camera([0.0, 1.55, 3.0], [0.0, 1.45, 0.0], 60.0, 2.0),
+            camera: camera([0.0, 1.6, 3.7], [0.0, 1.45, 0.0], 50.0, 2.8),
             lights: vec![
                 spot([-2.4, 4.8, 1.6], [0.0, 1.4, 0.0], [1.0, 0.97, 0.94], 2600.0, 0.2, 1.4),
                 spot([1.2, 4.0, -3.4], [0.0, 1.5, 0.0], [0.9, 0.95, 1.0], 3600.0, 0.18, 1.2),
@@ -192,7 +196,7 @@ fn stills() -> Vec<MatterStill> {
                 spot([-3.2, 0.9, -1.0], [0.0, 1.5, 0.0], [0.15, 0.7, 1.0], 900.0, 0.14, 1.6),
             ],
             fog: fog(0.02, [0.85, 0.88, 1.0]),
-            optics: OpticsSettings { exposure: 1.4, bloom: 0.06, ..OpticsSettings::default() },
+            optics: OpticsSettings { exposure: 1.4, bloom: 0.035, streak: 0.0, ..OpticsSettings::default() },
             sun: (1.1, 0.12, 300.0, 4.0),
             props: backdrop.clone(),
             volume: Some((
@@ -210,12 +214,12 @@ fn stills() -> Vec<MatterStill> {
                     ],
                     sculpt: Sculpt { curl: 0.07, curl_frequency: 1.7, curl_speed: 0.25, ..Sculpt::default() },
                     look: Look {
-                        albedo: [0.62, 0.62, 0.66],
-                        roughness: 0.1,
+                        albedo: [0.3, 0.3, 0.33],
+                        roughness: 0.08,
                         metallic: 1.0,
-                        film_nm: 360.0,
+                        film_nm: 520.0,
                         film_ior: 1.42,
-                        film_swirl: 170.0,
+                        film_swirl: 280.0,
                         ..Look::default()
                     },
                     casts_shadow: true,
@@ -229,7 +233,7 @@ fn stills() -> Vec<MatterStill> {
         },
         MatterStill {
             name: "matter-03-dispersive-gyroid-glass",
-            camera: camera([0.35, 1.0, 2.5], [0.0, 0.82, 0.0], 60.0, 2.2),
+            camera: camera([0.5, 1.05, 3.1], [0.0, 0.8, 0.0], 50.0, 2.8),
             lights: vec![
                 spot([-1.8, 4.4, 1.2], [0.0, 0.8, 0.0], [1.0, 0.96, 0.9], 2200.0, 0.2, 1.2),
                 spot([0.4, 5.0, -2.6], [0.0, 0.8, 0.0], [0.85, 0.9, 1.0], 2600.0, 0.16, 1.2),
@@ -254,7 +258,7 @@ fn stills() -> Vec<MatterStill> {
                         Form::new(Shape::Sphere { radius: 0.6 }, [0.0, 0.8, 0.0]),
                         Form::new(Shape::Torus { major: 0.6, minor: 0.045 }, [0.0, 0.8, 0.0]).rotate([1.0, 0.0, 0.2], 1.3).blend(Blend::Union, 0.05),
                     ],
-                    sculpt: Sculpt { gyroid_cell: 0.34, gyroid_thickness: 0.028, gyroid: 1.0, curl: 0.0, ..Sculpt::default() },
+                    sculpt: Sculpt { gyroid_cell: 0.46, gyroid_thickness: 0.032, gyroid: 1.0, curl: 0.0, ..Sculpt::default() },
                     look: Look {
                         albedo: [1.0, 1.0, 1.0],
                         roughness: 0.02,
@@ -275,14 +279,14 @@ fn stills() -> Vec<MatterStill> {
         },
         MatterStill {
             name: "matter-04-snow-impact",
-            camera: camera([2.25, 0.62, 2.55], [-0.05, 0.58, 0.0], 35.0, 2.8),
+            camera: camera([0.1, 0.85, 3.6], [-0.15, 0.6, 0.0], 35.0, 4.0),
             lights: vec![
                 spot([3.2, 5.6, 1.8], [0.0, 0.5, 0.0], [0.62, 0.76, 1.0], 4200.0, 0.24, 1.3),
                 spot([-2.6, 3.0, -3.2], [0.0, 0.6, 0.0], [1.0, 0.6, 0.3], 3200.0, 0.2, 1.4),
             ],
-            fog: fog(0.05, [0.75, 0.82, 1.0]),
+            fog: fog(0.018, [0.75, 0.82, 1.0]),
             optics: OpticsSettings { exposure: 1.4, bloom: 0.07, ..OpticsSettings::default() },
-            sun: (-2.5, 0.06, 200.0, 1.5),
+            sun: (-2.5, 0.06, 45.0, 1.5),
             props: backdrop.clone(),
             volume: Some((
                 [160, 112, 160],
@@ -301,16 +305,16 @@ fn stills() -> Vec<MatterStill> {
                 }),
             )),
             solver: Some(Box::new(|| {
-                let domain = MpmDomain { origin: [-1.25, 0.0, -1.25], dx: 2.5 / 160.0, dims: [160, 112, 160], substeps: 4, gravity: 9.8 };
-                let ball = fill_sphere(&domain, [-0.6, 0.95, 0.0], 0.42, [3.6, -0.6, 0.0], 0x51ab);
+                let domain = MpmDomain { origin: [-1.25, 0.0, -1.25], dx: 2.5 / 160.0, dims: [160, 112, 160], substeps: 4, gravity: 9.8, time_scale: 0.2 };
+                let ball = fill_sphere(&domain, [-0.78, 0.8, 0.0], 0.3, [4.2, 0.3, 0.0], 0x51ab);
                 SolverSetup { domain, material: MpmMaterial::snow(), capacity: ball.len() as u32, initial: ball, emitter: None, fields: Vec::new() }
             })),
-            preroll: 22,
+            preroll: 40,
             time: 0.0,
         },
         MatterStill {
             name: "matter-05-jelly-drop",
-            camera: camera([0.0, 0.95, 2.55], [0.0, 0.38, 0.0], 50.0, 2.4),
+            camera: camera([0.4, 1.15, 3.3], [0.0, 0.45, 0.0], 40.0, 3.5),
             lights: vec![
                 spot([-1.8, 3.6, -2.4], [0.0, 0.4, 0.0], [1.0, 0.86, 0.75], 3600.0, 0.24, 1.3),
                 spot([2.0, 4.2, 1.8], [0.0, 0.4, 0.0], [0.85, 0.9, 1.0], 1800.0, 0.26, 1.6),
@@ -336,26 +340,26 @@ fn stills() -> Vec<MatterStill> {
                 }),
             )),
             solver: Some(Box::new(|| {
-                let domain = MpmDomain { origin: [-1.25, 0.0, -1.25], dx: 2.5 / 160.0, dims: [160, 128, 160], substeps: 4, gravity: 9.8 };
+                let domain = MpmDomain { origin: [-1.25, 0.0, -1.25], dx: 2.5 / 160.0, dims: [160, 128, 160], substeps: 4, gravity: 9.8, time_scale: 0.25 };
                 let mut initial = fill_sphere(&domain, [-0.32, 0.75, 0.05], 0.27, [0.0, -0.5, 0.0], 1);
                 initial.extend(fill_sphere(&domain, [0.3, 1.05, -0.12], 0.25, [0.0, -0.8, 0.0], 2));
                 initial.extend(fill_box(&domain, [-0.15, 1.35, 0.15], [0.25, 1.75, 0.55], [0.0, -0.4, 0.0], 3));
                 SolverSetup { domain, material: MpmMaterial::jelly(), capacity: initial.len() as u32, initial, emitter: None, fields: Vec::new() }
             })),
-            preroll: 42,
+            preroll: 96,
             time: 0.0,
         },
         MatterStill {
             name: "matter-06-performer-sand",
-            camera: camera([1.05, 1.25, 5.3], [0.0, 1.0, 3.0], 50.0, 2.4),
+            camera: camera([1.4, 1.35, 6.4], [0.0, 1.05, 3.0], 40.0, 3.5),
             lights: vec![
-                spot([-2.4, 4.6, 1.2], [0.0, 1.0, 3.0], [1.0, 0.78, 0.55], 4200.0, 0.22, 1.3),
+                spot([-2.4, 4.6, 1.2], [0.0, 1.0, 3.0], [1.0, 0.78, 0.55], 1500.0, 0.22, 1.3),
                 spot([1.6, 3.6, 6.2], [0.0, 1.0, 3.0], [0.5, 0.62, 0.95], 1200.0, 0.3, 1.8),
                 spot([0.3, 5.0, 1.4], [0.0, 1.2, 3.0], [1.0, 0.3, 0.5], 2000.0, 0.12, 1.2),
             ],
             fog: fog(0.04, [0.95, 0.85, 0.8]),
-            optics: OpticsSettings { exposure: 1.45, bloom: 0.08, ..OpticsSettings::default() },
-            sun: (-1.6, 0.08, 400.0, 2.0),
+            optics: OpticsSettings { exposure: 1.05, bloom: 0.08, ..OpticsSettings::default() },
+            sun: (-1.6, 0.08, 70.0, 2.0),
             props: backdrop.clone(),
             volume: Some((
                 [144, 152, 96],
@@ -388,17 +392,12 @@ fn stills() -> Vec<MatterStill> {
                 }),
             )),
             solver: Some(Box::new(|| {
-                let domain = MpmDomain { origin: [-1.2, 0.0, 1.8], dx: 0.019, dims: [128, 128, 96], substeps: 4, gravity: 9.8 };
-                SolverSetup {
-                    domain,
-                    material: MpmMaterial::sand(),
-                    initial: Vec::new(),
-                    capacity: 700_000,
-                    emitter: Some(Emitter { position: [-0.17, 2.3, 2.96], velocity: [0.0, -0.6, 0.0], radius: 0.06, rate: 170_000.0 }),
-                    fields: Vec::new(),
-                }
+                let domain = MpmDomain { origin: [-0.6, 0.0, 2.4], dx: 0.01, dims: [120, 240, 120], substeps: 4, gravity: 9.8, time_scale: 0.25 };
+                // A sheet of sand let go above the performer.
+                let initial = fill_box(&domain, [-0.3, 2.05, 2.85], [0.3, 2.15, 3.12], [0.0, -0.4, 0.0], 0x5a4d);
+                SolverSetup { domain, material: MpmMaterial::sand(), capacity: initial.len() as u32, initial, emitter: None, fields: Vec::new() }
             })),
-            preroll: 170,
+            preroll: 190,
             time: 1.0,
         },
     ]
@@ -464,13 +463,14 @@ fn forge_matter_stills_and_budget() {
         let volume_desc = |t: f32| still.volume.as_ref().map(|(_, make)| make(t));
         // Pre-roll the matter (the volume holds still as the collider).
         let started = std::time::Instant::now();
-        for frame in 0..still.preroll {
+        let preroll = std::env::var("GA_MATTER_PREROLL").ok().and_then(|v| v.parse().ok()).unwrap_or(still.preroll);
+        for frame in 0..preroll {
             let mut encoder = device.create_command_encoder(&Default::default());
-            if let (Some(v), Some(desc)) = (volume.as_mut(), volume_desc(still.time)) {
-                if frame == 0 {
-                    v.update(queue, &desc);
-                    v.encode_build(&mut encoder);
-                }
+            if frame == 0
+                && let (Some(v), Some(desc)) = (volume.as_mut(), volume_desc(still.time))
+            {
+                v.update(queue, &desc);
+                v.encode_build(&mut encoder);
             }
             if let Some(s) = solver.as_mut() {
                 s.encode_frame(device, queue, &mut encoder, volume.as_ref());
@@ -567,9 +567,10 @@ fn forge_matter_stills_and_budget() {
         let draw_ms = (cut_ms[3] - cut_ms[2]).max(0.0);
         let new_ms = sdf_ms + sim_ms + draw_ms;
         let particles = solver.as_ref().map_or(0, |s| s.active);
+        let substeps = solver.as_ref().map_or(0, |s| s.substeps());
         let grid = volume.as_ref().map_or(String::from("-"), |v| format!("{}X{}X{}", v.dims[0], v.dims[1], v.dims[2]));
         eprintln!(
-            "[forge-matter] {}: full frame {:.2} ms; new passes {new_ms:.2} ms = SDF build+draw {sdf_ms:.2}, MPM sim {sim_ms:.2}, MPM draw {draw_ms:.2}; {particles} particles; volume {grid}",
+            "[forge-matter] {}: full frame {:.2} ms; new passes {new_ms:.2} ms = SDF build+draw {sdf_ms:.2}, MPM sim {sim_ms:.2}, MPM draw {draw_ms:.2}; {particles} particles x {substeps} substeps; volume {grid}",
             still.name, cut_ms[3]
         );
         for e in gpu.errors.lock().unwrap().iter().take(3) {
@@ -578,11 +579,11 @@ fn forge_matter_stills_and_budget() {
         let mean = pixels.iter().step_by(4).map(|&v| v as f64).sum::<f64>() / (WIDTH * HEIGHT) as f64;
         assert!(mean > 1.0 && mean < 220.0, "{} is blank or blown out (mean {mean})", still.name);
         let mut text = format!(
-            "GHOST FORGE MATTER - NEW PASSES {new_ms:.1} MS (SDF {sdf_ms:.1} / MPM SIM {sim_ms:.1} / MPM DRAW {draw_ms:.1}) - FULL FRAME {:.1} MS - 1920X1080 - VOLUME {grid}",
+            "NEW PASSES {new_ms:.1} MS (SDF {sdf_ms:.1} / MPM SIM {sim_ms:.1} / MPM DRAW {draw_ms:.1}) - FRAME {:.1} MS - SDF {grid}",
             cut_ms[3]
         );
         if particles > 0 {
-            text.push_str(&format!(" - {:.2}M PARTICLES", particles as f64 / 1e6));
+            text.push_str(&format!(" - {:.2}M PARTICLES X {substeps} SUBSTEPS", particles as f64 / 1e6));
         }
         text.push_str(&format!(" - {}", still.name.to_uppercase()));
         caption(&mut pixels, WIDTH, HEIGHT, &text);

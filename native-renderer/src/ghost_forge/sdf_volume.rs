@@ -383,10 +383,12 @@ fn voronoi(p: vec3f) -> vec2f {
             }
         }
     }
+    // The border search around the nearest feature: 3^3 neighbours (the
+    // exact 5^3 differs only near cell corners, invisible in a seam).
     var border = 8.0;
-    for (var z = -2; z <= 2; z++) {
-        for (var y = -2; y <= 2; y++) {
-            for (var x = -2; x <= 2; x++) {
+    for (var z = -1; z <= 1; z++) {
+        for (var y = -1; y <= 1; y++) {
+            for (var x = -1; x <= 1; x++) {
                 let cell = best_cell + vec3f(f32(x), f32(y), f32(z));
                 let r = cell + 0.5 + 0.42 * sdf_hash33(i + cell) - f;
                 let d = r - best_r;
@@ -525,14 +527,19 @@ fn build(@builtin(global_invocation_id) id: vec3u) {
     }
     if (vol.extra.y > 0.0) { d = smin(d, mesh_at(q), vol.extra.x); }
     if (vol.extra.z > 0.0) { d = smin(d, depth_at(q), vol.extra.x); }
-    if (vol.warp.w > 0.0) {
+    // Weathering and seams only reshape the skin: far from it, the plain
+    // distance is already a valid bound (both only push d outward), so the
+    // costly noise runs on a narrow band.
+    let band = 6.0 * vox + vol.warp.w + vol.voronoi.y * 2.0;
+    let skin = abs(d) < band;
+    if (vol.warp.w > 0.0 && skin) {
         d += vol.warp.w * billow(q * vol.gyroid.w);
     }
     if (vol.gyroid.z > 0.0) {
         let sheet = gyroid_sheet(q, vol.gyroid.x, vol.gyroid.y);
         d = mix(d, smax(d, sheet, vol.gyroid.y * 0.8), vol.gyroid.z);
     }
-    if (vol.voronoi.z > 0.0) {
+    if (vol.voronoi.z > 0.0 && skin) {
         let seam = seam_distance(q, vol.voronoi.x);
         d = mix(d, smax(d, vol.voronoi.y - seam, vol.voronoi.y * 0.5), vol.voronoi.z);
     }

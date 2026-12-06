@@ -76,9 +76,9 @@ impl Matter {
             for volume in volumes.iter().filter(|v| !v.is_glass()) {
                 self.sdf.draw_opaque(&mut pass, &frame.lit_group, volume);
             }
-            for draw in &draws {
-                self.mpm.draw_grains(&mut pass, &frame.lit_group, draw);
-            }
+        }
+        for draw in &draws {
+            self.mpm.encode_grains(device, encoder, targets, &frame.lit_group, draw);
         }
         let liquids: Vec<_> = draws.iter().filter(|d| MpmPasses::is_liquid(d)).collect();
         let glass = volumes.iter().any(|v| v.is_glass());

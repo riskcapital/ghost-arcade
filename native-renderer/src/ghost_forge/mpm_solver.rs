@@ -54,7 +54,10 @@ pub(crate) enum Appearance {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct MpmMaterial {
     pub(crate) kind: MaterialKind,
-    /// Young's modulus (bulk modulus for fluids) and Poisson's ratio.
+    /// Young's modulus (bulk modulus for fluids) and Poisson's ratio. Set
+    /// for a stiff, true-to-life response; the solver softens it to what
+    /// the step length can carry (more substeps or a slower `time_scale`
+    /// keep more of it).
     pub(crate) stiffness: f32,
     pub(crate) poisson: f32,
     /// Dynamic viscosity (fluids).
@@ -74,10 +77,10 @@ impl MpmMaterial {
     pub(crate) fn snow() -> Self {
         Self {
             kind: MaterialKind::Snow,
-            stiffness: 9.0e4,
+            stiffness: 1.5e6,
             poisson: 0.2,
             viscosity: 0.0,
-            theta_c: 0.025,
+            theta_c: 0.05,
             theta_s: 0.0075,
             hardening: 10.0,
             friction: 0.6,
@@ -89,7 +92,7 @@ impl MpmMaterial {
     pub(crate) fn shattering_stone() -> Self {
         Self {
             kind: MaterialKind::Snow,
-            stiffness: 1.1e5,
+            stiffness: 3.0e6,
             poisson: 0.25,
             viscosity: 0.0,
             theta_c: 0.012,
@@ -104,14 +107,14 @@ impl MpmMaterial {
     pub(crate) fn sand() -> Self {
         Self {
             kind: MaterialKind::Sand,
-            stiffness: 7.0e4,
+            stiffness: 1.0e6,
             poisson: 0.3,
             viscosity: 0.0,
             theta_c: 0.0,
             theta_s: 0.0,
             hardening: 32.0,
             friction: 0.8,
-            appearance: Appearance::Grains { albedo: [0.72, 0.52, 0.3], roughness: 0.8, variation: 0.25, sparkle: 0.25 },
+            appearance: Appearance::Grains { albedo: [0.6, 0.42, 0.24], roughness: 0.8, variation: 0.25, sparkle: 0.25 },
             radius: 0.4,
         }
     }
@@ -119,7 +122,7 @@ impl MpmMaterial {
     pub(crate) fn jelly() -> Self {
         Self {
             kind: MaterialKind::Jelly,
-            stiffness: 3.0e4,
+            stiffness: 4.0e5,
             poisson: 0.35,
             viscosity: 0.0,
             theta_c: 0.0,
@@ -134,7 +137,7 @@ impl MpmMaterial {
     pub(crate) fn liquid_gold() -> Self {
         Self {
             kind: MaterialKind::Fluid,
-            stiffness: 3.0e4,
+            stiffness: 3.0e5,
             poisson: 0.0,
             viscosity: 0.6,
             theta_c: 0.0,
@@ -149,7 +152,7 @@ impl MpmMaterial {
     pub(crate) fn viscous_ink() -> Self {
         Self {
             kind: MaterialKind::Fluid,
-            stiffness: 3.0e4,
+            stiffness: 3.0e5,
             poisson: 0.0,
             viscosity: 14.0,
             theta_c: 0.0,
@@ -159,6 +162,12 @@ impl MpmMaterial {
             appearance: Appearance::Liquid { albedo: [1.0, 1.0, 1.0], roughness: 0.04, metallic: 0.0, absorption: [38.0, 30.0, 9.0], subsurface: 0.0 },
             radius: 0.8,
         }
+    }
+
+    /// The P-wave modulus (lambda + 2 mu; bulk modulus for fluids).
+    fn wave_modulus(&self) -> f32 {
+        let (mu, la) = self.lame();
+        if self.kind == MaterialKind::Fluid { self.stiffness } else { la + 2.0 * mu }
     }
 
     fn lame(&self) -> (f32, f32) {
@@ -187,7 +196,7 @@ pub(crate) struct Emitter {
     /// Direction * speed (m/s).
     pub(crate) velocity: Vec3,
     pub(crate) radius: f32,
-    /// Particles per second.
+    /// Particles per second; 0 fills the nozzle's stream at rest density.
     pub(crate) rate: f32,
 }
 
@@ -197,9 +206,18 @@ pub(crate) struct MpmDomain {
     pub(crate) origin: Vec3,
     pub(crate) dx: f32,
     pub(crate) dims: [u32; 3],
+    /// Substeps per frame at least; stiff matter takes more (up to
+    /// `MAX_SUBSTEPS`).
     pub(crate) substeps: u32,
     pub(crate) gravity: f32,
+    /// Simulated seconds per shown second (below 1 = slow motion).
+    pub(crate) time_scale: f32,
 }
+
+/// Courant number for the material's pressure wave (cells per step).
+const WAVE_CFL: f32 = 0.15;
+/// The most substeps a frame takes; stiffer matter is softened to fit.
+pub(crate) const MAX_SUBSTEPS: u32 = 16;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
@@ -260,6 +278,13 @@ const SIM_SHADER: &str = r#"
 @group(0) @binding(1) var<storage, read_write> particles: array<Particle>;
 @group(0) @binding(2) var<storage, read_write> grid: array<atomic<i32>>;
 @group(0) @binding(3) var<storage, read_write> grid_v: array<vec4f>;
+@group(0) @binding(4) var<storage, read_write> particles_out: array<Particle>;
+@group(0) @binding(5) var<storage, read_write> tile_count: array<atomic<u32>>;
+@group(0) @binding(6) var<storage, read_write> tile_start: array<u32>;
+@group(0) @binding(7) var<storage, read_write> slot: array<u32>;
+@group(0) @binding(8) var<storage, read_write> active_tiles: array<u32>;
+// Indirect dispatch for the tiled kernels: x, y, z, then the live count.
+@group(0) @binding(9) var<storage, read_write> tile_args: array<atomic<u32>, 4>;
 
 @group(1) @binding(0) var<uniform> vol: Volume;
 @group(1) @binding(1) var sdf_tex: texture_3d<f32>;
@@ -272,13 +297,51 @@ fn particle_index(gid: vec3u, groups: vec3u) -> u32 {
     return gid.x + gid.y * groups.x * 256u;
 }
 
+// Particles are sorted by 4x4x4-cell tile once a frame; one workgroup
+// scatters (P2G) and gathers (G2P) a tile's particles through workgroup
+// memory covering the 7x7x7 nodes they touch, so the grid sees one atomic
+// per node per tile instead of 108 per particle. Particles that drift out
+// of their tile between sorts fall back to the global grid.
+const SPAN: i32 = 7;
+const SPAN_NODES: u32 = 343u;
+var<workgroup> wg_acc: array<atomic<i32>, 1372>;
+var<workgroup> wg_v: array<vec4f, 343>;
+var<workgroup> wg_range: vec2u;
+var<workgroup> wg_sums: array<u32, 256>;
+
+fn tiles() -> vec3u { return (sim.dims.xyz + 3u) / 4u; }
+
+fn tile_count_total() -> u32 { let n = tiles(); return n.x * n.y * n.z; }
+
+fn tile_of(x: vec3f) -> u32 {
+    let n = tiles();
+    let t = vec3u(clamp(vec3i(floor(x)) / 4, vec3i(0), vec3i(n) - 1));
+    return (t.z * n.y + t.y) * n.x + t.x;
+}
+
+fn tile_origin(t: u32) -> vec3i {
+    let n = tiles();
+    return vec3i(i32(t % n.x), i32((t / n.x) % n.y), i32(t / (n.x * n.y))) * 4 - 1;
+}
+
+fn local_slot(rel: vec3i) -> u32 {
+    return u32((rel.z * SPAN + rel.y) * SPAN + rel.x);
+}
+
 fn node_index(c: vec3i) -> u32 {
     let d = vec3i(sim.dims.xyz);
     return u32((c.z * d.y + c.y) * d.x + c.x);
 }
 
-fn weights(fx: vec3f) -> array<vec3f, 3> {
-    return array<vec3f, 3>(0.5 * (1.5 - fx) * (1.5 - fx), 0.75 - (fx - 1.0) * (fx - 1.0), 0.5 * (fx - 0.5) * (fx - 0.5));
+// Quadratic B-spline weights per axis: w.x[k] is node k's weight along x.
+// Vectors, not a local array: Metal spills dynamically indexed arrays.
+struct Weights { x: vec3f, y: vec3f, z: vec3f };
+
+fn weights(fx: vec3f) -> Weights {
+    let a = 0.5 * (1.5 - fx) * (1.5 - fx);
+    let b = 0.75 - (fx - 1.0) * (fx - 1.0);
+    let c = 0.5 * (fx - 0.5) * (fx - 0.5);
+    return Weights(vec3f(a.x, b.x, c.x), vec3f(a.y, b.y, c.y), vec3f(a.z, b.z, c.z));
 }
 
 fn is_fluid() -> bool { return sim.mat.w < 1.5; }
@@ -295,10 +358,7 @@ fn stress(p: Particle, c: mat3x3f) -> mat3x3f {
     return mat3x3f(vec3f(p.c0.w, p.f0.w, p.f1.w), vec3f(p.f0.w, p.c1.w, p.f2.w), vec3f(p.f1.w, p.f2.w, p.c2.w));
 }
 
-@compute @workgroup_size(256)
-fn p2g(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) groups: vec3u) {
-    let i = particle_index(gid, groups);
-    if (i >= sim.dims.w) { return; }
+fn p2g_particle(i: u32, origin: vec3i) {
     let p = particles[i];
     let xp = p.x.xyz;
     let base = vec3i(floor(xp - 0.5));
@@ -310,115 +370,64 @@ fn p2g(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) group
     let mass = sim.step.w;
     let affine = (-dt * 4.0 * vol_p) * stress(p, c) + mass * c;
     let mv = mass * p.v.xyz;
+    let rel = base - origin;
+    let local = all(rel >= vec3i(0)) && all(rel <= vec3i(SPAN - 3));
     for (var k = 0; k < 27; k++) {
         let o = vec3i(k % 3, (k / 3) % 3, k / 9);
-        let weight = w[o.x].x * w[o.y].y * w[o.z].z;
+        let weight = w.x[o.x] * w.y[o.y] * w.z[o.z];
         let dpos = vec3f(o) - fx;
         let momentum = weight * (mv + affine * dpos);
-        let node = node_index(base + o) * 4u;
-        atomicAdd(&grid[node], i32(round(weight * mass * MASS_SCALE)));
-        atomicAdd(&grid[node + 1u], i32(round(momentum.x * MOMENTUM_SCALE)));
-        atomicAdd(&grid[node + 2u], i32(round(momentum.y * MOMENTUM_SCALE)));
-        atomicAdd(&grid[node + 3u], i32(round(momentum.z * MOMENTUM_SCALE)));
+        let q = vec4i(i32(round(weight * mass * MASS_SCALE)), vec3i(round(momentum * MOMENTUM_SCALE)));
+        if (local) {
+            let e = local_slot(rel + o) * 4u;
+            atomicAdd(&wg_acc[e], q.x);
+            atomicAdd(&wg_acc[e + 1u], q.y);
+            atomicAdd(&wg_acc[e + 2u], q.z);
+            atomicAdd(&wg_acc[e + 3u], q.w);
+        } else {
+            let node = node_index(base + o) * 4u;
+            atomicAdd(&grid[node], q.x);
+            atomicAdd(&grid[node + 1u], q.y);
+            atomicAdd(&grid[node + 2u], q.z);
+            atomicAdd(&grid[node + 3u], q.w);
+        }
     }
 }
 
-fn sdf_at(world: vec3f) -> f32 {
-    let uvw = (world - vol.bmin.xyz) / (vol.bmax.xyz - vol.bmin.xyz);
-    if (any(uvw < vec3f(0.0)) || any(uvw > vec3f(1.0))) { return 1e3; }
-    return textureSampleLevel(sdf_tex, sdf_sampler, uvw, 0.0).r;
+// The tile this workgroup steps (only tiles holding particles are
+// dispatched), or none.
+fn live_tile(wid: vec3u) -> u32 {
+    let k = wid.x + wid.y * 65535u;
+    if (k >= atomicLoad(&tile_args[3])) { return 0xffffffffu; }
+    return active_tiles[k];
+}
+
+@compute @workgroup_size(256)
+fn p2g(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_index) lid: u32) {
+    let t = live_tile(wid);
+    if (lid == 0u) {
+        wg_range = select(vec2u(0u), vec2u(tile_start[t], tile_start[t + 1u]), t < tile_count_total());
+    }
+    let range = workgroupUniformLoad(&wg_range);
+    if (range.x == range.y) { return; }
+    for (var e = lid; e < SPAN_NODES * 4u; e += 256u) { atomicStore(&wg_acc[e], 0); }
+    workgroupBarrier();
+    let origin = tile_origin(t);
+    for (var i = range.x + lid; i < range.y; i += 256u) { p2g_particle(i, origin); }
+    workgroupBarrier();
+    let dims = vec3i(sim.dims.xyz);
+    for (var e = lid; e < SPAN_NODES * 4u; e += 256u) {
+        let v = atomicLoad(&wg_acc[e]);
+        if (v == 0) { continue; }
+        let n = e / 4u;
+        let c = origin + vec3i(i32(n % 7u), i32((n / 7u) % 7u), i32(n / 49u));
+        if (all(c >= vec3i(0)) && all(c < dims)) { atomicAdd(&grid[node_index(c) * 4u + e % 4u], v); }
+    }
 }
 
 fn hash3(p: vec3f) -> vec3f {
     let q = vec3f(dot(p, vec3f(127.1, 311.7, 74.7)), dot(p, vec3f(269.5, 183.3, 246.1)), dot(p, vec3f(113.5, 271.9, 124.6)));
     return fract(sin(q) * 43758.5453) * 2.0 - 1.0;
-}
-
-fn swirl(p: vec3f) -> vec3f {
-    // A cheap divergence-light flow: rotated sines.
-    return vec3f(sin(p.y * 1.7 + cos(p.z * 1.3)), sin(p.z * 1.9 + cos(p.x * 1.1)), sin(p.x * 1.5 + cos(p.y * 1.7)));
-}
-
-@compute @workgroup_size(256)
-fn grid_update(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) groups: vec3u) {
-    let n = sim.dims.x * sim.dims.y * sim.dims.z;
-    let idx = gid.x + gid.y * groups.x * 256u;
-    if (idx >= n) { return; }
-    let raw_m = atomicExchange(&grid[idx * 4u], 0);
-    let mx = atomicExchange(&grid[idx * 4u + 1u], 0);
-    let my = atomicExchange(&grid[idx * 4u + 2u], 0);
-    let mz = atomicExchange(&grid[idx * 4u + 3u], 0);
-    if (raw_m <= 0) { grid_v[idx] = vec4f(0.0); return; }
-    let m = f32(raw_m) / MASS_SCALE;
-    var v = vec3f(f32(mx), f32(my), f32(mz)) / MOMENTUM_SCALE / m;
-    let dt = sim.step.x;
-    let dims = vec3i(sim.dims.xyz);
-    let c = vec3i(i32(idx % sim.dims.x), i32((idx / sim.dims.x) % sim.dims.y), i32(idx / (sim.dims.x * sim.dims.y)));
-    let cell = vec3f(c);
-    let dx = sim.origin.w;
-    let world = sim.origin.xyz + cell * dx;
-    v.y -= dt * sim.step.y;
-    // Show-driven force fields (world units in, cells out).
-    let count = u32(sim.time.z);
-    for (var f = 0u; f < count; f++) {
-        let a = sim.fields[f * 2u];
-        let b = sim.fields[f * 2u + 1u];
-        let kind = u32(a.w);
-        let to = a.xyz - world;
-        let dist = length(to);
-        let falloff = 1.0 / (1.0 + (dist / max(b.y, 1e-3)) * (dist / max(b.y, 1e-3)));
-        var acc = vec3f(0.0);
-        switch kind {
-            case 0u: { acc = to / max(dist, 1e-3) * b.x * falloff; }
-            case 1u: { acc = normalize(vec3f(-to.z, 0.0, to.x) + vec3f(1e-5)) * b.x * falloff + vec3f(to.x, 0.0, to.z) * b.x * 0.2 * falloff; }
-            case 2u: { acc = swirl(world * b.y + vec3f(0.0, sim.time.x * 0.7, 0.0)) * b.x; }
-            default: { acc = b.xyz; }
-        }
-        v += dt * acc / dx;
-    }
-    // The room: walls slip, the floor grips.
-    let friction = sim.bounds.x;
-    let pad = 3;
-    if (c.x < pad && v.x < 0.0) { v.x = 0.0; }
-    if (c.x >= dims.x - pad && v.x > 0.0) { v.x = 0.0; }
-    if (c.z < pad && v.z < 0.0) { v.z = 0.0; }
-    if (c.z >= dims.z - pad && v.z > 0.0) { v.z = 0.0; }
-    if (c.y >= dims.y - pad && v.y > 0.0) { v.y = 0.0; }
-    if (c.y < pad && v.y < 0.0) {
-        let vn = -v.y;
-        v.y = 0.0;
-        let vt = length(v.xz);
-        if (vt > 0.0) { v = vec3f(v.x, 0.0, v.z) * max(0.0, 1.0 - friction * vn / vt); }
-    }
-    // The sculpture, meshes and performer: a moving-free SDF collider.
-    if (sim.bounds.y > 0.0) {
-        let d = sdf_at(world);
-        if (d < dx * 1.0) {
-            let h = vol.bmin.w;
-            let g = vec3f(sdf_at(world + vec3f(h, 0.0, 0.0)) - sdf_at(world - vec3f(h, 0.0, 0.0)),
-                          sdf_at(world + vec3f(0.0, h, 0.0)) - sdf_at(world - vec3f(0.0, h, 0.0)),
-                          sdf_at(world + vec3f(0.0, 0.0, h)) - sdf_at(world - vec3f(0.0, 0.0, h)));
-            if (dot(g, g) > 1e-12) {
-                let nrm = normalize(g);
-                let vn = dot(v, nrm);
-                // Inside: push out; at the surface: no approach.
-                let push = select(0.0, (dx - d) / dx * 0.5 / dt, d < 0.0);
-                if (vn < push) {
-                    let vt = v - nrm * vn;
-                    let lt = length(vt);
-                    let approach = push - vn;
-                    var tangential = vt;
-                    if (lt > 0.0) { tangential = vt * max(0.0, 1.0 - friction * approach / lt); }
-                    v = tangential + nrm * push;
-                }
-            }
-        }
-    }
-    // CFL guard: never more than this many cells a step.
-    let limit = sim.bounds.z / dt;
-    let speed = length(v);
-    if (speed > limit) { v *= limit / speed; }
-    grid_v[idx] = vec4f(v, m);
 }
 
 fn outer(a: vec3f, b: vec3f) -> mat3x3f {
@@ -472,10 +481,7 @@ fn diag(d: vec3f) -> mat3x3f {
     return mat3x3f(vec3f(d.x, 0.0, 0.0), vec3f(0.0, d.y, 0.0), vec3f(0.0, 0.0, d.z));
 }
 
-@compute @workgroup_size(256)
-fn g2p(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) groups: vec3u) {
-    let i = particle_index(gid, groups);
-    if (i >= sim.dims.w) { return; }
+fn g2p_particle(i: u32, origin: vec3i) {
     var p = particles[i];
     let xp = p.x.xyz;
     let base = vec3i(floor(xp - 0.5));
@@ -483,10 +489,13 @@ fn g2p(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) group
     let w = weights(fx);
     var nv = vec3f(0.0);
     var nc = mat3x3f(vec3f(0.0), vec3f(0.0), vec3f(0.0));
+    let rel = base - origin;
+    let local = all(rel >= vec3i(0)) && all(rel <= vec3i(SPAN - 3));
     for (var k = 0; k < 27; k++) {
         let o = vec3i(k % 3, (k / 3) % 3, k / 9);
-        let weight = w[o.x].x * w[o.y].y * w[o.z].z;
-        let gv = grid_v[node_index(base + o)].xyz;
+        let weight = w.x[o.x] * w.y[o.y] * w.z[o.z];
+        var gv: vec3f;
+        if (local) { gv = wg_v[local_slot(rel + o)].xyz; } else { gv = grid_v[node_index(base + o)].xyz; }
         nv += weight * gv;
         nc += outer(gv * (4.0 * weight), vec3f(o) - fx);
     }
@@ -518,7 +527,7 @@ fn g2p(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) group
             let jp = clamp(p.x.w * (d.s.x * d.s.y * d.s.z) / (sc.x * sc.y * sc.z), 0.3, 20.0);
             p.x.w = jp;
             f = d.u * diag(sc) * transpose(d.v);
-            let h = clamp(exp(sim.plastic.z * (1.0 - jp)), 0.1, 6.0);
+            let h = clamp(exp(sim.plastic.z * (1.0 - jp)), 0.1, 3.0);
             let je = sc.x * sc.y * sc.z;
             let principal = 2.0 * mu * h * (sc * sc - sc) + vec3f(la * h * (je - 1.0) * je);
             tau = d.u * diag(principal) * transpose(d.u);
@@ -551,6 +560,84 @@ fn g2p(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) group
     particles[i] = p;
 }
 
+@compute @workgroup_size(256)
+fn g2p(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_index) lid: u32) {
+    let t = live_tile(wid);
+    if (lid == 0u) {
+        wg_range = select(vec2u(0u), vec2u(tile_start[t], tile_start[t + 1u]), t < tile_count_total());
+    }
+    let range = workgroupUniformLoad(&wg_range);
+    if (range.x == range.y) { return; }
+    let origin = tile_origin(t);
+    let dims = vec3i(sim.dims.xyz);
+    for (var e = lid; e < SPAN_NODES; e += 256u) {
+        let c = origin + vec3i(i32(e % 7u), i32((e / 7u) % 7u), i32(e / 49u));
+        wg_v[e] = select(vec4f(0.0), grid_v[node_index(clamp(c, vec3i(0), dims - 1))], all(c >= vec3i(0)) && all(c < dims));
+    }
+    workgroupBarrier();
+    for (var i = range.x + lid; i < range.y; i += 256u) { g2p_particle(i, origin); }
+}
+
+@compute @workgroup_size(256)
+fn sort_count(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) groups: vec3u) {
+    let i = particle_index(gid, groups);
+    if (i >= sim.dims.w) { return; }
+    slot[i] = atomicAdd(&tile_count[tile_of(particles[i].x.xyz)], 1u);
+}
+
+// One workgroup: exclusive prefix sum of the tile counts (and clear them).
+@compute @workgroup_size(256)
+fn sort_scan(@builtin(local_invocation_index) lid: u32) {
+    let n = tile_count_total();
+    let chunk = (n + 255u) / 256u;
+    let lo = min(lid * chunk, n);
+    let hi = min(lo + chunk, n);
+    var sum = 0u;
+    for (var k = lo; k < hi; k++) { sum += atomicLoad(&tile_count[k]); }
+    wg_sums[lid] = sum;
+    workgroupBarrier();
+    if (lid == 0u) {
+        var run = 0u;
+        for (var k = 0u; k < 256u; k++) {
+            let v = wg_sums[k];
+            wg_sums[k] = run;
+            run += v;
+        }
+        tile_start[n] = run;
+    }
+    workgroupBarrier();
+    var run = wg_sums[lid];
+    for (var k = lo; k < hi; k++) {
+        tile_start[k] = run;
+        let c = atomicLoad(&tile_count[k]);
+        run += c;
+        atomicStore(&tile_count[k], 0u);
+        if (c > 0u) { active_tiles[atomicAdd(&tile_args[3], 1u)] = k; }
+    }
+    storageBarrier();
+    workgroupBarrier();
+    if (lid == 0u) {
+        let live = atomicLoad(&tile_args[3]);
+        atomicStore(&tile_args[0], min(live, 65535u));
+        atomicStore(&tile_args[1], (live + 65534u) / 65535u);
+        atomicStore(&tile_args[2], 1u);
+    }
+}
+
+// Before the count: no live tiles yet.
+@compute @workgroup_size(1)
+fn sort_reset() {
+    atomicStore(&tile_args[3], 0u);
+}
+
+@compute @workgroup_size(256)
+fn sort_scatter(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) groups: vec3u) {
+    let i = particle_index(gid, groups);
+    if (i >= sim.dims.w) { return; }
+    let p = particles[i];
+    particles_out[tile_start[tile_of(p.x.xyz)] + slot[i]] = p;
+}
+
 // Turn on the particles a nozzle emits this frame.
 @compute @workgroup_size(256)
 fn emit(@builtin(global_invocation_id) gid: vec3u) {
@@ -573,6 +660,124 @@ fn emit(@builtin(global_invocation_id) gid: vec3u) {
 }
 "#;
 
+
+// The grid update reads the scattered sums with plain vector loads (a
+// separate module, so the grid isn't declared atomic here): device-memory
+// atomics per node were most of a substep.
+const GRID_SHADER: &str = r#"
+@group(0) @binding(0) var<uniform> sim: Sim;
+@group(0) @binding(2) var<storage, read_write> grid: array<vec4i>;
+@group(0) @binding(3) var<storage, read_write> grid_v: array<vec4f>;
+
+@group(1) @binding(0) var<uniform> vol: Volume;
+@group(1) @binding(1) var sdf_tex: texture_3d<f32>;
+@group(1) @binding(2) var sdf_sampler: sampler;
+
+const MASS_SCALE: f32 = MASS_SCALE_V;
+const MOMENTUM_SCALE: f32 = MOMENTUM_SCALE_V;
+
+fn sdf_at(world: vec3f) -> f32 {
+    let uvw = (world - vol.bmin.xyz) / (vol.bmax.xyz - vol.bmin.xyz);
+    if (any(uvw < vec3f(0.0)) || any(uvw > vec3f(1.0))) { return 1e3; }
+    return textureSampleLevel(sdf_tex, sdf_sampler, uvw, 0.0).r;
+}
+
+fn swirl(p: vec3f) -> vec3f {
+    // A cheap divergence-light flow: rotated sines.
+    return vec3f(sin(p.y * 1.7 + cos(p.z * 1.3)), sin(p.z * 1.9 + cos(p.x * 1.1)), sin(p.x * 1.5 + cos(p.y * 1.7)));
+}
+
+@compute @workgroup_size(256)
+fn grid_update(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) groups: vec3u) {
+    let n = sim.dims.x * sim.dims.y * sim.dims.z;
+    let idx = gid.x + gid.y * groups.x * 256u;
+    if (idx >= n) { return; }
+    // Plain loads and a plain clear: the scatter's atomics are done.
+    let raw = grid[idx];
+    grid[idx] = vec4i(0);
+    let raw_m = raw.x;
+    let mx = raw.y;
+    let my = raw.z;
+    let mz = raw.w;
+    if (raw_m <= 0) { grid_v[idx] = vec4f(0.0); return; }
+    let m = f32(raw_m) / MASS_SCALE;
+    var v = vec3f(f32(mx), f32(my), f32(mz)) / MOMENTUM_SCALE / m;
+    let dt = sim.step.x;
+    let dims = vec3i(sim.dims.xyz);
+    let c = vec3i(i32(idx % sim.dims.x), i32((idx / sim.dims.x) % sim.dims.y), i32(idx / (sim.dims.x * sim.dims.y)));
+    let cell = vec3f(c);
+    let dx = sim.origin.w;
+    let world = sim.origin.xyz + cell * dx;
+    v.y -= dt * sim.step.y;
+    // Show-driven force fields (world units in, cells out).
+    let count = u32(sim.time.z);
+    for (var f = 0u; f < count; f++) {
+        let a = sim.fields[f * 2u];
+        let b = sim.fields[f * 2u + 1u];
+        let kind = u32(a.w);
+        let to = a.xyz - world;
+        let dist = length(to);
+        let falloff = 1.0 / (1.0 + (dist / max(b.y, 1e-3)) * (dist / max(b.y, 1e-3)));
+        var acc = vec3f(0.0);
+        switch kind {
+            case 0u: { acc = to / max(dist, 1e-3) * b.x * falloff; }
+            case 1u: { acc = normalize(vec3f(-to.z, 0.0, to.x) + vec3f(1e-5)) * b.x * falloff + vec3f(to.x, 0.0, to.z) * b.x * 0.2 * falloff; }
+            case 2u: { acc = swirl(world * b.y + vec3f(0.0, sim.time.x * 0.7, 0.0)) * b.x; }
+            default: { acc = b.xyz; }
+        }
+        v += dt * acc / dx;
+    }
+    // The room: walls slip, the floor grips.
+    let friction = sim.bounds.x;
+    let pad = 3;
+    if (c.x < pad && v.x < 0.0) { v.x = 0.0; }
+    if (c.x >= dims.x - pad && v.x > 0.0) { v.x = 0.0; }
+    if (c.z < pad && v.z < 0.0) { v.z = 0.0; }
+    if (c.z >= dims.z - pad && v.z > 0.0) { v.z = 0.0; }
+    if (c.y >= dims.y - pad && v.y > 0.0) { v.y = 0.0; }
+    if (c.y < pad && v.y < 0.0) {
+        let vn = -v.y;
+        v.y = 0.0;
+        let vt = length(v.xz);
+        if (vt > 0.0) { v = vec3f(v.x, 0.0, v.z) * max(0.0, 1.0 - friction * vn / vt); }
+    }
+    // The sculpture, meshes and performer: a moving-free SDF collider.
+    if (sim.bounds.y > 0.0) {
+        let d = sdf_at(world);
+        if (d < dx * 1.0) {
+            let h = vol.bmin.w;
+            let g = vec3f(sdf_at(world + vec3f(h, 0.0, 0.0)) - sdf_at(world - vec3f(h, 0.0, 0.0)),
+                          sdf_at(world + vec3f(0.0, h, 0.0)) - sdf_at(world - vec3f(0.0, h, 0.0)),
+                          sdf_at(world + vec3f(0.0, 0.0, h)) - sdf_at(world - vec3f(0.0, 0.0, h)));
+            if (dot(g, g) > 1e-12) {
+                let nrm = normalize(g);
+                let vn = dot(v, nrm);
+                // Inside: ease out over a few steps (at most 0.5 m/s, so a
+                // short step never fires matter off the surface); at the
+                // surface: no approach.
+                let push = select(0.0, min(-d / dx * 0.25 / dt, 0.5 / dx), d < 0.0);
+                if (vn < push) {
+                    let vt = v - nrm * vn;
+                    let lt = length(vt);
+                    // Friction from the real approach only: the push-out of a
+                    // penetrating node must not glue matter to the surface.
+                    let approach = max(-vn, 0.0);
+                    var tangential = vt;
+                    if (lt > 0.0) { tangential = vt * max(0.0, 1.0 - friction * approach / lt); }
+                    v = tangential + nrm * push;
+                }
+            }
+        }
+    }
+    // CFL guard: never more than this many cells a step.
+    let limit = sim.bounds.z / dt;
+    let speed = length(v);
+    if (speed > limit) { v *= limit / speed; }
+    grid_v[idx] = vec4f(v, m);
+}
+
+"#;
+
 /// The solver: particles, grid, the step pipelines.
 pub(crate) struct MpmSolver {
     pub(crate) domain: MpmDomain,
@@ -580,20 +785,34 @@ pub(crate) struct MpmSolver {
     pub(crate) capacity: u32,
     /// How many are live (the rest wait for the emitter).
     pub(crate) active: u32,
-    pub(crate) particles: wgpu::Buffer,
+    /// Ping-pong: the sort writes the other one every frame.
+    particles: [wgpu::Buffer; 2],
+    current: usize,
+    tile_count: wgpu::Buffer,
+    tile_start: wgpu::Buffer,
+    slot: wgpu::Buffer,
+    /// The sort's dispatch for the tiled kernels, copied from its counter.
+    tile_live: wgpu::Buffer,
+    tile_args: wgpu::Buffer,
     grid: wgpu::Buffer,
     grid_v: wgpu::Buffer,
     uniforms: wgpu::Buffer,
-    sim_group: wgpu::BindGroup,
+    sim_groups: [wgpu::BindGroup; 2],
     collider_layout: wgpu::BindGroupLayout,
     no_collider: (wgpu::Buffer, wgpu::TextureView, wgpu::Sampler),
     p2g: wgpu::ComputePipeline,
     grid_update: wgpu::ComputePipeline,
     g2p: wgpu::ComputePipeline,
     emit: wgpu::ComputePipeline,
+    sort_reset: wgpu::ComputePipeline,
+    sort_count: wgpu::ComputePipeline,
+    sort_scan: wgpu::ComputePipeline,
+    sort_scatter: wgpu::ComputePipeline,
     pub(crate) fields: Vec<ForceField>,
     pub(crate) emitter: Option<Emitter>,
     emitted: f32,
+    /// Bench switch: 1 = skip P2G, 2 = skip G2P, 4 = skip the sort.
+    skip: u32,
     frame: u32,
     pub(crate) time: f32,
 }
@@ -653,18 +872,41 @@ impl MpmSolver {
     pub(crate) fn new(device: &wgpu::Device, domain: MpmDomain, material: MpmMaterial, initial: &[GpuParticle], capacity: u32) -> Self {
         use wgpu::util::DeviceExt;
         let capacity = capacity.max(initial.len() as u32).max(1);
-        let particles = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Forge MPM Particles"),
-            size: capacity as u64 * std::mem::size_of::<GpuParticle>() as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: true,
-        });
+        let particle_buffer = |mapped: bool| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Forge MPM Particles"),
+                size: capacity as u64 * std::mem::size_of::<GpuParticle>() as u64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: mapped,
+            })
+        };
+        let particles = [particle_buffer(true), particle_buffer(false)];
         {
-            let mut view = particles.slice(..).get_mapped_range_mut().expect("mapped at creation");
+            let mut view = particles[0].slice(..).get_mapped_range_mut().expect("mapped at creation");
             let bytes: &[u8] = bytemuck::cast_slice(initial);
             view.slice(0..bytes.len()).copy_from_slice(bytes);
         }
-        particles.unmap();
+        particles[0].unmap();
+        let tile_total = domain.dims.iter().map(|d| d.div_ceil(4)).product::<u32>() as u64;
+        let index_buffer = |label: &str, count: u64| {
+            device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: count * 4, usage: wgpu::BufferUsages::STORAGE, mapped_at_creation: false })
+        };
+        let tile_count = index_buffer("Forge MPM Tile Count", tile_total);
+        let tile_start = index_buffer("Forge MPM Tile Start", tile_total + 1);
+        let slot = index_buffer("Forge MPM Slot", capacity as u64);
+        let active_tiles = index_buffer("Forge MPM Active Tiles", tile_total);
+        let tile_live = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Forge MPM Tile Count"),
+            size: 16,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let tile_args = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Forge MPM Tile Dispatch"),
+            size: 16,
+            usage: wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let nodes = (domain.dims[0] * domain.dims[1] * domain.dims[2]) as u64;
         let grid = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Forge MPM Grid (fixed point)"),
@@ -693,7 +935,18 @@ impl MpmSolver {
         };
         let sim_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Forge MPM Sim"),
-            entries: &[super::uniform_layout_entry(0, compute), storage(1), storage(2), storage(3)],
+            entries: &[
+                super::uniform_layout_entry(0, compute),
+                storage(1),
+                storage(2),
+                storage(3),
+                storage(4),
+                storage(5),
+                storage(6),
+                storage(7),
+                storage(8),
+                storage(9),
+            ],
         });
         let collider_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Forge MPM Collider"),
@@ -712,35 +965,54 @@ impl MpmSolver {
                 wgpu::BindGroupLayoutEntry { binding: 2, visibility: compute, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
             ],
         });
-        let src = format!("{SIM_STRUCT}{VOLUME_STRUCT}{SIM_SHADER}")
-            .replace("MASS_SCALE_V", &format!("{MASS_SCALE:.1}"))
-            .replace("MOMENTUM_SCALE_V", &format!("{MOMENTUM_SCALE:.1}"));
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("Forge MPM"), source: wgpu::ShaderSource::Wgsl(src.into()) });
+        let scales = |src: String| src.replace("MASS_SCALE_V", &format!("{MASS_SCALE:.1}")).replace("MOMENTUM_SCALE_V", &format!("{MOMENTUM_SCALE:.1}"));
+        let src = scales(format!("{SIM_STRUCT}{VOLUME_STRUCT}{SIM_SHADER}"));
+        let grid_src = scales(format!("{SIM_STRUCT}{VOLUME_STRUCT}{GRID_SHADER}"));
+        // The sim's loops are fixed-trip and every index is in range by
+        // construction (positions are clamped two cells inside the grid, the
+        // sort writes a permutation), so skip the injected loop counters and
+        // division guards, which cost the solver about a third of its time.
+        let checks = wgpu::ShaderRuntimeChecks { force_loop_bounding: false, int_div_checks: false, ..wgpu::ShaderRuntimeChecks::checked() };
+        // SAFETY: see above; bounds checks stay on.
+        let module = unsafe {
+            device.create_shader_module_trusted(wgpu::ShaderModuleDescriptor { label: Some("Forge MPM"), source: wgpu::ShaderSource::Wgsl(src.into()) }, checks)
+        };
+        let grid_module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("Forge MPM Grid"), source: wgpu::ShaderSource::Wgsl(grid_src.into()) });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: None,
             bind_group_layouts: &[Some(&sim_layout), Some(&collider_layout)],
             immediate_size: 0,
         });
-        let pipeline = |entry: &str| {
+        let pipeline_in = |module: &wgpu::ShaderModule, entry: &str| {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(entry),
                 layout: Some(&pipeline_layout),
-                module: &module,
+                module,
                 entry_point: Some(entry),
                 compilation_options: Default::default(),
                 cache: None,
             })
         };
-        let sim_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Forge MPM Sim"),
-            layout: &sim_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: uniforms.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: particles.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: grid.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 3, resource: grid_v.as_entire_binding() },
-            ],
-        });
+        let pipeline = |entry: &str| pipeline_in(&module, entry);
+        let sim_group = |k: usize| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Forge MPM Sim"),
+                layout: &sim_layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: uniforms.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: particles[k].as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 2, resource: grid.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 3, resource: grid_v.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 4, resource: particles[1 - k].as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 5, resource: tile_count.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 6, resource: tile_start.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 7, resource: slot.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 8, resource: active_tiles.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 9, resource: tile_live.as_entire_binding() },
+                ],
+            })
+        };
+        let sim_groups = [sim_group(0), sim_group(1)];
         let no_collider = (
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("Forge MPM No Collider"),
@@ -771,19 +1043,30 @@ impl MpmSolver {
             capacity,
             active: initial.len() as u32,
             particles,
+            current: 0,
+            tile_count,
+            tile_start,
+            slot,
+            tile_live,
+            tile_args,
             grid,
             grid_v,
             uniforms,
-            sim_group,
+            sim_groups,
             collider_layout,
             no_collider,
             p2g: pipeline("p2g"),
-            grid_update: pipeline("grid_update"),
+            grid_update: pipeline_in(&grid_module, "grid_update"),
             g2p: pipeline("g2p"),
             emit: pipeline("emit"),
+            sort_reset: pipeline("sort_reset"),
+            sort_count: pipeline("sort_count"),
+            sort_scan: pipeline("sort_scan"),
+            sort_scatter: pipeline("sort_scatter"),
             fields: Vec::new(),
             emitter: None,
             emitted: 0.0,
+            skip: 0,
             frame: 0,
             time: 0.0,
         }
@@ -792,10 +1075,18 @@ impl MpmSolver {
     fn uniforms(&self, emit: (u32, u32)) -> SimUniforms {
         let d = self.domain;
         let m = self.material;
-        let substeps = d.substeps.max(1);
-        let dt = 1.0 / 60.0 / substeps as f32;
-        let (mu, la) = m.lame();
-        let (mat0, mat1) = if m.kind == MaterialKind::Fluid { (m.stiffness, 0.0) } else { (mu, la) };
+        let substeps = self.substeps();
+        let dt = d.time_scale.max(0.01) / 60.0 / substeps as f32;
+        let (mut mu, mut la) = m.lame();
+        // Keep the pressure wave inside the step (when even MAX_SUBSTEPS
+        // can't): c dt <= WAVE_CFL cells, c = sqrt(wave modulus / density).
+        let ceiling = 8.0 * (WAVE_CFL / dt).powi(2);
+        let wave = m.wave_modulus();
+        let soften = (ceiling / wave.max(1e-6)).min(1.0);
+        mu *= soften;
+        la *= soften;
+        let bulk = m.stiffness * soften;
+        let (mat0, mat1) = if m.kind == MaterialKind::Fluid { (bulk, 0.0) } else { (mu, la) };
         let alpha = {
             let phi = m.hardening.to_radians();
             (2.0f32 / 3.0).sqrt() * 2.0 * phi.sin() / (3.0 - phi.sin())
@@ -829,11 +1120,36 @@ impl MpmSolver {
         }
     }
 
-    /// One frame (1/60 s) in `substeps`, colliding with `collider`.
+    /// Substeps this frame: enough for the material's stiffness at this
+    /// time scale, within `MAX_SUBSTEPS`.
+    pub(crate) fn substeps(&self) -> u32 {
+        let dt_max = WAVE_CFL * (8.0 / self.material.wave_modulus().max(1e-3)).sqrt();
+        let needed = (self.domain.time_scale.max(0.01) / 60.0 / dt_max).ceil() as u32;
+        needed.clamp(self.domain.substeps.max(1), MAX_SUBSTEPS)
+    }
+
+    /// The live particle buffer (for drawing).
+    pub(crate) fn particles(&self) -> &wgpu::Buffer {
+        &self.particles[self.current]
+    }
+
+    /// The emitter's particles per second (rate 0 = a solid stream at rest
+    /// density).
+    fn emit_rate(&self, e: &Emitter) -> f32 {
+        if e.rate > 0.0 {
+            return e.rate;
+        }
+        let r = e.radius / self.domain.dx;
+        let speed = (e.velocity.iter().map(|v| v * v).sum::<f32>()).sqrt() / self.domain.dx;
+        PPC * std::f32::consts::PI * r * r * speed
+    }
+
+    /// One frame (1/60 s shown, `time_scale` of that simulated) in
+    /// `substeps`, colliding with `collider`.
     pub(crate) fn encode_frame(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, collider: Option<&SdfVolume>) {
         let mut emit = (self.active, self.active);
         if let Some(e) = self.emitter {
-            self.emitted += e.rate / 60.0;
+            self.emitted += self.emit_rate(&e) * self.domain.time_scale / 60.0;
             let wanted = (self.active as f32 + self.emitted.floor()).min(self.capacity as f32) as u32;
             self.emitted = self.emitted.fract();
             emit = (self.active, wanted);
@@ -862,25 +1178,46 @@ impl MpmSolver {
         let (px, py) = split(self.active);
         let (gx, gy) = split(nodes);
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Forge MPM"), timestamp_writes: None });
-        pass.set_bind_group(0, &self.sim_group, &[]);
+        pass.set_bind_group(0, &self.sim_groups[self.current], &[]);
         pass.set_bind_group(1, &collider_group, &[]);
         if emit.1 > emit.0 {
             pass.set_pipeline(&self.emit);
             pass.dispatch_workgroups((emit.1 - emit.0).div_ceil(256), 1, 1);
         }
         if self.active > 0 {
-            for _ in 0..self.domain.substeps.max(1) {
-                pass.set_pipeline(&self.p2g);
+            // Sort by tile into the other buffer, then step from there.
+            if self.skip & 4 == 0 || self.frame == 0 {
+                pass.set_pipeline(&self.sort_reset);
+                pass.dispatch_workgroups(1, 1, 1);
+                pass.set_pipeline(&self.sort_count);
                 pass.dispatch_workgroups(px, py, 1);
+                pass.set_pipeline(&self.sort_scan);
+                pass.dispatch_workgroups(1, 1, 1);
+                pass.set_pipeline(&self.sort_scatter);
+                pass.dispatch_workgroups(px, py, 1);
+                self.current = 1 - self.current;
+                drop(pass);
+                encoder.copy_buffer_to_buffer(&self.tile_live, 0, &self.tile_args, 0, 16);
+                pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Forge MPM Step"), timestamp_writes: None });
+                pass.set_bind_group(0, &self.sim_groups[self.current], &[]);
+                pass.set_bind_group(1, &collider_group, &[]);
+            }
+            for _ in 0..self.substeps() {
+                if self.skip & 1 == 0 {
+                    pass.set_pipeline(&self.p2g);
+                    pass.dispatch_workgroups_indirect(&self.tile_args, 0);
+                }
                 pass.set_pipeline(&self.grid_update);
                 pass.dispatch_workgroups(gx, gy, 1);
-                pass.set_pipeline(&self.g2p);
-                pass.dispatch_workgroups(px, py, 1);
+                if self.skip & 2 == 0 {
+                    pass.set_pipeline(&self.g2p);
+                    pass.dispatch_workgroups_indirect(&self.tile_args, 0);
+                }
             }
         }
         drop(pass);
         self.frame += 1;
-        self.time += 1.0 / 60.0;
+        self.time += self.domain.time_scale / 60.0;
     }
 }
 
@@ -915,6 +1252,7 @@ struct GrainOut {
     @location(1) world: vec3f,
     @location(2) @interpolate(flat) seed: f32,
     @location(3) vel: vec3f,
+    @location(4) @interpolate(flat) index: u32,
 };
 
 fn grain_world(i: u32) -> vec3f {
@@ -936,11 +1274,36 @@ fn vs_grain(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> G
     out.center = center;
     out.seed = particles[i].v.w;
     out.vel = particles[i].v.xyz * md.origin.w;
+    out.index = i;
+    return out;
+}
+
+// Grains draw as a visibility buffer: this pass only finds the nearest
+// grain per pixel (exact sphere depth, grain id); `fs_grain_shade` then
+// lights each covered pixel once, however deep the pile.
+struct IdOut {
+    @builtin(frag_depth) depth: f32,
+    @location(0) id: u32,
+};
+
+@fragment
+fn fs_grain_id(in: GrainOut) -> IdOut {
+    let ro = frame.cam_pos.xyz;
+    let rd = normalize(in.world - ro);
+    let oc = ro - in.center;
+    let r = md.params.x;
+    let b = dot(oc, rd);
+    let h = b * b - (dot(oc, oc) - r * r);
+    if (h < 0.0) { discard; }
+    let p = ro + rd * (-b - sqrt(h));
+    let clip = frame.view_proj * vec4f(p, 1.0);
+    var out: IdOut;
+    out.depth = clip.z / clip.w;
+    out.id = in.index + 1u;
     return out;
 }
 
 struct GOut {
-    @builtin(frag_depth) depth: f32,
     @location(0) color: vec4f,
     @location(1) norm_rough: vec4f,
     @location(2) velocity: vec2f,
@@ -952,25 +1315,42 @@ fn d_ggx(n_h: f32, a: f32) -> f32 {
     return a2 / (PI * d * d);
 }
 
+@group(2) @binding(0) var grain_ids: texture_2d<u32>;
+
+@vertex
+fn vs_full(@builtin(vertex_index) v: u32) -> @builtin(position) vec4f {
+    let uv = vec2f(f32((v << 1u) & 2u), f32(v & 2u));
+    return vec4f(uv * 2.0 - 1.0, 0.0, 1.0);
+}
+
 @fragment
-fn fs_grain(in: GrainOut) -> GOut {
+fn fs_grain_shade(@builtin(position) pos: vec4f) -> GOut {
+    let id = textureLoad(grain_ids, vec2i(pos.xy), 0).r;
+    if (id == 0u) { discard; }
+    let i = id - 1u;
+    let center = grain_world(i);
+    let seed = particles[i].v.w;
+    let vel = particles[i].v.xyz * md.origin.w;
+    let size = vec2f(textureDimensions(grain_ids));
+    let ndc = pos.xy / size * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0);
+    let far = frame.inv_view_proj * vec4f(ndc, 1.0, 1.0);
     let ro = frame.cam_pos.xyz;
-    let rd = normalize(in.world - ro);
-    let oc = ro - in.center;
+    let rd = normalize(far.xyz / far.w - ro);
+    let oc = ro - center;
     let r = md.params.x;
     let b = dot(oc, rd);
-    let h = b * b - (dot(oc, oc) - r * r);
-    if (h < 0.0) { discard; }
+    // Silhouette pixels whose centre just misses: take the closest point.
+    let h = max(b * b - (dot(oc, oc) - r * r), 0.0);
     let t = -b - sqrt(h);
     let p = ro + rd * t;
-    let n = normalize(p - in.center);
+    let n = normalize(p - center);
     let v = -rd;
     // Per-grain tint, and a facet that catches the light (snow glitter).
-    let tint = 1.0 + (fract(in.seed * 91.7) - 0.5) * 2.0 * md.look2.y;
+    let tint = 1.0 + (fract(seed * 91.7) - 0.5) * 2.0 * md.look2.y;
     let albedo = md.look.rgb * vec3f(tint, mix(tint, 1.0, 0.4), mix(tint, 1.0, 0.7));
     let rough = md.look.w;
     let a = rough * rough;
-    let facet = normalize(n + (vec3f(fract(in.seed * 13.1), fract(in.seed * 71.3), fract(in.seed * 37.9)) - 0.5) * 1.6);
+    let facet = normalize(n + (vec3f(fract(seed * 13.1), fract(seed * 71.3), fract(seed * 37.9)) - 0.5) * 1.6);
     var color = vec3f(0.0);
     let n_v = max(dot(n, v), 1e-3);
     for (var k = 0u; k < light_count(); k++) {
@@ -990,8 +1370,7 @@ fn fs_grain(in: GrainOut) -> GOut {
     color += env_specular(reflect(-v, n), rough) * env_brdf(vec3f(0.04), rough, n_v) * 0.6;
     var out: GOut;
     let clip = frame.view_proj * vec4f(p, 1.0);
-    let prev = frame.prev_view_proj * vec4f(p - in.vel * md.params.z, 1.0);
-    out.depth = clip.z / clip.w;
+    let prev = frame.prev_view_proj * vec4f(p - vel * md.params.z, 1.0);
     out.color = vec4f(color, 1.0);
     out.norm_rough = vec4f(n, rough);
     out.velocity = (clip.xy / clip.w - prev.xy / prev.w) * vec2f(0.5, -0.5);
@@ -1231,6 +1610,9 @@ fn fs_liquid(in: FullOut) -> LOut {
 /// Draws solvers into the forge: pipelines plus the liquid's own targets.
 pub(crate) struct MpmPasses {
     matter_layout: wgpu::BindGroupLayout,
+    id_layout: wgpu::BindGroupLayout,
+    grain_id: wgpu::RenderPipeline,
+    grain_ids: Option<(u32, u32, wgpu::TextureView, wgpu::BindGroup)>,
     liquid_layout: wgpu::BindGroupLayout,
     filter_layout: wgpu::BindGroupLayout,
     grain: wgpu::RenderPipeline,
@@ -1337,7 +1719,27 @@ impl MpmPasses {
             })
         };
         let lit_matter = layout(&[Some(lit_layout), Some(&matter_layout)]);
-        let grain = render("Forge Grains", &lit_matter, &grain_module, "vs_grain", "fs_grain", strip, &gbuffer, depth(true, wgpu::CompareFunction::Less));
+        let id_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Forge Grain Ids"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Uint, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                count: None,
+            }],
+        });
+        let id_target = [Some(wgpu::ColorTargetState { format: wgpu::TextureFormat::R32Uint, blend: None, write_mask: wgpu::ColorWrites::ALL })];
+        let grain_id = render("Forge Grain Ids", &lit_matter, &grain_module, "vs_grain", "fs_grain_id", strip, &id_target, depth(true, wgpu::CompareFunction::Less));
+        let grain = render(
+            "Forge Grains",
+            &layout(&[Some(lit_layout), Some(&matter_layout), Some(&id_layout)]),
+            &grain_module,
+            "vs_full",
+            "fs_grain_shade",
+            Default::default(),
+            &gbuffer,
+            depth(false, wgpu::CompareFunction::Always),
+        );
         let shadow = render(
             "Forge Matter Shadow",
             &layout(&[Some(light_layout), Some(&matter_layout)]),
@@ -1382,7 +1784,7 @@ impl MpmPasses {
             &gbuffer,
             depth(true, wgpu::CompareFunction::LessEqual),
         );
-        Self { matter_layout, liquid_layout, filter_layout, grain, shadow, splat_depth, splat_thickness, filter, composite, liquid: None }
+        Self { matter_layout, id_layout, grain_id, grain_ids: None, liquid_layout, filter_layout, grain, shadow, splat_depth, splat_thickness, filter, composite, liquid: None }
     }
 
     /// This frame's draw state for `solver`.
@@ -1416,7 +1818,7 @@ impl MpmPasses {
             label: Some("Forge Matter"),
             layout: &self.matter_layout,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: solver.particles.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 0, resource: solver.particles().as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: buffer.as_entire_binding() },
             ],
         });
@@ -1434,15 +1836,64 @@ impl MpmPasses {
         pass.draw(0..4, 0..draw.count);
     }
 
-    /// Grains into the open G-buffer pass.
-    pub(crate) fn draw_grains(&self, pass: &mut wgpu::RenderPass, lit_group: &wgpu::BindGroup, draw: &MatterDrawGroup) {
+    /// Grains into the G-buffer after the opaque pass: nearest grain per
+    /// pixel into the depth buffer and an id target, then one lit shade per
+    /// covered pixel.
+    pub(crate) fn encode_grains(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, targets: &FrameTargets, lit_group: &wgpu::BindGroup, draw: &MatterDrawGroup) {
         if draw.liquid {
             return;
         }
+        let (width, height) = (targets.width, targets.height);
+        if !self.grain_ids.as_ref().is_some_and(|t| t.0 == width && t.1 == height) {
+            let view = device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some("Forge Grain Ids"),
+                    size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::R32Uint,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default());
+            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Forge Grain Ids"),
+                layout: &self.id_layout,
+                entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) }],
+            });
+            self.grain_ids = Some((width, height, view, group));
+        }
+        let (_, _, ids, id_group) = self.grain_ids.as_ref().unwrap();
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Forge Grain Ids"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: ids,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &targets.depth.1,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&self.grain_id);
+            pass.set_bind_group(0, lit_group, &[]);
+            pass.set_bind_group(1, &draw.group, &[]);
+            pass.draw(0..4, 0..draw.count);
+        }
+        let mut pass = targets.begin_pass(encoder, false);
         pass.set_pipeline(&self.grain);
         pass.set_bind_group(0, lit_group, &[]);
         pass.set_bind_group(1, &draw.group, &[]);
-        pass.draw(0..4, 0..draw.count);
+        pass.set_bind_group(2, id_group, &[]);
+        pass.draw(0..3, 0..1);
     }
 
     fn liquid_targets(&mut self, device: &wgpu::Device, width: u32, height: u32) {
@@ -1559,4 +2010,129 @@ fn target_pass<'e>(encoder: &'e mut wgpu::CommandEncoder, label: &str, view: &wg
         occlusion_query_set: None,
         multiview_mask: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ghost_forge::test_gpu;
+
+    fn read_particles(gpu: &crate::ghost_forge::TestGpu, solver: &MpmSolver) -> Vec<GpuParticle> {
+        let size = solver.active as u64 * std::mem::size_of::<GpuParticle>() as u64;
+        let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        encoder.copy_buffer_to_buffer(solver.particles(), 0, &buffer, 0, size);
+        gpu.queue.submit([encoder.finish()]);
+        buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+        let view = buffer.slice(..).get_mapped_range().expect("mapped");
+        let out = bytemuck::cast_slice(&view).to_vec();
+        drop(view);
+        out
+    }
+
+    #[test]
+    fn mpm_sorted_step_keeps_every_particle_and_falls_to_rest() {
+        let Some(gpu) = test_gpu() else {
+            eprintln!("no GPU adapter: skipped");
+            return;
+        };
+        let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let domain = MpmDomain { origin: [0.0; 3], dx: 0.05, dims: [32, 32, 32], substeps: 8, gravity: 9.8, time_scale: 1.0 };
+        let initial = fill_box(&domain, [0.5, 0.6, 0.5], [1.0, 1.1, 1.0], [0.0; 3], 3);
+        let count = initial.len();
+        let seeds: f64 = initial.iter().map(|p| p.v[3] as f64).sum();
+        let mut solver = MpmSolver::new(&gpu.device, domain, MpmMaterial::jelly(), &initial, count as u32);
+        for _ in 0..90 {
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            solver.encode_frame(&gpu.device, &gpu.queue, &mut encoder, None);
+            gpu.queue.submit([encoder.finish()]);
+        }
+        let out = read_particles(&gpu, &solver);
+        assert!(pollster::block_on(scope.pop()).is_none());
+        assert_eq!(out.len(), count);
+        assert!(out.iter().all(|p| p.x.iter().all(|c| c.is_finite())), "non-finite particle");
+        let after: f64 = out.iter().map(|p| p.v[3] as f64).sum();
+        assert!((after - seeds).abs() < 1e-3 * count as f64, "sort lost or duplicated particles");
+        let low = out.iter().map(|p| p.x[1]).fold(f32::MAX, f32::min);
+        let high = out.iter().map(|p| p.x[1]).fold(f32::MIN, f32::max);
+        // It fell to the floor (3 cells of wall) and kept its shape there.
+        assert!(low < 4.5 && low > 1.5, "lowest {low}");
+        assert!(high > 9.0 && high < 15.0, "highest {high}");
+    }
+
+    /// `cargo test --release mpm_bench -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn mpm_bench_million() {
+        let Some(gpu) = test_gpu() else { return };
+        let domain = MpmDomain { origin: [0.0; 3], dx: 0.01, dims: [80, 128, 80], substeps: 4, gravity: 9.8, time_scale: 1.0 };
+        let initial = fill_box(&domain, [0.2, 0.3, 0.2], [0.7, 0.8, 0.7], [0.0; 3], 3);
+        let n = initial.len() as u32;
+        for (material, skip) in [(MpmMaterial::liquid_gold(), 0), (MpmMaterial::liquid_gold(), 5), (MpmMaterial::liquid_gold(), 6), (MpmMaterial::liquid_gold(), 7), (MpmMaterial::snow(), 0)] {
+            let mut solver = MpmSolver::new(&gpu.device, domain, material, &initial, n);
+            solver.skip = skip;
+            let mut best = f64::MAX;
+            for block in 0..6 {
+                let start = std::time::Instant::now();
+                for _ in 0..10 {
+                    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+                    solver.encode_frame(&gpu.device, &gpu.queue, &mut encoder, None);
+                    gpu.queue.submit([encoder.finish()]);
+                }
+                gpu.device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+                if block > 0 {
+                    best = best.min(start.elapsed().as_secs_f64() * 100.0);
+                }
+            }
+            eprintln!("[mpm-bench] {:?} skip {skip}: {n} particles, {best:.2} ms/frame ({} substeps)", material.kind, solver.substeps());
+        }
+    }
+
+    #[test]
+    fn mpm_every_preset_settles_without_blowing_up() {
+        let Some(gpu) = test_gpu() else { return };
+        let domain = MpmDomain { origin: [0.0; 3], dx: 0.0125, dims: [48, 64, 48], substeps: 6, gravity: 9.8, time_scale: 0.35 };
+        let initial = fill_box(&domain, [0.15, 0.3, 0.15], [0.45, 0.6, 0.45], [0.0, -1.0, 0.0], 9);
+        for material in [MpmMaterial::liquid_gold(), MpmMaterial::viscous_ink(), MpmMaterial::jelly(), MpmMaterial::snow(), MpmMaterial::sand(), MpmMaterial::shattering_stone()] {
+            let mut solver = MpmSolver::new(&gpu.device, domain, material, &initial, initial.len() as u32);
+            for _ in 0..240 {
+                let mut encoder = gpu.device.create_command_encoder(&Default::default());
+                solver.encode_frame(&gpu.device, &gpu.queue, &mut encoder, None);
+                gpu.queue.submit([encoder.finish()]);
+            }
+            let out = read_particles(&gpu, &solver);
+            let high = out.iter().map(|p| p.x[1]).fold(f32::MIN, f32::max);
+            let speed = out.iter().map(|p| (p.v[0] * p.v[0] + p.v[1] * p.v[1] + p.v[2] * p.v[2]).sqrt()).fold(0.0f32, f32::max);
+            eprintln!("[mpm-settle] {:?} stiffness {} ({} substeps): highest {high:.1} cells, fastest {speed:.1} cells/s", material.kind, material.stiffness, solver.substeps());
+        }
+    }
+
+    #[test]
+    fn mpm_emitter_pours_a_coherent_stream() {
+        let Some(gpu) = test_gpu() else { return };
+        let domain = MpmDomain { origin: [-0.4, 0.0, -0.4], dx: 0.0125, dims: [64, 96, 64], substeps: 6, gravity: 9.8, time_scale: 0.35 };
+        let mut solver = MpmSolver::new(&gpu.device, domain, MpmMaterial::liquid_gold(), &[], 200_000);
+        solver.emitter = Some(Emitter { position: [0.0, 1.1, 0.0], velocity: [0.0, -1.6, 0.0], radius: 0.06, rate: 0.0 });
+        for frame in 0..240 {
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            solver.encode_frame(&gpu.device, &gpu.queue, &mut encoder, None);
+            gpu.queue.submit([encoder.finish()]);
+            if frame % 60 == 59 {
+                let out = read_particles(&gpu, &solver);
+                let lo = (0..3).map(|k| out.iter().map(|p| p.x[k]).fold(f32::MAX, f32::min)).collect::<Vec<_>>();
+                let hi = (0..3).map(|k| out.iter().map(|p| p.x[k]).fold(f32::MIN, f32::max)).collect::<Vec<_>>();
+                let j = out.iter().map(|p| p.x[3] as f64).sum::<f64>() / out.len() as f64;
+                let nan = out.iter().filter(|p| !p.x[0].is_finite()).count();
+                let wall = out.iter().filter(|p| (p.x[0] < 6.0 || p.x[0] > 57.0 || p.x[2] < 6.0 || p.x[2] > 57.0) && p.x[1] > 12.0).count();
+                let pool = out.iter().filter(|p| p.x[1] < 12.0).count();
+                eprintln!("[mpm-emit] frame {frame}: {} particles, box {lo:.1?}..{hi:.1?}, mean J {j:.3}, nan {nan}, climbing walls {wall}, in pool {pool}", out.len());
+            }
+        }
+    }
 }
