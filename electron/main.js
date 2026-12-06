@@ -7734,7 +7734,7 @@ function watchInterfaceScale(win) {
 
 // Main-process IPC handlers live in electron/ipc/<domain>.cjs. Each exports
 // register(ctx); ctx (createIpcContext below) carries what they use from here.
-const IPC_REGISTRARS = ['midi', 'sensors', 'sim', 'slices', 'outputs', 'media', 'project', 'addons', 'presenter', 'mapping'];
+const IPC_REGISTRARS = ['midi', 'sensors', 'sim', 'slices', 'outputs', 'media', 'project', 'addons', 'presenter', 'mapping', 'core'];
 function registerIpcHandlers() {
   const ctx = createIpcContext();
   for (const name of IPC_REGISTRARS) require(`./ipc/${name}.cjs`).register(ctx);
@@ -8064,68 +8064,6 @@ function registerIpcHandlers() {
     return true;
   });
 
-  for (const cmd of nativeRendererCommandNames()) {
-    ipcMain.handle(cmd, async (_event, args = {}) => {
-      if (cmd === 'native_renderer_set_output_window' && process.platform === 'darwin') {
-        // The core activates its own process to raise the output window,
-        // which takes the menu bar from the editor (see output-focus.cjs).
-        const focused = BrowserWindow.getFocusedWindow();
-        const result = await nativeRendererBroker.invokeFromRenderer(cmd, args);
-        const config = args?.config ?? args;
-        const editor = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
-        if (editor && focused && !focused.isDestroyed() && shouldRestoreEditorFocus({
-          platform: process.platform,
-          config,
-          editorWasFocused: true,
-          sameDisplay: outputOnEditorDisplay(screen, editor.getBounds(), config),
-        })) {
-          setTimeout(() => {
-            if (focused.isDestroyed()) return;
-            app.focus({ steal: true });
-            focused.focus();
-          }, 60);
-        }
-        return result;
-      }
-      if (cmd !== 'native_renderer_start') {
-        if (cmd === 'native_renderer_stop') {
-          detachNativeEditorPreview('native-renderer-stop');
-          // Their frames have nowhere to go; the sync reopens them on restart.
-          jsSourceHost.closeAll();
-        }
-        if (cmd === 'native_renderer_set_output_window' && isWin) {
-          // DIP display bounds become physical pixels here, where every
-          // display's scale is known (see output-window-placement.js).
-          return nativeRendererBroker.invokeFromRenderer(cmd, physicalOutputWindowArgs(args,
-            (rect) => screen.dipToScreenRect(null, rect)));
-        }
-        return nativeRendererBroker.invokeFromRenderer(cmd, args);
-      }
-      const startArgs = args && typeof args === 'object' ? { ...args } : {};
-      const config = startArgs.config && typeof startArgs.config === 'object'
-        ? { ...startArgs.config }
-        : {};
-      const wantsEditorPreviewWindowPresenter =
-        config.editor_preview_window_presenter === true ||
-        startArgs.editor_preview_window_presenter === true;
-      if (wantsEditorPreviewWindowPresenter && mainWindow && !mainWindow.isDestroyed() && !config.editor_parent_window_handle_hex) {
-        try {
-          const handle = mainWindow.getNativeWindowHandle();
-          if (Buffer.isBuffer(handle) && handle.length > 0) {
-            config.editor_parent_window_handle_hex = handle.toString('hex');
-            config.editor_parent_window_handle_platform =
-              process.platform === 'darwin' ? 'appkit-nsview'
-                : process.platform === 'win32' ? 'win32-hwnd'
-                  : process.platform;
-          }
-        } catch (err) {
-          console.warn('[NativeRenderer] failed to read main window native handle:', err?.message || err);
-        }
-      }
-      return nativeRendererBroker.invokeFromRenderer(cmd, { ...startArgs, config });
-    });
-  }
-
   // License IPC removed in OSS build — every install is unlocked, no
   // activation, no machine fingerprinting, no online validation.
 
@@ -8239,22 +8177,23 @@ function createIpcContext() {
     liveCaptureAdapterArgs, loadLinkAddon, loadLiveCaptureAddon, loadNativePreviewAddon,
     loadNdiAddon, loadSpoutAddon, _logFile, logLiveCaptureSessionAdapter, loopXfadeOptions,
     makeConcatList, MEDIA_EXTENSIONS, mediaLocate, muxNativeRecordingAudio, nativeMidiHost,
-    nativePreviewAddonRect, nativeRecordingCodecs, nativeRendererBroker, ndiOutputStatus,
-    ndiReceivers, ndiSenders, normalizeAdapterLuid, normalizeNativePreviewRect,
-    normalizeSharedTextureHandle, notifyMainWindowOsrStatus, openPreviewMonitor,
-    openSliceWindowIds, PATH_NOT_ALLOWED, pathGrants, pixelMapRoute, pjlinkClient,
-    pjlinkCredentials, placePreviewMonitorTiles, playbackConversionOptions, playbackOutputPath,
+    nativePreviewAddonRect, nativeRecordingCodecs, nativeRendererBroker,
+    nativeRendererCommandNames, ndiOutputStatus, ndiReceivers, ndiSenders, normalizeAdapterLuid,
+    normalizeNativePreviewRect, normalizeSharedTextureHandle, notifyMainWindowOsrStatus,
+    openPreviewMonitor, openSliceWindowIds, outputOnEditorDisplay, PATH_NOT_ALLOWED, pathGrants,
+    physicalOutputWindowArgs, pixelMapRoute, pjlinkClient, pjlinkCredentials,
+    placePreviewMonitorTiles, playbackConversionOptions, playbackOutputPath,
     previewMonitorPublicState, probeConversionInput, probeSliceNativeAvailable,
     probeVideoDurationByDecode, probeVideoMetadata, publishProjectionSimFullscreenState,
     publishStage3DFullscreenState, publishVideoLoopProgress, receiveSpoutTextureInfo,
     recordingStartUnixMs, refreshSliceNativeLayerRects, rendererIndexHtml,
     renderMp4FrameEncoderFrame, resolveFfmpegPath, resolveLoopInput, revealSimWindow,
     safeGeneratedVideoPath, safeLoopTransition, sanitizeOutputBase, sendOscBatch,
-    setOutputFullScreen, sharedTextureHandlePayload, showOnDisplayFullscreen, sliceNativeAttached,
-    sliceNativePending, sliceWindows, spawnFfmpegConversion, spawnFfmpegVideoLoop,
-    stageConversionOutput, startCoreCapture, startCoreTextureShare, startDeckMonitorPump,
-    startJpegFrameEncoderJob, startJpegSequenceJob, startMp4FrameEncoderJob,
-    startNativeOutputRecording, startNativeOutputTextureSharePromotion,
+    setOutputFullScreen, sharedTextureHandlePayload, shouldRestoreEditorFocus,
+    showOnDisplayFullscreen, sliceNativeAttached, sliceNativePending, sliceWindows,
+    spawnFfmpegConversion, spawnFfmpegVideoLoop, stageConversionOutput, startCoreCapture,
+    startCoreTextureShare, startDeckMonitorPump, startJpegFrameEncoderJob, startJpegSequenceJob,
+    startMp4FrameEncoderJob, startNativeOutputRecording, startNativeOutputTextureSharePromotion,
     startNativeOutputTextureSharePump, startNdiOutput, startOSC, startOsrPaintPump,
     startOsrWatchdog, startRecordingAudioTap, startSliceSenders, startSpoutReceiver,
     stopCoreCapture, stopDeckMonitorPump, stopNativeOutputRecording, stopNdiOutput, stopOSC,
