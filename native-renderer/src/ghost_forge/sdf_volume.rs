@@ -501,18 +501,7 @@ fn depth_at(p: vec3f) -> f32 {
     return max(sensed - z, z - sensed - vol.extra.w);
 }
 
-@compute @workgroup_size(4, 4, 4)
-fn build(@builtin(global_invocation_id) id: vec3u) {
-    if (any(id >= vol.dims.xyz)) { return; }
-    let vox = vol.bmin.w;
-    let time = vol.bmax.w;
-    let p = vol.bmin.xyz + (vec3f(id) + 0.5) * vox;
-    // 4D curl erosion: the forms are evaluated through a drifting flow.
-    var q = p;
-    if (vol.warp.x > 0.0) {
-        let f = vol.warp.y;
-        q += vol.warp.x * curl_noise(p * f + vec3f(0.0, time * vol.warp.z, time * vol.warp.z * 0.37));
-    }
+fn forms_at(q: vec3f, time: f32) -> f32 {
     var d = 1e3;
     for (var i = 0u; i < vol.dims.w; i++) {
         let f = forms[i];
@@ -523,6 +512,31 @@ fn build(@builtin(global_invocation_id) id: vec3u) {
             case 1u: { d = smax(d, -fd, k); }
             case 2u: { d = smax(d, fd, k); }
             default: { d = smin(d, fd, k); }
+        }
+    }
+    return d;
+}
+
+@compute @workgroup_size(4, 4, 4)
+fn build(@builtin(global_invocation_id) id: vec3u) {
+    if (any(id >= vol.dims.xyz)) { return; }
+    let vox = vol.bmin.w;
+    let time = vol.bmax.w;
+    let p = vol.bmin.xyz + (vec3f(id) + 0.5) * vox;
+    // 4D curl erosion: the forms are evaluated through a drifting flow.
+    // The flow displaces by at most ~2.5x its amplitude, so far from the
+    // surface the unwarped distance (less that) is still a bound: the three
+    // noise gradients run only near the skin.
+    var q = p;
+    var d = forms_at(p, time);
+    if (vol.warp.x > 0.0) {
+        let reach = vol.warp.x * 2.5;
+        if (abs(d) < reach + 8.0 * vox) {
+            let f = vol.warp.y;
+            q += vol.warp.x * curl_noise(p * f + vec3f(0.0, time * vol.warp.z, time * vol.warp.z * 0.37));
+            d = forms_at(q, time);
+        } else {
+            d -= sign(d) * reach;
         }
     }
     if (vol.extra.y > 0.0) { d = smin(d, mesh_at(q), vol.extra.x); }

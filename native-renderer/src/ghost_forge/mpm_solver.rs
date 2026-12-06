@@ -71,54 +71,11 @@ pub(crate) struct MpmMaterial {
     pub(crate) appearance: Appearance,
     /// Render radius in cells.
     pub(crate) radius: f32,
+    /// Incandescence (molten metal glow), times the albedo-tinted blackbody colour.
+    pub(crate) glow: f32,
 }
 
 impl MpmMaterial {
-    pub(crate) fn snow() -> Self {
-        Self {
-            kind: MaterialKind::Snow,
-            stiffness: 1.5e6,
-            poisson: 0.2,
-            viscosity: 0.0,
-            theta_c: 0.05,
-            theta_s: 0.0075,
-            hardening: 10.0,
-            friction: 0.6,
-            appearance: Appearance::Grains { albedo: [0.92, 0.95, 1.0], roughness: 0.55, variation: 0.06, sparkle: 1.0 },
-            radius: 0.42,
-        }
-    }
-
-    pub(crate) fn shattering_stone() -> Self {
-        Self {
-            kind: MaterialKind::Snow,
-            stiffness: 3.0e6,
-            poisson: 0.25,
-            viscosity: 0.0,
-            theta_c: 0.012,
-            theta_s: 0.0018,
-            hardening: 4.0,
-            friction: 0.9,
-            appearance: Appearance::Grains { albedo: [0.09, 0.085, 0.08], roughness: 0.7, variation: 0.35, sparkle: 0.15 },
-            radius: 0.46,
-        }
-    }
-
-    pub(crate) fn sand() -> Self {
-        Self {
-            kind: MaterialKind::Sand,
-            stiffness: 1.0e6,
-            poisson: 0.3,
-            viscosity: 0.0,
-            theta_c: 0.0,
-            theta_s: 0.0,
-            hardening: 32.0,
-            friction: 0.8,
-            appearance: Appearance::Grains { albedo: [0.6, 0.42, 0.24], roughness: 0.8, variation: 0.25, sparkle: 0.25 },
-            radius: 0.4,
-        }
-    }
-
     pub(crate) fn jelly() -> Self {
         Self {
             kind: MaterialKind::Jelly,
@@ -131,36 +88,39 @@ impl MpmMaterial {
             friction: 0.4,
             appearance: Appearance::Liquid { albedo: [1.0, 1.0, 1.0], roughness: 0.06, metallic: 0.0, absorption: [0.6, 9.0, 4.0], subsurface: 0.9 },
             radius: 0.75,
+            glow: 0.0,
         }
     }
 
     pub(crate) fn liquid_gold() -> Self {
         Self {
             kind: MaterialKind::Fluid,
-            stiffness: 3.0e5,
+            stiffness: 1.5e5,
             poisson: 0.0,
-            viscosity: 0.6,
+            viscosity: 1.0,
             theta_c: 0.0,
             theta_s: 0.0,
             hardening: 0.0,
             friction: 0.15,
-            appearance: Appearance::Liquid { albedo: [1.0, 0.74, 0.32], roughness: 0.07, metallic: 1.0, absorption: [0.0; 3], subsurface: 0.0 },
-            radius: 0.8,
+            appearance: Appearance::Liquid { albedo: [1.0, 0.74, 0.32], roughness: 0.05, metallic: 1.0, absorption: [0.0; 3], subsurface: 0.0 },
+            radius: 1.3,
+            glow: 0.35,
         }
     }
 
     pub(crate) fn viscous_ink() -> Self {
         Self {
             kind: MaterialKind::Fluid,
-            stiffness: 3.0e5,
+            stiffness: 1.5e5,
             poisson: 0.0,
             viscosity: 14.0,
             theta_c: 0.0,
             theta_s: 0.0,
             hardening: 0.0,
             friction: 0.5,
-            appearance: Appearance::Liquid { albedo: [1.0, 1.0, 1.0], roughness: 0.04, metallic: 0.0, absorption: [38.0, 30.0, 9.0], subsurface: 0.0 },
-            radius: 0.8,
+            appearance: Appearance::Liquid { albedo: [1.0, 1.0, 1.0], roughness: 0.04, metallic: 0.0, absorption: [900.0, 650.0, 260.0], subsurface: 0.0 },
+            radius: 1.3,
+            glow: 0.0,
         }
     }
 
@@ -214,8 +174,11 @@ pub(crate) struct MpmDomain {
     pub(crate) time_scale: f32,
 }
 
-/// Courant number for the material's pressure wave (cells per step).
-const WAVE_CFL: f32 = 0.15;
+/// Courant number for the material's pressure wave (cells per step):
+/// fluids (viscous, no elastic memory) carry a longer step than solids.
+fn wave_cfl(kind: MaterialKind) -> f32 {
+    if kind == MaterialKind::Fluid { 0.25 } else { 0.15 }
+}
 /// The most substeps a frame takes; stiffer matter is softened to fit.
 pub(crate) const MAX_SUBSTEPS: u32 = 16;
 
@@ -820,19 +783,20 @@ pub(crate) struct MpmSolver {
 /// Particles filling a world box (jittered, `PPC` per cell), moving at
 /// `velocity` (m/s), for `MpmSolver::new`.
 pub(crate) fn fill_box(domain: &MpmDomain, min: Vec3, max: Vec3, velocity: Vec3, seed: u64) -> Vec<GpuParticle> {
-    fill(domain, min, max, velocity, seed, |_| true)
+    fill_where(domain, min, max, velocity, seed, |_| true)
 }
 
 /// Particles filling a world sphere.
 pub(crate) fn fill_sphere(domain: &MpmDomain, center: Vec3, radius: f32, velocity: Vec3, seed: u64) -> Vec<GpuParticle> {
     let min = center.map(|c| c - radius);
     let max = center.map(|c| c + radius);
-    fill(domain, min, max, velocity, seed, |p| {
+    fill_where(domain, min, max, velocity, seed, |p| {
         (0..3).map(|k| (p[k] - center[k]).powi(2)).sum::<f32>() <= radius * radius
     })
 }
 
-fn fill(domain: &MpmDomain, min: Vec3, max: Vec3, velocity: Vec3, seed: u64, inside: impl Fn(Vec3) -> bool) -> Vec<GpuParticle> {
+/// Particles filling the part of a world box where `inside` holds.
+pub(crate) fn fill_where(domain: &MpmDomain, min: Vec3, max: Vec3, velocity: Vec3, seed: u64, inside: impl Fn(Vec3) -> bool) -> Vec<GpuParticle> {
     let mut state = seed | 1;
     let mut rand = || {
         state ^= state << 13;
@@ -1079,8 +1043,8 @@ impl MpmSolver {
         let dt = d.time_scale.max(0.01) / 60.0 / substeps as f32;
         let (mut mu, mut la) = m.lame();
         // Keep the pressure wave inside the step (when even MAX_SUBSTEPS
-        // can't): c dt <= WAVE_CFL cells, c = sqrt(wave modulus / density).
-        let ceiling = 8.0 * (WAVE_CFL / dt).powi(2);
+        // can't): c dt <= wave_cfl cells, c = sqrt(wave modulus / density).
+        let ceiling = 8.0 * (wave_cfl(m.kind) / dt).powi(2);
         let wave = m.wave_modulus();
         let soften = (ceiling / wave.max(1e-6)).min(1.0);
         mu *= soften;
@@ -1123,7 +1087,7 @@ impl MpmSolver {
     /// Substeps this frame: enough for the material's stiffness at this
     /// time scale, within `MAX_SUBSTEPS`.
     pub(crate) fn substeps(&self) -> u32 {
-        let dt_max = WAVE_CFL * (8.0 / self.material.wave_modulus().max(1e-3)).sqrt();
+        let dt_max = wave_cfl(self.material.kind) * (8.0 / self.material.wave_modulus().max(1e-3)).sqrt();
         let needed = (self.domain.time_scale.max(0.01) / 60.0 / dt_max).ceil() as u32;
         needed.clamp(self.domain.substeps.max(1), MAX_SUBSTEPS)
     }
@@ -1476,7 +1440,7 @@ fn fs_filter(in: FullOut) -> @location(0) f32 {
     let c = vec2i(in.pos.xy);
     let z = textureLoad(src, c, 0).r;
     if (z <= 0.0) { return 0.0; }
-    let radius_px = clamp(fp.z * fp.w / z, 1.0, 24.0);
+    let radius_px = clamp(fp.z * fp.w / z, 1.0, 40.0);
     let sigma = radius_px * 0.5;
     let range = fp.z * 1.2;
     var sum = 0.0;
@@ -1538,16 +1502,19 @@ fn fs_liquid(in: FullOut) -> LOut {
     let z = textureLoad(fluid_depth, c, 0).r;
     if (z <= 0.0) { discard; }
     let p = view_pos(c, z);
-    // Normal from the smaller of the two one-sided differences.
-    let zr = textureLoad(fluid_depth, min(c + vec2i(1, 0), size - 1), 0).r;
-    let zl = textureLoad(fluid_depth, max(c - vec2i(1, 0), vec2i(0)), 0).r;
-    let zu = textureLoad(fluid_depth, max(c - vec2i(0, 1), vec2i(0)), 0).r;
-    let zd = textureLoad(fluid_depth, min(c + vec2i(0, 1), size - 1), 0).r;
-    var ddx = view_pos(c + vec2i(1, 0), select(z, zr, zr > 0.0)) - p;
-    let ddx2 = p - view_pos(c - vec2i(1, 0), select(z, zl, zl > 0.0));
+    // Normal from the smaller of the two one-sided differences, 2 px out
+    // (the smoothed skin, not the pixel grid).
+    let s = 2;
+    let zr = textureLoad(fluid_depth, min(c + vec2i(s, 0), size - 1), 0).r;
+    let zl = textureLoad(fluid_depth, max(c - vec2i(s, 0), vec2i(0)), 0).r;
+    let zu = textureLoad(fluid_depth, max(c - vec2i(0, s), vec2i(0)), 0).r;
+    let zd = textureLoad(fluid_depth, min(c + vec2i(0, s), size - 1), 0).r;
+    let edge = z * 0.04;
+    var ddx = view_pos(c + vec2i(s, 0), select(z, zr, zr > 0.0 && abs(zr - z) < edge)) - p;
+    let ddx2 = p - view_pos(c - vec2i(s, 0), select(z, zl, zl > 0.0 && abs(zl - z) < edge));
     if (abs(ddx2.z) < abs(ddx.z)) { ddx = ddx2; }
-    var ddy = view_pos(c - vec2i(0, 1), select(z, zu, zu > 0.0)) - p;
-    let ddy2 = p - view_pos(c + vec2i(0, 1), select(z, zd, zd > 0.0));
+    var ddy = view_pos(c - vec2i(0, s), select(z, zu, zu > 0.0 && abs(zu - z) < edge)) - p;
+    let ddy2 = p - view_pos(c + vec2i(0, s), select(z, zd, zd > 0.0 && abs(zd - z) < edge));
     if (abs(ddy2.z) < abs(ddy.z)) { ddy = ddy2; }
     let n_view = normalize(cross(ddx, ddy));
     let inv_rot = transpose(mat3x3f(frame.view[0].xyz, frame.view[1].xyz, frame.view[2].xyz));
@@ -1588,6 +1555,13 @@ fn fs_liquid(in: FullOut) -> LOut {
     let horizon = clamp(1.0 + dot(r, n) * 1.5, 0.0, 1.0);
     let fe = env_brdf(f0, rough, n_v);
     color += env_specular(r, rough) * fe * horizon;
+    if (md.params.w > 0.0) {
+        // Molten: the bulk glows through a thin, cooler skin, brightest
+        // where the stream is thick and seen face-on.
+        let thick = textureLoad(fluid_thick, c, 0).r;
+        let heat = md.params.w * clamp(thick * 18.0, 0.0, 1.0) * (0.35 + 0.65 * n_v);
+        color += vec3f(1.0, 0.42, 0.1) * heat * (1.0 - 0.5 * dot(fe, vec3f(0.333))) * 2.0;
+    }
     if (md.absorb.w > 0.5 && metal < 0.5) {
         // Refract the lit frame behind through the body, absorbed by its thickness.
         let thick = textureLoad(fluid_thick, c, 0).r;
@@ -1807,7 +1781,7 @@ impl MpmPasses {
             look,
             look2,
             absorb,
-            params: [solver.material.radius * d.dx, solver.material.radius * d.dx * 2.2, 1.0 / 60.0, 0.0],
+            params: [solver.material.radius * d.dx, solver.material.radius * d.dx * 2.2, 1.0 / 60.0, solver.material.glow],
         };
         let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Forge Matter Draw"),
@@ -1946,12 +1920,14 @@ impl MpmPasses {
             p.draw(0..4, 0..draw.count);
         }
         use wgpu::util::DeviceExt;
-        let filter_radius = (draw.radius * 2.2).max(1e-3);
-        for iteration in 0..2 {
+        // Wide first, then finer: melts the particle bumps into one skin
+        // while the narrow range keeps silhouettes and overlaps apart.
+        let filter_radius = (draw.radius * 3.0).max(1e-3);
+        for iteration in 0..3 {
             for (dir, src, dst) in [([1.0f32, 0.0], &t.depth.1, &t.ping.1), ([0.0, 1.0], &t.ping.1, &t.depth.1)] {
                 let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: None,
-                    contents: bytemuck::cast_slice(&[dir[0], dir[1], filter_radius * if iteration == 0 { 1.0 } else { 0.5 }, focal_px]),
+                    contents: bytemuck::cast_slice(&[dir[0], dir[1], filter_radius * [1.0, 0.6, 0.3][iteration], focal_px]),
                     usage: wgpu::BufferUsages::UNIFORM,
                 });
                 let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -2074,7 +2050,7 @@ mod tests {
         let domain = MpmDomain { origin: [0.0; 3], dx: 0.01, dims: [80, 128, 80], substeps: 4, gravity: 9.8, time_scale: 1.0 };
         let initial = fill_box(&domain, [0.2, 0.3, 0.2], [0.7, 0.8, 0.7], [0.0; 3], 3);
         let n = initial.len() as u32;
-        for (material, skip) in [(MpmMaterial::liquid_gold(), 0), (MpmMaterial::liquid_gold(), 5), (MpmMaterial::liquid_gold(), 6), (MpmMaterial::liquid_gold(), 7), (MpmMaterial::snow(), 0)] {
+        for (material, skip) in [(MpmMaterial::liquid_gold(), 0), (MpmMaterial::liquid_gold(), 5), (MpmMaterial::liquid_gold(), 6), (MpmMaterial::liquid_gold(), 7), (MpmMaterial::viscous_ink(), 0)] {
             let mut solver = MpmSolver::new(&gpu.device, domain, material, &initial, n);
             solver.skip = skip;
             let mut best = f64::MAX;
@@ -2099,7 +2075,11 @@ mod tests {
         let Some(gpu) = test_gpu() else { return };
         let domain = MpmDomain { origin: [0.0; 3], dx: 0.0125, dims: [48, 64, 48], substeps: 6, gravity: 9.8, time_scale: 0.35 };
         let initial = fill_box(&domain, [0.15, 0.3, 0.15], [0.45, 0.6, 0.45], [0.0, -1.0, 0.0], 9);
-        for material in [MpmMaterial::liquid_gold(), MpmMaterial::viscous_ink(), MpmMaterial::jelly(), MpmMaterial::snow(), MpmMaterial::sand(), MpmMaterial::shattering_stone()] {
+        // The solver stays general: plastic grains and snow-like solids too.
+        let grains = Appearance::Grains { albedo: [0.6, 0.42, 0.24], roughness: 0.8, variation: 0.25, sparkle: 0.25 };
+        let sand = MpmMaterial { kind: MaterialKind::Sand, stiffness: 1.0e6, poisson: 0.3, viscosity: 0.0, theta_c: 0.0, theta_s: 0.0, hardening: 32.0, friction: 0.8, appearance: grains, radius: 0.4, glow: 0.0 };
+        let snow = MpmMaterial { kind: MaterialKind::Snow, theta_c: 0.05, theta_s: 0.0075, hardening: 10.0, poisson: 0.2, stiffness: 1.5e6, ..sand };
+        for material in [MpmMaterial::liquid_gold(), MpmMaterial::viscous_ink(), MpmMaterial::jelly(), snow, sand] {
             let mut solver = MpmSolver::new(&gpu.device, domain, material, &initial, initial.len() as u32);
             for _ in 0..240 {
                 let mut encoder = gpu.device.create_command_encoder(&Default::default());

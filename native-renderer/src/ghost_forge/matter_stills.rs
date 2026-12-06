@@ -4,12 +4,12 @@
 //! one, `GA_FORGE_STILLS_DIR` picks the folder.
 
 use super::camera::{Camera, Mat4, mul, rotation_x, rotation_y, scale, translation};
-use super::depth::{DepthLens, synthetic_performer};
+use super::depth::synthetic_performer;
 use super::gbuffer::{GpuMesh, Material, MeshDraw};
 use super::ibl::Environment;
 use super::matter::Matter;
-use super::mpm_solver::{Emitter, ForceField, GpuParticle, MpmDomain, MpmMaterial, MpmSolver, fill_box, fill_sphere};
-use super::sdf_volume::{Blend, DepthSource, Form, Look, Sculpt, SdfDesc, SdfVolume, Shape, adapter_r16_storage};
+use super::mpm_solver::{Emitter, ForceField, GpuParticle, MpmDomain, MpmMaterial, MpmSolver, fill_where};
+use super::sdf_volume::{Blend, Form, Look, Sculpt, SdfDesc, SdfVolume, Shape, adapter_r16_storage};
 use super::{Ambient, FogSettings, ForgeScene, GhostForge, OpticsSettings, SpotLight, caption, read_texture, test_gpu};
 
 const WIDTH: u32 = 1920;
@@ -114,38 +114,66 @@ fn camera(position: [f32; 3], target: [f32; 3], focal: f32, f_stop: f32) -> Came
     Camera { position, target, focal_length_mm: focal, f_stop, focus_distance: d, near: 0.05, far: 60.0, ..Camera::default() }
 }
 
-fn basalt_monolith(t: f32) -> SdfDesc {
+fn neon_strips(neon: impl Fn([f32; 3]) -> Material, backdrop: &[(Mat4, Material)]) -> Vec<(Mat4, Material)> {
+    let mut p = backdrop.to_vec();
+    for (x, z, rgb) in [(-0.9, -1.6, [9.0, 0.6, 3.2]), (-0.25, -2.1, [0.5, 4.0, 9.0]), (0.45, -1.8, [9.0, 4.2, 0.6]), (1.1, -2.4, [3.0, 0.6, 9.0])] {
+        p.push((compose(&translation([x, 1.1, z]), &scale([0.035, 2.2, 0.035])), neon(rgb)));
+    }
+    p.push((compose(&translation([0.0, 0.08, -1.9]), &scale([3.0, 0.03, 0.03])), neon([6.0, 5.0, 4.0])));
+    p
+}
+
+/// Twisted column, ring and drops caught mid smooth-union, in clear dispersive glass.
+fn morph_glass(t: f32) -> SdfDesc {
+    SdfDesc {
+        min: [-0.85, 0.15, -0.85],
+        max: [0.85, 1.85, 0.85],
+        forms: vec![
+            // A twisted column melting into a ring and two drops:
+            // caught halfway through the smooth union.
+            Form::new(Shape::TwistBox { half: [0.24, 0.5, 0.24], round: 0.08, twist: 1.6 }, [-0.12, 0.95, 0.0]).spin(0.4),
+            Form::new(Shape::Torus { major: 0.42, minor: 0.1 }, [0.18, 1.05, 0.0]).rotate([0.3, 0.1, 1.0], 1.1).orbit(0.08, 0.6, 0.4).blend(Blend::Union, 0.38),
+            Form::new(Shape::Sphere { radius: 0.2 }, [0.42, 1.5, 0.1]).orbit(0.12, 0.9, 1.7).blend(Blend::Union, 0.34),
+            Form::new(Shape::Sphere { radius: 0.16 }, [-0.4, 0.5, 0.12]).orbit(0.1, 1.1, 3.1).blend(Blend::Union, 0.3),
+        ],
+        sculpt: Sculpt { curl: 0.03, curl_frequency: 1.6, curl_speed: 0.2, ..Sculpt::default() },
+        look: Look { albedo: [1.0, 1.0, 1.0], roughness: 0.015, glass: true, ior: 1.55, dispersion: 0.055, absorption: [0.55, 0.12, 0.2], ..Look::default() },
+        casts_shadow: true,
+        time: t,
+        depth: None,
+    }
+}
+
+/// The dispersive gyroid sphere: the glass model.
+fn gyroid_glass(t: f32) -> SdfDesc {
+    SdfDesc {
+        min: [-0.75, 0.05, -0.75],
+        max: [0.75, 1.55, 0.75],
+        forms: vec![
+            Form::new(Shape::Sphere { radius: 0.6 }, [0.0, 0.8, 0.0]),
+            Form::new(Shape::Torus { major: 0.6, minor: 0.045 }, [0.0, 0.8, 0.0]).rotate([1.0, 0.0, 0.2], 1.3).blend(Blend::Union, 0.05),
+        ],
+        sculpt: Sculpt { gyroid_cell: 0.46, gyroid_thickness: 0.032, gyroid: 1.0, curl: 0.0, ..Sculpt::default() },
+        look: Look { albedo: [1.0, 1.0, 1.0], roughness: 0.02, glass: true, ior: 1.52, dispersion: 0.045, absorption: [0.9, 0.35, 0.15], ..Look::default() },
+        casts_shadow: true,
+        time: t,
+        depth: None,
+    }
+}
+
+/// A dark basalt plinth with a basin, for pours.
+fn plinth(t: f32) -> SdfDesc {
     SdfDesc {
         min: [-1.0, 0.0, -1.0],
-        max: [1.0, 2.1, 1.0],
+        max: [1.0, 1.5, 1.0],
         forms: vec![
-            Form::new(Shape::TwistBox { half: [0.3, 0.86, 0.26], round: 0.07, twist: 0.85 }, [0.0, 0.86, 0.0]),
-            Form::new(Shape::Blob { radius: 0.36, bumps: 0.07, frequency: 3.0 }, [0.02, 1.72, 0.0]).blend(Blend::Union, 0.28),
-            Form::new(Shape::RoundBox { half: [0.46, 0.05, 0.3], round: 0.04 }, [0.22, 1.22, 0.08]).rotate([0.2, 0.3, 1.0], 0.35).blend(Blend::Union, 0.12),
-            Form::new(Shape::Sphere { radius: 0.62 }, [0.0, -0.18, 0.0]).blend(Blend::Union, 0.3),
-            Form::new(Shape::Torus { major: 0.42, minor: 0.06 }, [0.0, 1.72, 0.0]).rotate([1.0, 0.0, 0.3], 1.2).blend(Blend::Subtract, 0.05),
-            // A basin catches the pour.
+            Form::new(Shape::TwistBox { half: [0.26, 0.62, 0.22], round: 0.06, twist: 0.9 }, [0.0, 0.62, 0.0]),
+            Form::new(Shape::Blob { radius: 0.3, bumps: 0.06, frequency: 3.0 }, [0.02, 1.2, 0.0]).blend(Blend::Union, 0.26),
+            Form::new(Shape::Sphere { radius: 0.55 }, [0.0, -0.22, 0.0]).blend(Blend::Union, 0.28),
             Form::new(Shape::Torus { major: 0.84, minor: 0.07 }, [0.0, 0.07, 0.0]).blend(Blend::Union, 0.06),
         ],
-        sculpt: Sculpt {
-            curl: 0.045,
-            curl_frequency: 1.5,
-            curl_speed: 0.08,
-            erosion: 0.028,
-            erosion_frequency: 7.0,
-            voronoi_cell: 0.2,
-            voronoi_gap: 0.006,
-            voronoi: 1.0,
-            ..Sculpt::default()
-        },
-        look: Look {
-            albedo: [0.045, 0.042, 0.04],
-            roughness: 0.48,
-            bump: 0.35,
-            bump_frequency: 26.0,
-            seam_glow: [7.0, 1.6, 0.25],
-            ..Look::default()
-        },
+        sculpt: Sculpt { curl: 0.035, curl_frequency: 1.5, curl_speed: 0.06, erosion: 0.02, erosion_frequency: 7.0, ..Sculpt::default() },
+        look: Look { albedo: [0.035, 0.033, 0.032], roughness: 0.42, bump: 0.3, bump_frequency: 26.0, ..Look::default() },
         casts_shadow: true,
         time: t,
         depth: None,
@@ -153,54 +181,46 @@ fn basalt_monolith(t: f32) -> SdfDesc {
 }
 
 fn stills() -> Vec<MatterStill> {
-    let floor = Material { albedo: [0.02, 0.019, 0.018], roughness: 0.22, metallic: 0.0, emissive: [0.0; 3], clearcoat: 0.6 };
     let wall = Material { albedo: [0.03, 0.03, 0.032], roughness: 0.9, metallic: 0.0, emissive: [0.0; 3], clearcoat: 0.0 };
     let neon = |rgb: [f32; 3]| Material { albedo: [0.0; 3], roughness: 0.5, metallic: 0.0, emissive: rgb, clearcoat: 0.0 };
     let backdrop = vec![(compose(&translation([0.0, 4.0, -6.0]), &scale([30.0, 8.0, 0.2])), wall)];
-    let _ = floor;
+    let glass_lights = || {
+        vec![
+            spot([-1.8, 4.4, 1.2], [0.0, 0.8, 0.0], [1.0, 0.96, 0.9], 2200.0, 0.2, 1.2),
+            spot([0.4, 5.0, -2.6], [0.0, 0.8, 0.0], [0.85, 0.9, 1.0], 2600.0, 0.16, 1.2),
+        ]
+    };
+    // 2 substeps of slow motion (0.2x): molten metal pours like syrup.
+    let pour_domain = MpmDomain { origin: [-1.0, 0.0, -1.0], dx: 0.0125, dims: [160, 192, 160], substeps: 2, gravity: 9.8, time_scale: 0.2 };
     vec![
         MatterStill {
-            name: "matter-01-liquid-gold-monolith",
-            camera: camera([2.3, 1.35, 4.4], [0.0, 1.0, 0.0], 35.0, 4.0),
-            lights: vec![
-                spot([-2.2, 5.2, -3.6], [0.0, 1.1, 0.0], [1.0, 0.72, 0.42], 5200.0, 0.22, 1.4),
-                spot([0.15, 6.0, 0.6], [0.0, 1.4, 0.0], [1.0, 0.93, 0.8], 2400.0, 0.12, 1.2),
-                spot([3.4, 2.6, 3.8], [0.0, 1.0, 0.0], [0.42, 0.55, 0.9], 700.0, 0.3, 2.0),
-            ],
-            fog: fog(0.035, [1.0, 0.82, 0.62]),
-            optics: OpticsSettings { exposure: 1.5, bloom: 0.07, streak: 0.05, ..OpticsSettings::default() },
-            sun: (-2.2, 0.05, 220.0, 2.5),
-            props: backdrop.clone(),
-            volume: Some(([144, 160, 144], Box::new(basalt_monolith))),
-            solver: Some(Box::new(|| {
-                let domain = MpmDomain { origin: [-1.0, 0.0, -1.0], dx: 0.0125, dims: [160, 192, 160], substeps: 4, gravity: 9.8, time_scale: 0.35 };
-                SolverSetup {
-                    domain,
-                    material: MpmMaterial::liquid_gold(),
-                    initial: Vec::new(),
-                    capacity: 1_000_000,
-                    emitter: Some(Emitter { position: [0.05, 2.3, 0.02], velocity: [0.0, -1.6, 0.0], radius: 0.085, rate: 0.0 }),
-                    fields: Vec::new(),
-                }
-            })),
-            preroll: 170,
-            time: 3.0,
+            name: "v2-01-dispersive-gyroid-glass",
+            camera: camera([0.5, 1.05, 3.1], [0.0, 0.8, 0.0], 50.0, 2.8),
+            lights: glass_lights(),
+            fog: fog(0.025, [0.9, 0.9, 1.0]),
+            optics: OpticsSettings { exposure: 1.3, bloom: 0.09, streak: 0.06, ..OpticsSettings::default() },
+            sun: (0.4, 0.1, 400.0, 3.0),
+            props: neon_strips(neon, &backdrop),
+            volume: Some(([176, 176, 176], Box::new(gyroid_glass))),
+            solver: None,
+            preroll: 0,
+            time: 0.0,
         },
         MatterStill {
-            name: "matter-02-iridescent-morph",
-            camera: camera([0.0, 1.6, 3.7], [0.0, 1.45, 0.0], 50.0, 2.8),
+            name: "v2-02-anodised-morph",
+            camera: camera([0.0, 1.55, 3.5], [0.0, 1.45, 0.0], 50.0, 2.8),
             lights: vec![
                 spot([-2.4, 4.8, 1.6], [0.0, 1.4, 0.0], [1.0, 0.97, 0.94], 2600.0, 0.2, 1.4),
                 spot([1.2, 4.0, -3.4], [0.0, 1.5, 0.0], [0.9, 0.95, 1.0], 3600.0, 0.18, 1.2),
-                spot([3.0, 0.6, 1.2], [0.0, 1.5, 0.0], [1.0, 0.2, 0.55], 900.0, 0.14, 1.6),
-                spot([-3.2, 0.9, -1.0], [0.0, 1.5, 0.0], [0.15, 0.7, 1.0], 900.0, 0.14, 1.6),
+                spot([3.0, 0.6, 1.2], [0.0, 1.5, 0.0], [1.0, 0.55, 0.35], 900.0, 0.14, 1.6),
+                spot([-3.2, 0.9, -1.0], [0.0, 1.5, 0.0], [0.35, 0.7, 1.0], 900.0, 0.14, 1.6),
             ],
-            fog: fog(0.02, [0.85, 0.88, 1.0]),
-            optics: OpticsSettings { exposure: 1.4, bloom: 0.035, streak: 0.0, ..OpticsSettings::default() },
-            sun: (1.1, 0.12, 300.0, 4.0),
+            fog: fog(0.015, [0.85, 0.88, 1.0]),
+            optics: OpticsSettings { exposure: 1.5, bloom: 0.035, streak: 0.0, ..OpticsSettings::default() },
+            sun: (1.1, 0.25, 110.0, 4.0),
             props: backdrop.clone(),
             volume: Some((
-                [176, 176, 176],
+                [160, 160, 160],
                 Box::new(|t| SdfDesc {
                     min: [-1.1, 0.4, -1.1],
                     max: [1.1, 2.6, 1.1],
@@ -213,15 +233,10 @@ fn stills() -> Vec<MatterStill> {
                         Form::new(Shape::Torus { major: 0.66, minor: 0.075 }, [0.0, 1.5, 0.0]).rotate([1.0, 0.2, 0.4], 1.05).spin(0.3).blend(Blend::Union, 0.24),
                     ],
                     sculpt: Sculpt { curl: 0.07, curl_frequency: 1.7, curl_speed: 0.25, ..Sculpt::default() },
-                    look: Look {
-                        albedo: [0.3, 0.3, 0.33],
-                        roughness: 0.08,
-                        metallic: 1.0,
-                        film_nm: 520.0,
-                        film_ior: 1.42,
-                        film_swirl: 280.0,
-                        ..Look::default()
-                    },
+                    // Anodised titanium: a high-index oxide film over grey metal.
+                    // Both reflections are strong, so interference swings the
+                    // colour hard; the oxide thickness drifts across the form.
+                    look: Look { albedo: [0.4, 0.4, 0.42], roughness: 0.06, metallic: 1.0, film_nm: 210.0, film_ior: 2.4, film_swirl: 150.0, ..Look::default() },
                     casts_shadow: true,
                     time: t,
                     depth: None,
@@ -232,173 +247,116 @@ fn stills() -> Vec<MatterStill> {
             time: 2.4,
         },
         MatterStill {
-            name: "matter-03-dispersive-gyroid-glass",
-            camera: camera([0.5, 1.05, 3.1], [0.0, 0.8, 0.0], 50.0, 2.8),
-            lights: vec![
-                spot([-1.8, 4.4, 1.2], [0.0, 0.8, 0.0], [1.0, 0.96, 0.9], 2200.0, 0.2, 1.2),
-                spot([0.4, 5.0, -2.6], [0.0, 0.8, 0.0], [0.85, 0.9, 1.0], 2600.0, 0.16, 1.2),
-            ],
-            fog: fog(0.025, [0.9, 0.9, 1.0]),
-            optics: OpticsSettings { exposure: 1.3, bloom: 0.09, streak: 0.06, ..OpticsSettings::default() },
-            sun: (0.4, 0.1, 400.0, 3.0),
-            props: {
-                let mut p = backdrop.clone();
-                for (x, z, rgb) in [(-0.9, -1.6, [9.0, 0.6, 3.2]), (-0.25, -2.1, [0.5, 4.0, 9.0]), (0.45, -1.8, [9.0, 4.2, 0.6]), (1.1, -2.4, [3.0, 0.6, 9.0])] {
-                    p.push((compose(&translation([x, 1.1, z]), &scale([0.035, 2.2, 0.035])), neon(rgb)));
-                }
-                p.push((compose(&translation([0.0, 0.08, -1.9]), &scale([3.0, 0.03, 0.03])), neon([6.0, 5.0, 4.0])));
-                p
-            },
+            name: "v2-03-glass-mid-morph",
+            camera: camera([0.4, 1.15, 3.2], [0.0, 0.95, 0.0], 50.0, 2.8),
+            lights: glass_lights(),
+            fog: fog(0.02, [0.9, 0.9, 1.0]),
+            optics: OpticsSettings { exposure: 1.3, bloom: 0.08, streak: 0.04, ..OpticsSettings::default() },
+            sun: (0.6, 0.12, 380.0, 3.0),
+            props: neon_strips(neon, &backdrop),
             volume: Some((
-                [192, 192, 192],
-                Box::new(|t| SdfDesc {
-                    min: [-0.75, 0.05, -0.75],
-                    max: [0.75, 1.55, 0.75],
-                    forms: vec![
-                        Form::new(Shape::Sphere { radius: 0.6 }, [0.0, 0.8, 0.0]),
-                        Form::new(Shape::Torus { major: 0.6, minor: 0.045 }, [0.0, 0.8, 0.0]).rotate([1.0, 0.0, 0.2], 1.3).blend(Blend::Union, 0.05),
-                    ],
-                    sculpt: Sculpt { gyroid_cell: 0.46, gyroid_thickness: 0.032, gyroid: 1.0, curl: 0.0, ..Sculpt::default() },
-                    look: Look {
-                        albedo: [1.0, 1.0, 1.0],
-                        roughness: 0.02,
-                        glass: true,
-                        ior: 1.52,
-                        dispersion: 0.045,
-                        absorption: [0.9, 0.35, 0.15],
-                        ..Look::default()
-                    },
-                    casts_shadow: true,
-                    time: t,
-                    depth: None,
-                }),
+                [160, 176, 160],
+                Box::new(morph_glass),
             )),
             solver: None,
             preroll: 0,
-            time: 0.0,
+            time: 1.6,
         },
         MatterStill {
-            name: "matter-04-snow-impact",
-            camera: camera([0.1, 0.85, 3.6], [-0.15, 0.6, 0.0], 35.0, 4.0),
+            name: "v2-04-molten-gold-pour",
+            camera: camera([2.1, 1.05, 3.6], [0.0, 0.75, 0.0], 40.0, 4.0),
             lights: vec![
-                spot([3.2, 5.6, 1.8], [0.0, 0.5, 0.0], [0.62, 0.76, 1.0], 4200.0, 0.24, 1.3),
-                spot([-2.6, 3.0, -3.2], [0.0, 0.6, 0.0], [1.0, 0.6, 0.3], 3200.0, 0.2, 1.4),
+                spot([-2.2, 5.2, -3.6], [0.0, 0.8, 0.0], [1.0, 0.72, 0.42], 3800.0, 0.22, 1.4),
+                spot([0.15, 6.0, 0.6], [0.0, 1.0, 0.0], [1.0, 0.93, 0.8], 1800.0, 0.12, 1.2),
+                spot([3.4, 2.6, 3.8], [0.0, 0.8, 0.0], [0.42, 0.55, 0.9], 900.0, 0.3, 2.0),
             ],
-            fog: fog(0.018, [0.75, 0.82, 1.0]),
-            optics: OpticsSettings { exposure: 1.4, bloom: 0.07, ..OpticsSettings::default() },
-            sun: (-2.5, 0.06, 45.0, 1.5),
+            fog: fog(0.02, [1.0, 0.82, 0.62]),
+            optics: OpticsSettings { exposure: 1.3, bloom: 0.08, streak: 0.0, ..OpticsSettings::default() },
+            sun: (-2.2, 0.05, 120.0, 2.5),
             props: backdrop.clone(),
-            volume: Some((
-                [160, 112, 160],
-                Box::new(|t| SdfDesc {
-                    min: [-1.0, 0.0, -1.0],
-                    max: [1.0, 1.4, 1.0],
-                    forms: vec![
-                        Form::new(Shape::Blob { radius: 0.5, bumps: 0.1, frequency: 2.2 }, [0.25, 0.32, 0.0]),
-                        Form::new(Shape::RoundBox { half: [0.34, 0.5, 0.3], round: 0.08 }, [0.38, 0.55, -0.1]).rotate([0.3, 1.0, 0.5], 0.7).blend(Blend::Union, 0.2),
-                    ],
-                    sculpt: Sculpt { curl: 0.05, curl_frequency: 1.4, erosion: 0.05, erosion_frequency: 6.0, ..Sculpt::default() },
-                    look: Look { albedo: [0.05, 0.05, 0.055], roughness: 0.38, bump: 0.5, bump_frequency: 22.0, ..Look::default() },
-                    casts_shadow: true,
-                    time: t,
-                    depth: None,
-                }),
-            )),
-            solver: Some(Box::new(|| {
-                let domain = MpmDomain { origin: [-1.25, 0.0, -1.25], dx: 2.5 / 160.0, dims: [160, 112, 160], substeps: 4, gravity: 9.8, time_scale: 0.2 };
-                let ball = fill_sphere(&domain, [-0.78, 0.8, 0.0], 0.3, [4.2, 0.3, 0.0], 0x51ab);
-                SolverSetup { domain, material: MpmMaterial::snow(), capacity: ball.len() as u32, initial: ball, emitter: None, fields: Vec::new() }
+            volume: Some(([144, 112, 144], Box::new(plinth))),
+            solver: Some(Box::new(move || {
+                let domain = pour_domain;
+                // A pool already in the basin, and the stream feeding it.
+                let initial = fill_where(&domain, [-0.8, 0.03, -0.8], [0.8, 0.09, 0.8], [0.0; 3], 0x60_1d, |p| {
+                    let r = (p[0] * p[0] + p[2] * p[2]).sqrt();
+                    r > 0.6 && r < 0.77
+                });
+                SolverSetup {
+                    domain,
+                    material: MpmMaterial::liquid_gold(),
+                    capacity: initial.len() as u32 + 600_000,
+                    initial,
+                    emitter: Some(Emitter { position: [0.06, 2.2, 0.02], velocity: [0.0, -1.3, 0.0], radius: 0.075, rate: 0.0 }),
+                    fields: Vec::new(),
+                }
             })),
-            preroll: 40,
-            time: 0.0,
+            preroll: 170,
+            time: 1.0,
         },
         MatterStill {
-            name: "matter-05-jelly-drop",
-            camera: camera([0.4, 1.15, 3.3], [0.0, 0.45, 0.0], 40.0, 3.5),
+            name: "v2-05-viscous-ink",
+            camera: camera([1.6, 1.1, 3.2], [0.0, 0.7, 0.0], 45.0, 4.0),
             lights: vec![
-                spot([-1.8, 3.6, -2.4], [0.0, 0.4, 0.0], [1.0, 0.86, 0.75], 3600.0, 0.24, 1.3),
-                spot([2.0, 4.2, 1.8], [0.0, 0.4, 0.0], [0.85, 0.9, 1.0], 1800.0, 0.26, 1.6),
+                spot([-2.0, 4.6, 1.8], [0.0, 0.7, 0.0], [1.0, 0.97, 0.94], 2600.0, 0.22, 1.3),
+                spot([1.6, 4.4, -2.8], [0.0, 0.8, 0.0], [0.85, 0.9, 1.0], 2400.0, 0.2, 1.3),
             ],
-            fog: fog(0.025, [1.0, 0.92, 0.9]),
-            optics: OpticsSettings { exposure: 1.35, ..OpticsSettings::default() },
-            sun: (2.4, 0.15, 300.0, 3.0),
+            fog: fog(0.012, [0.95, 0.95, 1.0]),
+            optics: OpticsSettings { exposure: 1.2, bloom: 0.05, streak: 0.0, ..OpticsSettings::default() },
+            sun: (0.8, 0.3, 60.0, 4.0),
             props: backdrop.clone(),
             volume: Some((
-                [160, 64, 160],
+                [128, 112, 128],
                 Box::new(|t| SdfDesc {
-                    min: [-1.0, 0.0, -1.0],
-                    max: [1.0, 0.8, 1.0],
+                    min: [-0.75, 0.0, -0.75],
+                    max: [0.75, 1.3, 0.75],
                     forms: vec![
-                        Form::new(Shape::RoundBox { half: [0.85, 0.06, 0.85], round: 0.05 }, [0.0, 0.06, 0.0]),
-                        Form::new(Shape::Torus { major: 0.78, minor: 0.07 }, [0.0, 0.12, 0.0]).blend(Blend::Union, 0.08),
+                        Form::new(Shape::Blob { radius: 0.42, bumps: 0.05, frequency: 2.2 }, [0.0, 0.55, 0.0]),
+                        Form::new(Shape::Torus { major: 0.38, minor: 0.09 }, [0.0, 0.95, 0.0]).rotate([1.0, 0.0, 0.3], 0.5).blend(Blend::Union, 0.22),
+                        Form::new(Shape::Sphere { radius: 0.5 }, [0.0, -0.3, 0.0]).blend(Blend::Union, 0.25),
                     ],
                     sculpt: Sculpt::default(),
-                    look: Look { albedo: [0.95, 0.93, 0.9], roughness: 0.06, metallic: 1.0, ..Look::default() },
+                    look: Look { albedo: [0.86, 0.85, 0.82], roughness: 0.12, subsurface: [1.0, 0.95, 0.9], subsurface_amount: 0.25, ..Look::default() },
                     casts_shadow: true,
                     time: t,
                     depth: None,
                 }),
             )),
-            solver: Some(Box::new(|| {
-                let domain = MpmDomain { origin: [-1.25, 0.0, -1.25], dx: 2.5 / 160.0, dims: [160, 128, 160], substeps: 4, gravity: 9.8, time_scale: 0.25 };
-                let mut initial = fill_sphere(&domain, [-0.32, 0.75, 0.05], 0.27, [0.0, -0.5, 0.0], 1);
-                initial.extend(fill_sphere(&domain, [0.3, 1.05, -0.12], 0.25, [0.0, -0.8, 0.0], 2));
-                initial.extend(fill_box(&domain, [-0.15, 1.35, 0.15], [0.25, 1.75, 0.55], [0.0, -0.4, 0.0], 3));
-                SolverSetup { domain, material: MpmMaterial::jelly(), capacity: initial.len() as u32, initial, emitter: None, fields: Vec::new() }
+            solver: Some(Box::new(move || SolverSetup {
+                domain: MpmDomain { origin: [-0.9, 0.0, -0.9], dims: [144, 160, 144], ..pour_domain },
+                material: MpmMaterial::viscous_ink(),
+                initial: Vec::new(),
+                capacity: 600_000,
+                emitter: Some(Emitter { position: [0.04, 1.8, 0.03], velocity: [0.0, -0.9, 0.0], radius: 0.07, rate: 0.0 }),
+                fields: Vec::new(),
             })),
-            preroll: 96,
+            preroll: 300,
             time: 0.0,
         },
         MatterStill {
-            name: "matter-06-performer-sand",
-            camera: camera([1.4, 1.35, 6.4], [0.0, 1.05, 3.0], 40.0, 3.5),
-            lights: vec![
-                spot([-2.4, 4.6, 1.2], [0.0, 1.0, 3.0], [1.0, 0.78, 0.55], 1500.0, 0.22, 1.3),
-                spot([1.6, 3.6, 6.2], [0.0, 1.0, 3.0], [0.5, 0.62, 0.95], 1200.0, 0.3, 1.8),
-                spot([0.3, 5.0, 1.4], [0.0, 1.2, 3.0], [1.0, 0.3, 0.5], 2000.0, 0.12, 1.2),
-            ],
-            fog: fog(0.04, [0.95, 0.85, 0.8]),
-            optics: OpticsSettings { exposure: 1.05, bloom: 0.08, ..OpticsSettings::default() },
-            sun: (-1.6, 0.08, 70.0, 2.0),
-            props: backdrop.clone(),
-            volume: Some((
-                [144, 152, 96],
-                Box::new(|t| SdfDesc {
-                    min: [-0.9, 0.0, 2.4],
-                    max: [0.9, 1.9, 3.6],
-                    forms: Vec::new(),
-                    sculpt: Sculpt {
-                        curl: 0.012,
-                        curl_frequency: 3.0,
-                        erosion: 0.01,
-                        erosion_frequency: 14.0,
-                        voronoi_cell: 0.11,
-                        voronoi_gap: 0.0035,
-                        voronoi: 1.0,
-                        merge: 0.02,
-                        ..Sculpt::default()
-                    },
-                    look: Look {
-                        albedo: [0.02, 0.02, 0.022],
-                        roughness: 0.16,
-                        bump: 0.15,
-                        bump_frequency: 40.0,
-                        seam_glow: [9.0, 1.8, 0.35],
-                        ..Look::default()
-                    },
-                    casts_shadow: true,
-                    time: t,
-                    depth: Some(DepthSource { sensor_to_world: translation([0.0, 0.92, 6.0]), lens: DepthLens::default(), thickness: 0.22 }),
-                }),
-            )),
-            solver: Some(Box::new(|| {
-                let domain = MpmDomain { origin: [-0.6, 0.0, 2.4], dx: 0.01, dims: [120, 240, 120], substeps: 4, gravity: 9.8, time_scale: 0.25 };
-                // A sheet of sand let go above the performer.
-                let initial = fill_box(&domain, [-0.3, 2.05, 2.85], [0.3, 2.15, 3.12], [0.0, -0.4, 0.0], 0x5a4d);
-                SolverSetup { domain, material: MpmMaterial::sand(), capacity: initial.len() as u32, initial, emitter: None, fields: Vec::new() }
+            name: "v2-06-gold-through-glass",
+            camera: camera([0.4, 1.15, 3.2], [0.0, 0.95, 0.0], 50.0, 2.8),
+            lights: {
+                let mut l = glass_lights();
+                l.push(spot([2.6, 2.4, 2.8], [0.0, 0.8, 0.0], [1.0, 0.7, 0.4], 900.0, 0.25, 1.8));
+                l
+            },
+            fog: fog(0.02, [0.9, 0.9, 1.0]),
+            optics: OpticsSettings { exposure: 1.3, bloom: 0.09, streak: 0.04, ..OpticsSettings::default() },
+            sun: (0.4, 0.1, 400.0, 3.0),
+            props: neon_strips(neon, &backdrop),
+            volume: Some(([160, 176, 160], Box::new(morph_glass))),
+            solver: Some(Box::new(move || SolverSetup {
+                // Gold poured just behind the lattice, seen bent through the glass.
+                domain: MpmDomain { origin: [-0.8, 0.0, -1.3], dims: [128, 160, 168], ..pour_domain },
+                material: MpmMaterial::liquid_gold(),
+                initial: Vec::new(),
+                capacity: 600_000,
+                emitter: Some(Emitter { position: [0.22, 1.95, -0.5], velocity: [0.0, -1.2, 0.0], radius: 0.1, rate: 0.0 }),
+                fields: Vec::new(),
             })),
-            preroll: 190,
-            time: 1.0,
+            preroll: 260,
+            time: 1.6,
         },
     ]
 }

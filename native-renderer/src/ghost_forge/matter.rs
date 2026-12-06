@@ -89,10 +89,16 @@ impl Matter {
         if glass || !liquids.is_empty() {
             self.sdf.copy_scene(device, encoder, targets);
         }
-        let mut pass = targets.begin_pass(encoder, false);
         if let (Some(draw), Some(scene)) = (liquids.first(), self.sdf.scene_group()) {
+            let mut pass = targets.begin_pass(encoder, false);
             self.mpm.draw_liquid(device, &mut pass, &frame.lit_group, scene, draw);
+            drop(pass);
+            // Glass refracts the liquid too: copy the frame again with it in.
+            if glass {
+                self.sdf.copy_scene(device, encoder, targets);
+            }
         }
+        let mut pass = targets.begin_pass(encoder, false);
         for volume in volumes.iter().filter(|v| v.is_glass()) {
             self.sdf.draw_glass(&mut pass, &frame.lit_group, volume);
         }
