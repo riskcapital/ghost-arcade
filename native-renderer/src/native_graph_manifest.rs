@@ -108,6 +108,16 @@ pub const NATIVE_GRAPH_INSTRUMENT_SPECS: &[NativeGraphInstrumentSpec] = &[
         parity: "instanced-point-quads",
     },
     NativeGraphInstrumentSpec {
+        id: "forge",
+        label: "Ghost Forge",
+        // Its passes are wgpu pipelines inside the core (ghost_forge/), fed a
+        // JSON scene description; the ids name them for the readiness check.
+        shader_source: ShaderSource::Core,
+        shader_ids: &["forge/gbuffer-v1", "forge/matter-v1", "forge/splat-4d-v1"],
+        features: &["compute_graph_host", "compute_graph_render", "compute_graph_source_frame_target", "native_forge_graph", "native_forge_matter", "native_forge_splat_4d"],
+        parity: "core-wgpu-gbuffer-fog-optics-with-sdf-glass-mpm-liquids-and-relit-4d-splats",
+    },
+    NativeGraphInstrumentSpec {
         id: "model3d",
         label: "3D Model",
         shader_source: ShaderSource::Builtin,

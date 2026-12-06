@@ -81,6 +81,25 @@ describe('picking a scan for a cloud voice', () => {
     warn.mockRestore();
   });
 
+  it('guards the files a Forge scene names per producer', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const cmd = {
+      type: 'set_native_graph_layer',
+      params: { forge: { producers: [
+        { kind: 'splat', path: '/granted/bust.ply' },
+        { kind: 'splat', path: '/home/someone/secret.ply' },
+        { kind: 'primitive' },
+      ] } },
+    };
+    guardGraphLayerReadPaths(cmd, (p: string) => p.startsWith('/granted/'));
+    const producers = cmd.params.forge.producers as Array<{ path?: string }>;
+    expect(producers[0].path).toBe('/granted/bust.ply');
+    expect(producers[1].path).not.toBe('/home/someone/secret.ply');
+    expect(producers[1].path).not.toBe('');
+    expect(producers[2].path).toBeUndefined();
+    warn.mockRestore();
+  });
+
   it('reads the app\'s ghost-asset URLs as paths', () => {
     expect(cloudScanPath('ghost-asset://localhost/Users/me/a%20b.ply')).toBe('/Users/me/a b.ply');
   });

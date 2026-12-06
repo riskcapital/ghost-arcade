@@ -1,0 +1,120 @@
+//! Matter in the forge: sculpted SDF volumes and MLS-MPM solvers drawn into
+//! the shared frame in the order depth needs.
+//!
+//! 1. shadow maps: meshes, then every shadow-casting volume and solver;
+//! 2. the opaque G-buffer pass: meshes, opaque volumes, grains;
+//! 3. liquid surfaces: depth splats culled by that depth, smoothed;
+//! 4. a copy of the lit frame (what glass and liquids see through);
+//! 5. a second G-buffer pass: liquid surfaces, glass volumes, then the
+//!    additive particles and the swarm over everything that wrote depth.
+//!
+//! `GhostForge::encode_surfaces` stays the path without matter; this one
+//! replaces it when a frame has volumes or solvers.
+
+use super::mpm_solver::{MpmPasses, MpmSolver};
+use super::sdf_volume::{SdfPasses, SdfVolume};
+use super::{GhostForge, PreparedFrame, SpotLight};
+
+pub(crate) struct Matter {
+    pub(crate) sdf: SdfPasses,
+    pub(crate) mpm: MpmPasses,
+}
+
+impl Matter {
+    pub(crate) fn new(device: &wgpu::Device, forge: &GhostForge) -> Self {
+        let sdf = SdfPasses::new(device, &forge.lit_layout);
+        let mpm = MpmPasses::new(device, &forge.lit_layout, &sdf.light_layout, &sdf.scene_layout);
+        Self { sdf, mpm }
+    }
+
+    /// Shadows and every surface into the forge's G-buffer. `focal_px`: the
+    /// camera's focal length in pixels (the liquid filter's screen radius).
+    /// `fresh_liquid` false keeps last frame's filtered liquid surface (the
+    /// particles and camera have not moved since).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn encode_surfaces(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        forge: &GhostForge,
+        frame: &PreparedFrame,
+        lights: &[SpotLight],
+        volumes: &[&SdfVolume],
+        solvers: &[&MpmSolver],
+        focal_px: f32,
+        fresh_liquid: bool,
+    ) {
+        self.sdf.write_lights(queue, lights);
+        let draws: Vec<_> = solvers.iter().filter(|s| s.active > 0).map(|s| self.mpm.prepare(device, s)).collect();
+        forge.splat_pass.encode_deform(encoder, &frame.lit_group, &frame.splats);
+        for (layer, group) in &frame.shadow_groups {
+            let view = &forge.shadow.layers[*layer];
+            forge.geometry.encode_shadows(encoder, view, group, &frame.draws);
+            forge.splat_pass.encode_shadow(encoder, *layer, view, group, &frame.splats);
+            let slot = crate::pass_timing::slot("matter-shadow");
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Forge Matter Shadow"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: crate::pass_timing::render_writes(&slot),
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            for volume in volumes.iter().filter(|v| v.casts_shadow()) {
+                self.sdf.draw_shadow(&mut pass, *layer, volume);
+            }
+            for draw in &draws {
+                self.mpm.draw_shadow(&mut pass, self.sdf.light_group(*layer), draw);
+            }
+        }
+        if let Some((swarm, _)) = &frame.swarm {
+            forge.swarm_pass.encode(encoder, &frame.lit_group, swarm);
+        }
+        forge.splat_pass.encode_shade_sort(encoder, &frame.lit_group, &frame.splats);
+        let targets = &forge.targets;
+        {
+            let mut pass = targets.begin_pass_timed(encoder, true, "matter-opaque (meshes + SDF)");
+            forge.geometry.draw_meshes(&mut pass, &frame.lit_group, &frame.draws);
+            forge.splat_pass.draw(&mut pass, &frame.lit_group, &frame.splats);
+            for volume in volumes.iter().filter(|v| !v.is_glass()) {
+                self.sdf.draw_opaque(&mut pass, &frame.lit_group, volume);
+            }
+        }
+        for draw in &draws {
+            self.mpm.encode_grains(device, encoder, targets, &frame.lit_group, draw);
+        }
+        let liquids: Vec<_> = draws.iter().filter(|d| MpmPasses::is_liquid(d)).collect();
+        let glass = volumes.iter().any(|v| v.is_glass());
+        // One liquid surface per frame shares the filter targets.
+        if let Some(draw) = liquids.first().filter(|_| fresh_liquid || !self.mpm.has_liquid_surface()) {
+            self.mpm.encode_liquid(device, encoder, targets, &frame.lit_group, draw, focal_px);
+        }
+        if glass || !liquids.is_empty() {
+            self.sdf.copy_scene(device, encoder, targets);
+        }
+        if let (Some(draw), Some(scene)) = (liquids.first(), self.sdf.scene_group()) {
+            let mut pass = targets.begin_pass_timed(encoder, false, "matter-liquid-composite");
+            self.mpm.draw_liquid(device, &mut pass, &frame.lit_group, scene, draw);
+            drop(pass);
+            // Glass refracts the liquid too: copy the frame again with it in.
+            if glass {
+                self.sdf.copy_scene(device, encoder, targets);
+            }
+        }
+        let mut pass = targets.begin_pass_timed(encoder, false, "matter-glass");
+        for volume in volumes.iter().filter(|v| v.is_glass()) {
+            self.sdf.draw_glass(&mut pass, &frame.lit_group, volume);
+        }
+        forge.geometry.draw_particles(
+            &mut pass,
+            &frame.lit_group,
+            frame.particles.as_ref().map(|(group, count)| (group, *count)),
+            frame.swarm.as_ref().map(|(swarm, group)| (group, &swarm.args)),
+        );
+    }
+}

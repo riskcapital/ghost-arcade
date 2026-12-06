@@ -20,6 +20,7 @@ import { videoBeatFit } from '../media/videoBeatFit';
 
 import { writable, derived, get, type Readable } from 'svelte/store';
 import { clipFilePath } from '../vj/clipFiles';
+import { forgeWorldGpuContent } from '../forge/forgeMatter';
 import { pathToFileUrl } from '../storage/assetRegistry';
 import type { BlendMode, Layer, MediaSource, Effect, JSAnimationSource, IntegratedEffectSource, SplatContent, Model3DContent, GPULayerContent, TextContent, SVGContent, ISFInputDef, LinesContent, LightPaintingContent, ColorContent } from '../types';
 import { createDefaultSplatContent, createDefaultModel3DContent, createDefaultGPULayerContent, createDefaultTextContent, createDefaultSVGContent } from '../types';
@@ -247,8 +248,9 @@ export interface VJClip {
   colorContent?: ColorContent;
   // Interactive clips carry their world in effectSource (performer-world
   // or scene3d), as the Interactive layer does.
-  /** For 'ghworld' clips: the Forge world they play. The app has no Forge
-   *  producer yet, so these clips hold a slot but put nothing on a deck. */
+  /** For 'ghworld' clips: the Forge world they play. A Glass & Liquid preset
+   *  id plays as that GPU layer (playableClip); other worlds hold a slot but
+   *  put nothing on a deck. */
   forgeWorld?: { id: string; name?: string };
   // Per-clip effects
   effects?: Effect[];
@@ -973,6 +975,23 @@ function shouldSkipVideoCors(src: string | undefined): boolean {
   // moment Three.js tries to upload the frame as a texture. Pair this with
   // the Access-Control-Allow-Origin headers in main.js's protocol handler.
   return !src || /^(blob:|file:|data:)/i.test(src);
+}
+
+const forgeWorldClips = new WeakMap<VJClip, VJClip | null>();
+
+/**
+ * The clip a deck plays. A Forge world clip whose world is a Glass & Liquid
+ * preset plays as that GPU layer (forgeWorldGpuContent; one copy per clip, so
+ * its identity holds); any other world holds its slot and plays nothing.
+ */
+function playableClip(clip: VJClip | null | undefined): VJClip | null {
+  if (!clip) return null;
+  if (clip.type !== 'ghworld') return clip;
+  if (!forgeWorldClips.has(clip)) {
+    const content = forgeWorldGpuContent(clip.forgeWorld?.id);
+    forgeWorldClips.set(clip, content ? { ...clip, type: 'gpu', gpuLayerContent: content } : null);
+  }
+  return forgeWorldClips.get(clip) ?? null;
 }
 
 function mediaTypeForClip(clip: VJClip): 'shader' | 'video' | 'image' | 'threejs' | 'p5js' | 'color' | 'spout' | 'effect' {
@@ -4711,13 +4730,12 @@ export const activeVJLayers = derived(
       const ls = $vjClipLauncher.layerStates[i];
       if (ls.mute) continue;
       if (hasSoloA && !ls.solo) continue;
-      const clip = ls.activeClip;
+      const clip = playableClip(ls.activeClip);
       if (!clip) continue;
       // Preset clips are side-effect-only (load mapping on fire); they
       // don't feed content into a VJ layer. Skip them so the engine
       // doesn't try to source pixels from a preset. Slide pads likewise.
-      // A Forge world clip holds its slot until the app has a Forge producer.
-      if (clip.type === 'preset' || clip.type === 'slide' || clip.type === 'ghworld') continue;
+      if (clip.type === 'preset' || clip.type === 'slide') continue;
       out.push({
         clip,
         opacity: ls.opacity,
@@ -4734,9 +4752,9 @@ export const activeVJLayers = derived(
         const ls = $vjClipLauncher.bankBLayerStates[i];
         if (ls.mute) continue;
         if (hasSoloB && !ls.solo) continue;
-        const clip = ls.activeClip;
+        const clip = playableClip(ls.activeClip);
         if (!clip) continue;
-        if (clip.type === 'preset' || clip.type === 'slide' || clip.type === 'ghworld') continue;
+        if (clip.type === 'preset' || clip.type === 'slide') continue;
         out.push({
           clip,
           opacity: ls.opacity,

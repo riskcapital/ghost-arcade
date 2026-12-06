@@ -24,10 +24,12 @@ import { validateScene3D } from '$lib/scene3d/sceneModel';
 import { buildVideoSynthGraph } from '$lib/videosynth/graph';
 import { videosynthIdPrefix } from '$lib/videosynth/ids';
 import { hashString } from './shared';
-import { cloudScanPath, drawableDimensions, nativeIpcProbe, type NativeLayerSource, textureDrawableElement, warnCloudScanOnce } from './media';
+import { forgeMatterParams } from '$lib/forge/forgeMatter';
+import { splatForgeParams } from '$lib/splat/splatForge';
+import { cloudScanPath, drawableDimensions, splatForgeLayerPath, nativeIpcProbe, type NativeLayerSource, textureDrawableElement, warnCloudScanOnce } from './media';
 import { musicTimeCodeCache, type NativeEffectPassRuntime } from './effects';
 
-export type NativeGraphRouteKind = 'strands' | 'cloud-pulse' | 'cloud-flock' | 'depth-lights' | 'ribbon-field' | 'shockwave-rings' | 'fluid-ink' | 'lightning-arcs' | 'spectral-terrain' | 'mesh-shatter' | 'depth-fx' | 'planet' | 'fluid-riders' | 'smoke-3d' | 'particle-field' | 'volumetric-spheres' | 'smoke-riders' | 'ink-cloud' | 'flythrough' | 'pixel-particles' | 'point-cloud-fx' | 'ghostfx' | 'handfx' | 'performer-world' | 'scene3d' | 'videosynth' | 'vj-crossfade' | 'vj-mix' | 'effect-pass' | 'lines' | 'svg' | 'light-painting' | 'text' | 'splat' | 'model3d';
+export type NativeGraphRouteKind = 'strands' | 'cloud-pulse' | 'cloud-flock' | 'depth-lights' | 'ribbon-field' | 'shockwave-rings' | 'fluid-ink' | 'lightning-arcs' | 'spectral-terrain' | 'mesh-shatter' | 'depth-fx' | 'planet' | 'fluid-riders' | 'smoke-3d' | 'particle-field' | 'volumetric-spheres' | 'smoke-riders' | 'ink-cloud' | 'flythrough' | 'pixel-particles' | 'point-cloud-fx' | 'ghostfx' | 'handfx' | 'performer-world' | 'scene3d' | 'videosynth' | 'vj-crossfade' | 'vj-mix' | 'effect-pass' | 'lines' | 'svg' | 'light-painting' | 'text' | 'splat' | 'model3d' | 'forge';
 export type NativeGraphRouteRequirement = {
   kind: NativeGraphRouteKind;
   feature: string;
@@ -64,6 +66,8 @@ export const NATIVE_CORE_OWNED_GRAPH_KINDS = new Set<NativeGraphRouteKind>([
   'videosynth',
   'vj-crossfade',
   'vj-mix',
+  // Ghost Forge renders its scene description in the core every frame.
+  'forge',
 ]);
 
 export const NATIVE_EXTERNALLY_QUEUED_GRAPH_KINDS = new Set<NativeGraphRouteKind>([
@@ -102,6 +106,7 @@ const NATIVE_GRAPH_ROUTE_REQUIREMENTS: ReadonlyArray<NativeGraphRouteRequirement
   { kind: 'text', feature: 'native_text_graph', instrument: 'text', shaderIds: ['text/render-v1'] },
   { kind: 'splat', feature: 'native_splat_graph', instrument: 'splat', shaderIds: ['splat/render-v1', 'splat/shadowvol-v1'] },
   { kind: 'model3d', feature: 'native_model3d_graph', instrument: 'model3d', shaderIds: ['model3d/render-v1'] },
+  { kind: 'forge', feature: 'native_forge_graph', instrument: 'forge', shaderIds: ['forge/matter-v1', 'forge/splat-4d-v1'] },
   {
     kind: 'smoke-3d',
     feature: 'native_3d_smoke_graph',
@@ -620,7 +625,7 @@ export function nativeGraphOutputSource(layer: Layer, kind: NativeGraphRouteKind
   // Lines and SVG layers have no gpuLayerContent shader id. A generic `gpu`
   // suffix lets the core reuse a stale source frame when one graph-backed
   // layer replaces another, so keep their source identities kind-specific.
-  const graphSourceId = kind === 'lines' || kind === 'svg' || kind === 'light-painting' || kind === 'text' || kind === 'splat' || kind === 'model3d'
+  const graphSourceId = kind === 'lines' || kind === 'svg' || kind === 'light-painting' || kind === 'text' || kind === 'splat' || kind === 'model3d' || kind === 'forge'
     ? `gpu:${layer.id}:${kind}`
     : `gpu:${layer.id}:${shaderId}`;
   return {
@@ -800,6 +805,13 @@ export function nativeGraphParamsForLayer(
   kind: NativeGraphRouteKind,
   quality: NativeGraphQualityState = DEFAULT_NATIVE_GRAPH_QUALITY,
 ): Record<string, any> {
+  // A Glass & Liquid GPU layer: its Forge scene description (forgeMatter.ts).
+  if (kind === 'forge' && layer.type === 'gpu') return forgeMatterParams(layer.gpuLayerContent?.params);
+  // A Splat layer in Forge mode: its scene description (splatForge.ts).
+  if (kind === 'forge') {
+    const path = layer.splatContent ? splatForgeLayerPath(layer.splatContent) : null;
+    return layer.splatContent && path ? splatForgeParams(layer.splatContent, path) : {};
+  }
   const isEffectGraphKind = kind === 'ghostfx'
     || kind === 'handfx'
     || kind === 'performer-world'
@@ -857,3 +869,5 @@ export function nativePointCloudBufferBase64(buffer: ArrayBuffer): string {
   }
   return btoa(binary);
 }
+
+export { splatForgeLayerPath };

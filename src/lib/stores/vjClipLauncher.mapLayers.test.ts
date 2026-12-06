@@ -156,6 +156,18 @@ describe('clips made from Mapping layers', () => {
     expect(get(launcher.activeVJLayers).some((x) => x.clip.type === 'ghworld')).toBe(false);
   });
 
+  it('a Forge world clip naming a Glass & Liquid preset plays it as a GPU layer', () => {
+    launcher.vjClipLauncher.setClip(0, 0, { id: 'gw2', type: 'ghworld', name: 'Gold', src: '', forgeWorld: { id: 'forge-matter:gold-pour' } });
+    launcher.vjClipLauncher.triggerClipNow(0, 0);
+    const played = get(launcher.activeVJLayers).find((x) => x.clip.id === 'gw2')!;
+    expect(played.clip.type).toBe('gpu');
+    expect(played.clip.gpuLayerContent).toMatchObject({ shaderId: 'forge-matter', params: { preset: 'gold-pour', impulse: 0 } });
+    // One copy per clip: the deck sees the same object frame to frame.
+    expect(get(launcher.activeVJLayers).find((x) => x.clip.id === 'gw2')!.clip).toBe(played.clip);
+    // The grid keeps the world clip as saved.
+    expect(get(launcher.vjClipLauncher).clipGrid[0][0]!.type).toBe('ghworld');
+  });
+
   it('survive a project save and reopen with their content', () => {
     const m = mapLayers();
     launcher.vjClipLauncher.setClip(0, 0, fromLayer.clipFromMappingLayer(m.lines)!);

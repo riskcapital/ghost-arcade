@@ -442,9 +442,11 @@ describe('layer param audit', () => {
     // nativeRendererSync, cameraOrbitEnabled shows the 3D gizmo's Orbit
     // mode, showTransformGizmo is editor chrome, and useFileAnimation /
     // fileAnimationSpeed drive the CPU pose in nativeRendererSync (the mesh
-    // is re-uploaded, so the packer never sees them).
+    // is re-uploaded, so the packer never sees them). forgeMode moves the
+    // layer from this packer to the core's `forge` graph layer
+    // (nativeGraphRouteForLayer; its params are covered in splatForge.test).
     const skipMidi: Record<string, Set<string>> = {
-      splat: new Set(['textureType', 'showTransformGizmo', 'cameraOrbitEnabled']),
+      splat: new Set(['textureType', 'showTransformGizmo', 'cameraOrbitEnabled', 'forgeMode']),
       model3d: new Set(['useFileAnimation', 'fileAnimationSpeed']),
     };
     const kinds: Array<{ kind: string; controls: Control[] }> = [

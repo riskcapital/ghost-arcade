@@ -1,4 +1,5 @@
 import type { SplatContent } from '../types';
+import { SPLAT_FORGE_PARAMS } from './splatForge';
 
 export interface SplatParamDescriptor {
   key: keyof SplatContent & string;
@@ -8,6 +9,8 @@ export interface SplatParamDescriptor {
   max: number;
   step: number;
   suffix?: string;
+  /** The value a layer without the field has (older projects); else `min`. */
+  fallback?: number;
 }
 
 const p = (
@@ -149,6 +152,9 @@ export const SPLAT_AUTOMATABLE_PARAMS: readonly SplatParamDescriptor[] = [
   p('gravity', 'Physics Gravity', 'Physics', -20, 20, 0.1),
   p('friction', 'Physics Friction', 'Physics', 0, 1, 0.01),
   p('bounciness', 'Physics Bounce', 'Physics', 0, 1, 0.01),
+
+  // Ghost Forge mode (splatForge.ts): relight + beat shatter.
+  ...SPLAT_FORGE_PARAMS,
 ] as const;
 
 export const SPLAT_AUTOMATABLE_PARAM_MAP = new Map(

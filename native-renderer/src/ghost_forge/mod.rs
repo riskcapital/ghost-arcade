@@ -21,11 +21,19 @@ pub(crate) mod depth;
 pub(crate) mod gbuffer;
 pub(crate) mod ibl;
 pub(crate) mod layer;
+pub(crate) mod matter;
+pub(crate) mod matter_layer;
+pub(crate) mod mpm_solver;
 pub(crate) mod optics;
 pub(crate) mod pathtrace;
 pub(crate) mod swarm;
 pub(crate) mod radiance_cascades;
+/// The ids the `forge` graph instrument lists in the native graph manifest:
+/// its G-buffer/fog/optics passes, the matter (SDF + MPM) passes and the 4D splat passes, built in here.
+pub(crate) const CORE_SHADER_IDS: &[&str] = &["forge/gbuffer-v1", "forge/matter-v1", "forge/splat-4d-v1"];
+pub(crate) mod splat_4d;
 mod radiance_wgsl;
+pub(crate) mod sdf_volume;
 pub(crate) mod volumetrics;
 
 #[cfg(test)]
@@ -34,6 +42,10 @@ mod stills;
 mod bench;
 #[cfg(test)]
 mod gate;
+#[cfg(test)]
+mod matter_stills;
+#[cfg(test)]
+mod splat_tests;
 
 use camera::{Camera, Mat4, Vec3, inverse, mul};
 
@@ -368,12 +380,15 @@ pub(crate) struct ForgeScene<'a> {
     pub(crate) particles: Option<(&'a wgpu::Buffer, u32)>,
     /// A GPU swarm (millions), simulated, lit and drawn indirect.
     pub(crate) swarm: Option<&'a swarm::Swarm>,
+    /// Gaussian splat clouds (`splat_4d`), relit and deformed on the GPU.
+    pub(crate) splats: Vec<splat_4d::SplatDraw<'a>>,
     pub(crate) time: f32,
 }
 
 impl FrameUniforms {
-    pub(crate) fn new(scene: &ForgeScene, width: u32, height: u32) -> Self {
-        let aspect = width as f32 / height as f32;
+    /// `aspect`: the picture's display aspect (the targets' own, unless a
+    /// layer draws into a frame of another shape that is stretched back).
+    pub(crate) fn new(scene: &ForgeScene, width: u32, height: u32, aspect: f32) -> Self {
         let cam = scene.camera;
         let view_proj = cam.view_projection(aspect);
         let fog = scene.fog;
@@ -695,6 +710,7 @@ pub(crate) struct GhostForge {
     lit_layout: wgpu::BindGroupLayout,
     geometry: gbuffer::GeometryPasses,
     swarm_pass: swarm::SwarmPass,
+    splat_pass: splat_4d::SplatPass,
     shadow: volumetrics::ShadowMap,
     fog: volumetrics::FroxelFog,
     kit: PostKit,
@@ -707,6 +723,9 @@ pub(crate) struct GhostForge {
     frame_index: u32,
     /// Whether the prepared frame moved (camera or a mesh): motion blur.
     moving: bool,
+    /// The display aspect when it differs from the targets' (a Forge layer
+    /// in a square shared source frame, stretched back to the output).
+    pub(crate) display_aspect: Option<f32>,
 }
 
 impl GhostForge {
@@ -726,9 +745,11 @@ impl GhostForge {
                 mapped_at_creation: false,
             })
         };
+        let geometry = gbuffer::GeometryPasses::new(device, &lit_layout);
         Self {
             targets: gbuffer::FrameTargets::new(device, width, height),
-            geometry: gbuffer::GeometryPasses::new(device, &lit_layout),
+            splat_pass: splat_4d::SplatPass::new(device, &lit_layout, geometry.shadow_frame_layout()),
+            geometry,
             swarm_pass: swarm::SwarmPass::new(device, &lit_layout),
             shadow: volumetrics::ShadowMap::new(device),
             fog: volumetrics::FroxelFog::new(device, &lit_layout, &kit),
@@ -743,6 +764,7 @@ impl GhostForge {
             environment: ibl::Environment::studio(device, queue, &Ambient { sky: [0.004, 0.0045, 0.006], ground: [0.002, 0.0018, 0.0016], strips: 0.18 }),
             frame_index: 0,
             moving: true,
+            display_aspect: None,
         }
     }
 
@@ -774,11 +796,12 @@ impl GhostForge {
     /// Upload the frame (uniforms, lights, shadow views) and build its bind
     /// groups. The stages below then encode it; `render` runs them all.
     pub(crate) fn prepare<'s>(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, scene: &'s ForgeScene<'s>) -> PreparedFrame<'s> {
-        let mut uniforms = FrameUniforms::new(scene, self.targets.width, self.targets.height);
+        let mut uniforms = FrameUniforms::new(scene, self.targets.width, self.targets.height, self.display_aspect.unwrap_or(self.targets.width as f32 / self.targets.height.max(1) as f32));
         uniforms.misc[2] = self.frame_index as f32;
         queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&uniforms));
         self.moving = uniforms.view_proj != uniforms.prev_view_proj
-            || scene.meshes.iter().any(|draw| draw.model != draw.prev_model);
+            || scene.meshes.iter().any(|draw| draw.model != draw.prev_model)
+            || !scene.splats.is_empty();
         let packed = pack_lights(&scene.lights);
         if !packed.is_empty() {
             queue.write_buffer(&self.lights, 0, bytemuck::cast_slice(&packed));
@@ -809,22 +832,30 @@ impl GhostForge {
             .collect();
         let particles = scene.particles.map(|(buffer, count)| (self.geometry.particle_bind_group(device, buffer), count));
         let swarm = scene.swarm.map(|swarm| (swarm, self.geometry.particle_bind_group(device, &swarm.visible)));
-        PreparedFrame { lit_group, draws, shadow_groups, particles, swarm }
+        let splats = scene.splats.iter().map(|draw| self.splat_pass.prepare(device, queue, draw, &scene.camera, &packed)).collect();
+        PreparedFrame { lit_group, draws, shadow_groups, particles, swarm, splats }
     }
 
     /// Shadow maps, then every surface lit into the shared G-buffer.
+    /// Splats deform first, so the shadow maps and the relight see this
+    /// frame's pose; they draw after the opaque meshes and before the
+    /// additive particles.
     pub(crate) fn encode_surfaces(&self, encoder: &mut wgpu::CommandEncoder, frame: &PreparedFrame) {
+        self.splat_pass.encode_deform(encoder, &frame.lit_group, &frame.splats);
         for (layer, group) in &frame.shadow_groups {
             self.geometry.encode_shadows(encoder, &self.shadow.layers[*layer], group, &frame.draws);
+            self.splat_pass.encode_shadow(encoder, *layer, &self.shadow.layers[*layer], group, &frame.splats);
         }
         if let Some((swarm, _)) = &frame.swarm {
             self.swarm_pass.encode(encoder, &frame.lit_group, swarm);
         }
-        self.geometry.encode_geometry(
-            encoder,
-            &self.targets,
+        self.splat_pass.encode_shade_sort(encoder, &frame.lit_group, &frame.splats);
+        let mut pass = self.targets.begin_pass(encoder, true);
+        self.geometry.draw_meshes(&mut pass, &frame.lit_group, &frame.draws);
+        self.splat_pass.draw(&mut pass, &frame.lit_group, &frame.splats);
+        self.geometry.draw_particles(
+            &mut pass,
             &frame.lit_group,
-            &frame.draws,
             frame.particles.as_ref().map(|(group, count)| (group, *count)),
             frame.swarm.as_ref().map(|(swarm, group)| (group, &swarm.args)),
         );
@@ -850,6 +881,7 @@ pub(crate) struct PreparedFrame<'s> {
     shadow_groups: Vec<(usize, wgpu::BindGroup)>,
     particles: Option<(wgpu::BindGroup, u32)>,
     swarm: Option<(&'s swarm::Swarm, wgpu::BindGroup)>,
+    splats: Vec<splat_4d::PreparedSplat<'s>>,
 }
 
 /// A headless device on the platform's own backend (Metal, D3D12, Vulkan),
@@ -867,6 +899,19 @@ pub(crate) struct TestGpu {
 
 #[cfg(test)]
 pub(crate) fn test_gpu() -> Option<TestGpu> {
+    test_gpu_with(wgpu::Adapter::limits)
+}
+
+/// A test device with the render core's own limits (`gpu/device.rs`:
+/// wgpu defaults, e.g. 8 storage buffers per stage), not the adapter's:
+/// what a layer meets in the app.
+#[cfg(test)]
+pub(crate) fn test_gpu_core_limits() -> Option<TestGpu> {
+    test_gpu_with(|adapter| wgpu::Limits { max_texture_array_layers: adapter.limits().max_texture_array_layers, ..wgpu::Limits::default() })
+}
+
+#[cfg(test)]
+fn test_gpu_with(limits: impl Fn(&wgpu::Adapter) -> wgpu::Limits) -> Option<TestGpu> {
     let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
     descriptor.backends = if cfg!(target_os = "windows") {
         wgpu::Backends::DX12
@@ -894,7 +939,7 @@ pub(crate) fn test_gpu() -> Option<TestGpu> {
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("Ghost Forge Test Device"),
         required_features: adapter.features() & wanted,
-        required_limits: adapter.limits(),
+        required_limits: limits(&adapter),
         ..Default::default()
     }))
     .ok()?;
