@@ -41,7 +41,7 @@
       data-midi-path={v.id === 'perform' ? 'vj:mode' : undefined}
       data-midi-label={v.id === 'perform' ? 'VJ Mode' : undefined}
       data-midi-mode={v.id === 'perform' ? 'toggle' : undefined}
-      onclick={() => { if (!active) setWorkspaceView(v.id); }}
+      onclick={() => setWorkspaceView(v.id)}
     >
       {v.label}{#if v.id === 'perform' && setLive}<span class="live-dot" aria-label="live"></span>{/if}
     </button>

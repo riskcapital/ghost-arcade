@@ -8,8 +8,11 @@ describe('workspace view', () => {
     expect(viewOf({ isOpen: true }, { isOpen: true, doc: 'timeline' }, true)).toBe('perform');
     expect(viewOf({ isOpen: false }, { isOpen: true, doc: 'timeline' }, true)).toBe('studio');
     expect(viewOf({ isOpen: false }, { isOpen: true, doc: 'timeline' }, false)).toBe('timeline');
-    // The Show tray is part of Map (its lane moves into Timeline later).
-    expect(viewOf({ isOpen: false }, { isOpen: true, doc: 'show' }, false)).toBe('map');
+    // The Show, Sequencer and Keyframes trays are the Timeline's Automation lanes' editors.
+    expect(viewOf({ isOpen: false }, { isOpen: true, doc: 'show' }, false)).toBe('timeline');
+    expect(viewOf({ isOpen: false }, closed, false, { sequencer: true, keyframes: false })).toBe('timeline');
+    expect(viewOf({ isOpen: false }, closed, false, { sequencer: false, keyframes: true })).toBe('timeline');
+    expect(viewOf({ isOpen: false }, closed, true, { sequencer: true, keyframes: false })).toBe('studio');
     expect(viewOf({ isOpen: false }, closed, false)).toBe('map');
   });
 

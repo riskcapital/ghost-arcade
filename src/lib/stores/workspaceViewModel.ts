@@ -9,14 +9,20 @@ export const WORKSPACE_VIEWS: readonly { id: WorkspaceView; label: string; key: 
   { id: 'studio', label: 'Studio', key: '4' },
 ];
 
+/** The editors the Timeline's Automation lanes open: their trays belong to
+ *  the Timeline workspace (the Show document, Sequencer, Keyframes). */
+export interface AutomationTrays { sequencer: boolean; keyframes: boolean }
+const NO_TRAYS: AutomationTrays = { sequencer: false, keyframes: false };
+
 export function viewOf(
   vj: { isOpen: boolean },
   show: { isOpen: boolean; doc: string },
   studio: boolean,
+  trays: AutomationTrays = NO_TRAYS,
 ): WorkspaceView {
   if (vj.isOpen) return 'perform';
   if (studio) return 'studio';
-  if (show.isOpen && show.doc === 'timeline') return 'timeline';
+  if (show.isOpen || trays.sequencer || trays.keyframes) return 'timeline';
   return 'map';
 }
 

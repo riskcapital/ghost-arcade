@@ -6,7 +6,8 @@
  * MIDI vj:mode button, a tour step) keeps the switch honest:
  *   perform  — the VJ panel is open
  *   studio   — the Studio workspace is open
- *   timeline — the Timeline document's tray is open
+ *   timeline — the Timeline's tray is open, or an editor its Automation
+ *              lanes open (the Show document, Sequencer, Keyframes)
  *   map      — otherwise (the mapping editor)
  *
  * Switching is the view only. A live Perform set keeps playing on the outputs
@@ -15,6 +16,8 @@
 import { derived, get, writable } from 'svelte/store';
 import { vjClipLauncher } from './vjClipLauncher';
 import { showTimeline } from './showTimeline';
+import { layerSequencer } from './layerSequencer';
+import { keyframeTimeline } from './keyframeTimeline';
 import { enterPerform, leavePerform } from '../workspaces/performSet';
 
 import { viewOf, type WorkspaceView } from './workspaceViewModel';
@@ -25,8 +28,8 @@ export { WORKSPACE_VIEWS, viewOf, workspaceForShortcut, type WorkspaceView } fro
 export const studioWorkspaceOpen = writable(false);
 
 export const workspaceView = derived(
-  [vjClipLauncher, showTimeline, studioWorkspaceOpen],
-  ([vj, show, studio]) => viewOf(vj, show, studio),
+  [vjClipLauncher, showTimeline, studioWorkspaceOpen, layerSequencer, keyframeTimeline],
+  ([vj, show, studio, seq, kf]) => viewOf(vj, show, studio, { sequencer: seq.isOpen, keyframes: kf.isOpen }),
 );
 
 /** Bring a workspace into view. Never starts or stops output, except that
@@ -42,5 +45,9 @@ export function setWorkspaceView(next: WorkspaceView): void {
   const show = get(showTimeline);
   const timelineOpen = show.isOpen && show.doc === 'timeline';
   if (next === 'timeline' && !timelineOpen) showTimeline.openDoc('timeline');
-  if (next === 'map' && timelineOpen) showTimeline.setOpen(false);
+  if (next === 'map') {
+    if (show.isOpen) showTimeline.setOpen(false);
+    if (get(layerSequencer).isOpen) layerSequencer.setOpen(false);
+    if (get(keyframeTimeline).isOpen) keyframeTimeline.setOpen(false);
+  }
 }

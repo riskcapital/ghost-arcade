@@ -426,9 +426,9 @@
         },
         {
           title: 'Perform',
-          body: 'The Perform tab runs the show: one big GO with the step on standby, the cue list, the pads and taking rows over live.',
-          bullets: ['Space or Enter is GO in the Perform tab, Shift+Space is Back', 'R returns every taken-over row to the Timeline'],
-          targets: ['[data-perform-toggle]', '[data-timeline-side]'],
+          body: 'Perform runs the show: its cue stack has one big GO with the step on standby, the cue list, the pads and taking rows over live. The GO here fires the same step.',
+          bullets: ['In the cue stack, Space or Enter is GO and Shift+Space is Back', 'R returns every taken-over row to the Timeline'],
+          targets: ['[data-perform-toggle]', '[data-toolbar-go]'],
           prepare: openTimeline,
         },
       ],

@@ -26,7 +26,7 @@
   import { EDIT_TOOLS, editTool, type EditTool } from './editTools';
   import { linePenTool } from './lineUi';
   import { transportFit } from './transportFit';
-  import { sideColumn, performShown } from './sideColumn';
+  import { setWorkspaceView } from '../../../stores/workspaceView';
   import { roomToWork, toggleRoomToWork } from './roomToWork';
   import TimelineIcon, { type TimelineIconName } from './TimelineIcon.svelte';
   import TlPopover from './TlPopover.svelte';
@@ -259,17 +259,15 @@
   {/if}
 
   {#if isTimeline}
-    <div class="cl sep" data-help="Show control: Live key (what you change goes onto the Timeline), GO (the step on standby) and the Perform tab (cues, pads, takeover)." data-toolbar-show>
+    <div class="cl sep" data-help="Show control: Live key (what you change goes onto the Timeline), GO (the step on standby) and Perform (the cue stack, pads, takeover)." data-toolbar-show>
       <LineRecordControls />
       {#if goShown}
         <button class="go-mini" onclick={go} title={goTitle} data-midi-path="show:go" data-section-go data-toolbar-go>GO{#if goWord}<span class="go-sb hide2">{goWord}</span>{/if}</button>
       {/if}
       <button
         class="b box"
-        class:sel={$performShown}
-        onclick={() => sideColumn.send({ kind: 'toggle', tab: 'perform' })}
-        title="Perform: GO, the cue list, pads and taking rows over live"
-        aria-pressed={$performShown}
+        onclick={() => setWorkspaceView('perform')}
+        title="Perform: the cue stack (GO, the cue list, pads and taking rows over live) is in the Perform workspace"
         data-perform-toggle
       >
         <TimelineIcon name="pads" /><span class="lbl hide2">Perform</span>
