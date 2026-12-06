@@ -7734,7 +7734,7 @@ function watchInterfaceScale(win) {
 
 // Main-process IPC handlers live in electron/ipc/<domain>.cjs. Each exports
 // register(ctx); ctx (createIpcContext below) carries what they use from here.
-const IPC_REGISTRARS = ['midi', 'sensors', 'sim', 'slices', 'outputs', 'media', 'project', 'addons', 'presenter'];
+const IPC_REGISTRARS = ['midi', 'sensors', 'sim', 'slices', 'outputs', 'media', 'project', 'addons', 'presenter', 'mapping'];
 function registerIpcHandlers() {
   const ctx = createIpcContext();
   for (const name of IPC_REGISTRARS) require(`./ipc/${name}.cjs`).register(ctx);
@@ -8064,31 +8064,6 @@ function registerIpcHandlers() {
     return true;
   });
 
-  // Pointer-rate viewport mutations must never wait behind scene rebuilds,
-  // media uploads, readiness probes, or request/response timeouts. Keep only
-  // the newest geometry for each layer and write it to the core on the next
-  // main-process turn as an id=0 notification.
-  const pendingNativeViewportInteractions = new Map();
-  let nativeViewportInteractionFlushScheduled = false;
-  const flushNativeViewportInteractions = () => {
-    nativeViewportInteractionFlushScheduled = false;
-    const pending = Array.from(pendingNativeViewportInteractions.values());
-    pendingNativeViewportInteractions.clear();
-    for (const interaction of pending) {
-      nativeRendererBroker.notify('set_layer_interaction', interaction);
-    }
-  };
-  ipcMain.handle('native_viewport_set_layer_interaction', async (_event, args = {}) => {
-    const layerId = typeof args?.layer_id === 'string' ? args.layer_id.trim() : '';
-    if (!layerId) return { accepted: false };
-    pendingNativeViewportInteractions.set(layerId, { ...args, layer_id: layerId });
-    if (!nativeViewportInteractionFlushScheduled) {
-      nativeViewportInteractionFlushScheduled = true;
-      setImmediate(flushNativeViewportInteractions);
-    }
-    return { accepted: true };
-  });
-
   for (const cmd of nativeRendererCommandNames()) {
     ipcMain.handle(cmd, async (_event, args = {}) => {
       if (cmd === 'native_renderer_set_output_window' && process.platform === 'darwin') {
@@ -8189,35 +8164,6 @@ function registerIpcHandlers() {
     return true;
   });
 
-  // A phone's auto-map run, for debugging real scans: its photos, decode and
-  // faces as the phone sent them, plus the overlay and verification photos.
-  // Written to userData/diagnostics/automap/<stamp>/ (plain names only), with
-  // a one-line summary in the debug log.
-  ipcMain.handle('save_automap_diagnostics', (_e, args) => {
-    try {
-      const stamp = String(args?.stamp ?? '');
-      if (!/^[\w.-]{1,80}$/.test(stamp) || /^\.+$/.test(stamp)) return { success: false, error: 'Invalid run name' };
-      const dir = path.join(app.getPath('userData'), 'diagnostics', 'automap', stamp);
-      fs.mkdirSync(dir, { recursive: true });
-      const written = [];
-      let total = 0;
-      for (const [name, value] of Object.entries(args?.files ?? {})) {
-        if (!/^[\w.-]{1,64}\.(json|jpg|png|txt)$/.test(name) || typeof value !== 'string') continue;
-        // Images arrive as data URLs; everything else as text.
-        const match = /^data:image\/(jpeg|png);base64,([A-Za-z0-9+/=]+)$/.exec(value);
-        const body = match ? Buffer.from(match[2], 'base64') : Buffer.from(value, 'utf8');
-        total += body.length;
-        if (total > 80 * 1024 * 1024) break;
-        fs.writeFileSync(path.join(dir, name), body);
-        written.push(name);
-      }
-      if (typeof args?.summary === 'string') fs.appendFileSync(_logFile, `[AUTOMAP] ${new Date().toISOString()} ${args.summary.slice(0, 2000)} -> ${dir} (${written.join(', ')})\n`);
-      return { success: true, path: dir, files: written };
-    } catch (err) {
-      return { success: false, error: err?.message || String(err) };
-    }
-  });
-
   // Help and the render-core error both offer the log: show the folder with
   // the current log selected, so the user can attach it to a report.
   ipcMain.handle('open_log_folder', async () => {
@@ -8291,16 +8237,17 @@ function createIpcContext() {
     getTextureShareLoadStatus, getTextureShareSenderMode, integerHandleBuffer, isMac,
     isOutputFullScreen, isWin, jsSourceHost, listImageSequenceFrames, listSpoutSenders,
     liveCaptureAdapterArgs, loadLinkAddon, loadLiveCaptureAddon, loadNativePreviewAddon,
-    loadNdiAddon, loadSpoutAddon, logLiveCaptureSessionAdapter, loopXfadeOptions, makeConcatList,
-    MEDIA_EXTENSIONS, mediaLocate, muxNativeRecordingAudio, nativeMidiHost, nativePreviewAddonRect,
-    nativeRecordingCodecs, nativeRendererBroker, ndiOutputStatus, ndiReceivers, ndiSenders,
-    normalizeAdapterLuid, normalizeNativePreviewRect, normalizeSharedTextureHandle,
-    notifyMainWindowOsrStatus, openPreviewMonitor, openSliceWindowIds, PATH_NOT_ALLOWED,
-    pathGrants, pixelMapRoute, pjlinkClient, pjlinkCredentials, placePreviewMonitorTiles,
-    playbackConversionOptions, playbackOutputPath, previewMonitorPublicState, probeConversionInput,
-    probeSliceNativeAvailable, probeVideoDurationByDecode, probeVideoMetadata,
-    publishProjectionSimFullscreenState, publishStage3DFullscreenState, publishVideoLoopProgress,
-    receiveSpoutTextureInfo, recordingStartUnixMs, refreshSliceNativeLayerRects, rendererIndexHtml,
+    loadNdiAddon, loadSpoutAddon, _logFile, logLiveCaptureSessionAdapter, loopXfadeOptions,
+    makeConcatList, MEDIA_EXTENSIONS, mediaLocate, muxNativeRecordingAudio, nativeMidiHost,
+    nativePreviewAddonRect, nativeRecordingCodecs, nativeRendererBroker, ndiOutputStatus,
+    ndiReceivers, ndiSenders, normalizeAdapterLuid, normalizeNativePreviewRect,
+    normalizeSharedTextureHandle, notifyMainWindowOsrStatus, openPreviewMonitor,
+    openSliceWindowIds, PATH_NOT_ALLOWED, pathGrants, pixelMapRoute, pjlinkClient,
+    pjlinkCredentials, placePreviewMonitorTiles, playbackConversionOptions, playbackOutputPath,
+    previewMonitorPublicState, probeConversionInput, probeSliceNativeAvailable,
+    probeVideoDurationByDecode, probeVideoMetadata, publishProjectionSimFullscreenState,
+    publishStage3DFullscreenState, publishVideoLoopProgress, receiveSpoutTextureInfo,
+    recordingStartUnixMs, refreshSliceNativeLayerRects, rendererIndexHtml,
     renderMp4FrameEncoderFrame, resolveFfmpegPath, resolveLoopInput, revealSimWindow,
     safeGeneratedVideoPath, safeLoopTransition, sanitizeOutputBase, sendOscBatch,
     setOutputFullScreen, sharedTextureHandlePayload, showOnDisplayFullscreen, sliceNativeAttached,
