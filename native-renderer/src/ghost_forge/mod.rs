@@ -21,11 +21,14 @@ pub(crate) mod depth;
 pub(crate) mod gbuffer;
 pub(crate) mod ibl;
 pub(crate) mod layer;
+pub(crate) mod matter;
+pub(crate) mod mpm_solver;
 pub(crate) mod optics;
 pub(crate) mod pathtrace;
 pub(crate) mod swarm;
 pub(crate) mod radiance_cascades;
 mod radiance_wgsl;
+pub(crate) mod sdf_volume;
 pub(crate) mod volumetrics;
 
 #[cfg(test)]
@@ -34,6 +37,8 @@ mod stills;
 mod bench;
 #[cfg(test)]
 mod gate;
+#[cfg(test)]
+mod matter_stills;
 
 use camera::{Camera, Mat4, Vec3, inverse, mul};
 
