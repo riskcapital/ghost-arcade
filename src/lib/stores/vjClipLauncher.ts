@@ -21,7 +21,7 @@ import { videoBeatFit } from '../media/videoBeatFit';
 import { writable, derived, get, type Readable } from 'svelte/store';
 import { clipFilePath } from '../vj/clipFiles';
 import { pathToFileUrl } from '../storage/assetRegistry';
-import type { BlendMode, Layer, MediaSource, Effect, JSAnimationSource, IntegratedEffectSource, SplatContent, Model3DContent, GPULayerContent, TextContent, SVGContent, ISFInputDef } from '../types';
+import type { BlendMode, Layer, MediaSource, Effect, JSAnimationSource, IntegratedEffectSource, SplatContent, Model3DContent, GPULayerContent, TextContent, SVGContent, ISFInputDef, LinesContent, LightPaintingContent, ColorContent } from '../types';
 import { createDefaultSplatContent, createDefaultModel3DContent, createDefaultGPULayerContent, createDefaultTextContent, createDefaultSVGContent } from '../types';
 import { createThreeJSIframeContext, getThreeJSIframeContext, disposeThreeJSIframeContext, createJSAnimationContext, disposeJSAnimationContext, updateJSAnimationParams } from '../renderer/engine';
 import { isLiveControl, runAsLiveControl } from './historyHooks';
@@ -109,7 +109,12 @@ export interface VJClip {
   transitionDuration?: number;
   transitionStyle?: CrossfaderTransition;
   id: string;
-  type: 'shader' | 'video' | 'image' | 'threejs' | 'p5js' | 'jsanimation' | 'synthvision' | 'spout' | 'effect' | 'splat' | 'model3d' | 'gpu' | 'text' | 'svg' | 'preset' | 'slide';
+  type: 'shader' | 'video' | 'image' | 'threejs' | 'p5js' | 'jsanimation' | 'synthvision' | 'spout' | 'effect' | 'splat' | 'model3d' | 'gpu' | 'text' | 'svg' | 'preset' | 'slide'
+    | 'lines' | 'lightpainting' | 'interactive' | 'color' | 'ghworld';
+  /** Clips made from a Mapping layer (dragged onto a clip slot): the layer
+   *  they copy. Its content travels with the clip (linesContent and the
+   *  others below), so the clip plays even if the layer changes or goes. */
+  sourceLayerId?: string;
   /** For type='slide' pads: the presentation deck's layer, and the slide
    *  (from 1) and click it goes to when fired. Like a preset pad it acts
    *  rather than plays: the deck layer moves; the VJ layer is left alone. */
@@ -234,6 +239,17 @@ export interface VJClip {
   textContent?: TextContent;
   // For SVG clips (logos, marks): the artwork and its look
   svgContent?: SVGContent;
+  // For Lines clips: the drawn or auto-traced lines and their animation
+  linesContent?: LinesContent;
+  // For Light Painting clips: the strokes and their animation
+  lightPaintingContent?: LightPaintingContent;
+  // For Color clips: the fill
+  colorContent?: ColorContent;
+  // Interactive clips carry their world in effectSource (performer-world
+  // or scene3d), as the Interactive layer does.
+  /** For 'ghworld' clips: the Forge world they play. The app has no Forge
+   *  producer yet, so these clips hold a slot but put nothing on a deck. */
+  forgeWorld?: { id: string; name?: string };
   // Per-clip effects
   effects?: Effect[];
   /** Set on clips Performer launches onto its layer. Their shader params are
@@ -966,8 +982,9 @@ function mediaTypeForClip(clip: VJClip): 'shader' | 'video' | 'image' | 'threejs
   if (clip.type === 'jsanimation') return clip.jsAnimation?.animationType === 'p5js' ? 'p5js' : 'threejs';
   if (clip.type === 'p5js') return 'p5js';
   if (clip.type === 'spout') return 'spout';
-  if (clip.type === 'effect') return 'effect';
-  if (clip.type === 'gpu' || clip.type === 'text' || clip.type === 'svg') return 'color';
+  if (clip.type === 'effect' || clip.type === 'interactive') return 'effect';
+  if (clip.type === 'gpu' || clip.type === 'text' || clip.type === 'svg'
+    || clip.type === 'lines' || clip.type === 'lightpainting' || clip.type === 'color' || clip.type === 'ghworld') return 'color';
   return 'image';
 }
 
@@ -4699,7 +4716,8 @@ export const activeVJLayers = derived(
       // Preset clips are side-effect-only (load mapping on fire); they
       // don't feed content into a VJ layer. Skip them so the engine
       // doesn't try to source pixels from a preset. Slide pads likewise.
-      if (clip.type === 'preset' || clip.type === 'slide') continue;
+      // A Forge world clip holds its slot until the app has a Forge producer.
+      if (clip.type === 'preset' || clip.type === 'slide' || clip.type === 'ghworld') continue;
       out.push({
         clip,
         opacity: ls.opacity,
@@ -4718,7 +4736,7 @@ export const activeVJLayers = derived(
         if (hasSoloB && !ls.solo) continue;
         const clip = ls.activeClip;
         if (!clip) continue;
-        if (clip.type === 'preset' || clip.type === 'slide') continue;
+        if (clip.type === 'preset' || clip.type === 'slide' || clip.type === 'ghworld') continue;
         out.push({
           clip,
           opacity: ls.opacity,
@@ -4831,7 +4849,7 @@ export function buildVJClipLayer(activeLayer: ActiveVJLayer, launcherState: VJCl
     }
 
     // For effect clips, set the effectSource property for integrated WebGL effects
-    if (clip.type === 'effect' && clip.effectSource) {
+    if ((clip.type === 'effect' || clip.type === 'interactive') && clip.effectSource) {
       source.effectSource = clip.effectSource;
     }
 
@@ -4907,7 +4925,7 @@ export function buildVJClipLayer(activeLayer: ActiveVJLayer, launcherState: VJCl
       source.ndiSource = undefined;
     }
     // For effect clips, update the effectSource (for parameter changes)
-    if (clip.type === 'effect' && clip.effectSource) {
+    if ((clip.type === 'effect' || clip.type === 'interactive') && clip.effectSource) {
       source.effectSource = clip.effectSource;
     }
   }
@@ -4919,6 +4937,13 @@ export function buildVJClipLayer(activeLayer: ActiveVJLayer, launcherState: VJCl
   else if (clip.type === 'gpu') layerType = 'gpu';
   else if (clip.type === 'text') layerType = 'text';
   else if (clip.type === 'svg') layerType = 'svg';
+  // Mapping-layer clips are drawn as the layer kind they came from, so the
+  // native core runs the same graph for them (lines, light painting, the
+  // interactive world, the fill).
+  else if (clip.type === 'lines') layerType = 'lines';
+  else if (clip.type === 'lightpainting') layerType = 'lightpainting';
+  else if (clip.type === 'interactive') layerType = 'interactive';
+  else if (clip.type === 'color') layerType = 'color';
 
   // Create Layer object with all required properties.
   // ID includes the bank suffix when in dual-bank mode so the render
@@ -4997,10 +5022,10 @@ export function buildVJClipLayer(activeLayer: ActiveVJLayer, launcherState: VJCl
     opacity: vjLayerOpacity * clipOpacity,
     blendMode: activeLayer.blendMode,
     source,
-    linesContent: null,
+    linesContent: clip.type === 'lines' ? (clip.linesContent ?? null) : null,
     svgContent: clip.type === 'svg' ? (clip.svgContent || createDefaultSVGContent()) : null,
-    colorContent: null,
-    lightPaintingContent: null,
+    colorContent: clip.type === 'color' ? (clip.colorContent ?? null) : null,
+    lightPaintingContent: clip.type === 'lightpainting' ? (clip.lightPaintingContent ?? null) : null,
     advLightPaintingContent: null,
     textContent: clip.type === 'text' ? (clip.textContent || createDefaultTextContent()) : null,
     splatContent: clip.type === 'splat' ? (clip.splatContent || createDefaultSplatContent()) : null,
