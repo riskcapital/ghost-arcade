@@ -245,9 +245,10 @@ const SIM_SHADER: &str = r#"
 @group(0) @binding(5) var<storage, read_write> tile_count: array<atomic<u32>>;
 @group(0) @binding(6) var<storage, read_write> tile_start: array<u32>;
 @group(0) @binding(7) var<storage, read_write> slot: array<u32>;
-@group(0) @binding(8) var<storage, read_write> active_tiles: array<u32>;
-// Indirect dispatch for the tiled kernels: x, y, z, then the live count.
-@group(0) @binding(9) var<storage, read_write> tile_args: array<atomic<u32>, 4>;
+// Indirect dispatch for the tiled kernels: x, y, z, then the live count;
+// the live tiles' ids follow from index 4 (one buffer, so the sim stays
+// within the default 8 storage buffers per stage).
+@group(0) @binding(9) var<storage, read_write> tile_args: array<atomic<u32>>;
 
 @group(1) @binding(0) var<uniform> vol: Volume;
 @group(1) @binding(1) var sdf_tex: texture_3d<f32>;
@@ -362,7 +363,7 @@ fn p2g_particle(i: u32, origin: vec3i) {
 fn live_tile(wid: vec3u) -> u32 {
     let k = wid.x + wid.y * 65535u;
     if (k >= atomicLoad(&tile_args[3])) { return 0xffffffffu; }
-    return active_tiles[k];
+    return atomicLoad(&tile_args[4u + k]);
 }
 
 @compute @workgroup_size(256)
@@ -575,7 +576,7 @@ fn sort_scan(@builtin(local_invocation_index) lid: u32) {
         let c = atomicLoad(&tile_count[k]);
         run += c;
         atomicStore(&tile_count[k], 0u);
-        if (c > 0u) { active_tiles[atomicAdd(&tile_args[3], 1u)] = k; }
+        if (c > 0u) { atomicStore(&tile_args[4u + atomicAdd(&tile_args[3], 1u)], k); }
     }
     storageBarrier();
     workgroupBarrier();
@@ -864,10 +865,9 @@ impl MpmSolver {
         let tile_count = index_buffer("Forge MPM Tile Count", tile_total);
         let tile_start = index_buffer("Forge MPM Tile Start", tile_total + 1);
         let slot = index_buffer("Forge MPM Slot", capacity as u64);
-        let active_tiles = index_buffer("Forge MPM Active Tiles", tile_total);
         let tile_live = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Forge MPM Tile Count"),
-            size: 16,
+            label: Some("Forge MPM Live Tiles"),
+            size: 16 + tile_total * 4,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
@@ -914,7 +914,6 @@ impl MpmSolver {
                 storage(5),
                 storage(6),
                 storage(7),
-                storage(8),
                 storage(9),
             ],
         });
@@ -977,7 +976,6 @@ impl MpmSolver {
                     wgpu::BindGroupEntry { binding: 5, resource: tile_count.as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 6, resource: tile_start.as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 7, resource: slot.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 8, resource: active_tiles.as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 9, resource: tile_live.as_entire_binding() },
                 ],
             })

@@ -246,6 +246,34 @@ describe('signal bus through the override path', () => {
     expect(live.hasLiveValues()).toBe(false);
   });
 
+  it('(e) a kick drives Glass & Liquid’s impulse into the core’s Forge scene', async () => {
+    const payload = stage() as any;
+    const matter = types.createLayer('matter', 'Glass & Liquid', 'gpu') as any;
+    Object.assign(matter, { visible: true, corners: corners(), gpuLayerContent: { shaderId: 'forge-matter', params: { preset: 'gold-pour', impulse: 0, pour: 1 } } });
+    payload.project.layers.push(matter);
+    await open(payload);
+    const { isBusTarget } = await import('./signalBusTargets');
+    const { nativeGraphOutputSource, nativeGraphParamsForLayer } = await import('../sync/native/graphs');
+    expect(nativeGraphOutputSource(layerById('matter'), 'forge').id).toBe('gpu:matter:forge');
+    expect(isBusTarget({ scope: 'layer', layerId: 'matter', key: 'gpu:impulse' }, get(layers.project))).toBe(true);
+    expect(isBusTarget({ scope: 'layer', layerId: 'matter', key: 'gpu:morphSpeed' }, get(layers.project))).toBe(true);
+    project().addSignalRoute({ id: 'kick-splash', source: 'cv:drum.kick', targetPath: 'gpu:impulse', layerId: 'matter', mode: 'env', amount: 1, attackMs: 0, releaseMs: 120, curve: 'linear' });
+    const matterOf = (layer: any) => (nativeGraphParamsForLayer(layer, 'forge') as any).forge.producers.at(-1);
+
+    runtime.stepSignalBus(1 / 60, 0);
+    expect(matterOf(sent('matter')[0]).impulse).toBeCloseTo(0, 5);
+    kick = 1;
+    runtime.stepSignalBus(1 / 60, 0);
+    const [hit] = sent('matter');
+    expect(hit.gpuLayerContent.params.impulse).toBeCloseTo(1, 5);
+    expect(matterOf(hit)).toMatchObject({ kind: 'matter', preset: 'gold-pour', impulse: 1 });
+    kick = 0;
+    for (let i = 0; i < 30; i++) runtime.stepSignalBus(1 / 60, 0);
+    expect(matterOf(sent('matter')[0]).impulse).toBeLessThan(0.05);
+    // Stored value untouched.
+    expect(layerById('matter').gpuLayerContent!.params.impulse).toBe(0);
+  });
+
   it('tempo LFOs follow the launch clock’s beat', () => {
     project().addSignalRoute({ id: 'lfo', source: 'lfo:saw/4', targetPath: 'layer:opacity', layerId: 'shader', mode: 'env', amount: 1, attackMs: 0, releaseMs: 0, curve: 'linear' });
     runtime.stepSignalBus(1 / 60, 1);

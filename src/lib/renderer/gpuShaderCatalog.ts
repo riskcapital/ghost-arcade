@@ -12,6 +12,7 @@
 
 import type { GpuShaderDef, GpuShaderQualityApplyResult, GpuShaderQualityContext, GpuShaderQualityTierBudget, ParamControl } from './gpuShaderTypes';
 import { deriveDefaults } from './gpuShaderTypes';
+import { forgeMatterParamSchema } from '$lib/forge/forgeMatter';
 import { GHOST_GPU_QUALITY_PROFILES, type GhostGpuQualityTier } from './gpuCaps';
 import { WebGPUPlanet, planetParamSchema, planetParamDefaults, prewarmWebGPUPlanet } from './shaders/webgpuPlanet';
 import { WebGPUPixelParticlesShader, pixelParticlesParamSchema, pixelParticlesParamDefaults } from './shaders/webgpuPixelParticlesShader';
@@ -749,6 +750,21 @@ const DEPTH_FX_DEF: GpuShaderDef = {
   create: () => { throw new Error('Depth FX is drawn by the native render core'); },
 };
 
+// Glass & Liquid — Ghost Forge matter presets (forgeMatter.ts): sculpted
+// glass volumes and MLS-MPM liquids rendered by the core's `forge` graph
+// layer. Native only, like Depth FX.
+const FORGE_MATTER_DEF: GpuShaderDef = {
+  id: 'forge-matter',
+  label: 'Glass & Liquid',
+  description: 'Sculpted, dispersive glass that morphs, and molten gold or viscous ink poured over it. Drive Impulse from a kick to push the glass through its morph and splash the pool.',
+  category: 'Generative',
+  paramSchema: forgeMatterParamSchema,
+  defaultParams: deriveDefaults(forgeMatterParamSchema),
+  needsSource: false,
+  nativeOnly: true,
+  create: () => { throw new Error('Glass & Liquid is drawn by the native render core'); },
+};
+
 // Warp Loom — original horizontal conduit/web instrument from the web
 // release line (v1.9.9x). Runs on the in-browser WebGPU runner. Not yet
 // ported to the native core's WGSL graph pipeline, so it is intentionally
@@ -783,12 +799,14 @@ export const GPU_SHADER_CATALOG: GpuShaderDef[] = [
   INK_CLOUD_DEF,
   SMOKE_3D_DEF,
   DEPTH_FX_DEF,
+  FORGE_MATTER_DEF,
 ];
 
 // Native v2 picker surface.
 export const NATIVE_READY_GPU_SHADER_IDS = new Set<string>([
   'planet',
   'depth-fx',
+  'forge-matter',
   'particle-field',
   'gravity-wells',
   'pixel-particles',

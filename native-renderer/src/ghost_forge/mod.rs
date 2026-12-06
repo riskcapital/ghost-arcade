@@ -22,11 +22,15 @@ pub(crate) mod gbuffer;
 pub(crate) mod ibl;
 pub(crate) mod layer;
 pub(crate) mod matter;
+pub(crate) mod matter_layer;
 pub(crate) mod mpm_solver;
 pub(crate) mod optics;
 pub(crate) mod pathtrace;
 pub(crate) mod swarm;
 pub(crate) mod radiance_cascades;
+/// The ids the `forge` graph instrument lists in the native graph manifest:
+/// its G-buffer/fog/optics passes and the matter (SDF + MPM) passes, built in here.
+pub(crate) const CORE_SHADER_IDS: &[&str] = &["forge/gbuffer-v1", "forge/matter-v1"];
 mod radiance_wgsl;
 pub(crate) mod sdf_volume;
 pub(crate) mod volumetrics;
@@ -377,8 +381,9 @@ pub(crate) struct ForgeScene<'a> {
 }
 
 impl FrameUniforms {
-    pub(crate) fn new(scene: &ForgeScene, width: u32, height: u32) -> Self {
-        let aspect = width as f32 / height as f32;
+    /// `aspect`: the picture's display aspect (the targets' own, unless a
+    /// layer draws into a frame of another shape that is stretched back).
+    pub(crate) fn new(scene: &ForgeScene, width: u32, height: u32, aspect: f32) -> Self {
         let cam = scene.camera;
         let view_proj = cam.view_projection(aspect);
         let fog = scene.fog;
@@ -712,6 +717,9 @@ pub(crate) struct GhostForge {
     frame_index: u32,
     /// Whether the prepared frame moved (camera or a mesh): motion blur.
     moving: bool,
+    /// The display aspect when it differs from the targets' (a Forge layer
+    /// in a square shared source frame, stretched back to the output).
+    pub(crate) display_aspect: Option<f32>,
 }
 
 impl GhostForge {
@@ -748,6 +756,7 @@ impl GhostForge {
             environment: ibl::Environment::studio(device, queue, &Ambient { sky: [0.004, 0.0045, 0.006], ground: [0.002, 0.0018, 0.0016], strips: 0.18 }),
             frame_index: 0,
             moving: true,
+            display_aspect: None,
         }
     }
 
@@ -779,7 +788,7 @@ impl GhostForge {
     /// Upload the frame (uniforms, lights, shadow views) and build its bind
     /// groups. The stages below then encode it; `render` runs them all.
     pub(crate) fn prepare<'s>(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, scene: &'s ForgeScene<'s>) -> PreparedFrame<'s> {
-        let mut uniforms = FrameUniforms::new(scene, self.targets.width, self.targets.height);
+        let mut uniforms = FrameUniforms::new(scene, self.targets.width, self.targets.height, self.display_aspect.unwrap_or(self.targets.width as f32 / self.targets.height.max(1) as f32));
         uniforms.misc[2] = self.frame_index as f32;
         queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&uniforms));
         self.moving = uniforms.view_proj != uniforms.prev_view_proj
@@ -872,6 +881,19 @@ pub(crate) struct TestGpu {
 
 #[cfg(test)]
 pub(crate) fn test_gpu() -> Option<TestGpu> {
+    test_gpu_with(wgpu::Adapter::limits)
+}
+
+/// A test device with the render core's own limits (`gpu/device.rs`:
+/// wgpu defaults, e.g. 8 storage buffers per stage), not the adapter's:
+/// what a layer meets in the app.
+#[cfg(test)]
+pub(crate) fn test_gpu_core_limits() -> Option<TestGpu> {
+    test_gpu_with(|adapter| wgpu::Limits { max_texture_array_layers: adapter.limits().max_texture_array_layers, ..wgpu::Limits::default() })
+}
+
+#[cfg(test)]
+fn test_gpu_with(limits: impl Fn(&wgpu::Adapter) -> wgpu::Limits) -> Option<TestGpu> {
     let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
     descriptor.backends = if cfg!(target_os = "windows") {
         wgpu::Backends::DX12
@@ -899,7 +921,7 @@ pub(crate) fn test_gpu() -> Option<TestGpu> {
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("Ghost Forge Test Device"),
         required_features: adapter.features() & wanted,
-        required_limits: adapter.limits(),
+        required_limits: limits(&adapter),
         ..Default::default()
     }))
     .ok()?;

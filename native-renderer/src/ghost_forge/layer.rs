@@ -17,6 +17,11 @@
 //! - `particles`: a GPU swarm (`swarm.rs`, up to 4M), lit by every beam,
 //!   depth-tested, drawn indirect.
 //! - `splat`: kept in the description; no Forge splat pass yet.
+//! - `matter`: a glass or liquid preset (`matter_layer.rs`): a sculpted
+//!   SDF volume and, for the liquids, an MLS-MPM pour onto it.
+//!
+//! `environment: {"kind": "dusk" | "studio", "sun": [azimuth, elevation,
+//! intensity, strips]}` swaps the reflected studio for a generated sky.
 //!
 //! Every field has a default, so `{}` is a lit, hazy studio.
 
@@ -29,6 +34,7 @@ use super::depth::{DepthLens, DepthSilhouette};
 use super::gbuffer::{GpuMesh, Material, MeshDraw, Vertex, VERTEX_BYTES};
 use super::swarm::{dust, Swarm};
 use super::ibl::Environment;
+use super::matter_layer::{dusk_hdri, MatterDesc, MatterLayer};
 use super::{Ambient, FogSettings, ForgeScene, GhostForge, OpticsSettings, SpotLight, MAX_LIGHTS};
 
 fn f(v: &Value, key: &str, min: f32, max: f32, fallback: f32) -> f32 {
@@ -71,6 +77,8 @@ pub(crate) enum Producer {
     Model { source_id: String, transform: Transform, material: Material, casts_shadow: bool },
     Depth { id: String, transform: Transform, material: Material, casts_shadow: bool },
     Particles { count: u32, center: Vec3, extent: Vec3, size: f32, color: Vec3, flow: f32 },
+    /// Glass and liquid (`matter_layer.rs`); one per layer.
+    Matter(MatterDesc),
     /// Known producer kinds that have no Forge geometry yet.
     Pending { kind: String, source_id: String },
 }
@@ -145,6 +153,7 @@ impl Producer {
                 color: v3(v, "color", [0.7, 0.68, 0.64]),
                 flow: f(v, "flow", 0.0, 10.0, 0.08),
             },
+            "matter" => Producer::Matter(MatterDesc::parse(v)),
             kind @ "splat" => {
                 Producer::Pending { kind: kind.to_string(), source_id: s(v, "sourceId", "").to_string() }
             }
@@ -162,6 +171,9 @@ pub(crate) struct ForgeSceneDesc {
     pub(crate) optics: OpticsSettings,
     pub(crate) ambient: Ambient,
     pub(crate) producers: Vec<Producer>,
+    /// A generated sky (`dusk_hdri`: azimuth, elevation, sun, strips; a
+    /// negative sun is a dark studio); `None` is the ambient studio.
+    pub(crate) environment: Option<[f32; 4]>,
 }
 
 fn light(v: &Value) -> SpotLight {
@@ -233,7 +245,14 @@ impl ForgeSceneDesc {
             Some(list) => list.iter().filter_map(Producer::parse).collect(),
             None => default_stage(),
         };
-        Self { camera, lights, fog, optics, ambient, producers }
+        let environment = p.get("environment").and_then(|e| {
+            let sun = e.get("sun").and_then(Value::as_array)?;
+            let at = |i: usize, fallback: f32| sun.get(i).and_then(Value::as_f64).map(|x| x as f32).filter(|x| x.is_finite()).unwrap_or(fallback);
+            let intensity = at(2, 200.0).abs().clamp(0.0, 2000.0);
+            let studio = e.get("kind").and_then(Value::as_str) == Some("studio");
+            Some([at(0, 0.4), at(1, 0.1).clamp(-0.2, 1.5), if studio { -intensity.max(0.001) } else { intensity }, at(3, 3.0).clamp(0.0, 50.0)])
+        });
+        Self { camera, lights, fog, optics, ambient, producers, environment }
     }
 
     /// Producers named in the description that draw nothing yet.
@@ -355,14 +374,43 @@ pub(crate) struct ForgeLayer {
     meshes: HashMap<String, GpuMesh>,
     depths: HashMap<String, DepthSilhouette>,
     swarm: Option<(Swarm, Producer)>,
+    matter: Option<MatterLayer>,
     ambient: Ambient,
+    environment: Option<[f32; 4]>,
     /// Stages a frame runs: 1 surfaces, 2 + fog, 3 + optics (timing).
     pub(crate) stages: u8,
     /// Last frame's camera and model matrices, for velocity.
     prev: Option<(Camera, Vec<Mat4>)>,
+    /// A one-thread no-op dispatch that carries the `forge-layer` timestamps
+    /// (Metal gives no usable stamps for an empty pass). Made on first use.
+    timing_fence: Option<wgpu::ComputePipeline>,
 }
 
 impl ForgeLayer {
+    /// Encode the no-op dispatch with a begin or end `forge-layer` timestamp.
+    pub(crate) fn timing_stamp(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, set: &wgpu::QuerySet, begin: Option<u32>, end: Option<u32>) {
+        let pipeline = self.timing_fence.get_or_insert_with(|| {
+            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("Forge Layer Timing Fence"),
+                source: wgpu::ShaderSource::Wgsl("@compute @workgroup_size(1) fn main() {}".into()),
+            });
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("Forge Layer Timing Fence"),
+                layout: None,
+                module: &module,
+                entry_point: Some("main"),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        });
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("Forge Layer Timing"),
+            timestamp_writes: Some(wgpu::ComputePassTimestampWrites { query_set: set, beginning_of_pass_write_index: begin, end_of_pass_write_index: end }),
+        });
+        pass.set_pipeline(pipeline);
+        pass.dispatch_workgroups(1, 1, 1);
+    }
+
     pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32, format: wgpu::TextureFormat) -> Self {
         let (cv, ci) = cuboid();
         let (sv, si) = sphere(48, 96);
@@ -377,9 +425,12 @@ impl ForgeLayer {
             meshes: HashMap::new(),
             depths: HashMap::new(),
             swarm: None,
+            matter: None,
+            environment: None,
             stages: 3,
             ambient: Ambient { sky: [0.004, 0.0045, 0.006], ground: [0.002, 0.0018, 0.0016], strips: 0.18 },
             prev: None,
+            timing_fence: None,
         }
     }
 
@@ -436,6 +487,17 @@ impl ForgeLayer {
         &self.forge.targets
     }
 
+    /// The aspect the picture is shown at, when the layer's frame has
+    /// another shape (a square shared source frame stretched to the output).
+    pub(crate) fn set_display_aspect(&mut self, aspect: Option<f32>) {
+        self.forge.display_aspect = aspect.filter(|a| a.is_finite() && *a > 0.0);
+    }
+
+    /// Particles in the layer's matter solver (0 without one).
+    pub(crate) fn matter_particles(&self) -> u32 {
+        self.matter.as_ref().map_or(0, MatterLayer::particles)
+    }
+
     /// Forget temporal history (a cut).
     pub(crate) fn reset_history(&mut self) {
         self.forge.reset_history();
@@ -459,9 +521,23 @@ impl ForgeLayer {
         time: f32,
         output: &wgpu::TextureView,
     ) {
-        if desc.ambient != self.ambient {
+        if desc.ambient != self.ambient || desc.environment != self.environment {
             self.ambient = desc.ambient;
-            self.forge.environment = Environment::studio(device, queue, &desc.ambient);
+            self.environment = desc.environment;
+            self.forge.environment = match desc.environment {
+                Some([azimuth, elevation, sun, strips]) => {
+                    let (w, h, sky) = dusk_hdri(azimuth, elevation, sun, strips);
+                    Environment::from_equirect(device, queue, w, h, &sky, 1.0, 0.0)
+                }
+                None => Environment::studio(device, queue, &desc.ambient),
+            };
+        }
+        match desc.producers.iter().find_map(|p| if let Producer::Matter(m) = p { Some(m) } else { None }) {
+            Some(m) => {
+                let matter = self.matter.get_or_insert_with(|| MatterLayer::new(device, &self.forge));
+                matter.step(device, queue, encoder, m, time);
+            }
+            None => self.matter = None,
         }
         let wanted = desc.producers.iter().find(|p| matches!(p, Producer::Particles { .. }));
         match wanted {
@@ -538,7 +614,13 @@ impl ForgeLayer {
         };
         {
             let prepared = self.forge.prepare(device, queue, &scene);
-            self.forge.encode_surfaces(encoder, &prepared);
+            match self.matter.as_mut() {
+                Some(matter) => {
+                    let aspect = self.forge.display_aspect.unwrap_or(self.width as f32 / self.height.max(1) as f32);
+                    matter.encode_surfaces(device, queue, encoder, &self.forge, &prepared, &desc.lights, &desc.camera, self.height, aspect)
+                }
+                None => self.forge.encode_surfaces(encoder, &prepared),
+            }
             if self.stages >= 2 {
                 self.forge.encode_fog(device, encoder, &prepared);
             }
@@ -592,9 +674,19 @@ impl crate::App {
         if (layer.width, layer.height, layer.format) != (target.width, target.height, format) {
             *layer = ForgeLayer::new(&renderer.device, &renderer.queue, target.width, target.height, format);
         }
+        // The frame is stretched to the output: draw at the output's shape.
+        let (out_w, out_h) = (renderer.config.width.max(1), renderer.config.height.max(1));
+        layer.set_display_aspect(((target.width, target.height) != (out_w, out_h)).then_some(out_w as f32 / out_h as f32));
         let desc = ForgeSceneDesc::from_params(&graph_layer.params);
         let view = target.target_view("Forge Layer Output", 0);
         let mut encoder = renderer.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Forge Layer") });
+        // `GA_CORE_PASS_TIMING=1`: the layer's whole GPU span as one entry
+        // (`forge-layer`), from a timestamp before its first pass to one
+        // after its last. Off, this is one flag check.
+        let span = crate::pass_timing::slot("forge-layer");
+        if let Some((set, index)) = &span {
+            layer.timing_stamp(&renderer.device, &mut encoder, set, Some(*index), None);
+        }
         // Models the app loaded: their graph buffers (model3dNative.ts).
         for producer in &desc.producers {
             if let Producer::Model { source_id, .. } = producer {
@@ -608,6 +700,9 @@ impl crate::App {
             }
         }
         layer.render(&renderer.device, &renderer.queue, &mut encoder, &desc, time, &view);
+        if let Some((set, index)) = &span {
+            layer.timing_stamp(&renderer.device, &mut encoder, set, None, Some(index + 1));
+        }
         renderer.generate_source_frame_mips(&mut encoder, slot);
         renderer.queue.submit([encoder.finish()]);
         renderer.mark_source_frame_slots_submitted([slot]);
@@ -698,6 +793,53 @@ mod tests {
             layer.render(device, &gpu.queue, &mut encoder, desc, frame as f32 / 60.0, &view);
             gpu.queue.submit([encoder.finish()]);
         }
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        assert!(pollster::block_on(scope.pop()).is_none(), "validation errors");
+    }
+
+    #[test]
+    fn a_matter_preset_pours_and_kicks_in_a_forge_layer() {
+        // The core's limits, not the adapter's: the app's device has them.
+        let Some(gpu) = super::super::test_gpu_core_limits() else {
+            eprintln!("no GPU adapter: skipped");
+            return;
+        };
+        let device = &gpu.device;
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let (width, height) = (320u32, 180u32);
+        let format = wgpu::TextureFormat::Rgba16Float;
+        let mut layer = ForgeLayer::new(device, &gpu.queue, width, height, format);
+        let output = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Forge Matter Test Slot"),
+            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = output.create_view(&Default::default());
+        let scene = |preset: &str, impulse: f32| {
+            ForgeSceneDesc::from_params(&serde_json::json!({ "forge": {
+                "environment": { "kind": "studio", "sun": [1.28, 0.35, 40, 5] },
+                "producers": [
+                    { "kind": "primitive", "shape": "plane", "position": [0, 0, 0], "scale": [40, 1, 40] },
+                    { "kind": "matter", "preset": preset, "impulse": impulse, "maxParticles": 40000 }
+                ]
+            }}))
+        };
+        assert_eq!(scene("gold-pour", 0.0).environment, Some([1.28, 0.35, -40.0, 5.0]));
+        for frame in 0..12 {
+            let desc = scene(if frame < 8 { "gold-pour" } else { "morph-glass" }, if frame % 4 == 2 { 1.0 } else { 0.0 });
+            let mut encoder = device.create_command_encoder(&Default::default());
+            layer.render(device, &gpu.queue, &mut encoder, &desc, frame as f32 / 60.0, &view);
+            gpu.queue.submit([encoder.finish()]);
+            if frame == 7 {
+                assert!(layer.matter_particles() > 0, "the pour emits");
+            }
+        }
+        assert_eq!(layer.matter_particles(), 0, "glass has no solver");
         let _ = device.poll(wgpu::PollType::wait_indefinitely());
         assert!(pollster::block_on(scope.pop()).is_none(), "validation errors");
     }

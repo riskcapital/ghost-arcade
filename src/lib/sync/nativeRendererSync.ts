@@ -1830,7 +1830,7 @@ export class NativeRendererSync {
   // same instrument-vs-display split the GPU graph kinds use.
   private nativeInstrumentGraphRoute(
     layer: Layer,
-    kind: 'lines' | 'svg' | 'light-painting' | 'text' | 'splat' | 'model3d',
+    kind: 'lines' | 'svg' | 'light-painting' | 'text' | 'splat' | 'model3d' | 'forge',
     includeWarningDisabled: boolean,
   ): NativeGraphLayerRoute | null {
     const baseSource = nativeGraphOutputSource(layer, kind);
@@ -2098,6 +2098,10 @@ export class NativeRendererSync {
     const audioVoice = AUDIO_REACTIVE_ROUTE_KINDS.has(normalizedShaderId);
     if (audioVoice && (!isEngineVoiceLayer(layer) || !audioReactiveInstrumentsAvailable() || !this.supportsNativeGraphRoute(normalizedShaderId as NativeGraphRouteKind))) return null;
     if (!audioVoice && !isNativeReadyGpuShaderId(normalizedShaderId)) return null;
+    // Glass & Liquid: the core's Forge layer renders the preset (forgeMatter.ts).
+    if (normalizedShaderId === 'forge-matter') {
+      return this.supportsNativeGraphRoute('forge') ? this.nativeInstrumentGraphRoute(layer, 'forge', includeWarningDisabled) : null;
+    }
     let kind: NativeGraphRouteKind | null = null;
     if (audioVoice) {
       kind = normalizedShaderId as NativeGraphRouteKind;

@@ -110,7 +110,8 @@ mod tests {
                 for id in spec.shader_ids {
                     let compiled = all().iter().any(|shader| shader.id == *id)
                         || super::super::shaders2::find(id).is_some()
-                        || crate::visuals::depth_fx_has_shader(id);
+                        || crate::visuals::depth_fx_has_shader(id)
+                        || crate::ghost_forge::CORE_SHADER_IDS.contains(id);
                     assert!(compiled, "{} lists {id}", spec.id);
                 }
             }

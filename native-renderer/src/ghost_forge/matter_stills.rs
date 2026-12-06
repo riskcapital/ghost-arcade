@@ -9,60 +9,12 @@ use super::gbuffer::{GpuMesh, Material, MeshDraw};
 use super::ibl::Environment;
 use super::matter::Matter;
 use super::mpm_solver::{Emitter, ForceField, GpuParticle, MpmDomain, MpmMaterial, MpmSolver};
-use super::sdf_volume::{Blend, Form, Look, Sculpt, SdfDesc, SdfVolume, Shape, adapter_r16_storage};
+use super::matter_layer::{POUR_DOMAIN, dark_plinth, dusk_hdri, gyroid_glass, ink_form, morph_glass};
+use super::sdf_volume::{SdfDesc, SdfVolume, adapter_r16_storage};
 use super::{Ambient, FogSettings, ForgeScene, GhostForge, OpticsSettings, SpotLight, caption, read_texture, test_gpu};
 
 const WIDTH: u32 = 1920;
 const HEIGHT: u32 = 1080;
-
-/// A dusk sky with a low sun and two tall softbox strips behind the
-/// camera: what polished matter reflects.
-fn dusk_hdri(sun_azimuth: f32, sun_elevation: f32, sun: f32, strips: f32) -> (u32, u32, Vec<f32>) {
-    let (w, h) = (512u32, 256u32);
-    let sun_dir = [sun_elevation.cos() * sun_azimuth.cos(), sun_elevation.sin(), sun_elevation.cos() * sun_azimuth.sin()];
-    let mut out = Vec::with_capacity((w * h * 4) as usize);
-    for y in 0..h {
-        for x in 0..w {
-            let (u, v) = ((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32);
-            let theta = v * std::f32::consts::PI;
-            let az = (u - 0.5) * std::f32::consts::TAU;
-            let d = [theta.sin() * az.cos(), theta.cos(), theta.sin() * az.sin()];
-            let elevation = d[1].clamp(-1.0, 1.0).asin();
-            let studio = sun < 0.0;
-            let sun = sun.abs();
-            let mut c = if studio {
-                // Near-black room: the strips and the sun do all the work.
-                [0.004, 0.0035, 0.003]
-            } else if elevation >= 0.0 {
-                let t = (elevation / 0.6).min(1.0).powf(0.45);
-                let horizon = [1.0, 0.42, 0.16];
-                let zenith = [0.025, 0.03, 0.075];
-                [0, 1, 2].map(|k| (horizon[k] * (1.0 - t) + zenith[k] * t) * 0.55)
-            } else {
-                let t = (-elevation / 0.25).min(1.0);
-                [0, 1, 2].map(|k| [0.09, 0.045, 0.025][k] * (1.0 - t) + [0.006, 0.005, 0.004][k] * t)
-            };
-            let cos_sun = d[0] * sun_dir[0] + d[1] * sun_dir[1] + d[2] * sun_dir[2];
-            let disc = if cos_sun > (0.012f32).cos() { sun } else { 0.0 };
-            let broad = if studio { 0.0 } else { (cos_sun.max(0.0)).powf(8.0) * 0.6 };
-            let glow = (cos_sun.max(0.0)).powf(64.0) * 6.0 + broad;
-            for (k, tint) in [1.0, 0.72, 0.45].iter().enumerate() {
-                c[k] += (disc + glow) * tint;
-            }
-            // Two tall strips, opposite the sun, for crisp highlights.
-            for strip_az in [sun_azimuth + 2.6, sun_azimuth + 3.7] {
-                let da = ((az - strip_az + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI).abs();
-                if da < 0.05 && elevation > 0.05 && elevation < 0.9 {
-                    for v in &mut c {
-                        *v += strips;
-                    }
-                }
-            }
-            out.extend_from_slice(&[c[0], c[1], c[2], 1.0]);
-        }
-    }
-    (w, h, out)
-}
 
 fn compose(a: &Mat4, b: &Mat4) -> Mat4 {
     mul(a, b)
@@ -131,58 +83,6 @@ fn neon_strips(neon: impl Fn([f32; 3]) -> Material, backdrop: &[(Mat4, Material)
     p
 }
 
-/// Twisted column, ring and drops caught mid smooth-union, in clear dispersive glass.
-fn morph_glass(t: f32) -> SdfDesc {
-    SdfDesc {
-        min: [-0.85, 0.15, -0.85],
-        max: [0.85, 1.85, 0.85],
-        forms: vec![
-            // A twisted column melting into a ring and two drops:
-            // caught halfway through the smooth union.
-            Form::new(Shape::TwistBox { half: [0.24, 0.5, 0.24], round: 0.08, twist: 1.6 }, [-0.12, 0.95, 0.0]).spin(0.4),
-            Form::new(Shape::Torus { major: 0.42, minor: 0.1 }, [0.18, 1.05, 0.0]).rotate([0.3, 0.1, 1.0], 1.1).orbit(0.08, 0.6, 0.4).blend(Blend::Union, 0.38),
-            Form::new(Shape::Sphere { radius: 0.2 }, [0.42, 1.5, 0.1]).orbit(0.12, 0.9, 1.7).blend(Blend::Union, 0.34),
-            Form::new(Shape::Sphere { radius: 0.16 }, [-0.4, 0.5, 0.12]).orbit(0.1, 1.1, 3.1).blend(Blend::Union, 0.3),
-        ],
-        sculpt: Sculpt { curl: 0.03, curl_frequency: 1.6, curl_speed: 0.2, ..Sculpt::default() },
-        look: Look { albedo: [1.0, 1.0, 1.0], roughness: 0.015, glass: true, ior: 1.55, dispersion: 0.055, absorption: [0.55, 0.12, 0.2], ..Look::default() },
-        casts_shadow: true,
-        time: t,
-        depth: None,
-    }
-}
-
-/// The dispersive gyroid sphere: the glass model.
-fn gyroid_glass(t: f32) -> SdfDesc {
-    SdfDesc {
-        min: [-0.75, 0.05, -0.75],
-        max: [0.75, 1.55, 0.75],
-        forms: vec![
-            Form::new(Shape::Sphere { radius: 0.6 }, [0.0, 0.8, 0.0]),
-            Form::new(Shape::Torus { major: 0.6, minor: 0.045 }, [0.0, 0.8, 0.0]).rotate([1.0, 0.0, 0.2], 1.3).blend(Blend::Union, 0.05),
-        ],
-        sculpt: Sculpt { gyroid_cell: 0.46, gyroid_thickness: 0.032, gyroid: 1.0, curl: 0.0, ..Sculpt::default() },
-        look: Look { albedo: [1.0, 1.0, 1.0], roughness: 0.02, glass: true, ior: 1.52, dispersion: 0.045, absorption: [0.9, 0.35, 0.15], ..Look::default() },
-        casts_shadow: true,
-        time: t,
-        depth: None,
-    }
-}
-
-/// A low, dark, mirror-polished slab the gold pools on and sheets off.
-fn dark_plinth(t: f32) -> SdfDesc {
-    SdfDesc {
-        min: [-1.0, 0.0, -1.0],
-        max: [1.0, 0.5, 1.0],
-        forms: vec![Form::new(Shape::RoundBox { half: [0.62, 0.13, 0.62], round: 0.08 }, [0.0, 0.13, 0.0])],
-        sculpt: Sculpt::default(),
-        look: Look { albedo: [0.012, 0.012, 0.013], roughness: 0.05, ..Look::default() },
-        casts_shadow: true,
-        time: t,
-        depth: None,
-    }
-}
-
 fn stills() -> Vec<MatterStill> {
     let wall = Material { albedo: [0.03, 0.03, 0.032], roughness: 0.9, metallic: 0.0, emissive: [0.0; 3], clearcoat: 0.0 };
     let neon = |rgb: [f32; 3]| Material { albedo: [0.0; 3], roughness: 0.5, metallic: 0.0, emissive: rgb, clearcoat: 0.0 };
@@ -193,8 +93,7 @@ fn stills() -> Vec<MatterStill> {
             spot([0.4, 5.0, -2.6], [0.0, 0.8, 0.0], [0.85, 0.9, 1.0], 2600.0, 0.16, 1.2),
         ]
     };
-    // 2 substeps of slow motion (0.2x): molten metal pours like syrup.
-    let pour_domain = MpmDomain { origin: [-1.0, 0.0, -1.0], dx: 0.0125, dims: [160, 192, 160], substeps: 2, gravity: 9.8, time_scale: 0.2 };
+    let pour_domain = POUR_DOMAIN;
     vec![
         MatterStill {
             name: "v4-01-dispersive-gyroid-glass",
@@ -267,20 +166,7 @@ fn stills() -> Vec<MatterStill> {
             props: backdrop.clone(),
             volume: Some((
                 [128, 112, 128],
-                Box::new(|t| SdfDesc {
-                    min: [-0.75, 0.0, -0.75],
-                    max: [0.75, 1.3, 0.75],
-                    forms: vec![
-                        Form::new(Shape::Blob { radius: 0.42, bumps: 0.05, frequency: 2.2 }, [0.0, 0.55, 0.0]),
-                        Form::new(Shape::Torus { major: 0.38, minor: 0.09 }, [0.0, 0.95, 0.0]).rotate([1.0, 0.0, 0.3], 0.5).blend(Blend::Union, 0.22),
-                        Form::new(Shape::Sphere { radius: 0.5 }, [0.0, -0.3, 0.0]).blend(Blend::Union, 0.25),
-                    ],
-                    sculpt: Sculpt::default(),
-                    look: Look { albedo: [0.86, 0.85, 0.82], roughness: 0.12, subsurface: [1.0, 0.95, 0.9], subsurface_amount: 0.25, ..Look::default() },
-                    casts_shadow: true,
-                    time: t,
-                    depth: None,
-                }),
+                Box::new(ink_form),
             )),
             solver: Some(Box::new(move || SolverSetup {
                 domain: MpmDomain { origin: [-0.9, 0.0, -0.9], dims: [144, 160, 144], ..pour_domain },
