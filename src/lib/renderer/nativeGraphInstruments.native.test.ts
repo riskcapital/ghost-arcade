@@ -124,8 +124,8 @@ const EXPECTED_NATIVE_GRAPH_MANIFEST: NativeGraphManifestExpectation[] = [
   },
   {
     id: 'forge',
-    feature: 'native_forge_matter',
-    shaderIds: ['forge/gbuffer-v1', 'forge/matter-v1'],
+    feature: 'native_forge_graph',
+    shaderIds: ['forge/gbuffer-v1', 'forge/matter-v1', 'forge/splat-4d-v1'],
   },
   {
     id: 'model3d',

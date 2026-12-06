@@ -1,7 +1,7 @@
 // Media sources for the render core: readable URIs, shared textures, live capture, decode state, library video prerolls.
 // Split out of nativeRendererSync.ts, which re-exports what it always exported.
 
-import type { Layer } from '$lib/types';
+import type { Layer, SplatContent } from '$lib/types';
 import { LIVE_CAPTURE_NOTICE_INTERVAL_MS, type LiveCaptureKind } from '$lib/renderer/liveCaptureImportNotice';
 import { resolveAssetRefForRuntime } from '$lib/storage/assetRegistry';
 import { type SpoutSharedTextureInfo } from '$lib/renderer/spoutCanvasReceiver';
@@ -566,4 +566,14 @@ export async function readNativeAssetBounded(response: Response, cap: number): P
   let offset = 0;
   for (const chunk of chunks) { result.set(chunk, offset); offset += chunk.byteLength; }
   return result.buffer;
+}
+
+/**
+ * The scan a Splat layer in Forge mode hands the core: the picked file's own
+ * absolute path (its asset's original path first, as for cloud scans), or
+ * null when only a blob or a URL is known — that layer keeps the point graph.
+ */
+export function splatForgeLayerPath(content: Pick<SplatContent, 'filePath' | '_assetRef'>): string | null {
+  const original = content._assetRef?.originalPath;
+  return cloudScanPath(typeof original === 'string' && original ? original : content.filePath);
 }

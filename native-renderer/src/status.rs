@@ -568,6 +568,7 @@ impl App {
             "native_splat_graph": true,
             "native_forge_graph": true,
             "native_forge_matter": true,
+            "native_forge_splat_4d": true,
             "native_model3d_graph": true,
             "native_3d_smoke_graph": true,
             "native_particle_field_graph": true,

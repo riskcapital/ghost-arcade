@@ -29,8 +29,9 @@ pub(crate) mod pathtrace;
 pub(crate) mod swarm;
 pub(crate) mod radiance_cascades;
 /// The ids the `forge` graph instrument lists in the native graph manifest:
-/// its G-buffer/fog/optics passes and the matter (SDF + MPM) passes, built in here.
-pub(crate) const CORE_SHADER_IDS: &[&str] = &["forge/gbuffer-v1", "forge/matter-v1"];
+/// its G-buffer/fog/optics passes, the matter (SDF + MPM) passes and the 4D splat passes, built in here.
+pub(crate) const CORE_SHADER_IDS: &[&str] = &["forge/gbuffer-v1", "forge/matter-v1", "forge/splat-4d-v1"];
+pub(crate) mod splat_4d;
 mod radiance_wgsl;
 pub(crate) mod sdf_volume;
 pub(crate) mod volumetrics;
@@ -43,6 +44,8 @@ mod bench;
 mod gate;
 #[cfg(test)]
 mod matter_stills;
+#[cfg(test)]
+mod splat_tests;
 
 use camera::{Camera, Mat4, Vec3, inverse, mul};
 
@@ -377,6 +380,8 @@ pub(crate) struct ForgeScene<'a> {
     pub(crate) particles: Option<(&'a wgpu::Buffer, u32)>,
     /// A GPU swarm (millions), simulated, lit and drawn indirect.
     pub(crate) swarm: Option<&'a swarm::Swarm>,
+    /// Gaussian splat clouds (`splat_4d`), relit and deformed on the GPU.
+    pub(crate) splats: Vec<splat_4d::SplatDraw<'a>>,
     pub(crate) time: f32,
 }
 
@@ -705,6 +710,7 @@ pub(crate) struct GhostForge {
     lit_layout: wgpu::BindGroupLayout,
     geometry: gbuffer::GeometryPasses,
     swarm_pass: swarm::SwarmPass,
+    splat_pass: splat_4d::SplatPass,
     shadow: volumetrics::ShadowMap,
     fog: volumetrics::FroxelFog,
     kit: PostKit,
@@ -739,9 +745,11 @@ impl GhostForge {
                 mapped_at_creation: false,
             })
         };
+        let geometry = gbuffer::GeometryPasses::new(device, &lit_layout);
         Self {
             targets: gbuffer::FrameTargets::new(device, width, height),
-            geometry: gbuffer::GeometryPasses::new(device, &lit_layout),
+            splat_pass: splat_4d::SplatPass::new(device, &lit_layout, geometry.shadow_frame_layout()),
+            geometry,
             swarm_pass: swarm::SwarmPass::new(device, &lit_layout),
             shadow: volumetrics::ShadowMap::new(device),
             fog: volumetrics::FroxelFog::new(device, &lit_layout, &kit),
@@ -792,7 +800,8 @@ impl GhostForge {
         uniforms.misc[2] = self.frame_index as f32;
         queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&uniforms));
         self.moving = uniforms.view_proj != uniforms.prev_view_proj
-            || scene.meshes.iter().any(|draw| draw.model != draw.prev_model);
+            || scene.meshes.iter().any(|draw| draw.model != draw.prev_model)
+            || !scene.splats.is_empty();
         let packed = pack_lights(&scene.lights);
         if !packed.is_empty() {
             queue.write_buffer(&self.lights, 0, bytemuck::cast_slice(&packed));
@@ -823,22 +832,30 @@ impl GhostForge {
             .collect();
         let particles = scene.particles.map(|(buffer, count)| (self.geometry.particle_bind_group(device, buffer), count));
         let swarm = scene.swarm.map(|swarm| (swarm, self.geometry.particle_bind_group(device, &swarm.visible)));
-        PreparedFrame { lit_group, draws, shadow_groups, particles, swarm }
+        let splats = scene.splats.iter().map(|draw| self.splat_pass.prepare(device, queue, draw, &scene.camera, &packed)).collect();
+        PreparedFrame { lit_group, draws, shadow_groups, particles, swarm, splats }
     }
 
     /// Shadow maps, then every surface lit into the shared G-buffer.
+    /// Splats deform first, so the shadow maps and the relight see this
+    /// frame's pose; they draw after the opaque meshes and before the
+    /// additive particles.
     pub(crate) fn encode_surfaces(&self, encoder: &mut wgpu::CommandEncoder, frame: &PreparedFrame) {
+        self.splat_pass.encode_deform(encoder, &frame.lit_group, &frame.splats);
         for (layer, group) in &frame.shadow_groups {
             self.geometry.encode_shadows(encoder, &self.shadow.layers[*layer], group, &frame.draws);
+            self.splat_pass.encode_shadow(encoder, *layer, &self.shadow.layers[*layer], group, &frame.splats);
         }
         if let Some((swarm, _)) = &frame.swarm {
             self.swarm_pass.encode(encoder, &frame.lit_group, swarm);
         }
-        self.geometry.encode_geometry(
-            encoder,
-            &self.targets,
+        self.splat_pass.encode_shade_sort(encoder, &frame.lit_group, &frame.splats);
+        let mut pass = self.targets.begin_pass(encoder, true);
+        self.geometry.draw_meshes(&mut pass, &frame.lit_group, &frame.draws);
+        self.splat_pass.draw(&mut pass, &frame.lit_group, &frame.splats);
+        self.geometry.draw_particles(
+            &mut pass,
             &frame.lit_group,
-            &frame.draws,
             frame.particles.as_ref().map(|(group, count)| (group, *count)),
             frame.swarm.as_ref().map(|(swarm, group)| (group, &swarm.args)),
         );
@@ -864,6 +881,7 @@ pub(crate) struct PreparedFrame<'s> {
     shadow_groups: Vec<(usize, wgpu::BindGroup)>,
     particles: Option<(wgpu::BindGroup, u32)>,
     swarm: Option<(&'s swarm::Swarm, wgpu::BindGroup)>,
+    splats: Vec<splat_4d::PreparedSplat<'s>>,
 }
 
 /// A headless device on the platform's own backend (Metal, D3D12, Vulkan),

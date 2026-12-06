@@ -44,9 +44,11 @@ impl Matter {
     ) {
         self.sdf.write_lights(queue, lights);
         let draws: Vec<_> = solvers.iter().filter(|s| s.active > 0).map(|s| self.mpm.prepare(device, s)).collect();
+        forge.splat_pass.encode_deform(encoder, &frame.lit_group, &frame.splats);
         for (layer, group) in &frame.shadow_groups {
             let view = &forge.shadow.layers[*layer];
             forge.geometry.encode_shadows(encoder, view, group, &frame.draws);
+            forge.splat_pass.encode_shadow(encoder, *layer, view, group, &frame.splats);
             let slot = crate::pass_timing::slot("matter-shadow");
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Forge Matter Shadow"),
@@ -70,10 +72,12 @@ impl Matter {
         if let Some((swarm, _)) = &frame.swarm {
             forge.swarm_pass.encode(encoder, &frame.lit_group, swarm);
         }
+        forge.splat_pass.encode_shade_sort(encoder, &frame.lit_group, &frame.splats);
         let targets = &forge.targets;
         {
             let mut pass = targets.begin_pass_timed(encoder, true, "matter-opaque (meshes + SDF)");
             forge.geometry.draw_meshes(&mut pass, &frame.lit_group, &frame.draws);
+            forge.splat_pass.draw(&mut pass, &frame.lit_group, &frame.splats);
             for volume in volumes.iter().filter(|v| !v.is_glass()) {
                 self.sdf.draw_opaque(&mut pass, &frame.lit_group, volume);
             }

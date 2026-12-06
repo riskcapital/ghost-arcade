@@ -144,7 +144,10 @@ export function discoverKeyframeableParams(layer: Layer): KeyframeableParam[] {
 
   if (layer.type === 'splat' && layer.splatContent) {
     const content = layer.splatContent as unknown as Record<string, unknown>;
+    // Forge's controls are offered while the layer is in Forge mode.
+    const forge = content.forgeMode === true;
     for (const def of SPLAT_AUTOMATABLE_PARAMS) {
+      if (def.group === 'Forge' && !forge) continue;
       const value = content[def.key];
       params.push({
         key: `splat:${def.key}`,
@@ -153,7 +156,7 @@ export function discoverKeyframeableParams(layer: Layer): KeyframeableParam[] {
         min: def.min,
         max: def.max,
         step: def.step,
-        defaultValue: typeof value === 'number' ? value : def.min,
+        defaultValue: typeof value === 'number' ? value : def.fallback ?? def.min,
         group: `Splat · ${def.group}`,
       });
     }

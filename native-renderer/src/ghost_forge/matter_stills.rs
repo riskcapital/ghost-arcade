@@ -333,6 +333,7 @@ fn forge_matter_stills_and_budget() {
                 meshes: meshes(),
                 particles: None,
                 swarm: None,
+                splats: Vec::new(),
                 time: t,
             };
             {

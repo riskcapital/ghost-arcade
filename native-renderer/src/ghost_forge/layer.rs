@@ -16,7 +16,9 @@
 //!   that hides what is behind them and shadows the beams.
 //! - `particles`: a GPU swarm (`swarm.rs`, up to 4M), lit by every beam,
 //!   depth-tested, drawn indirect.
-//! - `splat`: kept in the description; no Forge splat pass yet.
+//! - `splat`: a Gaussian splat cloud (`splat_4d.rs`) registered by id with
+//!   `ForgeLayer::set_splats` or read from `path` (a splat or point-cloud
+//!   PLY): relit by the beams, shadowing, and shattered by `impulse`.
 //! - `matter`: a glass or liquid preset (`matter_layer.rs`): a sculpted
 //!   SDF volume and, for the liquids, an MLS-MPM pour onto it.
 //!
@@ -26,12 +28,14 @@
 //! Every field has a default, so `{}` is a lit, hazy studio.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use serde_json::Value;
 
 use super::camera::{mul, rotation_x, rotation_y, scale, translation, Camera, Mat4, Vec3};
 use super::depth::{DepthLens, DepthSilhouette};
 use super::gbuffer::{GpuMesh, Material, MeshDraw, Vertex, VERTEX_BYTES};
+use super::splat_4d::{GaussianCloud, Kick, SplatCloud, SplatDraw, SplatLoad, SplatLook};
 use super::swarm::{dust, Swarm};
 use super::ibl::Environment;
 use super::matter_layer::{dusk_hdri, MatterDesc, MatterLayer};
@@ -79,6 +83,11 @@ pub(crate) enum Producer {
     Particles { count: u32, center: Vec3, extent: Vec3, size: f32, color: Vec3, flow: f32 },
     /// Glass and liquid (`matter_layer.rs`); one per layer.
     Matter(MatterDesc),
+    /// A Gaussian splat cloud. `impulse` (0..1) is the beat: each rise
+    /// shatters the cloud from `origin` (cloud units) and it springs back
+    /// within `look.bar` seconds. `impulse_age` pins the time since the
+    /// kick (scrubbing, stills) instead of watching for rises.
+    Splat { id: String, path: String, max: u32, transform: Transform, look: SplatLook, impulse: f32, impulse_age: Option<f32>, origin: Vec3 },
     /// Known producer kinds that have no Forge geometry yet.
     Pending { kind: String, source_id: String },
 }
@@ -154,8 +163,36 @@ impl Producer {
                 flow: f(v, "flow", 0.0, 10.0, 0.08),
             },
             "matter" => Producer::Matter(MatterDesc::parse(v)),
-            kind @ "splat" => {
-                Producer::Pending { kind: kind.to_string(), source_id: s(v, "sourceId", "").to_string() }
+            "splat" => {
+                let d = SplatLook::default();
+                let id = match s(v, "id", "") {
+                    "" => s(v, "sourceId", ""),
+                    id => id,
+                };
+                Producer::Splat {
+                    id: id.to_string(),
+                    path: s(v, "path", "").to_string(),
+                    max: f(v, "maxSplats", 1000.0, super::splat_4d::SPLAT_MAX as f32, 2_000_000.0) as u32,
+                    transform,
+                    look: SplatLook {
+                        relight: f(v, "relight", 0.0, 1.0, d.relight),
+                        roughness: f(v, "roughness", 0.04, 1.0, d.roughness),
+                        specular: f(v, "specular", 0.0, 4.0, d.specular),
+                        baked_gain: f(v, "bakedGain", 0.0, 64.0, d.baked_gain),
+                        subsurface: f(v, "subsurface", 0.0, 4.0, d.subsurface),
+                        curl: f(v, "curl", 0.0, 0.5, d.curl),
+                        curl_scale: f(v, "curlScale", 0.05, 40.0, d.curl_scale),
+                        shard: f(v, "shardSize", 0.005, 1.0, d.shard),
+                        bar: f(v, "bar", 0.1, 16.0, d.bar),
+                        // Not `spin`: that is the transform's turntable (rad/s).
+                        spin: f(v, "shardSpin", 0.0, 12.0, d.spin),
+                        core_alpha: f(v, "coreAlpha", 0.05, 0.99, d.core_alpha),
+                        flow: f(v, "flow", 0.0, 10.0, d.flow),
+                    },
+                    impulse: f(v, "impulse", 0.0, 4.0, 0.0),
+                    impulse_age: v.get("impulseAge").and_then(Value::as_f64).map(|a| a as f32).filter(|a| a.is_finite()),
+                    origin: v3(v, "origin", [0.0, 0.0, 0.0]),
+                }
             }
             _ => return None,
         })
@@ -375,6 +412,12 @@ pub(crate) struct ForgeLayer {
     depths: HashMap<String, DepthSilhouette>,
     swarm: Option<(Swarm, Producer)>,
     matter: Option<MatterLayer>,
+    splat_clouds: HashMap<String, SplatCloud>,
+    splat_loads: HashMap<String, Arc<SplatLoad>>,
+    /// Per splat id: last impulse seen, the running kick, last model, last time.
+    splat_state: HashMap<String, SplatState>,
+    /// The last splat file that failed to read.
+    pub(crate) splat_error: Option<String>,
     ambient: Ambient,
     environment: Option<[f32; 4]>,
     /// Stages a frame runs: 1 surfaces, 2 + fog, 3 + optics (timing).
@@ -427,6 +470,10 @@ impl ForgeLayer {
             swarm: None,
             matter: None,
             environment: None,
+            splat_clouds: HashMap::new(),
+            splat_loads: HashMap::new(),
+            splat_state: HashMap::new(),
+            splat_error: None,
             stages: 3,
             ambient: Ambient { sky: [0.004, 0.0045, 0.006], ground: [0.002, 0.0018, 0.0016], strips: 0.18 },
             prev: None,
@@ -438,6 +485,17 @@ impl ForgeLayer {
     /// `mesh` producers with this id.
     pub(crate) fn set_mesh(&mut self, device: &wgpu::Device, id: &str, vertices: &[Vertex], indices: &[u32]) {
         self.meshes.insert(id.to_string(), GpuMesh::new(device, vertices, indices));
+    }
+
+    /// A Gaussian cloud for `splat` producers with this id.
+    pub(crate) fn set_splats(&mut self, device: &wgpu::Device, id: &str, cloud: &GaussianCloud) {
+        self.splat_clouds.insert(id.to_string(), SplatCloud::new(device, cloud));
+        self.splat_state.remove(id);
+    }
+
+    /// A registered cloud (to give it a velocity grid).
+    pub(crate) fn splat_cloud_mut(&mut self, id: &str) -> Option<&mut SplatCloud> {
+        self.splat_clouds.get_mut(id)
     }
 
     /// The current pose of a model the app loaded (`model` producers with
@@ -599,6 +657,47 @@ impl ForgeLayer {
             models.push(model);
             meshes.push(MeshDraw { mesh, model, prev_model, material, casts_shadow });
         }
+        // Splat files read on a worker; registered clouds draw.
+        for producer in &desc.producers {
+            if let Producer::Splat { id, path, max, .. } = producer
+                && !path.is_empty()
+            {
+                let key = if id.is_empty() { path.clone() } else { id.clone() };
+                let load = self.splat_loads.entry(key.clone()).or_insert_with(|| SplatLoad::start(path.clone(), *max as usize));
+                if load.path != *path {
+                    *load = SplatLoad::start(path.clone(), *max as usize);
+                    self.splat_clouds.remove(&key);
+                }
+                if !self.splat_clouds.contains_key(&key) {
+                    match load.ready() {
+                        Ok(Some(cloud)) => {
+                            self.splat_clouds.insert(key.clone(), SplatCloud::new(device, &cloud));
+                        }
+                        Ok(None) => {}
+                        Err(err) => self.splat_error = Some(err),
+                    }
+                }
+            }
+        }
+        let mut splats = Vec::new();
+        for producer in &desc.producers {
+            let Producer::Splat { id, path, transform, look, impulse, impulse_age, origin, .. } = producer else { continue };
+            let key = if id.is_empty() { path } else { id };
+            let Some(cloud) = self.splat_clouds.get(key) else { continue };
+            let model = transform.at(time);
+            let state = self.splat_state.entry(key.clone()).or_insert(SplatState { edge: ImpulseEdge::default(), kick: Kick { age: 1e3, ..Default::default() }, model, time });
+            let dt = if time > state.time { (time - state.time).min(0.1) } else { 1.0 / 60.0 };
+            state.kick.age += dt.max(0.0);
+            if let Some(age) = impulse_age {
+                state.kick = Kick { age: *age, amount: *impulse, origin: *origin };
+            } else if state.edge.kicks(*impulse) {
+                state.kick = Kick { age: 0.0, amount: *impulse, origin: *origin };
+            }
+            let prev_model = if self.prev.is_some() { state.model } else { model };
+            splats.push(SplatDraw { cloud, model, prev_model, look: *look, kick: state.kick, time, dt });
+            state.model = model;
+            state.time = time;
+        }
         let prev_camera = self.prev.as_ref().map_or(desc.camera, |(camera, _)| *camera);
         let scene = ForgeScene {
             camera: desc.camera,
@@ -610,6 +709,7 @@ impl ForgeLayer {
             meshes,
             particles: None,
             swarm: self.swarm.as_ref().map(|(swarm, _)| swarm),
+            splats,
             time,
         };
         {
@@ -630,6 +730,49 @@ impl ForgeLayer {
         }
         self.prev = Some((desc.camera, models));
     }
+}
+
+/// A rise this far above the lowest value since the drive last fell fires a kick.
+const KICK_RISE: f32 = 0.25;
+/// After a kick the drive must fall this far below its peak to re-arm.
+const KICK_REARM: f32 = 0.1;
+
+/// Edge detection on a driven `impulse` (a bass envelope, a beat pulse, a
+/// smoothed stem): one kick per rise of `KICK_RISE`, however many frames the
+/// climb takes; then held until the value falls `KICK_REARM` from its peak.
+#[derive(Clone, Copy, Debug, Default)]
+struct ImpulseEdge {
+    /// Armed: the lowest value seen. Held: the highest since the kick.
+    level: f32,
+    held: bool,
+}
+
+impl ImpulseEdge {
+    fn kicks(&mut self, impulse: f32) -> bool {
+        if self.held {
+            if impulse < self.level - KICK_REARM {
+                *self = Self { level: impulse, held: false };
+            } else {
+                self.level = self.level.max(impulse);
+            }
+            return false;
+        }
+        if impulse - self.level > KICK_RISE {
+            *self = Self { level: impulse, held: true };
+            return true;
+        }
+        self.level = self.level.min(impulse);
+        false
+    }
+}
+
+/// A splat producer's beat and motion state between frames.
+#[derive(Clone, Copy, Debug)]
+struct SplatState {
+    edge: ImpulseEdge,
+    kick: Kick,
+    model: Mat4,
+    time: f32,
 }
 
 /// `nativeGraphBufferSafeId` (nativeRendererSync.ts): each run of other
@@ -700,6 +843,12 @@ impl crate::App {
             }
         }
         layer.render(&renderer.device, &renderer.queue, &mut encoder, &desc, time, &view);
+        if let Some(err) = layer.splat_error.take() {
+            let message = format!("forge layer `{}`: {err}", graph_layer.layer_id);
+            if self.last_shader_error.as_deref() != Some(message.as_str()) {
+                self.last_shader_error = Some(message);
+            }
+        }
         if let Some((set, index)) = &span {
             layer.timing_stamp(&renderer.device, &mut encoder, set, None, Some(index + 1));
         }
@@ -719,6 +868,23 @@ impl crate::App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_driven_impulse_kicks_once_per_rise_however_slow() {
+        let mut edge = ImpulseEdge::default();
+        // A smoothed bass climbing 0.04 a frame still fires, once.
+        let kicks: Vec<bool> = (0..20).map(|k| edge.kicks(k as f32 * 0.04)).collect();
+        assert_eq!(kicks.iter().filter(|k| **k).count(), 1);
+        // Holding high, or wobbling a little, does not re-fire.
+        assert!(!(0..10).any(|k| edge.kicks(0.75 + 0.05 * (k as f32).sin())));
+        // It falls, then rises again: a second kick.
+        assert!(!edge.kicks(0.1));
+        assert!(edge.kicks(0.9));
+        // A beat pulse 0 → 1 → 0 → 1 fires on every rise.
+        let mut edge = ImpulseEdge::default();
+        let pulses: Vec<bool> = [0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0].iter().map(|v| edge.kicks(*v)).collect();
+        assert_eq!(pulses, [false, true, false, true, false, false, true]);
+    }
 
     #[test]
     fn model_buffer_ids_match_the_app() {
@@ -753,7 +919,8 @@ mod tests {
         assert!(!desc.lights[0].casts_shadow);
         assert_eq!(desc.fog.density, 1.0);
         assert_eq!(desc.producers.len(), 3);
-        assert_eq!(desc.pending().collect::<Vec<_>>(), vec![("splat", "room-scan")]);
+        assert_eq!(desc.pending().count(), 0);
+        assert!(matches!(&desc.producers[2], Producer::Splat { id, impulse_age: None, .. } if id == "room-scan"));
         assert!(matches!(desc.producers[0], Producer::Primitive { shape: Shape::Sphere, transform: Transform { position: [1.0, 2.0, 3.0], .. }, .. }));
     }
 

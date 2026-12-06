@@ -1,0 +1,1605 @@
+//! Relightable, deformable Gaussian splats in the shared Forge frame.
+//!
+//! A cloud of anisotropic Gaussians (mean, rotation, scale, opacity and
+//! spherical harmonics to band 2) draws into the same G-buffer as meshes
+//! and particles, in four GPU stages a frame:
+//!
+//! 1. **deform** (compute): each Gaussian's mean, rotation and scale move
+//!    through a divergence-free curl field and a beat *impulse*: the cloud
+//!    breaks into noise-warped shards that fly out, tumble, and spring back
+//!    elastically (a damped oscillator tuned to settle within one bar), with
+//!    a few loose grains trailing as dust. A per-Gaussian drift integrates
+//!    an external velocity grid (the MLS-MPM field later; empty now).
+//! 2. **shadows**: each Gaussian's core, as a surfel disc in its own plane,
+//!    into every shadowed light's map, so the cloud shadows the stage and
+//!    itself.
+//! 3. **relight + project** (compute): the DC band becomes an albedo, the
+//!    view-dependent bands 1-2 stay as a residual sheen, and the albedo is
+//!    lit again by every Forge spot (through its shadow map and gobo), the
+//!    environment's irradiance and a GGX lobe, about a normal taken from the
+//!    Gaussian's shortest covariance axis. Then the 3D covariance projects
+//!    to a screen ellipse (opacity-aware extent) and a 16-bit log-depth key.
+//! 4. **sort + draw**: a counting sort (histogram, one-workgroup scan,
+//!    scatter) orders the visible splats back to front. Their opaque cores
+//!    write `depth` (a few sigma behind the surface), `norm_rough` and
+//!    `velocity`, so particles, fog and the optics see them as surfaces;
+//!    then the splats blend into `hdr_color` (premultiplied "over") tested
+//!    against that depth, so hidden layers cost nothing.
+//!
+//! Assets: a 3D Gaussian splatting PLY (`scale_*` log, `rot_*` wxyz,
+//! `opacity` logit, `f_dc_*`, `f_rest_*`), or a plain coloured point cloud
+//! (a LiDAR or photogrammetry scan), whose points become oriented surfels
+//! from their neighbours' covariance.
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use super::camera::{inverse, transform_point, Camera, Mat4};
+use super::gbuffer::{DEPTH_FORMAT, HDR_FORMAT, NORMAL_FORMAT, VELOCITY_FORMAT};
+use super::{uniform_layout_entry, GpuLight, FRAME_PRELUDE, LIGHT_FNS};
+
+/// Most Gaussians one cloud takes.
+pub(crate) const SPLAT_MAX: usize = 4_000_000;
+const SORT_BUCKETS: u64 = 65_536;
+const SH_C0: f32 = 0.282_094_8;
+
+/// One Gaussian as the GPU reads it (160 bytes): object-space mean and
+/// linear opacity, rotation quaternion (x, y, z, w), linear scale (and a
+/// per-Gaussian seed), SH coefficients 0..8 as rgb triples (27 floats).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct GpuGaussian {
+    pub(crate) home: [f32; 4],
+    pub(crate) rot: [f32; 4],
+    pub(crate) scale: [f32; 4],
+    pub(crate) sh: [[f32; 4]; 7],
+}
+
+impl GpuGaussian {
+    fn set_sh(&mut self, coefficient: usize, channel: usize, value: f32) {
+        let k = coefficient * 3 + channel;
+        self.sh[k / 4][k % 4] = value;
+    }
+
+    fn sh(&self, coefficient: usize, channel: usize) -> f32 {
+        let k = coefficient * 3 + channel;
+        self.sh[k / 4][k % 4]
+    }
+}
+
+const LIVE_BYTES: u64 = 64;
+const PROJECTED_BYTES: u64 = 96;
+
+/// A loaded cloud, normalised like the cloud instruments' scans: centred on
+/// its median, 96% of it within 0.5 (so a producer's `scale` is its size).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct GaussianCloud {
+    pub(crate) gaussians: Vec<GpuGaussian>,
+    /// Points in the file (diagnostics).
+    pub(crate) source_count: u64,
+    /// Whether it came with its own covariances and SH (a splat file).
+    pub(crate) native: bool,
+}
+
+fn sigmoid(x: f32) -> f32 {
+    1.0 / (1.0 + (-x).exp())
+}
+
+fn hash_seed(i: usize) -> f32 {
+    let mut x = (i as u32).wrapping_mul(0x9E37_79B9) ^ 0x85EB_CA6B;
+    x ^= x >> 16;
+    x = x.wrapping_mul(0x7FEB_352D);
+    x ^= x >> 15;
+    (x >> 8) as f32 / (1u32 << 24) as f32
+}
+
+impl GaussianCloud {
+    /// Read a splat or point-cloud PLY, at most `max` Gaussians evenly over
+    /// the file.
+    pub(crate) fn read_ply(path: &Path, max: usize) -> Result<Self, String> {
+        let file = std::fs::File::open(path).map_err(|err| format!("{}: {err}", path.display()))?;
+        Self::from_reader(file, max)
+    }
+
+    /// A `.ply` or `.splat` file, by extension.
+    pub(crate) fn read(path: &Path, max: usize) -> Result<Self, String> {
+        let splat = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("splat"));
+        if splat {
+            let bytes = std::fs::read(path).map_err(|err| format!("{}: {err}", path.display()))?;
+            Self::from_splat_bytes(&bytes, max)
+        } else {
+            Self::read_ply(path, max)
+        }
+    }
+
+    /// The compact `.splat` layout: 32 bytes a Gaussian — position f32×3,
+    /// linear scale f32×3, RGBA u8 (A = opacity), rotation u8×4 (w x y z,
+    /// stored as q·128+128). Long files keep an even subset.
+    pub(crate) fn from_splat_bytes(bytes: &[u8], max: usize) -> Result<Self, String> {
+        const STRIDE: usize = 32;
+        let total = bytes.len() / STRIDE;
+        if total == 0 {
+            return Err(".splat file had no Gaussians".to_string());
+        }
+        let keep = total.min(max.clamp(1, SPLAT_MAX));
+        let f = |b: &[u8], at: usize| f32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
+        let mut gaussians = Vec::with_capacity(keep);
+        for k in 0..keep {
+            let i = (k as u64 * total as u64 / keep as u64) as usize;
+            let r = &bytes[i * STRIDE..(i + 1) * STRIDE];
+            let p = [f(r, 0), f(r, 4), f(r, 8)];
+            let s = [f(r, 12), f(r, 16), f(r, 20)];
+            if !p.iter().chain(&s).all(|v| v.is_finite()) {
+                continue;
+            }
+            let q = [r[29], r[30], r[31], r[28]].map(|v| (v as f32 - 128.0) / 128.0);
+            let len = q.iter().map(|v| v * v).sum::<f32>().sqrt();
+            if len <= 1e-6 {
+                continue;
+            }
+            let mut g = GpuGaussian {
+                home: [p[0], p[1], p[2], r[27] as f32 / 255.0],
+                rot: q.map(|v| v / len),
+                scale: [s[0].abs(), s[1].abs(), s[2].abs(), hash_seed(i)],
+                ..Default::default()
+            };
+            for c in 0..3 {
+                g.set_sh(0, c, (r[24 + c] as f32 / 255.0 - 0.5) / SH_C0);
+            }
+            gaussians.push(g);
+        }
+        if gaussians.is_empty() {
+            return Err(".splat file had no usable Gaussians".to_string());
+        }
+        let mut cloud = Self { gaussians, source_count: total as u64, native: true };
+        cloud.normalise();
+        Ok(cloud)
+    }
+
+    pub(crate) fn from_reader(reader: impl std::io::Read, max: usize) -> Result<Self, String> {
+        use crate::audio_visuals::ply_reader::read_vertex_table;
+        let mut names: Vec<String> = [
+            "x", "y", "z", "scale_0", "scale_1", "scale_2", "rot_0", "rot_1", "rot_2", "rot_3", "opacity", "f_dc_0", "f_dc_1",
+            "f_dc_2", "red", "green", "blue",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        // Up to band 3 in the file (45 rest values); bands 1-2 are kept.
+        names.extend((0..45).map(|k| format!("f_rest_{k}")));
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let table = read_vertex_table(reader, &refs, max.clamp(1, SPLAT_MAX))?;
+        let has = |k: usize| table.column[k].is_some();
+        let native = (3..=10).all(has);
+        let rest = (17..17 + 45).filter(|&k| has(k)).count();
+        let per_channel = rest / 3;
+        let mut positions = Vec::with_capacity(table.rows);
+        let mut gaussians = Vec::with_capacity(table.rows);
+        for (i, row) in table.values.chunks(table.columns.max(1)).enumerate() {
+            let at = |k: usize| table.column[k].map_or(f32::NAN, |c| row[c]);
+            let p = [at(0), at(1), at(2)];
+            if !p.iter().all(|v| v.is_finite()) {
+                continue;
+            }
+            let mut g = GpuGaussian { home: [p[0], p[1], p[2], 1.0], ..Default::default() };
+            if native {
+                let q = [at(7), at(8), at(9), at(6)];
+                let len = q.iter().map(|v| v * v).sum::<f32>().sqrt();
+                if !(len.is_finite() && len > 1e-8) {
+                    continue;
+                }
+                g.rot = q.map(|v| v / len);
+                let s = [at(3).exp(), at(4).exp(), at(5).exp()];
+                if !s.iter().all(|v| v.is_finite()) {
+                    continue;
+                }
+                g.scale = [s[0], s[1], s[2], hash_seed(i)];
+                g.home[3] = sigmoid(at(10));
+            } else {
+                g.rot = [0.0, 0.0, 0.0, 1.0];
+                g.scale[3] = hash_seed(i);
+            }
+            if has(11) {
+                for c in 0..3 {
+                    g.set_sh(0, c, at(11 + c));
+                }
+                for k in 0..per_channel.min(8) {
+                    for c in 0..3 {
+                        let v = at(17 + c * per_channel + k);
+                        g.set_sh(k + 1, c, if v.is_finite() { v } else { 0.0 });
+                    }
+                }
+            } else {
+                let unit = if [14, 15, 16].iter().any(|&k| has(k) && at(k) > 1.0) { 1.0 / 255.0 } else { 1.0 };
+                for c in 0..3 {
+                    let v = if has(14 + c) { at(14 + c) * unit } else { 0.8 };
+                    g.set_sh(0, c, (v - 0.5) / SH_C0);
+                }
+            }
+            positions.push(p);
+            gaussians.push(g);
+        }
+        if gaussians.is_empty() {
+            return Err("PLY had no usable Gaussians".to_string());
+        }
+        let mut cloud = Self { gaussians, source_count: table.source_count, native };
+        if !native {
+            cloud.estimate_surfels(&positions);
+        }
+        cloud.normalise();
+        Ok(cloud)
+    }
+
+    /// Centre on the median, 96% within 0.5: positions and scales together.
+    fn normalise(&mut self) {
+        let points: Vec<[f32; 3]> = self.gaussians.iter().map(|g| [g.home[0], g.home[1], g.home[2]]).collect();
+        let (center, scale) = crate::audio_visuals::ply_reader::normalisation(&points);
+        for g in &mut self.gaussians {
+            for (k, c) in center.iter().enumerate() {
+                g.home[k] = (g.home[k] - c) * scale;
+                g.scale[k] *= scale;
+            }
+        }
+    }
+
+    /// Points to surfels: each point's neighbours (a hash grid) give a
+    /// covariance; its two long axes span the disc, the shortest is the
+    /// normal. Sized to the local spacing so the surface closes.
+    fn estimate_surfels(&mut self, points: &[[f32; 3]]) {
+        let n = points.len();
+        let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+        for p in points {
+            for k in 0..3 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+        // A cell holding ~8 points of an even surface sampling.
+        let extent: f32 = (0..3).map(|k| (hi[k] - lo[k]).max(1e-6)).fold(0.0, f32::max);
+        let area_guess = (0..3).map(|k| (hi[k] - lo[k]).max(extent * 0.05)).collect::<Vec<_>>();
+        let area = 2.0 * (area_guess[0] * area_guess[1] + area_guess[1] * area_guess[2] + area_guess[0] * area_guess[2]);
+        let spacing = (area / n as f32).sqrt();
+        let cell = (spacing * 2.8).max(extent * 1e-5);
+        let key = |p: &[f32; 3]| -> (i32, i32, i32) {
+            (((p[0] - lo[0]) / cell) as i32, ((p[1] - lo[1]) / cell) as i32, ((p[2] - lo[2]) / cell) as i32)
+        };
+        let mut grid: HashMap<(i32, i32, i32), Vec<u32>> = HashMap::with_capacity(n / 4);
+        for (i, p) in points.iter().enumerate() {
+            grid.entry(key(p)).or_default().push(i as u32);
+        }
+        let mut near: Vec<(f32, u32)> = Vec::with_capacity(64);
+        for (i, p) in points.iter().enumerate() {
+            near.clear();
+            let (cx, cy, cz) = key(p);
+            for dz in -1..=1 {
+                for dy in -1..=1 {
+                    for dx in -1..=1 {
+                        if let Some(list) = grid.get(&(cx + dx, cy + dy, cz + dz)) {
+                            for &j in list {
+                                let q = points[j as usize];
+                                let d2 = (q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2) + (q[2] - p[2]).powi(2);
+                                near.push((d2, j));
+                            }
+                        }
+                    }
+                }
+            }
+            let k = near.len().min(16);
+            if k > 1 {
+                near.select_nth_unstable_by(k - 1, |a, b| a.0.total_cmp(&b.0));
+            }
+            let neighbours = &near[..k];
+            let local = if k >= 7 {
+                let mut d: Vec<f32> = neighbours.iter().map(|v| v.0).collect();
+                d.select_nth_unstable_by(6, f32::total_cmp);
+                d[6].sqrt()
+            } else {
+                spacing
+            };
+            let mut mean = [0.0f32; 3];
+            for (_, j) in neighbours {
+                for (a, m) in mean.iter_mut().enumerate() {
+                    *m += points[*j as usize][a];
+                }
+            }
+            let inv = 1.0 / k.max(1) as f32;
+            mean.iter_mut().for_each(|m| *m *= inv);
+            let mut cov = [[0.0f32; 3]; 3];
+            for (_, j) in neighbours {
+                let q = points[*j as usize];
+                let d = [q[0] - mean[0], q[1] - mean[1], q[2] - mean[2]];
+                for (a, row) in cov.iter_mut().enumerate() {
+                    for (b, value) in row.iter_mut().enumerate() {
+                        *value += d[a] * d[b] * inv;
+                    }
+                }
+            }
+            let (values, vectors) = symmetric_eigen(cov);
+            // Sort axes long to short.
+            let mut order = [0usize, 1, 2];
+            order.sort_by(|&a, &b| values[b].total_cmp(&values[a]));
+            let axes = order.map(|a| [vectors[0][a], vectors[1][a], vectors[2][a]]);
+            let mut m = [axes[0], axes[1], cross3(axes[0], axes[1])];
+            if k < 4 {
+                m = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+            }
+            let ratio = (values[order[0]].max(1e-12) / values[order[1]].max(1e-12)).sqrt().clamp(1.0, 1.8);
+            let tangent = local.clamp(spacing * 0.4, spacing * 3.0) * 0.47;
+            let g = &mut self.gaussians[i];
+            g.scale[0] = tangent * ratio.sqrt();
+            g.scale[1] = tangent / ratio.sqrt();
+            g.scale[2] = tangent * 0.12;
+            g.rot = quat_from_columns(m);
+            g.home[3] = 0.97;
+        }
+    }
+
+    /// A procedural cloud for tests: a shell of surfels on a sphere.
+    #[cfg(test)]
+    pub(crate) fn test_sphere(count: usize) -> Self {
+        let mut points = Vec::with_capacity(count);
+        let golden = std::f32::consts::PI * (3.0 - 5f32.sqrt());
+        for i in 0..count {
+            let y = 1.0 - 2.0 * (i as f32 + 0.5) / count as f32;
+            let r = (1.0 - y * y).sqrt();
+            let a = golden * i as f32;
+            points.push([r * a.cos() * 0.5, y * 0.5, r * a.sin() * 0.5]);
+        }
+        let mut cloud = Self {
+            gaussians: points
+                .iter()
+                .enumerate()
+                .map(|(i, p)| {
+                    let mut g = GpuGaussian { home: [p[0], p[1], p[2], 1.0], rot: [0.0, 0.0, 0.0, 1.0], ..Default::default() };
+                    g.scale[3] = hash_seed(i);
+                    for c in 0..3 {
+                        g.set_sh(0, c, (0.75 - 0.5) / SH_C0);
+                    }
+                    g
+                })
+                .collect(),
+            source_count: count as u64,
+            native: false,
+        };
+        cloud.estimate_surfels(&points);
+        cloud
+    }
+
+    /// Each Gaussian split into `k` smaller ones across its own plane (a
+    /// denser cloud of the same surface: the 500k gate from a 170k scan).
+    #[cfg(test)]
+    pub(crate) fn densify(&self, k: usize) -> Self {
+        let mut out = Vec::with_capacity(self.gaussians.len() * k);
+        for (i, g) in self.gaussians.iter().enumerate() {
+            let q = g.rot;
+            let col = |c: usize| -> [f32; 3] {
+                let (x, y, z, w) = (q[0], q[1], q[2], q[3]);
+                match c {
+                    0 => [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y + w * z), 2.0 * (x * z - w * y)],
+                    _ => [2.0 * (x * y - w * z), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z + w * x)],
+                }
+            };
+            let (a, b) = (col(0), col(1));
+            for j in 0..k {
+                let angle = (j as f32 + hash_seed(i)) * std::f32::consts::TAU / k as f32;
+                let (u, v) = (angle.cos() * g.scale[0] * 0.6, angle.sin() * g.scale[1] * 0.6);
+                let mut d = *g;
+                for c in 0..3 {
+                    d.home[c] += a[c] * u + b[c] * v;
+                }
+                let shrink = 1.0 / (k as f32).sqrt() * 1.3;
+                d.scale[0] *= shrink;
+                d.scale[1] *= shrink;
+                d.scale[3] = hash_seed(i * k + j + 7);
+                out.push(d);
+            }
+        }
+        Self { gaussians: out, source_count: self.source_count, native: self.native }
+    }
+
+    /// The colour a viewer sees head-on, sRGB-ish 0..1 (tests).
+    #[cfg(test)]
+    pub(crate) fn dc_color(&self, i: usize) -> [f32; 3] {
+        std::array::from_fn(|c| 0.5 + SH_C0 * self.gaussians[i].sh(0, c))
+    }
+}
+
+fn cross3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+/// Eigenvalues and eigenvectors (columns) of a symmetric 3x3 (Jacobi).
+fn symmetric_eigen(mut a: [[f32; 3]; 3]) -> ([f32; 3], [[f32; 3]; 3]) {
+    let mut v = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    for _ in 0..12 {
+        let off = a[0][1].abs() + a[0][2].abs() + a[1][2].abs();
+        if off < 1e-20 {
+            break;
+        }
+        for (p, q) in [(0, 1), (0, 2), (1, 2)] {
+            if a[p][q].abs() < 1e-30 {
+                continue;
+            }
+            let theta = (a[q][q] - a[p][p]) / (2.0 * a[p][q]);
+            let t = theta.signum() / (theta.abs() + (theta * theta + 1.0).sqrt());
+            let t = if theta == 0.0 { 1.0 } else { t };
+            let c = 1.0 / (t * t + 1.0).sqrt();
+            let s = t * c;
+            for row in &mut a {
+                let (akp, akq) = (row[p], row[q]);
+                row[p] = c * akp - s * akq;
+                row[q] = s * akp + c * akq;
+            }
+            #[allow(clippy::needless_range_loop)] // rows p and q are rotated together
+            for k in 0..3 {
+                let (apk, aqk) = (a[p][k], a[q][k]);
+                a[p][k] = c * apk - s * aqk;
+                a[q][k] = s * apk + c * aqk;
+            }
+            for row in &mut v {
+                let (vkp, vkq) = (row[p], row[q]);
+                row[p] = c * vkp - s * vkq;
+                row[q] = s * vkp + c * vkq;
+            }
+        }
+    }
+    ([a[0][0], a[1][1], a[2][2]], v)
+}
+
+/// Quaternion (x, y, z, w) of the rotation whose columns are `m`.
+fn quat_from_columns(m: [[f32; 3]; 3]) -> [f32; 4] {
+    // r[row][col] = m[col][row]
+    let r = |row: usize, col: usize| m[col][row];
+    let trace = r(0, 0) + r(1, 1) + r(2, 2);
+    let q = if trace > 0.0 {
+        let s = (trace + 1.0).sqrt() * 2.0;
+        [(r(2, 1) - r(1, 2)) / s, (r(0, 2) - r(2, 0)) / s, (r(1, 0) - r(0, 1)) / s, 0.25 * s]
+    } else if r(0, 0) > r(1, 1) && r(0, 0) > r(2, 2) {
+        let s = (1.0 + r(0, 0) - r(1, 1) - r(2, 2)).max(1e-12).sqrt() * 2.0;
+        [0.25 * s, (r(0, 1) + r(1, 0)) / s, (r(0, 2) + r(2, 0)) / s, (r(2, 1) - r(1, 2)) / s]
+    } else if r(1, 1) > r(2, 2) {
+        let s = (1.0 + r(1, 1) - r(0, 0) - r(2, 2)).max(1e-12).sqrt() * 2.0;
+        [(r(0, 1) + r(1, 0)) / s, 0.25 * s, (r(1, 2) + r(2, 1)) / s, (r(0, 2) - r(2, 0)) / s]
+    } else {
+        let s = (1.0 + r(2, 2) - r(0, 0) - r(1, 1)).max(1e-12).sqrt() * 2.0;
+        [(r(0, 2) + r(2, 0)) / s, (r(1, 2) + r(2, 1)) / s, 0.25 * s, (r(1, 0) - r(0, 1)) / s]
+    };
+    let len = q.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-12);
+    q.map(|v| v / len)
+}
+
+/// A splat file read on a worker thread; the render thread only looks.
+#[derive(Debug)]
+pub(crate) struct SplatLoad {
+    pub(crate) path: String,
+    state: Mutex<Option<Result<Arc<GaussianCloud>, String>>>,
+}
+
+impl SplatLoad {
+    pub(crate) fn start(path: String, max: usize) -> Arc<Self> {
+        let load = Arc::new(Self { path: path.clone(), state: Mutex::new(None) });
+        let worker = Arc::clone(&load);
+        let spawned = std::thread::Builder::new().name("forge-splat-ply".to_string()).spawn(move || {
+            // App paths arrive as ghost-asset:// or file:// URIs.
+            let file = crate::media_decode::local_media_path_from_uri(&path).unwrap_or_else(|| path.clone().into());
+            let result = GaussianCloud::read(&file, max).map(Arc::new);
+            if let Ok(mut state) = worker.state.lock() {
+                *state = Some(result);
+            }
+        });
+        if let Err(err) = spawned
+            && let Ok(mut state) = load.state.lock()
+        {
+            *state = Some(Err(err.to_string()));
+        }
+        load
+    }
+
+    /// `Ok(None)` while reading.
+    pub(crate) fn ready(&self) -> Result<Option<Arc<GaussianCloud>>, String> {
+        match &*self.state.lock().map_err(|_| "splat load lock poisoned".to_string())? {
+            None => Ok(None),
+            Some(Ok(cloud)) => Ok(Some(Arc::clone(cloud))),
+            Some(Err(err)) => Err(err.clone()),
+        }
+    }
+}
+
+/// How a cloud is lit and moved this frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct SplatLook {
+    /// 0 = the capture's own (baked) light, 1 = lit only by the Forge.
+    pub(crate) relight: f32,
+    pub(crate) roughness: f32,
+    pub(crate) specular: f32,
+    /// Gain on the baked colour (linear) where `relight` < 1.
+    pub(crate) baked_gain: f32,
+    /// Light through thin parts and edges (marble, skin, leaves).
+    pub(crate) subsurface: f32,
+    /// Ambient curl drift, in cloud units (the cloud spans ~1).
+    pub(crate) curl: f32,
+    /// Curl field frequency, cycles per cloud unit.
+    pub(crate) curl_scale: f32,
+    /// Shard size, cloud units.
+    pub(crate) shard: f32,
+    /// Seconds for a shatter to spring back (one bar).
+    pub(crate) bar: f32,
+    /// Shard tumble, radians at full impulse.
+    pub(crate) spin: f32,
+    /// Opacity a splat's core needs to write depth.
+    pub(crate) core_alpha: f32,
+    /// Gain on the external velocity grid (MPM), 0 = off.
+    pub(crate) flow: f32,
+}
+
+impl Default for SplatLook {
+    fn default() -> Self {
+        Self {
+            relight: 1.0,
+            roughness: 0.45,
+            specular: 0.5,
+            baked_gain: 1.0,
+            subsurface: 0.25,
+            curl: 0.004,
+            curl_scale: 2.5,
+            shard: 0.07,
+            bar: 2.0,
+            spin: 2.4,
+            core_alpha: 0.5,
+            flow: 0.0,
+        }
+    }
+}
+
+/// The latest beat kick: seconds since it and its strength (0..1+).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Kick {
+    pub(crate) age: f32,
+    pub(crate) amount: f32,
+    /// Where the shatter starts, cloud units.
+    pub(crate) origin: [f32; 3],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct SplatUniforms {
+    model: Mat4,
+    prev_model: Mat4,
+    inv_model: Mat4,
+    time: [f32; 4],   // time, dt, kick age, kick amount
+    motion: [f32; 4], // curl, curl scale, shard, bar
+    look: [f32; 4],   // relight, roughness, specular, baked gain
+    origin: [f32; 4], // kick origin xyz, count
+    extra: [f32; 4],  // subsurface, core alpha, flow gain, spin
+    flow_lo: [f32; 4],
+    flow_hi: [f32; 4], // xyz, resolution
+    sort: [f32; 4],    // log2 near, 1 / log2 range, shadow caster stride, core stride
+}
+
+/// One cloud's GPU buffers.
+pub(crate) struct SplatCloud {
+    pub(crate) count: u32,
+    /// Cloud-space radius holding 99% of it (depth range, light culling).
+    pub(crate) radius: f32,
+    gaussians: wgpu::Buffer,
+    live: wgpu::Buffer,
+    drift: wgpu::Buffer,
+    projected: wgpu::Buffer,
+    keys: wgpu::Buffer,
+    histogram: wgpu::Buffer,
+    offsets: wgpu::Buffer,
+    sorted: wgpu::Buffer,
+    pub(crate) args: wgpu::Buffer,
+    uniforms: wgpu::Buffer,
+    /// The external velocity grid (vec4 per cell); one empty cell until a
+    /// simulation registers one.
+    flow: wgpu::Buffer,
+    flow_bounds: ([f32; 3], [f32; 3], u32),
+}
+
+impl SplatCloud {
+    pub(crate) fn new(device: &wgpu::Device, cloud: &GaussianCloud) -> Self {
+        use wgpu::util::DeviceExt;
+        let count = cloud.gaussians.len().min(SPLAT_MAX) as u32;
+        let storage = wgpu::BufferUsages::STORAGE;
+        let buffer = |label: &str, size: u64, usage: wgpu::BufferUsages| {
+            device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: size.max(16), usage, mapped_at_creation: false })
+        };
+        let n = count.max(1) as u64;
+        let fallback = [GpuGaussian::default()];
+        let contents: &[GpuGaussian] = if cloud.gaussians.is_empty() { &fallback } else { &cloud.gaussians[..count as usize] };
+        let mut reach: Vec<f32> = contents.iter().map(|g| (g.home[0].powi(2) + g.home[1].powi(2) + g.home[2].powi(2)).sqrt()).collect();
+        let at = (reach.len() * 99 / 100).min(reach.len() - 1);
+        let radius = reach.select_nth_unstable_by(at, f32::total_cmp).1.max(1e-3);
+        Self {
+            count,
+            radius,
+            gaussians: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Forge Splat Gaussians"),
+                contents: bytemuck::cast_slice(contents),
+                usage: storage,
+            }),
+            live: buffer("Forge Splat Live", n * LIVE_BYTES, storage),
+            drift: buffer("Forge Splat Drift", n * 16, storage | wgpu::BufferUsages::COPY_DST),
+            projected: buffer("Forge Splat Projected", n * PROJECTED_BYTES, storage),
+            keys: buffer("Forge Splat Keys", n * 4, storage),
+            histogram: buffer("Forge Splat Histogram", SORT_BUCKETS * 4, storage | wgpu::BufferUsages::COPY_DST),
+            offsets: buffer("Forge Splat Offsets", SORT_BUCKETS * 4, storage),
+            sorted: buffer("Forge Splat Sorted", n * 4, storage),
+            args: buffer("Forge Splat Draw Args", 32, storage | wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_SRC),
+            uniforms: buffer("Forge Splat Uniforms", std::mem::size_of::<SplatUniforms>() as u64, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST),
+            flow: buffer("Forge Splat Flow", 16, storage | wgpu::BufferUsages::COPY_DST),
+            flow_bounds: ([0.0; 3], [1.0; 3], 1),
+        }
+    }
+
+    /// The MLS-MPM hook: a `res`³ grid of velocities (xyz, cloud units per
+    /// second; w unused) over `lo..hi` in cloud space, followed with
+    /// `SplatLook::flow`. Gaussians drift along it and spring home.
+    pub(crate) fn set_flow(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, lo: [f32; 3], hi: [f32; 3], res: u32, velocities: &[[f32; 4]]) {
+        let res = res.max(1);
+        let cells = (res as usize).pow(3);
+        if velocities.len() < cells {
+            return;
+        }
+        let bytes = (cells * 16) as u64;
+        if self.flow.size() != bytes {
+            self.flow = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Forge Splat Flow"),
+                size: bytes,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+        }
+        queue.write_buffer(&self.flow, 0, bytemuck::cast_slice(&velocities[..cells]));
+        self.flow_bounds = (lo, hi, res);
+    }
+}
+
+/// One cloud drawn this frame.
+pub(crate) struct SplatDraw<'a> {
+    pub(crate) cloud: &'a SplatCloud,
+    pub(crate) model: Mat4,
+    pub(crate) prev_model: Mat4,
+    pub(crate) look: SplatLook,
+    pub(crate) kick: Kick,
+    pub(crate) time: f32,
+    pub(crate) dt: f32,
+}
+
+/// A draw's bind groups, between `prepare` and the stages.
+pub(crate) struct PreparedSplat<'a> {
+    draw: &'a SplatDraw<'a>,
+    deform: wgpu::BindGroup,
+    shade: wgpu::BindGroup,
+    scan: wgpu::BindGroup,
+    scatter: wgpu::BindGroup,
+    raster: wgpu::BindGroup,
+    shadow: wgpu::BindGroup,
+    /// Shadow layers whose light can reach the cloud.
+    shadow_layers: u32,
+    shadow_instances: u32,
+}
+
+const COMMON_WGSL: &str = r#"
+struct Splat {
+    model: mat4x4f,
+    prev_model: mat4x4f,
+    inv_model: mat4x4f,
+    time: vec4f,    // time, dt, kick age, kick amount
+    motion: vec4f,  // curl, curl scale, shard, bar
+    look: vec4f,    // relight, roughness, specular, baked gain
+    origin: vec4f,  // kick origin, count
+    extra: vec4f,   // subsurface, core alpha, flow gain, spin
+    flow_lo: vec4f,
+    flow_hi: vec4f, // xyz, resolution
+    sort: vec4f,    // log2 near, 1 / log2 range, shadow caster stride, core stride
+};
+
+struct Gaussian { home: vec4f, rot: vec4f, scale: vec4f, sh: array<vec4f, 7> };
+struct Live { pos: vec4f, rot: vec4f, scale: vec4f, prev: vec4f };
+// center ndc xyz + opacity; ellipse axes (px, y up); conic + _; rgb + _;
+// normal + roughness; previous ndc xy + _.
+struct Projected { center: vec4f, axes: vec4f, conic: vec4f, color: vec4f, normal: vec4f, prev: vec4f };
+
+fn quat_rotate(q: vec4f, v: vec3f) -> vec3f {
+    let t = 2.0 * cross(q.xyz, v);
+    return v + q.w * t + cross(q.xyz, t);
+}
+
+fn quat_mul(a: vec4f, b: vec4f) -> vec4f {
+    return vec4f(a.w * b.xyz + b.w * a.xyz + cross(a.xyz, b.xyz), a.w * b.w - dot(a.xyz, b.xyz));
+}
+
+fn quat_matrix(q: vec4f) -> mat3x3f {
+    let x = q.x; let y = q.y; let z = q.z; let w = q.w;
+    return mat3x3f(
+        vec3f(1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y + w * z), 2.0 * (x * z - w * y)),
+        vec3f(2.0 * (x * y - w * z), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z + w * x)),
+        vec3f(2.0 * (x * z + w * y), 2.0 * (y * z - w * x), 1.0 - 2.0 * (x * x + y * y)));
+}
+
+fn upper3(m: mat4x4f) -> mat3x3f { return mat3x3f(m[0].xyz, m[1].xyz, m[2].xyz); }
+"#;
+
+const DEFORM_WGSL: &str = r#"
+@group(1) @binding(0) var<uniform> splat: Splat;
+@group(1) @binding(1) var<storage, read> gaussians: array<Gaussian>;
+@group(1) @binding(2) var<storage, read_write> live: array<Live>;
+@group(1) @binding(3) var<storage, read_write> drift: array<vec4f>;
+@group(1) @binding(4) var<storage, read> flow: array<vec4f>;
+
+fn hash_u(x_in: u32) -> u32 {
+    var x = x_in;
+    x ^= x >> 16u; x *= 0x7feb352du; x ^= x >> 15u; x *= 0x846ca68bu; x ^= x >> 16u;
+    return x;
+}
+fn rand(seed: u32) -> f32 { return f32(hash_u(seed) >> 8u) / 16777216.0; }
+fn rand_unit(seed: u32) -> vec3f {
+    let z = rand(seed) * 2.0 - 1.0;
+    let a = rand(seed ^ 0x9e3779b9u) * 6.2831853;
+    let r = sqrt(max(1.0 - z * z, 0.0));
+    return vec3f(r * cos(a), r * sin(a), z);
+}
+
+// A divergence-free field: the analytic curl of a sum of plane waves.
+fn curl_field(p: vec3f, t: f32) -> vec3f {
+    var v = vec3f(0.0);
+    var amp = 1.0;
+    var q = p;
+    for (var o = 0; o < 3; o++) {
+        let a = vec3f(0.81, 0.33, -0.48) * 1.0;
+        let b = vec3f(-0.27, 0.92, 0.29);
+        let c = vec3f(0.44, -0.21, 0.87);
+        // psi = (sin(a.q + t), sin(b.q + 1.3t), sin(c.q + 0.7t)) rotated per octave
+        let ga = a * cos(dot(a, q) + t);
+        let gb = b * cos(dot(b, q) + 1.3 * t + 1.7);
+        let gc = c * cos(dot(c, q) + 0.7 * t + 4.1);
+        // curl(psi) = (d psi_z/dy - d psi_y/dz, d psi_x/dz - d psi_z/dx, d psi_y/dx - d psi_x/dy)
+        v += amp * vec3f(gc.y - gb.z, ga.z - gc.x, gb.x - ga.y);
+        q = vec3f(q.y * 1.93 + 0.7, q.z * 2.07 - 1.3, q.x * 1.97 + 2.1);
+        amp *= 0.55;
+    }
+    return v;
+}
+
+// Shatter impulse response: an underdamped spring, peak 1 shortly after the
+// kick, a soft inward overshoot, settled within `bar` seconds.
+fn spring(age: f32, bar: f32) -> f32 {
+    if (age <= 0.0 || age > bar * 2.5) { return 0.0; }
+    let wd = 6.2831853 / (0.62 * bar);
+    let zeta = 0.42;
+    let decay = zeta * wd / sqrt(1.0 - zeta * zeta);
+    let peak_t = atan(wd / decay) / wd;
+    let peak = exp(-decay * peak_t) * sin(wd * peak_t);
+    return exp(-decay * age) * sin(wd * age) / peak;
+}
+
+struct Pose { pos: vec3f, rot: vec4f, scale: vec3f };
+
+fn pose(g: Gaussian, i: u32, time: f32, age: f32) -> Pose {
+    var p = g.home.xyz;
+    var q = g.rot;
+    var s = g.scale.xyz;
+    let curl = splat.motion.x;
+    let freq = splat.motion.y;
+    // Ambient breathing.
+    if (curl > 0.0) {
+        p += curl_field(p * freq, time * 0.35) * curl;
+    }
+    let amount = splat.time.w;
+    let x = spring(age, splat.motion.w) * amount;
+    if (abs(x) > 1e-5) {
+        let size = splat.motion.z;
+        // Noise-warped cells: shards with irregular, organic edges.
+        let warp = vec3f(sin(dot(p, vec3f(13.1, 7.7, 9.3)) * 1.7), sin(dot(p, vec3f(8.3, 11.9, 6.1)) * 1.9), sin(dot(p, vec3f(10.7, 5.3, 12.7)) * 1.3));
+        let cell = floor((p + warp * size * 0.35) / size);
+        let seed = hash_u(bitcast<u32>(i32(cell.x) * 73856093 ^ i32(cell.y) * 19349663 ^ i32(cell.z) * 83492791));
+        let center = (cell + 0.5) * size;
+        let away = center - splat.origin.xyz;
+        let dir = normalize(normalize(away + vec3f(1e-4)) + rand_unit(seed) * 0.55);
+        // Shards near the kick fly furthest.
+        let near = 1.0 / (1.0 + 2.5 * length(away));
+        var dist = (0.025 + 0.1 * rand(seed ^ 7u)) * (0.5 + near);
+        var axis = rand_unit(seed ^ 13u);
+        var angle = splat.extra.w * (rand(seed ^ 29u) * 2.0 - 1.0);
+        var pivot = center;
+        // Loose grains: a few Gaussians break off on their own as dust.
+        let own = u32(g.scale.w * 16777216.0);
+        if (rand(own ^ 0x51u) < 0.08) {
+            dist *= 2.5 + 2.5 * rand(own);
+            axis = rand_unit(own ^ 3u);
+            angle *= 2.0;
+            pivot = p;
+        }
+        let half = 0.5 * angle * x;
+        let spin = vec4f(axis * sin(half), cos(half));
+        p = pivot + quat_rotate(spin, p - pivot) + dir * dist * x;
+        // Trajectories bend through the curl field while in flight.
+        p += curl_field(p * freq * 1.6 + 3.0, time * 0.8) * (0.06 * abs(x));
+        q = quat_mul(spin, q);
+        s *= 1.0 - 0.25 * clamp(abs(x), 0.0, 1.0);
+    }
+    return Pose(p, q, s);
+}
+
+fn sample_flow(p: vec3f) -> vec3f {
+    let res = u32(splat.flow_hi.w);
+    if (res <= 1u) { return flow[0].xyz; }
+    let uvw = clamp((p - splat.flow_lo.xyz) / max(splat.flow_hi.xyz - splat.flow_lo.xyz, vec3f(1e-6)), vec3f(0.0), vec3f(0.9999));
+    let c = vec3u(uvw * f32(res));
+    return flow[(c.z * res + c.y) * res + c.x].xyz;
+}
+
+@compute @workgroup_size(256)
+fn deform(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) groups: vec3u) {
+    let i = id.x + id.y * groups.x * 256u;
+    if (i >= u32(splat.origin.w)) { return; }
+    let g = gaussians[i];
+    let dt = splat.time.y;
+    let now = pose(g, i, splat.time.x, splat.time.z);
+    let before = pose(g, i, splat.time.x - dt, splat.time.z - dt);
+    var d = drift[i];
+    let prev_d = d.xyz;
+    if (splat.extra.z > 0.0) {
+        // Carried by the field, pulled home by a soft spring.
+        d = vec4f(d.xyz + (sample_flow(now.pos + d.xyz) * splat.extra.z - d.xyz * 1.5) * dt, 0.0);
+        drift[i] = d;
+    }
+    live[i] = Live(vec4f(now.pos + d.xyz, g.home.w), now.rot, vec4f(now.scale, g.scale.w), vec4f(before.pos + prev_d, 0.0));
+}
+"#;
+
+const SHADE_WGSL: &str = r#"
+@group(1) @binding(0) var<uniform> splat: Splat;
+@group(1) @binding(1) var<storage, read> gaussians: array<Gaussian>;
+@group(1) @binding(2) var<storage, read> live: array<Live>;
+@group(1) @binding(3) var<storage, read_write> projected: array<Projected>;
+@group(1) @binding(4) var<storage, read_write> keys: array<u32>;
+@group(1) @binding(5) var<storage, read_write> histogram: array<atomic<u32>>;
+
+const INVALID: u32 = 0xffffffffu;
+
+// Bands 1-2 of the capture: the view-dependent part (sheen, gloss). The
+// coefficients unpack with constant swizzles (no dynamic indexing: that
+// spills the record to memory).
+fn sh_view(s: array<vec4f, 7>, d: vec3f) -> vec3f {
+    let x = d.x; let y = d.y; let z = d.z;
+    let c1 = vec3f(s[0].w, s[1].x, s[1].y);
+    let c2 = vec3f(s[1].z, s[1].w, s[2].x);
+    let c3 = vec3f(s[2].y, s[2].z, s[2].w);
+    let c4 = s[3].xyz;
+    let c5 = vec3f(s[3].w, s[4].x, s[4].y);
+    let c6 = vec3f(s[4].z, s[4].w, s[5].x);
+    let c7 = vec3f(s[5].y, s[5].z, s[5].w);
+    let c8 = s[6].xyz;
+    var r = -0.4886025 * y * c1 + 0.4886025 * z * c2 - 0.4886025 * x * c3;
+    r += 1.0925484 * x * y * c4 - 1.0925484 * y * z * c5
+        + 0.3153916 * (2.0 * z * z - x * x - y * y) * c6
+        - 1.0925484 * x * z * c7 + 0.5462742 * (x * x - y * y) * c8;
+    return r;
+}
+
+// `spot_radiance` with 4 shadow taps turned by a per-Gaussian angle: the
+// overlapping splats average the taps into a soft penumbra for a third of
+// the 12-tap cost.
+fn splat_spot(i: u32, world: vec3f, to_l: vec3f, spin: f32) -> vec3f {
+    let li = lights[i];
+    let to_light = li.pos.xyz - world;
+    let d2 = max(dot(to_light, to_light), 1e-4);
+    let l = to_light * inverseSqrt(d2);
+    let cone = smoothstep(li.dir.w, li.color.w, dot(-l, li.dir.xyz));
+    if (cone <= 0.0) { return vec3f(0.0); }
+    let lp = li.view_proj * vec4f(world + to_l * 0.02, 1.0);
+    let ndc = lp.xyz / lp.w;
+    let uv = ndc.xy * vec2f(0.5, -0.5) + 0.5;
+    var visibility = 1.0;
+    if (li.pos.w >= 0.0) {
+        let layer = i32(li.pos.w);
+        let texel = frame.misc.y * li.params.y * 1.6;
+        let reference = ndc.z - li.params.w;
+        let c = cos(spin); let s = sin(spin);
+        let r = mat2x2f(c, s, -s, c);
+        visibility = 0.0;
+        for (var k = 0; k < 4; k++) {
+            let o = r * PCF_TAPS[k * 3 + 1];
+            visibility += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + o * texel, layer, reference);
+        }
+        visibility *= 0.25 * step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
+    }
+    return li.color.rgb * cone * visibility * gobo(li, ndc.xy) / d2;
+}
+
+fn to_linear(c: vec3f) -> vec3f { return pow(max(c, vec3f(0.0)), vec3f(2.2)); }
+
+fn d_ggx(n_h: f32, a: f32) -> f32 {
+    let a2 = a * a;
+    let d = n_h * n_h * (a2 - 1.0) + 1.0;
+    return a2 / (PI * d * d);
+}
+
+@compute @workgroup_size(256)
+fn shade(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) groups: vec3u) {
+    let i = id.x + id.y * groups.x * 256u;
+    if (i >= u32(splat.origin.w)) { return; }
+    keys[i] = INVALID;
+    let l = live[i];
+    let opacity = l.pos.w;
+    if (opacity < 1.0 / 255.0) { return; }
+    let world = (splat.model * vec4f(l.pos.xyz, 1.0)).xyz;
+    let t = frame.view * vec4f(world, 1.0);
+    let tz = -t.z;
+    if (tz < max(frame.cam_pos.w, 0.02)) { return; }
+    let clip = frame.view_proj * vec4f(world, 1.0);
+    let ndc = clip.xyz / clip.w;
+    if (any(abs(ndc.xy) > vec2f(1.3)) || ndc.z > 1.0) { return; }
+
+    // World covariance: (M R S)(M R S)^T.
+    let rot = quat_matrix(l.rot);
+    let m3 = upper3(splat.model);
+    let ax = m3 * rot[0] * l.scale.x;
+    let ay = m3 * rot[1] * l.scale.y;
+    let az = m3 * rot[2] * l.scale.z;
+    let w3 = upper3(frame.view);
+    // Into view space, then the projection's Jacobian (pixels, y up).
+    let half = vec2f(frame.cam_params.y, frame.cam_params.z) * 0.5;
+    let fx = frame.proj[0][0] * half.x;
+    let fy = frame.proj[1][1] * half.y;
+    let j0 = vec3f(fx / tz, 0.0, fx * t.x / (tz * tz));
+    let j1 = vec3f(0.0, fy / tz, fy * t.y / (tz * tz));
+    let va = w3 * ax; let vb = w3 * ay; let vc = w3 * az;
+    let p0 = vec3f(dot(j0, va), dot(j0, vb), dot(j0, vc));
+    let p1 = vec3f(dot(j1, va), dot(j1, vb), dot(j1, vc));
+    let a = dot(p0, p0) + 0.3;
+    let b = dot(p0, p1);
+    let c = dot(p1, p1) + 0.3;
+    let det = a * c - b * b;
+    if (det <= 1e-12) { return; }
+    let mid = 0.5 * (a + c);
+    let disc = sqrt(max(mid * mid - det, 0.0));
+    let l1 = mid + disc;
+    let l2 = max(mid - disc, 0.05);
+    var v1 = vec2f(1.0, 0.0);
+    if (abs(b) > 1e-9) { v1 = normalize(vec2f(b, l1 - a)); } else if (c > a) { v1 = vec2f(0.0, 1.0); }
+    let v2 = vec2f(-v1.y, v1.x);
+    // Extent where the Gaussian falls to 1/96 (the rest is invisible
+    // under the blend and costs a third of the fill).
+    let k = sqrt(2.0 * log(max(opacity * 96.0, 1.0001)));
+    let r1 = min(k * sqrt(l1), 1024.0);
+    let r2 = min(k * sqrt(l2), 1024.0);
+
+    // The normal: the shortest axis, facing the viewer.
+    let sx = l.scale.x; let sy = l.scale.y; let sz = l.scale.z;
+    var short = az; var smin = sz; var smid = max(sx, sy);
+    if (sx <= sy && sx <= sz) { short = ax; smin = sx; smid = min(sy, sz); }
+    else if (sy <= sx && sy <= sz) { short = ay; smin = sy; smid = min(sx, sz); }
+    var n = normalize(short);
+    let v = normalize(frame.cam_pos.xyz - world);
+    if (dot(n, v) < 0.0) { n = -n; }
+    let flat_ = clamp(1.0 - smin / max(smid, 1e-9), 0.0, 1.0);
+
+    // The capture's colour from this view (SH in object space).
+    let sh = gaussians[i].sh;
+    let d_obj = normalize((splat.inv_model * vec4f(-v, 0.0)).xyz);
+    let dc = SH_C0_ * sh[0].xyz + 0.5;
+    let view_part = sh_view(sh, d_obj);
+    let baked = to_linear(dc + view_part);
+    let albedo = clamp(to_linear(dc), vec3f(0.0), vec3f(1.0));
+    let sheen = baked - to_linear(dc);
+
+    // Relit: every spot through its shadows, the environment, a GGX lobe
+    // and light through the thin parts.
+    let rough = clamp(splat.look.y, 0.04, 1.0);
+    let alpha_r = rough * rough;
+    let n_v = max(dot(n, v), 1e-3);
+    var lit = vec3f(0.0);
+    for (var li = 0u; li < light_count(); li++) {
+        let to_l = normalize(lights[li].pos.xyz - world);
+        let raw = dot(n, to_l);
+        // Rounder Gaussians take light from more directions.
+        let wrap = mix(0.6, 0.0, flat_);
+        let n_l = clamp((raw + wrap) / (1.0 + wrap), 0.0, 1.0);
+        let back = pow(clamp(dot(v, -to_l), 0.0, 1.0), 3.0) * splat.extra.x * (1.0 - 0.5 * flat_);
+        if (n_l <= 0.0 && back <= 0.0) { continue; }
+        // Shadow lookups step toward the light: a surfel's own disc never
+        // shadows it, whichever way it faces the camera.
+        let radiance = splat_spot(li, world, to_l, l.scale.w * 6.2831853);
+        let h = normalize(to_l + v);
+        let n_h = max(dot(n, h), 0.0);
+        let f = 0.04 + 0.96 * pow(1.0 - max(dot(v, h), 0.0), 5.0);
+        let spec = f * d_ggx(n_h, alpha_r) * 0.25 / (n_v * (1.0 - alpha_r * 0.5) + alpha_r * 0.5) * splat.look.z;
+        lit += radiance * (albedo / PI * n_l * (1.0 - f) + vec3f(spec * max(raw, 0.0)) + albedo * back * 0.35);
+    }
+    let r_dir = reflect(-v, n);
+    lit += albedo * env_diffuse(n) + env_specular(r_dir, rough) * env_brdf(vec3f(0.04), rough, n_v) * splat.look.z;
+    lit += max(sheen, vec3f(0.0)) * 0.15 * dot(lit, vec3f(0.33));
+    let color = mix(baked * splat.look.w, lit, splat.look.x);
+
+    let prev_world = splat.prev_model * vec4f(l.prev.xyz, 1.0);
+    let prev_clip = frame.prev_view_proj * prev_world;
+    var out: Projected;
+    out.center = vec4f(ndc, opacity);
+    out.axes = vec4f(v1 * r1, v2 * r2);
+    out.conic = vec4f(c / det, -b / det, a / det, 0.0);
+    out.color = vec4f(max(color, vec3f(0.0)), 0.0);
+    out.normal = vec4f(n, rough);
+    // The core's depth sits a little behind the Gaussian (its own depth
+    // and a margin for the surface's thickness), so the blended pass after
+    // it keeps every splat of the front surface and early-Z drops the rest.
+    let margin = 2.5 * max(max(length(ax), length(ay)), length(az)) + 0.002 * tz;
+    let back_clip = frame.proj * vec4f(t.xy, t.z - margin, 1.0);
+    // Where alpha falls below the core threshold, relative to the extent.
+    let core_k = sqrt(2.0 * log(max(opacity / max(splat.extra.y, 1e-3), 1.0001)));
+    out.prev = vec4f(prev_clip.xy / prev_clip.w, back_clip.z / back_clip.w, select(core_k / k, 0.0, opacity < splat.extra.y));
+    projected[i] = out;
+
+    // Far first: log depth over the cloud's own range, 16 bits.
+    let u = clamp((log2(tz) - splat.sort.x) * splat.sort.y, 0.0, 1.0);
+    let key = u32((1.0 - u) * 65535.0);
+    keys[i] = key;
+    atomicAdd(&histogram[key], 1u);
+}
+"#;
+
+const SCAN_WGSL: &str = r#"
+@group(1) @binding(0) var<uniform> splat: Splat;
+@group(1) @binding(1) var<storage, read> histogram: array<u32>;
+@group(1) @binding(2) var<storage, read_write> offsets: array<u32>;
+@group(1) @binding(3) var<storage, read_write> args: array<u32>;
+
+var<workgroup> sums: array<u32, 256>;
+
+// One workgroup: 256 threads, 256 buckets each; exclusive offsets.
+@compute @workgroup_size(256)
+fn scan(@builtin(local_invocation_index) t: u32) {
+    let base = t * 256u;
+    var total = 0u;
+    for (var k = 0u; k < 256u; k++) { total += histogram[base + k]; }
+    sums[t] = total;
+    workgroupBarrier();
+    // Hillis-Steele inclusive scan of the 256 totals.
+    for (var step = 1u; step < 256u; step = step << 1u) {
+        var add = 0u;
+        if (t >= step) { add = sums[t - step]; }
+        workgroupBarrier();
+        sums[t] += add;
+        workgroupBarrier();
+    }
+    var running = sums[t] - total;
+    for (var k = 0u; k < 256u; k++) {
+        offsets[base + k] = running;
+        running += histogram[base + k];
+    }
+    if (t == 255u) {
+        args[0] = 4u;
+        args[1] = sums[255];
+        args[2] = 0u;
+        args[3] = 0u;
+        // The cores of a dense cloud: every `core stride`-th splat.
+        let stride = max(u32(splat.sort.w), 1u);
+        args[4] = 4u;
+        args[5] = (sums[255] + stride - 1u) / stride;
+        args[6] = 0u;
+        args[7] = 0u;
+    }
+}
+"#;
+
+const SCATTER_WGSL: &str = r#"
+@group(1) @binding(0) var<uniform> splat: Splat;
+@group(1) @binding(1) var<storage, read> keys: array<u32>;
+@group(1) @binding(2) var<storage, read_write> offsets: array<atomic<u32>>;
+@group(1) @binding(3) var<storage, read_write> sorted: array<u32>;
+
+@compute @workgroup_size(256)
+fn scatter(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) groups: vec3u) {
+    let i = id.x + id.y * groups.x * 256u;
+    if (i >= u32(splat.origin.w)) { return; }
+    let key = keys[i];
+    if (key == 0xffffffffu) { return; }
+    sorted[atomicAdd(&offsets[key], 1u)] = i;
+}
+"#;
+
+const RASTER_WGSL: &str = r#"
+@group(1) @binding(0) var<uniform> splat: Splat;
+@group(1) @binding(1) var<storage, read> projected: array<Projected>;
+@group(1) @binding(2) var<storage, read> sorted: array<u32>;
+
+struct VsOut {
+    @builtin(position) clip: vec4f,
+    @location(0) offset: vec2f,
+    @location(1) @interpolate(flat) conic: vec3f,
+    @location(2) @interpolate(flat) color: vec4f,
+    @location(3) @interpolate(flat) normal: vec4f,
+    @location(4) @interpolate(flat) velocity: vec2f,
+};
+
+fn splat_vertex(v: u32, instance: u32, core: bool) -> VsOut {
+    var index = instance;
+    if (core) { index = min(instance * u32(splat.sort.w), arrayLength(&sorted) - 1u); }
+    let s = projected[sorted[index]];
+    let corner = array(vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0), vec2f(1.0, 1.0))[v];
+    var offset = corner.x * s.axes.xy + corner.y * s.axes.zw;
+    var z = s.center.z;
+    if (core) {
+        // The quad inscribed in the ellipse where alpha passes the core
+        // threshold (opaque all over: no discard, so early-Z and hidden
+        // surface removal stay on), pushed back.
+        offset *= min(s.prev.w * 0.72 * sqrt(splat.sort.w), 1.0);
+        z = s.prev.z;
+    }
+    let size = vec2f(frame.cam_params.y, frame.cam_params.z);
+    var out: VsOut;
+    out.clip = vec4f(s.center.xy + offset * 2.0 / size, z, 1.0);
+    if (core && s.prev.w <= 0.0) { out.clip = vec4f(2.0, 2.0, 2.0, 1.0); }
+    out.offset = offset;
+    out.conic = s.conic.xyz;
+    out.color = vec4f(s.color.rgb, s.center.w);
+    out.normal = s.normal;
+    out.velocity = (s.center.xy - s.prev.xy) * vec2f(0.5, -0.5);
+    return out;
+}
+
+@vertex
+fn vs_splat(@builtin(vertex_index) v: u32, @builtin(instance_index) instance: u32) -> VsOut {
+    return splat_vertex(v, instance, false);
+}
+
+@vertex
+fn vs_core(@builtin(vertex_index) v: u32, @builtin(instance_index) instance: u32) -> VsOut {
+    return splat_vertex(v, instance, true);
+}
+
+fn gaussian_alpha(in: VsOut) -> f32 {
+    let d = in.offset;
+    let power = -0.5 * (in.conic.x * d.x * d.x + in.conic.z * d.y * d.y) - in.conic.y * d.x * d.y;
+    if (power > 0.0) { return 0.0; }
+    return min(0.99, in.color.w * exp(power));
+}
+
+@fragment
+fn fs_splat(in: VsOut) -> @location(0) vec4f {
+    // No discard: a zero premultiplied fragment blends to nothing, and the
+    // pipeline keeps its early depth test against the cores.
+    let a = gaussian_alpha(in);
+    return vec4f(in.color.rgb * a, a) * step(1.0 / 255.0, a);
+}
+
+struct CoreOut {
+    @location(0) color: vec4f,
+    @location(1) norm_rough: vec4f,
+    @location(2) velocity: vec2f,
+};
+
+@fragment
+fn fs_core(in: VsOut) -> CoreOut {
+    var out: CoreOut;
+    out.color = vec4f(0.0);
+    out.norm_rough = in.normal;
+    out.velocity = in.velocity;
+    return out;
+}
+"#;
+
+const SHADOW_WGSL: &str = r#"
+@group(0) @binding(0) var<uniform> light_view_proj: mat4x4f;
+@group(1) @binding(0) var<uniform> splat: Splat;
+@group(1) @binding(1) var<storage, read> live: array<Live>;
+
+struct ShadowOut { @builtin(position) clip: vec4f, @location(0) uv: vec2f };
+
+// Each Gaussian as a 2-sigma disc in its own plane (the two long axes):
+// neighbouring discs overlap, so no light leaks between them.
+@vertex
+fn vs_splat_shadow(@builtin(vertex_index) v: u32, @builtin(instance_index) instance: u32) -> ShadowOut {
+    let stride = u32(splat.sort.z);
+    let i = min(instance * stride, u32(splat.origin.w) - 1u);
+    let l = live[i];
+    var out: ShadowOut;
+    if (l.pos.w < 0.35) {
+        out.clip = vec4f(2.0, 2.0, 2.0, 1.0);
+        out.uv = vec2f(0.0);
+        return out;
+    }
+    let corner = array(vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0), vec2f(1.0, 1.0))[v];
+    let rot = quat_matrix(l.rot);
+    let s = l.scale.xyz;
+    var a = rot[0] * s.x; var b = rot[1] * s.y;
+    if (s.x <= s.y && s.x <= s.z) { a = rot[1] * s.y; b = rot[2] * s.z; }
+    else if (s.y <= s.x && s.y <= s.z) { a = rot[0] * s.x; b = rot[2] * s.z; }
+    let p = l.pos.xyz + (corner.x * a + corner.y * b) * (2.0 * sqrt(f32(stride)));
+    out.clip = light_view_proj * (splat.model * vec4f(p, 1.0));
+    out.uv = corner;
+    return out;
+}
+
+@fragment
+fn fs_splat_shadow(in: ShadowOut) {
+    if (dot(in.uv, in.uv) > 1.0) { discard; }
+}
+"#;
+
+#[derive(Clone, Copy)]
+enum Slot {
+    Uniform,
+    Read,
+    Write,
+}
+
+fn group_layout(device: &wgpu::Device, label: &str, visibility: wgpu::ShaderStages, slots: &[Slot]) -> wgpu::BindGroupLayout {
+    let entries: Vec<wgpu::BindGroupLayoutEntry> = slots
+        .iter()
+        .enumerate()
+        .map(|(binding, slot)| match slot {
+            Slot::Uniform => uniform_layout_entry(binding as u32, visibility),
+            Slot::Read | Slot::Write => wgpu::BindGroupLayoutEntry {
+                binding: binding as u32,
+                visibility,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: matches!(slot, Slot::Read) },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+        })
+        .collect();
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries: &entries })
+}
+
+fn bind(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, buffers: &[&wgpu::Buffer]) -> wgpu::BindGroup {
+    let entries: Vec<wgpu::BindGroupEntry> =
+        buffers.iter().enumerate().map(|(k, b)| wgpu::BindGroupEntry { binding: k as u32, resource: b.as_entire_binding() }).collect();
+    device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout, entries: &entries })
+}
+
+/// Dispatch size for `n` threads of 256 (2D past the 65535 limit).
+fn groups(n: u32) -> (u32, u32) {
+    let g = n.div_ceil(256).max(1);
+    if g <= 65_535 { (g, 1) } else { (65_535, g.div_ceil(65_535)) }
+}
+
+/// The splat pipelines, shared by every cloud a forge draws.
+pub(crate) struct SplatPass {
+    deform_layout: wgpu::BindGroupLayout,
+    shade_layout: wgpu::BindGroupLayout,
+    scan_layout: wgpu::BindGroupLayout,
+    scatter_layout: wgpu::BindGroupLayout,
+    raster_layout: wgpu::BindGroupLayout,
+    shadow_layout: wgpu::BindGroupLayout,
+    deform: wgpu::ComputePipeline,
+    shade: wgpu::ComputePipeline,
+    scan: wgpu::ComputePipeline,
+    scatter: wgpu::ComputePipeline,
+    color: wgpu::RenderPipeline,
+    core: wgpu::RenderPipeline,
+    shadow: wgpu::RenderPipeline,
+}
+
+impl SplatPass {
+    pub(crate) fn new(device: &wgpu::Device, lit_layout: &wgpu::BindGroupLayout, shadow_frame_layout: &wgpu::BindGroupLayout) -> Self {
+        use Slot::*;
+        let compute = wgpu::ShaderStages::COMPUTE;
+        let deform_layout = group_layout(device, "Forge Splat Deform", compute, &[Uniform, Read, Write, Write, Read]);
+        let shade_layout = group_layout(device, "Forge Splat Shade", compute, &[Uniform, Read, Read, Write, Write, Write]);
+        let scan_layout = group_layout(device, "Forge Splat Scan", compute, &[Uniform, Read, Write, Write]);
+        let scatter_layout = group_layout(device, "Forge Splat Scatter", compute, &[Uniform, Read, Write, Write]);
+        let draw_vis = wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT;
+        let raster_layout = group_layout(device, "Forge Splat Raster", draw_vis, &[Uniform, Read, Read]);
+        let shadow_layout = group_layout(device, "Forge Splat Shadow", wgpu::ShaderStages::VERTEX, &[Uniform, Read]);
+
+        let lit_prelude = format!("{FRAME_PRELUDE}{LIGHT_FNS}const SH_C0_: f32 = 0.2820948;\n{COMMON_WGSL}");
+        let module = |label: &str, prelude: &str, body: &str| {
+            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(label),
+                source: wgpu::ShaderSource::Wgsl(format!("{prelude}{body}").into()),
+            })
+        };
+        let compute_pipeline = |label: &str, body: &str, entry: &str, group1: &wgpu::BindGroupLayout| {
+            let shader = module(label, &lit_prelude, body);
+            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some(label),
+                bind_group_layouts: &[Some(lit_layout), Some(group1)],
+                immediate_size: 0,
+            });
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(label),
+                layout: Some(&layout),
+                module: &shader,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        let deform = compute_pipeline("Forge Splat Deform", DEFORM_WGSL, "deform", &deform_layout);
+        let shade = compute_pipeline("Forge Splat Shade", SHADE_WGSL, "shade", &shade_layout);
+        let scan = compute_pipeline("Forge Splat Scan", SCAN_WGSL, "scan", &scan_layout);
+        let scatter = compute_pipeline("Forge Splat Scatter", SCATTER_WGSL, "scatter", &scatter_layout);
+
+        let raster_module = module("Forge Splat Raster", &lit_prelude, RASTER_WGSL);
+        let raster_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Forge Splat Raster"),
+            bind_group_layouts: &[Some(lit_layout), Some(&raster_layout)],
+            immediate_size: 0,
+        });
+        let over = wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent::OVER,
+        };
+        let targets = |color_blend: Option<wgpu::BlendState>, color: bool| {
+            let mask = |on: bool| if on { wgpu::ColorWrites::ALL } else { wgpu::ColorWrites::empty() };
+            [
+                Some(wgpu::ColorTargetState { format: HDR_FORMAT, blend: color_blend, write_mask: mask(color) }),
+                Some(wgpu::ColorTargetState { format: NORMAL_FORMAT, blend: None, write_mask: mask(!color) }),
+                Some(wgpu::ColorTargetState { format: VELOCITY_FORMAT, blend: None, write_mask: mask(!color) }),
+            ]
+        };
+        let raster = |label: &str, vertex: &str, fragment: &str, blend: Option<wgpu::BlendState>, color: bool, depth_write: bool| {
+            let targets = targets(blend, color);
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&raster_pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &raster_module,
+                    entry_point: Some(vertex),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH_FORMAT,
+                    depth_write_enabled: Some(depth_write),
+                    depth_compare: Some(if depth_write { wgpu::CompareFunction::Less } else { wgpu::CompareFunction::LessEqual }),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &raster_module,
+                    entry_point: Some(fragment),
+                    compilation_options: Default::default(),
+                    targets: &targets,
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let color = raster("Forge Splat Color", "vs_splat", "fs_splat", Some(over), true, false);
+        let core = raster("Forge Splat Core", "vs_core", "fs_core", None, false, true);
+
+        let shadow_module = module("Forge Splat Shadow", COMMON_WGSL, SHADOW_WGSL);
+        let shadow_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Forge Splat Shadow"),
+            bind_group_layouts: &[Some(shadow_frame_layout), Some(&shadow_layout)],
+            immediate_size: 0,
+        });
+        let shadow = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Forge Splat Shadow"),
+            layout: Some(&shadow_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shadow_module,
+                entry_point: Some("vs_splat_shadow"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: Default::default(),
+                bias: wgpu::DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 },
+            }),
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shadow_module,
+                entry_point: Some("fs_splat_shadow"),
+                compilation_options: Default::default(),
+                targets: &[],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        Self {
+            deform_layout,
+            shade_layout,
+            scan_layout,
+            scatter_layout,
+            raster_layout,
+            shadow_layout,
+            deform,
+            shade,
+            scan,
+            scatter,
+            color,
+            core,
+            shadow,
+        }
+    }
+
+    /// Upload a draw's uniforms and build its bind groups.
+    pub(crate) fn prepare<'a>(&self, device: &wgpu::Device, queue: &wgpu::Queue, draw: &'a SplatDraw<'a>, camera: &Camera, lights: &[GpuLight]) -> PreparedSplat<'a> {
+        let cloud = draw.cloud;
+        let (lo, hi, res) = cloud.flow_bounds;
+        let look = draw.look;
+        // The cloud's world bounds, grown by how far a shatter throws it.
+        let center = transform_point(&draw.model, [0.0; 3]);
+        let center = [center[0], center[1], center[2]];
+        let scale = (0..3)
+            .map(|c| (draw.model[c][0].powi(2) + draw.model[c][1].powi(2) + draw.model[c][2].powi(2)).sqrt())
+            .fold(0.0f32, f32::max);
+        let reach = (cloud.radius * 1.1 + look.curl * 2.0 + draw.kick.amount.max(0.0) * 1.6 * (1.0 - (draw.kick.age / look.bar.max(0.1)).clamp(0.0, 1.0)))
+            * scale;
+        let forward = super::camera::normalize(super::camera::sub(camera.target, camera.position));
+        let depth = super::camera::dot(super::camera::sub(center, camera.position), forward);
+        let near = (depth - reach).max(camera.near.max(0.02));
+        let far = (depth + reach).max(near * 1.01);
+        let mut shadow_layers = 0u32;
+        for light in lights.iter().filter(|l| l.pos[3] >= 0.0) {
+            let to = super::camera::sub(center, [light.pos[0], light.pos[1], light.pos[2]]);
+            let dist = super::camera::dot(to, to).sqrt().max(1e-4);
+            let cos_to = super::camera::dot(to, [light.dir[0], light.dir[1], light.dir[2]]) / dist;
+            let spread = (reach / dist).clamp(0.0, 1.0).asin();
+            if cos_to.clamp(-1.0, 1.0).acos() <= light.dir[3].clamp(-1.0, 1.0).acos() + spread {
+                shadow_layers |= 1 << (light.pos[3] as u32);
+            }
+        }
+        // Dense clouds cast from ~150k Gaussians a light, discs grown to match.
+        let stride = cloud.count.div_ceil(150_000).max(1);
+        // Their depth cores likewise: half of them, a little larger.
+        let core_stride = if cloud.count > 400_000 { 2u32 } else { 1 };
+        let uniforms = SplatUniforms {
+            model: draw.model,
+            prev_model: draw.prev_model,
+            inv_model: inverse(&draw.model),
+            time: [draw.time, draw.dt.max(1e-4), draw.kick.age, draw.kick.amount],
+            motion: [look.curl, look.curl_scale, look.shard.max(0.005), look.bar.max(0.1)],
+            look: [look.relight, look.roughness, look.specular, look.baked_gain],
+            origin: [draw.kick.origin[0], draw.kick.origin[1], draw.kick.origin[2], cloud.count as f32],
+            extra: [look.subsurface, look.core_alpha, look.flow, look.spin],
+            flow_lo: [lo[0], lo[1], lo[2], 0.0],
+            flow_hi: [hi[0], hi[1], hi[2], res as f32],
+            sort: [near.log2(), 1.0 / (far / near).log2().max(1e-4), stride as f32, core_stride as f32],
+        };
+        queue.write_buffer(&cloud.uniforms, 0, bytemuck::bytes_of(&uniforms));
+        let c = cloud;
+        PreparedSplat {
+            draw,
+            deform: bind(device, &self.deform_layout, &[&c.uniforms, &c.gaussians, &c.live, &c.drift, &c.flow]),
+            shade: bind(device, &self.shade_layout, &[&c.uniforms, &c.gaussians, &c.live, &c.projected, &c.keys, &c.histogram]),
+            scan: bind(device, &self.scan_layout, &[&c.uniforms, &c.histogram, &c.offsets, &c.args]),
+            scatter: bind(device, &self.scatter_layout, &[&c.uniforms, &c.keys, &c.offsets, &c.sorted]),
+            raster: bind(device, &self.raster_layout, &[&c.uniforms, &c.projected, &c.sorted]),
+            shadow: bind(device, &self.shadow_layout, &[&c.uniforms, &c.live]),
+            shadow_layers,
+            shadow_instances: c.count.div_ceil(stride),
+        }
+    }
+
+    /// Stage 1: move every Gaussian (before the shadow maps see them).
+    pub(crate) fn encode_deform(&self, encoder: &mut wgpu::CommandEncoder, lit_group: &wgpu::BindGroup, splats: &[PreparedSplat]) {
+        if splats.is_empty() {
+            return;
+        }
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Forge Splat Deform"), timestamp_writes: None });
+        pass.set_pipeline(&self.deform);
+        pass.set_bind_group(0, lit_group, &[]);
+        for s in splats {
+            let (x, y) = groups(s.draw.cloud.count);
+            pass.set_bind_group(1, &s.deform, &[]);
+            pass.dispatch_workgroups(x, y, 1);
+        }
+    }
+
+    /// Stage 2: the cores into one light's shadow layer (already holding
+    /// the meshes).
+    pub(crate) fn encode_shadow(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        layer: usize,
+        shadow_view: &wgpu::TextureView,
+        light_group: &wgpu::BindGroup,
+        splats: &[PreparedSplat],
+    ) {
+        if !splats.iter().any(|s| s.shadow_layers & (1 << layer) != 0) {
+            return;
+        }
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("Forge Splat Shadow"),
+            color_attachments: &[],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: shadow_view,
+                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_pipeline(&self.shadow);
+        pass.set_bind_group(0, light_group, &[]);
+        for s in splats.iter().filter(|s| s.shadow_layers & (1 << layer) != 0) {
+            pass.set_bind_group(1, &s.shadow, &[]);
+            pass.draw(0..4, 0..s.shadow_instances);
+        }
+    }
+
+    /// Stage 3: relight, project and sort (after the shadow maps).
+    pub(crate) fn encode_shade_sort(&self, encoder: &mut wgpu::CommandEncoder, lit_group: &wgpu::BindGroup, splats: &[PreparedSplat]) {
+        for s in splats {
+            encoder.clear_buffer(&s.draw.cloud.histogram, 0, None);
+        }
+        if splats.is_empty() {
+            return;
+        }
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Forge Splat Relight Sort"), timestamp_writes: None });
+        pass.set_bind_group(0, lit_group, &[]);
+        for s in splats {
+            let (x, y) = groups(s.draw.cloud.count);
+            pass.set_pipeline(&self.shade);
+            pass.set_bind_group(1, &s.shade, &[]);
+            pass.dispatch_workgroups(x, y, 1);
+            pass.set_pipeline(&self.scan);
+            pass.set_bind_group(1, &s.scan, &[]);
+            pass.dispatch_workgroups(1, 1, 1);
+            pass.set_pipeline(&self.scatter);
+            pass.set_bind_group(1, &s.scatter, &[]);
+            pass.dispatch_workgroups(x, y, 1);
+        }
+    }
+
+    /// The first `stages` sub-stages of stage 3 (profiling): shade, scan,
+    /// scatter, each run from a cleared histogram.
+    #[cfg(test)]
+    pub(crate) fn encode_sub_stages(&self, encoder: &mut wgpu::CommandEncoder, lit_group: &wgpu::BindGroup, splats: &[PreparedSplat], stages: u32) {
+        for s in splats {
+            encoder.clear_buffer(&s.draw.cloud.histogram, 0, None);
+        }
+        let mut pass = encoder.begin_compute_pass(&Default::default());
+        pass.set_bind_group(0, lit_group, &[]);
+        for s in splats {
+            let (x, y) = groups(s.draw.cloud.count);
+            let all = [(&self.shade, &s.shade, (x, y)), (&self.scan, &s.scan, (1, 1)), (&self.scatter, &s.scatter, (x, y))];
+            for (pipeline, group, size) in all.into_iter().take(stages as usize) {
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(1, group, &[]);
+                pass.dispatch_workgroups(size.0, size.1, 1);
+            }
+        }
+    }
+
+    /// Stage 4 with only the core or only the colour pipeline (profiling).
+    #[cfg(test)]
+    pub(crate) fn draw_part(&self, pass: &mut wgpu::RenderPass, lit_group: &wgpu::BindGroup, splats: &[PreparedSplat], core: bool) {
+        pass.set_bind_group(0, lit_group, &[]);
+        let (pipeline, args) = if core { (&self.core, 16) } else { (&self.color, 0) };
+        pass.set_pipeline(pipeline);
+        for s in splats {
+            pass.set_bind_group(1, &s.raster, &[]);
+            pass.draw_indirect(&s.draw.cloud.args, args);
+        }
+    }
+
+    /// Stage 4, in the open G-buffer pass after the opaque meshes: the
+    /// cores' depth (pushed back a little), normals and motion, then the
+    /// splats blended back to front against it.
+    pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass, lit_group: &wgpu::BindGroup, splats: &[PreparedSplat]) {
+        if splats.is_empty() {
+            return;
+        }
+        pass.set_bind_group(0, lit_group, &[]);
+        for (pipeline, args) in [(&self.core, 16), (&self.color, 0)] {
+            pass.set_pipeline(pipeline);
+            for s in splats {
+                pass.set_bind_group(1, &s.raster, &[]);
+                pass.draw_indirect(&s.draw.cloud.args, args);
+            }
+        }
+    }
+}

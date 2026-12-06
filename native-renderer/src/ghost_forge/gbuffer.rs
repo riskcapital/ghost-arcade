@@ -627,6 +627,11 @@ impl GeometryPasses {
         })
     }
 
+    /// The layout of a shadow pass's group 0 (other producers' shadows).
+    pub(crate) fn shadow_frame_layout(&self) -> &wgpu::BindGroupLayout {
+        &self.shadow_frame_layout
+    }
+
     /// Group 0 of a shadow pass: the light's view-projection uniform.
     pub(crate) fn shadow_frame_group(&self, device: &wgpu::Device, light_view_proj: &wgpu::Buffer) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
