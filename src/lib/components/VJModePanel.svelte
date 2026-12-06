@@ -6188,7 +6188,7 @@
                     <img src={activeClip.thumbnail} alt={activeClip.name} class="live-preview-thumb" />
                   {:else}
                     <div class="live-preview-placeholder {activeClip.type}">
-                      {activeClip.type === 'shader' ? 'ISF' : activeClip.type === 'video' ? 'VID' : activeClip.type === 'spout' ? 'SPT' : activeClip.type === 'threejs' ? '3JS' : activeClip.type === 'synthvision' ? 'PERF' : 'IMG'}
+                      {activeClip.type === 'shader' ? 'ISF' : activeClip.type === 'video' ? 'VID' : activeClip.type === 'spout' ? 'SPT' : activeClip.type === 'threejs' ? '3JS' : activeClip.type === 'synthvision' ? 'PERF' : activeClip.type === 'lines' ? 'LIN' : activeClip.type === 'lightpainting' ? 'LPT' : activeClip.type === 'interactive' ? 'INT' : activeClip.type === 'color' ? 'CLR' : activeClip.type === 'ghworld' ? 'WLD' : 'IMG'}
                     </div>
                   {/if}
                   <div class="live-indicator-dot"></div>
@@ -6335,7 +6335,7 @@
                           </div>
                         {:else}
                         <div class="clip-placeholder {clip.type}">
-                          {clip.type === 'shader' ? 'ISF' : clip.type === 'video' ? 'VID' : clip.type === 'spout' ? 'SPT' : clip.type === 'threejs' ? '3JS' : clip.type === 'splat' ? 'PLY' : clip.type === 'model3d' ? '3DM' : clip.type === 'gpu' ? 'GPU' : clip.type === 'text' ? 'TXT' : clip.type === 'effect' ? 'FX' : clip.type === 'preset' ? 'MAP' : clip.type === 'slide' ? 'SLD' : clip.type === 'synthvision' ? 'PERF' : 'IMG'}
+                          {clip.type === 'shader' ? 'ISF' : clip.type === 'video' ? 'VID' : clip.type === 'spout' ? 'SPT' : clip.type === 'threejs' ? '3JS' : clip.type === 'splat' ? 'PLY' : clip.type === 'model3d' ? '3DM' : clip.type === 'gpu' ? 'GPU' : clip.type === 'text' ? 'TXT' : clip.type === 'effect' ? 'FX' : clip.type === 'preset' ? 'MAP' : clip.type === 'slide' ? 'SLD' : clip.type === 'synthvision' ? 'PERF' : clip.type === 'lines' ? 'LIN' : clip.type === 'lightpainting' ? 'LPT' : clip.type === 'interactive' ? 'INT' : clip.type === 'color' ? 'CLR' : clip.type === 'ghworld' ? 'WLD' : 'IMG'}
                         </div>
                         {/if}
                       {/if}
