@@ -181,6 +181,8 @@ fn wave_cfl(kind: MaterialKind) -> f32 {
 }
 /// The most substeps a frame takes; stiffer matter is softened to fit.
 pub(crate) const MAX_SUBSTEPS: u32 = 16;
+/// Birth steps wrap here (the emit kernel's `BIRTH_WRAP`).
+const BIRTH_WRAP: u32 = 4096;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
@@ -227,12 +229,12 @@ struct Sim {
     step: vec4f,        // dt, gravity (cells/s²), particle volume, particle mass
     mat: vec4f,         // mu (bulk for fluid), lambda, viscosity, kind
     plastic: vec4f,     // theta_c, theta_s, hardening, friction angle alpha
-    bounds: vec4f,      // friction, collider present, max cells per step, _
+    bounds: vec4f,      // friction, collider present, max cells per step, recycle floor (cells)
     fields: array<vec4f, 8>,
     time: vec4f,        // time, frame, field count, _
     emitter: vec4f,     // cells xyz, radius cells
     emitter_v: vec4f,   // cells/s
-    emit: vec4u,        // first, end, seed, _
+    emit: vec4u,        // first, end, step, recycle lifetime (steps; 0 = emit)
 };
 "#;
 
@@ -602,22 +604,38 @@ fn sort_scatter(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgrou
     particles_out[tile_start[tile_of(p.x.xyz)] + slot[i]] = p;
 }
 
-// Turn on the particles a nozzle emits this frame.
+// Turn on the particles a nozzle emits this frame. A full solver
+// recycles instead (`emit.w` > 0): every particle on the floor (below
+// `bounds.w` cells) or older than `emit.w` steps comes out of the nozzle again. `v.w` keeps
+// the birth step (mod BIRTH_WRAP) in its whole part, the seed in its fraction.
+const BIRTH_WRAP: u32 = 4096u;
 @compute @workgroup_size(256)
-fn emit(@builtin(global_invocation_id) gid: vec3u) {
-    let i = sim.emit.x + gid.x;
-    if (i >= sim.emit.y) { return; }
+fn emit(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) groups: vec3u) {
+    var i = sim.emit.x + gid.x;
+    var along_t = 0.0;
+    if (sim.emit.w > 0u) {
+        i = particle_index(gid, groups);
+        if (i >= sim.dims.w) { return; }
+        // What has run off onto the floor goes first; the age limit only
+        // takes the rest back before anything has.
+        let born = u32(floor(particles[i].v.w));
+        let age = (sim.emit.z % BIRTH_WRAP + BIRTH_WRAP - born) % BIRTH_WRAP;
+        if (age < sim.emit.w && particles[i].x.y >= sim.bounds.w) { return; }
+        along_t = fract(hash3(vec3f(f32(i) * 0.0071, f32(sim.emit.z) * 0.17, 3.1)).x * 0.5 + 0.5);
+    } else {
+        if (i >= sim.emit.y) { return; }
+        along_t = f32(gid.x) / max(f32(sim.emit.y - sim.emit.x), 1.0);
+    }
     let h = hash3(vec3f(f32(i) * 0.0137, f32(sim.emit.z) * 0.31, 7.3));
     let r = sqrt(fract(h.x * 0.5 + 0.5)) * sim.emitter.w;
     let a = (h.y * 0.5 + 0.5) * 6.2831853;
     let dir = normalize(sim.emitter_v.xyz + vec3f(1e-6));
     let side = normalize(cross(dir, select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(dir.y) > 0.9)));
     let up = cross(side, dir);
-    let span = f32(sim.emit.y - sim.emit.x);
-    let along = (f32(gid.x) / max(span, 1.0)) * length(sim.emitter_v.xyz) * sim.step.x * f32(sim.time.w);
+    let along = along_t * length(sim.emitter_v.xyz) * sim.step.x * f32(sim.time.w);
     var p: Particle;
     p.x = vec4f(sim.emitter.xyz + (side * cos(a) + up * sin(a)) * r + dir * along, 1.0);
-    p.v = vec4f(sim.emitter_v.xyz, fract(h.z * 43.1));
+    p.v = vec4f(sim.emitter_v.xyz, fract(h.z * 43.1) + f32(sim.emit.z % BIRTH_WRAP));
     p.c0 = vec4f(0.0); p.c1 = vec4f(0.0); p.c2 = vec4f(0.0);
     p.f0 = vec4f(1.0, 0.0, 0.0, 0.0); p.f1 = vec4f(0.0, 1.0, 0.0, 0.0); p.f2 = vec4f(0.0, 0.0, 1.0, 0.0);
     particles[i] = p;
@@ -781,6 +799,16 @@ pub(crate) struct MpmSolver {
     pub(crate) fields: Vec<ForceField>,
     pub(crate) emitter: Option<Emitter>,
     emitted: f32,
+    /// Shown frames (1/60 s) one `encode_frame` covers: 2 steps at 30 Hz.
+    pub(crate) frame_span: f32,
+    /// Full with the emitter on: the nozzle takes back the oldest particles
+    /// at the rate it pours (false: the pour stops when full).
+    pub(crate) recycle: bool,
+    /// World height below which a full solver takes particles back first
+    /// (what has run off the form onto the floor).
+    pub(crate) recycle_floor: f32,
+    /// Most substeps a step may take; past it the stiffness softens.
+    pub(crate) max_substeps: u32,
     /// Bench switch: 1 = skip P2G, 2 = skip G2P, 4 = skip the sort.
     skip: u32,
     frame: u32,
@@ -1034,6 +1062,10 @@ impl MpmSolver {
             fields: Vec::new(),
             emitter: None,
             emitted: 0.0,
+            frame_span: 1.0,
+            recycle: false,
+            recycle_floor: f32::NEG_INFINITY,
+            max_substeps: MAX_SUBSTEPS,
             skip: 0,
             frame: 0,
             time: 0.0,
@@ -1044,7 +1076,7 @@ impl MpmSolver {
         let d = self.domain;
         let m = self.material;
         let substeps = self.substeps();
-        let dt = d.time_scale.max(0.01) / 60.0 / substeps as f32;
+        let dt = d.time_scale.max(0.01) * self.frame_span / 60.0 / substeps as f32;
         let (mut mu, mut la) = m.lame();
         // Keep the pressure wave inside the step (when even MAX_SUBSTEPS
         // can't): c dt <= wave_cfl cells, c = sqrt(wave modulus / density).
@@ -1092,8 +1124,8 @@ impl MpmSolver {
     /// time scale, within `MAX_SUBSTEPS`.
     pub(crate) fn substeps(&self) -> u32 {
         let dt_max = wave_cfl(self.material.kind) * (8.0 / self.material.wave_modulus().max(1e-3)).sqrt();
-        let needed = (self.domain.time_scale.max(0.01) / 60.0 / dt_max).ceil() as u32;
-        needed.clamp(self.domain.substeps.max(1), MAX_SUBSTEPS)
+        let needed = (self.domain.time_scale.max(0.01) * self.frame_span / 60.0 / dt_max).ceil() as u32;
+        needed.clamp(self.domain.substeps.max(1), self.max_substeps.clamp(1, MAX_SUBSTEPS))
     }
 
     /// The live particle buffer (for drawing).
@@ -1112,18 +1144,29 @@ impl MpmSolver {
         PPC * std::f32::consts::PI * r * r * speed
     }
 
-    /// One frame (1/60 s shown, `time_scale` of that simulated) in
+    /// One step (`frame_span` / 60 s shown, `time_scale` of that simulated) in
     /// `substeps`, colliding with `collider`.
     pub(crate) fn encode_frame(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, collider: Option<&SdfVolume>) {
         let mut emit = (self.active, self.active);
-        if let Some(e) = self.emitter {
-            self.emitted += self.emit_rate(&e) * self.domain.time_scale / 60.0;
+        // Past the floor, a particle lives twice as long as the nozzle takes
+        // to pour a full solver.
+        let recycle = match self.emitter {
+            Some(e) if self.recycle && self.active >= self.capacity => {
+                let per_step = self.emit_rate(&e) * self.domain.time_scale * self.frame_span / 60.0;
+                (2.0 * self.capacity as f32 / per_step.max(1.0)).ceil().clamp(1.0, (BIRTH_WRAP - 1) as f32) as u32
+            }
+            _ => 0,
+        };
+        if let Some(e) = self.emitter.filter(|_| recycle == 0) {
+            self.emitted += self.emit_rate(&e) * self.domain.time_scale * self.frame_span / 60.0;
             let wanted = (self.active as f32 + self.emitted.floor()).min(self.capacity as f32) as u32;
             self.emitted = self.emitted.fract();
             emit = (self.active, wanted);
             self.active = wanted;
         }
         let mut uniforms = self.uniforms(emit);
+        uniforms.emit[3] = recycle;
+        uniforms.bounds[3] = (self.recycle_floor - self.domain.origin[1]) / self.domain.dx;
         uniforms.bounds[1] = if collider.is_some() { 1.0 } else { 0.0 };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
         let collider_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1149,7 +1192,10 @@ impl MpmSolver {
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Forge MPM"), timestamp_writes: crate::pass_timing::compute_writes(&slot) });
         pass.set_bind_group(0, &self.sim_groups[self.current], &[]);
         pass.set_bind_group(1, &collider_group, &[]);
-        if emit.1 > emit.0 {
+        if recycle > 0 {
+            pass.set_pipeline(&self.emit);
+            pass.dispatch_workgroups(px, py, 1);
+        } else if emit.1 > emit.0 {
             pass.set_pipeline(&self.emit);
             pass.dispatch_workgroups((emit.1 - emit.0).div_ceil(256), 1, 1);
         }
@@ -1187,7 +1233,7 @@ impl MpmSolver {
         }
         drop(pass);
         self.frame += 1;
-        self.time += self.domain.time_scale / 60.0;
+        self.time += self.domain.time_scale * self.frame_span / 60.0;
     }
 }
 
@@ -1242,7 +1288,7 @@ fn vs_grain(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> G
     out.world = center + (right * corner.x + up * corner.y) * r * 1.3 + toward;
     out.clip = frame.view_proj * vec4f(out.world, 1.0);
     out.center = center;
-    out.seed = particles[i].v.w;
+    out.seed = fract(particles[i].v.w);
     out.vel = particles[i].v.xyz * md.origin.w;
     out.index = i;
     return out;
@@ -1299,7 +1345,7 @@ fn fs_grain_shade(@builtin(position) pos: vec4f) -> GOut {
     if (id == 0u) { discard; }
     let i = id - 1u;
     let center = grain_world(i);
-    let seed = particles[i].v.w;
+    let seed = fract(particles[i].v.w);
     let vel = particles[i].v.xyz * md.origin.w;
     let size = vec2f(textureDimensions(grain_ids));
     let ndc = pos.xy / size * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0);
@@ -1358,16 +1404,16 @@ struct SOut { @builtin(position) clip: vec4f, @location(0) uv: vec2f };
 
 @vertex
 fn vs_shadow(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> SOut {
-    // A liquid's shadow is one soft mass: every 4th particle (tile-sorted,
-    // so spread through it), drawn wider, covers it at a quarter the cost.
-    let stride = select(1u, 4u, md.absorb.w > 0.5);
+    // A liquid's shadow is one soft mass: every 8th particle (tile-sorted,
+    // so spread through it), drawn wider, covers it at an eighth the cost.
+    let stride = select(1u, 8u, md.absorb.w > 0.5);
     let center = md.origin.xyz + particles[i * stride].x.xyz * md.origin.w;
     let corner = array(vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0), vec2f(1.0, 1.0))[v];
     let to_light = normalize(light.pos.xyz - center);
     let side = normalize(cross(to_light, select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(to_light.y) > 0.9)));
     let up = cross(side, to_light);
     // Liquid shadows from the whole (overlapping) volume; grains from each.
-    let r = md.params.x * select(1.0, 1.8, md.absorb.w > 0.5);
+    let r = md.params.x * select(1.0, 2.3, md.absorb.w > 0.5);
     var out: SOut;
     out.clip = light.view_proj * vec4f(center + (side * corner.x + up * corner.y) * r, 1.0);
     out.uv = corner;
@@ -1874,8 +1920,8 @@ impl MpmPasses {
         pass.set_pipeline(&self.shadow);
         pass.set_bind_group(0, light_group, &[]);
         pass.set_bind_group(1, &draw.group, &[]);
-        // Liquids: every 4th particle (see vs_shadow).
-        pass.draw(0..4, 0..if draw.liquid { draw.count / 4 } else { draw.count });
+        // Liquids: every 8th particle (see vs_shadow).
+        pass.draw(0..4, 0..if draw.liquid { draw.count / 8 } else { draw.count });
     }
 
     /// Grains into the G-buffer after the opaque pass: nearest grain per
@@ -1970,6 +2016,11 @@ impl MpmPasses {
 
     /// The liquid surface's depth (smoothed) and thickness, culled by the
     /// scene depth so far. Then `draw_liquid` in the G-buffer pass.
+    /// Whether a filtered liquid surface is in the targets already.
+    pub(crate) fn has_liquid_surface(&self) -> bool {
+        self.liquid.is_some()
+    }
+
     pub(crate) fn encode_liquid(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, targets: &FrameTargets, lit_group: &wgpu::BindGroup, draw: &MatterDrawGroup, focal_px: f32) {
         // Half resolution: the surface is smooth by construction, so a quarter
         // of the pixels carry it; the composite upsamples depth-aware.
@@ -2114,6 +2165,44 @@ mod tests {
         // It fell to the floor (3 cells of wall) and kept its shape there.
         assert!(low < 4.5 && low > 1.5, "lowest {low}");
         assert!(high > 9.0 && high < 15.0, "highest {high}");
+    }
+
+    #[test]
+    fn a_full_pour_recycles_its_oldest_particles_at_the_nozzle() {
+        let Some(gpu) = test_gpu() else {
+            eprintln!("no GPU adapter: skipped");
+            return;
+        };
+        let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let domain = MpmDomain { origin: [0.0; 3], dx: 0.05, dims: [32, 48, 32], substeps: 2, gravity: 9.8, time_scale: 1.0 };
+        let mut solver = MpmSolver::new(&gpu.device, domain, MpmMaterial::liquid_gold(), &[], 3_000);
+        solver.frame_span = 2.0;
+        solver.recycle = true;
+        solver.emitter = Some(Emitter { position: [0.8, 2.0, 0.8], velocity: [0.0, -1.0, 0.0], radius: 0.12, rate: 0.0 });
+        let step = |solver: &mut MpmSolver| {
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            solver.encode_frame(&gpu.device, &gpu.queue, &mut encoder, None);
+            gpu.queue.submit([encoder.finish()]);
+        };
+        let mut steps = 0;
+        while solver.active < solver.capacity {
+            step(&mut solver);
+            steps += 1;
+            assert!(steps < 2_000, "never filled");
+        }
+        // Long enough that every particle has fallen far from the nozzle,
+        // were none taken back.
+        for _ in 0..steps.max(60) {
+            step(&mut solver);
+        }
+        let out = read_particles(&gpu, &solver);
+        assert!(pollster::block_on(scope.pop()).is_none(), "validation errors");
+        assert_eq!(out.len(), 3_000);
+        assert!(out.iter().all(|p| p.x.iter().all(|c| c.is_finite())), "non-finite particle");
+        let nozzle_cell = 2.0 / domain.dx;
+        let in_stream = out.iter().filter(|p| p.x[1] > nozzle_cell - 6.0).count();
+        assert!(in_stream > 20, "the nozzle still pours when full: {in_stream} near it");
+        assert!(out.iter().all(|p| (0.0..1.0).contains(&p.v[3].fract())), "seed fraction kept");
     }
 
     /// `cargo test --release mpm_bench -- --ignored --nocapture`

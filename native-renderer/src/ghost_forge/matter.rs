@@ -29,6 +29,8 @@ impl Matter {
 
     /// Shadows and every surface into the forge's G-buffer. `focal_px`: the
     /// camera's focal length in pixels (the liquid filter's screen radius).
+    /// `fresh_liquid` false keeps last frame's filtered liquid surface (the
+    /// particles and camera have not moved since).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn encode_surfaces(
         &mut self,
@@ -41,6 +43,7 @@ impl Matter {
         volumes: &[&SdfVolume],
         solvers: &[&MpmSolver],
         focal_px: f32,
+        fresh_liquid: bool,
     ) {
         self.sdf.write_lights(queue, lights);
         let draws: Vec<_> = solvers.iter().filter(|s| s.active > 0).map(|s| self.mpm.prepare(device, s)).collect();
@@ -88,7 +91,7 @@ impl Matter {
         let liquids: Vec<_> = draws.iter().filter(|d| MpmPasses::is_liquid(d)).collect();
         let glass = volumes.iter().any(|v| v.is_glass());
         // One liquid surface per frame shares the filter targets.
-        if let Some(draw) = liquids.first() {
+        if let Some(draw) = liquids.first().filter(|_| fresh_liquid || !self.mpm.has_liquid_surface()) {
             self.mpm.encode_liquid(device, encoder, targets, &frame.lit_group, draw, focal_px);
         }
         if glass || !liquids.is_empty() {

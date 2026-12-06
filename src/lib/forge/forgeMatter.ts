@@ -102,7 +102,8 @@ const STAGES: Record<ForgeMatterPreset, Stage> = {
     props: [BACKDROP, ...NEON],
   },
   'morph-glass': {
-    camera: camera([0.4, 1.15, 3.2], [0, 0.95, 0], 50, 2.8),
+    // Wider than the still (40 mm): the orbiting drops stay in frame.
+    camera: camera([0.4, 1.15, 3.2], [0, 0.95, 0], 40, 2.8),
     lights: GLASS_LIGHTS,
     fog: fog(0.02, [0.9, 0.9, 1]),
     optics: { exposure: 1.3, bloom: 0.08, streak: 0.04 },

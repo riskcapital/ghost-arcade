@@ -7,8 +7,10 @@
 //! edge kicks the glass forward through its morph and splashes the pool;
 //! the level itself thickens the pour.
 //!
-//! A solver keeps its particles until it is full; then the pour stops,
-//! the pool holds for `HOLD_SECONDS` and the solver starts over.
+//! A full solver recycles: the nozzle takes back the oldest particles (by
+//! then run off the form) as fast as it pours, so the pool stays its size.
+//! The solver steps at 30 Hz (two shown frames a step) and the liquid
+//! surface refilters on the frames between, so no frame carries both.
 
 use serde_json::Value;
 
@@ -18,13 +20,18 @@ use super::mpm_solver::{Emitter, ForceField, MpmDomain, MpmMaterial, MpmSolver};
 use super::sdf_volume::{Blend, Form, Look, Sculpt, SdfDesc, SdfVolume, Shape};
 use super::{GhostForge, PreparedFrame, SpotLight};
 
-const HOLD_SECONDS: f32 = 3.0;
+/// Shown frames per solver step.
+const SIM_EVERY: u32 = 2;
+/// Substeps per solver step.
+const SIM_SUBSTEPS: u32 = 2;
 /// Frames a splash pushes the pool outward.
 const SPLASH_FRAMES: u32 = 10;
 /// How far one kick moves the glass through its morph (volume seconds).
 const KICK_PHASE: f32 = 0.9;
 const KICK_RISE: f32 = 0.5;
 const KICK_REARM: f32 = 0.25;
+/// Rebuilds per volume second of a moving collider under a pour.
+const COLLIDER_HZ: f32 = 15.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MatterPreset {
@@ -53,12 +60,15 @@ impl MatterPreset {
         }
     }
 
-    /// Particles before the pour holds and starts over. Gold over glass
-    /// keeps a thin stream: a long pour coats the whole form and breaks up.
+    /// Particles in a full pool (then the nozzle recycles the oldest): what
+    /// the look needs and a frame can carry. Gold over glass keeps a thin
+    /// stream: a long pour coats the whole form and breaks up.
     fn max_particles(self) -> u32 {
         match self {
             Self::GoldOverGlass => 12_000,
-            _ => 350_000,
+            // Ink films thin out and bead below this.
+            Self::ViscousInk => 120_000,
+            _ => 100_000,
         }
     }
 
@@ -319,9 +329,11 @@ pub(crate) struct MatterLayer {
     kick: f32,
     edge: KickEdge,
     splash: u32,
-    /// Seconds the full pool has held (the pour is off meanwhile).
-    held: f32,
     last_time: Option<f32>,
+    /// Shown frames since the solver last stepped.
+    since_step: u32,
+    /// The view the liquid surface was filtered for.
+    surface_view: Option<(Camera, u32, u32)>,
 }
 
 impl MatterLayer {
@@ -337,9 +349,15 @@ impl MatterLayer {
             kick: 0.0,
             edge: KickEdge::default(),
             splash: 0,
-            held: 0.0,
             last_time: None,
+            since_step: 0,
+            surface_view: None,
         }
+    }
+
+    /// The solver's substeps per frame (0 without one).
+    pub(crate) fn substeps(&self) -> u32 {
+        self.solver.as_ref().map_or(0, |(_, s)| s.substeps())
     }
 
     /// Particles live in the solver (0 without one).
@@ -385,6 +403,13 @@ impl MatterLayer {
         if self.kick > 0.01 && sdf.look.glass {
             sdf.sculpt.curl += 0.05 * self.kick / KICK_PHASE;
         }
+        if !sdf.moves() {
+            // A still form builds once.
+            sdf.time = 0.0;
+        } else if desc.preset.liquid().is_some() {
+            // A slow collider under a pour rebuilds at 15 Hz.
+            sdf.time = (sdf.time * COLLIDER_HZ).floor() / COLLIDER_HZ;
+        }
         if self.volume.as_ref().is_none_or(|(preset, v)| *preset != desc.preset || v.dims != dims) {
             self.volume = Some((desc.preset, SdfVolume::new(device, &self.matter.sdf, dims, self.adapter_r16)));
         }
@@ -400,22 +425,32 @@ impl MatterLayer {
             return;
         };
         let key = (desc.preset, liquid, desc.max_particles);
-        if self.solver.as_ref().is_none_or(|(have, _)| *have != key) || self.held >= HOLD_SECONDS {
+        let fresh = self.solver.as_ref().is_none_or(|(have, _)| *have != key);
+        if fresh {
             let (domain, _) = preset_pour(desc.preset);
-            self.solver = Some((key, MpmSolver::new(device, domain, liquid.material(), &[], desc.max_particles)));
-            self.held = 0.0;
+            let mut solver = MpmSolver::new(device, domain, liquid.material(), &[], desc.max_particles);
+            solver.frame_span = SIM_EVERY as f32;
+            solver.recycle = true;
+            // The floor is y = 0; a few cells up catches the run-off.
+            solver.recycle_floor = 0.06;
+            // Two substeps a step whatever the span: past the wave limit the
+            // solver softens the bulk stiffness (a little more give in the pool).
+            solver.max_substeps = SIM_SUBSTEPS;
+            self.solver = Some((key, solver));
+            self.since_step = u32::MAX / 2;
         }
+        self.since_step += 1;
+        if self.since_step < SIM_EVERY {
+            return;
+        }
+        self.since_step = 0;
         let (_, mut nozzle) = preset_pour(desc.preset);
         let Some((_, solver)) = self.solver.as_mut() else { return };
         let base = liquid.material();
         solver.material.viscosity = base.viscosity * desc.viscosity;
-        let full = solver.active + 2_000 >= solver.capacity;
-        if full {
-            self.held += dt;
-        }
         // The level thickens the pour; a kick adds a burst.
         let rate = desc.pour * (1.0 + desc.impulse) * if self.splash > 0 { 1.6 } else { 1.0 };
-        solver.emitter = if rate > 0.01 && !full {
+        solver.emitter = if rate > 0.01 {
             nozzle.velocity = nozzle.velocity.map(|v| v * rate.sqrt());
             nozzle.radius *= rate.sqrt().clamp(0.5, 1.6);
             Some(nozzle)
@@ -427,7 +462,7 @@ impl MatterLayer {
             // Push the pool out from under the nozzle: a crown.
             let at = [nozzle.position[0], 0.3, nozzle.position[2]];
             solver.fields.push(ForceField::Attract { position: at, strength: -90.0 * self.splash as f32 / SPLASH_FRAMES as f32, radius: 0.45 });
-            self.splash -= 1;
+            self.splash = self.splash.saturating_sub(SIM_EVERY);
         }
         let collider = self.volume.as_ref().map(|(_, v)| v);
         solver.encode_frame(device, queue, encoder, collider);
@@ -450,7 +485,12 @@ impl MatterLayer {
         let focal_px = height as f32 * 0.5 / (camera.fov_y(aspect) * 0.5).tan();
         let volumes: Vec<&SdfVolume> = self.volume.iter().map(|(_, v)| v).collect();
         let solvers: Vec<&MpmSolver> = self.solver.iter().map(|(_, s)| s).collect();
-        self.matter.encode_surfaces(device, queue, encoder, forge, frame, lights, &volumes, &solvers, focal_px);
+        let view = (*camera, height, aspect.to_bits());
+        // The surface refilters the frame after a step, so no frame carries
+        // both the step and the filter.
+        let fresh = self.since_step == 1 || self.surface_view != Some(view);
+        self.surface_view = Some(view);
+        self.matter.encode_surfaces(device, queue, encoder, forge, frame, lights, &volumes, &solvers, focal_px, fresh);
     }
 }
 

@@ -338,7 +338,7 @@ fn forge_matter_stills_and_budget() {
             };
             {
                 let prepared = forge.prepare(device, queue, &scene);
-                matter.encode_surfaces(device, queue, &mut encoder, forge, &prepared, &still.lights, &vols, &sols, focal_px);
+                matter.encode_surfaces(device, queue, &mut encoder, forge, &prepared, &still.lights, &vols, &sols, focal_px, true);
                 forge.encode_fog(device, &mut encoder, &prepared);
             }
             forge.encode_optics(device, &mut encoder, &output_view);

@@ -1010,4 +1010,70 @@ mod tests {
         let _ = device.poll(wgpu::PollType::wait_indefinitely());
         assert!(pollster::block_on(scope.pop()).is_none(), "validation errors");
     }
+
+    /// The app's Glass & Liquid scenes (forgeMatterParams JSON in
+    /// `GA_FORGE_BENCH_DIR/<preset>.json`) at the Mac's shared 1024² frame
+    /// shown 16:9; wall ms per synced frame over time.
+    /// `cargo test --release forge_matter_layer_bench -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn forge_matter_layer_bench() {
+        let Some(gpu) = super::super::test_gpu_core_limits() else { return };
+        let device = &gpu.device;
+        let dir = std::env::var("GA_FORGE_BENCH_DIR").expect("GA_FORGE_BENCH_DIR");
+        let presets = std::env::var("GA_FORGE_BENCH_PRESETS").unwrap_or_else(|_| "gold-pour,viscous-ink".into());
+        let frames: u32 = std::env::var("GA_FORGE_BENCH_FRAMES").ok().and_then(|f| f.parse().ok()).unwrap_or(1200);
+        let (width, height) = (1024u32, 1024u32);
+        let format = wgpu::TextureFormat::Rgba16Float;
+        let output = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Forge Bench Slot"),
+            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = output.create_view(&Default::default());
+        for preset in presets.split(',') {
+            let (file, bare) = match preset.strip_suffix("-bare") {
+                Some(file) => (file, true),
+                None => (preset, false),
+            };
+            let mut json: Value = serde_json::from_str(&std::fs::read_to_string(format!("{dir}/{file}.json")).unwrap()).unwrap();
+            if let Some(max) = std::env::var("GA_FORGE_BENCH_MAX").ok().and_then(|m| m.parse::<u32>().ok()) {
+                for p in json["forge"]["producers"].as_array_mut().unwrap() {
+                    if p["kind"] == "matter" {
+                        p["maxParticles"] = max.into();
+                    }
+                }
+            }
+            if bare {
+                // The stage without its matter: the Forge's own cost.
+                json["forge"]["producers"].as_array_mut().unwrap().retain(|p| p["kind"] != "matter");
+            }
+            let desc = ForgeSceneDesc::from_params(&json);
+            let mut layer = ForgeLayer::new(device, &gpu.queue, width, height, format);
+            layer.set_display_aspect(Some(16.0 / 9.0));
+            if let Some(stages) = std::env::var("GA_FORGE_BENCH_STAGES").ok().and_then(|s| s.parse().ok()) {
+                layer.stages = stages;
+            }
+            let mut window = Vec::new();
+            for frame in 0..frames {
+                let start = std::time::Instant::now();
+                let mut encoder = device.create_command_encoder(&Default::default());
+                layer.render(device, &gpu.queue, &mut encoder, &desc, frame as f32 / 60.0, &view);
+                gpu.queue.submit([encoder.finish()]);
+                let _ = device.poll(wgpu::PollType::wait_indefinitely());
+                window.push(start.elapsed().as_secs_f32() * 1000.0);
+                if window.len() == 120 {
+                    window.sort_by(f32::total_cmp);
+                    let mean = window.iter().sum::<f32>() / window.len() as f32;
+                    eprintln!("{preset} t={:>5.1}s substeps={} particles={:>7} mean={mean:>5.2} ms p90={:>5.2} ms", frame as f32 / 60.0, layer.matter.as_ref().map_or(0, |m| m.substeps()), layer.matter_particles(), window[107]);
+                    window.clear();
+                }
+            }
+        }
+    }
 }

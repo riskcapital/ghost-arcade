@@ -212,6 +212,15 @@ pub(crate) struct SdfDesc {
     pub(crate) depth: Option<DepthSource>,
 }
 
+impl SdfDesc {
+    /// Whether `time` changes the volume: orbiting or spinning forms, a
+    /// bumpy blob's drifting noise, or a curl warp with a speed.
+    pub(crate) fn moves(&self) -> bool {
+        self.forms.iter().any(|f| (f.orbit[0] != 0.0 && f.orbit[1] != 0.0) || f.spin != 0.0 || matches!(f.shape, Shape::Blob { bumps, .. } if bumps != 0.0))
+            || (self.sculpt.curl > 0.0 && self.sculpt.curl_speed != 0.0)
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct GpuForm {
