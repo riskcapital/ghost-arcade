@@ -1,7 +1,7 @@
 /**
  * Live values: what the engines that move parameters on their own work out
- * each frame (Auto, audio and LFO modulation, Music motion, the Music
- * Studio's note and voice inputs).
+ * each frame (Auto, audio and LFO modulation, the signal bus, Music motion,
+ * the Music Studio's note and voice inputs).
  *
  * They used to be written into the project store and the VJ launcher store
  * every frame. That woke everything that watches those stores (panels, the
@@ -25,9 +25,10 @@
  */
 import { writable, type Readable } from 'svelte/store';
 
-/** Who wrote a value. Later ones win on the same key. */
-export type LiveProducer = 'auto' | 'mod' | 'music' | 'studio';
-const ORDER: LiveProducer[] = ['auto', 'mod', 'music', 'studio'];
+/** Who wrote a value. Later ones win on the same key. 'bus': the signal
+ *  bus's routes (control/signalBus.ts). */
+export type LiveProducer = 'auto' | 'mod' | 'bus' | 'music' | 'studio';
+const ORDER: LiveProducer[] = ['auto', 'mod', 'bus', 'music', 'studio'];
 
 export type LiveValues = Record<string, number>;
 export type LiveDeck = 'A' | 'B';

@@ -66,7 +66,7 @@ import { currentLedTimeline } from '../timeline/leds/ledRuntime';
 import { controllerNeedsPicture, renderTimelineLeds } from '../timeline/leds/ledRender';
 import { acquireNativeCompositeMirror, compositeMirrorCanvas, compositeMirrorPixels, type CompositeMirrorHandle } from '../sync/nativeCompositeMirror';
 import { onLedTimelineChange } from '../timeline/leds/ledRuntime';
-import { controlLineFrame } from '../timeline/lines/lineRuntime';
+import { busLedDrive, controlLineFrame } from '../timeline/lines/lineRuntime';
 import { buildCoreWLEDPlan, coreWLEDBlocker, CORE_WLED_MAX_DIM, CORE_WLED_FPS } from './corePlan';
 import { masterWarpKey, warpSamplePoints, type MasterWarpLike } from './masterWarpPoints';
 
@@ -781,6 +781,8 @@ export function startWLEDNativeOutput(): () => void {
     }),
     // The Timeline's lines and LED rows decide which controllers the core may take.
     controlLineFrame.subscribe(() => reconcileNative()),
+    // So do the LED keys the signal bus drives.
+    busLedDrive.subscribe(() => reconcileNative()),
     onLedTimelineChange(() => reconcileNative()),
   ];
   return () => {
