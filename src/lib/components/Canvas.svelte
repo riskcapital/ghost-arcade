@@ -207,6 +207,9 @@
   import type { WebGPUPilot } from '$lib/renderer/webgpuPilot';
   import { probeWebGPU, getWebGPUInfo, isWebGPUSupported, isPilotEffectivelyEnabled } from '$lib/renderer/webgpuCapability';
   import { webgpuPilotMetrics, resetWebgpuPilotMetrics } from '$lib/stores/webgpuPilotStore';
+  import { asUint8FrameData, type RawFrameData } from '$lib/canvas/frameData';
+  import { formatGpuBytes, formatGpuMs, gpuLayerGraphStats, gpuQualityAppliedSummary } from '$lib/canvas/gpuStats';
+  import { calcContainerSize, layoutOffsetWithin, nativePreviewChromeOffsetY } from '$lib/canvas/layout';
 
   // FPS tracking
   let fpsFrameCount = 0;
@@ -551,12 +554,6 @@
     _stopPolling?: () => void;
   }
   const spoutReceivers = new Map<string, SpoutReceiverContext>();
-  type RawFrameData = ArrayBuffer | ArrayBufferView;
-  function asUint8FrameData(data: RawFrameData): Uint8Array {
-    return ArrayBuffer.isView(data)
-      ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
-      : new Uint8Array(data);
-  }
 
   // NDI receiver context — mirrors SpoutReceiverContext. One entry per
   // active NDI receiver clip (keyed by the per-layer cacheKey, same
@@ -1549,35 +1546,6 @@
     gpuDebugHudSnapshot = getGpuDebugSnapshot();
   }
 
-  function formatGpuMs(value: any): string {
-    const n = Number(value);
-    return Number.isFinite(n) ? `${n.toFixed(2)}ms` : 'n/a';
-  }
-
-  function formatGpuBytes(value: any): string {
-    const n = Number(value);
-    if (!Number.isFinite(n) || n <= 0) return '0 MB';
-    return `${(n / (1024 * 1024)).toFixed(n >= 10 * 1024 * 1024 ? 1 : 2)} MB`;
-  }
-
-  function gpuLayerGraphStats(layer: any): { cpuMs: string; passCount: number } {
-    const shader = layer?.shader ?? {};
-    const stats = shader?.smoke ?? shader;
-    const passes = Array.isArray(stats?.passes) ? stats.passes : [];
-    return {
-      cpuMs: formatGpuMs(stats?.graphCpuMs),
-      passCount: passes.length,
-    };
-  }
-
-  function gpuQualityAppliedSummary(layer: any): string {
-    const applied = layer?.quality?.applied;
-    if (!applied || typeof applied !== 'object') return 'no caps';
-    const keys = Object.keys(applied);
-    if (!keys.length) return 'no caps';
-    return keys.slice(0, 3).map((key) => `${key}:${applied[key]?.to}`).join('  ');
-  }
-
   function updateGpuQualityGovernor(avgFrameMs: number): void {
     const runtime = getGhostGpuRuntime();
     if (!runtime || gpuLayerRenderers.size === 0 || isOutputMode || isOsrMode || nativeEngineRequested()) return;
@@ -1753,19 +1721,6 @@
   // Track if context was lost
   let contextLost = false;
 
-  /** Calculate the largest rectangle matching projectAspect that fits within parentW × parentH */
-  function calcContainerSize(parentW: number, parentH: number, projW: number, projH: number) {
-    const projAspect = projW / projH;
-    const parentAspect = parentW / parentH;
-    if (parentAspect > projAspect) {
-      // Parent is wider → height-limited
-      return { w: Math.round(parentH * projAspect), h: Math.round(parentH) };
-    } else {
-      // Parent is taller → width-limited
-      return { w: Math.round(parentW), h: Math.round(parentW / projAspect) };
-    }
-  }
-
   /** Set the container's display dimensions to match the project aspect ratio */
   function sizeContainer(parentW: number, parentH: number) {
     const pW = $project.width || 1920;
@@ -1785,21 +1740,6 @@
       }
     }
     publishEditorCanvasGeometry();
-  }
-
-  function layoutOffsetWithin(
-    element: HTMLElement,
-    ancestor: HTMLElement,
-  ): { x: number; y: number } | null {
-    let x = 0;
-    let y = 0;
-    let current: HTMLElement | null = element;
-    while (current && current !== ancestor) {
-      x += current.offsetLeft;
-      y += current.offsetTop;
-      current = current.offsetParent as HTMLElement | null;
-    }
-    return current === ancestor ? { x, y } : null;
   }
 
   function publishEditorCanvasGeometry(): EditorCanvasGeometry | null {
@@ -7637,12 +7577,6 @@
 
   function openAddLayerMenu(): void {
     window.dispatchEvent(new CustomEvent('ghost:open-add-layer-menu'));
-  }
-
-  function nativePreviewChromeOffsetY(): number {
-    if (typeof window === 'undefined') return 0;
-    const offset = Number(window.outerHeight || 0) - Number(window.innerHeight || 0);
-    return Number.isFinite(offset) ? Math.max(0, Math.min(96, offset)) : 0;
   }
 
   function nativePreviewWindowRect(): { x: number; y: number; width: number; height: number } | null {
