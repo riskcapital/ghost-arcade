@@ -145,6 +145,13 @@ export function currentSignalBus(): CompiledSignalBus | null {
 
 let raf: number | null = null;
 let lastAt = 0;
+/** What a frame of the bus costs in JS, ms, smoothed (the patch matrix shows it). */
+let frameMs = 0;
+
+/** The bus's JS time a frame, ms, smoothed over about a second. 0 with no patch. */
+export function signalBusFrameMs(): number {
+  return patch ? frameMs : 0;
+}
 
 function frame(): void {
   raf = null;
@@ -154,7 +161,9 @@ function frame(): void {
   const dt = lastAt > 0 ? Math.min(0.1, Math.max(0, (now - lastAt) / 1000)) : 1 / 60;
   lastAt = now;
   try {
+    const t0 = performance.now();
     stepSignalBus(dt);
+    frameMs += (performance.now() - t0 - frameMs) * 0.05;
   } catch (err) {
     console.warn('[signalBus] frame failed:', err);
   }
