@@ -95,6 +95,7 @@
   import SurfaceLinkModal from './lib/components/SurfaceLinkModal.svelte';
   import { pickSongForShow } from './lib/show/showFromAudio';
   import SettingsPanel from './lib/components/SettingsPanel.svelte';
+  import DataHubPanel from './lib/components/datahub/DataHubPanel.svelte'; // W5 DataHub: opens from Settings → Data Feeds
   import InteractiveStudio from './lib/components/studio/InteractiveStudio.svelte';
   import DesktopCalibrationImport from './lib/components/studio/DesktopCalibrationImport.svelte';
   import {readMobileCalibration} from './lib/output/mobileCalibrationImport';
@@ -9635,6 +9636,7 @@
       isOpen={showSettings}
       onClose={() => showSettings = false}
     />
+    <DataHubPanel />
 
     <!-- Stage designer authoring UI; Canvas owns the render viewport. -->
     {#if showStage3D}

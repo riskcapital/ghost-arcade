@@ -8,7 +8,7 @@
 //   datahub_list_connectors, datahub_get_state, datahub_set_feeds,
 //   datahub_test_feed, datahub_history, datahub_pick_file
 // Main -> renderer (preload `on` allowlist):
-//   datahub-frame   { t, layoutVersion, values: Float32Array, trig: Uint8Array } at ~30 Hz
+//   datahub-frame   { t, layoutVersion, values, raw: Float32Array, trig: Uint8Array } at ~30 Hz
 //   datahub-layout  { version, signals: [{ name: 'data:<feed>.<field>', row, column, ... }] }
 //   datahub-status  [{ id, state, warning, error, ... }]
 //   datahub-event   { signal, kind, value, label, t }
@@ -84,6 +84,7 @@ function register(ctx = {}) {
       t: frame.t,
       layoutVersion: frame.layoutVersion,
       values: frame.values,
+      raw: frame.raw,
       trig: frame.trig,
     }),
     onLayout: (layout) => toMain('datahub-layout', layout),

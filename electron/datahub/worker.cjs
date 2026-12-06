@@ -35,6 +35,7 @@ let engineDir = null;
 let tickTimer = null;
 let tickHz = 60;
 let frameEvery = 2;
+let heldTrig = null;
 let ticks = 0;
 let lastTick = 0;
 let tickRunning = false;
@@ -70,7 +71,17 @@ function startTicking() {
       lastTick = at;
       const frame = engine.tick(dt);
       ticks += 1;
-      if (ticks % frameEvery === 0 || frame.textures.length > 1) post({ type: 'frame', ...frame });
+      // Frames go out every frameEvery ticks; a trigger on a tick in between
+      // is carried into the next frame instead of being lost.
+      if (heldTrig && heldTrig.length === frame.trig.length) {
+        for (let i = 0; i < frame.trig.length; i++) frame.trig[i] |= heldTrig[i];
+      }
+      if (ticks % frameEvery === 0 || frame.textures.length > 1) {
+        heldTrig = null;
+        post({ type: 'frame', ...frame });
+      } else {
+        heldTrig = frame.trig;
+      }
     } catch (err) {
       log(`tick failed: ${err?.message || err}`);
     } finally {

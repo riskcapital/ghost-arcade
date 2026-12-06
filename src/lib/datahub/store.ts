@@ -54,6 +54,7 @@ export interface DataSignalTable {
   layoutVersion: number;
   index: Map<string, number>;
   values: Float32Array;
+  raw: Float32Array;
   trig: Uint8Array;
   /** Triggers since the last takeDataTrigger() per signal. */
   pendingTrig: Uint8Array;
@@ -68,6 +69,7 @@ export function createSignalTable(layout: DataHubLayout): DataSignalTable {
     layoutVersion: layout.version,
     index,
     values: new Float32Array(count),
+    raw: new Float32Array(count).fill(NaN),
     trig: new Uint8Array(count),
     pendingTrig: new Uint8Array(count),
     t: 0,
@@ -80,6 +82,7 @@ export function applyFrame(table: DataSignalTable, frame: DataHubFrame): boolean
   const count = Math.min(table.values.length, frame.values.length);
   for (let i = 0; i < count; i++) {
     table.values[i] = frame.values[i];
+    table.raw[i] = frame.raw?.[i] ?? NaN;
     table.trig[i] = frame.trig?.[i] ?? 0;
     if (table.trig[i]) table.pendingTrig[i] = 1;
   }
@@ -96,6 +99,12 @@ let unsubscribers: Array<() => void> = [];
 export function dataSignal(name: string): number {
   const at = table.index.get(name);
   return at === undefined ? 0 : table.values[at];
+}
+
+/** Latest raw reading of a signal in its own units (NaN if none yet). */
+export function dataSignalRaw(name: string): number {
+  const at = table.index.get(name);
+  return at === undefined ? NaN : table.raw[at];
 }
 
 /** True once per trigger: reading it clears it. */
@@ -184,4 +193,14 @@ export function starterFeeds(lat: number, lon: number): DataFeedSpec[] {
     },
     { id: 'space', type: 'space:noaa-swpc', label: 'Space weather', config: {} },
   ];
+}
+
+/** The Data panel (DataHubPanel.svelte) is open. */
+export const dataHubPanelOpen = writable(false);
+
+/** Window event that opens the Data panel from anywhere (Settings, the tour, a menu). */
+export const OPEN_DATAHUB_EVENT = 'open-datahub';
+
+export function openDataHubPanel(): void {
+  dataHubPanelOpen.set(true);
 }

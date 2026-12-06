@@ -72,6 +72,7 @@ export const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
   { section: 'controls:keyboard', label: 'Keyboard bindings', anchor: 'keyboard-bindings', keywords: 'keys trigger toggle nudge' },
   { section: 'controls:mediapipe', label: 'Camera & Body', anchor: 'mediapipe', keywords: 'mediapipe webcam hands face body gestures tracking' },
   { section: 'controls:kinect', label: 'Kinect', anchor: 'kinect', keywords: 'depth xbox zones body' },
+  { section: 'controls:data', label: 'Data feeds', anchor: 'datahub', keywords: 'data weather sun moon earthquake space api json websocket mqtt sensors csv feeds datatex' },
   // Lighting & stage
   { section: 'lighting:leds', tab: 'wled', label: 'WLED controllers', anchor: 'wled', keywords: 'wled leds strip udp' },
   { section: 'lighting:leds', tab: 'pixelmap', label: 'Art-Net / sACN pixel mapping', anchor: 'pixelmap', keywords: 'artnet sacn e1.31 fixtures universes pixel mapping dmx out' },

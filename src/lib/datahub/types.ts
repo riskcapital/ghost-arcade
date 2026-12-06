@@ -126,6 +126,8 @@ export interface DataHubFrame {
   layoutVersion: number;
   /** Conditioned 0..1 values, one per signal in layout order. */
   values: Float32Array;
+  /** Latest raw readings in the feed's own units (NaN before the first). */
+  raw?: Float32Array;
   /** 1 on the tick a signal's trigger fired. */
   trig: Uint8Array;
 }

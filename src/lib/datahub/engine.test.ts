@@ -155,6 +155,35 @@ describe('engine', () => {
     engine.stop();
   });
 
+  it('re-tunes a running feed without fetching it again, and sends raw readings', async () => {
+    const clock = fakeClock(T0);
+    let calls = 0;
+    const fetch = async () => { calls += 1; return new Response(JSON.stringify({ current: { wind_speed_10m: 10, wind_direction_10m: 0 } })); };
+    const engine = createDataHubEngine({
+      cacheDir: tempDir(), env: { fetch, now: clock.now }, now: clock.now,
+      setTimer: clock.setTimeout, clearTimer: clock.clearTimeout,
+    });
+    const spec = { id: 'w', type: 'weather:open-meteo', config: { lat: 0, lon: 0, intervalMs: 600000 }, fields: { windSpeed: { domain: [0, 20], smoothing: { mode: 'none' } } } };
+    engine.configure([spec]);
+    await clock.advance(200);
+    let frame = engine.tick(1 / 60);
+    expect(calls).toBe(1);
+    expect(frame.values[0]).toBeCloseTo(0.5, 3);
+    expect(frame.raw[0]).toBe(10);
+    // A new range and label: same source, so no new request and no jump back to 0.
+    engine.configure([{ ...spec, label: 'Wind', fields: { windSpeed: { domain: [0, 40], smoothing: { mode: 'none' } } } }]);
+    await clock.advance(200);
+    frame = engine.tick(1 / 60);
+    expect(calls).toBe(1);
+    expect(frame.values[0]).toBeCloseTo(0.25, 3);
+    expect(engine.status()[0]).toMatchObject({ label: 'Wind', state: 'live' });
+    // A new location is a different source: fetched again.
+    engine.configure([{ ...spec, config: { ...spec.config, lat: 10 } }]);
+    await clock.advance(200);
+    expect(calls).toBe(2);
+    engine.stop();
+  });
+
   it('connector events become trigger impulses and events', async () => {
     const clock = fakeClock(T0);
     let features: any[] = [];

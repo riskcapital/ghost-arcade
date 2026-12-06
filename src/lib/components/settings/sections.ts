@@ -12,7 +12,7 @@
 export type SectionId =
   | 'general:appearance' | 'general:workspace'
   | 'output:display' | 'output:sharing' | 'output:recording' | 'output:performance'
-  | 'controls:sync' | 'controls:midi' | 'controls:osc' | 'controls:keyboard' | 'controls:mediapipe' | 'controls:kinect'
+  | 'controls:sync' | 'controls:midi' | 'controls:osc' | 'controls:keyboard' | 'controls:mediapipe' | 'controls:kinect' | 'controls:data'
   | 'lighting:leds' | 'lighting:dmx' | 'lighting:projectors'
   | 'automation:schedule' | 'automation:ai'
   | 'system:addons' | 'system:diagnostics';
@@ -21,7 +21,7 @@ export type IconName =
   | 'palette' | 'sliders-horizontal' | 'monitor' | 'cast' | 'circle-dot' | 'gauge'
   | 'clock' | 'piano' | 'radio' | 'keyboard' | 'scan-face' | 'person-standing'
   | 'lightbulb' | 'sliders-vertical' | 'projector' | 'calendar-clock' | 'sparkles'
-  | 'key-round' | 'wrench' | 'search' | 'x' | 'chevron-right' | 'arrow-up-right';
+  | 'key-round' | 'wrench' | 'search' | 'x' | 'chevron-right' | 'arrow-up-right' | 'activity';
 
 /**
  * Where a section's settings are kept. `machine`: this computer only.
@@ -82,6 +82,8 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
       subtitle: 'A webcam as a control input: hands, face, body and gestures.' },
     { id: 'controls:kinect', label: 'Kinect', icon: 'person-standing', scope: 'mixed', kinectOnly: true,
       subtitle: 'A Kinect depth camera as a control input, with air zones.' },
+    { id: 'controls:data', label: 'Data Feeds', icon: 'activity', scope: 'machine',
+      subtitle: 'Live data (weather, sun and moon, quakes, APIs, sensors) as signals and shader textures.' },
   ]},
   { id: 'lighting', label: 'Lighting & Stage', sections: [
     { id: 'lighting:leds', label: 'LEDs & Pixel Mapping', icon: 'lightbulb', scope: 'project',
@@ -182,6 +184,8 @@ export const SECTION_ALIASES: Record<string, SectionTarget> = {
   dmx: { section: 'lighting:dmx' },
   mediapipe: { section: 'controls:mediapipe' },
   kinect: { section: 'controls:kinect' },
+  data: { section: 'controls:data' },
+  datahub: { section: 'controls:data' },
   timecode: { section: 'controls:sync', anchor: 'timecode' },
   schedule: { section: 'automation:schedule', tab: 'schedule' },
   startup: { section: 'automation:schedule', tab: 'install' },

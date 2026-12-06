@@ -134,6 +134,32 @@ function createDataHubEngine({
     setStatus(record, { lastErrorMs: now(), error: String(err?.message || err).slice(0, 200), failures: record.status.failures + 1 });
   }
 
+  function buildConditioners(record) {
+    record.conditioners = new Map();
+    for (const field of record.fields) {
+      const opts = record.spec.fields[field.key] || {};
+      const conditioner = createConditioner({
+        domain: opts.domain === null ? null : (opts.domain || field.domain || null),
+        curve: opts.curve,
+        invert: opts.invert,
+        smoothing: opts.smoothing,
+        trigger: opts.trigger,
+        adaptive: opts.adaptive,
+      });
+      // Re-tuning a running feed starts from its current reading.
+      const last = record.lastPushed[field.key];
+      if (Number.isFinite(last)) conditioner.seed(last, now());
+      record.conditioners.set(field.key, conditioner);
+      if (!record.trigEnv.has(field.key)) record.trigEnv.set(field.key, 0);
+    }
+  }
+
+  /** Same source, only conditioning or the label changed: no need to fetch again. */
+  function sameSource(a, b) {
+    return a.id === b.id && a.type === b.type && a.enabled === b.enabled
+      && a.staleAfterMs === b.staleAfterMs && JSON.stringify(a.config) === JSON.stringify(b.config);
+  }
+
   function startFeed(spec) {
     const connector = getConnector(spec.type);
     const fields = fieldsFor(connector, spec.config);
@@ -151,18 +177,7 @@ function createDataHubEngine({
       status: { id: spec.id, type: spec.type, label: spec.label, state: spec.enabled ? 'waiting' : 'off', error: null, warning: null, lastOkMs: null, lastErrorMs: null, polls: 0, failures: 0, mix: 0, cached: 0 },
       lastPushed: {},
     };
-    for (const field of fields) {
-      const opts = spec.fields[field.key] || {};
-      record.conditioners.set(field.key, createConditioner({
-        domain: opts.domain === null ? null : (opts.domain || field.domain || null),
-        curve: opts.curve,
-        invert: opts.invert,
-        smoothing: opts.smoothing,
-        trigger: opts.trigger,
-        adaptive: opts.adaptive,
-      }));
-      record.trigEnv.set(field.key, 0);
-    }
+    buildConditioners(record);
     record.cache = createFeedCache({
       dir: cacheDir,
       feedId: spec.id,
@@ -244,7 +259,12 @@ function createDataHubEngine({
     for (const record of feeds) {
       const same = next.find((spec) => spec.id === record.spec.id);
       if (same && JSON.stringify(same) === JSON.stringify(record.spec)) keep.set(record.spec.id, record);
-      else stopFeed(record);
+      else if (same && sameSource(same, record.spec)) {
+        record.spec = same;
+        record.status.label = same.label;
+        buildConditioners(record);
+        keep.set(record.spec.id, record);
+      } else stopFeed(record);
     }
     feeds = next.map((spec) => keep.get(spec.id) || startFeed(spec));
     rebuildLayout();
@@ -260,6 +280,7 @@ function createDataHubEngine({
     const ms = now();
     const values = new Float32Array(signals.length);
     const trig = new Uint8Array(signals.length);
+    const rawValues = new Float32Array(signals.length).fill(NaN);
     const rows = [];
     for (const record of feeds) {
       if (!record.spec.enabled) continue;
@@ -290,6 +311,7 @@ function createDataHubEngine({
         record.trigEnv.set(signal.field, env);
         values[signal.index] = out.value;
         trig[signal.index] = out.trig;
+        if (out.valid) rawValues[signal.index] = out.raw;
         rowSignals.push({ value: out.value, raw: out.raw, trigEnv: env, valid: out.valid });
       }
       record.impulses.clear();
@@ -311,7 +333,7 @@ function createDataHubEngine({
       statusDirty = false;
       onStatus(status());
     }
-    return { t: ms, layoutVersion, values, trig, textures: historyTexture ? [table, historyTexture] : [table] };
+    return { t: ms, layoutVersion, values, raw: rawValues, trig, textures: historyTexture ? [table, historyTexture] : [table] };
   }
 
   function status() {

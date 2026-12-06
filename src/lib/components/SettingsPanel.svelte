@@ -43,6 +43,7 @@
   import MediaPipePanel from './MediaPipePanel.svelte';
   import KinectPanel from './KinectPanel.svelte';
   import DmxInputPanel from './DmxInputPanel.svelte';
+  import DataFeedsSection from './settings/sections/DataFeedsSection.svelte';
   import ProjectorSettings from './show/ProjectorSettings.svelte';
   import AddonsSettings from './addons/AddonsSettings.svelte';
 
@@ -350,6 +351,8 @@
                 introText="A Kinect (Xbox 360) as a control input. Where someone stands, how near and tall they are, how much they move and where their hands are become signals for any control, and air zones you draw on the depth picture turn on when a hand or body enters them. Zones and bindings save with the project.">
                 <KinectPanel />
               </PanelSection>
+            {:else if selectedSection === 'controls:data'}
+              <DataFeedsSection />
             {:else if selectedSection === 'lighting:leds'}
               <LedsSection bind:tab={ledsTab} />
             {:else if selectedSection === 'lighting:dmx'}
