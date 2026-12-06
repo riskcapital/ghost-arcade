@@ -13,7 +13,10 @@ function harness(draggedClip: any = null, tray: any = null) {
     mediaTrayPayloadFromDataTransfer: () => tray,
     createVJClipFromMediaTrayPayload: (payload: any) => ({ ...payload, id: 'new' }),
     vjClipLauncher: { setClip, setSelectedDeck: vi.fn() }, $vjClipLauncher: { crossfaderEnabled: true },
-    shaders: [shader], savedShaders: [], $mediaLibrary: [], threejsItems: [], generateUUID: () => 'new' };
+    shaders: [shader], savedShaders: [], $mediaLibrary: [], threejsItems: [], generateUUID: () => 'new',
+    MAPPING_LAYER_DRAG_TYPE: 'application/x-ghost-mapping-layer',
+    $project: { layers: [{ id: 'map-lines', type: 'lines', name: 'Lines 1' }] },
+    clipFromMappingLayer: (layer: any) => (layer.type === 'lines' ? { id: 'from-layer', type: 'lines', name: layer.name, sourceLayerId: layer.id } : null) };
   vm.runInNewContext(handler, context);
   return { context, setClip, importFiles };
 }
@@ -46,4 +49,12 @@ it('still imports a real external image file', () => {
   h.context.handleCellDrop(e, 0, 0, 'B');
   expect(h.importFiles).toHaveBeenCalledWith(e.dataTransfer.files, 0, 0, 'B');
   expect(h.setClip).not.toHaveBeenCalled();
+});
+it.each(['A', 'B'])('makes a clip from a Map layer dropped on deck %s', bank => {
+  const h = harness();
+  const e = { preventDefault() {}, stopPropagation() {}, dataTransfer: { files: [],
+    getData: (type: string) => type === 'application/x-ghost-mapping-layer' ? 'map-lines' : '' } };
+  h.context.handleCellDrop(e, 1, 2, bank);
+  expect(h.importFiles).not.toHaveBeenCalled();
+  expect(h.setClip).toHaveBeenCalledWith(1, 2, expect.objectContaining({ type: 'lines', sourceLayerId: 'map-lines' }), bank);
 });
