@@ -1,6 +1,6 @@
 # Ghost Arcade Pro 2.3.0 — December 2026
 
-Mapping precision with exact, linked and perspective corners and a loupe; Lines traced from mapped edges, with new styles, motion and a step sequencer; SVG layers you can drop in, drawn right and driven by audio and MIDI; Timeline lyric videos and Text driven by control lines; Live key that follows project edits and a glitch pack for Auto show; Link Audio, Calibrate against Live and MIDI out to any output; a Looks tray; Map Sim surface styles and Stage Sim lasers, gobos and reflections; Analog Synth free; MilkDrop removed. See [release notes](docs/releases/v2.3.0.md).
+Mapping precision with exact, linked and perspective corners and a loupe; Lines traced from mapped edges, with new styles, motion and a step sequencer; SVG layers you can drop in, drawn right and driven by audio and MIDI; Timeline lyric videos and Text driven by control lines; Live key that follows project edits and a glitch pack for Auto show; Link Audio, Calibrate against Live and MIDI out to any output; a Looks tray; Map Sim surface styles and Stage Sim lasers, gobos and reflections; LEDs that fall back to LED FX when the picture goes dark; Analog Synth free; MilkDrop removed. See [release notes](docs/releases/v2.3.0.md).
 
 # Ghost Arcade Pro 2.2.4 — December 2, 2026
 
