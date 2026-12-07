@@ -12,7 +12,7 @@ describe('Glass & Liquid (forge-matter)', () => {
     expect(def?.defaultParams).toMatchObject({ preset: 'morph-glass', material: 'auto', viscosity: 1, pour: 1, morphSpeed: 1, impulse: 0 });
     expect(forgeMatterParamSchema.filter((p) => p.kind === 'slider').map((p) => p.key)).toEqual([
       'size', 'deform', 'detail', 'drift', 'goo', 'twist', 'offsetX', 'offsetY', 'ior', 'dispersion', 'frost', 'tintAmount',
-      'viscosity', 'pour', 'morphSpeed', 'impulse', 'exposure',
+      'modelSize', 'modelHeight', 'modelTurn', 'modelSpin', 'viscosity', 'pour', 'morphSpeed', 'impulse', 'exposure',
     ]);
   });
 
@@ -62,5 +62,19 @@ describe('Glass & Liquid (forge-matter)', () => {
     expect(forgeLayerBelow('glass', stack)).toBe('video');
     expect(forgeLayerBelow('video', stack)).toBeNull();
     expect(forgeLayerBelow('glass', undefined)).toBeNull();
+  });
+
+  it('pours the ink over a picked 3D model layer', () => {
+    const statue = { id: 'statue', type: 'model3d', visible: true, model3dContent: { modelData: 'blob:x' } } as unknown as Layer;
+    const { forge } = forgeMatterParams({ preset: 'viscous-ink', pourOver: 'statue', modelSize: 1, modelSpin: 0.5 }, null, [statue]) as any;
+    const model = forge.producers.find((p: any) => p.kind === 'model');
+    expect(model).toMatchObject({ sourceId: 'gpu:statue:model3d', scale: [0.3, 0.3, 0.3], spin: 0.5 });
+    expect(forge.producers.at(-1)).toMatchObject({ kind: 'matter', preset: 'viscous-ink', collider: 'gpu:statue:model3d' });
+    // Missing, not a model, or the glass: the preset's own form.
+    for (const [params, layers] of [[{ preset: 'viscous-ink', pourOver: 'gone' }, [statue]], [{ preset: 'morph-glass', pourOver: 'statue' }, [statue]]] as const) {
+      const f = forgeMatterParams(params, null, layers).forge as any;
+      expect(f.producers.some((p: any) => p.kind === 'model')).toBe(false);
+      expect(f.producers.at(-1).collider).toBeUndefined();
+    }
   });
 });

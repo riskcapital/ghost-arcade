@@ -55,6 +55,11 @@ export const forgeMatterParamSchema: ParamControl[] = [
   { kind: 'slider', key: 'frost', label: 'Frost', min: 0, max: 0.6, step: 0.01, default: 0, group: 'Glass', showWhen: GLASS },
   { kind: 'color', key: 'tint', label: 'Tint', default: [255, 115, 190], group: 'Glass', showWhen: GLASS },
   { kind: 'slider', key: 'tintAmount', label: 'Tint strength', min: 0, max: 1, step: 0.01, default: 0, group: 'Glass', showWhen: GLASS },
+  { kind: 'layer', key: 'pourOver', label: 'Pour over', layerTypes: ['model3d'], none: 'The ink form', default: '', group: 'Pour over', showWhen: LIQUID },
+  { kind: 'slider', key: 'modelSize', label: 'Model size', min: 0.3, max: 1.5, step: 0.01, default: 1, group: 'Pour over', showWhen: LIQUID },
+  { kind: 'slider', key: 'modelHeight', label: 'Model height', min: -0.5, max: 0.8, step: 0.01, default: 0, group: 'Pour over', showWhen: LIQUID },
+  { kind: 'slider', key: 'modelTurn', label: 'Model turn', min: -180, max: 180, step: 1, default: 0, group: 'Pour over', showWhen: LIQUID },
+  { kind: 'slider', key: 'modelSpin', label: 'Model spin', min: -1, max: 1, step: 0.01, default: 0, group: 'Pour over', showWhen: LIQUID },
   {
     kind: 'select',
     key: 'material',
@@ -235,13 +240,47 @@ export function forgeLayerBelow(layerId: string, layers: readonly Layer[] | null
   return null;
 }
 
+/** White glazed ceramic, as the ink form. */
+const CERAMIC = { albedo: [0.86, 0.85, 0.82], roughness: 0.12, clearcoat: 0.3 };
+
+/**
+ * The 3D model layer the ink pours over, as a Forge `model` producer: the
+ * core loads its mesh (normalized to a 4-unit longest side, centred), draws
+ * it in ceramic and voxelizes it as the liquid's collider.
+ */
+function pourOverModel(p: Record<string, unknown>, layers: readonly Layer[] | null | undefined) {
+  const id = typeof p.pourOver === 'string' ? p.pourOver : '';
+  const layer = id && layers?.find((l) => l.id === id && l.type === 'model3d' && l.model3dContent?.modelData);
+  if (!layer) return null;
+  const sourceId = `gpu:${layer.id}:model3d`;
+  // Longest side 1.2 m at size 1, standing on the floor.
+  const s = 0.3 * num(p.modelSize, 1, 0.3, 1.5);
+  return {
+    sourceId,
+    producer: {
+      kind: 'model',
+      sourceId,
+      position: [0, 0.62 * (s / 0.3) + num(p.modelHeight, 0, -0.5, 0.8), 0],
+      scale: [s, s, s],
+      rotationY: (num(p.modelTurn, 0, -180, 180) * Math.PI) / 180,
+      spin: num(p.modelSpin, 0, -1, 1),
+      material: CERAMIC,
+    },
+  };
+}
+
 /** The `forge` graph layer's params for a Glass & Liquid layer. With the
  *  glass over the layer below, `backdropSource` names that layer's frame. */
-export function forgeMatterParams(params: Record<string, unknown> | null | undefined, layerBelowId: string | null = null): { forge: Record<string, unknown> } {
+export function forgeMatterParams(
+  params: Record<string, unknown> | null | undefined,
+  layerBelowId: string | null = null,
+  layers?: readonly Layer[] | null,
+): { forge: Record<string, unknown> } {
   const p = params ?? {};
   const preset: ForgeMatterPreset = isForgeMatterPreset(p.preset) ? p.preset : 'morph-glass';
   const glass = preset === 'morph-glass' ? glassParams(p, layerBelowId) : null;
   const overLayer = glass?.backdrop === 'layer';
+  const model = preset === 'viscous-ink' ? pourOverModel(p, layers) : null;
   const stage = glass ? OVER_LAYER : STAGES[preset];
   const material = typeof p.material === 'string' && ['gold', 'ink', 'jelly'].includes(p.material) ? p.material : 'auto';
   return {
@@ -255,6 +294,7 @@ export function forgeMatterParams(params: Record<string, unknown> | null | undef
       producers: [
         ...(glass ? [] : [FLOOR]),
         ...stage.props,
+        ...(model ? [model.producer] : []),
         {
           kind: 'matter',
           preset,
@@ -264,6 +304,7 @@ export function forgeMatterParams(params: Record<string, unknown> | null | undef
           morphSpeed: num(p.morphSpeed, 1, 0, 3),
           impulse: num(p.impulse, 0, 0, 1),
           ...(glass ?? {}),
+          ...(model ? { collider: model.sourceId } : {}),
         },
       ],
     },

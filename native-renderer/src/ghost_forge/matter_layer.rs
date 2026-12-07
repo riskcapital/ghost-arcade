@@ -227,7 +227,7 @@ impl GlassShape {
 }
 
 /// One `matter` producer, as the layer params describe it.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct MatterDesc {
     pub(crate) preset: MatterPreset,
     /// `None`: the preset's own liquid (or none, for the glass presets).
@@ -245,6 +245,9 @@ pub(crate) struct MatterDesc {
     pub(crate) max_particles: u32,
     /// Glass presets: shape, colour and backdrop.
     pub(crate) glass: GlassShape,
+    /// Liquid presets: the `model` producer (its `sourceId`) the liquid pours
+    /// over in place of the preset's form.
+    pub(crate) collider: Option<String>,
 }
 
 impl MatterDesc {
@@ -268,6 +271,7 @@ impl MatterDesc {
             dispersion: opt("dispersion", 0.0, 0.12),
             max_particles: num(v, "maxParticles", 10_000.0, 1_000_000.0, preset.max_particles() as f32) as u32,
             glass: GlassShape::parse(v),
+            collider: v.get("collider").and_then(Value::as_str).filter(|id| !id.is_empty()).map(str::to_string),
         }
     }
 
@@ -422,6 +426,31 @@ pub(crate) fn preset_pour(preset: MatterPreset) -> (MpmDomain, Emitter) {
     }
 }
 
+/// A loaded model the liquid pours over: its graph buffers (the core's
+/// model vertex layout, u32 indices, both STORAGE) and where it stands.
+pub(crate) struct ColliderMesh<'a> {
+    pub(crate) vertices: &'a wgpu::Buffer,
+    pub(crate) indices: &'a wgpu::Buffer,
+    pub(crate) index_count: u32,
+    pub(crate) model: super::camera::Mat4,
+}
+
+/// Frames between re-voxelizing a model collider that has not visibly
+/// changed (an animated model re-poses its buffers in place).
+const REVOXELIZE_FRAMES: u32 = 15;
+
+/// The volume a liquid pours over a model in: no forms of its own (the
+/// voxelized model is the whole field), never drawn (the model draws itself).
+pub(crate) fn model_collider_form() -> SdfDesc {
+    let mut form = ink_form(0.0);
+    form.min = [-0.95, 0.0, -0.95];
+    form.max = [0.95, 1.9, 0.95];
+    form.forms.clear();
+    form.sculpt = Sculpt { merge: 0.02, ..Sculpt::default() };
+    form.casts_shadow = false;
+    form
+}
+
 /// Rising edges of a 0..1 level, with hysteresis.
 #[derive(Default)]
 struct KickEdge {
@@ -458,6 +487,9 @@ pub(crate) struct MatterLayer {
     since_step: u32,
     /// The view the liquid surface was filtered for.
     surface_view: Option<(Camera, u32, u32)>,
+    /// The model collider last voxelized (its matrix and index count) and
+    /// frames since; `None` when the volume holds no mesh.
+    voxelized: Option<(super::camera::Mat4, u32, u32)>,
 }
 
 impl MatterLayer {
@@ -476,6 +508,7 @@ impl MatterLayer {
             last_time: None,
             since_step: 0,
             surface_view: None,
+            voxelized: None,
         }
     }
 
@@ -499,6 +532,11 @@ impl MatterLayer {
         }
     }
 
+    /// A loaded model is the liquid's collider.
+    pub(crate) fn voxelized_model(&self) -> bool {
+        self.voxelized.is_some()
+    }
+
     /// The solver's substeps per frame (0 without one).
     pub(crate) fn substeps(&self) -> u32 {
         self.solver.as_ref().map_or(0, |(_, s)| s.substeps())
@@ -510,7 +548,15 @@ impl MatterLayer {
     }
 
     /// Build the volume and step the solver for this frame.
-    pub(crate) fn step(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, desc: &MatterDesc, time: f32) {
+    pub(crate) fn step(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        desc: &MatterDesc,
+        time: f32,
+        collider: Option<ColliderMesh<'_>>,
+    ) {
         let dt = match self.last_time {
             Some(last) if time > last => (time - last).min(0.1),
             Some(_) => 0.0,
@@ -528,6 +574,11 @@ impl MatterLayer {
         self.phase += dt * desc.morph_speed * desc.preset.morph_rate() + kick_step;
 
         let (dims, mut sdf) = preset_volume(desc.preset, self.phase);
+        // A liquid over a model: the model's field replaces the preset form.
+        let collider = collider.filter(|c| desc.preset.liquid().is_some() && c.index_count >= 3);
+        if collider.is_some() {
+            sdf = model_collider_form();
+        }
         if let Some(ior) = desc.ior {
             sdf.look.ior = ior;
         }
@@ -559,14 +610,40 @@ impl MatterLayer {
         }
         if self.volume.as_ref().is_none_or(|(preset, v)| *preset != desc.preset || v.dims != dims) {
             self.volume = Some((desc.preset, SdfVolume::new(device, &self.matter.sdf, dims, self.adapter_r16)));
+            self.voxelized = None;
         }
         let over = desc.glass.over_picture() && self.matter.backdrop.is_set() && sdf.look.glass;
+        // Re-voxelize a model collider when it moves or changes, and now and
+        // then in case it animates.
+        let revoxelize = match (&collider, self.voxelized) {
+            (Some(c), Some((model, count, age))) => model != c.model || count != c.index_count || age + 1 >= REVOXELIZE_FRAMES,
+            (Some(_), None) => true,
+            (None, Some(_)) => true,
+            (None, None) => false,
+        };
         if let Some((_, volume)) = self.volume.as_mut()
-            && (volume.desc() != Some(&sdf) || volume.over_backdrop != over)
+            && (volume.desc() != Some(&sdf) || volume.over_backdrop != over || revoxelize)
         {
             volume.over_backdrop = over;
+            // `update` sets the grid bounds the voxelizer reads.
             volume.update(queue, &sdf);
+            match &collider {
+                Some(c) if revoxelize => {
+                    volume.encode_voxelize(device, encoder, c.vertices, c.indices, c.index_count, c.model, 0.0);
+                    volume.update(queue, &sdf);
+                    self.voxelized = Some((c.model, c.index_count, 0));
+                }
+                Some(_) => {}
+                None => {
+                    if self.voxelized.take().is_some() {
+                        volume.clear_mesh();
+                        volume.update(queue, &sdf);
+                    }
+                }
+            }
             volume.encode_build(encoder);
+        } else if let Some((_, _, age)) = self.voxelized.as_mut() {
+            *age += 1;
         }
 
         let Some(liquid) = desc.poured() else {
@@ -632,7 +709,8 @@ impl MatterLayer {
         aspect: f32,
     ) {
         let focal_px = height as f32 * 0.5 / (camera.fov_y(aspect) * 0.5).tan();
-        let volumes: Vec<&SdfVolume> = self.volume.iter().map(|(_, v)| v).collect();
+        // A model collider is never drawn: the model draws itself.
+        let volumes: Vec<&SdfVolume> = if self.voxelized.is_some() { Vec::new() } else { self.volume.iter().map(|(_, v)| v).collect() };
         let solvers: Vec<&MpmSolver> = self.solver.iter().map(|(_, s)| s).collect();
         let view = (*camera, height, aspect.to_bits());
         // The surface refilters the frame after a step, so no frame carries

@@ -808,7 +808,7 @@ export function nativeGraphParamsForLayer(
   layers?: readonly Layer[],
 ): Record<string, any> {
   // A Glass & Liquid GPU layer: its Forge scene description (forgeMatter.ts).
-  if (kind === 'forge' && layer.type === 'gpu') return forgeMatterParams(layer.gpuLayerContent?.params, forgeLayerBelow(layer.id, layers));
+  if (kind === 'forge' && layer.type === 'gpu') return forgeMatterParams(layer.gpuLayerContent?.params, forgeLayerBelow(layer.id, layers), layers);
   // A Splat layer in Forge mode: its scene description (splatForge.ts).
   if (kind === 'forge') {
     const path = layer.splatContent ? splatForgeLayerPath(layer.splatContent) : null;

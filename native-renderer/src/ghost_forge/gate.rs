@@ -98,7 +98,7 @@ impl Gate {
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         let (vb, vbytes, ib, ibytes) = &self.model;
         self.layer.sync_model(&gpu.device, &mut encoder, MODEL, vb, *vbytes, ib, *ibytes);
-        self.layer.render(&gpu.device, &gpu.queue, &mut encoder, desc, time, output, None);
+        self.layer.render(&gpu.device, &gpu.queue, &mut encoder, desc, time, output, None, None);
         gpu.queue.submit([encoder.finish()])
     }
 }

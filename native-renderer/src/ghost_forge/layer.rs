@@ -38,7 +38,7 @@ use super::gbuffer::{GpuMesh, Material, MeshDraw, Vertex, VERTEX_BYTES};
 use super::splat_4d::{GaussianCloud, Kick, SplatCloud, SplatDraw, SplatLoad, SplatLook};
 use super::swarm::{dust, Swarm};
 use super::ibl::Environment;
-use super::matter_layer::{dusk_hdri, MatterDesc, MatterLayer};
+use super::matter_layer::{dusk_hdri, ColliderMesh, MatterDesc, MatterLayer};
 use super::{Ambient, FogSettings, ForgeScene, GhostForge, OpticsSettings, SpotLight, MAX_LIGHTS};
 
 fn f(v: &Value, key: &str, min: f32, max: f32, fallback: f32) -> f32 {
@@ -579,6 +579,7 @@ impl ForgeLayer {
         time: f32,
         output: &wgpu::TextureView,
         backdrop: Option<(&wgpu::TextureView, [f32; 4])>,
+        collider: Option<(&wgpu::Buffer, &wgpu::Buffer, u32)>,
     ) {
         if desc.ambient != self.ambient || desc.environment != self.environment {
             self.ambient = desc.ambient;
@@ -596,7 +597,18 @@ impl ForgeLayer {
                 let matter = self.matter.get_or_insert_with(|| MatterLayer::new(device, &self.forge));
                 let aspect = self.forge.display_aspect.unwrap_or(self.width as f32 / self.height.max(1) as f32);
                 matter.set_backdrop(device, queue, &m.glass, backdrop, &desc.camera, aspect, time);
-                matter.step(device, queue, encoder, m, time);
+                // The model the liquid pours over stands where its `model`
+                // producer puts it; a turning model re-voxelizes at 15 Hz
+                // (the drawn model turns smoothly).
+                let collider_time = (time * 15.0).floor() / 15.0;
+                let model = m.collider.as_ref().and_then(|id| {
+                    desc.producers.iter().find_map(|p| match p {
+                        Producer::Model { source_id, transform, .. } if source_id == id => Some(transform.at(collider_time)),
+                        _ => None,
+                    })
+                });
+                let mesh = collider.zip(model).map(|((vertices, indices, index_count), model)| ColliderMesh { vertices, indices, index_count, model });
+                matter.step(device, queue, encoder, m, time, mesh);
             }
             None => self.matter = None,
         }
@@ -852,7 +864,18 @@ impl crate::App {
         let below = backdrop_id.strip_prefix("layer-frame:").and_then(|id| self.scene_layers.get(id))
             .and_then(|scene| scene.frame_slot.map(|slot| (renderer.slots.slot(slot), scene.source_rect)))
             .map(|(slot, rect)| (slot.view("Forge Backdrop Layer", 0, 1), rect));
-        layer.render(&renderer.device, &renderer.queue, &mut encoder, &desc, time, &view, below.as_ref().map(|(view, rect)| (view, *rect)));
+        // A liquid poured over a loaded model: that model's graph buffers.
+        let collider = desc.producers.iter().find_map(|p| match p {
+            Producer::Matter(m) => m.collider.as_deref(),
+            _ => None,
+        }).and_then(|id| {
+            let safe = graph_buffer_safe_id(id);
+            let buffers = &renderer.native_compute_graph_buffers;
+            let vertices = buffers.get(&format!("model3d:{safe}:mesh"))?;
+            let indices = buffers.get(&format!("model3d:{safe}:indices"))?;
+            Some((&vertices.buffer, &indices.buffer, (indices.byte_length.min(indices.buffer.size()) / 4 / 3 * 3) as u32))
+        });
+        layer.render(&renderer.device, &renderer.queue, &mut encoder, &desc, time, &view, below.as_ref().map(|(view, rect)| (view, *rect)), collider);
         if let Some(err) = layer.splat_error.take() {
             let message = format!("forge layer `{}`: {err}", graph_layer.layer_id);
             if self.last_shader_error.as_deref() != Some(message.as_str()) {
@@ -967,7 +990,7 @@ mod tests {
         let view = output.create_view(&Default::default());
         for (frame, desc) in [&desc, &desc, &with_mesh].into_iter().enumerate() {
             let mut encoder = device.create_command_encoder(&Default::default());
-            layer.render(device, &gpu.queue, &mut encoder, desc, frame as f32 / 60.0, &view, None);
+            layer.render(device, &gpu.queue, &mut encoder, desc, frame as f32 / 60.0, &view, None, None);
             gpu.queue.submit([encoder.finish()]);
         }
         let _ = device.poll(wgpu::PollType::wait_indefinitely());
@@ -1010,13 +1033,68 @@ mod tests {
         for frame in 0..12 {
             let desc = scene(if frame < 8 { "gold-pour" } else { "morph-glass" }, if frame % 4 == 2 { 1.0 } else { 0.0 });
             let mut encoder = device.create_command_encoder(&Default::default());
-            layer.render(device, &gpu.queue, &mut encoder, &desc, frame as f32 / 60.0, &view, None);
+            layer.render(device, &gpu.queue, &mut encoder, &desc, frame as f32 / 60.0, &view, None, None);
             gpu.queue.submit([encoder.finish()]);
             if frame == 7 {
                 assert!(layer.matter_particles() > 0, "the pour emits");
             }
         }
         assert_eq!(layer.matter_particles(), 0, "glass has no solver");
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        assert!(pollster::block_on(scope.pop()).is_none(), "validation errors");
+    }
+
+    #[test]
+    fn ink_pours_over_a_loaded_model_and_the_glass_takes_a_light_sphere() {
+        let Some(gpu) = super::super::test_gpu_core_limits() else {
+            eprintln!("no GPU adapter: skipped");
+            return;
+        };
+        let device = &gpu.device;
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let (width, height) = (320u32, 180u32);
+        let format = wgpu::TextureFormat::Rgba16Float;
+        let mut layer = ForgeLayer::new(device, &gpu.queue, width, height, format);
+        let output = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Forge Collider Test Slot"),
+            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = output.create_view(&Default::default());
+        // A loaded model's graph buffers: a cube, as the app uploads them.
+        let (vertices, indices) = cuboid();
+        use wgpu::util::DeviceExt;
+        let storage = |label, bytes: &[u8]| device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some(label),
+            contents: bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+        });
+        let vb = storage("Collider Vertices", bytemuck::cast_slice(&vertices));
+        let ib = storage("Collider Indices", bytemuck::cast_slice(&indices));
+        let ink = ForgeSceneDesc::from_params(&serde_json::json!({ "forge": { "producers": [
+            { "kind": "model", "sourceId": "gpu:statue:model3d", "position": [0, 0.6, 0], "scale": [0.6, 0.6, 0.6] },
+            { "kind": "matter", "preset": "viscous-ink", "collider": "gpu:statue:model3d", "maxParticles": 40000 }
+        ]}}));
+        for frame in 0..8 {
+            let mut encoder = device.create_command_encoder(&Default::default());
+            layer.render(device, &gpu.queue, &mut encoder, &ink, frame as f32 / 60.0, &view, None, Some((&vb, &ib, indices.len() as u32)));
+            gpu.queue.submit([encoder.finish()]);
+        }
+        assert!(layer.matter_particles() > 0, "the ink pours over the model");
+        assert!(layer.matter.as_ref().is_some_and(|m| m.voxelized_model()), "the model is the collider");
+        let sphere = ForgeSceneDesc::from_params(&serde_json::json!({ "forge": { "lights": [], "producers": [
+            { "kind": "matter", "preset": "morph-glass", "backdrop": "space", "size": 1.5, "deform": 0.6 }
+        ]}}));
+        for frame in 0..3 {
+            let mut encoder = device.create_command_encoder(&Default::default());
+            layer.render(device, &gpu.queue, &mut encoder, &sphere, frame as f32 / 60.0, &view, None, None);
+            gpu.queue.submit([encoder.finish()]);
+        }
         let _ = device.poll(wgpu::PollType::wait_indefinitely());
         assert!(pollster::block_on(scope.pop()).is_none(), "validation errors");
     }
@@ -1073,7 +1151,7 @@ mod tests {
             for frame in 0..frames {
                 let start = std::time::Instant::now();
                 let mut encoder = device.create_command_encoder(&Default::default());
-                layer.render(device, &gpu.queue, &mut encoder, &desc, frame as f32 / 60.0, &view, None);
+                layer.render(device, &gpu.queue, &mut encoder, &desc, frame as f32 / 60.0, &view, None, None);
                 gpu.queue.submit([encoder.finish()]);
                 let _ = device.poll(wgpu::PollType::wait_indefinitely());
                 window.push(start.elapsed().as_secs_f32() * 1000.0);

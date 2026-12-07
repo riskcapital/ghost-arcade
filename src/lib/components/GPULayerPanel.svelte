@@ -608,6 +608,19 @@
                 {/each}
               </select>
             {/if}
+          {:else if p.kind === 'layer'}
+            {@const _types = (p as any).layerTypes as string[]}
+            {@const _choices = ($project?.layers ?? []).filter((l: Layer) => l.id !== layerId && _types.includes(l.type))}
+            <div class="select-row">
+              <label for={`gpu-${p.key}`}>{p.label}</label>
+              <select id={`gpu-${p.key}`} value={paramValue(p) ?? ''}
+                onchange={(e) => setParam(p.key, (e.target as HTMLSelectElement).value)}>
+                <option value="">{(p as any).none}</option>
+                {#each _choices as choice (choice.id)}
+                  <option value={choice.id}>{choice.name}</option>
+                {/each}
+              </select>
+            </div>
           {:else if p.kind === 'color'}
             <!-- Color picker — shows the current color as a swatch
                  next to the label, click to open the native color
