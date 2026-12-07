@@ -5,15 +5,20 @@
 // first emitter drawn by a native graph (the carrier) runs the cascades: its
 // picture, plus every other emitter's frame added on top, is the light; the
 // core marches it over the relief and replaces the carrier's picture with
-// the lit surface plus the light.
+// the lit surface plus the light. On the mapped screen (SCREEN_SURFACE) the
+// surface is a white wall: only the light and its shadows are drawn, for the
+// projector to add to the real wall.
 
 import type { LightBounceConfig } from '$lib/types';
-import { GRAPH_EMITTER_TYPES, QUALITY_SCALE } from '$lib/utils/lightBounce';
+import { GRAPH_EMITTER_TYPES, QUALITY_SCALE, SCREEN_SURFACE } from '$lib/utils/lightBounce';
 import { LINES_TRAIL_SHADER_ID } from './linesNative';
 
 /** App lights are display-range pictures (at most 1); the cascades were
  *  tuned on HDR emitters about six times brighter. */
 const LDR_LIGHT_GAIN = 6;
+/** The mapped screen's white wall reflects like a typical painted or stone
+ *  wall (the facade stills' albedo), so its light keeps the same strength. */
+const SCREEN_WALL_ALBEDO = 0.18;
 
 interface LayerLike {
   id: string;
@@ -26,7 +31,7 @@ export interface LightBounceJob {
   /** The layer whose config this is. */
   hostLayerId: string;
   config: LightBounceConfig;
-  /** The layer the light falls on. */
+  /** The layer the light falls on, or SCREEN_SURFACE. */
   surfaceLayerId: string;
   /** The graph emitter that runs the cascades. */
   carrierId: string;
@@ -42,7 +47,7 @@ export function lightBounceJobFor(layers: readonly LayerLike[], layerId: string)
     const config = host.lightBounce;
     if (!config?.enabled || !config.emitters.includes(layerId)) continue;
     const surfaceLayerId = config.surfaceLayerId ?? host.id;
-    if (!byId.has(surfaceLayerId)) continue;
+    if (surfaceLayerId !== SCREEN_SURFACE && !byId.has(surfaceLayerId)) continue;
     const live = config.emitters.filter((e) => e !== surfaceLayerId && byId.get(e)?.visible !== false && byId.has(e));
     const carrierId = live.find((e) => GRAPH_EMITTER_TYPES.has(byId.get(e)!.type));
     if (carrierId !== layerId) continue;
@@ -110,20 +115,35 @@ export function withRadiance<T extends GraphConfig>(
     { target: 'source_frame', source_id: options.sourceId, include_snapshot: show.include_snapshot, seq: show.seq, clear: true, clear_color: [0, 0, 0, 0] },
     'replace', { kind: 'graph-texture', texture: light });
   const c = job.config;
-  const surface = `layer-frame:${job.surfaceLayerId}`;
-  const reliefFrom = (c.relief === 'image' || c.relief === 'layer') && c.reliefLayerId ? `layer-frame:${c.reliefLayerId}` : surface;
+  const onScreen = job.surfaceLayerId === SCREEN_SURFACE;
+  const textures = [{ id: light, width: options.width, height: options.height, format: 'rgba16float' }];
+  const walls: RenderPass[] = [];
+  let surface = `layer-frame:${job.surfaceLayerId}`;
+  if (onScreen) {
+    // A white wall: cleared to white, the light added on top stays white.
+    surface = `radiance:${options.sourceId}:wall`;
+    textures.push({ id: surface, width: 4, height: 4, format: 'rgba8unorm' });
+    walls.push(copy(`radiance-wall-${options.sourceId}`,
+      { target: 'texture', texture: surface, clear: true, clear_color: [1, 1, 1, 1] }, 'add',
+      { kind: 'graph-texture', texture: light }));
+  }
+  const picked = (c.relief === 'image' || c.relief === 'layer') && c.reliefLayerId ? `layer-frame:${c.reliefLayerId}` : null;
+  const reliefFrom = picked ?? surface;
+  // The white wall has no relief of its own to read.
+  const flat = c.relief === 'none' || (onScreen && !picked);
   return {
     ...config,
-    textures: [...(config.textures ?? []), { id: light, width: options.width, height: options.height, format: 'rgba16float' }],
-    render_passes: [...passes.slice(0, index), toLight, ...extras, frame, ...passes.slice(index + 1)],
+    textures: [...(config.textures ?? []), ...textures],
+    render_passes: [...passes.slice(0, index), toLight, ...extras, ...walls, frame, ...passes.slice(index + 1)],
     radiance: {
       emissive: light,
       occluders: reliefFrom,
       surface,
       output: options.sourceId,
-      light_height: c.lightHeight,
-      depth: c.relief === 'none' ? 0 : c.depth,
-      intensity: c.intensity * LDR_LIGHT_GAIN,
+      // Flat mode (height 0) would read the white wall as one big occluder.
+      light_height: onScreen && !picked ? Math.max(1, c.lightHeight) : c.lightHeight,
+      depth: flat ? 0 : c.depth,
+      intensity: c.intensity * LDR_LIGHT_GAIN * (onScreen ? SCREEN_WALL_ALBEDO : 1),
       falloff: c.falloff,
       softness: c.softness,
       scale: QUALITY_SCALE[c.quality],

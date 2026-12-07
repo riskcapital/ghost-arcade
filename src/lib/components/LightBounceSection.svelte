@@ -4,7 +4,7 @@
   import { layers, selectedLayer, project } from '../stores/layers';
   import { nativeRendererRuntime } from '../stores/nativeRenderer';
   import type { LightBounceConfig } from '../types';
-  import { DEFAULT_LIGHT_BOUNCE, GRAPH_EMITTER_TYPES, canEmitLight, isLightBounceSurface } from '../utils/lightBounce';
+  import { DEFAULT_LIGHT_BOUNCE, GRAPH_EMITTER_TYPES, SCREEN_SURFACE, canEmitLight, isLightBounceSurface } from '../utils/lightBounce';
 
   const host = $derived($selectedLayer);
   const config = $derived<LightBounceConfig>({ ...DEFAULT_LIGHT_BOUNCE, ...(host?.lightBounce ?? {}) });
@@ -17,6 +17,14 @@
     return !!layer && GRAPH_EMITTER_TYPES.has(layer.type);
   }));
   const gpuMs = $derived($nativeRendererRuntime.radianceGpuMs);
+  const onScreen = $derived(config.surfaceLayerId === SCREEN_SURFACE);
+
+  function pickSurface(value: string) {
+    const surfaceLayerId = value || null;
+    // The real wall has no picture to read brightness from.
+    const relief = surfaceLayerId === SCREEN_SURFACE && config.relief === 'luminance' ? 'none' : config.relief;
+    set({ surfaceLayerId, relief });
+  }
 
   function set(patch: Partial<LightBounceConfig>, continuous = false) {
     if (host) project.setLightBounce(host.id, patch, continuous);
@@ -52,8 +60,8 @@
       <div class="control-row">
         <span class="control-label">Light falls on</span>
         <select aria-label="Light falls on" value={config.surfaceLayerId ?? ''}
-          onchange={(e) => set({ surfaceLayerId: (e.target as HTMLSelectElement).value || null })}>
-          <option value="screen" disabled>Screen · mapped surface (coming soon)</option>
+          onchange={(e) => pickSurface((e.target as HTMLSelectElement).value)}>
+          <option value={SCREEN_SURFACE}>Screen · mapped surface</option>
           <option value="">This layer</option>
           {#each surfaces as layer (layer.id)}
             <option value={layer.id}>{layer.name}</option>
@@ -67,7 +75,7 @@
           <option value="lidar" disabled>iPhone LiDAR scan (Auto Map) (coming soon)</option>
           <option value="image">Height image…</option>
           <option value="layer">Depth layer…</option>
-          <option value="luminance">Surface brightness</option>
+          {#if !onScreen}<option value="luminance">Surface brightness</option>{/if}
           <option value="none">None (flat wall)</option>
         </select>
       </div>
@@ -83,7 +91,10 @@
           </select>
         </div>
       {/if}
-      <p class="hint soon">Coming soon: light on a mapped screen, relief from an iPhone LiDAR scan.</p>
+      {#if onScreen}
+        <p class="hint">The light lands on the real wall: only the light and its shadows are projected. For shadows from the wall's shape, pick a height image of it.</p>
+      {/if}
+      <p class="hint soon">Coming soon: relief from an iPhone LiDAR scan.</p>
 
       <span class="subsection-label">Lights</span>
       {#each lights as layer (layer.id)}
