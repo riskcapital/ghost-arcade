@@ -6,7 +6,7 @@
 use super::gbuffer::{DEPTH_FORMAT, HDR_FORMAT, NORMAL_FORMAT, VELOCITY_FORMAT};
 
 const WGSL: &str = r#"
-struct Params { gain: vec4f, fit: vec4f };   // gain, _; uv scale xy, offset zw
+struct Params { gain: vec4f, fit: vec4f };   // gain, decode sRGB; uv scale xy, offset zw
 @group(0) @binding(0) var<uniform> p: Params;
 @group(0) @binding(1) var picture: texture_2d<f32>;
 @group(0) @binding(2) var samp: sampler;
@@ -29,7 +29,12 @@ struct G { @location(0) color: vec4f, @location(1) norm_rough: vec4f, @location(
 fn fs(in: Out) -> G {
     let uv = in.uv * p.fit.xy + p.fit.zw;
     var g: G;
-    g.color = vec4f(textureSampleLevel(picture, samp, uv, 0.0).rgb * p.gain.x, 1.0);
+    var c = max(textureSampleLevel(picture, samp, uv, 0.0).rgb, vec3f(0.0));
+    if (p.gain.y > 0.5) {
+        // A display-encoded layer frame: back to linear light.
+        c = select(pow((c + 0.055) / 1.055, vec3f(2.4)), c / 12.92, c <= vec3f(0.04045));
+    }
+    g.color = vec4f(c * p.gain.x, 1.0);
     g.norm_rough = vec4f(0.0, 0.0, 0.0, 1.0);
     g.velocity = vec2f(0.0);
     return g;
@@ -129,14 +134,29 @@ impl Backdrop {
     /// Show `view` (a linear-filterable colour texture of `size`) behind the
     /// matter, covering a frame of `frame` px, times `gain`. None: no backdrop.
     pub(crate) fn set(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, view: Option<&wgpu::TextureView>, size: [u32; 2], frame: [u32; 2], gain: f32) {
+        // Cover: fill the frame, cropping the picture's longer side.
+        let (pa, fa) = (size[0] as f32 / size[1].max(1) as f32, frame[0] as f32 / frame[1].max(1) as f32);
+        let (sx, sy) = if pa > fa { (fa / pa, 1.0) } else { (1.0, pa / fa) };
+        self.bind(device, queue, view, [sx, sy, (1.0 - sx) * 0.5, (1.0 - sy) * 0.5], gain, false);
+    }
+
+    /// Show a layer's frame: the `rect` ([x, y, w, h] in uv) of a slot that
+    /// holds display-encoded colour, stretched over the frame as the
+    /// compositor shows a full-frame layer.
+    pub(crate) fn set_layer_frame(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, view: &wgpu::TextureView, rect: [f32; 4]) {
+        self.bind(device, queue, Some(view), [rect[2], rect[3], rect[0], rect[1]], 1.0, true);
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.group = None;
+    }
+
+    fn bind(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, view: Option<&wgpu::TextureView>, fit: [f32; 4], gain: f32, decode: bool) {
         let Some(view) = view else {
             self.group = None;
             return;
         };
-        // Cover: fill the frame, cropping the picture's longer side.
-        let (pa, fa) = (size[0] as f32 / size[1].max(1) as f32, frame[0] as f32 / frame[1].max(1) as f32);
-        let (sx, sy) = if pa > fa { (fa / pa, 1.0) } else { (1.0, pa / fa) };
-        let params = Params { gain: [gain, 0.0, 0.0, 0.0], fit: [sx, sy, (1.0 - sx) * 0.5, (1.0 - sy) * 0.5] };
+        let params = Params { gain: [gain, if decode { 1.0 } else { 0.0 }, 0.0, 0.0], fit };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&params));
         self.group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Forge Backdrop"),

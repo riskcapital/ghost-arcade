@@ -578,6 +578,7 @@ impl ForgeLayer {
         desc: &ForgeSceneDesc,
         time: f32,
         output: &wgpu::TextureView,
+        backdrop: Option<(&wgpu::TextureView, [f32; 4])>,
     ) {
         if desc.ambient != self.ambient || desc.environment != self.environment {
             self.ambient = desc.ambient;
@@ -593,6 +594,7 @@ impl ForgeLayer {
         match desc.producers.iter().find_map(|p| if let Producer::Matter(m) = p { Some(m) } else { None }) {
             Some(m) => {
                 let matter = self.matter.get_or_insert_with(|| MatterLayer::new(device, &self.forge));
+                matter.set_backdrop(device, queue, backdrop.filter(|_| m.glass.over_layer));
                 matter.step(device, queue, encoder, m, time);
             }
             None => self.matter = None,
@@ -842,7 +844,14 @@ impl crate::App {
                 }
             }
         }
-        layer.render(&renderer.device, &renderer.queue, &mut encoder, &desc, time, &view);
+        // Glass over the layer below: that layer's current frame, named
+        // `layer-frame:<id>` in the description (or as the graph's input).
+        let params = graph_layer.params.get("forge").unwrap_or(&graph_layer.params);
+        let backdrop_id = params.get("backdropSource").and_then(serde_json::Value::as_str).unwrap_or(&graph_layer.input_source_id);
+        let below = backdrop_id.strip_prefix("layer-frame:").and_then(|id| self.scene_layers.get(id))
+            .and_then(|scene| scene.frame_slot.map(|slot| (renderer.slots.slot(slot), scene.source_rect)))
+            .map(|(slot, rect)| (slot.view("Forge Backdrop Layer", 0, 1), rect));
+        layer.render(&renderer.device, &renderer.queue, &mut encoder, &desc, time, &view, below.as_ref().map(|(view, rect)| (view, *rect)));
         if let Some(err) = layer.splat_error.take() {
             let message = format!("forge layer `{}`: {err}", graph_layer.layer_id);
             if self.last_shader_error.as_deref() != Some(message.as_str()) {
@@ -957,7 +966,7 @@ mod tests {
         let view = output.create_view(&Default::default());
         for (frame, desc) in [&desc, &desc, &with_mesh].into_iter().enumerate() {
             let mut encoder = device.create_command_encoder(&Default::default());
-            layer.render(device, &gpu.queue, &mut encoder, desc, frame as f32 / 60.0, &view);
+            layer.render(device, &gpu.queue, &mut encoder, desc, frame as f32 / 60.0, &view, None);
             gpu.queue.submit([encoder.finish()]);
         }
         let _ = device.poll(wgpu::PollType::wait_indefinitely());
@@ -1000,7 +1009,7 @@ mod tests {
         for frame in 0..12 {
             let desc = scene(if frame < 8 { "gold-pour" } else { "morph-glass" }, if frame % 4 == 2 { 1.0 } else { 0.0 });
             let mut encoder = device.create_command_encoder(&Default::default());
-            layer.render(device, &gpu.queue, &mut encoder, &desc, frame as f32 / 60.0, &view);
+            layer.render(device, &gpu.queue, &mut encoder, &desc, frame as f32 / 60.0, &view, None);
             gpu.queue.submit([encoder.finish()]);
             if frame == 7 {
                 assert!(layer.matter_particles() > 0, "the pour emits");
@@ -1063,7 +1072,7 @@ mod tests {
             for frame in 0..frames {
                 let start = std::time::Instant::now();
                 let mut encoder = device.create_command_encoder(&Default::default());
-                layer.render(device, &gpu.queue, &mut encoder, &desc, frame as f32 / 60.0, &view);
+                layer.render(device, &gpu.queue, &mut encoder, &desc, frame as f32 / 60.0, &view, None);
                 gpu.queue.submit([encoder.finish()]);
                 let _ = device.poll(wgpu::PollType::wait_indefinitely());
                 window.push(start.elapsed().as_secs_f32() * 1000.0);

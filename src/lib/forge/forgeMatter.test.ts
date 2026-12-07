@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { FORGE_MATTER_PRESETS, forgeMatterParams, forgeMatterParamSchema } from './forgeMatter';
+import { FORGE_MATTER_PRESETS, forgeLayerBelow, forgeMatterParams, forgeMatterParamSchema } from './forgeMatter';
+import type { Layer } from '$lib/types';
 import { getShaderDef, isNativeReadyGpuShaderId, NATIVE_READY_GPU_SHADER_CATALOG } from '$lib/renderer/gpuShaderCatalog';
 
 describe('Glass & Liquid (forge-matter)', () => {
@@ -9,17 +10,23 @@ describe('Glass & Liquid (forge-matter)', () => {
     expect(isNativeReadyGpuShaderId('forge-matter')).toBe(true);
     expect(NATIVE_READY_GPU_SHADER_CATALOG.some((d) => d.id === 'forge-matter')).toBe(true);
     expect(def?.defaultParams).toMatchObject({ preset: 'morph-glass', material: 'auto', viscosity: 1, pour: 1, morphSpeed: 1, impulse: 0 });
-    expect(forgeMatterParamSchema.filter((p) => p.kind === 'slider').map((p) => p.key)).toEqual(['viscosity', 'pour', 'morphSpeed', 'impulse', 'exposure']);
+    expect(forgeMatterParamSchema.filter((p) => p.kind === 'slider').map((p) => p.key)).toEqual([
+      'size', 'deform', 'detail', 'drift', 'goo', 'twist', 'offsetX', 'offsetY', 'ior', 'dispersion', 'frost', 'tintAmount',
+      'viscosity', 'pour', 'morphSpeed', 'impulse', 'exposure',
+    ]);
   });
 
   it('builds every preset’s Forge scene with one matter producer', () => {
-    expect(FORGE_MATTER_PRESETS.map((p) => p.value)).toEqual(['morph-glass', 'gyroid-glass', 'gold-pour', 'viscous-ink']);
-    for (const value of [...FORGE_MATTER_PRESETS.map((p) => p.value), 'gold-over-glass' as const]) {
+    expect(FORGE_MATTER_PRESETS.map((p) => p.value)).toEqual(['morph-glass', 'viscous-ink']);
+    for (const value of [...FORGE_MATTER_PRESETS.map((p) => p.value), 'gyroid-glass', 'gold-pour', 'gold-over-glass'] as const) {
       const { forge } = forgeMatterParams({ preset: value }) as any;
       expect(forge.lights.length).toBeGreaterThan(0);
       expect(forge.environment.sun).toHaveLength(4);
       const matter = forge.producers.filter((p: any) => p.kind === 'matter');
-      expect(matter).toEqual([{ kind: 'matter', preset: value, material: 'auto', viscosity: 1, pour: 1, morphSpeed: 1, impulse: 0 }]);
+      expect(matter).toHaveLength(1);
+      expect(matter[0]).toMatchObject({ kind: 'matter', preset: value, material: 'auto', viscosity: 1, pour: 1, morphSpeed: 1, impulse: 0 });
+      // Only the morphing glass takes the shape controls.
+      expect('size' in matter[0]).toBe(value === 'morph-glass');
     }
     // Metal reflects a dark studio, glass a dusk sky.
     expect((forgeMatterParams({ preset: 'gold-pour' }).forge as any).environment.kind).toBe('studio');
@@ -30,5 +37,28 @@ describe('Glass & Liquid (forge-matter)', () => {
     const { forge } = forgeMatterParams({ preset: 'nope', material: 'lava', viscosity: 99, pour: -1, impulse: '0.5', exposure: 2 }) as any;
     expect(forge.producers.at(-1)).toMatchObject({ preset: 'morph-glass', material: 'auto', viscosity: 4, pour: 0, impulse: 0.5 });
     expect(forge.optics.exposure).toBeCloseTo(2.6, 5);
+  });
+
+  it('puts the morphing glass over the layer below, with its shape controls', () => {
+    const { forge } = forgeMatterParams({ preset: 'morph-glass', size: 9, deform: 0.8, tint: [255, 0, 0] }, 'video-1') as any;
+    expect(forge.backdropSource).toBe('layer-frame:video-1');
+    expect(forge.lights).toEqual([]);
+    expect(forge.producers).toHaveLength(1);
+    expect(forge.producers[0]).toMatchObject({ kind: 'matter', backdrop: 'layer', size: 3, deform: 0.8, tint: [1, 0, 0], tintAmount: 0 });
+    // Studio, or nothing below: the room as before.
+    for (const [params, below] of [[{ backdrop: 'studio' }, 'video-1'], [{}, null]] as const) {
+      const studio = forgeMatterParams(params, below).forge as any;
+      expect(studio.backdropSource).toBeUndefined();
+      expect(studio.producers.at(-1).backdrop).toBe('studio');
+      expect(studio.lights.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('finds the next visible layer under a layer', () => {
+    const l = (id: string, extra: Partial<Layer> = {}) => ({ id, type: 'media', visible: true, ...extra }) as Layer;
+    const stack = [l('top'), l('glass'), l('hidden', { visible: false }), l('mask', { type: 'mask' } as Partial<Layer>), l('video')];
+    expect(forgeLayerBelow('glass', stack)).toBe('video');
+    expect(forgeLayerBelow('video', stack)).toBeNull();
+    expect(forgeLayerBelow('glass', undefined)).toBeNull();
   });
 });

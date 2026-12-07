@@ -105,6 +105,119 @@ fn num(v: &Value, key: &str, min: f32, max: f32, fallback: f32) -> f32 {
     v.get(key).and_then(Value::as_f64).map(|x| x as f32).filter(|x| x.is_finite()).unwrap_or(fallback).clamp(min, max)
 }
 
+/// How the layer reshapes and colours a glass preset. Every field at its
+/// default leaves the preset exactly as designed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct GlassShape {
+    /// Scale of the whole form about its centre.
+    pub(crate) size: f32,
+    /// 0..1: extra curl warp of the skin (metres at size 1: `deform * 0.35`).
+    pub(crate) deform: f32,
+    /// Warp cells per metre at size 1 (`None`: the preset's).
+    pub(crate) detail: Option<f32>,
+    /// Multiplies how far the drops orbit (0 holds them still in place).
+    pub(crate) drift: f32,
+    /// Multiplies how gooily the forms melt into each other.
+    pub(crate) goo: f32,
+    /// Multiplies the column's twist.
+    pub(crate) twist: f32,
+    /// Moves the form (metres, x right, y up).
+    pub(crate) offset: [f32; 2],
+    /// Surface roughness: frosted glass (`None`: the preset's).
+    pub(crate) frost: Option<f32>,
+    /// A colour the glass absorbs toward, and how strongly (0 clear).
+    pub(crate) tint: Option<([f32; 3], f32)>,
+    /// Refract the layer under it (the core binds its frame as a backdrop).
+    pub(crate) over_layer: bool,
+}
+
+impl Default for GlassShape {
+    fn default() -> Self {
+        Self { size: 1.0, deform: 0.0, detail: None, drift: 1.0, goo: 1.0, twist: 1.0, offset: [0.0; 2], frost: None, tint: None, over_layer: false }
+    }
+}
+
+/// Where a glass form's scale and offset pivot (the morph's centre).
+const GLASS_PIVOT: [f32; 3] = [0.0, 1.0, 0.0];
+/// The far face of a glass volume stays this side of z (the app's glass
+/// camera sits at z = 3.2): a grown form is cut flat rather than reach it.
+const GLASS_MAX_Z: f32 = 2.3;
+/// The farthest any preset drop orbits (metres at size 1).
+const GLASS_ORBIT: f32 = 0.12;
+
+impl GlassShape {
+    fn parse(v: &Value) -> Self {
+        let opt = |key: &str, min: f32, max: f32| v.get(key).and_then(Value::as_f64).map(|x| x as f32).filter(|x| x.is_finite()).map(|x| x.clamp(min, max));
+        let tint = v.get("tint").and_then(Value::as_array).filter(|a| a.len() >= 3).map(|a| {
+            let c = |i: usize| a[i].as_f64().unwrap_or(1.0).clamp(0.0, 1.0) as f32;
+            ([c(0), c(1), c(2)], num(v, "tintAmount", 0.0, 1.0, 0.5))
+        });
+        Self {
+            size: num(v, "size", 0.2, 3.0, 1.0),
+            deform: num(v, "deform", 0.0, 1.0, 0.0),
+            detail: opt("detail", 0.3, 8.0),
+            drift: num(v, "drift", 0.0, 5.0, 1.0),
+            goo: num(v, "goo", 0.1, 3.0, 1.0),
+            twist: num(v, "twist", -4.0, 4.0, 1.0),
+            offset: [num(v, "offsetX", -3.0, 3.0, 0.0), num(v, "offsetY", -2.0, 2.0, 0.0)],
+            frost: opt("frost", 0.0, 0.6),
+            tint,
+            over_layer: v.get("backdrop").and_then(Value::as_str) == Some("layer"),
+        }
+    }
+
+    /// Reshape a glass preset's form for this frame.
+    pub(crate) fn apply(&self, sdf: &mut SdfDesc) {
+        if *self == Self::default() {
+            return;
+        }
+        let s = self.size;
+        let c = GLASS_PIVOT;
+        let at = |p: [f32; 3]| [c[0] + (p[0] - c[0]) * s + self.offset[0], c[1] + (p[1] - c[1]) * s + self.offset[1], c[2] + (p[2] - c[2]) * s];
+        for form in &mut sdf.forms {
+            form.center = at(form.center);
+            form.k *= s * self.goo;
+            form.orbit[0] *= s * self.drift;
+            form.shape = match form.shape {
+                Shape::Sphere { radius } => Shape::Sphere { radius: radius * s },
+                Shape::RoundBox { half, round } => Shape::RoundBox { half: half.map(|h| h * s), round: round * s },
+                Shape::Torus { major, minor } => Shape::Torus { major: major * s, minor: minor * s },
+                Shape::Capsule { half_axis, radius } => Shape::Capsule { half_axis: half_axis.map(|h| h * s), radius: radius * s },
+                Shape::Blob { radius, bumps, frequency } => Shape::Blob { radius: radius * s, bumps: bumps * s, frequency: frequency / s },
+                // Twist is per metre: a scaled column keeps its turns.
+                Shape::TwistBox { half, round, twist } => Shape::TwistBox { half: half.map(|h| h * s), round: round * s, twist: twist / s * self.twist },
+            };
+        }
+        let sc = &mut sdf.sculpt;
+        let detail = self.detail.unwrap_or(sc.curl_frequency);
+        sc.curl = (sc.curl + self.deform * 0.35) * s;
+        sc.curl_frequency = detail / s;
+        sc.curl_speed += self.deform * 0.3;
+        sc.merge *= s;
+        // Room for the warp, wider orbits and gooier blends, plus a margin:
+        // the noise and the spinning column reach past the preset's bounds.
+        let grow = sc.curl * 2.5 + (self.drift - 1.0).max(0.0) * GLASS_ORBIT * s + (self.goo - 1.0).max(0.0) * 0.1 * s + 0.12 * s;
+        sdf.min = at(sdf.min).map(|x| x - grow);
+        sdf.max = at(sdf.max).map(|x| x + grow);
+        sdf.max[2] = sdf.max[2].min(GLASS_MAX_Z);
+        sdf.min[2] = sdf.min[2].min(sdf.max[2] - 0.2);
+        if let Some(frost) = self.frost {
+            sdf.look.roughness = frost.max(0.015);
+        }
+        if self.over_layer {
+            // Clear glass: the picture through it keeps its colours.
+            sdf.look.absorption = [0.06, 0.05, 0.04];
+            sdf.casts_shadow = false;
+        }
+        if let Some((rgb, amount)) = self.tint {
+            // Absorb the complement; thicker glass (a bigger form) would
+            // darken, so the rate falls with size.
+            let base = sdf.look.absorption;
+            sdf.look.absorption = [0, 1, 2].map(|k| base[k] + (1.0 - rgb[k]) * amount * 2.5 / s);
+        }
+    }
+}
+
 /// One `matter` producer, as the layer params describe it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct MatterDesc {
@@ -122,6 +235,8 @@ pub(crate) struct MatterDesc {
     pub(crate) ior: Option<f32>,
     pub(crate) dispersion: Option<f32>,
     pub(crate) max_particles: u32,
+    /// Glass presets: shape, colour and backdrop.
+    pub(crate) glass: GlassShape,
 }
 
 impl MatterDesc {
@@ -144,6 +259,7 @@ impl MatterDesc {
             ior: opt("ior", 1.0, 2.6),
             dispersion: opt("dispersion", 0.0, 0.12),
             max_particles: num(v, "maxParticles", 10_000.0, 1_000_000.0, preset.max_particles() as f32) as u32,
+            glass: GlassShape::parse(v),
         }
     }
 
@@ -355,6 +471,15 @@ impl MatterLayer {
         }
     }
 
+    /// The picture behind the matter: a layer's frame (`rect` [x, y, w, h]
+    /// of `view`), or none.
+    pub(crate) fn set_backdrop(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, frame: Option<(&wgpu::TextureView, [f32; 4])>) {
+        match frame {
+            Some((view, rect)) => self.matter.backdrop.set_layer_frame(device, queue, view, rect),
+            None => self.matter.backdrop.clear(),
+        }
+    }
+
     /// The solver's substeps per frame (0 without one).
     pub(crate) fn substeps(&self) -> u32 {
         self.solver.as_ref().map_or(0, |(_, s)| s.substeps())
@@ -399,9 +524,12 @@ impl MatterLayer {
                 None => {}
             }
         }
+        if sdf.look.glass && desc.preset.liquid().is_none() {
+            desc.glass.apply(&mut sdf);
+        }
         // Glass ripples while a kick plays out.
         if self.kick > 0.01 && sdf.look.glass {
-            sdf.sculpt.curl += 0.05 * self.kick / KICK_PHASE;
+            sdf.sculpt.curl += 0.05 * desc.glass.size * self.kick / KICK_PHASE;
         }
         if !sdf.moves() {
             // A still form builds once.
@@ -413,9 +541,11 @@ impl MatterLayer {
         if self.volume.as_ref().is_none_or(|(preset, v)| *preset != desc.preset || v.dims != dims) {
             self.volume = Some((desc.preset, SdfVolume::new(device, &self.matter.sdf, dims, self.adapter_r16)));
         }
+        let over = desc.glass.over_layer && self.matter.backdrop.is_set() && sdf.look.glass;
         if let Some((_, volume)) = self.volume.as_mut()
-            && volume.desc() != Some(&sdf)
+            && (volume.desc() != Some(&sdf) || volume.over_backdrop != over)
         {
+            volume.over_backdrop = over;
             volume.update(queue, &sdf);
             volume.encode_build(encoder);
         }
@@ -511,6 +641,29 @@ mod tests {
         let swapped = MatterDesc::parse(&serde_json::json!({ "preset": "gold-pour", "material": "ink" }));
         assert_eq!(swapped.poured(), Some(Liquid::Ink));
         assert_eq!(MatterDesc::parse(&serde_json::json!({})).preset, MatterPreset::MorphGlass);
+    }
+
+    #[test]
+    fn glass_shape_scales_and_warps_the_form_and_defaults_change_nothing() {
+        let plain = MatterDesc::parse(&serde_json::json!({ "preset": "morph-glass" }));
+        let mut untouched = morph_glass(1.0);
+        plain.glass.apply(&mut untouched);
+        assert_eq!(untouched, morph_glass(1.0), "default shape is the preset");
+
+        let wild = MatterDesc::parse(&serde_json::json!({
+            "preset": "morph-glass", "size": 2.5, "deform": 1, "drift": 3, "offsetX": 0.5,
+            "backdrop": "layer", "tint": [1, 0.2, 0.6], "tintAmount": 1, "frost": 0.3
+        }));
+        assert!(wild.glass.over_layer);
+        let mut big = morph_glass(1.0);
+        wild.glass.apply(&mut big);
+        let base = morph_glass(1.0);
+        assert!(big.max[0] - big.min[0] > 2.5 * (base.max[0] - base.min[0]), "grows with size and warp");
+        assert!(big.max[2] <= GLASS_MAX_Z && big.min[2] < big.max[2], "stays in front of the camera");
+        assert!(big.sculpt.curl > 0.8, "deform warps hard");
+        assert_eq!(big.look.roughness, 0.3);
+        assert!(big.look.absorption[1] > big.look.absorption[0], "tint absorbs its complement");
+        assert!((big.forms[0].center[0] - (base.forms[0].center[0] * 2.5 + 0.5)).abs() < 1e-5);
     }
 
     #[test]

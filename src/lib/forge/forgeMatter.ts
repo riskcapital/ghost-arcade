@@ -14,21 +14,47 @@
  */
 import type { ParamControl } from '$lib/renderer/gpuShaderTypes';
 import { deriveDefaults } from '$lib/renderer/gpuShaderTypes';
-import type { GPULayerContent } from '$lib/types';
+import type { GPULayerContent, Layer } from '$lib/types';
 
 export type ForgeMatterPreset = 'gyroid-glass' | 'morph-glass' | 'gold-pour' | 'viscous-ink' | 'gold-over-glass';
 
 export const FORGE_MATTER_PRESETS: { value: ForgeMatterPreset; label: string }[] = [
   { value: 'morph-glass', label: 'Morphing glass' },
-  { value: 'gyroid-glass', label: 'Gyroid glass' },
-  { value: 'gold-pour', label: 'Molten gold pour' },
   { value: 'viscous-ink', label: 'Viscous ink' },
-  // 'gold-over-glass' stays buildable (and in the core) but is not offered:
-  // live, the thin pour over the morphing glass breaks into spray.
+  // 'gyroid-glass', 'gold-pour' and 'gold-over-glass' stay buildable (and
+  // in the core) so saved layers still play, but are not offered.
 ];
+
+const GLASS = { preset: 'morph-glass' };
+const LIQUID = { preset: 'viscous-ink' };
 
 export const forgeMatterParamSchema: ParamControl[] = [
   { kind: 'select', key: 'preset', label: 'Preset', options: FORGE_MATTER_PRESETS, default: 'morph-glass' },
+  {
+    kind: 'select',
+    key: 'backdrop',
+    label: 'Behind the glass',
+    options: [
+      { value: 'layer', label: 'Layer below' },
+      { value: 'studio', label: 'Studio' },
+    ],
+    default: 'layer',
+    group: 'Glass',
+    showWhen: GLASS,
+  },
+  { kind: 'slider', key: 'size', label: 'Size', min: 0.2, max: 3, step: 0.01, default: 1, group: 'Shape', showWhen: GLASS },
+  { kind: 'slider', key: 'deform', label: 'Deform', min: 0, max: 1, step: 0.01, default: 0.2, group: 'Shape', showWhen: GLASS },
+  { kind: 'slider', key: 'detail', label: 'Ripple detail', min: 0.3, max: 8, step: 0.05, default: 1.6, group: 'Shape', showWhen: GLASS },
+  { kind: 'slider', key: 'drift', label: 'Drift apart', min: 0, max: 5, step: 0.05, default: 1, group: 'Shape', showWhen: GLASS },
+  { kind: 'slider', key: 'goo', label: 'Melt', min: 0.1, max: 3, step: 0.05, default: 1, group: 'Shape', showWhen: GLASS },
+  { kind: 'slider', key: 'twist', label: 'Twist', min: -4, max: 4, step: 0.05, default: 1, group: 'Shape', showWhen: GLASS },
+  { kind: 'slider', key: 'offsetX', label: 'Move X', min: -3, max: 3, step: 0.01, default: 0, group: 'Shape', showWhen: GLASS },
+  { kind: 'slider', key: 'offsetY', label: 'Move Y', min: -2, max: 2, step: 0.01, default: 0, group: 'Shape', showWhen: GLASS },
+  { kind: 'slider', key: 'ior', label: 'Bend', min: 1, max: 2.4, step: 0.01, default: 1.55, group: 'Glass', showWhen: GLASS },
+  { kind: 'slider', key: 'dispersion', label: 'Rainbow', min: 0, max: 0.12, step: 0.002, default: 0.03, group: 'Glass', showWhen: GLASS },
+  { kind: 'slider', key: 'frost', label: 'Frost', min: 0, max: 0.6, step: 0.01, default: 0, group: 'Glass', showWhen: GLASS },
+  { kind: 'color', key: 'tint', label: 'Tint', default: [255, 115, 190], group: 'Glass', showWhen: GLASS },
+  { kind: 'slider', key: 'tintAmount', label: 'Tint strength', min: 0, max: 1, step: 0.01, default: 0, group: 'Glass', showWhen: GLASS },
   {
     kind: 'select',
     key: 'material',
@@ -41,11 +67,12 @@ export const forgeMatterParamSchema: ParamControl[] = [
     ],
     default: 'auto',
     group: 'Matter',
+    showWhen: LIQUID,
   },
-  { kind: 'slider', key: 'viscosity', label: 'Viscosity', min: 0.25, max: 4, step: 0.05, default: 1, group: 'Matter' },
-  { kind: 'slider', key: 'pour', label: 'Pour', min: 0, max: 2, step: 0.05, default: 1, group: 'Matter' },
-  { kind: 'slider', key: 'morphSpeed', label: 'Morph speed', min: 0, max: 3, step: 0.05, default: 1, group: 'Matter' },
-  { kind: 'slider', key: 'impulse', label: 'Impulse', min: 0, max: 1, step: 0.01, default: 0, group: 'Matter' },
+  { kind: 'slider', key: 'viscosity', label: 'Viscosity', min: 0.25, max: 4, step: 0.05, default: 1, group: 'Matter', showWhen: LIQUID },
+  { kind: 'slider', key: 'pour', label: 'Pour', min: 0, max: 2, step: 0.05, default: 1, group: 'Matter', showWhen: LIQUID },
+  { kind: 'slider', key: 'morphSpeed', label: 'Morph speed', min: 0, max: 3, step: 0.05, default: 1, group: 'Motion' },
+  { kind: 'slider', key: 'impulse', label: 'Impulse', min: 0, max: 1, step: 0.01, default: 0, group: 'Motion' },
   { kind: 'slider', key: 'exposure', label: 'Exposure', min: 0.25, max: 3, step: 0.05, default: 1, group: 'Look' },
 ];
 
@@ -164,21 +191,66 @@ const num = (value: unknown, fallback: number, min: number, max: number) => {
   return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
 };
 
-/** The `forge` graph layer's params for a Glass & Liquid layer. */
-export function forgeMatterParams(params: Record<string, unknown> | null | undefined): { forge: Record<string, unknown> } {
+/** Glass over the layer below: no room, no lamps; the picture is the world.
+ *  The camera sits at z = 3.2 (the core keeps grown forms in front of it). */
+const OVER_LAYER: Stage = {
+  camera: { ...camera([0, 1, 3.2], [0, 1, 0], 40, 22) },
+  lights: [],
+  fog: { ...fog(0, [1, 1, 1]), ambient: 0 },
+  optics: { exposure: 1, bloom: 0.03, streak: 0 },
+  environment: { kind: 'dusk', sun: [0.6, 0.12, 380, 3] },
+  props: [],
+};
+
+const GLASS_DEFAULTS = Object.fromEntries(
+  forgeMatterParamSchema.filter((c) => c.kind === 'slider' && (c.group === 'Shape' || c.group === 'Glass')).map((c) => [c.key, c]),
+) as Record<string, Extract<ParamControl, { kind: 'slider' }>>;
+
+/** The glass shape and look keys the core reads (matter_layer.rs GlassShape). */
+function glassParams(p: Record<string, unknown>, layerBelowId: string | null): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, c] of Object.entries(GLASS_DEFAULTS)) out[key] = num(p[key], c.default, c.min, c.max);
+  // The panel's colours are 0..255; the core takes 0..1.
+  const tint = (Array.isArray(p.tint) && p.tint.length >= 3 ? p.tint.slice(0, 3) : [255, 115, 190]).map((v) => num(v, 255, 0, 255) / 255);
+  out.tint = tint;
+  out.backdrop = p.backdrop === 'studio' || !layerBelowId ? 'studio' : 'layer';
+  return out;
+}
+
+/**
+ * The layer a Glass layer refracts: the next visible layer under it in the
+ * stack (index 0 is the top), or null.
+ */
+export function forgeLayerBelow(layerId: string, layers: readonly Layer[] | null | undefined): string | null {
+  if (!layers) return null;
+  const at = layers.findIndex((l) => l.id === layerId);
+  if (at < 0) return null;
+  for (let i = at + 1; i < layers.length; i++) {
+    const l = layers[i];
+    if (l.visible !== false && l.type !== 'mask') return l.id;
+  }
+  return null;
+}
+
+/** The `forge` graph layer's params for a Glass & Liquid layer. With the
+ *  glass over the layer below, `backdropSource` names that layer's frame. */
+export function forgeMatterParams(params: Record<string, unknown> | null | undefined, layerBelowId: string | null = null): { forge: Record<string, unknown> } {
   const p = params ?? {};
   const preset: ForgeMatterPreset = isForgeMatterPreset(p.preset) ? p.preset : 'morph-glass';
-  const stage = STAGES[preset];
+  const glass = preset === 'morph-glass' ? glassParams(p, layerBelowId) : null;
+  const overLayer = glass?.backdrop === 'layer';
+  const stage = overLayer ? OVER_LAYER : STAGES[preset];
   const material = typeof p.material === 'string' && ['gold', 'ink', 'jelly'].includes(p.material) ? p.material : 'auto';
   return {
     forge: {
+      ...(overLayer ? { backdropSource: `layer-frame:${layerBelowId}` } : {}),
       camera: stage.camera,
       lights: stage.lights,
       fog: stage.fog,
       optics: { ...stage.optics, exposure: stage.optics.exposure * num(p.exposure, 1, 0.25, 3) },
       environment: stage.environment,
       producers: [
-        FLOOR,
+        ...(overLayer ? [] : [FLOOR]),
         ...stage.props,
         {
           kind: 'matter',
@@ -188,6 +260,7 @@ export function forgeMatterParams(params: Record<string, unknown> | null | undef
           pour: num(p.pour, 1, 0, 2),
           morphSpeed: num(p.morphSpeed, 1, 0, 3),
           impulse: num(p.impulse, 0, 0, 1),
+          ...(glass ?? {}),
         },
       ],
     },

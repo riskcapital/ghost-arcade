@@ -24,7 +24,7 @@ import { validateScene3D } from '$lib/scene3d/sceneModel';
 import { buildVideoSynthGraph } from '$lib/videosynth/graph';
 import { videosynthIdPrefix } from '$lib/videosynth/ids';
 import { hashString } from './shared';
-import { forgeMatterParams } from '$lib/forge/forgeMatter';
+import { forgeLayerBelow, forgeMatterParams } from '$lib/forge/forgeMatter';
 import { splatForgeParams } from '$lib/splat/splatForge';
 import { cloudScanPath, drawableDimensions, splatForgeLayerPath, nativeIpcProbe, type NativeLayerSource, textureDrawableElement, warnCloudScanOnce } from './media';
 import { musicTimeCodeCache, type NativeEffectPassRuntime } from './effects';
@@ -804,9 +804,11 @@ export function nativeGraphParamsForLayer(
   layer: Layer,
   kind: NativeGraphRouteKind,
   quality: NativeGraphQualityState = DEFAULT_NATIVE_GRAPH_QUALITY,
+  /** The stack the layer sits in: Glass refracts the layer below it. */
+  layers?: readonly Layer[],
 ): Record<string, any> {
   // A Glass & Liquid GPU layer: its Forge scene description (forgeMatter.ts).
-  if (kind === 'forge' && layer.type === 'gpu') return forgeMatterParams(layer.gpuLayerContent?.params);
+  if (kind === 'forge' && layer.type === 'gpu') return forgeMatterParams(layer.gpuLayerContent?.params, forgeLayerBelow(layer.id, layers));
   // A Splat layer in Forge mode: its scene description (splatForge.ts).
   if (kind === 'forge') {
     const path = layer.splatContent ? splatForgeLayerPath(layer.splatContent) : null;

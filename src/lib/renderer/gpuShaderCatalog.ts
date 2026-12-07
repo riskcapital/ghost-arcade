@@ -756,7 +756,7 @@ const DEPTH_FX_DEF: GpuShaderDef = {
 const FORGE_MATTER_DEF: GpuShaderDef = {
   id: 'forge-matter',
   label: 'Glass & Liquid',
-  description: 'Sculpted, dispersive glass that morphs, and molten gold or viscous ink poured over it. Drive Impulse from a kick to push the glass through its morph and splash the pool.',
+  description: 'Morphing glass that bends the layer below it: blow it up to fill the screen, deform it, melt it and twist it. Or viscous ink poured over a form. Drive Impulse from a kick to push the glass through its morph.',
   category: 'Generative',
   paramSchema: forgeMatterParamSchema,
   defaultParams: deriveDefaults(forgeMatterParamSchema),

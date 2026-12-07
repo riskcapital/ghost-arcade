@@ -544,6 +544,9 @@ fn build(@builtin(global_invocation_id) id: vec3u) {
             let f = vol.warp.y;
             q += vol.warp.x * curl_noise(p * f + vec3f(0.0, time * vol.warp.z, time * vol.warp.z * 0.37));
             d = forms_at(q, time);
+            // A strong warp stretches space: shrink the distance so marching
+            // it never steps through the skin (the surface itself stays put).
+            d /= 1.0 + 2.0 * max(vol.warp.x * f - 0.1, 0.0);
         } else {
             d -= sign(d) * reach;
         }
@@ -958,6 +961,22 @@ fn behind(start: vec3f, dir: vec3f, channel: i32) -> f32 {
     return textureSampleLevel(scene_tex, sdf_sampler, s.xy, 0.0)[channel];
 }
 
+// The world round the glass along `dir` from `p`. Over a backdrop that is
+// the picture itself (a mirror-repeated screen-space look-up), so the
+// reflections and bounced rays show the user's content; else the environment.
+fn surround(p: vec3f, dir: vec3f, rough: f32) -> vec3f {
+    if (vol.glow.w < 0.5) { return env_specular(dir, rough); }
+    let s = screen_uv(p).xy + vec2f(dir.x, -dir.y) * 0.45;
+    let m = 1.0 - abs(1.0 - fract(s * 0.5) * 2.0);
+    return textureSampleLevel(scene_tex, sdf_sampler, m, 0.0).rgb * 0.85;
+}
+
+// Frost over a backdrop: per-pixel, per-wavelength scatter of the exit ray.
+fn frost_jitter(pixel: vec2f, k: i32) -> vec3f {
+    let q = vec3f(pixel, f32(k) * 17.0);
+    return fract(sin(vec3f(dot(q, vec3f(127.1, 311.7, 74.7)), dot(q, vec3f(269.5, 183.3, 246.1)), dot(q, vec3f(113.5, 271.9, 124.6)))) * 43758.5453) - 0.5;
+}
+
 @fragment
 fn fs_glass(in: BoxOut) -> SdfOut {
     let ro = frame.cam_pos.xyz;
@@ -1017,8 +1036,11 @@ fn fs_glass(in: BoxOut) -> SdfOut {
             // Total internal reflection: the light leaves elsewhere; take
             // the environment along the bounced ray.
             out_dir = reflect(into, -n_out);
-            seen = env_specular(out_dir, rough) * 0.8;
+            seen = surround(q, out_dir, rough) * 0.8;
         } else {
+            if (vol.glow.w > 0.5 && rough > 0.03) {
+                out_dir = normalize(out_dir + frost_jitter(in.clip.xy, k) * rough * 0.8);
+            }
             let start = q + n_out * vox;
             seen = vec3f(behind(start, out_dir, 0), behind(start, out_dir, 1), behind(start, out_dir, 2));
         }
@@ -1037,7 +1059,7 @@ fn fs_glass(in: BoxOut) -> SdfOut {
         spec += reflectance * d_ggx(max(dot(n, h), 0.0), a) * v_smith(n_v, n_l, a) * n_l * radiance;
     }
     let horizon = clamp(1.0 + dot(reflect(rd, n), n) * 1.5, 0.0, 1.0);
-    let mirrored = env_specular(reflect(rd, n), rough) * reflectance * horizon;
+    let mirrored = surround(p, reflect(rd, n), rough) * reflectance * horizon;
     let color = through * absorb * vol.albedo_rough.rgb * (vec3f(1.0) - reflectance) + mirrored + spec + vol.emissive.rgb;
     return finish(p, n, color, rough);
 }
