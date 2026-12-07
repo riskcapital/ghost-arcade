@@ -32,6 +32,11 @@ export function isLightBounceSurface(layer: { type: string; source?: { type?: st
   return layer.type === 'media' && (layer.source?.type === 'image' || layer.source?.type === 'video');
 }
 
+/** `surfaceLayerId` for light on the mapped screen itself: the real wall the
+ *  projector hits. The wall brings its own colour, so the surface is white
+ *  and the output is only the light and its shadows. */
+export const SCREEN_SURFACE = 'screen';
+
 export const QUALITY_SCALE: Record<LightBounceConfig['quality'], number> = { fast: 0.2, balanced: 0.28, fine: 0.4 };
 const RELIEFS: LightBounceRelief[] = ['image', 'layer', 'luminance', 'none'];
 

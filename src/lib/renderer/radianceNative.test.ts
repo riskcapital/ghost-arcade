@@ -75,4 +75,17 @@ describe('withRadiance', () => {
     const picked = withRadiance(graph(), { ...options, job: lightBounceJobFor(scene({ surfaceLayerId: 'height', quality: 'fine' }), 'a') }) as any;
     expect(picked.radiance).toMatchObject({ surface: 'layer-frame:height', scale: 0.4 });
   });
+  it('lights the mapped screen: a white wall, relief only from a picked height image', () => {
+    const job = lightBounceJobFor(scene({ surfaceLayerId: 'screen', relief: 'luminance', lightHeight: 0 }), 'a');
+    expect(job?.surfaceLayerId).toBe('screen');
+    const lit = withRadiance(graph(), { ...options, job }) as any;
+    expect(lit.textures).toContainEqual({ id: 'radiance:lines:a:wall', width: 4, height: 4, format: 'rgba8unorm' });
+    const wall = lit.render_passes.find((p: any) => p.texture === 'radiance:lines:a:wall');
+    expect(wall).toMatchObject({ clear: true, clear_color: [1, 1, 1, 1], blend: 'add' });
+    expect(lit.render_passes.indexOf(wall)).toBeLessThan(lit.render_passes.findIndex((p: any) => p.target === 'source_frame'));
+    expect(lit.radiance).toMatchObject({ surface: 'radiance:lines:a:wall', occluders: 'radiance:lines:a:wall', depth: 0, light_height: 1 });
+    expect(lit.radiance.intensity).toBeCloseTo(1.1 * 6 * 0.18);
+    const shaped = withRadiance(graph(), { ...options, job: lightBounceJobFor(scene({ surfaceLayerId: 'screen', relief: 'image', reliefLayerId: 'height' }), 'a') }) as any;
+    expect(shaped.radiance).toMatchObject({ surface: 'radiance:lines:a:wall', occluders: 'layer-frame:height', depth: 24, light_height: 40 });
+  });
 });
