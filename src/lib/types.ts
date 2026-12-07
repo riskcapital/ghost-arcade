@@ -5947,6 +5947,9 @@ export type WLEDTestPattern = 'off' | 'solid' | 'rainbow' | 'chase';
 export type WLEDColorSamplingMode = 'exact' | 'average' | 'dominant' | 'highlight' | 'palette' | 'luma-hue';
 export type WLEDEffectBlendMode = 'replace' | 'add' | 'multiply' | 'gate' | 'colorize';
 export type WLEDColorSource = 'shader' | 'palette' | 'custom' | 'rainbow';
+/** What a strip shows: the picture under it, the LED FX on their own, or
+ *  the picture with the LED FX taking over while the picture is dark. */
+export type WLEDLedSource = 'picture' | 'fx' | 'auto';
 export type WLEDSpeedMode = 'manual' | 'bpm';
 export type WLEDPatternCategory = 'color' | 'movement' | 'organic' | 'rhythmic' | 'spatial' | 'content' | 'glitch';
 export type WLEDPatternId =
@@ -6149,6 +6152,11 @@ export interface WLEDController {
   testPattern?: WLEDTestPattern;
   /** Hex color used by the solid setup pattern. */
   testColor?: string;
+  /** What the strip shows (default 'picture'). */
+  ledSource?: WLEDLedSource;
+  /** 'auto': the picture's brightness (0..1) under which the LED FX take
+   *  over. Default 0.08. */
+  darkLevel?: number;
 }
 
 // ═══════════════════════════════════════════════════

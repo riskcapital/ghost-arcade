@@ -356,7 +356,38 @@ function extractPalette(buffer: Uint8Array): Array<[number, number, number]> {
     .filter(bin => bin.weight > 0)
     .sort((a, b) => b.weight - a.weight)
     .slice(0, 5)
-    .map(bin => [bin.r / bin.weight, bin.g / bin.weight, bin.b / bin.weight] as [number, number, number]);
+    .map(bin => [bin.r / bin.weight, bin.g / bin.weight, bin.b / bin.weight] as [number, number, number])
+    // A dark picture has no colours to give: those effects use their own.
+    .filter(color => Math.max(color[0], color[1], color[2]) >= DARK_COLOR_MAX);
+}
+
+/** Below this (0..255, brightest channel) a picture colour counts as black. */
+const DARK_COLOR_MAX = 24;
+
+function isDark(color: readonly [number, number, number]): boolean {
+  return Math.max(color[0], color[1], color[2]) < DARK_COLOR_MAX;
+}
+
+/** Mean brightness (0..1) of an RGB buffer, by Rec. 709 luma. */
+export function ledBufferLuma(buffer: Uint8Array): number {
+  const count = Math.floor(buffer.length / 3);
+  if (count === 0) return 0;
+  let sum = 0;
+  for (let index = 0; index < count; index += 1) {
+    const offset = index * 3;
+    sum += 0.2126 * buffer[offset] + 0.7152 * buffer[offset + 1] + 0.0722 * buffer[offset + 2];
+  }
+  return sum / count / 255;
+}
+
+/**
+ * 'auto' LED source: how much of the LED FX (0..1) to show for a picture of
+ * this brightness. All of it at or under `darkLevel`, none from twice that
+ * up, a ramp between so it does not flicker on a picture near the level.
+ */
+export function ledFxTakeover(luma: number, darkLevel: number): number {
+  const level = Math.max(0.001, darkLevel);
+  return clamp((2 * level - luma) / level);
 }
 
 function targetSpans(controller: LEDEffectOutput, effect: WLEDEffect, groups: WLEDGroup[]): TargetSpan[] {
@@ -655,7 +686,7 @@ export function applyWLEDEffects(
         let color: [number, number, number];
         if (effect.pattern === 'solid-color') {
           color = colorEffectColor(effect, position, localIndex, span.count, time);
-        } else if (effect.colorSource === 'shader') color = base;
+        } else if (effect.colorSource === 'shader') color = isDark(base) ? mixColor(primary, secondary, sample.colorMix ?? position) : base;
         else if (effect.colorSource === 'rainbow') color = hsvToRgb(position + time * 0.08, 1, 1);
         else if (effect.colorSource === 'palette' && palette.length > 0) {
           const palettePosition = sample.colorMix ?? position + time * 0.05;

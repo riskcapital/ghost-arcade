@@ -60,6 +60,7 @@ import {
   sanitizeWLEDCount,
 } from './mapping';
 import { applyWLEDEffects, effectsTouchOutput, ledEffectBpm } from './effects';
+import { createLedSourceState, ledSourceNeedsPicture, renderLedSource, type LedSourceState } from './ledSource';
 import { lineLedOverrides } from '../timeline/lines/lineRuntime';
 import { applyLedControllerOverrides, applyLedEffectOverrides } from '../timeline/lines/stageLedParams';
 import { currentLedTimeline } from '../timeline/leds/ledRuntime';
@@ -92,6 +93,8 @@ interface SenderState {
   inFlight: boolean;
   lastErrorAt: number;           // For throttling repeated error logs
   lastTelemetryAt: number;
+  /** Picture, LED FX or both (controller.ledSource). */
+  ledSource: LedSourceState;
 }
 
 export interface WLEDTelemetry {
@@ -211,6 +214,7 @@ function ensureSender(c: WLEDController): SenderState {
     inFlight: false,
     lastErrorAt: 0,
     lastTelemetryAt: 0,
+    ledSource: createLedSourceState(count),
   };
   senders.set(c.id, state);
   return state;
@@ -313,7 +317,7 @@ function packRGB(state: SenderState, imageData: { data: Uint8ClampedArray; width
       options,
       state.previousBuffer
     );
-  } else if (imageData || currentLedTimeline()) {
+  } else if (imageData || currentLedTimeline() || !ledSourceNeedsPicture(state.controller)) {
     // The Timeline's colour blocks need no picture; following the stage does.
     if (imageData) {
       sampleWLEDSourcePixels(
@@ -334,9 +338,10 @@ function packRGB(state: SenderState, imageData: { data: Uint8ClampedArray; width
     timelineDriven = !!timeline && renderTimelineLeds(state.controller, timeline.clips, { ...timeline, lines: (id) => timeline.lines.get(id), source: state.sourceBuffer }, state.effectBuffer);
     const panelEffects = applyLedEffectOverrides(currentProject?.wledEffects ?? [], ledLines) as WLEDEffect[];
     if (!timelineDriven) {
-      applyWLEDEffects(
+      renderLedSource(
         state.sourceBuffer,
         state.effectBuffer,
+        state.ledSource,
         state.controller,
         currentProject?.wledGroups ?? [],
         panelEffects,
@@ -400,7 +405,8 @@ function averageColorHex(buffer: Uint8Array): string {
 /** The Timeline drives this controller with colours only: no picture needed. */
 function needsPicture(controller: WLEDController): boolean {
   const timeline = currentLedTimeline();
-  return !timeline || controllerNeedsPicture(controller, timeline.clips, timeline);
+  if (!timeline) return ledSourceNeedsPicture(controller);
+  return controllerNeedsPicture(controller, timeline.clips, timeline);
 }
 
 /**

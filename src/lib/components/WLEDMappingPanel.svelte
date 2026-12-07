@@ -5,6 +5,7 @@
     WLEDColorCalibration,
     WLEDColorSamplingMode,
     WLEDController,
+    WLEDLedSource,
     WLEDMappingConfig,
     WLEDMappingMode,
     WLEDNormalizedPoint,
@@ -20,6 +21,8 @@
     resolveWLEDSourceRegion,
   } from '../wled/mapping';
   import { wledTelemetry } from '../wled/sender';
+  import { DEFAULT_LED_DARK_LEVEL } from '../wled/ledSource';
+  import { effectsTouchOutput } from '../wled/effects';
   import { drawLEDMapPreview } from '../wled/mapPreview';
 
   export let controller: WLEDController;
@@ -60,6 +63,11 @@
     if (!Number.isFinite(value)) return min;
     return Math.max(min, Math.min(max, value));
   }
+
+  $: ledSource = controller.ledSource ?? 'picture';
+  $: darkLevel = controller.darkLevel ?? DEFAULT_LED_DARK_LEVEL;
+  // Whether an LED FX would reach this strip (latched, or auto-play on).
+  $: ledFxReady = effectsTouchOutput(controller, $project.wledGroups ?? [], $project.wledEffects ?? [], $project.wledEffectAutomation);
 
   function updateController(fields: Partial<WLEDController>) {
     project.updateWLEDController(controller.id, fields);
@@ -471,6 +479,27 @@
           <code>{telemetry?.outputColor ?? '#000000'}</code>
         </div>
       </div>
+      <label class="sampling-select">
+        <span>LEDs show</span>
+        <select
+          value={ledSource}
+          onchange={(event) => updateController({ ledSource: (event.target as HTMLSelectElement).value as WLEDLedSource })}
+        >
+          <option value="picture">The picture</option>
+          <option value="fx">LED FX on their own</option>
+          <option value="auto">The picture, LED FX when it goes dark</option>
+        </select>
+      </label>
+      {#if ledSource === 'auto'}
+        <label class="sampling-select">
+          <span>LED FX take over below <b>{Math.round(darkLevel * 100)}%</b> brightness</span>
+          <input type="range" min="0.01" max="0.5" step="0.01" value={darkLevel}
+            oninput={(event) => updateController({ darkLevel: Number.parseFloat((event.target as HTMLInputElement).value) })} />
+        </label>
+      {/if}
+      {#if ledSource !== 'picture' && !ledFxReady}
+        <p class="led-source-hint">No LED FX is playing on this strip. Turn one on in LED FX, or start auto-play there.</p>
+      {/if}
       <label class="sampling-select">
         <span>Color sampling</span>
         <select
@@ -1002,6 +1031,13 @@
 
   .color-arrow {
     color: var(--ga-blue-300);
+  }
+
+  .led-source-hint {
+    margin: -4px 0 12px;
+    color: var(--ga-ink-2);
+    font-size: 11px;
+    line-height: 1.4;
   }
 
   .sampling-select {

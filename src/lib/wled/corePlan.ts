@@ -74,6 +74,8 @@ export function coreWLEDBlocker(controller: WLEDController, ctx: CoreWLEDContext
   if (!isIPv4Address(controller.ipAddr)) return 'not an IPv4 address';
   const port = controller.port ?? 21324;
   if (!Number.isInteger(port) || port < 1 || port > 65535) return 'bad port';
+  // The LED FX on their own, or taking over a dark picture: the editor runs them.
+  if ((controller.ledSource ?? 'picture') !== 'picture') return 'led source';
   const timeline = ctx.timeline;
   if (timeline && (timeline.allDriven || controllerHasLedBlocks(controller, timeline.clips))) return 'timeline';
   const prefix = `led:${controller.id}:`;
