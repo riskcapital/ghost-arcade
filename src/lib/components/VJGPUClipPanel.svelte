@@ -1,5 +1,6 @@
 <script lang="ts">
   import { mediaLibrary } from '../stores/media';
+  import GpuShaderPicker from './gpu/GpuShaderPicker.svelte';
   import { createAssetRefFromFile } from '../storage/assetRegistry';
   import { GPU_SHADER_CATALOG, getShaderDef } from '../renderer/gpuShaderCatalog';
   import { carryGpuShaderInput, gpuLayerAwaitingInput } from '../renderer/gpuShaderInput';
@@ -110,18 +111,7 @@
 
 <div data-help-page="gpu-instruments" class="gpu-clip-panel">
   <div class="section-label">Shader</div>
-  <div class="shader-grid">
-    {#each GPU_SHADER_CATALOG as shader}
-      <button
-        class="shader-button"
-        class:active={content.shaderId === shader.id}
-        onclick={() => setShader(shader.id)}
-      >
-        <span>{shader.label}</span>
-        <small>{shader.category}</small>
-      </button>
-    {/each}
-  </div>
+  <GpuShaderPicker shaders={GPU_SHADER_CATALOG} currentId={content.shaderId} onPick={setShader} />
 
   <div class="section-label">Layer</div>
   <label class="range-row">
@@ -218,14 +208,7 @@
 <style>
   .gpu-clip-panel { display: flex; flex-direction: column; gap: 8px; padding: 8px 10px 14px; color: var(--ga-ink-1, #ada9a2); font-size: var(--ga-text-control, 12px); }
   .section-label { margin-top: 6px; color: var(--ga-ink-2, #89857e); font-size: var(--ga-text-eyebrow, 10px); font-weight: 700; letter-spacing: var(--ga-eyebrow-tracking, 0.08em); line-height: 1.2; text-transform: uppercase; }
-  .shader-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
   button { font-family: inherit; }
-  .shader-button { min-height: 44px; padding: 6px 8px; border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13)); border-radius: var(--ga-r-hard, 5px); background: var(--ga-card, #16140f); color: var(--ga-ink-0, #f2ede4); font-size: var(--ga-text-control, 12px); font-weight: var(--ga-weight-control, 600); text-align: left; cursor: pointer; }
-  .shader-button:hover { border-color: var(--ga-line-3, rgba(245, 236, 222, 0.24)); }
-  .shader-button.active { border-color: var(--ga-selection-line, #5278ff); background: var(--ga-selection-bg, #1f3170); color: var(--ga-selection-ink, #e0e8ff); }
-  .shader-button span, .shader-button small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .shader-button small { margin-top: 2px; color: var(--ga-ink-2, #89857e); font-size: var(--ga-text-meta, 11px); font-weight: var(--ga-weight-body, 500); }
-  .shader-button.active small { color: var(--ga-selection-ink, #e0e8ff); opacity: 0.75; }
   .control-group { display: flex; flex-direction: column; gap: 6px; }
   .range-row { display: grid; grid-template-columns: minmax(80px, 0.9fr) minmax(90px, 1.6fr) 44px; align-items: center; gap: 8px; min-height: var(--ga-control-h-sm, 22px); }
   .range-row input { width: 100%; accent-color: var(--ga-slider-fill, var(--ga-selection-line, #5278ff)); }
