@@ -16,6 +16,7 @@
 //! description into a native graph layer's source frame (kind `forge`).
 #![allow(dead_code)]
 
+pub(crate) mod backdrop;
 pub(crate) mod camera;
 pub(crate) mod depth;
 pub(crate) mod gbuffer;

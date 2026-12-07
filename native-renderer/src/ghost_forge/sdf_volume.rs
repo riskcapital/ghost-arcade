@@ -302,7 +302,7 @@ struct Volume {
     sss: vec4f,           // rgb, amount
     glass: vec4f,         // ior, dispersion, bump, bump cells/m
     absorb: vec4f,        // rgb per metre, glass flag
-    glow: vec4f,          // seam glow rgb, _
+    glow: vec4f,          // seam glow rgb, backdrop flag (rays off screen clamp to its edge)
     emissive: vec4f,
 };
 "#;
@@ -742,7 +742,10 @@ fn march(ro: vec3f, rd: vec3f, t_start: f32, t_end: f32, steps: i32) -> f32 {
 }
 
 fn sdf_normal(p: vec3f) -> vec3f {
-    let h = vol.bmin.w * 0.8;
+    return sdf_normal_h(p, vol.bmin.w * 0.8);
+}
+
+fn sdf_normal_h(p: vec3f, h: f32) -> vec3f {
     let k = vec2f(1.0, -1.0);
     return normalize(k.xyy * sdf(p + k.xyy * h) + k.yyx * sdf(p + k.yyx * h) + k.yxy * sdf(p + k.yxy * h) + k.xxx * sdf(p + k.xxx * h));
 }
@@ -945,6 +948,11 @@ fn behind(start: vec3f, dir: vec3f, channel: i32) -> f32 {
     let landing = start + dir * reach;
     let s = screen_uv(landing);
     if (s.x < 0.0 || s.y < 0.0 || s.x > 1.0 || s.y > 1.0 || s.z <= 0.0) {
+        // Over a backdrop picture the world behind is that picture: hold
+        // its edge rather than show a sky that is not there.
+        if (vol.glow.w > 0.5 && s.z > 0.0) {
+            return textureSampleLevel(scene_tex, sdf_sampler, clamp(s.xy, vec2f(0.0), vec2f(1.0)), 0.0)[channel];
+        }
         return env_specular(dir, 0.0)[channel];
     }
     return textureSampleLevel(scene_tex, sdf_sampler, s.xy, 0.0)[channel];
@@ -958,8 +966,14 @@ fn fs_glass(in: BoxOut) -> SdfOut {
     if (span.x >= span.y) { discard; }
     let t = march(ro, rd, span.x, span.y, 192);
     if (t < 0.0) { discard; }
-    let p = ro + rd * t;
-    let n = bumped(p, sdf_normal(p));
+    // Refine the hit along the ray (secant on the field): the march lands
+    // within a fraction of a voxel, which at grazing angles steps visibly.
+    var th = t;
+    for (var i = 0; i < 3; i++) {
+        th += sdf(ro + rd * th) / max(abs(dot(rd, sdf_normal(ro + rd * th))), 0.25);
+    }
+    let p = ro + rd * th;
+    let n = bumped(p, sdf_normal_h(p, vol.bmin.w * 1.2));
     let v = -rd;
     let n_v = max(dot(n, v), 1e-4);
     let ior = vol.glass.x;
@@ -979,21 +993,39 @@ fn fs_glass(in: BoxOut) -> SdfOut {
         q += into * step;
         travelled += step;
     }
-    let n_out = sdf_normal(q);
+    // Snap the exit point onto the surface (the march stops within a step
+    // of it), and read its normal over a wider span: neighbouring pixels
+    // then leave through smoothly varying normals, not voxel-stepped ones.
+    for (var i = 0; i < 3; i++) {
+        let d = sdf(q);
+        q -= sdf_normal(q) * d;
+    }
+    let n_out = sdf_normal_h(q, vox * 1.6);
     let absorb = exp(-vol.absorb.rgb * travelled);
+    // Dispersion over seven wavelengths, red (k = 0) to violet (k = 6),
+    // each weighted into rgb: a smooth rainbow at the edges rather than
+    // three separate copies of what is behind.
     var through = vec3f(0.0);
-    for (var c = 0; c < 3; c++) {
-        let eta = ior + (f32(c) - 1.0) * vol.glass.y;
+    var weight = vec3f(0.0);
+    for (var k = 0; k < 7; k++) {
+        let f = f32(k) / 6.0;
+        let w = exp(-pow(vec3f(f) - vec3f(0.08, 0.5, 0.92), vec3f(2.0)) / 0.045);
+        let eta = ior + (f - 0.5) * 2.0 * vol.glass.y;
         var out_dir = refract(into, -n_out, eta);
+        var seen: vec3f;
         if (dot(out_dir, out_dir) < 1e-6) {
             // Total internal reflection: the light leaves elsewhere; take
             // the environment along the bounced ray.
             out_dir = reflect(into, -n_out);
-            through[c] = env_specular(out_dir, rough)[c] * 0.8;
+            seen = env_specular(out_dir, rough) * 0.8;
         } else {
-            through[c] = behind(q + n_out * vox, out_dir, c);
+            let start = q + n_out * vox;
+            seen = vec3f(behind(start, out_dir, 0), behind(start, out_dir, 1), behind(start, out_dir, 2));
         }
+        through += seen * w;
+        weight += w;
     }
+    through /= max(weight, vec3f(1e-4));
     var spec = vec3f(0.0);
     let a = rough * rough;
     for (var i = 0u; i < light_count(); i++) {
@@ -1104,6 +1136,9 @@ pub(crate) struct SdfVolume {
     pub(crate) group: wgpu::BindGroup,
     has_mesh: bool,
     desc: Option<SdfDesc>,
+    /// Drawn over a backdrop picture (`backdrop.rs`): rays that leave the
+    /// screen take the picture's edge, not the environment.
+    pub(crate) over_backdrop: bool,
 }
 
 /// The passes every volume draws through (one set per forge).
@@ -1450,6 +1485,7 @@ impl SdfVolume {
             source: wgpu::ShaderSource::Wgsl(format!("{VOLUME_STRUCT}{VOXELIZE_SHADER}").into()),
         });
         Self {
+            over_backdrop: false,
             dims,
             format,
             build_group: device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1567,7 +1603,7 @@ impl SdfVolume {
             sss: [l.subsurface[0], l.subsurface[1], l.subsurface[2], l.subsurface_amount],
             glass: [l.ior, l.dispersion, l.bump, l.bump_frequency],
             absorb: [l.absorption[0], l.absorption[1], l.absorption[2], if l.glass { 1.0 } else { 0.0 }],
-            glow: [l.seam_glow[0], l.seam_glow[1], l.seam_glow[2], 0.0],
+            glow: [l.seam_glow[0], l.seam_glow[1], l.seam_glow[2], if self.over_backdrop { 1.0 } else { 0.0 }],
             emissive: [l.emissive[0], l.emissive[1], l.emissive[2], 0.0],
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
