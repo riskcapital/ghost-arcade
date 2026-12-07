@@ -31,6 +31,7 @@
   import { carryGpuShaderInput, gpuLayerAwaitingInput } from '../renderer/gpuShaderInput';
   import { listNativeCameras, subscribeCameraLiveSourceError } from '../renderer/cameraLiveSource';
   import NumericInput from './NumericInput.svelte';
+  import GpuShaderPicker from './gpu/GpuShaderPicker.svelte';
 
   // Media-source picker support (for shaders with kind: 'media-source'
   // controls, e.g. pixel-particles). Lists media library items + the
@@ -397,27 +398,8 @@
 
 {#if content && layerId && shaderDef}
   <div data-help-page="gpu-instruments" class="gpu-panel">
-    <div class="sec-label">
-      Shader
-      <span class="active-name">{shaderDef.label}</span>
-    </div>
-
-    <!-- Shader picker — every entry in the catalog, grouped by category. -->
-    <div class="shader-grid">
-      {#each shaderPickerCatalog as s}
-        <button
-          class="shader-btn"
-          class:active={content.shaderId === s.id}
-          onmouseenter={() => prewarmShader(s.id)}
-          onfocus={() => prewarmShader(s.id)}
-          ontouchstart={() => prewarmShader(s.id)}
-          onclick={() => setShader(s.id)}
-        >
-          <div class="shader-btn-label">{s.label}</div>
-          <div class="shader-btn-cat">{s.category}</div>
-        </button>
-      {/each}
-    </div>
+    <div class="sec-label">Shader</div>
+    <GpuShaderPicker shaders={shaderPickerCatalog} currentId={content.shaderId} onPick={setShader} onPrewarm={prewarmShader} />
     {#if currentShaderNativeReady}
       <!-- Universal layer-level controls (apply to every GPU shader,
            not just the current one). Background Opacity keys out the
@@ -668,23 +650,6 @@
   .sec-label { text-transform: uppercase; font-size: var(--ga-text-eyebrow); font-weight: 700; letter-spacing: var(--ga-eyebrow-tracking); color: var(--ga-ink-2); margin: 16px 0 8px; display: flex; align-items: center; gap: 6px; }
   .gpu-panel > .sec-label:first-child { margin-top: 0; }
   .sec-label.sub { margin-top: 16px; }
-  .active-name { margin-left: auto; font-size: var(--ga-text-control); font-weight: var(--ga-weight-control); color: var(--ga-ink-0); text-transform: none; letter-spacing: 0; }
-  .shader-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
-  .shader-btn {
-    background: var(--ga-card);
-    border: 1px solid var(--ga-line-2);
-    color: var(--ga-ink-1);
-    padding: 6px 8px;
-    border-radius: var(--ga-r-hard);
-    cursor: pointer;
-    text-align: left;
-    transition: border-color 0.08s, color 0.08s, background 0.08s;
-  }
-  .shader-btn:hover { color: var(--ga-ink-0); border-color: var(--ga-line-3); }
-  .shader-btn.active { background: var(--ga-selection-bg); border-color: var(--ga-selection-line); color: var(--ga-selection-ink); }
-  .shader-btn-label { font-size: var(--ga-text-control); font-weight: var(--ga-weight-control); }
-  .shader-btn-cat { font-size: var(--ga-text-meta); color: var(--ga-ink-2); margin-top: 1px; }
-  .shader-btn.active .shader-btn-cat { color: inherit; opacity: 0.75; }
   .slider-col { display: flex; flex-direction: column; gap: 8px; }
   .toggle-row { display: flex; align-items: center; gap: 8px; min-height: var(--ga-control-h-sm); font-size: var(--ga-text-control); color: var(--ga-ink-1); cursor: pointer; }
   .toggle-row input { accent-color: var(--ga-selection-line); }
