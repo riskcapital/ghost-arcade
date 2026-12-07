@@ -233,7 +233,7 @@ struct Sim {
     fields: array<vec4f, 8>,
     time: vec4f,        // time, frame, field count, _
     emitter: vec4f,     // cells xyz, radius cells
-    emitter_v: vec4f,   // cells/s
+    emitter_v: vec4f,   // cells/s, adhesion (cells/s²)
     emit: vec4u,        // first, end, step, recycle lifetime (steps; 0 = emit)
 };
 "#;
@@ -657,6 +657,8 @@ const GRID_SHADER: &str = r#"
 
 const MASS_SCALE: f32 = MASS_SCALE_V;
 const MOMENTUM_SCALE: f32 = MOMENTUM_SCALE_V;
+// How far (cells) a wetting liquid feels the collider.
+const ADHESION_CELLS: f32 = 4.0;
 
 fn sdf_at(world: vec3f) -> f32 {
     let uvw = (world - vol.bmin.xyz) / (vol.bmax.xyz - vol.bmin.xyz);
@@ -732,19 +734,26 @@ fn grid_update(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroup
     // The sculpture, meshes and performer: a moving-free SDF collider.
     if (sim.bounds.y > 0.0) {
         let d = sdf_at(world);
-        if (d < dx * 1.0) {
+        let adhesion = sim.emitter_v.w;
+        let reach = select(dx, dx * ADHESION_CELLS, adhesion > 0.0);
+        if (d < reach) {
             let h = vol.bmin.w;
             let g = vec3f(sdf_at(world + vec3f(h, 0.0, 0.0)) - sdf_at(world - vec3f(h, 0.0, 0.0)),
                           sdf_at(world + vec3f(0.0, h, 0.0)) - sdf_at(world - vec3f(0.0, h, 0.0)),
                           sdf_at(world + vec3f(0.0, 0.0, h)) - sdf_at(world - vec3f(0.0, 0.0, h)));
             if (dot(g, g) > 1e-12) {
                 let nrm = normalize(g);
+                // Wetting, short of contact: drawn in, fading out to the
+                // reach (in contact the no-approach rule holds it).
+                if (adhesion > 0.0 && d > dx) {
+                    v -= nrm * adhesion * dt * (1.0 - d / reach);
+                }
                 let vn = dot(v, nrm);
                 // Inside: ease out over a few steps (at most 0.5 m/s, so a
                 // short step never fires matter off the surface); at the
                 // surface: no approach.
                 let push = select(0.0, min(-d / dx * 0.25 / dt, 0.5 / dx), d < 0.0);
-                if (vn < push) {
+                if (d < dx && vn < push) {
                     let vt = v - nrm * vn;
                     let lt = length(vt);
                     // Friction from the real approach only: the push-out of a
@@ -809,6 +818,10 @@ pub(crate) struct MpmSolver {
     pub(crate) recycle_floor: f32,
     /// Most substeps a step may take; past it the stiffness softens.
     pub(crate) max_substeps: u32,
+    /// Pull towards the collider within a few cells of it (m/s², 0 = none):
+    /// a wetting liquid clings and runs down a form instead of leaving its
+    /// edges as a free sheet.
+    pub(crate) adhesion: f32,
     /// Bench switch: 1 = skip P2G, 2 = skip G2P, 4 = skip the sort.
     skip: u32,
     frame: u32,
@@ -1066,6 +1079,7 @@ impl MpmSolver {
             recycle: false,
             recycle_floor: f32::NEG_INFINITY,
             max_substeps: MAX_SUBSTEPS,
+            adhesion: 0.0,
             skip: 0,
             frame: 0,
             time: 0.0,
@@ -1115,7 +1129,7 @@ impl MpmSolver {
             fields,
             time: [self.time, self.frame as f32, self.fields.len().min(4) as f32, substeps as f32],
             emitter: [to_cell(e.position[0], 0), to_cell(e.position[1], 1), to_cell(e.position[2], 2), e.radius / d.dx],
-            emitter_v: [e.velocity[0] / d.dx, e.velocity[1] / d.dx, e.velocity[2] / d.dx, 0.0],
+            emitter_v: [e.velocity[0] / d.dx, e.velocity[1] / d.dx, e.velocity[2] / d.dx, self.adhesion / d.dx],
             emit: [emit.0, emit.1, self.frame, 0],
         }
     }

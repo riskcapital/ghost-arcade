@@ -2045,8 +2045,18 @@ export class NativeRendererSync {
     }
   }
 
+  /** A model3d layer a visible Glass & Liquid ink layer pours over. */
+  private pouredOver(layer: Layer): boolean {
+    return layer.type === 'model3d' && this.latestLayers.some((l) =>
+      l.visible && l.type === 'gpu' && l.gpuLayerContent?.shaderId === 'forge-matter'
+      && l.gpuLayerContent.params?.pourOver === layer.id);
+  }
+
   private nativeGraphRouteForLayer(layer: Layer, includeWarningDisabled = false): NativeGraphLayerRoute | null {
-    if (!this.nativeComputeGraphSourceFrames || !this.nativeWgslStdlibWarmed || !layer.visible) return null;
+    if (!this.nativeComputeGraphSourceFrames || !this.nativeWgslStdlibWarmed) return null;
+    // A hidden model an ink layer pours over keeps its mesh for the ink
+    // (the ink layer draws it); the layer itself stays out of the mix.
+    if (!layer.visible && !this.pouredOver(layer)) return null;
     const pluginKind = nativePluginEffectType(layer.source?.effectSource?.effectType);
     if (pluginKind) {
       if (!this.supportsNativeGraphRoute(pluginKind)) return null;

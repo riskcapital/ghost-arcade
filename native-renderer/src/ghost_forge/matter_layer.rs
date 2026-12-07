@@ -439,6 +439,9 @@ pub(crate) struct ColliderMesh<'a> {
 /// changed (an animated model re-poses its buffers in place).
 const REVOXELIZE_FRAMES: u32 = 15;
 
+/// How hard a liquid poured over a model clings to it (m/s², about 3 g; half that lets it sheet off the top again).
+const MODEL_ADHESION: f32 = 30.0;
+
 /// The volume a liquid pours over a model in: no forms of its own (the
 /// voxelized model is the whole field), never drawn (the model draws itself).
 pub(crate) fn model_collider_form() -> SdfDesc {
@@ -476,7 +479,9 @@ impl KickEdge {
 pub(crate) struct MatterLayer {
     matter: Matter,
     volume: Option<(MatterPreset, SdfVolume)>,
-    solver: Option<((MatterPreset, Liquid, u32), MpmSolver)>,
+    /// Keyed by preset, liquid, pool size and the model it pours over (a
+    /// new collider starts a fresh pour: the old coat would hold its shape).
+    solver: Option<((MatterPreset, Liquid, u32, Option<String>), MpmSolver)>,
     adapter_r16: bool,
     phase: f32,
     kick: f32,
@@ -575,8 +580,10 @@ impl MatterLayer {
 
         let (dims, mut sdf) = preset_volume(desc.preset, self.phase);
         // A liquid over a model: the model's field replaces the preset form.
+        // A model picked but not loaded yet (or gone): an empty stage, never
+        // the preset form flashing in under the pour.
         let collider = collider.filter(|c| desc.preset.liquid().is_some() && c.index_count >= 3);
-        if collider.is_some() {
+        if collider.is_some() || (desc.collider.is_some() && desc.preset.liquid().is_some()) {
             sdf = model_collider_form();
         }
         if let Some(ior) = desc.ior {
@@ -629,7 +636,11 @@ impl MatterLayer {
             volume.update(queue, &sdf);
             match &collider {
                 Some(c) if revoxelize => {
-                    volume.encode_voxelize(device, encoder, c.vertices, c.indices, c.index_count, c.model, 0.0);
+                    // As a shell a voxel and a half thick: models are rarely
+                    // sealed (separate parts, open seams), and inside/outside
+                    // by ray parity then fills whole columns under them.
+                    let shell = volume.voxel_size(sdf.min, sdf.max) * 1.5;
+                    volume.encode_voxelize(device, encoder, c.vertices, c.indices, c.index_count, c.model, shell);
                     volume.update(queue, &sdf);
                     self.voxelized = Some((c.model, c.index_count, 0));
                 }
@@ -650,7 +661,7 @@ impl MatterLayer {
             self.solver = None;
             return;
         };
-        let key = (desc.preset, liquid, desc.max_particles);
+        let key = (desc.preset, liquid, desc.max_particles, self.voxelized.and(desc.collider.clone()));
         let fresh = self.solver.as_ref().is_none_or(|(have, _)| *have != key);
         if fresh {
             let (domain, _) = preset_pour(desc.preset);
@@ -662,6 +673,11 @@ impl MatterLayer {
             // Two substeps a step whatever the span: past the wave limit the
             // solver softens the bulk stiffness (a little more give in the pool).
             solver.max_substeps = SIM_SUBSTEPS;
+            // Over a model the ink wets it: it clings and runs down the
+            // form rather than leaving the top as a free sheet.
+            if self.voxelized.is_some() {
+                solver.adhesion = MODEL_ADHESION;
+            }
             self.solver = Some((key, solver));
             self.since_step = u32::MAX / 2;
         }
