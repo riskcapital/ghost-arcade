@@ -29,7 +29,8 @@ export function filterShaders(
 /** The line under a tile's name. */
 export function shaderMeta(s: BrowsableShader): string {
   if (s.id.includes('kinect') || s.category === 'Depth camera') return 'Needs a depth camera';
-  if (s.needsSource) return 'Needs a source layer';
+  // needsSource also marks shaders with an optional source (Particle Field's media mode).
+  if (s.needsSource && s.category === 'Source-driven') return 'Needs a source layer';
   return s.category;
 }
 

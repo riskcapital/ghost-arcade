@@ -27,6 +27,7 @@ describe('GPU shader browser', () => {
     expect(shaderMeta(shaders[0])).toBe('Generative');
     expect(shaderMeta(shaders[1])).toBe('Needs a source layer');
     expect(shaderMeta(shaders[3])).toBe('Needs a depth camera');
+    expect(shaderMeta({ ...shaders[0], needsSource: true })).toBe('Generative');
     expect(shaderBlurb(shaders[0])).toBe('A planet.');
   });
 
@@ -35,10 +36,10 @@ describe('GPU shader browser', () => {
     expect(shaderThumbUrl('flythrough', new Set(['planet.jpg']))).toBeNull();
   });
 
-  it('has a picture for every shader that needs no input', () => {
+  it('has a picture for every shader but the depth-camera ones', () => {
     const baked = new Set<string>(JSON.parse(fs.readFileSync('public/gpu-shader-thumbs/index.json', 'utf8')));
     const missing = NATIVE_READY_GPU_SHADER_CATALOG
-      .filter((s) => !s.needsSource && !/kinect|depth/i.test(`${s.id} ${s.category}`))
+      .filter((s) => !/kinect|depth/i.test(`${s.id} ${s.category}`))
       .filter((s) => !shaderThumbUrl(s.id, baked))
       .map((s) => s.id);
     expect(missing, 'run scripts/build-gpu-shader-thumbs.mjs').toEqual([]);

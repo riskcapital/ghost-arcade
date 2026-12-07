@@ -1,17 +1,19 @@
 // Render a picture of every GPU shader for the shader browser, through the
 // render core of a running dev app, into public/gpu-shader-thumbs/
-// (<id>.jpg + index.json). Shaders that need an input (a source layer, a
-// depth camera) are skipped: the browser shows their description instead.
+// (<id>.jpg + index.json). Shaders that take a source layer are drawn from
+// a demo clip when one is given; depth-camera shaders are skipped (the
+// browser shows their description instead).
 //
 //   GA_USER_DATA_DIR=<scratch> VITE_DEV_SERVER_URL=http://localhost:<vite> npx electron . --remote-debugging-port=<port>
-//   node scripts/build-gpu-shader-thumbs.mjs <url-substring> <port> [settleSeconds]
+//   node scripts/build-gpu-shader-thumbs.mjs <url-substring> <port> [settleSeconds] [demo-clip.mp4]
 //
 // Use a throwaway profile: the script adds a GPU layer to the open project.
 import WebSocket from 'ws';
 import fs from 'fs';
 import path from 'path';
 
-const [, , match = 'localhost', portArg = '9234', settleArg = '5'] = process.argv;
+const [, , match = 'localhost', portArg = '9234', settleArg = '5', demoArg] = process.argv;
+const demo = demoArg ? path.resolve(demoArg) : null;
 const out = path.resolve('public/gpu-shader-thumbs');
 fs.mkdirSync(out, { recursive: true });
 
@@ -41,7 +43,10 @@ const fileOf = (id) => `${id.replace(/[^a-z0-9_-]+/gi, '-')}.jpg`;
 
 const shaders = await evaluate(`(async () => {
   const c = await import('/src/lib/renderer/gpuShaderCatalog.ts');
-  return c.NATIVE_READY_GPU_SHADER_CATALOG.map((s) => ({ id: s.id, label: s.label, needsSource: !!s.needsSource, category: s.category }));
+  return c.NATIVE_READY_GPU_SHADER_CATALOG.map((s) => ({
+    id: s.id, label: s.label, needsSource: !!s.needsSource, category: s.category,
+    sourceKeys: s.paramSchema.filter((p) => p.kind === 'media-source').map((p) => p.key),
+  }));
 })()`);
 const layerId = await evaluate(`(async () => {
   const { project } = window.__ghostArcade;
@@ -50,14 +55,29 @@ const layerId = await evaluate(`(async () => {
   return id;
 })()`);
 
+// The demo clip as a video layer; source-driven shaders read it as their
+// input. Pictures are taken from the GPU layer's own frame.
+const demoLayerId = demo ? await evaluate(`(async () => {
+  const { project } = window.__ghostArcade;
+  const id = project.addLayer('Demo clip', 'media');
+  const path = ${JSON.stringify(demo)};
+  project.setLayerSource(id, {
+    id: 'demo-' + Date.now(), type: 'video', src: 'file://' + encodeURI(path), name: path.split('/').pop(),
+    _assetRef: { kind: 'local-file', originalPath: path, name: path.split('/').pop(), mime: 'video/mp4' },
+  });
+  await new Promise((r) => setTimeout(r, 3000));
+  return id;
+})()`) : null;
+
 const written = [];
 for (const s of shaders) {
-  if (s.needsSource || /kinect|depth/i.test(`${s.id} ${s.category}`)) { console.log('skip (needs an input)', s.label); continue; }
+  if (/kinect|depth/i.test(`${s.id} ${s.category}`) || (s.needsSource && !demoLayerId)) { console.log('skip (needs an input)', s.label); continue; }
+  const input = Object.fromEntries((demoLayerId ? s.sourceKeys : []).map((k) => [k, { type: 'layer', layerId: demoLayerId }]));
   const dataUrl = await evaluate(`(async () => {
     const { project } = window.__ghostArcade;
     const c = await import('/src/lib/renderer/gpuShaderCatalog.ts');
     const def = c.getShaderDef(${JSON.stringify(s.id)});
-    project.updateGPULayerContent(${JSON.stringify(layerId)}, { shaderId: def.id, params: { ...def.defaultParams }, paramsByShader: {} });
+    project.updateGPULayerContent(${JSON.stringify(layerId)}, { shaderId: def.id, params: { ...def.defaultParams, ...${JSON.stringify(input)} }, paramsByShader: {} });
     await new Promise((r) => setTimeout(r, ${Number(settleArg) * 1000}));
     let snap = null;
     for (let i = 0; i < 40 && !snap?.rgba_b64; i++) {
@@ -83,7 +103,7 @@ for (const s of shaders) {
   console.log('ok', s.label);
 }
 
-await evaluate(`window.__ghostArcade.project.removeLayer?.(${JSON.stringify(layerId)}) ?? null`);
+for (const id of [layerId, demoLayerId].filter(Boolean)) await evaluate(`window.__ghostArcade.project.removeLayer?.(${JSON.stringify(id)}) ?? null`);
 // Keep pictures of shaders this run skipped or could not draw.
 const kept = fs.readdirSync(out).filter((f) => f.endsWith('.jpg'));
 fs.writeFileSync(path.join(out, 'index.json'), `${JSON.stringify([...new Set([...kept, ...written])].sort())}\n`);
