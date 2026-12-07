@@ -34,6 +34,12 @@
   // bought nothing a second's delay costs.
   const NATIVE_OUTPUT_MONITOR_MS = 1000;
   let nativeOutputMonitor: ReturnType<typeof setInterval> | null = null;
+  /** The window settings the output was opened with, and the core process
+   *  (core_instance) holding that window. A core that restarts after a GPU
+   *  fault comes back without the window; the monitor opens it on the new one. */
+  let nativeOutputWindowConfig: Parameters<typeof setNativeRendererOutputWindow>[0] | null = null;
+  let nativeOutputCoreInstance: number | undefined;
+  let nativeOutputReattaching = false;
 
   // NOTE: rotation / cropRegion / showCursor used to be props bound from
   // App.svelte. They now live in $settings.output and reach the output
@@ -277,7 +283,7 @@
         return false;
       }
 
-      const configuredStatus = await setNativeRendererOutputWindow({
+      const windowConfig = {
         title: 'Ghost Arcade Native Output',
         label: 'Ghost Arcade Native Output',
         width: winW,
@@ -289,7 +295,10 @@
         visible: true,
         decorations: !fullscreen,
         resizable: !fullscreen,
-      });
+      };
+      const configuredStatus = await setNativeRendererOutputWindow(windowConfig);
+      nativeOutputWindowConfig = windowConfig;
+      nativeOutputCoreInstance = configuredStatus?.core_instance;
       mark('window set');
       // The runtime panel shows the new window state with the capabilities
       // and readiness just read by ensureNativeCoreReady (no second round).
@@ -314,6 +323,7 @@
       }
 
       mark('first frame');
+      nativeOutputCoreInstance = activeStatus?.core_instance ?? nativeOutputCoreInstance;
       if (activeStatus) void publishNativeRuntimeHandshake(activeStatus).catch(() => {});
       isOpen = true;
       // A phone can auto-map this output directly when no Screen is open (one projector, no Screens setup).
@@ -520,6 +530,25 @@
     return true;
   }
 
+  async function reattachNativeOutputWindow(coreInstance: number | undefined): Promise<void> {
+    if (nativeOutputReattaching || !nativeOutputWindowConfig) return;
+    nativeOutputReattaching = true;
+    try {
+      const status = await getNativeRendererStatus().catch(() => null);
+      // Not ready yet: the next monitor tick tries again.
+      if (!isOpen || !status?.backend_ready) return;
+      const configured = await setNativeRendererOutputWindow(nativeOutputWindowConfig);
+      if (!configured?.output_window_attached) return;
+      nativeOutputCoreInstance = configured.core_instance ?? coreInstance;
+      requestNativeOutputSceneResync('core-restart');
+      console.log('[Output] Live Output window reopened on the restarted render core');
+    } catch (err) {
+      console.warn('[Output] Could not reopen the Live Output window on the restarted render core:', err);
+    } finally {
+      nativeOutputReattaching = false;
+    }
+  }
+
   function stopNativeOutputMonitor(): void {
     if (nativeOutputMonitor !== null) clearInterval(nativeOutputMonitor);
     nativeOutputMonitor = null;
@@ -530,7 +559,17 @@
     nativeOutputMonitor = setInterval(() => {
       void getNativeRendererStatus()
         .then((status) => {
-          if (!isOpen || status.output_window_attached) return;
+          if (!isOpen) return;
+          if (status.output_window_attached) {
+            nativeOutputCoreInstance = status.core_instance;
+            return;
+          }
+          // A new core process (restarted after a GPU fault) has no window
+          // yet: give it the output again instead of treating it as closed.
+          if (nativeOutputWindowConfig && status.core_instance !== nativeOutputCoreInstance) {
+            void reattachNativeOutputWindow(status.core_instance);
+            return;
+          }
           stopNativeOutputMonitor();
           isOpen = false;
           onClose();
@@ -612,6 +651,8 @@
     stopNativeOutputMonitor();
     invoke('close_output_window').catch(() => {});
     setNativeRendererOutputWindow({ attached: false, visible: false }).catch(() => {});
+    nativeOutputWindowConfig = null;
+    nativeOutputCoreInstance = undefined;
     mainOutputRaster.set(null);
     isOpen = false;
     onClose();

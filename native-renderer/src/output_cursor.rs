@@ -138,6 +138,9 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     return vec4<f32>(0.0, 0.0, 0.0, 0.6 * opacity);
   }
   discard;
+  // Unreachable, but D3D's shader compiler rejects a fragment shader whose
+  // last statement is `discard` ("control may reach end of non-void function").
+  return vec4<f32>(0.0);
 }
 "#;
 
