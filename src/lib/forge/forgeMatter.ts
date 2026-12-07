@@ -36,7 +36,7 @@ export const forgeMatterParamSchema: ParamControl[] = [
     label: 'Behind the glass',
     options: [
       { value: 'layer', label: 'Layer below' },
-      { value: 'studio', label: 'Studio' },
+      { value: 'space', label: 'Light sphere' },
     ],
     default: 'layer',
     group: 'Glass',
@@ -191,7 +191,8 @@ const num = (value: unknown, fallback: number, min: number, max: number) => {
   return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
 };
 
-/** Glass over the layer below: no room, no lamps; the picture is the world.
+/** Glass over the layer below or the light sphere: no room, no lamps; the
+ *  picture is the world.
  *  The camera sits at z = 3.2 (the core keeps grown forms in front of it). */
 const OVER_LAYER: Stage = {
   camera: { ...camera([0, 1, 3.2], [0, 1, 0], 40, 22) },
@@ -213,7 +214,9 @@ function glassParams(p: Record<string, unknown>, layerBelowId: string | null): R
   // The panel's colours are 0..255; the core takes 0..1.
   const tint = (Array.isArray(p.tint) && p.tint.length >= 3 ? p.tint.slice(0, 3) : [255, 115, 190]).map((v) => num(v, 255, 0, 255) / 255);
   out.tint = tint;
-  out.backdrop = p.backdrop === 'studio' || !layerBelowId ? 'studio' : 'layer';
+  // The layer below when there is one, else the light sphere (a saved
+  // 'studio' plays as the sphere too).
+  out.backdrop = p.backdrop !== 'space' && p.backdrop !== 'studio' && layerBelowId ? 'layer' : 'space';
   return out;
 }
 
@@ -239,7 +242,7 @@ export function forgeMatterParams(params: Record<string, unknown> | null | undef
   const preset: ForgeMatterPreset = isForgeMatterPreset(p.preset) ? p.preset : 'morph-glass';
   const glass = preset === 'morph-glass' ? glassParams(p, layerBelowId) : null;
   const overLayer = glass?.backdrop === 'layer';
-  const stage = overLayer ? OVER_LAYER : STAGES[preset];
+  const stage = glass ? OVER_LAYER : STAGES[preset];
   const material = typeof p.material === 'string' && ['gold', 'ink', 'jelly'].includes(p.material) ? p.material : 'auto';
   return {
     forge: {
@@ -250,7 +253,7 @@ export function forgeMatterParams(params: Record<string, unknown> | null | undef
       optics: { ...stage.optics, exposure: stage.optics.exposure * num(p.exposure, 1, 0.25, 3) },
       environment: stage.environment,
       producers: [
-        ...(overLayer ? [] : [FLOOR]),
+        ...(glass ? [] : [FLOOR]),
         ...stage.props,
         {
           kind: 'matter',

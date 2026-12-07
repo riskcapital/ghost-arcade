@@ -594,7 +594,8 @@ impl ForgeLayer {
         match desc.producers.iter().find_map(|p| if let Producer::Matter(m) = p { Some(m) } else { None }) {
             Some(m) => {
                 let matter = self.matter.get_or_insert_with(|| MatterLayer::new(device, &self.forge));
-                matter.set_backdrop(device, queue, backdrop.filter(|_| m.glass.over_layer));
+                let aspect = self.forge.display_aspect.unwrap_or(self.width as f32 / self.height.max(1) as f32);
+                matter.set_backdrop(device, queue, &m.glass, backdrop, &desc.camera, aspect, time);
                 matter.step(device, queue, encoder, m, time);
             }
             None => self.matter = None,

@@ -129,11 +129,13 @@ pub(crate) struct GlassShape {
     pub(crate) tint: Option<([f32; 3], f32)>,
     /// Refract the layer under it (the core binds its frame as a backdrop).
     pub(crate) over_layer: bool,
+    /// Refract the sphere space (`backdrop.rs`): rings of light round it.
+    pub(crate) over_space: bool,
 }
 
 impl Default for GlassShape {
     fn default() -> Self {
-        Self { size: 1.0, deform: 0.0, detail: None, drift: 1.0, goo: 1.0, twist: 1.0, offset: [0.0; 2], frost: None, tint: None, over_layer: false }
+        Self { size: 1.0, deform: 0.0, detail: None, drift: 1.0, goo: 1.0, twist: 1.0, offset: [0.0; 2], frost: None, tint: None, over_layer: false, over_space: false }
     }
 }
 
@@ -163,7 +165,13 @@ impl GlassShape {
             frost: opt("frost", 0.0, 0.6),
             tint,
             over_layer: v.get("backdrop").and_then(Value::as_str) == Some("layer"),
+            over_space: v.get("backdrop").and_then(Value::as_str) == Some("space"),
         }
+    }
+
+    /// Over a picture (a layer or the sphere space) rather than the room.
+    pub(crate) fn over_picture(&self) -> bool {
+        self.over_layer || self.over_space
     }
 
     /// Reshape a glass preset's form for this frame.
@@ -204,7 +212,7 @@ impl GlassShape {
         if let Some(frost) = self.frost {
             sdf.look.roughness = frost.max(0.015);
         }
-        if self.over_layer {
+        if self.over_picture() {
             // Clear glass: the picture through it keeps its colours.
             sdf.look.absorption = [0.06, 0.05, 0.04];
             sdf.casts_shadow = false;
@@ -473,10 +481,21 @@ impl MatterLayer {
 
     /// The picture behind the matter: a layer's frame (`rect` [x, y, w, h]
     /// of `view`), or none.
-    pub(crate) fn set_backdrop(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, frame: Option<(&wgpu::TextureView, [f32; 4])>) {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn set_backdrop(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        glass: &GlassShape,
+        frame: Option<(&wgpu::TextureView, [f32; 4])>,
+        camera: &Camera,
+        aspect: f32,
+        time: f32,
+    ) {
         match frame {
-            Some((view, rect)) => self.matter.backdrop.set_layer_frame(device, queue, view, rect),
-            None => self.matter.backdrop.clear(),
+            Some((view, rect)) if glass.over_layer => self.matter.backdrop.set_layer_frame(device, queue, view, rect),
+            _ if glass.over_space => self.matter.backdrop.set_sphere_space(device, queue, camera, aspect, time),
+            _ => self.matter.backdrop.clear(),
         }
     }
 
@@ -541,7 +560,7 @@ impl MatterLayer {
         if self.volume.as_ref().is_none_or(|(preset, v)| *preset != desc.preset || v.dims != dims) {
             self.volume = Some((desc.preset, SdfVolume::new(device, &self.matter.sdf, dims, self.adapter_r16)));
         }
-        let over = desc.glass.over_layer && self.matter.backdrop.is_set() && sdf.look.glass;
+        let over = desc.glass.over_picture() && self.matter.backdrop.is_set() && sdf.look.glass;
         if let Some((_, volume)) = self.volume.as_mut()
             && (volume.desc() != Some(&sdf) || volume.over_backdrop != over)
         {

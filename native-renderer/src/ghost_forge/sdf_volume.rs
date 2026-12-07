@@ -939,9 +939,11 @@ fn fresnel_dielectric(cos_i: f32, eta: f32) -> f32 {
     return 0.5 * (rs * rs + rp * rp);
 }
 
-// What lies along `dir` from `from` behind the glass: the lit frame where
+// What lies along `dir` from `start` behind the glass: the lit frame where
 // the ray lands on it (a screen-space estimate), the environment if off it.
-fn behind(start: vec3f, dir: vec3f, channel: i32) -> f32 {
+// `blur` > 0 (frost, over a backdrop): four taps on a disk of that radius
+// (uv), turned by `turn`, so each wavelength's taps fill in the others'.
+fn behind(start: vec3f, dir: vec3f, blur: f32, turn: f32) -> vec3f {
     let size = vec2f(textureDimensions(scene_tex));
     let s0 = screen_uv(start);
     let d0 = linear_depth(s0.z);
@@ -949,16 +951,28 @@ fn behind(start: vec3f, dir: vec3f, channel: i32) -> f32 {
     let scene0 = linear_depth(textureLoad(scene_depth, texel0, 0));
     let reach = clamp(scene0 - d0, 0.1, 6.0);
     let landing = start + dir * reach;
-    let s = screen_uv(landing);
+    var s = screen_uv(landing);
     if (s.x < 0.0 || s.y < 0.0 || s.x > 1.0 || s.y > 1.0 || s.z <= 0.0) {
         // Over a backdrop picture the world behind is that picture: hold
         // its edge rather than show a sky that is not there.
         if (vol.glow.w > 0.5 && s.z > 0.0) {
-            return textureSampleLevel(scene_tex, sdf_sampler, clamp(s.xy, vec2f(0.0), vec2f(1.0)), 0.0)[channel];
+            s = vec3f(clamp(s.xy, vec2f(0.0), vec2f(1.0)), s.z);
+        } else {
+            return env_specular(dir, 0.0);
         }
-        return env_specular(dir, 0.0)[channel];
     }
-    return textureSampleLevel(scene_tex, sdf_sampler, s.xy, 0.0)[channel];
+    if (blur <= 0.0) {
+        return textureSampleLevel(scene_tex, sdf_sampler, s.xy, 0.0).rgb;
+    }
+    let aspect = vec2f(size.y / size.x, 1.0);
+    var sum = vec3f(0.0);
+    for (var j = 0; j < 4; j++) {
+        let a = turn + f32(j) * 2.39996;
+        let r = blur * sqrt((f32(j) + 0.5) / 4.0);
+        let uv = clamp(s.xy + vec2f(cos(a), sin(a)) * r * aspect, vec2f(0.0), vec2f(1.0));
+        sum += textureSampleLevel(scene_tex, sdf_sampler, uv, 0.0).rgb;
+    }
+    return sum * 0.25;
 }
 
 // The world round the glass along `dir` from `p`. Over a backdrop that is
@@ -969,12 +983,6 @@ fn surround(p: vec3f, dir: vec3f, rough: f32) -> vec3f {
     let s = screen_uv(p).xy + vec2f(dir.x, -dir.y) * 0.45;
     let m = 1.0 - abs(1.0 - fract(s * 0.5) * 2.0);
     return textureSampleLevel(scene_tex, sdf_sampler, m, 0.0).rgb * 0.85;
-}
-
-// Frost over a backdrop: per-pixel, per-wavelength scatter of the exit ray.
-fn frost_jitter(pixel: vec2f, k: i32) -> vec3f {
-    let q = vec3f(pixel, f32(k) * 17.0);
-    return fract(sin(vec3f(dot(q, vec3f(127.1, 311.7, 74.7)), dot(q, vec3f(269.5, 183.3, 246.1)), dot(q, vec3f(113.5, 271.9, 124.6)))) * 43758.5453) - 0.5;
 }
 
 @fragment
@@ -1024,6 +1032,8 @@ fn fs_glass(in: BoxOut) -> SdfOut {
     // Dispersion over seven wavelengths, red (k = 0) to violet (k = 6),
     // each weighted into rgb: a smooth rainbow at the edges rather than
     // three separate copies of what is behind.
+    // Frost over a backdrop: a smooth blur of what lies behind.
+    let frost = select(0.0, rough * 0.12, vol.glow.w > 0.5 && rough > 0.03);
     var through = vec3f(0.0);
     var weight = vec3f(0.0);
     for (var k = 0; k < 7; k++) {
@@ -1038,11 +1048,8 @@ fn fs_glass(in: BoxOut) -> SdfOut {
             out_dir = reflect(into, -n_out);
             seen = surround(q, out_dir, rough) * 0.8;
         } else {
-            if (vol.glow.w > 0.5 && rough > 0.03) {
-                out_dir = normalize(out_dir + frost_jitter(in.clip.xy, k) * rough * 0.8);
-            }
             let start = q + n_out * vox;
-            seen = vec3f(behind(start, out_dir, 0), behind(start, out_dir, 1), behind(start, out_dir, 2));
+            seen = behind(start, out_dir, frost, f32(k) * 0.9);
         }
         through += seen * w;
         weight += w;

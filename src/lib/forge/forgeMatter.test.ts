@@ -20,7 +20,7 @@ describe('Glass & Liquid (forge-matter)', () => {
     expect(FORGE_MATTER_PRESETS.map((p) => p.value)).toEqual(['morph-glass', 'viscous-ink']);
     for (const value of [...FORGE_MATTER_PRESETS.map((p) => p.value), 'gyroid-glass', 'gold-pour', 'gold-over-glass'] as const) {
       const { forge } = forgeMatterParams({ preset: value }) as any;
-      expect(forge.lights.length).toBeGreaterThan(0);
+      if (value !== 'morph-glass') expect(forge.lights.length).toBeGreaterThan(0);
       expect(forge.environment.sun).toHaveLength(4);
       const matter = forge.producers.filter((p: any) => p.kind === 'matter');
       expect(matter).toHaveLength(1);
@@ -31,12 +31,13 @@ describe('Glass & Liquid (forge-matter)', () => {
     // Metal reflects a dark studio, glass a dusk sky.
     expect((forgeMatterParams({ preset: 'gold-pour' }).forge as any).environment.kind).toBe('studio');
     expect((forgeMatterParams({ preset: 'gyroid-glass' }).forge as any).environment.kind).toBe('dusk');
+    expect((forgeMatterParams({ preset: 'viscous-ink' }).forge as any).producers[0].kind).toBe('primitive');
   });
 
   it('clamps and falls back', () => {
     const { forge } = forgeMatterParams({ preset: 'nope', material: 'lava', viscosity: 99, pour: -1, impulse: '0.5', exposure: 2 }) as any;
     expect(forge.producers.at(-1)).toMatchObject({ preset: 'morph-glass', material: 'auto', viscosity: 4, pour: 0, impulse: 0.5 });
-    expect(forge.optics.exposure).toBeCloseTo(2.6, 5);
+    expect(forge.optics.exposure).toBeCloseTo(2, 5);
   });
 
   it('puts the morphing glass over the layer below, with its shape controls', () => {
@@ -45,12 +46,13 @@ describe('Glass & Liquid (forge-matter)', () => {
     expect(forge.lights).toEqual([]);
     expect(forge.producers).toHaveLength(1);
     expect(forge.producers[0]).toMatchObject({ kind: 'matter', backdrop: 'layer', size: 3, deform: 0.8, tint: [1, 0, 0], tintAmount: 0 });
-    // Studio, or nothing below: the room as before.
-    for (const [params, below] of [[{ backdrop: 'studio' }, 'video-1'], [{}, null]] as const) {
-      const studio = forgeMatterParams(params, below).forge as any;
-      expect(studio.backdropSource).toBeUndefined();
-      expect(studio.producers.at(-1).backdrop).toBe('studio');
-      expect(studio.lights.length).toBeGreaterThan(0);
+    // The light sphere, or nothing below: the sphere, still no room.
+    for (const [params, below] of [[{ backdrop: 'space' }, 'video-1'], [{ backdrop: 'studio' }, 'video-1'], [{}, null]] as const) {
+      const space = forgeMatterParams(params, below).forge as any;
+      expect(space.backdropSource).toBeUndefined();
+      expect(space.producers).toHaveLength(1);
+      expect(space.producers[0].backdrop).toBe('space');
+      expect(space.lights).toEqual([]);
     }
   });
 

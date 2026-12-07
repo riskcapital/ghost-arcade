@@ -2,11 +2,21 @@
 //! full-screen at the far plane of the forge's G-buffer, so glass and
 //! liquids refract and reflect the user's own content instead of a room.
 //! Unlit: its colour goes straight into the HDR target, times `gain`.
+//!
+//! Or, with no picture, the sphere space: a dark sky all round the camera
+//! crossed by slowly turning rings of light, each with pulses running along
+//! it (what the glass refracts in its own studio).
 
 use super::gbuffer::{DEPTH_FORMAT, HDR_FORMAT, NORMAL_FORMAT, VELOCITY_FORMAT};
 
 const WGSL: &str = r#"
-struct Params { gain: vec4f, fit: vec4f };   // gain, decode sRGB; uv scale xy, offset zw
+struct Params {
+    gain: vec4f,    // gain, decode sRGB, sphere space, time
+    fit: vec4f,     // uv scale xy, offset zw
+    right: vec4f,   // camera right, tan half fov x
+    up: vec4f,      // camera up, tan half fov y
+    fwd: vec4f,     // camera forward, _
+};
 @group(0) @binding(0) var<uniform> p: Params;
 @group(0) @binding(1) var picture: texture_2d<f32>;
 @group(0) @binding(2) var samp: sampler;
@@ -25,6 +35,36 @@ fn vs(@builtin(vertex_index) i: u32) -> Out {
 
 struct G { @location(0) color: vec4f, @location(1) norm_rough: vec4f, @location(2) velocity: vec2f };
 
+fn ring_colour(x: f32) -> vec3f {
+    let k = array<vec3f, 4>(vec3f(1.0, 0.18, 0.62), vec3f(0.2, 0.75, 1.0), vec3f(0.55, 0.3, 1.0), vec3f(1.0, 0.55, 0.2));
+    let f = fract(x) * 4.0;
+    let i = u32(floor(f));
+    return mix(k[i % 4u], k[(i + 1u) % 4u], smoothstep(0.0, 1.0, fract(f)));
+}
+
+// Rings of light on the sky sphere: each the circle where the view
+// direction meets a slowly turning plane, wavering along its length, with
+// pulses running round it.
+fn sphere_space(d: vec3f, t: f32) -> vec3f {
+    var c = vec3f(0.006, 0.004, 0.012) * (0.5 + 0.5 * (1.0 - abs(d.y)));
+    for (var i = 0; i < 9; i++) {
+        let fi = f32(i);
+        let a = t * (0.045 + 0.013 * fi) + fi * 1.7;
+        let b = t * (0.031 + 0.009 * fi) + fi * 2.3;
+        let n = normalize(vec3f(sin(a) * cos(b), cos(a) * 0.8 + 0.2 * sin(b + fi), sin(a) * sin(b)));
+        let u = normalize(cross(n, vec3f(0.3, 1.0, 0.1)));
+        let v = cross(n, u);
+        let along = atan2(dot(d, v), dot(d, u));
+        let offset = 0.55 * sin(t * 0.11 + fi * 1.3) + 0.05 * sin(along * (2.0 + fi) + t * (0.35 + 0.07 * fi));
+        let dist = abs(dot(d, n) - offset);
+        let core = exp(-dist / 0.0022);
+        let halo = exp(-dist / 0.03) * 0.12;
+        let pulse = 0.25 + 0.75 * pow(0.5 + 0.5 * sin(along * 3.0 - t * (0.7 + 0.15 * fi) + fi), 8.0);
+        c += ring_colour(fi / 9.0 + t * 0.012) * (core * 4.0 + halo) * pulse;
+    }
+    return c;
+}
+
 @fragment
 fn fs(in: Out) -> G {
     let uv = in.uv * p.fit.xy + p.fit.zw;
@@ -33,6 +73,11 @@ fn fs(in: Out) -> G {
     if (p.gain.y > 0.5) {
         // A display-encoded layer frame: back to linear light.
         c = select(pow((c + 0.055) / 1.055, vec3f(2.4)), c / 12.92, c <= vec3f(0.04045));
+    }
+    if (p.gain.z > 0.5) {
+        let ndc = vec2f(in.uv.x * 2.0 - 1.0, 1.0 - in.uv.y * 2.0);
+        let d = normalize(p.fwd.xyz + p.right.xyz * ndc.x * p.right.w + p.up.xyz * ndc.y * p.up.w);
+        c = sphere_space(d, p.gain.w);
     }
     g.color = vec4f(c * p.gain.x, 1.0);
     g.norm_rough = vec4f(0.0, 0.0, 0.0, 1.0);
@@ -46,6 +91,9 @@ fn fs(in: Out) -> G {
 struct Params {
     gain: [f32; 4],
     fit: [f32; 4],
+    right: [f32; 4],
+    up: [f32; 4],
+    fwd: [f32; 4],
 }
 
 pub(crate) struct Backdrop {
@@ -54,6 +102,8 @@ pub(crate) struct Backdrop {
     sampler: wgpu::Sampler,
     uniforms: wgpu::Buffer,
     group: Option<wgpu::BindGroup>,
+    /// What the sphere space binds in the picture's place.
+    blank: wgpu::TextureView,
 }
 
 impl Backdrop {
@@ -128,7 +178,19 @@ impl Backdrop {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        Self { pipeline, layout, sampler, uniforms, group: None }
+        let blank = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("Forge Backdrop Blank"),
+                size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
+        Self { pipeline, layout, sampler, uniforms, group: None, blank }
     }
 
     /// Show `view` (a linear-filterable colour texture of `size`) behind the
@@ -147,6 +209,25 @@ impl Backdrop {
         self.bind(device, queue, Some(view), [rect[2], rect[3], rect[0], rect[1]], 1.0, true);
     }
 
+    /// The sphere space round `camera` (seen at `aspect`) at `time` seconds.
+    pub(crate) fn set_sphere_space(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, camera: &super::camera::Camera, aspect: f32, time: f32) {
+        use super::camera::{cross, normalize, sub};
+        let fwd = normalize(sub(camera.target, camera.position));
+        let right = normalize(cross(fwd, [0.0, 1.0, 0.0]));
+        let up = cross(right, fwd);
+        let tan_y = (camera.fov_y(aspect) * 0.5).tan();
+        let params = Params {
+            gain: [1.0, 0.0, 1.0, time],
+            fit: [1.0, 1.0, 0.0, 0.0],
+            right: [right[0], right[1], right[2], tan_y * aspect],
+            up: [up[0], up[1], up[2], tan_y],
+            fwd: [fwd[0], fwd[1], fwd[2], 0.0],
+        };
+        queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&params));
+        let blank = self.blank.clone();
+        self.bind_group(device, &blank);
+    }
+
     pub(crate) fn clear(&mut self) {
         self.group = None;
     }
@@ -156,8 +237,12 @@ impl Backdrop {
             self.group = None;
             return;
         };
-        let params = Params { gain: [gain, if decode { 1.0 } else { 0.0 }, 0.0, 0.0], fit };
+        let params = Params { gain: [gain, if decode { 1.0 } else { 0.0 }, 0.0, 0.0], fit, right: [0.0; 4], up: [0.0; 4], fwd: [0.0; 4] };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&params));
+        self.bind_group(device, view);
+    }
+
+    fn bind_group(&mut self, device: &wgpu::Device, view: &wgpu::TextureView) {
         self.group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Forge Backdrop"),
             layout: &self.layout,
