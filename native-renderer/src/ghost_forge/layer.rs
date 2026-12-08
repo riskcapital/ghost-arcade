@@ -32,7 +32,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use super::camera::{mul, rotation_x, rotation_y, scale, translation, Camera, Mat4, Vec3};
+use super::camera::{mul, rotation_x, rotation_y, rotation_z, scale, translation, Camera, Mat4, Vec3};
 use super::depth::{DepthLens, DepthSilhouette};
 use super::gbuffer::{GpuMesh, Material, MeshDraw, ModelLook, Vertex, VERTEX_BYTES};
 use super::splat_4d::{GaussianCloud, Kick, SplatCloud, SplatDraw, SplatLoad, SplatLook};
@@ -101,6 +101,7 @@ pub(crate) struct Transform {
     pub(crate) scale: Vec3,
     pub(crate) rotation_x: f32,
     pub(crate) rotation_y: f32,
+    pub(crate) rotation_z: f32,
     pub(crate) spin: f32,
 }
 
@@ -111,6 +112,7 @@ impl Transform {
             scale: v3(v, "scale", [1.0; 3]),
             rotation_x: f(v, "rotationX", -10.0, 10.0, 0.0),
             rotation_y: f(v, "rotationY", -10.0, 10.0, 0.0),
+            rotation_z: f(v, "rotationZ", -10.0, 10.0, 0.0),
             spin: f(v, "spin", -20.0, 20.0, 0.0),
         }
     }
@@ -118,7 +120,7 @@ impl Transform {
     fn at(&self, time: f32) -> Mat4 {
         mul(
             &translation(self.position),
-            &mul(&rotation_y(self.rotation_y + self.spin * time), &mul(&rotation_x(self.rotation_x), &scale(self.scale))),
+            &mul(&rotation_y(self.rotation_y + self.spin * time), &mul(&rotation_x(self.rotation_x), &mul(&rotation_z(self.rotation_z), &scale(self.scale)))),
         )
     }
 }
@@ -354,7 +356,7 @@ pub(crate) fn default_rig() -> Vec<SpotLight> {
 fn default_stage() -> Vec<Producer> {
     let prim = |shape, position, scale: Vec3, material, spin| Producer::Primitive {
         shape,
-        transform: Transform { position, scale, rotation_x: 0.0, rotation_y: 0.0, spin },
+        transform: Transform { position, scale, rotation_x: 0.0, rotation_y: 0.0, rotation_z: 0.0, spin },
         material,
         casts_shadow: true,
     };

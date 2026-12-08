@@ -12,7 +12,8 @@ describe('Glass & Liquid (forge-matter)', () => {
     expect(def?.defaultParams).toMatchObject({ preset: 'morph-glass', material: 'auto', viscosity: 1, pour: 1, morphSpeed: 1, impulse: 0 });
     expect(forgeMatterParamSchema.filter((p) => p.kind === 'slider').map((p) => p.key)).toEqual([
       'size', 'deform', 'detail', 'drift', 'goo', 'twist', 'offsetX', 'offsetY', 'ior', 'dispersion', 'frost', 'tintAmount',
-      'modelSize', 'modelHeight', 'modelTurn', 'modelSpin', 'logoDepth', 'logoBevel', 'amount', 'pourX', 'pourZ', 'clarity', 'viscosity', 'pour',
+      'pourWidth', 'modelSize', 'modelX', 'modelHeight', 'modelZ', 'modelTurn', 'modelTilt', 'modelRoll', 'modelSpin',
+      'logoDepth', 'logoBevel', 'amount', 'pourX', 'pourZ', 'clarity', 'viscosity', 'pour',
       'morphSpeed', 'impulse', 'exposure',
     ]);
   });
@@ -94,7 +95,7 @@ describe('Glass & Liquid (forge-matter)', () => {
     }
   });
 
-  it('fills a model (held still) but never a logo', () => {
+  it('fills a model (held still) or a flat shape', () => {
     const statue = { id: 'statue', type: 'model3d', visible: true, model3dContent: { modelData: 'blob:x' } } as unknown as Layer;
     const filled = forgeMatterParams({ preset: 'viscous-ink', pourOver: 'statue', pourMode: 'fill', modelSpin: 0.8 }, null, [statue]).forge as any;
     expect(filled.producers.at(-1).fill).toBe(true);
@@ -103,8 +104,18 @@ describe('Glass & Liquid (forge-matter)', () => {
     expect(poured.producers.at(-1).fill).toBeUndefined();
     expect(poured.producers.find((p: any) => p.kind === 'model').spin).toBe(0.8);
     const mark = { id: 'mark', type: 'text', visible: false } as unknown as Layer;
-    const logo = forgeMatterParams({ preset: 'viscous-ink', pourOver: 'mark', pourMode: 'fill' }, null, [mark]).forge as any;
-    expect(logo.producers.at(-1).fill).toBeUndefined();
+    const logo = forgeMatterParams({ preset: 'viscous-ink', pourOver: 'mark', pourMode: 'fill', walls: 'hidden', liquidStyle: 'water', modelX: 0.3 }, null, [mark]).forge as any;
+    expect(logo.producers.at(-1)).toMatchObject({ fill: true, walls: 'hidden', style: 'water', logo: { x: 0.3, z: 0 } });
+  });
+
+  it('shows each control only where it applies', () => {
+    const shown = (key: string) => forgeMatterParamSchema.find((p) => p.key === key)!.showWhen as Record<string, unknown>;
+    // Logo controls for a flat layer, model controls for a model.
+    expect(shown('logoDepth')['pourOver@type']).toEqual(['svg', 'text', 'media']);
+    expect(shown('modelLook')['pourOver@type']).toBe('model3d');
+    expect(shown('modelTilt')['pourOver@type']).toBe('model3d');
+    expect(shown('walls').pourMode).toBe('fill');
+    expect(shown('pourX').pourMode).toBe('over');
   });
 
   it('never shows the layer it pours over as the picture behind', () => {

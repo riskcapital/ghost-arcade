@@ -26,6 +26,9 @@ pub(crate) struct LogoDesc {
     /// Its centre's height above the floor.
     pub(crate) height: f32,
     pub(crate) turn: f32,
+    /// Its centre's place across (x) and in depth (z).
+    pub(crate) x: f32,
+    pub(crate) z: f32,
 }
 
 #[repr(C)]
@@ -37,10 +40,12 @@ struct LogoUniforms {
     b: [f32; 4],
     /// the frame's source rect (uv x, y, w, h)
     rect: [f32; 4],
+    /// centre x, z, _, _
+    c: [f32; 4],
 }
 
 const SHADER: &str = r#"
-struct Logo { a: vec4f, b: vec4f, rect: vec4f };
+struct Logo { a: vec4f, b: vec4f, rect: vec4f, c: vec4f };
 @group(0) @binding(0) var<uniform> vol: Volume;
 @group(0) @binding(1) var<uniform> lp: Logo;
 @group(0) @binding(2) var frame: texture_2d<f32>;
@@ -55,9 +60,14 @@ const G: u32 = 512u;
 fn frame_size() -> vec2f { return vec2f(textureDimensions(frame)) * lp.rect.zw; }
 fn frame_px(uv: vec2f) -> vec2i { return vec2i((lp.rect.xy + uv * lp.rect.zw) * vec2f(textureDimensions(frame))); }
 
-// The drawn box in frame pixels (lo, hi), or none.
-fn box_lo() -> vec2f { return vec2f(f32(atomicLoad(&bounds[0])), f32(atomicLoad(&bounds[1]))); }
-fn box_hi() -> vec2f { return vec2f(f32(atomicLoad(&bounds[2])), f32(atomicLoad(&bounds[3]))) + 1.0; }
+// The drawn box in frame pixels (lo, hi), or none, with a margin: the
+// grid always has outside all round, so the outline has edges to measure
+// from where the picture touches its box.
+fn drawn_lo() -> vec2f { return vec2f(f32(atomicLoad(&bounds[0])), f32(atomicLoad(&bounds[1]))); }
+fn drawn_hi() -> vec2f { return vec2f(f32(atomicLoad(&bounds[2])), f32(atomicLoad(&bounds[3]))) + 1.0; }
+fn box_margin() -> f32 { let s = drawn_hi() - drawn_lo(); return max(s.x, s.y) * 0.03 + 2.0; }
+fn box_lo() -> vec2f { return drawn_lo() - box_margin(); }
+fn box_hi() -> vec2f { return drawn_hi() + box_margin(); }
 
 // Half the slab's width and height (m): the box's shape, longest side `size`.
 fn half_extent() -> vec2f {
@@ -72,6 +82,7 @@ fn drawn(c: vec2i) -> bool {
     if (any(c < vec2i(0)) || any(c >= vec2i(i32(G)))) { return false; }
     let at = box_lo() + (vec2f(c) + 0.5) / f32(G) * (box_hi() - box_lo());
     let px = vec2i(at + floor(lp.rect.xy * vec2f(textureDimensions(frame))));
+    if (any(px < vec2i(0)) || any(px >= vec2i(textureDimensions(frame)))) { return false; }
     return textureLoad(frame, px, 0).a > 0.5;
 }
 
@@ -167,7 +178,7 @@ fn map() {
     }
     pmap[0] = vec4f((origin + box_lo()) / dims, (origin + box_hi()) / dims);
     pmap[1] = vec4f(half_extent(), lp.a.y, lp.b.x);
-    pmap[2] = vec4f(lp.b.y, 1.0, 0.0, 0.0);
+    pmap[2] = vec4f(lp.b.y, 1.0, lp.c.x, lp.c.y);
 }
 
 @compute @workgroup_size(64)
@@ -182,7 +193,7 @@ fn fill(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
     let half = half_extent();
     // Centred at `lift` above the floor, facing the camera, turned about
     // its upright.
-    var local = world - vec3f(0.0, lp.b.x, 0.0);
+    var local = world - vec3f(lp.c.x, lp.b.x, lp.c.y);
     let ct = cos(lp.b.y);
     let st = sin(lp.b.y);
     local = vec3f(ct * local.x - st * local.z, local.y, st * local.x + ct * local.z);
@@ -318,6 +329,7 @@ impl LogoPasses {
                 a: [logo.size, logo.depth * 0.5, logo.bevel.min(logo.depth * 0.45), band],
                 b: [logo.height, logo.turn, step, 0.0],
                 rect,
+                c: [logo.x, logo.z, 0.0, 0.0],
             };
             let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("Forge Logo Uniforms"),

@@ -67,6 +67,11 @@ pub(crate) fn rotation_x(angle: f32) -> Mat4 {
     [[1.0, 0.0, 0.0, 0.0], [0.0, c, s, 0.0], [0.0, -s, c, 0.0], [0.0, 0.0, 0.0, 1.0]]
 }
 
+pub(crate) fn rotation_z(angle: f32) -> Mat4 {
+    let (s, c) = angle.sin_cos();
+    [[c, s, 0.0, 0.0], [-s, c, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]
+}
+
 /// Right-handed view matrix looking from `eye` at `target`.
 pub(crate) fn look_at(eye: Vec3, target: Vec3, up: Vec3) -> Mat4 {
     let f = normalize(sub(target, eye));

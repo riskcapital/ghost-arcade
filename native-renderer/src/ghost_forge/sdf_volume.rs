@@ -308,7 +308,7 @@ struct Volume {
     absorb: vec4f,        // rgb per metre, glass flag
     glow: vec4f,          // seam glow rgb, backdrop flag (rays off screen clamp to its edge)
     emissive: vec4f,
-    liquid: vec4f,        // liquid flag (one tint, refraction reach from the skin), hollow wall m (drawn as |d + w| - w), _, _
+    liquid: vec4f,        // liquid flag (one tint, refraction reach from the skin), hollow wall m (drawn as |d + w| - w), caustics (> 0 water, < 0 lava), time s
 };
 "#;
 
@@ -860,7 +860,7 @@ fn non_finite3(v: vec3f) -> bool {
 const SHADE_WGSL: &str = r#"
 @group(1) @binding(3) var picture: texture_2d<f32>;
 // The drawn box's frame uv (lo, hi); half width, half height, half depth,
-// lift; turn, shown flag, _, _ (see logo.rs).
+// lift; turn, shown flag, centre x, z (see logo.rs).
 struct PictureMap { uv: vec4f, size: vec4f, turn: vec4f };
 @group(1) @binding(4) var<uniform> pmap: PictureMap;
 
@@ -874,7 +874,7 @@ fn picture_albedo(p: vec3f, n: vec3f, plain: vec3f) -> vec4f {
     if (pmap.turn.y < 0.5) { return vec4f(plain, 0.0); }
     let ct = cos(pmap.turn.x);
     let st = sin(pmap.turn.x);
-    let w = p - vec3f(0.0, pmap.size.w, 0.0);
+    let w = p - vec3f(pmap.turn.z, pmap.size.w, pmap.turn.w);
     let local = vec3f(ct * w.x - st * w.z, w.y, st * w.x + ct * w.z);
     let ln = vec3f(ct * n.x - st * n.z, n.y, st * n.x + ct * n.z);
     var box = vec2f(local.x / (2.0 * pmap.size.x) + 0.5, 0.5 - local.y / (2.0 * pmap.size.y));
@@ -999,8 +999,34 @@ fn shade(p: vec3f, n: vec3f, v: vec3f) -> vec3f {
     // Horizon occlusion: reflections that dip into the form go dark.
     let horizon = clamp(1.0 + dot(r, n) * 1.5, 0.0, 1.0);
     color += env_specular(r, rough) * spec_env * ao * horizon * horizon;
-    color += seam_light(p) + vol.emissive.rgb;
+    color += seam_light(p) + vol.emissive.rgb * lava_glow(p);
+    if (vol.liquid.z > 0.0) {
+        // Opaque water (behind glass): the caustics play on its body.
+        color += vec3f(0.25, 0.6, 0.85) * (0.02 + 1.3 * caustic(p, vol.liquid.w)) * vol.liquid.z;
+    }
     return color;
+}
+
+// Light through moving water: bright lines where warped waves cross, as
+// on the bed of a pool.
+fn caustic(p: vec3f, t: f32) -> f32 {
+    var q = p.xz * 7.0 + vec2f(p.y * 2.0, -p.y * 1.5);
+    var a = 0.0;
+    for (var k = 0; k < 3; k++) {
+        let fk = f32(k);
+        q = vec2f(q.x + 0.7 * sin(q.y * 1.3 + t * 0.9 + fk), q.y + 0.7 * sin(q.x * 1.1 - t * 0.8 + fk * 1.7));
+        a += abs(sin(q.x) * sin(q.y));
+    }
+    return pow(1.0 - clamp(a / 3.0, 0.0, 1.0), 6.0);
+}
+
+// Lava: a dark crust that cracks over the glow and drifts as it flows.
+fn lava_glow(p: vec3f) -> f32 {
+    if (vol.liquid.z >= 0.0) { return 1.0; }
+    let t = vol.liquid.w;
+    let n = noised(p * 9.0 + vec3f(0.0, -t * 0.25, t * 0.1)).x * 0.6 + noised(p * 23.0 - vec3f(t * 0.2)).x * 0.4;
+    let crack = 1.0 - smoothstep(0.0, 0.18, abs(n));
+    return mix(0.08, 1.4, crack) + 0.25 * smoothstep(0.2, 0.6, n);
 }
 "#;
 
@@ -1200,6 +1226,12 @@ fn fs_glass(in: BoxOut) -> SdfOut {
         weight += w;
     }
     through /= max(weight, vec3f(1e-4));
+    if (vol.liquid.z > 0.0) {
+        // Water: the light through it gathers into moving caustics, and
+        // the lamps' own light plays in it even over black.
+        let c = caustic(q, vol.liquid.w);
+        through = through * mix(1.0, 0.6 + 2.2 * c, vol.liquid.z) + vec3f(0.35, 0.62, 0.8) * (0.04 + 0.5 * c) * vol.liquid.z;
+    }
     var spec = vec3f(0.0);
     var wrapped = vec3f(0.0);
     let a = rough * rough;
@@ -1364,9 +1396,13 @@ pub(crate) struct SdfVolume {
     /// A poured liquid's surface: tinted once (by its absorption alone),
     /// and what is behind it read from just past the skin it coats.
     pub(crate) liquid: bool,
-    /// > 0: the field is a cavity (`cavity.rs`) and draws as its wall,
+    /// Above 0: the field is a cavity (`cavity.rs`) and draws as its wall,
     /// this thick (m).
     pub(crate) hollow: f32,
+    /// A liquid's light: > 0 water caustics this strong, < 0 lava (a
+    /// cooling crust over its glow); and the clock they move by (s).
+    pub(crate) caustics: f32,
+    pub(crate) caustic_time: f32,
     /// Where a logo's picture lies on its slab (`logo.rs` writes it; all
     /// zero = none): the drawn box's frame uv, half extents and lift, turn.
     picture_map: wgpu::Buffer,
@@ -1783,6 +1819,8 @@ impl SdfVolume {
             over_backdrop: false,
             liquid: false,
             hollow: 0.0,
+            caustics: 0.0,
+            caustic_time: 0.0,
             dims,
             format,
             build_group: device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1913,7 +1951,7 @@ impl SdfVolume {
             absorb: [l.absorption[0], l.absorption[1], l.absorption[2], if l.glass { 1.0 } else { 0.0 }],
             glow: [l.seam_glow[0], l.seam_glow[1], l.seam_glow[2], if self.over_backdrop { 1.0 } else { 0.0 }],
             emissive: [l.emissive[0], l.emissive[1], l.emissive[2], if self.coarse { 1.0 } else { 0.0 }],
-            liquid: [if self.liquid { 1.0 } else { 0.0 }, self.hollow, 0.0, 0.0],
+            liquid: [if self.liquid { 1.0 } else { 0.0 }, self.hollow, self.caustics, self.caustic_time % 600.0],
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
         let mut kept = desc.clone();
@@ -2008,8 +2046,9 @@ impl SdfVolume {
         frame_px: (u32, u32),
         rect: [f32; 4],
         logo: &super::logo::LogoDesc,
+        band_voxels: f32,
     ) {
-        let band = self.desc.as_ref().map_or(0.05, |d| self.voxel_size(d.min, d.max) * 3.0);
+        let band = self.desc.as_ref().map_or(0.05, |d| self.voxel_size(d.min, d.max) * band_voxels);
         passes.encode(device, encoder, &self.uniforms, &self.mesh_field, &self.picture_map, self.dims, band, frame, frame_px, rect, logo);
         self.has_mesh = true;
     }
@@ -2066,12 +2105,14 @@ impl SdfVolume {
         self.has_mesh = true;
     }
 
-    /// Make the voxelized shell (`encode_voxelize` with `shell`) the field
-    /// of its inside (see `cavity.rs`). Call `update` and `encode_build`
+    /// Make the voxelized shell (`encode_voxelize` with `shell`), or a
+    /// signed solid (`signed`: a logo slab), the field of its inside (see
+    /// `cavity.rs`). Call `update` and `encode_build`
     /// after.
-    pub(crate) fn encode_cavity(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, passes: &mut super::cavity::CavityPasses, shell: f32, clearance: f32) {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn encode_cavity(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, passes: &mut super::cavity::CavityPasses, shell: f32, clearance: f32, signed: bool) {
         debug_assert!(self.dims.iter().product::<u32>() < 1 << 21, "the pick packs a voxel in 21 bits");
-        passes.encode(device, encoder, &self.uniforms, &self.mesh_field, &self.mesh_parity, self.dims, shell, clearance);
+        passes.encode(device, encoder, &self.uniforms, &self.mesh_field, &self.mesh_parity, self.dims, shell, clearance, signed);
     }
 
     pub(crate) fn clear_mesh(&mut self) {

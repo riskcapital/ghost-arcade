@@ -20,6 +20,9 @@
 
 use wgpu::util::DeviceExt;
 
+/// `CavityPasses::result`: biggest part, pick, all inside, _ (u32 each).
+pub(crate) const RESULT_BYTES: u64 = 16;
+
 /// Rounds of the six sweeps.
 const ROUNDS: u32 = 4;
 
@@ -38,8 +41,9 @@ struct Cavity { a: vec4f, b: vec4u };
 @group(0) @binding(1) var<uniform> cp: Cavity;
 @group(0) @binding(2) var<storage, read_write> field: array<f32>;
 @group(0) @binding(3) var<storage, read_write> label: array<u32>;
-// biggest part's voxel count, packed spout pick (score << 21 | voxel)
-@group(0) @binding(4) var<storage, read_write> result: array<atomic<u32>, 2>;
+// biggest part's voxel count, packed spout pick (score << 21 | voxel),
+// all inside voxels, _
+@group(0) @binding(4) var<storage, read_write> result: array<atomic<u32>, 4>;
 // voxels in each part, at its smallest index
 @group(0) @binding(5) var<storage, read_write> sizes: array<atomic<u32>>;
 
@@ -57,6 +61,7 @@ fn seed(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
     if (i == 0u) {
         atomicStore(&result[0], 0u);
         atomicStore(&result[1], 0u);
+        atomicStore(&result[2], 0u);
     }
     let c = vec3u(i % d.x, (i / d.x) % d.y, i / (d.x * d.y));
     let border = any(c == vec3u(0u)) || any(c == d - 1u);
@@ -105,6 +110,22 @@ fn parts_size(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups
     let i = gid.x + gid.y * groups.x * 64u;
     if (i >= d.x * d.y * d.z || !open(i)) { return; }
     atomicAdd(&sizes[label[i]], 1u);
+    atomicAdd(&result[2], 1u);
+}
+
+// A solid that is signed already (a logo slab): its inside, less the
+// wall, is the room.
+@compute @workgroup_size(64)
+fn resolve_signed(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) groups: vec3u) {
+    let d = dims();
+    let i = gid.x + gid.y * groups.x * 64u;
+    if (i >= d.x * d.y * d.z) { return; }
+    if (i == 0u) {
+        atomicStore(&result[0], 0u);
+        atomicStore(&result[1], 0u);
+        atomicStore(&result[2], 0u);
+    }
+    field[i] = -field[i] - cp.a.x;
 }
 
 @compute @workgroup_size(64)
@@ -148,6 +169,7 @@ pub(crate) struct CavityPasses {
     seed: wgpu::ComputePipeline,
     sweep: wgpu::ComputePipeline,
     resolve: wgpu::ComputePipeline,
+    resolve_signed: wgpu::ComputePipeline,
     parts_seed: wgpu::ComputePipeline,
     parts_size: wgpu::ComputePipeline,
     parts_biggest: wgpu::ComputePipeline,
@@ -196,6 +218,7 @@ impl CavityPasses {
             seed: compute("seed"),
             sweep: compute("sweep"),
             resolve: compute("resolve"),
+            resolve_signed: compute("resolve_signed"),
             parts_seed: compute("parts_seed"),
             parts_size: compute("parts_size"),
             parts_biggest: compute("parts_biggest"),
@@ -203,7 +226,7 @@ impl CavityPasses {
             sizes: None,
             result: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("Forge Cavity Result"),
-                size: 8,
+                size: RESULT_BYTES,
                 usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
                 mapped_at_creation: false,
             }),
@@ -213,7 +236,8 @@ impl CavityPasses {
 
     /// Turn a shell field (`field`, f32 a voxel over the volume
     /// `volume_uniforms` describes) into its cavity's; `labels` is scratch
-    /// (u32 a voxel). The count and pick land in `result`.
+    /// (u32 a voxel). The count and pick land in `result`. `signed`: the
+    /// field is a solid's signed distance (a logo slab), its inside the room.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn encode(
         &mut self,
@@ -225,6 +249,7 @@ impl CavityPasses {
         dims: [u32; 3],
         shell: f32,
         clearance: f32,
+        signed: bool,
     ) {
         let voxels = dims[0] * dims[1] * dims[2];
         if self.sizes.as_ref().is_none_or(|b| b.size() != voxels as u64 * 4) {
@@ -275,12 +300,17 @@ impl CavityPasses {
             }
         };
         pass.set_bind_group(0, &first, &[]);
-        pass.set_pipeline(&self.seed);
-        pass.dispatch_workgroups(gx, gy, 1);
-        sweeps(&mut pass, 0);
-        pass.set_bind_group(0, &first, &[]);
-        pass.set_pipeline(&self.resolve);
-        pass.dispatch_workgroups(gx, gy, 1);
+        if signed {
+            pass.set_pipeline(&self.resolve_signed);
+            pass.dispatch_workgroups(gx, gy, 1);
+        } else {
+            pass.set_pipeline(&self.seed);
+            pass.dispatch_workgroups(gx, gy, 1);
+            sweeps(&mut pass, 0);
+            pass.set_bind_group(0, &first, &[]);
+            pass.set_pipeline(&self.resolve);
+            pass.dispatch_workgroups(gx, gy, 1);
+        }
         pass.set_pipeline(&self.parts_seed);
         pass.dispatch_workgroups(gx, gy, 1);
         sweeps(&mut pass, 1);
@@ -348,14 +378,14 @@ mod tests {
         let labels = init("labels", &vec![0u8; n * 4], wgpu::BufferUsages::STORAGE);
         let mut passes = CavityPasses::new(&gpu.device);
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        passes.encode(&gpu.device, &mut encoder, &uniforms, &field_buf, &labels, dims, shell, 1.0);
+        passes.encode(&gpu.device, &mut encoder, &uniforms, &field_buf, &labels, dims, shell, 1.0, false);
         let read = |encoder: &mut wgpu::CommandEncoder, src: &wgpu::Buffer, size: u64| {
             let b = gpu.device.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
             encoder.copy_buffer_to_buffer(src, 0, &b, 0, size);
             b
         };
         let field_out = read(&mut encoder, &field_buf, (n * 4) as u64);
-        let result_out = read(&mut encoder, &passes.result, 8);
+        let result_out = read(&mut encoder, &passes.result, RESULT_BYTES);
         gpu.queue.submit([encoder.finish()]);
         for b in [&field_out, &result_out] {
             b.slice(..).map_async(wgpu::MapMode::Read, |_| {});
@@ -371,6 +401,7 @@ mod tests {
         let big = inside.iter().filter(|v| v[0]).count() as u32;
         let (count, pick) = unpack([raw[0], raw[1]], dims);
         assert_eq!(count, big, "the fill measures the biggest part");
+        assert_eq!(raw[2] as usize, inside.iter().filter(|v| v[0] || v[1]).count(), "and every part together");
         let c = pick.expect("a spout");
         let i = (c[0] + dims[0] * (c[1] + dims[1] * c[2])) as usize;
         assert!(inside[i][0], "the spout is in the big box: {c:?}");

@@ -27,6 +27,14 @@ export const FORGE_MATTER_PRESETS: { value: ForgeMatterPreset; label: string }[]
 
 const GLASS = { preset: 'morph-glass' };
 const LIQUID = { preset: 'viscous-ink' };
+// What the ink pours over (the picked layer's type: the panel reads
+// `<key>@type`): a model, a flat layer (logo, shape, text, image), anything.
+const FLAT_TYPES = ['svg', 'text', 'media'];
+const OVER_ANY = { ...LIQUID, 'pourOver@type': ['model3d', ...FLAT_TYPES] };
+const OVER_MODEL_ONLY = { ...LIQUID, 'pourOver@type': 'model3d' };
+const OVER_FLAT = { ...LIQUID, 'pourOver@type': FLAT_TYPES };
+const FILLING = { ...OVER_ANY, pourMode: 'fill' };
+const POURING_OVER = { ...LIQUID, pourMode: 'over' };
 
 export const forgeMatterParamSchema: ParamControl[] = [
   { kind: 'select', key: 'preset', label: 'Preset', options: FORGE_MATTER_PRESETS, default: 'morph-glass' },
@@ -62,16 +70,33 @@ export const forgeMatterParamSchema: ParamControl[] = [
     label: 'Mode',
     options: [
       { value: 'over', label: 'Pour over it' },
-      { value: 'fill', label: 'Fill it (models only)' },
+      { value: 'fill', label: 'Fill it' },
     ],
     default: 'over',
     group: 'Pour over',
-    showWhen: LIQUID,
+    showWhen: OVER_ANY,
   },
-  { kind: 'slider', key: 'modelSize', label: 'Model size', min: 0.3, max: 1.5, step: 0.01, default: 1, group: 'Pour over', showWhen: LIQUID },
-  { kind: 'slider', key: 'modelHeight', label: 'Model height', min: -0.5, max: 0.8, step: 0.01, default: 0, group: 'Pour over', showWhen: LIQUID },
-  { kind: 'slider', key: 'modelTurn', label: 'Model turn', min: -180, max: 180, step: 1, default: 0, group: 'Pour over', showWhen: LIQUID },
-  { kind: 'slider', key: 'modelSpin', label: 'Model spin', min: -1, max: 1, step: 0.01, default: 0, group: 'Pour over', showWhen: LIQUID },
+  {
+    kind: 'select',
+    key: 'walls',
+    label: 'Walls',
+    options: [
+      { value: 'glass', label: 'Glass' },
+      { value: 'hidden', label: 'Hidden (liquid only)' },
+    ],
+    default: 'glass',
+    group: 'Pour over',
+    showWhen: FILLING,
+  },
+  { kind: 'slider', key: 'pourWidth', label: 'Spout width', min: 0, max: 1, step: 0.01, default: 0, group: 'Pour over', showWhen: LIQUID },
+  { kind: 'slider', key: 'modelSize', label: 'Size', min: 0.3, max: 1.5, step: 0.01, default: 1, group: 'Pour over', showWhen: OVER_ANY },
+  { kind: 'slider', key: 'modelX', label: 'Move X', min: -0.7, max: 0.7, step: 0.01, default: 0, group: 'Pour over', showWhen: OVER_ANY },
+  { kind: 'slider', key: 'modelHeight', label: 'Height', min: -0.5, max: 0.8, step: 0.01, default: 0, group: 'Pour over', showWhen: OVER_ANY },
+  { kind: 'slider', key: 'modelZ', label: 'Move Z', min: -0.7, max: 0.7, step: 0.01, default: 0, group: 'Pour over', showWhen: OVER_ANY },
+  { kind: 'slider', key: 'modelTurn', label: 'Turn', min: -180, max: 180, step: 1, default: 0, group: 'Pour over', showWhen: OVER_ANY },
+  { kind: 'slider', key: 'modelTilt', label: 'Tilt', min: -180, max: 180, step: 1, default: 0, group: 'Pour over', showWhen: OVER_MODEL_ONLY },
+  { kind: 'slider', key: 'modelRoll', label: 'Roll', min: -180, max: 180, step: 1, default: 0, group: 'Pour over', showWhen: OVER_MODEL_ONLY },
+  { kind: 'slider', key: 'modelSpin', label: 'Model spin', min: -1, max: 1, step: 0.01, default: 0, group: 'Pour over', showWhen: { ...OVER_MODEL_ONLY, pourMode: 'over' } },
   {
     kind: 'select',
     key: 'modelLook',
@@ -82,16 +107,16 @@ export const forgeMatterParamSchema: ParamControl[] = [
     ],
     default: 'layer',
     group: 'Pour over',
-    showWhen: LIQUID,
+    showWhen: OVER_MODEL_ONLY,
   },
-  { kind: 'slider', key: 'logoDepth', label: 'Logo depth', min: 0.02, max: 0.6, step: 0.01, default: 0.16, group: 'Pour over', showWhen: LIQUID },
-  { kind: 'slider', key: 'logoBevel', label: 'Logo bevel', min: 0, max: 0.08, step: 0.002, default: 0.012, group: 'Pour over', showWhen: LIQUID },
+  { kind: 'slider', key: 'logoDepth', label: 'Logo depth', min: 0.02, max: 0.6, step: 0.01, default: 0.16, group: 'Pour over', showWhen: OVER_FLAT },
+  { kind: 'slider', key: 'logoBevel', label: 'Logo bevel', min: 0, max: 0.08, step: 0.002, default: 0.012, group: 'Pour over', showWhen: OVER_FLAT },
   { kind: 'slider', key: 'amount', label: 'Amount', min: 0.05, max: 1, step: 0.01, default: 0.4, group: 'Pour over', showWhen: LIQUID },
   { kind: 'button', key: 'pourTake', label: 'Pour again', default: 0, group: 'Pour over', showWhen: LIQUID },
-  { kind: 'pad', key: 'pourAt', label: 'Spout (seen from above)', x: 'pourX', y: 'pourZ', min: -0.7, max: 0.7, group: 'Pour over', showWhen: LIQUID },
-  { kind: 'slider', key: 'pourX', label: 'Pour X', min: -0.7, max: 0.7, step: 0.01, default: 0, group: 'Pour over', showWhen: LIQUID },
-  { kind: 'slider', key: 'pourZ', label: 'Pour Z', min: -0.7, max: 0.7, step: 0.01, default: 0, group: 'Pour over', showWhen: LIQUID },
-  { kind: 'toggle', key: 'floor', label: 'Floor', default: true, group: 'Pour over', showWhen: LIQUID },
+  { kind: 'pad', key: 'pourAt', label: 'Spout (seen from above)', x: 'pourX', y: 'pourZ', min: -0.7, max: 0.7, group: 'Pour over', showWhen: POURING_OVER },
+  { kind: 'slider', key: 'pourX', label: 'Pour X', min: -0.7, max: 0.7, step: 0.01, default: 0, group: 'Pour over', showWhen: POURING_OVER },
+  { kind: 'slider', key: 'pourZ', label: 'Pour Z', min: -0.7, max: 0.7, step: 0.01, default: 0, group: 'Pour over', showWhen: POURING_OVER },
+  { kind: 'toggle', key: 'floor', label: 'Floor', default: true, group: 'Pour over', showWhen: POURING_OVER },
   {
     kind: 'select',
     key: 'inkBackdrop',
@@ -105,8 +130,22 @@ export const forgeMatterParamSchema: ParamControl[] = [
     group: 'Pour over',
     showWhen: LIQUID,
   },
-  { kind: 'color', key: 'liquidColour', label: 'Liquid colour', default: [255, 40, 150], group: 'Matter', showWhen: LIQUID },
-  { kind: 'slider', key: 'clarity', label: 'Clarity', min: 0, max: 1, step: 0.01, default: 0.6, group: 'Matter', showWhen: LIQUID },
+  {
+    kind: 'select',
+    key: 'liquidStyle',
+    label: 'Liquid',
+    options: [
+      { value: 'ink', label: 'Ink (own colour)' },
+      { value: 'water', label: 'Water' },
+      { value: 'lava', label: 'Lava' },
+      { value: 'chocolate', label: 'Chocolate' },
+    ],
+    default: 'ink',
+    group: 'Matter',
+    showWhen: OVER_ANY,
+  },
+  { kind: 'color', key: 'liquidColour', label: 'Liquid colour', default: [255, 40, 150], group: 'Matter', showWhen: { ...LIQUID, liquidStyle: ['ink', 'water'] } },
+  { kind: 'slider', key: 'clarity', label: 'Clarity', min: 0, max: 1, step: 0.01, default: 0.6, group: 'Matter', showWhen: { ...LIQUID, liquidStyle: ['ink', 'water'] } },
   {
     kind: 'select',
     key: 'material',
@@ -376,6 +415,8 @@ function pourOverModel(p: Record<string, unknown>, layers: readonly Layer[] | nu
         // off to the pool below.
         height: 0.8 + num(p.modelHeight, 0, -0.5, 0.8),
         turn: (num(p.modelTurn, 0, -180, 180) * Math.PI) / 180,
+        x: num(p.modelX, 0, -0.7, 0.7),
+        z: num(p.modelZ, 0, -0.7, 0.7),
       },
     };
   }
@@ -391,9 +432,11 @@ function pourOverModel(p: Record<string, unknown>, layers: readonly Layer[] | nu
     producer: {
       kind: 'model',
       sourceId,
-      position: [0, 0.62 * (s / 0.3) + num(p.modelHeight, 0, -0.5, 0.8), 0],
+      position: [num(p.modelX, 0, -0.7, 0.7), 0.62 * (s / 0.3) + num(p.modelHeight, 0, -0.5, 0.8), num(p.modelZ, 0, -0.7, 0.7)],
       scale: [s, s, s],
       rotationY: (num(p.modelTurn, 0, -180, 180) * Math.PI) / 180,
+      rotationX: (num(p.modelTilt, 0, -180, 180) * Math.PI) / 180,
+      rotationZ: (num(p.modelRoll, 0, -180, 180) * Math.PI) / 180,
       // A filled model holds still: its inside is measured once.
       spin: p.pourMode === 'fill' ? 0 : num(p.modelSpin, 0, -1, 1),
       ...(p.modelLook === 'ceramic' ? { material: CERAMIC } : modelLayerLook(layer)),
@@ -454,8 +497,10 @@ export function forgeMatterParams(
             pourX: num(p.pourX, 0, -0.7, 0.7),
             pourZ: num(p.pourZ, 0, -0.7, 0.7),
             ...(model.logo ? { logo: model.logo } : {}),
-            // Filling: a model only (a logo slab has no inside to fill).
-            ...(p.pourMode === 'fill' && !model.logo ? { fill: true } : {}),
+            pourWidth: num(p.pourWidth, 0, 0, 1),
+            style: typeof p.liquidStyle === 'string' && ['water', 'lava', 'chocolate'].includes(p.liquidStyle) ? p.liquidStyle : 'ink',
+            // Filling: a model's inside, or a flat shape's outline as a room.
+            ...(p.pourMode === 'fill' ? { fill: true, walls: p.walls === 'hidden' ? 'hidden' : 'glass' } : {}),
           } : {}),
         },
       ],
