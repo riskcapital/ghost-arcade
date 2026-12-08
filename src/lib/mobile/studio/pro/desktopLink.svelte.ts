@@ -4,6 +4,8 @@
  * to a light-painting layer on the desktop, with pressure, and the hovering Pencil shows a crosshair
  * on the projection.
  */
+import { LiveInputSender } from './liveInputSender';
+import { deskInstrument, type DeskInstrument } from './touchStage';
 import { rememberedDesktopSocket } from '../companionLink';
 import { PAIRING_RESET_CLOSE_CODE, rememberPairingToken, withPairingToken } from '../../../remote/remotePairing';
 import { desktopBrush, type LinkTarget } from './desktopLink';
@@ -54,6 +56,14 @@ class DesktopLink {
   feedStatus = $state<FeedStatus>('off');
   feedError = $state('');
   private feed: LinesFeed | null = null;
+  /** What the desktop understands (its sync's `capabilities`); a released desktop sends none. */
+  capabilities = $state.raw<string[]>([]);
+  /** Each desktop layer's Touch Stage pad, by id. */
+  kinds = $state.raw<Record<string, DeskInstrument>>({});
+  /** The Touch Stage is open (in place of the mapping tools). */
+  stage = $state(false);
+  /** The Touch Stage's Pencil, fingers and tilt, about 60 times a second while it is open. */
+  readonly live = new LiveInputSender((m) => this.send(m));
   /** Editing the desktop's mapping: the tool, the picked point and the undo steps, shared by the editor and the side panels. */
   tool = $state<DeskTool>('points');
   point = $state<Handle | null>(null);
@@ -154,6 +164,9 @@ class DesktopLink {
     if (msg.type === 'output_preview_frame') { this.showFrame((msg as { jpeg?: unknown }).jpeg); return; }
     if (msg.type !== 'sync' || !Array.isArray(msg.project?.layers)) return;
     const p = msg.project!;
+    const caps = (msg as { capabilities?: unknown }).capabilities;
+    this.capabilities = Array.isArray(caps) ? caps.filter((c): c is string => typeof c === 'string').slice(0, 64) : [];
+    this.kinds = Object.fromEntries(p.layers!.filter((l) => l && typeof l.id === 'string').map((l) => [l.id as string, deskInstrument(l)]));
     if (typeof p.width === 'number' && typeof p.height === 'number' && p.width > 0 && p.height > 0) this.size = { width: p.width, height: p.height };
     if (typeof p.selectedLayerId === 'string' || p.selectedLayerId === null) this.selected = p.selectedLayerId as string | null;
     const now = performance.now();

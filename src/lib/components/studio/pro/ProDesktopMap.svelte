@@ -13,6 +13,7 @@
    */
   import { onDestroy, untrack } from 'svelte';
   import Icon from '../StudioIcon.svelte';
+  import ProTouchStage from './ProTouchStage.svelte';
   import { desktopLink as link, type DeskTool } from '../../../mobile/studio/pro/desktopLink.svelte';
   import {
     breakTangents, handles, hitHandle, pinKey, smoothBrush, inside, meshFromCorners, meshLines, outline, pointOf, setBezier, setTangent, straighten,
@@ -243,12 +244,16 @@
 <div class="pro-desk" role="application" aria-label="The desktop's mapping">
   <div class="bar" role="toolbar" aria-label="Desktop mapping tools">
     <span class="who"><i aria-hidden="true"></i>{link.host}</span>
-    <div class="seg" role="group" aria-label="Desktop tool">
-      {#each TOOLS as t (t.id)}<button class:active={tool === t.id} aria-pressed={tool === t.id} onclick={() => (link.tool = t.id)}>{t.label}</button>{/each}
+    <div class="seg" role="group" aria-label="Map or play the desktop">
+      <button class:active={!link.stage} aria-pressed={!link.stage} onclick={() => (link.stage = false)}>Map</button>
+      <button class:active={link.stage} aria-pressed={link.stage} onclick={() => (link.stage = true)}>Touch Stage</button>
     </div>
+    {#if !link.stage}<div class="seg" role="group" aria-label="Desktop tool">
+      {#each TOOLS as t (t.id)}<button class:active={tool === t.id} aria-pressed={tool === t.id} onclick={() => (link.tool = t.id)}>{t.label}</button>{/each}
+    </div>{/if}
     <span class="grow"></span>
     <button class:active={picture} aria-pressed={picture} aria-label="Show the desktop's picture behind the outlines" onclick={togglePicture}><Icon name="output" size={17} /><span class="lbl">Picture</span></button>
-    <button aria-label="Undo on the desktop" disabled={!link.undoCount} onclick={() => link.undo()}><Icon name="undo" size={17} /></button>
+    {#if !link.stage}<button aria-label="Undo on the desktop" disabled={!link.undoCount} onclick={() => link.undo()}><Icon name="undo" size={17} /></button>{/if}
     <button aria-label="Back to this iPad's map" onclick={onclose}><Icon name="close" size={17} /></button>
   </div>
   {#if chips}<div class="layers" role="group" aria-label="Desktop layers">
@@ -257,6 +262,7 @@
   </div>{/if}
   <div class="area" bind:this={area} onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} onpointerleave={leave} role="presentation">
     {#if picture && link.preview}<img class="picture" src={link.preview} alt="" style:left="{box.x}px" style:top="{box.y}px" style:width="{box.w}px" style:height="{box.h}px" />{/if}
+    {#if link.stage}<ProTouchStage {box} />{:else}
     <svg aria-hidden="true" class:over={picture && !!link.preview}>
       <rect class="frame" x={box.x} y={box.y} width={box.w} height={box.h} />
       {#each link.warp as l (l.id)}
@@ -289,7 +295,9 @@
       {#if lasso}<polyline class="lasso" points={pts(lasso)} />{/if}
       {#if ring && tool === 'warp' && warpMode !== 'pin'}<circle class="ring" cx={sx(ring)} cy={sy(ring)} r={brush * box.w} />{/if}
     </svg>
-    {#if (tool === 'warp' || tool === 'curves') && layer && layer.mode !== 'mesh'}
+    {/if}
+    {#if link.stage}<!-- the Touch Stage draws its own hints and strip -->
+    {:else if (tool === 'warp' || tool === 'curves') && layer && layer.mode !== 'mesh'}
       <div class="ask"><p>{tool === 'warp' ? 'Warp pushes' : 'Curves bend'} a mesh. {layer.name} is pinned by its corners.</p><button class="primary" onclick={makeMesh}>Make it a 5 × 5 mesh</button></div>
     {:else if !layer && link.warp.length}
       <p class="hint">Tap a layer to edit it.</p>
@@ -300,7 +308,8 @@
     {:else if layer && tool === 'mask' && open >= 0}
       <p class="hint">Tap to add points. Tap the first point, or Close, to finish the shape.</p>
     {/if}
-    {#if layer && tool === 'warp' && mesh}
+    {#if link.stage}<!-- -->
+    {:else if layer && tool === 'warp' && mesh}
       <div class="tray" role="toolbar" aria-label="Warp">
         <div class="seg" role="group" aria-label="Warp brush">
           {#each WARP_MODES as m (m.id)}<button class:active={warpMode === m.id} aria-pressed={warpMode === m.id} onclick={() => { warpMode = m.id; ring = null; }}>{m.label}</button>{/each}
