@@ -37,7 +37,7 @@ export const AUDIO_SIGNALS = ['level', 'bass', 'mid', 'high', 'beat', 'energy'] 
 export type AudioSignal = (typeof AUDIO_SIGNALS)[number];
 export const STEM_SIGNALS = ['drums', 'bass', 'vocals', 'other'] as const;
 export type StemSignal = (typeof STEM_SIGNALS)[number];
-export const PENCIL_SIGNALS = ['x', 'y', 'pressure', 'tilt'] as const;
+export const PENCIL_SIGNALS = ['x', 'y', 'pressure', 'tilt', 'azimuth', 'velocity', 'down'] as const;
 export type PencilSignal = (typeof PENCIL_SIGNALS)[number];
 
 export type SignalSourceId =
@@ -45,7 +45,7 @@ export type SignalSourceId =
   | `stem:${StemSignal}`
   /** An Audio Lab control output (drums, instruments, LFO, envelope, scan synth, build). */
   | `cv:${string}`
-  /** A body / hand signal: Kinect (`sensor:kinect.<id>`) or the camera (`sensor:cam.<id>`). */
+  /** A body / hand signal: Kinect (`sensor:kinect.<id>`), the camera (`sensor:cam.<id>`) or a linked iPad (`sensor:ipad.<id>`). */
   | `sensor:${string}`
   /** A DataHub signal, `data:<feed>.<field>` (datahub/store.ts). */
   | `data:${string}`

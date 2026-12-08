@@ -30,6 +30,8 @@ export const DESKTOP_LINK_CAPABILITIES = [
   'output-preview',
   'lightpainting-bulk',
   'ipad-link',
+  // studio_live_input: the Touch Stage's Pencil, fingers and tilt (control/liveInput.ts).
+  'live-input',
 ] as const;
 
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);

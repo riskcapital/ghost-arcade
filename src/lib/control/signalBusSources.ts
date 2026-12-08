@@ -15,8 +15,9 @@
  *        while the camera tracking runs
  *   data:<feed>.<field>  a DataHub signal (datahub/store.ts)
  *   lfo:<shape>/<beats>  a tempo LFO on the launch clock (audio/lfoShape.ts)
- *   pencil:x|y|pressure|tilt  the iPad pencil: a stub until Desktop Link
- *        sends strokes (setPencilSignal)
+ *   sensor:ipad.<id>  a linked iPad's tilt, shake and fingers (ipadSensors.ts)
+ *   pencil:x|y|pressure|tilt|azimuth|velocity|down  the iPad's Apple Pencil
+ *        over Desktop Link (liveInput.ts calls setPencilSignal)
  *
  * Every reader is built once per patch and allocates nothing when called.
  */
@@ -33,6 +34,7 @@ import { KINECT_SIGNALS } from '../kinect/kinectSignals';
 import { kinectBus, kinectSignalValue } from '../kinect/kinectBus';
 import { SIGNAL_DEFS } from '../mediapipe/signals';
 import { mediaPipeSource } from '../mediapipe/mediaPipeSource';
+import { IPAD_SENSORS, ipadSensor, ipadSensorIndex } from './ipadSensors';
 import { dataSignal, dataSignalNames, startDataHubStore } from '../datahub/store';
 import { controlSources, sourceLabel, STUDIO_SETS } from '../music/studioSets';
 import { readCv } from './signalBusCv';
@@ -161,11 +163,16 @@ const sensorProvider: SignalProvider = {
         return v === undefined ? NaN : v;
       };
     }
+    if (name.startsWith('ipad.')) {
+      const i = ipadSensorIndex(name.slice(5));
+      return i < 0 ? null : () => ipadSensor(i);
+    }
     return null;
   },
   list: () => [
     ...KINECT_SIGNALS.map((s) => ({ id: `sensor:kinect.${s.id}` as SignalSourceId, label: `Kinect · ${s.label}` })),
     ...SIGNAL_DEFS.filter((s) => s.kind === 'continuous').map((s) => ({ id: `sensor:cam.${s.id}` as SignalSourceId, label: `Camera · ${s.label}` })),
+    ...IPAD_SENSORS.map((s) => ({ id: `sensor:ipad.${s.id}` as SignalSourceId, label: s.label })),
   ],
   retain: () => kinectBus.retain(),
 };
@@ -221,7 +228,7 @@ const lfoProvider: SignalProvider = {
   }))),
 };
 
-// ── Pencil (stub) ───────────────────────────────────────────────────────
+// ── Pencil ───────────────────────────────────────────────────────
 
 const pencil = new Float32Array(PENCIL_SIGNALS.length).fill(NaN);
 
@@ -238,7 +245,7 @@ const pencilProvider: SignalProvider = {
     const i = PENCIL_SIGNALS.indexOf(name as PencilSignal);
     return i < 0 ? null : () => pencil[i]!;
   },
-  list: () => PENCIL_SIGNALS.map((a) => ({ id: `pencil:${a}` as SignalSourceId, label: `Pencil ${a}` })),
+  list: () => PENCIL_SIGNALS.map((a) => ({ id: `pencil:${a}` as SignalSourceId, label: `Pencil ${a === 'down' ? 'touching' : a}` })),
 };
 
 // ── Install ─────────────────────────────────────────────────────────────

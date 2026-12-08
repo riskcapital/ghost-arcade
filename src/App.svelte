@@ -628,6 +628,8 @@
   import { installTimelineLines } from './lib/timeline/lines/timelineLines';
   import { installVjTimelineRecorder } from './lib/timeline/vjRecord/vjTimelineRecorder';
   import { installSignalBus } from './lib/control/signalBusRuntime';
+  import { receiveLiveInput, pencilFromStroke } from './lib/control/liveInput';
+  import { setPencilSignal } from './lib/control/signalBusSources';
   import SignalBusUi from './lib/components/control/SignalBusUi.svelte';
   import { patchMatrix, togglePatchMatrix } from './lib/control/signalBusUi';
   import { installTimelineSound } from './lib/timeline/sound/soundEngine';
@@ -4824,6 +4826,9 @@
       case 'studio_flux':
         receivePhoneFlux(msg);
         break;
+      case 'studio_live_input':
+        receiveLiveInput(msg);
+        break;
       case 'studio_automap_request': {
         // A paired phone is photographing stripe frames to map a projector.
         // It names one open Screen and a frame; every other open Screen goes
@@ -5561,6 +5566,7 @@
       case 'lightpainting_hover': {
         const { x, y } = msg as any;
         broadcastCursorPosition(x, y);
+        pencilFromStroke(x, y, 0, false);
         break;
       }
       case 'lightpainting_stroke_start': {
@@ -5592,11 +5598,14 @@
           }
         }
         state.points.push({ x, y, pressure: pressure ?? 0.5, timestamp: timestamp ?? (performance.now() - state.startTime) });
+        pencilFromStroke(x, y, pressure, true);
         scheduleMobileLightPaintingPreview(state);
         break;
       }
       case 'lightpainting_stroke_end': {
         const state = (window as any).__mobileLPState;
+        setPencilSignal('pressure', 0);
+        setPencilSignal('down', 0);
         if (!state || state.points.length < 2) {
           cancelMobileLightPaintingPreview(state);
           if (state?.layerId) project.updateLightPaintingContent(state.layerId, { isRecording: false, livePreviewStroke: null });
