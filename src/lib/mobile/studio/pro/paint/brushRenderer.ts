@@ -24,12 +24,14 @@ const STAMP_VS = `precision highp float; precision highp int;
 attribute vec2 centre; attribute vec2 corner; attribute float size; attribute float angle; attribute float alpha;
 attribute float u; attribute float rnd; attribute float soft; attribute float hue;
 uniform vec4 view; uniform vec2 target; uniform float aspect; uniform vec4 symM; uniform vec2 symC; uniform int anim; uniform float phase; uniform float time;
+uniform vec4 audio; uniform float react;
 varying vec2 local; varying vec2 world; varying float vAlpha; varying float vU; varying float vRnd; varying float vSoft; varying float vHue; varying vec2 vShift;
 void main(){
   vec2 c=centre;
   if(anim==5){ c+=vec2(sin(time*2.3+u*17.0+rnd*6.0),cos(time*1.9+u*13.0))*size*0.35; }
   float ca=cos(angle), sa=sin(angle);
-  vec2 k=corner*vec2(1.0,aspect)*size*0.5;
+  // Audio react: the bass swells every stamp a little.
+  vec2 k=corner*vec2(1.0,aspect)*size*0.5*(1.0+react*audio.x*0.3);
   vec2 p=c+vec2(k.x*ca-k.y*sa,k.x*sa+k.y*ca);
   p=symC+mat2(symM.x,symM.z,symM.y,symM.w)*(p-symC);
   float cr=cos(view.y), sr=sin(view.y);
@@ -46,6 +48,8 @@ const STAMP_FS = `precision highp float; precision highp int;
 varying vec2 local; varying vec2 world; varying float vAlpha; varying float vU; varying float vRnd; varying float vSoft; varying float vHue; varying vec2 vShift;
 uniform vec3 color; uniform int shape; uniform int anim; uniform float phase; uniform float time; uniform float seed; uniform int erase;
 uniform int smudge; uniform sampler2D src; uniform vec2 target;
+/* bass, mid, high, beat (0..1) and how much this painting follows them */
+uniform vec4 audio; uniform float react;
 float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);
   return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}
@@ -85,6 +89,14 @@ void main(){
   else if(anim==2){ a*=0.35+0.65*pow(0.5+0.5*cos(6.2831853*phase),2.0); }
   else if(anim==3){ float w=0.5+0.5*sin(6.2831853*(vU*3.0-phase)); col*=0.45+0.75*w; }
   else if(anim==4){ a*=0.15+0.85*pow(0.5+0.5*sin(time*7.0+vRnd*60.0),5.0); }
+  // Audio react: light brushes (neon, glow, fire, aurora, glitter) bloom on the bass and beat and flash
+  // white on the beat; glitter sparkles on the highs; other brushes follow more gently.
+  if(react>0.0&&erase==0){
+    float lit=(shape>=5&&shape<=9)?1.0:0.5;
+    a*=1.0+react*lit*(audio.x*0.7+audio.w*0.9+audio.y*0.3);
+    col=mix(col,vec3(1.0),clamp(react*lit*audio.w*0.35,0.0,1.0));
+    if(shape==9) a*=1.0+react*audio.z*1.5;
+  }
   a=clamp(a*vAlpha,0.0,1.0);
   if(erase==1){ gl_FragColor=vec4(0.0,0.0,0.0,a); return; }
   gl_FragColor=vec4(col*a,a);
@@ -109,6 +121,8 @@ export type RenderOptions = {
   time: number;
   beat: number;
   live?: LiveStroke | null;
+  /** The music now (0..1 each), for a painting with Audio react. */
+  audio?: { bass: number; mid: number; high: number; beat: number };
   /** Fill the target with the painting's paper first (the studio); the output leaves it transparent. */
   paper?: boolean;
   /** The studio: this colour around the painting, the paper (black when it has none) inside it. */
@@ -143,7 +157,7 @@ export class BrushRenderer {
     this.paperProgram = this.program(PAPER_VS, PAPER_FS);
     this.paperBuffer = gl.createBuffer()!;
     for (const n of ['centre', 'corner', 'size', 'angle', 'alpha', 'u', 'rnd', 'soft', 'hue']) this.sa[n] = gl.getAttribLocation(this.stamp, n);
-    for (const n of ['smudge', 'src', 'symM', 'symC', 'view', 'target', 'aspect', 'anim', 'phase', 'time', 'color', 'shape', 'seed', 'erase']) this.su[n] = gl.getUniformLocation(this.stamp, n);
+    for (const n of ['smudge', 'src', 'symM', 'symC', 'view', 'target', 'aspect', 'anim', 'phase', 'time', 'color', 'shape', 'seed', 'erase', 'audio', 'react']) this.su[n] = gl.getUniformLocation(this.stamp, n);
     for (const n of ['tex', 'opacity']) this.qu[n] = gl.getUniformLocation(this.quad, n);
     this.quadBuffer = gl.createBuffer()!;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quadBuffer);
@@ -244,6 +258,9 @@ export class BrushRenderer {
     gl.uniform4f(su.view, o.view.scale, o.view.rotate, o.view.tx, o.view.ty);
     gl.uniform2f(su.target, o.width, o.height);
     gl.uniform1f(su.time, o.time);
+    const react = o.audio ? (o.doc.audioReact ?? 0) : 0;
+    gl.uniform1f(su.react, react);
+    gl.uniform4f(su.audio, o.audio?.bass ?? 0, o.audio?.mid ?? 0, o.audio?.high ?? 0, o.audio?.beat ?? 0);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.index);
     const strokes = o.live && o.live.layerId === layer.id ? [...layer.strokes, o.live.stroke] : layer.strokes;
     for (const stroke of strokes) {
@@ -393,7 +410,7 @@ export class BrushRenderer {
     this.progress = o.doc.playback
       ? playbackProgress(o.doc.layers.filter((l) => l.visible).flatMap((l) => l.strokes.filter((s) => s.anim === 'draw')), o.doc.playback, o.beat)
       : null;
-    const moving = docAnimates(o.doc) || !!(o.live && o.live.stroke.anim !== 'none');
+    const moving = docAnimates(o.doc) || !!(o.live && o.live.stroke.anim !== 'none') || (!!o.audio && (o.doc.audioReact ?? 0) > 0);
     const key = `${o.width}x${o.height}|${o.view.scale},${o.view.rotate},${o.view.tx},${o.view.ty}|${o.doc.layers.map((l) => `${l.id}:${l.visible}:${l.opacity}:${l.blend}:${l.clip ? 'c' : ''}:${this.listId(l.strokes)}`).join(',')}|${o.doc.background.join(',')}`;
     this.cache = this.targetOf(this.cache, o.width, o.height);
     if (moving || o.live || key !== this.cacheKey) {

@@ -367,6 +367,8 @@
   // ── Reference photo (only in the studio: never on the output or in an export) ─────────────
   let refUrl = $state('');
   let refInput = $state<HTMLInputElement>();
+  /** The rear camera straight away: a photo of the venue wall to trace. */
+  let stageInput = $state<HTMLInputElement>();
   let refError = $state('');
   function setRefUrl(u: string) { if (refUrl) URL.revokeObjectURL(refUrl); refUrl = u; }
   async function showReference(d: PaintDoc) {
@@ -897,6 +899,10 @@
         </div>
       {:else if tray === 'animate'}
         <div class="paint-tray" role="dialog" aria-label="Animate">
+          {#if doc}<label class="tune"><span><strong>Audio react</strong><b>{Math.round((doc.audioReact ?? 0) * 100)}%</b></span>
+            <input type="range" min="0" max="1" step="0.01" value={doc.audioReact ?? 0} aria-label="Audio react" data-audio-react
+              onpointerdown={() => doc && change({ ...doc }, true)} oninput={(e) => { if (!doc) return; const v = +e.currentTarget.value; const { audioReact: _r, ...rest } = doc; change(v > 0 ? { ...rest, audioReact: v } : rest, false); }} />
+            <small>The painting blooms and flashes with the music on the projector (with Mic or Player on)</small></label>{/if}
           <h3>New strokes</h3>
           <div class="anim-grid">{#each STROKE_ANIMS as a (a)}<button class:on={anim === a} onclick={() => (anim = a)}>{animNames[a]}</button>{/each}</div>
           <h3>One cycle</h3>
@@ -971,6 +977,7 @@
           <div class="ref-block">
             <h3 class="gap">Reference photo</h3>
             <input bind:this={refInput} type="file" accept="image/*" hidden onchange={(e) => { void addReference(e.currentTarget.files?.[0]); e.currentTarget.value = ''; }} />
+            <input bind:this={stageInput} type="file" accept="image/*" capture="environment" hidden onchange={(e) => { void addReference(e.currentTarget.files?.[0]); e.currentTarget.value = ''; }} />
             {#if doc.reference}
               <div class="ref-row">
                 {#if refUrl}<img class="ref-thumb" src={refUrl} alt="" />{/if}
@@ -979,9 +986,11 @@
               </div>
               <div class="anim-grid two"><button class:on={doc.reference.mode === 'behind'} onclick={() => editReference({ mode: 'behind' })}>Behind the paint</button><button class:on={doc.reference.mode === 'over'} onclick={() => editReference({ mode: 'over' })}>On top (trace)</button></div>
               <div class="anim-grid three"><button class:on={doc.reference.fit === 'cover'} onclick={() => editReference({ fit: 'cover' })}>Fill</button><button class:on={doc.reference.fit === 'contain'} onclick={() => editReference({ fit: 'contain' })}>Fit</button><button onclick={() => refInput?.click()}>Replace</button></div>
+              <button class="pt-btn wide" onclick={() => stageInput?.click()} data-stage-photo><Icon name="camera" size={16} /><span>Take a new photo of the stage</span></button>
               <button class="pt-btn wide" onclick={removeReference}><Icon name="trash" size={16} /><span>Remove the reference</span></button>
             {:else}
-              <button class="pt-btn wide" onclick={() => refInput?.click()}><Icon name="camera" size={16} /><span>Add a photo to paint over</span></button>
+              <button class="pt-btn wide" onclick={() => stageInput?.click()} data-stage-photo><Icon name="camera" size={16} /><span>Take a photo of the stage</span></button>
+              <button class="pt-btn wide" onclick={() => refInput?.click()}><Icon name="library" size={16} /><span>Add a photo to paint over</span></button>
             {/if}
             <p class="tray-hint">A photo of the stage or venue to trace. Only you see it here: it is never on the projector or in an export.</p>
             {#if refError}<p class="tray-hint error" role="alert">{refError}</p>{/if}

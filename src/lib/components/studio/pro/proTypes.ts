@@ -1,3 +1,4 @@
+import type { ParamAudio } from '../../../mobile/studio/paramAudio';
 import type { PaintDoc } from '../../../mobile/studio/pro/paint/paintDoc';
 import type { LiveStroke } from '../../../mobile/studio/pro/paint/brushRenderer';
 /**
@@ -64,6 +65,10 @@ export type ProState = {
   audioBpm: number;
   /** Offer the guided tour (first launch of Ghost Arcade Pro, until it is taken or skipped). */
   tourOffer: boolean;
+  autoOn: boolean;
+  autoPaused: boolean;
+  /** Autopilot has something to change (clips or parameters). */
+  autoReady: boolean;
   /** The audio player's tracks and transport, when the source is Player. */
   audioPlayer: NativeAudioStatus | null;
   beat: number;
@@ -129,6 +134,12 @@ export type ProActions = {
   drawLiveNew: () => Promise<void>;
   /** The guided tour was finished or skipped: the welcome card does not come back. */
   finishTour: () => void;
+  /** The capture toolkit: LiDAR auto-map, the 3D scanner, cameras. */
+  openTools: () => void;
+  /** The interactive 3D studio. */
+  openInteractive: () => void;
+  /** Autopilot on or off (it pauses itself when a clip is launched by hand). */
+  toggleAuto: () => void;
   addSurface: (kind: NewSurfaceKind) => void;
   drawnSurface: (path: PathPoint[]) => void;
   setDraw: (on: boolean) => void;
@@ -208,6 +219,8 @@ export type ProActions = {
   exitClean: () => void;
   /** A parameter of the selected deck layer's clip (remembered as that clip's look). */
   setParam: (name: string, value: number | boolean | number[]) => void;
+  /** A parameter of the selected layer follows the music, or stops (null). One undo step. */
+  setParamAudio: (name: string, binding: ParamAudio | null) => void;
   resetLook: () => void;
   variation: () => void;
   ghostMove: (direction: number) => void;

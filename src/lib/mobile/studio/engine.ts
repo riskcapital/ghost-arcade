@@ -19,6 +19,7 @@ import { type Show, type Clip, type Layer, layerGain, clipUnavailable } from './
 import { QualityGovernor, shaderRenderHeight, SURFACE_CLIP_CAP } from './qualityGovernor';
 import { planSurfaceClips, planKey, type SurfaceClipPlan } from './surfaceClips';
 import { VoiceSignals, isVoiceDrivenInput, prepareVoiceSource } from '../studioVoices';
+import { modulateParams } from './paramAudio';
 
 type Prepared = { native?:NativeLiveSource; releaseCapture?:()=>void; clip: Clip; source?: string; media?: HTMLImageElement | HTMLVideoElement; url?: string; painting?: PaintDoc };
 type Slot = {
@@ -51,7 +52,7 @@ type Slot = {
   failed?: boolean;
 };
 /** What a slot is drawn with: a layer row, or a surface's clip at its own look. */
-type SlotLook = Pick<Layer, 'params' | 'speed' | 'intensity' | 'effects'>;
+type SlotLook = Pick<Layer, 'params' | 'paramAudio' | 'speed' | 'intensity' | 'effects'>;
 const shaderSources = new Map<string, Promise<string>>();
 /** A library shader's source, fetched once. Also used by the clip picker's preview. */
 /** A show package's shader file, fetched from the package (Ghost Arcade Pro). */
@@ -347,6 +348,8 @@ export class StudioEngine {
     }
   }
   /** A painting at the output's height, moving on the set's beat. */
+  /** The music this frame, for paintings with Audio react (one object, refilled each frame). */
+  private paintAudio = { bass: 0, mid: 0, high: 0, beat: 0 };
   private drawPainting(s: Slot, quality: number): TextureInput | null {
     const p = s.painting!, gl = this.compositor.context;
     try { this.brushes ??= new BrushRenderer(gl); } catch (e) { this.onError(e instanceof Error ? e.message : 'Paintings cannot be drawn on this device.'); return null; }
@@ -365,7 +368,7 @@ export class StudioEngine {
       p.w = w; p.h = h;
     }
     const live = this.paintLive?.paintingId === p.doc.id ? this.paintLive.live : null;
-    if (!this.frozen || !p.w || live) this.brushes.render({ doc: p.doc, view: { scale: w / p.doc.width, rotate: 0, tx: 0, ty: 0 }, target: p.fb!, width: w, height: h, time: this.lookTime, beat: this.lookBeat, paper: true, live });
+    if (!this.frozen || !p.w || live) this.brushes.render({ doc: p.doc, view: { scale: w / p.doc.width, rotate: 0, tx: 0, ty: 0 }, target: p.fb!, width: w, height: h, time: this.lookTime, beat: this.lookBeat, paper: true, live, audio: this.mic ? this.paintAudio : undefined });
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     return { texture: p.tex, width: w, height: h };
   }
@@ -513,6 +516,7 @@ export class StudioEngine {
       const show = this.getShow();
       if (this.mic) this.audio.update(now);
       const audio = this.mic ? this.audio.uniforms : SILENT_AUDIO;
+      this.paintAudio.bass = audio.audioBass; this.paintAudio.mid = audio.audioMid; this.paintAudio.high = audio.audioHigh; this.paintAudio.beat = audio.audioBeat;
       // One set of voice signals for every studio voice on the deck, from the live source or, with none, a quiet groove.
       const voiceDt = this.voiceFrame ? Math.min(.1, (now - this.voiceFrame) / 1000) : 0;
       this.voiceFrame = now;
@@ -605,7 +609,7 @@ export class StudioEngine {
         const response=s.ghostMotion.update(audio,dt*Math.max(0,l.speed),Number(l.params.movement)||0,Number(l.params.drift??.6),Number(l.params.morph??2.5),Number(l.params.reactivity??1),l.params.journey===true,Number(l.params.journeySeconds??24));
         s.ghostBass=response.audio.audioBass;s.renderer.setAudio(response.audio);
         s.renderer.setShaderInputs({...this.budgetInputs(s,l.params),...response.inputs});
-      }else s.renderer.setShaderInputs(this.slotInputs(s,l.params,l.intensity));
+      }else s.renderer.setShaderInputs(this.slotInputs(s,l.paramAudio?modulateParams(l.params,s.params,l.paramAudio,audio):l.params,l.intensity));
 
       const sourceWidth = s.video?.videoWidth || s.image?.naturalWidth || 16,
         sourceHeight = s.video?.videoHeight || s.image?.naturalHeight || 9;

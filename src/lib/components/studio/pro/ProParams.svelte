@@ -7,6 +7,7 @@
   import Icon from '../StudioIcon.svelte';
   import type { ISFInput } from '../../../isf/parser';
   import { groupParams, paramLabel } from '../../../mobile/studio/paramGroups';
+  import { AUDIO_BANDS, followsAudio, type AudioBand, type ParamAudio } from '../../../mobile/studio/paramAudio';
 
   type Value = number | boolean | number[];
   let {
@@ -15,6 +16,8 @@
     onchange,
     onstart,
     loading = false,
+    audio,
+    onaudio,
   }: {
     inputs: ISFInput[];
     values: Record<string, Value>;
@@ -23,7 +26,12 @@
     onstart: () => void;
     /** The visual is still being prepared, so its parameters are not known yet. */
     loading?: boolean;
+    /** Parameters that follow the music. With onaudio, each slider gets a band to ride. */
+    audio?: Record<string, ParamAudio>;
+    onaudio?: (name: string, binding: ParamAudio | null) => void;
   } = $props();
+  let audioFor = $state('');
+  const bound = (p: ISFInput) => audio?.[p.NAME];
 
   const shown = $derived(inputs.filter((p) => ['float', 'long', 'bool', 'color', 'point2D', 'event'].includes(p.TYPE)));
   const grouped = $derived(groupParams(shown));
@@ -60,7 +68,22 @@
     {/each}
   {:else}
     {@const v = num(value(p), lo(p))}
-    <label class="pp-row slider"><span>{label}</span><input type="range" min={lo(p)} max={hi(p)} step={p.TYPE === 'long' ? 1 : (hi(p) - lo(p)) / 200} value={v} data-default={typeof p.DEFAULT === 'number' ? p.DEFAULT : undefined} style:--range-fill={fill(v, lo(p), hi(p))} onpointerdown={onstart} oninput={(e) => onchange(p.NAME, Number(e.currentTarget.value))} /><output>{show(v, p)}</output></label>
+    <div class="pp-row slider" class:rides={!!bound(p)}><label for="pp-{p.NAME}">{label}</label><input id="pp-{p.NAME}" type="range" min={lo(p)} max={hi(p)} step={p.TYPE === 'long' ? 1 : (hi(p) - lo(p)) / 200} value={v} data-default={typeof p.DEFAULT === 'number' ? p.DEFAULT : undefined} style:--range-fill={fill(v, lo(p), hi(p))} onpointerdown={onstart} oninput={(e) => onchange(p.NAME, Number(e.currentTarget.value))} /><output>{show(v, p)}</output>
+      {#if onaudio && followsAudio(p)}<button class="pp-audio" class:on={!!bound(p)} aria-label="{label} follows the music" aria-expanded={audioFor === p.NAME} title={bound(p) ? `Follows the ${bound(p)?.band}` : 'Follow the music'} data-param-audio={p.NAME} onclick={() => (audioFor = audioFor === p.NAME ? '' : p.NAME)}><Icon name="mic" size={13} /></button>{/if}
+    </div>
+    {#if onaudio && audioFor === p.NAME}
+      {@const b = bound(p)}
+      <div class="pp-row pp-bands">
+        <span>Follows</span>
+        <div class="pp-seg">
+          <button class:on={!b} onclick={() => onaudio(p.NAME, null)}>Off</button>
+          {#each AUDIO_BANDS as band}<button class:on={b?.band === band.id} onclick={() => onaudio(p.NAME, { band: band.id as AudioBand, depth: b?.depth ?? 0.4 })}>{band.label}</button>{/each}
+        </div>
+      </div>
+      {#if b}
+        <label class="pp-row slider"><span>Depth</span><input type="range" min="-1" max="1" step="0.02" value={b.depth} data-default="0.4" style:--range-fill={fill(b.depth, -1, 1)} oninput={(e) => onaudio(p.NAME, { band: b.band, depth: Number(e.currentTarget.value) || 0.02 })} /><output>{Math.round(b.depth * 100)}%</output></label>
+      {/if}
+    {/if}
   {/if}
 {/snippet}
 

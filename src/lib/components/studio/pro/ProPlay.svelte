@@ -91,7 +91,7 @@
         {:else}
           {#if clip.kind === 'camera' || clip.kind === 'depth'}<CameraFxPanel params={layer.params} onchange={a.setParam} onstart={a.checkpoint} />{/if}
           {#if clip.shaderId === 'ga-ghostfx'}<div class="pp-row"><span>Movement</span><div class="look-actions"><button onclick={() => a.ghostMove(-1)}>Previous</button><button onclick={() => a.ghostMove(0)}>Random</button><button onclick={() => a.ghostMove(1)}>Next</button></div></div>{/if}
-          <ProParams inputs={s.layerParams} values={layer.params} onstart={a.checkpoint} onchange={a.setParam} />
+          <ProParams inputs={s.layerParams} values={layer.params} onstart={a.checkpoint} onchange={a.setParam} audio={layer.paramAudio ?? {}} onaudio={a.setParamAudio} />
           {#if s.layerParams.length}<div class="look-actions"><button disabled={!clip.params} onclick={a.resetLook}><Icon name="restart" size={15} />Reset look</button><button onclick={a.variation}><Icon name="fx" size={15} />New variation</button></div>{/if}
         {/if}
       </section>

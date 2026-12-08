@@ -482,9 +482,11 @@
       {#if view === 'map'}
         <button class="pro-tool" class:active={adding} aria-expanded={adding} onclick={() => { adding = !adding; if (portrait) sideOpen = true; }}><Icon name="plus" size={17} /><span>Add surface</span></button>
         <button class="pro-tool templates" aria-label="Templates" title="Templates" onclick={a.openTemplates}><Icon name="library" size={17} /><span>Templates</span></button>
+        <button class="pro-icon" aria-label="Tools: LiDAR auto-map, 3D scanner, cameras and the interactive studio" title="Tools" data-tools onclick={a.openTools}><Icon name="scan" size={18} /></button>
       {:else if view === 'play'}
         <button class="pro-tool" class:active={s.fluxPerform} aria-pressed={s.fluxPerform} onclick={() => a.setFluxPerform(!s.fluxPerform)}><Icon name="flux" size={17} /><span>Flux</span></button>
         <button class="pro-tool" onclick={a.scramble} title="New settings for every playing visual and effect"><Icon name="fx" size={17} /><span>Random</span></button>
+        <button class="pro-tool" class:active={s.autoOn} aria-pressed={s.autoOn} disabled={!s.autoReady} title={s.autoPaused ? 'Autopilot paused by a launch by hand: tap to resume' : 'Autopilot: launches clips and varies looks on the beat'} onclick={a.toggleAuto} data-auto><Icon name="autopilot" size={17} /><span>{s.autoPaused ? 'Auto paused' : 'Auto'}</span></button>
       {:else if view === 'show'}
         <button class="pro-tool" disabled={ss.locked} onclick={openShowFile}><Icon name="upload" size={17} /><span>Open show</span></button>
         {#if !ss.locked}<button class="pro-icon" class:active={s.testGrid} aria-pressed={s.testGrid} aria-label="Test grid on the projector" title="Test grid on the projector (T)" onclick={a.toggleTestGrid}><Icon name="frame" size={18} /></button>

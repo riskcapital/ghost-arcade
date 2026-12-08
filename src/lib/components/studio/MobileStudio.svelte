@@ -1491,7 +1491,7 @@
     show: proShow, selectedSurface, selectedPoint, mapSelection, mapMulti, mapSolo, mapPatterns, mapIdentify,
     mapMask, mapMaskPoint, mapMaskTool, mapTapped, mapDraw, mappingGrid, mappingSnap, testGrid, mapBasis,
     dropSurface, selectedLayer, pending, loading, canUndo, canRedo, outputStatus, fps, detail, blackout, frozen,
-    audioSource, audioSources, micBusy, audioLevel, audioBpm: audioMeter.bpm, audioPlayer: audioState, tourOffer: EDITION === 'ipad-pro' && !prefs.proTourDone, beat, surfacePlan, capNotice, tier, chip, libraryShaders, stageShown,
+    audioSource, audioSources, micBusy, audioLevel, audioBpm: audioMeter.bpm, audioPlayer: audioState, tourOffer: EDITION === 'ipad-pro' && !prefs.proTourDone, autoOn, autoPaused, autoReady: autoClips || autoParams, beat, surfacePlan, capNotice, tier, chip, libraryShaders, stageShown,
     visualsDown, visualsRestarting, canvasGeneration, error, notice, noticeLabel: noticeAction?.label ?? '',
     fluxPerform, flux, pickerOpen, pickerTarget: editSlot ? `${rowName(editSlot.row)} · slot ${editSlot.column + 1}` : `${rowName(selectedLayer)} · next free slot`,
     depth: hasNativeLive() && lidar === true,
@@ -1649,6 +1649,9 @@
     },
     pickerNewPainting: () => void newLivePainting(false),
     drawLiveNew: () => newLivePainting(true),
+    openTools: () => { toolkitOpen = true; },
+    openInteractive,
+    toggleAuto: () => { if (autoOn) stopAuto(); else startAuto(); },
     finishTour: () => { if (!prefs.proTourDone) setPrefs({ proTourDone: true }); },
     pickerImport: (kind) => (kind === 'video' ? videoInput : kind === 'photo' ? photoInput : mediaInput).click(),
     pickerCamera: addCamera,
@@ -1676,6 +1679,12 @@
     setFlux: (value) => { flux = value; if (engine) engine.flux = value; },
     exitClean: () => { clean = false; },
     setParam: (name, value) => setParam(name, value),
+    setParamAudio: (name, binding) => {
+      checkpoint();
+      const next = { ...(show.layers[selectedLayer].paramAudio ?? {}) };
+      if (binding) next[name] = binding; else delete next[name];
+      patchLayer({ paramAudio: Object.keys(next).length ? next : undefined });
+    },
     resetLook,
     variation,
     ghostMove,

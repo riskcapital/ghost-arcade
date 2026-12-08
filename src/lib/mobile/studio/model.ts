@@ -14,6 +14,7 @@ import { normalizeSurfaceGeometry, type SurfaceExtras } from './mapping/surfaceE
 import { gridOf, cornerIndices } from './mapping/meshGrid';
 import { normalizeBlend, normalizeSurfaceMix, type BlendMode } from './blendModes';
 import { EDITION } from '../edition';
+import { normalizeParamAudio, type ParamAudio } from './paramAudio';
 export type Point = { x: number; y: number };
 export type EffectChain = (MobileEffectInstance & { id: string })[];
 export type LookParams = Record<string, number | boolean | number[]>;
@@ -50,6 +51,8 @@ export type Layer = {
   speed: number;
   intensity: number;
   params: Record<string, number | boolean | number[]>;
+  /** Parameters that follow the music, by name. Absent when none do. */
+  paramAudio?: Record<string, ParamAudio>;
   effects: (MobileEffectInstance & { id: string })[];
 };
 export type Surface = {
@@ -325,6 +328,7 @@ function normalizeStored(raw: unknown): Show {
         blend: normalizeBlend(l.blend),
         params: l.params && typeof l.params === 'object' ? l.params : {},
         effects: normalizeEffects(l.effects),
+        paramAudio: normalizeParamAudio(l.paramAudio),
       } as Layer;
     });
   const next: Show = {

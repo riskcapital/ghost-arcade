@@ -49,6 +49,9 @@ describe('painting document', () => {
     expect(back.layers[0].strokes[0].samples).toHaveLength(5);
     expect(back.layers[1].strokes).toHaveLength(0);
     expect(normalizePaintDoc({ format: 'other' })).toBeNull();
+    expect(back.audioReact).toBeUndefined();
+    expect(normalizePaintDoc({ ...doc, audioReact: 4 })!.audioReact).toBe(1);
+    expect(normalizePaintDoc({ ...doc, audioReact: 0 })!.audioReact).toBeUndefined();
     expect(docAnimates(back)).toBe(false);
     back.layers[0].strokes[0].anim = 'pulse';
     expect(docAnimates(back)).toBe(true);

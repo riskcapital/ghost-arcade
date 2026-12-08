@@ -80,6 +80,8 @@ export type PaintDoc = {
   reference?: PaintReference;
   /** How draw-on strokes play together (the desktop's draw modes). Absent: each draws and holds alone. */
   playback?: PaintPlayback;
+  /** How strongly the painting pulses with the music on the program (0..1; absent: not at all). */
+  audioReact?: number;
 };
 
 export const PAINT_CAPS = { layers: 16, strokesPerLayer: 4000, samplesPerStroke: 20000, sizeMax: 800 } as const;
@@ -153,6 +155,7 @@ export function normalizePaintDoc(v: unknown): PaintDoc | null {
     background: [num(bg[0], 0, 1, 0), num(bg[1], 0, 1, 0), num(bg[2], 0, 1, 0), num(bg[3], 0, 1, 0)],
     layers: layers.length ? layers : [newLayer()],
     ...(isObj(v.playback) ? { playback: normalizePlayback(v.playback) } : {}),
+    ...(typeof v.audioReact === 'number' && v.audioReact > 0 ? { audioReact: num(v.audioReact, 0, 1, 0) } : {}),
     ...(isObj(v.reference) ? { reference: {
       visible: v.reference.visible !== false, opacity: num(v.reference.opacity, 0.05, 1, 0.5),
       mode: v.reference.mode === 'over' ? 'over' as const : 'behind' as const, fit: v.reference.fit === 'contain' ? 'contain' as const : 'cover' as const,
