@@ -18,6 +18,7 @@ use super::camera::Camera;
 use super::matter::Matter;
 use super::mpm_solver::{Emitter, ForceField, MpmDomain, MpmMaterial, MpmSolver};
 use super::sdf_volume::{Blend, Form, Look, Sculpt, SdfDesc, SdfVolume, Shape};
+use super::logo::{LogoDesc, LogoPasses};
 use super::camera::Vec3;
 use super::{GhostForge, PreparedFrame, SpotLight};
 
@@ -261,6 +262,9 @@ pub(crate) struct MatterDesc {
     pub(crate) floor: bool,
     pub(crate) pour_take: u32,
     pub(crate) pour_at: [f32; 2],
+    /// Pouring over a flat layer extruded into a slab (its frame comes to
+    /// `MatterLayer::logo_frame`).
+    pub(crate) logo: Option<LogoDesc>,
 }
 
 impl MatterDesc {
@@ -293,6 +297,13 @@ impl MatterDesc {
             floor: v.get("floor").and_then(Value::as_bool).unwrap_or(true),
             pour_take: num(v, "pourTake", 0.0, 1.0e6, 0.0) as u32,
             pour_at: [num(v, "pourX", -0.7, 0.7, 0.0), num(v, "pourZ", -0.7, 0.7, 0.0)],
+            logo: v.get("logo").filter(|l| l.is_object()).map(|l| LogoDesc {
+                size: num(l, "size", 0.2, 1.8, 1.2),
+                depth: num(l, "depth", 0.02, 0.8, 0.16),
+                bevel: num(l, "bevel", 0.0, 0.1, 0.012),
+                height: num(l, "height", 0.1, 1.8, 0.8),
+                turn: num(l, "turn", -std::f32::consts::PI, std::f32::consts::PI, 0.0),
+            }),
         }
     }
 
@@ -459,6 +470,8 @@ pub(crate) struct ColliderMesh<'a> {
 /// Frames between re-voxelizing a model collider that has not visibly
 /// changed (an animated model re-poses its buffers in place).
 const REVOXELIZE_FRAMES: u32 = 15;
+/// `voxelized`'s count when the volume holds a logo slab, not a model.
+const LOGO_MARK: u32 = u32::MAX;
 
 /// What a solver is made for: preset, liquid, pool size, the model it
 /// pours over, its floor and the take (a change starts the pour over).
@@ -519,17 +532,63 @@ fn liquid_surface(d: &MpmDomain, liquid: Liquid, colour: Option<[f32; 3]>, clari
     }
 }
 
-/// How hard a liquid poured over a model clings to it (m/s², about 3 g; half that lets it sheet off the top again).
-const MODEL_ADHESION: f32 = 30.0;
+/// How hard a liquid poured over a model clings to it (m/s², a little over
+/// 1 g within a cell and a half of it; a quarter of that under overhangs).
+const MODEL_ADHESION: f32 = 12.0;
 /// Its surface pull (m/s² per step of density a cell): runs bead into drips.
 const MODEL_COHESION: f32 = 2.5;
 
+/// Margin round a collider's own box: the shell, the contact band and the
+/// bevel stay inside the grid.
+const COLLIDER_PAD: f32 = 0.06;
+
+/// The box a model stands in: its mesh is centred with a 4-unit longest
+/// side, so the transformed corners of that cube hold it however it turns.
+fn model_bounds(model: &super::camera::Mat4) -> (Vec3, Vec3) {
+    let mut lo = [f32::MAX; 3];
+    let mut hi = [f32::MIN; 3];
+    for k in 0..8 {
+        let corner = [if k & 1 == 0 { -2.0 } else { 2.0 }, if k & 2 == 0 { -2.0 } else { 2.0 }, if k & 4 == 0 { -2.0 } else { 2.0 }];
+        let p = super::camera::transform_point(model, corner);
+        for a in 0..3 {
+            lo[a] = lo[a].min(p[a]);
+            hi[a] = hi[a].max(p[a]);
+        }
+    }
+    (lo, hi)
+}
+
+/// The box a logo slab stands in: its picture's longest side is `size`
+/// (the other no longer), centred at `height`, turned about its upright.
+fn logo_bounds(l: &LogoDesc) -> (Vec3, Vec3) {
+    let (hx, hy, hz) = (l.size * 0.5, l.size * 0.5, l.depth * 0.5);
+    let (c, s) = (l.turn.cos().abs(), l.turn.sin().abs());
+    let (ex, ez) = (c * hx + s * hz, s * hx + c * hz);
+    ([-ex, l.height - hy, -ez], [ex, l.height + hy, ez])
+}
+
 /// The volume a liquid pours over a model in: no forms of its own (the
 /// voxelized model is the whole field), never drawn (the model draws itself).
-pub(crate) fn model_collider_form() -> SdfDesc {
+/// Fitted to `bounds` when known (finer cells on the same grid), else the
+/// whole pour.
+pub(crate) fn model_collider_form(bounds: Option<(Vec3, Vec3)>) -> SdfDesc {
     let mut form = ink_form(0.0);
     form.min = [-0.95, 0.0, -0.95];
     form.max = [0.95, 1.9, 0.95];
+    if let Some((lo, hi)) = bounds {
+        // On a centimetre lattice: a model nudged by a hair keeps its grid.
+        let snap = |v: f32, up: bool| if up { (v * 100.0).ceil() / 100.0 } else { (v * 100.0).floor() / 100.0 };
+        for k in 0..3 {
+            form.min[k] = snap((lo[k] - COLLIDER_PAD).max(form.min[k]), false);
+            form.max[k] = snap((hi[k] + COLLIDER_PAD).min(form.max[k]), true);
+        }
+        // Below the floor only matters as far as the pool reaches.
+        form.min[1] = form.min[1].max(-0.05);
+        if (0..3).any(|k| form.max[k] - form.min[k] < 0.05) {
+            form.min = [-0.95, 0.0, -0.95];
+            form.max = [0.95, 1.9, 0.95];
+        }
+    }
     form.forms.clear();
     form.sculpt = Sculpt { merge: 0.02, ..Sculpt::default() };
     form.casts_shadow = false;
@@ -580,6 +639,10 @@ pub(crate) struct MatterLayer {
     /// A liquid over a model drawn as a surface from its particles (an SDF
     /// volume over the solver's grid) instead of smoothed splats.
     liquid: Option<SdfVolume>,
+    /// The flat layer a logo pour stands up (its frame view, size in
+    /// pixels and source rect), set before each step.
+    pub(crate) logo_frame: Option<(wgpu::TextureView, (u32, u32), [f32; 4])>,
+    logo_passes: Option<LogoPasses>,
 }
 
 impl MatterLayer {
@@ -600,6 +663,8 @@ impl MatterLayer {
             surface_view: None,
             voxelized: None,
             liquid: None,
+            logo_frame: None,
+            logo_passes: None,
         }
     }
 
@@ -669,8 +734,18 @@ impl MatterLayer {
         // A model picked but not loaded yet (or gone): an empty stage, never
         // the preset form flashing in under the pour.
         let collider = collider.filter(|c| desc.preset.liquid().is_some() && c.index_count >= 3);
-        if collider.is_some() || (desc.collider.is_some() && desc.preset.liquid().is_some()) {
-            sdf = model_collider_form();
+        let logo = desc.logo.filter(|_| desc.preset.liquid().is_some() && self.logo_frame.is_some());
+        if collider.is_some() || logo.is_some() || (desc.collider.is_some() && desc.preset.liquid().is_some()) {
+            let bounds = match (&collider, &logo) {
+                (Some(c), _) => Some(model_bounds(&c.model)),
+                (None, Some(l)) => Some(logo_bounds(l)),
+                _ => None,
+            };
+            sdf = model_collider_form(bounds);
+        }
+        if logo.is_some() {
+            // The slab draws itself (glazed white) and shades the pour.
+            sdf.casts_shadow = true;
         }
         if let Some(ior) = desc.ior {
             sdf.look.ior = ior;
@@ -711,8 +786,9 @@ impl MatterLayer {
         let revoxelize = match (&collider, self.voxelized) {
             (Some(c), Some((model, count, age))) => model != c.model || count != c.index_count || age + 1 >= REVOXELIZE_FRAMES,
             (Some(_), None) => true,
+            (None, Some((_, count, age))) if logo.is_some() && count == LOGO_MARK => age + 1 >= REVOXELIZE_FRAMES,
             (None, Some(_)) => true,
-            (None, None) => false,
+            (None, None) => logo.is_some(),
         };
         if let Some((_, volume)) = self.volume.as_mut()
             && (volume.desc() != Some(&sdf) || volume.over_backdrop != over || revoxelize)
@@ -727,13 +803,25 @@ impl MatterLayer {
                     // by ray parity then fills whole columns under them.
                     let shell = volume.voxel_size(sdf.min, sdf.max) * 1.5;
                     volume.encode_voxelize(device, encoder, c.vertices, c.indices, c.index_count, c.model, shell);
+                    volume.set_picture(device, encoder, &self.matter.sdf, None);
                     volume.update(queue, &sdf);
                     self.voxelized = Some((c.model, c.index_count, 0));
                 }
                 Some(_) => {}
+                None if logo.is_some() => {
+                    if revoxelize && let (Some(l), Some((frame, px, rect))) = (logo.as_ref(), self.logo_frame.as_ref()) {
+                        let passes = self.logo_passes.get_or_insert_with(|| LogoPasses::new(device));
+                        volume.encode_extrude(device, encoder, passes, frame, *px, *rect, l);
+                        // Its own colours on the faces (the live frame).
+                        volume.set_picture(device, encoder, &self.matter.sdf, Some(frame));
+                        volume.update(queue, &sdf);
+                        self.voxelized = Some((super::camera::IDENTITY, LOGO_MARK, 0));
+                    }
+                }
                 None => {
                     if self.voxelized.take().is_some() {
                         volume.clear_mesh();
+                        volume.set_picture(device, encoder, &self.matter.sdf, None);
                         volume.update(queue, &sdf);
                     }
                 }
@@ -817,6 +905,7 @@ impl MatterLayer {
             if self.liquid.as_ref().is_none_or(|v| v.dims != d.dims) {
                 let mut volume = SdfVolume::new(device, &self.matter.sdf, d.dims, self.adapter_r16);
                 volume.coarse = true;
+                volume.liquid = true;
                 self.liquid = Some(volume);
             }
             let volume = self.liquid.as_mut().expect("made above");
@@ -847,7 +936,8 @@ impl MatterLayer {
     ) {
         let focal_px = height as f32 * 0.5 / (camera.fov_y(aspect) * 0.5).tan();
         // A model collider is never drawn: the model draws itself.
-        let mut volumes: Vec<&SdfVolume> = if self.voxelized.is_some() { Vec::new() } else { self.volume.iter().map(|(_, v)| v).collect() };
+        let model_collider = self.voxelized.is_some_and(|(_, count, _)| count != LOGO_MARK);
+        let mut volumes: Vec<&SdfVolume> = if model_collider { Vec::new() } else { self.volume.iter().map(|(_, v)| v).collect() };
         // A surfaced liquid draws as its volume, not as splats.
         let solvers: Vec<&MpmSolver> = if self.liquid.is_some() { Vec::new() } else { self.solver.iter().map(|(_, s)| s).collect() };
         volumes.extend(self.liquid.iter());

@@ -2045,9 +2045,9 @@ export class NativeRendererSync {
     }
   }
 
-  /** A model3d layer a visible Glass & Liquid ink layer pours over. */
+  /** A layer (model, logo) a visible Glass & Liquid ink layer pours over. */
   private pouredOver(layer: Layer): boolean {
-    return layer.type === 'model3d' && this.latestLayers.some((l) =>
+    return this.latestLayers.some((l) =>
       l.visible && l.type === 'gpu' && l.gpuLayerContent?.shaderId === 'forge-matter'
       && l.gpuLayerContent.params?.pourOver === layer.id);
   }

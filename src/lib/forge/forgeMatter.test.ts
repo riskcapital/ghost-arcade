@@ -12,7 +12,7 @@ describe('Glass & Liquid (forge-matter)', () => {
     expect(def?.defaultParams).toMatchObject({ preset: 'morph-glass', material: 'auto', viscosity: 1, pour: 1, morphSpeed: 1, impulse: 0 });
     expect(forgeMatterParamSchema.filter((p) => p.kind === 'slider').map((p) => p.key)).toEqual([
       'size', 'deform', 'detail', 'drift', 'goo', 'twist', 'offsetX', 'offsetY', 'ior', 'dispersion', 'frost', 'tintAmount',
-      'modelSize', 'modelHeight', 'modelTurn', 'modelSpin', 'amount', 'pourX', 'pourZ', 'clarity', 'viscosity', 'pour',
+      'modelSize', 'modelHeight', 'modelTurn', 'modelSpin', 'logoDepth', 'logoBevel', 'amount', 'pourX', 'pourZ', 'clarity', 'viscosity', 'pour',
       'morphSpeed', 'impulse', 'exposure',
     ]);
   });
@@ -77,5 +77,30 @@ describe('Glass & Liquid (forge-matter)', () => {
       expect(f.producers.some((p: any) => p.kind === 'model')).toBe(false);
       expect(f.producers.at(-1).collider).toBeUndefined();
     }
+  });
+
+  it('pours over a flat layer as a bevelled slab built from its frame', () => {
+    const pourOver = forgeMatterParamSchema.find((p) => p.key === 'pourOver') as any;
+    expect(pourOver.layerTypes).toEqual(['model3d', 'svg', 'text', 'media']);
+    for (const type of ['text', 'svg', 'media']) {
+      const mark = { id: 'mark', type, visible: false } as unknown as Layer;
+      const { forge } = forgeMatterParams({ preset: 'viscous-ink', pourOver: 'mark', logoDepth: 9, logoBevel: 0.02, modelHeight: 0.2, modelTurn: 90 }, null, [mark]) as any;
+      expect(forge.logoSource).toBe('layer-frame:mark');
+      expect(forge.producers.some((p: any) => p.kind === 'model')).toBe(false);
+      const matter = forge.producers.at(-1);
+      expect(matter).toMatchObject({ collider: 'logo:mark', logo: { size: 1.2, depth: 0.6, bevel: 0.02 } });
+      expect(matter.logo.height).toBeCloseTo(1.0);
+      expect(matter.logo.turn).toBeCloseTo(Math.PI / 2);
+    }
+  });
+
+  it('never shows the layer it pours over as the picture behind', () => {
+    const mark = { id: 'mark', type: 'text', visible: false } as unknown as Layer;
+    const over = forgeMatterParams({ preset: 'viscous-ink', pourOver: 'mark' }, 'mark', [mark]).forge as any;
+    expect(over.backdropSource).toBeUndefined();
+    expect(over.producers.at(-1).backdrop).toBe('black');
+    const other = forgeMatterParams({ preset: 'viscous-ink', pourOver: 'mark' }, 'clip', [mark]).forge as any;
+    expect(other.backdropSource).toBe('layer-frame:clip');
+    expect(other.producers.at(-1).backdrop).toBe('layer');
   });
 });

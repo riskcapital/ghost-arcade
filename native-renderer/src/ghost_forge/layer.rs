@@ -422,6 +422,8 @@ pub(crate) struct ForgeLayer {
     /// The base colour map of the model a `model` producer draws in its
     /// own look (the app's `<source>:model3d-texture` frame), when set.
     pub(crate) model_texture: Option<wgpu::TextureView>,
+    /// A logo pour's flat layer: its frame, size in pixels and source rect.
+    pub(crate) logo_frame: Option<(wgpu::TextureView, (u32, u32), [f32; 4])>,
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) format: wgpu::TextureFormat,
@@ -494,6 +496,7 @@ impl ForgeLayer {
             splat_state: HashMap::new(),
             splat_error: None,
             model_texture: None,
+            logo_frame: None,
             stages: 3,
             ambient: Ambient { sky: [0.004, 0.0045, 0.006], ground: [0.002, 0.0018, 0.0016], strips: 0.18 },
             prev: None,
@@ -628,6 +631,7 @@ impl ForgeLayer {
                     })
                 });
                 let mesh = collider.zip(model).map(|((vertices, indices, index_count), model)| ColliderMesh { vertices, indices, index_count, model });
+                matter.logo_frame = self.logo_frame.clone();
                 matter.step(device, queue, encoder, m, time, mesh);
             }
             None => self.matter = None,
@@ -888,6 +892,13 @@ impl crate::App {
         })
         .and_then(|id| self.source_frame_slots.get(&format!("{id}:model3d-texture")).copied())
         .map(|slot| renderer.slots.slot(slot).view("Forge Model Texture", 0, 1));
+        // A logo pour: the flat layer's current frame (`logoSource`).
+        let logo_params = graph_layer.params.get("forge").unwrap_or(&graph_layer.params);
+        layer.logo_frame = logo_params.get("logoSource").and_then(serde_json::Value::as_str)
+            .and_then(|id| id.strip_prefix("layer-frame:"))
+            .and_then(|id| self.scene_layers.get(id))
+            .and_then(|scene| scene.frame_slot.map(|slot| (renderer.slots.slot(slot), scene.source_rect)))
+            .map(|(slot, rect)| (slot.view("Forge Logo Layer", 0, 1), (slot.width, slot.height), rect));
         // Glass over the layer below: that layer's current frame, named
         // `layer-frame:<id>` in the description (or as the graph's input).
         let params = graph_layer.params.get("forge").unwrap_or(&graph_layer.params);

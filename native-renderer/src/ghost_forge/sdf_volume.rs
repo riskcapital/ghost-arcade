@@ -284,7 +284,11 @@ struct VolumeUniforms {
     absorb: [f32; 4],
     glow: [f32; 4],
     emissive: [f32; 4],
+    liquid: [f32; 4],
 }
+
+/// `SdfVolume::picture_map`: three vec4s.
+pub(crate) const PICTURE_MAP_BYTES: u64 = 48;
 
 pub(crate) const VOLUME_STRUCT: &str = r#"
 struct Volume {
@@ -304,6 +308,7 @@ struct Volume {
     absorb: vec4f,        // rgb per metre, glass flag
     glow: vec4f,          // seam glow rgb, backdrop flag (rays off screen clamp to its edge)
     emissive: vec4f,
+    liquid: vec4f,        // liquid flag (one tint, refraction reach from the skin), _, _, _
 };
 "#;
 
@@ -829,11 +834,56 @@ fn sdf_normal(p: vec3f) -> vec3f {
 
 fn sdf_normal_h(p: vec3f, h: f32) -> vec3f {
     let k = vec2f(1.0, -1.0);
-    return normalize(k.xyy * sdf(p + k.xyy * h) + k.yyx * sdf(p + k.yyx * h) + k.yxy * sdf(p + k.yxy * h) + k.xxx * sdf(p + k.xxx * h));
+    let g = k.xyy * sdf(p + k.xyy * h) + k.yyx * sdf(p + k.yyx * h) + k.yxy * sdf(p + k.yxy * h) + k.xxx * sdf(p + k.xxx * h);
+    // Where the field is flat (clamped deep inside a thick pool, or a
+    // point that strayed off the grid) there is no normal: say up, never
+    // a NaN that the screen passes would smear into a block.
+    let g2 = dot(g, g);
+    if (!(g2 > 1e-14) || !(g2 < 1e30)) { return vec3f(0.0, 1.0, 0.0); }
+    return g * inverseSqrt(g2);
+}
+
+// Any NaN or infinity in `v` (by its bits: fast maths may fold `x != x`).
+fn non_finite3(v: vec3f) -> bool {
+    let e = bitcast<vec3u>(v) & vec3u(0x7f800000u);
+    return any(e == vec3u(0x7f800000u));
 }
 "#;
 
 const SHADE_WGSL: &str = r#"
+@group(1) @binding(3) var picture: texture_2d<f32>;
+// The drawn box's frame uv (lo, hi); half width, half height, half depth,
+// lift; turn, shown flag, _, _ (see logo.rs).
+struct PictureMap { uv: vec4f, size: vec4f, turn: vec4f };
+@group(1) @binding(4) var<uniform> pmap: PictureMap;
+
+// A logo slab's own colour at `p` (normal `n`): its picture on the faces,
+// on the walls the colour just inside the outline they stand on.
+const PICTURE_GAIN: f32 = 0.6;
+
+// rgb, and how much of the picture covers this point (its own colour
+// replaces the plain look's milky glaze there).
+fn picture_albedo(p: vec3f, n: vec3f, plain: vec3f) -> vec4f {
+    if (pmap.turn.y < 0.5) { return vec4f(plain, 0.0); }
+    let ct = cos(pmap.turn.x);
+    let st = sin(pmap.turn.x);
+    let w = p - vec3f(0.0, pmap.size.w, 0.0);
+    let local = vec3f(ct * w.x - st * w.z, w.y, st * w.x + ct * w.z);
+    let ln = vec3f(ct * n.x - st * n.z, n.y, st * n.x + ct * n.z);
+    var box = vec2f(local.x / (2.0 * pmap.size.x) + 0.5, 0.5 - local.y / (2.0 * pmap.size.y));
+    let px = 1.0 / vec2f(textureDimensions(picture));
+    // Walls: step in from the outline, about three frame pixels.
+    let wall = 1.0 - smoothstep(0.35, 0.75, abs(ln.z));
+    let uv = mix(pmap.uv.xy, pmap.uv.zw, box) - vec2f(ln.x, -ln.y) * px * 3.0 * wall;
+    let c = textureSampleLevel(picture, sdf_sampler, clamp(uv, vec2f(0.0), vec2f(1.0)), 0.0);
+    if (c.a < 0.02) { return vec4f(plain, 0.0); }
+    // Display-encoded: back to linear light.
+    let rgb = select(pow((c.rgb + 0.055) / 1.055, vec3f(2.4)), c.rgb / 12.92, c.rgb <= vec3f(0.04045));
+    // The ink stage's lamps are set for near-black liquid: at full albedo
+    // a bright picture burns to white.
+    let cover = smoothstep(0.1, 0.6, c.a);
+    return vec4f(mix(plain, rgb * PICTURE_GAIN, cover), cover);
+}
 // Five taps out along the normal: how much the form crowds this point.
 fn sdf_occlusion(p: vec3f, n: vec3f) -> f32 {
     var occ = 0.0;
@@ -907,14 +957,15 @@ fn seam_light(p: vec3f) -> vec3f {
 
 // The opaque surface under every spot and the environment.
 fn shade(p: vec3f, n: vec3f, v: vec3f) -> vec3f {
-    let albedo = vol.albedo_rough.rgb;
+    let pic = picture_albedo(p, n, vol.albedo_rough.rgb);
+    let albedo = pic.rgb;
     let rough = clamp(vol.albedo_rough.w, 0.03, 1.0);
     let a = rough * rough;
     let metal = vol.film.x;
     let f0 = mix(vec3f(0.04), albedo, metal);
     let n_v = max(dot(n, v), 1e-4);
     let ao = sdf_occlusion(p, n);
-    let sss = vol.sss.rgb * vol.sss.w;
+    let sss = vol.sss.rgb * vol.sss.w * (1.0 - pic.a);
     var color = vec3f(0.0);
     for (var i = 0u; i < light_count(); i++) {
         let l = normalize(lights[i].pos.xyz - p);
@@ -977,6 +1028,9 @@ struct SdfOut {
 };
 
 fn finish(p: vec3f, n: vec3f, color: vec3f, rough: f32) -> SdfOut {
+    // A stray non-finite sample must never reach the frame: TAA and bloom
+    // would spread it into a black block.
+    if (non_finite3(p) || non_finite3(n) || non_finite3(color)) { discard; }
     var out: SdfOut;
     let clip = frame.view_proj * vec4f(p, 1.0);
     let prev = frame.prev_view_proj * vec4f(p, 1.0);
@@ -1028,7 +1082,10 @@ fn behind(start: vec3f, dir: vec3f, blur: f32, turn: f32) -> vec3f {
     let d0 = linear_depth(s0.z);
     let texel0 = clamp(vec2i(s0.xy * size), vec2i(0), vec2i(size) - 1);
     let scene0 = linear_depth(textureLoad(scene_depth, texel0, 0));
-    let reach = clamp(scene0 - d0, 0.1, 6.0);
+    // A liquid coats what is behind it: the bend shrinks to nothing as the
+    // gap does, rather than reading the picture 10 cm off.
+    let gap = scene0 - d0;
+    let reach = select(clamp(gap, 0.1, 6.0), clamp(gap, 0.0, 6.0), vol.liquid.x > 0.5);
     let landing = start + dir * reach;
     var s = screen_uv(landing);
     if (s.x < 0.0 || s.y < 0.0 || s.x > 1.0 || s.y > 1.0 || s.z <= 0.0) {
@@ -1152,7 +1209,9 @@ fn fs_glass(in: BoxOut) -> SdfOut {
     }
     let horizon = clamp(1.0 + dot(reflect(rd, n), n) * 1.5, 0.0, 1.0);
     let mirrored = surround(p, reflect(rd, n), rough) * reflectance * horizon;
-    var color = through * absorb * vol.albedo_rough.rgb * (vec3f(1.0) - reflectance) + mirrored + spec + vol.emissive.rgb;
+    // A liquid's colour is its absorption; glass also takes its tint.
+    let tint = select(vol.albedo_rough.rgb, vec3f(1.0), vol.liquid.x > 0.5);
+    var color = through * absorb * tint * (vec3f(1.0) - reflectance) + mirrored + spec + vol.emissive.rgb;
     // A milky liquid scatters light inside it: what the absorption takes
     // from the light behind comes back as its own colour, lit (wrapped)
     // by the lamps and the room. Thin coats stay clear, thick runs glow.
@@ -1295,11 +1354,19 @@ pub(crate) struct SdfVolume {
     /// Drawn over a backdrop picture (`backdrop.rs`): rays that leave the
     /// screen take the picture's edge, not the environment.
     pub(crate) over_backdrop: bool,
+    /// A poured liquid's surface: tinted once (by its absorption alone),
+    /// and what is behind it read from just past the skin it coats.
+    pub(crate) liquid: bool,
+    /// Where a logo's picture lies on its slab (`logo.rs` writes it; all
+    /// zero = none): the drawn box's frame uv, half extents and lift, turn.
+    picture_map: wgpu::Buffer,
 }
 
 /// The passes every volume draws through (one set per forge).
 pub(crate) struct SdfPasses {
     volume_layout: wgpu::BindGroupLayout,
+    /// Bound where a volume shows no picture of its own.
+    no_picture: wgpu::TextureView,
     pub(crate) scene_layout: wgpu::BindGroupLayout,
     pub(crate) light_layout: wgpu::BindGroupLayout,
     opaque: wgpu::RenderPipeline,
@@ -1348,6 +1415,18 @@ impl SdfPasses {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                // A logo slab's own picture and where it lies on the slab.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: stages,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                super::uniform_layout_entry(4, stages),
             ],
         });
         let scene_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -1466,7 +1545,19 @@ impl SdfPasses {
                 })
             })
             .collect();
-        Self { volume_layout, scene_layout, light_layout, opaque, glass, shadow, sampler, light_views, light_groups, scene_copy: None }
+        let no_picture = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("Forge SDF No Picture"),
+                size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
+        Self { volume_layout, scene_layout, light_layout, opaque, glass, shadow, sampler, no_picture, light_views, light_groups, scene_copy: None }
     }
 
     /// The shadow-casting lights' views, for `draw_shadow` (one per layer).
@@ -1573,6 +1664,7 @@ impl SdfVolume {
         };
         let voxels = (dims[0] * dims[1] * dims[2]) as u64;
         let uniforms = buffer("Forge SDF Uniforms", std::mem::size_of::<VolumeUniforms>() as u64, wgpu::BufferUsages::UNIFORM);
+        let picture_map = buffer("Forge SDF Picture Map", PICTURE_MAP_BYTES, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::STORAGE);
         let forms = buffer("Forge SDF Forms", (std::mem::size_of::<GpuForm>() * MAX_FORMS) as u64, wgpu::BufferUsages::STORAGE);
         let mesh_field = buffer("Forge SDF Mesh Field", voxels * 4, wgpu::BufferUsages::STORAGE);
         let mesh_parity = buffer("Forge SDF Mesh Parity", voxels * 4, wgpu::BufferUsages::STORAGE);
@@ -1679,6 +1771,7 @@ impl SdfVolume {
         });
         Self {
             over_backdrop: false,
+            liquid: false,
             dims,
             format,
             build_group: device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1699,8 +1792,11 @@ impl SdfVolume {
                     wgpu::BindGroupEntry { binding: 0, resource: uniforms.as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&view) },
                     wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&passes.sampler) },
+                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&passes.no_picture) },
+                    wgpu::BindGroupEntry { binding: 4, resource: picture_map.as_entire_binding() },
                 ],
             }),
+            picture_map,
             vox_clear: compute(&vox_layout, &vox_module, "clear"),
             vox_splat: compute(&vox_layout, &vox_module, "splat"),
             vox_resolve: compute(&vox_layout, &vox_module, "resolve"),
@@ -1806,6 +1902,7 @@ impl SdfVolume {
             absorb: [l.absorption[0], l.absorption[1], l.absorption[2], if l.glass { 1.0 } else { 0.0 }],
             glow: [l.seam_glow[0], l.seam_glow[1], l.seam_glow[2], if self.over_backdrop { 1.0 } else { 0.0 }],
             emissive: [l.emissive[0], l.emissive[1], l.emissive[2], if self.coarse { 1.0 } else { 0.0 }],
+            liquid: [if self.liquid { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
         let mut kept = desc.clone();
@@ -1887,6 +1984,25 @@ impl SdfVolume {
         self.has_mesh = true;
     }
 
+    /// A flat layer's picture extruded into a slab as this volume's mesh
+    /// source (`logo.rs`). Call `update` first (it sets the grid bounds),
+    /// then again after (it marks the mesh present), then `encode_build`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn encode_extrude(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        passes: &super::logo::LogoPasses,
+        frame: &wgpu::TextureView,
+        frame_px: (u32, u32),
+        rect: [f32; 4],
+        logo: &super::logo::LogoDesc,
+    ) {
+        let band = self.desc.as_ref().map_or(0.05, |d| self.voxel_size(d.min, d.max) * 3.0);
+        passes.encode(device, encoder, &self.uniforms, &self.mesh_field, &self.picture_map, self.dims, band, frame, frame_px, rect, logo);
+        self.has_mesh = true;
+    }
+
     /// A liquid's surface as this volume's mesh source: `particles` (an
     /// MPM particle buffer, `count` live) placed by `cells_to_world`, at
     /// `per_voxel` particles a voxel at rest, the skin at relative density
@@ -1941,6 +2057,30 @@ impl SdfVolume {
 
     pub(crate) fn clear_mesh(&mut self) {
         self.has_mesh = false;
+    }
+
+    /// Show `picture` (a display-encoded, filterable colour texture) on
+    /// this volume's logo slab, where `picture_map` says (see `logo.rs`);
+    /// `None` puts the plain look back.
+    pub(crate) fn set_picture(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, passes: &SdfPasses, picture: Option<&wgpu::TextureView>) {
+        if picture.is_none() {
+            encoder.clear_buffer(&self.picture_map, 0, None);
+        }
+        self.group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Forge SDF Volume"),
+            layout: &passes.volume_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: self.uniforms.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&self.view) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&passes.sampler) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(picture.unwrap_or(&passes.no_picture)) },
+                wgpu::BindGroupEntry { binding: 4, resource: self.picture_map.as_entire_binding() },
+            ],
+        });
+    }
+
+    pub(crate) fn picture_map(&self) -> &wgpu::Buffer {
+        &self.picture_map
     }
 
     pub(crate) fn is_glass(&self) -> bool {

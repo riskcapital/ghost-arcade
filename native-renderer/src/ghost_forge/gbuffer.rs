@@ -454,12 +454,16 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
     }
     color += reflection * occlusion;
     color += draw.emissive_metal.rgb + glow;
+    // A fading floor fades out (over whatever is behind it: the backdrop
+    // picture or black), past its radius nothing at all.
+    var coverage = 1.0;
     if (draw.params.y > 0.0) {
-        color *= 1.0 - smoothstep(draw.params.y * 0.35, draw.params.y, length(in.world.xz));
+        coverage = 1.0 - smoothstep(draw.params.y * 0.35, draw.params.y, length(in.world.xz));
+        if (coverage < 0.003) { discard; }
     }
 
     var out: GOut;
-    out.color = vec4f(color, 1.0);
+    out.color = vec4f(color, coverage);
     out.norm_rough = vec4f(n, rough);
     let cur = in.cur.xy / in.cur.w;
     let prev = in.prev.xy / in.prev.w;
@@ -692,7 +696,8 @@ impl GeometryPasses {
             bind_group_layouts: &[Some(frame_layout), Some(&draw_layout)],
             immediate_size: 0,
         });
-        let opaque = gbuffer_targets(None, true);
+        // Alpha over: every surface writes 1 but a fading floor's rim.
+        let opaque = gbuffer_targets(Some(wgpu::BlendState::ALPHA_BLENDING), true);
         let mesh = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Forge Mesh"),
             layout: Some(&mesh_layout),

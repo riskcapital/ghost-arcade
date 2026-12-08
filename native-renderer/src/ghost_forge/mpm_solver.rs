@@ -475,6 +475,14 @@ fn g2p_particle(i: u32, origin: vec3i) {
         nv += sim.step.x * sim.plastic.x * rho_grad / (8.0 * sim.step.w);
     }
     let dt = sim.step.x;
+    // Never past a cell a step, and a non-finite velocity is dropped: one
+    // bad node (a knife-edge collider) must not blow the whole pour up.
+    let speed = length(nv);
+    if (!(speed < 1e30)) {
+        nv = vec3f(0.0);
+    } else if (speed * dt > 0.9) {
+        nv *= 0.9 / (speed * dt);
+    }
     let lo = vec3f(2.0);
     let hi = vec3f(sim.dims.xyz) - 3.0;
     p.x = vec4f(clamp(xp + dt * nv, lo, hi), p.x.w);
@@ -667,7 +675,7 @@ const GRID_SHADER: &str = r#"
 const MASS_SCALE: f32 = MASS_SCALE_V;
 const MOMENTUM_SCALE: f32 = MOMENTUM_SCALE_V;
 // How far (cells) a wetting liquid feels the collider.
-const ADHESION_CELLS: f32 = 4.0;
+const ADHESION_CELLS: f32 = 1.5;
 
 fn sdf_at(world: vec3f) -> f32 {
     let uvw = (world - vol.bmin.xyz) / (vol.bmax.xyz - vol.bmin.xyz);
@@ -754,8 +762,11 @@ fn grid_update(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroup
                 let nrm = normalize(g);
                 // Wetting, short of contact: drawn in, fading out to the
                 // reach (in contact the no-approach rule holds it).
+                // Weaker under overhangs: there gravity wins and the
+                // liquid hangs, stretches and drips rather than sticking.
                 if (adhesion > 0.0 && d > dx) {
-                    v -= nrm * adhesion * dt * (1.0 - d / reach);
+                    let hold = mix(0.25, 1.0, smoothstep(-0.35, 0.35, nrm.y));
+                    v -= nrm * adhesion * hold * dt * (1.0 - d / reach);
                 }
                 let vn = dot(v, nrm);
                 // Inside: ease out over a few steps (at most 0.5 m/s, so a

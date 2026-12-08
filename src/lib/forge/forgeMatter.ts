@@ -55,7 +55,7 @@ export const forgeMatterParamSchema: ParamControl[] = [
   { kind: 'slider', key: 'frost', label: 'Frost', min: 0, max: 0.6, step: 0.01, default: 0, group: 'Glass', showWhen: GLASS },
   { kind: 'color', key: 'tint', label: 'Tint', default: [255, 115, 190], group: 'Glass', showWhen: GLASS },
   { kind: 'slider', key: 'tintAmount', label: 'Tint strength', min: 0, max: 1, step: 0.01, default: 0, group: 'Glass', showWhen: GLASS },
-  { kind: 'layer', key: 'pourOver', label: 'Pour over', layerTypes: ['model3d'], none: 'The ink form', default: '', group: 'Pour over', showWhen: LIQUID },
+  { kind: 'layer', key: 'pourOver', label: 'Pour over', layerTypes: ['model3d', 'svg', 'text', 'media'], none: 'The ink form', default: '', group: 'Pour over', showWhen: LIQUID },
   { kind: 'slider', key: 'modelSize', label: 'Model size', min: 0.3, max: 1.5, step: 0.01, default: 1, group: 'Pour over', showWhen: LIQUID },
   { kind: 'slider', key: 'modelHeight', label: 'Model height', min: -0.5, max: 0.8, step: 0.01, default: 0, group: 'Pour over', showWhen: LIQUID },
   { kind: 'slider', key: 'modelTurn', label: 'Model turn', min: -180, max: 180, step: 1, default: 0, group: 'Pour over', showWhen: LIQUID },
@@ -72,8 +72,11 @@ export const forgeMatterParamSchema: ParamControl[] = [
     group: 'Pour over',
     showWhen: LIQUID,
   },
+  { kind: 'slider', key: 'logoDepth', label: 'Logo depth', min: 0.02, max: 0.6, step: 0.01, default: 0.16, group: 'Pour over', showWhen: LIQUID },
+  { kind: 'slider', key: 'logoBevel', label: 'Logo bevel', min: 0, max: 0.08, step: 0.002, default: 0.012, group: 'Pour over', showWhen: LIQUID },
   { kind: 'slider', key: 'amount', label: 'Amount', min: 0.05, max: 1, step: 0.01, default: 0.4, group: 'Pour over', showWhen: LIQUID },
   { kind: 'button', key: 'pourTake', label: 'Pour again', default: 0, group: 'Pour over', showWhen: LIQUID },
+  { kind: 'pad', key: 'pourAt', label: 'Spout (seen from above)', x: 'pourX', y: 'pourZ', min: -0.7, max: 0.7, group: 'Pour over', showWhen: LIQUID },
   { kind: 'slider', key: 'pourX', label: 'Pour X', min: -0.7, max: 0.7, step: 0.01, default: 0, group: 'Pour over', showWhen: LIQUID },
   { kind: 'slider', key: 'pourZ', label: 'Pour Z', min: -0.7, max: 0.7, step: 0.01, default: 0, group: 'Pour over', showWhen: LIQUID },
   { kind: 'toggle', key: 'floor', label: 'Floor', default: true, group: 'Pour over', showWhen: LIQUID },
@@ -132,8 +135,6 @@ const fog = (density: number, albedo: Vec3) => ({ density, heightFalloff: 0.22, 
 const box = (position: Vec3, scale: Vec3, material: Record<string, unknown>, shadow = true) => ({ kind: 'primitive', shape: 'cube', position, scale, material, shadow });
 
 const FLOOR = { kind: 'primitive', shape: 'plane', position: [0, 0, 0], scale: [40, 1, 40], material: { albedo: [0.02, 0.019, 0.018], roughness: 0.22, clearcoat: 0.6 } };
-/** Under ink over a model: a black mirror that drips and the pool read on. */
-const MIRROR_FLOOR = { kind: 'primitive', shape: 'plane', position: [0, 0, 0], scale: [40, 1, 40], material: { albedo: [0.004, 0.004, 0.005], roughness: 0.08, clearcoat: 1, fade: 2.4 } };
 const BACKDROP = box([0, 4, -6], [30, 8, 0.2], { albedo: [0.03, 0.03, 0.032], roughness: 0.9 });
 
 /** Four coloured tubes and a warm bar behind the glass: what it refracts. */
@@ -347,13 +348,34 @@ export function modelLayerLook(layer: Layer) {
  */
 function pourOverModel(p: Record<string, unknown>, layers: readonly Layer[] | null | undefined) {
   const id = typeof p.pourOver === 'string' ? p.pourOver : '';
-  const layer = id && layers?.find((l) => l.id === id && l.type === 'model3d' && l.model3dContent?.modelData);
+  const picked = id ? layers?.find((l) => l.id === id) : null;
+  // A flat layer (SVG, text, image): its picture stands up as a bevelled
+  // slab the core builds from the layer's frame.
+  if (picked && picked.type !== 'model3d') {
+    return {
+      sourceId: `logo:${picked.id}`,
+      producer: null,
+      logoSource: `layer-frame:${picked.id}`,
+      logo: {
+        size: 1.2 * num(p.modelSize, 1, 0.3, 1.5),
+        depth: num(p.logoDepth, 0.16, 0.02, 0.6),
+        bevel: num(p.logoBevel, 0.012, 0, 0.08),
+        // Its centre at the camera's aim: the pour runs over it and drips
+        // off to the pool below.
+        height: 0.8 + num(p.modelHeight, 0, -0.5, 0.8),
+        turn: (num(p.modelTurn, 0, -180, 180) * Math.PI) / 180,
+      },
+    };
+  }
+  const layer = picked && picked.model3dContent?.modelData ? picked : null;
   if (!layer) return null;
   const sourceId = `gpu:${layer.id}:model3d`;
   // Longest side 1.2 m at size 1, standing on the floor.
   const s = 0.3 * num(p.modelSize, 1, 0.3, 1.5);
   return {
     sourceId,
+    logoSource: null,
+    logo: null,
     producer: {
       kind: 'model',
       sourceId,
@@ -380,21 +402,25 @@ export function forgeMatterParams(
   const model = preset === 'viscous-ink' ? pourOverModel(p, layers) : null;
   const stage = glass ? OVER_LAYER : model ? OVER_MODEL : STAGES[preset];
   const floor = !model || p.floor !== false;
-  const inkBackdrop = model ? (p.inkBackdrop === 'black' || p.inkBackdrop === 'space' ? p.inkBackdrop : layerBelowId ? 'layer' : 'black') : null;
+  // The layer poured over is never also the picture behind.
+  const below = layerBelowId && layerBelowId !== p.pourOver ? layerBelowId : null;
+  const inkBackdrop = model ? (p.inkBackdrop === 'black' || p.inkBackdrop === 'space' ? p.inkBackdrop : below ? 'layer' : 'black') : null;
   const liquidColour = (Array.isArray(p.liquidColour) && p.liquidColour.length >= 3 ? p.liquidColour.slice(0, 3) : [255, 40, 150]).map((v) => num(v, 128, 0, 255) / 255);
   const material = typeof p.material === 'string' && ['gold', 'ink', 'jelly'].includes(p.material) ? p.material : 'auto';
   return {
     forge: {
-      ...(overLayer || inkBackdrop === 'layer' ? { backdropSource: `layer-frame:${layerBelowId}` } : {}),
+      ...(overLayer || inkBackdrop === 'layer' ? { backdropSource: `layer-frame:${overLayer ? layerBelowId : below}` } : {}),
+      ...(model?.logoSource ? { logoSource: model.logoSource } : {}),
       camera: stage.camera,
       lights: stage.lights,
       fog: stage.fog,
       optics: { ...stage.optics, exposure: stage.optics.exposure * num(p.exposure, 1, 0.25, 3) },
       environment: stage.environment,
       producers: [
-        ...(glass || !floor ? [] : [model ? MIRROR_FLOOR : FLOOR]),
+        // Over a model the floor is invisible: it only makes the pour pool.
+        ...(glass || model || !floor ? [] : [FLOOR]),
         ...stage.props,
-        ...(model ? [model.producer] : []),
+        ...(model?.producer ? [model.producer] : []),
         {
           kind: 'matter',
           preset,
@@ -414,6 +440,7 @@ export function forgeMatterParams(
             pourTake: num(p.pourTake, 0, 0, 1e6),
             pourX: num(p.pourX, 0, -0.7, 0.7),
             pourZ: num(p.pourZ, 0, -0.7, 0.7),
+            ...(model.logo ? { logo: model.logo } : {}),
           } : {}),
         },
       ],
