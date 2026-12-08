@@ -233,7 +233,7 @@ final class StudioLiveCapture: NSObject, ARSessionDelegate, AVCaptureVideoDataOu
             guard let image = self.buffers[source], CVPixelBufferGetPlaneCount(image) == 2 else { completion(nil, nil); return }
             CVPixelBufferLockBaseAddress(image, .readOnly); defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
             let iw = CVPixelBufferGetWidth(image), ih = CVPixelBufferGetHeight(image)
-            let scale = min(1.0, frameSide / Double(max(iw, ih)))
+            let scale = min(1.0, self.frameSide / Double(max(iw, ih)))
             let w = max(2, Int(Double(iw) * scale) / 2 * 2), h = max(2, Int(Double(ih) * scale) / 2 * 2)
             let matrix = CVBufferCopyAttachment(image, kCVImageBufferYCbCrMatrixKey, nil) as? String
             let flags: UInt32 = (matrix == (kCVImageBufferYCbCrMatrix_ITU_R_709_2 as String) ? 1 : 0) | (CVPixelBufferGetPixelFormatType(image) == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange ? 2 : 0)
