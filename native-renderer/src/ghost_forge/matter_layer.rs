@@ -122,6 +122,50 @@ pub(crate) struct MatterDesc {
     pub(crate) ior: Option<f32>,
     pub(crate) dispersion: Option<f32>,
     pub(crate) max_particles: u32,
+    /// Live forces from a performer (the iPad's Touch Stage): up to four at a time.
+    pub(crate) forces: [Option<ForceField>; MAX_LIVE_FORCES],
+    /// Where the spout pours over the floor (x, z), in place of the preset's.
+    pub(crate) pour_at: Option<[f32; 2]>,
+    /// The pool's sideways slosh (m/s², x and z): the iPad tilted.
+    pub(crate) tilt: Option<[f32; 2]>,
+}
+
+pub(crate) const MAX_LIVE_FORCES: usize = 4;
+
+fn vec3_of(v: &Value, limit: f32) -> Option<[f32; 3]> {
+    let a = v.as_array()?;
+    if a.len() != 3 {
+        return None;
+    }
+    let mut out = [0.0; 3];
+    for (o, x) in out.iter_mut().zip(a) {
+        let f = x.as_f64()? as f32;
+        if !f.is_finite() {
+            return None;
+        }
+        *o = f.clamp(-limit, limit);
+    }
+    Some(out)
+}
+
+fn pair_of(v: Option<&Value>, limit: f32) -> Option<[f32; 2]> {
+    let a = v?.as_array()?;
+    let x = a.first()?.as_f64()? as f32;
+    let z = a.get(1)?.as_f64()? as f32;
+    (x.is_finite() && z.is_finite()).then(|| [x.clamp(-limit, limit), z.clamp(-limit, limit)])
+}
+
+/// One live force: `{kind: attract|vortex|wind|turbulence, position:[x,y,z], strength, radius}`.
+fn force_of(v: &Value) -> Option<ForceField> {
+    let strength = num(v, "strength", -200.0, 200.0, 0.0);
+    let radius = num(v, "radius", 0.02, 2.0, 0.3);
+    Some(match v.get("kind")?.as_str()? {
+        "attract" => ForceField::Attract { position: vec3_of(v.get("position")?, 4.0)?, strength, radius },
+        "vortex" => ForceField::Vortex { position: vec3_of(v.get("position")?, 4.0)?, strength, radius },
+        "wind" => ForceField::Wind { acceleration: vec3_of(v.get("acceleration")?, 20.0)? },
+        "turbulence" => ForceField::Turbulence { strength, frequency: num(v, "frequency", 0.1, 20.0, 2.0) },
+        _ => return None,
+    })
 }
 
 impl MatterDesc {
@@ -144,6 +188,16 @@ impl MatterDesc {
             ior: opt("ior", 1.0, 2.6),
             dispersion: opt("dispersion", 0.0, 0.12),
             max_particles: num(v, "maxParticles", 10_000.0, 1_000_000.0, preset.max_particles() as f32) as u32,
+            forces: {
+                let mut out = [None; MAX_LIVE_FORCES];
+                let list = v.get("forces").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
+                for (slot, f) in out.iter_mut().zip(list.iter().filter_map(force_of)) {
+                    *slot = Some(f);
+                }
+                out
+            },
+            pour_at: pair_of(v.get("pourAt"), 0.95),
+            tilt: pair_of(v.get("tilt"), 9.8),
         }
     }
 
@@ -445,6 +499,10 @@ impl MatterLayer {
         }
         self.since_step = 0;
         let (_, mut nozzle) = preset_pour(desc.preset);
+        if let Some([x, z]) = desc.pour_at {
+            nozzle.position[0] = x;
+            nozzle.position[2] = z;
+        }
         let Some((_, solver)) = self.solver.as_mut() else { return };
         let base = liquid.material();
         solver.material.viscosity = base.viscosity * desc.viscosity;
@@ -463,6 +521,11 @@ impl MatterLayer {
             let at = [nozzle.position[0], 0.3, nozzle.position[2]];
             solver.fields.push(ForceField::Attract { position: at, strength: -90.0 * self.splash as f32 / SPLASH_FRAMES as f32, radius: 0.45 });
             self.splash = self.splash.saturating_sub(SIM_EVERY);
+        }
+        // A performer's hands on the liquid, and the stage tilted under it.
+        solver.fields.extend(desc.forces.iter().flatten().copied());
+        if let Some([x, z]) = desc.tilt {
+            solver.fields.push(ForceField::Wind { acceleration: [x, 0.0, z] });
         }
         let collider = self.volume.as_ref().map(|(_, v)| v);
         solver.encode_frame(device, queue, encoder, collider);
@@ -511,6 +574,33 @@ mod tests {
         let swapped = MatterDesc::parse(&serde_json::json!({ "preset": "gold-pour", "material": "ink" }));
         assert_eq!(swapped.poured(), Some(Liquid::Ink));
         assert_eq!(MatterDesc::parse(&serde_json::json!({})).preset, MatterPreset::MorphGlass);
+    }
+
+    #[test]
+    fn live_forces_spout_and_tilt_read_and_clamp() {
+        let d = MatterDesc::parse(&serde_json::json!({
+            "preset": "gold-pour",
+            "forces": [
+                { "kind": "attract", "position": [0.1, 0.3, 9.0], "strength": -500, "radius": 0.2 },
+                { "kind": "nope", "strength": 1 },
+                { "kind": "vortex", "position": [0, 0.3, 0], "strength": 40 },
+                { "kind": "attract", "position": [0, 0], "strength": 1 },
+                { "kind": "turbulence", "strength": 3 },
+                { "kind": "vortex", "position": [0, 0, 0], "strength": 1 },
+                { "kind": "vortex", "position": [0, 0, 0], "strength": 2 }
+            ],
+            "pourAt": [3, -0.2],
+            "tilt": [20, 1]
+        }));
+        assert_eq!(d.forces[0], Some(ForceField::Attract { position: [0.1, 0.3, 4.0], strength: -200.0, radius: 0.2 }));
+        assert_eq!(d.forces[1], Some(ForceField::Vortex { position: [0.0, 0.3, 0.0], strength: 40.0, radius: 0.3 }));
+        assert!(matches!(d.forces[2], Some(ForceField::Turbulence { .. })));
+        assert!(matches!(d.forces[3], Some(ForceField::Vortex { strength, .. }) if strength == 1.0), "at most four, in order");
+        assert_eq!(d.pour_at, Some([0.95, -0.2]));
+        assert_eq!(d.tilt, Some([9.8, 1.0]));
+        let none = MatterDesc::parse(&serde_json::json!({}));
+        assert_eq!(none.forces, [None; MAX_LIVE_FORCES]);
+        assert_eq!((none.pour_at, none.tilt), (None, None));
     }
 
     #[test]

@@ -1,5 +1,5 @@
 import { engineDate } from '../recording/renderClock';
-import { liveEmittersFor } from '../control/liveEmitters';
+import { liveEmittersFor, liveSplatPointer } from '../control/liveEmitters';
 import { followLinkedLines } from '../lines/linkedLines';
 import { setLiveClockOrigin } from './liveClock';
 import { applyParamOverrides, type ParamOverrideSet } from '../keyframes/applyParamOverrides';
@@ -3074,7 +3074,7 @@ export class NativeRendererSync {
               },
               audioBeat: audio.beat,
               audioBeatPhase: audio.beatPhase,
-              pointer: get(splatPointer),
+              ...liveSplatPointer(liveEmittersFor(layer.id), get(splatPointer)),
               // The splat layer is a LAYER kind, not a gpuShaderCatalog
               // instrument, so it has no catalog budget row — it takes the
               // resolved tier straight from nativeGraphQuality and applies

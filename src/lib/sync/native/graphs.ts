@@ -1,6 +1,7 @@
 // Native compute graphs: route requirements, buffers, plugin graphs and graph params.
 // Split out of nativeRendererSync.ts, which re-exports what it always exported.
 
+import { liveEmittersFor } from '../../control/liveEmitters';
 import { type InteractiveGraphBuildResult, type InteractiveGraphMeta } from '../../renderer/nativeInteractiveGraph';
 import type { Layer } from '$lib/types';
 import { CLOUD_INSTRUMENT_IDS } from '$lib/music/engineVoices';
@@ -806,11 +807,11 @@ export function nativeGraphParamsForLayer(
   quality: NativeGraphQualityState = DEFAULT_NATIVE_GRAPH_QUALITY,
 ): Record<string, any> {
   // A Glass & Liquid GPU layer: its Forge scene description (forgeMatter.ts).
-  if (kind === 'forge' && layer.type === 'gpu') return forgeMatterParams(layer.gpuLayerContent?.params);
+  if (kind === 'forge' && layer.type === 'gpu') return forgeMatterParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id));
   // A Splat layer in Forge mode: its scene description (splatForge.ts).
   if (kind === 'forge') {
     const path = layer.splatContent ? splatForgeLayerPath(layer.splatContent) : null;
-    return layer.splatContent && path ? splatForgeParams(layer.splatContent, path) : {};
+    return layer.splatContent && path ? splatForgeParams(layer.splatContent, path, liveEmittersFor(layer.id)) : {};
   }
   const isEffectGraphKind = kind === 'ghostfx'
     || kind === 'handfx'

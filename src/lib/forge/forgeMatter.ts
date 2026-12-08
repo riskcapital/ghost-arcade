@@ -12,6 +12,7 @@
  * edge pushes the glass through its morph and splashes the pool; the level
  * itself thickens the pour.
  */
+import type { LiveEmitterSet } from '../control/liveEmitters';
 import type { ParamControl } from '$lib/renderer/gpuShaderTypes';
 import { deriveDefaults } from '$lib/renderer/gpuShaderTypes';
 import type { GPULayerContent } from '$lib/types';
@@ -165,7 +166,29 @@ const num = (value: unknown, fallback: number, min: number, max: number) => {
 };
 
 /** The `forge` graph layer's params for a Glass & Liquid layer. */
-export function forgeMatterParams(params: Record<string, unknown> | null | undefined): { forge: Record<string, unknown> } {
+/**
+ * A linked iPad's Touch Stage on the liquid: Pour moves the spout under the Pencil (pressure is
+ * the flow, lifting stops it), Push parts the pool under each finger, Vortex spins it, and tilting
+ * the iPad sloshes it. Screen x is the floor's x, screen up is away from the camera.
+ */
+export function liveMatterFields(live: LiveEmitterSet | null | undefined, pour: number): Record<string, unknown> {
+  if (!live) return {};
+  const out: Record<string, unknown> = {};
+  const [first] = live.emitters;
+  if (live.tool === 'pour') {
+    if (first) out.pourAt = [first.x * 0.9, -first.y * 0.9];
+    out.pour = first ? Math.min(2, pour * (0.3 + first.force * 1.4)) : 0;
+  } else if (live.tool === 'sculpt' || live.tool === 'repel' || live.tool === 'attract' || live.tool === 'vortex') {
+    out.forces = live.emitters.slice(0, 4).map((e) => (live.tool === 'vortex'
+      ? { kind: 'vortex', position: [e.x, 0.3, -e.y], strength: 60 * (0.5 + e.force), radius: 0.4 }
+      : { kind: 'attract', position: [e.x, 0.3, -e.y], strength: (live.tool === 'attract' ? 1 : -1) * 120 * (0.4 + e.force), radius: 0.3 }));
+  }
+  // emittersFromInput gives ±1.5 for a quarter turn; slosh wants up to a full g sideways.
+  if (live.wind) out.tilt = [live.wind[0] * (9.8 / 1.5), -live.wind[1] * (9.8 / 1.5)];
+  return out;
+}
+
+export function forgeMatterParams(params: Record<string, unknown> | null | undefined, live?: LiveEmitterSet | null): { forge: Record<string, unknown> } {
   const p = params ?? {};
   const preset: ForgeMatterPreset = isForgeMatterPreset(p.preset) ? p.preset : 'morph-glass';
   const stage = STAGES[preset];
@@ -188,6 +211,7 @@ export function forgeMatterParams(params: Record<string, unknown> | null | undef
           pour: num(p.pour, 1, 0, 2),
           morphSpeed: num(p.morphSpeed, 1, 0, 3),
           impulse: num(p.impulse, 0, 0, 1),
+          ...liveMatterFields(live, num(p.pour, 1, 0, 2)),
         },
       ],
     },

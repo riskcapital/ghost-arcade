@@ -58,3 +58,15 @@ export function liveEmittersFor(layerId: string, now = performance.now()): LiveE
   if (now - got.at > LIVE_EMITTER_TIMEOUT_MS) { latest.delete(layerId); return null; }
   return got.set.emitters.length || got.set.wind ? got.set : null;
 }
+
+type SplatPointer = { x: number; y: number; active: boolean; down: boolean };
+/**
+ * A point-graph splat layer under the Touch Stage: the first finger (or the Pencil) is the
+ * pointer, and Attract, Repel or Vortex picks what it does to the cloud.
+ */
+export function liveSplatPointer(live: LiveEmitterSet | null, own: SplatPointer): { pointer: SplatPointer; pointerMode?: 'attract' | 'repel' | 'swirl' } {
+  const e = live?.emitters[0];
+  const mode = live?.tool === 'attract' ? 'attract' : live?.tool === 'repel' || live?.tool === 'sculpt' ? 'repel' : live?.tool === 'vortex' ? 'swirl' : null;
+  if (!e || !mode) return { pointer: own };
+  return { pointer: { x: (e.x + 1) / 2, y: (1 - e.y) / 2, active: true, down: true }, pointerMode: mode };
+}

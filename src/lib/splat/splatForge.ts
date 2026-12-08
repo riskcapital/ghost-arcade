@@ -12,6 +12,7 @@
  * The core reads the file itself, so Forge mode needs the file's own path
  * (`splatForgeLayerPath`); a blob-only file keeps the point graph.
  */
+import type { LiveEmitterSet } from '../control/liveEmitters';
 import type { SplatContent } from '../types';
 import type { SplatParamDescriptor } from './splatParamSchema';
 
@@ -121,7 +122,17 @@ const CAMERA_TARGET: [number, number, number] = [0, 1.62, 0];
  * rim, two coloured beams in the haze, the stage, and the scan as a `splat`
  * producer carrying the look and the beat.
  */
-export function splatForgeParams(content: SplatContent, path: string): Record<string, unknown> {
+/**
+ * The Touch Stage's handheld spotlight: dragging across the picture sweeps the key light round the
+ * subject (left to right is azimuth -180..180) and up and down (elevation 5..85).
+ */
+export function liveSpotlight(live: LiveEmitterSet | null | undefined): { azimuth: number; elevation: number } | null {
+  const e = live?.tool === 'spotlight' ? live.emitters[0] : undefined;
+  return e ? { azimuth: e.x * 180, elevation: 5 + ((e.y + 1) / 2) * 80 } : null;
+}
+
+export function splatForgeParams(content: SplatContent, path: string, live?: LiveEmitterSet | null): Record<string, unknown> {
+  const spot = liveSpotlight(live);
   const v = <K extends keyof SplatForgeFields>(key: K) => splatForgeValue(content, key);
 
   // Camera: the layer's own orbit around the subject. Distance 5 / FOV 60
@@ -138,8 +149,8 @@ export function splatForgeParams(content: SplatContent, path: string): Record<st
   const focalLength = 50 * Math.tan(deg(30)) / Math.tan(deg(fov / 2));
 
   // Key: on a sphere around the subject, azimuth 0 = from the camera side.
-  const az = deg(v('forgeKeyAzimuth'));
-  const el = deg(v('forgeKeyElevation'));
+  const az = deg(spot?.azimuth ?? v('forgeKeyAzimuth'));
+  const el = deg(spot?.elevation ?? v('forgeKeyElevation'));
   const keyDistance = 5.6;
   const key = [
     Math.sin(az) * Math.cos(el) * keyDistance,
