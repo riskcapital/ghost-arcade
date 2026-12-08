@@ -4,6 +4,9 @@
  * to a light-painting layer on the desktop, with pressure, and the hovering Pencil shows a crosshair
  * on the projection.
  */
+import { DesktopSender } from '../desktopSender';
+import { DesktopFeedPreview } from '../desktopFeed';
+import { DESK_BOUNCE_DEFAULT, readBounces, type DeskBounce } from './desktopBounce';
 import { createFluxLink } from '../fluxLink';
 import { readVjDeck, type VjDeck } from './desktopDeck';
 import { LiveInputSender } from './liveInputSender';
@@ -66,6 +69,13 @@ class DesktopLink {
   stage = $state(false);
   /** The Touch Stage's Pencil, fingers and tilt, about 60 times a second while it is open. */
   readonly live = new LiveInputSender((m) => this.send(m));
+  /** Light Bounce for each desktop light painting (from the layer that lights from it), by its id. */
+  bounces = $state.raw<Record<string, DeskBounce>>({});
+  private depthSender: DesktopSender | null = null;
+  private depthPreview: DesktopFeedPreview | null = null;
+  /** The iPad's LiDAR depth going to the desktop as relief: off, starting, or what the desktop said. */
+  depthStatus = $state('');
+  depthOn = $state(false);
   /** The desktop's live deck (its vj_clips_sync): crossfader, macros, snapshots. Null until it sends one. */
   vj = $state.raw<VjDeck | null>(null);
   /** Until when a control moved here keeps its value against the desktop's echo (no bounce while dragging). */
@@ -177,6 +187,7 @@ class DesktopLink {
     const p = msg.project!;
     const caps = (msg as { capabilities?: unknown }).capabilities;
     this.capabilities = Array.isArray(caps) ? caps.filter((c): c is string => typeof c === 'string').slice(0, 64) : [];
+    this.bounces = readBounces(p.layers!);
     this.kinds = Object.fromEntries(p.layers!.filter((l) => l && typeof l.id === 'string').map((l) => [l.id as string, deskInstrument(l)]));
     if (typeof p.width === 'number' && typeof p.height === 'number' && p.width > 0 && p.height > 0) this.size = { width: p.width, height: p.height };
     if (typeof p.selectedLayerId === 'string' || p.selectedLayerId === null) this.selected = p.selectedLayerId as string | null;
@@ -192,6 +203,49 @@ class DesktopLink {
       .filter((l) => l && l.type === 'lightpainting' && typeof l.id === 'string')
       .map((l) => ({ id: l.id as string, name: typeof l.name === 'string' && l.name ? l.name.slice(0, 60) : 'Light painting' }));
     if (!this.layers.some((l) => l.id === this.target)) this.setTarget(this.layers[0]?.id ?? null);
+  }
+
+  /** Draw on a desktop light painting from the Touch Stage (its own layer, not the stage lines' target). */
+  neonStart(layerId: string, brush: Record<string, unknown>) { this.send({ type: 'lightpainting_stroke_start', layerId, brush }); }
+  neonPoint(layerId: string, x: number, y: number, pressure: number, timestamp: number) {
+    this.send({ type: 'lightpainting_stroke_point', layerId, x: Math.max(0, Math.min(1, x)), y: Math.max(0, Math.min(1, y)), pressure, timestamp });
+  }
+  neonEnd(layerId: string) { this.send({ type: 'lightpainting_stroke_end', layerId }); }
+  /** Light Bounce for a light painting: on/off and how the light falls (`continuous`: a slider's drag, one undo step there). */
+  setBounce(layerId: string, bounce: Partial<DeskBounce> & { relief?: 'depth' | 'none' }, continuous = false) {
+    const { relief, ...look } = bounce;
+    const had = this.bounces[layerId];
+    if (had || look.enabled) this.bounces = { ...this.bounces, [layerId]: { ...(had ?? DESK_BOUNCE_DEFAULT), ...look } };
+    this.send({ type: 'lightpainting_bounce', layerId, bounce, continuous });
+    void relief;
+  }
+  /** Send the LiDAR depth picture to the desktop, where Light Bounce reads it as the wall's relief. */
+  async startDepth(layerId: string) {
+    this.stopDepth();
+    if (!this.ws) return;
+    this.depthOn = true;
+    this.depthStatus = 'Starting the LiDAR…';
+    const canvas = document.createElement('canvas');
+    const preview = new DesktopFeedPreview(canvas, 'depth', (e) => (this.depthStatus = e));
+    this.depthPreview = preview;
+    try {
+      await preview.start();
+      if (this.depthPreview !== preview || !this.ws) return;
+      const sender = new DesktopSender(this.ws, (text) => (this.depthStatus = text));
+      this.depthSender = sender;
+      await sender.start(canvas, 'depth');
+      this.setBounce(layerId, { relief: 'depth' });
+    } catch (e) {
+      if (this.depthPreview === preview) { this.depthStatus = (e as Error).message || 'The LiDAR could not start.'; this.stopDepth(false); }
+    }
+  }
+  stopDepth(clear = true) {
+    this.depthSender?.stop();
+    this.depthSender = null;
+    this.depthPreview?.destroy();
+    this.depthPreview = null;
+    this.depthOn = false;
+    if (clear) this.depthStatus = '';
   }
 
   private takeDeck(raw: unknown) {
@@ -458,6 +512,7 @@ class DesktopLink {
 
   close(forget = true) {
     clearTimeout(this.retry);
+    this.stopDepth();
     this.feed?.stop(false);
     this.feed = null;
     this.feedStatus = 'off';

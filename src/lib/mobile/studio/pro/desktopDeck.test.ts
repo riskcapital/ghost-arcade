@@ -17,3 +17,18 @@ describe('the desktop deck', () => {
     expect(readVjDeck(null)).toBeNull();
   });
 });
+
+import { readBounces } from './desktopBounce';
+describe('Light Bounce from the desktop sync', () => {
+  it('finds each light painting\'s bounce on the layer that lights from it', () => {
+    const got = readBounces([
+      { id: 'wall', type: 'media', lightBounce: { enabled: true, emitters: ['neon', 'gpu1'], intensity: 2, relief: 'layer', reliefLayerId: 'lidar' } },
+      { id: 'neon', type: 'lightpainting' },
+      { id: 'gpu1', type: 'gpu' },
+      { id: 'lidar', type: 'media', source: { src: 'live://phone-camera/depth' } },
+      { id: 'other', type: 'lightpainting' },
+    ]);
+    expect(Object.keys(got)).toEqual(['neon']);
+    expect(got.neon).toMatchObject({ enabled: true, intensity: 2, lightHeight: 40, depthRelief: true });
+  });
+});

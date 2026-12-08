@@ -5,14 +5,15 @@
  */
 import type { LiveTool } from './liveInputSender';
 
-export type DeskInstrument = 'smoke' | 'ink' | 'liquid' | 'splat' | 'world' | 'bus';
-export type StageTool = { id: LiveTool | 'ignite' | 'pour-fluid' | 'balls'; label: string };
+export type DeskInstrument = 'smoke' | 'ink' | 'liquid' | 'splat' | 'neon' | 'world' | 'bus';
+export type StageTool = { id: LiveTool | 'ignite' | 'pour-fluid' | 'balls' | 'neon' | 'glow'; label: string };
 
 export const INSTRUMENTS: Record<DeskInstrument, { label: string; hint: string; tools: StageTool[] }> = {
   smoke: { label: 'Smoke', hint: 'Each finger pours smoke; flick to shoot it. Press harder with the Pencil for a bigger plume.', tools: [{ id: 'smoke', label: 'Smoke' }] },
   ink: { label: 'Ink cloud', hint: 'Each finger pours ink where it touches.', tools: [{ id: 'ink', label: 'Ink' }] },
   liquid: { label: 'Liquid', hint: 'Pour: the spout follows the Pencil, pressure is the flow. Push parts the pool, Vortex spins it. Tilt the iPad to slosh it.', tools: [{ id: 'pour', label: 'Pour' }, { id: 'sculpt', label: 'Push' }, { id: 'vortex', label: 'Vortex' }] },
   splat: { label: 'Splat', hint: 'Drag over the cloud to pull, push or swirl it. Spotlight (Forge mode) sweeps the key light round the subject as you drag.', tools: [{ id: 'attract', label: 'Pull' }, { id: 'repel', label: 'Push' }, { id: 'vortex', label: 'Swirl' }, { id: 'spotlight', label: 'Spotlight' }] },
+  neon: { label: 'Neon', hint: 'Draw light on the desktop\'s light painting. Bounce casts it onto the wall as real light with soft shadows.', tools: [{ id: 'neon', label: 'Neon' }, { id: 'glow', label: 'Glow' }, { id: 'fire', label: 'Fire' }] },
   world: { label: '3D world', hint: 'Tap the picture to act on the world there.', tools: [{ id: 'pour-fluid', label: 'Pour' }, { id: 'ignite', label: 'Fire' }, { id: 'balls', label: 'Balls' }] },
   bus: { label: 'Signal pad', hint: 'The Pencil, your fingers and the iPad\'s tilt reach the desktop as Pencil and iPad signals. Route any slider there to them.', tools: [{ id: 'bus', label: 'Signals' }] },
 };
@@ -27,6 +28,7 @@ export function deskInstrument(raw: unknown): DeskInstrument {
   if (l.type === 'gpu' && shader === 'ink-cloud') return 'ink';
   if (l.type === 'gpu' && shader === 'forge-matter') return 'liquid';
   if (l.type === 'splat') return 'splat';
+  if (l.type === 'lightpainting') return 'neon';
   if (l.source?.effectSource?.interactiveScene) return 'world';
   return 'bus';
 }

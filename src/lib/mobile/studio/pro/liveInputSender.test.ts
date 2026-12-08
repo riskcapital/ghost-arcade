@@ -63,6 +63,7 @@ describe('Touch Stage pads', () => {
     expect(deskInstrument({ type: 'interactive', source: { effectSource: { interactiveScene: {} } } })).toBe('world');
     expect(deskInstrument({ type: 'gpu', gpuLayerContent: { shaderId: 'forge-matter' } })).toBe('liquid');
     expect(deskInstrument({ type: 'splat' })).toBe('splat');
+    expect(deskInstrument({ type: 'lightpainting' })).toBe('neon');
     expect(deskInstrument({ type: 'media' })).toBe('bus');
     expect(deskInstrument(null)).toBe('bus');
   });
