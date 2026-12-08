@@ -227,6 +227,8 @@
   const anchor = $derived(selAnchor && mask ? mask.shapes[selAnchor.shape]?.points[selAnchor.point] ?? null : null);
   const editMask = (f: (m: DesktopMask) => DesktopMask) => { if (layer) commit(withMask(layer, f(layer.mask ?? emptyMask()))); };
   function deleteAnchor() { if (selAnchor) { const a = selAnchor; selAnchor = null; editMask((m) => deletePoint(m, a.shape, a.point)); } }
+  /** Delete on a keyboard: the picked mask point. */
+  export function deleteSelected() { deleteAnchor(); }
   function deleteSelShape() { if (selAnchor) { const a = selAnchor; selAnchor = null; editMask((m) => deleteShape(m, a.shape)); } }
   let featherBefore: DesktopWarpLayer | null = null;
   function feather(v: number) {

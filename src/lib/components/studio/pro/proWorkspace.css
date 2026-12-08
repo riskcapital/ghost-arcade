@@ -442,6 +442,13 @@
 .pro-tempo .pro-seg > button { flex: 1; }
 .pro-tempo .meter { height: 4px; border-radius: 2px; background: var(--ga-slot); overflow: hidden; }
 .pro-tempo .meter i { display: block; height: 100%; background: var(--ga-tone-audio); }
+.pro-tempo .music-bpm { color: var(--ga-tone-audio); }
+.pro-tempo .tracks { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; max-height: 180px; overflow-y: auto; }
+.pro-tempo .tracks li { display: flex; align-items: center; gap: 4px; }
+.pro-tempo .tracks .track { flex: 1; min-width: 0; display: flex; justify-content: space-between; gap: 8px; text-align: left; }
+.pro-tempo .tracks .track span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pro-tempo .tracks .track small { color: var(--ga-ink-2); font-family: var(--ga-font-mono); }
+.pro-tempo .tracks li.current .track span { color: var(--ga-tone-audio); }
 
 /* ── Menus and sheets ────────────────────────────────────────────────────────────────────────── */
 .pro-menu {

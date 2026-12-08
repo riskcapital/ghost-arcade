@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PRO_SHORTCUTS, nudgeStep, proCommand, type ProKeyPress } from './proKeyboard';
+import { PRO_SHORTCUTS, keyOwner, nudgeStep, proCommand, type ProKeyPress } from './proKeyboard';
 
 const press = (key: string, extra: Partial<ProKeyPress> = {}): ProKeyPress => ({ key, target: 'other', ...extra });
 
@@ -86,5 +86,26 @@ describe('pro keyboard', () => {
   it('every line of the shortcut sheet does something', () => {
     for (const group of PRO_SHORTCUTS)
       for (const line of group.lines) expect(proCommand({ ...line.press, target: 'other' }, line.view), line.keys).not.toBeNull();
+  });
+});
+
+describe('pro keyboard: what is open owns its keys', () => {
+  const b = proCommand({ key: 'b', target: 'other' }, 'map')!;
+  const undo = proCommand({ key: 'z', metaKey: true, target: 'other' }, 'map')!;
+  const del = proCommand({ key: 'Backspace', target: 'other' }, 'map')!;
+  it('Paint and the show sheet keep every key (B is Brushes there, not Blackout)', () => {
+    for (const c of [b, undo, del]) {
+      expect(keyOwner({ paint: true }, c)).toBe('pass');
+      expect(keyOwner({ opening: true }, c)).toBe('pass');
+    }
+  });
+  it('editing the desktop sends undo and delete there, never to the iPad surfaces behind it', () => {
+    expect(keyOwner({ deskMap: true }, undo)).toBe('desk');
+    expect(keyOwner({ deskMap: true }, del)).toBe('desk');
+    expect(keyOwner({ deskMap: true }, proCommand({ key: 'ArrowLeft', target: 'other' }, 'map')!)).toBe('desk');
+    expect(keyOwner({ deskMap: true }, b)).toBe('workspace');
+  });
+  it('nothing open: the workspace runs it', () => {
+    expect(keyOwner({}, del)).toBe('workspace');
   });
 });

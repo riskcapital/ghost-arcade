@@ -138,3 +138,23 @@ export const PRO_SHORTCUTS: { group: string; lines: ShortcutLine[] }[] = [
     ],
   },
 ];
+
+/** What is open over (or in place of) the iPad's own map when a key is pressed. */
+export type ProKeyLayer = {
+  /** The Paint studio, full screen: it handles its own keys (⌘Z, B, [ ], Delete…). */
+  paint?: boolean;
+  /** The show-opening sheet: it handles its own keys. */
+  opening?: boolean;
+  /** Editing the desktop's mapping: edits go to the desktop, never to the iPad surfaces behind it. */
+  deskMap?: boolean;
+};
+
+/**
+ * Who a workspace command belongs to: `pass` leaves the key alone for whatever is open over the
+ * workspace, `desk` sends it to the desktop editor, `workspace` runs it here.
+ */
+export function keyOwner(layer: ProKeyLayer, command: ProCommand): 'pass' | 'desk' | 'workspace' {
+  if (layer.paint || layer.opening) return 'pass';
+  if (layer.deskMap && ['undo', 'redo', 'delete', 'duplicate', 'nudge', 'cycle'].includes(command.kind)) return 'desk';
+  return 'workspace';
+}

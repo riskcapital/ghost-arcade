@@ -5,7 +5,6 @@
    * clip in Play and a surface's own clip in Map.
    */
   import Icon from '../StudioIcon.svelte';
-  import InfoTip from '../ui/InfoTip.svelte';
   import type { ISFInput } from '../../../isf/parser';
   import { groupParams, paramLabel } from '../../../mobile/studio/paramGroups';
 
@@ -66,7 +65,6 @@
 {/snippet}
 
 <div class="pro-params">
-  <div class="pp-row"><span>Audio per parameter</span><select disabled aria-disabled="true" aria-label="Audio per parameter, coming in a later update"><option>Off</option></select><InfoTip label="About audio per parameter" text="Coming in a later update: choose a sound (bass, mids, highs, beat) or a slow sweep for any single parameter, as on the desktop. Today Audio response moves the whole visual with the music." /></div>
   {#if loading}<p class="pp-empty">Getting the visual ready…</p>
   {:else if !shown.length}<p class="pp-empty">This visual has no parameters.</p>{/if}
   {#if grouped.pinned.length}

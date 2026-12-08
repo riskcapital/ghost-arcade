@@ -53,7 +53,7 @@
   import { MOBILE_EFFECTS } from '../../../mobile/standaloneEffects';
   import { noDisplayConnected } from '../../../mobile/studio/outputSetup';
   import { proRegions } from '../../../mobile/studio/pro/proLayout';
-  import { proCommand, type ProKeyTarget, type ProView } from '../../../mobile/studio/pro/proKeyboard';
+  import { keyOwner, proCommand, type ProKeyTarget, type ProView } from '../../../mobile/studio/pro/proKeyboard';
   import { layerMenu, surfaceMenu, type MenuItem } from '../../../mobile/studio/pro/proMenus';
   import { cycleIndex, duplicateAt, maxSurfaces, moveAt, nudgePixels, removeAt } from '../../../mobile/studio/pro/proSurfaces';
   import type { LibraryTab } from '../../../mobile/studio/pro/proLibrary';
@@ -66,6 +66,8 @@
     preview = $bindable(),
     mappingCanvas = $bindable(),
     stageLayer = $bindable(null),
+    view = $bindable('map'),
+    tourRequest = 0,
   }: {
     s: ProState;
     a: ProActions;
@@ -73,9 +75,12 @@
     preview?: HTMLDivElement;
     mappingCanvas?: MappingCanvas;
     stageLayer?: HTMLDivElement | null;
+    /** The workspace shown; the studio sets it too (Output's "Go to Map"). */
+    view?: ProView;
+    /** Bumped by Settings' Replay the tour. */
+    tourRequest?: number;
   } = $props();
 
-  let view = $state<ProView>('map');
   let width = $state(typeof window === 'undefined' ? 1194 : window.innerWidth);
   let height = $state(typeof window === 'undefined' ? 834 : window.innerHeight);
   const r = $derived(proRegions(width, height));
@@ -99,6 +104,7 @@
   let paintLines = $state(false);
   let linkOpen = $state(false);
   let deskMap = $state(false);
+  let deskMapper: ProDesktopMap | undefined = $state();
   /** Play's Draw: draw over the program into the painting the selected deck row plays. */
   let liveDraw = $state(false);
   let liveTools = $state(newLiveTools());
@@ -314,6 +320,8 @@
     return 'other';
   }
   function keydown(e: KeyboardEvent) {
+    // Paint and the show sheet sit over the workspace and handle their own keys.
+    if (paintOpen || ss.opening) return;
     if (e.key === 'Meta') {
       clearTimeout(commandHold);
       if (!e.repeat) commandHold = setTimeout(() => { if (!shortcutsOpen) { shortcutsOpen = true; heldOpen = true; } }, 700);
@@ -326,6 +334,16 @@
     if (document.querySelector('dialog[open]') && e.key !== 'Escape') return;
     const command = proCommand({ key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, repeat: e.repeat, target: keyTarget(target) }, view);
     if (!command) return;
+    const owner = keyOwner({ paint: paintOpen, opening: !!ss.opening, deskMap }, command);
+    if (owner === 'pass') return;
+    if (owner === 'desk') {
+      // The desktop editor is in front: its undo and delete, never the iPad surfaces behind it.
+      e.preventDefault();
+      e.stopPropagation();
+      if (command.kind === 'undo') desktopLink.undo();
+      else if (command.kind === 'delete') deskMapper?.deleteSelected();
+      return;
+    }
     // Locked during a show: only GO, Hold and Blackout (and Escape) reach the show.
     if (ss.locked && view === 'show' && !['go', 'hold', 'blackout', 'escape'].includes(command.kind)) { e.preventDefault(); return; }
     if (command.kind === 'escape') {
@@ -490,7 +508,7 @@
       <RecordControl source={a.programCanvas} hidden={view !== 'play' || s.visualsDown} onsuccess={a.onRecorded} audioSource={s.audioSource} />
     </div>
     {#if s.capNotice && view === 'map'}<p class="ga-note cap" role="status">{s.capNotice}</p>{/if}
-    {#if deskMap}<ProDesktopMap chips={portrait} onclose={() => (deskMap = false)} />{/if}
+    {#if deskMap}<ProDesktopMap bind:this={deskMapper} chips={portrait} onclose={() => (deskMap = false)} />{/if}
   </section>
 
   <!-- Under the program: the library strip (Map), the clip grid (Play); the library grid (Library). -->

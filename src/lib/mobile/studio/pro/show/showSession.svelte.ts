@@ -221,14 +221,14 @@ export class ShowSession {
   private stop() { if (this.raf) cancelAnimationFrame(this.raf); this.raf = 0; }
 
   go() { const r = this.runner; if (!r) return; this.handle(r.go(performance.now() / 1000)); this.render(performance.now() / 1000); this.kick(); }
-  back() { const r = this.runner; if (!r || this.locked) return; this.handle(r.back(performance.now() / 1000)); this.render(performance.now() / 1000); this.kick(); }
+  back() { const r = this.runner; if (!r) return; this.handle(r.back(performance.now() / 1000)); this.render(performance.now() / 1000); this.kick(); }
   playPause() {
     const r = this.runner;
     if (!r || this.locked) return;
     if (r.playing) r.pause(); else this.handle(r.play(performance.now() / 1000));
     this.kick();
   }
-  stopShow() { const r = this.runner; if (!r) return; r.stop(); this.render(performance.now() / 1000); this.beat++; }
+  stopShow() { const r = this.runner; if (!r || this.locked) return; r.stop(); this.render(performance.now() / 1000); this.beat++; }
   seek(t: number) { const r = this.runner; if (!r || this.locked) return; r.seek(t); this.render(performance.now() / 1000); this.beat++; }
   recall(preset: string) { const r = this.runner; if (!r || this.locked) return; r.recall(preset); this.render(performance.now() / 1000); this.beat++; }
   fireCue(index: number) { const r = this.runner; if (!r || this.locked) return; this.handle(r.fireCue(index, performance.now() / 1000)); this.render(performance.now() / 1000); this.kick(); }

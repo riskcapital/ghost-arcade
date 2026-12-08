@@ -9,7 +9,7 @@ import type { Clip, Layer, Show, Surface } from '../../../mobile/studio/model';
 import type { SurfacePattern } from '../../../mobile/studio/compositor';
 import type { SurfaceChoice, SurfaceClipPlan } from '../../../mobile/studio/surfaceClips';
 import type { OutputStatus } from '../../../mobile/studio/externalOutput';
-import type { AudioSourceKind } from '../../../mobile/nativeAudio';
+import type { AudioSourceKind, NativeAudioStatus, PlayerAction } from '../../../mobile/nativeAudio';
 import type { MobileShader } from '../../../mobile/standaloneShaderList';
 import type { NewSurfaceKind } from '../../../mobile/studio/mapping/surfaceKinds';
 import type { PathPoint } from '../../../mobile/studio/mapping/pathGeometry';
@@ -60,6 +60,10 @@ export type ProState = {
   audioSources: { id: AudioSourceKind; label: string }[];
   micBusy: boolean;
   audioLevel: number;
+  /** The tempo heard in the music (0 when none yet). */
+  audioBpm: number;
+  /** The audio player's tracks and transport, when the source is Player. */
+  audioPlayer: NativeAudioStatus | null;
   beat: number;
   surfacePlan: SurfaceClipPlan;
   capNotice: string;
@@ -183,6 +187,11 @@ export type ProActions = {
   tap: () => void;
   toggleQuantize: () => void;
   chooseAudio: (source: AudioSourceKind) => void;
+  /** The tempo popover opened or closed: keeps the meter, player and music tempo fresh while open. */
+  watchTempo: (open: boolean) => void;
+  playerCommand: (action: PlayerAction, options?: { id?: string; position?: number; loop?: boolean }) => void;
+  addAudioTracks: () => void;
+  removeAudioTrack: (id: string) => void;
   scramble: () => void;
   setFluxPerform: (on: boolean) => void;
   setFlux: (value: FluxState) => void;

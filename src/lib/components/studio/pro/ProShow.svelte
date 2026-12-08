@@ -137,7 +137,7 @@
     </button>
     <div class="show-run-grid">
       <button disabled={!show || cueIndex <= 0} onclick={() => ss.back()}><Icon name="left" size={18} /><span>Back</span></button>
-      <button disabled={!show} onclick={() => ss.stopShow()}><Icon name="close" size={18} /><span>Stop</span></button>
+      <button disabled={!show || ss.locked} onclick={() => ss.stopShow()}><Icon name="close" size={18} /><span>Stop</span></button>
     </div>
   </Section>
   <Section class="pro-box show-now" title="Now and next" icon="output" tone="output">

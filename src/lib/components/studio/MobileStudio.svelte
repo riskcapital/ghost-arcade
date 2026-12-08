@@ -1143,7 +1143,9 @@
     refresh();
     audioWatch = setInterval(refresh, 250);
   }
-  $: watchAudio(tempoOpen);
+  /** The pro workspace's tempo popover is open (it keeps the meter, player and music tempo fresh too). */
+  let proTempoOpen = false;
+  $: watchAudio(tempoOpen || proTempoOpen);
   onDestroy(() => clearInterval(audioWatch));
   /** The audio input button beside Hold: its icon says which source listens, its bars that sound arrives. */
   const audioIcons: Record<AudioSourceKind, string> = { off: 'mic-off', mic: 'mic', player: 'note', phone: 'phone' };
@@ -1155,7 +1157,8 @@
     if (!on) { audioLevel = 0; return; }
     levelWatch = setInterval(() => { audioLevel = engine ? Math.min(1, engine.audioMeter.level / 0.6) : 0; }, 100);
   }
-  $: watchLevel(mic && tab === 'perform' && !clean);
+  // The pro workspace shows the level on its tempo chip in every view, not only Play.
+  $: watchLevel(mic && (tab === 'perform' || proActive) && !clean);
   onDestroy(() => clearInterval(levelWatch));
   function setFrozen() {
     frozen = !frozen;
@@ -1468,6 +1471,10 @@
   // The workspace arranges the screen; this component keeps the set, the engine, undo and saving,
   // so every edit made there goes through the same functions as on the phone layout.
   let proShown: boolean | null = null;
+  /** The pro workspace's view (Map, Play, Show, Library): bound, so the studio can move it too. */
+  let proView: 'map' | 'play' | 'library' | 'show' = 'map';
+  /** Bumped by Settings' Replay the tour: the pro workspace starts its guided tour. */
+  let tourRequest = 0;
   // Moving between the pro workspace and the narrow-window layouts swaps the picture's canvas.
   $: if (proShown === null) proShown = proActive;
   else if (proActive !== proShown) { proShown = proActive; if (engine) void tick().then(() => restartVisuals(true, true)); }
@@ -1478,7 +1485,7 @@
     show: proShow, selectedSurface, selectedPoint, mapSelection, mapMulti, mapSolo, mapPatterns, mapIdentify,
     mapMask, mapMaskPoint, mapMaskTool, mapTapped, mapDraw, mappingGrid, mappingSnap, testGrid, mapBasis,
     dropSurface, selectedLayer, pending, loading, canUndo, canRedo, outputStatus, fps, detail, blackout, frozen,
-    audioSource, audioSources, micBusy, audioLevel, beat, surfacePlan, capNotice, tier, chip, libraryShaders, stageShown,
+    audioSource, audioSources, micBusy, audioLevel, audioBpm: audioMeter.bpm, audioPlayer: audioState, beat, surfacePlan, capNotice, tier, chip, libraryShaders, stageShown,
     visualsDown, visualsRestarting, canvasGeneration, error, notice, noticeLabel: noticeAction?.label ?? '',
     fluxPerform, flux, pickerOpen, pickerTarget: editSlot ? `${rowName(editSlot.row)} · slot ${editSlot.column + 1}` : `${rowName(selectedLayer)} · next free slot`,
     depth: hasNativeLive() && lidar === true,
@@ -1638,6 +1645,10 @@
     tap,
     toggleQuantize: () => { show.quantize = !show.quantize; if (!show.quantize) cancelQueued(); persist(); },
     chooseAudio: (source) => void chooseAudio(source),
+    watchTempo: (open) => { proTempoOpen = open; },
+    playerCommand: (action, options) => void playerCommand(action, options),
+    addAudioTracks: () => void addAudioTracks(),
+    removeAudioTrack: (id) => void audioCommand(() => removeAudioTrack(id), 'Could not remove that track.'),
     scramble,
     setFluxPerform: (on) => { fluxPerform = on; if (!on && flux.active) { flux = { ...flux, active: false, latch: false }; if (engine) engine.flux = flux; } },
     setFlux: (value) => { flux = value; if (engine) engine.flux = value; },
@@ -1934,7 +1945,7 @@
 <input class="file-input" type="file" accept="image/*" multiple aria-label="Import photos" bind:this={photoInput} onchange={importMedia} />
 <input class="file-input" type="file" accept="video/*,image/*" multiple aria-label="Import media" bind:this={mediaInput} onchange={importMedia} />
 <input class="file-input" type="file" accept=".ghostset,application/json,application/octet-stream" aria-label="Open a set file" bind:this={setInput} onchange={importSet} />
-{#if proActive && proState}<svelte:component this={proWorkspace} s={proState} a={proActions} bind:output bind:preview bind:mappingCanvas bind:stageLayer />{:else}
+{#if proActive && proState}<svelte:component this={proWorkspace} s={proState} a={proActions} bind:output bind:preview bind:mappingCanvas bind:stageLayer bind:view={proView} {tourRequest} />{:else}
 <div class="studio" data-layout={layoutInfo.layout} data-inspector={layoutInfo.inspector} class:compact-preview={compactPreview && tab!=='map' && tab!=='flux'} class:flux-tab={tab==='flux'} class:flux-perform={tab==='perform'&&fluxPerform} class:tempo-open={tempoOpen} class:docked-inspector={dockedInspector} class:tablet use:touchSliders={show} use:secondFingerTaps class:clip-editing={clipControlsOpen} class:performance={tab === 'perform'} class:mixing={mixerOpen} class:clean class:mapping={tab === 'map'}>
   <header class="app-header">
     {#if onhome}<button class="brand home" onclick={onhome} aria-label="Home" title="Back to the welcome screen">
@@ -2415,7 +2426,7 @@
     {/each}
   </nav></MobileInteractiveWorkspace>{/if}
 {#if templatesOpen}<TemplateGallery onapply={applyTemplateById} onlayout={chooseLayout} onclose={() => (templatesOpen = false)} />{/if}
-{#if outputSettings}<OutputPanel source={interactiveLive?'interactive':'mix'} status={outputStatus} preferences={outputPreferences} quality={show.quality} wizard={outputSetup} {blackout} master={show.master} ontestpattern={setupTestPattern} onblackout={()=>{if(blackout)setBlackout();}} onmaster={()=>{checkpoint();show.master=1;persist();}} onpresent={()=>presenting=true} onmap={()=>{if(interactiveOpen)interactiveOpen=false;navTo('map');}} onpreferences={value=>{outputPreferences=value;externalOutput?.configure(value);}} onquality={quality=>{show.quality=quality;persist();}} onwireless={()=>externalOutput?.chooseWireless()} onclose={()=>{outputSettings=false;outputSetup=false;setupTestPattern(false);}} onretry={()=>externalOutput?.retry()} onpreview={()=>{outputSettings=false;if(interactiveLive){interactiveOpen=true;interactiveWorkspace?.previewOutput();}else clean=true;}}/>{/if}
+{#if outputSettings}<OutputPanel source={interactiveLive?'interactive':'mix'} status={outputStatus} preferences={outputPreferences} quality={show.quality} wizard={outputSetup} {blackout} master={show.master} ontestpattern={setupTestPattern} onblackout={()=>{if(blackout)setBlackout();}} onmaster={()=>{checkpoint();show.master=1;persist();}} onpresent={()=>presenting=true} onmap={()=>{if(interactiveOpen)interactiveOpen=false;if(proActive)proView='map';navTo('map');}} onpreferences={value=>{outputPreferences=value;externalOutput?.configure(value);}} onquality={quality=>{show.quality=quality;persist();}} onwireless={()=>externalOutput?.chooseWireless()} onclose={()=>{outputSettings=false;outputSetup=false;setupTestPattern(false);}} onretry={()=>externalOutput?.retry()} onpreview={()=>{outputSettings=false;if(interactiveLive){interactiveOpen=true;interactiveWorkspace?.previewOutput();}else clean=true;}}/>{/if}
 {#if presenting}<PresentMode status={outputStatus} {blackout} onblackout={setBlackout} onexit={()=>presenting=false} />{/if}
 {#if settings}<div class="modal-backdrop" role="presentation">
     <div
@@ -2490,7 +2501,7 @@
       </Section>{/if}
       <Section plain title="Touch and feel" icon="sliders" tone="neutral">
       <div class="feel-card" role="group" aria-label="Touch and feel">
-        <label class="switch-row"><span><strong>Haptics</strong><small>A light tap when you launch, stop, black out or switch tabs. iPhone only.</small></span><input type="checkbox" role="switch" data-pref-haptics checked={prefs.haptics} onchange={(e)=>{setPrefs({haptics:e.currentTarget.checked});feel(prefs,'switch');}} /></label>
+        {#if EDITION!=='ipad-pro'}<label class="switch-row"><span><strong>Haptics</strong><small>A light tap when you launch, stop, black out or switch tabs. iPhone only.</small></span><input type="checkbox" role="switch" data-pref-haptics checked={prefs.haptics} onchange={(e)=>{setPrefs({haptics:e.currentTarget.checked});feel(prefs,'switch');}} /></label>{/if}
         <label class="switch-row"><span><strong>Launch on touch-down</strong><small>Clips start the moment your finger lands, not when it lifts. A swipe that starts on a clip launches it too.</small></span><input type="checkbox" role="switch" data-pref-touchdown checked={prefs.launchOnTouchDown} onchange={(e)=>setPrefs({launchOnTouchDown:e.currentTarget.checked})} /></label>
       </div>
       </Section>
@@ -2502,6 +2513,13 @@
           <div class="segmented" role="group" aria-label="Interface size" data-pref-scale>{#each INTERFACE_SCALES as k}<button class:active={(prefs.interfaceScale??1)===k} aria-pressed={(prefs.interfaceScale??1)===k} onclick={()=>setLayoutPrefs({interfaceScale:k})}>{Math.round(k*100)}%</button>{/each}</div></div>
         <div class="pref-row"><span><strong>Status bar</strong><small>Hide the clock and battery for a clean screen on a stand.</small></span>
           <div class="segmented" role="group" aria-label="Status bar" data-pref-statusbar>{#each [{hidden:false,name:'Show'},{hidden:true,name:'Hide'}] as o}<button class:active={!!prefs.statusBarHidden===o.hidden} aria-pressed={!!prefs.statusBarHidden===o.hidden} onclick={()=>setLayoutPrefs({statusBarHidden:o.hidden})}>{o.name}</button>{/each}</div></div>
+      </div>
+      </Section>
+      <Section plain title="Help and privacy" icon="info" tone="neutral">
+      <div class="feel-card" role="group" aria-label="Help and privacy">
+        <div class="pref-row"><span><strong>Guided tour</strong><small>A minute through Map, Play, Paint, Show, the projector and Desktop Link.</small></span><button data-replay-tour onclick={()=>{settings=false;tourRequest++;}}>Replay the tour</button></div>
+        <div class="pref-row"><span><strong>Privacy</strong><small>Visuals, camera, depth and microphone are processed on this iPad. No account, advertising or third-party analytics.</small></span><a class="pref-link" href="https://ghostarcade.live/privacy" target="_blank" rel="noopener noreferrer">Privacy policy</a></div>
+        <div class="pref-row"><span><strong>Support</strong><small>Questions, bugs or ideas.</small></span><a class="pref-link" href="mailto:hello@ghostarcade.live">Contact support</a></div>
       </div>
       </Section>{/if}
       <Section plain title="Storage on this device" icon="save" tone="neutral">
@@ -3578,6 +3596,7 @@
   .pref-row > span { display: grid; gap: 2px; flex: 1 1 220px; }
   .pref-row .segmented { flex: 0 0 auto; }
   .pref-row .segmented button { min-height: 44px; min-width: 64px; }
+  .pref-row > button, .pref-link { min-height: 44px; display: inline-flex; align-items: center; padding: 0 14px; border-radius: 6px; border: 1px solid var(--ga-line-2); background: var(--ga-slot); color: var(--ga-ink-0); font-size: 13px; text-decoration: none; }
   .switch-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 44px; padding: 6px 0; cursor: pointer; }
   .switch-row > span { display: grid; gap: 2px; min-width: 0; }
   .switch-row strong { font-size: 13px; font-weight: 600; color: var(--ga-ink-0); }

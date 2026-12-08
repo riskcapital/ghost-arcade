@@ -81,7 +81,6 @@
       </header>
       <div class="fx-mix">
         <label class="pp-row slider"><span>Opacity</span><input type="range" min="0" max="1" step=".01" data-default="1" aria-label={`${label} opacity`} value={opacity} disabled={!effect.enabled} style:--range-fill={opacity} onpointerdown={a.checkpoint} oninput={(e) => set(i, (x) => ({ ...x, opacity: Number(e.currentTarget.value) }))} /><output>{Math.round(opacity * 100)}%</output></label>
-        <label class="pp-row"><span>Blend</span><select disabled aria-disabled="true" aria-label={`${label} blend, coming in a later update`}><option>Normal</option></select></label>
       </div>
       {#each controls(effect.type) as p (p.param)}
         {@const v = Number(effect.params[p.param] ?? p.default)}

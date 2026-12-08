@@ -107,7 +107,6 @@
     <label class="pp-row slider"><span>Amount</span><input type="range" min="0" max="1" step=".01" data-default="1" value={look.amount} style:--range-fill={look.amount} onpointerdown={onstart} oninput={(e) => slide({ amount: Number(e.currentTarget.value) })} /><output>{Math.round(look.amount * 100)}%</output></label>
     <label class="pp-row slider"><span>Speed</span><input type="range" min="0" max="3" step=".01" data-default="1" value={look.speed} style:--range-fill={look.speed / 3} onpointerdown={onstart} oninput={(e) => slide({ speed: Number(e.currentTarget.value) })} /><output>{look.speed.toFixed(2)}×</output></label>
     <label class="pp-row slider"><span>Width</span><input type="range" min=".25" max="4" step=".05" data-default="1" value={look.width} style:--range-fill={(look.width - 0.25) / 3.75} onpointerdown={onstart} oninput={(e) => slide({ width: Number(e.currentTarget.value) })} /><output>{look.width.toFixed(2)}×</output></label>
-    <div class="pp-row"><span>Corners</span><select disabled aria-disabled="true" aria-label="Rounded corners, coming in a later update"><option>Sharp</option></select><InfoTip label="About rounded corners" text="Rounded corners for the outline are coming in a later update." /></div>
     <div class="look-actions"><button onclick={onapplyall}><Icon name="copy" size={15} />Same on every surface</button><button onclick={() => { onstart(); onchange(undefined); }}><Icon name="trash" size={15} />Remove</button></div>
   {/if}
 </section>
