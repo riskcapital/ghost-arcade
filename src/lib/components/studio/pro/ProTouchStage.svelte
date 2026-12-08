@@ -109,7 +109,7 @@
         {/each}
       </div>
     {/if}
-    <button class:active={tilt} aria-pressed={tilt} onclick={toggleTilt} title={kind === 'smoke' || kind === 'ink' ? 'Tilt the iPad to steer the wind' : 'Send the iPad\'s tilt to the desktop'}>Tilt</button>
+    <button class:active={tilt} aria-pressed={tilt} onclick={toggleTilt} title={kind === 'smoke' || kind === 'ink' ? 'Tilt the iPad to steer the wind' : kind === 'liquid' ? 'Tilt the iPad to slosh the liquid' : 'Send the iPad\'s tilt to the desktop'}>Tilt</button>
     {#if tilt}<button onclick={recenter} title="The way you hold the iPad now counts as level">Level</button>{/if}
     <button class:active={paused} aria-pressed={paused} onclick={togglePause}>{paused ? 'Resume' : 'Pause'}</button>
     {#if tiltNote}<span class="note">{tiltNote}</span>{/if}
