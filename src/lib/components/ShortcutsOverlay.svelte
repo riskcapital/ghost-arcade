@@ -59,6 +59,7 @@
           <h3>Control &amp; view</h3>
           <div class="shortcut-row"><kbd>{mod}</kbd>+<kbd>M</kbd><span>Toggle MIDI Learn</span></div>
           <div class="shortcut-row"><kbd>{mod}</kbd>+<kbd>,</kbd><span>Settings</span></div>
+          <div class="shortcut-row"><kbd>{mod}</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd><span>Cursor on output on / off</span></div>
           <div class="shortcut-row"><kbd>Space</kbd><span>Hold + drag to pan (show tray closed)</span></div>
           <div class="shortcut-row"><kbd>Esc</kbd><span>Exit drawing, MIDI / keyboard edit, or help</span></div>
           <div class="shortcut-row"><kbd>?</kbd><span>Toggle this help</span></div>

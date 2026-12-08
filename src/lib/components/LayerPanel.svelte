@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { duplicateLayerOwnLines } from '../utils/layerCopy';
   import Scene3DProperties from './scene3d/Scene3DProperties.svelte';
   import MusicMotionMark from './MusicMotionMark.svelte';
   import LayerDomePlacement from './LayerDomePlacement.svelte';
@@ -1984,7 +1985,7 @@
         {/each}
       {/if}
       <div class="ctx-divider"></div>
-      <button class="ctx-item" onclick={() => { project.duplicateLayer(ctxId); closeContextMenu(); }}>Duplicate</button>
+      <button class="ctx-item" onclick={() => { duplicateLayerOwnLines(ctxId); closeContextMenu(); }}>Duplicate</button>
       <button class="ctx-item ctx-danger" onclick={async () => {
         // Anchor the popover at the original right-click coords (ctxMenu.x/y)
         // so it appears right where the user is — close the menu first so it

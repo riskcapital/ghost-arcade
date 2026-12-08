@@ -81,6 +81,13 @@
   {#if clip.kind === 'gradient' || clip.kind === 'effect'}
     <label class="insp-field"><span>Second</span><input type="color" value={clip.color2} onchange={(e) => patch({ color2: (e.currentTarget as HTMLInputElement).value })} data-led-color2 /></label>
   {/if}
+  {#if clip.kind === 'effect' || clip.kind === 'chase'}
+    <label class="insp-field" title="What the LEDs the pattern leaves off show instead of going dark">
+      <span>Fallback</span>
+      <input type="checkbox" checked={!!clip.fallback} onchange={(e) => patch({ fallback: (e.currentTarget as HTMLInputElement).checked ? '#5b1fa8' : undefined })} data-led-fallback-on />
+      {#if clip.fallback}<input type="color" value={clip.fallback} onchange={(e) => patch({ fallback: (e.currentTarget as HTMLInputElement).value })} data-led-fallback />{/if}
+    </label>
+  {/if}
   {#if clip.kind !== 'follow' && clip.kind !== 'colour'}
     <label class="insp-field" title={clip.kind === 'effect' ? 'The pattern\'s speed' : 'Cycles a second (0 = still)'}>
       <span>Speed</span>

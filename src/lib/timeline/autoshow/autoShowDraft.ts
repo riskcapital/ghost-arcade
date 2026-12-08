@@ -19,6 +19,9 @@
  *   Looks row      a stroke look per section (worn over the content)
  *   Screen FX      one per section by style, a riser into each drop
  *   Effects row    hard and driving drops: an invert hit on the downbeats
+ *   LED rows       a block per section in the show's colors (autoShowLights.ts)
+ *   Lines layers   their Light Up, border and bloom held a section at a time
+ *                  (autoShowLights.ts); they are not pieces for the content
  *
  * Recipes per section (by type, scaled by style):
  *   intro      one calm picture across the stage, pieces revealed by a
@@ -48,6 +51,7 @@ import { groupCount, groupOrders, pieceGroups, GROUP_ORDER_IDS, type PieceGroups
 import { paletteFor, pickCast, pickMember, sectionTier, STYLE_MOODS, type AutoShowContent, type AutoShowMood, type AutoShowPalette, type AutoShowTier, type CastMember } from './catalog';
 import { AUTO_SHOW_SCREEN_FX, autoShowLookPalette } from './catalogData';
 import { SHOW_STYLE_NAMES, type ShowStyle } from './songStyle';
+import { draftLedLights, draftLinesLayerLines } from './autoShowLights';
 
 export const AUTO_ROW_NAMES = { stage: '✦ Stage', a: '✦ Set A', b: '✦ Set B', hero: '✦ Hero' } as const;
 export type AutoRowKey = keyof typeof AUTO_ROW_NAMES;
@@ -95,6 +99,8 @@ export interface AutoShowStage extends ScoreStage {
   layers: readonly Layer[];
   /** Output width / height. */
   aspect: number;
+  /** Lines layers, driven by lines on their own keys; `own`: their values now (by key). */
+  linesLayers?: ReadonlyArray<{ id: string; name: string; own?: Readonly<Record<string, number>> }>;
 }
 
 export interface AutoShowExisting extends ScoreExisting {
@@ -186,12 +192,13 @@ export function draftAutoShow(input: AutoShowInput): AutoShowDraft {
 
   // ── Score's part: sections, lines, LEDs (its looks and Screen FX are replaced below) ──
   const base = draftScore(structure, tempo, stage, { ...existing, stageClips: existing.stageClips }, seed, ids);
-  const adds = base.adds.filter((a) => !/look blocks|Where motions|Screen FX blocks/.test(a));
+  const adds = base.adds.filter((a) => !/look blocks|Where motions|Screen FX blocks|^Follow the stage on/.test(a));
   const skips = base.skips.filter((s) => !/^Screen FX row/.test(s));
 
   // ── Groups (free pieces only) ──────────────────────────────────────────
   const busy = busyPieces(existing.layerTracks, songStart, songEnd);
-  const free = stage.layers.filter((l) => !busy.has(l.id));
+  // Lines layers are drawn lines, not surfaces: they get their own lines below.
+  const free = stage.layers.filter((l) => !busy.has(l.id) && l.type !== 'lines');
   const groups = pieceGroups(free, stage.aspect);
   if (busy.size) skips.push(`${busy.size} ${busy.size === 1 ? 'piece has' : 'pieces have'} blocks of their own under the song: the show leaves ${busy.size === 1 ? 'it' : 'them'} alone.`);
   const orders = groupOrders(groups);
@@ -503,17 +510,27 @@ export function draftAutoShow(input: AutoShowInput): AutoShowDraft {
     if (hits) adds.push(`${hits} invert ${hits === 1 ? 'hit' : 'hits'} on the drops' downbeats (Effects row)`);
   }
 
+  // ── LEDs and Lines layers, section by section ─────────────────────────
+  const lightSections = plan.filter((p) => p.end - p.start >= 0.1).map((p) => ({ start: p.start, end: p.end, kind: p.kind, tier: sectionTier(p.kind, p.energy, style) }));
+  const ledRows = base.ledClips.map((c) => c.rowId);
+  const ledClips = draftLedLights(lightSections, ledRows, tempo, style, palette, ids);
+  if (ledClips.length) adds.push(`LED blocks section by section on ${ledRows.length} LED ${ledRows.length === 1 ? 'row' : 'rows'}: ${[...new Set(ledClips.map((c) => c.label))].join(', ')}`);
+  const linesLayers = (stage.linesLayers ?? []).filter((l) => !busy.has(l.id));
+  const linesLayerLines = draftLinesLayerLines(lightSections, linesLayers, tempo, style, existing.lines, (id, key) => linesLayers.find((l) => l.id === id)?.own?.[key], ids);
+  if (linesLayerLines.length) adds.push(`Lines layers light up with the song (${linesLayers.filter((l) => linesLayerLines.some((x) => (x.target as { id?: string }).id === l.id)).map((l) => l.name).join(', ')})`);
+
   // The energy line steps once a bar (no audio follow): on eighty pieces a
   // line that moves every frame re-dresses every piece every frame.
-  const lines = base.lines.map((l) => (l.key === 'look:intensity' && l.target.scope === 'look' ? steppedEnergyLine(l, plan, structure.bars, (t) => LOOK_ACCENT[plan.find((p) => t >= p.start - 1e-6 && t < p.end - 1e-6)?.kind ?? 'other']) : l));
+  const baseLines = base.lines.map((l) => (l.key === 'look:intensity' && l.target.scope === 'look' ? steppedEnergyLine(l, plan, structure.bars, (t) => LOOK_ACCENT[plan.find((p) => t >= p.start - 1e-6 && t < p.end - 1e-6)?.kind ?? 'other']) : l));
+  const lines = [...baseLines, ...linesLayerLines];
   const sections = base.sections;
   const draft: AutoShowDraft = {
     // Score's own list and Auto show's can name the same row: say it once.
-    sections, lookClips, lines, ledClips: base.ledClips, stageClips, adds: [...new Set(adds)], skips: [...new Set(skips)], plan: base.plan,
+    sections, lookClips, lines, ledClips, stageClips, adds: [...new Set(adds)], skips: [...new Set(skips)], plan: base.plan,
     layerTracks, hostLayerId: hostRow?.layerId ?? null, whereOrders, groups, cast, palette, style,
     heard: { bpm: Math.round((tempo.segments[0]?.bpm ?? 0) * 10) / 10, style: SHOW_STYLE_NAMES[style], sections: plan.length, pieces: groups.pieces.length, groups: groupCount(groups) },
     autoPlan,
-    blockCount: contentBlocks + lookClips.length + stageClips.length + base.ledClips.length,
+    blockCount: contentBlocks + lookClips.length + stageClips.length + ledClips.length,
   };
   return draft;
 }

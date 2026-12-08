@@ -23,7 +23,7 @@ import { cachedShowAudioDecode, decodeShowAudio } from '../../audio/showAudio';
 import { songFeaturesFor, type SongFeatures } from '../lines/songFeatures';
 import { detectShowTempo } from '../../show/tempoDetect';
 import { createTempoMap } from '../../show/tempoMap';
-import { getTransformAspect } from '../../keyframes/layerParamKeys';
+import { getTransformAspect, LINES_FIELDS, readLayerExtra } from '../../keyframes/layerParamKeys';
 import { isLookTarget } from '../../looks/edgeLooks';
 import { detectSongStructure, type SongStructure } from '../score/songStructure';
 import { hashString } from '../score/scoreDraft';
@@ -105,7 +105,12 @@ async function libraryMembers(signal?: AbortSignal): Promise<CastMember[]> {
 function stageNow(): AutoShowStage {
   const s = get(showTimeline);
   const p = get(project) as { layers?: Layer[]; wledControllers?: Array<{ id: string; name?: string }>; mappingComposition?: { effects?: Array<{ id: string; type: string; enabled?: boolean }> } };
-  const layers = (p.layers ?? []).filter(isLookTarget);
+  const layers = (p.layers ?? []).filter((l) => isLookTarget(l) && l.type !== 'lines');
+  const linesLayers = (p.layers ?? []).filter((l) => l.type === 'lines' && !!l.linesContent && l.visible !== false).map((l) => ({
+    id: l.id,
+    name: l.name || 'Lines',
+    own: Object.fromEntries(Object.keys(LINES_FIELDS).map((f) => [`lines:${f}`, Number(readLayerExtra(l, `lines:${f}`) ?? 0)])),
+  }));
   const controllers = p.wledControllers ?? [];
   const fx = (p.mappingComposition?.effects ?? []).filter((e) => e.enabled !== false);
   return {
@@ -115,6 +120,7 @@ function stageNow(): AutoShowStage {
     ledControllers: controllers.map((c) => ({ id: c.id, name: c.name || 'WLED' })),
     layers,
     aspect: getTransformAspect(),
+    linesLayers,
   };
 }
 

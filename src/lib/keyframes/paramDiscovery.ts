@@ -10,7 +10,7 @@ import { readTextParam, TEXT_AUTOMATABLE_PARAMS } from '../text/textParamSchema'
 import { SVG_AUTOMATABLE_PARAMS } from '../svg/svgParamSchema';
 import { MODEL3D_AUTOMATABLE_PARAMS } from '../model3d/model3dParamSchema';
 import { BLEND_MODE_ORDER } from '../types';
-import { CORNER_KEYS, MESH_DISCOVERY_MAX_POINTS, blendIndex, type ParamKind } from './layerParamKeys';
+import { CORNER_KEYS, LINES_FIELDS, MESH_DISCOVERY_MAX_POINTS, blendIndex, readLayerExtra, type ParamKind } from './layerParamKeys';
 
 export interface KeyframeableParam {
   key: string;             // track key: "shader:speed", "fx:abc:blurRadius", "fx:abc:enabled"
@@ -391,6 +391,16 @@ function pushLayerExtras(layer: Layer, params: KeyframeableParam[]): void {
   }
   if (l.source?.type === 'video') {
     params.push({ key: 'video:rate', label: 'Video speed', type: 'number', min: 0, max: 4, step: 0.01, defaultValue: Number(l.source.playbackRate ?? 1), group: 'Video' });
+  }
+  if (l.type === 'lines' && l.linesContent) {
+    for (const [field, spec] of Object.entries(LINES_FIELDS)) {
+      const key = `lines:${field}`;
+      params.push({
+        key, label: spec.label, type: 'number', min: spec.min, max: spec.max, step: spec.step,
+        defaultValue: Number(readLayerExtra(layer, key) ?? spec.min),
+        group: 'Lines', ...(spec.kind === 'stepped' ? { kind: 'stepped' as const } : {}),
+      });
+    }
   }
   const edge = l.edgeEffects;
   if (edge?.effects?.length) {

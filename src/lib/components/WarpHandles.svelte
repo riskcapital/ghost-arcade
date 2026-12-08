@@ -712,6 +712,20 @@
       }
     : null;
 
+  // A layer drawn small (a small slice, or zoomed out) would be buried under
+  // its own handles: below this many pixels on its shortest side, the move
+  // handle goes outside it, the edge bars give way and the corners shrink.
+  const COMPACT_SIDE_PX = 120;
+  $: shortestSidePx = handlePositions
+    ? Math.min(
+        Math.hypot(handlePositions.topRight.x - handlePositions.topLeft.x, handlePositions.topRight.y - handlePositions.topLeft.y),
+        Math.hypot(handlePositions.bottomRight.x - handlePositions.bottomLeft.x, handlePositions.bottomRight.y - handlePositions.bottomLeft.y),
+        Math.hypot(handlePositions.bottomLeft.x - handlePositions.topLeft.x, handlePositions.bottomLeft.y - handlePositions.topLeft.y),
+        Math.hypot(handlePositions.bottomRight.x - handlePositions.topRight.x, handlePositions.bottomRight.y - handlePositions.topRight.y),
+      )
+    : Infinity;
+  $: compact = !selectionBoundsPx && shortestSidePx < COMPACT_SIDE_PX;
+
   // Center position for move handle
   $: centerPosition = corners && containerWidth > 0 && containerHeight > 0
     ? toPixel(getCenter(corners))
@@ -907,6 +921,7 @@
       {#each Object.entries(handlePositions) as [corner, pos]}
         <div
           class="handle corner-handle"
+          class:compact
           class:dragging={dragging === 'corner' && dragTarget === corner}
           class:selected={(selectedCorner === corner || $mappingCornerGroup.includes(corner as keyof WarpCorners)) && dragging !== 'corner'}
           class:locked={$selectedLayer.locked}
@@ -924,7 +939,7 @@
 
     <!-- Edge handles (bars) — also suppressed for non-rect shapes
          (same reasoning as the corner handles above). -->
-    {#each (nonRectShape || !visibleEdgePositions ? [] : Object.entries(visibleEdgePositions)) as [edge, pos]}
+    {#each (nonRectShape || compact || !visibleEdgePositions ? [] : Object.entries(visibleEdgePositions)) as [edge, pos]}
       <div
         class="handle edge-handle edge-{edge}"
         class:dragging={dragging === 'edge' && dragTarget === edge}
@@ -940,12 +955,12 @@
     {/each}
 
     <!-- Center move handle — offset above top-left in mesh/shape-warp mode so it doesn't block center handles -->
-    {@const offsetMove = (hideCorners || shapeWarpActive) && handlePositions}
+    {@const offsetMove = (hideCorners || shapeWarpActive || compact) && handlePositions}
     {@const moveX = offsetMove ? handlePositions.topLeft.x - 30 : centerPosition.x}
     {@const moveY = offsetMove ? handlePositions.topLeft.y - 30 : centerPosition.y}
     <div
       class="handle move-handle"
-      class:mesh-offset={hideCorners || shapeWarpActive}
+      class:mesh-offset={hideCorners || shapeWarpActive || compact}
       class:dragging={dragging === 'move'}
       class:locked={$selectedLayer.locked}
       style="left: {moveX}px; top: {moveY}px;"
@@ -1067,6 +1082,14 @@
     border: 2px solid #fff;
     border-radius: 50%;
     cursor: grab;
+  }
+
+  .corner-handle.compact {
+    width: 12px;
+    height: 12px;
+    margin-left: -6px;
+    margin-top: -6px;
+    border-width: 1.5px;
   }
 
   .corner-handle:hover {

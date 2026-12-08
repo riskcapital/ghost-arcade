@@ -182,7 +182,9 @@ export function createWLEDEffect(pattern: WLEDPatternId, index = 0): WLEDEffect 
     speed: definition.speed,
     speedMode: definition.category === 'rhythmic' ? 'bpm' : 'manual',
     beatDivision: 1,
-    blendMode: definition.blendMode,
+    // Add by default: it lights the LEDs whatever is under them, so a new
+    // effect shows on a dark picture and on a strip set to LED FX alone.
+    blendMode: 'add',
     colorSource: isColorEffect ? 'custom' : definition.category === 'content' ? 'shader' : 'palette',
     color: isColorEffect ? '#ffffff' : '#ff6f61',
     secondaryColor: isColorEffect ? '#28d7ff' : '#28d7ff',
@@ -637,6 +639,12 @@ export function latchedEffect(effects: readonly WLEDEffect[]): WLEDEffect | null
   return effects.find(effect => effect.active) ?? null;
 }
 
+/** The effect's fallback color as RGB, or null when it has none (or is Color, which lights every LED). */
+export function effectFallbackColor(effect: Pick<WLEDEffect, 'fallbackColor' | 'pattern'>): [number, number, number] | null {
+  if (!effect.fallbackColor || effect.pattern === 'solid-color' || !/^#[0-9a-f]{6}$/i.test(effect.fallbackColor)) return null;
+  return parseWLEDHexColor(effect.fallbackColor);
+}
+
 export function applyWLEDEffects(
   source: Uint8Array,
   output: Uint8Array,
@@ -665,6 +673,7 @@ export function applyWLEDEffects(
     const time = nowMs / 1000 * cyclesPerSecond;
     const primary = parseWLEDHexColor(effect.color);
     const secondary = parseWLEDHexColor(effect.secondaryColor);
+    const fallback = effectFallbackColor(effect);
 
     for (const span of spans) {
       for (let localIndex = 0; localIndex < span.count; localIndex += 1) {
@@ -695,6 +704,13 @@ export function applyWLEDEffects(
           color = mixColor(primary, secondary, sample.colorMix ?? position);
         }
         const blended = blendPixel(base, color, sample.mask, effect.amount, effect.blendMode);
+        if (fallback) {
+          // The LEDs the pattern leaves off light in the fallback color.
+          const off = (1 - clamp(sample.mask)) * clamp(effect.amount);
+          blended[0] += fallback[0] * off;
+          blended[1] += fallback[1] * off;
+          blended[2] += fallback[2] * off;
+        }
         const offset = index * 3;
         output[offset] = Math.round(clamp(blended[0] / 255) * 255);
         output[offset + 1] = Math.round(clamp(blended[1] / 255) * 255);

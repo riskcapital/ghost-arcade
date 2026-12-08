@@ -39,6 +39,8 @@
   let expandedEffectId: string | null = null;
   let heldEffects: Record<string, boolean> = {};
   let holdRestore: Record<string, boolean> = {};
+  /** The fallback color last picked per effect, restored when it is turned back on. */
+  let lastFallback: Record<string, string> = {};
 
   $: effects = $project.wledEffects ?? [];
   $: automation = $project.wledEffectAutomation ?? {
@@ -58,6 +60,16 @@
   function updateEffect(effectId: string, fields: Partial<WLEDEffect>) {
     project.updateWLEDEffect(effectId, fields);
   }
+
+  // A latched effect takes over from auto-play, so starting auto-play lets
+  // go of it; otherwise the sequence would sit behind it and never move.
+  function toggleAutoPlay() {
+    const playing = !automation.playing;
+    if (playing) for (const effect of effects) if (effect.active) updateEffect(effect.id, { active: false });
+    project.updateWLEDEffectAutomation({ playing });
+  }
+
+  $: latchedName = effects.find(effect => effect.active)?.name;
 
   function toggleEffect(effect: WLEDEffect) {
     updateEffect(effect.id, { active: !effect.active });
@@ -176,11 +188,14 @@
     <div>
       <strong>LED FX</strong>
       <span>{effects.filter(effect => effect.active).length} live · {effects.length} loaded</span>
+      {#if automation.playing && latchedName}
+        <span>Auto-play is waiting: {latchedName} is latched.</span>
+      {/if}
     </div>
     <button
       class:active={automation.playing}
       class="automation-play"
-      onclick={() => project.updateWLEDEffectAutomation({ playing: !automation.playing })}
+      onclick={toggleAutoPlay}
       title={automation.playing ? 'Stop LED sequence' : 'Start LED sequence'}
     >{automation.playing ? 'Ⅱ' : '▶'}</button>
   </header>
@@ -550,6 +565,28 @@
                   />
                 </label>
               {/if}
+              <label class="fallback" title="What the LEDs the pattern leaves off show instead of going dark">
+                <span>Fallback color</span>
+                <span class="fallback-row">
+                  <input
+                    type="checkbox"
+                    checked={!!effect.fallbackColor}
+                    onchange={(event) => updateEffect(effect.id, {
+                      fallbackColor: (event.target as HTMLInputElement).checked ? (lastFallback[effect.id] ?? '#5b1fa8') : null
+                    })}
+                  />
+                  <input
+                    type="color"
+                    value={effect.fallbackColor ?? lastFallback[effect.id] ?? '#5b1fa8'}
+                    disabled={!effect.fallbackColor}
+                    oninput={(event) => {
+                      const value = (event.target as HTMLInputElement).value;
+                      lastFallback[effect.id] = value;
+                      updateEffect(effect.id, { fallbackColor: value });
+                    }}
+                  />
+                </span>
+              </label>
             {/if}
             {#each ['width', 'tail', 'density'] as key}
               <label>
@@ -644,6 +681,8 @@
   }
   label { display: grid; min-width: 0; gap: 4px; }
   label.wide { grid-column: 1 / -1; }
+  .fallback-row { display: flex; align-items: center; gap: 6px; }
+  .fallback-row input[type='color']:disabled { opacity: 0.35; }
   label > span { display: flex; justify-content: space-between; color: var(--ga-ink-1); }
   label b { color: var(--ga-ink-0); font-weight: 500; font-size: var(--ga-text-meta); font-variant-numeric: tabular-nums; }
   label select, label input[type='text'] { min-width: 0; width: 100%; padding: 0 8px; }

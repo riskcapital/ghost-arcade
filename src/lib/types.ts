@@ -6052,6 +6052,11 @@ export interface WLEDEffect {
   secondaryColor: string;
   tertiaryColor?: string;
   quaternaryColor?: string;
+  /**
+   * Fallback color ('#rrggbb'): what the LEDs the pattern leaves off show
+   * instead of going dark (a chase running green over purple). Unset: off.
+   */
+  fallbackColor?: string | null;
   target: WLEDEffectTarget;
   /** Pattern-specific normalized controls such as width, density and tail. */
   params: Record<string, number>;

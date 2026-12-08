@@ -191,6 +191,12 @@ impl RenderState {
                         self.creative_frame_index, spec.width, spec.height,
                         output_gate, OutputStage { dlayer: self.dome_layer_pass, ..spec.stage }, time_seconds.unwrap_or(0.0));
                 }
+                // The operator's cursor, on every Screen that shows its spot
+                // (a mirror dome's picture is not a crop, so it has none).
+                if spec.mirror_mesh.is_none() {
+                    self.output_cursor.draw_on_screen(&self.device, &self.queue, &mut encoder,
+                        &target.render_texture, spec.width, spec.height, &spec.stage);
+                }
                 target.finish_draw(&self.device, &mut encoder);
                 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
                 if let Some(frame) = Self::blit_to_linux_slice_window(

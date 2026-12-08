@@ -156,6 +156,7 @@ export function renderLedBlock(clip: TimelineLedClip, span: { start: number; cou
       return;
     }
     case 'chase': {
+      const bg = clip.fallback ? parseWLEDHexColor(clip.fallback) : [0, 0, 0];
       const width = clamp01(num(lines[LED_BLOCK_KEYS.width], clip.width)) || 0.01;
       const head = frac(speed * local);
       for (let i = 0; i < n; i++) {
@@ -163,7 +164,7 @@ export function renderLedBlock(clip: TimelineLedClip, span: { start: number; cou
         let d = Math.abs(u - head);
         d = Math.min(d, 1 - d);
         const k = d <= width / 2 ? 1 : clamp01(1 - (d - width / 2) / Math.max(1e-6, width / 2));
-        put(i, c1[0] * k, c1[1] * k, c1[2] * k);
+        put(i, c1[0] * k + bg[0] * (1 - k), c1[1] * k + bg[1] * (1 - k), c1[2] * k + bg[2] * (1 - k));
       }
       return;
     }
@@ -204,6 +205,7 @@ export function renderLedBlock(clip: TimelineLedClip, span: { start: number; cou
         colorSource: content ? 'shader' : 'custom',
         color: hex(c1),
         secondaryColor: hex(c2),
+        fallbackColor: clip.fallback ?? null,
         target: { mode: 'all' },
         params,
         seed: seedOf(clip.id),
