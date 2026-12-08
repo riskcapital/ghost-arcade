@@ -1009,6 +1009,7 @@ function handleMessage(sender, msg) {
     case 'lightpainting_stroke_end':
     case 'lightpainting_undo':
     case 'lightpainting_clear':
+    case 'lightpainting_bounce':
     // Ghost Arcade Pro (iPad): a stroke sent whole again, strokes its Undo
     // took away, and a whole painting at once ("Send to desktop").
     case 'lightpainting_stroke_add':

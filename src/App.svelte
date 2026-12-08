@@ -631,6 +631,7 @@
   import { installVjTimelineRecorder } from './lib/timeline/vjRecord/vjTimelineRecorder';
   import { installSignalBus } from './lib/control/signalBusRuntime';
   import { receiveLiveInput, pencilFromStroke } from './lib/control/liveInput';
+  import { planRemoteBounce, readRemoteBounce } from './lib/sync/remoteLightBounce';
   import { setPencilSignal } from './lib/control/signalBusSources';
   import SignalBusUi from './lib/components/control/SignalBusUi.svelte';
   import { patchMatrix, togglePatchMatrix } from './lib/control/signalBusUi';
@@ -5669,7 +5670,33 @@
         if (typeof layerId === 'string') project.clearLightPaintingStrokes(layerId);
         break;
       }
+      // Ghost Arcade Pro's Touch Stage: Light Bounce for the light painting it draws on.
+      case 'lightpainting_bounce': {
+        const { layerId, continuous } = msg as any;
+        const ask = readRemoteBounce((msg as any).bounce);
+        const layers = get(project).layers;
+        if (typeof layerId !== 'string' || !ask || !layers.some((l) => l.id === layerId && l.type === 'lightpainting')) break;
+        const plan = planRemoteBounce(layers, layerId, ask, ask.relief === 'depth' ? depthReliefLayer() : null);
+        if (plan) project.setLightBounce(plan.host, plan.patch, continuous === true);
+        break;
+      }
     }
+  }
+
+  /** The layer showing the iPad's LiDAR depth feed, for relief; made once, unseen (opacity 0) and kept. */
+  function depthReliefLayer(): string | null {
+    const src = phoneFeedUri('depth');
+    const p = get(project);
+    const have = p.layers.find((l) => l.type === 'media' && l.source?.src === src);
+    if (have) return have.id;
+    const selected = p.selectedLayerId;
+    const id = project.addLayer('iPad LiDAR relief', 'media');
+    if (!id) return null;
+    project.setLayerSource(id, { id: `${phoneFeedMediaId('depth')}-${id}-${Date.now()}`, type: 'video', src, name: PHONE_FEED_LABELS.depth, isPlaying: true, mirrorX: false });
+    project.updateLayer(id, { opacity: 0 });
+    // Adding a layer picks it; the desktop's own pick stays.
+    project.update((cur) => ({ ...cur, selectedLayerId: selected }));
+    return id;
   }
 
   // Sync project state to server.  We sanitize before JSON.stringify to

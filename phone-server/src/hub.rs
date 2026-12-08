@@ -1040,7 +1040,7 @@ impl Hub {
             | "update_vj_shader_value" | "add_vj_comp_effect" | "remove_vj_comp_effect" | "toggle_vj_comp_effect"
             | "update_vj_comp_effect_params" | "add_vj_clip_effect" | "remove_vj_clip_effect" | "toggle_vj_clip_effect"
             | "update_vj_clip_effect_params" | "lightpainting_hover" | "lightpainting_stroke_start" | "lightpainting_stroke_point"
-            | "lightpainting_stroke_end" | "lightpainting_undo" | "lightpainting_clear" | "lightpainting_stroke_add"
+            | "lightpainting_stroke_end" | "lightpainting_undo" | "lightpainting_clear" | "lightpainting_bounce" | "lightpainting_stroke_add"
             | "lightpainting_stroke_remove" | "lightpainting_strokes_add" | "lightpainting_strokes_added" | "output_preview_frame"
             | "studio_capabilities"
             | "set_vj_crossfader_enabled" | "set_vj_crossfader_value" | "set_vj_crossfader_transition" | "set_vj_crossfader_curve"
@@ -1400,6 +1400,7 @@ mod tests {
             json!({ "type": "lightpainting_stroke_remove", "layerId": "P", "strokeIds": ["s1"] }),
             json!({ "type": "lightpainting_strokes_add", "layerId": "new", "strokes": [], "playback": { "loopMode": "once" } }),
             json!({ "type": "lightpainting_hover", "x": 0.5, "y": 0.5 }),
+            json!({ "type": "lightpainting_bounce", "layerId": "P", "bounce": { "enabled": true } }),
             json!({ "type": "studio_live_input", "tool": "smoke", "pencil": { "x": 0.5, "y": 0.5, "pressure": 0.4, "down": true }, "touches": [] }),
             json!({ "type": "mesh_bezier", "layerId": "L", "bezier": true }),
             json!({ "type": "mesh_tangents", "layerId": "L", "row": 1, "col": 0, "tangents": { "right": { "x": 0.1, "y": 0 } } }),

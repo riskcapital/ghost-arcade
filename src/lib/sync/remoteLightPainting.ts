@@ -32,6 +32,8 @@ export const DESKTOP_LINK_CAPABILITIES = [
   'ipad-link',
   // studio_live_input: the Touch Stage's Pencil, fingers and tilt (control/liveInput.ts).
   'live-input',
+  // lightpainting_bounce: Light Bounce for a light painting, relief from the iPad's depth feed (remoteLightBounce.ts).
+  'light-bounce',
 ] as const;
 
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
