@@ -19,3 +19,12 @@ describe('Pro device tier by chip', () => {
     expect(chipOfModel('iPad16,4')).toBe('M4');
   });
 });
+
+describe('pro default picture size', () => {
+  it('starts M-series iPads at 1080p and the rest at 720p', async () => {
+    const { proDefaultQuality } = await import('./proTier');
+    expect(proDefaultQuality('high')).toBe(1080);
+    expect(proDefaultQuality('balanced')).toBe(720);
+    expect(proDefaultQuality('economy')).toBe(720);
+  });
+});

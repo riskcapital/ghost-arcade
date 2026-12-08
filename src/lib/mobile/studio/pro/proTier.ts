@@ -45,3 +45,6 @@ export function chipOfModel(machine: string | undefined): string {
   if (major === 17) return 'M5';
   return '';
 }
+
+/** The picture size a new set starts at in Ghost Arcade Pro: 1080p on M-series iPads, else the stock 720p. */
+export const proDefaultQuality = (tier: DeviceTier): 720 | 1080 => (tier === 'high' ? 1080 : 720);

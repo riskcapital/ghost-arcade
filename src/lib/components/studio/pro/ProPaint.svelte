@@ -59,7 +59,7 @@
     fit();
   }
   async function close() {
-    if (doc) await saveNow();
+    if (doc) await saveNow(true);
     doc = null;
     setRefUrl('');
     paintings = listPaintings();
@@ -74,17 +74,25 @@
     doc = next;
     history++;
     dirty = true;
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => void saveNow(), 1200);
+    queueSave();
   }
   function undo() { clearSel(); if (!doc || !undoStack.length) return; redoStack.push(doc); doc = undoStack.pop()!; history++; dirty = true; queueSave(); }
   function redo() { clearSel(); if (!doc || !redoStack.length) return; undoStack.push(doc); doc = redoStack.pop()!; history++; dirty = true; queueSave(); }
-  function queueSave() { clearTimeout(saveTimer); saveTimer = setTimeout(() => void saveNow(), 1200); }
-  async function saveNow() {
+  /**
+   * The document is saved soon after each edit; its thumbnail (a GPU read-back that stalls the
+   * next Pencil frames) only after a quiet spell, on leaving the painting, or on Put on surface.
+   */
+  let thumbTimer: ReturnType<typeof setTimeout> | undefined;
+  function queueSave() {
+    clearTimeout(saveTimer); saveTimer = setTimeout(() => void saveNow(), 1200);
+    clearTimeout(thumbTimer); thumbTimer = setTimeout(() => void saveNow(true), 8000);
+  }
+  async function saveNow(withThumb = false) {
     clearTimeout(saveTimer);
+    if (withThumb) clearTimeout(thumbTimer);
     if (!doc) return;
     const saved = doc;
-    await savePainting(saved, thumbnail()).then(() => onsaved?.(saved)).catch(() => undefined);
+    await savePainting(saved, withThumb ? thumbnail() : '').then(() => onsaved?.(saved)).catch(() => undefined);
   }
 
   // ── Brush, colour, animation ───────────────────────────────────────────────────────────────
@@ -294,14 +302,20 @@
     dirty = true;
   }
   const beatNow = () => ((performance.now() - start) / 1000) * (bpm / 60);
+  /** The painting animates (the last frame said so): keep drawing every frame. */
+  let moving = true;
   function frame() {
+    // On the paintings grid nothing draws: the loop stops until a painting opens.
+    if (!doc) { raf = 0; return; }
     raf = requestAnimationFrame(frame);
-    if (!doc || !renderer || !gl || !canvas) return;
+    if (!renderer || !gl || !canvas) return;
     resize();
-    const moving = renderer.render({ doc, view, target: null, width: canvas.width, height: canvas.height, time: (performance.now() - start) / 1000, beat: beatNow(), live, surround: [0.098, 0.094, 0.086] });
-    void moving;
+    // A still painting is drawn once per change, not 120 times a second.
+    if (!dirty && !live && !moving) return;
+    moving = renderer.render({ doc, view, target: null, width: canvas.width, height: canvas.height, time: (performance.now() - start) / 1000, beat: beatNow(), live, surround: [0.098, 0.094, 0.086] });
     dirty = false;
   }
+  $effect(() => { if (doc && !raf) { moving = true; dirty = true; raf = requestAnimationFrame(frame); } });
   /** Each brush's own stroke, drawn once by the brush engine for the brushes tray. */
   let previews = $state<Record<string, string>>({});
   let tunedPreview = $state('');
@@ -712,7 +726,8 @@
     window.removeEventListener('keydown', key);
     cancelAnimationFrame(raf);
     clearTimeout(saveTimer);
-    if (doc) void savePainting(doc);
+    clearTimeout(thumbTimer);
+    if (doc) void savePainting(doc, thumbnail());
     renderer?.dispose();
     clearTimeout(previewTimer);
     setRefUrl('');
@@ -769,7 +784,7 @@
       <button class="pt-btn" class:on={tray === 'layers'} onclick={() => (tray = tray === 'layers' ? null : 'layers')} aria-expanded={tray === 'layers'}><Icon name="layers" size={18} /><span>Layers</span></button>
       <button class="pt-btn" class:on={tray === 'export'} onclick={() => (tray = tray === 'export' ? null : 'export')} aria-expanded={tray === 'export'} data-paint-export><Icon name="upload" size={18} /><span>Export</span></button>
       {#if lines}<span class="pt-lines-note">On the projector as you draw</span>{/if}
-      {#if onuse && !lines}<button class="pt-btn primary" onclick={async () => { await saveNow(); onuse(doc!); }}><Icon name="surface" size={18} /><span>Put on surface</span></button>{/if}
+      {#if onuse && !lines}<button class="pt-btn primary" onclick={async () => { await saveNow(true); onuse(doc!); }}><Icon name="surface" size={18} /><span>Put on surface</span></button>{/if}
     </header>
     <div class="paint-body">
       <div class="paint-rail" aria-label="Brush size and opacity">
@@ -940,7 +955,7 @@
                 <button class="lname" onclick={() => (activeLayer = l.id)}><strong class:off={!l.visible}>{l.name}</strong><small>{l.strokes.length} strokes · {blendNames[l.blend]} · {Math.round(l.opacity * 100)}%{l.alphaLock ? ' · Alpha lock' : ''}{l.clip ? ' · Clipped' : ''}</small></button>
                 {#if l.id === activeLayer}
                   <div class="lcontrols">
-                    <input type="range" min="0" max="1" step="0.01" value={l.opacity} aria-label="Layer opacity" oninput={(e) => editLayer(l.id, { opacity: +e.currentTarget.value }, false)} />
+                    <input type="range" min="0" max="1" step="0.01" value={l.opacity} aria-label="Layer opacity" onpointerdown={() => editLayer(l.id, {}, true)} oninput={(e) => editLayer(l.id, { opacity: +e.currentTarget.value }, false)} />
                     <select value={l.blend} aria-label="Layer blend" onchange={(e) => editLayer(l.id, { blend: e.currentTarget.value as LayerBlend })}>{#each Object.entries(blendNames) as [v, n] (v)}<option value={v}>{n}</option>{/each}</select>
                     <button class="pt-icon" class:on={!!l.alphaLock} aria-pressed={!!l.alphaLock} aria-label="Alpha lock: paint only on what is already here" onclick={() => editLayer(l.id, { alphaLock: !l.alphaLock })}><Icon name={l.alphaLock ? 'lock' : 'unlock'} size={16} /></button>
                     <button class="pt-icon" class:on={!!l.clip} aria-pressed={!!l.clip} aria-label="Clip to the layer below: show only where it has paint" disabled={doc.layers.indexOf(l) === 0} onclick={() => editLayer(l.id, { clip: !l.clip })}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4v9a3 3 0 0 0 3 3h9" /><path d="M14 12l4 4-4 4" /></svg></button>

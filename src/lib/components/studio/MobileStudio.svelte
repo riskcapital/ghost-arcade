@@ -177,7 +177,9 @@
     closeControls();selectTab(id);
   }
   function interactiveOutput(target:HTMLCanvasElement|null){if(!interactiveOutputAllowed)return;interactiveLive=!!target;externalOutput?.destroy();externalOutput=new ExternalOutput(target??output,status=>outputStatus=status);externalOutput.configure(outputPreferences);}
-  $: if(engine)engine.previewSuspended=interactiveOpen&&(interactiveLive||outputStatus.state!=='live');
+  /** Pro Paint covers the whole screen (not Stage lines, which paint over the program): nothing behind it needs drawing. */
+  let paintCovers=false;
+  $: if(engine)engine.previewSuspended=interactiveOpen&&(interactiveLive||outputStatus.state!=='live')||paintCovers&&outputStatus.state!=='live';
 
   import {captureFileURL,captureCapabilities,type CameraShot} from '../../mobile/studio/captureToolkit';
   /** "+ Add": the full-height clip picker, and the source tab it opens on. */
@@ -400,7 +402,7 @@
   import BlendPicker from './BlendPicker.svelte';
   import { withControl, sameSourceSurfaces, spanPlacements, sameOnSurfaces } from '../../mobile/studio/placement';
   import { forgetSurfaceClip, maxSurfaces, setSurfaceLimit } from '../../mobile/studio/model';
-  import { chipOfModel, proDeviceTier, proTierLimits } from '../../mobile/studio/pro/proTier';
+  import { chipOfModel, proDefaultQuality, proDeviceTier, proTierLimits } from '../../mobile/studio/pro/proTier';
   import { mappingDemoShow, applyTemplate, stageMatches } from '../../mobile/studio/templates';
   import { findTemplate } from '../../mobile/studio/stageScenes';
   import { putOnSurface, surfaceCapMessage, type SurfaceChoice, type SurfaceClipPlan } from '../../mobile/studio/surfaceClips';
@@ -412,6 +414,7 @@
   let surfaceCap = surfaceClipCap();
   let surfacePlan: SurfaceClipPlan = { playing: [], capped: [], wanted: 0, cap: surfaceCap };
   let tier: DeviceTier = deviceTier();
+  let proQualitySet = false;
   /** The device's chip (Ghost Arcade Pro, from its model identifier), for the status bar. */
   let chip = '';
   function setSurfaceCap(hints: DeviceHints & { machine?: string }) {
@@ -422,6 +425,8 @@
       const limits = proTierLimits(tier);
       surfaceCap = Math.max(1, limits.pictures - 1);
       setSurfaceLimit(limits.surfaces);
+      // The first set on an M-series iPad starts at 1080p (the chip is known only now).
+      if (firstRun && !proQualitySet && show.quality === 720 && proDefaultQuality(tier) === 1080) { proQualitySet = true; show.quality = 1080; persist(); }
     } else {
       tier = deviceTier(hints);
       surfaceCap = surfaceClipCap(hints);
@@ -643,6 +648,7 @@
     cancelQueued();
     autoEvent('set');
     show = defaultShow(true);
+    if (EDITION === 'ipad-pro') show.quality = proDefaultQuality(tier);
     selectedSurface = 0;
     bank = 0;
     await engine?.restore(show);
@@ -1646,6 +1652,7 @@
     toggleQuantize: () => { show.quantize = !show.quantize; if (!show.quantize) cancelQueued(); persist(); },
     chooseAudio: (source) => void chooseAudio(source),
     watchTempo: (open) => { proTempoOpen = open; },
+    paintCovers: (on) => { paintCovers = on; },
     playerCommand: (action, options) => void playerCommand(action, options),
     addAudioTracks: () => void addAudioTracks(),
     removeAudioTrack: (id) => void audioCommand(() => removeAudioTrack(id), 'Could not remove that track.'),

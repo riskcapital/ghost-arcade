@@ -189,6 +189,8 @@ export type ProActions = {
   chooseAudio: (source: AudioSourceKind) => void;
   /** The tempo popover opened or closed: keeps the meter, player and music tempo fresh while open. */
   watchTempo: (open: boolean) => void;
+  /** Paint is open full screen over the workspace: the program behind it can rest while no projector shows it. */
+  paintCovers: (on: boolean) => void;
   playerCommand: (action: PlayerAction, options?: { id?: string; position?: number; loop?: boolean }) => void;
   addAudioTracks: () => void;
   removeAudioTrack: (id: string) => void;

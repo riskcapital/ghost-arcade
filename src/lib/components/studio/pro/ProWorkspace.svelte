@@ -102,6 +102,8 @@
   let paintOpen = $state(false);
   let paintInitial = $state<PaintDoc | null>(null);
   let paintLines = $state(false);
+  // Full-screen Paint hides the program: it rests (unless a projector shows it), giving the Pencil the GPU.
+  $effect(() => { const on = paintOpen && !paintLines; a.paintCovers(on); return () => a.paintCovers(false); });
   let linkOpen = $state(false);
   let deskMap = $state(false);
   let deskMapper: ProDesktopMap | undefined = $state();
