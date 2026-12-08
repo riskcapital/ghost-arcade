@@ -709,6 +709,10 @@ fn resolve(@builtin(global_invocation_id) id: vec3u) {
 // 3x3x3 blur and density to an approximate distance into `field`.
 const LIQUID_FIXED: f32 = 1024.0;
 
+// Each particle is a radial quadratic B-spline (support 1.5 cells),
+// stretched along its velocity into a volume-preserving ellipsoid
+// (`a` along, `1 / sqrt(a)` across): falling streams and sheets fuse into
+// ribbons instead of strings of beads.
 @compute @workgroup_size(64)
 fn liquid_splat(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) groups: vec3u) {
     let i = gid.x + gid.y * groups.x * 64u;
@@ -716,17 +720,32 @@ fn liquid_splat(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgrou
     let b = i * 32u;
     let w = (vx.model * vec4f(verts[b], verts[b + 1u], verts[b + 2u], 1.0)).xyz;
     let g = (w - vol.bmin.xyz) / vol.bmin.w - 0.5;
-    let base = vec3i(floor(g - 0.5));
-    let fx = g - vec3f(base);
-    let k = array<vec3f, 3>(0.5 * (1.5 - fx) * (1.5 - fx), 0.75 - (fx - 1.0) * (fx - 1.0), 0.5 * (fx - 0.5) * (fx - 0.5));
-    let dims = vec3i(vol.dims.xyz);
-    for (var z = 0; z < 3; z++) {
-        for (var y = 0; y < 3; y++) {
-            for (var x = 0; x < 3; x++) {
-                let c = base + vec3i(x, y, z);
-                if (any(c < vec3i(0)) || any(c >= dims)) { continue; }
-                let wt = k[x].x * k[y].y * k[z].z;
-                atomicAdd(&parity[index_of(c)], u32(wt * LIQUID_FIXED + 0.5));
+    // Velocity in cells/s; `vx.model[0].x` is metres a cell.
+    let v = vec3f(verts[b + 4u], verts[b + 5u], verts[b + 6u]);
+    let speed = length(v) * vx.model[0].x;
+    let s = clamp(1.0 + speed * 0.65, 1.0, 2.0);
+    let a = pow(s, 2.0 / 3.0);
+    let bq = inverseSqrt(a);
+    var u = vec3f(0.0, 1.0, 0.0);
+    if (speed > 1e-4) { u = v / length(v); }
+    // Per-axis reach of the ellipsoid.
+    let e = 1.5 * sqrt(a * a * u * u + bq * bq * (1.0 - u * u));
+    let lo = max(vec3i(ceil(g - e)), vec3i(0));
+    let hi = min(vec3i(floor(g + e)), vec3i(vol.dims.xyz) - 1);
+    let inv_a2 = 1.0 / (a * a);
+    let inv_b2 = 1.0 / (bq * bq);
+    for (var z = lo.z; z <= hi.z; z++) {
+        for (var y = lo.y; y <= hi.y; y++) {
+            for (var x = lo.x; x <= hi.x; x++) {
+                let d = vec3f(f32(x), f32(y), f32(z)) - g;
+                let along = dot(d, u);
+                let r = sqrt(along * along * inv_a2 + (dot(d, d) - along * along) * inv_b2);
+                if (r >= 1.5) { continue; }
+                var wt = 0.5 * (1.5 - r) * (1.5 - r);
+                if (r < 0.5) { wt = 0.75 - r * r; }
+                // The radial kernel integrates to pi / 2.
+                wt *= 0.63662;
+                atomicAdd(&parity[index_of(vec3i(x, y, z))], u32(wt * LIQUID_FIXED + 0.5));
             }
         }
     }
