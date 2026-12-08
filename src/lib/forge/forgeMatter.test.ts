@@ -94,6 +94,19 @@ describe('Glass & Liquid (forge-matter)', () => {
     }
   });
 
+  it('fills a model (held still) but never a logo', () => {
+    const statue = { id: 'statue', type: 'model3d', visible: true, model3dContent: { modelData: 'blob:x' } } as unknown as Layer;
+    const filled = forgeMatterParams({ preset: 'viscous-ink', pourOver: 'statue', pourMode: 'fill', modelSpin: 0.8 }, null, [statue]).forge as any;
+    expect(filled.producers.at(-1).fill).toBe(true);
+    expect(filled.producers.find((p: any) => p.kind === 'model').spin).toBe(0);
+    const poured = forgeMatterParams({ preset: 'viscous-ink', pourOver: 'statue', modelSpin: 0.8 }, null, [statue]).forge as any;
+    expect(poured.producers.at(-1).fill).toBeUndefined();
+    expect(poured.producers.find((p: any) => p.kind === 'model').spin).toBe(0.8);
+    const mark = { id: 'mark', type: 'text', visible: false } as unknown as Layer;
+    const logo = forgeMatterParams({ preset: 'viscous-ink', pourOver: 'mark', pourMode: 'fill' }, null, [mark]).forge as any;
+    expect(logo.producers.at(-1).fill).toBeUndefined();
+  });
+
   it('never shows the layer it pours over as the picture behind', () => {
     const mark = { id: 'mark', type: 'text', visible: false } as unknown as Layer;
     const over = forgeMatterParams({ preset: 'viscous-ink', pourOver: 'mark' }, 'mark', [mark]).forge as any;

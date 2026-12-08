@@ -18,6 +18,7 @@ use super::camera::Camera;
 use super::matter::Matter;
 use super::mpm_solver::{Emitter, ForceField, MpmDomain, MpmMaterial, MpmSolver};
 use super::sdf_volume::{Blend, Form, Look, Sculpt, SdfDesc, SdfVolume, Shape};
+use super::cavity::CavityPasses;
 use super::logo::{LogoDesc, LogoPasses};
 use super::camera::Vec3;
 use super::{GhostForge, PreparedFrame, SpotLight};
@@ -265,6 +266,8 @@ pub(crate) struct MatterDesc {
     /// Pouring over a flat layer extruded into a slab (its frame comes to
     /// `MatterLayer::logo_frame`).
     pub(crate) logo: Option<LogoDesc>,
+    /// Over a model: fill it (drawn as glass) instead of pouring over it.
+    pub(crate) fill: bool,
 }
 
 impl MatterDesc {
@@ -304,6 +307,7 @@ impl MatterDesc {
                 height: num(l, "height", 0.1, 1.8, 0.8),
                 turn: num(l, "turn", -std::f32::consts::PI, std::f32::consts::PI, 0.0),
             }),
+            fill: v.get("fill").and_then(Value::as_bool).unwrap_or(false),
         }
     }
 
@@ -475,7 +479,12 @@ const LOGO_MARK: u32 = u32::MAX;
 
 /// What a solver is made for: preset, liquid, pool size, the model it
 /// pours over, its floor and the take (a change starts the pour over).
-type SolverKey = (MatterPreset, Liquid, u32, Option<String>, bool, u32);
+type SolverKey = (MatterPreset, Liquid, u32, Option<String>, bool, u32, bool);
+
+/// How full `amount` 1 fills a model (the rest is room to slosh).
+const FILL_SHARE: f32 = 0.85;
+/// The spout inside a filled model (m).
+const FILL_SPOUT_RADIUS: f32 = 0.035;
 
 /// Particles a pour over a model holds at amount 0 and 1.
 const MODEL_POUR_MIN: f32 = 30_000.0;
@@ -643,6 +652,67 @@ pub(crate) struct MatterLayer {
     /// pixels and source rect), set before each step.
     pub(crate) logo_frame: Option<(wgpu::TextureView, (u32, u32), [f32; 4])>,
     logo_passes: Option<LogoPasses>,
+    /// Filling a model: the volume holds its cavity and draws as glass.
+    filling: bool,
+    cavity_passes: Option<CavityPasses>,
+    /// The cavity's size and spout, read back once per voxelized model.
+    cavity: Option<((super::camera::Mat4, u32), Cavity)>,
+    cavity_read: Option<CavityRead>,
+}
+
+/// A filled model's inside: its volume (m³) and where the spout goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Cavity {
+    volume: f32,
+    spout: Option<Vec3>,
+}
+
+/// The cavity's count and pick on their way back from the GPU, with what
+/// they were measured on (model key, grid min, voxel size, dims).
+struct CavityRead {
+    buffer: wgpu::Buffer,
+    /// Set the frame its copy is encoded: the copy must be submitted
+    /// before the buffer is mapped.
+    fresh: bool,
+    mapped: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    key: (super::camera::Mat4, u32),
+    min: Vec3,
+    vox: f32,
+    dims: [u32; 3],
+}
+
+impl CavityRead {
+    /// The result once it is back (map it the frame after its copy).
+    fn poll(&mut self) -> Option<Cavity> {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        if std::mem::take(&mut self.fresh) {
+            return None;
+        }
+        let Some(flag) = &self.mapped else {
+            let flag = std::sync::Arc::new(AtomicBool::new(false));
+            let set = flag.clone();
+            self.buffer.slice(..).map_async(wgpu::MapMode::Read, move |r| set.store(r.is_ok(), Ordering::Release));
+            self.mapped = Some(flag);
+            return None;
+        };
+        if !flag.load(Ordering::Acquire) {
+            return None;
+        }
+        let raw: [u32; 2] = {
+            let Ok(view) = self.buffer.slice(..).get_mapped_range() else {
+                self.buffer.unmap();
+                return Some(Cavity { volume: 0.0, spout: None });
+            };
+            let words: &[u32] = bytemuck::cast_slice(&view);
+            [words[0], words[1]]
+        };
+        self.buffer.unmap();
+        let (count, pick) = super::cavity::unpack(raw, self.dims);
+        Some(Cavity {
+            volume: count as f32 * self.vox.powi(3),
+            spout: pick.map(|c| std::array::from_fn(|k| self.min[k] + (c[k] as f32 + 0.5) * self.vox)),
+        })
+    }
 }
 
 impl MatterLayer {
@@ -665,6 +735,10 @@ impl MatterLayer {
             liquid: None,
             logo_frame: None,
             logo_passes: None,
+            filling: false,
+            cavity_passes: None,
+            cavity: None,
+            cavity_read: None,
         }
     }
 
@@ -747,6 +821,20 @@ impl MatterLayer {
             // The slab draws itself (glazed white) and shades the pour.
             sdf.casts_shadow = true;
         }
+        // Filling a model: its skin is clear glass (no shadow: the liquid
+        // inside is lit through it).
+        let fill = desc.fill && collider.is_some();
+        if fill {
+            sdf.look = Look { albedo: [1.0; 3], roughness: 0.02, glass: true, ior: 1.5, absorption: [0.35, 0.25, 0.2], ..Look::default() };
+            sdf.casts_shadow = false;
+        }
+        if fill != self.filling {
+            // Mode change: voxelize afresh (shell or cavity).
+            self.filling = fill;
+            self.voxelized = None;
+            self.cavity = None;
+            self.cavity_read = None;
+        }
         if let Some(ior) = desc.ior {
             sdf.look.ior = ior;
         }
@@ -784,7 +872,8 @@ impl MatterLayer {
         // Re-voxelize a model collider when it moves or changes, and now and
         // then in case it animates.
         let revoxelize = match (&collider, self.voxelized) {
-            (Some(c), Some((model, count, age))) => model != c.model || count != c.index_count || age + 1 >= REVOXELIZE_FRAMES,
+            // A filled model holds still (its cavity is measured once).
+            (Some(c), Some((model, count, age))) => model != c.model || count != c.index_count || (!fill && age + 1 >= REVOXELIZE_FRAMES),
             (Some(_), None) => true,
             (None, Some((_, count, age))) if logo.is_some() && count == LOGO_MARK => age + 1 >= REVOXELIZE_FRAMES,
             (None, Some(_)) => true,
@@ -804,6 +893,28 @@ impl MatterLayer {
                     let shell = volume.voxel_size(sdf.min, sdf.max) * 1.5;
                     volume.encode_voxelize(device, encoder, c.vertices, c.indices, c.index_count, c.model, shell);
                     volume.set_picture(device, encoder, &self.matter.sdf, None);
+                    volume.hollow = 0.0;
+                    if fill {
+                        // Its inside, drawn as the shell round it. The
+                        // voxelizer measures 3 voxels out: the spout goes
+                        // where the inside is at least that far from the skin.
+                        let passes = self.cavity_passes.get_or_insert_with(|| CavityPasses::new(device));
+                        let vox = volume.voxel_size(sdf.min, sdf.max);
+                        volume.encode_cavity(device, encoder, passes, shell, (3.0 * vox - shell) * 0.95);
+                        volume.hollow = shell;
+                        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                            label: Some("Forge Cavity Readback"),
+                            size: 8,
+                            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                            mapped_at_creation: false,
+                        });
+                        encoder.copy_buffer_to_buffer(&passes.result, 0, &buffer, 0, 8);
+                        // `update` recentres the grid on cubic voxels: the
+                        // pick is a cell of that grid.
+                        let half: Vec3 = std::array::from_fn(|k| volume.dims[k] as f32 * vox * 0.5);
+                        let min = std::array::from_fn(|k| (sdf.min[k] + sdf.max[k]) * 0.5 - half[k]);
+                        self.cavity_read = Some(CavityRead { buffer, fresh: true, mapped: None, key: (c.model, c.index_count), min, vox, dims: volume.dims });
+                    }
                     volume.update(queue, &sdf);
                     self.voxelized = Some((c.model, c.index_count, 0));
                 }
@@ -835,12 +946,30 @@ impl MatterLayer {
             self.solver = None;
             return;
         };
+        if let Some(read) = self.cavity_read.as_mut()
+            && let Some(cavity) = read.poll()
+        {
+            self.cavity = Some((read.key, cavity));
+            self.cavity_read = None;
+        }
+        // Filling waits for its cavity; one too small (or open) holds nothing.
+        let cavity = self.cavity.filter(|(key, _)| fill && self.voxelized.is_some_and(|(m, n, _)| (m, n) == *key)).map(|(_, c)| c);
+        if fill && cavity.is_none_or(|c| c.spout.is_none() || c.volume < 1e-4) {
+            self.solver = None;
+            self.liquid = None;
+            return;
+        }
         // Over a model the amount sets the pool; with a floor the pour
         // stops when it is all out, without one it falls away and pours on.
         let over_model = self.voxelized.is_some() && desc.collider.is_some();
-        let capacity = if over_model { (MODEL_POUR_MIN + desc.amount * (MODEL_POUR_MAX - MODEL_POUR_MIN)) as u32 } else { desc.max_particles };
-        let floor = !over_model || desc.floor;
-        let key = (desc.preset, liquid, capacity, self.voxelized.and(desc.collider.clone()), floor, if over_model { desc.pour_take } else { 0 });
+        let capacity = match cavity {
+            // Filled to `amount` of the inside, at the solver's rest density.
+            Some(c) => (desc.amount * FILL_SHARE * c.volume / POUR_DOMAIN.dx.powi(3) * LIQUID_PPC).clamp(2_000.0, MODEL_POUR_MAX) as u32,
+            None if over_model => (MODEL_POUR_MIN + desc.amount * (MODEL_POUR_MAX - MODEL_POUR_MIN)) as u32,
+            None => desc.max_particles,
+        };
+        let floor = !over_model || desc.floor || fill;
+        let key = (desc.preset, liquid, capacity, self.voxelized.and(desc.collider.clone()), floor, if over_model { desc.pour_take } else { 0 }, fill);
         let fresh = self.solver.as_ref().is_none_or(|(have, _)| *have != key);
         if fresh {
             let (mut domain, _) = preset_pour(desc.preset);
@@ -860,7 +989,7 @@ impl MatterLayer {
             // Over a model the ink wets it: it clings and runs down the
             // form rather than leaving the top as a free sheet.
             if self.voxelized.is_some() {
-                solver.adhesion = MODEL_ADHESION;
+                solver.adhesion = if fill { 0.0 } else { MODEL_ADHESION };
                 solver.cohesion = MODEL_COHESION;
             }
             self.solver = Some((key, solver));
@@ -872,7 +1001,10 @@ impl MatterLayer {
         }
         self.since_step = 0;
         let (_, mut nozzle) = preset_pour(desc.preset);
-        if over_model {
+        if let Some(spout) = cavity.and_then(|c| c.spout) {
+            // Inside, at the top of the cavity: a gentle stream down.
+            nozzle = Emitter { position: spout, velocity: [0.0, -1.0, 0.0], radius: FILL_SPOUT_RADIUS, rate: 0.0 };
+        } else if over_model {
             nozzle.position[0] += desc.pour_at[0];
             nozzle.position[2] += desc.pour_at[1];
         }
@@ -889,7 +1021,12 @@ impl MatterLayer {
             None
         };
         solver.fields.clear();
-        if self.splash > 0 {
+        if self.splash > 0 && fill {
+            // Inside a model a kick sloshes the fill.
+            let at = [nozzle.position[0], nozzle.position[1] - 0.25, nozzle.position[2]];
+            solver.fields.push(ForceField::Attract { position: at, strength: -40.0 * self.splash as f32 / SPLASH_FRAMES as f32, radius: 0.3 });
+            self.splash = self.splash.saturating_sub(SIM_EVERY);
+        } else if self.splash > 0 {
             // Push the pool out from under the nozzle: a crown.
             let at = [nozzle.position[0], 0.3, nozzle.position[2]];
             solver.fields.push(ForceField::Attract { position: at, strength: -90.0 * self.splash as f32 / SPLASH_FRAMES as f32, radius: 0.45 });
@@ -909,7 +1046,8 @@ impl MatterLayer {
                 self.liquid = Some(volume);
             }
             let volume = self.liquid.as_mut().expect("made above");
-            let sdf = liquid_surface(&d, liquid, desc.liquid_colour, desc.clarity);
+            // Inside glass the liquid is opaque: the glass refracts it.
+            let sdf = liquid_surface(&d, liquid, desc.liquid_colour, if fill { 0.0 } else { desc.clarity });
             volume.update(queue, &sdf);
             let cells_to_world = [[d.dx, 0.0, 0.0, 0.0], [0.0, d.dx, 0.0, 0.0], [0.0, 0.0, d.dx, 0.0], [d.origin[0], d.origin[1], d.origin[2], 1.0]];
             volume.encode_liquid_field(device, encoder, solver.particles(), solver.active, cells_to_world, LIQUID_PPC, LIQUID_ISO);
@@ -935,8 +1073,9 @@ impl MatterLayer {
         aspect: f32,
     ) {
         let focal_px = height as f32 * 0.5 / (camera.fov_y(aspect) * 0.5).tan();
-        // A model collider is never drawn: the model draws itself.
-        let model_collider = self.voxelized.is_some_and(|(_, count, _)| count != LOGO_MARK);
+        // A model collider is never drawn (the model draws itself), unless
+        // filled: then it is the model, as glass.
+        let model_collider = !self.filling && self.voxelized.is_some_and(|(_, count, _)| count != LOGO_MARK);
         let mut volumes: Vec<&SdfVolume> = if model_collider { Vec::new() } else { self.volume.iter().map(|(_, v)| v).collect() };
         // A surfaced liquid draws as its volume, not as splats.
         let solvers: Vec<&MpmSolver> = if self.liquid.is_some() { Vec::new() } else { self.solver.iter().map(|(_, s)| s).collect() };

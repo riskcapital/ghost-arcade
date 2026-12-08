@@ -308,7 +308,7 @@ struct Volume {
     absorb: vec4f,        // rgb per metre, glass flag
     glow: vec4f,          // seam glow rgb, backdrop flag (rays off screen clamp to its edge)
     emissive: vec4f,
-    liquid: vec4f,        // liquid flag (one tint, refraction reach from the skin), _, _, _
+    liquid: vec4f,        // liquid flag (one tint, refraction reach from the skin), hollow wall m (drawn as |d + w| - w), _, _
 };
 "#;
 
@@ -576,9 +576,13 @@ fn build(@builtin(global_invocation_id) id: vec3u) {
     }
     if (vol.voronoi.w > 0.0) { d = abs(d) - vol.voronoi.w; }
     // Close the form two voxels inside the grid, so nothing is cut open.
-    let inset = abs(p - (vol.bmin.xyz + vol.bmax.xyz) * 0.5) - ((vol.bmax.xyz - vol.bmin.xyz) * 0.5 - 2.0 * vox);
-    let box_d = length(max(inset, vec3f(0.0))) + min(max(inset.x, max(inset.y, inset.z)), 0.0);
-    d = max(d, box_d);
+    // A cavity is solid all round already: closing it would put a wall
+    // where its outside meets the grid.
+    if (vol.liquid.y <= 0.0) {
+        let inset = abs(p - (vol.bmin.xyz + vol.bmax.xyz) * 0.5) - ((vol.bmax.xyz - vol.bmin.xyz) * 0.5 - 2.0 * vox);
+        let box_d = length(max(inset, vec3f(0.0))) + min(max(inset.x, max(inset.y, inset.z)), 0.0);
+        d = max(d, box_d);
+    }
     // Warped fields stretch distance; scale back to stay a bound.
     let lip = 1.0 / (1.0 + vol.warp.x * vol.warp.y * 2.0 + vol.warp.w * vol.gyroid.w * 0.5);
     textureStore(out_volume, id, vec4f(d * lip));
@@ -762,7 +766,10 @@ const MARCH_WGSL: &str = r#"
 
 fn sdf(p: vec3f) -> f32 {
     let uvw = (p - vol.bmin.xyz) / (vol.bmax.xyz - vol.bmin.xyz);
-    return textureSampleLevel(sdf_tex, sdf_sampler, uvw, 0.0).r;
+    let raw = textureSampleLevel(sdf_tex, sdf_sampler, uvw, 0.0).r;
+    // A cavity drawn as the wall round it (a filled model's glass).
+    if (vol.liquid.y > 0.0) { return abs(raw + vol.liquid.y) - vol.liquid.y; }
+    return raw;
 }
 
 // Empty-space skipping (volumes with a coarse map, `emissive.w`): mip 3
@@ -1357,6 +1364,9 @@ pub(crate) struct SdfVolume {
     /// A poured liquid's surface: tinted once (by its absorption alone),
     /// and what is behind it read from just past the skin it coats.
     pub(crate) liquid: bool,
+    /// > 0: the field is a cavity (`cavity.rs`) and draws as its wall,
+    /// this thick (m).
+    pub(crate) hollow: f32,
     /// Where a logo's picture lies on its slab (`logo.rs` writes it; all
     /// zero = none): the drawn box's frame uv, half extents and lift, turn.
     picture_map: wgpu::Buffer,
@@ -1772,6 +1782,7 @@ impl SdfVolume {
         Self {
             over_backdrop: false,
             liquid: false,
+            hollow: 0.0,
             dims,
             format,
             build_group: device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1902,7 +1913,7 @@ impl SdfVolume {
             absorb: [l.absorption[0], l.absorption[1], l.absorption[2], if l.glass { 1.0 } else { 0.0 }],
             glow: [l.seam_glow[0], l.seam_glow[1], l.seam_glow[2], if self.over_backdrop { 1.0 } else { 0.0 }],
             emissive: [l.emissive[0], l.emissive[1], l.emissive[2], if self.coarse { 1.0 } else { 0.0 }],
-            liquid: [if self.liquid { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
+            liquid: [if self.liquid { 1.0 } else { 0.0 }, self.hollow, 0.0, 0.0],
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
         let mut kept = desc.clone();
@@ -2053,6 +2064,14 @@ impl SdfVolume {
         pass.set_pipeline(&self.liquid_resolve);
         pass.dispatch_workgroups(self.dims[0].div_ceil(4), self.dims[1].div_ceil(4), self.dims[2].div_ceil(4));
         self.has_mesh = true;
+    }
+
+    /// Make the voxelized shell (`encode_voxelize` with `shell`) the field
+    /// of its inside (see `cavity.rs`). Call `update` and `encode_build`
+    /// after.
+    pub(crate) fn encode_cavity(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, passes: &mut super::cavity::CavityPasses, shell: f32, clearance: f32) {
+        debug_assert!(self.dims.iter().product::<u32>() < 1 << 21, "the pick packs a voxel in 21 bits");
+        passes.encode(device, encoder, &self.uniforms, &self.mesh_field, &self.mesh_parity, self.dims, shell, clearance);
     }
 
     pub(crate) fn clear_mesh(&mut self) {

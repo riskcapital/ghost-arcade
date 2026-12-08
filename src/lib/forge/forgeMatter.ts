@@ -56,6 +56,18 @@ export const forgeMatterParamSchema: ParamControl[] = [
   { kind: 'color', key: 'tint', label: 'Tint', default: [255, 115, 190], group: 'Glass', showWhen: GLASS },
   { kind: 'slider', key: 'tintAmount', label: 'Tint strength', min: 0, max: 1, step: 0.01, default: 0, group: 'Glass', showWhen: GLASS },
   { kind: 'layer', key: 'pourOver', label: 'Pour over', layerTypes: ['model3d', 'svg', 'text', 'media'], none: 'The ink form', default: '', group: 'Pour over', showWhen: LIQUID },
+  {
+    kind: 'select',
+    key: 'pourMode',
+    label: 'Mode',
+    options: [
+      { value: 'over', label: 'Pour over it' },
+      { value: 'fill', label: 'Fill it (models only)' },
+    ],
+    default: 'over',
+    group: 'Pour over',
+    showWhen: LIQUID,
+  },
   { kind: 'slider', key: 'modelSize', label: 'Model size', min: 0.3, max: 1.5, step: 0.01, default: 1, group: 'Pour over', showWhen: LIQUID },
   { kind: 'slider', key: 'modelHeight', label: 'Model height', min: -0.5, max: 0.8, step: 0.01, default: 0, group: 'Pour over', showWhen: LIQUID },
   { kind: 'slider', key: 'modelTurn', label: 'Model turn', min: -180, max: 180, step: 1, default: 0, group: 'Pour over', showWhen: LIQUID },
@@ -382,7 +394,8 @@ function pourOverModel(p: Record<string, unknown>, layers: readonly Layer[] | nu
       position: [0, 0.62 * (s / 0.3) + num(p.modelHeight, 0, -0.5, 0.8), 0],
       scale: [s, s, s],
       rotationY: (num(p.modelTurn, 0, -180, 180) * Math.PI) / 180,
-      spin: num(p.modelSpin, 0, -1, 1),
+      // A filled model holds still: its inside is measured once.
+      spin: p.pourMode === 'fill' ? 0 : num(p.modelSpin, 0, -1, 1),
       ...(p.modelLook === 'ceramic' ? { material: CERAMIC } : modelLayerLook(layer)),
     },
   };
@@ -441,6 +454,8 @@ export function forgeMatterParams(
             pourX: num(p.pourX, 0, -0.7, 0.7),
             pourZ: num(p.pourZ, 0, -0.7, 0.7),
             ...(model.logo ? { logo: model.logo } : {}),
+            // Filling: a model only (a logo slab has no inside to fill).
+            ...(p.pourMode === 'fill' && !model.logo ? { fill: true } : {}),
           } : {}),
         },
       ],

@@ -22,6 +22,7 @@ pub(crate) mod depth;
 pub(crate) mod gbuffer;
 pub(crate) mod ibl;
 pub(crate) mod layer;
+pub(crate) mod cavity;
 pub(crate) mod logo;
 pub(crate) mod matter;
 pub(crate) mod matter_layer;

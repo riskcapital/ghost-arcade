@@ -661,7 +661,17 @@ impl ForgeLayer {
         }
         let mut models = Vec::new();
         let mut meshes = Vec::new();
+        // A model being filled draws as its glass shell (the matter's), not itself.
+        let filled = desc.producers.iter().find_map(|p| match p {
+            Producer::Matter(m) if m.fill => m.collider.as_deref(),
+            _ => None,
+        });
         for producer in &desc.producers {
+            if let Producer::Model { source_id, .. } = producer
+                && Some(source_id.as_str()) == filled
+            {
+                continue;
+            }
             let mut model_look = (None, None);
             let (mesh, transform, material, casts_shadow) = match producer {
                 Producer::Primitive { shape, transform, material, casts_shadow } => {
