@@ -487,8 +487,8 @@
         <button class="pro-tool" onclick={a.scramble} title="New settings for every playing visual and effect"><Icon name="fx" size={17} /><span>Random</span></button>
       {:else if view === 'show'}
         <button class="pro-tool" disabled={ss.locked} onclick={openShowFile}><Icon name="upload" size={17} /><span>Open show</span></button>
-        {#if !ss.locked}<button class="pro-tool" class:active={s.testGrid} aria-pressed={s.testGrid} title="Test grid on the projector (T)" onclick={a.toggleTestGrid}><Icon name="frame" size={17} /><span>Test grid</span></button>
-          <button class="pro-tool" title="Nudge the mapping to the venue in Map" onclick={() => setView('map')}><MapIcon name="point" size={17} /><span>Nudge map</span></button>{/if}
+        {#if !ss.locked}<button class="pro-icon" class:active={s.testGrid} aria-pressed={s.testGrid} aria-label="Test grid on the projector" title="Test grid on the projector (T)" onclick={a.toggleTestGrid}><Icon name="frame" size={18} /></button>
+          <button class="pro-icon" aria-label="Nudge the mapping in Map" title="Nudge the mapping to the venue in Map" onclick={() => setView('map')}><MapIcon name="point" size={18} /></button>{/if}
         {#if ss.imported}<button class="pro-tool lock" class:active={ss.locked} aria-pressed={ss.locked} title={ss.locked ? 'Tap to unlock' : 'Lock the screen during the show'} onclick={() => (ss.locked = !ss.locked)}><Icon name={ss.locked ? 'lock' : 'unlock'} size={17} /><span>{ss.locked ? 'Locked' : 'Lock'}</span></button>{/if}
       {/if}
     </div>
