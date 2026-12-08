@@ -46,6 +46,7 @@
   import { desktopBrush, streamsToDesktop } from '../../../mobile/studio/pro/desktopLink';
   import ProDesktopLink from './ProDesktopLink.svelte';
   import ProDesktopMap from './ProDesktopMap.svelte';
+  import ProDeskDeck from './ProDeskDeck.svelte';
   import { newStageLines, surfaceGuide } from '../../../mobile/studio/pro/paint/stageLines';
   import type { PaintDoc, Stroke } from '../../../mobile/studio/pro/paint/paintDoc';
   import { pencilSwitch, type CanvasTool } from '../../../mobile/studio/pro/proPencil';
@@ -108,6 +109,10 @@
   $effect(() => { const on = paintOpen && !paintLines; a.paintCovers(on); return () => a.paintCovers(false); });
   let linkOpen = $state(false);
   let deskMap = $state(false);
+  /** Play: the linked desktop's crossfader, macros and snapshots. */
+  let deckOpen = $state(false);
+  // Flux lets go on the desktop when Play's pad goes away or the link drops.
+  $effect(() => { if (view !== 'play' || !s.fluxPerform || desktopLink.state !== 'linked') desktopLink.flux.stop(); });
   let deskMapper: ProDesktopMap | undefined = $state();
   /** Play's Draw: draw over the program into the painting the selected deck row plays. */
   let liveDraw = $state(false);
@@ -574,7 +579,7 @@
       {#if s.blackout}<span class="state danger">Blackout</span>{:else if s.frozen}<span class="state">Held</span>{/if}
       {#if view === 'map' && !s.show.mapping}<span class="state">Mapping off: the projector shows the whole picture</span>{/if}
       {#if s.stageShown && view === 'map'}<span class="state quiet">Demo stage, only on this iPad</span>{/if}
-      {#if view === 'play'}<span class="grow"></span><button class="desk-edit" class:active={liveDraw} aria-pressed={liveDraw} data-draw-live title={livePainting ? 'Draw on the painting this row plays, over the program' : 'Start a live painting on this row and draw over the program'} onclick={drawLive}><Icon name="paint" size={14} />Draw</button>{/if}
+      {#if view === 'play'}<span class="grow"></span>{#if desktopLink.state === 'linked'}<button class="desk-edit" class:active={deckOpen} aria-pressed={deckOpen} data-desk-deck title="The desktop's crossfader, macros and snapshots" onclick={() => (deckOpen = !deckOpen)}><Icon name="link" size={14} />Desktop deck</button>{/if}<button class="desk-edit" class:active={liveDraw} aria-pressed={liveDraw} data-draw-live title={livePainting ? 'Draw on the painting this row plays, over the program' : 'Start a live painting on this row and draw over the program'} onclick={drawLive}><Icon name="paint" size={14} />Draw</button>{/if}
       {#if view === 'map'}<span class="grow"></span>{#if desktopLink.state === 'linked' || desktopLink.state === 'lost'}<button class="desk-edit" class:active={deskMap} aria-pressed={deskMap} onclick={() => (deskMap = !deskMap)}><Icon name="link" size={14} />Edit the desktop</button>{/if}<label class="pro-switch small mapping-switch"><span><Icon name="power" size={14} />Mapping</span><input type="checkbox" role="switch" aria-label="Mapping" checked={s.show.mapping} onchange={(e) => a.setMapping(e.currentTarget.checked)} /></label>{/if}
     </div>
     <div class="pro-stage">
@@ -594,7 +599,8 @@
           ondoc={(d) => { a.paintDoc(d); if (linesPrev && desktopLink.state === 'linked') linesDoc(linesPrev, d); linesPrev = d; linesUndo = !!linesDrawer?.canUndo(); }}
           onhover={(p) => { if (desktopLink.state === 'linked' && p) desktopLink.hover(p.x, p.y); }} />
           <LiveDrawBar bind:tools={liveTools} canUndo={linesUndo} onundo={() => linesDrawer?.undo()} onclear={() => linesDrawer?.clear()} onclose={() => (linesLiveOn = false)} />{/if}
-        {#if view === 'play' && s.fluxPerform && !s.visualsDown && !liveDraw}<FluxPad value={s.flux} onchange={a.setFlux} />{/if}
+        {#if view === 'play' && s.fluxPerform && !s.visualsDown && !liveDraw}<FluxPad value={s.flux} onchange={(v) => { a.setFlux(v); if (desktopLink.fluxToDesk && desktopLink.state === 'linked') desktopLink.flux.send(v); }} />{/if}
+        {#if view === 'play' && deckOpen && desktopLink.state === 'linked' && !liveDraw}<ProDeskDeck onclose={() => (deckOpen = false)} />{/if}
         {#if view === 'play' && liveDraw && livePainting}<LiveDraw bind:this={liveDrawer} paintingId={livePainting} tools={liveTools} onlive={a.paintLive} ondoc={(d) => { a.paintDoc(d); liveUndo = !!liveDrawer?.canUndo(); }}
           onhover={(p) => { if (desktopLink.state === 'linked') { if (p) desktopLink.hover(p.x, p.y); } }} />{/if}
         {#if view === 'play' && liveDraw && livePainting}<LiveDrawBar bind:tools={liveTools} canUndo={liveUndo} onundo={() => liveDrawer?.undo()} onclear={() => liveDrawer?.clear()} onclose={() => (liveDraw = false)} />{/if}

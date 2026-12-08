@@ -4,6 +4,8 @@
  * to a light-painting layer on the desktop, with pressure, and the hovering Pencil shows a crosshair
  * on the projection.
  */
+import { createFluxLink } from '../fluxLink';
+import { readVjDeck, type VjDeck } from './desktopDeck';
 import { LiveInputSender } from './liveInputSender';
 import { deskInstrument, type DeskInstrument } from './touchStage';
 import { rememberedDesktopSocket } from '../companionLink';
@@ -64,6 +66,14 @@ class DesktopLink {
   stage = $state(false);
   /** The Touch Stage's Pencil, fingers and tilt, about 60 times a second while it is open. */
   readonly live = new LiveInputSender((m) => this.send(m));
+  /** The desktop's live deck (its vj_clips_sync): crossfader, macros, snapshots. Null until it sends one. */
+  vj = $state.raw<VjDeck | null>(null);
+  /** Until when a control moved here keeps its value against the desktop's echo (no bounce while dragging). */
+  private vjHold = 0;
+  /** Play's Flux pad also plays the desktop's output. */
+  fluxToDesk = $state(false);
+  /** Flux to the desktop, rate-limited, released when the link or the pad stops. */
+  readonly flux = ((self: DesktopLink) => createFluxLink({ get readyState() { return self.ws?.readyState ?? 3; }, send: (text: string) => self.ws?.send(text) }))(this);
   /** Editing the desktop's mapping: the tool, the picked point and the undo steps, shared by the editor and the side panels. */
   tool = $state<DeskTool>('points');
   point = $state<Handle | null>(null);
@@ -162,6 +172,7 @@ class DesktopLink {
     if (msg.type === 'select_layer' && typeof msg.layerId === 'string') { this.selected = msg.layerId; return; }
     if (msg.type === 'phone_camera_answer' || msg.type === 'phone_camera_ice' || msg.type === 'phone_vision_status') { void this.feed?.receive(msg as never).catch(() => undefined); return; }
     if (msg.type === 'output_preview_frame') { this.showFrame((msg as { jpeg?: unknown }).jpeg); return; }
+    if (msg.type === 'vj_clips_sync') { this.takeDeck((msg as { vjClips?: unknown }).vjClips); return; }
     if (msg.type !== 'sync' || !Array.isArray(msg.project?.layers)) return;
     const p = msg.project!;
     const caps = (msg as { capabilities?: unknown }).capabilities;
@@ -181,6 +192,19 @@ class DesktopLink {
       .filter((l) => l && l.type === 'lightpainting' && typeof l.id === 'string')
       .map((l) => ({ id: l.id as string, name: typeof l.name === 'string' && l.name ? l.name.slice(0, 60) : 'Light painting' }));
     if (!this.layers.some((l) => l.id === this.target)) this.setTarget(this.layers[0]?.id ?? null);
+  }
+
+  private takeDeck(raw: unknown) {
+    const next = readVjDeck(raw);
+    if (!next) return;
+    const mine = this.vj;
+    // A fader or macro moved here a moment ago keeps its value until the desktop has caught up.
+    this.vj = mine && performance.now() < this.vjHold ? { ...next, crossfaderValue: mine.crossfaderValue, macros: mine.macros } : next;
+  }
+  /** Play the desktop's deck: a crossfader, macro or snapshot message, reflected here at once. */
+  deck(msg: Record<string, unknown> & { type: string }, local?: Partial<VjDeck>) {
+    if (!this.send(msg)) return;
+    if (local && this.vj) { this.vj = { ...this.vj, ...local }; this.vjHold = performance.now() + 600; }
   }
 
   pinsFor(l: DesktopWarpLayer): ReadonlySet<string> { return new Set(this.pins[pinsKey(l)] ?? []); }
