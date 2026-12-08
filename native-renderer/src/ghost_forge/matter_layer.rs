@@ -502,6 +502,10 @@ fn liquid_surface(d: &MpmDomain, liquid: Liquid, colour: Option<[f32; 3]>, clari
         // Per metre: a 2 cm coat keeps its colour at any clarity.
         let depth = 320.0 * (1.0 - clarity) + 60.0;
         look.absorption = std::array::from_fn(|k| (1.0 - c[k].clamp(0.02, 1.0)) * depth);
+        // Not clear water: it scatters some of its own colour back, more
+        // the less clear it is.
+        look.subsurface = c;
+        look.subsurface_amount = 0.06 + 0.45 * (1.0 - clarity);
     }
     SdfDesc {
         min: d.origin,
@@ -517,6 +521,8 @@ fn liquid_surface(d: &MpmDomain, liquid: Liquid, colour: Option<[f32; 3]>, clari
 
 /// How hard a liquid poured over a model clings to it (m/s², about 3 g; half that lets it sheet off the top again).
 const MODEL_ADHESION: f32 = 30.0;
+/// Its surface pull (m/s² per step of density a cell): runs bead into drips.
+const MODEL_COHESION: f32 = 2.5;
 
 /// The volume a liquid pours over a model in: no forms of its own (the
 /// voxelized model is the whole field), never drawn (the model draws itself).
@@ -767,6 +773,7 @@ impl MatterLayer {
             // form rather than leaving the top as a free sheet.
             if self.voxelized.is_some() {
                 solver.adhesion = MODEL_ADHESION;
+                solver.cohesion = MODEL_COHESION;
             }
             self.solver = Some((key, solver));
             self.since_step = u32::MAX / 2;
@@ -808,7 +815,9 @@ impl MatterLayer {
         if desc.collider.is_some() {
             let d = solver.domain;
             if self.liquid.as_ref().is_none_or(|v| v.dims != d.dims) {
-                self.liquid = Some(SdfVolume::new(device, &self.matter.sdf, d.dims, self.adapter_r16));
+                let mut volume = SdfVolume::new(device, &self.matter.sdf, d.dims, self.adapter_r16);
+                volume.coarse = true;
+                self.liquid = Some(volume);
             }
             let volume = self.liquid.as_mut().expect("made above");
             let sdf = liquid_surface(&d, liquid, desc.liquid_colour, desc.clarity);

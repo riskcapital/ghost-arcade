@@ -228,7 +228,7 @@ struct Sim {
     origin: vec4f,      // world xyz, dx (m)
     step: vec4f,        // dt, gravity (cells/s²), particle volume, particle mass
     mat: vec4f,         // mu (bulk for fluid), lambda, viscosity, kind
-    plastic: vec4f,     // theta_c, theta_s, hardening, friction angle alpha
+    plastic: vec4f,     // theta_c, theta_s, hardening, friction angle alpha (fluids: x = cohesion, cells/s²)
     bounds: vec4f,      // friction, collider present, max cells per step, recycle floor (cells)
     fields: array<vec4f, 8>,
     time: vec4f,        // time, frame, field count, _
@@ -455,15 +455,24 @@ fn g2p_particle(i: u32, origin: vec3i) {
     let w = weights(fx);
     var nv = vec3f(0.0);
     var nc = mat3x3f(vec3f(0.0), vec3f(0.0), vec3f(0.0));
+    var rho_grad = vec3f(0.0);
     let rel = base - origin;
     let local = all(rel >= vec3i(0)) && all(rel <= vec3i(SPAN - 3));
     for (var k = 0; k < 27; k++) {
         let o = vec3i(k % 3, (k / 3) % 3, k / 9);
         let weight = w.x[o.x] * w.y[o.y] * w.z[o.z];
-        var gv: vec3f;
-        if (local) { gv = wg_v[local_slot(rel + o)].xyz; } else { gv = grid_v[node_index(base + o)].xyz; }
+        var g4: vec4f;
+        if (local) { g4 = wg_v[local_slot(rel + o)]; } else { g4 = grid_v[node_index(base + o)]; }
+        let gv = g4.xyz;
         nv += weight * gv;
         nc += outer(gv * (4.0 * weight), vec3f(o) - fx);
+        // Mass round it, less its own share: where the liquid is denser.
+        rho_grad += (g4.w - weight * sim.step.w) * (4.0 * weight) * (vec3f(o) - fx);
+    }
+    // Cohesion (fluids): a pull up the density gradient. Zero in the bulk,
+    // inward at the surface, so threads neck and drips bead and let go.
+    if (is_fluid() && sim.plastic.x > 0.0) {
+        nv += sim.step.x * sim.plastic.x * rho_grad / (8.0 * sim.step.w);
     }
     let dt = sim.step.x;
     let lo = vec3f(2.0);
@@ -822,6 +831,9 @@ pub(crate) struct MpmSolver {
     /// a wetting liquid clings and runs down a form instead of leaving its
     /// edges as a free sheet.
     pub(crate) adhesion: f32,
+    /// Fluids: pull up the density gradient (m/s² at a full step of
+    /// density per cell): surface tension's look, threads that bead.
+    pub(crate) cohesion: f32,
     /// Bench switch: 1 = skip P2G, 2 = skip G2P, 4 = skip the sort.
     skip: u32,
     frame: u32,
@@ -1080,6 +1092,7 @@ impl MpmSolver {
             recycle_floor: f32::NEG_INFINITY,
             max_substeps: MAX_SUBSTEPS,
             adhesion: 0.0,
+            cohesion: 0.0,
             skip: 0,
             frame: 0,
             time: 0.0,
@@ -1124,7 +1137,7 @@ impl MpmSolver {
             origin: [d.origin[0], d.origin[1], d.origin[2], d.dx],
             step: [dt, d.gravity / d.dx, p_vol, 1.0],
             mat: [mat0, mat1, m.viscosity, m.kind as u32 as f32],
-            plastic: [m.theta_c, m.theta_s, if m.kind == MaterialKind::Sand { 0.0 } else { m.hardening }, alpha],
+            plastic: if m.kind == MaterialKind::Fluid { [self.cohesion / d.dx, 0.0, 0.0, 0.0] } else { [m.theta_c, m.theta_s, if m.kind == MaterialKind::Sand { 0.0 } else { m.hardening }, alpha] },
             bounds: [m.friction, 0.0, 0.9, 0.0],
             fields,
             time: [self.time, self.frame as f32, self.fields.len().min(4) as f32, substeps as f32],

@@ -84,8 +84,8 @@ fn neon_strips(neon: impl Fn([f32; 3]) -> Material, backdrop: &[(Mat4, Material)
 }
 
 fn stills() -> Vec<MatterStill> {
-    let wall = Material { albedo: [0.03, 0.03, 0.032], roughness: 0.9, metallic: 0.0, emissive: [0.0; 3], clearcoat: 0.0 };
-    let neon = |rgb: [f32; 3]| Material { albedo: [0.0; 3], roughness: 0.5, metallic: 0.0, emissive: rgb, clearcoat: 0.0 };
+    let wall = Material { albedo: [0.03, 0.03, 0.032], roughness: 0.9, metallic: 0.0, emissive: [0.0; 3], clearcoat: 0.0, fade: 0.0 };
+    let neon = |rgb: [f32; 3]| Material { albedo: [0.0; 3], roughness: 0.5, metallic: 0.0, emissive: rgb, clearcoat: 0.0, fade: 0.0 };
     let backdrop = vec![(compose(&translation([0.0, 4.0, -6.0]), &scale([30.0, 8.0, 0.2])), wall)];
     let glass_lights = || {
         vec![
@@ -237,7 +237,7 @@ fn forge_matter_stills_and_budget() {
     let output_view = output.create_view(&Default::default());
     let (cube_v, cube_i) = super::layer::cuboid();
     let cube = GpuMesh::new(device, &cube_v, &cube_i);
-    let floor_mat = Material { albedo: [0.02, 0.019, 0.018], roughness: 0.22, metallic: 0.0, emissive: [0.0; 3], clearcoat: 0.6 };
+    let floor_mat = Material { albedo: [0.02, 0.019, 0.018], roughness: 0.22, metallic: 0.0, emissive: [0.0; 3], clearcoat: 0.6, fade: 0.0 };
     let floor_model = compose(&translation([0.0, -0.05, 0.0]), &scale([40.0, 0.1, 40.0]));
     let ambient = Ambient { sky: [0.004, 0.0045, 0.006], ground: [0.002, 0.0018, 0.0016], strips: 0.18 };
     let _ = (rotation_x(0.0), rotation_y(0.0));
@@ -294,9 +294,9 @@ fn forge_matter_stills_and_budget() {
         eprintln!("[forge-matter] {}: pre-rolled {} frames in {:.1} s", still.name, still.preroll, started.elapsed().as_secs_f64());
 
         let meshes = || {
-            let mut list = vec![MeshDraw { mesh: &cube, model: floor_model, prev_model: floor_model, material: floor_mat, casts_shadow: true }];
+            let mut list = vec![MeshDraw { mesh: &cube, model: floor_model, prev_model: floor_model, material: floor_mat, casts_shadow: true, look: None, texture: None }];
             for (model, material) in &still.props {
-                list.push(MeshDraw { mesh: &cube, model: *model, prev_model: *model, material: *material, casts_shadow: material.emissive == [0.0; 3] });
+                list.push(MeshDraw { mesh: &cube, model: *model, prev_model: *model, material: *material, casts_shadow: material.emissive == [0.0; 3], look: None, texture: None });
             }
             list
         };

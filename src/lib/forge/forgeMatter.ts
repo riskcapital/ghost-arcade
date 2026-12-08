@@ -60,6 +60,18 @@ export const forgeMatterParamSchema: ParamControl[] = [
   { kind: 'slider', key: 'modelHeight', label: 'Model height', min: -0.5, max: 0.8, step: 0.01, default: 0, group: 'Pour over', showWhen: LIQUID },
   { kind: 'slider', key: 'modelTurn', label: 'Model turn', min: -180, max: 180, step: 1, default: 0, group: 'Pour over', showWhen: LIQUID },
   { kind: 'slider', key: 'modelSpin', label: 'Model spin', min: -1, max: 1, step: 0.01, default: 0, group: 'Pour over', showWhen: LIQUID },
+  {
+    kind: 'select',
+    key: 'modelLook',
+    label: 'Model look',
+    options: [
+      { value: 'layer', label: 'As on its 3D layer' },
+      { value: 'ceramic', label: 'White ceramic' },
+    ],
+    default: 'layer',
+    group: 'Pour over',
+    showWhen: LIQUID,
+  },
   { kind: 'slider', key: 'amount', label: 'Amount', min: 0.05, max: 1, step: 0.01, default: 0.4, group: 'Pour over', showWhen: LIQUID },
   { kind: 'button', key: 'pourTake', label: 'Pour again', default: 0, group: 'Pour over', showWhen: LIQUID },
   { kind: 'slider', key: 'pourX', label: 'Pour X', min: -0.7, max: 0.7, step: 0.01, default: 0, group: 'Pour over', showWhen: LIQUID },
@@ -78,8 +90,8 @@ export const forgeMatterParamSchema: ParamControl[] = [
     group: 'Pour over',
     showWhen: LIQUID,
   },
-  { kind: 'color', key: 'liquidColour', label: 'Liquid colour', default: [12, 11, 14], group: 'Matter', showWhen: LIQUID },
-  { kind: 'slider', key: 'clarity', label: 'Clarity', min: 0, max: 1, step: 0.01, default: 0, group: 'Matter', showWhen: LIQUID },
+  { kind: 'color', key: 'liquidColour', label: 'Liquid colour', default: [255, 40, 150], group: 'Matter', showWhen: LIQUID },
+  { kind: 'slider', key: 'clarity', label: 'Clarity', min: 0, max: 1, step: 0.01, default: 0.6, group: 'Matter', showWhen: LIQUID },
   {
     kind: 'select',
     key: 'material',
@@ -121,7 +133,7 @@ const box = (position: Vec3, scale: Vec3, material: Record<string, unknown>, sha
 
 const FLOOR = { kind: 'primitive', shape: 'plane', position: [0, 0, 0], scale: [40, 1, 40], material: { albedo: [0.02, 0.019, 0.018], roughness: 0.22, clearcoat: 0.6 } };
 /** Under ink over a model: a black mirror that drips and the pool read on. */
-const MIRROR_FLOOR = { kind: 'primitive', shape: 'plane', position: [0, 0, 0], scale: [40, 1, 40], material: { albedo: [0.004, 0.004, 0.005], roughness: 0.08, clearcoat: 1 } };
+const MIRROR_FLOOR = { kind: 'primitive', shape: 'plane', position: [0, 0, 0], scale: [40, 1, 40], material: { albedo: [0.004, 0.004, 0.005], roughness: 0.08, clearcoat: 1, fade: 2.4 } };
 const BACKDROP = box([0, 4, -6], [30, 8, 0.2], { albedo: [0.03, 0.03, 0.032], roughness: 0.9 });
 
 /** Four coloured tubes and a warm bar behind the glass: what it refracts. */
@@ -140,7 +152,7 @@ type Stage = {
   camera: ReturnType<typeof camera>;
   lights: ReturnType<typeof spot>[];
   fog: ReturnType<typeof fog>;
-  optics: { exposure: number; bloom: number; streak: number };
+  optics: { exposure: number; bloom: number; streak: number; aa?: boolean };
   environment: { kind: 'dusk' | 'studio'; sun: [number, number, number, number] };
   props: Record<string, unknown>[];
 };
@@ -228,7 +240,7 @@ const OVER_MODEL: Stage = {
     spot([0.2, 5.2, 0.4], [0, 0.6, 0], [1, 1, 1], 350, 0.32, 1.6),
   ],
   fog: { ...fog(0, [1, 1, 1]), ambient: 0 },
-  optics: { exposure: 1.1, bloom: 0.04, streak: 0 },
+  optics: { exposure: 1.1, bloom: 0.04, streak: 0, aa: true },
   environment: { kind: 'studio', sun: [0.7, 0.45, 30, 7] },
   props: [],
 };
@@ -280,10 +292,58 @@ export function forgeLayerBelow(layerId: string, layers: readonly Layer[] | null
 /** White glazed ceramic, as the ink form. */
 const CERAMIC = { albedo: [0.86, 0.85, 0.82], roughness: 0.12, clearcoat: 0.3 };
 
+/** model3dNative.ts `MATERIALS`: the index the core's model look reads. */
+const MODEL_MATERIALS = [
+  'source', 'standard', 'wireframe', 'glass', 'chrome', 'hologram', 'lava', 'ice',
+  'neon', 'xray', 'toon', 'matcap', 'fresnel', 'dissolve', 'glitch', 'normal', 'depth',
+];
+
+/** A 0-255 sRGB colour as linear 0-1 (the forge lights in linear). */
+const linear = (rgb: unknown, fallback: Vec3): Vec3 => {
+  const c = Array.isArray(rgb) && rgb.length >= 3 ? rgb : fallback;
+  return [0, 1, 2].map((i) => Math.pow(num(c[i], fallback[i], 0, 255) / 255, 2.2)) as Vec3;
+};
+
+/** A 3D model layer's material as the forge draws it: the surface and the
+ *  mode with its settings (`ModelLook` in the core). */
+export function modelLayerLook(layer: Layer) {
+  const c = layer.model3dContent!;
+  const mode = Math.max(0, MODEL_MATERIALS.indexOf(c.materialType ?? 'source'));
+  const emissive = linear(c.materialEmissive, [0, 0, 0]).map((v) => v * num(c.materialEmissiveIntensity, 0, 0, 8)) as Vec3;
+  const p: Record<string, [number, number, number, number]> = {
+    glass: [num(c.glassIOR, 1.5, 1, 2.5), num(c.glassThickness, 1, 0, 3), 0, 0],
+    chrome: [num(c.chromeReflectivity, 0.9, 0, 1), 0, 0, 0],
+    hologram: [num(c.hologramScanSpeed, 2, 0.05, 20), num(c.hologramScanCount, 30, 4, 120), 0, 0],
+    lava: [num(c.lavaFlowSpeed, 1, 0, 10), num(c.lavaCrackIntensity, 1, 0, 3), 0, 0],
+    ice: [num(c.iceFrostIntensity, 0.5, 0, 1), 0, 0, 0],
+    toon: [num(c.toonLevels, 4, 2, 12), 0, 0, 0],
+    fresnel: [num(c.fresnelPower, 2, 0.3, 8), 0, 0, 0],
+    dissolve: [num(c.dissolveAmount, 0, 0, 1), num(c.dissolveEdgeWidth, 0.05, 0, 0.5), 0, 0],
+  };
+  const rimColour = c.materialType === 'fresnel' ? c.fresnelColor : c.hologramRimColor;
+  const auxColour = c.materialType === 'dissolve' ? c.dissolveEdgeColor : c.lavaGlowColor;
+  return {
+    material: {
+      albedo: linear(c.materialColor, [200, 200, 200]),
+      roughness: num(c.materialRoughness, 0.5, 0.02, 1),
+      // Its own colours light as plain paint, as on the 3D layer.
+      metallic: mode === 0 ? 0 : num(c.materialMetalness, 0, 0, 1),
+      emissive,
+      clearcoat: 0,
+    },
+    look: {
+      mode,
+      p: p[c.materialType] ?? [0, 0, 0, 0],
+      rim: [...linear(rimColour, [80, 200, 255]), num(c.hologramGlitchIntensity, 0, 0, 2)],
+      aux: [...linear(auxColour, [255, 120, 20]), 0],
+    },
+  };
+}
+
 /**
  * The 3D model layer the ink pours over, as a Forge `model` producer: the
  * core loads its mesh (normalized to a 4-unit longest side, centred), draws
- * it in ceramic and voxelizes it as the liquid's collider.
+ * it as on its own layer (or in ceramic) and voxelizes it as the liquid's collider.
  */
 function pourOverModel(p: Record<string, unknown>, layers: readonly Layer[] | null | undefined) {
   const id = typeof p.pourOver === 'string' ? p.pourOver : '';
@@ -301,7 +361,7 @@ function pourOverModel(p: Record<string, unknown>, layers: readonly Layer[] | nu
       scale: [s, s, s],
       rotationY: (num(p.modelTurn, 0, -180, 180) * Math.PI) / 180,
       spin: num(p.modelSpin, 0, -1, 1),
-      material: CERAMIC,
+      ...(p.modelLook === 'ceramic' ? { material: CERAMIC } : modelLayerLook(layer)),
     },
   };
 }
@@ -321,7 +381,7 @@ export function forgeMatterParams(
   const stage = glass ? OVER_LAYER : model ? OVER_MODEL : STAGES[preset];
   const floor = !model || p.floor !== false;
   const inkBackdrop = model ? (p.inkBackdrop === 'black' || p.inkBackdrop === 'space' ? p.inkBackdrop : layerBelowId ? 'layer' : 'black') : null;
-  const liquidColour = (Array.isArray(p.liquidColour) && p.liquidColour.length >= 3 ? p.liquidColour.slice(0, 3) : [12, 11, 14]).map((v) => num(v, 12, 0, 255) / 255);
+  const liquidColour = (Array.isArray(p.liquidColour) && p.liquidColour.length >= 3 ? p.liquidColour.slice(0, 3) : [255, 40, 150]).map((v) => num(v, 128, 0, 255) / 255);
   const material = typeof p.material === 'string' && ['gold', 'ink', 'jelly'].includes(p.material) ? p.material : 'auto';
   return {
     forge: {
@@ -348,7 +408,7 @@ export function forgeMatterParams(
             collider: model.sourceId,
             backdrop: inkBackdrop,
             liquidColour,
-            clarity: num(p.clarity, 0, 0, 1),
+            clarity: num(p.clarity, 0.6, 0, 1),
             amount: num(p.amount, 0.4, 0.05, 1),
             floor,
             pourTake: num(p.pourTake, 0, 0, 1e6),

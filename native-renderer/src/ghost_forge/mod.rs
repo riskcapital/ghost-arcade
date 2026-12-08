@@ -351,11 +351,13 @@ pub(crate) struct OpticsSettings {
     pub(crate) vignette: f32,
     pub(crate) dither: f32,
     pub(crate) max_coc: f32,
+    /// Edge antialiasing (FXAA) before the composite.
+    pub(crate) aa: bool,
 }
 
 impl Default for OpticsSettings {
     fn default() -> Self {
-        Self { bloom: 0.06, streak: 0.04, dispersion: 0.0025, exposure: 1.0, shutter: 0.5, vignette: 0.35, dither: 1.0, max_coc: 28.0 }
+        Self { bloom: 0.06, streak: 0.04, dispersion: 0.0025, exposure: 1.0, shutter: 0.5, vignette: 0.35, dither: 1.0, max_coc: 28.0, aa: false }
     }
 }
 
@@ -799,6 +801,7 @@ impl GhostForge {
     pub(crate) fn prepare<'s>(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, scene: &'s ForgeScene<'s>) -> PreparedFrame<'s> {
         let mut uniforms = FrameUniforms::new(scene, self.targets.width, self.targets.height, self.display_aspect.unwrap_or(self.targets.width as f32 / self.targets.height.max(1) as f32));
         uniforms.misc[2] = self.frame_index as f32;
+        self.optics.aa = scene.optics.aa;
         queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&uniforms));
         self.moving = uniforms.view_proj != uniforms.prev_view_proj
             || scene.meshes.iter().any(|draw| draw.model != draw.prev_model)

@@ -760,6 +760,23 @@ fn sdf(p: vec3f) -> f32 {
     return textureSampleLevel(sdf_tex, sdf_sampler, uvw, 0.0).r;
 }
 
+// Empty-space skipping (volumes with a coarse map, `emissive.w`): mip 3
+// holds each 8³ brick's smallest distance (a voxel of margin round it).
+// A brick with no surface near it is crossed in one step: where `p` lies
+// in one, the ray parameter where it leaves; else -1.
+fn skip_brick(ro: vec3f, rd: vec3f, t: f32) -> f32 {
+    if (vol.emissive.w < 0.5) { return -1.0; }
+    let vox = vol.bmin.w;
+    let b = vec3i(floor((ro + rd * t - vol.bmin.xyz) / (vox * 8.0)));
+    let cd = vec3i(textureDimensions(sdf_tex, 3));
+    if (any(b < vec3i(0)) || any(b >= cd)) { return -1.0; }
+    if (textureLoad(sdf_tex, b, 3).r < vox * 2.5) { return -1.0; }
+    let lo = vol.bmin.xyz + vec3f(b) * vox * 8.0;
+    let inv = 1.0 / select(rd, vec3f(1e-6), abs(rd) < vec3f(1e-6));
+    let far = max((lo - ro) * inv, (lo + vox * 8.0 - ro) * inv);
+    return max(min(far.x, min(far.y, far.z)) + vox * 0.05, t + vox * 0.2);
+}
+
 fn box_hit(ro: vec3f, rd: vec3f) -> vec2f {
     let inv = 1.0 / rd;
     let a = (vol.bmin.xyz - ro) * inv;
@@ -776,6 +793,14 @@ fn march(ro: vec3f, rd: vec3f, t_start: f32, t_end: f32, steps: i32) -> f32 {
     var prev_t = t;
     var prev_d = 1.0;
     for (var i = 0; i < steps; i++) {
+        let skip = skip_brick(ro, rd, t);
+        if (skip > 0.0) {
+            prev_t = t;
+            prev_d = vox * 2.5;
+            t = skip;
+            if (t > t_end) { break; }
+            continue;
+        }
         let d = sdf(ro + rd * t);
         if (d < vox * 0.04) {
             // Secant refinement between the last outside sample and here.
@@ -1090,9 +1115,11 @@ fn fs_glass(in: BoxOut) -> SdfOut {
     let frost = select(0.0, rough * 0.12, vol.glow.w > 0.5 && rough > 0.03);
     var through = vec3f(0.0);
     var weight = vec3f(0.0);
-    for (var k = 0; k < 7; k++) {
-        let f = f32(k) / 6.0;
-        let w = exp(-pow(vec3f(f) - vec3f(0.08, 0.5, 0.92), vec3f(2.0)) / 0.045);
+    // No dispersion: one wavelength stands for them all.
+    let waves = select(7, 1, vol.glass.y == 0.0);
+    for (var k = 0; k < waves; k++) {
+        let f = select(f32(k) / 6.0, 0.5, waves == 1);
+        let w = select(exp(-pow(vec3f(f) - vec3f(0.08, 0.5, 0.92), vec3f(2.0)) / 0.045), vec3f(1.0), waves == 1);
         let eta = ior + (f - 0.5) * 2.0 * vol.glass.y;
         var out_dir = refract(into, -n_out, eta);
         var seen: vec3f;
@@ -1110,19 +1137,52 @@ fn fs_glass(in: BoxOut) -> SdfOut {
     }
     through /= max(weight, vec3f(1e-4));
     var spec = vec3f(0.0);
+    var wrapped = vec3f(0.0);
     let a = rough * rough;
+    let milky = vol.sss.w > 0.0;
     for (var i = 0u; i < light_count(); i++) {
         let l = normalize(lights[i].pos.xyz - p);
         let n_l = dot(n, l);
-        if (n_l <= 0.0) { continue; }
+        if (n_l <= select(0.0, -0.5, milky)) { continue; }
         let radiance = spot_radiance(i, p, n, 4);
+        wrapped += radiance * (n_l + 0.5) / 1.5;
+        if (n_l <= 0.0) { continue; }
         let h = normalize(l + v);
         spec += reflectance * d_ggx(max(dot(n, h), 0.0), a) * v_smith(n_v, n_l, a) * n_l * radiance;
     }
     let horizon = clamp(1.0 + dot(reflect(rd, n), n) * 1.5, 0.0, 1.0);
     let mirrored = surround(p, reflect(rd, n), rough) * reflectance * horizon;
-    let color = through * absorb * vol.albedo_rough.rgb * (vec3f(1.0) - reflectance) + mirrored + spec + vol.emissive.rgb;
+    var color = through * absorb * vol.albedo_rough.rgb * (vec3f(1.0) - reflectance) + mirrored + spec + vol.emissive.rgb;
+    // A milky liquid scatters light inside it: what the absorption takes
+    // from the light behind comes back as its own colour, lit (wrapped)
+    // by the lamps and the room. Thin coats stay clear, thick runs glow.
+    if (milky) {
+        let cloud = 1.0 - dot(absorb, vec3f(1.0 / 3.0));
+        color += vol.sss.rgb * vol.sss.w * cloud * (vec3f(1.0) - reflectance) * (wrapped / PI + env_diffuse(n));
+    }
     return finish(p, n, color, rough);
+}
+"#;
+
+const COARSE_SHADER: &str = r#"
+@group(0) @binding(0) var fine: texture_3d<f32>;
+@group(0) @binding(1) var coarse: texture_storage_3d<FORMAT, write>;
+
+@compute @workgroup_size(4, 4, 4)
+fn coarse_build(@builtin(global_invocation_id) id: vec3u) {
+    let cd = textureDimensions(coarse);
+    if (any(id >= cd)) { return; }
+    let fd = vec3i(textureDimensions(fine)) - 1;
+    let lo = vec3i(id) * 8 - 1;
+    var m = 1e9;
+    for (var z = 0; z < 10; z++) {
+        for (var y = 0; y < 10; y++) {
+            for (var x = 0; x < 10; x++) {
+                m = min(m, textureLoad(fine, clamp(lo + vec3i(x, y, z), vec3i(0), fd), 0).r);
+            }
+        }
+    }
+    textureStore(coarse, id, vec4f(m));
 }
 "#;
 
@@ -1158,6 +1218,12 @@ fn fs_shadow(in: BoxOut) -> @builtin(frag_depth) f32 {
     var hit = false;
     let vox = vol.bmin.w;
     for (var i = 0; i < 64; i++) {
+        let skip = skip_brick(ro, rd, t);
+        if (skip > 0.0) {
+            t = skip;
+            if (t > span.y) { break; }
+            continue;
+        }
         let d = sdf(ro + rd * t);
         if (d < vox * 0.5) { hit = true; break; }
         t += max(d, vox * 0.75);
@@ -1212,6 +1278,11 @@ pub(crate) struct SdfVolume {
     depth: wgpu::Texture,
     build: wgpu::ComputePipeline,
     build_group: wgpu::BindGroup,
+    coarse_pipeline: wgpu::ComputePipeline,
+    coarse_group: wgpu::BindGroup,
+    /// Build the coarse map of empty bricks after the grid, and let the
+    /// marches skip them (big, mostly empty volumes: a liquid's).
+    pub(crate) coarse: bool,
     vox_layout: wgpu::BindGroupLayout,
     vox_clear: wgpu::ComputePipeline,
     vox_splat: wgpu::ComputePipeline,
@@ -1486,7 +1557,8 @@ impl SdfVolume {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Forge SDF Volume"),
             size: wgpu::Extent3d { width: dims[0], height: dims[1], depth_or_array_layers: dims[2] },
-            mip_level_count: 1,
+            // Mip 3: the coarse map of empty bricks (levels 1-2 unused).
+            mip_level_count: 4,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D3,
             format,
@@ -1494,6 +1566,8 @@ impl SdfVolume {
             view_formats: &[],
         });
         let view = texture.create_view(&Default::default());
+        let mip = |level| texture.create_view(&wgpu::TextureViewDescriptor { base_mip_level: level, mip_level_count: Some(1), ..Default::default() });
+        let (store_view, coarse_view) = (mip(0), mip(3));
         let buffer = |label, size: u64, usage| {
             device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false })
         };
@@ -1554,6 +1628,40 @@ impl SdfVolume {
             })
         };
         let build = compute(&build_layout, &build_module, "build");
+        let coarse_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Forge SDF Coarse"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::StorageTexture { access: wgpu::StorageTextureAccess::WriteOnly, format, view_dimension: wgpu::TextureViewDimension::D3 },
+                    count: None,
+                },
+            ],
+        });
+        let coarse_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Forge SDF Coarse"),
+            source: wgpu::ShaderSource::Wgsl(COARSE_SHADER.replace("FORMAT", wgsl_format(format)).into()),
+        });
+        let coarse_pipeline = compute(&coarse_layout, &coarse_module, "coarse_build");
+        let coarse_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Forge SDF Coarse"),
+            layout: &coarse_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&store_view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&coarse_view) },
+            ],
+        });
         let vox_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Forge SDF Voxelize"),
             entries: &[
@@ -1581,7 +1689,7 @@ impl SdfVolume {
                     wgpu::BindGroupEntry { binding: 1, resource: forms.as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 2, resource: mesh_field.as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&depth.create_view(&Default::default())) },
-                    wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&view) },
+                    wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&store_view) },
                 ],
             }),
             group: device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1600,6 +1708,9 @@ impl SdfVolume {
             liquid_resolve: compute(&vox_layout, &vox_module, "liquid_resolve"),
             vox_layout,
             build,
+            coarse_pipeline,
+            coarse_group,
+            coarse: false,
             texture,
             view,
             uniforms,
@@ -1653,7 +1764,10 @@ impl SdfVolume {
                 wgpu::BindGroupEntry { binding: 1, resource: self.forms.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 2, resource: self.mesh_field.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&self.depth.create_view(&Default::default())) },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&self.view) },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&self.texture.create_view(&wgpu::TextureViewDescriptor { mip_level_count: Some(1), ..Default::default() })),
+                },
             ],
         });
     }
@@ -1691,7 +1805,7 @@ impl SdfVolume {
             glass: [l.ior, l.dispersion, l.bump, l.bump_frequency],
             absorb: [l.absorption[0], l.absorption[1], l.absorption[2], if l.glass { 1.0 } else { 0.0 }],
             glow: [l.seam_glow[0], l.seam_glow[1], l.seam_glow[2], if self.over_backdrop { 1.0 } else { 0.0 }],
-            emissive: [l.emissive[0], l.emissive[1], l.emissive[2], 0.0],
+            emissive: [l.emissive[0], l.emissive[1], l.emissive[2], if self.coarse { 1.0 } else { 0.0 }],
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
         let mut kept = desc.clone();
@@ -1715,6 +1829,12 @@ impl SdfVolume {
         pass.set_pipeline(&self.build);
         pass.set_bind_group(0, &self.build_group, &[]);
         pass.dispatch_workgroups(self.dims[0].div_ceil(4), self.dims[1].div_ceil(4), self.dims[2].div_ceil(4));
+        if self.coarse {
+            pass.set_pipeline(&self.coarse_pipeline);
+            pass.set_bind_group(0, &self.coarse_group, &[]);
+            let c = self.dims.map(|d| (d >> 3).max(1));
+            pass.dispatch_workgroups(c[0].div_ceil(4), c[1].div_ceil(4), c[2].div_ceil(4));
+        }
     }
 
     /// Voxelize a mesh (the core's model vertex layout, u32 indices; both

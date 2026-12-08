@@ -34,7 +34,7 @@ use serde_json::Value;
 
 use super::camera::{mul, rotation_x, rotation_y, scale, translation, Camera, Mat4, Vec3};
 use super::depth::{DepthLens, DepthSilhouette};
-use super::gbuffer::{GpuMesh, Material, MeshDraw, Vertex, VERTEX_BYTES};
+use super::gbuffer::{GpuMesh, Material, MeshDraw, ModelLook, Vertex, VERTEX_BYTES};
 use super::splat_4d::{GaussianCloud, Kick, SplatCloud, SplatDraw, SplatLoad, SplatLook};
 use super::swarm::{dust, Swarm};
 use super::ibl::Environment;
@@ -78,7 +78,9 @@ pub(crate) enum Shape {
 pub(crate) enum Producer {
     Primitive { shape: Shape, transform: Transform, material: Material, casts_shadow: bool },
     Mesh { id: String, transform: Transform, material: Material, casts_shadow: bool },
-    Model { source_id: String, transform: Transform, material: Material, casts_shadow: bool },
+    /// `look`: the model layer's own material (mode and settings), drawn
+    /// with its texture when it has one.
+    Model { source_id: String, transform: Transform, material: Material, casts_shadow: bool, look: Option<ModelLook> },
     Depth { id: String, transform: Transform, material: Material, casts_shadow: bool },
     Particles { count: u32, center: Vec3, extent: Vec3, size: f32, color: Vec3, flow: f32 },
     /// Glass and liquid (`matter_layer.rs`); one per layer.
@@ -129,12 +131,13 @@ fn material(v: &Value, fallback: Material) -> Material {
         metallic: f(m, "metallic", 0.0, 1.0, fallback.metallic),
         emissive: v3(m, "emissive", fallback.emissive),
         clearcoat: f(m, "clearcoat", 0.0, 1.0, fallback.clearcoat),
+        fade: f(m, "fade", 0.0, 100.0, fallback.fade),
     }
 }
 
-const PERFORMER: Material = Material { albedo: [0.035, 0.032, 0.03], roughness: 0.7, metallic: 0.0, emissive: [0.0; 3], clearcoat: 0.0 };
+const PERFORMER: Material = Material { albedo: [0.035, 0.032, 0.03], roughness: 0.7, metallic: 0.0, emissive: [0.0; 3], clearcoat: 0.0, fade: 0.0 };
 
-const MATTE: Material = Material { albedo: [0.06, 0.058, 0.055], roughness: 0.42, metallic: 0.0, emissive: [0.0; 3], clearcoat: 0.0 };
+const MATTE: Material = Material { albedo: [0.06, 0.058, 0.055], roughness: 0.42, metallic: 0.0, emissive: [0.0; 3], clearcoat: 0.0, fade: 0.0 };
 
 impl Producer {
     fn parse(v: &Value) -> Option<Self> {
@@ -152,7 +155,19 @@ impl Producer {
                 casts_shadow,
             },
             "mesh" => Producer::Mesh { id: s(v, "id", "").to_string(), transform, material: material(v, MATTE), casts_shadow },
-            "model" => Producer::Model { source_id: s(v, "sourceId", "").to_string(), transform, material: material(v, MATTE), casts_shadow },
+            "model" => Producer::Model {
+                source_id: s(v, "sourceId", "").to_string(),
+                transform,
+                material: material(v, MATTE),
+                casts_shadow,
+                look: v.get("look").map(|l| {
+                    let v4 = |key: &str| -> [f32; 4] {
+                        let a = l.get(key).and_then(Value::as_array);
+                        std::array::from_fn(|i| a.and_then(|a| a.get(i)).and_then(Value::as_f64).map(|x| x as f32).filter(|x| x.is_finite()).unwrap_or(0.0))
+                    };
+                    ModelLook { mode: l.get("mode").and_then(Value::as_u64).unwrap_or(0).min(16) as u32, p: v4("p"), rim: v4("rim"), aux: v4("aux") }
+                }),
+            },
             "depth" | "lidar" => Producer::Depth { id: s(v, "id", "").to_string(), transform, material: material(v, PERFORMER), casts_shadow },
             "particles" => Producer::Particles {
                 count: f(v, "count", 0.0, 4_000_000.0, 200_000.0) as u32,
@@ -271,6 +286,7 @@ impl ForgeSceneDesc {
             vignette: f(o, "vignette", 0.0, 2.0, d.vignette),
             dither: f(o, "dither", 0.0, 1.0, d.dither),
             max_coc: f(o, "maxCoc", 0.0, 64.0, d.max_coc),
+            aa: o.get("aa").and_then(Value::as_bool).unwrap_or(false),
         };
         let a = p.get("ambient").unwrap_or(&null);
         let ambient = Ambient {
@@ -343,8 +359,8 @@ fn default_stage() -> Vec<Producer> {
         casts_shadow: true,
     };
     let wall = Material { albedo: [0.05, 0.05, 0.052], roughness: 0.9, ..MATTE };
-    let lacquer = Material { albedo: [0.012, 0.012, 0.014], roughness: 0.35, metallic: 0.0, emissive: [0.0; 3], clearcoat: 1.0 };
-    let gold = Material { albedo: [1.0, 0.68, 0.26], roughness: 0.2, metallic: 1.0, emissive: [0.0; 3], clearcoat: 0.0 };
+    let lacquer = Material { albedo: [0.012, 0.012, 0.014], roughness: 0.35, metallic: 0.0, emissive: [0.0; 3], clearcoat: 1.0, fade: 0.0 };
+    let gold = Material { albedo: [1.0, 0.68, 0.26], roughness: 0.2, metallic: 1.0, emissive: [0.0; 3], clearcoat: 0.0, fade: 0.0 };
     vec![
         prim(Shape::Plane, [0.0, 0.0, 0.0], [40.0, 1.0, 40.0], MATTE, 0.0),
         prim(Shape::Cube, [0.0, 6.0, -7.0], [40.0, 12.0, 0.2], wall, 0.0),
@@ -403,6 +419,9 @@ pub(crate) fn sphere(rings: u32, segments: u32) -> (Vec<Vertex>, Vec<u32>) {
 /// geometry its producers registered.
 pub(crate) struct ForgeLayer {
     forge: GhostForge,
+    /// The base colour map of the model a `model` producer draws in its
+    /// own look (the app's `<source>:model3d-texture` frame), when set.
+    pub(crate) model_texture: Option<wgpu::TextureView>,
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) format: wgpu::TextureFormat,
@@ -474,6 +493,7 @@ impl ForgeLayer {
             splat_loads: HashMap::new(),
             splat_state: HashMap::new(),
             splat_error: None,
+            model_texture: None,
             stages: 3,
             ambient: Ambient { sky: [0.004, 0.0045, 0.006], ground: [0.002, 0.0018, 0.0016], strips: 0.18 },
             prev: None,
@@ -638,6 +658,7 @@ impl ForgeLayer {
         let mut models = Vec::new();
         let mut meshes = Vec::new();
         for producer in &desc.producers {
+            let mut model_look = (None, None);
             let (mesh, transform, material, casts_shadow) = match producer {
                 Producer::Primitive { shape, transform, material, casts_shadow } => {
                     let mesh = if *shape == Shape::Sphere { &self.ball } else { &self.cube };
@@ -653,8 +674,11 @@ impl ForgeLayer {
                     Some(mesh) => (mesh, *transform, *material, *casts_shadow),
                     None => continue,
                 },
-                Producer::Model { source_id, transform, material, casts_shadow } => match self.meshes.get(&format!("model:{source_id}")) {
-                    Some(mesh) => (mesh, *transform, *material, *casts_shadow),
+                Producer::Model { source_id, transform, material, casts_shadow, look } => match self.meshes.get(&format!("model:{source_id}")) {
+                    Some(mesh) => {
+                        model_look = (*look, if look.is_some_and(|l| l.mode == 0) { self.model_texture.as_ref() } else { None });
+                        (mesh, *transform, *material, *casts_shadow)
+                    }
                     None => continue,
                 },
                 Producer::Depth { id, transform, material, casts_shadow } => match self.depths.get(id) {
@@ -670,7 +694,7 @@ impl ForgeLayer {
                 .and_then(|(_, list)| list.get(models.len()).copied())
                 .unwrap_or(model);
             models.push(model);
-            meshes.push(MeshDraw { mesh, model, prev_model, material, casts_shadow });
+            meshes.push(MeshDraw { mesh, model, prev_model, material, casts_shadow, look: model_look.0, texture: model_look.1 });
         }
         // Splat files read on a worker; registered clouds draw.
         for producer in &desc.producers {
@@ -857,6 +881,13 @@ impl crate::App {
                 }
             }
         }
+        // A model drawn in its own look: its texture, uploaded by the app.
+        layer.model_texture = desc.producers.iter().find_map(|p| match p {
+            Producer::Model { source_id, look: Some(look), .. } if look.mode == 0 => Some(source_id.as_str()),
+            _ => None,
+        })
+        .and_then(|id| self.source_frame_slots.get(&format!("{id}:model3d-texture")).copied())
+        .map(|slot| renderer.slots.slot(slot).view("Forge Model Texture", 0, 1));
         // Glass over the layer below: that layer's current frame, named
         // `layer-frame:<id>` in the description (or as the graph's input).
         let params = graph_layer.params.get("forge").unwrap_or(&graph_layer.params);

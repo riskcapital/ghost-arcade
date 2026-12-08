@@ -19,7 +19,8 @@
 //!    fireflies), starting from the half-resolution DoF source, and tent
 //!    upsample, the `hdr_post` chain generalised;
 //! 5. anamorphic streak: the brightest bloom level smeared horizontally;
-//! 6. composite: spectral chromatic dispersion, exposure, natural vignette,
+//! 6. edge antialiasing (FXAA) when the stage asks for it;
+//! 7. composite: spectral chromatic dispersion, exposure, natural vignette,
 //!    AgX, blue-noise dither, display-encoded into the output format.
 
 use super::gbuffer::{FrameTargets, HDR_FORMAT, target_texture};
@@ -273,6 +274,87 @@ fn fs_streak(in: FullOut) -> @location(0) vec4f {
     return vec4f(sum / weight, 1.0);
 }
 
+// --- edge antialiasing (FXAA 3.11 quality, on the exposed HDR frame with
+// compressed luma so bright highlights do not swamp the edge test)
+fn fx_luma(c: vec3f) -> f32 {
+    let l = luma(c * frame.optics.w);
+    return sqrt(l / (1.0 + l));
+}
+
+fn fx_at(uv: vec2f) -> f32 { return fx_luma(textureSampleLevel(tex_a, lin, uv, 0.0).rgb); }
+
+@fragment
+fn fs_fxaa(in: FullOut) -> @location(0) vec4f {
+    let t = texel_a();
+    let uv = in.uv;
+    let center = textureSampleLevel(tex_a, lin, uv, 0.0);
+    let lm = fx_luma(center.rgb);
+    let ld = fx_at(uv + vec2f(0.0, -t.y));
+    let lu = fx_at(uv + vec2f(0.0, t.y));
+    let ll = fx_at(uv + vec2f(-t.x, 0.0));
+    let lr = fx_at(uv + vec2f(t.x, 0.0));
+    let lmin = min(lm, min(min(ld, lu), min(ll, lr)));
+    let lmax = max(lm, max(max(ld, lu), max(ll, lr)));
+    let range = lmax - lmin;
+    if (range < max(0.0312, lmax * 0.125)) { return center; }
+    let ldl = fx_at(uv + vec2f(-t.x, -t.y));
+    let lur = fx_at(uv + vec2f(t.x, t.y));
+    let lul = fx_at(uv + vec2f(-t.x, t.y));
+    let ldr = fx_at(uv + vec2f(t.x, -t.y));
+    let down_up = ld + lu;
+    let left_right = ll + lr;
+    let left_corners = ldl + lul;
+    let down_corners = ldl + ldr;
+    let right_corners = ldr + lur;
+    let up_corners = lur + lul;
+    let edge_h = abs(-2.0 * ll + left_corners) + abs(-2.0 * lm + down_up) * 2.0 + abs(-2.0 * lr + right_corners);
+    let edge_v = abs(-2.0 * lu + up_corners) + abs(-2.0 * lm + left_right) * 2.0 + abs(-2.0 * ld + down_corners);
+    let horizontal = edge_h >= edge_v;
+    let l1 = select(ll, ld, horizontal);
+    let l2 = select(lr, lu, horizontal);
+    let g1 = l1 - lm;
+    let g2 = l2 - lm;
+    let steep1 = abs(g1) >= abs(g2);
+    let gradient = 0.25 * max(abs(g1), abs(g2));
+    var step_len = select(t.x, t.y, horizontal);
+    var local_avg = 0.5 * (l2 + lm);
+    if (steep1) { step_len = -step_len; local_avg = 0.5 * (l1 + lm); }
+    var cur = uv;
+    if (horizontal) { cur.y += step_len * 0.5; } else { cur.x += step_len * 0.5; }
+    let offset = select(vec2f(0.0, t.y), vec2f(t.x, 0.0), horizontal);
+    var uv1 = cur - offset;
+    var uv2 = cur + offset;
+    var end1 = fx_at(uv1) - local_avg;
+    var end2 = fx_at(uv2) - local_avg;
+    var done1 = abs(end1) >= gradient;
+    var done2 = abs(end2) >= gradient;
+    if (!done1) { uv1 -= offset; }
+    if (!done2) { uv2 += offset; }
+    let quality = array<f32, 10>(1.5, 2.0, 2.0, 2.0, 2.0, 4.0, 8.0, 8.0, 8.0, 8.0);
+    for (var i = 0; i < 10; i++) {
+        if (done1 && done2) { break; }
+        if (!done1) { end1 = fx_at(uv1) - local_avg; done1 = abs(end1) >= gradient; }
+        if (!done2) { end2 = fx_at(uv2) - local_avg; done2 = abs(end2) >= gradient; }
+        if (!done1) { uv1 -= offset * quality[i]; }
+        if (!done2) { uv2 += offset * quality[i]; }
+    }
+    let d1 = select(uv.y - uv1.y, uv.x - uv1.x, horizontal);
+    let d2 = select(uv2.y - uv.y, uv2.x - uv.x, horizontal);
+    let dir1 = d1 < d2;
+    let thickness = d1 + d2;
+    let pixel_offset = -min(d1, d2) / max(thickness, 1e-6) + 0.5;
+    let smaller = lm < local_avg;
+    let correct = (select(end2, end1, dir1) < 0.0) != smaller;
+    var final_offset = select(0.0, pixel_offset, correct);
+    let avg = (1.0 / 12.0) * (2.0 * (down_up + left_right) + left_corners + right_corners);
+    let s1 = clamp(abs(avg - lm) / range, 0.0, 1.0);
+    let s2 = (-2.0 * s1 + 3.0) * s1 * s1;
+    final_offset = max(final_offset, s2 * s2 * 0.75);
+    var out_uv = uv;
+    if (horizontal) { out_uv.y += final_offset * step_len; } else { out_uv.x += final_offset * step_len; }
+    return vec4f(textureSampleLevel(tex_a, lin, out_uv, 0.0).rgb, center.a);
+}
+
 // --- composite
 fn agx_contrast(x: vec3f) -> vec3f {
     let x2 = x * x;
@@ -351,6 +433,9 @@ pub(crate) struct Optics {
     up: wgpu::RenderPipeline,
     streak: wgpu::RenderPipeline,
     composite: wgpu::RenderPipeline,
+    fxaa: wgpu::RenderPipeline,
+    /// Smooth jagged edges before the composite (a stage asks: `optics.aa`).
+    pub(crate) aa: bool,
     tiles_pre: wgpu::RenderPipeline,
     tile_pre_map: (wgpu::Texture, wgpu::TextureView),
     /// Fogged scene (alpha: CoC), then ping-pong for DoF and motion blur.
@@ -386,6 +471,8 @@ impl Optics {
             up: pipeline("fs_up", HDR_FORMAT),
             streak: pipeline("fs_streak", HDR_FORMAT),
             composite: pipeline("fs_composite", output_format),
+            fxaa: pipeline("fs_fxaa", HDR_FORMAT),
+            aa: false,
             scene_a: hdr("Forge Scene A", width, height),
             scene_b: hdr("Forge Scene B", width, height),
             dof_source_half: hdr("Forge DoF Source", width.div_ceil(2), height.div_ceil(2)),
@@ -441,6 +528,14 @@ impl Optics {
             &self.scene_a.1
         } else {
             &self.scene_b.1
+        };
+        // Edge antialiasing into whichever scene texture is free.
+        let blurred = if self.aa {
+            let free = if moving { &self.scene_b.1 } else { &self.scene_a.1 };
+            run(encoder, &self.fxaa, Some(blurred), None, None, [0.0; 4], free);
+            free
+        } else {
+            blurred
         };
         // Bloom starts from the half-resolution DoF source (each 2x2's mean):
         // the same footprint as the full frame at half the spacing, without

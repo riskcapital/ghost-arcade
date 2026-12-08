@@ -101,7 +101,7 @@ impl FrameTargets {
 
 /// 32 bytes, the core's model vertex (model3dNative.ts): position + packed
 /// half2 uv, normal + packed rgba8 colour. A model the app loaded copies
-/// straight into a Forge mesh; Forge reads position and normal.
+/// straight into a Forge mesh; its uv and colour feed a model's own look.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct Vertex {
@@ -125,6 +125,8 @@ const VERTEX_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayou
     attributes: &[
         wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 0, shader_location: 0 },
         wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 16, shader_location: 1 },
+        wgpu::VertexAttribute { format: wgpu::VertexFormat::Uint32, offset: 12, shader_location: 2 },
+        wgpu::VertexAttribute { format: wgpu::VertexFormat::Unorm8x4, offset: 28, shader_location: 3 },
     ],
 };
 
@@ -192,6 +194,27 @@ pub(crate) struct Material {
     pub(crate) emissive: [f32; 3],
     /// Clear-coat strength (lacquer over the base), 0..1.
     pub(crate) clearcoat: f32,
+    /// Radius (m, from the stage centre) past which the surface fades to
+    /// black: a floor with no edge or horizon. 0: no fade.
+    pub(crate) fade: f32,
+}
+
+/// A 3D model layer's own material (model3dNative.ts `MATERIALS`): the
+/// mode and its settings, ported to the forge's lights. `material` carries
+/// the colour, roughness, metalness and emission.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub(crate) struct ModelLook {
+    /// 0 source (its own colours and texture), 1 standard, 2 wireframe,
+    /// 3 glass, 4 chrome, 5 hologram, 6 lava, 7 ice, 8 neon, 9 xray,
+    /// 10 toon, 11 matcap, 12 fresnel, 13 dissolve, 14 glitch, 15 normal,
+    /// 16 depth.
+    pub(crate) mode: u32,
+    /// Mode settings (see `fs_mesh`).
+    pub(crate) p: [f32; 4],
+    /// Rim / edge / glow colour (linear) and a fourth setting.
+    pub(crate) rim: [f32; 4],
+    /// A second colour (lava glow, dissolve edge).
+    pub(crate) aux: [f32; 4],
 }
 
 /// One mesh drawn this frame, with last frame's transform for velocity.
@@ -201,6 +224,10 @@ pub(crate) struct MeshDraw<'a> {
     pub(crate) prev_model: super::camera::Mat4,
     pub(crate) material: Material,
     pub(crate) casts_shadow: bool,
+    /// A model layer's own material, and its texture (the model's base
+    /// colour map) when it has one.
+    pub(crate) look: Option<ModelLook>,
+    pub(crate) texture: Option<&'a wgpu::TextureView>,
 }
 
 #[repr(C)]
@@ -211,6 +238,10 @@ pub(crate) struct DrawUniforms {
     albedo_rough: [f32; 4],
     emissive_metal: [f32; 4],
     params: [f32; 4],
+    look0: [f32; 4],
+    look1: [f32; 4],
+    look2: [f32; 4],
+    look3: [f32; 4],
 }
 
 impl DrawUniforms {
@@ -221,7 +252,15 @@ impl DrawUniforms {
             prev_model: draw.prev_model,
             albedo_rough: [m.albedo[0], m.albedo[1], m.albedo[2], m.roughness],
             emissive_metal: [m.emissive[0], m.emissive[1], m.emissive[2], m.metallic],
-            params: [m.clearcoat, 0.0, 0.0, 0.0],
+            params: [m.clearcoat, m.fade, 0.0, 0.0],
+            // x: mode + 1 (0: no model look), y: has a texture.
+            look0: match draw.look {
+                Some(l) => [l.mode as f32 + 1.0, if draw.texture.is_some() { 1.0 } else { 0.0 }, 0.0, 0.0],
+                None => [0.0; 4],
+            },
+            look1: draw.look.map_or([0.0; 4], |l| l.p),
+            look2: draw.look.map_or([0.0; 4], |l| l.rim),
+            look3: draw.look.map_or([0.0; 4], |l| l.aux),
         }
     }
 }
@@ -233,11 +272,17 @@ struct Draw {
     albedo_rough: vec4f,
     emissive_metal: vec4f,
     params: vec4f,
+    look0: vec4f,   // mode + 1 (0 none), has texture
+    look1: vec4f,   // mode settings
+    look2: vec4f,   // rim colour, setting
+    look3: vec4f,   // second colour, setting
 };
 "#;
 
 const MESH_SHADER: &str = r#"
 @group(1) @binding(0) var<uniform> draw: Draw;
+@group(1) @binding(1) var base_tex: texture_2d<f32>;
+@group(1) @binding(2) var base_smp: sampler;
 
 struct VsOut {
     @builtin(position) clip: vec4f,
@@ -245,11 +290,15 @@ struct VsOut {
     @location(1) normal: vec3f,
     @location(2) cur: vec4f,
     @location(3) prev: vec4f,
+    @location(4) uv: vec2f,
+    @location(5) color: vec4f,
 };
 
 @vertex
-fn vs_mesh(@location(0) position: vec3f, @location(1) normal: vec3f) -> VsOut {
+fn vs_mesh(@location(0) position: vec3f, @location(1) normal: vec3f, @location(2) uv: u32, @location(3) color: vec4f) -> VsOut {
     var out: VsOut;
+    out.uv = unpack2x16float(uv);
+    out.color = color;
     let world = draw.model * vec4f(position, 1.0);
     out.world = world.xyz;
     out.normal = normalize((draw.model * vec4f(normal, 0.0)).xyz);
@@ -280,25 +329,103 @@ fn fresnel(f0: vec3f, v_h: f32) -> vec3f {
     return f0 + (vec3f(1.0) - f0) * pow(1.0 - v_h, 5.0);
 }
 
+fn srgb_to_linear(c: vec3f) -> vec3f { return pow(max(c, vec3f(0.0)), vec3f(2.2)); }
+
 @fragment
 fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
     var n = normalize(in.normal);
     if (!front) { n = -n; }
     let v = normalize(frame.cam_pos.xyz - in.world);
-    let albedo = draw.albedo_rough.rgb;
-    let rough = clamp(draw.albedo_rough.w, 0.03, 1.0);
+    var albedo = draw.albedo_rough.rgb;
+    var rough = clamp(draw.albedo_rough.w, 0.03, 1.0);
+    var metal = draw.emissive_metal.w;
+    var cc = draw.params.x;
+    var glow = vec3f(0.0);
+    let mode = i32(draw.look0.x + 0.5) - 1;
+    let t = frame.cam_params.w;
+    let fres_raw = 1.0 - clamp(abs(dot(n, v)), 0.0, 1.0);
+    var toon = 0.0;
+    // A 3D model layer's own material, on the forge's lights.
+    if (mode >= 0) {
+        let p = draw.look1;
+        let rim = draw.look2.rgb;
+        if (mode == 0) {
+            // Its own colours, times its texture where the vertex has one.
+            albedo = srgb_to_linear(in.color.rgb);
+            if (draw.look0.y > 0.5 && in.color.a > 0.99) {
+                let uv = clamp(vec2f(in.uv.x, 1.0 - in.uv.y), vec2f(0.0), vec2f(1.0));
+                albedo *= srgb_to_linear(textureSampleLevel(base_tex, base_smp, uv, 0.0).rgb);
+            }
+        } else if (mode == 3) { // glass: a dark lacquered body, a bright rim
+            albedo = albedo * 0.08;
+            rough = 0.03;
+            cc = 1.0;
+            glow = vec3f(0.6, 0.75, 1.0) * pow(fres_raw, max(0.5, 5.0 - (p.x - 1.0) * 2.5)) * 1.5;
+        } else if (mode == 4) { // chrome
+            albedo = mix(albedo, vec3f(0.95), 0.7);
+            metal = 1.0;
+            rough = 0.03 + (1.0 - clamp(p.x, 0.0, 1.0)) * 0.3;
+        } else if (mode == 5) { // hologram
+            let scan = pow(0.5 + 0.5 * sin(in.world.y * p.y * 5.0 + t * p.x * 3.0), 4.0);
+            glow = mix(vec3f(0.1, 0.6, 1.0), albedo, 0.3) * (0.06 + scan * 0.5) + rim * pow(fres_raw, 2.0) * 2.5;
+            let band = step(1.0 - clamp(draw.look2.w, 0.0, 2.0) * 0.12, hash3(vec3f(floor(in.world.y * 60.0), floor(t * 18.0), 7.0)));
+            glow = mix(glow, glow.bgr * 1.6, band * 0.8);
+            albedo = vec3f(0.005);
+            rough = 0.2;
+        } else if (mode == 6) { // lava
+            let flow = value_noise(in.world * 9.0 + vec3f(0.0, -t * p.x * 0.5, 0.0)) * 0.65 + value_noise(in.world * 23.0) * 0.35;
+            let heat = smoothstep(0.42, 0.8, flow);
+            let crack = clamp(p.y, 0.0, 3.0);
+            albedo = vec3f(0.008, 0.006, 0.005);
+            rough = 0.9;
+            // Black crust, the glow colour in the cracks, white-hot cores.
+            glow = draw.look3.rgb * pow(heat, 1.5) * 3.0 + vec3f(1.0, 0.8, 0.3) * pow(heat, 6.0) * (0.5 + crack);
+        } else if (mode == 7) { // ice
+            albedo = mix(albedo, vec3f(0.75, 0.9, 1.0), 0.6);
+            rough = mix(0.05, 0.4, clamp(p.x, 0.0, 1.0));
+            cc = 1.0;
+            glow = vec3f(0.6, 0.8, 1.0) * pow(fres_raw, 3.0) * 0.8;
+        } else if (mode == 8) { // neon
+            glow = albedo * (1.5 + sin(t * 3.0) * 0.3) * 2.0;
+            albedo = albedo * 0.1;
+        } else if (mode == 9) { // xray
+            glow = albedo * 0.1 + vec3f(0.4, 0.7, 1.0) * pow(fres_raw, 2.0) * 2.0;
+            albedo = vec3f(0.0);
+        } else if (mode == 10) { // toon
+            toon = max(p.x, 2.0);
+            rough = 0.8;
+        } else if (mode == 12) { // fresnel
+            albedo = albedo * 0.3;
+            glow = rim * pow(fres_raw, max(p.x, 0.3)) * 3.0;
+        } else if (mode == 13) { // dissolve
+            let h = hash3(floor(in.world * 40.0));
+            if (h < p.x) { discard; }
+            if (h < p.x + max(p.y, 0.005)) { glow = draw.look3.rgb * 4.0; }
+        } else if (mode == 14) { // glitch
+            let band = step(0.92, hash3(vec3f(floor(in.world.y * 50.0), floor(t * 12.0), 1.0)));
+            albedo = mix(albedo, albedo.brg, band);
+            glow = albedo.brg * band;
+        } else if (mode == 15) { // normals
+            albedo = vec3f(0.0);
+            glow = n * 0.5 + 0.5;
+        } else if (mode == 16) { // depth
+            albedo = vec3f(0.0);
+            glow = vec3f(1.0 - clamp(length(frame.cam_pos.xyz - in.world) / 8.0, 0.0, 1.0));
+        }
+        // standard (1), wireframe (2), matcap (11): the colour, roughness
+        // and metalness as they are.
+    }
     let a = rough * rough;
-    let metal = draw.emissive_metal.w;
     let f0 = mix(vec3f(0.04), albedo, metal);
     let n_v = max(dot(n, v), 1e-4);
-    let cc = draw.params.x;
 
     // Every spot light through its shadow map and gobo.
     var color = vec3f(0.0);
     for (var i = 0u; i < light_count(); i++) {
         let l = normalize(lights[i].pos.xyz - in.world);
-        let n_l = max(dot(n, l), 0.0);
+        var n_l = max(dot(n, l), 0.0);
         if (n_l <= 0.0) { continue; }
+        if (toon > 0.0) { n_l = max(floor(n_l * toon + 0.5) / toon, 0.0); }
         let radiance = spot_radiance(i, in.world, n, 12);
         if (dot(radiance, vec3f(1.0)) <= 0.0) { continue; }
         let h = normalize(l + v);
@@ -326,7 +453,10 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
         reflection = reflection * (1.0 - cc * fc) + env_specular(r, 0.03) * cc * fc;
     }
     color += reflection * occlusion;
-    color += draw.emissive_metal.rgb;
+    color += draw.emissive_metal.rgb + glow;
+    if (draw.params.y > 0.0) {
+        color *= 1.0 - smoothstep(draw.params.y * 0.35, draw.params.y, length(in.world.xz));
+    }
 
     var out: GOut;
     out.color = vec4f(color, 1.0);
@@ -465,13 +595,53 @@ pub(crate) struct GeometryPasses {
     draw_layout: wgpu::BindGroupLayout,
     particle_layout: wgpu::BindGroupLayout,
     shadow_frame_layout: wgpu::BindGroupLayout,
+    /// What a draw without a texture binds (unused unless it has one).
+    white: wgpu::TextureView,
+    base_sampler: wgpu::Sampler,
 }
 
 impl GeometryPasses {
     pub(crate) fn new(device: &wgpu::Device, frame_layout: &wgpu::BindGroupLayout) -> Self {
         let draw_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Forge Draw Layout"),
-            entries: &[uniform_layout_entry(0, wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT)],
+            entries: &[
+                uniform_layout_entry(0, wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let white = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Forge White"),
+            size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let white = white.create_view(&Default::default());
+        let base_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("Forge Base Colour"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
         });
         let particle_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Forge Particle Layout"),
@@ -610,7 +780,7 @@ impl GeometryPasses {
             multiview_mask: None,
             cache: None,
         });
-        Self { mesh, shadow, particles, draw_layout, particle_layout, shadow_frame_layout }
+        Self { mesh, shadow, particles, draw_layout, particle_layout, shadow_frame_layout, white, base_sampler }
     }
 
     pub(crate) fn draw_bind_group(&self, device: &wgpu::Device, draw: &MeshDraw) -> wgpu::BindGroup {
@@ -623,7 +793,11 @@ impl GeometryPasses {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &self.draw_layout,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() }],
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(draw.texture.unwrap_or(&self.white)) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.base_sampler) },
+            ],
         })
     }
 
