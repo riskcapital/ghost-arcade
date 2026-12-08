@@ -14,7 +14,9 @@ use super::{FRAME_PRELUDE, LIGHT_FNS};
 const SHADER: &str = r#"
 struct Particle { pos_size: vec4f, color: vec4f };
 struct Args { vertex_count: u32, instance_count: atomic<u32>, first_vertex: u32, first_instance: u32 };
-struct Swarm { center: vec4f, extent: vec4f, motion: vec4f };
+// motion: time, dt, flow, 1 = the fingers swirl; forces: xyz world, w signed
+// strength (+ pulls, - pushes, 0 = none); shock: xyz origin, w speed now.
+struct Swarm { center: vec4f, extent: vec4f, motion: vec4f, forces: array<vec4f, 4>, shock: vec4f };
 
 @group(1) @binding(0) var<storage, read_write> particles: array<Particle>;
 @group(1) @binding(1) var<storage, read_write> visible: array<Particle>;
@@ -27,6 +29,35 @@ fn reset() {
     atomicStore(&args.instance_count, 0u);
     args.first_vertex = 0u;
     args.first_instance = 0u;
+}
+
+// The Touch Stage's fingers: inverse-square pulls and pushes (with a little
+// orbit, so pulled grains circle rather than collapse to a point), or swirls
+// round each finger; then the shake's shockwave out from its origin.
+fn conducted(q: vec3f) -> vec3f {
+    var v = vec3f(0.0);
+    let swirl = swarm.motion.w > 0.5;
+    for (var k = 0u; k < 4u; k++) {
+        let f = swarm.forces[k];
+        if (f.w == 0.0) { continue; }
+        let d = f.xyz - q;
+        let r2 = dot(d, d) + 0.04;
+        let dir = d * inverseSqrt(r2);
+        let around = cross(vec3f(0.0, 1.0, 0.0), dir);
+        if (swirl) {
+            v += (around + dir * 0.15) * abs(f.w) / r2;
+        } else {
+            v += (dir * f.w + around * 0.35 * abs(f.w)) / r2;
+        }
+    }
+    let fast = length(v);
+    if (fast > 8.0) { v *= 8.0 / fast; }
+    if (swarm.shock.w > 0.0) {
+        let d = q - swarm.shock.xyz;
+        let r = length(d) + 1e-3;
+        v += d / r * swarm.shock.w / (0.3 + r * r);
+    }
+    return v;
 }
 
 @compute @workgroup_size(256)
@@ -44,7 +75,7 @@ fn simulate(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) g
         sin(q.y * 1.3 + t * 0.41 + s) + 0.5 * sin(q.z * 2.1 - t * 0.23),
         0.35 * sin(q.x * 0.9 + t * 0.31 + s) + 0.12,
         cos(q.y * 1.1 + q.x * 0.7 + t * 0.53) + 0.5 * cos(q.x * 1.7 + t * 0.19 + s),
-    ) * flow;
+    ) * flow + conducted(q);
     var w = q + v * dt - swarm.center.xyz;
     let e = swarm.extent.xyz;
     w = w - 2.0 * e * floor((w + e) / (2.0 * e));
@@ -78,6 +109,74 @@ struct SwarmUniforms {
     center: [f32; 4],
     extent: [f32; 4],
     motion: [f32; 4],
+    forces: [[f32; 4]; 4],
+    shock: [f32; 4],
+}
+
+/// Most fingers a swarm follows.
+pub(crate) const MAX_CONDUCT: usize = 4;
+
+/// A linked iPad conducting the swarm (PT-10): up to four fingers as forces
+/// (world xyz, signed strength in m/s at a metre), whether they swirl, and the
+/// iPad's shake (0..1); a shake's rise sends a shockwave out from `center` of
+/// the fingers (or the swarm).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Conduct {
+    pub(crate) forces: [[f32; 4]; MAX_CONDUCT],
+    pub(crate) swirl: bool,
+    pub(crate) shake: f32,
+}
+
+impl Conduct {
+    pub(crate) fn parse(v: &serde_json::Value) -> Self {
+        let mut out = Self::default();
+        let num = |x: Option<&serde_json::Value>, lo: f32, hi: f32| x.and_then(serde_json::Value::as_f64).map(|n| n as f32).filter(|n| n.is_finite()).map(|n| n.clamp(lo, hi));
+        if let Some(list) = v.get("forces").and_then(serde_json::Value::as_array) {
+            let mut k = 0;
+            for f in list {
+                if k == MAX_CONDUCT {
+                    break;
+                }
+                let Some(at) = f.get("position").and_then(serde_json::Value::as_array) else { continue };
+                let (Some(x), Some(y), Some(z)) = (num(at.first(), -100.0, 100.0), num(at.get(1), -100.0, 100.0), num(at.get(2), -100.0, 100.0)) else { continue };
+                let Some(strength) = num(f.get("strength"), -40.0, 40.0) else { continue };
+                out.forces[k] = [x, y, z, strength];
+                k += 1;
+            }
+        }
+        out.swirl = v.get("swirl").and_then(serde_json::Value::as_bool).unwrap_or(false);
+        out.shake = num(v.get("shake"), 0.0, 1.0).unwrap_or(0.0);
+        out
+    }
+}
+
+/// A shake's shockwave: fires on a rise past `SHOCK_RISE`, re-arms below
+/// `SHOCK_REARM`, and fades over about half a second.
+const SHOCK_RISE: f32 = 0.5;
+const SHOCK_REARM: f32 = 0.25;
+const SHOCK_SPEED: f32 = 14.0;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Shock {
+    pub(crate) origin: [f32; 3],
+    pub(crate) speed: f32,
+    armed: bool,
+}
+
+impl Shock {
+    pub(crate) fn step(&mut self, shake: f32, origin: [f32; 3], dt: f32) {
+        self.speed *= (-6.0 * dt.max(0.0)).exp();
+        if self.speed < 0.05 {
+            self.speed = 0.0;
+        }
+        if !self.armed {
+            self.armed = shake < SHOCK_REARM;
+        } else if shake > SHOCK_RISE {
+            self.armed = false;
+            self.origin = origin;
+            self.speed = SHOCK_SPEED * (0.5 + shake);
+        }
+    }
 }
 
 /// The compute pipelines, shared by every swarm a Forge renders.
@@ -153,6 +252,8 @@ pub(crate) struct Swarm {
     pub(crate) center: [f32; 3],
     pub(crate) extent: [f32; 3],
     pub(crate) flow: f32,
+    conduct: Conduct,
+    shock: Shock,
     _particles: wgpu::Buffer,
     pub(crate) visible: wgpu::Buffer,
     pub(crate) args: wgpu::Buffer,
@@ -207,17 +308,25 @@ impl Swarm {
                 wgpu::BindGroupEntry { binding: 3, resource: uniforms.as_entire_binding() },
             ],
         });
-        Self { count, center, extent, flow, _particles: source, visible, args, uniforms, group, last_time: None }
+        Self { count, center, extent, flow, conduct: Conduct::default(), shock: Shock::default(), _particles: source, visible, args, uniforms, group, last_time: None }
+    }
+
+    /// This frame's fingers and shake (read at the next `update`).
+    pub(crate) fn conduct(&mut self, conduct: &Conduct) {
+        self.conduct = *conduct;
     }
 
     /// Advance to `time` (seconds): uploads this frame's step.
     pub(crate) fn update(&mut self, queue: &wgpu::Queue, time: f32) {
         let dt = self.last_time.map_or(0.0, |last| (time - last).clamp(0.0, 0.1));
         self.last_time = Some(time);
+        self.shock.step(self.conduct.shake, shock_origin(&self.conduct, self.center), dt);
         let u = SwarmUniforms {
             center: [self.center[0], self.center[1], self.center[2], 0.0],
             extent: [self.extent[0], self.extent[1], self.extent[2], 0.0],
-            motion: [time, dt, self.flow, 0.0],
+            motion: [time, dt, self.flow, if self.conduct.swirl { 1.0 } else { 0.0 }],
+            forces: self.conduct.forces,
+            shock: [self.shock.origin[0], self.shock.origin[1], self.shock.origin[2], self.shock.speed],
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&u));
     }
@@ -238,4 +347,62 @@ pub(crate) fn dust(count: u32, center: [f32; 3], extent: [f32; 3], size: f32, al
             Particle { pos_size: [p[0], p[1], p[2], size * (0.5 + next())], color: [albedo[0], albedo[1], albedo[2], 1.0] }
         })
         .collect()
+}
+
+/// Where a shake bursts from: the middle of the fingers, or the swarm's.
+pub(crate) fn shock_origin(conduct: &Conduct, center: [f32; 3]) -> [f32; 3] {
+    let live: Vec<&[f32; 4]> = conduct.forces.iter().filter(|f| f[3] != 0.0).collect();
+    if live.is_empty() {
+        return center;
+    }
+    let n = live.len() as f32;
+    std::array::from_fn(|i| live.iter().map(|f| f[i]).sum::<f32>() / n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_ipad_conducts_up_to_four_fingers() {
+        let v = serde_json::json!({ "forces": [
+            { "position": [1.0, 1.5, 0.0], "strength": 3.0 },
+            { "position": [0.0, "x", 0.0], "strength": 3.0 },
+            { "position": [-1.0, 1.0, 0.0], "strength": -99.0 },
+            { "position": [0.0, 1.0, 0.0], "strength": 1.0 },
+            { "position": [0.0, 2.0, 0.0], "strength": 1.0 },
+            { "position": [0.0, 3.0, 0.0], "strength": 1.0 }
+        ], "swirl": true, "shake": 2.0 });
+        let c = Conduct::parse(&v);
+        assert_eq!(c.forces[0], [1.0, 1.5, 0.0, 3.0]);
+        // The malformed one is skipped; strengths clamp; a fifth is dropped.
+        assert_eq!(c.forces[1], [-1.0, 1.0, 0.0, -40.0]);
+        assert_eq!(c.forces[3], [0.0, 2.0, 0.0, 1.0]);
+        assert!(c.swirl && c.shake == 1.0);
+        assert_eq!(Conduct::parse(&serde_json::json!({})), Conduct::default());
+        assert_eq!(shock_origin(&Conduct::default(), [0.0, 3.5, 0.0]), [0.0, 3.5, 0.0]);
+        let two = Conduct { forces: [[1.0, 1.0, 0.0, 2.0], [-1.0, 3.0, 0.0, -2.0], [0.0; 4], [0.0; 4]], ..Default::default() };
+        assert_eq!(shock_origin(&two, [0.0; 3]), [0.0, 2.0, 0.0]);
+    }
+
+    #[test]
+    fn a_shake_fires_one_shockwave_that_fades() {
+        let dt = 1.0 / 60.0;
+        let mut shock = Shock::default();
+        // Still: armed, nothing.
+        shock.step(0.0, [0.0; 3], dt);
+        assert_eq!(shock.speed, 0.0);
+        shock.step(0.9, [1.0, 2.0, 3.0], dt);
+        assert!(shock.speed > SHOCK_SPEED && shock.origin == [1.0, 2.0, 3.0]);
+        // Shaking on does not re-fire; it fades within a second.
+        for _ in 0..60 {
+            shock.step(0.9, [0.0; 3], dt);
+        }
+        assert_eq!(shock.speed, 0.0);
+        assert_eq!(shock.origin, [1.0, 2.0, 3.0]);
+        // Calm, then shake again: a second one.
+        shock.step(0.1, [0.0; 3], dt);
+        shock.step(0.8, [0.0; 3], dt);
+        assert!(shock.speed > 0.0);
+    }
 }

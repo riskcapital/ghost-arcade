@@ -36,7 +36,7 @@ use super::camera::{inverse, mul, rotation_x, rotation_y, scale, transform_point
 use super::depth::{DepthLens, DepthSilhouette};
 use super::gbuffer::{GpuMesh, Material, MeshDraw, Vertex, VERTEX_BYTES};
 use super::splat_4d::{Brush, GaussianCloud, Kick, SplatCloud, SplatDraw, SplatLoad, SplatLook};
-use super::swarm::{dust, Swarm};
+use super::swarm::{dust, Conduct, Swarm};
 use super::ibl::Environment;
 use super::matter_layer::{dusk_hdri, MatterDesc, MatterLayer};
 use super::{Ambient, FogSettings, ForgeScene, GhostForge, OpticsSettings, SpotLight, MAX_LIGHTS};
@@ -80,7 +80,8 @@ pub(crate) enum Producer {
     Mesh { id: String, transform: Transform, material: Material, casts_shadow: bool },
     Model { source_id: String, transform: Transform, material: Material, casts_shadow: bool },
     Depth { id: String, transform: Transform, material: Material, casts_shadow: bool },
-    Particles { count: u32, center: Vec3, extent: Vec3, size: f32, color: Vec3, flow: f32 },
+    /// Dust in the beams. `conduct` is the Touch Stage's fingers (`swarm::Conduct`).
+    Particles { count: u32, center: Vec3, extent: Vec3, size: f32, color: Vec3, flow: f32, conduct: Conduct },
     /// Glass and liquid (`matter_layer.rs`); one per layer.
     Matter(MatterDesc),
     /// A Gaussian splat cloud. `impulse` (0..1) is the beat: each rise
@@ -161,6 +162,7 @@ impl Producer {
                 size: f(v, "size", 0.0005, 0.1, 0.004),
                 color: v3(v, "color", [0.7, 0.68, 0.64]),
                 flow: f(v, "flow", 0.0, 10.0, 0.08),
+                conduct: Conduct::parse(v),
             },
             "matter" => Producer::Matter(MatterDesc::parse(v)),
             "splat" => {
@@ -351,7 +353,7 @@ fn default_stage() -> Vec<Producer> {
         prim(Shape::Cube, [0.0, 6.0, -7.0], [40.0, 12.0, 0.2], wall, 0.0),
         prim(Shape::Cube, [0.0, 0.5, 0.0], [1.3, 1.0, 1.3], lacquer, 0.0),
         prim(Shape::Sphere, [0.0, 1.75, 0.0], [0.75; 3], gold, 0.3),
-        Producer::Particles { count: 200_000, center: [0.0, 3.5, -0.5], extent: [5.0, 3.5, 5.0], size: 0.004, color: [0.7, 0.68, 0.64], flow: 0.08 },
+        Producer::Particles { count: 200_000, center: [0.0, 3.5, -0.5], extent: [5.0, 3.5, 5.0], size: 0.004, color: [0.7, 0.68, 0.64], flow: 0.08, conduct: Conduct::default() },
     ]
 }
 
@@ -600,7 +602,7 @@ impl ForgeLayer {
         }
         let wanted = desc.producers.iter().find(|p| matches!(p, Producer::Particles { .. }));
         match wanted {
-            Some(p @ Producer::Particles { count, center, extent, size, color, flow }) if *count > 0 => {
+            Some(p @ Producer::Particles { count, center, extent, size, color, flow, conduct }) if *count > 0 => {
                 let same_cloud = |have: &Producer| matches!(have, Producer::Particles { count: c, center: o, extent: e, size: z, color: k, .. }
                     if c == count && o == center && e == extent && z == size && k == color);
                 if self.swarm.as_ref().is_none_or(|(_, have)| !same_cloud(have)) {
@@ -609,6 +611,7 @@ impl ForgeLayer {
                 }
                 if let Some((swarm, _)) = self.swarm.as_mut() {
                     swarm.flow = *flow;
+                    swarm.conduct(conduct);
                     swarm.update(queue, time);
                 }
             }

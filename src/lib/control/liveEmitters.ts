@@ -22,6 +22,8 @@ export interface LiveEmitterSet {
   /** Extra wind from the iPad's tilt, or null. */
   wind: [number, number] | null;
   tool: LiveInput['tool'];
+  /** How hard the iPad is being shaken, 0..1 (0 without motion). */
+  shake?: number;
 }
 
 /** A layer stops following the iPad this long after the last message. */
@@ -41,7 +43,7 @@ export function emittersFromInput(input: LiveInput): LiveEmitterSet {
     emitters.push({ x: t.x * 2 - 1, y: 1 - t.y * 2, z: 0, vx: t.vx * 2, vy: -t.vy * 2, force: t.force, color: input.color ?? null });
   }
   const imu = input.imu;
-  return { emitters, wind: imu ? [Math.sin(imu.roll) * 1.5, -Math.sin(imu.pitch) * 1.5] : null, tool: input.tool };
+  return { emitters, wind: imu ? [Math.sin(imu.roll) * 1.5, -Math.sin(imu.pitch) * 1.5] : null, tool: input.tool, shake: imu?.shake ?? 0 };
 }
 
 const latest = new Map<string, { set: LiveEmitterSet; at: number }>();

@@ -47,6 +47,8 @@ export const forgeMatterParamSchema: ParamControl[] = [
   { kind: 'slider', key: 'pour', label: 'Pour', min: 0, max: 2, step: 0.05, default: 1, group: 'Matter' },
   { kind: 'slider', key: 'morphSpeed', label: 'Morph speed', min: 0, max: 3, step: 0.05, default: 1, group: 'Matter' },
   { kind: 'slider', key: 'impulse', label: 'Impulse', min: 0, max: 1, step: 0.01, default: 0, group: 'Matter' },
+  // Millions of grains of dust in the beams; a linked iPad conducts them.
+  { kind: 'slider', key: 'dust', label: 'Dust (millions)', min: 0, max: 4, step: 0.05, default: 0, group: 'Look' },
   { kind: 'slider', key: 'exposure', label: 'Exposure', min: 0.25, max: 3, step: 0.05, default: 1, group: 'Look' },
 ];
 
@@ -188,6 +190,22 @@ export function liveMatterFields(live: LiveEmitterSet | null | undefined, pour: 
   return out;
 }
 
+/**
+ * The Touch Stage conducting the dust: Pull, Push and Vortex fingers (up to four) pull, push or
+ * swirl it, in the space in front of the glass (screen x and up); shaking the iPad bursts it
+ * outward from the fingers.
+ */
+export function liveSwarmFields(live: LiveEmitterSet | null | undefined): Record<string, unknown> {
+  if (!live) return {};
+  const out: Record<string, unknown> = { shake: live.shake ?? 0 };
+  const mode = live.tool === 'attract' ? 1 : live.tool === 'sculpt' || live.tool === 'repel' ? -1 : live.tool === 'vortex' ? 1 : 0;
+  if (mode !== 0) {
+    out.forces = live.emitters.slice(0, 4).map((e) => ({ position: [e.x * 2.2, 0.9 + e.y * 1.1, 0.2], strength: mode * 4 * (0.4 + e.force) }));
+    out.swirl = live.tool === 'vortex';
+  }
+  return out;
+}
+
 export function forgeMatterParams(params: Record<string, unknown> | null | undefined, live?: LiveEmitterSet | null): { forge: Record<string, unknown> } {
   const p = params ?? {};
   const preset: ForgeMatterPreset = isForgeMatterPreset(p.preset) ? p.preset : 'morph-glass';
@@ -213,6 +231,18 @@ export function forgeMatterParams(params: Record<string, unknown> | null | undef
           impulse: num(p.impulse, 0, 0, 1),
           ...liveMatterFields(live, num(p.pour, 1, 0, 2)),
         },
+        ...(num(p.dust, 0, 0, 4) > 0
+          ? [{
+            kind: 'particles',
+            count: Math.round(num(p.dust, 0, 0, 4) * 1_000_000),
+            center: [0, 1.6, -0.5],
+            extent: [3.2, 1.6, 3],
+            size: 0.004,
+            color: [0.72, 0.7, 0.66],
+            flow: 0.08,
+            ...liveSwarmFields(live),
+          }]
+          : []),
       ],
     },
   };

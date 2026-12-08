@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FORGE_MATTER_PRESETS, forgeMatterParams, forgeMatterParamSchema } from './forgeMatter';
+import { FORGE_MATTER_PRESETS, forgeMatterParams, forgeMatterParamSchema, liveSwarmFields } from './forgeMatter';
 import { getShaderDef, isNativeReadyGpuShaderId, NATIVE_READY_GPU_SHADER_CATALOG } from '$lib/renderer/gpuShaderCatalog';
 
 describe('Glass & Liquid (forge-matter)', () => {
@@ -9,7 +9,7 @@ describe('Glass & Liquid (forge-matter)', () => {
     expect(isNativeReadyGpuShaderId('forge-matter')).toBe(true);
     expect(NATIVE_READY_GPU_SHADER_CATALOG.some((d) => d.id === 'forge-matter')).toBe(true);
     expect(def?.defaultParams).toMatchObject({ preset: 'morph-glass', material: 'auto', viscosity: 1, pour: 1, morphSpeed: 1, impulse: 0 });
-    expect(forgeMatterParamSchema.filter((p) => p.kind === 'slider').map((p) => p.key)).toEqual(['viscosity', 'pour', 'morphSpeed', 'impulse', 'exposure']);
+    expect(forgeMatterParamSchema.filter((p) => p.kind === 'slider').map((p) => p.key)).toEqual(['viscosity', 'pour', 'morphSpeed', 'impulse', 'dust', 'exposure']);
   });
 
   it('builds every preset’s Forge scene with one matter producer', () => {
@@ -30,5 +30,22 @@ describe('Glass & Liquid (forge-matter)', () => {
     const { forge } = forgeMatterParams({ preset: 'nope', material: 'lava', viscosity: 99, pour: -1, impulse: '0.5', exposure: 2 }) as any;
     expect(forge.producers.at(-1)).toMatchObject({ preset: 'morph-glass', material: 'auto', viscosity: 4, pour: 0, impulse: 0.5 });
     expect(forge.optics.exposure).toBeCloseTo(2.6, 5);
+  });
+
+  it('adds millions of grains of dust that a linked iPad conducts', () => {
+    expect((forgeMatterParams({}) as any).forge.producers.some((p: any) => p.kind === 'particles')).toBe(false);
+    const finger = (x: number, y: number, force: number) => ({ x, y, z: 0, vx: 0, vy: 0, force, color: null });
+    const live = (tool: string, shake = 0) => ({ emitters: [finger(0, 0, 1), finger(1, 1, 0), finger(0, 0, 0), finger(0, 0, 0), finger(0, 0, 0)], wind: null, tool, shake }) as any;
+    const { forge } = forgeMatterParams({ dust: 2.5 }, live('vortex', 0.9)) as any;
+    const dust = forge.producers.at(-1);
+    expect(dust).toMatchObject({ kind: 'particles', count: 2_500_000, swirl: true, shake: 0.9 });
+    expect(dust.forces).toHaveLength(4);
+    expect(dust.forces[1].position).toEqual([2.2, 2, 0.2]);
+    expect(forge.producers.find((p: any) => p.kind === 'matter').forces).toHaveLength(4);
+    expect((forgeMatterParams({ dust: 99 }) as any).forge.producers.at(-1).count).toBe(4_000_000);
+    // Push pushes; Pour leaves the dust alone but a shake still bursts it.
+    expect((liveSwarmFields(live('sculpt')).forces as any[])[0].strength).toBeLessThan(0);
+    expect(liveSwarmFields(live('pour', 1))).toEqual({ shake: 1 });
+    expect(liveSwarmFields(null)).toEqual({});
   });
 });
