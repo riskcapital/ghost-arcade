@@ -18,6 +18,7 @@ use super::camera::Camera;
 use super::matter::Matter;
 use super::mpm_solver::{Emitter, ForceField, MpmDomain, MpmMaterial, MpmSolver};
 use super::sdf_volume::{Blend, Form, Look, Sculpt, SdfDesc, SdfVolume, Shape};
+use super::camera::Vec3;
 use super::{GhostForge, PreparedFrame, SpotLight};
 
 /// Shown frames per solver step.
@@ -248,6 +249,18 @@ pub(crate) struct MatterDesc {
     /// Liquid presets: the `model` producer (its `sourceId`) the liquid pours
     /// over in place of the preset's form.
     pub(crate) collider: Option<String>,
+    /// A liquid over a model: its colour (linear rgb; `None` = the liquid's
+    /// own) and clarity (0 glossy opaque .. 1 clear, refracting what is
+    /// under it).
+    pub(crate) liquid_colour: Option<[f32; 3]>,
+    pub(crate) clarity: f32,
+    /// Over a model: how much the pour holds (0..1), whether a floor
+    /// catches it (off: it drips away below the frame and pours again), a
+    /// counter that starts the pour over, and where the nozzle stands.
+    pub(crate) amount: f32,
+    pub(crate) floor: bool,
+    pub(crate) pour_take: u32,
+    pub(crate) pour_at: [f32; 2],
 }
 
 impl MatterDesc {
@@ -272,6 +285,14 @@ impl MatterDesc {
             max_particles: num(v, "maxParticles", 10_000.0, 1_000_000.0, preset.max_particles() as f32) as u32,
             glass: GlassShape::parse(v),
             collider: v.get("collider").and_then(Value::as_str).filter(|id| !id.is_empty()).map(str::to_string),
+            liquid_colour: v.get("liquidColour").and_then(Value::as_array).filter(|a| a.len() >= 3).map(|a| {
+                std::array::from_fn(|k| a[k].as_f64().unwrap_or(0.0).clamp(0.0, 1.0) as f32)
+            }),
+            clarity: num(v, "clarity", 0.0, 1.0, 0.0),
+            amount: num(v, "amount", 0.05, 1.0, 0.4),
+            floor: v.get("floor").and_then(Value::as_bool).unwrap_or(true),
+            pour_take: num(v, "pourTake", 0.0, 1.0e6, 0.0) as u32,
+            pour_at: [num(v, "pourX", -0.7, 0.7, 0.0), num(v, "pourZ", -0.7, 0.7, 0.0)],
         }
     }
 
@@ -439,6 +460,61 @@ pub(crate) struct ColliderMesh<'a> {
 /// changed (an animated model re-poses its buffers in place).
 const REVOXELIZE_FRAMES: u32 = 15;
 
+/// What a solver is made for: preset, liquid, pool size, the model it
+/// pours over, its floor and the take (a change starts the pour over).
+type SolverKey = (MatterPreset, Liquid, u32, Option<String>, bool, u32);
+
+/// Particles a pour over a model holds at amount 0 and 1.
+const MODEL_POUR_MIN: f32 = 30_000.0;
+const MODEL_POUR_MAX: f32 = 260_000.0;
+/// With no floor the domain reaches this far below it (out of frame) and
+/// what falls past `ABYSS_RECYCLE` pours again.
+const ABYSS_DEPTH: f32 = 0.6;
+const ABYSS_RECYCLE: f32 = -0.3;
+
+/// Solver particles a cell at rest (the solver's own seeding density).
+const LIQUID_PPC: f32 = 8.0;
+/// The surfaced liquid's skin, as a share of rest density: low, so thin
+/// films and single drips still show.
+const LIQUID_ISO: f32 = 0.22;
+
+/// A liquid surface over the solver's grid: no forms (the particles are
+/// the whole field), the liquid's own look or the chosen colour.
+fn liquid_surface(d: &MpmDomain, liquid: Liquid, colour: Option<[f32; 3]>, clarity: f32) -> SdfDesc {
+    let max: Vec3 = std::array::from_fn(|k| d.origin[k] + d.dims[k] as f32 * d.dx);
+    let mut look = match liquid {
+        Liquid::Gold => Look { albedo: [1.0, 0.74, 0.32], roughness: 0.06, metallic: 1.0, ..Look::default() },
+        Liquid::Ink => Look { albedo: [0.012, 0.011, 0.013], roughness: 0.035, ..Look::default() },
+        Liquid::Jelly => Look { albedo: [1.0, 0.3, 0.6], roughness: 0.05, glass: true, ior: 1.36, absorption: [0.6, 9.0, 4.0], ..Look::default() },
+    };
+    if let Some(c) = colour {
+        look.albedo = c;
+        look.metallic = 0.0;
+        look.roughness = 0.035;
+    }
+    if clarity > 0.02 {
+        // Clear liquid: a coloured glass whose absorption deepens where it
+        // is thick (pools, runs) and stays light in thin coats.
+        let c = colour.unwrap_or(look.albedo);
+        look.glass = true;
+        look.ior = 1.38;
+        look.dispersion = 0.0;
+        // Per metre: a 2 cm coat keeps its colour at any clarity.
+        let depth = 320.0 * (1.0 - clarity) + 60.0;
+        look.absorption = std::array::from_fn(|k| (1.0 - c[k].clamp(0.02, 1.0)) * depth);
+    }
+    SdfDesc {
+        min: d.origin,
+        max,
+        forms: Vec::new(),
+        sculpt: Sculpt { merge: 0.0, ..Sculpt::default() },
+        look,
+        casts_shadow: true,
+        time: 0.0,
+        depth: None,
+    }
+}
+
 /// How hard a liquid poured over a model clings to it (m/s², about 3 g; half that lets it sheet off the top again).
 const MODEL_ADHESION: f32 = 30.0;
 
@@ -481,7 +557,7 @@ pub(crate) struct MatterLayer {
     volume: Option<(MatterPreset, SdfVolume)>,
     /// Keyed by preset, liquid, pool size and the model it pours over (a
     /// new collider starts a fresh pour: the old coat would hold its shape).
-    solver: Option<((MatterPreset, Liquid, u32, Option<String>), MpmSolver)>,
+    solver: Option<(SolverKey, MpmSolver)>,
     adapter_r16: bool,
     phase: f32,
     kick: f32,
@@ -495,6 +571,9 @@ pub(crate) struct MatterLayer {
     /// The model collider last voxelized (its matrix and index count) and
     /// frames since; `None` when the volume holds no mesh.
     voxelized: Option<(super::camera::Mat4, u32, u32)>,
+    /// A liquid over a model drawn as a surface from its particles (an SDF
+    /// volume over the solver's grid) instead of smoothed splats.
+    liquid: Option<SdfVolume>,
 }
 
 impl MatterLayer {
@@ -514,6 +593,7 @@ impl MatterLayer {
             since_step: 0,
             surface_view: None,
             voxelized: None,
+            liquid: None,
         }
     }
 
@@ -661,15 +741,25 @@ impl MatterLayer {
             self.solver = None;
             return;
         };
-        let key = (desc.preset, liquid, desc.max_particles, self.voxelized.and(desc.collider.clone()));
+        // Over a model the amount sets the pool; with a floor the pour
+        // stops when it is all out, without one it falls away and pours on.
+        let over_model = self.voxelized.is_some() && desc.collider.is_some();
+        let capacity = if over_model { (MODEL_POUR_MIN + desc.amount * (MODEL_POUR_MAX - MODEL_POUR_MIN)) as u32 } else { desc.max_particles };
+        let floor = !over_model || desc.floor;
+        let key = (desc.preset, liquid, capacity, self.voxelized.and(desc.collider.clone()), floor, if over_model { desc.pour_take } else { 0 });
         let fresh = self.solver.as_ref().is_none_or(|(have, _)| *have != key);
         if fresh {
-            let (domain, _) = preset_pour(desc.preset);
-            let mut solver = MpmSolver::new(device, domain, liquid.material(), &[], desc.max_particles);
+            let (mut domain, _) = preset_pour(desc.preset);
+            if !floor {
+                let extra = (ABYSS_DEPTH / domain.dx).ceil() as u32;
+                domain.origin[1] -= extra as f32 * domain.dx;
+                domain.dims[1] += extra;
+            }
+            let mut solver = MpmSolver::new(device, domain, liquid.material(), &[], capacity);
             solver.frame_span = SIM_EVERY as f32;
-            solver.recycle = true;
+            solver.recycle = !over_model || !floor;
             // The floor is y = 0; a few cells up catches the run-off.
-            solver.recycle_floor = 0.06;
+            solver.recycle_floor = if floor { 0.06 } else { ABYSS_RECYCLE };
             // Two substeps a step whatever the span: past the wave limit the
             // solver softens the bulk stiffness (a little more give in the pool).
             solver.max_substeps = SIM_SUBSTEPS;
@@ -687,6 +777,10 @@ impl MatterLayer {
         }
         self.since_step = 0;
         let (_, mut nozzle) = preset_pour(desc.preset);
+        if over_model {
+            nozzle.position[0] += desc.pour_at[0];
+            nozzle.position[2] += desc.pour_at[1];
+        }
         let Some((_, solver)) = self.solver.as_mut() else { return };
         let base = liquid.material();
         solver.material.viscosity = base.viscosity * desc.viscosity;
@@ -708,6 +802,24 @@ impl MatterLayer {
         }
         let collider = self.volume.as_ref().map(|(_, v)| v);
         solver.encode_frame(device, queue, encoder, collider);
+
+        // Over a model the liquid is a real surface: its particles into a
+        // field on the solver's grid, marched and shaded like the forms.
+        if desc.collider.is_some() {
+            let d = solver.domain;
+            if self.liquid.as_ref().is_none_or(|v| v.dims != d.dims) {
+                self.liquid = Some(SdfVolume::new(device, &self.matter.sdf, d.dims, self.adapter_r16));
+            }
+            let volume = self.liquid.as_mut().expect("made above");
+            let sdf = liquid_surface(&d, liquid, desc.liquid_colour, desc.clarity);
+            volume.update(queue, &sdf);
+            let cells_to_world = [[d.dx, 0.0, 0.0, 0.0], [0.0, d.dx, 0.0, 0.0], [0.0, 0.0, d.dx, 0.0], [d.origin[0], d.origin[1], d.origin[2], 1.0]];
+            volume.encode_liquid_field(device, encoder, solver.particles(), solver.active, cells_to_world, LIQUID_PPC, LIQUID_ISO);
+            volume.update(queue, &sdf);
+            volume.encode_build(encoder);
+        } else {
+            self.liquid = None;
+        }
     }
 
     /// Shadows and every surface into the forge's G-buffer, matter included.
@@ -726,8 +838,10 @@ impl MatterLayer {
     ) {
         let focal_px = height as f32 * 0.5 / (camera.fov_y(aspect) * 0.5).tan();
         // A model collider is never drawn: the model draws itself.
-        let volumes: Vec<&SdfVolume> = if self.voxelized.is_some() { Vec::new() } else { self.volume.iter().map(|(_, v)| v).collect() };
-        let solvers: Vec<&MpmSolver> = self.solver.iter().map(|(_, s)| s).collect();
+        let mut volumes: Vec<&SdfVolume> = if self.voxelized.is_some() { Vec::new() } else { self.volume.iter().map(|(_, v)| v).collect() };
+        // A surfaced liquid draws as its volume, not as splats.
+        let solvers: Vec<&MpmSolver> = if self.liquid.is_some() { Vec::new() } else { self.solver.iter().map(|(_, s)| s).collect() };
+        volumes.extend(self.liquid.iter());
         let view = (*camera, height, aspect.to_bits());
         // The surface refilters the frame after a step, so no frame carries
         // both the step and the filter.

@@ -129,6 +129,8 @@ export type ParamControl =
   // Another layer of the project, by id ('' = none), from the layer types
   // listed (e.g. a 3D model for the ink to pour over).
   | (CommonParam & { kind: 'layer'; key: string; label: string; layerTypes: string[]; none: string; default: string; group?: string })
+  // A press: each one adds 1 to the value (e.g. pour again).
+  | (CommonParam & { kind: 'button'; key: string; label: string; default: number; group?: string })
   // Source-picker — surfaces the same media-library / layer / file /
   // camera / spout picker that the existing pixel-fx panel uses. The
   // shader's `setSource` will be wired automatically by the renderer.

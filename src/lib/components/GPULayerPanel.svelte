@@ -621,6 +621,8 @@
                 {/each}
               </select>
             </div>
+          {:else if p.kind === 'button'}
+            <button id={`gpu-${p.key}`} class="mini-action wide" onclick={() => setParam(p.key, (Number(paramValue(p)) || 0) + 1)}>{p.label}</button>
           {:else if p.kind === 'color'}
             <!-- Color picker — shows the current color as a swatch
                  next to the label, click to open the native color

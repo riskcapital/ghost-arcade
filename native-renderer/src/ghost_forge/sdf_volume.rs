@@ -693,6 +693,60 @@ fn resolve(@builtin(global_invocation_id) id: vec3u) {
         atomicStore(&field[i], bitcast<u32>(s));
     }
 }
+
+// A liquid's surface from its particles (`verts` holds MPM particles, 32
+// floats each, positions in solver cells; `vx.model` takes cells to
+// world). Quadratic B-spline mass into `parity` (fixed point), then a
+// 3x3x3 blur and density to an approximate distance into `field`.
+const LIQUID_FIXED: f32 = 1024.0;
+
+@compute @workgroup_size(64)
+fn liquid_splat(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) groups: vec3u) {
+    let i = gid.x + gid.y * groups.x * 64u;
+    if (i >= vx.counts.x) { return; }
+    let b = i * 32u;
+    let w = (vx.model * vec4f(verts[b], verts[b + 1u], verts[b + 2u], 1.0)).xyz;
+    let g = (w - vol.bmin.xyz) / vol.bmin.w - 0.5;
+    let base = vec3i(floor(g - 0.5));
+    let fx = g - vec3f(base);
+    let k = array<vec3f, 3>(0.5 * (1.5 - fx) * (1.5 - fx), 0.75 - (fx - 1.0) * (fx - 1.0), 0.5 * (fx - 0.5) * (fx - 0.5));
+    let dims = vec3i(vol.dims.xyz);
+    for (var z = 0; z < 3; z++) {
+        for (var y = 0; y < 3; y++) {
+            for (var x = 0; x < 3; x++) {
+                let c = base + vec3i(x, y, z);
+                if (any(c < vec3i(0)) || any(c >= dims)) { continue; }
+                let wt = k[x].x * k[y].y * k[z].z;
+                atomicAdd(&parity[index_of(c)], u32(wt * LIQUID_FIXED + 0.5));
+            }
+        }
+    }
+}
+
+// params: band (m), iso (relative density), 1 / particles per voxel at
+// rest, metres of distance per unit of relative density.
+@compute @workgroup_size(4, 4, 4)
+fn liquid_resolve(@builtin(global_invocation_id) id: vec3u) {
+    let dims = vec3i(vol.dims.xyz);
+    let c = vec3i(id);
+    if (any(c >= dims)) { return; }
+    var acc = 0.0;
+    for (var z = -1; z <= 1; z++) {
+        for (var y = -1; y <= 1; y++) {
+            for (var x = -1; x <= 1; x++) {
+                let o = vec3i(x, y, z);
+                let n = clamp(c + o, vec3i(0), dims - 1);
+                let wt = f32((2 - abs(x)) * (2 - abs(y)) * (2 - abs(z))) / 64.0;
+                acc += wt * f32(atomicLoad(&parity[index_of(n)]));
+            }
+        }
+    }
+    let rel = acc / LIQUID_FIXED * vx.params.z;
+    let band = vx.params.x;
+    var d = band;
+    if (rel > 1e-4) { d = clamp((vx.params.y - rel) * vx.params.w, -band, band); }
+    atomicStore(&field[index_of(c)], bitcast<u32>(d));
+}
 "#;
 
 /// Marching and shading, shared by the opaque, glass and shadow passes.
@@ -1162,6 +1216,8 @@ pub(crate) struct SdfVolume {
     vox_clear: wgpu::ComputePipeline,
     vox_splat: wgpu::ComputePipeline,
     vox_resolve: wgpu::ComputePipeline,
+    liquid_splat: wgpu::ComputePipeline,
+    liquid_resolve: wgpu::ComputePipeline,
     pub(crate) group: wgpu::BindGroup,
     has_mesh: bool,
     desc: Option<SdfDesc>,
@@ -1540,6 +1596,8 @@ impl SdfVolume {
             vox_clear: compute(&vox_layout, &vox_module, "clear"),
             vox_splat: compute(&vox_layout, &vox_module, "splat"),
             vox_resolve: compute(&vox_layout, &vox_module, "resolve"),
+            liquid_splat: compute(&vox_layout, &vox_module, "liquid_splat"),
+            liquid_resolve: compute(&vox_layout, &vox_module, "liquid_resolve"),
             vox_layout,
             build,
             texture,
@@ -1706,6 +1764,58 @@ impl SdfVolume {
         pass.dispatch_workgroups(groups.min(65_535), groups.div_ceil(65_535), 1);
         pass.set_pipeline(&self.vox_resolve);
         pass.dispatch_workgroups(self.dims[1].div_ceil(8), self.dims[2].div_ceil(8), 1);
+        self.has_mesh = true;
+    }
+
+    /// A liquid's surface as this volume's mesh source: `particles` (an
+    /// MPM particle buffer, `count` live) placed by `cells_to_world`, at
+    /// `per_voxel` particles a voxel at rest, the skin at relative density
+    /// `iso`. Call `update` first (it sets the grid bounds), then again
+    /// after (it marks the mesh present), then `encode_build`.
+    pub(crate) fn encode_liquid_field(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        particles: &wgpu::Buffer,
+        count: u32,
+        cells_to_world: Mat4,
+        per_voxel: f32,
+        iso: f32,
+    ) {
+        use wgpu::util::DeviceExt;
+        let vox = self.desc.as_ref().map_or(0.01, |d| self.voxel_size(d.min, d.max));
+        let band = vox * 3.0;
+        let params = VoxelizeUniforms { model: cells_to_world, params: [band, iso, 1.0 / per_voxel.max(1e-3), vox * 2.5], counts: [count, 0, 0, 0] };
+        let uniforms = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Forge Liquid Field"),
+            contents: bytemuck::bytes_of(&params),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &self.vox_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: self.uniforms.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: uniforms.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: particles.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: particles.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 4, resource: self.mesh_field.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 5, resource: self.mesh_parity.as_entire_binding() },
+            ],
+        });
+        let voxels = self.dims[0] * self.dims[1] * self.dims[2];
+        let slot = crate::pass_timing::slot("matter-liquid-field");
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Forge Liquid Field"), timestamp_writes: crate::pass_timing::compute_writes(&slot) });
+        pass.set_bind_group(0, &group, &[]);
+        pass.set_pipeline(&self.vox_clear);
+        pass.dispatch_workgroups(voxels.div_ceil(256), 1, 1);
+        if count > 0 {
+            pass.set_pipeline(&self.liquid_splat);
+            let groups = count.div_ceil(64);
+            pass.dispatch_workgroups(groups.min(65_535), groups.div_ceil(65_535), 1);
+        }
+        pass.set_pipeline(&self.liquid_resolve);
+        pass.dispatch_workgroups(self.dims[0].div_ceil(4), self.dims[1].div_ceil(4), self.dims[2].div_ceil(4));
         self.has_mesh = true;
     }
 

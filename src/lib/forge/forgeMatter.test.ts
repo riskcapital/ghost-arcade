@@ -12,7 +12,8 @@ describe('Glass & Liquid (forge-matter)', () => {
     expect(def?.defaultParams).toMatchObject({ preset: 'morph-glass', material: 'auto', viscosity: 1, pour: 1, morphSpeed: 1, impulse: 0 });
     expect(forgeMatterParamSchema.filter((p) => p.kind === 'slider').map((p) => p.key)).toEqual([
       'size', 'deform', 'detail', 'drift', 'goo', 'twist', 'offsetX', 'offsetY', 'ior', 'dispersion', 'frost', 'tintAmount',
-      'modelSize', 'modelHeight', 'modelTurn', 'modelSpin', 'viscosity', 'pour', 'morphSpeed', 'impulse', 'exposure',
+      'modelSize', 'modelHeight', 'modelTurn', 'modelSpin', 'amount', 'pourX', 'pourZ', 'clarity', 'viscosity', 'pour',
+      'morphSpeed', 'impulse', 'exposure',
     ]);
   });
 

@@ -60,6 +60,26 @@ export const forgeMatterParamSchema: ParamControl[] = [
   { kind: 'slider', key: 'modelHeight', label: 'Model height', min: -0.5, max: 0.8, step: 0.01, default: 0, group: 'Pour over', showWhen: LIQUID },
   { kind: 'slider', key: 'modelTurn', label: 'Model turn', min: -180, max: 180, step: 1, default: 0, group: 'Pour over', showWhen: LIQUID },
   { kind: 'slider', key: 'modelSpin', label: 'Model spin', min: -1, max: 1, step: 0.01, default: 0, group: 'Pour over', showWhen: LIQUID },
+  { kind: 'slider', key: 'amount', label: 'Amount', min: 0.05, max: 1, step: 0.01, default: 0.4, group: 'Pour over', showWhen: LIQUID },
+  { kind: 'button', key: 'pourTake', label: 'Pour again', default: 0, group: 'Pour over', showWhen: LIQUID },
+  { kind: 'slider', key: 'pourX', label: 'Pour X', min: -0.7, max: 0.7, step: 0.01, default: 0, group: 'Pour over', showWhen: LIQUID },
+  { kind: 'slider', key: 'pourZ', label: 'Pour Z', min: -0.7, max: 0.7, step: 0.01, default: 0, group: 'Pour over', showWhen: LIQUID },
+  { kind: 'toggle', key: 'floor', label: 'Floor', default: true, group: 'Pour over', showWhen: LIQUID },
+  {
+    kind: 'select',
+    key: 'inkBackdrop',
+    label: 'Behind the ink',
+    options: [
+      { value: 'layer', label: 'Layer below' },
+      { value: 'black', label: 'Black' },
+      { value: 'space', label: 'Light sphere' },
+    ],
+    default: 'layer',
+    group: 'Pour over',
+    showWhen: LIQUID,
+  },
+  { kind: 'color', key: 'liquidColour', label: 'Liquid colour', default: [12, 11, 14], group: 'Matter', showWhen: LIQUID },
+  { kind: 'slider', key: 'clarity', label: 'Clarity', min: 0, max: 1, step: 0.01, default: 0, group: 'Matter', showWhen: LIQUID },
   {
     kind: 'select',
     key: 'material',
@@ -100,6 +120,8 @@ const fog = (density: number, albedo: Vec3) => ({ density, heightFalloff: 0.22, 
 const box = (position: Vec3, scale: Vec3, material: Record<string, unknown>, shadow = true) => ({ kind: 'primitive', shape: 'cube', position, scale, material, shadow });
 
 const FLOOR = { kind: 'primitive', shape: 'plane', position: [0, 0, 0], scale: [40, 1, 40], material: { albedo: [0.02, 0.019, 0.018], roughness: 0.22, clearcoat: 0.6 } };
+/** Under ink over a model: a black mirror that drips and the pool read on. */
+const MIRROR_FLOOR = { kind: 'primitive', shape: 'plane', position: [0, 0, 0], scale: [40, 1, 40], material: { albedo: [0.004, 0.004, 0.005], roughness: 0.08, clearcoat: 1 } };
 const BACKDROP = box([0, 4, -6], [30, 8, 0.2], { albedo: [0.03, 0.03, 0.032], roughness: 0.9 });
 
 /** Four coloured tubes and a warm bar behind the glass: what it refracts. */
@@ -196,6 +218,21 @@ const num = (value: unknown, fallback: number, min: number, max: number) => {
   return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
 };
 
+/** Ink over a model: no room and no haze; a dark studio whose softbox
+ *  strips put long highlights on the liquid, a key, a rim and a top light. */
+const OVER_MODEL: Stage = {
+  camera: camera([1.3, 1.25, 3.1], [0, 0.78, 0], 45, 5.6),
+  lights: [
+    spot([-2.2, 3.6, 2.4], [0, 0.8, 0], [1, 0.97, 0.93], 700, 0.3, 1.4),
+    spot([1.8, 3.2, -2.6], [0, 0.9, 0], [0.82, 0.88, 1], 900, 0.26, 1.2),
+    spot([0.2, 5.2, 0.4], [0, 0.6, 0], [1, 1, 1], 350, 0.32, 1.6),
+  ],
+  fog: { ...fog(0, [1, 1, 1]), ambient: 0 },
+  optics: { exposure: 1.1, bloom: 0.04, streak: 0 },
+  environment: { kind: 'studio', sun: [0.7, 0.45, 30, 7] },
+  props: [],
+};
+
 /** Glass over the layer below or the light sphere: no room, no lamps; the
  *  picture is the world.
  *  The camera sits at z = 3.2 (the core keeps grown forms in front of it). */
@@ -281,18 +318,21 @@ export function forgeMatterParams(
   const glass = preset === 'morph-glass' ? glassParams(p, layerBelowId) : null;
   const overLayer = glass?.backdrop === 'layer';
   const model = preset === 'viscous-ink' ? pourOverModel(p, layers) : null;
-  const stage = glass ? OVER_LAYER : STAGES[preset];
+  const stage = glass ? OVER_LAYER : model ? OVER_MODEL : STAGES[preset];
+  const floor = !model || p.floor !== false;
+  const inkBackdrop = model ? (p.inkBackdrop === 'black' || p.inkBackdrop === 'space' ? p.inkBackdrop : layerBelowId ? 'layer' : 'black') : null;
+  const liquidColour = (Array.isArray(p.liquidColour) && p.liquidColour.length >= 3 ? p.liquidColour.slice(0, 3) : [12, 11, 14]).map((v) => num(v, 12, 0, 255) / 255);
   const material = typeof p.material === 'string' && ['gold', 'ink', 'jelly'].includes(p.material) ? p.material : 'auto';
   return {
     forge: {
-      ...(overLayer ? { backdropSource: `layer-frame:${layerBelowId}` } : {}),
+      ...(overLayer || inkBackdrop === 'layer' ? { backdropSource: `layer-frame:${layerBelowId}` } : {}),
       camera: stage.camera,
       lights: stage.lights,
       fog: stage.fog,
       optics: { ...stage.optics, exposure: stage.optics.exposure * num(p.exposure, 1, 0.25, 3) },
       environment: stage.environment,
       producers: [
-        ...(glass ? [] : [FLOOR]),
+        ...(glass || !floor ? [] : [model ? MIRROR_FLOOR : FLOOR]),
         ...stage.props,
         ...(model ? [model.producer] : []),
         {
@@ -304,7 +344,17 @@ export function forgeMatterParams(
           morphSpeed: num(p.morphSpeed, 1, 0, 3),
           impulse: num(p.impulse, 0, 0, 1),
           ...(glass ?? {}),
-          ...(model ? { collider: model.sourceId } : {}),
+          ...(model ? {
+            collider: model.sourceId,
+            backdrop: inkBackdrop,
+            liquidColour,
+            clarity: num(p.clarity, 0, 0, 1),
+            amount: num(p.amount, 0.4, 0.05, 1),
+            floor,
+            pourTake: num(p.pourTake, 0, 0, 1e6),
+            pourX: num(p.pourX, 0, -0.7, 0.7),
+            pourZ: num(p.pourZ, 0, -0.7, 0.7),
+          } : {}),
         },
       ],
     },
