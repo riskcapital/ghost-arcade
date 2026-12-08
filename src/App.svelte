@@ -67,7 +67,7 @@
   import WorkspaceSwitch from './lib/components/WorkspaceSwitch.svelte';
   import HardwareDock from './lib/workspaces/HardwareDock.svelte';
   import BottomDrawerSlot from './lib/workspaces/BottomDrawerSlot.svelte';
-  import { workspaceView } from './lib/stores/workspaceView';
+  import { workspaceView, studioWorkspaceOpen } from './lib/stores/workspaceView';
   import { phoneLinked as phoneLinkedStore } from './lib/stores/phoneLink';
   import VJStageEditPanel from './lib/components/VJStageEditPanel.svelte';
   import VJStageInspector from './lib/components/VJStageInspector.svelte';
@@ -8478,7 +8478,7 @@
            so the mode switch sits in the same place whatever else the bar shows. -->
       <div class="toolbar-mode" data-tb-fixed>
           <!-- Workspace switch: the same control, in the same place, in every workspace. -->
-          <WorkspaceSwitch shortcuts />
+          <WorkspaceSwitch />
 
         {#if isDesktopApp && !isMac}
           <!-- Frameless window controls: the transparent BrowserWindow needed
@@ -9764,9 +9764,73 @@
         <LooksIcon />
         Looks
       </button>
-      <!-- Sequencer, Keyframes, Show and Timeline are the Timeline workspace
-           now (its Automation lanes open their editors); ⌘B / ⌘K still
-           open the Sequencer and Keyframes trays. -->
+      <button
+        class="status-pill"
+        class:on={$layerSequencer.isOpen}
+        onclick={() => layerSequencer.toggleOpen()}
+        title="Sequencer (⌘B)"
+      >
+        <svg class="status-pill-icon sequencer-icon" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
+          <path class="ga-neon-stroke" d="M3.5 18.7h17M5.5 14.6h3.1v4.1H5.5zM10.5 8h3.1v10.7h-3.1zM15.5 11.6h3.1v7.1h-3.1z"/>
+          <path class="ga-neon-stroke ga-neon-thin" d="M7.1 5.5v5.2M12.1 3.5v2.1M17.1 6.3v2.1"/>
+        </svg>
+        Sequencer
+      </button>
+      <button
+        class="status-pill"
+        class:on={$keyframeTrayOpen}
+        onclick={() => keyframeTimeline.toggleOpen()}
+        title="Keyframes (⌘K)"
+      >
+        <svg class="status-pill-icon keyframe-icon" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
+          <path class="ga-neon-stroke" d="M12 3.8l8.2 8.2-8.2 8.2L3.8 12z"/>
+          <path class="ga-neon-fill" d="M12 8.1l3.9 3.9-3.9 3.9L8.1 12z"/>
+          <path class="ga-neon-stroke ga-neon-thin" d="M2.8 21.2h18.4"/>
+        </svg>
+        Keyframes
+      </button>
+      <button
+        class="status-pill"
+        class:on={$showTimeline.isOpen && $showTimeline.doc !== 'timeline'}
+        onclick={() => showTimeline.toggleDoc('show')}
+        title="Show: presets along a timeline with music and transitions"
+        data-doc-pill="show"
+      >
+        <svg class="status-pill-icon show-icon" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
+          <path class="ga-neon-fill" d="M2.8 4.4h8v5.2h-8zM13.2 4.4h8v5.2h-8z"/>
+          <path class="ga-neon-stroke" d="M2.8 4.4h8v5.2h-8zM13.2 4.4h8v5.2h-8z"/>
+          <path class="ga-neon-stroke ga-neon-thin" d="M2.8 16.4h2.4l1.4-3.4 1.8 7 1.6-5 1.2 3.2h2.2l1.3-3 1.5 5.4 1.4-4.2h2.2"/>
+        </svg>
+        Show
+      </button>
+      <button
+        class="status-pill"
+        class:on={$showTimeline.isOpen && $showTimeline.doc === 'timeline'}
+        onclick={() => showTimeline.toggleDoc('timeline')}
+        title="Timeline: every mapping piece on its own row, blocks, keyframes and looks"
+        data-doc-pill="timeline"
+      >
+        <svg class="status-pill-icon timeline-icon" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
+          <path class="ga-neon-fill" d="M7 5.2h9v3.2H7zM4 10.4h7v3.2H4zM10 15.6h10v3.2H10z"/>
+          <path class="ga-neon-stroke" d="M7 5.2h9v3.2H7zM4 10.4h7v3.2H4zM10 15.6h10v3.2H10z"/>
+          <path class="ga-neon-stroke ga-neon-thin" d="M2.5 3v18"/>
+        </svg>
+        Timeline
+      </button>
+      <button
+        class="status-pill"
+        class:on={$studioWorkspaceOpen}
+        aria-pressed={$studioWorkspaceOpen}
+        onclick={() => studioWorkspaceOpen.update((v) => !v)}
+        title="Studio: Audio Lab, Analog Synth, Light Painting and Forge"
+        data-doc-pill="studio"
+      >
+        <svg class="status-pill-icon" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
+          <path class="ga-neon-stroke" d="M4 4.5h16v15H4zM4 8.5h16"/>
+          <path class="ga-neon-fill" d="M7 11.5h4v5H7zM13 11.5h4v2h-4z"/>
+        </svg>
+        Studio
+      </button>
       <button class="status-pill" class:on={$patchMatrix.open} aria-pressed={$patchMatrix.open} onclick={togglePatchMatrix}
         title="Patch matrix: signals patched to parameters">
         <svg class="status-pill-icon" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
