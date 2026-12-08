@@ -6,6 +6,7 @@
  */
 import { setPencilSignal } from './signalBusSources';
 import { setIpadSensor } from './ipadSensors';
+import { recordLiveInput } from './liveEmitters';
 
 export const LIVE_TOOLS = ['smoke', 'ink', 'pour', 'sculpt', 'vortex', 'attract', 'repel', 'shatter', 'spotlight', 'fluid', 'fire', 'bus'] as const;
 export type LiveTool = (typeof LIVE_TOOLS)[number];
@@ -104,6 +105,7 @@ export function receiveLiveInput(msg: unknown): LiveInput | null {
   const input = parseLiveInput(msg);
   if (!input) return null;
   publishLiveInput(input);
+  recordLiveInput(input);
   for (const fn of listeners) fn(input);
   return input;
 }

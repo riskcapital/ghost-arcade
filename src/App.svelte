@@ -462,7 +462,9 @@
   }
   /** The phone editor's zone Test on the world, and its Orbit view, reach the phone's own layer. */
   function receivePhoneWorldMessage(msg:Record<string,any>){
-    const layerId=phoneLayerId(phoneSenderId(msg.from));if(!layerId)return;
+    // Ghost Arcade Pro's Touch Stage names any desktop layer with a 3D world; other phones play their own layer.
+    const named=typeof msg.layerId==='string'&&get(project).layers.some(l=>l.id===msg.layerId&&l.source?.effectSource?.interactiveScene)?msg.layerId as string:null;
+    const layerId=named??phoneLayerId(phoneSenderId(msg.from));if(!layerId)return;
     const unit=(v:unknown)=>typeof v==='number'&&Number.isFinite(v)?Math.max(0,Math.min(1,v)):null;
     if(msg.type==='studio_world_action'){
       const x=unit(msg.point?.x),y=unit(msg.point?.y);

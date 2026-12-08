@@ -1,4 +1,5 @@
 import { engineDate } from '../recording/renderClock';
+import { liveEmittersFor } from '../control/liveEmitters';
 import { followLinkedLines } from '../lines/linkedLines';
 import { setLiveClockOrigin } from './liveClock';
 import { applyParamOverrides, type ParamOverrideSet } from '../keyframes/applyParamOverrides';
@@ -3172,6 +3173,7 @@ export class NativeRendererSync {
           if (route.kind === 'smoke-3d') {
             return buildSmoke3DNativeComputeGraph({
               sourceId: graphSource.id,
+              live: liveEmittersFor(layer.id),
               params: nativeGraphParams,
               width,
               height,
@@ -3218,6 +3220,7 @@ export class NativeRendererSync {
           if (route.kind === 'ink-cloud') {
             return buildInkCloudNativeComputeGraph({
               sourceId: graphSource.id,
+              live: liveEmittersFor(layer.id),
               params: nativeGraphParams,
               width,
               height,

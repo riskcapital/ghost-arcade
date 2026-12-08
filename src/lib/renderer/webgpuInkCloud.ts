@@ -1,4 +1,5 @@
 import { getGhostGpuRuntime } from './webgpuShared';
+import type { LiveEmitter, LiveEmitterSet } from '../control/liveEmitters';
 import { createAndWarmWgslShaderModule, resolveGhostWgsl } from './wgsl';
 
 /**
@@ -137,6 +138,8 @@ export interface InkCloudNativeGraphOptions {
   state?: InkCloudNativeGraphState | null;
   reset?: boolean;
   includeSnapshot?: boolean;
+  /** The iPad's Touch Stage playing this layer: ink pours from its fingers. */
+  live?: LiveEmitterSet | null;
 }
 
 export interface InkCloudNativeGraphBuildResult {
@@ -783,9 +786,21 @@ function buildInkCloudInitialParticleBuffer(params: InkCloudParams, particleCoun
   return buf;
 }
 
-function buildInkCloudEmitterBuffer(params: InkCloudParams): string {
+function buildInkCloudEmitterBuffer(params: InkCloudParams, live?: LiveEmitter[]): string {
   const buf = new ArrayBuffer(MAX_EMITTERS * 32);
   const f = new Float32Array(buf);
+  if (live?.length) {
+    // Every particle keeps its emitter slot, so each slot follows one of the fingers in turn.
+    for (let i = 0; i < MAX_EMITTERS; i++) {
+      const e = live[i % live.length]!, off = i * 8;
+      const col = e.color ?? params.emitterColors[i % params.emitterColors.length] ?? [1, 1, 1];
+      f[off + 0] = e.x * params.spread * 2;
+      f[off + 1] = e.y;
+      f[off + 2] = e.z * 0.5;
+      f[off + 4] = col[0]; f[off + 5] = col[1]; f[off + 6] = col[2];
+    }
+    return bufferToBase64(buf);
+  }
   const emCount = Math.max(1, Math.min(MAX_EMITTERS, params.emitterCount | 0));
   for (let i = 0; i < MAX_EMITTERS; i++) {
     const off = i * 8;
@@ -914,6 +929,8 @@ function inkCloudInitialState(particleCount: number, time: number, seedKey: stri
 
 export function buildInkCloudNativeComputeGraph(options: InkCloudNativeGraphOptions): InkCloudNativeGraphBuildResult {
   const params = normalizeInkCloudParams(options.params);
+  const live = options.live?.emitters.length ? options.live.emitters : undefined;
+  if (options.live?.wind) { params.windX += options.live.wind[0]; params.windY += options.live.wind[1]; }
   const particleCount = Math.max(1024, Math.min(MAX_PARTICLES, Math.round(params.particleCount)));
   const time = Math.max(0, Number.isFinite(options.time) ? Number(options.time) : 0);
   const seedKey = inkCloudSeedKey(params, particleCount);
@@ -972,7 +989,7 @@ export function buildInkCloudNativeComputeGraph(options: InkCloudNativeGraphOpti
       id: id('emitters'),
       kind: 'storage',
       byte_length: MAX_EMITTERS * 32,
-      initial_b64: buildInkCloudEmitterBuffer(params),
+      initial_b64: buildInkCloudEmitterBuffer(params, live),
     },
     {
       id: id('particles'),
