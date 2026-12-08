@@ -94,7 +94,7 @@
       {#if onScreen}
         <p class="hint">The light lands on the real wall: only the light and its shadows are projected. For shadows from the wall's shape, pick a height image of it.</p>
       {/if}
-      <p class="hint soon">Coming soon: relief from an iPhone LiDAR scan.</p>
+      <p class="hint">A linked iPad can send live LiDAR depth as the relief: turn on LiDAR relief in its Touch Stage.</p>
 
       <span class="subsection-label">Lights</span>
       {#each lights as layer (layer.id)}
@@ -148,7 +148,6 @@
   .toggle-label { display: flex; align-items: center; gap: 6px; font-size: var(--ga-text-control); color: var(--ga-ink-1); cursor: pointer; }
   .toggle-label input { width: 14px; height: 14px; }
   .hint { margin: 2px 0 8px; font-size: var(--ga-text-meta); line-height: 1.45; color: var(--ga-ink-2); }
-  .hint.soon { margin-top: -2px; }
   .hint.warn { color: var(--ga-amber, var(--ga-ink-1)); }
   .subsection-label {
     font-size: var(--ga-text-eyebrow); font-weight: 700; color: var(--ga-ink-2); text-transform: uppercase;
