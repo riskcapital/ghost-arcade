@@ -52,3 +52,11 @@ describe('device preferences', () => {
     expect(nativePromise).not.toHaveBeenCalled();
   });
 });
+
+describe('pro guided tour preference', () => {
+  it('remembers the tour was taken or skipped, and nothing else turns it on', () => {
+    expect(normalizePreferences({ proTourDone: true }).proTourDone).toBe(true);
+    expect(normalizePreferences({ proTourDone: 'yes' }).proTourDone).toBeUndefined();
+    expect(normalizePreferences({}).proTourDone).toBeUndefined();
+  });
+});

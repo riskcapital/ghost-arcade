@@ -36,6 +36,8 @@
   import ProShow from './ProShow.svelte';
   import ProShowOpen from './ProShowOpen.svelte';
   import ProPaint from './ProPaint.svelte';
+  import ProGuidedTour from './ProGuidedTour.svelte';
+  import { TOUR_STEPS } from '../../../mobile/studio/pro/proTour';
   import { showSession as ss } from '../../../mobile/studio/pro/show/showSession.svelte';
   import { debugAction, onPencil, onShowArrived, pickShow, useBlob } from '../../../mobile/studio/pro/show/showFiles';
   import { samplePainting } from '../../../mobile/studio/pro/paint/samplePainting';
@@ -178,6 +180,58 @@
   }
   $effect(() => { if (view !== 'map' || ss.locked || deskMap) linesLiveOn = false; });
   let menu = $state<{ x: number; y: number; title: string; items: MenuItem[]; run: (id: string) => void } | null>(null);
+
+  // ── Guided tour ──────────────────────────────────────────────────────────
+  /** The step showing, or null; the welcome card is the first launch's way in. */
+  let tourIndex = $state<number | null>(null);
+  let tourWelcome = $state(false);
+  /** Paint was opened by the tour (and closes when it moves on). */
+  let tourPaint = false;
+  function tourStep(i: number) {
+    const step = TOUR_STEPS[i];
+    if (!step) return;
+    tourWelcome = false;
+    tourIndex = i;
+    menu = null; tempoOpen = false; linkOpen = false; shortcutsOpen = false;
+    if (step.view === 'paint') {
+      if (!paintOpen) { paintInitial = { ...samplePainting(), id: 'sample-neon-garden' }; paintLines = false; paintOpen = true; tourPaint = true; }
+      return;
+    }
+    if (tourPaint) { paintOpen = false; paintInitial = null; tourPaint = false; }
+    setView(step.view);
+    if (portrait && step.side) sideOpen = true;
+  }
+  function tourStart() { tourStep(0); }
+  function tourClose(finished: boolean) {
+    tourIndex = null; tourWelcome = false;
+    if (tourPaint) { paintOpen = false; paintInitial = null; tourPaint = false; }
+    if (portrait) sideOpen = false;
+    a.finishTour();
+    if (finished) a.flash('That is the tour. Replay it any time from ? in the top bar.');
+  }
+  onMount(() => { if (s.tourOffer && !ss.opening) tourWelcome = true; });
+  // Settings' Replay the tour.
+  let tourAsked = untrack(() => tourRequest);
+  $effect(() => { if (tourRequest !== tourAsked) { tourAsked = tourRequest; tourStart(); } });
+  /** The ? menu: the tour, the shortcuts, and samples to try. */
+  function helpMenu(e: MouseEvent) {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    menu = {
+      x: r.left, y: r.bottom + 6, title: 'Help',
+      items: [
+        { id: 'tour', label: 'Guided tour', icon: 'play' },
+        { id: 'keys', label: 'Keyboard and Pencil shortcuts', icon: 'controls', keys: '?' },
+        { id: 'painting', label: 'Try the sample painting', icon: 'paint' },
+        { id: 'show', label: 'Try the sample show', icon: 'output' },
+      ],
+      run: (id) => {
+        if (id === 'tour') tourStart();
+        else if (id === 'keys') shortcutsOpen = true;
+        else if (id === 'painting') { paintInitial = { ...samplePainting(), id: 'sample-neon-garden' }; paintLines = false; paintOpen = true; }
+        else if (id === 'show') { setView('show'); void openSample(); }
+      },
+    };
+  }
   let now = $state(new Date());
 
   $effect(() => a.setView(view === 'show' ? 'map' : view));
@@ -349,6 +403,8 @@
     return 'other';
   }
   function keydown(e: KeyboardEvent) {
+    // The tour takes arrows, Enter and Escape for itself.
+    if (tourIndex !== null || tourWelcome) return;
     // Paint and the show sheet sit over the workspace and handle their own keys.
     if (paintOpen || ss.opening) return;
     if (e.key === 'Meta') {
@@ -457,6 +513,7 @@
     <div class="pro-icons" role="group" aria-label="Output">
       <button class="pro-icon" class:active={s.frozen} aria-pressed={s.frozen} aria-label={s.frozen ? 'Resume output' : 'Hold output'} title="Hold (Space)" onclick={a.hold}><Icon name={s.frozen ? 'play' : 'pause'} size={18} /></button>
       <button class="pro-icon blackout" class:on={s.blackout} aria-pressed={s.blackout} aria-label="Blackout" title="Blackout (B)" onclick={a.blackout}><Icon name="blackout" size={18} /></button>
+      <button class="pro-icon" aria-label="Help: guided tour, shortcuts and samples" title="Help" data-help onclick={helpMenu}><Icon name="help" size={18} /></button>
       <button class="pro-icon" aria-label="Settings" onclick={a.openSettings}><Icon name="settings" size={18} /></button>
     </div>
     <nav class="pro-switch-views" aria-label="Workspace">
@@ -593,6 +650,7 @@
 {#if paintOpen}<ProPaint bpm={s.show.bpm} initial={paintInitial} lines={paintLines} onsaved={(doc) => a.paintingSaved(doc.id)} onlive={paintLines ? linesLive : undefined} ondoc={paintLines ? linesDoc : undefined} onclose={() => { paintOpen = false; paintInitial = null; paintLines = false; }} onuse={(doc) => { a.usePainting(doc); paintOpen = false; setView('map'); }} />{/if}
 {#if ss.opening}<ProShowOpen tier={s.tier} chip={s.chip} onopened={() => setView('show')} />{/if}
 {#if menu}<ProMenu x={menu.x} y={menu.y} title={menu.title} items={menu.items} onpick={menu.run} onclose={() => (menu = null)} />{/if}
+{#if tourIndex !== null || tourWelcome}<ProGuidedTour index={tourIndex ?? 0} welcome={tourWelcome} onstep={tourStep} onstart={tourStart} onclose={tourClose} />{/if}
 {#if shortcutsOpen}<ProShortcuts onclose={() => { shortcutsOpen = false; heldOpen = false; }} />{/if}
 {#if s.pickerOpen}<ClipPicker target={s.pickerTarget} visuals={s.libraryShaders} media={s.show.clips.filter((c) => c.kind === 'video' || c.kind === 'image')} paintings={listPaintings()} onpainting={a.pickerPainting} onnewpainting={a.pickerNewPainting}
   depth={s.depth} depthReason={s.depthReason} onvisual={a.pickerVisual} onclip={a.pickerClip} onimport={a.pickerImport} oncamera={a.pickerCamera} ondepth={a.pickerDepth} onremove={a.pickerRemove} onclose={a.closePicker} />{/if}

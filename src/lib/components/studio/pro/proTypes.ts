@@ -62,6 +62,8 @@ export type ProState = {
   audioLevel: number;
   /** The tempo heard in the music (0 when none yet). */
   audioBpm: number;
+  /** Offer the guided tour (first launch of Ghost Arcade Pro, until it is taken or skipped). */
+  tourOffer: boolean;
   /** The audio player's tracks and transport, when the source is Player. */
   audioPlayer: NativeAudioStatus | null;
   beat: number;
@@ -125,6 +127,8 @@ export type ProActions = {
   addPainting: (paintingId: string) => void;
   /** Play's Draw with no painting playing: a new live painting goes in the selected row and plays. */
   drawLiveNew: () => Promise<void>;
+  /** The guided tour was finished or skipped: the welcome card does not come back. */
+  finishTour: () => void;
   addSurface: (kind: NewSurfaceKind) => void;
   drawnSurface: (path: PathPoint[]) => void;
   setDraw: (on: boolean) => void;

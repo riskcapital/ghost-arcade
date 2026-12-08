@@ -25,6 +25,8 @@ export type StudioPreferences = {
   interfaceScale?: number;
   /** Ghost Arcade Pro: the status bar (clock, battery) hidden. */
   statusBarHidden?: boolean;
+  /** Ghost Arcade Pro: the guided tour was taken or skipped, so the welcome card is not offered again. */
+  proTourDone?: boolean;
 };
 
 /** Interface sizes Settings offers (Ghost Arcade Pro). */
@@ -48,6 +50,7 @@ export function normalizePreferences(raw: unknown): StudioPreferences {
     ...(r.orientationLock === 'landscape' || r.orientationLock === 'portrait' ? { orientationLock: r.orientationLock } : {}),
     ...((INTERFACE_SCALES as readonly number[]).includes(r.interfaceScale as number) && r.interfaceScale !== 1 ? { interfaceScale: r.interfaceScale } : {}),
     ...(r.statusBarHidden === true ? { statusBarHidden: true } : {}),
+    ...(r.proTourDone === true ? { proTourDone: true } : {}),
   };
 }
 
