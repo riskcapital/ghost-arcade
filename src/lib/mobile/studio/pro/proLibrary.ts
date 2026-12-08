@@ -8,7 +8,10 @@ import type { SurfaceChoice } from '../surfaceClips';
 import { mobileHeavyShaderPaths, mobileShaderBudgets } from '../shaderPerformance';
 import gpuCost from '../../../../../native-mobile/shader-gpu-cost.json';
 
-export type LibraryTab = 'visuals' | 'voices' | 'media';
+export type LibraryTab = 'visuals' | 'voices' | 'media' | 'paintings';
+
+/** A painting saved on this iPad, as the library lists it. */
+export type LibraryPainting = { id: string; name: string; thumb: string };
 
 /** How hard a visual works this iPad: Light, Medium or Heavy (drawn smaller on slower iPads). */
 export type LibraryCost = 'L' | 'M' | 'XL';
@@ -16,10 +19,12 @@ export type LibraryCost = 'L' | 'M' | 'XL';
 export type LibraryItem = {
   key: string;
   name: string;
-  kind: 'deck' | 'shader' | 'voice' | 'video' | 'image';
+  kind: 'deck' | 'shader' | 'voice' | 'video' | 'image' | 'painting';
   choice: SurfaceChoice;
   shaderId?: string;
   clip?: Clip;
+  /** A painting: its clip is added to the set when it is first placed. */
+  paintingId?: string;
   cost?: LibraryCost;
   /** Moves with the music. */
   audio: boolean;
@@ -29,6 +34,7 @@ export const LIBRARY_TABS: { id: LibraryTab; label: string; icon: string }[] = [
   { id: 'visuals', label: 'Visuals', icon: 'fx' },
   { id: 'voices', label: 'Audio voices', icon: 'wave' },
   { id: 'media', label: 'Your media', icon: 'camera' },
+  { id: 'paintings', label: 'Paintings', icon: 'paint' },
 ];
 
 /** Time of one 1280 × 720 frame on the bench Mac, by shader path (native-mobile/shader-gpu-cost.json). */
@@ -63,11 +69,20 @@ function mediaItem(clip: Clip): LibraryItem {
   return { key: `clip:${clip.id}`, name: clip.name, kind: clip.kind === 'video' ? 'video' : 'image', choice: { clip: clip.id }, clip, audio: false };
 }
 
+/** The clip a painting plays as (the same id the studio gives it when it goes on a surface). */
+export const paintingClipOf = (p: LibraryPainting): Clip => ({ id: `painting-${p.id}`.slice(0, 120), name: p.name, kind: 'painting', paintingId: p.id, ...(p.thumb ? { thumbnail: p.thumb } : {}) });
+
+function paintingItem(p: LibraryPainting): LibraryItem {
+  const clip = paintingClipOf(p);
+  return { key: `painting:${p.id}`, name: p.name, kind: 'painting', choice: { clip: clip.id }, clip, paintingId: p.id, audio: false };
+}
+
 /**
  * The tiles of one tab, searched by name. Visuals start with Deck mix (whatever plays in Play) so a
  * surface can always go back to the deck; voices are the Music Studio visuals that follow a sound.
  */
-export function libraryItems(tab: LibraryTab, shaders: MobileShader[], media: Clip[], query = ''): LibraryItem[] {
+export function libraryItems(tab: LibraryTab, shaders: MobileShader[], media: Clip[], query = '', paintings: LibraryPainting[] = []): LibraryItem[] {
+  if (tab === 'paintings') return paintings.filter((p) => matches(p.name, query)).map(paintingItem);
   if (tab === 'media') return media.filter((c) => (c.kind === 'video' || c.kind === 'image') && matches(c.name, query)).map(mediaItem);
   const voices = tab === 'voices';
   const list = shaders.filter((s) => (s.category === 'voices' || !!s.voice) === voices && matches(s.name, query)).map(shaderItem);
@@ -75,9 +90,9 @@ export function libraryItems(tab: LibraryTab, shaders: MobileShader[], media: Cl
 }
 
 /** How many tiles each tab holds (without search), for the tab labels. */
-export function libraryCounts(shaders: MobileShader[], media: Clip[]): Record<LibraryTab, number> {
+export function libraryCounts(shaders: MobileShader[], media: Clip[], paintings: LibraryPainting[] = []): Record<LibraryTab, number> {
   const voices = shaders.filter((s) => s.category === 'voices' || !!s.voice).length;
-  return { visuals: shaders.length - voices, voices, media: media.filter((c) => c.kind === 'video' || c.kind === 'image').length };
+  return { visuals: shaders.length - voices, voices, media: media.filter((c) => c.kind === 'video' || c.kind === 'image').length, paintings: paintings.length };
 }
 
 /** True when an item is what the surface shows now. */

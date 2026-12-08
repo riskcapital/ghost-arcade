@@ -117,7 +117,17 @@
     const clip = clipId ? s.show.clips.find((c) => c.id === clipId) : undefined;
     return clip?.kind === 'painting' && clip.paintingId ? clip.paintingId : null;
   });
-  $effect(() => { if (view !== 'play' || !livePainting) liveDraw = false; });
+  /** Draw waits for a new live painting to start playing, then opens over it. */
+  let drawPending = $state(false);
+  $effect(() => { if (view !== 'play' || (!livePainting && !drawPending)) liveDraw = false; });
+  $effect(() => { if (drawPending && livePainting) { drawPending = false; liveDraw = true; } });
+  async function drawLive() {
+    if (liveDraw) { liveDraw = false; return; }
+    if (livePainting) { liveDraw = true; return; }
+    drawPending = true;
+    try { await a.drawLiveNew(); } catch { drawPending = false; }
+    setTimeout(() => (drawPending = false), 4000);
+  }
   $effect(() => { if (desktopLink.state === 'off' || view !== 'map') deskMap = false; });
   /** Stage lines also go to the desktop's light-painting layer while linked (with pressure). */
   function linesLive(e: { kind: 'start'; stroke: Stroke; layerId: string; width: number } | { kind: 'point'; x: number; y: number; p: number; t: number } | { kind: 'end' } | { kind: 'hover'; x: number; y: number }) {
@@ -139,6 +149,10 @@
   });
   /** Stage lines: open the show's lines painting (made the first time) over a fresh guide of the surfaces. */
   async function openLines() {
+    paintInitial = await ensureLines(); paintLines = true; paintOpen = true;
+  }
+  /** The show's stage-lines painting, made the first time, over a fresh guide of the surfaces. */
+  async function ensureLines(): Promise<PaintDoc> {
     const w = s.mapBasis.width, h = s.mapBasis.height;
     let doc = s.show.lines ? await loadPainting(s.show.lines.paintingId) : null;
     if (!doc || doc.width !== w || doc.height !== h) doc = doc ? { ...doc, width: w, height: h } : newStageLines(w, h);
@@ -148,8 +162,21 @@
     } catch { /* no guide: the lines still paint */ }
     await savePainting(doc);
     if (!s.show.lines || s.show.lines.paintingId !== doc.id) a.setLines({ paintingId: doc.id, visible: true, opacity: 1 });
-    paintInitial = doc; paintLines = true; paintOpen = true;
+    return doc;
   }
+  /** Map's live stage graffiti: draw the stage lines right over the program, the visuals playing underneath. */
+  let linesLiveOn = $state(false);
+  let linesDrawer: LiveDraw | undefined = $state();
+  let linesUndo = $state(false);
+  let linesPrev: PaintDoc | null = null;
+  async function drawLinesLive() {
+    if (linesLiveOn) { linesLiveOn = false; return; }
+    const doc = await ensureLines();
+    linesPrev = doc;
+    if (s.show.lines && !s.show.lines.visible) a.setLines({ ...s.show.lines, visible: true });
+    linesLiveOn = true;
+  }
+  $effect(() => { if (view !== 'map' || ss.locked || deskMap) linesLiveOn = false; });
   let menu = $state<{ x: number; y: number; title: string; items: MenuItem[]; run: (id: string) => void } | null>(null);
   let now = $state(new Date());
 
@@ -404,6 +431,8 @@
         <button class="pro-tool" onclick={a.scramble} title="New settings for every playing visual and effect"><Icon name="fx" size={17} /><span>Random</span></button>
       {:else if view === 'show'}
         <button class="pro-tool" disabled={ss.locked} onclick={openShowFile}><Icon name="upload" size={17} /><span>Open show</span></button>
+        {#if !ss.locked}<button class="pro-tool" class:active={s.testGrid} aria-pressed={s.testGrid} title="Test grid on the projector (T)" onclick={a.toggleTestGrid}><Icon name="frame" size={17} /><span>Test grid</span></button>
+          <button class="pro-tool" title="Nudge the mapping to the venue in Map" onclick={() => setView('map')}><MapIcon name="point" size={17} /><span>Nudge map</span></button>{/if}
         {#if ss.imported}<button class="pro-tool lock" class:active={ss.locked} aria-pressed={ss.locked} title={ss.locked ? 'Tap to unlock' : 'Lock the screen during the show'} onclick={() => (ss.locked = !ss.locked)}><Icon name={ss.locked ? 'lock' : 'unlock'} size={17} /><span>{ss.locked ? 'Locked' : 'Lock'}</span></button>{/if}
       {/if}
     </div>
@@ -467,6 +496,7 @@
           <button aria-label="Mask" title="Mask" onclick={() => (inspectorFocus = 'mask')}><MapIcon name="mask" size={16} /><span>Mask</span></button>
         </div>
         <div class="pro-seg" role="group" aria-label="Stage lines">
+          <button class:active={linesLiveOn} aria-pressed={linesLiveOn} onclick={drawLinesLive} disabled={ss.locked} data-lines-live aria-label="Draw stage lines live over the program" title="Draw stage lines live over the program"><MapIcon name="draw" size={16} /><span>Live</span></button>
           <button onclick={openLines} disabled={ss.locked} data-open-lines aria-label="Stage lines: draw across every surface" title="Stage lines: draw across every surface"><Icon name="paint" size={16} /><span>Lines</span></button>
           <button class:active={!!s.show.lines?.visible} aria-pressed={!!s.show.lines?.visible} disabled={!s.show.lines} aria-label="Show the stage lines on the projector" title="Show the stage lines on the projector" onclick={() => s.show.lines && a.setLines({ ...s.show.lines, visible: !s.show.lines.visible })}><Icon name="eye" size={16} /></button>
         </div>
@@ -485,7 +515,7 @@
       {#if s.blackout}<span class="state danger">Blackout</span>{:else if s.frozen}<span class="state">Held</span>{/if}
       {#if view === 'map' && !s.show.mapping}<span class="state">Mapping off: the projector shows the whole picture</span>{/if}
       {#if s.stageShown && view === 'map'}<span class="state quiet">Demo stage, only on this iPad</span>{/if}
-      {#if view === 'play' && livePainting}<span class="grow"></span><button class="desk-edit" class:active={liveDraw} aria-pressed={liveDraw} title="Draw on the painting this row plays, over the program" onclick={() => (liveDraw = !liveDraw)}><Icon name="paint" size={14} />Draw</button>{/if}
+      {#if view === 'play'}<span class="grow"></span><button class="desk-edit" class:active={liveDraw} aria-pressed={liveDraw} data-draw-live title={livePainting ? 'Draw on the painting this row plays, over the program' : 'Start a live painting on this row and draw over the program'} onclick={drawLive}><Icon name="paint" size={14} />Draw</button>{/if}
       {#if view === 'map'}<span class="grow"></span>{#if desktopLink.state === 'linked' || desktopLink.state === 'lost'}<button class="desk-edit" class:active={deskMap} aria-pressed={deskMap} onclick={() => (deskMap = !deskMap)}><Icon name="link" size={14} />Edit the desktop</button>{/if}<label class="pro-switch small mapping-switch"><span><Icon name="power" size={14} />Mapping</span><input type="checkbox" role="switch" aria-label="Mapping" checked={s.show.mapping} onchange={(e) => a.setMapping(e.currentTarget.checked)} /></label>{/if}
     </div>
     <div class="pro-stage">
@@ -501,13 +531,17 @@
             onselect={(index, point, selection) => a.selectSurface(index, point, selection)}
             oncontext={(index, x, y) => { if (index !== null) surfaceMenuAt(index, x, y); }} />
         {/if}
+        {#if view === 'map' && linesLiveOn && s.show.lines}<LiveDraw bind:this={linesDrawer} paintingId={s.show.lines.paintingId} tools={liveTools} onlive={a.paintLive}
+          ondoc={(d) => { a.paintDoc(d); if (linesPrev && desktopLink.state === 'linked') linesDoc(linesPrev, d); linesPrev = d; linesUndo = !!linesDrawer?.canUndo(); }}
+          onhover={(p) => { if (desktopLink.state === 'linked' && p) desktopLink.hover(p.x, p.y); }} />
+          <LiveDrawBar bind:tools={liveTools} canUndo={linesUndo} onundo={() => linesDrawer?.undo()} onclear={() => linesDrawer?.clear()} onclose={() => (linesLiveOn = false)} />{/if}
         {#if view === 'play' && s.fluxPerform && !s.visualsDown && !liveDraw}<FluxPad value={s.flux} onchange={a.setFlux} />{/if}
         {#if view === 'play' && liveDraw && livePainting}<LiveDraw bind:this={liveDrawer} paintingId={livePainting} tools={liveTools} onlive={a.paintLive} ondoc={(d) => { a.paintDoc(d); liveUndo = !!liveDrawer?.canUndo(); }}
           onhover={(p) => { if (desktopLink.state === 'linked') { if (p) desktopLink.hover(p.x, p.y); } }} />{/if}
-        {#if view === 'play' && liveDraw && livePainting}<LiveDrawBar bind:tools={liveTools} canUndo={liveUndo} onundo={() => liveDrawer?.undo()} onclose={() => (liveDraw = false)} />{/if}
+        {#if view === 'play' && liveDraw && livePainting}<LiveDrawBar bind:tools={liveTools} canUndo={liveUndo} onundo={() => liveDrawer?.undo()} onclear={() => liveDrawer?.clear()} onclose={() => (liveDraw = false)} />{/if}
 
       </div>
-      <RecordControl source={a.programCanvas} hidden={view !== 'play' || s.visualsDown} onsuccess={a.onRecorded} audioSource={s.audioSource} />
+      <RecordControl source={a.programCanvas} hidden={view === 'library' || s.visualsDown} onsuccess={a.onRecorded} audioSource={s.audioSource} />
     </div>
     {#if s.capNotice && view === 'map'}<p class="ga-note cap" role="status">{s.capNotice}</p>{/if}
     {#if deskMap}<ProDesktopMap bind:this={deskMapper} chips={portrait} onclose={() => (deskMap = false)} />{/if}

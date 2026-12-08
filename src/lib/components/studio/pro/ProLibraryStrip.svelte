@@ -8,6 +8,7 @@
   import Section from '../ui/Section.svelte';
   import Icon from '../StudioIcon.svelte';
   import ProLibraryTile from './ProLibraryTile.svelte';
+  import { listPaintings } from '../../../mobile/studio/pro/paint/paintStore';
   import { LIBRARY_TABS, isCurrentItem, libraryCounts, libraryItems, type LibraryItem, type LibraryTab } from '../../../mobile/studio/pro/proLibrary';
   import type { ProActions, ProState } from './proTypes';
 
@@ -29,8 +30,15 @@
   const rowPx = $derived(rowHeight > 0 ? Math.max(80, Math.min(130, (rowHeight - 8 * (rows - 1)) / rows)) : 100);
   const colPx = $derived(Math.round(((rowPx - 22) * 16) / 9));
   const media = $derived(s.show.clips);
-  const items = $derived(libraryItems(tab, s.libraryShaders, media, mode === 'drawer' && !compact ? query : ''));
-  const counts = $derived(libraryCounts(s.libraryShaders, media));
+  // Saved paintings: read again when the set's clips change (a painting saved or placed) or the tab opens.
+  const paintings = $derived.by(() => { void media; void tab; return listPaintings(); });
+  const items = $derived(libraryItems(tab, s.libraryShaders, media, mode === 'drawer' && !compact ? query : '', paintings));
+  const counts = $derived(libraryCounts(s.libraryShaders, media, paintings));
+  /** Put a tile on a surface (a painting joins the set's clips first). */
+  function place(index: number, item: LibraryItem) {
+    if (item.paintingId) a.addPainting(item.paintingId);
+    a.assignSurface(index, item.choice);
+  }
   const surface = $derived(s.show.surfaces[s.selectedSurface]);
 
   let drag = $state<{ item: LibraryItem; x: number; y: number; over: number | null } | null>(null);
@@ -79,7 +87,7 @@
       a.setDrop(null);
       suppress = true;
       setTimeout(() => (suppress = false), 400);
-      if (over !== null) a.assignSurface(over, item.choice);
+      if (over !== null) place(over, item);
     };
     const abandon = () => {
       start = null;
@@ -130,7 +138,7 @@
   }
   function tap(item: LibraryItem) {
     if (suppress || !surface) return;
-    a.assignSurface(s.selectedSurface, item.choice);
+    place(s.selectedSurface, item);
   }
 </script>
 
@@ -152,6 +160,8 @@
   </div>{/if}
   {#if tab === 'media' && !items.length}
     <div class="pro-empty row"><p>No photos or videos in this set yet.</p><button onclick={() => a.pickerImport('any')}><Icon name="upload" size={16} />Add photos or videos</button></div>
+  {:else if tab === 'paintings' && !items.length}
+    <div class="pro-empty row"><p>No paintings on this iPad yet. Open Paint (top right) to make one; it shows up here to drag onto a surface.</p></div>
   {:else}
     <div class="lib-row" role="group" aria-label="Pictures" use:dragSource bind:clientHeight={rowHeight} style:--rows={rows} style:--row={`${rowPx}px`} style:--col={`${colPx}px`}>
       {#each items as item (item.key)}

@@ -4,7 +4,7 @@
   import { brushById } from '../../../mobile/studio/pro/paint/brushes';
   import { LIVE_BRUSHES, LIVE_MODES, LIVE_SWATCHES, type LiveMode, type LiveTools } from './liveTools';
 
-  let { tools = $bindable(), canUndo, onundo, onclose }: { tools: LiveTools; canUndo: boolean; onundo: () => void; onclose: () => void } = $props();
+  let { tools = $bindable(), canUndo, onundo, onclear, onclose }: { tools: LiveTools; canUndo: boolean; onundo: () => void; onclear: () => void; onclose: () => void } = $props();
   const css = (c: [number, number, number]) => `rgb(${c.map((v) => Math.round(v * 255)).join(',')})`;
   function pickBrush(id: string) { tools = { ...tools, brushId: id, size: brushById(id)?.size ?? tools.size }; }
 </script>
@@ -17,6 +17,7 @@
     {#each LIVE_MODES as m (m.id)}<option value={m.id}>{m.label}</option>{/each}
   </select>
   <button class="icon" aria-label="Undo the last live stroke" disabled={!canUndo} onclick={onundo}><Icon name="undo" size={18} /></button>
+  <button class="clear" aria-label="Clear the painting (Undo brings it back)" title="Clear (Undo brings it back)" onclick={onclear}><Icon name="trash" size={16} /></button>
   <button class="done" onclick={onclose}>Done</button>
   <div class="swatches" role="radiogroup" aria-label="Colour">
     {#each LIVE_SWATCHES as c, i (i)}<button role="radio" class="swatch" aria-checked={c.join() === tools.color.join()} aria-label={`Colour ${i + 1}`} class:on={c.join() === tools.color.join()} style:background={css(c)} onclick={() => (tools = { ...tools, color: c })}></button>{/each}
@@ -38,6 +39,6 @@
   .swatch { width: 24px; height: 24px; min-height: 0 !important; padding: 0 !important; border-radius: 50% !important; border: 2px solid transparent !important; box-shadow: none !important; }
   .swatch.on { border-color: #fff !important; }
   .size { width: 90px; accent-color: var(--ga-selection-line); }
-  .icon { display: grid; place-items: center; width: 38px; min-height: 34px; padding: 0; }
+  .icon, .clear { display: grid; place-items: center; width: 38px; min-height: 34px; padding: 0; }
   .done { min-height: 34px; padding: 0 14px; font-weight: 650; margin-right: auto; }
 </style>

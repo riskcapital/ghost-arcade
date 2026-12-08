@@ -1,4 +1,4 @@
-import { BRUSHES } from '../../../mobile/studio/pro/paint/brushes';
+import { BRUSHES, brushById, normalizeTune, type BrushTune } from '../../../mobile/studio/pro/paint/brushes';
 import { SEQUENCE_ORDERS, type SequenceOrder } from '../../../mobile/studio/pro/paint/sequence';
 
 /** The brush settings for drawing live over the program (Play's Draw). */
@@ -21,4 +21,9 @@ export const LIVE_SWATCHES: [number, number, number][] = [[1, 1, 1], [1, 0.36, 0
 export function newLiveTools(): LiveTools {
   const neon = LIVE_BRUSHES.find((b) => b.id === 'neon') ?? LIVE_BRUSHES[0];
   return { brushId: neon.id, color: [0.2, 0.85, 1], size: neon.size, fingerDraws: false, mode: 'stay' };
+}
+
+/** The painter's own settings for a brush, as Paint keeps them on this iPad (so live strokes match Paint's). */
+export function savedBrushTune(brushId: string): BrushTune | undefined {
+  try { return normalizeTune(JSON.parse(localStorage.getItem('ga-pro-brush-tunes-v1') ?? '{}')?.[brushId], brushById(brushId)); } catch { return undefined; }
 }

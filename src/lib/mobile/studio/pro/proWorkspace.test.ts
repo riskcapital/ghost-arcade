@@ -44,7 +44,7 @@ describe('pro library', () => {
     expect(libraryItems('visuals', shaders, media).map((i) => i.name)).toEqual(['Deck mix', 'Aurora', 'Tide']);
     expect(libraryItems('voices', shaders, media).map((i) => i.name)).toEqual(['Kick']);
     expect(libraryItems('media', shaders, media).map((i) => i.name)).toEqual(['Smoke loop.mov', 'Logo.png']);
-    expect(libraryCounts(shaders, media)).toEqual({ visuals: 2, voices: 1, media: 2 });
+    expect(libraryCounts(shaders, media)).toEqual({ visuals: 2, voices: 1, media: 2, paintings: 0 });
   });
   it('searches by name, without case', () => {
     expect(libraryItems('visuals', shaders, media, 'TI').map((i) => i.name)).toEqual(['Tide']);
@@ -165,5 +165,21 @@ describe('pro context menus', () => {
     const items = layerMenu({ layers: [layer] }, 0);
     expect(items.map((i) => i.id)).toEqual(['controls', 'mute', 'solo', 'clear']);
     expect(items.find((i) => i.id === 'clear')?.disabled).toBe(true);
+  });
+});
+
+describe('library paintings', () => {
+  const paintings = [{ id: 'p1', name: 'Neon tag', thumb: 'data:x' }, { id: 'p2', name: 'Stars', thumb: '' }];
+  it('lists the saved paintings as tiles that play as painting clips', () => {
+    const items = libraryItems('paintings', [], [], '', paintings);
+    expect(items.map((i) => i.name)).toEqual(['Neon tag', 'Stars']);
+    expect(items[0]).toMatchObject({ kind: 'painting', paintingId: 'p1', choice: { clip: 'painting-p1' } });
+    expect(items[0].clip).toMatchObject({ kind: 'painting', paintingId: 'p1', thumbnail: 'data:x' });
+    expect(libraryItems('paintings', [], [], 'star', paintings)).toHaveLength(1);
+    expect(libraryCounts([], [], paintings).paintings).toBe(2);
+  });
+  it('a surface playing the painting marks its tile', () => {
+    const [tile] = libraryItems('paintings', [], [], '', paintings);
+    expect(isCurrentItem(tile, { clipId: 'painting-p1' }, [tile.clip!])).toBe(true);
   });
 });

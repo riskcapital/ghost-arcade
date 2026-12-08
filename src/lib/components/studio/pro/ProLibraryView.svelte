@@ -7,6 +7,7 @@
   import Section from '../ui/Section.svelte';
   import Icon from '../StudioIcon.svelte';
   import ProLibraryTile from './ProLibraryTile.svelte';
+  import { listPaintings } from '../../../mobile/studio/pro/paint/paintStore';
   import { COST_NAMES, LIBRARY_TABS, isCurrentItem, libraryCounts, libraryItems, type LibraryTab } from '../../../mobile/studio/pro/proLibrary';
   import type { ProActions, ProState } from './proTypes';
 
@@ -21,8 +22,9 @@
     onmap,
   }: { s: ProState; a: ProActions; part: 'left' | 'centre' | 'right'; tab?: LibraryTab; query?: string; pick?: string; columns?: number; onmap: () => void } = $props();
 
-  const counts = $derived(libraryCounts(s.libraryShaders, s.show.clips));
-  const items = $derived(libraryItems(tab, s.libraryShaders, s.show.clips, query));
+  const paintings = $derived.by(() => { void s.show.clips; void tab; return listPaintings(); });
+  const counts = $derived(libraryCounts(s.libraryShaders, s.show.clips, paintings));
+  const items = $derived(libraryItems(tab, s.libraryShaders, s.show.clips, query, paintings));
   let audioOnly = $state(false);
   let lightOnly = $state(false);
   const shown = $derived(items.filter((i) => (!audioOnly || i.audio) && (!lightOnly || !i.cost || i.cost !== 'XL')));
@@ -33,18 +35,20 @@
 
   function putOnSurface() {
     if (!chosen || !surface) return;
+    if (chosen.paintingId) a.addPainting(chosen.paintingId);
     a.assignSurface(s.selectedSurface, chosen.choice);
     a.flash(`${chosen.name} is on ${surface.name}.`);
   }
   function putOnLayer() {
     if (!chosen || chosen.kind === 'deck') return;
-    if (chosen.clip) a.pickerClip(chosen.clip);
+    if (chosen.paintingId) a.pickerPainting(chosen.paintingId);
+    else if (chosen.clip) a.pickerClip(chosen.clip);
     else if (chosen.shaderId) a.pickerVisual(chosen.shaderId);
   }
 </script>
 
 {#if part === 'left'}
-  <Section title="Sources" icon="library" tone="deck" class="pro-box" info="Visuals are the shaders that run on this iPad; Audio voices are the Music Studio visuals that each follow one sound of the music; Your media is the photos and videos of this set.">
+  <Section title="Sources" icon="library" tone="deck" class="pro-box" info="Visuals are the shaders that run on this iPad; Audio voices are the Music Studio visuals that each follow one sound of the music; Your media is the photos and videos of this set; Paintings are the animated paintings made in Paint on this iPad.">
     <div class="pro-list sources" role="tablist" aria-label="Sources">
       {#each LIBRARY_TABS as t (t.id)}<button role="tab" class="pro-row-button" aria-selected={tab === t.id} class:active={tab === t.id} onclick={() => (tab = t.id)}><Icon name={t.icon} size={17} /><span>{t.label}</span><em>{counts[t.id]}</em></button>{/each}
     </div>

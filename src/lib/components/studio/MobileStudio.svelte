@@ -1544,6 +1544,19 @@
     show = { ...show, clips: show.clips.some((c) => c.id === id) ? show.clips.map((c) => (c.id === id ? clip : c)) : [...show.clips, clip] };
     return clip;
   }
+  /** A new empty painting in the selected row's next free pad (and playing it, for Play's Draw). */
+  async function newLivePainting(play: boolean): Promise<void> {
+    const taken = new Set(listPaintings().map((p) => p.name));
+    let n = 1;
+    while (taken.has(`Live painting ${n}`)) n++;
+    const doc = newPaintDoc(`Live painting ${n}`, Math.round(mapBasis.width), Math.round(mapBasis.height));
+    await savePainting(doc);
+    const clip = paintingClip(doc.id, doc.name, '');
+    const row = editSlot?.row ?? selectedLayer;
+    assignClip(clip);
+    engine?.reloadPainting(doc.id);
+    if (play) { handLaunch(row); changeLayer(row); await launch(clip, row); flash(`${doc.name} is playing on ${rowName(row)}. Draw over the program.`); }
+  }
   const proActions: ProActions = {
     openSet,
     syncShowMedia: (clipId, seconds, playing) => engine?.syncVideo(clipId, seconds, playing) ?? null,
@@ -1615,6 +1628,12 @@
     closePicker,
     pickerVisual: addShader,
     pickerClip: (clip) => assignClip(clip),
+    addPainting: (paintingId) => {
+      const info = listPaintings().find((p) => p.id === paintingId);
+      if (!info || show.clips.some((c) => c.kind === 'painting' && c.paintingId === paintingId)) return;
+      paintingClip(paintingId, info.name, info.thumb);
+      engine?.reloadPainting(paintingId);
+    },
     pickerPainting: (paintingId) => {
       const info = listPaintings().find((p) => p.id === paintingId);
       if (!info) return;
@@ -1628,13 +1647,8 @@
       const clip = show.clips.find((c) => c.kind === 'painting' && c.paintingId === doc.id);
       if (clip && clip.name !== doc.name) paintingClip(doc.id, doc.name, clip.thumbnail ?? '');
     },
-    pickerNewPainting: () => {
-      const taken = new Set(listPaintings().map((p) => p.name));
-      let n = 1;
-      while (taken.has(`Live painting ${n}`)) n++;
-      const doc = newPaintDoc(`Live painting ${n}`, Math.round(mapBasis.width), Math.round(mapBasis.height));
-      void savePainting(doc).then(() => { assignClip(paintingClip(doc.id, doc.name, '')); engine?.reloadPainting(doc.id); });
-    },
+    pickerNewPainting: () => void newLivePainting(false),
+    drawLiveNew: () => newLivePainting(true),
     pickerImport: (kind) => (kind === 'video' ? videoInput : kind === 'photo' ? photoInput : mediaInput).click(),
     pickerCamera: addCamera,
     pickerDepth: addDepth,

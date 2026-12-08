@@ -121,6 +121,10 @@ export type ProActions = {
   /** Patch the selected surface (take a checkpoint first for an undo step). */
   patchSurface: (patch: Partial<Surface>) => void;
   assignSurface: (index: number, choice: SurfaceChoice) => void;
+  /** A saved painting joins the set's clips (as `painting-<id>`), ready to go on a surface. */
+  addPainting: (paintingId: string) => void;
+  /** Play's Draw with no painting playing: a new live painting goes in the selected row and plays. */
+  drawLiveNew: () => Promise<void>;
   addSurface: (kind: NewSurfaceKind) => void;
   drawnSurface: (path: PathPoint[]) => void;
   setDraw: (on: boolean) => void;

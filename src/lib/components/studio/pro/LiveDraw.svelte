@@ -10,7 +10,7 @@
    */
   import { onDestroy } from 'svelte';
   import { brushById } from '../../../mobile/studio/pro/paint/brushes';
-  import type { LiveTools } from './liveTools';
+  import { savedBrushTune, type LiveTools } from './liveTools';
   import { DEFAULT_PLAYBACK, type PaintPlayback } from '../../../mobile/studio/pro/paint/sequence';
   import { newLayer, paintId, PAINT_CAPS, type PaintDoc, type PaintSample, type Stroke } from '../../../mobile/studio/pro/paint/paintDoc';
   import { loadPainting, savePainting } from '../../../mobile/studio/pro/paint/paintStore';
@@ -88,7 +88,8 @@
     box!.setPointerCapture(e.pointerId);
     t0 = e.timeStamp;
     const top = doc.layers.at(-1);
-    const stroke: Stroke = { id: paintId('stroke'), brush: tools.brushId, color: [...tools.color], size: tools.size, opacity: 1, samples: [sampleOf(e)], anim: tools.mode === 'stay' ? (brush?.anim ?? 'none') : 'draw', beats: tools.mode === 'stay' ? 4 : 2, seed: Math.floor(Math.random() * 1e6) };
+    const tune = savedBrushTune(tools.brushId);
+    const stroke: Stroke = { id: paintId('stroke'), brush: tools.brushId, color: [...tools.color], size: tools.size, opacity: 1, samples: [sampleOf(e)], anim: tools.mode === 'stay' ? (brush?.anim ?? 'none') : 'draw', beats: tools.mode === 'stay' ? 4 : 2, seed: Math.floor(Math.random() * 1e6), ...(tune ? { tune } : {}) };
     live = { layerId: top?.id ?? 'live', stroke };
     onlive(paintingId, live);
     show(e, false);
@@ -109,7 +110,8 @@
     const stroke = live.stroke;
     live = null;
     onlive(paintingId, null);
-    if (stroke.samples.length < 2) return;
+    // A tap leaves a dot.
+    if (stroke.samples.length === 1) { const s0 = stroke.samples[0]; stroke.samples.push({ ...s0, x: s0.x + 0.0005, t: s0.t + 16 }); }
     let layers = doc.layers.length ? doc.layers : [newLayer('Live')];
     const top = layers[layers.length - 1];
     if (top.strokes.length >= PAINT_CAPS.strokesPerLayer) return;
@@ -120,6 +122,8 @@
   function leave(e: PointerEvent) { if (e.pointerType === 'pen' && !live) { marker = null; onhover(null); } }
   /** Take back the last stroke drawn here (the bar's Undo). */
   export function undo() {
+    // Strokes drawn since a Clear go first; then the Clear itself is undone.
+    if (!added.length && cleared && doc) { const back = cleared; cleared = null; commit({ ...doc, layers: back }); return; }
     const id = added.at(-1);
     if (!id || !doc) return;
     added = added.slice(0, -1);
@@ -137,7 +141,16 @@
     if (live) onlive(paintingId, null);
     onhover(null);
   });
-  export const canUndo = () => added.length > 0;
+  export const canUndo = () => added.length > 0 || !!cleared;
+  /** What Clear took away: Undo puts it back. */
+  let cleared: PaintDoc['layers'] | null = null;
+  /** The bar's Clear: every stroke of the painting off the program (Undo brings them back). */
+  export function clear() {
+    if (!doc || !doc.layers.some((l) => l.strokes.length)) return;
+    cleared = doc.layers;
+    added = [];
+    commit({ ...doc, layers: doc.layers.map((l) => ({ ...l, strokes: [] })) });
+  }
 </script>
 
 <div class="live-draw" bind:this={box} role="application" aria-label="Draw on the program" class:finger={tools.fingerDraws}
