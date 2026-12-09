@@ -85,6 +85,7 @@ pub(crate) struct SwarmPass {
     reset: wgpu::ComputePipeline,
     simulate: wgpu::ComputePipeline,
     layout: wgpu::BindGroupLayout,
+    pub(crate) sculpt: super::data_sculpture::SculptPass,
 }
 
 impl SwarmPass {
@@ -127,10 +128,15 @@ impl SwarmPass {
                 cache: None,
             })
         };
-        Self { reset: compute("reset"), simulate: compute("simulate"), layout }
+        let sculpt = super::data_sculpture::SculptPass::new(device, lit_layout);
+        Self { reset: compute("reset"), simulate: compute("simulate"), layout, sculpt }
     }
 
     pub(crate) fn encode(&self, encoder: &mut wgpu::CommandEncoder, lit_group: &wgpu::BindGroup, swarm: &Swarm) {
+        if let Some(state) = &swarm.sculpt {
+            self.sculpt.encode(encoder, lit_group, state, swarm.count);
+            return;
+        }
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Forge Swarm Reset"), timestamp_writes: None });
         pass.set_pipeline(&self.reset);
         pass.set_bind_group(0, lit_group, &[]);
@@ -159,6 +165,8 @@ pub(crate) struct Swarm {
     uniforms: wgpu::Buffer,
     group: wgpu::BindGroup,
     last_time: Option<f32>,
+    /// A data sculpture runs in place of the drifting dust.
+    pub(crate) sculpt: Option<super::data_sculpture::SculptState>,
 }
 
 impl Swarm {
@@ -207,7 +215,14 @@ impl Swarm {
                 wgpu::BindGroupEntry { binding: 3, resource: uniforms.as_entire_binding() },
             ],
         });
-        Self { count, center, extent, flow, _particles: source, visible, args, uniforms, group, last_time: None }
+        Self { count, center, extent, flow, _particles: source, visible, args, uniforms, group, last_time: None, sculpt: None }
+    }
+
+    /// A data sculpture of `count` particles over `series_count` series.
+    pub(crate) fn sculpture(device: &wgpu::Device, pass: &SwarmPass, count: u32, series_count: u32, seed: u64) -> Self {
+        let mut swarm = Self::new(device, pass, &super::data_sculpture::empty_particles(count), [0.0; 3], [1.0; 3], 0.0);
+        swarm.sculpt = Some(super::data_sculpture::SculptState::new(device, &pass.sculpt, swarm.count, series_count, &swarm.visible, &swarm.args, seed));
+        swarm
     }
 
     /// Advance to `time` (seconds): uploads this frame's step.
