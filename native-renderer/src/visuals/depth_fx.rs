@@ -783,11 +783,12 @@ impl App {
                     }
                     u[103] = state.rows_head as f32;
                     buffers.push(storage("rows-hist", ECHO_CELLS as u64 * ROWS_HIST as u64 * 4));
-                    if advance {
-                        passes.push(compute(shader(SHADER_PARTS_SIM), "cs_rows_hist",
-                            vec![uniform_binding.clone(), depth_binding.clone(),
-                                buffer_binding(3, &id("rows-hist"), NativeComputeBufferBindingKind::StorageReadWrite)], ECHO_CELLS));
-                    }
+                    // Every frame (the newest slot follows the camera until
+                    // the history advances), so the graph keeps one shape:
+                    // a pass that came and went would rebuild it each frame.
+                    passes.push(compute(shader(SHADER_PARTS_SIM), "cs_rows_hist",
+                        vec![uniform_binding.clone(), depth_binding.clone(),
+                            buffer_binding(3, &id("rows-hist"), NativeComputeBufferBindingKind::StorageReadWrite)], ECHO_CELLS));
                     let hist = buffer_binding(3, &id("rows-hist"), NativeComputeBufferBindingKind::StorageRead);
                     let rows = (480.0 / row) as u32;
                     renders.push(render_plan(
