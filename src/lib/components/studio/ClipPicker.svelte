@@ -1,7 +1,8 @@
 <script lang="ts">
   /**
    * "+ Add": the full-height picker for a new clip. Three sources: Visuals (the shader library),
-   * Photos and videos (import, plus what is already on this device) and Camera.
+   * Photos and videos (import, plus what is already on this device), Paintings (iPad Pro: light paintings
+   * made in Paint, or a new empty one to draw on live) and Camera.
    * Tap a visual or a file to preview it at the top; tap Add (or the same tile again) to put it
    * on the deck. The preview has its own small renderer and never changes the output.
    */
@@ -13,7 +14,8 @@
   import { shaderThumbnail, type Clip } from '../../mobile/studio/model';
 
   type Visual = { id: string; name: string; category: string };
-  type Source = 'visuals' | 'media' | 'camera';
+  type Source = 'visuals' | 'media' | 'paintings' | 'camera';
+  type Painting = { id: string; name: string; thumb: string; strokes: number };
 
   /** Where the clip will go, for example "L2 · slot 5". Empty when the next free slot is used. */
   export let target = '';
@@ -24,6 +26,10 @@
   export let depth = false;
   /** Shown in normal-size text when the depth camera cannot be offered. */
   export let depthReason = 'Depth camera needs a LiDAR sensor (iPhone Pro or iPad Pro). This device does not have one.';
+  /** Paintings on this device. Absent (the phone app): no Paintings tab. */
+  export let paintings: Painting[] | null = null;
+  export let onpainting: (id: string) => void = () => {};
+  export let onnewpainting: () => void = () => {};
   export let source: Source = 'visuals';
   export let onvisual: (id: string) => void = () => {};
   export let onclip: (clip: Clip) => void = () => {};
@@ -33,11 +39,12 @@
   export let onremove: (clip: Clip) => void = () => {};
   export let onclose: () => void = () => {};
 
-  const SOURCES: { id: Source; label: string; icon: string }[] = [
+  $: SOURCES = ([
     { id: 'visuals', label: 'Visuals', icon: 'grid' },
     { id: 'media', label: 'Photos and videos', icon: 'library' },
+    ...(paintings ? [{ id: 'paintings', label: 'Paintings', icon: 'paint' }] : []),
     { id: 'camera', label: 'Camera', icon: 'camera' },
-  ];
+  ] as { id: Source; label: string; icon: string }[]);
   let search = '', category = 'all';
   let failed = new Set<string>();
   /** The visual being previewed. */
@@ -110,7 +117,7 @@
     <button class="back" data-picker-close aria-label="Close and go back to the deck" onclick={onclose}><Icon name="left" size={18} />Deck</button>
     <h2><span class="ga-chip" aria-hidden="true"><Icon name="plus" size={18} /></span>Add a clip{#if target}<small>{target}</small>{/if}</h2>
   </header>
-  <div class="sources" role="tablist" aria-label="Clip source">
+  <div class="sources" role="tablist" aria-label="Clip source" style:grid-template-columns={`repeat(${SOURCES.length}, minmax(0, 1fr))`}>
     {#each SOURCES as s}<button role="tab" aria-selected={source === s.id} class:active={source === s.id} data-picker-source={s.id} onclick={() => pick(s.id)}><Icon name={s.icon} size={18} /><span>{s.label}</span></button>{/each}
   </div>
 
@@ -168,6 +175,21 @@
       {/each}
       {#if !media.length}<p class="none">Nothing imported yet. Photos and videos you add are kept on this device for your next session.</p>{/if}
       <p class="note">H.264 MP4 is the most reliable video format on iPhone and iPad.</p>
+    </div>
+  {:else if source === 'paintings'}
+    <div class="scroll" data-picker-scroll>
+      <div class="choices">
+        <button data-new-painting onclick={onnewpainting}><Icon name="plus" size={22} /><span><strong>New painting</strong><small>An empty light painting: launch it and draw on it live</small></span></button>
+      </div>
+      <h3>On this device <span>{paintings?.length ?? 0}</span></h3>
+      {#each paintings ?? [] as p (p.id)}
+        <div class="row">
+          <button class="file" aria-label={`Add ${p.name} to the deck`} data-painting={p.id} onclick={() => onpainting(p.id)}>
+            <span class="thumb">{#if p.thumb}<img src={p.thumb} alt="" />{/if}</span><span class="name"><strong>{p.name}</strong><small>Painting · {p.strokes} {p.strokes === 1 ? 'stroke' : 'strokes'}</small></span>
+          </button>
+        </div>
+      {/each}
+      {#if !paintings?.length}<p class="none">No paintings yet. Start a new one here, or make one in Paint.</p>{/if}
     </div>
   {:else}
     <div class="scroll" data-picker-scroll>
@@ -237,6 +259,7 @@
   .file { display: grid; grid-template-columns: 72px minmax(0, 1fr); align-items: center; gap: 12px; min-height: 52px; padding: 4px 10px 4px 4px; text-align: left; }
   .row.chosen .file { border-color: var(--ga-blue-300); box-shadow: inset 0 0 0 2px var(--ga-blue-400); }
   .thumb { position: relative; display: grid; place-items: center; width: 72px; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 4px; background: var(--ga-slot); }
+  .thumb img { width: 100%; height: 100%; object-fit: cover; }
   .remove { display: grid; place-items: center; min-height: 48px; padding: 0; }
   .none, .note, .reason { margin: 10px 2px; font-size: 14px; line-height: 1.45; color: var(--ga-ink-1); }
   .reason { color: var(--ga-ink-0); }

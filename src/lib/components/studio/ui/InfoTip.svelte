@@ -145,7 +145,7 @@
     width: 26px;
     height: 26px;
     border-radius: 50%;
-    background: var(--ga-blue-a08);
+    background: none;
     transition: background-color 0.15s;
   }
   .ga-info.open .ring,
@@ -166,10 +166,10 @@
     padding: 10px 2px 12px 14px;
     border: 1px solid var(--ga-blue-a45);
     border-radius: 12px;
-    background: linear-gradient(180deg, #1a1d2b, #12141d);
+    background: #161925;
     box-shadow: 0 14px 40px #000c, 0 0 0 1px #0008;
     color: var(--ga-ink-0);
-    font: 400 13px/1.5 var(--ga-font-ui, system-ui, -apple-system, sans-serif);
+    font: 400 13px/1.4 var(--ga-font-ui, system-ui, -apple-system, sans-serif);
     text-align: left;
     -webkit-user-select: text;
     user-select: text;

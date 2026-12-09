@@ -5,6 +5,7 @@ import { baseLayerGain, layerGain, type Show, type Surface } from './model';
 import { tessellate } from './mapping/meshGrid';
 import { isShape } from './mapping/surfaceShape';
 import { CoverageTextures } from './mapping/coverageTextures';
+import { OutputPass } from './outputPass';
 import { BLEND_CODE, BLEND_GLSL, basicBlendCode, blendCode, surfaceOpacity } from './blendModes';
 export { quadPoint } from './mapping/meshGrid';
 const VERT = `attribute vec2 position; attribute vec2 uv; varying vec2 texCoord; varying vec2 screenPos; void main(){texCoord=uv;screenPos=position;gl_Position=vec4(position.x*2.-1.,1.-position.y*2.,0.,1.);}`;
@@ -143,6 +144,7 @@ export class StudioCompositor {
   /** Made the first time a surface blends; kept for the next frame. */
   private stage?: Stage;
   private stageFailedAt = 0;
+  private outputPass?: OutputPass | null;
   onBlendError: (message: string) => void = () => {};
   private buffer: WebGLBuffer;
   private sources: WebGLTexture[] = [];
@@ -229,6 +231,14 @@ export class StudioCompositor {
     if (this.allBlends !== undefined || this.pendingBlends) return;
     if (this.gl.getExtension('KHR_parallel_shader_compile')) this.pendingBlends = this.start(ALL_BLENDS_FRAG);
     else this.programFor(BLEND_CODE.overlay);
+  }
+  /** The output correction's shader, made on first use; null when this GPU cannot (said once). */
+  private outputPassFor(): OutputPass | null {
+    if (this.outputPass === undefined) {
+      try { this.outputPass = new OutputPass(this.gl); }
+      catch (error) { this.outputPass = null; this.onBlendError('This device cannot draw the show\'s output correction (warp, colour and edge blend), so the picture goes out uncorrected. ' + (error instanceof Error ? error.message : '')); }
+    }
+    return this.outputPass;
   }
   /** The stage at the output size, or nothing when this GPU has no room for it at this size (said once). */
   private stageTarget(): Stage | undefined {
@@ -394,7 +404,7 @@ export class StudioCompositor {
    * `surfaceInputs` holds the clips surfaces play by themselves: a picture, or null while it loads
    * (the surface stays dark). A surface whose clip is not in it shows its deck source.
    */
-  render(show: Show, inputs: (TextureInput | null)[], blackout = false, testGrid = false, time = 0, audio = 0, transportBeat = time * show.bpm / 60, postProcess?: (input:TextureInput)=>TextureInput, surfaceInputs?: ReadonlyMap<string, TextureInput | null>) {
+  render(show: Show, inputs: (TextureInput | null)[], blackout = false, testGrid = false, time = 0, audio = 0, transportBeat = time * show.bpm / 60, postProcess?: (input:TextureInput)=>TextureInput, surfaceInputs?: ReadonlyMap<string, TextureInput | null>, outputProcess?: (input: TextureInput) => TextureInput, overlay?: { input: TextureInput; gain: number } | null) {
     const g = this.gl;
     if (show.dualDeck && this.targets.length === 2) {
       for (let i = 0; i < 8; i++) this.targets.push({ texture: this.texture(), frame: g.createFramebuffer()! });
@@ -504,7 +514,10 @@ export class StudioCompositor {
     // A surface with a blend other than Normal mixes with what the surfaces before it left, so
     // then the surfaces draw off screen and go to the screen at the end. Sets without one draw
     // straight to the screen, as they always did.
-    const stage = mapped && !testGrid && show.surfaces.some((s) => s.enabled && blendCode(s.blend) !== 0) ? this.stageTarget() : undefined;
+    // A show's output correction (Ghost Arcade Pro) needs the whole picture first, so it draws there too.
+    const corrected = !testGrid && show.output ? this.outputPassFor() : null;
+    const whole = !testGrid && outputProcess ? outputProcess : undefined;
+    const stage = (mapped && !testGrid && show.surfaces.some((s) => s.enabled && blendCode(s.blend) !== 0)) || corrected || whole ? this.stageTarget() : undefined;
     g.bindFramebuffer(g.FRAMEBUFFER, stage?.frame ?? null);
     if (stage) g.clear(g.COLOR_BUFFER_BIT);
     if (!mapped) this.draw(mixTexture, this.sources[0], -1, outputGain, undefined, testGrid);
@@ -531,6 +544,9 @@ export class StudioCompositor {
         const cut = this.coverage.get(s, this.width, this.height);
         const drawn = (available && !paintOnly) || testGrid;
         const opacity = surfaceOpacity(s);
+        // A show's crossfade (Ghost Arcade Pro): the clip being left, drawn first at its own strength.
+        const from = own && drawn && s.fadeFrom ? surfaceInputs?.get(s.fadeFrom.clipId) : null;
+        if (from?.texture) this.draw(from.texture, this.sources[0], -1, outputGain * s.fadeFrom!.opacity, s, false, (from.width || 16) / (from.height || 9), 'stretch', false, cut);
         // A blend reads what is beneath the surface: a copy of that part of the stage. Its outline
         // and masks still cut it (the cut leaves what is beneath).
         const code = stage && drawn ? blendCode(s.blend) : 0;
@@ -588,10 +604,21 @@ export class StudioCompositor {
         g.enable(g.BLEND);
         g.blendFuncSeparate(g.SRC_ALPHA, g.ONE_MINUS_SRC_ALPHA, g.ONE, g.ONE_MINUS_SRC_ALPHA);
       }
+    // Stage lines (Ghost Arcade Pro): one painting over the whole output, so a line crosses surfaces.
+    if (overlay) {
+      g.enable(g.BLEND);
+      g.blendFuncSeparate(g.ONE, g.ONE_MINUS_SRC_ALPHA, g.ONE, g.ONE_MINUS_SRC_ALPHA);
+      this.draw(overlay.input.texture, this.sources[0], -2, outputGain * overlay.gain, undefined, false, overlay.input.width / overlay.input.height, 'stretch', true);
+    }
     if (stage) {
-      g.bindFramebuffer(g.FRAMEBUFFER, null);
       g.disable(g.BLEND);
-      this.draw(stage.texture, this.sources[0], -1, 1);
+      // Output effects (Ghost Arcade Pro) take the whole stage, then the correction.
+      const picture = whole ? whole({ texture: stage.texture, width: this.width, height: this.height }).texture : stage.texture;
+      g.bindFramebuffer(g.FRAMEBUFFER, null);
+      g.viewport(0, 0, this.width, this.height);
+      g.disable(g.BLEND);
+      if (corrected && show.output) corrected.draw(picture, show.output, this.width, this.height);
+      else this.draw(picture, this.sources[0], -1, 1);
     }
     g.disable(g.BLEND);
 

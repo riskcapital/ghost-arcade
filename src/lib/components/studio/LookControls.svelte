@@ -251,7 +251,7 @@
   }
   p {
     font-size: 12px;
-    line-height: 1.5;
+    line-height: 1.4;
     color: var(--ga-ink-2);
     margin: 12px 0;
   }

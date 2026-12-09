@@ -23,6 +23,14 @@ export interface MobileEffectInstance {
   /** Param object keyed by EFFECT_PARAM_DEFS param names. */
   params: Record<string, number>;
   enabled: boolean;
+  /** How much of the effect shows over its input, 0..1. Absent: all of it (sets before the iPad pro workspace). */
+  opacity?: number;
+}
+
+/** The opacity an effect pass mixes in at, or null when it simply replaces its input. */
+export function effectMix(inst: Pick<MobileEffectInstance, 'opacity' | 'type'>): number | null {
+  if (inst.type === '_copy' || typeof inst.opacity !== 'number' || !Number.isFinite(inst.opacity) || inst.opacity >= 0.999) return null;
+  return Math.max(0, Math.min(1, inst.opacity));
 }
 
 export interface MobileEffectDef {

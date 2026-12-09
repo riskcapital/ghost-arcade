@@ -5,6 +5,7 @@
  import {displaySize} from '../../mobile/studio/outputSetup';
  import OutputWizard from './OutputWizard.svelte';
  import Icon from './StudioIcon.svelte';
+ import {EDITION} from '../../mobile/edition';
  import Section from './ui/Section.svelte';
  import InfoTip from './ui/InfoTip.svelte';
  export let status:OutputStatus;
@@ -49,7 +50,7 @@
  <Section plain title="Projector" icon="projector" tone="output" info="The projector or TV shows only your visuals, without the controls. Ghost Arcade sends the picture as soon as a display connects." infoLabel="About the projector output">
   <p class="status" class:live={status.state==='live'} role="status"><i aria-hidden="true"></i>{status.state==='live'?`Live${status.display?` · ${status.display.name}${size?` · ${size}`:''}`:''}`:status.state==='connecting'?'Starting the picture…':status.state==='off'?'Output is off. The projector shows black.':status.state==='error'?'Output needs attention':'No projector connected'}</p>
   {#if status.native}<div class="setup-row">
-   {#if status.connected}<button class="wide" onclick={()=>view='setup'} data-run-setup><Icon name="check" size={18}/>Check with a test pattern</button><button class="wide" onclick={()=>{dialog.close();onpresent();}} data-present><Icon name="phone" size={18}/>Present: dim this phone</button>
+   {#if status.connected}<button class="wide" onclick={()=>view='setup'} data-run-setup><Icon name="check" size={18}/>Check with a test pattern</button><button class="wide" onclick={()=>{dialog.close();onpresent();}} data-present><Icon name="phone" size={18}/>Present: dim this {EDITION==='ipad-pro'?'iPad':'phone'}</button>
    {:else}<button class="wide ga-act" onclick={()=>view='setup'} data-run-setup><Icon name="output" size={18}/>Connect a projector</button>{/if}
   </div>{/if}
   <label class="switch"><span>Send the picture to the projector<small>Shows: {source==='interactive'?'Interactive scene':'Deck mix'}</small></span><input aria-label="Enable clean external output" type="checkbox" checked={preferences.enabled} onchange={e=>set({enabled:e.currentTarget.checked})}/></label>

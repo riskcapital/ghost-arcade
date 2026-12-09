@@ -59,8 +59,16 @@
     onmask?: (mask: number, point: number, tool: 'edit' | 'polygon' | 'freehand') => void;
     /** How many corners of a new polygon mask have been tapped. */
     ontaps?: (count: number) => void;
+    /**
+     * Pro pointer handling (the iPad pro workspace): the Pencil tip or the pointer is the point (no
+     * finger offset, a tighter hit area, the hand resting on the glass is ignored while the Pencil
+     * is down), hover shows what a press would pick, and Command-scroll or a trackpad pinch zooms.
+     */
+    precise?: boolean;
+    /** Right-click or two-finger click: the surface under the pointer (or null), at client pixels. */
+    oncontext?: (index: number | null, clientX: number, clientY: number) => void;
   };
-  let { surfaces, selected, selection = [], point, snap = false, grid = false, multi = false, tool = 'edit', canvas, backdrop = null, highlight = null, quietLabels = false, basis = { width: 1920, height: 1080 }, onchange, onbegin, oncommit, onselect, ondrawn, onnotice, mask = -1, maskPoint = 0, maskTool = 'edit', onmask, ontaps }: Props = $props();
+  let { surfaces, selected, selection = [], point, snap = false, grid = false, multi = false, tool = 'edit', canvas, backdrop = null, highlight = null, quietLabels = false, basis = { width: 1920, height: 1080 }, onchange, onbegin, oncommit, onselect, ondrawn, onnotice, mask = -1, maskPoint = 0, maskTool = 'edit', onmask, ontaps, precise = false, oncontext }: Props = $props();
 
   let root: HTMLDivElement;
   let W = $state(1),
@@ -73,6 +81,13 @@
   let lastHook = 0;
 
   const HIT = 22;
+  /** Hit radius for a Pencil or a pointer in precise mode: the tip is exact, so neighbours stay apart. */
+  const FINE_HIT = 12;
+  /** A Pencil is on the glass: touches meanwhile are the hand resting on it. */
+  let penDown: number | null = null;
+  /** Where a hovering Pencil or pointer is, and the handle a press there would pick. */
+  let hover = $state<{ x: number; y: number; at: Point | null; pen: boolean } | null>(null);
+  const fine = (e: PointerEvent) => precise && e.pointerType !== 'touch';
   const toScreen = (p: Point) => ({ x: view.x + p.x * W * view.scale, y: view.y + p.y * H * view.scale });
   const toNorm = (x: number, y: number): Point => ({ x: (x - view.x) / (W * view.scale), y: (y - view.y) / (H * view.scale) });
   const pts = (list: Point[]) => list.map((p) => { const s = toScreen(p); return `${s.x.toFixed(1)},${s.y.toFixed(1)}`; }).join(' ');
@@ -173,13 +188,13 @@
   const fingers = new Map<number, { x: number; y: number }>();
   let lastTap = { x: -100, y: -100, at: 0 };
 
-  function local(e: PointerEvent) {
+  function local(e: MouseEvent) {
     const r = root.getBoundingClientRect();
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   }
-  function nearest(x: number, y: number): Candidate | null {
+  function nearest(x: number, y: number, radius = HIT): Candidate | null {
     let best: Candidate | null = null,
-      d = HIT;
+      d = radius;
     for (const c of candidates) {
       const s = toScreen(c.at);
       // Points win a near tie over the handles and midpoints drawn on top of them.
@@ -220,6 +235,12 @@
 
   function down(e: PointerEvent) {
     if ((e.target as HTMLElement).closest('button')) return;
+    if (precise) {
+      if (e.button === 2) return; // a right-click opens the context menu instead
+      if (e.pointerType === 'touch' && penDown !== null) return;
+      if (e.pointerType === 'pen') penDown = e.pointerId;
+      hover = null;
+    }
     const at = local(e);
     // The first finger of a new touch: forget any finger whose lift never reached us.
     if (e.isPrimary) fingers.clear();
@@ -231,6 +252,7 @@
     }
     e.preventDefault();
     if (fingers.size === 2) {
+      disarmPress();
       // A second finger always zooms: whatever the first one did is kept.
       const moved = gesture && 'moved' in gesture && gesture.moved;
       if (gesture?.kind === 'handle' && moved && snapped?.kind === 'corner') welded(gesture);
@@ -279,9 +301,10 @@
         }
       }
     }
-    const hit = multi ? null : nearest(at.x, at.y);
+    const hit = multi ? null : nearest(at.x, at.y, fine(e) ? FINE_HIT : HIT);
     if (hit) {
-      const s = toScreen(hit.at);
+      // A Pencil or pointer puts the point exactly under its tip; a finger keeps where it grabbed.
+      const s = fine(e) ? at : toScreen(hit.at);
       const index = hit.handle.kind === 'point' || hit.handle.kind === 'path' ? hit.handle.index : point;
       if (index !== point) onselect(selected, index, selection);
       gesture = { kind: 'handle', id: e.pointerId, surface: selected, handle: hit.handle, start: surfaces, offset: { x: at.x - s.x, y: at.y - s.y }, moved: false, x0: at.x, y0: at.y };
@@ -290,6 +313,7 @@
     }
     const hits = surfacesAt(p);
     const onSelection = hits.find((i) => chosen.includes(i));
+    armPress(e, at, hits.length ? hits[0] : null);
     if (!multi && onSelection !== undefined && !surfaces[onSelection].locked) {
       gesture = { kind: 'body', id: e.pointerId, indices: chosen.filter((i) => !surfaces[i].locked), start: surfaces, x0: at.x, y0: at.y, moved: false, tap: performance.now() };
       return;
@@ -297,8 +321,37 @@
     gesture = { kind: 'pan', id: e.pointerId, x0: at.x, y0: at.y, view0: { ...view }, moved: false, tap: performance.now() };
   }
 
+  /**
+   * A finger held still on the picture (not on a handle) opens the surface menu, as a right-click
+   * does (Ghost Arcade Pro's workspace). Moving, lifting or a second finger cancels it.
+   */
+  let press: { id: number; x: number; y: number; timer: ReturnType<typeof setTimeout> } | null = null;
+  const LONG_PRESS_MS = 550;
+  function armPress(e: PointerEvent, at: { x: number; y: number }, index: number | null) {
+    disarmPress();
+    if (!precise || !oncontext || e.pointerType !== 'touch' || fingers.size !== 1) return;
+    const { clientX, clientY, pointerId } = e;
+    press = { id: pointerId, x: at.x, y: at.y, timer: setTimeout(() => {
+      press = null;
+      if (!fingers.has(pointerId) || fingers.size !== 1) return;
+      // The held finger becomes the menu: what it started is dropped, the set unchanged.
+      fingers.delete(pointerId);
+      gesture = null;
+      try { root.releasePointerCapture(pointerId); } catch { /* already released */ }
+      oncontext?.(index, clientX, clientY);
+    }, LONG_PRESS_MS) };
+  }
+  function disarmPress() { if (press) { clearTimeout(press.timer); press = null; } }
+
   function move(e: PointerEvent) {
-    if (!fingers.has(e.pointerId)) return;
+    if (press && (e.pointerId !== press.id || Math.hypot(local(e).x - press.x, local(e).y - press.y) > 8)) disarmPress();
+    if (!fingers.has(e.pointerId)) {
+      if (fine(e) && !e.buttons) {
+        const at = local(e);
+        hover = { x: at.x, y: at.y, at: multi ? null : (nearest(at.x, at.y, FINE_HIT)?.at ?? null), pen: e.pointerType === 'pen' };
+      }
+      return;
+    }
     const at = local(e);
     fingers.set(e.pointerId, at);
     const g = gesture;
@@ -396,6 +449,8 @@
   }
 
   function up(e: PointerEvent) {
+    disarmPress();
+    if (e.pointerId === penDown) penDown = null;
     if (!fingers.has(e.pointerId)) return;
     fingers.delete(e.pointerId);
     const g = gesture;
@@ -486,6 +541,30 @@
     taps = [];
     if (points.length >= 3) addMask(newPolygonMask(points, `Polygon ${(current.masks?.length ?? 0) + 1}`));
   }
+  /** Precise mode: Command-scroll or a trackpad pinch zooms at the pointer; scrolling pans a zoomed picture. */
+  function wheel(e: WheelEvent) {
+    const at = local(e);
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      view = zoomAt(view, Math.exp(-e.deltaY * 0.01), at, W, H);
+    } else if (view.scale > 1.001) {
+      e.preventDefault();
+      view = clampView({ scale: view.scale, x: view.x - e.deltaX, y: view.y - e.deltaY }, W, H);
+    }
+  }
+  $effect(() => {
+    if (!precise || !root) return;
+    root.addEventListener('wheel', wheel, { passive: false });
+    return () => root.removeEventListener('wheel', wheel);
+  });
+  function context(e: MouseEvent) {
+    if (!oncontext) return;
+    e.preventDefault();
+    const at = local(e);
+    const hits = surfacesAt(toNorm(at.x, at.y));
+    oncontext(hits.length ? hits[0] : null, e.clientX, e.clientY);
+  }
+
   function tap(e: PointerEvent, at: { x: number; y: number }) {
     const p = toNorm(at.x, at.y);
     if (editedMask) {
@@ -629,6 +708,7 @@
   class="mapping-canvas"
   class:drawing={tool === 'draw'}
   class:passive={tool === 'view'}
+  class:precise
   bind:this={root}
   bind:clientWidth={W}
   bind:clientHeight={H}
@@ -638,6 +718,8 @@
   onpointermove={move}
   onpointerup={up}
   onpointercancel={up}
+  onpointerleave={() => (hover = null)}
+  oncontextmenu={oncontext ? context : undefined}
 >
   <svg class="lines" viewBox={`0 0 ${W} ${H}`} aria-hidden="true">
     {#if view.scale > 1.001}<rect class="frame" x={frameRect.x} y={frameRect.y} width={frameRect.w} height={frameRect.h} />{/if}
@@ -684,6 +766,10 @@
       {#each taps as t, i}<circle class="mask-point" class:on={i === 0} cx={toScreen(t).x} cy={toScreen(t).y} r="6" />{/each}
     {/if}
     {#if drawing.length > 1}<polyline class="ink" points={pts(drawing)} />{/if}
+    {#if hover}
+      {#if hover.at}{@const h = toScreen(hover.at)}<circle class="hover-pick" cx={h.x} cy={h.y} r="12" />{/if}
+      {#if hover.pen}<circle class="hover-tip" cx={hover.x} cy={hover.y} r="5" />{/if}
+    {/if}
   </svg>
   {#if tool === 'draw'}<div class="draw-hint" role="status">Trace the outline with one finger</div>{/if}
   {#if tool === 'edit' && maskTool === 'polygon'}<div class="draw-hint" role="status">Tap the corners of the mask</div>{/if}
@@ -698,6 +784,20 @@
 </div>
 
 <style>
+  .mapping-canvas.precise {
+    cursor: crosshair;
+  }
+  .hover-pick {
+    fill: none;
+    stroke: #ffd36b;
+    stroke-width: 1.5;
+    stroke-dasharray: 3 3;
+  }
+  .hover-tip {
+    fill: none;
+    stroke: #fff;
+    stroke-width: 1.2;
+  }
   .mapping-canvas {
     position: absolute;
     inset: 0;

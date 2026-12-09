@@ -11,7 +11,7 @@
 import { parseISF, getInputDefault, type ParsedISF, type ISFInput } from '../isf/parser';
 import type { AudioUniforms } from './standaloneAudio';
 import { SILENT_AUDIO } from './standaloneAudio';
-import { findMobileEffect, type MobileEffectInstance } from './standaloneEffects';
+import { effectMix, findMobileEffect, type MobileEffectInstance } from './standaloneEffects';
 import { declarePasses, passSize, passSpecs, passTargets, rewriteBufferMacros, type PassSpec } from './isfPasses';
 
 /** Wedge audio reactivity into shaders that don't already reference audio
@@ -866,6 +866,22 @@ export class StandaloneRenderer {
   }
 
   private applyEffectPass(inst: MobileEffectInstance, inputTex: WebGLTexture, time: number): void {
+    // An effect at part opacity lies over its own input: the input first, then the effect mixed in.
+    // Without an opacity (every chain the phone layout makes) the effect replaces its input as before.
+    const mix = effectMix(inst);
+    if (mix === null) { this.drawEffectPass(inst, inputTex, time); return; }
+    const gl = this.gl;
+    gl.disable(gl.BLEND);
+    this.drawEffectPass({ type: '_copy', params: {}, enabled: true }, inputTex, time);
+    if (mix <= 0) return;
+    gl.enable(gl.BLEND);
+    gl.blendColor(0, 0, 0, mix);
+    gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA);
+    this.drawEffectPass(inst, inputTex, time);
+    gl.disable(gl.BLEND);
+  }
+
+  private drawEffectPass(inst: MobileEffectInstance, inputTex: WebGLTexture, time: number): void {
     const gl = this.gl;
     const compiled = this.getOrCompileEffect(inst.type);
     if (!compiled) return;

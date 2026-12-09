@@ -1,6 +1,15 @@
 <script lang="ts">
   import {ghostMovements} from '../../mobile/studio/ghostFXMotion';
   export let oncompanion:()=>void=()=>{};
+  /**
+   * Ghost Arcade Pro for iPad hands in its workspace (pro/ProWorkspace.svelte). The phone app never
+   * does, so everything below that depends on it stays off there.
+   */
+  export let proWorkspace:import('svelte').Component<any>|null=null;
+  import {EDITION,editionFeatures,usesProWorkspace} from '../../mobile/edition';
+  import type {ProActions,ProState} from './pro/proTypes';
+  let winW=typeof window==='undefined'?390:window.innerWidth, winH=typeof window==='undefined'?844:window.innerHeight;
+  $: proActive=!!proWorkspace&&usesProWorkspace(EDITION,winW,winH);
   /** The header's home button: back to the welcome screen. The studio stays running behind it. */
   export let onhome:(()=>void)|null=null;
   import PaintPad from './PaintPad.svelte';
@@ -16,7 +25,10 @@
   import {effectLabel,moveEffect} from '../../mobile/studio/effectBrowser';
   import {dragReorder} from '../../mobile/studio/reorder';
   import {secondFingerTaps} from '../../mobile/studio/secondFingerTaps';
-  import {loadPreferences,savePreferences,isFirstRun,feel,type StudioPreferences} from '../../mobile/studio/preferences';
+  import {loadPreferences,savePreferences,isFirstRun,feel,INTERFACE_SCALES,type StudioPreferences} from '../../mobile/studio/preferences';
+  import { setInterfaceScale, setOrientationLock, setStatusBarHidden } from '../../mobile/studio/pro/show/showFiles';
+  import { listPaintings, paintingAssetIds, savePainting } from '../../mobile/studio/pro/paint/paintStore';
+  import { newPaintDoc } from '../../mobile/studio/pro/paint/paintDoc';
   import {startCoach,coachAfter,coachLaunch,coachSkip,coachSteps,coachStep,type CoachState} from '../../mobile/studio/coach';
   // Choices of this device (haptics, launch on touch-down, hints already seen). Written at once,
   // so "first run" is decided on the first launch only. A first run opens the mapping demo.
@@ -25,6 +37,18 @@
   if(firstRun)prefs={...prefs,coachTrack:'mapping'};
   savePreferences(prefs);
   function setPrefs(patch:Partial<StudioPreferences>){prefs={...prefs,...patch};savePreferences(prefs);}
+  /** Ghost Arcade Pro: the orientation lock, interface size and status bar from Settings, applied now and at launch. */
+  function setLayoutPrefs(patch:Partial<Pick<StudioPreferences,'orientationLock'|'interfaceScale'|'statusBarHidden'>>){
+    const next={...prefs,...patch};
+    if(!next.orientationLock)delete next.orientationLock;
+    if(!next.interfaceScale||next.interfaceScale===1)delete next.interfaceScale;
+    if(!next.statusBarHidden)delete next.statusBarHidden;
+    prefs=next;savePreferences(prefs);
+    const lock=prefs.orientationLock;
+    void setOrientationLock(lock??'any').then(applied=>{if(!applied&&lock&&patch.orientationLock===lock)flash(`iPadOS keeps windowed apps turning with the iPad. The lock takes over when the app runs full screen; until then, use Rotation Lock in Control Center.`);});
+    void setInterfaceScale(prefs.interfaceScale??1);
+    void setStatusBarHidden(!!prefs.statusBarHidden);
+  }
   let coach:CoachState=prefs.coachTrack==='mapping'?{...startCoach('mapping'),step:prefs.coachAt??0}:startCoach();
   function coachMove(next:CoachState){
     if(prefs.coachDone||next===coach)return;
@@ -153,7 +177,9 @@
     closeControls();selectTab(id);
   }
   function interactiveOutput(target:HTMLCanvasElement|null){if(!interactiveOutputAllowed)return;interactiveLive=!!target;externalOutput?.destroy();externalOutput=new ExternalOutput(target??output,status=>outputStatus=status);externalOutput.configure(outputPreferences);}
-  $: if(engine)engine.previewSuspended=interactiveOpen&&(interactiveLive||outputStatus.state!=='live');
+  /** Pro Paint covers the whole screen (not Stage lines, which paint over the program): nothing behind it needs drawing. */
+  let paintCovers=false;
+  $: if(engine)engine.previewSuspended=interactiveOpen&&(interactiveLive||outputStatus.state!=='live')||paintCovers&&outputStatus.state!=='live';
 
   import {captureFileURL,captureCapabilities,type CameraShot} from '../../mobile/studio/captureToolkit';
   /** "+ Add": the full-height clip picker, and the source tab it opens on. */
@@ -256,12 +282,12 @@
   /** One finished mapping edit: a single undo step. */
   function mapApply(next:Surface[],point?:number){mapBegin();mapChange(next);if(point!==undefined)selectedPoint=point;persist();}
   function addMappedSurface(kind:NewSurfaceKind){
-    if(show.surfaces.length>=16){flash('A set supports up to 16 surfaces.');return;}
+    if(show.surfaces.length>=maxSurfaces()){flash(`A set supports up to ${maxSurfaces()} surfaces.`);return;}
     addSheet=false;mapApply([...show.surfaces,createSurface(kind,show.surfaces.length)],0);selectedSurface=show.surfaces.length-1;mapSelection=[];
   }
   function drawnSurface(path:import('../../mobile/studio/mapping/pathGeometry').PathPoint[]){
     mapDraw=false;
-    if(show.surfaces.length>=16){flash('A set supports up to 16 surfaces.');return;}
+    if(show.surfaces.length>=maxSurfaces()){flash(`A set supports up to ${maxSurfaces()} surfaces.`);return;}
     mapApply([...show.surfaces,createDrawnSurface(path,show.surfaces.length)],0);selectedSurface=show.surfaces.length-1;mapSelection=[];
   }
   let lastScreenTap={x:-100,y:-100,time:0};
@@ -375,19 +401,36 @@
   import SurfacePlacement from './SurfacePlacement.svelte';
   import BlendPicker from './BlendPicker.svelte';
   import { withControl, sameSourceSurfaces, spanPlacements, sameOnSurfaces } from '../../mobile/studio/placement';
-  import { forgetSurfaceClip } from '../../mobile/studio/model';
+  import { forgetSurfaceClip, maxSurfaces, setSurfaceLimit } from '../../mobile/studio/model';
+  import { chipOfModel, proDefaultQuality, proDeviceTier, proTierLimits } from '../../mobile/studio/pro/proTier';
   import { mappingDemoShow, applyTemplate, stageMatches } from '../../mobile/studio/templates';
   import { findTemplate } from '../../mobile/studio/stageScenes';
   import { putOnSurface, surfaceCapMessage, type SurfaceChoice, type SurfaceClipPlan } from '../../mobile/studio/surfaceClips';
-  import { surfaceClipCap, type DeviceHints } from '../../mobile/studio/qualityGovernor';
+  import { surfaceClipCap, deviceTier, type DeviceHints, type DeviceTier } from '../../mobile/studio/qualityGovernor';
   import { allowMappingRotation } from '../../mobile/studio/captureToolkit';
   let templatesOpen = false;
   /** Surface lit up while a visual is dragged over it. */
   let dropSurface: number | null = null;
   let surfaceCap = surfaceClipCap();
   let surfacePlan: SurfaceClipPlan = { playing: [], capped: [], wanted: 0, cap: surfaceCap };
-  function setSurfaceCap(hints: DeviceHints) {
-    surfaceCap = surfaceClipCap(hints);
+  let tier: DeviceTier = deviceTier();
+  let proQualitySet = false;
+  /** The device's chip (Ghost Arcade Pro, from its model identifier), for the status bar. */
+  let chip = '';
+  function setSurfaceCap(hints: DeviceHints & { machine?: string }) {
+    if (EDITION === 'ipad-pro') {
+      // Ghost Arcade Pro: tier by chip, and that tier's picture and surface limits (spec 1.12).
+      tier = proDeviceTier(hints);
+      chip = chipOfModel(hints.machine);
+      const limits = proTierLimits(tier);
+      surfaceCap = Math.max(1, limits.pictures - 1);
+      setSurfaceLimit(limits.surfaces);
+      // The first set on an M-series iPad starts at 1080p (the chip is known only now).
+      if (firstRun && !proQualitySet && show.quality === 720 && proDefaultQuality(tier) === 1080) { proQualitySet = true; show.quality = 1080; persist(); }
+    } else {
+      tier = deviceTier(hints);
+      surfaceCap = surfaceClipCap(hints);
+    }
     if (engine) engine.surfaceClipCap = surfaceCap;
   }
   $: deviceName = layoutInfo.mixer === 'docked' ? 'This iPad' : 'This iPhone';
@@ -605,6 +648,7 @@
     cancelQueued();
     autoEvent('set');
     show = defaultShow(true);
+    if (EDITION === 'ipad-pro') show.quality = proDefaultQuality(tier);
     selectedSurface = 0;
     bank = 0;
     await engine?.restore(show);
@@ -621,7 +665,10 @@
   async function refreshStorage() {
     try {
       const all = await listAssets();
-      const unused = unusedAssets(all, referencedAssetIds([show, ...setBank, ...history.states]));
+      // Paintings (Ghost Arcade Pro's Paint studio) live in the media store too: never "unused".
+      const referenced = referencedAssetIds([show, ...setBank, ...history.states]);
+      if (EDITION === 'ipad-pro') for (const id of paintingAssetIds()) referenced.add(id);
+      const unused = unusedAssets(all, referenced);
       storage = { files: all.length, bytes: totalBytes(all), unused, unusedBytes: totalBytes(unused) };
       setMedia = setMediaSize(show, all);
     } catch { storage = null; setMedia = { files: 0, bytes: 0 }; }
@@ -952,8 +999,8 @@
     show.mapping = true;
     if (preset !== 'single') show.stage = undefined;
     if (preset === 'single') {
-      if (show.surfaces.length >= 16) {
-        flash('A set supports up to 16 surfaces.');
+      if (show.surfaces.length >= maxSurfaces()) {
+        flash(`A set supports up to ${maxSurfaces()} surfaces.`);
         return;
       }
       show.surfaces = [...show.surfaces, newSurface(show.surfaces.length, !show.surfaces.length)];
@@ -1030,9 +1077,11 @@
   // Audio response listens to one source. The iPhone and iPad app also offer its own
   // player and other apps' sound (through a screen broadcast); elsewhere only the microphone.
   const nativeAudio = hasNativeAudio();
-  const audioSources: { id: AudioSourceKind; label: string }[] = nativeAudio
+  const editionAudioSources: { id: AudioSourceKind; label: string }[] = nativeAudio
     ? [{ id: 'off', label: 'Off' }, { id: 'mic', label: 'Mic' }, { id: 'player', label: 'Player' }, { id: 'phone', label: 'Phone' }]
     : [{ id: 'off', label: 'Off' }, { id: 'mic', label: 'Mic' }];
+  // Phone audio needs the screen-broadcast extension, which only the phone app carries.
+  const audioSources = editionAudioSources.filter(option => option.id !== 'phone' || editionFeatures(EDITION).phoneAudio);
   const audioNames: Record<AudioSourceKind, string> = { off: 'Audio off', mic: 'Microphone', player: 'Player', phone: 'Phone audio' };
   const AUDIO_PREFERENCE = 'ghost-arcade.studio.audio-source';
   function preferredAudio(): Exclude<AudioSourceKind, 'off'> {
@@ -1100,7 +1149,9 @@
     refresh();
     audioWatch = setInterval(refresh, 250);
   }
-  $: watchAudio(tempoOpen);
+  /** The pro workspace's tempo popover is open (it keeps the meter, player and music tempo fresh too). */
+  let proTempoOpen = false;
+  $: watchAudio(tempoOpen || proTempoOpen);
   onDestroy(() => clearInterval(audioWatch));
   /** The audio input button beside Hold: its icon says which source listens, its bars that sound arrives. */
   const audioIcons: Record<AudioSourceKind, string> = { off: 'mic-off', mic: 'mic', player: 'note', phone: 'phone' };
@@ -1112,7 +1163,8 @@
     if (!on) { audioLevel = 0; return; }
     levelWatch = setInterval(() => { audioLevel = engine ? Math.min(1, engine.audioMeter.level / 0.6) : 0; }, 100);
   }
-  $: watchLevel(mic && tab === 'perform' && !clean);
+  // The pro workspace shows the level on its tempo chip in every view, not only Play.
+  $: watchLevel(mic && (tab === 'perform' || proActive) && !clean);
   onDestroy(() => clearInterval(levelWatch));
   function setFrozen() {
     frozen = !frozen;
@@ -1337,6 +1389,8 @@
     }
   }
   function onKey(e: KeyboardEvent) {
+    // The pro workspace reads the keyboard itself (pro/proKeyboard.ts).
+    if(proActive)return;
     if(clipControlsOpen){if(e.key==='Escape'){e.preventDefault();e.stopPropagation();closeControls();}return;}
     if(e.defaultPrevented||interactiveOpen||(e.target as HTMLElement)?.closest('button,[role=dialog],dialog'))return;
     if ((e.target as HTMLElement)?.matches('input,select,textarea')) return;
@@ -1390,7 +1444,7 @@
     next.start();
     if (audioSource !== 'off') void next.audioSource(audioSource).catch(() => { audioSource = 'off'; });
   }
-  async function restartVisuals(freshCanvas: boolean) {
+  async function restartVisuals(freshCanvas: boolean, quiet = false) {
     if (visualsRestarting) return;
     visualsRestarting = true;
     clearTimeout(restoreTimer);
@@ -1411,7 +1465,7 @@
       visualsDown = false; error = '';
       refreshParams();
       if (autoOn) rearmAuto();
-      flash('Visuals restarted.');
+      if (!quiet) flash('Visuals restarted.');
     } catch (e) {
       visualsDown = true;
       error = e instanceof Error ? e.message : 'The visuals could not restart.';
@@ -1419,8 +1473,239 @@
       visualsRestarting = false;
     }
   }
+  // ── Ghost Arcade Pro for iPad: the pro workspace ─────────────────────────────
+  // The workspace arranges the screen; this component keeps the set, the engine, undo and saving,
+  // so every edit made there goes through the same functions as on the phone layout.
+  let proShown: boolean | null = null;
+  /** The pro workspace's view (Map, Play, Show, Library): bound, so the studio can move it too. */
+  let proView: 'map' | 'play' | 'library' | 'show' = 'map';
+  /** Bumped by Settings' Replay the tour: the pro workspace starts its guided tour. */
+  let tourRequest = 0;
+  // Moving between the pro workspace and the narrow-window layouts swaps the picture's canvas.
+  $: if (proShown === null) proShown = proActive;
+  else if (proActive !== proShown) { proShown = proActive; if (engine) void tick().then(() => restartVisuals(true, true)); }
+  // Some edits change a surface or layer inside the set's arrays; fresh arrays let the workspace
+  // (which compares by reference) see them. Only rebuilt when the set itself is reassigned.
+  $: proShow = proActive ? { ...show, surfaces: [...show.surfaces], layers: [...show.layers], clips: [...show.clips], launchGrid: show.launchGrid.map(row => [...row]) } : show;
+  $: proState = (proActive ? {
+    show: proShow, selectedSurface, selectedPoint, mapSelection, mapMulti, mapSolo, mapPatterns, mapIdentify,
+    mapMask, mapMaskPoint, mapMaskTool, mapTapped, mapDraw, mappingGrid, mappingSnap, testGrid, mapBasis,
+    dropSurface, selectedLayer, pending, loading, canUndo, canRedo, outputStatus, fps, detail, blackout, frozen,
+    audioSource, audioSources, micBusy, audioLevel, audioBpm: audioMeter.bpm, audioPlayer: audioState, tourOffer: EDITION === 'ipad-pro' && !prefs.proTourDone, autoOn, autoPaused, autoReady: autoClips || autoParams, beat, surfacePlan, capNotice, tier, chip, libraryShaders, stageShown,
+    visualsDown, visualsRestarting, canvasGeneration, error, notice, noticeLabel: noticeAction?.label ?? '',
+    fluxPerform, flux, pickerOpen, pickerTarget: editSlot ? `${rowName(editSlot.row)} · slot ${editSlot.column + 1}` : `${rowName(selectedLayer)} · next free slot`,
+    depth: hasNativeLive() && lidar === true,
+    depthReason: hasNativeLive() ? 'Depth camera needs a LiDAR sensor (iPhone Pro or iPad Pro). This device does not have one.' : 'Depth camera works in the Ghost Arcade app on an iPhone or iPad with LiDAR.',
+    clean,
+    layerParams: params, videoPosition, videoDuration, ghostMovement: liveGhostMovement, surfaceParams,
+  } : null) as ProState | null;
+  /** The shader inputs of the selected surface's own clip, for the pro inspector (refreshed with the clock below). */
+  let surfaceParams: ISFInput[] = [], surfaceParamsFor = '';
+  function refreshSurfaceParams() {
+    const id = show.surfaces[selectedSurface]?.clipId ?? '';
+    const next = id && engine ? engine.surfaceParameters(id) : [];
+    if (id !== surfaceParamsFor || next.length !== surfaceParams.length) { surfaceParamsFor = id; surfaceParams = next; }
+  }
+  /** Where an effect chain lives: the composition, a deck layer, or a clip (a surface's own clip, or a layer's). */
+  type ChainTarget = { kind: 'comp' } | { kind: 'layer'; row: number } | { kind: 'clip'; clipId: string };
+  function chainOf(target: ChainTarget): EffectChain {
+    if (target.kind === 'comp') return show.effects || [];
+    if (target.kind === 'layer') return show.layers[target.row]?.effects || [];
+    return show.clips.find(c => c.id === target.clipId)?.effects || [];
+  }
+  function setChain(target: ChainTarget, effects: EffectChain) {
+    if (target.kind === 'comp') show.effects = effects;
+    else if (target.kind === 'layer') show.layers[target.row] = { ...show.layers[target.row], effects };
+    else show.clips = show.clips.map(c => c.id === target.clipId ? { ...c, effects } : c);
+    persist();
+  }
+  /** Ghost Arcade Pro: open a set made from a desktop show (its media stay in the show's folder). */
+  async function openSet(next: Show): Promise<boolean> {
+    const set = normalizeShow(next);
+    if (!roomForNewSet(set.id)) return false;
+    flushSaves();
+    checkpoint();
+    cancelQueued();
+    autoEvent('set');
+    show = set;
+    selectedSurface = 0;
+    bank = 0;
+    await engine?.restore(show);
+    refreshParams();
+    persist();
+    settings = false;
+    noteUnavailable();
+    return true;
+  }
+  /** The show's clip for a painting (made once, renamed and re-thumbed when it changes). */
+  function paintingClip(paintingId: string, name: string, thumb: string): Clip {
+    const id = `painting-${paintingId}`.slice(0, 120);
+    const clip: Clip = { id, name, kind: 'painting', paintingId, ...(thumb ? { thumbnail: thumb } : {}) };
+    show = { ...show, clips: show.clips.some((c) => c.id === id) ? show.clips.map((c) => (c.id === id ? clip : c)) : [...show.clips, clip] };
+    return clip;
+  }
+  /** A new empty painting in the selected row's next free pad (and playing it, for Play's Draw). */
+  async function newLivePainting(play: boolean): Promise<void> {
+    const taken = new Set(listPaintings().map((p) => p.name));
+    let n = 1;
+    while (taken.has(`Live painting ${n}`)) n++;
+    const doc = newPaintDoc(`Live painting ${n}`, Math.round(mapBasis.width), Math.round(mapBasis.height));
+    await savePainting(doc);
+    const clip = paintingClip(doc.id, doc.name, '');
+    const row = editSlot?.row ?? selectedLayer;
+    assignClip(clip);
+    engine?.reloadPainting(doc.id);
+    if (play) { handLaunch(row); changeLayer(row); await launch(clip, row); flash(`${doc.name} is playing on ${rowName(row)}. Draw over the program.`); }
+  }
+  const proActions: ProActions = {
+    openSet,
+    syncShowMedia: (clipId, seconds, playing) => engine?.syncVideo(clipId, seconds, playing) ?? null,
+    usePainting: (doc) => {
+      const id = `painting-${doc.id}`.slice(0, 120);
+      const thumbnail = listPaintings().find((p) => p.id === doc.id)?.thumb || undefined;
+      const clip: Clip = { id, name: doc.name, kind: 'painting', paintingId: doc.id, ...(thumbnail ? { thumbnail } : {}) };
+      checkpoint();
+      show = { ...show, clips: show.clips.some((c) => c.id === id) ? show.clips.map((c) => (c.id === id ? clip : c)) : [...show.clips, clip] };
+      assignSurface(Math.max(0, Math.min(selectedSurface, show.surfaces.length - 1)), { clip: id });
+      engine?.reloadPainting(doc.id);
+    },
+    setLines: (lines) => {
+      checkpoint();
+      if (lines) show = { ...show, lines };
+      else { const { lines: _gone, ...rest } = show; show = rest; }
+      persist();
+      if (lines) engine?.reloadPainting(lines.paintingId);
+    },
+    paintingSaved: (id) => engine?.reloadPainting(id),
+    setView: (view) => { tab = view === 'play' ? 'perform' : 'map'; clipControlsOpen = false; mixerOpen = false; },
+    selectSurface: (index, point = 0, selection = []) => { selectedSurface = index; selectedPoint = point; mapSelection = selection; },
+    mapChange, mapBegin, mapCanvasBegin, mapApply, persist, checkpoint, mapMaskSet,
+    setTapped: (count) => { mapTapped = count; },
+    patchSurface,
+    assignSurface,
+    addSurface: addMappedSurface,
+    drawnSurface,
+    setDraw: (on) => { mapDraw = on; if (on) show.mapping = true; },
+    setMulti: (on) => { mapMulti = on; if (on && mapSelection.length < 2) mapSelection = [selectedSurface]; },
+    setSolo: (on) => { mapSolo = on; },
+    setPattern: (id, p) => { const next = { ...mapPatterns }; if (p) next[id] = p; else delete next[id]; mapPatterns = next; },
+    setGrid: (on) => { mappingGrid = on; },
+    setSnap: (on) => { mappingSnap = on; },
+    toggleTestGrid: toggleGrid,
+    setIdentify: (on) => { mapIdentify = on; },
+    setMapping: (on) => { checkpoint(); show.mapping = on; persist(); },
+    setDrop: (index) => { dropSurface = index; },
+    undo: () => void undo(),
+    redo: () => void undo(true),
+    hold: setFrozen,
+    blackout: setBlackout,
+    openOutput,
+    openSettings: () => { settings = true; },
+    openTemplates: () => { templatesOpen = true; },
+    saveCopy: () => duplicateSavedSet(show.id),
+    flash: (message) => flash(message),
+    dismissError: () => { error = ''; },
+    runNotice: () => { const action = noticeAction; clearNotice(); action?.run(); },
+    restartVisuals: () => void restartVisuals(true),
+    programCanvas,
+    onRecorded: reviewWhen,
+    changeLayer,
+    launchClip: (row, clip) => { autoEvent('launch'); handLaunch(row); changeLayer(row); void launch(clip, row); },
+    tapClip: (row, clip) => toggleClip(clip, row),
+    stopRow,
+    removeSlot: (row, column) => { const id = show.launchGrid[row][column]; if (show.layers[row].clipId === id || pending[row]?.clip.id === id || launchingClips[row]?.clipId === id) stopRow(row); else checkpoint(); show.launchGrid[row][column] = null; persist(); },
+    moveSlot: (from, to) => {
+      if (from.row === to.row && from.column === to.column) return;
+      checkpoint(); autoEvent('arrange');
+      const grid = show.launchGrid.map(row => [...row]);
+      const clip = grid[from.row][from.column]; if (!clip) return;
+      grid[from.row][from.column] = grid[to.row][to.column] ?? null;
+      grid[to.row][to.column] = clip;
+      show.launchGrid = grid; persist();
+    },
+    arrange: () => autoEvent('arrange'),
+    openPicker: (slot) => openPicker(slot),
+    closePicker,
+    pickerVisual: addShader,
+    pickerClip: (clip) => assignClip(clip),
+    addPainting: (paintingId) => {
+      const info = listPaintings().find((p) => p.id === paintingId);
+      if (!info || show.clips.some((c) => c.kind === 'painting' && c.paintingId === paintingId)) return;
+      paintingClip(paintingId, info.name, info.thumb);
+      engine?.reloadPainting(paintingId);
+    },
+    pickerPainting: (paintingId) => {
+      const info = listPaintings().find((p) => p.id === paintingId);
+      if (!info) return;
+      const clip = paintingClip(paintingId, info.name, info.thumb);
+      assignClip(clip);
+      engine?.reloadPainting(paintingId);
+    },
+    paintLive: (paintingId, live) => engine?.setPaintingLive(paintingId, live),
+    paintDoc: (doc) => {
+      engine?.setPaintingDoc(doc);
+      const clip = show.clips.find((c) => c.kind === 'painting' && c.paintingId === doc.id);
+      if (clip && clip.name !== doc.name) paintingClip(doc.id, doc.name, clip.thumbnail ?? '');
+    },
+    pickerNewPainting: () => void newLivePainting(false),
+    drawLiveNew: () => newLivePainting(true),
+    openTools: () => { toolkitOpen = true; },
+    openInteractive,
+    toggleAuto: () => { if (autoOn) stopAuto(); else startAuto(); },
+    finishTour: () => { if (!prefs.proTourDone) setPrefs({ proTourDone: true }); },
+    pickerImport: (kind) => (kind === 'video' ? videoInput : kind === 'photo' ? photoInput : mediaInput).click(),
+    pickerCamera: addCamera,
+    pickerDepth: addDepth,
+    pickerRemove: removeClip,
+    setDual,
+    setCrossfade: (value) => { show.crossfade = value; persist(); },
+    setCrossfadeSettings: (value) => { show.crossfadeSettings = value; persist(); },
+    setMaster: (value) => { show.master = value; persist(); },
+    patchLayerAt: (row, patch) => { show.layers[row] = { ...show.layers[row], ...patch }; persist(); },
+    prepareBlends: () => engine?.prepareBlends(),
+    selectBlock, newBlock, renameBlock: renameBlockTab, copyBlock, deleteBlock: deleteBlockTab, moveBlock: moveBlockTab,
+    lift: () => feel(prefs, 'switch'),
+    setBpm,
+    tap,
+    toggleQuantize: () => { show.quantize = !show.quantize; if (!show.quantize) cancelQueued(); persist(); },
+    chooseAudio: (source) => void chooseAudio(source),
+    watchTempo: (open) => { proTempoOpen = open; },
+    paintCovers: (on) => { paintCovers = on; },
+    playerCommand: (action, options) => void playerCommand(action, options),
+    addAudioTracks: () => void addAudioTracks(),
+    removeAudioTrack: (id) => void audioCommand(() => removeAudioTrack(id), 'Could not remove that track.'),
+    scramble,
+    setFluxPerform: (on) => { fluxPerform = on; if (!on && flux.active) { flux = { ...flux, active: false, latch: false }; if (engine) engine.flux = flux; } },
+    setFlux: (value) => { flux = value; if (engine) engine.flux = value; },
+    exitClean: () => { clean = false; },
+    setParam: (name, value) => setParam(name, value),
+    setParamAudio: (name, binding) => {
+      checkpoint();
+      const next = { ...(show.layers[selectedLayer].paramAudio ?? {}) };
+      if (binding) next[name] = binding; else delete next[name];
+      patchLayer({ paramAudio: Object.keys(next).length ? next : undefined });
+    },
+    resetLook,
+    variation,
+    ghostMove,
+    seek: (time) => engine?.seek(selectedLayer, time),
+    chainOf,
+    setChain,
+    addEffect: (target, type) => {
+      const chain = chainOf(target);
+      if (chain.length >= 8) { flash('Each effect chain holds up to eight effects.'); return; }
+      const def = MOBILE_EFFECTS.find((e) => e.type === type);
+      if (!def) return;
+      checkpoint();
+      setChain(target, [...chain, { id: uid(), type, enabled: true, params: { ...def.defaults } }]);
+    },
+    setClipParams: (clipId, values) => { show.clips = show.clips.map(c => c.id === clipId ? { ...c, params: Object.keys(values).length ? values : undefined } : c); persist(); },
+  };
   onMount(() => {
-    if(hasNativeLive())void captureCapabilities().then(c=>{lidar=!!c.lidar;setSurfaceCap({memoryGB:c.memoryGB,cores:c.cores});}).catch(()=>lidar=false);
+    if(EDITION==='ipad-pro'&&prefs.interfaceScale)void setInterfaceScale(prefs.interfaceScale);
+    if(EDITION==='ipad-pro'&&prefs.statusBarHidden)void setStatusBarHidden(true);
+    if(EDITION==='ipad-pro'&&prefs.orientationLock)void setOrientationLock(prefs.orientationLock);
+    if(hasNativeLive())void captureCapabilities().then(c=>{lidar=!!c.lidar;setSurfaceCap({memoryGB:c.memoryGB,cores:c.cores,machine:c.machine});}).catch(()=>lidar=false);
     else setSurfaceCap({cores:navigator.hardwareConcurrency});
     const stopLayout=watchLayout(info=>{layoutInfo=info;if(info.mixer==='docked')mixerOpen=false;});
     let disposed = false;
@@ -1444,6 +1729,7 @@
         if (now >= value.at) void launch(value.clip, Number(key), true);
       const t = engine?.videoTime(selectedLayer);
       liveGhostMovement=engine?.ghostMovement(selectedLayer);
+      if (proActive) refreshSurfaceParams();
       videoPosition = t?.time || 0;
       videoDuration = t?.duration || 0;
     }, 50);
@@ -1685,11 +1971,12 @@
 <input type="file" accept="image/*,video/*" aria-label="Shader source media" bind:this={shaderMediaInput} onchange={importShaderSource} hidden />
 
 
-<svelte:window onkeydown={onKey} onpointerdowncapture={pressOffControls} />
+<svelte:window onkeydown={onKey} onpointerdowncapture={pressOffControls} bind:innerWidth={winW} bind:innerHeight={winH} />
 <input class="file-input" type="file" accept="video/*" multiple aria-label="Import videos" bind:this={videoInput} onchange={importMedia} />
 <input class="file-input" type="file" accept="image/*" multiple aria-label="Import photos" bind:this={photoInput} onchange={importMedia} />
 <input class="file-input" type="file" accept="video/*,image/*" multiple aria-label="Import media" bind:this={mediaInput} onchange={importMedia} />
 <input class="file-input" type="file" accept=".ghostset,application/json,application/octet-stream" aria-label="Open a set file" bind:this={setInput} onchange={importSet} />
+{#if proActive && proState}<svelte:component this={proWorkspace} s={proState} a={proActions} bind:output bind:preview bind:mappingCanvas bind:stageLayer bind:view={proView} {tourRequest} />{:else}
 <div class="studio" data-layout={layoutInfo.layout} data-inspector={layoutInfo.inspector} class:compact-preview={compactPreview && tab!=='map' && tab!=='flux'} class:flux-tab={tab==='flux'} class:flux-perform={tab==='perform'&&fluxPerform} class:tempo-open={tempoOpen} class:docked-inspector={dockedInspector} class:tablet use:touchSliders={show} use:secondFingerTaps class:clip-editing={clipControlsOpen} class:performance={tab === 'perform'} class:mixing={mixerOpen} class:clean class:mapping={tab === 'map'}>
   <header class="app-header">
     {#if onhome}<button class="brand home" onclick={onhome} aria-label="Home" title="Back to the welcome screen">
@@ -2161,7 +2448,7 @@
     oncamera={addCamera} ondepth={addDepth} onremove={removeClip} onclose={closePicker}/>{/if}
   {#if effectBrowser}<EffectBrowser effects={MOBILE_EFFECTS} scope={effectScopeName} onadd={chooseEffect} onclose={() => (effectBrowser = false)} />{/if}
   {#if clean}<button class="exit-clean" onclick={() => (clean = false)}>Return to studio</button>{/if}
-</div>
+</div>{/if}
 {#if toolkitOpen}<CaptureToolkit mappingSurfaces={cornerView(show.surfaces) as Surface[]} oninteractive={()=>{toolkitOpen=false;openInteractive();}} oninteractiveoutput={interactiveOutput} {oncompanion} onclose={()=>toolkitOpen=false} onprepare={prepareCaptureTool} onshots={importCameraShots}/>{/if}
 {#if interactiveMounted}<MobileInteractiveWorkspace bind:this={interactiveWorkspace} open={interactiveOpen} outputLevel={show.master} outputHeld={frozen} outputBlackout={blackout} mappingSurfaces={cornerView(show.surfaces)} outputLabel={blackout&&interactiveLive?'Blackout active':frozen&&interactiveLive?'Output held':outputStatus.state==='live'?`Live · ${outputStatus.display?.name??'External display'}`:outputStatus.state==='connecting'?'Connecting…':outputStatus.state==='off'?'External output disabled':outputStatus.state==='error'?outputStatus.message??'Output needs attention':'No external display connected'} onpreparecamera={prepareCaptureTool} onoutput={interactiveOutput} onoutputsettings={()=>outputSettings=true} onclose={()=>interactiveOpen=false}><nav class="tabs in-studio" slot="nav" aria-label="Workspace">
     {#each navItems as t}
@@ -2170,7 +2457,7 @@
     {/each}
   </nav></MobileInteractiveWorkspace>{/if}
 {#if templatesOpen}<TemplateGallery onapply={applyTemplateById} onlayout={chooseLayout} onclose={() => (templatesOpen = false)} />{/if}
-{#if outputSettings}<OutputPanel source={interactiveLive?'interactive':'mix'} status={outputStatus} preferences={outputPreferences} quality={show.quality} wizard={outputSetup} {blackout} master={show.master} ontestpattern={setupTestPattern} onblackout={()=>{if(blackout)setBlackout();}} onmaster={()=>{checkpoint();show.master=1;persist();}} onpresent={()=>presenting=true} onmap={()=>{if(interactiveOpen)interactiveOpen=false;navTo('map');}} onpreferences={value=>{outputPreferences=value;externalOutput?.configure(value);}} onquality={quality=>{show.quality=quality;persist();}} onwireless={()=>externalOutput?.chooseWireless()} onclose={()=>{outputSettings=false;outputSetup=false;setupTestPattern(false);}} onretry={()=>externalOutput?.retry()} onpreview={()=>{outputSettings=false;if(interactiveLive){interactiveOpen=true;interactiveWorkspace?.previewOutput();}else clean=true;}}/>{/if}
+{#if outputSettings}<OutputPanel source={interactiveLive?'interactive':'mix'} status={outputStatus} preferences={outputPreferences} quality={show.quality} wizard={outputSetup} {blackout} master={show.master} ontestpattern={setupTestPattern} onblackout={()=>{if(blackout)setBlackout();}} onmaster={()=>{checkpoint();show.master=1;persist();}} onpresent={()=>presenting=true} onmap={()=>{if(interactiveOpen)interactiveOpen=false;if(proActive)proView='map';navTo('map');}} onpreferences={value=>{outputPreferences=value;externalOutput?.configure(value);}} onquality={quality=>{show.quality=quality;persist();}} onwireless={()=>externalOutput?.chooseWireless()} onclose={()=>{outputSettings=false;outputSetup=false;setupTestPattern(false);}} onretry={()=>externalOutput?.retry()} onpreview={()=>{outputSettings=false;if(interactiveLive){interactiveOpen=true;interactiveWorkspace?.previewOutput();}else clean=true;}}/>{/if}
 {#if presenting}<PresentMode status={outputStatus} {blackout} onblackout={setBlackout} onexit={()=>presenting=false} />{/if}
 {#if settings}<div class="modal-backdrop" role="presentation">
     <div
@@ -2245,10 +2532,27 @@
       </Section>{/if}
       <Section plain title="Touch and feel" icon="sliders" tone="neutral">
       <div class="feel-card" role="group" aria-label="Touch and feel">
-        <label class="switch-row"><span><strong>Haptics</strong><small>A light tap when you launch, stop, black out or switch tabs. iPhone only.</small></span><input type="checkbox" role="switch" data-pref-haptics checked={prefs.haptics} onchange={(e)=>{setPrefs({haptics:e.currentTarget.checked});feel(prefs,'switch');}} /></label>
+        {#if EDITION!=='ipad-pro'}<label class="switch-row"><span><strong>Haptics</strong><small>A light tap when you launch, stop, black out or switch tabs. iPhone only.</small></span><input type="checkbox" role="switch" data-pref-haptics checked={prefs.haptics} onchange={(e)=>{setPrefs({haptics:e.currentTarget.checked});feel(prefs,'switch');}} /></label>{/if}
         <label class="switch-row"><span><strong>Launch on touch-down</strong><small>Clips start the moment your finger lands, not when it lifts. A swipe that starts on a clip launches it too.</small></span><input type="checkbox" role="switch" data-pref-touchdown checked={prefs.launchOnTouchDown} onchange={(e)=>setPrefs({launchOnTouchDown:e.currentTarget.checked})} /></label>
       </div>
       </Section>
+      {#if EDITION==='ipad-pro'}<Section plain title="Screen" icon="frame" tone="neutral">
+      <div class="feel-card" role="group" aria-label="Screen">
+        <div class="pref-row"><span><strong>Orientation</strong><small>Keep the app one way up while you work. Any turns with the iPad.</small></span>
+          <div class="segmented" role="group" aria-label="Orientation" data-pref-orientation>{#each [{id:undefined,name:'Any'},{id:'landscape',name:'Landscape'},{id:'portrait',name:'Portrait'}] as o}<button class:active={prefs.orientationLock===o.id} aria-pressed={prefs.orientationLock===o.id} onclick={()=>setLayoutPrefs({orientationLock:o.id as StudioPreferences['orientationLock']})}>{o.name}</button>{/each}</div></div>
+        <div class="pref-row"><span><strong>Interface size</strong><small>Draws every control smaller or larger. The picture keeps its resolution.</small></span>
+          <div class="segmented" role="group" aria-label="Interface size" data-pref-scale>{#each INTERFACE_SCALES as k}<button class:active={(prefs.interfaceScale??1)===k} aria-pressed={(prefs.interfaceScale??1)===k} onclick={()=>setLayoutPrefs({interfaceScale:k})}>{Math.round(k*100)}%</button>{/each}</div></div>
+        <div class="pref-row"><span><strong>Status bar</strong><small>Hide the clock and battery for a clean screen on a stand.</small></span>
+          <div class="segmented" role="group" aria-label="Status bar" data-pref-statusbar>{#each [{hidden:false,name:'Show'},{hidden:true,name:'Hide'}] as o}<button class:active={!!prefs.statusBarHidden===o.hidden} aria-pressed={!!prefs.statusBarHidden===o.hidden} onclick={()=>setLayoutPrefs({statusBarHidden:o.hidden})}>{o.name}</button>{/each}</div></div>
+      </div>
+      </Section>
+      <Section plain title="Help and privacy" icon="info" tone="neutral">
+      <div class="feel-card" role="group" aria-label="Help and privacy">
+        <div class="pref-row"><span><strong>Guided tour</strong><small>A minute through Map, Play, Paint, Show, the projector and Desktop Link.</small></span><button data-replay-tour onclick={()=>{settings=false;tourRequest++;}}>Replay the tour</button></div>
+        <div class="pref-row"><span><strong>Privacy</strong><small>Visuals, camera, depth and microphone are processed on this iPad. No account, advertising or third-party analytics.</small></span><a class="pref-link" href="https://ghostarcade.live/privacy" target="_blank" rel="noopener noreferrer">Privacy policy</a></div>
+        <div class="pref-row"><span><strong>Support</strong><small>Questions, bugs or ideas.</small></span><a class="pref-link" href="mailto:hello@ghostarcade.live">Contact support</a></div>
+      </div>
+      </Section>{/if}
       <Section plain title="Storage on this device" icon="save" tone="neutral">
       <div class="storage-card" role="group" aria-label="Storage on this device">
         {#if storage}
@@ -2291,7 +2595,7 @@
   .auto-amount input{grid-column:1/-1;}
   .auto-amount output{color:#b7f375;font:12px ui-monospace;}
   .auto-rows button{flex:1;min-height:44px;}
-  .auto-options p{font-size:12px;color:#a6adb9;line-height:1.5;margin:4px 0;}
+  .auto-options p{font-size:12px;color:#a6adb9;line-height:1.4;margin:4px 0;}
 
   .performance-hidden { display: none !important; }
   :global(html),
@@ -3077,7 +3381,7 @@
   }
   .empty-state p {
     font-size: 12px;
-    line-height: 1.8;
+    line-height: 1.45;
     max-width: 330px;
     margin: auto;
   }
@@ -3319,6 +3623,11 @@
   .export-media { grid-column: 1 / -1; }
   .export-media span { display: grid; gap: 1px; text-align: left; }
   .export-media small { font-size: 12px; font-weight: 500; opacity: .85; }
+  .pref-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; min-height: 44px; padding: 6px 0; }
+  .pref-row > span { display: grid; gap: 2px; flex: 1 1 220px; }
+  .pref-row .segmented { flex: 0 0 auto; }
+  .pref-row .segmented button { min-height: 44px; min-width: 64px; }
+  .pref-row > button, .pref-link { min-height: 44px; display: inline-flex; align-items: center; padding: 0 14px; border-radius: 6px; border: 1px solid var(--ga-line-2); background: var(--ga-slot); color: var(--ga-ink-0); font-size: 13px; text-decoration: none; }
   .switch-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 44px; padding: 6px 0; cursor: pointer; }
   .switch-row > span { display: grid; gap: 2px; min-width: 0; }
   .switch-row strong { font-size: 13px; font-weight: 600; color: var(--ga-ink-0); }
@@ -3335,7 +3644,7 @@
   .switch-row input:checked::after { transform: translateX(20px); background: #fff; }
   .switch-row input:focus-visible { outline: 2px solid var(--ga-focus); outline-offset: 2px; }
   .storage-card { padding: 14px; border: 1px solid var(--ga-line-2); border-radius: var(--ga-r-soft); background: var(--ga-sub); }
-  .storage-card p { margin: 0; font-size: 12px; line-height: 1.5; color: var(--ga-ink-1); }
+  .storage-card p { margin: 0; font-size: 12px; line-height: 1.4; color: var(--ga-ink-1); }
   .storage-card > button { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; }
   .set-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
   .set-row button { min-height: 44px; font-size: 12px; }

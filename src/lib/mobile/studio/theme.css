@@ -53,19 +53,20 @@
   /* Recording and the live dot of a recording. */
   --ga-record: #ff4b3e;
 
-  /* What a group does, as a tint on its header icon. Blue is the default (playing clips). */
+  /* Header and tile icons: one blue everywhere, with no tinted tile behind them (the
+     per-group colours read as decoration). The names stay so components need no change. */
   --ga-tone-deck: var(--ga-blue-300);
-  --ga-tone-deck-soft: var(--ga-blue-a16);
-  --ga-tone-map: #45d0c0;
-  --ga-tone-map-soft: rgba(69, 208, 192, 0.14);
-  --ga-tone-output: #f2b45a;
-  --ga-tone-output-soft: rgba(242, 180, 90, 0.14);
-  --ga-tone-audio: #8edb7b;
-  --ga-tone-audio-soft: rgba(142, 219, 123, 0.14);
-  --ga-tone-fx: #b996ff;
-  --ga-tone-fx-soft: rgba(185, 150, 255, 0.15);
-  --ga-tone-neutral: var(--ga-ink-1);
-  --ga-tone-neutral-soft: rgba(245, 236, 222, 0.07);
+  --ga-tone-deck-soft: transparent;
+  --ga-tone-map: var(--ga-blue-300);
+  --ga-tone-map-soft: transparent;
+  --ga-tone-output: var(--ga-blue-300);
+  --ga-tone-output-soft: transparent;
+  --ga-tone-audio: var(--ga-blue-300);
+  --ga-tone-audio-soft: transparent;
+  --ga-tone-fx: var(--ga-blue-300);
+  --ga-tone-fx-soft: transparent;
+  --ga-tone-neutral: var(--ga-blue-300);
+  --ga-tone-neutral-soft: transparent;
 
   /* Spacing, type and corners for panels. */
   --ga-space-1: 4px;
@@ -152,27 +153,21 @@
   background: var(--ga-coral-500);
 }
 
-/* A sheet's or dialog's title row: an icon chip in the group's tint, the title, a 44 pt close.
+/* A sheet's or dialog's title row: the icon in the selection blue (no tile), the title, a 44 pt close.
    Components put `ga-chip` (with data-tone) before their title. */
 :root[data-theme] .ga-chip {
-  --tone: var(--ga-tone-deck);
-  --tone-soft: var(--ga-tone-deck-soft);
-  --ga-icon-tone: var(--tone);
+  --ga-icon-tone: var(--ga-tone-deck);
   display: inline-grid;
   place-items: center;
   flex: none;
-  width: 32px;
-  height: 32px;
-  border-radius: 9px;
-  background: var(--tone-soft);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+  width: 28px;
+  height: 28px;
+  background: none;
+  box-shadow: none;
 }
-:root[data-theme] .ga-chip.small { width: 26px; height: 26px; border-radius: 7px; }
-:root[data-theme] .ga-chip[data-tone='map'] { --tone: var(--ga-tone-map); --tone-soft: var(--ga-tone-map-soft); }
-:root[data-theme] .ga-chip[data-tone='output'] { --tone: var(--ga-tone-output); --tone-soft: var(--ga-tone-output-soft); }
-:root[data-theme] .ga-chip[data-tone='audio'] { --tone: var(--ga-tone-audio); --tone-soft: var(--ga-tone-audio-soft); }
-:root[data-theme] .ga-chip[data-tone='fx'] { --tone: var(--ga-tone-fx); --tone-soft: var(--ga-tone-fx-soft); }
-:root[data-theme] .ga-chip[data-tone='neutral'] { --tone: var(--ga-tone-neutral); --tone-soft: var(--ga-tone-neutral-soft); }
+:root[data-theme] .ga-chip svg { width: 22px; height: 22px; }
+:root[data-theme] .ga-chip.small { width: 24px; height: 24px; }
+:root[data-theme] .ga-chip.small svg { width: 19px; height: 19px; }
 /* A how-to line that stays visible because it is state, not instruction: a side rule, no box. */
 :root[data-theme] .ga-note {
   margin: 8px 0 0;

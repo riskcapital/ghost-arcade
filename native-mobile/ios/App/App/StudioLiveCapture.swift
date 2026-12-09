@@ -86,13 +86,21 @@ final class StudioLiveCapture: NSObject, ARSessionDelegate, AVCaptureVideoDataOu
     }
     private func startDepth() throws {
         guard ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) else { throw error("This device does not have LiDAR scene depth.") }
+        frameSide = 640 // ARKit's colour stays at the size the depth and auto-map paths expect
         let session = ARSession(); session.delegate = self; session.delegateQueue = queue; ar = session
         let config = ARWorldTrackingConfiguration(); config.frameSemantics = .sceneDepth
         // Let ARKit select a scene-depth-compatible format.
         if !suspended { session.run(config) }
     }
+    /// Ghost Arcade Pro on an M-series iPad (8 GB or more): one camera at up to 1280 × 720, 30 fps.
+    /// Everything else, and both cameras at once, stays at 640 px and 24 fps.
+    private static let highCapture = Bundle.main.bundleIdentifier == "com.ghostarcade.ipadpro" && ProcessInfo.processInfo.physicalMemory >= 7_500_000_000
+    private var frameSide = 640.0
     private func startCameras(_ sources: [String]) throws {
         let dual = sources.contains("rear") && sources.contains("front")
+        let high = Self.highCapture && !dual
+        let fps: Int32 = high ? 30 : 24
+        frameSide = high ? 1280 : 640
         guard !dual || AVCaptureMultiCamSession.isMultiCamSupported else { throw error("Simultaneous front/rear capture is unavailable on this device.") }
         let session: AVCaptureSession = dual ? AVCaptureMultiCamSession() : AVCaptureSession(); camera = session; session.beginConfiguration()
         if session.canSetSessionPreset(.inputPriority) { session.sessionPreset = .inputPriority }
@@ -102,9 +110,10 @@ final class StudioLiveCapture: NSObject, ARSessionDelegate, AVCaptureVideoDataOu
         defer { if !committed { session.commitConfiguration() } }
         for position: AVCaptureDevice.Position in [.back, .front] where sources.contains(position == .back ? "rear" : "front") {
             guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position) else { throw error("Camera unavailable.") }
-            let candidates = device.formats.filter { f in let d = CMVideoFormatDescriptionGetDimensions(f.formatDescription); return (!dual || f.isMultiCamSupported) && d.width >= 640 && d.width <= 1280 && d.height <= 720 && f.videoSupportedFrameRateRanges.contains { $0.minFrameRate <= 24 && $0.maxFrameRate >= 24 } }
-            guard let format = candidates.min(by: { CMVideoFormatDescriptionGetDimensions($0.formatDescription).width < CMVideoFormatDescriptionGetDimensions($1.formatDescription).width }) else { throw error("No compatible dual-camera format.") }
-            try device.lockForConfiguration(); device.activeFormat = format; device.activeVideoMinFrameDuration = CMTime(value: 1, timescale: 24); device.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: 24); device.unlockForConfiguration()
+            let candidates = device.formats.filter { f in let d = CMVideoFormatDescriptionGetDimensions(f.formatDescription); return (!dual || f.isMultiCamSupported) && d.width >= 640 && d.width <= 1280 && d.height <= 720 && f.videoSupportedFrameRateRanges.contains { $0.minFrameRate <= Double(fps) && $0.maxFrameRate >= Double(fps) } }
+            let width = { (f: AVCaptureDevice.Format) in CMVideoFormatDescriptionGetDimensions(f.formatDescription).width }
+            guard let format = high ? candidates.max(by: { width($0) < width($1) }) : candidates.min(by: { width($0) < width($1) }) else { throw error("No compatible dual-camera format.") }
+            try device.lockForConfiguration(); device.activeFormat = format; device.activeVideoMinFrameDuration = CMTime(value: 1, timescale: fps); device.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: fps); device.unlockForConfiguration()
             let input = try AVCaptureDeviceInput(device: device)
             guard session.canAddInput(input) else { throw error("Cannot connect camera.") }; session.addInputWithNoConnections(input)
             guard let port = input.ports(for: .video, sourceDeviceType: .builtInWideAngleCamera, sourceDevicePosition: position).first else { throw error("Camera port unavailable.") }
@@ -224,7 +233,7 @@ final class StudioLiveCapture: NSObject, ARSessionDelegate, AVCaptureVideoDataOu
             guard let image = self.buffers[source], CVPixelBufferGetPlaneCount(image) == 2 else { completion(nil, nil); return }
             CVPixelBufferLockBaseAddress(image, .readOnly); defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
             let iw = CVPixelBufferGetWidth(image), ih = CVPixelBufferGetHeight(image)
-            let scale = min(1.0, 640.0 / Double(max(iw, ih)))
+            let scale = min(1.0, self.frameSide / Double(max(iw, ih)))
             let w = max(2, Int(Double(iw) * scale) / 2 * 2), h = max(2, Int(Double(ih) * scale) / 2 * 2)
             let matrix = CVBufferCopyAttachment(image, kCVImageBufferYCbCrMatrixKey, nil) as? String
             let flags: UInt32 = (matrix == (kCVImageBufferYCbCrMatrix_ITU_R_709_2 as String) ? 1 : 0) | (CVPixelBufferGetPixelFormatType(image) == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange ? 2 : 0)
@@ -508,6 +517,21 @@ final class StudioCaptureScheme: NSObject, WKURLSchemeHandler {
     func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
         let id = ObjectIdentifier(urlSchemeTask); tasks.insert(id)
         let source = urlSchemeTask.request.url?.lastPathComponent ?? ""
+        #if GHOST_PRO
+        if urlSchemeTask.request.url?.host == "show" {
+            // ghostcapture://show/<folder>/<path>: a file of an imported desktop show, with byte ranges.
+            let request = urlSchemeTask.request
+            DispatchQueue.global(qos: .userInitiated).async {
+                let r = ShowStore.serve(request)
+                DispatchQueue.main.async {
+                    guard self.tasks.remove(id) != nil, let url = request.url,
+                          let response = HTTPURLResponse(url: url, statusCode: r.status, httpVersion: "HTTP/1.1", headerFields: r.headers) else { return }
+                    urlSchemeTask.didReceive(response); urlSchemeTask.didReceive(r.body); urlSchemeTask.didFinish()
+                }
+            }
+            return
+        }
+        #endif
         if urlSchemeTask.request.url?.host == "audio" {
             // ghostcapture://audio/frame: one analysis frame of the visuals' audio, or 204 when off.
             finish(urlSchemeTask, id: id, data: GhostAudio.shared.frameData(), error: nil); return

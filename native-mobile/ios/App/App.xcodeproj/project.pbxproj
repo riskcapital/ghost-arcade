@@ -7,28 +7,49 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		03E8E33B82536D81AEAE6747 /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30B1FED79650016851F /* Main.storyboard */; };
+		0E7A0C1D0000000000000011 /* ShowPackage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E7A0C1D0000000000000012 /* ShowPackage.swift */; };
+		0E7A0C1D0000000000000001 /* StudioOutputPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E7A0C1D0000000000000002 /* StudioOutputPlugin.swift */; };
+		13D95F550720427A1D4B9869 /* ScanCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000000 /* ScanCore.swift */; };
+		1B827F42E6C5B4237434FD53 /* public in Resources */ = {isa = PBXBuildFile; fileRef = 65788862A1B5A203D3CDBC60 /* public */; };
+		1F9D8300915426132E91EBF4 /* config.xml in Resources */ = {isa = PBXBuildFile; fileRef = 42424D17BEE47C7AF13B10E4 /* config.xml */; };
+		271C23DFEBEBE2008B4BF780 /* Pods_GhostArcadePro.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 741B3D97479622DD03C349C2 /* Pods_GhostArcadePro.framework */; };
+		282B687EF37A9D4E69B48F98 /* ExternalOutput.swift in Sources */ = {isa = PBXBuildFile; fileRef = A84444444444444444444444 /* ExternalOutput.swift */; };
+		2AC576721415605F1EF3E69D /* capacitor.config.json in Resources */ = {isa = PBXBuildFile; fileRef = AEAE3C0D1B7F5A4F92A2B104 /* capacitor.config.json */; };
 		2E52514656E385A286F0CA93 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6B16C91EF1774BE6705D6230 /* Foundation.framework */; };
 		2FAD9763203C412B000D30F8 /* config.xml in Resources */ = {isa = PBXBuildFile; fileRef = 2FAD9762203C412B000D30F8 /* config.xml */; };
 		4264FAFBC74A19D02AC5E2AD /* GhostAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18DBE2E9F8A0859706FCC71C /* GhostAudio.swift */; };
+		436F584BB9AEB92F69021A69 /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC3101FED79650016851F /* LaunchScreen.storyboard */; };
+		4F5C9FDFD2A48482A5E65709 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6B16C91EF1774BE6705D6230 /* Foundation.framework */; };
 		50379B232058CBB4000EE86E /* capacitor.config.json in Resources */ = {isa = PBXBuildFile; fileRef = 50379B222058CBB4000EE86E /* capacitor.config.json */; };
 		504EC3081FED79650016851F /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 504EC3071FED79650016851F /* AppDelegate.swift */; };
 		504EC30D1FED79650016851F /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30B1FED79650016851F /* Main.storyboard */; };
 		504EC30F1FED79650016851F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30E1FED79650016851F /* Assets.xcassets */; };
 		504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC3101FED79650016851F /* LaunchScreen.storyboard */; };
 		50B271D11FEDC1A000F3C39B /* public in Resources */ = {isa = PBXBuildFile; fileRef = 50B271D01FEDC1A000F3C39B /* public */; };
+		62B1148CE46912A24D376B01 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30E1FED79650016851F /* Assets.xcassets */; };
 		761D602A9BAB86621A26C4E2 /* AudioAnalysisCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B572E40596FCDA9DC94CA1D /* AudioAnalysisCore.swift */; };
+		786B2D2F5927A230D890DB3F /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 504EC3071FED79650016851F /* AppDelegate.swift */; };
+		955254F8C2FE55ECBA463F01 /* StudioCapturePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000001 /* StudioCapturePlugin.swift */; };
 		A084ECDBA7D38E1E42DFC39D /* Pods_App.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AF277DCFFFF123FFC6DF26C7 /* Pods_App.framework */; };
+		A46974200B608A8283BEF775 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A72222222222222222222222 /* PrivacyInfo.xcprivacy */; };
 		A71111111111111111111111 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A72222222222222222222222 /* PrivacyInfo.xcprivacy */; };
 		A83333333333333333333333 /* ExternalOutput.swift in Sources */ = {isa = PBXBuildFile; fileRef = A84444444444444444444444 /* ExternalOutput.swift */; };
+		A9450C09794E186071B423BA /* StudioLiveCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000005 /* StudioLiveCapture.swift */; };
 		B10000000000000000000000 /* ScanCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000000 /* ScanCore.swift */; };
 		B10000000000000000000001 /* StudioCapturePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000001 /* StudioCapturePlugin.swift */; };
-		0E7A0C1D0000000000000001 /* StudioOutputPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E7A0C1D0000000000000002 /* StudioOutputPlugin.swift */; };
 		B10000000000000000000002 /* ScanViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000002 /* ScanViewController.swift */; };
 		B10000000000000000000003 /* DualCameraViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000003 /* DualCameraViewController.swift */; };
 		B10000000000000000000005 /* StudioLiveCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000005 /* StudioLiveCapture.swift */; };
 		B711597C80ACD80A00D8DF30 /* AudioAnalysisCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B572E40596FCDA9DC94CA1D /* AudioAnalysisCore.swift */; };
+		BF110C34F3FB70CDC4C9FA08 /* GhostAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18DBE2E9F8A0859706FCC71C /* GhostAudio.swift */; };
+		C0937182CEC2F37AEBBE08AD /* ScanViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000002 /* ScanViewController.swift */; };
+		C20CB7C5DBDC66A26C6FC216 /* DualCameraViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000003 /* DualCameraViewController.swift */; };
+		CBBE8767495EB0487BC12065 /* ProAssets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F89F8BBD1B8B04FAB46E3252 /* ProAssets.xcassets */; };
 		D37763CBB3CDAD0F2A1DAC01 /* AudioBroadcast.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 2F1274E6E993A3B6869E65EA /* AudioBroadcast.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		DB4C976402819D2975B09184 /* StudioOutputPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E7A0C1D0000000000000002 /* StudioOutputPlugin.swift */; };
 		DDAE87F20296AFE24AD522D8 /* SampleHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = B18491F82C127E7E4B2C5381 /* SampleHandler.swift */; };
+		FE27C93A5AF34C2B55A8492B /* AudioAnalysisCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B572E40596FCDA9DC94CA1D /* AudioAnalysisCore.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -57,9 +78,11 @@
 
 /* Begin PBXFileReference section */
 		0B572E40596FCDA9DC94CA1D /* AudioAnalysisCore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AudioAnalysisCore.swift; sourceTree = "<group>"; };
+		0E7A0C1D0000000000000002 /* StudioOutputPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioOutputPlugin.swift; sourceTree = "<group>"; };
 		18DBE2E9F8A0859706FCC71C /* GhostAudio.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GhostAudio.swift; sourceTree = "<group>"; };
 		2F1274E6E993A3B6869E65EA /* AudioBroadcast.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = AudioBroadcast.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
+		42424D17BEE47C7AF13B10E4 /* config.xml */ = {isa = PBXFileReference; includeInIndex = 1; path = config.xml; sourceTree = "<group>"; };
 		50379B222058CBB4000EE86E /* capacitor.config.json */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.json; path = capacitor.config.json; sourceTree = "<group>"; };
 		504EC3041FED79650016851F /* App.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = App.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		504EC3071FED79650016851F /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
@@ -69,19 +92,27 @@
 		504EC3131FED79650016851F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		5A1C0E7D2F0B4C3A00A1B2C3 /* App.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
 		50B271D01FEDC1A000F3C39B /* public */ = {isa = PBXFileReference; lastKnownFileType = folder; path = public; sourceTree = "<group>"; };
+		65788862A1B5A203D3CDBC60 /* public */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder; path = public; sourceTree = "<group>"; };
 		6B16C91EF1774BE6705D6230 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
+		6D1483308490DA86A9FDC215 /* Pods-GhostArcadePro.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-GhostArcadePro.release.xcconfig"; path = "Pods/Target Support Files/Pods-GhostArcadePro/Pods-GhostArcadePro.release.xcconfig"; sourceTree = "<group>"; };
+		741B3D97479622DD03C349C2 /* Pods_GhostArcadePro.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_GhostArcadePro.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		81DCE16A72CF10F8B10A735C /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A11E614BC6729997A2D4138C /* GhostArcadePro.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = GhostArcadePro.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A72222222222222222222222 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		A84444444444444444444444 /* ExternalOutput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalOutput.swift; sourceTree = "<group>"; };
+		AEAE3C0D1B7F5A4F92A2B104 /* capacitor.config.json */ = {isa = PBXFileReference; includeInIndex = 1; path = capacitor.config.json; sourceTree = "<group>"; };
 		AF277DCFFFF123FFC6DF26C7 /* Pods_App.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_App.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		AF51FD2D460BCFE21FA515B2 /* Pods-App.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-App.release.xcconfig"; path = "Pods/Target Support Files/Pods-App/Pods-App.release.xcconfig"; sourceTree = "<group>"; };
 		B18491F82C127E7E4B2C5381 /* SampleHandler.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SampleHandler.swift; sourceTree = "<group>"; };
 		B20000000000000000000000 /* ScanCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanCore.swift; sourceTree = "<group>"; };
+		0E7A0C1D0000000000000012 /* ShowPackage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShowPackage.swift; sourceTree = "<group>"; };
 		B20000000000000000000001 /* StudioCapturePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioCapturePlugin.swift; sourceTree = "<group>"; };
-		0E7A0C1D0000000000000002 /* StudioOutputPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioOutputPlugin.swift; sourceTree = "<group>"; };
 		B20000000000000000000002 /* ScanViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanViewController.swift; sourceTree = "<group>"; };
 		B20000000000000000000003 /* DualCameraViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DualCameraViewController.swift; sourceTree = "<group>"; };
 		B20000000000000000000005 /* StudioLiveCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioLiveCapture.swift; sourceTree = "<group>"; };
 		BDCBAE138C105394FE1156AE /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		CD8DABCF5EFEB4D33092F09A /* Pods-GhostArcadePro.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-GhostArcadePro.debug.xcconfig"; path = "Pods/Target Support Files/Pods-GhostArcadePro/Pods-GhostArcadePro.debug.xcconfig"; sourceTree = "<group>"; };
+		F89F8BBD1B8B04FAB46E3252 /* ProAssets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = ProAssets.xcassets; sourceTree = "<group>"; };
 		FC68EB0AF532CFC21C3344DD /* Pods-App.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-App.debug.xcconfig"; path = "Pods/Target Support Files/Pods-App/Pods-App.debug.xcconfig"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -102,9 +133,32 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		5D4496B749093085F4C28C3B /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				4F5C9FDFD2A48482A5E65709 /* Foundation.framework in Frameworks */,
+				271C23DFEBEBE2008B4BF780 /* Pods_GhostArcadePro.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		0E12320012A263194B272C16 /* GhostArcadePro */ = {
+			isa = PBXGroup;
+			children = (
+				81DCE16A72CF10F8B10A735C /* Info.plist */,
+				0E7A0C1D0000000000000012 /* ShowPackage.swift */,
+				F89F8BBD1B8B04FAB46E3252 /* ProAssets.xcassets */,
+				AEAE3C0D1B7F5A4F92A2B104 /* capacitor.config.json */,
+				42424D17BEE47C7AF13B10E4 /* config.xml */,
+				65788862A1B5A203D3CDBC60 /* public */,
+			);
+			name = GhostArcadePro;
+			path = GhostArcadePro;
+			sourceTree = "<group>";
+		};
 		0F612845ACF9F24F0856C695 /* AudioBroadcast */ = {
 			isa = PBXGroup;
 			children = (
@@ -128,6 +182,7 @@
 			children = (
 				AF277DCFFFF123FFC6DF26C7 /* Pods_App.framework */,
 				1B79B915204A8E7008849DE1 /* iOS */,
+				741B3D97479622DD03C349C2 /* Pods_GhostArcadePro.framework */,
 			);
 			name = Frameworks;
 			sourceTree = "<group>";
@@ -140,6 +195,7 @@
 				7F8756D8B27F46E3366F6CEA /* Pods */,
 				27E2DDA53C4D2A4D1A88CE4A /* Frameworks */,
 				0F612845ACF9F24F0856C695 /* AudioBroadcast */,
+				0E12320012A263194B272C16 /* GhostArcadePro */,
 			);
 			sourceTree = "<group>";
 		};
@@ -148,6 +204,7 @@
 			children = (
 				504EC3041FED79650016851F /* App.app */,
 				2F1274E6E993A3B6869E65EA /* AudioBroadcast.appex */,
+				A11E614BC6729997A2D4138C /* GhostArcadePro.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -183,6 +240,8 @@
 			children = (
 				FC68EB0AF532CFC21C3344DD /* Pods-App.debug.xcconfig */,
 				AF51FD2D460BCFE21FA515B2 /* Pods-App.release.xcconfig */,
+				6D1483308490DA86A9FDC215 /* Pods-GhostArcadePro.release.xcconfig */,
+				CD8DABCF5EFEB4D33092F09A /* Pods-GhostArcadePro.debug.xcconfig */,
 			);
 			name = Pods;
 			sourceTree = "<group>";
@@ -190,6 +249,25 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		46B15FB384C0C4632636F6B5 /* GhostArcadePro */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 6C12CC098F1265A6FC142265 /* Build configuration list for PBXNativeTarget "GhostArcadePro" */;
+			buildPhases = (
+				E8879F6771F51CA4A7B5BBBD /* [CP] Check Pods Manifest.lock */,
+				AFB3742E0063C28B2A01FC82 /* Sources */,
+				5D4496B749093085F4C28C3B /* Frameworks */,
+				E418A6923D6682ABD01EE087 /* Resources */,
+				F44F108F47318BD096445EF9 /* [CP] Embed Pods Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = GhostArcadePro;
+			productName = GhostArcadePro;
+			productReference = A11E614BC6729997A2D4138C /* GhostArcadePro.app */;
+			productType = "com.apple.product-type.application";
+		};
 		504EC3031FED79650016851F /* App */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 504EC3161FED79650016851F /* Build configuration list for PBXNativeTarget "App" */;
@@ -259,6 +337,7 @@
 			targets = (
 				504EC3031FED79650016851F /* App */,
 				EE90963933C92FD0424A1ADE /* AudioBroadcast */,
+				46B15FB384C0C4632636F6B5 /* GhostArcadePro */,
 			);
 		};
 /* End PBXProject section */
@@ -275,6 +354,21 @@
 				504EC30D1FED79650016851F /* Main.storyboard in Resources */,
 				A71111111111111111111111 /* PrivacyInfo.xcprivacy in Resources */,
 				2FAD9763203C412B000D30F8 /* config.xml in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E418A6923D6682ABD01EE087 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				436F584BB9AEB92F69021A69 /* LaunchScreen.storyboard in Resources */,
+				62B1148CE46912A24D376B01 /* Assets.xcassets in Resources */,
+				03E8E33B82536D81AEAE6747 /* Main.storyboard in Resources */,
+				A46974200B608A8283BEF775 /* PrivacyInfo.xcprivacy in Resources */,
+				CBBE8767495EB0487BC12065 /* ProAssets.xcassets in Resources */,
+				2AC576721415605F1EF3E69D /* capacitor.config.json in Resources */,
+				1F9D8300915426132E91EBF4 /* config.xml in Resources */,
+				1B827F42E6C5B4237434FD53 /* public in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -321,6 +415,43 @@
 			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-App/Pods-App-frameworks.sh\"\n";
 			showEnvVarsInLog = 0;
 		};
+		E8879F6771F51CA4A7B5BBBD /* [CP] Check Pods Manifest.lock */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"${PODS_PODFILE_DIR_PATH}/Podfile.lock",
+				"${PODS_ROOT}/Manifest.lock",
+			);
+			name = "[CP] Check Pods Manifest.lock";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/Pods-GhostArcadePro-checkManifestLockResult.txt",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "diff \"${PODS_PODFILE_DIR_PATH}/Podfile.lock\" \"${PODS_ROOT}/Manifest.lock\" > /dev/null\nif [ $? != 0 ] ; then\n    # print error to STDERR\n    echo \"error: The sandbox is not in sync with the Podfile.lock. Run 'pod install' or update your CocoaPods installation.\" >&2\n    exit 1\nfi\n# This output is used by Xcode 'outputs' to avoid re-running this script phase.\necho \"SUCCESS\" > \"${SCRIPT_OUTPUT_FILE_0}\"\n";
+			showEnvVarsInLog = 0;
+		};
+		F44F108F47318BD096445EF9 /* [CP] Embed Pods Frameworks */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "[CP] Embed Pods Frameworks";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-GhostArcadePro/Pods-GhostArcadePro-frameworks.sh\"\n";
+			showEnvVarsInLog = 0;
+		};
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -347,6 +478,24 @@
 			files = (
 				DDAE87F20296AFE24AD522D8 /* SampleHandler.swift in Sources */,
 				B711597C80ACD80A00D8DF30 /* AudioAnalysisCore.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AFB3742E0063C28B2A01FC82 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				786B2D2F5927A230D890DB3F /* AppDelegate.swift in Sources */,
+				282B687EF37A9D4E69B48F98 /* ExternalOutput.swift in Sources */,
+				A9450C09794E186071B423BA /* StudioLiveCapture.swift in Sources */,
+				C20CB7C5DBDC66A26C6FC216 /* DualCameraViewController.swift in Sources */,
+				C0937182CEC2F37AEBBE08AD /* ScanViewController.swift in Sources */,
+				955254F8C2FE55ECBA463F01 /* StudioCapturePlugin.swift in Sources */,
+				DB4C976402819D2975B09184 /* StudioOutputPlugin.swift in Sources */,
+				13D95F550720427A1D4B9869 /* ScanCore.swift in Sources */,
+				BF110C34F3FB70CDC4C9FA08 /* GhostAudio.swift in Sources */,
+				FE27C93A5AF34C2B55A8492B /* AudioAnalysisCore.swift in Sources */,
+				0E7A0C1D0000000000000011 /* ShowPackage.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -554,6 +703,31 @@
 			};
 			name = Release;
 		};
+		E8D1AA623BB58C1F28AF8E1C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = CD8DABCF5EFEB4D33092F09A /* Pods-GhostArcadePro.debug.xcconfig */;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIconPro;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = VM2BVNY795;
+				INFOPLIST_FILE = GhostArcadePro/Info.plist;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) GHOST_PRO";
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 1.0;
+				OTHER_SWIFT_FLAGS = "$(inherited) \"-D\" \"COCOAPODS\" \"-DDEBUG\"";
+				PRODUCT_BUNDLE_IDENTIFIER = com.ghostarcade.ipadpro;
+				PRODUCT_MODULE_NAME = App;
+				PRODUCT_NAME = GhostArcadePro;
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 2;
+			};
+			name = Debug;
+		};
 		F020ECB77E39E55F09C2B91E /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -576,6 +750,30 @@
 			};
 			name = Debug;
 		};
+		FF1E94B08AAE3EF69CC4816B /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 6D1483308490DA86A9FDC215 /* Pods-GhostArcadePro.release.xcconfig */;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIconPro;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = VM2BVNY795;
+				INFOPLIST_FILE = GhostArcadePro/Info.plist;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) GHOST_PRO";
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.ghostarcade.ipadpro;
+				PRODUCT_MODULE_NAME = App;
+				PRODUCT_NAME = GhostArcadePro;
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 2;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -593,6 +791,15 @@
 			buildConfigurations = (
 				504EC3171FED79650016851F /* Debug */,
 				504EC3181FED79650016851F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		6C12CC098F1265A6FC142265 /* Build configuration list for PBXNativeTarget "GhostArcadePro" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FF1E94B08AAE3EF69CC4816B /* Release */,
+				E8D1AA623BB58C1F28AF8E1C /* Debug */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

@@ -1,16 +1,20 @@
 import { normalizeCrossfade, type CrossfadeSettings } from './crossfade';
+import { normalizeShowOutput, type ShowOutput } from './outputPass';
 import {standaloneShaderPaths} from './shaderAvailability';
 import {mobileHeavyShaderPaths,mobileRemovedShaderPaths} from './shaderPerformance';
 import {normalizePaint,type PaintConfig} from './paint';
 import type { LookConfig } from './looks/types';
 import { EDGE_LOOKS } from './looks/edgeLookCatalog';
 import { MOBILE_EDGE_STROKES, MOBILE_EDGE_FILLS } from './looks/renderer';
+import { normalizeEdgeStack } from './looks/edgeStack';
 import { MOBILE_SHADERS } from '../standaloneShaderList';
 import { MOBILE_EFFECTS, type MobileEffectInstance } from '../standaloneEffects';
 import { normalizePlacement, type Placement } from './placement';
 import { normalizeSurfaceGeometry, type SurfaceExtras } from './mapping/surfaceExtras';
 import { gridOf, cornerIndices } from './mapping/meshGrid';
 import { normalizeBlend, normalizeSurfaceMix, type BlendMode } from './blendModes';
+import { EDITION } from '../edition';
+import { normalizeParamAudio, type ParamAudio } from './paramAudio';
 export type Point = { x: number; y: number };
 export type EffectChain = (MobileEffectInstance & { id: string })[];
 export type LookParams = Record<string, number | boolean | number[]>;
@@ -20,10 +24,17 @@ export type Clip = {
   effects?: EffectChain;
   id: string;
   name: string;
-  kind: 'shader' | 'video' | 'image' | 'camera' | 'depth';
+  kind: 'shader' | 'video' | 'image' | 'camera' | 'depth' | 'painting';
+  /** A painting from the Paint studio (Ghost Arcade Pro): its id in the paintings store. */
+  paintingId?: string;
   facing?: 'user'|'environment';
   shaderId?: string;
   assetId?: string;
+  /**
+   * Where the media file is, for clips that are not in this device's media store: a desktop show's
+   * video or picture inside its imported package (ghostcapture://show/…). Ghost Arcade Pro only.
+   */
+  src?: string;
   thumbnail?: string;
 };
 export type Layer = {
@@ -40,6 +51,8 @@ export type Layer = {
   speed: number;
   intensity: number;
   params: Record<string, number | boolean | number[]>;
+  /** Parameters that follow the music, by name. Absent when none do. */
+  paramAudio?: Record<string, ParamAudio>;
   effects: (MobileEffectInstance & { id: string })[];
 };
 export type Surface = {
@@ -58,6 +71,11 @@ export type Surface = {
   placement?: Placement;
   /** How much of the surface shows, 0..1. Absent: all of it (every set saved before app 1.2). */
   opacity?: number;
+  /**
+   * Ghost Arcade Pro's show runner: the clip this surface is crossfading away from, drawn under its
+   * own clip at `opacity`. Never saved (the set's normaliser drops it).
+   */
+  fadeFrom?: { clipId: string; opacity: number };
   /** How the surface mixes with the surfaces drawn before it (blendModes.ts). Absent: Normal. */
   blend?: BlendMode;
   enabled: boolean;
@@ -96,7 +114,16 @@ export type Show = {
   master: number;
   quality: 540 | 720 | 1080;
   mapping: boolean;
+  /** The imported desktop show this set was made from (Ghost Arcade Pro). */
+  showId?: string;
+  /** The projector's turn, warp, grade and edge blend from a desktop show (Ghost Arcade Pro). */
+  output?: ShowOutput;
+  /** Effects over the whole output, after the surfaces, from a desktop show (Ghost Arcade Pro). */
+  outputEffects?: EffectChain;
+  /** Lines over the whole stage (Ghost Arcade Pro): a painting drawn in output space, across every surface. */
+  lines?: ShowLines;
 };
+export type ShowLines = { paintingId: string; visible: boolean; opacity: number };
 export const uid = () => crypto.randomUUID();
 export const clamp = (v: number, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, Number.isFinite(v) ? v : lo));
 export const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v));
@@ -112,6 +139,8 @@ export const shaderThumbnail = (id: string) => {
 /** True for a saved shader clip this build cannot run: it left the library, was stripped from the mobile release, or costs too much for a phone GPU. */
 export function clipUnavailable(clip: Clip | undefined): boolean {
   if (!clip || clip.kind !== 'shader') return false;
+  // A show package's own shader (Ghost Arcade Pro): it plays from the package, not the library.
+  if (!clip.shaderId && clip.src) return false;
   const shader = MOBILE_SHADERS.find((s) => s.id === clip.shaderId);
   return !shader || mobileHeavyShaderPaths.has(shader.path) || mobileRemovedShaderPaths.has(shader.path);
 }
@@ -130,7 +159,7 @@ export function cornerPoints(topLeft: Point, topRight: Point, bottomRight: Point
   });
 }
 /** Kinds of clip a surface can play by itself. Live cameras stay on the deck, which owns the capture. */
-export const SURFACE_CLIP_KINDS: readonly Clip['kind'][] = ['shader', 'video', 'image'];
+export const SURFACE_CLIP_KINDS: readonly Clip['kind'][] = ['shader', 'video', 'image', 'painting'];
 /** True when `clip` can be put on a surface of its own in this build. */
 export const surfaceClipAllowed = (clip: Clip | undefined): clip is Clip =>
   !!clip && SURFACE_CLIP_KINDS.includes(clip.kind) && !clipUnavailable(clip);
@@ -165,6 +194,19 @@ export function newSurface(index: number, fullFrame = false): Surface {
 export const starterBlend = (row: number): Layer['blend'] => (row % 4 === 3 ? 'normal' : 'screen');
 /** The set format revision this app writes. */
 export const SET_REV = 2;
+
+/**
+ * Surfaces a set may hold. 16 in the phone app. Ghost Arcade Pro raises it to its device tier's
+ * limit once the device has said what it is (setSurfaceLimit), up to SURFACE_HARD_CAP.
+ */
+export const SURFACE_HARD_CAP = EDITION === 'ipad-pro' ? 128 : 16;
+let surfaceLimit = 16;
+export const maxSurfaces = () => surfaceLimit;
+export function setSurfaceLimit(limit: number) {
+  if (EDITION === 'ipad-pro') surfaceLimit = Math.max(16, Math.min(SURFACE_HARD_CAP, Math.floor(limit) || 16));
+}
+/** A clip's file location as saved: only a show package's file (or a page-local blob in the browser build). */
+const clipSrc = (value: unknown) => (EDITION === 'ipad-pro' && typeof value === 'string' && /^(ghostcapture:\/\/show\/|blob:|data:image\/png;base64,)/.test(value) && value.length < 600 ? value : undefined);
 /** A starting set. With `demoBlocks`, the one a person first opens: three full blocks of shaders ready to play. */
 export function defaultShow(demoBlocks=false): Show {
   const featured=['lumenstrata','lumenveil','murmur','prism','pulse','quantumchamber','sentinels','tendril','tide','chrysalis','crystallon','dispersion','drift','aurora','chladniplate'].map(n=>'featured-'+n);
@@ -266,9 +308,9 @@ function normalizeStored(raw: unknown): Show {
     r={...r,clips:[...r.clips,...base.clips.filter(c=>!r.clips.some(old=>old.id===c.id))],launchGrid:grid};
   }
   const clips = r.clips
-    .filter((c) => c && typeof c.id === 'string' && ['shader', 'image', 'video','camera','depth'].includes(c.kind))
+    .filter((c) => c && typeof c.id === 'string' && (['shader', 'image', 'video','camera','depth'].includes(c.kind) || (EDITION === 'ipad-pro' && c.kind === 'painting' && typeof c.paintingId === 'string')))
     .slice(0, 2048)
-    .map((c) => ({ ...c, params: normalizeLookParams(c.params), effects: normalizeEffects(c.effects), name: String(c.name || 'Untitled clip').slice(0, 100) }));
+    .map((c) => { const out = { ...c, params: normalizeLookParams(c.params), effects: normalizeEffects(c.effects), name: String(c.name || 'Untitled clip').slice(0, 100) }; if (out.src !== undefined && !(out.src = clipSrc(out.src))) delete out.src; return out; });
   const layers = (items: Layer[]) =>
     base.layers.map((b, i) => {
       const l = items?.[i];
@@ -286,6 +328,7 @@ function normalizeStored(raw: unknown): Show {
         blend: normalizeBlend(l.blend),
         params: l.params && typeof l.params === 'object' ? l.params : {},
         effects: normalizeEffects(l.effects),
+        paramAudio: normalizeParamAudio(l.paramAudio),
       } as Layer;
     });
   const next: Show = {
@@ -298,7 +341,7 @@ function normalizeStored(raw: unknown): Show {
     effects: normalizeEffects(r.effects),
     layers: layers(r.layers),
     surfaces: r.surfaces
-      .slice(0, 16)
+      .slice(0, SURFACE_HARD_CAP)
       .map((s, i) => ({
         ...newSurface(i),
         id: String(s.id || uid()),
@@ -348,6 +391,11 @@ function normalizeStored(raw: unknown): Show {
     quality: [540, 720, 1080].includes(r.quality) ? r.quality : 720,
     mapping: !!r.mapping,
     paint: normalizePaint(r.paint),
+    ...(EDITION === 'ipad-pro' && normalizeShowOutput(r.output) ? { output: normalizeShowOutput(r.output) } : {}),
+    ...(EDITION === 'ipad-pro' && normalizeEffects(r.outputEffects).length ? { outputEffects: normalizeEffects(r.outputEffects) } : {}),
+    ...(EDITION === 'ipad-pro' && r.lines && typeof r.lines.paintingId === 'string' && /^[A-Za-z0-9._:-]{1,160}$/.test(r.lines.paintingId)
+      ? { lines: { paintingId: r.lines.paintingId, visible: r.lines.visible !== false, opacity: clamp(typeof r.lines.opacity === 'number' ? r.lines.opacity : 1) } } : {}),
+    ...(EDITION === 'ipad-pro' && typeof r.showId === 'string' && /^[A-Za-z0-9._:-]{1,160}$/.test(r.showId) ? { showId: r.showId } : {}),
     ...(stageId(r.stage) && r.mapping ? { stage: stageId(r.stage) } : {}),
   };
   // Sets made before mapping became opt-in hold one untouched surface inset by 8%. While mapping is
@@ -535,8 +583,11 @@ export class History {
 }
 
 export function normalizeLook(value: LookConfig | undefined): LookConfig | undefined {
- if(!value || !(value.id === 'custom' || EDGE_LOOKS.some(l => l.id === value.id))) return undefined;
- return {id:value.id,palette:String(value.palette||'neon'),enabled:value.enabled!==false,amount:clamp(value.amount ?? 1),speed:clamp(value.speed ?? 1,0,3),width:clamp(value.width ?? 1,.25,4),stroke:MOBILE_EDGE_STROKES.includes(value.stroke||'')?value.stroke:undefined,fill:MOBILE_EDGE_FILLS.includes(value.fill||'')?value.fill:undefined};
+ if(!value || !(value.id === 'custom' || value.id === 'stack' || EDGE_LOOKS.some(l => l.id === value.id))) return undefined;
+ const look:LookConfig={id:value.id,palette:String(value.palette||'neon'),enabled:value.enabled!==false,amount:clamp(value.amount ?? 1),speed:clamp(value.speed ?? 1,0,3),width:clamp(value.width ?? 1,.25,4),stroke:MOBILE_EDGE_STROKES.includes(value.stroke||'')?value.stroke:undefined,fill:MOBILE_EDGE_FILLS.includes(value.fill||'')?value.fill:undefined};
+ // A person's own edge effects (looks/edgeStack.ts); only the iPad pro workspace makes these.
+ if(value.id==='stack')look.stack=normalizeEdgeStack(value.stack);
+ return look;
 }
 /** Screen row assignments follow the corresponding row across both decks. */
 export function mappingRows(source: number, dualDeck: boolean): number[] {

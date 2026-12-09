@@ -4,7 +4,7 @@
  import {shaderThumbnail} from '../../mobile/studio/model';
  import {getAsset} from '../../mobile/studio/assets';
  export let clip:Clip;
- let image=clip.kind==='shader'?shaderThumbnail(clip.shaderId!):clip.thumbnail || '';
+ let image=(clip.kind==='shader'&&clip.shaderId?shaderThumbnail(clip.shaderId):clip.thumbnail) || '';
  onMount(()=>{
   if(image||!clip.assetId)return;
   let dead=false,url='',timer:ReturnType<typeof setTimeout>;

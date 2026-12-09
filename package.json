@@ -25,6 +25,7 @@
     "sign:dev-electron": "node scripts/sign-dev-electron.mjs",
     "build": "vite build",
     "build:native-mobile": "vite build --config vite.config.native-mobile.ts",
+    "build:native-ipad-pro": "VITE_GA_EDITION=ipad-pro vite build --config vite.config.native-mobile.ts",
     "build:desktop": "vite build && electron-builder --win",
     "build:desktop:dir": "vite build && electron-builder --win --dir",
     "build:desktop:mac": "vite build && electron-builder --mac",
@@ -61,6 +62,8 @@
     "desktop:native": "npm run native:build && npm run desktop",
     "native-mobile:sync": "npm run build:native-mobile && cd native-mobile && npm run cap:sync",
     "native-mobile:copy": "npm run build:native-mobile && cd native-mobile && npm run cap:copy",
+    "native-ipad-pro:copy": "npm run build:native-ipad-pro && node native-mobile/scripts/ipad-pro-copy.mjs",
+    "native-ipad-pro:sync": "npm run native-ipad-pro:copy && cd native-mobile/ios/App && LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 pod install",
     "native-mobile:ios:doctor": "cd native-mobile && npm run ios:testflight:doctor",
     "native-mobile:ios:archive": "cd native-mobile && npm run ios:archive",
     "native-mobile:testflight": "cd native-mobile && npm run ios:testflight",
@@ -75,7 +78,8 @@
     "prebuild": "node scripts/generate-isf-thumbnail-manifest.mjs",
     "predev": "node scripts/generate-isf-thumbnail-manifest.mjs",
     "isf:thumbnails": "node scripts/generate-isf-thumbnail-manifest.mjs",
-    "prebuild:native-mobile": "node scripts/mobile-shader-library.mjs"
+    "prebuild:native-mobile": "node scripts/mobile-shader-library.mjs",
+    "prebuild:native-ipad-pro": "node scripts/mobile-shader-library.mjs"
   },
   "dependencies": {
     "@ffmpeg/core": "^0.12.6",
