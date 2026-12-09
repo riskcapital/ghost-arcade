@@ -132,10 +132,10 @@ float wordLength(float w) {
 
 float charAt(vec4 wc, float i) {
     float k = floor(i / 3.0);
-    float packed = k < 0.5 ? wc.x : (k < 1.5 ? wc.y : (k < 2.5 ? wc.z : wc.w));
+    float packedV = k < 0.5 ? wc.x : (k < 1.5 ? wc.y : (k < 2.5 ? wc.z : wc.w));
     float j = i - k * 3.0;
     float div = j < 0.5 ? 1.0 : (j < 1.5 ? 64.0 : 4096.0);
-    return mod(floor(floor(packed + 0.5) / div), 64.0);
+    return mod(floor(floor(packedV + 0.5) / div), 64.0);
 }
 
 const float WM = 0.8;       // M and W are wider

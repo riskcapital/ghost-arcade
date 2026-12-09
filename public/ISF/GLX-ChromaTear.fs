@@ -130,12 +130,12 @@ void main() {
     float nb = floor(mix(5.0, 34.0, h21(vec2(beat, 1.3))) * (0.4 + bands));
     float band = floor(uv.y * nb);
     float rb = h21(vec2(band, beat * 7.0 + quarter));
-    float active = step(1.0 - (0.25 + 0.65 * env), rb);
-    float slip = (h21(vec2(band, beat + 0.37)) - 0.5) * 0.55 * env * active;
+    float isActive = step(1.0 - (0.25 + 0.65 * env), rb);
+    float slip = (h21(vec2(band, beat + 0.37)) - 0.5) * 0.55 * env * isActive;
 
     /* Some torn bands show rows copied from elsewhere in the frame. */
     float copyY = 0.0;
-    if (active > 0.5 && h21(vec2(band, beat * 3.1)) > 0.72) {
+    if (isActive > 0.5 && h21(vec2(band, beat * 3.1)) > 0.72) {
         copyY = (h21(vec2(band, beat * 9.7)) - 0.5) * 0.6;
     }
 
@@ -144,7 +144,7 @@ void main() {
     float jit = (h21(vec2(line, floor(TIME * 30.0))) - 0.5) * 0.006 * (env + clamp(audioHigh, 0.0, 1.0) * 0.3);
     jit += mod(line, 2.0) * 0.002 * env;
 
-    float sep = split * (0.008 + 0.06 * env) * (1.0 + 2.0 * active);
+    float sep = split * (0.008 + 0.06 * env) * (1.0 + 2.0 * isActive);
     vec2 base = vec2(uv.x + slip + jit, uv.y + copyY);
     vec2 p = (base - 0.5) * vec2(aspect, 1.0) * 2.0;
     float t = TIME;
@@ -157,11 +157,11 @@ void main() {
 
     /* A bright seam where a torn band starts. */
     float fy = fract(uv.y * nb);
-    float seam = active * step(fy, 2.0 / RENDERSIZE.y * nb) * step(0.5, h21(vec2(band, beat * 2.3)));
+    float seam = isActive * step(fy, 2.0 / RENDERSIZE.y * nb) * step(0.5, h21(vec2(band, beat * 2.3)));
     col += pal[2] * seam * 0.4 * env;
 
     /* Light scanlines; stronger in torn bands. */
-    col *= 0.92 + 0.08 * sin(gl_FragCoord.y * 3.14159) * (1.0 + active);
+    col *= 0.92 + 0.08 * sin(gl_FragCoord.y * 3.14159) * (1.0 + isActive);
 
     col *= exposure;
     gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);

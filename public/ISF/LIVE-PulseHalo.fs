@@ -67,11 +67,11 @@ void main() {
     col += tintOf(hue + 0.5) * ringShape(r, core * 0.82, 0.006) * 0.5;
 
     // Hairline crosshair — barely-there stage geometry.
-    float cross = max(
+    float crossMask = max(
         exp(-(uv.y * uv.y) / (0.0016 * 0.0016)) * smoothstep(1.1, 0.2, abs(uv.x)),
         exp(-(uv.x * uv.x) / (0.0016 * 0.0016)) * smoothstep(1.1, 0.2, abs(uv.y))
     );
-    col += tint * cross * 0.12 * (1.0 + beat);
+    col += tint * crossMask * 0.12 * (1.0 + beat);
 
     // Micro-grain rides the light only: pure black stays black on LED walls.
     float grain = fract(sin(dot(gl_FragCoord.xy + fract(TIME), vec2(12.9898, 78.233))) * 43758.5453);

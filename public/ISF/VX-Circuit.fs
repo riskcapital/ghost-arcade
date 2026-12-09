@@ -298,8 +298,8 @@ vec4 partsAt(vec2 b, float fp, vec2 lb) {
         vec2 u = p - body.xy;
         if (sort < 0.5) {
             // A chip: a black molded body with a bevel, a dimple at pin one and two lines of laser marking.
-            float half = body.z - 0.006;
-            float dB = max(abs(u.x), abs(u.y)) - half;
+            float halfSize = body.z - 0.006;
+            float dB = max(abs(u.x), abs(u.y)) - halfSize;
             cover = clamp(0.5 - dB / fp, 0.0, 1.0);
             vec2 outw = abs(u.x) > abs(u.y) ? vec2(sign(u.x), 0.0) : vec2(0.0, sign(u.y));
             float bevel = smoothstep(-0.016, -0.006, dB);
@@ -311,7 +311,7 @@ vec4 partsAt(vec2 b, float fp, vec2 lb) {
             float mark = printLine(t1, 5.0, 10.0 + floor(cs * 9.99), cs * 91.0, fp / ds)
                        + printLine(t2, 4.0, -1.0, cs * 37.0 + 5.0, fp / ds);
             shade += 0.075 * mark;
-            float dimple = length(u - vec2(-0.72, 0.72) * half) - 0.09 * half;
+            float dimple = length(u - vec2(-0.72, 0.72) * halfSize) - 0.09 * halfSize;
             shade += 0.03 * lineCov(dimple, 0.004, fp);
             // Print outside the body: brackets at its corners, a dot at pin one, and the part's reference.
             float lshape = max(abs(max(abs(u.x), abs(u.y)) - (body.z + 0.036)) - 0.0035,

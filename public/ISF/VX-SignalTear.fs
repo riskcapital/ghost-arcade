@@ -116,8 +116,8 @@ float figure(vec2 p, float kind, float fs, float t, float w) {
             vec2 f = (g - id) * cell;
             float lit = hash21(id + fs);
             float arm = cell * (lit > 0.7 ? 0.32 : 0.0);
-            float cross = max(lineAA(f.x, w) * step(abs(f.y), arm), lineAA(f.y, w) * step(abs(f.x), arm));
-            v = cross * (lit > 0.7 ? 1.0 : 0.0);
+            float crossMask = max(lineAA(f.x, w) * step(abs(f.y), arm), lineAA(f.y, w) * step(abs(f.x), arm));
+            v = crossMask * (lit > 0.7 ? 1.0 : 0.0);
             // Faint dots mark the empty cells.
             if (lit <= 0.7) v = step(length(f), w * 1.2) * 0.4;
             if (lit > 0.93) v = max(v, step(max(abs(f.x), abs(f.y)), cell * 0.36) * 0.75);

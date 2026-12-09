@@ -621,8 +621,8 @@ void main() {
   // Crosshair center lines
   float cx = smoothstep(0.002, 0.0, abs(uv.x - 0.5));
   float cy = smoothstep(0.002, 0.0, abs(uv.y - 0.5));
-  float cross = max(cx, cy) * 0.4;
-  gl_FragColor = vec4(outlineColor.rgb, max(border, cross));
+  float crossMask = max(cx, cy) * 0.4;
+  gl_FragColor = vec4(outlineColor.rgb, max(border, crossMask));
 }`,
     },
     testpattern: {

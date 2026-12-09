@@ -1904,11 +1904,11 @@ export const nightVisionShader = /* glsl */ `
       if (scope == 2) {
         float cx = abs(vUv.x - 0.5);
         float cy = abs(vUv.y - 0.5);
-        float cross = step(cx, 0.001) + step(cy, 0.001);
+        float crossMask = step(cx, 0.001) + step(cy, 0.001);
         // Tick marks every 0.05.
         float tick = step(mod(vUv.y, 0.05), 0.002) * step(cx, 0.012)
                    + step(mod(vUv.x, 0.05), 0.002) * step(cy, 0.012);
-        nvColor = mix(nvColor, phosphorTint(0.85, phos), min(cross + tick, 1.0));
+        nvColor = mix(nvColor, phosphorTint(0.85, phos), min(crossMask + tick, 1.0));
       }
     }
 

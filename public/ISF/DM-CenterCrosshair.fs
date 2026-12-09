@@ -21,16 +21,16 @@ void main() {
     p.x *= RENDERSIZE.x / RENDERSIZE.y;
     float d = length(p);
 
-    float cross = 0.0;
-    cross += 1.0 - smoothstep(lineWidth, lineWidth * 2.0, abs(uv.x - 0.5));
-    cross += 1.0 - smoothstep(lineWidth, lineWidth * 2.0, abs(uv.y - 0.5));
+    float crossMask = 0.0;
+    crossMask += 1.0 - smoothstep(lineWidth, lineWidth * 2.0, abs(uv.x - 0.5));
+    crossMask += 1.0 - smoothstep(lineWidth, lineWidth * 2.0, abs(uv.y - 0.5));
 
     float ringStep = 0.5 / rings;
     float r = abs(fract(d / ringStep) - 0.5) * 2.0;
     float ring = 1.0 - smoothstep(0.0, lineWidth * 30.0, r);
 
     vec3 color = bg.rgb;
-    color = mix(color, fg.rgb, clamp(cross, 0.0, 1.0));
+    color = mix(color, fg.rgb, clamp(crossMask, 0.0, 1.0));
     color = mix(color, fg.rgb * 0.8, ring * 0.8);
 
     gl_FragColor = vec4(color, 1.0);

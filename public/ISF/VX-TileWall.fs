@@ -99,8 +99,8 @@ void main() {
 
     // The tile's face: a square with a small gap, squeezed in height while it turns.
     float gap = 0.06;
-    vec2 half = vec2(0.5 - gap, (0.5 - gap) * max(open, 0.04));
-    vec2 d = abs(f) - half;
+    vec2 halfSize = vec2(0.5 - gap, (0.5 - gap) * max(open, 0.04));
+    vec2 d = abs(f) - halfSize;
     float edge = max(d.x, d.y);
     float face = smoothstep(px, -px, edge);
 
@@ -121,7 +121,7 @@ void main() {
     // The backing behind the tiles, in shadow, lighter where a turning tile has opened a slot.
     vec3 back = vec3(0.006, 0.006, 0.008);
     // Each tile drops a soft shadow down and to the right onto the backing.
-    float shadow = smoothstep(0.1, 0.0, max(abs(f.x - 0.04) - half.x, abs(f.y + 0.04) - half.y));
+    float shadow = smoothstep(0.1, 0.0, max(abs(f.x - 0.04) - halfSize.x, abs(f.y + 0.04) - halfSize.y));
     back *= 1.0 - 0.5 * shadow;
     vec3 col = mix(back, c, face);
 

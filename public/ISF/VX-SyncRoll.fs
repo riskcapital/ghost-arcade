@@ -105,8 +105,8 @@ float testImage(float x, float v, float aspect, vec2 px, float lw) {
         float grid = max(lineCov(dg.x, lw, 1.0), lineCov(dg.y, lw, 1.0));
         lum = 0.32 * grid;
         vec2 dc = abs(vec2(x - 0.5, v - 0.5)) / px;
-        float cross = max(lineCov(dc.x, lw * 1.6, 1.0), lineCov(dc.y, lw * 1.6, 1.0)) * step(abs(q.x), 0.12) * step(abs(q.y), 0.12);
-        lum = max(lum, 0.75 * cross);
+        float crossMask = max(lineCov(dc.x, lw * 1.6, 1.0), lineCov(dc.y, lw * 1.6, 1.0)) * step(abs(q.x), 0.12) * step(abs(q.y), 0.12);
+        lum = max(lum, 0.75 * crossMask);
         float rad = 0.4 + 0.012 * sin(ph * 0.21);
         float dr = abs(length(q) - rad) / px.y;
         lum = max(lum, 0.85 * lineCov(dr, lw * 1.4, 1.0));
