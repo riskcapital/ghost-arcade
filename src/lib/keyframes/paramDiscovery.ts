@@ -5,6 +5,7 @@ import { EDGE_STROKE_SHAPE_PARAMS, EDGE_TRIM_PARAMS, edgeTypeDef } from '../draw
 import type { Layer } from '../types';
 import { effectParamLabels } from '../effects/effectUX';
 import { getShaderDef } from '../renderer/gpuShaderCatalog';
+import { gpuLineValue } from './gpuParamValues';
 import { SPLAT_AUTOMATABLE_PARAMS } from '../splat/splatParamSchema';
 import { readTextParam, TEXT_AUTOMATABLE_PARAMS } from '../text/textParamSchema';
 import { SVG_AUTOMATABLE_PARAMS } from '../svg/svgParamSchema';
@@ -285,6 +286,8 @@ export function discoverKeyframeableParams(layer: Layer): KeyframeableParam[] {
             step: p.step,
             defaultValue: typeof cur === 'number' ? cur : p.default,
             group: p.group ? `${shaderName} · ${p.group}` : shaderName,
+            // Rebuilds the simulation: in steps, not every frame.
+            ...(p.resets ? { kind: 'stepped' as const } : {}),
           });
         } else if (p.kind === 'angle') {
           const cur = layer.gpuLayerContent.params[p.key] ?? p.default;
@@ -307,10 +310,34 @@ export function discoverKeyframeableParams(layer: Layer): KeyframeableParam[] {
             defaultValue: typeof cur === 'boolean' ? cur : p.default,
             group: p.group ? `${shaderName} · ${p.group}` : shaderName,
           });
+        } else if (p.kind === 'select') {
+          // The option's index, in steps (gpuParamValues.ts).
+          params.push({
+            key: `gpu:${p.key}`,
+            label: p.label,
+            type: 'number',
+            min: 0,
+            max: Math.max(0, p.options.length - 1),
+            step: 1,
+            defaultValue: Number(gpuLineValue(p, layer.gpuLayerContent.params[p.key]) ?? 0),
+            group: p.group ? `${shaderName} · ${p.group}` : shaderName,
+            kind: 'stepped',
+          });
+        } else if (p.kind === 'color') {
+          params.push({
+            key: `gpu:${p.key}`,
+            label: p.label,
+            type: 'number',
+            min: 0,
+            max: 0xffffff,
+            step: 1,
+            defaultValue: Number(gpuLineValue(p, layer.gpuLayerContent.params[p.key]) ?? 0),
+            group: p.group ? `${shaderName} · ${p.group}` : shaderName,
+            kind: 'colour',
+          });
         }
-        // 'select', 'color', and 'media-source' are not keyframable
-        // (string / array / object values aren't smoothly interpolatable
-        // and their identity changes are typically discrete events).
+        // 'data-field' (a choice among the feeds of the moment) and
+        // 'media-source' stay off the Timeline.
       }
     }
   }

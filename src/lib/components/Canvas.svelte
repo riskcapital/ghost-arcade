@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { gpuControl, gpuStoredValue } from '../keyframes/gpuParamValues';
   import { localServerFetch } from '../remote/remotePairing';
   import { onMount, onDestroy } from 'svelte';
   import { get } from 'svelte/store';
@@ -3535,7 +3536,8 @@
               const paramKey = key.slice('gpu:'.length);
               const params = layer.gpuLayerContent.params || (layer.gpuLayerContent.params = {});
               kfStash.push({ layer, key, orig: params[paramKey], target: params, prop: paramKey });
-              params[paramKey] = value;
+              // Selects and colours arrive as an index / 0xRRGGBB.
+              params[paramKey] = gpuStoredValue(gpuControl(layer.gpuLayerContent.shaderId, paramKey), value);
             }
           }
         }

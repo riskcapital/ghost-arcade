@@ -31,6 +31,7 @@
  *   lines:<field>              a Lines layer's animation (see LINES_FIELDS)
  */
 import { BLEND_MODE_ORDER, type BlendMode, type Layer } from '../types';
+import { gpuControl, gpuLineValue, gpuStoredValue } from './gpuParamValues';
 
 export type ParamKind = 'continuous' | 'stepped' | 'bool' | 'colour';
 
@@ -154,8 +155,10 @@ export function readLayerExtra(layer: Layer, key: string): number | boolean | un
     return typeof value === 'number' || typeof value === 'boolean' ? value : undefined;
   }
   if (key.startsWith('gpu:')) {
-    const value = l.gpuLayerContent?.params?.[key.slice(4)];
-    return typeof value === 'number' || typeof value === 'boolean' ? value : undefined;
+    const content = l.gpuLayerContent;
+    if (!content) return undefined;
+    const name = key.slice(4);
+    return gpuLineValue(gpuControl(content.shaderId, name), content.params?.[name]);
   }
   if (key.startsWith('lines:')) {
     const field = key.slice(6) as LinesField;
@@ -259,7 +262,8 @@ export function applyLayerExtra(next: any, key: string, value: number | boolean,
     once('gpu', () => {
       next.gpuLayerContent = { ...next.gpuLayerContent, params: { ...(next.gpuLayerContent.params ?? {}) } };
     });
-    next.gpuLayerContent.params[key.slice(4)] = value;
+    const name = key.slice(4);
+    next.gpuLayerContent.params[name] = gpuStoredValue(gpuControl(next.gpuLayerContent.shaderId, name), value);
     return true;
   }
   if (key.startsWith('lines:')) {

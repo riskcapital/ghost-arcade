@@ -8,6 +8,7 @@
    * Adding a new shader requires no panel changes — the schema-
    * driven UI picks it up automatically.
    */
+  import { gpuLineValue } from '../keyframes/gpuParamValues';
   import { onMount, onDestroy } from 'svelte';
   import { project, selectedLayer, layers, scheduleHistorySnapshot, recordDiscreteAction } from '../stores/layers';
   import { NATIVE_ENGINE_ONLY, settings } from '../stores/settings';
@@ -400,9 +401,11 @@
     // have, every drag becomes a keyframe at the current playhead.
     // Track key uses the `gpu:` prefix so Canvas's keyframe
     // override loop knows to write back into gpuLayerContent.params.
-    if (typeof value === 'number' || typeof value === 'boolean') {
+    // Selects and colours record as their line values (an index, 0xRRGGBB).
+    const lineValue = gpuLineValue(shaderDef?.paramSchema.find((p) => p.key === key), value);
+    if (lineValue !== undefined) {
       const label = `gpu:${key}`;
-      keyframeTimeline.autoRecord(layerId, label, value, label, typeof value === 'boolean' ? 'boolean' : 'number');
+      keyframeTimeline.autoRecord(layerId, label, lineValue, label, typeof lineValue === 'boolean' ? 'boolean' : 'number');
     }
   }
 </script>
