@@ -91,6 +91,8 @@ pub(crate) enum Producer {
     /// A data sculpture (`data_sculpture.rs`): `rows` are DataHub history
     /// rows (one series each, < 0 = demo).
     Sculpture { count: u32, rows: Vec<i32>, params: super::data_sculpture::SculptParams },
+    /// A data room (`data_room.rs`): bars from DataHub history rows.
+    Room { rows: Vec<i32>, params: super::data_room::RoomParams, body: Material, glow: f32 },
     /// Known producer kinds that have no Forge geometry yet.
     Pending { kind: String, source_id: String },
 }
@@ -166,6 +168,45 @@ impl Producer {
                 flow: f(v, "flow", 0.0, 10.0, 0.08),
             },
             "matter" => Producer::Matter(MatterDesc::parse(v)),
+            "room" => {
+                let d = super::data_room::RoomParams::default();
+                let rows: Vec<i32> = v
+                    .get("rows")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().take(super::data_sculpture::MAX_SERIES).map(|x| x.as_f64().unwrap_or(-1.0) as i32).collect())
+                    .unwrap_or_default();
+                let pal = v.get("palette").and_then(Value::as_array);
+                let palette = std::array::from_fn(|i| {
+                    pal.and_then(|a| a.get(i)).and_then(Value::as_array).map_or(d.palette[i], |c| {
+                        std::array::from_fn(|k| c.get(k).and_then(Value::as_f64).unwrap_or(d.palette[i][k] as f64).clamp(0.0, 1.0) as f32)
+                    })
+                });
+                let span = v.get("span").and_then(Value::as_array);
+                Producer::Room {
+                    rows: if rows.is_empty() { vec![-1, -1, -1] } else { rows },
+                    params: super::data_room::RoomParams {
+                        layout: f(v, "layout", 0.0, 3.0, 0.0) as u32,
+                        columns: f(v, "columns", 2.0, super::data_room::MAX_COLUMNS as f32, d.columns as f32) as u32,
+                        rows: f(v, "rowCount", 1.0, super::data_room::MAX_ROWS as f32, d.rows as f32) as u32,
+                        span: [
+                            span.and_then(|a| a.first()).and_then(Value::as_f64).map_or(d.span[0], |x| (x as f32).clamp(0.5, 100.0)),
+                            span.and_then(|a| a.get(1)).and_then(Value::as_f64).map_or(d.span[1], |x| (x as f32).clamp(0.5, 100.0)),
+                        ],
+                        center: v3(v, "center", d.center),
+                        fill: f(v, "fill", 0.05, 1.0, d.fill),
+                        min_height: f(v, "minHeight", 0.0, 10.0, d.min_height),
+                        max_height: f(v, "maxHeight", 0.0, 30.0, d.max_height),
+                        echo: f(v, "echo", 0.0, 64.0, d.echo),
+                        cap: f(v, "cap", 0.0, 1.0, d.cap),
+                        ease: f(v, "ease", 0.01, 1.0, d.ease),
+                        palette,
+                        shift: f(v, "shift", 0.0, 1.0, 0.0),
+                        glow_above: f(v, "glowAbove", 0.0, 1.0, 1.0),
+                    },
+                    body: material(v, Material { albedo: [0.02, 0.02, 0.025], roughness: 0.25, metallic: 0.6, emissive: [0.0; 3], clearcoat: 0.5 }),
+                    glow: f(v, "glow", 0.0, 400.0, 30.0),
+                }
+            }
             "sculpture" => {
                 let d = super::data_sculpture::SculptParams::default();
                 let rows: Vec<i32> = v
@@ -499,6 +540,7 @@ pub(crate) struct ForgeLayer {
     sculpture_series: Vec<f32>,
     sculpture_live: Vec<bool>,
     sculpture_raw: [f32; 8],
+    room: Option<super::data_room::DataRoom>,
     matter: Option<MatterLayer>,
     splat_clouds: HashMap<String, SplatCloud>,
     splat_loads: HashMap<String, Arc<SplatLoad>>,
@@ -560,6 +602,7 @@ impl ForgeLayer {
             sculpture_series: Vec::new(),
             sculpture_live: Vec::new(),
             sculpture_raw: [0.0; 8],
+            room: None,
             matter: None,
             environment: None,
             splat_clouds: HashMap::new(),
@@ -766,6 +809,14 @@ impl ForgeLayer {
             }
             None => self.sculpture = None,
         }
+        match desc.producers.iter().find_map(|p| if let Producer::Room { rows, params, .. } = p { Some((rows, params)) } else { None }) {
+            Some((rows, params)) => {
+                let series = self.sculpture_frame_series(rows.len(), time);
+                let room = self.room.get_or_insert_with(|| super::data_room::DataRoom::new(device));
+                room.update(queue, params, &series, rows.len().max(1), super::data_sculpture::SERIES_LEN);
+            }
+            None => self.room = None,
+        }
         for producer in &desc.producers {
             if let Producer::Depth { id, .. } = producer
                 && let Some(silhouette) = self.depths.get(id)
@@ -809,6 +860,21 @@ impl ForgeLayer {
                 .unwrap_or(model);
             models.push(model);
             meshes.push(MeshDraw { mesh, model, prev_model, material, casts_shadow });
+        }
+        // The data room's bars: dark bodies, glowing caps.
+        if let (Some(room), Some((body, glow))) = (
+            self.room.as_ref(),
+            desc.producers.iter().find_map(|p| if let Producer::Room { body, glow, .. } = p { Some((*body, *glow)) } else { None }),
+        ) {
+            let id = super::camera::IDENTITY;
+            meshes.push(MeshDraw { mesh: &room.bodies, model: id, prev_model: id, material: Material { emissive: [glow; 3], ..body }, casts_shadow: true });
+            meshes.push(MeshDraw {
+                mesh: &room.caps,
+                model: id,
+                prev_model: id,
+                material: Material { albedo: [0.0; 3], roughness: 0.4, metallic: 0.0, emissive: [glow; 3], clearcoat: 0.0 },
+                casts_shadow: false,
+            });
         }
         // Splat files read on a worker; registered clouds draw.
         for producer in &desc.producers {
@@ -996,7 +1062,10 @@ impl crate::App {
             }
         }
         // Data sculptures read their DataHub history rows from the core's copy.
-        if let Some(rows) = desc.producers.iter().find_map(|p| if let Producer::Sculpture { rows, .. } = p { Some(rows) } else { None }) {
+        if let Some(rows) = desc.producers.iter().find_map(|p| match p {
+            Producer::Sculpture { rows, .. } | Producer::Room { rows, .. } => Some(rows),
+            _ => None,
+        }) {
             layer.set_sculpture_series(&renderer.data_textures, rows);
         }
         layer.render(&renderer.device, &renderer.queue, &mut encoder, &desc, time, &view);

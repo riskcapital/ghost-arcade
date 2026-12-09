@@ -20,7 +20,7 @@ describe('Data Sculpture params', () => {
     const rows = { 'data:weather.windSpeed': 8, 'data:weather.temperature': 13 } as Record<string, number>;
     const p = producer({ field1: 'data:weather.windSpeed', field2: '', field3: 'data:weather.temperature', field4: 'off' }, (s) => rows[s] ?? -1);
     expect(p.rows).toEqual([8, -1, 13]);
-    expect(sculptureFieldKeys({ field1: 'off' })).toEqual(['', '', '', '']);
+    expect(sculptureFieldKeys({ field1: 'off' })).toEqual(['', '', '']);
   });
 
   it('maps styles, peaks and the custom palette (0-255 panel colours)', () => {

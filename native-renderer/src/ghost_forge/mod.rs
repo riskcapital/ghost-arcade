@@ -28,6 +28,7 @@ pub(crate) mod optics;
 pub(crate) mod pathtrace;
 pub(crate) mod swarm;
 pub(crate) mod data_sculpture;
+pub(crate) mod data_room;
 pub(crate) mod radiance_cascades;
 /// The ids the `forge` graph instrument lists in the native graph manifest:
 /// its G-buffer/fog/optics passes, the matter (SDF + MPM) passes and the 4D splat passes, built in here.
@@ -41,6 +42,8 @@ pub(crate) mod volumetrics;
 mod stills;
 #[cfg(test)]
 mod sculpture_stills;
+#[cfg(test)]
+mod room_stills;
 #[cfg(test)]
 mod bench;
 #[cfg(test)]

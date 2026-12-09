@@ -14,6 +14,7 @@ import type { GpuShaderDef, GpuShaderQualityApplyResult, GpuShaderQualityContext
 import { deriveDefaults } from './gpuShaderTypes';
 import { forgeMatterParamSchema } from '$lib/forge/forgeMatter';
 import { forgeSculptureParamSchema } from '$lib/forge/forgeSculpture';
+import { forgeRoomParamSchema } from '$lib/forge/forgeRoom';
 import { GHOST_GPU_QUALITY_PROFILES, type GhostGpuQualityTier } from './gpuCaps';
 import { WebGPUPlanet, planetParamSchema, planetParamDefaults, prewarmWebGPUPlanet } from './shaders/webgpuPlanet';
 import { WebGPUPixelParticlesShader, pixelParticlesParamSchema, pixelParticlesParamDefaults } from './shaders/webgpuPixelParticlesShader';
@@ -780,6 +781,20 @@ const FORGE_SCULPTURE_DEF: GpuShaderDef = {
   create: () => { throw new Error('Data Sculpture is drawn by the native render core'); },
 };
 
+// Data Room — live DataHub fields as a lit room of bars in the Ghost Forge
+// (forgeRoom.ts). Native only.
+const FORGE_ROOM_DEF: GpuShaderDef = {
+  id: 'forge-room',
+  label: 'Data Room',
+  description: 'Live data as architecture: a room of glowing bars that rise and fall with your feeds, on a reflective floor with beams through haze. City, Arena, Tunnel or Wall.',
+  category: 'Generative',
+  paramSchema: forgeRoomParamSchema,
+  defaultParams: deriveDefaults(forgeRoomParamSchema),
+  needsSource: false,
+  nativeOnly: true,
+  create: () => { throw new Error('Data Room is drawn by the native render core'); },
+};
+
 // Warp Loom — original horizontal conduit/web instrument from the web
 // release line (v1.9.9x). Runs on the in-browser WebGPU runner. Not yet
 // ported to the native core's WGSL graph pipeline, so it is intentionally
@@ -816,6 +831,7 @@ export const GPU_SHADER_CATALOG: GpuShaderDef[] = [
   DEPTH_FX_DEF,
   FORGE_MATTER_DEF,
   FORGE_SCULPTURE_DEF,
+  FORGE_ROOM_DEF,
 ];
 
 // Native v2 picker surface.
@@ -824,6 +840,7 @@ export const NATIVE_READY_GPU_SHADER_IDS = new Set<string>([
   'depth-fx',
   'forge-matter',
   'forge-sculpture',
+  'forge-room',
   'particle-field',
   'gravity-wells',
   'pixel-particles',

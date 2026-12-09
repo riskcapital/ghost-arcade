@@ -133,8 +133,9 @@ const rgb = (v: unknown, d: Rgb): Rgb =>
 
 /** A field param: '' = demo, 'off' = no strand, else a DataHub signal name. */
 export function sculptureFieldKeys(params: Record<string, unknown>): string[] {
+  // An unset fourth strand is off, like its panel default.
   return ['field1', 'field2', 'field3', 'field4']
-    .map((k) => (typeof params[k] === 'string' ? (params[k] as string) : ''))
+    .map((k) => (typeof params[k] === 'string' ? (params[k] as string) : k === 'field4' ? 'off' : ''))
     .filter((v, i) => v !== 'off' || i === 0)
     .map((v) => (v === 'off' ? '' : v));
 }

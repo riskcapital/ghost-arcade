@@ -26,6 +26,7 @@ import { videosynthIdPrefix } from '$lib/videosynth/ids';
 import { hashString } from './shared';
 import { forgeMatterParams } from '$lib/forge/forgeMatter';
 import { forgeSculptureParams } from '$lib/forge/forgeSculpture';
+import { forgeRoomParams } from '$lib/forge/forgeRoom';
 import { dataHubLayout } from '$lib/datahub/store';
 import { get } from 'svelte/store';
 import { splatForgeParams } from '$lib/splat/splatForge';
@@ -811,9 +812,13 @@ export function nativeGraphParamsForLayer(
   // A Glass & Liquid GPU layer: its Forge scene description (forgeMatter.ts).
   if (kind === 'forge' && layer.type === 'gpu') {
     // A Data Sculpture GPU layer: fields resolve to their DataHub history rows.
-    if (String(layer.gpuLayerContent?.shaderId || '').toLowerCase() === 'forge-sculpture') {
+    const forgeShader = String(layer.gpuLayerContent?.shaderId || '').toLowerCase();
+    if (forgeShader === 'forge-sculpture' || forgeShader === 'forge-room') {
       const signals = get(dataHubLayout).signals;
-      return forgeSculptureParams(layer.gpuLayerContent?.params, (name) => signals.find((s) => s.name === name)?.index ?? -1);
+      const rowOf = (name: string) => signals.find((s) => s.name === name)?.index ?? -1;
+      return forgeShader === 'forge-room'
+        ? forgeRoomParams(layer.gpuLayerContent?.params, rowOf)
+        : forgeSculptureParams(layer.gpuLayerContent?.params, rowOf);
     }
     return forgeMatterParams(layer.gpuLayerContent?.params);
   }

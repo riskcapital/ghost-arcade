@@ -125,6 +125,8 @@ const VERTEX_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayou
     attributes: &[
         wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 0, shader_location: 0 },
         wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 16, shader_location: 1 },
+        // Packed RGBA8 tint on the emissive (0 = none): data room caps.
+        wgpu::VertexAttribute { format: wgpu::VertexFormat::Uint32, offset: 28, shader_location: 2 },
     ],
 };
 
@@ -145,6 +147,24 @@ impl GpuMesh {
             }),
             indices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("Forge Mesh Indices"),
+                contents: bytemuck::cast_slice(indices),
+                usage: wgpu::BufferUsages::INDEX,
+            }),
+            index_count: indices.len() as u32,
+        }
+    }
+
+    /// A mesh whose vertices are rewritten each frame (`queue.write_buffer`).
+    pub(crate) fn new_writable(device: &wgpu::Device, vertices: &[Vertex], indices: &[u32]) -> Self {
+        use wgpu::util::DeviceExt;
+        Self {
+            vertices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Forge Writable Mesh Vertices"),
+                contents: bytemuck::cast_slice(vertices),
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            }),
+            indices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Forge Writable Mesh Indices"),
                 contents: bytemuck::cast_slice(indices),
                 usage: wgpu::BufferUsages::INDEX,
             }),
@@ -245,11 +265,13 @@ struct VsOut {
     @location(1) normal: vec3f,
     @location(2) cur: vec4f,
     @location(3) prev: vec4f,
+    @location(4) tint: vec3f,
 };
 
 @vertex
-fn vs_mesh(@location(0) position: vec3f, @location(1) normal: vec3f) -> VsOut {
+fn vs_mesh(@location(0) position: vec3f, @location(1) normal: vec3f, @location(2) tint: u32) -> VsOut {
     var out: VsOut;
+    out.tint = select(unpack4x8unorm(tint).rgb, vec3f(1.0), tint == 0u);
     let world = draw.model * vec4f(position, 1.0);
     out.world = world.xyz;
     out.normal = normalize((draw.model * vec4f(normal, 0.0)).xyz);
@@ -326,7 +348,7 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
         reflection = reflection * (1.0 - cc * fc) + env_specular(r, 0.03) * cc * fc;
     }
     color += reflection * occlusion;
-    color += draw.emissive_metal.rgb;
+    color += draw.emissive_metal.rgb * in.tint;
 
     var out: GOut;
     out.color = vec4f(color, 1.0);
