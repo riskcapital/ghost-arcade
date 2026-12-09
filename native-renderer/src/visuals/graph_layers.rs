@@ -667,6 +667,13 @@ impl App {
                 // Forge runs its own wgpu passes straight into the slot.
                 NativeGraphLayerKind::Forge => {
                     self.render_forge_layer(&graph_layer);
+                    // Its effect chain still runs after it, reading the
+                    // frame the Forge just drew.
+                    if let Some(effect_template) = graph_layer.effect_job_template.as_ref() {
+                        let effect_job = self.native_graph_effect_frame_job(effect_template);
+                        self.register_compute_graph_source_frame_targets(&effect_job.render_plans);
+                        jobs.push(effect_job);
+                    }
                     continue;
                 }
                 NativeGraphLayerKind::Unsupported(_) => continue,

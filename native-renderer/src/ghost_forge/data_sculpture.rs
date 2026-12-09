@@ -45,6 +45,9 @@ struct Sculpt {
     label: vec4f,    // on, height (m), decimals, _
     raw0: vec4f,     // newest raw value of each series
     raw1: vec4f,
+    flock: vec4f,    // path speed, path radius (m), predator radius (m), predator strength
+    marks: vec4f,    // vectors every n (0 off), vector length (s), boxes every n (0 off), box size (m)
+    diag: vec4f,     // diagram colour rgb, crosshair on
     pal0: vec4f,
     pal1: vec4f,
     pal2: vec4f,
@@ -145,6 +148,13 @@ fn home(attr: vec4f, seed: f32) -> vec3f {
         let nrm = vec3f(cos(a), 0.0, sin(a));
         return c + (nrm * cos(b) + vec3f(0.0, 1.0, 0.0) * sin(b)) * tube;
     }
+    if (kind == 5) {
+        // Flock: a flattened, folding cloud (the murmuration's body); its
+        // centre is moved by the simulation along a wandering path.
+        let dir = normalize(vec3f(cos(v * TAU) * sin(u * 3.14159), cos(u * 3.14159) * 0.35, sin(v * TAU) * sin(u * 3.14159)));
+        let rr = scale * pow(fract(seed * 37.3), 0.5) * (0.5 + 0.7 * value_at(lane, 1.0));
+        return dir * rr;
+    }
     // Cloud: a ball whose radius breathes with the newest values.
     let dir = normalize(vec3f(cos(v * TAU) * sin(u * 3.14159), cos(u * 3.14159), sin(v * TAU) * sin(u * 3.14159)));
     let rr = scale * pow(fract(seed * 37.3), 0.33) * (0.6 + 0.6 * value_at(lane, 1.0));
@@ -158,6 +168,18 @@ fn palette(x: f32) -> vec3f {
     return mix(sc.pal2.rgb, sc.pal3.rgb, t - 2.0);
 }
 
+// The flock's centre: a slow wandering loop through the space.
+fn flock_center(t: f32) -> vec3f {
+    let k = t * sc.flock.x;
+    let r = sc.flock.y;
+    return sc.center.xyz + vec3f(sin(k * 0.71) * r + sin(k * 1.37 + 1.3) * r * 0.35, sin(k * 0.53 + 0.4) * r * 0.35, cos(k * 0.61) * r * 0.6);
+}
+
+// The predator: chases where the flock was a moment ago, then overshoots.
+fn predator(t: f32) -> vec3f {
+    return flock_center(t - 1.1) + vec3f(sin(t * 1.9) * 0.4, cos(t * 1.3) * 0.25, sin(t * 1.1 + 2.0) * 0.4);
+}
+
 @compute @workgroup_size(256)
 fn simulate(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) groups: vec3u) {
     let i = id.x + id.y * groups.x * 256u;
@@ -168,7 +190,26 @@ fn simulate(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) g
     let seed = b.vel.w;
     let h = home(b.attr, seed);
     let ang = sc.hold.z * t;
-    let goal = sc.center.xyz + vec3f(h.x * cos(ang) - h.z * sin(ang), h.y, h.x * sin(ang) + h.z * cos(ang));
+    let flocking = i32(sc.form.x + 0.5) == 5;
+    let fc = flock_center(t);
+    var base = sc.center.xyz;
+    var hh = vec3f(h.x * cos(ang) - h.z * sin(ang), h.y, h.x * sin(ang) + h.z * cos(ang));
+    if (flocking) {
+        base = fc;
+        // A sheet stretched along the heading, twisting as it turns.
+        let heading = flock_center(t + 0.3) - fc;
+        let fwd = normalize(heading + vec3f(1e-4, 0.0, 0.0));
+        let side = normalize(cross(vec3f(0.0, 1.0, 0.0), fwd) + vec3f(0.0, 0.0, 1e-4));
+        let upv = cross(fwd, side);
+        let tw = sin(t * 0.37) * 1.2 + sin(t * 0.13) * 0.8;
+        let sd = side * cos(tw) + upv * sin(tw);
+        let ud = cross(fwd, sd);
+        let local = vec3f(h.x * 1.7, h.y * 0.45, h.z * 0.6);
+        // The sheet bends: its far ends lag behind the turn.
+        let bend = local.x * local.x * 0.18;
+        hh = fwd * local.x + sd * local.z + ud * (local.y + bend * sin(t * 0.5 + local.x));
+    }
+    let goal = base + hh;
     var p = b.pos.xyz;
     var v = b.vel.xyz;
     let flow = sc.motion.z * (0.5 + 1.5 * sc.drive.x);
@@ -189,12 +230,29 @@ fn simulate(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) g
     let rel = p - sc.center.xyz;
     let r = max(length(rel), 1e-3);
     acc += (rel / r) * sc.events.x * 9.0 + cross(vec3f(0.0, 1.0, 0.0), rel / r) * sc.events.y * 4.0;
+    if (flocking && sc.flock.w > 0.0) {
+        // The predator tears a hole: birds near it scatter, hard.
+        let away = p - predator(t);
+        let dd = length(away);
+        let rr = max(sc.flock.z, 0.05);
+        if (dd < rr * 2.5) {
+            acc += normalize(away + vec3f(1e-4)) * sc.flock.w * 30.0 * exp(-dd * dd / (rr * rr));
+        }
+    }
     v += acc * dt;
     p += v * dt;
     if (dt <= 0.0) { p = goal; v = vec3f(0.0); }
     b.pos = vec4f(p, b.pos.w);
     b.vel = vec4f(v, seed);
     bodies[i] = b;
+
+    // The predator's crosshair, from the first thread.
+    if (i == 0u && i32(sc.form.x + 0.5) == 5 && sc.diag.w > 0.5 && sc.flock.w > 0.0) {
+        let cslot = atomicAdd(&args.instance_count, 1u);
+        if (cslot < arrayLength(&visible)) {
+            visible[cslot] = Mark(vec4f(predator(t), max(sc.flock.z, 0.05) * 0.8), vec4f(sc.diag.rgb * sc.look.y * 80.0, -1.0), vec4f(0.0, 0.0, 0.0, 6.0));
+        }
+    }
 
     // Labels: each strand's newest raw value at its tip.
     let lanes = u32(max(sc.form.w, 1.0));
@@ -242,6 +300,27 @@ fn simulate(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) g
     }
     let slot = atomicAdd(&args.instance_count, 1u);
     visible[slot] = Mark(vec4f(p, size), vec4f(color * lifef, -1.0), vec4f(v, style));
+
+    // Diagram marks: the machine reading the flock.
+    let diag = sc.diag.rgb * sc.look.y * 60.0;
+    let vn = u32(sc.marks.x);
+    if (vn > 0u && i % vn == 7u) {
+        let vslot = atomicAdd(&args.instance_count, 1u);
+        if (vslot < arrayLength(&visible)) {
+            visible[vslot] = Mark(vec4f(p, sc.look.x * 0.35), vec4f(diag * 0.5 * lifef, -1.0), vec4f(v * sc.marks.y, 3.0));
+        }
+    }
+    let bn = u32(sc.marks.z);
+    if (bn > 0u && i % bn == 11u) {
+        let bslot = atomicAdd(&args.instance_count, 2u);
+        if (bslot + 1u < arrayLength(&visible)) {
+            visible[bslot] = Mark(vec4f(p, sc.marks.w), vec4f(diag * lifef, -1.0), vec4f(0.0, 0.0, 0.0, 5.0));
+            let right = vec3f(frame.view[0][0], frame.view[1][0], frame.view[2][0]);
+            let up = vec3f(frame.view[0][1], frame.view[1][1], frame.view[2][1]);
+            let id = f32((i / bn) % 1000u);
+            visible[bslot + 1u] = Mark(vec4f(p + right * sc.marks.w * 1.9 + up * sc.marks.w * 0.75, sc.marks.w * 0.45), vec4f(diag * lifef, -1.0), vec4f(id, 0.0, 0.0, 4.0));
+        }
+    }
 
     // Filaments: every n-th particle threads to its neighbour on the strand.
     let n = u32(sc.fil.x);
@@ -307,6 +386,13 @@ pub(crate) struct SculptParams {
     pub(crate) labels: bool,
     pub(crate) label_size: f32,
     pub(crate) decimals: u32,
+    /// Flock: path speed, path radius (m), predator radius (m), predator strength (0 off).
+    pub(crate) flock: [f32; 4],
+    /// Diagram marks: vectors every n (0 off), vector length (s), boxes every n (0 off), box size (m).
+    pub(crate) marks: [f32; 4],
+    /// Diagram colour; crosshair on the predator.
+    pub(crate) diagram: [f32; 3],
+    pub(crate) crosshair: bool,
     pub(crate) palette: [[f32; 3]; 4],
 }
 
@@ -343,6 +429,10 @@ impl Default for SculptParams {
             labels: false,
             label_size: 0.09,
             decimals: 1,
+            flock: [0.25, 1.2, 0.35, 0.0],
+            marks: [0.0, 0.25, 0.0, 0.08],
+            diagram: [1.0, 0.25, 0.2],
+            crosshair: true,
             palette: [[0.08, 0.12, 0.9], [0.1, 0.75, 1.0], [1.0, 0.35, 0.65], [1.0, 0.92, 0.75]],
         }
     }
@@ -363,6 +453,9 @@ struct SculptUniforms {
     fil: [f32; 4],
     label: [f32; 4],
     raw: [f32; 8],
+    flock: [f32; 4],
+    marks: [f32; 4],
+    diag: [f32; 4],
     pal: [[f32; 4]; 4],
 }
 
@@ -522,6 +615,9 @@ impl SculptState {
             fil: [p.filament_every as f32, p.filament_len, p.filament_glow, 0.0],
             label: [if p.labels { 1.0 } else { 0.0 }, p.label_size, p.decimals as f32, 0.0],
             raw: self.raw,
+            flock: p.flock,
+            marks: p.marks,
+            diag: [p.diagram[0], p.diagram[1], p.diagram[2], if p.crosshair { 1.0 } else { 0.0 }],
             pal: [pal(p.palette[0]), pal(p.palette[1]), pal(p.palette[2]), pal(p.palette[3])],
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&u));

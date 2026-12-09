@@ -443,7 +443,10 @@ fn vs_sculpt(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> 
     let style = floor(m.vel_style.w);
     var world = p + (right * corner.x + up * corner.y) * radius;
     var uv = corner;
-    if (style > 3.5) {
+    if (style > 4.5) {
+        // Tracking box / crosshair: a square billboard, exactly its size.
+        world = p + (right * corner.x + up * corner.y) * m.pos_size.w;
+    } else if (style > 3.5) {
         // A label: a wide billboard of digits, `radius` tall.
         let h = m.pos_size.w;
         world = p + right * corner.x * h * 2.6 + up * corner.y * h * 0.5;
@@ -542,7 +545,29 @@ struct POut {
 @fragment
 fn fs_sculpt(in: VsOut) -> POut {
     var c = vec3f(0.0);
-    if (in.style > 3.5) {
+    let px = fwidth(in.uv.x) * 1.2;
+    if (in.style > 5.5) {
+        // Crosshair: a ring, four ticks and a centre gap.
+        let r = length(in.uv);
+        let ring = smoothstep(px * 1.5, 0.0, abs(r - 0.7));
+        let cross_h = smoothstep(px * 1.2, 0.0, abs(in.uv.y)) * step(0.25, abs(in.uv.x)) * step(abs(in.uv.x), 0.98);
+        let cross_v = smoothstep(px * 1.2, 0.0, abs(in.uv.x)) * step(0.25, abs(in.uv.y)) * step(abs(in.uv.y), 0.98);
+        let a = max(ring, max(cross_h, cross_v));
+        if (a < 0.01) { discard; }
+        c = in.color * a;
+    } else if (in.style > 4.5) {
+        // Tracking box: corner brackets.
+        let q = abs(in.uv);
+        let edge = max(q.x, q.y);
+        let onb = smoothstep(px * 1.5, 0.0, abs(edge - 0.92));
+        let corner = step(0.55, min(q.x, q.y) + 0.0) + step(0.62, q.x) * step(0.62, q.y);
+        let br = onb * step(0.6, max(q.x, q.y)) * step(0.5, min(q.x, q.y) * 1.0 + step(0.6, min(q.x, q.y)));
+        let a = onb * clamp(step(0.62, q.x) * step(0.62, q.y) + step(0.9, max(q.x, q.y)) * step(0.62, min(q.x, q.y)), 0.0, 1.0);
+        let dot_c = smoothstep(0.08, 0.04, length(in.uv));
+        let alpha = max(a, dot_c) + 0.0 * (corner + br);
+        if (alpha < 0.01) { discard; }
+        c = in.color * alpha;
+    } else if (in.style > 3.5) {
         // The label: digits 2 units tall across the billboard.
         let p = vec2f(in.uv.x + 5.2, in.uv.y + 1.0) * vec2f(1.0, 1.0) - vec2f(0.6, 0.0);
         let d = number_dist(p, in.value.x, i32(in.value.y + 0.5));

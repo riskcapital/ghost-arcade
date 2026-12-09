@@ -46,56 +46,56 @@ fn looks() -> Vec<Look> {
     let teal = [[0.0, 0.25, 0.35], [0.0, 0.8, 0.75], [0.4, 1.0, 0.85], [0.95, 1.0, 1.0]];
     let helix = SculptParams { form: 3, scale: 1.3, thickness: 0.14, turns: 2.5, flow: 0.7, brightness: 0.05, center: [0.0, 1.6, 0.0], palette: teal, ..SculptParams::default() };
     let view = cam([2.6, 1.9, 8.0], [0.0, 1.6, 0.0], 30.0);
+    let mono = [[0.35, 0.36, 0.4], [0.7, 0.72, 0.78], [0.92, 0.93, 0.96], [1.0, 1.0, 1.0]];
+    let flock = SculptParams {
+        form: 5,
+        scale: 1.6,
+        flow: 1.3,
+        flow_scale: 1.3,
+        spring: 1.4,
+        hold: 1.0,
+        size: 0.004,
+        brightness: 0.05,
+        speed_tint: 0.0,
+        flock: [0.35, 1.6, 0.45, 1.6],
+        palette: mono,
+        ..SculptParams::default()
+    };
+    let wide = cam([0.0, 2.2, 9.5], [0.0, 1.6, 0.0], 24.0);
     vec![
+        Look { name: "vision-01-murmuration", count: 600_000, params: flock, series: ocean.clone(), camera: wide, fog: 0.01, exposure: 1.1 },
         Look {
-            name: "sculpture-21-helix-filaments-labels",
-            count: 800_000,
-            params: SculptParams { filament_every: 24, filament_len: 0.6, filament_glow: 0.5, labels: true, label_size: 0.12, brightness: 0.07, ..helix },
+            name: "vision-02-murmuration-read",
+            count: 600_000,
+            params: SculptParams { marks: [2048.0, 0.5, 40000.0, 0.16], diagram: [1.0, 0.22, 0.18], crosshair: true, ..flock },
             series: ocean.clone(),
-            camera: view,
-            fog: 0.02,
-            exposure: 1.15,
+            camera: wide,
+            fog: 0.01,
+            exposure: 1.1,
         },
         Look {
-            name: "sculpture-22-helix-pearl-peaks",
-            count: 800_000,
-            params: SculptParams { accent_style: Some(1), accent_threshold: 0.72, accent_size: 4.0, accent_glow: 2.0, brightness: 0.07, ..helix },
+            name: "vision-03-long-exposure",
+            count: 250_000,
+            params: SculptParams { style: 2, ribbon: 0.9, size: 0.003, brightness: 0.07, marks: [0.0, 0.3, 40000.0, 0.16], ..flock },
             series: ocean.clone(),
-            camera: view,
-            fog: 0.02,
-            exposure: 1.15,
+            camera: wide,
+            fog: 0.01,
+            exposure: 1.1,
         },
         Look {
-            name: "sculpture-23-helix-scan",
-            count: 800_000,
-            params: SculptParams { scan: [1.2, 0.1, 0.07], brightness: 0.07, ..helix },
-            series: ocean.clone(),
-            camera: view,
-            fog: 0.02,
-            exposure: 1.15,
-        },
-        Look {
-            name: "sculpture-24-helix-all",
-            count: 800_000,
+            name: "vision-04-flock-ember",
+            count: 600_000,
             params: SculptParams {
-                filament_every: 32,
-                filament_len: 0.6,
-                filament_glow: 0.45,
-                labels: true,
-                label_size: 0.12,
-                accent_style: Some(1),
-                accent_threshold: 0.75,
-                accent_size: 3.5,
-                accent_glow: 1.8,
-                scan: [0.9, 0.1, 0.06],
-                brightness: 0.07,
-                palette: [[0.25, 0.05, 0.45], [0.9, 0.2, 0.55], [1.0, 0.6, 0.3], [1.0, 0.95, 0.85]],
-                ..helix
+                palette: [[0.5, 0.05, 0.02], [1.0, 0.35, 0.08], [1.0, 0.72, 0.3], [1.0, 0.97, 0.85]],
+                speed_tint: 0.4,
+                marks: [3000.0, 0.5, 0.0, 0.09],
+                diagram: [0.4, 0.9, 1.0],
+                ..flock
             },
             series: ocean,
-            camera: view,
-            fog: 0.02,
-            exposure: 1.15,
+            camera: wide,
+            fog: 0.01,
+            exposure: 1.1,
         },
     ]
 }

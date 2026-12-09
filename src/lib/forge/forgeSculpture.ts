@@ -23,8 +23,9 @@ export const SCULPTURE_FORMS = [
   { value: 'terrain', label: 'Terrain' },
   { value: 'sphere', label: 'Sphere' },
   { value: 'cloud', label: 'Cloud' },
+  { value: 'flock', label: 'Flock' },
 ];
-const FORM_INDEX: Record<string, number> = { rings: 0, terrain: 1, sphere: 2, helix: 3, cloud: 4 };
+const FORM_INDEX: Record<string, number> = { rings: 0, terrain: 1, sphere: 2, helix: 3, cloud: 4, flock: 5 };
 
 export const SCULPTURE_STYLES = [
   { value: 'grain', label: 'Grain' },
@@ -78,6 +79,17 @@ export const forgeSculptureParamSchema: ParamControl[] = [
   { kind: 'slider', key: 'size', label: 'Mark size', min: 0.1, max: 8, step: 0.01, default: 1, group: 'Marks' },
   { kind: 'slider', key: 'ribbon', label: 'Ribbon length', min: 0.05, max: 2, step: 0.01, default: 0.5, group: 'Marks', showWhen: { style: 'ribbons' } },
   { kind: 'slider', key: 'glow', label: 'Glow', min: 0, max: 4, step: 0.01, default: 1, group: 'Marks' },
+
+  { kind: 'slider', key: 'flockSpeed', label: 'Flock speed', min: 0, max: 2, step: 0.01, default: 0.35, group: 'Machine vision', showWhen: { form: 'flock' } },
+  { kind: 'slider', key: 'flockRange', label: 'Flock range', min: 0, max: 4, step: 0.01, default: 1.6, group: 'Machine vision', showWhen: { form: 'flock' } },
+  { kind: 'slider', key: 'predator', label: 'Predator', min: 0, max: 4, step: 0.01, default: 1.6, group: 'Machine vision', showWhen: { form: 'flock' } },
+  { kind: 'slider', key: 'predatorSize', label: 'Predator reach', min: 0.05, max: 1.5, step: 0.01, default: 0.45, group: 'Machine vision', showWhen: { form: 'flock' } },
+  { kind: 'toggle', key: 'crosshair', label: 'Track the predator', default: true, group: 'Machine vision', showWhen: { form: 'flock' } },
+  { kind: 'slider', key: 'vectors', label: 'Vectors', min: 0, max: 1, step: 0.01, default: 0, group: 'Machine vision' },
+  { kind: 'slider', key: 'vectorLength', label: 'Vector length', min: 0.05, max: 2, step: 0.01, default: 0.5, group: 'Machine vision' },
+  { kind: 'slider', key: 'boxes', label: 'Tracking boxes', min: 0, max: 1, step: 0.01, default: 0, group: 'Machine vision' },
+  { kind: 'slider', key: 'boxSize', label: 'Box size', min: 0.03, max: 0.8, step: 0.01, default: 0.2, group: 'Machine vision' },
+  { kind: 'color', key: 'diagram', label: 'Diagram colour', default: [255, 56, 46], group: 'Machine vision' },
 
   { kind: 'slider', key: 'filaments', label: 'Filaments', min: 0, max: 1, step: 0.01, default: 0, group: 'Details' },
   { kind: 'slider', key: 'filamentLength', label: 'Filament reach', min: 0.05, max: 1.5, step: 0.01, default: 0.6, group: 'Details' },
@@ -203,6 +215,16 @@ export function forgeSculptureParams(
           labels: p.labels === true,
           labelSize: num(p.labelSize, 0.12, 0.03, 0.5),
           decimals: num(Number(p.decimals), 1, 0, 2),
+          flockSpeed: num(p.flockSpeed, 0.35, 0, 2),
+          flockRange: num(p.flockRange, 1.6, 0, 4),
+          predator: num(p.predator, 1.6, 0, 4),
+          predatorSize: num(p.predatorSize, 0.45, 0.05, 1.5),
+          crosshair: p.crosshair !== false,
+          vectors: num(p.vectors, 0, 0, 1),
+          vectorLength: num(p.vectorLength, 0.5, 0.05, 2),
+          boxes: num(p.boxes, 0, 0, 1),
+          boxSize: num(p.boxSize, 0.2, 0.03, 0.8),
+          diagram: rgb(p.diagram, [1, 0.22, 0.18]),
         },
       ],
     },

@@ -224,7 +224,7 @@ impl Swarm {
         // Sculpture marks are wider than dust (velocity and style too).
         swarm.visible = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Forge Sculpture Marks"),
-            size: (swarm.count as u64 + swarm.count as u64 / 4 + 16) * super::data_sculpture::MARK_BYTES,
+            size: (swarm.count as u64 + swarm.count as u64 / 2 + 64) * super::data_sculpture::MARK_BYTES,
             usage: wgpu::BufferUsages::STORAGE,
             mapped_at_creation: false,
         });

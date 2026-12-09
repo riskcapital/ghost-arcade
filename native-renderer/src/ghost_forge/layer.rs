@@ -184,7 +184,7 @@ impl Producer {
                     count: f(v, "count", 1000.0, 4_000_000.0, 600_000.0) as u32,
                     rows: if rows.is_empty() { vec![-1, -1, -1] } else { rows },
                     params: super::data_sculpture::SculptParams {
-                        form: f(v, "form", 0.0, 4.0, 3.0) as u32,
+                        form: f(v, "form", 0.0, 5.0, 3.0) as u32,
                         scale: f(v, "scale", 0.1, 20.0, 1.3),
                         thickness: f(v, "thickness", 0.0, 5.0, 0.14),
                         center: v3(v, "center", [0.0, 1.6, 0.0]),
@@ -221,6 +221,26 @@ impl Producer {
                         labels: b(v, "labels", false),
                         label_size: f(v, "labelSize", 0.01, 1.0, d.label_size),
                         decimals: f(v, "decimals", 0.0, 2.0, 1.0) as u32,
+                        flock: [
+                            f(v, "flockSpeed", 0.0, 3.0, d.flock[0]),
+                            f(v, "flockRange", 0.0, 6.0, d.flock[1]),
+                            f(v, "predatorSize", 0.02, 3.0, d.flock[2]),
+                            f(v, "predator", 0.0, 4.0, d.flock[3]),
+                        ],
+                        marks: [
+                            match f(v, "vectors", 0.0, 1.0, 0.0) {
+                                x if x <= 0.0 => 0.0,
+                                x => (4096.0 * (256.0f32).powf(-x)).round().clamp(16.0, 4096.0),
+                            },
+                            f(v, "vectorLength", 0.01, 3.0, d.marks[1]),
+                            match f(v, "boxes", 0.0, 1.0, 0.0) {
+                                x if x <= 0.0 => 0.0,
+                                x => (60000.0 * (60.0f32).powf(-x)).round().clamp(1000.0, 60000.0),
+                            },
+                            f(v, "boxSize", 0.01, 1.0, d.marks[3]),
+                        ],
+                        diagram: v3(v, "diagram", d.diagram),
+                        crosshair: b(v, "crosshair", true),
                         palette,
                     },
                 }
