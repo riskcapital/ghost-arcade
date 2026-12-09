@@ -25,6 +25,8 @@ use super::{FRAME_PRELUDE, LIGHT_FNS};
 /// Samples per series (the DataHub history width).
 pub(crate) const SERIES_LEN: usize = 256;
 pub(crate) const MAX_SERIES: usize = 8;
+/// One drawn mark: position + radius, colour, velocity + style.
+pub(crate) const MARK_BYTES: u64 = 48;
 
 const SHADER: &str = r#"
 struct Body { pos: vec4f, vel: vec4f, attr: vec4f };
@@ -34,7 +36,8 @@ struct Sculpt {
     motion: vec4f,   // time, dt, flow, spring
     look: vec4f,     // size (m), brightness, speed tint, flow scale (1/m)
     drive: vec4f,    // flow boost, glow, scale, palette shift (0..1)
-    events: vec4f,   // surge envelope, swirl, _, _
+    events: vec4f,   // surge envelope, swirl, style, ribbon length (s)
+    hold: vec4f,     // hold (1 = keep the form, 0 = free flow), life (s), _, _
     center: vec4f,   // world centre xyz, turns (ring/helix)
     pal0: vec4f,
     pal1: vec4f,
@@ -43,7 +46,8 @@ struct Sculpt {
 };
 
 @group(1) @binding(0) var<storage, read_write> bodies: array<Body>;
-@group(1) @binding(1) var<storage, read_write> visible: array<Particle>;
+@group(1) @binding(1) var<storage, read_write> visible: array<Mark>;
+struct Mark { pos_size: vec4f, color: vec4f, vel_style: vec4f };
 @group(1) @binding(2) var<storage, read_write> args: Args;
 @group(1) @binding(3) var<uniform> sc: Sculpt;
 @group(1) @binding(4) var<storage, read> series: array<f32>;
@@ -162,7 +166,17 @@ fn simulate(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) g
     let flow = sc.motion.z * (0.5 + 1.5 * sc.drive.x);
     // Pigment in water: the flow carries it, the spring keeps the form.
     let f = flow_at(p, t) * flow;
-    var acc = (goal - p) * sc.motion.w + f - v * 1.6;
+    let hold = clamp(sc.hold.x, 0.0, 1.0);
+    var acc = (goal - p) * sc.motion.w * hold + f * mix(1.6, 1.0, hold) - v * mix(0.9, 1.6, hold);
+    // Free flow: each particle lives a while, then is born again on the form.
+    var age = b.attr.w + dt;
+    let life = sc.hold.y * (0.6 + 0.8 * fract(seed * 53.7));
+    if (hold < 0.999 && age > life) {
+        age = 0.0;
+        p = goal;
+        v = vec3f(0.0);
+    }
+    b.attr.w = age;
     // A surge from the centre, with a twist.
     let rel = p - sc.center.xyz;
     let r = max(length(rel), 1e-3);
@@ -185,8 +199,11 @@ fn simulate(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) g
     color = mix(color, sc.pal3.rgb * 1.6, clamp(speed * sc.look.z, 0.0, 1.0));
     color *= sc.look.y * (0.55 + 0.9 * s) * (0.7 + 0.9 * sc.drive.y);
     let size = sc.look.x * b.pos.w * (0.7 + 0.8 * sc.drive.y);
+    // Fade in after birth and out before death in free flow.
+    let lifef = select(1.0, smoothstep(0.0, 0.15, age / max(life, 1e-3)) * smoothstep(1.0, 0.75, age / max(life, 1e-3)), hold < 0.999);
+    let style = sc.events.z + clamp(sc.events.w / 4.0, 0.0, 0.99);
     let slot = atomicAdd(&args.instance_count, 1u);
-    visible[slot] = Particle(vec4f(p, size), vec4f(color, -1.0));
+    visible[slot] = Mark(vec4f(p, size), vec4f(color * lifef, -1.0), vec4f(v, style));
 }
 "#;
 
@@ -208,6 +225,14 @@ pub(crate) struct SculptParams {
     pub(crate) drive: [f32; 4],
     /// surge, swirl.
     pub(crate) events: [f32; 2],
+    /// 0 grain, 1 pearl, 2 ribbon.
+    pub(crate) style: u32,
+    /// Ribbon length: seconds of motion each ribbon spans.
+    pub(crate) ribbon: f32,
+    /// 1 holds the form, 0 flows freely (particles reborn on the form).
+    pub(crate) hold: f32,
+    /// Seconds a freely flowing particle lives.
+    pub(crate) life: f32,
     pub(crate) palette: [[f32; 3]; 4],
 }
 
@@ -227,6 +252,10 @@ impl Default for SculptParams {
             speed_tint: 0.25,
             drive: [0.5; 4],
             events: [0.0; 2],
+            style: 0,
+            ribbon: 0.25,
+            hold: 1.0,
+            life: 6.0,
             palette: [[0.08, 0.12, 0.9], [0.1, 0.75, 1.0], [1.0, 0.35, 0.65], [1.0, 0.92, 0.75]],
         }
     }
@@ -240,6 +269,7 @@ struct SculptUniforms {
     look: [f32; 4],
     drive: [f32; 4],
     events: [f32; 4],
+    hold: [f32; 4],
     center: [f32; 4],
     pal: [[f32; 4]; 4],
 }
@@ -388,7 +418,8 @@ impl SculptState {
             motion: [time, dt, p.flow, p.spring],
             look: [p.size, p.brightness, p.speed_tint, p.flow_scale],
             drive: p.drive,
-            events: [p.events[0], p.events[1], 0.0, 0.0],
+            events: [p.events[0], p.events[1], p.style as f32, p.ribbon],
+            hold: [p.hold, p.life, 0.0, 0.0],
             center: [p.center[0], p.center[1], p.center[2], p.turns],
             pal: [pal(p.palette[0]), pal(p.palette[1]), pal(p.palette[2]), pal(p.palette[3])],
         };

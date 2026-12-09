@@ -114,7 +114,7 @@ impl Matter {
             &mut pass,
             &frame.lit_group,
             frame.particles.as_ref().map(|(group, count)| (group, *count)),
-            frame.swarm.as_ref().map(|(swarm, group)| (group, &swarm.args)),
+            frame.swarm.as_ref().map(|(swarm, group)| (group, &swarm.args, swarm.sculpt.is_some())),
         );
     }
 }

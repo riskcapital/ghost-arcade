@@ -221,6 +221,13 @@ impl Swarm {
     /// A data sculpture of `count` particles over `series_count` series.
     pub(crate) fn sculpture(device: &wgpu::Device, pass: &SwarmPass, count: u32, series_count: u32, seed: u64) -> Self {
         let mut swarm = Self::new(device, pass, &super::data_sculpture::empty_particles(count), [0.0; 3], [1.0; 3], 0.0);
+        // Sculpture marks are wider than dust (velocity and style too).
+        swarm.visible = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Forge Sculpture Marks"),
+            size: swarm.count as u64 * super::data_sculpture::MARK_BYTES,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
         swarm.sculpt = Some(super::data_sculpture::SculptState::new(device, &pass.sculpt, swarm.count, series_count, &swarm.visible, &swarm.args, seed));
         swarm
     }

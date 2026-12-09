@@ -25,6 +25,7 @@ fn signal(seed: f32, base: f32, swing: f32, gust: f32) -> Vec<f32> {
 
 struct Look {
     name: &'static str,
+    count: u32,
     params: SculptParams,
     series: Vec<Vec<f32>>,
     camera: Camera,
@@ -37,98 +38,70 @@ fn looks() -> Vec<Look> {
         position,
         target,
         focal_length_mm: focal,
-        f_stop: 4.0,
-        focus_distance: 6.0,
+        f_stop: 5.6,
+        focus_distance: 7.0,
         ..Camera::default()
     };
-    let wind = vec![signal(0.3, 0.45, 0.5, 0.35), signal(1.7, 0.6, 0.4, 0.5), signal(4.1, 0.35, 0.3, 0.2), signal(2.2, 0.5, 0.6, 0.1)];
-    let air = (0..6).map(|k| signal(k as f32 * 1.3, 0.3 + 0.08 * k as f32, 0.5, 0.15)).collect::<Vec<_>>();
     let ocean = vec![signal(0.9, 0.55, 0.7, 0.05), signal(3.3, 0.4, 0.5, 0.25), signal(5.0, 0.5, 0.4, 0.0)];
+    let teal = [[0.0, 0.25, 0.35], [0.0, 0.8, 0.75], [0.4, 1.0, 0.85], [0.95, 1.0, 1.0]];
+    let helix = SculptParams { form: 3, scale: 1.3, thickness: 0.14, turns: 2.5, flow: 0.7, brightness: 0.05, center: [0.0, 1.6, 0.0], palette: teal, ..SculptParams::default() };
+    let view = cam([2.4, 2.1, 6.4], [0.0, 1.6, 0.0], 30.0);
     vec![
+        Look { name: "sculpture-11-helix-grain", count: 1_500_000, params: helix, series: ocean.clone(), camera: view, fog: 0.02, exposure: 1.15 },
         Look {
-            name: "sculpture-01-wind-rings",
-            params: SculptParams {
-                form: 0,
-                scale: 1.7,
-                thickness: 0.28,
-                flow: 0.55,
-                brightness: 0.045,
-                palette: [[0.04, 0.08, 0.6], [0.1, 0.6, 1.0], [0.75, 0.35, 1.0], [1.0, 0.9, 0.95]],
-                ..SculptParams::default()
-            },
-            series: wind.clone(),
-            camera: cam([0.0, 4.2, 5.4], [0.0, 1.5, 0.0], 32.0),
-            fog: 0.015,
-            exposure: 1.2,
+            name: "sculpture-12-helix-pearls",
+            count: 60_000,
+            params: SculptParams { style: 1, size: 0.022, brightness: 0.35, flow: 0.45, ..helix },
+            series: ocean.clone(),
+            camera: view,
+            fog: 0.02,
+            exposure: 1.0,
         },
         Look {
-            name: "sculpture-02-air-terrain",
-            params: SculptParams {
-                form: 1,
-                scale: 2.4,
-                thickness: 0.12,
-                flow: 0.35,
-                spring: 3.0,
-                brightness: 0.04,
-                palette: [[0.5, 0.08, 0.05], [1.0, 0.4, 0.1], [1.0, 0.75, 0.35], [1.0, 0.97, 0.85]],
-                center: [0.0, 1.2, 0.0],
-                ..SculptParams::default()
-            },
-            series: air,
-            camera: cam([3.4, 1.6, 4.2], [0.0, 1.0, 0.0], 28.0),
-            fog: 0.03,
+            name: "sculpture-13-helix-ribbons",
+            count: 120_000,
+            params: SculptParams { style: 2, size: 0.006, ribbon: 0.6, brightness: 0.12, flow: 1.0, spring: 1.6, ..helix },
+            series: ocean.clone(),
+            camera: view,
+            fog: 0.02,
             exposure: 1.1,
         },
         Look {
-            name: "sculpture-03-ocean-helix",
+            name: "sculpture-14-helix-endless-flow",
+            count: 160_000,
             params: SculptParams {
-                form: 3,
-                scale: 1.6,
-                thickness: 0.14,
-                turns: 2.5,
-                flow: 0.7,
-                brightness: 0.05,
-                palette: [[0.0, 0.25, 0.35], [0.0, 0.8, 0.75], [0.4, 1.0, 0.85], [0.95, 1.0, 1.0]],
-                ..SculptParams::default()
+                style: 2,
+                size: 0.007,
+                ribbon: 0.5,
+                brightness: 0.1,
+                flow: 1.4,
+                hold: 0.15,
+                life: 5.0,
+                palette: [[0.25, 0.05, 0.45], [0.9, 0.2, 0.55], [1.0, 0.6, 0.3], [1.0, 0.95, 0.85]],
+                ..helix
+            },
+            series: ocean.clone(),
+            camera: view,
+            fog: 0.02,
+            exposure: 1.1,
+        },
+        Look {
+            name: "sculpture-15-helix-big-pearls-flow",
+            count: 40_000,
+            params: SculptParams {
+                style: 1,
+                size: 0.035,
+                brightness: 0.28,
+                flow: 1.2,
+                hold: 0.35,
+                life: 8.0,
+                palette: [[0.05, 0.1, 0.5], [0.2, 0.5, 1.0], [0.8, 0.5, 1.0], [1.0, 0.9, 1.0]],
+                ..helix
             },
             series: ocean,
-            camera: cam([2.6, 2.0, 4.6], [0.0, 1.6, 0.0], 30.0),
+            camera: view,
             fog: 0.02,
-            exposure: 1.15,
-        },
-        Look {
-            name: "sculpture-04-wind-sphere",
-            params: SculptParams {
-                form: 2,
-                scale: 1.4,
-                thickness: 0.3,
-                flow: 1.1,
-                spring: 1.6,
-                brightness: 0.04,
-                palette: [[0.35, 0.0, 0.25], [1.0, 0.15, 0.45], [1.0, 0.6, 0.2], [1.0, 0.95, 0.8]],
-                ..SculptParams::default()
-            },
-            series: wind.clone(),
-            camera: cam([0.0, 1.9, 4.4], [0.0, 1.6, 0.0], 35.0),
-            fog: 0.02,
-            exposure: 1.1,
-        },
-        Look {
-            name: "sculpture-05-surge-cloud",
-            params: SculptParams {
-                form: 4,
-                scale: 1.6,
-                flow: 1.6,
-                spring: 1.2,
-                brightness: 0.035,
-                events: [0.12, 0.35],
-                palette: [[0.02, 0.05, 0.3], [0.2, 0.2, 1.0], [0.9, 0.3, 1.0], [1.0, 0.85, 1.0]],
-                ..SculptParams::default()
-            },
-            series: wind,
-            camera: cam([0.0, 1.7, 4.8], [0.0, 1.6, 0.0], 35.0),
-            fog: 0.02,
-            exposure: 1.05,
+            exposure: 1.0,
         },
     ]
 }
@@ -160,12 +133,12 @@ fn sculpture_stills() {
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|_| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/forge-stills"));
     std::fs::create_dir_all(&dir).unwrap();
-    let count: u32 = std::env::var("GA_SCULPT_COUNT").ok().and_then(|v| v.parse().ok()).unwrap_or(1_500_000);
-
+    
     for look in looks() {
+        let count = look.count;
         let lanes = look.series.len() as u32;
         let mut swarm = Swarm::sculpture(device, forge.swarm_pass(), count, lanes, 0x9e37_79b9_7f4a_7c15);
-        swarm.sculpt.as_mut().unwrap().params = SculptParams { brightness: look.params.brightness * 2.2 * (200_000.0 / count as f32).sqrt(), size: look.params.size * 0.7, ..look.params };
+        swarm.sculpt.as_mut().unwrap().params = look.params;
         let flat: Vec<f32> = look.series.iter().flatten().copied().collect();
         let fog = FogSettings { density: look.fog, height_falloff: 0.2, anisotropy: 0.3, noise: 0.6, albedo: [0.9, 0.9, 0.95], ambient: 0.02, ground: 0.0, far: 40.0 };
         let optics = OpticsSettings { bloom: 0.16, exposure: look.exposure, vignette: 0.45, ..OpticsSettings::default() };

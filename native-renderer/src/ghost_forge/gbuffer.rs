@@ -411,6 +411,93 @@ fn fs_particle(in: VsOut) -> POut {
 }
 "#;
 
+/// Data sculpture marks: grain, shaded pearls or ribbon streaks
+/// (`data_sculpture.rs` writes them; additive like the particles).
+const SCULPT_MARK_SHADER: &str = r#"
+@group(1) @binding(0) var<storage, read> marks: array<Mark>;
+
+// pos_size: world position, radius (m). color: radiance. vel_style: world
+// velocity (m/s), style (0 grain, 1 pearl, 2 ribbon; ribbon length in the
+// fraction: style 2.xx = length 0.xx s scaled by 4).
+struct Mark { pos_size: vec4f, color: vec4f, vel_style: vec4f };
+
+struct VsOut {
+    @builtin(position) clip: vec4f,
+    @location(0) uv: vec2f,
+    @location(1) color: vec3f,
+    @location(2) @interpolate(flat) style: f32,
+};
+
+@vertex
+fn vs_sculpt(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> VsOut {
+    let m = marks[i];
+    let corner = array(vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0), vec2f(1.0, 1.0))[v];
+    let right = vec3f(frame.view[0][0], frame.view[1][0], frame.view[2][0]);
+    let up = vec3f(frame.view[0][1], frame.view[1][1], frame.view[2][1]);
+    let p = m.pos_size.xyz;
+    let dist = length(p - frame.cam_pos.xyz);
+    let pixel = dist * 2.0 / (frame.proj[1][1] * frame.cam_params.z);
+    let radius = max(m.pos_size.w, pixel * 1.2);
+    let fade = m.pos_size.w / radius;
+    let style = floor(m.vel_style.w);
+    var world = p + (right * corner.x + up * corner.y) * radius;
+    if (style > 1.5) {
+        // A ribbon along the motion: from where it was to where it goes.
+        let len = fract(m.vel_style.w) * 4.0;
+        let vel = m.vel_style.xyz;
+        let span = vel * len;
+        let view_dir = normalize(frame.cam_pos.xyz - p);
+        var axis = span;
+        if (length(axis) < radius * 0.5) { axis = right * radius * 0.5; }
+        let side = normalize(cross(axis, view_dir)) * radius;
+        world = p + axis * (corner.y * 0.5 - 0.5) + side * corner.x;
+    }
+    var out: VsOut;
+    out.clip = frame.view_proj * vec4f(world, 1.0);
+    out.uv = corner;
+    out.color = m.color.rgb * fade * fade;
+    out.style = style;
+    return out;
+}
+
+struct POut {
+    @location(0) color: vec4f,
+    @location(1) norm_rough: vec4f,
+    @location(2) velocity: vec2f,
+};
+
+@fragment
+fn fs_sculpt(in: VsOut) -> POut {
+    var c = vec3f(0.0);
+    if (in.style > 1.5) {
+        // Ribbon: soft across, brightest at the head, tapering to the tail.
+        let across = exp(-in.uv.x * in.uv.x * 3.0);
+        let along = (in.uv.y + 1.0) * 0.5;
+        c = in.color * across * (0.25 + 0.75 * along * along) * smoothstep(1.0, 0.85, in.uv.y);
+    } else if (in.style > 0.5) {
+        // Pearl: a lit sphere with a key, a rim and a highlight.
+        let r2 = dot(in.uv, in.uv);
+        if (r2 > 1.0) { discard; }
+        let n = vec3f(in.uv.x, in.uv.y, sqrt(1.0 - r2));
+        let l = normalize(vec3f(-0.45, 0.6, 0.65));
+        let diffuse = max(dot(n, l), 0.0);
+        let spec = pow(max(dot(reflect(-l, n), vec3f(0.0, 0.0, 1.0)), 0.0), 28.0);
+        let rim = pow(1.0 - n.z, 2.5);
+        let edge = smoothstep(1.0, 0.86, sqrt(r2));
+        c = (in.color * (0.18 + 0.85 * diffuse + 0.6 * rim) + vec3f(spec) * max(in.color.r, max(in.color.g, in.color.b)) * 1.5) * edge;
+    } else {
+        let r2 = dot(in.uv, in.uv);
+        if (r2 > 1.0) { discard; }
+        c = in.color * exp(-r2 * 3.5);
+    }
+    var out: POut;
+    out.color = vec4f(c, 0.0);
+    out.norm_rough = vec4f(0.0);
+    out.velocity = vec2f(0.0);
+    return out;
+}
+"#;
+
 /// Particle record: world position + radius, colour + mode (see shader).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
@@ -462,6 +549,7 @@ pub(crate) struct GeometryPasses {
     mesh: wgpu::RenderPipeline,
     shadow: wgpu::RenderPipeline,
     particles: wgpu::RenderPipeline,
+    sculpt_marks: wgpu::RenderPipeline,
     draw_layout: wgpu::BindGroupLayout,
     particle_layout: wgpu::BindGroupLayout,
     shadow_frame_layout: wgpu::BindGroupLayout,
@@ -610,7 +698,29 @@ impl GeometryPasses {
             multiview_mask: None,
             cache: None,
         });
-        Self { mesh, shadow, particles, draw_layout, particle_layout, shadow_frame_layout }
+        let sculpt_module = module("Forge Sculpture Marks", SCULPT_MARK_SHADER);
+        let sculpt_marks = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Forge Sculpture Marks"),
+            layout: Some(&particle_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &sculpt_module,
+                entry_point: Some("vs_sculpt"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() },
+            depth_stencil: depth(false, wgpu::CompareFunction::LessEqual),
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &sculpt_module,
+                entry_point: Some("fs_sculpt"),
+                compilation_options: Default::default(),
+                targets: &particle_targets,
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        Self { mesh, shadow, particles, sculpt_marks, draw_layout, particle_layout, shadow_frame_layout }
     }
 
     pub(crate) fn draw_bind_group(&self, device: &wgpu::Device, draw: &MeshDraw) -> wgpu::BindGroup {
@@ -687,7 +797,7 @@ impl GeometryPasses {
         frame_group: &wgpu::BindGroup,
         draws: &[(&MeshDraw, wgpu::BindGroup)],
         particles: Option<(&wgpu::BindGroup, u32)>,
-        swarm: Option<(&wgpu::BindGroup, &wgpu::Buffer)>,
+        swarm: Option<(&wgpu::BindGroup, &wgpu::Buffer, bool)>,
     ) {
         let mut pass = targets.begin_pass(encoder, true);
         self.draw_meshes(&mut pass, frame_group, draws);
@@ -713,7 +823,7 @@ impl GeometryPasses {
         pass: &mut wgpu::RenderPass,
         frame_group: &wgpu::BindGroup,
         particles: Option<(&wgpu::BindGroup, u32)>,
-        swarm: Option<(&wgpu::BindGroup, &wgpu::Buffer)>,
+        swarm: Option<(&wgpu::BindGroup, &wgpu::Buffer, bool)>,
     ) {
         pass.set_bind_group(0, frame_group, &[]);
         if let Some((group, count)) = particles {
@@ -721,9 +831,9 @@ impl GeometryPasses {
             pass.set_bind_group(1, group, &[]);
             pass.draw(0..4, 0..count);
         }
-        if let Some((group, args)) = swarm {
+        if let Some((group, args, sculpture)) = swarm {
             // The compacted list the swarm pass counted this frame.
-            pass.set_pipeline(&self.particles);
+            pass.set_pipeline(if sculpture { &self.sculpt_marks } else { &self.particles });
             pass.set_bind_group(1, group, &[]);
             pass.draw_indirect(args, 0);
         }
