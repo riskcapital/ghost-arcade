@@ -6,6 +6,7 @@
 //
 //   GA_USER_DATA_DIR=<scratch> VITE_DEV_SERVER_URL=http://localhost:<vite> npx electron . --remote-debugging-port=<port>
 //   node scripts/build-gpu-shader-thumbs.mjs <url-substring> <port> [settleSeconds] [demo-clip.mp4]
+//   GA_THUMB_ONLY=id1,id2 draws just those shaders and keeps every other picture.
 //
 // Use a throwaway profile: the script adds a GPU layer to the open project.
 import WebSocket from 'ws';
@@ -70,7 +71,9 @@ const demoLayerId = demo ? await evaluate(`(async () => {
 })()`) : null;
 
 const written = [];
+const only = new Set(String(process.env.GA_THUMB_ONLY || '').split(',').map((x) => x.trim()).filter(Boolean));
 for (const s of shaders) {
+  if (only.size && !only.has(s.id)) continue;
   if (/kinect|depth/i.test(`${s.id} ${s.category}`) || (s.needsSource && !demoLayerId)) { console.log('skip (needs an input)', s.label); continue; }
   const input = Object.fromEntries((demoLayerId ? s.sourceKeys : []).map((k) => [k, { type: 'layer', layerId: demoLayerId }]));
   const dataUrl = await evaluate(`(async () => {
