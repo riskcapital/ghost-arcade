@@ -25,6 +25,7 @@
 //! - `fur`     Fur: strands grow out of the body and ruffle as you move
 //! - `growth`  Overgrowth: vines grow over the body as stems with leaves, tendrils and blossoms
 //! - `hex`     Hex Field: a faceted hex grid lit by depth and motion
+//! - `rows`    Strata: the body as rows of dots, each row from an older frame; dust peels off where it moves
 //!
 //! Uniform layout (128 floats): 0-3 size/time/dt, 4-7 data rect, 8 mid,
 //! 9 brightness, 10 level, 11 bass, 12-23 palette (core, mid, fringe),
@@ -79,6 +80,8 @@ const SWARM: u32 = 40_960;
 const FLOWERS: u32 = 1_536;
 const VINES: u32 = 384;
 const VINE_POINTS: u64 = 48;
+/// Strata: depth frames kept (320x240 each), for the row lag and the dust.
+const ROWS_HIST: u32 = 16;
 
 const SIM_W: u32 = 512;
 const SIM_H: u32 = 384;
@@ -106,7 +109,7 @@ pub(crate) fn depth_fx_has_shader(id: &str) -> bool {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Look { Smoke, Ink, Plexus, Crystal, Scan, Kaleido, Burst, Arcs, Echo, Contour, Fog, Ember, Voxels, Cloud, Swarm, Water, Garden, Fur, Growth, Hex }
+enum Look { Smoke, Ink, Plexus, Crystal, Scan, Kaleido, Burst, Arcs, Echo, Contour, Fog, Ember, Voxels, Cloud, Swarm, Water, Garden, Fur, Growth, Hex, Rows }
 
 fn look(params: &Value) -> Look {
     match params.get("look").and_then(Value::as_str).unwrap_or("smoke") {
@@ -129,6 +132,7 @@ fn look(params: &Value) -> Look {
         "fur" => Look::Fur,
         "growth" => Look::Growth,
         "hex" => Look::Hex,
+        "rows" => Look::Rows,
         _ => Look::Smoke,
     }
 }
@@ -263,6 +267,12 @@ fn palette(look: Look, params: &Value) -> Pal {
             ("mint", [0x020a08, 0x1affa0, 0xe8fff6, 0x3ad0ff]),
             ("mono", [0x050505, 0x7a7a82, 0xffffff, 0xff4a4a]),
         ]),
+        Look::Rows => ("rowsPalette", &[
+            ("violet", [0x06020e, 0x6a22e0, 0xffc8ff, 0xd04aff]),
+            ("ice", [0x020810, 0x1a90c8, 0xeaffff, 0x5ae0ff]),
+            ("ember", [0x0a0302, 0xd0501a, 0xfff0d0, 0xff7a2a]),
+            ("mono", [0x050505, 0x707078, 0xffffff, 0xb0b0b8]),
+        ]),
     };
     let name = params.get(key).and_then(Value::as_str).unwrap_or("");
     let hex = table.iter().find(|(id, _)| *id == name).map(|(_, p)| *p).unwrap_or(table[0].1);
@@ -281,6 +291,9 @@ pub(crate) struct DepthFxState {
     /// Prism Echo: frames since the last history advance, and the last bass
     /// level (for beat edges).
     echo_wait: u32,
+    /// Strata: frames since the history last advanced, and its newest slot.
+    rows_wait: u32,
+    rows_head: u32,
     last_bass: f32,
     last_beat_at: f32,
     /// Ink Flow: which ink each limb has (the beat rotates them).
@@ -383,7 +396,7 @@ impl App {
         let seq = self.native_frame_index();
         // 3D view: the 2D looks draw into a flat texture first, which is then
         // laid over the depth surface and seen from the orbiting camera.
-        let view3d = !matches!(look, Look::Crystal | Look::Scan | Look::Voxels | Look::Cloud)
+        let view3d = !matches!(look, Look::Crystal | Look::Scan | Look::Voxels | Look::Cloud | Look::Rows)
             && native_graph_param_bool(params, "view3d", false);
         let flat_id = id("flat");
         // Volumetric light: everything draws into a lit texture first, then a
@@ -716,9 +729,9 @@ impl App {
                 renders.push(draw("vs_bodypts", "fs_dot", 6, 160 * 120, vec![uniform_binding.clone(), depth_binding.clone()]));
                 renders.push(draw("vs_embers", "fs_dot", 6, EMBERS, vec![uniform_binding.clone(), parts_ro.clone()]));
             }
-            Look::Voxels | Look::Cloud => {
+            Look::Voxels | Look::Cloud | Look::Rows => {
                 // Natively 3D: their own camera, aimed at the body.
-                let key = if look == Look::Voxels { "voxels" } else { "cloud" };
+                let key = match look { Look::Voxels => "voxels", Look::Rows => "rows", _ => "cloud" };
                 state.orbit += f(params, &format!("{key}Swing"), -2.0, 2.0, 0.25) * dt;
                 u[36] = f(params, &format!("{key}Yaw"), -180.0, 180.0, 20.0) + 35.0 * state.orbit.sin();
                 u[37] = f(params, &format!("{key}Pitch"), -60.0, 60.0, 10.0);
@@ -749,6 +762,44 @@ impl App {
                     plan.depth_write = true;
                     plan.cache_key = plan.cache_key.replace(":nodepth:", ":depth-write:");
                     renders.push(plan);
+                } else if look == Look::Rows {
+                    let row = f(params, "rowsSpacing", 2.0, 8.0, 3.0).round();
+                    u[24] = row;
+                    u[25] = f(params, "rowsSize", 0.3, 3.0, 1.0);
+                    u[26] = f(params, "rowsLag", 0.0, (ROWS_HIST - 2) as f32, 8.0).round();
+                    u[27] = f(params, "rowsRipple", 0.0, 3.0, 1.0);
+                    u[28] = f(params, "rowsDust", 0.0, 3.0, 1.0);
+                    u[29] = f(params, "rowsDrift", 0.0, 3.0, 1.0);
+                    u[30] = f(params, "rowsGlow", 0.2, 3.0, 1.0);
+                    u[31] = f(params, "rowsLight", -180.0, 180.0, -40.0);
+                    // The history advances every `rowsEvery` frames (the
+                    // depth camera runs at 30 fps).
+                    let every = f(params, "rowsEvery", 1.0, 4.0, 2.0).round() as u32;
+                    state.rows_wait += 1;
+                    let advance = state.rows_wait >= every;
+                    if advance {
+                        state.rows_wait = 0;
+                        state.rows_head = (state.rows_head + 1) % ROWS_HIST;
+                    }
+                    u[103] = state.rows_head as f32;
+                    buffers.push(storage("rows-hist", ECHO_CELLS as u64 * ROWS_HIST as u64 * 4));
+                    if advance {
+                        passes.push(compute(shader(SHADER_PARTS_SIM), "cs_rows_hist",
+                            vec![uniform_binding.clone(), depth_binding.clone(),
+                                buffer_binding(3, &id("rows-hist"), NativeComputeBufferBindingKind::StorageReadWrite)], ECHO_CELLS));
+                    }
+                    let hist = buffer_binding(3, &id("rows-hist"), NativeComputeBufferBindingKind::StorageRead);
+                    let rows = (480.0 / row) as u32;
+                    renders.push(render_plan(
+                        "depth-fx-rows".to_string(), shader(SHADER_PARTS_DRAW), "vs_rows", "fs_rows", target(), false,
+                        NativeComputeGraphRenderBlend::Add, 6, rows * 640,
+                        vec![uniform_binding.clone(), hist.clone()],
+                    ));
+                    renders.push(render_plan(
+                        "depth-fx-rows-dust".to_string(), shader(SHADER_PARTS_DRAW), "vs_rows_dust", "fs_rows", target(), false,
+                        NativeComputeGraphRenderBlend::Add, 6, 160 * 120 * (ROWS_HIST - 1),
+                        vec![uniform_binding.clone(), hist],
+                    ));
                 } else {
                     let spacing = f(params, "cloudSpacing", 1.0, 8.0, 2.0).round();
                     u[24] = spacing;
@@ -974,7 +1025,7 @@ impl App {
             u[92] = f(params, "volBacklight", 0.0, 3.0, 1.0);
             u[93] = modes.iter().position(|m| *m == mode).unwrap_or(0) as f32;
             // The body mask only lines up with the picture in the flat view.
-            u[94] = (!view3d && !matches!(look, Look::Crystal | Look::Scan | Look::Voxels | Look::Cloud)) as u32 as f32;
+            u[94] = (!view3d && !matches!(look, Look::Crystal | Look::Scan | Look::Voxels | Look::Cloud | Look::Rows)) as u32 as f32;
             u[95] = f(params, "volThreshold", 0.0, 1.0, 0.35);
             u[97] = f(params, "volHaze", 0.0, 1.0, 0.6);
             u[98] = f(params, "volTint", 0.0, 1.0, 0.5);
