@@ -575,6 +575,8 @@ pub(crate) struct ForgeLayer {
     sculpture_live: Vec<bool>,
     sculpture_raw: [f32; 8],
     room: Option<super::data_room::DataRoom>,
+    /// Draws at 2x and averages down (scenes with hard edges: data rooms).
+    supersample: Option<super::supersample::Supersample>,
     matter: Option<MatterLayer>,
     splat_clouds: HashMap<String, SplatCloud>,
     splat_loads: HashMap<String, Arc<SplatLoad>>,
@@ -637,6 +639,7 @@ impl ForgeLayer {
             sculpture_live: Vec::new(),
             sculpture_raw: [0.0; 8],
             room: None,
+            supersample: None,
             matter: None,
             environment: None,
             splat_clouds: HashMap::new(),
@@ -1064,17 +1067,32 @@ impl crate::App {
         let (width, height) = renderer.generated_frame_size();
         let target = renderer.slots.ensure_generated(slot, width, height);
         let format = target.texture.format();
+        let desc = ForgeSceneDesc::from_params(&graph_layer.params);
+        // Data rooms are hard-edged boxes: draw them at 2x and average down,
+        // when the doubled size fits the GPU.
+        use super::supersample::Supersample;
+        let limit = renderer.device.limits().max_texture_dimension_2d;
+        let supersampled = desc.producers.iter().any(|p| matches!(p, Producer::Room { .. }))
+            && target.width.max(target.height) * Supersample::FACTOR <= limit;
+        let factor = if supersampled { Supersample::FACTOR } else { 1 };
+        let (inner_w, inner_h) = (target.width * factor, target.height * factor);
         let layer = self
             .forge_layers
             .entry(graph_layer.layer_id.clone())
-            .or_insert_with(|| ForgeLayer::new(&renderer.device, &renderer.queue, target.width, target.height, format));
-        if (layer.width, layer.height, layer.format) != (target.width, target.height, format) {
-            *layer = ForgeLayer::new(&renderer.device, &renderer.queue, target.width, target.height, format);
+            .or_insert_with(|| ForgeLayer::new(&renderer.device, &renderer.queue, inner_w, inner_h, format));
+        if (layer.width, layer.height, layer.format) != (inner_w, inner_h, format) {
+            *layer = ForgeLayer::new(&renderer.device, &renderer.queue, inner_w, inner_h, format);
+        }
+        if supersampled {
+            if layer.supersample.as_ref().is_none_or(|s| !s.matches(target.width, target.height, format)) {
+                layer.supersample = Some(Supersample::new(&renderer.device, target.width, target.height, format));
+            }
+        } else {
+            layer.supersample = None;
         }
         // The frame is stretched to the output: draw at the output's shape.
         let (out_w, out_h) = (renderer.config.width.max(1), renderer.config.height.max(1));
         layer.set_display_aspect(((target.width, target.height) != (out_w, out_h)).then_some(out_w as f32 / out_h as f32));
-        let desc = ForgeSceneDesc::from_params(&graph_layer.params);
         let view = target.target_view("Forge Layer Output", 0);
         let mut encoder = renderer.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Forge Layer") });
         // `GA_CORE_PASS_TIMING=1`: the layer's whole GPU span as one entry
@@ -1103,7 +1121,14 @@ impl crate::App {
         }) {
             layer.set_sculpture_series(&renderer.data_textures, rows);
         }
-        layer.render(&renderer.device, &renderer.queue, &mut encoder, &desc, time, &view);
+        match layer.supersample.take() {
+            Some(ss) => {
+                layer.render(&renderer.device, &renderer.queue, &mut encoder, &desc, time, ss.view());
+                ss.resolve(&mut encoder, &view);
+                layer.supersample = Some(ss);
+            }
+            None => layer.render(&renderer.device, &renderer.queue, &mut encoder, &desc, time, &view),
+        }
         if let Some(err) = layer.splat_error.take() {
             let message = format!("forge layer `{}`: {err}", graph_layer.layer_id);
             if self.last_shader_error.as_deref() != Some(message.as_str()) {
