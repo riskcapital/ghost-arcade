@@ -5311,7 +5311,7 @@
             </div>
             <div class="plugin-info">
               <span class="plugin-name">Kinect</span>
-              <span class="plugin-desc">Twenty depth-camera looks that react to the people in front of it</span>
+              <span class="plugin-desc">Twenty-one depth-camera looks that react to the people in front of it</span>
               <span class="plugin-tier creator-tier">Depth camera</span>
             </div>
           </button>

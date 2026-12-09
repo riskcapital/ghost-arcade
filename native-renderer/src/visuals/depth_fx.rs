@@ -763,7 +763,7 @@ impl App {
                     plan.cache_key = plan.cache_key.replace(":nodepth:", ":depth-write:");
                     renders.push(plan);
                 } else if look == Look::Rows {
-                    let row = f(params, "rowsSpacing", 2.0, 8.0, 3.0).round();
+                    let row = f(params, "rowsSpacing", 2.0, 8.0, 4.0).round();
                     u[24] = row;
                     u[25] = f(params, "rowsSize", 0.3, 3.0, 1.0);
                     u[26] = f(params, "rowsLag", 0.0, (ROWS_HIST - 2) as f32, 8.0).round();
@@ -792,7 +792,7 @@ impl App {
                     let rows = (480.0 / row) as u32;
                     renders.push(render_plan(
                         "depth-fx-rows".to_string(), shader(SHADER_PARTS_DRAW), "vs_rows", "fs_rows", target(), false,
-                        NativeComputeGraphRenderBlend::Add, 6, rows * 640,
+                        NativeComputeGraphRenderBlend::Add, 6, rows * 320,
                         vec![uniform_binding.clone(), hist.clone()],
                     ));
                     renders.push(render_plan(
@@ -1103,6 +1103,17 @@ mod tests {
     #[test]
     fn every_depth_fx_shader_parses_and_validates() {
         for id in ALL_SHADERS { validate(id); }
+    }
+
+    #[test]
+    fn strata_entry_points_exist() {
+        assert_eq!(look(&serde_json::json!({ "look": "rows" })), Look::Rows);
+        let has = |id: &'static str, name: &str| {
+            let module = naga::front::wgsl::parse_str(&shader(id).source).unwrap();
+            module.entry_points.iter().any(|e| e.name == name)
+        };
+        assert!(has(SHADER_PARTS_SIM, "cs_rows_hist"));
+        for name in ["vs_rows", "vs_rows_dust", "fs_rows"] { assert!(has(SHADER_PARTS_DRAW, name), "{name}"); }
     }
 
     #[test]

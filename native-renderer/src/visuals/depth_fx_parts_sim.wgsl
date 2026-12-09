@@ -87,3 +87,15 @@ fn rnd(i: u32, k: u32) -> f32 { return hash(i * 1664525u + k * 1013904223u + fra
     if (uf(63u) > 0.5) { h = h << 1u; }
     echo[i] = (h & ~1u) | m;
 }
+
+// Strata history: the newest slot (u103) takes this frame's depth at half
+// size, packed as millimetres (bits 0-15), body mask (16) and motion (24-31).
+@compute @workgroup_size(64) fn cs_rows_hist(@builtin(global_invocation_id) g: vec3<u32>) {
+    let i = g.x;
+    if (i >= 320u * 240u) { return; }
+    let t = depth_texel(vec2<i32>(i32(i % 320u), i32(i / 320u)) * 2);
+    let mm = u32(clamp(t.x * 1000.0, 0.0, 65535.0)) * u32(t.w > 0.5);
+    let body = u32(t.y > 0.5 && mm > 0u);
+    let motion = u32(clamp(t.z, 0.0, 1.0) * 255.0);
+    echo[u32(uf(103u)) * 320u * 240u + i] = mm | (body << 16u) | (motion << 24u);
+}

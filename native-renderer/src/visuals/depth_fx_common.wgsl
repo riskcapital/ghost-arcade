@@ -114,6 +114,22 @@ fn unproject(px: vec2<f32>, z: f32) -> vec3<f32> {
     return vec3<f32>((px.x - 320.0) * z / FOCAL, -(px.y - 240.0) * z / FOCAL, z);
 }
 
+// The 3D looks' orbit camera: world (metres, sensor space) to clip.
+fn view_proj(world: vec3<f32>) -> vec4<f32> {
+    // Orbit the camera round the body (target ~ 2.2 m in front of the sensor).
+    let tgt = vec3<f32>(uf(47u), uf(48u), uf(46u));
+    let yaw = radians(uf(36u));
+    let pitch = radians(uf(37u));
+    var q = world - tgt;
+    q = vec3<f32>(q.x * cos(yaw) - q.z * sin(yaw), q.y, q.x * sin(yaw) + q.z * cos(yaw));
+    q = vec3<f32>(q.x, q.y * cos(pitch) - q.z * sin(pitch), q.y * sin(pitch) + q.z * cos(pitch));
+    let eye_z = -uf(38u);
+    let z = q.z - eye_z;
+    let f = 1.0 / tan(radians(uf(39u)) * 0.5);
+    let aspect = out_size().x / max(out_size().y, 1.0);
+    return vec4<f32>(q.x * f / aspect, q.y * f, clamp(z / 20.0, 0.0, 1.0) * z, z);
+}
+
 fn hash(n: u32) -> f32 {
     var x = n * 747796405u + 2891336453u;
     x = ((x >> ((x >> 28u) + 4u)) ^ x) * 277803737u;

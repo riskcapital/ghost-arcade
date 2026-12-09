@@ -511,6 +511,7 @@ const depthFxParamSchema: ParamControl[] = [
     { value: 'fur', label: 'Fur' },
     { value: 'growth', label: 'Overgrowth' },
     { value: 'hex', label: 'Hex Field' },
+    { value: 'rows', label: 'Strata' },
   ] },
   // Motion Smoke
   { kind: 'select', key: 'smokePalette', label: 'Colours', default: 'ember', ...depthFxLook('smoke'), options: [
@@ -706,6 +707,21 @@ const depthFxParamSchema: ParamControl[] = [
   { kind: 'slider', key: 'hexFlash', label: 'Flash on motion', min: 0, max: 2, step: 0.01, default: 1, ...depthFxLook('hex') },
   { kind: 'slider', key: 'hexGrid', label: 'Empty grid', min: 0, max: 2, step: 0.01, default: 0.6, ...depthFxLook('hex') },
   { kind: 'slider', key: 'hexFacets', label: 'Facets', min: 0, max: 1, step: 0.01, default: 0.8, ...depthFxLook('hex') },
+  // Strata
+  { kind: 'select', key: 'rowsPalette', label: 'Colors', default: 'violet', ...depthFxLook('rows'), options: [ { value: 'violet', label: 'Violet' }, { value: 'ice', label: 'Ice' }, { value: 'ember', label: 'Ember' }, { value: 'mono', label: 'Mono' } ] },
+  { kind: 'slider', key: 'rowsSpacing', label: 'Row spacing', min: 2, max: 8, step: 1, default: 4, ...depthFxLook('rows') },
+  { kind: 'slider', key: 'rowsSize', label: 'Dot size', min: 0.3, max: 3, step: 0.01, default: 1, ...depthFxLook('rows') },
+  { kind: 'slider', key: 'rowsLag', label: 'Row delay', min: 0, max: 14, step: 1, default: 8, ...depthFxLook('rows') },
+  { kind: 'slider', key: 'rowsEvery', label: 'Frames per step', min: 1, max: 4, step: 1, default: 2, ...depthFxLook('rows') },
+  { kind: 'slider', key: 'rowsRipple', label: 'Ripple', min: 0, max: 3, step: 0.01, default: 1, ...depthFxLook('rows') },
+  { kind: 'slider', key: 'rowsDust', label: 'Dust on motion', min: 0, max: 3, step: 0.01, default: 1, ...depthFxLook('rows') },
+  { kind: 'slider', key: 'rowsDrift', label: 'Dust drift', min: 0, max: 3, step: 0.01, default: 1, ...depthFxLook('rows') },
+  { kind: 'slider', key: 'rowsGlow', label: 'Glow', min: 0.2, max: 3, step: 0.01, default: 1, ...depthFxLook('rows') },
+  { kind: 'slider', key: 'rowsLight', label: 'Light angle', min: -180, max: 180, step: 1, default: -40, ...depthFxLook('rows') },
+  { kind: 'slider', key: 'rowsZoom', label: 'Zoom', min: 0.3, max: 4, step: 0.01, default: 1, ...depthFxLook('rows') },
+  { kind: 'slider', key: 'rowsPitch', label: 'Camera height', min: -60, max: 60, step: 1, default: 10, ...depthFxLook('rows') },
+  { kind: 'slider', key: 'rowsYaw', label: 'Camera angle', min: -180, max: 180, step: 1, default: 20, ...depthFxLook('rows') },
+  { kind: 'slider', key: 'rowsSwing', label: 'Camera swing speed', min: -2, max: 2, step: 0.01, default: 0.25, ...depthFxLook('rows') },
   // 3D view for the flat looks (Crystal Mesh and Room Scan have their own
   // camera): the look is laid over the depth surface and seen from a camera
   // that swings round the body.
@@ -743,7 +759,7 @@ const depthFxParamSchema: ParamControl[] = [
 const DEPTH_FX_DEF: GpuShaderDef = {
   id: 'depth-fx',
   label: 'Depth FX (Kinect)',
-  description: 'Twenty visuals driven by a Kinect depth camera: smoke, ink and water that react to movement, a plexus body, glass facets, voxels and point clouds, a room scan, a kaleidoscope, shockwaves, lightning between the hands, prism echoes, contour fields, backlit fog, embers, a particle swarm, flowers, fur, vines and a hex field. Plug in a Kinect (Xbox 360) with its power adapter.',
+  description: 'Twenty-one visuals driven by a Kinect depth camera: smoke, ink and water that react to movement, a plexus body, glass facets, voxels and point clouds, a room scan, a kaleidoscope, shockwaves, lightning between the hands, prism echoes, contour fields, backlit fog, embers, a particle swarm, flowers, fur, vines, a hex field and rows of dots. Plug in a Kinect (Xbox 360) with its power adapter.',
   category: 'Depth camera',
   paramSchema: depthFxParamSchema,
   defaultParams: deriveDefaults(depthFxParamSchema),

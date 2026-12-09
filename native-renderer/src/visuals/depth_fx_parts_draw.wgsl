@@ -232,3 +232,115 @@ fn echo_edge(pd: vec2<f32>) -> f32 {
     let a = clamp(max(max(c.r, c.g), c.b) + bg_alpha(), 0.0, 1.0);
     return vec4<f32>(c + pal_core() * 0.02 * bg_alpha(), a);
 }
+
+// ---------------------------------------------------------------- Strata
+// The body as rows of dots seen from the orbit camera. Each row is drawn
+// from an older depth frame than the row above it, so a move ripples down
+// the body; where it moved, dust peels off the old rows and drifts away.
+// p0 row spacing (depth px), p1 dot size, p2 lag (frames to the bottom row),
+// p3 ripple, p4 dust, p5 drift, p6 glow, p7 light angle (deg); u103 newest slot.
+const ROWS_HIST: u32 = 16u;
+const ROWS_CELLS: u32 = 76800u; // 320 x 240
+
+struct RowsCell { z: f32, body: bool, motion: f32 };
+
+fn rows_cell(slot: u32, c: vec2<i32>) -> RowsCell {
+    let q = clamp(c, vec2<i32>(0), vec2<i32>(319, 239));
+    let v = echo[slot * ROWS_CELLS + u32(q.y) * 320u + u32(q.x)];
+    var o: RowsCell;
+    o.z = f32(v & 0xffffu) * 0.001;
+    o.body = ((v >> 16u) & 1u) == 1u && o.z > 0.0;
+    o.motion = f32(v >> 24u) / 255.0;
+    return o;
+}
+
+fn rows_slot(age: u32) -> u32 {
+    let head = u32(uf(103u));
+    return (head + ROWS_HIST - (age % ROWS_HIST)) % ROWS_HIST;
+}
+
+// A screen-facing dot at a world point, size in output pixels.
+fn rows_dot(vi: u32, world: vec3<f32>, size_px: f32, col: vec3<f32>) -> DotOut {
+    var o: DotOut;
+    let k = corner(vi);
+    var clip = view_proj(world);
+    if (clip.w <= 0.05) { return hidden(); }
+    clip = vec4<f32>(clip.xy + k * size_px / out_size() * 2.0 * clip.w, clip.zw);
+    o.pos = clip;
+    o.local = k;
+    o.col = col;
+    return o;
+}
+
+fn rows_light() -> vec3<f32> {
+    let a = radians(p(7u));
+    return normalize(vec3<f32>(sin(a), 0.45, -cos(a)));
+}
+
+@vertex fn vs_rows(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> DotOut {
+    let spacing = max(2.0, p(0u));
+    let rows = max(1u, u32(480.0 / spacing));
+    // One dot per history cell along the row (every other depth pixel).
+    let r = ii / 320u;
+    let x = f32(ii % 320u) * 2.0 + 1.0;
+    if (r >= rows) { return hidden(); }
+    let y = (f32(r) + 0.5) * spacing;
+    let fr = f32(r) / max(1.0, f32(rows - 1u));
+    // Older frames further down; the ripple sways the lag a little along the row.
+    let ripple = p(3u);
+    let wave = sin(x * 0.018 + f32(r) * 0.35 - time() * 2.2) * 0.5 + 0.5;
+    let age = u32(clamp(round(fr * p(2u) + wave * ripple * 1.5), 0.0, f32(ROWS_HIST - 2u)));
+    let slot = rows_slot(age);
+    let c = vec2<i32>(i32(x * 0.5), i32(y * 0.5));
+    let here = rows_cell(slot, c);
+    if (!here.body) { return hidden(); }
+    let left = rows_cell(slot, c - vec2<i32>(1, 0));
+    let right = rows_cell(slot, c + vec2<i32>(1, 0));
+    let up = rows_cell(slot, c - vec2<i32>(0, 1));
+    // Surface slope from the neighbours (skip ones off the body).
+    let zl = select(here.z, left.z, left.body && abs(left.z - here.z) < 0.15);
+    let zr = select(here.z, right.z, right.body && abs(right.z - here.z) < 0.15);
+    let zu = select(here.z, up.z, up.body && abs(up.z - here.z) < 0.15);
+    let px_m = here.z / FOCAL * 2.0;
+    let n = normalize(vec3<f32>(-(zr - zl) / (2.0 * px_m), (zu - here.z) / px_m, -1.0));
+    var world = unproject(vec2<f32>(x, y), here.z);
+    world.y += sin(x * 0.03 - time() * 3.0 + f32(r) * 0.6) * 0.012 * ripple * (0.3 + here.motion * 3.0);
+    let lit = 0.3 + 0.9 * max(dot(n, rows_light()), 0.0);
+    let hue = clamp(0.15 + (1.0 - fr) * 0.55 + here.motion * 0.4, 0.0, 1.0);
+    var col = palette3(hue) * lit * (0.6 + (1.0 - f32(age) / f32(ROWS_HIST)) * 0.7);
+    col += pal_extra() * here.motion * 1.1;
+    // Dots stay small next to the row gap so the rows read as rows.
+    let size = p(1u) * depth_px_scale() * 0.55 * (1.0 + here.motion * 0.4);
+    return rows_dot(vi, world, max(size, 0.75), col * p(6u));
+}
+
+@vertex fn vs_rows_dust(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> DotOut {
+    let per = 160u * 120u;
+    let age = 1u + ii / per;
+    let cell = ii % per;
+    let dust = p(4u);
+    if (dust <= 0.01 || age >= ROWS_HIST) { return hidden(); }
+    let c = vec2<i32>(i32(cell % 160u) * 2, i32(cell / 160u) * 2);
+    let then = rows_cell(rows_slot(age), c);
+    if (!then.body || then.motion < 0.15) { return hidden(); }
+    // A share of the moving cells shed a mote, more with Dust.
+    let k = cell * 2654435761u + age * 40503u;
+    if (hash(k) > min(1.0, then.motion * dust * 0.6)) { return hidden(); }
+    let a = f32(age) / f32(ROWS_HIST);
+    let pd = (vec2<f32>(c) + vec2<f32>(hash(k + 1u), hash(k + 2u)) * 2.0) * 2.0;
+    var world = unproject(pd, then.z);
+    let dir = normalize(vec3<f32>(hash(k + 3u) - 0.5, hash(k + 4u) * 0.8 + 0.3, hash(k + 5u) - 0.5));
+    let swirl = vec3<f32>(sin(time() * 0.9 + hash(k + 6u) * 6.28), 0.0, cos(time() * 0.7 + hash(k + 7u) * 6.28)) * 0.04;
+    world += (dir * 0.35 + swirl) * a * p(5u);
+    let fade = (1.0 - a) * (1.0 - a);
+    let col = mix(pal_fringe(), pal_extra(), hash(k + 8u)) * fade * (0.45 + then.motion * 0.9) * p(6u) * min(dust, 1.5);
+    let size = p(1u) * depth_px_scale() * (0.7 + hash(k + 9u) * 0.8) * (1.0 - a * 0.5);
+    return rows_dot(vi, world, max(size, 0.6), col);
+}
+
+@fragment fn fs_rows(in: DotOut) -> @location(0) vec4<f32> {
+    let r2 = dot(in.local, in.local);
+    if (r2 > 1.0) { discard; }
+    let w = smoothstep(1.0, 0.55, r2) + exp(-r2 * 4.0) * 0.35;
+    return vec4<f32>(in.col * w * brightness(), 0.0);
+}
