@@ -556,8 +556,10 @@
       stepPhoneScan({type:'failed',requestId,message});
       return;
     }
-    // Room scans feed the Interactive Studio's Depth mode, hidden in this build.
-    if(!interactiveOn){reply('error','This desktop version does not take room scans for Depth mode.');return;}
+    // Every room scan can also be Light Bounce relief (nothing changes until it is picked there).
+    keepRoomScanForRelief(offer.capture);
+    // Room scans feed the Interactive Studio's Depth mode, hidden in this build: here they are only that relief.
+    if(!interactiveOn){reply('received');reply('applied','Kept on the desktop for Light Bounce: pick the LiDAR scan under Relief from.');return;}
     if(answersDepthScan(phoneScanFlow,requestId)){
       // The scan Depth setup asked for: no second question.
       stepPhoneScan({type:'offer',requestId});
@@ -592,6 +594,7 @@
   import ConfirmPopover from './lib/components/ConfirmPopover.svelte';
   import PhoneScanInbox from './lib/components/PhoneScanInbox.svelte';
   import { handlePhoneScanMessage, loadPhoneScanLibrary, phoneScanCapability } from './lib/stores/phoneScans';
+  import { keepRoomScanForRelief } from './lib/stores/roomScanRelief';
   import WelcomeModal from './lib/components/WelcomeModal.svelte';
   // EULAModal removed — no EULA in the open-source build.
   import UpdateModal from './lib/components/UpdateModal.svelte';

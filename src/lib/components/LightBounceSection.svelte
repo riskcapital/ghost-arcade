@@ -4,6 +4,7 @@
   import { layers, selectedLayer, project } from '../stores/layers';
   import { nativeRendererRuntime } from '../stores/nativeRenderer';
   import type { LightBounceConfig } from '../types';
+  import { isLidarReliefLayer, makeLidarReliefLayer, roomScanForRelief } from '../stores/roomScanRelief';
   import { DEFAULT_LIGHT_BOUNCE, GRAPH_EMITTER_TYPES, SCREEN_SURFACE, canEmitLight, isLightBounceSurface } from '../utils/lightBounce';
 
   const host = $derived($selectedLayer);
@@ -18,6 +19,23 @@
   }));
   const gpuMs = $derived($nativeRendererRuntime.radianceGpuMs);
   const onScreen = $derived(config.surfaceLayerId === SCREEN_SURFACE);
+  // A room scan's relief is a height image on a hidden layer: shown here as its own choice.
+  const fromScan = $derived(config.relief === 'image' && isLidarReliefLayer(($layers ?? []).find((l) => l.id === config.reliefLayerId)));
+  let scanBusy = $state(false);
+  let scanError = $state('');
+
+  async function useRoomScan() {
+    scanBusy = true;
+    scanError = '';
+    try {
+      const id = await makeLidarReliefLayer(($project.width || 1920) / ($project.height || 1080));
+      set({ relief: 'image', reliefLayerId: id });
+    } catch (err) {
+      scanError = err instanceof Error ? err.message : 'The room scan could not be used.';
+    } finally {
+      scanBusy = false;
+    }
+  }
 
   function pickSurface(value: string) {
     const surfaceLayerId = value || null;
@@ -36,6 +54,7 @@
   }
 
   function pickRelief(value: string) {
+    if (value === 'lidar') { void useRoomScan(); return; }
     const relief = value as LightBounceConfig['relief'];
     const keep = config.reliefLayerId && ($layers ?? []).some((l) => l.id === config.reliefLayerId);
     set({ relief, reliefLayerId: relief === 'image' || relief === 'layer' ? (keep ? config.reliefLayerId : null) : null });
@@ -70,16 +89,23 @@
       </div>
       <div class="control-row">
         <span class="control-label">Relief from</span>
-        <select aria-label="Relief from" value={config.relief}
+        <select aria-label="Relief from" value={fromScan ? 'lidar' : config.relief} disabled={scanBusy}
           onchange={(e) => pickRelief((e.target as HTMLSelectElement).value)}>
-          <option value="lidar" disabled>iPhone LiDAR scan (Auto Map) (coming soon)</option>
+          <option value="lidar" disabled={!$roomScanForRelief && !fromScan}>iPad / iPhone LiDAR scan (Auto Map)</option>
           <option value="image">Height image…</option>
           <option value="layer">Depth layer…</option>
           {#if !onScreen}<option value="luminance">Surface brightness</option>{/if}
           <option value="none">None (flat wall)</option>
         </select>
       </div>
-      {#if config.relief === 'image' || config.relief === 'layer'}
+      {#if fromScan}
+        <div class="control-row">
+          <span class="control-label">Room scan</span>
+          <button type="button" class="scan-btn" disabled={scanBusy || !$roomScanForRelief}
+            title={$roomScanForRelief ? 'Use the latest room scan from the iPad or iPhone' : 'Send a new room scan from the iPad or iPhone first'}
+            onclick={() => void useRoomScan()}>{scanBusy ? 'Building…' : 'Use the latest scan'}</button>
+        </div>
+      {:else if config.relief === 'image' || config.relief === 'layer'}
         <div class="control-row">
           <span class="control-label">{config.relief === 'image' ? 'Height image' : 'Depth layer'}</span>
           <select aria-label="Relief layer" value={config.reliefLayerId ?? ''}
@@ -94,7 +120,10 @@
       {#if onScreen}
         <p class="hint">The light lands on the real wall: only the light and its shadows are projected. For shadows from the wall's shape, pick a height image of it.</p>
       {/if}
-      <p class="hint">A linked iPad can send live LiDAR depth as the relief: turn on LiDAR relief in its Touch Stage.</p>
+      {#if scanError}<p class="hint error" role="alert">{scanError}</p>{/if}
+      {#if !$roomScanForRelief && !fromScan}
+        <p class="hint">For relief from a LiDAR scan: on the iPad or iPhone, Auto Map, then Scan room for Depth mode, then Send to desktop. A linked iPad can also send live LiDAR depth: turn on LiDAR relief in its Touch Stage.</p>
+      {/if}
 
       <span class="subsection-label">Lights</span>
       {#each lights as layer (layer.id)}
@@ -149,6 +178,7 @@
   .toggle-label input { width: 14px; height: 14px; }
   .hint { margin: 2px 0 8px; font-size: var(--ga-text-meta); line-height: 1.45; color: var(--ga-ink-2); }
   .hint.warn { color: var(--ga-amber, var(--ga-ink-1)); }
+  .hint.error { color: var(--ga-red, var(--ga-ink-1)); }
   .subsection-label {
     font-size: var(--ga-text-eyebrow); font-weight: 700; color: var(--ga-ink-2); text-transform: uppercase;
     letter-spacing: var(--ga-eyebrow-tracking); display: block; margin: 10px 0 6px;
@@ -163,4 +193,9 @@
     flex: 1; min-width: 0; height: var(--ga-control-h); background: var(--ga-slot); color: var(--ga-ink-0);
     border: 1px solid var(--ga-line-2); padding: 0 6px; border-radius: var(--ga-r-hard); font-size: var(--ga-text-control);
   }
+  .control-row .scan-btn {
+    flex: 1; min-width: 0; height: var(--ga-control-h); background: var(--ga-slot); color: var(--ga-ink-0);
+    border: 1px solid var(--ga-line-2); border-radius: var(--ga-r-hard); font-size: var(--ga-text-control); cursor: pointer;
+  }
+  .control-row .scan-btn:disabled { color: var(--ga-ink-2); cursor: default; }
 </style>
