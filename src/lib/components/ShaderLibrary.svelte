@@ -6,6 +6,8 @@
   import { estimateShaderLoadRating } from '../isf/loadRating';
   import { shaderLibrary, type SavedShader } from '../stores/shaderLibrary';
   import { communityCredit } from '../community/catalogV2';
+  import { audioLabPaid } from '../addons/addonAccess';
+  import { audioLabVoiceEntries } from '../music/standaloneVoices';
 
   export let isOpen = false;
   export let currentShaderIds: Set<string> = new Set();
@@ -66,7 +68,13 @@
   $: librarySaved = $shaderLibrary.shaders.filter((s: SavedShader) => s.type === 'shader-isf');
 
   // Build the unified card list whenever inputs change.
-  $: allCards = buildCards(manifestShaders, librarySaved);
+  // Audio Lab's voices, with a paid licence (not the trial).
+  let voiceEntries: { file: string; name: string; category: string; tags: string[]; thumbnail: string }[] = [];
+  $: if ($audioLabPaid && isOpen && !voiceEntries.length) void audioLabVoiceEntries().then((v) => { voiceEntries = v; });
+  $: allCards = [
+    ...buildCards(manifestShaders, librarySaved),
+    ...($audioLabPaid ? voiceEntries.map((v): ShaderCard => ({ trayId: `isf:${v.file}`, name: v.name, source: 'manifest', category: v.category, tags: v.tags, thumbnail: v.thumbnail, manifest: { file: v.file, category: v.category, tags: v.tags } })) : []),
+  ];
   $: categories = uniqueCategories(allCards);
   $: filteredCards = applyFilters(allCards, searchQuery, filterCategory, sourceFilter);
   $: selectedCount = selected.size;

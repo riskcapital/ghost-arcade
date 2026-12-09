@@ -42,6 +42,7 @@
   import { liveOutput, toggleOutputFullscreen, openOutputDisplayMenu } from '../stores/liveOutput';
   import { probeHasAudioTrack } from '../audio/clipAudioBus';
   import { keyframeTrayOpen } from '../stores/keyframeTimeline';
+  import { addonPaid } from '../addons/addonAccess';
   import { workspace } from '../stores/workspace';
   import { END_PERFORM_SET_EVENT } from '../workspaces/performSet';
   import WorkspaceSwitch from './WorkspaceSwitch.svelte';
@@ -2350,6 +2351,11 @@
           manifest.version === 2
             ? manifest.shaders.filter((s: any) => s.enabled !== false)
             : manifest.shaders.map((f: string) => ({ file: f }));
+        // Audio Lab's voices, with a paid licence (not the trial).
+        if (addonPaid('addon.audio-lab')) {
+          const { audioLabVoiceEntries } = await import('../music/standaloneVoices');
+          for (const v of await audioLabVoiceEntries()) entries.push({ file: v.file });
+        }
 
         for (const entry of entries) {
           const filename = entry.file;
@@ -2361,7 +2367,7 @@
 
             const shaderItem: ShaderItem = {
               id: generateUUID(),
-              name: filename.replace('.fs', '').replace('DM-', ''),
+              name: filename.replace('.fs', '').replace('DM-', '').replace(/^VX-/, ''),
               src: `./ISF/${encodedPath}`,
               shaderCode,
               inputs: parsed.metadata.INPUTS as ISFInputDef[],

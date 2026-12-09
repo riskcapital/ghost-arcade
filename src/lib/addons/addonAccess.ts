@@ -165,6 +165,30 @@ export const addonAccess: Readable<Record<AddonProductId, boolean>> = derived(st
 let usable: Record<AddonProductId, boolean> = { 'addon.audio-lab': false, 'addon.analog-synth': true };
 addonAccess.subscribe((value) => { usable = value; });
 
+let paid: Record<AddonProductId, boolean> = { 'addon.audio-lab': false, 'addon.analog-synth': true };
+status.subscribe(($s) => {
+  const kind = (id: AddonProductId) => $s.products[id]?.state?.kind;
+  paid = {
+    'addon.audio-lab': kind('addon.audio-lab') === 'licensed' || kind('addon.audio-lab') === 'offline-grace',
+    'addon.analog-synth': true,
+  };
+});
+
+/** Audio Lab is bought (not the trial): its voices are offered outside it. */
+export const audioLabPaid: Readable<boolean> = derived(status, ($s) => {
+  const kind = $s.products['addon.audio-lab']?.state?.kind;
+  return kind === 'licensed' || kind === 'offline-grace';
+});
+
+/**
+ * True when this add-on is bought (a licence, or its offline grace), not
+ * on trial. Features sold only to buyers (Audio Lab's voices outside Audio
+ * Lab) check this. Synchronous: safe in render paths.
+ */
+export function addonPaid(id: AddonProductId): boolean {
+  return paid[id] === true;
+}
+
 /** True when this add-on can be used now. Synchronous: safe in render paths. */
 export function addonUsable(id: AddonProductId): boolean {
   return usable[id] === true;

@@ -78,6 +78,8 @@ import { shaderUsesISFAudioRows } from '$lib/isf/parser';
 import { WGSL_STDLIB, resolveGhostWgsl } from '$lib/renderer/wgsl';
 import { isNativeReadyGpuShaderId } from '$lib/renderer/gpuShaderCatalog';
 import { isEngineVoiceLayer } from '$lib/music/engineVoices';
+import { isStandaloneVoice, lockedVoiceInputs, standaloneVoices } from '$lib/music/standaloneVoices';
+import { addonPaid } from '$lib/addons/addonAccess';
 import { audioReactiveInstrumentsAvailable } from '$lib/plugins/addons';
 import { describeNativeGraphQuality, resolveNativeGraphQuality, type NativeGraphQualityState } from '$lib/renderer/nativeGraphQuality';
 import { noteCameraLiveSourceImport, pruneCameraLiveSources } from '$lib/renderer/cameraLiveSource';
@@ -6343,10 +6345,13 @@ export class NativeRendererSync {
       }
       // Uniforms go out when the source changes and when only its shader or
       // JS param values do; a values change no longer rebinds the source.
+      // An Audio Lab voice placed on its own is driven from the live sound
+      // (or its auto pattern) every frame, like the studio drives its own.
+      const standaloneVoice = !!src2?.shaderCode && isStandaloneVoice(src2?.src ?? src2?.name, src2?.id);
       if (
         src2?.shaderCode &&
         layer.visible &&
-        (!prev || prev.sourceSig !== snap.sourceSig || prev.valuesSig !== snap.valuesSig)
+        (standaloneVoice || !prev || prev.sourceSig !== snap.sourceSig || prev.valuesSig !== snap.valuesSig)
       ) {
         const shaderId = `${src2.id}:${hashString(nativeShaderCode(src2)!)}`;
         const shaderTime = nativeShaderClockSeconds(
@@ -6382,6 +6387,15 @@ export class NativeRendererSync {
                 colorInputs[key] = [val[0], val[1], val[2], val[3] ?? 1];
               }
             }
+          }
+        }
+        if (standaloneVoice) {
+          if (addonPaid('addon.audio-lab')) {
+            standaloneVoices.advance({ time: now / 1000, bpm: visual.bpm || 120 }, visual);
+            const auto = (src2.shaderValues as Record<string, unknown> | undefined)?.vxAuto === true;
+            Object.assign(floatInputs, standaloneVoices.inputs(Number(floatInputs.vxSource ?? 0), auto));
+          } else {
+            Object.assign(floatInputs, lockedVoiceInputs());
           }
         }
 
