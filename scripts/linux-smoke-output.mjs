@@ -116,8 +116,9 @@ export const stepOutputAndQuit = {
   id: 'h', title: 'Outputs opens the output full-screen and closes it, the app quits cleanly',
   async run(t) {
     const { c } = t;
-    // Back to mapping through the VJ header's half of the Mapping | VJ switch.
-    const toMapping = el.byTitle('Switch to mapping (stops the live output)');
+    // Back to mapping through the VJ header's half of the Mapping | VJ switch
+    // (the VJ set keeps playing behind it).
+    const toMapping = el.byTitle('Switch to mapping (the set keeps playing on the outputs)');
     if (await c.exists(toMapping)) { await c.clickElement(toMapping); await sleep(1500); }
     // The top bar's Outputs button. With no rig it opens the single main
     // output full-screen (it replaced Output Window + Fullscreen), and

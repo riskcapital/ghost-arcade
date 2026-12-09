@@ -25,5 +25,5 @@ export const DROSTIC_WORDS: Record<string, string> = {
   'VJ Mode': 'Live mode',
   'Mapping mode': 'Stage mode',
   'Switch to Mapping': 'Switch to Stage',
-  'Switch to mapping (stops the live output)': 'Switch to Stage (stops the live output)',
+  'Switch to mapping (the set keeps playing on the outputs)': 'Switch to Stage (the set keeps playing on the outputs)',
 };
