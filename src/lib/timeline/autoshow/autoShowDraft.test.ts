@@ -65,6 +65,49 @@ beforeAll(() => {
   structure = detectSongStructure(f, tempo, { origin: 0, start: 0, end: f.duration });
 });
 
+describe('Auto show LEDs and Lines layers', () => {
+  const linesLayer = { ...quad('lines1', 0, 0, 1, 1), name: 'Neon', type: 'lines', linesContent: { elements: [] } } as unknown as Layer;
+
+  it('lays an LED block per section, a fallback color under the build and drop patterns', () => {
+    const d = draftAutoShow(input({ stage: { ...input().stage, ledRows: ['led:strip'], ledControllers: [{ id: 'strip', name: 'Strip' }] } }));
+    const kinds = d.ledClips.map((c) => c.label);
+    expect(kinds).toContain('Intro glow');
+    expect(kinds).toContain('Build chase');
+    expect(kinds).toContain('Drop');
+    expect(kinds).toContain('Outro glow');
+    const drop = d.ledClips.find((c) => c.label === 'Drop')!;
+    expect(drop.kind).toBe('effect');
+    expect(drop.fallback).toMatch(/^#[0-9a-f]{6}$/);
+    // Builds speed up phrase by phrase.
+    const chase = d.ledClips.filter((c) => c.label === 'Build chase').slice(0, 2);
+    expect(chase[1].speed).toBeGreaterThan(chase[0].speed);
+    // Blocks follow each other without overlapping.
+    const sorted = [...d.ledClips].sort((a, b) => a.startTime - b.startTime);
+    for (let i = 1; i < sorted.length; i++) expect(sorted[i].startTime).toBeGreaterThanOrEqual(sorted[i - 1].startTime + sorted[i - 1].duration - 1e-3);
+  });
+
+  it('drives a Lines layer section by section, then gives it back its own values, and never makes it a piece', () => {
+    const stage = { ...input().stage, layers: [...layers, linesLayer], linesLayers: [{ id: 'lines1', name: 'Neon', own: { 'lines:bloom': 0.25, 'lines:reveal': 0 } }] };
+    const d = draftAutoShow(input({ stage }));
+    expect(d.groups.pieces.some((p) => p.id === 'lines1')).toBe(false);
+    const reveal = d.lines.find((l) => l.target.scope === 'layer' && (l.target as { id: string }).id === 'lines1' && l.key === 'lines:reveal')!;
+    expect(reveal).toBeTruthy();
+    expect(reveal.points.every((p) => p.c === 'hold')).toBe(true);
+    expect(reveal.points[0].v).toBe(1); // intro: left to right
+    const bloom = d.lines.find((l) => (l.target as { id?: string }).id === 'lines1' && l.key === 'lines:bloom')!;
+    expect(bloom.points[bloom.points.length - 1].v).toBe(0.25);
+    expect(Math.max(...bloom.points.map((p) => p.v))).toBeGreaterThan(1.5); // the drops
+  });
+
+  it('leaves a Lines key that already has a line alone', () => {
+    const stage = { ...input().stage, linesLayers: [{ id: 'lines1', name: 'Neon' }] };
+    const existing = { ...input().existing, lines: [{ id: 'x', target: { scope: 'layer' as const, id: 'lines1' }, key: 'lines:bloom', kind: 'continuous' as const, min: 0, max: 3, points: [] }] };
+    const d = draftAutoShow(input({ stage, existing }));
+    expect(d.lines.some((l) => (l.target as { id?: string }).id === 'lines1' && l.key === 'lines:bloom')).toBe(false);
+    expect(d.lines.some((l) => (l.target as { id?: string }).id === 'lines1' && l.key === 'lines:reveal')).toBe(true);
+  });
+});
+
 describe('the Auto show draft', () => {
   it('adds the content rows on the hero piece, its groups as named orders, Score\'s sections and lines', () => {
     const d = draftAutoShow(input());

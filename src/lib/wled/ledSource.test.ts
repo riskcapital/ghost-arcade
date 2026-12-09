@@ -101,4 +101,27 @@ describe('LEDs show', () => {
     expect(coreWLEDBlocker(strip({ ledSource: 'fx' }), ctx as any)).toBe('led source');
     expect(coreWLEDBlocker(strip({ ledSource: 'auto' }), ctx as any)).toBe('led source');
   });
+
+  it('LED FX on their own: a Multiply effect still lights the strip', () => {
+    const effect = chase({ colorSource: 'custom', color: '#ff0000', secondaryColor: '#ff0000', blendMode: 'multiply' });
+    expect(lit(render(strip({ ledSource: 'fx' }), filled(0), [effect], [1000]).output)).toBeGreaterThan(0);
+  });
+
+  it('new LED FX add by default', () => {
+    expect(createWLEDEffect('breathing').blendMode).toBe('add');
+  });
+
+  it('a fallback color lights the LEDs the pattern leaves off', () => {
+    const effect = chase({ colorSource: 'custom', color: '#00ff00', secondaryColor: '#00ff00', fallbackColor: '#800080' });
+    const out = render(strip({ ledSource: 'fx' }), filled(0), [effect], [1000]).output;
+    let green = 0;
+    let purple = 0;
+    for (let i = 0; i < out.length; i += 3) {
+      if (out[i + 1] > 200) green += 1;
+      else if (out[i] > 100 && out[i + 2] > 100) purple += 1;
+      expect(Math.max(out[i], out[i + 1], out[i + 2])).toBeGreaterThan(40);
+    }
+    expect(green).toBeGreaterThan(0);
+    expect(purple).toBeGreaterThan(0);
+  });
 });

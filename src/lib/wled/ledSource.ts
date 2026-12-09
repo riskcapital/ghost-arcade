@@ -23,6 +23,17 @@ export interface LedSourceState {
   blank: Uint8Array;
 }
 
+/**
+ * Multiply, Gate and Colorize shape what is under them; over black they
+ * leave black. With nothing under them they draw as Add instead.
+ */
+function overBlack(effects: WLEDEffect[]): WLEDEffect[] {
+  if (!effects.some(effect => effect.blendMode === 'multiply' || effect.blendMode === 'gate' || effect.blendMode === 'colorize')) return effects;
+  return effects.map(effect => effect.blendMode === 'multiply' || effect.blendMode === 'gate' || effect.blendMode === 'colorize'
+    ? { ...effect, blendMode: 'add' }
+    : effect);
+}
+
 export function createLedSourceState(count: number): LedSourceState {
   return { mix: 0, lastMs: Number.NaN, fx: new Uint8Array(count * 3), blank: new Uint8Array(count * 3) };
 }
@@ -54,7 +65,7 @@ export function renderLedSource(
     state.mix = 1;
     state.lastMs = nowMs;
     state.blank.fill(0);
-    return applyWLEDEffects(state.blank, output, controller, groups, effects, automation, nowMs, bpm);
+    return applyWLEDEffects(state.blank, output, controller, groups, overBlack(effects), automation, nowMs, bpm);
   }
 
   const target = ledFxTakeover(ledBufferLuma(source), controller.darkLevel ?? DEFAULT_LED_DARK_LEVEL);
@@ -67,7 +78,7 @@ export function renderLedSource(
   output.set(source.subarray(0, output.length));
   if (state.mix === 0) return output;
   state.blank.fill(0);
-  applyWLEDEffects(state.blank, state.fx, controller, groups, effects, automation, nowMs, bpm);
+  applyWLEDEffects(state.blank, state.fx, controller, groups, overBlack(effects), automation, nowMs, bpm);
   const mix = state.mix;
   for (let index = 0; index < output.length; index += 1) {
     output[index] = Math.round(output[index] * (1 - mix) + state.fx[index] * mix);

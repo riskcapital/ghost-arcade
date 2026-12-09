@@ -28,6 +28,7 @@
  *   video:rate                 video playback speed
  *   gpu:<param>                a GPU layer shader control
  *   look:<field>               the layer's edge Look as a whole (see LOOK_FIELDS)
+ *   lines:<field>              a Lines layer's animation (see LINES_FIELDS)
  */
 import { BLEND_MODE_ORDER, type BlendMode, type Layer } from '../types';
 
@@ -39,6 +40,38 @@ type CornerShort = keyof typeof CORNER_KEYS;
 /** Fields of the whole-Look keys. Each applies to every effect of the stack. */
 export const LOOK_FIELDS = ['enabled', 'intensity', 'react', 'hue', 'chase', 'corner'] as const;
 export type LookField = (typeof LOOK_FIELDS)[number];
+
+/** A Lines layer's animation, as keys: Light Up (reveal) and its speed,
+ *  width and floor, the border pattern, bloom, afterglow and draw speed. */
+export const LINES_REVEAL_MODES = ['off', 'waveRight', 'waveLeft', 'wavePingPong', 'random'] as const;
+export const LINES_BORDER_MODES = ['off', 'blink', 'half', 'quarter'] as const;
+export const LINES_FIELDS = {
+  reveal: { label: 'Light up', kind: 'stepped', min: 0, max: LINES_REVEAL_MODES.length - 1, step: 1 },
+  revealSpeed: { label: 'Light up speed', kind: 'continuous', min: 0.02, max: 2, step: 0.01 },
+  revealWidth: { label: 'Light up width', kind: 'continuous', min: 0.05, max: 1, step: 0.01 },
+  revealFloor: { label: 'Unlit brightness', kind: 'continuous', min: 0, max: 1, step: 0.01 },
+  border: { label: 'Border', kind: 'stepped', min: 0, max: LINES_BORDER_MODES.length - 1, step: 1 },
+  bloom: { label: 'Bloom', kind: 'continuous', min: 0, max: 3, step: 0.01 },
+  afterglow: { label: 'Afterglow', kind: 'continuous', min: 0, max: 1, step: 0.01 },
+  drawSpeed: { label: 'Draw speed', kind: 'continuous', min: 0.1, max: 5, step: 0.01 },
+} as const satisfies Record<string, { label: string; kind: ParamKind; min: number; max: number; step: number }>;
+export type LinesField = keyof typeof LINES_FIELDS;
+
+const LINES_DEFAULTS: Record<LinesField, number> = { reveal: 0, revealSpeed: 0.25, revealWidth: 0.3, revealFloor: 0, border: 0, bloom: 0, afterglow: 0, drawSpeed: 1 };
+
+function readLinesField(content: any, field: LinesField): number | undefined {
+  switch (field) {
+    case 'reveal': { const i = LINES_REVEAL_MODES.indexOf(content.revealMode ?? 'off'); return i < 0 ? 0 : i; }
+    case 'border': { const i = LINES_BORDER_MODES.indexOf(content.borderMode ?? 'off'); return i < 0 ? 0 : i; }
+    case 'revealSpeed': return Number(content.revealSpeed ?? LINES_DEFAULTS.revealSpeed);
+    case 'revealWidth': return Number(content.revealWidth ?? LINES_DEFAULTS.revealWidth);
+    case 'revealFloor': return Number(content.revealFloor ?? LINES_DEFAULTS.revealFloor);
+    case 'bloom': return Number(content.bloom ?? 0);
+    case 'afterglow': return Number(content.afterglow ?? 0);
+    case 'drawSpeed': return Number(content.globalDrawSpeed ?? 1);
+  }
+  return undefined;
+}
 
 /** Meshes larger than this are left out of discovery (a 16×16 mesh would be 512 lanes). */
 export const MESH_DISCOVERY_MAX_POINTS = 100;
@@ -82,7 +115,7 @@ export function isLayerExtraKey(key: string): boolean {
   return key === 'layer:visible' || key === 'layer:blend' || key === 'video:rate'
     || key === 'group:unified' || key === 'group:override' || key === 'group:apart'
     || key.startsWith('transform:') || key.startsWith('corner:') || key.startsWith('mesh:')
-    || key.startsWith('sketch:') || key.startsWith('gpu:') || key.startsWith('look:');
+    || key.startsWith('sketch:') || key.startsWith('gpu:') || key.startsWith('look:') || key.startsWith('lines:');
 }
 
 /** The layer's own value for `key`, or undefined when the layer has no such control. */
@@ -123,6 +156,10 @@ export function readLayerExtra(layer: Layer, key: string): number | boolean | un
   if (key.startsWith('gpu:')) {
     const value = l.gpuLayerContent?.params?.[key.slice(4)];
     return typeof value === 'number' || typeof value === 'boolean' ? value : undefined;
+  }
+  if (key.startsWith('lines:')) {
+    const field = key.slice(6) as LinesField;
+    return l.type === 'lines' && l.linesContent && field in LINES_FIELDS ? readLinesField(l.linesContent, field) : undefined;
   }
   if (key.startsWith('look:')) {
     const edge = l.edgeEffects;
@@ -223,6 +260,25 @@ export function applyLayerExtra(next: any, key: string, value: number | boolean,
       next.gpuLayerContent = { ...next.gpuLayerContent, params: { ...(next.gpuLayerContent.params ?? {}) } };
     });
     next.gpuLayerContent.params[key.slice(4)] = value;
+    return true;
+  }
+  if (key.startsWith('lines:')) {
+    const field = key.slice(6) as LinesField;
+    const spec = LINES_FIELDS[field];
+    if (next.type !== 'lines' || !next.linesContent || !spec) return true;
+    once('lines', () => { next.linesContent = { ...next.linesContent }; });
+    const v = Math.max(spec.min, Math.min(spec.max, num(value)));
+    const content = next.linesContent;
+    switch (field) {
+      case 'reveal': content.revealMode = LINES_REVEAL_MODES[Math.round(v)]; break;
+      case 'border': content.borderMode = LINES_BORDER_MODES[Math.round(v)]; break;
+      case 'revealSpeed': content.revealSpeed = v; break;
+      case 'revealWidth': content.revealWidth = v; break;
+      case 'revealFloor': content.revealFloor = v; break;
+      case 'bloom': content.bloom = v; break;
+      case 'afterglow': content.afterglow = v; break;
+      case 'drawSpeed': content.globalDrawSpeed = v; break;
+    }
     return true;
   }
   if (key.startsWith('look:')) {

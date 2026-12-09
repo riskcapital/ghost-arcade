@@ -37,6 +37,8 @@ export interface TimelineLedClip {
   /** '#rrggbb'. */
   color: string;
   color2: string;
+  /** Effect and chase: what the LEDs the pattern leaves off show ('#rrggbb'); unset: dark. */
+  fallback?: string;
   /** 0..1 multiplier on the block's light. */
   brightness: number;
   /** Cycles a second (gradient, chase, look); the pattern's own speed (effect). */
@@ -92,6 +94,7 @@ export function normalizeLedClip(raw: unknown): TimelineLedClip | null {
     for (const [k, v] of Object.entries(c.params as Record<string, unknown>)) if (typeof v === 'number' && Number.isFinite(v)) params[k] = v;
     if (Object.keys(params).length) clip.params = params;
   }
+  if (typeof c.fallback === 'string' && HEX.test(c.fallback)) clip.fallback = c.fallback.toLowerCase();
   if (typeof c.lookId === 'string' && c.lookId) clip.lookId = c.lookId;
   if (typeof c.paletteId === 'string' && c.paletteId) clip.paletteId = c.paletteId;
   const where = normalizeWhere(c.where);
@@ -144,7 +147,7 @@ export function ledClipName(c: TimelineLedClip): string {
 export const LED_FX_DRAG_MIME = 'application/x-ghost-led-fx';
 
 /** The LED block an LED FX becomes on a row: its pattern, colours, params and strength. */
-export function ledBlockFromEffect(effect: Pick<WLEDEffect, 'name' | 'pattern' | 'color' | 'secondaryColor' | 'params' | 'amount' | 'speed' | 'speedMode'>): Partial<TimelineLedClip> {
+export function ledBlockFromEffect(effect: Pick<WLEDEffect, 'name' | 'pattern' | 'color' | 'secondaryColor' | 'params' | 'amount' | 'speed' | 'speedMode' | 'fallbackColor'>): Partial<TimelineLedClip> {
   const params = effect.params ?? {};
   // One plain colour reads best as a Colour block.
   if (effect.pattern === 'solid-color' && (params.colorCount ?? 1) <= 1 && (params.colorPattern ?? 0) === 0) {
@@ -157,6 +160,7 @@ export function ledBlockFromEffect(effect: Pick<WLEDEffect, 'name' | 'pattern' |
     color: effect.color,
     color2: effect.secondaryColor,
     amount: clamp(num(effect.amount, 1), 0, 1),
+    ...(effect.fallbackColor && HEX.test(effect.fallbackColor) ? { fallback: effect.fallbackColor.toLowerCase() } : {}),
     // A beat-synced pattern follows the tempo on the Timeline too; a manual
     // one keeps its speed.
     speed: effect.speedMode === 'manual' ? clamp(num(effect.speed, 0.5), 0, 8) : 0.5,

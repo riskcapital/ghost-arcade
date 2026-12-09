@@ -48,7 +48,7 @@ afterEach(() => {
 });
 
 it('plays the Timeline LED row, and a latched LED FX takes over on top of it', async () => {
-  const red = { ...createWLEDEffect('solid-color'), id: 'red', color: '#ff0000' };
+  const red = { ...createWLEDEffect('solid-color'), id: 'red', color: '#ff0000', blendMode: 'replace' as const };
   project.set({ wledControllers: [strip], wledEffects: [red] } as never);
   await frame();
   expect(lastPixels()).toEqual([0, 0, 255, 0, 0, 255]);
@@ -59,7 +59,7 @@ it('plays the Timeline LED row, and a latched LED FX takes over on top of it', a
 
 it('plays one LED FX at a time: the latched one, never a stack', async () => {
   const { applyWLEDEffects } = await import('./effects');
-  const red = { ...createWLEDEffect('solid-color'), id: 'red', color: '#ff0000', active: true };
+  const red = { ...createWLEDEffect('solid-color'), id: 'red', color: '#ff0000', active: true, blendMode: 'replace' as const };
   const green = { ...createWLEDEffect('solid-color'), id: 'green', color: '#00ff00', active: true, blendMode: 'add' as const };
   const out = new Uint8Array(6);
   applyWLEDEffects(new Uint8Array(6), out, strip, [], [red, green], undefined, 0);

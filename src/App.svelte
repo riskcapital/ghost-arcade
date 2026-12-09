@@ -604,7 +604,7 @@
   import { arrowDirection, classifyKeyTarget, meshPointsMovedBy, planMappingArrowKey } from './lib/utils/mappingNudge';
   import { advanceDragTravel, beginDragTravel, dragTravelNormalized, type DragTravel } from './lib/utils/mappingSnap';
   import { dragCanvasPoint, dragQuadPoint, moveBezierAnchor, moveBezierHandle } from './lib/utils/warpDrag';
-  import { layerUsesPerspective, quadPoint } from './lib/utils/layerQuad';
+  import { layerUsesPerspective, quadInverse, quadPoint } from './lib/utils/layerQuad';
   import { guardAltRelease, noteAltArrow } from './lib/utils/altArrowGuard';
   import { paintMaskLayerId } from './lib/stores/paintMaskTool';
   import PaintMaskOverlay from './lib/components/PaintMaskOverlay.svelte';
@@ -740,6 +740,7 @@
   } from './lib/remote/remotePairing';
   import type { Point2D, BezierPoint, Layer, WarpCorners, MediaSource, LayerShapeParams, LayerShapeType, Project } from './lib/types';
   import { createDefaultCorners, generateUUID } from './lib/types';
+  import { withOwnLineIds, duplicateLayerOwnLines } from './lib/utils/layerCopy';
   import {
     hitTestLineElements,
     lineElementCanvasPoints,
@@ -773,6 +774,8 @@
   // Drawing mode for lines layers (connected to LinesPanel)
   let linesDrawingMode: 'none' | 'freehand' | 'pointClick' = 'none';
   let linesDrawingPoints: Point2D[] = [];
+  /** Points taken back with undo while drawing, for redo (newest last). */
+  let linesRedoPoints: Point2D[] = [];
   let isLinesDrawing = false;
   let nativePreviewOverlayRaf: number | null = null;
   let nativePreviewOverlaySignature = '';
@@ -2794,6 +2797,18 @@
         return;
       }
 
+      // The aiming cursor on the outputs (Settings > Display & output), on and off.
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && !e.repeat && (e.key === 'c' || e.key === 'C')) {
+        let showing = false;
+        settings.update(s => {
+          showing = !(s.output?.outputShowCursor ?? false);
+          return { ...s, output: { ...s.output, outputShowCursor: showing } };
+        });
+        showToast(showing ? 'Cursor on output: on' : 'Cursor on output: off', 'info');
+        e.preventDefault();
+        return;
+      }
+
       // ESC exits keyboard edit mode
       if (e.key === 'Escape' && get(keyboardStore).editMode) {
         keyboardStore.setEditMode(false);
@@ -2880,6 +2895,10 @@
         // undid two things at once.
         if (showStage3D || get(workspace) === 'projection-sim') return;
         e.preventDefault();
+        // Drawing a line: the keys take back and put back its points one at
+        // a time. The line is not in the project until it is finished, so
+        // the project's undo would go back past it (to before the layer).
+        if (linesDrawingMode !== 'none' && stepLinesDrawing(undoKey)) return;
         if (undoKey === 'undo') handleUndo();
         else handleRedo();
         return;
@@ -2945,20 +2964,14 @@
           const proj = get(project);
           for (let ci = 0; ci < clipboardLayers.length; ci++) {
             const parsed = JSON.parse(clipboardLayers[ci]);
-            const offset = 0.02 * (ci + 1);
-            const newLayer: Layer = {
+            // Lands exactly on top of the original, ready to move or edit.
+            const newLayer: Layer = withOwnLineIds({
               ...parsed,
               id: generateUUID(),
               name: parsed.name + ' Copy',
               texture: undefined,
               videoElement: undefined,
-              corners: {
-                topLeft: { x: parsed.corners.topLeft.x + offset, y: parsed.corners.topLeft.y - offset },
-                topRight: { x: parsed.corners.topRight.x + offset, y: parsed.corners.topRight.y - offset },
-                bottomLeft: { x: parsed.corners.bottomLeft.x + offset, y: parsed.corners.bottomLeft.y - offset },
-                bottomRight: { x: parsed.corners.bottomRight.x + offset, y: parsed.corners.bottomRight.y - offset },
-              }
-            };
+            });
             project.update(p => ({ ...p, layers: [newLayer, ...p.layers] }));
             project.selectLayer(newLayer.id);
           }
@@ -2973,7 +2986,7 @@
         e.preventDefault();
         const sel = get(selectedLayer);
         if (sel) {
-          project.duplicateLayer(sel.id);
+          duplicateLayerOwnLines(sel.id);
           recordDiscreteAction();
         }
         return;
@@ -7240,6 +7253,27 @@
   function canvasToSvgX(nx: number): number { return canvasOffsetX + nx * canvasWidth; }
   function canvasToSvgY(ny: number): number { return canvasOffsetY + (1 - ny) * canvasHeight; }
 
+  // Mask points are positions on the layer (layer UV, y up), where both
+  // renderers cut them; the overlay draws and places them through the
+  // layer's corners so a mask stays on its layer, however small or warped.
+  function maskToCanvas(p: Point2D): Point2D {
+    const layer = $selectedLayer;
+    return layer?.corners ? quadPoint(layer.corners, p.x, p.y, layerUsesPerspective(layer)) : p;
+  }
+  function canvasToMask(p: Point2D): Point2D {
+    const layer = $selectedLayer;
+    if (!layer?.corners) return p;
+    return quadInverse(layer.corners, p, undefined, layerUsesPerspective(layer)) ?? p;
+  }
+  function maskSvgX(p: Point2D): number { return canvasToSvgX(maskToCanvas(p).x); }
+  function maskSvgY(p: Point2D): number { return canvasToSvgY(maskToCanvas(p).y); }
+  /** A mask point dragged by the pointer's travel (canvas units), moved where it is drawn. */
+  function maskDragTo(start: Point2D, travel: Point2D): Point2D {
+    const layer = $selectedLayer;
+    if (!layer?.corners) return dragCanvasPoint(start, travel);
+    return dragQuadPoint(layer.corners, start, travel, layerUsesPerspective(layer)) ?? start;
+  }
+
   // Distance from point to a line segment, plus the t-parameter of the
   // closest point along the segment. Used by the mask add-point mode to
   // pick the edge under the cursor + interpolate the insertion point.
@@ -7267,8 +7301,8 @@
       for (let i = 0; i < shape.points.length; i++) {
         const a = shape.points[i];
         const b = shape.points[(i + 1) % shape.points.length];
-        const aPx = { x: canvasToSvgX(a.x), y: canvasToSvgY(a.y) };
-        const bPx = { x: canvasToSvgX(b.x), y: canvasToSvgY(b.y) };
+        const aPx = { x: maskSvgX(a), y: maskSvgY(a) };
+        const bPx = { x: maskSvgX(b), y: maskSvgY(b) };
         const r = distToMaskSegment({ x: px, y: py }, aPx, bPx);
         if (!best || r.dist < best.dist) {
           best = { shapeIdx: si, edgeIdx: i, t: r.t, dist: r.dist, aN: a, bN: b };
@@ -7309,6 +7343,7 @@
       y = lastPt.y + dist * Math.sin(snappedAngle);
     }
 
+    linesRedoPoints = [];
     if (linesDrawingMode === 'freehand') {
       isLinesDrawing = true;
       linesDrawingPoints = [{ x, y }];
@@ -7369,11 +7404,31 @@
     }
   }
 
+  /** Undo / redo while a point-click line is being drawn: one point at a
+   *  time. False when there is nothing to step, so the project's own
+   *  undo / redo runs instead. */
+  function stepLinesDrawing(direction: 'undo' | 'redo'): boolean {
+    if (linesDrawingMode !== 'pointClick') return false;
+    if (direction === 'undo') {
+      if (!isLinesDrawing || linesDrawingPoints.length === 0) return false;
+      linesRedoPoints = [...linesRedoPoints, linesDrawingPoints[linesDrawingPoints.length - 1]];
+      linesDrawingPoints = linesDrawingPoints.slice(0, -1);
+      if (linesDrawingPoints.length === 0) isLinesDrawing = false;
+      return true;
+    }
+    if (linesRedoPoints.length === 0) return false;
+    linesDrawingPoints = [...linesDrawingPoints, linesRedoPoints[linesRedoPoints.length - 1]];
+    linesRedoPoints = linesRedoPoints.slice(0, -1);
+    isLinesDrawing = true;
+    return true;
+  }
+
   /** Leave line drawing (Esc / Cancel) and put the Lines toolbox on Select. */
   function exitLinesDrawingMode() {
     linesDrawingMode = 'none';
     isLinesDrawing = false;
     linesDrawingPoints = [];
+    linesRedoPoints = [];
     linesStore.setToolMode('select');
     window.dispatchEvent(new CustomEvent('lines-mode-change', { detail: { mode: 'select' } }));
   }
@@ -7394,6 +7449,7 @@
 
     isLinesDrawing = false;
     linesDrawingPoints = [];
+    linesRedoPoints = [];
     recordDiscreteAction();
     // Mode stays active — user can immediately draw the next line
   }
@@ -7436,8 +7492,9 @@
     const penMode = activeMaskPenMode();
     if (penMode === 'add') {
       const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-      const svgX = e.clientX - rect.left;
-      const svgY = e.clientY - rect.top;
+      // The overlay is inside the zoomed view: back to its own pixels.
+      const svgX = (e.clientX - rect.left) / viewportZoom;
+      const svgY = (e.clientY - rect.top) / viewportZoom;
       const hit = findClosestMaskEdge(svgX, svgY);
       if (hit) {
         project.insertMaskPoint($selectedLayer.id, hit.shapeIdx, hit.edgeIdx, hit.insertNorm);
@@ -7449,14 +7506,14 @@
     // anchor (handled by handleMaskAnchorMouseDown which checks the mode).
     if (penMode === 'remove') return;
 
-    const norm = mouseToCanvasCoords(e);
+    const norm = canvasToMask(mouseToCanvasCoords(e));
     const clampedAnchor: Point2D = {
       x: Math.max(0, Math.min(1, norm.x)),
       y: Math.max(0, Math.min(1, norm.y)),
     };
     // Convert anchor back to SVG-pixel space for the live preview overlay so
     // drag-distance math is in pixels (consistent with the threshold).
-    const anchorPx = { x: canvasToSvgX(clampedAnchor.x), y: canvasToSvgY(clampedAnchor.y) };
+    const anchorPx = { x: maskSvgX(clampedAnchor), y: maskSvgY(clampedAnchor) };
     maskPenDraft = {
       anchor: clampedAnchor,
       anchorPx,
@@ -7471,12 +7528,12 @@
     if (!maskPenDraft) return;
     // Track the cursor in normalized-canvas space, then convert to SVG-pixel
     // space for the preview and drag-distance calculation.
-    const norm = mouseToCanvasCoords(e);
+    const norm = canvasToMask(mouseToCanvasCoords(e));
     const clamped: Point2D = {
       x: Math.max(0, Math.min(1, norm.x)),
       y: Math.max(0, Math.min(1, norm.y)),
     };
-    const dragPx = { x: canvasToSvgX(clamped.x), y: canvasToSvgY(clamped.y) };
+    const dragPx = { x: maskSvgX(clamped), y: maskSvgY(clamped) };
     maskPenDraft.dragPx = dragPx;
     const dist = Math.hypot(dragPx.x - maskPenDraft.anchorPx.x, dragPx.y - maskPenDraft.anchorPx.y);
     maskPenDraft.isCurve = dist > MASK_DRAG_BEND_THRESHOLD;
@@ -7502,7 +7559,7 @@
 
     if (draft.isCurve) {
       // Compute cpOut in normalized space from the final mouse position.
-      const finalNorm = mouseToCanvasCoords(e);
+      const finalNorm = canvasToMask(mouseToCanvasCoords(e));
       const cpOutNorm: Point2D = {
         x: Math.max(-2, Math.min(3, finalNorm.x)),
         y: Math.max(-2, Math.min(3, finalNorm.y)),
@@ -7593,8 +7650,8 @@
       return;
     }
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const svgX = e.clientX - rect.left;
-    const svgY = e.clientY - rect.top;
+    const svgX = (e.clientX - rect.left) / viewportZoom;
+    const svgY = (e.clientY - rect.top) / viewportZoom;
     maskHoverPx = { x: svgX, y: svgY };
     const hit = findClosestMaskEdge(svgX, svgY);
     if (hit) {
@@ -7625,7 +7682,7 @@
   function handleMaskAnchorDrag(e: MouseEvent) {
     if (!draggingMaskAnchor || !$selectedLayer?.mask || !maskDragStart) return;
     // The point and its curve handles move together, kept on the canvas.
-    const moved = moveBezierAnchor(maskDragStart, dragCanvasPoint(maskDragStart, pointTravelTo(e)));
+    const moved = moveBezierAnchor(maskDragStart, maskDragTo(maskDragStart, pointTravelTo(e)));
     project.updateMaskPoint($selectedLayer.id, draggingMaskAnchor.shapeIndex, draggingMaskAnchor.pointIndex, moved);
   }
 
@@ -7666,7 +7723,7 @@
     if (!start || !pt) return;
     // The handle is kept on the canvas; the opposite one mirrors through
     // the point unless Alt is held (matches CustomShapeHandles).
-    const moved = moveBezierHandle(pt, which, dragCanvasPoint(start, pointTravelTo(e)), e.altKey);
+    const moved = moveBezierHandle(pt, which, maskDragTo(start, pointTravelTo(e)), e.altKey);
     project.updateMaskPoint($selectedLayer.id, shapeIndex, pointIndex, moved);
   }
 
@@ -7694,7 +7751,7 @@
   function buildMaskShapePath(shape: { points: BezierPoint[]; closed: boolean }): string {
     const pts = shape.points;
     if (pts.length < 2) return '';
-    let d = `M ${canvasToSvgX(pts[0].x)},${canvasToSvgY(pts[0].y)}`;
+    let d = `M ${maskSvgX(pts[0])},${maskSvgY(pts[0])}`;
     const segCount = shape.closed ? pts.length : pts.length - 1;
     for (let i = 0; i < segCount; i++) {
       const a = pts[i];
@@ -7703,9 +7760,9 @@
       if (hasCurve) {
         const cp1 = a.cpOut ?? a;
         const cp2 = b.cpIn ?? b;
-        d += ` C ${canvasToSvgX(cp1.x)},${canvasToSvgY(cp1.y)} ${canvasToSvgX(cp2.x)},${canvasToSvgY(cp2.y)} ${canvasToSvgX(b.x)},${canvasToSvgY(b.y)}`;
+        d += ` C ${maskSvgX(cp1)},${maskSvgY(cp1)} ${maskSvgX(cp2)},${maskSvgY(cp2)} ${maskSvgX(b)},${maskSvgY(b)}`;
       } else {
-        d += ` L ${canvasToSvgX(b.x)},${canvasToSvgY(b.y)}`;
+        d += ` L ${maskSvgX(b)},${maskSvgY(b)}`;
       }
     }
     if (shape.closed) d += ' Z';
@@ -8980,15 +9037,15 @@
                   {#each shape.points as pt, pIdx}
                     {#if pt.cpIn}
                       <line
-                        x1={canvasToSvgX(pt.x)} y1={canvasToSvgY(pt.y)}
-                        x2={canvasToSvgX(pt.cpIn.x)} y2={canvasToSvgY(pt.cpIn.y)}
+                        x1={maskSvgX(pt)} y1={maskSvgY(pt)}
+                        x2={maskSvgX(pt.cpIn)} y2={maskSvgY(pt.cpIn)}
                         stroke="#ff00ff" stroke-width="1" opacity="0.6"
                       />
                     {/if}
                     {#if pt.cpOut}
                       <line
-                        x1={canvasToSvgX(pt.x)} y1={canvasToSvgY(pt.y)}
-                        x2={canvasToSvgX(pt.cpOut.x)} y2={canvasToSvgY(pt.cpOut.y)}
+                        x1={maskSvgX(pt)} y1={maskSvgY(pt)}
+                        x2={maskSvgX(pt.cpOut)} y2={maskSvgY(pt.cpOut)}
                         stroke="#ff00ff" stroke-width="1" opacity="0.6"
                       />
                     {/if}
@@ -8996,8 +9053,8 @@
                 {/if}
                 <!-- Anchor dots + indices (for ALL anchors, open or closed) -->
                 {#each shape.points as pt, pIdx}
-                  {@const ax = canvasToSvgX(pt.x)}
-                  {@const ay = canvasToSvgY(pt.y)}
+                  {@const ax = maskSvgX(pt)}
+                  {@const ay = maskSvgY(pt)}
                   {@const isDragging = draggingMaskAnchor?.shapeIndex === sIdx && draggingMaskAnchor?.pointIndex === pIdx}
                   {@const isCloseTarget = !shape.closed && pIdx === 0 && shape.points.length >= 3}
                   {@const isPicked = $mappingPointSelection?.kind === 'mask-point' && $mappingPointSelection.layerId === $selectedLayer.id && $mappingPointSelection.shapeIndex === sIdx && $mappingPointSelection.index === pIdx && !$mappingPointSelection.handle}
@@ -9041,8 +9098,8 @@
                   {#if pt.cpIn}
                     <circle
                       class="mask-handle"
-                      cx={canvasToSvgX(pt.cpIn.x)}
-                      cy={canvasToSvgY(pt.cpIn.y)}
+                      cx={maskSvgX(pt.cpIn)}
+                      cy={maskSvgY(pt.cpIn)}
                       r="5"
                       fill={$mappingPointSelection?.kind === 'mask-point' && $mappingPointSelection.layerId === $selectedLayer.id && $mappingPointSelection.shapeIndex === sIdx && $mappingPointSelection.index === pIdx && $mappingPointSelection.handle === 'cpIn' ? '#00ff88' : '#ff00ff'}
                       stroke="#fff"
@@ -9056,8 +9113,8 @@
                   {#if pt.cpOut}
                     <circle
                       class="mask-handle"
-                      cx={canvasToSvgX(pt.cpOut.x)}
-                      cy={canvasToSvgY(pt.cpOut.y)}
+                      cx={maskSvgX(pt.cpOut)}
+                      cy={maskSvgY(pt.cpOut)}
                       r="5"
                       fill={$mappingPointSelection?.kind === 'mask-point' && $mappingPointSelection.layerId === $selectedLayer.id && $mappingPointSelection.shapeIndex === sIdx && $mappingPointSelection.index === pIdx && $mappingPointSelection.handle === 'cpOut' ? '#00ff88' : '#ff00ff'}
                       stroke="#fff"
@@ -9080,9 +9137,9 @@
                 {@const openShapeForDraft = findOpenMaskShape(maskShapes)}
                 {#if openShapeForDraft && openShapeForDraft.points.length > 0}
                   {@const lastPt = openShapeForDraft.points[openShapeForDraft.points.length - 1]}
-                  {@const prevPx = { x: canvasToSvgX(lastPt.x), y: canvasToSvgY(lastPt.y) }}
+                  {@const prevPx = { x: maskSvgX(lastPt), y: maskSvgY(lastPt) }}
                   {@const prevCpOutPx = lastPt.cpOut
-                    ? { x: canvasToSvgX(lastPt.cpOut.x), y: canvasToSvgY(lastPt.cpOut.y) }
+                    ? { x: maskSvgX(lastPt.cpOut), y: maskSvgY(lastPt.cpOut) }
                     : prevPx}
                   <path
                     d={`M ${prevPx.x},${prevPx.y} C ${prevCpOutPx.x},${prevCpOutPx.y} ${cpInPx.x},${cpInPx.y} ${anchorPx.x},${anchorPx.y}`}
