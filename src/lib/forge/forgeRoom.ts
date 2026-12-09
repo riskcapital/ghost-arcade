@@ -158,7 +158,7 @@ export function forgeRoomParams(
       camera,
       lights,
       fog: { density: num(p.haze, 0.045, 0, 0.2), heightFalloff: layout === 'tunnel' ? 0 : 0.12, anisotropy: 0.5, noise: 0.7 },
-      optics: { bloom: num(p.bloom, 0.18, 0, 0.6), exposure: num(p.exposure, 1.1, 0.25, 3), vignette: 0.45 },
+      optics: { bloom: num(p.bloom, 0.18, 0, 0.6), streak: 0, exposure: num(p.exposure, 1.1, 0.25, 3), vignette: 0.45 },
       ambient: { sky: [0.0006, 0.0006, 0.0009], ground: [0.0002, 0.0002, 0.0002], strips: 0.02 },
       producers,
     },
@@ -167,7 +167,7 @@ export function forgeRoomParams(
 
 /** One-click starting points (GPULayerPanel's Looks row). */
 export const ROOM_LOOKS: GpuShaderLook[] = [
-  { id: 'arena', label: 'Arena', params: { beams: true, drift: 0.15 } },
+  { id: 'arena', label: 'Arena', params: { drift: 0.15 } },
   { id: 'skyline', label: 'Skyline', params: { layout: 'city', columns: 64, rows: 24, width: 10, depth: 7, maxHeight: 2.6, echo: 5, palette: 'ocean', angle: 40, orbit: 0.03, scroll: 3, wave: 0.2, glowAbove: 1 } },
   { id: 'lattice', label: 'Lattice', params: { layout: 'lattice', columns: 96, rows: 32, width: 11, depth: 7, maxHeight: 2.8, echo: 3, fill: 0.55, palette: 'aurora', haze: 0.02, orbit: 0.05, drift: 0.3, scroll: 4, wave: 0.25 } },
   {

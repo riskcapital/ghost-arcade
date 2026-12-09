@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { deriveDefaults } from '$lib/renderer/gpuShaderTypes';
-import { forgeRoomParamSchema, forgeRoomParams } from './forgeRoom';
+import { ROOM_LOOKS, forgeRoomParamSchema, forgeRoomParams } from './forgeRoom';
 
 const scene = (params: Record<string, unknown>, rowOf?: (s: string) => number) => forgeRoomParams(params, rowOf).forge;
 const room = (params: Record<string, unknown>, rowOf?: (s: string) => number) =>
@@ -25,6 +25,8 @@ describe('Data Room params', () => {
   it('turns beams off and maps smoothing to an easing rate', () => {
     expect(scene({ beams: false }).lights).toEqual([]);
     expect(scene({}).lights).toEqual([]);
+    expect((scene({}).optics as { streak: number }).streak).toBe(0);
+    for (const look of ROOM_LOOKS) expect(look.params.beams).toBeUndefined();
     expect((scene({ beams: true }).lights as unknown[]).length).toBe(2);
     expect(room({ ease: 0 }).ease).toBeCloseTo(1);
     expect((room({ ease: 1 }).ease as number) < 0.05).toBe(true);
