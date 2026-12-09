@@ -41,10 +41,15 @@ export const forgeRoomParamSchema: ParamControl[] = [
   { kind: 'slider', key: 'echo', label: 'Echo (samples per row)', min: 0, max: 32, step: 0.5, default: 4, group: 'Room' },
   { kind: 'slider', key: 'ease', label: 'Smoothing', min: 0, max: 1, step: 0.01, default: 0.88, group: 'Room' },
 
+  { kind: 'slider', key: 'autoRange', label: 'Auto-range', min: 0, max: 1, step: 0.01, default: 0.8, group: 'Motion' },
+  { kind: 'slider', key: 'pulse', label: 'Change ripples', min: 0, max: 2, step: 0.01, default: 0.6, group: 'Motion' },
+  { kind: 'slider', key: 'wave', label: 'Breathing', min: 0, max: 1, step: 0.01, default: 0.15, group: 'Motion' },
+  { kind: 'slider', key: 'scroll', label: 'Scroll', min: -20, max: 20, step: 0.1, default: 0, group: 'Motion' },
+
   { kind: 'slider', key: 'glow', label: 'Glow', min: 0, max: 4, step: 0.01, default: 1, group: 'Light' },
   { kind: 'slider', key: 'cap', label: 'Cap thickness', min: 0, max: 0.5, step: 0.005, default: 0.04, group: 'Light' },
   { kind: 'slider', key: 'glowAbove', label: 'Peaks glow above', min: 0, max: 1, step: 0.01, default: 1, group: 'Light' },
-  { kind: 'toggle', key: 'beams', label: 'Beams', default: true, group: 'Light' },
+  { kind: 'toggle', key: 'beams', label: 'Beams', default: false, group: 'Light' },
   { kind: 'color', key: 'beamA', label: 'Beam colour 1', default: [255, 102, 26], group: 'Light', showWhen: { beams: true } },
   { kind: 'color', key: 'beamB', label: 'Beam colour 2', default: [255, 51, 128], group: 'Light', showWhen: { beams: true } },
   { kind: 'slider', key: 'haze', label: 'Haze', min: 0, max: 0.2, step: 0.001, default: 0.045, group: 'Light' },
@@ -110,7 +115,7 @@ export function forgeRoomParams(
   camera.motion = { orbit: num(p.orbit, 0, -0.5, 0.5), dolly: num(p.dolly, 0, 0, 8), period: num(p.dollyPeriod, 24, 4, 120), drift: num(p.drift, 0.15, 0, 2) };
   const beamA = rgb(p.beamA, [1, 0.4, 0.1]);
   const beamB = rgb(p.beamB, [1, 0.2, 0.5]);
-  const lights = p.beams === false
+  const lights = p.beams !== true
     ? []
     : [
         { position: [-4, 7.5, -4], target: [-1, 0, 1], color: beamA, intensity: 2200, angle: 0.09, innerAngle: 0.03, softness: 1.4, shadow: true },
@@ -141,6 +146,10 @@ export function forgeRoomParams(
     cap: num(p.cap, 0.04, 0, 0.5),
     glow: 30 * num(p.glow, 1, 0, 4) * (layout === 'tunnel' ? 0.17 : layout === 'barcode' ? 0.13 : 1),
     glowAbove: num(p.glowAbove, 1, 0, 1),
+    autoRange: num(p.autoRange, 0.8, 0, 1),
+    pulse: num(p.pulse, 0.6, 0, 2),
+    wave: num(p.wave, 0.15, 0, 1),
+    scroll: num(p.scroll, 0, -20, 20),
     palette: stops,
     shift: num(p.shift, 0, 0, 1),
   });
@@ -158,15 +167,15 @@ export function forgeRoomParams(
 
 /** One-click starting points (GPULayerPanel's Looks row). */
 export const ROOM_LOOKS: GpuShaderLook[] = [
-  { id: 'arena', label: 'Arena', params: { drift: 0.15 } },
-  { id: 'skyline', label: 'Skyline', params: { layout: 'city', columns: 64, rows: 24, width: 10, depth: 7, maxHeight: 2.6, echo: 5, palette: 'ocean', angle: 40, orbit: 0.03, beamA: [51, 153, 255], beamB: [255, 77, 179] } },
-  { id: 'lattice', label: 'Lattice', params: { layout: 'lattice', columns: 96, rows: 32, width: 11, depth: 7, maxHeight: 2.8, echo: 3, fill: 0.55, palette: 'aurora', beams: false, haze: 0.02, orbit: 0.05, drift: 0.3 } },
+  { id: 'arena', label: 'Arena', params: { beams: true, drift: 0.15 } },
+  { id: 'skyline', label: 'Skyline', params: { layout: 'city', columns: 64, rows: 24, width: 10, depth: 7, maxHeight: 2.6, echo: 5, palette: 'ocean', angle: 40, orbit: 0.03, scroll: 3, wave: 0.2, glowAbove: 1 } },
+  { id: 'lattice', label: 'Lattice', params: { layout: 'lattice', columns: 96, rows: 32, width: 11, depth: 7, maxHeight: 2.8, echo: 3, fill: 0.55, palette: 'aurora', haze: 0.02, orbit: 0.05, drift: 0.3, scroll: 4, wave: 0.25 } },
   {
     id: 'barcode',
     label: 'Barcode corridor',
-    params: { layout: 'barcode', columns: 96, rows: 14, width: 8, depth: 16, maxHeight: 2.2, echo: 2, glowAbove: 0.6, palette: 'mono', beams: false, haze: 0.035, dolly: 1, dollyPeriod: 20, drift: 0.2, lens: 28 },
+    params: { layout: 'barcode', columns: 96, rows: 14, width: 8, depth: 16, maxHeight: 2.2, echo: 2, glowAbove: 0.6, palette: 'mono', haze: 0.035, dolly: 1, dollyPeriod: 20, drift: 0.2, lens: 28, scroll: 6, wave: 0.3 },
     effects: [{ type: 'scanlines', params: { scanlinesIntensity: 0.2 } }, { type: 'filmGrain', params: { amount: 0.25 } }],
   },
-  { id: 'wall', label: 'Signal wall', params: { layout: 'wall', columns: 80, rows: 36, width: 9, depth: 4.6, maxHeight: 1.2, minHeight: 0.02, echo: 4, palette: 'ocean', angle: 30 } },
-  { id: 'tunnel', label: 'Tunnel', params: { layout: 'tunnel', columns: 72, rows: 40, width: 5, depth: 6, maxHeight: 1.4, minHeight: 0.03, echo: 3, palette: 'aurora', beams: false, haze: 0.03, glow: 0.6 } },
+  { id: 'wall', label: 'Signal wall', params: { layout: 'wall', columns: 80, rows: 36, width: 9, depth: 4.6, maxHeight: 1.2, minHeight: 0.02, echo: 4, palette: 'ocean', angle: 30, scroll: 5, wave: 0.2 } },
+  { id: 'tunnel', label: 'Tunnel', params: { layout: 'tunnel', columns: 72, rows: 40, width: 5, depth: 6, maxHeight: 1.1, minHeight: 0.02, echo: 3, palette: 'ocean', haze: 0.03, glow: 0.18, glowAbove: 0.7, scroll: 8, wave: 0.2 } },
 ];

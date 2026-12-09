@@ -45,6 +45,16 @@ pub(crate) struct RoomParams {
     pub(crate) shift: f32,
     /// Bars above this value glow; below it, only their caps.
     pub(crate) glow_above: f32,
+    /// Each row scaled to its own recent min..max (0 off, 1 full), so
+    /// small real changes become big moves.
+    pub(crate) auto_range: f32,
+    /// Height of the ripple a change in a feed sends down its row.
+    pub(crate) pulse: f32,
+    /// A slow travelling wave over the room, so it lives between updates.
+    pub(crate) wave: f32,
+    /// The time axis scrolls (columns of the room per second); the tunnel's
+    /// rings also travel toward the camera at this rate.
+    pub(crate) scroll: f32,
 }
 
 impl Default for RoomParams {
@@ -64,6 +74,10 @@ impl Default for RoomParams {
             palette: [[0.04, 0.1, 0.6], [0.1, 0.6, 1.0], [0.9, 0.35, 1.0], [1.0, 0.95, 0.9]],
             shift: 0.0,
             glow_above: 0.0,
+            auto_range: 0.8,
+            pulse: 0.6,
+            wave: 0.15,
+            scroll: 0.0,
         }
     }
 }
@@ -75,6 +89,8 @@ pub(crate) struct DataRoom {
     verts: Vec<Vertex>,
     cap_verts: Vec<Vertex>,
     shape: (u32, u32, u32),
+    /// Per lane: its newest value last frame, and when it last changed.
+    newest: Vec<(f32, f32)>,
 }
 
 fn add(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
@@ -137,12 +153,12 @@ impl DataRoom {
         let mut caps = GpuMesh::new_writable(device, &empty, &idx);
         bodies.index_count = 0;
         caps.index_count = 0;
-        Self { bodies, caps, heights: Vec::new(), verts: Vec::new(), cap_verts: Vec::new(), shape: (u32::MAX, 0, 0) }
+        Self { bodies, caps, heights: Vec::new(), verts: Vec::new(), cap_verts: Vec::new(), shape: (u32::MAX, 0, 0), newest: Vec::new() }
     }
 
     /// Rebuild the bars from `series` (`lanes` rows of `len` values 0..1,
     /// oldest first) and upload them.
-    pub(crate) fn update(&mut self, queue: &wgpu::Queue, p: &RoomParams, series: &[f32], lanes: usize, len: usize) {
+    pub(crate) fn update(&mut self, queue: &wgpu::Queue, p: &RoomParams, series: &[f32], lanes: usize, len: usize, time: f32) {
         let cols = (p.columns as usize).clamp(2, MAX_COLUMNS);
         let rows = (p.rows as usize).clamp(1, MAX_ROWS);
         let bars = cols * rows;
@@ -151,13 +167,39 @@ impl DataRoom {
             self.heights = vec![0.0; bars];
         }
         let lanes = lanes.max(1);
+        // Each lane's range, for auto-range, and when its newest value moved.
+        let ranges: Vec<(f32, f32)> = (0..lanes)
+            .map(|lane| {
+                let row = series.get(lane * len..(lane + 1) * len).unwrap_or(&[]);
+                let lo = row.iter().copied().fold(f32::INFINITY, f32::min);
+                let hi = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+                if lo.is_finite() && hi.is_finite() { (lo, hi) } else { (0.0, 1.0) }
+            })
+            .collect();
+        if self.newest.len() != lanes {
+            self.newest = vec![(f32::NAN, -100.0); lanes];
+        }
+        for lane in 0..lanes {
+            let now = series.get(lane * len + len - 1).copied().unwrap_or(0.0);
+            let (last, _) = self.newest[lane];
+            if last.is_nan() {
+                self.newest[lane] = (now, -100.0);
+            } else if (now - last).abs() > 1e-4 {
+                self.newest[lane] = (now, time);
+            }
+        }
+        let auto = p.auto_range.clamp(0.0, 1.0);
         let sample = |lane: usize, u: f32| -> f32 {
             let x = u.clamp(0.0, 1.0) * (len.max(2) - 1) as f32;
             let i = x.floor() as usize;
             let j = (i + 1).min(len - 1);
             let a = series.get(lane * len + i).copied().unwrap_or(0.0);
             let b = series.get(lane * len + j).copied().unwrap_or(0.0);
-            a + (b - a) * x.fract()
+            let v = a + (b - a) * x.fract();
+            let (lo, hi) = ranges[lane];
+            // A flat row (a feed that has not changed) sits mid-height, not on the floor.
+            let ranged = if hi - lo > 1e-3 { (v - lo) / (hi - lo) } else { 0.5 };
+            v + (ranged - v) * auto
         };
         self.verts.clear();
         self.cap_verts.clear();
@@ -170,7 +212,21 @@ impl DataRoom {
             for c in 0..cols {
                 let fc = c as f32 / (cols - 1) as f32;
                 let fr = if rows > 1 { r as f32 / (rows - 1) as f32 } else { 0.5 };
-                let target = sample(lane, (fc - back).max(0.0));
+                // The time axis scrolls; the tunnel's slices travel instead.
+                let flow = if p.layout == 2 { 0.0 } else { p.scroll * time / cols as f32 };
+                let mut target = sample(lane, ((fc - flow).rem_euclid(1.0) - back).max(0.0));
+                // A ripple from the newest end when this row's feed changed.
+                let (_, changed) = self.newest[lane];
+                let age = time - changed;
+                if p.pulse > 0.0 && age >= 0.0 && age < 4.0 {
+                    let front = 1.0 - age * 0.45;
+                    let d = (fc - front) / 0.06;
+                    target += p.pulse * (-d * d).exp() * (1.0 - age / 4.0);
+                }
+                // The room breathes: a slow wave across it.
+                if p.wave > 0.0 {
+                    target += p.wave * (0.5 + 0.5 * (fc * 9.0 - time * 0.8 + r as f32 * 0.55).sin());
+                }
                 let h = &mut self.heights[r * cols + c];
                 *h += (target - *h) * p.ease.clamp(0.01, 1.0);
                 let v = *h;
@@ -188,7 +244,8 @@ impl DataRoom {
                         // Tunnel: slices along -z, newest nearest the camera; each slice a ring pointing in.
                         let a = fr * std::f32::consts::TAU;
                         let radius = sx * 0.5;
-                        let z = o[2] - (1.0 - fc) * sz * 3.0;
+                        let travel = (fc + p.scroll * time * 0.02).rem_euclid(1.0);
+                        let z = o[2] - (1.0 - travel) * sz * 3.0;
                         let out = [a.cos(), a.sin(), 0.0];
                         let cell = (std::f32::consts::TAU * radius / rows as f32).min(sz * 3.0 / cols as f32);
                         (add([o[0], o[1] + radius, z], scale(out, radius)), scale(out, -1.0), [0.0, 0.0, 1.0], [-a.sin(), a.cos(), 0.0], cell * 0.5 * p.fill)

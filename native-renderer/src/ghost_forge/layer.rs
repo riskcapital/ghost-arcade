@@ -202,6 +202,10 @@ impl Producer {
                         palette,
                         shift: f(v, "shift", 0.0, 1.0, 0.0),
                         glow_above: f(v, "glowAbove", 0.0, 1.0, 1.0),
+                        auto_range: f(v, "autoRange", 0.0, 1.0, d.auto_range),
+                        pulse: f(v, "pulse", 0.0, 2.0, d.pulse),
+                        wave: f(v, "wave", 0.0, 1.0, d.wave),
+                        scroll: f(v, "scroll", -20.0, 20.0, d.scroll),
                     },
                     body: material(v, Material { albedo: [0.02, 0.02, 0.025], roughness: 0.25, metallic: 0.6, emissive: [0.0; 3], clearcoat: 0.5 }),
                     glow: f(v, "glow", 0.0, 400.0, 30.0),
@@ -843,7 +847,7 @@ impl ForgeLayer {
             Some((rows, params)) => {
                 let series = self.sculpture_frame_series(rows.len(), time);
                 let room = self.room.get_or_insert_with(|| super::data_room::DataRoom::new(device));
-                room.update(queue, params, &series, rows.len().max(1), super::data_sculpture::SERIES_LEN);
+                room.update(queue, params, &series, rows.len().max(1), super::data_sculpture::SERIES_LEN, time);
             }
             None => self.room = None,
         }

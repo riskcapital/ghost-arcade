@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { copiedShaderParams, copyableValues, pastableValues } from '../stores/shaderParamClipboard';
   import { prepareVideoImport } from '../video/videoImport';
   import { AUDIO_FILE_HINT, mediaFileKind, VIDEO_FILE_ACCEPT } from '../media/mediaFileKind';
   import { configureSourceVideoElement } from '../media/sourceVideoElement';
@@ -2973,6 +2974,30 @@
     }
   }
 
+  // Copy this box's shader settings, to paste onto another box.
+  function copyShaderSettings() {
+    if (!selectedShader) return;
+    const live = $activeBlock ? selectedShader.values : ($selectedLayer?.source?.shaderValues ?? selectedShader.values);
+    copiedShaderParams.set({
+      shaderName: selectedShader.name,
+      src: String(selectedShader.src ?? ''),
+      values: copyableValues(selectedShader.inputs.map((i) => i.NAME), live as Record<string, unknown>),
+    });
+  }
+
+  // Paste copied settings: every input this shader shares with the copied one.
+  function pasteShaderSettings() {
+    const copied = $copiedShaderParams;
+    if (!selectedShader || !copied) return;
+    const values = pastableValues(copied, selectedShader.inputs.map((i) => i.NAME));
+    if ($activeBlock) {
+      setBlockShaderValues(values);
+      Object.assign(selectedShader.values, values);
+      return;
+    }
+    for (const [name, value] of Object.entries(values)) updateShaderParam(name, value);
+  }
+
   // Update shader parameter value
   function updateShaderParam(inputName: string, value: number | boolean | number[]) {
     // A show block being edited: the value is the block's, not the layer's.
@@ -4608,6 +4633,9 @@
         <h4>{selectedShader.name}</h4>
         <!-- ↺ Reset all params + clear modulation. Cyan to read as
              recoverable, matching the VJ Mode shader-params reset. -->
+        <button class="copy-params" onclick={copyShaderSettings} title="Copy these settings, to paste onto another box" aria-label="Copy settings">Copy</button>
+        <button class="copy-params" onclick={pasteShaderSettings} disabled={!$copiedShaderParams}
+          title={$copiedShaderParams ? `Paste the settings copied from ${$copiedShaderParams.shaderName}` : 'Copy settings from a box first'} aria-label="Paste settings">Paste</button>
         <button class="reset-params" onclick={resetMappingShaderToDefaults} title="Reset all params to defaults" aria-label="Reset all params to defaults">↺</button>
         <button class="close-params" onclick={() => selectedShader = null}>x</button>
       </div>
@@ -6495,6 +6523,18 @@
     margin-right: 2px;
   }
   .reset-params:hover { opacity: 1; }
+  .copy-params {
+    background: none;
+    border: 1px solid var(--ga-line2, rgba(255,255,255,.12));
+    border-radius: 4px;
+    color: var(--ga-ink1, #9aa0ac);
+    font-size: 10px;
+    padding: 1px 6px;
+    margin-right: 4px;
+    cursor: pointer;
+  }
+  .copy-params:hover:not(:disabled) { color: var(--ga-ink0, #eef0f4); }
+  .copy-params:disabled { opacity: 0.35; cursor: default; }
 
   /* ─── Per-param auto-automation controls (mapping mode) ─── */
   /* Mirrors VJModePanel exactly so users see the same UI affordances

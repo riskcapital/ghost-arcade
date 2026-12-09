@@ -24,6 +24,8 @@ describe('Data Room params', () => {
 
   it('turns beams off and maps smoothing to an easing rate', () => {
     expect(scene({ beams: false }).lights).toEqual([]);
+    expect(scene({}).lights).toEqual([]);
+    expect((scene({ beams: true }).lights as unknown[]).length).toBe(2);
     expect(room({ ease: 0 }).ease).toBeCloseTo(1);
     expect((room({ ease: 1 }).ease as number) < 0.05).toBe(true);
   });
