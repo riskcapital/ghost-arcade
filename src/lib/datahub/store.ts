@@ -178,6 +178,10 @@ export const testDataFeed = (feed: DataFeedSpec) =>
 export const getDataHistory = (feed: string, field: string, hours = 24) =>
   invoke<Array<[number, number]>>('datahub_history', { feed, field, hours });
 export const pickDataFile = () => invoke<string | null>('datahub_pick_file');
+/** Store (or, with an empty value, delete) a named secret in the OS keychain; use it in a feed as `${secret:name}`. */
+export const setDataSecret = (name: string, value: string) => invoke<{ ok: boolean; persisted: boolean; error?: string }>('datahub_set_secret', { name, value });
+/** Names of the stored secrets (never their values). */
+export const listDataSecrets = () => invoke<string[]>('datahub_list_secrets');
 
 /** Starter feeds for a location: the offline sky plus the zero-key public feeds. */
 export function starterFeeds(lat: number, lon: number): DataFeedSpec[] {

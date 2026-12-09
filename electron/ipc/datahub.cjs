@@ -18,13 +18,15 @@
 // register(ctx) uses ctx.nativeRendererBroker, ctx.mainWindow (getter) and,
 // when present, ctx.pathGrants.
 
-const { app, BrowserWindow, dialog, ipcMain, utilityProcess } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, safeStorage, utilityProcess } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { writeFileAtomic } = require('../atomic-write.cjs');
 const { createDataHubHost, utilityProcessSpawner } = require('../datahub/host.cjs');
 const { describeConnectors } = require('../datahub/connectors/index.cjs');
 const { validateFeeds } = require('../datahub/engine.cjs');
+const { createSecretStore } = require('../pjlink-credentials.cjs');
+const { withSecretsResolved, moveSecretsOut, SECRET_NAME } = require('../datahub/secrets.cjs');
 
 const CONFIG_FILE = 'datahub.json';
 const FILE_EXTENSIONS = new Set(['.csv', '.tsv', '.txt', '.json']);
@@ -39,6 +41,10 @@ function register(ctx = {}) {
   const cacheDir = path.join(userData, 'datahub-cache');
   const pickedFiles = new Set();
   let config = loadConfig(configPath);
+  // Feed API keys and logins: encrypted on this computer, out of the
+  // config file, resolved into the feeds only as they go to the worker.
+  const secrets = createSecretStore({ safeStorage, dir: userData, fileName: 'datahub-secrets.json' });
+  const resolved = (feeds) => withSecretsResolved(feeds, (name) => secrets.get(name));
   for (const feed of config.feeds) if (feed.type === 'file:watch' && feed.config?.path) pickedFiles.add(feed.config.path);
 
   const mainWindow = () => {
@@ -94,7 +100,7 @@ function register(ctx = {}) {
   });
 
   const hasLiveFeeds = () => config.enabled !== false && config.feeds.some((feed) => feed.enabled !== false);
-  if (hasLiveFeeds()) host.configure(config.feeds).catch((err) => console.warn('[DataHub] start failed:', err.message));
+  if (hasLiveFeeds()) host.configure(resolved(config.feeds)).catch((err) => console.warn('[DataHub] start failed:', err.message));
 
   app.on('will-quit', () => { void host.stop(); });
 
@@ -104,11 +110,13 @@ function register(ctx = {}) {
 
   ipcMain.handle('datahub_set_feeds', async (event, args = {}) => {
     if (!isMainSender(event)) throw new Error('DataHub feeds can only be changed from the main editor');
-    const feeds = validateFeeds(Array.isArray(args) ? args : args.feeds);
-    for (const feed of feeds) checkFilePath(feed);
+    const incoming = validateFeeds(Array.isArray(args) ? args : args.feeds);
+    for (const feed of incoming) checkFilePath(feed);
+    // A login typed straight into a feed goes to the keychain; the config keeps a reference.
+    const feeds = moveSecretsOut(incoming, (name, value) => secrets.set(name, value).ok);
     config = { version: 1, enabled: args.enabled !== false, feeds };
     await writeFileAtomic(configPath, JSON.stringify(config, null, 2));
-    if (hasLiveFeeds()) return host.configure(feeds);
+    if (hasLiveFeeds()) return host.configure(resolved(feeds));
     await host.stop();
     return { feeds: 0, signals: 0 };
   });
@@ -118,8 +126,18 @@ function register(ctx = {}) {
     const [spec] = validateFeeds([feed]);
     checkFilePath(spec);
     if (!host.state().running) host.start();
-    return host.test(spec);
+    return host.test(resolved([spec])[0]);
   });
+
+  // Secrets: set or clear by name; list names only. Values never come back.
+  ipcMain.handle('datahub_set_secret', async (event, { name, value } = {}) => {
+    if (!isMainSender(event)) throw new Error('DataHub secrets can only be changed from the main editor');
+    if (!SECRET_NAME.test(String(name || ''))) throw new Error('Name a secret with letters, digits, - or _ (up to 64)');
+    const result = secrets.set(String(name), typeof value === 'string' ? value : '');
+    if (result.ok && hasLiveFeeds()) await host.configure(resolved(config.feeds));
+    return { ok: result.ok, persisted: result.persisted, error: result.error };
+  });
+  ipcMain.handle('datahub_list_secrets', () => secrets.names());
 
   ipcMain.handle('datahub_history', async (_event, { feed, field, hours } = {}) => {
     if (!host.state().running) return [];

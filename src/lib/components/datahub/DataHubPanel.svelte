@@ -21,8 +21,10 @@
     getDataHubState,
     listDataConnectors,
     onDataHubFrame,
+    listDataSecrets,
     pickDataFile,
     setDataFeeds,
+    setDataSecret,
     startDataHubStore,
     starterFeeds,
     testDataFeed,
@@ -381,6 +383,33 @@
     if (status?.lastOkMs && feed.enabled !== false) parts.push(formatAgo(status.lastOkMs, now));
     return parts.join(' · ');
   };
+
+  // Secrets: names only come back; values go straight to the keychain.
+  let secretNames = $state<string[]>([]);
+  let newSecretName = $state('');
+  let newSecretValue = $state('');
+  let secretError = $state('');
+  async function refreshSecrets() {
+    try { secretNames = await listDataSecrets(); } catch { secretNames = []; }
+  }
+  async function addSecret() {
+    secretError = '';
+    try {
+      const result = await setDataSecret(newSecretName.trim(), newSecretValue);
+      if (!result.ok) secretError = result.error || 'Could not save the secret';
+      else if (!result.persisted) secretError = 'Saved for this session only (no keychain on this computer)';
+      newSecretValue = '';
+      newSecretName = '';
+      await refreshSecrets();
+    } catch (err) {
+      secretError = err instanceof Error ? err.message : String(err);
+    }
+  }
+  async function removeSecret(name: string) {
+    await setDataSecret(name, '').catch(() => null);
+    await refreshSecrets();
+  }
+  onMount(() => { void refreshSecrets(); });
 </script>
 
 <svelte:window onkeydown={onKeydown} />
@@ -477,6 +506,24 @@
             <button class="dh-btn primary" onclick={addStarters}>Add the starter feeds</button>
           </div>
         {/if}
+
+        <div class="dh-sechead dh-gap"><span class="dh-eyebrow">Secrets</span><span class="dh-meta">keychain</span></div>
+        <div class="dh-secrets">
+          {#each secretNames as name (name)}
+            <div class="dh-secret">
+              <span class="dh-mono">{'${secret:' + name + '}'}</span>
+              <button class="dh-btn tiny" onclick={() => removeSecret(name)} title="Delete this secret">Delete</button>
+            </div>
+          {:else}
+            <div class="dh-dim">API keys and logins live here, encrypted on this computer. Use one in a feed as {'${secret:name}'}.</div>
+          {/each}
+          <div class="dh-secret-add">
+            <input class="dh-input" placeholder="name" bind:value={newSecretName} maxlength="64" />
+            <input class="dh-input" type="password" placeholder="value" bind:value={newSecretValue} autocomplete="off" />
+            <button class="dh-btn tiny" onclick={addSecret} disabled={!newSecretName || !newSecretValue}>Save</button>
+          </div>
+          {#if secretError}<div class="dh-feed-warn">{secretError}</div>{/if}
+        </div>
 
         <div class="dh-sechead dh-gap"><span class="dh-eyebrow">Recent triggers</span></div>
         <div class="dh-events">
@@ -1119,4 +1166,9 @@
   .dh-curve text { fill: var(--ga-ink2, #5e6571); font-size: 9px; font-family: var(--ga-font-mono, 'Geist Mono', monospace); }
 
   .dh-use { margin: 8px 0 0; font-size: var(--ga-text-control, 12px); color: var(--ga-ink1, #9aa0ac); line-height: 1.6; }
+  .dh-input { min-width: 0; font: inherit; font-size: 11px; padding: 3px 6px; border-radius: 5px; border: 1px solid var(--ga-border, rgba(255,255,255,0.12)); background: var(--ga-surface-2, rgba(0,0,0,0.25)); color: inherit; }
+  .dh-btn.tiny { font-size: 10.5px; padding: 2px 8px; }
+  .dh-secrets { display: flex; flex-direction: column; gap: 4px; font-size: 11px; }
+  .dh-secret { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .dh-secret-add { display: grid; grid-template-columns: 1fr 1fr auto; gap: 4px; margin-top: 4px; }
 </style>

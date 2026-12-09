@@ -241,7 +241,7 @@ const ALLOWED_IPC_COMMANDS = new Set([
   'p5_editor_list_sketches', 'p5_editor_get_sketch',
   // Live data feeds (electron/ipc/datahub.cjs)
   'datahub_list_connectors', 'datahub_get_state', 'datahub_set_feeds', 'datahub_test_feed',
-  'datahub_history', 'datahub_pick_file',
+  'datahub_history', 'datahub_pick_file', 'datahub_set_secret', 'datahub_list_secrets',
 ]);
 
 // Expose a bridge that mirrors Tauri's invoke() API

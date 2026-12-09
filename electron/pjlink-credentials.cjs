@@ -27,8 +27,8 @@ function validId(id) {
   return typeof id === 'string' && id.length > 0 && id.length <= 128 && /^[\w.:-]+$/.test(id);
 }
 
-function createPjlinkCredentials({ safeStorage, dir, fs = nodeFs, path = nodePath } = {}) {
-  const file = path.join(dir, FILE_NAME);
+function createPjlinkCredentials({ safeStorage, dir, fs = nodeFs, path = nodePath, fileName = FILE_NAME, maxLength = MAX_PASSWORD_LENGTH } = {}) {
+  const file = path.join(dir, fileName);
   /** id -> base64 ciphertext, as on disk. Loaded on first use. */
   let entries = null;
   /** id -> password, for the session only (no encryption available). */
@@ -76,7 +76,7 @@ function createPjlinkCredentials({ safeStorage, dir, fs = nodeFs, path = nodePat
         return { ok: false, persisted: false, error: 'password must be text' };
       }
       const pw = password || '';
-      if (pw.length > MAX_PASSWORD_LENGTH) return { ok: false, persisted: false, error: 'password too long' };
+      if (pw.length > maxLength) return { ok: false, persisted: false, error: 'password too long' };
       const store = load();
       if (!pw) {
         memory.delete(projectorId);
@@ -105,6 +105,12 @@ function createPjlinkCredentials({ safeStorage, dir, fs = nodeFs, path = nodePat
       return { ok: true, persisted: false };
     },
 
+    /** The ids with a stored secret (never the values). */
+    names() {
+      const all = new Set([...Object.keys(load()), ...memory.keys()]);
+      return [...all].filter((id) => this.has(id).has).sort();
+    },
+
     /** Whether a password is stored, and whether it survives a restart. */
     has(projectorId) {
       if (!validId(projectorId)) return { ok: false, has: false, persisted: false };
@@ -129,4 +135,12 @@ function createPjlinkCredentials({ safeStorage, dir, fs = nodeFs, path = nodePat
   };
 }
 
-module.exports = { createPjlinkCredentials, FILE_NAME };
+/**
+ * The same store for any small named secrets (DataHub feeds' API keys and
+ * logins): `fileName` in `dir`, values up to `maxLength`.
+ */
+function createSecretStore(options = {}) {
+  return createPjlinkCredentials({ maxLength: 4096, ...options });
+}
+
+module.exports = { createPjlinkCredentials, createSecretStore, FILE_NAME };
