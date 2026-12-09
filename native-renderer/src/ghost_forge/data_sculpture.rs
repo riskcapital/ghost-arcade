@@ -39,6 +39,12 @@ struct Sculpt {
     events: vec4f,   // surge envelope, swirl, style, ribbon length (s)
     hold: vec4f,     // hold (1 = keep the form, 0 = free flow), life (s), orbit (rad/s), _
     center: vec4f,   // world centre xyz, turns (ring/helix)
+    accent: vec4f,   // style (< 0 off), value threshold, size x, glow x
+    scan: vec4f,     // intensity, sweeps/s, width (m), accent share (0..1)
+    fil: vec4f,      // every n-th particle (0 off), max length (m), glow, _
+    label: vec4f,    // on, height (m), decimals, _
+    raw0: vec4f,     // newest raw value of each series
+    raw1: vec4f,
     pal0: vec4f,
     pal1: vec4f,
     pal2: vec4f,
@@ -190,6 +196,21 @@ fn simulate(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) g
     b.vel = vec4f(v, seed);
     bodies[i] = b;
 
+    // Labels: each strand's newest raw value at its tip.
+    let lanes = u32(max(sc.form.w, 1.0));
+    if (sc.label.x > 0.5 && i < lanes) {
+        let lh = home(vec4f(0.999, 0.25, f32(i), 0.0), 0.5);
+        let at = sc.center.xyz + vec3f(lh.x * cos(ang) - lh.z * sin(ang), lh.y, lh.x * sin(ang) + lh.z * cos(ang));
+        let out_dir = normalize(vec3f(at.x - sc.center.x, 0.0, at.z - sc.center.z) + vec3f(1e-4, 0.0, 0.0));
+        var raw = sc.raw0[min(i, 3u)];
+        if (i >= 4u) { raw = sc.raw1[min(i - 4u, 3u)]; }
+        let lslot = atomicAdd(&args.instance_count, 1u);
+        if (lslot < arrayLength(&visible)) {
+            let lc = palette(0.95) * sc.look.y * 40.0;
+            visible[lslot] = Mark(vec4f(at + out_dir * 0.25 + vec3f(0.0, 0.08, 0.0), sc.label.y), vec4f(lc, -1.0), vec4f(raw, sc.label.z, 0.0, 4.0));
+        }
+    }
+
     let clip = frame.view_proj * vec4f(p, 1.0);
     let margin = clip.w * 1.02 + b.pos.w;
     if (clip.w <= frame.cam_pos.w || abs(clip.x) > margin || abs(clip.y) > margin || clip.z > clip.w) { return; }
@@ -200,12 +221,43 @@ fn simulate(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) g
     // Fast pigment flares toward the palette's last stop.
     color = mix(color, sc.pal3.rgb * 1.6, clamp(speed * sc.look.z, 0.0, 1.0));
     color *= sc.look.y * (0.55 + 0.9 * s) * (0.7 + 0.9 * sc.drive.y);
-    let size = sc.look.x * b.pos.w * (0.7 + 0.8 * sc.drive.y);
+    var size = sc.look.x * b.pos.w * (0.7 + 0.8 * sc.drive.y);
     // Fade in after birth and out before death in free flow.
     let lifef = select(1.0, smoothstep(0.0, 0.15, age / max(life, 1e-3)) * smoothstep(1.0, 0.75, age / max(life, 1e-3)), hold < 0.999);
-    let style = sc.events.z + clamp(sc.events.w / 4.0, 0.0, 0.99);
+    var style = sc.events.z + clamp(sc.events.w / 4.0, 0.0, 0.99);
+    // A second material where the data peaks.
+    if (sc.accent.x >= 0.0 && s > sc.accent.y && fract(seed * 71.3) < sc.scan.w) {
+        style = sc.accent.x + clamp(sc.events.w / 4.0, 0.0, 0.99);
+        size *= sc.accent.z;
+        color *= sc.accent.w;
+    }
+    // The scan: a plane sweeping up the form; what it crosses flares white.
+    if (sc.scan.x > 0.0) {
+        let span = sc.form.y * 1.4;
+        let ys = sc.center.y + (fract(t * sc.scan.y) * 2.0 - 1.0) * span;
+        let d = (p.y - ys) / max(sc.scan.z, 1e-3);
+        let flare = exp(-d * d) * sc.scan.x;
+        color += vec3f(1.0, 0.98, 0.95) * flare * sc.look.y * 6.0;
+        size *= 1.0 + flare * 0.6;
+    }
     let slot = atomicAdd(&args.instance_count, 1u);
     visible[slot] = Mark(vec4f(p, size), vec4f(color * lifef, -1.0), vec4f(v, style));
+
+    // Filaments: every n-th particle threads to its neighbour on the strand.
+    let n = u32(sc.fil.x);
+    if (n > 0u && i % n == 0u && i + 1u < arrayLength(&bodies)) {
+        let q = bodies[i + 1u].pos.xyz;
+        let off = q - p;
+        let len = length(off);
+        if (len > 1e-4 && len < sc.fil.y) {
+            let fade = 1.0 - len / sc.fil.y;
+            let fslot = atomicAdd(&args.instance_count, 1u);
+            if (fslot < arrayLength(&visible)) {
+                visible[fslot] = Mark(vec4f(p, sc.look.x * 0.35), vec4f(palette(k) * sc.fil.z * sc.look.y * 40.0 * fade * lifef, -1.0), vec4f(off, 3.0));
+            }
+        }
+    }
+
 }
 "#;
 
@@ -237,6 +289,24 @@ pub(crate) struct SculptParams {
     pub(crate) life: f32,
     /// The form turns about its axis (radians per second).
     pub(crate) orbit: f32,
+    /// Second material where values pass `accent_threshold`: its style
+    /// (`None` = off), size and glow multipliers.
+    pub(crate) accent_style: Option<u32>,
+    pub(crate) accent_threshold: f32,
+    pub(crate) accent_size: f32,
+    pub(crate) accent_glow: f32,
+    /// Share of the peak particles that take the second material.
+    pub(crate) accent_share: f32,
+    /// Scan: intensity (0 off), sweeps per second, width (m).
+    pub(crate) scan: [f32; 3],
+    /// Filaments: every n-th particle (0 off), max length (m), glow.
+    pub(crate) filament_every: u32,
+    pub(crate) filament_len: f32,
+    pub(crate) filament_glow: f32,
+    /// Labels at the strands' tips: on, height (m), decimals.
+    pub(crate) labels: bool,
+    pub(crate) label_size: f32,
+    pub(crate) decimals: u32,
     pub(crate) palette: [[f32; 3]; 4],
 }
 
@@ -261,6 +331,18 @@ impl Default for SculptParams {
             hold: 1.0,
             life: 6.0,
             orbit: 0.0,
+            accent_style: None,
+            accent_threshold: 0.75,
+            accent_size: 3.0,
+            accent_glow: 1.5,
+            accent_share: 0.08,
+            scan: [0.0, 0.08, 0.06],
+            filament_every: 0,
+            filament_len: 0.25,
+            filament_glow: 0.6,
+            labels: false,
+            label_size: 0.09,
+            decimals: 1,
             palette: [[0.08, 0.12, 0.9], [0.1, 0.75, 1.0], [1.0, 0.35, 0.65], [1.0, 0.92, 0.75]],
         }
     }
@@ -276,6 +358,11 @@ struct SculptUniforms {
     events: [f32; 4],
     hold: [f32; 4],
     center: [f32; 4],
+    accent: [f32; 4],
+    scan: [f32; 4],
+    fil: [f32; 4],
+    label: [f32; 4],
+    raw: [f32; 8],
     pal: [[f32; 4]; 4],
 }
 
@@ -354,6 +441,8 @@ pub(crate) struct SculptState {
     uniforms: wgpu::Buffer,
     group: wgpu::BindGroup,
     pub(crate) params: SculptParams,
+    /// Newest raw value per series (for labels).
+    pub(crate) raw: [f32; 8],
     last_time: Option<f32>,
 }
 
@@ -368,14 +457,16 @@ impl SculptState {
             (state >> 40) as f32 / (1u64 << 24) as f32
         };
         let lanes = series_count.clamp(1, MAX_SERIES as u32) as f32;
-        let bodies: Vec<Body> = (0..count.max(1))
-            .map(|_| {
+        let total = count.max(1);
+        // Laid out strand by strand along time, so a particle's neighbour
+        // in the buffer sits beside it (filaments join them).
+        let per_lane = (total as f32 / lanes).ceil().max(1.0);
+        let bodies: Vec<Body> = (0..total)
+            .map(|i| {
                 let size = 0.5 + next();
-                Body {
-                    pos: [0.0, 0.0, 0.0, size],
-                    vel: [0.0, 0.0, 0.0, next()],
-                    attr: [next(), next(), (next() * lanes).floor().min(lanes - 1.0), 0.0],
-                }
+                let lane = (i as f32 / per_lane).floor().min(lanes - 1.0);
+                let u = ((i as f32 - lane * per_lane) + next()) / per_lane;
+                Body { pos: [0.0, 0.0, 0.0, size], vel: [0.0, 0.0, 0.0, next()], attr: [u.clamp(0.0, 0.999), next(), lane, 0.0] }
             })
             .collect();
         let bodies_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -406,7 +497,7 @@ impl SculptState {
                 wgpu::BindGroupEntry { binding: 4, resource: series.as_entire_binding() },
             ],
         });
-        Self { _bodies: bodies_buffer, series, uniforms, group, params: SculptParams::default(), last_time: None }
+        Self { _bodies: bodies_buffer, series, uniforms, group, params: SculptParams::default(), raw: [0.0; 8], last_time: None }
     }
 
     /// This frame's step: `series` holds up to `MAX_SERIES` rows of
@@ -426,6 +517,11 @@ impl SculptState {
             events: [p.events[0], p.events[1], p.style as f32, p.ribbon],
             hold: [p.hold, p.life, p.orbit, 0.0],
             center: [p.center[0], p.center[1], p.center[2], p.turns],
+            accent: [p.accent_style.map_or(-1.0, |s| s as f32), p.accent_threshold, p.accent_size, p.accent_glow],
+            scan: [p.scan[0], p.scan[1], p.scan[2], p.accent_share],
+            fil: [p.filament_every as f32, p.filament_len, p.filament_glow, 0.0],
+            label: [if p.labels { 1.0 } else { 0.0 }, p.label_size, p.decimals as f32, 0.0],
+            raw: self.raw,
             pal: [pal(p.palette[0]), pal(p.palette[1]), pal(p.palette[2]), pal(p.palette[3])],
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&u));

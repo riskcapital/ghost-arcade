@@ -202,6 +202,25 @@ impl Producer {
                         hold: f(v, "hold", 0.0, 1.0, 1.0),
                         life: f(v, "life", 0.5, 60.0, d.life),
                         orbit: f(v, "orbit", -3.0, 3.0, 0.0),
+                        accent_style: match f(v, "accent", -1.0, 2.0, -1.0) {
+                            a if a < 0.0 => None,
+                            a => Some(a as u32),
+                        },
+                        accent_threshold: f(v, "accentAbove", 0.0, 1.0, d.accent_threshold),
+                        accent_size: f(v, "accentSize", 0.1, 20.0, d.accent_size),
+                        accent_glow: f(v, "accentGlow", 0.0, 10.0, d.accent_glow),
+                        accent_share: f(v, "accentShare", 0.0, 1.0, d.accent_share),
+                        scan: [f(v, "scan", 0.0, 4.0, 0.0), f(v, "scanSpeed", 0.0, 2.0, d.scan[1]), f(v, "scanWidth", 0.005, 2.0, d.scan[2])],
+                        filament_every: match f(v, "filaments", 0.0, 1.0, 0.0) {
+                            x if x <= 0.0 => 0,
+                            // 1 = a thread from every 4th particle, toward 0 sparser (every 256th).
+                            x => (256.0 * (64.0f32).powf(-x)).round().clamp(4.0, 256.0) as u32,
+                        },
+                        filament_len: f(v, "filamentLength", 0.01, 2.0, d.filament_len),
+                        filament_glow: f(v, "filamentGlow", 0.0, 8.0, d.filament_glow),
+                        labels: b(v, "labels", false),
+                        label_size: f(v, "labelSize", 0.01, 1.0, d.label_size),
+                        decimals: f(v, "decimals", 0.0, 2.0, 1.0) as u32,
                         palette,
                     },
                 }
@@ -459,6 +478,7 @@ pub(crate) struct ForgeLayer {
     /// Series for the sculpture (see `set_sculpture_series`).
     sculpture_series: Vec<f32>,
     sculpture_live: Vec<bool>,
+    sculpture_raw: [f32; 8],
     matter: Option<MatterLayer>,
     splat_clouds: HashMap<String, SplatCloud>,
     splat_loads: HashMap<String, Arc<SplatLoad>>,
@@ -519,6 +539,7 @@ impl ForgeLayer {
             sculpture: None,
             sculpture_series: Vec::new(),
             sculpture_live: Vec::new(),
+            sculpture_raw: [0.0; 8],
             matter: None,
             environment: None,
             splat_clouds: HashMap::new(),
@@ -628,6 +649,13 @@ impl ForgeLayer {
         let mut out = std::mem::take(&mut self.sculpture_series);
         self.sculpture_live = bank.rows(1, rows, super::data_sculpture::SERIES_LEN, &mut out);
         self.sculpture_series = out;
+        // The newest raw reading of each row (texel channel 1) for labels.
+        let mut raw = Vec::new();
+        let _ = bank.rows_channel(1, rows, 1, 1, &mut raw);
+        self.sculpture_raw = [0.0; 8];
+        for (i, v) in raw.iter().take(8).enumerate() {
+            self.sculpture_raw[i] = *v;
+        }
     }
 
     fn sculpture_frame_series(&self, lanes: usize, time: f32) -> Vec<f32> {
@@ -705,6 +733,14 @@ impl ForgeLayer {
                     && let Some(state) = swarm.sculpt.as_mut()
                 {
                     state.params = *params;
+                    // Labels on demo strands show the demo's own value (0-100).
+                    state.raw = std::array::from_fn(|i| {
+                        if self.sculpture_live.get(i).copied().unwrap_or(false) {
+                            self.sculpture_raw[i]
+                        } else {
+                            series.get(i * super::data_sculpture::SERIES_LEN + super::data_sculpture::SERIES_LEN - 1).copied().unwrap_or(0.0) * 100.0
+                        }
+                    });
                     state.update(queue, time, &series, lanes);
                 }
             }

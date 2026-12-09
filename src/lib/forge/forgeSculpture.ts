@@ -79,6 +79,21 @@ export const forgeSculptureParamSchema: ParamControl[] = [
   { kind: 'slider', key: 'ribbon', label: 'Ribbon length', min: 0.05, max: 2, step: 0.01, default: 0.5, group: 'Marks', showWhen: { style: 'ribbons' } },
   { kind: 'slider', key: 'glow', label: 'Glow', min: 0, max: 4, step: 0.01, default: 1, group: 'Marks' },
 
+  { kind: 'slider', key: 'filaments', label: 'Filaments', min: 0, max: 1, step: 0.01, default: 0, group: 'Details' },
+  { kind: 'slider', key: 'filamentLength', label: 'Filament reach', min: 0.05, max: 1.5, step: 0.01, default: 0.6, group: 'Details' },
+  { kind: 'slider', key: 'filamentGlow', label: 'Filament glow', min: 0, max: 3, step: 0.01, default: 0.5, group: 'Details' },
+  { kind: 'select', key: 'accent', label: 'Peaks become', options: [{ value: 'off', label: 'Off' }, ...SCULPTURE_STYLES], default: 'off', group: 'Details' },
+  { kind: 'slider', key: 'accentAbove', label: 'Peak above', min: 0, max: 1, step: 0.01, default: 0.72, group: 'Details', showWhen: { accent: ['grain', 'pearls', 'ribbons'] } },
+  { kind: 'slider', key: 'accentShare', label: 'Peak share', min: 0, max: 1, step: 0.01, default: 0.08, group: 'Details', showWhen: { accent: ['grain', 'pearls', 'ribbons'] } },
+  { kind: 'slider', key: 'accentSize', label: 'Peak size', min: 0.2, max: 10, step: 0.05, default: 3.5, group: 'Details', showWhen: { accent: ['grain', 'pearls', 'ribbons'] } },
+  { kind: 'slider', key: 'accentGlow', label: 'Peak glow', min: 0, max: 6, step: 0.05, default: 1.8, group: 'Details', showWhen: { accent: ['grain', 'pearls', 'ribbons'] } },
+  { kind: 'slider', key: 'scan', label: 'Scan', min: 0, max: 3, step: 0.01, default: 0, group: 'Details' },
+  { kind: 'slider', key: 'scanSpeed', label: 'Scan speed', min: 0, max: 1, step: 0.005, default: 0.1, group: 'Details' },
+  { kind: 'slider', key: 'scanWidth', label: 'Scan width', min: 0.01, max: 0.6, step: 0.005, default: 0.06, group: 'Details' },
+  { kind: 'toggle', key: 'labels', label: 'Show values', default: false, group: 'Details' },
+  { kind: 'slider', key: 'labelSize', label: 'Value size', min: 0.03, max: 0.5, step: 0.005, default: 0.12, group: 'Details', showWhen: { labels: true } },
+  { kind: 'select', key: 'decimals', label: 'Decimals', options: [{ value: '0', label: '0' }, { value: '1', label: '1' }, { value: '2', label: '2' }], default: '1', group: 'Details', showWhen: { labels: true } },
+
   { kind: 'select', key: 'palette', label: 'Palette', options: SCULPTURE_PALETTES.map(({ value, label }) => ({ value, label })), default: 'ocean', group: 'Colour' },
   { kind: 'color', key: 'c1', label: 'Low', default: [0, 64, 89], group: 'Colour', showWhen: custom },
   { kind: 'color', key: 'c2', label: 'Mid', default: [0, 204, 191], group: 'Colour', showWhen: custom },
@@ -87,8 +102,8 @@ export const forgeSculptureParamSchema: ParamControl[] = [
   { kind: 'slider', key: 'shift', label: 'Colour shift', min: 0, max: 1, step: 0.01, default: 0, group: 'Colour' },
   { kind: 'slider', key: 'speedTint', label: 'Speed flare', min: 0, max: 2, step: 0.01, default: 0.25, group: 'Colour' },
 
-  { kind: 'slider', key: 'distance', label: 'Camera distance', min: 2, max: 16, step: 0.05, default: 6.9, group: 'Camera' },
-  { kind: 'slider', key: 'height', label: 'Camera height', min: -3, max: 6, step: 0.05, default: 2.1, group: 'Camera' },
+  { kind: 'slider', key: 'distance', label: 'Camera distance', min: 2, max: 16, step: 0.05, default: 8, group: 'Camera' },
+  { kind: 'slider', key: 'height', label: 'Camera height', min: -3, max: 6, step: 0.05, default: 1.9, group: 'Camera' },
   { kind: 'angle', key: 'angle', label: 'Camera angle', default: 20, group: 'Camera' },
   { kind: 'slider', key: 'lens', label: 'Lens (mm)', min: 14, max: 120, step: 1, default: 30, group: 'Camera' },
   { kind: 'slider', key: 'haze', label: 'Haze', min: 0, max: 0.2, step: 0.001, default: 0.02, group: 'Camera' },
@@ -133,9 +148,9 @@ export function forgeSculptureParams(
   const density = Math.sqrt(800_000 / count);
   const baseSize = style === 'pearls' ? 0.022 : style === 'ribbons' ? 0.006 : 0.006;
   const baseGlow = style === 'pearls' ? 0.12 : style === 'ribbons' ? 0.06 : 0.05;
-  const dist = num(p.distance, 6.9, 2, 16);
+  const dist = num(p.distance, 8, 2, 16);
   const ang = (num(p.angle, 20, -360, 360) * Math.PI) / 180;
-  const height = num(p.height, 2.1, -3, 6);
+  const height = num(p.height, 1.9, -3, 6);
   return {
     forge: {
       camera: {
@@ -174,6 +189,20 @@ export function forgeSculptureParams(
           speedTint: num(p.speedTint, 0.25, 0, 2),
           drive: [0.5, 0.5, 0.5, num(p.shift, 0, 0, 1)],
           palette: stops,
+          filaments: num(p.filaments, 0, 0, 1),
+          filamentLength: num(p.filamentLength, 0.6, 0.05, 1.5),
+          filamentGlow: num(p.filamentGlow, 0.5, 0, 3),
+          accent: typeof p.accent === 'string' && p.accent in STYLE_INDEX ? STYLE_INDEX[p.accent as string] : -1,
+          accentAbove: num(p.accentAbove, 0.72, 0, 1),
+          accentShare: num(p.accentShare, 0.08, 0, 1),
+          accentSize: num(p.accentSize, 3.5, 0.2, 10),
+          accentGlow: num(p.accentGlow, 1.8, 0, 6),
+          scan: num(p.scan, 0, 0, 3),
+          scanSpeed: num(p.scanSpeed, 0.1, 0, 1),
+          scanWidth: num(p.scanWidth, 0.06, 0.01, 0.6),
+          labels: p.labels === true,
+          labelSize: num(p.labelSize, 0.12, 0.03, 0.5),
+          decimals: num(Number(p.decimals), 1, 0, 2),
         },
       ],
     },

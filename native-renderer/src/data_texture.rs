@@ -129,6 +129,28 @@ impl DataTextureBank {
     /// Rows of a slot's matrix as plain values (channel 0 of each texel):
     /// `width` values per row asked for, oldest first. Missing rows (or a
     /// row < 0) come back as `None` in the mask so a caller can fill them.
+    /// The newest `count` texels of each row, `channel` 0..3.
+    pub(crate) fn rows_channel(&self, slot: usize, rows: &[i32], channel: usize, count: usize, out: &mut Vec<f32>) -> Vec<bool> {
+        out.clear();
+        let held = self.slots.get(slot).and_then(|s| s.as_ref());
+        rows.iter()
+            .map(|&row| match held.filter(|h| row >= 0 && (row as u32) < h.height) {
+                Some(h) => {
+                    let w = h.width as usize;
+                    let base = row as usize * w * 4;
+                    for i in w.saturating_sub(count)..w {
+                        out.push(h.floats.get(base + i * 4 + channel.min(3)).copied().unwrap_or(0.0));
+                    }
+                    true
+                }
+                None => {
+                    out.extend(std::iter::repeat_n(0.0, count));
+                    false
+                }
+            })
+            .collect()
+    }
+
     pub(crate) fn rows(&self, slot: usize, rows: &[i32], width: usize, out: &mut Vec<f32>) -> Vec<bool> {
         out.clear();
         let held = self.slots.get(slot).and_then(|s| s.as_ref());

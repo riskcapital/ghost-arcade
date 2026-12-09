@@ -426,6 +426,7 @@ struct VsOut {
     @location(0) uv: vec2f,
     @location(1) color: vec3f,
     @location(2) @interpolate(flat) style: f32,
+    @location(3) @interpolate(flat) value: vec2f,
 };
 
 @vertex
@@ -441,7 +442,21 @@ fn vs_sculpt(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> 
     let fade = m.pos_size.w / radius;
     let style = floor(m.vel_style.w);
     var world = p + (right * corner.x + up * corner.y) * radius;
-    if (style > 1.5) {
+    var uv = corner;
+    if (style > 3.5) {
+        // A label: a wide billboard of digits, `radius` tall.
+        let h = m.pos_size.w;
+        world = p + right * corner.x * h * 2.6 + up * corner.y * h * 0.5;
+        uv = vec2f(corner.x * 5.2, corner.y);
+    } else if (style > 2.5) {
+        // A filament: a hairline from the particle to its neighbour.
+        let off = m.vel_style.xyz;
+        let view_dir = normalize(frame.cam_pos.xyz - p);
+        var side = cross(off, view_dir);
+        if (length(side) < 1e-6) { side = right; }
+        side = normalize(side) * pixel * 0.7;
+        world = p + off * (corner.y * 0.5 + 0.5) + side * corner.x;
+    } else if (style > 1.5) {
         // A ribbon along the motion: from where it was to where it goes.
         let len = fract(m.vel_style.w) * 4.0;
         let vel = m.vel_style.xyz;
@@ -454,10 +469,68 @@ fn vs_sculpt(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> 
     }
     var out: VsOut;
     out.clip = frame.view_proj * vec4f(world, 1.0);
-    out.uv = corner;
-    out.color = m.color.rgb * fade * fade;
+    out.uv = uv;
+    out.color = m.color.rgb * select(fade * fade, 1.0, style > 2.5);
     out.style = style;
+    out.value = m.vel_style.xy;
     return out;
+}
+
+// Seven-segment digits with rounded ends, for the value labels.
+fn seg(p: vec2f, a: vec2f, b: vec2f) -> f32 {
+    let pa = p - a;
+    let ba = b - a;
+    let h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+    return length(pa - ba * h);
+}
+
+fn digit_dist(p: vec2f, d: i32) -> f32 {
+    var m = 0;
+    switch d {
+        case 0: { m = 63; } case 1: { m = 6; } case 2: { m = 91; } case 3: { m = 79; } case 4: { m = 102; }
+        case 5: { m = 109; } case 6: { m = 125; } case 7: { m = 7; } case 8: { m = 127; } case 9: { m = 111; }
+        default: { m = 64; }
+    }
+    var r = 1e3;
+    let tl = vec2f(0.0, 2.0); let tr = vec2f(1.0, 2.0); let ml = vec2f(0.0, 1.0); let mr = vec2f(1.0, 1.0); let bl = vec2f(0.0, 0.0); let br = vec2f(1.0, 0.0);
+    if ((m & 1) != 0) { r = min(r, seg(p, tl, tr)); }
+    if ((m & 2) != 0) { r = min(r, seg(p, tr, mr)); }
+    if ((m & 4) != 0) { r = min(r, seg(p, mr, br)); }
+    if ((m & 8) != 0) { r = min(r, seg(p, bl, br)); }
+    if ((m & 16) != 0) { r = min(r, seg(p, ml, bl)); }
+    if ((m & 32) != 0) { r = min(r, seg(p, tl, ml)); }
+    if ((m & 64) != 0) { r = min(r, seg(p, ml, mr)); }
+    return r;
+}
+
+// Distance to `v` written left-aligned from x = 0, digits 2 tall.
+fn number_dist(p: vec2f, v: f32, dec: i32) -> f32 {
+    var r = 1e3;
+    var scale = 1.0;
+    if (dec == 1) { scale = 10.0; }
+    if (dec >= 2) { scale = 100.0; }
+    var n = floor(abs(v) * scale + 0.5);
+    var count = 1;
+    var t = n;
+    for (var k = 0; k < 8; k++) { if (t >= 10.0) { t = floor(t / 10.0); count += 1; } }
+    count = max(count, dec + 1);
+    var width = f32(count) * 1.55 + select(0.0, 0.55, dec > 0) + select(0.0, 1.55, v < 0.0);
+    var x = width;
+    for (var k = 0; k < 9; k++) {
+        if (k >= count) { break; }
+        if (k > 0 && k == dec) {
+            x -= 0.55;
+            r = min(r, length(p - vec2f(x + 0.2, 0.0)) - 0.06);
+        }
+        x -= 1.55;
+        r = min(r, digit_dist(p - vec2f(x, 0.0), i32(n % 10.0)));
+        n = floor(n / 10.0);
+    }
+    if (v < 0.0) {
+        x -= 1.55;
+        r = min(r, digit_dist(p - vec2f(x, 0.0), 10));
+    }
+    return r;
 }
 
 struct POut {
@@ -469,7 +542,16 @@ struct POut {
 @fragment
 fn fs_sculpt(in: VsOut) -> POut {
     var c = vec3f(0.0);
-    if (in.style > 1.5) {
+    if (in.style > 3.5) {
+        // The label: digits 2 units tall across the billboard.
+        let p = vec2f(in.uv.x + 5.2, in.uv.y + 1.0) * vec2f(1.0, 1.0) - vec2f(0.6, 0.0);
+        let d = number_dist(p, in.value.x, i32(in.value.y + 0.5));
+        let ink = smoothstep(0.2, 0.1, d);
+        c = in.color * (ink + exp(-max(d - 0.15, 0.0) * 6.0) * 0.25);
+        if (max(c.r, max(c.g, c.b)) < 1e-5) { discard; }
+    } else if (in.style > 2.5) {
+        c = in.color * exp(-in.uv.x * in.uv.x * 2.0);
+    } else if (in.style > 1.5) {
         // Ribbon: soft across, brightest at the head, tapering to the tail.
         let across = exp(-in.uv.x * in.uv.x * 3.0);
         let along = (in.uv.y + 1.0) * 0.5;
