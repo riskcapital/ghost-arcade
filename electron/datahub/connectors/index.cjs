@@ -10,6 +10,7 @@ const astro = require('./astro.cjs');
 const environment = require('./environment.cjs');
 const generic = require('./generic.cjs');
 const mqtt = require('./mqtt.cjs');
+const earth = require('./earth.cjs');
 
 function stub(type, label, fields, why) {
   return {
@@ -25,12 +26,6 @@ function stub(type, label, fields, why) {
 }
 
 const STUBS = [
-  stub('ocean:noaa-buoy', 'Ocean buoy (NOAA NDBC)', [
-    { key: 'waveHeight', unit: 'm', domain: [0, 8] },
-    { key: 'swellPeriod', unit: 's', domain: [0, 20] },
-    { key: 'waterTemp', unit: '°C', domain: [0, 30] },
-    { key: 'tideLevel', unit: 'm', domain: [-3, 3] },
-  ], 'planned: NDBC realtime2 station text feed'),
   stub('crowd:text', 'Crowd text (QR)', [
     { key: 'queueLength', unit: '', domain: [0, 50] },
     { key: 'rate', unit: '/min', domain: [0, 30] },
@@ -43,7 +38,7 @@ const STUBS = [
 ];
 
 const CONNECTORS = new Map(
-  [astro.connector, ...environment.connectors, ...generic.connectors, mqtt.connector, ...STUBS]
+  [astro.connector, ...environment.connectors, ...earth.connectors, ...generic.connectors, mqtt.connector, ...STUBS]
     .map((connector) => [connector.type, connector]),
 );
 
@@ -60,7 +55,9 @@ function fieldsFor(connector, config) {
 
 /** Plain descriptions for the panel's "Add feed" list. */
 function describeConnectors() {
-  return [...CONNECTORS.values()].map((connector) => ({
+  // Planned connectors stay registered (old configs still load and say why)
+  // but are not offered until they work.
+  return [...CONNECTORS.values()].filter((connector) => !connector.stub).map((connector) => ({
     type: connector.type,
     label: connector.label,
     stub: !!connector.stub,

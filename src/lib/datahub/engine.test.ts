@@ -215,7 +215,7 @@ describe('engine', () => {
     const v1 = engine.layoutVersion;
     engine.configure([
       { id: 'sky', type: 'astro:sun-moon', config: { lat: 0, lon: 0 } },
-      { id: 'buoy', type: 'ocean:noaa-buoy', config: {} },
+      { id: 'buoy', type: 'crowd:text', config: {} },
     ]);
     expect(engine.layoutVersion).toBe(v1 + 1);
     const buoy = engine.status().find((s: any) => s.id === 'buoy');

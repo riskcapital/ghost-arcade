@@ -237,14 +237,14 @@ describe('file:watch', () => {
 });
 
 describe('registry', () => {
-  it('lists every connector and stubs say why they cannot run yet', () => {
+  it('lists every working connector; stubs stay registered and say why they cannot run yet', () => {
     const types = registry.describeConnectors().map((c: any) => c.type);
-    for (const type of ['astro:sun-moon', 'weather:open-meteo', 'seismic:usgs', 'space:noaa-swpc', 'http:json', 'ws:stream', 'sse:stream', 'file:watch', 'mqtt:client', 'ocean:noaa-buoy', 'crowd:text', 'bio:osc-ble']) {
+    for (const type of ['astro:sun-moon', 'weather:open-meteo', 'seismic:usgs', 'space:noaa-swpc', 'http:json', 'ws:stream', 'sse:stream', 'file:watch', 'mqtt:client', 'ocean:noaa-buoy', 'air:open-meteo', 'space:iss', 'air:flights']) {
       expect(types).toContain(type);
     }
-    const buoy = registry.getConnector('ocean:noaa-buoy');
-    expect(buoy.stub).toBe(true);
-    expect(buoy.fields.length).toBeGreaterThan(0);
-    expect(() => buoy.create({})).toThrow(/not available yet/);
+    const crowd = registry.getConnector('crowd:text');
+    expect(crowd.stub).toBe(true);
+    expect(crowd.fields.length).toBeGreaterThan(0);
+    expect(() => crowd.create({})).toThrow(/not available yet/);
   });
 });
