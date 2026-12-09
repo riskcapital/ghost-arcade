@@ -676,6 +676,28 @@
                 </div>
               </div>
             {/if}
+            {#if feed.type === 'ocean:noaa-buoy'}
+              <div class="dh-row"><span class="dh-label">Buoy</span>
+                <input class="dh-field dh-mono" placeholder="NDBC station, like 46026" value={String(feed.config.station ?? '')} onchange={(e) => updateConfig(feed.id, { station: e.currentTarget.value.trim() })} />
+              </div>
+              <div class="dh-row"><span class="dh-label">Tide station</span>
+                <input class="dh-field dh-mono" placeholder="NOAA tide station (optional), like 9414290" value={String(feed.config.tideStation ?? '')} onchange={(e) => updateConfig(feed.id, { tideStation: e.currentTarget.value.trim() })} />
+              </div>
+            {/if}
+            {#if feed.type === 'air:flights'}
+              <div class="dh-row"><span class="dh-label">Radius (km)</span>
+                <input class="dh-field dh-mono" type="number" min="5" max="200" step="5" value={Number(feed.config.radiusKm ?? 50)} onchange={(e) => updateConfig(feed.id, { radiusKm: Number(e.currentTarget.value) || 50 })} />
+              </div>
+            {/if}
+            {#if feed.type === 'script:js'}
+              <div class="dh-row"><span class="dh-label">Data URL</span>
+                <input class="dh-field dh-mono" placeholder="https://… (optional: its JSON reaches your script as input.json)" value={String(feed.config.url ?? '')} onchange={(e) => updateConfig(feed.id, { url: e.currentTarget.value.trim() })} />
+              </div>
+              <div class="dh-row dh-top-align"><span class="dh-label">Script</span>
+                <textarea class="dh-field dh-area dh-mono dh-code" rows="10" spellcheck="false" value={String(feed.config.code ?? '')} onchange={(e) => updateConfig(feed.id, { code: e.currentTarget.value })}></textarea>
+              </div>
+              <div class="dh-hint">Runs sandboxed: no network or files of its own. Return one number per field below.</div>
+            {/if}
             {#if feed.type === 'file:watch'}
               <div class="dh-row"><span class="dh-label">File</span>
                 <button class="dh-field dh-static dh-pick" onclick={chooseFile} title={String(feed.config.path || '')}>{feed.config.path ? String(feed.config.path).split(/[\\/]/).pop() : 'Choose a file…'}</button>
@@ -684,7 +706,7 @@
             {#if DECLARED.has(feed.type)}
               <div class="dh-row dh-top-align"><span class="dh-label">Fields</span>
                 <textarea class="dh-field dh-area dh-mono" rows="4" spellcheck="false"
-                  placeholder={feed.type === 'mqtt:client' ? 'co2 = museum/room1/co2\ntemp = museum/+/env, $.t' : feed.type === 'file:watch' ? 'visitors = visitors\nlevel = $.level' : 'wind = $.current.wind_speed\npeak = $.items[*].value|max'}
+                  placeholder={feed.type === 'script:js' ? 'wave = 0, 1\ncrowd = 0, 500' : feed.type === 'mqtt:client' ? 'co2 = museum/room1/co2\ntemp = museum/+/env, $.t' : feed.type === 'file:watch' ? 'visitors = visitors\nlevel = $.level' : 'wind = $.current.wind_speed\npeak = $.items[*].value|max'}
                   bind:value={fieldsDraft} onblur={commitFields}></textarea>
               </div>
               {#each fieldsErrors as err (err)}<div class="dh-hint dh-warn">{err}</div>{/each}
@@ -1168,6 +1190,7 @@
   .dh-use { margin: 8px 0 0; font-size: var(--ga-text-control, 12px); color: var(--ga-ink1, #9aa0ac); line-height: 1.6; }
   .dh-input { min-width: 0; font: inherit; font-size: 11px; padding: 3px 6px; border-radius: 5px; border: 1px solid var(--ga-border, rgba(255,255,255,0.12)); background: var(--ga-surface-2, rgba(0,0,0,0.25)); color: inherit; }
   .dh-btn.tiny { font-size: 10.5px; padding: 2px 8px; }
+  .dh-code { min-height: 160px; font-size: 11px; line-height: 1.45; tab-size: 2; }
   .dh-secrets { display: flex; flex-direction: column; gap: 4px; font-size: 11px; }
   .dh-secret { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
   .dh-secret-add { display: grid; grid-template-columns: 1fr 1fr auto; gap: 4px; margin-top: 4px; }

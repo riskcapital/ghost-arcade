@@ -199,7 +199,7 @@ function createDataHubEngine({
       return record;
     }
     try {
-      record.runner = connector.create(spec.config, env);
+      record.runner = connector.create(spec.config, { ...env, feedId: spec.id, external });
     } catch (err) {
       setStatus(record, { state: 'error', error: String(err.message || err) });
       return record;
@@ -222,6 +222,13 @@ function createDataHubEngine({
       schedule(record, 0);
     }
     return record;
+  }
+
+  /** Values pushed in from outside the worker (script feeds), by feed id. */
+  const external = new Map();
+  function pushExternal(id, values, error) {
+    const emit = external.get(String(id));
+    if (emit) emit(values, error);
   }
 
   function rebuildLayout() {
@@ -370,6 +377,7 @@ function createDataHubEngine({
   }
 
   return {
+    pushExternal,
     configure,
     tick,
     status,

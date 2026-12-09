@@ -16,6 +16,10 @@ export type DataConnectorType =
   | 'file:watch'
   | 'mqtt:client'
   | 'ocean:noaa-buoy'
+  | 'air:open-meteo'
+  | 'space:iss'
+  | 'air:flights'
+  | 'script:js'
   | 'crowd:text'
   | 'bio:osc-ble';
 

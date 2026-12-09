@@ -208,6 +208,8 @@ function createDataHubHost({
       return request({ type: 'configure', feeds, tickHz, frameHz });
     },
     test: (feed) => request({ type: 'test', feed }),
+    /** A script feed's numbers (script-host.cjs) into the worker. */
+    pushExternal: (id, values, error = null) => post({ type: 'external', id, values, error }),
     history: (feed, field, hours) => request({ type: 'history', feed, field, hours }),
     state() {
       return {

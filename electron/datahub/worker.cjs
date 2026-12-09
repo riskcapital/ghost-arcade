@@ -120,6 +120,11 @@ onMessage(async (message) => {
       post({ type: 'reply', requestId: message.requestId, ok: true, result });
       break;
     }
+    case 'external': {
+      // A script feed's values, computed in its sandboxed page (main process).
+      if (engine && (message.error || (message.values && typeof message.values === 'object'))) engine.pushExternal(String(message.id), message.values || {}, message.error ? String(message.error).slice(0, 300) : null);
+      break;
+    }
     case 'stop': {
       clearInterval(tickTimer);
       engine?.stop();

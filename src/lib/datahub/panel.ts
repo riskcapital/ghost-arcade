@@ -25,6 +25,10 @@ export const SOURCE_NAMES: Record<DataConnectorType, string> = {
   'file:watch': 'File',
   'mqtt:client': 'MQTT',
   'ocean:noaa-buoy': 'Ocean buoy',
+  'air:open-meteo': 'Air quality',
+  'space:iss': 'Space station',
+  'air:flights': 'Flights overhead',
+  'script:js': 'Your script',
   'crowd:text': 'Crowd text',
   'bio:osc-ble': 'Heart rate / EEG',
 };
@@ -41,15 +45,19 @@ const ID_STEMS: Record<DataConnectorType, string> = {
   'file:watch': 'file',
   'mqtt:client': 'sensors',
   'ocean:noaa-buoy': 'ocean',
+  'air:open-meteo': 'air',
+  'space:iss': 'iss',
+  'air:flights': 'flights',
+  'script:js': 'script',
   'crowd:text': 'crowd',
   'bio:osc-ble': 'bio',
 };
 
 /** Connectors that take a latitude and longitude. */
-export const LOCATED: ReadonlySet<DataConnectorType> = new Set(['astro:sun-moon', 'weather:open-meteo']);
+export const LOCATED: ReadonlySet<DataConnectorType> = new Set(['astro:sun-moon', 'weather:open-meteo', 'air:open-meteo', 'space:iss', 'air:flights']);
 
 /** Connectors whose fields the user declares (name = selector lines). */
-export const DECLARED: ReadonlySet<DataConnectorType> = new Set(['http:json', 'ws:stream', 'sse:stream', 'file:watch', 'mqtt:client']);
+export const DECLARED: ReadonlySet<DataConnectorType> = new Set(['http:json', 'ws:stream', 'sse:stream', 'file:watch', 'mqtt:client', 'script:js']);
 
 /** Connectors that push instead of being polled on an interval. */
 export const STREAMED: ReadonlySet<DataConnectorType> = new Set(['ws:stream', 'sse:stream', 'mqtt:client']);
@@ -232,6 +240,7 @@ export function fieldsToLines(type: DataConnectorType, fields: unknown): string 
         const { topic, selector } = spec as { topic?: string; selector?: string };
         return `${name} = ${topic ?? ''}${selector ? `, ${selector}` : ''}`;
       }
+      if (type === 'script:js') return spec ? `${name} = ${String(spec)}` : name;
       return `${name} = ${String(spec ?? '')}`;
     })
     .join('\n');
@@ -246,6 +255,16 @@ export function linesToFields(type: DataConnectorType, text: string): { fields: 
     const eq = trimmed.indexOf('=');
     const name = (eq > 0 ? trimmed.slice(0, eq) : '').trim();
     const rest = eq > 0 ? trimmed.slice(eq + 1).trim() : '';
+    // A script's fields are just names, each with an optional range.
+    if (type === 'script:js') {
+      const bare = eq > 0 ? name : trimmed;
+      if (!/^[A-Za-z_]\w{0,31}$/.test(bare)) {
+        errors.push(`Line ${i + 1}: write a field name, optionally = min, max`);
+        return;
+      }
+      fields[bare] = rest;
+      return;
+    }
     if (!/^[A-Za-z_]\w{0,31}$/.test(name) || !rest) {
       errors.push(`Line ${i + 1}: write name = ${type === 'mqtt:client' ? 'topic' : 'selector'}`);
       return;
@@ -293,6 +312,7 @@ export function shaderRead(column: number, row: number, rows: number): string {
 export function pollChoices(type: DataConnectorType): number[] {
   const min: Partial<Record<DataConnectorType, number>> = {
     'astro:sun-moon': 250, 'weather:open-meteo': 60000, 'seismic:usgs': 30000, 'space:noaa-swpc': 60000, 'http:json': 2000,
+    'ocean:noaa-buoy': 300000, 'air:open-meteo': 600000, 'space:iss': 5000, 'air:flights': 300000,
   };
   const all = [1000, 5000, 15000, 30000, 60000, 120000, 300000, 600000, 1800000, 3600000];
   return all.filter((ms) => ms >= (min[type] ?? 1000));

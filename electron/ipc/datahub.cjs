@@ -18,7 +18,7 @@
 // register(ctx) uses ctx.nativeRendererBroker, ctx.mainWindow (getter) and,
 // when present, ctx.pathGrants.
 
-const { app, BrowserWindow, dialog, ipcMain, safeStorage, utilityProcess } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, safeStorage, session, utilityProcess } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { writeFileAtomic } = require('../atomic-write.cjs');
@@ -27,6 +27,8 @@ const { describeConnectors } = require('../datahub/connectors/index.cjs');
 const { validateFeeds } = require('../datahub/engine.cjs');
 const { createSecretStore } = require('../pjlink-credentials.cjs');
 const { withSecretsResolved, moveSecretsOut, SECRET_NAME } = require('../datahub/secrets.cjs');
+const { createScriptHost } = require('../datahub/script-host.cjs');
+const shared = require('../datahub/connectors/shared.cjs');
 
 const CONFIG_FILE = 'datahub.json';
 const FILE_EXTENSIONS = new Set(['.csv', '.tsv', '.txt', '.json']);
@@ -86,23 +88,51 @@ function register(ctx = {}) {
         });
       }
       : null,
-    onFrame: (frame) => toMain('datahub-frame', {
+    onFrame: (frame) => (lastFrame = frame, toMain('datahub-frame', {
       t: frame.t,
       layoutVersion: frame.layoutVersion,
       values: frame.values,
       raw: frame.raw,
       trig: frame.trig,
-    }),
-    onLayout: (layout) => toMain('datahub-layout', layout),
+    })),
+    onLayout: (layout) => (lastLayout = layout, toMain('datahub-layout', layout)),
     onStatus: (feeds) => toMain('datahub-status', feeds),
     onEvent: (event) => toMain('datahub-event', event),
     log: (text) => console.log(text),
   });
 
+  // Script feeds run in sandboxed pages here; their numbers go to the worker.
+  let lastFrame = null;
+  let lastLayout = null;
+  const scriptHost = createScriptHost({
+    BrowserWindow,
+    session,
+    ipcMain,
+    preloadPath: path.join(__dirname, '..', 'data-script-preload.cjs'),
+    fetchJson: (url, headers) => {
+      shared.checkUrl(url, ['https:', 'http:']);
+      return shared.fetchJson({}, url, { headers });
+    },
+    onValues: (id, values) => host.pushExternal(id, values),
+    onError: (id, message) => host.pushExternal(id, {}, message),
+    // Every signal's latest raw reading (NaN-free), by name.
+    signals: () => {
+      const out = {};
+      const raw = lastFrame?.raw;
+      for (const sig of lastLayout?.signals || []) {
+        const v = raw ? Number(raw[sig.index]) : NaN;
+        if (Number.isFinite(v)) out[sig.name.replace(/^data:/, '')] = v;
+      }
+      return out;
+    },
+    log: (text) => console.log(text),
+  });
+
   const hasLiveFeeds = () => config.enabled !== false && config.feeds.some((feed) => feed.enabled !== false);
+  if (hasLiveFeeds()) scriptHost.configure(resolved(config.feeds));
   if (hasLiveFeeds()) host.configure(resolved(config.feeds)).catch((err) => console.warn('[DataHub] start failed:', err.message));
 
-  app.on('will-quit', () => { void host.stop(); });
+  app.on('will-quit', () => { scriptHost.stop(); void host.stop(); });
 
   ipcMain.handle('datahub_list_connectors', () => describeConnectors());
 
@@ -116,6 +146,7 @@ function register(ctx = {}) {
     const feeds = moveSecretsOut(incoming, (name, value) => secrets.set(name, value).ok);
     config = { version: 1, enabled: args.enabled !== false, feeds };
     await writeFileAtomic(configPath, JSON.stringify(config, null, 2));
+    scriptHost.configure(hasLiveFeeds() ? resolved(feeds) : []);
     if (hasLiveFeeds()) return host.configure(resolved(feeds));
     await host.stop();
     return { feeds: 0, signals: 0 };

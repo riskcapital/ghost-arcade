@@ -11,6 +11,7 @@ const environment = require('./environment.cjs');
 const generic = require('./generic.cjs');
 const mqtt = require('./mqtt.cjs');
 const earth = require('./earth.cjs');
+const script = require('./script.cjs');
 
 function stub(type, label, fields, why) {
   return {
@@ -38,7 +39,7 @@ const STUBS = [
 ];
 
 const CONNECTORS = new Map(
-  [astro.connector, ...environment.connectors, ...earth.connectors, ...generic.connectors, mqtt.connector, ...STUBS]
+  [astro.connector, ...environment.connectors, ...earth.connectors, ...generic.connectors, mqtt.connector, script.connector, ...STUBS]
     .map((connector) => [connector.type, connector]),
 );
 
