@@ -204,6 +204,11 @@ async function prepareProjectMediaForOpen(data, projectDir) {
  * `projectPath` (inside the folder) is read by every version; files above
  * the folder get `relativePath`, which older versions ignore.
  */
+// Absolute on this computer: on Windows a drive letter or a network share,
+// not a bare '/Users/…' from a Mac (which Node would root on the current drive).
+function isLocalAbsolute(file) {
+  return process.platform === 'win32' ? /^(?:[a-zA-Z]:[\\/]|[\\/]{2}[^\\/])/.test(file) : path.isAbsolute(file);
+}
 function makeProjectPortable(data, projectDir) {
   if (!projectDir) return data;
   const visit = node => {
@@ -213,7 +218,9 @@ function makeProjectPortable(data, projectDir) {
       const ref = node[key];
       if (!ref || typeof ref !== 'object' || typeof ref.originalPath !== 'string') continue;
       const file = localPath(ref.originalPath);
-      if (!file || !path.isAbsolute(file)) continue;
+      // A path from another computer (a Mac path on Windows, a Windows path
+      // on a Mac) keeps what it was saved with.
+      if (!file || !isLocalAbsolute(file)) continue;
       const relative = path.relative(projectDir, file);
       delete ref.projectPath; delete ref.relativePath;
       if (!relative || path.isAbsolute(relative)) continue;

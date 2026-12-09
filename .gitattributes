@@ -1,3 +1,7 @@
 # The Live script ships byte-for-byte the same from every build, so an
 # installed copy compares equal whichever OS installed it.
 ableton/**/*.py text eol=lf
+# Checked byte for byte (sha256 and the core's reference vectors), so they
+# keep LF on every checkout.
+src/lib/renderer/nativeEffects/wgsl/*.wgsl text eol=lf
+native-renderer/src/pixelmap_out/testdata/vectors.json text eol=lf

@@ -79,7 +79,7 @@ describe('project media that survives a move', () => {
   it('saves where each file is from the project, inside and just above its folder', async () => {
     const inside = path.join(show, 'Show', 'Media', 'a.mov');
     const above = path.join(show, 'Footage', 'b.mov');
-    const data = { a: { _assetRef: { originalPath: inside } }, b: { _assetRef: { originalPath: above } }, c: { _assetRef: { originalPath: path.join(path.parse(show).root, 'elsewhere', 'c.mov') } }, d: { _assetRef: { originalPath: 'C:\\Show\\d.mov', projectPath: './stale.mov' } } };
+    const data = { a: { _assetRef: { originalPath: inside } }, b: { _assetRef: { originalPath: above } }, c: { _assetRef: { originalPath: path.join(path.parse(show).root, 'elsewhere', 'c.mov') } }, d: { _assetRef: { originalPath: process.platform === 'win32' ? '/Users/ana/Show/d.mov' : 'C:\\Show\\d.mov', projectPath: './stale.mov' } } };
     makeProjectPortable(data, path.join(show, 'Show'));
     expect(data.a._assetRef).toMatchObject({ projectPath: './Media/a.mov', originalPath: inside });
     expect(data.b._assetRef).toMatchObject({ relativePath: '../Footage/b.mov' });

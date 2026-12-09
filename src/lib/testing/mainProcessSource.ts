@@ -12,5 +12,6 @@ export function mainProcessSource(): string {
     .filter((name) => name.endsWith('.cjs'))
     .sort()
     .map((name) => readFileSync(join(electronDir, 'ipc', name), 'utf8'));
-  return [readFileSync(join(electronDir, 'main.js'), 'utf8'), ...registrars].join('\n');
+  // LF on every checkout (Windows has CRLF), so tests can search it as text.
+  return [readFileSync(join(electronDir, 'main.js'), 'utf8'), ...registrars].join('\n').replace(/\r\n/g, '\n');
 }
