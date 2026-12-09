@@ -13,6 +13,7 @@
 import type { GpuShaderDef, GpuShaderQualityApplyResult, GpuShaderQualityContext, GpuShaderQualityTierBudget, ParamControl } from './gpuShaderTypes';
 import { deriveDefaults } from './gpuShaderTypes';
 import { forgeMatterParamSchema } from '$lib/forge/forgeMatter';
+import { forgeSculptureParamSchema } from '$lib/forge/forgeSculpture';
 import { GHOST_GPU_QUALITY_PROFILES, type GhostGpuQualityTier } from './gpuCaps';
 import { WebGPUPlanet, planetParamSchema, planetParamDefaults, prewarmWebGPUPlanet } from './shaders/webgpuPlanet';
 import { WebGPUPixelParticlesShader, pixelParticlesParamSchema, pixelParticlesParamDefaults } from './shaders/webgpuPixelParticlesShader';
@@ -765,6 +766,20 @@ const FORGE_MATTER_DEF: GpuShaderDef = {
   create: () => { throw new Error('Glass & Liquid is drawn by the native render core'); },
 };
 
+// Data Sculpture — live DataHub fields as a particle sculpture in the
+// Ghost Forge (forgeSculpture.ts). Native only.
+const FORGE_SCULPTURE_DEF: GpuShaderDef = {
+  id: 'forge-sculpture',
+  label: 'Data Sculpture',
+  description: 'Live data as a sculpture of light: each strand is a feed\'s recent history, carried by a flowing current. Grain, pearls or ribbons; hold the form or let it stream.',
+  category: 'Generative',
+  paramSchema: forgeSculptureParamSchema,
+  defaultParams: deriveDefaults(forgeSculptureParamSchema),
+  needsSource: false,
+  nativeOnly: true,
+  create: () => { throw new Error('Data Sculpture is drawn by the native render core'); },
+};
+
 // Warp Loom — original horizontal conduit/web instrument from the web
 // release line (v1.9.9x). Runs on the in-browser WebGPU runner. Not yet
 // ported to the native core's WGSL graph pipeline, so it is intentionally
@@ -800,6 +815,7 @@ export const GPU_SHADER_CATALOG: GpuShaderDef[] = [
   SMOKE_3D_DEF,
   DEPTH_FX_DEF,
   FORGE_MATTER_DEF,
+  FORGE_SCULPTURE_DEF,
 ];
 
 // Native v2 picker surface.
@@ -807,6 +823,7 @@ export const NATIVE_READY_GPU_SHADER_IDS = new Set<string>([
   'planet',
   'depth-fx',
   'forge-matter',
+  'forge-sculpture',
   'particle-field',
   'gravity-wells',
   'pixel-particles',

@@ -21,6 +21,7 @@
     isNativeReadyGpuShaderId,
   } from '../renderer/gpuShaderCatalog';
   import { keyframeTimeline } from '../stores/keyframeTimeline';
+  import { dataHubLayout } from '../datahub/store';
   import { mediaLibrary } from '../stores/media';
   import { spoutSenders, startSpoutScanner } from '../stores/spout';
   import { isDesktopApp, getTextureShareLabel } from '../bridge';
@@ -608,6 +609,18 @@
                 {/each}
               </select>
             {/if}
+          {:else if p.kind === 'data-field'}
+            <!-- A DataHub field: the live feeds' fields, demo data, or off. -->
+            <div class="select-row">
+              <label>{p.label}</label>
+              <select value={paramValue(p) ?? ''} onchange={(e) => setParam(p.key, (e.target as HTMLSelectElement).value)}>
+                <option value="">Demo data</option>
+                {#if p.default === 'off' || p.key !== 'field1'}<option value="off">Off</option>{/if}
+                {#each $dataHubLayout.signals as sig (sig.name)}
+                  <option value={sig.name}>{sig.feed} · {sig.field}{sig.unit ? ` (${sig.unit})` : ''}</option>
+                {/each}
+              </select>
+            </div>
           {:else if p.kind === 'color'}
             <!-- Color picker — shows the current color as a swatch
                  next to the label, click to open the native color

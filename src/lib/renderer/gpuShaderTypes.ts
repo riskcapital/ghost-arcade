@@ -126,6 +126,9 @@ export type ParamControl =
   | (CommonParam & { kind: 'toggle'; key: string; label: string; default: boolean; group?: string })
   | (CommonParam & { kind: 'select'; key: string; label: string; options: { value: string; label: string }[]; default: string; group?: string })
   | (CommonParam & { kind: 'color'; key: string; label: string; default: [number, number, number]; group?: string })
+  // A DataHub field (signal name `data:<feed>.<field>`), '' = demo data,
+  // 'off' = unused. Drawn as a list of the live fields.
+  | (CommonParam & { kind: 'data-field'; key: string; label: string; default: string; group?: string })
   // Source-picker — surfaces the same media-library / layer / file /
   // camera / spout picker that the existing pixel-fx panel uses. The
   // shader's `setSource` will be wired automatically by the renderer.

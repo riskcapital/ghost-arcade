@@ -37,7 +37,7 @@ struct Sculpt {
     look: vec4f,     // size (m), brightness, speed tint, flow scale (1/m)
     drive: vec4f,    // flow boost, glow, scale, palette shift (0..1)
     events: vec4f,   // surge envelope, swirl, style, ribbon length (s)
-    hold: vec4f,     // hold (1 = keep the form, 0 = free flow), life (s), _, _
+    hold: vec4f,     // hold (1 = keep the form, 0 = free flow), life (s), orbit (rad/s), _
     center: vec4f,   // world centre xyz, turns (ring/helix)
     pal0: vec4f,
     pal1: vec4f,
@@ -160,7 +160,9 @@ fn simulate(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) g
     let t = sc.motion.x;
     let dt = sc.motion.y;
     let seed = b.vel.w;
-    let goal = sc.center.xyz + home(b.attr, seed);
+    let h = home(b.attr, seed);
+    let ang = sc.hold.z * t;
+    let goal = sc.center.xyz + vec3f(h.x * cos(ang) - h.z * sin(ang), h.y, h.x * sin(ang) + h.z * cos(ang));
     var p = b.pos.xyz;
     var v = b.vel.xyz;
     let flow = sc.motion.z * (0.5 + 1.5 * sc.drive.x);
@@ -233,6 +235,8 @@ pub(crate) struct SculptParams {
     pub(crate) hold: f32,
     /// Seconds a freely flowing particle lives.
     pub(crate) life: f32,
+    /// The form turns about its axis (radians per second).
+    pub(crate) orbit: f32,
     pub(crate) palette: [[f32; 3]; 4],
 }
 
@@ -256,6 +260,7 @@ impl Default for SculptParams {
             ribbon: 0.25,
             hold: 1.0,
             life: 6.0,
+            orbit: 0.0,
             palette: [[0.08, 0.12, 0.9], [0.1, 0.75, 1.0], [1.0, 0.35, 0.65], [1.0, 0.92, 0.75]],
         }
     }
@@ -419,7 +424,7 @@ impl SculptState {
             look: [p.size, p.brightness, p.speed_tint, p.flow_scale],
             drive: p.drive,
             events: [p.events[0], p.events[1], p.style as f32, p.ribbon],
-            hold: [p.hold, p.life, 0.0, 0.0],
+            hold: [p.hold, p.life, p.orbit, 0.0],
             center: [p.center[0], p.center[1], p.center[2], p.turns],
             pal: [pal(p.palette[0]), pal(p.palette[1]), pal(p.palette[2]), pal(p.palette[3])],
         };

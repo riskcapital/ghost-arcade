@@ -1,0 +1,181 @@
+/**
+ * Data Sculpture: live data as a particle sculpture on a GPU layer
+ * (`forge-sculpture`).
+ *
+ * Up to four DataHub fields become the strands of a form (helix, rings,
+ * terrain, sphere or cloud): each strand is one field's recent history, its
+ * thickness the value, the newest sample at the top. A divergence-free flow
+ * carries the particles; Hold keeps the form, lowered it lets them stream
+ * away and be reborn on it. Marks are fine grain, shaded pearls or ribbons
+ * along the motion. A field left on Demo plays a scrolling demo signal.
+ *
+ * The params become the scene description the core's `forge` graph layer
+ * renders (native-renderer ghost_forge/layer.rs, producer `sculpture`;
+ * the simulation is ghost_forge/data_sculpture.rs). Every slider is a
+ * `gpu:<key>` keyframe and signal-bus target, so any data field (or audio,
+ * MIDI, a sensor) can also drive flow, glow, size or the surge.
+ */
+import type { ParamControl } from '$lib/renderer/gpuShaderTypes';
+
+export const SCULPTURE_FORMS = [
+  { value: 'helix', label: 'Helix' },
+  { value: 'rings', label: 'Rings' },
+  { value: 'terrain', label: 'Terrain' },
+  { value: 'sphere', label: 'Sphere' },
+  { value: 'cloud', label: 'Cloud' },
+];
+const FORM_INDEX: Record<string, number> = { rings: 0, terrain: 1, sphere: 2, helix: 3, cloud: 4 };
+
+export const SCULPTURE_STYLES = [
+  { value: 'grain', label: 'Grain' },
+  { value: 'pearls', label: 'Pearls' },
+  { value: 'ribbons', label: 'Ribbons' },
+];
+const STYLE_INDEX: Record<string, number> = { grain: 0, pearls: 1, ribbons: 2 };
+
+type Rgb = [number, number, number];
+export const SCULPTURE_PALETTES: { value: string; label: string; stops?: [Rgb, Rgb, Rgb, Rgb] }[] = [
+  { value: 'ocean', label: 'Ocean', stops: [[0.0, 0.25, 0.35], [0.0, 0.8, 0.75], [0.4, 1.0, 0.85], [0.95, 1.0, 1.0]] },
+  { value: 'ember', label: 'Ember', stops: [[0.5, 0.05, 0.02], [1.0, 0.35, 0.08], [1.0, 0.72, 0.3], [1.0, 0.97, 0.85]] },
+  { value: 'aurora', label: 'Aurora', stops: [[0.25, 0.05, 0.45], [0.9, 0.2, 0.55], [1.0, 0.6, 0.3], [1.0, 0.95, 0.85]] },
+  { value: 'ice', label: 'Ice', stops: [[0.05, 0.1, 0.5], [0.2, 0.5, 1.0], [0.8, 0.5, 1.0], [1.0, 0.9, 1.0]] },
+  { value: 'mono', label: 'Mono', stops: [[0.1, 0.1, 0.12], [0.45, 0.45, 0.5], [0.8, 0.8, 0.85], [1.0, 1.0, 1.0]] },
+  { value: 'custom', label: 'Custom' },
+];
+
+const COUNTS = [
+  { value: '150000', label: '150k' },
+  { value: '400000', label: '400k' },
+  { value: '800000', label: '800k' },
+  { value: '1500000', label: '1.5M' },
+  { value: '3000000', label: '3M' },
+];
+
+const custom = { palette: 'custom' };
+
+export const forgeSculptureParamSchema: ParamControl[] = [
+  { kind: 'data-field', key: 'field1', label: 'Strand 1', default: '', group: 'Data' },
+  { kind: 'data-field', key: 'field2', label: 'Strand 2', default: '', group: 'Data' },
+  { kind: 'data-field', key: 'field3', label: 'Strand 3', default: '', group: 'Data' },
+  { kind: 'data-field', key: 'field4', label: 'Strand 4', default: 'off', group: 'Data' },
+
+  { kind: 'select', key: 'form', label: 'Form', options: SCULPTURE_FORMS, default: 'helix', group: 'Form' },
+  { kind: 'slider', key: 'scale', label: 'Size', min: 0.3, max: 3, step: 0.01, default: 1.3, group: 'Form' },
+  { kind: 'slider', key: 'thickness', label: 'Thickness', min: 0, max: 0.6, step: 0.005, default: 0.14, group: 'Form' },
+  { kind: 'slider', key: 'turns', label: 'Turns', min: 0.5, max: 8, step: 0.05, default: 2.5, group: 'Form', showWhen: { form: 'helix' } },
+  { kind: 'slider', key: 'orbit', label: 'Turn the form', min: -1, max: 1, step: 0.01, default: 0.08, group: 'Form' },
+
+  { kind: 'slider', key: 'hold', label: 'Hold', min: 0, max: 1, step: 0.01, default: 1, group: 'Motion' },
+  { kind: 'slider', key: 'flow', label: 'Flow', min: 0, max: 4, step: 0.01, default: 0.7, group: 'Motion' },
+  { kind: 'slider', key: 'turbulence', label: 'Turbulence size', min: 0.2, max: 5, step: 0.01, default: 1.6, group: 'Motion' },
+  { kind: 'slider', key: 'pull', label: 'Pull', min: 0, max: 8, step: 0.05, default: 2.2, group: 'Motion' },
+  { kind: 'slider', key: 'life', label: 'Life (s)', min: 0.5, max: 30, step: 0.1, default: 6, group: 'Motion' },
+  { kind: 'slider', key: 'surge', label: 'Surge', min: 0, max: 1, step: 0.01, default: 0, group: 'Motion' },
+  { kind: 'slider', key: 'swirl', label: 'Swirl', min: 0, max: 1, step: 0.01, default: 0, group: 'Motion' },
+
+  { kind: 'select', key: 'style', label: 'Marks', options: SCULPTURE_STYLES, default: 'grain', group: 'Marks' },
+  { kind: 'select', key: 'count', label: 'Particles', options: COUNTS, default: '800000', group: 'Marks', resets: true },
+  { kind: 'slider', key: 'size', label: 'Mark size', min: 0.1, max: 8, step: 0.01, default: 1, group: 'Marks' },
+  { kind: 'slider', key: 'ribbon', label: 'Ribbon length', min: 0.05, max: 2, step: 0.01, default: 0.5, group: 'Marks', showWhen: { style: 'ribbons' } },
+  { kind: 'slider', key: 'glow', label: 'Glow', min: 0, max: 4, step: 0.01, default: 1, group: 'Marks' },
+
+  { kind: 'select', key: 'palette', label: 'Palette', options: SCULPTURE_PALETTES.map(({ value, label }) => ({ value, label })), default: 'ocean', group: 'Colour' },
+  { kind: 'color', key: 'c1', label: 'Low', default: [0, 64, 89], group: 'Colour', showWhen: custom },
+  { kind: 'color', key: 'c2', label: 'Mid', default: [0, 204, 191], group: 'Colour', showWhen: custom },
+  { kind: 'color', key: 'c3', label: 'High', default: [102, 255, 217], group: 'Colour', showWhen: custom },
+  { kind: 'color', key: 'c4', label: 'Peak', default: [242, 255, 255], group: 'Colour', showWhen: custom },
+  { kind: 'slider', key: 'shift', label: 'Colour shift', min: 0, max: 1, step: 0.01, default: 0, group: 'Colour' },
+  { kind: 'slider', key: 'speedTint', label: 'Speed flare', min: 0, max: 2, step: 0.01, default: 0.25, group: 'Colour' },
+
+  { kind: 'slider', key: 'distance', label: 'Camera distance', min: 2, max: 16, step: 0.05, default: 6.9, group: 'Camera' },
+  { kind: 'slider', key: 'height', label: 'Camera height', min: -3, max: 6, step: 0.05, default: 2.1, group: 'Camera' },
+  { kind: 'angle', key: 'angle', label: 'Camera angle', default: 20, group: 'Camera' },
+  { kind: 'slider', key: 'lens', label: 'Lens (mm)', min: 14, max: 120, step: 1, default: 30, group: 'Camera' },
+  { kind: 'slider', key: 'haze', label: 'Haze', min: 0, max: 0.2, step: 0.001, default: 0.02, group: 'Camera' },
+  { kind: 'slider', key: 'bloom', label: 'Bloom', min: 0, max: 0.6, step: 0.01, default: 0.16, group: 'Camera' },
+  { kind: 'slider', key: 'exposure', label: 'Exposure', min: 0.25, max: 3, step: 0.01, default: 1.15, group: 'Camera' },
+];
+
+const num = (v: unknown, d: number, lo: number, hi: number) => {
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d;
+};
+/** A panel colour ([r, g, b] 0-255) as linear-ish 0-1. */
+const rgb = (v: unknown, d: Rgb): Rgb =>
+  Array.isArray(v) && v.length >= 3 ? [num(v[0], d[0] * 255, 0, 255) / 255, num(v[1], d[1] * 255, 0, 255) / 255, num(v[2], d[2] * 255, 0, 255) / 255] : d;
+
+/** A field param: '' = demo, 'off' = no strand, else a DataHub signal name. */
+export function sculptureFieldKeys(params: Record<string, unknown>): string[] {
+  return ['field1', 'field2', 'field3', 'field4']
+    .map((k) => (typeof params[k] === 'string' ? (params[k] as string) : ''))
+    .filter((v, i) => v !== 'off' || i === 0)
+    .map((v) => (v === 'off' ? '' : v));
+}
+
+/**
+ * The Forge scene for a Data Sculpture layer. `rowOf` maps a DataHub
+ * signal name to its history row (dataTex1), or -1 if it is not live.
+ */
+export function forgeSculptureParams(
+  params: Record<string, unknown> | null | undefined,
+  rowOf: (signal: string) => number = () => -1,
+): { forge: Record<string, unknown> } {
+  const p = params ?? {};
+  const form = typeof p.form === 'string' && p.form in FORM_INDEX ? (p.form as string) : 'helix';
+  const style = typeof p.style === 'string' && p.style in STYLE_INDEX ? (p.style as string) : 'grain';
+  const palette = SCULPTURE_PALETTES.find((x) => x.value === p.palette) ?? SCULPTURE_PALETTES[0];
+  const stops = palette.stops ?? [rgb(p.c1, [0, 0.25, 0.35]), rgb(p.c2, [0, 0.8, 0.75]), rgb(p.c3, [0.4, 1, 0.85]), rgb(p.c4, [0.95, 1, 1])];
+  const count = num(Number(p.count), 800_000, 50_000, 3_000_000);
+  const rows = sculptureFieldKeys(p).map((name) => (name ? rowOf(name) : -1));
+  const scale = num(p.scale, 1.3, 0.3, 3);
+  const center: Rgb = [0, 1.6, 0];
+  // Fewer particles each glow more, so the whole reads the same.
+  const density = Math.sqrt(800_000 / count);
+  const baseSize = style === 'pearls' ? 0.022 : style === 'ribbons' ? 0.006 : 0.006;
+  const baseGlow = style === 'pearls' ? 0.12 : style === 'ribbons' ? 0.06 : 0.05;
+  const dist = num(p.distance, 6.9, 2, 16);
+  const ang = (num(p.angle, 20, -360, 360) * Math.PI) / 180;
+  const height = num(p.height, 2.1, -3, 6);
+  return {
+    forge: {
+      camera: {
+        position: [Math.sin(ang) * dist, height, Math.cos(ang) * dist],
+        target: center,
+        focalLength: num(p.lens, 30, 14, 120),
+        fStop: 5.6,
+        focusDistance: dist,
+      },
+      lights: [],
+      fog: { density: num(p.haze, 0.02, 0, 0.2), heightFalloff: 0.2, anisotropy: 0.3, noise: 0.6, ambient: 0.02 },
+      optics: { bloom: num(p.bloom, 0.16, 0, 0.6), exposure: num(p.exposure, 1.15, 0.25, 3), vignette: 0.45 },
+      ambient: { sky: [0.0005, 0.0005, 0.0008], ground: [0.0002, 0.0002, 0.0002], strips: 0 },
+      producers: [
+        {
+          kind: 'sculpture',
+          count,
+          rows,
+          form: FORM_INDEX[form],
+          scale,
+          thickness: num(p.thickness, 0.14, 0, 0.6),
+          turns: num(p.turns, 2.5, 0.5, 8),
+          center,
+          orbit: num(p.orbit, 0.08, -1, 1),
+          hold: num(p.hold, 1, 0, 1),
+          flow: num(p.flow, 0.7, 0, 4),
+          flowScale: num(p.turbulence, 1.6, 0.2, 5),
+          spring: num(p.pull, 2.2, 0, 8),
+          life: num(p.life, 6, 0.5, 30),
+          surge: num(p.surge, 0, 0, 1),
+          swirl: num(p.swirl, 0, 0, 1),
+          style: STYLE_INDEX[style],
+          size: baseSize * num(p.size, 1, 0.1, 8),
+          ribbon: num(p.ribbon, 0.5, 0.05, 2),
+          brightness: baseGlow * num(p.glow, 1, 0, 4) * density,
+          speedTint: num(p.speedTint, 0.25, 0, 2),
+          drive: [0.5, 0.5, 0.5, num(p.shift, 0, 0, 1)],
+          palette: stops,
+        },
+      ],
+    },
+  };
+}

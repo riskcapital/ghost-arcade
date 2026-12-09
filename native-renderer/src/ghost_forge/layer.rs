@@ -88,6 +88,9 @@ pub(crate) enum Producer {
     /// within `look.bar` seconds. `impulse_age` pins the time since the
     /// kick (scrubbing, stills) instead of watching for rises.
     Splat { id: String, path: String, max: u32, transform: Transform, look: SplatLook, impulse: f32, impulse_age: Option<f32>, origin: Vec3 },
+    /// A data sculpture (`data_sculpture.rs`): `rows` are DataHub history
+    /// rows (one series each, < 0 = demo).
+    Sculpture { count: u32, rows: Vec<i32>, params: super::data_sculpture::SculptParams },
     /// Known producer kinds that have no Forge geometry yet.
     Pending { kind: String, source_id: String },
 }
@@ -163,6 +166,46 @@ impl Producer {
                 flow: f(v, "flow", 0.0, 10.0, 0.08),
             },
             "matter" => Producer::Matter(MatterDesc::parse(v)),
+            "sculpture" => {
+                let d = super::data_sculpture::SculptParams::default();
+                let rows: Vec<i32> = v
+                    .get("rows")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().take(super::data_sculpture::MAX_SERIES).map(|x| x.as_f64().unwrap_or(-1.0) as i32).collect())
+                    .unwrap_or_default();
+                let pal = v.get("palette").and_then(Value::as_array);
+                let palette = std::array::from_fn(|i| {
+                    pal.and_then(|a| a.get(i)).and_then(Value::as_array).map_or(d.palette[i], |c| {
+                        std::array::from_fn(|k| c.get(k).and_then(Value::as_f64).unwrap_or(d.palette[i][k] as f64).clamp(0.0, 4.0) as f32)
+                    })
+                });
+                let drive = v.get("drive").and_then(Value::as_array);
+                Producer::Sculpture {
+                    count: f(v, "count", 1000.0, 4_000_000.0, 600_000.0) as u32,
+                    rows: if rows.is_empty() { vec![-1, -1, -1] } else { rows },
+                    params: super::data_sculpture::SculptParams {
+                        form: f(v, "form", 0.0, 4.0, 3.0) as u32,
+                        scale: f(v, "scale", 0.1, 20.0, 1.3),
+                        thickness: f(v, "thickness", 0.0, 5.0, 0.14),
+                        center: v3(v, "center", [0.0, 1.6, 0.0]),
+                        turns: f(v, "turns", 0.25, 12.0, 2.5),
+                        flow: f(v, "flow", 0.0, 6.0, 0.7),
+                        flow_scale: f(v, "flowScale", 0.05, 10.0, d.flow_scale),
+                        spring: f(v, "spring", 0.0, 20.0, d.spring),
+                        size: f(v, "size", 0.0005, 0.2, 0.006),
+                        brightness: f(v, "brightness", 0.0, 4.0, 0.05),
+                        speed_tint: f(v, "speedTint", 0.0, 4.0, d.speed_tint),
+                        drive: std::array::from_fn(|i| drive.and_then(|a| a.get(i)).and_then(Value::as_f64).unwrap_or(0.5).clamp(0.0, 1.0) as f32),
+                        events: [f(v, "surge", 0.0, 2.0, 0.0), f(v, "swirl", 0.0, 2.0, 0.0)],
+                        style: f(v, "style", 0.0, 2.0, 0.0) as u32,
+                        ribbon: f(v, "ribbon", 0.0, 3.9, d.ribbon),
+                        hold: f(v, "hold", 0.0, 1.0, 1.0),
+                        life: f(v, "life", 0.5, 60.0, d.life),
+                        orbit: f(v, "orbit", -3.0, 3.0, 0.0),
+                        palette,
+                    },
+                }
+            }
             "splat" => {
                 let d = SplatLook::default();
                 let id = match s(v, "id", "") {
@@ -411,6 +454,11 @@ pub(crate) struct ForgeLayer {
     meshes: HashMap<String, GpuMesh>,
     depths: HashMap<String, DepthSilhouette>,
     swarm: Option<(Swarm, Producer)>,
+    /// The data sculpture's swarm, its particle count and series count.
+    sculpture: Option<(Swarm, u32, u32)>,
+    /// Series for the sculpture (see `set_sculpture_series`).
+    sculpture_series: Vec<f32>,
+    sculpture_live: Vec<bool>,
     matter: Option<MatterLayer>,
     splat_clouds: HashMap<String, SplatCloud>,
     splat_loads: HashMap<String, Arc<SplatLoad>>,
@@ -468,6 +516,9 @@ impl ForgeLayer {
             meshes: HashMap::new(),
             depths: HashMap::new(),
             swarm: None,
+            sculpture: None,
+            sculpture_series: Vec::new(),
+            sculpture_live: Vec::new(),
             matter: None,
             environment: None,
             splat_clouds: HashMap::new(),
@@ -570,6 +621,36 @@ impl ForgeLayer {
     /// Render `desc` at `time` seconds into `output` (this layer's format
     /// and size).
     #[allow(clippy::too_many_arguments)]
+    /// The sculpture's live series (DataHub history rows, read by the core
+    /// from its data texture bank before `render`); rows the bank lacks are
+    /// filled with a demo that scrolls like a feed.
+    pub(crate) fn set_sculpture_series(&mut self, bank: &crate::data_texture::DataTextureBank, rows: &[i32]) {
+        let mut out = std::mem::take(&mut self.sculpture_series);
+        self.sculpture_live = bank.rows(1, rows, super::data_sculpture::SERIES_LEN, &mut out);
+        self.sculpture_series = out;
+    }
+
+    fn sculpture_frame_series(&self, lanes: usize, time: f32) -> Vec<f32> {
+        let n = super::data_sculpture::SERIES_LEN;
+        let mut series = vec![0.0f32; lanes * n];
+        for lane in 0..lanes {
+            let live = self.sculpture_live.get(lane).copied().unwrap_or(false);
+            for i in 0..n {
+                series[lane * n + i] = if live {
+                    self.sculpture_series.get(lane * n + i).copied().unwrap_or(0.0).clamp(0.0, 1.0)
+                } else {
+                    // Demo: a gusty signal scrolling one sample every half second.
+                    let t = i as f32 + time * 2.0;
+                    let seed = lane as f32 * 1.7 + 0.9;
+                    let slow = (t * 0.021 + seed).sin() * 0.6 + (t * 0.047 + seed * 2.3).sin() * 0.4;
+                    let fast = ((t * 0.31 + seed * 7.1).sin() * (t * 0.19 + seed).cos()).max(0.0);
+                    (0.5 + 0.3 * slow + 0.2 * fast * fast).clamp(0.0, 1.0)
+                };
+            }
+        }
+        series
+    }
+
     pub(crate) fn render(
         &mut self,
         device: &wgpu::Device,
@@ -612,6 +693,22 @@ impl ForgeLayer {
                 }
             }
             _ => self.swarm = None,
+        }
+        match desc.producers.iter().find_map(|p| if let Producer::Sculpture { count, rows, params } = p { Some((*count, rows, params)) } else { None }) {
+            Some((count, rows, params)) => {
+                let lanes = rows.len().clamp(1, super::data_sculpture::MAX_SERIES) as u32;
+                if self.sculpture.as_ref().is_none_or(|(_, c, l)| *c != count || *l != lanes) {
+                    self.sculpture = Some((Swarm::sculpture(device, self.forge.swarm_pass(), count, lanes, 0x9e37_79b9_7f4a_7c15), count, lanes));
+                }
+                let series = self.sculpture_frame_series(rows.len(), time);
+                if let Some((swarm, _, _)) = self.sculpture.as_mut()
+                    && let Some(state) = swarm.sculpt.as_mut()
+                {
+                    state.params = *params;
+                    state.update(queue, time, &series, lanes);
+                }
+            }
+            None => self.sculpture = None,
         }
         for producer in &desc.producers {
             if let Producer::Depth { id, .. } = producer
@@ -708,7 +805,7 @@ impl ForgeLayer {
             ambient: desc.ambient,
             meshes,
             particles: None,
-            swarm: self.swarm.as_ref().map(|(swarm, _)| swarm),
+            swarm: self.sculpture.as_ref().map(|(swarm, _, _)| swarm).or(self.swarm.as_ref().map(|(swarm, _)| swarm)),
             splats,
             time,
         };
@@ -841,6 +938,10 @@ impl crate::App {
                     layer.sync_model(&renderer.device, &mut encoder, source_id, &vertices.buffer, vertices.byte_length, &indices.buffer, indices.byte_length);
                 }
             }
+        }
+        // Data sculptures read their DataHub history rows from the core's copy.
+        if let Some(rows) = desc.producers.iter().find_map(|p| if let Producer::Sculpture { rows, .. } = p { Some(rows) } else { None }) {
+            layer.set_sculpture_series(&renderer.data_textures, rows);
         }
         layer.render(&renderer.device, &renderer.queue, &mut encoder, &desc, time, &view);
         if let Some(err) = layer.splat_error.take() {

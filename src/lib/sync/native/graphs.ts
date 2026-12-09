@@ -25,6 +25,9 @@ import { buildVideoSynthGraph } from '$lib/videosynth/graph';
 import { videosynthIdPrefix } from '$lib/videosynth/ids';
 import { hashString } from './shared';
 import { forgeMatterParams } from '$lib/forge/forgeMatter';
+import { forgeSculptureParams } from '$lib/forge/forgeSculpture';
+import { dataHubLayout } from '$lib/datahub/store';
+import { get } from 'svelte/store';
 import { splatForgeParams } from '$lib/splat/splatForge';
 import { cloudScanPath, drawableDimensions, splatForgeLayerPath, nativeIpcProbe, type NativeLayerSource, textureDrawableElement, warnCloudScanOnce } from './media';
 import { musicTimeCodeCache, type NativeEffectPassRuntime } from './effects';
@@ -806,7 +809,14 @@ export function nativeGraphParamsForLayer(
   quality: NativeGraphQualityState = DEFAULT_NATIVE_GRAPH_QUALITY,
 ): Record<string, any> {
   // A Glass & Liquid GPU layer: its Forge scene description (forgeMatter.ts).
-  if (kind === 'forge' && layer.type === 'gpu') return forgeMatterParams(layer.gpuLayerContent?.params);
+  if (kind === 'forge' && layer.type === 'gpu') {
+    // A Data Sculpture GPU layer: fields resolve to their DataHub history rows.
+    if (String(layer.gpuLayerContent?.shaderId || '').toLowerCase() === 'forge-sculpture') {
+      const signals = get(dataHubLayout).signals;
+      return forgeSculptureParams(layer.gpuLayerContent?.params, (name) => signals.find((s) => s.name === name)?.index ?? -1);
+    }
+    return forgeMatterParams(layer.gpuLayerContent?.params);
+  }
   // A Splat layer in Forge mode: its scene description (splatForge.ts).
   if (kind === 'forge') {
     const path = layer.splatContent ? splatForgeLayerPath(layer.splatContent) : null;

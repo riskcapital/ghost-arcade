@@ -126,6 +126,34 @@ pub(crate) struct DataTextureBank {
 }
 
 impl DataTextureBank {
+    /// Rows of a slot's matrix as plain values (channel 0 of each texel):
+    /// `width` values per row asked for, oldest first. Missing rows (or a
+    /// row < 0) come back as `None` in the mask so a caller can fill them.
+    pub(crate) fn rows(&self, slot: usize, rows: &[i32], width: usize, out: &mut Vec<f32>) -> Vec<bool> {
+        out.clear();
+        let held = self.slots.get(slot).and_then(|s| s.as_ref());
+        rows.iter()
+            .map(|&row| {
+                let src = held.filter(|h| row >= 0 && (row as u32) < h.height);
+                match src {
+                    Some(h) => {
+                        let w = h.width as usize;
+                        let base = row as usize * w * 4;
+                        for i in 0..width {
+                            let x = if w <= 1 { 0 } else { (i * (w - 1)) / width.max(2).saturating_sub(1).max(1) };
+                            out.push(h.floats.get(base + x.min(w - 1) * 4).copied().unwrap_or(0.0));
+                        }
+                        true
+                    }
+                    None => {
+                        out.extend(std::iter::repeat_n(0.0, width));
+                        false
+                    }
+                }
+            })
+            .collect()
+    }
+
     pub(crate) fn new(device: &wgpu::Device) -> Self {
         let placeholder = device
             .create_texture(&wgpu::TextureDescriptor {
