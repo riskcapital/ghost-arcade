@@ -24,7 +24,18 @@ fn looks() -> Vec<(&'static str, Value)> {
     let fog = json!({ "density": 0.045, "heightFalloff": 0.12, "anisotropy": 0.5, "noise": 0.7 });
     let optics = json!({ "bloom": 0.18, "exposure": 1.1, "vignette": 0.45 });
     let dark = json!({ "sky": [0.0006, 0.0006, 0.0009], "ground": [0.0002, 0.0002, 0.0002], "strips": 0.02 });
+    let mono = json!([[0.55, 0.6, 0.7], [0.8, 0.85, 0.95], [0.95, 0.97, 1.0], [1.0, 1.0, 1.0]]);
     vec![
+        ("matrix-01-lattice", json!({ "forge": {
+            "camera": { "position": [7.0, 3.4, 8.0], "target": [0.0, 1.3, 0.0], "focalLength": 26, "fStop": 8, "focusDistance": 11, "motion": { "orbit": 0.05, "drift": 0.3 } },
+            "lights": json!([]), "fog": json!({ "density": 0.02, "heightFalloff": 0.1, "anisotropy": 0.4, "noise": 0.5 }), "optics": optics, "ambient": dark,
+            "producers": [floor, { "kind": "room", "layout": 4, "columns": 96, "rowCount": 32, "span": [11.0, 7.0], "maxHeight": 2.8, "minHeight": 0.0, "echo": 3, "fill": 0.55, "glow": 30, "palette": aurora }]
+        }})),
+        ("matrix-02-barcode", json!({ "forge": {
+            "camera": { "position": [2.5, 2.2, 7.5], "target": [-0.5, 1.1, -6.0], "focalLength": 28, "fStop": 8, "focusDistance": 10, "motion": { "dolly": 1.0, "period": 20, "drift": 0.2 } },
+            "lights": json!([]), "fog": json!({ "density": 0.035, "heightFalloff": 0.05, "anisotropy": 0.4, "noise": 0.4 }), "optics": optics, "ambient": dark,
+            "producers": [floor, { "kind": "room", "layout": 5, "columns": 96, "rowCount": 14, "span": [8.0, 16.0], "maxHeight": 2.2, "echo": 2, "glow": 4, "glowAbove": 0.6, "palette": mono }]
+        }})),
         ("room-01-city", json!({ "forge": {
             "camera": { "position": [7.5, 3.2, 8.5], "target": [0.0, 0.8, 0.0], "focalLength": 28, "fStop": 8, "focusDistance": 11 },
             "lights": beams([0.2, 0.6, 1.0], [1.0, 0.3, 0.7]), "fog": fog, "optics": optics, "ambient": dark,

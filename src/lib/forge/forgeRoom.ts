@@ -9,7 +9,7 @@
  * Wall. The core builds the bars (native-renderer ghost_forge/data_room.rs,
  * producer `room`); fields left on Demo scroll a demo signal.
  */
-import type { ParamControl } from '$lib/renderer/gpuShaderTypes';
+import type { GpuShaderLook, ParamControl } from '$lib/renderer/gpuShaderTypes';
 import { SCULPTURE_PALETTES, sculptureFieldKeys } from './forgeSculpture';
 
 export const ROOM_LAYOUTS = [
@@ -17,8 +17,10 @@ export const ROOM_LAYOUTS = [
   { value: 'arena', label: 'Arena' },
   { value: 'tunnel', label: 'Tunnel' },
   { value: 'wall', label: 'Wall' },
+  { value: 'lattice', label: 'Lattice' },
+  { value: 'barcode', label: 'Barcode' },
 ];
-const LAYOUT_INDEX: Record<string, number> = { city: 0, arena: 1, tunnel: 2, wall: 3 };
+const LAYOUT_INDEX: Record<string, number> = { city: 0, arena: 1, tunnel: 2, wall: 3, lattice: 4, barcode: 5 };
 
 const custom = { palette: 'custom' };
 
@@ -59,6 +61,10 @@ export const forgeRoomParamSchema: ParamControl[] = [
   { kind: 'slider', key: 'height', label: 'Camera height', min: 0.2, max: 20, step: 0.05, default: 1.6, group: 'Camera' },
   { kind: 'angle', key: 'angle', label: 'Camera angle', default: 30, group: 'Camera' },
   { kind: 'slider', key: 'lens', label: 'Lens (mm)', min: 10, max: 120, step: 1, default: 18, group: 'Camera' },
+  { kind: 'slider', key: 'orbit', label: 'Orbit', min: -0.5, max: 0.5, step: 0.005, default: 0, group: 'Camera' },
+  { kind: 'slider', key: 'dolly', label: 'Dolly', min: 0, max: 8, step: 0.05, default: 0, group: 'Camera' },
+  { kind: 'slider', key: 'dollyPeriod', label: 'Dolly period (s)', min: 4, max: 120, step: 1, default: 24, group: 'Camera' },
+  { kind: 'slider', key: 'drift', label: 'Drift', min: 0, max: 2, step: 0.01, default: 0.15, group: 'Camera' },
   { kind: 'slider', key: 'bloom', label: 'Bloom', min: 0, max: 0.6, step: 0.01, default: 0.18, group: 'Camera' },
   { kind: 'slider', key: 'exposure', label: 'Exposure', min: 0.25, max: 3, step: 0.01, default: 1.1, group: 'Camera' },
 ];
@@ -97,9 +103,11 @@ export function forgeRoomParams(
     camera = { position: [Math.sin(ang) * r, camH, Math.cos(ang) * r], target: [Math.sin(ang + Math.PI) * 5, camH * 0.85, Math.cos(ang + Math.PI) * 5], focalLength: num(p.lens, 18, 10, 120), fStop: 8, focusDistance: 6 };
   } else {
     const r = dist > 0 ? dist : Math.max(width, depth) * 1.05;
-    const target = layout === 'wall' ? [0, depth * 0.5, -1] : [0, tall * 0.3, 0];
-    camera = { position: [Math.sin(ang) * r, layout === 'wall' ? depth * 0.5 : Math.max(camH, tall * 0.9), Math.cos(ang) * r], target, focalLength: num(p.lens, 18, 10, 120), fStop: 8, focusDistance: r };
+    const target = layout === 'wall' ? [0, depth * 0.5, -1] : layout === 'barcode' ? [0, tall * 0.5, -depth * 0.4] : [0, tall * 0.3, 0];
+    const y = layout === 'wall' ? depth * 0.5 : layout === 'barcode' ? tall : Math.max(camH, tall * 0.9);
+    camera = { position: [Math.sin(ang) * r * 0.5, y, Math.cos(ang) * r * (layout === 'barcode' ? 0.5 : 1)], target, focalLength: num(p.lens, 18, 10, 120), fStop: 8, focusDistance: r };
   }
+  camera.motion = { orbit: num(p.orbit, 0, -0.5, 0.5), dolly: num(p.dolly, 0, 0, 8), period: num(p.dollyPeriod, 24, 4, 120), drift: num(p.drift, 0.15, 0, 2) };
   const beamA = rgb(p.beamA, [1, 0.4, 0.1]);
   const beamB = rgb(p.beamB, [1, 0.2, 0.5]);
   const lights = p.beams === false
@@ -131,7 +139,7 @@ export function forgeRoomParams(
     // The panel's Smoothing: 0 snaps, 1 glides.
     ease: 1 - 0.97 * num(p.ease, 0.88, 0, 1),
     cap: num(p.cap, 0.04, 0, 0.5),
-    glow: 30 * num(p.glow, 1, 0, 4) * (layout === 'tunnel' ? 0.17 : 1),
+    glow: 30 * num(p.glow, 1, 0, 4) * (layout === 'tunnel' ? 0.17 : layout === 'barcode' ? 0.13 : 1),
     glowAbove: num(p.glowAbove, 1, 0, 1),
     palette: stops,
     shift: num(p.shift, 0, 0, 1),
@@ -147,3 +155,18 @@ export function forgeRoomParams(
     },
   };
 }
+
+/** One-click starting points (GPULayerPanel's Looks row). */
+export const ROOM_LOOKS: GpuShaderLook[] = [
+  { id: 'arena', label: 'Arena', params: { drift: 0.15 } },
+  { id: 'skyline', label: 'Skyline', params: { layout: 'city', columns: 64, rows: 24, width: 10, depth: 7, maxHeight: 2.6, echo: 5, palette: 'ocean', angle: 40, orbit: 0.03, beamA: [51, 153, 255], beamB: [255, 77, 179] } },
+  { id: 'lattice', label: 'Lattice', params: { layout: 'lattice', columns: 96, rows: 32, width: 11, depth: 7, maxHeight: 2.8, echo: 3, fill: 0.55, palette: 'aurora', beams: false, haze: 0.02, orbit: 0.05, drift: 0.3 } },
+  {
+    id: 'barcode',
+    label: 'Barcode corridor',
+    params: { layout: 'barcode', columns: 96, rows: 14, width: 8, depth: 16, maxHeight: 2.2, echo: 2, glowAbove: 0.6, palette: 'mono', beams: false, haze: 0.035, dolly: 1, dollyPeriod: 20, drift: 0.2, lens: 28 },
+    effects: [{ type: 'scanlines', params: { scanlinesIntensity: 0.2 } }, { type: 'filmGrain', params: { amount: 0.25 } }],
+  },
+  { id: 'wall', label: 'Signal wall', params: { layout: 'wall', columns: 80, rows: 36, width: 9, depth: 4.6, maxHeight: 1.2, minHeight: 0.02, echo: 4, palette: 'ocean', angle: 30 } },
+  { id: 'tunnel', label: 'Tunnel', params: { layout: 'tunnel', columns: 72, rows: 40, width: 5, depth: 6, maxHeight: 1.4, minHeight: 0.03, echo: 3, palette: 'aurora', beams: false, haze: 0.03, glow: 0.6 } },
+];

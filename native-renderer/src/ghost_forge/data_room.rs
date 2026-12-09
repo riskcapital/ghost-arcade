@@ -9,7 +9,9 @@
 //! (time running toward the camera, each slice a ring of bars pointing
 //! in), 3 wall (bars pushing out of a vertical wall toward the viewer).
 //! Each row reads one series (row % series) a little further back in time
-//! (`echo`), so a few feeds fill a deep room. Heights ease toward their
+//! (`echo`), so a few feeds fill a deep room. 4 lattice (one glowing cell
+//! per sample at its value's height: the history as a 3D crystal), 5 barcode
+//! (rows of slats in depth that light past a threshold, thickness = value). Heights ease toward their
 //! targets, so new samples grow rather than jump.
 
 use super::gbuffer::{GpuMesh, Vertex};
@@ -90,9 +92,10 @@ fn pack(c: [f32; 3]) -> u32 {
 
 /// The 24 vertices of a box from `base` along `axis` (`len` long), `w`
 /// half-wide along `s` and `t`.
-fn push_box(out: &mut Vec<Vertex>, base: [f32; 3], axis: [f32; 3], s: [f32; 3], t: [f32; 3], w: f32, len: f32, tint: u32) {
+#[allow(clippy::too_many_arguments)]
+fn push_box(out: &mut Vec<Vertex>, base: [f32; 3], axis: [f32; 3], s: [f32; 3], t: [f32; 3], ws: f32, wt: f32, len: f32, tint: u32) {
     let top = add(base, scale(axis, len));
-    let c = |p: [f32; 3], i: f32, j: f32| add(add(p, scale(s, i * w)), scale(t, j * w));
+    let c = |p: [f32; 3], i: f32, j: f32| add(add(p, scale(s, i * ws)), scale(t, j * wt));
     let corners = [c(base, -1.0, -1.0), c(base, 1.0, -1.0), c(base, 1.0, 1.0), c(base, -1.0, 1.0), c(top, -1.0, -1.0), c(top, 1.0, -1.0), c(top, 1.0, 1.0), c(top, -1.0, 1.0)];
     let faces: [([usize; 4], [f32; 3]); 6] = [
         ([4, 5, 6, 7], axis),
@@ -190,6 +193,13 @@ impl DataRoom {
                         let cell = (std::f32::consts::TAU * radius / rows as f32).min(sz * 3.0 / cols as f32);
                         (add([o[0], o[1] + radius, z], scale(out, radius)), scale(out, -1.0), [0.0, 0.0, 1.0], [-a.sin(), a.cos(), 0.0], cell * 0.5 * p.fill)
                     }
+                    5 => {
+                        // Barcode: rows of slats receding in depth.
+                        let x = (fc - 0.5) * sx;
+                        let z = -fr * sz;
+                        let cell = sx / cols as f32;
+                        ([o[0] + x, o[1], o[2] + z], up, [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], cell * 0.5)
+                    }
                     3 => {
                         // Wall: a vertical grid at z = centre, bars toward +z.
                         let x = (fc - 0.5) * sx;
@@ -198,7 +208,7 @@ impl DataRoom {
                         ([o[0] + x, o[1] + y + cell * 0.5, o[2]], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], cell * 0.5 * p.fill)
                     }
                     _ => {
-                        // City: time across, rows deep.
+                        // City (and Lattice): time across, rows deep.
                         let x = (fc - 0.5) * sx;
                         let z = (fr - 0.5) * sz;
                         let cell = (sx / cols as f32).min(sz / rows as f32);
@@ -207,9 +217,29 @@ impl DataRoom {
                 };
                 let tint = palette(&p.palette, if p.shift > 0.0 { (v + p.shift).fract() } else { v });
                 let body_tint = if v >= p.glow_above && p.glow_above < 0.999 { pack(scale(tint, 0.05)) } else { pack([0.0, 0.0, 0.0]) };
-                push_box(&mut self.verts, base, axis, s, t, w, len_bar, body_tint);
-                let cap_base = add(base, scale(axis, len_bar));
-                push_box(&mut self.cap_verts, cap_base, axis, s, t, w * 1.02, p.cap, pack(tint));
+                match p.layout {
+                    4 => {
+                        // Lattice: one glowing cell at its value's height.
+                        let at = add(base, scale(axis, len_bar - w));
+                        push_box(&mut self.verts, at, axis, s, t, w, w, w * 2.0, pack(scale(tint, 0.55)));
+                        push_box(&mut self.cap_verts, at, axis, s, t, 0.0, 0.0, 0.0, pack(tint));
+                    }
+                    5 => {
+                        // Barcode: a slat that lights past the threshold; its
+                        // thickness is the value (one to four units).
+                        let on = v >= p.glow_above.min(0.999);
+                        let units = (1.0 + (v * 4.0).floor()).min(4.0);
+                        let thick = w * 0.22 * units;
+                        let slat_tint = if on { pack(tint) } else { pack([0.0, 0.0, 0.0]) };
+                        push_box(&mut self.verts, base, axis, s, t, thick, w * 0.08, p.max_height, slat_tint);
+                        push_box(&mut self.cap_verts, base, axis, s, t, 0.0, 0.0, 0.0, pack(tint));
+                    }
+                    _ => {
+                        push_box(&mut self.verts, base, axis, s, t, w, w, len_bar, body_tint);
+                        let cap_base = add(base, scale(axis, len_bar));
+                        push_box(&mut self.cap_verts, cap_base, axis, s, t, w * 1.02, w * 1.02, p.cap, pack(tint));
+                    }
+                }
             }
         }
         queue.write_buffer(&self.bodies.vertices, 0, bytemuck::cast_slice(&self.verts));

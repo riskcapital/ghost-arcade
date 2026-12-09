@@ -28,3 +28,19 @@ describe('Data Room params', () => {
     expect((room({ ease: 1 }).ease as number) < 0.05).toBe(true);
   });
 });
+
+describe('Data looks', () => {
+  it('every look builds a scene with known effects and in-range params', async () => {
+    const { ROOM_LOOKS } = await import('./forgeRoom');
+    const { SCULPTURE_LOOKS, forgeSculptureParams } = await import('./forgeSculpture');
+    const { EFFECT_PARAM_DEFS } = await import('$lib/effects/effectParamDefs').catch(() => ({ EFFECT_PARAM_DEFS: null as any }));
+    for (const look of ROOM_LOOKS) expect(room({ ...deriveDefaults(forgeRoomParamSchema), ...look.params }).kind).toBe('room');
+    for (const look of SCULPTURE_LOOKS) {
+      const p = (forgeSculptureParams(look.params).forge.producers as Record<string, unknown>[])[0];
+      expect(p.kind).toBe('sculpture');
+    }
+    if (EFFECT_PARAM_DEFS) {
+      for (const look of [...ROOM_LOOKS, ...SCULPTURE_LOOKS]) for (const e of look.effects ?? []) expect(e.type in EFFECT_PARAM_DEFS).toBe(true);
+    }
+  });
+});

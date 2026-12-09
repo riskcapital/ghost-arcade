@@ -109,6 +109,13 @@ export interface GpuShaderQualityApplyResult {
 // 'Depth Shift' params when mode === 'depth-shift'). The renderer
 // keeps reading every param from the schema so toggling the mode
 // is non-destructive — values stay around even when hidden.
+export interface GpuShaderLook {
+  id: string;
+  label: string;
+  params: Record<string, any>;
+  effects?: { type: string; params?: Record<string, any> }[];
+}
+
 type CommonParam = {
   showWhen?: Record<string, any>;
   /** Shown when ANY of these match (each one like `showWhen`). Checked
@@ -175,6 +182,9 @@ export interface GpuShaderDef {
   qualityBudgets?: Partial<Record<GhostGpuQualityTier, GpuShaderQualityTierBudget>>;
   /** Schema for UI generation + initial param population. */
   paramSchema: ParamControl[];
+  /** One-click starting points: params to set and, optionally, the layer's
+   *  whole effect stack (replaced) — shown as buttons above the controls. */
+  looks?: GpuShaderLook[];
   /** Convenience: derived from paramSchema by gpuShaderCatalog at
    *  registration time. Saves the runner from re-walking the
    *  schema every frame. */

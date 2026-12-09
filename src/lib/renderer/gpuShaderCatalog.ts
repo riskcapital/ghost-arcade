@@ -13,8 +13,8 @@
 import type { GpuShaderDef, GpuShaderQualityApplyResult, GpuShaderQualityContext, GpuShaderQualityTierBudget, ParamControl } from './gpuShaderTypes';
 import { deriveDefaults } from './gpuShaderTypes';
 import { forgeMatterParamSchema } from '$lib/forge/forgeMatter';
-import { forgeSculptureParamSchema } from '$lib/forge/forgeSculpture';
-import { forgeRoomParamSchema } from '$lib/forge/forgeRoom';
+import { forgeSculptureParamSchema, SCULPTURE_LOOKS } from '$lib/forge/forgeSculpture';
+import { forgeRoomParamSchema, ROOM_LOOKS } from '$lib/forge/forgeRoom';
 import { GHOST_GPU_QUALITY_PROFILES, type GhostGpuQualityTier } from './gpuCaps';
 import { WebGPUPlanet, planetParamSchema, planetParamDefaults, prewarmWebGPUPlanet } from './shaders/webgpuPlanet';
 import { WebGPUPixelParticlesShader, pixelParticlesParamSchema, pixelParticlesParamDefaults } from './shaders/webgpuPixelParticlesShader';
@@ -775,6 +775,7 @@ const FORGE_SCULPTURE_DEF: GpuShaderDef = {
   description: 'Live data as a sculpture of light: each strand is a feed\'s recent history, carried by a flowing current. Grain, pearls or ribbons; hold the form or let it stream.',
   category: 'Generative',
   paramSchema: forgeSculptureParamSchema,
+  looks: SCULPTURE_LOOKS,
   defaultParams: deriveDefaults(forgeSculptureParamSchema),
   needsSource: false,
   nativeOnly: true,
@@ -789,6 +790,7 @@ const FORGE_ROOM_DEF: GpuShaderDef = {
   description: 'Live data as architecture: a room of glowing bars that rise and fall with your feeds, on a reflective floor with beams through haze. City, Arena, Tunnel or Wall.',
   category: 'Generative',
   paramSchema: forgeRoomParamSchema,
+  looks: ROOM_LOOKS,
   defaultParams: deriveDefaults(forgeRoomParamSchema),
   needsSource: false,
   nativeOnly: true,

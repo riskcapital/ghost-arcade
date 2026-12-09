@@ -376,6 +376,16 @@
     scheduleHistorySnapshot(`gpu:${layerId}:bgOpacity`);
   }
 
+  function applyLook(look: import('../renderer/gpuShaderTypes').GpuShaderLook) {
+    if (!layerId || !shaderDef) return;
+    // From the shader's defaults, so a look never inherits the last one's settings.
+    project.updateGPULayerParams(layerId, { ...shaderDef.defaultParams, ...look.params });
+    const layer = $layers.find((l) => l.id === layerId);
+    for (const effect of [...(layer?.effects ?? [])]) project.removeEffect(layerId, effect.id);
+    for (const effect of look.effects ?? []) project.addEffect(layerId, effect.type as any, effect.params as any);
+    recordDiscreteAction();
+  }
+
   function setParam(key: string, value: any) {
     if (!layerId) return;
     project.updateGPULayerParams(layerId, { [key]: value });
@@ -401,6 +411,15 @@
   <div data-help-page="gpu-instruments" class="gpu-panel">
     <div class="sec-label">Shader</div>
     <GpuShaderPicker shaders={shaderPickerCatalog} currentId={content.shaderId} onPick={setShader} onPrewarm={prewarmShader} />
+    {#if shaderDef.looks?.length}
+      <!-- One-click looks: settings plus, where a look needs one, its effect stack. -->
+      <div class="sec-label sub">Looks</div>
+      <div class="look-row">
+        {#each shaderDef.looks as look (look.id)}
+          <button class="look-btn" onclick={() => applyLook(look)} title={look.label}>{look.label}</button>
+        {/each}
+      </div>
+    {/if}
     {#if currentShaderNativeReady}
       <!-- Universal layer-level controls (apply to every GPU shader,
            not just the current one). Background Opacity keys out the
@@ -731,4 +750,7 @@
   .video-placeholder { background: var(--ga-card); color: var(--ga-ink-2); display: flex; align-items: center; justify-content: center; font-size: 20px; width: 100%; height: 100%; }
   .media-cell-label { position: absolute; left: 0; right: 0; bottom: 0; background: linear-gradient(transparent, rgba(0,0,0,0.85)); color: var(--ga-ink-0); font-size: var(--ga-text-eyebrow); padding: 10px 4px 3px; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; text-align: left; }
   .empty { padding: 24px; text-align: center; color: var(--ga-ink-2); font-size: var(--ga-text-body); }
+  .look-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 8px; }
+  .look-btn { font-size: 11px; padding: 4px 9px; border-radius: 6px; border: 1px solid var(--ga-border, rgba(255,255,255,0.12)); background: var(--ga-surface-2, rgba(255,255,255,0.04)); color: inherit; cursor: pointer; }
+  .look-btn:hover { border-color: var(--ga-accent, #6aa2ff); }
 </style>

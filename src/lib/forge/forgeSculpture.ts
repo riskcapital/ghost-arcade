@@ -15,7 +15,7 @@
  * `gpu:<key>` keyframe and signal-bus target, so any data field (or audio,
  * MIDI, a sensor) can also drive flow, glow, size or the surge.
  */
-import type { ParamControl } from '$lib/renderer/gpuShaderTypes';
+import type { GpuShaderLook, ParamControl } from '$lib/renderer/gpuShaderTypes';
 
 export const SCULPTURE_FORMS = [
   { value: 'helix', label: 'Helix' },
@@ -118,6 +118,9 @@ export const forgeSculptureParamSchema: ParamControl[] = [
   { kind: 'slider', key: 'height', label: 'Camera height', min: -3, max: 6, step: 0.05, default: 1.9, group: 'Camera' },
   { kind: 'angle', key: 'angle', label: 'Camera angle', default: 20, group: 'Camera' },
   { kind: 'slider', key: 'lens', label: 'Lens (mm)', min: 14, max: 120, step: 1, default: 30, group: 'Camera' },
+  { kind: 'slider', key: 'dolly', label: 'Dolly', min: 0, max: 8, step: 0.05, default: 0, group: 'Camera' },
+  { kind: 'slider', key: 'dollyPeriod', label: 'Dolly period (s)', min: 4, max: 120, step: 1, default: 24, group: 'Camera' },
+  { kind: 'slider', key: 'drift', label: 'Drift', min: 0, max: 2, step: 0.01, default: 0, group: 'Camera' },
   { kind: 'slider', key: 'haze', label: 'Haze', min: 0, max: 0.2, step: 0.001, default: 0.02, group: 'Camera' },
   { kind: 'slider', key: 'bloom', label: 'Bloom', min: 0, max: 0.6, step: 0.01, default: 0.16, group: 'Camera' },
   { kind: 'slider', key: 'exposure', label: 'Exposure', min: 0.25, max: 3, step: 0.01, default: 1.15, group: 'Camera' },
@@ -172,6 +175,7 @@ export function forgeSculptureParams(
         focalLength: num(p.lens, 30, 14, 120),
         fStop: 5.6,
         focusDistance: dist,
+        motion: { dolly: num(p.dolly, 0, 0, 8), period: num(p.dollyPeriod, 24, 4, 120), drift: num(p.drift, 0, 0, 2) },
       },
       lights: [],
       fog: { density: num(p.haze, 0.02, 0, 0.2), heightFalloff: 0.2, anisotropy: 0.3, noise: 0.6, ambient: 0.02 },
@@ -231,3 +235,40 @@ export function forgeSculptureParams(
     },
   };
 }
+
+/** One-click starting points (GPULayerPanel's Looks row). */
+export const SCULPTURE_LOOKS: GpuShaderLook[] = [
+  { id: 'helix', label: 'Data helix', params: {} },
+  {
+    id: 'woven',
+    label: 'Woven strands',
+    params: { filaments: 0.55, filamentLength: 0.6, accent: 'pearls', accentAbove: 0.74, scan: 0.8, labels: true, palette: 'aurora' },
+  },
+  {
+    id: 'ribbons',
+    label: 'Ember stream',
+    params: { style: 'ribbons', hold: 0.15, life: 5, flow: 1.4, ribbon: 0.5, count: '400000', palette: 'ember', glow: 1.4 },
+  },
+  {
+    id: 'pearls',
+    label: 'Pearl drift',
+    params: { style: 'pearls', size: 1.6, hold: 0.35, life: 8, flow: 1.2, count: '150000', palette: 'ice', glow: 1.2 },
+  },
+  {
+    id: 'murmuration',
+    label: 'Murmuration',
+    params: { form: 'flock', count: '800000', palette: 'mono', flow: 1.3, turbulence: 1.3, pull: 1.4, glow: 1.2, speedTint: 0, orbit: 0, distance: 9, height: 2.2, lens: 26 },
+  },
+  {
+    id: 'field-notes',
+    label: 'Field notes',
+    params: { form: 'flock', count: '800000', palette: 'mono', flow: 1.3, turbulence: 1.3, pull: 1.4, glow: 1.4, speedTint: 0, orbit: 0, vectors: 0.18, vectorLength: 0.7, boxes: 0.2, boxSize: 0.26, distance: 9, height: 2.2, lens: 26 },
+    effects: [
+      { type: 'motionTrails', params: { amount: 0.25 } },
+      { type: 'rgbShift', params: { rgbShiftAmount: 0.006 } },
+      { type: 'scanlines', params: { scanlinesIntensity: 0.25 } },
+      { type: 'filmGrain', params: { amount: 0.3 } },
+      { type: 'invert' },
+    ],
+  },
+];

@@ -185,7 +185,7 @@ impl Producer {
                 Producer::Room {
                     rows: if rows.is_empty() { vec![-1, -1, -1] } else { rows },
                     params: super::data_room::RoomParams {
-                        layout: f(v, "layout", 0.0, 3.0, 0.0) as u32,
+                        layout: f(v, "layout", 0.0, 5.0, 0.0) as u32,
                         columns: f(v, "columns", 2.0, super::data_room::MAX_COLUMNS as f32, d.columns as f32) as u32,
                         rows: f(v, "rowCount", 1.0, super::data_room::MAX_ROWS as f32, d.rows as f32) as u32,
                         span: [
@@ -334,6 +334,29 @@ pub(crate) struct ForgeSceneDesc {
     /// A generated sky (`dusk_hdri`: azimuth, elevation, sun, strips; a
     /// negative sun is a dark studio); `None` is the ambient studio.
     pub(crate) environment: Option<[f32; 4]>,
+    /// Camera motion: orbit (rad/s about the target), dolly (m, toward and
+    /// away from the target), dolly period (s), drift (m of slow wander).
+    pub(crate) motion: [f32; 4],
+}
+
+/// The camera `motion` moves it to at `time`.
+fn moving_camera(base: Camera, motion: [f32; 4], time: f32) -> Camera {
+    let [orbit, dolly, period, drift] = motion;
+    if orbit == 0.0 && dolly == 0.0 && drift == 0.0 {
+        return base;
+    }
+    let t = base.target;
+    let mut off = [base.position[0] - t[0], base.position[1] - t[1], base.position[2] - t[2]];
+    let a = orbit * time;
+    off = [off[0] * a.cos() - off[2] * a.sin(), off[1], off[0] * a.sin() + off[2] * a.cos()];
+    let len = (off[0] * off[0] + off[1] * off[1] + off[2] * off[2]).sqrt().max(1e-3);
+    let push = dolly * (std::f32::consts::TAU * time / period.max(1.0)).sin();
+    let k = ((len - push).max(0.3)) / len;
+    off = [off[0] * k, off[1] * k, off[2] * k];
+    let w = |f: f32, ph: f32| drift * (time * f + ph).sin();
+    let position = [t[0] + off[0] + w(0.13, 0.0), t[1] + off[1] + w(0.11, 1.7) * 0.5, t[2] + off[2] + w(0.09, 3.1)];
+    let target = [t[0] + w(0.07, 2.2) * 0.5, t[1] + w(0.05, 0.4) * 0.3, t[2] + w(0.06, 4.0) * 0.5];
+    Camera { position, target, ..base }
 }
 
 fn light(v: &Value) -> SpotLight {
@@ -368,6 +391,13 @@ impl ForgeSceneDesc {
             near: base.near,
             far: base.far,
         };
+        let motion_v = cam.get("motion").unwrap_or(&null);
+        let motion = [
+            f(motion_v, "orbit", -3.0, 3.0, 0.0),
+            f(motion_v, "dolly", 0.0, 50.0, 0.0),
+            f(motion_v, "period", 1.0, 600.0, 30.0),
+            f(motion_v, "drift", 0.0, 10.0, 0.0),
+        ];
         let lights = match p.get("lights").and_then(Value::as_array) {
             Some(list) => list.iter().take(MAX_LIGHTS).map(light).collect(),
             None => default_rig(),
@@ -412,7 +442,7 @@ impl ForgeSceneDesc {
             let studio = e.get("kind").and_then(Value::as_str) == Some("studio");
             Some([at(0, 0.4), at(1, 0.1).clamp(-0.2, 1.5), if studio { -intensity.max(0.001) } else { intensity }, at(3, 3.0).clamp(0.0, 50.0)])
         });
-        Self { camera, lights, fog, optics, ambient, producers, environment }
+        Self { camera, lights, fog, optics, ambient, producers, environment, motion }
     }
 
     /// Producers named in the description that draw nothing yet.
@@ -917,9 +947,10 @@ impl ForgeLayer {
             state.model = model;
             state.time = time;
         }
-        let prev_camera = self.prev.as_ref().map_or(desc.camera, |(camera, _)| *camera);
+        let camera = moving_camera(desc.camera, desc.motion, time);
+        let prev_camera = self.prev.as_ref().map_or(camera, |(camera, _)| *camera);
         let scene = ForgeScene {
-            camera: desc.camera,
+            camera,
             prev_camera,
             lights: desc.lights.clone(),
             fog: desc.fog,
@@ -936,7 +967,7 @@ impl ForgeLayer {
             match self.matter.as_mut() {
                 Some(matter) => {
                     let aspect = self.forge.display_aspect.unwrap_or(self.width as f32 / self.height.max(1) as f32);
-                    matter.encode_surfaces(device, queue, encoder, &self.forge, &prepared, &desc.lights, &desc.camera, self.height, aspect)
+                    matter.encode_surfaces(device, queue, encoder, &self.forge, &prepared, &desc.lights, &camera, self.height, aspect)
                 }
                 None => self.forge.encode_surfaces(encoder, &prepared),
             }
@@ -947,7 +978,7 @@ impl ForgeLayer {
         if self.stages >= 3 {
             self.forge.encode_optics(device, encoder, output);
         }
-        self.prev = Some((desc.camera, models));
+        self.prev = Some((camera, models));
     }
 }
 
