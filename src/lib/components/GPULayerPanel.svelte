@@ -21,7 +21,7 @@
     isNativeReadyGpuShaderId,
   } from '../renderer/gpuShaderCatalog';
   import { keyframeTimeline } from '../stores/keyframeTimeline';
-  import { dataHubLayout } from '../datahub/store';
+  import { dataHubLayout, openDataHubPanel } from '../datahub/store';
   import { mediaLibrary } from '../stores/media';
   import { spoutSenders, startSpoutScanner } from '../stores/spout';
   import { isDesktopApp, getTextureShareLabel } from '../bridge';
@@ -630,6 +630,11 @@
             {/if}
           {:else if p.kind === 'data-field'}
             <!-- A DataHub field: the live feeds' fields, demo data, or off. -->
+            {#if p.key === 'field1'}
+              <button class="look-btn connect-feeds" onclick={() => openDataHubPanel()} title="Add or change the live data feeds">
+                {$dataHubLayout.signals.length ? 'Connect feeds' : 'Connect feeds (none yet)'}
+              </button>
+            {/if}
             <div class="select-row">
               <label>{p.label}</label>
               <select value={paramValue(p) ?? ''} onchange={(e) => setParam(p.key, (e.target as HTMLSelectElement).value)}>
@@ -750,6 +755,7 @@
   .video-placeholder { background: var(--ga-card); color: var(--ga-ink-2); display: flex; align-items: center; justify-content: center; font-size: 20px; width: 100%; height: 100%; }
   .media-cell-label { position: absolute; left: 0; right: 0; bottom: 0; background: linear-gradient(transparent, rgba(0,0,0,0.85)); color: var(--ga-ink-0); font-size: var(--ga-text-eyebrow); padding: 10px 4px 3px; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; text-align: left; }
   .empty { padding: 24px; text-align: center; color: var(--ga-ink-2); font-size: var(--ga-text-body); }
+  .connect-feeds { width: 100%; margin: 2px 0 6px; padding: 6px 9px; }
   .look-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 8px; }
   .look-btn { font-size: 11px; padding: 4px 9px; border-radius: 6px; border: 1px solid var(--ga-border, rgba(255,255,255,0.12)); background: var(--ga-surface-2, rgba(255,255,255,0.04)); color: inherit; cursor: pointer; }
   .look-btn:hover { border-color: var(--ga-accent, #6aa2ff); }

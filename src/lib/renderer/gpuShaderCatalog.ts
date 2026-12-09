@@ -757,14 +757,14 @@ const DEPTH_FX_DEF: GpuShaderDef = {
 // layer. Native only, like Depth FX.
 const FORGE_MATTER_DEF: GpuShaderDef = {
   id: 'forge-matter',
-  label: 'Glass & Liquid',
-  description: 'Sculpted, dispersive glass that morphs, and molten gold or viscous ink poured over it. Drive Impulse from a kick to push the glass through its morph and splash the pool.',
+  label: 'Glass',
+  description: 'Sculpted, dispersive glass that morphs, lit through the haze. Drive Impulse from a kick to push it through its morph.',
   category: 'Generative',
   paramSchema: forgeMatterParamSchema,
   defaultParams: deriveDefaults(forgeMatterParamSchema),
   needsSource: false,
   nativeOnly: true,
-  create: () => { throw new Error('Glass & Liquid is drawn by the native render core'); },
+  create: () => { throw new Error('Glass is drawn by the native render core'); },
 };
 
 // Data Sculpture — live DataHub fields as a particle sculpture in the

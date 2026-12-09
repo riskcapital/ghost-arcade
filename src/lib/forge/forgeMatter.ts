@@ -21,11 +21,13 @@ export type ForgeMatterPreset = 'gyroid-glass' | 'morph-glass' | 'gold-pour' | '
 export const FORGE_MATTER_PRESETS: { value: ForgeMatterPreset; label: string }[] = [
   { value: 'morph-glass', label: 'Morphing glass' },
   { value: 'gyroid-glass', label: 'Gyroid glass' },
-  { value: 'gold-pour', label: 'Molten gold pour' },
-  { value: 'viscous-ink', label: 'Viscous ink' },
-  // 'gold-over-glass' stays buildable (and in the core) but is not offered:
-  // live, the thin pour over the morphing glass breaks into spray.
+  // The liquids ('gold-pour', 'viscous-ink', 'gold-over-glass') stay
+  // buildable, so projects that use one keep playing, but are not offered:
+  // this layer is Glass.
 ];
+
+/** Liquid presets: offered no longer, still played (and their controls shown) where a project uses one. */
+const LIQUID_PRESETS = ['gold-pour', 'viscous-ink', 'gold-over-glass'];
 
 export const forgeMatterParamSchema: ParamControl[] = [
   { kind: 'select', key: 'preset', label: 'Preset', options: FORGE_MATTER_PRESETS, default: 'morph-glass' },
@@ -41,9 +43,10 @@ export const forgeMatterParamSchema: ParamControl[] = [
     ],
     default: 'auto',
     group: 'Matter',
+    showWhen: { preset: LIQUID_PRESETS },
   },
-  { kind: 'slider', key: 'viscosity', label: 'Viscosity', min: 0.25, max: 4, step: 0.05, default: 1, group: 'Matter' },
-  { kind: 'slider', key: 'pour', label: 'Pour', min: 0, max: 2, step: 0.05, default: 1, group: 'Matter' },
+  { kind: 'slider', key: 'viscosity', label: 'Viscosity', min: 0.25, max: 4, step: 0.05, default: 1, group: 'Matter', showWhen: { preset: LIQUID_PRESETS } },
+  { kind: 'slider', key: 'pour', label: 'Pour', min: 0, max: 2, step: 0.05, default: 1, group: 'Matter', showWhen: { preset: LIQUID_PRESETS } },
   { kind: 'slider', key: 'morphSpeed', label: 'Morph speed', min: 0, max: 3, step: 0.05, default: 1, group: 'Matter' },
   { kind: 'slider', key: 'impulse', label: 'Impulse', min: 0, max: 1, step: 0.01, default: 0, group: 'Matter' },
   { kind: 'slider', key: 'exposure', label: 'Exposure', min: 0.25, max: 3, step: 0.05, default: 1, group: 'Look' },

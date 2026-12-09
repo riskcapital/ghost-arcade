@@ -12,9 +12,9 @@ describe('Glass & Liquid (forge-matter)', () => {
     expect(forgeMatterParamSchema.filter((p) => p.kind === 'slider').map((p) => p.key)).toEqual(['viscosity', 'pour', 'morphSpeed', 'impulse', 'exposure']);
   });
 
-  it('builds every preset’s Forge scene with one matter producer', () => {
-    expect(FORGE_MATTER_PRESETS.map((p) => p.value)).toEqual(['morph-glass', 'gyroid-glass', 'gold-pour', 'viscous-ink']);
-    for (const value of [...FORGE_MATTER_PRESETS.map((p) => p.value), 'gold-over-glass' as const]) {
+  it('offers glass only, and still builds every preset (liquids for older projects) with one matter producer', () => {
+    expect(FORGE_MATTER_PRESETS.map((p) => p.value)).toEqual(['morph-glass', 'gyroid-glass']);
+    for (const value of [...FORGE_MATTER_PRESETS.map((p) => p.value), 'gold-pour' as const, 'viscous-ink' as const, 'gold-over-glass' as const]) {
       const { forge } = forgeMatterParams({ preset: value }) as any;
       expect(forge.lights.length).toBeGreaterThan(0);
       expect(forge.environment.sun).toHaveLength(4);

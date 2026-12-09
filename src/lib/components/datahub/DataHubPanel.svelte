@@ -10,7 +10,7 @@
    * Feeds, or with the `open-datahub` window event (openDataHubPanel()).
    */
   import { onMount } from 'svelte';
-  import { isElectron } from '../../bridge';
+  import { getRawElectronApi, isElectron } from '../../bridge';
   import {
     OPEN_DATAHUB_EVENT,
     dataHubEvents,
@@ -410,6 +410,15 @@
     await refreshSecrets();
   }
   onMount(() => { void refreshSecrets(); });
+
+  // The window's macOS buttons would sit on the panel's header: hide them
+  // while it is open (Back closes it).
+  $effect(() => {
+    if (!open || !isElectron) return;
+    const api = getRawElectronApi();
+    void api?.invoke?.('set_window_buttons_visible', { visible: false })?.catch?.(() => {});
+    return () => { void api?.invoke?.('set_window_buttons_visible', { visible: true })?.catch?.(() => {}); };
+  });
 </script>
 
 <svelte:window onkeydown={onKeydown} />
@@ -417,8 +426,12 @@
 {#if open}
   <div class="dh-overlay" role="dialog" aria-modal="true" aria-label="Data feeds" data-help-page="datahub">
     <header class="dh-top">
-      <span class="dh-title">Data</span>
-      <span class="dh-meta">Live feeds → signals · dataTex0 / dataTex1</span>
+      <button class="dh-back" onclick={close} title="Back (Esc)" aria-label="Back">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+        Back
+      </button>
+      <span class="dh-title">Data feeds</span>
+      <span class="dh-meta">Live data for your layers and effects</span>
       <span class="dh-sep"></span>
       <div class="dh-anchor">
         <button class="dh-btn primary" onclick={() => { addOpen = !addOpen; locationOpen = false; }} aria-expanded={addOpen} disabled={!isElectron}>+ Add feed</button>
@@ -472,7 +485,7 @@
     <div class="dh-main">
       <!-- Feeds -->
       <aside class="dh-col">
-        <div class="dh-sechead"><span class="dh-eyebrow">Feeds</span><span class="dh-meta">dataTex0 row</span></div>
+        <div class="dh-sechead"><span class="dh-eyebrow">Feeds</span></div>
         {#each feeds as feed (feed.id)}
           {@const status = statusById.get(feed.id)}
           {@const on = feedsOn && feed.enabled !== false}
@@ -916,6 +929,8 @@
     background: transparent; color: var(--ga-ink1, #9aa0ac);
     cursor: pointer;
   }
+  .dh-back { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 10px 0 6px; border-radius: var(--ga-r-hard, 5px); border: 1px solid var(--ga-line2, rgba(255,255,255,.12)); background: transparent; color: var(--ga-ink0, #eef0f4); font: inherit; font-size: var(--ga-text-control, 12px); cursor: pointer; }
+  .dh-back:hover { background: var(--ga-sub, #171a22); }
   .dh-close:hover { color: var(--ga-ink0, #eef0f4); background: var(--ga-sub, #171a22); }
 
   .dh-overlay :focus-visible {
@@ -1191,7 +1206,7 @@
   .dh-input { min-width: 0; font: inherit; font-size: 11px; padding: 3px 6px; border-radius: 5px; border: 1px solid var(--ga-border, rgba(255,255,255,0.12)); background: var(--ga-surface-2, rgba(0,0,0,0.25)); color: inherit; }
   .dh-btn.tiny { font-size: 10.5px; padding: 2px 8px; }
   .dh-code { min-height: 160px; font-size: 11px; line-height: 1.45; tab-size: 2; }
-  .dh-secrets { display: flex; flex-direction: column; gap: 4px; font-size: 11px; }
+  .dh-secrets { display: flex; flex-direction: column; gap: 6px; font-size: 11px; padding: 0 14px 12px; color: var(--ga-ink1, #9aa0ac); line-height: 1.5; }
   .dh-secret { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
   .dh-secret-add { display: grid; grid-template-columns: 1fr 1fr auto; gap: 4px; margin-top: 4px; }
 </style>
