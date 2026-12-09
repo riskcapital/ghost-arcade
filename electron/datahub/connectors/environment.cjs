@@ -102,7 +102,7 @@ function parseUsgs(document, { lat, lon, minMagnitude = 0, radiusKm = 0, seen, n
     if (mag === undefined || time === undefined) continue;
     const distanceKm = lat !== undefined && qLat !== undefined && qLon !== undefined ? haversineKm(lat, lon, qLat, qLon) : undefined;
     if (radiusKm > 0 && (distanceKm === undefined || distanceKm > radiusKm)) continue;
-    quakes.push({ id: String(feature.id ?? `${time}:${mag}`), mag, time, depth, distanceKm, place: feature?.properties?.place });
+    quakes.push({ id: String(feature.id ?? `${time}:${mag}`), mag, time, depth, lat: qLat, lon: qLon, distanceKm, place: feature?.properties?.place });
   }
   quakes.sort((a, b) => b.time - a.time);
   const latest = quakes[0];
@@ -130,8 +130,29 @@ function parseUsgs(document, { lat, lon, minMagnitude = 0, radiusKm = 0, seen, n
     if (latest.distanceKm !== undefined) values.latestDistance = latest.distanceKm;
     values.latestAgeMinutes = Math.max(0, (nowMs - latest.time) / 60000);
   }
+  // The newest few, one block of fields each, for effects that place them
+  // (Quake rings reads them as a run of signals from q1Lat).
+  quakes.slice(0, RECENT_QUAKES).forEach((quake, i) => {
+    const k = `q${i + 1}`;
+    if (quake.lat !== undefined && quake.lon !== undefined) {
+      values[`${k}Lat`] = quake.lat;
+      values[`${k}Lon`] = quake.lon;
+    }
+    values[`${k}Mag`] = quake.mag;
+    if (quake.depth !== undefined) values[`${k}Depth`] = quake.depth;
+    values[`${k}Age`] = Math.max(0, (nowMs - quake.time) / 60000);
+  });
   return { values, events };
 }
+
+const RECENT_QUAKES = 8;
+const RECENT_FIELDS = Array.from({ length: RECENT_QUAKES }, (_, i) => [
+  { key: `q${i + 1}Lat`, unit: '°', domain: [-90, 90], group: 'recent' },
+  { key: `q${i + 1}Lon`, unit: '°', domain: [-180, 180], group: 'recent' },
+  { key: `q${i + 1}Mag`, unit: 'M', domain: [0, 8], group: 'recent' },
+  { key: `q${i + 1}Depth`, unit: 'km', domain: [0, 700], group: 'recent' },
+  { key: `q${i + 1}Age`, unit: 'min', domain: [0, 1440], group: 'recent' },
+]).flat();
 
 const usgs = {
   type: 'seismic:usgs',
@@ -143,6 +164,7 @@ const usgs = {
     { key: 'latestDistance', unit: 'km', domain: [0, 20000] },
     { key: 'latestAgeMinutes', unit: 'min', domain: [0, 1440] },
     { key: 'count', unit: '', domain: [0, 400] },
+    ...RECENT_FIELDS,
   ],
   defaults: { window: 'hour', minMagnitude: 2.5, radiusKm: 0, intervalMs: 60000 },
   create(config, env = {}) {
