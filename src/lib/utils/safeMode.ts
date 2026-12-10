@@ -54,7 +54,15 @@ function resolveAnchor(event?: ConfirmOptions['event']): { x: number; y: number 
 export function confirmIfSafeMode(opts: ConfirmOptions): Promise<boolean> {
   const s = get(settings);
   if (!s?.ui?.safeMode) return Promise.resolve(true);
+  return confirmInApp(opts);
+}
 
+/**
+ * The in-app confirm popover, whatever Safe Mode says. Use it instead of
+ * window.confirm, which blocks the editor (and with it clip scheduling and
+ * MIDI) while it is open.
+ */
+export function confirmInApp(opts: ConfirmOptions): Promise<boolean> {
   const anchor = resolveAnchor(opts.event);
   return new Promise<boolean>((resolve) => {
     confirmPrompt.set({

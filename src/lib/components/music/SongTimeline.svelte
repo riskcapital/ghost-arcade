@@ -92,7 +92,7 @@
   type Drag = { kind: 'move'; from: number; x0: number; moved: boolean } | { kind: 'size'; index: number; x0: number; bars0: number; perBar: number };
   let drag = $state<Drag | null>(null);
   let dropAt = $state<number | null>(null);
-  let menu = $state<{ index: number; x: number; y: number } | null>(null);
+  let menu = $state<{ index: number; x: number; y: number; renaming?: boolean } | null>(null);
 
   function insertIndex(clientX: number): number {
     const blocks = laneEl ? Array.from(laneEl.querySelectorAll<HTMLElement>('.block')) : [];
@@ -145,16 +145,17 @@
     e.preventDefault();
     menu = { index, x: e.clientX, y: e.clientY };
   }
-  function rename(index: number) {
-    const name = prompt('Section name', sections[index].name)?.trim().slice(0, 40);
+  // Renamed in the menu itself (window.prompt would hold up the music while open).
+  function rename(index: number, value: string) {
+    const name = value.trim().slice(0, 40);
     if (name) setSections(sections.map((x, i) => (i === index ? { ...x, name } : x)));
   }
   function menuDo(action: 'rename' | 'copy' | 'remove') {
     const m = menu;
-    menu = null;
     if (!m) return;
-    if (action === 'rename') rename(m.index);
-    else if (action === 'copy') setSections([...sections.slice(0, m.index + 1), { ...sections[m.index] }, ...sections.slice(m.index + 1)]);
+    if (action === 'rename') { menu = { ...m, renaming: true }; return; }
+    menu = null;
+    if (action === 'copy') setSections([...sections.slice(0, m.index + 1), { ...sections[m.index] }, ...sections.slice(m.index + 1)]);
     else setSections(sections.filter((_x, i) => i !== m.index));
   }
 </script>
@@ -236,9 +237,21 @@
 
 {#if menu}
   <div class="tl-menu" style="left: {menu.x}px; top: {menu.y}px" role="menu">
+    {#if menu.renaming}
+      {@const index = menu.index}
+      <!-- svelte-ignore a11y_autofocus -->
+      <input class="tl-rename" value={sections[index]?.name ?? ''} maxlength="40" aria-label="Section name" autofocus
+        onkeydown={(e) => {
+          if (e.key === 'Enter') { rename(index, (e.target as HTMLInputElement).value); menu = null; }
+          else if (e.key === 'Escape') menu = null;
+          e.stopPropagation();
+        }}
+        onblur={(e) => { if (menu?.renaming) { rename(index, (e.target as HTMLInputElement).value); menu = null; } }} />
+    {:else}
     <button role="menuitem" onclick={() => menuDo('rename')}>Rename</button>
     <button role="menuitem" onclick={() => menuDo('copy')}>Duplicate</button>
     <button role="menuitem" onclick={() => menuDo('remove')}>Remove</button>
+    {/if}
   </div>
 {/if}
 
@@ -296,5 +309,6 @@
     border: 1px solid var(--studio-edge); border-radius: var(--studio-radius); background: var(--studio-panel, #16181d);
   }
   .tl-menu button { padding: 5px 8px; border: 0; background: transparent; color: var(--studio-ink); font: inherit; font-size: var(--ga-text-meta, 11px); text-align: left; cursor: pointer; border-radius: 2px; }
+  .tl-rename { width: 140px; padding: 4px 6px; border: 1px solid color-mix(in srgb, var(--studio-ink) 25%, transparent); background: transparent; color: var(--studio-ink); font: inherit; font-size: var(--ga-text-meta, 11px); border-radius: 2px; }
   .tl-menu button:hover { background: color-mix(in srgb, var(--studio-ink) 10%, transparent); }
 </style>

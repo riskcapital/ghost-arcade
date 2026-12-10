@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { confirmInApp } from '../../utils/safeMode';
   /**
    * Scenes and the session, in the Studio's top bar where they are easy to
    * find. Save scene keeps everything playing now (beat, loops, the whole
@@ -29,10 +30,19 @@
     if (action === 'save') shortcut(false);
     else if (action === 'saveas') shortcut(true);
     else if (action === 'new') {
-      if (!s.scenes.length || confirm('Start a new session? The session grid goes back to the starter clips and the scenes are cleared. Save first to keep them.')) {
+      const fresh = () => {
         musicStudio.newSession();
         showToast('New session. Build some loops, then Save scene.', 'info');
-      }
+      };
+      if (!s.scenes.length) fresh();
+      // In the app, not window.confirm: that would hold up the music while it is open.
+      else void confirmInApp({
+        title: 'Start a new session?',
+        subtitle: 'The session grid goes back to the starter clips and the scenes are cleared. Save first to keep them.',
+        confirmLabel: 'New session',
+        destructive: true,
+        event: e instanceof MouseEvent ? e : null,
+      }).then((ok) => { if (ok) fresh(); });
     }
   }
 </script>

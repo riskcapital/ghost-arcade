@@ -404,6 +404,19 @@ export function panic(): void {
   visuals.releaseAll();
   voices.releaseAll();
   musicTransport.update((s) => ({ ...s, held: new Set(), sustaining: false }));
+  for (const listener of panicListeners ?? []) listener();
+}
+
+// `var` with no initializer: studioMidiControls.ts registers while this
+// module is still loading (an import cycle), before a `const` would exist.
+// eslint-disable-next-line no-var
+var panicListeners: Set<() => void> | undefined;
+
+/** Run `listener` on every Panic (the band's keys let go and forget their sustain pedal). Returns the unsubscribe. */
+export function onPanic(listener: () => void): () => void {
+  const set = (panicListeners ??= new Set());
+  set.add(listener);
+  return () => set.delete(listener);
 }
 
 /** The XY pad let go for good (its panel closed): its note and any latched arp on its tone. */
@@ -570,6 +583,9 @@ export function onKill(listener: () => void): () => void {
 export function freshStart(): void {
   cancelQueuedScene();
   stopAllLoops();
+  // The looper's tracks and the drum machine's beat belong to the old song too.
+  stopAllLoopTracks(true);
+  machineHooks?.stop();
   if (sequencer) stopSequencer();
   releaseChords();
   setSiren(false);
