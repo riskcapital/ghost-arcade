@@ -67,7 +67,7 @@
   import WorkspaceSwitch from './lib/components/WorkspaceSwitch.svelte';
   import HardwareDock from './lib/workspaces/HardwareDock.svelte';
   import BottomDrawerSlot from './lib/workspaces/BottomDrawerSlot.svelte';
-  import { workspaceView, studioWorkspaceOpen } from './lib/stores/workspaceView';
+  import { workspaceView } from './lib/stores/workspaceView';
   import { phoneLinked as phoneLinkedStore } from './lib/stores/phoneLink';
   import VJStageEditPanel from './lib/components/VJStageEditPanel.svelte';
   import VJStageInspector from './lib/components/VJStageInspector.svelte';
@@ -9857,20 +9857,6 @@
           <path class="ga-neon-stroke ga-neon-thin" d="M2.5 3v18"/>
         </svg>
         Timeline
-      </button>
-      <button
-        class="status-pill"
-        class:on={$studioWorkspaceOpen}
-        aria-pressed={$studioWorkspaceOpen}
-        onclick={() => studioWorkspaceOpen.update((v) => !v)}
-        title="Studio: Audio Lab, Analog Synth, Light Painting and Forge"
-        data-doc-pill="studio"
-      >
-        <svg class="status-pill-icon" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
-          <path class="ga-neon-stroke" d="M4 4.5h16v15H4zM4 8.5h16"/>
-          <path class="ga-neon-fill" d="M7 11.5h4v5H7zM13 11.5h4v2h-4z"/>
-        </svg>
-        Studio
       </button>
       <button class="status-pill" class:on={$patchMatrix.open} aria-pressed={$patchMatrix.open} onclick={togglePatchMatrix}
         title="Patch matrix: signals patched to parameters">
