@@ -46,6 +46,7 @@ import {
   strikeBowl,
   toggleFreeze,
   triggerShot,
+  onPanic,
 } from './musicRuntime';
 import { musicStudio, type MusicStudioState } from './musicStudioStore';
 import { studioPlay, studioStop } from './linkStartStop';
@@ -68,6 +69,17 @@ import { KEY_MODES } from './keyMode';
 import { BUILD_LENGTHS, BUILD_STYLES } from './buildDrop';
 import { RETURN_IDS } from './sendReturns';
 import { CHANNEL_LABELS, stripFor } from './mixer';
+import { dbToGain, dbToPosition, gainToDb, positionToDb } from './faderScale';
+
+/** A knob position (0-1) as a fader gain, on the on-screen fader's dB scale (unity snaps, as by hand). */
+function faderGain(position: number): number {
+  const db = positionToDb(Math.max(0, Math.min(1, position)));
+  return Math.abs(db) < 0.35 ? 1 : dbToGain(db);
+}
+/** A fader gain as a knob position. */
+function faderPosition(gain: number): number {
+  return dbToPosition(gainToDb(gain));
+}
 import { INSTRUMENTS } from './noteEvents';
 import { LOOP_ROLES, type LoopRole } from './loops';
 import { DRUM_KITS } from './tone/kits';
@@ -242,8 +254,14 @@ const BAND: StudioControl[] = [
     run: () => runAsLiveControl(() => musicStudio.setBandFx({ followBass: !get(musicStudio).bandFx.followBass })),
   },
   ...range(MAX_LIVE_INPUTS).flatMap((i): StudioControl[] => [
-    { id: `input.${i + 1}.level`, label: `Band input ${i + 1} level`, group: 'Band', kind: 'value', run: (v) => queueInput(i, { volume: v }) },
-    { id: `input.${i + 1}.fx-send`, label: `Band input ${i + 1} effects send`, group: 'Band', kind: 'value', run: (v) => queueInput(i, { fxSend: v }) },
+    {
+      id: `input.${i + 1}.level`, label: `Band input ${i + 1} level`, group: 'Band', kind: 'value',
+      run: (v) => queueInput(i, { volume: v }), read: () => get(musicStudio).liveInputs[i]?.volume ?? 0,
+    },
+    {
+      id: `input.${i + 1}.fx-send`, label: `Band input ${i + 1} effects send`, group: 'Band', kind: 'value',
+      run: (v) => queueInput(i, { fxSend: v }), read: () => get(musicStudio).liveInputs[i]?.fxSend ?? 0,
+    },
   ]),
 ];
 
@@ -469,19 +487,33 @@ const MIX_CONTROLS: StudioControl[] = [
     const name = CHANNEL_LABELS[id];
     const strip = () => stripFor(get(musicStudio).mixer, id);
     return [
-      { id: `mix.${id}.volume`, label: `${name} level`, group: 'Mixer', kind: 'value', run: (v) => musicStudio.setVolume(id, v) },
-      { id: `mix.${id}.pan`, label: `${name} pan`, group: 'Mixer', kind: 'value', run: (v) => musicStudio.setStrip(id, { pan: v * 2 - 1 }) },
+      // A knob moves the level on the on-screen fader's dB scale, boost included.
+      {
+        id: `mix.${id}.volume`, label: `${name} level`, group: 'Mixer', kind: 'value',
+        run: (v) => musicStudio.setVolume(id, faderGain(v)), read: () => faderPosition(get(musicStudio).volumes[id]),
+      },
+      {
+        id: `mix.${id}.pan`, label: `${name} pan`, group: 'Mixer', kind: 'value',
+        run: (v) => musicStudio.setStrip(id, { pan: v * 2 - 1 }), read: () => (strip().pan + 1) / 2,
+      },
       { id: `mix.${id}.mute`, label: `${name} mute`, group: 'Mixer', kind: 'toggle', run: () => musicStudio.setStrip(id, { mute: !strip().mute }) },
       { id: `mix.${id}.solo`, label: `${name} solo`, group: 'Mixer', kind: 'toggle', run: () => musicStudio.setStrip(id, { solo: !strip().solo }) },
-      { id: `mix.${id}.trim`, label: `${name} trim`, group: 'Mixer', kind: 'value', run: (v) => musicStudio.setStrip(id, { trim: Math.round((v * 24 - 12) * 2) / 2 }) },
+      {
+        id: `mix.${id}.trim`, label: `${name} trim`, group: 'Mixer', kind: 'value',
+        run: (v) => musicStudio.setStrip(id, { trim: Math.round((v * 24 - 12) * 2) / 2 }), read: () => ((strip().trim ?? 0) + 12) / 24,
+      },
       ...RETURN_IDS.map((r): StudioControl => ({
         id: `mix.${id}.send.${r}`, label: `${name} to the ${r}`, group: 'Mixer', kind: 'value',
         run: (v) => musicStudio.setStrip(id, { sends: { reverb: 0, echo: 0, spring: 0, ...strip().sends, [r]: v } }),
+        read: () => strip().sends?.[r] ?? 0,
       })),
     ];
   }),
-  ...RETURN_IDS.map((r): StudioControl => ({ id: `mix.return.${r}`, label: `${r[0].toUpperCase()}${r.slice(1)} return level`, group: 'Mixer', kind: 'value', run: (v) => musicStudio.setReturn(r, v) })),
-  { id: 'mix.master', label: 'Master level', group: 'Mixer', kind: 'value', run: (v) => musicStudio.setMasterVolume(v) },
+  ...RETURN_IDS.map((r): StudioControl => ({ id: `mix.return.${r}`, label: `${r[0].toUpperCase()}${r.slice(1)} return level`, group: 'Mixer', kind: 'value', run: (v) => musicStudio.setReturn(r, v), read: () => get(musicStudio).returns[r] })),
+  {
+    id: 'mix.master', label: 'Master level', group: 'Mixer', kind: 'value',
+    run: (v) => musicStudio.setMasterVolume(faderGain(v)), read: () => faderPosition(get(musicStudio).masterVolume),
+  },
 ];
 
 const STUDIO: StudioControl[] = [
@@ -536,6 +568,8 @@ onBandKeys({
   message: (data, setup) => bandKeys.message(data, setup),
   release: (name) => bandKeys.release(name),
 });
+// Panic (and a song's fresh start) lets go of every key and sustain pedal the band holds.
+onPanic(() => bandKeys.releaseAll());
 
 const FREEZE_PATH = 'studio:band.freeze';
 

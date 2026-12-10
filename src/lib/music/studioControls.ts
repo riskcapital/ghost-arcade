@@ -40,6 +40,12 @@ export interface StudioControl {
    * (1 or 0, or the velocity); for value controls on every move.
    */
   run(value: number): void;
+  /**
+   * A value control's current position, 0-1 as `run` takes it. With it, a
+   * controller knob picks the control up instead of jumping it
+   * (studioPickup.ts) and a relative encoder can turn it.
+   */
+  read?(): number;
 }
 
 const controls = new Map<string, StudioControl>();

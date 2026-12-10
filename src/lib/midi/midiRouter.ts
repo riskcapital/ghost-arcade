@@ -1,3 +1,4 @@
+import { encoderPosition, studioPickup } from '../music/studioPickup';
 import { effectParamLabels } from '../effects/effectUX';
 import { nativeAudioMaster } from '../audio/nativeClipAudio';
 import { releaseTempoNudgeInputs, setTempoNudgeInput, resyncLaunchClock } from '../stores/launchClock';
@@ -418,8 +419,12 @@ class MidiRouter {
   private dispatchStudio(id: string, value: number, mapping: MidiMapping, inputId?: string) {
     const control = studioControl(id);
     if (!control || !Number.isFinite(value)) return;
-    // An encoder's steps have no position to give a knob or a button.
-    if (mapping.mode === 'relative') return;
+    // A relative encoder turns a knob that can say where it is (studioPickup.ts); a button has no use for it.
+    if (mapping.mode === 'relative') {
+      if (control.kind !== 'value' || !control.read || value === 0) return;
+      runStudioControl(id, encoderPosition(control.read(), value), { momentary: true });
+      return;
+    }
     if (control.kind !== 'value' && inputId) {
       if (value > 0) studioHeld.set(inputId, id);
       else studioHeld.delete(inputId);
@@ -428,6 +433,10 @@ class MidiRouter {
     // learned element had (the duck release knob is in seconds).
     const span = Number(mapping.max) - Number(mapping.min);
     const position = control.kind === 'value' && Number.isFinite(span) && span !== 0 ? (value - Number(mapping.min)) / span : value;
+    // A controller's knob picks a control up where it is (a song recall may
+    // have moved it) instead of jumping it; OSC and MCP set values directly.
+    const hardware = !!inputId && !inputId.startsWith('path:');
+    if (hardware && control.kind === 'value' && control.read && !studioPickup.accept(id, position, control.read())) return;
     // Paths sent by OSC or MCP (not a controller's press/release) fire on every press.
     runStudioControl(id, position, { momentary: !inputId || inputId.startsWith('path:') });
   }
