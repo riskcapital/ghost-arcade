@@ -9772,10 +9772,6 @@
       {#if $settings.output.testPattern && $settings.output.testPattern !== 'none'}
         <span class="test-pattern-status">Test pattern: {$settings.output.testPattern}</span>
       {/if}
-      {#if $workspaceView === 'map'}
-        <!-- Hardware & Sensors, folded to its status dots (the full dock is in Perform). -->
-        <HardwareDock compact />
-      {/if}
       </div>
       <div class="status-tabs">
 
@@ -9867,6 +9863,10 @@
       </button>
       </div>
       <div class="status-right">
+      {#if $workspaceView === 'map'}
+        <!-- Hardware & Sensors, folded to its status dots (the full dock is in Perform). -->
+        <HardwareDock compact />
+      {/if}
       <span
         class="fps-counter"
         class:native={nativePrimaryRenderer || $nativeRendererRuntime.driverMode !== 'offline'}
@@ -12173,7 +12173,7 @@
     bottom: 30px !important;
   }
 
-  /* Left: project facts. Centre: the tool tabs. Right: fps and version.
+  /* Left: project facts. Centre: the tool tabs. Right: hardware dots, fps and version.
      The two sides share the leftover width equally, so the tabs sit in the
      middle of the bar. */
   .status-left,
@@ -12201,6 +12201,19 @@
     align-items: center;
     gap: 6px;
     border-right: 1px solid var(--ga-line, rgba(255, 255, 255, 0.07));
+  }
+  /* Facts stay on one line; a long project name shortens with an ellipsis. */
+  .status-left > span {
+    white-space: nowrap;
+    flex: none;
+  }
+  .status-left > span:first-child {
+    flex: 0 1 auto;
+    min-width: 0;
+    display: block;
+    align-content: center;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .output-status {
