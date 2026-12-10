@@ -45,25 +45,66 @@ let timer: ReturnType<typeof setInterval> | undefined;
 let lastSent = '';
 
 type Corners = { topLeft: { x: number; y: number }; topRight: { x: number; y: number }; bottomLeft: { x: number; y: number }; bottomRight: { x: number; y: number } };
-type ScreenLike = { type?: string; visible?: boolean; corners?: Corners };
+type ScreenLike = {
+  id?: string;
+  type?: string;
+  visible?: boolean;
+  corners?: Corners;
+  parentGroupId?: string | null;
+  groupConfig?: { shaderMode?: string; apart?: boolean } | null;
+};
+
+function screenBox(c: Corners): number[] | null {
+  const xs = [c.topLeft.x, c.topRight.x, c.bottomLeft.x, c.bottomRight.x];
+  const ys = [c.topLeft.y, c.topRight.y, c.bottomLeft.y, c.bottomRight.y];
+  if (![...xs, ...ys].every(Number.isFinite)) return null;
+  const box = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)].map((v) => Math.round(Math.max(0, Math.min(1, v)) * 1e4) / 1e4);
+  return box[2] - box[0] < 1e-3 || box[3] - box[1] < 1e-3 ? null : box;
+}
 
 /**
- * Each visible Screen's box in composition UV (x0, y0, x1, y1), y up, at most
- * 16. Flux plays inside each Screen on its own, so a Fold or Tile repeats
- * within every screen of a stage instead of warping the stage as a whole.
+ * The group whose content runs across this Screen as one picture: the nearest
+ * group above it set to Unified (and not come apart), or none.
+ */
+function unifiedGroupOf(layer: ScreenLike, byId: Map<string, ScreenLike>): string | null {
+  const seen = new Set<string>();
+  let parentId = layer.parentGroupId ?? null;
+  while (parentId && !seen.has(parentId)) {
+    seen.add(parentId);
+    const group = byId.get(parentId);
+    if (!group || group.type !== 'group') return null;
+    if (group.groupConfig?.shaderMode === 'unified' && !group.groupConfig.apart) return parentId;
+    parentId = group.parentGroupId ?? null;
+  }
+  return null;
+}
+
+/**
+ * The boxes Flux plays in, in composition UV (x0, y0, x1, y1), y up, at most
+ * 16. Each visible Screen gets its own box, so a Fold or Tile repeats within
+ * every screen of a stage. Screens in a group set to Unified share one box
+ * around the whole group, so Flux warps the group's one picture across all of
+ * its screens instead of each screen on its own.
  */
 export function fluxRegionsFromLayers(layers: readonly ScreenLike[]): number[][] {
+  const byId = new Map<string, ScreenLike>();
+  for (const layer of layers) if (layer.id) byId.set(layer.id, layer);
   const regions: number[][] = [];
+  const groupRegion = new Map<string, number[]>();
   for (const layer of layers) {
     if (layer.type !== 'screen' || layer.visible === false || !layer.corners) continue;
-    const c = layer.corners;
-    const xs = [c.topLeft.x, c.topRight.x, c.bottomLeft.x, c.bottomRight.x];
-    const ys = [c.topLeft.y, c.topRight.y, c.bottomLeft.y, c.bottomRight.y];
-    if (![...xs, ...ys].every(Number.isFinite)) continue;
-    const box = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)].map((v) => Math.round(Math.max(0, Math.min(1, v)) * 1e4) / 1e4);
-    if (box[2] - box[0] < 1e-3 || box[3] - box[1] < 1e-3) continue;
+    const box = screenBox(layer.corners);
+    if (!box) continue;
+    const groupId = unifiedGroupOf(layer, byId);
+    const shared = groupId ? groupRegion.get(groupId) : undefined;
+    if (shared) {
+      shared[0] = Math.min(shared[0], box[0]); shared[1] = Math.min(shared[1], box[1]);
+      shared[2] = Math.max(shared[2], box[2]); shared[3] = Math.max(shared[3], box[3]);
+      continue;
+    }
+    if (regions.length === 16) continue;
     regions.push(box);
-    if (regions.length === 16) break;
+    if (groupId) groupRegion.set(groupId, box);
   }
   return regions;
 }
