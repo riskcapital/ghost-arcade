@@ -499,6 +499,10 @@ export class NativeRendererSync {
   private shaderAnimationTickAt = 0;
   /** True while the core is holding a composition-FX chain for us. */
   private compositeFxResident = false;
+  /** Mapping screen layers showed a live VJ feed in the last scene: the VJ
+   *  composition FX and the macros then run on those layers (inside their
+   *  shape), not on the whole output. See vjScreenEffects. */
+  private vjFxOnScreens = false;
   private lastCompositeEffectsSig: string | null = null;
   private lastOutputStageSig: string | null = null;
   private lastDomeViewSig: string | null = null;
@@ -2356,6 +2360,23 @@ export class NativeRendererSync {
   // shader via the ordinary cropRegion path (top-origin normalized coords),
   // so slice strips sample exactly their screen region — same UV machinery
   // media cropping already uses, which keeps vertical ordering correct.
+  /** The VJ composition FX and the playing macros, as layer effects (a
+   *  macro's level is its effect's mix), for screen layers showing VJ. */
+  private vjScreenEffects(): NonNullable<Layer['effects']> {
+    const vjState = get(vjClipLauncher);
+    if (!vjState.isLive) return [];
+    const composition = withLiveCompositionValues(vjState.compositionEffects ?? [], 'vj')
+      .filter((effect) => effect && effect.enabled !== false);
+    const fromMacros = (get(macros)?.macros ?? []).flatMap((macro) => {
+      const value = Number.isFinite(macro.value) ? Math.max(0, Math.min(1, macro.value)) : 0;
+      if (value <= 0.001) return [];
+      return (macro.effects ?? [])
+        .filter((effect) => effect && effect.enabled !== false)
+        .map((effect) => ({ ...effect, opacity: value * Number(effect.opacity ?? 1) }));
+    });
+    return [...composition, ...fromMacros].filter((effect) => Number(effect.opacity ?? 1) > 0) as NonNullable<Layer['effects']>;
+  }
+
   private resolveNativeGroupLayers(layers: Layer[]): Layer[] {
     // A group that has come apart (a Timeline value) is drawn as its pieces alone.
     layers = withGroupsApart(layers);
@@ -2367,7 +2388,10 @@ export class NativeRendererSync {
       }
       if (String(layer.id).startsWith('vj-') || layer.id === '__vj-mix__' || layer.vjLayerIndex != null || layer.vjGroupId) hasVjFeed = true;
     }
-    if (!hasGroups && !hasVjFeed) return layers.map(expandCustomScreenRenderBounds);
+    if (!hasGroups && !hasVjFeed) {
+      this.vjFxOnScreens = false;
+      return layers.map(expandCustomScreenRenderBounds);
+    }
     // VJ feed lookup: crossfade output preferred over single-bank rows.
     const vjFeed = new Map<number, Layer>();
     for (const layer of layers) {
@@ -2380,6 +2404,18 @@ export class NativeRendererSync {
       if (row && !vjFeed.has(Number(row[1]))) vjFeed.set(Number(row[1]), layer);
     }
     const vjRoutingActive = vjFeed.size > 0 || get(vjClipLauncher).isLive;
+    let screensCarryVj = false;
+    const vjFx = this.vjScreenEffects();
+    /** A screen layer now showing the VJ feed: the VJ FX and macros run on it. */
+    const carriesVj = (target: Layer) => {
+      screensCarryVj = true;
+      if (!vjFx.length) return;
+      target.effects = [...(target.effects ?? []), ...vjFx];
+      // Chain the effects after the feed (as a takeover copy does), so the
+      // ones that sample their neighbours (kaleidoscope, blur) work on the screen.
+      const effectSource = target.source?.effectSource as Record<string, unknown> | undefined;
+      if (effectSource) effectSource.vjmixLayerEffectChain = true;
+    };
     const redirectVjSource = (target: Layer) => {
       // Mapping screens retain their own calibration shader/content until
       // VJ playback owns the output. A saved row assignment is not a feed.
@@ -2398,6 +2434,7 @@ export class NativeRendererSync {
           effectSource: { effectType: 'vj-mix', vjmixSharedFeed: true,
             vjmixRows: [{ frameId: vjGroupSourceId('plugin:__vj-mix__:vj-mix', group.id), opacity: group.opacity, blendMode: 'normal' }] },
         } as NonNullable<Layer['source']>;
+        carriesVj(target);
         return;
       }
       const selection = target.vjLayerIndex;
@@ -2419,6 +2456,7 @@ export class NativeRendererSync {
           effectSource: { effectType: 'vj-mix', vjmixSharedFeed: true,
             vjmixRows: [{ layerId: feed.id, opacity: 1, blendMode: 'normal' }] },
         } as NonNullable<Layer['source']>;
+        carriesVj(target);
       } else {
         target.visible = false; // An explicit missing row must not show stale media.
       }
@@ -2523,6 +2561,7 @@ export class NativeRendererSync {
       (child as { corners: Layer['corners'] }).corners = childCornersInGroup(layer, group);
       out.push(child);
     }
+    this.vjFxOnScreens = screensCarryVj;
     return out.map(expandCustomScreenRenderBounds);
   }
 
@@ -3869,13 +3908,17 @@ export class NativeRendererSync {
     // The Timeline's Effects row: its blocks' effects run after the project's.
     const timelineEffects = timelineCompositionEffects();
     const mappingEffects = timelineEffects.length ? [...projectMappingEffects, ...timelineEffects] : projectMappingEffects;
+    // With the VJ picture shown through mapped screen layers, the VJ FX and
+    // the macros run on those layers instead (vjScreenEffects), so they stay
+    // inside the screens and leave the rest of the output alone.
+    const vjFxHere = !this.vjFxOnScreens;
     const outputEffects = vjState.isLive
-      ? [...(vjState.stageMode ? mappingEffects : []), ...withLiveCompositionValues(vjState.compositionEffects ?? [], 'vj')]
+      ? [...(vjState.stageMode || !vjFxHere ? mappingEffects : []), ...(vjFxHere ? withLiveCompositionValues(vjState.compositionEffects ?? [], 'vj') : [])]
       : mappingEffects;
     const candidates = [
       ...outputEffects
         .map((effect) => ({ effect, mix: Number(effect.opacity ?? 1) })),
-      ...(get(macros)?.macros ?? []).flatMap((macro) => {
+      ...(vjFxHere ? get(macros)?.macros ?? [] : []).flatMap((macro) => {
         const value = Number.isFinite(macro.value) ? Math.max(0, Math.min(1, macro.value)) : 0;
         if (value <= 0.001) return [];
         return (macro.effects ?? []).map((effect) => ({

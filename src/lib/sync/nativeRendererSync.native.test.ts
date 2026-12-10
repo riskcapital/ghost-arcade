@@ -748,6 +748,39 @@ describe('native renderer sync graph effect routing', () => {
     expect(plain?.effectPasses).toBeUndefined();
   });
 
+  it('moves the VJ FX and macros onto mapped VJ screens, off the whole output (issue #34)', async () => {
+    const { createLayer } = await import('../types');
+    const { vjClipLauncher } = await import('../stores/vjClipLauncher');
+    const { macros } = await import('../stores/macros');
+    const sync = new NativeRendererSyncCtor() as any;
+    const kaleido = { id: 'k', type: 'kaleidoscope', enabled: true, opacity: 1, params: {} } as any;
+    const hue = { id: 'h', type: 'hueShift', enabled: true, opacity: 0.8, params: {} } as any;
+    const launcherBefore = { ...(await import('svelte/store')).get(vjClipLauncher) };
+    vjClipLauncher.update((s: any) => ({ ...s, isLive: true, compositionEffects: [kaleido] }));
+    const macrosBefore = (await import('svelte/store')).get(macros);
+    try {
+      macros.set({ macros: [{ id: 'm1', name: 'Tint', color: '#ff00ff', value: 0.5, effects: [hue] }] } as any);
+      const mix = createLayer('__vj-mix__', 'Mix', 'media');
+      mix.source = { id: 'mix', type: 'effect', name: 'Mix', src: 'plugin://vj-mix', effectSource: { effectType: 'vj-mix', vjmixRows: [] } } as any;
+      const screen = createLayer('screen-1', 'Screen 1', 'screen');
+      screen.vjLayerIndex = -1;
+      const other = createLayer('wall', 'Wall', 'media');
+      const out = sync.resolveNativeGroupLayers([mix, screen, other]);
+      const s1 = out.find((l: any) => l.id === 'screen-1');
+      expect(s1.effects.map((e: any) => e.type)).toEqual(['kaleidoscope', 'hueShift']);
+      expect(s1.effects[1].opacity).toBeCloseTo(0.4, 6);
+      expect(s1.source.effectSource.vjmixLayerEffectChain).toBe(true);
+      expect(out.find((l: any) => l.id === 'wall').effects ?? []).toEqual([]);
+      expect(sync.vjFxOnScreens).toBe(true);
+      // No screen carrying VJ: the composite runs them again.
+      sync.resolveNativeGroupLayers([other]);
+      expect(sync.vjFxOnScreens).toBe(false);
+    } finally {
+      vjClipLauncher.set(launcherBefore as any);
+      macros.set(macrosBefore as any);
+    }
+  });
+
   it('recovers a failed GPU effect route when its effect changes or retry time elapses', async () => {
     const { createLayer } = await import('../types');
     const sync = new NativeRendererSyncCtor() as any;
