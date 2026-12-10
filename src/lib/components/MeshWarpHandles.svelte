@@ -18,6 +18,7 @@
     type SnapOutline,
     type SnapSession,
     type SnapView,
+    screenSnapRects,
   } from '../utils/mappingSnap';
   import { quadInverse, quadPoint } from '../utils/layerQuad';
   import { mappingMeshGroup, mappingPointSelection, meshGroupHas, selectMappingPoint, toggleMeshPointInGroup } from '../stores/mappingPointSelection';
@@ -187,6 +188,7 @@
     snapSession = beginSnapSession([dragStart], snapOutlines, {
       layers: magnet,
       canvasEdges: magnet,
+      screens: magnet ? screenSnapRects(get(settings).output?.slices) : [],
       grid: grid?.enabled && grid.snapToGrid ? { columns: grid.columns, rows: grid.rows } : null,
     }, snapView());
   }

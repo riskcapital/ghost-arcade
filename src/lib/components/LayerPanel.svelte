@@ -2751,8 +2751,10 @@
         {#if interactiveFeatureEnabled() && layer.source?.effectSource?.scene3d}
           <Scene3DProperties {layer} />
         {/if}
-        <!-- Content Fit Mode (for media/screen/shader layers) -->
-        {#if layer.type === 'media' || layer.type === 'screen' || layer.type === 'interactive'}
+        <!-- Content Fit Mode (for media/screen/shader layers). A GPU shader
+             layer counts as a picture the shape of the canvas: Fill crops it
+             to the layer's shape, Contain letterboxes it. -->
+        {#if layer.type === 'media' || layer.type === 'screen' || layer.type === 'interactive' || layer.type === 'gpu'}
           <div class="property-row">
             <label>Content fit</label>
             <select

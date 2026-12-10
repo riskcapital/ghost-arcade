@@ -19,6 +19,7 @@
     type SnapOutline,
     type SnapSession,
     type SnapView,
+    screenSnapRects,
   } from '../utils/mappingSnap';
   import { EDGE_CORNERS, dragEdge, dragPoint, rigidDragDelta, translateCorners, type PixelGrid, type WarpEdge } from '../utils/warpDrag';
   import { fineTuneNudgedPoint, warpDragStepPixels, type FineTuneArrow } from '../utils/warpNudge';
@@ -197,6 +198,7 @@
     return {
       layers: magnet,
       canvasEdges: magnet,
+      screens: magnet ? screenSnapRects(get(settings).output?.slices) : [],
       grid: grid?.enabled && grid.snapToGrid ? { columns: grid.columns, rows: grid.rows } : null,
     };
   }

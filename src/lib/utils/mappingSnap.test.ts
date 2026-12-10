@@ -13,6 +13,7 @@ import {
   snapPoint,
   snapPoints,
   snapRadiusNormalized,
+  screenSnapRects,
   type SnapConfig,
   type SnapView,
 } from './mappingSnap';
@@ -319,5 +320,28 @@ describe('drag travel', () => {
     expect(quantizeNormalized(0.1234, 1000, 1)).toBeCloseTo(0.123, 12);
     expect(quantizeNormalized(0.1234, 1000, 5)).toBeCloseTo(0.125, 12);
     expect(quantizeNormalized(0.1234, 1000, null)).toBe(0.1234);
+  });
+});
+
+describe('screen snapping', () => {
+  it('makes y-up rectangles for a split canvas, nothing for one full Screen', () => {
+    expect(screenSnapRects([{ cropX: 0, cropY: 0, cropW: 1, cropH: 1 }])).toEqual([]);
+    expect(screenSnapRects([{ cropX: 0, cropY: 0, cropW: 0.5, cropH: 1 }, { cropX: 0.5, cropY: 0, cropW: 0.5, cropH: 1 }]))
+      .toEqual([{ x: 0, y: 0, width: 0.5, height: 1 }, { x: 0.5, y: 0, width: 0.5, height: 1 }]);
+    // y down in the crop, y up for layers: a top-half Screen sits at y 0.5..1.
+    expect(screenSnapRects([{ cropX: 0, cropY: 0, cropW: 1, cropH: 0.5 }])).toEqual([{ x: 0, y: 0.5, width: 1, height: 0.5 }]);
+  });
+
+  it('pulls a dragged corner onto the seam between two Screens and their corners', () => {
+    const screens = screenSnapRects([{ cropX: 0, cropY: 0, cropW: 0.5, cropH: 1 }, { cropX: 0.5, cropY: 0, cropW: 0.5, cropH: 1 }]);
+    const config: SnapConfig = { layers: false, canvasEdges: false, grid: null, screens };
+    const v = view(2000, 1000);
+    const near = { x: 0.502, y: 0.4 };
+    const session = beginSnapSession([{ x: 0.2, y: 0.4 }], [], config, v);
+    expect(snapPoint(session, near, 100).point.x).toBeCloseTo(0.5, 6);
+    const off = beginSnapSession([{ x: 0.2, y: 0.4 }], [], { ...config, screens: [] }, v);
+    expect(snapPoint(off, near, 100).point).toEqual(near);
+    const corner = beginSnapSession([{ x: 0.2, y: 0.2 }], [], config, v);
+    expect(snapPoint(corner, { x: 0.501, y: 0.998 }, 100).point).toEqual({ x: 0.5, y: 1 });
   });
 });

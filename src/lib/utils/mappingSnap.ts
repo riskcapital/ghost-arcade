@@ -50,6 +50,28 @@ export interface SnapConfig {
   canvasEdges: boolean;
   /** Grid lines, when grid snap is on. */
   grid: { columns: number; rows: number } | null;
+  /** Each Screen's part of the canvas (y up): its edges, corners and centre
+   *  lines, so a layer can be fitted to one projector exactly. */
+  screens?: SnapRect[];
+}
+
+/** A canvas rectangle, normalized, y up. */
+export interface SnapRect { x: number; y: number; width: number; height: number }
+
+/**
+ * The Screens' canvas regions as snap rectangles (y up), when the canvas is
+ * split between more than one Screen; a single full-canvas Screen adds
+ * nothing the canvas edges do not.
+ */
+export function screenSnapRects(slices: readonly { cropX?: number; cropY?: number; cropW?: number; cropH?: number }[] | null | undefined): SnapRect[] {
+  const rects: SnapRect[] = [];
+  for (const s of slices ?? []) {
+    const x = Number(s.cropX ?? 0), yDown = Number(s.cropY ?? 0), width = Number(s.cropW ?? 1), height = Number(s.cropH ?? 1);
+    if (![x, yDown, width, height].every(Number.isFinite) || width <= 1e-4 || height <= 1e-4) continue;
+    rects.push({ x, y: 1 - (yDown + height), width, height });
+  }
+  const full = (r: SnapRect) => r.x <= 1e-4 && r.y <= 1e-4 && r.width >= 1 - 1e-4 && r.height >= 1 - 1e-4;
+  return rects.length > 1 || (rects.length === 1 && !full(rects[0])) ? rects : [];
 }
 
 /** A layer as a snap target: its outline as drawn. */
@@ -252,6 +274,12 @@ function buildTargets(outlines: SnapOutline[], config: SnapConfig): Target[] {
       }
     }
   }
+  (config.screens ?? []).forEach((r, i) => {
+    const xs = [r.x, r.x + r.width], ys = [r.y, r.y + r.height];
+    for (const x of xs) for (const y of ys) targets.push({ key: `sc:${i}:${x}:${y}`, kind: 'corner', p: { x, y } });
+    for (const value of [...xs, r.x + r.width / 2]) targets.push({ key: `sx:${value}`, kind: 'line', axis: 'x', value });
+    for (const value of [...ys, r.y + r.height / 2]) targets.push({ key: `sy:${value}`, kind: 'line', axis: 'y', value });
+  });
   if (config.canvasEdges) {
     for (const value of [0, 1]) {
       targets.push({ key: `x:${value}`, kind: 'line', axis: 'x', value });
