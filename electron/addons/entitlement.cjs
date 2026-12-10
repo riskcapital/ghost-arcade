@@ -190,6 +190,7 @@ function createAddonEntitlements({
   fs = nodeFs,
   keys = null,
   log = console,
+  devLicensed = false,
 } = {}) {
   const dir = nodePath.join(userDataDir, 'licence');
   const file = (name) => nodePath.join(dir, name);
@@ -308,7 +309,9 @@ function createAddonEntitlements({
     let offlineDaysLeft = null;
     let needsExtension = false;
     for (const id of ADDON_PRODUCTS) {
-      if (STOCK_ADDONS.has(id)) { products[id] = { state: { kind: 'licensed' }, usable: true }; continue; }
+      // Stock add-ons, and every add-on in a development run (main.js sets
+      // devLicensed only when the app is not packaged), count as licensed.
+      if (STOCK_ADDONS.has(id) || devLicensed) { products[id] = { state: { kind: 'licensed' }, usable: true }; continue; }
       const state = addonState({ payload, productId: id, now: at, emergencyUntil, trialEndsAt: meta.trials[id] ?? null });
       if (stateIsUsable(state)) usedThisRun.add(id);
       if (state.kind === 'offline-grace') offlineDaysLeft = Math.min(offlineDaysLeft ?? Infinity, state.daysLeft);

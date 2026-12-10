@@ -342,3 +342,13 @@ describe('licence server address', () => {
     expect(ent.resolveApiBase({ isPackaged: false, env: {} })).toBe('https://ghostarcade.live');
   });
 });
+
+describe('development runs', () => {
+  it('report every add-on licensed only when devLicensed is set', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ga-ent-dev-'));
+    const dev = ent.createAddonEntitlements({ userDataDir: dir, isPackaged: false, devLicensed: true, keys: KEYS, log: { warn: () => {} } });
+    expect(dev.status().products['addon.audio-lab']).toEqual({ state: { kind: 'licensed' }, usable: true });
+    const real = ent.createAddonEntitlements({ userDataDir: dir, isPackaged: false, keys: KEYS, log: { warn: () => {} } });
+    expect(real.status().products['addon.audio-lab'].state.kind).not.toBe('licensed');
+  });
+});

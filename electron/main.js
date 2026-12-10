@@ -137,7 +137,13 @@ const sketchPageOwners = new Set();
 // launch status synchronously so an add-on's layers draw from the first
 // frame; later looks happen when a project opens.
 const { createAddonEntitlements } = require('./addons/entitlement.cjs');
-const addonEntitlements = createAddonEntitlements({ userDataDir: app.getPath('userData'), isPackaged: app.isPackaged });
+// Development runs (not packaged) have every paid add-on licensed, so Audio
+// Lab works in every dev boot; GA_DEV_ADDONS=real tests the real licence flow.
+const addonEntitlements = createAddonEntitlements({
+  userDataDir: app.getPath('userData'),
+  isPackaged: app.isPackaged,
+  devLicensed: !app.isPackaged && process.env.GA_DEV_ADDONS !== 'real',
+});
 // App-code updates (electron/updates/code-update.cjs): a signed renderer
 // from a release whose shell matches this app, installed into
 // userData/updates/ and loaded instead of the built-in dist/. Decided once,
