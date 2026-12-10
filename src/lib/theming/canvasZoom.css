@@ -1,0 +1,45 @@
+/* Canvas zoom magnifies the picture, not the tools: handles, labels and
+   edit buttons counter-scale around their own centre (they are centred on
+   their points), and overlay lines keep their on-screen width. */
+.viewport-content .handle,
+.viewport-content .snap-indicator,
+.viewport-content .warp-mode-btn,
+.viewport-content .center-handle,
+.viewport-content .pen-toolbar,
+.viewport-content .ft-btn,
+.viewport-content .ft-label,
+.viewport-content .tangent-handle,
+.viewport-content .pill,
+.viewport-content .layer-name,
+.viewport-content .pen-hint,
+.viewport-content .draw-instructions,
+.viewport-content .chase-badge,
+.viewport-content .chase-banner,
+.viewport-content .live-bar,
+.viewport-content .pick-bar,
+.viewport-content .pick-hint,
+.viewport-content .footprint-label,
+.viewport-content .front-label,
+.viewport-content .tool-icon,
+.viewport-content .axis-tip,
+.viewport-content .rotation-hint {
+  scale: var(--inv-zoom, 1);
+}
+.viewport-content svg text {
+  scale: var(--inv-zoom, 1);
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.viewport-content svg .center-handle,
+.viewport-content svg .warp-mode-btn {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.viewport-content svg circle {
+  scale: var(--inv-zoom, 1);
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.viewport-content svg :is(path, line, polyline, polygon, rect, ellipse) {
+  vector-effect: non-scaling-stroke;
+}

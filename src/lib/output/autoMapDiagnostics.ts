@@ -1,3 +1,4 @@
+import { showToast } from '../stores/errorToast';
 import { writable } from 'svelte/store';
 import { invoke } from '../bridge';
 
@@ -41,4 +42,12 @@ export async function receiveDiagnosticsChunk(msg: { requestId: string; index: n
   const run = { stamp, bundle, overlay: images['overlay.jpg'], photo: images['photo.jpg'] };
   lastAutoMapRun.set(run);
   return run;
+}
+
+/** Say a phone's auto-map run arrived: it only applies once the phone sends its surfaces. */
+export function announceReceivedRun(run: ReceivedRun | null): void {
+  if (!run) return;
+  const faces = Array.isArray(run.bundle?.faces) ? run.bundle.faces.filter((f: { minor?: boolean } | null) => !f?.minor).length : 0;
+  if (faces) showToast(`Auto map scan received from the phone: ${faces} surfaces found. Tap Send to desktop on the phone to use them.`, 'info');
+  else showToast('Auto map scan received from the phone. Tap Send to desktop on the phone to use them.', 'info');
 }

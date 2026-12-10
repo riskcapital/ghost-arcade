@@ -4904,13 +4904,7 @@
       }
       case 'studio_automap_diagnostics':
         // One auto-map run from the phone, in chunks: saved to userData/diagnostics/automap and logged.
-        void import('./lib/output/autoMapDiagnostics').then(m => m.receiveDiagnosticsChunk(msg as any)).then(run => {
-          // Say the scan arrived: it only applies once the phone sends its surfaces.
-          if (!run) return;
-          const faces = Array.isArray(run.bundle?.faces) ? run.bundle.faces.filter((f: any) => !f?.minor).length : 0;
-          if (faces) showToast(`Auto map scan received from the phone: ${faces} surfaces found. Tap Send to desktop on the phone to use them.`, 'info');
-          else showToast('Auto map scan received from the phone. Tap Send to desktop on the phone to use them.', 'info');
-        }).catch(e => console.warn('[AutoMap] diagnostics not saved:', e));
+        void import('./lib/output/autoMapDiagnostics').then(m => m.receiveDiagnosticsChunk(msg as any).then(m.announceReceivedRun)).catch(e => console.warn('[AutoMap] diagnostics not saved:', e));
         break;
       case 'studio_calibration_offer':
         acceptPhoneCalibration(msg.requestId,offeredCalibration(msg));
@@ -12830,49 +12824,4 @@
   }
 
 
-  /* Canvas zoom magnifies the picture, not the tools: handles, labels and
-     edit buttons counter-scale around their own centre (they are centred on
-     their points), and overlay lines keep their on-screen width. */
-  :global(.viewport-content .handle),
-  :global(.viewport-content .snap-indicator),
-  :global(.viewport-content .warp-mode-btn),
-  :global(.viewport-content .center-handle),
-  :global(.viewport-content .pen-toolbar),
-  :global(.viewport-content .ft-btn),
-  :global(.viewport-content .ft-label),
-  :global(.viewport-content .tangent-handle),
-  :global(.viewport-content .pill),
-  :global(.viewport-content .layer-name),
-  :global(.viewport-content .pen-hint),
-  :global(.viewport-content .draw-instructions),
-  :global(.viewport-content .chase-badge),
-  :global(.viewport-content .chase-banner),
-  :global(.viewport-content .live-bar),
-  :global(.viewport-content .pick-bar),
-  :global(.viewport-content .pick-hint),
-  :global(.viewport-content .footprint-label),
-  :global(.viewport-content .front-label),
-  :global(.viewport-content .tool-icon),
-  :global(.viewport-content .axis-tip),
-  :global(.viewport-content .rotation-hint) {
-    scale: var(--inv-zoom, 1);
-  }
-  :global(.viewport-content svg text) {
-    scale: var(--inv-zoom, 1);
-    transform-box: fill-box;
-    transform-origin: center;
-  }
-  :global(.viewport-content svg .center-handle),
-  :global(.viewport-content svg .warp-mode-btn) {
-    transform-box: fill-box;
-    transform-origin: center;
-  }
-  :global(.viewport-content svg circle) {
-    scale: var(--inv-zoom, 1);
-    transform-box: fill-box;
-    transform-origin: center;
-  }
-  :global(.viewport-content svg :is(path, line, polyline, polygon, rect, ellipse)) {
-    vector-effect: non-scaling-stroke;
-  }
 </style>

@@ -17,6 +17,7 @@ import './lib/mobile/studio/blueScale.css';
 import './lib/theming/studio-skin.css';
 // The design system's tokens and shared primitives. See src/lib/theming/system.css.
 import './lib/theming/system.css';
+import './lib/theming/canvasZoom.css';
 import { installRangeProgressSync } from './lib/theming/rangeProgress';
 import { BRAND } from './lib/brand';
 
