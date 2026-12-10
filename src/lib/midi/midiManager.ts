@@ -1,3 +1,4 @@
+import { ClockOutScheduler } from './clockOutScheduler';
 import { getRawElectronApi } from '$lib/bridge';
 import { emitProgramChange } from './programChange';
 // MIDI Manager - device detection and hot-plug over Web MIDI or the native
@@ -163,7 +164,6 @@ export class MidiManager {
   // MIDI event's own timestamp; ClockTempoTracker turns them into a steady
   // tempo. Tick history resets on 0xFA Start so the first beat after Start is clean.
   private _clockTempo = new ClockTempoTracker();
-  private static _CLOCK_PPQN = CLOCK_PPQN;
   // Stale-detection: if no tick arrives for >500ms we mark clock-in as
   // stopped so the BPM readout doesn't keep reporting the last known value.
   private _clockStaleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -186,8 +186,7 @@ export class MidiManager {
   // a setTimeout. WebMIDI doesn't support scheduled-send timestamps in
   // Electron 33's Chromium build (output.send accepts a timestamp arg but
   // Chromium ignores it in practice), so we drive ticks from JS.
-  private _clockOutTimer: number | null = null;
-  private _clockOutLastSendMs = 0;
+  private clockOut: ClockOutScheduler | null = null;
 
   async init(): Promise<boolean> {
     if (!midiAccessPossible()) {
@@ -750,58 +749,31 @@ export class MidiManager {
   }
 
   /** Begin emitting MIDI Start (0xFA) + ticks (0xF8) at 24 PPQN at the
-   *  current master BPM. Tempo source priority is delegated to the BPM
-   *  resolver below — when audio detects a tempo it follows that, when
-   *  the user taps a tempo it follows the manual override, etc. */
+   *  current master BPM (resolveMasterBPM), on a drift-free grid with
+   *  timestamped sends (clockOutScheduler.ts). */
   startClockOut() {
     if (!this.activeOutput) {
       console.warn('[MIDI] Clock OUT requested but no output device selected');
       return;
     }
     this.stopClockOut(); // idempotent — start clean
-    try {
-      this.activeOutput.send([0xFA]); // Start
-    } catch (err) {
-      console.warn('[MIDI] Clock OUT Start send failed:', err);
-    }
-    this._clockOutLastSendMs = performance.now();
-    this.scheduleNextOutTick();
+    if (!get(midiStore).clockOutEnabled) return;
+    const output = this.activeOutput;
+    this.clockOut = new ClockOutScheduler(
+      { send: (data, timestamp) => output.send(data, timestamp) },
+      () => this.resolveMasterBPM(),
+    );
+    this.clockOut.start();
   }
 
   /** Stop ticking and send a 0xFC Stop. Safe to call even if not running. */
   stopClockOut() {
-    if (this._clockOutTimer !== null) {
-      clearTimeout(this._clockOutTimer);
-      this._clockOutTimer = null;
-    }
-    if (this.activeOutput) {
+    if (this.clockOut) {
+      this.clockOut.stop();
+      this.clockOut = null;
+    } else if (this.activeOutput) {
       try { this.activeOutput.send([0xFC]); } catch { /* device gone, ignore */ }
     }
-  }
-
-  /** Recursively schedule the NEXT clock-out tick. Reads the current
-   *  master BPM each iteration so tempo changes propagate within one tick.
-   *  Source priority: midiStore.clockInBPM (mirrors incoming clock if
-   *  user wants throughput) > audioStore.manualBPM > audioStore.bpm > 120. */
-  private scheduleNextOutTick() {
-    if (!this.activeOutput) return;
-    const state = get(midiStore);
-    if (!state.clockOutEnabled) return;
-
-    // Resolve current BPM. We call this every tick so tempo changes
-    // propagate within ~one PPQN interval.
-    const bpm = this.resolveMasterBPM();
-    const tickIntervalMs = 60000 / (MidiManager._CLOCK_PPQN * bpm);
-
-    this._clockOutTimer = window.setTimeout(() => {
-      try {
-        this.activeOutput!.send([0xF8]); // Tick
-        this._clockOutLastSendMs = performance.now();
-      } catch (err) {
-        console.warn('[MIDI] Clock OUT tick send failed:', err);
-      }
-      this.scheduleNextOutTick();
-    }, tickIntervalMs);
   }
 
   /** Master BPM resolver — used by clock-out scheduling. Reads in
