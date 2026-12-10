@@ -1370,50 +1370,73 @@ fn native_shape_surface_uv(local_uv: vec2<f32>, layer_index: u32) -> vec2<f32> {
 // pixel inside the CURRENT (dragged) polygon back to the BASE outline the
 // content was authored against, so the texture stretches smoothly with the
 // dragged vertices.
+fn native_custom_mvc_vertex(layer_index: u32, i: i32) -> vec2<f32> {
+  let packed = pool_shape(layer_index, POOL_SHAPE_PTS + min(u32(i / 2), 31u));
+  return select(packed.zw, packed.xy, (i % 2) == 0);
+}
+
+fn native_custom_mvc_base(layer_index: u32, i: i32) -> vec2<f32> {
+  let packed = pool_shape(layer_index, POOL_SHAPE_PTS + min(u32(16 + i / 2), 31u));
+  return select(packed.zw, packed.xy, (i % 2) == 0);
+}
+
+// tan(angle/2) at `p` between the edges to vertices a and b, signed by winding.
+fn native_mvc_half_tan(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
+  let e_a = a - p;
+  let e_b = b - p;
+  let cross_z = e_a.x * e_b.y - e_a.y * e_b.x;
+  let denom = select(cross_z, sign(cross_z) * 0.000001, abs(cross_z) < 0.000001);
+  return (length(e_a) * length(e_b) - dot(e_a, e_b)) / denom;
+}
+
+// One pass with the previous edge's value carried along (no per-pixel
+// arrays: they spilled out of registers and made every pixel of a custom
+// shape layer slow); vertex 0, which needs the last edge, is added at the end.
 fn native_custom_mvc_uv(p: vec2<f32>, layer_index: u32) -> vec2<f32> {
   let count = min(32, i32(floor(pool_shape(layer_index, 2u).x + 0.5)));
   if (count < 3) {
     return p;
   }
-  var tans: array<f32, 32>;
-  var dists: array<f32, 32>;
-  for (var i: i32 = 0; i < 32; i = i + 1) {
-    if (i >= count) { break; }
-    let packed_a = pool_shape(layer_index, POOL_SHAPE_PTS + min(u32(i / 2), 31u));
-    let v_i = select(packed_a.zw, packed_a.xy, (i % 2) == 0);
-    let next = (i + 1) % count;
-    let packed_b = pool_shape(layer_index, POOL_SHAPE_PTS + min(u32(next / 2), 31u));
-    let v_n = select(packed_b.zw, packed_b.xy, (next % 2) == 0);
-    let e_i = v_i - p;
-    let e_n = v_n - p;
-    let d_i = length(e_i);
-    dists[i] = d_i;
-    if (d_i < 0.0005) {
-      // On a vertex: return its base position directly.
-      let base = pool_shape(layer_index, POOL_SHAPE_PTS + min(u32(16 + i / 2), 31u));
-      return select(base.zw, base.xy, (i % 2) == 0);
-    }
-    let cross_z = e_i.x * e_n.y - e_i.y * e_n.x;
-    let dot_v = dot(e_i, e_n);
-    // tan(angle/2) = (|a||b| - a.b) / cross — signed by winding
-    let denom = select(cross_z, sign(cross_z) * 0.000001, abs(cross_z) < 0.000001);
-    tans[i] = (d_i * length(e_n) - dot_v) / denom;
-  }
+  let v0 = native_custom_mvc_vertex(layer_index, 0);
+  let d0 = length(v0 - p);
+  if (d0 < 0.0005) { return native_custom_mvc_base(layer_index, 0); }
   var uv = vec2<f32>(0.0);
   var wsum = 0.0;
+  var v_i = v0;
+  var tan_prev = 0.0;
+  var tan_first = 0.0;
   for (var i: i32 = 0; i < 32; i = i + 1) {
     if (i >= count) { break; }
-    let prev = (i + count - 1) % count;
-    let w_i = (tans[prev] + tans[i]) / max(dists[i], 0.0005);
-    let base = pool_shape(layer_index, POOL_SHAPE_PTS + min(u32(16 + i / 2), 31u));
-    let b_i = select(base.zw, base.xy, (i % 2) == 0);
-    uv = uv + b_i * w_i;
-    wsum = wsum + w_i;
+    let next = (i + 1) % count;
+    let v_n = native_custom_mvc_vertex(layer_index, next);
+    if (next != 0 && length(v_n - p) < 0.0005) { return native_custom_mvc_base(layer_index, next); }
+    let tan_i = native_mvc_half_tan(p, v_i, v_n);
+    if (i == 0) {
+      tan_first = tan_i;
+    } else {
+      let w_i = (tan_prev + tan_i) / max(length(v_i - p), 0.0005);
+      uv = uv + native_custom_mvc_base(layer_index, i) * w_i;
+      wsum = wsum + w_i;
+    }
+    tan_prev = tan_i;
+    v_i = v_n;
   }
+  // Vertex 0: its edges are the last one (tan_prev) and the first.
+  let w0 = (tan_prev + tan_first) / max(d0, 0.0005);
+  uv = uv + native_custom_mvc_base(layer_index, 0) * w0;
+  wsum = wsum + w0;
   if (abs(wsum) < 0.000001) {
     return p;
   }
   return uv / wsum;
+}
+
+/// How far `p` lies outside a custom shape's bounding box (0 inside it), in
+/// the shape's own UV.
+fn native_custom_box_outside(p: vec2<f32>, layer_index: u32) -> f32 {
+  let bb = pool_shape(layer_index, 1u);
+  let d = max(max(bb.xy - p, p - (bb.xy + bb.zw)), vec2<f32>(0.0));
+  return length(d);
 }
 
 // Iterative inverse bilinear: find uv such that bilerp(quad, uv) = p.
@@ -1464,7 +1487,7 @@ fn layer_sample_uv(raw_uv: vec2<f32>, layer_index: u32) -> vec3<f32> {
   let content_follow = pool_shape(layer_index, 2u).z >= 0.5;
   if (warp_kind == 1 && content_follow) {
     sampled_uv = clamp(native_shape_surface_uv(raw_uv, layer_index), vec2<f32>(0.0), vec2<f32>(1.0));
-  } else if (warp_kind == 3) {
+  } else if (warp_kind == 3 && native_custom_box_outside(raw_uv, layer_index) < 0.02) {
     sampled_uv = clamp(native_custom_mvc_uv(raw_uv, layer_index), vec2<f32>(0.0), vec2<f32>(1.0));
   } else if (warp_kind == 2 && content_follow) {
     let pts0 = pool_shape(layer_index, POOL_SHAPE_PTS + min(u32(0), 31u));
@@ -2582,6 +2605,14 @@ fn native_custom_shape_distance(local_uv: vec2<f32>, layer_index: u32) -> f32 {
   let count = min(32, i32(floor(pool_shape(layer_index, 2u).x + 0.5)));
   if (count < 3) {
     return -1.0;
+  }
+  // Past the bounding box by more than the feather and the edge glow reach
+  // (native_layer_shape), the pixel is outside: the box distance is a lower
+  // bound of the true one and gives the same coverage, without the edge loop.
+  let feather = max(pool_shape(layer_index, 0u).y, 0.0);
+  let outside = native_custom_box_outside(local_uv, layer_index);
+  if (outside > feather + 0.0065 + feather * 0.42 + 0.01) {
+    return outside;
   }
   var crossings = 0;
   var min_edge = 1000.0;
