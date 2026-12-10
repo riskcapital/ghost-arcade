@@ -337,6 +337,8 @@ export interface LineElement {
   opacity: number;
   // Whole-line motion (wave/breathe/shimmer/spin/orbit/audio pulse)
   motionFx?: LineMotionFx;
+  /** The Look section: edge feather, glow, taper and colour along the line, for every style. */
+  look?: LineLook;
   /** Group name, for sequencing lines together (empty = none). */
   group?: string;
   /**
@@ -349,7 +351,7 @@ export interface LineElement {
   effects?: LineEffect[];
 }
 
-export type LineEffectType = 'flicker' | 'jitter' | 'audioWidth' | 'hueCycle' | 'strobe';
+export type LineEffectType = 'flicker' | 'jitter' | 'audioWidth' | 'hueCycle' | 'strobe' | 'ripple' | 'sparkle' | 'heartbeat';
 export interface LineEffect {
   type: LineEffectType;
   amount: number;   // 0-1
@@ -361,6 +363,9 @@ export const LINE_EFFECTS: { type: LineEffectType; label: string; title: string;
   { type: 'audioWidth', label: 'Width by audio', title: 'Thickens with the bass', speedLabel: 'Response' },
   { type: 'hueCycle', label: 'Hue cycle', title: 'Colour turns round the wheel, along the line and over time', speedLabel: 'Speed' },
   { type: 'strobe', label: 'Strobe', title: 'Blinks on and off', speedLabel: 'Rate' },
+  { type: 'ripple', label: 'Ripple', title: 'Bands of light run along the line', speedLabel: 'Speed' },
+  { type: 'sparkle', label: 'Sparkle', title: 'Points along the line twinkle white', speedLabel: 'Rate' },
+  { type: 'heartbeat', label: 'Heartbeat', title: 'A double beat of light, like a pulse', speedLabel: 'Rate' },
 ];
 
 // ============================================================================
@@ -587,3 +592,132 @@ export function createDefaultLinesContent(): LinesContent {
     ...LINES_REVEAL_DEFAULTS,
   };
 }
+
+// ============================================================================
+// LOOK (every style) AND EACH STYLE'S OWN CONTROLS
+// ============================================================================
+
+/** The Look section, on every line whatever its style. */
+export interface LineLook {
+  /** Edge feather 0-1: the edge fades over this share of the width. */
+  feather?: number;
+  /** Glow gain 0-3 on what lies outside the core (1 = the style's own). */
+  glow?: number;
+  /** Taper 0-1: the line thins toward its start / end over this share of its length. */
+  taperStart?: number;
+  taperEnd?: number;
+  /** Colour along the line: blends toward endColor by the far end, 0-1. */
+  gradient?: number;
+  endColor?: Rgba;
+}
+
+export const LINE_LOOK_DEFAULTS: Required<Omit<LineLook, 'endColor'>> & { endColor: Rgba } = {
+  feather: 0, glow: 1, taperStart: 0, taperEnd: 0, gradient: 0, endColor: [1, 0.2, 0.8, 1],
+};
+
+export interface LineStyleControl {
+  key: string;
+  label: string;
+  /** The style's shader slot (p0-p7) this control fills. */
+  slot: number;
+  default: number;
+  min: number;
+  max: number;
+  step: number;
+  /** A choice instead of a slider: the value is the option's index. */
+  options?: string[];
+}
+
+/**
+ * Each style's own controls beyond thickness and colour. Defaults reproduce
+ * the style as it was, so existing lines look the same until changed.
+ */
+export const LINE_STYLE_CONTROLS: Partial<Record<LineStrokeType, LineStyleControl[]>> = {
+  dashed: [
+    { key: 'dashSoftness', label: 'Soft ends', slot: 4, default: 0, min: 0, max: 1, step: 0.05 },
+    { key: 'dashRandom', label: 'Random lengths', slot: 5, default: 0, min: 0, max: 1, step: 0.05 },
+  ],
+  dotted: [
+    { key: 'dotVariation', label: 'Size variation', slot: 4, default: 0, min: 0, max: 1, step: 0.05 },
+    { key: 'dotTwinkle', label: 'Twinkle', slot: 5, default: 0, min: 0, max: 1, step: 0.05 },
+  ],
+  glow: [
+    { key: 'coreWhite', label: 'White core', slot: 3, default: 0, min: 0, max: 1, step: 0.05 },
+    { key: 'haloTail', label: 'Long halo', slot: 4, default: 0, min: 0, max: 1, step: 0.05 },
+  ],
+  neon: [
+    { key: 'coreWhite', label: 'White core', slot: 3, default: 0.5, min: 0, max: 1, step: 0.05 },
+    { key: 'haloStrength', label: 'Halo', slot: 4, default: 0.8, min: 0, max: 2, step: 0.05 },
+    { key: 'beatFlash', label: 'Beat flash', slot: 5, default: 0.2, min: 0, max: 1, step: 0.05 },
+  ],
+  electric: [
+    { key: 'jitterScale', label: 'Jitter scale', slot: 3, default: 1, min: 0.2, max: 4, step: 0.05 },
+    { key: 'coreWhite', label: 'White core', slot: 4, default: 0.4, min: 0, max: 1, step: 0.05 },
+    { key: 'arcThickness', label: 'Arc thickness', slot: 5, default: 0.4, min: 0.1, max: 1.5, step: 0.05 },
+  ],
+  fire: [
+    { key: 'turbulence', label: 'Turbulence', slot: 2, default: 1, min: 0.2, max: 4, step: 0.05 },
+    { key: 'flameHeight', label: 'Flame height', slot: 3, default: 1, min: 0.2, max: 3, step: 0.05 },
+    { key: 'tipHeat', label: 'Hot tips', slot: 4, default: 1, min: 0, max: 1, step: 0.05 },
+  ],
+  snake: [
+    { key: 'headSize', label: 'Head size', slot: 6, default: 0.02, min: 0.005, max: 0.2, step: 0.005 },
+    { key: 'headWhite', label: 'Head brightness', slot: 7, default: 0.7, min: 0, max: 1, step: 0.05 },
+  ],
+  pulse: [
+    { key: 'baseLevel', label: 'Base glow', slot: 4, default: 0.2, min: 0, max: 1, step: 0.05 },
+    { key: 'pulseWhite', label: 'White peaks', slot: 5, default: 0, min: 0, max: 1, step: 0.05 },
+  ],
+  scanner: [
+    { key: 'baseLevel', label: 'Base glow', slot: 3, default: 0.12, min: 0, max: 1, step: 0.02 },
+    { key: 'beamWhite', label: 'White beam', slot: 4, default: 0.4, min: 0, max: 1, step: 0.05 },
+    { key: 'sweep', label: 'Sweep', slot: 5, default: 0, min: 0, max: 1, step: 1, options: ['Back and forth', 'One way'] },
+  ],
+  rainbow: [
+    { key: 'bands', label: 'Bands', slot: 4, default: 0, min: 0, max: 24, step: 1 },
+  ],
+  laser: [
+    { key: 'coreWidth', label: 'Core width', slot: 3, default: 0.5, min: 0.1, max: 1, step: 0.05 },
+    { key: 'coreWhite', label: 'White core', slot: 4, default: 0.75, min: 0, max: 1, step: 0.05 },
+  ],
+  pipe: [
+    { key: 'highlightPos', label: 'Highlight position', slot: 7, default: 0.35, min: 0, max: 0.9, step: 0.05 },
+  ],
+  neonTube: [
+    { key: 'railWhite', label: 'Glass brightness', slot: 4, default: 0.55, min: 0, max: 1, step: 0.05 },
+    { key: 'haloStrength', label: 'Halo', slot: 5, default: 0.85, min: 0, max: 2, step: 0.05 },
+  ],
+  fiber: [
+    { key: 'coreWidth', label: 'Filament width', slot: 3, default: 0.22, min: 0.05, max: 0.8, step: 0.01 },
+    { key: 'coreWhite', label: 'Filament heat', slot: 4, default: 0.9, min: 0, max: 1, step: 0.05 },
+  ],
+  comet: [
+    { key: 'headSize', label: 'Head size', slot: 3, default: 1, min: 0.3, max: 4, step: 0.05 },
+    { key: 'sparkSpread', label: 'Spark spread', slot: 4, default: 1, min: 0.2, max: 3, step: 0.05 },
+    { key: 'headWhite', label: 'Head heat', slot: 5, default: 0.9, min: 0, max: 1, step: 0.05 },
+  ],
+  ribbon: [
+    { key: 'sheen', label: 'Sheen', slot: 3, default: 0.7, min: 0, max: 1.5, step: 0.05 },
+    { key: 'backShade', label: 'Back side', slot: 4, default: 0.55, min: 0, max: 1, step: 0.05 },
+  ],
+  blueprint: [
+    { key: 'majorEvery', label: 'Long tick every', slot: 3, default: 5, min: 2, max: 20, step: 1 },
+    { key: 'crosshairs', label: 'Corner marks', slot: 4, default: 1, min: 0, max: 3, step: 0.1 },
+  ],
+  dataStream: [
+    { key: 'glyphs', label: 'Glyphs', slot: 3, default: 0, min: 0, max: 5, step: 1, options: ['Bits', 'Binary', 'Digits', 'Hex', 'Characters', 'Bars'] },
+    { key: 'glyphHeight', label: 'Glyph height', slot: 6, default: 1, min: 0.4, max: 3, step: 0.05 },
+    { key: 'scramble', label: 'Scramble', slot: 5, default: 0, min: 0, max: 4, step: 0.05 },
+    { key: 'headers', label: 'Headers', slot: 4, default: 0.03, min: 0, max: 0.5, step: 0.01 },
+    { key: 'track', label: 'Track', slot: 7, default: 0.12, min: 0, max: 1, step: 0.02 },
+  ],
+  chromatic: [
+    { key: 'colourMix', label: 'Line colour', slot: 3, default: 0.35, min: 0, max: 1, step: 0.05 },
+    { key: 'glitch', label: 'Glitch', slot: 4, default: 0, min: 0, max: 1, step: 0.05 },
+  ],
+  chrome: [
+    { key: 'horizon', label: 'Horizon', slot: 3, default: 0.04, min: -0.6, max: 0.6, step: 0.02 },
+    { key: 'highlight', label: 'Highlight', slot: 4, default: 0.9, min: 0, max: 2, step: 0.05 },
+    { key: 'edgeDark', label: 'Edge brightness', slot: 5, default: 0.25, min: 0, max: 1, step: 0.05 },
+  ],
+};

@@ -6,7 +6,7 @@
 // evaluated per-pixel on the GPU against the core clock, so line animations
 // stay silky even when the UI thread is busy.
 import { LINES_ORDER_LIST, beatsPerDivision, lineOrderRanks, lineStepStates, normalizeLinesSequence, sequenceBeat } from '../lines/sequence';
-import { LINES_BORDER_MODE_LIST } from '../lines/types';
+import { LINES_BORDER_MODE_LIST, LINE_LOOK_DEFAULTS, LINE_STYLE_CONTROLS } from '../lines/types';
 import type { LinesBorderMode, LinesContent, LineElement, LineStroke, LineMotionFxMode } from '../lines/types';
 import type { Point2D } from '../types';
 import { lineRenderEdges, lineShapeRenderPoints } from '../lines/geometry';
@@ -16,7 +16,7 @@ export const LINES_NATIVE_SHADER_ID = 'lines/render-v4';
 // Lines and points live in storage buffers (no 64 KB uniform cap): up to
 // 1,024 lines and 131,072 points per layer, about 2.2 MB when full.
 export const LINES_MAX_ELEMENTS = 1024;
-export const LINES_ELEMENT_VEC4S = 13;
+export const LINES_ELEMENT_VEC4S = 17;
 
 /**
  * Whether a line's corners join sharp (mitred, bevelled when very acute)
@@ -305,6 +305,12 @@ function strokeParams(stroke: LineStroke): { color: number[]; width: number; p: 
     default:
       break;
   }
+  // Each style's own controls (lines/types.ts LINE_STYLE_CONTROLS) fill
+  // their free slots; a line saved before a control existed gets its default.
+  for (const control of LINE_STYLE_CONTROLS[stroke.type] ?? []) {
+    const value = finite(anyStroke[control.key], control.default);
+    p[control.slot] = Math.max(control.min, Math.min(control.max, value));
+  }
   return { color, width, p };
 }
 
@@ -538,6 +544,21 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
     elements[e + 48] = fxAmt('audioWidth') * fxSpd('audioWidth');
     elements[e + 49] = fx('hueCycle') ? fxSpd('hueCycle') * (0.25 + fxAmt('hueCycle')) : 0;
     elements[e + 50] = fx('strobe') ? fxSpd('strobe') : 0; elements[e + 51] = fxAmt('strobe');
+    // e13-e14: the Look (edge feather, glow gain, taper start/end; end colour
+    // and how far the colour blends toward it along the line).
+    const look = element.look ?? {};
+    const unit = (v: unknown, d: number) => Math.max(0, Math.min(1, finite(v, d)));
+    elements[e + 52] = unit(look.feather, LINE_LOOK_DEFAULTS.feather);
+    elements[e + 53] = Math.max(0, Math.min(3, finite(look.glow, LINE_LOOK_DEFAULTS.glow)));
+    elements[e + 54] = unit(look.taperStart, 0);
+    elements[e + 55] = unit(look.taperEnd, 0);
+    const end = Array.isArray(look.endColor) ? look.endColor : LINE_LOOK_DEFAULTS.endColor;
+    elements[e + 56] = unit(end[0], 1); elements[e + 57] = unit(end[1], 0.2); elements[e + 58] = unit(end[2], 0.8);
+    elements[e + 59] = unit(look.gradient, 0);
+    // e15-e16: ripple, sparkle and heartbeat effects (amount, rate).
+    elements[e + 60] = fxAmt('ripple'); elements[e + 61] = fxSpd('ripple');
+    elements[e + 62] = fxAmt('sparkle'); elements[e + 63] = fxSpd('sparkle');
+    elements[e + 64] = fxAmt('heartbeat'); elements[e + 65] = fxSpd('heartbeat');
     pathCursor += Math.max(1, totalLen);
     let lastEdge = 0;
     for (let i = 0; i < pts.length && i < edges.length; i++) lastEdge = Math.max(lastEdge, edges[i]);
@@ -948,6 +969,25 @@ struct LinesData {
 // unchanged; above it an integer PCG hash of the tick / lattice point takes
 // over. The bounds clear the largest argument at t = 10 s with max speeds
 // (ln_hash ~51k, ln_hash2 ~210k with an 8k px path).
+// A seven-segment digit (0-15, hex) in a cell: p.x along -1..1, p.y across -1..1 (up).
+fn ln_seven_seg(p: vec2<f32>, value: i32) -> f32 {
+  var masks = array<u32, 16>(0x3Fu, 0x06u, 0x5Bu, 0x4Fu, 0x66u, 0x6Du, 0x7Du, 0x07u, 0x7Fu, 0x6Fu, 0x77u, 0x7Cu, 0x39u, 0x5Eu, 0x79u, 0x71u);
+  let m = masks[clamp(value, 0, 15)];
+  let x = p.x / 0.55;
+  let y = p.y / 0.8;
+  let th = 0.16;
+  var on = 0.0;
+  // a top, b top right, c bottom right, d bottom, e bottom left, f top left, g middle.
+  if ((m & 1u) != 0u && abs(y - 1.0) < th && abs(x) < 0.8) { on = 1.0; }
+  if ((m & 2u) != 0u && abs(x - 0.8) < th && y > 0.0 && y < 1.0) { on = 1.0; }
+  if ((m & 4u) != 0u && abs(x - 0.8) < th && y < 0.0 && y > -1.0) { on = 1.0; }
+  if ((m & 8u) != 0u && abs(y + 1.0) < th && abs(x) < 0.8) { on = 1.0; }
+  if ((m & 16u) != 0u && abs(x + 0.8) < th && y < 0.0 && y > -1.0) { on = 1.0; }
+  if ((m & 32u) != 0u && abs(x + 0.8) < th && y > 0.0 && y < 1.0) { on = 1.0; }
+  if ((m & 64u) != 0u && abs(y) < th && abs(x) < 0.8) { on = 1.0; }
+  return on;
+}
+
 fn ln_pcg(v: u32) -> u32 {
   let state = v * 747796405u + 2891336453u;
   let word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
@@ -1272,6 +1312,14 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
     }
 
     var s_norm = clamp(best_s / total_len, 0.0, 1.0);
+    // Look: taper toward the drawn start and end (open lines).
+    let e13 = elements[base + 13];
+    if (!closed && (e13.z > 0.001 || e13.w > 0.001)) {
+      var taper = 1.0;
+      if (e13.z > 0.001) { taper = min(taper, smoothstep(0.0, e13.z, s_norm)); }
+      if (e13.w > 0.001) { taper = min(taper, smoothstep(0.0, e13.w, 1.0 - s_norm)); }
+      width = width * mix(0.06, 1.0, taper);
+    }
     if (e5.z > 0.5) { s_norm = 1.0 - s_norm; }
 
     // Draw animation window.
@@ -1410,7 +1458,10 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
       // dashed
       let cycle = max(1.0, e2.x + e2.y);
       let phase = best_s + select(0.0, t * e2.w, e2.z > 0.5);
-      let on_dash = step(fract(phase / cycle) * cycle, e2.x);
+      let dash_len = e2.x * mix(1.0, 0.25 + 1.5 * ln_hash(floor(phase / cycle) * 7.3 + e9.y * 13.0), clamp(e3.y, 0.0, 1.0));
+      let in_cycle = fract(phase / cycle) * cycle;
+      let soft = max(aa * 0.5, e3.x * dash_len * 0.5);
+      let on_dash = select(step(in_cycle, dash_len), smoothstep(0.0, soft, in_cycle) * (1.0 - smoothstep(dash_len - soft, dash_len, in_cycle)), e3.x > 0.001);
       out_a = out_a * on_dash;
     } else if (stroke_type == 2) {
       // dotted
@@ -1419,21 +1470,28 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
       let local = fract(phase / spacing) * spacing - spacing * 0.5;
       // Each dot is e2.x long along the line and as thick as the stroke
       // (round-ended), like the WebGL path; never shorter than round.
-      let half_len = max(0.0, e2.x * 0.5 - half_w);
+      let dot_i = floor(phase / spacing);
+      let size_k = mix(1.0, 0.35 + 1.0 * ln_hash(dot_i * 5.1 + e9.y * 17.0), clamp(e3.x, 0.0, 1.0));
+      let dot_hw = half_w * size_k;
+      let half_len = max(0.0, e2.x * 0.5 * size_k - dot_hw);
       let dot_d = length(vec2<f32>(max(abs(local) - half_len, 0.0), d));
-      out_a = e1.a * (1.0 - smoothstep(half_w - aa, half_w + aa, dot_d));
+      let twinkle = mix(1.0, 0.25 + 0.75 * ln_hash(dot_i * 3.3 + floor(t * 6.0 + ln_hash(dot_i) * 6.0)), clamp(e3.y, 0.0, 1.0));
+      out_a = e1.a * (1.0 - smoothstep(dot_hw - aa, dot_hw + aa, dot_d)) * twinkle;
     } else if (stroke_type == 3) {
       // glow (audio: beat swells the halo)
       let pulse = select(1.0, 0.75 + 0.25 * sin(t * e2.z * 6.28318), e2.z > 0.01);
       let glow_size = max(1.0, e2.x) * (1.0 + beat * 0.35);
-      let halo = e2.y * pulse * exp(-d * d / (2.0 * glow_size * glow_size));
+      let gauss = exp(-d * d / (2.0 * glow_size * glow_size));
+      let tail = 1.0 / (1.0 + d * d / (glow_size * glow_size));
+      let halo = e2.y * pulse * mix(gauss, tail, clamp(e3.x, 0.0, 1.0));
+      out_rgb = mix(e1.rgb, vec3<f32>(1.0), cov * clamp(e2.w, 0.0, 1.0));
       out_a = clamp(e1.a * (cov + halo), 0.0, 1.0);
     } else if (stroke_type == 4) {
       // neon with flicker
       let flick = 1.0 - e2.z * step(0.72, ln_hash(floor(t * max(0.5, e2.y) * 8.0)));
       let halo = exp(-d * d / (2.0 * max(1.0, e2.x) * max(1.0, e2.x)));
-      out_rgb = mix(e1.rgb, vec3<f32>(1.0), cov * 0.5);
-      out_a = clamp(e1.a * (cov + halo * 0.8) * flick * (1.0 + beat * 0.2), 0.0, 1.0);
+      out_rgb = mix(e1.rgb, vec3<f32>(1.0), cov * e2.w);
+      out_a = clamp(e1.a * (cov + halo * e3.x) * flick * (1.0 + beat * e3.y), 0.0, 1.0);
     } else if (stroke_type == 5) {
       // electric: jittered arcs + branches (treble-charged)
       let arc = e2.x * (1.0 + treble * 0.8);
@@ -1441,22 +1499,24 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
       let branch_count = i32(floor(e2.z + 0.5)) + 1;
       for (var k = 0; k < 5; k = k + 1) {
         if (k >= branch_count) { break; }
-        let n = ln_noise(vec2<f32>(best_s * 0.02 + f32(k) * 13.7, t * max(0.2, e2.y) * 3.0));
+        let n = ln_noise(vec2<f32>(best_s * 0.02 * max(0.2, e2.w) + f32(k) * 13.7, t * max(0.2, e2.y) * 3.0));
         let offset = (n - 0.5) * arc * width * 6.0;
         let dd = abs(d - abs(offset));
-        energy = energy + exp(-dd * dd / (2.0 * max(0.8, width * 0.4) * max(0.8, width * 0.4)));
+        let arc_w = max(0.8, width * e3.y);
+        energy = energy + exp(-dd * dd / (2.0 * arc_w * arc_w));
       }
-      out_rgb = mix(e1.rgb, vec3<f32>(1.0), clamp(energy * 0.4, 0.0, 0.6));
+      out_rgb = mix(e1.rgb, vec3<f32>(1.0), clamp(energy * e3.x, 0.0, min(1.0, e3.x * 1.5)));
       out_a = clamp(e1.a * energy, 0.0, 1.0);
     } else if (stroke_type == 6) {
       // fire: rising flame noise above the line (bass-fed)
       let speed = max(0.2, e2.y);
-      let n = ln_noise(vec2<f32>(best_s * 0.03, d * 0.08 - t * speed * 4.0));
-      let n2 = ln_noise(vec2<f32>(best_s * 0.09 + 40.0, d * 0.16 - t * speed * 7.0));
-      let flame_h = width * (2.0 + e2.x * 4.0) * (0.5 + n * 0.8 + n2 * 0.4) * (1.0 + bass * 0.6);
+      let turb = max(0.2, e2.z);
+      let n = ln_noise(vec2<f32>(best_s * 0.03 * turb, d * 0.08 * turb - t * speed * 4.0));
+      let n2 = ln_noise(vec2<f32>(best_s * 0.09 * turb + 40.0, d * 0.16 * turb - t * speed * 7.0));
+      let flame_h = width * (2.0 + e2.x * 4.0) * (0.5 + n * 0.8 + n2 * 0.4) * (1.0 + bass * 0.6) * max(0.2, e2.w);
       let flame = clamp(1.0 - d / max(flame_h, 1.0), 0.0, 1.0);
       let heat = flame * flame;
-      out_rgb = mix(vec3<f32>(1.0, 0.9, 0.35), e1.rgb, clamp(1.0 - heat, 0.0, 1.0));
+      out_rgb = mix(mix(e1.rgb, vec3<f32>(1.0, 0.9, 0.35), clamp(e3.x, 0.0, 1.0)), e1.rgb, clamp(1.0 - heat, 0.0, 1.0));
       out_a = clamp(e1.a * (cov + heat * e2.x), 0.0, 1.0);
     } else if (stroke_type == 7) {
       // snake(s)
@@ -1472,7 +1532,7 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
           var seg = 1.0;
           if (e2.z > 0.5) { seg = 1.0 - rel / e2.x; }
           energy = max(energy, seg);
-          if (e2.w > 0.5 && rel < 0.02) { head = max(head, 1.0 - rel / 0.02); }
+          if (e2.w > 0.5 && rel < e3.z) { head = max(head, 1.0 - rel / max(0.001, e3.z)); }
         }
         if (e3.x > 0.5) {
           var rel2 = s_norm - (1.0 - head_pos);
@@ -1480,7 +1540,7 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
           if (rel2 < e2.x) { energy = max(energy, select(1.0, 1.0 - rel2 / e2.x, e2.z > 0.5)); }
         }
       }
-      out_rgb = mix(e1.rgb, vec3<f32>(1.0), head * 0.7);
+      out_rgb = mix(e1.rgb, vec3<f32>(1.0), head * e3.w);
       out_a = clamp(e1.a * cov * energy + head * cov, 0.0, 1.0);
     } else if (stroke_type == 8) {
       // multi-tail with per-tail hue shift
@@ -1509,7 +1569,7 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
     } else if (stroke_type == 9) {
       // pulse: travelling gaussians
       let count = max(1.0, e2.x);
-      var energy = 0.2;
+      var energy = e3.x;
       for (var k = 0; k < 12; k = k + 1) {
         if (f32(k) >= count) { break; }
         var center = fract(t * e2.y * 0.2 + f32(k) / count);
@@ -1523,33 +1583,36 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
           energy = max(energy, exp(-dd2 * dd2 / (2.0 * e2.z * e2.z * 0.25)));
         }
       }
+      out_rgb = mix(e1.rgb, vec3<f32>(1.0), clamp((energy - e3.x) * e3.y, 0.0, 1.0));
       out_a = clamp(e1.a * cov * energy, 0.0, 1.0);
     } else if (stroke_type == 10) {
       // scanner beam sweep
-      let pos = 1.0 - abs(1.0 - 2.0 * fract(t * e2.y * 0.25));
+      let pos = select(1.0 - abs(1.0 - 2.0 * fract(t * e2.y * 0.25)), fract(t * e2.y * 0.25), e3.y > 0.5);
       let dd = s_norm - pos;
       var energy = exp(-dd * dd / (2.0 * e2.x * e2.x * 0.25));
       if (dd < 0.0) { energy = max(energy, e2.z * exp(dd * 8.0 / max(0.05, e2.z))); }
-      out_rgb = mix(e1.rgb, vec3<f32>(1.0), energy * 0.4);
-      out_a = clamp(e1.a * cov * (0.12 + energy), 0.0, 1.0);
+      out_rgb = mix(e1.rgb, vec3<f32>(1.0), energy * e3.x);
+      out_a = clamp(e1.a * cov * (e2.w + energy), 0.0, 1.0);
     } else if (stroke_type == 11) {
       // rainbow along path
-      out_rgb = ln_hsv(fract(s_norm * e2.w + t * e2.z), e2.x, e2.y);
+      var hue = fract(s_norm * e2.w + t * e2.z);
+      if (e3.x >= 1.0) { hue = floor(hue * e3.x) / e3.x; }
+      out_rgb = ln_hsv(hue, e2.x, e2.y);
       out_a = cov;
     } else if (stroke_type == 12) {
       // laser: hot core + atmospheric scatter (beat boost)
       let flick = 1.0 - e2.z * 0.5 * ln_hash(floor(t * 24.0));
       let intensity = e2.x * flick * (1.0 + beat * 0.4);
-      let core = 1.0 - smoothstep(half_w * 0.5 - aa, half_w * 0.5 + aa, d);
+      let core = 1.0 - smoothstep(half_w * e2.w - aa, half_w * e2.w + aa, d);
       let scatter = e2.y * exp(-d / max(2.0, width * 4.0));
-      out_rgb = mix(e1.rgb, vec3<f32>(1.0), core * 0.75);
+      out_rgb = mix(e1.rgb, vec3<f32>(1.0), core * e3.x);
       out_a = clamp(e1.a * (core * intensity + scatter), 0.0, 1.0);
     } else if (stroke_type == 13) {
       // pipe: 3D tube illusion
       let h = clamp(d / half_w, 0.0, 1.0);
       let body = sqrt(max(0.0, 1.0 - h * h));
       let depth_shade = mix(1.0, body, e2.x);
-      let spec_pos = 0.35;
+      let spec_pos = e3.w;
       let spec_pow = mix(24.0, 4.0, clamp(e2.w, 0.0, 1.0));
       let spec = e2.z * pow(max(0.0, 1.0 - abs(h - spec_pos) * 2.2), spec_pow);
       let edge = e2.y * smoothstep(0.62, 0.98, h);
@@ -1564,7 +1627,7 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
       let rd = abs(d - rail_c);
       let rail = 1.0 - smoothstep(rail_w - aa, rail_w + aa, rd);
       let glow_size = max(1.0, e2.y);
-      let halo = exp(-rd * rd / (2.0 * glow_size * glow_size)) * 0.85;
+      let halo = exp(-rd * rd / (2.0 * glow_size * glow_size)) * e3.y;
       let buzz = 1.0 - e2.w * 0.35 * step(0.8, ln_hash(floor(t * 30.0) + e9.y * 97.0));
       var clip = 1.0;
       if (e2.z > 1.0) {
@@ -1573,11 +1636,11 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
       }
       // Clips: short dark sleeves over the glass; the glow carries on behind them.
       let sleeve = (1.0 - clip) * (1.0 - smoothstep(half_w + 1.0, half_w + 2.5, d));
-      out_rgb = mix(mix(e1.rgb, vec3<f32>(1.0), rail * 0.55), vec3<f32>(0.04), sleeve);
+      out_rgb = mix(mix(e1.rgb, vec3<f32>(1.0), rail * e3.x), vec3<f32>(0.04), sleeve);
       out_a = clamp(e1.a * (rail * (1.0 - sleeve) + halo * (1.0 - sleeve * 0.6) + sleeve * 0.9) * buzz, 0.0, 1.0);
     } else if (stroke_type == 15) {
       // fiber optic: white-hot filament in a soft glass sheath, light leaking at bends and ends
-      let core_w = max(0.6, half_w * 0.22);
+      let core_w = max(0.6, half_w * e2.w);
       let core = exp(-d * d / (2.0 * core_w * core_w));
       let sheath = (1.0 - smoothstep(half_w * 0.6, half_w * max(1.2, e2.x), d)) * 0.35;
       let shimmer = 1.0 + e2.y * 0.5 * (ln_noise(vec2<f32>(best_s * 0.04 - t * 1.5, t * 0.7)) - 0.5);
@@ -1589,7 +1652,7 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
         let r1 = q - points[point_start + point_count - 1].xy;
         leak = e2.z * (exp(-dot(r0, r0) / (2.0 * sigma * sigma)) + exp(-dot(r1, r1) / (2.0 * sigma * sigma)));
       }
-      out_rgb = mix(e1.rgb, vec3<f32>(1.0), clamp(core * 0.9 + leak * 0.5, 0.0, 1.0));
+      out_rgb = mix(e1.rgb, vec3<f32>(1.0), clamp(core * e3.x + leak * 0.5, 0.0, 1.0));
       out_a = clamp(e1.a * (core * 1.2 + sheath) * shimmer + leak, 0.0, 1.0);
     } else if (stroke_type == 16) {
       // comet: a head running along the line, a fading tail, sparks thrown off behind it
@@ -1600,7 +1663,8 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
       let tail_len = max(4.0, e2.y * total_len);
       var tail = 0.0;
       if (behind >= 0.0) { tail = exp(-behind / tail_len * 3.0); }
-      let head = exp(-(behind * behind + d * d) / (2.0 * width * width));
+      let head_r = width * max(0.3, e2.w);
+      let head = exp(-(behind * behind + d * d) / (2.0 * head_r * head_r));
       var sparks = 0.0;
       if (e2.z > 0.001 && behind >= 0.0 && behind < tail_len) {
         // One possible spark per 7 px of tail: thrown sideways, drifting out and fading.
@@ -1608,13 +1672,13 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
         let age = clamp(behind / tail_len, 0.0, 1.0);
         let alive = step(1.0 - e2.z * 0.6, ln_hash(cell * 3.7 + e9.y * 41.0));
         let side = select(-1.0, 1.0, ln_hash(cell * 5.3 + 2.0) > 0.5);
-        let throw_out = side * (half_w + age * width * (2.0 + 4.0 * ln_hash(cell * 7.1 + 5.0)));
+        let throw_out = side * (half_w + age * width * (2.0 + 4.0 * ln_hash(cell * 7.1 + 5.0)) * max(0.2, e3.x));
         let along = (fract(best_s / 7.0) - 0.5) * 7.0 - (ln_hash(cell * 9.7) - 0.5) * 4.0;
         let across = best_side * d - throw_out;
         let r = 0.9 + 0.8 * (1.0 - age);
         sparks = alive * exp(-(along * along + across * across) / (2.0 * r * r)) * (1.0 - age) * 1.6;
       }
-      out_rgb = mix(e1.rgb, vec3<f32>(1.0), clamp(head * 0.9 + sparks * 0.5, 0.0, 1.0));
+      out_rgb = mix(e1.rgb, vec3<f32>(1.0), clamp(head * e3.y + sparks * 0.5, 0.0, 1.0));
       out_a = clamp(e1.a * (cov * tail + head * 1.5 + sparks), 0.0, 1.0);
     } else if (stroke_type == 17) {
       // ribbon: a flat band that twists along the line, with a sheen where it faces you
@@ -1624,23 +1688,24 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
       let taper = mix(1.0, 1.0 - abs(s_norm * 2.0 - 1.0), clamp(e2.y, 0.0, 1.0));
       let band = max(0.08, abs(facing)) * half_w * taper;
       let rc = 1.0 - smoothstep(band - aa, band + aa, d);
-      let side = select(0.55, 1.0, facing > 0.0);
+      let side = select(e3.x, 1.0, facing > 0.0);
       let sheen = pow(abs(facing), 8.0) * (1.0 - clamp(d / max(band, 0.5), 0.0, 1.0));
-      out_rgb = clamp(e1.rgb * side + vec3<f32>(sheen * 0.7), vec3<f32>(0.0), vec3<f32>(1.0));
+      out_rgb = clamp(e1.rgb * side + vec3<f32>(sheen * e2.w), vec3<f32>(0.0), vec3<f32>(1.0));
       out_a = e1.a * rc;
     } else if (stroke_type == 18) {
       // blueprint: hairline, ruler ticks across it and crosshairs at the corners, a scan running along
       let hair = 1.0 - smoothstep(0.5, 0.5 + aa, d);
       let spacing = max(4.0, e2.x);
       // A tick every tick-spacing px across the line; every fifth one longer.
-      let major = 1.0 - step(0.5 / 5.0, fract(best_s / (spacing * 5.0) + 0.5 / 5.0));
+      let every = max(2.0, e2.w);
+      let major = 1.0 - step(0.5 / every, fract(best_s / (spacing * every) + 0.5 / every));
       let tick_len = max(2.0, e2.y) * mix(1.0, 1.8, major);
       let tick = (1.0 - smoothstep(0.4, 0.4 + aa, abs(fract(best_s / spacing + 0.5) - 0.5) * spacing)) * (1.0 - smoothstep(tick_len - aa, tick_len, d));
       var marks = 0.0;
       for (var k = 0; k < point_count; k = k + 1) {
         let r = q - points[point_start + k].xy;
-        let arm = width * 2.5 + 6.0;
-        if (abs(r.x) < arm && abs(r.y) < arm) {
+        let arm = (width * 2.5 + 6.0) * e3.x;
+        if (e3.x > 0.01 && abs(r.x) < arm && abs(r.y) < arm) {
           marks = max(marks, (1.0 - smoothstep(0.4, 0.4 + aa, min(abs(r.x), abs(r.y)))));
           let ring = abs(length(r) - arm * 0.45);
           marks = max(marks, 1.0 - smoothstep(0.4, 0.4 + aa, ring));
@@ -1656,22 +1721,58 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
       let flow = best_s - t * e2.y * 60.0;
       let cell = floor(flow / bit_len);
       let in_cell = fract(flow / bit_len);
-      let on = step(1.0 - clamp(e2.z, 0.05, 0.95), ln_hash(cell + e9.y * 131.0));
-      let long_bit = step(0.6, ln_hash(cell * 1.7 + 11.0));
-      let fill = select(0.45, 0.88, long_bit > 0.5);
-      let mark = on * step(in_cell, fill) * step(0.04, in_cell);
-      let header = step(0.97, ln_hash(floor(flow / (bit_len * 16.0)) + 7.0));
+      // Scramble: each cell's value changes this many times a second.
+      let tick = floor(t * e3.y * 4.0 + ln_hash(cell * 2.9) * 4.0) * step(0.001, e3.y);
+      let pick = ln_hash(cell + e9.y * 131.0 + tick * 17.0);
+      let on = step(1.0 - clamp(e2.z, 0.05, 0.95), pick);
+      let mode = i32(floor(e2.w + 0.5));
+      let header = step(1.0 - e3.x, ln_hash(floor(flow / (bit_len * 16.0)) + 7.0)) * step(0.001, e3.x);
+      var mark = 0.0;
+      var glyph_cov = cov;
+      if (mode == 0) {
+        let long_bit = step(0.6, ln_hash(cell * 1.7 + 11.0 + tick * 3.0));
+        let fill = select(0.45, 0.88, long_bit > 0.5);
+        mark = on * step(in_cell, fill) * step(0.04, in_cell);
+      } else {
+        // Glyphs: x along the cell, y across the line (up on the line's left), both -1..1.
+        let gh = max(1.0, half_w * e3.z);
+        let gx = in_cell * 2.0 - 1.0;
+        let gy = clamp(best_side * d / gh, -1.5, 1.5);
+        glyph_cov = 1.0 - smoothstep(gh - aa, gh + aa, d);
+        if (mode == 1 || mode == 2 || mode == 3) {
+          var value = 0;
+          if (mode == 1) { value = select(0, 1, pick > 0.5); }
+          if (mode == 2) { value = i32(floor(pick * 9.999)); }
+          if (mode == 3) { value = i32(floor(pick * 15.999)); }
+          // The line's side runs opposite to screen up here: flip y so digits stand upright.
+          mark = ln_seven_seg(vec2<f32>(gx, -gy), value);
+        } else if (mode == 4) {
+          // Characters: a 3 x 5 pixel glyph per cell, its pixels set by the cell's value.
+          let ux = (gx * 0.5 + 0.5 - 0.15) / 0.7;
+          let uy = (gy * 0.5 + 0.5 - 0.08) / 0.84;
+          if (ux >= 0.0 && ux < 1.0 && uy >= 0.0 && uy < 1.0) {
+            let px = floor(ux * 3.0);
+            let py = floor(uy * 5.0);
+            mark = step(0.45, ln_hash(pick * 977.0 + px * 7.0 + py * 13.0)) * on;
+          }
+        } else {
+          // Bars: one bar per cell, its height the cell's value.
+          let bar_h = 0.15 + 0.85 * pick;
+          mark = step(abs(gy), bar_h) * step(0.15, in_cell) * step(in_cell, 0.75);
+        }
+      }
       out_rgb = mix(e1.rgb, vec3<f32>(1.0), header * 0.6);
-      out_a = e1.a * cov * clamp(mark + header * 0.6, 0.0, 1.0) + e1.a * 0.12 * (1.0 - smoothstep(0.5, 0.5 + aa, d));
+      out_a = e1.a * glyph_cov * clamp(mark + header * 0.6, 0.0, 1.0) + e1.a * e3.w * (1.0 - smoothstep(0.5, 0.5 + aa, d));
     } else if (stroke_type == 20) {
       // chromatic: the line split into red, green and blue side by side, the split breathing
-      let split = e2.x * (1.0 + 0.5 * sin(t * e2.y * 3.0) * step(0.001, e2.y)) * (1.0 + bass * 0.5);
+      let glitch_k = 1.0 + e3.x * 3.0 * step(0.75, ln_hash(floor(t * 12.0) + floor(best_s / 40.0) * 3.3)) * (ln_hash(floor(t * 12.0) * 1.7) - 0.3);
+      let split = e2.x * (1.0 + 0.5 * sin(t * e2.y * 3.0) * step(0.001, e2.y)) * (1.0 + bass * 0.5) * glitch_k;
       let ds = best_side * d;
       let r = 1.0 - smoothstep(half_w - aa, half_w + aa, abs(ds - split));
       let g = 1.0 - smoothstep(half_w - aa, half_w + aa, abs(ds));
       let b = 1.0 - smoothstep(half_w - aa, half_w + aa, abs(ds + split));
       let glow = e2.z * exp(-d * d / (2.0 * pow(half_w + split, 2.0) * 4.0));
-      let rgb = vec3<f32>(r, g, b) * mix(vec3<f32>(1.0), e1.rgb * 1.5, 0.35);
+      let rgb = vec3<f32>(r, g, b) * mix(vec3<f32>(1.0), e1.rgb * 1.5, e2.w);
       out_rgb = clamp(rgb + e1.rgb * glow * 0.5, vec3<f32>(0.0), vec3<f32>(1.0));
       out_a = clamp(max(max(r, g), b) * e1.a + glow * 0.5, 0.0, 1.0);
     } else if (stroke_type == 21) {
@@ -1683,11 +1784,11 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
       let glow_col = mix(vec3<f32>(1.0, 0.35, 0.8), e1.rgb, clamp(e2.z, 0.0, 1.0));
       let sky = mix(glow_col * 0.9 + vec3<f32>(0.25), vec3<f32>(0.12, 0.22, 0.55), smoothstep(0.1, 0.85, r));
       let ground = mix(glow_col * 0.25, vec3<f32>(0.02, 0.02, 0.05), smoothstep(-0.05, -0.6, r));
-      var env = select(ground, sky, r > 0.04);
-      env = env + glow_col * exp(-pow((r - 0.04) * 18.0, 2.0)) * 1.2;
-      env = env + vec3<f32>(1.0) * pow(max(0.0, 1.0 - abs(r - 0.6) * 4.0), 3.0) * 0.9;
+      var env = select(ground, sky, r > e2.w);
+      env = env + glow_col * exp(-pow((r - e2.w) * 18.0, 2.0)) * 1.2;
+      env = env + vec3<f32>(1.0) * pow(max(0.0, 1.0 - abs(r - 0.6) * 4.0), 3.0) * e3.x;
       // Edges of a curved mirror go dark.
-      out_rgb = clamp(env * mix(0.25, 1.0, pow(facing, 0.6)), vec3<f32>(0.0), vec3<f32>(1.0));
+      out_rgb = clamp(env * mix(e3.y, 1.0, pow(facing, 0.6)), vec3<f32>(0.0), vec3<f32>(1.0));
       out_a = e1.a * cov;
     }
 
@@ -1722,6 +1823,38 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
     }
     if (e12.z > 0.001) {
       out_a = out_a * mix(1.0, step(0.5, fract(t * e12.z)), e12.w);
+    }
+    // Look: colour along the line toward the end colour (the style's own
+    // light and dark kept), edge feather, glow gain outside the core.
+    let e14 = elements[base + 14];
+    if (e14.w > 0.001) {
+      let lum_w = vec3<f32>(0.299, 0.587, 0.114);
+      let ratio = clamp(dot(out_rgb, lum_w) / max(dot(e1.rgb, lum_w), 0.05), 0.0, 2.0);
+      out_rgb = mix(out_rgb, clamp(e14.xyz * ratio, vec3<f32>(0.0), vec3<f32>(1.0)), s_norm * e14.w);
+    }
+    let look_hw = width * 0.5;
+    if (e13.x > 0.001) {
+      out_a = out_a * (1.0 - smoothstep(look_hw * (1.0 - e13.x), look_hw * (1.0 + e13.x * 1.5), d));
+    }
+    if (abs(e13.y - 1.0) > 0.001) {
+      out_a = clamp(out_a * mix(1.0, e13.y, smoothstep(look_hw * 0.7, look_hw * 1.3, d)), 0.0, 1.0);
+    }
+    // Ripple, sparkle, heartbeat.
+    let e15 = elements[base + 15];
+    let e16 = elements[base + 16];
+    if (e15.x > 0.001) {
+      out_a = out_a * mix(1.0, 0.5 + 0.5 * sin((s_norm * 8.0 - t * e15.y * 1.5) * 6.28318), e15.x);
+    }
+    if (e15.z > 0.001) {
+      let cell = floor(best_s / 9.0);
+      let tw = step(1.0 - e15.z * 0.3, ln_hash(cell * 3.1 + floor(t * e15.w * 6.0 + ln_hash(cell + e9.y * 7.0) * 8.0) * 1.3));
+      out_rgb = mix(out_rgb, vec3<f32>(1.0), tw * 0.85);
+      out_a = clamp(out_a + tw * cov * 0.8, 0.0, 1.0);
+    }
+    if (e16.x > 0.001) {
+      let ph = fract(t * e16.y * 0.8);
+      let beat2 = exp(-pow(ph * 14.0, 2.0)) + 0.65 * exp(-pow((ph - 0.2) * 14.0, 2.0)) + exp(-pow((ph - 1.0) * 14.0, 2.0));
+      out_a = clamp(out_a * mix(1.0, 0.3 + 1.1 * beat2, e16.x), 0.0, 1.0);
     }
     out_a = out_a * vis * lv.z * light;
     if (bloom > 0.001) {

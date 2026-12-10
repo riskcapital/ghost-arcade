@@ -18,7 +18,7 @@
     LineLoopMode,
     LinesRevealMode,
   } from '../lines/types';
-  import { LINE_STYLE2, LINE_EFFECTS, type LineEffect, type LineEffectType } from '../lines/types';
+  import { LINE_STYLE2, LINE_EFFECTS, LINE_LOOK_DEFAULTS, LINE_STYLE_CONTROLS, type LineEffect, type LineEffectType, type LineLook } from '../lines/types';
   import { createDefaultDrawAnimation, LINES_REVEAL_DEFAULTS, LINES_SHADER_DEFAULTS, type LinesShaderMapping, type LinesShaderAcross, type LinesShaderCombine } from '../lines/types';
   import { restartLinesAnimation } from '../lines/linesClock';
   import { nextLineZIndex } from '../lines/geometry';
@@ -243,6 +243,11 @@
     updateSelectedElement({ shape: { ...selectedEl.shape, [key]: value } as LineElement['shape'] });
   }
 
+  function updateLook(patch: Partial<LineLook>) {
+    if (!selectedEl) return;
+    updateSelectedElement({ look: { ...(selectedEl.look ?? {}), ...patch } });
+  }
+
   function updateStrokeProp(key: string, value: unknown) {
     if (!selectedEl) return;
     updateSelectedStroke({ ...selectedEl.stroke, [key]: value } as LineStroke);
@@ -428,9 +433,11 @@
   function applyStrokeToAll() {
     if (!selectedEl || !lc) return;
     const strokeSettings = structuredClone(selectedEl.stroke);
+    const look = selectedEl.look ? structuredClone(selectedEl.look) : undefined;
     const updated = elements.map((e) => ({
       ...e,
       stroke: { ...strokeSettings },
+      look: look ? { ...look } : e.look,
     }));
     updateElements(updated);
   }
@@ -1052,6 +1059,63 @@
           {/if}
 
           <!-- Apply stroke to all lines -->
+          <!-- This style's own controls, beyond thickness and colour -->
+          {#if LINE_STYLE_CONTROLS[selectedEl.stroke.type]?.length}
+            <div class="sec-label">Style</div>
+            {#each LINE_STYLE_CONTROLS[selectedEl.stroke.type] ?? [] as ctl (ctl.key)}
+              {@const val = Number((selectedEl.stroke as unknown as Record<string, number>)[ctl.key] ?? ctl.default)}
+              <div class="control-row">
+                <span class="control-label">{ctl.label}</span>
+                {#if ctl.options}
+                  <select class="param-select" value={String(Math.round(val))}
+                    onchange={(e) => updateStrokeProp(ctl.key, Number((e.target as HTMLSelectElement).value))}>
+                    {#each ctl.options as opt, i}<option value={String(i)}>{opt}</option>{/each}
+                  </select>
+                {:else}
+                  <input type="range" min={ctl.min} max={ctl.max} step={ctl.step} value={val}
+                    oninput={(e) => updateStrokeProp(ctl.key, parseFloat((e.target as HTMLInputElement).value))} />
+                  <span class="control-value">{ctl.step >= 1 ? Math.round(val) : val.toFixed(2)}</span>
+                {/if}
+              </div>
+            {/each}
+          {/if}
+
+          <!-- Look: on every style -->
+          {@const look = { ...LINE_LOOK_DEFAULTS, ...(selectedEl.look ?? {}) }}
+          <div class="sec-label">Look</div>
+          <div class="control-row">
+            <span class="control-label">Edge feather</span>
+            <input type="range" min="0" max="1" step="0.01" value={look.feather}
+              oninput={(e) => updateLook({ feather: parseFloat((e.target as HTMLInputElement).value) })} />
+            <span class="control-value">{look.feather.toFixed(2)}</span>
+          </div>
+          <div class="control-row">
+            <span class="control-label">Glow</span>
+            <input type="range" min="0" max="3" step="0.05" value={look.glow}
+              oninput={(e) => updateLook({ glow: parseFloat((e.target as HTMLInputElement).value) })} />
+            <span class="control-value">{look.glow.toFixed(2)}</span>
+          </div>
+          <div class="control-row">
+            <span class="control-label">Taper start</span>
+            <input type="range" min="0" max="1" step="0.01" value={look.taperStart}
+              oninput={(e) => updateLook({ taperStart: parseFloat((e.target as HTMLInputElement).value) })} />
+            <span class="control-value">{look.taperStart.toFixed(2)}</span>
+          </div>
+          <div class="control-row">
+            <span class="control-label">Taper end</span>
+            <input type="range" min="0" max="1" step="0.01" value={look.taperEnd}
+              oninput={(e) => updateLook({ taperEnd: parseFloat((e.target as HTMLInputElement).value) })} />
+            <span class="control-value">{look.taperEnd.toFixed(2)}</span>
+          </div>
+          <div class="control-row">
+            <span class="control-label">Colour to</span>
+            <input type="color" value={rgbaToHex(look.endColor)}
+              oninput={(e) => updateLook({ endColor: hexToRgba((e.target as HTMLInputElement).value, 1) })} />
+            <input type="range" min="0" max="1" step="0.01" value={look.gradient}
+              oninput={(e) => updateLook({ gradient: parseFloat((e.target as HTMLInputElement).value) })} />
+            <span class="control-value">{look.gradient.toFixed(2)}</span>
+          </div>
+
           {#if elements.length > 1}
             <button class="apply-all-btn" onclick={applyStrokeToAll}>
               Apply Stroke to All Lines
