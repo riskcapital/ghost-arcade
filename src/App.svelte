@@ -12792,8 +12792,28 @@
   :global(.viewport-content .center-handle),
   :global(.viewport-content .pen-toolbar),
   :global(.viewport-content .ft-btn),
-  :global(.viewport-content .ft-label) {
+  :global(.viewport-content .ft-label),
+  :global(.viewport-content .tangent-handle),
+  :global(.viewport-content .pill),
+  :global(.viewport-content .layer-name),
+  :global(.viewport-content .pen-hint),
+  :global(.viewport-content .draw-instructions),
+  :global(.viewport-content .chase-badge),
+  :global(.viewport-content .chase-banner),
+  :global(.viewport-content .live-bar),
+  :global(.viewport-content .pick-bar),
+  :global(.viewport-content .pick-hint),
+  :global(.viewport-content .footprint-label),
+  :global(.viewport-content .front-label),
+  :global(.viewport-content .tool-icon),
+  :global(.viewport-content .axis-tip),
+  :global(.viewport-content .rotation-hint) {
     scale: var(--inv-zoom, 1);
+  }
+  :global(.viewport-content svg text) {
+    scale: var(--inv-zoom, 1);
+    transform-box: fill-box;
+    transform-origin: center;
   }
   :global(.viewport-content svg .center-handle),
   :global(.viewport-content svg .warp-mode-btn) {
