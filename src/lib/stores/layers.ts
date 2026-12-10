@@ -25,7 +25,7 @@ function identifiedEntries(raw: unknown): any[] {
 }
 import { normalizeStoredSVGContent } from '../svg/svgContentDefaults';
 import { SVG_AUTOMATABLE_PARAM_MAP, svgParamValue } from '../svg/svgParamSchema';
-import { createLayer, createProject, createDefaultCorners, createLinesLayer, createSVGLayer, createColorLayer, createLightPaintingLayer, createAdvLightPaintingLayer, createTextLayer, createSplatLayer, createDefaultSVGContent, createDefaultCropRegion, createDefaultLayerShape, createDefaultVJModeState, createDefaultMappingCompositionState, createDefaultTimeline, generateUUID, createDefaultModel3DContent, createDefaultEdgeEffect, convertShapeToCustom, createGroupLayer, createDefaultPixelFXContent, createDefaultGPULayerContent } from '../types';
+import { createLayer, createProject, createDefaultCorners, createLinesLayer, createSVGLayer, createColorLayer, createLightPaintingLayer, createAdvLightPaintingLayer, createTextLayer, createSplatLayer, createDefaultSVGContent, createDefaultCropRegion, createDefaultLayerShape, createDefaultVJModeState, createDefaultMappingCompositionState, createDefaultTimeline, generateUUID, createDefaultModel3DContent, createDefaultEdgeEffect, convertShapeToCustom, createGroupLayer, createDefaultPixelFXContent, createDefaultGPULayerContent, VJ_MIX_SOURCE_INDEX } from '../types';
 import type { EdgeLookRef, GroupConfig, LookParams, Surface } from '../types';
 import { instantiateEdgeEffects } from './edgeEffectPresets';
 import { buildLookEffects, lookPalette, normalizeLookParams } from '../looks/edgeLooks';
@@ -1523,6 +1523,9 @@ void main() {
           console.warn('[createGroupFromIds] all inputs are group-type — nothing to wrap', validInputs);
           return project;
         }
+        // A group of Screens (the stage editor's kind) plays the VJ Mix across
+        // its screens from the start; other groups keep their own content.
+        if (children.every((l) => l.type === 'screen')) groupLayer.vjLayerIndex = VJ_MIX_SOURCE_INDEX;
         const newLayers = [...remaining];
         newLayers.splice(insertAt, 0, groupLayer, ...children);
         console.log('[createGroupFromIds] created group', { groupId, childCount: children.length, total: newLayers.length });

@@ -143,3 +143,24 @@ describe('addLinesFromLayers', () => {
   });
 });
 
+describe('new groups', () => {
+  it('a group of Screens plays the VJ Mix; a group of other layers keeps its own content', () => {
+    const p = layers.project;
+    p.addScreenLayer('Left');
+    const left = get(p).selectedLayerId!;
+    p.addScreenLayer('Right');
+    const right = get(p).selectedLayerId!;
+    p.createGroupFromIds([left, right]);
+    const screens = get(p).layers.find((l) => l.id === get(p).selectedLayerId)!;
+    expect(screens.type).toBe('group');
+    expect(screens.vjLayerIndex).toBe(-1);
+
+    p.addColorLayer('Shape');
+    const shape = get(p).selectedLayerId!;
+    p.createGroupFromIds([shape]);
+    const shapes = get(p).layers.find((l) => l.id === get(p).selectedLayerId)!;
+    expect(shapes.type).toBe('group');
+    expect(shapes.vjLayerIndex).toBeUndefined();
+  });
+});
+

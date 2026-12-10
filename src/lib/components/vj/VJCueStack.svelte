@@ -4,6 +4,10 @@
    * Reset, the cue list and (folded) pads & phrases. It is the Timeline's
    * Perform panel, moved here so the show and the decks run from one place;
    * Space / Enter is GO while it has focus, Shift+Space is Back.
+   *
+   * With no show (no cues, nothing playing) it stays folded to one line, so
+   * the decks' params and shader picker keep the room; it opens on its own
+   * once the show has cues or plays, and a click opens it any time.
    */
   import { get } from 'svelte/store';
   import PerformPanel from '../show/timeline/perform/PerformPanel.svelte';
@@ -13,8 +17,18 @@
   const FOLD_KEY = 'ga.perform.cueStackFolded';
   let folded = $state(typeof localStorage !== 'undefined' && localStorage.getItem(FOLD_KEY) === '1');
   let selectedMarkerId = $state<string | null>(null);
+  /** Opened by hand while there is no show yet (this session only). */
+  let openedEmpty = $state(false);
+  const hasShow = $derived($cueList.cues.length > 0 || $showTimeline.isPlaying);
+  const shut = $derived(folded || (!hasShow && !openedEmpty));
 
   function toggle() {
+    if (!hasShow) {
+      // No show yet: open or close it for now, without changing the saved fold.
+      if (shut && folded) { folded = false; try { localStorage.setItem(FOLD_KEY, '0'); } catch { /* private mode */ } }
+      openedEmpty = shut;
+      return;
+    }
     folded = !folded;
     try { localStorage.setItem(FOLD_KEY, folded ? '1' : '0'); } catch { /* private mode */ }
   }
@@ -28,14 +42,18 @@
   }
 </script>
 
-<section class="vj-cue-stack" class:folded data-vj-cue-stack aria-label="Cue stack">
+<section class="vj-cue-stack" class:folded={shut} data-vj-cue-stack aria-label="Cue stack">
   <header>
-    <button class="title" aria-expanded={!folded} onclick={toggle} title={folded ? 'Show the cue stack' : 'Fold the cue stack'}>
-      <span class="caret" class:open={!folded}>▸</span>Cue stack
+    <button class="title" aria-expanded={!shut} onclick={toggle} title={shut ? 'Show the cue stack' : 'Fold the cue stack'}>
+      <span class="caret" class:open={!shut}>▸</span>Cue stack
     </button>
-    <span class="keys">Space <kbd>GO</kbd> · Shift+Space <kbd>Back</kbd></span>
+    {#if hasShow}
+      <span class="keys">Space <kbd>GO</kbd> · Shift+Space <kbd>Back</kbd></span>
+    {:else if shut}
+      <span class="keys">No show yet</span>
+    {/if}
   </header>
-  {#if !folded}
+  {#if !shut}
     <div class="body">
       <PerformPanel {selectedMarkerId} onselectmarker={(id) => (selectedMarkerId = id)} onaddmarker={addMarker} padsFolded />
     </div>
