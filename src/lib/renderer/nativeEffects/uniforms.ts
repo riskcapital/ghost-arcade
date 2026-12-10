@@ -524,7 +524,9 @@ export function packNativeEffectPassUniforms(options: NativeEffectPassOptions): 
     param4 = clampNumber(params.featherSoftness ?? params.softness ?? params.param4, 0, 2, 0.5);
     param5 = clampNumber(params.featherGamma ?? params.gamma ?? params.param5, 0.1, 4, 1);
     param6 = clampNumber(params.featherMattePreview ?? params.matte ?? params.param6, 0, 1, 0);
-    param7 = 0;
+    // The part of the picture the layer's Fill hides (+x / -y), so the
+    // feather starts at the edges you see.
+    param7 = clampNumber((params as { fitInset?: number }).fitInset ?? params.param7, -0.5, 0.5, 0);
   } else if (options.effect === 'dither') {
     amount = clampNumber(options.amount ?? params.ditherIntensity ?? params.intensity ?? params.amount, 0, 1, 1);
     param0 = clampNumber(params.ditherType ?? params.mode ?? params.param0, 0, 4, 0);

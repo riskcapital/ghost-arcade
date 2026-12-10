@@ -6,18 +6,27 @@
     let softness = clamp(u.params1.x, 0.0, 2.0);
     let feather_gamma = max(0.0001, u.params1.y);
     let matte_preview = u.params1.z > 0.5;
+    // Measured from the edges the layer shows: with Fill, params1.w is the
+    // margin hidden on each side (+ across x, - across y).
+    let inset = clamp(u.params1.w, -0.499, 0.499);
+    var fuv = uv;
+    if (inset > 0.0001) {
+      fuv.x = (uv.x - inset) / (1.0 - 2.0 * inset);
+    } else if (inset < -0.0001) {
+      fuv.y = (uv.y + inset) / (1.0 + 2.0 * inset);
+    }
     var alpha = 1.0;
     if (top > 0.0001) {
-      alpha *= 1.0 - smoothstep(1.0 - top, 1.0, uv.y);
+      alpha *= 1.0 - smoothstep(1.0 - top, 1.0, fuv.y);
     }
     if (bottom > 0.0001) {
-      alpha *= smoothstep(0.0, bottom, uv.y);
+      alpha *= smoothstep(0.0, bottom, fuv.y);
     }
     if (left > 0.0001) {
-      alpha *= smoothstep(0.0, left, uv.x);
+      alpha *= smoothstep(0.0, left, fuv.x);
     }
     if (right > 0.0001) {
-      alpha *= 1.0 - smoothstep(1.0 - right, 1.0, uv.x);
+      alpha *= 1.0 - smoothstep(1.0 - right, 1.0, fuv.x);
     }
     alpha = pow(clamp(alpha, 0.0, 1.0), 1.0 / max(softness + 0.5, 0.1));
     alpha = pow(alpha, feather_gamma) * clamp(amount, 0.0, 1.0);

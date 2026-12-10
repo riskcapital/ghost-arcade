@@ -2841,6 +2841,23 @@ export function nativeEffectPassStructureKey(pass: Pick<NativeEffectPassRuntime,
   return pass.effect === 'cube-lut' ? `cube-lut#${pass.params?.lutHandle ?? 0}` : pass.effect;
 }
 
+/** Per layer: how much of the picture Fill hides, from each side (see noteLayerFit). */
+const layerFitInset = new Map<string, number>();
+
+/**
+ * Records how a layer's content fit crops its picture, so effects measured
+ * from the picture's edges (Edge feather) measure from the edges you see.
+ * Fill (code 1) keeps the middle 1/ratio of the width (ratio > 1) or the
+ * middle `ratio` of the height: the inset is the hidden margin on each side,
+ * positive across x, negative across y.
+ */
+export function noteLayerFit(layerId: string, fitCode: number, ratio: number): void {
+  let inset = 0;
+  if (fitCode === 1 && Number.isFinite(ratio) && ratio > 0) inset = ratio > 1 ? 0.5 - 0.5 / ratio : -(0.5 - 0.5 * ratio);
+  if (Math.abs(inset) < 1e-4) layerFitInset.delete(layerId);
+  else layerFitInset.set(layerId, inset);
+}
+
 export function nativeEffectPassesForLayer(layer: Layer): NativeEffectPassRuntime[] | null {
   const enabled = (layer.effects || [])
     .filter((effect: any) => effect && effect.enabled !== false)
@@ -2850,7 +2867,9 @@ export function nativeEffectPassesForLayer(layer: Layer): NativeEffectPassRuntim
     const pass = memoizedEffectPass(effect).pass;
     if (!pass) return null;
     const mix = Number(effect.opacity ?? 1);
-    return { ...pass, mix: Number.isFinite(mix) ? clampNumber(mix, 0, 1) : 1 };
+    const inset = pass.effect === 'edge-feather' ? layerFitInset.get(layer.id) : undefined;
+    const fitted = inset ? { ...pass, params: { ...pass.params, fitInset: inset } } : pass;
+    return { ...fitted, mix: Number.isFinite(mix) ? clampNumber(mix, 0, 1) : 1 };
   });
   if (passes.some((effect) => !effect)) return null;
   return passes as NativeEffectPassRuntime[];
