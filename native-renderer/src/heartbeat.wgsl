@@ -84,6 +84,8 @@ struct Uniforms {
   // Solar, Slice, Tile, Tunnel, Pixel, Glitch, Ink, Pulse.
   //   flux_regions = each screen's box in composition UV (x0, y0, x1, y1),
   //   y up; Flux plays inside each one on its own. None = the whole frame.
+  //   x0 carries a group tag in its whole part (x0 + 2 * tag): screens that
+  //   share a tag above 0 play Flux across the box around all of them.
   flux0: vec4<f32>,
   flux1: vec4<f32>,
   flux_regions: array<vec4<f32>, 16>,
@@ -4589,15 +4591,31 @@ fn flux_rot(a: f32) -> mat2x2<f32> {
 }
 /// The screen box Flux is playing in for this pixel; see flux_apply.
 var<private> flux_box: vec4<f32>;
-/// The screen box containing `uv`: the whole frame when there are no
-/// screens, x0 < 0 when the pixel lies outside every screen.
+/// A screen's group tag (0 = none) and its box with the tag taken out.
+fn flux_tag(r: vec4<f32>) -> f32 { return floor(max(r.x, 0.0) * 0.5); }
+fn flux_untag(r: vec4<f32>) -> vec4<f32> { return vec4<f32>(r.x - flux_tag(r) * 2.0, r.yzw); }
+/// The box Flux plays in for this pixel: the whole frame when there are no
+/// screens, the screen's own box, or the box around every screen of its
+/// group (one picture across the group). x0 < 0 when the pixel lies outside
+/// every screen, so the gaps between screens stay as they are.
 fn flux_region(uv: vec2<f32>) -> vec4<f32> {
   let count = i32(u.flux1.z + 0.5);
   if (count <= 0) { return vec4<f32>(0.0, 0.0, 1.0, 1.0); }
   for (var i = 0; i < 16; i = i + 1) {
     if (i >= count) { break; }
-    let r = u.flux_regions[i];
-    if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { return r; }
+    let r = flux_untag(u.flux_regions[i]);
+    if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) {
+      let tag = flux_tag(u.flux_regions[i]);
+      if (tag < 0.5) { return r; }
+      var frame = r;
+      for (var j = 0; j < 16; j = j + 1) {
+        if (j >= count) { break; }
+        if (flux_tag(u.flux_regions[j]) != tag) { continue; }
+        let o = flux_untag(u.flux_regions[j]);
+        frame = vec4<f32>(min(frame.xy, o.xy), max(frame.zw, o.zw));
+      }
+      return frame;
+    }
   }
   return vec4<f32>(-1.0);
 }

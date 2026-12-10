@@ -40,7 +40,7 @@ describe('Flux screen boxes', () => {
   it('is empty without screens, so Flux covers the whole frame', () => {
     expect(fluxRegionsFromLayers([{ type: 'media' }])).toEqual([]);
   });
-  it('gives the screens of a Unified group one box around the whole group', () => {
+  it('tags the screens of a Unified group so Flux plays across the group, cut to each screen', () => {
     const group = (id: string, shaderMode: string, extra: Record<string, unknown> = {}) => ({ id, type: 'group', visible: true, groupConfig: { shaderMode, ...extra } });
     expect(fluxRegionsFromLayers([
       group('g', 'unified'),
@@ -48,7 +48,7 @@ describe('Flux screen boxes', () => {
       screen(0.35, 0.1, 0.65, 0.9, { parentGroupId: 'g' }),
       screen(0.7, 0, 1, 1, { parentGroupId: 'g' }),
       screen(0, 0, 0.1, 0.1),
-    ])).toEqual([[0, 0, 1, 1], [0, 0, 0.1, 0.1]]);
+    ])).toEqual([[0, 0, 0.3, 1, 1], [0.35, 0.1, 0.65, 0.9, 1], [0.7, 0, 1, 1, 1], [0, 0, 0.1, 0.1]]);
   });
   it('keeps one box per screen in an Individual group or one that came apart', () => {
     const pair = (groupConfig: Record<string, unknown>) => fluxRegionsFromLayers([
@@ -65,7 +65,7 @@ describe('Flux screen boxes', () => {
       { id: 'inner', type: 'group', visible: true, parentGroupId: 'outer', groupConfig: { shaderMode: 'individual' } },
       screen(0, 0, 0.5, 1, { parentGroupId: 'inner' }),
       screen(0.5, 0, 1, 1, { parentGroupId: 'outer' }),
-    ])).toEqual([[0, 0, 1, 1]]);
+    ])).toEqual([[0, 0, 0.5, 1, 1], [0.5, 0, 1, 1, 1]]);
   });
 });
 

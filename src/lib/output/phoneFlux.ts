@@ -81,30 +81,27 @@ function unifiedGroupOf(layer: ScreenLike, byId: Map<string, ScreenLike>): strin
 
 /**
  * The boxes Flux plays in, in composition UV (x0, y0, x1, y1), y up, at most
- * 16. Each visible Screen gets its own box, so a Fold or Tile repeats within
- * every screen of a stage. Screens in a group set to Unified share one box
- * around the whole group, so Flux warps the group's one picture across all of
- * its screens instead of each screen on its own.
+ * 16: one per visible Screen, so Flux only ever shows inside the screens. On
+ * its own a screen plays Flux in its own space, so a Fold or Tile repeats in
+ * every screen of a stage. Screens in a group set to Unified carry the same
+ * group tag as a fifth number (1 and up), and the render core plays Flux
+ * across the box around all of them: one picture warped across the group,
+ * still cut to each screen.
  */
 export function fluxRegionsFromLayers(layers: readonly ScreenLike[]): number[][] {
   const byId = new Map<string, ScreenLike>();
   for (const layer of layers) if (layer.id) byId.set(layer.id, layer);
   const regions: number[][] = [];
-  const groupRegion = new Map<string, number[]>();
+  const tags = new Map<string, number>();
   for (const layer of layers) {
     if (layer.type !== 'screen' || layer.visible === false || !layer.corners) continue;
     const box = screenBox(layer.corners);
     if (!box) continue;
     const groupId = unifiedGroupOf(layer, byId);
-    const shared = groupId ? groupRegion.get(groupId) : undefined;
-    if (shared) {
-      shared[0] = Math.min(shared[0], box[0]); shared[1] = Math.min(shared[1], box[1]);
-      shared[2] = Math.max(shared[2], box[2]); shared[3] = Math.max(shared[3], box[3]);
-      continue;
-    }
-    if (regions.length === 16) continue;
-    regions.push(box);
-    if (groupId) groupRegion.set(groupId, box);
+    if (groupId && !tags.has(groupId) && tags.size < 15) tags.set(groupId, tags.size + 1);
+    const tag = groupId ? tags.get(groupId) : undefined;
+    regions.push(tag ? [...box, tag] : box);
+    if (regions.length === 16) break;
   }
   return regions;
 }

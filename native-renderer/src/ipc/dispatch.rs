@@ -785,6 +785,9 @@ impl App {
                     let number = |key: &str, fallback: f64| command.get(key).and_then(Value::as_f64).filter(|v| v.is_finite()).unwrap_or(fallback) as f32;
                     // Screens: boxes (x0, y0, x1, y1) in composition UV, y up.
                     // Flux plays inside each one; none means the whole frame.
+                    // An optional fifth number is a group tag (0 = none):
+                    // screens sharing a tag play across the box around all
+                    // of them. It rides in x0's whole part (see heartbeat.wgsl).
                     let mut regions = [[0.0f32; 4]; MAX_FLUX_REGIONS];
                     let mut region_count = 0usize;
                     if let Some(list) = command.get("regions").and_then(Value::as_array) {
@@ -796,7 +799,8 @@ impl App {
                             let (x0, x1) = (x0.min(x1).clamp(0.0, 1.0), x0.max(x1).clamp(0.0, 1.0));
                             let (y0, y1) = (y0.min(y1).clamp(0.0, 1.0), y0.max(y1).clamp(0.0, 1.0));
                             if x1 - x0 < 1e-4 || y1 - y0 < 1e-4 { continue; }
-                            regions[region_count] = [x0, y0, x1, y1];
+                            let tag = at(4).map(|n| n.round().clamp(0.0, 15.0)).unwrap_or(0.0);
+                            regions[region_count] = [x0 + tag * 2.0, y0, x1, y1];
                             region_count += 1;
                         }
                     }

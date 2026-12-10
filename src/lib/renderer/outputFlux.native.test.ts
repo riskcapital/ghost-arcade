@@ -81,6 +81,24 @@ suite('Flux on the output', () => {
       // And off again restores it.
       expect(differ(clean, await shot(null))).toBe(0);
       expect((await rpc.send('status')).last_frame_error ?? null).toBeNull();
+
+      // Three pillars with gaps. Tagged as one Unified group, Flux warps one
+      // picture across all three, yet still only draws inside the pillars.
+      const pillars = [[0.05, 0, 0.25, 1], [0.4, 0, 0.6, 1], [0.75, 0, 0.95, 1]];
+      const fold = { x: 0.72, y: 0.6, energy: 0.2, gain: 1, blend: 0, beat_lock: 1, modules: 1 << 1 };
+      const apart = await shot({ ...fold, regions: pillars });
+      const grouped = await shot({ ...fold, regions: pillars.map(box => [...box, 1]) });
+      const column = (a: Buffer, x0: number, x1: number) => {
+        // The pixels strictly between two pillars, one pixel in from each edge.
+        const out: number[] = [];
+        for (let y = 0; y < SIZE; y++) for (let x = Math.ceil(x0 * SIZE) + 1; x < Math.floor(x1 * SIZE) - 1; x++) { const i = (y * SIZE + x) * 4; out.push(a[i], a[i + 1], a[i + 2], a[i + 3]); }
+        return Buffer.from(out);
+      };
+      for (const [x0, x1] of [[0.25, 0.4], [0.6, 0.75]]) {
+        expect(differ(column(clean, x0, x1), column(grouped, x0, x1)), 'the gaps between grouped pillars stay clean').toBe(0);
+      }
+      expect(differ(apart, grouped), 'a grouped Fold differs from three separate ones').toBeGreaterThan(0.02);
+      await shot(null);
     } finally { await rpc.close(); }
   }, 120000);
 });
