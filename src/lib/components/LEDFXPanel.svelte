@@ -249,6 +249,11 @@
       <option value="pingpong">Ping pong</option>
     </select>
   </div>
+  <label class="over-timeline" title="These LED effects play on top of whatever the Timeline's LED rows show: media, colours and patterns">
+    <input type="checkbox" checked={$project.wledFxOverTimeline === true}
+      onchange={(event) => project.setWLEDFxOverTimeline((event.target as HTMLInputElement).checked)} />
+    Play over the Timeline
+  </label>
 
   <section class="catalog">
     <div class="catalog-title">
@@ -693,4 +698,5 @@
   .empty {
     padding: 14px; border: 1px dashed var(--ga-line-2); border-radius: var(--ga-r-hard); color: var(--ga-ink-2); font-size: var(--ga-text-meta); text-align: center; line-height: 1.5;
   }
+  .over-timeline { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--ga-ink1, #9aa0ac); padding: 4px 2px 8px; }
 </style>

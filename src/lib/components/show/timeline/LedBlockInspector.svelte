@@ -43,7 +43,7 @@
   <label class="insp-field">
     <span>Shows</span>
     <select value={clip.kind} onchange={(e) => setKind((e.currentTarget as HTMLSelectElement).value as LedBlockKind)} data-led-kind>
-      {#each LED_BLOCK_KINDS as k (k)}<option value={k}>{LED_KIND_LABELS[k]}</option>{/each}
+      {#each LED_BLOCK_KINDS.filter((k) => k !== 'media' || clip.kind === 'media') as k (k)}<option value={k}>{LED_KIND_LABELS[k]}</option>{/each}
     </select>
   </label>
   {#if clip.kind === 'effect'}
@@ -65,6 +65,17 @@
       </label>
     {/each}
   {/if}
+  {#if clip.kind === 'media'}
+    <span class="insp-media" title="Drop another shader, video or image on the row for a new block">{clip.media?.name ?? 'Media'} · {clip.media?.kind}</span>
+    <label class="insp-field" title="How the picture sits on the LEDs' layout">
+      <span>Fit</span>
+      <select value={clip.fit ?? 'fill'} onchange={(e) => patch({ fit: (e.currentTarget as HTMLSelectElement).value as TimelineLedClip['fit'] })} data-led-fit>
+        <option value="fill">Fill</option>
+        <option value="stretch">Stretch</option>
+        <option value="contain">Contain</option>
+      </select>
+    </label>
+  {/if}
   {#if clip.kind === 'look'}
     <span class="insp-palettes" role="radiogroup" aria-label="Colors">
       {#each LOOK_PALETTES as p (p.id)}
@@ -75,7 +86,7 @@
       {/each}
     </span>
   {/if}
-  {#if clip.kind !== 'follow' && clip.kind !== 'look'}
+  {#if clip.kind !== 'follow' && clip.kind !== 'look' && clip.kind !== 'media'}
     <label class="insp-field"><span>Color</span><input type="color" value={clip.color} onchange={(e) => patch({ color: (e.currentTarget as HTMLInputElement).value })} data-led-color /></label>
   {/if}
   {#if clip.kind === 'gradient' || clip.kind === 'effect'}
@@ -150,4 +161,5 @@
     color: var(--ga-rec, #FF4757); font-size: 12px; font-weight: 600; padding: 0 10px; border-radius: 3px; cursor: pointer; font-family: inherit;
   }
   .insp-close { background: none; border: none; color: var(--ga-ink-2, #888); font-size: 16px; cursor: pointer; padding: 2px 6px; line-height: 1; }
+  .insp-media { font-size: 12px; color: var(--ga-ink1, #9aa0ac); max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>

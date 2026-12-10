@@ -11,18 +11,23 @@
  *   gradient  colour → second colour along the strip (moving with speed)
  *   chase     a runner of colour along the strip
  *   look      a shape Look's colours carried onto the strip
+ *   media     a shader, video or image played across the fixture's LEDs as
+ *             a picture (the fixture's LEDs are its pixels; see ledMedia.ts)
  *
  * An LED row with blocks is dark between them (black frames keep WLED from
  * falling back to its own effect); a row with no blocks anywhere leaves the
  * controller to the project's own LED output. Saved in the Timeline as
  * plain JSON (`ledClips`); see normalizeLedClip.
  */
-import type { WLEDEffect, WLEDPatternId } from '../../types';
+import type { ShowClipMedia, WLEDEffect, WLEDPatternId } from '../../types';
 import { WLED_PATTERN_CATALOG } from '../../wled/effects';
 import { normalizeWhere, type WhereSpec } from '../where/whereModel';
 import { generateUUID } from '../../utils/uuid';
 
-export const LED_BLOCK_KINDS = ['follow', 'effect', 'colour', 'gradient', 'chase', 'look'] as const;
+export const LED_BLOCK_KINDS = ['follow', 'effect', 'colour', 'gradient', 'chase', 'look', 'media'] as const;
+/** How a media block's picture sits on the fixture's LED layout. */
+export type LedMediaFit = 'stretch' | 'fill' | 'contain';
+export const LED_MEDIA_FITS: readonly LedMediaFit[] = ['fill', 'stretch', 'contain'];
 export type LedBlockKind = (typeof LED_BLOCK_KINDS)[number];
 
 export interface TimelineLedClip {
@@ -53,6 +58,10 @@ export interface TimelineLedClip {
   paletteId?: string;
   where?: WhereSpec | null;
   label?: string;
+  /** Media: what plays on the LEDs (a shader, video or image). */
+  media?: ShowClipMedia;
+  /** Media: how its picture sits on the LEDs' layout (default fill). */
+  fit?: LedMediaFit;
 }
 
 export const LED_DEFAULT_SECONDS = 8;
@@ -100,6 +109,12 @@ export function normalizeLedClip(raw: unknown): TimelineLedClip | null {
   const where = normalizeWhere(c.where);
   if (where) clip.where = { ...where, members: 'leds' };
   if (typeof c.label === 'string' && c.label) clip.label = c.label;
+  if (kind === 'media') {
+    const m = c.media as Record<string, unknown> | undefined;
+    if (!m || typeof m !== 'object' || !['shader', 'video', 'image'].includes(String(m.kind))) return null;
+    clip.media = { ...(m as unknown as ShowClipMedia) };
+    clip.fit = (LED_MEDIA_FITS as readonly string[]).includes(String(c.fit)) ? (c.fit as LedMediaFit) : 'fill';
+  }
   return clip;
 }
 
@@ -140,6 +155,7 @@ export function ledClipName(c: TimelineLedClip): string {
     case 'gradient': return 'Gradient';
     case 'chase': return 'Chase';
     case 'look': return 'Look';
+    case 'media': return c.media?.name || 'Media';
   }
 }
 

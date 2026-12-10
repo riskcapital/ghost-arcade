@@ -64,6 +64,8 @@ import { createLedSourceState, ledSourceNeedsPicture, renderLedSource, type LedS
 import { lineLedOverrides } from '../timeline/lines/lineRuntime';
 import { applyLedControllerOverrides, applyLedEffectOverrides } from '../timeline/lines/stageLedParams';
 import { currentLedTimeline } from '../timeline/leds/ledRuntime';
+import { readLedMediaFrames } from '../timeline/leds/ledMedia';
+import { invoke as bridgeInvoke } from '../bridge';
 import { controllerNeedsPicture, renderTimelineLeds } from '../timeline/leds/ledRender';
 import { acquireNativeCompositeMirror, compositeMirrorCanvas, compositeMirrorPixels, type CompositeMirrorHandle } from '../sync/nativeCompositeMirror';
 import { onLedTimelineChange } from '../timeline/leds/ledRuntime';
@@ -335,7 +337,9 @@ function packRGB(state: SenderState, imageData: { data: Uint8ClampedArray; width
     // The Timeline's LED rows, when they reach this controller; else the
     // project's own LED FX over the sampled picture.
     const timeline = currentLedTimeline();
-    timelineDriven = !!timeline && renderTimelineLeds(state.controller, timeline.clips, { ...timeline, lines: (id) => timeline.lines.get(id), source: state.sourceBuffer }, state.effectBuffer);
+    // Media blocks: keep their pictures coming from the core (one read in flight each).
+    if (timeline) readLedMediaFrames(bridgeInvoke, nowMs);
+    timelineDriven = !!timeline && renderTimelineLeds(state.controller, timeline.clips, { ...timeline, lines: (id) => timeline.lines.get(id), source: state.sourceBuffer, points: state.samplePoints, aspect: (currentProject?.width ?? 16) / Math.max(1, currentProject?.height ?? 9) }, state.effectBuffer);
     const panelEffects = applyLedEffectOverrides(currentProject?.wledEffects ?? [], ledLines) as WLEDEffect[];
     if (!timelineDriven) {
       renderLedSource(
@@ -349,7 +353,12 @@ function packRGB(state: SenderState, imageData: { data: Uint8ClampedArray; width
         nowMs,
         currentBpm
       );
-    } else if (effectsTouchOutput(state.controller, currentProject?.wledGroups ?? [], panelEffects, currentProject?.wledEffectAutomation)) {
+    } else if (
+      (currentProject?.wledFxOverTimeline === true && panelEffects.length > 0)
+      || effectsTouchOutput(state.controller, currentProject?.wledGroups ?? [], panelEffects, currentProject?.wledEffectAutomation)
+    ) {
+      // "LED effects over the Timeline" (or a latched LED FX / auto-play):
+      // the project's LED effects play over what the Timeline's rows show.
       // A latched LED FX (or the LED FX auto-play) is a live take-over: it
       // plays over the Timeline's LED rows, as it does over the picture.
       applyWLEDEffects(

@@ -59,6 +59,7 @@ export const LED_KIND_LABELS: Record<LedBlockKind, string> = {
   gradient: 'Gradient',
   chase: 'Chase',
   look: 'Look',
+  media: 'Media',
 };
 
 /** A new block's fields per kind. */
@@ -69,6 +70,7 @@ export function newLedBlockFields(kind: LedBlockKind): Partial<TimelineLedClip> 
     case 'gradient': return { kind, color: '#ff2bd6', color2: '#00e5ff', speed: 0 };
     case 'look': return { kind, paletteId: 'neon', speed: 0.25 };
     case 'follow': return { kind };
+    case 'media': return { kind, fit: 'fill' };
     default: return { kind: 'colour', color: '#ff2bd6' };
   }
 }
@@ -86,6 +88,7 @@ export function ledBlockBackground(c: TimelineLedClip): string {
     }
     case 'effect': return `repeating-linear-gradient(135deg, ${c.color}55 0 6px, ${c.color2}55 6px 12px)`;
     case 'follow': return 'linear-gradient(180deg, rgba(92,225,230,0.35), rgba(92,225,230,0.12))';
+    case 'media': return 'repeating-linear-gradient(90deg, rgba(255,184,77,0.45) 0 10px, rgba(255,184,77,0.2) 10px 14px)';
   }
 }
 

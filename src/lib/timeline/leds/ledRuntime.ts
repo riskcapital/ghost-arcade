@@ -7,6 +7,7 @@
  */
 import type { LedLookOnStrips, LedLineValues } from './ledRender';
 import type { TimelineLedClip } from './ledClips';
+import { updateLedMediaLayers } from './ledMedia';
 
 export interface LedTimelineState {
   time: number;
@@ -30,6 +31,8 @@ export function publishLedTimeline(state: LedTimelineState | null): void {
   const next = state && (state.clips.length || state.allDriven) ? state : null;
   if (next === current) return;
   current = next;
+  // Media blocks render on hidden layers while they play (ledMedia.ts).
+  updateLedMediaLayers(next?.clips ?? [], next?.time ?? 0);
   for (const listener of listeners) {
     try { listener(); } catch (error) { console.warn('[LedTimeline] listener failed:', error); }
   }

@@ -5938,6 +5938,8 @@ export interface Project {
   /** Project-scoped LED performance effects shown in VJ mode. */
   wledEffects?: WLEDEffect[];
   wledEffectAutomation?: WLEDEffectAutomation;
+  /** The project's LED effects always play over the Timeline's LED rows (media, colours, patterns). */
+  wledFxOverTimeline?: boolean;
   /** Signal bus routes: live signals patched to parameters (control/signalBus.ts).
    *  Optional so older projects load unchanged. */
   signalRoutes?: SignalRoute[];

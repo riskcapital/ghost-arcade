@@ -4526,6 +4526,12 @@ void main() {
       }));
       recordDiscreteAction();
     },
+    /** The project's LED effects play over the Timeline's LED rows (media blocks too). */
+    setWLEDFxOverTimeline(on: boolean) {
+      update((project) => ({ ...project, wledFxOverTimeline: on }));
+      recordDiscreteAction();
+    },
+
     updateWLEDEffectAutomation(fields: Partial<WLEDEffectAutomation>) {
       update((project) => ({
         ...project,

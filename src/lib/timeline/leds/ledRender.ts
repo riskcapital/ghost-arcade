@@ -15,6 +15,7 @@
  */
 import type { WLEDController, WLEDEffect } from '../../types';
 import { applyWLEDEffects, getWLEDPatternDefinition } from '../../wled/effects';
+import { ledMediaFrame, sampleLedMedia } from './ledMedia';
 import { parseWLEDHexColor } from '../../wled/mapping';
 import { lookPalette } from '../../looks/edgeLooks';
 import { ledSpotId } from '../where/spatialOrder';
@@ -39,6 +40,10 @@ export interface LedRenderContext {
   bpm: number;
   /** The stage picture sampled at the controller's LEDs (ledCount × 3). */
   source: Uint8Array | null;
+  /** Where each of the controller's LEDs sits (normalized, y down), for media blocks. */
+  points?: readonly { x: number; y: number }[];
+  /** The composition's width / height, so a media block keeps its shape on the LEDs. */
+  aspect?: number;
   /** A block's line values (`ledblock:` / `where:` keys). */
   lines?: (clipId: string) => LedLineValues | undefined;
   /** LED blocks with a where line: block id → fixture spot id → weight. */
@@ -136,6 +141,14 @@ export function renderLedBlock(clip: TimelineLedClip, span: { start: number; cou
     px[i * 3 + 2] = Math.round(Math.max(0, Math.min(255, b * brightness)));
   };
   switch (clip.kind) {
+    case 'media': {
+      // The block's picture laid across these LEDs' own layout (ledMedia.ts).
+      const frame = ledMediaFrame(clip.id);
+      const pts = ctx.points?.slice(span.start, span.start + n) ?? [];
+      if (!frame || pts.length < n) { px.fill(0, 0, n * 3); return; }
+      sampleLedMedia(frame, pts, clip.fit ?? 'fill', px, brightness, ctx.aspect ?? 1);
+      return;
+    }
     case 'follow': {
       for (let i = 0; i < n; i++) {
         const o = (span.start + i) * 3;

@@ -4,7 +4,9 @@
    * block to move it (also onto another LED row), its edges to trim it;
    * double-click an empty stretch for a Colour block there; drop a Look card
    * on a row for a Look block, or an LED FX card for a block playing that
-   * effect. A block with a where line shows its band.
+   * effect; drop a shader, video or image (a tray card or a file) for a Media
+   * block, played across the fixture's LEDs as a picture. A block with a
+   * where line shows its band.
    */
   import { showTimeline, type ShowTimelineSelection } from '../../../stores/showTimeline';
   import { showSlice } from './timelineSlices';
@@ -14,6 +16,10 @@
   import { trimEdgeWidth } from './trackLayout';
   import { formatPrecise } from './timeFormat';
   import WhereBand from './WhereBand.svelte';
+  import { clipMediaFromFile, clipMediaFromTrayPayload, isTrackMediaFile, MEDIA_SOURCE_DRAG_TYPE, withShaderDefaults } from './clipMedia';
+  import { mayCarryTrackMedia } from './trackDrops';
+  import { showToast } from '../../../stores/errorToast';
+  import type { ShowClipMedia } from '../../../types';
   import { ledRows, ledGroupFolded, ledBlockBackground, ledRowAtY, LED_GROUP_HEADER_HEIGHT, LED_ROW_HEIGHT, newLedBlockFields, LED_KIND_LABELS } from './ledRowsUi';
 
   interface Props {
@@ -80,8 +86,36 @@
     showTimeline.addLedClip(row.id, timeAt(e), newLedBlockFields('colour'));
   }
 
+  /** A shader, video or image becomes a Media block on the row (ledMedia.ts). */
+  function addMediaBlock(rowId: string, at: number, media: ShowClipMedia) {
+    if (media.kind !== 'shader' && media.kind !== 'video' && media.kind !== 'image') {
+      showToast('LED rows take a shader, a video or an image.', 'warning');
+      return;
+    }
+    const seconds = media.kind === 'video' && media.sourceDuration && media.sourceDuration > 0.5 ? media.sourceDuration : 8;
+    showTimeline.addLedClip(rowId, at, { ...newLedBlockFields('media'), media: withShaderDefaults(media), duration: seconds });
+  }
+
+  async function dropMedia(e: DragEvent, rowId: string, at: number): Promise<boolean> {
+    const dt = e.dataTransfer;
+    if (!dt) return false;
+    const raw = dt.getData(MEDIA_SOURCE_DRAG_TYPE);
+    if (raw) {
+      let media: ShowClipMedia | null = null;
+      try { media = clipMediaFromTrayPayload(JSON.parse(raw)); } catch { media = null; }
+      if (media) addMediaBlock(rowId, at, media);
+      return true;
+    }
+    const file = Array.from(dt.files ?? []).find((f) => isTrackMediaFile(f));
+    if (file) {
+      try { addMediaBlock(rowId, at, await clipMediaFromFile(file)); } catch { showToast('That file could not be read.', 'warning'); }
+      return true;
+    }
+    return false;
+  }
+
   function dragover(e: DragEvent) {
-    if (!carriesEdgeLook(e.dataTransfer) && !carriesLedFxDrag(e.dataTransfer)) return;
+    if (!carriesEdgeLook(e.dataTransfer) && !carriesLedFxDrag(e.dataTransfer) && !(e.dataTransfer && mayCarryTrackMedia(e.dataTransfer))) return;
     const row = rowAt(e);
     dropRow = row?.id ?? null;
     if (!row) return;
@@ -91,6 +125,14 @@
   }
   function drop(e: DragEvent) {
     const row = rowAt(e);
+    if (row && e.dataTransfer && mayCarryTrackMedia(e.dataTransfer)) {
+      dropRow = null;
+      e.preventDefault();
+      e.stopPropagation();
+      // Read the files now: the DataTransfer empties once the drop event ends.
+      void dropMedia(e, row.id, timeAt(e));
+      return;
+    }
     const ledFx = carriesLedFxDrag(e.dataTransfer) ? readLedFxDrag(e.dataTransfer) : null;
     if (ledFx && row) {
       dropRow = null;

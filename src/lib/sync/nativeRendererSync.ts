@@ -5,6 +5,7 @@ import { setLiveClockOrigin } from './liveClock';
 import { applyParamOverrides, type ParamOverrideSet } from '../keyframes/applyParamOverrides';
 import { withGroupsApart } from '../renderer/groupsApart';
 import { currentLineFrame } from '../timeline/lines/lineRuntime';
+import { ledMediaLayers, withLedMediaLayers } from '../timeline/leds/ledMedia';
 import { timelineCompositionEffects } from '../timeline/stagefx/stageFxState';
 import { applyLookLines, lineBlockValues, lineLayerValues, wearsLookWithLines } from '../timeline/lines/lineTargets';
 import { applyStageOverrides } from '../timeline/lines/stageLedParams';
@@ -4394,6 +4395,10 @@ export class NativeRendererSync {
     this.outputStateUnsubs.push(settings.subscribe(() => this.pushDomeView()));
     this.outputStateUnsubs.push(domeView.subscribe(() => this.pushDomeView()));
     this.outputStateUnsubs.push(mappingSolo.subscribe(() => this.requestFrame()));
+    // A media block on an LED row started or ended: send the scene with its hidden layer.
+    this.outputStateUnsubs.push(ledMediaLayers.subscribe(() => {
+      if (this.desiredWidth > 0 && this.desiredHeight > 0) void this.flush(this.desiredWidth, this.desiredHeight, this.latestLayers);
+    }));
     // Settings > Output frame rate is the engine's draw rate (default 60).
     this.outputStateUnsubs.push(settings.subscribe((s) => {
       const fps = Number(s?.performance?.outputFrameRate);
@@ -5250,7 +5255,8 @@ export class NativeRendererSync {
           await this.flushOnce(
             this.exportOutput?.width ?? this.desiredWidth,
             this.exportOutput?.height ?? this.desiredHeight,
-            this.applyTimelineOverrides(this.frameLayers ? this.frameLayers(this.latestLayers) : this.latestLayers),
+            // Media blocks on the Timeline's LED rows render on hidden layers (ledMedia.ts), last.
+            withLedMediaLayers(this.applyTimelineOverrides(this.frameLayers ? this.frameLayers(this.latestLayers) : this.latestLayers)),
           );
         } finally {
           // The frame's commands are sent: now the zones that fired while it
