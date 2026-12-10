@@ -3,7 +3,7 @@
  import Icon from './StudioIcon.svelte';
  import InfoTip from './ui/InfoTip.svelte';
  import {findPainting,paintingSize,rectifyPainting,clockwiseFromTopLeft} from '../../mobile/studio/painting';
- import {openAutoMapCamera,uprightTurn,mapSurface,type AutoMapCamera,type AutoMapProjector,type AutoMapResult} from '../../mobile/studio/autoMap';
+ import {openAutoMapCamera,uprightTurn,mapSurface,AUTO_MAP_STOPPED,type AutoMapCamera,type AutoMapProjector,type AutoMapResult} from '../../mobile/studio/autoMap';
  import {surfaceDepthQuality,homography,unitCorners,project,exportCalibration,grayPatternPlan,type Calibration,type UV,type Reference} from '../../mobile/studio/calibration';
  import {captureCalibrationReference,shareCalibrationPreparation} from '../../mobile/studio/captureToolkit';
  import {acquireNativeFeed} from '../../mobile/studio/nativeLive';
@@ -46,10 +46,12 @@
   try{await shareFile(`automap-${lastDiagnostics.bundle.createdAt.replace(/[:.]/g,'-')}.json`,new Blob([JSON.stringify({...lastDiagnostics.bundle,files:lastDiagnostics.files})],{type:'application/json'}),'application/json',e.currentTarget as HTMLElement);}
   catch(err){message=err instanceof Error?err.message:'The diagnostics could not be saved.';}
  }
- function sendDesktop(){try{const live=mapped.filter(m=>!skipped.has(m.surfaceId)&&surfaces.some(s=>s.id===m.surfaceId));const c=draft();let base:Record<string,unknown>;try{base=exportCalibration(c);}catch(e){if(!live.length)throw e;base={...c};}onsend?.(JSON.stringify({...base,mappedSurfaces:live.map(({name,screenId,screenName,points,rmsPx,edgePx,curved})=>({name,screenId,screenName,points,rmsPx,...(edgePx!==undefined?{edgePx:Math.round(edgePx*100)/100}:{}),...(curved?meshPayload(curved.surface):{})}))}));message=live.length?`Sent ${live.length} mapped surface${live.length===1?'':'s'}. On the desktop, choose Create layers.`:"Sent for desktop review; output geometry is not changed until applied there.";}catch(e){message=(e as Error).message;}}
+ function sendDesktop(){try{const live=mapped.filter(m=>!skipped.has(m.surfaceId)&&surfaces.some(s=>s.id===m.surfaceId));const c=draft();let base:Record<string,unknown>;try{base=exportCalibration(c);}catch(e){if(!live.length)throw e;base={...c};}onsend?.(JSON.stringify({...base,mappedSurfaces:live.map(({surfaceId,name,screenId,screenName,points,rmsPx,edgePx,curved})=>({surfaceId,name,screenId,screenName,points,rmsPx,...(edgePx!==undefined?{edgePx:Math.round(edgePx*100)/100}:{}),...(curved?meshPayload(curved.surface):{})}))}));message=live.length?`Sent ${live.length} mapped surface${live.length===1?'':'s'}. On the desktop, choose Create layers.`:"Sent for desktop review; output geometry is not changed until applied there.";}catch(e){message=(e as Error).message;}}
  export let lidar=false;
  /** Runs the stripe capture against a paired desktop. Only set when paired. */
- export let automap:((camera:AutoMapCamera,progress:(text:string,fraction?:number)=>void,options?:{screenId?:string})=>Promise<AutoMapResult>)|undefined=undefined;
+ export let automap:((camera:AutoMapCamera,progress:(text:string,fraction?:number)=>void,options?:{screenId?:string;signal?:AbortSignal})=>Promise<AutoMapResult>)|undefined=undefined;
+ /** The paired desktop pins paintings in true perspective (studio_capabilities.calibrationTransfer); older desktops stretch them bilinearly. */
+ export let perspectivePaintings=false;
  // ── Room scan for Depth mode ────────────────────────────────────────────
  // The same auto-map, run with LiDAR, turned into the capture the desktop's
  // Depth mode reads (depthCapture.ts). Offered when the paired desktop takes one.
@@ -192,12 +194,14 @@
    const image=new Image();image.src=reference.image;await image.decode();
    const canvas=document.createElement('canvas');canvas.width=projector.decoded.width;canvas.height=projector.decoded.height;
    const context=canvas.getContext('2d',{willReadFrequently:true})!;context.drawImage(image,0,0,canvas.width,canvas.height);
-   const cut=rectifyPainting(context.getImageData(0,0,canvas.width,canvas.height),fit.toProjector,quad,size);
+   // Cut for the way this desktop pins the picture, and say so when it is the true-perspective pin.
+   const pin=perspectivePaintings?'perspective':'bilinear';
+   const cut=rectifyPainting(context.getImageData(0,0,canvas.width,canvas.height),fit.toProjector,quad,size,pin);
    const out=document.createElement('canvas');out.width=size.width;out.height=size.height;
    const pixels=out.getContext('2d')!.createImageData(size.width,size.height);pixels.data.set(cut);out.getContext('2d')!.putImageData(pixels,0,0);
    const surface={id:crypto.randomUUID(),name:'Painting',points:outline};
    onsend(JSON.stringify({schema:'ghost-calibration',version:1,id:crypto.randomUUID(),name,created:new Date().toISOString(),status:'prepared',reference,surfaces:[surface],projectors:[],
-    mappedSurfaces:[{name:'Painting',screenId:projector.id,screenName:projector.name,points:fit.points,rmsPx:fit.rmsPx,image:out.toDataURL('image/jpeg',.92)}]}));
+    mappedSurfaces:[{surfaceId:surface.id,name:'Painting',screenId:projector.id,screenName:projector.name,points:fit.points,rmsPx:fit.rmsPx,image:out.toDataURL('image/jpeg',.92),...(pin==='perspective'?{imageWarp:'perspective'}:{})}]}));
    message=`Painting sent (fit ${fit.rmsPx.toFixed(1)} px). On the desktop, choose Create layers.`;
   }catch(e){message=e instanceof Error?e.message:'The painting could not be sent.';}
   finally{paintingBusy=false;}
@@ -212,13 +216,13 @@
  function mapOutline(outline:UV[]){let best:{projector:AutoMapProjector;points:UV[];rmsPx:number;agree:number;toProjector:number[]}|undefined,why='';
   for(const projector of scan){try{const m=mapSurface(projector,outline);if(!best||m.agree>best.agree)best={projector,...m};}catch(e){why=e instanceof Error?e.message:'';}}
   if(!best)throw new Error(why||'This surface could not be mapped.');return best;}
- let framing=false,preview:HTMLVideoElement,previewCanvas:HTMLCanvasElement,autoCamera:(AutoMapCamera&{stop():void})|undefined;
+ let framing=false,preview:HTMLVideoElement,previewCanvas:HTMLCanvasElement,autoCamera:(AutoMapCamera&{stop():void;setTurn?(turn:0|90|180|270):void})|undefined;
  // With LiDAR the scan runs on the depth camera, so curved forms get a mesh; otherwise the plain camera.
- async function openAuto(){clearTimeout(verifyTimer);if(autoCamera)closeAuto();framing=true;message='Starting the camera…';
+ async function openAuto(){clearTimeout(verifyTimer);clearInterval(verifyTick);verifyUntil=0;if(autoCamera)closeAuto();framing=true;message='Starting the camera…';
   if(FIXTURE&&depth){await tick();autoCamera={grab:()=>Promise.reject(new Error('Fixture')),stop(){}};message='';return;}
   // The motion permission must be asked straight from the tap, before anything else waits.
   const held=lidar?null:await uprightTurn();await tick();try{autoCamera=lidar?await openLidarAutoMapCamera(previewCanvas):await openAutoMapCamera(preview,held?.turn??0);stopRemote=remote?.(autoCamera);message='';}catch(e){framing=false;message=e instanceof Error?e.message:'The camera could not start.';}}
- function closeAuto(){stopRemote?.();stopRemote=undefined;autoCamera?.stop();autoCamera=undefined;framing=false;}
+ function closeAuto(){clearTimeout(verifyTimer);clearInterval(verifyTick);verifyUntil=0;stopRemote?.();stopRemote=undefined;autoCamera?.stop();autoCamera=undefined;framing=false;}
  // The camera screen may turn sideways (a projection is wide, and the layout reflows); the photos are
  // turned upright by gravity, not by the screen, so the scan is the same either way.
  let releaseRotation:(()=>void)|undefined,portrait=false;
@@ -227,9 +231,14 @@
  onDestroy(()=>releaseRotation?.());
  async function startAuto(){
   if(!autoCamera||!automap)return;busy=true;
+  // Which way is up, now (plain camera; LiDAR frames carry their own): the phone may have been turned since the preview opened.
+  // Asked straight from the tap, for the motion permission.
+  if(!lidar&&!FIXTURE&&autoCamera.setTurn){const held=await uprightTurn();if(held.gravity&&autoCamera?.setTurn)autoCamera.setTurn(held.turn);}
+  if(!autoCamera){busy=false;return;}
   if(depth&&FIXTURE){try{for(let k=1;k<=20;k++){if(depthStopped)return;fraction=k/20*.85;message=k<18?`Screen 1: pattern ${k} of 17`:'Measuring depth';report(k<18?'patterns':'measuring',fraction);await new Promise(r=>setTimeout(r,90));}fraction=1;await finishDepth(null);}catch(e){depthFailed=e instanceof Error?e.message:'The scan failed.';}finally{busy=false;closeAuto();}return;}
   try{
-   fraction=0;const result=await automap(autoCamera,(text,part)=>{message=text;if(part!==undefined)fraction=part;if(depth)report(stageOf(text),part);},depth&&depthRequest?.screenId?{screenId:depthRequest.screenId}:undefined);
+   running=new AbortController();
+   fraction=0;const result=await automap(autoCamera,(text,part)=>{message=text;if(part!==undefined)fraction=part;if(depth)report(stageOf(text),part);},{...(depth&&depthRequest?.screenId?{screenId:depthRequest.screenId}:{}),signal:running.signal});
    reference=result.reference;surfaces=[];points=[];mode='surface';
    projectors=result.projectors.map(p=>({id:crypto.randomUUID(),name:p.name,width:p.width,height:p.height,corners:p.corners}));
    scan=result.projectors;mapped=[];skipped=new Set();painting=null;curvedScans=[];
@@ -248,14 +257,21 @@
    const meshes=curved.length;
    if(depth){if(!depthStopped)await finishDepth(result);return;}
    message=surfaces.length?(result.depthError?`Depth was not measured (${result.depthError}) Curved forms were not meshed.`:''):(meshes||result.depth?'Nothing the projector lights could be mapped. Dim the room and try again, or trace a surface by hand.':'No flat surface was found in the scan. Dim the room and try again, or trace a surface by hand.');
-  }catch(e){message=e instanceof Error?e.message:'Auto map failed.';if(depth){depthFailed=depthStopped?depthFailed:message;message='';if(asked&&!depthStopped){report('error',undefined,depthFailed);ondepthdone();asked=false;}}}
-  finally{busy=false;
-   // After a scan the camera stays on for a few minutes while the results show, so the desktop can
-   // photograph its verification pattern from the same pose (Calibration → Verify with the phone).
-   if(!depth&&surfaces.length&&autoCamera){framing=false;clearTimeout(verifyTimer);verifyTimer=setTimeout(closeAuto,5*60_000);}else closeAuto();}
+  }catch(e){message=e instanceof Error?(e.message===AUTO_MAP_STOPPED?'Scan stopped.':e.message):'Auto map failed.';if(depth){depthFailed=depthStopped?depthFailed:message;message='';if(asked&&!depthStopped){report('error',undefined,depthFailed);ondepthdone();asked=false;}}}
+  finally{busy=false;running=undefined;
+   if(!depth&&surfaces.length&&scan.length&&autoCamera){framing=false;keepForVerify();}else closeAuto();}
  }
- let verifyTimer:ReturnType<typeof setTimeout>|undefined;
- onDestroy(()=>clearTimeout(verifyTimer));
+ /** The scan in progress, so Stop can end it between photos. */
+ let running:AbortController|undefined;
+ function stopAuto(){running?.abort();}
+ // After a scan the camera stays on for a few minutes while the results show, so the desktop can
+ // photograph its verification pattern from the same pose (Calibration → Verify with the phone).
+ // A pill says so with the time left; leaving the results or tapping Done lets it go.
+ const VERIFY_MS=5*60_000;
+ let verifyTimer:ReturnType<typeof setTimeout>|undefined,verifyTick:ReturnType<typeof setInterval>|undefined,verifyUntil=0,now=Date.now();
+ function keepForVerify(){clearTimeout(verifyTimer);clearInterval(verifyTick);verifyUntil=Date.now()+VERIFY_MS;now=Date.now();verifyTimer=setTimeout(closeAuto,VERIFY_MS);verifyTick=setInterval(()=>now=Date.now(),1000);}
+ $: verifyLeft=verifyUntil&&autoCamera?Math.max(0,Math.ceil((verifyUntil-now)/1000)):0;
+ onDestroy(()=>{clearTimeout(verifyTimer);clearInterval(verifyTick);});
  onDestroy(closeAuto);
  let name='Stage calibration',reference:Reference|undefined,mode:'corners'|'surface'='corners',points:UV[]=[],surfaces:Calibration['surfaces']=[],projectors:Calibration['projectors']=[];
  let projectorName='Projector 1',width=1080,height=1920,message='',busy=false,saved:Calibration[]=[],photo:HTMLDivElement;
@@ -308,6 +324,7 @@
    {#if busy}
     <div class="am-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(fraction*100)}><i style:width={`${fraction*100}%`}></i></div>
     <p class="am-hint">Keep the phone still and stay out of the beam.</p>
+    {#if !FIXTURE}<div class="am-actions"><button class="quiet wide" onclick={stopAuto}>Stop</button></div>{/if}
    {:else}
     <p class="am-lead">Prop the phone where it sees the objects and the projection, then tap Start.<InfoTip label="How the room scan works"><ol><li>The projector shows stripes while the phone watches.</li><li>Then it goes dark while the LiDAR measures depth.</li><li>The phone sends the room to the desktop's Depth mode.</li></ol></InfoTip></p>
     {#if portrait}<p class="am-note">Turn the phone sideways: the projection is wide, so the surfaces fill more of the picture.</p>{/if}
@@ -321,6 +338,7 @@
   {#if busy}
    <div class="am-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(fraction*100)}><i style:width={`${fraction*100}%`}></i></div>
    <p class="am-hint">Keep the phone still and stay out of the beam.</p>
+   <div class="am-actions"><button class="quiet wide" onclick={stopAuto}>Stop</button></div>
   {:else}
    {#if portrait}<p class="am-note">Turn the phone sideways: the projection is wide, so the surfaces fill more of the picture.</p>{/if}
    <ul class="am-check"><li>Every surface you want is in the picture</li><li>The phone is propped so it cannot move</li><li>The room is dim</li>{#if lidar}<li>Curved and organic forms get a mesh from LiDAR, within about 4 m</li>{/if}</ul>
@@ -343,6 +361,7 @@
    {#each scanned as s,i}{@const c=centre(s.points)}<b class="am-tag" class:off={skipped.has(s.id)} style:left={`${c.x/10}%`} style:top={`${c.y/10}%`}>{i+1}</b>{/each}
   </div>
   <div class="am-summary"><strong>{sending} of {scanned.length} surfaces</strong><span>Tap a surface to switch it off</span></div>
+  {#if verifyLeft}<p class="am-live" role="status"><i aria-hidden="true"></i>Camera live for Verify · {Math.floor(verifyLeft/60)}:{String(verifyLeft%60).padStart(2,'0')}<button class="quiet" onclick={closeAuto}>Done</button></p>{/if}
   <div class="am-chips">{#each scanned as s,i}{@const m=mapped.find(x=>x.surfaceId===s.id)}<button class="am-chip" class:on={!skipped.has(s.id)} aria-pressed={!skipped.has(s.id)} onclick={()=>toggle(s.id)}><b>{i+1}</b>{skipped.has(s.id)?'Off':m?.curved?'Mesh':'On'}</button>{/each}</div>
   {#each mapped.filter(m=>m.curved&&!skipped.has(m.surfaceId)) as m (m.surfaceId)}{@const n=scanned.findIndex(s=>s.id===m.surfaceId)+1}
    <div class="am-mode" role="radiogroup" aria-label={`Surface ${n}: how the picture sits on it`}><span><b>{n}</b>Curved</span>
@@ -350,7 +369,7 @@
     <button role="radio" aria-checked={m.curved?.surface.mode==='camera'} class:on={m.curved?.surface.mode==='camera'} onclick={()=>setMode(m,'camera')}>Match camera view</button>
    </div>
   {/each}
-  <div class="am-actions">{#if onsend}<button class="primary" onclick={sendDesktop} disabled={!sending}>Send {sending} to desktop</button>{/if}<button class="quiet" onclick={openAuto}>Scan again</button>{#if lastDiagnostics}<button class="quiet" onclick={saveDiagnostics}>Save diagnostics</button>{/if}<button class="quiet" onclick={()=>onclose()} disabled={busy}>Done</button></div>
+  <div class="am-actions">{#if onsend}<button class="primary" onclick={sendDesktop} disabled={!sending}>Send {sending} to desktop</button>{/if}<button class="quiet" onclick={openAuto}>Scan again</button>{#if lastDiagnostics}<button class="quiet" onclick={saveDiagnostics}>Save diagnostics</button>{/if}<button class="quiet" onclick={()=>{closeAuto();onclose();}} disabled={busy}>Done</button></div>
   <button class="am-painting" onclick={startPainting}><b>Painting on this wall?</b><span>Outline it and send its photo, already lined up and cropped.</span></button>
  {:else}
   <div class="am-hero">
@@ -423,6 +442,9 @@
  .am-readout dt{font-size:12px;color:var(--ga-ink-2)}.am-readout dd{margin:0;font:600 17px/1.2 system-ui;font-variant-numeric:tabular-nums}
  .am-note{display:flex;align-items:center;gap:4px;font-size:12px;margin:10px 0 0}.am-note :global(.ga-info){margin:-12px 0}
  .am-actions .wide{flex:1}
+ .am-live{display:flex;align-items:center;gap:8px;margin:10px 0 0;padding:6px 6px 6px 12px;border-radius:999px;background:var(--ga-raise,#1b1f26);font-size:12px;font-variant-numeric:tabular-nums}
+ .am-live i{width:8px;height:8px;border-radius:50%;background:#ff5a4f;box-shadow:0 0 0 3px #ff5a4f33}
+ .am-live button{margin-left:auto;min-height:28px;padding:0 12px}
  .am-depth-entry b{color:var(--ga-on-ink)}
  .am-handle{position:absolute;width:26px;height:26px;margin:-13px 0 0 -13px;border-radius:50%;border:2px solid #fff;background:var(--ga-blue,#5278ff);box-shadow:0 1px 8px #000c;pointer-events:none}
  .am-handle.held{transform:scale(1.35);background:#fff;border-color:var(--ga-blue,#5278ff)}

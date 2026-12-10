@@ -7,7 +7,7 @@ import { INTERACTIVE_STARTERS, starterScene } from './interactiveLibrary';
 describe('desktop capabilities', () => {
   it('an older desktop (no flags) turns nothing new on', () => {
     const c = readDesktopCapabilities({ type: 'studio_capabilities', version: 1, nativeInteractive: true, visualFeeds: true });
-    expect(c).toEqual({ nativeInteractive: true, world: null, depthCapture: null, output: null, showActions: null });
+    expect(c).toEqual({ nativeInteractive: true, world: null, depthCapture: null, output: null, showActions: null, calibrationTransfer: false });
     expect(outputAspect(c)).toBeCloseTo(16 / 9);
   });
   it('reads the world, its tools, the depth limits and the output', () => {
@@ -20,6 +20,11 @@ describe('desktop capabilities', () => {
     expect(c.world?.tools).toEqual(['throw', 'push', 'pour', 'ignite', 'attract', 'repel', 'vortex']);
     expect(c.depthCapture).toEqual(DEPTH_CAPTURE_LIMITS);
     expect(outputAspect(c)).toBeCloseTo(1.6);
+  });
+  it('reads calibrationTransfer only at version 1', () => {
+    expect(readDesktopCapabilities({ calibrationTransfer: 1 }).calibrationTransfer).toBe(true);
+    expect(readDesktopCapabilities({ calibrationTransfer: 2 }).calibrationTransfer).toBe(false);
+    expect(readDesktopCapabilities({ calibrationTransfer: '1' }).calibrationTransfer).toBe(false);
   });
   it('a desktop may lower the limits but not raise them; malformed flags are off', () => {
     const c = readDesktopCapabilities({ interactiveWorld: 2, depthCapture: { version: 1, maxSurfaces: 8, maxSamplesTotal: 10 ** 9, maxOutline: 1 }, output: { width: -1, height: 5 } });

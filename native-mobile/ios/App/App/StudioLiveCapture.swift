@@ -338,22 +338,34 @@ final class StudioLiveCapture: NSObject, ARSessionDelegate, AVCaptureVideoDataOu
     }
 
     /// Holds exposure, focus and white balance, so every stripe photo is taken the same way.
+    /// Locking waits (up to about a second) for the exposure and white balance to settle on the
+    /// projector's white first; unlocking lets all three follow the picture again, so the next
+    /// projector's white can set them.
     func patternLock(_ locked: Bool, completion: @escaping (String?) -> Void) {
         queue.async {
             guard let device = ARWorldTrackingConfiguration.configurableCaptureDeviceForPrimaryCamera else { completion(nil); return }
-            do {
-                try device.lockForConfiguration()
-                defer { device.unlockForConfiguration() }
-                if locked {
-                    if device.isExposureModeSupported(.locked) { device.exposureMode = .locked }
-                    if device.isWhiteBalanceModeSupported(.locked) { device.whiteBalanceMode = .locked }
-                    if device.isFocusModeSupported(.locked) { device.focusMode = .locked }
-                } else {
-                    if device.isExposureModeSupported(.continuousAutoExposure) { device.exposureMode = .continuousAutoExposure }
-                    if device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) { device.whiteBalanceMode = .continuousAutoWhiteBalance }
-                }
-                completion(nil)
-            } catch { completion(error.localizedDescription) }
+            func apply() {
+                do {
+                    try device.lockForConfiguration()
+                    defer { device.unlockForConfiguration() }
+                    if locked {
+                        if device.isExposureModeSupported(.locked) { device.exposureMode = .locked }
+                        if device.isWhiteBalanceModeSupported(.locked) { device.whiteBalanceMode = .locked }
+                        if device.isFocusModeSupported(.locked) { device.focusMode = .locked }
+                    } else {
+                        if device.isExposureModeSupported(.continuousAutoExposure) { device.exposureMode = .continuousAutoExposure }
+                        if device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) { device.whiteBalanceMode = .continuousAutoWhiteBalance }
+                        if device.isFocusModeSupported(.continuousAutoFocus) { device.focusMode = .continuousAutoFocus }
+                    }
+                    completion(nil)
+                } catch { completion(error.localizedDescription) }
+            }
+            guard locked else { apply(); return }
+            func settle(_ tries: Int) {
+                if tries >= 20 || !(device.isAdjustingExposure || device.isAdjustingWhiteBalance) { apply(); return }
+                self.queue.asyncAfter(deadline: .now() + 0.05) { settle(tries + 1) }
+            }
+            settle(0)
         }
     }
 

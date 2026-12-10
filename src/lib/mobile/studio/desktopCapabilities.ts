@@ -10,6 +10,7 @@
  *   depthCapture: { limits }   it takes a room scan for Depth mode
  *   output: { width, height }  the shape of its output, which the editor uses
  *   showActions: { menu }      the show actions a trigger zone may add (showActionMenu.ts)
+ *   calibrationTransfer: 1     a calibration may go as an object or in pieces, and paintings pin in perspective
  */
 import { appInfo } from './nativeOutput';
 import { readShowActionMenu, type ShowActionMenu } from './showActionMenu';
@@ -45,6 +46,8 @@ export type DesktopCapabilities = {
   output: { width: number; height: number } | null;
   /** The show actions a trigger zone may add, with the desktop's names. Null: the phone adds none. */
   showActions: ShowActionMenu | null;
+  /** Takes a calibration as an object or in pieces (calibrationTransfer.ts) and pins paintings in true perspective. Older desktops: `json` text up to 8 MB, bilinear pin. */
+  calibrationTransfer: boolean;
 };
 
 const count = (raw: unknown, fallback: number, max: number) =>
@@ -74,7 +77,7 @@ export function readDesktopCapabilities(message: Record<string, unknown>): Deskt
     o && typeof o === 'object' && count(o.width, 0, 32768) && count(o.height, 0, 32768)
       ? { width: o.width as number, height: o.height as number }
       : null;
-  return { nativeInteractive: message.nativeInteractive === true, world, depthCapture, output, showActions: readShowActionMenu(message.showActions) };
+  return { nativeInteractive: message.nativeInteractive === true, world, depthCapture, output, showActions: readShowActionMenu(message.showActions), calibrationTransfer: message.calibrationTransfer === 1 };
 }
 
 /** Width ÷ height of the desktop output, or the editor's own default. */

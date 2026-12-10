@@ -4,6 +4,7 @@
  import DesktopFeedWorkshop from './DesktopFeedWorkshop.svelte';
  import CalibrationWorkshop from './CalibrationWorkshop.svelte';
  import {runAutoMap,socketAutoMapLink,serveRemoteCapture} from '../../mobile/studio/autoMap';
+ import {calibrationMessages} from '../../mobile/studio/calibrationTransfer';
  import FluxPad from './FluxPad.svelte';
  import FluxPanel from './FluxPanel.svelte';
  import {defaultFlux,type FluxState} from '../../mobile/studio/flux';
@@ -88,7 +89,13 @@
   if(count>64)return;
   for(let index=0;index<count;index++)socket.send(JSON.stringify({type:'studio_automap_diagnostics',requestId:id,index,count,data:text.slice(index*size,(index+1)*size)}));
  }
- function sendCalibration(json:string){if(new TextEncoder().encode(json).length>8_000_000)throw Error('Package is too large for live transfer. Export it using Files / AirDrop.');if(socket.readyState!==WebSocket.OPEN)throw Error('Desktop disconnected.');requestId=crypto.randomUUID();socket.send(JSON.stringify({type:'studio_calibration_offer',requestId,json}));status='Waiting for desktop to accept the calibration…';clearTimeout(calibrationTimer);calibrationTimer=setTimeout(()=>status='No desktop confirmation. Update desktop or export the package instead.',8000);}
+ function sendCalibration(json:string){
+  // A desktop that says calibrationTransfer 1 takes the package as an object, or in pieces when large (a painting's photo);
+  // an older one only as json text, up to 8 MB.
+  const pieces=capabilities?.calibrationTransfer===true;
+  if(!pieces&&new TextEncoder().encode(json).length>8_000_000)throw Error('Package is too large for live transfer. Export it using Files / AirDrop.');if(socket.readyState!==WebSocket.OPEN)throw Error('Desktop disconnected.');requestId=crypto.randomUUID();
+  const messages=pieces?calibrationMessages(requestId,json):[{type:'studio_calibration_offer',requestId,json}];
+  for(const message of messages)socket.send(JSON.stringify(message));status='Waiting for desktop to accept the calibration…';clearTimeout(calibrationTimer);calibrationTimer=setTimeout(()=>status='No desktop confirmation. Update desktop or export the package instead.',8000);}
  const receive=(e:MessageEvent)=>{try{const m=JSON.parse(String(e.data));if(m.type==='studio_capabilities'&&refreshing){refreshing=false;capabilities=readDesktopCapabilities(m);session.capabilities=capabilities;}else if(m.type==='studio_capabilities'){capabilities=readDesktopCapabilities(m);session.capabilities=capabilities;nativeInteractive=m.nativeInteractive===true;capabilitiesReady=true;session.native=nativeInteractive;clearInterval(capabilityTimer);clearTimeout(capabilityFallback);status=nativeInteractive?'Native interactive controls ready · desktop renders the scene.':'Video sending ready · choose a source below.';}if(m.type==='studio_calibration_status'&&m.requestId===requestId){clearTimeout(calibrationTimer);status=m.accepted?'Received · on the desktop, open Calibration to review and create the layers.':String(m.error||'Calibration rejected.');}if(m.type==='studio_scene_status'){if(m.accepted===false)status=String(m.error||'The desktop could not use this scene.');if(m.world&&typeof m.world.on==='boolean')desktopWorldOn=m.world.on;}const request=readDepthScanRequest(m);if(request)depthAsked(request);
    // The desktop cancelled the scan it asked for, or gave up waiting: stop it here too.
    if(m.type==='studio_depth_capture_status'&&(m.state==='declined'||m.state==='error')){
@@ -140,7 +147,7 @@
     </section>
    {:else if page==='feeds'}<DesktopFeedWorkshop {lidar} {dual} onsend={send} {onclose}/>
    {:else}<CalibrationWorkshop {lidar} {onclose} onsend={sendCalibration} ondiagnostics={sendDiagnostics} automap={(camera,progress,options)=>runAutoMap(socketAutoMapLink(socket),camera,progress,options)} remote={camera=>serveRemoteCapture(socket,camera)}
-     depthCapture={capabilities?.depthCapture??null} output={capabilities?.output??null} depthRequest={scanRequest} openDepth={depthHere} bind:busyScanning={calibrationBusy}
+     depthCapture={capabilities?.depthCapture??null} perspectivePaintings={capabilities?.calibrationTransfer===true} output={capabilities?.output??null} depthRequest={scanRequest} openDepth={depthHere} bind:busyScanning={calibrationBusy}
      ondepthsend={sendDepth} {depthStop} ondepthprogress={(id,stage,pct,message)=>{if(scanRequest?.requestId===id)progress(id,stage,pct,message);}} ondepthdone={()=>{scanRequest=null;}}/>{/if}
   </div>
  </div>
