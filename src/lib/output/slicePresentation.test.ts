@@ -36,7 +36,7 @@ function harness(platform: 'win32'|'darwin', {available = true, attach = true, s
   }
   runInNewContext(probe + handler, {
     isMac:platform==='darwin',isWin:platform==='win32',nativePreviewAddon:addon,
-    loadNativePreviewAddon:()=>addon,nativeRendererBroker:broker,
+    loadNativePreviewAddon:()=>addon,nativeRendererBroker:broker,closeOutputOnEscape:()=>{},
     ipcMain:{handle:(name:string,fn:any)=>{handlers[name]=fn;}},
     sliceNativePending:new Set(),sliceNativeAttached:new Set(),sliceWindows,
     BrowserWindow:Window,screen:{getAllDisplays:()=>[{id:5,bounds:{x:1920,y:0,width:1080,height:1920}},{id:6,bounds:{x:3000,y:0,width:1920,height:1080}}]},
