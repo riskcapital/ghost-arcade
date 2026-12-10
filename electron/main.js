@@ -137,6 +137,7 @@ const sketchPageOwners = new Set();
 // launch status synchronously so an add-on's layers draw from the first
 // frame; later looks happen when a project opens.
 const { createAddonEntitlements } = require('./addons/entitlement.cjs');
+const { closeOutputOnEscape } = require('./output-escape.cjs');
 // Development runs (not packaged) have every paid add-on licensed, so Audio
 // Lab works in every dev boot; GA_DEV_ADDONS=real tests the real licence flow.
 const addonEntitlements = createAddonEntitlements({
@@ -8811,6 +8812,8 @@ function createOutputWindow(width, height, x, y, fullscreen = false, displayId =
     },
   });
   outputWindow = win;
+  // Esc on the output closes it (as on the core's own output window).
+  closeOutputOnEscape(win);
   if (fullscreen && isMac) {
     allowMacProjector(win);
     setOutputFullScreen(win, true);

@@ -4,6 +4,7 @@
 // Registered from electron/main.js (registerIpcHandlers); everything this file
 // uses from main.js arrives on ctx (see createIpcContext there).
 
+const { closeOutputOnEscape } = require('../output-escape.cjs');
 const { BrowserWindow, ipcMain, screen } = require('electron');
 const path = require('path');
 
@@ -143,6 +144,8 @@ function register(ctx) {
     win.webContents.once('did-finish-load', () => {
       if (useNative && !sliceNativeAttached.has(sliceId) && process.platform !== 'linux') attachSliceNativeLayer(sliceId, win);
     });
+    // Esc on a Screen closes it (as on the core's own output window).
+    closeOutputOnEscape(win);
     win.on('closed', () => {
       // The layer is registered by slice id. A reopen closes the old window
       // after the new one has attached, so only the window that still owns
