@@ -1009,6 +1009,7 @@ function handleMessage(sender, msg) {
     case 'lightpainting_stroke_end':
     case 'lightpainting_undo':
     case 'lightpainting_clear':
+    case 'lightpainting_bounce':
     // Ghost Arcade Pro (iPad): a stroke sent whole again, strokes its Undo
     // took away, and a whole painting at once ("Send to desktop").
     case 'lightpainting_stroke_add':
@@ -1086,6 +1087,11 @@ function handleMessage(sender, msg) {
     // Flux played on a paired phone, applied to the desktop's outputs.
     case 'studio_flux':
       sendDesktop(msg);
+      break;
+    // Ghost Arcade Pro's Touch Stage: the Pencil, up to eight fingers and the
+    // iPad's tilt, about 60 times a second. Desktop only, never logged.
+    case 'studio_live_input':
+      if (!Array.isArray(msg.touches) || msg.touches.length <= 8) sendDesktop(msg);
       break;
     case 'studio_capabilities_request': {
       // Stamped like a scene, so the desktop can name and ask this phone.

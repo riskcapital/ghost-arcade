@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createLayer, type SplatContent } from '../types';
 import { discoverKeyframeableParams } from '../keyframes/paramDiscovery';
-import { SPLAT_FORGE_DEFAULTS, SPLAT_FORGE_PARAMS, splatForgeParams, splatForgeValue } from './splatForge';
+import { SPLAT_FORGE_DEFAULTS, SPLAT_FORGE_PARAMS, liveShatterBrush, splatForgeParams, splatForgeValue } from './splatForge';
 import { SPLAT_AUTOMATABLE_PARAM_MAP } from './splatParamSchema';
 import { splatForgeLayerPath } from '../sync/native/media';
 
@@ -70,5 +70,22 @@ describe('splat Forge mode', () => {
     expect(splatForgeLayerPath({ filePath: 'blob:abc', _assetRef: { originalPath: '/Users/me/scan.splat' } as any })).toBe('/Users/me/scan.splat');
     expect(splatForgeLayerPath({ filePath: 'blob:abc' })).toBeNull();
     expect(splatForgeLayerPath({ filePath: 'https://example.com/a.ply' })).toBeNull();
+  });
+
+  it('turns a Pencil touch with the shatter tool into a brush on the subject', () => {
+    const live = (tool: string, x: number, y: number, force: number) => ({ emitters: [{ x, y, z: 0, vx: 0, vy: 0, force, color: null }], wind: null, tool }) as any;
+    const eye: [number, number, number] = [0, 1.62, 4.3];
+    const centre = liveShatterBrush(live('shatter', 0, 0, 1), eye, [0, 1.62, 0], 60)!;
+    expect(centre.brush.slice(0, 3).map((v) => +v.toFixed(5))).toEqual([0, 1.62, 0]);
+    expect(centre.brush[3]).toBeCloseTo(0.4);
+    // Right and up on the screen are right and up on the subject's plane.
+    const corner = liveShatterBrush(live('shatter', 1, 1, 0.2), eye, [0, 1.62, 0], 60)!;
+    expect(corner.brush[0]).toBeGreaterThan(2);
+    expect(corner.brush[1]).toBeGreaterThan(3);
+    expect(corner.brushAmount).toBeLessThan(centre.brushAmount);
+    expect(liveShatterBrush(live('spotlight', 0, 0, 1), eye, [0, 1.62, 0], 60)).toBeNull();
+    const params = splatForgeParams({ forgeMode: true } as any, '/scans/bust.ply', live('shatter', 0, 0, 1)) as any;
+    expect(params.forge.producers.at(-1).brush).toHaveLength(4);
+    expect((splatForgeParams({ forgeMode: true } as any, '/scans/bust.ply') as any).forge.producers.at(-1).brush).toBeUndefined();
   });
 });

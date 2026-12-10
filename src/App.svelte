@@ -462,7 +462,9 @@
   }
   /** The phone editor's zone Test on the world, and its Orbit view, reach the phone's own layer. */
   function receivePhoneWorldMessage(msg:Record<string,any>){
-    const layerId=phoneLayerId(phoneSenderId(msg.from));if(!layerId)return;
+    // Ghost Arcade Pro's Touch Stage names any desktop layer with a 3D world; other phones play their own layer.
+    const named=typeof msg.layerId==='string'&&get(project).layers.some(l=>l.id===msg.layerId&&l.source?.effectSource?.interactiveScene)?msg.layerId as string:null;
+    const layerId=named??phoneLayerId(phoneSenderId(msg.from));if(!layerId)return;
     const unit=(v:unknown)=>typeof v==='number'&&Number.isFinite(v)?Math.max(0,Math.min(1,v)):null;
     if(msg.type==='studio_world_action'){
       const x=unit(msg.point?.x),y=unit(msg.point?.y);
@@ -554,8 +556,10 @@
       stepPhoneScan({type:'failed',requestId,message});
       return;
     }
-    // Room scans feed the Interactive Studio's Depth mode, hidden in this build.
-    if(!interactiveOn){reply('error','This desktop version does not take room scans for Depth mode.');return;}
+    // Every room scan can also be Light Bounce relief (nothing changes until it is picked there).
+    keepRoomScanForRelief(offer.capture);
+    // Room scans feed the Interactive Studio's Depth mode, hidden in this build: here they are only that relief.
+    if(!interactiveOn){reply('received');reply('applied','Kept on the desktop for Light Bounce: pick the LiDAR scan under Relief from.');return;}
     if(answersDepthScan(phoneScanFlow,requestId)){
       // The scan Depth setup asked for: no second question.
       stepPhoneScan({type:'offer',requestId});
@@ -590,6 +594,7 @@
   import ConfirmPopover from './lib/components/ConfirmPopover.svelte';
   import PhoneScanInbox from './lib/components/PhoneScanInbox.svelte';
   import { handlePhoneScanMessage, loadPhoneScanLibrary, phoneScanCapability } from './lib/stores/phoneScans';
+  import { keepRoomScanForRelief } from './lib/stores/roomScanRelief';
   import WelcomeModal from './lib/components/WelcomeModal.svelte';
   // EULAModal removed — no EULA in the open-source build.
   import UpdateModal from './lib/components/UpdateModal.svelte';
@@ -628,6 +633,9 @@
   import { installTimelineLines } from './lib/timeline/lines/timelineLines';
   import { installVjTimelineRecorder } from './lib/timeline/vjRecord/vjTimelineRecorder';
   import { installSignalBus } from './lib/control/signalBusRuntime';
+  import { receiveLiveInput, pencilFromStroke } from './lib/control/liveInput';
+  import { planRemoteBounce, readRemoteBounce } from './lib/sync/remoteLightBounce';
+  import { setPencilSignal } from './lib/control/signalBusSources';
   import SignalBusUi from './lib/components/control/SignalBusUi.svelte';
   import { patchMatrix, togglePatchMatrix } from './lib/control/signalBusUi';
   import { installTimelineSound } from './lib/timeline/sound/soundEngine';
@@ -4837,6 +4845,9 @@
       case 'studio_flux':
         receivePhoneFlux(msg);
         break;
+      case 'studio_live_input':
+        receiveLiveInput(msg);
+        break;
       case 'studio_automap_request': {
         // A paired phone is photographing stripe frames to map a projector.
         // It names one open Screen and a frame; every other open Screen goes
@@ -5580,6 +5591,7 @@
       case 'lightpainting_hover': {
         const { x, y } = msg as any;
         broadcastCursorPosition(x, y);
+        pencilFromStroke(x, y, 0, false);
         break;
       }
       case 'lightpainting_stroke_start': {
@@ -5611,11 +5623,14 @@
           }
         }
         state.points.push({ x, y, pressure: pressure ?? 0.5, timestamp: timestamp ?? (performance.now() - state.startTime) });
+        pencilFromStroke(x, y, pressure, true);
         scheduleMobileLightPaintingPreview(state);
         break;
       }
       case 'lightpainting_stroke_end': {
         const state = (window as any).__mobileLPState;
+        setPencilSignal('pressure', 0);
+        setPencilSignal('down', 0);
         if (!state || state.points.length < 2) {
           cancelMobileLightPaintingPreview(state);
           if (state?.layerId) project.updateLightPaintingContent(state.layerId, { isRecording: false, livePreviewStroke: null });
@@ -5677,7 +5692,33 @@
         if (typeof layerId === 'string') project.clearLightPaintingStrokes(layerId);
         break;
       }
+      // Ghost Arcade Pro's Touch Stage: Light Bounce for the light painting it draws on.
+      case 'lightpainting_bounce': {
+        const { layerId, continuous } = msg as any;
+        const ask = readRemoteBounce((msg as any).bounce);
+        const layers = get(project).layers;
+        if (typeof layerId !== 'string' || !ask || !layers.some((l) => l.id === layerId && l.type === 'lightpainting')) break;
+        const plan = planRemoteBounce(layers, layerId, ask, ask.relief === 'depth' ? depthReliefLayer() : null);
+        if (plan) project.setLightBounce(plan.host, plan.patch, continuous === true);
+        break;
+      }
     }
+  }
+
+  /** The layer showing the iPad's LiDAR depth feed, for relief; made once, unseen (opacity 0) and kept. */
+  function depthReliefLayer(): string | null {
+    const src = phoneFeedUri('depth');
+    const p = get(project);
+    const have = p.layers.find((l) => l.type === 'media' && l.source?.src === src);
+    if (have) return have.id;
+    const selected = p.selectedLayerId;
+    const id = project.addLayer('iPad LiDAR relief', 'media');
+    if (!id) return null;
+    project.setLayerSource(id, { id: `${phoneFeedMediaId('depth')}-${id}-${Date.now()}`, type: 'video', src, name: PHONE_FEED_LABELS.depth, isPlaying: true, mirrorX: false });
+    project.updateLayer(id, { opacity: 0 });
+    // Adding a layer picks it; the desktop's own pick stays.
+    project.update((cur) => ({ ...cur, selectedLayerId: selected }));
+    return id;
   }
 
   // Sync project state to server.  We sanitize before JSON.stringify to

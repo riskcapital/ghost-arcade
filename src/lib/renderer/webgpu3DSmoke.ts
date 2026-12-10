@@ -80,6 +80,7 @@
  *   For 64³ (262K voxels): ~18MB. Also fine.
  */
 
+import type { LiveEmitter, LiveEmitterSet } from '../control/liveEmitters';
 import { createAndWarmWgslShaderModule, resolveGhostWgsl } from './wgsl';
 import { getGhostGpuRuntime } from './webgpuShared';
 import { GhostGpuFrameGraph, type GhostGpuFrameGraphContext, type GhostGpuFrameGraphRunStats } from './gpuFrameGraph';
@@ -972,6 +973,8 @@ export interface Smoke3DNativeGraphOptions {
   state?: Smoke3DNativeGraphState | null;
   reset?: boolean;
   includeSnapshot?: boolean;
+  /** The iPad's Touch Stage playing this layer: its fingers replace the emitters. */
+  live?: LiveEmitterSet | null;
 }
 
 export interface Smoke3DNativeGraphBuffer {
@@ -1148,9 +1151,31 @@ function buildSmoke3DSimUniform(params: Smoke3DParams, dt: number, time: number,
   return bufferToBase64(buffer);
 }
 
-function buildSmoke3DEmitters(params: Smoke3DParams): string {
+/** The iPad's fingers and Pencil in place of the ring of emitters (Touch Stage). */
+export function writeLiveSmokeEmitters(values: Float32Array, params: Smoke3DParams, live: LiveEmitter[]): number {
+  const n = Math.min(MAX_EMITTERS, live.length);
+  values.fill(0);
+  for (let i = 0; i < n; i++) {
+    const e = live[i]!, off = i * 12;
+    const col = e.color ?? params.emitterColors[i % params.emitterColors.length] ?? [1, 1, 1];
+    values[off + 0] = e.x * 0.5 + 0.5;
+    values[off + 1] = e.y * 0.5 + 0.5;
+    values[off + 2] = e.z * 0.5 + 0.5;
+    values[off + 3] = params.splatRadius * (0.6 + e.force);
+    values[off + 4] = col[0]; values[off + 5] = col[1]; values[off + 6] = col[2];
+    values[off + 7] = params.splatStrength * (0.5 + e.force) * 1.5;
+    // A flick shoots the plume the way the finger went; at rest it still rises a little.
+    values[off + 8] = e.vx * params.splatVelocityMag * 0.5;
+    values[off + 9] = e.vy * params.splatVelocityMag * 0.5 + params.splatVelocityMag * 0.3;
+    values[off + 10] = 0;
+  }
+  return n;
+}
+
+function buildSmoke3DEmitters(params: Smoke3DParams, live?: LiveEmitter[]): string {
   const buffer = new ArrayBuffer(MAX_EMITTERS * 48);
   const values = new Float32Array(buffer);
+  if (live?.length) { writeLiveSmokeEmitters(values, params, live); return bufferToBase64(buffer); }
   const emCount = Math.max(1, Math.min(MAX_EMITTERS, params.emitterCount | 0));
   for (let i = 0; i < MAX_EMITTERS; i++) {
     const off = i * 12;
@@ -1253,6 +1278,9 @@ function sanitizeSmokeGraphId(value: string): string {
 
 export function buildSmoke3DNativeComputeGraph(options: Smoke3DNativeGraphOptions): Smoke3DNativeGraphBuildResult {
   const params = normalizeSmoke3DParams(options.params);
+  const live = options.live?.emitters.length ? options.live.emitters : undefined;
+  if (live) params.emitterCount = Math.min(MAX_EMITTERS, live.length);
+  if (options.live?.wind) { params.windX += options.live.wind[0]; params.windY += options.live.wind[1]; }
   if (typeof options.audioBass === 'number') params.bass = clampFinite(options.audioBass, 0, 1, params.bass);
   if (typeof options.audioTreble === 'number') params.treble = clampFinite(options.audioTreble, 0, 1, params.treble);
   const time = Math.max(0, Number.isFinite(options.time) ? options.time : 0);
@@ -1276,7 +1304,7 @@ export function buildSmoke3DNativeComputeGraph(options: Smoke3DNativeGraphOption
   const splatPeriod = 1 / Math.max(0.1, params.splatRate);
   const shouldFireScheduled = state.splatTimer >= splatPeriod;
   if (shouldFireScheduled) state.splatTimer = 0;
-  const fire = shouldFireScheduled || burstActive || options.reset || !options.state;
+  const fire = shouldFireScheduled || burstActive || options.reset || !options.state || !!live;
   const burstMul = burstActive ? 2.5 + params.audioBurst : 1;
 
   const sourceId = String(options.sourceId || '3d-smoke-native-source');
@@ -1289,7 +1317,7 @@ export function buildSmoke3DNativeComputeGraph(options: Smoke3DNativeGraphOption
   const buffers: Smoke3DNativeGraphBuffer[] = [
     { id: id('sim-uniform'), kind: 'uniform', byte_length: 96, initial_b64: buildSmoke3DSimUniform(params, dt, time, fire, burstMul) },
     { id: id('render-uniform'), kind: 'uniform', byte_length: 192, initial_b64: buildSmoke3DRenderUniform(params, Math.round(options.width || 1920), Math.round(options.height || 1080), state) },
-    { id: id('emitters'), kind: 'storage', byte_length: MAX_EMITTERS * 48, initial_b64: buildSmoke3DEmitters(params) },
+    { id: id('emitters'), kind: 'storage', byte_length: MAX_EMITTERS * 48, initial_b64: buildSmoke3DEmitters(params, live) },
     { id: id('velocity-a'), kind: 'storage', byte_length: vec4Bytes, persistent: true, clear: resetBuffers },
     { id: id('velocity-b'), kind: 'storage', byte_length: vec4Bytes, persistent: true, clear: resetBuffers },
     { id: id('density-a'), kind: 'storage', byte_length: vec4Bytes, persistent: true, clear: resetBuffers },

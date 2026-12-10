@@ -32,11 +32,11 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use super::camera::{mul, rotation_x, rotation_y, scale, translation, Camera, Mat4, Vec3};
+use super::camera::{inverse, mul, rotation_x, rotation_y, scale, transform_point, translation, Camera, Mat4, Vec3};
 use super::depth::{DepthLens, DepthSilhouette};
 use super::gbuffer::{GpuMesh, Material, MeshDraw, Vertex, VERTEX_BYTES};
-use super::splat_4d::{GaussianCloud, Kick, SplatCloud, SplatDraw, SplatLoad, SplatLook};
-use super::swarm::{dust, Swarm};
+use super::splat_4d::{Brush, GaussianCloud, Kick, SplatCloud, SplatDraw, SplatLoad, SplatLook};
+use super::swarm::{dust, Conduct, Swarm};
 use super::ibl::Environment;
 use super::matter_layer::{dusk_hdri, MatterDesc, MatterLayer};
 use super::{Ambient, FogSettings, ForgeScene, GhostForge, OpticsSettings, SpotLight, MAX_LIGHTS};
@@ -80,14 +80,15 @@ pub(crate) enum Producer {
     Mesh { id: String, transform: Transform, material: Material, casts_shadow: bool },
     Model { source_id: String, transform: Transform, material: Material, casts_shadow: bool },
     Depth { id: String, transform: Transform, material: Material, casts_shadow: bool },
-    Particles { count: u32, center: Vec3, extent: Vec3, size: f32, color: Vec3, flow: f32 },
+    /// Dust in the beams. `conduct` is the Touch Stage's fingers (`swarm::Conduct`).
+    Particles { count: u32, center: Vec3, extent: Vec3, size: f32, color: Vec3, flow: f32, conduct: Conduct },
     /// Glass and liquid (`matter_layer.rs`); one per layer.
     Matter(MatterDesc),
     /// A Gaussian splat cloud. `impulse` (0..1) is the beat: each rise
     /// shatters the cloud from `origin` (cloud units) and it springs back
     /// within `look.bar` seconds. `impulse_age` pins the time since the
     /// kick (scrubbing, stills) instead of watching for rises.
-    Splat { id: String, path: String, max: u32, transform: Transform, look: SplatLook, impulse: f32, impulse_age: Option<f32>, origin: Vec3 },
+    Splat { id: String, path: String, max: u32, transform: Transform, look: SplatLook, impulse: f32, impulse_age: Option<f32>, origin: Vec3, brush: Option<([f32; 3], f32, f32)> },
     /// A data sculpture (`data_sculpture.rs`): `rows` are DataHub history
     /// rows (one series each, < 0 = demo).
     Sculpture { count: u32, rows: Vec<i32>, params: super::data_sculpture::SculptParams },
@@ -166,6 +167,7 @@ impl Producer {
                 size: f(v, "size", 0.0005, 0.1, 0.004),
                 color: v3(v, "color", [0.7, 0.68, 0.64]),
                 flow: f(v, "flow", 0.0, 10.0, 0.08),
+                conduct: Conduct::parse(v),
             },
             "matter" => Producer::Matter(MatterDesc::parse(v)),
             "room" => {
@@ -319,6 +321,7 @@ impl Producer {
                     impulse: f(v, "impulse", 0.0, 4.0, 0.0),
                     impulse_age: v.get("impulseAge").and_then(Value::as_f64).map(|a| a as f32).filter(|a| a.is_finite()),
                     origin: v3(v, "origin", [0.0, 0.0, 0.0]),
+                    brush: shatter_brush(v),
                 }
             }
             _ => return None,
@@ -507,7 +510,7 @@ fn default_stage() -> Vec<Producer> {
         prim(Shape::Cube, [0.0, 6.0, -7.0], [40.0, 12.0, 0.2], wall, 0.0),
         prim(Shape::Cube, [0.0, 0.5, 0.0], [1.3, 1.0, 1.3], lacquer, 0.0),
         prim(Shape::Sphere, [0.0, 1.75, 0.0], [0.75; 3], gold, 0.3),
-        Producer::Particles { count: 200_000, center: [0.0, 3.5, -0.5], extent: [5.0, 3.5, 5.0], size: 0.004, color: [0.7, 0.68, 0.64], flow: 0.08 },
+        Producer::Particles { count: 200_000, center: [0.0, 3.5, -0.5], extent: [5.0, 3.5, 5.0], size: 0.004, color: [0.7, 0.68, 0.64], flow: 0.08, conduct: Conduct::default() },
     ]
 }
 
@@ -808,7 +811,7 @@ impl ForgeLayer {
         }
         let wanted = desc.producers.iter().find(|p| matches!(p, Producer::Particles { .. }));
         match wanted {
-            Some(p @ Producer::Particles { count, center, extent, size, color, flow }) if *count > 0 => {
+            Some(p @ Producer::Particles { count, center, extent, size, color, flow, conduct }) if *count > 0 => {
                 let same_cloud = |have: &Producer| matches!(have, Producer::Particles { count: c, center: o, extent: e, size: z, color: k, .. }
                     if c == count && o == center && e == extent && z == size && k == color);
                 if self.swarm.as_ref().is_none_or(|(_, have)| !same_cloud(have)) {
@@ -817,6 +820,7 @@ impl ForgeLayer {
                 }
                 if let Some((swarm, _)) = self.swarm.as_mut() {
                     swarm.flow = *flow;
+                    swarm.conduct(conduct);
                     swarm.update(queue, time);
                 }
             }
@@ -937,20 +941,24 @@ impl ForgeLayer {
         }
         let mut splats = Vec::new();
         for producer in &desc.producers {
-            let Producer::Splat { id, path, transform, look, impulse, impulse_age, origin, .. } = producer else { continue };
+            let Producer::Splat { id, path, transform, look, impulse, impulse_age, origin, brush, .. } = producer else { continue };
             let key = if id.is_empty() { path } else { id };
             let Some(cloud) = self.splat_clouds.get(key) else { continue };
             let model = transform.at(time);
-            let state = self.splat_state.entry(key.clone()).or_insert(SplatState { edge: ImpulseEdge::default(), kick: Kick { age: 1e3, ..Default::default() }, model, time });
+            let state = self.splat_state.entry(key.clone()).or_insert(SplatState { edge: ImpulseEdge::default(), kick: Kick { age: 1e3, ..Default::default() }, brush: Brush::default(), model, time });
             let dt = if time > state.time { (time - state.time).min(0.1) } else { 1.0 / 60.0 };
             state.kick.age += dt.max(0.0);
+            let mut beat = false;
             if let Some(age) = impulse_age {
+                beat = *age < state.kick.age;
                 state.kick = Kick { age: *age, amount: *impulse, origin: *origin };
             } else if state.edge.kicks(*impulse) {
+                beat = true;
                 state.kick = Kick { age: 0.0, amount: *impulse, origin: *origin };
             }
+            state.brush.step(brush.map(|b| brush_in_cloud(&model, b)), beat, look.bar, dt);
             let prev_model = if self.prev.is_some() { state.model } else { model };
-            splats.push(SplatDraw { cloud, model, prev_model, look: *look, kick: state.kick, time, dt });
+            splats.push(SplatDraw { cloud, model, prev_model, look: *look, kick: state.kick, brush: state.brush, time, dt });
             state.model = model;
             state.time = time;
         }
@@ -994,6 +1002,28 @@ const KICK_RISE: f32 = 0.25;
 /// After a kick the drive must fall this far below its peak to re-arm.
 const KICK_REARM: f32 = 0.1;
 
+/// The Touch Stage's shatter brush on a splat producer: `brush` is
+/// `[x, y, z, radius]` in world metres while the Pencil is down, with
+/// `brushAmount` (default 1) for how hard it breaks.
+fn shatter_brush(v: &Value) -> Option<([f32; 3], f32, f32)> {
+    let b = v.get("brush")?.as_array()?;
+    let n = |k: usize| b.get(k).and_then(Value::as_f64).map(|x| x as f32).filter(|x| x.is_finite());
+    let amount = v.get("brushAmount").and_then(Value::as_f64).map_or(1.0, |a| a as f32);
+    let amount = if amount.is_finite() { amount.clamp(0.0, 2.0) } else { 1.0 };
+    let at = [n(0)?.clamp(-1e3, 1e3), n(1)?.clamp(-1e3, 1e3), n(2)?.clamp(-1e3, 1e3)];
+    (amount > 0.0).then_some((at, n(3)?.clamp(0.01, 10.0), amount))
+}
+
+/// A world-space brush in a cloud's own units (its model's inverse; the
+/// radius by the model's mean scale).
+fn brush_in_cloud(model: &Mat4, (at, radius, amount): ([f32; 3], f32, f32)) -> ([f32; 3], f32, f32) {
+    let local = transform_point(&inverse(model), at);
+    let w = if local[3].abs() > 1e-6 { local[3] } else { 1.0 };
+    let len = |c: usize| (model[c][0].powi(2) + model[c][1].powi(2) + model[c][2].powi(2)).sqrt();
+    let scale = ((len(0) + len(1) + len(2)) / 3.0).max(1e-4);
+    ([local[0] / w, local[1] / w, local[2] / w], radius / scale, amount)
+}
+
 /// Edge detection on a driven `impulse` (a bass envelope, a beat pulse, a
 /// smoothed stem): one kick per rise of `KICK_RISE`, however many frames the
 /// climb takes; then held until the value falls `KICK_REARM` from its peak.
@@ -1028,6 +1058,7 @@ impl ImpulseEdge {
 struct SplatState {
     edge: ImpulseEdge,
     kick: Kick,
+    brush: Brush,
     model: Mat4,
     time: f32,
 }
@@ -1170,6 +1201,52 @@ mod tests {
         let mut edge = ImpulseEdge::default();
         let pulses: Vec<bool> = [0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0].iter().map(|v| edge.kicks(*v)).collect();
         assert_eq!(pulses, [false, true, false, true, false, false, true]);
+    }
+
+    #[test]
+    fn the_shatter_brush_holds_while_touched_and_springs_home_on_the_beat() {
+        let dt = 1.0 / 60.0;
+        let mut brush = Brush::default();
+        let touch = Some(([0.1, 0.2, 0.0], 0.3, 1.0));
+        for _ in 0..60 {
+            brush.step(touch, false, 2.0, dt);
+        }
+        assert!(brush.x > 0.95 && brush.origin == [0.1, 0.2, 0.0]);
+        // Let go: it stays broken until the beat.
+        for _ in 0..30 {
+            brush.step(None, false, 2.0, dt);
+        }
+        assert!(brush.x > 0.95);
+        brush.step(None, true, 2.0, dt);
+        let mut lowest = f32::MAX;
+        for _ in 0..(2.5 * 2.0 * 60.0) as usize + 2 {
+            brush.step(None, false, 2.0, dt);
+            lowest = lowest.min(brush.x);
+        }
+        // Home with a soft overshoot, then at rest.
+        assert!(lowest < 0.0 && lowest > -0.5);
+        assert_eq!(brush.x, 0.0);
+        // No beat at all: home after two bars anyway.
+        for _ in 0..60 {
+            brush.step(touch, false, 1.0, dt);
+        }
+        for _ in 0..(5.0 * 60.0) as usize {
+            brush.step(None, false, 1.0, dt);
+        }
+        assert_eq!(brush.x, 0.0);
+    }
+
+    #[test]
+    fn a_splat_producer_reads_the_brush_in_world_metres() {
+        let v = serde_json::json!({ "brush": [0.0, 1.68, 0.2, 0.3], "brushAmount": 0.5 });
+        assert_eq!(shatter_brush(&v), Some(([0.0, 1.68, 0.2], 0.3, 0.5)));
+        assert_eq!(shatter_brush(&serde_json::json!({ "brush": [0.0, 1.0, 0.0, 0.3], "brushAmount": 0 })), None);
+        assert_eq!(shatter_brush(&serde_json::json!({ "brush": [0.0, "x", 0.0, 0.3] })), None);
+        assert_eq!(shatter_brush(&serde_json::json!({})), None);
+        // Into the cloud's units: a cloud 2x larger at y 1.68.
+        let model = mul(&translation([0.0, 1.68, 0.0]), &scale([2.0, 2.0, 2.0]));
+        let (at, r, _) = brush_in_cloud(&model, ([0.0, 1.68, 0.2], 0.3, 1.0));
+        assert!((at[2] - 0.1).abs() < 1e-5 && at[1].abs() < 1e-5 && (r - 0.15).abs() < 1e-5);
     }
 
     #[test]

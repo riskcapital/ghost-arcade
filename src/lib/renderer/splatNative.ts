@@ -371,6 +371,8 @@ export interface SplatNativeGraphOptions {
   audioBeat?: number;
   audioBeatPhase?: number;
   pointer?: { x: number; y: number; active: boolean; down: boolean };
+  /** A linked iPad's finger sculpting the cloud: this interaction, at full influence, whatever the layer's own. */
+  pointerMode?: 'attract' | 'repel' | 'swirl' | null;
   includeSnapshot?: boolean;
   /** Source-frame id holding the projection texture pixels (bound even when
    *  absent — the fragment shader statically samples it). */
@@ -468,7 +470,7 @@ export function buildSplatNativeComputeGraph(options: SplatNativeGraphOptions) {
   // The panel select writes `mouseInteraction`; its doUpdate mirrors that into
   // `mouseMode`, but MIDI/preset paths write `mouseInteraction` alone, so the
   // packer must prefer the panel field ('none' disables the interaction).
-  const interaction = c.mouseInteraction as string | undefined;
+  const interaction = (options.pointerMode ?? c.mouseInteraction) as string | undefined;
   const mouseModeName = interaction && interaction !== 'none' ? interaction : (c.mouseMode ?? 'attract');
   const mouseModeIdx = Math.max(0, idx(MOUSE_MODES, mouseModeName));
   // Upper bounds match the widened panel ranges in splatParamSchema.ts

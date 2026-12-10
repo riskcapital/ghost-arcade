@@ -561,6 +561,71 @@ pub(crate) struct Kick {
     pub(crate) origin: [f32; 3],
 }
 
+/// The Touch Stage's shatter brush: the region under the Pencil breaks into
+/// shards and holds there while it touches; let go and it springs back on the
+/// next beat (or after two bars without one).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Brush {
+    /// Cloud units.
+    pub(crate) origin: [f32; 3],
+    pub(crate) radius: f32,
+    /// How far shattered now, and a frame ago (motion vectors).
+    pub(crate) x: f32,
+    pub(crate) prev: f32,
+    /// Shattered and let go: seconds waited for the beat.
+    waiting: Option<f32>,
+    /// Springing back: seconds since, and from how far.
+    returning: Option<(f32, f32)>,
+}
+
+impl Brush {
+    /// One frame: `touch` is (cloud-space origin, radius, strength) while the
+    /// Pencil is down; `beat` is whether the producer kicked this frame.
+    pub(crate) fn step(&mut self, touch: Option<([f32; 3], f32, f32)>, beat: bool, bar: f32, dt: f32) {
+        self.prev = self.x;
+        let dt = dt.max(0.0);
+        if let Some((origin, radius, amount)) = touch {
+            self.origin = origin;
+            self.radius = radius;
+            self.x += (amount - self.x) * (dt * 10.0).min(1.0);
+            self.waiting = None;
+            self.returning = None;
+            return;
+        }
+        if let Some((age, from)) = self.returning.as_mut() {
+            *age += dt;
+            let (age, from) = (*age, *from);
+            if age > bar * 2.5 {
+                self.x = 0.0;
+                self.returning = None;
+            } else {
+                self.x = from * release(age, bar);
+            }
+            return;
+        }
+        if self.x.abs() < 1e-4 {
+            self.x = 0.0;
+            self.waiting = None;
+            return;
+        }
+        let waited = self.waiting.get_or_insert(0.0);
+        *waited += dt;
+        if beat || *waited > bar * 2.0 {
+            self.waiting = None;
+            self.returning = Some((0.0, self.x));
+        }
+    }
+}
+
+/// The spring home: 1 at release, through a soft overshoot to rest within
+/// `bar` seconds (the same spring as the shatter itself).
+pub(crate) fn release(age: f32, bar: f32) -> f32 {
+    let wd = std::f32::consts::TAU / (0.62 * bar.max(0.1));
+    let zeta = 0.42f32;
+    let decay = zeta * wd / (1.0 - zeta * zeta).sqrt();
+    (-decay * age).exp() * (wd * age).cos()
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct SplatUniforms {
@@ -575,6 +640,8 @@ struct SplatUniforms {
     flow_lo: [f32; 4],
     flow_hi: [f32; 4], // xyz, resolution
     sort: [f32; 4],    // log2 near, 1 / log2 range, shadow caster stride, core stride
+    brush: [f32; 4],   // shatter brush origin xyz (cloud units), radius
+    brush_x: [f32; 4], // shattered now, a frame ago
 }
 
 /// One cloud's GPU buffers.
@@ -664,6 +731,7 @@ pub(crate) struct SplatDraw<'a> {
     pub(crate) prev_model: Mat4,
     pub(crate) look: SplatLook,
     pub(crate) kick: Kick,
+    pub(crate) brush: Brush,
     pub(crate) time: f32,
     pub(crate) dt: f32,
 }
@@ -695,6 +763,8 @@ struct Splat {
     flow_lo: vec4f,
     flow_hi: vec4f, // xyz, resolution
     sort: vec4f,    // log2 near, 1 / log2 range, shadow caster stride, core stride
+    brush: vec4f,   // shatter brush origin (cloud units), radius
+    brush_x: vec4f, // shattered now, a frame ago
 };
 
 struct Gaussian { home: vec4f, rot: vec4f, scale: vec4f, sh: array<vec4f, 7> };
@@ -778,50 +848,63 @@ fn spring(age: f32, bar: f32) -> f32 {
 
 struct Pose { pos: vec3f, rot: vec4f, scale: vec3f };
 
-fn pose(g: Gaussian, i: u32, time: f32, age: f32) -> Pose {
-    var p = g.home.xyz;
-    var q = g.rot;
-    var s = g.scale.xyz;
+// Shards flying from `origin`, `x` of the way out (the spring's value).
+fn shatter(pin: Pose, g: Gaussian, i: u32, time: f32, x: f32, origin: vec3f) -> Pose {
+    var p = pin.pos;
+    let size = splat.motion.z;
+    let freq = splat.motion.y;
+    // Noise-warped cells: shards with irregular, organic edges.
+    let warp = vec3f(sin(dot(p, vec3f(13.1, 7.7, 9.3)) * 1.7), sin(dot(p, vec3f(8.3, 11.9, 6.1)) * 1.9), sin(dot(p, vec3f(10.7, 5.3, 12.7)) * 1.3));
+    let cell = floor((p + warp * size * 0.35) / size);
+    let seed = hash_u(bitcast<u32>(i32(cell.x) * 73856093 ^ i32(cell.y) * 19349663 ^ i32(cell.z) * 83492791));
+    let center = (cell + 0.5) * size;
+    let away = center - origin;
+    let dir = normalize(normalize(away + vec3f(1e-4)) + rand_unit(seed) * 0.55);
+    // Shards near the kick fly furthest.
+    let near = 1.0 / (1.0 + 2.5 * length(away));
+    var dist = (0.025 + 0.1 * rand(seed ^ 7u)) * (0.5 + near);
+    var axis = rand_unit(seed ^ 13u);
+    var angle = splat.extra.w * (rand(seed ^ 29u) * 2.0 - 1.0);
+    var pivot = center;
+    // Loose grains: a few Gaussians break off on their own as dust.
+    let own = u32(g.scale.w * 16777216.0);
+    if (rand(own ^ 0x51u) < 0.08) {
+        dist *= 2.5 + 2.5 * rand(own);
+        axis = rand_unit(own ^ 3u);
+        angle *= 2.0;
+        pivot = p;
+    }
+    let half = 0.5 * angle * x;
+    let spin = vec4f(axis * sin(half), cos(half));
+    p = pivot + quat_rotate(spin, p - pivot) + dir * dist * x;
+    // Trajectories bend through the curl field while in flight.
+    p += curl_field(p * freq * 1.6 + 3.0, time * 0.8) * (0.06 * abs(x));
+    return Pose(p, quat_mul(spin, pin.rot), pin.scale * (1.0 - 0.25 * clamp(abs(x), 0.0, 1.0)));
+}
+
+fn pose(g: Gaussian, i: u32, time: f32, age: f32, brush_x: f32) -> Pose {
+    var out = Pose(g.home.xyz, g.rot, g.scale.xyz);
     let curl = splat.motion.x;
     let freq = splat.motion.y;
     // Ambient breathing.
     if (curl > 0.0) {
-        p += curl_field(p * freq, time * 0.35) * curl;
+        out.pos += curl_field(out.pos * freq, time * 0.35) * curl;
     }
-    let amount = splat.time.w;
-    let x = spring(age, splat.motion.w) * amount;
+    let x = spring(age, splat.motion.w) * splat.time.w;
     if (abs(x) > 1e-5) {
-        let size = splat.motion.z;
-        // Noise-warped cells: shards with irregular, organic edges.
-        let warp = vec3f(sin(dot(p, vec3f(13.1, 7.7, 9.3)) * 1.7), sin(dot(p, vec3f(8.3, 11.9, 6.1)) * 1.9), sin(dot(p, vec3f(10.7, 5.3, 12.7)) * 1.3));
-        let cell = floor((p + warp * size * 0.35) / size);
-        let seed = hash_u(bitcast<u32>(i32(cell.x) * 73856093 ^ i32(cell.y) * 19349663 ^ i32(cell.z) * 83492791));
-        let center = (cell + 0.5) * size;
-        let away = center - splat.origin.xyz;
-        let dir = normalize(normalize(away + vec3f(1e-4)) + rand_unit(seed) * 0.55);
-        // Shards near the kick fly furthest.
-        let near = 1.0 / (1.0 + 2.5 * length(away));
-        var dist = (0.025 + 0.1 * rand(seed ^ 7u)) * (0.5 + near);
-        var axis = rand_unit(seed ^ 13u);
-        var angle = splat.extra.w * (rand(seed ^ 29u) * 2.0 - 1.0);
-        var pivot = center;
-        // Loose grains: a few Gaussians break off on their own as dust.
-        let own = u32(g.scale.w * 16777216.0);
-        if (rand(own ^ 0x51u) < 0.08) {
-            dist *= 2.5 + 2.5 * rand(own);
-            axis = rand_unit(own ^ 3u);
-            angle *= 2.0;
-            pivot = p;
-        }
-        let half = 0.5 * angle * x;
-        let spin = vec4f(axis * sin(half), cos(half));
-        p = pivot + quat_rotate(spin, p - pivot) + dir * dist * x;
-        // Trajectories bend through the curl field while in flight.
-        p += curl_field(p * freq * 1.6 + 3.0, time * 0.8) * (0.06 * abs(x));
-        q = quat_mul(spin, q);
-        s *= 1.0 - 0.25 * clamp(abs(x), 0.0, 1.0);
+        out = shatter(out, g, i, time, x, splat.origin.xyz);
     }
-    return Pose(p, q, s);
+    // The brush breaks only what it touches: full inside the radius, a
+    // ragged falloff past it.
+    if (abs(brush_x) > 1e-5) {
+        let r = splat.brush.w;
+        let edge = 0.15 * r * sin(dot(g.home.xyz, vec3f(21.3, 17.1, 19.7)));
+        let reach = 1.0 - smoothstep(0.55 * r, r, length(g.home.xyz - splat.brush.xyz) + edge);
+        if (reach > 0.0) {
+            out = shatter(out, g, i, time, brush_x * reach, splat.brush.xyz);
+        }
+    }
+    return out;
 }
 
 fn sample_flow(p: vec3f) -> vec3f {
@@ -838,8 +921,8 @@ fn deform(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) gro
     if (i >= u32(splat.origin.w)) { return; }
     let g = gaussians[i];
     let dt = splat.time.y;
-    let now = pose(g, i, splat.time.x, splat.time.z);
-    let before = pose(g, i, splat.time.x - dt, splat.time.z - dt);
+    let now = pose(g, i, splat.time.x, splat.time.z, splat.brush_x.x);
+    let before = pose(g, i, splat.time.x - dt, splat.time.z - dt, splat.brush_x.y);
     var d = drift[i];
     let prev_d = d.xyz;
     if (splat.extra.z > 0.0) {
@@ -1466,6 +1549,8 @@ impl SplatPass {
             flow_lo: [lo[0], lo[1], lo[2], 0.0],
             flow_hi: [hi[0], hi[1], hi[2], res as f32],
             sort: [near.log2(), 1.0 / (far / near).log2().max(1e-4), stride as f32, core_stride as f32],
+            brush: [draw.brush.origin[0], draw.brush.origin[1], draw.brush.origin[2], draw.brush.radius.max(1e-3)],
+            brush_x: [draw.brush.x, draw.brush.prev, 0.0, 0.0],
         };
         queue.write_buffer(&cloud.uniforms, 0, bytemuck::bytes_of(&uniforms));
         let c = cloud;

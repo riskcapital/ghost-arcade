@@ -388,7 +388,7 @@ fn splat_4d_stage_profile() {
         &super::camera::scale([1.55; 3]),
     );
     for (label, impulse) in [("still", 0.0f32), ("mid-shatter", 1.0)] {
-        let draw = SplatDraw { cloud: &gpu_cloud, model, prev_model: model, look: SplatLook { ..look }, kick: Kick { age: 0.25, amount: impulse, origin: [0.0; 3] }, time: 2.0, dt: 1.0 / 60.0 };
+        let draw = SplatDraw { cloud: &gpu_cloud, model, prev_model: model, look: SplatLook { ..look }, kick: Kick { age: 0.25, amount: impulse, origin: [0.0; 3] }, brush: Default::default(), time: 2.0, dt: 1.0 / 60.0 };
         let scene = super::ForgeScene {
             camera: d.camera,
             prev_camera: d.camera,

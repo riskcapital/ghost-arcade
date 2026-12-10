@@ -12,6 +12,7 @@
  * The core reads the file itself, so Forge mode needs the file's own path
  * (`splatForgeLayerPath`); a blob-only file keeps the point graph.
  */
+import type { LiveEmitterSet } from '../control/liveEmitters';
 import type { SplatContent } from '../types';
 import type { SplatParamDescriptor } from './splatParamSchema';
 
@@ -121,7 +122,46 @@ const CAMERA_TARGET: [number, number, number] = [0, 1.62, 0];
  * rim, two coloured beams in the haze, the stage, and the scan as a `splat`
  * producer carrying the look and the beat.
  */
-export function splatForgeParams(content: SplatContent, path: string): Record<string, unknown> {
+/**
+ * The Touch Stage's handheld spotlight: dragging across the picture sweeps the key light round the
+ * subject (left to right is azimuth -180..180) and up and down (elevation 5..85).
+ */
+export function liveSpotlight(live: LiveEmitterSet | null | undefined): { azimuth: number; elevation: number } | null {
+  const e = live?.tool === 'spotlight' ? live.emitters[0] : undefined;
+  return e ? { azimuth: e.x * 180, elevation: 5 + ((e.y + 1) / 2) * 80 } : null;
+}
+
+/**
+ * The Touch Stage's shatter brush: the Pencil (or first finger) as a point on the subject's
+ * plane, seen from the layer's camera, with a radius that grows with pressure. World metres:
+ * `[x, y, z, radius]`, and how hard it breaks.
+ */
+export function liveShatterBrush(
+  live: LiveEmitterSet | null | undefined,
+  eye: [number, number, number],
+  target: [number, number, number],
+  fovDeg: number,
+  aspect = 16 / 9,
+): { brush: [number, number, number, number]; brushAmount: number } | null {
+  const e = live?.tool === 'shatter' ? live.emitters[0] : undefined;
+  if (!e) return null;
+  const f = [target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]];
+  const dist = Math.hypot(f[0], f[1], f[2]) || 1;
+  const fw = f.map((c) => c / dist);
+  // right = forward x up(0,1,0); up = right x forward.
+  let r = [-fw[2], 0, fw[0]];
+  const rl = Math.hypot(r[0], r[2]) || 1;
+  r = r.map((c) => c / rl);
+  const u = [r[1] * fw[2] - r[2] * fw[1], r[2] * fw[0] - r[0] * fw[2], r[0] * fw[1] - r[1] * fw[0]];
+  const halfH = Math.tan(deg(fovDeg) / 2) * dist;
+  const halfW = halfH * aspect;
+  const at = [0, 1, 2].map((k) => target[k] + r[k] * e.x * halfW + u[k] * e.y * halfH) as [number, number, number];
+  const force = Math.min(1, Math.max(0, e.force || 0.5));
+  return { brush: [at[0], at[1], at[2], 0.12 + 0.28 * force], brushAmount: 0.6 + 0.6 * force };
+}
+
+export function splatForgeParams(content: SplatContent, path: string, live?: LiveEmitterSet | null): Record<string, unknown> {
+  const spot = liveSpotlight(live);
   const v = <K extends keyof SplatForgeFields>(key: K) => splatForgeValue(content, key);
 
   // Camera: the layer's own orbit around the subject. Distance 5 / FOV 60
@@ -138,8 +178,8 @@ export function splatForgeParams(content: SplatContent, path: string): Record<st
   const focalLength = 50 * Math.tan(deg(30)) / Math.tan(deg(fov / 2));
 
   // Key: on a sphere around the subject, azimuth 0 = from the camera side.
-  const az = deg(v('forgeKeyAzimuth'));
-  const el = deg(v('forgeKeyElevation'));
+  const az = deg(spot?.azimuth ?? v('forgeKeyAzimuth'));
+  const el = deg(spot?.elevation ?? v('forgeKeyElevation'));
   const keyDistance = 5.6;
   const key = [
     Math.sin(az) * Math.cos(el) * keyDistance,
@@ -195,6 +235,7 @@ export function splatForgeParams(content: SplatContent, path: string): Record<st
     curl: v('forgeCurl'),
     bar: v('forgeBar'),
     impulse: v('forgeImpulse'),
+    ...liveShatterBrush(live, eye, CAMERA_TARGET, fov),
   });
 
   return {
