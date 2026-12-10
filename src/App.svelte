@@ -8546,7 +8546,7 @@
       >
         <div
           class="viewport-content"
-          style="transform: translate({viewportPanX}px, {viewportPanY}px) scale({viewportZoom}); transform-origin: 0 0;"
+          style="transform: translate({viewportPanX}px, {viewportPanY}px) scale({viewportZoom}); transform-origin: 0 0; --inv-zoom: {1 / Math.max(0.01, viewportZoom)};"
         >
         <!--
           Phase 3.0 (Bridge-A) of the editor renderer migration.
@@ -12782,4 +12782,30 @@
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
   }
 
+
+  /* Canvas zoom magnifies the picture, not the tools: handles, labels and
+     edit buttons counter-scale around their own centre (they are centred on
+     their points), and overlay lines keep their on-screen width. */
+  :global(.viewport-content .handle),
+  :global(.viewport-content .snap-indicator),
+  :global(.viewport-content .warp-mode-btn),
+  :global(.viewport-content .center-handle),
+  :global(.viewport-content .pen-toolbar),
+  :global(.viewport-content .ft-btn),
+  :global(.viewport-content .ft-label) {
+    scale: var(--inv-zoom, 1);
+  }
+  :global(.viewport-content svg .center-handle),
+  :global(.viewport-content svg .warp-mode-btn) {
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+  :global(.viewport-content svg circle) {
+    scale: var(--inv-zoom, 1);
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+  :global(.viewport-content svg :is(path, line, polyline, polygon, rect, ellipse)) {
+    vector-effect: non-scaling-stroke;
+  }
 </style>
