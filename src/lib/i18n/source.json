@@ -1450,6 +1450,8 @@
  "Auto Level",
  "Auto map",
  "AUTO MAP",
+ "Auto map scan received from the phone: {0} surfaces found. Tap Send to desktop on the phone to use them.",
+ "Auto map scan received from the phone. Tap Send to desktop on the phone to use them.",
  "Auto movement curve",
  "Auto movement driver",
  "AUTO PULSE",

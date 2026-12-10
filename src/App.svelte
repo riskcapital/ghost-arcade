@@ -4893,7 +4893,13 @@
       }
       case 'studio_automap_diagnostics':
         // One auto-map run from the phone, in chunks: saved to userData/diagnostics/automap and logged.
-        void import('./lib/output/autoMapDiagnostics').then(m => m.receiveDiagnosticsChunk(msg as any)).catch(e => console.warn('[AutoMap] diagnostics not saved:', e));
+        void import('./lib/output/autoMapDiagnostics').then(m => m.receiveDiagnosticsChunk(msg as any)).then(run => {
+          // Say the scan arrived: it only applies once the phone sends its surfaces.
+          if (!run) return;
+          const faces = Array.isArray(run.bundle?.faces) ? run.bundle.faces.filter((f: any) => !f?.minor).length : 0;
+          if (faces) showToast(`Auto map scan received from the phone: ${faces} surfaces found. Tap Send to desktop on the phone to use them.`, 'info');
+          else showToast('Auto map scan received from the phone. Tap Send to desktop on the phone to use them.', 'info');
+        }).catch(e => console.warn('[AutoMap] diagnostics not saved:', e));
         break;
       case 'studio_calibration_offer':
         acceptPhoneCalibration(msg.requestId,offeredCalibration(msg));
@@ -4919,7 +4925,7 @@
         const p=get(project);
         // The show actions a phone's zone may add: the desktop picker's kinds, Looks, presets and sections now.
         const showActions=phoneShowActions({looks:EDGE_LOOKS,presets:get(compositions),sections:get(showTimeline).sections??[]});
-        sendPhoneVisionSignal(studioCapabilities(phoneScanCapability(),{width:p.width||1920,height:p.height||1080},showActions));
+        sendPhoneVisionSignal(studioCapabilities(phoneScanCapability(),{width:p.width||1920,height:p.height||1080},showActions,{depthCapture:interactiveOn}));
         break;
       }
       case 'studio_peers':

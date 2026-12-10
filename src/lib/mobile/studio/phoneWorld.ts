@@ -32,7 +32,7 @@ export type StudioCapabilities = {
   scanTransfer: unknown;
   interactiveWorld: 1;
   worldTools: readonly string[];
-  depthCapture: typeof DEPTH_CAPTURE_CAPABILITY;
+  depthCapture?: typeof DEPTH_CAPTURE_CAPABILITY;
   /** The desktop output's size: the phone edits at this aspect. */
   output: { width: number; height: number };
   /** What a phone's trigger zone may do on the desktop, with the names it needs to pick one. */
@@ -71,7 +71,7 @@ export function phoneShowActions(lists: { looks: readonly { id: string; name?: s
 
 const size = (v: number, fallback: number) => (Number.isFinite(v) && v >= 16 && v <= 32768 ? Math.round(v) : fallback);
 
-export function studioCapabilities(scanTransfer: unknown, output: { width: number; height: number }, showActions: PhoneShowActions = phoneShowActions({ looks: [], presets: [], sections: [] })): StudioCapabilities {
+export function studioCapabilities(scanTransfer: unknown, output: { width: number; height: number }, showActions: PhoneShowActions = phoneShowActions({ looks: [], presets: [], sections: [] }), options: { depthCapture?: boolean } = {}): StudioCapabilities {
   return {
     type: 'studio_capabilities',
     version: 1,
@@ -81,7 +81,9 @@ export function studioCapabilities(scanTransfer: unknown, output: { width: numbe
     scanTransfer,
     interactiveWorld: 1,
     worldTools: PHONE_WORLD_TOOLS,
-    depthCapture: DEPTH_CAPTURE_CAPABILITY,
+    // Room scans feed Depth mode: offered only where this desktop takes them,
+    // so the phone does not show "Scan room for Depth mode" to be refused.
+    ...(options.depthCapture === false ? {} : { depthCapture: DEPTH_CAPTURE_CAPABILITY }),
     output: { width: size(output.width, 1920), height: size(output.height, 1080) },
     showActions,
     calibrationTransfer: 1,
