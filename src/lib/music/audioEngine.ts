@@ -12,6 +12,7 @@
  * shaders move with the music as well as the note-reactive ones.
  */
 
+import { MasterSafety } from './masterSafety';
 import { audioAnalyzer } from '../audio/analyzer';
 import { DRUM_VOICES, INSTRUMENTS, type DrumVoice, type InstrumentId, type NoteEvent } from './noteEvents';
 import type { KeysPatch, SynthPatch } from './instruments';
@@ -108,13 +109,13 @@ export class MusicAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   /** End of the chain (after the compressor): what reaches the speakers. */
-  private output: DynamicsCompressorNode | null = null;
+  private output: AudioNode | null = null;
   private bus: Record<InstrumentId, GainNode> | null = null;
   private strips = new Map<ChannelId, Strip>();
   private mixer: MixerState = {};
   private mixerChannels: readonly ChannelId[] = [];
   /** Each band input's fader, monitor and effects send, by input. */
-  private inputs: readonly Pick<LiveInputSettings, 'volume' | 'monitor' | 'fxSend'>[] = [{ volume: 0.5, monitor: true, fxSend: 1 }];
+  private inputs: readonly Pick<LiveInputSettings, 'volume' | 'monitor' | 'fxSend'>[] = [{ volume: 0.5, monitor: false, fxSend: 0 }];
   /** Each band input's send into the band effects. */
   private inputSends = new Map<InputChannelId, GainNode>();
   /** Dips the drone, bowls, FX pads and synth under the band's kick (ducking.ts). */
@@ -159,6 +160,7 @@ export class MusicAudioEngine {
   private keysPatch: KeysPatch = 'epiano';
   private volumes: Record<InstrumentId, number> = { synth: 0.8, keys: 0.8, drums: 0.9, drone: 0.75, bowls: 0.8, acid: 0.75, xy: 0.7, dubbass: 0.85, siren: 0.6, shots: 0.7, analog: 0.75, scan: 0.6 };
   private masterVolume = 0.85;
+  private safety: MasterSafety | null = null;
   /** Every Studio knob, "module.param" -> 0-1. */
   private params: Record<string, number> = defaultParams();
   private racks: Partial<Record<StudioSet, FxRack>> = {};
@@ -221,16 +223,21 @@ export class MusicAudioEngine {
     return this.ctx ? this.ctx.currentTime : null;
   }
 
-  /** The recorder's count-in click: a short blip straight to the speakers, higher on the bar. */
+  /** The recorder's count-in click: a short blip, higher on the bar. It goes
+   *  out at the master fader's level and through the safety limiter, never
+   *  straight to the interface. */
   click(time: number, accent: boolean): void {
     const ctx = this.ensure();
+    const into = this.safety?.input;
+    if (!into) return;
     const osc = ctx.createOscillator();
     const amp = ctx.createGain();
     osc.frequency.value = accent ? 1760 : 1320;
     amp.gain.setValueAtTime(0, time);
-    amp.gain.linearRampToValueAtTime(accent ? 0.22 : 0.14, time + 0.002);
+    const level = Math.min(1, this.masterVolume);
+    amp.gain.linearRampToValueAtTime((accent ? 0.22 : 0.14) * level, time + 0.002);
     amp.gain.exponentialRampToValueAtTime(0.0001, time + 0.05);
-    osc.connect(amp).connect(ctx.destination);
+    osc.connect(amp).connect(into);
     osc.start(time);
     osc.stop(time + 0.06);
   }
@@ -378,7 +385,8 @@ export class MusicAudioEngine {
 
   setMasterVolume(volume: number): void {
     volume = Math.max(0, Math.min(MAX_FADER_GAIN, volume));
-    this.masterVolume = Math.max(0, Math.min(1, volume));
+    // The full fader range, boost included: the safety limiter guards the top.
+    this.masterVolume = volume;
     if (this.masterGain && this.ctx) this.masterGain.gain.setTargetAtTime(this.masterVolume, this.ctx.currentTime, 0.02);
   }
 
@@ -824,15 +832,16 @@ export class MusicAudioEngine {
     return this.strips.get(id)?.meter ?? null;
   }
 
-  /** The master's left and right peaks, 0-1 on the meters' scale (-60 to 0 dB). */
+  /** The master's left and right peaks, 0-1 on the meters' scale (-60 to 0 dB),
+   *  read before the safety limiter: a full meter means the limiter is catching it. */
   masterLevels(): [number, number] {
-    if (!this.ctx || !this.output) return [0, 0];
+    if (!this.ctx || !this.safety) return [0, 0];
     if (!this.masterMeters) {
       const split = this.ctx.createChannelSplitter(2);
       const l = this.ctx.createAnalyser();
       const r = this.ctx.createAnalyser();
       l.fftSize = r.fftSize = 512;
-      this.output.connect(split);
+      this.safety.input.connect(split);
       split.connect(l, 0);
       split.connect(r, 1);
       this.masterMeters = [l, r];
@@ -1061,6 +1070,11 @@ export class MusicAudioEngine {
     this.unsubscribeGraph = null;
     try { this.output?.disconnect(); } catch { /* already gone */ }
     this.output = null;
+    this.safety?.dispose();
+    this.safety = null;
+    // The meters and tap hang off the old graph: a new one makes its own.
+    this.masterMeters = null;
+    this.masterTap = null;
     this.masterGain = null;
     this.analyserTap = null;
     this.bus = null;
@@ -1101,9 +1115,12 @@ export class MusicAudioEngine {
     masterInserts.output.connect(this.macroChain.input);
     this.macroChain.output.connect(compressor);
     this.macroChain.sync(this.macroSlots, this.tempo);
-    compressor.connect(ctx.destination);
+    // The brickwall limiter and soft clip before the interface (masterSafety.ts).
+    this.safety = new MasterSafety(ctx);
+    compressor.connect(this.safety.input);
+    this.safety.output.connect(ctx.destination);
     this.masterGain = master;
-    this.output = compressor;
+    this.output = this.safety.output;
     const bus = {} as Record<InstrumentId, GainNode>;
     this.strips.clear();
     // The returns before the strips, so every strip gets its sends.

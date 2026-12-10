@@ -182,8 +182,10 @@ export interface LiveInputSettings {
   fxSend: number;
 }
 
+/** A new input is safe on a stage: not played out and no effects send, so a
+ *  vocal mic can't feed back through the PA until someone turns it up. */
 export function defaultLiveInput(): LiveInputSettings {
-  return { name: '', channel: -1, role: 'lead', sensitivity: 0.5, volume: 0.5, monitor: true, fxSend: 1 };
+  return { name: '', channel: -1, role: 'lead', sensitivity: 0.5, volume: 0.5, monitor: false, fxSend: 0 };
 }
 
 export function normalizeLiveInput(raw: unknown): LiveInputSettings {
@@ -197,8 +199,10 @@ export function normalizeLiveInput(raw: unknown): LiveInputSettings {
     role: VOICE_SOURCES.some((v) => v.id === r.role) ? (r.role as VoiceSourceId) : d.role,
     sensitivity: clampNumber(r.sensitivity, 0, 1, d.sensitivity),
     volume: clampNumber(r.volume, 0, 1, d.volume),
-    monitor: r.monitor === undefined ? d.monitor : r.monitor === true,
-    fxSend: clampNumber(r.fxSend, 0, 1, d.fxSend),
+    // Saved before these settings existed, an input was always heard and fully
+    // in the effects: it loads that way, so an old show sounds as it did.
+    monitor: r.monitor === undefined ? true : r.monitor === true,
+    fxSend: clampNumber(r.fxSend, 0, 1, r.fxSend === undefined ? 1 : d.fxSend),
   };
 }
 
