@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isMac } from '../bridge';
   import { duplicateLayerOwnLines } from '../utils/layerCopy';
   import Scene3DProperties from './scene3d/Scene3DProperties.svelte';
   import MusicMotionMark from './MusicMotionMark.svelte';
@@ -2935,8 +2936,12 @@
               <option value="8x8">8x8</option>
               <option value="10x10">10x10</option>
               <option value="12x12">12x12</option>
+              {#if !['2x2','3x3','4x4','5x5','6x6','8x8','10x10','12x12'].includes(`${layer.meshGrid.rows}x${layer.meshGrid.cols}`)}
+                <option value="{layer.meshGrid.rows}x{layer.meshGrid.cols}">{layer.meshGrid.rows}x{layer.meshGrid.cols}</option>
+              {/if}
             </select>
           </div>
+          <p class="mesh-edit-hint">{#if isMac}Option-click the mesh to add a point there. Option-drag a point to slide its row or column without warping.{:else}Alt-click the mesh to add a point there. Alt-drag a point to slide its row or column without warping.{/if}</p>
           <!-- Bezier mesh: each selected point shows tangent handles that
                bend the cell edges, so a curved surface needs far fewer
                points than a straight grid. -->
@@ -6332,4 +6337,5 @@
   .corner-actions .corner-clipboard { flex: 1; }
   .corner-actions .warp-mode-btn { white-space: nowrap; padding: 3px 12px; }
   .corner-actions .warp-mode-btn:disabled { opacity: 0.4; cursor: default; }
+  .mesh-edit-hint { margin: 2px 0 6px; font-size: 11px; line-height: 1.4; color: var(--ga-ink2, #8a8f99); }
 </style>

@@ -3545,6 +3545,14 @@ void main() {
       }));
     },
 
+    /** Replace a layer's whole mesh (rows or columns added or slid; see utils/meshEdit.ts). */
+    setMeshGrid(id: string, meshGrid: import('../types').MeshWarpGrid) {
+      update((project) => ({
+        ...project,
+        layers: project.layers.map((l) => (l.id !== id || !l.meshGrid ? l : { ...l, meshGrid })),
+      }));
+    },
+
     setMeshGridSize(id: string, rows: number, cols: number) {
       update((project) => ({
         ...project,
