@@ -327,7 +327,7 @@
    <div class="am-actions"><button class="primary" onclick={startAuto} disabled={!autoCamera}>Start scan</button><button class="quiet" onclick={closeAuto}>Cancel</button></div>
   {/if}
  {:else if scan.length&&reference&&painting}
-  <div class="am-stage found painting" bind:this={found} style:aspect-ratio={`${reference.width}/${reference.height}`} onpointerdown={paintingDown} onpointermove={paintingMove} onpointerup={paintingUp} onpointercancel={paintingUp} role="application" aria-label="Painting outline. Drag a corner to move it." tabindex="0">
+  <div class="am-stage found painting" bind:this={found} style:aspect-ratio={`${reference.width}/${reference.height}`} style:width={`min(100%, calc(var(--am-stage-max-h, 52dvh) * ${reference.width / reference.height}))`} onpointerdown={paintingDown} onpointermove={paintingMove} onpointerup={paintingUp} onpointercancel={paintingUp} role="application" aria-label="Painting outline. Drag a corner to move it." tabindex="0">
    <img src={reference.image} alt="The scanned scene" draggable="false"/>
    <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true"><polygon points={painting.map(v=>`${v.x*1000},${v.y*1000}`).join(' ')}/></svg>
    {#each painting as c,i}<i class="am-handle" class:held={grabbed===i} style:left={`${c.x*100}%`} style:top={`${c.y*100}%`}></i>{/each}
@@ -335,7 +335,7 @@
   <div class="am-summary"><strong>Painting</strong><span>Drag each corner onto the painting’s edge</span></div>
   <div class="am-actions">{#if onsend}<button class="primary" onclick={sendPainting} disabled={paintingBusy}>{paintingBusy?'Preparing…':'Send painting to desktop'}</button>{/if}<button class="quiet" onclick={()=>{painting=null;message='';}} disabled={paintingBusy}>Back</button></div>
  {:else if scan.length&&reference}
-  <div class="am-stage found" bind:this={found} style:aspect-ratio={`${reference.width}/${reference.height}`} onpointerdown={tapFound} role="application" aria-label="Found surfaces. Tap one to switch it on or off." tabindex="0">
+  <div class="am-stage found" bind:this={found} style:aspect-ratio={`${reference.width}/${reference.height}`} style:width={`min(100%, calc(var(--am-stage-max-h, 52dvh) * ${reference.width / reference.height}))`} onpointerdown={tapFound} role="application" aria-label="Found surfaces. Tap one to switch it on or off." tabindex="0">
    <img src={reference.image} alt="The scanned scene" draggable="false"/>
    <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true">
     {#each scanned as s,i}<polygon class:off={skipped.has(s.id)} points={s.points.map(v=>`${v.x*1000},${v.y*1000}`).join(' ')}/>{/each}
@@ -350,7 +350,7 @@
     <button role="radio" aria-checked={m.curved?.surface.mode==='camera'} class:on={m.curved?.surface.mode==='camera'} onclick={()=>setMode(m,'camera')}>Match camera view</button>
    </div>
   {/each}
-  <div class="am-actions">{#if onsend}<button class="primary" onclick={sendDesktop} disabled={!sending}>Send {sending} to desktop</button>{/if}<button class="quiet" onclick={openAuto}>Scan again</button>{#if lastDiagnostics}<button class="quiet" onclick={saveDiagnostics}>Save diagnostics</button>{/if}</div>
+  <div class="am-actions">{#if onsend}<button class="primary" onclick={sendDesktop} disabled={!sending}>Send {sending} to desktop</button>{/if}<button class="quiet" onclick={openAuto}>Scan again</button>{#if lastDiagnostics}<button class="quiet" onclick={saveDiagnostics}>Save diagnostics</button>{/if}<button class="quiet" onclick={()=>onclose()} disabled={busy}>Done</button></div>
   <button class="am-painting" onclick={startPainting}><b>Painting on this wall?</b><span>Outline it and send its photo, already lined up and cropped.</span></button>
  {:else}
   <div class="am-hero">
@@ -428,6 +428,7 @@
  .am-handle.held{transform:scale(1.35);background:#fff;border-color:var(--ga-blue,#5278ff)}
  .am-painting{display:grid;gap:3px;width:100%;margin-top:14px;padding:12px 14px;text-align:left;border-radius:10px;background:transparent;border:1px dashed var(--ga-line-3)}
  .am-painting b{font-size:13px;font-weight:600}.am-painting span{font-size:12px;color:var(--ga-ink-2)}
+ .am-stage.found{margin-inline:auto}
  .am-stage{position:relative;width:100%;background:#000;border-radius:10px;overflow:hidden;border:1px solid var(--ga-line-3)}
  /* Sideways phone: the camera on the left, the guides and buttons beside it, all on screen. */
  @media (orientation: landscape) and (max-height: 560px){
@@ -436,6 +437,7 @@
   section:has(> .am-stage) > header{grid-column:1 / -1}
   section:has(> .am-stage) > .am-stage{grid-column:1;grid-row:2 / span 12;align-self:start}
   .am-stage video,.am-stage .am-preview{max-height:calc(100dvh - 96px)}
+  section:has(> .am-stage){--am-stage-max-h:calc(100dvh - 96px)}
  }
  .am-stage video,.am-stage .am-preview{display:block;width:100%;max-height:52vh;object-fit:contain;background:#000}
  .am-mode{display:grid;grid-template-columns:auto 1fr 1fr;gap:6px;align-items:center;margin-top:10px}
