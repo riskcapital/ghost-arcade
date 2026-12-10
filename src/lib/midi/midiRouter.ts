@@ -472,6 +472,21 @@ class MidiRouter {
     const property = parts.slice(2).join('.'); // supports nested like 'echo.count'
     // The property as written, for the content fields it names.
     const exactProperty = names.slice(2).join('.');
+
+    // A Mapping composition effect (map:effect:<effectId>:<param>, learned
+    // from the Composition FX panel): its effect lives on the composition,
+    // not on a layer, so it is found there first, whatever layer is selected.
+    if (contentType === 'effect' && !layerId) {
+      const compositionEffects = get(project).mappingComposition?.effects ?? [];
+      const composed = compositionEffects.find((candidate) => candidate.id === names[2])
+        ?? compositionEffects.find((candidate) => String(candidate.id).toLowerCase() === parts[2]);
+      const paramName = names[3];
+      if (composed && paramName) {
+        project.updateMappingCompositionEffectParams(composed.id, { [matchControlKey(paramName, composed.params)]: value });
+        return;
+      }
+    }
+
     const layer = layerId
       ? get(project).layers.find((candidate) => candidate.id === layerId) ?? null
       : get(selectedLayer);
