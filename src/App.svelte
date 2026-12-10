@@ -1381,6 +1381,15 @@
     });
   }
 
+  // The canvas tools (zoom, Snap, Grid, Loupe…) fold behind a gear in the
+  // corner of the mapping view; open or closed is remembered.
+  const CANVAS_TOOLS_KEY = 'ghost-arcade_canvas_tools_open';
+  let canvasToolsOpen = (() => { try { return localStorage.getItem(CANVAS_TOOLS_KEY) === '1'; } catch { return false; } })();
+  function toggleCanvasTools() {
+    canvasToolsOpen = !canvasToolsOpen;
+    try { localStorage.setItem(CANVAS_TOOLS_KEY, canvasToolsOpen ? '1' : '0'); } catch { /* private window */ }
+  }
+
   // Viewport pan/zoom state
   let viewportZoom = 1;
   let viewportPanX = 0;
@@ -9302,8 +9311,14 @@
         <!-- Canvas zoom: always on hand, and Fit brings back the default view
              however far the canvas was zoomed or panned. -->
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-        <div class="viewport-zoom" role="group" aria-label="Canvas zoom"
+        <div class="viewport-zoom" role="group" aria-label="Canvas tools"
           onpointerdown={(e) => e.stopPropagation()} onmousedown={(e) => e.stopPropagation()}>
+          {#if !canvasToolsOpen && (viewportZoom !== 1 || viewportPanX !== 0 || viewportPanY !== 0)}
+            <!-- Closed but zoomed or panned: the level stays in sight, and a click fits the canvas. -->
+            <button class="viewport-zoom-level viewport-zoom-fit-active" onclick={resetViewportTransform}
+              title="Zoomed or moved: fit the canvas in view (Ctrl/Cmd 0)">{(viewportZoom * 100).toFixed(0)}%</button>
+          {/if}
+          {#if canvasToolsOpen}
           <button class="viewport-zoom-btn" onclick={() => zoomViewportStep(-1)} title="Zoom out (Ctrl/Cmd −)" aria-label="Zoom out">−</button>
           <button class="viewport-zoom-level" onclick={resetViewportTransform} title="Fit the canvas in view (Ctrl/Cmd 0)">{(viewportZoom * 100).toFixed(0)}%</button>
           <button class="viewport-zoom-btn" onclick={() => zoomViewportStep(1)} title="Zoom in (Ctrl/Cmd +)" aria-label="Zoom in">+</button>
@@ -9358,6 +9373,14 @@
               onclick={() => surfaceTestCards.set(new Set())}
               title="Turn every surface test card off">Cards off</button>
           {/if}
+          {/if}
+          <button class="viewport-tools-gear" class:viewport-toggle-on={canvasToolsOpen} aria-pressed={canvasToolsOpen} aria-label="Canvas tools"
+            onclick={toggleCanvasTools} title={canvasToolsOpen ? 'Hide the canvas tools' : 'Canvas tools: zoom, Snap, Grid, Loupe, Linked, Outlines'}>
+            <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3"/>
+              <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>
+            </svg>
+          </button>
         </div>
 
         <!-- Light Painting draw overlay (inside viewport for correct
@@ -11983,6 +12006,8 @@
   }
   .viewport-zoom button:hover { color: var(--ga-ink-0, #eef0f4); background: var(--ga-line, rgba(255, 255, 255, 0.07)); }
   .viewport-zoom-level { min-width: 44px; font-variant-numeric: tabular-nums; }
+  .viewport-tools-gear { display: inline-flex; align-items: center; justify-content: center; padding: 4px 6px !important; }
+  .viewport-zoom > :not(:first-child).viewport-tools-gear { border-left: 1px solid var(--ga-line, rgba(255, 255, 255, 0.07)) !important; }
   .viewport-zoom-fit { border-left: 1px solid var(--ga-line, rgba(255, 255, 255, 0.07)) !important; }
   .viewport-zoom-fit-active { color: var(--ga-ink-0, #eef0f4) !important; }
   /* Loupe, Linked and Outlines: switched on reads blue, like other toggles. */
