@@ -6,6 +6,7 @@ import { applyParamOverrides, type ParamOverrideSet } from '../keyframes/applyPa
 import { withGroupsApart } from '../renderer/groupsApart';
 import { currentLineFrame } from '../timeline/lines/lineRuntime';
 import { ledMediaLayers, withLedMediaLayers } from '../timeline/leds/ledMedia';
+import { giveScreenVjEffects, vjScreenEffects } from './native/vjScreenFx';
 import { timelineCompositionEffects } from '../timeline/stagefx/stageFxState';
 import { applyLookLines, lineBlockValues, lineLayerValues, wearsLookWithLines } from '../timeline/lines/lineTargets';
 import { applyStageOverrides } from '../timeline/lines/stageLedParams';
@@ -2360,23 +2361,6 @@ export class NativeRendererSync {
   // shader via the ordinary cropRegion path (top-origin normalized coords),
   // so slice strips sample exactly their screen region — same UV machinery
   // media cropping already uses, which keeps vertical ordering correct.
-  /** The VJ composition FX and the playing macros, as layer effects (a
-   *  macro's level is its effect's mix), for screen layers showing VJ. */
-  private vjScreenEffects(): NonNullable<Layer['effects']> {
-    const vjState = get(vjClipLauncher);
-    if (!vjState.isLive) return [];
-    const composition = withLiveCompositionValues(vjState.compositionEffects ?? [], 'vj')
-      .filter((effect) => effect && effect.enabled !== false);
-    const fromMacros = (get(macros)?.macros ?? []).flatMap((macro) => {
-      const value = Number.isFinite(macro.value) ? Math.max(0, Math.min(1, macro.value)) : 0;
-      if (value <= 0.001) return [];
-      return (macro.effects ?? [])
-        .filter((effect) => effect && effect.enabled !== false)
-        .map((effect) => ({ ...effect, opacity: value * Number(effect.opacity ?? 1) }));
-    });
-    return [...composition, ...fromMacros].filter((effect) => Number(effect.opacity ?? 1) > 0) as NonNullable<Layer['effects']>;
-  }
-
   private resolveNativeGroupLayers(layers: Layer[]): Layer[] {
     // A group that has come apart (a Timeline value) is drawn as its pieces alone.
     layers = withGroupsApart(layers);
@@ -2404,18 +2388,11 @@ export class NativeRendererSync {
       if (row && !vjFeed.has(Number(row[1]))) vjFeed.set(Number(row[1]), layer);
     }
     const vjRoutingActive = vjFeed.size > 0 || get(vjClipLauncher).isLive;
+    // A screen layer given a VJ feed runs the VJ FX and macros itself (vjScreenFx.ts).
     let screensCarryVj = false;
-    const vjFx = this.vjScreenEffects();
-    /** A screen layer now showing the VJ feed: the VJ FX and macros run on it. */
-    const carriesVj = (target: Layer) => {
-      screensCarryVj = true;
-      if (!vjFx.length) return;
-      target.effects = [...(target.effects ?? []), ...vjFx];
-      // Chain the effects after the feed (as a takeover copy does), so the
-      // ones that sample their neighbours (kaleidoscope, blur) work on the screen.
-      const effectSource = target.source?.effectSource as Record<string, unknown> | undefined;
-      if (effectSource) effectSource.vjmixLayerEffectChain = true;
-    };
+    const launcher = get(vjClipLauncher);
+    const vjFx = vjScreenEffects({ isLive: !!launcher.isLive, compositionEffects: launcher.compositionEffects, macros: get(macros)?.macros ?? [] });
+    const carriesVj = (target: Layer) => { screensCarryVj = true; giveScreenVjEffects(target, vjFx); };
     const redirectVjSource = (target: Layer) => {
       // Mapping screens retain their own calibration shader/content until
       // VJ playback owns the output. A saved row assignment is not a feed.
