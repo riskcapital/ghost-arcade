@@ -9309,6 +9309,36 @@
           <button class="viewport-zoom-btn" onclick={() => zoomViewportStep(1)} title="Zoom in (Ctrl/Cmd +)" aria-label="Zoom in">+</button>
           <button class="viewport-zoom-fit" class:viewport-zoom-fit-active={viewportZoom !== 1 || viewportPanX !== 0 || viewportPanY !== 0}
             onclick={resetViewportTransform} title="Fit the canvas in view (Ctrl/Cmd 0)">Fit</button>
+          {#if $workspace === 'main'}
+            <!-- Snap: dragged points snap to other layers and the canvas edges
+                 (Cmd/Ctrl while dragging overrides it for one drag). Grid
+                 lines join in with the grid's own Snap to grid. -->
+            <button class="viewport-zoom-fit" class:viewport-toggle-on={$settings.ui.gridSettings?.snapToLayers !== false}
+              aria-pressed={$settings.ui.gridSettings?.snapToLayers !== false}
+              onclick={() => settings.toggleLayerSnap()}
+              title="Snap points to other layers and the canvas edges. Hold {isMac ? 'Cmd' : 'Ctrl'} while dragging to move freely.">Snap</button>
+            <button class="viewport-zoom-fit" class:viewport-toggle-on={$settings.ui.gridSettings?.enabled}
+              aria-pressed={!!$settings.ui.gridSettings?.enabled}
+              onclick={() => settings.toggleGrid()} title="Mapping grid">Grid</button>
+            {#if $settings.ui.gridSettings?.enabled}
+              <select class="viewport-grid-select"
+                value="{$settings.ui.gridSettings?.columns || 12}x{$settings.ui.gridSettings?.rows || 12}"
+                title="Grid size"
+                onchange={(e) => {
+                  const [c, r] = e.currentTarget.value.split('x').map(Number);
+                  settings.setGridDimensions(c, r);
+                }}>
+                <option value="8x8">8×8</option>
+                <option value="12x12">12×12</option>
+                <option value="16x16">16×16</option>
+                <option value="32x32">32×32</option>
+                <option value="64x64">64×64</option>
+              </select>
+              <button class="viewport-zoom-fit" class:viewport-toggle-on={$settings.ui.gridSettings?.snapToGrid}
+                aria-pressed={!!$settings.ui.gridSettings?.snapToGrid}
+                onclick={() => settings.toggleSnap()} title="Snap mapping handles to the grid">Snap to grid</button>
+            {/if}
+          {/if}
           <button class="viewport-zoom-fit" class:viewport-toggle-on={$mappingLoupeEnabled} aria-pressed={$mappingLoupeEnabled}
             onclick={() => mappingLoupeEnabled.update((on) => !on)}
             title="Loupe: show a magnified circle of the output while you drag a point">Loupe</button>
@@ -9704,6 +9734,7 @@
 
     <!-- Footer / Status bar -->
     <footer class="statusbar" class:stage-edit-status-hidden={$vjStageEdit}>
+      <div class="status-left">
       <span>Project: {$project.name}</span>
       <span>Layers: {$project.layers.length}</span>
       {#if $selectedLayer}
@@ -9722,64 +9753,9 @@
         <!-- Hardware & Sensors, folded to its status dots (the full dock is in Perform). -->
         <HardwareDock compact />
       {/if}
-      <span class="spacer"></span>
+      </div>
+      <div class="status-tabs">
 
-      {#if $workspace === 'main'}
-        <!-- Snap: dragged points snap to other layers and the canvas edges.
-             Cmd/Ctrl while dragging overrides it for one drag. Grid lines
-             join in with the grid's own switch below. -->
-        <button
-          class="status-pill map-tool-pill snap-pill"
-          class:on={$settings.ui.gridSettings?.snapToLayers !== false}
-          aria-pressed={$settings.ui.gridSettings?.snapToLayers !== false}
-          onclick={() => settings.toggleLayerSnap()}
-          title="Snap points to other layers and the canvas edges. Hold {isMac ? 'Cmd' : 'Ctrl'} while dragging to move freely."
-        >
-          <svg class="status-pill-icon snap-icon" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
-            <path class="ga-neon-stroke" d="M5 12h6l2-5 2 5h4"/>
-            <circle class="ga-neon-fill" cx="12" cy="12" r="4"/>
-          </svg>
-          Snap
-        </button>
-        <button
-          class="status-pill map-tool-pill"
-          class:on={$settings.ui.gridSettings?.enabled}
-          onclick={() => settings.toggleGrid()}
-          title="Toggle mapping grid"
-        >
-          <svg class="status-pill-icon grid-icon" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
-            <path class="ga-neon-stroke" d="M4 8h16M4 16h16M8 4v16M16 4v16"/>
-            <path class="ga-neon-stroke ga-neon-thin" d="M4 4h16v16H4z"/>
-          </svg>
-          Grid
-        </button>
-        {#if $settings.ui.gridSettings?.enabled}
-          <select
-            class="status-grid-select"
-            value="{$settings.ui.gridSettings?.columns || 12}x{$settings.ui.gridSettings?.rows || 12}"
-            title="Grid size"
-            onchange={(e) => {
-              const [c, r] = e.currentTarget.value.split('x').map(Number);
-              settings.setGridDimensions(c, r);
-            }}
-          >
-            <option value="8x8">8×8</option>
-            <option value="12x12">12×12</option>
-            <option value="16x16">16×16</option>
-            <option value="32x32">32×32</option>
-            <option value="64x64">64×64</option>
-          </select>
-          <button
-            class="status-pill map-tool-pill grid-snap-pill"
-            class:on={$settings.ui.gridSettings?.snapToGrid}
-            aria-pressed={!!$settings.ui.gridSettings?.snapToGrid}
-            onclick={() => settings.toggleSnap()}
-            title="Snap mapping handles to grid"
-          >
-            Snap to grid
-          </button>
-        {/if}
-      {/if}
       <!-- Inline tool pills — Presets and Looks live in the status bar so
            they're always visible and the tray panels open ABOVE this bar
            instead of covering it. -->
@@ -9866,8 +9842,8 @@
         </svg>
         Patch
       </button>
-
-      <span class="spacer"></span>
+      </div>
+      <div class="status-right">
       <span
         class="fps-counter"
         class:native={nativePrimaryRenderer || $nativeRendererRuntime.driverMode !== 'offline'}
@@ -9891,6 +9867,7 @@
         <span class="version-label" title="Ghost Arcade Pro {appVersion}">v{appVersion}</span>
       {/if}
       <button class="shortcut-help-btn" onclick={() => showShortcutHelp = true} title="Keyboard shortcuts (?)">?</button>
+      </div>
     </footer>
   </div>
 
@@ -12133,24 +12110,23 @@
     color: var(--ga-selection-ink);
     filter: none;
   }
-  .map-tool-pill {
-    margin-right: 2px;
-  }
-  .status-grid-select {
-    height: 24px;
-    margin: 0 4px 0 0;
-    padding: 0 26px 0 10px;
-    border: 1px solid var(--ga-line-2, rgba(255,255,255,.12));
-    border-radius: var(--ga-r-pill, 999px);
-    background-color: color-mix(in srgb, var(--ga-card, #13161c) 78%, transparent);
-    color: var(--ga-ink-0, #eef0f4);
+  /* Grid size in the canvas bar: as flat as the buttons beside it. */
+  .viewport-grid-select {
+    height: 20px;
+    margin: 0 2px;
+    padding: 0 4px;
+    border: 0;
+    border-left: 1px solid var(--ga-line, rgba(255, 255, 255, 0.07));
+    border-radius: var(--ga-r-hard, 2px);
+    background: transparent;
+    color: var(--ga-ink-1, #9aa0ac);
     font-family: var(--ga-font-ui, inherit);
     font-size: 12px;
-    font-weight: 600;
     cursor: pointer;
   }
-  .status-grid-select:hover {
-    border-color: var(--ga-line-3);
+  .viewport-grid-select:hover {
+    color: var(--ga-ink-0, #eef0f4);
+    background: var(--ga-line, rgba(255, 255, 255, 0.07));
   }
 
   /* The trays' own legacy toggle buttons stay hidden: the status bar and
@@ -12172,14 +12148,28 @@
     bottom: 30px !important;
   }
 
-  .statusbar .spacer {
-    flex: 1;
-    padding: 0;
-    border-right: none;
+  /* Left: project facts. Centre: the tool tabs. Right: fps and version.
+     The two sides share the leftover width equally, so the tabs sit in the
+     middle of the bar. */
+  .status-left,
+  .status-right {
+    flex: 1 1 0;
+    min-width: 0;
+    height: 100%;
+    display: flex;
+    align-items: center;
+  }
+  .status-left { overflow: hidden; }
+  .status-right { justify-content: flex-end; }
+  .status-tabs {
+    flex: none;
+    display: flex;
+    align-items: center;
   }
 
-  .statusbar > span,
-  .statusbar > a {
+  .status-left > span,
+  .status-right > span,
+  .status-right > a {
     height: 100%;
     padding: 0 13px;
     display: inline-flex;
