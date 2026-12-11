@@ -25,6 +25,12 @@ export interface NativeRendererRuntimeState {
   outputDriverReady: boolean;
   outputActive: boolean;
   fullV2Ready: boolean;
+  /**
+   * The core can decode video / animated GIF sources on its own render clock.
+   * Per-feature, so it holds on hosts where full-v2 is still pending for
+   * unrelated reasons (no Syphon/Spout sender, CPU-mirror editor preview).
+   */
+  nativeVideoDecodePumpReady: boolean;
   shadowReady: boolean;
   graphCatalogComplete: boolean;
   nativeGraphSourceFrames: boolean;
@@ -100,6 +106,7 @@ export const initialNativeRendererRuntimeState: NativeRendererRuntimeState = {
   outputDriverReady: false,
   outputActive: false,
   fullV2Ready: false,
+  nativeVideoDecodePumpReady: false,
   shadowReady: false,
   graphCatalogComplete: false,
   nativeGraphSourceFrames: false,
@@ -230,6 +237,27 @@ function featureEnabled(
   feature: string,
 ): boolean {
   return features?.[feature] === true;
+}
+
+/**
+ * Feature flags the core must advertise before video / animated GIF layers
+ * decode natively. The sync layer gates the actual route on this same list, so
+ * the layer badges and the renderer agree on what plays.
+ */
+export const NATIVE_VIDEO_DECODE_PUMP_FEATURES = [
+  'native_media_decode',
+  'media_prefetch',
+  'native_video_decode_pump',
+  'native_video_decode_pump_window',
+  'native_video_frame_decode',
+  'native_video_frame_prefetch',
+  'native_media_source_playback_state',
+] as const;
+
+export function nativeVideoDecodePumpReadyFromFeatures(
+  features: NativeRendererCapabilities['features'] | Record<string, unknown> | null | undefined,
+): boolean {
+  return NATIVE_VIDEO_DECODE_PUMP_FEATURES.every((feature) => !!(features as Record<string, unknown> | null | undefined)?.[feature]);
 }
 
 function nativeEditorPreviewProductionReady(
@@ -509,6 +537,7 @@ export function deriveNativeRendererRuntimeState(
     outputDriverReady: readinessModeOk(readiness, 'output_driver'),
     outputActive: readinessModeOk(readiness, 'output_active'),
     fullV2Ready: readinessModeOk(readiness, 'full_v2') && localBlockers.length === 0,
+    nativeVideoDecodePumpReady: nativeVideoDecodePumpReadyFromFeatures(features),
     shadowReady: readinessModeOk(readiness, 'shadow'),
     graphCatalogComplete,
     nativeGraphSourceFrames,
@@ -726,6 +755,9 @@ export function updateNativeRendererRuntimeFromStatus(
       outputDriverReady: current.outputDriverReady,
       outputActive: current.outputActive,
       fullV2Ready: current.fullV2Ready,
+      nativeVideoDecodePumpReady: options.capabilities
+        ? next.nativeVideoDecodePumpReady
+        : current.nativeVideoDecodePumpReady,
       shadowReady: current.shadowReady,
       readinessDetail: current.readinessDetail,
       blockers: current.blockers,

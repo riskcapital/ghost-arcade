@@ -79,6 +79,7 @@
   import { performanceStore } from '../audio/performanceEngine';
   import type { ISFInput } from '../isf/parser';
   import { getPluginByEffectType, getAllPlugins } from '../plugins/registry';
+  import { isNativePluginId } from '$lib/renderer/nativePluginInventory';
   import PluginIcon from './PluginIcon.svelte';
   import PluginLayerPanel from './PluginLayerPanel.svelte';
   import MediaTray from './MediaTray.svelte';
@@ -183,7 +184,11 @@
   const vjPluginCards: VJPluginCard[] = [
     { id: 'gpu-shader', name: 'GPU Shader', description: 'GPU visual instruments and particle shaders', tier: 'free', clipType: 'gpu', inlineIcon: 'gpu' },
     { id: 'text-creator', name: 'Text Creator', description: 'Live typography, animation, glow, and 3D text', tier: 'free', clipType: 'text', inlineIcon: 'text' },
-    ...getAllPlugins().map((p): VJPluginCard => ({
+    // Only plugins the native core draws, the same filter as MediaTray's
+    // Plugins tab. The rest (FluidGen, Particles3D, Hydra, …) have no native
+    // graph, so a dropped clip stayed blank; Wave.js / Hydra / AudioMotion
+    // carry no effectType and fell through to 'fluid' on drop.
+    ...getAllPlugins().filter((p) => isNativePluginId(p.id)).map((p): VJPluginCard => ({
       id: p.id,
       name: p.name,
       description: p.description,

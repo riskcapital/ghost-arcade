@@ -65,6 +65,7 @@ import {
   updateNativeRendererRuntimeFromStartup,
   updateNativeRendererRuntimeFromStatus,
   nativeFailedRouteLayers,
+  nativeVideoDecodePumpReadyFromFeatures,
 } from '$lib/stores/nativeRenderer';
 import { invoke, isElectron, isMac, isWindows } from '$lib/bridge';
 import { getNdiBridge } from '$lib/bridge';
@@ -2300,15 +2301,7 @@ export class NativeRendererSync {
   }
 
   private nativeVideoDecodePumpReady(): boolean {
-    return (
-      this.supportsNativeFeature('native_media_decode') &&
-      this.supportsNativeFeature('media_prefetch') &&
-      this.supportsNativeFeature('native_video_decode_pump') &&
-      this.supportsNativeFeature('native_video_decode_pump_window') &&
-      this.supportsNativeFeature('native_video_frame_decode') &&
-      this.supportsNativeFeature('native_video_frame_prefetch') &&
-      this.supportsNativeFeature('native_media_source_playback_state')
-    );
+    return nativeVideoDecodePumpReadyFromFeatures(this.nativeFeatureFlags);
   }
 
   private canUseNativeVideoDecodePump(
@@ -5349,15 +5342,18 @@ export class NativeRendererSync {
     const playbackSourcesSent = new Set<string>();
     const visual = getVisualAudioSnapshot();
 
-    if (width !== this.sentWidth || height !== this.sentHeight) {
+    // The size counts as sent only once the frame batch carrying it lands
+    // (below). A frame that throws, or is abandoned for an urgent clip
+    // trigger, never delivers set_output; recording the size up front left
+    // the core at the old size until the next resize.
+    const outputSizePending = width !== this.sentWidth || height !== this.sentHeight;
+    if (outputSizePending) {
       commands.push({
         type: 'set_output',
         width,
         height,
         refresh_hz: 60,
       });
-      this.sentWidth = width;
-      this.sentHeight = height;
     }
 
     const renderClock = this.renderClockCommand();
@@ -6682,6 +6678,10 @@ export class NativeRendererSync {
     if (batchSummary?.invalid_payload || batchSummary?.errors?.length) this.forgetLinesUploads();
     if (ahead.dropped && batchSummary) batchSummary.dropped = Number(batchSummary.dropped ?? 0) + ahead.dropped;
     if (!this.running || lifecycleGeneration !== this.lifecycleGeneration) return;
+    if (outputSizePending && !batchSummary?.invalid_payload) {
+      this.sentWidth = width;
+      this.sentHeight = height;
+    }
     // Old LUT tables go only once a frame without them has landed.
     const lutTablePrunes = Number(batchSummary?.dropped ?? 0) > 0 ? [] : this.takeDueLutTablePrunes(Date.now());
     if (this.pendingGraphBufferPrunes.length || lutTablePrunes.length) {
