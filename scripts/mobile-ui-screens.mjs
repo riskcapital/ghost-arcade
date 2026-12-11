@@ -138,6 +138,15 @@ export const PRO_SCREENS = {
     await page.getByRole('button', { name: 'Select and move strokes' }).click();
     await page.locator('.sel-bar button', { hasText: 'Select all' }).click();
   },
+  // A Pencil squeeze (Show contextual palette): the quick palette beside the tip.
+  'pro-paint-palette': async (page) => {
+    await page.locator('[data-open-paint]').click();
+    await page.getByRole('button', { name: 'Try the sample' }).click();
+    await page.locator('.paint-canvas canvas').waitFor();
+    await page.waitForTimeout(1200);
+    await page.evaluate(async () => (await import('/src/lib/mobile/studio/pro/proNative.ts')).dispatchPencil({ kind: 'squeeze', action: 'showContextualPalette', x: 500, y: 300 }));
+    await page.locator('.qp').waitFor();
+  },
   'pro-paint-reference': async (page) => {
     await page.locator('[data-open-paint]').click();
     await page.getByRole('button', { name: 'Try the sample' }).click();

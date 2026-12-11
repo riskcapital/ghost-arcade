@@ -158,3 +158,64 @@ describe('clipping layers', async () => {
     expect(doc.layers.map((l) => !!l.clip)).toEqual([false, true, false]);
   });
 });
+
+describe('selection: stretch and pinch', () => {
+  it('a side handle stretches along that side only, the opposite side staying put', async () => {
+    const { edgeStretch, transformBox, boxPoints, transformStroke } = await import('./selection');
+    const box = { cx: 500, cy: 250, w: 200, h: 100, angle: 0 };
+    const t = edgeStretch(box, 1, { x: 600, y: 250 }, { x: 700, y: 260 });
+    const nb = transformBox(box, t);
+    expect(nb.w).toBeCloseTo(300);
+    expect(nb.h).toBeCloseTo(100);
+    expect(boxPoints(nb).edges[3].x).toBeCloseTo(400);
+    const s = { id: 's', brush: 'ink', color: [1, 1, 1] as [number, number, number], size: 10, opacity: 1, samples: [{ x: 0.6, y: 0.5, p: 1, alt: 1.5, az: 0, t: 0 }], anim: 'none' as const, beats: 4, seed: 1 };
+    const out = transformStroke(s, t, 1000, 500);
+    expect(out.samples[0].x * 1000).toBeCloseTo(700);
+    expect(out.samples[0].y * 500).toBeCloseTo(250);
+    expect(out.size).toBeCloseTo(10 * Math.sqrt(1.5));
+  });
+  it('stretches along a turned box\'s own side', async () => {
+    const { edgeStretch, transformBox } = await import('./selection');
+    const box = { cx: 0, cy: 0, w: 100, h: 50, angle: Math.PI / 2 };
+    // The top side of a box turned 90° faces +x; dragging it 25 px further out stretches h only.
+    const t = edgeStretch(box, 0, { x: 25, y: 0 }, { x: 50, y: 0 });
+    const nb = transformBox(box, t);
+    expect(nb.h).toBeCloseTo(75);
+    expect(nb.w).toBeCloseTo(100);
+    expect(nb.cx).toBeCloseTo(12.5);
+  });
+  it('two fingers move, scale and turn about where they landed', async () => {
+    const { pinchXform, transformBox } = await import('./selection');
+    const t = pinchXform({ x: 100, y: 100 }, 100, 0, { x: 150, y: 120 }, 200, Math.PI / 4);
+    const nb = transformBox({ cx: 100, cy: 100, w: 40, h: 20, angle: 0 }, t);
+    expect(nb).toMatchObject({ cx: 150, cy: 120, w: 80, h: 40 });
+    expect(nb.angle).toBeCloseTo(Math.PI / 4);
+  });
+});
+
+describe('Pencil in Paint', () => {
+  it('follows Settings → Apple Pencil', async () => {
+    const { paintPencil } = await import('./paintPencil');
+    const st = { brush: 'neon', previous: 'ink', lastPaint: 'neon', lastEraser: 'erase-hard' };
+    expect(paintPencil({ kind: 'tap', action: 'switchEraser' }, st)).toEqual({ kind: 'brush', id: 'erase-hard' });
+    expect(paintPencil({ kind: 'tap', action: 'switchEraser' }, { ...st, brush: 'erase-hard' })).toEqual({ kind: 'brush', id: 'neon' });
+    expect(paintPencil({ kind: 'tap', action: 'switchPrevious' }, st)).toEqual({ kind: 'brush', id: 'ink' });
+    expect(paintPencil({ kind: 'tap', action: 'switchPrevious' }, { ...st, previous: null })).toEqual({ kind: 'brush', id: 'erase-hard' });
+    expect(paintPencil({ kind: 'tap', action: 'showColorPalette' }, st)).toEqual({ kind: 'tray', tray: 'color' });
+    expect(paintPencil({ kind: 'tap', action: 'showInkAttributes' }, st)).toEqual({ kind: 'tray', tray: 'brush-settings' });
+    expect(paintPencil({ kind: 'squeeze', action: 'showContextualPalette', x: 10, y: 20 }, st)).toEqual({ kind: 'palette', x: 10, y: 20 });
+    expect(paintPencil({ kind: 'squeeze', action: 'other' }, st)).toBeNull();
+  });
+  it('reads the plugin event; an older build (kind only) switches to the previous tool', async () => {
+    const { pencilGesture } = await import('../proNative');
+    expect(pencilGesture({ kind: 'tap' })).toEqual({ kind: 'tap', action: 'switchPrevious' });
+    expect(pencilGesture({ kind: 'squeeze', action: 'showContextualPalette', x: 4, y: 5 })).toEqual({ kind: 'squeeze', action: 'showContextualPalette', x: 4, y: 5 });
+    expect(pencilGesture({ kind: 'tap', action: 'somethingNew' }).action).toBe('other');
+  });
+  it('puts the palette beside the tip, inside the canvas', async () => {
+    const { palettePlace } = await import('./paintPencil');
+    expect(palettePlace({ x: 100, y: 100 }, { w: 300, h: 260 }, { w: 1000, h: 700 })).toEqual({ x: 118, y: 118 });
+    expect(palettePlace({ x: 900, y: 650 }, { w: 300, h: 260 }, { w: 1000, h: 700 })).toEqual({ x: 582, y: 372 });
+    expect(palettePlace(null, { w: 300, h: 260 }, { w: 1000, h: 700 })).toEqual({ x: 688, y: 12 });
+  });
+});

@@ -12,7 +12,9 @@
     { group: 'Pencil and touch', lines: [
       { keys: 'Two-finger tap', action: 'Undo (Paint)' }, { keys: 'Three-finger tap', action: 'Redo (Paint)' },
       { keys: 'Hold at the end', action: 'Stroke becomes a line or ellipse' },
-      { keys: 'Double-tap, squeeze', action: 'Swap Points and Draw (Map)' },
+      { keys: 'Double-tap, squeeze', action: 'Map: swap Points and Draw. Paint: as set in Settings → Apple Pencil' },
+      { keys: 'Squeeze (Paint)', action: 'Quick palette at the tip' },
+      { keys: 'Two fingers on a selection', action: 'Move, scale and turn it (Paint)' },
     ] },
   ];
 </script>

@@ -9,15 +9,21 @@
   import { DEFAULT_PLAYBACK, LOOP_MODES, SEQUENCE_ORDERS, type PaintPlayback } from '../../../mobile/studio/pro/paint/sequence';
   import Icon from '../StudioIcon.svelte';
   import { BRUSHES, BRUSH_GROUPS, brushById, normalizeTune, TUNE_RANGES, tunedBrush, tuneOf, type BrushDef, type BrushGroup, type BrushTune } from '../../../mobile/studio/pro/paint/brushes';
+  import { curvePath, curveToSlider, loadTunes, saveTunes, sliderToCurve, TUNE_ROWS } from '../../../mobile/studio/pro/paint/brushTunes';
   import { BrushRenderer, type PaintView } from '../../../mobile/studio/pro/paint/brushRenderer';
   import { samplePainting } from '../../../mobile/studio/pro/paint/samplePainting';
   import { exportFilename, exportLoop, exportStill, seamlessBars } from '../../../mobile/studio/pro/paint/paintExport';
   import { shareFile } from '../../../mobile/studio/nativeShare';
   import type { RecordingResult } from '../../../mobile/studio/programRecorder';
-  import { boxPoints, duplicateIn, inBox, lassoSelect, selectionBox, transformBox, transformLayer, type Pt, type SelBox, type Xform } from '../../../mobile/studio/pro/paint/selection';
+  import { boxPoints, duplicateIn, edgeStretch, inBox, lassoSelect, pinchXform, selectionBox, transformBox, transformLayer, type Pt, type SelBox, type Xform } from '../../../mobile/studio/pro/paint/selection';
   import { moveLineEnd, quickShape } from '../../../mobile/studio/pro/paint/quickShape';
   import { newLayer, newPaintDoc, paintId, PAINT_CAPS, STROKE_ANIMS, SYMMETRIES, symmetryMatrices, type Symmetry, type LayerBlend, type PaintDoc, type PaintSample, type Stroke, type StrokeAnim } from '../../../mobile/studio/pro/paint/paintDoc';
   import { deletePainting, deleteReference, listPaintings, loadPainting, loadReference, saveReference, savePainting, type PaintingInfo } from '../../../mobile/studio/pro/paint/paintStore';
+  import { onPencilGesture, type PencilGesture } from '../../../mobile/studio/pro/proNative';
+  import { isEraser, paintPencil } from '../../../mobile/studio/pro/paint/paintPencil';
+  import PaintQuickPalette from './PaintQuickPalette.svelte';
+  import PaintSelection from './PaintSelection.svelte';
+  import { fromHex, hex, hsvToRgb, rgbToHsv, SWATCHES } from '../../../mobile/studio/pro/paint/paintColor';
   import './proPaint.css';
 
   /** `lines`: the show's stage lines (one painting over the whole output), opened straight from Map; `onsaved` after every save, so the projector follows. */
@@ -100,46 +106,15 @@
   const brush = $derived(brushById(brushId));
 
   // Brush settings: the painter's own, per brush, kept on this iPad and on every stroke painted with them.
-  const TUNES = 'ga-pro-brush-tunes-v1';
-  function loadTunes(): Record<string, BrushTune> {
-    try {
-      const raw = JSON.parse(localStorage.getItem(TUNES) ?? '{}');
-      const out: Record<string, BrushTune> = {};
-      for (const b of BRUSHES) { const t = normalizeTune(raw?.[b.id], b); if (t) out[b.id] = t; }
-      return out;
-    } catch { return {}; }
-  }
   let tunes = $state<Record<string, BrushTune>>(loadTunes());
   const tuned = $derived(tunedBrush(brush, tunes[brushId]));
   function setTune(k: keyof BrushTune, v: number) {
     const t = normalizeTune({ ...tunes[brushId], [k]: v }, brush);
     const next = { ...tunes };
     if (t) next[brushId] = t; else delete next[brushId];
-    tunes = next;
-    try { localStorage.setItem(TUNES, JSON.stringify(next)); } catch { /* settings stay for this session */ }
-    queuePreview();
+    tunes = next; saveTunes(next); queuePreview();
   }
-  function resetTune() {
-    const next = { ...tunes }; delete next[brushId]; tunes = next;
-    try { localStorage.setItem(TUNES, JSON.stringify(next)); } catch { /* */ }
-    queuePreview();
-  }
-  // The pressure curve slider: 0..1 ↔ curve 0.3..3 (log), left soft, right firm.
-  const CURVE = TUNE_RANGES.curve;
-  const curveToSlider = (c: number) => Math.log(c / CURVE[0]) / Math.log(CURVE[1] / CURVE[0]);
-  const sliderToCurve = (v: number) => CURVE[0] * Math.pow(CURVE[1] / CURVE[0], v);
-  const curvePath = (c: number) => Array.from({ length: 21 }, (_, i) => { const x = i / 20; return `${i ? 'L' : 'M'}${(x * 100).toFixed(1)},${(100 - Math.pow(x, c) * 100).toFixed(1)}`; }).join('');
-  type TuneRow = { k: keyof BrushTune; name: string; hint: string; show: (v: number) => string };
-  const TUNE_ROWS: TuneRow[] = [
-    { k: 'smoothing', name: 'Streamline', hint: 'Steadies the line behind the Pencil', show: (v) => `${Math.round(v * 100)}%` },
-    { k: 'spacing', name: 'Spacing', hint: 'Gap between dabs; wide spacing makes dotted lines', show: (v) => `${Math.round(v * 100)}%` },
-    { k: 'taper', name: 'Taper', hint: 'Thin ends at the start and finish', show: (v) => `${Math.round(v * 200)}%` },
-    { k: 'lightSize', name: 'Light touch: size', hint: 'How big a stroke is at the lightest pressure', show: (v) => `${Math.round(v * 100)}%` },
-    { k: 'lightOpacity', name: 'Light touch: opacity', hint: 'How strong a stroke is at the lightest pressure', show: (v) => `${Math.round(v * 100)}%` },
-    { k: 'tiltSize', name: 'Tilt shading', hint: 'Lay the Pencil flat for a broader mark', show: (v) => `×${(1 + v).toFixed(1)}` },
-    { k: 'jitterSize', name: 'Size jitter', hint: 'Each dab a different size', show: (v) => `${Math.round(v * 100)}%` },
-    { k: 'scatter', name: 'Scatter', hint: 'Dabs thrown off the line', show: (v) => `${Math.round(v * 100)}%` },
-  ];
+  function resetTune() { const next = { ...tunes }; delete next[brushId]; tunes = next; saveTunes(next); queuePreview(); }
   let sizes = $state<Record<string, number>>({});
   let opacities = $state<Record<string, number>>({});
   const size = $derived(sizes[brushId] ?? brush.size);
@@ -196,19 +171,6 @@
   let holdTimer: ReturnType<typeof setTimeout> | undefined;
   let holdAt = { x: 0, y: 0 };
 
-  const SWATCHES = ['#ffffff', '#ff7759', '#ff3b6b', '#ff4fd8', '#b388f5', '#5278ff', '#18c9ff', '#46d18a', '#c8ff4f', '#ffe14f', '#f0a640', '#000000'];
-  const hex = (c: [number, number, number]) => '#' + c.map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('');
-  const fromHex = (h: string): [number, number, number] => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255) as [number, number, number];
-  function hsvToRgb([h, s, v]: [number, number, number]): [number, number, number] {
-    const f = (n: number) => { const k = (n + h * 6) % 6; return v - v * s * Math.max(0, Math.min(k, 4 - k, 1)); };
-    return [f(5), f(3), f(1)];
-  }
-  function rgbToHsv([r, g, b]: [number, number, number]): [number, number, number] {
-    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
-    let h = 0;
-    if (d) h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
-    return [((h / 6) + 1) % 1, mx ? d / mx : 0, mx];
-  }
   function setColor(c: [number, number, number], keepHsv = false) {
     color = c;
     if (!keepHsv) hsv = rgbToHsv(c);
@@ -218,7 +180,13 @@
     const h = hex(color);
     recent = [h, ...recent.filter((x) => x !== h)].slice(0, 8);
   }
+  // Brush history for the Pencil's double-tap and the quick palette.
+  let prevBrush: string | null = null, lastPaint = 'ink', lastEraser = 'erase-soft';
+  let recentBrushes = $state<string[]>(['ink']);
   function pickBrush(id: string) {
+    if (id !== brushId) prevBrush = brushId;
+    if (isEraser(id)) lastEraser = id; else lastPaint = id;
+    recentBrushes = [id, ...recentBrushes.filter((x) => x !== id)].slice(0, 8);
     brushId = id;
     const b = brushById(id);
     if (b.anim) anim = b.anim;
@@ -429,7 +397,7 @@
 
   // ── Input ──────────────────────────────────────────────────────────────────────────────────
   const touches = new Map<number, { x: number; y: number; x0: number; y0: number; t0: number }>();
-  let gesture: { view0: PaintView; c0: { x: number; y: number }; d0: number; a0: number; doc0: { x: number; y: number }; moved: boolean; fingers: number; t0: number } | null = null;
+  let gesture: { view0: PaintView; c0: { x: number; y: number }; d0: number; a0: number; doc0: { x: number; y: number }; moved: boolean; fingers: number; t0: number; sel?: { doc0: PaintDoc; box0: SelBox } } | null = null;
   let penDown: number | null = null;
   let hover = $state<{ x: number; y: number; r: number } | null>(null);
   let pressTimer: ReturnType<typeof setTimeout> | undefined;
@@ -509,7 +477,7 @@
   let selIds = $state.raw<Set<string> | null>(null);
   let selBox = $state<SelBox | null>(null);
   let lasso = $state<Pt[] | null>(null);
-  let selDrag: { id: number; kind: 'lasso' | 'move' | 'scale' | 'turn'; start: Pt; doc0: PaintDoc; box0: SelBox | null } | null = null;
+  let selDrag: { id: number; kind: 'lasso' | 'move' | 'scale' | 'stretch' | 'turn'; edge: number; start: Pt; doc0: PaintDoc; box0: SelBox | null } | null = null;
   function clearSel() { selIds = null; selBox = null; lasso = null; selDrag = null; }
   function toggleSelect() { selectMode = !selectMode; clearSel(); tray = null; hover = null; }
   const docPt = (e: PointerEvent): Pt => toDoc(local(e));
@@ -524,21 +492,23 @@
   function selDown(e: PointerEvent) {
     if (!doc) return;
     const p = docPt(e), k = dpr / view.scale;
-    let kind: 'lasso' | 'move' | 'scale' | 'turn' = 'lasso';
+    let kind: NonNullable<typeof selDrag>['kind'] = 'lasso', edge = -1;
     if (selBox && selIds) {
       const bp = boxPoints(selBox, TURN_LIFT * k), near = (q: Pt) => Math.hypot(q.x - p.x, q.y - p.y) < HANDLE * k;
-      kind = near(bp.turn) ? 'turn' : bp.corners.some(near) ? 'scale' : inBox(selBox, p) ? 'move' : 'lasso';
+      edge = bp.edges.findIndex(near);
+      kind = near(bp.turn) ? 'turn' : bp.corners.some(near) ? 'scale' : edge >= 0 ? 'stretch' : inBox(selBox, p) ? 'move' : 'lasso';
     }
     if (kind === 'lasso') { clearSel(); lasso = [p]; }
-    selDrag = { id: e.pointerId, kind, start: p, doc0: doc, box0: selBox };
+    selDrag = { id: e.pointerId, kind, edge, start: p, doc0: doc, box0: selBox };
   }
   function selMove(e: PointerEvent) {
     if (!selDrag || !doc) return;
     const p = docPt(e);
     if (selDrag.kind === 'lasso') { if (lasso) lasso = [...lasso, p]; return; }
     const b = selDrag.box0!, c = { x: b.cx, y: b.cy }, a = selDrag.start;
-    const t: Xform = { dx: 0, dy: 0, scale: 1, angle: 0, about: c };
-    if (selDrag.kind === 'move') { t.dx = p.x - a.x; t.dy = p.y - a.y; }
+    let t: Xform = { dx: 0, dy: 0, scale: 1, angle: 0, about: c };
+    if (selDrag.kind === 'stretch') t = edgeStretch(b, selDrag.edge, a, p);
+    else if (selDrag.kind === 'move') { t.dx = p.x - a.x; t.dy = p.y - a.y; }
     else if (selDrag.kind === 'scale') t.scale = Math.min(20, Math.max(0.05, Math.hypot(p.x - c.x, p.y - c.y) / Math.max(1, Math.hypot(a.x - c.x, a.y - c.y))));
     else {
       let ang = Math.atan2(p.y - c.y, p.x - c.x) - Math.atan2(a.y - c.y, a.x - c.x);
@@ -560,8 +530,10 @@
       if (ids.length) pickSel(ids);
       return;
     }
-    if (doc !== d.doc0) { undoStack.push(d.doc0); redoStack.length = 0; history++; dirty = true; queueSave(); }
+    commitSel(d.doc0);
   }
+  /** A drag or pinch of the selection ends: one undo step. */
+  function commitSel(doc0: PaintDoc) { if (doc && doc !== doc0) { undoStack.push(doc0); redoStack.length = 0; history++; dirty = true; queueSave(); } }
   function pickSel(ids: string[]) {
     if (!doc || layerIndex < 0) return;
     const set = new Set(ids);
@@ -594,6 +566,7 @@
 
   function down(e: PointerEvent) {
     if (!doc) return;
+    palette = null;
     try { canvas!.setPointerCapture(e.pointerId); } catch { /* a pointer the browser no longer tracks; its moves still arrive */ }
     if (e.pointerType === 'pen') {
       penDown = e.pointerId;
@@ -642,7 +615,9 @@
     const c = { x: pts.reduce((s, p) => s + p.x, 0) / pts.length, y: pts.reduce((s, p) => s + p.y, 0) / pts.length };
     const d = pts.length > 1 ? Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) : 1;
     const a = pts.length > 1 ? Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x) : 0;
-    gesture = { view0: { ...view }, c0: c, d0: d, a0: a, doc0: toDoc(c), moved: gesture?.moved ?? false, fingers: Math.max(gesture?.fingers ?? 0, pts.length), t0: gesture?.t0 ?? t0 };
+    // Two fingers that land on a selection move, scale and turn it, not the canvas.
+    const sel = !gesture && pts.length === 2 && selectMode && selIds && selBox && doc && inBox(selBox, toDoc(c)) ? { doc0: doc, box0: selBox } : undefined;
+    gesture = { view0: { ...view }, c0: c, d0: d, a0: a, doc0: toDoc(c), moved: gesture?.moved ?? false, fingers: Math.max(gesture?.fingers ?? 0, pts.length), t0: gesture?.t0 ?? t0, sel };
   }
   function cancelGesture() { touches.clear(); gesture = null; clearTimeout(pressTimer); }
   function move(e: PointerEvent) {
@@ -678,6 +653,12 @@
     const a = Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x);
     if (Math.hypot(c.x - gesture.c0.x, c.y - gesture.c0.y) > 8 * dpr || Math.abs(d - gesture.d0) > 8 * dpr) gesture.moved = true;
     if (!gesture.moved) return;
+    if (gesture.sel) {
+      const t = pinchXform(gesture.doc0, gesture.d0, gesture.a0, toDoc(c), d, a), { doc0, box0 } = gesture.sel;
+      doc = withLayer(doc0, (l) => transformLayer(l, selIds!, t, doc0.width, doc0.height));
+      selBox = transformBox(box0, t);
+      return;
+    }
     let rot = gesture.view0.rotate + (a - gesture.a0);
     // Turning snaps upright within 5°.
     const deg = ((rot * 180) / Math.PI) % 360;
@@ -696,6 +677,7 @@
     if (!had) { if (live && e.pointerType === 'mouse') endStroke(); return; }
     touches.delete(e.pointerId);
     if (live && !gesture) { endStroke(); return; }
+    if (gesture?.sel) { commitSel(gesture.sel.doc0); gesture.sel = undefined; }
     if (touches.size === 0) {
       // Fingers tapped together: two undo, three redo.
       if (gesture && !gesture.moved && e.timeStamp - gesture.t0 < 320) { if (gesture.fingers === 2) undo(); else if (gesture.fingers >= 3) redo(); }
@@ -704,10 +686,27 @@
   }
   function leave(e: PointerEvent) { if (e.pointerType === 'pen') hover = null; }
 
+  // ── Apple Pencil double-tap and squeeze: Settings → Apple Pencil says what they do ─────────
+  let palette = $state<{ at: { x: number; y: number } | null } | null>(null);
+  let paletteArea = $state({ w: 0, h: 0 });
+  function pencil(g: PencilGesture) {
+    if (!doc) return;
+    const m = paintPencil(g, { brush: brushId, previous: prevBrush, lastPaint, lastEraser });
+    if (!m) return;
+    if (m.kind === 'brush') { if (selectMode) toggleSelect(); pickBrush(m.id); return; }
+    if (m.kind === 'tray') { palette = null; tray = tray === m.tray ? null : m.tray; return; }
+    if (palette || !wrap) { palette = null; return; }
+    // The tip arrives in the page's pixels; the canvas may sit under the interface's zoom.
+    const r = wrap.getBoundingClientRect(), z = r.width / Math.max(1, wrap.offsetWidth);
+    paletteArea = { w: wrap.offsetWidth, h: wrap.offsetHeight };
+    tray = null; makePreviews();
+    palette = { at: m.x !== undefined && m.y !== undefined ? { x: (m.x - r.left) / z, y: (m.y - r.top) / z } : null };
+  }
+
   function key(e: KeyboardEvent) {
     if (!doc || (e.target as HTMLElement)?.closest('input, textarea')) return;
     const cmd = e.metaKey || e.ctrlKey;
-    if (e.key === 'Escape' && tray) { tray = null; return; }
+    if (e.key === 'Escape' && (tray || palette)) { tray = null; palette = null; return; }
     if (e.key === 'Escape' && selectMode) { toggleSelect(); return; }
     if (cmd && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
     else if (e.key === '[') sizes = { ...sizes, [brushId]: Math.max(1, size / 1.25) };
@@ -719,13 +718,16 @@
     else if (e.key === '0') fit();
   }
 
+  let stopPencil = () => {};
   onMount(() => {
     if (initial) { void savePainting(initial).then(() => open(initial.id)); }
     window.addEventListener('keydown', key);
+    stopPencil = onPencilGesture(pencil);
     raf = requestAnimationFrame(frame);
   });
   onDestroy(() => {
     window.removeEventListener('keydown', key);
+    stopPencil();
     cancelAnimationFrame(raf);
     clearTimeout(saveTimer);
     clearTimeout(thumbTimer);
@@ -822,35 +824,12 @@
           </svg>
         {/if}
         {#if selectMode && doc}
-          <svg class="sel-overlay" aria-hidden="true">
-            {#if lasso && lasso.length > 1}<polyline points={lasso.map((q) => { const v = scr(q); return `${v.x},${v.y}`; }).join(' ')} />{/if}
-            {#if selBox}
-              {@const bp = boxPoints(selBox, (TURN_LIFT * dpr) / view.scale)}
-              {@const cs = bp.corners.map(scr)}
-              {@const tp = scr(bp.top)}
-              {@const tn = scr(bp.turn)}
-              <polygon points={cs.map((v) => `${v.x},${v.y}`).join(' ')} />
-              <line x1={tp.x} y1={tp.y} x2={tn.x} y2={tn.y} />
-              {#each cs as v, i (i)}<circle class="h" cx={v.x} cy={v.y} r="7" />{/each}
-              <circle class="h turn" cx={tn.x} cy={tn.y} r="8" />
-            {/if}
-          </svg>
-          <div class="sel-bar" role="toolbar" aria-label="Selection">
-            {#if selIds}
-              <span>{selIds.size} selected{selAcross ? ' on all layers' : ''}</span>
-              <button onclick={() => flipSel(true)}>Flip ↔</button>
-              <button onclick={() => flipSel(false)}>Flip ↕</button>
-              <button onclick={duplicateSel}>Duplicate</button>
-              <button onclick={deleteSel}>Delete</button>
-              <button onclick={clearSel}>Deselect</button>
-            {:else}
-              <span>Draw around strokes on {selAcross ? 'every shown layer' : doc.layers[layerIndex]?.name ?? 'this layer'}</span>
-              <button onclick={selectAll}>Select all</button>
-            {/if}
-            <button class:on={selAcross} aria-pressed={selAcross} aria-label="Select on all layers" onclick={toggleAcross}>All layers</button>
-            <button class="done" onclick={toggleSelect}>Done</button>
-          </div>
+          <PaintSelection {lasso} box={selBox} count={selIds ? selIds.size : null} across={selAcross} layerName={doc.layers[layerIndex]?.name ?? 'this layer'} lift={(TURN_LIFT * dpr) / view.scale} {scr}
+            onflip={flipSel} onduplicate={duplicateSel} ondelete={deleteSel} ondeselect={clearSel} onselectall={selectAll} onacross={toggleAcross} ondone={toggleSelect} />
         {/if}
+        {#if palette}<PaintQuickPalette at={palette.at} area={paletteArea} brush={brushId} {recentBrushes} {previews} {size} {opacity} color={hex(color)} colors={[...recent, ...SWATCHES]} {canUndo} {canRedo}
+          onbrush={pickBrush} onsize={(v) => (sizes = { ...sizes, [brushId]: v })} onopacity={(v) => (opacities = { ...opacities, [brushId]: v })} oncolor={(c) => { setColor(fromHex(c)); remember(); }}
+          onmorecolors={() => { palette = null; tray = 'color'; }} onundo={undo} onredo={redo} onclose={() => (palette = null)} />{/if}
         {#if snapped}<span class="snap-badge">{snapped === 'line' ? 'Line' : 'Ellipse'}</span>{/if}
       </div>
 
