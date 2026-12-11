@@ -1386,6 +1386,9 @@
           class:hidden={!layer.visible}
           onclick={(e) => { e.stopPropagation(); project.toggleLayerVisibility(layer.id); }}
           title={layer.visible ? 'Hide layer' : 'Show layer'}
+          data-midi-path={layer.id === $selectedLayerId ? 'map:layer:visible' : undefined}
+          data-midi-label={layer.id === $selectedLayerId ? 'Layer Visible' : undefined}
+          data-midi-mode={layer.id === $selectedLayerId ? 'toggle' : undefined}
         >
           {#if layer.visible}
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -2100,6 +2103,11 @@
             value={layer.opacity}
             oninput={(e) =>
               project.setLayerOpacity(layer.id, parseFloat((e.target as HTMLInputElement).value))}
+            data-midi-path="map:layer:opacity"
+            data-midi-label="Layer Opacity"
+            data-midi-min="0"
+            data-midi-max="1"
+            data-midi-step="0.01"
           />
           <span class="value">{Math.round(layer.opacity * 100)}%</span>
         </div>

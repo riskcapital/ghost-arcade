@@ -340,11 +340,21 @@ class MidiRouter {
 
     // Layer-level properties (opacity, etc.)
     if (contentType === 'layer') {
+      // The property name comes straight from the path, and paths arrive from
+      // saved mappings, OSC, DMX and cues as well as Learn. Only write a field
+      // the layer already has as a number (or a boolean, for toggles), so a
+      // path like map:layer:id or map:layer:source cannot replace a layer's
+      // identity or its media with a controller value.
       const layerKey = matchControlKey(exactProperty, layer);
+      if (!Object.prototype.hasOwnProperty.call(layer, layerKey)) return;
+      const current = (layer as any)[layerKey];
       if (mapping.mode === 'toggle') {
-        const current = (layer as any)[layerKey];
+        // Flip on the press only: a pad's release (note off, or CC back to
+        // 0) would otherwise flip it straight back.
+        if (typeof current !== 'boolean' || !(value > 0)) return;
         project.updateLayer(layer.id, { [layerKey]: !current }, LIVE);
       } else {
+        if (typeof current !== 'number' || !Number.isFinite(value)) return;
         project.updateLayer(layer.id, { [layerKey]: value }, LIVE);
       }
       return;
