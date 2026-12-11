@@ -2601,8 +2601,22 @@
       //
       // So: keep re-checking while the answer can still change, and release
       // the mirror if a presenter turns up later.
+      //
+      // Two clocks decide when to stop waiting. The long one runs from the
+      // first check and covers a cold start, where the core may take many
+      // seconds to export its first shared texture (and the mirror would have
+      // nothing to show before then anyway). The short one starts once the
+      // core reports that frame source ready: from there a healthy presenter
+      // attaches, opens the texture and presents within about a second
+      // (attach retries back off to 2s, the texture is re-published every
+      // 250ms), so a presenter that still has not shown a frame 3s later has
+      // failed, and waiting out the rest of the 15s only showed a black hole.
+      // Engaging early is cheap to undo: the check keeps running and releases
+      // the mirror the moment a presenter reports frames.
       const PREVIEW_FALLBACK_GRACE_MS = 15_000;
+      const PREVIEW_FALLBACK_ATTACH_GRACE_MS = 3_000;
       let previewFallbackFirstCheckAt = 0;
+      let previewFallbackSourceReadyAt = 0;
       let previewFallbackNextCheckAt = 0;
 
       function releaseEditorPreviewFallback(reason: string): void {
@@ -2632,6 +2646,8 @@
           // A platform that cannot export a shared texture will never grow a
           // presenter, so there is nothing to wait for.
           nativePresenterUnsupported = caps?.output_shared_texture_export?.platform === 'unsupported';
+          // The core is exporting the composite a presenter would show.
+          if (!previewFallbackSourceReadyAt && preview?.single_render === true) previewFallbackSourceReadyAt = now;
           // `parented` is the live report that a presenter owns the viewport.
           if (preview?.parented === true) {
             // Settled: a presenter exists. Stop checking, and undo the mirror
@@ -2643,10 +2659,13 @@
 
           if (previewMirror) return; // already mirroring, keep watching
 
-          // No presenter yet. Within the grace window this is probably just
+          // No presenter yet. Within the grace windows this is probably just
           // startup, so wait rather than paying for a readback we will throw
           // away a second later.
-          if (!nativePresenterUnsupported && now - previewFallbackFirstCheckAt < PREVIEW_FALLBACK_GRACE_MS) return;
+          const inStartupGrace = now - previewFallbackFirstCheckAt < PREVIEW_FALLBACK_GRACE_MS;
+          const inAttachGrace = !previewFallbackSourceReadyAt
+            || now - previewFallbackSourceReadyAt < PREVIEW_FALLBACK_ATTACH_GRACE_MS;
+          if (!nativePresenterUnsupported && inStartupGrace && inAttachGrace) return;
 
           const { acquireNativeCompositeMirror } = await import('$lib/sync/nativeCompositeMirror');
           previewMirror = acquireNativeCompositeMirror({ maxDim: 1024, fps: 30 });

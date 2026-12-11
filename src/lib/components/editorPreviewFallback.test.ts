@@ -77,6 +77,23 @@ describe('editor preview fallback', () => {
     expect(block).toMatch(/previewFallbackFirstCheckAt\s*<\s*PREVIEW_FALLBACK_GRACE_MS/);
   });
 
+  it('stops waiting soon after the core exports frames if no presenter shows one', () => {
+    // The 15s startup grace alone left the viewport black for 15s whenever
+    // the Windows presenter failed to attach. Once the core exports its
+    // composite a healthy presenter shows a frame within about a second, so a
+    // shorter clock from that point catches a failed attach early.
+    const block = fallbackBlock();
+    expect(block).toMatch(/previewFallbackSourceReadyAt\s*=\s*now/);
+    expect(block).toMatch(/now - previewFallbackSourceReadyAt\s*<\s*PREVIEW_FALLBACK_ATTACH_GRACE_MS/);
+    // Both clocks must have run out (or the platform has no presenter at all).
+    expect(block).toMatch(/!nativePresenterUnsupported && inStartupGrace && inAttachGrace/);
+    const decl = canvasSource.match(/PREVIEW_FALLBACK_ATTACH_GRACE_MS\s*=\s*([\d_]+)/);
+    expect(decl).not.toBeNull();
+    const ms = Number(decl![1].replace(/_/g, ''));
+    expect(ms).toBeGreaterThanOrEqual(2_000);
+    expect(ms).toBeLessThan(15_000);
+  });
+
   it('releases the mirror on teardown', () => {
     // The pump is ref-counted; a handle that is never released keeps reading
     // frames back off the GPU for a canvas that no longer exists.
