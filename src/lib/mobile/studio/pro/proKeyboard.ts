@@ -77,6 +77,7 @@ export function proCommand(k: ProKeyPress, view: ProView): ProCommand | null {
     if (key === '2') return { kind: 'view', view: 'play' };
     if (key === '3') return { kind: 'view', view: 'show' };
     if (key === 'l') return { kind: 'view', view: view === 'library' ? 'map' : 'library' };
+    if (key === '/') return { kind: 'shortcuts' };
     return null;
   }
 
@@ -117,7 +118,7 @@ export const PRO_SHORTCUTS: { group: string; lines: ShortcutLine[] }[] = [
       { keys: '⇧⌘Z', action: 'Redo', press: { key: 'z', metaKey: true, shiftKey: true }, view: 'map' },
       { keys: '⌘1  ⌘2  ⌘3', action: 'Map, Play, Show', press: { key: '2', metaKey: true }, view: 'map' },
       { keys: '⌘L', action: 'Library', press: { key: 'l', metaKey: true }, view: 'map' },
-      { keys: '?', action: 'This list', press: { key: '?', shiftKey: true }, view: 'map' },
+      { keys: '?  ⌘/', action: 'This list', press: { key: '/', metaKey: true }, view: 'map' },
     ],
   },
   {

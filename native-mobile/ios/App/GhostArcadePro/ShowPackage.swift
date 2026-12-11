@@ -295,6 +295,8 @@ public final class ShowPackagePlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPic
         CAPPluginMethod(name: "statusBar", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "debugAction", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "orientation", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "keyCommands", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "textFocus", returnType: CAPPluginReturnPromise),
     ]
     private var observer: NSObjectProtocol?
     private var pickCall: CAPPluginCall?
@@ -318,12 +320,27 @@ public final class ShowPackagePlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPic
         // Apple Pencil double-tap and squeeze, for the canvas tools.
         DispatchQueue.main.async { [weak self] in
             guard let self = self, let view = self.bridge?.webView else { return }
-            let pencil = ProPencil { [weak self] kind in self?.notifyListeners("pencil", data: ["kind": kind]) }
+            let pencil = ProPencil { [weak self] data in self?.notifyListeners("pencil", data: data) }
             self.pencil = pencil
             view.addInteraction(pencil.interaction)
         }
     }
     private var pencil: ProPencil?
+
+    /// The ⌘ shortcuts that apply now (ProKeyCommands.swift); a press comes back as a `key` event.
+    @objc func keyCommands(_ call: CAPPluginCall) {
+        let list = (call.getArray("commands") as? [[String: Any]]) ?? []
+        DispatchQueue.main.async {
+            ProKeys.send = { [weak self] c in self?.notifyListeners("key", data: ["key": c.key, "shift": c.shift, "alt": c.alt]) }
+            ProKeys.set(list)
+            call.resolve()
+        }
+    }
+    /// A text field has focus (or lost it): the ⌘ commands stand aside so the field keeps its keys.
+    @objc func textFocus(_ call: CAPPluginCall) {
+        let on = call.getBool("on") ?? false
+        DispatchQueue.main.async { ProKeys.textFocus = on; call.resolve() }
+    }
     deinit { if let observer = observer { NotificationCenter.default.removeObserver(observer) } }
 
     private func describe(_ url: URL) -> [String: Any] {
@@ -442,28 +459,51 @@ enum ProStatusBar {
     static var hidden = false
 }
 
-/// Apple Pencil's double-tap (2nd generation, Pro) and squeeze (Pro): the web layer switches canvas
-/// tools. A double-tap the person set to Ignore in Settings → Apple Pencil does nothing.
+/// Apple Pencil's double-tap (2nd generation, Pro) and squeeze (Pro). The web layer gets what the
+/// person chose in Settings → Apple Pencil (`action`) and, when the Pencil hovers, where it is (`x`, `y`
+/// in the web view's points): Map switches canvas tools, Paint follows the setting (eraser, previous
+/// brush, colours, brush settings, or a palette at the tip). A gesture set to Ignore does nothing.
 final class ProPencil: NSObject, UIPencilInteractionDelegate {
     let interaction = UIPencilInteraction()
-    private let send: (String) -> Void
-    init(send: @escaping (String) -> Void) {
+    private let send: ([String: Any]) -> Void
+    init(send: @escaping ([String: Any]) -> Void) {
         self.send = send
         super.init()
         interaction.delegate = self
     }
-    private var ignored: Bool { UIPencilInteraction.preferredTapAction == .ignore }
+    static func name(_ action: UIPencilPreferredAction) -> String {
+        if #available(iOS 17.5, *) {
+            if action == .showContextualPalette { return "showContextualPalette" }
+            if action == .runSystemShortcut { return "runSystemShortcut" }
+        }
+        switch action {
+        case .ignore: return "ignore"
+        case .switchEraser: return "switchEraser"
+        case .switchPrevious: return "switchPrevious"
+        case .showColorPalette: return "showColorPalette"
+        case .showInkAttributes: return "showInkAttributes"
+        default: return "other"
+        }
+    }
+    private func emit(_ kind: String, _ action: UIPencilPreferredAction, _ at: CGPoint?) {
+        // Ignore does nothing; a system shortcut is run by iPadOS itself.
+        let name = ProPencil.name(action)
+        if name == "ignore" || name == "runSystemShortcut" { return }
+        var data: [String: Any] = ["kind": kind, "action": name]
+        if let at = at { data["x"] = at.x; data["y"] = at.y }
+        send(data)
+    }
     // iPadOS 17.4 and earlier.
     func pencilInteractionDidTap(_ interaction: UIPencilInteraction) {
-        if !ignored { send("tap") }
+        emit("tap", UIPencilInteraction.preferredTapAction, nil)
     }
     @available(iOS 17.5, *)
     func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveTap tap: UIPencilInteraction.Tap) {
-        if !ignored { send("tap") }
+        emit("tap", UIPencilInteraction.preferredTapAction, tap.hoverPose?.location)
     }
     @available(iOS 17.5, *)
     func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
-        if squeeze.phase == .ended && UIPencilInteraction.preferredSqueezeAction != .ignore { send("squeeze") }
+        if squeeze.phase == .ended { emit("squeeze", UIPencilInteraction.preferredSqueezeAction, squeeze.hoverPose?.location) }
     }
 }
 

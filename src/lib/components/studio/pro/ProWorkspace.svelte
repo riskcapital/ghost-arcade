@@ -39,7 +39,7 @@
   import ProGuidedTour from './ProGuidedTour.svelte';
   import { TOUR_STEPS } from '../../../mobile/studio/pro/proTour';
   import { showSession as ss } from '../../../mobile/studio/pro/show/showSession.svelte';
-  import { debugAction, onPencil, onShowArrived, pickShow, useBlob } from '../../../mobile/studio/pro/show/showFiles';
+  import { debugAction, onShowArrived, pickShow, useBlob } from '../../../mobile/studio/pro/show/showFiles';
   import { samplePainting } from '../../../mobile/studio/pro/paint/samplePainting';
   import { listPaintings, loadPainting, savePainting, saveReference } from '../../../mobile/studio/pro/paint/paintStore';
   import { desktopLink } from '../../../mobile/studio/pro/desktopLink.svelte';
@@ -50,6 +50,8 @@
   import { newStageLines, surfaceGuide } from '../../../mobile/studio/pro/paint/stageLines';
   import type { PaintDoc, Stroke } from '../../../mobile/studio/pro/paint/paintDoc';
   import { pencilSwitch, type CanvasTool } from '../../../mobile/studio/pro/proPencil';
+  import { nativeKeys, onPencilGesture, setNativeKeys, startNativeKeys } from '../../../mobile/studio/pro/proNative';
+  import { nativeKeysFor } from '../../../mobile/studio/pro/proNativeKeys';
   import { samplePackage } from '../../../ipadShow/sampleShow';
   import { touchSliders } from '../../../mobile/studio/touchSliders';
   import { secondFingerTaps } from '../../../mobile/studio/secondFingerTaps';
@@ -278,8 +280,8 @@
   }
   onMount(() => {
     let stop = () => {};
-    let stopPencil = () => {};
-    void onPencil(pencilTool).then((f) => (stopPencil = f));
+    const stopPencil = onPencilGesture(pencilTool);
+    const stopKeys = startNativeKeys();
     // Debug builds on the simulator: open the sample painting in Paint, or put it on a surface.
     void debugAction().then(async (action) => {
       if (action === 'paint-sample') { paintInitial = samplePainting(); paintOpen = true; }
@@ -289,8 +291,10 @@
     void showWaiting();
     void ss.refresh();
     void ss.resume(s.show);
-    return () => { stop(); stopPencil(); };
+    return () => { stop(); stopPencil(); stopKeys(); };
   });
+  // The ⌘ shortcuts iPadOS lists while ⌘ is held: those that apply in front of the person now.
+  $effect(() => setNativeKeys(nativeKeysFor(view, { paint: paintOpen, opening: !!ss.opening, deskMap })));
   // A rotation, or a Split View resize into another size class, closes what floats.
   let shape = '';
   $effect(() => {
@@ -414,7 +418,8 @@
     if (paintOpen || ss.opening) return;
     if (e.key === 'Meta') {
       clearTimeout(commandHold);
-      if (!e.repeat) commandHold = setTimeout(() => { if (!shortcutsOpen) { shortcutsOpen = true; heldOpen = true; } }, 700);
+      // The app lists the ⌘ shortcuts itself (iPadOS's own list); the sheet waits for ? or ⌘/.
+      if (!e.repeat && !nativeKeys()) commandHold = setTimeout(() => { if (!shortcutsOpen) { shortcutsOpen = true; heldOpen = true; } }, 700);
       return;
     }
     clearTimeout(commandHold);
