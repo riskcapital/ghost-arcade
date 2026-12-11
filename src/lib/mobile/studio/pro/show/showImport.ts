@@ -88,7 +88,7 @@ function clipFor(m: IpadMedia, ctx: ImportContext, byPath: Map<string, MobileSha
       return { clip: { id, name: m.name, kind: 'shader', src: ctx.mediaUrl(m.file), ...(m.defaults ? { params: m.defaults } : {}) } };
     }
     case 'video':
-      return { clip: { id, name: m.name, kind: 'video', src: ctx.mediaUrl(m.file), ...(m.thumb ? { thumbnail: ctx.mediaUrl(m.thumb) } : {}) } };
+      return { clip: { id, name: m.name, kind: 'video', src: ctx.mediaUrl(m.file), ...(m.alpha === 'stacked' ? { alpha: 'stacked' as const } : {}), ...(m.thumb ? { thumbnail: ctx.mediaUrl(m.thumb) } : {}) } };
     case 'image':
       return { clip: { id, name: m.name, kind: 'image', src: ctx.mediaUrl(m.file), ...(m.thumb ? { thumbnail: ctx.mediaUrl(m.thumb) } : {}) } };
     case 'color':

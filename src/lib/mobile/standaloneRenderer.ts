@@ -137,6 +137,7 @@ uniform sampler2D uMedia;
 uniform vec2 uResolution;
 uniform vec2 uMediaResolution;
 uniform bool uMirror;
+uniform bool uStacked;
 
 void main() {
   vec2 outAspect = vec2(uResolution.x / max(uResolution.y, 1.0), 1.0);
@@ -150,7 +151,14 @@ void main() {
   }
   uv = (uv - 0.5) * scale + 0.5;
   if(uMirror) uv.x=1.0-uv.x;
-  gl_FragColor = texture2D(uMedia, clamp(uv, 0.0, 1.0));
+  uv = clamp(uv, 0.0, 1.0);
+  if (uStacked) {
+    // A stacked matte (Ghost Arcade Pro shows): colour in the top half, alpha as grey below.
+    // The texture is flipped on upload, so the top half is v 0.5..1.
+    vec3 colour = texture2D(uMedia, vec2(uv.x, 0.5 + uv.y * 0.5)).rgb;
+    float matte = texture2D(uMedia, vec2(uv.x, uv.y * 0.5)).g;
+    gl_FragColor = vec4(colour, matte);
+  } else gl_FragColor = texture2D(uMedia, uv);
 }
 `;
 
@@ -181,6 +189,7 @@ interface MediaLoc {
   uMedia: WebGLUniformLocation | null;
   uResolution: WebGLUniformLocation | null;
   uMediaResolution: WebGLUniformLocation | null;
+  uStacked: WebGLUniformLocation | null;
 }
 
 /** Compiled effect program + its uniform locations, cached so we don't
@@ -229,6 +238,8 @@ export class StandaloneRenderer {
   private mediaLocs: MediaLoc | null = null;
   private inputs: ISFInput[] = [];
   private mediaMirror=false;
+  /** The media is a stacked matte (colour over alpha, twice as tall). */
+  private mediaStacked=false;
   private mediaElement: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement | null = null;
   private shaderImage: HTMLImageElement | HTMLVideoElement | null = null;
   private shaderImageTexture: WebGLTexture | null = null;
@@ -368,8 +379,9 @@ export class StandaloneRenderer {
 
   /** Use an image/video/canvas element as the layer source. It still
    *  runs through the same post-process effect chain as shader layers. */
-  loadMediaSource(source: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement, mirror=false): void {
+  loadMediaSource(source: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement, mirror=false, stacked=false): void {
     this.mediaMirror=mirror;
+    this.mediaStacked=stacked;
     const program = this.compile(VERTEX_SHADER, MEDIA_FRAGMENT_SHADER);
     if (this.program && this.mediaElement) this.gl.deleteProgram(this.program);
     this.program = program;
@@ -383,6 +395,7 @@ export class StandaloneRenderer {
       uMedia: this.gl.getUniformLocation(program, 'uMedia'),
       uResolution: this.gl.getUniformLocation(program, 'uResolution'),
       uMediaResolution: this.gl.getUniformLocation(program, 'uMediaResolution'),
+      uStacked: this.gl.getUniformLocation(program, 'uStacked'),
     };
     this.startTime = performance.now();
     this.lastFrameTime = this.startTime;
@@ -806,7 +819,8 @@ export class StandaloneRenderer {
     if (!source || !loc || !this.mediaTexture || !this.program) return;
 
     const mediaW = (source instanceof HTMLVideoElement ? source.videoWidth : source.width) || 1;
-    const mediaH = (source instanceof HTMLVideoElement ? source.videoHeight : source.height) || 1;
+    const fullH = (source instanceof HTMLVideoElement ? source.videoHeight : source.height) || 1;
+    const mediaH = this.mediaStacked ? Math.max(1, fullH / 2) : fullH;
     if (source instanceof HTMLVideoElement && source.readyState < 2) return;
 
     gl.useProgram(this.program);
@@ -831,6 +845,7 @@ export class StandaloneRenderer {
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
     }
     if (loc.uMirror) gl.uniform1i(loc.uMirror,this.mediaMirror?1:0);
+    if (loc.uStacked) gl.uniform1i(loc.uStacked,this.mediaStacked?1:0);
     if (loc.uMedia) gl.uniform1i(loc.uMedia, 0);
     if (loc.uResolution) gl.uniform2f(loc.uResolution, this.renderWidth, this.renderHeight);
     if (loc.uMediaResolution) gl.uniform2f(loc.uMediaResolution, mediaW, mediaH);

@@ -305,7 +305,7 @@ export class StudioEngine {
           this.disposePrepared(p);
           return false;
         }
-        s.renderer.loadMediaSource(p.media,clip.kind==='camera'&&clip.facing==='user');
+        s.renderer.loadMediaSource(p.media,clip.kind==='camera'&&clip.facing==='user',clip.alpha==='stacked');
         s.params = [];
       }
       this.releaseMedia(s);
@@ -612,7 +612,7 @@ export class StudioEngine {
       }else s.renderer.setShaderInputs(this.slotInputs(s,l.paramAudio?modulateParams(l.params,s.params,l.paramAudio,audio):l.params,l.intensity));
 
       const sourceWidth = s.video?.videoWidth || s.image?.naturalWidth || 16,
-        sourceHeight = s.video?.videoHeight || s.image?.naturalHeight || 9;
+        sourceHeight = (s.video?.videoHeight || s.image?.naturalHeight || 9) / (clip?.alpha === 'stacked' ? 2 : 1);
       const height=clip?.kind==='shader'?Math.max(180,shaderHeight*(s.budget?.scale??1)):quality;
       const scale = Math.min(height / sourceHeight, (height * 16) / 9 / sourceWidth);
       s.renderer.drawFrame(

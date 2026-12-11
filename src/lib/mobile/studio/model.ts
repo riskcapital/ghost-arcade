@@ -35,6 +35,8 @@ export type Clip = {
    * video or picture inside its imported package (ghostcapture://show/…). Ghost Arcade Pro only.
    */
   src?: string;
+  /** A show package's video with a stacked matte (colour on top, alpha as grey below). Ghost Arcade Pro only. */
+  alpha?: 'stacked';
   thumbnail?: string;
 };
 export type Layer = {
@@ -310,7 +312,7 @@ function normalizeStored(raw: unknown): Show {
   const clips = r.clips
     .filter((c) => c && typeof c.id === 'string' && (['shader', 'image', 'video','camera','depth'].includes(c.kind) || (EDITION === 'ipad-pro' && c.kind === 'painting' && typeof c.paintingId === 'string')))
     .slice(0, 2048)
-    .map((c) => { const out = { ...c, params: normalizeLookParams(c.params), effects: normalizeEffects(c.effects), name: String(c.name || 'Untitled clip').slice(0, 100) }; if (out.src !== undefined && !(out.src = clipSrc(out.src))) delete out.src; return out; });
+    .map((c) => { const out = { ...c, params: normalizeLookParams(c.params), effects: normalizeEffects(c.effects), name: String(c.name || 'Untitled clip').slice(0, 100) }; if (out.src !== undefined && !(out.src = clipSrc(out.src))) delete out.src; if (out.alpha !== undefined && !(out.src && out.alpha === 'stacked')) delete out.alpha; return out; });
   const layers = (items: Layer[]) =>
     base.layers.map((b, i) => {
       const l = items?.[i];
