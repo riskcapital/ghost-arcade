@@ -249,6 +249,7 @@
     openSet: (set) => a.openSet(set),
     syncMedia: (clipId, seconds, playing) => a.syncShowMedia(clipId, seconds, playing),
     preload: (clipIds) => a.preloadShowClips(clipIds),
+    clipParams: (clipId, params) => a.showClipParams(clipId, params),
     listen: (handle) => a.listenToShow(handle),
     flash: (m) => a.flash(m),
   });

@@ -35,6 +35,8 @@ export type StudioHooks = {
   syncMedia?: (clipId: string, seconds: number, playing: boolean) => number | null;
   /** What the visuals hear: the show's soundtrack (a tapped handle), or null for Audio response's own source. */
   listen?: (handle: NativeAudioHandle | null) => void;
+  /** A clip's live shader parameters (a use's values and envelopes); null clears them. */
+  clipParams?: (clipId: string, params: Record<string, number | boolean | number[]> | null) => void;
   /** Load these clips now, unseen, because the show starts them soon. */
   preload?: (clipIds: string[]) => void;
 };
@@ -158,7 +160,7 @@ export class ShowSession {
     this.render(performance.now() / 1000);
   }
 
-  close() { this.stop(); this.dropSoundtrack(); this.hooks?.preload?.([]); this.preloaded = ''; this.imported = null; this.runner = null; this.locked = false; }
+  close() { this.stop(); this.dropSoundtrack(); this.hooks?.preload?.([]); this.preloaded = ''; for (const id of this.sentParams.keys()) this.hooks?.clipParams?.(id, null); this.sentParams.clear(); this.imported = null; this.runner = null; this.locked = false; }
 
   // ── Running ──────────────────────────────────────────────────────────────
   private handle(events: RunnerEvent[]) {
@@ -220,19 +222,30 @@ export class ShowSession {
     const frame = r.frame(now, (media) => this.lengths.get(media) ?? null);
     const next = applyFrame(current, frame, i.surfaceAt, i.clipOf);
     if (!sameSurfaces(current, next)) h.apply(next);
-    // Videos follow the timeline (segment media time, holds free-running), one clip at a time.
-    if (!h.syncMedia) return;
+    // Every use is its own clip: videos follow their segment's media time (holds free-running), and
+    // shader parameters follow the use's own values and envelopes.
     const synced = new Set<string>();
     for (const now of frame.values()) for (const f of [now, now.from]) {
       const c = f?.state.content;
       const media = c && 'media' in c ? c.media : null;
-      const clipId = media ? stateClip(i.clipOf, f!.state) : undefined;
-      if (!f || !media || !clipId || f.mediaTime === null || synced.has(clipId)) continue;
+      const clipId = media ? stateClip(i.clipOf, f!.state, f!.use) : undefined;
+      if (!f || !c || !media || !clipId || synced.has(clipId)) continue;
       synced.add(clipId);
+      this.sendParams(clipId, 'params' in c ? c.params : undefined);
+      if (f.mediaTime === null || !h.syncMedia) continue;
       const length = h.syncMedia(clipId, f.mediaTime, r.playing || r.holding);
       if (length !== null) this.lengths.set(media, length);
     }
     this.preload(synced);
+  }
+  /** Live parameters last handed to the engine, per clip (JSON). */
+  private sentParams = new Map<string, string>();
+  private sendParams(clipId: string, params: Record<string, number | boolean | number[]> | undefined) {
+    if (!this.hooks?.clipParams) return;
+    const json = JSON.stringify(params ?? {});
+    if (this.sentParams.get(clipId) === json) return;
+    this.sentParams.set(clipId, json);
+    this.hooks.clipParams(clipId, params && Object.keys(params).length ? params : null);
   }
   /**
    * Preload: clips the timeline starts in the next 3 s are loaded now and wait, paused on their
@@ -243,7 +256,7 @@ export class ShowSession {
     if (!r || !i || !h?.preload) return;
     const ids: string[] = [];
     for (const g of r.program ? upcomingSegments(r.program, r.t) : []) {
-      const clipId = stateClip(i.clipOf, g.state);
+      const clipId = stateClip(i.clipOf, g.state, g.use);
       if (!clipId || ids.includes(clipId) || onScreen.has(clipId)) continue;
       ids.push(clipId);
       if (r.playing || r.holding) h.syncMedia?.(clipId, g.mediaIn, false);

@@ -109,6 +109,8 @@ export type ProActions = {
   syncShowMedia: (clipId: string, seconds: number, playing: boolean) => number | null;
   /** Load clips a show starts soon, unseen (preload). */
   preloadShowClips: (clipIds: string[]) => void;
+  /** A show clip's live shader parameters (null clears them). */
+  showClipParams: (clipId: string, params: Record<string, number | boolean | number[]> | null) => void;
   /** The show's soundtrack as what the visuals hear (null: Audio response's own source). */
   listenToShow: (handle: NativeAudioHandle | null) => void;
   /** A Paint studio painting onto the selected surface (its clip made or refreshed). */

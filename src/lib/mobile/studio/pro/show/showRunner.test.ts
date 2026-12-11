@@ -14,6 +14,8 @@ const manifest = (files: string[]): IpadShowManifest => ({
 });
 const files = ['show.json', 'report.json', 'shaders/lumen.fs', 'shaders/prism.fs', 'shaders/custom-waves.fs'];
 const opened = () => { const m = manifest(files); return { manifest: m, show: normalizeIpadShow(JSON.parse(JSON.stringify(sampleShow())), m), report: sampleReport() }; };
+/** The picture a clip plays (every use is its own clip, `show-<media>@<n>`). */
+const pic = (id: string | undefined) => id?.replace(/^show-/, '').replace(/@\d+$/, '');
 const ctx = { tier: 'balanced' as const, shaders: MOBILE_SHADERS, runnable: () => true, mediaUrl: (p: string) => `ghostcapture://show/sample-0001/${p}`, maxSurfaces: 64 };
 
 describe('show import', () => {
@@ -23,7 +25,11 @@ describe('show import', () => {
     expect(set.surfaces[1].mode).toBe('mesh');
     expect(set.surfaces[2].shape?.points).toHaveLength(4);
     expect(set.surfaces[3].masks?.[0].kind).toBe('ellipse');
-    expect(set.clips.map((c) => c.shaderId ?? c.kind)).toEqual(['featured-lumenstrata', 'featured-prism', 'shader', 'image']);
+    // One clip per picture, then one per use of it (surface and values).
+    expect(set.clips.slice(0, 4).map((c) => c.shaderId ?? c.kind)).toEqual(['featured-lumenstrata', 'featured-prism', 'shader', 'image']);
+    expect(set.clips.slice(4).every((c) => /@\d+$/.test(c.id))).toBe(true);
+    expect(set.surfaces.map((s) => pic(s.clipId))).toEqual(['lumen', 'prism', 'lumen', 'coral']);
+    expect(set.surfaces[0].clipId).not.toBe(set.surfaces[2].clipId); // Lumenstrata twice: two uses
     // The show's own shader is compiled from the package's file; the colour plays as an image.
     expect(set.clips[2]).toMatchObject({ name: 'House waves', kind: 'shader', src: 'ghostcapture://show/sample-0001/shaders/custom-waves.fs' });
     expect(set.clips[3]).toMatchObject({ name: 'Coral wash', src: colorImage([1, 0.47, 0.35, 1]) });
@@ -94,10 +100,10 @@ describe('show runner', () => {
     expect(frame.get('centre')?.opacity).toBeCloseTo(0.5, 5); // half way through a 1 s fade in
     expect(frame.get('floor')?.opacity).toBeCloseTo(0.8 * 0.5 * (0.2 + 0.8 * (0.5 / 15)), 5);
     const surfaces = applyFrame(set.surfaces, frame, imported.surfaceAt, imported.clipOf);
-    expect(surfaces[0].clipId).toBe(imported.clipOf.prism);
-    expect(surfaces[1].clipId).toBe(imported.clipOf['custom-waves']); // the show's own shader
+    expect(pic(surfaces[0].clipId)).toBe('prism');
+    expect(pic(surfaces[1].clipId)).toBe('custom-waves'); // the show's own shader
     r.recall('p-outro');
-    expect(applyFrame(set.surfaces, r.frame(0), imported.surfaceAt, imported.clipOf)[1].clipId).toBe(imported.clipOf.lumen);
+    expect(pic(applyFrame(set.surfaces, r.frame(0), imported.surfaceAt, imported.clipOf)[1].clipId)).toBe('lumen');
   });
 
   it('puts the output correction on the set; only output effects are left out', () => {
@@ -150,14 +156,14 @@ describe('live sections', () => {
     const surfaces = applyFrame(set.surfaces, r.frame(0.5), imported.surfaceAt, imported.clipOf);
     expect(surfaces[0]).toMatchObject({ enabled: true, source: 'mix', opacity: 1 });
     expect(surfaces[0].clipId).toBeUndefined();
-    expect(surfaces[1].clipId).toBe(imported.clipOf.prism); // not a live piece: the timeline keeps it
+    expect(pic(surfaces[1].clipId)).toBe('prism'); // not a live piece: the timeline keeps it
     for (let t = 1; t <= 30; t++) r.tick(t);
     expect(r.t).toBeLessThan(20); // the live section waits at its end
     expect(r.goLabel()).toBe('Leave Intro');
     r.go(31);
     for (let t = 32; t <= 34; t++) r.tick(t);
     expect(r.liveSection()).toBeNull();
-    expect(applyFrame(surfaces, r.frame(34), imported.surfaceAt, imported.clipOf)[0].clipId).toBe(imported.clipOf.lumen);
+    expect(pic(applyFrame(surfaces, r.frame(34), imported.surfaceAt, imported.clipOf)[0].clipId)).toBe('lumen');
   });
 });
 
@@ -175,8 +181,9 @@ describe('crossfades', () => {
     expect(now.from?.state.content).toEqual({ media: 'lumen' });
     expect(now.from?.opacity).toBeCloseTo(1, 5);
     const surfaces = applyFrame(set.surfaces, r.frame(0), imported.surfaceAt, imported.clipOf);
-    expect(surfaces[0]).toMatchObject({ clipId: imported.clipOf.prism, opacity: 0.25, fadeFrom: { clipId: imported.clipOf.lumen, opacity: 1 } });
-    expect(planSurfaceClips({ ...set, surfaces }, 8).playing).toEqual(expect.arrayContaining([imported.clipOf.prism, imported.clipOf.lumen]));
+    expect(surfaces[0]).toMatchObject({ opacity: 0.25, fadeFrom: { opacity: 1 } });
+    expect([pic(surfaces[0].clipId), pic(surfaces[0].fadeFrom?.clipId)]).toEqual(['prism', 'lumen']);
+    expect(planSurfaceClips({ ...set, surfaces }, 8).playing).toEqual(expect.arrayContaining([surfaces[0].clipId, surfaces[0].fadeFrom!.clipId]));
     r.seek(41.5); // the fade in is done: no crossfade, even while the older segment runs on
     const after = applyFrame(surfaces, r.frame(0), imported.surfaceAt, imported.clipOf);
     expect(after[0].fadeFrom).toBeUndefined();

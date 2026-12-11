@@ -291,6 +291,7 @@ export class StudioEngine {
       if(p.native){s.params=clip.kind==='depth'?depthInputs:[];} else if (p.source) {
         const shader = clip.shaderId ? findShader(clip.shaderId) : undefined;
         await s.renderer.loadShaderSource(p.source, shader?.audioNative, shader?.audioInject, shader?.motion);
+        if (clip.phase) s.renderer.offsetTime(clip.phase);
         if (this.dead || s.generation !== generation) return false;
         if (p.media instanceof HTMLVideoElement) await p.media.play();
         if (this.dead || s.generation !== generation) { this.disposePrepared(p); return false; }
@@ -570,7 +571,7 @@ export class StudioEngine {
           if(s.clipId!==id||!clip){surfaceInputs.set(id,null);continue;}
           if(s.video&&(this.frozen?!s.video.paused:s.video.paused)){if(this.frozen)s.video.pause();else void s.video.play().catch(()=>{});}
           const defaults=clip.shaderId?findShader(clip.shaderId)?.defaults:undefined;
-          surfaceInputs.set(id,this.drawSlot(s,clip,clip,{params:{...defaults,...clip.params},speed:1,intensity:1,effects:[]},true,audio,now,shaderHeight,show.quality));
+          surfaceInputs.set(id,this.drawSlot(s,clip,clip,{params:{...defaults,...clip.params,...this.clipParams.get(id)},speed:1,intensity:1,effects:[]},true,audio,now,shaderHeight,show.quality));
         }
         if (!this.frozen && this.lastLookFrame) this.lookTime += Math.min(.1, (now-this.lastLookFrame)/1000);
         if (!this.frozen) this.lookBeat = this.beatClock?.() ?? this.lookTime * show.bpm / 60;
@@ -671,6 +672,9 @@ export class StudioEngine {
     if(key!==this.surfacePlanKey){this.surfacePlanKey=key;this.onSurfacePlan(plan);}
     return plan;
   }
+  /** A show's live parameters per surface clip (its envelopes), over the clip's own (Ghost Arcade Pro). */
+  private clipParams=new Map<string,Record<string,number|boolean|number[]>>();
+  setSurfaceClipParams(clipId:string,params:Record<string,number|boolean|number[]>|null){if(params)this.clipParams.set(clipId,params);else this.clipParams.delete(clipId);}
   /** Clips a show starts soon (Ghost Arcade Pro): loaded now, unseen, so their first frame is ready. */
   private preloadIds:string[]=[];
   preloadSurfaceClips(ids:string[]){this.preloadIds=ids;}

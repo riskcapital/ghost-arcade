@@ -414,6 +414,9 @@ export class StandaloneRenderer {
     this.releasePasses();
   }
 
+  /** Move the shader's clock on by `seconds` (a show's further use of a shader starts elsewhere in it). */
+  offsetTime(seconds: number) { if (Number.isFinite(seconds) && seconds > 0) this.scaledTime += seconds; }
+
   /** Updated each frame by the host (StandaloneApp) before render. */
   setAudio(u: AudioUniforms) { this.audio = u; }
 

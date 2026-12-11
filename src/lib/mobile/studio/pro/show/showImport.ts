@@ -10,7 +10,8 @@
 import {
   IPAD_TIER_LIMITS, missingFeatures, type IpadEffect, type IpadMedia, type IpadReportItem, type IpadShow, type IpadShowManifest, type IpadSurface, type IpadSurfaceState, type IpadTier,
 } from '../../../../ipadShow/ipadShowSchema';
-import { stateClip, stateKey } from './showRunner';
+import { stateClip } from './showRunner';
+import { allUses, useKey } from './showUses';
 import type { MobileShader } from '../../../standaloneShaderList';
 import type { BlendMode } from '../../blendModes';
 import { cornerPoints, defaultShow, type Clip, type EffectChain, type Point, type Show, type Surface } from '../../model';
@@ -25,26 +26,30 @@ const effectHere = (type: string) => MOBILE_EFFECTS.some((d) => d.type === type 
 const chainOf = (effects: readonly IpadEffect[], prefix: string): EffectChain =>
   effects.filter((e) => effectHere(e.type)).map((e, n) => ({ id: `${prefix}-${n}`, type: e.type, enabled: e.enabled, params: { ...e.params }, ...(e.opacity !== undefined ? { opacity: e.opacity } : {}) }));
 
+/** How far apart in its animation each further use of the same shader starts (seconds of shader time). */
+export const USE_PHASE_STEP = 37;
+
 /**
- * Pictures with effects of their own: one clip per picture and effect chain, carrying the chain the
- * iPad can run (the engine runs a surface clip's effects). Adds the clips to `clips` and their keys
- * to `clipOf`; returns how many effects were left out because the iPad does not have them.
+ * One clip per use (showUses.ts): the picture's clip with the use's own parameters, the effects the
+ * iPad has, and, for a shader used more than once, its own point in the animation. Adds the clips to
+ * `clips` and their keys to `clipOf`; returns how many effects were left out (types the iPad lacks).
  */
-function effectClips(states: readonly IpadSurfaceState[], clips: Clip[], clipOf: Record<string, string>): number {
+function useClips(uses: Map<string, IpadSurfaceState>, clips: Clip[], clipOf: Record<string, string>): number {
   let missing = 0;
-  const seen = new Set<string>();
-  for (const st of states) {
-    const key = stateKey(st);
+  const count = new Map<string, number>();
+  for (const [key, st] of uses) {
     const c = st.content;
-    if (!key || !c || !('media' in c) || key === c.media || seen.has(key)) continue;
-    seen.add(key);
-    const enabled = st.effects!.filter((e) => e.enabled);
+    if (!c || !('media' in c)) continue;
+    const base = clips.find((x) => x.id === clipOf[c.media]);
+    const enabled = st.effects?.filter((e) => e.enabled) ?? [];
     const chain = chainOf(enabled, 'fx');
     missing += enabled.length - chain.length;
-    const base = clips.find((x) => x.id === clipOf[c.media]);
-    if (!base || !chain.length) continue;
-    const id = `${base.id}~fx${clips.filter((x) => x.id.startsWith(`${base.id}~fx`)).length + 1}`.slice(0, 120);
-    clips.push({ ...base, id, effects: chain });
+    if (!base) continue;
+    const n = (count.get(base.id) ?? 0) + 1;
+    count.set(base.id, n);
+    const params = { ...(base.params ?? {}), ...(c.params ?? {}) };
+    const id = `${base.id}@${n}`.slice(0, 120);
+    clips.push({ ...base, id, ...(Object.keys(params).length ? { params } : {}), ...(chain.length ? { effects: chain } : {}), ...(base.kind === 'shader' && n > 1 ? { phase: (n - 1) * USE_PHASE_STEP } : {}) });
     clipOf[key] = id;
   }
   return missing;
@@ -186,9 +191,9 @@ export function importShow(opened: { manifest: IpadShowManifest; show: IpadShow;
     own.push(made.item);
   }
 
-  // Pictures with their own effects (in presets and on the timeline) get a clip each, with the chain.
-  const allStates = [...show.presets.flatMap((p) => p.states), ...show.programs.flatMap((p) => p.tracks.flatMap((t) => t.segments.map((g) => g.state)))];
-  const effectsMissing = effectClips(allStates, clips, clipOf);
+  // Every use of a picture (a surface in a preset or a segment) is its own clip: its own media time,
+  // parameters, effects and motion.
+  const effectsMissing = useClips(allUses(show.presets, show.programs), clips, clipOf);
 
   // Surfaces, bottom first, up to what this iPad holds.
   const maxSurfaces = Math.min(ctx.maxSurfaces, limits.surfaces);
@@ -209,7 +214,7 @@ export function importShow(opened: { manifest: IpadShowManifest; show: IpadShow;
   for (const st of preset?.states ?? []) {
     const i = surfaceAt[st.surface];
     if (i === undefined) continue;
-    const clipId = stateClip(clipOf, st);
+    const clipId = stateClip(clipOf, st, useKey(st));
     surfaces[i] = { ...surfaces[i], enabled: st.visible && !!clipId, opacity: st.opacity, blend: st.blend as BlendMode, fit: st.fit, ...(clipId ? { clipId } : {}) };
   }
 

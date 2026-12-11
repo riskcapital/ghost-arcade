@@ -13,11 +13,13 @@ import type { BlendMode } from '../../blendModes';
 import type { Surface } from '../../model';
 import { createSectionPlayerState, freeRunOffset, goSections, nextStop, resetSections, stepSections, type SectionPlayerState } from './sectionPlayer';
 import { bpmAt, sectionAt } from './showTempo';
+import { segmentUseKeys, useKey } from './showUses';
 
 /** What one surface shows now. */
 /** `from`: the segment an overlap is crossfading away from, drawn under this one at full strength. */
 /** `deck`: a Live section has handed this surface to the operator (it shows Play's deck). */
-export type SurfaceNow = { state: IpadSurfaceState; opacity: number; mediaTime: number | null; deck?: true; from?: { state: IpadSurfaceState; opacity: number; mediaTime: number | null } };
+/** `use`: which instance of the picture plays (showUses.ts): every use has its own clip. */
+export type SurfaceNow = { state: IpadSurfaceState; opacity: number; mediaTime: number | null; use?: string | null; deck?: true; from?: { state: IpadSurfaceState; opacity: number; mediaTime: number | null; use?: string | null } };
 export type ShowFrame = Map<string, SurfaceNow>;
 
 /** Value of an envelope at `t`: linear between points, a step where two share a time, held past the ends. */
@@ -56,15 +58,17 @@ export function mediaTimeAt(g: IpadSegment, t: number, duration: number | null, 
 export function evaluateProgram(program: IpadProgram, t: number, opts: { freeRun?: (start: number, end: number) => number; duration?: (media: string) => number | null } = {}): ShowFrame {
   const out: ShowFrame = new Map();
   for (const track of program.tracks) {
-    let best: IpadSegment | null = null, weight = 0;
-    let prev: IpadSegment | null = null, prevWeight = 0;
-    for (const g of track.segments) {
+    let best: IpadSegment | null = null, weight = 0, bestI = -1;
+    let prev: IpadSegment | null = null, prevWeight = 0, prevI = -1;
+    for (let i = 0; i < track.segments.length; i++) {
+      const g = track.segments[i];
       if (g.start > t) break;
       const w = segmentWeight(g, t);
-      if (w > 0 && (!best || g.start >= best.start)) { if (best) { prev = best; prevWeight = weight; } best = g; weight = w; }
-      else if (w > 0 && (!prev || g.start >= prev.start)) { prev = g; prevWeight = w; }
+      if (w > 0 && (!best || g.start >= best.start)) { if (best) { prev = best; prevWeight = weight; prevI = bestI; } best = g; weight = w; bestI = i; }
+      else if (w > 0 && (!prev || g.start >= prev.start)) { prev = g; prevWeight = w; prevI = i; }
     }
     if (!best) continue;
+    const keys = segmentUseKeys(track);
     const timeOf = (g: IpadSegment) => {
       const media = g.state.content && 'media' in g.state.content ? g.state.content.media : null;
       const free = g.holdStops ? 0 : opts.freeRun?.(g.start, g.end) ?? 0;
@@ -72,8 +76,8 @@ export function evaluateProgram(program: IpadProgram, t: number, opts: { freeRun
     };
     // Fading out with nothing after it: the fade is the segment's own weight. An overlap crossfades:
     // the older segment is drawn at its own strength and the newer one over it at its fade.
-    const now: SurfaceNow = { state: best.state, opacity: best.state.opacity * weight, mediaTime: timeOf(best) };
-    if (prev && weight < 1 && prev.state.content) now.from = { state: prev.state, opacity: prev.state.opacity * prevWeight, mediaTime: timeOf(prev) };
+    const now: SurfaceNow = { state: best.state, opacity: best.state.opacity * weight, mediaTime: timeOf(best), use: keys[bestI] };
+    if (prev && weight < 1 && prev.state.content) now.from = { state: prev.state, opacity: prev.state.opacity * prevWeight, mediaTime: timeOf(prev), use: keys[prevI] };
     out.set(track.surface, now);
   }
   applyEnvelopes(out, program.envelopes, t);
@@ -84,9 +88,12 @@ export function evaluateProgram(program: IpadProgram, t: number, opts: { freeRun
  * Segments that start after `t` and within `horizon` seconds, soonest first: what the iPad loads
  * ahead (preload), so a cut lands on a picture that is already decoded.
  */
-export function upcomingSegments(program: IpadProgram, t: number, horizon = 3): IpadSegment[] {
-  const out: IpadSegment[] = [];
-  for (const track of program.tracks) for (const g of track.segments) if (g.start > t && g.start <= t + horizon && g.state.visible && g.state.content) out.push(g);
+export function upcomingSegments(program: IpadProgram, t: number, horizon = 3): (IpadSegment & { use: string | null })[] {
+  const out: (IpadSegment & { use: string | null })[] = [];
+  for (const track of program.tracks) {
+    const keys = segmentUseKeys(track);
+    track.segments.forEach((g, i) => { if (g.start > t && g.start <= t + horizon && g.state.visible && g.state.content) out.push({ ...g, use: keys[i] }); });
+  }
   return out.sort((a, b) => a.start - b.start);
 }
 
@@ -103,28 +110,17 @@ export function applyEnvelopes(frame: ShowFrame, envelopes: readonly IpadEnvelop
   }
 }
 
-/**
- * The key a picture with its own effects is kept under in `clipOf` (`<media>#<effects>`): the
- * importer makes one clip per picture and effect chain, carrying the chain (Ghost Arcade Pro).
- */
-export function stateKey(state: IpadSurfaceState): string | null {
-  const c = state.content;
-  if (!c || !('media' in c)) return null;
-  const fx = state.effects?.filter((e) => e.enabled);
-  return fx?.length ? `${c.media}#${JSON.stringify(fx.map((e) => [e.type, e.params, e.opacity ?? 1]))}` : c.media;
-}
-
-/** The set's clip for a surface state: its own effects' variant when it has one, else the picture's. */
-export function stateClip(clipOf: Record<string, string>, state: IpadSurfaceState | undefined): string | undefined {
+/** The set's clip for a surface state: its own instance (`use`) when it has one, else the picture's. */
+export function stateClip(clipOf: Record<string, string>, state: IpadSurfaceState | undefined, use?: string | null): string | undefined {
   const c = state?.content;
   if (!state || !c || !('media' in c)) return undefined;
-  return clipOf[stateKey(state)!] ?? clipOf[c.media];
+  return (use ? clipOf[use] : undefined) ?? clipOf[useKey(state) ?? ''] ?? clipOf[c.media];
 }
 
 /** A preset as a frame: every surface it lists, at its own opacity. */
 export function presetFrame(show: IpadShow, presetId: string): ShowFrame {
   const out: ShowFrame = new Map();
-  for (const st of show.presets.find((p) => p.id === presetId)?.states ?? []) out.set(st.surface, { state: st, opacity: st.opacity, mediaTime: null });
+  for (const st of show.presets.find((p) => p.id === presetId)?.states ?? []) out.set(st.surface, { state: st, opacity: st.opacity, mediaTime: null, use: useKey(st) });
   return out;
 }
 
@@ -138,7 +134,7 @@ export function applyFrame(surfaces: readonly Surface[], frame: ShowFrame, surfa
   for (const [id, now] of frame) {
     const i = surfaceAt[id];
     if (i === undefined || !next[i]) continue;
-    const clipId = stateClip(clipOf, now.state);
+    const clipId = stateClip(clipOf, now.state, now.use);
     const opacity = Math.max(0, Math.min(1, now.opacity * (extraOpacity[id] ?? 1)));
     if (now.deck) {
       // Handed to the operator: the surface shows the deck mix (Play), at full strength.
@@ -147,7 +143,7 @@ export function applyFrame(surfaces: readonly Surface[], frame: ShowFrame, surfa
       next[i] = { ...rest, enabled: true, source: 'mix', opacity: 1, blend: 'normal' };
       continue;
     }
-    const fromClip = now.from && now.from.state.visible ? stateClip(clipOf, now.from.state) : undefined;
+    const fromClip = now.from && now.from.state.visible ? stateClip(clipOf, now.from.state, now.from.use) : undefined;
     const fromOpacity = Math.max(0, Math.min(1, (now.from?.opacity ?? 0) * (extraOpacity[id] ?? 1)));
     const fading = fromClip && fromClip !== clipId && fromOpacity > 0.001 ? { clipId: fromClip, opacity: fromOpacity } : undefined;
     if (!now.state.visible || !clipId || (opacity <= 0.001 && !fading)) continue;

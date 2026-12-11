@@ -1561,6 +1561,7 @@
     openSet,
     syncShowMedia: (clipId, seconds, playing) => engine?.syncVideo(clipId, seconds, playing) ?? null,
     preloadShowClips: (clipIds) => engine?.preloadSurfaceClips(clipIds),
+    showClipParams: (clipId, params) => engine?.setSurfaceClipParams(clipId, params),
     listenToShow: (handle) => engine?.listenToShow(handle),
     usePainting: (doc) => {
       const id = `painting-${doc.id}`.slice(0, 120);
