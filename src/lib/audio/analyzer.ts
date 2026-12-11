@@ -112,6 +112,8 @@ export class AudioAnalyzer {
   // BPM detection
   private beatTimes: number[] = [];
   private estimatedBPM = 0;
+  /** The tempo tracker's own unrounded value. */
+  private trackedBPM = 0;
   private bpmConfidence = 0;
 
   // Smoothing
@@ -700,6 +702,7 @@ export class AudioAnalyzer {
     this.beatCount = 0;
     this.beatTimes = [];
     this.estimatedBPM = 0;
+    this.trackedBPM = 0;
     this.bpmConfidence = 0;
     this.smoothedBands = { sub: 0, bass: 0, lowMid: 0, mid: 0, highMid: 0, treble: 0, air: 0, presence: 0, high: 0 };
     this._kickRunningAvg = 0;
@@ -968,6 +971,7 @@ export class AudioAnalyzer {
   private updateBPM(): void {
     if (this.beatTimes.length < 4) {
       this.estimatedBPM = 0;
+      this.trackedBPM = 0;
       this.bpmConfidence = 0;
       return;
     }
@@ -1002,11 +1006,13 @@ export class AudioAnalyzer {
     this.bpmConfidence = consistency * Math.min(1, validIntervals.length / 8);
 
     // Smooth BPM changes
-    if (this.estimatedBPM === 0 || Math.abs(rawBPM - this.estimatedBPM) > 10) {
-      this.estimatedBPM = Math.round(rawBPM);
-    } else {
-      this.estimatedBPM = Math.round(this.estimatedBPM * 0.8 + rawBPM * 0.2);
-    }
+    // Tracked unrounded (shown to a tenth): rounding to whole BPM at every step left a
+    // dead zone (120 * 0.8 + 122 * 0.2 rounds back to 120), so a band that
+    // pushed 2 BPM was never followed.
+    this.trackedBPM = this.trackedBPM === 0 || Math.abs(rawBPM - this.trackedBPM) > 10
+      ? rawBPM
+      : this.trackedBPM * 0.8 + rawBPM * 0.2;
+    this.estimatedBPM = Math.round(this.trackedBPM * 10) / 10;
   }
 
   /**
