@@ -42,6 +42,12 @@ export type Clip = {
    * elsewhere in its animation, so two uses never move as one. Ghost Arcade Pro only.
    */
   phase?: number;
+  /**
+   * A surface's own copy (Ghost Arcade Pro): what it was copied from, a clip id or `shader:<id>` for a
+   * library visual. Copies keep their own values and playback, are left out of the media lists, and
+   * go when no surface shows them.
+   */
+  copyOf?: string;
   thumbnail?: string;
 };
 export type Layer = {
@@ -317,7 +323,7 @@ function normalizeStored(raw: unknown): Show {
   const clips = r.clips
     .filter((c) => c && typeof c.id === 'string' && (['shader', 'image', 'video','camera','depth'].includes(c.kind) || (EDITION === 'ipad-pro' && c.kind === 'painting' && typeof c.paintingId === 'string')))
     .slice(0, 2048)
-    .map((c) => { const out = { ...c, params: normalizeLookParams(c.params), effects: normalizeEffects(c.effects), name: String(c.name || 'Untitled clip').slice(0, 100) }; if (out.src !== undefined && !(out.src = clipSrc(out.src))) delete out.src; if (out.alpha !== undefined && !(out.src && out.alpha === 'stacked')) delete out.alpha; if (out.phase !== undefined && !(EDITION === 'ipad-pro' && Number.isFinite(out.phase) && out.phase >= 0 && out.phase < 1e5)) delete out.phase; return out; });
+    .map((c) => { const out = { ...c, params: normalizeLookParams(c.params), effects: normalizeEffects(c.effects), name: String(c.name || 'Untitled clip').slice(0, 100) }; if (out.src !== undefined && !(out.src = clipSrc(out.src))) delete out.src; if (out.alpha !== undefined && !(out.src && out.alpha === 'stacked')) delete out.alpha; if (out.copyOf !== undefined && !(typeof out.copyOf === 'string' && out.copyOf.length <= 200)) delete out.copyOf; if (out.phase !== undefined && !(EDITION === 'ipad-pro' && Number.isFinite(out.phase) && out.phase >= 0 && out.phase < 1e5)) delete out.phase; return out; });
   const layers = (items: Layer[]) =>
     base.layers.map((b, i) => {
       const l = items?.[i];

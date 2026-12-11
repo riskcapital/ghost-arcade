@@ -1,5 +1,6 @@
 // Which surfaces play a clip of their own this frame. Pure, so the cap and the order are tested.
 import { MOBILE_SHADERS } from '../standaloneShaderList';
+import { EDITION } from '../edition';
 import { forgetSurfaceClip, surfaceClipAllowed, uid, type Clip, type Show } from './model';
 
 /** What can be put on a surface: the deck mix, a library visual, or a clip of this set. */
@@ -72,23 +73,44 @@ export function libraryClip(clips: Clip[], shaderId: string): { clip: Clip; adde
   return { clip: { id: uid(), shaderId, name: shader.name, kind: 'shader' }, added: true };
 }
 
+/** What a clip plays, for "the same visual": a library visual by id, a file by the clip it was copied from. */
+export const clipSource = (c: Clip) => (c.kind === 'shader' && !c.assetId && !c.src && c.shaderId ? `shader:${c.shaderId}` : c.copyOf ?? c.id);
+
+/** The set without the surface copies no surface shows any more. */
+export function dropUnusedCopies(clips: Clip[], surfaces: Show['surfaces']): Clip[] {
+  const shown = new Set(surfaces.flatMap((s) => [s.clipId, s.fadeFrom?.clipId]).filter(Boolean));
+  const kept = clips.filter((c) => !c.copyOf || shown.has(c.id));
+  return kept.length === clips.length ? clips : kept;
+}
+
 /**
  * The set with `choice` on surface `index`: the deck mix takes the surface's own clip off; a
  * library visual reuses (or adds) its clip; a clip of this set must be one a surface can play.
+ * With `ownCopy` (Ghost Arcade Pro) the surface gets its own copy instead, so two surfaces showing
+ * the same visual or video each keep their own values and playback.
  * Returns the set unchanged when the choice cannot go there.
  */
-export function putOnSurface(show: Pick<Show, 'clips' | 'surfaces'>, index: number, choice: SurfaceChoice): Pick<Show, 'clips' | 'surfaces'> {
+export function putOnSurface(show: Pick<Show, 'clips' | 'surfaces'>, index: number, choice: SurfaceChoice, ownCopy = EDITION === 'ipad-pro'): Pick<Show, 'clips' | 'surfaces'> {
   const surface = show.surfaces[index];
   if (!surface) return show;
   if ('deck' in choice) {
     if (!surface.clipId) return show;
     const surfaces = [...show.surfaces];
     surfaces[index] = forgetSurfaceClip([surface], surface.clipId)[0];
-    return { clips: show.clips, surfaces };
+    return { clips: ownCopy ? dropUnusedCopies(show.clips, surfaces) : show.clips, surfaces };
   }
   let clips = show.clips;
   let clip: Clip | undefined;
-  if ('shader' in choice) {
+  const current = surface.clipId ? clips.find((c) => c.id === surface.clipId) : undefined;
+  if (ownCopy) {
+    const source: Clip | undefined = 'shader' in choice ? libraryClip([], choice.shader)?.clip : clips.find((c) => c.id === choice.clip);
+    if (!source || !surfaceClipAllowed(source)) return show;
+    const from = 'shader' in choice ? `shader:${choice.shader}` : source.copyOf ?? source.id;
+    // Already showing its own copy of this: nothing changes (its values stay).
+    if (current?.copyOf && clipSource(current) === clipSource({ ...source, copyOf: from })) return show;
+    clip = { ...source, id: uid(), copyOf: from };
+    clips = [...clips, clip];
+  } else if ('shader' in choice) {
     const found = libraryClip(clips, choice.shader);
     if (!found) return show;
     clip = found.clip;
@@ -97,5 +119,31 @@ export function putOnSurface(show: Pick<Show, 'clips' | 'surfaces'>, index: numb
   if (!surfaceClipAllowed(clip)) return show;
   const surfaces = [...show.surfaces];
   surfaces[index] = { ...surface, clipId: clip.id };
-  return { clips, surfaces };
+  return { clips: ownCopy ? dropUnusedCopies(clips, surfaces) : clips, surfaces };
+}
+
+/**
+ * "Same on all": the values of surface clip `clipId` on every other surface showing the same visual
+ * or file. Returns the set (unchanged when no other surface shows it) and how many surfaces took them.
+ */
+export function sameOnAllSurfaces(show: Pick<Show, 'clips' | 'surfaces'>, clipId: string): { clips: Clip[]; count: number } {
+  const from = show.clips.find((c) => c.id === clipId);
+  if (!from) return { clips: show.clips, count: 0 };
+  const targets = new Set(show.surfaces.map((s) => s.clipId).filter((id): id is string => !!id && id !== clipId));
+  let count = 0;
+  const clips = show.clips.map((c) => {
+    if (!targets.has(c.id) || clipSource(c) !== clipSource(from)) return c;
+    count += show.surfaces.filter((s) => s.clipId === c.id).length;
+    const next = { ...c };
+    if (from.params && Object.keys(from.params).length) next.params = structuredClone(from.params); else delete next.params;
+    return next;
+  });
+  return { clips: count ? clips : show.clips, count };
+}
+
+/** How many other surfaces show the same visual or file as `clipId` (for the "Same on all" button). */
+export function sameSourceSurfaces(show: Pick<Show, 'clips' | 'surfaces'>, clipId: string): number {
+  const from = show.clips.find((c) => c.id === clipId);
+  if (!from) return 0;
+  return show.surfaces.filter((s) => s.clipId && s.clipId !== clipId && (() => { const c = show.clips.find((x) => x.id === s.clipId); return !!c && clipSource(c) === clipSource(from); })()).length;
 }

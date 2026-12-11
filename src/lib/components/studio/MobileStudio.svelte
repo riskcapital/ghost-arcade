@@ -405,7 +405,7 @@
   import { chipOfModel, proDefaultQuality, proDeviceTier, proTierLimits } from '../../mobile/studio/pro/proTier';
   import { mappingDemoShow, applyTemplate, stageMatches } from '../../mobile/studio/templates';
   import { findTemplate } from '../../mobile/studio/stageScenes';
-  import { putOnSurface, surfaceCapMessage, type SurfaceChoice, type SurfaceClipPlan } from '../../mobile/studio/surfaceClips';
+  import { putOnSurface, sameOnAllSurfaces, surfaceCapMessage, type SurfaceChoice, type SurfaceClipPlan } from '../../mobile/studio/surfaceClips';
   import { surfaceClipCap, deviceTier, type DeviceHints, type DeviceTier } from '../../mobile/studio/qualityGovernor';
   import { allowMappingRotation } from '../../mobile/studio/captureToolkit';
   let templatesOpen = false;
@@ -477,8 +477,8 @@
     deckHiddenNoted = true;
     flash('Every surface plays its own visual, so the deck is not on the output. In Map, drag Deck mix onto a surface.', null, 7000);
   }
-  $: surfaceMedia = show.clips.filter(c => c.kind === 'image' || c.kind === 'video');
-  $: currentChoice = surface?.clipId ? (() => { const c = show.clips.find(c => c.id === surface.clipId); return c?.kind === 'shader' && !c.assetId ? { shader: c.shaderId } : { clip: c?.id }; })() : null;
+  $: surfaceMedia = show.clips.filter(c => (c.kind === 'image' || c.kind === 'video') && !c.copyOf);
+  $: currentChoice = surface?.clipId ? (() => { const c = show.clips.find(c => c.id === surface.clipId); return c?.kind === 'shader' && !c.assetId ? { shader: c.shaderId } : { clip: c?.copyOf ?? c?.id }; })() : null;
   const surfaceContentName = (s: Surface, index: number) => {
     const clip = s.clipId ? show.clips.find(c => c.id === s.clipId) : undefined;
     if (clip && !surfacePlan.capped.includes(index)) return clip.name;
@@ -1703,6 +1703,7 @@
       setChain(target, [...chain, { id: uid(), type, enabled: true, params: { ...def.defaults } }]);
     },
     setClipParams: (clipId, values) => { show.clips = show.clips.map(c => c.id === clipId ? { ...c, params: Object.keys(values).length ? values : undefined } : c); persist(); },
+    sameOnAllSurfaces: (clipId) => { const r = sameOnAllSurfaces(show, clipId); if (!r.count) return 0; checkpoint(); show.clips = r.clips; persist(); return r.count; },
   };
   onMount(() => {
     if(EDITION==='ipad-pro'&&prefs.interfaceScale)void setInterfaceScale(prefs.interfaceScale);

@@ -236,4 +236,6 @@ export type ProActions = {
   addEffect: (target: ChainTarget, type: string) => void;
   /** The look (shader parameters) of a clip, as a surface plays it. */
   setClipParams: (clipId: string, values: Record<string, number | boolean | number[]>) => void;
+  /** "Same on all": this surface clip's values on every other surface showing the same visual; returns how many took them. */
+  sameOnAllSurfaces: (clipId: string) => number;
 };

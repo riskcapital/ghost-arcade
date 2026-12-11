@@ -83,7 +83,7 @@ function paintingItem(p: LibraryPainting): LibraryItem {
  */
 export function libraryItems(tab: LibraryTab, shaders: MobileShader[], media: Clip[], query = '', paintings: LibraryPainting[] = []): LibraryItem[] {
   if (tab === 'paintings') return paintings.filter((p) => matches(p.name, query)).map(paintingItem);
-  if (tab === 'media') return media.filter((c) => (c.kind === 'video' || c.kind === 'image') && matches(c.name, query)).map(mediaItem);
+  if (tab === 'media') return media.filter((c) => (c.kind === 'video' || c.kind === 'image') && !c.copyOf && matches(c.name, query)).map(mediaItem);
   const voices = tab === 'voices';
   const list = shaders.filter((s) => (s.category === 'voices' || !!s.voice) === voices && matches(s.name, query)).map(shaderItem);
   return voices || !matches(DECK.name, query) ? list : [DECK, ...list];
@@ -92,7 +92,7 @@ export function libraryItems(tab: LibraryTab, shaders: MobileShader[], media: Cl
 /** How many tiles each tab holds (without search), for the tab labels. */
 export function libraryCounts(shaders: MobileShader[], media: Clip[], paintings: LibraryPainting[] = []): Record<LibraryTab, number> {
   const voices = shaders.filter((s) => s.category === 'voices' || !!s.voice).length;
-  return { visuals: shaders.length - voices, voices, media: media.filter((c) => c.kind === 'video' || c.kind === 'image').length, paintings: paintings.length };
+  return { visuals: shaders.length - voices, voices, media: media.filter((c) => (c.kind === 'video' || c.kind === 'image') && !c.copyOf).length, paintings: paintings.length };
 }
 
 /** True when an item is what the surface shows now. */
@@ -101,6 +101,6 @@ export function isCurrentItem(item: LibraryItem, surface: { clipId?: string } | 
   if (item.kind === 'deck') return !surface.clipId;
   const clip = surface.clipId ? clips.find((c) => c.id === surface.clipId) : undefined;
   if (!clip) return false;
-  if (item.clip) return item.clip.id === clip.id;
+  if (item.clip) return item.clip.id === (clip.copyOf ?? clip.id); // a surface's own copy counts as its source
   return clip.kind === 'shader' && !clip.assetId && clip.shaderId === item.shaderId;
 }
