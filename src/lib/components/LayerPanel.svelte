@@ -2700,6 +2700,11 @@
               else project.setLayerOpacity(layer.id, v);
             }}
             data-block-opacity={editBlock ? '' : undefined}
+            data-midi-path={editBlock ? undefined : 'map:layer:opacity'}
+            data-midi-label={editBlock ? undefined : 'Layer Opacity'}
+            data-midi-min="0"
+            data-midi-max="1"
+            data-midi-step="0.01"
           />
           <span class="value">{Math.round((editBlock ? editBlock.layer.opacity : layer.opacity) * 100)}%</span>
         </div>
