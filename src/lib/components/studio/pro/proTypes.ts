@@ -10,7 +10,7 @@ import type { Clip, Layer, Show, Surface } from '../../../mobile/studio/model';
 import type { SurfacePattern } from '../../../mobile/studio/compositor';
 import type { SurfaceChoice, SurfaceClipPlan } from '../../../mobile/studio/surfaceClips';
 import type { OutputStatus } from '../../../mobile/studio/externalOutput';
-import type { AudioSourceKind, NativeAudioStatus, PlayerAction } from '../../../mobile/nativeAudio';
+import type { AudioSourceKind, NativeAudioHandle, NativeAudioStatus, PlayerAction } from '../../../mobile/nativeAudio';
 import type { MobileShader } from '../../../mobile/standaloneShaderList';
 import type { NewSurfaceKind } from '../../../mobile/studio/mapping/surfaceKinds';
 import type { PathPoint } from '../../../mobile/studio/mapping/pathGeometry';
@@ -107,6 +107,10 @@ export type ProActions = {
   openSet: (set: Show) => Promise<boolean>;
   /** A show clip's video kept at the timeline's media time; its length, or null. */
   syncShowMedia: (clipId: string, seconds: number, playing: boolean) => number | null;
+  /** Load clips a show starts soon, unseen (preload). */
+  preloadShowClips: (clipIds: string[]) => void;
+  /** The show's soundtrack as what the visuals hear (null: Audio response's own source). */
+  listenToShow: (handle: NativeAudioHandle | null) => void;
   /** A Paint studio painting onto the selected surface (its clip made or refreshed). */
   usePainting: (doc: { id: string; name: string }) => void;
   /** The show's stage lines: which painting, shown or not, how strong; null removes them. */

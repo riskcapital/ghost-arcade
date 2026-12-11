@@ -10,7 +10,9 @@ import { IPAD_TIER_LIMITS, ipadReportText, type IpadReportItem, type IpadTier } 
 import { MOBILE_SHADERS } from '../../../standaloneShaderList';
 import { clipUnavailable, maxSurfaces, type Show, type Surface } from '../../model';
 import { importShow, type ImportedShow, type ImportSummary } from './showImport';
-import { soundtrackAt, applyFrame, sameSurfaces, ShowRunner, type RunnerEvent } from './showRunner';
+import type { NativeAudioHandle } from '../../../nativeAudio';
+import { tapSoundtrack } from './soundtrackTap';
+import { soundtrackAt, applyFrame, sameSurfaces, stateClip, upcomingSegments, ShowRunner, type RunnerEvent } from './showRunner';
 import { cancelImport, importWaiting, listShows, readShow, removeShow, showMediaUrl, waitingShow, type LoadedShow, type StoredShow, type WaitingShow } from './showFiles';
 
 /** The folder a show id is kept in (ShowPackage.swift folderName). */
@@ -31,6 +33,10 @@ export type StudioHooks = {
   flash: (message: string) => void;
   /** Keep a clip's video at a media time; returns its length, or null. */
   syncMedia?: (clipId: string, seconds: number, playing: boolean) => number | null;
+  /** What the visuals hear: the show's soundtrack (a tapped handle), or null for Audio response's own source. */
+  listen?: (handle: NativeAudioHandle | null) => void;
+  /** Load these clips now, unseen, because the show starts them soon. */
+  preload?: (clipIds: string[]) => void;
 };
 
 export class ShowSession {
@@ -152,7 +158,7 @@ export class ShowSession {
     this.render(performance.now() / 1000);
   }
 
-  close() { this.stop(); this.dropSoundtrack(); this.imported = null; this.runner = null; this.locked = false; }
+  close() { this.stop(); this.dropSoundtrack(); this.hooks?.preload?.([]); this.preloaded = ''; this.imported = null; this.runner = null; this.locked = false; }
 
   // ── Running ──────────────────────────────────────────────────────────────
   private handle(events: RunnerEvent[]) {
@@ -163,8 +169,27 @@ export class ShowSession {
     }
   }
   private dropSoundtrack() {
+    if (this.tap) { this.hooks?.listen?.(null); this.tap.release(); }
+    this.tap = null;
+    this.tapping = false;
     for (const el of this.soundtrack) { el.pause(); el.removeAttribute('src'); el.load(); }
     this.soundtrack = [];
+  }
+  /** The soundtrack routed to the visuals (Audio response hears it), once WebAudio may run. */
+  private tap: NativeAudioHandle | null = null;
+  private tapping = false;
+  /** Called from GO and Play (a tap or a key): the moment WebKit lets the audio graph start. */
+  private tapAudio() {
+    if (this.tap || this.tapping || !this.soundtrack.length || !this.hooks?.listen) return;
+    this.tapping = true;
+    const els = this.soundtrack;
+    void tapSoundtrack(els).then((handle) => {
+      this.tapping = false;
+      if (!handle) return;
+      if (els !== this.soundtrack) { handle.release(); return; }
+      this.tap = handle;
+      this.hooks?.listen?.(handle);
+    }, () => { this.tapping = false; });
   }
   /**
    * The soundtrack and the show clock (I7): the first audio file that is playing is the clock (the
@@ -201,13 +226,31 @@ export class ShowSession {
     for (const now of frame.values()) for (const f of [now, now.from]) {
       const c = f?.state.content;
       const media = c && 'media' in c ? c.media : null;
-      const clipId = media ? i.clipOf[media] : undefined;
+      const clipId = media ? stateClip(i.clipOf, f!.state) : undefined;
       if (!f || !media || !clipId || f.mediaTime === null || synced.has(clipId)) continue;
       synced.add(clipId);
       const length = h.syncMedia(clipId, f.mediaTime, r.playing || r.holding);
       if (length !== null) this.lengths.set(media, length);
     }
+    this.preload(synced);
   }
+  /**
+   * Preload: clips the timeline starts in the next 3 s are loaded now and wait, paused on their
+   * first frame (videos), so the cut is clean. A clip already on screen is left alone.
+   */
+  private preload(onScreen: Set<string>) {
+    const r = this.runner, i = this.imported, h = this.hooks;
+    if (!r || !i || !h?.preload) return;
+    const ids: string[] = [];
+    for (const g of r.program ? upcomingSegments(r.program, r.t) : []) {
+      const clipId = stateClip(i.clipOf, g.state);
+      if (!clipId || ids.includes(clipId) || onScreen.has(clipId)) continue;
+      ids.push(clipId);
+      if (r.playing || r.holding) h.syncMedia?.(clipId, g.mediaIn, false);
+    }
+    if (ids.join() !== this.preloaded) { this.preloaded = ids.join(); h.preload(ids); }
+  }
+  private preloaded = '';
   private loop = () => {
     const r = this.runner;
     if (!r) return;
@@ -220,12 +263,12 @@ export class ShowSession {
   private kick() { if (!this.raf) this.raf = requestAnimationFrame(this.loop); this.beat++; }
   private stop() { if (this.raf) cancelAnimationFrame(this.raf); this.raf = 0; }
 
-  go() { const r = this.runner; if (!r) return; this.handle(r.go(performance.now() / 1000)); this.render(performance.now() / 1000); this.kick(); }
+  go() { const r = this.runner; if (!r) return; this.tapAudio(); this.handle(r.go(performance.now() / 1000)); this.render(performance.now() / 1000); this.kick(); }
   back() { const r = this.runner; if (!r) return; this.handle(r.back(performance.now() / 1000)); this.render(performance.now() / 1000); this.kick(); }
   playPause() {
     const r = this.runner;
     if (!r || this.locked) return;
-    if (r.playing) r.pause(); else this.handle(r.play(performance.now() / 1000));
+    if (r.playing) r.pause(); else { this.tapAudio(); this.handle(r.play(performance.now() / 1000)); }
     this.kick();
   }
   stopShow() { const r = this.runner; if (!r || this.locked) return; r.stop(); this.render(performance.now() / 1000); this.beat++; }

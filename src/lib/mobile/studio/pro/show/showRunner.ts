@@ -80,6 +80,16 @@ export function evaluateProgram(program: IpadProgram, t: number, opts: { freeRun
   return out;
 }
 
+/**
+ * Segments that start after `t` and within `horizon` seconds, soonest first: what the iPad loads
+ * ahead (preload), so a cut lands on a picture that is already decoded.
+ */
+export function upcomingSegments(program: IpadProgram, t: number, horizon = 3): IpadSegment[] {
+  const out: IpadSegment[] = [];
+  for (const track of program.tracks) for (const g of track.segments) if (g.start > t && g.start <= t + horizon && g.state.visible && g.state.content) out.push(g);
+  return out.sort((a, b) => a.start - b.start);
+}
+
 /** surface/<id>/opacity scales; surface/<id>/param/<name> sets a shader input (kept on the state). */
 export function applyEnvelopes(frame: ShowFrame, envelopes: readonly IpadEnvelope[], t: number) {
   for (const e of envelopes) {
@@ -91,6 +101,24 @@ export function applyEnvelopes(frame: ShowFrame, envelopes: readonly IpadEnvelop
     if (m[2] === 'opacity') now.opacity = Math.max(0, Math.min(1, now.opacity * v));
     else if (now.state.content && 'media' in now.state.content) now.state = { ...now.state, content: { ...now.state.content, params: { ...(now.state.content.params ?? {}), [m[3]]: v } } };
   }
+}
+
+/**
+ * The key a picture with its own effects is kept under in `clipOf` (`<media>#<effects>`): the
+ * importer makes one clip per picture and effect chain, carrying the chain (Ghost Arcade Pro).
+ */
+export function stateKey(state: IpadSurfaceState): string | null {
+  const c = state.content;
+  if (!c || !('media' in c)) return null;
+  const fx = state.effects?.filter((e) => e.enabled);
+  return fx?.length ? `${c.media}#${JSON.stringify(fx.map((e) => [e.type, e.params, e.opacity ?? 1]))}` : c.media;
+}
+
+/** The set's clip for a surface state: its own effects' variant when it has one, else the picture's. */
+export function stateClip(clipOf: Record<string, string>, state: IpadSurfaceState | undefined): string | undefined {
+  const c = state?.content;
+  if (!state || !c || !('media' in c)) return undefined;
+  return clipOf[stateKey(state)!] ?? clipOf[c.media];
 }
 
 /** A preset as a frame: every surface it lists, at its own opacity. */
@@ -110,8 +138,7 @@ export function applyFrame(surfaces: readonly Surface[], frame: ShowFrame, surfa
   for (const [id, now] of frame) {
     const i = surfaceAt[id];
     if (i === undefined || !next[i]) continue;
-    const c = now.state.content;
-    const clipId = c && 'media' in c ? clipOf[c.media] : undefined;
+    const clipId = stateClip(clipOf, now.state);
     const opacity = Math.max(0, Math.min(1, now.opacity * (extraOpacity[id] ?? 1)));
     if (now.deck) {
       // Handed to the operator: the surface shows the deck mix (Play), at full strength.
@@ -120,8 +147,7 @@ export function applyFrame(surfaces: readonly Surface[], frame: ShowFrame, surfa
       next[i] = { ...rest, enabled: true, source: 'mix', opacity: 1, blend: 'normal' };
       continue;
     }
-    const fc = now.from?.state.content;
-    const fromClip = now.from && now.from.state.visible && fc && 'media' in fc ? clipOf[fc.media] : undefined;
+    const fromClip = now.from && now.from.state.visible ? stateClip(clipOf, now.from.state) : undefined;
     const fromOpacity = Math.max(0, Math.min(1, (now.from?.opacity ?? 0) * (extraOpacity[id] ?? 1)));
     const fading = fromClip && fromClip !== clipId && fromOpacity > 0.001 ? { clipId: fromClip, opacity: fromOpacity } : undefined;
     if (!now.state.visible || !clipId || (opacity <= 0.001 && !fading)) continue;

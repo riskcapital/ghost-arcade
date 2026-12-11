@@ -268,6 +268,16 @@ export class StandaloneAudio {
     this.ready = true;
   }
 
+  /** Listen to a handle that reads like the native source (a show's soundtrack, Ghost Arcade Pro). */
+  listen(handle: NativeAudioHandle): void {
+    this.stop();
+    this.native = handle;
+    this.freq = new Uint8Array(new ArrayBuffer(AUDIO_BINS));
+    this.wave.fill(128);
+    this.source = 'player';
+    this.ready = true;
+  }
+
   /** Pull one frame of audio and update the uniforms.
    *  Call from your render loop — cheap, allocates nothing. */
   update(now = performance.now()): void {

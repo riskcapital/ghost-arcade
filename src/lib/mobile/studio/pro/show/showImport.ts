@@ -8,8 +8,9 @@
  * workspace runs over the set.
  */
 import {
-  IPAD_TIER_LIMITS, missingFeatures, type IpadMedia, type IpadReportItem, type IpadShow, type IpadShowManifest, type IpadSurface, type IpadTier,
+  IPAD_TIER_LIMITS, missingFeatures, type IpadEffect, type IpadMedia, type IpadReportItem, type IpadShow, type IpadShowManifest, type IpadSurface, type IpadSurfaceState, type IpadTier,
 } from '../../../../ipadShow/ipadShowSchema';
+import { stateClip, stateKey } from './showRunner';
 import type { MobileShader } from '../../../standaloneShaderList';
 import type { BlendMode } from '../../blendModes';
 import { cornerPoints, defaultShow, type Clip, type EffectChain, type Point, type Show, type Surface } from '../../model';
@@ -19,6 +20,35 @@ import { normalizeShowOutput } from '../../outputPass';
 
 /** An effect type the iPad has (desktop and iPad effects share their names). */
 const effectHere = (type: string) => MOBILE_EFFECTS.some((d) => d.type === type && !d.internal);
+
+/** A show's effects as the iPad's chain (only the types it has), with ids. */
+const chainOf = (effects: readonly IpadEffect[], prefix: string): EffectChain =>
+  effects.filter((e) => effectHere(e.type)).map((e, n) => ({ id: `${prefix}-${n}`, type: e.type, enabled: e.enabled, params: { ...e.params }, ...(e.opacity !== undefined ? { opacity: e.opacity } : {}) }));
+
+/**
+ * Pictures with effects of their own: one clip per picture and effect chain, carrying the chain the
+ * iPad can run (the engine runs a surface clip's effects). Adds the clips to `clips` and their keys
+ * to `clipOf`; returns how many effects were left out because the iPad does not have them.
+ */
+function effectClips(states: readonly IpadSurfaceState[], clips: Clip[], clipOf: Record<string, string>): number {
+  let missing = 0;
+  const seen = new Set<string>();
+  for (const st of states) {
+    const key = stateKey(st);
+    const c = st.content;
+    if (!key || !c || !('media' in c) || key === c.media || seen.has(key)) continue;
+    seen.add(key);
+    const enabled = st.effects!.filter((e) => e.enabled);
+    const chain = chainOf(enabled, 'fx');
+    missing += enabled.length - chain.length;
+    const base = clips.find((x) => x.id === clipOf[c.media]);
+    if (!base || !chain.length) continue;
+    const id = `${base.id}~fx${clips.filter((x) => x.id.startsWith(`${base.id}~fx`)).length + 1}`.slice(0, 120);
+    clips.push({ ...base, id, effects: chain });
+    clipOf[key] = id;
+  }
+  return missing;
+}
 
 export type ImportContext = {
   tier: IpadTier;
@@ -156,6 +186,10 @@ export function importShow(opened: { manifest: IpadShowManifest; show: IpadShow;
     own.push(made.item);
   }
 
+  // Pictures with their own effects (in presets and on the timeline) get a clip each, with the chain.
+  const allStates = [...show.presets.flatMap((p) => p.states), ...show.programs.flatMap((p) => p.tracks.flatMap((t) => t.segments.map((g) => g.state)))];
+  const effectsMissing = effectClips(allStates, clips, clipOf);
+
   // Surfaces, bottom first, up to what this iPad holds.
   const maxSurfaces = Math.min(ctx.maxSurfaces, limits.surfaces);
   const kept = show.surfaces.slice(0, maxSurfaces);
@@ -175,12 +209,12 @@ export function importShow(opened: { manifest: IpadShowManifest; show: IpadShow;
   for (const st of preset?.states ?? []) {
     const i = surfaceAt[st.surface];
     if (i === undefined) continue;
-    const clipId = st.content && 'media' in st.content ? clipOf[st.content.media] : undefined;
+    const clipId = stateClip(clipOf, st);
     surfaces[i] = { ...surfaces[i], enabled: st.visible && !!clipId, opacity: st.opacity, blend: st.blend as BlendMode, fit: st.fit, ...(clipId ? { clipId } : {}) };
   }
 
   // Pictures at once: the most different clips any preset asks for.
-  const busiest = show.presets.map((p) => ({ p, n: new Set(p.states.map((s) => (s.content && 'media' in s.content ? clipOf[s.content.media] : undefined)).filter(Boolean)).size }))
+  const busiest = show.presets.map((p) => ({ p, n: new Set(p.states.map((s) => stateClip(clipOf, s)).filter(Boolean)).size }))
     .sort((a, b) => b.n - a.n)[0];
   if (busiest && busiest.n > limits.pictures) own.push(item('limit.pictures-at-once', 'limit', busiest.p.name, { values: { count: busiest.n, max: limits.pictures, time: busiest.p.name } }));
 
@@ -188,11 +222,11 @@ export function importShow(opened: { manifest: IpadShowManifest; show: IpadShow;
   // The output's turn, corners, grade and edge blend run on the iPad (outputPass.ts); a mesh warp
   // inside the corners does not (the schema keeps only the corners).
   // Output effects the iPad has (the same names as the desktop's) run over the whole output.
-  const outputEffects: EffectChain = (show.output.effects ?? []).filter((e) => effectHere(e.type)).map((e, n) => ({ id: `out-${n}`, type: e.type, enabled: e.enabled, params: { ...e.params }, ...(e.opacity !== undefined ? { opacity: e.opacity } : {}) }));
+  const outputEffects: EffectChain = chainOf(show.output.effects ?? [], 'out');
   const outputMissing = (show.output.effects?.length ?? 0) - outputEffects.length;
   if (outputMissing > 0) own.push(item('show.left-out', 'not-on-ipad', 'Output effects', { values: { count: outputMissing } }));
-  const pictureEffects = show.presets.reduce((n, p) => n + p.states.filter((st) => st.effects?.length).length, 0);
-  if (pictureEffects) own.push(item('show.left-out', 'not-on-ipad', 'Effects on a picture', { values: { count: pictureEffects } }));
+  // Effects on a picture run on its clip; those the iPad does not have are reported.
+  if (effectsMissing) own.push(item('show.left-out', 'not-on-ipad', 'Effects on a picture', { values: { count: effectsMissing } }));
 
   const set: Show = {
     ...base,

@@ -39,6 +39,19 @@ export function planSurfaceClips(show: Pick<Show, 'mapping' | 'surfaces' | 'clip
   return { playing, capped, wanted: wanted.size, cap: limit };
 }
 
+/**
+ * The surface clips to keep loaded: the plan's, then clips starting soon (a show's preload, Ghost
+ * Arcade Pro) while the cap has room. A preloaded clip is loaded but never drawn.
+ */
+export function preloadWanted(plan: SurfaceClipPlan, preload: readonly string[], clips: readonly Clip[]): string[] {
+  const out = [...plan.playing];
+  for (const id of preload) {
+    if (out.length >= plan.cap) break;
+    if (!out.includes(id) && surfaceClipAllowed(clips.find((c) => c.id === id))) out.push(id);
+  }
+  return out;
+}
+
 /** Same plan, same answer: lets the owner skip work when nothing changed. */
 export const planKey = (plan: SurfaceClipPlan) => `${plan.cap}|${plan.playing.join(',')}|${plan.capped.join(',')}`;
 

@@ -8,7 +8,7 @@ import {defaultFlux,fluxEffect,type FluxState} from './flux';
 import { StandaloneRenderer } from '../standaloneRenderer';
 import { findShader } from '../standaloneShaderList';
 import { StandaloneAudio, SILENT_AUDIO, type AudioUniforms } from '../standaloneAudio';
-import type { AudioSourceKind } from '../nativeAudio';
+import type { AudioSourceKind, NativeAudioHandle } from '../nativeAudio';
 import { parseISF, type ISFInput } from '../../isf/parser';
 import { StudioCompositor, type TextureInput } from './compositor';
 import { BrushRenderer, type LiveStroke } from './pro/paint/brushRenderer';
@@ -17,7 +17,7 @@ import type { PaintDoc } from './pro/paint/paintDoc';
 import { getAsset } from './assets';
 import { type Show, type Clip, type Layer, layerGain, clipUnavailable } from './model';
 import { QualityGovernor, shaderRenderHeight, SURFACE_CLIP_CAP } from './qualityGovernor';
-import { planSurfaceClips, planKey, type SurfaceClipPlan } from './surfaceClips';
+import { planSurfaceClips, planKey, preloadWanted, type SurfaceClipPlan } from './surfaceClips';
 import { VoiceSignals, isVoiceDrivenInput, prepareVoiceSource } from '../studioVoices';
 import { modulateParams } from './paramAudio';
 
@@ -504,8 +504,18 @@ export class StudioEngine {
       this.mic = true;
     }
   }
+  /** A show's soundtrack as what the visuals hear (null: back to Audio response's own source). */
+  private showAudio: StandaloneAudio | null = null;
+  listenToShow(handle: NativeAudioHandle | null) {
+    this.showAudio?.stop();
+    this.showAudio = null;
+    // The session owns the handle: the engine only reads it.
+    if (handle) { this.showAudio = new StandaloneAudio(); this.showAudio.listen({ frame: () => handle.frame(), release: () => undefined }); }
+  }
   /** What the visuals hear: the source, whether sound is arriving, and its level 0..1. */
   get audioMeter() {
+    const s = this.showAudio;
+    if (s) return { source: s.source, arriving: s.arriving, level: s.rawLevel, bpm: s.uniforms.audioBPM ?? 0 };
     return { source: this.audio.source, arriving: this.mic && this.audio.arriving, level: this.mic ? this.audio.rawLevel : 0, bpm: this.mic ? this.audio.uniforms.audioBPM ?? 0 : 0 };
   }
   start() {
@@ -514,13 +524,15 @@ export class StudioEngine {
       this.raf = requestAnimationFrame(loop);
       if (document.hidden) {this.frames=0;this.lastReport=now;return;}
       const show = this.getShow();
-      if (this.mic) this.audio.update(now);
-      const audio = this.mic ? this.audio.uniforms : SILENT_AUDIO;
+      // A show's soundtrack, while it is tapped, is what the visuals hear (Ghost Arcade Pro).
+      const heard = this.showAudio ?? (this.mic ? this.audio : null);
+      heard?.update(now);
+      const audio = heard ? heard.uniforms : SILENT_AUDIO;
       this.paintAudio.bass = audio.audioBass; this.paintAudio.mid = audio.audioMid; this.paintAudio.high = audio.audioHigh; this.paintAudio.beat = audio.audioBeat;
       // One set of voice signals for every studio voice on the deck, from the live source or, with none, a quiet groove.
       const voiceDt = this.voiceFrame ? Math.min(.1, (now - this.voiceFrame) / 1000) : 0;
       this.voiceFrame = now;
-      if (!this.frozen && [...this.slots, ...this.surfaceSlots.values()].some(slot => slot.voice !== undefined && slot.clipId)) this.voices.update(this.mic ? this.audio.voiceFrame : null, voiceDt);
+      if (!this.frozen && [...this.slots, ...this.surfaceSlots.values()].some(slot => slot.voice !== undefined && slot.clipId)) this.voices.update(heard ? heard.voiceFrame : null, voiceDt);
       if(this.previewSuspended){for(const slot of [...this.slots,...this.surfaceSlots.values()])if(slot.video&&!slot.releaseCapture&&!slot.video.paused)slot.video.pause();this.lastLookFrame=now;this.frames=0;this.lastReport=now;return;}
       const inputs: (TextureInput | null)[] = [];
       try {
@@ -530,7 +542,7 @@ export class StudioEngine {
         const deckShown=!show.mapping||!show.surfaces.length||show.surfaces.some(sf=>sf.enabled&&!(sf.clipId&&plan.playing.includes(sf.clipId)&&!this.surfaceSlots.get(sf.clipId)?.failed));
         const shaderSlot=(slot:Slot)=>show.clips.find(c=>c.id===slot.clipId)?.kind==='shader';
         const activeShaderCount=this.slots.filter((slot,i)=>deckShown&&slot.clipId&&layerGain(show,i)>0&&shaderSlot(slot)).length
-          +[...this.surfaceSlots].filter(([id,slot])=>slot.clipId===id&&shaderSlot(slot)).length;
+          +[...this.surfaceSlots].filter(([id,slot])=>slot.clipId===id&&plan.playing.includes(id)&&shaderSlot(slot)).length;
         const shaderHeight=shaderRenderHeight(show.quality,activeShaderCount,this.governor.detail);
         for (let i = 0; i < 8; i++) {
           const s = this.slots[i],
@@ -551,7 +563,7 @@ export class StudioEngine {
         }
         const surfaceInputs=new Map<string,TextureInput|null>();
         for(const [id,s] of this.surfaceSlots){
-          if(s.failed)continue;
+          if(s.failed||!plan.playing.includes(id))continue; // a preloaded clip waits, unseen
           this.hadClip=true;
           const clip=show.clips.find(c=>c.id===id);
           // Still loading: its surfaces stay dark rather than flash the deck first.
@@ -642,8 +654,9 @@ export class StudioEngine {
   /** Start renders for surface clips that joined the plan and free the ones that left it. */
   private syncSurfaceSlots(show:Show):SurfaceClipPlan{
     const plan=planSurfaceClips(show,this.surfaceClipCap);
-    for(const [id,slot] of this.surfaceSlots)if(!plan.playing.includes(id)){this.disposeSlot(slot);this.surfaceSlots.delete(id);}
-    for(const id of plan.playing){
+    const wanted=preloadWanted(plan,this.preloadIds,show.clips);
+    for(const [id,slot] of this.surfaceSlots)if(!wanted.includes(id)){this.disposeSlot(slot);this.surfaceSlots.delete(id);}
+    for(const id of wanted){
       if(this.surfaceSlots.has(id))continue;
       const clip=show.clips.find(c=>c.id===id)!;
       const slot=this.newSlot();
@@ -658,6 +671,9 @@ export class StudioEngine {
     if(key!==this.surfacePlanKey){this.surfacePlanKey=key;this.onSurfacePlan(plan);}
     return plan;
   }
+  /** Clips a show starts soon (Ghost Arcade Pro): loaded now, unseen, so their first frame is ready. */
+  private preloadIds:string[]=[];
+  preloadSurfaceClips(ids:string[]){this.preloadIds=ids;}
   /** Surface clips being rendered now, for tests and diagnostics. */
   get surfaceClips(){return [...this.surfaceSlots].filter(([id,slot])=>slot.clipId===id).map(([id])=>id);}
   private disposeSlot(s:Slot){

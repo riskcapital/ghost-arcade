@@ -248,6 +248,8 @@
     setBlackout: (on) => { if (s.blackout !== on) a.blackout(); },
     openSet: (set) => a.openSet(set),
     syncMedia: (clipId, seconds, playing) => a.syncShowMedia(clipId, seconds, playing),
+    preload: (clipIds) => a.preloadShowClips(clipIds),
+    listen: (handle) => a.listenToShow(handle),
     flash: (m) => a.flash(m),
   });
   $effect(() => { ss.tier = s.tier; });

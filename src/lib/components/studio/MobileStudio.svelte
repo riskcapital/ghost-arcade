@@ -1560,6 +1560,8 @@
   const proActions: ProActions = {
     openSet,
     syncShowMedia: (clipId, seconds, playing) => engine?.syncVideo(clipId, seconds, playing) ?? null,
+    preloadShowClips: (clipIds) => engine?.preloadSurfaceClips(clipIds),
+    listenToShow: (handle) => engine?.listenToShow(handle),
     usePainting: (doc) => {
       const id = `painting-${doc.id}`.slice(0, 120);
       const thumbnail = listPaintings().find((p) => p.id === doc.id)?.thumb || undefined;
