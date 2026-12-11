@@ -168,6 +168,20 @@
     };
   });
 
+  // Over Mapping the studio starts under the app's bar, wherever its bottom is
+  // (the macOS title strip moves it down), so the Mapping | VJ switch works.
+  let mapTop = $state(48);
+  $effect(() => {
+    if (!open || host !== 'map') return;
+    const measure = () => {
+      const bar = document.querySelector('header.toolbar');
+      if (bar) mapTop = Math.max(0, Math.round(bar.getBoundingClientRect().bottom));
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  });
+
   // The record timer and the tempo readout tick while the view is up.
   $effect(() => {
     if (!open) return;
@@ -351,7 +365,7 @@
 {/snippet}
 
 {#if open}
-  <div use:releaseMenuFocus class="studio-view studio-tokens set-{s.set}" class:lower-tall={lowerTall} class:looper-page={looperPage} role="region" aria-label="Audio Lab" bind:this={root}>
+  <div use:releaseMenuFocus class="studio-view studio-tokens set-{s.set}" class:over-map={host === 'map'} style:top={host === 'map' ? `${mapTop}px` : undefined} class:lower-tall={lowerTall} class:looper-page={looperPage} role="region" aria-label="Audio Lab" bind:this={root}>
     <header class="bar" use:windowCaption use:wheelScrollsSideways>
       <span class="bar-title">Audio Lab</span>
       <div class="group">
@@ -583,6 +597,11 @@
     padding: 0 14px 12px;
     box-sizing: border-box;
     user-select: none;
+  }
+  /* Over Mapping the app's bar stays on top (its Mapping | VJ switch works),
+     so the studio starts under it. */
+  .studio-view.over-map {
+    top: var(--ga-bar-h, 48px); /* until measured (mapTop) */
   }
   .set-analog { grid-template-rows: var(--ga-bar-h, 48px) auto minmax(0, 1fr) 214px; }
   .set-machine { grid-template-rows: var(--ga-bar-h, 48px) auto minmax(0, 1fr) 356px; }

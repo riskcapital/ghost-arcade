@@ -8,6 +8,7 @@
   import { vjClipLauncher, vjSetInBackground } from '../stores/vjClipLauncher';
   import { setWorkspaceView, workspaceView } from '../stores/workspaceView';
   import { leavePerform } from '../workspaces/performSet';
+  import { musicStudio } from '../music/musicStudioStore';
 
   const setLive = $derived(vjSetInBackground($vjClipLauncher));
   const vj = $derived($workspaceView === 'perform');
@@ -19,7 +20,11 @@
     aria-pressed={!vj}
     data-workspace="map"
     title={vj ? 'Switch to mapping (the set keeps playing on the outputs)' : 'Mapping'}
-    onclick={() => { if (vj) leavePerform(); }}
+    onclick={() => {
+      if (vj) leavePerform();
+      // Audio Lab open over Mapping: back to the map, the music keeps playing.
+      else if ($musicStudio.studioView) musicStudio.setStudioView(false);
+    }}
   >Mapping</button>
   <button
     class="mode-vj"
