@@ -63,7 +63,7 @@ const { vjClipLauncher, vjOutputLayers, vjSetInBackground, vjSetRunning } = awai
 const { vjClipTransitions } = await import('../stores/vjClipTransitions');
 const { keyframeTimeline } = await import('../stores/keyframeTimeline');
 const { workspace } = await import('../stores/workspace');
-const { enterPerform, leavePerform, endPerformSet, END_PERFORM_SET_EVENT } = await import('./performSet');
+const { enterPerform, leavePerform, endPerformSet, vjSetPlaying, END_PERFORM_SET_EVENT } = await import('./performSet');
 const { get } = await import('svelte/store');
 
 afterAll(() => {
@@ -179,6 +179,29 @@ describe('workspace switching never stops a live set', () => {
   it('leaving Perform while the set is not live ends it (nothing on the outputs)', async () => {
     enterPerform();
     vjClipLauncher.setLive(false);
+    leavePerform();
+    await settle();
+    expect(ended).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaving Perform with nothing playing ends the set, so the map is back on the outputs', async () => {
+    vjClipLauncher.setClip(0, 0, shader('red'));
+    enterPerform();
+    await settle();
+    expect(state().isLive).toBe(true);
+    expect(vjSetPlaying(state())).toBe(false);
+    leavePerform();
+    await settle();
+    expect(ended).toHaveBeenCalledTimes(1);
+    expect(state().isLive).toBe(false);
+    expect(get(vjOutputLayers)).toBeNull();
+  });
+
+  it('a set that was playing and was stopped ends when Perform is left', async () => {
+    await goLive();
+    vjClipLauncher.stopAllForLeave();
+    await settle();
+    expect(vjSetPlaying(state())).toBe(false);
     leavePerform();
     await settle();
     expect(ended).toHaveBeenCalledTimes(1);
