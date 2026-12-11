@@ -16,16 +16,17 @@ import { focusedTrackId } from './trackLayout';
 import { dropLyricFile, isLyricFile } from '../../../show/lyrics/lyricsPlace';
 import { project } from '../../../stores/layers';
 import { MAPPING_LAYER_DRAG_TYPE } from '../../../vj/clipFromLayer';
+import { PATTERN_DRAG_TYPE, placePatternBlock, readPatternDrag } from '../../../patterns/patternPlace';
 
 /** The drag may carry something a track can take (types only: dragover). */
 export function mayCarryTrackMedia(dt: DataTransfer): boolean {
   const types = Array.from(dt.types ?? []);
-  return types.includes(MEDIA_SOURCE_DRAG_TYPE) || types.includes(MAPPING_LAYER_DRAG_TYPE) || types.includes('Files');
+  return types.includes(MEDIA_SOURCE_DRAG_TYPE) || types.includes(MAPPING_LAYER_DRAG_TYPE) || types.includes(PATTERN_DRAG_TYPE) || types.includes('Files');
 }
 
 /** The drop carries a tray card or files a track can take. */
 export function carriesTrackMedia(dt: DataTransfer): boolean {
-  if (dt.getData(MEDIA_SOURCE_DRAG_TYPE) || dt.getData(MAPPING_LAYER_DRAG_TYPE)) return true;
+  if (dt.getData(MEDIA_SOURCE_DRAG_TYPE) || dt.getData(MAPPING_LAYER_DRAG_TYPE) || dt.getData(PATTERN_DRAG_TYPE)) return true;
   return Array.from(dt.files ?? []).some((f) => isTrackMediaFile(f) || isLyricFile(f));
 }
 
@@ -67,6 +68,12 @@ export function placeClipMedia(trackId: string | null, media: ShowClipMedia, at:
  * on the same track. Resolves when every file is placed.
  */
 export async function dropTrackMedia(dt: DataTransfer, trackId: string | null, at: number, opts: { pointerAt?: number } = {}): Promise<void> {
+  const pattern = readPatternDrag(dt);
+  if (pattern) {
+    const clipId = placePatternBlock(pattern.layerId, pattern.patternId, at, trackId);
+    if (clipId) showTimeline.selectLayerClips([clipId]);
+    return;
+  }
   const layerId = dt.getData(MAPPING_LAYER_DRAG_TYPE);
   if (layerId) {
     dropMappingLayer(layerId, trackId, at);

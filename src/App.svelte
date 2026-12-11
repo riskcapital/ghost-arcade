@@ -638,6 +638,7 @@
   import { planRemoteBounce, readRemoteBounce } from './lib/sync/remoteLightBounce';
   import { setPencilSignal } from './lib/control/signalBusSources';
   import SignalBusUi from './lib/components/control/SignalBusUi.svelte';
+  import PatternEditorHost from './lib/components/patterns/PatternEditorHost.svelte';
   import { patchMatrix, togglePatchMatrix } from './lib/control/signalBusUi';
   import { installTimelineSound } from './lib/timeline/sound/soundEngine';
   import { installTakeoverRuntime } from './lib/show/takeover/takeoverRuntime';
@@ -10025,6 +10026,7 @@
 <!-- MIDI Edit Mode Overlay -->
 <MidiOverlay />
 <SignalBusUi />
+<PatternEditorHost />
 <KeyboardOverlay />
 
 <!-- Global loading overlay (blocks interaction during heavy operations) -->

@@ -109,12 +109,12 @@
   onmousedown={(e) => press(e, 'body')}
   ondblclick={() => ondoubleclick?.(clip)}
   oncontextmenu={(e) => { if (oncontext) { e.preventDefault(); e.stopPropagation(); oncontext(e, clip); } }}
-  title={`${name} · ${fmt(clip.duration)}`}
+  title={clip.media.pattern ? `${name} · ${fmt(clip.duration)} · line pattern: double-click to edit` : `${name} · ${fmt(clip.duration)}`}
 >
   {#if thumb}
     <div class="lc-thumb" style:background-image={`url("${thumb}")`}></div>
   {:else}
-    <span class="lc-kind" aria-hidden="true">{KIND_ICON[clip.media.kind] ?? '▣'}</span>
+    <span class="lc-kind" aria-hidden="true">{clip.media.pattern ? '⫶' : KIND_ICON[clip.media.kind] ?? '▣'}</span>
   {/if}
   {#if clip.where}
     <WhereBand info={{ target: { scope: 'block', id: clip.id }, where: clip.where, start: clip.startTime, duration: clip.duration }} {zoom} tint={[92, 225, 230]} />

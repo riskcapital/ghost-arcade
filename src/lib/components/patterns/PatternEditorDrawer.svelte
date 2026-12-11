@@ -18,13 +18,21 @@
   import PatternStages from './PatternStages.svelte';
   import PatternLanes from './PatternLanes.svelte';
   import PatternMoveInspector from './PatternMoveInspector.svelte';
+  import { showSlice } from '../show/timeline/timelineSlices';
+  import { refreshPlayingOwn } from '../../patterns/patternPlayback';
+  import { makeBlockUnique, usePresetAgain, writeBlockOwn } from '../../patterns/patternBlockEdits';
 
-  let { layerId, patternId }: { layerId: string; patternId: string } = $props();
+  let { layerId, patternId, clipId, atBeat, floating = false }: { layerId: string; patternId: string; clipId?: string; atBeat?: number; floating?: boolean } = $props();
+
+  // Opened from a Timeline block: its own copy, when it has one.
+  const showTracks = showSlice('layerTracks');
+  const blockClip = $derived(clipId ? $showTracks.flatMap((t) => t.clips).find((c) => c.id === clipId) ?? null : null);
+  const own = $derived(blockClip?.media.pattern?.own ?? null);
 
   const layer = $derived($layers.find((l) => l.id === layerId));
   const content = $derived(layer?.type === 'lines' ? layer.linesContent : undefined);
   const elements = $derived(content?.elements ?? []);
-  const pattern = $derived(normalizeLinePatterns(content?.patterns).find((p) => p.id === patternId) ?? null);
+  const pattern = $derived(own ?? normalizeLinePatterns(content?.patterns).find((p) => p.id === patternId) ?? null);
   const times = $derived(pattern ? patternTimes(pattern) : null);
   const play = $derived($patternPlayback[layerId]?.patternId === patternId ? $patternPlayback[layerId] : null);
   const playing = $derived(!!play && play.startBeat !== null);
@@ -33,16 +41,31 @@
   const selectedMove = $derived(pattern?.moves.find((m) => m.id === selectedMoveId) ?? null);
 
   const now = () => launchClockPosition(performance.now()).beat;
-  function change(p: LinePattern) { writePattern(layerId, p); }
+  function change(p: LinePattern) {
+    if (own && clipId) writeBlockOwn(clipId, p);
+    else writePattern(layerId, p);
+  }
+  function makeUnique() {
+    if (!clipId) return;
+    const copy = makeBlockUnique(clipId);
+    if (copy) parkPattern(layerId, patternId, playBeat ?? 0, copy);
+  }
+  function backToPreset() {
+    if (!clipId) return;
+    usePresetAgain(clipId);
+    parkPattern(layerId, patternId, playBeat ?? 0);
+  }
+  // The live preview follows edits to the block's own copy.
+  $effect(() => { if (own) refreshPlayingOwn(layerId, own); });
   function setEnd(end: PatternEnd) { if (pattern) change({ ...pattern, end }); }
 
   function togglePlay() {
     if (playing) { stopPattern(layerId); return; }
-    playPattern(layerId, patternId, now(), 0);
+    playPattern(layerId, patternId, now(), 0, own ?? undefined);
   }
   function park(beat: number) {
-    if (playing) playPattern(layerId, patternId, now(), beat);
-    else parkPattern(layerId, patternId, beat);
+    if (playing) playPattern(layerId, patternId, now(), beat, own ?? undefined);
+    else parkPattern(layerId, patternId, beat, own ?? undefined);
   }
   function close() {
     stopPattern(layerId);
@@ -65,13 +88,13 @@
   }
   onMount(() => {
     // Opening the editor parks the pattern at its start so the stage shows it.
-    if (!$patternPlayback[layerId] || $patternPlayback[layerId].patternId !== patternId) parkPattern(layerId, patternId, 0);
+    if (atBeat !== undefined || !$patternPlayback[layerId] || $patternPlayback[layerId].patternId !== patternId) parkPattern(layerId, patternId, atBeat ?? 0, own ?? undefined);
     raf = requestAnimationFrame(tick);
   });
   onDestroy(() => cancelAnimationFrame(raf));
 </script>
 
-<div class="pt-drawer" data-pattern-editor={patternId}>
+<div class="pt-drawer" class:pt-float={floating} data-pattern-editor={patternId}>
   <div class="pt-head">
     {#if pattern}
       <span class="pt-title">Pattern</span>
@@ -94,6 +117,15 @@
       </span>
       <button class="pt-btn" onclick={() => change(mirrorPattern(pattern, linesLeftToRight(elements)))} title="Swap left and right">Mirror</button>
       <button class="pt-btn" onclick={() => change(reversePattern(pattern))} title="Play it backwards: last stage first, on becomes off">Reverse</button>
+      {#if clipId}
+        {#if own}
+          <span class="pt-badge" title="Edits change only this Timeline block">This block only</span>
+          <button class="pt-btn" onclick={backToPreset} title="Drop this block's copy and play the preset again">Use preset</button>
+        {:else}
+          <span class="pt-badge" title="Edits change every block that plays this preset">Preset</span>
+          <button class="pt-btn" onclick={makeUnique} title="Give this block its own copy: edits change only this block">Make unique</button>
+        {/if}
+      {/if}
     {:else}
       <span class="pt-title">Pattern</span><span class="pt-gap"></span>
     {/if}

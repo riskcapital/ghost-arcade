@@ -12,6 +12,7 @@
   import { trackTransitionWindow } from '../../../show/tracks/showTrackEval';
   import { junctionPredecessors, predecessorList } from './laneJunctions';
   import ShowLayerClipBlock from './ShowLayerClipBlock.svelte';
+  import { openBlockPattern } from '../../patterns/openPatternEditor';
   import LineLanes from './LineLanes.svelte';
   import RowKeyStrip from './RowKeyStrip.svelte';
   import { lineLayout } from './lineUi';
@@ -107,6 +108,7 @@
         thumb={thumbnailFor(thumbs, clip.media)}
         {onpress}
         oncontext={(e, c) => ctl.contextClip(e, track, c)}
+        ondoubleclick={(c) => { if (c.media.pattern) openBlockPattern(c.id); }}
       />
     {/each}
     {#each junctions as j (j.clip.id)}

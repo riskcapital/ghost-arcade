@@ -433,6 +433,8 @@ function clipGain(clip: ShowLayerClip, t: number): number {
   return Math.max(0, Math.min(1, clip.opacity ?? 1)) * clipFadeGain(clip, inside);
 }
 
+const HANDOFF_WEIGHTS = { incoming: 1, outgoing: 1 };
+
 export function evaluateShowTracks(
   tracks: readonly ShowLayerTrack[],
   t: number,
@@ -465,7 +467,8 @@ export function evaluateShowTracks(
     }
     const xf = silenced ? null : crossfadeAt(track.clips, t);
     if (xf) {
-      const weights = compositionTransitionWeights('dissolve', xf.progress);
+      // A pattern hand-off keeps both at full: the lines draw off and on instead.
+      const weights = xf.incoming.media.pattern?.handoff ? HANDOFF_WEIGHTS : compositionTransitionWeights('dissolve', xf.progress);
       return {
         trackId: track.id,
         layerId: track.layerId,

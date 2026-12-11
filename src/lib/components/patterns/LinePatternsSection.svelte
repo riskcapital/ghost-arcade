@@ -2,14 +2,16 @@
   /** The Lines panel's pattern list: new, duplicate, rename, delete, play live, edit. */
   import './patternEditor.css';
   import { launchClockPosition } from '../../stores/launchClock';
-  import { bottomDrawer, openBottomDrawer } from '../../workspaces/bottomDrawer';
+  import { bottomDrawer } from '../../workspaces/bottomDrawer';
+  import { showToast } from '../../stores/errorToast';
+  import { PATTERN_DRAG_TYPE, placePatternBlock } from '../../patterns/patternPlace';
+  import { openPatternEditor } from './openPatternEditor';
   import { createLinePattern, duplicateLinePattern, normalizeLinePatterns } from '../../patterns/patternModel';
   import { patternPlayback, playPattern, stopPattern } from '../../patterns/patternPlayback';
   import { patternTimes } from '../../patterns/patternPlayback';
   import { writePatterns } from '../../patterns/patternLayer';
   import { formatBeats, PATTERN_DRAWER_ID } from '../../patterns/patternLabels';
   import type { LinesContent } from '../../lines/types';
-  import PatternEditorDrawer from './PatternEditorDrawer.svelte';
 
   let { layerId, content }: { layerId: string; content: LinesContent } = $props();
 
@@ -18,7 +20,15 @@
   const editing = $derived($bottomDrawer?.id === PATTERN_DRAWER_ID && $bottomDrawer.props?.layerId === layerId ? String($bottomDrawer.props?.patternId) : null);
 
   function edit(patternId: string) {
-    openBottomDrawer({ id: PATTERN_DRAWER_ID, component: PatternEditorDrawer, props: { layerId, patternId }, height: 330, workspaces: ['map'] });
+    openPatternEditor({ layerId, patternId });
+  }
+  function toTimeline(patternId: string) {
+    if (placePatternBlock(layerId, patternId)) showToast('On the Timeline at the playhead.', 'info');
+  }
+  function dragStart(e: DragEvent, patternId: string) {
+    if (!e.dataTransfer) return;
+    e.dataTransfer.setData(PATTERN_DRAG_TYPE, JSON.stringify({ layerId, patternId }));
+    e.dataTransfer.effectAllowed = 'copy';
   }
   function add() {
     const p = createLinePattern(`Pattern ${patterns.length + 1}`);
@@ -42,12 +52,14 @@
 <div class="lp-label">Patterns</div>
 <div class="lp-list">
   {#each patterns as p (p.id)}
-    <div class="lp-item" class:editing={editing === p.id}>
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="lp-item" class:editing={editing === p.id} draggable="true" ondragstart={(e) => dragStart(e, p.id)} title="Drag onto the Timeline">
       <button class="lp-play" class:live={play?.patternId === p.id && play.startBeat !== null} title="Play live / stop" onclick={() => toggle(p.id)}>
         {play?.patternId === p.id && play.startBeat !== null ? '■' : '▶'}
       </button>
       <button class="lp-name" title="Edit" onclick={() => edit(p.id)}>{p.name}</button>
       <span class="lp-len">{formatBeats(patternTimes(p).length)}</span>
+      <button class="lp-icon" title="Put on the Timeline at the playhead" onclick={() => toTimeline(p.id)}>⇥</button>
       <button class="lp-icon" title="Duplicate" onclick={() => duplicate(p.id)}>⧉</button>
       <button class="lp-icon" title="Delete" onclick={() => remove(p.id)}>×</button>
     </div>
@@ -72,6 +84,7 @@
     border: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.12)); border-radius: var(--ga-r-hard, 4px);
     background: var(--ga-sub, #171a22);
   }
+  .lp-item { cursor: grab; }
   .lp-item.editing { border-color: var(--ga-selection-line, #5278ff); background: var(--ga-selection-bg, #1c2850); }
   .lp-play, .lp-icon { border: 0; background: none; color: var(--ga-ink-1, #9aa0ac); font-size: 11px; width: 20px; padding: 0; }
   .lp-play.live { color: var(--ga-rec, #ff5a4f); }

@@ -29,6 +29,7 @@
   import { rowColor } from './trackLayout';
   import { sideColumn } from './sideColumn';
   import WhereEditor from './WhereEditor.svelte';
+  import PatternBlockSection from '../../patterns/PatternBlockSection.svelte';
   import LinePicker from './LinePicker.svelte';
   import LinePointInfo from './LinePointInfo.svelte';
   import ShowClipContextMenu from './ShowClipContextMenu.svelte';
@@ -250,6 +251,8 @@
           <button class="ci-btn" disabled={locked || !(clip.media.text ?? '').trim()} onclick={respread} title="Time the words evenly across the block">Spread words</button>
         </div>
       </section>
+    {:else if clip.media.pattern && track}
+      <PatternBlockSection {clip} layerId={track.layerId} {locked} hasPrev={!!prev} onxfade={(on) => setXfade(on)} />
     {:else}
     <div class="ci-two">
       <button class="ci-btn" disabled={locked} onclick={() => fileInput?.click()} title="Replace the media with a file from this computer (or drop a Media Library card on the picture)"><TimelineIcon name="media" size={14} />Replace…</button>

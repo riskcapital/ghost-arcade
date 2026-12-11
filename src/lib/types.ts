@@ -5644,6 +5644,9 @@ export interface ShowClipMedia {
   text?: string;
   /** 'text': when each word is sung, for the karaoke / word highlight. */
   words?: LyricWord[];
+  /** 'layer' on a Lines layer's row: the block plays one of its line patterns
+   *  (patterns/patternBlock.ts). */
+  pattern?: import('./patterns/patternBlock').PatternBlock;
 }
 
 /** What a video clip does when its media runs out before the clip ends. */

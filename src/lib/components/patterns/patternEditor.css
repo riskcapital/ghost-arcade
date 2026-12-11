@@ -60,3 +60,9 @@
 .pt-num { width: 54px; }
 .pt-hint { color: var(--ga-ink-2, #5e6571); font-size: var(--ga-text-meta, 11px); }
 .pt-empty { color: var(--ga-ink-2, #5e6571); font-size: var(--ga-text-meta, 11px); padding: 18px 4px; text-align: center; }
+
+.pt-badge {
+  font-size: var(--ga-text-meta, 11px); color: var(--ga-selection-ink, #cfd9ff);
+  border: 1px solid var(--ga-selection-line, #5278ff); background: var(--ga-selection-bg, #1c2850);
+  border-radius: var(--ga-r-hard, 4px); padding: 1px 6px; white-space: nowrap;
+}

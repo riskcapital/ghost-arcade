@@ -15,18 +15,25 @@ export interface PatternPlay {
   startBeat: number | null;
   /** Where the playhead sits while parked (beats into the pattern). */
   parkedBeat: number;
+  /** A Timeline block's own copy, played instead of the layer's preset. */
+  own?: LinePattern;
 }
 
 export const patternPlayback = writable<Record<string, PatternPlay>>({});
 let plays: Record<string, PatternPlay> = {};
 patternPlayback.subscribe((v) => { plays = v; });
 
-export function playPattern(layerId: string, patternId: string, nowBeat: number, fromBeat = 0): void {
-  patternPlayback.update((p) => ({ ...p, [layerId]: { patternId, startBeat: nowBeat - fromBeat, parkedBeat: fromBeat } }));
+export function playPattern(layerId: string, patternId: string, nowBeat: number, fromBeat = 0, own?: LinePattern): void {
+  patternPlayback.update((p) => ({ ...p, [layerId]: { patternId, startBeat: nowBeat - fromBeat, parkedBeat: fromBeat, ...(own ? { own } : {}) } }));
 }
 
-export function parkPattern(layerId: string, patternId: string, beat: number): void {
-  patternPlayback.update((p) => ({ ...p, [layerId]: { patternId, startBeat: null, parkedBeat: Math.max(0, beat) } }));
+export function parkPattern(layerId: string, patternId: string, beat: number, own?: LinePattern): void {
+  patternPlayback.update((p) => ({ ...p, [layerId]: { patternId, startBeat: null, parkedBeat: Math.max(0, beat), ...(own ? { own } : {}) } }));
+}
+
+/** The playing copy changed (an edit to a block's own pattern). */
+export function refreshPlayingOwn(layerId: string, own: LinePattern): void {
+  patternPlayback.update((p) => (p[layerId]?.own && p[layerId].own !== own ? { ...p, [layerId]: { ...p[layerId], own } } : p));
 }
 
 export function stopPattern(layerId: string): void {
@@ -59,7 +66,7 @@ export function livePatternStates(
 ): Map<string, PatternLineState> | null {
   const play = plays[layerId];
   if (!play) return null;
-  const pattern = content?.patterns?.find((p) => p.id === play.patternId);
+  const pattern = play.own ?? content?.patterns?.find((p) => p.id === play.patternId);
   if (!pattern) return null;
   return patternLineStates(pattern, elements, patternPlayBeat(play, nowBeat), patternTimes(pattern));
 }

@@ -108,6 +108,8 @@ import {
   type PlanetNativeGraphState,
 } from '$lib/renderer/shaders/webgpuPlanet';
 import { livePatternStates } from '../patterns/patternPlayback';
+import { timelinePatternStates } from '../patterns/patternTimeline';
+import { showCopyPieceId } from '../show/tracks/showTrackScene';
 import { buildLinesNativeComputeGraph, linesShaderMaskLayerId, buildLinesNativePrecompileCommands } from '$lib/renderer/linesNative';
 import { linesAnimationTime } from '$lib/lines/linesClock';
 import {
@@ -2828,7 +2830,9 @@ export class NativeRendererSync {
               audioTreble: audio.treble,
               audioBeat: audio.beat,
               beat: linesBeat,
-              patternStates: livePatternStates(layer.id, linesContent, linesContent.elements ?? [], linesBeat),
+              // A pattern played or parked live wins, on the Timeline's copies of the layer too.
+              patternStates: livePatternStates(showCopyPieceId(layer.id) ?? layer.id, linesContent, linesContent.elements ?? [], linesBeat)
+                ?? timelinePatternStates(layer, linesContent.elements ?? []),
             });
             routeState.linesUploads = linesGraph.uploads;
             return linesGraph;

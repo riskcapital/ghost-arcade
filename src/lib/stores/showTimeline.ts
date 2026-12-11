@@ -139,6 +139,7 @@ import {
   type ShowTrackFrame,
 } from '../show/tracks/showTrackEval';
 import { nearestGridTime, normalizeTempoMap, tempoFollowingSong } from '../show/tempoMap';
+import { normalizePatternBlock } from '../patterns/patternBlock';
 import {
   addLane,
   evaluateLanes,
@@ -1847,6 +1848,9 @@ export function normalizeClipMedia(raw: unknown): ShowClipMedia | null {
     delete media.text;
     delete media.words;
   }
+  const pattern = media.kind === 'layer' ? normalizePatternBlock(m.pattern) : null;
+  if (pattern) media.pattern = pattern;
+  else delete media.pattern;
   return media;
 }
 
