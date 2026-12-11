@@ -4969,13 +4969,18 @@ function nativePreviewAddonRect(rect, rectArgs) {
   }
   let ratio = Number(rectArgs?.pixelRatio);
   if (!Number.isFinite(ratio) || ratio <= 0) {
+    // The renderer's devicePixelRatio is display scale x page zoom, and the
+    // editor always runs zoomed (INTERFACE_BASE_ZOOM), so the display scale
+    // alone would place the preview at the wrong size.
     try {
       ratio = mainWindow && !mainWindow.isDestroyed()
         ? screen.getDisplayMatching(mainWindow.getBounds()).scaleFactor
+          * (mainWindow.webContents.getZoomFactor() || 1)
         : 1;
     } catch {
       ratio = 1;
     }
+    if (!Number.isFinite(ratio) || ratio <= 0) ratio = 1;
   }
   return nativePreviewRectToDevicePixels(rect, ratio);
 }
