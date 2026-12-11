@@ -22,6 +22,7 @@
   import LineStyleLookControls from './LineStyleLookControls.svelte';
   import { LINE_STROKE_TYPES, strokeOfType } from '../lines/strokeFactory';
   import LinePatternsSection from './patterns/LinePatternsSection.svelte';
+  import TimelineIcon from './show/timeline/TimelineIcon.svelte';
   import { createDefaultDrawAnimation, LINES_REVEAL_DEFAULTS, LINES_SHADER_DEFAULTS, type LinesShaderMapping, type LinesShaderAcross, type LinesShaderCombine } from '../lines/types';
   import { restartLinesAnimation } from '../lines/linesClock';
   import { nextLineZIndex } from '../lines/geometry';
@@ -1015,7 +1016,7 @@
             <div class="fx-chip">
               <div class="fx-head">
                 <span title={def?.title}>{def?.label ?? fx.type}</span>
-                <button class="icon-btn del" title="Remove effect" onclick={() => removeLineEffect(fx.type)}>&#10005;</button>
+                <button class="icon-btn del" title="Remove effect" onclick={() => removeLineEffect(fx.type)}><TimelineIcon name="close" size={13} /></button>
               </div>
               <div class="control-row">
                 <span class="control-label">Amount</span>
@@ -1391,7 +1392,7 @@
                       aria-label={`${rowLabel(row)} step ${k + 1}: ${STEP_ACTION_LABELS[cell]}`}></button>
                   {/each}
                 </div>
-                <button class="icon-btn del" title="Remove row" onclick={() => removeRow(r)}>&#10005;</button>
+                <button class="icon-btn del" title="Remove row" onclick={() => removeRow(r)}><TimelineIcon name="close" size={13} /></button>
               </div>
             {/each}
           </div>
@@ -1441,16 +1442,16 @@
                   onchange={(e) => setElementGroup(el.id, (e.target as HTMLInputElement).value)} />
                 <button class="icon-btn" class:off={!el.visible} title="Visibility"
                   onclick={(e) => { e.stopPropagation(); toggleElementVisibility(el.id); }}>
-                  {#if el.visible}&#128065;{:else}&#128064;{/if}
+                  <TimelineIcon name={el.visible ? 'eye' : 'eye-off'} size={14} />
                 </button>
                 <button class="icon-btn" class:on={el.locked} title="Lock"
                   onclick={(e) => { e.stopPropagation(); toggleElementLock(el.id); }}>
-                  {#if el.locked}&#128274;{:else}&#128275;{/if}
+                  <TimelineIcon name={el.locked ? 'lock' : 'unlock'} size={14} />
                 </button>
                 <button class="icon-btn" title="Duplicate"
-                  onclick={(e) => { e.stopPropagation(); duplicateElement(el.id); }}>&#10697;</button>
+                  onclick={(e) => { e.stopPropagation(); duplicateElement(el.id); }}><TimelineIcon name="dup" size={14} /></button>
                 <button class="icon-btn del" title="Delete"
-                  onclick={(e) => { e.stopPropagation(); removeElement(el.id); }}>&#10005;</button>
+                  onclick={(e) => { e.stopPropagation(); removeElement(el.id); }}><TimelineIcon name="close" size={13} /></button>
               </div>
             {/each}
           </div>
@@ -1720,9 +1721,10 @@
   .el-meta { display: block; font-size: var(--ga-text-meta); color: var(--ga-ink-2); }
 
   .icon-btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 24px; height: 24px; padding: 0;
     background: none; border: 1px solid transparent; color: var(--ga-ink-2);
-    font-size: 13px; cursor: pointer; padding: 2px 4px; border-radius: var(--ga-r-hard);
-    line-height: 1; flex-shrink: 0;
+    cursor: pointer; border-radius: var(--ga-r-hard); flex-shrink: 0;
   }
   .icon-btn:hover { color: var(--ga-ink-0); background: rgba(255,255,255,0.05); }
   .icon-btn.off { opacity: 0.4; }

@@ -6,6 +6,7 @@
   import { showToast } from '../../stores/errorToast';
   import { PATTERN_DRAG_TYPE, placePatternBlock } from '../../patterns/patternPlace';
   import { openPatternEditor } from './openPatternEditor';
+  import TimelineIcon from '../show/timeline/TimelineIcon.svelte';
   import { createLinePattern, duplicateLinePattern, normalizeLinePatterns } from '../../patterns/patternModel';
   import { patternPlayback, playPattern, stopPattern } from '../../patterns/patternPlayback';
   import { patternTimes } from '../../patterns/patternPlayback';
@@ -60,13 +61,13 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="lp-item" class:editing={editing === p.id} draggable="true" ondragstart={(e) => dragStart(e, p.id)} title="Drag onto the Timeline">
       <button class="lp-play" class:live={play?.patternId === p.id && play.startBeat !== null} title="Play live / stop" onclick={() => toggle(p.id)}>
-        {play?.patternId === p.id && play.startBeat !== null ? '■' : '▶'}
+        <TimelineIcon name={play?.patternId === p.id && play.startBeat !== null ? 'stop' : 'play'} size={11} />
       </button>
       <button class="lp-name" title="Edit" onclick={() => edit(p.id)}>{p.name}</button>
       <span class="lp-len">{formatBeats(patternTimes(p).length)}</span>
-      <button class="lp-icon" title="Put on the Timeline at the playhead" onclick={() => toTimeline(p.id)}>⇥</button>
-      <button class="lp-icon" title="Duplicate" onclick={() => duplicate(p.id)}>⧉</button>
-      <button class="lp-icon" title="Delete" onclick={() => remove(p.id)}>×</button>
+      <button class="lp-icon" title="Put on the Timeline at the playhead" aria-label="Put on the Timeline" onclick={() => toTimeline(p.id)}><TimelineIcon name="out" size={13} /></button>
+      <button class="lp-icon" title="Duplicate" aria-label="Duplicate" onclick={() => duplicate(p.id)}><TimelineIcon name="dup" size={13} /></button>
+      <button class="lp-icon lp-del" title="Delete" aria-label="Delete" onclick={() => remove(p.id)}><TimelineIcon name="close" size={12} /></button>
     </div>
   {:else}
     <div class="pt-hint" style="padding:4px 0">{rows === 'strokes' ? 'Choreograph these strokes: which draw when, which way, and how they look. Saved patterns go on the Timeline.' : 'Choreograph these lines: which go when, which way, and how they look. Saved patterns go on the Timeline.'}</div>
@@ -91,7 +92,13 @@
   }
   .lp-item { cursor: grab; }
   .lp-item.editing { border-color: var(--ga-selection-line, #5278ff); background: var(--ga-selection-bg, #1c2850); }
-  .lp-play, .lp-icon { border: 0; background: none; color: var(--ga-ink-1, #9aa0ac); font-size: 11px; width: 20px; padding: 0; }
+  .lp-play, .lp-icon {
+    display: inline-flex; align-items: center; justify-content: center; flex: none;
+    width: 22px; height: 22px; padding: 0; border: 1px solid transparent; border-radius: var(--ga-r-hard, 4px);
+    background: none; color: var(--ga-ink-2, #5e6571); cursor: pointer;
+  }
+  .lp-icon:hover, .lp-play:hover { background: rgba(255, 255, 255, 0.05); }
+  .lp-del:hover { color: var(--ga-rec, #ff5a4f); background: color-mix(in srgb, var(--ga-rec, #ff5a4f) 10%, transparent); border-color: color-mix(in srgb, var(--ga-rec, #ff5a4f) 30%, transparent); }
   .lp-play.live { color: var(--ga-rec, #ff5a4f); }
   .lp-icon:hover, .lp-play:hover { color: var(--ga-ink-0, #eef0f4); }
   .lp-name { flex: 1; min-width: 0; text-align: left; border: 0; background: none; color: var(--ga-ink-0, #eef0f4); font: inherit; font-size: var(--ga-text-control, 12px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0; }
