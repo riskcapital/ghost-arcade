@@ -5,6 +5,7 @@
 // (clock, audio, beat step). Every stroke look and draw animation is
 // evaluated per-pixel on the GPU against the core clock, so line animations
 // stay silky even when the UI thread is busy.
+import type { PatternLineState } from '../patterns/patternEval';
 import { LINES_ORDER_LIST, beatsPerDivision, lineOrderRanks, lineStepStates, normalizeLinesSequence, sequenceBeat } from '../lines/sequence';
 import { LINES_BORDER_MODE_LIST } from '../lines/types';
 import { LINES_LOOK_WGSL, packLineLook, packStyleControls } from './linesNativeLook';
@@ -334,6 +335,8 @@ export interface LinesNativeGraphOptions {
   beat?: number;
   /** What the core already holds for this layer (the last build's `uploads`). */
   uploaded?: LinesNativeUploads | null;
+  /** A playing pattern's line states (patterns/patternPlayback.ts); they win over Steps. */
+  patternStates?: ReadonlyMap<string, PatternLineState> | null;
 }
 
 export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
@@ -382,9 +385,13 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
   let edgeCursor = 0;
   // Each packed line's horizontal centre (pixels), for Light Up's wave order.
   const centres: number[] = [];
+  const patternStates = options.patternStates ?? null;
   for (let index = 0; index < visible.length; index++) {
-    const element = visible[index];
-    const step = stepStates?.get(element.id);
+    // A playing pattern: how much of the line is lit (from..to), and its own look.
+    const pat = patternStates?.get(visible[index].id);
+    if (pat && (pat.opacity <= 0.002 || pat.to - pat.from <= 0.0005)) continue;
+    const element = pat?.look ? { ...visible[index], stroke: pat.look } : visible[index];
+    const step = pat ? { progress: pat.to, opacity: pat.opacity } : stepStates?.get(element.id);
     if (step && (step.progress <= 0.0005 || step.opacity <= 0.002)) continue;
     const rank = ranks.get(element.id) ?? packedCount;
     const closed = element.shape.type === 'pointClick' && !!element.shape.closed;
@@ -503,9 +510,10 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
     elements[e + 19] = EASE_CODES[String(anim?.easing ?? 'linear')] ?? 0;
     live[lv + 1] = step ? step.progress : Math.max(0, Math.min(1, finite(anim?.drawProgress, 1)));
     elements[e + 21] = Math.max(0, Math.min(1, finite(anim?.trailLength, 0)));
-    elements[e + 22] = anim?.reverse ? 1 : 0;
+    elements[e + 22] = (pat ? pat.reverse : anim?.reverse) ? 1 : 0;
     live[lv + 2] = Math.max(0, Math.min(1, finite(element.opacity, 1))) * (step ? step.opacity : 1);
-    live[lv + 3] = 0;
+    // Where the lit stretch starts (patterns: wipe and trace).
+    live[lv + 3] = pat ? pat.from : 0;
     elements[e + 24] = BLEND_CODES[String(element.blendMode ?? 'add')] ?? 1;
     elements[e + 25] = closed ? 1 : 0;
     elements[e + 26] = Math.max(1, totalLen);
@@ -521,7 +529,7 @@ export function buildLinesNativeComputeGraph(options: LinesNativeGraphOptions) {
     // e9: Light Up position (set below, once every centre is known), seed,
     // and the draw animation's head feather and taper.
     elements[e + 37] = lineSeed(String(element.id ?? index));
-    elements[e + 38] = Math.max(0, Math.min(1, finite(anim?.headFeather, 0)));
+    elements[e + 38] = Math.max(0, Math.min(1, finite(pat ? pat.feather : anim?.headFeather, 0)));
     elements[e + 39] = Math.max(0, Math.min(1, finite(anim?.headTaper, 0)));
     // e10: where this line starts on the joined shader path.
     elements[e + 40] = pathCursor;
@@ -1390,7 +1398,13 @@ fn fs_lines(in: VsOut) -> @location(0) vec4<f32> {
         }
       }
     } else {
-      if (s_norm > lv.y) { vis = 0.0; }
+      // Set from outside (Steps, a pattern): lit from lv.w to lv.y.
+      if (s_norm > lv.y || s_norm < lv.w) {
+        vis = 0.0;
+      } else {
+        if (lv.y < 0.999) { vis = ln_head_alpha(lv.y - s_norm, e9.z); }
+        if (lv.w > 0.001) { vis = vis * ln_head_alpha(s_norm - lv.w, e9.z); }
+      }
     }
     // Border: edges lit in a pattern on the beat.
     let border_mode = i32(floor(lines.reveal1.y + 0.5));

@@ -405,6 +405,8 @@ export interface LinesContent {
   /** From point's point (canvas 0-1, y down). */
   sequenceOrigin?: Point2D;
   sequence?: import('./sequence').LinesSequence;
+  /** Saved choreographies of these lines (patterns/patternModel.ts). */
+  patterns?: import('../patterns/patternModel').LinePattern[];
   // Light Up: lines fade in and out by position (a wave across them) or at
   // random times. Combines with the draw animation.
   revealMode?: LinesRevealMode;

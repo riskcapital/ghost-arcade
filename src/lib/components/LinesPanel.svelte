@@ -20,6 +20,8 @@
   } from '../lines/types';
   import { LINE_STYLE2, LINE_EFFECTS, type LineEffect, type LineEffectType, type LineLook } from '../lines/types';
   import LineStyleLookControls from './LineStyleLookControls.svelte';
+  import { LINE_STROKE_TYPES, strokeOfType } from '../lines/strokeFactory';
+  import LinePatternsSection from './patterns/LinePatternsSection.svelte';
   import { createDefaultDrawAnimation, LINES_REVEAL_DEFAULTS, LINES_SHADER_DEFAULTS, type LinesShaderMapping, type LinesShaderAcross, type LinesShaderCombine } from '../lines/types';
   import { restartLinesAnimation } from '../lines/linesClock';
   import { nextLineZIndex } from '../lines/geometry';
@@ -50,24 +52,8 @@
     };
   });
 
-  // Stroke type options
-  const strokeTypes: { type: LineStrokeType; label: string }[] = [
-    { type: 'solid', label: 'Solid' },
-    { type: 'dashed', label: 'Dashed' },
-    { type: 'dotted', label: 'Dotted' },
-    { type: 'glow', label: 'Glow' },
-    { type: 'neon', label: 'Neon' },
-    { type: 'electric', label: 'Electric' },
-    { type: 'fire', label: 'Fire' },
-    { type: 'snake', label: 'Snake' },
-    { type: 'multiTail', label: 'Multi-tail' },
-    { type: 'pulse', label: 'Pulse' },
-    { type: 'scanner', label: 'Scanner' },
-    { type: 'rainbow', label: 'Rainbow' },
-    { type: 'laser', label: 'Laser' },
-    { type: 'pipe', label: 'Pipe' },
-    ...Object.entries(LINE_STYLE2).map(([type, d]) => ({ type: type as LineStrokeType, label: d.label })),
-  ];
+  // Stroke type options (lines/strokeFactory.ts)
+  const strokeTypes = LINE_STROKE_TYPES;
 
   // === Reactive derivations ===
   $: layer = $selectedLayer;
@@ -328,55 +314,7 @@
       'color' in selectedEl.stroke ? selectedEl.stroke.color : [0, 1, 0.5, 1];
     const currentWidth = selectedEl.stroke.width;
 
-    let stroke: LineStroke;
-    switch (type) {
-      case 'solid':
-        stroke = { type: 'solid', color: currentColor, width: currentWidth, cap: 'round', join: 'round' };
-        break;
-      case 'dashed':
-        stroke = { type: 'dashed', color: currentColor, width: currentWidth, dashLength: 0.3, gapLength: 0.2, animated: true, animationSpeed: 1 };
-        break;
-      case 'dotted':
-        stroke = { type: 'dotted', color: currentColor, width: currentWidth, dotSize: 0.1, spacing: 0.15, animated: false, animationSpeed: 1 };
-        break;
-      case 'glow':
-        stroke = { type: 'glow', color: currentColor, width: currentWidth, glowSize: 15, glowIntensity: 1, pulseSpeed: 0 };
-        break;
-      case 'neon':
-        stroke = { type: 'neon', color: currentColor, width: currentWidth, glowSize: 20, flickerSpeed: 0.5, flickerIntensity: 0.3 };
-        break;
-      case 'electric':
-        stroke = { type: 'electric', color: currentColor, width: currentWidth, arcIntensity: 1, speed: 1, branches: 3 };
-        break;
-      case 'fire':
-        stroke = { type: 'fire', color: [1, 0.4, 0, 1], width: currentWidth, intensity: 1, speed: 1 };
-        break;
-      case 'snake':
-        stroke = { type: 'snake', color: currentColor, width: currentWidth, length: 0.5, speed: 1, tailFade: true, headGlow: true, bidirectional: false, snakeCount: 1 };
-        break;
-      case 'multiTail':
-        stroke = { type: 'multiTail', color: currentColor, width: currentWidth, tailCount: 3, tailLength: 0.3, spacing: 0.2, speed: 1, tailFade: true, headGlow: true, colorShift: false, colorShiftAmount: 0.1 };
-        break;
-      case 'pulse':
-        stroke = { type: 'pulse', color: currentColor, width: currentWidth, pulseCount: 5, speed: 1, fadeLength: 0.2, direction: 'forward' };
-        break;
-      case 'scanner':
-        stroke = { type: 'scanner', color: currentColor, width: currentWidth, beamWidth: 0.1, speed: 1, trail: 0.3 };
-        break;
-      case 'rainbow':
-        stroke = { type: 'rainbow', width: currentWidth, saturation: 1, brightness: 1, speed: 0.5, segments: 6 };
-        break;
-      case 'laser':
-        stroke = { type: 'laser', color: currentColor, width: currentWidth, intensity: 1.5, scatter: 0.3, flicker: 0.1 };
-        break;
-      case 'pipe':
-        stroke = { type: 'pipe', color: currentColor, width: currentWidth, depth: 0.5, edgeLight: 1, edgeLightColor: [1, 1, 1, 0.5], specular: 0.5, roughness: 0.3 };
-        break;
-      default:
-        stroke = LINE_STYLE2[type]
-          ? ({ type, color: currentColor, width: currentWidth, ...LINE_STYLE2[type].defaults } as LineStroke)
-          : { type: 'solid', color: currentColor, width: currentWidth, cap: 'round', join: 'round' };
-    }
+    const stroke = strokeOfType(type, currentColor, currentWidth);
     updateSelectedStroke(stroke);
   }
 
@@ -1128,6 +1066,9 @@
 
       <!-- ============ TAB 3: ANIMATION ============ -->
       {:else if activeTab === 'animation'}
+        {#if !onUpdate && layerId && lc}
+          <LinePatternsSection {layerId} content={lc} />
+        {/if}
         <!-- Animation status -->
         {@const animatedCount = elements.filter(e => e.drawAnimation.enabled).length}
         <div class="anim-status">{animatedCount} / {elements.length} lines animated</div>

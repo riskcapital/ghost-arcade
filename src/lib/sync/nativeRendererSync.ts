@@ -107,6 +107,7 @@ import {
   buildPlanetNativePrecompileCommands,
   type PlanetNativeGraphState,
 } from '$lib/renderer/shaders/webgpuPlanet';
+import { livePatternStates } from '../patterns/patternPlayback';
 import { buildLinesNativeComputeGraph, linesShaderMaskLayerId, buildLinesNativePrecompileCommands } from '$lib/renderer/linesNative';
 import { linesAnimationTime } from '$lib/lines/linesClock';
 import {
@@ -2810,10 +2811,12 @@ export class NativeRendererSync {
         const graph = await (async () => {
           if (route.kind === 'lines') {
             const audio = getVisualAudioSnapshot();
+            const linesBeat = launchClockPosition(performance.now() + this.beatClockLatencyMs).beat;
+            const linesContent = layer.linesContent ?? { elements: [] } as any;
             const linesGraph = buildLinesNativeComputeGraph({
               uploaded: routeState.linesUploads,
               sourceId: graphSource.id,
-              content: layer.linesContent ?? { elements: [] } as any,
+              content: linesContent,
               maskLayerId: linesShaderMaskLayerId(layer, layers),
               width,
               height,
@@ -2824,7 +2827,8 @@ export class NativeRendererSync {
               audioBass: audio.bass,
               audioTreble: audio.treble,
               audioBeat: audio.beat,
-              beat: launchClockPosition(performance.now() + this.beatClockLatencyMs).beat,
+              beat: linesBeat,
+              patternStates: livePatternStates(layer.id, linesContent, linesContent.elements ?? [], linesBeat),
             });
             routeState.linesUploads = linesGraph.uploads;
             return linesGraph;
