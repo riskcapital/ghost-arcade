@@ -16,6 +16,7 @@
  * Camera space is x right, y down, z forward, in metres.
  */
 import type { Decoded, UV } from './structuredLight';
+import { fitProjectorTrusted } from './projectorTrusted';
 
 /** Normalised lens: fx = focal length / photo width, cx = principal point x / photo width (y likewise with the height). */
 export type Intrinsics = { fx: number; fy: number; cx: number; cy: number };
@@ -948,7 +949,8 @@ export function mapCurvedSurfaces(
   options: { maxSide?: number; bezier?: boolean } = {},
 ): CurvedScan {
   const grid = sampleScan(projector.decoded, depth, projector.cell);
-  const model = fitProjector(grid, projector.cell);
+  // The projector on trusted depth (planes + exact stripe edges) when the room has two flat surfaces at an angle.
+  const model = fitProjectorTrusted(grid, projector.decoded, depth) ?? fitProjector(grid, projector.cell);
   const all = segmentSurfaces(grid);
   const { width: w, height: h } = grid;
   const curvedOf = new Int32Array(w * h).fill(-1);
