@@ -20,6 +20,7 @@
   import PatternMoveInspector from './PatternMoveInspector.svelte';
   import { showSlice } from '../show/timeline/timelineSlices';
   import { patternHostOf } from '../../patterns/patternHost';
+  import { claimSpace } from '../../input/spaceTransport';
   import { refreshPlayingOwn } from '../../patterns/patternPlayback';
   import { makeBlockUnique, usePresetAgain, writeBlockOwn } from '../../patterns/patternBlockEdits';
 
@@ -87,12 +88,15 @@
     }
     raf = requestAnimationFrame(tick);
   }
+  // Space plays and stops the pattern while the editor is open.
+  let releaseSpace: (() => void) | null = null;
   onMount(() => {
+    releaseSpace = claimSpace({ id: 'pattern-editor', toggle: () => togglePlay() });
     // Opening the editor parks the pattern at its start so the stage shows it.
     if (atBeat !== undefined || !$patternPlayback[layerId] || $patternPlayback[layerId].patternId !== patternId) parkPattern(layerId, patternId, atBeat ?? 0, own ?? undefined);
     raf = requestAnimationFrame(tick);
   });
-  onDestroy(() => cancelAnimationFrame(raf));
+  onDestroy(() => { cancelAnimationFrame(raf); releaseSpace?.(); });
 </script>
 
 <div class="pt-drawer" class:pt-float={floating} data-pattern-editor={patternId}>

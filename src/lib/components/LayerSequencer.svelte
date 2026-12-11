@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { layerSequencer } from '../stores/layerSequencer';
+  import { claimSpace } from '../input/spaceTransport';
   import { layers } from '../stores/layers';
   import { audioStore } from '../stores/audio';
   import type { SequencerPresetMode, SequencerSubdivision } from '../types';
@@ -12,6 +14,15 @@
   $: currentStep = state.currentStep;
   $: isPlaying = state.isPlaying;
   $: isOpen = state.isOpen;
+  // Space plays and pauses the sequencer while its tray is open.
+  let releaseSpace: (() => void) | null = null;
+  $: if (isOpen && !releaseSpace) {
+    releaseSpace = claimSpace({ id: 'sequencer', toggle: () => ($layerSequencer.isPlaying ? layerSequencer.pause() : layerSequencer.play()) });
+  } else if (!isOpen && releaseSpace) {
+    releaseSpace();
+    releaseSpace = null;
+  }
+  onDestroy(() => releaseSpace?.());
   $: stepCount = pattern.stepCount;
   $: stepIndices = Array.from({ length: stepCount }, (_, i) => i);
 

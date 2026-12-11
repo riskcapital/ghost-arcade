@@ -638,6 +638,7 @@
   import { planRemoteBounce, readRemoteBounce } from './lib/sync/remoteLightBounce';
   import { setPencilSignal } from './lib/control/signalBusSources';
   import SignalBusUi from './lib/components/control/SignalBusUi.svelte';
+  import { spaceTransport } from './lib/input/spaceTransport';
   import PatternEditorHost from './lib/components/patterns/PatternEditorHost.svelte';
   import { patchMatrix, togglePatchMatrix } from './lib/control/signalBusUi';
   import { installTimelineSound } from './lib/timeline/sound/soundEngine';
@@ -3058,6 +3059,14 @@
         // SELECT is not covered by `inInput` and Space opens a native
         // dropdown — never steal it from one.
         if (target.tagName === 'SELECT') return;
+        // An open editor with its own playhead (Keyframes, Sequencer, the
+        // pattern editor) plays first: input/spaceTransport.ts.
+        const owner = document.querySelector('dialog[open], [aria-modal="true"]') ? null : spaceTransport();
+        if (owner) {
+          e.preventDefault();
+          owner.toggle();
+          return;
+        }
         if (showTransportOwnsSpace()) {
           e.preventDefault();
           showTimeline.togglePlay();

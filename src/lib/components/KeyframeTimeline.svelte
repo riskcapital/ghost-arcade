@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { KEYFRAME_EASINGS } from '../keyframes/easing';
+  import { claimSpace } from '../input/spaceTransport';
   import { keyframePlayhead, keyframeTimeline } from '../stores/keyframeTimeline';
   import { project, selectedLayer } from '../stores/layers';
   import { vjClipLauncher, vjOutputLayers } from '../stores/vjClipLauncher';
@@ -50,18 +52,15 @@
     showClearConfirm = false;
   }
 
-  // Spacebar play/pause when timeline is open
-  function handleKeydown(e: KeyboardEvent) {
-    if (!isOpen) return;
-    // Ignore if typing in an input
-    const target = e.target as HTMLElement;
-    if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) return;
-    if (e.code === 'Space') {
-      e.preventDefault();
-      if ($keyframeTimeline.config.isPlaying) keyframeTimeline.pause();
-      else keyframeTimeline.play();
-    }
+  // Space plays and pauses the keyframes while the timeline is open (input/spaceTransport.ts).
+  let releaseSpace: (() => void) | null = null;
+  $: if (isOpen && !releaseSpace) {
+    releaseSpace = claimSpace({ id: 'keyframes', toggle: () => ($keyframeTimeline.config.isPlaying ? keyframeTimeline.pause() : keyframeTimeline.play()) });
+  } else if (!isOpen && releaseSpace) {
+    releaseSpace();
+    releaseSpace = null;
   }
+  onDestroy(() => releaseSpace?.());
   $: layerId = $keyframeTimeline.selectedLayerId;
   $: currentTime = $keyframePlayhead;
 
@@ -233,7 +232,6 @@
   }
 </script>
 
-<svelte:window onkeydown={handleKeydown} />
 
 <!-- Toggle button + tray are hidden in VJ mode (content-creation tool,
      not a live-performance one). See `hiddenInVJ` reactive above. -->
