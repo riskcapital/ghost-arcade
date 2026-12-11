@@ -11,9 +11,14 @@
   import { patternTimes } from '../../patterns/patternPlayback';
   import { writePatterns } from '../../patterns/patternLayer';
   import { formatBeats, PATTERN_DRAWER_ID } from '../../patterns/patternLabels';
-  import type { LinesContent } from '../../lines/types';
+  import type { LinePattern } from '../../patterns/patternModel';
 
-  let { layerId, content }: { layerId: string; content: LinesContent } = $props();
+  let { layerId, content, rows = 'lines' }: {
+    layerId: string;
+    /** The layer's rows (lines, or Light Paint strokes) and its saved patterns. */
+    content: { elements?: readonly unknown[]; patterns?: LinePattern[] };
+    rows?: 'lines' | 'strokes';
+  } = $props();
 
   const patterns = $derived(normalizeLinePatterns(content.patterns));
   const play = $derived($patternPlayback[layerId] ?? null);
@@ -64,11 +69,11 @@
       <button class="lp-icon" title="Delete" onclick={() => remove(p.id)}>×</button>
     </div>
   {:else}
-    <div class="pt-hint" style="padding:4px 0">Choreograph these lines: which go when, which way, and how they look. Saved patterns go on the Timeline.</div>
+    <div class="pt-hint" style="padding:4px 0">{rows === 'strokes' ? 'Choreograph these strokes: which draw when, which way, and how they look. Saved patterns go on the Timeline.' : 'Choreograph these lines: which go when, which way, and how they look. Saved patterns go on the Timeline.'}</div>
   {/each}
 </div>
 <div class="lp-actions">
-  <button class="pt-btn" onclick={add} disabled={!content.elements?.length} title={content.elements?.length ? 'A new pattern' : 'Draw some lines first'}>+ New pattern</button>
+  <button class="pt-btn" onclick={add} disabled={!content.elements?.length} title={content.elements?.length ? 'A new pattern' : rows === 'strokes' ? 'Paint some strokes first' : 'Draw some lines first'}>+ New pattern</button>
   {#if play}<button class="pt-btn" onclick={() => stopPattern(layerId)}>Stop</button>{/if}
 </div>
 

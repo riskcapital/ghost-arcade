@@ -10,6 +10,7 @@ import { showTimeline } from '../stores/showTimeline';
 import type { ShowLayerClip } from '../types';
 import { normalizeLinePattern, normalizeLinePatterns, type LinePattern } from './patternModel';
 import { blockPattern, type PatternBlock } from './patternBlock';
+import { rawPatternsOf } from './patternHost';
 import { patternTimes } from './patternPlayback';
 import { showSecondsForBeats } from './patternTimeline';
 
@@ -22,7 +23,7 @@ export function findPatternBlock(clipId: string): { clip: ShowLayerClip; block: 
 /** The presets of the Lines layer a block's row plays. */
 export function libraryOf(layerId: string): LinePattern[] {
   const layer = (get(project)?.layers ?? []).find((l) => l.id === layerId);
-  return layer?.type === 'lines' ? normalizeLinePatterns(layer.linesContent?.patterns) : [];
+  return normalizeLinePatterns(rawPatternsOf(layer));
 }
 
 export function patchPatternBlock(clipId: string, patch: Partial<PatternBlock>, discrete = true): void {

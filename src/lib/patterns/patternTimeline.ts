@@ -14,6 +14,7 @@ import { launchClockTempo } from '../stores/launchClock';
 import { blockLineStates, blockPattern, blockPatternBeat, handoffOut, tintStates } from './patternBlock';
 import { patternTimes } from './patternPlayback';
 import type { PatternLineState } from './patternEval';
+import { rawPatternsOf } from './patternHost';
 
 let tempo: ShowTempoMap | null = null;
 let tracks: readonly ShowLayerTrack[] = [];
@@ -72,7 +73,7 @@ export function timelinePatternStates(
     const block = state.media.pattern;
     if (!block) return null;
     const piece = liveLayers.find((l) => l.id === st.layerId);
-    const library = piece?.type === 'lines' ? piece.linesContent?.patterns : undefined;
+    const library = rawPatternsOf(piece);
     const pattern = blockPattern(block, library);
     if (!pattern) return null;
     const times = patternTimes(pattern);

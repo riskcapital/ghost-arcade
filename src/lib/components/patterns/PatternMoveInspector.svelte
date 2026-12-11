@@ -7,15 +7,19 @@
   import { removeMove, retimeMove, updateMove } from '../../patterns/patternEdits';
   import { formatBeats, lineArrow, targetLabel } from '../../patterns/patternLabels';
   import { LINE_STROKE_TYPES, strokeOfType } from '../../lines/strokeFactory';
+  import { LIGHT_PAINTING_BRUSH_TYPES } from '../../lightpainting/brushTypes';
 
-  let { pattern, elements, times, move, onchange, onselect }: {
+  let { pattern, elements, times, move, onchange, onselect, paint = false }: {
     pattern: LinePattern;
     elements: LineElement[];
     times: PatternTimes;
     move: PatternMove | null;
     onchange: (p: LinePattern) => void;
     onselect: (moveId: string | null) => void;
+    /** A Light Paint layer: rows are strokes, looks are brushes. */
+    paint?: boolean;
   } = $props();
+  const STYLES = $derived(paint ? LIGHT_PAINTING_BRUSH_TYPES : LINE_STROKE_TYPES);
 
   const ACTIONS: { id: PatternAction; label: string; title: string }[] = [
     { id: 'drawOn', label: 'On', title: 'Draw on along the line' },
@@ -56,6 +60,8 @@
   function setStyle(type: string) {
     if (!type) { set({ look: null }); return; }
     const base = look ?? lineStroke;
+    // A Light Paint look is a brush: its type, colour and size.
+    if (paint) { set({ look: { type, color: colorOf(base) ?? [1, 1, 1, 1], width: base?.width ?? 20 } as unknown as LineStroke }); return; }
     set({ look: strokeOfType(type as LineStrokeType, colorOf(base) ?? [1, 1, 1, 1], base?.width ?? 4) });
   }
   function setLook(patch: Partial<LineStroke>) {
@@ -120,8 +126,8 @@
   <div class="pt-row"><span class="pt-k">Style</span>
     <span class="pt-v">
       <select class="pt-select" value={look?.type ?? ''} onchange={(e) => setStyle((e.target as HTMLSelectElement).value)}>
-        <option value="">The line's own</option>
-        {#each LINE_STROKE_TYPES as st}<option value={st.type}>{st.label}</option>{/each}
+        <option value="">{paint ? "The stroke's own" : "The line's own"}</option>
+        {#each STYLES as st}<option value={st.type}>{st.label}</option>{/each}
       </select>
     </span>
   </div>
@@ -131,8 +137,8 @@
         <span class="pt-v"><input type="color" value={toHex(colorOf(look))} oninput={(e) => setLook({ color: fromHex((e.target as HTMLInputElement).value) } as Partial<LineStroke>)} /></span>
       </div>
     {/if}
-    <div class="pt-row"><span class="pt-k">Width</span>
-      <span class="pt-v"><input type="range" min="1" max="40" step="0.5" value={look.width} oninput={(e) => setLook({ width: parseFloat((e.target as HTMLInputElement).value) })} /></span>
+    <div class="pt-row"><span class="pt-k">{paint ? 'Size' : 'Width'}</span>
+      <span class="pt-v"><input type="range" min="1" max={paint ? 100 : 40} step="0.5" value={look.width} oninput={(e) => setLook({ width: parseFloat((e.target as HTMLInputElement).value) })} /></span>
     </div>
   {/if}
   <div class="pt-row" style="margin-top:8px">

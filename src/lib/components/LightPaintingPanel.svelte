@@ -1,5 +1,6 @@
 <script context="module" lang="ts">
   import { writable } from 'svelte/store';
+  import { LIGHT_PAINTING_BRUSH_TYPES } from '../lightpainting/brushTypes';
   import { createDefaultLightPaintingBrush as _createBrush } from '../types';
   // Module-level store shared across ALL instances (overlay + sidebar)
   export const _sharedBrush = writable(_createBrush());
@@ -7,6 +8,8 @@
 
 <script lang="ts">
   import { onDestroy } from 'svelte';
+  import LinePatternsSection from './patterns/LinePatternsSection.svelte';
+  import { strokesAsElements } from '../patterns/patternHost';
   import {
     normToOverlayPx as normToOverlayPxFor,
     overlayPxToNorm,
@@ -91,34 +94,7 @@
     [180, 50, 255],   [255, 100, 0],    [255, 255, 100],
   ];
 
-  const brushTypes: { type: LightPaintingBrushType; label: string }[] = [
-    { type: 'glow', label: 'Glow' },         { type: 'neon', label: 'Neon' },
-    { type: 'flame', label: 'Flame' },       { type: 'electric', label: 'Electric' },
-    { type: 'ribbon', label: 'Ribbon' },     { type: 'particle', label: 'Particle' },
-    { type: 'smoke', label: 'Smoke' },       { type: 'laser', label: 'Laser' },
-    { type: 'calligraphy', label: 'Callig.' }, { type: 'spray', label: 'Spray' },
-    { type: 'paintbrush', label: 'Paint' },  { type: 'marker', label: 'Marker' },
-    { type: 'watercolor', label: 'Watercolor' },
-    { type: 'spiral', label: 'Spiral' },
-    { type: 'firefly', label: 'Firefly' },
-    { type: 'sap-flow', label: 'Sap flow' },
-    { type: 'water', label: 'Water flow' },
-    { type: 'galaxy', label: 'Galaxy' },
-    { type: 'nebula', label: 'Nebula' },
-    { type: 'sparkle', label: 'Sparkle' },
-    { type: 'vortex', label: 'Vortex' },
-    { type: 'plasma', label: 'Plasma' },
-    { type: 'lightning', label: 'Lightning' },
-    { type: 'kaleido', label: 'Kaleido' },
-    { type: 'ink', label: 'Ink' },
-    { type: 'crystal', label: 'Crystal' },
-    { type: 'aurora', label: 'Aurora' },
-    { type: 'bubbles', label: 'Bubbles' },
-    // Native particle brushes — orbiting heads with motion trails,
-    // the looks the retired WebGPU compute-particle system had.
-    { type: 'orbit', label: 'Orbit' },
-    { type: 'helix', label: 'Helix' },
-  ];
+  const brushTypes = LIGHT_PAINTING_BRUSH_TYPES;
 
   // Detect whether the current brush is a GPU brush so the panel
   // can show GPU-specific knobs (radius/speed/pitch, particle count,
@@ -1552,6 +1528,9 @@
           {/if}
 
         {:else if activeSection === 'animation'}
+          {#if layer && !overlayOnly}
+            <LinePatternsSection layerId={layer.id} content={{ elements: strokesAsElements(content.strokes), patterns: content.patterns }} rows="strokes" />
+          {/if}
           <div class="sec-label">Timing</div>
           <div class="slider-col">
             <div class="sc"><label>Speed <b>{content.animationSpeed.toFixed(1)}x</b></label><input type="range" min="0.1" max="5" step="0.1" value={content.animationSpeed} oninput={(e) => updateSetting('animationSpeed', parseFloat((e.target as HTMLInputElement).value))} /></div>

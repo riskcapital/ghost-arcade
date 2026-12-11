@@ -109,6 +109,7 @@ import {
 } from '$lib/renderer/shaders/webgpuPlanet';
 import { livePatternStates } from '../patterns/patternPlayback';
 import { timelinePatternStates } from '../patterns/patternTimeline';
+import { paintPatternStates } from '../patterns/paintPatternStates';
 import { showCopyPieceId } from '../show/tracks/showTrackScene';
 import { buildLinesNativeComputeGraph, linesShaderMaskLayerId, buildLinesNativePrecompileCommands } from '$lib/renderer/linesNative';
 import { linesAnimationTime } from '$lib/lines/linesClock';
@@ -2903,6 +2904,7 @@ export class NativeRendererSync {
               audioBass: audio.bass,
               audioTreble: audio.treble,
               audioBeat: audio.beat,
+              patternStates: paintPatternStates(layer, launchClockPosition(performance.now() + this.beatClockLatencyMs).beat),
             });
           }
           if (route.kind === 'text') {

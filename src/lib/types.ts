@@ -1590,6 +1590,8 @@ export interface LightPaintingContent {
   // Live preview of an in-flight stroke (drawn but not yet committed to `strokes`).
   // Cleared when recording stops.
   livePreviewStroke?: { points: any[]; brush: any } | null;
+  /** Saved choreographies of the strokes (patterns/patternModel.ts). */
+  patterns?: import('./patterns/patternModel').LinePattern[];
 }
 
 export function createDefaultLightPaintingBrush(): LightPaintingBrush {

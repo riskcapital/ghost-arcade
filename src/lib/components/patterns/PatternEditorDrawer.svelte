@@ -19,6 +19,7 @@
   import PatternLanes from './PatternLanes.svelte';
   import PatternMoveInspector from './PatternMoveInspector.svelte';
   import { showSlice } from '../show/timeline/timelineSlices';
+  import { patternHostOf } from '../../patterns/patternHost';
   import { refreshPlayingOwn } from '../../patterns/patternPlayback';
   import { makeBlockUnique, usePresetAgain, writeBlockOwn } from '../../patterns/patternBlockEdits';
 
@@ -30,9 +31,9 @@
   const own = $derived(blockClip?.media.pattern?.own ?? null);
 
   const layer = $derived($layers.find((l) => l.id === layerId));
-  const content = $derived(layer?.type === 'lines' ? layer.linesContent : undefined);
-  const elements = $derived(content?.elements ?? []);
-  const pattern = $derived(own ?? normalizeLinePatterns(content?.patterns).find((p) => p.id === patternId) ?? null);
+  const host = $derived(patternHostOf(layer));
+  const elements = $derived(host?.elements ?? []);
+  const pattern = $derived(own ?? host?.patterns.find((p) => p.id === patternId) ?? null);
   const times = $derived(pattern ? patternTimes(pattern) : null);
   const play = $derived($patternPlayback[layerId]?.patternId === patternId ? $patternPlayback[layerId] : null);
   const playing = $derived(!!play && play.startBeat !== null);
@@ -140,7 +141,7 @@
         <PatternLanes {pattern} {elements} {times} {selectedMoveId} {playBeat} onchange={change} onselect={(id) => (selectedMoveId = id)} onpark={park} />
       </div>
       <div class="pt-col">
-        <PatternMoveInspector {pattern} {elements} {times} move={selectedMove} onchange={change} onselect={(id) => (selectedMoveId = id)} />
+        <PatternMoveInspector {pattern} {elements} {times} paint={host?.kind === 'paint'} move={selectedMove} onchange={change} onselect={(id) => (selectedMoveId = id)} />
       </div>
     </div>
   {:else}

@@ -9,6 +9,8 @@ import type {
   LightPaintingContent,
   LightPaintingStroke,
 } from '$lib/types';
+import { patternStateDark, type PatternLineState } from '../patterns/patternEval';
+import { packPatternStroke, patternBrush } from './lightPaintingPatterns';
 
 export const LIGHT_PAINTING_NATIVE_SHADER_ID = 'light-painting/render-v9';
 
@@ -205,9 +207,12 @@ export interface LightPaintingNativeGraphOptions {
   audioTreble?: number;
   audioBeat?: number;
   includeSnapshot?: boolean;
+  /** A pattern playing (patterns/): each stroke's lit stretch, direction,
+   *  brightness and look, in place of the layer's own draw animation. */
+  patternStates?: ReadonlyMap<string, PatternLineState> | null;
 }
 
-type PackableStroke = Pick<LightPaintingStroke, 'points' | 'brush'> & { visible?: boolean; duration?: number };
+type PackableStroke = Pick<LightPaintingStroke, 'points' | 'brush'> & { id?: string; visible?: boolean; duration?: number };
 
 export function buildLightPaintingNativeComputeGraph(options: LightPaintingNativeGraphOptions) {
   const width = Math.max(2, Math.round(options.width || 1920));
@@ -230,7 +235,7 @@ export function buildLightPaintingNativeComputeGraph(options: LightPaintingNativ
 
   let pointCursor = 0;
   let packedCount = 0;
-  const packedStrokes: Array<{ base: number; center: { x: number; y: number }; isLive: boolean; durSec: number }> = [];
+  const packedStrokes: Array<{ base: number; center: { x: number; y: number }; isLive: boolean; durSec: number; pat: PatternLineState | null }> = [];
   const chunkMinX = new Float32Array(LIGHT_PAINTING_MAX_CHUNKS).fill(Infinity);
   const chunkMinY = new Float32Array(LIGHT_PAINTING_MAX_CHUNKS).fill(Infinity);
   const chunkMaxX = new Float32Array(LIGHT_PAINTING_MAX_CHUNKS).fill(-Infinity);
@@ -244,7 +249,9 @@ export function buildLightPaintingNativeComputeGraph(options: LightPaintingNativ
   for (let index = 0; index < packable.length; index++) {
     const stroke = packable[index];
     const isLive = liveIncluded && index === packable.length - 1;
-    const brush = stroke.brush ?? ({} as LightPaintingBrush);
+    const pat = !isLive && stroke.id ? options.patternStates?.get(stroke.id) ?? null : null;
+    if (pat && patternStateDark(pat)) continue;
+    const brush = patternBrush(stroke.brush ?? ({} as LightPaintingBrush), pat);
     let pts = stroke.points.map((point: any) => ({
       x: clamp(finite(point.x, 0.5), -0.5, 1.5),
       y: clamp(finite(point.y, 0.5), -0.5, 1.5),
@@ -397,6 +404,7 @@ export function buildLightPaintingNativeComputeGraph(options: LightPaintingNativ
       center: { x: cxSum / pts.length, y: cySum / pts.length },
       isLive,
       durSec: durationSec,
+      pat,
     });
     packedCount += 1;
   }
@@ -447,6 +455,7 @@ export function buildLightPaintingNativeComputeGraph(options: LightPaintingNativ
       data[stroke.base + 24] = progress[index];
     });
   }
+  for (const stroke of packedStrokes) if (stroke.pat) packPatternStroke(data, stroke.base, stroke.pat);
 
   for (let chunk = 0; chunk < LIGHT_PAINTING_MAX_CHUNKS; chunk++) {
     if (!Number.isFinite(chunkMinX[chunk])) continue;
@@ -812,7 +821,10 @@ struct VsOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32
     let sd = d * best_side;
     var s_norm = clamp(s / total_len, 0.0, 1.0);
     let s_prog = s_norm; // un-reversed progress for the width profile
-    if (e6.z > 0.5) { s_norm = 1.0 - s_norm; }
+    // e6.z: where the lit stretch starts (a pattern's wipe or trace), +2 reversed.
+    let lp_rev = e6.z > 1.5;
+    let lp_from = e6.z - select(0.0, 2.0, lp_rev);
+    if (lp_rev) { s_norm = 1.0 - s_norm; }
 
     // ── Draw animation ──
     // e6.x is how far this stroke has drawn, worked out on the CPU from the
@@ -821,7 +833,7 @@ struct VsOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32
     var head_prog = 2.0; // where the drawn part ends; 2 = no moving head
     let prog = clamp(e6.x, 0.0, 1.0);
     if (prog < 0.9995) { head_prog = prog; }
-    if (s_norm > prog) { vis = 0.0; }
+    if (s_norm > prog || s_norm < lp_from) { vis = 0.0; }
     else if (e5.x > 0.5 && e6.y > 0.001) {
       // Trail: only the last (1 - trail) of the drawn part shows, fading
       // toward its tail with the same quadratic falloff as the browser
@@ -850,6 +862,12 @@ struct VsOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32
       let feather = paint.fx5.y * max(bw * 12.0, 96.0) / total_len;
       let ramp = smoothstep(0.0, feather, head_prog - s_norm);
       vis = vis * ramp * ramp;
+    }
+    // The same soft edge where a pattern's lit stretch starts.
+    if (vis > 0.0 && paint.fx5.y > 0.001 && lp_from > 0.001) {
+      let feather_from = paint.fx5.y * max(bw * 12.0, 96.0) / total_len;
+      let ramp_from = smoothstep(0.0, feather_from, s_norm - lp_from);
+      vis = vis * ramp_from * ramp_from;
     }
     if (vis <= 0.001) { continue; }
 

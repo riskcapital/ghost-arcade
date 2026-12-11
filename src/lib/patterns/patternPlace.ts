@@ -11,6 +11,7 @@ import { showToast } from '../stores/errorToast';
 import { clipEnd } from '../show/tracks/showTrackEval';
 import { normalizeLinePatterns } from './patternModel';
 import { patternBlockMedia } from './patternBlock';
+import { patternHostKind, rawPatternsOf } from './patternHost';
 import { patternTimes } from './patternPlayback';
 import { showSecondsForBeats } from './patternTimeline';
 
@@ -36,8 +37,8 @@ export function readPatternDrag(dt: DataTransfer): PatternDragPayload | null {
 /** Place a pattern block at `at` (default: the playhead). Returns its id. */
 export function placePatternBlock(layerId: string, patternId: string, at?: number, trackId?: string | null): string | null {
   const layer = (get(project)?.layers ?? []).find((l) => l.id === layerId);
-  if (!layer || layer.type !== 'lines') return null;
-  const pattern = normalizeLinePatterns(layer.linesContent?.patterns).find((p) => p.id === patternId);
+  if (!layer || !patternHostKind(layer)) return null;
+  const pattern = normalizeLinePatterns(rawPatternsOf(layer)).find((p) => p.id === patternId);
   if (!pattern) return null;
   // The panel's button puts it on the Timeline (not the Show document).
   if (trackId === undefined && get(showTimeline).doc !== 'timeline') showTimeline.activateDoc('timeline', { quiet: true });
@@ -46,7 +47,7 @@ export function placePatternBlock(layerId: string, patternId: string, at?: numbe
   const own = onOwn ?? tracks.find((t) => t.layerId === layerId && !t.subRow);
   const rowId = own?.id ?? showTimeline.addLayerTrack(layer);
   if (!rowId) return null;
-  if (trackId && trackId !== rowId) showToast(`${pattern.name} went on ${layer.name}'s row: a pattern plays on its own Lines layer.`, 'info');
+  if (trackId && trackId !== rowId) showToast(`${pattern.name} went on ${layer.name}'s row: a pattern plays on its own layer.`, 'info');
   const start = Math.max(0, at ?? get(showTimeline).currentTime);
   const media = patternBlockMedia(pattern);
   const opts = (from: number) => ({ duration: showSecondsForBeats(from, patternTimes(pattern).length), label: pattern.name });
