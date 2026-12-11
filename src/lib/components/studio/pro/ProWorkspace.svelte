@@ -215,6 +215,9 @@
     if (finished) a.flash('That is the tour. Replay it any time from ? in the top bar.');
   }
   onMount(() => { if (s.tourOffer && !ss.opening) tourWelcome = true; });
+  // The first-run offer never covers a show: it waits while one is opening or open (a show file
+  // AirDropped onto a new iPad opens and runs before anyone could answer it).
+  const welcomeNow = $derived(tourWelcome && !ss.opening && !ss.imported);
   // Settings' Replay the tour.
   let tourAsked = untrack(() => tourRequest);
   $effect(() => { if (tourRequest !== tourAsked) { tourAsked = tourRequest; tourStart(); } });
@@ -412,7 +415,7 @@
   }
   function keydown(e: KeyboardEvent) {
     // The tour takes arrows, Enter and Escape for itself.
-    if (tourIndex !== null || tourWelcome) return;
+    if (tourIndex !== null || welcomeNow) return;
     // Paint and the show sheet sit over the workspace and handle their own keys.
     if (paintOpen || ss.opening) return;
     if (e.key === 'Meta') {
@@ -661,7 +664,7 @@
 {#if paintOpen}<ProPaint bpm={s.show.bpm} initial={paintInitial} lines={paintLines} onsaved={(doc) => a.paintingSaved(doc.id)} onlive={paintLines ? linesLive : undefined} ondoc={paintLines ? linesDoc : undefined} onclose={() => { paintOpen = false; paintInitial = null; paintLines = false; }} onuse={(doc) => { a.usePainting(doc); paintOpen = false; setView('map'); }} />{/if}
 {#if ss.opening}<ProShowOpen tier={s.tier} chip={s.chip} onopened={() => setView('show')} />{/if}
 {#if menu}<ProMenu x={menu.x} y={menu.y} title={menu.title} items={menu.items} onpick={menu.run} onclose={() => (menu = null)} />{/if}
-{#if tourIndex !== null || tourWelcome}<ProGuidedTour index={tourIndex ?? 0} welcome={tourWelcome} onstep={tourStep} onstart={tourStart} onclose={tourClose} />{/if}
+{#if tourIndex !== null || welcomeNow}<ProGuidedTour index={tourIndex ?? 0} welcome={welcomeNow} onstep={tourStep} onstart={tourStart} onclose={tourClose} />{/if}
 {#if shortcutsOpen}<ProShortcuts onclose={() => { shortcutsOpen = false; heldOpen = false; }} />{/if}
 {#if s.pickerOpen}<ClipPicker target={s.pickerTarget} visuals={s.libraryShaders} media={s.show.clips.filter((c) => c.kind === 'video' || c.kind === 'image')} paintings={listPaintings()} onpainting={a.pickerPainting} onnewpainting={a.pickerNewPainting}
   depth={s.depth} depthReason={s.depthReason} onvisual={a.pickerVisual} onclip={a.pickerClip} onimport={a.pickerImport} oncamera={a.pickerCamera} ondepth={a.pickerDepth} onremove={a.pickerRemove} onclose={a.closePicker} />{/if}
