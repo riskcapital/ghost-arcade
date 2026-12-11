@@ -8,9 +8,9 @@ import { NATIVE_EFFECT_PASS_WGSL, NATIVE_EFFECT_PASS_WGSL_FILES } from './native
 // The effect pass shader used to be one inline template in nativeEffectPass.ts.
 // It now lives in nativeEffects/wgsl/*.wgsl, joined in file-name order. The hash
 // is of the inline template as it was moved; change it only together with a
-// deliberate shader change.
-const WGSL_SHA256 = 'a7a661edc0e14b2ab7db9a59f30b925d1a390419afa9a17fddb37a9280321106';
-const WGSL_BYTES = 347538;
+// deliberate shader change (last: edge feather measured from the shown edges with Fill, 94754ec3e).
+const WGSL_SHA256 = '26d9364ad87ab6fcd559d6708882a86f14195c7cbca84c9d5e841374956051a2';
+const WGSL_BYTES = 347917;
 
 // Cube LUTs run as a graph of their own (nativeCubeLut.ts), not in the shared pass.
 const MANIFEST_IDS_WITHOUT_SHADER_BLOCK = new Set(['cube-lut']);

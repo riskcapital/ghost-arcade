@@ -410,8 +410,8 @@ describe('Native effect-pass template', () => {
     expect(source.source).toContain('code == 66u');
     expect(source.source).toContain('code == 67u');
     expect(source.source).toContain('code == 68u');
-    expect(source.source).toContain('1.0 - smoothstep(1.0 - top, 1.0, uv.y)');
-    expect(source.source).toContain('1.0 - smoothstep(1.0 - right, 1.0, uv.x)');
+    expect(source.source).toContain('1.0 - smoothstep(1.0 - top, 1.0, fuv.y)');
+    expect(source.source).toContain('1.0 - smoothstep(1.0 - right, 1.0, fuv.x)');
     expect(source.source).not.toMatch(/^\s*#include\b/m);
   });
 
