@@ -125,6 +125,8 @@ export class OfflineFileAudioAnalyzer {
    *  smoothingTimeConstant. */
   private readonly smoothedMag: Float32Array;
   private readonly fftDb: Float32Array;
+  /** The unsmoothed spectrum, as the live analyser's onset tap reads it. */
+  private readonly rawDb: Float32Array;
   private readonly waveform: Float32Array;
   private readonly analyzer = new AudioAnalyzer();
   private readonly fftSmoothing: number;
@@ -144,6 +146,7 @@ export class OfflineFileAudioAnalyzer {
     this.im = new Float32Array(this.fftSize);
     this.smoothedMag = new Float32Array(this.binCount);
     this.fftDb = new Float32Array(this.binCount);
+    this.rawDb = new Float32Array(this.binCount);
     // The live analyser allocates its waveform buffer at frequencyBinCount
     // (not fftSize), so getFloatTimeDomainData only ever fills the first
     // half of the window. Match that exactly — the RMS the app calls
@@ -192,6 +195,7 @@ export class OfflineFileAudioAnalyzer {
       this.smoothedMag[k] = this.started
         ? this.fftSmoothing * this.smoothedMag[k] + (1 - this.fftSmoothing) * mag
         : mag;
+      this.rawDb[k] = mag > 0 ? Math.max(DB_FLOOR, 20 * Math.log10(mag)) : DB_FLOOR;
       this.fftDb[k] = this.smoothedMag[k] > 0
         ? Math.max(DB_FLOOR, 20 * Math.log10(this.smoothedMag[k]))
         : DB_FLOOR;
@@ -203,6 +207,7 @@ export class OfflineFileAudioAnalyzer {
       this.waveform,
       this.sampleRate,
       Math.max(0, timeSec) * 1000,
+      this.rawDb,
     );
   }
 }
