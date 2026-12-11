@@ -11,6 +11,7 @@
  import {createShapeLayers,picturePixels} from '../../painting/paintingShapes';
  import {phoneMeshLayer} from '../../output/mobileMeshImport';
  import {lastAutoMapRun} from '../../output/autoMapDiagnostics';
+ import {canMakeProjectorCloud,makeProjectorCloudLayer} from '../../output/autoMapSplatLayer';
  import {rasterToComposition,placementCaveats,type OutputPath} from '../../output/autoMapPlacement';
  import {settings,masterWarpIsActive} from '../../stores/settings';
  import type {Layer,MeshWarpGrid} from '../../types';
@@ -67,6 +68,12 @@
   try{shapesMade=await createShapeLayers(shapes,paintingLayer);shapeNote=`${shapesMade} shape layers created over the painting. Open Stage to run effects across them.`;}
   catch(e){shapeNote=e instanceof Error?e.message:'The shapes could not be created.';}
   finally{shaping=false;}
+ }
+ // The room's LiDAR as a point cloud seen from the projector (autoMapSplatLayer.ts): a splat layer filling the Screen.
+ let clouding=false,cloudNote='';
+ async function makeCloud(){
+  const run=$lastAutoMapRun;if(clouding||!run)return;clouding=true;cloudNote='';
+  try{cloudNote=await makeProjectorCloudLayer(run);}catch(e){cloudNote=e instanceof Error?e.message:'The point cloud could not be made.';}finally{clouding=false;}
  }
  async function createLayers(){
   if(creating)return;creating=true;
@@ -235,6 +242,8 @@
    <label class="am-option"><input type="checkbox" bind:checked={replaceOld}/>Replace layers from the last scan</label>
    <button class="am-go" onclick={createLayers} disabled={!chosen||creating||createdFor===incoming}>{createdFor===incoming?'Layers created':`Create ${chosen} layer${chosen===1?'':'s'}`}</button>
    <p class="am-status" role="status">{message}</p>
+   {#if canMakeProjectorCloud($lastAutoMapRun)}<button class="am-go" onclick={makeCloud} disabled={clouding} title="The room's LiDAR as a point cloud on a new layer, seen from this projector, so it sits on the real objects">{clouding?'Making the point cloud…':'Point cloud from the projector'}</button>
+    {#if cloudNote}<p class="am-status" role="status">{cloudNote}</p>{/if}{/if}
    {#if createdFor===incoming}<button class="am-go" onclick={verifyWithPhone} disabled={verifying}>{verifying?'Verifying…':'Verify with the phone'}</button>
     {#if verifyNote}<p class="am-status" role="status">{verifyNote}</p>{/if}
     {#if verifyShot}<img class="am-verify" src={verifyShot} alt="The phone's view of the checkers, with the measured outlines"/>{/if}{/if}
