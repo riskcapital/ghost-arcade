@@ -1,8 +1,8 @@
 // Render a picture of every GPU shader for the shader browser, through the
 // render core of a running dev app, into public/gpu-shader-thumbs/
 // (<id>.jpg + index.json). Shaders that take a source layer are drawn from
-// a demo clip when one is given; depth-camera shaders are skipped (the
-// browser shows their description instead).
+// a demo clip when one is given; depth-camera shaders are skipped, and their
+// hand-made pictures (depth-fx.jpg, from Kinect look stills) are kept.
 //
 //   GA_USER_DATA_DIR=<scratch> VITE_DEV_SERVER_URL=http://localhost:<vite> npx electron . --remote-debugging-port=<port>
 //   node scripts/build-gpu-shader-thumbs.mjs <url-substring> <port> [settleSeconds] [demo-clip.mp4]
