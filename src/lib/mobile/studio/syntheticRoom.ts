@@ -56,6 +56,12 @@ function frameOf(pose: Pose): Frame {
 }
 const toLocal = (fr: Frame, p: Vec): Vec => { const q = sub(p, fr.o); return [dot(q, fr.r), dot(q, fr.d), dot(q, fr.f)]; };
 
+/** A point in the phone camera's frame (x right, y down, z forward, metres) in the room. */
+export function cameraToWorld(room: Room, p: Vec): Vec {
+  const fr = frameOf(room.camera.pose);
+  return add(fr.o, add(mul(fr.r, p[0]), add(mul(fr.d, p[1]), mul(fr.f, p[2]))));
+}
+
 export function project(lens: Lens, pose: Pose, p: Vec): { u: number; v: number; z: number } {
   const q = toLocal(frameOf(pose), p);
   return { u: lens.fx * q[0] / q[2] + lens.cx, v: lens.fy * q[1] / q[2] + lens.cy, z: q[2] };
