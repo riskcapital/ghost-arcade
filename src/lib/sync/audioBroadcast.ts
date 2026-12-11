@@ -35,6 +35,43 @@ const BROADCAST_INTERVAL_MS = 1000 / 60;
 
 let senderChannel: BroadcastChannel | null = null;
 let lastBroadcastAt = 0;
+/** Hits on frames the throttle skipped. A kick, snare or beat is true on
+ *  one analyser frame only; skipping that frame would lose the hit for the
+ *  output windows, so it rides on the next frame sent. */
+let heldKick: BandKickSnare | null = null;
+let heldBeat: BeatState | null = null;
+
+function holdHits(analysis: AudioAnalysis): void {
+  const ks = analysis.kickSnare;
+  if (ks && (ks.isKick || ks.isSnare)) {
+    heldKick = {
+      ...(heldKick ?? ks),
+      isKick: (heldKick?.isKick ?? false) || ks.isKick,
+      kickIntensity: Math.max(heldKick?.kickIntensity ?? 0, ks.kickIntensity),
+      isSnare: (heldKick?.isSnare ?? false) || ks.isSnare,
+      snareIntensity: Math.max(heldKick?.snareIntensity ?? 0, ks.snareIntensity),
+    };
+  }
+  if (analysis.beat?.isBeat) heldBeat = analysis.beat;
+}
+
+function withHeldHits(analysis: AudioAnalysis): { kickSnare: BandKickSnare; beat: BeatState } {
+  const ks = analysis.kickSnare;
+  const kickSnare = heldKick
+    ? {
+        ...ks,
+        isKick: ks.isKick || heldKick.isKick,
+        kickIntensity: Math.max(ks.kickIntensity, heldKick.isKick ? heldKick.kickIntensity : 0),
+        isSnare: ks.isSnare || heldKick.isSnare,
+        snareIntensity: Math.max(ks.snareIntensity, heldKick.isSnare ? heldKick.snareIntensity : 0),
+      }
+    : ks;
+  const beat = heldBeat && !analysis.beat.isBeat ? { ...analysis.beat, isBeat: true, beatIntensity: Math.max(analysis.beat.beatIntensity, heldBeat.beatIntensity) } : analysis.beat;
+  heldKick = null;
+  heldBeat = null;
+  return { kickSnare, beat };
+}
+
 // Receiver-presence gate. The editor's render loop calls broadcastAudioFrame
 // every frame, but with no output/OSR window open there's NOBODY listening —
 // posting ~16KB (two Float32Arrays) per frame at 60Hz (~1MB/s structured
@@ -75,6 +112,8 @@ export function stopAudioBroadcast(): void {
   senderChannel = null;
   lastBroadcastAt = 0;
   receiverCount = 0;
+  heldKick = null;
+  heldBeat = null;
 }
 
 /** Push one frame of analysis to all listeners. The editor's per-frame
@@ -83,8 +122,12 @@ export function stopAudioBroadcast(): void {
 export function broadcastAudioFrame(analysis: AudioAnalysis, isActive: boolean): void {
   if (!senderChannel || receiverCount <= 0) return;
   const now = performance.now();
-  if (now - lastBroadcastAt < BROADCAST_INTERVAL_MS) return;
+  if (now - lastBroadcastAt < BROADCAST_INTERVAL_MS) {
+    holdHits(analysis);
+    return;
+  }
   lastBroadcastAt = now;
+  const { kickSnare, beat } = withHeldHits(analysis);
   try {
     senderChannel.postMessage({
       type: 'audio-frame',
@@ -97,8 +140,8 @@ export function broadcastAudioFrame(analysis: AudioAnalysis, isActive: boolean):
       amplitude: analysis.amplitude,
       peak: analysis.peak,
       rms: analysis.rms,
-      beat: analysis.beat,
-      kickSnare: analysis.kickSnare,
+      beat,
+      kickSnare,
       bpm: analysis.bpm,
       bpmConfidence: analysis.bpmConfidence,
       beatPhase: analysis.beatPhase,

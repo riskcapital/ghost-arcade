@@ -2,6 +2,8 @@
 // WebAudio API-based real-time audio analysis with FFT, beat detection, and BPM estimation
 // Designed for VJ performance: provides frequency bands, amplitude, beat triggers, and BPM
 
+import { KICK_NEIGHBOUR_HZ, KICK_RANGE_HZ, SNARE_RANGE_HZ, SpectralFluxOnset } from './onsetDetector';
+
 export interface AudioBands {
   sub: number;      // 20-60 Hz (sub bass — kick body)
   bass: number;     // 60-250 Hz (bass — kick punch / bassline)
@@ -17,11 +19,11 @@ export interface AudioBands {
 }
 
 export interface BandKickSnare {
-  /** True on the frame a kick is detected (onset on sub+bass). */
+  /** True on the frame a kick is detected (a sudden rise under ~100 Hz). */
   isKick: boolean;
   kickIntensity: number;
   timeSinceLastKick: number;
-  /** True on the frame a snare is detected (onset on lowMid+highMid). */
+  /** True on the frame a snare is detected (a sudden rise in its 1.5-5 kHz snap). */
   isSnare: boolean;
   snareIntensity: number;
   timeSinceLastSnare: number;
@@ -47,11 +49,11 @@ export interface AudioAnalysis {
   peak: number;         // 0-1 peak level with slower decay
   rms: number;          // Root mean square energy
 
-  // Beat detection (energy-based, generic)
+  // Beat: follows the kick, at most one per 200 ms
   beat: BeatState;
 
   // Kick + Snare onsets (band-specific) — fire on a frame when the band's
-  // energy spikes above its recent rolling average. Useful for separately
+  // level rises suddenly (see onsetDetector.ts). Useful for separately
   // triggering visual events on the kick vs the snare so a flash on the
   // kick doesn't compete with a flash on the snare.
   kickSnare: BandKickSnare;
@@ -70,10 +72,8 @@ export interface AudioAnalysis {
 export type AudioSourceType = 'microphone' | 'system' | 'file';
 
 // Beat detection config
-const BEAT_THRESHOLD = 1.4;       // Energy must be this many times the average
 const BEAT_DECAY = 0.98;          // How fast beat intensity decays
 const BEAT_MIN_INTERVAL = 200;    // Min ms between beats (300 BPM max)
-const BEAT_ENERGY_HISTORY = 43;   // ~1 second at 43 fps analysis rate
 
 // BPM detection config
 const BPM_HISTORY_SIZE = 16;      // Number of beat intervals to average
@@ -83,6 +83,11 @@ const BPM_MAX = 200;
 export class AudioAnalyzer {
   private audioContext: AudioContext | null = null;
   private analyserNode: AnalyserNode | null = null;
+  /** Unsmoothed tap after analyserNode, read only for kick / snare / beat
+   *  hits. The main analyser's 0.8 smoothing (which the meters, FFT
+   *  textures and bands want) flattens a kick over a held bass note to a
+   *  rise of 2-3 dB; this one sees the attack. */
+  private onsetNode: AnalyserNode | null = null;
   private sourceNode: MediaStreamAudioSourceNode | MediaElementAudioSourceNode | null = null;
   private stream: MediaStream | null = null;
 
@@ -102,9 +107,9 @@ export class AudioAnalyzer {
   private fftSize = 2048;
   private fftData: Float32Array<ArrayBuffer> = new Float32Array(0);
   private waveformData: Float32Array<ArrayBuffer> = new Float32Array(0);
+  private onsetFftData: Float32Array<ArrayBuffer> = new Float32Array(0);
 
   // Beat detection state
-  private energyHistory: number[] = [];
   private lastBeatTime = 0;
   private beatIntensity = 0;
   private beatCount = 0;
@@ -119,17 +124,17 @@ export class AudioAnalyzer {
   // Smoothing
   private smoothedBands: AudioBands = { sub: 0, bass: 0, lowMid: 0, mid: 0, highMid: 0, treble: 0, air: 0, presence: 0, high: 0 };
 
-  // Kick + snare onset state — rolling means used for adaptive thresholds
-  private _kickRunningAvg = 0;
-  private _snareRunningAvg = 0;
-  private _kickRefractoryUntil = 0; // ms timestamp until which we suppress new kicks
-  private _snareRefractoryUntil = 0;
+  // Kick + snare onset state (see onsetDetector.ts)
+  // The kick's range is only ~5 FFT bins wide, so its rise is noisier than
+  // the snare's: it needs a taller rise to count.
+  private kickOnsets = new SpectralFluxOnset(KICK_RANGE_HZ[0], KICK_RANGE_HZ[1], {
+    above: { range: KICK_NEIGHBOUR_HZ, marginDb: 0 },
+    sensitivity: 3,
+    minFluxDb: 3.5,
+  });
+  private snareOnsets = new SpectralFluxOnset(SNARE_RANGE_HZ[0], SNARE_RANGE_HZ[1]);
   private _lastKickAt = 0;
   private _lastSnareAt = 0;
-  private static _ONSET_AVG_DECAY = 0.92;       // running average smoothing
-  private static _ONSET_THRESHOLD_RATIO = 1.7;  // band must exceed avg × this
-  private static _KICK_REFRACTORY_MS = 60;      // ignore retriggers for 60ms
-  private static _SNARE_REFRACTORY_MS = 60;
   private smoothedAmplitude = 0;
   private peakLevel = 0;
 
@@ -174,11 +179,7 @@ export class AudioAnalyzer {
       });
 
       this.audioContext = this.getOrCreateAudioContext();
-      this.analyserNode = this.audioContext.createAnalyser();
-      this.analyserNode.fftSize = this.fftSize;
-      this.analyserNode.smoothingTimeConstant = 0.8;
-      this.analyserNode.minDecibels = -90;
-      this.analyserNode.maxDecibels = -10;
+      this.analyserNode = this.createAnalysers(this.audioContext);
 
       this.sourceNode = this.audioContext.createMediaStreamSource(this.stream);
       this.sourceNode.connect(this.analyserNode);
@@ -187,6 +188,7 @@ export class AudioAnalyzer {
       const bufferLength = this.analyserNode.frequencyBinCount;
       this.fftData = new Float32Array(bufferLength);
       this.waveformData = new Float32Array(bufferLength);
+      this.onsetFftData = new Float32Array(bufferLength);
 
       this.resetState();
       this.isRunning = true;
@@ -211,14 +213,11 @@ export class AudioAnalyzer {
   startClipFollow(): void {
     if (this.isRunning) return;
     this.audioContext = this.getOrCreateAudioContext();
-    this.analyserNode = this.audioContext.createAnalyser();
-    this.analyserNode.fftSize = this.fftSize;
-    this.analyserNode.smoothingTimeConstant = 0.8;
-    this.analyserNode.minDecibels = -90;
-    this.analyserNode.maxDecibels = -10;
+    this.analyserNode = this.createAnalysers(this.audioContext);
     const bufferLength = this.analyserNode.frequencyBinCount;
     this.fftData = new Float32Array(bufferLength);
     this.waveformData = new Float32Array(bufferLength);
+    this.onsetFftData = new Float32Array(bufferLength);
     this.resetState();
     this.isRunning = true;
     this.lastSourceType = 'clips';
@@ -241,17 +240,36 @@ export class AudioAnalyzer {
     return this.isFollowingClips() ? this.analyserNode : null;
   }
 
+  /** The main analyser (returned) plus the unsmoothed onset tap behind it.
+   *  Anything connected into the main one (an input, the clip bus) reaches
+   *  both. */
+  private createAnalysers(ctx: AudioContext): AnalyserNode {
+    const main = ctx.createAnalyser();
+    main.fftSize = this.fftSize;
+    main.smoothingTimeConstant = 0.8;
+    main.minDecibels = -90;
+    main.maxDecibels = -10;
+    try {
+      const onset = ctx.createAnalyser();
+      onset.fftSize = this.fftSize;
+      onset.smoothingTimeConstant = 0;
+      onset.minDecibels = -90;
+      onset.maxDecibels = -10;
+      main.connect(onset);
+      this.onsetNode = onset;
+    } catch {
+      this.onsetNode = null;
+    }
+    return main;
+  }
+
   /** Start analyzing audio from a media element (e.g., <audio> tag) */
   async startMediaElement(element: HTMLAudioElement | HTMLVideoElement): Promise<void> {
     await this.stop();
 
     try {
       this.audioContext = this.getOrCreateAudioContext();
-      this.analyserNode = this.audioContext.createAnalyser();
-      this.analyserNode.fftSize = this.fftSize;
-      this.analyserNode.smoothingTimeConstant = 0.8;
-      this.analyserNode.minDecibels = -90;
-      this.analyserNode.maxDecibels = -10;
+      this.analyserNode = this.createAnalysers(this.audioContext);
 
       this.sourceNode = this.audioContext.createMediaElementSource(element);
       this.sourceNode.connect(this.analyserNode);
@@ -261,6 +279,7 @@ export class AudioAnalyzer {
       const bufferLength = this.analyserNode.frequencyBinCount;
       this.fftData = new Float32Array(bufferLength);
       this.waveformData = new Float32Array(bufferLength);
+      this.onsetFftData = new Float32Array(bufferLength);
 
       this.resetState();
       this.isRunning = true;
@@ -323,11 +342,7 @@ export class AudioAnalyzer {
       this.stream!.getVideoTracks().forEach(t => t.stop());
 
       this.audioContext = this.getOrCreateAudioContext();
-      this.analyserNode = this.audioContext.createAnalyser();
-      this.analyserNode.fftSize = this.fftSize;
-      this.analyserNode.smoothingTimeConstant = 0.8;
-      this.analyserNode.minDecibels = -90;
-      this.analyserNode.maxDecibels = -10;
+      this.analyserNode = this.createAnalysers(this.audioContext);
 
       this.sourceNode = this.audioContext.createMediaStreamSource(this.stream!);
       this.sourceNode.connect(this.analyserNode);
@@ -336,6 +351,7 @@ export class AudioAnalyzer {
       const bufferLength = this.analyserNode.frequencyBinCount;
       this.fftData = new Float32Array(bufferLength);
       this.waveformData = new Float32Array(bufferLength);
+      this.onsetFftData = new Float32Array(bufferLength);
 
       this.resetState();
       this.isRunning = true;
@@ -475,6 +491,10 @@ export class AudioAnalyzer {
     // consumers (visualizer plugins) attach to it
     // once at boot and need it to outlive any single source. The context
     // is only closed on full app teardown via closeAudioContext().
+    if (this.onsetNode) {
+      try { this.analyserNode?.disconnect(this.onsetNode); } catch { /* already gone */ }
+      this.onsetNode = null;
+    }
     this.analyserNode = null;
     this._notifyGraphChange();
   }
@@ -696,7 +716,6 @@ export class AudioAnalyzer {
   }
 
   private resetState(): void {
-    this.energyHistory = [];
     this.lastBeatTime = 0;
     this.beatIntensity = 0;
     this.beatCount = 0;
@@ -704,10 +723,8 @@ export class AudioAnalyzer {
     this.estimatedBPM = 0;
     this.bpmConfidence = 0;
     this.smoothedBands = { sub: 0, bass: 0, lowMid: 0, mid: 0, highMid: 0, treble: 0, air: 0, presence: 0, high: 0 };
-    this._kickRunningAvg = 0;
-    this._snareRunningAvg = 0;
-    this._kickRefractoryUntil = 0;
-    this._snareRefractoryUntil = 0;
+    this.kickOnsets.reset();
+    this.snareOnsets.reset();
     this._lastKickAt = 0;
     this._lastSnareAt = 0;
     this.smoothedAmplitude = 0;
@@ -730,12 +747,16 @@ export class AudioAnalyzer {
     // Get frequency and time-domain data
     this.analyserNode.getFloatFrequencyData(this.fftData);
     this.analyserNode.getFloatTimeDomainData(this.waveformData);
+    const onsetFft = this.onsetNode && this.onsetFftData.length === this.fftData.length
+      ? (this.onsetNode.getFloatFrequencyData(this.onsetFftData), this.onsetFftData)
+      : undefined;
 
     const analysis = this.analyzeBuffers(
       this.fftData,
       this.waveformData,
       this.audioContext!.sampleRate,
       performance.now(),
+      onsetFft,
     );
 
     if (this.onAnalysis) {
@@ -762,6 +783,9 @@ export class AudioAnalyzer {
     waveformData: Float32Array,
     sampleRate: number,
     nowMs: number,
+    /** The same spectrum without the analyser's smoothing, for kick /
+     *  snare / beat hits. Falls back to `fftData`. */
+    onsetFft?: Float32Array,
   ): AudioAnalysis {
     const now = nowMs;
     const nyquist = sampleRate / 2;
@@ -805,25 +829,29 @@ export class AudioAnalyzer {
       this.peakLevel *= 0.995;
     }
 
-    // Beat detection using bass energy
-    const beatEnergy = rawBands.bass * 0.7 + rawBands.sub * 0.3;
-    this.energyHistory.push(beatEnergy);
-    if (this.energyHistory.length > BEAT_ENERGY_HISTORY) {
-      this.energyHistory.shift();
-    }
+    // ===== Kick / snare onset detection =====
+    // A hit is a sudden rise in its frequency range, measured against how
+    // much that range usually moves (see onsetDetector.ts), so it works
+    // over a full mix and at any input level.
+    const hitFft = onsetFft && onsetFft.length === fftData.length ? onsetFft : fftData;
+    const kick = this.kickOnsets.update(hitFft, binWidth, now);
+    const isKick = kick.onset;
+    const kickIntensity = kick.strength;
+    if (isKick) this._lastKickAt = now;
 
-    const avgEnergy = this.energyHistory.reduce((a, b) => a + b, 0) / this.energyHistory.length;
+    const snare = this.snareOnsets.update(hitFft, binWidth, now);
+    const isSnare = snare.onset;
+    const snareIntensity = snare.strength;
+    if (isSnare) this._lastSnareAt = now;
+
+    // Beat: the kick, at most one per BEAT_MIN_INTERVAL.
+    const beatEnergy = rawBands.bass * 0.7 + rawBands.sub * 0.3;
     const timeSinceLastBeat = now - this.lastBeatTime;
 
     let isBeat = false;
-    if (
-      beatEnergy > avgEnergy * BEAT_THRESHOLD &&
-      beatEnergy > 0.05 &&
-      timeSinceLastBeat > BEAT_MIN_INTERVAL &&
-      this.energyHistory.length >= 8
-    ) {
+    if (isKick && timeSinceLastBeat > BEAT_MIN_INTERVAL) {
       isBeat = true;
-      this.beatIntensity = Math.min(1, beatEnergy);
+      this.beatIntensity = Math.min(1, Math.max(beatEnergy, kickIntensity));
       this.lastBeatTime = now;
       this.beatCount++;
 
@@ -856,44 +884,6 @@ export class AudioAnalyzer {
     const spectralCentroid = magnitudeSum > 0
       ? (weightedSum / magnitudeSum) / Math.max(1, fftData.length)
       : 0;
-
-    // ===== Kick / snare onset detection =====
-    // Adaptive threshold per band: maintain a slow rolling average and
-    // fire an onset when the current band energy spikes above
-    // (avg × ratio). Refractory period after each fire prevents the same
-    // hit from re-triggering on the next frame.
-    //
-    // Kick: weighted sub + bass (low-end transient).
-    // Snare: weighted lowMid + highMid (the "snap" sits there, and we
-    //        skip mid to avoid catching vocals).
-    const kickBand = rawBands.sub * 0.5 + rawBands.bass * 0.5;
-    const snareBand = rawBands.lowMid * 0.4 + rawBands.highMid * 0.6;
-
-    const decay = AudioAnalyzer._ONSET_AVG_DECAY;
-    this._kickRunningAvg = this._kickRunningAvg * decay + kickBand * (1 - decay);
-    this._snareRunningAvg = this._snareRunningAvg * decay + snareBand * (1 - decay);
-
-    let isKick = false;
-    let kickIntensity = 0;
-    if (now > this._kickRefractoryUntil
-        && kickBand > this._kickRunningAvg * AudioAnalyzer._ONSET_THRESHOLD_RATIO
-        && kickBand > 0.06) {
-      isKick = true;
-      kickIntensity = Math.min(1, kickBand);
-      this._kickRefractoryUntil = now + AudioAnalyzer._KICK_REFRACTORY_MS;
-      this._lastKickAt = now;
-    }
-
-    let isSnare = false;
-    let snareIntensity = 0;
-    if (now > this._snareRefractoryUntil
-        && snareBand > this._snareRunningAvg * AudioAnalyzer._ONSET_THRESHOLD_RATIO
-        && snareBand > 0.05) {
-      isSnare = true;
-      snareIntensity = Math.min(1, snareBand);
-      this._snareRefractoryUntil = now + AudioAnalyzer._SNARE_REFRACTORY_MS;
-      this._lastSnareAt = now;
-    }
 
     return {
       fftData: fftData as Float32Array<ArrayBuffer>,
