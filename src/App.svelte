@@ -730,6 +730,7 @@
     type NativeEditorPreviewOverlayHandle,
     type NativeEditorPreviewOverlayPoint,
   } from './lib/api/native-renderer';
+  import { nativeGpuInfo, shouldShowIntegratedGpuBanner } from './lib/gpuWarning';
   import {
     nativeRendererRuntime,
     type NativeRendererRuntimeState,
@@ -1243,20 +1244,14 @@
   }
   async function checkGPU() {
     // First try native render-core status (this is the real GPU for native shader rendering)
+    let nativeAdapterIsSoftware = false;
     try {
       const status = await getNativeRendererStatus();
-      if (status && status.adapter_name) {
-        const name = status.adapter_name;
-        const nameLower = name.toLowerCase();
-        const discretePatterns = ['nvidia', 'geforce', 'rtx', 'gtx', 'quadro', 'radeon rx', 'radeon pro', 'arc a'];
-        const isDiscrete = discretePatterns.some(p => nameLower.includes(p));
-        gpuInfo = {
-          renderer: name,
-          vendor: nameLower.includes('nvidia') ? 'NVIDIA' : nameLower.includes('amd') || nameLower.includes('radeon') ? 'AMD' : nameLower.includes('intel') ? 'Intel' : 'Unknown',
-          isIntegrated: !isDiscrete,
-        };
-        console.log(`[GPU] Native ${status.backend ?? 'render-core'} renderer on: ${name} (${isDiscrete ? 'discrete' : 'integrated'})`);
-        return;
+      const info = nativeGpuInfo(status);
+      if (info) {
+        gpuInfo = info;
+        nativeAdapterIsSoftware = !!status?.adapter_is_software;
+        console.log(`[GPU] Native ${status.backend ?? 'render-core'} renderer on: ${info.renderer} (${status.native_caps?.adapter_device_type ?? (info.isIntegrated ? 'integrated' : 'discrete')})`);
       }
     } catch (_) {
       if (nativePrimaryRenderer) {
@@ -1266,15 +1261,21 @@
     }
 
     // Non-native builds can still read from the browser engine.
-    const engine = canvasComponent?.getEngine();
-    if (engine) {
-      gpuInfo = engine.getGPUInfo();
+    if (!gpuInfo) {
+      const engine = canvasComponent?.getEngine();
+      if (engine) {
+        gpuInfo = engine.getGPUInfo();
+      }
     }
     // Surface a one-time warning if running on integrated / software
-    // graphics. Routes the user to Settings → Performance.
-    if (gpuInfo?.isIntegrated && typeof window !== 'undefined') {
-      const dismissed = window.localStorage?.getItem(INTEGRATED_GPU_BANNER_DISMISSED_KEY);
-      if (!dismissed) showIntegratedGpuBanner = true;
+    // graphics. Routes the user to Settings → Performance. This used to sit
+    // after an early return on the native path, so Pro never showed it.
+    if (typeof window !== 'undefined') {
+      let dismissed = false;
+      try { dismissed = !!window.localStorage?.getItem(INTEGRATED_GPU_BANNER_DISMISSED_KEY); } catch { /* */ }
+      if (shouldShowIntegratedGpuBanner(gpuInfo, { dismissed, isLinux, adapterIsSoftware: nativeAdapterIsSoftware })) {
+        showIntegratedGpuBanner = true;
+      }
     }
   }
   // Check GPU after a short delay to let native renderer initialize

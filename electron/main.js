@@ -202,6 +202,7 @@ const { createPjlinkClient } = require('./pjlink.cjs');
 const { createPhoneScanStore } = require('./phone-scan-store.cjs');
 const { createWavStreamStore } = require('./wav-stream-store.cjs');
 const { createUserLoopsStore } = require('./user-loops-store.cjs');
+const { isPreviewWakeInput, shouldParkPreview } = require('./native-preview-idle.cjs');
 const { createPjlinkCredentials } = require('./pjlink-credentials.cjs');
 const pjlinkCredentials = createPjlinkCredentials({ safeStorage, dir: app.getPath('userData') });
 
@@ -2694,6 +2695,10 @@ let nativePreviewLastTextureReadWasLive = false;
 // that the core really is gone and let the display link stop.
 const NATIVE_PREVIEW_STALE_READ_GRACE_MS = 4000;
 let nativePreviewStaleReadSince = 0;
+// Last editor input (press, key, wheel, drag) or preview resize. The pump keeps
+// its display link up for a while after it (electron/native-preview-idle.cjs).
+let nativePreviewLastInputAt = 0;
+let nativePreviewLastWakeRectSignature = '';
 
 // Multi-slice zero-copy atlas state. The slice-atlas OSR window renders
 // every Spout/Syphon sender slice into one atlas texture and publishes
@@ -3461,6 +3466,7 @@ function stopNativeEditorPreviewPump(reason = 'stopped') {
   nativePreviewLastTextureReadWasLive = false;
   nativePreviewStaleReadSince = 0;
   nativePreviewLastAddonFrameCount = 0;
+  nativePreviewLastInputAt = 0;
   try {
     const addon = nativePreviewAddon || loadNativePreviewAddon();
     if (addon && typeof addon.stopPump === 'function') addon.stopPump();
@@ -3473,7 +3479,9 @@ function stopNativeEditorPreviewPump(reason = 'stopped') {
 async function nativePreviewTextureMetadataForPump() {
   const now = Date.now();
   const cachedReady = isPublishableNativeOutputTexture(nativePreviewCachedTexture);
-  if (cachedReady && now < nativePreviewNextTexturePollAt) {
+  // While parked, every tick asks the core: the cache window would otherwise
+  // let a new frame wait two ticks (up to 500 ms) before the link restarts.
+  if (cachedReady && now < nativePreviewNextTexturePollAt && !nativePreviewPausedForStaleFrame) {
     // Serving the cache inside its own poll window is a deliberate skip, not a
     // failed read: the frame counter it carries is as fresh as the last query.
     return nativePreviewCachedTexture;
@@ -3566,7 +3574,8 @@ function startNativeEditorPreviewPump() {
         }
       }
       const staleForMs = now - nativePreviewLastTextureFrameAt;
-      if (nativeDisplayLinkPump && !textureFrameChanged && staleForMs > 1000) {
+      const sinceInputMs = nativePreviewLastInputAt > 0 ? now - nativePreviewLastInputAt : Infinity;
+      if (nativeDisplayLinkPump && shouldParkPreview({ textureFrameChanged, staleForMs, sinceInputMs })) {
         if (!nativePreviewPausedForStaleFrame && typeof addon.stopPump === 'function') {
           addon.stopPump();
           nativePreviewPausedForStaleFrame = true;
@@ -3620,6 +3629,45 @@ function startNativeEditorPreviewPump() {
   nativePreviewPump.unref?.();
   console.log(`[NativePreview] pump started @ ${nativeDisplayLinkPump ? 'display-link' : `${OSR_PAINT_FPS} fps`}`);
   return true;
+}
+
+/** Restart a parked editor-preview display link now, rather than on the next
+ *  bookkeeping tick after the core's frame counter moves. Called on editor
+ *  input and on preview resize. Publishes the surface the pump last saw; the
+ *  core keeps rendering into it, so the link shows each new frame at vsync. */
+function wakeNativeEditorPreviewPump(reason = 'input') {
+  nativePreviewLastInputAt = Date.now();
+  if (!nativePreviewPausedForStaleFrame || !nativePreviewPump || !nativePreviewAttached) return false;
+  const addon = nativePreviewAddon;
+  const texture = nativePreviewCachedTexture;
+  // Whatever happens below, the next tick must ask the core afresh.
+  nativePreviewPausedForStaleFrame = false;
+  nativePreviewLastTextureFrameAt = nativePreviewLastInputAt;
+  nativePreviewNextTexturePollAt = 0;
+  if (!addon || !isPublishableNativeOutputTexture(texture)) return false;
+  const width = Number(texture.width ?? 0);
+  const height = Number(texture.height ?? 0);
+  if (!(width > 0 && height > 0)) return false;
+  let ok = false;
+  try {
+    if (typeof addon.presentSharedTexture === 'function') {
+      const sharedName = typeof texture.shared_name === 'string' ? texture.shared_name : '';
+      if (sharedName && typeof addon.setSharedTexture === 'function') {
+        ok = !!addon.setSharedTexture(sharedName, width, height);
+      }
+    } else if (typeof addon.setIOSurface === 'function') {
+      const surfaceId = Number(texture.handle ?? 0);
+      if (Number.isFinite(surfaceId) && surfaceId > 0) ok = !!addon.setIOSurface(surfaceId, width, height, false);
+    }
+  } catch (err) {
+    nativePreviewFailCount++;
+    if (nativePreviewFailCount <= 5) console.warn('[NativePreview] wake failed:', err?.message || err);
+    return false;
+  }
+  if (ok && process.env.GA_DEBUG_PREVIEW_WAKE === '1') {
+    console.log(`[NativePreview] display-link woken (${reason})`);
+  }
+  return ok;
 }
 
 // ── Native output live recorder ──
@@ -5069,6 +5117,13 @@ function updateNativeEditorPreview(rectArgs = {}) {
       });
     }
     const addonRect = nativePreviewAddonRect(rect, rectArgs);
+    // The renderer re-sends an unchanged rect every 500 ms to verify it, and
+    // nativePreviewLastRectSignature is cleared whenever that check misses, so
+    // only a change from the last rect seen here counts as activity.
+    if (signature !== nativePreviewLastWakeRectSignature) {
+      nativePreviewLastWakeRectSignature = signature;
+      wakeNativeEditorPreviewPump('resize');
+    }
     const status = addon.update(handle, addonRect);
     nativePreviewAttached = !!status?.attached;
     const geometryMatches = nativePreviewGeometryMatches(addonRect, status);
@@ -7975,6 +8030,12 @@ function createMainWindow() {
     mainWindow.once('closed', () => clearInterval(underlayWatch));
   }
   mainWindow.webContents.on('did-finish-load', stabilizeNativeEditorHost);
+  // Editor input restarts a parked preview display link straight away
+  // (electron/native-preview-idle.cjs), so the first edit after a pause is
+  // not held back until the pump notices the core's next frame.
+  mainWindow.webContents.on('input-event', (_event, inputEvent) => {
+    if (nativePreviewPump && isPreviewWakeInput(inputEvent)) wakeNativeEditorPreviewPump(inputEvent.type);
+  });
 
   if (process.platform === 'darwin') {
     mainWindow.setWindowButtonVisibility(true);

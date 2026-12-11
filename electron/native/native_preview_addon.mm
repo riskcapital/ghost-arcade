@@ -418,6 +418,7 @@ static CGDirectDisplayID GhostDisplayIDForWindow(NSWindow* window) {
 }
 
 - (void)setFrame:(NSRect)frame {
+  const NSSize previousSize = self.bounds.size;
   [super setFrame:frame];
   // CAMetalLayer is a local child of the AppKit-owned backing layer. Keeping
   // those coordinate spaces separate is essential: assigning self.bounds to a
@@ -444,6 +445,18 @@ static CGDirectDisplayID GhostDisplayIDForWindow(NSWindow* window) {
     contentRect_ = self.bounds;
   }
   [self snapshotGeometry];
+  // A new drawable size leaves the layer without a picture of that size until
+  // something presents. With the pump parked (the core's frame counter has
+  // been still), nothing would until the next edit, so the resized preview
+  // sat blank or stretched. Present the latest frame once now; a running
+  // pump picks the change up from redrawNeeded_ on its next tick instead.
+  if (!pumpActive_ && !NSEqualSizes(previousSize, self.bounds.size)) {
+    BOOL hasSurface = NO;
+    @synchronized (self) {
+      hasSurface = activeSurfaceID_ != 0;
+    }
+    if (hasSurface) [self schedulePresentActiveIOSurfaceForced:YES];
+  }
 }
 
 - (void)setContentRect:(NSRect)rect generation:(uint64_t)generation {
