@@ -180,7 +180,10 @@
     const effects = nativeUnsupportedEffectTypes(layer);
     if (effects.length > 0) return `effect:${effects.join(',')}:not-native`;
     const sourceReason = nativeUnsupportedSourceReason(layer, false, {
-      nativeVideoDecodePumpReady: $nativeRendererRuntime.fullV2Ready,
+      // Per-feature, not fullV2Ready: full-v2 also waits on unrelated gates
+      // (texture-share sender, zero-copy editor preview, Stage3D parity), so
+      // gating on it badged video layers the core was already playing.
+      nativeVideoDecodePumpReady: $nativeRendererRuntime.nativeVideoDecodePumpReady,
     });
     if (
       layer?.type === 'gpu' &&

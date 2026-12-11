@@ -4,6 +4,8 @@ import { get } from 'svelte/store';
 import {
   deriveNativeRendererRuntimeState,
   inferNativeGraphRuntimeFlags,
+  NATIVE_VIDEO_DECODE_PUMP_FEATURES,
+  nativeVideoDecodePumpReadyFromFeatures,
   nativeRendererMainDriverGateChecks,
   nativeRendererRuntime,
   nativeRendererModeLabel,
@@ -864,6 +866,53 @@ describe('native renderer runtime state', () => {
       nativeGraphRouteLastFailure: 'particle-field:layer-a:missing source-frame render',
     });
 
+    resetNativeRendererRuntime();
+  });
+});
+
+describe('native video decode pump readiness (layer badges)', () => {
+  const pumpFeatures = Object.fromEntries(
+    NATIVE_VIDEO_DECODE_PUMP_FEATURES.map((feature) => [feature, true]),
+  ) as Record<string, boolean>;
+
+  it('is true from the decode features alone while full-v2 is still pending elsewhere', () => {
+    // Linux / CPU-mirror preview / no Syphon-Spout sender: full_v2 is not ok,
+    // but the core decodes video, so video layers must not be badged.
+    const report = readiness(
+      {
+        shadow: { ok: true, detail: 'shadow ready' },
+        output_driver: { ok: true, detail: 'output ready' },
+        full_v2: { ok: false, detail: 'pending', blockers: ['native texture-share sender is not active-ready'] },
+      },
+      { capabilities: capabilities(pumpFeatures) },
+    );
+    const state = deriveNativeRendererRuntimeState(status(), report, {
+      capabilities: report.capabilities,
+    });
+    expect(state.fullV2Ready).toBe(false);
+    expect(state.nativeVideoDecodePumpReady).toBe(true);
+  });
+
+  it('is false when any decode-pump feature is missing', () => {
+    for (const missing of NATIVE_VIDEO_DECODE_PUMP_FEATURES) {
+      expect(nativeVideoDecodePumpReadyFromFeatures({ ...pumpFeatures, [missing]: false })).toBe(false);
+    }
+    expect(nativeVideoDecodePumpReadyFromFeatures(pumpFeatures)).toBe(true);
+    expect(nativeVideoDecodePumpReadyFromFeatures(null)).toBe(false);
+  });
+
+  it('keeps the startup value across status polls that carry no capabilities', () => {
+    resetNativeRendererRuntime();
+    updateNativeRendererRuntimeFromStartup(
+      status(),
+      readiness({ full_v2: { ok: false, detail: 'pending' } }, { capabilities: capabilities(pumpFeatures) }),
+      capabilities(pumpFeatures),
+      false,
+      false,
+    );
+    expect(get(nativeRendererRuntime).nativeVideoDecodePumpReady).toBe(true);
+    updateNativeRendererRuntimeFromStatus(status());
+    expect(get(nativeRendererRuntime).nativeVideoDecodePumpReady).toBe(true);
     resetNativeRendererRuntime();
   });
 });

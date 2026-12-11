@@ -236,3 +236,54 @@ describe('native scene ownership across editor and workspace changes', () => {
     expect(lastSubmittedBatch()).toContainEqual({ type: 'remove_layer', layer_id: 'vj-layer-0' });
   });
 });
+
+describe('native renderer sync output size', () => {
+  const setOutputIn = (commands: any[] | null) =>
+    (commands ?? []).filter((command: any) => command.type === 'set_output');
+
+  it('re-sends set_output on the next frame when the batch carrying it fails', async () => {
+    const sync = new NativeRendererSyncCtor() as any;
+    sync.running = true;
+    sync.startupReady = true;
+
+    failNextBatch = true;
+    // flushOnce rethrows a failed batch; the flush loop reports and moves on.
+    await expect(sync.flushOnce(1280, 720, [])).rejects.toThrow('test transport interruption');
+    expect(setOutputIn(lastSubmittedBatch())).toHaveLength(1);
+    expect(sync.sentWidth).toBe(0);
+    expect(sync.sentHeight).toBe(0);
+
+    invokeCalls.length = 0;
+    await sync.flushOnce(1280, 720, []);
+    expect(setOutputIn(lastSubmittedBatch())).toEqual([
+      expect.objectContaining({ width: 1280, height: 720 }),
+    ]);
+    expect(sync.sentWidth).toBe(1280);
+    expect(sync.sentHeight).toBe(720);
+
+    // Once delivered it is not repeated.
+    invokeCalls.length = 0;
+    await sync.flushOnce(1280, 720, []);
+    expect(setOutputIn(lastSubmittedBatch())).toHaveLength(0);
+  });
+
+  it('keeps the size pending when a frame is abandoned for an urgent clip trigger', async () => {
+    const sync = new NativeRendererSyncCtor() as any;
+    sync.running = true;
+    sync.startupReady = true;
+    const renderGraphs = sync.renderNativeGraphSources.bind(sync);
+    sync.renderNativeGraphSources = async (...args: any[]) => {
+      sync.urgentVideoRevision += 1;
+      return renderGraphs(...args);
+    };
+    await sync.flushOnce(1600, 900, []);
+    expect(sync.sentWidth).toBe(0);
+    expect(sync.flushAgain).toBe(true);
+
+    sync.renderNativeGraphSources = renderGraphs;
+    invokeCalls.length = 0;
+    await sync.flushOnce(1600, 900, []);
+    expect(setOutputIn(lastSubmittedBatch())).toHaveLength(1);
+    expect(sync.sentWidth).toBe(1600);
+  });
+});
