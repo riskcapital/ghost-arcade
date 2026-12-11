@@ -976,6 +976,7 @@
  "Add layers in Mapping first: each one is a piece.",
  "Add light painting layer",
  "Add lines layer",
+ "Add live data feeds, keep their API keys in the keychain, and use their values in parameters and shaders.",
  "Add locators in Live's Arrangement View (right-click the timeline → Add Locator, or use the button above) at each section — Intro, Verse, Drop. They appear here; drop a visual on each and the show plays itself with the arrangement.",
  "Add mask layer — masks every layer below it",
  "Add new block",

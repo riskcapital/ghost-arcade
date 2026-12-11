@@ -32,6 +32,7 @@ export const helpTopics: Record<string, { title: string; description: string }> 
   'render-core': { title: 'Native renderer', description: 'Inspect the native GPU renderer and its current status.' },
   performance: { title: 'Playback and performance', description: 'Choose media formats and quality settings appropriate to your show.' },
   wled: { title: 'WLED LED output', description: 'Connect a WLED controller, map LEDs to the composition, and check wiring with test patterns.' },
+  datahub: { title: 'Data feeds', description: 'Add live data feeds, keep their API keys in the keychain, and use their values in parameters and shaders.' },
   settings: { title: 'Settings', description: 'Configure application preferences and connected devices.' },
   troubleshooting: { title: 'Troubleshooting', description: 'Check status and resolve problems with the app or connected devices.' },
 };
