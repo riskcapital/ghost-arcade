@@ -7404,12 +7404,14 @@ fn fs_main() -> @location(0) vec4<f32> {
     void this.ensureVideosynthShaders();
     void this.warmNativeEffectPassPipeline();
     void this.warmNativeVjPipelines();
-    const status = await getNativeRendererStatus().catch(() => null);
-    if (status) {
+    // Log only: not awaited, so this status round trip stays off the path
+    // to the first frame (start() waits for this warm-up).
+    void getNativeRendererStatus().catch(() => null).then((status) => {
+      if (!status) return;
       console.log(
         `[NativeRendererSync] native WGSL warm-up cache=${status.shader_cache_entries} compiled=${status.shader_precompile_compiled} failed=${status.shader_precompile_failed} dropped=${status.shader_precompile_dropped}`,
       );
-    }
+    });
   }
 
   /** Build one real effect-pass pipeline at startup.

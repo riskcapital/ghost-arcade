@@ -459,6 +459,9 @@ struct RenderState {
     frame_uniform_pool: Vec<NativeComputeGraphGpuBuffer>,
     frame_uniform_cursor: usize,
     allow_async_compile: bool,
+    /// Graph layer jobs the last `render` left out because their pipelines
+    /// were still warming (indices into the jobs it was given).
+    held_graph_jobs: Vec<usize>,
     /// On only while the frame renders its bound shader layers: their new
     /// pipelines build on a worker thread. A render a command asks for
     /// builds at once.

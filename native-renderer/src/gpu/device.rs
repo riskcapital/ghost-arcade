@@ -1398,6 +1398,7 @@ impl RenderState {
             frame_uniform_pool: Vec::new(),
             frame_uniform_cursor: 0,
             allow_async_compile: false,
+            held_graph_jobs: Vec::new(),
             shader_async_compile: false,
             pipeline_work: HashMap::new(),
             pipeline_failures: HashMap::new(),

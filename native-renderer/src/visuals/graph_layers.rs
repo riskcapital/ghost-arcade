@@ -417,6 +417,11 @@ pub(crate) fn graph_job_structure_signature(job: &NativeGraphFrameJob) -> String
 }
 
 pub(crate) fn graph_frame_job_order(jobs: &[NativeGraphFrameJob]) -> Vec<usize> {
+    graph_dependency_order(&graph_frame_job_dependencies(jobs))
+}
+
+/// For each job, the other jobs that write a source slot it reads.
+fn graph_frame_job_dependencies(jobs: &[NativeGraphFrameJob]) -> Vec<HashSet<usize>> {
     let mut writers = HashMap::<usize, Vec<usize>>::new();
     for (index, job) in jobs.iter().enumerate() {
         for plan in &job.render_plans {
@@ -425,14 +430,71 @@ pub(crate) fn graph_frame_job_order(jobs: &[NativeGraphFrameJob]) -> Vec<usize> 
             }
         }
     }
-    let dependencies = jobs.iter().enumerate().map(|(index, job)| {
+    jobs.iter().enumerate().map(|(index, job)| {
         job.render_plans.iter().flat_map(|plan| plan.bindings.iter())
             .chain(job.pass_plans.iter().flat_map(|plan| plan.bindings.iter()))
             .filter_map(|binding| binding.source_slot.and_then(|slot| writers.get(&slot)))
             .flat_map(|writers| writers.iter().copied()).filter(|writer| *writer != index)
             .collect::<HashSet<_>>()
-    }).collect::<Vec<_>>();
-    graph_dependency_order(&dependencies)
+    }).collect::<Vec<_>>()
+}
+
+/// The jobs to hold this frame: the warming ones, and every job that reads
+/// (directly or through another job) a slot one of them writes. A reader
+/// must not run ahead of its writer: a VJ mix moved onto a new crossfade
+/// carrier would otherwise sample the carrier's empty slot and show the row
+/// beneath for the frames the carrier warms. Held together, the reader keeps
+/// its last picture, as the whole frame did before. Sorted.
+pub(crate) fn graph_jobs_to_hold(jobs: &[NativeGraphFrameJob], warming: &[usize]) -> Vec<usize> {
+    if warming.is_empty() {
+        return Vec::new();
+    }
+    let dependencies = graph_frame_job_dependencies(jobs);
+    let mut held = warming.iter().copied().filter(|index| *index < jobs.len()).collect::<HashSet<_>>();
+    loop {
+        let readers = (0..jobs.len())
+            .filter(|index| !held.contains(index) && dependencies[*index].iter().any(|writer| held.contains(writer)))
+            .collect::<Vec<_>>();
+        if readers.is_empty() {
+            break;
+        }
+        held.extend(readers);
+    }
+    let mut held = held.into_iter().collect::<Vec<_>>();
+    held.sort_unstable();
+    held
+}
+
+/// The jobs that run this frame, in dependency order, without the held ones
+/// (see `graph_jobs_to_hold`).
+pub(crate) fn graph_frame_job_order_holding(jobs: &[NativeGraphFrameJob], held: &[usize]) -> Vec<usize> {
+    let mut order = graph_frame_job_order(jobs);
+    order.retain(|index| !held.contains(index));
+    order
+}
+
+/// Takes the held jobs out of a frame's job list. Jobs from index `generated`
+/// on came from the queue (one-shot jobs) and are returned so they can be
+/// queued again; the per-frame ones before it are rebuilt next frame.
+pub(crate) fn take_held_graph_jobs(
+    jobs: &mut Vec<NativeGraphFrameJob>,
+    generated: usize,
+    held: &[usize],
+) -> Vec<NativeGraphFrameJob> {
+    if held.is_empty() {
+        return Vec::new();
+    }
+    let mut kept = Vec::with_capacity(jobs.len());
+    let mut requeue = Vec::new();
+    for (index, job) in std::mem::take(jobs).into_iter().enumerate() {
+        if !held.contains(&index) {
+            kept.push(job);
+        } else if index >= generated {
+            requeue.push(job);
+        }
+    }
+    *jobs = kept;
+    requeue
 }
 
 pub(crate) fn native_graph_buffer_safe_id(value: &str) -> String {
@@ -1851,6 +1913,46 @@ mod tests {
     fn queued_effect_jobs_run_before_persistent_transition_readers() {
         let jobs = [graph_test_job(3, Some(2)), graph_test_job(2, Some(1)), graph_test_job(1, None)];
         assert_eq!(graph_frame_job_order(&jobs), [2, 1, 0]);
+    }
+
+    #[test]
+    fn a_warming_graph_layer_is_held_while_every_other_layer_renders() {
+        // Five live layers; layer 1 has a shader still compiling. Layer 2
+        // reads layer 1's slot and layer 4 reads layer 2's (a mix over a
+        // carrier over a clip): they wait with it. Layers 0 and 3 do not
+        // depend on it and render, instead of every layer freezing.
+        let jobs = [graph_test_job(5, None), graph_test_job(6, None),
+            graph_test_job(7, Some(6)), graph_test_job(8, None), graph_test_job(9, Some(7))];
+        let held = graph_jobs_to_hold(&jobs, &[1]);
+        assert_eq!(held, [1, 2, 4]);
+        let order = graph_frame_job_order_holding(&jobs, &held);
+        assert_eq!(order.len(), 2);
+        for live in [0, 3] {
+            assert!(order.contains(&live), "layer {live} must still render");
+        }
+        // Nothing warming: nothing held, the plain dependency order.
+        assert!(graph_jobs_to_hold(&jobs, &[]).is_empty());
+        assert_eq!(graph_frame_job_order_holding(&jobs, &[]), graph_frame_job_order(&jobs));
+        // A warming reader does not hold its writer.
+        assert_eq!(graph_jobs_to_hold(&jobs, &[4]), [4]);
+    }
+
+    #[test]
+    fn held_graph_jobs_leave_the_frame_and_queued_ones_are_queued_again() {
+        // Jobs 0..2 are this frame's per-frame layer jobs (rebuilt next frame);
+        // 2..4 came from the one-shot queue and must not be lost.
+        let mut jobs = vec![graph_test_job(1, None), graph_test_job(2, None),
+            graph_test_job(3, None), graph_test_job(4, None)];
+        let requeue = take_held_graph_jobs(&mut jobs, 2, &[1, 3]);
+        let slot = |job: &NativeGraphFrameJob| match job.render_plans[0].target {
+            NativeComputeGraphRenderTarget::SourceFrame { slot, .. } => slot,
+            _ => unreachable!(),
+        };
+        assert_eq!(jobs.iter().map(slot).collect::<Vec<_>>(), [1, 3]);
+        assert_eq!(requeue.iter().map(slot).collect::<Vec<_>>(), [4]);
+        let mut untouched = vec![graph_test_job(1, None)];
+        assert!(take_held_graph_jobs(&mut untouched, 1, &[]).is_empty());
+        assert_eq!(untouched.len(), 1);
     }
 
     #[test]

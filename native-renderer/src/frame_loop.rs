@@ -248,25 +248,12 @@ impl App {
         let stage3d_mesh_frame = self.stage3d_mesh_frame();
         let scene_overlay_items = self.scene_overlay_items();
         let native_graph_buffer_budget_bytes = self.native_graph_buffer_budget_bytes();
-        let native_graph_job_count = (native_graph_jobs.len() + composite_graph_jobs.len()) as u64;
-        let native_graph_compute_pass_count = native_graph_jobs
-            .iter().chain(composite_graph_jobs.iter())
-            .map(|job| job.pass_plans.len() as u64)
-            .fold(0u64, u64::saturating_add);
-        let native_graph_render_pass_count = native_graph_jobs
-            .iter().chain(composite_graph_jobs.iter())
-            .map(|job| job.render_plans.len() as u64)
-            .fold(0u64, u64::saturating_add);
-        let native_graph_source_frame_render_count = native_graph_jobs
-            .iter()
-            .flat_map(|job| job.render_plans.iter())
-            .filter(|render| {
-                matches!(
-                    render.target,
-                    NativeComputeGraphRenderTarget::SourceFrame { .. }
-                )
-            })
-            .count() as u64;
+        let [
+            mut native_graph_job_count,
+            mut native_graph_compute_pass_count,
+            mut native_graph_render_pass_count,
+            mut native_graph_source_frame_render_count,
+        ] = graph_job_counts(&native_graph_jobs, &composite_graph_jobs);
         let native_task_count = gpu_layers
             .len()
             .saturating_add(native_graph_job_count.min(usize::MAX as u64) as usize)
@@ -327,6 +314,11 @@ impl App {
         );
         let pipeline_warming = render_result.as_ref().err().is_some_and(|error| error.starts_with("native pipeline is warming"));
         if pipeline_warming {
+            // Graph layers that are still warming are held per job inside the
+            // render (see `render_native_graph_layer_jobs`), so this whole-frame
+            // retry is left for a warming composition effect, or a layer whose
+            // pipeline was evicted between the check and the draw.
+            //
             // Keep unrelated live sources, transforms and output controls moving
             // while a new graph warms. A graph that has rendered before keeps its
             // cached source frame; a new one composites as transparent, because
@@ -350,6 +342,22 @@ impl App {
             // The master is rendered even if the swapchain has no drawable.
             self.ready_composite_graph_jobs = composite_graph_jobs.clone();
             self.ready_composite_output_index = composite_output_index;
+            // Graph layers still warming were held out of this frame (their
+            // slots keep the last picture) while every other layer rendered.
+            // Queued jobs among them go back on the queue, as above.
+            // The graph stats count only what was drawn: callers wait on
+            // `compute_graph_source_frame_renders` for a graph's first picture.
+            let held = std::mem::take(&mut renderer.held_graph_jobs);
+            if !held.is_empty() {
+                let requeue = take_held_graph_jobs(&mut native_graph_jobs, generated_graph_jobs, &held);
+                self.pending_native_graph_jobs.extend(requeue);
+                [
+                    native_graph_job_count,
+                    native_graph_compute_pass_count,
+                    native_graph_render_pass_count,
+                    native_graph_source_frame_render_count,
+                ] = graph_job_counts(&native_graph_jobs, &composite_graph_jobs);
+            }
         }
         // Deck confidence monitors ride the same frame: two small composite
         // passes over the bank-tagged layers, after the program render so
@@ -722,4 +730,18 @@ impl App {
             Some(next_frame_at)
         }
     }
+}
+
+/// Jobs, compute passes and render passes of a frame's graph jobs (layer and
+/// composition), and the layer render passes that draw into a source frame.
+fn graph_job_counts(native: &[NativeGraphFrameJob], composite: &[NativeGraphFrameJob]) -> [u64; 4] {
+    let all = || native.iter().chain(composite.iter());
+    let jobs = (native.len() + composite.len()) as u64;
+    let passes = all().map(|job| job.pass_plans.len() as u64).fold(0u64, u64::saturating_add);
+    let renders = all().map(|job| job.render_plans.len() as u64).fold(0u64, u64::saturating_add);
+    let source_frame_renders = native.iter()
+        .flat_map(|job| job.render_plans.iter())
+        .filter(|render| matches!(render.target, NativeComputeGraphRenderTarget::SourceFrame { .. }))
+        .count() as u64;
+    [jobs, passes, renders, source_frame_renders]
 }
