@@ -76,6 +76,15 @@
     studioEditorLayer,
     studioTimelineId,
   }: Props = $props();
+
+  // macOS: the window's traffic lights would sit on the Studio's bar; hide
+  // them while it is open (electron/ipc/app.cjs window_buttons_visible).
+  $effect(() => {
+    if (!showInteractiveStudio) return;
+    const api = (window as unknown as { electronAPI?: { invoke: (c: string, a?: unknown) => Promise<unknown> } }).electronAPI;
+    void api?.invoke('window_buttons_visible', false).catch(() => {});
+    return () => { void api?.invoke('window_buttons_visible', true).catch(() => {}); };
+  });
 </script>
 
 <!-- The p5.js sketch editor, opened from a sketch layer or a tray item.
@@ -90,24 +99,31 @@
 
 {#if showInteractiveStudio}
   <div class="studio-workshop-backdrop"><section bind:this={studioDialog} class="studio-workshop" role="dialog" aria-label={interactiveOn?'Interactive Studio tools':'Phone calibration'} aria-modal="true" tabindex="-1">
-    <nav>
+    {#snippet pageSwitch()}
       <div class="ga-segmented" role="group" aria-label="Interactive Studio pages">
         {#if interactiveOn}<button class:active={studioPage==='interactive'} aria-pressed={studioPage==='interactive'} onclick={()=>{studioPage='interactive';studioWatchTarget();}}>Interactive Studio</button>{/if}
         <button class:active={studioPage==='calibration'} aria-pressed={studioPage==='calibration'} onclick={()=>studioPage='calibration'}>Phone calibration{pendingPhoneCalibration?' •':''}</button>
       </div>
-      <!-- The editor's own header closes it; the calibration page needs a way out. -->
-      {#if studioPage==='calibration'}<button class="studio-workshop-close" onclick={closeInteractiveStudio}>Close</button>{/if}
-    </nav>
+    {/snippet}
+    <!-- The editor's own bar carries Back and the page switch; the calibration
+         page gets the same bar on its own. -->
+    {#if studioPage==='calibration'}
+      <nav>
+        <button class="studio-workshop-close" onclick={closeInteractiveStudio} title="Back to the app (Esc)">‹ Back</button>
+        <strong class="studio-workshop-title">Phone calibration</strong>
+        {#if interactiveOn}{@render pageSwitch()}{/if}
+      </nav>
+    {/if}
     <!-- The editor stays mounted behind the calibration page: remounting it
          would restore the scene it was opened with and publish that over
          every edit made since. -->
     {#if interactiveOn}<div class="studio-page" style:display={studioPage==='interactive'?'contents':'none'}>
-      {#key studioEditorRevision}<InteractiveStudio bind:this={studioEditor} aspect={canvasAspect} visible={studioPage==='interactive'} initialPaused={studioEditorPaused} nativeOutput nativeFrame={studioNativeFrame} initialActive={studioEditorActive} initialScene={studioEditorScene} phoneScan={studioPhoneScan} onscene={editStudioScene} onpointer={studioPointer} onview={studioView} onworldaction={studioWorldAction} captureScene={captureStudioScene} onrestore={restoreStudioAnimation} onparam={studioParamRecord} liveValue={studioLiveValue} onkeyframe={studioAddKeyframe} ontimeline={studioToggleTimeline} mappingSurfaces={studioMappingSurfaces($project.layers,studioEditorLayer)} onclose={closeInteractiveStudio}><KeyframeTimeline slot="timeline" embedded targetId={studioTimelineId}/></InteractiveStudio>{/key}
+      {#key studioEditorRevision}<InteractiveStudio bind:this={studioEditor} aspect={canvasAspect} visible={studioPage==='interactive'} initialPaused={studioEditorPaused} nativeOutput nativeFrame={studioNativeFrame} initialActive={studioEditorActive} initialScene={studioEditorScene} phoneScan={studioPhoneScan} onscene={editStudioScene} onpointer={studioPointer} onview={studioView} onworldaction={studioWorldAction} captureScene={captureStudioScene} onrestore={restoreStudioAnimation} onparam={studioParamRecord} liveValue={studioLiveValue} onkeyframe={studioAddKeyframe} ontimeline={studioToggleTimeline} mappingSurfaces={studioMappingSurfaces($project.layers,studioEditorLayer)} onclose={closeInteractiveStudio}><KeyframeTimeline slot="timeline" embedded targetId={studioTimelineId}/><div slot="pages" style="display:contents">{@render pageSwitch()}</div></InteractiveStudio>{/key}
     </div>{/if}
     {#if studioPage==='calibration'}<DesktopCalibrationImport incoming={pendingPhoneCalibration}/>{/if}
   </section></div>
 {/if}
 
 <style>
-.studio-workshop-backdrop{position:fixed;inset:0;z-index:9999;background:#000b;display:grid;place-items:center;padding:24px}.studio-workshop{width:min(1200px,96vw);max-height:94vh;overflow:auto;background:var(--ga-inspector-bg,var(--ga-card,#141414));color:var(--ga-ink-0,#eee);border:1px solid var(--ga-line-3,#444);border-radius:var(--ga-r-soft,6px)}.studio-workshop nav{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;border-bottom:1px solid var(--ga-line-2)}.studio-workshop-close{height:var(--ga-bar-control-h);padding:0 12px;background:var(--ga-card,#16140f);color:var(--ga-ink-0);border:1px solid var(--ga-line-2);border-radius:var(--ga-r-hard,5px);font:inherit;font-size:var(--ga-text-body);font-weight:600;cursor:pointer}.studio-workshop-close:hover{border-color:var(--ga-line-3)}.studio-workshop:focus{outline:none}
+.studio-workshop-backdrop{position:fixed;inset:0;z-index:9999;background:#000b;display:grid;place-items:center;padding:24px}.studio-workshop{width:min(1200px,96vw);max-height:94vh;overflow:auto;background:var(--ga-inspector-bg,var(--ga-card,#141414));color:var(--ga-ink-0,#eee);border:1px solid var(--ga-line-3,#444);border-radius:var(--ga-r-soft,6px)}.studio-workshop nav{display:flex;align-items:center;justify-content:flex-start;gap:var(--ga-bar-group-gap,14px);min-height:var(--ga-bar-h,48px);box-sizing:border-box;padding:0 14px;border-bottom:1px solid var(--ga-line-2)}.studio-workshop-title{font-size:var(--ga-text-title,14px);font-weight:var(--ga-weight-title,650)}.studio-workshop-close{height:var(--ga-bar-control-h);padding:0 12px;background:var(--ga-card,#16140f);color:var(--ga-ink-0);border:1px solid var(--ga-line-2);border-radius:var(--ga-r-hard,5px);font:inherit;font-size:var(--ga-text-body);font-weight:600;cursor:pointer}.studio-workshop-close:hover{border-color:var(--ga-line-3)}.studio-workshop:focus{outline:none}
 </style>

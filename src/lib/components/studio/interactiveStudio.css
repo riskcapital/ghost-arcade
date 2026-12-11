@@ -1374,3 +1374,24 @@
   opacity: 0;
   cursor: pointer;
 }
+
+/* One bar: Back, the title, the page switch, then the editor's actions. */
+.interactive-workspace .header-title {
+  display: flex;
+  align-items: center;
+  gap: var(--ga-bar-group-gap, 14px);
+  min-width: 0;
+}
+.interactive-workspace .header-title .back-action {
+  height: var(--ga-bar-control-h, 30px);
+  padding: 0 12px;
+  background: var(--ga-card, #16140f);
+  color: var(--ga-ink-0);
+  border: 1px solid var(--ga-line-2);
+  border-radius: var(--ga-r-hard, 5px);
+  font: inherit;
+  font-size: var(--ga-text-body, 13px);
+  font-weight: 600;
+  cursor: pointer;
+}
+.interactive-workspace .header-title .back-action:hover { border-color: var(--ga-line-3); }

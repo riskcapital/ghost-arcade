@@ -1181,7 +1181,7 @@
     onfullscreen={() => (fullScreen = !fullScreen)}
     onclose={closeEditor}
     {onoutputsettings}
-  />
+  ><svelte:fragment slot="pages"><slot name="pages" /></svelte:fragment></InteractiveHeader>
   <div class="layout">
     <div class="work">
       <InteractiveToolbar

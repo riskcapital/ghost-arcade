@@ -28,7 +28,16 @@
 
 <header>
   <div class="header-title">
+    {#if !handheld}
+      <button
+        class="back-action"
+        onclick={onclose}
+        aria-label="Back to the app"
+        title={outputActive ? 'Back to the app (Esc). The scene keeps playing.' : 'Back to the app (Esc)'}
+      >‹ Back</button>
+    {/if}
     <h2>Interactive Studio <span class="engine-badge">{engineLabel}</span></h2>
+    <slot name="pages" />
   </div>
   <div class="header-actions">
     {#if ontimeline}<button onclick={ontimeline}>◇ Keyframes</button>{/if}
@@ -42,15 +51,6 @@
     </button>
     {#if handheld}
       <button class="close-action" onclick={onclose} aria-label="Return to performance controls">Back</button>
-    {:else}
-      <button
-        class="close-action"
-        onclick={onclose}
-        aria-label="Close Interactive Studio"
-        title={outputActive ? 'Close the editor (Esc). The scene keeps playing.' : 'Close the editor (Esc)'}
-      >
-        <Icon name="close" size={14} />Close
-      </button>
     {/if}
   </div>
 </header>

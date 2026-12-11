@@ -13,6 +13,8 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 // Allowed IPC commands — restrict renderer to known-safe operations
 const ALLOWED_IPC_COMMANDS = new Set([
+  // Window chrome
+  'window_buttons_visible',
   // Spout
   'spout_is_available', 'spout_list_senders', 'spout_start_sender', 'spout_stop_sender',
   'spout_send_frame', 'spout_send_image', 'spout_get_status',
