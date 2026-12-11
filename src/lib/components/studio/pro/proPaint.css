@@ -235,7 +235,7 @@
 .sel-overlay line { stroke: var(--ga-coral-400, #ff7759); stroke-width: 1.5; }
 .sel-overlay .h { fill: #16140f; stroke: var(--ga-coral-400, #ff7759); stroke-width: 2; }
 .sel-overlay .h.turn { fill: var(--ga-coral-400, #ff7759); }
-.sel-bar { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 6px; border-radius: 14px; background: rgba(22, 20, 15, 0.94); border: 1px solid var(--ga-line-3, rgba(245, 236, 222, 0.24)); box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5); max-width: calc(100% - 24px); flex-wrap: wrap; justify-content: center; }
+.sel-bar { position: absolute; top: 12px; left: 12px; right: 12px; width: fit-content; margin-inline: auto; display: flex; align-items: center; gap: 6px; padding: 6px; border-radius: 14px; background: rgba(22, 20, 15, 0.94); border: 1px solid var(--ga-line-3, rgba(245, 236, 222, 0.24)); box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5); flex-wrap: wrap; justify-content: center; }
 .sel-bar span { font-size: 13px; color: var(--ga-ink-1, #ada9a2); padding: 0 8px; }
 .sel-bar button { min-height: 44px; min-width: 44px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13)); background: var(--ga-slot, #060504); font-size: 13px; }
 .sel-bar button.done { border-color: var(--ga-coral-400, #ff7759); color: #ffc1af; }
