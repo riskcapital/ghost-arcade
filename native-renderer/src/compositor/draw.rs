@@ -408,6 +408,7 @@ impl RenderState {
         // Outputs recorded after the last frame's program (none, normally:
         // finish_frame sends them) go first; then the presenter's uniform
         // slots are free to reuse.
+        self.held_graph_jobs.clear();
         self.submit_outputs();
         self.output_presenter.begin_frame();
         self.refresh_source_frame_bind_groups();
@@ -498,7 +499,7 @@ impl RenderState {
         // Check the whole frame before any graph mutates simulation state.
         self.frame_uniform_cursor = 0;
         if !frozen && output_gate > 0.0 { self.admit_graph_jobs(native_graph_jobs.iter().chain(composite_graph_jobs.iter()))?; }
-        self.render_native_graph_frame_jobs(&mut mirror_encoder, native_graph_jobs)?;
+        self.held_graph_jobs = self.render_native_graph_layer_jobs(&mut mirror_encoder, native_graph_jobs)?;
         // A graph that renders into a slot for the first time creates that
         // slot's texture while encoding (per-source store). Rebind before
         // compositing, or this frame reads the empty placeholder (a black
@@ -592,7 +593,10 @@ impl RenderState {
         self.texture_share_submitted();
         self.ndi_submitted();
         if !frozen && output_gate > 0.0 {
-            self.mark_graph_frames_submitted(native_graph_jobs.iter().flat_map(|job| job.render_plans.iter()).filter_map(|plan| match plan.target {
+            // A held (still warming) job drew nothing: its slot is not ready.
+            let held = &self.held_graph_jobs;
+            let drawn = native_graph_jobs.iter().enumerate().filter(|(index, _)| !held.contains(index)).map(|(_, job)| job);
+            self.mark_graph_frames_submitted(drawn.flat_map(|job| job.render_plans.iter()).filter_map(|plan| match plan.target {
                 NativeComputeGraphRenderTarget::SourceFrame { slot, .. } => Some(slot), _ => None,
             }));
         }

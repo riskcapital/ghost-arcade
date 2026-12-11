@@ -333,10 +333,134 @@ impl RenderState {
         encoder: &mut wgpu::CommandEncoder,
         jobs: &[NativeGraphFrameJob],
     ) -> Result<(), String> {
+        self.encode_native_graph_frame_jobs(encoder, jobs, &[])
+    }
+
+    /// The program's graph layers, each on its own: a layer whose pipelines
+    /// are still being built is held (left out of this frame, so its slot
+    /// keeps its last picture), together with any job that reads its slot,
+    /// while every other layer renders. Returns the held jobs' indices. Before this, one warming layer failed the whole
+    /// frame and the retry dropped every graph job, freezing all of them
+    /// until the new shader was built.
+    ///
+    /// A held job is left out before anything of it runs: no buffer upsert,
+    /// no pass. Its one-shot init passes (keyed on ready frames, see
+    /// `curl_bake_ready_frames`) therefore still see a clean first frame.
+    pub(crate) fn render_native_graph_layer_jobs(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        jobs: &[NativeGraphFrameJob],
+    ) -> Result<Vec<usize>, String> {
+        // First mark every built pipeline these jobs use as used this frame,
+        // so queueing a missing one cannot evict a ready layer's pipeline to
+        // make room (eviction takes only pipelines not used this frame).
+        let missing = jobs.iter()
+            .map(|job| self.native_graph_job_pipelines(job, false))
+            .collect::<Vec<_>>();
+        // Then queue every missing pipeline at once and hold those jobs, and
+        // the jobs that read what they draw.
+        let warming = (0..jobs.len())
+            .filter(|index| missing[*index] && self.native_graph_job_pipelines(&jobs[*index], true))
+            .collect::<Vec<_>>();
+        let held = graph_jobs_to_hold(jobs, &warming);
+        self.encode_native_graph_frame_jobs(encoder, jobs, &held)?;
+        Ok(held)
+    }
+
+    /// The pipelines a job draws with, as `render_native_compute_graph` and
+    /// `encode_native_compute_graph_pass` pick them. With `queue` false:
+    /// marks the built ones used this frame and returns whether any is
+    /// missing. With `queue` true: asks for the missing ones and returns
+    /// whether any is still being built off the frame (the job must wait).
+    /// Other errors are left for the encode to report, as before.
+    fn native_graph_job_pipelines(&mut self, job: &NativeGraphFrameJob, queue: bool) -> bool {
+        let deferred = self.allow_async_compile;
+        let epoch = self.frame_epoch;
+        let is_warming = |result: Result<(), String>| {
+            result.err().is_some_and(|error| error.starts_with("native pipeline is warming"))
+        };
+        let mut flagged = false;
+        for pass_plan in &job.pass_plans {
+            if self.native_compute_pipelines.contains_key(&pass_plan.cache_key) {
+                if let Some(used) = self.pipeline_used.get_mut(&pass_plan.cache_key) { *used = epoch; }
+                continue;
+            }
+            if !queue {
+                flagged = true;
+                continue;
+            }
+            let layout_specs = pass_plan.bindings.iter()
+                .map(|binding| NativeComputeBindingLayoutSpec { binding: binding.binding, kind: binding.kind })
+                .collect::<Vec<_>>();
+            flagged |= is_warming(self.ensure_native_compute_pipeline(
+                &pass_plan.cache_key, &pass_plan.source, &pass_plan.entry, &layout_specs, deferred,
+            ));
+        }
+        for render_plan in &job.render_plans {
+            // Same target format as `render_native_compute_graph` picks.
+            let output_format = match &render_plan.target {
+                NativeComputeGraphRenderTarget::Snapshot
+                | NativeComputeGraphRenderTarget::CompositeFrame { .. } => self.config.format,
+                NativeComputeGraphRenderTarget::SourceFrame { .. } => self.source_frame_format,
+                NativeComputeGraphRenderTarget::GraphTexture { id } => {
+                    let Some(texture) = self.native_graph_textures.get(id) else { continue; };
+                    texture.spec.format.texture_format()
+                }
+            };
+            let key = native_graph_render_pipeline_key(&render_plan.cache_key, output_format);
+            // A specialised effect draws with the shared effect shader until
+            // its own pipeline lands, so only the shared one can hold it.
+            let generic = effect_specialize::generic_for(&render_plan.cache_key);
+            let (ready_key, plan_needed) = if self.native_graph_render_pipelines.contains_key(&key) {
+                (Some(key), None)
+            } else if let Some(generic) = generic {
+                let generic_key = native_graph_render_pipeline_key(&generic.cache_key, output_format);
+                if self.native_graph_render_pipelines.contains_key(&generic_key) {
+                    (Some(generic_key), None)
+                } else {
+                    (None, Some((generic_key, Some(generic))))
+                }
+            } else {
+                (None, Some((key, None)))
+            };
+            if let Some(ready_key) = ready_key {
+                if let Some(used) = self.pipeline_used.get_mut(&ready_key) { *used = epoch; }
+                continue;
+            }
+            if !queue {
+                flagged = true;
+                continue;
+            }
+            let Some((pipeline_key, generic)) = plan_needed else { continue; };
+            let layout_specs = render_plan.bindings.iter()
+                .map(|binding| NativeComputeBindingLayoutSpec { binding: binding.binding, kind: binding.kind })
+                .collect::<Vec<_>>();
+            let result = match generic {
+                Some(generic) => {
+                    let generic_plan = NativeComputeGraphRenderPlan {
+                        cache_key: generic.cache_key,
+                        source: generic.source,
+                        ..render_plan.clone()
+                    };
+                    self.ensure_native_graph_render_pipeline(&pipeline_key, &generic_plan, &layout_specs, output_format, deferred)
+                }
+                None => self.ensure_native_graph_render_pipeline(&pipeline_key, render_plan, &layout_specs, output_format, deferred),
+            };
+            flagged |= is_warming(result);
+        }
+        flagged
+    }
+
+    fn encode_native_graph_frame_jobs(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        jobs: &[NativeGraphFrameJob],
+        held: &[usize],
+    ) -> Result<(), String> {
         // Queued per-clip FX/generator jobs can arrive after persistent
         // transition carriers. Their actual slot writers still run first.
         // Keep the outer list intact so compile retries retain queued jobs.
-        for index in graph_frame_job_order(jobs) {
+        for index in graph_frame_job_order_holding(jobs, held) {
             let job = &jobs[index];
             let mut transient_buffers = HashMap::<String, NativeComputeGraphGpuBuffer>::new();
             for spec in &job.buffers {
