@@ -88,7 +88,7 @@ fn room_stills() {
         let start = std::time::Instant::now();
         for k in 0..240 {
             let mut encoder = gpu.device.create_command_encoder(&Default::default());
-            layer.render(&gpu.device, &gpu.queue, &mut encoder, &desc, 3.0 + k as f32 / 60.0, &view);
+            layer.render(&gpu.device, &gpu.queue, &mut encoder, &desc, 3.0 + k as f32 / 60.0, &view, None, None);
             gpu.queue.submit([encoder.finish()]);
             if k % 8 == 0 {
                 let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());

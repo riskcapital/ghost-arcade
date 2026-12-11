@@ -25,7 +25,7 @@ import { validateScene3D } from '$lib/scene3d/sceneModel';
 import { buildVideoSynthGraph } from '$lib/videosynth/graph';
 import { videosynthIdPrefix } from '$lib/videosynth/ids';
 import { hashString } from './shared';
-import { forgeMatterParams } from '$lib/forge/forgeMatter';
+import { forgeLayerBelow, forgeMatterParams } from '$lib/forge/forgeMatter';
 import { forgeSculptureParams } from '$lib/forge/forgeSculpture';
 import { forgeRoomParams } from '$lib/forge/forgeRoom';
 import { dataHubLayout } from '$lib/datahub/store';
@@ -809,6 +809,8 @@ export function nativeGraphParamsForLayer(
   layer: Layer,
   kind: NativeGraphRouteKind,
   quality: NativeGraphQualityState = DEFAULT_NATIVE_GRAPH_QUALITY,
+  /** The stack the layer sits in: Glass refracts the layer below it. */
+  layers?: readonly Layer[],
 ): Record<string, any> {
   // A Glass & Liquid GPU layer: its Forge scene description (forgeMatter.ts).
   if (kind === 'forge' && layer.type === 'gpu') {
@@ -821,7 +823,7 @@ export function nativeGraphParamsForLayer(
         ? forgeRoomParams(layer.gpuLayerContent?.params, rowOf)
         : forgeSculptureParams(layer.gpuLayerContent?.params, rowOf);
     }
-    return forgeMatterParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id));
+    return forgeMatterParams(layer.gpuLayerContent?.params, forgeLayerBelow(layer.id, layers), layers, liveEmittersFor(layer.id));
   }
   // A Splat layer in Forge mode: its scene description (splatForge.ts).
   if (kind === 'forge') {

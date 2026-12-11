@@ -32,13 +32,13 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use super::camera::{inverse, mul, rotation_x, rotation_y, scale, transform_point, translation, Camera, Mat4, Vec3};
+use super::camera::{inverse, mul, rotation_x, rotation_y, rotation_z, scale, transform_point, translation, Camera, Mat4, Vec3};
 use super::depth::{DepthLens, DepthSilhouette};
-use super::gbuffer::{GpuMesh, Material, MeshDraw, Vertex, VERTEX_BYTES};
+use super::gbuffer::{GpuMesh, Material, MeshDraw, ModelLook, Vertex, VERTEX_BYTES};
 use super::splat_4d::{Brush, GaussianCloud, Kick, SplatCloud, SplatDraw, SplatLoad, SplatLook};
 use super::swarm::{dust, Conduct, Swarm};
 use super::ibl::Environment;
-use super::matter_layer::{dusk_hdri, MatterDesc, MatterLayer};
+use super::matter_layer::{dusk_hdri, ColliderMesh, MatterDesc, MatterLayer};
 use super::{Ambient, FogSettings, ForgeScene, GhostForge, OpticsSettings, SpotLight, MAX_LIGHTS};
 
 fn f(v: &Value, key: &str, min: f32, max: f32, fallback: f32) -> f32 {
@@ -78,7 +78,9 @@ pub(crate) enum Shape {
 pub(crate) enum Producer {
     Primitive { shape: Shape, transform: Transform, material: Material, casts_shadow: bool },
     Mesh { id: String, transform: Transform, material: Material, casts_shadow: bool },
-    Model { source_id: String, transform: Transform, material: Material, casts_shadow: bool },
+    /// `look`: the model layer's own material (mode and settings), drawn
+    /// with its texture when it has one.
+    Model { source_id: String, transform: Transform, material: Material, casts_shadow: bool, look: Option<ModelLook> },
     Depth { id: String, transform: Transform, material: Material, casts_shadow: bool },
     /// Dust in the beams. `conduct` is the Touch Stage's fingers (`swarm::Conduct`).
     Particles { count: u32, center: Vec3, extent: Vec3, size: f32, color: Vec3, flow: f32, conduct: Conduct },
@@ -105,6 +107,7 @@ pub(crate) struct Transform {
     pub(crate) scale: Vec3,
     pub(crate) rotation_x: f32,
     pub(crate) rotation_y: f32,
+    pub(crate) rotation_z: f32,
     pub(crate) spin: f32,
 }
 
@@ -115,6 +118,7 @@ impl Transform {
             scale: v3(v, "scale", [1.0; 3]),
             rotation_x: f(v, "rotationX", -10.0, 10.0, 0.0),
             rotation_y: f(v, "rotationY", -10.0, 10.0, 0.0),
+            rotation_z: f(v, "rotationZ", -10.0, 10.0, 0.0),
             spin: f(v, "spin", -20.0, 20.0, 0.0),
         }
     }
@@ -122,7 +126,7 @@ impl Transform {
     fn at(&self, time: f32) -> Mat4 {
         mul(
             &translation(self.position),
-            &mul(&rotation_y(self.rotation_y + self.spin * time), &mul(&rotation_x(self.rotation_x), &scale(self.scale))),
+            &mul(&rotation_y(self.rotation_y + self.spin * time), &mul(&rotation_x(self.rotation_x), &mul(&rotation_z(self.rotation_z), &scale(self.scale)))),
         )
     }
 }
@@ -135,12 +139,13 @@ fn material(v: &Value, fallback: Material) -> Material {
         metallic: f(m, "metallic", 0.0, 1.0, fallback.metallic),
         emissive: v3(m, "emissive", fallback.emissive),
         clearcoat: f(m, "clearcoat", 0.0, 1.0, fallback.clearcoat),
+        fade: f(m, "fade", 0.0, 100.0, fallback.fade),
     }
 }
 
-const PERFORMER: Material = Material { albedo: [0.035, 0.032, 0.03], roughness: 0.7, metallic: 0.0, emissive: [0.0; 3], clearcoat: 0.0 };
+const PERFORMER: Material = Material { albedo: [0.035, 0.032, 0.03], roughness: 0.7, metallic: 0.0, emissive: [0.0; 3], clearcoat: 0.0, fade: 0.0 };
 
-const MATTE: Material = Material { albedo: [0.06, 0.058, 0.055], roughness: 0.42, metallic: 0.0, emissive: [0.0; 3], clearcoat: 0.0 };
+const MATTE: Material = Material { albedo: [0.06, 0.058, 0.055], roughness: 0.42, metallic: 0.0, emissive: [0.0; 3], clearcoat: 0.0, fade: 0.0 };
 
 impl Producer {
     fn parse(v: &Value) -> Option<Self> {
@@ -158,7 +163,19 @@ impl Producer {
                 casts_shadow,
             },
             "mesh" => Producer::Mesh { id: s(v, "id", "").to_string(), transform, material: material(v, MATTE), casts_shadow },
-            "model" => Producer::Model { source_id: s(v, "sourceId", "").to_string(), transform, material: material(v, MATTE), casts_shadow },
+            "model" => Producer::Model {
+                source_id: s(v, "sourceId", "").to_string(),
+                transform,
+                material: material(v, MATTE),
+                casts_shadow,
+                look: v.get("look").map(|l| {
+                    let v4 = |key: &str| -> [f32; 4] {
+                        let a = l.get(key).and_then(Value::as_array);
+                        std::array::from_fn(|i| a.and_then(|a| a.get(i)).and_then(Value::as_f64).map(|x| x as f32).filter(|x| x.is_finite()).unwrap_or(0.0))
+                    };
+                    ModelLook { mode: l.get("mode").and_then(Value::as_u64).unwrap_or(0).min(16) as u32, p: v4("p"), rim: v4("rim"), aux: v4("aux") }
+                }),
+            },
             "depth" | "lidar" => Producer::Depth { id: s(v, "id", "").to_string(), transform, material: material(v, PERFORMER), casts_shadow },
             "particles" => Producer::Particles {
                 count: f(v, "count", 0.0, 4_000_000.0, 200_000.0) as u32,
@@ -209,7 +226,7 @@ impl Producer {
                         wave: f(v, "wave", 0.0, 1.0, d.wave),
                         scroll: f(v, "scroll", -20.0, 20.0, d.scroll),
                     },
-                    body: material(v, Material { albedo: [0.02, 0.02, 0.025], roughness: 0.25, metallic: 0.6, emissive: [0.0; 3], clearcoat: 0.5 }),
+                    body: material(v, Material { albedo: [0.02, 0.02, 0.025], roughness: 0.25, metallic: 0.6, emissive: [0.0; 3], clearcoat: 0.5, fade: 0.0 }),
                     glow: f(v, "glow", 0.0, 400.0, 30.0),
                 }
             }
@@ -431,6 +448,7 @@ impl ForgeSceneDesc {
             vignette: f(o, "vignette", 0.0, 2.0, d.vignette),
             dither: f(o, "dither", 0.0, 1.0, d.dither),
             max_coc: f(o, "maxCoc", 0.0, 64.0, d.max_coc),
+            aa: o.get("aa").and_then(Value::as_bool).unwrap_or(false),
         };
         let a = p.get("ambient").unwrap_or(&null);
         let ambient = Ambient {
@@ -498,13 +516,13 @@ pub(crate) fn default_rig() -> Vec<SpotLight> {
 fn default_stage() -> Vec<Producer> {
     let prim = |shape, position, scale: Vec3, material, spin| Producer::Primitive {
         shape,
-        transform: Transform { position, scale, rotation_x: 0.0, rotation_y: 0.0, spin },
+        transform: Transform { position, scale, rotation_x: 0.0, rotation_y: 0.0, rotation_z: 0.0, spin },
         material,
         casts_shadow: true,
     };
     let wall = Material { albedo: [0.05, 0.05, 0.052], roughness: 0.9, ..MATTE };
-    let lacquer = Material { albedo: [0.012, 0.012, 0.014], roughness: 0.35, metallic: 0.0, emissive: [0.0; 3], clearcoat: 1.0 };
-    let gold = Material { albedo: [1.0, 0.68, 0.26], roughness: 0.2, metallic: 1.0, emissive: [0.0; 3], clearcoat: 0.0 };
+    let lacquer = Material { albedo: [0.012, 0.012, 0.014], roughness: 0.35, metallic: 0.0, emissive: [0.0; 3], clearcoat: 1.0, fade: 0.0 };
+    let gold = Material { albedo: [1.0, 0.68, 0.26], roughness: 0.2, metallic: 1.0, emissive: [0.0; 3], clearcoat: 0.0, fade: 0.0 };
     vec![
         prim(Shape::Plane, [0.0, 0.0, 0.0], [40.0, 1.0, 40.0], MATTE, 0.0),
         prim(Shape::Cube, [0.0, 6.0, -7.0], [40.0, 12.0, 0.2], wall, 0.0),
@@ -563,6 +581,11 @@ pub(crate) fn sphere(rings: u32, segments: u32) -> (Vec<Vertex>, Vec<u32>) {
 /// geometry its producers registered.
 pub(crate) struct ForgeLayer {
     forge: GhostForge,
+    /// The base colour map of the model a `model` producer draws in its
+    /// own look (the app's `<source>:model3d-texture` frame), when set.
+    pub(crate) model_texture: Option<wgpu::TextureView>,
+    /// A logo pour's flat layer: its frame, size in pixels and source rect.
+    pub(crate) logo_frame: Option<(wgpu::TextureView, (u32, u32), [f32; 4])>,
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) format: wgpu::TextureFormat,
@@ -649,6 +672,8 @@ impl ForgeLayer {
             splat_loads: HashMap::new(),
             splat_state: HashMap::new(),
             splat_error: None,
+            model_texture: None,
+            logo_frame: None,
             stages: 3,
             ambient: Ambient { sky: [0.004, 0.0045, 0.006], ground: [0.002, 0.0018, 0.0016], strips: 0.18 },
             prev: None,
@@ -790,6 +815,8 @@ impl ForgeLayer {
         desc: &ForgeSceneDesc,
         time: f32,
         output: &wgpu::TextureView,
+        backdrop: Option<(&wgpu::TextureView, [f32; 4])>,
+        collider: Option<(&wgpu::Buffer, &wgpu::Buffer, u32)>,
     ) {
         if desc.ambient != self.ambient || desc.environment != self.environment {
             self.ambient = desc.ambient;
@@ -805,7 +832,21 @@ impl ForgeLayer {
         match desc.producers.iter().find_map(|p| if let Producer::Matter(m) = p { Some(m) } else { None }) {
             Some(m) => {
                 let matter = self.matter.get_or_insert_with(|| MatterLayer::new(device, &self.forge));
-                matter.step(device, queue, encoder, m, time);
+                let aspect = self.forge.display_aspect.unwrap_or(self.width as f32 / self.height.max(1) as f32);
+                matter.set_backdrop(device, queue, &m.glass, backdrop, &desc.camera, aspect, time);
+                // The model the liquid pours over stands where its `model`
+                // producer puts it; a turning model re-voxelizes at 15 Hz
+                // (the drawn model turns smoothly).
+                let collider_time = (time * 15.0).floor() / 15.0;
+                let model = m.collider.as_ref().and_then(|id| {
+                    desc.producers.iter().find_map(|p| match p {
+                        Producer::Model { source_id, transform, .. } if source_id == id => Some(transform.at(collider_time)),
+                        _ => None,
+                    })
+                });
+                let mesh = collider.zip(model).map(|((vertices, indices, index_count), model)| ColliderMesh { vertices, indices, index_count, model });
+                matter.logo_frame = self.logo_frame.clone();
+                matter.step(device, queue, encoder, m, time, mesh);
             }
             None => self.matter = None,
         }
@@ -867,7 +908,18 @@ impl ForgeLayer {
         }
         let mut models = Vec::new();
         let mut meshes = Vec::new();
+        // A model being filled draws as its glass shell (the matter's), not itself.
+        let filled = desc.producers.iter().find_map(|p| match p {
+            Producer::Matter(m) if m.fill => m.collider.as_deref(),
+            _ => None,
+        });
         for producer in &desc.producers {
+            if let Producer::Model { source_id, .. } = producer
+                && Some(source_id.as_str()) == filled
+            {
+                continue;
+            }
+            let mut model_look = (None, None);
             let (mesh, transform, material, casts_shadow) = match producer {
                 Producer::Primitive { shape, transform, material, casts_shadow } => {
                     let mesh = if *shape == Shape::Sphere { &self.ball } else { &self.cube };
@@ -883,8 +935,11 @@ impl ForgeLayer {
                     Some(mesh) => (mesh, *transform, *material, *casts_shadow),
                     None => continue,
                 },
-                Producer::Model { source_id, transform, material, casts_shadow } => match self.meshes.get(&format!("model:{source_id}")) {
-                    Some(mesh) => (mesh, *transform, *material, *casts_shadow),
+                Producer::Model { source_id, transform, material, casts_shadow, look } => match self.meshes.get(&format!("model:{source_id}")) {
+                    Some(mesh) => {
+                        model_look = (*look, if look.is_some_and(|l| l.mode == 0) { self.model_texture.as_ref() } else { None });
+                        (mesh, *transform, *material, *casts_shadow)
+                    }
                     None => continue,
                 },
                 Producer::Depth { id, transform, material, casts_shadow } => match self.depths.get(id) {
@@ -900,7 +955,7 @@ impl ForgeLayer {
                 .and_then(|(_, list)| list.get(models.len()).copied())
                 .unwrap_or(model);
             models.push(model);
-            meshes.push(MeshDraw { mesh, model, prev_model, material, casts_shadow });
+            meshes.push(MeshDraw { mesh, model, prev_model, material, casts_shadow, look: model_look.0, texture: model_look.1 });
         }
         // The data room's bars: dark bodies, glowing caps.
         if let (Some(room), Some((body, glow))) = (
@@ -908,13 +963,15 @@ impl ForgeLayer {
             desc.producers.iter().find_map(|p| if let Producer::Room { body, glow, .. } = p { Some((*body, *glow)) } else { None }),
         ) {
             let id = super::camera::IDENTITY;
-            meshes.push(MeshDraw { mesh: &room.bodies, model: id, prev_model: id, material: Material { emissive: [glow; 3], ..body }, casts_shadow: true });
+            meshes.push(MeshDraw { mesh: &room.bodies, model: id, prev_model: id, material: Material { emissive: [glow; 3], ..body }, casts_shadow: true, look: None, texture: None });
             meshes.push(MeshDraw {
                 mesh: &room.caps,
                 model: id,
                 prev_model: id,
-                material: Material { albedo: [0.0; 3], roughness: 0.4, metallic: 0.0, emissive: [glow; 3], clearcoat: 0.0 },
+                material: Material { albedo: [0.0; 3], roughness: 0.4, metallic: 0.0, emissive: [glow; 3], clearcoat: 0.0, fade: 0.0 },
                 casts_shadow: false,
+                look: None,
+                texture: None,
             });
         }
         // Splat files read on a worker; registered clouds draw.
@@ -1145,6 +1202,38 @@ impl crate::App {
                 }
             }
         }
+        // A model drawn in its own look: its texture, uploaded by the app.
+        layer.model_texture = desc.producers.iter().find_map(|p| match p {
+            Producer::Model { source_id, look: Some(look), .. } if look.mode == 0 => Some(source_id.as_str()),
+            _ => None,
+        })
+        .and_then(|id| self.source_frame_slots.get(&format!("{id}:model3d-texture")).copied())
+        .map(|slot| renderer.slots.slot(slot).view("Forge Model Texture", 0, 1));
+        // A logo pour: the flat layer's current frame (`logoSource`).
+        let logo_params = graph_layer.params.get("forge").unwrap_or(&graph_layer.params);
+        layer.logo_frame = logo_params.get("logoSource").and_then(serde_json::Value::as_str)
+            .and_then(|id| id.strip_prefix("layer-frame:"))
+            .and_then(|id| self.scene_layers.get(id))
+            .and_then(|scene| scene.frame_slot.map(|slot| (renderer.slots.slot(slot), scene.source_rect)))
+            .map(|(slot, rect)| (slot.view("Forge Logo Layer", 0, 1), (slot.width, slot.height), rect));
+        // Glass over the layer below: that layer's current frame, named
+        // `layer-frame:<id>` in the description (or as the graph's input).
+        let params = graph_layer.params.get("forge").unwrap_or(&graph_layer.params);
+        let backdrop_id = params.get("backdropSource").and_then(serde_json::Value::as_str).unwrap_or(&graph_layer.input_source_id);
+        let below = backdrop_id.strip_prefix("layer-frame:").and_then(|id| self.scene_layers.get(id))
+            .and_then(|scene| scene.frame_slot.map(|slot| (renderer.slots.slot(slot), scene.source_rect)))
+            .map(|(slot, rect)| (slot.view("Forge Backdrop Layer", 0, 1), rect));
+        // A liquid poured over a loaded model: that model's graph buffers.
+        let collider = desc.producers.iter().find_map(|p| match p {
+            Producer::Matter(m) => m.collider.as_deref(),
+            _ => None,
+        }).and_then(|id| {
+            let safe = graph_buffer_safe_id(id);
+            let buffers = &renderer.native_compute_graph_buffers;
+            let vertices = buffers.get(&format!("model3d:{safe}:mesh"))?;
+            let indices = buffers.get(&format!("model3d:{safe}:indices"))?;
+            Some((&vertices.buffer, &indices.buffer, (indices.byte_length.min(indices.buffer.size()) / 4 / 3 * 3) as u32))
+        });
         // Data sculptures read their DataHub history rows from the core's copy.
         if let Some(rows) = desc.producers.iter().find_map(|p| match p {
             Producer::Sculpture { rows, .. } | Producer::Room { rows, .. } => Some(rows),
@@ -1152,13 +1241,14 @@ impl crate::App {
         }) {
             layer.set_sculpture_series(&renderer.data_textures, rows);
         }
+        let below = below.as_ref().map(|(view, rect)| (view, *rect));
         match layer.supersample.take() {
             Some(ss) => {
-                layer.render(&renderer.device, &renderer.queue, &mut encoder, &desc, time, ss.view());
+                layer.render(&renderer.device, &renderer.queue, &mut encoder, &desc, time, ss.view(), below, collider);
                 ss.resolve(&mut encoder, &view);
                 layer.supersample = Some(ss);
             }
-            None => layer.render(&renderer.device, &renderer.queue, &mut encoder, &desc, time, &view),
+            None => layer.render(&renderer.device, &renderer.queue, &mut encoder, &desc, time, &view, below, collider),
         }
         if let Some(err) = layer.splat_error.take() {
             let message = format!("forge layer `{}`: {err}", graph_layer.layer_id);
@@ -1320,7 +1410,7 @@ mod tests {
         let view = output.create_view(&Default::default());
         for (frame, desc) in [&desc, &desc, &with_mesh].into_iter().enumerate() {
             let mut encoder = device.create_command_encoder(&Default::default());
-            layer.render(device, &gpu.queue, &mut encoder, desc, frame as f32 / 60.0, &view);
+            layer.render(device, &gpu.queue, &mut encoder, desc, frame as f32 / 60.0, &view, None, None);
             gpu.queue.submit([encoder.finish()]);
         }
         let _ = device.poll(wgpu::PollType::wait_indefinitely());
@@ -1363,13 +1453,68 @@ mod tests {
         for frame in 0..12 {
             let desc = scene(if frame < 8 { "gold-pour" } else { "morph-glass" }, if frame % 4 == 2 { 1.0 } else { 0.0 });
             let mut encoder = device.create_command_encoder(&Default::default());
-            layer.render(device, &gpu.queue, &mut encoder, &desc, frame as f32 / 60.0, &view);
+            layer.render(device, &gpu.queue, &mut encoder, &desc, frame as f32 / 60.0, &view, None, None);
             gpu.queue.submit([encoder.finish()]);
             if frame == 7 {
                 assert!(layer.matter_particles() > 0, "the pour emits");
             }
         }
         assert_eq!(layer.matter_particles(), 0, "glass has no solver");
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        assert!(pollster::block_on(scope.pop()).is_none(), "validation errors");
+    }
+
+    #[test]
+    fn ink_pours_over_a_loaded_model_and_the_glass_takes_a_light_sphere() {
+        let Some(gpu) = super::super::test_gpu_core_limits() else {
+            eprintln!("no GPU adapter: skipped");
+            return;
+        };
+        let device = &gpu.device;
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let (width, height) = (320u32, 180u32);
+        let format = wgpu::TextureFormat::Rgba16Float;
+        let mut layer = ForgeLayer::new(device, &gpu.queue, width, height, format);
+        let output = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Forge Collider Test Slot"),
+            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = output.create_view(&Default::default());
+        // A loaded model's graph buffers: a cube, as the app uploads them.
+        let (vertices, indices) = cuboid();
+        use wgpu::util::DeviceExt;
+        let storage = |label, bytes: &[u8]| device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some(label),
+            contents: bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+        });
+        let vb = storage("Collider Vertices", bytemuck::cast_slice(&vertices));
+        let ib = storage("Collider Indices", bytemuck::cast_slice(&indices));
+        let ink = ForgeSceneDesc::from_params(&serde_json::json!({ "forge": { "producers": [
+            { "kind": "model", "sourceId": "gpu:statue:model3d", "position": [0, 0.6, 0], "scale": [0.6, 0.6, 0.6] },
+            { "kind": "matter", "preset": "viscous-ink", "collider": "gpu:statue:model3d", "maxParticles": 40000 }
+        ]}}));
+        for frame in 0..8 {
+            let mut encoder = device.create_command_encoder(&Default::default());
+            layer.render(device, &gpu.queue, &mut encoder, &ink, frame as f32 / 60.0, &view, None, Some((&vb, &ib, indices.len() as u32)));
+            gpu.queue.submit([encoder.finish()]);
+        }
+        assert!(layer.matter_particles() > 0, "the ink pours over the model");
+        assert!(layer.matter.as_ref().is_some_and(|m| m.voxelized_model()), "the model is the collider");
+        let sphere = ForgeSceneDesc::from_params(&serde_json::json!({ "forge": { "lights": [], "producers": [
+            { "kind": "matter", "preset": "morph-glass", "backdrop": "space", "size": 1.5, "deform": 0.6 }
+        ]}}));
+        for frame in 0..3 {
+            let mut encoder = device.create_command_encoder(&Default::default());
+            layer.render(device, &gpu.queue, &mut encoder, &sphere, frame as f32 / 60.0, &view, None, None);
+            gpu.queue.submit([encoder.finish()]);
+        }
         let _ = device.poll(wgpu::PollType::wait_indefinitely());
         assert!(pollster::block_on(scope.pop()).is_none(), "validation errors");
     }
@@ -1426,7 +1571,7 @@ mod tests {
             for frame in 0..frames {
                 let start = std::time::Instant::now();
                 let mut encoder = device.create_command_encoder(&Default::default());
-                layer.render(device, &gpu.queue, &mut encoder, &desc, frame as f32 / 60.0, &view);
+                layer.render(device, &gpu.queue, &mut encoder, &desc, frame as f32 / 60.0, &view, None, None);
                 gpu.queue.submit([encoder.finish()]);
                 let _ = device.poll(wgpu::PollType::wait_indefinitely());
                 window.push(start.elapsed().as_secs_f32() * 1000.0);

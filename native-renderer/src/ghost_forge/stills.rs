@@ -265,10 +265,10 @@ fn ghost_forge_renders_the_look_development_stills() {
         .unwrap_or_else(|_| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/forge-stills"));
     std::fs::create_dir_all(&dir).unwrap();
 
-    let gold = Material { albedo: [1.0, 0.68, 0.26], roughness: 0.2, metallic: 1.0, emissive: [0.0; 3], clearcoat: 0.0 };
-    let lacquer = Material { albedo: [0.012, 0.012, 0.014], roughness: 0.35, metallic: 0.0, emissive: [0.0; 3], clearcoat: 1.0 };
-    let floor = Material { albedo: [0.06, 0.058, 0.055], roughness: 0.42, metallic: 0.0, emissive: [0.0; 3], clearcoat: 0.0 };
-    let wall = Material { albedo: [0.05, 0.05, 0.052], roughness: 0.9, metallic: 0.0, emissive: [0.0; 3], clearcoat: 0.0 };
+    let gold = Material { albedo: [1.0, 0.68, 0.26], roughness: 0.2, metallic: 1.0, emissive: [0.0; 3], clearcoat: 0.0, fade: 0.0 };
+    let lacquer = Material { albedo: [0.012, 0.012, 0.014], roughness: 0.35, metallic: 0.0, emissive: [0.0; 3], clearcoat: 1.0, fade: 0.0 };
+    let floor = Material { albedo: [0.06, 0.058, 0.055], roughness: 0.42, metallic: 0.0, emissive: [0.0; 3], clearcoat: 0.0, fade: 0.0 };
+    let wall = Material { albedo: [0.05, 0.05, 0.052], roughness: 0.9, metallic: 0.0, emissive: [0.0; 3], clearcoat: 0.0, fade: 0.0 };
 
     for still in stills() {
         let knot_model = |spin: f32| {
@@ -293,6 +293,8 @@ fn ghost_forge_renders_the_look_development_stills() {
                 prev_model: *prev_model,
                 material: *material,
                 casts_shadow: *casts_shadow,
+                look: None,
+                texture: None,
             })
             .collect();
         let scene = |time: f32| ForgeScene {

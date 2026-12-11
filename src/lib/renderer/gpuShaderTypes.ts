@@ -136,6 +136,14 @@ export type ParamControl =
   // A DataHub field (signal name `data:<feed>.<field>`), '' = demo data,
   // 'off' = unused. Drawn as a list of the live fields.
   | (CommonParam & { kind: 'data-field'; key: string; label: string; default: string; group?: string })
+  // Another layer of the project, by id ('' = none), from the layer types
+  // listed (e.g. a 3D model for the ink to pour over).
+  | (CommonParam & { kind: 'layer'; key: string; label: string; layerTypes: string[]; none: string; default: string; group?: string })
+  // A press: each one adds 1 to the value (e.g. pour again).
+  | (CommonParam & { kind: 'button'; key: string; label: string; default: number; group?: string })
+  // A top-down pad over two sliders (`x`, `y` keys): drag a point across
+  // the stage (e.g. where the spout pours). Stores nothing of its own.
+  | (CommonParam & { kind: 'pad'; key: string; label: string; x: string; y: string; min: number; max: number; group?: string })
   // Source-picker — surfaces the same media-library / layer / file /
   // camera / spout picker that the existing pixel-fx panel uses. The
   // shader's `setSource` will be wired automatically by the renderer.
@@ -205,6 +213,7 @@ export interface GpuShaderDef {
 export function deriveDefaults(schema: ParamControl[]): Record<string, any> {
   const out: Record<string, any> = {};
   for (const p of schema) {
+    if (p.kind === 'pad') continue;
     out[p.key] = (p as any).default;
   }
   return out;

@@ -1377,6 +1377,25 @@ void main() {
       recordDiscreteAction();
     },
 
+    /** A model for another layer to use (a Glass & Liquid pour over it):
+     *  a hidden 3D layer at the bottom of the stack, holding `model`. The selection
+     *  stays where it is. Returns its id. */
+    addHeldModel3DLayer(name: string, model: Partial<Model3DContent>): string | null {
+      if (blockNativePendingLayerType('model3d')) return null;
+      const id = generateUUID();
+      update((project) => {
+        const newLayer: Layer = {
+          ...createLayer(id, name, 'model3d'),
+          visible: false,
+          model3dContent: { ...createDefaultModel3DContent(), ...model },
+        };
+        // At the bottom: never between the layer and what it shows behind.
+        return { ...project, layers: [...project.layers, newLayer] };
+      });
+      recordDiscreteAction();
+      return id;
+    },
+
     /** Add a Pixel FX layer (WebGPU source-to-particles). User picks
      *  the source via the panel; the layer renders nothing until a
      *  source is set. Default mode is 'depth-shift' so the first

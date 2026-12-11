@@ -293,7 +293,11 @@
   function isParamVisible(p: ParamControl): boolean {
     if (!content) return true;
     const matches = (sw: Record<string, any>) => Object.entries(sw).every(([key, expected]) => {
-      const actual = content!.params[key] ?? (shaderDef as any)?.defaultParams?.[key];
+      // `<key>@type`: the type of the layer a layer param picks ('' none).
+      const picked = key.endsWith('@type') ? key.slice(0, -5) : null;
+      const actual = picked !== null
+        ? (($project?.layers ?? []).find((l: Layer) => l.id === content!.params[picked])?.type ?? '')
+        : content!.params[key] ?? (shaderDef as any)?.defaultParams?.[key];
       return Array.isArray(expected) ? expected.includes(actual) : actual === expected;
     });
     const sw = (p as any).showWhen;
@@ -324,6 +328,25 @@
     if (!content) return (p as any).default;
     const v = content.params[p.key];
     return v !== undefined ? v : (p as any).default;
+  }
+
+  /** Load a model file for a layer param: it goes on a hidden 3D layer
+   *  (keeping that layer's loader and look), which the param then picks. */
+  function chooseModelFile(key: string, event: Event) {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+    if (!['glb', 'gltf', 'obj', 'fbx'].includes(ext)) return;
+    const { assetRef, runtimeUrl } = createAssetRefFromFile(file);
+    const id = project.addHeldModel3DLayer(file.name.replace(/\.[^.]+$/, ''), {
+      modelData: runtimeUrl,
+      modelFormat: ext as any,
+      modelName: file.name,
+      _assetRef: assetRef,
+    } as any);
+    if (id) setParam(key, id);
   }
 
   function setShader(id: string) {
@@ -385,6 +408,15 @@
     for (const effect of [...(layer?.effects ?? [])]) project.removeEffect(layerId, effect.id);
     for (const effect of look.effects ?? []) project.addEffect(layerId, effect.type as any, effect.params as any);
     recordDiscreteAction();
+  }
+
+  /** A pad drag: the pointer's place over the pad sets both its sliders. */
+  function padTo(p: Extract<ParamControl, { kind: 'pad' }>, e: PointerEvent) {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const at = (v: number) => Math.round((p.min + Math.min(1, Math.max(0, v)) * (p.max - p.min)) * 100) / 100;
+    if (!layerId) return;
+    project.updateGPULayerParams(layerId, { [p.x]: at((e.clientX - r.left) / r.width), [p.y]: at((e.clientY - r.top) / r.height) });
+    scheduleHistorySnapshot(`gpu-param:${layerId}:${p.key}`);
   }
 
   function setParam(key: string, value: any) {
@@ -648,6 +680,48 @@
                 {/each}
               </select>
             </div>
+          {:else if p.kind === 'layer'}
+            {@const _types = (p as any).layerTypes as string[]}
+            {@const _choices = ($project?.layers ?? []).filter((l: Layer) => l.id !== layerId && _types.includes(l.type))}
+            <div class="select-row">
+              <label for={`gpu-${p.key}`}>{p.label}</label>
+              <select id={`gpu-${p.key}`} value={paramValue(p) ?? ''}
+                onchange={(e) => setParam(p.key, (e.target as HTMLSelectElement).value)}>
+                <option value="">{(p as any).none}</option>
+                {#each _choices as choice (choice.id)}
+                  <option value={choice.id}>{choice.name}</option>
+                {/each}
+              </select>
+            </div>
+            {#if _types.includes('model3d')}
+              <label class="mini-action wide file-pick">
+                Choose model…
+                <input type="file" accept=".glb,.gltf,.obj,.fbx" hidden
+                  onchange={(e) => chooseModelFile(p.key, e)} />
+              </label>
+            {/if}
+          {:else if p.kind === 'pad'}
+            {@const _span = p.max - p.min}
+            {@const _px = (Number(content?.params[p.x] ?? 0) - p.min) / _span}
+            {@const _py = (Number(content?.params[p.y] ?? 0) - p.min) / _span}
+            <div class="pad-row">
+              <span class="pad-label">{p.label}</span>
+              <div
+                id={`gpu-${p.key}`}
+                class="spout-pad"
+                role="slider"
+                tabindex="0"
+                aria-label={p.label}
+                aria-valuenow={Number(content?.params[p.x] ?? 0)}
+                onpointerdown={(e) => { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); padTo(p, e); }}
+                onpointermove={(e) => { if ((e.currentTarget as HTMLElement).hasPointerCapture(e.pointerId)) padTo(p, e); }}
+              >
+                <div class="pad-centre"></div>
+                <div class="pad-dot" style={`left:${_px * 100}%;top:${_py * 100}%`}></div>
+              </div>
+            </div>
+          {:else if p.kind === 'button'}
+            <button id={`gpu-${p.key}`} class="mini-action wide" onclick={() => setParam(p.key, (Number(paramValue(p)) || 0) + 1)}>{p.label}</button>
           {:else if p.kind === 'color'}
             <!-- Color picker — shows the current color as a swatch
                  next to the label, click to open the native color
@@ -730,6 +804,12 @@
   .live-sources { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--ga-line-2); display: flex; flex-direction: column; gap: 0; }
   .live-label { font-size: var(--ga-text-eyebrow); font-weight: 700; text-transform: uppercase; letter-spacing: var(--ga-eyebrow-tracking); color: var(--ga-ink-2); margin-bottom: 4px; }
   .mini-action.wide { width: 100%; height: var(--ga-control-h); background: var(--ga-sub); border: 1px solid var(--ga-line-2); color: var(--ga-ink-1); padding: 0 10px; border-radius: var(--ga-r-hard); cursor: pointer; font-size: var(--ga-text-control); font-weight: var(--ga-weight-control); margin-top: 6px; }
+  .pad-row { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+  .pad-label { font-size: var(--ga-text-control); color: var(--ga-ink-2); }
+  .spout-pad { position: relative; width: 100%; aspect-ratio: 1; max-width: 160px; background: var(--ga-sub); border: 1px solid var(--ga-line-2); border-radius: var(--ga-r-hard); cursor: crosshair; touch-action: none; }
+  .pad-centre { position: absolute; left: 50%; top: 50%; width: 34%; height: 34%; transform: translate(-50%, -50%); border: 1px dashed var(--ga-line-3); border-radius: 50%; pointer-events: none; }
+  .pad-dot { position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; background: var(--ga-accent, #ff5fa8); box-shadow: 0 0 0 2px var(--ga-bg, #000); pointer-events: none; }
+  .mini-action.file-pick { display: flex; align-items: center; justify-content: center; box-sizing: border-box; }
   .mini-action.wide:hover { color: var(--ga-ink-0); border-color: var(--ga-line-3); }
   .media-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 4px; max-height: 200px; overflow-y: auto; padding: 4px; margin-top: 6px; background: var(--ga-slot); border: 1px solid var(--ga-line-2); border-radius: var(--ga-r-hard); }
   .media-cell { position: relative; background: var(--ga-card); border: 1px solid var(--ga-line-1); border-radius: var(--ga-r-hard); padding: 0; cursor: pointer; overflow: hidden; aspect-ratio: 1; display: flex; flex-direction: column; }

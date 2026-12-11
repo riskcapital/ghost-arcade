@@ -58,9 +58,9 @@ describe('Touch Stage on the liquid', () => {
     expect((push.tilt as number[])[0]).toBeCloseTo(9.8);
     const spin = liveMatterFields({ tool: 'vortex', wind: null, emitters: [e(0, 0, 0.5)] }, 1);
     expect((spin.forces as any[])[0]).toMatchObject({ kind: 'vortex', strength: 60 });
-    const matter = (forgeMatterParams({ preset: 'gold-pour' }, { tool: 'pour', wind: null, emitters: [e(0, 0, 0.5)] }).forge.producers as any[]).find((p) => p.kind === 'matter');
+    const matter = (forgeMatterParams({ preset: 'gold-pour' }, null, null, { tool: 'pour', wind: null, emitters: [e(0, 0, 0.5)] }).forge.producers as any[]).find((p) => p.kind === 'matter');
     expect(matter.pourAt).toEqual([0, -0]);
-    expect(forgeMatterParams({ preset: 'gold-pour' }, null).forge.producers).toEqual(forgeMatterParams({ preset: 'gold-pour' }).forge.producers);
+    expect(forgeMatterParams({ preset: 'gold-pour' }, null, null, null).forge.producers).toEqual(forgeMatterParams({ preset: 'gold-pour' }).forge.producers);
   });
 });
 

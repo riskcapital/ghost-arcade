@@ -58,7 +58,33 @@
       ? layer.model3dContent
       : layer?.type === 'svg' && layer.svgContent
         ? svgAsTransform(layer.svgContent)
-        : null;
+        : inkParams
+          ? inkAsTransform(inkParams)
+          : null;
+  // A Glass & Liquid ink layer pouring over a model or logo: the gizmo
+  // places that (its Move X / Height / Move Z, Tilt / Turn / Roll, Size).
+  $: inkParams = layer?.type === 'gpu'
+    && layer.gpuLayerContent?.shaderId === 'forge-matter'
+    && layer.gpuLayerContent.params?.preset === 'viscous-ink'
+    && layer.gpuLayerContent.params?.pourOver
+    ? (layer.gpuLayerContent.params as Record<string, unknown>)
+    : null;
+  $: isInk = !!inkParams;
+  // Gizmo units a metre: its drags are tuned for 3D layer units.
+  const INK_UNITS = 4;
+  const inkNum = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
+
+  function inkAsTransform(p: Record<string, unknown>) {
+    return {
+      positionX: inkNum(p.modelX, 0) * INK_UNITS,
+      positionY: inkNum(p.modelHeight, 0) * INK_UNITS,
+      positionZ: inkNum(p.modelZ, 0) * INK_UNITS,
+      rotationX: inkNum(p.modelTilt, 0),
+      rotationY: inkNum(p.modelTurn, 0),
+      rotationZ: inkNum(p.modelRoll, 0),
+      scaleUniform: inkNum(p.modelSize, 1),
+    };
+  }
 
   function svgAsTransform(svg: SVGContent) {
     return {
@@ -113,6 +139,20 @@
       if (updates.scaleUniform !== undefined) svg.contentScale = clampSvgScale(updates.scaleUniform);
       project.updateSVGContent(layer.id, svg);
       for (const [key, value] of Object.entries(svg)) recordAutomatable(key, value);
+      return;
+    }
+    if (isInk) {
+      const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+      const ink: Record<string, number> = {};
+      if (updates.positionX !== undefined) ink.modelX = clamp(updates.positionX / INK_UNITS, -0.7, 0.7);
+      if (updates.positionY !== undefined) ink.modelHeight = clamp(updates.positionY / INK_UNITS, -0.5, 0.8);
+      if (updates.positionZ !== undefined) ink.modelZ = clamp(updates.positionZ / INK_UNITS, -0.7, 0.7);
+      if (updates.rotationX !== undefined) ink.modelTilt = wrapDegrees(updates.rotationX);
+      if (updates.rotationY !== undefined) ink.modelTurn = wrapDegrees(updates.rotationY);
+      if (updates.rotationZ !== undefined) ink.modelRoll = wrapDegrees(updates.rotationZ);
+      if (updates.scaleUniform !== undefined) ink.modelSize = clamp(updates.scaleUniform, 0.3, 1.5);
+      project.updateGPULayerParams(layer.id, ink);
+      for (const [key, value] of Object.entries(ink)) keyframeTimeline.autoRecord(layer.id, `gpu:${key}`, value, `gpu:${key}`, 'number');
       return;
     }
     if (layer.type === 'splat') {
@@ -319,7 +359,7 @@
       positionY: 0,
       positionZ: 0,
     };
-    if (layer.type === 'svg') {
+    if (layer.type === 'svg' || isInk) {
       updateTransform(updates);
       recordDiscreteAction();
       return;

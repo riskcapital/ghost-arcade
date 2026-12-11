@@ -11,6 +11,7 @@
 //! `GhostForge::encode_surfaces` stays the path without matter; this one
 //! replaces it when a frame has volumes or solvers.
 
+use super::backdrop::Backdrop;
 use super::mpm_solver::{MpmPasses, MpmSolver};
 use super::sdf_volume::{SdfPasses, SdfVolume};
 use super::{GhostForge, PreparedFrame, SpotLight};
@@ -18,13 +19,16 @@ use super::{GhostForge, PreparedFrame, SpotLight};
 pub(crate) struct Matter {
     pub(crate) sdf: SdfPasses,
     pub(crate) mpm: MpmPasses,
+    /// A picture behind the matter (the layer below), when set.
+    pub(crate) backdrop: Backdrop,
 }
 
 impl Matter {
     pub(crate) fn new(device: &wgpu::Device, forge: &GhostForge) -> Self {
         let sdf = SdfPasses::new(device, &forge.lit_layout);
         let mpm = MpmPasses::new(device, &forge.lit_layout, &sdf.light_layout, &sdf.scene_layout);
-        Self { sdf, mpm }
+        let backdrop = Backdrop::new(device);
+        Self { sdf, mpm, backdrop }
     }
 
     /// Shadows and every surface into the forge's G-buffer. `focal_px`: the
@@ -79,6 +83,7 @@ impl Matter {
         let targets = &forge.targets;
         {
             let mut pass = targets.begin_pass_timed(encoder, true, "matter-opaque (meshes + SDF)");
+            self.backdrop.draw(&mut pass);
             forge.geometry.draw_meshes(&mut pass, &frame.lit_group, &frame.draws);
             forge.splat_pass.draw(&mut pass, &frame.lit_group, &frame.splats);
             for volume in volumes.iter().filter(|v| !v.is_glass()) {

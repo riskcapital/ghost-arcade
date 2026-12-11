@@ -774,7 +774,7 @@ const DEPTH_FX_DEF: GpuShaderDef = {
 const FORGE_MATTER_DEF: GpuShaderDef = {
   id: 'forge-matter',
   label: 'Glass',
-  description: 'Sculpted, dispersive glass that morphs, lit through the haze. Drive Impulse from a kick to push it through its morph.',
+  description: 'Morphing or gyroid glass that bends the layer below it: blow it up to fill the screen, deform it, melt it and twist it. Drive Impulse from a kick to push it through its morph.',
   category: 'Generative',
   paramSchema: forgeMatterParamSchema,
   defaultParams: deriveDefaults(forgeMatterParamSchema),

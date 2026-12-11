@@ -89,7 +89,7 @@ fn output(gpu: &TestGpu, width: u32, height: u32) -> wgpu::Texture {
 
 fn frame(gpu: &TestGpu, layer: &mut ForgeLayer, desc: &ForgeSceneDesc, time: f32, view: &wgpu::TextureView) -> wgpu::SubmissionIndex {
     let mut encoder = gpu.device.create_command_encoder(&Default::default());
-    layer.render(&gpu.device, &gpu.queue, &mut encoder, desc, time, view);
+    layer.render(&gpu.device, &gpu.queue, &mut encoder, desc, time, view, None, None);
     gpu.queue.submit([encoder.finish()])
 }
 

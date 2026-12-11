@@ -2055,8 +2055,18 @@ export class NativeRendererSync {
     }
   }
 
+  /** A layer (model, logo) a visible Glass & Liquid ink layer pours over. */
+  private pouredOver(layer: Layer): boolean {
+    return this.latestLayers.some((l) =>
+      l.visible && l.type === 'gpu' && l.gpuLayerContent?.shaderId === 'forge-matter'
+      && l.gpuLayerContent.params?.pourOver === layer.id);
+  }
+
   private nativeGraphRouteForLayer(layer: Layer, includeWarningDisabled = false): NativeGraphLayerRoute | null {
-    if (!this.nativeComputeGraphSourceFrames || !this.nativeWgslStdlibWarmed || !layer.visible) return null;
+    if (!this.nativeComputeGraphSourceFrames || !this.nativeWgslStdlibWarmed) return null;
+    // A hidden model an ink layer pours over keeps its mesh for the ink
+    // (the ink layer draws it); the layer itself stays out of the mix.
+    if (!layer.visible && !this.pouredOver(layer)) return null;
     const pluginKind = nativePluginEffectType(layer.source?.effectSource?.effectType);
     if (pluginKind) {
       if (!this.supportsNativeGraphRoute(pluginKind)) return null;
@@ -2075,7 +2085,7 @@ export class NativeRendererSync {
       const source = effectPasses ? nativeEffectPassOutputSource(layer, baseSource) : baseSource;
       const key = this.nativeGraphRouteKey(pluginKind, baseSource.id);
       if (this.nativeGraphRouteSuppressed(key, layer, null, effectPasses, includeWarningDisabled)) return null;
-      const params = nativeGraphParamsForLayer(layer, pluginKind);
+      const params = nativeGraphParamsForLayer(layer, pluginKind, undefined, this.latestLayers);
       const inputSource = pluginKind === 'handfx' && params.handfxInput !== 'demo'
         ? cameraNativeLayerSource('') : null;
       if (effectPasses) return { kind: pluginKind, key, baseSource, source, inputSource, effectPasses };
@@ -2611,7 +2621,7 @@ export class NativeRendererSync {
             bufferPrefixes: nativeGraphBufferPrefixesForRoute(possibleRoute),
           };
           this.nativeGraphRoutes.set(possibleRoute.key, routeState);
-          const params = nativeGraphParamsForLayer(layer, possibleRoute.kind);
+          const params = nativeGraphParamsForLayer(layer, possibleRoute.kind, undefined, this.latestLayers);
           ensureHandFxTracking(params);
           const handFrame = mediaPipeSource.getLastFrame();
           // Refresh the small input buffers even when tracking/audio stops so
@@ -2697,6 +2707,7 @@ export class NativeRendererSync {
         layer,
         route.kind,
         routeQuality,
+        this.latestLayers,
       );
       const graphSource = nativeGraphRenderSource(route);
       const effectPassSig = route.effectPasses?.map((effectPass) => `${effectPass.descriptor}@${effectPass.mix ?? 1}`).join('>') ?? 'none';
@@ -5520,7 +5531,7 @@ export class NativeRendererSync {
       const nativeEdgeEffects = this.nativeEdgeEffectsStateFor(layer, width, height, edgeContext);
       const nativeGraphQuality = this.nativeGraphQuality();
       const nativeGraphScaledParams = nativeGraphRoute
-        ? nativeGraphParamsForLayer(layer, nativeGraphRoute.kind, nativeGraphQuality)
+        ? nativeGraphParamsForLayer(layer, nativeGraphRoute.kind, nativeGraphQuality, this.latestLayers)
         : null;
       // Live input on an Interactive layer moves every frame: it goes out as
       // value buffers (below), not through the params that rebuild the graph.

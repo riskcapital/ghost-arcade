@@ -284,7 +284,11 @@ struct VolumeUniforms {
     absorb: [f32; 4],
     glow: [f32; 4],
     emissive: [f32; 4],
+    liquid: [f32; 4],
 }
+
+/// `SdfVolume::picture_map`: three vec4s.
+pub(crate) const PICTURE_MAP_BYTES: u64 = 48;
 
 pub(crate) const VOLUME_STRUCT: &str = r#"
 struct Volume {
@@ -302,8 +306,9 @@ struct Volume {
     sss: vec4f,           // rgb, amount
     glass: vec4f,         // ior, dispersion, bump, bump cells/m
     absorb: vec4f,        // rgb per metre, glass flag
-    glow: vec4f,          // seam glow rgb, _
+    glow: vec4f,          // seam glow rgb, backdrop flag (rays off screen clamp to its edge)
     emissive: vec4f,
+    liquid: vec4f,        // liquid flag (one tint, refraction reach from the skin), hollow wall m (drawn as |d + w| - w), caustics (> 0 water, < 0 lava), time s
 };
 "#;
 
@@ -544,6 +549,9 @@ fn build(@builtin(global_invocation_id) id: vec3u) {
             let f = vol.warp.y;
             q += vol.warp.x * curl_noise(p * f + vec3f(0.0, time * vol.warp.z, time * vol.warp.z * 0.37));
             d = forms_at(q, time);
+            // A strong warp stretches space: shrink the distance so marching
+            // it never steps through the skin (the surface itself stays put).
+            d /= 1.0 + 2.0 * max(vol.warp.x * f - 0.1, 0.0);
         } else {
             d -= sign(d) * reach;
         }
@@ -568,9 +576,13 @@ fn build(@builtin(global_invocation_id) id: vec3u) {
     }
     if (vol.voronoi.w > 0.0) { d = abs(d) - vol.voronoi.w; }
     // Close the form two voxels inside the grid, so nothing is cut open.
-    let inset = abs(p - (vol.bmin.xyz + vol.bmax.xyz) * 0.5) - ((vol.bmax.xyz - vol.bmin.xyz) * 0.5 - 2.0 * vox);
-    let box_d = length(max(inset, vec3f(0.0))) + min(max(inset.x, max(inset.y, inset.z)), 0.0);
-    d = max(d, box_d);
+    // A cavity is solid all round already: closing it would put a wall
+    // where its outside meets the grid.
+    if (vol.liquid.y <= 0.0) {
+        let inset = abs(p - (vol.bmin.xyz + vol.bmax.xyz) * 0.5) - ((vol.bmax.xyz - vol.bmin.xyz) * 0.5 - 2.0 * vox);
+        let box_d = length(max(inset, vec3f(0.0))) + min(max(inset.x, max(inset.y, inset.z)), 0.0);
+        d = max(d, box_d);
+    }
     // Warped fields stretch distance; scale back to stay a bound.
     let lip = 1.0 / (1.0 + vol.warp.x * vol.warp.y * 2.0 + vol.warp.w * vol.gyroid.w * 0.5);
     textureStore(out_volume, id, vec4f(d * lip));
@@ -690,6 +702,79 @@ fn resolve(@builtin(global_invocation_id) id: vec3u) {
         atomicStore(&field[i], bitcast<u32>(s));
     }
 }
+
+// A liquid's surface from its particles (`verts` holds MPM particles, 32
+// floats each, positions in solver cells; `vx.model` takes cells to
+// world). Quadratic B-spline mass into `parity` (fixed point), then a
+// 3x3x3 blur and density to an approximate distance into `field`.
+const LIQUID_FIXED: f32 = 1024.0;
+
+// Each particle is a radial quadratic B-spline (support 1.5 cells),
+// stretched along its velocity into a volume-preserving ellipsoid
+// (`a` along, `1 / sqrt(a)` across): falling streams and sheets fuse into
+// ribbons instead of strings of beads.
+@compute @workgroup_size(64)
+fn liquid_splat(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) groups: vec3u) {
+    let i = gid.x + gid.y * groups.x * 64u;
+    if (i >= vx.counts.x) { return; }
+    let b = i * 32u;
+    let w = (vx.model * vec4f(verts[b], verts[b + 1u], verts[b + 2u], 1.0)).xyz;
+    let g = (w - vol.bmin.xyz) / vol.bmin.w - 0.5;
+    // Velocity in cells/s; `vx.model[0].x` is metres a cell.
+    let v = vec3f(verts[b + 4u], verts[b + 5u], verts[b + 6u]);
+    let speed = length(v) * vx.model[0].x;
+    let s = clamp(1.0 + speed * 0.65, 1.0, 2.0);
+    let a = pow(s, 2.0 / 3.0);
+    let bq = inverseSqrt(a);
+    var u = vec3f(0.0, 1.0, 0.0);
+    if (speed > 1e-4) { u = v / length(v); }
+    // Per-axis reach of the ellipsoid.
+    let e = 1.5 * sqrt(a * a * u * u + bq * bq * (1.0 - u * u));
+    let lo = max(vec3i(ceil(g - e)), vec3i(0));
+    let hi = min(vec3i(floor(g + e)), vec3i(vol.dims.xyz) - 1);
+    let inv_a2 = 1.0 / (a * a);
+    let inv_b2 = 1.0 / (bq * bq);
+    for (var z = lo.z; z <= hi.z; z++) {
+        for (var y = lo.y; y <= hi.y; y++) {
+            for (var x = lo.x; x <= hi.x; x++) {
+                let d = vec3f(f32(x), f32(y), f32(z)) - g;
+                let along = dot(d, u);
+                let r = sqrt(along * along * inv_a2 + (dot(d, d) - along * along) * inv_b2);
+                if (r >= 1.5) { continue; }
+                var wt = 0.5 * (1.5 - r) * (1.5 - r);
+                if (r < 0.5) { wt = 0.75 - r * r; }
+                // The radial kernel integrates to pi / 2.
+                wt *= 0.63662;
+                atomicAdd(&parity[index_of(vec3i(x, y, z))], u32(wt * LIQUID_FIXED + 0.5));
+            }
+        }
+    }
+}
+
+// params: band (m), iso (relative density), 1 / particles per voxel at
+// rest, metres of distance per unit of relative density.
+@compute @workgroup_size(4, 4, 4)
+fn liquid_resolve(@builtin(global_invocation_id) id: vec3u) {
+    let dims = vec3i(vol.dims.xyz);
+    let c = vec3i(id);
+    if (any(c >= dims)) { return; }
+    var acc = 0.0;
+    for (var z = -1; z <= 1; z++) {
+        for (var y = -1; y <= 1; y++) {
+            for (var x = -1; x <= 1; x++) {
+                let o = vec3i(x, y, z);
+                let n = clamp(c + o, vec3i(0), dims - 1);
+                let wt = f32((2 - abs(x)) * (2 - abs(y)) * (2 - abs(z))) / 64.0;
+                acc += wt * f32(atomicLoad(&parity[index_of(n)]));
+            }
+        }
+    }
+    let rel = acc / LIQUID_FIXED * vx.params.z;
+    let band = vx.params.x;
+    var d = band;
+    if (rel > 1e-4) { d = clamp((vx.params.y - rel) * vx.params.w, -band, band); }
+    atomicStore(&field[index_of(c)], bitcast<u32>(d));
+}
 "#;
 
 /// Marching and shading, shared by the opaque, glass and shadow passes.
@@ -700,7 +785,27 @@ const MARCH_WGSL: &str = r#"
 
 fn sdf(p: vec3f) -> f32 {
     let uvw = (p - vol.bmin.xyz) / (vol.bmax.xyz - vol.bmin.xyz);
-    return textureSampleLevel(sdf_tex, sdf_sampler, uvw, 0.0).r;
+    let raw = textureSampleLevel(sdf_tex, sdf_sampler, uvw, 0.0).r;
+    // A cavity drawn as the wall round it (a filled model's glass).
+    if (vol.liquid.y > 0.0) { return abs(raw + vol.liquid.y) - vol.liquid.y; }
+    return raw;
+}
+
+// Empty-space skipping (volumes with a coarse map, `emissive.w`): mip 3
+// holds each 8³ brick's smallest distance (a voxel of margin round it).
+// A brick with no surface near it is crossed in one step: where `p` lies
+// in one, the ray parameter where it leaves; else -1.
+fn skip_brick(ro: vec3f, rd: vec3f, t: f32) -> f32 {
+    if (vol.emissive.w < 0.5) { return -1.0; }
+    let vox = vol.bmin.w;
+    let b = vec3i(floor((ro + rd * t - vol.bmin.xyz) / (vox * 8.0)));
+    let cd = vec3i(textureDimensions(sdf_tex, 3));
+    if (any(b < vec3i(0)) || any(b >= cd)) { return -1.0; }
+    if (textureLoad(sdf_tex, b, 3).r < vox * 2.5) { return -1.0; }
+    let lo = vol.bmin.xyz + vec3f(b) * vox * 8.0;
+    let inv = 1.0 / select(rd, vec3f(1e-6), abs(rd) < vec3f(1e-6));
+    let far = max((lo - ro) * inv, (lo + vox * 8.0 - ro) * inv);
+    return max(min(far.x, min(far.y, far.z)) + vox * 0.05, t + vox * 0.2);
 }
 
 fn box_hit(ro: vec3f, rd: vec3f) -> vec2f {
@@ -719,6 +824,14 @@ fn march(ro: vec3f, rd: vec3f, t_start: f32, t_end: f32, steps: i32) -> f32 {
     var prev_t = t;
     var prev_d = 1.0;
     for (var i = 0; i < steps; i++) {
+        let skip = skip_brick(ro, rd, t);
+        if (skip > 0.0) {
+            prev_t = t;
+            prev_d = vox * 2.5;
+            t = skip;
+            if (t > t_end) { break; }
+            continue;
+        }
         let d = sdf(ro + rd * t);
         if (d < vox * 0.04) {
             // Secant refinement between the last outside sample and here.
@@ -742,13 +855,61 @@ fn march(ro: vec3f, rd: vec3f, t_start: f32, t_end: f32, steps: i32) -> f32 {
 }
 
 fn sdf_normal(p: vec3f) -> vec3f {
-    let h = vol.bmin.w * 0.8;
+    return sdf_normal_h(p, vol.bmin.w * 0.8);
+}
+
+fn sdf_normal_h(p: vec3f, h: f32) -> vec3f {
     let k = vec2f(1.0, -1.0);
-    return normalize(k.xyy * sdf(p + k.xyy * h) + k.yyx * sdf(p + k.yyx * h) + k.yxy * sdf(p + k.yxy * h) + k.xxx * sdf(p + k.xxx * h));
+    let g = k.xyy * sdf(p + k.xyy * h) + k.yyx * sdf(p + k.yyx * h) + k.yxy * sdf(p + k.yxy * h) + k.xxx * sdf(p + k.xxx * h);
+    // Where the field is flat (clamped deep inside a thick pool, or a
+    // point that strayed off the grid) there is no normal: say up, never
+    // a NaN that the screen passes would smear into a block.
+    let g2 = dot(g, g);
+    if (!(g2 > 1e-14) || !(g2 < 1e30)) { return vec3f(0.0, 1.0, 0.0); }
+    return g * inverseSqrt(g2);
+}
+
+// Any NaN or infinity in `v` (by its bits: fast maths may fold `x != x`).
+fn non_finite3(v: vec3f) -> bool {
+    let e = bitcast<vec3u>(v) & vec3u(0x7f800000u);
+    return any(e == vec3u(0x7f800000u));
 }
 "#;
 
 const SHADE_WGSL: &str = r#"
+@group(1) @binding(3) var picture: texture_2d<f32>;
+// The drawn box's frame uv (lo, hi); half width, half height, half depth,
+// lift; turn, shown flag, centre x, z (see logo.rs).
+struct PictureMap { uv: vec4f, size: vec4f, turn: vec4f };
+@group(1) @binding(4) var<uniform> pmap: PictureMap;
+
+// A logo slab's own colour at `p` (normal `n`): its picture on the faces,
+// on the walls the colour just inside the outline they stand on.
+const PICTURE_GAIN: f32 = 0.6;
+
+// rgb, and how much of the picture covers this point (its own colour
+// replaces the plain look's milky glaze there).
+fn picture_albedo(p: vec3f, n: vec3f, plain: vec3f) -> vec4f {
+    if (pmap.turn.y < 0.5) { return vec4f(plain, 0.0); }
+    let ct = cos(pmap.turn.x);
+    let st = sin(pmap.turn.x);
+    let w = p - vec3f(pmap.turn.z, pmap.size.w, pmap.turn.w);
+    let local = vec3f(ct * w.x - st * w.z, w.y, st * w.x + ct * w.z);
+    let ln = vec3f(ct * n.x - st * n.z, n.y, st * n.x + ct * n.z);
+    var box = vec2f(local.x / (2.0 * pmap.size.x) + 0.5, 0.5 - local.y / (2.0 * pmap.size.y));
+    let px = 1.0 / vec2f(textureDimensions(picture));
+    // Walls: step in from the outline, about three frame pixels.
+    let wall = 1.0 - smoothstep(0.35, 0.75, abs(ln.z));
+    let uv = mix(pmap.uv.xy, pmap.uv.zw, box) - vec2f(ln.x, -ln.y) * px * 3.0 * wall;
+    let c = textureSampleLevel(picture, sdf_sampler, clamp(uv, vec2f(0.0), vec2f(1.0)), 0.0);
+    if (c.a < 0.02) { return vec4f(plain, 0.0); }
+    // Display-encoded: back to linear light.
+    let rgb = select(pow((c.rgb + 0.055) / 1.055, vec3f(2.4)), c.rgb / 12.92, c.rgb <= vec3f(0.04045));
+    // The ink stage's lamps are set for near-black liquid: at full albedo
+    // a bright picture burns to white.
+    let cover = smoothstep(0.1, 0.6, c.a);
+    return vec4f(mix(plain, rgb * PICTURE_GAIN, cover), cover);
+}
 // Five taps out along the normal: how much the form crowds this point.
 fn sdf_occlusion(p: vec3f, n: vec3f) -> f32 {
     var occ = 0.0;
@@ -822,14 +983,15 @@ fn seam_light(p: vec3f) -> vec3f {
 
 // The opaque surface under every spot and the environment.
 fn shade(p: vec3f, n: vec3f, v: vec3f) -> vec3f {
-    let albedo = vol.albedo_rough.rgb;
+    let pic = picture_albedo(p, n, vol.albedo_rough.rgb);
+    let albedo = pic.rgb;
     let rough = clamp(vol.albedo_rough.w, 0.03, 1.0);
     let a = rough * rough;
     let metal = vol.film.x;
     let f0 = mix(vec3f(0.04), albedo, metal);
     let n_v = max(dot(n, v), 1e-4);
     let ao = sdf_occlusion(p, n);
-    let sss = vol.sss.rgb * vol.sss.w;
+    let sss = vol.sss.rgb * vol.sss.w * (1.0 - pic.a);
     var color = vec3f(0.0);
     for (var i = 0u; i < light_count(); i++) {
         let l = normalize(lights[i].pos.xyz - p);
@@ -856,8 +1018,34 @@ fn shade(p: vec3f, n: vec3f, v: vec3f) -> vec3f {
     // Horizon occlusion: reflections that dip into the form go dark.
     let horizon = clamp(1.0 + dot(r, n) * 1.5, 0.0, 1.0);
     color += env_specular(r, rough) * spec_env * ao * horizon * horizon;
-    color += seam_light(p) + vol.emissive.rgb;
+    color += seam_light(p) + vol.emissive.rgb * lava_glow(p);
+    if (vol.liquid.z > 0.0) {
+        // Opaque water (behind glass): the caustics play on its body.
+        color += vec3f(0.25, 0.6, 0.85) * (0.02 + 1.3 * caustic(p, vol.liquid.w)) * vol.liquid.z;
+    }
     return color;
+}
+
+// Light through moving water: bright lines where warped waves cross, as
+// on the bed of a pool.
+fn caustic(p: vec3f, t: f32) -> f32 {
+    var q = p.xz * 7.0 + vec2f(p.y * 2.0, -p.y * 1.5);
+    var a = 0.0;
+    for (var k = 0; k < 3; k++) {
+        let fk = f32(k);
+        q = vec2f(q.x + 0.7 * sin(q.y * 1.3 + t * 0.9 + fk), q.y + 0.7 * sin(q.x * 1.1 - t * 0.8 + fk * 1.7));
+        a += abs(sin(q.x) * sin(q.y));
+    }
+    return pow(1.0 - clamp(a / 3.0, 0.0, 1.0), 6.0);
+}
+
+// Lava: a dark crust that cracks over the glow and drifts as it flows.
+fn lava_glow(p: vec3f) -> f32 {
+    if (vol.liquid.z >= 0.0) { return 1.0; }
+    let t = vol.liquid.w;
+    let n = noised(p * 9.0 + vec3f(0.0, -t * 0.25, t * 0.1)).x * 0.6 + noised(p * 23.0 - vec3f(t * 0.2)).x * 0.4;
+    let crack = 1.0 - smoothstep(0.0, 0.18, abs(n));
+    return mix(0.08, 1.4, crack) + 0.25 * smoothstep(0.2, 0.6, n);
 }
 "#;
 
@@ -892,6 +1080,9 @@ struct SdfOut {
 };
 
 fn finish(p: vec3f, n: vec3f, color: vec3f, rough: f32) -> SdfOut {
+    // A stray non-finite sample must never reach the frame: TAA and bloom
+    // would spread it into a black block.
+    if (non_finite3(p) || non_finite3(n) || non_finite3(color)) { discard; }
     var out: SdfOut;
     let clip = frame.view_proj * vec4f(p, 1.0);
     let prev = frame.prev_view_proj * vec4f(p, 1.0);
@@ -933,21 +1124,53 @@ fn fresnel_dielectric(cos_i: f32, eta: f32) -> f32 {
     return 0.5 * (rs * rs + rp * rp);
 }
 
-// What lies along `dir` from `from` behind the glass: the lit frame where
+// What lies along `dir` from `start` behind the glass: the lit frame where
 // the ray lands on it (a screen-space estimate), the environment if off it.
-fn behind(start: vec3f, dir: vec3f, channel: i32) -> f32 {
+// `blur` > 0 (frost, over a backdrop): four taps on a disk of that radius
+// (uv), turned by `turn`, so each wavelength's taps fill in the others'.
+fn behind(start: vec3f, dir: vec3f, blur: f32, turn: f32) -> vec3f {
     let size = vec2f(textureDimensions(scene_tex));
     let s0 = screen_uv(start);
     let d0 = linear_depth(s0.z);
     let texel0 = clamp(vec2i(s0.xy * size), vec2i(0), vec2i(size) - 1);
     let scene0 = linear_depth(textureLoad(scene_depth, texel0, 0));
-    let reach = clamp(scene0 - d0, 0.1, 6.0);
+    // A liquid coats what is behind it: the bend shrinks to nothing as the
+    // gap does, rather than reading the picture 10 cm off.
+    let gap = scene0 - d0;
+    let reach = select(clamp(gap, 0.1, 6.0), clamp(gap, 0.0, 6.0), vol.liquid.x > 0.5);
     let landing = start + dir * reach;
-    let s = screen_uv(landing);
+    var s = screen_uv(landing);
     if (s.x < 0.0 || s.y < 0.0 || s.x > 1.0 || s.y > 1.0 || s.z <= 0.0) {
-        return env_specular(dir, 0.0)[channel];
+        // Over a backdrop picture the world behind is that picture: hold
+        // its edge rather than show a sky that is not there.
+        if (vol.glow.w > 0.5 && s.z > 0.0) {
+            s = vec3f(clamp(s.xy, vec2f(0.0), vec2f(1.0)), s.z);
+        } else {
+            return env_specular(dir, 0.0);
+        }
     }
-    return textureSampleLevel(scene_tex, sdf_sampler, s.xy, 0.0)[channel];
+    if (blur <= 0.0) {
+        return textureSampleLevel(scene_tex, sdf_sampler, s.xy, 0.0).rgb;
+    }
+    let aspect = vec2f(size.y / size.x, 1.0);
+    var sum = vec3f(0.0);
+    for (var j = 0; j < 4; j++) {
+        let a = turn + f32(j) * 2.39996;
+        let r = blur * sqrt((f32(j) + 0.5) / 4.0);
+        let uv = clamp(s.xy + vec2f(cos(a), sin(a)) * r * aspect, vec2f(0.0), vec2f(1.0));
+        sum += textureSampleLevel(scene_tex, sdf_sampler, uv, 0.0).rgb;
+    }
+    return sum * 0.25;
+}
+
+// The world round the glass along `dir` from `p`. Over a backdrop that is
+// the picture itself (a mirror-repeated screen-space look-up), so the
+// reflections and bounced rays show the user's content; else the environment.
+fn surround(p: vec3f, dir: vec3f, rough: f32) -> vec3f {
+    if (vol.glow.w < 0.5) { return env_specular(dir, rough); }
+    let s = screen_uv(p).xy + vec2f(dir.x, -dir.y) * 0.45;
+    let m = 1.0 - abs(1.0 - fract(s * 0.5) * 2.0);
+    return textureSampleLevel(scene_tex, sdf_sampler, m, 0.0).rgb * 0.85;
 }
 
 @fragment
@@ -958,8 +1181,14 @@ fn fs_glass(in: BoxOut) -> SdfOut {
     if (span.x >= span.y) { discard; }
     let t = march(ro, rd, span.x, span.y, 192);
     if (t < 0.0) { discard; }
-    let p = ro + rd * t;
-    let n = bumped(p, sdf_normal(p));
+    // Refine the hit along the ray (secant on the field): the march lands
+    // within a fraction of a voxel, which at grazing angles steps visibly.
+    var th = t;
+    for (var i = 0; i < 3; i++) {
+        th += sdf(ro + rd * th) / max(abs(dot(rd, sdf_normal(ro + rd * th))), 0.25);
+    }
+    let p = ro + rd * th;
+    let n = bumped(p, sdf_normal_h(p, vol.bmin.w * 1.2));
     let v = -rd;
     let n_v = max(dot(n, v), 1e-4);
     let ior = vol.glass.x;
@@ -979,35 +1208,98 @@ fn fs_glass(in: BoxOut) -> SdfOut {
         q += into * step;
         travelled += step;
     }
-    let n_out = sdf_normal(q);
+    // Snap the exit point onto the surface (the march stops within a step
+    // of it), and read its normal over a wider span: neighbouring pixels
+    // then leave through smoothly varying normals, not voxel-stepped ones.
+    for (var i = 0; i < 3; i++) {
+        let d = sdf(q);
+        q -= sdf_normal(q) * d;
+    }
+    let n_out = sdf_normal_h(q, vox * 1.6);
     let absorb = exp(-vol.absorb.rgb * travelled);
+    // Dispersion over seven wavelengths, red (k = 0) to violet (k = 6),
+    // each weighted into rgb: a smooth rainbow at the edges rather than
+    // three separate copies of what is behind.
+    // Frost over a backdrop: a smooth blur of what lies behind.
+    let frost = select(0.0, rough * 0.12, vol.glow.w > 0.5 && rough > 0.03);
     var through = vec3f(0.0);
-    for (var c = 0; c < 3; c++) {
-        let eta = ior + (f32(c) - 1.0) * vol.glass.y;
+    var weight = vec3f(0.0);
+    // No dispersion: one wavelength stands for them all.
+    let waves = select(7, 1, vol.glass.y == 0.0);
+    for (var k = 0; k < waves; k++) {
+        let f = select(f32(k) / 6.0, 0.5, waves == 1);
+        let w = select(exp(-pow(vec3f(f) - vec3f(0.08, 0.5, 0.92), vec3f(2.0)) / 0.045), vec3f(1.0), waves == 1);
+        let eta = ior + (f - 0.5) * 2.0 * vol.glass.y;
         var out_dir = refract(into, -n_out, eta);
+        var seen: vec3f;
         if (dot(out_dir, out_dir) < 1e-6) {
             // Total internal reflection: the light leaves elsewhere; take
             // the environment along the bounced ray.
             out_dir = reflect(into, -n_out);
-            through[c] = env_specular(out_dir, rough)[c] * 0.8;
+            seen = surround(q, out_dir, rough) * 0.8;
         } else {
-            through[c] = behind(q + n_out * vox, out_dir, c);
+            let start = q + n_out * vox;
+            seen = behind(start, out_dir, frost, f32(k) * 0.9);
         }
+        through += seen * w;
+        weight += w;
+    }
+    through /= max(weight, vec3f(1e-4));
+    if (vol.liquid.z > 0.0) {
+        // Water: the light through it gathers into moving caustics, and
+        // the lamps' own light plays in it even over black.
+        let c = caustic(q, vol.liquid.w);
+        through = through * mix(1.0, 0.6 + 2.2 * c, vol.liquid.z) + vec3f(0.35, 0.62, 0.8) * (0.04 + 0.5 * c) * vol.liquid.z;
     }
     var spec = vec3f(0.0);
+    var wrapped = vec3f(0.0);
     let a = rough * rough;
+    let milky = vol.sss.w > 0.0;
     for (var i = 0u; i < light_count(); i++) {
         let l = normalize(lights[i].pos.xyz - p);
         let n_l = dot(n, l);
-        if (n_l <= 0.0) { continue; }
+        if (n_l <= select(0.0, -0.5, milky)) { continue; }
         let radiance = spot_radiance(i, p, n, 4);
+        wrapped += radiance * (n_l + 0.5) / 1.5;
+        if (n_l <= 0.0) { continue; }
         let h = normalize(l + v);
         spec += reflectance * d_ggx(max(dot(n, h), 0.0), a) * v_smith(n_v, n_l, a) * n_l * radiance;
     }
     let horizon = clamp(1.0 + dot(reflect(rd, n), n) * 1.5, 0.0, 1.0);
-    let mirrored = env_specular(reflect(rd, n), rough) * reflectance * horizon;
-    let color = through * absorb * vol.albedo_rough.rgb * (vec3f(1.0) - reflectance) + mirrored + spec + vol.emissive.rgb;
+    let mirrored = surround(p, reflect(rd, n), rough) * reflectance * horizon;
+    // A liquid's colour is its absorption; glass also takes its tint.
+    let tint = select(vol.albedo_rough.rgb, vec3f(1.0), vol.liquid.x > 0.5);
+    var color = through * absorb * tint * (vec3f(1.0) - reflectance) + mirrored + spec + vol.emissive.rgb;
+    // A milky liquid scatters light inside it: what the absorption takes
+    // from the light behind comes back as its own colour, lit (wrapped)
+    // by the lamps and the room. Thin coats stay clear, thick runs glow.
+    if (milky) {
+        let cloud = 1.0 - dot(absorb, vec3f(1.0 / 3.0));
+        color += vol.sss.rgb * vol.sss.w * cloud * (vec3f(1.0) - reflectance) * (wrapped / PI + env_diffuse(n));
+    }
     return finish(p, n, color, rough);
+}
+"#;
+
+const COARSE_SHADER: &str = r#"
+@group(0) @binding(0) var fine: texture_3d<f32>;
+@group(0) @binding(1) var coarse: texture_storage_3d<FORMAT, write>;
+
+@compute @workgroup_size(4, 4, 4)
+fn coarse_build(@builtin(global_invocation_id) id: vec3u) {
+    let cd = textureDimensions(coarse);
+    if (any(id >= cd)) { return; }
+    let fd = vec3i(textureDimensions(fine)) - 1;
+    let lo = vec3i(id) * 8 - 1;
+    var m = 1e9;
+    for (var z = 0; z < 10; z++) {
+        for (var y = 0; y < 10; y++) {
+            for (var x = 0; x < 10; x++) {
+                m = min(m, textureLoad(fine, clamp(lo + vec3i(x, y, z), vec3i(0), fd), 0).r);
+            }
+        }
+    }
+    textureStore(coarse, id, vec4f(m));
 }
 "#;
 
@@ -1043,6 +1335,12 @@ fn fs_shadow(in: BoxOut) -> @builtin(frag_depth) f32 {
     var hit = false;
     let vox = vol.bmin.w;
     for (var i = 0; i < 64; i++) {
+        let skip = skip_brick(ro, rd, t);
+        if (skip > 0.0) {
+            t = skip;
+            if (t > span.y) { break; }
+            continue;
+        }
         let d = sdf(ro + rd * t);
         if (d < vox * 0.5) { hit = true; break; }
         t += max(d, vox * 0.75);
@@ -1097,18 +1395,43 @@ pub(crate) struct SdfVolume {
     depth: wgpu::Texture,
     build: wgpu::ComputePipeline,
     build_group: wgpu::BindGroup,
+    coarse_pipeline: wgpu::ComputePipeline,
+    coarse_group: wgpu::BindGroup,
+    /// Build the coarse map of empty bricks after the grid, and let the
+    /// marches skip them (big, mostly empty volumes: a liquid's).
+    pub(crate) coarse: bool,
     vox_layout: wgpu::BindGroupLayout,
     vox_clear: wgpu::ComputePipeline,
     vox_splat: wgpu::ComputePipeline,
     vox_resolve: wgpu::ComputePipeline,
+    liquid_splat: wgpu::ComputePipeline,
+    liquid_resolve: wgpu::ComputePipeline,
     pub(crate) group: wgpu::BindGroup,
     has_mesh: bool,
     desc: Option<SdfDesc>,
+    /// Drawn over a backdrop picture (`backdrop.rs`): rays that leave the
+    /// screen take the picture's edge, not the environment.
+    pub(crate) over_backdrop: bool,
+    /// A poured liquid's surface: tinted once (by its absorption alone),
+    /// and what is behind it read from just past the skin it coats.
+    pub(crate) liquid: bool,
+    /// Above 0: the field is a cavity (`cavity.rs`) and draws as its wall,
+    /// this thick (m).
+    pub(crate) hollow: f32,
+    /// A liquid's light: > 0 water caustics this strong, < 0 lava (a
+    /// cooling crust over its glow); and the clock they move by (s).
+    pub(crate) caustics: f32,
+    pub(crate) caustic_time: f32,
+    /// Where a logo's picture lies on its slab (`logo.rs` writes it; all
+    /// zero = none): the drawn box's frame uv, half extents and lift, turn.
+    picture_map: wgpu::Buffer,
 }
 
 /// The passes every volume draws through (one set per forge).
 pub(crate) struct SdfPasses {
     volume_layout: wgpu::BindGroupLayout,
+    /// Bound where a volume shows no picture of its own.
+    no_picture: wgpu::TextureView,
     pub(crate) scene_layout: wgpu::BindGroupLayout,
     pub(crate) light_layout: wgpu::BindGroupLayout,
     opaque: wgpu::RenderPipeline,
@@ -1157,6 +1480,18 @@ impl SdfPasses {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                // A logo slab's own picture and where it lies on the slab.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: stages,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                super::uniform_layout_entry(4, stages),
             ],
         });
         let scene_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -1275,7 +1610,19 @@ impl SdfPasses {
                 })
             })
             .collect();
-        Self { volume_layout, scene_layout, light_layout, opaque, glass, shadow, sampler, light_views, light_groups, scene_copy: None }
+        let no_picture = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("Forge SDF No Picture"),
+                size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
+        Self { volume_layout, scene_layout, light_layout, opaque, glass, shadow, sampler, no_picture, light_views, light_groups, scene_copy: None }
     }
 
     /// The shadow-casting lights' views, for `draw_shadow` (one per layer).
@@ -1366,7 +1713,8 @@ impl SdfVolume {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Forge SDF Volume"),
             size: wgpu::Extent3d { width: dims[0], height: dims[1], depth_or_array_layers: dims[2] },
-            mip_level_count: 1,
+            // Mip 3: the coarse map of empty bricks (levels 1-2 unused).
+            mip_level_count: 4,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D3,
             format,
@@ -1374,11 +1722,14 @@ impl SdfVolume {
             view_formats: &[],
         });
         let view = texture.create_view(&Default::default());
+        let mip = |level| texture.create_view(&wgpu::TextureViewDescriptor { base_mip_level: level, mip_level_count: Some(1), ..Default::default() });
+        let (store_view, coarse_view) = (mip(0), mip(3));
         let buffer = |label, size: u64, usage| {
             device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false })
         };
         let voxels = (dims[0] * dims[1] * dims[2]) as u64;
         let uniforms = buffer("Forge SDF Uniforms", std::mem::size_of::<VolumeUniforms>() as u64, wgpu::BufferUsages::UNIFORM);
+        let picture_map = buffer("Forge SDF Picture Map", PICTURE_MAP_BYTES, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::STORAGE);
         let forms = buffer("Forge SDF Forms", (std::mem::size_of::<GpuForm>() * MAX_FORMS) as u64, wgpu::BufferUsages::STORAGE);
         let mesh_field = buffer("Forge SDF Mesh Field", voxels * 4, wgpu::BufferUsages::STORAGE);
         let mesh_parity = buffer("Forge SDF Mesh Parity", voxels * 4, wgpu::BufferUsages::STORAGE);
@@ -1434,6 +1785,40 @@ impl SdfVolume {
             })
         };
         let build = compute(&build_layout, &build_module, "build");
+        let coarse_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Forge SDF Coarse"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::StorageTexture { access: wgpu::StorageTextureAccess::WriteOnly, format, view_dimension: wgpu::TextureViewDimension::D3 },
+                    count: None,
+                },
+            ],
+        });
+        let coarse_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Forge SDF Coarse"),
+            source: wgpu::ShaderSource::Wgsl(COARSE_SHADER.replace("FORMAT", wgsl_format(format)).into()),
+        });
+        let coarse_pipeline = compute(&coarse_layout, &coarse_module, "coarse_build");
+        let coarse_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Forge SDF Coarse"),
+            layout: &coarse_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&store_view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&coarse_view) },
+            ],
+        });
         let vox_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Forge SDF Voxelize"),
             entries: &[
@@ -1450,6 +1835,11 @@ impl SdfVolume {
             source: wgpu::ShaderSource::Wgsl(format!("{VOLUME_STRUCT}{VOXELIZE_SHADER}").into()),
         });
         Self {
+            over_backdrop: false,
+            liquid: false,
+            hollow: 0.0,
+            caustics: 0.0,
+            caustic_time: 0.0,
             dims,
             format,
             build_group: device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1460,7 +1850,7 @@ impl SdfVolume {
                     wgpu::BindGroupEntry { binding: 1, resource: forms.as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 2, resource: mesh_field.as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&depth.create_view(&Default::default())) },
-                    wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&view) },
+                    wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&store_view) },
                 ],
             }),
             group: device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1470,13 +1860,21 @@ impl SdfVolume {
                     wgpu::BindGroupEntry { binding: 0, resource: uniforms.as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&view) },
                     wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&passes.sampler) },
+                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&passes.no_picture) },
+                    wgpu::BindGroupEntry { binding: 4, resource: picture_map.as_entire_binding() },
                 ],
             }),
+            picture_map,
             vox_clear: compute(&vox_layout, &vox_module, "clear"),
             vox_splat: compute(&vox_layout, &vox_module, "splat"),
             vox_resolve: compute(&vox_layout, &vox_module, "resolve"),
+            liquid_splat: compute(&vox_layout, &vox_module, "liquid_splat"),
+            liquid_resolve: compute(&vox_layout, &vox_module, "liquid_resolve"),
             vox_layout,
             build,
+            coarse_pipeline,
+            coarse_group,
+            coarse: false,
             texture,
             view,
             uniforms,
@@ -1530,7 +1928,10 @@ impl SdfVolume {
                 wgpu::BindGroupEntry { binding: 1, resource: self.forms.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 2, resource: self.mesh_field.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&self.depth.create_view(&Default::default())) },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&self.view) },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&self.texture.create_view(&wgpu::TextureViewDescriptor { mip_level_count: Some(1), ..Default::default() })),
+                },
             ],
         });
     }
@@ -1567,8 +1968,9 @@ impl SdfVolume {
             sss: [l.subsurface[0], l.subsurface[1], l.subsurface[2], l.subsurface_amount],
             glass: [l.ior, l.dispersion, l.bump, l.bump_frequency],
             absorb: [l.absorption[0], l.absorption[1], l.absorption[2], if l.glass { 1.0 } else { 0.0 }],
-            glow: [l.seam_glow[0], l.seam_glow[1], l.seam_glow[2], 0.0],
-            emissive: [l.emissive[0], l.emissive[1], l.emissive[2], 0.0],
+            glow: [l.seam_glow[0], l.seam_glow[1], l.seam_glow[2], if self.over_backdrop { 1.0 } else { 0.0 }],
+            emissive: [l.emissive[0], l.emissive[1], l.emissive[2], if self.coarse { 1.0 } else { 0.0 }],
+            liquid: [if self.liquid { 1.0 } else { 0.0 }, self.hollow, self.caustics, self.caustic_time % 600.0],
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
         let mut kept = desc.clone();
@@ -1592,6 +1994,12 @@ impl SdfVolume {
         pass.set_pipeline(&self.build);
         pass.set_bind_group(0, &self.build_group, &[]);
         pass.dispatch_workgroups(self.dims[0].div_ceil(4), self.dims[1].div_ceil(4), self.dims[2].div_ceil(4));
+        if self.coarse {
+            pass.set_pipeline(&self.coarse_pipeline);
+            pass.set_bind_group(0, &self.coarse_group, &[]);
+            let c = self.dims.map(|d| (d >> 3).max(1));
+            pass.dispatch_workgroups(c[0].div_ceil(4), c[1].div_ceil(4), c[2].div_ceil(4));
+        }
     }
 
     /// Voxelize a mesh (the core's model vertex layout, u32 indices; both
@@ -1644,8 +2052,114 @@ impl SdfVolume {
         self.has_mesh = true;
     }
 
+    /// A flat layer's picture extruded into a slab as this volume's mesh
+    /// source (`logo.rs`). Call `update` first (it sets the grid bounds),
+    /// then again after (it marks the mesh present), then `encode_build`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn encode_extrude(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        passes: &super::logo::LogoPasses,
+        frame: &wgpu::TextureView,
+        frame_px: (u32, u32),
+        rect: [f32; 4],
+        logo: &super::logo::LogoDesc,
+        band_voxels: f32,
+    ) {
+        let band = self.desc.as_ref().map_or(0.05, |d| self.voxel_size(d.min, d.max) * band_voxels);
+        passes.encode(device, encoder, &self.uniforms, &self.mesh_field, &self.picture_map, self.dims, band, frame, frame_px, rect, logo);
+        self.has_mesh = true;
+    }
+
+    /// A liquid's surface as this volume's mesh source: `particles` (an
+    /// MPM particle buffer, `count` live) placed by `cells_to_world`, at
+    /// `per_voxel` particles a voxel at rest, the skin at relative density
+    /// `iso`. Call `update` first (it sets the grid bounds), then again
+    /// after (it marks the mesh present), then `encode_build`.
+    pub(crate) fn encode_liquid_field(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        particles: &wgpu::Buffer,
+        count: u32,
+        cells_to_world: Mat4,
+        per_voxel: f32,
+        iso: f32,
+    ) {
+        use wgpu::util::DeviceExt;
+        let vox = self.desc.as_ref().map_or(0.01, |d| self.voxel_size(d.min, d.max));
+        let band = vox * 3.0;
+        let params = VoxelizeUniforms { model: cells_to_world, params: [band, iso, 1.0 / per_voxel.max(1e-3), vox * 2.5], counts: [count, 0, 0, 0] };
+        let uniforms = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Forge Liquid Field"),
+            contents: bytemuck::bytes_of(&params),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &self.vox_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: self.uniforms.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: uniforms.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: particles.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: particles.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 4, resource: self.mesh_field.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 5, resource: self.mesh_parity.as_entire_binding() },
+            ],
+        });
+        let voxels = self.dims[0] * self.dims[1] * self.dims[2];
+        let slot = crate::pass_timing::slot("matter-liquid-field");
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Forge Liquid Field"), timestamp_writes: crate::pass_timing::compute_writes(&slot) });
+        pass.set_bind_group(0, &group, &[]);
+        pass.set_pipeline(&self.vox_clear);
+        pass.dispatch_workgroups(voxels.div_ceil(256), 1, 1);
+        if count > 0 {
+            pass.set_pipeline(&self.liquid_splat);
+            let groups = count.div_ceil(64);
+            pass.dispatch_workgroups(groups.min(65_535), groups.div_ceil(65_535), 1);
+        }
+        pass.set_pipeline(&self.liquid_resolve);
+        pass.dispatch_workgroups(self.dims[0].div_ceil(4), self.dims[1].div_ceil(4), self.dims[2].div_ceil(4));
+        self.has_mesh = true;
+    }
+
+    /// Make the voxelized shell (`encode_voxelize` with `shell`), or a
+    /// signed solid (`signed`: a logo slab), the field of its inside (see
+    /// `cavity.rs`). Call `update` and `encode_build`
+    /// after.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn encode_cavity(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, passes: &mut super::cavity::CavityPasses, shell: f32, clearance: f32, signed: bool) {
+        debug_assert!(self.dims.iter().product::<u32>() < 1 << 21, "the pick packs a voxel in 21 bits");
+        passes.encode(device, encoder, &self.uniforms, &self.mesh_field, &self.mesh_parity, self.dims, shell, clearance, signed);
+    }
+
     pub(crate) fn clear_mesh(&mut self) {
         self.has_mesh = false;
+    }
+
+    /// Show `picture` (a display-encoded, filterable colour texture) on
+    /// this volume's logo slab, where `picture_map` says (see `logo.rs`);
+    /// `None` puts the plain look back.
+    pub(crate) fn set_picture(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, passes: &SdfPasses, picture: Option<&wgpu::TextureView>) {
+        if picture.is_none() {
+            encoder.clear_buffer(&self.picture_map, 0, None);
+        }
+        self.group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Forge SDF Volume"),
+            layout: &passes.volume_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: self.uniforms.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&self.view) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&passes.sampler) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(picture.unwrap_or(&passes.no_picture)) },
+                wgpu::BindGroupEntry { binding: 4, resource: self.picture_map.as_entire_binding() },
+            ],
+        });
+    }
+
+    pub(crate) fn picture_map(&self) -> &wgpu::Buffer {
+        &self.picture_map
     }
 
     pub(crate) fn is_glass(&self) -> bool {

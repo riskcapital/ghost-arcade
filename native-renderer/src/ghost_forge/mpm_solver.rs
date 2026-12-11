@@ -158,6 +158,12 @@ pub(crate) struct Emitter {
     pub(crate) radius: f32,
     /// Particles per second; 0 fills the nozzle's stream at rest density.
     pub(crate) rate: f32,
+    /// A wide spout: the disc spread over a box this far each way (m, x
+    /// y z; 0 = the disc alone).
+    pub(crate) extent: Vec3,
+    /// Only where the collider is free (inside a filled shape): spawns that
+    /// land in a wall are tried again elsewhere in the spout.
+    pub(crate) inside: bool,
 }
 
 /// The room the matter lives in and how it steps.
@@ -218,6 +224,7 @@ struct SimUniforms {
     emitter: [f32; 4],
     emitter_v: [f32; 4],
     emit: [u32; 4],
+    emitter_box: [f32; 4],
 }
 
 const SIM_STRUCT: &str = r#"
@@ -228,13 +235,14 @@ struct Sim {
     origin: vec4f,      // world xyz, dx (m)
     step: vec4f,        // dt, gravity (cells/s²), particle volume, particle mass
     mat: vec4f,         // mu (bulk for fluid), lambda, viscosity, kind
-    plastic: vec4f,     // theta_c, theta_s, hardening, friction angle alpha
+    plastic: vec4f,     // theta_c, theta_s, hardening, friction angle alpha (fluids: x = cohesion, cells/s²)
     bounds: vec4f,      // friction, collider present, max cells per step, recycle floor (cells)
     fields: array<vec4f, 8>,
     time: vec4f,        // time, frame, field count, _
     emitter: vec4f,     // cells xyz, radius cells
-    emitter_v: vec4f,   // cells/s
+    emitter_v: vec4f,   // cells/s, adhesion (cells/s²)
     emit: vec4u,        // first, end, step, recycle lifetime (steps; 0 = emit)
+    emitter_box: vec4f, // half extents (cells) the disc spreads over, free-space-only flag
 };
 "#;
 
@@ -455,17 +463,36 @@ fn g2p_particle(i: u32, origin: vec3i) {
     let w = weights(fx);
     var nv = vec3f(0.0);
     var nc = mat3x3f(vec3f(0.0), vec3f(0.0), vec3f(0.0));
+    var rho_grad = vec3f(0.0);
+    var rho = 0.0;
     let rel = base - origin;
     let local = all(rel >= vec3i(0)) && all(rel <= vec3i(SPAN - 3));
     for (var k = 0; k < 27; k++) {
         let o = vec3i(k % 3, (k / 3) % 3, k / 9);
         let weight = w.x[o.x] * w.y[o.y] * w.z[o.z];
-        var gv: vec3f;
-        if (local) { gv = wg_v[local_slot(rel + o)].xyz; } else { gv = grid_v[node_index(base + o)].xyz; }
+        var g4: vec4f;
+        if (local) { g4 = wg_v[local_slot(rel + o)]; } else { g4 = grid_v[node_index(base + o)]; }
+        let gv = g4.xyz;
         nv += weight * gv;
         nc += outer(gv * (4.0 * weight), vec3f(o) - fx);
+        // Mass round it, less its own share: where the liquid is denser.
+        rho_grad += (g4.w - weight * sim.step.w) * (4.0 * weight) * (vec3f(o) - fx);
+        rho += weight * g4.w;
+    }
+    // Cohesion (fluids): a pull up the density gradient. Zero in the bulk,
+    // inward at the surface, so threads neck and drips bead and let go.
+    if (is_fluid() && sim.plastic.x > 0.0) {
+        nv += sim.step.x * sim.plastic.x * rho_grad / (8.0 * sim.step.w);
     }
     let dt = sim.step.x;
+    // Never past a cell a step, and a non-finite velocity is dropped: one
+    // bad node (a knife-edge collider) must not blow the whole pour up.
+    let speed = length(nv);
+    if (!(speed < 1e30)) {
+        nv = vec3f(0.0);
+    } else if (speed * dt > 0.9) {
+        nv *= 0.9 / (speed * dt);
+    }
     let lo = vec3f(2.0);
     let hi = vec3f(sim.dims.xyz) - 3.0;
     p.x = vec4f(clamp(xp + dt * nv, lo, hi), p.x.w);
@@ -474,6 +501,13 @@ fn g2p_particle(i: u32, origin: vec3i) {
     var tau = mat3x3f(vec3f(0.0), vec3f(0.0), vec3f(0.0));
     if (is_fluid()) {
         p.x.w = clamp(p.x.w * (1.0 + dt * (nc[0][0] + nc[1][1] + nc[2][2])), 0.5, 1.6);
+        // A fill (deep, walled): the integrated volume drifts and the pool
+        // packs down unresisted. Pull it toward what the mass round it
+        // says (only ever more compressed: a surface stays free).
+        if (sim.emitter_box.w > 0.5) {
+            let packed = 1.0 / max(rho / (8.0 * sim.step.w), 0.25); // 8 = PPC
+            p.x.w = clamp(min(p.x.w, mix(p.x.w, packed, 0.25)), 0.25, 1.6);
+        }
         // A fluid forgets shear: keep only a damped affine field.
         nc = nc * 0.999;
     } else {
@@ -626,15 +660,38 @@ fn emit(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
         if (i >= sim.emit.y) { return; }
         along_t = f32(gid.x) / max(f32(sim.emit.y - sim.emit.x), 1.0);
     }
-    let h = hash3(vec3f(f32(i) * 0.0137, f32(sim.emit.z) * 0.31, 7.3));
-    let r = sqrt(fract(h.x * 0.5 + 0.5)) * sim.emitter.w;
-    let a = (h.y * 0.5 + 0.5) * 6.2831853;
     let dir = normalize(sim.emitter_v.xyz + vec3f(1e-6));
     let side = normalize(cross(dir, select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(dir.y) > 0.9)));
     let up = cross(side, dir);
     let along = along_t * length(sim.emitter_v.xyz) * sim.step.x * f32(sim.time.w);
+    // A wide spout tries a few places for one in free space (inside a
+    // filled shape); else the freest it found, or its centre (a spout
+    // already inside) if none is freer. Off the collider's grid is wall.
+    let tries = select(1, 24, sim.emitter_box.w > 0.5 && sim.bounds.y > 0.0);
+    var best = sim.emitter.xyz;
+    var best_d = -1e9;
+    if (tries > 1) {
+        let uvw0 = (sim.origin.xyz + best * sim.origin.w - vol.bmin.xyz) / (vol.bmax.xyz - vol.bmin.xyz);
+        if (all(uvw0 >= vec3f(0.0)) && all(uvw0 <= vec3f(1.0))) { best_d = textureSampleLevel(sdf_tex, sdf_sampler, uvw0, 0.0).r; }
+    }
+    for (var t = 0; t < tries; t++) {
+        let h = hash3(vec3f(f32(i) * 0.0137 + f32(t) * 0.731, f32(sim.emit.z) * 0.31, 7.3));
+        let h2 = hash3(vec3f(f32(i) * 0.0291 + f32(t) * 0.377, f32(sim.emit.z) * 0.53, 1.9));
+        let r = sqrt(fract(h.x * 0.5 + 0.5)) * sim.emitter.w;
+        let a = (h.y * 0.5 + 0.5) * 6.2831853;
+        let spread = h2 * sim.emitter_box.xyz;
+        let at = sim.emitter.xyz + (side * cos(a) + up * sin(a)) * r + spread + dir * along;
+        if (tries == 1) { best = at; break; }
+        let world = sim.origin.xyz + at * sim.origin.w;
+        let uvw = (world - vol.bmin.xyz) / (vol.bmax.xyz - vol.bmin.xyz);
+        var d = -1e3;
+        if (all(uvw >= vec3f(0.0)) && all(uvw <= vec3f(1.0))) { d = textureSampleLevel(sdf_tex, sdf_sampler, uvw, 0.0).r; }
+        if (d > best_d) { best_d = d; best = at; }
+        if (d > sim.origin.w) { break; }
+    }
+    let h = hash3(vec3f(f32(i) * 0.0137, f32(sim.emit.z) * 0.31, 7.3));
     var p: Particle;
-    p.x = vec4f(sim.emitter.xyz + (side * cos(a) + up * sin(a)) * r + dir * along, 1.0);
+    p.x = vec4f(best, 1.0);
     p.v = vec4f(sim.emitter_v.xyz, fract(h.z * 43.1) + f32(sim.emit.z % BIRTH_WRAP));
     p.c0 = vec4f(0.0); p.c1 = vec4f(0.0); p.c2 = vec4f(0.0);
     p.f0 = vec4f(1.0, 0.0, 0.0, 0.0); p.f1 = vec4f(0.0, 1.0, 0.0, 0.0); p.f2 = vec4f(0.0, 0.0, 1.0, 0.0);
@@ -657,6 +714,8 @@ const GRID_SHADER: &str = r#"
 
 const MASS_SCALE: f32 = MASS_SCALE_V;
 const MOMENTUM_SCALE: f32 = MOMENTUM_SCALE_V;
+// How far (cells) a wetting liquid feels the collider.
+const ADHESION_CELLS: f32 = 1.5;
 
 fn sdf_at(world: vec3f) -> f32 {
     let uvw = (world - vol.bmin.xyz) / (vol.bmax.xyz - vol.bmin.xyz);
@@ -732,19 +791,29 @@ fn grid_update(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroup
     // The sculpture, meshes and performer: a moving-free SDF collider.
     if (sim.bounds.y > 0.0) {
         let d = sdf_at(world);
-        if (d < dx * 1.0) {
+        let adhesion = sim.emitter_v.w;
+        let reach = select(dx, dx * ADHESION_CELLS, adhesion > 0.0);
+        if (d < reach) {
             let h = vol.bmin.w;
             let g = vec3f(sdf_at(world + vec3f(h, 0.0, 0.0)) - sdf_at(world - vec3f(h, 0.0, 0.0)),
                           sdf_at(world + vec3f(0.0, h, 0.0)) - sdf_at(world - vec3f(0.0, h, 0.0)),
                           sdf_at(world + vec3f(0.0, 0.0, h)) - sdf_at(world - vec3f(0.0, 0.0, h)));
             if (dot(g, g) > 1e-12) {
                 let nrm = normalize(g);
+                // Wetting, short of contact: drawn in, fading out to the
+                // reach (in contact the no-approach rule holds it).
+                // Weaker under overhangs: there gravity wins and the
+                // liquid hangs, stretches and drips rather than sticking.
+                if (adhesion > 0.0 && d > dx) {
+                    let hold = mix(0.25, 1.0, smoothstep(-0.35, 0.35, nrm.y));
+                    v -= nrm * adhesion * hold * dt * (1.0 - d / reach);
+                }
                 let vn = dot(v, nrm);
                 // Inside: ease out over a few steps (at most 0.5 m/s, so a
                 // short step never fires matter off the surface); at the
                 // surface: no approach.
                 let push = select(0.0, min(-d / dx * 0.25 / dt, 0.5 / dx), d < 0.0);
-                if (vn < push) {
+                if (d < dx && vn < push) {
                     let vt = v - nrm * vn;
                     let lt = length(vt);
                     // Friction from the real approach only: the push-out of a
@@ -809,6 +878,13 @@ pub(crate) struct MpmSolver {
     pub(crate) recycle_floor: f32,
     /// Most substeps a step may take; past it the stiffness softens.
     pub(crate) max_substeps: u32,
+    /// Pull towards the collider within a few cells of it (m/s², 0 = none):
+    /// a wetting liquid clings and runs down a form instead of leaving its
+    /// edges as a free sheet.
+    pub(crate) adhesion: f32,
+    /// Fluids: pull up the density gradient (m/s² at a full step of
+    /// density per cell): surface tension's look, threads that bead.
+    pub(crate) cohesion: f32,
     /// Bench switch: 1 = skip P2G, 2 = skip G2P, 4 = skip the sort.
     skip: u32,
     frame: u32,
@@ -1066,6 +1142,8 @@ impl MpmSolver {
             recycle: false,
             recycle_floor: f32::NEG_INFINITY,
             max_substeps: MAX_SUBSTEPS,
+            adhesion: 0.0,
+            cohesion: 0.0,
             skip: 0,
             frame: 0,
             time: 0.0,
@@ -1102,7 +1180,7 @@ impl MpmSolver {
             fields[i * 2] = a;
             fields[i * 2 + 1] = b;
         }
-        let e = self.emitter.unwrap_or(Emitter { position: [0.0; 3], velocity: [0.0, -1.0, 0.0], radius: 0.0, rate: 0.0 });
+        let e = self.emitter.unwrap_or(Emitter { position: [0.0; 3], velocity: [0.0, -1.0, 0.0], radius: 0.0, rate: 0.0, extent: [0.0; 3], inside: false });
         let to_cell = |w: f32, k: usize| (w - d.origin[k]) / d.dx;
         let p_vol = 1.0 / PPC;
         SimUniforms {
@@ -1110,13 +1188,14 @@ impl MpmSolver {
             origin: [d.origin[0], d.origin[1], d.origin[2], d.dx],
             step: [dt, d.gravity / d.dx, p_vol, 1.0],
             mat: [mat0, mat1, m.viscosity, m.kind as u32 as f32],
-            plastic: [m.theta_c, m.theta_s, if m.kind == MaterialKind::Sand { 0.0 } else { m.hardening }, alpha],
+            plastic: if m.kind == MaterialKind::Fluid { [self.cohesion / d.dx, 0.0, 0.0, 0.0] } else { [m.theta_c, m.theta_s, if m.kind == MaterialKind::Sand { 0.0 } else { m.hardening }, alpha] },
             bounds: [m.friction, 0.0, 0.9, 0.0],
             fields,
             time: [self.time, self.frame as f32, self.fields.len().min(4) as f32, substeps as f32],
             emitter: [to_cell(e.position[0], 0), to_cell(e.position[1], 1), to_cell(e.position[2], 2), e.radius / d.dx],
-            emitter_v: [e.velocity[0] / d.dx, e.velocity[1] / d.dx, e.velocity[2] / d.dx, 0.0],
+            emitter_v: [e.velocity[0] / d.dx, e.velocity[1] / d.dx, e.velocity[2] / d.dx, self.adhesion / d.dx],
             emit: [emit.0, emit.1, self.frame, 0],
+            emitter_box: [e.extent[0] / d.dx, e.extent[1] / d.dx, e.extent[2] / d.dx, if e.inside { 1.0 } else { 0.0 }],
         }
     }
 
@@ -1141,7 +1220,9 @@ impl MpmSolver {
         }
         let r = e.radius / self.domain.dx;
         let speed = (e.velocity.iter().map(|v| v * v).sum::<f32>()).sqrt() / self.domain.dx;
-        PPC * std::f32::consts::PI * r * r * speed
+        // A wide spout: the disc's area plus the slot it is spread along.
+        let (wx, wz) = (e.extent[0] / self.domain.dx, e.extent[2] / self.domain.dx);
+        PPC * (std::f32::consts::PI * r * r + 4.0 * (wx * r + wz * r + wx * wz)) * speed
     }
 
     /// One step (`frame_span` / 60 s shown, `time_scale` of that simulated) in
@@ -2178,7 +2259,7 @@ mod tests {
         let mut solver = MpmSolver::new(&gpu.device, domain, MpmMaterial::liquid_gold(), &[], 3_000);
         solver.frame_span = 2.0;
         solver.recycle = true;
-        solver.emitter = Some(Emitter { position: [0.8, 2.0, 0.8], velocity: [0.0, -1.0, 0.0], radius: 0.12, rate: 0.0 });
+        solver.emitter = Some(Emitter { position: [0.8, 2.0, 0.8], velocity: [0.0, -1.0, 0.0], radius: 0.12, rate: 0.0, extent: [0.0; 3], inside: false });
         let step = |solver: &mut MpmSolver| {
             let mut encoder = gpu.device.create_command_encoder(&Default::default());
             solver.encode_frame(&gpu.device, &gpu.queue, &mut encoder, None);
@@ -2261,7 +2342,7 @@ mod tests {
         let Some(gpu) = test_gpu() else { return };
         let domain = MpmDomain { origin: [-0.4, 0.0, -0.4], dx: 0.0125, dims: [64, 96, 64], substeps: 6, gravity: 9.8, time_scale: 0.35 };
         let mut solver = MpmSolver::new(&gpu.device, domain, MpmMaterial::liquid_gold(), &[], 200_000);
-        solver.emitter = Some(Emitter { position: [0.0, 1.1, 0.0], velocity: [0.0, -1.6, 0.0], radius: 0.06, rate: 0.0 });
+        solver.emitter = Some(Emitter { position: [0.0, 1.1, 0.0], velocity: [0.0, -1.6, 0.0], radius: 0.06, rate: 0.0, extent: [0.0; 3], inside: false });
         for frame in 0..240 {
             let mut encoder = gpu.device.create_command_encoder(&Default::default());
             solver.encode_frame(&gpu.device, &gpu.queue, &mut encoder, None);
