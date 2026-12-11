@@ -23,6 +23,7 @@
   import { quadInverse, quadPoint } from '../utils/layerQuad';
   import { mappingPointSelection, selectMappingPoint } from '../stores/mappingPointSelection';
   import { releaseFormControlFocus } from '../utils/formFocus';
+  import { insertMeshPointAt, meshGridPosition, slideMeshColumn, slideMeshRow } from '../utils/meshEdit';
   import {
     MESH_CURVE_SEGMENTS,
     meshEdgePoint,
@@ -32,6 +33,7 @@
     meshTangentsAfterStraighten,
     resolveMeshTangents,
     type MeshTangentSide,
+    cloneMeshGrid,
   } from '../utils/meshWarp';
 
   export let containerWidth: number = 800;
@@ -177,10 +179,29 @@
     }, snapView());
   }
 
+  // Option-drag (Alt on Windows) on a point slides its row (drag up or down)
+  // or its column (drag across) along the surface: the line moves, the
+  // picture does not.
+  let slide: { row: number; col: number; grid: MeshWarpGrid; axis: 'row' | 'col' | null } | null = null;
+
+  function slideTo(target: Point2D, travelPx: number) {
+    if (!slide || !$selectedLayer) return;
+    const local = quadInverse($selectedLayer.corners, target);
+    const at = local ? meshGridPosition(slide.grid, local) : null;
+    if (!at) return;
+    if (!slide.axis) {
+      if (travelPx < 4) return;
+      slide.axis = Math.abs(at.gy - slide.row) >= Math.abs(at.gx - slide.col) ? 'row' : 'col';
+    }
+    const next = slide.axis === 'row' ? slideMeshRow(slide.grid, slide.row, at.gy) : slideMeshColumn(slide.grid, slide.col, at.gx);
+    if (next) project.setMeshGrid($selectedLayer.id, next);
+  }
+
   function dragPointTo(clientX: number, clientY: number, fine: boolean, bypass: boolean) {
     if (!dragging || !$selectedLayer || !dragStart) return;
     const travel = travelTo(clientX, clientY, fine);
     let target = add(dragStart, travel.offset);
+    if (slide) { slideTo(target, travel.px); return; }
     if (snapSession) {
       const snapped = snapPoint(snapSession, target, travel.px, bypass, fine);
       target = snapped.point;
@@ -231,16 +252,51 @@
     dragging = { row, col };
     selectPoint(row, col);
     beginPointDrag(row, col, e.clientX, e.clientY);
+    if (e.altKey && $selectedLayer?.meshGrid) {
+      slide = { row, col, grid: cloneMeshGrid($selectedLayer.meshGrid), axis: null };
+      snapSession = null;
+    }
     window.addEventListener('mousemove', handleMouseMove);
     window.addEventListener('mouseup', handleMouseUp);
   }
 
+  // Option-click (Alt on Windows) on the mesh, not on a handle, adds a row
+  // and a column through that spot, so a point appears there; the picture
+  // does not move. Off the mesh, Alt-drag still pans the view.
+  function handleAddPointClick(e: MouseEvent) {
+    if (!e.altKey || e.button !== 0 || addPointBlocked(e)) return;
+    const layer = $selectedLayer;
+    if (!layer?.meshGrid || layer.locked || !containerEl) return;
+    const rect = containerEl.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const canvas = { x: (e.clientX - rect.left) / rect.width, y: 1 - (e.clientY - rect.top) / rect.height };
+    const local = quadInverse(layer.corners, canvas);
+    const next = local ? insertMeshPointAt(layer.meshGrid, local) : null;
+    if (!next) return;
+    e.preventDefault();
+    e.stopPropagation();
+    project.setMeshGrid(layer.id, next);
+    recordDiscreteAction();
+  }
+
+  /** A press on a handle, a panel or a menu is not a click on the mesh. */
+  function addPointBlocked(e: MouseEvent): boolean {
+    const target = e.target as Element | null;
+    if (!target || !containerEl) return true;
+    if (target.closest('.handle, .tangent-handle, button, input, select, textarea, [role=menu], [role=dialog]')) return true;
+    // Only presses over the mapping canvas area count.
+    const rect = containerEl.getBoundingClientRect();
+    return e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom;
+  }
+
   onMount(() => {
+    window.addEventListener('mousedown', handleAddPointClick, true);
     window.addEventListener('blur', handleWindowBlur);
     document.addEventListener('visibilitychange', handleVisibilityChange);
   });
 
   onDestroy(() => {
+    window.removeEventListener('mousedown', handleAddPointClick, true);
     cancelDrag(false);
     window.removeEventListener('blur', handleWindowBlur);
     document.removeEventListener('visibilitychange', handleVisibilityChange);
@@ -258,6 +314,7 @@
 
   function cancelDrag(record = true) {
     if (record && (dragging || tangentDrag)) recordDiscreteAction();
+    slide = null;
     dragging = null;
     tangentDrag = null;
     dragStart = null;
