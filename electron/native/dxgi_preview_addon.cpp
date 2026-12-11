@@ -1326,6 +1326,22 @@ std::string PumpError(const std::string* slot) {
   return *slot;
 }
 
+// Waits for the output's vblank and releases it. WaitForVBlank can fail at
+// once (hybrid-GPU laptops, remote sessions, an output that went away); the
+// pumps used to ignore that and loop straight back, spinning a core. On
+// failure, sleep about one frame instead and say so once.
+std::atomic<bool> g_vblankFailureLogged{false};
+void WaitForVBlankAndRelease(IDXGIOutput* output) {
+  const HRESULT hr = output->WaitForVBlank();
+  output->Release();
+  if (SUCCEEDED(hr)) return;
+  if (!g_vblankFailureLogged.exchange(true, std::memory_order_relaxed)) {
+    fprintf(stderr, "[NativePreview] WaitForVBlank failed (hr=0x%s); pacing presents off a 16ms timer\n",
+            HexOfHr(hr).c_str());
+  }
+  std::this_thread::sleep_for(std::chrono::milliseconds(16));
+}
+
 void PumpMain() {
   std::string lastError;
   bool failing = false;
@@ -1370,8 +1386,7 @@ void PumpMain() {
       output = g_primary.AcquireVBlankOutput();
     }
     if (output) {
-      output->WaitForVBlank();
-      output->Release();
+      WaitForVBlankAndRelease(output);
     } else {
       // No swapchain yet (or it has gone away): pace off the clock instead of
       // spinning, and let the next iteration retry.
@@ -1499,8 +1514,7 @@ void MonitorPumpMain(std::string name, MonitorPump* self) {
     }
     if (output) {
       // This monitor's own display decides when it presents.
-      output->WaitForVBlank();
-      output->Release();
+      WaitForVBlankAndRelease(output);
     } else {
       std::this_thread::sleep_for(std::chrono::milliseconds(16));
     }
@@ -1749,6 +1763,9 @@ Napi::Value StartPump(const Napi::CallbackInfo& info) {
 }
 
 Napi::Value Status(const Napi::CallbackInfo& info) {
+  // The pump thread writes g_primary (sharedName_, swapchain size, counters)
+  // under g_surfaceMutex, so read it under the same lock.
+  std::lock_guard<std::mutex> lock(g_surfaceMutex);
   return StatusObject(info.Env(), g_primary);
 }
 
@@ -1813,9 +1830,16 @@ Napi::Value SetOverlay(const Napi::CallbackInfo& info) {
 
   std::vector<OverlayVertex> lines;
   std::vector<OverlayVertex> points;
-  const float s = g_primary.overlayScale();
-  const float viewW = (float)g_primary.viewWidth();
-  const float viewH = (float)g_primary.viewHeight();
+  float s = 1.0f;
+  float viewW = 0.0f;
+  float viewH = 0.0f;
+  {
+    // The pump resizes the swapchain under g_surfaceMutex.
+    std::lock_guard<std::mutex> lock(g_surfaceMutex);
+    s = g_primary.overlayScale();
+    viewW = (float)g_primary.viewWidth();
+    viewH = (float)g_primary.viewHeight();
+  }
 
   Napi::Object overlay;
   for (size_t i = 0; i < info.Length(); i++) {
@@ -1827,10 +1851,8 @@ Napi::Value SetOverlay(const Napi::CallbackInfo& info) {
     }
   }
   if (overlay.IsEmpty()) {
-    {
-      std::lock_guard<std::mutex> lock(g_surfaceMutex);
-      g_primary.SetOverlay(lines, points);
-    }
+    std::lock_guard<std::mutex> lock(g_surfaceMutex);
+    g_primary.SetOverlay(lines, points);
     return StatusObject(env, g_primary);
   }
 
@@ -1883,10 +1905,8 @@ Napi::Value SetOverlay(const Napi::CallbackInfo& info) {
     }
   }
 
-  {
-    std::lock_guard<std::mutex> lock(g_surfaceMutex);
-    g_primary.SetOverlay(lines, points);
-  }
+  std::lock_guard<std::mutex> lock(g_surfaceMutex);
+  g_primary.SetOverlay(lines, points);
   return StatusObject(env, g_primary);
 }
 
