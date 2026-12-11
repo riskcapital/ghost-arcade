@@ -29,6 +29,8 @@ export type ProjectorCloud = {
   /** rgb per point, 0..1. */
   colors: Float32Array;
   count: number;
+  /** Typical distance between neighbouring points on the surfaces, metres (for the layer's point size). */
+  spacingM: number;
 };
 
 /** An 8-bit picture lined up with the depth (the auto map's white photo or its colour photo). */
@@ -42,6 +44,14 @@ export type CloudOptions = {
   photo?: CloudPhoto;
   /** Keep points this far outside the picture too (share of its size), for the layer's edge. */
   margin?: number;
+  /**
+   * Width over height of the picture the splat layer renders (the desktop's
+   * composition), when it differs from the Screen's: the layer stretches that
+   * picture onto the Screen, so x is pre-scaled by renderAspect / screen aspect.
+   */
+  renderAspect?: number;
+  /** At most this many points (evenly thinned): under 200k the layer's framing box uses every point, in any order. */
+  maxPoints?: number;
 };
 
 /** The splat layer settings (SplatContent fields) that make its camera the projector. */
@@ -106,7 +116,9 @@ export function bakeProjectorCloud(depth: DepthScan, k: Pinhole, screen: { width
   const planeOf = new Int16Array(w * h).fill(-1);
   (options.planes ?? []).forEach((p, index) => { for (const g of p.cells) planeOf[g] = index; });
   const photo = options.photo;
+  const xScale = (options.renderAspect ?? screen.width / screen.height) / (screen.width / screen.height);
   const positions: number[] = [], colors: number[] = [];
+  const spacings: number[] = [];
   const at = (i: number, j: number) => meters[Math.max(0, Math.min(h - 1, j)) * w + Math.max(0, Math.min(w - 1, i))];
   for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
     const z0 = meters[j * w + i];
@@ -132,7 +144,8 @@ export function bakeProjectorCloud(depth: DepthScan, k: Pinhole, screen: { width
       if (!(q[2] > 0.05)) continue;
       const u = (k.f * q[0]) / q[2] + k.cx, v = (k.f * q[1]) / q[2] + k.cy;
       if (u < -margin * screen.width || v < -margin * screen.height || u > (1 + margin) * screen.width || v > (1 + margin) * screen.height) continue;
-      positions.push(q[0], -q[1], -q[2]);
+      positions.push(q[0] * xScale, -q[1], -q[2]);
+      if (si === 0 && sj === 0 && (i + j * 7) % 13 === 0) spacings.push(p[2] / (K.fx * w * n));
       if (photo) {
         const px = Math.min(photo.width - 1, Math.floor(x * photo.width)), py = Math.min(photo.height - 1, Math.floor(y * photo.height));
         const o = (py * photo.width + px) * photo.channels;
@@ -141,7 +154,21 @@ export function bakeProjectorCloud(depth: DepthScan, k: Pinhole, screen: { width
       } else colors.push(1, 1, 1);
     }
   }
-  return { positions: Float32Array.from(positions), colors: Float32Array.from(colors), count: positions.length / 3 };
+  spacings.sort((a, b) => a - b);
+  const spacingM = spacings.length ? spacings[spacings.length >> 1] : 0.01;
+  let count = positions.length / 3;
+  const max = options.maxPoints ?? 190_000;
+  if (count <= max) return { positions: Float32Array.from(positions), colors: Float32Array.from(colors), count, spacingM };
+  // Thin evenly (every k-th of the scan order keeps the coverage even); the gaps widen by sqrt(kept share).
+  const keep = Float32Array.from({ length: max * 3 }), tint = Float32Array.from({ length: max * 3 });
+  for (let k = 0; k < max; k++) {
+    const i = Math.floor(((k + 0.5) * count) / max);
+    keep.set(positions.slice(i * 3, i * 3 + 3), k * 3);
+    tint.set(colors.slice(i * 3, i * 3 + 3), k * 3);
+  }
+  const share = max / count;
+  count = max;
+  return { positions: keep, colors: tint, count, spacingM: spacingM / Math.sqrt(share) };
 }
 
 /**
@@ -173,14 +200,15 @@ export function splatProjectorCamera(k: Pinhole, screen: { width: number; height
   };
 }
 
-/** Where a baked point lands in the Screen (pixels) with the layer's camera: the same as the projector. For checks. */
-export function projectorPixel(k: Pinhole, gl: [number, number, number]): { u: number; v: number } {
-  return { u: (k.f * gl[0]) / -gl[2] + k.cx, v: (k.f * -gl[1]) / -gl[2] + k.cy };
+/** Where a baked point (written with this x scale) lands in the Screen (pixels) with the layer's camera: the same as the projector. For checks. */
+export function projectorPixel(k: Pinhole, gl: [number, number, number], xScale = 1): { u: number; v: number } {
+  return { u: (k.f * gl[0]) / xScale / -gl[2] + k.cx, v: (k.f * -gl[1]) / -gl[2] + k.cy };
 }
 
 /** A binary little-endian PLY (x, y, z float; red, green, blue uchar) the splat layer opens. */
 export function writePointCloudPly(cloud: ProjectorCloud): Uint8Array {
-  const header = `ply\nformat binary_little_endian 1.0\ncomment Ghost Arcade auto map: LiDAR in the projector's frame (metres, y up, looking down -z)\nelement vertex ${cloud.count}\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n`;
+  const spacing = Number.isFinite(cloud.spacingM) && cloud.spacingM > 0 ? `comment voxel_size_m ${cloud.spacingM.toPrecision(3)}\n` : '';
+  const header = `ply\nformat binary_little_endian 1.0\ncomment Ghost Arcade auto map: LiDAR in the projector's frame (metres, y up, looking down -z)\n${spacing}element vertex ${cloud.count}\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n`;
   const head = new TextEncoder().encode(header);
   const out = new Uint8Array(head.length + cloud.count * 15);
   out.set(head, 0);

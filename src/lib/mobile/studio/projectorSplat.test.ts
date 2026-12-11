@@ -70,10 +70,32 @@ describe('LiDAR cloud in the projector frame for the splat layer', () => {
     expect(rms).toBeLessThan(1);
   });
 
+  it('still lines up when the layer renders at another aspect and is stretched onto the Screen', () => {
+    // A composition twice as wide as the Screen (two projectors side by side).
+    const renderAspect = (2 * screen.width) / screen.height;
+    const wide = bakeProjectorCloud(depth, k, screen, { planes, density: 1, renderAspect });
+    const f = boxFrame(wide.positions);
+    const cam = splatProjectorCamera(k, screen, f);
+    const vp = splatViewProjection({ ...cam } as unknown as SplatContent, renderAspect, 0);
+    const norm = 4 / f.size;
+    let worst = 0;
+    for (let i = 0; i < wide.count; i += 11) {
+      const g: [number, number, number] = [wide.positions[i * 3], wide.positions[i * 3 + 1], wide.positions[i * 3 + 2]];
+      const w = [(g[0] - f.center.x) * norm + cam.positionX, (g[1] - f.center.y) * norm + cam.positionY, (g[2] - f.center.z) * norm + cam.positionZ, 1];
+      const clip = [0, 1, 2, 3].map(r => vp[r] * w[0] + vp[4 + r] * w[1] + vp[8 + r] * w[2] + vp[12 + r] * w[3]);
+      // Stretched onto the Screen: the layer's picture spans the Screen whatever its own aspect.
+      const u = ((clip[0] / clip[3] + 1) / 2) * screen.width, v = ((1 - clip[1] / clip[3]) / 2) * screen.height;
+      const want = projectorPixel(k, g, renderAspect / (screen.width / screen.height));
+      worst = Math.max(worst, Math.hypot(u - want.u, v - want.v));
+    }
+    expect(worst).toBeLessThan(0.05);
+  });
+
   it('writes a PLY the splat layer reads', () => {
     const ply = writePointCloudPly(cloud);
     const text = new TextDecoder().decode(ply.subarray(0, 400));
     expect(text).toContain(`element vertex ${cloud.count}`);
+    expect(text).toMatch(/comment voxel_size_m 0\.0\d+/);
     const body = text.indexOf('end_header\n') + 'end_header\n'.length;
     expect(ply.length).toBe(body + cloud.count * 15);
     expect(new DataView(ply.buffer, body).getFloat32(8, true)).toBeCloseTo(cloud.positions[2], 5);
