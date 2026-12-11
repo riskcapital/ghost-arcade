@@ -6,6 +6,7 @@
    */
   import type { ComponentProps } from 'svelte';
   import InteractiveStudio from '../components/studio/InteractiveStudio.svelte';
+  import { invoke, isElectron } from '../bridge';
   import DesktopCalibrationImport from '../components/studio/DesktopCalibrationImport.svelte';
   import KeyframeTimeline from '../components/KeyframeTimeline.svelte';
   import { sketchEditorTarget } from '../sketchEditor/sketchEditorStore';
@@ -81,9 +82,9 @@
   // them while it is open (electron/ipc/app.cjs window_buttons_visible).
   $effect(() => {
     if (!showInteractiveStudio) return;
-    const api = (window as unknown as { electronAPI?: { invoke: (c: string, a?: unknown) => Promise<unknown> } }).electronAPI;
-    void api?.invoke('window_buttons_visible', false).catch(() => {});
-    return () => { void api?.invoke('window_buttons_visible', true).catch(() => {}); };
+    if (!isElectron) return;
+    void invoke('window_buttons_visible', { visible: false }).catch(() => {});
+    return () => { void invoke('window_buttons_visible', { visible: true }).catch(() => {}); };
   });
 </script>
 

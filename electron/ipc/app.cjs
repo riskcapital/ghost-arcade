@@ -23,7 +23,8 @@ function register(ctx) {
   ipcMain.handle('show_startup_get', () => showStartup.get());
   // macOS: hide the window's traffic lights while a full-window editor
   // (Interactive Studio) draws its own bar across the top.
-  ipcMain.handle('window_buttons_visible', (_event, visible) => {
+  ipcMain.handle('window_buttons_visible', (_event, args) => {
+    const visible = args?.visible;
     const win = ctx.mainWindow;
     if (process.platform !== 'darwin' || !win || win.isDestroyed()) return false;
     win.setWindowButtonVisibility(visible !== false);
