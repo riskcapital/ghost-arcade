@@ -405,7 +405,7 @@
   import { chipOfModel, proDefaultQuality, proDeviceTier, proTierLimits } from '../../mobile/studio/pro/proTier';
   import { mappingDemoShow, applyTemplate, stageMatches } from '../../mobile/studio/templates';
   import { findTemplate } from '../../mobile/studio/stageScenes';
-  import { putOnSurface, sameOnAllSurfaces, surfaceCapMessage, type SurfaceChoice, type SurfaceClipPlan } from '../../mobile/studio/surfaceClips';
+  import { dropUnusedCopies, putOnSurface, sameOnAllSurfaces, surfaceCapMessage, type SurfaceChoice, type SurfaceClipPlan } from '../../mobile/studio/surfaceClips';
   import { surfaceClipCap, deviceTier, type DeviceHints, type DeviceTier } from '../../mobile/studio/qualityGovernor';
   import { allowMappingRotation } from '../../mobile/studio/captureToolkit';
   let templatesOpen = false;
@@ -571,6 +571,8 @@
     canRedo = history.canRedo;
   }
   function persist() {
+    // Ghost Arcade Pro: a surface's copy goes once no surface shows it (a surface sent back to the deck, deleted, …).
+    if(EDITION==='ipad-pro'&&!show.showId){const kept=dropUnusedCopies(show.clips,show.surfaces);if(kept!==show.clips)show.clips=kept;}
     if(show.activeBlockId)show.scenes=show.scenes.map(b=>b.id===show.activeBlockId?{...b,launchGrid:copy(show.launchGrid)}:b);
     show = { ...show };
     clearTimeout(saveTimer);

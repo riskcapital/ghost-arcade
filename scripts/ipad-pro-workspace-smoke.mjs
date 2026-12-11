@@ -54,6 +54,9 @@ try {
   await page.goto(url, { waitUntil: 'load' });
   await page.waitForSelector('.pro-studio', { timeout: 20000 });
   await page.waitForTimeout(2500);
+  // The first run offers the tour over the workspace: skip it, as a person who knows the app would.
+  const skipTour = page.getByRole('button', { name: 'Jump straight in' });
+  if (await skipTour.count()) { await skipTour.click(); await page.waitForTimeout(400); }
   step('the Pro build opens on the pro workspace, in Map');
   assert.equal(await page.locator('.pro-studio').getAttribute('data-view'), 'map');
   let show = await saved();

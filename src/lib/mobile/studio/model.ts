@@ -298,7 +298,33 @@ function completeDemo(show: Show): Show {
   const clips = own < 0 ? [...show.clips, ...added] : [...show.clips.slice(0, own), ...added, ...show.clips.slice(own)];
   return { ...show, scenes, activeBlockId, clips };
 }
-export function normalizeShow(raw: unknown): Show { return completeDemo(normalizeStored(raw)); }
+export function normalizeShow(raw: unknown): Show { const s = completeDemo(normalizeStored(raw)); return EDITION === 'ipad-pro' ? ownSurfaceCopies(s) : s; }
+/**
+ * Ghost Arcade Pro: every surface shows its own copy (`Clip.copyOf`). A set saved before that, where
+ * surfaces share a clip (with each other or with a deck pad), gives each such surface a copy with the
+ * same values, and copies no surface shows go. A desktop show's set is left alone: its runner owns
+ * the surfaces' clips. Returns the same set when nothing changes, so a set converts once.
+ */
+export function ownSurfaceCopies(show: Show, newId: () => string = uid): Show {
+  if (show.showId || !show.surfaces.some((s) => s.clipId)) return show;
+  const byId = new Map(show.clips.map((c) => [c.id, c]));
+  const taken = new Set<string>();
+  const added: Clip[] = [];
+  const surfaces = show.surfaces.map((s) => {
+    const c = s.clipId ? byId.get(s.clipId) : undefined;
+    if (!c) return s;
+    if (c.copyOf && !taken.has(c.id)) { taken.add(c.id); return s; }
+    const from = c.copyOf ?? (c.kind === 'shader' && !c.assetId && !c.src && c.shaderId ? `shader:${c.shaderId}` : c.id);
+    const copy: Clip = { ...structuredClone(c), id: newId(), copyOf: from };
+    added.push(copy);
+    taken.add(copy.id);
+    return { ...s, clipId: copy.id };
+  });
+  const shown = new Set(surfaces.map((s) => s.clipId).filter(Boolean));
+  const clips = [...show.clips, ...added].filter((c) => !c.copyOf || shown.has(c.id));
+  if (!added.length && clips.length === show.clips.length) return show;
+  return { ...show, clips, surfaces };
+}
 function normalizeStored(raw: unknown): Show {
   let r = raw as Show;
   if (!r || r.version !== 1 || !Array.isArray(r.layers) || !Array.isArray(r.clips) || !Array.isArray(r.surfaces))

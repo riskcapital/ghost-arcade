@@ -64,3 +64,35 @@ describe('each surface has its own copy (Pro)', () => {
     expect(b.surfaces[0].clipId).toBe(b.surfaces[1].clipId);
   });
 });
+
+describe('older sets and templates (Pro)', () => {
+  it('a set where surfaces share a clip gives each its own copy with the same values, once', async () => {
+    const { ownSurfaceCopies } = await import('./model');
+    const show = mapped(3);
+    const shared = show.clips.find((c) => c.kind === 'shader')!;
+    show.clips = show.clips.map((c) => (c.id === shared.id ? { ...c, params: { speed: 2 } } : c));
+    show.surfaces = show.surfaces.map((s, i) => (i < 2 ? { ...s, clipId: shared.id } : { ...s, clipId: 'vid' }));
+    let n = 0;
+    const out = ownSurfaceCopies(show, () => `copy-${++n}`);
+    expect(out.surfaces.map((s) => s.clipId)).toEqual(['copy-1', 'copy-2', 'copy-3']);
+    expect(out.clips.find((c) => c.id === 'copy-1')).toMatchObject({ shaderId: shared.shaderId, params: { speed: 2 }, copyOf: `shader:${shared.shaderId}` });
+    expect(out.clips.find((c) => c.id === 'copy-3')).toMatchObject({ copyOf: 'vid', assetId: 'a1' });
+    // The deck pad's clip and the media clip stay; converting again changes nothing.
+    expect(out.clips.some((c) => c.id === shared.id)).toBe(true);
+    expect(ownSurfaceCopies(out)).toBe(out);
+    // A desktop show's set is the runner's: left alone.
+    expect(ownSurfaceCopies({ ...show, showId: 's1' }).surfaces).toBe(show.surfaces);
+  });
+
+  it('a template gives every surface its own copy; the phone app keeps them shared', async () => {
+    const { applyTemplate } = await import('./templates');
+    const { findTemplate, DEMO_TEMPLATE_ID } = await import('./stageScenes');
+    const template = findTemplate(DEMO_TEMPLATE_ID)!;
+    const pro = applyTemplate(mapped(0), template, 0, true);
+    const ids = pro.surfaces.map((s) => s.clipId).filter(Boolean);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids.every((id) => pro.clips.find((c) => c.id === id)?.copyOf)).toBe(true);
+    const phone = applyTemplate(mapped(0), template, 0, false);
+    expect(phone.clips.some((c) => c.copyOf)).toBe(false);
+  });
+});

@@ -1,7 +1,8 @@
 // Applying a mapping template to a set, and the set a first run opens on. Pure: the studio
 // checkpoints, persists and starts audio around these.
 
-import { defaultShow, newSurface, type Point, type Show, type Surface } from './model';
+import { EDITION } from '../edition';
+import { defaultShow, newSurface, ownSurfaceCopies, type Point, type Show, type Surface } from './model';
 import { cornerIndices, gridOf } from './mapping/meshGrid';
 import { isShape } from './mapping/surfaceShape';
 import { libraryClip } from './surfaceClips';
@@ -12,8 +13,9 @@ import { DEMO_TEMPLATE_ID, findTemplate, templateSurfacePoints, type MappingTemp
  * the template's stage behind them in the preview. The deck, blocks and every existing clip are
  * left exactly as they were; only clips the set did not have yet are added (after the others).
  * `deckSurface` names a surface that plays the deck (the full composition) instead of a clip.
+ * With `ownCopies` (Ghost Arcade Pro) each surface gets its own copy of its visual.
  */
-export function applyTemplate(show: Show, template: MappingTemplate, deckSurface?: number): Show {
+export function applyTemplate(show: Show, template: MappingTemplate, deckSurface?: number, ownCopies = EDITION === 'ipad-pro'): Show {
   let clips = [...show.clips];
   const surfaces: Surface[] = template.surfaces.slice(0, 16).map((spec, i) => {
     const surface: Surface = { ...newSurface(i), name: spec.name, points: templateSurfacePoints(template, i) };
@@ -23,7 +25,8 @@ export function applyTemplate(show: Show, template: MappingTemplate, deckSurface
     if (found.added) clips = [...clips, found.clip];
     return { ...surface, clipId: found.clip.id };
   });
-  return { ...show, clips, surfaces, mapping: true, stage: template.id };
+  const placed: Show = { ...show, clips, surfaces, mapping: true, stage: template.id };
+  return ownCopies ? ownSurfaceCopies(placed) : placed;
 }
 
 /** Surface the first-run demo gives to the deck: the big box's front, so a launched pad shows there. */
