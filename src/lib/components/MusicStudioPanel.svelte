@@ -9,7 +9,6 @@
   import { onDestroy } from 'svelte';
   import { musicStudio } from '../music/musicStudioStore';
   import { vjClipLauncher } from '../stores/vjClipLauncher';
-  import { setWorkspaceView } from '../stores/workspaceView';
   import { STUDIO_SETS, type StudioSet } from '../music/studioSets';
   import { VISUAL_SCENES, VOICE_SHADERS, shaderInputs, voiceShaderByFile } from '../music/visualScenes';
   import { VOICE_SOURCES, isVoiceDrivenInput, type VoiceSourceId } from '../music/visualVoices';
@@ -34,11 +33,10 @@
     showOpen?: boolean;
   } = $props();
 
-  // The full studio lives in VJ mode: from Mapping, go there with it open
-  // (as the Studio tab's Open Audio Lab does).
+  // The full studio opens where you are: over Mapping it plays to this layer
+  // and leaves the outputs alone (workspaces/MapAudioLab.svelte); in VJ it is VJ's.
   function openAudioLab() {
     musicStudio.setStudioView(true);
-    if (!$vjClipLauncher.isOpen) setWorkspaceView('perform');
   }
 
   const studio = $derived(normalizeStudioSource(source));

@@ -592,6 +592,7 @@
   import GridOverlay from './lib/components/GridOverlay.svelte';
   import ShortcutsOverlay from './lib/components/ShortcutsOverlay.svelte';
   import ConfirmPopover from './lib/components/ConfirmPopover.svelte';
+  import MapAudioLab from './lib/workspaces/MapAudioLab.svelte';
   import PhoneScanInbox from './lib/components/PhoneScanInbox.svelte';
   import { handlePhoneScanMessage, loadPhoneScanLibrary, phoneScanCapability } from './lib/stores/phoneScans';
   import { keepRoomScanForRelief } from './lib/stores/roomScanRelief';
@@ -9910,6 +9911,8 @@
   onTemplates={() => { showShortcutHelp = false; onboarding.openTemplates(); }} />
 
 <!-- Safe Mode in-app confirm popover (replaces window.confirm) -->
+<!-- Audio Lab's full studio over Mapping (VJ hosts its own). -->
+<MapAudioLab />
 <ConfirmPopover />
 <PhoneScanInbox />
 <PhoneDepthCaptureInbox offers={depthOfferList} onaccept={phone=>void acceptDepthCapture(phone)} ondecline={phone=>depthOffers.decline(phone)} />

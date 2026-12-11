@@ -8,7 +8,7 @@
    */
   import { releaseMenuFocus } from '../../utils/menuFocus';
   import { get } from 'svelte/store';
-  import { nativePreviewHostEl } from '../../stores/nativePreviewHost';
+  import { nativePreviewClaim, nativePreviewHostEl } from '../../stores/nativePreviewHost';
   import { project } from '../../stores/layers';
   import { vjClipLauncher } from '../../stores/vjClipLauncher';
   import { launchClockPosition, launchClockTempo } from '../../stores/launchClock';
@@ -87,7 +87,9 @@
   import { STUDIO_VIEW_KEY_LABEL, showDeck, showTray } from '../../music/studioDeck';
   import { windowCaption, wheelScrollsSideways } from '../../utils/windowCaption';
 
-  let { nativePreview = false }: { nativePreview?: boolean } = $props();
+  /** 'vj': in the VJ panel, open while VJ is. 'map': over Mapping, open while VJ is not
+   *  (workspaces/MapAudioLab.svelte); it plays to the Audio Lab layer and shows the mapping output. */
+  let { nativePreview = false, host = 'vj' }: { nativePreview?: boolean; host?: 'vj' | 'map' } = $props();
 
   let root = $state<HTMLElement | null>(null);
   let hole = $state<HTMLElement | null>(null);
@@ -120,7 +122,7 @@
   /** The output's own shape, so the frame shows exactly what the output gets. */
   const outW = $derived(Math.max(1, $project.width || 1920));
   const outH = $derived(Math.max(1, $project.height || 1080));
-  const open = $derived(s.isOpen && s.studioView && $vjClipLauncher.isOpen);
+  const open = $derived(s.isOpen && s.studioView && (host === 'vj' ? $vjClipLauncher.isOpen : !$vjClipLauncher.isOpen));
   const queuedScene = $derived(s.scenes.find((sc) => sc.id === s.queuedSceneId) ?? null);
   const playingScene = $derived(s.scenes.find((sc) => sc.id === s.sceneId) ?? null);
   const jam = $derived(s.set === 'berlin' ? loadBerlinJam : s.set === 'dub' ? loadDubJam : s.set === 'analog' ? loadAnalogPatch : null);
@@ -152,9 +154,17 @@
   $effect(() => {
     if (!open || !nativePreview || !hole) return;
     const el = hole;
+    // Over Mapping the frame holds the preview the way the Analog Synth's view does.
+    const claim = host === 'map';
+    const previous = get(nativePreviewHostEl);
+    if (claim) nativePreviewClaim.set('audio-lab');
     nativePreviewHostEl.set(el);
+    // The map's canvas and its handles hide under the view (they stay mounted).
+    if (claim) document.body.classList.add('audio-lab-over-map');
     return () => {
-      if (get(nativePreviewHostEl) === el) nativePreviewHostEl.set(null);
+      if (claim) document.body.classList.remove('audio-lab-over-map');
+      if (claim && get(nativePreviewClaim) === 'audio-lab') nativePreviewClaim.set(null);
+      if (get(nativePreviewHostEl) === el) nativePreviewHostEl.set(claim ? previous : null);
     };
   });
 
@@ -390,6 +400,12 @@
       </div>
       <!-- Where to go from here: always on screen, as icons so they fit any width. -->
       <div class="group nav">
+        {#if host === 'map'}
+        <button class="nav-btn worded" onclick={() => musicStudio.setStudioView(false)} aria-label="Mapping" title="Mapping: back to the map; the music keeps playing">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3L5 8l5 5" /></svg>
+          <span class="nav-word">Mapping</span>
+        </button>
+        {:else}
         <button class="nav-btn worded" onclick={showDeck} aria-label="VJ deck" title="VJ deck: go to the deck to mix; the music keeps playing ({STUDIO_VIEW_KEY_LABEL} switches back and forth)" data-midi-path="studio:studio.view" data-midi-label="Audio Lab or VJ deck" data-midi-mode="toggle">
           <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="5" height="4.5" rx="0.8" /><rect x="9" y="2.5" width="5" height="4.5" rx="0.8" /><rect x="2" y="9" width="5" height="4.5" rx="0.8" /><rect x="9" y="9" width="5" height="4.5" rx="0.8" /></svg>
           <span class="nav-word">VJ deck</span>
@@ -398,6 +414,7 @@
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v9M4 8l4 4 4-4" /></svg>
           <span class="nav-word">Tray</span>
         </button>
+        {/if}
         <button class="nav-btn" onclick={() => musicStudio.close()} aria-label="Exit Audio Lab" title="Exit: close Audio Lab and stop the music">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
         </button>
@@ -526,6 +543,11 @@
   /* VJ mode stays mounted under the Studio view (its preview sync keeps
      running) but hides, so only the output shows through the frame. */
   :global(.vj-overlay.studio-view-open > :not(.studio-view)) {
+    visibility: hidden;
+  }
+  /* Over Mapping: the canvas and its handles hide the same way, so only the
+     output shows through the frame (the core keeps rendering it). */
+  :global(body.audio-lab-over-map .main-content .viewport) {
     visibility: hidden;
   }
 
