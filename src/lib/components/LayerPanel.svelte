@@ -1077,6 +1077,11 @@
                                     step={meta.step as number}
                                     value={(effect.params as Record<string, number>)[paramKey] ?? meta.default}
                                     oninput={(e) => updateCompositionEffectParamsTracked(effect.id, { [paramKey]: parseFloat((e.target as HTMLInputElement).value) })}
+                                    data-midi-path={`map:effect:${effect.id}:${paramKey}`}
+                                    data-midi-label={`Composition FX · ${getEffectLabel(effect.type)} · ${meta.label}`}
+                                    data-midi-min={String(meta.min)}
+                                    data-midi-max={String(meta.max)}
+                                    data-midi-step={String(meta.step ?? 0)}
                                   />
                                   <span class="param-value">
                                     {((effect.params as Record<string, number>)[paramKey] ?? meta.default).toFixed(2)}
@@ -1096,6 +1101,11 @@
                                   step="0.01"
                                   value={(effect.params as Record<string, number>)[paramKey] ?? 0.5}
                                   oninput={(e) => updateCompositionEffectParamsTracked(effect.id, { [paramKey]: parseFloat((e.target as HTMLInputElement).value) })}
+                                  data-midi-path={`map:effect:${effect.id}:${paramKey}`}
+                                  data-midi-label={`Composition FX · ${getEffectLabel(effect.type)} · ${paramKey}`}
+                                  data-midi-min="0"
+                                  data-midi-max="1"
+                                  data-midi-step="0.01"
                                 />
                                 <span class="param-value">{((effect.params as Record<string, number>)[paramKey] ?? 0.5).toFixed(2)}</span>
                               </div>
