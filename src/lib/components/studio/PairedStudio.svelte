@@ -109,7 +109,7 @@
  function fluxChanged(next:FluxState){flux=next;fluxLink.send(next);}
  function fluxOff(){fluxLink.stop();flux={...flux,active:false,latch:false};}
  function send(canvas:HTMLCanvasElement|null,kind:string){if(!canvas){sender.stop();status='Sending stopped.';}else void sender.start(canvas,kind).catch(()=>{});}
- function select(value:string){if(value===page)return;depthHere=false;if(page==='flux')fluxOff();sender.stop();page=value;status=nativeInteractive&&session.active?'Scene stays enabled while you use other tools. Return to Interactive to edit or stop it.':'Choose a source, then send it to desktop.';}
+ function select(value:string){if(value===page)return;depthHere=false;if(page==='flux')fluxOff();sender.stop();page=value;if(value==='calibration')refreshDesktop();status=nativeInteractive&&session.active?'Scene stays enabled while you use other tools. Return to Interactive to edit or stop it.':'Choose a source, then send it to desktop.';}
  function disconnected(){socketOpen=false;clearInterval(capabilityTimer);clearTimeout(capabilityFallback);clearTimeout(calibrationTimer);sender.stop();status='Desktop disconnected. Output state is unknown; reconnect and check desktop before continuing.';}
  onMount(()=>{
   socket.addEventListener('message',receive);socket.addEventListener('close',disconnected);
