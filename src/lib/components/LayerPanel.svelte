@@ -764,7 +764,8 @@
   $: splitTight = splitActive && split.tight;
   $: layersFolded = splitTight && splitFocus === 'properties';
   $: propertiesFolded = splitTight && splitFocus === 'layers';
-  $: layersSectionStyle = splitActive && !splitTight ? `flex: 0 0 ${split.layersPx}px; max-height: none; min-height: 0;` : '';
+  // The list takes only the room its rows need, up to the split; past that it scrolls.
+  $: layersSectionStyle = splitActive && !splitTight ? `flex: 0 1 auto; max-height: ${split.layersPx}px; min-height: 0;` : '';
   $: selectedLayerName = $layers.find((l) => l.id === $selectedLayerId)?.name ?? '';
 
   function setSplitFocus(focus: SplitFocus) {
@@ -1913,9 +1914,16 @@
       {/if}
     {/each}
 
-    {#if $layers.length === 0}
-      <div class="empty-state">No layers. Click "+ Add layer" to start.</div>
-    {/if}
+    <!-- The same Add layer menu, right under the last layer. -->
+    <button type="button" class="layer-add-slot" onclick={(e) => {
+      showAddLayerMenu = !showAddLayerMenu;
+      if (showAddLayerMenu) {
+        const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+        addMenuPos = { top: rect.bottom + 4, left: Math.max(8, rect.left + rect.width / 2 - 85) };
+      }
+    }}>
+      <span class="btn-add__plus" aria-hidden="true">+</span> Add layer
+    </button>
   </div>
 
   <!-- Right-click context menu -->
@@ -3831,7 +3839,9 @@
   .layers-section {
     display: flex;
     flex-direction: column;
-    flex: 0 0 50%;
+    /* As tall as its rows (Properties moves up under a short list), never
+       more than half the panel or the split the user dragged; then it scrolls. */
+    flex: 0 1 auto;
     min-height: 100px;
     max-height: 50%;
     overflow: hidden;
@@ -4512,7 +4522,8 @@
   }
 
   .layer-list {
-    flex: 1;
+    flex: 0 1 auto;
+    min-height: 0;
     overflow-y: auto;
     /* Tightened from 8px 14px 12px — visually align rows to the panel
        edge so there's no inset gutter eating real estate. */
@@ -4954,6 +4965,31 @@
     opacity: 1;
     color: var(--ga-rec, #ff4438);
   }
+
+  .layer-add-slot {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    width: 100%;
+    height: 40px;
+    margin-top: 2px;
+    border: 1px dashed var(--ga-line-3, rgba(255, 255, 255, 0.2));
+    border-radius: var(--ga-r-hard, 2px);
+    background: transparent;
+    color: var(--ga-ink-2, #5e6571);
+    font: inherit;
+    font-size: var(--ga-text-control, 12px);
+    letter-spacing: 0.02em;
+    cursor: pointer;
+    transition: color 0.15s, border-color 0.15s, background 0.15s;
+  }
+  .layer-add-slot:hover {
+    color: var(--ga-ink-0, #eef0f4);
+    border-color: var(--ga-selection-line, #5278ff);
+    background: color-mix(in srgb, var(--ga-selection-bg, #1c2850) 40%, transparent);
+  }
+  .layer-add-slot .btn-add__plus { color: var(--ga-icon, #5278ff); }
 
   .empty-state {
     text-align: center;
