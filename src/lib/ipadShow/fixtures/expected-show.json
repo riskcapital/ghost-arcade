@@ -343,6 +343,38 @@
             "media": "lib-wall"
           },
           "fit": "stretch",
+          "look": {
+            "amount": 1,
+            "enabled": true,
+            "id": "custom",
+            "palette": "custom",
+            "speed": 1,
+            "stack": [
+              {
+                "animation": {
+                  "type": "none"
+                },
+                "blendMode": "normal",
+                "enabled": true,
+                "fill": {
+                  "type": "none"
+                },
+                "id": "edge-wall-mesh-0",
+                "opacity": 0.8,
+                "stroke": {
+                  "color": [
+                    0.227451,
+                    0.419608,
+                    1,
+                    1
+                  ],
+                  "type": "solid",
+                  "width": 2
+                }
+              }
+            ],
+            "width": 0.2
+          },
           "opacity": 1,
           "surface": "wall-mesh",
           "visible": true,
@@ -497,6 +529,38 @@
             "media": "lib-wall"
           },
           "fit": "stretch",
+          "look": {
+            "amount": 1,
+            "enabled": true,
+            "id": "custom",
+            "palette": "custom",
+            "speed": 1,
+            "stack": [
+              {
+                "animation": {
+                  "type": "none"
+                },
+                "blendMode": "normal",
+                "enabled": true,
+                "fill": {
+                  "type": "none"
+                },
+                "id": "edge-wall-mesh-0",
+                "opacity": 0.8,
+                "stroke": {
+                  "color": [
+                    0.227451,
+                    0.419608,
+                    1,
+                    1
+                  ],
+                  "type": "solid",
+                  "width": 2
+                }
+              }
+            ],
+            "width": 0.2
+          },
           "opacity": 1,
           "surface": "wall-mesh",
           "visible": true,
@@ -811,6 +875,38 @@
             "media": "lib-clip2"
           },
           "fit": "stretch",
+          "look": {
+            "amount": 1,
+            "enabled": true,
+            "id": "custom",
+            "palette": "custom",
+            "speed": 1,
+            "stack": [
+              {
+                "animation": {
+                  "type": "none"
+                },
+                "blendMode": "normal",
+                "enabled": true,
+                "fill": {
+                  "type": "none"
+                },
+                "id": "edge-wall-mesh-0",
+                "opacity": 0.8,
+                "stroke": {
+                  "color": [
+                    0.227451,
+                    0.419608,
+                    1,
+                    1
+                  ],
+                  "type": "solid",
+                  "width": 2
+                }
+              }
+            ],
+            "width": 0.2
+          },
           "opacity": 1,
           "surface": "p-drop/wall-mesh",
           "visible": true,
@@ -2007,6 +2103,38 @@
                   "media": "lib-clip2"
                 },
                 "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "custom",
+                  "palette": "custom",
+                  "speed": 1,
+                  "stack": [
+                    {
+                      "animation": {
+                        "type": "none"
+                      },
+                      "blendMode": "normal",
+                      "enabled": true,
+                      "fill": {
+                        "type": "none"
+                      },
+                      "id": "edge-wall-mesh-0",
+                      "opacity": 0.8,
+                      "stroke": {
+                        "color": [
+                          0.227451,
+                          0.419608,
+                          1,
+                          1
+                        ],
+                        "type": "solid",
+                        "width": 2
+                      }
+                    }
+                  ],
+                  "width": 0.2
+                },
                 "opacity": 1,
                 "surface": "p-drop/wall-mesh",
                 "visible": true,
@@ -2027,6 +2155,38 @@
                   "media": "lib-clip2"
                 },
                 "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "custom",
+                  "palette": "custom",
+                  "speed": 1,
+                  "stack": [
+                    {
+                      "animation": {
+                        "type": "none"
+                      },
+                      "blendMode": "normal",
+                      "enabled": true,
+                      "fill": {
+                        "type": "none"
+                      },
+                      "id": "edge-wall-mesh-0",
+                      "opacity": 0.8,
+                      "stroke": {
+                        "color": [
+                          0.227451,
+                          0.419608,
+                          1,
+                          1
+                        ],
+                        "type": "solid",
+                        "width": 2
+                      }
+                    }
+                  ],
+                  "width": 0.2
+                },
                 "opacity": 0.9999,
                 "surface": "p-drop/wall-mesh",
                 "visible": true,
@@ -2047,6 +2207,38 @@
                   "media": "lib-clip2"
                 },
                 "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "custom",
+                  "palette": "custom",
+                  "speed": 1,
+                  "stack": [
+                    {
+                      "animation": {
+                        "type": "none"
+                      },
+                      "blendMode": "normal",
+                      "enabled": true,
+                      "fill": {
+                        "type": "none"
+                      },
+                      "id": "edge-wall-mesh-0",
+                      "opacity": 0.8,
+                      "stroke": {
+                        "color": [
+                          0.227451,
+                          0.419608,
+                          1,
+                          1
+                        ],
+                        "type": "solid",
+                        "width": 2
+                      }
+                    }
+                  ],
+                  "width": 0.2
+                },
                 "opacity": 1,
                 "surface": "p-drop/wall-mesh",
                 "visible": true,
@@ -2752,6 +2944,38 @@
                   "media": "lib-wall"
                 },
                 "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "custom",
+                  "palette": "custom",
+                  "speed": 1,
+                  "stack": [
+                    {
+                      "animation": {
+                        "type": "none"
+                      },
+                      "blendMode": "normal",
+                      "enabled": true,
+                      "fill": {
+                        "type": "none"
+                      },
+                      "id": "edge-wall-mesh-0",
+                      "opacity": 0.8,
+                      "stroke": {
+                        "color": [
+                          0.227451,
+                          0.419608,
+                          1,
+                          1
+                        ],
+                        "type": "solid",
+                        "width": 2
+                      }
+                    }
+                  ],
+                  "width": 0.2
+                },
                 "opacity": 1,
                 "surface": "wall-mesh",
                 "visible": true,
@@ -2772,6 +2996,38 @@
                   "media": "lib-wall"
                 },
                 "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "custom",
+                  "palette": "custom",
+                  "speed": 1,
+                  "stack": [
+                    {
+                      "animation": {
+                        "type": "none"
+                      },
+                      "blendMode": "normal",
+                      "enabled": true,
+                      "fill": {
+                        "type": "none"
+                      },
+                      "id": "edge-wall-mesh-0",
+                      "opacity": 0.8,
+                      "stroke": {
+                        "color": [
+                          0.227451,
+                          0.419608,
+                          1,
+                          1
+                        ],
+                        "type": "solid",
+                        "width": 2
+                      }
+                    }
+                  ],
+                  "width": 0.2
+                },
                 "opacity": 1,
                 "surface": "wall-mesh",
                 "visible": true,
@@ -3386,6 +3642,14 @@
         {
           "points": [
             [
+              0.0001,
+              1
+            ],
+            [
+              4.9999,
+              1
+            ],
+            [
               5.0001,
               0.0001
             ],
@@ -3600,6 +3864,14 @@
             [
               14.9999,
               0
+            ],
+            [
+              15.0001,
+              1
+            ],
+            [
+              19.9999,
+              1
             ]
           ],
           "target": "surface/wall-mesh/look/amount"
@@ -5059,6 +5331,38 @@
                   "media": "lib-wall"
                 },
                 "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "custom",
+                  "palette": "custom",
+                  "speed": 1,
+                  "stack": [
+                    {
+                      "animation": {
+                        "type": "none"
+                      },
+                      "blendMode": "normal",
+                      "enabled": true,
+                      "fill": {
+                        "type": "none"
+                      },
+                      "id": "edge-wall-mesh-0",
+                      "opacity": 0.8,
+                      "stroke": {
+                        "color": [
+                          0.227451,
+                          0.419608,
+                          1,
+                          1
+                        ],
+                        "type": "solid",
+                        "width": 2
+                      }
+                    }
+                  ],
+                  "width": 0.2
+                },
                 "opacity": 1,
                 "surface": "wall-mesh",
                 "visible": true,
@@ -5136,6 +5440,38 @@
                   "media": "lib-clip2"
                 },
                 "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "custom",
+                  "palette": "custom",
+                  "speed": 1,
+                  "stack": [
+                    {
+                      "animation": {
+                        "type": "none"
+                      },
+                      "blendMode": "normal",
+                      "enabled": true,
+                      "fill": {
+                        "type": "none"
+                      },
+                      "id": "edge-wall-mesh-0",
+                      "opacity": 0.8,
+                      "stroke": {
+                        "color": [
+                          0.227451,
+                          0.419608,
+                          1,
+                          1
+                        ],
+                        "type": "solid",
+                        "width": 2
+                      }
+                    }
+                  ],
+                  "width": 0.2
+                },
                 "opacity": 1,
                 "surface": "wall-mesh",
                 "visible": true,
@@ -5156,6 +5492,38 @@
                   "media": "lib-wall"
                 },
                 "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "custom",
+                  "palette": "custom",
+                  "speed": 1,
+                  "stack": [
+                    {
+                      "animation": {
+                        "type": "none"
+                      },
+                      "blendMode": "normal",
+                      "enabled": true,
+                      "fill": {
+                        "type": "none"
+                      },
+                      "id": "edge-wall-mesh-0",
+                      "opacity": 0.8,
+                      "stroke": {
+                        "color": [
+                          0.227451,
+                          0.419608,
+                          1,
+                          1
+                        ],
+                        "type": "solid",
+                        "width": 2
+                      }
+                    }
+                  ],
+                  "width": 0.2
+                },
                 "opacity": 1,
                 "surface": "wall-mesh",
                 "visible": true,

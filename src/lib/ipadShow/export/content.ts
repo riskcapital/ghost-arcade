@@ -8,7 +8,8 @@
  * run becomes a pre-render item (D4) or nothing, with a report item either way.
  */
 import { IPAD_BLEND_MODES, type IpadAuto, type IpadContent, type IpadEffect, type IpadLook, type IpadMedia, type IpadReportItem, type IpadSurfaceState } from '../ipadShowSchema';
-import type { AutoConfig, Effect, Layer, MediaSource, ShowClipMedia } from '../../types';
+import type { AutoConfig, EdgeEffect, Effect, Layer, MediaSource, ShowClipMedia } from '../../types';
+import { EFFECT_CATALOG } from '../../effects/effectCatalog';
 import capabilities from '../ipadCapabilities.json';
 import { hashId, pathSegment, safeId } from './ids';
 import { statePlacement, type ExportScreen } from './geometryPort';
@@ -20,6 +21,14 @@ type LibraryItem = NonNullable<import('./types').ExportedProject['mediaLibrary']
 const EFFECTS = capabilities.effects as Record<string, { label: string; params: string[] }>;
 const VOICES = new Set<string>(capabilities.shaders.voices);
 const LOOKS = new Set<string>(capabilities.looks as string[]);
+const STROKES = new Set<string>(capabilities.strokes as string[]);
+const FILLS = new Set<string>(capabilities.fills as string[]);
+const DESKTOP_EFFECT_LABELS = new Map<string, string>(EFFECT_CATALOG.map((e) => [e.type, e.label]));
+
+/** The name people know an effect by: the iPad's label, else the desktop's, else its type. */
+export function effectLabelOf(type: string): string {
+  return EFFECTS[type]?.label ?? DESKTOP_EFFECT_LABELS.get(type) ?? type;
+}
 
 /** Layer types the iPad draws itself. Everything else is pre-rendered or left out. */
 const LIVE_LAYER_TYPES = new Set(['media', 'color', 'screen']);
@@ -336,7 +345,7 @@ export function effectsOf(effects: readonly Effect[] | undefined, subject: strin
   for (const e of effects) {
     if (!e || typeof e.type !== 'string') continue;
     if (!EFFECTS[e.type]) {
-      report({ code: 'effect.missing', category: 'looks-different', subject, values: { effect: e.type } });
+      report({ code: 'effect.missing', category: 'looks-different', subject, values: { effect: effectLabelOf(e.type) } });
       continue;
     }
     if (out.length >= 8) {
@@ -351,12 +360,33 @@ export function effectsOf(effects: readonly Effect[] | undefined, subject: strin
   return out.length ? out : undefined;
 }
 
-/** A layer's Look, when its edge effects came from the Looks gallery. */
-export function lookOf(layer: Pick<Layer, 'edgeEffects'>, amount = 1): IpadLook | null {
+/** Id of a hand-made edge-effect stack on the iPad (its effects travel in `stack`). */
+export const CUSTOM_LOOK_ID = 'custom';
+
+/**
+ * A layer's edge look: a Look from the gallery by id, or a hand-made stack as `stack` (its
+ * effects whose stroke and fill the iPad draws, at most 16). A stack with nothing the iPad draws
+ * is left out (`look.dropped`); one with some of it, `look.part-dropped`.
+ */
+export function lookOf(layer: Pick<Layer, 'edgeEffects' | 'name'>, amount = 1, report?: (item: IpadReportItem) => void): IpadLook | null {
   const ee = layer.edgeEffects;
-  const ref = ee?.look;
-  if (!ee || !ref || !LOOKS.has(ref.id)) return null;
-  return { id: ref.id, palette: ref.paletteId || 'default', enabled: ee.enabled !== false, amount: clamp01(amount), speed: ref.params?.speed ?? 1, width: clamp01(0.2 * (ref.params?.width ?? 1)), ...(ee.cornerRadius ? { cornerRadius: ee.cornerRadius } : {}) };
+  if (!ee) return null;
+  const ref = ee.look;
+  if (ref && LOOKS.has(ref.id)) {
+    return { id: ref.id, palette: ref.paletteId || 'default', enabled: ee.enabled !== false, amount: clamp01(amount), speed: ref.params?.speed ?? 1, width: clamp01(0.2 * (ref.params?.width ?? 1)), ...(ee.cornerRadius ? { cornerRadius: ee.cornerRadius } : {}) };
+  }
+  if (ee.enabled === false) return null;
+  const on = (ee.effects ?? []).filter((e) => e && e.enabled !== false);
+  if (!on.length) return null;
+  const drawn = (e: EdgeEffect) => (!e.stroke?.type || STROKES.has(e.stroke.type)) && (!e.fill?.type || FILLS.has(e.fill.type));
+  const kept = on.filter(drawn).slice(0, 16);
+  const subject = layer.name || 'Layer';
+  if (!kept.length) { report?.({ code: 'look.dropped', category: 'looks-different', subject }); return null; }
+  if (kept.length < on.length) report?.({ code: 'look.part-dropped', category: 'looks-different', subject });
+  return {
+    id: CUSTOM_LOOK_ID, palette: CUSTOM_LOOK_ID, enabled: true, amount: clamp01(amount), speed: 1, width: 0.2,
+    stack: JSON.parse(JSON.stringify(kept)) as unknown[], ...(ee.cornerRadius ? { cornerRadius: ee.cornerRadius } : {}),
+  };
 }
 
 /** A layer's state on its surface (the parts that do not depend on the clock). */
@@ -381,7 +411,7 @@ function placementOf(layer: Layer, screen: ExportScreen): Pick<IpadSurfaceState,
 export function layerState(layer: Layer, surface: string, z: number, content: IpadContent, report: (item: IpadReportItem) => void, screen: ExportScreen): IpadSurfaceState {
   const { fit, placement } = placementOf(layer, screen);
   const effects = effectsOf(layer.effects, layer.name || 'Layer', report);
-  const look = lookOf(layer);
+  const look = lookOf(layer, 1, report);
   const rate = layer.source?.type === 'video' && layer.source.playbackRate && layer.source.playbackRate !== 1 ? layer.source.playbackRate : undefined;
   return {
     surface, visible: layer.visible !== false, z, content, opacity: clamp01(layer.opacity ?? 1), blend: blendOf(layer.blendMode), fit,

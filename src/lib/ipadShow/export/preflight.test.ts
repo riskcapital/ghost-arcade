@@ -56,7 +56,7 @@ describe('pre-flight on the fixture project', () => {
       expect(t).not.toMatch(/[{}]|\b[a-z]+\.[a-z-]+\b|[/\\]|unsupported|incompatible|error/i);
     }
     expect(text).toContain('Cam 2 (NDI) can’t come to the iPad. Cam 2 (NDI) stays dark.');
-    expect(text).toContain('Logo: the Datamosh Lite effect is left out.');
+    expect(text).toContain('Logo: the Datamosh effect is left out.');
     expect(text).toContain('Back wall: its edge effects are left out.');
     expect(m.runsAsDesktop).toMatch(/^\d+ surfaces, \d+ presets, the Show, the Timeline, their sections and the cue list run as on the desktop\.$/);
   });

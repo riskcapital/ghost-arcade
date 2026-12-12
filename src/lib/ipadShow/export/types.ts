@@ -133,7 +133,12 @@ export interface IpadExportMediaItem {
   /** write-shader: the ISF source. */
   text?: string;
   /** prerender: the layer to render alone and for how long. */
-  prerender?: { layerId: string; presetId: string | null; surface: string; seconds: number; span?: [number, number]; reason: string };
+  prerender?: {
+    layerId: string; presetId: string | null; surface: string; seconds: number; span?: [number, number]; reason: string;
+    /** A shader's fallback video (addShaderFallbacks): render this shader alone, full frame, at
+     *  `need`, rather than the layer; `layerId`/`surface` name the first surface showing it. */
+    shader?: { media: string; text?: string; libraryPath?: string; params?: Record<string, number | boolean | number[]> };
+  };
   /** soundtrack: which document's music. */
   soundtrack?: { doc: 'show' | 'timeline'; duration: number };
   /** Surfaces it appears on. */
