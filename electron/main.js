@@ -7749,6 +7749,7 @@ const IPC_REGISTRARS = ['midi', 'sensors', 'sim', 'slices', 'outputs', 'media', 
 function registerIpcHandlers() {
   const ctx = createIpcContext();
   for (const name of IPC_REGISTRARS) require(`./ipc/${name}.cjs`).register(ctx);
+  require('./ipad-export-prerender.cjs').register(ctx);
   // Registrars added by other work (DataHub) register themselves when present.
   for (const name of ['datahub']) {
     const file = path.join(__dirname, 'ipc', `${name}.cjs`);

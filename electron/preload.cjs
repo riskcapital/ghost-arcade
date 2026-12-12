@@ -100,7 +100,7 @@ const ALLOWED_IPC_COMMANDS = new Set([
   'media_icloud_download',
   'save_project_file', 'prepare_project_media', 'take_pending_project_open',
   'export_project_package', 'cancel_project_package', 'open_project_package',
-  'ipad_export_start', 'ipad_export_cancel',
+  'ipad_export_start', 'ipad_export_cancel', 'ipad_export_prerender_adopt', 'ipad_export_prerender_discard',
   'inspect_video_import',
   'open_project_dialog',
   'set_window_buttons_visible',
