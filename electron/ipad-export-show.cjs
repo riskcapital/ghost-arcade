@@ -49,7 +49,12 @@ function mediaFields(kind, meta) {
   const out = {};
   const width = positive(meta.width), height = positive(meta.height);
   if (width) out.width = Math.round(width);
-  if (height) out.height = Math.round(height);
+  // A stacked-alpha video's file is twice the picture's height (colour on top,
+  // alpha below); show.json carries the picture's size, and alpha: 'stacked'
+  // tells the iPad to split the frame.
+  const stacked = kind === 'video' && meta.alpha === 'stacked';
+  const shown = stacked ? positive(meta.pictureHeight) ?? (height ? height / 2 : null) : height;
+  if (shown) out.height = Math.round(shown);
   if (kind === 'video') {
     if (positive(meta.fps)) out.fps = meta.fps;
     if (typeof meta.duration === 'number' && Number.isFinite(meta.duration) && meta.duration >= 0) out.duration = meta.duration;

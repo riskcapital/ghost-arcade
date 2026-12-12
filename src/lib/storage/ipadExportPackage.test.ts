@@ -225,7 +225,7 @@ describe('Export for iPad package', () => {
     const byId = new Map(opened.show.media.map((m: any) => [m.id, m]));
     expect(byId.get('logo')).toMatchObject({ file: 'media/image/logo.png', width: 1, height: 1, alpha: true });
     expect(byId.get('photo')).toMatchObject({ file: 'media/image/photo.jpg', width: 2048, height: 1536, alpha: false });
-    expect(byId.get('clip')).toMatchObject({ file: 'media/video/clip.mp4', width: 960, height: 1080, fps: 25, duration: 4, codec: 'h264', alpha: 'stacked' });
+    expect(byId.get('clip')).toMatchObject({ file: 'media/video/clip.mp4', width: 960, height: 540, fps: 25, duration: 4, codec: 'h264', alpha: 'stacked' });
     const showJson = JSON.parse((await fs.readFile(f.outputPath)).subarray(entries[1].offset, entries[1].offset + entries[1].size).toString('utf8'));
     expect(showJson.presets[0].thumb).toBe('media/image/logo.png');
     expect(JSON.stringify(showJson)).not.toMatch(/logo\.jpg|photo\.png/);
