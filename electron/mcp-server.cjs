@@ -185,6 +185,33 @@ const TOOLS = [
       required: ['id', 'url', 'fields'],
     },
   },
+  {
+    name: 'play_audio_lab',
+    description:
+      'Play Audio Lab: fire a dub shot you design, throw a recording into a dub echo, or play a note. '
+      + 'Without arguments, lists the sounds, echoes and instruments. Saved pads are never changed; notes '
+      + 'let go by themselves. Audio Lab must be unlocked on this computer.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        slot: { type: 'integer', description: '0-7: each has its own echo. Use one per agent.' },
+        velocity: { type: 'number', description: '0..1' },
+        dub: {
+          type: 'object',
+          description:
+            'sound (e.g. thunder, boom, ping, riser, tapestop), echo (tape, digital, pingpong, spring, swell), '
+            + 'every (1/16 … 1 bar), feedback 0..0.9, pitch -24..24, tone 0 dark..1 bright, fade 0..1 tail length, '
+            + 'mix 0..1, level 0..0.8; with voiceUrl also seconds: how much of its end to throw.',
+        },
+        voiceUrl: { type: 'string', description: 'http://127.0.0.1:… of a WAV to throw into the echo instead of dub.sound.' },
+        note: {
+          type: 'object',
+          description: 'instrument (dubbass, siren, synth, keys, drone, bowls), pitch 0..1 (kept in the studio key), seconds 0.1..12.',
+        },
+        stop: { type: 'boolean', description: 'true: let every agent note go and silence the agents\' echoes.' },
+      },
+    },
+  },
   // Stage Presenter: decks are slides that play on a layer. These design and
   // build decks; moving through a deck in front of an audience stays with the
   // person presenting.

@@ -51,6 +51,7 @@ stays on across restarts, and the file is rewritten with each new token.
 | `set_led` | One controller's brightness (capped at **0.85**), its source (`picture`, `fx` or `auto`), and one agent-owned effect on it: pattern, colours, speed and amount. |
 | `get_signals` | Read live 0..1 signals: `audio:*`, `sensor:kinect.*`, `sensor:cam.*`, `data:<feed>.<field>`. With no names, it lists what is available. Sensors start polling when they are first read. |
 | `ensure_feed` | Register a DataHub WebSocket feed from a program on this machine, so its values arrive as `data:<id>.<field>` signals with slew smoothing. Loopback URLs only. |
+| `play_audio_lab` | Play Audio Lab: design and fire a dub shot (sound, echo, repeat time, feedback, pitch, tone), throw a recording from this machine (`voiceUrl`, for example an agent's spoken line) into a dub echo, or play a note in the studio key. `stop` silences it all. Agents have eight echo slots of their own, so saved pads never change, and every note lets go by itself. Audio Lab must be unlocked. |
 
 `set_control` also takes an optional `layerId`, which aims a `map:…` path at
 that layer instead of the selected one.

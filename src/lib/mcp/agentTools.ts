@@ -14,6 +14,7 @@ import {
   agentMayCast, safeIsfRef, shaderSourceFor, type ShaderValue,
 } from './agentSurface';
 import { AgentGlides, ChangePacer, OPACITY, type GlideTarget } from './agentGlides';
+import { playAudioLab } from './agentAudio';
 import type { McpToolResult } from './mcpTools';
 
 /**
@@ -44,6 +45,7 @@ export const AGENT_TOOL_NAMES = [
   'set_led',
   'get_signals',
   'ensure_feed',
+  'play_audio_lab',
 ] as const;
 
 export function isAgentTool(name: string): boolean {
@@ -460,6 +462,7 @@ export async function executeAgentTool(name: string, input: Record<string, unkno
     case 'set_led': return await paced(input.controllerId) ? runAsAutomation(() => setLed(input)) : fail(TOO_FAST);
     case 'get_signals': return getSignals(input);
     case 'ensure_feed': return ensureFeed(input);
+    case 'play_audio_lab': return input.stop === true || await paced(`sound:${input.slot ?? 0}`) ? playAudioLab(input) : fail(TOO_FAST);
     default: return fail(`Unknown tool: ${name}`);
   }
 }

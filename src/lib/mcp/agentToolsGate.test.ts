@@ -16,7 +16,7 @@ function appAgentToolNames(): string[] {
 describe('agent tools', () => {
   it('the server advertises exactly the agent tools the app runs, each with a schema', () => {
     const app = appAgentToolNames();
-    expect(app.length).toBe(7);
+    expect(app.length).toBe(8);
     const server = TOOLS.map((t: { name: string }) => t.name);
     for (const name of app) {
       expect(server).toContain(name);
