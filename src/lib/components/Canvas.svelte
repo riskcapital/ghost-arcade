@@ -27,7 +27,7 @@
   import { Stage3DRenderer } from '../stage3d/Stage3DRenderer';
   import { mediaLibrary } from '../stores/media';
   import { phoneVision } from '../stores/phoneVision';
-  import { vjOutputLayers, vjTransitionOutputLayers, vjClipLauncher, vjCrossfader, vjClipLauncherNow, type VJClipLauncherState } from '../stores/vjClipLauncher';
+  import { vjOutputLayers, vjTransitionOutputLayers, vjClipLauncher, vjCrossfader, vjClipLauncherNow, vjOnOutputs, type VJClipLauncherState } from '../stores/vjClipLauncher';
   import { buildMapPresetLayers, composeMapOutputLayers, mapPresetRows, type MapPresetCacheEntry } from '../renderer/mapPresetLayers';
   import { vjClipTransitions, vjClipTransitionKey } from '../stores/vjClipTransitions';
   import { applyClipFadeFrame, buildVJClipTransitionLayers, vjClipTransitionInputId, vjClipTransitionSourceId, type VJClipTransitionState } from '../renderer/vjClipTransitionNative';
@@ -1943,7 +1943,8 @@
             ...mappingLayers,
           ];
         };
-        if (vjState.isLive) {
+        // Live but no clip fired yet: the outputs keep showing Mapping.
+        if (vjOnOutputs(vjState)) {
           if (vjState.mapMode) {
             // ── MAP sub-mode, native path ──
             // Presets render as row groups over the shared map (see
@@ -3093,7 +3094,7 @@
       // layerList is a narrower subset (just screens). Skip the cleanup loop
       // that otherwise disposes any "missing" layer — in that pass every
       // VJ layer is "missing" from layerList but very much alive upstream.
-      const cleanupStale = normalOnly !== null || !(get(vjClipLauncher).stageMode && get(vjClipLauncher).isLive);
+      const cleanupStale = normalOnly !== null || !(get(vjClipLauncher).stageMode && vjOnOutputs(get(vjClipLauncher)));
       try { updateTexturesSync(layerList, cleanupStale); } catch (e) { console.error('[Canvas] Media texture error:', e); }
       try { updateShaderTextures(layerList); } catch (e) { console.error('[Canvas] Shader update error:', e); }
       try { updateIntegratedEffectTextures(layerList); } catch (e) { console.error('[Canvas] Integrated effect error:', e); }
@@ -3203,7 +3204,7 @@
         }
 
         engine.setCrossfade(
-          vjState.crossfaderEnabled === true && vjState.isLive,
+          vjState.crossfaderEnabled === true && vjOnOutputs(vjState),
           $vjCrossfader,
           vjState.crossfaderTransition || 'dissolve',
           vjState.crossfaderCurve || 'constant-power',
@@ -3232,10 +3233,11 @@
         let didStageTexturePrepass = false;
 
         // VJ Stop All — render nothing (black output) until a clip is triggered
-        if (vjState.stoppedAll && vjState.isLive) {
+        const vjOnAir = vjOnOutputs(vjState);
+        if (vjState.stoppedAll && vjOnAir) {
           layersToRender = [];
           compEffects = undefined;
-        } else if (vjState.mapMode && vjState.isLive) {
+        } else if (vjState.mapMode && vjOnAir) {
           // ── MAP sub-mode: preset-only mixer ─────────────────────────
           // Each VJ layer slot holding a preset clip is rendered as a
           // synthetic GROUP layer wrapping that preset's composition
@@ -3265,7 +3267,7 @@
             updateAllTextures(layersToRender, null);
           }
           didStageTexturePrepass = true;
-        } else if (vjState.stageMode && vjState.isLive) {
+        } else if (vjState.stageMode && vjOnAir) {
           // ── STAGE MODE: VJ layers feed into mapping layers ──
 
           // 1. Build combined layer list
@@ -3372,7 +3374,7 @@
           });
           stage3DSourceLayers = [...layersToRender, ...(vjLayers ?? [])];
           compEffects = vjState.compositionEffects;
-        } else if (vjLayers) {
+        } else if (vjLayers && vjOnAir) {
           // ── PURE VJ MODE: VJ layers replace mapping layers ──
           layersToRender = vjLayers;
           compEffects = vjState.compositionEffects;

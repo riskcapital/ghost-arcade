@@ -59,7 +59,7 @@ vi.stubGlobal('cancelAnimationFrame', (handle: ReturnType<typeof setTimeout>) =>
 const win = new EventTarget();
 vi.stubGlobal('window', win);
 
-const { vjClipLauncher, vjOutputLayers, vjSetInBackground, vjSetRunning } = await import('../stores/vjClipLauncher');
+const { vjClipLauncher, vjOutputLayers, vjSetInBackground, vjSetRunning, vjOnOutputs } = await import('../stores/vjClipLauncher');
 const { vjClipTransitions } = await import('../stores/vjClipTransitions');
 const { keyframeTimeline } = await import('../stores/keyframeTimeline');
 const { workspace } = await import('../stores/workspace');
@@ -216,5 +216,43 @@ describe('workspace switching never stops a live set', () => {
     await settle();
     expect(state().isOpen && state().isLive).toBe(true);
     expect(state().layerStates[0].activeClip).toBe(before);
+  });
+});
+
+/**
+ * Opening VJ makes the set live, but the outputs keep showing Mapping until
+ * the first clip is fired; from then until the set ends VJ owns them.
+ */
+describe('vjOnOutputs', () => {
+  const clip = { id: 'c1', name: 'Clip' };
+  const set = (over: { isLive?: boolean; a?: unknown[]; b?: unknown[]; pending?: unknown[] } = {}) => ({
+    isLive: over.isLive ?? true,
+    layerStates: (over.a ?? [{ activeClip: null }, { activeClip: null }]) as any,
+    bankBLayerStates: (over.b ?? []) as any,
+    pendingTriggers: (over.pending ?? []) as any,
+  });
+
+  it('leaves Mapping on the outputs while a live set has fired nothing', () => {
+    vjOnOutputs(set({ isLive: false }));
+    expect(vjOnOutputs(set())).toBe(false);
+  });
+
+  it('goes on air with the first clip, queued or playing, on either deck', () => {
+    vjOnOutputs(set({ isLive: false }));
+    expect(vjOnOutputs(set({ pending: [{ id: 't1' }] }))).toBe(true);
+    vjOnOutputs(set({ isLive: false }));
+    expect(vjOnOutputs(set({ b: [{ activeClip: clip }] }))).toBe(true);
+  });
+
+  it('stays on air after every clip stops, so Stop All still blacks out', () => {
+    vjOnOutputs(set({ isLive: false }));
+    expect(vjOnOutputs(set({ a: [{ activeClip: clip }] }))).toBe(true);
+    expect(vjOnOutputs(set())).toBe(true);
+  });
+
+  it('starts over when the set ends', () => {
+    vjOnOutputs(set({ a: [{ activeClip: clip }] }));
+    expect(vjOnOutputs(set({ isLive: false }))).toBe(false);
+    expect(vjOnOutputs(set())).toBe(false);
   });
 });

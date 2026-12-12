@@ -756,7 +756,9 @@ describe('native renderer sync graph effect routing', () => {
     const kaleido = { id: 'k', type: 'kaleidoscope', enabled: true, opacity: 1, params: {} } as any;
     const hue = { id: 'h', type: 'hueShift', enabled: true, opacity: 0.8, params: {} } as any;
     const launcherBefore = { ...(await import('svelte/store')).get(vjClipLauncher) };
-    vjClipLauncher.update((s: any) => ({ ...s, isLive: true, compositionEffects: [kaleido] }));
+    // Live with a clip fired: VJ owns the outputs (vjOnOutputs).
+    vjClipLauncher.update((s: any) => ({ ...s, isLive: true, pendingTriggers: [{ id: 'fired' }] }));
+    vjClipLauncher.update((s: any) => ({ ...s, pendingTriggers: [], compositionEffects: [kaleido] }));
     const macrosBefore = (await import('svelte/store')).get(macros);
     try {
       macros.set({ macros: [{ id: 'm1', name: 'Tint', color: '#ff00ff', value: 0.5, effects: [hue] }] } as any);
@@ -3560,6 +3562,8 @@ it('shares processed VJ frames with slices without replacing cleared or unrelate
   const { vjClipLauncher } = await import('../stores/vjClipLauncher');
   const { get } = await import('svelte/store');
   const originalVj = get(vjClipLauncher);
+  // Live with a clip fired: VJ owns the outputs (vjOnOutputs).
+  vjClipLauncher.set({ ...originalVj, isLive: true, pendingTriggers: [{ id: 'fired' } as any] });
   vjClipLauncher.set({ ...originalVj, isLive: true });
   try {
   const sync = new NativeRendererSyncCtor() as any;
@@ -3608,6 +3612,8 @@ it('isolates Mapping, VJ Mix, VJ Maps and Stage composition effect ownership', a
     project.update(p => ({ ...p, mappingComposition: { ...p.mappingComposition!, enabled: true,
       effects: [{ id: 'map', type: 'invert', enabled: true, opacity: 1, blendMode: 'normal', params: {} }] } }));
     const mode = (isLive: boolean, mapMode: boolean, stageMode: boolean) => {
+      // Live with a clip fired: VJ owns the outputs (vjOnOutputs).
+      if (isLive) vjClipLauncher.set({ ...original.vj, isLive, pendingTriggers: [{ id: 'fired' } as any] });
       vjClipLauncher.set({ ...original.vj, isLive, mapMode, stageMode,
         compositionEffects: [{ id: 'vj', type: 'blur', enabled: true, opacity: 1, blendMode: 'normal', params: { blurRadius: 5 } }] });
       return sync.compositeEffectGraphCommand(32, 32)?.render_passes.map((p: any) => p.name) ?? [];
@@ -3638,6 +3644,8 @@ it('uses the group shader over saved child VJ routes and restores group VJ routi
   const { vjClipLauncher } = await import('../stores/vjClipLauncher');
   const { get } = await import('svelte/store');
   const original = get(vjClipLauncher);
+  // Live with a clip fired: VJ owns the outputs (vjOnOutputs).
+  vjClipLauncher.set({ ...original, isLive: true, pendingTriggers: [{ id: 'fired' } as any] });
   vjClipLauncher.set({ ...original, isLive: true });
   try {
     const sync = new NativeRendererSyncCtor() as any;

@@ -1379,6 +1379,26 @@ export function vjSetInBackground(s: Pick<VJClipLauncherState, 'isOpen' | 'isLiv
   return s.isLive && !s.isOpen;
 }
 
+// The live set has fired its first clip (see vjOnOutputs).
+let vjOnAirLatched = false;
+
+/**
+ * The live set owns the outputs. Opening VJ makes the set live at once, but
+ * the outputs keep showing Mapping until the first clip is fired (queued or
+ * playing). From then until the set ends VJ owns them, so Stop All still
+ * blacks them out. A stale Stop All from an earlier set does not count.
+ */
+export function vjOnOutputs(
+  s: Pick<VJClipLauncherState, 'isLive' | 'layerStates' | 'bankBLayerStates' | 'pendingTriggers'>,
+): boolean {
+  if (!s.isLive) { vjOnAirLatched = false; return false; }
+  if (!vjOnAirLatched) {
+    vjOnAirLatched = (s.pendingTriggers?.length ?? 0) > 0
+      || [s.layerStates, s.bankBLayerStates].some((states) => Array.isArray(states) && states.some((layer) => !!layer?.activeClip));
+  }
+  return vjOnAirLatched;
+}
+
 function vjTransitionRowIsVisible(state: VJClipLauncherState, deck: VJDeck, layerIndex: number): boolean {
   // MAP rows play ordinary clips too (surfaces bound to a row show them),
   // so their clip transitions run exactly as in MIX and STAGE.
@@ -4321,6 +4341,9 @@ function createVJClipLauncherStore() {
 }
 
 export const vjClipLauncher = createVJClipLauncherStore();
+// Track every change, so a clip fired and stopped between two frames still
+// puts the set on air.
+vjClipLauncher.subscribe((state) => { vjOnOutputs(state); });
 
 /** The launcher state with the crossfader where it is right now. */
 export function vjClipLauncherNow(): VJClipLauncherState {

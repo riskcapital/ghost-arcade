@@ -57,7 +57,7 @@ import { keyframeTimeline } from '$lib/stores/keyframeTimeline';
 import { settings, outputFrozen, masterWarpIsActive } from '$lib/stores/settings';
 import { lightBounceJobFor, withRadiance } from '$lib/renderer/radianceNative';
 import { shaderRenderSize as shaderRenderSizeFor } from '$lib/outputs/stageRenderSize';
-import { vjClipLauncher } from '$lib/stores/vjClipLauncher';
+import { vjClipLauncher, vjOnOutputs } from '$lib/stores/vjClipLauncher';
 import { macros } from '$lib/stores/macros';
 import { layerSequencer } from '$lib/stores/layerSequencer';
 import {
@@ -2394,11 +2394,11 @@ export class NativeRendererSync {
       const row = /^vj-layer-(\d+)/.exec(String(layer.id));
       if (row && !vjFeed.has(Number(row[1]))) vjFeed.set(Number(row[1]), layer);
     }
-    const vjRoutingActive = vjFeed.size > 0 || get(vjClipLauncher).isLive;
+    const vjRoutingActive = vjFeed.size > 0 || vjOnOutputs(get(vjClipLauncher));
     // A screen layer given a VJ feed runs the VJ FX and macros itself (vjScreenFx.ts).
     let screensCarryVj = false;
     const launcher = get(vjClipLauncher);
-    const vjFx = vjScreenEffects({ isLive: !!launcher.isLive, compositionEffects: launcher.compositionEffects, macros: get(macros)?.macros ?? [] });
+    const vjFx = vjScreenEffects({ isLive: vjOnOutputs(launcher), compositionEffects: launcher.compositionEffects, macros: get(macros)?.macros ?? [] });
     const carriesVj = (target: Layer) => { screensCarryVj = true; giveScreenVjEffects(target, vjFx); };
     const redirectVjSource = (target: Layer) => {
       // Mapping screens retain their own calibration shader/content until
@@ -3903,7 +3903,7 @@ export class NativeRendererSync {
     // the macros run on those layers instead (vjScreenEffects), so they stay
     // inside the screens and leave the rest of the output alone.
     const vjFxHere = !this.vjFxOnScreens;
-    const outputEffects = vjState.isLive
+    const outputEffects = vjOnOutputs(vjState)
       ? [...(vjState.stageMode || !vjFxHere ? mappingEffects : []), ...(vjFxHere ? withLiveCompositionValues(vjState.compositionEffects ?? [], 'vj') : [])]
       : mappingEffects;
     const candidates = [
