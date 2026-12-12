@@ -207,18 +207,20 @@ function createSourceResolver({ data, projectDir, tempDir }) {
 
 /**
  * Converts one media item with the media conversion module
- * (electron/ipad-export-media.cjs: planIpadMediaJob, runIpadMediaJob) and
- * returns the converted file. The module's output is main's own file.
+ * (electron/ipad-export-media.cjs: convertIpadMedia probes, plans with
+ * planIpadMediaJob and runs runIpadMediaJob) and returns the converted file,
+ * which lives in main's own cache. `job`: { kind?, need?, target?, playback?,
+ * frames?, fps?, tracks?, duration? }. Waits while the Video Converter runs
+ * when `isVideoConverterBusy` is given.
  */
-function defaultConvert({ ffmpegPath, cacheDir } = {}) {
+function defaultConvert({ ffmpegPath, cacheDir, isVideoConverterBusy } = {}) {
   return async ({ input, job, signal, onProgress }) => {
     let media;
     try { media = require('./ipad-export-media.cjs'); } catch {
       throw new Error('Media conversion for the iPad is not available in this build.');
     }
-    const planned = await media.planIpadMediaJob({ ...job, input, inputPath: input }, { ffmpegPath, cacheDir });
-    const result = await media.runIpadMediaJob(planned, { signal, onProgress, ffmpegPath, cacheDir });
-    return (typeof result === 'string' ? result : result?.outputPath) || planned?.outputPath;
+    const result = await media.convertIpadMedia(input, job || {}, { ffmpegPath, cacheDir, signal, onProgress, isVideoConverterBusy });
+    return result.outputPath;
   };
 }
 
