@@ -25,6 +25,7 @@ function register(ctx) {
     return fs.existsSync(path.join(built, 'ISF')) ? built : path.join(ctx.__dirname, '..', 'public');
   };
   let exporting = null;
+  const exportCacheDir = () => path.join(app.getPath('userData'), 'ipad-export-cache');
 
   // The file's location comes from a save dialog shown here, never from the
   // renderer; every source file is resolved here (ipad-export.cjs).
@@ -61,7 +62,9 @@ function register(ctx) {
         appVersion: app.getVersion(),
         convert: ipadExport.defaultConvert({
           ffmpegPath: resolveFfmpegPath(),
-          cacheDir: path.join(app.getPath('userData'), 'ipad-export-cache'),
+          cacheDir: exportCacheDir(),
+          // Conversions wait while the Video Converter runs (one ffmpeg job at a time).
+          isVideoConverterBusy: () => !!ctx.activeVideoConverterJob,
         }),
         signal: controller.signal,
         onProgress: (progress) => {
@@ -77,6 +80,8 @@ function register(ctx) {
       throw error;
     } finally {
       exporting = null;
+      // Files this export used may now be evicted by the cache's size cap.
+      try { require('../ipad-export-media.cjs').endIpadMediaSession(exportCacheDir()); } catch { /* cache is best effort */ }
     }
   });
   ipcMain.handle('ipad_export_cancel', () => {
