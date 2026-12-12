@@ -187,6 +187,50 @@ describe('Export for iPad package', () => {
     expect(result.report).toEqual(expect.arrayContaining([{ code: 'media.unreadable', category: 'missing', subject: 'Wall loop' }]));
   });
 
+  it('writes show.json from the converted files: real sizes, codecs and extensions', async () => {
+    const f = await fixture('converted');
+    const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 0xff, 0xd9]);
+    await write(path.join(f.projectDir, 'footage', 'photo.heic'), 'heic bytes');
+    f.data.layers.push({ source: { src: './footage/photo.heic' } });
+    const show: any = f.plan.show;
+    // Planned as JPEG at the output size; the picture has alpha, so it comes back as a small PNG.
+    show.media.find((m: any) => m.id === 'logo').file = 'media/image/logo.jpg';
+    show.media.find((m: any) => m.id === 'logo').width = 1920;
+    // Planned as PNG; the converter makes a JPEG (and names the wrong format: the bytes decide).
+    show.media.push({ id: 'photo', kind: 'image', name: 'Photo', file: 'media/image/photo.png', width: 4000, height: 3000, alpha: true });
+    show.presets[0].thumb = 'media/image/logo.jpg'; // any reference to a renamed file follows it
+    f.plan.media[1] = { path: 'media/image/logo.jpg', name: 'Logo', source: { project: './footage/logo.png' }, job: { kind: 'image' } } as any;
+    f.plan.media.push({ path: 'media/image/photo.png', name: 'Photo', source: { project: './footage/photo.heic' }, job: { kind: 'image' } } as any);
+    const cache = path.join(f.dir, 'cache');
+    await fs.mkdir(cache, { recursive: true });
+    const convert = async ({ input }: any) => {
+      const name = path.basename(input);
+      const output = path.join(cache, `${name}.out`);
+      if (name === 'logo.png') { await fs.writeFile(output, PNG); return { outputPath: output, ext: 'png', meta: { width: 1, height: 1, alpha: true, codec: 'png' } }; }
+      if (name === 'photo.heic') { await fs.writeFile(output, JPEG); return { outputPath: output, ext: 'png', meta: { width: 2048, height: 1536, alpha: false } }; }
+      await fs.copyFile(input, output);
+      return { outputPath: output, ext: 'mp4', meta: { width: 960, height: 1080, pictureHeight: 540, fps: 25, duration: 4, codec: 'h264', alpha: 'stacked' } };
+    };
+    await run(f, { convert });
+    expect(systemUnzipOk(f.outputPath)).toBe(true);
+    const { entries, manifest } = await checkHashes(f.outputPath);
+    const names = entries.map((e) => e.name);
+    expect(names).toEqual(expect.arrayContaining(['media/image/logo.png', 'media/image/photo.jpg', 'media/video/clip.mp4']));
+    expect(names).not.toContain('media/image/logo.jpg');
+    expect(names).not.toContain('media/image/photo.png');
+    expect(manifest.files.find((x: any) => x.path === 'media/image/logo.png').type).toBe('image/png');
+    expect(manifest.files.find((x: any) => x.path === 'media/image/photo.jpg').type).toBe('image/jpeg');
+
+    const opened = await openShowPackage(await source(f.outputPath));
+    const byId = new Map(opened.show.media.map((m: any) => [m.id, m]));
+    expect(byId.get('logo')).toMatchObject({ file: 'media/image/logo.png', width: 1, height: 1, alpha: true });
+    expect(byId.get('photo')).toMatchObject({ file: 'media/image/photo.jpg', width: 2048, height: 1536, alpha: false });
+    expect(byId.get('clip')).toMatchObject({ file: 'media/video/clip.mp4', width: 960, height: 1080, fps: 25, duration: 4, codec: 'h264', alpha: 'stacked' });
+    const showJson = JSON.parse((await fs.readFile(f.outputPath)).subarray(entries[1].offset, entries[1].offset + entries[1].size).toString('utf8'));
+    expect(showJson.presets[0].thumb).toBe('media/image/logo.png');
+    expect(JSON.stringify(showJson)).not.toMatch(/logo\.jpg|photo\.png/);
+  });
+
   it('refuses a plan with paths the iPad cannot take, and temp files outside its folder', async () => {
     const f = await fixture('refuse');
     const bad = (change: (plan: any) => void) => { const plan = structuredClone(f.plan); change(plan); return () => normalizeIpadExportPlan(plan); };

@@ -53,6 +53,7 @@ const { fileURLToPath } = require('url');
 const { createZipWriter, PackageCancelled } = require('./project-package.cjs');
 const { mediaEntries } = require('./project-media.cjs');
 const { patchStoredEntry } = require('./ipad-export-zip.cjs');
+const { applyConvertedMedia, convertedPath, sniffExt } = require('./ipad-export-show.cjs');
 
 /** Package paths: the iPad's IPAD_SHOW_PATH (ipadShowSchema.ts). */
 const PACKAGE_PATH = /^(media|shaders|thumbs)\/[a-z0-9_-]+(\/[a-z0-9_-]+)*\.[a-z0-9]+$/;
@@ -220,7 +221,7 @@ function defaultConvert({ ffmpegPath, cacheDir, isVideoConverterBusy } = {}) {
       throw new Error('Media conversion for the iPad is not available in this build.');
     }
     const result = await media.convertIpadMedia(input, job || {}, { ffmpegPath, cacheDir, signal, onProgress, isVideoConverterBusy });
-    return result.outputPath;
+    return { outputPath: result.outputPath, ext: result.ext, meta: result.meta };
   };
 }
 
@@ -284,9 +285,11 @@ async function exportIpadShow(rawPlan, options = {}) {
         input: item.file, job: item.job, signal,
         onProgress: (fraction) => { if (Number.isFinite(fraction)) progress('converting', converted + Math.max(0, Math.min(1, fraction)), jobs.length, item.name); },
       });
-      const file = typeof output === 'string' && path.isAbsolute(output) ? await regularFile(output) : null;
+      // A path, or { outputPath, ext, meta } (the converted file's real format and size).
+      const outputPath = typeof output === 'string' ? output : output?.outputPath;
+      const file = typeof outputPath === 'string' && path.isAbsolute(outputPath) ? await regularFile(outputPath) : null;
       if (!file) throw new Error('The conversion made no file.');
-      Object.assign(item, file);
+      Object.assign(item, file, { ext: typeof output === 'object' ? output.ext : null, meta: typeof output === 'object' ? output.meta : null, converted: true });
     } catch (error) {
       if (signal?.aborted || error?.code === 'cancelled') throw cancelled();
       console.warn(`[iPad export] ${item.name} could not be converted:`, error?.message || error);
@@ -296,6 +299,19 @@ async function exportIpadShow(rawPlan, options = {}) {
     converted += 1;
   }
   if (jobs.length) progress('converting', jobs.length, jobs.length, null);
+
+  // show.json follows the packed bytes: each file's real extension (its first
+  // bytes, else what the converter says) and the converted size and codec.
+  const taken = new Set([...plan.thumbs, ...plan.media, ...plan.shaders].map((f) => f.path));
+  const changes = [];
+  for (const item of media) {
+    if (item.failed) continue;
+    const ext = (await sniffExt(item.file)) || item.ext;
+    const to = convertedPath(item.path, ext, taken);
+    if (to !== item.path) { taken.add(to); changes.push({ from: item.path, to, meta: item.meta }); item.path = to; }
+    else if (item.converted) changes.push({ from: to, to, meta: item.meta });
+  }
+  const show = applyConvertedMedia(plan.show, changes);
 
   // 3. Shaders that ship with the app.
   const shaders = [];
@@ -316,7 +332,7 @@ async function exportIpadShow(rawPlan, options = {}) {
   const sha = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
   const buffer = (p, bytes) => ({ path: p, bytes, size: bytes.length, sha256: sha(bytes), type: typeOf(p) });
   const files = [
-    buffer('show.json', json(plan.show, 'show.json')),
+    buffer('show.json', json(show, 'show.json')),
     buffer('report.json', json(report, 'report.json')),
     ...plan.thumbs.map((t) => buffer(t.path, t.data)),
     ...media.filter((m) => !m.failed).map((m) => ({ path: m.path, file: m.file, size: m.size, sha256: HASH_PLACEHOLDER, type: typeOf(m.path) })),
