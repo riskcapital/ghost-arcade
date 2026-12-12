@@ -5,7 +5,7 @@ import { openShowPackage } from '../showPackage';
 import { sha256Of, writeStoredZip } from '../storedZip';
 import { fixtureProject } from '../fixtures/fixtureProject';
 import { canonical, canonicalJson } from './ids';
-import { applyConvertedMedia, buildIpadExportPlan } from './plan';
+import { applyConvertedMedia, applyPrerenderResults, buildIpadExportPlan } from './plan';
 import { toPackagePlan } from './packagePlan';
 import type { ExportedProject, IpadExportPlan } from './types';
 
@@ -179,5 +179,36 @@ describe('buildIpadExportPlan on the fixture', () => {
     expect(pkg.media.some((m) => m.path.includes('pre-particles'))).toBe(false);
     expect(pkg.media.find((m) => m.path === 'media/video/lib-wall.mp4')).toEqual({ path: 'media/video/lib-wall.mp4', name: 'wall.mov', source: { project: 'lib-wall' }, job: { kind: 'video' } });
     expect(pkg.thumbs[0].data.startsWith('data:image/')).toBe(true);
+  });
+});
+
+describe('applyPrerenderResults', () => {
+  it('draws a pre-rendered loop as rendered and keeps it on the music', () => {
+    const plan = buildIpadExportPlan({ exported: fixtureProject() as unknown as ExportedProject }, { sliceId: null });
+    const pre = plan.media.find((m) => m.action === 'prerender')!;
+    // Give one state a crop and flip, as the layer may have.
+    const show = JSON.parse(JSON.stringify(plan.show)) as IpadShow;
+    const st = show.presets[0].states.find((s) => s.content && 'media' in s.content && s.content.media === pre.id)!;
+    st.placement = { x: 0.5, y: 0.5, w: 0.5, h: 1, angle: 0, flipH: true };
+    st.fit = 'contain';
+    const next = applyPrerenderResults(show, [{ id: pre.id, durationSec: 19, start: 0, width: 640, height: 360, fps: 30, loop: { startsAt: 10, renderedZeroAt: 9, crossfade: 1 } }]);
+    expect(next.media.find((m) => m.id === pre.id)).toMatchObject({ width: 640, height: 360, duration: 19 });
+    const after = next.presets[0].states.find((s) => s.surface === st.surface)!;
+    expect(after.fit).toBe('stretch');
+    expect(after.placement).toBeUndefined();
+    const segs = next.programs.flatMap((p) => p.tracks.flatMap((t) => t.segments)).filter((g) => g.state.content && 'media' in g.state.content && g.state.content.media === pre.id);
+    expect(segs.length).toBeGreaterThan(0);
+    for (const g of segs) {
+      expect(g.endBehaviour).toBe('loop');
+      expect(g.rate).toBe(1);
+      expect(g.mediaIn).toBeCloseTo(((g.start + 9) % 19 + 19) % 19, 6);
+    }
+    // Not a loop: holds, from rendered time.
+    const once = applyPrerenderResults(show, [{ id: pre.id, durationSec: 20, start: 5, width: 640, height: 360, fps: 30, loop: null }]);
+    const g0 = once.programs.flatMap((p) => p.tracks.flatMap((t) => t.segments)).find((g) => g.state.content && 'media' in g.state.content && g.state.content.media === pre.id)!;
+    expect(g0.endBehaviour).toBe('hold');
+    expect(g0.mediaIn).toBe(Math.max(0, Math.min(20, g0.start - 5)));
+    // Other media is untouched.
+    expect(next.media.filter((m) => m.id !== pre.id)).toEqual(plan.show.media.filter((m) => m.id !== pre.id));
   });
 });

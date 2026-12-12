@@ -66,7 +66,7 @@ export function prepareExport(input: IpadExportInput, options: IpadExportOptions
   const boxPx = (surface: string) => {
     let box = boxCache.get(surface);
     if (!box) {
-      const g = model.surfaces.geometry(surface, screen)?.box ?? { w: 1, h: 1 };
+      const g = model.surfaces.geometry(surface, screen, input.rasterizePaintMask)?.box ?? { w: 1, h: 1 };
       box = { w: g.w * screen.width, h: g.h * screen.height };
       boxCache.set(surface, box);
     }
@@ -195,3 +195,60 @@ export function applyConvertedMedia(show: IpadShow, results: readonly ConvertedM
   });
   return canonical({ ...show, media });
 }
+
+/** What a pre-render gives back (`PrerenderResult` in prerender/prerender.ts), as far as show.json needs it. */
+export interface PrerenderedMedia {
+  /** The media id of the pre-render work item. */
+  id: string;
+  durationSec: number;
+  /** Show time the render started at. */
+  start: number;
+  width: number;
+  height: number;
+  fps: number;
+  /** Where rendered time sits in the seamless loop; null for a render that is not a loop. */
+  loop: { startsAt: number; renderedZeroAt: number; crossfade: number } | null;
+}
+
+/**
+ * The show with each pre-rendered loop's real size and length, and every state showing it drawn
+ * as the render made it: stretched, no crop or flips (they are baked into the picture). A
+ * segment's media time follows the render: show time t is rendered time s = t − start, which the
+ * loop shows at (s + renderedZeroAt) mod length; a render that is not a loop holds its last frame.
+ * Returns a new show.
+ */
+export function applyPrerenderResults(show: IpadShow, results: readonly PrerenderedMedia[]): IpadShow {
+  const byId = new Map(results.map((r) => [r.id, r]));
+  const shows = (s: IpadShow['presets'][number]['states'][number]) => (s.content && 'media' in s.content ? byId.get(s.content.media) : undefined);
+  const baked = <T extends IpadShow['presets'][number]['states'][number]>(s: T): T => {
+    if (!shows(s)) return s;
+    const { placement: _placement, rate: _rate, ...rest } = s;
+    void _placement; void _rate;
+    return { ...rest, fit: 'stretch' } as T;
+  };
+  const media = show.media.map((m) => {
+    const r = byId.get(m.id);
+    if (!r || m.kind !== 'video') return m;
+    return { ...m, width: r.width, height: r.height, fps: r.fps, duration: r.durationSec };
+  });
+  const presets = show.presets.map((p) => ({ ...p, states: p.states.map(baked) }));
+  const programs = show.programs.map((p) => ({
+    ...p,
+    tracks: p.tracks.map((t) => ({
+      ...t,
+      segments: t.segments.map((g) => {
+        const r = shows(g.state);
+        if (!r) return g;
+        const s = g.start - r.start;
+        const length = Math.max(1e-3, r.durationSec);
+        const { loopStart: _loopStart, ...rest } = g;
+        void _loopStart;
+        return r.loop
+          ? { ...rest, state: baked(g.state), rate: 1, endBehaviour: 'loop' as const, loopStart: 0, mediaIn: (((s + r.loop.renderedZeroAt) % length) + length) % length }
+          : { ...rest, state: baked(g.state), rate: 1, endBehaviour: 'hold' as const, mediaIn: Math.max(0, Math.min(length, s)) };
+      }),
+    })),
+  }));
+  return canonical({ ...show, media, presets, programs });
+}
+
