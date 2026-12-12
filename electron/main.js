@@ -7745,11 +7745,10 @@ function watchInterfaceScale(win) {
 
 // Main-process IPC handlers live in electron/ipc/<domain>.cjs. Each exports
 // register(ctx); ctx (createIpcContext below) carries what they use from here.
-const IPC_REGISTRARS = ['midi', 'sensors', 'sim', 'slices', 'outputs', 'media', 'project', 'addons', 'presenter', 'mapping', 'core', 'app', 'ipad-export', 'ipad-export-dialog'];
+const IPC_REGISTRARS = ['midi', 'sensors', 'sim', 'slices', 'outputs', 'media', 'project', 'addons', 'presenter', 'mapping', 'core', 'app', 'ipad-export', 'ipad-export-dialog', 'ipad-export-prerender'];
 function registerIpcHandlers() {
   const ctx = createIpcContext();
   for (const name of IPC_REGISTRARS) require(`./ipc/${name}.cjs`).register(ctx);
-  require('./ipad-export-prerender.cjs').register(ctx);
   // Registrars added by other work (DataHub) register themselves when present.
   for (const name of ['datahub']) {
     const file = path.join(__dirname, 'ipc', `${name}.cjs`);

@@ -92,7 +92,8 @@ describe('IPC wiring', () => {
   it('is registered from main and allowed by the preload', () => {
     const main = readFileSync(join(process.cwd(), 'electron', 'main.js'), 'utf8');
     const preload = readFileSync(join(process.cwd(), 'electron', 'preload.cjs'), 'utf8');
-    expect(main).toContain("require('./ipad-export-prerender.cjs').register(ctx)");
+    expect(main).toContain("'ipad-export-prerender'");
+    expect(readFileSync(join(process.cwd(), 'electron', 'ipc', 'ipad-export-prerender.cjs'), 'utf8')).toContain("ipcMain.handle('ipad_export_prerender_adopt'");
     for (const name of ['ipad_export_prerender_adopt', 'ipad_export_prerender_discard', 'video_loop_create', 'mp4_frame_encoder_render_frame']) {
       expect(preload).toContain(`'${name}'`);
     }

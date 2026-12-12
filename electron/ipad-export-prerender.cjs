@@ -12,7 +12,7 @@
  * Only files the pre-render made itself can be moved or deleted: directly in
  * the generated video folder and named `ipad-prerender-…` (the renderer
  * names them, src/lib/ipadShow/prerender/plan.ts); in the temp folder only
- * `prerender-….mp4`, which are named here.
+ * `prerender-….mp4`, which are named here. IPC: electron/ipc/ipad-export-prerender.cjs.
  *
  *   ipad_export_prerender_adopt { path, crop?: { x, y, width, height } }
  *     → { tempName, bytes }
@@ -128,14 +128,4 @@ async function discardPrerender({ tempName, sourcePath, generatedDir, tempDir })
   return { removed };
 }
 
-function register(ctx) {
-  const { app, ipcMain } = require('electron');
-  const { ipadExportTempDir } = require('./ipad-export.cjs');
-  const dirs = () => ({ generatedDir: generatedVideoDir(app.getPath('userData')), tempDir: ipadExportTempDir() });
-  ipcMain.handle('ipad_export_prerender_adopt', async (_event, args = {}) =>
-    adoptPrerender({ ...dirs(), sourcePath: args.path, crop: args.crop || null, ffmpegPath: ctx.resolveFfmpegPath() }));
-  ipcMain.handle('ipad_export_prerender_discard', async (_event, args = {}) =>
-    discardPrerender({ ...dirs(), tempName: args.tempName, sourcePath: args.path }));
-}
-
-module.exports = { adoptPrerender, discardPrerender, generatedVideoDir, register, SOURCE_PREFIX };
+module.exports = { adoptPrerender, discardPrerender, generatedVideoDir, SOURCE_PREFIX };
