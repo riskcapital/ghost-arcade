@@ -2395,6 +2395,9 @@ function spawnFfmpegConversion({
   if (activeVideoConverterJob && activeVideoConverterJob !== reservedJob) {
     throw new Error('A video conversion is already running.');
   }
+  if (require('./ipad-export-media.cjs').ipadMediaQueueBusy()) {
+    throw new Error('An export for iPad is converting media. Try again when it finishes.');
+  }
 
   return new Promise((resolve, reject) => {
     const child = spawn(ffmpegPath, args, { windowsHide: true });
