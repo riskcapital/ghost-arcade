@@ -53,7 +53,7 @@ function register(ctx) {
     exporting = controller;
     let lastSent = 0;
     try {
-      const result = await ipadExport.exportIpadShow(plan, {
+      const result = await ipadExport.exportIpadShow(args.plan, {
         data,
         projectDir,
         outputPath,
