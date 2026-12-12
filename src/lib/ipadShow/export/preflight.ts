@@ -25,6 +25,8 @@ const HEAVY = new Set<string>(SHADERS.heavy);
 const VOICES = new Set<string>(SHADERS.voices);
 const EFFECTS = capabilities.effects as Record<string, { label: string; params: string[] }>;
 const LOOKS = new Set<string>(capabilities.looks);
+/** The plan's id for a hand-made edge-effect stack (the exporter's CUSTOM_LOOK_ID). */
+const CUSTOM_LOOK = 'custom';
 const STROKES = new Set<string>(capabilities.strokes);
 const FILLS = new Set<string>(capabilities.fills);
 const BLENDS = new Set<string>(capabilities.blendModes);
@@ -200,7 +202,7 @@ function predictStates(show: IpadShow, input: PreflightInput, name: (id: string)
     const subject = name(s.surface);
     if (s.blend && !BLENDS.has(s.blend)) items.push({ code: 'blend.approximated', category: 'looks-different', subject, values: { from: blendName(s.blend), to: 'Normal' } });
     effectCheck(subject, s.effects, s.surface);
-    if (s.look && !LOOKS.has(s.look.id)) items.push({ code: 'look.dropped', category: 'looks-different', subject });
+    if (s.look && s.look.id !== CUSTOM_LOOK && !LOOKS.has(s.look.id)) items.push({ code: 'look.dropped', category: 'looks-different', subject });
   }
   effectCheck('The projector output', show.output.effects);
   return items;
@@ -217,8 +219,9 @@ function projectLayers(project: PreflightInput['project']): LayerLike[] {
   return layers.filter((l) => l && typeof l === 'object');
 }
 
-/** Edge-effect stacks: a Look from the gallery plays on the iPad, its strokes and fills by type; a
- *  hand-made stack is left out (the plan carries only the Look's id). */
+/** Gallery Looks: the iPad plays the Look by id; strokes or fills in it that the iPad doesn't draw
+ *  are `look.part-dropped`. Hand-made stacks (and unknown Look ids) travel as the plan's
+ *  `custom` look, and the exporter reports what of them is left out itself. */
 function predictEdgeEffects(project: NonNullable<PreflightInput['project']>): IpadReportItem[] {
   const items: IpadReportItem[] = [];
   for (const layer of projectLayers(project)) {
@@ -227,8 +230,8 @@ function predictEdgeEffects(project: NonNullable<PreflightInput['project']>): Ip
     const on = (ee.effects ?? []).filter((e) => e && e.enabled !== false);
     if (!on.length) continue;
     const subject = layer.name || 'Layer';
-    if (!ee.look?.id || !LOOKS.has(ee.look.id)) items.push({ code: 'look.dropped', category: 'looks-different', subject });
-    else if (on.some((e) => (e.stroke?.type && !STROKES.has(e.stroke.type)) || (e.fill?.type && !FILLS.has(e.fill.type)))) {
+    if (!ee.look?.id || !LOOKS.has(ee.look.id)) continue;
+    if (on.some((e) => (e.stroke?.type && !STROKES.has(e.stroke.type)) || (e.fill?.type && !FILLS.has(e.fill.type)))) {
       items.push({ code: 'look.part-dropped', category: 'looks-different', subject });
     }
   }

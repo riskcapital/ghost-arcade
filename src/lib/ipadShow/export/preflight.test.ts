@@ -39,12 +39,12 @@ describe('pre-flight on the fixture project', () => {
     expect(codes(m)).toEqual([
       'content.live-input',
       ...Array(7).fill('output.surface-outside'),
-      'content.camera', 'effect.missing', 'geometry.mesh-simplified', 'look.dropped', 'mask.image-dropped', 'output.surface-clamped',
+      'content.camera', 'effect.missing', 'geometry.mesh-simplified', 'mask.image-dropped', 'output.surface-clamped',
       'content.prerendered',
       'show.left-out', 'show.left-out', 'show.left-out',
     ]);
     expect(m.groups.map((g) => g.title)).toEqual(['Won’t show', 'Looks different', 'Pre-rendered', 'Not on the iPad']);
-    expect(m.counts.items).toBe(18);
+    expect(m.counts.items).toBe(17);
     expect(m.fallbacks).toEqual([]);
     expect(m.shaders['lib-orbital']).toEqual({ status: 'library' });
   });
@@ -57,7 +57,8 @@ describe('pre-flight on the fixture project', () => {
     }
     expect(text).toContain('Cam 2 (NDI) can’t come to the iPad. Cam 2 (NDI) stays dark.');
     expect(text).toContain('Logo: the Datamosh effect is left out.');
-    expect(text).toContain('Back wall: its edge effects are left out.');
+    // Back wall's hand-made edge stack travels as the plan's custom look: not left out.
+    expect(text.some((t) => t.startsWith('Back wall: its edge effects'))).toBe(false);
     expect(m.runsAsDesktop).toMatch(/^\d+ surfaces, \d+ presets, the Show, the Timeline, their sections and the cue list run as on the desktop\.$/);
   });
 
@@ -240,6 +241,31 @@ describe('what the iPad runs now is never flagged', () => {
     ];
     const m = buildPreflight({ plan: { ...plan, report: stale }, project, compiler: compiler() });
     expect(m.report).toEqual([]);
+  });
+});
+
+describe('edge looks', () => {
+  const stack = (look: string | null, stroke: string) => ({ enabled: true, effects: [{ enabled: true, stroke: { type: stroke }, fill: { type: 'none' } }], ...(look ? { look: { id: look } } : {}) });
+  const projectWith = (edgeEffects: unknown) => ({ layers: [{ id: 'l1', name: 'Arch', surfaceId: 'arch', edgeEffects }] }) as unknown as ExportedProject['project'];
+  const planWithLook = (look: IpadShow['presets'][number]['states'][number]['look'], report: IpadReportItem[] = []) => {
+    const show = sampleShow();
+    show.presets[0].states[0] = { ...show.presets[0].states[0], look };
+    show.media = show.media.filter((m) => m.kind !== 'shader');
+    return { show, report, media: [] as IpadExportMediaItem[] };
+  };
+
+  it('a hand-made stack is never predicted as left out; the exporter’s own items are used, once', () => {
+    const custom = { id: 'custom', palette: 'custom', enabled: true, amount: 1, speed: 1, width: 0.2, stack: [{}] };
+    expect(buildPreflight({ plan: planWithLook(custom), project: projectWith(stack(null, 'neon')), compiler: compiler() }).report).toEqual([]);
+    const part: IpadReportItem = { code: 'look.part-dropped', category: 'looks-different', subject: 'Arch' };
+    const m = buildPreflight({ plan: planWithLook(custom, [part, { ...part }]), project: projectWith(stack('no-such-look', 'neonTube')), compiler: compiler() });
+    expect(m.report).toEqual([part]);
+    expect(m.groups[0].lines[0].text).toBe('Arch: part of its edge look is left out.');
+  });
+
+  it('a gallery Look keeps its checks: a stroke the iPad doesn’t draw is part-dropped', () => {
+    expect(buildPreflight({ project: projectWith(stack('neon-pulse', 'neon')) }).report).toEqual([]);
+    expect(buildPreflight({ project: projectWith(stack('neon-pulse', 'neonTube')) }).report.map((i) => i.code)).toEqual(['look.part-dropped']);
   });
 });
 
