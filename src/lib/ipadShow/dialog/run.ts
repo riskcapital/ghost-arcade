@@ -94,16 +94,6 @@ export function conversionJob(item: IpadExportMediaItem, target: { tier: IpadExp
   return { kind: video ? 'video' : 'image', ...(longEdge > 0 ? { need: { longEdge } } : {}), target, ...(playback ? { playback } : {}) };
 }
 
-/**
- * Where a project file is, as main's package writer finds it (`mediaEntries()`: a location the
- * project data holds). The core names a library item by its id, which main does not know, so the
- * file's own location goes first.
- */
-export function projectLocation(item: IpadExportMediaItem | undefined, fallback: string): string {
-  const s = item?.source;
-  return s?.assetRef?.originalPath || (s?.src && !s.src.startsWith('blob:') ? s.src : '') || s?.assetRef?.projectPath || fallback;
-}
-
 /** The show without the files that were not made: media dropped, music lines removed. */
 export function withoutMissing(show: IpadShow, packaged: ReadonlySet<string>, converted: readonly ConvertedMedia[], failedMedia: readonly string[]): IpadShow {
   const patched = applyConvertedMedia(show, converted, failedMedia);
@@ -196,7 +186,6 @@ export async function runExport(
       temp,
       jobFor: (item) => jobs[item.id] ?? conversionJob(item, target),
     });
-    pkg.media = pkg.media.map((m) => ('project' in m.source ? { ...m, source: { project: projectLocation(plan.media.find((w) => w.file === m.path), m.source.project) } } : m));
     pkg.media.push(...maskMedia);
     const packaged = new Set(pkg.media.map((m) => m.path));
     pkg.show = withoutMissing(rendered.length ? applyPrerenderResults(plan.show, rendered) : plan.show, packaged, converted, failed);

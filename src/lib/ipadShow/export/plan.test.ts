@@ -122,8 +122,15 @@ describe('buildIpadExportPlan on the fixture', () => {
     expect(byId.get('lib-wall')?.need.width).toBeGreaterThan(500);
     expect(byId.get('lib-orbital')?.action).toBe('write-shader');
     expect(plan.media.find((m) => m.action === 'prerender')?.prerender?.layerId).toBe('particles');
+    // Nothing is made for surfaces off this Screen: the floor and the arch are on the right projector.
+    expect(plan.media.some((m) => m.usedBy.length && m.usedBy.every((s) => !plan.show.surfaces.some((x) => x.id === s)))).toBe(false);
+    expect(plan.media.some((m) => m.usedBy.includes('masked'))).toBe(false);
+    const whole = buildIpadExportPlan({ exported: project as unknown as ExportedProject }, { sliceId: null });
+    const right = buildIpadExportPlan({ exported: project as unknown as ExportedProject }, { sliceId: 'slice-right' });
+    expect(right.media.some((m) => m.action === 'prerender')).toBe(false);
+    expect(right.show.media.some((m) => m.id.startsWith('pre-'))).toBe(false);
     expect(plan.media.find((m) => m.action === 'soundtrack')?.file).toBe('media/audio/show.m4a');
-    const floor = plan.media.find((m) => m.usedBy.includes('masked'))!;
+    const floor = whole.media.find((m) => m.usedBy.includes('masked'))!;
     expect(floor.trim).toEqual({ start: 0.1, end: 0.9 });
     for (const m of plan.media) if (m.file) expect(m.file).toMatch(/^(media|shaders|thumbs)\/[a-z0-9_-]+(\/[a-z0-9_-]+)*\.[a-z0-9]+$/);
   });
@@ -177,7 +184,8 @@ describe('buildIpadExportPlan on the fixture', () => {
     expect(pkg.media.find((m) => m.path === 'media/audio/show.m4a')?.source).toEqual({ temp: 'show-mix.wav' });
     // No pre-render made yet: left out.
     expect(pkg.media.some((m) => m.path.includes('pre-particles'))).toBe(false);
-    expect(pkg.media.find((m) => m.path === 'media/video/lib-wall.mp4')).toEqual({ path: 'media/video/lib-wall.mp4', name: 'wall.mov', source: { project: 'lib-wall' }, job: { kind: 'video' } });
+    expect(pkg.media.find((m) => m.path === 'media/video/lib-wall.mp4')).toEqual({ path: 'media/video/lib-wall.mp4', name: 'wall.mov', source: { project: 'C:/Shows/Fixture/wall.mov' }, job: { kind: 'video' } });
+    for (const m of pkg.media) if ('project' in m.source) expect(m.source.project).toMatch(/^C:\/Shows\/Fixture\//);
     expect(pkg.thumbs[0].data.startsWith('data:image/')).toBe(true);
   });
 });

@@ -3,7 +3,7 @@
  * documents the plan's shape). Pure and deterministic: the same project and options give the
  * same plan, with stable ids and the package's sorted-key JSON (`canonical`).
  */
-import { IPAD_SHOW_MINOR, IPAD_SHOW_VERSION, type IpadMedia, type IpadProgram, type IpadReportItem, type IpadShow } from '../ipadShowSchema';
+import { IPAD_SHOW_MINOR, IPAD_SHOW_VERSION, type IpadMedia, type IpadSurfaceState, type IpadProgram, type IpadReportItem, type IpadShow } from '../ipadShowSchema';
 import { MediaRegistry } from './content';
 import { bakeProgram } from './bake';
 import { buildCues, readCueSnapshot } from './cues';
@@ -121,8 +121,13 @@ export function buildIpadExportPlan(input: IpadExportInput, options: IpadExportO
       p.envelopes = p.envelopes.filter((e) => ![...outside].some((id) => e.target.startsWith(`surface/${id}/`)));
     }
   }
-  const media: IpadMedia[] = registry.mediaList();
-  const work: IpadExportMediaItem[] = registry.workList();
+  // Media only surfaces off this Screen show is not made (no conversion, no pre-render).
+  const shown = new Set<string>();
+  const mark = (c: IpadSurfaceState['content']) => { if (c && 'media' in c) shown.add(c.media); };
+  for (const p of presets) for (const s of p.states) mark(s.content);
+  for (const p of programs) for (const t of p.tracks) for (const g of t.segments) mark(g.state.content);
+  const media: IpadMedia[] = registry.mediaList().filter((m) => shown.has(m.id));
+  const work: IpadExportMediaItem[] = registry.workList().filter((w) => w.action === 'soundtrack' || shown.has(w.id));
   for (const item of registry.report) note(item);
 
   // Library thumbnails for the media that has one.

@@ -107,12 +107,6 @@
       ]
     },
     {
-      "facing": "environment",
-      "id": "camera-environment",
-      "kind": "camera",
-      "name": "FaceTime HD"
-    },
-    {
       "alpha": "none",
       "codec": "hevc",
       "duration": 6,
@@ -198,18 +192,6 @@
       "id": "s-ced28534",
       "kind": "shader",
       "name": "House waves"
-    },
-    {
-      "alpha": "none",
-      "codec": "hevc",
-      "duration": 8,
-      "file": "media/video/v-e38fba29.mp4",
-      "fps": 30,
-      "height": 1080,
-      "id": "v-e38fba29",
-      "kind": "video",
-      "name": "floor.mp4",
-      "width": 1920
     }
   ],
   "minor": 0,
@@ -229,6 +211,17 @@
       "id": "current",
       "name": "Current",
       "states": [
+        {
+          "blend": "add",
+          "content": {
+            "media": "pre-particles"
+          },
+          "fit": "stretch",
+          "opacity": 1,
+          "surface": "particles",
+          "visible": true,
+          "z": 2
+        },
         {
           "blend": "normal",
           "content": {
@@ -415,6 +408,17 @@
       "id": "p-intro",
       "name": "Intro",
       "states": [
+        {
+          "blend": "add",
+          "content": {
+            "media": "pre-particles"
+          },
+          "fit": "stretch",
+          "opacity": 1,
+          "surface": "particles",
+          "visible": true,
+          "z": 2
+        },
         {
           "blend": "normal",
           "content": {
@@ -1190,6 +1194,59 @@
             ]
           ],
           "target": "surface/p-drop/wall-mesh/opacity"
+        },
+        {
+          "points": [
+            [
+              0.0001,
+              1
+            ],
+            [
+              19.1,
+              0.996917
+            ],
+            [
+              19.3,
+              0.97237
+            ],
+            [
+              19.5,
+              0.92388
+            ],
+            [
+              19.7,
+              0.85264
+            ],
+            [
+              19.95,
+              0.734323
+            ],
+            [
+              20.15,
+              0.619094
+            ],
+            [
+              20.4,
+              0.45399
+            ],
+            [
+              20.65,
+              0.27144
+            ],
+            [
+              20.9999,
+              0.000079
+            ],
+            [
+              40.0001,
+              1
+            ],
+            [
+              50.4999,
+              1
+            ]
+          ],
+          "target": "surface/particles/opacity"
         },
         {
           "points": [
@@ -2254,6 +2311,51 @@
               "end": 21,
               "endBehaviour": "loop",
               "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 0,
+              "state": {
+                "blend": "add",
+                "content": {
+                  "media": "pre-particles"
+                },
+                "fit": "stretch",
+                "opacity": 1,
+                "surface": "particles",
+                "visible": true,
+                "z": 2
+              }
+            },
+            {
+              "end": 50.5,
+              "endBehaviour": "loop",
+              "fadeIn": 1,
+              "fadeOut": 1,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 40,
+              "state": {
+                "blend": "add",
+                "content": {
+                  "media": "pre-particles"
+                },
+                "fit": "stretch",
+                "opacity": 1,
+                "surface": "particles",
+                "visible": true,
+                "z": 2
+              }
+            }
+          ],
+          "surface": "particles"
+        },
+        {
+          "segments": [
+            {
+              "end": 21,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
               "fadeOut": 2,
               "mediaIn": 0,
               "rate": 1,
@@ -3222,6 +3324,59 @@
             ]
           ],
           "target": "surface/logo/look/amount"
+        },
+        {
+          "points": [
+            [
+              5.0001,
+              0.0001
+            ],
+            [
+              6.0001,
+              1
+            ],
+            [
+              11.9999,
+              1
+            ],
+            [
+              13.9999,
+              0.333367
+            ],
+            [
+              14.15,
+              0.240833
+            ],
+            [
+              14.25,
+              0.1875
+            ],
+            [
+              14.4,
+              0.12
+            ],
+            [
+              14.5,
+              0.083333
+            ],
+            [
+              14.65,
+              0.040833
+            ],
+            [
+              14.75,
+              0.020833
+            ],
+            [
+              14.85,
+              0.0075
+            ],
+            [
+              14.9999,
+              0
+            ]
+          ],
+          "target": "surface/particles/look/amount"
         },
         {
           "points": [
@@ -4784,6 +4939,79 @@
               "rate": 1,
               "start": 0,
               "state": {
+                "blend": "add",
+                "content": {
+                  "media": "pre-particles"
+                },
+                "fit": "stretch",
+                "opacity": 1,
+                "surface": "particles",
+                "visible": true,
+                "z": 2
+              }
+            },
+            {
+              "end": 15,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 5,
+              "rate": 1,
+              "start": 5,
+              "state": {
+                "blend": "add",
+                "content": {
+                  "media": "pre-particles"
+                },
+                "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "beat-step",
+                  "palette": "neon",
+                  "speed": 1,
+                  "width": 0.2
+                },
+                "opacity": 1,
+                "surface": "particles",
+                "visible": true,
+                "z": 2
+              }
+            },
+            {
+              "end": 30,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 15,
+              "rate": 1,
+              "start": 15,
+              "state": {
+                "blend": "add",
+                "content": {
+                  "media": "pre-particles"
+                },
+                "fit": "stretch",
+                "opacity": 1,
+                "surface": "particles",
+                "visible": true,
+                "z": 2
+              }
+            }
+          ],
+          "surface": "particles"
+        },
+        {
+          "segments": [
+            {
+              "end": 5,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 0,
+              "state": {
                 "blend": "normal",
                 "content": {
                   "media": "lib-tex"
@@ -5537,6 +5765,29 @@
     }
   ],
   "surfaces": [
+    {
+      "corners": [
+        {
+          "x": 0.5,
+          "y": 0.55
+        },
+        {
+          "x": 0.8,
+          "y": 0.55
+        },
+        {
+          "x": 0.8,
+          "y": 0.7
+        },
+        {
+          "x": 0.5,
+          "y": 0.7
+        }
+      ],
+      "id": "particles",
+      "kind": "quad",
+      "name": "Particles"
+    },
     {
       "corners": [
         {

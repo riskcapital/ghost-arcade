@@ -38,13 +38,13 @@ describe('pre-flight on the fixture project', () => {
     const m = preflightFor(fixture());
     expect(codes(m)).toEqual([
       'content.live-input',
-      ...Array(7).fill('output.surface-outside'),
+      ...Array(6).fill('output.surface-outside'),
       'content.camera', 'effect.missing', 'geometry.mesh-simplified', 'mask.image-dropped', 'output.surface-clamped',
       'content.prerendered',
       'show.left-out', 'show.left-out', 'show.left-out',
     ]);
     expect(m.groups.map((g) => g.title)).toEqual(['Won’t show', 'Looks different', 'Pre-rendered', 'Not on the iPad']);
-    expect(m.counts.items).toBe(17);
+    expect(m.counts.items).toBe(16);
     expect(m.fallbacks).toEqual([]);
     expect(m.shaders['lib-orbital']).toEqual({ status: 'library' });
   });
@@ -65,8 +65,8 @@ describe('pre-flight on the fixture project', () => {
   it('folds repeats into one line and gives at most one action', () => {
     const m = preflightFor(fixture());
     const outside = m.groups[0].lines.find((l) => l.code === 'output.surface-outside')!;
-    expect(outside.subjects).toHaveLength(7);
-    expect(outside.text).toMatch(/ and 5 more sit outside the picture\.$/);
+    expect(outside.subjects).toHaveLength(6);
+    expect(outside.text).toMatch(/ and 4 more sit outside the picture\.$/);
     expect(outside.action).toBe('choose-screen');
     expect(outside.actionLabel).toBe('Choose another Screen');
     // Show control left out: one line each.

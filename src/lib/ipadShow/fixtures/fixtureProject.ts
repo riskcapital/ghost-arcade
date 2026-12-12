@@ -98,7 +98,7 @@ function editorLayers(): Layer[] {
     mediaLayer('i2', 'Panel 2', null, box(0.82, 0.05, 0.1, 0.15), { parentGroupId: 'group-i' }),
     { ...createLayer('booth', 'Booth', 'screen'), vjLayerIndex: 1, surfaceId: 'booth', corners: box(0.3, 0.05, 0.08, 0.1) },
     { ...createLayer('blend-strip', 'Blend strip', 'color'), surfaceId: 'blend-strip', corners: box(0.05, 0.22, 0.9, 0.02), colorContent: { hue: 200, saturation: 80, lightness: 50, alpha: 1 } },
-    { ...createLayer('particles', 'Particles', 'lines'), surfaceId: 'particles', corners: box(0.6, 0.6, 0.15, 0.15) },
+    { ...createLayer('particles', 'Particles', 'lines'), surfaceId: 'particles', corners: box(0.25, 0.55, 0.15, 0.15) },
     mediaLayer('cam', 'Stage cam', { id: 'cam-src', type: 'video', name: 'FaceTime HD', src: 'webcam://default', liveSourceType: 'webcam' }, box(0.78, 0.6, 0.15, 0.15)),
     mediaLayer('ndi', 'Cam 2 (NDI)', { id: 'ndi-src', type: 'video', name: 'Cam 2 (NDI)', src: 'ndi://cam2', liveSourceType: 'ndi' }, box(0.78, 0.4, 0.15, 0.15)),
   ];

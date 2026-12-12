@@ -28,10 +28,14 @@ export interface PackagePlanSteps {
   temp?: Record<string, string>;
 }
 
-/** Where a project media file is, as the project data holds it (main resolves it). */
-function projectSource(item: IpadExportMediaItem): string | null {
-  const s = item.source;
-  return s?.libraryId ?? s?.assetRef?.originalPath ?? s?.assetRef?.projectPath ?? s?.src ?? null;
+/**
+ * Where a project file is, as main's package writer finds it: `mediaEntries()` matches the
+ * location the project data holds (the asset's original path, a non-transient src, or the path
+ * beside the project), never a library id. `fallback` when the item names none.
+ */
+export function projectLocation(item: Pick<IpadExportMediaItem, 'source'> | undefined, fallback = ''): string {
+  const s = item?.source;
+  return s?.assetRef?.originalPath || (s?.src && !s.src.startsWith('blob:') ? s.src : '') || s?.assetRef?.projectPath || fallback;
 }
 
 export function toPackagePlan(plan: IpadExportPlan, steps: PackagePlanSteps = {}): PackagePlan {
@@ -45,7 +49,7 @@ export function toPackagePlan(plan: IpadExportPlan, steps: PackagePlanSteps = {}
       continue;
     }
     if (item.action === 'convert-video' || item.action === 'convert-image') {
-      const project = projectSource(item);
+      const project = projectLocation(item);
       if (!project) continue;
       const job = steps.jobFor?.(item);
       media.push({ path: item.file, name: item.name, source: { project }, ...(job ? { job } : {}) });

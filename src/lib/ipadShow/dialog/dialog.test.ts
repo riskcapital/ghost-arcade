@@ -5,7 +5,8 @@ import { encodePaintPoints } from '../../utils/paintMask';
 import { createPaintMaskCollector, paintMaskAlpha, paintMaskPath } from './paintMask';
 import { estimateExport, formatBytes, formatPrepareTime } from './estimate';
 import { projectFacts } from './facts';
-import { conversionJob, planExport, projectLocation, withoutMissing, type DialogOptions } from './run';
+import { conversionJob, planExport, withoutMissing, type DialogOptions } from './run';
+import { projectLocation } from '../export/packagePlan';
 import type { IpadExportSource } from './inputs';
 
 const exported = fixtureProject() as unknown as ExportedProject;
