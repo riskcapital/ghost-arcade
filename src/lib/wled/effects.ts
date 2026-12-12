@@ -630,13 +630,19 @@ export function effectsTouchOutput(
   // One LED FX plays at a time: the latched one, else auto-play's.
   const latched = latchedEffect(effects);
   const candidates = latched ? [latched] : automation?.playing === true ? effects.filter(effect => effect.enabled) : [];
+  if (agentEffectFor(controller, groups, effects)) return true;
   return candidates.some(effect => targetSpans(controller, effect, groups).length > 0);
 }
 
 /** The latched LED FX. Latching is exclusive (project.updateWLEDEffect);
  *  a project saved with several on plays the first. */
 export function latchedEffect(effects: readonly WLEDEffect[]): WLEDEffect | null {
-  return effects.find(effect => effect.active) ?? null;
+  return effects.find(effect => effect.active && !effect.agent) ?? null;
+}
+
+/** The effect an agent runs on this output, if any (WLEDEffect.agent). */
+function agentEffectFor(controller: LEDEffectOutput, groups: WLEDGroup[], effects: readonly WLEDEffect[]): WLEDEffect | null {
+  return effects.find(effect => effect.active && effect.agent && targetSpans(controller, effect, groups).length > 0) ?? null;
 }
 
 /** The effect's fallback color as RGB, or null when it has none (or is Color, which lights every LED). */
@@ -659,7 +665,11 @@ export function applyWLEDEffects(
   // One at a time, like Screen FX: a latched (or held) effect takes over
   // from auto-play; they never stack.
   const latched = latchedEffect(effects);
-  const playing = latched ?? automationEffect(effects, automation, nowMs, bpm);
+  const operator = latched ?? automationEffect(effects, automation, nowMs, bpm);
+  // An agent's effect plays where the operator's does not reach.
+  const playing = operator && targetSpans(controller, operator, groups).length > 0
+    ? operator
+    : agentEffectFor(controller, groups, effects);
   const active = playing ? [playing] : [];
   if (active.length === 0) return output;
   const palette = extractPalette(source);

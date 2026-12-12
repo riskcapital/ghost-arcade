@@ -79,6 +79,8 @@ describe('MCP handshake', () => {
     const tools = res.json.result.tools;
     expect(tools.map((t: { name: string }) => t.name)).toEqual([
       'get_state', 'list_controls', 'set_control', 'read_control', 'get_output_frame',
+      // Agent tools (src/lib/mcp/agentTools.ts)
+      'list_surfaces', 'list_content', 'set_layer', 'cast_content', 'set_led', 'get_signals', 'ensure_feed',
       // Stage Presenter (src/lib/presenter/deckMcp.ts)
       'get_deck_format', 'list_decks', 'get_deck', 'create_deck', 'write_deck', 'update_deck_element', 'show_deck_slide',
       'list_deck_templates', 'get_background_shader_rules', 'check_background_shader', 'set_deck_background', 'add_deck_chart',

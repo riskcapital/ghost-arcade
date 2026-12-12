@@ -58,6 +58,7 @@ const TOOLS = [
       properties: {
         path: { type: 'string', description: 'e.g. vj:0:opacity, vj:column:2, vj:crossfader:value' },
         value: { type: 'number', description: 'Usually 0..1. Triggers fire on any value above 0.' },
+        layerId: { type: 'string', description: 'Optional: aim a map:… path at this mapping layer (from list_surfaces) instead of the selected one.' },
       },
       required: ['path', 'value'],
     },
@@ -80,6 +81,109 @@ const TOOLS = [
       + 'a change: layer values alone do not tell you whether a composition '
       + 'reads, and this is the only way to actually see the work.',
     inputSchema: { type: 'object', properties: {} },
+  },
+  // Agent tools (src/lib/mcp/agentTools.ts): address a surface by id, see
+  // its inputs, put content on it, run an LED strip, read the sensors.
+  {
+    name: 'list_surfaces',
+    description:
+      'Every mapping layer (id, name, opacity, what it plays and, for a shader, each input with its '
+      + 'range and current value), every LED controller and the LED effects. Start here.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'list_content',
+    description:
+      'What can be cast onto a layer: the curated catalog (tagged by energy tier, mood, texture and '
+      + 'render cost) and the LED patterns agents may use. all=true adds the whole ISF library.',
+    inputSchema: { type: 'object', properties: { all: { type: 'boolean' } } },
+  },
+  {
+    name: 'set_layer',
+    description:
+      'Change one mapping layer by id: opacity 0..1, visible, and shader input values '
+      + '{ name: number | boolean | [r,g,b(,a)] | "#rrggbb" | [x,y] }. Values are clamped to each '
+      + 'input\'s range; unknown inputs are reported back, not applied.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        layerId: { type: 'string' },
+        opacity: { type: 'number' },
+        visible: { type: 'boolean' },
+        values: { type: 'object' },
+        glideSeconds: { type: 'number', description: 'Move opacity and values there over this many seconds (0..120) instead of jumping.' },
+      },
+      required: ['layerId'],
+    },
+  },
+  {
+    name: 'cast_content',
+    description:
+      'Put a shader on a mapping layer: a catalog id (with an optional mood: dark, warm, cool, acid, '
+      + 'mono) or an ISF file name from list_content, with optional starting values and opacity. '
+      + 'Returns the new inputs and their ranges.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        layerId: { type: 'string' },
+        catalogId: { type: 'string' },
+        mood: { type: 'string', enum: ['dark', 'warm', 'cool', 'acid', 'mono'] },
+        ref: { type: 'string' },
+        values: { type: 'object' },
+        opacity: { type: 'number' },
+      },
+      required: ['layerId'],
+    },
+  },
+  {
+    name: 'set_led',
+    description:
+      'Run one LED controller: brightness (capped at 0.85), source (picture, fx or auto), and the '
+      + 'agent effect on it: pattern (from list_content; strobing patterns are refused), color, '
+      + 'secondaryColor, fallbackColor ("#rrggbb"), speed and amount 0..1, active.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        controllerId: { type: 'string' },
+        brightness: { type: 'number' },
+        source: { type: 'string', enum: ['picture', 'fx', 'auto'] },
+        pattern: { type: 'string' },
+        color: { type: 'string' },
+        secondaryColor: { type: 'string' },
+        fallbackColor: { type: ['string', 'null'] },
+        speed: { type: 'number' },
+        amount: { type: 'number' },
+        active: { type: 'boolean' },
+      },
+      required: ['controllerId'],
+    },
+  },
+  {
+    name: 'get_signals',
+    description:
+      'Read live signals 0..1: audio (audio:level, audio:bass, audio:beat…), sensors (sensor:kinect.body.present, '
+      + 'sensor:cam.face.smile…) and data feeds (data:<feed>.<field>). Without names, lists what is available.',
+    inputSchema: {
+      type: 'object',
+      properties: { names: { type: 'array', items: { type: 'string' } } },
+    },
+  },
+  {
+    name: 'ensure_feed',
+    description:
+      'Register (or update) a DataHub WebSocket feed from a program on this machine, so its 0..1 values '
+      + 'arrive as data:<id>.<field> signals that signal-bus routes can follow with smoothing. Loopback URLs only.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: '2-16 lowercase letters/digits, e.g. "agents".' },
+        url: { type: 'string', description: 'ws://127.0.0.1:<port>/<path>' },
+        fields: { type: 'array', items: { type: 'string' }, description: 'Top-level keys of each JSON message, each a 0..1 number.' },
+        smoothingMs: { type: 'number', description: 'Slew time constant (default 800).' },
+        label: { type: 'string' },
+      },
+      required: ['id', 'url', 'fields'],
+    },
   },
   // Stage Presenter: decks are slides that play on a layer. These design and
   // build decks; moving through a deck in front of an audience stays with the

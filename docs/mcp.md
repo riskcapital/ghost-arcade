@@ -71,3 +71,9 @@ Worth being clear about what this grants: a client that can reach the server can
 black out your output, stop every clip, and change anything mid-show. Turn it
 off when you are not using it, and do not paste the token anywhere you would not
 paste a password.
+
+## Autonomous agents
+
+For programs that run the app unattended (addressing layers by id, casting
+content, LED control, sensors, and the `mcp-endpoint.json` file), see
+[agents.md](agents.md).

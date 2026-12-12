@@ -4529,16 +4529,20 @@ void main() {
     },
     updateWLEDEffect(effectId: string, fields: Partial<WLEDEffect>) {
       // LED FX play one at a time, like Screen FX: latching one lets go of
-      // whichever was latched.
-      const exclusive = fields.active === true;
-      update((project) => ({
-        ...project,
-        wledEffects: (project.wledEffects || []).map(effect =>
-          effect.id === effectId
-            ? { ...effect, ...fields, id: effectId }
-            : exclusive && effect.active ? { ...effect, active: false } : effect
-        ),
-      }));
+      // whichever was latched. Agents' effects stay out of that: each plays
+      // on its own strip, next to the others.
+      update((project) => {
+        const effects = project.wledEffects || [];
+        const exclusive = fields.active === true && !effects.some(effect => effect.id === effectId && effect.agent);
+        return {
+          ...project,
+          wledEffects: effects.map(effect =>
+            effect.id === effectId
+              ? { ...effect, ...fields, id: effectId }
+              : exclusive && effect.active && !effect.agent ? { ...effect, active: false } : effect
+          ),
+        };
+      });
       scheduleHistorySnapshot(editKey('wled-effect', effectId, fields));
     },
     removeWLEDEffect(effectId: string) {

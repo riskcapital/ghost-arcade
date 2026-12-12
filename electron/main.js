@@ -7465,6 +7465,7 @@ function listSpoutSenders() {
 // the bridge to the renderer: tools run there, because that is where the
 // stores are, so each call crosses IPC and waits for a reply.
 const { createMcpHttpServer, toolsFor: mcpToolsFor } = require('./mcp-server.cjs');
+const { writeEndpointFile: writeMcpEndpointFile, removeEndpointFile: removeMcpEndpointFile } = require('./mcp-endpoint-file.cjs');
 
 let mcpServer = null;
 let mcpToken = null;
@@ -7504,6 +7505,7 @@ async function startMcpServer(win, port, presenter = false) {
       tools: mcpToolsFor({ presenter: presenter === true }),
       onLog: (msg) => console.log('[MCP]', msg),
     });
+    writeMcpEndpointFile(app.getPath('userData'), { port: mcpPort, token: mcpToken });
     return { ok: true, port: mcpPort, token: mcpToken };
   } catch (err) {
     mcpServer = null;
@@ -7517,6 +7519,7 @@ async function startMcpServer(win, port, presenter = false) {
 }
 
 function stopMcpServer() {
+  removeMcpEndpointFile(app.getPath('userData'));
   if (mcpServer) {
     try { mcpServer.close(); } catch {}
     mcpServer = null;
@@ -9392,6 +9395,7 @@ function cleanupAndQuit() {
   runCleanupStep('destroyNdiSenders', destroyNdiSenders);
   runCleanupStep('destroyNdiReceivers', destroyNdiReceivers);
   runCleanupStep('stopNativeRenderer', () => nativeRendererBroker.shutdownSync());
+  runCleanupStep('stopMcpServer', stopMcpServer);
   runCleanupStep('shutdownLink', shutdownLink);
   runCleanupStep('stopNativeMidi', () => nativeMidiHost.stop());
   runCleanupStep('stopOSC', stopOSC);

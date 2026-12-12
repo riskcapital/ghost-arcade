@@ -24,7 +24,8 @@ describe('Stage Presenter gate for AI clients', () => {
     const names = (list: { name: string }[]) => list.map((t) => t.name);
     expect(names(toolsFor({ presenter: true }))).toEqual(names(TOOLS));
     const off = names(toolsFor({ presenter: false }));
-    expect(off).toEqual(['get_state', 'list_controls', 'set_control', 'read_control', 'get_output_frame']);
+    expect(off).toEqual(['get_state', 'list_controls', 'set_control', 'read_control', 'get_output_frame',
+      'list_surfaces', 'list_content', 'set_layer', 'cast_content', 'set_led', 'get_signals', 'ensure_feed']);
     for (const name of appDeckToolNames()) expect(off).not.toContain(name);
   });
 });

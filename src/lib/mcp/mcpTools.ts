@@ -7,6 +7,7 @@ import { project } from '../stores/layers';
 import { getNativeRendererOutputSharedTextureSnapshot } from '../api/native-renderer';
 import { DECK_MCP_TOOL_NAMES, executeDeckMcpTool, isDeckMcpTool } from '../presenter/deckMcp';
 import { presenterFeatureEnabled } from '../features';
+import { AGENT_TOOL_NAMES, executeAgentTool, isAgentTool } from './agentTools';
 
 /**
  * The tool surface an external AI client drives Ghost Arcade through.
@@ -188,6 +189,7 @@ export const MCP_TOOL_NAMES = [
   'set_control',
   'read_control',
   'get_output_frame',
+  ...AGENT_TOOL_NAMES,
   ...DECK_MCP_TOOL_NAMES,
 ] as const;
 
@@ -221,14 +223,19 @@ export async function executeMcpTool(
       const value = Number(input.value);
       if (!Number.isFinite(value)) return { text: 'value must be a number.', isError: true };
 
-      midiRouter.dispatchPath(validation.normalized, value);
-      return { text: `Set ${validation.normalized} to ${value}.` };
+      // A mapping path (map:…) can be aimed at one layer by id instead of the
+      // selected one, which is what an agent that owns a surface needs.
+      const layerId = typeof input.layerId === 'string' && input.layerId ? input.layerId : undefined;
+      midiRouter.dispatchPath(validation.normalized, value, layerId ? { layerId } : {});
+      const target = layerId ? validation.normalized + ' on ' + layerId : validation.normalized;
+      return { text: `Set ${target} to ${value}.` };
     }
 
     case 'get_output_frame':
       return outputFrame();
 
     default:
+      if (isAgentTool(name)) return executeAgentTool(name, input);
       if (isDeckMcpTool(name) && presenterFeatureEnabled()) return executeDeckMcpTool(name, input);
       return { text: `Unknown tool: ${name}`, isError: true };
   }
