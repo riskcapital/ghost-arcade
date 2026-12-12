@@ -79,6 +79,7 @@
   import VideoConverterModal from './lib/components/VideoConverterModal.svelte';
   import ProjectMediaModal from './lib/components/ProjectMediaModal.svelte';
   import ProjectPackageModal from './lib/components/ProjectPackageModal.svelte';
+  import IpadExportModal from './lib/components/IpadExportModal.svelte';
   import { workspace } from './lib/stores/workspace';
   import PresetTray from './lib/components/PresetTray.svelte';
   import { trayShortcut } from './lib/workspaces/trayShortcuts';
@@ -1471,6 +1472,8 @@
   let showProjectMedia = false;
   // File → Export Package…: the show and its media in one .zip.
   let showProjectPackage = false;
+  // File → Export for iPad…: the show as one .ghostshow for the iPad app.
+  let showIpadExport = false;
 
   /** File → Open Package…: unpack a package and open the project in it.
    *  `zipPath` is a package already picked (File → Open on a .zip). */
@@ -8143,6 +8146,9 @@
                 <button class="menu-item" onclick={() => { fileMenuOpen = false; showProjectPackage = true; }}>
                   <span class="menu-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M12 17v-6M9 14l3-3 3 3"/></svg></span><span class="menu-label">Export package...</span>
                 </button>
+                <button class="menu-item" onclick={() => { fileMenuOpen = false; showIpadExport = true; }}>
+                  <span class="menu-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M11 18h2"/></svg></span><span class="menu-label">Export for iPad...</span>
+                </button>
                 <button class="menu-item" onclick={async () => { if (await confirmLeaveProject()) void openProjectPackage(); }}>
                   <span class="menu-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M12 11v6M9 14l3 3 3-3"/></svg></span><span class="menu-label">Open package...</span>
                 </button>
@@ -9597,6 +9603,9 @@
     {#if showProjectPackage && isDesktopApp}
       <ProjectPackageModal projectPath={currentProjectPath} projectName={$project.name}
         exportProject={() => project.exportProjectJSONForSave()} onClose={() => showProjectPackage = false} />
+    {/if}
+    {#if showIpadExport && isDesktopApp}
+      <IpadExportModal projectPath={currentProjectPath} onClose={() => showIpadExport = false} />
     {/if}
 
     {#if layersHereMenu}
