@@ -181,6 +181,58 @@ float blockHit(vec3 o,vec3 inv,vec3 size){
     float t=max(lo.x,max(lo.y,lo.z));
     return t>0.0 && t<min(hi.x,min(hi.y,hi.z))?t:500.0;
 }
+// Street silhouettes face approaching traffic at each block.
+float limb(vec2 p,vec2 a,vec2 b){
+    vec2 v=b-a;
+    return length(p-a-v*clamp(dot(p-a,v)/dot(v,v),0.0,1.0));
+}
+vec3 streetLife(vec2 q,float t,float seed,vec3 light){
+    float x=abs(q.x);
+    vec3 ink=vec3(-1.0);
+    if(x<1.05 || q.y>2.35)return ink;
+    float phase=t*4.4+seed*22.0+sign(q.x);
+    bool bot=seed+0.3*sign(q.x)>0.48;
+    vec2 p=vec2(x-1.46-0.09*sin(phase*0.24),q.y)/(bot?1.12:0.89);
+    p.y-=0.018*abs(sin(phase));
+    if(abs(p.x)<0.34 && p.y<1.02){
+        float gait=sin(phase)*0.12;
+        float head=bot?max(abs(p.x)-0.114,abs(p.y-0.84)-0.083):length(p-vec2(0,0.84))-0.084;
+        float body=max(abs(p.y-0.564)-0.164,abs(p.x)-(bot?0.165:0.097+0.09*abs(p.y-0.48)));
+        float d=min(head,body);
+        for(int k=0;k<2;k++){
+            float s=float(k)*2.0-1.0;
+            vec2 knee=vec2(s*0.074+gait*0.55,0.245);
+            vec2 hip=vec2(s*0.056,0.43);
+            float leg=min(limb(p,hip,knee),limb(p,knee,vec2(s*0.104+gait,0.037)));
+            float arm=limb(p,vec2(s*0.13,0.675),vec2(s*0.19-gait*0.51,0.34));
+            d=min(d,min(leg,arm)-(bot?0.052:0.033));
+            if(bot)d=min(d,length(p-knee)-0.067);
+        }
+        if(d<0.0){
+            ink=(bot?vec3(0.28,0.33,0.34):vec3(0.044,0.033,0.069))*(0.45+2.0*exp(d*62.0));
+            if(bot && abs(p.x)<0.088)ink+=light*2.2*exp(-abs(p.y-0.848)*85.0);
+            if(!bot)ink+=light*exp(-abs(p.y-0.68)*47.0);
+        }
+    }
+    vec2 leaf=vec2(x-1.83,q.y-1.36-0.42*seed);
+    if(abs(leaf.x)<0.034 && leaf.y<0.0)ink=vec3(0.13,0.089,0.046);
+    if(abs(leaf.y)<0.74){
+        for(int k=0;k<7;k++){
+            float f=float(k);
+            float a=-1.28+f*0.43+0.09*sin(t+f+seed);
+            vec2 dir=vec2(sin(a),cos(a));
+            float u=dot(leaf,dir)/(0.52+0.13*cos(f*3.0));
+            float v=dot(leaf,vec2(dir.y,-dir.x))+0.15*u*u*sin(a);
+            if(u>0.0 && u<1.0 && abs(v)<0.094*sin(u*3.14159)){
+                ink=mix(vec3(0.025,0.21,0.13),vec3(0.55,0.89,0.19),u*u);
+                ink*=0.58+0.42*step(0.18,fract(u*12.0-abs(v)*18.0));
+                ink+=vec3(0.21,0.34,0.08)*exp(-abs(v)*120.0);
+            }
+        }
+    }
+    return ink;
+}
+
 // Shared motion pass. Left pixel holds body, highlights, long envelope and
 // bloom. Right pixel integrates elapsed motion in half-float parts.
 float wander(float x, float seed){
@@ -248,9 +300,9 @@ void main(){
     vec2 screen=(2.0*gl_FragCoord.xy-RENDERSIZE)/RENDERSIZE.y;
     float roll=banking*(0.19*sin(t*0.47)+0.09*sin(t*0.89));
     vec2 lens=mat2(cos(roll),sin(roll),-sin(roll),cos(roll))*screen;
-    float altitude=3.6+3.0*shape+1.45*sin(t*0.41)+response*bodyMotion*0.76;
-    vec3 eye=vec3(0.98*sin(t*0.65)+0.37*sin(t*1.2),altitude,t*5.4);
-    float pitch=0.19*cos(t*0.41)-0.095;
+    float altitude=2.48+2.28*shape+1.06*sin(t*0.41)+response*bodyMotion*0.76;
+    vec3 eye=vec3(0.23*sin(t*0.65)+0.085*sin(t*1.2),altitude,t*5.4);
+    float pitch=0.15*cos(t*0.41)-0.14;
     float yaw=0.19*cos(t*0.65)+0.09*sin(t*0.92);
     vec3 fwd=normalize(vec3(yaw,pitch,1.0));
     vec3 side=normalize(vec3(1.0,0.0,-yaw));
@@ -268,6 +320,7 @@ void main(){
     vec3 normal=vec3(0,1,0);
     vec2 uv=(eye+rd*nearest).xz;
     float kind=0.0,id=0.0;
+    vec3 detail=vec3(0.0);
     float smoke=0.0;
     // Traverse only the lots crossed by this ray. Column zero is the flight lane.
     vec2 cell=floor((eye.xz+2.0)/4.0);
@@ -337,13 +390,33 @@ void main(){
             float z=-o.z*inv.z;
             if(z>entry && z<min(nearest,min(edge.x,edge.y))){
                 vec2 q=o.xy+z*rd.xy;
+                if(z<36.0){
+                    vec3 life=streetLife(q,t,seed,vec3(0.25,0.96,1.0));
+                    if(life.r>=0.0){detail=life;nearest=z;kind=5.0;}
+                    // Projecting enamel sign with staggered LED ignition.
+                    float signSide=s>0.5?1.0:-1.0;
+                    vec2 board=vec2(q.x*signSide-1.62,q.y-3.34-2.1*seed);
+                    if(abs(board.x)<0.38 && abs(board.y)<1.18 && seed>0.23){
+                        float flash=0.64+0.36*smoothstep(0.2,0.32,fract(t*0.57+seed*7.0));
+                        vec3 dye=seed>0.66?vec3(0.23,0.98,1.0):vec3(1.0,0.14,0.052);
+                        float rim=min(0.38-abs(board.x),1.18-abs(board.y));
+                        vec2 glyph=vec2(board.x,mod(board.y+0.33,0.66)-0.33);
+                        float mark=min(abs(abs(glyph.x)+abs(glyph.y)-0.22),abs(glyph.y+glyph.x*0.4));
+                        if(seed>0.72)mark=min(abs(length(glyph)-0.19),abs(glyph.x+0.55*glyph.y));
+                        else if(seed<0.43)mark=min(abs(abs(glyph.x)-0.14),abs(abs(glyph.y)-0.14+0.4*glyph.x));
+                        float scan=0.73+0.27*sin(board.y*165.0-t*4.0);
+                        float logo=step(abs(board.y),0.98)*step(abs(board.x),0.255)*exp(-mark*31.0);
+                        detail=vec3(0.026,0.032,0.047)+dye*flash*scan*(0.08+4.2*logo+2.4*exp(-abs(rim-0.052)*60.0));
+                        nearest=z;kind=5.0;
+                    }
+                }
                 // Ceramic insulators carry bundled, sagging transmission lines.
                 float cable=q.y-9.35-0.23*q.x*q.x-0.87*seed;
                 bool hanger=abs(q.x)>1.88 && q.y>0.0 && cable<0.52;
                 if(seed>0.41 && (hanger || (abs(cable)<0.37 && abs(fract(cable*4.0+0.5)-0.5)<0.047+0.002*z))){
                     nearest=z;uv=vec2(q.x,cable+0.82);kind=3.0;normal=vec3(0,0,-1);
                 }
-                float rail=suspended?10.2:1.1;
+                float rail=suspended?10.2:7.4;
                 float y=q.y-rail;
                 float brace=abs(abs(fract(q.x*0.76)-0.5)-0.4*(y+0.5));
                 if(mod(cell.y,3.0)<0.5 && (abs(y)<0.21 || (abs(y)<0.6 && (abs(y)>0.54 || brace<0.045)))){
@@ -363,6 +436,48 @@ void main(){
         if(edge.x<edge.y){cell.x+=stepDir.x;edge.x+=4.0*abs(inv.x);}
         else{cell.y+=stepDir.y;edge.y+=4.0*abs(inv.z);}
     }
+    // Intersect the nearby vehicles in each stream before compositing fog.
+    for(int lane=0;lane<2;lane++){
+        float s=lane==0?-1.0:1.0;
+        float pitchZ=lane==0?7.7:6.8;
+        float shift=t*(lane==0?-2.45:3.18)+s*2.4;
+        float first=floor((eye.z-shift+0.82)/pitchZ);
+        for(int j=0;j<5;j++){
+            float index=first+float(j);
+            float z=index*pitchZ+shift;
+            if(z>eye.z+nearest+1.0)break;
+            float seed=foundryHash(vec2(mod(index,511.0),s+district));
+            float ht=mix(1.39,4.85,step(0.53,seed))+0.23*sin(t*1.5+seed*33.0);
+            vec3 o=eye-vec3(s*0.84,ht,z);
+            float hit=blockHit(o,inv,vec3(0.37,0.093,0.72));
+            float glass=blockHit(o-vec3(0.0,0.157,-s*0.06),inv,vec3(0.281,0.092,0.42));
+            hit=min(hit,glass);
+            vec3 pod=vec3(0.36*s,0.0,0.0);
+            hit=min(hit,min(blockHit(o-pod,inv,vec3(0.066,0.125,0.54)),blockHit(o+pod,inv,vec3(0.066,0.125,0.54))));
+            if(hit<nearest){
+                vec3 local=o+rd*hit;
+                float x=abs(local.x);
+                vec3 beam=lane==0?vec3(0.54,0.87,1.0):vec3(1.0,0.025,0.005);
+                vec3 paint=mix(vec3(0.044,0.082,0.105),vec3(0.57,0.29,0.075),seed);
+                detail=paint*(0.56+0.48*sin(local.z*15.0));
+                if(hit==glass)detail=sky*(0.12+0.58*step(0.246,local.y))+0.15*exp(-abs(x-0.25)*95.0);
+                else{
+                    float led=length(vec2(max(0.0,abs(x-0.252)-0.068),local.y-0.027));
+                    float grille=step(0.44,fract(x*39.0));
+                    if(local.z< -0.71)detail+=beam*(0.019/(0.005+led)*exp(-led*13.0))*(0.32+grille);
+                    detail+=beam*exp(-abs(local.y+0.048)*130.0)*1.28;
+                    if(local.z< -0.71 && x<0.134){
+                        detail=vec3(0.014+0.068*grille);
+                        detail+=beam*exp(-abs(local.y+0.018)*180.0)*0.54;
+                    }
+                    float thruster=abs(length(vec2(x-0.36,local.y))-0.052);
+                    if(x>0.292 && abs(local.z)>0.53)detail+=vec3(0.23,0.84,1.0)*exp(-thruster*96.0)*2.7;
+                    if(x>0.42)detail+=hot*step(0.76,fract(local.z*8.0))*0.84;
+                }
+                nearest=hit;kind=5.0;
+            }
+        }
+    }
     vec3 c=air+hot*2.2*(1.0-smoothstep(0.121,0.125,sun));
     if(nearest<100.0){
         vec3 pos=eye+nearest*rd;
@@ -380,10 +495,17 @@ void main(){
         c*=0.42+0.58*smoothstep(0.025,0.07,band);
         c+=steel*0.63*exp(-abs(band-0.065)*110.0);
         if(kind==0.0){
-            float track=abs(abs(uv.x)-0.92);
-            c=steel*(0.15+0.44*fract(uv.y*2.0));
-            c+=hot*(0.016/(0.011+track)+0.43*exp(-abs(uv.x)*2.0));
-            c*=0.5+0.5*step(0.12,fract(uv.y*1.2));
+            float x=abs(uv.x);
+            float crossing=mod(uv.y+2.0,16.0);
+            float zebra=step(0.5,fract(x*4.5))*step(crossing,1.12);
+            float stripe=step(x,0.029)*step(0.39,fract(uv.y*0.47));
+            float shoulder=abs(x-1.21);
+            float wet=vapour(uv*vec2(16.0,1.4));
+            c=vec3(0.085,0.095,0.115)*(0.64+wet);
+            c+=vec3(0.71,0.68,0.52)*max(stripe,zebra);
+            c+=hot*(0.035+wet*0.13)/(0.36+abs(x-0.88));
+            if(x>1.24)c=vec3(0.21,0.22,0.21)*(0.62+0.31*step(0.07,fract(uv.y*2.5)));
+            c+=hot*0.018/(0.009+shoulder);
         }else if(kind<3.0 && abs(normal.y)<0.5){
             vec2 tile=uv*vec2(3.6,1.88);
             float power=foundryHash(floor(tile)+id*44.0);
@@ -397,6 +519,8 @@ void main(){
                 float spine=abs(uv.x-0.82);
                 c+=vec3(0.21,0.96,1.0)*0.054/(0.022+spine)*step(0.14,fract(uv.y*2.1));
             }
+        }else if(kind==5.0){
+            c=detail;
         }else if(kind>=3.0){
             c+=hot*0.028/(0.014+abs(uv.y-(kind==3.0?0.16:1.72)));
         }
