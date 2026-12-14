@@ -180,7 +180,9 @@
     // With auto-mix on, a visual sitting out shows a dark light: the mix the
     // renderer worked out last (voices and clips take turns together), or,
     // before it has drawn this instance, the voices' turns on their own.
-    const rendered = lastStudioMix();
+    const hostId = target?.kind === 'layer' ? target.layerId
+      : target?.playing ? `vj-layer-${target.layer}${$vjClipLauncher.crossfaderEnabled ? `-${target.deck}` : ''}` : null;
+    const rendered = lastStudioMix(hostId);
     const clock = driven[0];
     const gains = rendered.voices.length === voices.length
       ? rendered.voices
