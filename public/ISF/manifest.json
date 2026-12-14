@@ -5179,6 +5179,38 @@
       "featured": false,
       "defaultLoad": false,
       "enabled": true
+    },
+    {
+      "file": "RX01-RiotGarden.fs",
+      "tier": "demo",
+      "category": "Audio Reactive",
+      "tags": [
+        "riot garden",
+        "chrome",
+        "punk",
+        "water",
+        "emergence"
+      ],
+      "defaults": {},
+      "featured": false,
+      "defaultLoad": false,
+      "enabled": true
+    },
+    {
+      "file": "RX02-Blackout.fs",
+      "tier": "demo",
+      "category": "Audio Reactive",
+      "tags": [
+        "riot garden",
+        "chrome",
+        "punk",
+        "water",
+        "emergence"
+      ],
+      "defaults": {},
+      "featured": false,
+      "defaultLoad": false,
+      "enabled": true
     }
   ]
 }
