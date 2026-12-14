@@ -5124,6 +5124,45 @@
       "featured": false,
       "defaultLoad": false,
       "enabled": true
+    },
+    {
+      "file": "AB01-Ecdysis.fs",
+      "tier": "demo",
+      "category": "Audio Reactive",
+      "tags": [
+        "abyss",
+        "Ecdysis"
+      ],
+      "defaults": {},
+      "featured": false,
+      "defaultLoad": false,
+      "enabled": true
+    },
+    {
+      "file": "AB02-RedShift.fs",
+      "tier": "demo",
+      "category": "Audio Reactive",
+      "tags": [
+        "abyss",
+        "RedShift"
+      ],
+      "defaults": {},
+      "featured": false,
+      "defaultLoad": false,
+      "enabled": true
+    },
+    {
+      "file": "AB03-Lacuna.fs",
+      "tier": "demo",
+      "category": "Audio Reactive",
+      "tags": [
+        "abyss",
+        "Lacuna"
+      ],
+      "defaults": {},
+      "featured": false,
+      "defaultLoad": false,
+      "enabled": true
     }
   ]
 }
