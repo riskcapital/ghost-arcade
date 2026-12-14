@@ -5163,6 +5163,22 @@
       "featured": false,
       "defaultLoad": false,
       "enabled": true
+    },
+    {
+      "file": "VE01-Vesper.fs",
+      "tier": "demo",
+      "category": "Audio Reactive",
+      "tags": [
+        "vesper",
+        "eclipse",
+        "architecture",
+        "water",
+        "orrery"
+      ],
+      "defaults": {},
+      "featured": false,
+      "defaultLoad": false,
+      "enabled": true
     }
   ]
 }
