@@ -5211,6 +5211,38 @@
       "featured": false,
       "defaultLoad": false,
       "enabled": true
+    },
+    {
+      "file": "CT01-Cinderline.fs",
+      "tier": "demo",
+      "category": "Audio Reactive",
+      "tags": [
+        "city",
+        "flythrough",
+        "steampunk",
+        "procedural",
+        "Cinderline"
+      ],
+      "defaults": {},
+      "featured": false,
+      "defaultLoad": false,
+      "enabled": true
+    },
+    {
+      "file": "CT02-Overhang.fs",
+      "tier": "demo",
+      "category": "Audio Reactive",
+      "tags": [
+        "city",
+        "flythrough",
+        "steampunk",
+        "procedural",
+        "Overhang"
+      ],
+      "defaults": {},
+      "featured": false,
+      "defaultLoad": false,
+      "enabled": true
     }
   ]
 }
