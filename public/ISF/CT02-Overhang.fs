@@ -130,6 +130,22 @@
       "MIN": 0,
       "MAX": 1000,
       "DEFAULT": 0
+    },
+    {
+      "NAME": "lasers",
+      "LABEL": "Laser intensity",
+      "TYPE": "float",
+      "MIN": 0,
+      "MAX": 1,
+      "DEFAULT": 0.87
+    },
+    {
+      "NAME": "hazeDepth",
+      "LABEL": "Night fog",
+      "TYPE": "float",
+      "MIN": 0,
+      "MAX": 1,
+      "DEFAULT": 0.86
     }
   ],
   "PASSES": [
@@ -193,11 +209,48 @@ vec3 streetLife(vec2 q,float t,float seed,vec3 light){
     float phase=t*4.4+seed*22.0+sign(q.x);
     bool bot=seed+0.3*sign(q.x)>0.48;
     vec2 p=vec2(x-1.46-0.09*sin(phase*0.24),q.y)/(bot?1.12:0.89);
+    if(bot){
+        float model=floor(fract(seed*13.7+sign(q.x)*0.27)*3.0);
+        vec2 a=p-vec2(0.0,0.47);
+        vec3 enamel=mix(vec3(0.25,0.31,0.34),vec3(0.92,0.56,0.16),seed);
+        float shell=1.0;
+        float optic=1.0;
+        if(model<0.5){
+            // Gyroscopic courier with a floating sensor cap.
+            shell=length(a+vec2(0,0.225))-0.217;
+            a.x+=0.047*sin(phase);
+            float dome=length(a-vec2(0,0.044));
+            if(a.y>0.012)shell=min(shell,dome-0.151);
+            optic=length(a-vec2(0.028,0.102));
+            enamel*=0.36+0.64*step(0.23,fract(4.0*length(a+vec2(0,0.225))+phase*0.13));
+        }else if(model<1.5){
+            // Long-legged optical surveyor.
+            a.y-=0.15+0.025*sin(phase);
+            shell=length(a*vec2(0.72,1.0))-0.14;
+            optic=length(a);
+            for(int i=0;i<2;i++){
+                float k=float(i)*2.0-1.0;
+                vec2 joint=vec2(k*0.24,-0.28);
+                shell=min(shell,limb(a,vec2(k*0.12,0),joint)-0.027);
+                shell=min(shell,limb(a,joint,vec2(k*0.16+0.045*sin(phase),-0.62))-0.018);
+                shell=min(shell,length(a-joint)-0.056);
+            }
+        }else{
+            // Hovering ring with hanging fibre whiskers.
+            a.y-=0.39+0.13*sin(phase);
+            shell=min(abs(length(a)-0.212)-0.028,length(a)-0.092);
+            optic=length(a);
+            if(a.y<0.0 && a.y> -0.57)shell=min(shell,abs(abs(a.x+0.045*sin(phase+a.y*9.0))-0.054)-0.012);
+        }
+        if(shell<0.0)ink=enamel*(0.32+0.68*exp(shell*29.0)+0.29*cos(22.0*a.x));
+        if(optic<0.068)ink=light*3.0*exp(-optic*19.0);
+        return ink;
+    }
     p.y-=0.018*abs(sin(phase));
     if(abs(p.x)<0.34 && p.y<1.02){
         float gait=sin(phase)*0.12;
-        float head=bot?max(abs(p.x)-0.114,abs(p.y-0.84)-0.083):length(p-vec2(0,0.84))-0.084;
-        float body=max(abs(p.y-0.564)-0.164,abs(p.x)-(bot?0.165:0.097+0.09*abs(p.y-0.48)));
+        float head=length(p-vec2(0,0.84))-0.084;
+        float body=max(abs(p.y-0.564)-0.164,abs(p.x)-(0.097+0.09*abs(p.y-0.48)));
         float d=min(head,body);
         for(int k=0;k<2;k++){
             float s=float(k)*2.0-1.0;
@@ -205,29 +258,11 @@ vec3 streetLife(vec2 q,float t,float seed,vec3 light){
             vec2 hip=vec2(s*0.056,0.43);
             float leg=min(limb(p,hip,knee),limb(p,knee,vec2(s*0.104+gait,0.037)));
             float arm=limb(p,vec2(s*0.13,0.675),vec2(s*0.19-gait*0.51,0.34));
-            d=min(d,min(leg,arm)-(bot?0.052:0.033));
-            if(bot)d=min(d,length(p-knee)-0.067);
+            d=min(d,min(leg,arm)-0.033);
         }
         if(d<0.0){
-            ink=(bot?vec3(0.28,0.33,0.34):vec3(0.044,0.033,0.069))*(0.45+2.0*exp(d*62.0));
-            if(bot && abs(p.x)<0.088)ink+=light*2.2*exp(-abs(p.y-0.848)*85.0);
-            if(!bot)ink+=light*exp(-abs(p.y-0.68)*47.0);
-        }
-    }
-    vec2 leaf=vec2(x-1.83,q.y-1.36-0.42*seed);
-    if(abs(leaf.x)<0.034 && leaf.y<0.0)ink=vec3(0.13,0.089,0.046);
-    if(abs(leaf.y)<0.74){
-        for(int k=0;k<7;k++){
-            float f=float(k);
-            float a=-1.28+f*0.43+0.09*sin(t+f+seed);
-            vec2 dir=vec2(sin(a),cos(a));
-            float u=dot(leaf,dir)/(0.52+0.13*cos(f*3.0));
-            float v=dot(leaf,vec2(dir.y,-dir.x))+0.15*u*u*sin(a);
-            if(u>0.0 && u<1.0 && abs(v)<0.094*sin(u*3.14159)){
-                ink=mix(vec3(0.025,0.21,0.13),vec3(0.55,0.89,0.19),u*u);
-                ink*=0.58+0.42*step(0.18,fract(u*12.0-abs(v)*18.0));
-                ink+=vec3(0.21,0.34,0.08)*exp(-abs(v)*120.0);
-            }
+            ink=vec3(0.044,0.033,0.069)*(0.45+2.0*exp(d*62.0));
+            ink+=light*exp(-abs(p.y-0.68)*47.0);
         }
     }
     return ink;
@@ -314,7 +349,7 @@ void main(){
     float sun=length(rd-sunDir);
     float grain=foundryHash(floor(gl_FragCoord.xy));
     float haze=vapour(rd.xy*5.0+vec2(0.0,t*0.026));
-    vec3 air=sky*(0.32+0.82*exp(-abs(rd.y)*3.1)+0.21*haze);
+    vec3 air=sky*(0.11+0.62*exp(-abs(rd.y)*3.1)+0.21*haze);
     air+=hot*(0.028/(0.038+sun*sun));
     float nearest=rd.y<0.0?min(120.0,-eye.y*inv.y):120.0;
     vec3 normal=vec3(0,1,0);
@@ -436,6 +471,50 @@ void main(){
         if(edge.x<edge.y){cell.x+=stepDir.x;edge.x+=4.0*abs(inv.x);}
         else{cell.y+=stepDir.y;edge.y+=4.0*abs(inv.z);}
     }
+    // Continuous shopfronts with inset doors, illuminated thresholds and awnings.
+    float curb=(2.04*sign(rd.x)-eye.x)*inv.x;
+    if(curb>0.0 && curb<nearest){
+        vec3 front=eye+rd*curb;
+        float u=mod(front.z+2.0,4.0)-2.0;
+        float y=front.y;
+        vec3 tube=mix(hot,vec3(0.09,0.83,1.0),step(0.5,foundryHash(floor(front.xz/4.0))));
+        if(y<2.44){
+            float jamb=max(abs(u)-0.58,y-1.64);
+            float pane=max(abs(abs(u)-1.22)-0.47,abs(y-1.0)-0.53);
+            detail=vec3(0.12,0.14,0.18)*(0.42+0.58*fract(u*13.0));
+            if(jamb<0.0){
+                detail=sky*0.16+tube*0.31*step(0.34,y)*step(abs(u),0.49);
+                detail*=smoothstep(0.015,0.032,abs(u));
+                detail+=vec3(0.82)*step(abs(abs(u)-0.078),0.015)*step(abs(y-0.78),0.18);
+            }
+            if(pane<0.0)detail=tube*(0.38+0.35*sin(u*14.0))*step(0.11,fract(y*8.0));
+            detail+=tube*(1.86*exp(-abs(jamb)*57.0)+0.54*exp(-abs(pane)*65.0)+exp(-y*26.0));
+            detail+=tube*step(abs(y-1.97),0.092)*step(0.36,fract(u*9.0));
+            nearest=curb;kind=5.0;
+        }
+    }
+    for(int j=0;j<2;j++){
+        float sideX=float(j)*2.0-1.0;
+        float awning=blockHit(eye-vec3(sideX*2.22,2.35,eye.z),inv,vec3(0.51,0.075,100.0));
+        if(awning<nearest){
+            detail=vec3(0.13)+hot*step(0.91,fract((eye.z+rd.z*awning)*1.5));
+            nearest=awning;kind=5.0;
+        }
+        float terrace=blockHit(eye-vec3(sideX*2.92,2.27,eye.z),inv,vec3(0.89,0.17,100.0));
+        if(terrace<nearest){detail=vec3(0.13,0.15,0.18);nearest=terrace;kind=5.0;}
+        float wall=(sideX*1.68-eye.x)*inv.x;
+        if(wall>0.0 && wall<nearest){
+            vec3 pot=eye+wall*rd;
+            float span=abs(mod(pot.z+2.0,4.0)-2.0);
+            if(span>0.81 && pot.y<0.88){
+                float leaf=0.54+0.31*abs(sin(pot.z*24.0+0.18*sin(t)));
+                if(pot.y<leaf){
+                    detail=pot.y<0.43?vec3(0.14,0.16,0.18)+hot*exp(-abs(pot.y-0.39)*100.0):vec3(0.11,0.48,0.29)*(0.41+0.56*fract(pot.z*17.0));
+                    nearest=wall;kind=5.0;
+                }
+            }
+        }
+    }
     // Intersect the nearby vehicles in each stream before compositing fog.
     for(int lane=0;lane<2;lane++){
         float s=lane==0?-1.0:1.0;
@@ -450,7 +529,13 @@ void main(){
             float ht=mix(1.39,4.85,step(0.53,seed))+0.23*sin(t*1.5+seed*33.0);
             vec3 o=eye-vec3(s*0.84,ht,z);
             float hit=blockHit(o,inv,vec3(0.37,0.093,0.72));
-            float glass=blockHit(o-vec3(0.0,0.157,-s*0.06),inv,vec3(0.281,0.092,0.42));
+            vec3 cabin=vec3(0.0,0.076,-s*0.06);
+            vec3 axes=vec3(3.04,4.18,1.91);
+            vec3 a=(o-cabin)*axes;
+            vec3 b=rd*axes;
+            float disc=dot(a,b)*dot(a,b)-dot(b,b)*(dot(a,a)-1.0);
+            float glass=disc>0.0?(-dot(a,b)-sqrt(max(0.0,disc)))/dot(b,b):500.0;
+            if(glass<=0.0 || o.y+glass*rd.y<0.09)glass=500.0;
             hit=min(hit,glass);
             vec3 pod=vec3(0.36*s,0.0,0.0);
             hit=min(hit,min(blockHit(o-pod,inv,vec3(0.066,0.125,0.54)),blockHit(o+pod,inv,vec3(0.066,0.125,0.54))));
@@ -460,7 +545,19 @@ void main(){
                 vec3 beam=lane==0?vec3(0.54,0.87,1.0):vec3(1.0,0.025,0.005);
                 vec3 paint=mix(vec3(0.044,0.082,0.105),vec3(0.57,0.29,0.075),seed);
                 detail=paint*(0.56+0.48*sin(local.z*15.0));
-                if(hit==glass)detail=sky*(0.12+0.58*step(0.246,local.y))+0.15*exp(-abs(x-0.25)*95.0);
+                if(hit==glass){
+                    vec3 n=normalize((local-cabin)*axes*axes);
+                    vec3 reflected=reflect(rd,n);
+                    // Approximate the reflected district on a pair of distant facades.
+                    vec2 facade=reflected.zy/max(abs(reflected.x),0.18)*1.6+vec2(z,ht);
+                    float window=step(0.42,fract(facade.x*2.7))*step(0.77,fract(facade.y*3.8));
+                    float fresnel=pow(1.0-clamp(-dot(n,rd),0.0,1.0),3.0);
+                    detail=vec3(0.024,0.06,0.092)+sky*(0.13+0.61*max(0.0,reflected.y));
+                    detail+=hot*window*0.88+vec3(0.38,0.91,1.0)*exp(-abs(reflected.y-0.26)*25.0);
+                    detail+=vec3(0.84)*fresnel;
+                    detail*=0.22+0.78*smoothstep(0.009,0.021,abs(abs(local.z-cabin.z)-0.21));
+                    detail+=paint*exp(-abs(local.y-0.11)*75.0);
+                }
                 else{
                     float led=length(vec2(max(0.0,abs(x-0.252)-0.068),local.y-0.027));
                     float grille=step(0.44,fract(x*39.0));
@@ -478,7 +575,7 @@ void main(){
             }
         }
     }
-    vec3 c=air+hot*2.2*(1.0-smoothstep(0.121,0.125,sun));
+    vec3 c=air+hot*1.35*(1.0-smoothstep(0.121,0.125,sun));
     if(nearest<100.0){
         vec3 pos=eye+nearest*rd;
         float aa=nearest/max(1.0,RENDERSIZE.y);
@@ -528,6 +625,22 @@ void main(){
         c=mix(c,air,max(fog,smoothstep(62.0,88.0,nearest)));
     }
     c=mix(c,sky*1.6,clamp(smoke*steam,0.0,0.84));
+    // Project shafts through drifting mist, clipping each one at the visible surface.
+    float mist=vapour(rd.xy*7.0+vec2(t*0.11,-t*0.18));
+    vec3 ion=suspended?vec3(0.32,0.69,1.0):vec3(0.05,1.0,0.79);
+    c=mix(c,ion*0.52,(1.0-exp(-nearest*0.044))*mist*mist*hazeDepth);
+    for(int j=0;j<4;j++){
+        float k=float(j);
+        float gate=(floor(eye.z/12.0)+1.0+floor(k*0.5))*12.0;
+        float dest=(gate-eye.z)*inv.z;
+        if(dest>0.0 && dest<nearest){
+            vec2 rayPos=eye.xy+dest*rd.xy;
+            float s=mod(k,2.0)*2.0-1.0;
+            float h=rayPos.y-3.83-(rayPos.x*s-1.94)*(0.72*sin(t*0.65+gate+s)+0.1);
+            float beam=exp(-abs(h)*67.0)+0.24*exp(-abs(h)*6.0);
+            c+=mix(ion,hot,step(0.0,s))*beam*lasers*(0.42+mist)*smoothstep(0.3,3.0,dest)*exp(-dest*0.048);
+        }
+    }
     // Film toe keeps the near iron black against the luminous steam.
     c=max(vec3(0.0),c-vec3(0.067));
     c=1.0-exp(-c*exposure);
