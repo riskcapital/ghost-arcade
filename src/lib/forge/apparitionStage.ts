@@ -104,6 +104,13 @@ const RIGS = [
 
 export const stageControls: ParamControl[] = [
   ...Array.from({ length: STAGE_SLOTS }, (_, i) => slotControls(i)).flat(),
+  {
+    kind: 'select', group: 'Performance', key: 'secondaryGlass', label: 'Secondary glass resolution',
+    default: 'full', options: [
+      { value: 'full', label: '100%' }, { value: 'medium', label: '75%' },
+      { value: 'low', label: '50%' }, { value: 'auto', label: 'Auto' },
+    ],
+  },
   { kind: 'select', group: 'Camera', key: 'rig', label: 'Camera rig', default: 'orbit', options: RIGS },
   slider('Camera', 'cameraRoll', 'Camera roll (°)', -360, 360, 0, 0.1),
   slider('Camera', 'orbit', 'Orbit', -3.14, 3.14, 0.25),
@@ -292,6 +299,7 @@ export function stageParams(
   ];
   return {
     forge: {
+      secondaryGlass: p.secondaryGlass ?? 'full',
       camera: {
         position: local(position),
         target: local(target),

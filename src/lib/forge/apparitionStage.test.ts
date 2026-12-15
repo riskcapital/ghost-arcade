@@ -88,3 +88,10 @@ it('keeps all four cores on their meshes across owner rotation, scaling and hidi
     if (!hidden) expect(cores[1].place).toMatchObject({ scale: 0.25, rotationY: 45 });
   }
 });
+
+it('keeps full glass resolution by default and forwards explicit budget choices', () => {
+  expect(stageParams().forge.secondaryGlass).toBe('full');
+  for (const secondaryGlass of ['medium', 'low', 'auto']) {
+    expect(stageParams({ secondaryGlass }).forge.secondaryGlass).toBe(secondaryGlass);
+  }
+});

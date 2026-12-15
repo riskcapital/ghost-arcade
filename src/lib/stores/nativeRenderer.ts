@@ -49,6 +49,9 @@ export interface NativeRendererRuntimeState {
   sourceFrameSize: number;
   sourceFrameFormat: string;
   sourceFrameMipLevels: number;
+  frameProfile?: RendererStatus['frame_profile'];
+  passTiming?: RendererStatus['gpu_pass_timing'];
+  outputSize?: string;
   averageGpuMs: number | null;
   /** Light Bounce's GPU ms (the core's radiance passes); null when none ran lately. */
   radianceGpuMs: number | null;
@@ -560,6 +563,9 @@ export function deriveNativeRendererRuntimeState(
     sourceFrameSize: Number(status?.source_frame_size ?? capabilities?.limits?.source_frame_size ?? 0),
     sourceFrameFormat: String(status?.source_frame_format ?? 'unknown'),
     sourceFrameMipLevels: Number(status?.source_frame_mip_levels ?? capabilities?.limits?.source_frame_mip_levels ?? 1),
+    frameProfile: status?.frame_profile,
+    passTiming: status?.gpu_pass_timing,
+    outputSize: status?.output_width && status?.output_height ? status.output_width + ' × ' + status.output_height : undefined,
     averageGpuMs: Number.isFinite(status?.avg_render_gpu_ms) ? Number(status?.avg_render_gpu_ms) : null,
     radianceGpuMs: Number.isFinite(status?.radiance_gpu_ms) ? Number(status?.radiance_gpu_ms) : null,
     outputFps: null,   /* filled per poll by updateNativeRendererRuntimeFromStatus */

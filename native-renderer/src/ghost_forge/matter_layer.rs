@@ -1069,7 +1069,7 @@ fn cavity_read(
 impl MatterLayer {
     pub(super) fn stage_cores<'a>(&mut self, device: &wgpu::Device, queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder, time: f32,
-        extras: impl Iterator<Item = (&'a MatterDesc, super::camera::Mat4)>) {
+        quality: u32, extras: impl Iterator<Item = (&'a MatterDesc, super::camera::Mat4)>) {
         let mut old = std::mem::take(&mut self.cores);
         for (desc, place) in extras.take(3) {
             let Some(key) = &desc.stage_key else { continue };
@@ -1085,6 +1085,8 @@ impl MatterLayer {
             core.phase += dt * desc.morph_speed * desc.preset.morph_rate() + step;
             let (dims, sdf) = preset_volume(desc.preset, core.phase);
             let (dims, sdf, field) = shape_glass(desc, dims, sdf, core.phase, core.kick);
+            // Fixed ratios preserve the isotropic box even for thin Loom columns.
+            let dims = dims.map(|n| n * quality / 4);
             core.field = field;
             if core.volume.as_ref().is_none_or(|v| v.dims != dims) {
                 core.volume = Some(SdfVolume::new(device, &self.matter.sdf, dims, self.adapter_r16));

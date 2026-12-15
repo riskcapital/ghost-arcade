@@ -267,6 +267,7 @@ pub(crate) struct CoreStatus {
     /// shader (effect_specialize.rs).
     pub(crate) effect_shader_specialised_draws: u64,
     pub(crate) effect_shader_shared_draws: u64,
+    pub(crate) frame_profile: pass_timing::FrameProfile,
     /// GA_CORE_PASS_TIMING=1 only (pass_timing.rs).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) gpu_pass_timing: Option<pass_timing::PassTimingReport>,
@@ -1255,6 +1256,7 @@ impl App {
             screen_outputs: self.screens_report(),
             frames_presented: gpu_frames_completed,
             gpu_object_churn: churn_probe::counts(),
+            frame_profile: pass_timing::profile(),
             gpu_pass_timing: pass_timing::report(),
             radiance_gpu_ms: pass_timing::radiance_ms(),
             radiance_stats: crate::ghost_forge::radiance_cascades::stats::report(),

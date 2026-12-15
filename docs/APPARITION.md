@@ -93,3 +93,11 @@ Materials take an optional finish over the base PBR surface (`material` keys on 
 | `microPattern`, `microScale`, `microStrength` | brushed, hammered, concrete, stone, weave, frost; cells/m; 0..1 | procedural world-space normal and roughness detail, no UVs needed |
 
 The kinetic systems expose these as **Surface → Metal finish** (Polished, Brushed metal, Turned, Hammered, Iridescent, Frosted) with **Finish amount**, next to **Temporal antialiasing** and **Screen reflections** (`src/lib/forge/apparitionLook.ts`). Polished is the surface they always had.
+
+### Scene performance
+
+Expand **Scene performance** in an Apparition 3D layer. The FPS counter reflects native output. Frame intervals measure time between native render starts, including scheduling, across the last 300 intervals. An interval above the configured budget can reflect small timing jitter and does not prove a dropped presentation. P95 is the interval at or below which 95% of observations fell.
+
+Launch the core with `GA_CORE_PASS_TIMING=1` on timestamp-capable hardware for Forge GPU percentiles and the five most expensive measured Forge/Matter passes. The GPU row sums Forge layers within each sampled frame. Sampling waits for an idle GPU and available readback, so sustained overload can leave gaps. The pass list shows average milliseconds per sampled frame since the previous poll, including repeated runs. The inclusive layer span is excluded from this ranking.
+
+In Apparition Stage, **Performance → Secondary glass resolution** controls local voxel dimensions. Full is the default. At 75% and 50%, the grid uses about 42% and 12.5% of its original voxel count. These ratios do not predict total GPU time. Auto lowers one tier after 45 fresh consecutive samples above 103% of budget and restores one after 300 below 70%. Without timing samples it starts at full. Primary glass and mesh detail stay fixed. Use a fixed tier for reproducible renders and to avoid grid reallocation during a live cue.

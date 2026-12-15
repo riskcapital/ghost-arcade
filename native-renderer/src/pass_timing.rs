@@ -109,6 +109,7 @@ pub fn begin_frame(gpu_idle: bool) {
                             .map(|chunk| u64::from_le_bytes(chunk.try_into().unwrap()))
                             .collect();
                         let mut frame_ms = 0.0;
+                        let mut forge_ms = 0.0;
                         let mut radiance = 0.0;
                         // Light Bounce: from the fence's end (its inputs are
                         // ready) to the composite's end. Summing its passes
@@ -127,6 +128,8 @@ pub fn begin_frame(gpu_idle: bool) {
                             // The inclusive layer span overlaps its individual passes.
                             if label != "forge-layer" {
                                 frame_ms += ms;
+                            } else {
+                                forge_ms += ms;
                             }
                             if always_timed(label) {
                                 radiance += ms;
@@ -134,6 +137,15 @@ pub fn begin_frame(gpu_idle: bool) {
                             let entry = timer.stats.entry(label.clone()).or_default();
                             entry.0 += ms;
                             entry.1 += 1;
+                        }
+                        if forge_ms > 0. {
+                            CADENCE.with_borrow_mut(|c| {
+                                if c.last_forge.is_some_and(|t| t.elapsed().as_secs_f64() >= 2.) {
+                                    c.forge.0.clear();
+                                }
+                                c.forge.add(forge_ms);
+                                c.last_forge = Some(std::time::Instant::now());
+                            });
                         }
                         timer.frames += 1;
                         timer.total_ms += frame_ms;
@@ -267,4 +279,100 @@ pub fn radiance_ms() -> Option<f64> {
         let timer = guard.as_ref()?;
         if timer.radiance_idle > 120 { None } else { timer.radiance_ms }
     })
+}
+
+// Frame starts include pacing and scheduler stalls, even when GPU queries
+// are unavailable or the queue is too busy for an unbiased timestamp.
+const WINDOW: usize = 300;
+#[derive(Default)]
+struct Window(std::collections::VecDeque<f64>);
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Distribution {
+    count: usize,
+    p50: f64,
+    p95: f64,
+    p99: f64,
+    over: usize,
+}
+
+impl Window {
+    fn add(&mut self, ms: f64) {
+        if self.0.len() == WINDOW { self.0.pop_front(); }
+        self.0.push_back(ms);
+    }
+
+    fn summary(&self, limit: f64) -> Option<Distribution> {
+        let count = self.0.len();
+        if count == 0 { return None; }
+        let mut sorted: Vec<_> = self.0.iter().copied().collect();
+        sorted.sort_unstable_by(f64::total_cmp);
+        let p = |rank: usize| sorted[(rank * count).div_ceil(100) - 1];
+        Some(Distribution {
+            count, p50: p(50), p95: p(95), p99: p(99),
+            over: sorted.iter().filter(|&&ms| ms > limit).count(),
+        })
+    }
+}
+
+#[derive(Default)]
+struct Cadence {
+    last: Option<std::time::Instant>,
+    target: u32,
+    wall: Window,
+    forge: Window,
+    last_forge: Option<std::time::Instant>,
+}
+
+thread_local! {
+    static CADENCE: RefCell<Cadence> = RefCell::new(Cadence::default());
+}
+
+pub fn frame_start(target: u32) {
+    CADENCE.with_borrow_mut(|c| {
+        let now = std::time::Instant::now();
+        if c.target != target {
+            *c = Cadence { target, ..Default::default() };
+        }
+        if let Some(last) = c.last.replace(now) {
+            c.wall.add(now.duration_since(last).as_secs_f64() * 1000.);
+        }
+    });
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct FrameProfile {
+    target: u32,
+    wall: Option<Distribution>,
+    forge: Option<Distribution>,
+}
+
+pub fn profile() -> FrameProfile {
+    CADENCE.with_borrow(|c| {
+        let budget = 1000. / c.target.max(1) as f64;
+        FrameProfile {
+            target: c.target,
+            wall: c.wall.summary(budget),
+            forge: c.last_forge.filter(|t| t.elapsed().as_secs_f64() < 2.).and_then(|_| c.forge.summary(budget)),
+        }
+    })
+}
+
+#[test]
+fn rolling_frame_distribution() {
+    let mut w = Window::default();
+    assert!(w.summary(10.).is_none());
+    w.add(9000.);
+    for n in (1..=300).rev() { w.add(n as f64); }
+    let d = w.summary(295.).unwrap();
+    assert_eq!((d.count, d.p50, d.p95, d.p99, d.over), (300, 150., 285., 297., 5));
+}
+
+#[test]
+fn changing_frame_rate_clears_old_intervals() {
+    frame_start(60);
+    frame_start(60);
+    assert_eq!(profile().wall.unwrap().count, 1);
+    frame_start(30);
+    assert!(profile().wall.is_none());
 }

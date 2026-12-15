@@ -203,6 +203,7 @@ impl App {
             renderer.allow_async_compile = self.render_clock_mode != "manual";
             renderer.frame_epoch = renderer.frame_epoch.wrapping_add(1);
             gpu_object_cache::begin_frame();
+            pass_timing::frame_start(self.target_fps);
             pass_timing::begin_frame(renderer.gpu_idle_for_frame());
             crate::ghost_forge::radiance_cascades::stats::note_frame();
             renderer.pipeline_cap = self.pipeline_metadata_cache_cap.max(1) as usize;

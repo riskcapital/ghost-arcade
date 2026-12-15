@@ -9,6 +9,8 @@
    * driven UI picks it up automatically.
    */
   import SpecterPresetSave from './gpu/SpecterPresetSave.svelte';
+  import FrameInspector from '../apparition/FrameInspector.svelte';
+  import { APPARITION_CATEGORY } from '../forge/apparition';
   import StageObjects from "../apparition/StageObjects.svelte";
   import { gpuLineValue } from '../keyframes/gpuParamValues';
   import { onMount, onDestroy } from 'svelte';
@@ -469,6 +471,7 @@
       </div>
     {/if}
     <SpecterPresetSave shaderId={content.shaderId} lookId={content.lookId} params={content.params} layerIds={[layerId]} />
+    {#if shaderDef.category === APPARITION_CATEGORY}<FrameInspector />{/if}
     {#if content.shaderId === "apparition-stage"}<StageObjects {layerId} params={content.params} {setParam} />{/if}
     {#if isAudioMotionSpecter(content.shaderId)}
       <!-- Music motion: the show's smooth music runs the Specter's motion. -->
