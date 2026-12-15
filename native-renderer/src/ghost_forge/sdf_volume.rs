@@ -104,6 +104,7 @@ pub(crate) struct Sculpt {
     pub(crate) erosion: f32,
     pub(crate) erosion_frequency: f32,
     /// Gyroid lattice: cell size (m), sheet half-thickness (m), 0..1 mix.
+    pub(crate) mill: [f32; 4],
     pub(crate) gyroid_cell: f32,
     pub(crate) gyroid_thickness: f32,
     pub(crate) gyroid: f32,
@@ -125,6 +126,7 @@ impl Default for Sculpt {
             curl_speed: 0.2,
             erosion: 0.0,
             erosion_frequency: 6.0,
+            mill: [0.; 4],
             gyroid_cell: 0.25,
             gyroid_thickness: 0.02,
             gyroid: 0.0,
@@ -284,6 +286,7 @@ struct VolumeUniforms {
     absorb: [f32; 4],
     glow: [f32; 4],
     emissive: [f32; 4],
+    mill: [f32; 4],
     liquid: [f32; 4],
 }
 
@@ -308,6 +311,7 @@ struct Volume {
     absorb: vec4f,        // rgb per metre, glass flag
     glow: vec4f,          // seam glow rgb, backdrop flag (rays off screen clamp to its edge)
     emissive: vec4f,
+    mill: vec4f,
     liquid: vec4f,        // liquid flag (one tint, refraction reach from the skin), hollow wall m (drawn as |d + w| - w), caustics (> 0 water, < 0 lava), time s
 };
 "#;
@@ -438,6 +442,7 @@ fn seam_distance(p: vec3f, cell: f32) -> f32 {
 }
 "#;
 
+const MILL_CORE: &str = include_str!("mill_core.wgsl");
 const BUILD_SHADER: &str = r#"
 struct Form { kind: vec4u, center: vec4f, params: vec4f, rotation: vec4f, motion: vec4f };
 
@@ -542,7 +547,12 @@ fn build(@builtin(global_invocation_id) id: vec3u) {
     // surface the unwarped distance (less that) is still a bound: the three
     // noise gradients run only near the skin.
     var q = p;
-    var d = forms_at(p, time);
+    var d: f32;
+    if (vol.mill.x > 0.0) {
+        d = millField(p - vec3f(0.0,0.8,0.0), vol.mill);
+    } else {
+        d = forms_at(p, time);
+    }
     if (vol.warp.x > 0.0) {
         let reach = vol.warp.x * 2.5;
         if (abs(d) < reach + 8.0 * vox) {
@@ -1771,7 +1781,7 @@ impl SdfVolume {
                 },
             ],
         });
-        let build_src = format!("{VOLUME_STRUCT}{NOISE_WGSL}{}", BUILD_SHADER.replace("FORMAT", wgsl_format(format)));
+        let build_src = format!("{VOLUME_STRUCT}{NOISE_WGSL}{MILL_CORE}{}", BUILD_SHADER.replace("FORMAT", wgsl_format(format)));
         let build_module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("Forge SDF Build"), source: wgpu::ShaderSource::Wgsl(build_src.into()) });
         let compute = |layout: &wgpu::BindGroupLayout, module: &wgpu::ShaderModule, entry: &str| {
             let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(layout)], immediate_size: 0 });
@@ -1958,6 +1968,7 @@ impl SdfVolume {
             bmax: [max[0], max[1], max[2], desc.time],
             dims: [self.dims[0], self.dims[1], self.dims[2], forms.len() as u32],
             warp: [s.curl, s.curl_frequency, s.curl_speed, s.erosion],
+            mill: s.mill,
             gyroid: [s.gyroid_cell, s.gyroid_thickness, s.gyroid, s.erosion_frequency],
             voronoi: [s.voronoi_cell, s.voronoi_gap, s.voronoi, s.shell],
             extra: [s.merge, if self.has_mesh { 1.0 } else { 0.0 }, depth_on, depth_thick],
@@ -2259,4 +2270,12 @@ mod tests {
         let scoped = pollster::block_on(scope.pop());
         assert!(scoped.is_none(), "validation error: {scoped:?}");
     }
+}
+
+#[test]
+fn mill_volume_shader() {
+    let code = format!("{VOLUME_STRUCT}{NOISE_WGSL}{MILL_CORE}{}", BUILD_SHADER.replace("FORMAT", "r32float"));
+    let module = naga::front::wgsl::parse_str(&code).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&code)));
+    naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
+        .validate(&module).unwrap();
 }

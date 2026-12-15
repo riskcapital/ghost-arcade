@@ -1,0 +1,42 @@
+// Shared by the voxel builder and strand anchors. xyz are relative to the hub.
+fn millLocal(v: vec3f, a: f32) -> vec3f {
+    let c=cos(a);
+    let s=sin(a);
+    return vec3f(c*v.x+s*v.z,v.y,c*v.z-s*v.x);
+}
+
+fn millField(v: vec3f, core: vec4f) -> f32 {
+    let p=millLocal(v,core.y);
+    let t=core.w;
+    let e=core.z;
+    if(core.x<1.5){
+        let wave=sin(6.0*p.x+t)*cos(5.0*p.y-t)*sin(6.0*p.z+0.7*t);
+        let q=(p+vec3f(0,0.8,0))*13.659098+e*vec3f(wave,0.6*sin(t),-wave);
+        let sheet=abs(dot(sin(q),cos(q.zxy)))*0.04576-0.032;
+        return max(length(p)-0.60+0.087*e*wave,sheet);
+    }
+    if(core.x<2.5){
+        var d=length(p)-0.385;
+        for(var i=0;i<6;i++){
+            let h=f32(i)*2.39996;
+            let y=(f32(i)-2.5)*0.31;
+            let a=h+0.48*e*sin(t+h);
+            let r=sqrt(1.0-y*y);
+            let center=vec3f(r*cos(a),y,r*sin(a))*(0.37+0.12*e*cos(t*1.4+h));
+            let l=length(p-center)-0.222;
+            let k=max(0.19-abs(l-d),0.0);
+            d=min(d,l)-k*k/0.76;
+        }
+        return d;
+    }
+    // Two levels of octahedral folding with breathing bevels.
+    var q=abs(p);
+    var scale=1.0;
+    for(var i=0;i<2;i++){
+        if(q.x<q.y){ q= q.yxz; }
+        if(q.x<q.z){ q= q.zyx; }
+        q=abs(q*2.0-vec3f(0.63+0.056*e*sin(t+f32(i)),0,0));
+        scale*=2.0;
+    }
+    return (dot(q,vec3f(1.0))-0.69)*0.57735/scale-0.009;
+}

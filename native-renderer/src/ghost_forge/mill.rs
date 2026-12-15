@@ -1,10 +1,10 @@
 //! Molting Mill. Immutable topology, GPU-generated foil, one small control upload.
 use super::gbuffer::{GpuMesh, VERTEX_BYTES};
 use wgpu::util::DeviceExt;
-const SHADER: &str = include_str!("mill.wgsl");
-const STRIPS: u32 = 256;
+const SHADER: &str = concat!(include_str!("mill_core.wgsl"), include_str!("mill.wgsl"));
+const STRIPS: u32 = 320;
 const STEPS: u32 = 96;
-const LANES: u32 = 5;
+const LANES: u32 = 9;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Settings {
     pub speed: f32,
@@ -15,6 +15,10 @@ pub(super) struct Settings {
     pub regrowth: f32,
     pub foil: f32,
     pub wire: f32,
+    pub thickness: f32,
+    pub sweep: f32,
+    pub beads: f32,
+    pub radius: f32,
     pub current: f32,
     pub accent: [f32; 3],
 }
@@ -99,7 +103,7 @@ impl Mill {
             wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::VERTEX,
         );
         let controls = buffer(
-            48,
+            80,
             wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         );
         let indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -139,14 +143,18 @@ impl Mill {
         encoder: &mut wgpu::CommandEncoder,
         p: &Settings,
         t: f32,
+        core: [f32; 4],
     ) {
-        let count = 36 + ((STRIPS - 36) as f32 * p.wire).round() as u32;
+        let strips = 36 + (220.0 * p.wire).round() as u32;
+        let count = strips + p.beads.round() as u32;
         self.mesh.index_count = count * STEPS * (LANES - 1) * 6;
         let rows = count * (STEPS + 1);
         let data = [
             self.history.advance(t, p),
-            [p.cohesion, p.foil, 0., 0.],
+            [p.cohesion, p.foil, p.thickness, p.sweep],
             [p.accent[0], p.accent[1], p.accent[2], rows as f32],
+            core,
+            [strips as f32, p.radius, 0., 0.],
         ];
         queue.write_buffer(&self.controls, 0, bytemuck::cast_slice(&data));
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -155,7 +163,7 @@ impl Mill {
         });
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.group, &[]);
-        pass.dispatch_workgroups(rows.div_ceil(64), 1, 1);
+        pass.dispatch_workgroups(count, 1, 1);
     }
 }
 #[test]

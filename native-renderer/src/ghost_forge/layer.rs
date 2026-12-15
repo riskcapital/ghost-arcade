@@ -196,6 +196,10 @@ impl Producer {
                 cohesion: f(v, "cohesion", 0., 1., 0.76),
                 regrowth: f(v, "regrowth", 0., 1., 0.54),
                 foil: f(v, "foil", 0.1, 2., 0.94),
+                thickness: f(v, "thickness", 0.1, 14., 1.),
+                sweep: f(v, "sweep", 0., 2., 0.),
+                beads: f(v, "beads", 0., 64., 0.),
+                radius: f(v, "radius", 0.005, 0.15, 0.055),
                 wire: f(v, "wire", 0., 1., 0.68),
                 current: f(v, "current", 0., 2., 0.64),
                 accent: v3(v, "accent", [0.5, 1., 0.01]).map(|x| x.clamp(0., 1.)),
@@ -977,10 +981,10 @@ impl ForgeLayer {
             _ => None,
         }) {
             let mill = self.mill.get_or_insert_with(|| super::mill::Mill::new(device));
-            mill.update(queue, encoder, settings, time);
+            mill.update(queue, encoder, settings, time, self.matter.as_ref().map_or([0.; 4], |m| m.mill_field));
             meshes.push(MeshDraw {
                 mesh: &mill.mesh, model: super::camera::IDENTITY, prev_model: super::camera::IDENTITY,
-                material: Material { albedo: [0.64, 0.68, 0.73], roughness: 0.17, metallic: 0.97,
+                material: Material { albedo: [0.64, 0.68, 0.73], roughness: 0.085, metallic: 1.0,
                     emissive: [settings.current * 3.2; 3], clearcoat: 0.3, fade: 0.0 },
                 casts_shadow: true, look: None, texture: None,
             });

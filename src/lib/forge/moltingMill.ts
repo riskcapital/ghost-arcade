@@ -2,16 +2,34 @@ import type { GpuShaderDef, ParamControl } from '$lib/renderer/gpuShaderTypes';
 import { deriveDefaults } from '$lib/renderer/gpuShaderTypes';
 
 const controls: ParamControl[] = [
-  { kind: 'slider', group: 'Molting', key: 'speed', label: 'Speed', min: 0, max: 2, step: 0.01, default: 0.72 },
+  { kind: 'slider', group: 'Molting', key: 'speed', label: 'Speed', min: 0, max: 2, step: 0.01, default: 1.08 },
   { kind: 'slider', group: 'Molting', key: 'pressure', label: 'Pressure', min: 0, max: 1, step: 0.01, default: 0.43 },
   { kind: 'slider', group: 'Molting', key: 'fracture', label: 'Fracture', min: 0, max: 1, step: 0.01, default: 0.65 },
   { kind: 'slider', group: 'Molting', key: 'memory', label: 'Memory', min: 0, max: 1, step: 0.01, default: 0.65 },
   { kind: 'slider', group: 'Molting', key: 'cohesion', label: 'Cohesion', min: 0, max: 1, step: 0.01, default: 0.76 },
   { kind: 'slider', group: 'Molting', key: 'regrowth', label: 'Regeneration', min: 0, max: 1, step: 0.01, default: 0.54 },
+  { kind: 'slider', group: 'Molting', key: 'sweep', label: 'Sweep', min: 0, max: 2, step: 0.01, default: 0.96 },
+  { kind: 'select', group: 'Core', key: 'core', label: 'Form', default: 'lattice', options: [
+    { value: 'lattice', label: 'Gyroid' }, { value: 'blobs', label: 'Blobs' },
+    { value: 'fold', label: 'Octahedral fractal' }, { value: 'still', label: 'Original glass' },
+  ] },
+  { kind: 'slider', group: 'Core', key: 'rotation', label: 'Rotation', min: -2, max: 2, step: 0.01, default: 0.49 },
+  { kind: 'slider', group: 'Core', key: 'evolution', label: 'Evolution', min: 0, max: 1, step: 0.01, default: 0.61 },
+  { kind: 'slider', group: 'Material', key: 'thickness', label: 'Tendril thickness', min: 0.1, max: 14, step: 0.1, default: 3.4 },
   { kind: 'slider', group: 'Material', key: 'foil', label: 'Foil width', min: 0.1, max: 2, step: 0.01, default: 0.94 },
-  { kind: 'slider', group: 'Material', key: 'wire', label: 'Wire density', min: 0, max: 1, step: 0.01, default: 0.39 },
+  { kind: 'slider', group: 'Material', key: 'wire', label: 'Wire density', min: 0, max: 1, step: 0.01, default: 0.24 },
   { kind: 'slider', group: 'Material', key: 'current', label: 'Current', min: 0, max: 2, step: 0.01, default: 1.24 },
   { kind: 'color', group: 'Material', key: 'accent', label: 'Filament', default: [185, 255, 14] },
+  { kind: 'toggle', group: 'Emitter', key: 'emit', label: 'Mirror spheres', default: false },
+  { kind: 'slider', group: 'Emitter', key: 'beads', label: 'Sphere count', min: 1, max: 64, step: 1, default: 32 },
+  { kind: 'slider', group: 'Emitter', key: 'radius', label: 'Radius', min: 0.005, max: 0.15, step: 0.005, default: 0.055 },
+  { kind: 'slider', group: 'Lighting', key: 'lamp', label: 'Spot power', min: 0, max: 2, step: 0.01, default: 0.43 },
+  { kind: 'slider', group: 'Lighting', key: 'lampX', label: 'Spot X', min: -2, max: 2, step: 0.01, default: 1.16 },
+  { kind: 'slider', group: 'Lighting', key: 'lampY', label: 'Spot height', min: 0, max: 2.5, step: 0.01, default: 1.32 },
+  { kind: 'slider', group: 'Lighting', key: 'lampZ', label: 'Spot depth', min: -2, max: 2, step: 0.01, default: 0.69 },
+  { kind: 'slider', group: 'Lighting', key: 'smoke', label: 'Smoke', min: 0, max: 0.15, step: 0.001, default: 0.012 },
+  { kind: 'slider', group: 'Camera', key: 'focus', label: 'Focus (m)', min: 1, max: 5, step: 0.01, default: 2.94 },
+  { kind: 'slider', group: 'Camera', key: 'aperture', label: 'Aperture (f-stop)', min: 0.7, max: 16, step: 0.1, default: 3.2 },
   { kind: 'slider', group: 'Camera', key: 'lens', label: 'Lens', min: 26, max: 100, step: 1, default: 58 },
   { kind: 'slider', group: 'Camera', key: 'angle', label: 'Orbit', min: -1.4, max: 1.4, step: 0.01, default: 0.18 },
   { kind: 'slider', group: 'Camera', key: 'bloom', label: 'Bloom', min: 0, max: 0.6, step: 0.01, default: 0.024 },
@@ -23,7 +41,10 @@ export const millDef: GpuShaderDef = {
   description: 'Glass sheds its skin in waves of twisted metal. Drive Pressure from audio and pull Fracture back to let the strands return.',
   paramSchema: controls, defaultParams: deriveDefaults(controls), nativeOnly: true, needsSource: false,
   looks: [
-    { id: 'ecdysis', label: 'Ecdysis', params: {} },
+    { id: 'wake', label: 'Undertow', params: { core: 'lattice', sweep: 0.96, emit: false } },
+    { id: 'mercury', label: 'Mercury', params: { core: 'blobs', evolution: 0.96, emit: true, thickness: 5.5, foil: 0.3, focus: 2.72, aperture: 2.4, wire: 0.17, sweep: 1.16 } },
+    { id: 'cleave', label: 'Cleavage', params: { core: 'fold', lens: 48, rotation: 0.38, thickness: 2.6, foil: 0.27, smoke: 0.023, lamp: 0.62, wire: 0.12, accent: [255, 92, 16] } },
+    { id: 'ecdysis', label: 'Ecdysis', params: { core: 'still', speed: 0.72, sweep: 0, wire: 0.39, thickness: 1, lamp: 0, smoke: 0, aperture: 7, focus: 3.07, emit: false } },
     { id: 'razor', label: 'Razor Choir', params: { angle: -0.62, lens: 73, current: 0.16, wire: 0.23, foil: 1.73, speed: 0.36, pressure: 0.78 } },
     { id: 'rust', label: 'Blood Orange', params: { angle: 0.5, lens: 42, accent: [255, 38, 5], current: 1.64, wire: 1, fracture: 0.94, cohesion: 0.32, foil: 0.38 } },
     { id: 'frost', label: 'Cold Start', params: { angle: -0.24, lens: 59, accent: [80, 226, 255], current: 1, wire: 0.94, pressure: 0.12, fracture: 0.28, speed: 0.45 } },
@@ -44,18 +65,24 @@ export function millParams(values?: Record<string, unknown> | null) {
     return Math.pow(Math.min(255, Math.max(0, Number.isFinite(v) ? v : d)) / 255, 2.2);
   });
   const a = n('angle');
+  const millCore = p.core === 'still' ? 0 : p.core === 'blobs' ? 2 : p.core === 'fold' ? 3 : 1;
+  const lamp = n('lamp');
+  const position = [n('lampX'), n('lampY'), n('lampZ')];
   const target = [0.48, 0.93, 0];
   const spot = (position: number[], color: number[], intensity: number) =>
     ({ position, target, color, intensity, angle: 0.47, innerAngle: 0.22, softness: 1.4, shadow: true });
   return { forge: {
-    camera: { position: [target[0]+3.25*Math.sin(a), 1.21, 3.25*Math.cos(a)], target, focalLength: n('lens'), focusDistance: 3.07, fStop: 7 },
+    camera: { position: [target[0]+3.25*Math.sin(a), 1.21, 3.25*Math.cos(a)], target, focalLength: n('lens'), focusDistance: n('focus'), fStop: n('aperture') },
     environment: { kind: 'studio', sun: [1.12, 0.35, 40, 6] },
-    lights: [spot([-2,3.9,1.4],[1,0.94,0.83],1100), spot([1.8,2.6,-2.3],[0.64,0.81,1],1500)],
-    fog: { density: 0.0, ambient: 0.001, heightFalloff: 0.1 },
-    optics: { bloom: n('bloom'), exposure: n('exposure'), streak: 0.002, dispersion: 0.001, vignette: 0.32 },
+    lights: [spot([-2,3.9,1.4],[1,0.94,0.83],1100), spot([1.8,2.6,-2.3],[0.64,0.81,1],1500),
+      ...(lamp ? [{ ...spot(position, [1, 0.87, 0.68], lamp * 95), target: [0, 0.8, 0], angle: 0.62, softness: 0.65 }] : [])],
+    fog: { density: n('smoke') * 0.022, noise: 1, far: 7, ambient: 0.001, heightFalloff: 0.1 },
+    optics: { maxCoc: 13, bloom: n('bloom'), exposure: n('exposure'), streak: 0.002, dispersion: 0.001, vignette: 0.32 },
     producers: [
-      { kind: 'matter', preset: 'gyroid-glass', backdrop: 'black', morphSpeed: 0, ior: 1.49, dispersion: 0.016, frost: 0.035 },
-      { kind: 'mill', speed: n('speed'), pressure: n('pressure'), fracture: n('fracture'), memory: n('memory'), cohesion: n('cohesion'), regrowth: n('regrowth'), foil: n('foil'), wire: n('wire'), current: n('current'), accent },
+      { kind: 'matter', preset: 'gyroid-glass', backdrop: 'black', millCore, rotation: n('rotation'), evolution: n('evolution'), morphSpeed: n('speed'), ior: 1.49, dispersion: 0.016, frost: 0.035 },
+      { kind: 'mill', thickness: n('thickness'), sweep: n('sweep'), beads: p.emit === true ? n('beads') : 0, radius: n('radius'), speed: n('speed'), pressure: n('pressure'), fracture: n('fracture'), memory: n('memory'), cohesion: n('cohesion'), regrowth: n('regrowth'), foil: n('foil'), wire: n('wire'), current: n('current'), accent },
+      ...(lamp ? [{ kind: 'primitive', shape: 'sphere', position, scale: [0.035, 0.035, 0.035], shadow: false,
+        material: { emissive: [18 * lamp, 14 * lamp, 9 * lamp] } }] : []),
     ],
   } };
 }

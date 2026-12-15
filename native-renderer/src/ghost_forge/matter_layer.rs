@@ -138,11 +138,12 @@ pub(crate) struct GlassShape {
     /// Refract the sphere space (`backdrop.rs`): rings of light round it.
     pub(crate) over_space: bool,
     pub(crate) over_black: bool,
+    mill: [f32; 3],
 }
 
 impl Default for GlassShape {
     fn default() -> Self {
-        Self { size: 1.0, deform: 0.0, detail: None, drift: 1.0, goo: 1.0, twist: 1.0, offset: [0.0; 2], frost: None, tint: None, over_layer: false, over_space: false, over_black: false }
+        Self { size: 1.0, deform: 0.0, detail: None, drift: 1.0, goo: 1.0, twist: 1.0, offset: [0.0; 2], frost: None, tint: None, over_layer: false, over_space: false, over_black: false, mill: [0.; 3] }
     }
 }
 
@@ -172,6 +173,7 @@ impl GlassShape {
             frost: opt("frost", 0.0, 0.6),
             tint,
             over_layer: v.get("backdrop").and_then(Value::as_str) == Some("layer"),
+            mill: [num(v, "millCore", 0., 3., 0.), num(v, "rotation", -2., 2., 0.), num(v, "evolution", 0., 1., 0.)],
             over_black: v.get("backdrop").and_then(Value::as_str) == Some("black"),
             over_space: v.get("backdrop").and_then(Value::as_str) == Some("space"),
         }
@@ -779,6 +781,7 @@ pub(crate) struct MatterLayer {
     solver: Option<(SolverKey, MpmSolver)>,
     adapter_r16: bool,
     phase: f32,
+    pub(super) mill_field: [f32; 4],
     kick: f32,
     edge: KickEdge,
     splash: u32,
@@ -905,6 +908,7 @@ impl MatterLayer {
             // in; `SdfVolume` falls back to Rgba16Float otherwise.
             adapter_r16: true,
             phase: 0.0,
+            mill_field: [0.; 4],
             kick: 0.0,
             edge: KickEdge::default(),
             splash: 0,
@@ -1038,6 +1042,14 @@ impl MatterLayer {
         if sdf.look.glass && desc.preset.liquid().is_none() {
             desc.glass.apply(&mut sdf);
         }
+        self.mill_field = [0.; 4];
+        let [mode, rotation, evolution] = desc.glass.mill;
+        let dims = if mode > 0. && desc.preset == MatterPreset::GyroidGlass {
+            self.mill_field = [mode, self.phase * rotation, evolution, self.phase * 1.25];
+            sdf.sculpt.mill = self.mill_field;
+            sdf.sculpt.gyroid = 0.;
+            [144; 3]
+        } else { dims };
         // Glass ripples while a kick plays out.
         if self.kick > 0.01 && sdf.look.glass {
             sdf.sculpt.curl += 0.05 * desc.glass.size * self.kick / KICK_PHASE;
