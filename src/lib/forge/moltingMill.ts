@@ -1,7 +1,10 @@
 import { forgeSmoke, smokeControls } from './forgeSmoke';
+import { softLooks, surfaceControls, surfaceParams, type SurfaceDefaults } from './forgeSurface';
 import type { GpuShaderDef, ParamControl } from '$lib/renderer/gpuShaderTypes';
 import { deriveDefaults } from '$lib/renderer/gpuShaderTypes';
 
+// The scene's own finish: the Surface group starts here and sends only what changes.
+const SURFACE: SurfaceDefaults = { color: [208, 214, 221], metal: 1, rough: 0.085, glaze: 0.3 };
 const controls: ParamControl[] = [
   { kind: 'slider', group: 'Molting', key: 'speed', label: 'Speed', min: 0, max: 2, step: 0.01, default: 1.08 },
   { kind: 'slider', group: 'Molting', key: 'pressure', label: 'Pressure', min: 0, max: 1, step: 0.01, default: 0.43 },
@@ -18,10 +21,14 @@ const controls: ParamControl[] = [
     { value: 'lattice', label: 'Gyroid' }, { value: 'blobs', label: 'Blobs' },
     { value: 'fold', label: 'Octahedral fractal' }, { value: 'still', label: 'Original glass' },
   ] },
+  // Scales the Gyroid, Blobs and Fractal cores about their hub; the strands root on the new skin.
+  { kind: 'slider', group: 'Core', key: 'coreSize', label: 'Core size', min: 0.5, max: 1.5, step: 0.01, default: 1,
+    showWhenAny: [{ core: 'lattice' }, { core: 'blobs' }, { core: 'fold' }] },
   { kind: 'slider', group: 'Core', key: 'rotation', label: 'Rotation', min: -2, max: 2, step: 0.01, default: 0.49 },
   { kind: 'slider', group: 'Core', key: 'evolution', label: 'Evolution', min: 0, max: 1, step: 0.01, default: 0.61 },
-  { kind: 'slider', group: 'Material', key: 'thickness', label: 'Tendril thickness', min: 0.1, max: 14, step: 0.1, default: 3.4 },
-  { kind: 'slider', group: 'Material', key: 'foil', label: 'Foil width', min: 0.1, max: 2, step: 0.01, default: 0.94 },
+  { kind: 'slider', group: 'Material', key: 'thickness', label: 'Tendril thickness', min: 0, max: 14, step: 0.1, default: 3.4 },
+  { kind: 'slider', group: 'Material', key: 'foil', label: 'Foil width', min: 0, max: 2, step: 0.01, default: 0.94 },
+  { kind: 'slider', group: 'Material', key: 'length', label: 'Strand length', min: 0.1, max: 3, step: 0.01, default: 1 },
   { kind: 'slider', group: 'Material', key: 'wire', label: 'Wire density', min: 0, max: 1, step: 0.01, default: 0.24 },
   { kind: 'slider', group: 'Material', key: 'current', label: 'Current', min: 0, max: 2, step: 0.01, default: 1.24 },
   { kind: 'color', group: 'Material', key: 'accent', label: 'Filament', default: [185, 255, 14] },
@@ -37,6 +44,7 @@ const controls: ParamControl[] = [
   { kind: 'slider', group: 'Lighting', key: 'lampZ', label: 'Spot depth', min: -6, max: 6, step: 0.01, default: 0.69 },
   { kind: 'slider', group: 'Lighting', key: 'smoke', label: 'Haze', min: 0, max: 0.15, step: 0.001, default: 0.012 },
   ...smokeControls,
+  ...surfaceControls(SURFACE),
   { kind: 'slider', group: 'Camera', key: 'cameraX', label: 'Camera X', min: -2.5, max: 2.5, step: 0.01, default: 0 },
   { kind: 'slider', group: 'Camera', key: 'cameraY', label: 'Camera Y', min: -1.5, max: 1.5, step: 0.01, default: 0 },
   { kind: 'slider', group: 'Camera', key: 'cameraRoll', label: 'Camera roll (°)', min: -360, max: 360, step: 0.1, default: 0 },
@@ -60,6 +68,7 @@ export const millDef: GpuShaderDef = {
     { id: 'razor', label: 'Razor Choir', params: { angle: -0.62, lens: 73, current: 0.16, wire: 0.23, foil: 1.73, speed: 0.36, pressure: 0.78 } },
     { id: 'rust', label: 'Blood Orange', params: { angle: 0.5, lens: 42, accent: [255, 38, 5], current: 1.64, wire: 1, fracture: 0.94, cohesion: 0.32, foil: 0.38 } },
     { id: 'frost', label: 'Cold Start', params: { angle: -0.24, lens: 59, accent: [80, 226, 255], current: 1, wire: 0.94, pressure: 0.12, fracture: 0.28, speed: 0.45 } },
+    ...softLooks(),
   ],
   create: () => { throw new Error('Molting Mill requires the native Forge renderer'); },
 };
@@ -100,8 +109,8 @@ export function millParams(values?: Record<string, unknown> | null) {
     fog: { density: n('smoke') * 0.022, noise: 1, far: 7, ambient: 0.001, heightFalloff: 0.1 },
     optics: { maxCoc: 13, bloom: n('bloom'), exposure: n('exposure'), streak: 0.002, dispersion: 0.001, vignette: 0.32 },
     producers: [
-      { kind: 'matter', preset: 'gyroid-glass', backdrop: 'black', millGrid: grid, millCore, rotation: n('rotation'), evolution: n('evolution'), morphSpeed: n('speed'), ior: 1.49, dispersion: 0.016, frost: 0.035 },
-      { kind: 'mill', thickness: n('thickness'), sweep: n('sweep'), beads: p.emit === true ? n('beads') : 0, radius: n('radius'), speed: n('speed'), pressure: n('pressure'), fracture: n('fracture'), memory: n('memory'), cohesion: n('cohesion'), regrowth: n('regrowth'), foil: n('foil'), wire: n('wire'), current: n('current'), accent },
+      { kind: 'matter', preset: 'gyroid-glass', backdrop: 'black', millGrid: grid, millCore, rotation: n('rotation'), evolution: n('evolution'), coreScale: n('coreSize'), morphSpeed: n('speed'), ior: 1.49, dispersion: 0.016, frost: 0.035 },
+      { kind: 'mill', surface: surfaceParams(p, SURFACE), thickness: n('thickness'), sweep: n('sweep'), beads: p.emit === true ? n('beads') : 0, radius: n('radius'), speed: n('speed'), pressure: n('pressure'), fracture: n('fracture'), memory: n('memory'), cohesion: n('cohesion'), regrowth: n('regrowth'), foil: n('foil'), wire: n('wire'), length: n('length'), current: n('current'), accent, coreScale: p.core === 'still' ? 1 : n('coreSize') },
       ...(lamp ? [{ kind: 'primitive', shape: 'sphere', position, scale: [0.035, 0.035, 0.035], shadow: false,
         material: { emissive: lightColor.map(c => c * 18 * lamp) } }] : []),
     ],

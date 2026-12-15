@@ -1,4 +1,5 @@
 import { forgeSmoke, smokeControls } from './forgeSmoke';
+import { softLooks, surfaceControls, surfaceParams, type SurfaceDefaults } from './forgeSurface';
 import type { LiveEmitterSet } from '$lib/control/liveEmitters';
 import { deriveDefaults, type GpuShaderDef, type ParamControl } from '$lib/renderer/gpuShaderTypes';
 
@@ -13,6 +14,8 @@ function slider(
 ): ParamControl {
   return { kind: 'slider', group, key, label, min, max, step, default: value };
 }
+// The scene's own finish: the Surface group starts here and sends only what changes.
+const SURFACE: SurfaceDefaults = { color: [140, 145, 149], metal: 1, rough: 0.145, glaze: 0.38 };
 const controls: ParamControl[] = [
   slider('Corolla', 'open', 'Unfold', 0, 1, 0.42),
   slider('Corolla', 'breath', 'Breathing', 0, 1, 0.46),
@@ -33,6 +36,7 @@ const controls: ParamControl[] = [
   slider('Core', 'glow', 'Vein light', 0, 12, 2.1),
   slider('Core', 'smoke', 'Haze', 0, 1, 0.14),
   ...smokeControls,
+  ...surfaceControls(SURFACE),
   slider('Camera', 'orbit', 'Orbit', -1.15, 1.15, 0.23),
   slider('Camera', 'cameraX', 'Camera X', -2, 2, 0),
   slider('Camera', 'cameraY', 'Camera Y', -1, 1, 0),
@@ -150,6 +154,7 @@ export const floraDef: GpuShaderDef = {
         smoke: 0.23,
       },
     },
+    ...softLooks(['Porcelain']),
   ],
   create: () => {
     throw new Error('Obsidian Flora requires native Forge');
@@ -218,7 +223,7 @@ export function floraParams(values?: Record<string, unknown> | null, live?: Live
           frost: 0.028,
         },
         {
-          kind: 'flora',
+          kind: 'flora', surface: surfaceParams(p, SURFACE),
           open: n('open'),
           breath: n('breath'),
           petals: Math.round(n('petals')),

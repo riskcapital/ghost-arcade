@@ -1,4 +1,5 @@
 import { forgeSmoke, smokeControls } from './forgeSmoke';
+import { softLooks, surfaceControls, surfaceParams, type SurfaceDefaults } from './forgeSurface';
 import type { LiveEmitterSet } from '$lib/control/liveEmitters';
 import { deriveDefaults, type GpuShaderDef, type ParamControl } from '$lib/renderer/gpuShaderTypes';
 
@@ -48,6 +49,8 @@ const panelControls: ParamControl[] = [
   slider('Structure', 'height', 'Height', 0.35, 1.6, 1),
   slider('Structure', 'depth', 'Thickness', 0.2, 2, 1),
 ];
+// The scene's own finish: the Surface group starts here and sends only what changes.
+const SURFACE: SurfaceDefaults = { color: [75, 81, 89], metal: 0.82, rough: 0.26, glaze: 0.24 };
 const controls: ParamControl[] = [
   {
     kind: 'select',
@@ -99,6 +102,7 @@ const controls: ParamControl[] = [
   slider('Core', 'glow', 'Hot edges', 0, 12, 5),
   slider('Core', 'smoke', 'Haze', 0, 1, 0.32),
   ...smokeControls,
+  ...surfaceControls(SURFACE),
   slider('Camera', 'orbit', 'Orbit', -1.15, 1.15, 0.34),
   slider('Camera', 'cameraX', 'Camera X', -2, 2, 0),
   slider('Camera', 'cameraY', 'Camera Y', -1, 1, 0),
@@ -295,6 +299,7 @@ export const tectonicDef: GpuShaderDef = {
         orbit: -0.24,
       },
     },
+    ...softLooks(),
   ],
   create: () => {
     throw new Error('Fracture Engine requires native Forge');
@@ -368,7 +373,7 @@ export function tectonicParams(values?: Record<string, unknown> | null, live?: L
           frost: 0.028,
         },
         {
-          kind: 'tectonic',
+          kind: 'tectonic', surface: surfaceParams(p, SURFACE),
           shell,
           tiles: Math.round(n('tiles')),
           silhouette: ['diamond', 'obelisk', 'drum', 'hourglass'].indexOf(String(p.silhouette)) + 1,

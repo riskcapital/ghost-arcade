@@ -107,6 +107,8 @@ pub(crate) struct Sculpt {
     pub(crate) erosion_frequency: f32,
     /// Gyroid lattice: cell size (m), sheet half-thickness (m), 0..1 mix.
     pub(crate) mill: [f32; 4],
+    /// Molting Mill core size about its hub (1 = as designed).
+    pub(crate) mill_scale: f32,
     pub(crate) gyroid_cell: f32,
     pub(crate) gyroid_thickness: f32,
     pub(crate) gyroid: f32,
@@ -129,6 +131,7 @@ impl Default for Sculpt {
             erosion: 0.0,
             erosion_frequency: 6.0,
             mill: [0.; 4],
+            mill_scale: 1.0,
             gyroid_cell: 0.25,
             gyroid_thickness: 0.02,
             gyroid: 0.0,
@@ -292,6 +295,7 @@ struct VolumeUniforms {
     emissive: [f32; 4],
     mill: [f32; 4],
     liquid: [f32; 4],
+    mill_scale: [f32; 4],
 }
 
 /// `SdfVolume::picture_map`: three vec4s.
@@ -317,6 +321,7 @@ struct Volume {
     emissive: vec4f,
     mill: vec4f,
     liquid: vec4f,        // liquid flag (one tint, refraction reach from the skin), hollow wall m (drawn as |d + w| - w), caustics (> 0 water, < 0 lava), time s
+    mill_scale: vec4f,    // Molting Mill core size about its hub, -, -, -
 };
 "#;
 
@@ -569,7 +574,8 @@ fn build(@builtin(global_invocation_id) id: vec3u) {
         let scale = vol.mill.z;
         d = scale * millField((p-vec3f(0,0.94,0))/scale,vec4f(2.,vol.mill.y,1.,vol.mill.w));
     } else if (vol.mill.x > 0.0) {
-        d = millField(p - vec3f(0.0,0.8,0.0), vol.mill);
+        let k = vol.mill_scale.x;
+        d = k * millField((p - vec3f(0.0,0.8,0.0)) / k, vol.mill);
     } else {
         d = forms_at(p, time);
     }
@@ -2010,6 +2016,7 @@ impl SdfVolume {
             glow: [l.seam_glow[0], l.seam_glow[1], l.seam_glow[2], if self.over_backdrop { 1.0 } else { 0.0 }],
             emissive: [l.emissive[0], l.emissive[1], l.emissive[2], if self.coarse { 1.0 } else { 0.0 }],
             liquid: [if self.liquid { 1.0 } else { 0.0 }, self.hollow, self.caustics, self.caustic_time % 600.0],
+            mill_scale: [s.mill_scale, 0.0, 0.0, 0.0],
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
         // Keep the request as the cache key. The isotropic GPU box can expand

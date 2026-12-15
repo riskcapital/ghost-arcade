@@ -20,7 +20,9 @@ pub(crate) struct Settings {
     pub glow: f32,
     pub color: [f32; 3],
     pub conduct: Conduct,
-    pub bands: [f32; 2],
+    pub bands: [f32; 2],
+    /// The surface finish (layer::Finish): left out, the scene keeps its own.
+    pub finish: super::layer::Finish,
 }
 
 struct Strikes {

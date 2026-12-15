@@ -22,7 +22,9 @@ pub(crate) struct Settings {
     pub roughness: f32,
     pub glow: f32,
     pub conduct: Conduct,
-    pub bands: [f32; 2],
+    pub bands: [f32; 2],
+    /// The surface finish (layer::Finish): left out, the scene keeps its own.
+    pub finish: super::layer::Finish,
 }
 #[derive(Default)]
 struct Growth {

@@ -19,6 +19,11 @@ pub(super) struct Settings {
     pub radius: f32,
     pub current: f32,
     pub accent: [f32; 3],
+    /// The glass core's size about its hub: strands root on its scaled skin.
+    pub core_scale: f32,
+    /// How far the strands flow out from the core (1 = as designed).
+    pub length: f32,
+    pub finish: super::layer::Finish,
 }
 
 pub(super) struct Mill {
@@ -50,7 +55,7 @@ impl Mill {
             [p.cohesion, p.foil, p.thickness, p.sweep],
             [p.accent[0], p.accent[1], p.accent[2], rows as f32],
             core,
-            [strips as f32, p.radius, 0., 0.],
+            [strips as f32, p.radius, p.core_scale, p.length],
         ];
         self.grid.dispatch(queue, encoder, count, data);
     }

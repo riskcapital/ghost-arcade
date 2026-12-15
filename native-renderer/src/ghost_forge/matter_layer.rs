@@ -148,11 +148,13 @@ pub(crate) struct GlassShape {
     loom: bool,
     loom_form: u8,
     mill_grid: u32,
+    /// Molting Mill: the core's size about its hub (1 = as designed).
+    mill_scale: f32,
 }
 
 impl Default for GlassShape {
     fn default() -> Self {
-        Self { size: 1.0, deform: 0.0, detail: None, drift: 1.0, goo: 1.0, twist: 1.0, offset: [0.0; 2], frost: None, tint: None, over_layer: false, over_space: false, over_black: false, mill: [0.; 3], mill_grid: 144, crown: 0., flora: false, tectonic: false, core_form: 0, core_size: 1., wrapped: false, loom: false, loom_form: 0 }
+        Self { size: 1.0, deform: 0.0, detail: None, drift: 1.0, goo: 1.0, twist: 1.0, offset: [0.0; 2], frost: None, tint: None, over_layer: false, over_space: false, over_black: false, mill: [0.; 3], mill_grid: 144, crown: 0., flora: false, tectonic: false, core_form: 0, core_size: 1., wrapped: false, loom: false, loom_form: 0, mill_scale: 1. }
     }
 }
 
@@ -194,6 +196,7 @@ impl GlassShape {
                 Some("vault") => 1, Some("twist") => 2, _ => 0,
             },
             loom: v.get("loomColumns").and_then(Value::as_bool).unwrap_or(false),
+            mill_scale: num(v, "coreScale", 0.5, 1.5, 1.),
             mill_grid: match v.get("millGrid").and_then(Value::as_u64) { Some(96) => 96, Some(128) => 128, _ => 144 },
             mill: [num(v, "millCore", 0., 3., 0.), num(v, "rotation", -2., 2., 0.), num(v, "evolution", 0., 1., 0.)],
             over_black: v.get("backdrop").and_then(Value::as_str) == Some("black"),
@@ -1145,6 +1148,15 @@ impl MatterLayer {
             self.mill_field = [mode, self.phase * rotation, evolution, if evolution == 0. { 0. } else { self.phase * 1.25 }];
             sdf.sculpt.mill = self.mill_field;
             sdf.sculpt.gyroid = 0.;
+            // Core size: the field is scaled about its hub, and so is the box it is built in.
+            let k = desc.glass.mill_scale;
+            sdf.sculpt.mill_scale = k;
+            if k != 1. {
+                let hub = [0., 0.8, 0.];
+                sdf.min = std::array::from_fn(|i| hub[i] + (sdf.min[i] - hub[i]) * k);
+                sdf.max = std::array::from_fn(|i| hub[i] + (sdf.max[i] - hub[i]) * k);
+                sdf.max[2] = sdf.max[2].min(GLASS_MAX_Z);
+            }
             [desc.glass.mill_grid; 3]
         } else { dims };
         // Glass ripples while a kick plays out.
