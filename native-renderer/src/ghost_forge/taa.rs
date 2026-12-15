@@ -51,10 +51,29 @@ pub(crate) struct TaaFrame {
     pub(crate) reactive: bool,
 }
 
+/// Internal render dimensions for a temporal upscale factor in `[0.5, 1.0]`.
+/// Keeps even dimensions (>= 64) when scaling down so half-res passes align.
+pub(crate) fn scaled_dimensions(output_w: u32, output_h: u32, render_scale: f32) -> (u32, u32) {
+    let s = if render_scale.is_finite() { render_scale.clamp(0.5, 1.0) } else { 1.0 };
+    if s >= 0.999 {
+        return (output_w.max(1), output_h.max(1));
+    }
+    let scale_axis = |n: u32| {
+        let raw = ((n as f32) * s).round() as u32;
+        let clamped = raw.clamp(64.min(n.max(1)), n.max(1));
+        if clamped >= 64 { (clamped & !1).max(64) } else { clamped.max(1) }
+    };
+    (scale_axis(output_w), scale_axis(output_h))
+}
+
 /// The resolve, compiled into the optics module (it reads `luma` from it).
 pub(crate) const TAA_WGSL: &str = r#"
-// --- temporal antialiasing. tex_a: this (jittered) frame, tex_b: velocity
-// (uv from history to now), tex_c: the history, params[0].x: start over.
+// --- temporal antialiasing & temporal upscale.
+// tex_a: this (jittered) frame at internal render resolution;
+// tex_b: velocity (uv from history to now, internal resolution);
+// tex_c: the full-resolution history;
+// tex_d: G-buffer norm_rough (internal resolution, reactive mask in .w);
+// params[0].x: start over (reset), params[0].y: reactive glass enabled.
 // Neighbourhood statistics in tonemapped YCoCg, so the colour box is tight
 // around real edges and one highlight cannot stretch it.
 fn taa_tm(c: vec3f) -> vec3f { return c / (1.0 + luma(c) * frame.optics.w); }
@@ -108,11 +127,25 @@ fn taa_clip(h: vec3f, lo: vec3f, hi: vec3f) -> vec3f {
 
 @fragment
 fn fs_taa(in: FullOut) -> @location(0) vec4f {
-    let size = vec2i(textureDimensions(tex_a));
-    let p = vec2i(in.pos.xy);
+    let src_size = vec2i(textureDimensions(tex_a));
+    let dst_size = vec2i(textureDimensions(tex_c));
+    let upscale = any(src_size != dst_size);
+    // At 1:1 keep the exact integer texel; when upscaling map this output
+    // pixel's unjittered uv into the jittered internal render grid.
+    let sample_uv = select(in.uv, clamp(in.uv + frame.taa.xy, vec2f(0.0), vec2f(1.0)), upscale);
+    let p = select(
+        clamp(vec2i(in.pos.xy), vec2i(0), src_size - 1),
+        clamp(vec2i(floor(sample_uv * vec2f(src_size))), vec2i(0), src_size - 1),
+        upscale,
+    );
     // History alpha carries linear view depth. Never blend it with old depth.
     let depth = textureLoad(depth_tex, p, 0);
-    let center = vec4f(textureLoad(tex_a, p, 0).rgb, min(linear_depth(depth), 65504.0));
+    let cur_rgb = select(
+        textureLoad(tex_a, p, 0).rgb,
+        textureSampleLevel(tex_a, lin, sample_uv, 0.0).rgb,
+        upscale,
+    );
+    let center = vec4f(cur_rgb, min(linear_depth(depth), 65504.0));
     if (params[0].x > 0.5) { return center; }
     var m1 = vec3f(0.0);
     var m2 = vec3f(0.0);
@@ -122,7 +155,7 @@ fn fs_taa(in: FullOut) -> @location(0) vec4f {
     var near_p = p;
     for (var y = -1; y <= 1; y++) {
         for (var x = -1; x <= 1; x++) {
-            let q = clamp(p + vec2i(x, y), vec2i(0), size - 1);
+            let q = clamp(p + vec2i(x, y), vec2i(0), src_size - 1);
             let c = to_ycocg(taa_tm(textureLoad(tex_a, q, 0).rgb));
             m1 += c;
             m2 += c * c;
@@ -136,10 +169,13 @@ fn fs_taa(in: FullOut) -> @location(0) vec4f {
     // for a newly uncovered background pixel across a depth discontinuity.
     let edge = linear_depth(nearest) < center.a * 0.97;
     let vel = textureLoad(tex_b, select(near_p, p, edge), 0).xy;
-    let expected = taa_previous(in.uv, depth);
-    let prev_uv = select(in.uv - vel, expected.xy, all(vel == vec2f(0.0)));
+    let expected = taa_previous(sample_uv, depth);
+    // Mesh velocity is (cur_jittered_uv - prev_unjittered_uv), so subtracting
+    // vel from sample_uv lands on prev_unjittered_uv in both 1:1 and upscale.
+    let prev_uv = select(sample_uv - vel, expected.xy, all(vel == vec2f(0.0)));
     if (expected.z <= 0.0 || !all(prev_uv >= vec2f(0.0)) || !all(prev_uv < vec2f(1.0))) { return center; }
-    let old_z = textureLoad(tex_c, vec2i(prev_uv * vec2f(size)), 0).a;
+    let hist_p = clamp(vec2i(prev_uv * vec2f(dst_size)), vec2i(0), dst_size - 1);
+    let old_z = textureLoad(tex_c, hist_p, 0).a;
     let error_z = abs(old_z - expected.z) / max(expected.z, 0.01);
     let reject = smoothstep(0.015, 0.065, error_z);
     if (reject >= 1.0) { return center; }
@@ -151,8 +187,17 @@ fn fs_taa(in: FullOut) -> @location(0) vec4f {
     let spread = max(hi - lo, sigma * 2.5);
     let history = taa_clip(to_ycocg(taa_tm(taa_history(prev_uv))), mean - spread, mean + spread);
     // Settle over ~12 frames when still; follow faster when moving.
-    let speed = length((in.uv - prev_uv - frame.taa.xy) * vec2f(size));
+    let speed = length((in.uv - prev_uv - select(frame.taa.xy, vec2f(0.0), upscale)) * vec2f(dst_size));
     var alpha = mix(0.08, 0.22, clamp(speed / 16.0, 0.0, 1.0));
+    if (upscale) {
+        // Sub-pixel coverage: output pixels landing directly on this frame's
+        // jittered render texel center contribute more strongly than gaps
+        // between samples, reconstructing crisp edges over the Halton cycle.
+        let src_center_uv = (vec2f(p) + 0.5) / vec2f(src_size);
+        let d_tex = length((sample_uv - src_center_uv) * vec2f(src_size));
+        let coverage = exp(-d_tex * d_tex * 3.5);
+        alpha = clamp(mix(alpha * 0.45, alpha * 1.15, coverage), 0.04, 0.35);
+    }
     // Reactive pixels (animated glass marks its roughness + 2), where the
     // scene asks (params[0].y; Molting Mill's sparkling core): their
     // sparkle lands somewhere new each frame, so history would only dim it.
@@ -193,4 +238,17 @@ fn reprojection_recovers_previous_depth_through_dolly_and_roll() {
     let projected = transform_point(&mul(&previous, &inverse(&current)), ndc);
     let expected = transform_point(&previous, point);
     assert!((projected[3] / world[3] - expected[3]).abs() < 0.001);
+}
+
+#[test]
+fn temporal_upscale_dimensions_preserve_even_alignment_and_bounds() {
+    assert_eq!(scaled_dimensions(1920, 1080, 1.0), (1920, 1080));
+    assert_eq!(scaled_dimensions(1920, 1080, 0.75), (1440, 810));
+    assert_eq!(scaled_dimensions(1920, 1080, 0.67), (1286, 724));
+    assert_eq!(scaled_dimensions(3840, 2160, 0.5), (1920, 1080));
+    // Portrait 9:16
+    assert_eq!(scaled_dimensions(1080, 1920, 0.75), (810, 1440));
+    // Clamp extreme/invalid scales safely
+    assert_eq!(scaled_dimensions(1920, 1080, 0.1), (960, 540));
+    assert_eq!(scaled_dimensions(1920, 1080, f32::NAN), (1920, 1080));
 }

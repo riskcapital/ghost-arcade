@@ -258,15 +258,19 @@ impl Kernel {
         if let Some(error) = pollster::block_on(scope.pop()) {
             return Err(error.to_string());
         }
-        Ok(Self { spec: spec.clone(), mesh: GpuMesh { vertices, indices, index_count: 0 }, pipeline, group, uniforms })
+        Ok(Self { spec: spec.clone(), mesh: GpuMesh { vertices, indices, index_count: 0, generation: 0 }, pipeline, group, uniforms })
     }
 
     pub(crate) fn dispatch(&mut self, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, words: &[u32; UNIFORM_WORDS], count: u32) {
         let count = count.min(self.spec.capacity);
-        self.mesh.index_count = match self.spec.kind {
+        let next_count = match self.spec.kind {
             MeshKind::Strip => count * self.spec.steps * (self.spec.lanes - 1) * 6,
             MeshKind::Blocks => count * 36,
         };
+        if self.mesh.index_count != next_count {
+            self.mesh.bump_topology();
+        }
+        self.mesh.index_count = next_count;
         if count == 0 {
             return;
         }

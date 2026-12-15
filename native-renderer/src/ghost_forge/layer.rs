@@ -208,6 +208,7 @@ pub(crate) fn finish(m: &Value, fallback: MaterialFinish) -> MaterialFinish {
             f(m, "coatRoughness", 0.03, 1., fallback.coating[1]),
             f(m, "coatGlaze", 0., 1., fallback.coating[2]),
         ],
+        coat_metal: f(m, "coatMetal", 0., 1., fallback.coat_metal),
         tint: v3(m, "coatTint", fallback.tint).map(|c| c.clamp(0., 1.)),
         micro: m.get("microPattern").and_then(Value::as_str).map_or(fallback.micro, MicroPattern::parse),
         micro_scale: f(m, "microScale", 1.0, 400.0, fallback.micro_scale),
@@ -634,6 +635,7 @@ impl ForgeSceneDesc {
             aa: o.get("aa").and_then(Value::as_bool).unwrap_or(false),
             taa: o.get("taa").and_then(Value::as_bool).unwrap_or(TAA_BY_DEFAULT),
             reactive_glass: o.get("reactiveGlass").and_then(Value::as_bool).unwrap_or(false),
+            render_scale: f(o, "renderScale", 0.5, 1.0, 1.0),
             ssr: match o.get("ssr") {
                 Some(Value::Bool(on)) => if *on { 1.0 } else { 0.0 },
                 _ => f(o, "ssr", 0.0, 1.0, SSR_BY_DEFAULT),
@@ -1075,6 +1077,7 @@ impl ForgeLayer {
         backdrop: Option<(&wgpu::TextureView, [f32; 4])>,
         collider: Option<(&wgpu::Buffer, &wgpu::Buffer, u32)>,
     ) {
+        self.forge.set_render_scale(device, desc.optics.render_scale);
         if desc.ambient != self.ambient || desc.environment != self.environment {
             self.ambient = desc.ambient;
             self.environment = desc.environment;
@@ -1099,6 +1102,7 @@ impl ForgeLayer {
         match primary {
             Some(m) => {
                 let matter = self.matter.get_or_insert_with(|| MatterLayer::new(device, &self.forge));
+                matter.migrate_primary(owner);
                 let aspect = self.forge.display_aspect.unwrap_or(self.width as f32 / self.height.max(1) as f32);
                 matter.set_backdrop(device, queue, &m.glass, backdrop, &desc.camera, aspect, time);
                 // The model the liquid pours over stands where its `model`
@@ -1495,15 +1499,13 @@ impl ForgeLayer {
             };
             let aspect = self.forge.display_aspect.unwrap_or(self.width as f32 / self.height.max(1) as f32);
             let camera_vp = scene.camera.view_projection(aspect);
+            let shadow_layers = self.forge.assign_shadows(&scene.lights, &scene.camera, aspect);
             let mut spots = Vec::new();
-            let mut shadow_layer = 0usize;
             self.forge.caustic_lights = [0.0; super::MAX_LIGHTS];
             for (i, light) in scene.lights.iter().take(super::MAX_LIGHTS).enumerate() {
-                if !light.casts_shadow || shadow_layer >= super::MAX_SHADOWED {
+                let Some(layer) = shadow_layers[i] else {
                     continue;
-                }
-                let layer = shadow_layer;
-                shadow_layer += 1;
+                };
                 let vp = light.view_projection();
                 if volumes.iter().filter_map(|v| v.bounds()).any(|(lo, hi)| super::caustics::box_in_view(lo, hi, &vp, &camera_vp)) {
                     spots.push(super::caustics::CausticSpot { layer, view_proj: vp, position: light.position });
@@ -1522,11 +1524,11 @@ impl ForgeLayer {
             match self.matter.as_mut() {
                 Some(matter) => {
                     let aspect = self.forge.display_aspect.unwrap_or(self.width as f32 / self.height.max(1) as f32);
-                    matter.encode_surfaces(device, queue, encoder, &self.forge, &prepared, &scene.lights, &camera, self.height, aspect)
+                    matter.encode_surfaces(device, queue, encoder, &self.forge, &prepared, &scene.lights, &camera, self.forge.targets.height, aspect)
                 }
                 None => self.forge.encode_surfaces(encoder, &prepared),
             }
-            if scene.optics.taa || scene.optics.shutter > 0.0 {
+            if scene.optics.taa || scene.optics.render_scale < 0.999 || scene.optics.shutter > 0.0 {
                 self.forge.geometry.snapshot(device, encoder, &scene.meshes);
             }
             if self.stages >= 2 {
@@ -1546,6 +1548,24 @@ impl ForgeLayer {
             }
         }
         self.prev = Some((camera, models));
+        crate::pass_timing::record_forge_telemetry(crate::pass_timing::ForgeTelemetry {
+            render_width: self.forge.targets.width,
+            render_height: self.forge.targets.height,
+            output_width: self.width,
+            output_height: self.height,
+            glass_tier: self.glass_budget.label().to_string(),
+            glass_auto: self.glass_budget.is_auto(),
+            memory_mb: self.memory_bytes() as f32 / (1024.0 * 1024.0),
+        });
+    }
+
+    pub(crate) fn memory_bytes(&self) -> u64 {
+        let mut total = self.forge.memory_bytes();
+        if let Some(m) = &self.matter { total += m.memory_bytes(); }
+        for mesh in self.meshes.values() { total += mesh.memory_bytes(); }
+        for depth in self.depths.values() { total += depth.mesh.memory_bytes(); }
+        for cloth in &self.cloths { total += cloth.mesh.memory_bytes(); }
+        total
     }
 }
 
@@ -1842,6 +1862,11 @@ mod tests {
         assert_eq!(coat.tint, [0., 0.2, 1.]);
         assert_eq!((coat.sheen, coat.attenuation), (1., 1.));
         assert!(!coat.is_none());
+        let mercury = finish(&serde_json::json!({
+            "coverage": 1, "coatMetal": 2, "coatRoughness": 0.03, "microPattern": "liquid", "microStrength": 0.2
+        }), MaterialFinish::NONE);
+        assert_eq!(mercury.coat_metal, 1.0);
+        assert_eq!(mercury.micro, MicroPattern::Liquid);
         // A finish of all zeros is no finish.
         let none = ForgeSceneDesc::from_params(&serde_json::json!({ "forge": { "finish": { "anisotropy": 0 } } }));
         assert!(none.finish.is_none());
@@ -2195,6 +2220,16 @@ struct GlassBudget {
 
 impl GlassBudget {
     fn quarters(&self) -> u32 { 4 - self.level }
+
+    fn is_auto(&self) -> bool { self.auto_target > 0 }
+
+    fn label(&self) -> &'static str {
+        match self.level {
+            1 => "75%",
+            2 => "50%",
+            _ => "100%",
+        }
+    }
 
     fn observe(&mut self, mode: Option<&str>, sample: u64, ms: f64, fps: u32) {
         if mode != Some("auto") || fps == 0 {

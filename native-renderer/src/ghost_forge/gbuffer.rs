@@ -134,9 +134,21 @@ pub(crate) struct GpuMesh {
     pub(crate) vertices: wgpu::Buffer,
     pub(crate) indices: wgpu::Buffer,
     pub(crate) index_count: u32,
+    /// Monotonic topology generation: bumped on in-place same-size topology
+    /// swaps or resets so temporal pose history never smears across unrelated
+    /// vertices.
+    pub(crate) generation: u64,
 }
 
 impl GpuMesh {
+    pub(crate) fn bump_topology(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    pub(crate) fn memory_bytes(&self) -> u64 {
+        self.vertices.size() + self.indices.size()
+    }
+
     pub(crate) fn new(device: &wgpu::Device, vertices: &[Vertex], indices: &[u32]) -> Self {
         use wgpu::util::DeviceExt;
         Self {
@@ -151,6 +163,7 @@ impl GpuMesh {
                 usage: wgpu::BufferUsages::INDEX,
             }),
             index_count: indices.len() as u32,
+            generation: 0,
         }
     }
 
@@ -169,6 +182,7 @@ impl GpuMesh {
                 usage: wgpu::BufferUsages::INDEX,
             }),
             index_count: indices.len() as u32,
+            generation: 0,
         }
     }
 
@@ -194,6 +208,7 @@ impl GpuMesh {
             vertices: buffer("Forge Mesh Vertices (copied)", vertex_bytes, wgpu::BufferUsages::VERTEX),
             indices: buffer("Forge Mesh Indices (copied)", index_bytes, wgpu::BufferUsages::INDEX),
             index_count,
+            generation: 0,
         };
         if vertex_bytes > 0 && index_bytes > 0 {
             encoder.copy_buffer_to_buffer(vertices, 0, &mesh.vertices, 0, vertex_bytes);
@@ -275,7 +290,7 @@ impl DrawUniforms {
         let mut m = draw.material;
         let [amount, roughness, glaze] = m.finish.coating;
         if amount > 0. {
-            m.metallic *= 1. - amount;
+            m.metallic += (m.finish.coat_metal - m.metallic) * amount;
             m.roughness += (roughness - m.roughness) * amount;
             m.clearcoat += (glaze - m.clearcoat) * amount;
             for (channel, tint) in m.albedo.iter_mut().zip(m.finish.tint) {
@@ -516,9 +531,13 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
     let sss = clamp(draw.finish1.y, 0.0, 1.0);
     let sss_color = draw.finish2.rgb;
 
-    // Every spot light through its shadow map and gobo.
+    // Every spot light active in this frustum cluster, through its shadow map,
+    // gobo and short-range screen-space contact shadow.
     var color = vec3f(0.0);
-    for (var i = 0u; i < light_count(); i++) {
+    var lmask = cluster_light_mask(in.cur, in.world);
+    while (lmask != 0u) {
+        let i = countTrailingZeros(lmask);
+        lmask &= lmask - 1u;
         let l = normalize(lights[i].pos.xyz - in.world);
         let raw_n_l = dot(n, l);
         // Light through a translucent surface: from behind, attenuated by
@@ -532,8 +551,11 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
         let n_l_wrap = max((raw_n_l + wrap) / (1.0 + wrap), 0.0);
         if (n_l_wrap <= 0.0) { continue; }
         if (toon > 0.0) { n_l = max(floor(n_l * toon + 0.5) / toon, 0.0); }
-        let radiance = spot_radiance(i, in.world, n, 12);
+        var radiance = spot_radiance(i, in.world, n, 12);
         if (dot(radiance, vec3f(1.0)) <= 0.0) { continue; }
+        if (lights[i].pos.w >= 0.0 && raw_n_l > 0.02) {
+            radiance *= contact_shadow(in.world, n, l);
+        }
         let h = normalize(l + v);
         let n_h = max(dot(n, h), 0.0);
         var f = fresnel(f0, max(dot(v, h), 0.0));
@@ -570,23 +592,28 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
     let r = reflect(-v, reflect_n);
     if (irid > 0.0) { f0 = mix(f0, min(f0 * thin_film(n_v, draw.finish0.y, max(draw.finish0.z, 1.0)) * 2.0 + thin_film(n_v, draw.finish0.y, max(draw.finish0.z, 1.0)) * 0.08, vec3f(1.0)), irid); }
     let occlusion = mix(0.35, 1.0, smoothstep(0.0, 0.6, in.world.y + 0.05));
+    let emissive_bounce = frame.plume_width.yzw;
     let spec_env = env_brdf(f0, rough, n_v);
-    color += (vec3f(1.0) - spec_env) * (1.0 - metal) * albedo * env_diffuse(n) * occlusion;
+    let bounce_dir = 0.35 + 0.65 * clamp(0.5 - 0.5 * n.y, 0.0, 1.0);
+    color += (vec3f(1.0) - spec_env) * (1.0 - metal) * albedo * (env_diffuse(n) + emissive_bounce * bounce_dir) * occlusion;
     // Glossy metal and lacquer reflect what is really around them (last
-    // frame's picture) where the screen-space trace finds it.
+    // frame's picture) where the screen-space trace finds it, with a smooth
+    // emissive-tinted horizon fallback when rays leave the frame.
     var traced = vec4f(0.0);
     if (frame.taa.w > 0.0 && ((rough < 0.45 && metal > 0.3) || cc > 0.1)) {
         traced = ssr_trace(in.world, n, r);
     }
     let base_gloss = 1.0 - smoothstep(0.22, 0.45, rough);
-    var reflection = mix(env_specular(r, rough), traced.rgb, traced.a * select(0.0, base_gloss, metal > 0.3)) * spec_env;
+    let env_ref = reflection_fallback(r, rough, emissive_bounce);
+    var reflection = mix(env_ref, traced.rgb, traced.a * select(0.0, base_gloss, metal > 0.3)) * spec_env;
     if (cc > 0.0) {
         let fc = env_brdf(vec3f(0.04), 0.03, n_v);
-        reflection = reflection * (1.0 - cc * fc) + mix(env_specular(r, 0.03), traced.rgb, traced.a) * cc * fc;
+        let coat_env = reflection_fallback(r, 0.03, emissive_bounce);
+        reflection = reflection * (1.0 - cc * fc) + mix(coat_env, traced.rgb, traced.a) * cc * fc;
     }
     if (sheen > 0.0) {
         let grazing = pow(1.0 - clamp(n_v, 0.0, 1.0), 4.0);
-        reflection += fibre * sheen * grazing * env_specular(r, 0.65) * 0.6;
+        reflection += fibre * sheen * grazing * reflection_fallback(r, 0.65, emissive_bounce) * 0.6;
     }
     color += reflection * occlusion;
     // Non-model draws (data room caps) tint their glow by the vertex colour
@@ -611,9 +638,9 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
 }
 "#;
 
-/// The mesh pass's own WGSL (with the Map Blocks surface it calls).
+/// The mesh pass's own WGSL (with Map Blocks, SSR, clustered lighting and finishes).
 fn mesh_shader_body() -> String {
-    format!("{}{}{}{MESH_SHADER}", super::blocks::SURFACE_FNS, super::ssr::SSR_WGSL, super::finish::FINISH_WGSL)
+    format!("{}{}{}{}{MESH_SHADER}", super::blocks::SURFACE_FNS, super::ssr::SSR_WGSL, super::lighting::LIGHTING_WGSL, super::finish::FINISH_WGSL)
 }
 
 /// The whole mesh pass as compiled, for validation tests.
@@ -936,6 +963,8 @@ pub(crate) fn lit_frame_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             entry(7, float(wgpu::TextureViewDimension::D2Array)),
             // Caustic maps, one layer per shadow layer (caustics.rs).
             entry(8, float(wgpu::TextureViewDimension::D2Array)),
+            // Frustum-clustered light bitmasks (16x12x8 packed as 384 vec4u, lighting.rs).
+            uniform_layout_entry(9, wgpu::ShaderStages::FRAGMENT),
         ],
     })
 }
@@ -944,13 +973,30 @@ struct Pose {
     source: wgpu::Buffer,
     indices: wgpu::Buffer,
     count: u32,
+    generation: u64,
     model: super::camera::Mat4,
     previous: wgpu::Buffer,
 }
 
+fn pose_matches_key(
+    same_buffers: bool,
+    pose_count: u32,
+    pose_gen: u64,
+    draw_count: u32,
+    draw_gen: u64,
+) -> bool {
+    same_buffers && pose_count == draw_count && pose_gen == draw_gen
+}
+
 impl Pose {
     fn matches(&self, draw: &MeshDraw) -> bool {
-        self.source == draw.mesh.vertices && self.indices == draw.mesh.indices && self.count == draw.mesh.index_count
+        pose_matches_key(
+            self.source == draw.mesh.vertices && self.indices == draw.mesh.indices,
+            self.count,
+            self.generation,
+            draw.mesh.index_count,
+            draw.mesh.generation,
+        )
     }
 }
 
@@ -1228,8 +1274,13 @@ impl GeometryPasses {
         !self.poses.is_empty()
     }
 
+    pub(crate) fn pose_memory_bytes(&self) -> u64 {
+        self.poses.iter().map(|p| p.previous.size()).sum()
+    }
+
     // Record only after the last surface pass has consumed the old pose.
-    // Buffer identity survives reordering. New or resized meshes start still.
+    // Buffer identity + topology generation survive reordering while rejecting
+    // in-place same-size topology swaps. New or resized meshes start still.
     pub(super) fn snapshot(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, draws: &[MeshDraw]) {
         let mut budget = 64 * 1024 * 1024u64;
         let mut old = std::mem::take(&mut self.poses);
@@ -1251,7 +1302,7 @@ impl GeometryPasses {
             };
             encoder.copy_buffer_to_buffer(source, 0, &previous, 0, bytes);
             self.poses.push(Pose { source: source.clone(), indices: draw.mesh.indices.clone(),
-                count: draw.mesh.index_count, model: draw.model, previous });
+                count: draw.mesh.index_count, generation: draw.mesh.generation, model: draw.model, previous });
         }
     }
 
@@ -1385,4 +1436,12 @@ impl GeometryPasses {
             pass.draw_indirect(args, 0);
         }
     }
+}
+
+#[test]
+fn pose_generation_rejects_in_place_same_size_topology_swap() {
+    assert!(pose_matches_key(true, 1200, 3, 1200, 3));
+    assert!(!pose_matches_key(true, 1200, 3, 1200, 4), "same-size topology bump must drop stale pose");
+    assert!(!pose_matches_key(true, 1200, 3, 1206, 3), "resized topology must drop stale pose");
+    assert!(!pose_matches_key(false, 1200, 3, 1200, 3), "different buffer identity must drop stale pose");
 }

@@ -784,7 +784,7 @@ pub(crate) fn model_collider_form(bounds: Option<(Vec3, Vec3)>) -> SdfDesc {
 }
 
 /// Rising edges of a 0..1 level, with hysteresis.
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct KickEdge {
     armed: bool,
 }
@@ -927,10 +927,8 @@ fn shape_glass(desc: &MatterDesc, dims: [u32; 3], mut sdf: SdfDesc, phase: f32, 
     (dims, sdf, mill_field)
 }
 
-#[derive(Default)]
-struct StageCore {
-    key: String,
-    volume: Option<SdfVolume>,
+#[derive(Clone, Default)]
+struct CoreClock {
     phase: f32,
     last: Option<f32>,
     edge: KickEdge,
@@ -938,10 +936,19 @@ struct StageCore {
     field: [f32; 4],
 }
 
+#[derive(Default)]
+struct StageCore {
+    key: String,
+    volume: Option<SdfVolume>,
+    clock: CoreClock,
+}
+
 /// A Forge layer's matter: its passes, volume and solver, and the state
 /// the impulse drives.
 pub(crate) struct MatterLayer {
     cores: Vec<StageCore>,
+    primary_key: Option<String>,
+    parked_clocks: std::collections::HashMap<String, CoreClock>,
     matter: Matter,
     volume: Option<(MatterPreset, SdfVolume)>,
     /// Keyed by preset, liquid, pool size and the model it pours over (a
@@ -1067,6 +1074,41 @@ fn cavity_read(
 }
 
 impl MatterLayer {
+    /// Migrate the primary Stage glass clock when the owning slot changes
+    /// (e.g. slot 0 hidden or reordered) so neither the newly promoted primary
+    /// nor the demoted sibling jumps back to phase 0.
+    pub(super) fn migrate_primary(&mut self, next_key: Option<&str>) {
+        if self.primary_key.as_deref() == next_key {
+            return;
+        }
+        if let Some(prev_key) = self.primary_key.take() {
+            let outgoing = CoreClock {
+                phase: self.phase,
+                last: self.last_time,
+                edge: self.edge,
+                kick: self.kick,
+                field: self.mill_field,
+            };
+            if self.parked_clocks.len() >= 16 {
+                self.parked_clocks.clear();
+            }
+            self.parked_clocks.insert(prev_key, outgoing);
+        }
+        if let Some(key) = next_key {
+            let restored = self.cores.iter().position(|c| c.key == key)
+                .map(|i| self.cores.swap_remove(i).clock)
+                .or_else(|| self.parked_clocks.remove(key));
+            if let Some(clock) = restored {
+                self.phase = clock.phase;
+                self.last_time = clock.last;
+                self.edge = clock.edge;
+                self.kick = clock.kick;
+                self.mill_field = clock.field;
+            }
+            self.primary_key = Some(key.to_string());
+        }
+    }
+
     pub(super) fn stage_cores<'a>(&mut self, device: &wgpu::Device, queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder, time: f32,
         quality: u32, extras: impl Iterator<Item = (&'a MatterDesc, super::camera::Mat4)>) {
@@ -1076,18 +1118,22 @@ impl MatterLayer {
             if desc.preset != MatterPreset::GyroidGlass { continue; }
             let mut core = match old.iter().position(|c| &c.key == key) {
                 Some(i) => old.swap_remove(i),
-                None => StageCore { key: key.clone(), ..Default::default() },
+                None => StageCore {
+                    key: key.clone(),
+                    volume: None,
+                    clock: self.parked_clocks.remove(key).unwrap_or_default(),
+                },
             };
-            let dt = (time - core.last.replace(time).unwrap_or(time)).clamp(0., 0.1);
-            if core.edge.rose(desc.impulse) { core.kick = KICK_PHASE; }
-            let step = core.kick * (1. - (-dt * 6.).exp());
-            core.kick -= step;
-            core.phase += dt * desc.morph_speed * desc.preset.morph_rate() + step;
-            let (dims, sdf) = preset_volume(desc.preset, core.phase);
-            let (dims, sdf, field) = shape_glass(desc, dims, sdf, core.phase, core.kick);
+            let dt = (time - core.clock.last.replace(time).unwrap_or(time)).clamp(0., 0.1);
+            if core.clock.edge.rose(desc.impulse) { core.clock.kick = KICK_PHASE; }
+            let step = core.clock.kick * (1. - (-dt * 6.).exp());
+            core.clock.kick -= step;
+            core.clock.phase += dt * desc.morph_speed * desc.preset.morph_rate() + step;
+            let (dims, sdf) = preset_volume(desc.preset, core.clock.phase);
+            let (dims, sdf, field) = shape_glass(desc, dims, sdf, core.clock.phase, core.clock.kick);
             // Fixed ratios preserve the isotropic box even for thin Loom columns.
             let dims = dims.map(|n| n * quality / 4);
-            core.field = field;
+            core.clock.field = field;
             if core.volume.as_ref().is_none_or(|v| v.dims != dims) {
                 core.volume = Some(SdfVolume::new(device, &self.matter.sdf, dims, self.adapter_r16));
             }
@@ -1102,10 +1148,26 @@ impl MatterLayer {
             }
             self.cores.push(core);
         }
+        // Park clocks of any secondary cores that were temporarily hidden.
+        for leftover in old {
+            if self.parked_clocks.len() < 16 {
+                self.parked_clocks.insert(leftover.key, leftover.clock);
+            }
+        }
     }
 
     pub(super) fn mill_anchor(&self) -> [f32; 4] {
-        self.cores.iter().find(|c| c.field[0] > 0.).map_or(self.mill_field, |c| c.field)
+        self.cores.iter().find(|c| c.clock.field[0] > 0.).map_or(self.mill_field, |c| c.clock.field)
+    }
+
+    pub(crate) fn memory_bytes(&self) -> u64 {
+        let mut total = 0u64;
+        if let Some((_, v)) = &self.volume { total += v.memory_bytes(); }
+        if let Some(v) = &self.liquid { total += v.memory_bytes(); }
+        for core in &self.cores {
+            if let Some(v) = &core.volume { total += v.memory_bytes(); }
+        }
+        total
     }
 
     /// The glass and liquid volumes it draws (what caustics refract through).
@@ -1125,6 +1187,8 @@ impl MatterLayer {
     pub(crate) fn new(device: &wgpu::Device, forge: &GhostForge) -> Self {
         Self {
             cores: Vec::new(),
+            primary_key: None,
+            parked_clocks: std::collections::HashMap::new(),
             matter: Matter::new(device, forge),
             volume: None,
             solver: None,
@@ -1632,5 +1696,23 @@ mod tests {
         let mut edge = KickEdge::default();
         let kicks: Vec<bool> = [0.0, 0.6, 0.9, 0.4, 0.6, 0.1, 0.7].iter().map(|&l| edge.rose(l)).collect();
         assert_eq!(kicks, [false, true, false, false, false, false, true]);
+    }
+
+    #[test]
+    fn clock_migration_preserves_phase_when_owner_changes() {
+        let mut parked = std::collections::HashMap::new();
+        let mut cores = vec![StageCore {
+            key: "forge-mill#slot-1".into(),
+            volume: None,
+            clock: CoreClock { phase: 4.25, last: Some(12.0), kick: 0.3, field: [1.0, 0.0, 0.0, 0.0], ..Default::default() },
+        }];
+        // Simulate hiding slot-0 (primary phase 9.5) so slot-1 becomes primary.
+        parked.insert("forge-mill#slot-0".to_string(), CoreClock { phase: 9.5, last: Some(12.0), ..Default::default() });
+        let promoted = cores.iter().position(|c| c.key == "forge-mill#slot-1").map(|i| cores.swap_remove(i).clock).unwrap();
+        assert_eq!(promoted.phase, 4.25);
+        assert_eq!(promoted.kick, 0.3);
+        // Unhiding slot-0 recovers its parked clock.
+        let restored = parked.remove("forge-mill#slot-0").unwrap();
+        assert_eq!(restored.phase, 9.5);
     }
 }

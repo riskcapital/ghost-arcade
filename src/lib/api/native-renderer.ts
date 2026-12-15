@@ -743,8 +743,18 @@ export interface FrameDistribution {
   over: number;
 }
 
+export interface ForgeTelemetry {
+  render_width: number;
+  render_height: number;
+  output_width: number;
+  output_height: number;
+  glass_tier: string;
+  glass_auto: boolean;
+  memory_mb: number;
+}
+
 export interface RendererStatus {
-  frame_profile?: { target: number; wall: FrameDistribution | null; forge: FrameDistribution | null } | null;
+  frame_profile?: { target: number; wall: FrameDistribution | null; forge: FrameDistribution | null; telemetry?: ForgeTelemetry | null } | null;
   gpu_pass_timing?: { frames: number; passes: Record<string, [number, number]> };
   running: boolean;
   backend: BackendKind | null;

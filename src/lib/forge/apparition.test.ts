@@ -51,11 +51,13 @@ describe('the shared Finish controls', async () => {
   const { loomDef, loomParams } = await import('./cathedralLoom');
 
   it('makes the new finishes reversible and keeps transmitted light independent of coverage', () => {
-    for (const finish of ['velvet', 'porcelain', 'wax', 'opal']) {
+    for (const finish of ['velvet', 'porcelain', 'wax', 'opal', 'wet-rock', 'mercury']) {
       expect(apparitionFinish({ finish, finishAmount: 0 })).toBeUndefined();
       const coat = apparitionFinish({ finish, finishAmount: 1, coatingColor: [255, 0, 0] });
       expect(coat).toMatchObject({ coverage: 1, coatTint: [expect.any(Number), 0, 0] });
     }
+    expect(apparitionFinish({ finish: 'wet-rock', finishAmount: 1 })).toMatchObject({ coatGlaze: 0.94, microPattern: 'stone' });
+    expect(apparitionFinish({ finish: 'mercury', finishAmount: 1 })).toMatchObject({ coatMetal: 1, microPattern: 'liquid' });
     expect(apparitionFinish({ finish: 'wax', lightReach: 1 })?.attenuation).toBe(3.5);
     expect(apparitionFinish({ finish: 'wax', lightReach: 0 })?.attenuation).toBe(14);
   });
@@ -78,6 +80,7 @@ describe('the shared Finish controls', async () => {
     expect(apparitionFinish({ finish: 'iridescent', finishAmount: 0.5 })).toMatchObject({ iridescence: 0.5 });
     expect(apparitionFinish({ finish: 'hammered', finishAmount: 9 })).toMatchObject({ microStrength: 1 });
     expect(apparitionOptics({ taa: false, reflections: -3, caustics: 'auto' })).toMatchObject({ taa: false, ssr: 0, caustics: 'auto' });
+    expect(apparitionOptics({ taa: false, renderScale: '0.67' })).toMatchObject({ taa: true, renderScale: 0.67 });
     expect(loomParams({ finish: 'turned' }).forge.finish).toMatchObject({ anisotropyRotation: 90 });
   });
 

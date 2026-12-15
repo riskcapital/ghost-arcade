@@ -859,7 +859,7 @@ impl Engine {
             vertices: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("Map Blocks Wall"),
                 size: count as u64 * VERTEX_BYTES,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::VERTEX,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_SRC,
                 mapped_at_creation: false,
             }),
             indices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -868,6 +868,7 @@ impl Engine {
                 usage: wgpu::BufferUsages::INDEX,
             }),
             index_count: topo.indices.len() as u32,
+            generation: 0,
         };
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Map Blocks Skin"),

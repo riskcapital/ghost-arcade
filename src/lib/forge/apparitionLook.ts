@@ -10,7 +10,7 @@ import type { ParamControl } from '$lib/renderer/gpuShaderTypes';
  * sparkle without TAA to settle it).
  */
 
-export type MetalFinish = 'polished' | 'brushed' | 'turned' | 'hammered' | 'iridescent' | 'frosted' | 'porcelain' | 'velvet' | 'opal' | 'wax';
+export type MetalFinish = 'polished' | 'brushed' | 'turned' | 'hammered' | 'iridescent' | 'frosted' | 'porcelain' | 'velvet' | 'opal' | 'wax' | 'wet-rock' | 'mercury';
 
 const FINISHES: { value: MetalFinish; label: string }[] = [
   { value: 'polished', label: 'Polished' },
@@ -23,6 +23,8 @@ const FINISHES: { value: MetalFinish; label: string }[] = [
   { value: 'velvet', label: 'Velvet' },
   { value: 'opal', label: 'Opal' },
   { value: 'wax', label: 'Wax' },
+  { value: 'wet-rock', label: 'Wet rock' },
+  { value: 'mercury', label: 'Mercury' },
 ];
 
 export type CausticsMode = 'auto' | 'full' | 'floor' | 'off';
@@ -46,10 +48,16 @@ export const apparitionControls: ParamControl[] = [
   { kind: 'slider', group: 'Surface', key: 'finishAmount', label: 'Finish amount', min: 0, max: 1, step: 0.01, default: 0.6,
     showWhen: { finish: FINISHES.filter((f) => f.value !== 'polished').map((f) => f.value) } },
   { kind: 'color', group: 'Surface', key: 'coatingColor', label: 'Coating color', default: [255, 255, 255],
-    showWhen: { finish: ['porcelain', 'wax', 'opal', 'velvet'] } },
+    showWhen: { finish: ['porcelain', 'wax', 'opal', 'velvet', 'wet-rock', 'mercury'] } },
   { kind: 'slider', group: 'Surface', key: 'lightReach', label: 'Light penetration', min: 0, max: 1, step: 0.01, default: 0.5,
     showWhen: { finish: ['porcelain', 'wax', 'opal'] } },
   { kind: 'toggle', group: 'Surface', key: 'taa', label: 'Temporal antialiasing', default: true },
+  { kind: 'select', group: 'Surface', key: 'renderScale', label: 'Render resolution', default: '1', options: [
+    { value: '1', label: '100% (Native)' },
+    { value: '0.75', label: '75% (Temporal upscale)' },
+    { value: '0.67', label: '67% (Balanced upscale)' },
+    { value: '0.5', label: '50% (Performance upscale)' },
+  ] },
   { kind: 'slider', group: 'Surface', key: 'reflections', label: 'Screen reflections', min: 0, max: 1, step: 0.01, default: 1 },
   // Light the glass focuses onto what lies beyond it. Auto: full on High and
   // Ultra, the stage floor only on Balanced, none on Low.
@@ -69,14 +77,17 @@ const unit = (value: unknown, fallback: number) => {
 /** The optics keys these controls set (merged into a scene's `optics`). */
 const CAUSTICS: CausticsMode[] = ['auto', 'full', 'floor', 'off'];
 
-export function apparitionOptics(p: Record<string, unknown>, defaults: ApparitionDefaults = DEFAULTS): { taa: boolean; ssr: number; caustics: CausticsMode; causticStrength: number } {
+export function apparitionOptics(p: Record<string, unknown>, defaults: ApparitionDefaults = DEFAULTS): { taa: boolean; ssr: number; caustics: CausticsMode; causticStrength: number; renderScale?: number } {
   const caustics = CAUSTICS.includes(p.caustics as CausticsMode) ? p.caustics as CausticsMode : defaults.caustics ?? 'off';
   const s = Number(p.causticStrength ?? 1);
+  const rawScale = Number(p.renderScale ?? 1);
+  const renderScale = Number.isFinite(rawScale) ? Math.min(1, Math.max(0.5, rawScale)) : 1;
   return {
-    taa: typeof p.taa === 'boolean' ? p.taa : defaults.taa,
+    taa: renderScale < 0.999 ? true : typeof p.taa === 'boolean' ? p.taa : defaults.taa,
     ssr: unit(p.reflections, defaults.reflections),
     caustics,
     causticStrength: Number.isFinite(s) ? Math.min(3, Math.max(0, s)) : 1,
+    ...(renderScale < 0.999 ? { renderScale } : {}),
   };
 }
 
@@ -87,13 +98,20 @@ export function apparitionFinish(p: Record<string, unknown>): Record<string, unk
     case 'porcelain':
     case 'velvet':
     case 'opal':
-    case 'wax': {
+    case 'wax':
+    case 'wet-rock':
+    case 'mercury': {
       if (!amount) return undefined;
       const color = Array.isArray(p.coatingColor) ? p.coatingColor : [];
       const tint = (base: number[]) => base.map((v, i) => v * unit(Number(color[i] ?? 255) / 255, 1) ** 2.2);
       const reach = 4 ** (0.5 - unit(p.lightReach, 0.5));
       const coat = { coverage: amount };
       if (p.finish === 'velvet') return { ...coat, coatTint: tint([0.16, 0.095, 0.13]), coatRoughness: 0.84, sheen: amount };
+      if (p.finish === 'wet-rock') return { ...coat, coatTint: tint([0.055, 0.062, 0.072]), coatRoughness: 0.42,
+        coatGlaze: 0.94, microPattern: 'stone', microScale: 24, microStrength: amount * 0.85 };
+      if (p.finish === 'mercury') return { ...coat, coatMetal: 1, coatTint: tint([0.92, 0.94, 0.98]), coatRoughness: 0.03,
+        coatGlaze: 0.35, iridescence: amount * 0.18, filmThicknessNm: 260, filmIor: 1.8,
+        microPattern: 'liquid', microScale: 12, microStrength: amount * 0.22 };
       if (p.finish === 'wax') return { ...coat, coatTint: tint([0.91, 0.61, 0.33]), coatRoughness: 0.46,
         coatGlaze: 0.07, sss: amount, sssColor: [1, 0.36, 0.12], attenuation: 7 * reach };
       if (p.finish === 'opal') return { ...coat, coatTint: tint([0.53, 0.79, 0.9]), coatRoughness: 0.24,

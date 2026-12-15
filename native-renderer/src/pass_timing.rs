@@ -315,6 +315,17 @@ impl Window {
     }
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub struct ForgeTelemetry {
+    pub render_width: u32,
+    pub render_height: u32,
+    pub output_width: u32,
+    pub output_height: u32,
+    pub glass_tier: String,
+    pub glass_auto: bool,
+    pub memory_mb: f32,
+}
+
 #[derive(Default)]
 struct Cadence {
     last: Option<std::time::Instant>,
@@ -322,10 +333,17 @@ struct Cadence {
     wall: Window,
     forge: Window,
     last_forge: Option<std::time::Instant>,
+    telemetry: Option<(ForgeTelemetry, std::time::Instant)>,
 }
 
 thread_local! {
     static CADENCE: RefCell<Cadence> = RefCell::new(Cadence::default());
+}
+
+pub fn record_forge_telemetry(telemetry: ForgeTelemetry) {
+    CADENCE.with_borrow_mut(|c| {
+        c.telemetry = Some((telemetry, std::time::Instant::now()));
+    });
 }
 
 pub fn frame_start(target: u32) {
@@ -345,6 +363,7 @@ pub struct FrameProfile {
     target: u32,
     wall: Option<Distribution>,
     forge: Option<Distribution>,
+    telemetry: Option<ForgeTelemetry>,
 }
 
 pub fn profile() -> FrameProfile {
@@ -354,6 +373,7 @@ pub fn profile() -> FrameProfile {
             target: c.target,
             wall: c.wall.summary(budget),
             forge: c.last_forge.filter(|t| t.elapsed().as_secs_f64() < 2.).and_then(|_| c.forge.summary(budget)),
+            telemetry: c.telemetry.as_ref().filter(|(_, t)| t.elapsed().as_secs_f64() < 2.).map(|(v, _)| v.clone()),
         }
     })
 }

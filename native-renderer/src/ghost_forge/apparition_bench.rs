@@ -24,6 +24,13 @@ fn variants() -> Vec<(&'static str, Value)> {
         ("hammered", json!({ "optics": on, "finish": { "microPattern": "hammered", "microScale": 28, "microStrength": 0.6 } })),
         ("iridescent", json!({ "optics": on, "finish": { "iridescence": 0.6, "filmThicknessNm": 420, "filmIor": 1.5 } })),
         ("frosted", json!({ "optics": on, "finish": { "microPattern": "frost", "microScale": 45, "microStrength": 0.6 } })),
+        ("porcelain", json!({ "optics": on, "finish": { "coverage": 1.0, "coatTint": [0.94, 0.91, 0.82], "coatRoughness": 0.3, "coatGlaze": 0.68, "sss": 0.42, "sssColor": [1.0, 0.71, 0.47], "attenuation": 42.0 } })),
+        ("wax", json!({ "optics": on, "finish": { "coverage": 1.0, "coatTint": [0.91, 0.61, 0.33], "coatRoughness": 0.46, "coatGlaze": 0.07, "sss": 1.0, "sssColor": [1.0, 0.36, 0.12], "attenuation": 7.0 } })),
+        ("opal", json!({ "optics": on, "finish": { "coverage": 1.0, "coatTint": [0.53, 0.79, 0.9], "coatRoughness": 0.24, "coatGlaze": 0.5, "sss": 0.65, "sssColor": [0.25, 0.8, 1.0], "attenuation": 16.0, "iridescence": 0.85, "filmThicknessNm": 560, "filmIor": 1.46 } })),
+        ("velvet", json!({ "optics": on, "finish": { "coverage": 1.0, "coatTint": [0.16, 0.095, 0.13], "coatRoughness": 0.84, "sheen": 1.0 } })),
+        ("wet-rock", json!({ "optics": on, "finish": { "coverage": 1.0, "coatTint": [0.055, 0.062, 0.072], "coatRoughness": 0.42, "coatGlaze": 0.94, "microPattern": "stone", "microScale": 24, "microStrength": 0.85 } })),
+        ("mercury", json!({ "optics": on, "finish": { "coverage": 1.0, "coatMetal": 1.0, "coatTint": [0.92, 0.94, 0.98], "coatRoughness": 0.03, "coatGlaze": 0.35, "iridescence": 0.18, "filmThicknessNm": 260, "filmIor": 1.8, "microPattern": "liquid", "microScale": 12, "microStrength": 0.22 } })),
+        ("upscale75", json!({ "optics": { "taa": true, "ssr": 1.0, "renderScale": 0.75 } })),
         // A test card through the first spot (the bench stands in for the
         // app's layer frame).
         ("gobo", json!({ "optics": on, "gobo": true })),

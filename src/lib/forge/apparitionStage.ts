@@ -55,6 +55,8 @@ export interface StagePlace {
   scale: number;
 }
 export interface StageSystem {
+  /** Stable slot identity so hiding/reordering duplicate systems preserves glass caches & clocks. */
+  id?: string;
   system: string;
   params?: Record<string, unknown>;
   place: StagePlace;
@@ -157,6 +159,7 @@ function supported(id: string, draft?: string) {
 export function stageSystems(p: Record<string, unknown>, draft?: string): StageSystem[] {
   if (Array.isArray(p.systems)) {
     return (p.systems as StageSystem[])
+      .map((s, idx) => (s && typeof s === 'object' ? { ...s, id: s.id ?? `sys-${idx}` } : s))
       .filter((s) => s && typeof s.system === 'string' && supported(s.system) && s.place?.position?.length === 3)
       .slice(0, STAGE_SLOTS);
   }
@@ -166,6 +169,7 @@ export function stageSystems(p: Record<string, unknown>, draft?: string): StageS
     const id = String(p[`stage${i}System`] ?? system);
     if (!supported(id, draft) || p[`stage${i}Hidden`]) continue;
     out.push({
+      id: `slot-${i}`,
       system: id,
       params: (p[`stage${i}Params`] as Record<string, unknown>) ?? {},
       place: {
@@ -241,9 +245,10 @@ export function stageParams(
         if (cores.size && q.preset !== 'gyroid-glass') continue;
         const occurrence = cores.get(s.system) ?? 0;
         cores.set(s.system, occurrence + 1);
+        const coreId = s.id ? `${s.id}` : String(occurrence);
         producers.push({
           ...q,
-          stageCore: s.system + '#' + occurrence,
+          stageCore: `${s.system}#${coreId}`,
           place: { position: place.position, rotationY: place.turn, scale: place.scale },
         });
       } else if (PLACED_KINDS.has(q.kind)) {
