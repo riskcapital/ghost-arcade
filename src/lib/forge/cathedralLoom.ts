@@ -21,6 +21,18 @@ const controls: ParamControl[] = [
   slider('Strings', 'amplitude', 'Excursion', 0, 2, 0.94),
   slider('Strings', 'gauge', 'Gauge', 0.3, 4, 1.38),
   slider('Strings', 'speed', 'Speed', 0, 3, 0.84),
+  {
+    kind: 'select',
+    group: 'Glass',
+    key: 'glassForm',
+    label: 'Form',
+    default: 'fluted',
+    options: [
+      { value: 'fluted', label: 'Fluted Column' },
+      { value: 'vault', label: 'Vaulted Arch' },
+      { value: 'twist', label: 'Twisted Monolith' },
+    ],
+  },
   { kind: 'color', group: 'Pendulum', key: 'color', label: 'Light color', default: [255, 177, 81] },
   slider('Pendulum', 'swing', 'Swing', 0, 1.35, 0.81),
   slider('Pendulum', 'power', 'Lamp power', 0, 3, 0.83),
@@ -52,6 +64,7 @@ export const loomDef: GpuShaderDef = {
       id: 'vespers',
       label: 'Vespers',
       params: {
+        glassForm: 'vault',
         orbit: -0.62,
         lens: 55,
         swing: 0.38,
@@ -97,6 +110,7 @@ export const loomDef: GpuShaderDef = {
       id: 'wire',
       label: 'Wire Study',
       params: {
+        glassForm: 'twist',
         orbit: -0.84,
         lens: 92,
         cameraX: -0.42,
@@ -177,13 +191,14 @@ export function loomParams(values?: Record<string, unknown> | null, live?: LiveE
         spot([-2.7, 3.6, 1.6], [0.62, 0.81, 1], 680, 0.56),
         spot([2.3, 2.1, -2.2], [1, 0.7, 0.44], 730, 0.55),
       ],
-      fog: { density: n('smoke') * 0.002, far: 8, noise: 0.92, ambient: 0.001, heightFalloff: 0.16 },
+      fog: { density: n('smoke') * 0.012, far: 8, noise: 0.92, ambient: 0.001, heightFalloff: 0.16 },
       optics: { bloom: n('bloom'), exposure: n('exposure'), streak: 0.002, maxCoc: 16, vignette: 0.36 },
       producers: [
         {
           kind: 'matter',
           preset: 'gyroid-glass',
           loomColumns: true,
+          loomForm: p.glassForm === 'vault' || p.glassForm === 'twist' ? p.glassForm : 'fluted',
           backdrop: 'black',
           morphSpeed: 0,
           ior: 1.52,

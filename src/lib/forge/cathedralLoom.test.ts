@@ -23,3 +23,12 @@ it('maps Touch Stage to the harp and bounds modulation', () => {
   expect(harp.forces).toHaveLength(4);
   expect(harp.forces?.[0].position).toEqual([-1.75, 0.5, 0]);
 });
+
+it('selects the interlocked glass and scales stage smoke', () => {
+  for (const form of ['fluted', 'vault', 'twist']) {
+    const stage = loomParams({ glassForm: form, smoke: 1 }).forge;
+    expect(stage.producers[0]).toMatchObject({ loomForm: form });
+    expect(stage.fog.density).toBeCloseTo(0.012);
+  }
+  expect(loomParams({ glassForm: 'bad' }).forge.producers[0]).toMatchObject({ loomForm: 'fluted' });
+});

@@ -36,6 +36,18 @@ impl Default for Strikes {
     }
 }
 impl Strikes {
+    // Store strike times on the unscaled transport clock. After the
+    // tail dies the upload becomes constant again, even at zero speed.
+    fn write_ages(&self, now: f32, out: &mut [[f32; 4]]) {
+        for (dst, &[start, height, strength, direction]) in out.iter_mut().zip(&self.notes) {
+            let age = (now - start).max(0.);
+            *dst = if strength > 0. && age < 4. {
+                [age, height, strength, direction]
+            } else {
+                [0.; 4]
+            };
+        }
+    }
     fn stroke(&mut self, finger: usize, x: f32, height: f32, strength: f32, t: f32) {
         let prior = self.previous[finger].replace(x);
         let a = prior.unwrap_or(x);
@@ -58,7 +70,7 @@ impl Strikes {
 
 pub(super) struct Loom {
     pub strings: KineticMesh<230, 96, 9, BLOCKS>,
-    pub brass: KineticMesh<24, 96, 9, BLOCKS>,
+    pub brass: KineticMesh<24, 96, 32, BLOCKS>,
     history: AsymmetricMemory,
     strikes: Strikes,
     last: Option<f32>,
@@ -79,7 +91,7 @@ impl Loom {
         encoder: &mut wgpu::CommandEncoder,
         p: &Settings,
         t: f32,
-    ) -> [f32; 3] {
+    ) -> ([f32; 3], [f32; 3]) {
         if self
             .last
             .is_some_and(|last| !(0.0..=0.5).contains(&(t - last)))
@@ -99,7 +111,7 @@ impl Loom {
         let phase = motion[0];
         for (i, [x, y, _, force]) in p.conduct.forces.iter().copied().enumerate() {
             if force > 0. {
-                self.strikes.stroke(i, x, y, force, phase)
+                self.strikes.stroke(i, x, y, force, t)
             } else {
                 self.strikes.previous[i] = None
             }
@@ -107,7 +119,7 @@ impl Loom {
         if self.strikes.previous[4].is_none() {
             self.strikes.previous[4] = Some(p.strum * 1.75);
         }
-        self.strikes.stroke(4, p.strum * 1.75, 0.43, 1., phase);
+        self.strikes.stroke(4, p.strum * 1.75, 0.43, 1., t);
         let a = p.swing * (phase * 1.27).sin();
         let lamp = [a.sin() * 1.67, 2.52 - a.cos() * 1.67, 0.48];
         let mut data = [[0.; 4]; BLOCKS];
@@ -115,11 +127,16 @@ impl Loom {
         data[1] = [p.amplitude, p.mode, p.gauge, 0.];
         data[2] = [p.color[0], p.color[1], p.color[2], p.glow];
         data[3] = [lamp[0], lamp[1], lamp[2], 0.];
-        data[4..].copy_from_slice(&self.strikes.notes);
+        self.strikes.write_ages(t, &mut data[4..]);
         self.strings.dispatch(queue, encoder, 230, data);
+        // Only the lamp pose and gimbal phase affect the brass.
+        data[4..].fill([0.; 4]);
+        data[0] = [phase, 0., 0., 0.];
         data[1][3] = 1.;
         self.brass.dispatch(queue, encoder, 24, data);
-        lamp
+        let trail = p.swing * (phase * 1.27 - 0.38).sin();
+        let aim = [0.86 * trail.sin(), 0.88 + 0.23 * trail.sin().powi(2), -0.36];
+        (lamp, aim)
     }
 }
 
@@ -139,4 +156,15 @@ fn loom_weave_and_strum() {
     assert!(s.notes.iter().all(|n| n[0] == 2.));
     s.stroke(0, 1.75, 0.5, 1., 3.);
     assert!(s.notes.iter().all(|n| n[0] == 2.));
+}
+
+#[test]
+fn loom_strum_ages_while_motion_is_stopped() {
+    let mut strikes = Strikes::default();
+    strikes.stroke(0, 0., 0.5, 1., 12.);
+    let mut out = [[0.; 4]; STRINGS];
+    strikes.write_ages(12.125, &mut out);
+    assert!(out.iter().any(|n| n[0] == 0.125 && n[2] > 0.));
+    strikes.write_ages(16., &mut out);
+    assert!(out.iter().all(|n| *n == [0.; 4]));
 }

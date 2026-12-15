@@ -37,6 +37,7 @@ pub(crate) enum Shape {
     /// A sphere with a noise-displaced skin.
     Blob { radius: f32, bumps: f32, frequency: f32 },
     /// A rounded box twisted about its y axis (`twist` radians per metre).
+    Vault { height: f32 },
     FlutedColumn { radius: f32, height: f32 },
     TwistBox { half: Vec3, round: f32, twist: f32 },
 }
@@ -242,6 +243,7 @@ impl GpuForm {
             Shape::Torus { major, minor } => (2, [major, minor, 0.0, 0.0]),
             Shape::Capsule { half_axis, radius } => (3, [half_axis[0], half_axis[1], half_axis[2], radius]),
             Shape::Blob { radius, bumps, frequency } => (4, [radius, bumps, frequency, 0.0]),
+            Shape::Vault { height } => (7, [height, 0., 0., 0.]),
             Shape::FlutedColumn { radius, height } => (6, [radius, height, 0., 0.]),
             Shape::TwistBox { half, round, .. } => (5, [half[0], half[1], half[2], round]),
         };
@@ -481,6 +483,13 @@ fn form_distance(f: Form, p: vec3f, time: f32) -> f32 {
         case 4u: {
             let n = noised(q * a.z + vec3f(0.0, time * 0.25, 0.0)).x;
             return (length(q) - a.x - a.y * n) * 0.7;
+        }
+        case 7u: {
+            // Intersection of offset circles above the spring line, straight jambs below.
+            let crown=length(vec2f(abs(q.x)+0.23,max(0.0,q.y-a.x+0.42)));
+            let shell=max(crown-0.48,0.361-crown);
+            let d=vec3f(shell,-q.y-a.x,abs(q.z)-0.119)+0.018;
+            return length(max(d,vec3f(0)))+min(max(d.x,max(d.y,d.z)),0.0)-0.018;
         }
         case 6u: {
             let r=length(q.xz);

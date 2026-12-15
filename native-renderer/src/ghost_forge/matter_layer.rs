@@ -140,12 +140,13 @@ pub(crate) struct GlassShape {
     pub(crate) over_black: bool,
     mill: [f32; 3],
     loom: bool,
+    loom_form: u8,
     mill_grid: u32,
 }
 
 impl Default for GlassShape {
     fn default() -> Self {
-        Self { size: 1.0, deform: 0.0, detail: None, drift: 1.0, goo: 1.0, twist: 1.0, offset: [0.0; 2], frost: None, tint: None, over_layer: false, over_space: false, over_black: false, mill: [0.; 3], mill_grid: 144, loom: false }
+        Self { size: 1.0, deform: 0.0, detail: None, drift: 1.0, goo: 1.0, twist: 1.0, offset: [0.0; 2], frost: None, tint: None, over_layer: false, over_space: false, over_black: false, mill: [0.; 3], mill_grid: 144, loom: false, loom_form: 0 }
     }
 }
 
@@ -175,6 +176,9 @@ impl GlassShape {
             frost: opt("frost", 0.0, 0.6),
             tint,
             over_layer: v.get("backdrop").and_then(Value::as_str) == Some("layer"),
+            loom_form: match v.get("loomForm").and_then(Value::as_str) {
+                Some("vault") => 1, Some("twist") => 2, _ => 0,
+            },
             loom: v.get("loomColumns").and_then(Value::as_bool).unwrap_or(false),
             mill_grid: match v.get("millGrid").and_then(Value::as_u64) { Some(96) => 96, Some(128) => 128, _ => 144 },
             mill: [num(v, "millCore", 0., 3., 0.), num(v, "rotation", -2., 2., 0.), num(v, "evolution", 0., 1., 0.)],
@@ -207,6 +211,7 @@ impl GlassShape {
                 Shape::Capsule { half_axis, radius } => Shape::Capsule { half_axis: half_axis.map(|h| h * s), radius: radius * s },
                 Shape::Blob { radius, bumps, frequency } => Shape::Blob { radius: radius * s, bumps: bumps * s, frequency: frequency / s },
                 // Twist is per metre: a scaled column keeps its turns.
+                Shape::Vault { height } => Shape::Vault { height: height*s },
                 Shape::FlutedColumn { radius, height } => Shape::FlutedColumn { radius: radius*s, height: height*s },
                 Shape::TwistBox { half, round, twist } => Shape::TwistBox { half: half.map(|h| h * s), round: round * s, twist: twist / s * self.twist },
             };
@@ -1050,12 +1055,18 @@ impl MatterLayer {
         self.mill_field = [0.; 4];
         let [mode, rotation, evolution] = desc.glass.mill;
         let dims = if desc.glass.loom && desc.preset == MatterPreset::GyroidGlass {
-            sdf.min = [-1.8, -0.24, -0.96];
-            sdf.max = [1.8, 2.16, -0.24];
+            sdf.min = [-1.8, -0.24, -0.72];
+            sdf.max = [1.8, 2.16, 0.0];
             sdf.sculpt = Sculpt::default();
             sdf.forms = (-2..=2).map(|bank: i32| {
                 let half = 1.04 - 0.079 * bank.abs() as f32;
-                Form::new(Shape::FlutedColumn { radius: 0.225, height: half }, [bank as f32 * 0.7, half - 0.12, -0.64])
+                let shape = match desc.glass.loom_form {
+                    1 => Shape::Vault { height: half },
+                    2 => Shape::TwistBox { half: [0.19,half,0.135], round: 0.028,
+                        twist: if bank % 2 == 0 { 1.7 } else { -1.7 } },
+                    _ => Shape::FlutedColumn { radius: 0.225, height: half },
+                };
+                Form::new(shape, [bank as f32 * 0.7, half - 0.12, -0.36])
             }).collect();
             sdf.look.absorption = [2.3, 1.45, 0.96];
             [240, 160, 48]

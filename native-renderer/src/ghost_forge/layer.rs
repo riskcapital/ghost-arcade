@@ -1005,8 +1005,11 @@ impl ForgeLayer {
         let mut lights = desc.lights.clone();
         if let Some(p) = desc.producers.iter().find_map(|p| if let Producer::Loom(p) = p { Some(p) } else { None }) {
             let loom = self.loom.get_or_insert_with(|| super::loom::Loom::new(device));
-            let lamp = loom.update(queue, encoder, p, time);
-            if let Some(spot) = lights.first_mut() { spot.position = lamp; }
+            let (lamp, aim) = loom.update(queue, encoder, p, time);
+            if let Some(spot) = lights.first_mut() {
+                spot.position = lamp;
+                spot.target = aim;
+            }
             let id = super::camera::IDENTITY;
             let bulb = mul(&translation(lamp), &scale([0.078; 3]));
             for (mesh,model,material,casts_shadow) in [

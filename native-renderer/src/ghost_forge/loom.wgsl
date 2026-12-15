@@ -22,7 +22,7 @@ fn fixture(k:u32,u:f32)->vec3f {
     if(k>=21u){
         let a=u*TAU;
         let r=0.054+0.013*f32(k-21u);
-        let tilt=f32(k-21u)*1.047+m.motion.x*0.38;
+        let tilt=f32(k-21u)*1.047+m.motion.x*select(0.38,-0.51,k==22u);
         return m.lamp.xyz+r*vec3f(cos(a)*cos(tilt),sin(a),cos(a)*sin(tilt));
     }
     let bank=f32(k/4u);
@@ -30,7 +30,9 @@ fn fixture(k:u32,u:f32)->vec3f {
     if(j<2u){return rail(bank,u,j==0u);}
     let edge=f32(j-2u);
     let brace=mix(rail(bank,edge,false),rail(bank,edge,true),u);
-    return brace+vec3f(0.0,0.0,-0.37*sin(PI*u));
+    // Draw the two springers inward around the glass. Meet the original rails at both ends.
+    let clasp=sin(PI*u);
+    return brace+vec3f((1.0-2.0*edge)*0.052*clasp,0.0,(-0.36-brace.z)*clasp);
 }
 fn filament(k:u32,u:f32,note:vec4f)->vec3f {
     let f=f32(k%46u)/45.0;
@@ -44,7 +46,7 @@ fn filament(k:u32,u:f32,note:vec4f)->vec3f {
     let taut=m.motion.y;
     // Endpoints are fixed. The slack bow follows a normalized catenary.
     let slack=(cosh(1.5)-cosh(3.0*u-1.5))/(cosh(1.5)-1.0);
-    let age=max(0.0,t-note.x);
+    let age=note.x;
     let strike=note.z*exp(-age*2.15);
     let ring=sin(mode*PI*u)*sin(t*6.4+h+f*4.0);
     let overtone=sin(PI*u*7.0)*cos(t*12.0+h);
@@ -72,7 +74,7 @@ fn weave(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) row
     let refDir=select(vec3f(0,0,1),vec3f(0,1,0),abs(tangent.z)>0.96);
     let side=normalize(cross(tangent,refDir));
     let binormal=cross(tangent,side);
-    let age=max(0.0,m.motion.x-note.x);
+    let age=note.x;
     let strike=note.z*exp(-age*2.1);
     let light=exp(-abs(u-fract(m.motion.x*0.32+f32(k)*0.007))*29.0);
     let flare=select(0.0,1.0,k%13u==0u);
@@ -83,9 +85,27 @@ fn weave(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) row
         if(k>=20u){radius=select(0.0028,0.004,k==20u);}
         emission=vec3f(0);
     }
-    for(var j=0u;j<9u;j++){
-        let a=f32(j)*TAU/8.0;
-        let n=side*cos(a)+binormal*sin(a);
-        vertices[(k*97u+row)*9u+j]=Vertex(p+n*radius,0u,n,pack4x8unorm(vec4f(emission,1)));
+    // Duplicate each bevel's ends for hard normals. The eight-sided
+    // strings keep their lighter nine-vertex closed section.
+    let profile=array<vec2f,16>(
+        vec2f(-0.8,-1.25),vec2f(0.8,-1.25),vec2f(1,-1.05),vec2f(1,-0.75),
+        vec2f(0.42,-0.4),vec2f(0.42,0.4),vec2f(1,0.75),vec2f(1,1.05),
+        vec2f(0.8,1.25),vec2f(-0.8,1.25),vec2f(-1,1.05),vec2f(-1,0.75),
+        vec2f(-0.42,0.4),vec2f(-0.42,-0.4),vec2f(-1,-0.75),vec2f(-1,-1.05)
+    );
+    let lanes=select(9u,32u,metal);
+    for(var j=0u;j<lanes;j++){
+        let a=f32(j)*TAU/f32(lanes-1u);
+        var n=side*cos(a)+binormal*sin(a);
+        var offset=n;
+        if(metal && k<20u){
+            let left=profile[j/2u];
+            let right=profile[(j/2u+1u)%16u];
+            let edge=right-left;
+            let corner=select(left,right,j%2u==1u);
+            n=normalize(side*edge.y-binormal*edge.x);
+            offset=side*corner.x+binormal*corner.y;
+        }
+        vertices[(k*97u+row)*lanes+j]=Vertex(p+offset*radius,0u,n,pack4x8unorm(vec4f(emission,1)));
     }
 }
