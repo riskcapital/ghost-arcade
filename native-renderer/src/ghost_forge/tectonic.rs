@@ -7,6 +7,18 @@ const SHADER: &str = include_str!("tectonic.wgsl");
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Settings {
+    pub columns: u32,
+    pub rows: u32,
+    pub banks: u32,
+    pub cut: f32,
+    pub silhouette: f32,
+    pub gap: f32,
+    pub bevel: f32,
+    pub width: f32,
+    pub height: f32,
+    pub depth: f32,
+    pub spin: f32,
+    pub yaw: f32,
     pub speed: f32,
     pub pressure: f32,
     pub cleavage: f32,
@@ -66,9 +78,11 @@ impl Fault {
 }
 #[derive(Default)]
 pub(super) struct Engine {
-    slabs: Option<KineticMesh<48, 9, 16, 3>>,
-    needles: Option<KineticMesh<768, 9, 7, 3>>,
+    slabs: Option<KineticMesh<240, 9, 16, 5>>,
+    needles: Option<KineticMesh<960, 9, 7, 5>>,
     fault: Fault,
+    turn: f32,
+    yaw: f32,
 }
 impl Engine {
     pub fn update(
@@ -78,7 +92,24 @@ impl Engine {
         encoder: &mut wgpu::CommandEncoder,
         p: &Settings,
         t: f32,
-    ) -> (&super::gbuffer::GpuMesh, &super::gbuffer::GpuMesh, f32) {
+    ) -> (
+        &super::gbuffer::GpuMesh,
+        &super::gbuffer::GpuMesh,
+        f32,
+        f32,
+        f32,
+    ) {
+        let previous = self.yaw;
+        let dt = t - self.fault.last.unwrap_or(t);
+        if !(0.0..=0.5).contains(&dt) {
+            self.turn = 0.;
+        } else {
+            self.turn = (self.turn + dt * p.spin).rem_euclid(std::f32::consts::TAU);
+        }
+        self.yaw = self.turn + p.yaw;
+        let count = p.columns * p.rows * p.banks;
+        // Bound pin cost independently of slab count.
+        let pins = (960 / count).min(16);
         let touch = p.conduct.forces.iter().fold(0f32, |a, b| a.max(b[3]));
         let drive = (p.pressure + p.audio * p.bands[0] + touch + p.conduct.shake).clamp(0., 1.);
         let motion = self
@@ -87,18 +118,24 @@ impl Engine {
         let mut data = [
             motion,
             [p.spread, p.torque, p.spines, (p.bands[1] * p.audio).min(1.)],
-            [0.; 4],
+            [0., p.columns as f32, p.rows as f32, p.banks as f32],
+            [p.cut, p.silhouette, p.gap, p.bevel],
+            [p.width, p.height, p.depth, pins as f32],
         ];
         let slabs = self
             .slabs
             .get_or_insert_with(|| KineticMesh::new(device, SHADER));
-        slabs.dispatch(queue, encoder, 48, data);
+        slabs.dispatch(queue, encoder, count, data);
         data[2][0] = 1.;
         let needles = self
             .needles
             .get_or_insert_with(|| KineticMesh::new(device, SHADER));
-        needles.dispatch(queue, encoder, 768, data);
-        (&slabs.mesh, &needles.mesh, motion[1])
+        if motion[1] * p.spread * p.spines > 0. {
+            needles.dispatch(queue, encoder, count * pins, data);
+        } else {
+            needles.mesh.index_count = 0;
+        }
+        (&slabs.mesh, &needles.mesh, motion[1], self.yaw, previous)
     }
 }
 #[test]

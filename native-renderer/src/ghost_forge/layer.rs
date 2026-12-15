@@ -191,6 +191,14 @@ impl Producer {
             },
             "matter" => Producer::Matter(MatterDesc::parse(v)),
             "tectonic" => Producer::Tectonic(super::tectonic::Settings {
+                columns:f(v,"columns",1.,10.,4.).round() as u32,
+                rows:f(v,"rows",1.,12.,6.).round() as u32,
+                banks:f(v,"banks",1.,2.,2.).round() as u32,
+                cut:f(v,"cut",0.,3.,0.).round(), silhouette:f(v,"silhouette",0.,4.,0.).round(),
+                width:f(v,"width",0.35,2.4,1.), height:f(v,"height",0.35,1.6,1.),
+                depth:f(v,"depth",0.2,2.,1.), gap:f(v,"gap",0.,0.65,0.),
+                bevel:f(v,"bevel",0.01,0.99,0.11),
+                spin:f(v,"spin",-45.,45.,5.).to_radians(), yaw:f(v,"yaw",-180.,180.,0.).to_radians(),
                 speed:f(v,"speed",0.,3.,0.7), pressure:f(v,"pressure",0.,1.,0.),
                 cleavage:f(v,"cleavage",0.,0.86,0.48), cycle:f(v,"cycle",0.,1.,1.),
                 memory:f(v,"memory",0.,1.,0.45), audio:f(v,"audio",0.,4.,1.5),
@@ -1016,18 +1024,21 @@ impl ForgeLayer {
         let mut lights = desc.lights.clone();
         if let Some(p) = desc.producers.iter().find_map(|p| if let Producer::Tectonic(p) = p { Some(p) } else { None }) {
             let engine = self.tectonic.get_or_insert_with(Default::default);
-            let (slabs, needles, opening) = engine.update(device,queue,encoder,p,time);
+            let (slabs, needles, opening, yaw, previous) = engine.update(device,queue,encoder,p,time);
             let mut emission = [0.;3];
             if let Some(spot) = lights.first_mut() {
                 spot.intensity *= 0.16 + opening;
                 emission = spot.color.map(|c| c*p.glow);
             }
-            let model = super::camera::IDENTITY;
+            let model = rotation_y(yaw);
+            let prev_model = rotation_y(previous);
             for (mesh, material) in [
                 (slabs, Material { albedo:[0.068,0.079,0.098], metallic:0.82, roughness:0.26, clearcoat:0.24, emissive:emission, ..MATTE }),
                 (needles, Material { albedo:[0.65,0.71,0.77], metallic:1., roughness:0.095, clearcoat:0.32, ..MATTE }),
             ] {
-                meshes.push(MeshDraw {mesh,model,prev_model:model,material,casts_shadow:true,look:None,texture:None});
+                if mesh.index_count > 0 {
+                    meshes.push(MeshDraw {mesh,model,prev_model,material,casts_shadow:true,look:None,texture:None});
+                }
             }
         } else { self.tectonic = None; }
         if let Some(p) = desc.producers.iter().find_map(|p| if let Producer::Loom(p) = p { Some(p) } else { None }) {
