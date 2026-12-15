@@ -4994,6 +4994,255 @@
       "featured": true,
       "defaultLoad": true,
       "enabled": true
+    },
+    {
+      "file": "AF01-Whalebone.fs",
+      "tier": "demo",
+      "category": "Audio Reactive",
+      "tags": [
+        "afterimage",
+        "Whalebone"
+      ],
+      "defaults": {},
+      "featured": false,
+      "defaultLoad": false,
+      "enabled": true
+    },
+    {
+      "file": "AF02-FaultAtlas.fs",
+      "tier": "demo",
+      "category": "Audio Reactive",
+      "tags": [
+        "afterimage",
+        "FaultAtlas"
+      ],
+      "defaults": {},
+      "featured": false,
+      "defaultLoad": false,
+      "enabled": true
+    },
+    {
+      "file": "AF03-Suture.fs",
+      "tier": "demo",
+      "category": "Audio Reactive",
+      "tags": [
+        "afterimage",
+        "Suture"
+      ],
+      "defaults": {},
+      "featured": false,
+      "defaultLoad": false,
+      "enabled": true
+    },
+    {
+      "file": "AF04-Occultation.fs",
+      "tier": "demo",
+      "category": "Audio Reactive",
+      "tags": [
+        "afterimage",
+        "Occultation"
+      ],
+      "defaults": {},
+      "featured": false,
+      "defaultLoad": false,
+      "enabled": true
+    },
+    {
+      "file": "AF05-Switchyard.fs",
+      "tier": "demo",
+      "category": "Audio Reactive",
+      "tags": [
+        "afterimage",
+        "Switchyard"
+      ],
+      "defaults": {},
+      "featured": false,
+      "defaultLoad": false,
+      "enabled": true
+    },
+    {
+      "file": "AF06-PearlDiver.fs",
+      "tier": "demo",
+      "category": "Audio Reactive",
+      "tags": [
+        "afterimage",
+        "PearlDiver"
+      ],
+      "defaults": {},
+      "featured": false,
+      "defaultLoad": false,
+      "enabled": true
+    },
+    {
+      "file": "AF07-Selvedge.fs",
+      "tier": "demo",
+      "category": "Audio Reactive",
+      "tags": [
+        "afterimage",
+        "Selvedge"
+      ],
+      "defaults": {},
+      "featured": false,
+      "defaultLoad": false,
+      "enabled": true
+    },
+    {
+      "file": "AF08-EchoChamber.fs",
+      "tier": "demo",
+      "category": "Audio Reactive",
+      "tags": [
+        "afterimage",
+        "EchoChamber"
+      ],
+      "defaults": {},
+      "featured": false,
+      "defaultLoad": false,
+      "enabled": true
+    },
+    {
+      "file": "AF09-Brine.fs",
+      "tier": "demo",
+      "category": "Audio Reactive",
+      "tags": [
+        "afterimage",
+        "Brine"
+      ],
+      "defaults": {},
+      "featured": false,
+      "defaultLoad": false,
+      "enabled": true
+    },
+    {
+      "file": "AF10-SnowFence.fs",
+      "tier": "demo",
+      "category": "Audio Reactive",
+      "tags": [
+        "afterimage",
+        "SnowFence"
+      ],
+      "defaults": {},
+      "featured": false,
+      "defaultLoad": false,
+      "enabled": true
+    },
+    {
+      "file": "AB01-Ecdysis.fs",
+      "tier": "demo",
+      "category": "Audio Reactive",
+      "tags": [
+        "abyss",
+        "Ecdysis"
+      ],
+      "defaults": {},
+      "featured": false,
+      "defaultLoad": false,
+      "enabled": true
+    },
+    {
+      "file": "AB02-RedShift.fs",
+      "tier": "demo",
+      "category": "Audio Reactive",
+      "tags": [
+        "abyss",
+        "RedShift"
+      ],
+      "defaults": {},
+      "featured": false,
+      "defaultLoad": false,
+      "enabled": true
+    },
+    {
+      "file": "AB03-Lacuna.fs",
+      "tier": "demo",
+      "category": "Audio Reactive",
+      "tags": [
+        "abyss",
+        "Lacuna"
+      ],
+      "defaults": {},
+      "featured": false,
+      "defaultLoad": false,
+      "enabled": true
+    },
+    {
+      "file": "VE01-Vesper.fs",
+      "tier": "demo",
+      "category": "Audio Reactive",
+      "tags": [
+        "vesper",
+        "eclipse",
+        "architecture",
+        "water",
+        "orrery"
+      ],
+      "defaults": {},
+      "featured": false,
+      "defaultLoad": false,
+      "enabled": true
+    },
+    {
+      "file": "RX01-RiotGarden.fs",
+      "tier": "demo",
+      "category": "Audio Reactive",
+      "tags": [
+        "riot garden",
+        "chrome",
+        "punk",
+        "water",
+        "emergence"
+      ],
+      "defaults": {},
+      "featured": false,
+      "defaultLoad": false,
+      "enabled": true
+    },
+    {
+      "file": "RX02-Blackout.fs",
+      "tier": "demo",
+      "category": "Audio Reactive",
+      "tags": [
+        "riot garden",
+        "chrome",
+        "punk",
+        "water",
+        "emergence"
+      ],
+      "defaults": {},
+      "featured": false,
+      "defaultLoad": false,
+      "enabled": true
+    },
+    {
+      "file": "CT01-Cinderline.fs",
+      "tier": "demo",
+      "category": "Audio Reactive",
+      "tags": [
+        "city",
+        "flythrough",
+        "steampunk",
+        "procedural",
+        "Cinderline"
+      ],
+      "defaults": {},
+      "featured": false,
+      "defaultLoad": false,
+      "enabled": true
+    },
+    {
+      "file": "CT02-Overhang.fs",
+      "tier": "demo",
+      "category": "Audio Reactive",
+      "tags": [
+        "city",
+        "flythrough",
+        "steampunk",
+        "procedural",
+        "Overhang"
+      ],
+      "defaults": {},
+      "featured": false,
+      "defaultLoad": false,
+      "enabled": true
     }
   ]
 }

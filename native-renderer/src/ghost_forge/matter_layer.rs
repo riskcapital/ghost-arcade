@@ -137,11 +137,22 @@ pub(crate) struct GlassShape {
     pub(crate) over_layer: bool,
     /// Refract the sphere space (`backdrop.rs`): rings of light round it.
     pub(crate) over_space: bool,
+    pub(crate) over_black: bool,
+    mill: [f32; 3],
+    crown: f32,
+    flora: bool,
+    tectonic: bool,
+    core_form: u8,
+    core_size: f32,
+    wrapped: bool,
+    loom: bool,
+    loom_form: u8,
+    mill_grid: u32,
 }
 
 impl Default for GlassShape {
     fn default() -> Self {
-        Self { size: 1.0, deform: 0.0, detail: None, drift: 1.0, goo: 1.0, twist: 1.0, offset: [0.0; 2], frost: None, tint: None, over_layer: false, over_space: false }
+        Self { size: 1.0, deform: 0.0, detail: None, drift: 1.0, goo: 1.0, twist: 1.0, offset: [0.0; 2], frost: None, tint: None, over_layer: false, over_space: false, over_black: false, mill: [0.; 3], mill_grid: 144, crown: 0., flora: false, tectonic: false, core_form: 0, core_size: 1., wrapped: false, loom: false, loom_form: 0 }
     }
 }
 
@@ -171,13 +182,28 @@ impl GlassShape {
             frost: opt("frost", 0.0, 0.6),
             tint,
             over_layer: v.get("backdrop").and_then(Value::as_str) == Some("layer"),
+            core_form: match v.get("coreForm").and_then(Value::as_str) {
+                Some("blob") => 1, Some("sphere") => 2, Some("cube") => 3, _ => 0,
+            },
+            core_size: num(v,"coreSize",0.45,1.15,1.),
+            wrapped: v.get("wrapped").and_then(Value::as_bool).unwrap_or(false),
+            crown: num(v,"crownRadius",0.,0.59,0.),
+            flora: v.get("floraHeart").and_then(Value::as_bool).unwrap_or(false),
+            tectonic: v.get("tectonicCore").and_then(Value::as_bool).unwrap_or(false),
+            loom_form: match v.get("loomForm").and_then(Value::as_str) {
+                Some("vault") => 1, Some("twist") => 2, _ => 0,
+            },
+            loom: v.get("loomColumns").and_then(Value::as_bool).unwrap_or(false),
+            mill_grid: match v.get("millGrid").and_then(Value::as_u64) { Some(96) => 96, Some(128) => 128, _ => 144 },
+            mill: [num(v, "millCore", 0., 3., 0.), num(v, "rotation", -2., 2., 0.), num(v, "evolution", 0., 1., 0.)],
+            over_black: v.get("backdrop").and_then(Value::as_str) == Some("black"),
             over_space: v.get("backdrop").and_then(Value::as_str) == Some("space"),
         }
     }
 
     /// Over a picture (a layer or the sphere space) rather than the room.
     pub(crate) fn over_picture(&self) -> bool {
-        self.over_layer || self.over_space
+        self.over_layer || self.over_space || self.over_black
     }
 
     /// Reshape a glass preset's form for this frame.
@@ -199,6 +225,8 @@ impl GlassShape {
                 Shape::Capsule { half_axis, radius } => Shape::Capsule { half_axis: half_axis.map(|h| h * s), radius: radius * s },
                 Shape::Blob { radius, bumps, frequency } => Shape::Blob { radius: radius * s, bumps: bumps * s, frequency: frequency / s },
                 // Twist is per metre: a scaled column keeps its turns.
+                Shape::Vault { height } => Shape::Vault { height: height*s },
+                Shape::FlutedColumn { radius, height } => Shape::FlutedColumn { radius: radius*s, height: height*s },
                 Shape::TwistBox { half, round, twist } => Shape::TwistBox { half: half.map(|h| h * s), round: round * s, twist: twist / s * self.twist },
             };
         }
@@ -777,6 +805,7 @@ pub(crate) struct MatterLayer {
     solver: Option<(SolverKey, MpmSolver)>,
     adapter_r16: bool,
     phase: f32,
+    pub(super) mill_field: [f32; 4],
     kick: f32,
     edge: KickEdge,
     splash: u32,
@@ -903,6 +932,7 @@ impl MatterLayer {
             // in; `SdfVolume` falls back to Rgba16Float otherwise.
             adapter_r16: true,
             phase: 0.0,
+            mill_field: [0.; 4],
             kick: 0.0,
             edge: KickEdge::default(),
             splash: 0,
@@ -937,6 +967,7 @@ impl MatterLayer {
     ) {
         match frame {
             Some((view, rect)) if glass.over_layer => self.matter.backdrop.set_layer_frame(device, queue, view, rect),
+            _ if glass.over_black => self.matter.backdrop.set_black(device, queue),
             _ if glass.over_space => self.matter.backdrop.set_sphere_space(device, queue, camera, aspect, time),
             _ => self.matter.backdrop.clear(),
         }
@@ -1035,8 +1066,89 @@ impl MatterLayer {
         if sdf.look.glass && desc.preset.liquid().is_none() {
             desc.glass.apply(&mut sdf);
         }
+        self.mill_field = [0.; 4];
+        let [mode, rotation, evolution] = desc.glass.mill;
+        let dims = if desc.glass.crown > 0. && desc.preset == MatterPreset::GyroidGlass {
+            // Two spherical caps intersect on the equator of the optical crown.
+            let r = desc.glass.crown.max(0.22);
+            let span = 1.08*r;
+            let cap = Shape::Sphere {radius:r*1.25};
+            sdf.min = [-span,0.94-span,-0.6*span];
+            sdf.max = [span,0.94+span,0.6*span];
+            sdf.sculpt = Sculpt::default();
+            sdf.forms = vec![
+                Form::new(cap,[0.,0.94,-0.75*r]),
+                Form::new(cap,[0.,0.94,0.75*r]).blend(Blend::Intersect,0.012),
+            ];
+            sdf.look.absorption=[0.28,0.16,0.1];
+            [120,120,72]
+        } else if desc.glass.flora && desc.preset == MatterPreset::GyroidGlass {
+            sdf.min = [-0.34,0.60,-0.34];
+            sdf.max = [0.34,1.28,0.34];
+            sdf.sculpt = Sculpt::default();
+            sdf.forms = vec![Form::new(Shape::Sphere { radius:0.223 },[0.,0.94,0.])];
+            for i in 0..8 {
+                let angle = i as f32 * std::f32::consts::FRAC_PI_4;
+                sdf.forms.push(Form::new(Shape::Capsule {
+                    half_axis:[0.049*angle.cos(),0.049*angle.sin(),0.115],
+                    radius:0.086,
+                },[0.156*angle.cos(),0.94+0.156*angle.sin(),0.035]));
+            }
+            sdf.look.absorption=[0.61,0.79,0.98];
+            [88;3]
+        } else if desc.glass.tectonic && desc.preset == MatterPreset::GyroidGlass {
+            let g = &desc.glass;
+            let size = g.core_size;
+            let center = [0.,0.94,0.];
+            sdf.sculpt = Sculpt::default();
+            sdf.look.absorption = [0.42,1.2,1.7];
+            if g.core_form == 0 {
+                let scale = size * if g.wrapped { 0.76 } else { 1. };
+                sdf.min = [-0.34*scale,0.94-0.72*scale,-0.34*scale];
+                sdf.max = [0.34*scale,0.94+0.72*scale,0.34*scale];
+                sdf.forms = vec![Form::new(Shape::TwistBox {
+                    half:[0.19*scale,0.64*scale,0.19*scale], round:0.032*scale, twist:2.7/scale,
+                }, center)];
+                [72,144,72]
+            } else {
+                // Fit the narrower cavity between the original two panels.
+                let radius = size * if g.wrapped { 0.52 } else { 0.225 };
+                let extent = 1.14*radius;
+                sdf.min = [-extent,0.94-extent,-extent];
+                sdf.max = [extent,0.94+extent,extent];
+                sdf.forms = vec![Form::new(if g.core_form == 3 {
+                    Shape::RoundBox { half:[0.63*radius;3], round:0.065*radius }
+                } else { Shape::Sphere { radius } },center)];
+                if g.core_form == 1 {
+                    // Mode 4 carries a local scale for the shared six-lobe field.
+                    sdf.sculpt.mill = [4.,self.phase*0.62,radius/0.72,self.phase*1.25];
+                }
+                [80;3]
+            }
+        } else if desc.glass.loom && desc.preset == MatterPreset::GyroidGlass {
+            sdf.min = [-1.8, -0.24, -0.72];
+            sdf.max = [1.8, 2.16, 0.0];
+            sdf.sculpt = Sculpt::default();
+            sdf.forms = (-2..=2).map(|bank: i32| {
+                let half = 1.04 - 0.079 * bank.abs() as f32;
+                let shape = match desc.glass.loom_form {
+                    1 => Shape::Vault { height: half },
+                    2 => Shape::TwistBox { half: [0.19,half,0.135], round: 0.028,
+                        twist: if bank % 2 == 0 { 1.7 } else { -1.7 } },
+                    _ => Shape::FlutedColumn { radius: 0.225, height: half },
+                };
+                Form::new(shape, [bank as f32 * 0.7, half - 0.12, -0.36])
+            }).collect();
+            sdf.look.absorption = [2.3, 1.45, 0.96];
+            [240, 160, 48]
+        } else if mode > 0. && desc.preset == MatterPreset::GyroidGlass {
+            self.mill_field = [mode, self.phase * rotation, evolution, if evolution == 0. { 0. } else { self.phase * 1.25 }];
+            sdf.sculpt.mill = self.mill_field;
+            sdf.sculpt.gyroid = 0.;
+            [desc.glass.mill_grid; 3]
+        } else { dims };
         // Glass ripples while a kick plays out.
-        if self.kick > 0.01 && sdf.look.glass {
+        if self.kick > 0.01 && sdf.look.glass && desc.glass.crown == 0. && !desc.glass.flora && !desc.glass.tectonic {
             sdf.sculpt.curl += 0.05 * desc.glass.size * self.kick / KICK_PHASE;
         }
         if !sdf.moves() {

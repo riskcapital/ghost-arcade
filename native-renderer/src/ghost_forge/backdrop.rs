@@ -211,10 +211,11 @@ impl Backdrop {
 
     /// The sphere space round `camera` (seen at `aspect`) at `time` seconds.
     pub(crate) fn set_sphere_space(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, camera: &super::camera::Camera, aspect: f32, time: f32) {
-        use super::camera::{cross, normalize, sub};
-        let fwd = normalize(sub(camera.target, camera.position));
-        let right = normalize(cross(fwd, [0.0, 1.0, 0.0]));
-        let up = cross(right, fwd);
+        // Use the same rolled basis as the glass and mesh passes.
+        let view = camera.view();
+        let right = [view[0][0], view[1][0], view[2][0]];
+        let up = [view[0][1], view[1][1], view[2][1]];
+        let fwd = [-view[0][2], -view[1][2], -view[2][2]];
         let tan_y = (camera.fov_y(aspect) * 0.5).tan();
         let params = Params {
             gain: [1.0, 0.0, 1.0, time],
@@ -226,6 +227,11 @@ impl Backdrop {
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&params));
         let blank = self.blank.clone();
         self.bind_group(device, &blank);
+    }
+
+    pub(crate) fn set_black(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        let blank = self.blank.clone();
+        self.bind(device, queue, Some(&blank), [1.0, 1.0, 0.0, 0.0], 0.0, false);
     }
 
     pub(crate) fn clear(&mut self) {

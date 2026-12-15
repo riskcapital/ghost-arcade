@@ -132,6 +132,8 @@ pub(crate) struct Camera {
     pub(crate) position: Vec3,
     pub(crate) target: Vec3,
     pub(crate) focal_length_mm: f32,
+    /// Clockwise image rotation in radians around the optical axis.
+    pub(crate) roll: f32,
     pub(crate) sensor_width_mm: f32,
     pub(crate) f_stop: f32,
     /// Metres from the lens to the plane in focus.
@@ -146,6 +148,7 @@ impl Default for Camera {
             position: [0.0, 1.6, 6.0],
             target: [0.0, 1.0, 0.0],
             focal_length_mm: 50.0,
+            roll: 0.0,
             sensor_width_mm: 36.0,
             f_stop: 2.0,
             focus_distance: 6.0,
@@ -163,7 +166,9 @@ impl Camera {
     }
 
     pub(crate) fn view(&self) -> Mat4 {
-        look_at(self.position, self.target, [0.0, 1.0, 0.0])
+        let view = look_at(self.position, self.target, [0.0, 1.0, 0.0]);
+        // Rotate before projection so portrait targets retain square pixels.
+        if self.roll == 0.0 { view } else { mul(&rotation_z(-self.roll), &view) }
     }
 
     pub(crate) fn projection(&self, aspect: f32) -> Mat4 {
@@ -189,6 +194,25 @@ impl Camera {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn portrait_roll_places_left_above_right_without_changing_depth() {
+        let mut camera = Camera { position: [0., 0., 3.], target: [0.; 3], ..Camera::default() };
+        let left = [-0.5, 0., 0.];
+        let original = transform_point(&camera.view_projection(1.), left);
+        for aspect in [9. / 16., 16. / 9.] {
+            for direction in [-1., 1.] {
+                camera.roll = direction * std::f32::consts::FRAC_PI_2;
+                let vp = camera.view_projection(aspect);
+                let top = transform_point(&vp, left);
+                let bottom = transform_point(&vp, [0.5, 0., 0.]);
+                assert!(top[0].abs() < 1e-5 && top[1] * direction > 0.);
+                assert!((top[1] + bottom[1]).abs() < 1e-5);
+                assert!((top[1] / aspect + original[0] * direction).abs() < 1e-5);
+                assert_eq!(top[2..], original[2..]);
+            }
+        }
+    }
 
     #[test]
     fn inverse_undoes_a_view_projection() {

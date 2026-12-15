@@ -178,6 +178,7 @@ pub(crate) struct NativeSmokeRidersParams {
     pub(crate) wind: [f32; 3],
     pub(crate) turb_strength: f32,
     pub(crate) turb_scale: f32,
+    pub(crate) circulation: f32,
     pub(crate) vorticity: f32,
     pub(crate) surface_tension: f32,
     pub(crate) paint_thickness: f32,
@@ -262,6 +263,8 @@ pub(crate) struct NativeSmokeRidersParams {
     /// Grazing-angle silhouette fade width (fluid-riders render).
     pub(crate) edge_softness: f32,
     pub(crate) viscosity: f32,
+    pub(crate) liquid: bool,
+    pub(crate) lens: [f32; 3],
     pub(crate) color_follow: f32,
     /// 0 = AgX, 1 = ACES, 2 = Linear.
     pub(crate) tonemap: f32,
@@ -405,6 +408,7 @@ pub(crate) fn normalize_smoke_riders_native_params(
         turb_strength: native_graph_param_f32(params, "smokeTurbulence", 0.0, 4.0, 0.5)
             + bass * 0.45,
         turb_scale: tuning.turb_scale,
+        circulation: native_graph_param_f32(params, "circulation", -2.0, 2.0, 1.0),
         vorticity: native_graph_param_f32(params, "vorticity", 0.0, 12.0, 3.8)
             * (1.0 + bass * 0.35),
         surface_tension: native_graph_param_f32(params, "surfaceTension", 0.0, 3.0, 0.6),
@@ -413,19 +417,18 @@ pub(crate) fn normalize_smoke_riders_native_params(
         emission: native_graph_param_f32(params, "smokeGlow", 0.0, 6.0, 1.35)
             * (0.85 + intensity * 0.35),
 
-        rider_size: native_graph_param_f32(params, "riderSize", 0.01, 0.3, 0.042)
-            * tuning.size_scale,
+        rider_size: native_graph_param_f32(
+            params,
+            "riderSize",
+            0.01,
+            0.3,
+            if fluid { 0.042 } else { 0.021 },
+        ) * tuning.size_scale,
         rider_size_variance: native_graph_param_f32(params, "riderSizeVariance", 0.0, 1.0, 0.62),
         rider_weight: native_graph_param_f32(params, "riderWeight", 0.01, 1.2, 0.08),
         weight_spread: native_graph_param_f32(params, "weightSpread", 0.0, 1.0, 0.38),
         gravity_factor: 1.0 - 1.0 / rider_density,
-        flow_coupling: native_graph_param_f32(
-            params,
-            "flowCoupling",
-            0.0,
-            3.0,
-            if fluid { 1.35 } else { 1.05 },
-        ),
+        flow_coupling: native_graph_param_f32(params, "flowCoupling", 0.0, 3.0, 1.0),
         buoyancy: native_graph_param_f32(params, "buoyancy", 0.0, 4.0, 0.2)
             * tuning.buoyancy_scale
             * (1.0 + bass * 0.4),
@@ -524,6 +527,12 @@ pub(crate) fn normalize_smoke_riders_native_params(
         flow_speed: native_graph_param_f32(params, "flowSpeed", 0.05, 2.0, 0.32),
         iso_level: native_graph_param_f32(params, "isoLevel", 0.02, 2.5, 0.42),
         edge_softness: native_graph_param_f32(params, "edgeSoftness", 0.0, 0.5, 0.18),
+        liquid: fluid,
+        lens: [
+            native_graph_param_f32(params, "focusOffset", -1.5, 1.5, -0.18),
+            native_graph_param_f32(params, "fStop", 0.7, 22.0, 2.0),
+            native_graph_param_f32(params, "lensBloom", 0.0, 2.0, 0.42),
+        ],
         viscosity: native_graph_param_f32(params, "viscosity", 0.0, 1.0, 0.72),
         color_follow: native_graph_param_f32(params, "colorFollow", 0.0, 10.0, 3.2),
         tonemap: match native_particle_field_enum(params, "tonemap", "agx").as_str() {
@@ -605,6 +614,7 @@ pub(crate) fn build_smoke_riders_sim_uniform_bytes(
 pub(crate) fn build_smoke_riders_emitter_bytes(
     params: &NativeSmokeRidersParams,
     vel_scale: f32,
+    time: f32,
 ) -> Vec<u8> {
     let mut bytes = vec![0_u8; SMOKE_3D_MAX_EMITTERS * 48];
     let emitter_count = params.emitter_count.clamp(1, SMOKE_3D_MAX_EMITTERS as u32);
@@ -631,9 +641,17 @@ pub(crate) fn build_smoke_riders_emitter_bytes(
         write_f32_le(&mut bytes, off + 6, color[2]);
         write_f32_le(&mut bytes, off + 7, params.splat_strength);
         let vm = params.splat_velocity_mag * vel_scale;
-        write_f32_le(&mut bytes, off + 8, angle.cos() * vm * 0.18);
-        write_f32_le(&mut bytes, off + 9, vm);
-        write_f32_le(&mut bytes, off + 10, angle.sin() * vm * 0.18);
+        // Colliding, precessing sheets vs a narrow rising chimney.
+        let sweep = angle + time * 0.72 + 0.63 * (time * 1.17 + angle).sin();
+        let jet = if params.liquid {
+            let yaw = angle + 0.65 * (time * 0.85).sin();
+            [-0.77 * yaw.cos(), 0.55, -0.77 * yaw.sin()]
+        } else {
+            [0.32 * sweep.cos(), 0.78, 0.32 * sweep.sin()]
+        };
+        for (axis, component) in jet.iter().enumerate() {
+            write_f32_le(&mut bytes, off + 8 + axis, vm * component);
+        }
     }
     bytes
 }
@@ -647,6 +665,7 @@ pub(crate) fn build_smoke_riders_vorticity_uniform_bytes(
     write_u32_le(&mut bytes, 1, params.grid_size);
     write_u32_le(&mut bytes, 2, params.grid_size);
     write_f32_le(&mut bytes, 4, dt);
+    write_f32_le(&mut bytes, 3, params.circulation);
     write_f32_le(&mut bytes, 5, params.vorticity);
     write_f32_le(&mut bytes, 6, 1.0 / params.grid_size.max(1) as f32);
     write_f32_le(&mut bytes, 7, params.pressure_warm);
@@ -663,7 +682,7 @@ pub(crate) fn build_smoke_riders_surface_uniform_bytes(
     write_u32_le(&mut bytes, 2, params.grid_size);
     write_f32_le(&mut bytes, 4, dt);
     write_f32_le(&mut bytes, 5, params.surface_tension);
-    write_f32_le(&mut bytes, 6, params.paint_thickness);
+    write_f32_le(&mut bytes, 6, if params.liquid { params.viscosity } else { params.paint_thickness });
     // CFL cap: no cell may be pushed more than a quarter of a cell width
     // (velocity is in uv/s, so a cell is 1/grid) by surface tension alone.
     write_f32_le(&mut bytes, 7, 0.25 / params.grid_size.max(1) as f32);
@@ -717,6 +736,9 @@ pub(crate) fn build_smoke_riders_rider_uniform_bytes(
     write_f32_le(&mut bytes, 30, params.surface_stick);
     write_f32_le(&mut bytes, 31, params.iso_level);
     write_f32_le(&mut bytes, 32, params.surface_bias);
+    write_f32_le(&mut bytes, 33, params.emitter_count as f32);
+    write_f32_le(&mut bytes, 34, params.spread);
+    write_f32_le(&mut bytes, 35, params.splat_radius);
     bytes
 }
 
@@ -1040,9 +1062,9 @@ pub(crate) fn build_smoke_riders_render_uniform_bytes(
     write_f32_le(&mut bytes, 118, key[2] * params.light_distance);
     write_f32_le(&mut bytes, 119, params.spot_cos);
     write_f32_le(&mut bytes, 120, params.spot_blend);
-    write_f32_le(&mut bytes, 121, 0.0);
-    write_f32_le(&mut bytes, 122, 0.0);
-    write_f32_le(&mut bytes, 123, 0.0);
+    write_f32_le(&mut bytes, 121, (params.camera_z + params.lens[0]).max(0.1));
+    write_f32_le(&mut bytes, 122, params.lens[1]);
+    write_f32_le(&mut bytes, 123, params.lens[2]);
     bytes
 }
 
@@ -1371,7 +1393,7 @@ impl App {
                 id: emitters_id.clone(),
                 byte_length: (SMOKE_3D_MAX_EMITTERS * 48) as u64,
                 kind: NativeComputeBufferBindingKind::StorageRead,
-                initial_bytes: build_smoke_riders_emitter_bytes(&params, emit_scale),
+                initial_bytes: build_smoke_riders_emitter_bytes(&params, emit_scale, time),
                 persistent: true,
                 clear: false,
                 indirect: false,
@@ -1997,7 +2019,7 @@ impl App {
         let render_bindings = vec![
             binding(
                 0,
-                render_uniform_id,
+                render_uniform_id.clone(),
                 NativeComputeBufferBindingKind::Uniform,
             ),
             binding(
@@ -2022,42 +2044,57 @@ impl App {
                 NativeComputeBufferBindingKind::StorageRead,
             ),
         ];
-        let render_layout_sig = native_graph_binding_layout_signature(&render_bindings);
-        let render_plan = NativeComputeGraphRenderPlan {
-            name: "smoke-riders-unified".to_string(),
-            cache_key: format!(
-                "graph-render:{render_shader_id}:{render_hash}:vs_main:fs_main:{}:{}:nodepth:read:{}:{render_layout_sig}",
-                NativeComputeGraphRenderBlend::Alpha.signature(),
-                NativeComputeGraphPrimitiveTopology::TriangleList.signature(),
-                NativeComputeGraphDepthCompare::Less.signature(),
-            ),
+        use crate::audio_visuals::hdr_post::{render_plan, texture_binding};
+        use crate::audio_visuals::shaders::CoreShader;
+        let shader = CoreShader {
+            id: if params.liquid { "fluid-riders/render" } else { "smoke-riders/render" },
             source: render_source,
-            vertex_entry: "vs_main".to_string(),
-            fragment_entry: "fs_main".to_string(),
-            clear: true,
-            include_snapshot: false,
-            generate_mips: false,
-            target: NativeComputeGraphRenderTarget::SourceFrame {
-                source_id: source_id.clone(),
-                slot,
-                seq,
-            },
-            blend: NativeComputeGraphRenderBlend::Alpha,
-            vertex_count: 3,
-            instance_count: 1,
-            indirect_buffer_id: None,
-            indirect_offset: 0,
-            index_buffer: None,
-            clear_color: [0.0, 0.0, 0.0, 0.0],
-            primitive_topology: NativeComputeGraphPrimitiveTopology::TriangleList,
-            depth_enabled: false,
-            depth_write: false,
-            depth_compare: NativeComputeGraphDepthCompare::Less,
-            depth_load: false,
-            depth_texture_id: None,
-            depth_only: false,
-            bindings: render_bindings,
+            hash: render_hash,
         };
+        let output = NativeComputeGraphRenderTarget::SourceFrame { source_id: source_id.clone(), slot, seq };
+        let mut textures = Vec::new();
+        let mut renders = Vec::new();
+        // Older clients only upload the direct-to-display entry point.
+        if shader.source.contains("fn fs_lens(") {
+            // Trace only as many horizontal samples as the source frame
+            // retains on lower tiers. Ultra keeps native supersampling.
+            let budget = self.renderer.as_ref().map(|r| r.source_frame_size).unwrap_or(SOURCE_FRAME_SIZE_DEFAULT) as f32 / width.max(height) as f32;
+            let scale = match grid_size {
+                32 => (budget * 0.72).min(0.5),
+                48 => budget.min(0.75),
+                _ => 1.0,
+            };
+            let hdr = uid("riders-hdr");
+            let mut tex = NativeComputeGraphTextureSpec::new_2d(
+                hdr.clone(), ((width as f32 * scale) as u32).max(1),
+                ((height as f32 * scale) as u32).max(1), NativeGraphTextureFormat::Rgba16Float,
+            );
+            tex.mips = true;
+            textures.push(tex);
+            renders.push(render_plan(
+                format!("{shader_prefix}-volume"), &shader, "vs_main", "fs_hdr",
+                NativeComputeGraphRenderTarget::GraphTexture { id: hdr.clone() },
+                true, NativeComputeGraphRenderBlend::Replace, 3, 1, render_bindings,
+            ));
+            renders.push(render_plan(
+                format!("{shader_prefix}-lens"), &shader, "vs_main", "fs_lens", output,
+                true, NativeComputeGraphRenderBlend::Alpha, 3, 1, vec![
+                    binding(0, render_uniform_id, NativeComputeBufferBindingKind::Uniform),
+                    texture_binding(6, &hdr),
+                    NativeComputeGraphBindingSpec {
+                        binding: 7,
+                        resource_id: "graph-mip-sampler".into(),
+                        kind: NativeComputeGraphBindingKind::GraphMipSampler,
+                        source_slot: None,
+                    },
+                ],
+            ));
+        } else {
+            renders.push(render_plan(
+                "smoke-riders-unified".into(), &shader, "vs_main", "fs_main", output,
+                true, NativeComputeGraphRenderBlend::Alpha, 3, 1, render_bindings,
+            ));
+        }
         self.source_frames
             .insert(source_id.clone(), SourceFrame::full(seq));
         for layer in self.scene_layers.values_mut() {
@@ -2068,10 +2105,10 @@ impl App {
         Ok((
             NativeGraphLayerState::SmokeRiders(state),
             NativeGraphFrameJob {
-                textures: Vec::new(),
+                textures,
                 buffers,
                 pass_plans,
-                render_plans: vec![render_plan],
+                render_plans: renders,
                 readback_buffer_ids: Vec::new(), radiance: None,
             },
         ))

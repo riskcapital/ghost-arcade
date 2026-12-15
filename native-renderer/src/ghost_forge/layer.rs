@@ -86,6 +86,11 @@ pub(crate) enum Producer {
     Particles { count: u32, center: Vec3, extent: Vec3, size: f32, color: Vec3, flow: f32, conduct: Conduct },
     /// Glass and liquid (`matter_layer.rs`); one per layer.
     Matter(MatterDesc),
+    Orrery(super::orrery::Settings),
+    Flora(super::flora::Settings),
+    Tectonic(super::tectonic::Settings),
+    Loom(super::loom::Settings),
+    Mill(super::mill::Settings),
     /// A Gaussian splat cloud. `impulse` (0..1) is the beat: each rise
     /// shatters the cloud from `origin` (cloud units) and it springs back
     /// within `look.bar` seconds. `impulse_age` pins the time since the
@@ -187,6 +192,70 @@ impl Producer {
                 conduct: Conduct::parse(v),
             },
             "matter" => Producer::Matter(MatterDesc::parse(v)),
+            "orrery" => Producer::Orrery(super::orrery::Settings {
+                body:v3(v,"body",[0.88,0.76,0.58]), accent:v3(v,"accent",[0.1,0.29,0.27]),
+                metal:f(v,"metal",0.,1.,0.03), rough:f(v,"rough",0.04,0.96,0.39),
+                glaze:f(v,"glaze",0.,1.,0.52), roundness:f(v,"roundness",0.,1.,0.82),
+                rings:f(v,"rings",3.,12.,7.).round() as u32, width:f(v,"width",0.3,1.55,1.12),
+                teeth:f(v,"teeth",0.,1.,0.08), marks:f(v,"marks",0.,1.,0.32),
+                flow:f(v,"flow",0.,1.,0.13), tilt:f(v,"tilt",0.,1.4,0.82),
+                speed:f(v,"speed",0.,3.,0.72), drive:f(v,"drive",0.,2.,0.).round() as u32,
+                audio:f(v,"audio",0.,4.,1.4), memory:f(v,"memory",0.,1.,0.38),
+                glow:f(v,"glow",0.,5.,0.35), conduct:Conduct::parse(v), bands:[0.;2],
+            }),
+            "flora" => Producer::Flora(super::flora::Settings {
+                petals:f(v,"petals",5.,55.,29.).round() as u32,
+                pollen:f(v,"pollen",0.,96.,64.).round() as u32,
+                open:f(v,"open",0.,1.,0.42), breath:f(v,"breath",0.,1.,0.46),
+                speed:f(v,"speed",0.,3.,0.77), spin:f(v,"spin",-36.,36.,4.).to_radians(),
+                width:f(v,"width",0.2,1.9,1.), curl:f(v,"curl",-1.,1.,0.44),
+                teeth:f(v,"teeth",0.,1.,0.45), cilia:f(v,"cilia",0.,2.,0.86),
+                audio:f(v,"audio",0.,4.,1.34), memory:f(v,"memory",0.,1.,0.42),
+                silver:f(v,"silver",0.,1.,0.28), roughness:f(v,"roughness",0.045,0.55,0.145),
+                glow:f(v,"glow",0.,12.,2.1), conduct:Conduct::parse(v), bands:[0.;2],
+            }),
+            "tectonic" => Producer::Tectonic(super::tectonic::Settings {
+                shell:f(v,"shell",0.,2.,0.).round() as u32,
+                tiles:f(v,"tiles",2.,10.,4.).round() as u32,
+                columns:f(v,"columns",1.,10.,4.).round() as u32,
+                rows:f(v,"rows",1.,12.,6.).round() as u32,
+                banks:f(v,"banks",1.,2.,2.).round() as u32,
+                cut:f(v,"cut",0.,3.,0.).round(), silhouette:f(v,"silhouette",0.,4.,0.).round(),
+                width:f(v,"width",0.35,2.4,1.), height:f(v,"height",0.35,1.6,1.),
+                depth:f(v,"depth",0.2,2.,1.), gap:f(v,"gap",0.,0.65,0.),
+                bevel:f(v,"bevel",0.01,0.99,0.11),
+                spin:f(v,"spin",-45.,45.,5.).to_radians(), yaw:f(v,"yaw",-180.,180.,0.).to_radians(),
+                speed:f(v,"speed",0.,3.,0.7), pressure:f(v,"pressure",0.,1.,0.),
+                cleavage:f(v,"cleavage",0.,0.86,0.48), cycle:f(v,"cycle",0.,1.,1.),
+                memory:f(v,"memory",0.,1.,0.45), audio:f(v,"audio",0.,4.,1.5),
+                spread:f(v,"spread",0.,1.6,1.), torque:f(v,"torque",0.,2.,1.),
+                spines:f(v,"spines",0.,2.,1.), glow:f(v,"glow",0.,12.,4.),
+                conduct:Conduct::parse(v), bands:[0.;2],
+            }),
+            "loom" => Producer::Loom(super::loom::Settings {
+                speed: f(v,"speed",0.,3.,0.9), tension: f(v,"tension",0.,1.,0.2),
+                memory: f(v,"memory",0.,1.,0.45), audio: f(v,"audio",0.,4.,1.5),
+                amplitude: f(v,"amplitude",0.,2.,1.), mode: f(v,"mode",1.,7.,3.),
+                gauge: f(v,"gauge",0.3,4.,1.), swing: f(v,"swing",0.,1.35,0.78),
+                strum: f(v,"strum",-1.,1.,-1.), glow: f(v,"glow",0.,8.,2.),
+                color: v3(v,"color",[1.,0.5,0.1]), conduct: Conduct::parse(v), bands:[0.;2],
+            }),
+            "mill" => Producer::Mill(super::mill::Settings {
+                speed: f(v, "speed", 0., 2., 0.72),
+                pressure: f(v, "pressure", 0., 1., 0.43),
+                fracture: f(v, "fracture", 0., 1., 0.65),
+                memory: f(v, "memory", 0., 1., 0.65),
+                cohesion: f(v, "cohesion", 0., 1., 0.76),
+                regrowth: f(v, "regrowth", 0., 1., 0.54),
+                foil: f(v, "foil", 0.1, 2., 0.94),
+                thickness: f(v, "thickness", 0.1, 14., 1.),
+                sweep: f(v, "sweep", 0., 2., 0.),
+                beads: f(v, "beads", 0., 64., 0.),
+                radius: f(v, "radius", 0.005, 0.15, 0.055),
+                wire: f(v, "wire", 0., 1., 0.68),
+                current: f(v, "current", 0., 2., 0.64),
+                accent: v3(v, "accent", [0.5, 1., 0.01]).map(|x| x.clamp(0., 1.)),
+            }),
             "room" => {
                 let d = super::data_room::RoomParams::default();
                 let rows: Vec<i32> = v
@@ -352,6 +421,7 @@ pub(crate) struct ForgeSceneDesc {
     pub(crate) camera: Camera,
     pub(crate) lights: Vec<SpotLight>,
     pub(crate) fog: FogSettings,
+    smoke: [[f32; 4]; 5],
     pub(crate) optics: OpticsSettings,
     pub(crate) ambient: Ambient,
     pub(crate) producers: Vec<Producer>,
@@ -409,6 +479,7 @@ impl ForgeSceneDesc {
             position: v3(cam, "position", [0.9, 1.75, 5.6]),
             target: v3(cam, "target", [0.0, 1.55, 0.0]),
             focal_length_mm: f(cam, "focalLength", 8.0, 600.0, 45.0),
+            roll: f(cam, "roll", -360.0, 360.0, 0.0).to_radians(),
             sensor_width_mm: f(cam, "sensorWidth", 4.0, 70.0, base.sensor_width_mm),
             f_stop: f(cam, "fStop", 0.7, 64.0, 2.0),
             focus_distance: f(cam, "focusDistance", 0.1, 1000.0, 5.65),
@@ -467,7 +538,17 @@ impl ForgeSceneDesc {
             let studio = e.get("kind").and_then(Value::as_str) == Some("studio");
             Some([at(0, 0.4), at(1, 0.1).clamp(-0.2, 1.5), if studio { -intensity.max(0.001) } else { intensity }, at(3, 3.0).clamp(0.0, 50.0)])
         });
-        Self { camera, lights, fog, optics, ambient, producers, environment, motion }
+        let v = p.get("smoke").unwrap_or(&null);
+        let source = v3(v, "source", [0.0, 0.19, 0.08]);
+        let tint = v3(v, "tint", [0.52, 0.66, 0.91]);
+        let smoke = [
+            [f(v,"density",0.0,3.0,0.0), f(v,"speed",0.0,3.0,1.0), 0.0, 0.0],
+            [f(v,"wind",-1.5,1.5,0.08), f(v,"lift",-1.5,1.5,0.48), f(v,"swirl",-3.0,3.0,1.15), f(v,"wrap",0.0,1.0,0.88)],
+            [source[0], source[1], source[2], f(v,"life",0.2,8.0,2.8)],
+            [tint[0], tint[1], tint[2], f(v,"turbulence",0.0,2.0,0.67)],
+            [f(v,"width",0.08,1.4,0.58),0.0,0.0,0.0],
+        ];
+        Self { camera, lights, fog, smoke, optics, ambient, producers, environment, motion }
     }
 
     /// Producers named in the description that draw nothing yet.
@@ -601,6 +682,11 @@ pub(crate) struct ForgeLayer {
     sculpture_live: Vec<bool>,
     sculpture_raw: [f32; 8],
     room: Option<super::data_room::DataRoom>,
+    orrery: Option<super::orrery::Orrery>,
+    flora: Option<super::flora::Flower>,
+    tectonic: Option<super::tectonic::Engine>,
+    loom: Option<super::loom::Loom>,
+    mill: Option<super::mill::Mill>,
     /// Draws at 2x and averages down (scenes with hard edges: data rooms).
     supersample: Option<super::supersample::Supersample>,
     matter: Option<MatterLayer>,
@@ -665,6 +751,11 @@ impl ForgeLayer {
             sculpture_live: Vec::new(),
             sculpture_raw: [0.0; 8],
             room: None,
+            orrery: None,
+            flora: None,
+            tectonic: None,
+            loom: None,
+            mill: None,
             supersample: None,
             matter: None,
             environment: None,
@@ -957,6 +1048,103 @@ impl ForgeLayer {
             models.push(model);
             meshes.push(MeshDraw { mesh, model, prev_model, material, casts_shadow, look: model_look.0, texture: model_look.1 });
         }
+        if let Some(settings) = desc.producers.iter().find_map(|p| match p {
+            Producer::Mill(settings) => Some(settings),
+            _ => None,
+        }) {
+            let mill = self.mill.get_or_insert_with(|| super::mill::Mill::new(device));
+            mill.update(queue, encoder, settings, time, self.matter.as_ref().map_or([0.; 4], |m| m.mill_field));
+            meshes.push(MeshDraw {
+                mesh: &mill.grid.mesh, model: super::camera::IDENTITY, prev_model: super::camera::IDENTITY,
+                material: Material { albedo: [0.64, 0.68, 0.73], roughness: 0.085, metallic: 1.0,
+                    emissive: [settings.current * 3.2; 3], clearcoat: 0.3, fade: 0.0 },
+                casts_shadow: true, look: None, texture: None,
+            });
+        } else {
+            self.mill = None;
+        }
+        let mut lights = desc.lights.clone();
+        if let Some(p) = desc.producers.iter().find_map(|p| if let Producer::Orrery(p) = p { Some(p) } else { None }) {
+            let rig = self.orrery.get_or_insert_with(|| super::orrery::Orrery::new(device));
+            let lamp = rig.update(queue,encoder,p,time);
+            let mut scale_light = [0.;3];
+            let mut bulb = [0.;3];
+            if let Some(spot) = lights.first_mut() {
+                spot.position = lamp;
+                scale_light = spot.color.map(|c| c*p.glow);
+                bulb = spot.color.map(|c| c*spot.intensity*0.95);
+            }
+            let finish = |albedo| Material {albedo,metallic:p.metal,roughness:p.rough,clearcoat:p.glaze,emissive:scale_light,..MATTE};
+            let id = super::camera::IDENTITY;
+            let beacon = mul(&translation(lamp), &scale([0.047;3]));
+            for (mesh,model,material,casts_shadow) in [
+                (&rig.body.mesh,id,finish(p.body),true),
+                (&rig.detail.mesh,id,finish(p.accent),true),
+                (&self.ball,beacon,Material {emissive:bulb,..MATTE},false),
+            ] {
+                meshes.push(MeshDraw {mesh,model,prev_model:model,material,casts_shadow,look:None,texture:None});
+            }
+        } else { self.orrery=None; }
+        if let Some(p) = desc.producers.iter().find_map(|p| if let Producer::Flora(p) = p { Some(p) } else { None }) {
+            let flower = self.flora.get_or_insert_with(|| super::flora::Flower::new(device));
+            let energy = flower.update(queue,encoder,p,time);
+            let mut vein = [0.;3];
+            let mut heart = [0.;3];
+            if let Some(spot) = lights.first_mut() {
+                spot.intensity *= 0.62 + 0.7*energy;
+                vein = spot.color.map(|c| c*p.glow);
+                heart = spot.color.map(|c| c*spot.intensity*0.64);
+            }
+            let v = 0.085 + p.silver*0.79;
+            let id = super::camera::IDENTITY;
+            let pearl = mul(&translation([0.,0.94,0.]), &scale([0.092;3]));
+            for (mesh,model,material,casts_shadow) in [
+                (&flower.blades.mesh,id, Material {albedo:[v*0.87,v*0.94,v],metallic:1.,roughness:p.roughness,clearcoat:0.38,emissive:vein,..MATTE},true),
+                (&flower.filaments.mesh,id, Material {albedo:[0.68,0.52,0.41],metallic:1.,roughness:0.16,emissive:vein,..MATTE},true),
+                (&flower.pollen.mesh,id, Material {albedo:[0.92,0.95,1.],metallic:1.,roughness:0.067,clearcoat:0.36,..MATTE},true),
+                (&self.ball,pearl,Material {emissive:heart,..MATTE},false),
+            ] {
+                if mesh.index_count>0 {
+                    meshes.push(MeshDraw {mesh,model,prev_model:model,material,casts_shadow,look:None,texture:None});
+                }
+            }
+        } else { self.flora=None; }
+        if let Some(p) = desc.producers.iter().find_map(|p| if let Producer::Tectonic(p) = p { Some(p) } else { None }) {
+            let engine = self.tectonic.get_or_insert_with(Default::default);
+            let (slabs, needles, opening, yaw, previous) = engine.update(device,queue,encoder,p,time);
+            let mut emission = [0.;3];
+            if let Some(spot) = lights.first_mut() {
+                spot.intensity *= 0.16 + opening;
+                emission = spot.color.map(|c| c*p.glow);
+            }
+            let model = rotation_y(yaw);
+            let prev_model = rotation_y(previous);
+            for (mesh, material) in [
+                (slabs, Material { albedo:[0.068,0.079,0.098], metallic:0.82, roughness:0.26, clearcoat:0.24, emissive:emission, ..MATTE }),
+                (needles, Material { albedo:[0.65,0.71,0.77], metallic:1., roughness:0.095, clearcoat:0.32, ..MATTE }),
+            ] {
+                if mesh.index_count > 0 {
+                    meshes.push(MeshDraw {mesh,model,prev_model,material,casts_shadow:true,look:None,texture:None});
+                }
+            }
+        } else { self.tectonic = None; }
+        if let Some(p) = desc.producers.iter().find_map(|p| if let Producer::Loom(p) = p { Some(p) } else { None }) {
+            let loom = self.loom.get_or_insert_with(|| super::loom::Loom::new(device));
+            let (lamp, aim) = loom.update(queue, encoder, p, time);
+            if let Some(spot) = lights.first_mut() {
+                spot.position = lamp;
+                spot.target = aim;
+            }
+            let id = super::camera::IDENTITY;
+            let bulb = mul(&translation(lamp), &scale([0.078; 3]));
+            for (mesh,model,material,casts_shadow) in [
+                (&loom.strings.mesh,id, Material { albedo:[0.74,0.81,0.9], metallic:1., roughness:0.1, clearcoat:0.35, emissive:[p.glow;3], ..MATTE },true),
+                (&loom.brass.mesh,id, Material { albedo:[0.94,0.52,0.18], metallic:1., roughness:0.19, clearcoat:0.17, ..MATTE },true),
+                (&self.ball,bulb, Material { emissive:p.color.map(|c| c * lights.first().map_or(0.,|l|l.intensity)*0.18), ..MATTE },false),
+            ] {
+                meshes.push(MeshDraw {mesh,model,prev_model:model,material,casts_shadow,look:None,texture:None});
+            }
+        } else { self.loom = None; }
         // The data room's bars: dark bodies, glowing caps.
         if let (Some(room), Some((body, glow))) = (
             self.room.as_ref(),
@@ -1024,7 +1212,7 @@ impl ForgeLayer {
         let scene = ForgeScene {
             camera,
             prev_camera,
-            lights: desc.lights.clone(),
+            lights,
             fog: desc.fog,
             optics: desc.optics,
             ambient: desc.ambient,
@@ -1035,11 +1223,12 @@ impl ForgeLayer {
             time,
         };
         {
+            self.forge.plume = desc.smoke;
             let prepared = self.forge.prepare(device, queue, &scene);
             match self.matter.as_mut() {
                 Some(matter) => {
                     let aspect = self.forge.display_aspect.unwrap_or(self.width as f32 / self.height.max(1) as f32);
-                    matter.encode_surfaces(device, queue, encoder, &self.forge, &prepared, &desc.lights, &camera, self.height, aspect)
+                    matter.encode_surfaces(device, queue, encoder, &self.forge, &prepared, &scene.lights, &camera, self.height, aspect)
                 }
                 None => self.forge.encode_surfaces(encoder, &prepared),
             }
@@ -1155,7 +1344,21 @@ impl crate::App {
         let (width, height) = renderer.generated_frame_size();
         let target = renderer.slots.ensure_generated(slot, width, height);
         let format = target.texture.format();
-        let desc = ForgeSceneDesc::from_params(&graph_layer.params);
+        let mut desc = ForgeSceneDesc::from_params(&graph_layer.params);
+        for producer in &mut desc.producers {
+            if let Producer::Orrery(p) = producer {
+                p.bands = [self.audio0[1], self.audio2[1].max(self.audio0[3])];
+            }
+            if let Producer::Flora(p) = producer {
+                p.bands = [self.audio0[1], self.audio2[1].max(self.audio0[3])];
+            }
+            if let Producer::Tectonic(p) = producer {
+                p.bands = [self.audio0[1], self.audio2[1].max(self.audio0[3])];
+            }
+            if let Producer::Loom(loom) = producer {
+                loom.bands = [self.audio0[1], self.audio2[1].max(self.audio0[3])];
+            }
+        }
         // Data rooms are hard-edged boxes: draw them at 2x and average down,
         // when the doubled size fits the GPU.
         use super::supersample::Supersample;
@@ -1408,7 +1611,10 @@ mod tests {
             view_formats: &[],
         });
         let view = output.create_view(&Default::default());
-        for (frame, desc) in [&desc, &desc, &with_mesh].into_iter().enumerate() {
+        params["smoke"] = serde_json::json!({"density": 0.7, "swirl": -1.4});
+        let smoky = ForgeSceneDesc::from_params(&params);
+        assert_eq!(smoky.smoke[1][2], -1.4);
+        for (frame, desc) in [&desc, &desc, &with_mesh, &smoky, &smoky, &with_mesh].into_iter().enumerate() {
             let mut encoder = device.create_command_encoder(&Default::default());
             layer.render(device, &gpu.queue, &mut encoder, desc, frame as f32 / 60.0, &view, None, None);
             gpu.queue.submit([encoder.finish()]);

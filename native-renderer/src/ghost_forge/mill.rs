@@ -1,0 +1,68 @@
+use super::kinetic::{AsymmetricMemory, KineticMesh};
+const SHADER: &str = concat!(include_str!("mill_core.wgsl"), include_str!("mill.wgsl"));
+const STRIPS: u32 = 320;
+const STEPS: u32 = 96;
+const LANES: u32 = 9;
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Settings {
+    pub speed: f32,
+    pub pressure: f32,
+    pub fracture: f32,
+    pub memory: f32,
+    pub cohesion: f32,
+    pub regrowth: f32,
+    pub foil: f32,
+    pub wire: f32,
+    pub thickness: f32,
+    pub sweep: f32,
+    pub beads: f32,
+    pub radius: f32,
+    pub current: f32,
+    pub accent: [f32; 3],
+}
+
+pub(super) struct Mill {
+    pub grid: KineticMesh<STRIPS, STEPS, LANES, 5>,
+    history: AsymmetricMemory,
+}
+impl Mill {
+    pub fn new(device: &wgpu::Device) -> Self {
+        Self {
+            grid: KineticMesh::new(device, SHADER),
+            history: AsymmetricMemory::default(),
+        }
+    }
+    pub fn update(
+        &mut self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        p: &Settings,
+        t: f32,
+        core: [f32; 4],
+    ) {
+        let strips = 36 + (220.0 * p.wire).round() as u32;
+        let count = strips + p.beads.round() as u32;
+
+        let rows = count * (STEPS + 1);
+        let data = [
+            self.history
+                .advance(t, p.speed, p.pressure, p.fracture, p.memory, p.regrowth),
+            [p.cohesion, p.foil, p.thickness, p.sweep],
+            [p.accent[0], p.accent[1], p.accent[2], rows as f32],
+            core,
+            [strips as f32, p.radius, 0., 0.],
+        ];
+        self.grid.dispatch(queue, encoder, count, data);
+    }
+}
+#[test]
+fn mill_shader() {
+    let module = naga::front::wgsl::parse_str(SHADER)
+        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(SHADER)));
+    naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::empty(),
+    )
+    .validate(&module)
+    .unwrap();
+}

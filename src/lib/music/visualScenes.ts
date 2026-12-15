@@ -157,6 +157,7 @@ export const VOICE_SHADERS: readonly VoiceShader[] = [
   { file: 'VX-LaserLattice.fs', name: 'Laser Lattice', family: 'berlin', pack: 'form', blurb: 'Hairline laser beams crossing a hazy room, re-aimed on hits' },
   { file: 'VX-Ridgelines.fs', name: 'Ridgelines', family: 'dub', pack: 'form', blurb: 'Stacked mountain lines in perspective; a line of light rolls in on each hit' },
   { file: 'VX-KineticLights.fs', name: 'Kinetic Lights', family: 'bath', pack: 'form', blurb: 'A grid of glowing spheres on cables, rising and falling as one wave' },
+  { file: 'VX-Lightwell.fs', name: 'Lightwell', family: 'bath', pack: 'form', blurb: 'Pitch turns glass vanes, sustained sound opens them and hits light individual edges' },
   { file: 'VX-Contour.fs', name: 'Contour', family: 'bath', pack: 'form', blurb: 'A slowly morphing topographic map; hits light an elevation band' },
   { file: 'VX-Loom.fs', name: 'Loom', family: 'analog', pack: 'form', blurb: 'One luminous thread tracing a turning 3D figure' },
   { file: 'VX-Silk.fs', name: 'Silk', family: 'bath', pack: 'form', blurb: 'Translucent satin ribbons drifting and crossing' },

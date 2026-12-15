@@ -255,6 +255,7 @@ export function studioVoiceValues(voice: StudioVoice, set: StudioSet, driven: Re
  * scene holds, so the studio keeps its clock running while any is showing.
  */
 export function expandStudioLayers(layers: Layer[], inputs: StudioRenderInputs, onHosts?: (count: number) => void): Layer[] {
+  renderedMixes.clear();
   let hosts = 0;
   const out: Layer[] = [];
   for (const layer of layers) {
@@ -289,7 +290,7 @@ export function expandStudioLayers(layers: Layer[], inputs: StudioRenderInputs, 
     const mixed = studio.musicMix.follow ? followerFor(layer.id).step(studio.musicMix, barPos, slots.muted, inputs.feel?.()) : mixAt(studio.musicMix, barPos, slots.muted);
     const voiceMix = (index: number) => mixed[slots.voice[index]] ?? { gain: 1 };
     const trackMix = (track: string) => mixed[slots.track.get(track) ?? -1] ?? { gain: 1 };
-    lastMix = { voices: studio.musicVoices.map((_, i) => voiceMix(i).gain), tracks: new Map([...slots.track.keys()].map((t) => [t, trackMix(t).gain])) };
+    renderedMixes.set(layer.id, { voices: studio.musicVoices.map((_, i) => voiceMix(i).gain), tracks: new Map([...slots.track.keys()].map((t) => [t, trackMix(t).gain])) });
     // A stack auditioned on its own: the studio's own voices step aside.
     const solo = auditionSolo();
     const t = inputs.seconds?.() ?? driftSeconds();
@@ -525,11 +526,13 @@ export function followedMix(): readonly { gain: number }[] {
   return lastFollower?.current ?? [];
 }
 
-/** What the last rendered instance's auto-mix showed: each voice's share and each track's clip visuals'. */
-let lastMix: { voices: number[]; tracks: Map<string, number> } = { voices: [], tracks: new Map() };
-/** For the Visuals panel's lights (read in its own frame loop, never a store). */
-export function lastStudioMix(): { readonly voices: readonly number[]; readonly tracks: ReadonlyMap<string, number> } {
-  return lastMix;
+/** The rack reads only the selected host from the latest complete scene. */
+type RackMix = { readonly voices: readonly number[]; readonly tracks: ReadonlyMap<string, number> };
+const renderedMixes = new Map<string, RackMix>();
+const emptyMix: RackMix = { voices: [], tracks: new Map() };
+
+export function lastStudioMix(hostId: string | null): RackMix {
+  return hostId === null ? emptyMix : renderedMixes.get(hostId) ?? emptyMix;
 }
 
 /** Instances in the last rendered scene. */

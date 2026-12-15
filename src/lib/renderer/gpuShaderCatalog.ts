@@ -1,3 +1,8 @@
+import { orreryDef } from '$lib/forge/chronoOrrery';
+import { floraDef } from '$lib/forge/obsidianFlora';
+import { tectonicDef } from '$lib/forge/fractureEngine';
+import { loomDef } from '$lib/forge/cathedralLoom';
+import { millDef } from '$lib/forge/moltingMill';
 /**
  * gpuShaderCatalog — registry of WebGPU shaders available inside
  * a gpu layer. Each entry is metadata + factory + param schema.
@@ -216,7 +221,7 @@ function ridersTierParams(
 const SMOKE_RIDERS_DEF: GpuShaderDef = {
   id: 'smoke-riders',
   label: 'Smoke Riders',
-  description: 'Glossy riders genuinely embedded in a 3D fluid. MacCormack advection and surface tension keep the paint stringy enough to neck and pinch into droplets, the riders are carried by the real velocity field through an analytic Stokes-drag solve (τ scales with r², so droplets whip and big spheres lag), and ONE raymarch resolves smoke, spheres, mutual occlusion, volume shadows, clear-coat studio lighting and AgX together.',
+  description: 'Twin plumes curl around suspended particles. Shape the rising smoke with Chimney Roll, turbulence and volumetric shadows. Pull focus through the plume on an opaque backdrop.',
   category: 'Generative',
   paramSchema: smokeRidersParamSchema,
   defaultParams: smokeRidersParamDefaults,
@@ -274,7 +279,7 @@ const SMOKE_RIDERS_DEF: GpuShaderDef = {
 const FLUID_RIDERS_DEF: GpuShaderDef = {
   id: 'fluid-riders',
   label: 'Fluid Riders',
-  description: 'Thick viscous opaque liquid rendered as a lit isosurface, with raytraced riders that drift on the flow and take their color from the fluid. Accepts an image or video source to color the pour.',
+  description: 'Colliding jets fold into a refractive liquid sculpture. Tune the undertow, viscosity and surface tension, then rack focus between the droplets and the submerged riders.',
   category: 'Generative',
   paramSchema: fluidRidersParamSchema,
   defaultParams: fluidRidersParamDefaults,
@@ -847,6 +852,11 @@ export const GPU_SHADER_CATALOG: GpuShaderDef[] = [
   INK_CLOUD_DEF,
   SMOKE_3D_DEF,
   DEPTH_FX_DEF,
+  orreryDef,
+  floraDef,
+  tectonicDef,
+  loomDef,
+  millDef,
   FORGE_MATTER_DEF,
   FORGE_SCULPTURE_DEF,
   FORGE_ROOM_DEF,
@@ -857,6 +867,11 @@ export const NATIVE_READY_GPU_SHADER_IDS = new Set<string>([
   'planet',
   'depth-fx',
   'forge-matter',
+  'forge-orrery',
+  'forge-bloom',
+  'forge-tectonic',
+  'forge-loom',
+  'forge-mill',
   'forge-sculpture',
   'forge-room',
   'particle-field',

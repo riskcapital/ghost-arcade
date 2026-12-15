@@ -78,6 +78,8 @@
  * are still derived from a 16px tile at the layer's nominal resolution.
  */
 
+import { riderLens } from './riderLens';
+import { riderTransportWgsl } from './riderTransport';
 import {
   WebGPU3DSmoke,
   SMOKE_3D_NATIVE_SHADER_IDS,
@@ -152,7 +154,7 @@ const FLUID_RIDERS_PRESSURE_WARM = 0.8;
 // read the field, so the buffer and its store were pure cost.
 const FLUID_RIDERS_VORTICITY_WGSL = /* wgsl */ `
 struct VortU {
-  gridX: u32, gridY: u32, gridZ: u32, _pad0: u32,
+  gridX: u32, gridY: u32, gridZ: u32, circulation: f32,
   dt: f32, strength: f32, cellSize: f32, pressureWarm: f32,
 };
 
@@ -216,6 +218,16 @@ fn cs_vorticity(@builtin(global_invocation_id) gid: vec3<u32>) {
     let n = eta / (length(eta) + 1e-5);
     force = cross(n, w) * (vu.strength * vu.cellSize);
   }
+  let q = (vec3<f32>(gid) + 0.5) * vu.cellSize - 0.5;
+  // Tilted torus. Inner wall rises, outer wall returns under the jet.
+  let axis = vec3<f32>(0.0, 0.8, 0.6);
+  let height = dot(q, axis);
+  let ring = q - axis*height;
+  let radius = length(ring);
+  let radial = ring / max(radius, 0.025);
+  let belt = vec2<f32>(radius - 0.24, height);
+  let roll = radial*height - axis*belt.x + cross(axis, ring)*0.56;
+  force += vu.circulation * roll * (6.5 * exp(-12.0*dot(belt, belt)));
   velOut[i] = vec4<f32>(base + force * vu.dt, 0.0);
 }
 `;
@@ -488,6 +500,8 @@ fn cs_surface_tension(@builtin(global_invocation_id) gid: vec3<u32>) {
   let p = vec3<i32>(gid);
   let i = stIdx(p);
   var v = velIn[i].xyz;
+  // Dense folds fall back through the collision fan before projection.
+  v.y -= su.dt * 1.45 * smoothstep(0.15,1.6,denIn[i].w);
 
   if (su.tension > 0.00001) {
     let grad = stGrad(p);
@@ -528,309 +542,7 @@ fn cs_surface_tension(@builtin(global_invocation_id) gid: vec3<u32>) {
 /* ============================================================== */
 /* WGSL — rider simulation (the coupling)                          */
 /* ============================================================== */
-const FLUID_RIDERS_SIM_WGSL = /* wgsl */ `
-struct Rider {
-  pos:    vec3<f32>, radius: f32,
-  vel:    vec3<f32>, tau:    f32,
-  seed:   f32, tint: f32, life: f32, fade: f32,
-};
-
-struct RiderU {
-  gridX: u32, gridY: u32, gridZ: u32, riderCount: u32,
-  dt: f32, time: f32, flowScale: f32, tauScale: f32,
-  buoyancy: f32, gravity: f32, vortexPull: f32, damping: f32,
-  tauSpread: f32, gravityFactor: f32, radiusMin: f32, radiusVar: f32,
-  bounds: vec3<f32>, containStrength: f32,
-  spawnCenter: vec3<f32>, spawnRadius: f32,
-  lifeSpan: f32, pressureGain: f32, bass: f32, treble: f32,
-  radiusScale: f32, tauRefRadius: f32, surfaceStick: f32, isoLevel: f32,
-  surfaceBias: f32, _rpad0: f32, _rpad1: f32, _rpad2: f32,
-};
-
-@group(0) @binding(0) var<uniform>             ru:      RiderU;
-@group(0) @binding(1) var<storage, read_write> riders:  array<Rider>;
-@group(0) @binding(2) var<storage, read>       velField: array<vec4<f32>>;
-@group(0) @binding(3) var<storage, read>       denField: array<vec4<f32>>;
-@group(0) @binding(4) var<storage, read>       prsField: array<f32>;
-
-fn riderHash(n: f32) -> f32 {
-  return fract(sin(n * 127.1 + 311.7) * 43758.5453);
-}
-
-fn gridIdx(p: vec3<i32>) -> u32 {
-  return u32(p.x) + u32(p.y) * ru.gridX + u32(p.z) * ru.gridX * ru.gridY;
-}
-
-fn gridClamp(p: vec3<i32>) -> vec3<i32> {
-  let mx = vec3<i32>(i32(ru.gridX) - 1, i32(ru.gridY) - 1, i32(ru.gridZ) - 1);
-  return clamp(p, vec3<i32>(0), mx);
-}
-
-// Full trilinear fetch of the velocity field. The grid is a storage
-// buffer (no hardware filtering), so the eight corners are mixed by
-// hand — exactly what the fluid's own advection does, which keeps the
-// riders on the same field the dye is on.
-fn sampleVelocityTrilinear(uvw: vec3<f32>) -> vec3<f32> {
-  let dim = vec3<f32>(f32(ru.gridX), f32(ru.gridY), f32(ru.gridZ));
-  let p = clamp(uvw, vec3<f32>(0.0), vec3<f32>(1.0)) * dim - vec3<f32>(0.5);
-  let p0 = vec3<i32>(floor(p));
-  let f = p - vec3<f32>(p0);
-  let v000 = velField[gridIdx(gridClamp(p0 + vec3<i32>(0, 0, 0)))].xyz;
-  let v100 = velField[gridIdx(gridClamp(p0 + vec3<i32>(1, 0, 0)))].xyz;
-  let v010 = velField[gridIdx(gridClamp(p0 + vec3<i32>(0, 1, 0)))].xyz;
-  let v110 = velField[gridIdx(gridClamp(p0 + vec3<i32>(1, 1, 0)))].xyz;
-  let v001 = velField[gridIdx(gridClamp(p0 + vec3<i32>(0, 0, 1)))].xyz;
-  let v101 = velField[gridIdx(gridClamp(p0 + vec3<i32>(1, 0, 1)))].xyz;
-  let v011 = velField[gridIdx(gridClamp(p0 + vec3<i32>(0, 1, 1)))].xyz;
-  let v111 = velField[gridIdx(gridClamp(p0 + vec3<i32>(1, 1, 1)))].xyz;
-  let x00 = mix(v000, v100, f.x);
-  let x10 = mix(v010, v110, f.x);
-  let x01 = mix(v001, v101, f.x);
-  let x11 = mix(v011, v111, f.x);
-  let y0 = mix(x00, x10, f.y);
-  let y1 = mix(x01, x11, f.y);
-  return mix(y0, y1, f.z);
-}
-
-fn sampleDensityAt(uvw: vec3<f32>) -> f32 {
-  let dim = vec3<f32>(f32(ru.gridX), f32(ru.gridY), f32(ru.gridZ));
-  let p = clamp(uvw, vec3<f32>(0.0), vec3<f32>(1.0)) * dim - vec3<f32>(0.5);
-  let p0 = vec3<i32>(floor(p));
-  let f = p - vec3<f32>(p0);
-  let d000 = denField[gridIdx(gridClamp(p0 + vec3<i32>(0, 0, 0)))].w;
-  let d100 = denField[gridIdx(gridClamp(p0 + vec3<i32>(1, 0, 0)))].w;
-  let d010 = denField[gridIdx(gridClamp(p0 + vec3<i32>(0, 1, 0)))].w;
-  let d110 = denField[gridIdx(gridClamp(p0 + vec3<i32>(1, 1, 0)))].w;
-  let d001 = denField[gridIdx(gridClamp(p0 + vec3<i32>(0, 0, 1)))].w;
-  let d101 = denField[gridIdx(gridClamp(p0 + vec3<i32>(1, 0, 1)))].w;
-  let d011 = denField[gridIdx(gridClamp(p0 + vec3<i32>(0, 1, 1)))].w;
-  let d111 = denField[gridIdx(gridClamp(p0 + vec3<i32>(1, 1, 1)))].w;
-  let x00 = mix(d000, d100, f.x);
-  let x10 = mix(d010, d110, f.x);
-  let x01 = mix(d001, d101, f.x);
-  let x11 = mix(d011, d111, f.x);
-  return mix(mix(x00, x10, f.y), mix(x01, x11, f.y), f.z);
-}
-
-// Pressure at a cell offset from the rider. In an incompressible flow a
-// vortex core is a PRESSURE MINIMUM, so -∇p points into the core: one
-// signed knob gives both "riders pool in the vortices" (positive) and
-// "riders are flung out onto the strain filaments" (negative).
-fn pressureAtCell(uvw: vec3<f32>, offset: vec3<i32>) -> f32 {
-  let dim = vec3<f32>(f32(ru.gridX), f32(ru.gridY), f32(ru.gridZ));
-  let p = vec3<i32>(floor(clamp(uvw, vec3<f32>(0.0), vec3<f32>(1.0)) * dim));
-  return prsField[gridIdx(gridClamp(p + offset))];
-}
-
-fn pressureGradient(uvw: vec3<f32>) -> vec3<f32> {
-  return vec3<f32>(
-    pressureAtCell(uvw, vec3<i32>( 1,  0,  0)) - pressureAtCell(uvw, vec3<i32>(-1,  0,  0)),
-    pressureAtCell(uvw, vec3<i32>( 0,  1,  0)) - pressureAtCell(uvw, vec3<i32>( 0, -1,  0)),
-    pressureAtCell(uvw, vec3<i32>( 0,  0,  1)) - pressureAtCell(uvw, vec3<i32>( 0,  0, -1)),
-  ) * 0.5;
-}
-
-// Riders are born in the emitter DISC, flattened in Y, so a recycled
-// rider re-enters where the paint is actually being injected instead of
-// popping into empty air somewhere in the box.
-fn riderSpawn(seed: f32) -> vec3<f32> {
-  let a = riderHash(seed * 3.17 + 1.7) * 6.2831853;
-  let z = riderHash(seed * 7.31 + 4.1) * 2.0 - 1.0;
-  let r = pow(riderHash(seed * 11.93 + 8.3), 0.4);
-  let planar = sqrt(max(0.0, 1.0 - z * z));
-  let dir = vec3<f32>(cos(a) * planar, z * 0.32, sin(a) * planar);
-  return ru.spawnCenter + dir * (r * ru.spawnRadius);
-}
-
-// Analytic solution of dv/dt = (u - v)/tau + a over one step with u and
-// a frozen. exp(-dt/tau) lies in (0,1) for ANY dt and ANY tau, so v1 is
-// always a convex combination of v0 and vInf — unconditionally stable,
-// no clamping and no substepping, at any weight the operator dials in.
-//
-// The explicit-Euler form this replaces (v += (u-v)*(dt/tau)) is only
-// stable for dt < 2*tau, and a small tau — a light, responsive rider —
-// is exactly the unstable case. It could only ever be tuned by making
-// the whole population sluggish.
-//
-// The position update must use the integral of v over the step, not
-// x + v1*dt: the latter is first order and gets the tau -> 0 tracer
-// limit wrong, which is the limit the droplets live in.
-struct RiderStep {
-  vel: vec3<f32>,
-  pos: vec3<f32>,
-};
-
-fn riderIntegrate(
-  x0: vec3<f32>,
-  v0: vec3<f32>,
-  vInf: vec3<f32>,
-  tau: f32,
-  dt: f32,
-) -> RiderStep {
-  let z = dt / tau;
-  let a = exp(-z);
-  // 1-exp(-z) cancels catastrophically for tiny z; the series does not.
-  var oneMinusA = 1.0 - a;
-  if (z < 1e-3) { oneMinusA = z * (1.0 - z * 0.5 * (1.0 - z / 3.0)); }
-  var out: RiderStep;
-  out.vel = vInf + (v0 - vInf) * a;
-  out.pos = x0 + vInf * dt + (v0 - vInf) * (tau * oneMinusA);
-  return out;
-}
-
-@compute @workgroup_size(64)
-fn cs_riders(@builtin(global_invocation_id) gid: vec3<u32>) {
-  let i = gid.x;
-  if (i >= ru.riderCount) { return; }
-  var r = riders[i];
-  let dt = min(ru.dt, 1.0 / 30.0);
-
-  // ── Stokes relaxation time, derived from the rider's own radius. ─
-  // τ = 2ρ_p r² / (9 ρ_f ν), i.e. τ ∝ r². Doubling a rider's radius
-  // quadruples its lag, which is both the physics and the art
-  // direction: the big spheres read as heavy while the droplets whip
-  // around. Terminal velocity g_eff·τ ∝ r² falls out for free.
-  let worldRadius = max(r.radius * ru.radiusScale, 1e-5);
-  let radiusRatio = worldRadius / max(ru.tauRefRadius, 1e-5);
-  // Spread the population across decades of τ. Preferential
-  // concentration peaks at Stokes number ~1, so a population spanning
-  // [0.1, 10]× the eddy turnover time has riders clustering on several
-  // different structures at once instead of all picking the same one.
-  let spreadT = riderHash(r.seed * 31.77 + 5.31) * 2.0 - 1.0;
-  let spread = pow(10.0, ru.tauSpread * spreadT);
-  // ±20% per-rider jitter — a uniform τ makes the whole population move
-  // as one rigid mass.
-  let jitter = 0.8 + 0.4 * riderHash(r.seed * 19.19 + 2.4);
-  let tau = max(ru.tauScale * radiusRatio * radiusRatio * spread * jitter, 1e-4);
-
-  let extent = max(ru.bounds * 2.0, vec3<f32>(1e-4));
-  let uvw = (r.pos + ru.bounds) / extent;
-  let density = sampleDensityAt(uvw);
-
-  // ── External accelerations (everything that is not drag). ───────
-  // Buoyancy is baked into gravity through the density ratio:
-  // g_eff = g(1 - ρ_f/ρ_p), so a rider lighter than the fluid RISES
-  // without a second knob fighting the first.
-  var aExt = vec3<f32>(0.0, -1.0, 0.0) * (ru.gravity * ru.gravityFactor);
-  aExt = aExt + vec3<f32>(0.0, 1.0, 0.0) * (ru.buoyancy * density);
-  // Signed pressure-gradient force. Clustering itself comes free from
-  // inertia (preferential concentration); this is the artistic override
-  // on top of it, and it is conservative, unlike climbing |∇ω|.
-  if (abs(ru.vortexPull) > 0.00001) {
-    aExt = aExt - pressureGradient(uvw) * (ru.vortexPull * ru.pressureGain);
-  }
-  // ── Density-seeking ("Ride Surface"). ∇ρ points toward increasing
-  //    density, so (seekLevel − ρ)·ĝ pulls a rider sitting in thinner
-  //    paint inward and pushes an over-buried one back out.
-  //
-  //    Two things were wrong here, and together they are the whole
-  //    "orbs pasted in front of the liquid" complaint.
-  //
-  //    1. It was an ACCELERATION. Everything in aExt reaches the rider
-  //       multiplied by τ_eff — about 0.08 s at the shipped Weight — so
-  //       even the clamped maximum moved a rider at ~0.5 units/s while
-  //       the flow term is a full velocity. Measured: Ride Surface 0 and
-  //       Ride Surface 4 render indistinguishably. Nobody was riding the
-  //       surface; the population simply lived in the thin dye halo the
-  //       isosurface does not draw, which is what put every orb outside
-  //       the mass. It is a velocity the rider relaxes toward now, like
-  //       the containment term below — same reasoning, same units, and
-  //       heavy riders still ease in instead of being catapulted.
-  //
-  //    2. The target was the iso level for EVERYONE, so the best case
-  //       this could ever reach was a single shell — whose near half is
-  //       in front of an opaque surface and whose far half is hidden
-  //       behind it. "Surface Bias" gives each rider its own target from
-  //       a seed-hashed band around the iso level, so the population
-  //       spreads through the BODY: some hovering proud of the skin,
-  //       some straddling it, some deep enough to read only as a tinted
-  //       glow through the paint. 0 restores the single-shell target.
-  var seekVel = vec3<f32>(0.0);
-  if (ru.surfaceStick > 0.0001) {
-    // [-0.3, 1]: a minority ride just OUTSIDE the skin, the rest fan
-    // inward. Biased outward so the silhouette keeps orbs breaking the
-    // surface rather than everything sinking out of sight.
-    let depthH = riderHash(r.seed * 41.13 + 7.77) * 1.3 - 0.3;
-    // (WGSL reserves the name "target", hence seekLevel.)
-    let seekLevel = ru.isoLevel * (1.0 + clamp(ru.surfaceBias, 0.0, 1.0) * depthH * 2.4);
-    let hs = 1.5 / f32(ru.gridX);
-    let gx = sampleDensityAt(uvw + vec3<f32>(hs, 0.0, 0.0)) - sampleDensityAt(uvw - vec3<f32>(hs, 0.0, 0.0));
-    let gy = sampleDensityAt(uvw + vec3<f32>(0.0, hs, 0.0)) - sampleDensityAt(uvw - vec3<f32>(0.0, hs, 0.0));
-    let gz = sampleDensityAt(uvw + vec3<f32>(0.0, 0.0, hs)) - sampleDensityAt(uvw - vec3<f32>(0.0, 0.0, hs));
-    let g = vec3<f32>(gx, gy, gz);
-    let gm = length(g);
-    if (gm > 1e-4) {
-      // Clamped in units of the flow it competes with: a rider crosses
-      // the pour in a second or two at full deflection, never faster.
-      seekVel = (g / gm) * clamp((seekLevel - density) * ru.surfaceStick * 2.5, -2.2, 2.2);
-    }
-  }
-
-  // ── Soft containment, expressed as a velocity the rider relaxes
-  //    toward rather than a force. Folding it into the target keeps a
-  //    heavy (large τ) rider from being launched by the spring. ──────
-  let over = abs(r.pos) - ru.bounds;
-  let outward = max(over, vec3<f32>(0.0)) * sign(r.pos);
-
-  // Extra viscous damping toward rest composes exactly with the drag:
-  // dv/dt = (u-v)/τ - λv + a  ⇒  1/τ_eff = 1/τ + λ.
-  let tauEff = 1.0 / (1.0 / tau + max(ru.damping, 0.0));
-  let velRatio = tauEff / tau;
-
-  // ── RK2 midpoint. Forward Euler behaves miserably for rotational
-  //    motion — it spirals riders outward and hollows every vortex into
-  //    a ring over time. Sampling the fluid at the midpoint of the step
-  //    costs one extra trilinear fetch and fixes it. ─────────────────
-  let u0 = sampleVelocityTrilinear(uvw) * extent * ru.flowScale
-    + seekVel - outward * ru.containStrength;
-  let half = riderIntegrate(r.pos, r.vel, u0 * velRatio + aExt * tauEff, tauEff, dt * 0.5);
-  let uMidRaw = sampleVelocityTrilinear((half.pos + ru.bounds) / extent);
-  let uMid = uMidRaw * extent * ru.flowScale
-    + seekVel - outward * ru.containStrength;
-  let step = riderIntegrate(r.pos, r.vel, uMid * velRatio + aExt * tauEff, tauEff, dt);
-
-  var vel = step.vel;
-  var pos = step.pos;
-
-  var life = r.life - dt;
-
-  // A rider that has ridden the plume all the way to the ceiling is DONE.
-  // Without this it parks against the containment spring and the whole
-  // population piles up at the top of the box instead of cycling through
-  // the flow — which reads as a bug, not as riding.
-  let ceiling = ru.bounds.y * 0.82;
-  if (pos.y > ceiling) { life = min(life, 0.35); }
-  // A rider that has fallen out of the paint is no longer riding
-  // anything — retire it so the population tracks the fluid instead of
-  // accumulating as debris drifting through empty space.
-  if (density < 0.015) { life = min(life, 0.9); }
-
-  // Retiring riders shrink out and respawning ones grow in, so recycling
-  // never shows as a pop. fade is a plain radius multiplier that the bin
-  // and render passes both honour.
-  let retiring = life <= 0.0 || any(abs(pos) > ru.bounds * 1.04);
-  let targetFade = select(1.0, 0.0, retiring);
-  var fade = r.fade + (targetFade - r.fade) * (1.0 - exp(-9.0 * dt));
-  if (retiring && fade < 0.04) {
-    // Recycle through a seed-hashed emitter position so the population
-    // stays inside the active flow instead of draining to the edges.
-    let respawnSeed = r.seed + ru.time * 0.37 + f32(i) * 0.017;
-    pos = riderSpawn(respawnSeed);
-    vel = vec3<f32>(0.0);
-    life = ru.lifeSpan * (0.45 + riderHash(respawnSeed * 5.7) * 0.9);
-    fade = 0.0;
-    r.tint = riderHash(respawnSeed * 13.3 + 0.9);
-    r.radius = ru.radiusMin + pow(riderHash(respawnSeed * 23.1 + 3.3), 1.7) * ru.radiusVar;
-  }
-
-  r.pos = pos;
-  r.vel = vel;
-  r.tau = tau;
-  r.life = life;
-  r.fade = fade;
-  riders[i] = r;
-}
-`;
+const FLUID_RIDERS_SIM_WGSL = riderTransportWgsl(true);
 
 /* ============================================================== */
 /* WGSL — screen-tile binning                                      */
@@ -951,7 +663,7 @@ struct RenderU {
   shDim: vec3<u32>, shCellZ: f32,
   mediumColor: vec3<f32>, mediumDensity: f32,
   lightPos: vec3<f32>, spotCos: f32,
-  spotBlend: f32, shPad0: f32, shPad1: f32, shPad2: f32,
+  spotBlend: f32, focus: f32, fStop: f32, bloom: f32,
 };
 
 @group(0) @binding(0) var<uniform>       u:        RenderU;
@@ -1066,7 +778,10 @@ fn srEnv(dir: vec3<f32>) -> vec3<f32> {
   col = col + vec3<f32>(0.55, 0.57, 0.60) * band;
   let blob = pow(max(dot(dir, u.keyDir), 0.0), 48.0) * 2.4;
   let bounce = pow(max(dot(dir, -u.keyDir), 0.0), 8.0) * 0.25;
-  return col + u.keyColor * blob + u.fillColor * bounce;
+  // Two long softboxes and a narrow kicker trace curvature in dark field.
+  let strip = exp(-abs(dir.y + 0.34*dir.x - 0.31)*62.0);
+  let kicker = exp(-abs(dir.x + 0.15*dir.z + 0.54)*95.0);
+  return col*0.19 + u.keyColor*(blob + strip*4.8) + u.fillColor*bounce + u.rimColor*kicker*3.5;
 }
 
 fn srPalette(t: f32) -> vec3<f32> {
@@ -1235,7 +950,7 @@ fn srSurfaceNormal(uvw: vec3<f32>, h: f32) -> vec3<f32> {
   let dx = srSampleDensity(uvw + vec3<f32>(h, 0.0, 0.0)).w - srSampleDensity(uvw - vec3<f32>(h, 0.0, 0.0)).w;
   let dy = srSampleDensity(uvw + vec3<f32>(0.0, h, 0.0)).w - srSampleDensity(uvw - vec3<f32>(0.0, h, 0.0)).w;
   let dz = srSampleDensity(uvw + vec3<f32>(0.0, 0.0, h)).w - srSampleDensity(uvw - vec3<f32>(0.0, 0.0, h)).w;
-  let g = vec3<f32>(dx, dy, dz);
+  let g = vec3<f32>(dx, dy, dz) / u.volumeScale;
   let m = length(g);
   if (m < 1e-6) { return vec3<f32>(0.0, 1.0, 0.0); }
   return -g / m;
@@ -1503,8 +1218,9 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> VSOut {
   return out;
 }
 
-@fragment
-fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
+struct RiderScene { color: vec4f, depth: f32 };
+
+fn traceRiders(in: VSOut) -> RiderScene {
   // ── 1. World ray for this pixel. ───────────────────────────────
   let ndc = in.ndc;
   let nearW = u.invViewProj * vec4<f32>(ndc, 0.0, 1.0);
@@ -1681,7 +1397,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
           let gridF = f32(max(u.gridX, 1u));
           let hnNarrow = srSurfaceNormal(huvw, 1.5 / gridF);
           let hnWide = srSurfaceNormal(huvw, 3.0 / gridF);
-          let hnGeo = normalize(hnNarrow + hnWide);
+          let hnGeo = normalize(hnNarrow + hnWide*0.52);
           var hn = hnGeo;
           // Sculpted micro-texture: two octaves of curl noise perturb
           // the normal. 0 = poured glass, high = rough cast concrete.
@@ -1694,16 +1410,29 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
 
           // Beer-Lambert body tint: march a little past the surface so thick
           // pours read deeply saturated while thin sheets stay translucent.
+          // Trace the bent ray through the moving body. Integrate dye along
+          // that chord, then sample the studio through its exit interface.
+          let bent = refract(rd, faceForward(hn, rd, hn), 1.0 / 1.39);
+          var chord = vec3f(0.0);
+          var exitUV = huvw;
           var thick = 0.0;
           var q: u32 = 0u;
           loop {
-            if (q >= 6u) { break; }
+            if (q >= 12u) { break; }
             q = q + 1u;
-            let tp = ht + f32(q) * stepLen;
-            if (tp > slab.y) { break; }
-            thick = thick + srSampleDensity((ro + rd * tp - bmin) / extent).w * stepLen;
+            let ds = 0.016 + 0.004*f32(q);
+            exitUV += bent * ds / extent;
+            if (any(exitUV < vec3f(0.0)) || any(exitUV > vec3f(1.0))) { break; }
+            let inside = srSampleDensity(exitUV);
+            if (inside.w < u.isoLevel*0.82) { break; }
+            let mass = ds*min(inside.w, 2.0);
+            thick += mass;
+            chord += inside.xyz*mass;
           }
-          let tint = sc.xyz * u.smokeTint;
+          let tint = mix(sc.xyz, chord/max(thick,0.001), smoothstep(0.0,0.14,thick)*0.72)*u.smokeTint;
+          let exitN = srSurfaceNormal(exitUV, 1.25/gridF);
+          let throughDir = refract(bent, faceForward(exitN, bent, exitN), 1.39);
+          let transmit = srEnv(select(reflect(bent, exitN), throughDir, dot(throughDir,throughDir)>0.01));
           let absorb = exp(-max(thick, 0.0) * u.density * u.paintThickness * 3.0 * (vec3<f32>(1.0) - tint));
 
           // Same split as the orbs: near march for the contact edge, the
@@ -1736,7 +1465,10 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
           // the studio) and the Reflections knob.
           let envLit = srEnv(reflect(-hv, hn)) * srFresnel(vec3<f32>(0.04), nv)
             * (0.6 + u.clearCoat) * (1.0 - rough * 0.7) * max(u.reflectStrength, 0.0);
-          let col = keyLit + fillLit + rimLit + envLit + tint * absorb * u.ambient;
+          let milk = keyLit + fillLit + tint * absorb * u.ambient;
+          let caustic = transmit*absorb*mix(vec3f(1.0), tint, 0.38);
+          let col = mix(milk, milk*0.22 + caustic, u.liquidGlass)
+            + rimLit*0.28 + envLit*(1.0 + 2.4*u.liquidGlass);
 
           // Silhouette coverage: grazing rays (GEOMETRIC normal nearly
           // perpendicular to the view) get partial alpha, so the edge
@@ -1748,7 +1480,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
           // optical thickness dissolves those wisps smoothly instead of
           // leaving a static dot pattern; solid bodies (thick >> 0.05)
           // are untouched.
-          alpha = alpha * smoothstep(0.0, 0.045, thick);
+          alpha = alpha * smoothstep(0.0, 0.019, thick);
           // Glass: facing regions keep the Fresnel reflection but
           // transmit the rest; the Beer-Lambert absorb tints whatever
           // shows through (section 5).
@@ -1852,7 +1584,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   //      what a sphere buried in paint is.
   let bgPre = bgRGB * bgA;
   let deepRGB = backRGB + bgPre * ((1.0 - backA) * surfLeak) * surfTint;
-  let deepA = backA + bgA * (1.0 - backA) * surfLeak;
+  let deepA = backA + bgA * (1.0 - backA);
   let liqRGB = surfRGB * (surfA * (1.0 - clamp(backOcc, 0.0, 1.0))) + deepRGB;
   let liqA = clamp(surfA + deepA * surfLeak, 0.0, 1.0);
   let stackRGB = frontRGB + liqRGB * (1.0 - frontA);
@@ -1862,16 +1594,13 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let outRGB = hazeRGB + stackRGB * (1.0 - hazeA);
   let outA = clamp(hazeA + stackA * (1.0 - hazeA), 0.0, 1.0);
 
-  // ── 6. Tonemap + vignette. Tonemap the UNPREMULTIPLIED colour so a
-  //      partially covered pixel keeps a sane hue, then restore the
-  //      premultiplied form the compositor expects.
-  let unpremul = outRGB / max(outA, 1e-4);
-  var toned = srTonemap(unpremul * max(u.exposure, 0.0));
-  let r2 = dot(ndc, ndc);
-  let vig = mix(1.0, clamp(1.0 - 0.34 * r2, 0.0, 1.0), clamp(u.vignette, 0.0, 1.0));
-  toned = toned * vig;
-  return vec4<f32>(toned * outA, clamp(outA, 0.0, 1.0));
+  let forward = normalize(u.invViewProj[2].xyz * u.invViewProj[3].w -
+    u.invViewProj[3].xyz * u.invViewProj[2].w);
+  let z = min(min(surfT, tHit), u.focus + 3.0) * abs(dot(rd, forward));
+  return RiderScene(vec4f(outRGB, outA), z);
 }
+
+${riderLens}
 `;
 
 /* ============================================================== */
@@ -2021,27 +1750,36 @@ export const fluidRidersParamSchema: ParamControl[] = [
   { kind: 'slider', key: 'intensity', label: 'Intensity', group: 'Core',
     min: 0, max: 2, step: 0.01, default: 1 },
   { kind: 'slider', key: 'exposure', label: 'Exposure', group: 'Core',
-    min: 0.1, max: 4, step: 0.01, default: 1.5 },
+    min: 0.1, max: 4, step: 0.01, default: 1.25 },
   // Master time scale for the whole solve (fluid + riders). The look is
   // built around slow, heavy motion — 1.0 is the old frenetic rate.
   { kind: 'slider', key: 'flowSpeed', label: 'Flow Speed', group: 'Core',
-    min: 0.05, max: 2, step: 0.01, default: 0.32 },
+    min: 0.05, max: 2, step: 0.01, default: 0.43 },
 
   // ── Fluid ────────────────────────────────────────────────────
+  { kind: 'slider', key: 'focusOffset', label: 'Focus Plane', group: 'Lens',
+    min: -1.5, max: 1.5, step: 0.01, default: -0.18 },
+  { kind: 'slider', key: 'fStop', label: 'Aperture · f/', group: 'Lens',
+    min: 0.7, max: 22, step: 0.1, default: 2 },
+  { kind: 'slider', key: 'lensBloom', label: 'Bloom & Streak', group: 'Lens',
+    min: 0, max: 2, step: 0.01, default: 0.42 },
+
+  { kind: 'slider', key: 'circulation', label: 'Undertow', group: 'Fluid',
+    min: -2, max: 2, step: 0.01, default: 1 },
   { kind: 'slider', key: 'vorticity', label: 'Vorticity', group: 'Fluid',
     min: 0, max: 12, step: 0.05, default: 3.8 },
   { kind: 'slider', key: 'smokeDensity', label: 'Density', group: 'Fluid',
-    min: 0, max: 8, step: 0.05, default: 3.0 },
+    min: 0, max: 8, step: 0.05, default: 3.7 },
   { kind: 'slider', key: 'smokeGlow', label: 'Volume Gain', group: 'Fluid',
-    min: 0, max: 6, step: 0.05, default: 1.35 },
+    min: 0, max: 6, step: 0.05, default: 1.05 },
   { kind: 'slider', key: 'smokeTurbulence', label: 'Turbulence', group: 'Fluid',
-    min: 0, max: 4, step: 0.01, default: 0.5 },
+    min: 0, max: 4, step: 0.01, default: 0.32 },
   { kind: 'slider', key: 'smokeSpread', label: 'Emitter Spread', group: 'Fluid',
-    min: 0, max: 0.9, step: 0.01, default: 0.38 },
+    min: 0, max: 0.9, step: 0.01, default: 0.55 },
   { kind: 'slider', key: 'emitterCount', label: 'Emitters', group: 'Fluid',
-    min: 1, max: 8, step: 1, default: 5 },
+    min: 1, max: 8, step: 1, default: 4 },
   { kind: 'slider', key: 'isoLevel', label: 'Surface Level', group: 'Fluid',
-    min: 0.02, max: 2.5, step: 0.01, default: 0.42 },
+    min: 0.02, max: 2.5, step: 0.01, default: 0.29 },
   // Grazing-angle silhouette fade: 0 is a hard (stair-stepped) edge,
   // higher values feather the rim of the liquid.
   { kind: 'slider', key: 'edgeSoftness', label: 'Edge Softness', group: 'Fluid',
@@ -2049,7 +1787,7 @@ export const fluidRidersParamSchema: ParamControl[] = [
   { kind: 'slider', key: 'viscosity', label: 'Viscosity', group: 'Fluid',
     min: 0, max: 1, step: 0.01, default: 0.72 },
   { kind: 'slider', key: 'surfaceTension', label: 'Surface Tension', group: 'Fluid',
-    min: 0, max: 3, step: 0.01, default: 0.6 },
+    min: 0, max: 3, step: 0.01, default: 1.45 },
   { kind: 'slider', key: 'paintThickness', label: 'Paint Thickness', group: 'Fluid',
     min: 0, max: 2, step: 0.01, default: 0.5 },
   { kind: 'select', key: 'advection', label: 'Advection', group: 'Fluid',
@@ -2070,13 +1808,13 @@ export const fluidRidersParamSchema: ParamControl[] = [
     min: 0, max: 10, step: 0.05, default: 3.2 },
   { kind: 'select', key: 'colorPreset', label: 'Color Preset', group: 'Palette',
     options: RIDERS_COLOR_PRESET_OPTIONS,
-    default: 'custom' },
+    default: 'nacre' },
   { kind: 'slider', key: 'textureInfluence', label: 'Texture Influence', group: 'Palette',
     min: 0, max: 1, step: 0.01, default: 1 },
   { kind: 'slider', key: 'riderCount', label: 'Rider Count', group: 'Riders',
-    min: 16, max: 2048, step: 8, default: 220 },
+    min: 16, max: 2048, step: 8, default: 136 },
   { kind: 'slider', key: 'riderSize', label: 'Rider Size', group: 'Riders',
-    min: 0.01, max: 0.3, step: 0.001, default: 0.042 },
+    min: 0.01, max: 0.3, step: 0.001, default: 0.026 },
   { kind: 'slider', key: 'riderSizeVariance', label: 'Size Variance', group: 'Riders',
     min: 0, max: 1, step: 0.01, default: 0.62 },
   // Weight IS the Stokes relaxation time τ at the reference radius. Each
@@ -2095,7 +1833,7 @@ export const fluidRidersParamSchema: ParamControl[] = [
   // Slightly hotter default coupling than the smoke instrument so the
   // orbs visibly translate with the sheet instead of hovering near it.
   { kind: 'slider', key: 'flowCoupling', label: 'Flow Coupling', group: 'Riders',
-    min: 0, max: 3, step: 0.01, default: 1.35 },
+    min: 0, max: 3, step: 0.01, default: 1 },
   { kind: 'slider', key: 'buoyancy', label: 'Buoyancy', group: 'Riders',
     min: 0, max: 4, step: 0.01, default: 0.2 },
   { kind: 'slider', key: 'gravity', label: 'Gravity', group: 'Riders',
@@ -2139,7 +1877,7 @@ export const fluidRidersParamSchema: ParamControl[] = [
   // Blends the liquid surface from opaque paint toward a transmissive
   // glass: facing regions let the backdrop through, tinted by the body.
   { kind: 'slider', key: 'liquidGlass', label: 'Glass', group: 'Material',
-    min: 0, max: 1, step: 0.01, default: 0 },
+    min: 0, max: 1, step: 0.01, default: 0.54 },
   // How far you can see INTO the paint. Radiance from a submerged orb
   // climbs back out through a Beer-Lambert path whose length is the orb's
   // own depth under the surface, so shallow orbs read clearly, deeper
@@ -2149,7 +1887,7 @@ export const fluidRidersParamSchema: ParamControl[] = [
     min: 0, max: 1, step: 0.01, default: 0.85 },
   // Micro normal perturbation: 0 = poured glass, 1 = rough cast concrete.
   { kind: 'slider', key: 'surfaceDetail', label: 'Surface Texture', group: 'Material',
-    min: 0, max: 1, step: 0.01, default: 0.12 },
+    min: 0, max: 1, step: 0.01, default: 0.018 },
   { kind: 'slider', key: 'detailScale', label: 'Texture Scale', group: 'Material',
     min: 1, max: 24, step: 0.5, default: 8 },
   { kind: 'slider', key: 'contactAO', label: 'Fluid AO', group: 'Material',
@@ -2197,7 +1935,7 @@ export const fluidRidersParamSchema: ParamControl[] = [
   // over the pour read clearly at Balanced without the march getting
   // meaningfully more expensive.
   { kind: 'slider', key: 'mediumDensity', label: 'Haze Density', group: 'Volumetrics',
-    min: 0, max: 3, step: 0.01, default: 0.55 },
+    min: 0, max: 3, step: 0.01, default: 0.095 },
   { kind: 'color', key: 'mediumColor', label: 'Haze Color', group: 'Volumetrics',
     default: [226, 232, 255] },
   { kind: 'slider', key: 'shadowDensity', label: 'Shadow Density', group: 'Volumetrics',
@@ -2234,7 +1972,7 @@ export const fluidRidersParamSchema: ParamControl[] = [
       { value: 'flat', label: 'Flat' },
       { value: 'studio', label: 'Studio Gradient' },
     ],
-    default: 'studio' },
+    default: 'flat' },
   { kind: 'color', key: 'backgroundColor', label: 'Backdrop', group: 'Palette',
     default: [16, 15, 18] },
   { kind: 'slider', key: 'backgroundOpacity', label: 'Backdrop Opacity', group: 'Palette',
@@ -2388,6 +2126,7 @@ export interface FluidRidersResolvedParams {
   wind: [number, number, number];
   turbStrength: number;
   turbScale: number;
+  circulation: number;
   vorticity: number;
   surfaceTension: number;
   paintThickness: number;
@@ -2443,6 +2182,9 @@ export interface FluidRidersResolvedParams {
   /** cos(spotAngle/2). -1 disables the cone entirely. */
   spotCos: number;
   spotBlend: number;
+  focusOffset: number;
+  fStop: number;
+  lensBloom: number;
   /** Distance of the virtual spot apex from the volume centre. */
   lightDistance: number;
   keyStrength: number;
@@ -2588,6 +2330,7 @@ export function resolveFluidRidersParams(
     wind: tuning.wind,
     turbStrength: num(p.smokeTurbulence, 1.3, 0, 4) + bass * 0.45,
     turbScale: tuning.turbScale,
+    circulation: num(p.circulation, 1, -2, 2),
     vorticity: num(p.vorticity, 6.5, 0, 12) * (1 + bass * 0.35),
     surfaceTension: num(p.surfaceTension, 0.6, 0, 3),
     paintThickness: num(p.paintThickness, 0.5, 0, 2),
@@ -2600,7 +2343,7 @@ export function resolveFluidRidersParams(
     weightSpread: num(p.weightSpread, 0.38, 0, 1),
     riderDensity,
     gravityFactor: 1 - 1 / riderDensity,
-    flowCoupling: num(p.flowCoupling, 1.35, 0, 3),
+    flowCoupling: num(p.flowCoupling, 1, 0, 3),
     buoyancy: num(p.buoyancy, 0.2, 0, 4) * tuning.buoyancyScale * (1 + bass * 0.4),
     gravity: num(p.gravity, 1, 0, 4) * tuning.gravityScale,
     vortexPull: num(p.vortexPull, 0, -1, 1),
@@ -2668,6 +2411,9 @@ export function resolveFluidRidersParams(
 
     volumeScaleX: 1.72,
     volumeScaleZ: 1.25,
+    focusOffset: num(p.focusOffset, -0.18, -1.5, 1.5),
+    fStop: num(p.fStop, 2, 0.7, 22),
+    lensBloom: num(p.lensBloom, 0.42, 0, 2),
     fovDeg: num(p.fovDeg, 48, 25, 95),
     cameraZ: num(p.cameraZ, 2.85, 1.4, 7),
     rotateX: num(p.rotateX, 0, -3600, 3600),
@@ -2987,7 +2733,7 @@ function buildSimUniform(
 // here: without it, running the pass every frame instead of every fifth
 // would quintuple the jet and the plume would change shape, not just
 // stop flickering.
-function buildEmittersBuffer(params: FluidRidersResolvedParams, velScale: number): string {
+function buildEmittersBuffer(params: FluidRidersResolvedParams, velScale: number, time: number): string {
   const buffer = new ArrayBuffer(FLUID_RIDERS_MAX_EMITTERS * 48);
   const values = new Float32Array(buffer);
   const emCount = clamp(params.emitterCount | 0, 1, FLUID_RIDERS_MAX_EMITTERS);
@@ -3007,9 +2753,10 @@ function buildEmittersBuffer(params: FluidRidersResolvedParams, velScale: number
     values[off + 6] = color[2];
     values[off + 7] = params.splatStrength;
     const vm = params.splatVelocityMag * velScale;
-    values[off + 8] = Math.cos(angle) * vm * 0.18;
-    values[off + 9] = vm;
-    values[off + 10] = Math.sin(angle) * vm * 0.18;
+    const yaw = angle + 0.65 * Math.sin(time * 0.85);
+    values[off + 8] = -0.77 * Math.cos(yaw) * vm;
+    values[off + 9] = vm * 0.55;
+    values[off + 10] = -0.77 * Math.sin(yaw) * vm;
   }
   return bufferToBase64(buffer);
 }
@@ -3020,6 +2767,7 @@ function buildVorticityUniform(params: FluidRidersResolvedParams, dt: number): s
   writeU32(view, 0, params.gridSize);
   writeU32(view, 1, params.gridSize);
   writeU32(view, 2, params.gridSize);
+  writeF32(view, 3, params.circulation);
   writeF32(view, 4, dt);
   writeF32(view, 5, params.vorticity);
   writeF32(view, 6, 1 / Math.max(1, params.gridSize));
@@ -3035,7 +2783,7 @@ function buildSurfaceUniform(params: FluidRidersResolvedParams, dt: number): str
   writeU32(view, 2, params.gridSize);
   writeF32(view, 4, dt);
   writeF32(view, 5, params.surfaceTension);
-  writeF32(view, 6, params.paintThickness);
+  writeF32(view, 6, params.viscosity);
   // CFL cap: no cell may be pushed more than a quarter of a cell width
   // (velocity is in uv/s, so a cell is 1/grid) by surface tension alone.
   writeF32(view, 7, 0.25 / Math.max(1, params.gridSize));
@@ -3087,6 +2835,9 @@ function buildRiderUniform(
   writeF32(view, 30, params.surfaceStick);
   writeF32(view, 31, params.isoLevel);
   writeF32(view, 32, params.surfaceBias);
+  writeF32(view, 33, params.emitterCount);
+  writeF32(view, 34, params.spread);
+  writeF32(view, 35, params.splatRadius);
   return bufferToBase64(buffer);
 }
 
@@ -3245,9 +2996,9 @@ function buildRenderUniform(
   writeF32(view, 118, key[2] * params.lightDistance);
   writeF32(view, 119, params.spotCos);
   writeF32(view, 120, params.spotBlend);
-  writeF32(view, 121, 0);
-  writeF32(view, 122, 0);
-  writeF32(view, 123, 0);
+  writeF32(view, 121, Math.max(0.1, params.cameraZ + params.focusOffset));
+  writeF32(view, 122, params.fStop);
+  writeF32(view, 123, params.lensBloom);
   // `state` participates only through the rotation baked into invViewProj.
   void state;
   return bufferToBase64(buffer);
@@ -3430,7 +3181,7 @@ export function buildFluidRidersNativeComputeGraph(
     { id: uid('bin-uniform'), kind: 'uniform', byte_length: 96, initial_b64: buildBinUniform(params, viewProj, tileCountX, tileCountY, riderCount, aspect) },
     { id: uid('render-uniform'), kind: 'uniform', byte_length: SMOKE_RIDERS_RENDER_UNIFORM_BYTES, initial_b64: buildRenderUniform(params, state, invViewProj, model, tileCountX, tileCountY, riderCount, frameIndex, time) },
     { id: uid('shadow-uniform'), kind: 'uniform', byte_length: SMOKE_RIDERS_SHADOW_UNIFORM_BYTES, initial_b64: buildShadowUniform(params, model, riderCount) },
-    { id: uid('emitters'), kind: 'storage', byte_length: FLUID_RIDERS_MAX_EMITTERS * 48, initial_b64: buildEmittersBuffer(params, emitScale) },
+    { id: uid('emitters'), kind: 'storage', byte_length: FLUID_RIDERS_MAX_EMITTERS * 48, initial_b64: buildEmittersBuffer(params, emitScale, time) },
     { id: gid('velocity-a'), kind: 'storage', byte_length: vec4Bytes, persistent: true, clear: mustReset },
     { id: gid('velocity-b'), kind: 'storage', byte_length: vec4Bytes, persistent: true, clear: mustReset },
     { id: gid('density-a'), kind: 'storage', byte_length: vec4Bytes, persistent: true, clear: mustReset },

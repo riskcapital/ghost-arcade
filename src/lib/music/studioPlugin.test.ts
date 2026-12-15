@@ -1,3 +1,4 @@
+import { normalizeMix } from './studioMix';
 import { describe, expect, it } from 'vitest';
 import { createLayer, type Layer } from '../types';
 import type { StudioFinish } from './studioFinish';
@@ -6,10 +7,12 @@ import {
   MAX_STUDIO_VOICES,
   defaultStudioSource,
   expandStudioLayers,
+  lastStudioMix,
   normalizeStudioSource,
   studioVoiceLayerId,
   studioVoicesFromScene,
   type StudioRenderInputs,
+  type StudioPluginSource,
 } from './studioPlugin';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -185,4 +188,20 @@ describe('Music Studio auto-mix in the render', () => {
     expect(shuffled.length).toBeGreaterThan(0);
     expect(shuffled.length).toBeLessThanOrEqual(3);
   });
+});
+
+it('isolates equal-size rack meters by host and forgets removed hosts', () => {
+  const a = studioLayer('vj-layer-0-A');
+  const b = studioLayer('vj-layer-0-B');
+  (a.source!.effectSource as StudioPluginSource).musicMix = normalizeMix({ mode: 'order', bars: 1 });
+  for (const pair of [[a, b], [b, a]]) {
+    expandStudioLayers(pair, inputs);
+    expect(lastStudioMix(a.id).voices).toContain(0);
+    expect(lastStudioMix(b.id).voices).not.toContain(0);
+    expect(lastStudioMix(null).voices).toEqual([]);
+  }
+  expandStudioLayers([b], inputs);
+  expect(lastStudioMix(a.id).voices).toEqual([]);
+  expandStudioLayers([], inputs);
+  expect(lastStudioMix(b.id).voices).toEqual([]);
 });
