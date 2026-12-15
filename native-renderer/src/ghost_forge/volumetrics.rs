@@ -417,6 +417,7 @@ impl FroxelFog {
                 volume: Some(&self.integrated.1),
                 params: [[0.0; 4]; 2],
                 timing: None,
+                d: None,
             },
             output,
         );

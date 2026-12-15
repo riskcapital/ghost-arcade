@@ -1032,6 +1032,8 @@ pub(crate) fn lit_frame_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             entry(4, float(wgpu::TextureViewDimension::D2)),
             entry(5, float(wgpu::TextureViewDimension::D2)),
             entry(6, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
+            // Live gobo pictures, one array for every spot (gobo.rs).
+            entry(7, float(wgpu::TextureViewDimension::D2Array)),
         ],
     })
 }

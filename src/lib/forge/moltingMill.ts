@@ -3,10 +3,12 @@ import { softLooks, surfaceControls, surfaceParams, type SurfaceDefaults } from 
 import type { GpuShaderDef, ParamControl } from '$lib/renderer/gpuShaderTypes';
 import { deriveDefaults } from '$lib/renderer/gpuShaderTypes';
 import { APPARITION_CATEGORY } from './apparition';
+import { goboControls, withGobos } from './forgeGobo';
 import { apparitionControlsFor, apparitionFinish, apparitionOptics } from './apparitionLook';
 
-// TAA calms the glass core's sparkle but dims it by about a quarter, and
-// without TAA the chrome would mirror that sparkle: both off unless asked.
+// Even with the glass marked reactive, TAA leaves the core and its foils
+// about 14% darker (mean luma 62 -> 53), past the 2% a default may move,
+// and without TAA the chrome would mirror that sparkle: both off unless asked.
 const LOOK_DEFAULTS = { taa: false, reflections: 0 };
 
 // The scene's own finish: the Surface group starts here and sends only what changes.
@@ -50,6 +52,7 @@ const controls: ParamControl[] = [
   { kind: 'slider', group: 'Lighting', key: 'lampZ', label: 'Spot depth', min: -6, max: 6, step: 0.01, default: 0.69 },
   { kind: 'slider', group: 'Lighting', key: 'smoke', label: 'Haze', min: 0, max: 0.15, step: 0.001, default: 0.012 },
   ...smokeControls,
+  ...goboControls(['Key', 'Cool fill', 'Lamp']),
   ...surfaceControls(SURFACE),
   ...apparitionControlsFor(LOOK_DEFAULTS),
   { kind: 'slider', group: 'Camera', key: 'cameraX', label: 'Camera X', min: -2.5, max: 2.5, step: 0.01, default: 0 },
@@ -110,8 +113,8 @@ export function millParams(values?: Record<string, unknown> | null) {
   return { forge: {
     camera: { roll: n('cameraRoll'), position: [aim[0]+3.25*Math.sin(a), aim[1]+0.28, aim[2]+3.25*Math.cos(a)], target: aim, focalLength: n('lens'), focusDistance: n('focus'), fStop: n('aperture') },
     environment: { kind: 'studio', sun: [1.12, 0.35, 40, 6] },
-    lights: [spot([-2,3.9,1.4],[1,0.94,0.83],1100), spot([1.8,2.6,-2.3],[0.64,0.81,1],1500),
-      ...(lamp ? [{ ...spot(position, lightColor, intensity), target: [0, 0.8, 0], angle: cone, innerAngle: cone * 0.58, softness: 0.65 }] : [])],
+    lights: withGobos(p, [spot([-2,3.9,1.4],[1,0.94,0.83],1100), spot([1.8,2.6,-2.3],[0.64,0.81,1],1500),
+      ...(lamp ? [{ ...spot(position, lightColor, intensity), target: [0, 0.8, 0], angle: cone, innerAngle: cone * 0.58, softness: 0.65 }] : [])]),
     smoke: forgeSmoke(p, n),
     fog: { density: n('smoke') * 0.022, noise: 1, far: 7, ambient: 0.001, heightFalloff: 0.1 },
     optics: { maxCoc: 13, bloom: n('bloom'), exposure: n('exposure'), streak: 0.002, dispersion: 0.001, vignette: 0.32, ...apparitionOptics(p, LOOK_DEFAULTS) },

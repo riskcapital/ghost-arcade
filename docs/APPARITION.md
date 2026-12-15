@@ -24,9 +24,15 @@ Shadows → G-buffer (lit HDR color, normal/roughness, velocity, depth) → frox
 
 Off unless a scene sets `optics.taa: true` (the kinetic systems do, except Molting Mill, whose animated glass core it dims by about a quarter). The projection is shifted by a 16-step Halton subpixel offset; the previous view-projection stays unshifted, so the velocity target already points from where a surface is sampled now to where it sat in the history. The resolve (`fs_taa` in `optics.rs`) clips the Catmull-Rom history to the 3×3 neighborhood's color box in tonemapped YCoCg, then blends 8% (still) to 22% (fast) of the new frame in linear light, so glass sparkle and highlights keep their energy. Pixels without a velocity (sky, glass) reproject by depth and camera. History restarts on a cut (`reset_history`), a step back in time or a jump of more than half a second, and when TAA is turned back on.
 
+Reactive pixels: animated SDF glass writes `roughness + 2` into the G-buffer's normal/roughness alpha. Nothing else reads that channel. The resolve takes at least 80% of the current frame there, because the glass's sparkle lands somewhere new each frame and history would only dim it. Molting Mill still loses about 14% of its brightness with TAA on (62 → 53 mean luma), mostly in the glass core and the foils around it, so it keeps TAA and reflections off by default.
+
 ### Screen-space reflections
 
 `optics.ssr` (0..1, or `true`/`false`; off unless a scene asks; the kinetic systems do except Molting Mill, whose chrome would mirror its glass sparkle without TAA). The engine shades forward, so the reflection is traced where the surface is lit: for glossy metal (`roughness < 0.45`, `metallic > 0.3`) and lacquer (`clearcoat > 0.1`) the mesh shader marches the reflected ray through last frame's settled picture and a 6-level min-depth Hi-Z pyramid (`ssr.rs`), reprojected with the previous camera. A hit replaces the studio environment it would have reflected, under the same split-sum Fresnel; misses, screen edges, rays toward the camera and rougher surfaces fade back to the environment. The pyramid is built after each frame from that frame's depth, and dropped on a cut or seek. A hardware ray-query path for off-screen reflections is not built yet.
+
+### Live gobos
+
+Any spot light can carry a layer's picture: `goboSource: "layer-frame:<id>"` and `goboAmount` (0..1) on the light. Up to four spots per scene share one texture array (`gobo.rs`, 4 × 512²) at binding 7 of the lit frame, so every 3D pipeline takes one binding. Each frame the core blits each picked layer's current frame into its slot. `gobo()` in the shared light functions multiplies the spot's light by the picture over the square its cone projects, so the picture lands on lit surfaces and in the volumetric haze alike. A layer cannot light itself. The kinetic systems offer a picker per spot (**Lighting → Gobo · <spot>**, and **Gobo strength**). They move to a stage light editor with Apparition Stage.
 
 ### Surface finishes
 

@@ -3,6 +3,7 @@ import { softLooks, surfaceControls, surfaceParams, type SurfaceDefaults } from 
 import type { LiveEmitterSet } from '$lib/control/liveEmitters';
 import { deriveDefaults, type GpuShaderDef, type ParamControl } from '$lib/renderer/gpuShaderTypes';
 import { APPARITION_CATEGORY } from './apparition';
+import { goboControls, withGobos } from './forgeGobo';
 import { apparitionControls, apparitionFinish, apparitionOptics } from './apparitionLook';
 
 function slider(
@@ -46,6 +47,7 @@ const controls: ParamControl[] = [
   slider('Pendulum', 'glow', 'Filament glow', 0, 8, 2.8),
   slider('Pendulum', 'smoke', 'Haze', 0, 1, 0.21),
   ...smokeControls,
+  ...goboControls(['Lamp', 'Cool key', 'Warm key']),
   ...surfaceControls(SURFACE),
   ...apparitionControls,
   slider('Camera', 'orbit', 'Orbit', -1.15, 1.15, 0.12),
@@ -198,11 +200,11 @@ export function loomParams(values?: Record<string, unknown> | null, live?: LiveE
         fStop: n('aperture'),
       },
       environment: { kind: 'studio', sun: [1.45, 0.3, 26, 5] },
-      lights: [
+      lights: withGobos(p, [
         spot([0, 0.85, 0.48], color, 110 * n('power'), (n('cone') * Math.PI) / 360),
         spot([-2.7, 3.6, 1.6], [0.62, 0.81, 1], 680, 0.56),
         spot([2.3, 2.1, -2.2], [1, 0.7, 0.44], 730, 0.55),
-      ],
+      ]),
       smoke: forgeSmoke(p, n),
       fog: { density: n('smoke') * 0.012, far: 8, noise: 0.92, ambient: 0.001, heightFalloff: 0.16 },
       optics: { bloom: n('bloom'), exposure: n('exposure'), streak: 0.002, maxCoc: 16, vignette: 0.36, ...apparitionOptics(p) },

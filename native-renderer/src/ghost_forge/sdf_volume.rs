@@ -1321,7 +1321,11 @@ fn fs_glass(in: BoxOut) -> SdfOut {
         let cloud = 1.0 - dot(absorb, vec3f(1.0 / 3.0));
         color += vol.sss.rgb * vol.sss.w * cloud * (vec3f(1.0) - reflectance) * (wrapped / PI + env_diffuse(n));
     }
-    return finish(p, n, color, rough);
+    // Reactive for temporal AA (roughness + 2): animated glass sparkles
+    // somewhere new each frame and must not be averaged away.
+    var out = finish(p, n, color, rough);
+    out.norm_rough.w += 2.0;
+    return out;
 }
 "#;
 
