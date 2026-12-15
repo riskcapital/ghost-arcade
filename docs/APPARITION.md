@@ -16,6 +16,28 @@ The engine was called Ghost Forge. Only the words changed; every saved project o
 
 `src/lib/forge/apparition.test.ts`, the Apparition case in `src/lib/stores/layerPersistence.test.ts` and `saved_forge_projects_and_the_apparition_key_read_the_same_scene` in `ghost_forge/layer.rs` guard this.
 
+## Apparition Stage
+
+Several systems in one layer and one 3D space, sharing one camera, one depth buffer, the shadow maps, the haze and the shared fluid. A stage is a GPU layer of its own, `apparition-stage` (`src/lib/forge/apparitionStage.ts`), so every saved single-system layer opens exactly as before.
+
+A stage is a list of systems (`systems: [{ system, params, place }]`, or the four slot controls). Each system has its own params and a `place`: position, turn and scale. The builder runs each system's own scene description, then:
+- places its lights and merges them (up to 16);
+- tags its kinetic producers with `place` and `heroLight`, so the core moves their meshes and drives their own lamp (`stage.rs`; a single system's lamp is light 0, as before);
+- takes one camera rig for the whole stage.
+
+**Studio hook:** Apparition Studio can author a stage by writing `systems` directly, with each `system` a built-in id now. `.apparition` bundles (`apparition:<id>`) go through the same producer path, and the builder only needs their scene function added to `BUILT_INS`.
+
+Limits:
+- one of each built-in kind per stage;
+- one glass or liquid volume per layer. The first system with glass is the centerpiece and keeps the stage center, because its field is built in world space. The systems after it stand where they are placed, with their kinetic forms and without a second glass core.
+
+### Camera rigs
+
+`camera.rig` on any scene (the stage sets it):
+- `angles`: up to four saved views. `angle` 0..3 cuts between them, and a fraction blends with an ease (drive **Camera angle** from MIDI or the Timeline).
+- `kind`: `dolly` (a closed Catmull-Rom spline through `points`, once per `period`), `look` (aim at light `lookAtLight`, a moving practical), `handheld` (`handheld` 0..1 of slow cinema sway) or `orbit`.
+- `rackFocus`: focus eases to the subject's distance (about a third of a second).
+
 ## Frame
 
 Shadows → G-buffer (lit HDR color, normal/roughness, velocity, depth) → froxel fog → temporal antialiasing → depth of field → motion blur → bloom and streak → composite (dispersion, exposure, vignette, AgX, dither).

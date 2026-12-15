@@ -1,3 +1,4 @@
+import { stageParams } from '$lib/forge/apparitionStage';
 import { orreryParams } from '$lib/forge/chronoOrrery';
 import { floraParams } from '$lib/forge/obsidianFlora';
 import { tectonicParams } from '$lib/forge/fractureEngine';
@@ -839,6 +840,7 @@ export function nativeGraphParamsForLayer(
     if (forgeShader === 'forge-tectonic') return withQualityTier(withAudioMotion(tectonicParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion), quality);
     if (forgeShader === 'forge-loom') return withQualityTier(withAudioMotion(loomParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion), quality);
     if (forgeShader === 'forge-mill') return withQualityTier(withAudioMotion(millParams(layer.gpuLayerContent?.params), motion), quality);
+    if (forgeShader === 'apparition-stage') return withQualityTier(withAudioMotion(stageParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion), quality);
     if (forgeShader.startsWith('apparition:')) return withQualityTier(apparitionLayerParams(forgeShader, layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), quality);
     if (forgeShader === 'forge-sculpture' || forgeShader === 'forge-room') {
       const signals = get(dataHubLayout).signals;
