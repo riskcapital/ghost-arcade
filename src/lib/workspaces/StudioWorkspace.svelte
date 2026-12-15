@@ -10,6 +10,9 @@
   import DesktopCalibrationImport from '../components/studio/DesktopCalibrationImport.svelte';
   import KeyframeTimeline from '../components/KeyframeTimeline.svelte';
   import { sketchEditorTarget } from '../sketchEditor/sketchEditorStore';
+  import { generatorOpen, studioTarget } from '../apparition/actions';
+  import { onApparitionReload, startApparitionSystems } from '../apparition/registry';
+  import { getActiveNativeRendererSync } from '../sync/nativeRendererSync';
   import { project } from '../stores/layers';
   import type { Layer } from '../types';
 
@@ -78,6 +81,11 @@
     studioTimelineId,
   }: Props = $props();
 
+  // Apparition systems: load the user's folder and follow changes to it. A
+  // reloaded bundle sends the playing layers a frame with its new kernels.
+  startApparitionSystems();
+  onApparitionReload(() => getActiveNativeRendererSync()?.requestFrame());
+
   // macOS: the window's traffic lights would sit on the Studio's bar; hide
   // them while it is open (electron/ipc/app.cjs window_buttons_visible).
   $effect(() => {
@@ -87,6 +95,18 @@
     return () => { void invoke('window_buttons_visible', { visible: true }).catch(() => {}); };
   });
 </script>
+
+<!-- Apparition Studio and the 3D system generator, loaded on first use. -->
+{#if $studioTarget}
+  {#await import('../apparition/studio/ApparitionStudio.svelte') then { default: ApparitionStudio }}
+    <ApparitionStudio graph={$studioTarget.graph} />
+  {/await}
+{/if}
+{#if $generatorOpen}
+  {#await import('../apparition/ApparitionGenerator.svelte') then { default: ApparitionGenerator }}
+    <ApparitionGenerator />
+  {/await}
+{/if}
 
 <!-- The p5.js sketch editor, opened from a sketch layer or a tray item.
      Loaded on first use, so the code editor is not part of start-up. -->

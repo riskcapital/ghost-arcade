@@ -1,0 +1,145 @@
+/**
+ * The installed Apparition systems: every bundle in the user's
+ * apparition-systems folder, checked, with a GPU shader definition for the
+ * ones that load. A GPU layer plays one by shader id `apparition:<id>`;
+ * the sync layer turns it into a Forge description (scene.ts).
+ *
+ * A bundle that fails its checks stays listed with its problems (the error
+ * card in the picker) and draws nothing new: a layer already playing it
+ * keeps its last good kernels in the core.
+ */
+import { get, writable } from 'svelte/store';
+import { onElectronEvent } from '$lib/bridge';
+import { deriveDefaults, type GpuShaderDef } from '$lib/renderer/gpuShaderTypes';
+import type { LiveEmitterSet } from '$lib/control/liveEmitters';
+import { listBundles, readBundle, validateInCore, type StoredBundle } from './api';
+import { allControls, apparitionParams } from './scene';
+import { parseBundle, type ApparitionBundle, type BundleIssue } from './schema';
+import type { ApparitionGraph } from './studio/graph';
+
+export const APPARITION_SHADER_PREFIX = 'apparition:';
+export const APPARITION_CATEGORY = 'Apparition 3D';
+
+export interface InstalledSystem {
+  id: string;
+  shaderId: string;
+  bundle?: ApparitionBundle;
+  def?: GpuShaderDef;
+  issues: BundleIssue[];
+  /** The Apparition Studio graph it was compiled from, when it was. */
+  graph?: ApparitionGraph;
+}
+
+export const apparitionSystems = writable<InstalledSystem[]>([]);
+export const apparitionFolder = writable<string>('');
+const byShaderId = new Map<string, InstalledSystem>();
+
+export function apparitionShaderId(id: string): string {
+  return `${APPARITION_SHADER_PREFIX}${id}`;
+}
+
+export function isApparitionShaderId(id: string | null | undefined): boolean {
+  return String(id ?? '').startsWith(APPARITION_SHADER_PREFIX);
+}
+
+export function getApparitionSystem(shaderId: string): InstalledSystem | undefined {
+  return byShaderId.get(String(shaderId).toLowerCase());
+}
+
+export function getApparitionDef(shaderId: string): GpuShaderDef | undefined {
+  return getApparitionSystem(shaderId)?.def;
+}
+
+/** A layer's Forge description, or an empty scene while its bundle is missing. */
+export function apparitionLayerParams(shaderId: string, values?: Record<string, unknown> | null, live?: LiveEmitterSet | null): Record<string, unknown> {
+  const bundle = getApparitionSystem(shaderId)?.bundle;
+  return bundle ? apparitionParams(bundle, values, live) : { forge: { producers: [] } };
+}
+
+export function bundleDef(bundle: ApparitionBundle): GpuShaderDef {
+  const m = bundle.manifest;
+  const controls = allControls(m);
+  return {
+    id: apparitionShaderId(m.id),
+    label: m.label,
+    description: m.description || `${m.label}${m.author ? ` by ${m.author}` : ''}`,
+    category: APPARITION_CATEGORY,
+    paramSchema: controls,
+    defaultParams: deriveDefaults(controls),
+    looks: m.looks.map((l) => ({ id: l.id, label: l.label, params: l.params })),
+    nativeOnly: true,
+    needsSource: false,
+    create: () => { throw new Error(`${m.label} is drawn by the native render core`); },
+  };
+}
+
+/** The producer the core validates: the same one a layer sends. */
+export function bundleProducer(bundle: ApparitionBundle, values?: Record<string, unknown>): Record<string, unknown> {
+  const scene = apparitionParams(bundle, values);
+  const producers = (scene.forge.producers as Record<string, unknown>[]) ?? [];
+  return producers.find((p) => p.kind === 'apparition') ?? {};
+}
+
+async function check(stored: StoredBundle): Promise<InstalledSystem> {
+  const shaderId = apparitionShaderId(stored.id);
+  if (stored.error || !stored.files) {
+    return { id: stored.id, shaderId, issues: [{ file: stored.id, line: 0, column: 0, message: stored.error ?? 'could not be read' }] };
+  }
+  const { bundle, issues } = parseBundle(stored.files);
+  let graph: ApparitionGraph | undefined;
+  try {
+    const raw = stored.files.graph ? JSON.parse(stored.files.graph) : null;
+    if (raw && raw.version === 1 && Array.isArray(raw.nodes) && Array.isArray(raw.wires)) graph = raw;
+  } catch { /* a broken graph.json only loses Edit in Studio */ }
+  if (bundle && bundle.manifest.id !== stored.id) {
+    issues.push({ file: 'manifest.json', line: 0, column: 0, message: `id "${bundle.manifest.id}" does not match its folder "${stored.id}"` });
+  }
+  if (!bundle || issues.length) return { id: stored.id, shaderId, issues };
+  // The WGSL, checked by the core's compiler (skipped while the core is not running).
+  const core = await validateInCore(bundleProducer(bundle)).catch(() => null);
+  const wgslIssues = core && !core.ok ? core.diagnostics : [];
+  // A layer playing a bundle that now fails keeps its last good kernels in
+  // the core, which reports the error; the card shows it here.
+  return { id: stored.id, shaderId, bundle, issues: wgslIssues, def: bundleDef(bundle), graph };
+}
+
+function publish(list: InstalledSystem[]): void {
+  byShaderId.clear();
+  for (const s of list) byShaderId.set(s.shaderId, s);
+  apparitionSystems.set([...list].sort((a, b) => (a.bundle?.manifest.label ?? a.id).localeCompare(b.bundle?.manifest.label ?? b.id)));
+}
+
+let nudge: (() => void) | null = null;
+/** Called after a bundle reloads, so playing layers pick up the new kernels. */
+export function onApparitionReload(fn: () => void): void {
+  nudge = fn;
+}
+
+export async function refreshApparitionSystems(): Promise<void> {
+  const { root, bundles } = await listBundles();
+  apparitionFolder.set(root);
+  publish(await Promise.all(bundles.map(check)));
+  nudge?.();
+}
+
+/** Reload one bundle after its files changed. */
+export async function reloadApparitionSystem(id: string): Promise<InstalledSystem> {
+  const stored = await readBundle(id).catch((err) => ({ id, error: String(err?.message ?? err) }) as StoredBundle);
+  const next = await check(stored);
+  const others = get(apparitionSystems).filter((s) => s.id !== id);
+  // A folder that is gone (deleted, renamed) leaves the list.
+  publish(stored.error && /ENOENT|no such file/i.test(stored.error) ? others : [...others, next]);
+  nudge?.();
+  return next;
+}
+
+let watching = false;
+/** Load the folder once and follow changes to it. */
+export function startApparitionSystems(): void {
+  if (watching) return;
+  watching = true;
+  void refreshApparitionSystems().catch(() => { /* no desktop bridge */ });
+  onElectronEvent('apparition-changed', (payload: { id?: string }) => {
+    if (payload?.id) void reloadApparitionSystem(payload.id);
+  });
+}

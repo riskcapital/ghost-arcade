@@ -3,6 +3,7 @@ import { floraParams } from '$lib/forge/obsidianFlora';
 import { tectonicParams } from '$lib/forge/fractureEngine';
 import { loomParams } from '$lib/forge/cathedralLoom';
 import { millParams } from '$lib/forge/moltingMill';
+import { apparitionLayerParams } from '$lib/apparition/registry';
 // Native compute graphs: route requirements, buffers, plugin graphs and graph params.
 // Split out of nativeRendererSync.ts, which re-exports what it always exported.
 
@@ -826,6 +827,7 @@ export function nativeGraphParamsForLayer(
     if (forgeShader === 'forge-tectonic') return tectonicParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id));
     if (forgeShader === 'forge-loom') return loomParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id));
     if (forgeShader === 'forge-mill') return millParams(layer.gpuLayerContent?.params);
+    if (forgeShader.startsWith('apparition:')) return apparitionLayerParams(forgeShader, layer.gpuLayerContent?.params, liveEmittersFor(layer.id));
     if (forgeShader === 'forge-sculpture' || forgeShader === 'forge-room') {
       const signals = get(dataHubLayout).signals;
       const rowOf = (name: string) => signals.find((s) => s.name === name)?.index ?? -1;
