@@ -4,6 +4,7 @@ import { tectonicParams } from '$lib/forge/fractureEngine';
 import { loomParams } from '$lib/forge/cathedralLoom';
 import { millParams } from '$lib/forge/moltingMill';
 import { specterAudioMotion, withAudioMotion } from '$lib/audio/audioMotion';
+import { apparitionLayerParams } from '$lib/apparition/registry';
 // Native compute graphs: route requirements, buffers, plugin graphs and graph params.
 // Split out of nativeRendererSync.ts, which re-exports what it always exported.
 
@@ -829,6 +830,7 @@ export function nativeGraphParamsForLayer(
     if (forgeShader === 'forge-tectonic') return withAudioMotion(tectonicParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion);
     if (forgeShader === 'forge-loom') return withAudioMotion(loomParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion);
     if (forgeShader === 'forge-mill') return withAudioMotion(millParams(layer.gpuLayerContent?.params), motion);
+    if (forgeShader.startsWith('apparition:')) return apparitionLayerParams(forgeShader, layer.gpuLayerContent?.params, liveEmittersFor(layer.id));
     if (forgeShader === 'forge-sculpture' || forgeShader === 'forge-room') {
       const signals = get(dataHubLayout).signals;
       const rowOf = (name: string) => signals.find((s) => s.name === name)?.index ?? -1;

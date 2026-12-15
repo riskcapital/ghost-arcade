@@ -92,6 +92,8 @@ pub(crate) enum Producer {
     Tectonic(super::tectonic::Settings),
     Loom(super::loom::Settings),
     Mill(super::mill::Settings),
+    /// A `.apparition` bundle's kernels (`apparition/`).
+    Apparition(Box<super::apparition::Spec>),
     /// A Gaussian splat cloud. `impulse` (0..1) is the beat: each rise
     /// shatters the cloud from `origin` (cloud units) and it springs back
     /// within `look.bar` seconds. `impulse_age` pins the time since the
@@ -280,6 +282,7 @@ impl Producer {
                 finish: Finish::parse(v),
                 motion: AudioMotion::parse(v),
             }),
+            "apparition" => Producer::Apparition(Box::new(super::apparition::Spec::parse(v))),
             "mill" => Producer::Mill(super::mill::Settings {
                 speed: f(v, "speed", 0., 2., 0.72),
                 pressure: f(v, "pressure", 0., 1., 0.43),
@@ -732,6 +735,7 @@ pub(crate) struct ForgeLayer {
     tectonic: Option<super::tectonic::Engine>,
     loom: Option<super::loom::Loom>,
     mill: Option<super::mill::Mill>,
+    apparition: Option<super::apparition::Runtime>,
     /// Draws at 2x and averages down (scenes with hard edges: data rooms).
     supersample: Option<super::supersample::Supersample>,
     matter: Option<MatterLayer>,
@@ -739,7 +743,7 @@ pub(crate) struct ForgeLayer {
     splat_loads: HashMap<String, Arc<SplatLoad>>,
     /// Per splat id: last impulse seen, the running kick, last model, last time.
     splat_state: HashMap<String, SplatState>,
-    /// The last splat file that failed to read.
+    /// The last splat file that failed to read, or bundle that failed to compile.
     pub(crate) splat_error: Option<String>,
     ambient: Ambient,
     environment: Option<[f32; 4]>,
@@ -801,6 +805,7 @@ impl ForgeLayer {
             tectonic: None,
             loom: None,
             mill: None,
+            apparition: None,
             supersample: None,
             matter: None,
             environment: None,
@@ -1108,6 +1113,20 @@ impl ForgeLayer {
         } else {
             self.mill = None;
         }
+        if let Some(spec) = desc.producers.iter().find_map(|p| if let Producer::Apparition(s) = p { Some(s) } else { None }) {
+            let core = self.matter.as_ref().map_or([0.; 4], |m| m.mill_field);
+            let runtime = self.apparition.get_or_insert_with(Default::default);
+            runtime.update(device, queue, encoder, spec, time, core);
+            if let Some(err) = runtime.error.take() {
+                self.splat_error = Some(err);
+            }
+            for (mesh, material, casts_shadow) in runtime.draws() {
+                let id = super::camera::IDENTITY;
+                meshes.push(MeshDraw { mesh, model: id, prev_model: id, material, casts_shadow, look: None, texture: None });
+            }
+        } else {
+            self.apparition = None;
+        }
         let mut lights = desc.lights.clone();
         if let Some(p) = desc.producers.iter().find_map(|p| if let Producer::Orrery(p) = p { Some(p) } else { None }) {
             let rig = self.orrery.get_or_insert_with(|| super::orrery::Orrery::new(device));
@@ -1393,6 +1412,9 @@ impl crate::App {
         let raw_bands = [self.audio0[1], self.audio2[1].max(self.audio0[3])];
         for producer in &mut desc.producers {
             producer.hear(raw_bands);
+            if let Producer::Apparition(a) = producer {
+                a.audio = [self.audio0, [self.audio2[1], self.audio2[2], self.audio1[2], self.audio1[3]]];
+            }
         }
         // Data rooms are hard-edged boxes: draw them at 2x and average down,
         // when the doubled size fits the GPU.

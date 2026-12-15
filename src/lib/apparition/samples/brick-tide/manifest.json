@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "brick-tide",
+  "label": "Brick Tide",
+  "author": "Ghost Arcade",
+  "description": "A wall of bricks ripples like water and parts around a sphere that rolls through on the beat.",
+  "category": "Architecture",
+  "tags": ["blocks", "wall", "audio"],
+  "meshes": [
+    {
+      "name": "Bricks",
+      "kind": "blocks",
+      "maxStrips": 2400,
+      "count": "bricks",
+      "castsShadow": true,
+      "material": { "albedo": [0.32, 0.3, 0.29], "metallic": 0.1, "roughness": 0.55, "clearcoat": 0.1, "glow": "$glow" }
+    }
+  ],
+  "motion": { "speed": "$speed", "pressure": 0.2, "fracture": 0.3, "memory": 0.5, "regrowth": 0.5 },
+  "controls": [
+    { "kind": "slider", "group": "Wall", "key": "columns", "label": "Columns", "min": 4, "max": 60, "step": 1, "default": 32 },
+    { "kind": "slider", "group": "Wall", "key": "rows", "label": "Rows", "min": 2, "max": 40, "step": 1, "default": 22 },
+    { "kind": "slider", "group": "Motion", "key": "wave", "label": "Wave", "min": 0, "max": 1, "step": 0.01, "default": 0.45 },
+    { "kind": "slider", "group": "Motion", "key": "push", "label": "Push", "min": 0, "max": 2, "step": 0.01, "default": 1 },
+    { "kind": "color", "group": "Wall", "key": "ember", "label": "Glow color", "default": [255, 96, 30] },
+    { "kind": "slider", "group": "Motion", "key": "audio", "label": "Audio", "min": 0, "max": 2, "step": 0.01, "default": 1 },
+    { "kind": "slider", "group": "Wall", "key": "bricks", "label": "Bricks drawn", "min": 0, "max": 2400, "step": 1, "default": 704 },
+    { "kind": "slider", "group": "Motion", "key": "speed", "label": "Speed", "min": 0, "max": 2, "step": 0.01, "default": 0.7 },
+    { "kind": "slider", "group": "Wall", "key": "glow", "label": "Glow", "min": 0, "max": 20, "step": 0.1, "default": 8 }
+  ],
+  "looks": [
+    { "id": "kiln", "label": "Kiln", "params": { "ember": [255, 96, 30] } },
+    { "id": "tide", "label": "Night Tide", "params": { "ember": [40, 140, 255], "wave": 0.9, "push": 0.5 } }
+  ],
+  "stage": {
+    "camera": { "orbit": 0.35, "distance": 4.2, "height": 0.4, "target": [0, 1.05, 0], "lens": 40, "focus": 4.2, "fStop": 5.6 },
+    "lights": [
+      { "position": [-2.5, 3.2, 2.8], "target": [0, 1, 0], "color": [1, 0.9, 0.78], "intensity": 1400, "angle": 0.6 },
+      { "position": [2.4, 1.2, 2.2], "target": [0, 1, 0], "color": [0.55, 0.7, 1], "intensity": 700, "angle": 0.55 }
+    ],
+    "fog": { "density": 0.008 },
+    "optics": { "bloom": 0.03, "exposure": 1 }
+  }
+}

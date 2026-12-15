@@ -1,0 +1,137 @@
+//! `apparition_validate`: check a bundle before it is saved or drawn.
+//!
+//! Params are an `apparition` producer (`mesh`, `field`, `meshes`,
+//! `params`). The reply lists diagnostics in the bundle's own files. With
+//! `test: true` the core also runs each kernel on its GPU for two frames
+//! and reads the vertices back: a kernel that writes NaN, nothing, or a
+//! shape far off the stage fails the test before anyone sees it.
+
+use super::validate::Diagnostic;
+use super::{check_spec, uniforms, Kernel, MeshSpec, Spec};
+use super::super::gbuffer::VERTEX_BYTES;
+use serde::Serialize;
+use serde_json::{json, Value};
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub(crate) struct MeshReport {
+    pub vertices: u64,
+    pub finite: bool,
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+    /// Share of vertices exactly at the origin (a kernel that wrote nothing).
+    pub at_origin: f32,
+}
+
+fn manifest_error(message: &str) -> Diagnostic {
+    Diagnostic { file: "manifest.json".into(), line: 0, column: 0, message: message.into() }
+}
+
+/// Run each mesh's kernel and read its vertices back.
+pub(crate) fn test_render(device: &wgpu::Device, queue: &wgpu::Queue, spec: &Spec, sources: &[String]) -> Result<Vec<MeshReport>, String> {
+    let mut reports = Vec::new();
+    for (i, (mesh, source)) in spec.meshes.iter().zip(sources).enumerate() {
+        let mut kernel = Kernel::new(device, mesh, source)?;
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let used = MeshSpec::vertices(mesh.kind, mesh.count.min(mesh.capacity), mesh.steps, mesh.lanes);
+        let bytes = used.max(1) * VERTEX_BYTES;
+        let readback = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Apparition test readback"),
+            size: bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        for (frame, time) in [0.5f32, 2.0].into_iter().enumerate() {
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Apparition test") });
+            let words = uniforms(spec, [time * spec.motion[0], spec.motion[1], spec.motion[2], spec.motion[4]], time, 1. / 60., [1., 0.4, 0.6, 1.], i as u32, mesh, frame as u32);
+            kernel.dispatch(queue, &mut encoder, &words, mesh.count);
+            if frame == 1 && used > 0 {
+                encoder.copy_buffer_to_buffer(&kernel.mesh.vertices, 0, &readback, 0, bytes);
+            }
+            queue.submit([encoder.finish()]);
+        }
+        if let Some(error) = pollster::block_on(scope.pop()) {
+            return Err(error.to_string());
+        }
+        if used == 0 {
+            reports.push(MeshReport::default());
+            continue;
+        }
+        let slice = readback.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        rx.recv().map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+        let report = {
+            let data = slice.get_mapped_range().map_err(|e| e.to_string())?;
+            let floats: &[f32] = bytemuck::cast_slice(&data);
+            let mut r = MeshReport { vertices: used, finite: true, min: [f32::MAX; 3], max: [f32::MIN; 3], at_origin: 0. };
+            let mut origin = 0u64;
+            for v in floats.chunks_exact(8) {
+                let p = [v[0], v[1], v[2]];
+                if p.iter().any(|x| !x.is_finite()) {
+                    r.finite = false;
+                    continue;
+                }
+                if p == [0.; 3] {
+                    origin += 1;
+                }
+                for k in 0..3 {
+                    r.min[k] = r.min[k].min(p[k]);
+                    r.max[k] = r.max[k].max(p[k]);
+                }
+            }
+            r.at_origin = origin as f32 / used as f32;
+            r
+        };
+        readback.unmap();
+        reports.push(report);
+    }
+    Ok(reports)
+}
+
+/// What the test found wrong, as diagnostics.
+pub(crate) fn judge(reports: &[MeshReport]) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    for (i, r) in reports.iter().enumerate() {
+        let name = format!("mesh {}", i + 1);
+        if r.vertices == 0 {
+            continue;
+        }
+        if !r.finite {
+            out.push(Diagnostic { file: "mesh.wgsl".into(), line: 0, column: 0, message: format!("{name} wrote positions that are not numbers (NaN or infinity)") });
+        }
+        let extent = (0..3).map(|k| r.max[k] - r.min[k]).fold(0f32, f32::max);
+        if r.at_origin > 0.98 || extent < 1e-4 {
+            out.push(Diagnostic { file: "mesh.wgsl".into(), line: 0, column: 0, message: format!("{name} draws nothing visible: every point is in the same place") });
+        } else if extent > 60. {
+            out.push(Diagnostic { file: "mesh.wgsl".into(), line: 0, column: 0, message: format!("{name} spans {extent:.0} m; the stage is about 4 m across") });
+        }
+    }
+    out
+}
+
+impl crate::App {
+    pub(crate) fn apparition_validate(&mut self, params: &Value) -> Value {
+        let spec = Spec::parse(params);
+        if spec.meshes.is_empty() {
+            return json!({ "ok": false, "diagnostics": [manifest_error("declares no mesh")] });
+        }
+        let sources = match check_spec(&spec) {
+            Ok(sources) => sources,
+            Err(diagnostics) => return json!({ "ok": false, "diagnostics": diagnostics }),
+        };
+        let wants_test = params.get("test").and_then(Value::as_bool).unwrap_or(false);
+        let Some(renderer) = self.renderer.as_ref().filter(|_| wants_test) else {
+            return json!({ "ok": true, "diagnostics": [], "tested": false });
+        };
+        match test_render(&renderer.device, &renderer.queue, &spec, &sources) {
+            Ok(reports) => {
+                let diagnostics = judge(&reports);
+                json!({ "ok": diagnostics.is_empty(), "diagnostics": diagnostics, "tested": true, "meshes": reports })
+            }
+            Err(message) => json!({ "ok": false, "diagnostics": [Diagnostic { file: "mesh.wgsl".into(), line: 0, column: 0, message }], "tested": true }),
+        }
+    }
+}
