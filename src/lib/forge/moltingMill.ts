@@ -39,6 +39,7 @@ const controls: ParamControl[] = [
   ...smokeControls,
   { kind: 'slider', group: 'Camera', key: 'cameraX', label: 'Camera X', min: -2.5, max: 2.5, step: 0.01, default: 0 },
   { kind: 'slider', group: 'Camera', key: 'cameraY', label: 'Camera Y', min: -1.5, max: 1.5, step: 0.01, default: 0 },
+  { kind: 'slider', group: 'Camera', key: 'cameraRoll', label: 'Camera roll (°)', min: -360, max: 360, step: 0.1, default: 0 },
   { kind: 'slider', group: 'Camera', key: 'focus', label: 'Focus (m)', min: 1, max: 5, step: 0.01, default: 2.94 },
   { kind: 'slider', group: 'Camera', key: 'aperture', label: 'Aperture (f-stop)', min: 0.7, max: 16, step: 0.1, default: 3.2 },
   { kind: 'slider', group: 'Camera', key: 'lens', label: 'Lens', min: 26, max: 100, step: 1, default: 58 },
@@ -91,7 +92,7 @@ export function millParams(values?: Record<string, unknown> | null) {
   const spot = (position: number[], color: number[], intensity: number) =>
     ({ position, target, color, intensity, angle: 0.47, innerAngle: 0.22, softness: 1.4, shadow: true });
   return { forge: {
-    camera: { position: [aim[0]+3.25*Math.sin(a), aim[1]+0.28, aim[2]+3.25*Math.cos(a)], target: aim, focalLength: n('lens'), focusDistance: n('focus'), fStop: n('aperture') },
+    camera: { roll: n('cameraRoll'), position: [aim[0]+3.25*Math.sin(a), aim[1]+0.28, aim[2]+3.25*Math.cos(a)], target: aim, focalLength: n('lens'), focusDistance: n('focus'), fStop: n('aperture') },
     environment: { kind: 'studio', sun: [1.12, 0.35, 40, 6] },
     lights: [spot([-2,3.9,1.4],[1,0.94,0.83],1100), spot([1.8,2.6,-2.3],[0.64,0.81,1],1500),
       ...(lamp ? [{ ...spot(position, lightColor, intensity), target: [0, 0.8, 0], angle: cone, innerAngle: cone * 0.58, softness: 0.65 }] : [])],

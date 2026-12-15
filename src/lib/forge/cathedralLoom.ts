@@ -44,6 +44,7 @@ const controls: ParamControl[] = [
   slider('Camera', 'orbit', 'Orbit', -1.15, 1.15, 0.12),
   slider('Camera', 'cameraX', 'Camera X', -2, 2, 0),
   slider('Camera', 'cameraY', 'Camera Y', -1, 1, 0),
+  slider('Camera', 'cameraRoll', 'Camera roll (°)', -360, 360, 0, 0.1),
   slider('Camera', 'lens', 'Lens (mm)', 24, 110, 41, 1),
   slider('Camera', 'focus', 'Focus (m)', 2, 6, 4.3),
   slider('Camera', 'aperture', 'Aperture', 0.7, 16, 3.8, 0.1),
@@ -181,6 +182,7 @@ export function loomParams(values?: Record<string, unknown> | null, live?: LiveE
   return {
     forge: {
       camera: {
+        roll: n('cameraRoll'),
         position: [target[0] + 4.45 * s, target[1] + 0.15, target[2] + 4.45 * c],
         target,
         focalLength: n('lens'),

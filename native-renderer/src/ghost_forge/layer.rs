@@ -479,6 +479,7 @@ impl ForgeSceneDesc {
             position: v3(cam, "position", [0.9, 1.75, 5.6]),
             target: v3(cam, "target", [0.0, 1.55, 0.0]),
             focal_length_mm: f(cam, "focalLength", 8.0, 600.0, 45.0),
+            roll: f(cam, "roll", -360.0, 360.0, 0.0).to_radians(),
             sensor_width_mm: f(cam, "sensorWidth", 4.0, 70.0, base.sensor_width_mm),
             f_stop: f(cam, "fStop", 0.7, 64.0, 2.0),
             focus_distance: f(cam, "focusDistance", 0.1, 1000.0, 5.65),
