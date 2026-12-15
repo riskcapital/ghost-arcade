@@ -48,6 +48,8 @@ pub(crate) mod radiance_cascades;
 pub(crate) const CORE_SHADER_IDS: &[&str] = &["forge/gbuffer-v1", "forge/matter-v1", "forge/splat-4d-v1"];
 pub(crate) mod splat_4d;
 pub(crate) mod ssr;
+pub(crate) mod taa;
+pub(crate) mod finish;
 pub(crate) mod gobo;
 mod radiance_wgsl;
 pub(crate) mod sdf_volume;
@@ -254,31 +256,6 @@ fn spot_radiance(i: u32, world: vec3f, n: vec3f, taps: i32) -> vec3f {
         visibility *= step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
     }
     return li.color.rgb * cone * visibility * gobo(li, ndc.xy) / d2;
-}
-
-/// Light from spot `i` that passes through a translucent surface toward the
-/// eye (back light), attenuated by the thickness between the light's first
-/// hit (its shadow map) and this point. Spot lights see 0.2..60 m.
-fn sss_through(i: u32, world: vec3f, n: vec3f, v: vec3f, l: vec3f) -> vec3f {
-    let li = lights[i];
-    let to_light = li.pos.xyz - world;
-    let d2 = max(dot(to_light, to_light), 1e-4);
-    let cone = smoothstep(li.dir.w, li.color.w, dot(-l, li.dir.xyz));
-    if (cone <= 0.0) { return vec3f(0.0); }
-    let lp = li.view_proj * vec4f(world - n * 0.01, 1.0);
-    let ndc = lp.xyz / lp.w;
-    let uv = ndc.xy * vec2f(0.5, -0.5) + 0.5;
-    var thickness = 0.05;
-    if (li.pos.w >= 0.0 && all(uv >= vec2f(0.0)) && all(uv <= vec2f(1.0))) {
-        let size = vec2f(textureDimensions(shadow_map));
-        let first = textureLoad(shadow_map, vec2i(uv * size), i32(li.pos.w), 0);
-        let range = 60.0 / (0.2 - 60.0);
-        let here = range * 0.2 / (ndc.z + range);
-        let occluder = range * 0.2 / (first + range);
-        thickness = max(here - occluder, 0.0);
-    }
-    let back = pow(clamp(dot(v, -l), 0.0, 1.0), 3.0) * 0.8 + 0.2 * clamp(-dot(n, l), 0.0, 1.0);
-    return li.color.rgb * cone * gobo(li, ndc.xy) / d2 * back * exp(-thickness * 18.0);
 }
 
 /// Equirectangular lookup direction -> uv.
@@ -496,42 +473,6 @@ impl FrameUniforms {
             optics2: [o.shutter, o.vignette, o.dither, o.max_coc],
             taa: [0.0; 4],
         }
-    }
-}
-
-/// Halton (2, 3) subpixel offsets, 16 per cycle, in pixels around the centre.
-pub(crate) fn halton_jitter(index: u32) -> [f32; 2] {
-    fn halton(mut i: u32, base: u32) -> f32 {
-        let (mut f, mut r) = (1.0, 0.0);
-        while i > 0 {
-            f /= base as f32;
-            r += f * (i % base) as f32;
-            i /= base;
-        }
-        r
-    }
-    let i = index % 16 + 1;
-    [halton(i, 2) - 0.5, halton(i, 3) - 0.5]
-}
-
-/// This frame's jitter as a uv offset (y down, like the velocity target).
-pub(crate) fn taa_jitter(frame_index: u32, width: u32, height: u32) -> [f32; 2] {
-    let [x, y] = halton_jitter(frame_index);
-    [x / width.max(1) as f32, y / height.max(1) as f32]
-}
-
-impl FrameUniforms {
-    /// Shift the projection by `jitter` (uv, y down) for temporal AA. The
-    /// previous view-projection stays unjittered, so a surface's velocity
-    /// points from where it is sampled now to where it sat in the history.
-    pub(crate) fn jitter(&mut self, jitter: [f32; 2]) {
-        let mut shift = camera::IDENTITY;
-        shift[3][0] = jitter[0] * 2.0;
-        shift[3][1] = -jitter[1] * 2.0;
-        self.view_proj = mul(&shift, &self.view_proj);
-        self.proj = mul(&shift, &self.proj);
-        self.inv_view_proj = inverse(&self.view_proj);
-        self.taa = [jitter[0], jitter[1], 1.0, 0.0];
     }
 }
 
@@ -960,9 +901,9 @@ impl GhostForge {
         let seek = self.last_time.is_some_and(|last| scene.time < last - 1e-4 || scene.time > last + 0.5);
         self.last_time = Some(scene.time);
         self.optics.taa = scene.optics.taa.then(|| {
-            let jitter = taa_jitter(self.frame_index, self.targets.width, self.targets.height);
+            let jitter = taa::taa_jitter(self.frame_index, self.targets.width, self.targets.height);
             uniforms.jitter(jitter);
-            optics::TaaFrame { reset: self.frame_index == 0 || seek }
+            taa::TaaFrame { reset: self.frame_index == 0 || seek }
         });
         // Reflections: last frame's picture and depth, once there is one
         // (not across a cut or a seek, whose last frame is elsewhere).
