@@ -158,7 +158,7 @@ fn splat_photons(@builtin(global_invocation_id) id: vec3u) {
     if (t < 0.0) { return; }
     let p = ro + rd * t;
     let n = sdf_normal(p);
-    let vox = vol.bmin.w;
+    let vox = vol.bmin.w * vol.mill_scale.y;
     let ior = max(vol.glass.x, 1.01);
     for (var ch = 0u; ch < 3u; ch++) {
         let eta = ior + (f32(ch) - 1.0) * vol.glass.y * 6.0;

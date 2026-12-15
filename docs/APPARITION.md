@@ -29,7 +29,7 @@ A stage is a list of systems (`systems: [{ system, params, place }]`, or the fou
 
 Limits:
 - one of each built-in kind per stage;
-- one glass or liquid volume per layer. The first system with glass is the centerpiece and keeps the stage center, because its field is built in world space. The systems after it stand where they are placed, with their kinetic forms and without a second glass core.
+- up to four glass cores. The first matter producer defines the render frame. Secondary gyroid-glass producers use their own local voxel fields and the same placement as their meshes. They share opaque depth, shadows, lighting and a single scene copy. Overlapping glass has nearest-surface visibility without recursive refraction. Only the primary producer supports liquid simulation.
 
 ### Camera rigs
 

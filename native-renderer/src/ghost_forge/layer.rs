@@ -88,7 +88,7 @@ pub(crate) enum Producer {
     Depth { id: String, transform: Transform, material: Material, casts_shadow: bool },
     /// Dust in the beams. `conduct` is the Touch Stage's fingers (`swarm::Conduct`).
     Particles { count: u32, center: Vec3, extent: Vec3, size: f32, color: Vec3, flow: f32, conduct: Conduct },
-    /// Glass and liquid (`matter_layer.rs`); one per layer.
+    /// Primary glass or liquid, plus placed Stage glass cores.
     Matter(MatterDesc),
     Orrery(super::orrery::Settings),
     Flora(super::flora::Settings),
@@ -843,6 +843,8 @@ pub(crate) struct ForgeLayer {
     prev_time: f32,
     /// A rig's eased focus distance between frames.
     rig_focus: Option<f32>,
+    last_angle: Option<f32>,
+    stage_owner: Option<String>,
     /// Last frame's camera and model matrices, for velocity.
     prev: Option<(Camera, Vec<Mat4>)>,
     /// A one-thread no-op dispatch that carries the `forge-layer` timestamps
@@ -921,6 +923,8 @@ impl ForgeLayer {
             prev_lamps: Vec::new(),
             prev_time: 0.0,
             rig_focus: None,
+            last_angle: None,
+            stage_owner: None,
         }
     }
 
@@ -1072,7 +1076,17 @@ impl ForgeLayer {
                 None => Environment::studio(device, queue, &desc.ambient),
             };
         }
-        match desc.producers.iter().find_map(|p| if let Producer::Matter(m) = p { Some(m) } else { None }) {
+        let primary = desc.producers.iter().find_map(|p| if let Producer::Matter(m) = p { Some(m) } else { None });
+        let owner = primary.and_then(|m| m.stage_key.as_deref());
+        let angle = desc.rig.as_ref().filter(|r| !r.angles.is_empty()).map(|r| r.angle);
+        // A one-step switch is a cut. Fractional moves retain temporal continuity.
+        if owner != self.stage_owner.as_deref() || self.last_angle.zip(angle).is_some_and(|(a,b)| (a-b).abs() >= 1.0) {
+            self.reset_history();
+            self.rig_focus = None;
+            self.stage_owner = owner.map(str::to_owned);
+        }
+        self.last_angle = angle;
+        match primary {
             Some(m) => {
                 let matter = self.matter.get_or_insert_with(|| MatterLayer::new(device, &self.forge));
                 let aspect = self.forge.display_aspect.unwrap_or(self.width as f32 / self.height.max(1) as f32);
@@ -1090,6 +1104,10 @@ impl ForgeLayer {
                 let mesh = collider.zip(model).map(|((vertices, indices, index_count), model)| ColliderMesh { vertices, indices, index_count, model });
                 matter.logo_frame = self.logo_frame.clone();
                 matter.step(device, queue, encoder, m, time, mesh);
+                let extras = desc.producers.iter().filter_map(|p| match p {
+                    Producer::Matter(d) => Some(d), _ => None,
+                }).enumerate().skip(1).map(|(i, d)| (d, desc.places.instance("matter", i)));
+                matter.stage_cores(device, queue, encoder, time, extras);
             }
             None => self.matter = None,
         }
@@ -1223,7 +1241,7 @@ impl ForgeLayer {
             _ => None,
         }) {
             let mill = self.mill.get_or_insert_with(|| super::mill::Mill::new(device));
-            mill.update(queue, encoder, settings, time, self.matter.as_ref().map_or([0.; 4], |m| m.mill_field));
+            mill.update(queue, encoder, settings, time, self.matter.as_ref().map_or([0.; 4], |m| m.mill_anchor()));
             let placed = desc.places.matrix("mill", &super::camera::IDENTITY);
             meshes.push(MeshDraw {
                 mesh: &mill.grid.mesh, model: placed, prev_model: placed,
@@ -1239,7 +1257,7 @@ impl ForgeLayer {
         }).take(4).collect();
         self.apparition.resize_with(specs.len(), Default::default);
         for (index, (runtime, spec)) in self.apparition.iter_mut().zip(specs).enumerate() {
-            let core = self.matter.as_ref().map_or([0.; 4], |m| m.mill_field);
+            let core = self.matter.as_ref().map_or([0.; 4], |m| m.mill_anchor());
             runtime.update(device, queue, encoder, spec, time, core);
             if let Some(err) = runtime.error.take() {
                 self.splat_error = Some(err);

@@ -266,6 +266,7 @@ impl GlassShape {
 /// One `matter` producer, as the layer params describe it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct MatterDesc {
+    pub(super) stage_key: Option<String>,
     /// Smooth music from the app (`audioMotion`): surges kick, swell feeds the pour, rate the morph.
     pub(crate) motion: super::kinetic::AudioMotion,
     pub(crate) preset: MatterPreset,
@@ -448,6 +449,7 @@ impl MatterDesc {
             pour_width: num(v, "pourWidth", 0.0, 1.0, 0.0),
             walls_hidden: v.get("walls").and_then(Value::as_str) == Some("hidden"),
             style: LiquidStyle::parse(v.get("style").and_then(Value::as_str).unwrap_or("")),
+            stage_key: v.get("stageCore").and_then(Value::as_str).map(str::to_owned),
             motion: super::kinetic::AudioMotion::parse(v),
         }
     }
@@ -801,9 +803,145 @@ impl KickEdge {
     }
 }
 
+fn shape_glass(desc: &MatterDesc, dims: [u32; 3], mut sdf: SdfDesc, phase: f32, kick: f32)
+    -> ([u32; 3], SdfDesc, [f32; 4]) {
+    if let Some(ior) = desc.ior {
+        sdf.look.ior = ior;
+    }
+    if let Some(dispersion) = desc.dispersion {
+        sdf.look.dispersion = dispersion;
+    }
+    if sdf.look.glass && desc.preset.liquid().is_none() {
+        // Glass presets: `material` tints the glass.
+        match desc.liquid {
+            Some(Liquid::Gold) => sdf.look.absorption = [0.15, 0.6, 2.4],
+            Some(Liquid::Ink) => sdf.look.absorption = [2.2, 2.0, 1.8],
+            Some(Liquid::Jelly) => sdf.look.absorption = [1.6, 0.2, 1.1],
+            None => {}
+        }
+    }
+    if sdf.look.glass && desc.preset.liquid().is_none() {
+        desc.glass.apply(&mut sdf);
+    }
+    let mut mill_field = [0.; 4];
+    let [mode, rotation, evolution] = desc.glass.mill;
+    let dims = if desc.glass.crown > 0. && desc.preset == MatterPreset::GyroidGlass {
+        // Two spherical caps intersect on the equator of the optical crown.
+        let r = desc.glass.crown.max(0.22);
+        let span = 1.08*r;
+        let cap = Shape::Sphere {radius:r*1.25};
+        sdf.min = [-span,0.94-span,-0.6*span];
+        sdf.max = [span,0.94+span,0.6*span];
+        sdf.sculpt = Sculpt::default();
+        sdf.forms = vec![
+            Form::new(cap,[0.,0.94,-0.75*r]),
+            Form::new(cap,[0.,0.94,0.75*r]).blend(Blend::Intersect,0.012),
+        ];
+        sdf.look.absorption=[0.28,0.16,0.1];
+        [120,120,72]
+    } else if desc.glass.flora && desc.preset == MatterPreset::GyroidGlass {
+        sdf.min = [-0.34,0.60,-0.34];
+        sdf.max = [0.34,1.28,0.34];
+        sdf.sculpt = Sculpt::default();
+        sdf.forms = vec![Form::new(Shape::Sphere { radius:0.223 },[0.,0.94,0.])];
+        for i in 0..8 {
+            let angle = i as f32 * std::f32::consts::FRAC_PI_4;
+            sdf.forms.push(Form::new(Shape::Capsule {
+                half_axis:[0.049*angle.cos(),0.049*angle.sin(),0.115],
+                radius:0.086,
+            },[0.156*angle.cos(),0.94+0.156*angle.sin(),0.035]));
+        }
+        sdf.look.absorption=[0.61,0.79,0.98];
+        [88;3]
+    } else if desc.glass.tectonic && desc.preset == MatterPreset::GyroidGlass {
+        let g = &desc.glass;
+        let size = g.core_size;
+        let center = [0.,0.94,0.];
+        sdf.sculpt = Sculpt::default();
+        sdf.look.absorption = [0.42,1.2,1.7];
+        if g.core_form == 0 {
+            let scale = size * if g.wrapped { 0.76 } else { 1. };
+            sdf.min = [-0.34*scale,0.94-0.72*scale,-0.34*scale];
+            sdf.max = [0.34*scale,0.94+0.72*scale,0.34*scale];
+            sdf.forms = vec![Form::new(Shape::TwistBox {
+                half:[0.19*scale,0.64*scale,0.19*scale], round:0.032*scale, twist:2.7/scale,
+            }, center)];
+            [72,144,72]
+        } else {
+            // Fit the narrower cavity between the original two panels.
+            let radius = size * if g.wrapped { 0.52 } else { 0.225 };
+            let extent = 1.14*radius;
+            sdf.min = [-extent,0.94-extent,-extent];
+            sdf.max = [extent,0.94+extent,extent];
+            sdf.forms = vec![Form::new(if g.core_form == 3 {
+                Shape::RoundBox { half:[0.63*radius;3], round:0.065*radius }
+            } else { Shape::Sphere { radius } },center)];
+            if g.core_form == 1 {
+                // Mode 4 carries a local scale for the shared six-lobe field.
+                sdf.sculpt.mill = [4.,phase*0.62,radius/0.72,phase*1.25];
+            }
+            [80;3]
+        }
+    } else if desc.glass.loom && desc.preset == MatterPreset::GyroidGlass {
+        sdf.min = [-1.8, -0.24, -0.72];
+        sdf.max = [1.8, 2.16, 0.0];
+        sdf.sculpt = Sculpt::default();
+        sdf.forms = (-2..=2).map(|bank: i32| {
+            let half = 1.04 - 0.079 * bank.abs() as f32;
+            let shape = match desc.glass.loom_form {
+                1 => Shape::Vault { height: half },
+                2 => Shape::TwistBox { half: [0.19,half,0.135], round: 0.028,
+                    twist: if bank % 2 == 0 { 1.7 } else { -1.7 } },
+                _ => Shape::FlutedColumn { radius: 0.225, height: half },
+            };
+            Form::new(shape, [bank as f32 * 0.7, half - 0.12, -0.36])
+        }).collect();
+        sdf.look.absorption = [2.3, 1.45, 0.96];
+        [240, 160, 48]
+    } else if mode > 0. && desc.preset == MatterPreset::GyroidGlass {
+        mill_field = [mode, phase * rotation, evolution, if evolution == 0. { 0. } else { phase * 1.25 }];
+        sdf.sculpt.mill = mill_field;
+        sdf.sculpt.gyroid = 0.;
+        // Core size: the field is scaled about its hub, and so is the box it is built in.
+        let k = desc.glass.mill_scale;
+        sdf.sculpt.mill_scale = k;
+        if k != 1. {
+            let hub = [0., 0.8, 0.];
+            sdf.min = std::array::from_fn(|i| hub[i] + (sdf.min[i] - hub[i]) * k);
+            sdf.max = std::array::from_fn(|i| hub[i] + (sdf.max[i] - hub[i]) * k);
+            sdf.max[2] = sdf.max[2].min(GLASS_MAX_Z);
+        }
+        [desc.glass.mill_grid; 3]
+    } else { dims };
+    // Glass ripples while a kick plays out.
+    if kick > 0.01 && sdf.look.glass && desc.glass.crown == 0. && !desc.glass.flora && !desc.glass.tectonic {
+        sdf.sculpt.curl += 0.05 * desc.glass.size * kick / KICK_PHASE;
+    }
+    if !sdf.moves() {
+        // A still form builds once.
+        sdf.time = 0.0;
+    } else if desc.preset.liquid().is_some() {
+        // A slow collider under a pour rebuilds at 15 Hz.
+        sdf.time = (sdf.time * COLLIDER_HZ).floor() / COLLIDER_HZ;
+    }
+    (dims, sdf, mill_field)
+}
+
+#[derive(Default)]
+struct StageCore {
+    key: String,
+    volume: Option<SdfVolume>,
+    phase: f32,
+    last: Option<f32>,
+    edge: KickEdge,
+    kick: f32,
+    field: [f32; 4],
+}
+
 /// A Forge layer's matter: its passes, volume and solver, and the state
 /// the impulse drives.
 pub(crate) struct MatterLayer {
+    cores: Vec<StageCore>,
     matter: Matter,
     volume: Option<(MatterPreset, SdfVolume)>,
     /// Keyed by preset, liquid, pool size and the model it pours over (a
@@ -929,11 +1067,51 @@ fn cavity_read(
 }
 
 impl MatterLayer {
+    pub(super) fn stage_cores<'a>(&mut self, device: &wgpu::Device, queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder, time: f32,
+        extras: impl Iterator<Item = (&'a MatterDesc, super::camera::Mat4)>) {
+        let mut old = std::mem::take(&mut self.cores);
+        for (desc, place) in extras.take(3) {
+            let Some(key) = &desc.stage_key else { continue };
+            if desc.preset != MatterPreset::GyroidGlass { continue; }
+            let mut core = match old.iter().position(|c| &c.key == key) {
+                Some(i) => old.swap_remove(i),
+                None => StageCore { key: key.clone(), ..Default::default() },
+            };
+            let dt = (time - core.last.replace(time).unwrap_or(time)).clamp(0., 0.1);
+            if core.edge.rose(desc.impulse) { core.kick = KICK_PHASE; }
+            let step = core.kick * (1. - (-dt * 6.).exp());
+            core.kick -= step;
+            core.phase += dt * desc.morph_speed * desc.preset.morph_rate() + step;
+            let (dims, sdf) = preset_volume(desc.preset, core.phase);
+            let (dims, sdf, field) = shape_glass(desc, dims, sdf, core.phase, core.kick);
+            core.field = field;
+            if core.volume.as_ref().is_none_or(|v| v.dims != dims) {
+                core.volume = Some(SdfVolume::new(device, &self.matter.sdf, dims, self.adapter_r16));
+            }
+            if let Some(v) = core.volume.as_mut() {
+                let rebuild = v.desc() != Some(&sdf);
+                if rebuild || v.place != place {
+                    v.place = place;
+                    v.over_backdrop = desc.glass.over_picture();
+                    v.update(queue, &sdf);
+                    if rebuild { v.encode_build(encoder); }
+                }
+            }
+            self.cores.push(core);
+        }
+    }
+
+    pub(super) fn mill_anchor(&self) -> [f32; 4] {
+        self.cores.iter().find(|c| c.field[0] > 0.).map_or(self.mill_field, |c| c.field)
+    }
+
     /// The glass and liquid volumes it draws (what caustics refract through).
     pub(crate) fn drawn_volumes(&self) -> Vec<&SdfVolume> {
         let model_collider = !self.filling && self.voxelized.is_some_and(|(_, count, _)| count != LOGO_MARK);
         let mut volumes: Vec<&SdfVolume> = if model_collider || self.walls_hidden { Vec::new() } else { self.volume.iter().map(|(_, v)| v).collect() };
         volumes.extend(self.liquid.iter());
+        volumes.extend(self.cores.iter().filter_map(|c| c.volume.as_ref()));
         volumes
     }
 
@@ -944,6 +1122,7 @@ impl MatterLayer {
 
     pub(crate) fn new(device: &wgpu::Device, forge: &GhostForge) -> Self {
         Self {
+            cores: Vec::new(),
             matter: Matter::new(device, forge),
             volume: None,
             solver: None,
@@ -1067,125 +1246,8 @@ impl MatterLayer {
             self.cavity_read = None;
             self.logo_built = None;
         }
-        if let Some(ior) = desc.ior {
-            sdf.look.ior = ior;
-        }
-        if let Some(dispersion) = desc.dispersion {
-            sdf.look.dispersion = dispersion;
-        }
-        if sdf.look.glass && desc.preset.liquid().is_none() {
-            // Glass presets: `material` tints the glass.
-            match desc.liquid {
-                Some(Liquid::Gold) => sdf.look.absorption = [0.15, 0.6, 2.4],
-                Some(Liquid::Ink) => sdf.look.absorption = [2.2, 2.0, 1.8],
-                Some(Liquid::Jelly) => sdf.look.absorption = [1.6, 0.2, 1.1],
-                None => {}
-            }
-        }
-        if sdf.look.glass && desc.preset.liquid().is_none() {
-            desc.glass.apply(&mut sdf);
-        }
-        self.mill_field = [0.; 4];
-        let [mode, rotation, evolution] = desc.glass.mill;
-        let dims = if desc.glass.crown > 0. && desc.preset == MatterPreset::GyroidGlass {
-            // Two spherical caps intersect on the equator of the optical crown.
-            let r = desc.glass.crown.max(0.22);
-            let span = 1.08*r;
-            let cap = Shape::Sphere {radius:r*1.25};
-            sdf.min = [-span,0.94-span,-0.6*span];
-            sdf.max = [span,0.94+span,0.6*span];
-            sdf.sculpt = Sculpt::default();
-            sdf.forms = vec![
-                Form::new(cap,[0.,0.94,-0.75*r]),
-                Form::new(cap,[0.,0.94,0.75*r]).blend(Blend::Intersect,0.012),
-            ];
-            sdf.look.absorption=[0.28,0.16,0.1];
-            [120,120,72]
-        } else if desc.glass.flora && desc.preset == MatterPreset::GyroidGlass {
-            sdf.min = [-0.34,0.60,-0.34];
-            sdf.max = [0.34,1.28,0.34];
-            sdf.sculpt = Sculpt::default();
-            sdf.forms = vec![Form::new(Shape::Sphere { radius:0.223 },[0.,0.94,0.])];
-            for i in 0..8 {
-                let angle = i as f32 * std::f32::consts::FRAC_PI_4;
-                sdf.forms.push(Form::new(Shape::Capsule {
-                    half_axis:[0.049*angle.cos(),0.049*angle.sin(),0.115],
-                    radius:0.086,
-                },[0.156*angle.cos(),0.94+0.156*angle.sin(),0.035]));
-            }
-            sdf.look.absorption=[0.61,0.79,0.98];
-            [88;3]
-        } else if desc.glass.tectonic && desc.preset == MatterPreset::GyroidGlass {
-            let g = &desc.glass;
-            let size = g.core_size;
-            let center = [0.,0.94,0.];
-            sdf.sculpt = Sculpt::default();
-            sdf.look.absorption = [0.42,1.2,1.7];
-            if g.core_form == 0 {
-                let scale = size * if g.wrapped { 0.76 } else { 1. };
-                sdf.min = [-0.34*scale,0.94-0.72*scale,-0.34*scale];
-                sdf.max = [0.34*scale,0.94+0.72*scale,0.34*scale];
-                sdf.forms = vec![Form::new(Shape::TwistBox {
-                    half:[0.19*scale,0.64*scale,0.19*scale], round:0.032*scale, twist:2.7/scale,
-                }, center)];
-                [72,144,72]
-            } else {
-                // Fit the narrower cavity between the original two panels.
-                let radius = size * if g.wrapped { 0.52 } else { 0.225 };
-                let extent = 1.14*radius;
-                sdf.min = [-extent,0.94-extent,-extent];
-                sdf.max = [extent,0.94+extent,extent];
-                sdf.forms = vec![Form::new(if g.core_form == 3 {
-                    Shape::RoundBox { half:[0.63*radius;3], round:0.065*radius }
-                } else { Shape::Sphere { radius } },center)];
-                if g.core_form == 1 {
-                    // Mode 4 carries a local scale for the shared six-lobe field.
-                    sdf.sculpt.mill = [4.,self.phase*0.62,radius/0.72,self.phase*1.25];
-                }
-                [80;3]
-            }
-        } else if desc.glass.loom && desc.preset == MatterPreset::GyroidGlass {
-            sdf.min = [-1.8, -0.24, -0.72];
-            sdf.max = [1.8, 2.16, 0.0];
-            sdf.sculpt = Sculpt::default();
-            sdf.forms = (-2..=2).map(|bank: i32| {
-                let half = 1.04 - 0.079 * bank.abs() as f32;
-                let shape = match desc.glass.loom_form {
-                    1 => Shape::Vault { height: half },
-                    2 => Shape::TwistBox { half: [0.19,half,0.135], round: 0.028,
-                        twist: if bank % 2 == 0 { 1.7 } else { -1.7 } },
-                    _ => Shape::FlutedColumn { radius: 0.225, height: half },
-                };
-                Form::new(shape, [bank as f32 * 0.7, half - 0.12, -0.36])
-            }).collect();
-            sdf.look.absorption = [2.3, 1.45, 0.96];
-            [240, 160, 48]
-        } else if mode > 0. && desc.preset == MatterPreset::GyroidGlass {
-            self.mill_field = [mode, self.phase * rotation, evolution, if evolution == 0. { 0. } else { self.phase * 1.25 }];
-            sdf.sculpt.mill = self.mill_field;
-            sdf.sculpt.gyroid = 0.;
-            // Core size: the field is scaled about its hub, and so is the box it is built in.
-            let k = desc.glass.mill_scale;
-            sdf.sculpt.mill_scale = k;
-            if k != 1. {
-                let hub = [0., 0.8, 0.];
-                sdf.min = std::array::from_fn(|i| hub[i] + (sdf.min[i] - hub[i]) * k);
-                sdf.max = std::array::from_fn(|i| hub[i] + (sdf.max[i] - hub[i]) * k);
-                sdf.max[2] = sdf.max[2].min(GLASS_MAX_Z);
-            }
-            [desc.glass.mill_grid; 3]
-        } else { dims };
-        // Glass ripples while a kick plays out.
-        if self.kick > 0.01 && sdf.look.glass && desc.glass.crown == 0. && !desc.glass.flora && !desc.glass.tectonic {
-            sdf.sculpt.curl += 0.05 * desc.glass.size * self.kick / KICK_PHASE;
-        }
-        if !sdf.moves() {
-            // A still form builds once.
-            sdf.time = 0.0;
-        } else if desc.preset.liquid().is_some() {
-            // A slow collider under a pour rebuilds at 15 Hz.
-            sdf.time = (sdf.time * COLLIDER_HZ).floor() / COLLIDER_HZ;
-        }
+        let (dims, sdf, field) = shape_glass(desc, dims, sdf, self.phase, self.kick);
+        self.mill_field = field;
         if self.volume.as_ref().is_none_or(|(preset, v)| *preset != desc.preset || v.dims != dims) {
             self.volume = Some((desc.preset, SdfVolume::new(device, &self.matter.sdf, dims, self.adapter_r16)));
             self.voxelized = None;
@@ -1483,6 +1545,7 @@ impl MatterLayer {
         // A surfaced liquid draws as its volume, not as splats.
         let solvers: Vec<&MpmSolver> = if self.liquid.is_some() { Vec::new() } else { self.solver.iter().map(|(_, s)| s).collect() };
         volumes.extend(self.liquid.iter());
+        volumes.extend(self.cores.iter().filter_map(|c| c.volume.as_ref()));
         let view = (*camera, height, aspect.to_bits());
         // The surface refilters the frame after a step, so no frame carries
         // both the step and the filter.

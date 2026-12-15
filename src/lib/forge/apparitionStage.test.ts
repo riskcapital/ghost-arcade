@@ -20,12 +20,13 @@ describe('Apparition Stage', () => {
     const orrery = forge.producers.find((p: any) => p.kind === 'orrery');
     const tectonic = forge.producers.find((p: any) => p.kind === 'tectonic');
     const loom = forge.producers.find((p: any) => p.kind === 'loom');
-    // The first system with glass is the centrepiece; the others stand
-    // where they are placed, without a second glass core.
+    // Each glass core follows its own mesh in the shared local frame.
     expect(orrery.place.position).toEqual([0, 0, 0]);
     expect(tectonic.place.position).toEqual([2.2, 0, -0.4]);
     expect(loom.place.position).toEqual([-2.2, 0, -0.4]);
-    expect(forge.producers.filter((p: any) => p.kind === 'matter')).toHaveLength(1);
+    const cores = forge.producers.filter((p: any) => p.kind === 'matter');
+    expect(cores.map((p: any) => p.place)).toEqual([orrery.place, tectonic.place, loom.place]);
+    expect(new Set(cores.map((p: any) => p.stageCore)).size).toBe(3);
     expect(tectonic.heroLight).toBe(3);
     expect(loom.heroLight).toBe(6);
     expect(forge.lights).toHaveLength(9);
@@ -66,4 +67,24 @@ it('previews a draft beside its siblings without mutating the live stage',()=>{
   expect(preview.producers.find((p:any)=>p.kind==='apparition').place.position[1]).toBe(1.2);
   expect(preview.producers.some((p:any)=>p.kind==='orrery')).toBe(true);
   expect(stageParams(params).forge.producers.some((p:any)=>p.kind==='apparition')).toBe(false);
+});
+
+it('keeps all four cores on their meshes across owner rotation, scaling and hiding', () => {
+  const params = {
+    stage0Turn: 90, stage0Scale: 2, stage0X: 1,
+    stage1Turn: 135, stage1Scale: 0.5,
+    stage2System: 'forge-loom', stage3System: 'forge-bloom',
+  };
+  for (const hidden of [false, true]) {
+    const { producers } = stageParams({ ...params, stage0Hidden: hidden }).forge;
+    const cores = producers.filter((p: any) => p.kind === 'matter');
+    expect(cores).toHaveLength(hidden ? 3 : 4);
+    for (const core of cores) {
+      const kind = core.stageCore.split('#')[0].replace('forge-', '');
+      const mesh = producers.find((p: any) => p.kind === (kind === 'bloom' ? 'flora' : kind));
+      expect(core.place).toEqual(mesh.place);
+    }
+    expect(cores[0].place.scale).toBe(1);
+    if (!hidden) expect(cores[1].place).toMatchObject({ scale: 0.25, rotationY: 45 });
+  }
 });
