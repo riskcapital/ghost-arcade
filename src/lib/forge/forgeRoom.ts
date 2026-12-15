@@ -1,7 +1,7 @@
 /**
  * Data Room: live data as architecture on a GPU layer (`forge-room`).
  *
- * Up to four DataHub fields become a field of bars in the Ghost Forge:
+ * Up to four DataHub fields become a field of bars in the Apparition engine:
  * columns of time by rows of feeds (each row a little further back in
  * time, so a few feeds fill a deep room). Dark glossy bodies, caps that
  * glow in the palette colour of their value, a reflective floor, beams

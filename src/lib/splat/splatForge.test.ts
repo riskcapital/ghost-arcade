@@ -60,7 +60,7 @@ describe('splat Forge mode', () => {
     const layer = createLayer('s', 'S', 'splat');
     expect(discoverKeyframeableParams(layer).some((p) => p.key.startsWith('splat:forge'))).toBe(false);
     layer.splatContent = { ...layer.splatContent!, forgeMode: true };
-    const forge = discoverKeyframeableParams(layer).filter((p) => p.group === 'Splat · Forge');
+    const forge = discoverKeyframeableParams(layer).filter((p) => p.group === 'Splat · Apparition');
     expect(forge.map((p) => p.key)).toContain('splat:forgeImpulse');
     expect(forge.find((p) => p.key === 'splat:forgeRelight')?.defaultValue).toBe(1);
   });

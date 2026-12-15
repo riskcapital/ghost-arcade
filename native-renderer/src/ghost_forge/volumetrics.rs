@@ -416,6 +416,7 @@ impl FroxelFog {
                 depth: &targets.depth.1,
                 volume: Some(&self.integrated.1),
                 params: [[0.0; 4]; 2],
+                timing: None,
             },
             output,
         );

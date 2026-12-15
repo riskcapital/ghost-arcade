@@ -41,6 +41,7 @@ import {
 } from './shaders/webgpuSmokeRidersShader';
 import { WebGPUFluidRidersShader, fluidRidersParamSchema, fluidRidersParamDefaults } from './shaders/webgpuFluidRidersShader';
 import { WebGPUWarpLoom, warpLoomParamSchema, warpLoomParamDefaults } from './shaders/webgpuWarpLoom';
+import { APPARITION_CATEGORY } from '$lib/forge/apparition';
 
 const PLANET_DEF: GpuShaderDef = {
   id: 'planet',
@@ -773,14 +774,14 @@ const DEPTH_FX_DEF: GpuShaderDef = {
   create: () => { throw new Error('Depth FX is drawn by the native render core'); },
 };
 
-// Glass & Liquid — Ghost Forge matter presets (forgeMatter.ts): sculpted
+// Glass & Liquid — Apparition matter presets (forgeMatter.ts): sculpted
 // glass volumes and MLS-MPM liquids rendered by the core's `forge` graph
 // layer. Native only, like Depth FX.
 const FORGE_MATTER_DEF: GpuShaderDef = {
   id: 'forge-matter',
   label: 'Glass',
   description: 'Morphing or gyroid glass that bends the layer below it: blow it up to fill the screen, deform it, melt it and twist it. Drive Impulse from a kick to push it through its morph.',
-  category: 'Generative',
+  category: APPARITION_CATEGORY,
   paramSchema: forgeMatterParamSchema,
   defaultParams: deriveDefaults(forgeMatterParamSchema),
   needsSource: false,
@@ -789,12 +790,12 @@ const FORGE_MATTER_DEF: GpuShaderDef = {
 };
 
 // Data Sculpture — live DataHub fields as a particle sculpture in the
-// Ghost Forge (forgeSculpture.ts). Native only.
+// Apparition engine (forgeSculpture.ts). Native only.
 const FORGE_SCULPTURE_DEF: GpuShaderDef = {
   id: 'forge-sculpture',
   label: 'Data Sculpture',
   description: 'Live data as a sculpture of light: each strand is a feed\'s recent history, carried by a flowing current. Grain, pearls or ribbons; hold the form or let it stream.',
-  category: 'Generative',
+  category: APPARITION_CATEGORY,
   paramSchema: forgeSculptureParamSchema,
   looks: SCULPTURE_LOOKS,
   defaultParams: deriveDefaults(forgeSculptureParamSchema),
@@ -803,13 +804,13 @@ const FORGE_SCULPTURE_DEF: GpuShaderDef = {
   create: () => { throw new Error('Data Sculpture is drawn by the native render core'); },
 };
 
-// Data Room — live DataHub fields as a lit room of bars in the Ghost Forge
+// Data Room — live DataHub fields as a lit room of bars in the Apparition engine
 // (forgeRoom.ts). Native only.
 const FORGE_ROOM_DEF: GpuShaderDef = {
   id: 'forge-room',
   label: 'Data Room',
   description: 'Live data as architecture: a room of glowing bars that rise and fall with your feeds, on a reflective floor with beams through haze. City, Arena, Tunnel or Wall.',
-  category: 'Generative',
+  category: APPARITION_CATEGORY,
   paramSchema: forgeRoomParamSchema,
   looks: ROOM_LOOKS,
   defaultParams: deriveDefaults(forgeRoomParamSchema),

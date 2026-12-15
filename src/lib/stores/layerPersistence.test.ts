@@ -2376,3 +2376,38 @@ describe('Layers from a plugin this build no longer ships', () => {
     warn.mockRestore();
   });
 });
+
+/**
+ * Apparition rename: the engine's layers were saved as `forge-*` GPU shaders
+ * and Splat layers carry `forgeMode`. A .gha from before the rename must
+ * reopen with the same ids and the same scene description for the core.
+ */
+describe('Apparition projects saved under the Forge ids', () => {
+  it('reopens forge-* layers and a Forge-mode splat unchanged', async () => {
+    const { APPARITION_SHADER_IDS } = await import('../forge/apparition');
+    const { nativeGraphParamsForLayer } = await import('../sync/native/graphs');
+    const gpu = (shaderId: string) => ({
+      ...types.createLayer(`legacy-${shaderId}`, shaderId, 'gpu'),
+      gpuLayerContent: { shaderId, params: { exposure: 1.2 } },
+    });
+    const splat = {
+      ...types.createLayer('legacy-splat', 'Scan', 'splat'),
+      splatContent: { ...types.createLayer('x', 'x', 'splat').splatContent, filePath: '/scans/hall.ply', forgeMode: true, forgeRelight: 0.4 },
+    };
+    const saved = JSON.parse(JSON.stringify({
+      version: '2.0.16',
+      project: { id: 'forge-era', name: 'Forge era', width: 1920, height: 1080, layers: [...APPARITION_SHADER_IDS.map(gpu), splat] },
+    }));
+    expect(layers.project.importProject(saved)).toBe(true);
+    const loaded = get(layers.project).layers;
+    for (const id of APPARITION_SHADER_IDS) {
+      const layer = loaded.find((l) => l.id === `legacy-${id}`)!;
+      expect(layer.gpuLayerContent?.shaderId).toBe(id);
+      // The core still receives its scene under the saved `forge` key.
+      expect(nativeGraphParamsForLayer(layer, 'forge', undefined, loaded)).toHaveProperty('forge');
+    }
+    const scan = loaded.find((l) => l.id === 'legacy-splat')!;
+    expect(scan.splatContent?.forgeMode).toBe(true);
+    expect(scan.splatContent?.forgeRelight).toBe(0.4);
+  });
+});

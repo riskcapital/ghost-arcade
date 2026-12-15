@@ -753,22 +753,22 @@
       {/if}
     </div>
 
-    <!-- Forge Section: the core relights and shatters the scan (splatForge.ts) -->
+    <!-- Apparition section: the core relights and shatters the scan (splatForge.ts) -->
     <div class="section collapsible" class:open={showForge}>
       <button class="section-header" onclick={() => (showForge = !showForge)}>
-        <span>Forge</span>
+        <span>Apparition</span>
         <span class="chevron">{showForge ? '−' : '+'}</span>
       </button>
       {#if showForge}
         <div class="section-content">
           <div class="property-row checkbox">
-            <label title="Render with Ghost Forge: real spot lights, shadows and haze relight the scan, and a beat shatters it into shards that spring back.">
+            <label title="Render with Apparition: real spot lights, shadows and haze relight the scan, and a beat shatters it into shards that spring back.">
               <input
                 type="checkbox"
                 checked={sc.forgeMode === true}
                 onchange={(e) => doUpdate({ forgeMode: (e.target as HTMLInputElement).checked })}
                 data-midi-path="map:splat:forgeMode"
-                data-midi-label="Forge"
+                data-midi-label="Apparition"
                 data-midi-mode="toggle"
               />
               Relight and shatter
@@ -776,7 +776,7 @@
           </div>
           {#if sc.forgeMode === true}
             {#if !splatForgeLayerPath(sc)}
-              <p class="section-note">Forge reads the file from disk. Load the file again from disk to use it.</p>
+              <p class="section-note">Apparition reads the file from disk. Load the file again from disk to use it.</p>
             {/if}
             <div class="property-row checkbox">
               <label>
@@ -804,7 +804,7 @@
                   {value}
                   oninput={(e) => updateNumericControl(param.key, parseFloat((e.target as HTMLInputElement).value))}
                   data-midi-path={`map:splat:${param.key}`}
-                  data-midi-label={`Forge ${param.label}`}
+                  data-midi-label={`Apparition ${param.label}`}
                   data-midi-min={param.min}
                   data-midi-max={param.max}
                   data-midi-step={param.step}

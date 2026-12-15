@@ -44,6 +44,7 @@ pub(crate) mod radiance_cascades;
 /// its G-buffer/fog/optics passes, the matter (SDF + MPM) passes and the 4D splat passes, built in here.
 pub(crate) const CORE_SHADER_IDS: &[&str] = &["forge/gbuffer-v1", "forge/matter-v1", "forge/splat-4d-v1"];
 pub(crate) mod splat_4d;
+pub(crate) mod ssr;
 mod radiance_wgsl;
 pub(crate) mod sdf_volume;
 pub(crate) mod volumetrics;
@@ -54,6 +55,8 @@ mod stills;
 mod sculpture_stills;
 #[cfg(test)]
 mod room_stills;
+#[cfg(test)]
+mod apparition_bench;
 #[cfg(test)]
 mod bench;
 #[cfg(test)]
@@ -87,6 +90,7 @@ pub(crate) struct FrameUniforms {
     optics: [f32; 4],
     optics2: [f32; 4],
     plume: [[f32; 4]; 5],
+    taa: [f32; 4],
 }
 
 pub(crate) const FRAME_PRELUDE: &str = r#"
@@ -114,6 +118,7 @@ struct Frame {
     plume_source: vec4f, // source xyz, persistence
     plume_tint: vec4f,   // linear tint, turbulence
     plume_width: vec4f,   // source width in metres, reserved
+    taa: vec4f,           // subpixel jitter in uv (x, y), temporal AA on, _
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -233,6 +238,31 @@ fn spot_radiance(i: u32, world: vec3f, n: vec3f, taps: i32) -> vec3f {
         visibility *= step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
     }
     return li.color.rgb * cone * visibility * gobo(li, ndc.xy) / d2;
+}
+
+/// Light from spot `i` that passes through a translucent surface toward the
+/// eye (back light), attenuated by the thickness between the light's first
+/// hit (its shadow map) and this point. Spot lights see 0.2..60 m.
+fn sss_through(i: u32, world: vec3f, n: vec3f, v: vec3f, l: vec3f) -> vec3f {
+    let li = lights[i];
+    let to_light = li.pos.xyz - world;
+    let d2 = max(dot(to_light, to_light), 1e-4);
+    let cone = smoothstep(li.dir.w, li.color.w, dot(-l, li.dir.xyz));
+    if (cone <= 0.0) { return vec3f(0.0); }
+    let lp = li.view_proj * vec4f(world - n * 0.01, 1.0);
+    let ndc = lp.xyz / lp.w;
+    let uv = ndc.xy * vec2f(0.5, -0.5) + 0.5;
+    var thickness = 0.05;
+    if (li.pos.w >= 0.0 && all(uv >= vec2f(0.0)) && all(uv <= vec2f(1.0))) {
+        let size = vec2f(textureDimensions(shadow_map));
+        let first = textureLoad(shadow_map, vec2i(uv * size), i32(li.pos.w), 0);
+        let range = 60.0 / (0.2 - 60.0);
+        let here = range * 0.2 / (ndc.z + range);
+        let occluder = range * 0.2 / (first + range);
+        thickness = max(here - occluder, 0.0);
+    }
+    let back = pow(clamp(dot(v, -l), 0.0, 1.0), 3.0) * 0.8 + 0.2 * clamp(-dot(n, l), 0.0, 1.0);
+    return li.color.rgb * cone * gobo(li, ndc.xy) / d2 * back * exp(-thickness * 18.0);
 }
 
 /// Equirectangular lookup direction -> uv.
@@ -374,11 +404,15 @@ pub(crate) struct OpticsSettings {
     pub(crate) max_coc: f32,
     /// Edge antialiasing (FXAA) before the composite.
     pub(crate) aa: bool,
+    /// Temporal antialiasing: subpixel jitter resolved against history.
+    pub(crate) taa: bool,
+    /// Screen-space reflections on glossy metal and lacquer, 0 (off)..1.
+    pub(crate) ssr: f32,
 }
 
 impl Default for OpticsSettings {
     fn default() -> Self {
-        Self { bloom: 0.06, streak: 0.04, dispersion: 0.0025, exposure: 1.0, shutter: 0.5, vignette: 0.35, dither: 1.0, max_coc: 28.0, aa: false }
+        Self { bloom: 0.06, streak: 0.04, dispersion: 0.0025, exposure: 1.0, shutter: 0.5, vignette: 0.35, dither: 1.0, max_coc: 28.0, aa: false, taa: false, ssr: 0.0 }
     }
 }
 
@@ -441,7 +475,44 @@ impl FrameUniforms {
             optics: [o.bloom, o.streak, o.dispersion, o.exposure],
             plume: [[0.0; 4]; 5],
             optics2: [o.shutter, o.vignette, o.dither, o.max_coc],
+            taa: [0.0; 4],
         }
+    }
+}
+
+/// Halton (2, 3) subpixel offsets, 16 per cycle, in pixels around the centre.
+pub(crate) fn halton_jitter(index: u32) -> [f32; 2] {
+    fn halton(mut i: u32, base: u32) -> f32 {
+        let (mut f, mut r) = (1.0, 0.0);
+        while i > 0 {
+            f /= base as f32;
+            r += f * (i % base) as f32;
+            i /= base;
+        }
+        r
+    }
+    let i = index % 16 + 1;
+    [halton(i, 2) - 0.5, halton(i, 3) - 0.5]
+}
+
+/// This frame's jitter as a uv offset (y down, like the velocity target).
+pub(crate) fn taa_jitter(frame_index: u32, width: u32, height: u32) -> [f32; 2] {
+    let [x, y] = halton_jitter(frame_index);
+    [x / width.max(1) as f32, y / height.max(1) as f32]
+}
+
+impl FrameUniforms {
+    /// Shift the projection by `jitter` (uv, y down) for temporal AA. The
+    /// previous view-projection stays unjittered, so a surface's velocity
+    /// points from where it is sampled now to where it sat in the history.
+    pub(crate) fn jitter(&mut self, jitter: [f32; 2]) {
+        let mut shift = camera::IDENTITY;
+        shift[3][0] = jitter[0] * 2.0;
+        shift[3][1] = -jitter[1] * 2.0;
+        self.view_proj = mul(&shift, &self.view_proj);
+        self.proj = mul(&shift, &self.proj);
+        self.inv_view_proj = inverse(&self.view_proj);
+        self.taa = [jitter[0], jitter[1], 1.0, 0.0];
     }
 }
 
@@ -505,6 +576,8 @@ pub(crate) struct PostBindings<'a> {
     pub(crate) depth: &'a wgpu::TextureView,
     pub(crate) volume: Option<&'a wgpu::TextureView>,
     pub(crate) params: [[f32; 4]; 2],
+    /// A label to time the pass under (GA_CORE_PASS_TIMING), or none.
+    pub(crate) timing: Option<&'static str>,
 }
 
 impl PostKit {
@@ -662,6 +735,7 @@ impl PostKit {
                 wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&c) },
             ],
         });
+        let slot = bindings.timing.and_then(crate::pass_timing::slot);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Forge Post"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -671,7 +745,7 @@ impl PostKit {
                 depth_slice: None,
             })],
             depth_stencil_attachment: None,
-            timestamp_writes: None,
+            timestamp_writes: crate::pass_timing::render_writes(&slot),
             occlusion_query_set: None,
             multiview_mask: None,
         });
@@ -749,6 +823,11 @@ pub(crate) struct GhostForge {
     frame_index: u32,
     /// Whether the prepared frame moved (camera or a mesh): motion blur.
     moving: bool,
+    /// The last prepared scene time: a step back or a jump resets the
+    /// temporal antialiasing history (a seek).
+    last_time: Option<f32>,
+    /// Last frame's depth pyramid, while reflections are on.
+    hiz: Option<ssr::HiZ>,
     /// The display aspect when it differs from the targets' (a Forge layer
     /// in a square shared source frame, stretched back to the output).
     pub(crate) display_aspect: Option<f32>,
@@ -791,6 +870,8 @@ impl GhostForge {
             environment: ibl::Environment::studio(device, queue, &Ambient { sky: [0.004, 0.0045, 0.006], ground: [0.002, 0.0018, 0.0016], strips: 0.18 }),
             frame_index: 0,
             moving: true,
+            last_time: None,
+            hiz: None,
             display_aspect: None,
         }
     }
@@ -802,6 +883,9 @@ impl GhostForge {
     /// Forget temporal history (a camera cut).
     pub(crate) fn reset_history(&mut self) {
         self.frame_index = 0;
+        if let Some(hiz) = self.hiz.as_mut() {
+            hiz.valid = false;
+        }
     }
 
     /// Draw the scene and finish it into `output` (an Rgba8Unorm view the
@@ -828,10 +912,35 @@ impl GhostForge {
         uniforms.plume = self.plume;
         self.fog.prepare_smoke(device, scene.time, &mut uniforms.plume);
         self.optics.aa = scene.optics.aa;
-        queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&uniforms));
         self.moving = uniforms.view_proj != uniforms.prev_view_proj
             || scene.meshes.iter().any(|draw| draw.model != draw.prev_model)
             || !scene.splats.is_empty();
+        let seek = self.last_time.is_some_and(|last| scene.time < last - 1e-4 || scene.time > last + 0.5);
+        self.last_time = Some(scene.time);
+        self.optics.taa = scene.optics.taa.then(|| {
+            let jitter = taa_jitter(self.frame_index, self.targets.width, self.targets.height);
+            uniforms.jitter(jitter);
+            optics::TaaFrame { reset: self.frame_index == 0 || seek }
+        });
+        // Reflections: last frame's picture and depth, once there is one
+        // (not across a cut or a seek, whose last frame is elsewhere).
+        if scene.optics.ssr > 0.0 {
+            let hiz = self.hiz.get_or_insert_with(|| ssr::HiZ::new(device, self.targets.width, self.targets.height));
+            if seek {
+                hiz.valid = false;
+            }
+            if hiz.valid {
+                uniforms.taa[3] = scene.optics.ssr;
+                self.geometry.set_ssr_inputs(Some((self.optics.previous_scene().clone(), hiz.view.clone())));
+            } else {
+                self.geometry.set_ssr_inputs(None);
+            }
+        } else {
+            self.hiz = None;
+            self.geometry.set_ssr_inputs(None);
+        }
+        self.optics.keep_scene = self.hiz.is_some();
+        queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&uniforms));
         let packed = pack_lights(&scene.lights);
         if !packed.is_empty() {
             queue.write_buffer(&self.lights, 0, bytemuck::cast_slice(&packed));
@@ -900,6 +1009,11 @@ impl GhostForge {
     /// The optics into `output`; ends the frame.
     pub(crate) fn encode_optics(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, output: &wgpu::TextureView) {
         self.optics.encode(device, encoder, &self.kit, &self.frame, &self.targets, output, self.moving);
+        // Next frame's reflections march this frame's depth.
+        if let Some(hiz) = self.hiz.as_mut() {
+            hiz.encode(device, encoder, &self.targets.depth.1, &self.kit.dummy_2d);
+            hiz.valid = true;
+        }
         self.frame_index += 1;
     }
 }

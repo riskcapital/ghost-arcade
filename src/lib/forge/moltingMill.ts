@@ -1,6 +1,12 @@
 import { forgeSmoke, smokeControls } from './forgeSmoke';
 import type { GpuShaderDef, ParamControl } from '$lib/renderer/gpuShaderTypes';
 import { deriveDefaults } from '$lib/renderer/gpuShaderTypes';
+import { APPARITION_CATEGORY } from './apparition';
+import { apparitionControlsFor, apparitionFinish, apparitionOptics } from './apparitionLook';
+
+// TAA calms the glass core's sparkle but dims it by about a quarter, and
+// without TAA the chrome would mirror that sparkle: both off unless asked.
+const LOOK_DEFAULTS = { taa: false, reflections: 0 };
 
 const controls: ParamControl[] = [
   { kind: 'slider', group: 'Molting', key: 'speed', label: 'Speed', min: 0, max: 2, step: 0.01, default: 1.08 },
@@ -37,6 +43,7 @@ const controls: ParamControl[] = [
   { kind: 'slider', group: 'Lighting', key: 'lampZ', label: 'Spot depth', min: -6, max: 6, step: 0.01, default: 0.69 },
   { kind: 'slider', group: 'Lighting', key: 'smoke', label: 'Haze', min: 0, max: 0.15, step: 0.001, default: 0.012 },
   ...smokeControls,
+  ...apparitionControlsFor(LOOK_DEFAULTS),
   { kind: 'slider', group: 'Camera', key: 'cameraX', label: 'Camera X', min: -2.5, max: 2.5, step: 0.01, default: 0 },
   { kind: 'slider', group: 'Camera', key: 'cameraY', label: 'Camera Y', min: -1.5, max: 1.5, step: 0.01, default: 0 },
   { kind: 'slider', group: 'Camera', key: 'cameraRoll', label: 'Camera roll (°)', min: -360, max: 360, step: 0.1, default: 0 },
@@ -49,7 +56,7 @@ const controls: ParamControl[] = [
 ];
 
 export const millDef: GpuShaderDef = {
-  id: 'forge-mill', label: 'Molting Mill', category: 'Generative',
+  id: 'forge-mill', label: 'Molting Mill', category: APPARITION_CATEGORY,
   description: 'Glass sheds its skin in waves of twisted metal. Drive Pressure from audio and pull Fracture back to let the strands return.',
   paramSchema: controls, defaultParams: deriveDefaults(controls), nativeOnly: true, needsSource: false,
   looks: [
@@ -61,7 +68,7 @@ export const millDef: GpuShaderDef = {
     { id: 'rust', label: 'Blood Orange', params: { angle: 0.5, lens: 42, accent: [255, 38, 5], current: 1.64, wire: 1, fracture: 0.94, cohesion: 0.32, foil: 0.38 } },
     { id: 'frost', label: 'Cold Start', params: { angle: -0.24, lens: 59, accent: [80, 226, 255], current: 1, wire: 0.94, pressure: 0.12, fracture: 0.28, speed: 0.45 } },
   ],
-  create: () => { throw new Error('Molting Mill requires the native Forge renderer'); },
+  create: () => { throw new Error('Molting Mill requires the native Apparition engine'); },
 };
 
 export function millParams(values?: Record<string, unknown> | null) {
@@ -98,7 +105,8 @@ export function millParams(values?: Record<string, unknown> | null) {
       ...(lamp ? [{ ...spot(position, lightColor, intensity), target: [0, 0.8, 0], angle: cone, innerAngle: cone * 0.58, softness: 0.65 }] : [])],
     smoke: forgeSmoke(p, n),
     fog: { density: n('smoke') * 0.022, noise: 1, far: 7, ambient: 0.001, heightFalloff: 0.1 },
-    optics: { maxCoc: 13, bloom: n('bloom'), exposure: n('exposure'), streak: 0.002, dispersion: 0.001, vignette: 0.32 },
+    optics: { maxCoc: 13, bloom: n('bloom'), exposure: n('exposure'), streak: 0.002, dispersion: 0.001, vignette: 0.32, ...apparitionOptics(p, LOOK_DEFAULTS) },
+    finish: apparitionFinish(p),
     producers: [
       { kind: 'matter', preset: 'gyroid-glass', backdrop: 'black', millGrid: grid, millCore, rotation: n('rotation'), evolution: n('evolution'), morphSpeed: n('speed'), ior: 1.49, dispersion: 0.016, frost: 0.035 },
       { kind: 'mill', thickness: n('thickness'), sweep: n('sweep'), beads: p.emit === true ? n('beads') : 0, radius: n('radius'), speed: n('speed'), pressure: n('pressure'), fracture: n('fracture'), memory: n('memory'), cohesion: n('cohesion'), regrowth: n('regrowth'), foil: n('foil'), wire: n('wire'), current: n('current'), accent },

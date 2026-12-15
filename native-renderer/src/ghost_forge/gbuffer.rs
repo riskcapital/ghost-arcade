@@ -215,6 +215,83 @@ pub(crate) struct Material {
     /// Radius (m, from the stage centre) past which the surface fades to
     /// black: a floor with no edge or horizon. 0: no fade.
     pub(crate) fade: f32,
+    /// Thin film, anisotropy, subsurface light and micro-detail (all off:
+    /// `Finish::NONE`, the plain PBR surface).
+    pub(crate) finish: Finish,
+}
+
+/// Procedural micro-detail on a surface, without UVs (world space).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub(crate) enum MicroPattern {
+    #[default]
+    None = 0,
+    Brushed = 1,
+    Hammered = 2,
+    Concrete = 3,
+    Stone = 4,
+    Weave = 5,
+    Frost = 6,
+}
+
+impl MicroPattern {
+    pub(crate) fn parse(name: &str) -> Self {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "brushed" => Self::Brushed,
+            "hammered" => Self::Hammered,
+            "concrete" => Self::Concrete,
+            "stone" => Self::Stone,
+            "weave" => Self::Weave,
+            "frost" => Self::Frost,
+            _ => Self::None,
+        }
+    }
+}
+
+/// The luxury layer over the base PBR material.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Finish {
+    /// Thin-film interference over the base (0 off .. 1), the film's
+    /// thickness (nm) and refractive index: oil slick, beetle chrome.
+    pub(crate) iridescence: f32,
+    pub(crate) film_thickness_nm: f32,
+    pub(crate) film_ior: f32,
+    /// Highlights stretched along the surface's tangent (-1..1) and that
+    /// tangent's turn about the normal (radians): brushed and turned metal.
+    pub(crate) anisotropy: f32,
+    pub(crate) anisotropy_rotation: f32,
+    /// Light through the surface (0..1) and its colour: wrapped diffuse plus
+    /// back light attenuated by the thickness the shadow map sees.
+    pub(crate) sss: f32,
+    pub(crate) sss_color: [f32; 3],
+    pub(crate) micro: MicroPattern,
+    /// Pattern cells per metre and how strongly they bend the normal.
+    pub(crate) micro_scale: f32,
+    pub(crate) micro_strength: f32,
+}
+
+impl Finish {
+    pub(crate) const NONE: Self = Self {
+        iridescence: 0.0,
+        film_thickness_nm: 380.0,
+        film_ior: 1.45,
+        anisotropy: 0.0,
+        anisotropy_rotation: 0.0,
+        sss: 0.0,
+        sss_color: [1.0, 0.45, 0.3],
+        micro: MicroPattern::None,
+        micro_scale: 40.0,
+        micro_strength: 0.0,
+    };
+
+    pub(crate) fn is_none(&self) -> bool {
+        self.iridescence <= 0.0 && self.anisotropy == 0.0 && self.sss <= 0.0 && (self.micro == MicroPattern::None || self.micro_strength <= 0.0)
+    }
+}
+
+impl Default for Finish {
+    fn default() -> Self {
+        Self::NONE
+    }
 }
 
 /// A 3D model layer's own material (model3dNative.ts `MATERIALS`): the
@@ -260,6 +337,9 @@ pub(crate) struct DrawUniforms {
     look1: [f32; 4],
     look2: [f32; 4],
     look3: [f32; 4],
+    finish0: [f32; 4],
+    finish1: [f32; 4],
+    finish2: [f32; 4],
 }
 
 impl DrawUniforms {
@@ -279,6 +359,9 @@ impl DrawUniforms {
             look1: draw.look.map_or([0.0; 4], |l| l.p),
             look2: draw.look.map_or([0.0; 4], |l| l.rim),
             look3: draw.look.map_or([0.0; 4], |l| l.aux),
+            finish0: [m.finish.iridescence, m.finish.film_thickness_nm, m.finish.film_ior, m.finish.anisotropy],
+            finish1: [m.finish.anisotropy_rotation, m.finish.sss, if m.finish.micro_strength > 0.0 { m.finish.micro as u32 as f32 } else { 0.0 }, m.finish.micro_scale],
+            finish2: [m.finish.sss_color[0], m.finish.sss_color[1], m.finish.sss_color[2], m.finish.micro_strength],
         }
     }
 }
@@ -294,6 +377,9 @@ struct Draw {
     look1: vec4f,   // mode settings
     look2: vec4f,   // rim colour, setting
     look3: vec4f,   // second colour, setting
+    finish0: vec4f, // iridescence, film thickness nm, film ior, anisotropy
+    finish1: vec4f, // anisotropy rotation, sss, micro pattern, micro scale
+    finish2: vec4f, // sss colour, micro strength
 };
 "#;
 
@@ -349,10 +435,98 @@ fn fresnel(f0: vec3f, v_h: f32) -> vec3f {
 
 fn srgb_to_linear(c: vec3f) -> vec3f { return pow(max(c, vec3f(0.0)), vec3f(2.2)); }
 
+// --- finish: anisotropic GGX (tangent t, bitangent b).
+fn d_ggx_aniso(n_h: f32, t_h: f32, b_h: f32, at: f32, ab: f32) -> f32 {
+    let d = t_h * t_h / (at * at) + b_h * b_h / (ab * ab) + n_h * n_h;
+    return 1.0 / (PI * at * ab * d * d);
+}
+
+// Thin-film interference: the film's reflectance at red, green and blue
+// for the light's angle inside it (Airy, first order), as a tint on F.
+fn thin_film(cos_i: f32, thickness_nm: f32, film_ior: f32) -> vec3f {
+    let sin_t2 = (1.0 - cos_i * cos_i) / (film_ior * film_ior);
+    let cos_t = sqrt(max(1.0 - sin_t2, 0.0));
+    let opd = 2.0 * film_ior * thickness_nm * cos_t;
+    let phase = 2.0 * PI * opd / vec3f(650.0, 532.0, 450.0) + PI;
+    return 0.5 + 0.5 * cos(phase);
+}
+
+// Cellular distance: the nearest jittered point of the 2x2x2 cells around p
+// (points stay inside their cell's middle, so this is enough).
+fn cells(p: vec3f) -> f32 {
+    let i = floor(p - 0.5);
+    let f = p - i;
+    var best = 8.0;
+    for (var z = 0; z <= 1; z++) {
+        for (var y = 0; y <= 1; y++) {
+            for (var x = 0; x <= 1; x++) {
+                let o = vec3f(f32(x), f32(y), f32(z));
+                let c = o + 0.25 + 0.5 * vec3f(hash3(i + o), hash3(i + o + 17.3), hash3(i + o + 41.7)) - f;
+                best = min(best, dot(c, c));
+            }
+        }
+    }
+    return sqrt(best);
+}
+
+// Micro-detail height at p (metres x scale) in the surface's frame.
+fn micro_height(kind: i32, p: vec3f, t: vec3f, b: vec3f) -> f32 {
+    if (kind == 1) { // brushed: fine streaks along the tangent
+        return value_noise(vec3f(dot(p, t) * 0.08, dot(p, b) * 6.0, dot(p, cross(t, b)) * 6.0)) * 0.7
+            + value_noise(vec3f(dot(p, t) * 0.3, dot(p, b) * 19.0, 3.1)) * 0.3;
+    }
+    if (kind == 2) { // hammered: overlapping round dents
+        let c = cells(p * 0.6);
+        return 1.0 - c * c;
+    }
+    if (kind == 3) { return fbm(p * 1.7) * 0.8 + value_noise(p * 9.0) * 0.2; } // concrete
+    if (kind == 4) { return abs(fbm(p * 0.35) * 2.0 - 1.0) * 0.7 + value_noise(p * 4.0) * 0.3; } // stone
+    if (kind == 5) { // weave: over-under strands
+        let u = dot(p, t);
+        let v = dot(p, b);
+        let warp = abs(sin(u * PI)) * step(0.0, sin(v * PI * 0.5) * sin(u * PI * 0.5));
+        let weft = abs(sin(v * PI)) * (1.0 - step(0.0, sin(v * PI * 0.5) * sin(u * PI * 0.5)));
+        return max(warp, weft);
+    }
+    if (kind == 6) { return smoothstep(0.55, 0.9, cells(p * 1.3)) + value_noise(p * 7.0) * 0.25; } // frost
+    return 0.0;
+}
+
 @fragment
 fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
+    // Surface frame from screen derivatives (before any branch): the uv's
+    // u direction where the mesh has uvs, else around the normal.
+    let dp1 = dpdx(in.world);
+    let dp2 = dpdy(in.world);
+    let duv1 = dpdx(in.uv);
+    let duv2 = dpdy(in.uv);
     var n = normalize(in.normal);
     if (!front) { n = -n; }
+    var tangent = dp1 * duv2.y - dp2 * duv1.y;
+    if (dot(tangent, tangent) < 1e-12) {
+        tangent = cross(n, select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(n.y) > 0.9));
+    }
+    tangent = normalize(tangent - n * dot(n, tangent));
+    let turn = draw.finish1.x;
+    tangent = normalize(tangent * cos(turn) + cross(n, tangent) * sin(turn));
+    var bitangent = cross(n, tangent);
+    let micro = i32(draw.finish1.z + 0.5);
+    var micro_h = 0.0;
+    if (micro > 0) {
+        // Bend the normal by the pattern's gradient (finite differences).
+        let s = max(draw.finish1.w, 0.1);
+        let p = in.world * s;
+        let e = 0.08;
+        micro_h = micro_height(micro, p, tangent, bitangent);
+        let g = vec3f(
+            micro_height(micro, p + vec3f(e, 0.0, 0.0), tangent, bitangent),
+            micro_height(micro, p + vec3f(0.0, e, 0.0), tangent, bitangent),
+            micro_height(micro, p + vec3f(0.0, 0.0, e), tangent, bitangent)) - micro_h;
+        let slope = g / e * draw.finish2.w * 0.06;
+        n = normalize(n - (slope - n * dot(slope, n)));
+        tangent = normalize(tangent - n * dot(n, tangent));
+        bitangent = cross(n, tangent);
+    }
     let v = normalize(frame.cam_pos.xyz - in.world);
     var albedo = draw.albedo_rough.rgb;
     var rough = clamp(draw.albedo_rough.w, 0.03, 1.0);
@@ -433,25 +607,47 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
         // standard (1), wireframe (2), matcap (11): the colour, roughness
         // and metalness as they are.
     }
+    if (micro > 0) {
+        // Pits and streaks hold a little more roughness; frost much more.
+        rough = clamp(rough * (1.0 + (micro_h - 0.5) * 0.4 * draw.finish2.w) + select(0.0, 0.35 * draw.finish2.w * micro_h, micro == 6), 0.03, 1.0);
+    }
     let a = rough * rough;
-    let f0 = mix(vec3f(0.04), albedo, metal);
+    var f0 = mix(vec3f(0.04), albedo, metal);
     let n_v = max(dot(n, v), 1e-4);
+    let aniso = clamp(draw.finish0.w, -0.95, 0.95);
+    let at = max(a * (1.0 + aniso), 0.002);
+    let ab = max(a * (1.0 - aniso), 0.002);
+    let irid = clamp(draw.finish0.x, 0.0, 1.0);
+    let sss = clamp(draw.finish1.y, 0.0, 1.0);
+    let sss_color = draw.finish2.rgb;
 
     // Every spot light through its shadow map and gobo.
     var color = vec3f(0.0);
     for (var i = 0u; i < light_count(); i++) {
         let l = normalize(lights[i].pos.xyz - in.world);
-        var n_l = max(dot(n, l), 0.0);
-        if (n_l <= 0.0) { continue; }
+        let raw_n_l = dot(n, l);
+        // Light through a translucent surface: from behind, attenuated by
+        // how much of it the shadow map says lies between.
+        if (sss > 0.0) {
+            color += sss_through(i, in.world, n, v, l) * sss * sss_color * (1.0 - metal) * albedo;
+        }
+        // Subsurface wraps the diffuse past the terminator.
+        let wrap = sss * 0.5;
+        var n_l = max(raw_n_l, 0.0);
+        let n_l_wrap = max((raw_n_l + wrap) / (1.0 + wrap), 0.0);
+        if (n_l_wrap <= 0.0) { continue; }
         if (toon > 0.0) { n_l = max(floor(n_l * toon + 0.5) / toon, 0.0); }
         let radiance = spot_radiance(i, in.world, n, 12);
         if (dot(radiance, vec3f(1.0)) <= 0.0) { continue; }
         let h = normalize(l + v);
         let n_h = max(dot(n, h), 0.0);
-        let f = fresnel(f0, max(dot(v, h), 0.0));
-        let spec = f * d_ggx(n_h, a) * v_smith(n_v, n_l, a);
+        var f = fresnel(f0, max(dot(v, h), 0.0));
+        if (irid > 0.0) { f = mix(f, min(f * thin_film(max(dot(v, h), 0.0), draw.finish0.y, max(draw.finish0.z, 1.0)) * 2.0, vec3f(1.0)), irid); }
+        var dist = d_ggx(n_h, a);
+        if (aniso != 0.0) { dist = d_ggx_aniso(n_h, dot(tangent, h), dot(bitangent, h), at, ab); }
+        let spec = f * dist * v_smith(n_v, max(n_l, 1e-4), a) * step(0.0, raw_n_l);
         let diffuse = (vec3f(1.0) - f) * (1.0 - metal) * albedo / PI;
-        var lit = (diffuse + spec) * radiance * n_l;
+        var lit = diffuse * radiance * mix(n_l, n_l_wrap, sss) + spec * radiance * n_l;
         // Clear coat: a second, sharp lobe over the base.
         if (cc > 0.0) {
             let fc = 0.04 + 0.96 * pow(1.0 - max(dot(v, h), 0.0), 5.0);
@@ -461,14 +657,29 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
     }
 
     // Image-based light: prefiltered radiance (split sum) and irradiance.
-    let r = reflect(-v, n);
+    // Anisotropic surfaces reflect along a normal bent across the grain.
+    var reflect_n = n;
+    if (aniso != 0.0) {
+        let grain = select(tangent, bitangent, aniso >= 0.0);
+        let across = cross(cross(grain, v), grain);
+        reflect_n = normalize(mix(n, across, abs(aniso) * clamp(1.2 - rough * 0.5, 0.0, 1.0) * 0.75));
+    }
+    let r = reflect(-v, reflect_n);
+    if (irid > 0.0) { f0 = mix(f0, min(f0 * thin_film(n_v, draw.finish0.y, max(draw.finish0.z, 1.0)) * 2.0 + thin_film(n_v, draw.finish0.y, max(draw.finish0.z, 1.0)) * 0.08, vec3f(1.0)), irid); }
     let occlusion = mix(0.35, 1.0, smoothstep(0.0, 0.6, in.world.y + 0.05));
     let spec_env = env_brdf(f0, rough, n_v);
     color += (vec3f(1.0) - spec_env) * (1.0 - metal) * albedo * env_diffuse(n) * occlusion;
-    var reflection = env_specular(r, rough) * spec_env;
+    // Glossy metal and lacquer reflect what is really around them (last
+    // frame's picture) where the screen-space trace finds it.
+    var traced = vec4f(0.0);
+    if (frame.taa.w > 0.0 && ((rough < 0.45 && metal > 0.3) || cc > 0.1)) {
+        traced = ssr_trace(in.world, n, r);
+    }
+    let base_gloss = 1.0 - smoothstep(0.22, 0.45, rough);
+    var reflection = mix(env_specular(r, rough), traced.rgb, traced.a * select(0.0, base_gloss, metal > 0.3)) * spec_env;
     if (cc > 0.0) {
         let fc = env_brdf(vec3f(0.04), 0.03, n_v);
-        reflection = reflection * (1.0 - cc * fc) + env_specular(r, 0.03) * cc * fc;
+        reflection = reflection * (1.0 - cc * fc) + mix(env_specular(r, 0.03), traced.rgb, traced.a) * cc * fc;
     }
     color += reflection * occlusion;
     // Non-model draws (data room caps) tint their glow by the vertex colour
@@ -818,6 +1029,9 @@ pub(crate) struct GeometryPasses {
     /// What a draw without a texture binds (unused unless it has one).
     white: wgpu::TextureView,
     base_sampler: wgpu::Sampler,
+    /// Reflection inputs when off (1x1 picture, 1x1 depth).
+    ssr_none: (wgpu::TextureView, wgpu::TextureView),
+    ssr: Option<(wgpu::TextureView, wgpu::TextureView)>,
 }
 
 impl GeometryPasses {
@@ -840,6 +1054,27 @@ impl GeometryPasses {
                     binding: 2,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                // Reflections: last frame's picture and its depth pyramid.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
                     count: None,
                 },
             ],
@@ -906,7 +1141,7 @@ impl GeometryPasses {
             })
         };
 
-        let mesh_module = module("Forge Mesh", MESH_SHADER);
+        let mesh_module = module("Forge Mesh", &format!("{}{MESH_SHADER}", super::ssr::SSR_WGSL));
         let mesh_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: None,
             bind_group_layouts: &[Some(frame_layout), Some(&draw_layout)],
@@ -1023,7 +1258,26 @@ impl GeometryPasses {
             multiview_mask: None,
             cache: None,
         });
-        Self { mesh, shadow, particles, sculpt_marks, draw_layout, particle_layout, shadow_frame_layout, white, base_sampler }
+        let (_, ssr_none) = super::ssr::placeholder(device);
+        let hiz_none = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("Forge HiZ Placeholder"),
+                size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::R32Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
+        Self { mesh, shadow, particles, sculpt_marks, draw_layout, particle_layout, shadow_frame_layout, white, base_sampler, ssr_none: (ssr_none, hiz_none), ssr: None }
+    }
+
+    /// What this frame's reflections read: last frame's picture and depth
+    /// pyramid (none: the placeholders, and `frame.taa.w` stays 0).
+    pub(crate) fn set_ssr_inputs(&mut self, inputs: Option<(wgpu::TextureView, wgpu::TextureView)>) {
+        self.ssr = inputs;
     }
 
     pub(crate) fn draw_bind_group(&self, device: &wgpu::Device, draw: &MeshDraw) -> wgpu::BindGroup {
@@ -1033,6 +1287,7 @@ impl GeometryPasses {
             contents: bytemuck::bytes_of(&DrawUniforms::new(draw)),
             usage: wgpu::BufferUsages::UNIFORM,
         });
+        let ssr = self.ssr.as_ref().unwrap_or(&self.ssr_none);
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &self.draw_layout,
@@ -1040,6 +1295,8 @@ impl GeometryPasses {
                 wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(draw.texture.unwrap_or(&self.white)) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.base_sampler) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&ssr.0) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&ssr.1) },
             ],
         })
     }

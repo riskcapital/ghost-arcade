@@ -76,7 +76,7 @@ export const NATIVE_CORE_OWNED_GRAPH_KINDS = new Set<NativeGraphRouteKind>([
   'videosynth',
   'vj-crossfade',
   'vj-mix',
-  // Ghost Forge renders its scene description in the core every frame.
+  // Apparition renders its scene description in the core every frame.
   'forge',
 ]);
 

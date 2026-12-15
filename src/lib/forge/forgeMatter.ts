@@ -1,5 +1,5 @@
 /**
- * Glass & Liquid: Ghost Forge matter presets on a GPU layer (`forge-matter`).
+ * Glass & Liquid: Apparition matter presets on a GPU layer (`forge-matter`).
  *
  * The layer's params become the scene description the core's `forge` graph
  * layer renders every frame (native-renderer ghost_forge/layer.rs): camera,

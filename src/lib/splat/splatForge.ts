@@ -1,6 +1,6 @@
 /**
- * Forge mode for a Splat layer: the scan is rendered by the core's Ghost
- * Forge (`forge` graph layer, native-renderer/src/ghost_forge) instead of the
+ * Apparition mode for a Splat layer: the scan is rendered by the core's
+ * Apparition engine (`forge` graph layer, native-renderer/src/ghost_forge) instead of the
  * splat point graph — relit by real spot lights with shadows and haze, and
  * shattered on a beat into shards that spring back together by the next bar.
  *
@@ -18,7 +18,7 @@ import type { SplatParamDescriptor } from './splatParamSchema';
 
 /** The Forge fields a Splat layer may carry (all optional: older projects). */
 export interface SplatForgeFields {
-  /** Render this layer through Ghost Forge. */
+  /** Render this layer through Apparition. */
   forgeMode?: boolean;
   /** The dark floor, back wall and plinth under the scan. */
   forgeStage?: boolean;
@@ -43,6 +43,9 @@ export interface SplatForgeFields {
 }
 
 type ForgeNumberKey = Exclude<keyof SplatForgeFields, 'forgeMode' | 'forgeStage'>;
+
+/** The param group the engine's Splat controls sit under (display only: keys stay `forge*`). */
+export const SPLAT_APPARITION_GROUP = 'Apparition';
 
 /** Defaults: the look approved in the W3-5 stills. */
 export const SPLAT_FORGE_DEFAULTS: Required<SplatForgeFields> = {
@@ -69,7 +72,7 @@ export const SPLAT_FORGE_DEFAULTS: Required<SplatForgeFields> = {
 const p = (key: ForgeNumberKey, label: string, min: number, max: number, step: number, suffix?: string): SplatParamDescriptor => ({
   key: key as SplatParamDescriptor['key'],
   label,
-  group: 'Forge',
+  group: SPLAT_APPARITION_GROUP,
   min,
   max,
   step,
@@ -77,7 +80,7 @@ const p = (key: ForgeNumberKey, label: string, min: number, max: number, step: n
   fallback: SPLAT_FORGE_DEFAULTS[key],
 });
 
-/** Forge's numeric controls, in panel order. */
+/** The engine's numeric controls, in panel order. */
 export const SPLAT_FORGE_PARAMS: readonly SplatParamDescriptor[] = [
   p('forgeImpulse', 'Shatter', 0, 1, 0.01, '%'),
   p('forgeBar', 'Re-form Time', 0.25, 8, 0.05),

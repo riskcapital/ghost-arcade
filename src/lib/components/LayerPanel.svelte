@@ -88,6 +88,7 @@
   } from '../utils/layerPanelSplit';
   import { addDeckLayer, deckEditorLayerId, deckEditorStartWithTemplates, isDeckLayer, presentingLayerId } from '../presenter/deckLayer';
   import { MAPPING_LAYER_DRAG_TYPE } from '../vj/clipFromLayer';
+  import { DEFAULT_APPARITION_SHADER_ID } from '../forge/apparition';
 
   /** Which non-group layers offer the VJ Source select. See the call site. */
   function layerShowsVJSource(layer: Layer): boolean {
@@ -1300,6 +1301,18 @@
                   <path d="M3 12 a9 9 0 0 0 18 0"/>
                 </svg>
                 GPU shader
+              </button>
+            {/if}
+            {#if $settings.experimental?.outputNativeCore}
+              <button
+                title="Add a lit 3D Apparition system: kinetic sculptures, glass and liquid, data rooms"
+                onclick={() => { project.addGPULayer('Molting Mill', DEFAULT_APPARITION_SHADER_ID); showAddLayerMenu = false; }}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/>
+                  <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>
+                </svg>
+                Apparition 3D
               </button>
             {/if}
             <button

@@ -1,6 +1,8 @@
 import { forgeSmoke, smokeControls } from './forgeSmoke';
 import type { LiveEmitterSet } from '$lib/control/liveEmitters';
 import { deriveDefaults, type GpuShaderDef, type ParamControl } from '$lib/renderer/gpuShaderTypes';
+import { APPARITION_CATEGORY } from './apparition';
+import { apparitionControls, apparitionFinish, apparitionOptics } from './apparitionLook';
 
 function slider(
   group: string,
@@ -41,6 +43,7 @@ const controls: ParamControl[] = [
   slider('Pendulum', 'glow', 'Filament glow', 0, 8, 2.8),
   slider('Pendulum', 'smoke', 'Haze', 0, 1, 0.21),
   ...smokeControls,
+  ...apparitionControls,
   slider('Camera', 'orbit', 'Orbit', -1.15, 1.15, 0.12),
   slider('Camera', 'cameraX', 'Camera X', -2, 2, 0),
   slider('Camera', 'cameraY', 'Camera Y', -1, 1, 0),
@@ -54,7 +57,7 @@ const controls: ParamControl[] = [
 export const loomDef: GpuShaderDef = {
   id: 'forge-loom',
   label: 'Cathedral Loom',
-  category: 'Generative',
+  category: APPARITION_CATEGORY,
   nativeOnly: true,
   needsSource: false,
   description:
@@ -144,7 +147,7 @@ export const loomDef: GpuShaderDef = {
     },
   ],
   create: () => {
-    throw new Error('Cathedral Loom requires native Forge');
+    throw new Error('Cathedral Loom requires the native Apparition engine');
   },
 };
 
@@ -197,7 +200,8 @@ export function loomParams(values?: Record<string, unknown> | null, live?: LiveE
       ],
       smoke: forgeSmoke(p, n),
       fog: { density: n('smoke') * 0.012, far: 8, noise: 0.92, ambient: 0.001, heightFalloff: 0.16 },
-      optics: { bloom: n('bloom'), exposure: n('exposure'), streak: 0.002, maxCoc: 16, vignette: 0.36 },
+      optics: { bloom: n('bloom'), exposure: n('exposure'), streak: 0.002, maxCoc: 16, vignette: 0.36, ...apparitionOptics(p) },
+      finish: apparitionFinish(p),
       producers: [
         {
           kind: 'matter',

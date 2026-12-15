@@ -1,0 +1,79 @@
+// The rename to Apparition changed words only: saved shader ids, the native
+// graph kind and the scene key must still resolve exactly as before.
+import { describe, expect, it } from 'vitest';
+import { APPARITION_CATEGORY, APPARITION_SHADER_IDS, isApparitionShaderId } from './apparition';
+import {
+  GPU_SHADER_CATALOG,
+  NATIVE_READY_GPU_SHADER_CATALOG,
+  getShaderDef,
+  isNativeReadyGpuShaderId,
+} from '$lib/renderer/gpuShaderCatalog';
+import { filterShaders, shaderCategories, shaderMeta } from '$lib/components/gpu/gpuShaderBrowser';
+
+describe('Apparition 3D in the shader browser', () => {
+  it('still resolves every saved forge-* shader id', () => {
+    for (const id of APPARITION_SHADER_IDS) {
+      const def = getShaderDef(id);
+      expect(def, id).toBeDefined();
+      expect(def!.category).toBe(APPARITION_CATEGORY);
+      expect(def!.nativeOnly).toBe(true);
+      expect(isNativeReadyGpuShaderId(id)).toBe(true);
+      expect(isNativeReadyGpuShaderId(id.toUpperCase())).toBe(true);
+      expect(isApparitionShaderId(` ${id} `)).toBe(true);
+    }
+  });
+
+  it('lists exactly the engine systems under their own tab', () => {
+    const apparition = GPU_SHADER_CATALOG.filter((s) => s.category === APPARITION_CATEGORY).map((s) => s.id);
+    expect(new Set(apparition)).toEqual(new Set(APPARITION_SHADER_IDS));
+    expect(shaderCategories(NATIVE_READY_GPU_SHADER_CATALOG)).toContain(APPARITION_CATEGORY);
+    const tab = filterShaders(NATIVE_READY_GPU_SHADER_CATALOG, { category: APPARITION_CATEGORY, query: '', starredOnly: false, starred: [] });
+    expect(tab.map((s) => s.id).sort()).toEqual([...APPARITION_SHADER_IDS].sort());
+    expect(shaderMeta(getShaderDef('forge-mill')!)).toBe(APPARITION_CATEGORY);
+    // Searching the brand finds the systems.
+    expect(filterShaders(NATIVE_READY_GPU_SHADER_CATALOG, { category: 'all', query: 'apparition', starredOnly: false, starred: [] }).length)
+      .toBe(APPARITION_SHADER_IDS.length);
+  });
+
+  it('keeps no user-facing "Forge" in the systems\' names and descriptions', () => {
+    for (const id of APPARITION_SHADER_IDS) {
+      const def = getShaderDef(id)!;
+      expect(`${def.label} ${def.description}`).not.toMatch(/\bForge\b/);
+    }
+    expect(isApparitionShaderId('planet')).toBe(false);
+    expect(isApparitionShaderId(undefined)).toBe(false);
+  });
+});
+
+describe('the shared Finish controls', async () => {
+  const { apparitionFinish, apparitionOptics } = await import('./apparitionLook');
+  const { millDef, millParams } = await import('./moltingMill');
+  const { loomDef, loomParams } = await import('./cathedralLoom');
+
+  it('keeps a saved project\'s surfaces and turns on TAA and reflections', () => {
+    // A layer saved before these controls existed has none of their keys.
+    expect(apparitionOptics({})).toEqual({ taa: true, ssr: 1 });
+    expect(apparitionFinish({})).toBeUndefined();
+    const scene = loomParams({ speed: 1 }).forge;
+    expect(scene.optics).toMatchObject({ taa: true, ssr: 1 });
+    // Molting Mill keeps its look: TAA and reflections stay off until asked for.
+    expect(millParams({}).forge.optics).toMatchObject({ taa: false, ssr: 0 });
+    expect(millParams({ taa: true }).forge.optics).toMatchObject({ taa: true });
+    expect((millDef.paramSchema.find((c) => c.key === 'taa') as { default?: unknown } | undefined)?.default).toBe(false);
+    expect('finish' in scene && scene.finish).toBeFalsy();
+  });
+
+  it('turns each finish into the engine\'s material keys', () => {
+    expect(apparitionFinish({ finish: 'brushed', finishAmount: 1 })).toMatchObject({ anisotropy: 0.75, microPattern: 'brushed' });
+    expect(apparitionFinish({ finish: 'iridescent', finishAmount: 0.5 })).toMatchObject({ iridescence: 0.5 });
+    expect(apparitionFinish({ finish: 'hammered', finishAmount: 9 })).toMatchObject({ microStrength: 1 });
+    expect(apparitionOptics({ taa: false, reflections: -3 })).toEqual({ taa: false, ssr: 0 });
+    expect(loomParams({ finish: 'turned' }).forge.finish).toMatchObject({ anisotropyRotation: 90 });
+  });
+
+  it('offers the controls on the kinetic systems', () => {
+    for (const def of [millDef, loomDef]) {
+      expect(def.paramSchema.map((c) => c.key)).toEqual(expect.arrayContaining(['taa', 'reflections', 'finish', 'finishAmount']));
+    }
+  });
+});

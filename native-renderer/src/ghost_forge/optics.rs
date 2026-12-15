@@ -1,6 +1,9 @@
 //! Physical cinema optics over the fogged HDR frame, in the order a lens
 //! and film would apply them:
 //!
+//! 0. temporal antialiasing (when the stage asks: `optics.taa`): this
+//!    jittered frame against its reprojected history, clipped to the
+//!    neighbourhood's colour box in YCoCg so nothing ghosts;
 //! 1. tiles: 16x16 maxima of the circle of confusion (all and near field)
 //!    and the motion, so the gathers know how far to look (reduced in two
 //!    steps, through a quarter-resolution map, for parallelism);
@@ -355,6 +358,103 @@ fn fs_fxaa(in: FullOut) -> @location(0) vec4f {
     return vec4f(textureSampleLevel(tex_a, lin, out_uv, 0.0).rgb, center.a);
 }
 
+// --- temporal antialiasing. tex_a: this (jittered) frame, tex_b: velocity
+// (uv from history to now), tex_c: the history, params[0].x: start over.
+// Neighbourhood statistics in tonemapped YCoCg, so the colour box is tight
+// around real edges and one highlight cannot stretch it.
+fn taa_tm(c: vec3f) -> vec3f { return c / (1.0 + luma(c) * frame.optics.w); }
+fn taa_itm(c: vec3f) -> vec3f { return c / max(1.0 - luma(c) * frame.optics.w, 1e-4); }
+fn to_ycocg(c: vec3f) -> vec3f {
+    return vec3f(dot(c, vec3f(0.25, 0.5, 0.25)), dot(c, vec3f(0.5, 0.0, -0.5)), dot(c, vec3f(-0.25, 0.5, -0.25)));
+}
+fn from_ycocg(c: vec3f) -> vec3f { return vec3f(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
+
+// Catmull-Rom history in five bilinear taps: sharp under subpixel motion.
+fn taa_history(uv: vec2f) -> vec3f {
+    let size = vec2f(textureDimensions(tex_c));
+    let p = uv * size - 0.5;
+    let tc = floor(p) + 0.5;
+    let f = p - floor(p);
+    let w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+    let w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+    let w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+    let w3 = f * f * (-0.5 + 0.5 * f);
+    let w12 = w1 + w2;
+    let t0 = (tc - 1.0) / size;
+    let t3 = (tc + 2.0) / size;
+    let t12 = (tc + w2 / w12) / size;
+    var c = textureSampleLevel(tex_c, lin, vec2f(t12.x, t0.y), 0.0).rgb * (w12.x * w0.y);
+    c += textureSampleLevel(tex_c, lin, vec2f(t0.x, t12.y), 0.0).rgb * (w0.x * w12.y);
+    c += textureSampleLevel(tex_c, lin, t12, 0.0).rgb * (w12.x * w12.y);
+    c += textureSampleLevel(tex_c, lin, vec2f(t3.x, t12.y), 0.0).rgb * (w3.x * w12.y);
+    c += textureSampleLevel(tex_c, lin, vec2f(t12.x, t3.y), 0.0).rgb * (w12.x * w3.y);
+    let w = w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y;
+    return max(c / w, vec3f(0.0));
+}
+
+// Where a surface at `depth` behind this pixel sat last frame (the camera
+// alone moved it): for pixels no mesh wrote a velocity to (sky, glass).
+fn taa_camera_reproject(uv: vec2f, depth: f32) -> vec2f {
+    let world = frame.inv_view_proj * vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);
+    let prev = frame.prev_view_proj * world;
+    let ndc = prev.xy / select(prev.w, 1e-6, abs(prev.w) < 1e-6);
+    return vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+}
+
+fn taa_clip(h: vec3f, lo: vec3f, hi: vec3f) -> vec3f {
+    let c = 0.5 * (hi + lo);
+    let e = 0.5 * (hi - lo) + vec3f(1e-5);
+    let v = h - c;
+    let a = abs(v / e);
+    let m = max(a.x, max(a.y, a.z));
+    return select(h, c + v / m, m > 1.0);
+}
+
+@fragment
+fn fs_taa(in: FullOut) -> @location(0) vec4f {
+    let size = vec2i(textureDimensions(tex_a));
+    let p = vec2i(in.pos.xy);
+    let center = textureLoad(tex_a, p, 0);
+    var m1 = vec3f(0.0);
+    var m2 = vec3f(0.0);
+    var lo = vec3f(1e9);
+    var hi = vec3f(-1e9);
+    var nearest = 2.0;
+    var near_p = p;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let q = clamp(p + vec2i(x, y), vec2i(0), size - 1);
+            let c = to_ycocg(taa_tm(textureLoad(tex_a, q, 0).rgb));
+            m1 += c;
+            m2 += c * c;
+            lo = min(lo, c);
+            hi = max(hi, c);
+            let d = textureLoad(depth_tex, q, 0);
+            if (d < nearest) { nearest = d; near_p = q; }
+        }
+    }
+    // The nearest surface's motion, so edges move with the object in front.
+    let vel = textureLoad(tex_b, near_p, 0).xy;
+    var prev_uv = in.uv - vel;
+    if (vel.x == 0.0 && vel.y == 0.0) { prev_uv = taa_camera_reproject(in.uv, nearest); }
+    if (params[0].x > 0.5 || any(prev_uv < vec2f(0.0)) || any(prev_uv > vec2f(1.0))) { return center; }
+    let mean = m1 / 9.0;
+    let sigma = sqrt(max(m2 / 9.0 - mean * mean, vec3f(0.0)));
+    // The neighbourhood's full min-max box, widened toward the variance box
+    // only where it is wider: animated glass sparkles land somewhere new each
+    // frame, and a tight box would strip their light from the history.
+    let spread = max(hi - lo, sigma * 2.5);
+    let history = taa_clip(to_ycocg(taa_tm(taa_history(prev_uv))), mean - spread, mean + spread);
+    // Settle over ~12 frames when still; follow faster when moving.
+    let speed = length(vel * vec2f(size));
+    let alpha = mix(0.08, 0.22, clamp(speed / 16.0, 0.0, 1.0));
+    // Blend in linear light: averaging compressed values would darken
+    // sparkling glass and dim the highlights bloom and streaks feed on.
+    let rgb = mix(taa_itm(from_ycocg(history)), center.rgb, alpha);
+    if (any(rgb != rgb)) { return center; }
+    return vec4f(max(rgb, vec3f(0.0)), center.a);
+}
+
 // --- composite
 fn agx_contrast(x: vec3f) -> vec3f {
     let x2 = x * x;
@@ -423,7 +523,24 @@ fn fs_composite(in: FullOut) -> @location(0) vec4f {
 }
 "#;
 
+/// This frame's temporal antialiasing: drop the history (a cut, a seek,
+/// the first frame) or blend into it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TaaFrame {
+    pub(crate) reset: bool,
+}
+
 pub(crate) struct Optics {
+    taa_resolve: wgpu::RenderPipeline,
+    /// Resolved frames, ping-pong: last frame's is the next one's history.
+    history: [(wgpu::Texture, wgpu::TextureView); 2],
+    history_index: usize,
+    /// The history holds last frame's picture (TAA ran then too).
+    history_live: bool,
+    /// Temporal antialiasing this frame (set by the forge before `encode`).
+    pub(crate) taa: Option<TaaFrame>,
+    /// Keep this frame's scene for next frame's reflections even without TAA.
+    pub(crate) keep_scene: bool,
     tiles: wgpu::RenderPipeline,
     dof_source: wgpu::RenderPipeline,
     dof: wgpu::RenderPipeline,
@@ -460,6 +577,12 @@ impl Optics {
         let levels: Vec<(u32, u32)> = (0..BLOOM_LEVELS).map(|level| bloom_level_size(width, height, level)).collect();
         let (sw, sh) = levels[1];
         Self {
+            taa_resolve: pipeline("fs_taa", HDR_FORMAT),
+            history: [hdr("Forge TAA History A", width, height), hdr("Forge TAA History B", width, height)],
+            history_index: 0,
+            history_live: false,
+            taa: None,
+            keep_scene: false,
             tiles: pipeline("fs_tiles", HDR_FORMAT),
             tiles_pre: pipeline("fs_tiles_pre", HDR_FORMAT),
             tile_pre_map: hdr("Forge Tiles Quarter", width.div_ceil(TILE / 4), height.div_ceil(TILE / 4)),
@@ -485,6 +608,12 @@ impl Optics {
         }
     }
 
+    /// Last frame's settled scene (HDR, before focus and blur): TAA's
+    /// history, or the copy kept for reflections.
+    pub(crate) fn previous_scene(&self) -> &wgpu::TextureView {
+        &self.history[self.history_index].1
+    }
+
     /// Where the fog pass writes the scene the optics start from.
     pub(crate) fn scene_view(&self) -> &wgpu::TextureView {
         &self.scene_a.1
@@ -497,7 +626,7 @@ impl Optics {
 
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn encode(
-        &self,
+        &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         kit: &PostKit,
@@ -514,14 +643,40 @@ impl Optics {
                    c: Option<&wgpu::TextureView>,
                    p: [f32; 4],
                    target: &wgpu::TextureView| {
-            kit.run(device, encoder, pipeline, frame, PostBindings { a, b, c, depth, volume: None, params: [p, [0.0; 4]] }, target);
+            kit.run(device, encoder, pipeline, frame, PostBindings { a, b, c, depth, volume: None, params: [p, [0.0; 4]], timing: None }, target);
         };
         let velocity = &targets.velocity.1;
-        run(encoder, &self.tiles_pre, Some(&self.scene_a.1), Some(velocity), None, [0.0; 4], &self.tile_pre_map.1);
+        // Temporal antialiasing first, on the fogged HDR scene: everything
+        // after (focus, blur, bloom) sees the settled picture.
+        let resolved = match self.taa {
+            Some(taa) => {
+                let reset = taa.reset || !self.history_live;
+                let history = self.history_index;
+                self.history_index = 1 - history;
+                self.history_live = true;
+                let next = &self.history[self.history_index].1;
+                kit.run(device, encoder, &self.taa_resolve, frame, PostBindings {
+                    a: Some(&self.scene_a.1), b: Some(velocity), c: Some(&self.history[history].1), depth, volume: None,
+                    params: [[if reset { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0], [0.0; 4]], timing: Some("forge-taa"),
+                }, next);
+                next
+            }
+            None => {
+                self.history_live = false;
+                if self.keep_scene {
+                    // Reflections read last frame's picture: keep a copy
+                    // before focus and blur reuse the scene texture.
+                    self.history_index = 1 - self.history_index;
+                    encoder.copy_texture_to_texture(self.scene_a.0.as_image_copy(), self.history[self.history_index].0.as_image_copy(), self.scene_a.0.size());
+                }
+                &self.scene_a.1
+            }
+        };
+        run(encoder, &self.tiles_pre, Some(resolved), Some(velocity), None, [0.0; 4], &self.tile_pre_map.1);
         run(encoder, &self.tiles, Some(&self.tile_pre_map.1), None, None, [0.0; 4], &self.tile_map.1);
-        run(encoder, &self.dof_source, Some(&self.scene_a.1), None, None, [0.0; 4], &self.dof_source_half.1);
+        run(encoder, &self.dof_source, Some(resolved), None, None, [0.0; 4], &self.dof_source_half.1);
         run(encoder, &self.dof, Some(&self.dof_source_half.1), None, Some(&self.tile_map.1), [0.0; 4], &self.dof_half.1);
-        run(encoder, &self.dof_combine, Some(&self.scene_a.1), Some(&self.dof_half.1), Some(&self.tile_map.1), [0.0; 4], &self.scene_b.1);
+        run(encoder, &self.dof_combine, Some(resolved), Some(&self.dof_half.1), Some(&self.tile_map.1), [0.0; 4], &self.scene_b.1);
         // Motion blur only when something moved (camera or a mesh).
         let blurred = if moving {
             run(encoder, &self.motion, Some(&self.scene_b.1), Some(velocity), Some(&self.tile_map.1), [0.0; 4], &self.scene_a.1);

@@ -44,7 +44,7 @@ pub(crate) enum NativeGraphLayerKind {
     VideoSynth,
     VjCrossfade,
     VjMix,
-    /// Ghost Forge: a JSON scene description rendered by the shared HDR
+    /// Apparition (saved as `forge`): a JSON scene description rendered by the shared HDR
     /// G-buffer, fog, IBL, beams and optics (ghost_forge/layer.rs).
     Forge,
     Unsupported(String),
@@ -87,7 +87,7 @@ impl NativeGraphLayerKind {
             "videosynth" | "video-synth" => Self::VideoSynth,
             "vj-crossfade" => Self::VjCrossfade,
             "vj-mix" => Self::VjMix,
-            "forge" | "ghost-forge" => Self::Forge,
+            "forge" | "ghost-forge" | "apparition" => Self::Forge,
             other => Self::Unsupported(other.to_string()),
         }
     }
@@ -1852,6 +1852,13 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn apparition_layers_open_under_their_saved_forge_kind() {
+        for kind in ["forge", "ghost-forge", "ghost_forge", "apparition", "Apparition"] {
+            assert!(matches!(NativeGraphLayerKind::from_label(kind), NativeGraphLayerKind::Forge), "{kind}");
+        }
+    }
 
     #[test]
     fn plugin_audio_envelopes_glide_on_transients_and_settle_in_silence() {

@@ -1,0 +1,42 @@
+# Apparition
+
+Apparition is Ghost Arcade's real-time 3D engine: lit, shadowed, fogged scenes rendered by the native core and finished through a physical lens. Its systems (Molting Mill, Cathedral Loom, Obsidian Flora, Fracture Engine, Chrono Orrery, Glass & Liquid, Data Sculpture, Data Room) sit under their own **Apparition 3D** tab in the GPU shader browser and in **+ Add layer → Apparition 3D**. A Splat layer can also be rendered through Apparition (Splat panel → Apparition → Relight and shatter).
+
+## Saved names stay the same
+
+The engine was called Ghost Forge. Only the words changed; every saved project opens unchanged:
+
+| What | Saved as | Notes |
+| --- | --- | --- |
+| Engine code | `native-renderer/src/ghost_forge/` | internal module name |
+| GPU layer shader ids | `forge-mill`, `forge-loom`, `forge-bloom`, `forge-tectonic`, `forge-orrery`, `forge-matter`, `forge-sculpture`, `forge-room` | listed in `src/lib/forge/apparition.ts` |
+| Native graph kind | `forge` (also `ghost-forge`) | `apparition` is accepted too |
+| Scene key in graph params | `params.forge` | `params.apparition` is accepted too |
+| Splat layer fields | `forgeMode`, `forgeRelight`, … | shown under the Apparition group |
+
+`src/lib/forge/apparition.test.ts`, the Apparition case in `src/lib/stores/layerPersistence.test.ts` and `saved_forge_projects_and_the_apparition_key_read_the_same_scene` in `ghost_forge/layer.rs` guard this.
+
+## Frame
+
+Shadows → G-buffer (lit HDR color, normal/roughness, velocity, depth) → froxel fog → temporal antialiasing → depth of field → motion blur → bloom and streak → composite (dispersion, exposure, vignette, AgX, dither).
+
+### Temporal antialiasing
+
+Off unless a scene sets `optics.taa: true` (the kinetic systems do, except Molting Mill, whose animated glass core it dims by about a quarter). The projection is shifted by a 16-step Halton subpixel offset; the previous view-projection stays unshifted, so the velocity target already points from where a surface is sampled now to where it sat in the history. The resolve (`fs_taa` in `optics.rs`) clips the Catmull-Rom history to the 3×3 neighborhood's color box in tonemapped YCoCg, then blends 8% (still) to 22% (fast) of the new frame in linear light, so glass sparkle and highlights keep their energy. Pixels without a velocity (sky, glass) reproject by depth and camera. History restarts on a cut (`reset_history`), a step back in time or a jump of more than half a second, and when TAA is turned back on.
+
+### Screen-space reflections
+
+`optics.ssr` (0..1, or `true`/`false`; off unless a scene asks; the kinetic systems do except Molting Mill, whose chrome would mirror its glass sparkle without TAA). The engine shades forward, so the reflection is traced where the surface is lit: for glossy metal (`roughness < 0.45`, `metallic > 0.3`) and lacquer (`clearcoat > 0.1`) the mesh shader marches the reflected ray through last frame's settled picture and a 6-level min-depth Hi-Z pyramid (`ssr.rs`), reprojected with the previous camera. A hit replaces the studio environment it would have reflected, under the same split-sum Fresnel; misses, screen edges, rays toward the camera and rougher surfaces fade back to the environment. The pyramid is built after each frame from that frame's depth, and dropped on a cut or seek. A hardware ray-query path for off-screen reflections is not built yet.
+
+### Surface finishes
+
+Materials take an optional finish over the base PBR surface (`material` keys on a producer, or a scene-level `finish` that covers every metal surface without its own):
+
+| Key | Range | Effect |
+| --- | --- | --- |
+| `iridescence`, `filmThicknessNm`, `filmIor` | 0..1, 50..1200, 1..3 | thin-film interference tint on the Fresnel term (oil slick, beetle chrome) |
+| `anisotropy`, `anisotropyRotation` | -1..1, degrees | anisotropic GGX highlights along the uv tangent, and a bent reflection normal for the environment |
+| `sss`, `sssColor` | 0..1, linear RGB | wrapped diffuse plus back light attenuated by the thickness the spot's shadow map sees |
+| `microPattern`, `microScale`, `microStrength` | brushed, hammered, concrete, stone, weave, frost; cells/m; 0..1 | procedural world-space normal and roughness detail, no UVs needed |
+
+The kinetic systems expose these as **Surface → Metal finish** (Polished, Brushed metal, Turned, Hammered, Iridescent, Frosted) with **Finish amount**, next to **Temporal antialiasing** and **Screen reflections** (`src/lib/forge/apparitionLook.ts`). Polished is the surface they always had.

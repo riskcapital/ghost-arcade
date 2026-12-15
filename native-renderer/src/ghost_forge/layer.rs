@@ -27,6 +27,7 @@
 //!
 //! Every field has a default, so `{}` is a lit, hazy studio.
 
+use super::gbuffer::{Finish, MicroPattern};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -145,12 +146,38 @@ fn material(v: &Value, fallback: Material) -> Material {
         emissive: v3(m, "emissive", fallback.emissive),
         clearcoat: f(m, "clearcoat", 0.0, 1.0, fallback.clearcoat),
         fade: f(m, "fade", 0.0, 100.0, fallback.fade),
+        finish: finish(m, fallback.finish),
     }
 }
 
-const PERFORMER: Material = Material { albedo: [0.035, 0.032, 0.03], roughness: 0.7, metallic: 0.0, emissive: [0.0; 3], clearcoat: 0.0, fade: 0.0 };
+/// The finish keys of a material (or a scene's `finish`), over `fallback`.
+pub(crate) fn finish(m: &Value, fallback: Finish) -> Finish {
+    let sss_color = m.get("sssColor").map_or(fallback.sss_color, |_| v3(m, "sssColor", fallback.sss_color));
+    Finish {
+        iridescence: f(m, "iridescence", 0.0, 1.0, fallback.iridescence),
+        film_thickness_nm: f(m, "filmThicknessNm", 50.0, 1200.0, f(m, "filmThickness", 50.0, 1200.0, fallback.film_thickness_nm)),
+        film_ior: f(m, "filmIor", 1.0, 3.0, fallback.film_ior),
+        anisotropy: f(m, "anisotropy", -1.0, 1.0, fallback.anisotropy),
+        anisotropy_rotation: f(m, "anisotropyRotation", -360.0, 360.0, fallback.anisotropy_rotation.to_degrees()).to_radians(),
+        sss: f(m, "sss", 0.0, 1.0, fallback.sss),
+        sss_color,
+        micro: m.get("microPattern").and_then(Value::as_str).map_or(fallback.micro, MicroPattern::parse),
+        micro_scale: f(m, "microScale", 1.0, 400.0, fallback.micro_scale),
+        micro_strength: f(m, "microStrength", 0.0, 1.0, fallback.micro_strength),
+    }
+}
 
-const MATTE: Material = Material { albedo: [0.06, 0.058, 0.055], roughness: 0.42, metallic: 0.0, emissive: [0.0; 3], clearcoat: 0.0, fade: 0.0 };
+const PERFORMER: Material = Material { albedo: [0.035, 0.032, 0.03], roughness: 0.7, metallic: 0.0, emissive: [0.0; 3], clearcoat: 0.0, fade: 0.0, finish: Finish::NONE };
+
+const MATTE: Material = Material { albedo: [0.06, 0.058, 0.055], roughness: 0.42, metallic: 0.0, emissive: [0.0; 3], clearcoat: 0.0, fade: 0.0, finish: Finish::NONE };
+
+/// Temporal antialiasing when a scene does not say (`optics.taa`). Off, so a
+/// scene keeps the picture it was made with; the kinetic systems turn it on
+/// (0.15-0.26 ms at 1080p on an RTX 4070 Laptop GPU).
+pub(crate) const TAA_BY_DEFAULT: bool = false;
+
+/// Screen-space reflections (0..1) when a scene does not say (`optics.ssr`).
+pub(crate) const SSR_BY_DEFAULT: f32 = 0.0;
 
 impl Producer {
     fn parse(v: &Value) -> Option<Self> {
@@ -295,7 +322,7 @@ impl Producer {
                         wave: f(v, "wave", 0.0, 1.0, d.wave),
                         scroll: f(v, "scroll", -20.0, 20.0, d.scroll),
                     },
-                    body: material(v, Material { albedo: [0.02, 0.02, 0.025], roughness: 0.25, metallic: 0.6, emissive: [0.0; 3], clearcoat: 0.5, fade: 0.0 }),
+                    body: material(v, Material { albedo: [0.02, 0.02, 0.025], roughness: 0.25, metallic: 0.6, emissive: [0.0; 3], clearcoat: 0.5, fade: 0.0, finish: Finish::NONE }),
                     glow: f(v, "glow", 0.0, 400.0, 30.0),
                 }
             }
@@ -431,6 +458,9 @@ pub(crate) struct ForgeSceneDesc {
     /// Camera motion: orbit (rad/s about the target), dolly (m, toward and
     /// away from the target), dolly period (s), drift (m of slow wander).
     pub(crate) motion: [f32; 4],
+    /// The scene's metal finish (`finish`): laid over every metal surface
+    /// that has none of its own (a kinetic system's skins, wires, gears).
+    pub(crate) finish: Option<Finish>,
 }
 
 /// The camera `motion` moves it to at `time`.
@@ -468,10 +498,16 @@ fn light(v: &Value) -> SpotLight {
     }
 }
 
+/// The scene description inside a graph layer's params: `params["apparition"]`,
+/// the saved-project key `params["forge"]`, or `params` itself.
+pub(crate) fn scene_params(params: &Value) -> &Value {
+    params.get("apparition").or_else(|| params.get("forge")).unwrap_or(params)
+}
+
 impl ForgeSceneDesc {
-    /// Read `params["forge"]` (or `params` itself).
+    /// Read the scene description (see [`scene_params`]).
     pub(crate) fn from_params(params: &Value) -> Self {
-        let p = params.get("forge").unwrap_or(params);
+        let p = scene_params(params);
         let null = Value::Null;
         let cam = p.get("camera").unwrap_or(&null);
         let base = Camera::default();
@@ -520,6 +556,11 @@ impl ForgeSceneDesc {
             dither: f(o, "dither", 0.0, 1.0, d.dither),
             max_coc: f(o, "maxCoc", 0.0, 64.0, d.max_coc),
             aa: o.get("aa").and_then(Value::as_bool).unwrap_or(false),
+            taa: o.get("taa").and_then(Value::as_bool).unwrap_or(TAA_BY_DEFAULT),
+            ssr: match o.get("ssr") {
+                Some(Value::Bool(on)) => if *on { 1.0 } else { 0.0 },
+                _ => f(o, "ssr", 0.0, 1.0, SSR_BY_DEFAULT),
+            },
         };
         let a = p.get("ambient").unwrap_or(&null);
         let ambient = Ambient {
@@ -548,7 +589,8 @@ impl ForgeSceneDesc {
             [tint[0], tint[1], tint[2], f(v,"turbulence",0.0,2.0,0.67)],
             [f(v,"width",0.08,1.4,0.58),0.0,0.0,0.0],
         ];
-        Self { camera, lights, fog, smoke, optics, ambient, producers, environment, motion }
+        let finish = p.get("finish").filter(|v| v.is_object()).map(|v| finish(v, Finish::NONE)).filter(|f| !f.is_none());
+        Self { camera, lights, fog, smoke, optics, ambient, producers, environment, motion, finish }
     }
 
     /// Producers named in the description that draw nothing yet.
@@ -602,8 +644,8 @@ fn default_stage() -> Vec<Producer> {
         casts_shadow: true,
     };
     let wall = Material { albedo: [0.05, 0.05, 0.052], roughness: 0.9, ..MATTE };
-    let lacquer = Material { albedo: [0.012, 0.012, 0.014], roughness: 0.35, metallic: 0.0, emissive: [0.0; 3], clearcoat: 1.0, fade: 0.0 };
-    let gold = Material { albedo: [1.0, 0.68, 0.26], roughness: 0.2, metallic: 1.0, emissive: [0.0; 3], clearcoat: 0.0, fade: 0.0 };
+    let lacquer = Material { albedo: [0.012, 0.012, 0.014], roughness: 0.35, metallic: 0.0, emissive: [0.0; 3], clearcoat: 1.0, fade: 0.0, finish: Finish::NONE };
+    let gold = Material { albedo: [1.0, 0.68, 0.26], roughness: 0.2, metallic: 1.0, emissive: [0.0; 3], clearcoat: 0.0, fade: 0.0, finish: Finish::NONE };
     vec![
         prim(Shape::Plane, [0.0, 0.0, 0.0], [40.0, 1.0, 40.0], MATTE, 0.0),
         prim(Shape::Cube, [0.0, 6.0, -7.0], [40.0, 12.0, 0.2], wall, 0.0),
@@ -1057,7 +1099,7 @@ impl ForgeLayer {
             meshes.push(MeshDraw {
                 mesh: &mill.grid.mesh, model: super::camera::IDENTITY, prev_model: super::camera::IDENTITY,
                 material: Material { albedo: [0.64, 0.68, 0.73], roughness: 0.085, metallic: 1.0,
-                    emissive: [settings.current * 3.2; 3], clearcoat: 0.3, fade: 0.0 },
+                    emissive: [settings.current * 3.2; 3], clearcoat: 0.3, fade: 0.0, finish: Finish::NONE },
                 casts_shadow: true, look: None, texture: None,
             });
         } else {
@@ -1156,7 +1198,7 @@ impl ForgeLayer {
                 mesh: &room.caps,
                 model: id,
                 prev_model: id,
-                material: Material { albedo: [0.0; 3], roughness: 0.4, metallic: 0.0, emissive: [glow; 3], clearcoat: 0.0, fade: 0.0 },
+                material: Material { albedo: [0.0; 3], roughness: 0.4, metallic: 0.0, emissive: [glow; 3], clearcoat: 0.0, fade: 0.0, finish: Finish::NONE },
                 casts_shadow: false,
                 look: None,
                 texture: None,
@@ -1206,6 +1248,11 @@ impl ForgeLayer {
             splats.push(SplatDraw { cloud, model, prev_model, look: *look, kick: state.kick, brush: state.brush, time, dt });
             state.model = model;
             state.time = time;
+        }
+        if let Some(scene_finish) = desc.finish {
+            for draw in meshes.iter_mut().filter(|d| d.material.metallic >= 0.5 && d.material.finish.is_none()) {
+                draw.material.finish = scene_finish;
+            }
         }
         let camera = moving_camera(desc.camera, desc.motion, time);
         let prev_camera = self.prev.as_ref().map_or(camera, |(camera, _)| *camera);
@@ -1413,7 +1460,7 @@ impl crate::App {
         .and_then(|id| self.source_frame_slots.get(&format!("{id}:model3d-texture")).copied())
         .map(|slot| renderer.slots.slot(slot).view("Forge Model Texture", 0, 1));
         // A logo pour: the flat layer's current frame (`logoSource`).
-        let logo_params = graph_layer.params.get("forge").unwrap_or(&graph_layer.params);
+        let logo_params = scene_params(&graph_layer.params);
         layer.logo_frame = logo_params.get("logoSource").and_then(serde_json::Value::as_str)
             .and_then(|id| id.strip_prefix("layer-frame:"))
             .and_then(|id| self.scene_layers.get(id))
@@ -1421,7 +1468,7 @@ impl crate::App {
             .map(|(slot, rect)| (slot.view("Forge Logo Layer", 0, 1), (slot.width, slot.height), rect));
         // Glass over the layer below: that layer's current frame, named
         // `layer-frame:<id>` in the description (or as the graph's input).
-        let params = graph_layer.params.get("forge").unwrap_or(&graph_layer.params);
+        let params = scene_params(&graph_layer.params);
         let backdrop_id = params.get("backdropSource").and_then(serde_json::Value::as_str).unwrap_or(&graph_layer.input_source_id);
         let below = backdrop_id.strip_prefix("layer-frame:").and_then(|id| self.scene_layers.get(id))
             .and_then(|scene| scene.frame_slot.map(|slot| (renderer.slots.slot(slot), scene.source_rect)))
@@ -1478,6 +1525,55 @@ impl crate::App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scene_keeps_todays_picture_until_it_asks_for_the_upgrades() {
+        let plain = ForgeSceneDesc::from_params(&serde_json::json!({ "forge": {} }));
+        assert!(!plain.optics.taa);
+        assert_eq!(plain.optics.ssr, 0.0);
+        assert!(plain.finish.is_none());
+        let asked = ForgeSceneDesc::from_params(&serde_json::json!({ "forge": {
+            "optics": { "taa": true, "ssr": true },
+            "finish": { "anisotropy": 0.6, "anisotropyRotation": 90, "microPattern": "Hammered", "microStrength": 7 },
+            "producers": [{ "kind": "primitive", "shape": "sphere", "material": { "iridescence": 0.5, "filmThicknessNm": 9000, "sss": 0.3, "sssColor": [1.0, 0.5, 0.2] } }],
+        }}));
+        assert!(asked.optics.taa);
+        assert_eq!(asked.optics.ssr, 1.0);
+        let f = asked.finish.expect("scene finish");
+        assert_eq!(f.anisotropy, 0.6);
+        assert!((f.anisotropy_rotation - std::f32::consts::FRAC_PI_2).abs() < 1e-5);
+        assert_eq!(f.micro, MicroPattern::Hammered);
+        assert_eq!(f.micro_strength, 1.0, "clamped");
+        let Some(Producer::Primitive { material, .. }) = asked.producers.first() else { panic!("primitive") };
+        assert_eq!(material.finish.iridescence, 0.5);
+        assert_eq!(material.finish.film_thickness_nm, 1200.0, "clamped");
+        assert_eq!(material.finish.sss_color, [1.0, 0.5, 0.2]);
+        // A finish of all zeros is no finish.
+        let none = ForgeSceneDesc::from_params(&serde_json::json!({ "forge": { "finish": { "anisotropy": 0 } } }));
+        assert!(none.finish.is_none());
+    }
+
+    #[test]
+    fn saved_forge_projects_and_the_apparition_key_read_the_same_scene() {
+        // Saved projects nest the scene under `params.forge`; `apparition`
+        // is an alias (the graph kind's aliases: graph_layers.rs tests).
+        let scene = serde_json::json!({
+            "camera": { "position": [1.0, 2.0, 6.0], "focalLength": 31.0 },
+            "fog": { "density": 0.031 },
+            "optics": { "exposure": 1.3 },
+        });
+        let legacy = ForgeSceneDesc::from_params(&serde_json::json!({ "forge": scene.clone() }));
+        let renamed = ForgeSceneDesc::from_params(&serde_json::json!({ "apparition": scene.clone() }));
+        let bare = ForgeSceneDesc::from_params(&scene);
+        for desc in [&renamed, &bare] {
+            assert_eq!(desc.camera.position, legacy.camera.position);
+            assert_eq!(desc.camera.focal_length_mm, legacy.camera.focal_length_mm);
+            assert_eq!(desc.fog.density, legacy.fog.density);
+            assert_eq!(desc.optics.exposure, legacy.optics.exposure);
+        }
+        assert_eq!(legacy.camera.position, [1.0, 2.0, 6.0]);
+        assert_eq!(legacy.camera.focal_length_mm, 31.0);
+    }
 
     #[test]
     fn a_driven_impulse_kicks_once_per_rise_however_slow() {

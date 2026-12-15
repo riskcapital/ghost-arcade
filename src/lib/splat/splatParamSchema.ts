@@ -153,7 +153,7 @@ export const SPLAT_AUTOMATABLE_PARAMS: readonly SplatParamDescriptor[] = [
   p('friction', 'Physics Friction', 'Physics', 0, 1, 0.01),
   p('bounciness', 'Physics Bounce', 'Physics', 0, 1, 0.01),
 
-  // Ghost Forge mode (splatForge.ts): relight + beat shatter.
+  // Apparition mode (splatForge.ts): relight + beat shatter.
   ...SPLAT_FORGE_PARAMS,
 ] as const;
 
