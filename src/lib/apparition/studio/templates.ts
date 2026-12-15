@@ -121,4 +121,13 @@ export const GRAPH_TEMPLATES: GraphTemplate[] = [
       ['steel', 'out.materialA'], ['orbs', 'out.meshB'], ['chrome', 'out.materialB'], ['key', 'out.lights'], ['cam', 'out.camera'], ['haze', 'out.smoke'],
     ], 'Cables slung across the stage, ringing in harmonics with the music.'),
   },
+  {
+    id: 'tide', label: 'Porcelain Tide', description: 'Warm light travels up a stack of fluted porcelain rims.',
+    make: () => buildGraph('porcelain-tide','Porcelain Tide',[
+      ['vessel','tide',{detail:'144'}],['glaze','pbrMetal',{albedo:[237,226,205],metallic:0,roughness:0.31,clearcoat:0.52,glow:1.2}],
+      ['flare','expose',{name:'Opening',group:'Form',min:0,max:0.45,default:0.17}],
+      ['key','spotlight',{intensity:570}],['rim','rimLight',{intensity:660}],
+      ['air','fluidSmoke',{density:0.13,swirl:0.43}],['cam','camera'],['out','output'],
+    ],[['flare','vessel.flare'],['vessel','out.meshA'],['glaze','out.materialA'],['key','out.lights'],['rim','out.lights'],['air','out.fluid'],['cam','out.camera']]),
+  },
 ];

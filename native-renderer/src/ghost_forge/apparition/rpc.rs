@@ -114,6 +114,9 @@ pub(crate) fn judge(reports: &[MeshReport]) -> Vec<Diagnostic> {
 
 impl crate::App {
     pub(crate) fn apparition_validate(&mut self, params: &Value) -> Value {
+        if let Some(p) = params.get("studioPreview") {
+            return self.renderer.as_ref().map_or(Value::Null, |r| super::preview::poll(&r.device, &r.queue, p));
+        }
         let spec = Spec::parse(params);
         if spec.meshes.is_empty() {
             return json!({ "ok": false, "diagnostics": [manifest_error("declares no mesh")] });

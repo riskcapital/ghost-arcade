@@ -816,7 +816,7 @@ pub(crate) struct ForgeLayer {
     tectonic: Option<super::tectonic::Engine>,
     loom: Option<super::loom::Loom>,
     mill: Option<super::mill::Mill>,
-    apparition: Option<super::apparition::Runtime>,
+    apparition: Vec<super::apparition::Runtime>,
     blocks: Option<super::blocks::Engine>,
     /// Map Blocks' room: a layer's frame (every mip level) and source rect.
     pub(crate) reveal: Option<(wgpu::TextureView, [f32; 4])>,
@@ -899,7 +899,7 @@ impl ForgeLayer {
             tectonic: None,
             loom: None,
             mill: None,
-            apparition: None,
+            apparition: Vec::new(),
             blocks: None,
             reveal: None,
             gobo_frames: Vec::new(),
@@ -1234,19 +1234,20 @@ impl ForgeLayer {
         } else {
             self.mill = None;
         }
-        if let Some(spec) = desc.producers.iter().find_map(|p| if let Producer::Apparition(s) = p { Some(s) } else { None }) {
+        let specs: Vec<_> = desc.producers.iter().filter_map(|p| match p {
+            Producer::Apparition(s) => Some(s), _ => None,
+        }).take(4).collect();
+        self.apparition.resize_with(specs.len(), Default::default);
+        for (index, (runtime, spec)) in self.apparition.iter_mut().zip(specs).enumerate() {
             let core = self.matter.as_ref().map_or([0.; 4], |m| m.mill_field);
-            let runtime = self.apparition.get_or_insert_with(Default::default);
             runtime.update(device, queue, encoder, spec, time, core);
             if let Some(err) = runtime.error.take() {
                 self.splat_error = Some(err);
             }
+            let model = desc.places.instance("apparition", index);
             for (mesh, material, casts_shadow) in runtime.draws() {
-                let id = desc.places.matrix("apparition", &super::camera::IDENTITY);
-                meshes.push(MeshDraw { mesh, model: id, prev_model: id, material, casts_shadow, look: None, texture: None });
+                meshes.push(MeshDraw { mesh, model, prev_model: model, material, casts_shadow, look: None, texture: None });
             }
-        } else {
-            self.apparition = None;
         }
         let mut lights = desc.lights.clone();
         if let Some(p) = desc.producers.iter().find_map(|p| if let Producer::Orrery(p) = p { Some(p) } else { None }) {

@@ -100,6 +100,26 @@ const stripShape = (c: EmitContext): MeshShape => ({ kind: 'strip', maxStrips: N
 // ── Forms & Emitters ───────────────────────────────────────────────────
 const forms: NodeDef[] = [
   {
+    type: 'tide', label: 'Porcelain Courses', family: 'form',
+    description: 'Nested elliptical rims flare in a traveling pressure wave, with a delayed ripple at the lip.',
+    inputs: [], outputs: [{ key: 'out', label: 'Shells', type: 'strands' }],
+    params: [int('count','Courses',8,90,36),num('flare','Opening',0,0.45,0.17),num('pace','Travel',0,3,0.72),
+      num('edge','Rim width',0.005,0.055,0.022,0.001),num('lobes','Folds',1,9,3,1),DETAIL,LANES],
+    shape: stripShape,
+    strand: (c) => `let h = f32(strip) / max(1.0, f32(u.stripCount) - 1.0);
+    let a = TAU * t;
+    let phase0 = u.phase * ${c.n('pace')} - h * 4.8;
+    let fold0 = a * round(${c.n('lobes')}) + h * 3.4;
+    let pulse0 = pow(0.5 + 0.5 * cos(phase0 + 0.34 * sin(fold0)), 6.0);
+    let ring0 = 0.34 + 0.21 * sin(PI * h) + 0.04 * cos(fold0)
+        + ${c.n('flare')} * pulse0 + 0.012 * sin(phase0 * 4.0 + fold0);
+    s.dir = vec3f(cos(a),0.0,sin(a));
+    s.root = vec3f(0.0,0.17 + 1.48 * h,0.0);
+    s.p = s.root + vec3f(ring0 * cos(a),0.035 * sin(fold0) + pulse0 * 0.07,0.76 * ring0 * sin(a));
+    s.radius = ${c.n('edge')} * (0.91 + 0.09 * cos(fold0));
+    s.glow = vec3f(0.34,0.095,0.019) * pulse0 * pulse0;`,
+  },
+  {
     type: 'ribbonArray', label: 'Ribbon / Cable Array', family: 'form',
     description: 'Strands that rise from a ring, line, grid, sphere or spiral: cables, foils, wires.',
     inputs: [], outputs: [{ key: 'out', label: 'Strands', type: 'strands' }],
@@ -408,10 +428,16 @@ const looks: NodeDef[] = [
     light: (c) => ({ position: [1.8, 2.6, -2.3], color: (c.v('color') as number[]).map((x) => Math.pow(x / 255, 2.2)) as [number, number, number], intensity: c.m('intensity'), angle: 0.47 }),
   },
   {
-    type: 'smoke', label: 'Volumetric Smoke', family: 'look',
+    type: 'smoke', label: 'Haze', family: 'look',
     description: 'Haze in the air that catches the light beams.',
     inputs: [], outputs: [{ key: 'out', label: 'Smoke', type: 'smoke' }], params: [num('haze', 'Haze', 0, 0.15, 0.012, 0.001)],
     smoke: (c) => Number(c.v('haze')),
+  },
+  {
+    type: 'fluidSmoke', label: 'Volumetric Smoke', family: 'look',
+    description: 'Simulated smoke driven by lift and swirl. Connect to Fluid on Output.',
+    inputs: [], outputs: [{ key: 'out', label: 'Fluid', type: 'fluid' }],
+    params: [num('density','Density',0,3,0.75),num('lift','Lift',-1.5,1.5,0.48),num('swirl','Swirl',-3,3,1.15)],
   },
   {
     type: 'camera', label: 'Cinema Camera Rig', family: 'look',
@@ -522,7 +548,7 @@ const output: NodeDef = {
     { key: 'meshA', label: 'Mesh 1', type: 'geo' }, { key: 'materialA', label: 'Material 1', type: 'material' },
     { key: 'meshB', label: 'Mesh 2', type: 'geo' }, { key: 'materialB', label: 'Material 2', type: 'material' },
     { key: 'glass', label: 'Glass', type: 'glass' }, { key: 'lights', label: 'Lights', type: 'light', multi: true },
-    { key: 'camera', label: 'Camera', type: 'camera' }, { key: 'smoke', label: 'Smoke', type: 'smoke' },
+    { key: 'camera', label: 'Camera', type: 'camera' }, { key: 'smoke', label: 'Haze', type: 'smoke' }, { key:'fluid',label:'Fluid',type:'fluid' },
   ],
   outputs: [], params: [],
 };

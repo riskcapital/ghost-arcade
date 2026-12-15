@@ -15,6 +15,7 @@
 //! the stage or reaches the GPU.
 
 pub(crate) mod rpc;
+mod preview;
 pub(crate) mod validate;
 #[cfg(test)]
 mod tests;
