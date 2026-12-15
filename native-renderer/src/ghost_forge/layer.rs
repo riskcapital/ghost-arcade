@@ -86,6 +86,7 @@ pub(crate) enum Producer {
     Particles { count: u32, center: Vec3, extent: Vec3, size: f32, color: Vec3, flow: f32, conduct: Conduct },
     /// Glass and liquid (`matter_layer.rs`); one per layer.
     Matter(MatterDesc),
+    Orrery(super::orrery::Settings),
     Flora(super::flora::Settings),
     Tectonic(super::tectonic::Settings),
     Loom(super::loom::Settings),
@@ -191,6 +192,17 @@ impl Producer {
                 conduct: Conduct::parse(v),
             },
             "matter" => Producer::Matter(MatterDesc::parse(v)),
+            "orrery" => Producer::Orrery(super::orrery::Settings {
+                body:v3(v,"body",[0.88,0.76,0.58]), accent:v3(v,"accent",[0.1,0.29,0.27]),
+                metal:f(v,"metal",0.,1.,0.03), rough:f(v,"rough",0.04,0.96,0.39),
+                glaze:f(v,"glaze",0.,1.,0.52), roundness:f(v,"roundness",0.,1.,0.82),
+                rings:f(v,"rings",3.,12.,7.).round() as u32, width:f(v,"width",0.3,1.55,1.12),
+                teeth:f(v,"teeth",0.,1.,0.08), marks:f(v,"marks",0.,1.,0.32),
+                flow:f(v,"flow",0.,1.,0.13), tilt:f(v,"tilt",0.,1.4,0.82),
+                speed:f(v,"speed",0.,3.,0.72), drive:f(v,"drive",0.,2.,0.).round() as u32,
+                audio:f(v,"audio",0.,4.,1.4), memory:f(v,"memory",0.,1.,0.38),
+                glow:f(v,"glow",0.,5.,0.35), conduct:Conduct::parse(v), bands:[0.;2],
+            }),
             "flora" => Producer::Flora(super::flora::Settings {
                 petals:f(v,"petals",5.,55.,29.).round() as u32,
                 pollen:f(v,"pollen",0.,96.,64.).round() as u32,
@@ -658,6 +670,7 @@ pub(crate) struct ForgeLayer {
     sculpture_live: Vec<bool>,
     sculpture_raw: [f32; 8],
     room: Option<super::data_room::DataRoom>,
+    orrery: Option<super::orrery::Orrery>,
     flora: Option<super::flora::Flower>,
     tectonic: Option<super::tectonic::Engine>,
     loom: Option<super::loom::Loom>,
@@ -726,6 +739,7 @@ impl ForgeLayer {
             sculpture_live: Vec::new(),
             sculpture_raw: [0.0; 8],
             room: None,
+            orrery: None,
             flora: None,
             tectonic: None,
             loom: None,
@@ -1038,6 +1052,27 @@ impl ForgeLayer {
             self.mill = None;
         }
         let mut lights = desc.lights.clone();
+        if let Some(p) = desc.producers.iter().find_map(|p| if let Producer::Orrery(p) = p { Some(p) } else { None }) {
+            let rig = self.orrery.get_or_insert_with(|| super::orrery::Orrery::new(device));
+            let lamp = rig.update(queue,encoder,p,time);
+            let mut scale_light = [0.;3];
+            let mut bulb = [0.;3];
+            if let Some(spot) = lights.first_mut() {
+                spot.position = lamp;
+                scale_light = spot.color.map(|c| c*p.glow);
+                bulb = spot.color.map(|c| c*spot.intensity*0.95);
+            }
+            let finish = |albedo| Material {albedo,metallic:p.metal,roughness:p.rough,clearcoat:p.glaze,emissive:scale_light,..MATTE};
+            let id = super::camera::IDENTITY;
+            let beacon = mul(&translation(lamp), &scale([0.047;3]));
+            for (mesh,model,material,casts_shadow) in [
+                (&rig.body.mesh,id,finish(p.body),true),
+                (&rig.detail.mesh,id,finish(p.accent),true),
+                (&self.ball,beacon,Material {emissive:bulb,..MATTE},false),
+            ] {
+                meshes.push(MeshDraw {mesh,model,prev_model:model,material,casts_shadow,look:None,texture:None});
+            }
+        } else { self.orrery=None; }
         if let Some(p) = desc.producers.iter().find_map(|p| if let Producer::Flora(p) = p { Some(p) } else { None }) {
             let flower = self.flora.get_or_insert_with(|| super::flora::Flower::new(device));
             let energy = flower.update(queue,encoder,p,time);
@@ -1298,6 +1333,9 @@ impl crate::App {
         let format = target.texture.format();
         let mut desc = ForgeSceneDesc::from_params(&graph_layer.params);
         for producer in &mut desc.producers {
+            if let Producer::Orrery(p) = producer {
+                p.bands = [self.audio0[1], self.audio2[1].max(self.audio0[3])];
+            }
             if let Producer::Flora(p) = producer {
                 p.bands = [self.audio0[1], self.audio2[1].max(self.audio0[3])];
             }

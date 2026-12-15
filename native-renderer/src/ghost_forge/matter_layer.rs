@@ -139,6 +139,7 @@ pub(crate) struct GlassShape {
     pub(crate) over_space: bool,
     pub(crate) over_black: bool,
     mill: [f32; 3],
+    crown: f32,
     flora: bool,
     tectonic: bool,
     core_form: u8,
@@ -151,7 +152,7 @@ pub(crate) struct GlassShape {
 
 impl Default for GlassShape {
     fn default() -> Self {
-        Self { size: 1.0, deform: 0.0, detail: None, drift: 1.0, goo: 1.0, twist: 1.0, offset: [0.0; 2], frost: None, tint: None, over_layer: false, over_space: false, over_black: false, mill: [0.; 3], mill_grid: 144, flora: false, tectonic: false, core_form: 0, core_size: 1., wrapped: false, loom: false, loom_form: 0 }
+        Self { size: 1.0, deform: 0.0, detail: None, drift: 1.0, goo: 1.0, twist: 1.0, offset: [0.0; 2], frost: None, tint: None, over_layer: false, over_space: false, over_black: false, mill: [0.; 3], mill_grid: 144, crown: 0., flora: false, tectonic: false, core_form: 0, core_size: 1., wrapped: false, loom: false, loom_form: 0 }
     }
 }
 
@@ -186,6 +187,7 @@ impl GlassShape {
             },
             core_size: num(v,"coreSize",0.45,1.15,1.),
             wrapped: v.get("wrapped").and_then(Value::as_bool).unwrap_or(false),
+            crown: num(v,"crownRadius",0.,0.59,0.),
             flora: v.get("floraHeart").and_then(Value::as_bool).unwrap_or(false),
             tectonic: v.get("tectonicCore").and_then(Value::as_bool).unwrap_or(false),
             loom_form: match v.get("loomForm").and_then(Value::as_str) {
@@ -1066,7 +1068,21 @@ impl MatterLayer {
         }
         self.mill_field = [0.; 4];
         let [mode, rotation, evolution] = desc.glass.mill;
-        let dims = if desc.glass.flora && desc.preset == MatterPreset::GyroidGlass {
+        let dims = if desc.glass.crown > 0. && desc.preset == MatterPreset::GyroidGlass {
+            // Two spherical caps intersect on the equator of the optical crown.
+            let r = desc.glass.crown.max(0.22);
+            let span = 1.08*r;
+            let cap = Shape::Sphere {radius:r*1.25};
+            sdf.min = [-span,0.94-span,-0.6*span];
+            sdf.max = [span,0.94+span,0.6*span];
+            sdf.sculpt = Sculpt::default();
+            sdf.forms = vec![
+                Form::new(cap,[0.,0.94,-0.75*r]),
+                Form::new(cap,[0.,0.94,0.75*r]).blend(Blend::Intersect,0.012),
+            ];
+            sdf.look.absorption=[0.28,0.16,0.1];
+            [120,120,72]
+        } else if desc.glass.flora && desc.preset == MatterPreset::GyroidGlass {
             sdf.min = [-0.34,0.60,-0.34];
             sdf.max = [0.34,1.28,0.34];
             sdf.sculpt = Sculpt::default();
@@ -1132,7 +1148,7 @@ impl MatterLayer {
             [desc.glass.mill_grid; 3]
         } else { dims };
         // Glass ripples while a kick plays out.
-        if self.kick > 0.01 && sdf.look.glass && !desc.glass.flora && !desc.glass.tectonic {
+        if self.kick > 0.01 && sdf.look.glass && desc.glass.crown == 0. && !desc.glass.flora && !desc.glass.tectonic {
             sdf.sculpt.curl += 0.05 * desc.glass.size * self.kick / KICK_PHASE;
         }
         if !sdf.moves() {

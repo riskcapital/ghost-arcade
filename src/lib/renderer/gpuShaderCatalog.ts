@@ -1,3 +1,4 @@
+import { orreryDef } from '$lib/forge/chronoOrrery';
 import { floraDef } from '$lib/forge/obsidianFlora';
 import { tectonicDef } from '$lib/forge/fractureEngine';
 import { loomDef } from '$lib/forge/cathedralLoom';
@@ -851,6 +852,7 @@ export const GPU_SHADER_CATALOG: GpuShaderDef[] = [
   INK_CLOUD_DEF,
   SMOKE_3D_DEF,
   DEPTH_FX_DEF,
+  orreryDef,
   floraDef,
   tectonicDef,
   loomDef,
@@ -865,6 +867,7 @@ export const NATIVE_READY_GPU_SHADER_IDS = new Set<string>([
   'planet',
   'depth-fx',
   'forge-matter',
+  'forge-orrery',
   'forge-bloom',
   'forge-tectonic',
   'forge-loom',

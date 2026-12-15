@@ -33,6 +33,7 @@ pub(crate) mod swarm;
 pub(crate) mod data_sculpture;
 pub(crate) mod data_room;
 mod kinetic;
+mod orrery;
 mod flora;
 mod tectonic;
 mod loom;
