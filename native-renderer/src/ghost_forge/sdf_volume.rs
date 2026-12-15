@@ -37,6 +37,7 @@ pub(crate) enum Shape {
     /// A sphere with a noise-displaced skin.
     Blob { radius: f32, bumps: f32, frequency: f32 },
     /// A rounded box twisted about its y axis (`twist` radians per metre).
+    FlutedColumn { radius: f32, height: f32 },
     TwistBox { half: Vec3, round: f32, twist: f32 },
 }
 
@@ -241,6 +242,7 @@ impl GpuForm {
             Shape::Torus { major, minor } => (2, [major, minor, 0.0, 0.0]),
             Shape::Capsule { half_axis, radius } => (3, [half_axis[0], half_axis[1], half_axis[2], radius]),
             Shape::Blob { radius, bumps, frequency } => (4, [radius, bumps, frequency, 0.0]),
+            Shape::FlutedColumn { radius, height } => (6, [radius, height, 0., 0.]),
             Shape::TwistBox { half, round, .. } => (5, [half[0], half[1], half[2], round]),
         };
         let twist = if let Shape::TwistBox { twist, .. } = form.shape { twist } else { 0.0 };
@@ -479,6 +481,12 @@ fn form_distance(f: Form, p: vec3f, time: f32) -> f32 {
         case 4u: {
             let n = noised(q * a.z + vec3f(0.0, time * 0.25, 0.0)).x;
             return (length(q) - a.x - a.y * n) * 0.7;
+        }
+        case 6u: {
+            let r=length(q.xz);
+            let flute=cos(12.0*atan2(q.z,q.x+0.000001));
+            let d=vec2f(r-a.x+0.016*flute,abs(q.y)-a.y)+0.024;
+            return (length(max(d,vec2f(0)))+min(max(d.x,d.y),0.0)-0.024)*0.76;
         }
         default: {
             let tw = bitcast<f32>(f.kind.z) * q.y;
@@ -1992,10 +2000,9 @@ impl SdfVolume {
             liquid: [if self.liquid { 1.0 } else { 0.0 }, self.hollow, self.caustics, self.caustic_time % 600.0],
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
-        let mut kept = desc.clone();
-        kept.min = min;
-        kept.max = max;
-        self.desc = Some(kept);
+        // Keep the request as the cache key. The isotropic GPU box can expand
+        // a shorter axis and round its endpoints even for a stationary field.
+        self.desc = Some(desc.clone());
     }
 
     pub(crate) fn uniforms_buffer(&self) -> &wgpu::Buffer {
@@ -2233,6 +2240,11 @@ mod tests {
             time: 0.0,
             depth: None,
         };
+        let mut narrow = desc.clone();
+        narrow.min[2] = -0.4;
+        narrow.max[2] = 0.4;
+        volume.update(&gpu.queue, &narrow);
+        assert_eq!(volume.desc(), Some(&narrow));
         volume.update(&gpu.queue, &desc);
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         volume.encode_build(&mut encoder);

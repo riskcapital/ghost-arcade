@@ -33,6 +33,7 @@ pub(crate) mod swarm;
 pub(crate) mod data_sculpture;
 pub(crate) mod data_room;
 mod kinetic;
+mod loom;
 mod mill;
 pub(crate) mod supersample;
 pub(crate) mod radiance_cascades;

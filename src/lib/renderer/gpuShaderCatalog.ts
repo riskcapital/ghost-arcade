@@ -1,3 +1,4 @@
+import { loomDef } from '$lib/forge/cathedralLoom';
 import { millDef } from '$lib/forge/moltingMill';
 /**
  * gpuShaderCatalog — registry of WebGPU shaders available inside
@@ -848,6 +849,7 @@ export const GPU_SHADER_CATALOG: GpuShaderDef[] = [
   INK_CLOUD_DEF,
   SMOKE_3D_DEF,
   DEPTH_FX_DEF,
+  loomDef,
   millDef,
   FORGE_MATTER_DEF,
   FORGE_SCULPTURE_DEF,
@@ -859,6 +861,7 @@ export const NATIVE_READY_GPU_SHADER_IDS = new Set<string>([
   'planet',
   'depth-fx',
   'forge-matter',
+  'forge-loom',
   'forge-mill',
   'forge-sculpture',
   'forge-room',

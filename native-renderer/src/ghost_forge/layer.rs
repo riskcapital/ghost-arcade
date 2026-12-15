@@ -86,6 +86,7 @@ pub(crate) enum Producer {
     Particles { count: u32, center: Vec3, extent: Vec3, size: f32, color: Vec3, flow: f32, conduct: Conduct },
     /// Glass and liquid (`matter_layer.rs`); one per layer.
     Matter(MatterDesc),
+    Loom(super::loom::Settings),
     Mill(super::mill::Settings),
     /// A Gaussian splat cloud. `impulse` (0..1) is the beat: each rise
     /// shatters the cloud from `origin` (cloud units) and it springs back
@@ -188,6 +189,14 @@ impl Producer {
                 conduct: Conduct::parse(v),
             },
             "matter" => Producer::Matter(MatterDesc::parse(v)),
+            "loom" => Producer::Loom(super::loom::Settings {
+                speed: f(v,"speed",0.,3.,0.9), tension: f(v,"tension",0.,1.,0.2),
+                memory: f(v,"memory",0.,1.,0.45), audio: f(v,"audio",0.,4.,1.5),
+                amplitude: f(v,"amplitude",0.,2.,1.), mode: f(v,"mode",1.,7.,3.),
+                gauge: f(v,"gauge",0.3,4.,1.), swing: f(v,"swing",0.,1.35,0.78),
+                strum: f(v,"strum",-1.,1.,-1.), glow: f(v,"glow",0.,8.,2.),
+                color: v3(v,"color",[1.,0.5,0.1]), conduct: Conduct::parse(v), bands:[0.;2],
+            }),
             "mill" => Producer::Mill(super::mill::Settings {
                 speed: f(v, "speed", 0., 2., 0.72),
                 pressure: f(v, "pressure", 0., 1., 0.43),
@@ -618,6 +627,7 @@ pub(crate) struct ForgeLayer {
     sculpture_live: Vec<bool>,
     sculpture_raw: [f32; 8],
     room: Option<super::data_room::DataRoom>,
+    loom: Option<super::loom::Loom>,
     mill: Option<super::mill::Mill>,
     /// Draws at 2x and averages down (scenes with hard edges: data rooms).
     supersample: Option<super::supersample::Supersample>,
@@ -683,6 +693,7 @@ impl ForgeLayer {
             sculpture_live: Vec::new(),
             sculpture_raw: [0.0; 8],
             room: None,
+            loom: None,
             mill: None,
             supersample: None,
             matter: None,
@@ -991,6 +1002,21 @@ impl ForgeLayer {
         } else {
             self.mill = None;
         }
+        let mut lights = desc.lights.clone();
+        if let Some(p) = desc.producers.iter().find_map(|p| if let Producer::Loom(p) = p { Some(p) } else { None }) {
+            let loom = self.loom.get_or_insert_with(|| super::loom::Loom::new(device));
+            let lamp = loom.update(queue, encoder, p, time);
+            if let Some(spot) = lights.first_mut() { spot.position = lamp; }
+            let id = super::camera::IDENTITY;
+            let bulb = mul(&translation(lamp), &scale([0.078; 3]));
+            for (mesh,model,material,casts_shadow) in [
+                (&loom.strings.mesh,id, Material { albedo:[0.74,0.81,0.9], metallic:1., roughness:0.1, clearcoat:0.35, emissive:[p.glow;3], ..MATTE },true),
+                (&loom.brass.mesh,id, Material { albedo:[0.94,0.52,0.18], metallic:1., roughness:0.19, clearcoat:0.17, ..MATTE },true),
+                (&self.ball,bulb, Material { emissive:p.color.map(|c| c * lights.first().map_or(0.,|l|l.intensity)*0.18), ..MATTE },false),
+            ] {
+                meshes.push(MeshDraw {mesh,model,prev_model:model,material,casts_shadow,look:None,texture:None});
+            }
+        } else { self.loom = None; }
         // The data room's bars: dark bodies, glowing caps.
         if let (Some(room), Some((body, glow))) = (
             self.room.as_ref(),
@@ -1058,7 +1084,7 @@ impl ForgeLayer {
         let scene = ForgeScene {
             camera,
             prev_camera,
-            lights: desc.lights.clone(),
+            lights,
             fog: desc.fog,
             optics: desc.optics,
             ambient: desc.ambient,
@@ -1073,7 +1099,7 @@ impl ForgeLayer {
             match self.matter.as_mut() {
                 Some(matter) => {
                     let aspect = self.forge.display_aspect.unwrap_or(self.width as f32 / self.height.max(1) as f32);
-                    matter.encode_surfaces(device, queue, encoder, &self.forge, &prepared, &desc.lights, &camera, self.height, aspect)
+                    matter.encode_surfaces(device, queue, encoder, &self.forge, &prepared, &scene.lights, &camera, self.height, aspect)
                 }
                 None => self.forge.encode_surfaces(encoder, &prepared),
             }
@@ -1189,7 +1215,12 @@ impl crate::App {
         let (width, height) = renderer.generated_frame_size();
         let target = renderer.slots.ensure_generated(slot, width, height);
         let format = target.texture.format();
-        let desc = ForgeSceneDesc::from_params(&graph_layer.params);
+        let mut desc = ForgeSceneDesc::from_params(&graph_layer.params);
+        for producer in &mut desc.producers {
+            if let Producer::Loom(loom) = producer {
+                loom.bands = [self.audio0[1], self.audio2[1].max(self.audio0[3])];
+            }
+        }
         // Data rooms are hard-edged boxes: draw them at 2x and average down,
         // when the doubled size fits the GPU.
         use super::supersample::Supersample;
