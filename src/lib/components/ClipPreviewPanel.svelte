@@ -19,6 +19,7 @@
   import { vjClipLauncher, type VJClip, type VJDeck } from '../stores/vjClipLauncher';
   import { LivePreview } from '../isf/livePreview';
   import { parseISF, type ISFInput } from '../isf/parser';
+  import { clipIsPlaying, grabPlayingClip, pickImageThumbnail, setClipThumbnail, thumbnailFrom } from '../vj/clipThumbnail';
 
   export let layerIndex: number;
   export let columnIndex: number;
@@ -52,6 +53,8 @@
       }
     }
     await tick();
+    // Keep the drawn frame so Gen thumbnail can copy it (LivePreview then gets this same context).
+    canvas?.getContext('webgl', { preserveDrawingBuffer: true, antialias: true });
     if (hasShader && clip.shaderCode && canvas) {
       preview = new LivePreview({
         shaderCode: clip.shaderCode,
@@ -127,6 +130,39 @@
     }
     handleValueChange(input.NAME, def);
   }
+  // The cell's picture (clipThumbnail.ts): a playing clip is grabbed from the
+  // core with its effects; otherwise the shader preview above is used.
+  let thumbBusy = false;
+  let thumbNote = '';
+  function noteThumb(text: string) {
+    thumbNote = text;
+    setTimeout(() => { if (thumbNote === text) thumbNote = ''; }, 1800);
+  }
+  async function genThumbnail() {
+    thumbBusy = true;
+    try {
+      let url = clipIsPlaying(clip, layerIndex, bank) ? await grabPlayingClip(layerIndex, bank) : null;
+      if (!url && canvas && hasShader) url = thumbnailFrom(canvas, canvas.width, canvas.height);
+      if (!url) { noteThumb('Fire the clip first'); return; }
+      const next = setClipThumbnail(layerIndex, columnIndex, bank, url);
+      if (next) clip = next;
+      noteThumb('Thumbnail saved');
+    } finally {
+      thumbBusy = false;
+    }
+  }
+  async function uploadThumbnail() {
+    thumbBusy = true;
+    try {
+      const url = await pickImageThumbnail();
+      if (!url) return;
+      const next = setClipThumbnail(layerIndex, columnIndex, bank, url);
+      if (next) clip = next;
+      noteThumb('Thumbnail saved');
+    } finally {
+      thumbBusy = false;
+    }
+  }
 </script>
 
 <div data-help-page="clip-launcher" class="clip-preview-backdrop" on:click={onClose} role="presentation"></div>
@@ -136,6 +172,11 @@
     <div class="cpp-header-left">
       <div class="cpp-eyebrow">Deck {bank} · L{layerIndex + 1} · C{columnIndex + 1}</div>
       <div class="cpp-title" title={clip.name}>{clip.name || clip.id || 'Untitled clip'}</div>
+    </div>
+    <div class="cpp-thumb-actions">
+      <button class="cpp-thumb-btn" type="button" on:click={genThumbnail} disabled={thumbBusy}
+        title="Use the clip as it looks now as its cell picture (fire it first to include its effects)">{thumbNote || 'Gen thumbnail'}</button>
+      <button class="cpp-thumb-btn" type="button" on:click={uploadThumbnail} disabled={thumbBusy} title="Use an image of your own as the cell picture">Upload…</button>
     </div>
     <button class="cpp-close" type="button" on:click={onClose} aria-label="Close">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
@@ -497,4 +538,26 @@
     font-size: var(--ga-text-meta);
     color: var(--ga-ink-2, #89857e);
   }
+  .cpp-thumb-actions {
+    display: flex;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .cpp-thumb-btn {
+    height: var(--ga-control-h-sm, 22px);
+    padding: 0 9px;
+    background: var(--ga-slot, rgba(255, 255, 255, 0.04));
+    border: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.12));
+    border-radius: var(--ga-r-hard, 3px);
+    color: var(--ga-ink-1, #d6d1c8);
+    font-size: var(--ga-text-meta);
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .cpp-thumb-btn:hover:not(:disabled) {
+    border-color: var(--ga-line-3, rgba(255, 255, 255, 0.24));
+    color: var(--ga-ink-0, #f2ede4);
+  }
+  .cpp-thumb-btn:disabled { opacity: 0.6; cursor: default; }
+  .cpp-thumb-btn:focus-visible { outline: 2px solid var(--ga-focus, #8aa4ff); outline-offset: 1px; }
 </style>

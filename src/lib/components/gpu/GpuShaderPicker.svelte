@@ -202,7 +202,8 @@
   .card-browse { flex: 0 0 auto; font-size: var(--ga-text-meta); color: var(--ga-ink-2); border: 1px solid var(--ga-line-2); border-radius: var(--ga-r-hard, 4px); padding: 3px 7px; }
   .card:hover .card-browse { color: var(--ga-ink-0); border-color: var(--ga-line-3); }
 
-  .backdrop { position: fixed; inset: 0; z-index: 97; display: grid; place-items: center; background: rgba(0, 0, 0, 0.45); }
+  /* Over the VJ workspace and the tray (it lives in <body>); under menus and confirms. */
+  .backdrop { position: fixed; inset: 0; z-index: 10001; display: grid; place-items: center; background: rgba(0, 0, 0, 0.45); }
   .browser {
     width: min(1180px, 94vw);
     height: min(720px, 88vh);

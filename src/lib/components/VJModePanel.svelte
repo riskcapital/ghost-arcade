@@ -64,6 +64,7 @@
   import { globalStagePresets } from '../stores/globalPresets';
   import { parseISF, getInputDefault } from '../isf/parser';
   import { generateCachedThumbnail as generateShaderThumbnail } from '../isf/thumbnail';
+  import { pickImageThumbnail, setClipThumbnail } from '../vj/clipThumbnail';
   import type { BlendMode, Effect, EffectType, ISFInputDef, JSAnimationSource, SplatContent, Model3DContent, Model3DFormat, SplatAnimationType, SplatDisplacementType, Model3DAnimationType, Model3DDeformationType, Model3DMaterialType, Model3DWireframeMode, Model3DLightingPreset } from '../types';
   import { BLEND_MODE_ORDER, blendModeLabel, generateUUID, createDefaultSplatContent, createDefaultModel3DContent, createDefaultGPULayerContent, createDefaultTextContent, createDefaultSVGContent } from '../types';
   import { audioStore, audioBpm, audioManualBpm } from '../stores/audio';
@@ -1438,6 +1439,14 @@
     const clip = deckGrid(cellContextMenu.bank)[cellContextMenu.layer]?.[cellContextMenu.column];
     if (clip) cellRename = { ...cellContextMenu, value: clip.name };
     cellContextMenu = null;
+  }
+  // A picture of the user's own for the cell (clipThumbnail.ts).
+  async function setCellThumbnailFromImage() {
+    if (!cellContextMenu) return;
+    const { layer, column, bank } = cellContextMenu;
+    cellContextMenu = null;
+    const thumbnail = await pickImageThumbnail();
+    if (thumbnail) setClipThumbnail(layer, column, bank, thumbnail);
   }
   function commitCellRename() {
     if (!cellRename) return;
@@ -6442,6 +6451,7 @@
           {#if ctxClip}
             <button class="ctx-item" onclick={openClipPreview}>Edit / Preview</button>
             <button class="ctx-item" onclick={startCellRename}>Rename…</button>
+            <button class="ctx-item" onclick={setCellThumbnailFromImage}>Set thumbnail…</button>
             <button class="ctx-item" onclick={copyClipToClipboard}>Copy</button>
           {/if}
           {#if clipboardClip}
