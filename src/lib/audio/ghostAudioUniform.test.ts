@@ -42,6 +42,13 @@ function visualAudio(overrides: Partial<VisualAudioState> = {}): VisualAudioStat
     centroid: 0.42,
     kick: 0.8,
     snare: 0.15,
+    swell: 0,
+    surge: 0,
+    flow: 0,
+    morph: 0,
+    glide: 0,
+    musicRate: 1,
+    musicLevel: 1,
     ...overrides,
   };
 }

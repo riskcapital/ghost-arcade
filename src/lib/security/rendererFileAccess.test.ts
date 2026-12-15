@@ -170,6 +170,17 @@ describe('paths the renderer may write and read', () => {
     expect(open).toContain('dialog.showOpenDialog(');
   });
 
+  it('writes an iPad show only where a save dialog chose, from sources main resolves', () => {
+    const handler = mainHandler('ipad_export_start');
+    expect(handler).toContain('dialog.showSaveDialog(');
+    expect(handler).not.toMatch(/args\??\.outputPath/);
+    // Media comes from the project's own files or main's temp folder, never a renderer path.
+    const writer = readFileSync(join(electronDir, 'ipad-export.cjs'), 'utf8');
+    expect(writer).toContain('mediaEntries(data, projectDir)');
+    expect(writer).not.toMatch(/source\.(path|file)\b/);
+    for (const name of ['ipad_export_start', 'ipad_export_cancel', 'ipad-export-progress']) expect(preloadSource).toContain(`'${name}'`);
+  });
+
   it('compares Windows paths without regard to case or slash direction', () => {
     const g = createPathGrants({ assetDirs: ['C:\\Users\\vj\\AppData\\ga\\project-assets'], platform: 'win32' });
     g.allowWriteDir('D:\\Export');

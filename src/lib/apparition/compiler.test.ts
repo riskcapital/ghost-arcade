@@ -1,0 +1,138 @@
+// The graph compiler. Its WGSL for the templates and for graphs that use
+// every node is kept as fixtures in native-renderer/src/ghost_forge/
+// apparition/fixtures/, which the Rust tests compile with naga: the
+// generated code must stay valid WGSL for the engine's prelude.
+// Regenerate them with UPDATE_APPARITION_FIXTURES=1 npx vitest run src/lib/apparition.
+import { describe, expect, it } from 'vitest';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { compileGraph, lit } from './compiler';
+import { readGraphReply, catalogText } from './copilot';
+import { NODE_DEFS } from './studio/nodes';
+import { GRAPH_TEMPLATES, buildGraph } from './studio/templates';
+
+const FIXTURES = join(__dirname, '..', '..', '..', 'native-renderer', 'src', 'ghost_forge', 'apparition', 'fixtures');
+
+const STRAND_EMITTERS = ['ribbonArray', 'catenary', 'petals', 'helix', 'mirrorOrbs'];
+const BLOCK_EMITTERS = ['blockGrid', 'blockRing'];
+
+/** Every deformer and signal on one strand chain and one block chain. */
+function everything(strand: string, block: string, n: number) {
+  return buildGraph(`kitchen-sink-${n}`, `Kitchen Sink ${n}`, [
+    ['e1', strand], ['e2', block],
+    ['glass', 'glassCore'], ['ball', 'sdfShape', { shape: n % 2 ? 'torus' : 'pillars' }], ['box', 'sdfShape', { shape: n % 2 ? 'box' : 'gyroid' }], ['both', 'sdfCombine', { mode: ['union', 'subtract', 'intersect'][n % 3] }],
+    ['anchor', 'anchor'], ['curl', 'curl'], ['wave', 'standingWave'], ['radial', 'radialWave'], ['twist', 'twist'], ['bend', 'bend'], ['clone', 'radialClone'],
+    ['shatter', 'shatter'], ['lock', 'perimeterLock'], ['droop', 'gravity'], ['move', 'transform'], ['repel', 'fieldRepel'], ['taper', 'taper'], ['burst', 'kickBurst'],
+    ['custom', 'customWgsl'], ['pulse', 'glowPulse'], ['tint', 'emissionTint'],
+    ['banchor', 'anchor'], ['bcurl', 'curl'], ['bwave', 'standingWave'], ['bradial', 'radialWave'], ['btwist', 'twist'], ['bbend', 'bend'], ['bclone', 'radialClone'],
+    ['bshatter', 'shatter'], ['block', 'perimeterLock'], ['bdroop', 'gravity'], ['bmove', 'transform'], ['brepel', 'fieldRepel'], ['btaper', 'taper'], ['bburst', 'kickBurst'],
+    ['bcustom', 'customWgsl', { code: 'b.rotation.y += a * u.phase * 0.1 + k * 0.0;' }], ['bpulse', 'glowPulse'], ['btint', 'emissionTint'],
+    ['bands', 'audioBands'], ['drums', 'kickSnare'], ['mem', 'memory'], ['lfo', 'lfo', { shape: ['sine', 'triangle', 'saw', 'square'][n % 4] }], ['env', 'beatEnvelope'], ['touch', 'touch'],
+    ['time', 'time'], ['coords', 'strandCoords'], ['math', 'math', { op: ['add', 'subtract', 'multiply', 'min', 'max', 'mix'][n % 6] }], ['remap', 'remap'],
+    ['amount', 'expose', { name: 'Amount' }], ['knob', 'midiCc'], ['hue', 'colorControl'], ['glowCtl', 'expose', { name: 'Glow', min: 0, max: 10, default: 4 }],
+    ['metal', 'pbrMetal'], ['stone', 'pbrMetal'], ['spot', 'spotlight'], ['rim', 'rimLight'], ['cam', 'camera'], ['haze', 'smoke'], ['out', 'output'],
+  ], [
+    ['e1', 'anchor.in'], ['both', 'anchor.field'], ['ball', 'both.a'], ['box', 'both.b'], ['anchor', 'curl.in'], ['curl', 'wave.in'], ['wave', 'radial.in'], ['radial', 'twist.in'],
+    ['twist', 'bend.in'], ['bend', 'clone.in'], ['clone', 'shatter.in'], ['shatter', 'lock.in'], ['lock', 'droop.in'], ['droop', 'move.in'], ['move', 'repel.in'], ['both', 'repel.field'],
+    ['repel', 'taper.in'], ['taper', 'burst.in'], ['burst', 'custom.in'], ['custom', 'pulse.in'], ['pulse', 'tint.in'], ['tint', 'out.meshA'],
+    ['e2', 'banchor.in'], ['both', 'banchor.field'], ['banchor', 'bcurl.in'], ['bcurl', 'bwave.in'], ['bwave', 'bradial.in'], ['bradial', 'btwist.in'], ['btwist', 'bbend.in'],
+    ['bbend', 'bclone.in'], ['bclone', 'bshatter.in'], ['bshatter', 'block.in'], ['block', 'bdroop.in'], ['bdroop', 'bmove.in'], ['bmove', 'brepel.in'], ['both', 'brepel.field'],
+    ['brepel', 'btaper.in'], ['btaper', 'bburst.in'], ['bburst', 'bcustom.in'], ['bcustom', 'bpulse.in'], ['bpulse', 'btint.in'], ['btint', 'out.meshB'],
+    ['bands.bass', 'curl.amount'], ['drums.snare', 'shatter.amount'], ['lfo', 'twist.amount'], ['env', 'pulse.gain'], ['touch.x', 'bend.amount'], ['time.phase', 'math.a'],
+    ['math', 'remap.in'], ['remap', 'wave.amplitude'], ['coords.along', 'taper.tip'], ['mem.strain', 'burst.amount'], ['amount', 'radial.amplitude'], ['knob', 'move.turn'],
+    ['hue', 'pulse.color'], ['hue', 'bpulse.color'], ['drums.kick', 'btint.amount'], ['coords.random', 'bcurl.amount'], ['bands.high', 'ball.size'], ['mem.released', 'custom.a'],
+    ['metal', 'out.materialA'], ['stone', 'out.materialB'], ['glowCtl', 'metal.glow'], ['hue', 'stone.albedo'], ['glass', 'out.glass'], ['amount', 'mem.pressure'],
+    ['spot', 'out.lights'], ['rim', 'out.lights'], ['cam', 'out.camera'], ['haze', 'out.smoke'],
+  ]);
+}
+
+const kitchenSinks = STRAND_EMITTERS.map((s, i) => everything(s, BLOCK_EMITTERS[i % 2], i + 1));
+
+describe('the Apparition Studio compiler', () => {
+  it('writes literals WGSL accepts', () => {
+    expect([lit(1), lit(-2), lit(0.25), lit(1e-7), lit(NaN)]).toEqual(['1.0', '-2.0', '0.25', '0.0', '0.0']);
+  });
+
+  it('has the creative node set: about forty nodes in four families', () => {
+    expect(NODE_DEFS.length).toBeGreaterThanOrEqual(40);
+    for (const family of ['form', 'deform', 'look', 'signal']) expect(NODE_DEFS.some((d) => d.family === family)).toBe(true);
+    expect(new Set(NODE_DEFS.map((d) => d.type)).size).toBe(NODE_DEFS.length);
+  });
+
+  it('compiles every template and graphs that use every node, fast', () => {
+    const graphs = [...GRAPH_TEMPLATES.map((t) => t.make()), ...kitchenSinks];
+    const used = new Set(graphs.flatMap((g) => g.nodes.map((n) => n.type)));
+    expect(NODE_DEFS.filter((d) => !used.has(d.type)).map((d) => d.type)).toEqual([]);
+    mkdirSync(FIXTURES, { recursive: true });
+    const update = !!process.env.UPDATE_APPARITION_FIXTURES;
+    for (const graph of graphs) {
+      const result = compileGraph(graph);
+      expect(result.issues, graph.id).toEqual([]);
+      expect(result.bundle?.manifest.id).toBe(graph.id);
+      expect(result.ms).toBeLessThan(20);
+      for (const [name, text] of [['manifest.json', result.files!.manifest], ['mesh.wgsl', result.files!.mesh], ['field.wgsl', result.files!.field ?? '']] as const) {
+        const file = join(FIXTURES, `${graph.id}.${name}`);
+        if (update || !existsSync(file)) writeFileSync(file, text);
+        expect(readFileSync(file, 'utf8').replace(/\r\n/g, '\n'), `${graph.id}.${name} is stale: rerun with UPDATE_APPARITION_FIXTURES=1`).toBe(text);
+      }
+    }
+  });
+
+  it('turns wired signals into kernel expressions and controls into slots', () => {
+    const result = compileGraph(kitchenSinks[0]);
+    const mesh = result.files!.mesh;
+    expect(mesh).toContain('u.audio.y');
+    expect(mesh).toContain('paramColor(2u)');
+    expect(mesh).toMatch(/fn weave\(strip: u32, t: f32\) -> Strand/);
+    expect(mesh).toMatch(/fn block\(index: u32\) -> Block/);
+    expect(result.files!.field).toContain('fn apparitionField(v: vec3f, core: vec4f) -> f32');
+    const manifest = JSON.parse(result.files!.manifest);
+    expect(manifest.controls.map((c: any) => c.key)).toEqual(['amount', 'knob', 'color', 'glow']);
+    expect(manifest.meshes[0].material.glow).toBe('$glow');
+    expect(manifest.meshes[1].material.albedo).toBe('$color');
+    expect(manifest.motion.pressure).toBe('$amount');
+    expect(manifest.glass.core).toBe('lattice');
+    expect(manifest.stage.lights).toHaveLength(2);
+  });
+
+  it('explains what is wrong with a broken graph', () => {
+    const msgs = (g: ReturnType<typeof buildGraph>) => compileGraph(g).issues.map((i) => i.message).join('\n');
+    expect(msgs(buildGraph('x', 'X', [['a', 'ribbonArray']], []))).toContain('add an Apparition Output node');
+    expect(msgs(buildGraph('x', 'X', [['out', 'output'], ['a', 'nope']], []))).toContain('unknown node type');
+    expect(msgs(buildGraph('x', 'X', [['out', 'output'], ['a', 'ribbonArray'], ['m', 'pbrMetal']], [['m', 'out.meshA']]))).toContain('takes geo, not material');
+    expect(msgs(buildGraph('x', 'X', [['out', 'output']], []))).toContain('wire a mesh into the output');
+    const loop = buildGraph('x', 'X', [['out', 'output'], ['a', 'math'], ['b', 'math']], [['a', 'b.a'], ['b', 'a.a']]);
+    expect(msgs(loop)).toContain('loop');
+    const noField = buildGraph('x', 'X', [['out', 'output'], ['a', 'ribbonArray'], ['k', 'anchor']], [['a', 'k.in'], ['k', 'out.meshA']]);
+    expect(msgs(noField)).toContain('needs a field');
+    const live = buildGraph('x', 'X', [['out', 'output'], ['a', 'ribbonArray'], ['m', 'pbrMetal'], ['l', 'lfo']], [['a', 'out.meshA'], ['m', 'out.materialA'], ['l', 'm.roughness']]);
+    expect(msgs(live)).toContain('can follow an Expose Control, not a live signal');
+    const huge = buildGraph('x', 'X', [['out', 'output'], ['a', 'ribbonArray', { count: 2000, detail: '144', lanes: '12' }]], [['a', 'out.meshA']]);
+    expect(msgs(huge)).toContain('the limit is 400,000');
+    const blocksOnly = buildGraph('x', 'X', [['out', 'output'], ['a', 'blockGrid'], ['d', 'anchor'], ['s', 'sdfShape']], [['a', 'd.in'], ['s', 'd.field'], ['d', 'out.meshA']]);
+    expect(compileGraph(blocksOnly).issues).toEqual([]);
+    const twoFields = buildGraph('x', 'X', [['out', 'output'], ['a', 'ribbonArray'], ['d', 'anchor'], ['r', 'fieldRepel'], ['s', 'sdfShape'], ['g', 'glassCore']],
+      [['a', 'd.in'], ['s', 'd.field'], ['d', 'r.in'], ['g.field', 'r.field'], ['r', 'out.meshA']]);
+    expect(msgs(twoFields)).toContain('one field per system');
+  });
+});
+
+describe('the Apparition Studio copilot', () => {
+  it('lists the catalog for the model', () => {
+    const text = catalogText();
+    expect(text).toContain('ribbonArray (Ribbon / Cable Array, form)');
+    expect(text).toContain('meshA:geo');
+  });
+
+  it('reads a graph reply, laid out and ready to compile', () => {
+    const reply = '```json\n' + JSON.stringify({
+      label: 'Gold Rain', nodes: [{ id: 'c', type: 'catenary' }, { id: 'm', type: 'pbrMetal', values: { albedo: [255, 200, 80] } }, { id: 'o', type: 'output' }],
+      wires: [['c', 'o.meshA'], ['m.out', 'o.materialA']],
+    }) + '\n```';
+    const graph = readGraphReply(reply, ['gold-rain'])!;
+    expect(graph.id).toBe('gold-rain-2');
+    expect(graph.nodes.find((n) => n.id === 'c')!.x).toBeLessThan(graph.nodes.find((n) => n.id === 'o')!.x);
+    expect(compileGraph(graph).issues).toEqual([]);
+    expect(readGraphReply('nothing')).toBeNull();
+  });
+});

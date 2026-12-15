@@ -82,7 +82,8 @@ async function createZipWriter(outputPath, { zip64Threshold = U32 } = {}) {
       await fillCrc(entry.start, crc);
       entries.push({ ...entry, crc, size: buffer.length });
     },
-    async addFile(name, source, { onBytes, signal } = {}) {
+    /** `onData` sees each chunk as it is written (to hash it without a second read). */
+    async addFile(name, source, { onBytes, onData, signal } = {}) {
       const input = await fs.open(source, 'r');
       try {
         const stat = await input.stat();
@@ -96,6 +97,7 @@ async function createZipWriter(outputPath, { zip64Threshold = U32 } = {}) {
           if (!bytesRead) break;
           const part = chunk.subarray(0, bytesRead);
           crc = zlib.crc32(part, crc);
+          onData?.(part);
           await write(part);
           copied += bytesRead;
           onBytes?.(bytesRead);

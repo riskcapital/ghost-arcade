@@ -8,6 +8,7 @@
    * Adding a new shader requires no panel changes — the schema-
    * driven UI picks it up automatically.
    */
+  import SpecterPresetSave from './gpu/SpecterPresetSave.svelte';
   import { gpuLineValue } from '../keyframes/gpuParamValues';
   import { onMount, onDestroy } from 'svelte';
   import { project, selectedLayer, layers, scheduleHistorySnapshot, recordDiscreteAction } from '../stores/layers';
@@ -34,6 +35,10 @@
   import { listNativeCameras, subscribeCameraLiveSourceError } from '../renderer/cameraLiveSource';
   import NumericInput from './NumericInput.svelte';
   import GpuShaderPicker from './gpu/GpuShaderPicker.svelte';
+  import MusicMotionControl from './MusicMotionControl.svelte';
+  import { isAudioMotionSpecter, SPECTER_MOTION_INPUTS } from '../audio/audioMotion';
+  import ApparitionPanel from '../apparition/ApparitionPanel.svelte';
+  import { apparitionSystems } from '../apparition/registry';
 
   // Media-source picker support (for shaders with kind: 'media-source'
   // controls, e.g. pixel-particles). Lists media library items + the
@@ -201,12 +206,16 @@
   $: layer = $selectedLayer;
   $: content = (layer && layer.type === 'gpu' ? layer.gpuLayerContent : null) as GPULayerContent | null;
   $: layerId = layer?.id ?? null;
-  $: shaderDef = content ? getShaderDef(content.shaderId) : null;
+  // Re-read when the user's Apparition systems (re)load.
+  $: shaderDef = content && $apparitionSystems ? getShaderDef(content.shaderId) : null;
   $: nativeOutputCoreEnabled = !!$settings.experimental?.outputNativeCore;
   $: nativeSourceInventoryLocked = NATIVE_ENGINE_ONLY && nativeOutputCoreEnabled;
   // Both surfaces exclude archived shaders; an archived id already saved in
   // a project still loads and renders, it just isn't offered for NEW picks.
-  $: shaderPickerCatalog = nativeOutputCoreEnabled ? NATIVE_READY_GPU_SHADER_CATALOG : PICKER_GPU_SHADER_CATALOG;
+  // The user's Apparition systems join the native picker (their own tab).
+  $: shaderPickerCatalog = nativeOutputCoreEnabled
+    ? [...NATIVE_READY_GPU_SHADER_CATALOG, ...$apparitionSystems.flatMap((s) => (s.def ? [s.def] : []))]
+    : PICKER_GPU_SHADER_CATALOG;
   $: currentShaderNativeReady = !nativeOutputCoreEnabled || !content || isNativeReadyGpuShaderId(content.shaderId);
   // This shader builds its picture from an input and none is picked yet:
   // it draws nothing, so the panel asks for one.
@@ -404,6 +413,7 @@
     if (!layerId || !shaderDef) return;
     // From the shader's defaults, so a look never inherits the last one's settings.
     project.updateGPULayerParams(layerId, { ...shaderDef.defaultParams, ...look.params });
+    project.updateGPULayerContent(layerId, { lookId: look.id, lookLabel: look.label });
     const layer = $layers.find((l) => l.id === layerId);
     for (const effect of [...(layer?.effects ?? [])]) project.removeEffect(layerId, effect.id);
     for (const effect of look.effects ?? []) project.addEffect(layerId, effect.type as any, effect.params as any);
@@ -446,6 +456,7 @@
   <div data-help-page="gpu-instruments" class="gpu-panel">
     <div class="sec-label">Shader</div>
     <GpuShaderPicker shaders={shaderPickerCatalog} currentId={content.shaderId} onPick={setShader} onPrewarm={prewarmShader} />
+    {#if nativeOutputCoreEnabled}<ApparitionPanel shaderId={content.shaderId} />{/if}
     {#if shaderDef.looks?.length}
       <!-- One-click looks: settings plus, where a look needs one, its effect stack. -->
       <div class="sec-label sub">Looks</div>
@@ -454,6 +465,15 @@
           <button class="look-btn" onclick={() => applyLook(look)} title={look.label}>{look.label}</button>
         {/each}
       </div>
+    {/if}
+    <SpecterPresetSave shaderId={content.shaderId} lookId={content.lookId} params={content.params} layerIds={[layerId]} />
+    {#if isAudioMotionSpecter(content.shaderId)}
+      <!-- Music motion: the show's smooth music runs the Specter's motion. -->
+      <MusicMotionControl
+        settings={content.musicMotion}
+        inputs={SPECTER_MOTION_INPUTS}
+        onchange={(next) => { if (layerId) { project.updateGPULayerContent(layerId, { musicMotion: next }); scheduleHistorySnapshot(); } }}
+      />
     {/if}
     {#if currentShaderNativeReady}
       <!-- Universal layer-level controls (apply to every GPU shader,

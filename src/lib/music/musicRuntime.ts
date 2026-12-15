@@ -105,7 +105,8 @@ import { BassFollower, droneShift } from './bassFollow';
 import type { TrackerEvent } from './inputTracker';
 import { setStudioDriver, studioHostsLive } from './studioPlugin';
 import { bowlSlotNotes } from './soundSlots';
-import { DUB_SHOT_NOTE } from './dubShots';
+import { DUB_SHOT_NOTE, type DubShot } from './dubShots';
+import type { DubSample } from './dubShotAudio';
 import { keyModeNote } from './keyMode';
 import { setStudioRecordingSource } from '../audio/clipAudioBus';
 import { buildLanding, buildProgress, rollHits } from './buildDrop';
@@ -1903,6 +1904,21 @@ function playDubShot(index: number, velocity: number, time: number, source: Note
     vel *= 0.35 + shot.feedback * 0.55;
   }
   return true;
+}
+
+/** An agent's dub shot (mcp/agentAudio.ts), on its own echo; the visuals see it like any shot. */
+export function playAgentShot(slot: number, shot: DubShot, velocity: number, sample?: DubSample): void {
+  ensureMusicRuntime();
+  const repeat = audio.fireAgentShot(slot, shot, velocity, sample);
+  const time = audio.now();
+  const echoes = repeat > 0 ? Math.min(8, Math.max(1, Math.round(1 + shot.feedback * 7))) : 0;
+  let vel = velocity;
+  for (let k = 0; k <= echoes; k++) {
+    const at = time + k * repeat;
+    send(noteOn('shots', DUB_SHOT_NOTE + slot, Math.max(0.05, vel), 'screen', at));
+    send(noteOff('shots', DUB_SHOT_NOTE + slot, 'screen', at + Math.min(0.08, repeat * 0.5)));
+    vel *= 0.35 + shot.feedback * 0.55;
+  }
 }
 
 /** Let go of a held dub shot: a Hold echo starts to fade. */

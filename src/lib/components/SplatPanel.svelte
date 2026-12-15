@@ -1304,9 +1304,9 @@
                   data-midi-path="map:splat:audioBand"
                   data-midi-label="Audio Band"
                   data-midi-min="0"
-                  data-midi-max="6"
+                  data-midi-max="7"
                   data-midi-step="1"
-                  data-midi-discrete="all,sub,bass,lowMid,mid,highMid,high"
+                  data-midi-discrete="all,sub,bass,lowMid,mid,highMid,high,music"
                 >
                   <option value="all">Full mix</option>
                   <option value="sub">Sub</option>
@@ -1315,6 +1315,7 @@
                   <option value="mid">Mid</option>
                   <option value="highMid">High mid</option>
                   <option value="high">High</option>
+                  <option value="music">Music swell (smooth)</option>
                 </select>
               </div>
 

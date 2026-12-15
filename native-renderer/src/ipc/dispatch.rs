@@ -243,6 +243,7 @@ impl App {
                 ))
             }
             "set_stage3d_scene" => self.set_stage3d_scene(&req.params),
+            "apparition_validate" => Ok(self.apparition_validate(&req.params)),
             "get_stage3d_scene_summary" => Ok(json!(self.stage3d_scene_summary.clone())),
             "set_projection_sim_scene" => self.set_projection_sim_scene(&req.params),
             "set_projection_sim_meshes" => self.set_projection_sim_meshes(&req.params),

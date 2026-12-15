@@ -22,6 +22,7 @@
   import { showToast } from '../stores/errorToast';
   import { phoneScanLibrary } from '../stores/phoneScans';
   import MediaTrayScans from './MediaTrayScans.svelte';
+  import MediaTraySpecters from './MediaTraySpecters.svelte';
   import type { MediaSource, ISFInputDef, ImageInputRef, JSAnimationSource, VideoPlaybackMode, MediaTrayFolder, IntegratedEffectSource, IntegratedEffectType } from '../types';
   import { generateUUID } from '../types';
   import { videoLibrary, type SavedVideo } from '../stores/videoLibrary';
@@ -99,7 +100,8 @@
   export let pickTitle: string | null = null;
 
   // Active tab
-  let activeTab: 'videos' | 'images' | 'shaders' | 'js' | 'library' | 'sources' | 'plugins' | 'scans' = 'shaders';
+  // Specters (the native 3D instruments) open first; a media pick has no Specters tab.
+  let activeTab: 'specters' | 'videos' | 'images' | 'shaders' | 'js' | 'library' | 'sources' | 'plugins' | 'scans' = pickTitle ? 'shaders' : 'specters';
 
   // --- Plugin System (Integrated) ---
   import { getAllPlugins, getPlugin, type PluginManifest } from '../plugins/registry';
@@ -136,12 +138,17 @@
   };
 
   type VJTrayCreatorPayload = {
-    id: 'gpu-shader' | 'text-creator' | 'performer';
+    /** 'gpu-shader' | 'text-creator' | 'performer', or a Specter card's id. */
+    id: string;
     type: 'gpu' | 'text' | 'synthvision';
     name: string;
-    src: 'gpu-layer' | 'text-layer' | 'performer';
+    src: string;
     /** GPU cells only: the shader to start on instead of the default. */
     shaderId?: string;
+    /** Specter cards: the Look to start on, the card's picture, a preset's settings. */
+    lookId?: string;
+    thumbnail?: string;
+    params?: Record<string, any>;
   };
 
   type VJTrayMediaPayload = {
@@ -2539,6 +2546,7 @@
     : activeTab === 'library' ? []
     // Phone scans render in their own component with their own load flow.
     : activeTab === 'scans' ? []
+    : activeTab === 'specters' ? []
     : Array.from(new Map(mediaSections.flatMap(s => s.items).map(i => [i.id, i])).values())
   ) as Array<{ id: string }>;
   $: if (midiCursor > Math.max(0, midiBrowseList.length - 1)) midiCursor = Math.max(0, midiBrowseList.length - 1);
@@ -4496,6 +4504,12 @@
     <!-- Label first in the DOM (scripts match a tab by its leading text);
          column-reverse draws the icon row on top. -->
     <div class="tab-row">
+      {#if !pickTitle}
+      <button class="tab" class:active={activeTab === 'specters'} data-midi-path="tray:tab:spec" data-midi-label="Library tab: Specters" data-midi-mode="toggle" onclick={() => activeTab = 'specters'} data-tray-tab="specters">
+        <span class="tab-label">Specters</span>
+        <span class="tab-glyph"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 2l8 6-8 14-8-14z"/><path d="M4 8h16M12 2v20"/></svg></span>
+      </button>
+      {/if}
       <button class="tab" class:active={activeTab === 'shaders'} data-midi-path="tray:tab:fx" data-midi-label="Library tab: FX" data-midi-mode="toggle" onclick={() => activeTab = 'shaders'}>
         <span class="tab-label">FX</span>
         <span class="tab-glyph"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></svg>{#if shaders.length}<span class="tab-count">{shaders.length}</span>{/if}</span>
@@ -4937,7 +4951,9 @@
     role="region"
     aria-label="Media drop zone"
   >
-    {#if activeTab === 'sources'}
+    {#if activeTab === 'specters'}
+      <MediaTraySpecters {vjMode} onVJAdd={vjMode ? (payload) => onVJAddPayload?.(payload) : null} />
+    {:else if activeTab === 'sources'}
       <!-- Live Sources Panel -->
       <div class="sources-panel">
         <div class="sources-add-row">
@@ -5576,6 +5592,10 @@
         <p class="hint">or click Add files below</p>
       </div>
     {:else}
+      {#if activeTab === 'shaders' && !pickTitle && !activeFolderId && !shaderCategoryFilter}
+        <!-- Specters (and the user's own presets) head the FX list, above the ISF shaders. -->
+        <MediaTraySpecters compact {vjMode} onVJAdd={vjMode ? (payload) => onVJAddPayload?.(payload) : null} />
+      {/if}
       {#if shaderHeadRow}
         <!-- One row: what the grid shows, and the Folders toggle that opens
              the category list to change it. -->

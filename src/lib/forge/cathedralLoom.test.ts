@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { loomDef, loomParams } from './cathedralLoom';
 
 it('keeps all six Looks on the glass and string stage', () => {
-  expect(loomDef.looks).toHaveLength(6);
+  expect(loomDef.looks).toHaveLength(6 + 4) // its own six, plus the four soft finishes (forgeSurface.ts);
   for (const look of loomDef.looks!) {
     const stage = loomParams(look.params).forge;
     expect(stage.producers[0]).toMatchObject({ kind: 'matter', loomColumns: true, morphSpeed: 0 });

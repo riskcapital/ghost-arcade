@@ -30,7 +30,7 @@ import type { PadVoice, SoundContext, SoundHandle } from './sounds/kit';
 import { DEFAULT_DRONE_PATCH, DEFAULT_FX_PADS, defaultBandFx, type BandFxSettings } from './soundSlots';
 import { BandFx } from './bandFx';
 import { ToneHost } from './tone/toneHost';
-import { DubShotBank } from './dubShotAudio';
+import { DubShotBank, type DubSample } from './dubShotAudio';
 import { BuildFx, type BuildPlanAudio } from './buildFx';
 import { RETURN_IDS, SendReturns, type ReturnId } from './sendReturns';
 
@@ -134,6 +134,9 @@ export class MusicAudioEngine {
   private tones: ToneHost | null = null;
   /** The Dub set's echo shots (dubShotAudio.ts). */
   private dubShots: DubShotBank | null = null;
+  /** Agents' own shots (mcp/agentAudio.ts): separate echoes, so the saved pads are never touched. */
+  private agentShots: DubShotBank | null = null;
+  private agentShotSettings: DubShot[] = [];
   private dubShotSettings: DubShot[] = [];
   /** Build-ups and drops on the master (buildFx.ts). */
   private build: BuildFx | null = null;
@@ -356,6 +359,24 @@ export class MusicAudioEngine {
     return this.dubShots?.fire(index, velocity, Math.max(ctx.currentTime, time ?? 0), this.keyRoot) ?? 0;
   }
 
+  /** Fire an agent's shot on its own slot; returns its echo's repeat time in seconds. */
+  fireAgentShot(slot: number, shot: DubShot, velocity: number, sample?: DubSample): number {
+    const ctx = this.ensure();
+    const next = this.agentShotSettings.slice();
+    next[slot] = shot;
+    this.agentShotSettings = next;
+    this.agentShots?.setShots(next);
+    return this.agentShots?.fire(slot, velocity, ctx.currentTime, this.keyRoot, sample) ?? 0;
+  }
+
+  silenceAgentShots(): void {
+    this.agentShots?.silence();
+  }
+
+  decode(data: ArrayBuffer): Promise<AudioBuffer> {
+    return this.ensure().decodeAudioData(data);
+  }
+
   holdDubShot(index: number, on: boolean): void {
     this.dubShots?.hold(index, on);
   }
@@ -420,6 +441,7 @@ export class MusicAudioEngine {
     this.tempo = tempo;
     this.tones?.setTempo(tempo);
     this.dubShots?.setTempo(tempo);
+    this.agentShots?.setTempo(tempo);
     if (tempoMoved) this.bandFx?.setSettings(this.bandSettings, tempo);
     if (tempoMoved) this.syncInserts();
     if (tempoMoved) this.returns?.set(this.returnLevels, tempo);
@@ -686,6 +708,7 @@ export class MusicAudioEngine {
     this.returns?.kill();
     for (const chain of this.insertChains.values()) chain.kill();
     this.dubShots?.silence();
+    this.agentShots?.silence();
     this.cancelBuild();
     this.scan?.stop();
     this.retireRacks(KILL_FADE_SECONDS);
@@ -1157,6 +1180,8 @@ export class MusicAudioEngine {
     this.dubShots = new DubShotBank(ctx, bus.shots, this.noise);
     this.dubShots.setTempo(this.tempo);
     this.dubShots.setShots(this.dubShotSettings);
+    this.agentShots = new DubShotBank(ctx, bus.shots, this.noise);
+    this.agentShots.setTempo(this.tempo);
     this.tones = new ToneHost(ctx, { synth: bus.synth, keys: bus.keys, drums: bus.drums, machine: bus.drums });
     if (this.machine) this.tones.setMachineKit(this.machine.kit);
     this.tones.setTempo(this.tempo);

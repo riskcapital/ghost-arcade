@@ -26,6 +26,13 @@ function springImpulse(ctx: BaseAudioContext): AudioBuffer {
   return buf;
 }
 
+export interface DubSample {
+  buffer: AudioBuffer;
+  /** Where in it to start, and how much of it to play, in seconds. */
+  from?: number;
+  seconds?: number;
+}
+
 interface Chain {
   input: GainNode;
   dry: GainNode;
@@ -82,12 +89,13 @@ export class DubShotBank {
   }
 
   /** Fire pad `index` at `time`. Returns the echo's repeat time in seconds, for the visuals. */
-  fire(index: number, velocity: number, time: number, keyRoot: number): number {
+  fire(index: number, velocity: number, time: number, keyRoot: number, sample?: DubSample): number {
     const s = this.shots[index];
     if (!s) return 0;
     const chain = this.chain(index, s);
     this.tune(chain, s, time);
-    this.play(s, chain.input, velocity, time, keyRoot);
+    if (sample) this.playSample(s, sample, chain.input, velocity, time);
+    else this.play(s, chain.input, velocity, time, keyRoot);
     // The echo builds from the hit, then lets go over the tail's length.
     const fb = this.feedbackGain(s);
     for (const g of chain.fb) {
@@ -285,6 +293,25 @@ export class DubShotBank {
     src.connect(f).connect(out);
     src.start(t, Math.random() * 0.5);
     src.stop(t + dur + 0.05);
+  }
+
+  /** A recording in place of the shot's own sound (an agent's spoken line): pitched by the shot, thrown into its echo. */
+  private playSample(s: DubShot, sample: DubSample, out: AudioNode, velocity: number, t: number): void {
+    const rate = Math.pow(2, s.pitch / 12);
+    const from = Math.max(0, Math.min(sample.buffer.duration, sample.from ?? 0));
+    const length = Math.min(sample.seconds ?? 12, sample.buffer.duration - from);
+    if (length <= 0.01) return;
+    const src = this.ctx.createBufferSource();
+    src.buffer = sample.buffer;
+    src.playbackRate.value = rate;
+    const g = this.ctx.createGain();
+    const end = t + length / rate;
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.9 * Math.max(0.1, velocity), t + 0.01);
+    g.gain.setValueAtTime(0.9 * Math.max(0.1, velocity), Math.max(t + 0.01, end - 0.04));
+    g.gain.linearRampToValueAtTime(0, end);
+    src.connect(g).connect(out);
+    src.start(t, from, length);
   }
 
   private play(s: DubShot, out: AudioNode, velocity: number, t: number, keyRoot: number): void {

@@ -1,4 +1,5 @@
 import { forgeSmoke, smokeControls } from './forgeSmoke';
+import { softLooks, surfaceControls, surfaceParams, type SurfaceDefaults } from './forgeSurface';
 import type { LiveEmitterSet } from '$lib/control/liveEmitters';
 import { deriveDefaults, type GpuShaderDef, type ParamControl } from '$lib/renderer/gpuShaderTypes';
 import { APPARITION_CATEGORY } from './apparition';
@@ -15,6 +16,8 @@ function slider(
 ): ParamControl {
   return { kind: 'slider', group, key, label, min, max, step, default: value };
 }
+// The scene's own finish: the Surface group starts here and sends only what changes.
+const SURFACE: SurfaceDefaults = { color: [222, 232, 243], metal: 1, rough: 0.1, glaze: 0.35 };
 const controls: ParamControl[] = [
   slider('Strings', 'strum', 'Strum', -1, 1, -1),
   slider('Strings', 'tension', 'Tension', 0, 1, 0.23),
@@ -43,6 +46,7 @@ const controls: ParamControl[] = [
   slider('Pendulum', 'glow', 'Filament glow', 0, 8, 2.8),
   slider('Pendulum', 'smoke', 'Haze', 0, 1, 0.21),
   ...smokeControls,
+  ...surfaceControls(SURFACE),
   ...apparitionControls,
   slider('Camera', 'orbit', 'Orbit', -1.15, 1.15, 0.12),
   slider('Camera', 'cameraX', 'Camera X', -2, 2, 0),
@@ -145,6 +149,7 @@ export const loomDef: GpuShaderDef = {
         color: [152, 255, 44],
       },
     },
+    ...softLooks(),
   ],
   create: () => {
     throw new Error('Cathedral Loom requires the native Apparition engine');
@@ -215,7 +220,7 @@ export function loomParams(values?: Record<string, unknown> | null, live?: LiveE
           frost: 0.028,
         },
         {
-          kind: 'loom',
+          kind: 'loom', surface: surfaceParams(p, SURFACE),
           speed: n('speed'),
           amplitude: n('amplitude'),
           mode: n('mode'),

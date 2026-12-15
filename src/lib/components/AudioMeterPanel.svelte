@@ -14,6 +14,7 @@
    */
   import { tick } from 'svelte';
   import { audioStore } from '../stores/audio';
+  import { MOD_FEELS, modFeelDefault, setModFeelDefault } from '../audio/modSmoothing';
   import BpmTapWidget from './BpmTapWidget.svelte';
   import AudioWaveformIndicator from './AudioWaveformIndicator.svelte';
   import { portal } from '../utils/portal';
@@ -164,9 +165,22 @@
           <span class="amp-row-value">{fmt($audioStore.smoothing)}</span>
         </div>
 
+        <div class="amp-row">
+          <label class="amp-row-label" for="amp-mod-feel">Mod feel</label>
+          <select id="amp-mod-feel" class="amp-select" value={$modFeelDefault}
+            title="How every audio modulation moves unless it picks its own feel"
+            onchange={(e) => setModFeelDefault((e.target as HTMLSelectElement).value as typeof $modFeelDefault)}>
+            {#each MOD_FEELS as f (f)}
+              <option value={f}>{f === 'silky' ? 'Silky' : f === 'liquid' ? 'Liquid' : f === 'snappy' ? 'Snappy' : 'Raw'}</option>
+            {/each}
+          </select>
+          <span></span>
+        </div>
+
         <div class="amp-popover-hint">
           Sensitivity scales every band's response. Smoothing damps frame-to-frame
-          jitter — higher values feel calmer, lower values feel snappier.
+          jitter — higher values feel calmer, lower values feel snappier. Mod feel
+          is how audio-modulated params move: Silky and Liquid glide, Raw jumps.
         </div>
 
         <!-- Per-band gain — 8 sliders, one per real frequency band. Each
@@ -355,6 +369,16 @@
     font-size: var(--ga-text-control, 12px);
     color: var(--ga-ink-0);
     text-align: right;
+  }
+  .amp-select {
+    min-width: 0;
+    height: var(--ga-control-h-sm, 22px);
+    border: 1px solid var(--ga-line-2);
+    border-radius: var(--ga-r-hard, 3px);
+    background: var(--ga-slot, #050607);
+    color: var(--ga-ink-0);
+    font: inherit;
+    font-size: var(--ga-text-control, 12px);
   }
   .amp-popover-hint {
     font-size: var(--ga-text-meta, 11px);

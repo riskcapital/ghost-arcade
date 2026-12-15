@@ -392,6 +392,7 @@ const RENDERER_COMMANDS = [
   'native_renderer_probe_video',
   'native_renderer_set_stage3d_scene',
   'native_renderer_get_stage3d_scene_summary',
+  'native_renderer_apparition_validate',
   'native_renderer_set_projection_sim_scene',
   'native_renderer_get_projection_sim_scene_summary',
   'native_renderer_set_projection_sim_meshes',
@@ -822,6 +823,8 @@ class NativeRendererBroker {
         return this.sendIfRunning('set_deck_monitor_width', args, { fallback: null, timeoutMs: 2500 });
       case 'native_renderer_set_stage3d_scene':
         return this.sendIfRunning('set_stage3d_scene', args, { fallback: null, timeoutMs: 2500 });
+      case 'native_renderer_apparition_validate':
+        return this.sendIfRunning('apparition_validate', args, { fallback: null, timeoutMs: 8000 });
       case 'native_renderer_get_stage3d_scene_summary':
         return this.sendIfRunning('get_stage3d_scene_summary', args, { fallback: null, timeoutMs: 2500 });
       case 'native_renderer_set_projection_sim_scene':

@@ -35,11 +35,11 @@ export function apparitionControlsFor(defaults: ApparitionDefaults): ParamContro
 }
 
 export const apparitionControls: ParamControl[] = [
-  { kind: 'toggle', group: 'Surface', key: 'taa', label: 'Temporal antialiasing', default: true },
-  { kind: 'slider', group: 'Surface', key: 'reflections', label: 'Screen reflections', min: 0, max: 1, step: 0.01, default: 1 },
   { kind: 'select', group: 'Surface', key: 'finish', label: 'Metal finish', default: 'polished', options: FINISHES },
   { kind: 'slider', group: 'Surface', key: 'finishAmount', label: 'Finish amount', min: 0, max: 1, step: 0.01, default: 0.6,
     showWhen: { finish: FINISHES.filter((f) => f.value !== 'polished').map((f) => f.value) } },
+  { kind: 'toggle', group: 'Surface', key: 'taa', label: 'Temporal antialiasing', default: true },
+  { kind: 'slider', group: 'Surface', key: 'reflections', label: 'Screen reflections', min: 0, max: 1, step: 0.01, default: 1 },
 ];
 
 const unit = (value: unknown, fallback: number) => {

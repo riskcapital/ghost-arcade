@@ -5,6 +5,7 @@
 // camera/material uniform and the GPU draws the mesh depth-tested with
 // the release renderer's lighting model, materials, and deformations.
 import type { Model3DContent } from '$lib/types';
+import { MUSIC_BAND, musicBandSignals } from '$lib/audio/audioMotion';
 import { getModel3DLightingProfile } from '$lib/model3d/Model3DRenderer';
 import { MODEL3D_DEFORM_ORDER, model3dDeformAxisIndex } from '$lib/model3d/model3dDeforms';
 
@@ -528,6 +529,9 @@ export interface Model3DNativeGraphOptions {
   audioHigh?: number;
   audioBeat?: number;
   audioBeatPhase?: number;
+  /** Smooth music for the `music` band (default: the show's own). */
+  audioSwell?: number;
+  audioSurge?: number;
   includeSnapshot?: boolean;
   /** The mesh's bounding diagonal in its normalized units (see loadModel3DNativeMesh). */
   meshDiagonal?: number;
@@ -556,10 +560,12 @@ export function buildModel3DNativeComputeGraph(options: Model3DNativeGraphOption
     high: finite(options.audioHigh, 0),
     all: finite(options.audioLevel, 0),
   };
+  // Music: the swell breathes the scale and the surge blooms the beat punch, so it never jumps.
+  const music = au.enabled && au.audioBand === MUSIC_BAND ? musicBandSignals(options.audioSwell, options.audioSurge) : null;
   const audioLevel = au.enabled
-    ? clamp(bandMap[String(au.audioBand ?? 'all')] ?? bandMap.all, 0, 1.5)
+    ? clamp(music ? music.level : bandMap[String(au.audioBand ?? 'all')] ?? bandMap.all, 0, 1.5)
     : 0;
-  const beat = au.enabled ? clamp(finite(options.audioBeat, 0), 0, 2) : 0;
+  const beat = au.enabled ? clamp(music ? music.beat : finite(options.audioBeat, 0), 0, 2) : 0;
   if (audioLevel > 0) {
     // scaleResponse: model.scale *= 1 + level * response * 0.5
     const boost = 1 + audioLevel * clamp(finite(au.scaleResponse, 0), 0, 4) * 0.5;

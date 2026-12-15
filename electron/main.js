@@ -2395,6 +2395,9 @@ function spawnFfmpegConversion({
   if (activeVideoConverterJob && activeVideoConverterJob !== reservedJob) {
     throw new Error('A video conversion is already running.');
   }
+  if (require('./ipad-export-media.cjs').ipadMediaQueueBusy()) {
+    throw new Error('An export for iPad is converting media. Try again when it finishes.');
+  }
 
   return new Promise((resolve, reject) => {
     const child = spawn(ffmpegPath, args, { windowsHide: true });
@@ -7465,6 +7468,7 @@ function listSpoutSenders() {
 // the bridge to the renderer: tools run there, because that is where the
 // stores are, so each call crosses IPC and waits for a reply.
 const { createMcpHttpServer, toolsFor: mcpToolsFor } = require('./mcp-server.cjs');
+const { writeEndpointFile: writeMcpEndpointFile, removeEndpointFile: removeMcpEndpointFile } = require('./mcp-endpoint-file.cjs');
 
 let mcpServer = null;
 let mcpToken = null;
@@ -7504,6 +7508,7 @@ async function startMcpServer(win, port, presenter = false) {
       tools: mcpToolsFor({ presenter: presenter === true }),
       onLog: (msg) => console.log('[MCP]', msg),
     });
+    writeMcpEndpointFile(app.getPath('userData'), { port: mcpPort, token: mcpToken });
     return { ok: true, port: mcpPort, token: mcpToken };
   } catch (err) {
     mcpServer = null;
@@ -7517,6 +7522,7 @@ async function startMcpServer(win, port, presenter = false) {
 }
 
 function stopMcpServer() {
+  removeMcpEndpointFile(app.getPath('userData'));
   if (mcpServer) {
     try { mcpServer.close(); } catch {}
     mcpServer = null;
@@ -7742,7 +7748,7 @@ function watchInterfaceScale(win) {
 
 // Main-process IPC handlers live in electron/ipc/<domain>.cjs. Each exports
 // register(ctx); ctx (createIpcContext below) carries what they use from here.
-const IPC_REGISTRARS = ['midi', 'sensors', 'sim', 'slices', 'outputs', 'media', 'project', 'addons', 'presenter', 'mapping', 'core', 'app'];
+const IPC_REGISTRARS = ['midi', 'sensors', 'sim', 'slices', 'outputs', 'media', 'project', 'addons', 'presenter', 'mapping', 'core', 'app', 'ipad-export', 'ipad-export-dialog', 'ipad-export-prerender', 'apparition'];
 function registerIpcHandlers() {
   const ctx = createIpcContext();
   for (const name of IPC_REGISTRARS) require(`./ipc/${name}.cjs`).register(ctx);
@@ -9392,6 +9398,7 @@ function cleanupAndQuit() {
   runCleanupStep('destroyNdiSenders', destroyNdiSenders);
   runCleanupStep('destroyNdiReceivers', destroyNdiReceivers);
   runCleanupStep('stopNativeRenderer', () => nativeRendererBroker.shutdownSync());
+  runCleanupStep('stopMcpServer', stopMcpServer);
   runCleanupStep('shutdownLink', shutdownLink);
   runCleanupStep('stopNativeMidi', () => nativeMidiHost.stop());
   runCleanupStep('stopOSC', stopOSC);

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, createEventDispatcher } from 'svelte';
+  import { portal } from '../utils/portal';
   import { parseISF } from '../isf/parser';
   import MusicMotionMark from './MusicMotionMark.svelte';
   import { isMusicMotionShaderFile } from '../isf/musicMotionShaders';
@@ -276,7 +277,9 @@
 <svelte:window on:keydown={handleKeydown} />
 
 {#if isOpen}
-  <div data-help-page="custom-shaders" class="shader-library-backdrop" on:click={onClose}>
+  <!-- Moved to <body>: inside the Media Tray it sat under the VJ dock, whatever its z-index. -->
+  <div style="display: contents">
+  <div data-help-page="custom-shaders" class="shader-library-backdrop" use:portal on:click={onClose}>
     <div class="shader-library-modal" on:click|stopPropagation>
       <!-- Header -->
       <div class="sl-header">
@@ -431,6 +434,7 @@
         </div>
       </div>
     </div>
+  </div>
   </div>
 {/if}
 

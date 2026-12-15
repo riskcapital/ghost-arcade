@@ -16,6 +16,7 @@
 //! description into a native graph layer's source frame (kind `forge`).
 #![allow(dead_code)]
 
+pub(crate) mod apparition;
 pub(crate) mod backdrop;
 pub(crate) mod camera;
 pub(crate) mod depth;
@@ -33,6 +34,8 @@ pub(crate) mod swarm;
 pub(crate) mod data_sculpture;
 pub(crate) mod data_room;
 mod kinetic;
+pub(crate) use kinetic::AudioMotion;
+mod blocks;
 mod orrery;
 mod flora;
 mod tectonic;
@@ -61,6 +64,8 @@ mod apparition_bench;
 mod bench;
 #[cfg(test)]
 mod gate;
+#[cfg(test)]
+mod blocks_stills;
 #[cfg(test)]
 mod matter_stills;
 #[cfg(test)]

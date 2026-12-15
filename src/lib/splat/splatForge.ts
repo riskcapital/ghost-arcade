@@ -14,6 +14,7 @@
  */
 import type { LiveEmitterSet } from '../control/liveEmitters';
 import type { SplatContent } from '../types';
+import { MUSIC_BAND, musicBandSignals } from '../audio/audioMotion';
 import type { SplatParamDescriptor } from './splatParamSchema';
 
 /** The Forge fields a Splat layer may carry (all optional: older projects). */
@@ -237,7 +238,8 @@ export function splatForgeParams(content: SplatContent, path: string, live?: Liv
     shardSpin: v('forgeShardSpin'),
     curl: v('forgeCurl'),
     bar: v('forgeBar'),
-    impulse: v('forgeImpulse'),
+    // Audio on the Music band: each hit's soft surge shatters it, a bloom rather than a snap.
+    impulse: content.audioEnabled && content.audioBand === MUSIC_BAND ? Math.max(v('forgeImpulse'), musicBandSignals().beat) : v('forgeImpulse'),
     ...liveShatterBrush(live, eye, CAMERA_TARGET, fov),
   });
 

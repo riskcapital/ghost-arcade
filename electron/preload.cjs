@@ -13,6 +13,9 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 // Allowed IPC commands — restrict renderer to known-safe operations
 const ALLOWED_IPC_COMMANDS = new Set([
+  // Apparition bundles (electron/ipc/apparition.cjs)
+  'apparition_list', 'apparition_read', 'apparition_save', 'apparition_delete', 'apparition_open_folder',
+  'apparition_read_archive', 'apparition_pick_import', 'apparition_export',
   // Window chrome
   'window_buttons_visible',
   // Spout
@@ -100,6 +103,8 @@ const ALLOWED_IPC_COMMANDS = new Set([
   'media_icloud_download',
   'save_project_file', 'prepare_project_media', 'take_pending_project_open',
   'export_project_package', 'cancel_project_package', 'open_project_package',
+  'ipad_export_start', 'ipad_export_cancel', 'ipad_export_prerender_adopt', 'ipad_export_prerender_discard',
+  'ipad_export_temp_write', 'ipad_export_soundtrack', 'ipad_export_temp_discard', 'ipad_export_reveal',
   'inspect_video_import',
   'open_project_dialog',
   'set_window_buttons_visible',
@@ -179,6 +184,7 @@ const ALLOWED_IPC_COMMANDS = new Set([
 	  'native_renderer_get_output_shared_texture_snapshot',
 	  'native_renderer_set_stage3d_scene',
   'native_renderer_get_stage3d_scene_summary',
+  'native_renderer_apparition_validate',
   'native_renderer_set_projection_sim_scene',
   'native_renderer_get_projection_sim_scene_summary',
   'native_renderer_set_projection_sim_meshes',
@@ -264,7 +270,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
    * Returns a cleanup function that removes the listener.
    */
   on: (channel, callback) => {
-    const allowed = ['app-before-quit', 'app-quit-requested', 'director-stream-chunk', 'director-stream-end', 'demo-download-progress', 'spout-osr-status', 'texshare-atlas-status', 'stage3d-fullscreen-changed', 'stage3d-visibility-changed', 'projection-sim-fullscreen-changed', 'sim-window-moved', 'video-converter-progress', 'video-loop-progress', 'open-project-file', 'project-package-progress', 'win-maximized-changed', 'preview-monitor-state', 'preview-monitor-status', 'install-mode-paused', 'install-mode-quit-refused', 'code-update-progress', 'link-event', 'native-midi-messages', 'native-midi-ports', 'slice-windows-changed', 'displays-changed', 'open-settings', 'stage3d-relay-changed', 'js-plugin-paused', 'speaker-view-state', 'speaker-view-command', 'speaker-view-closed', 'datahub-frame', 'datahub-layout', 'datahub-status', 'datahub-event'];
+    const allowed = ['app-before-quit', 'app-quit-requested', 'director-stream-chunk', 'director-stream-end', 'demo-download-progress', 'spout-osr-status', 'texshare-atlas-status', 'stage3d-fullscreen-changed', 'stage3d-visibility-changed', 'projection-sim-fullscreen-changed', 'sim-window-moved', 'video-converter-progress', 'video-loop-progress', 'open-project-file', 'project-package-progress', 'ipad-export-progress', 'win-maximized-changed', 'preview-monitor-state', 'preview-monitor-status', 'install-mode-paused', 'install-mode-quit-refused', 'code-update-progress', 'link-event', 'native-midi-messages', 'native-midi-ports', 'slice-windows-changed', 'displays-changed', 'open-settings', 'stage3d-relay-changed', 'js-plugin-paused', 'speaker-view-state', 'speaker-view-command', 'speaker-view-closed', 'datahub-frame', 'datahub-layout', 'datahub-status', 'datahub-event', 'apparition-changed'];
     if (!allowed.includes(channel)) return () => {};
     const handler = (_event, ...args) => callback(...args);
     ipcRenderer.on(channel, handler);

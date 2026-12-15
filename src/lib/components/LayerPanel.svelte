@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dropSpecterOnLayerRow } from '../specters/specterMapping';
   import { isMac } from '../bridge';
   import { duplicateLayerOwnLines } from '../utils/layerCopy';
   import Scene3DProperties from './scene3d/Scene3DProperties.svelte';
@@ -395,6 +396,11 @@
 
   function handleLayerDrop(toIndex: number, e: DragEvent) {
     e.preventDefault();
+    // A Specter from the Media Tray (see specters/specterMapping.ts).
+    if (draggedIndex === null && $layers[toIndex] && dropSpecterOnLayerRow($layers[toIndex].id, e.dataTransfer)) {
+      dragOverIndex = null;
+      return;
+    }
     if (draggedIndex !== null && draggedIndex !== toIndex) {
       const draggedLayer = $layers[draggedIndex];
       const targetLayer = $layers[toIndex];
@@ -1270,6 +1276,16 @@
                 <circle cx="15" cy="13" r="0.8"/>
               </svg>
               Splat / point cloud
+            </button>
+            <button
+              title="Add Map Blocks: facade stones that open onto a live layer"
+              onclick={() => { project.addMapBlocksLayer(); showAddLayerMenu = false; }}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="3" y="4" width="18" height="16"/>
+                <path d="M3 9.5h18M3 15h18M9 4v5.5M15 9.5V15M9 15v5"/>
+              </svg>
+              Map Blocks
             </button>
             <button
               title="Add 3D model layer"
@@ -2242,7 +2258,7 @@
           {:else}
 
           <div class="layer-properties media-properties">
-        <h4>Properties ({layer.type === 'lines' ? 'Lines' : layer.type === 'svg' ? 'SVG' : layer.type === 'color' ? 'Color' : layer.type === 'splat' ? 'Point cloud' : layer.type === 'model3d' ? '3D model' : layer.type === 'interactive' ? (layer.source?.effectSource?.scene3d ? 'Interactive 3D' : 'Interactive') : 'Media'})</h4>
+        <h4>Properties ({layer.type === 'lines' ? 'Lines' : layer.type === 'svg' ? 'SVG' : layer.type === 'color' ? 'Color' : layer.type === 'splat' ? 'Point cloud' : layer.type === 'model3d' ? '3D model' : layer.type === 'map-blocks' ? 'Map Blocks' : layer.type === 'interactive' ? (layer.source?.effectSource?.scene3d ? 'Interactive 3D' : 'Interactive') : 'Media'})</h4>
         <!-- Source picks where a surface's picture comes from, so it only
              belongs on the layers that route someone else's feed. A media or
              custom-shape layer draws its own content -- video, shader,
@@ -2355,6 +2371,10 @@
             {:else}
               <span class="no-file-info">Load a PLY or .splat file in the right panel</span>
             {/if}
+          </div>
+        {:else if layer.type === 'map-blocks'}
+          <div class="model3d-info">
+            <span class="no-file-info">Wall, roles and room in the right panel</span>
           </div>
         {:else if layer.type === 'model3d'}
           <!-- Model3D layer: info pointing to right panel -->
