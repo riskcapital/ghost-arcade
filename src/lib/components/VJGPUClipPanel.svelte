@@ -1,6 +1,7 @@
 <script lang="ts">
   import { mediaLibrary } from '../stores/media';
   import GpuShaderPicker from './gpu/GpuShaderPicker.svelte';
+  import SpecterPresetSave from './gpu/SpecterPresetSave.svelte';
   import { createAssetRefFromFile } from '../storage/assetRegistry';
   import { GPU_SHADER_CATALOG, getShaderDef } from '../renderer/gpuShaderCatalog';
   import { carryGpuShaderInput, gpuLayerAwaitingInput } from '../renderer/gpuShaderInput';
@@ -10,6 +11,8 @@
 
   export let content: GPULayerContent;
   export let onUpdate: (updates: Partial<GPULayerContent>) => void;
+  /** Render-core layer ids of the VJ row, for a preset's picture. */
+  export let layerIds: readonly string[] = [];
 
   let fileInput: HTMLInputElement;
   let fileSourceKey = '';
@@ -58,6 +61,8 @@
       params: carryGpuShaderInput(content.shaderId, content.params, shaderId,
         { ...nextDef.defaultParams, ...(paramsByShader[shaderId] || {}) }, nextDef),
       paramsByShader,
+      lookId: undefined,
+      lookLabel: undefined,
     });
   }
 
@@ -112,6 +117,18 @@
 <div data-help-page="gpu-instruments" class="gpu-clip-panel">
   <div class="section-label">Shader</div>
   <GpuShaderPicker shaders={GPU_SHADER_CATALOG} currentId={content.shaderId} onPick={setShader} />
+  {#if shaderDef.looks?.length}
+    <div class="section-label">Looks</div>
+    <div class="look-row">
+      {#each shaderDef.looks as look (look.id)}
+        <!-- From the shader's defaults, so a Look never inherits the last one's settings. -->
+        <button class="look-btn" class:active={content.lookId === look.id} title={look.label}
+          onclick={() => onUpdate({ params: { ...shaderDef.defaultParams, ...look.params }, lookId: look.id, lookLabel: look.label })}>{look.label}</button>
+      {/each}
+    </div>
+  {/if}
+
+  <SpecterPresetSave shaderId={content.shaderId} lookId={content.lookId} params={content.params} {layerIds} />
 
   <div class="section-label">Layer</div>
   <label class="range-row">
@@ -209,6 +226,10 @@
   .gpu-clip-panel { display: flex; flex-direction: column; gap: 8px; padding: 8px 10px 14px; color: var(--ga-ink-1, #ada9a2); font-size: var(--ga-text-control, 12px); }
   .section-label { margin-top: 6px; color: var(--ga-ink-2, #89857e); font-size: var(--ga-text-eyebrow, 10px); font-weight: 700; letter-spacing: var(--ga-eyebrow-tracking, 0.08em); line-height: 1.2; text-transform: uppercase; }
   button { font-family: inherit; }
+  .look-row { display: flex; flex-wrap: wrap; gap: 6px; }
+  .look-btn { padding: 4px 9px; font-size: 11px; color: inherit; background: var(--ga-surface-2, rgba(255, 255, 255, 0.04)); border: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.12)); border-radius: var(--ga-r-hard, 3px); cursor: pointer; }
+  .look-btn:hover { color: var(--ga-ink-0, #fff); }
+  .look-btn.active { color: var(--ga-selection-ink, #e0e8ff); background: var(--ga-selection-bg, #1f3170); border-color: var(--ga-selection-line, #5278ff); }
   .control-group { display: flex; flex-direction: column; gap: 6px; }
   .range-row { display: grid; grid-template-columns: minmax(80px, 0.9fr) minmax(90px, 1.6fr) 44px; align-items: center; gap: 8px; min-height: var(--ga-control-h-sm, 22px); }
   .range-row input { width: 100%; accent-color: var(--ga-slider-fill, var(--ga-selection-line, #5278ff)); }

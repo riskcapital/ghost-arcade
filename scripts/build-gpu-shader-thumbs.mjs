@@ -7,6 +7,8 @@
 //   GA_USER_DATA_DIR=<scratch> VITE_DEV_SERVER_URL=http://localhost:<vite> npx electron . --remote-debugging-port=<port>
 //   node scripts/build-gpu-shader-thumbs.mjs <url-substring> <port> [settleSeconds] [demo-clip.mp4]
 //   GA_THUMB_ONLY=id1,id2 draws just those shaders and keeps every other picture.
+//   GA_THUMB_LOOKS=1 also draws each Look, as <id>__<look>.jpg (the Specters
+//   tab shows a Look's own picture when there is one).
 //
 // Use a throwaway profile: the script adds a GPU layer to the open project.
 import WebSocket from 'ws';
@@ -40,12 +42,13 @@ async function evaluate(expression) {
   return msg.result?.result?.value;
 }
 
-const fileOf = (id) => `${id.replace(/[^a-z0-9_-]+/gi, '-')}.jpg`;
+const safe = (id) => id.replace(/[^a-z0-9_-]+/gi, '-');
+const fileOf = (id, look) => `${safe(id)}${look ? `__${safe(look)}` : ''}.jpg`;
 
 const shaders = await evaluate(`(async () => {
   const c = await import('/src/lib/renderer/gpuShaderCatalog.ts');
   return c.NATIVE_READY_GPU_SHADER_CATALOG.map((s) => ({
-    id: s.id, label: s.label, needsSource: !!s.needsSource, category: s.category,
+    id: s.id, label: s.label, needsSource: !!s.needsSource, category: s.category, looks: (s.looks ?? []).map((l) => l.id),
     sourceKeys: s.paramSchema.filter((p) => p.kind === 'media-source').map((p) => p.key),
   }));
 })()`);
@@ -76,11 +79,13 @@ for (const s of shaders) {
   if (only.size && !only.has(s.id)) continue;
   if (/kinect|depth/i.test(`${s.id} ${s.category}`) || (s.needsSource && !demoLayerId)) { console.log('skip (needs an input)', s.label); continue; }
   const input = Object.fromEntries((demoLayerId ? s.sourceKeys : []).map((k) => [k, { type: 'layer', layerId: demoLayerId }]));
+  for (const look of [null, ...(process.env.GA_THUMB_LOOKS ? s.looks : [])]) {
   const dataUrl = await evaluate(`(async () => {
     const { project } = window.__ghostArcade;
     const c = await import('/src/lib/renderer/gpuShaderCatalog.ts');
     const def = c.getShaderDef(${JSON.stringify(s.id)});
-    project.updateGPULayerContent(${JSON.stringify(layerId)}, { shaderId: def.id, params: { ...def.defaultParams, ...${JSON.stringify(input)} }, paramsByShader: {} });
+    const look = def.looks?.find((l) => l.id === ${JSON.stringify(look)});
+    project.updateGPULayerContent(${JSON.stringify(layerId)}, { shaderId: def.id, params: { ...def.defaultParams, ...(look?.params ?? {}), ...${JSON.stringify(input)} }, paramsByShader: {} });
     await new Promise((r) => setTimeout(r, ${Number(settleArg) * 1000}));
     let snap = null;
     for (let i = 0; i < 40 && !snap?.rgba_b64; i++) {
@@ -100,10 +105,11 @@ for (const s of shaders) {
     g.putImageData(img, 0, 0);
     return canvas.toDataURL('image/jpeg', 0.82);
   })()`);
-  if (!dataUrl) { console.log('no frame', s.label); continue; }
-  fs.writeFileSync(path.join(out, fileOf(s.id)), Buffer.from(dataUrl.split(',')[1], 'base64'));
-  written.push(fileOf(s.id));
-  console.log('ok', s.label);
+  if (!dataUrl) { console.log('no frame', s.label, look ?? ''); continue; }
+  fs.writeFileSync(path.join(out, fileOf(s.id, look)), Buffer.from(dataUrl.split(',')[1], 'base64'));
+  written.push(fileOf(s.id, look));
+  console.log('ok', s.label, look ?? '');
+  }
 }
 
 for (const id of [layerId, demoLayerId].filter(Boolean)) await evaluate(`window.__ghostArcade.project.removeLayer?.(${JSON.stringify(id)}) ?? null`);

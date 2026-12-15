@@ -3,7 +3,7 @@
 // path and a tab the tray can actually switch to never drift apart.
 
 /** Tab order a controller steps through with `tray:tab` / `tray:tab:next|prev`. */
-export const TRAY_TAB_ORDER = ['shaders', 'js', 'library', 'videos', 'images', 'sources', 'plugins'] as const;
+export const TRAY_TAB_ORDER = ['specters', 'shaders', 'js', 'library', 'videos', 'images', 'sources', 'plugins'] as const;
 
 export type TrayTab = typeof TRAY_TAB_ORDER[number];
 
@@ -12,6 +12,7 @@ export type TrayTab = typeof TRAY_TAB_ORDER[number];
  * canonical names. Keep every key short enough to fit a controller overlay.
  */
 export const TRAY_TAB_ALIASES: Record<string, TrayTab> = {
+  spec: 'specters', specters: 'specters', '3d': 'specters', apparition: 'specters',
   fx: 'shaders', shaders: 'shaders',
   js: 'js',
   saved: 'library', library: 'library',

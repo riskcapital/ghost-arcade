@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dropSpecterOnLayerRow } from '../specters/specterMapping';
   import { isMac } from '../bridge';
   import { duplicateLayerOwnLines } from '../utils/layerCopy';
   import Scene3DProperties from './scene3d/Scene3DProperties.svelte';
@@ -394,6 +395,11 @@
 
   function handleLayerDrop(toIndex: number, e: DragEvent) {
     e.preventDefault();
+    // A Specter from the Media Tray (see specters/specterMapping.ts).
+    if (draggedIndex === null && $layers[toIndex] && dropSpecterOnLayerRow($layers[toIndex].id, e.dataTransfer)) {
+      dragOverIndex = null;
+      return;
+    }
     if (draggedIndex !== null && draggedIndex !== toIndex) {
       const draggedLayer = $layers[draggedIndex];
       const targetLayer = $layers[toIndex];
