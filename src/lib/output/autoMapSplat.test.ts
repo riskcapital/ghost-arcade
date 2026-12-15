@@ -22,7 +22,7 @@ async function syntheticRun() {
   const decoded = decodeCaptures(plan, captures);
   const depth = renderDepth(room, { noise: 0.008, holes: 0.02, seed: 4 });
   const { width, height } = room.projector.lens;
-  const projector = { id: 'screen-1', name: 'Screen 1', width, height, corners: [], rmsPx: 0, coverage: decoded.coverage, plan, decoded, white: captures[0], captures, timings: {} };
+  const projector = { id: 'screen-1', name: 'Screen 1', width, height, corners: [], rmsPx: 0, coverage: decoded.coverage, plan, decoded, white: captures[0], captures, timings: { captureMs: 0, decodeMs: 0 } };
   const found = autoMapSurfaces([{ id: 'screen-1', width, height, plan, decoded, white: captures[0] }], depth);
   const bundle = JSON.parse(JSON.stringify(await buildDiagnostics({ projector, depth, found, turn: 0, gravity: [0, 1, 0], device: 'test' }))) as AutoMapDiagnostics;
   return { room, bundle };
