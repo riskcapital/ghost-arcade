@@ -112,6 +112,11 @@ fn home(attr: vec4f, seed: f32) -> vec3f {
     let s = value_at(lane, u);
     let turns = max(sc.center.w, 1.0);
     let jitter = (fract(seed * 91.7) - 0.5) * 0.15;
+    if (kind == 6) {
+        let x = (u-0.5)*6.8;
+        let fold = 0.33*sin(x*1.7+sc.motion.x*0.47+lane*0.7);
+        return vec3f(x,(v-0.5)*(2.1+thick*3.0)+fold,(seed-0.5)*1.8)*scale;
+    }
     if (kind == 0) {
         // Ring: one torus per series, nested and tilted apart.
         let a = u * TAU;
@@ -239,6 +244,15 @@ fn simulate(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) g
             acc += normalize(away + vec3f(1e-4)) * sc.flock.w * 30.0 * exp(-dd * dd / (rr * rr));
         }
     }
+    if (frame.figure.w > 0.0) {
+        let nd = frame.view_proj * vec4f(p,1.0);
+        let field = figure_field(nd.xy * (0.5/max(nd.w,0.01)));
+        let outward = field.yz;
+        let tangent = vec2f(-outward.y, outward.x);
+        let strength = frame.figure.z * exp(-max(field.x,0.0)*18.0);
+        let turn = outward * (8.0 + 55.0*max(-field.x,0.0)) + tangent * 4.8;
+        acc += (transpose(frame.view)*vec4f(turn*strength,0.0,0.0)).xyz;
+    }
     v += acc * dt;
     p += v * dt;
     if (dt <= 0.0) { p = goal; v = vec3f(0.0); }
@@ -344,6 +358,7 @@ fn simulate(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) g
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SculptParams {
     pub(crate) form: u32,
+    pub(crate) figure: super::unowned::Figure,
     pub(crate) scale: f32,
     pub(crate) thickness: f32,
     pub(crate) center: [f32; 3],
@@ -400,6 +415,7 @@ impl Default for SculptParams {
     fn default() -> Self {
         Self {
             form: 0,
+            figure: Default::default(),
             scale: 1.6,
             thickness: 0.22,
             center: [0.0, 1.6, 0.0],
@@ -627,4 +643,9 @@ impl SculptState {
 /// `count` sculpture particles drawn through a swarm's visible list.
 pub(crate) fn empty_particles(count: u32) -> Vec<Particle> {
     vec![Particle { pos_size: [0.0; 4], color: [0.0; 4] }; count.max(1) as usize]
+}
+
+#[test]
+fn unowned_simulation_compiles() {
+    super::unowned::validate(format!("{FRAME_PRELUDE}{LIGHT_FNS}struct Particle {{ pos_size: vec4f, color: vec4f }};\n{SHADER}"));
 }

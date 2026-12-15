@@ -24,8 +24,9 @@ export const SCULPTURE_FORMS = [
   { value: 'sphere', label: 'Sphere' },
   { value: 'cloud', label: 'Cloud' },
   { value: 'flock', label: 'Flock' },
+  { value: 'unowned', label: 'Unowned' },
 ];
-const FORM_INDEX: Record<string, number> = { rings: 0, terrain: 1, sphere: 2, helix: 3, cloud: 4, flock: 5 };
+const FORM_INDEX: Record<string, number> = { rings: 0, terrain: 1, sphere: 2, helix: 3, cloud: 4, flock: 5, unowned: 6 };
 
 export const SCULPTURE_STYLES = [
   { value: 'grain', label: 'Grain' },
@@ -61,6 +62,15 @@ export const forgeSculptureParamSchema: ParamControl[] = [
   { kind: 'data-field', key: 'field4', label: 'Strand 4', default: 'off', group: 'Data' },
 
   { kind: 'select', key: 'form', label: 'Form', options: SCULPTURE_FORMS, default: 'helix', group: 'Form' },
+  { kind: 'select', key: 'silhouette', label: 'Negative space', options: [{ value: 'white', label: 'White' }, { value: 'black', label: 'Black' }], default: 'white', group: 'Figure', showWhen: { form: 'unowned' } },
+  { kind: 'select', key: 'movement', label: 'Movement', options: [{ value: 'idle', label: 'Idle' }, { value: 'walk', label: 'Walk' }, { value: 'run', label: 'Run' }], default: 'idle', group: 'Figure', showWhen: { form: 'unowned' } },
+  { kind: 'slider', key: 'figureSize', label: 'Figure size', min: 0.2, max: 1.2, step: 0.01, default: 0.78, group: 'Figure', showWhen: { form: 'unowned' } },
+  { kind: 'slider', key: 'figureX', label: 'Horizontal position', min: -0.6, max: 0.6, step: 0.01, default: 0, group: 'Figure', showWhen: { form: 'unowned' } },
+  { kind: 'slider', key: 'build', label: 'Body build', min: 0.65, max: 1.5, step: 0.01, default: 1, group: 'Figure', showWhen: { form: 'unowned' } },
+  { kind: 'slider', key: 'shoulders', label: 'Shoulders', min: 0.7, max: 1.4, step: 0.01, default: 1, group: 'Figure', showWhen: { form: 'unowned' } },
+  { kind: 'slider', key: 'hips', label: 'Hips', min: 0.7, max: 1.4, step: 0.01, default: 1, group: 'Figure', showWhen: { form: 'unowned' } },
+  { kind: 'slider', key: 'pace', label: 'Pace', min: 0, max: 2, step: 0.01, default: 1, group: 'Figure', showWhen: { form: 'unowned' } },
+  { kind: 'slider', key: 'wake', label: 'Particle wake', min: 0, max: 2, step: 0.01, default: 1, group: 'Figure', showWhen: { form: 'unowned' } },
   { kind: 'slider', key: 'scale', label: 'Size', min: 0.3, max: 3, step: 0.01, default: 1.3, group: 'Form' },
   { kind: 'slider', key: 'thickness', label: 'Thickness', min: 0, max: 0.6, step: 0.005, default: 0.14, group: 'Form' },
   { kind: 'slider', key: 'turns', label: 'Turns', min: 0.5, max: 8, step: 0.05, default: 2.5, group: 'Form', showWhen: { form: 'helix' } },
@@ -187,6 +197,17 @@ export function forgeSculptureParams(
           count,
           rows,
           form: FORM_INDEX[form],
+          ...(form === 'unowned' ? {
+            paper: p.silhouette !== 'black',
+            gait: p.movement === 'run' ? 2 : p.movement === 'walk' ? 1 : 0,
+            figureSize: num(p.figureSize, 0.78, 0.2, 1.2),
+            figureX: num(p.figureX, 0, -0.6, 0.6),
+            build: num(p.build, 1, 0.65, 1.5),
+            shoulders: num(p.shoulders, 1, 0.7, 1.4),
+            hips: num(p.hips, 1, 0.7, 1.4),
+            pace: num(p.pace, 1, 0, 2),
+            wake: num(p.wake, 1, 0, 2),
+          } : {}),
           scale,
           thickness: num(p.thickness, 0.14, 0, 0.6),
           turns: num(p.turns, 2.5, 0.5, 8),
@@ -239,6 +260,10 @@ export function forgeSculptureParams(
 /** One-click starting points (GPULayerPanel's Looks row). */
 export const SCULPTURE_LOOKS: GpuShaderLook[] = [
   { id: 'helix', label: 'Data helix', params: {} },
+  {
+    id: 'unowned', label: 'Unowned',
+    params: { form: 'unowned', silhouette: 'white', movement: 'idle', count: '400000', style: 'ribbons', palette: 'mono', angle: 0, orbit: 0, height: 1.6, distance: 8, lens: 30, scale: 1.35, flow: 1.15, pull: 2.4, ribbon: 0.19, size: 0.65, glow: 1.25, bloom: 0.04 },
+  },
   {
     id: 'woven',
     label: 'Woven strands',

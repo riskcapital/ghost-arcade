@@ -248,7 +248,18 @@ impl Producer {
                     count: f(v, "count", 1000.0, 4_000_000.0, 600_000.0) as u32,
                     rows: if rows.is_empty() { vec![-1, -1, -1] } else { rows },
                     params: super::data_sculpture::SculptParams {
-                        form: f(v, "form", 0.0, 5.0, 3.0) as u32,
+                        form: f(v, "form", 0.0, 6.0, 3.0) as u32,
+                        figure: super::unowned::Figure {
+                            height: f(v, "figureSize", 0.2, 1.2, 0.78),
+                            white: b(v, "paper", true),
+                            build: f(v, "build", 0.65, 1.5, 1.0),
+                            hips: f(v, "hips", 0.7, 1.4, 1.0),
+                            shoulders: f(v, "shoulders", 0.7, 1.4, 1.0),
+                            gait: f(v, "gait", 0.0, 2.0, 0.0) as u32,
+                            pace: f(v, "pace", 0.0, 2.0, 1.0),
+                            x: f(v, "figureX", -0.6, 0.6, 0.0),
+                            wake: f(v, "wake", 0.0, 2.0, 1.0),
+                        },
                         scale: f(v, "scale", 0.1, 20.0, 1.3),
                         thickness: f(v, "thickness", 0.0, 5.0, 0.14),
                         center: v3(v, "center", [0.0, 1.6, 0.0]),
@@ -1035,6 +1046,10 @@ impl ForgeLayer {
             time,
         };
         {
+            self.forge.figure = desc.producers.iter().find_map(|p| match p {
+                Producer::Sculpture { params, .. } if params.form == 6 => Some(params.figure),
+                _ => None,
+            });
             let prepared = self.forge.prepare(device, queue, &scene);
             match self.matter.as_mut() {
                 Some(matter) => {
