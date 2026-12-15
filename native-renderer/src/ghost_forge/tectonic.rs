@@ -1,0 +1,129 @@
+//! Fracture Engine. A single envelope drives the cut faces, spines and buried lamp.
+use super::{
+    kinetic::{AsymmetricMemory, KineticMesh},
+    swarm::Conduct,
+};
+const SHADER: &str = include_str!("tectonic.wgsl");
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Settings {
+    pub speed: f32,
+    pub pressure: f32,
+    pub cleavage: f32,
+    pub cycle: f32,
+    pub memory: f32,
+    pub audio: f32,
+    pub spread: f32,
+    pub torque: f32,
+    pub spines: f32,
+    pub glow: f32,
+    pub conduct: Conduct,
+    pub bands: [f32; 2],
+}
+#[derive(Default)]
+struct Fault {
+    history: AsymmetricMemory,
+    last: Option<f32>,
+    opening: f32,
+    velocity: f32,
+}
+impl Fault {
+    fn step(
+        &mut self,
+        t: f32,
+        speed: f32,
+        drive: f32,
+        threshold: f32,
+        cycle: f32,
+        memory: f32,
+    ) -> [f32; 4] {
+        let dt = t - self.last.replace(t).unwrap_or(t);
+        let [phase, strain, tail, _] = self.history.advance(t, speed, drive, drive, memory, 0.68);
+        let stress = drive.max(cycle * (0.5 + 0.5 * (phase * 1.42).sin()).powi(3));
+        let goal = ((stress - threshold) / 0.14).clamp(0., 1.);
+        // Integrate in short steps so a dropped frame cannot launch the slabs.
+        if !(0.0..=0.5).contains(&dt) {
+            self.opening = goal;
+            self.velocity = 0.;
+        }
+        let count = (dt.clamp(0., 0.5) * 180.).ceil() as i32;
+        for _ in 0..count {
+            let h = dt / count as f32;
+            let w = if goal > self.opening {
+                26.
+            } else {
+                14. / (1. + memory * 3.)
+            };
+            self.velocity += h * (w * w * (goal - self.opening) - 1.23 * w * self.velocity);
+            self.opening += self.velocity * h;
+            if self.opening < 0. {
+                self.opening = 0.;
+                self.velocity = 0.;
+            }
+        }
+        [phase, self.opening.min(1.15), stress.max(strain), tail]
+    }
+}
+#[derive(Default)]
+pub(super) struct Engine {
+    slabs: Option<KineticMesh<48, 9, 16, 3>>,
+    needles: Option<KineticMesh<768, 9, 7, 3>>,
+    fault: Fault,
+}
+impl Engine {
+    pub fn update(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        p: &Settings,
+        t: f32,
+    ) -> (&super::gbuffer::GpuMesh, &super::gbuffer::GpuMesh, f32) {
+        let touch = p.conduct.forces.iter().fold(0f32, |a, b| a.max(b[3]));
+        let drive = (p.pressure + p.audio * p.bands[0] + touch + p.conduct.shake).clamp(0., 1.);
+        let motion = self
+            .fault
+            .step(t, p.speed, drive, p.cleavage, p.cycle, p.memory);
+        let mut data = [
+            motion,
+            [p.spread, p.torque, p.spines, (p.bands[1] * p.audio).min(1.)],
+            [0.; 4],
+        ];
+        let slabs = self
+            .slabs
+            .get_or_insert_with(|| KineticMesh::new(device, SHADER));
+        slabs.dispatch(queue, encoder, 48, data);
+        data[2][0] = 1.;
+        let needles = self
+            .needles
+            .get_or_insert_with(|| KineticMesh::new(device, SHADER));
+        needles.dispatch(queue, encoder, 768, data);
+        (&slabs.mesh, &needles.mesh, motion[1])
+    }
+}
+#[test]
+fn tectonic_lock() {
+    let mut f = Fault::default();
+    for i in 0..60 {
+        assert_eq!(f.step(i as f32 / 60., 1., 0.4, 0.5, 0., 0.4)[1], 0.);
+    }
+    for i in 60..72 {
+        f.step(i as f32 / 60., 1., 1., 0.5, 0., 0.4);
+    }
+    assert!(f.opening > 0.95);
+    for i in 72..180 {
+        f.step(i as f32 / 60., 1., 0., 0.5, 0., 0.4);
+    }
+    assert_eq!(f.opening, 0.);
+}
+#[test]
+fn tectonic_shader() {
+    let module = naga::front::wgsl::parse_str(SHADER)
+        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(SHADER)));
+    naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::empty(),
+    )
+    .validate(&module)
+    .unwrap();
+}

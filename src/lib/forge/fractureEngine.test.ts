@@ -1,0 +1,21 @@
+import { expect, it } from 'vitest';
+import { tectonicDef, tectonicParams } from './fractureEngine';
+it('loads six fracture looks with the static glass and shadowed core', () => {
+  expect(tectonicDef.looks).toHaveLength(6);
+  for (const look of tectonicDef.looks!) {
+    const stage = tectonicParams(look.params).forge;
+    expect(stage.producers[0]).toMatchObject({ kind: 'matter', tectonicCore: true, morphSpeed: 0 });
+    expect(stage.producers[1]).toMatchObject({ kind: 'tectonic', forces: [] });
+    expect(stage.lights[0].shadow).toBe(true);
+    expect(JSON.stringify(stage)).not.toContain('null');
+  }
+});
+it('bounds drive and maps Touch Stage impulses to the fault', () => {
+  const touch = { x: 0, y: 0, z: 0, vx: 0, vy: 0, force: 0.8, color: null };
+  const stage = tectonicParams(
+    { pressure: 2, cycle: -1, cleavage: NaN },
+    { emitters: Array(5).fill(touch), wind: null, tool: 'attract', shake: 0.4 },
+  ).forge;
+  expect(stage.producers[1]).toMatchObject({ pressure: 1, cycle: 0, cleavage: 0.48, shake: 0.4 });
+  expect(stage.producers[1].forces).toHaveLength(4);
+});

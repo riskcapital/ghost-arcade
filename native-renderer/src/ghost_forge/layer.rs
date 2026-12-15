@@ -86,6 +86,7 @@ pub(crate) enum Producer {
     Particles { count: u32, center: Vec3, extent: Vec3, size: f32, color: Vec3, flow: f32, conduct: Conduct },
     /// Glass and liquid (`matter_layer.rs`); one per layer.
     Matter(MatterDesc),
+    Tectonic(super::tectonic::Settings),
     Loom(super::loom::Settings),
     Mill(super::mill::Settings),
     /// A Gaussian splat cloud. `impulse` (0..1) is the beat: each rise
@@ -189,6 +190,14 @@ impl Producer {
                 conduct: Conduct::parse(v),
             },
             "matter" => Producer::Matter(MatterDesc::parse(v)),
+            "tectonic" => Producer::Tectonic(super::tectonic::Settings {
+                speed:f(v,"speed",0.,3.,0.7), pressure:f(v,"pressure",0.,1.,0.),
+                cleavage:f(v,"cleavage",0.,0.86,0.48), cycle:f(v,"cycle",0.,1.,1.),
+                memory:f(v,"memory",0.,1.,0.45), audio:f(v,"audio",0.,4.,1.5),
+                spread:f(v,"spread",0.,1.6,1.), torque:f(v,"torque",0.,2.,1.),
+                spines:f(v,"spines",0.,2.,1.), glow:f(v,"glow",0.,12.,4.),
+                conduct:Conduct::parse(v), bands:[0.;2],
+            }),
             "loom" => Producer::Loom(super::loom::Settings {
                 speed: f(v,"speed",0.,3.,0.9), tension: f(v,"tension",0.,1.,0.2),
                 memory: f(v,"memory",0.,1.,0.45), audio: f(v,"audio",0.,4.,1.5),
@@ -627,6 +636,7 @@ pub(crate) struct ForgeLayer {
     sculpture_live: Vec<bool>,
     sculpture_raw: [f32; 8],
     room: Option<super::data_room::DataRoom>,
+    tectonic: Option<super::tectonic::Engine>,
     loom: Option<super::loom::Loom>,
     mill: Option<super::mill::Mill>,
     /// Draws at 2x and averages down (scenes with hard edges: data rooms).
@@ -693,6 +703,7 @@ impl ForgeLayer {
             sculpture_live: Vec::new(),
             sculpture_raw: [0.0; 8],
             room: None,
+            tectonic: None,
             loom: None,
             mill: None,
             supersample: None,
@@ -1003,6 +1014,22 @@ impl ForgeLayer {
             self.mill = None;
         }
         let mut lights = desc.lights.clone();
+        if let Some(p) = desc.producers.iter().find_map(|p| if let Producer::Tectonic(p) = p { Some(p) } else { None }) {
+            let engine = self.tectonic.get_or_insert_with(Default::default);
+            let (slabs, needles, opening) = engine.update(device,queue,encoder,p,time);
+            let mut emission = [0.;3];
+            if let Some(spot) = lights.first_mut() {
+                spot.intensity *= 0.16 + opening;
+                emission = spot.color.map(|c| c*p.glow);
+            }
+            let model = super::camera::IDENTITY;
+            for (mesh, material) in [
+                (slabs, Material { albedo:[0.068,0.079,0.098], metallic:0.82, roughness:0.26, clearcoat:0.24, emissive:emission, ..MATTE }),
+                (needles, Material { albedo:[0.65,0.71,0.77], metallic:1., roughness:0.095, clearcoat:0.32, ..MATTE }),
+            ] {
+                meshes.push(MeshDraw {mesh,model,prev_model:model,material,casts_shadow:true,look:None,texture:None});
+            }
+        } else { self.tectonic = None; }
         if let Some(p) = desc.producers.iter().find_map(|p| if let Producer::Loom(p) = p { Some(p) } else { None }) {
             let loom = self.loom.get_or_insert_with(|| super::loom::Loom::new(device));
             let (lamp, aim) = loom.update(queue, encoder, p, time);
@@ -1220,6 +1247,9 @@ impl crate::App {
         let format = target.texture.format();
         let mut desc = ForgeSceneDesc::from_params(&graph_layer.params);
         for producer in &mut desc.producers {
+            if let Producer::Tectonic(p) = producer {
+                p.bands = [self.audio0[1], self.audio2[1].max(self.audio0[3])];
+            }
             if let Producer::Loom(loom) = producer {
                 loom.bands = [self.audio0[1], self.audio2[1].max(self.audio0[3])];
             }

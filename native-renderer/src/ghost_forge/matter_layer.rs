@@ -139,6 +139,7 @@ pub(crate) struct GlassShape {
     pub(crate) over_space: bool,
     pub(crate) over_black: bool,
     mill: [f32; 3],
+    tectonic: bool,
     loom: bool,
     loom_form: u8,
     mill_grid: u32,
@@ -146,7 +147,7 @@ pub(crate) struct GlassShape {
 
 impl Default for GlassShape {
     fn default() -> Self {
-        Self { size: 1.0, deform: 0.0, detail: None, drift: 1.0, goo: 1.0, twist: 1.0, offset: [0.0; 2], frost: None, tint: None, over_layer: false, over_space: false, over_black: false, mill: [0.; 3], mill_grid: 144, loom: false, loom_form: 0 }
+        Self { size: 1.0, deform: 0.0, detail: None, drift: 1.0, goo: 1.0, twist: 1.0, offset: [0.0; 2], frost: None, tint: None, over_layer: false, over_space: false, over_black: false, mill: [0.; 3], mill_grid: 144, tectonic: false, loom: false, loom_form: 0 }
     }
 }
 
@@ -176,6 +177,7 @@ impl GlassShape {
             frost: opt("frost", 0.0, 0.6),
             tint,
             over_layer: v.get("backdrop").and_then(Value::as_str) == Some("layer"),
+            tectonic: v.get("tectonicCore").and_then(Value::as_bool).unwrap_or(false),
             loom_form: match v.get("loomForm").and_then(Value::as_str) {
                 Some("vault") => 1, Some("twist") => 2, _ => 0,
             },
@@ -1054,7 +1056,16 @@ impl MatterLayer {
         }
         self.mill_field = [0.; 4];
         let [mode, rotation, evolution] = desc.glass.mill;
-        let dims = if desc.glass.loom && desc.preset == MatterPreset::GyroidGlass {
+        let dims = if desc.glass.tectonic && desc.preset == MatterPreset::GyroidGlass {
+            sdf.min = [-0.34, 0.22, -0.34];
+            sdf.max = [0.34, 1.66, 0.34];
+            sdf.sculpt = Sculpt::default();
+            sdf.forms = vec![Form::new(Shape::TwistBox {
+                half:[0.19,0.64,0.19], round:0.032, twist:2.7,
+            }, [0.,0.94,0.])];
+            sdf.look.absorption = [0.42,1.2,1.7];
+            [72,144,72]
+        } else if desc.glass.loom && desc.preset == MatterPreset::GyroidGlass {
             sdf.min = [-1.8, -0.24, -0.72];
             sdf.max = [1.8, 2.16, 0.0];
             sdf.sculpt = Sculpt::default();

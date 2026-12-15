@@ -1,3 +1,4 @@
+import { tectonicDef } from '$lib/forge/fractureEngine';
 import { loomDef } from '$lib/forge/cathedralLoom';
 import { millDef } from '$lib/forge/moltingMill';
 /**
@@ -849,6 +850,7 @@ export const GPU_SHADER_CATALOG: GpuShaderDef[] = [
   INK_CLOUD_DEF,
   SMOKE_3D_DEF,
   DEPTH_FX_DEF,
+  tectonicDef,
   loomDef,
   millDef,
   FORGE_MATTER_DEF,
@@ -861,6 +863,7 @@ export const NATIVE_READY_GPU_SHADER_IDS = new Set<string>([
   'planet',
   'depth-fx',
   'forge-matter',
+  'forge-tectonic',
   'forge-loom',
   'forge-mill',
   'forge-sculpture',

@@ -1,3 +1,4 @@
+import { tectonicParams } from '$lib/forge/fractureEngine';
 import { loomParams } from '$lib/forge/cathedralLoom';
 import { millParams } from '$lib/forge/moltingMill';
 // Native compute graphs: route requirements, buffers, plugin graphs and graph params.
@@ -818,6 +819,7 @@ export function nativeGraphParamsForLayer(
   if (kind === 'forge' && layer.type === 'gpu') {
     // A Data Sculpture GPU layer: fields resolve to their DataHub history rows.
     const forgeShader = String(layer.gpuLayerContent?.shaderId || '').toLowerCase();
+    if (forgeShader === 'forge-tectonic') return tectonicParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id));
     if (forgeShader === 'forge-loom') return loomParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id));
     if (forgeShader === 'forge-mill') return millParams(layer.gpuLayerContent?.params);
     if (forgeShader === 'forge-sculpture' || forgeShader === 'forge-room') {

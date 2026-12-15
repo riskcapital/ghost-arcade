@@ -1,0 +1,212 @@
+import type { LiveEmitterSet } from '$lib/control/liveEmitters';
+import { deriveDefaults, type GpuShaderDef, type ParamControl } from '$lib/renderer/gpuShaderTypes';
+
+function slider(
+  group: string,
+  key: string,
+  label: string,
+  min: number,
+  max: number,
+  value: number,
+  step = 0.01,
+): ParamControl {
+  return { kind: 'slider', group, key, label, min, max, step, default: value };
+}
+const controls: ParamControl[] = [
+  slider('Fault', 'pressure', 'Pressure', 0, 1, 0),
+  slider('Fault', 'cleavage', 'Cleavage', 0, 0.86, 0.48),
+  slider('Fault', 'cycle', 'Auto rupture', 0, 1, 1),
+  slider('Fault', 'audio', 'Audio response', 0, 4, 1.65),
+  slider('Fault', 'memory', 'Release', 0, 1, 0.52),
+  slider('Fault', 'speed', 'Speed', 0, 3, 0.83),
+  slider('Fault', 'spread', 'Separation', 0, 1.6, 0.94),
+  slider('Fault', 'torque', 'Torque', 0, 2, 0.94),
+  slider('Fault', 'spines', 'Ferrofluid', 0, 2, 1),
+  { kind: 'color', group: 'Core', key: 'color', label: 'Core color', default: [255, 78, 19] },
+  slider('Core', 'power', 'Core power', 0, 3, 0.85),
+  slider('Core', 'glow', 'Hot edges', 0, 12, 5),
+  slider('Core', 'smoke', 'Smoke', 0, 1, 0.32),
+  slider('Camera', 'orbit', 'Orbit', -1.15, 1.15, 0.34),
+  slider('Camera', 'cameraX', 'Camera X', -2, 2, 0),
+  slider('Camera', 'cameraY', 'Camera Y', -1, 1, 0),
+  slider('Camera', 'lens', 'Lens (mm)', 24, 110, 41, 1),
+  slider('Camera', 'focus', 'Focus (m)', 2, 6, 4.3),
+  slider('Camera', 'aperture', 'Aperture', 0.7, 16, 3.8, 0.1),
+  slider('Camera', 'bloom', 'Bloom', 0, 0.4, 0.048),
+  slider('Camera', 'exposure', 'Exposure', 0.05, 2, 0.82),
+];
+export const tectonicDef: GpuShaderDef = {
+  id: 'forge-tectonic',
+  label: 'Fracture Engine',
+  category: 'Generative',
+  nativeOnly: true,
+  needsSource: false,
+  description:
+    'Bass splits 48 beveled slabs around a glass fault. Set Auto rupture to zero for manual or audio-only performance.',
+  paramSchema: controls,
+  defaultParams: deriveDefaults(controls),
+  looks: [
+    { id: 'rift', label: 'Rift', params: {} },
+    {
+      id: 'permafrost',
+      label: 'Permafrost',
+      params: {
+        color: [68, 197, 255],
+        orbit: -0.59,
+        speed: 0.42,
+        torque: 0.22,
+        spread: 0.76,
+        memory: 0.92,
+        smoke: 0.52,
+        spines: 1.7,
+      },
+    },
+    {
+      id: 'subduction',
+      label: 'Subduction',
+      params: {
+        cycle: 0,
+        pressure: 0.38,
+        cleavage: 0.53,
+        audio: 2.3,
+        color: [255, 27, 46],
+        glow: 8,
+        orbit: 0.58,
+        spread: 1.3,
+        memory: 0.18,
+        torque: 1.6,
+      },
+    },
+    {
+      id: 'comb',
+      label: 'Iron Filings',
+      params: {
+        pressure: 0.73,
+        cycle: 0,
+        spines: 2,
+        lens: 87,
+        focus: 3.68,
+        aperture: 1.3,
+        cameraY: 0.34,
+        orbit: -0.42,
+        color: [210, 249, 255],
+        spread: 0.58,
+        torque: 0.36,
+        smoke: 0.1,
+      },
+    },
+    {
+      id: 'eclipse',
+      label: 'Eclipse',
+      params: {
+        orbit: 1.08,
+        lens: 53,
+        spines: 0,
+        color: [182, 88, 255],
+        smoke: 0.72,
+        power: 1.85,
+        speed: 0.32,
+        spread: 1.28,
+        torque: 0.18,
+        glow: 1.3,
+      },
+    },
+    {
+      id: 'aftershock',
+      label: 'Aftershock',
+      params: {
+        speed: 2.1,
+        memory: 0.08,
+        spread: 1.38,
+        torque: 1.93,
+        spines: 1.4,
+        lens: 32,
+        color: [217, 255, 56],
+        glow: 9,
+        orbit: -0.24,
+      },
+    },
+  ],
+  create: () => {
+    throw new Error('Fracture Engine requires native Forge');
+  },
+};
+
+export function tectonicParams(values?: Record<string, unknown> | null, live?: LiveEmitterSet | null) {
+  const p = values ?? {};
+  const n = (key: string) => {
+    const s = controls.find((c) => c.key === key);
+    if (s?.kind !== 'slider') throw new Error(key);
+    const v = Number(p[key] ?? s.default);
+    return Number.isFinite(v) ? Math.min(s.max, Math.max(s.min, v)) : s.default;
+  };
+  const rgb = p.color;
+  const color = [255, 78, 19].map((d, i) => {
+    const v = Array.isArray(rgb) ? Number(rgb[i]) : d;
+    return (Math.min(255, Math.max(0, Number.isFinite(v) ? v : d)) / 255) ** 2.2;
+  });
+  const a = n('orbit'),
+    s = Math.sin(a),
+    c = Math.cos(a);
+  const target = [n('cameraX') * c, 0.94 + n('cameraY'), -n('cameraX') * s];
+  const spot = (position: number[], color: number[], intensity: number, angle: number) => ({
+    position,
+    target: [0, 0.94, -0.5],
+    color,
+    intensity,
+    angle,
+    innerAngle: angle * 0.57,
+    softness: 0.75,
+    shadow: true,
+  });
+  const forces = (live?.emitters ?? []).slice(0, 4).map((e) => ({
+    position: [e.x * 1.75, 0.5 + 0.5 * e.y, 0],
+    strength: Math.min(1.7, 0.35 + e.force + 0.08 * Math.abs(e.vx)),
+  }));
+  return {
+    forge: {
+      camera: {
+        position: [target[0] + 4.45 * s, target[1] + 0.52, target[2] + 4.45 * c],
+        target,
+        focalLength: n('lens'),
+        focusDistance: n('focus'),
+        fStop: n('aperture'),
+      },
+      environment: { kind: 'studio', sun: [1.45, 0.3, 26, 5] },
+      lights: [
+        { ...spot([0, 0.94, 0], color, 42 * n('power'), 1.16), target: [0.12, 1.04, 1] },
+        spot([-2.7, 3.6, 1.6], [0.62, 0.81, 1], 680, 0.56),
+        spot([2.3, 2.1, -2.2], [1, 0.7, 0.44], 730, 0.55),
+      ],
+      fog: { density: n('smoke') * 0.012, far: 8, noise: 0.92, ambient: 0.001, heightFalloff: 0.16 },
+      optics: { bloom: n('bloom'), exposure: n('exposure'), streak: 0.002, maxCoc: 16, vignette: 0.36 },
+      producers: [
+        {
+          kind: 'matter',
+          preset: 'gyroid-glass',
+          tectonicCore: true,
+          backdrop: 'black',
+          morphSpeed: 0,
+          ior: 1.52,
+          dispersion: 0.009,
+          frost: 0.028,
+        },
+        {
+          kind: 'tectonic',
+          speed: n('speed'),
+          pressure: n('pressure'),
+          cleavage: n('cleavage'),
+          cycle: n('cycle'),
+          spread: n('spread'),
+          torque: n('torque'),
+          spines: n('spines'),
+          memory: n('memory'),
+          audio: n('audio'),
+          glow: n('glow'),
+          forces,
+          shake: live?.shake ?? 0,
+        },
+      ],
+    },
+  };
+}
