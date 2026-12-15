@@ -400,7 +400,7 @@ impl FroxelFog {
                     group(&p.1,&a.1,&b.1),
                 ];
                 let mut sim = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("Forge smoke transport"), timestamp_writes: None,
+                    label: Some("Forge smoke transport"), timestamp_writes: crate::pass_timing::compute_writes(&crate::pass_timing::slot("forge-smoke")),
                 });
                 sim.set_bind_group(0,lit_group,&[]);
                 for (stage,index) in [(0,0),(1,1),(2,2),(2,3),(2,2),(2,3),(2,2),(2,3),(3,4)] {
@@ -413,7 +413,7 @@ impl FroxelFog {
         } else { history };
         let inject_group = group(history, &self.injected[current].1, field);
         let integrate_group = group(&self.injected[current].1, &self.integrated.1, field);
-        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Forge Froxels"), timestamp_writes: None });
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Forge Froxels"), timestamp_writes: crate::pass_timing::compute_writes(&crate::pass_timing::slot("forge-froxels")) });
         pass.set_bind_group(0, lit_group, &[]);
         pass.set_pipeline(&self.inject);
         pass.set_bind_group(1, &inject_group, &[]);
@@ -445,7 +445,7 @@ impl FroxelFog {
                 depth: &targets.depth.1,
                 volume: Some(&self.integrated.1),
                 params: [[0.0; 4]; 2],
-                timing: None,
+                timing: Some("forge-fog-apply"),
                 d: None,
             },
             output,

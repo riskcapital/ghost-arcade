@@ -532,14 +532,14 @@ impl Optics {
         moving: bool,
     ) {
         let depth = &targets.depth.1;
-        let run = |encoder: &mut wgpu::CommandEncoder,
+        let run = |encoder: &mut wgpu::CommandEncoder, timing: &'static str,
                    pipeline: &wgpu::RenderPipeline,
                    a: Option<&wgpu::TextureView>,
                    b: Option<&wgpu::TextureView>,
                    c: Option<&wgpu::TextureView>,
                    p: [f32; 4],
                    target: &wgpu::TextureView| {
-            kit.run(device, encoder, pipeline, frame, PostBindings { a, b, c, depth, volume: None, params: [p, [0.0; 4]], timing: None, d: None }, target);
+            kit.run(device, encoder, pipeline, frame, PostBindings { a, b, c, depth, volume: None, params: [p, [0.0; 4]], timing: Some(timing), d: None }, target);
         };
         let velocity = &targets.velocity.1;
         // Temporal antialiasing first, on the fogged HDR scene: everything
@@ -569,14 +569,14 @@ impl Optics {
                 &self.scene_a.1
             }
         };
-        run(encoder, &self.tiles_pre, Some(resolved), Some(velocity), None, [0.0; 4], &self.tile_pre_map.1);
-        run(encoder, &self.tiles, Some(&self.tile_pre_map.1), None, None, [0.0; 4], &self.tile_map.1);
-        run(encoder, &self.dof_source, Some(resolved), None, None, [0.0; 4], &self.dof_source_half.1);
-        run(encoder, &self.dof, Some(&self.dof_source_half.1), None, Some(&self.tile_map.1), [0.0; 4], &self.dof_half.1);
-        run(encoder, &self.dof_combine, Some(resolved), Some(&self.dof_half.1), Some(&self.tile_map.1), [0.0; 4], &self.scene_b.1);
+        run(encoder, "forge-tiles-pre", &self.tiles_pre, Some(resolved), Some(velocity), None, [0.0; 4], &self.tile_pre_map.1);
+        run(encoder, "forge-tiles", &self.tiles, Some(&self.tile_pre_map.1), None, None, [0.0; 4], &self.tile_map.1);
+        run(encoder, "forge-dof-source", &self.dof_source, Some(resolved), None, None, [0.0; 4], &self.dof_source_half.1);
+        run(encoder, "forge-dof", &self.dof, Some(&self.dof_source_half.1), None, Some(&self.tile_map.1), [0.0; 4], &self.dof_half.1);
+        run(encoder, "forge-dof-combine", &self.dof_combine, Some(resolved), Some(&self.dof_half.1), Some(&self.tile_map.1), [0.0; 4], &self.scene_b.1);
         // Motion blur only when something moved (camera or a mesh).
         let blurred = if moving {
-            run(encoder, &self.motion, Some(&self.scene_b.1), Some(velocity), Some(&self.tile_map.1), [0.0; 4], &self.scene_a.1);
+            run(encoder, "forge-motion", &self.motion, Some(&self.scene_b.1), Some(velocity), Some(&self.tile_map.1), [0.0; 4], &self.scene_a.1);
             &self.scene_a.1
         } else {
             &self.scene_b.1
@@ -584,7 +584,7 @@ impl Optics {
         // Edge antialiasing into whichever scene texture is free.
         let blurred = if self.aa {
             let free = if moving { &self.scene_b.1 } else { &self.scene_a.1 };
-            run(encoder, &self.fxaa, Some(blurred), None, None, [0.0; 4], free);
+            run(encoder, "forge-fxaa", &self.fxaa, Some(blurred), None, None, [0.0; 4], free);
             free
         } else {
             blurred
@@ -595,18 +595,18 @@ impl Optics {
         let mut source = &self.dof_source_half.1;
         for (level, target) in self.bloom_down.iter().enumerate() {
             let params = if level == 0 { [1.0, 0.5, 0.0, 0.0] } else { [0.0; 4] };
-            run(encoder, &self.down, Some(source), None, None, params, &target.1);
+            run(encoder, "forge-down", &self.down, Some(source), None, None, params, &target.1);
             source = &target.1;
         }
         let last = BLOOM_LEVELS - 1;
         let mut coarser = &self.bloom_down[last].1;
         for level in (0..last).rev() {
-            run(encoder, &self.up, Some(coarser), Some(&self.bloom_down[level].1), None, [1.0, 0.0, 0.0, 0.0], &self.bloom_up[level].1);
+            run(encoder, "forge-up", &self.up, Some(coarser), Some(&self.bloom_down[level].1), None, [1.0, 0.0, 0.0, 0.0], &self.bloom_up[level].1);
             coarser = &self.bloom_up[level].1;
         }
-        run(encoder, &self.streak, Some(&self.bloom_down[1].1), None, None, [1.0, 1.0, 0.0, 0.0], &self.streak_a.1);
-        run(encoder, &self.streak, Some(&self.streak_a.1), None, None, [4.0, 0.0, 0.0, 0.0], &self.streak_b.1);
-        run(encoder, &self.streak, Some(&self.streak_b.1), None, None, [14.0, 0.0, 0.0, 0.0], &self.streak_a.1);
-        run(encoder, &self.composite, Some(blurred), Some(&self.bloom_up[0].1), Some(&self.streak_a.1), [0.0; 4], output);
+        run(encoder, "forge-streak", &self.streak, Some(&self.bloom_down[1].1), None, None, [1.0, 1.0, 0.0, 0.0], &self.streak_a.1);
+        run(encoder, "forge-streak", &self.streak, Some(&self.streak_a.1), None, None, [4.0, 0.0, 0.0, 0.0], &self.streak_b.1);
+        run(encoder, "forge-streak", &self.streak, Some(&self.streak_b.1), None, None, [14.0, 0.0, 0.0, 0.0], &self.streak_a.1);
+        run(encoder, "forge-composite", &self.composite, Some(blurred), Some(&self.bloom_up[0].1), Some(&self.streak_a.1), [0.0; 4], output);
     }
 }

@@ -124,7 +124,10 @@ pub fn begin_frame(gpu_idle: bool) {
                                 continue;
                             }
                             let ms = (end - start) as f64 * timer.period_ns / 1.0e6;
-                            frame_ms += ms;
+                            // The inclusive layer span overlaps its individual passes.
+                            if label != "forge-layer" {
+                                frame_ms += ms;
+                            }
                             if always_timed(label) {
                                 radiance += ms;
                             }
