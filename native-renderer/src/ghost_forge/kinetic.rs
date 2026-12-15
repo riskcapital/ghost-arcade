@@ -231,7 +231,7 @@ impl<const STRIPS: u32, const STEPS: u32, const LANES: u32, const BLOCKS: usize>
         };
         let vertices = buffer(
             u64::from(STRIPS * (STEPS + 1) * LANES) * VERTEX_BYTES,
-            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::VERTEX,
+            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_SRC,
         );
         let controls = buffer(
             (BLOCKS * 16) as u64,

@@ -1496,6 +1496,9 @@ impl ForgeLayer {
                 }
                 None => self.forge.encode_surfaces(encoder, &prepared),
             }
+            if scene.optics.taa || scene.optics.shutter > 0.0 {
+                self.forge.geometry.snapshot(device, encoder, &scene.meshes);
+            }
             if self.stages >= 2 {
                 self.forge.encode_fog(device, encoder, &prepared);
             }
