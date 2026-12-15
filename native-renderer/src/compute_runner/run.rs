@@ -1115,7 +1115,7 @@ impl RenderState {
             Buffer(&'a wgpu::Buffer),
             TextureView(usize),
             GraphTextureView(&'a wgpu::TextureView),
-            Sampler,
+            Sampler(&'a wgpu::Sampler),
         }
 
         let mut prepared = Vec::with_capacity(bindings.len());
@@ -1185,7 +1185,10 @@ impl RenderState {
                     prepared.push(PreparedBinding::TextureView(texture_views.len() - 1));
                 }
                 NativeComputeGraphBindingKind::SourceFrameSampler => {
-                    prepared.push(PreparedBinding::Sampler);
+                    prepared.push(PreparedBinding::Sampler(&self.source_frame_sampler));
+                }
+                NativeComputeGraphBindingKind::GraphMipSampler => {
+                    prepared.push(PreparedBinding::Sampler(&self.compositor_sampler));
                 }
                 NativeComputeGraphBindingKind::DataTexture => {
                     let Some(texture) = self.native_graph_textures.get(graph_textures::DATA_TEXTURE_ID) else {
@@ -1221,9 +1224,7 @@ impl RenderState {
                     PreparedBinding::GraphTextureView(view) => {
                         wgpu::BindingResource::TextureView(view)
                     }
-                    PreparedBinding::Sampler => {
-                        wgpu::BindingResource::Sampler(&self.source_frame_sampler)
-                    }
+                    PreparedBinding::Sampler(sampler) => wgpu::BindingResource::Sampler(sampler),
                 },
             })
             .collect())

@@ -78,6 +78,7 @@
  * are still derived from a 16px tile at the layer's nominal resolution.
  */
 
+import { riderLens } from './riderLens';
 import { riderTransportWgsl } from './riderTransport';
 import {
   WebGPU3DSmoke,
@@ -487,6 +488,8 @@ fn cs_surface_tension(@builtin(global_invocation_id) gid: vec3<u32>) {
   let p = vec3<i32>(gid);
   let i = stIdx(p);
   var v = velIn[i].xyz;
+  // Fresh dense smoke lifts. As it dilutes, the return flow takes over.
+  v.y += su.dt * 1.25 * smoothstep(0.04,0.92,denIn[i].w);
 
   if (su.tension > 0.00001) {
     let grad = stGrad(p);
@@ -846,7 +849,7 @@ struct RenderU {
   shDim: vec3<u32>, shCellZ: f32,
   mediumColor: vec3<f32>, mediumDensity: f32,
   lightPos: vec3<f32>, spotCos: f32,
-  spotBlend: f32, shPad0: f32, shPad1: f32, shPad2: f32,
+  spotBlend: f32, focus: f32, fStop: f32, bloom: f32,
 };
 
 @group(0) @binding(0) var<uniform>       u:        RenderU;
@@ -961,7 +964,10 @@ fn srEnv(dir: vec3<f32>) -> vec3<f32> {
   col = col + vec3<f32>(0.55, 0.57, 0.60) * band;
   let blob = pow(max(dot(dir, u.keyDir), 0.0), 48.0) * 2.4;
   let bounce = pow(max(dot(dir, -u.keyDir), 0.0), 8.0) * 0.25;
-  return col + u.keyColor * blob + u.fillColor * bounce;
+  // Two long softboxes and a narrow kicker trace curvature in dark field.
+  let strip = exp(-abs(dir.y + 0.34*dir.x - 0.31)*62.0);
+  let kicker = exp(-abs(dir.x + 0.15*dir.z + 0.54)*95.0);
+  return col*0.19 + u.keyColor*(blob + strip*4.8) + u.fillColor*bounce + u.rimColor*kicker*3.5;
 }
 
 fn srPalette(t: f32) -> vec3<f32> {
@@ -1333,8 +1339,9 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> VSOut {
   return out;
 }
 
-@fragment
-fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
+struct RiderScene { color: vec4f, depth: f32 };
+
+fn traceRiders(in: VSOut) -> RiderScene {
   // ── 1. World ray for this pixel. ───────────────────────────────
   let ndc = in.ndc;
   let nearW = u.invViewProj * vec4<f32>(ndc, 0.0, 1.0);
@@ -1410,6 +1417,8 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   //     the whole pass in register pressure alone, measured. Smoke is a
   //     soft continuous medium, so resolving it BETWEEN two overlapping
   //     orbs buys almost nothing visually.
+  var depthSum = 0.0;
+  var depthWeight = 0.0;
   var accumF = vec4<f32>(0.0);
   var accumB = vec4<f32>(0.0);
   let riderOpaque = clamp(u.riderOpacity, 0.0, 1.0) >= 0.999;
@@ -1465,11 +1474,25 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         let pos = ro + rd * t0;
         let s = srSampleDensity((pos - bmin) / extent);
         t0 = t0 + stepLen;
-        let sigS = s.w * u.density;
+        // Dye and density are transported by the solver. Their folds seed
+        // the fine extinction structure without a separate scrolling layer.
+        var sigS = s.w * u.density;
+        if (sigS > 0.004) {
+          let p = pos*13.0 + s.xyz*7.0 + vec3f(2.9,-3.1,4.7)*log2(1.0+s.w);
+          let fold = dot(sin(p),cos(p.zxy));
+          let lace = dot(sin(p.yzx*2.31 + fold),cos(p*2.31));
+          let wisps = smoothstep(-1.5,1.0, fold + lace*0.48 + s.w*0.65);
+          sigS *= mix(0.16,1.65,wisps) * smoothstep(0.0,0.12,s.w);
+        }
         // Profile before the lookup: outside the medium's ellipsoid with
         // no smoke there is nothing to light, and skipping there skips
         // the volume lookup too.
-        let sigHz = sigHRaw * srHazeProfile(pos);
+        // Thin haze varies slowly enough to integrate in wider intervals.
+        let hazeStride = select(3u, 1u, sigS > 0.0015);
+        var sigHz = 0.0;
+        if (sigHRaw > 0.0 && (i-1u)%hazeStride == 0u) {
+          sigHz = sigHRaw * srHazeProfile(pos)*f32(hazeStride);
+        }
         if (sigS <= 0.0015 && sigHz <= 0.0002) { continue; }
 
         // ONE lookup answers the shadow for both media. This replaces a
@@ -1484,7 +1507,9 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
           * mix(shadow, 1.0, 0.65) * phaseWide * 4.0 * SR_PI);
         let fill = u.fillColor * (u.fillStrength * (0.5 + 0.5 * dot(rd, -u.fillDir)));
         let lit = single + multi + fill + vec3<f32>(u.ambient);
-        let col = s.xyz * u.smokeTint * lit * u.emission;
+        let silver = pow(max(0.0,1.0-shadow),2.0) * exp(-sigS*0.63);
+        let rim = u.rimColor * (u.rimStrength*silver*0.45);
+        let col = s.xyz*u.smokeTint*(lit*0.62 + rim)*u.emission;
         // God-ray in-scattering: the same key, the same transmittance,
         // the same phase — just a medium that is everywhere instead of
         // only where the paint is.
@@ -1494,9 +1519,12 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         // emitted colour is the extinction-weighted blend.
         let sig = sigS + sigHz;
         let colMix = (col * sigS + hazeCol * sigHz) / max(sig, 1.0e-5);
-        let alpha = clamp(sig * stepLen, 0.0, 1.0);
+        let alpha = 1.0 - exp(-sig * stepLen);
         if (!hasHit || tSample < tHit) {
           let oneMinusA = 1.0 - accumF.a;
+          let weight = oneMinusA * alpha * sigS / max(sig,1e-5);
+          depthSum += tSample*weight;
+          depthWeight += weight;
           accumF = vec4<f32>(accumF.rgb + colMix * alpha * oneMinusA, accumF.a + alpha * oneMinusA);
         } else {
           let oneMinusA = 1.0 - accumB.a;
@@ -1543,16 +1571,13 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let outRGB = accumF.rgb + stackRGB * (1.0 - accumF.a);
   let outA = clamp(accumF.a + stackA * (1.0 - accumF.a), 0.0, 1.0);
 
-  // ── 6. Tonemap + vignette. Tonemap the UNPREMULTIPLIED colour so a
-  //      partially covered pixel keeps a sane hue, then restore the
-  //      premultiplied form the compositor expects.
-  let unpremul = outRGB / max(outA, 1e-4);
-  var toned = srTonemap(unpremul * max(u.exposure, 0.0));
-  let r2 = dot(ndc, ndc);
-  let vig = mix(1.0, clamp(1.0 - 0.34 * r2, 0.0, 1.0), clamp(u.vignette, 0.0, 1.0));
-  toned = toned * vig;
-  return vec4<f32>(toned * outA, clamp(outA, 0.0, 1.0));
+  let forward = normalize(u.invViewProj[2].xyz * u.invViewProj[3].w -
+    u.invViewProj[3].xyz * u.invViewProj[2].w);
+  let z = min(mix(select(u.focus + 1.2, tHit, hasHit), depthSum/max(depthWeight, 1e-5), smoothstep(0.0, 0.35, depthWeight)), u.focus + 3.0) * abs(dot(rd, forward));
+  return RiderScene(vec4f(outRGB, outA), z);
 }
+
+${riderLens}
 `;
 
 /* ============================================================== */
@@ -1704,6 +1729,16 @@ interface RidersColorPresetColors {
 }
 
 export const RIDERS_COLOR_PRESETS: Record<string, RidersColorPresetColors> = {
+  nacre: {
+    colorA: [218,246,232], colorB: [20,89,95], colorC: [78,154,148], colorD: [248,144,69],
+    smokeColor: [232,249,255], keyColor: [255,245,220], fillColor: [92,168,215],
+    rimColor: [255,155,75], backgroundColor: [0,0,0],
+  },
+  nocturne: {
+    colorA: [121,152,196], colorB: [242,229,211], colorC: [62,81,142], colorD: [165,158,193],
+    smokeColor: [214,232,255], keyColor: [196,220,255], fillColor: [68,66,139],
+    rimColor: [255,133,68], backgroundColor: [0,0,0],
+  },
   molten: {
     colorA: [255, 122, 22], colorB: [255, 64, 12], colorC: [255, 186, 64], colorD: [150, 34, 8],
     smokeColor: [255, 112, 30],
@@ -1756,6 +1791,8 @@ export const RIDERS_COLOR_PRESETS: Record<string, RidersColorPresetColors> = {
 
 export const RIDERS_COLOR_PRESET_OPTIONS = [
   { value: 'custom', label: 'Custom' },
+  { value: 'nacre', label: 'Nacre' },
+  { value: 'nocturne', label: 'Nocturne' },
   { value: 'molten', label: 'Molten' },
   { value: 'deep-ocean', label: 'Deep Ocean' },
   { value: 'acid', label: 'Acid' },
@@ -1809,29 +1846,36 @@ export const smokeRidersParamSchema: ParamControl[] = [
   { kind: 'slider', key: 'intensity', label: 'Intensity', group: 'Core',
     min: 0, max: 2, step: 0.01, default: 1 },
   { kind: 'slider', key: 'exposure', label: 'Exposure', group: 'Core',
-    min: 0.1, max: 4, step: 0.01, default: 1.5 },
+    min: 0.1, max: 4, step: 0.01, default: 1.32 },
   // Master time scale for the whole solve (fluid + riders). The look is
   // built around slow, heavy motion — 1.0 is the old frenetic rate.
   { kind: 'slider', key: 'flowSpeed', label: 'Flow Speed', group: 'Core',
-    min: 0.05, max: 2, step: 0.01, default: 0.32 },
+    min: 0.05, max: 2, step: 0.01, default: 0.36 },
 
   // ── Fluid ────────────────────────────────────────────────────
+  { kind: 'slider', key: 'focusOffset', label: 'Focus Plane', group: 'Lens',
+    min: -1.5, max: 1.5, step: 0.01, default: -0.18 },
+  { kind: 'slider', key: 'fStop', label: 'Aperture · f/', group: 'Lens',
+    min: 0.7, max: 22, step: 0.1, default: 2 },
+  { kind: 'slider', key: 'lensBloom', label: 'Bloom & Streak', group: 'Lens',
+    min: 0, max: 2, step: 0.01, default: 0.42 },
+
   { kind: 'slider', key: 'circulation', label: 'Chimney Roll', group: 'Fluid',
     min: -2, max: 2, step: 0.01, default: 1 },
   { kind: 'slider', key: 'vorticity', label: 'Vorticity', group: 'Fluid',
     min: 0, max: 12, step: 0.05, default: 3.8 },
   { kind: 'slider', key: 'smokeDensity', label: 'Density', group: 'Fluid',
-    min: 0, max: 8, step: 0.05, default: 3.0 },
+    min: 0, max: 8, step: 0.05, default: 5.2 },
   { kind: 'slider', key: 'smokeGlow', label: 'Volume Gain', group: 'Fluid',
-    min: 0, max: 6, step: 0.05, default: 1.35 },
+    min: 0, max: 6, step: 0.05, default: 0.82 },
   { kind: 'slider', key: 'smokeTurbulence', label: 'Turbulence', group: 'Fluid',
-    min: 0, max: 4, step: 0.01, default: 0.5 },
+    min: 0, max: 4, step: 0.01, default: 0.84 },
   { kind: 'slider', key: 'smokeSpread', label: 'Emitter Spread', group: 'Fluid',
-    min: 0, max: 0.9, step: 0.01, default: 0.38 },
+    min: 0, max: 0.9, step: 0.01, default: 0.21 },
   { kind: 'slider', key: 'emitterCount', label: 'Emitters', group: 'Fluid',
-    min: 1, max: 8, step: 1, default: 5 },
+    min: 1, max: 8, step: 1, default: 2 },
   { kind: 'slider', key: 'surfaceTension', label: 'Surface Tension', group: 'Fluid',
-    min: 0, max: 3, step: 0.01, default: 0.6 },
+    min: 0, max: 3, step: 0.01, default: 0 },
   { kind: 'slider', key: 'paintThickness', label: 'Paint Thickness', group: 'Fluid',
     min: 0, max: 2, step: 0.01, default: 0.5 },
   { kind: 'select', key: 'advection', label: 'Advection', group: 'Fluid',
@@ -1847,9 +1891,9 @@ export const smokeRidersParamSchema: ParamControl[] = [
 
   // ── Riders ───────────────────────────────────────────────────
   { kind: 'slider', key: 'riderCount', label: 'Rider Count', group: 'Riders',
-    min: 16, max: 2048, step: 8, default: 220 },
+    min: 16, max: 2048, step: 8, default: 168 },
   { kind: 'slider', key: 'riderSize', label: 'Rider Size', group: 'Riders',
-    min: 0.01, max: 0.3, step: 0.001, default: 0.021 },
+    min: 0.01, max: 0.3, step: 0.001, default: 0.01 },
   { kind: 'slider', key: 'riderSizeVariance', label: 'Size Variance', group: 'Riders',
     min: 0, max: 1, step: 0.01, default: 0.62 },
   // Weight IS the Stokes relaxation time τ at the reference radius. Each
@@ -1941,7 +1985,7 @@ export const smokeRidersParamSchema: ParamControl[] = [
   // reads as one instrument set. `anisotropy` already lives in Lighting
   // and is reused rather than duplicated here.
   { kind: 'slider', key: 'mediumDensity', label: 'Haze Density', group: 'Volumetrics',
-    min: 0, max: 3, step: 0.01, default: 0.9 },
+    min: 0, max: 3, step: 0.01, default: 0.15 },
   { kind: 'color', key: 'mediumColor', label: 'Haze Color', group: 'Volumetrics',
     default: [226, 232, 255] },
   // A GAIN over the physical extinction, not an absolute density: the
@@ -1967,7 +2011,7 @@ export const smokeRidersParamSchema: ParamControl[] = [
   // ── Palette / background ─────────────────────────────────────
   { kind: 'select', key: 'colorPreset', label: 'Color Preset', group: 'Palette',
     options: RIDERS_COLOR_PRESET_OPTIONS,
-    default: 'custom' },
+    default: 'nocturne' },
   { kind: 'color', key: 'colorA', label: 'Color A', group: 'Palette',
     default: [255, 104, 10] },
   { kind: 'color', key: 'colorB', label: 'Color B', group: 'Palette',
@@ -1984,7 +2028,7 @@ export const smokeRidersParamSchema: ParamControl[] = [
       { value: 'flat', label: 'Flat' },
       { value: 'studio', label: 'Studio Gradient' },
     ],
-    default: 'studio' },
+    default: 'flat' },
   { kind: 'color', key: 'backgroundColor', label: 'Backdrop', group: 'Palette',
     default: [16, 15, 18] },
   { kind: 'slider', key: 'backgroundOpacity', label: 'Backdrop Opacity', group: 'Palette',
@@ -2328,6 +2372,9 @@ export interface SmokeRidersResolvedParams {
   /** cos(spotAngle/2). -1 disables the cone entirely. */
   spotCos: number;
   spotBlend: number;
+  focusOffset: number;
+  fStop: number;
+  lensBloom: number;
   /** Distance of the virtual spot apex from the volume centre. */
   lightDistance: number;
   keyStrength: number;
@@ -2557,6 +2604,9 @@ export function resolveSmokeRidersParams(
 
     volumeScaleX: 1.72,
     volumeScaleZ: 1.25,
+    focusOffset: num(p.focusOffset, -0.18, -1.5, 1.5),
+    fStop: num(p.fStop, 2, 0.7, 22),
+    lensBloom: num(p.lensBloom, 0.42, 0, 2),
     fovDeg: num(p.fovDeg, 48, 25, 95),
     cameraZ: num(p.cameraZ, 2.85, 1.4, 7),
     rotateX: num(p.rotateX, 0, -3600, 3600),
@@ -2896,10 +2946,10 @@ function buildEmittersBuffer(params: SmokeRidersResolvedParams, velScale: number
     values[off + 6] = color[2];
     values[off + 7] = params.splatStrength;
     const vm = params.splatVelocityMag * velScale;
-    const sweep = angle + time * 0.91 + 0.65 * Math.sin(time * 1.31 + angle);
-    values[off + 8] = Math.cos(sweep) * vm * 0.48;
-    values[off + 9] = vm * 0.89;
-    values[off + 10] = Math.sin(sweep) * vm * 0.48;
+    const sweep = angle + time * 0.72 + 0.63 * Math.sin(time * 1.17 + angle);
+    values[off + 8] = Math.cos(sweep) * vm * 0.32;
+    values[off + 9] = vm * 0.78;
+    values[off + 10] = Math.sin(sweep) * vm * 0.32;
   }
   return bufferToBase64(buffer);
 }
@@ -3141,9 +3191,9 @@ function buildRenderUniform(
   writeF32(view, 118, key[2] * params.lightDistance);
   writeF32(view, 119, params.spotCos);
   writeF32(view, 120, params.spotBlend);
-  writeF32(view, 121, 0);
-  writeF32(view, 122, 0);
-  writeF32(view, 123, 0);
+  writeF32(view, 121, Math.max(0.1, params.cameraZ + params.focusOffset));
+  writeF32(view, 122, params.fStop);
+  writeF32(view, 123, params.lensBloom);
   // `state` participates only through the rotation baked into invViewProj.
   void state;
   return bufferToBase64(buffer);

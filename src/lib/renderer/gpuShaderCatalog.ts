@@ -221,7 +221,7 @@ function ridersTierParams(
 const SMOKE_RIDERS_DEF: GpuShaderDef = {
   id: 'smoke-riders',
   label: 'Smoke Riders',
-  description: 'Glossy riders genuinely embedded in a 3D fluid. MacCormack advection and surface tension keep the paint stringy enough to neck and pinch into droplets, the riders are carried by the real velocity field through an analytic Stokes-drag solve (τ scales with r², so droplets whip and big spheres lag), and ONE raymarch resolves smoke, spheres, mutual occlusion, volume shadows, clear-coat studio lighting and AgX together.',
+  description: 'Twin plumes curl around suspended particles. Shape the rising smoke with Chimney Roll, turbulence and volumetric shadows. Pull focus through the plume on an opaque backdrop.',
   category: 'Generative',
   paramSchema: smokeRidersParamSchema,
   defaultParams: smokeRidersParamDefaults,
@@ -279,7 +279,7 @@ const SMOKE_RIDERS_DEF: GpuShaderDef = {
 const FLUID_RIDERS_DEF: GpuShaderDef = {
   id: 'fluid-riders',
   label: 'Fluid Riders',
-  description: 'Thick viscous opaque liquid rendered as a lit isosurface, with raytraced riders that drift on the flow and take their color from the fluid. Accepts an image or video source to color the pour.',
+  description: 'Colliding jets fold into a refractive liquid sculpture. Tune the undertow, viscosity and surface tension, then rack focus between the droplets and the submerged riders.',
   category: 'Generative',
   paramSchema: fluidRidersParamSchema,
   defaultParams: fluidRidersParamDefaults,

@@ -110,6 +110,8 @@ pub(crate) enum NativeComputeGraphBindingKind {
     /// `NativeComputeGraphBindingSpec::source_slot`.
     CompositeFrameTexture,
     SourceFrameSampler,
+    /// Internal HDR passes that explicitly sample the graph mip chain.
+    GraphMipSampler,
     /// A colour texture the graph declared in `textures[]`. Sampled as a
     /// filterable 2D float texture. The id rides in `resource_id`.
     GraphTexture,
@@ -138,6 +140,7 @@ impl NativeComputeGraphBindingKind {
             Self::SourceFrameTexture(dimension) => dimension.signature(),
             Self::CompositeFrameTexture => "composite-frame-texture",
             Self::SourceFrameSampler => "source-frame-sampler",
+            Self::GraphMipSampler => "graph-mip-sampler",
             Self::GraphTexture => "graph-texture",
             Self::GraphDepthTexture => "graph-depth-texture",
             Self::GraphVolumeTexture { filterable: true } => "graph-volume",
@@ -171,7 +174,7 @@ impl NativeComputeGraphBindingKind {
                 view_dimension: dimension.view_dimension(),
                 multisampled: false,
             },
-            Self::SourceFrameSampler => {
+            Self::SourceFrameSampler | Self::GraphMipSampler => {
                 wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)
             }
             Self::GraphTexture => wgpu::BindingType::Texture {
@@ -736,6 +739,7 @@ fn compute_graph_binding_kind_from_str(kind: &str) -> Option<NativeComputeGraphB
         "source-frame-sampler" | "source-sampler" => {
             Some(NativeComputeGraphBindingKind::SourceFrameSampler)
         }
+        "graph-mip-sampler" => Some(NativeComputeGraphBindingKind::GraphMipSampler),
         "graph-texture" => Some(NativeComputeGraphBindingKind::GraphTexture),
         "graph-depth-texture" => Some(NativeComputeGraphBindingKind::GraphDepthTexture),
         // Resolved against the declared texture in plans.rs.

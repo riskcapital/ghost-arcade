@@ -78,6 +78,7 @@
  * are still derived from a 16px tile at the layer's nominal resolution.
  */
 
+import { riderLens } from './riderLens';
 import { riderTransportWgsl } from './riderTransport';
 import {
   WebGPU3DSmoke,
@@ -499,6 +500,8 @@ fn cs_surface_tension(@builtin(global_invocation_id) gid: vec3<u32>) {
   let p = vec3<i32>(gid);
   let i = stIdx(p);
   var v = velIn[i].xyz;
+  // Dense folds fall back through the collision fan before projection.
+  v.y -= su.dt * 1.45 * smoothstep(0.15,1.6,denIn[i].w);
 
   if (su.tension > 0.00001) {
     let grad = stGrad(p);
@@ -660,7 +663,7 @@ struct RenderU {
   shDim: vec3<u32>, shCellZ: f32,
   mediumColor: vec3<f32>, mediumDensity: f32,
   lightPos: vec3<f32>, spotCos: f32,
-  spotBlend: f32, shPad0: f32, shPad1: f32, shPad2: f32,
+  spotBlend: f32, focus: f32, fStop: f32, bloom: f32,
 };
 
 @group(0) @binding(0) var<uniform>       u:        RenderU;
@@ -775,7 +778,10 @@ fn srEnv(dir: vec3<f32>) -> vec3<f32> {
   col = col + vec3<f32>(0.55, 0.57, 0.60) * band;
   let blob = pow(max(dot(dir, u.keyDir), 0.0), 48.0) * 2.4;
   let bounce = pow(max(dot(dir, -u.keyDir), 0.0), 8.0) * 0.25;
-  return col + u.keyColor * blob + u.fillColor * bounce;
+  // Two long softboxes and a narrow kicker trace curvature in dark field.
+  let strip = exp(-abs(dir.y + 0.34*dir.x - 0.31)*62.0);
+  let kicker = exp(-abs(dir.x + 0.15*dir.z + 0.54)*95.0);
+  return col*0.19 + u.keyColor*(blob + strip*4.8) + u.fillColor*bounce + u.rimColor*kicker*3.5;
 }
 
 fn srPalette(t: f32) -> vec3<f32> {
@@ -944,7 +950,7 @@ fn srSurfaceNormal(uvw: vec3<f32>, h: f32) -> vec3<f32> {
   let dx = srSampleDensity(uvw + vec3<f32>(h, 0.0, 0.0)).w - srSampleDensity(uvw - vec3<f32>(h, 0.0, 0.0)).w;
   let dy = srSampleDensity(uvw + vec3<f32>(0.0, h, 0.0)).w - srSampleDensity(uvw - vec3<f32>(0.0, h, 0.0)).w;
   let dz = srSampleDensity(uvw + vec3<f32>(0.0, 0.0, h)).w - srSampleDensity(uvw - vec3<f32>(0.0, 0.0, h)).w;
-  let g = vec3<f32>(dx, dy, dz);
+  let g = vec3<f32>(dx, dy, dz) / u.volumeScale;
   let m = length(g);
   if (m < 1e-6) { return vec3<f32>(0.0, 1.0, 0.0); }
   return -g / m;
@@ -1212,8 +1218,9 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> VSOut {
   return out;
 }
 
-@fragment
-fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
+struct RiderScene { color: vec4f, depth: f32 };
+
+fn traceRiders(in: VSOut) -> RiderScene {
   // ── 1. World ray for this pixel. ───────────────────────────────
   let ndc = in.ndc;
   let nearW = u.invViewProj * vec4<f32>(ndc, 0.0, 1.0);
@@ -1390,7 +1397,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
           let gridF = f32(max(u.gridX, 1u));
           let hnNarrow = srSurfaceNormal(huvw, 1.5 / gridF);
           let hnWide = srSurfaceNormal(huvw, 3.0 / gridF);
-          let hnGeo = normalize(hnNarrow + hnWide);
+          let hnGeo = normalize(hnNarrow + hnWide*0.52);
           var hn = hnGeo;
           // Sculpted micro-texture: two octaves of curl noise perturb
           // the normal. 0 = poured glass, high = rough cast concrete.
@@ -1403,16 +1410,29 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
 
           // Beer-Lambert body tint: march a little past the surface so thick
           // pours read deeply saturated while thin sheets stay translucent.
+          // Trace the bent ray through the moving body. Integrate dye along
+          // that chord, then sample the studio through its exit interface.
+          let bent = refract(rd, faceForward(hn, rd, hn), 1.0 / 1.39);
+          var chord = vec3f(0.0);
+          var exitUV = huvw;
           var thick = 0.0;
           var q: u32 = 0u;
           loop {
-            if (q >= 6u) { break; }
+            if (q >= 12u) { break; }
             q = q + 1u;
-            let tp = ht + f32(q) * stepLen;
-            if (tp > slab.y) { break; }
-            thick = thick + srSampleDensity((ro + rd * tp - bmin) / extent).w * stepLen;
+            let ds = 0.016 + 0.004*f32(q);
+            exitUV += bent * ds / extent;
+            if (any(exitUV < vec3f(0.0)) || any(exitUV > vec3f(1.0))) { break; }
+            let inside = srSampleDensity(exitUV);
+            if (inside.w < u.isoLevel*0.82) { break; }
+            let mass = ds*min(inside.w, 2.0);
+            thick += mass;
+            chord += inside.xyz*mass;
           }
-          let tint = sc.xyz * u.smokeTint;
+          let tint = mix(sc.xyz, chord/max(thick,0.001), smoothstep(0.0,0.14,thick)*0.72)*u.smokeTint;
+          let exitN = srSurfaceNormal(exitUV, 1.25/gridF);
+          let throughDir = refract(bent, faceForward(exitN, bent, exitN), 1.39);
+          let transmit = srEnv(select(reflect(bent, exitN), throughDir, dot(throughDir,throughDir)>0.01));
           let absorb = exp(-max(thick, 0.0) * u.density * u.paintThickness * 3.0 * (vec3<f32>(1.0) - tint));
 
           // Same split as the orbs: near march for the contact edge, the
@@ -1445,7 +1465,10 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
           // the studio) and the Reflections knob.
           let envLit = srEnv(reflect(-hv, hn)) * srFresnel(vec3<f32>(0.04), nv)
             * (0.6 + u.clearCoat) * (1.0 - rough * 0.7) * max(u.reflectStrength, 0.0);
-          let col = keyLit + fillLit + rimLit + envLit + tint * absorb * u.ambient;
+          let milk = keyLit + fillLit + tint * absorb * u.ambient;
+          let caustic = transmit*absorb*mix(vec3f(1.0), tint, 0.38);
+          let col = mix(milk, milk*0.22 + caustic, u.liquidGlass)
+            + rimLit*0.28 + envLit*(1.0 + 2.4*u.liquidGlass);
 
           // Silhouette coverage: grazing rays (GEOMETRIC normal nearly
           // perpendicular to the view) get partial alpha, so the edge
@@ -1457,7 +1480,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
           // optical thickness dissolves those wisps smoothly instead of
           // leaving a static dot pattern; solid bodies (thick >> 0.05)
           // are untouched.
-          alpha = alpha * smoothstep(0.0, 0.045, thick);
+          alpha = alpha * smoothstep(0.0, 0.019, thick);
           // Glass: facing regions keep the Fresnel reflection but
           // transmit the rest; the Beer-Lambert absorb tints whatever
           // shows through (section 5).
@@ -1561,7 +1584,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   //      what a sphere buried in paint is.
   let bgPre = bgRGB * bgA;
   let deepRGB = backRGB + bgPre * ((1.0 - backA) * surfLeak) * surfTint;
-  let deepA = backA + bgA * (1.0 - backA) * surfLeak;
+  let deepA = backA + bgA * (1.0 - backA);
   let liqRGB = surfRGB * (surfA * (1.0 - clamp(backOcc, 0.0, 1.0))) + deepRGB;
   let liqA = clamp(surfA + deepA * surfLeak, 0.0, 1.0);
   let stackRGB = frontRGB + liqRGB * (1.0 - frontA);
@@ -1571,16 +1594,13 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let outRGB = hazeRGB + stackRGB * (1.0 - hazeA);
   let outA = clamp(hazeA + stackA * (1.0 - hazeA), 0.0, 1.0);
 
-  // ── 6. Tonemap + vignette. Tonemap the UNPREMULTIPLIED colour so a
-  //      partially covered pixel keeps a sane hue, then restore the
-  //      premultiplied form the compositor expects.
-  let unpremul = outRGB / max(outA, 1e-4);
-  var toned = srTonemap(unpremul * max(u.exposure, 0.0));
-  let r2 = dot(ndc, ndc);
-  let vig = mix(1.0, clamp(1.0 - 0.34 * r2, 0.0, 1.0), clamp(u.vignette, 0.0, 1.0));
-  toned = toned * vig;
-  return vec4<f32>(toned * outA, clamp(outA, 0.0, 1.0));
+  let forward = normalize(u.invViewProj[2].xyz * u.invViewProj[3].w -
+    u.invViewProj[3].xyz * u.invViewProj[2].w);
+  let z = min(min(surfT, tHit), u.focus + 3.0) * abs(dot(rd, forward));
+  return RiderScene(vec4f(outRGB, outA), z);
 }
+
+${riderLens}
 `;
 
 /* ============================================================== */
@@ -1730,29 +1750,36 @@ export const fluidRidersParamSchema: ParamControl[] = [
   { kind: 'slider', key: 'intensity', label: 'Intensity', group: 'Core',
     min: 0, max: 2, step: 0.01, default: 1 },
   { kind: 'slider', key: 'exposure', label: 'Exposure', group: 'Core',
-    min: 0.1, max: 4, step: 0.01, default: 1.5 },
+    min: 0.1, max: 4, step: 0.01, default: 1.25 },
   // Master time scale for the whole solve (fluid + riders). The look is
   // built around slow, heavy motion — 1.0 is the old frenetic rate.
   { kind: 'slider', key: 'flowSpeed', label: 'Flow Speed', group: 'Core',
-    min: 0.05, max: 2, step: 0.01, default: 0.32 },
+    min: 0.05, max: 2, step: 0.01, default: 0.43 },
 
   // ── Fluid ────────────────────────────────────────────────────
+  { kind: 'slider', key: 'focusOffset', label: 'Focus Plane', group: 'Lens',
+    min: -1.5, max: 1.5, step: 0.01, default: -0.18 },
+  { kind: 'slider', key: 'fStop', label: 'Aperture · f/', group: 'Lens',
+    min: 0.7, max: 22, step: 0.1, default: 2 },
+  { kind: 'slider', key: 'lensBloom', label: 'Bloom & Streak', group: 'Lens',
+    min: 0, max: 2, step: 0.01, default: 0.42 },
+
   { kind: 'slider', key: 'circulation', label: 'Undertow', group: 'Fluid',
     min: -2, max: 2, step: 0.01, default: 1 },
   { kind: 'slider', key: 'vorticity', label: 'Vorticity', group: 'Fluid',
     min: 0, max: 12, step: 0.05, default: 3.8 },
   { kind: 'slider', key: 'smokeDensity', label: 'Density', group: 'Fluid',
-    min: 0, max: 8, step: 0.05, default: 3.0 },
+    min: 0, max: 8, step: 0.05, default: 3.7 },
   { kind: 'slider', key: 'smokeGlow', label: 'Volume Gain', group: 'Fluid',
-    min: 0, max: 6, step: 0.05, default: 1.35 },
+    min: 0, max: 6, step: 0.05, default: 1.05 },
   { kind: 'slider', key: 'smokeTurbulence', label: 'Turbulence', group: 'Fluid',
-    min: 0, max: 4, step: 0.01, default: 0.5 },
+    min: 0, max: 4, step: 0.01, default: 0.32 },
   { kind: 'slider', key: 'smokeSpread', label: 'Emitter Spread', group: 'Fluid',
-    min: 0, max: 0.9, step: 0.01, default: 0.38 },
+    min: 0, max: 0.9, step: 0.01, default: 0.55 },
   { kind: 'slider', key: 'emitterCount', label: 'Emitters', group: 'Fluid',
-    min: 1, max: 8, step: 1, default: 5 },
+    min: 1, max: 8, step: 1, default: 4 },
   { kind: 'slider', key: 'isoLevel', label: 'Surface Level', group: 'Fluid',
-    min: 0.02, max: 2.5, step: 0.01, default: 0.42 },
+    min: 0.02, max: 2.5, step: 0.01, default: 0.29 },
   // Grazing-angle silhouette fade: 0 is a hard (stair-stepped) edge,
   // higher values feather the rim of the liquid.
   { kind: 'slider', key: 'edgeSoftness', label: 'Edge Softness', group: 'Fluid',
@@ -1760,7 +1787,7 @@ export const fluidRidersParamSchema: ParamControl[] = [
   { kind: 'slider', key: 'viscosity', label: 'Viscosity', group: 'Fluid',
     min: 0, max: 1, step: 0.01, default: 0.72 },
   { kind: 'slider', key: 'surfaceTension', label: 'Surface Tension', group: 'Fluid',
-    min: 0, max: 3, step: 0.01, default: 0.6 },
+    min: 0, max: 3, step: 0.01, default: 1.45 },
   { kind: 'slider', key: 'paintThickness', label: 'Paint Thickness', group: 'Fluid',
     min: 0, max: 2, step: 0.01, default: 0.5 },
   { kind: 'select', key: 'advection', label: 'Advection', group: 'Fluid',
@@ -1781,13 +1808,13 @@ export const fluidRidersParamSchema: ParamControl[] = [
     min: 0, max: 10, step: 0.05, default: 3.2 },
   { kind: 'select', key: 'colorPreset', label: 'Color Preset', group: 'Palette',
     options: RIDERS_COLOR_PRESET_OPTIONS,
-    default: 'custom' },
+    default: 'nacre' },
   { kind: 'slider', key: 'textureInfluence', label: 'Texture Influence', group: 'Palette',
     min: 0, max: 1, step: 0.01, default: 1 },
   { kind: 'slider', key: 'riderCount', label: 'Rider Count', group: 'Riders',
-    min: 16, max: 2048, step: 8, default: 220 },
+    min: 16, max: 2048, step: 8, default: 136 },
   { kind: 'slider', key: 'riderSize', label: 'Rider Size', group: 'Riders',
-    min: 0.01, max: 0.3, step: 0.001, default: 0.042 },
+    min: 0.01, max: 0.3, step: 0.001, default: 0.026 },
   { kind: 'slider', key: 'riderSizeVariance', label: 'Size Variance', group: 'Riders',
     min: 0, max: 1, step: 0.01, default: 0.62 },
   // Weight IS the Stokes relaxation time τ at the reference radius. Each
@@ -1850,7 +1877,7 @@ export const fluidRidersParamSchema: ParamControl[] = [
   // Blends the liquid surface from opaque paint toward a transmissive
   // glass: facing regions let the backdrop through, tinted by the body.
   { kind: 'slider', key: 'liquidGlass', label: 'Glass', group: 'Material',
-    min: 0, max: 1, step: 0.01, default: 0 },
+    min: 0, max: 1, step: 0.01, default: 0.54 },
   // How far you can see INTO the paint. Radiance from a submerged orb
   // climbs back out through a Beer-Lambert path whose length is the orb's
   // own depth under the surface, so shallow orbs read clearly, deeper
@@ -1860,7 +1887,7 @@ export const fluidRidersParamSchema: ParamControl[] = [
     min: 0, max: 1, step: 0.01, default: 0.85 },
   // Micro normal perturbation: 0 = poured glass, 1 = rough cast concrete.
   { kind: 'slider', key: 'surfaceDetail', label: 'Surface Texture', group: 'Material',
-    min: 0, max: 1, step: 0.01, default: 0.12 },
+    min: 0, max: 1, step: 0.01, default: 0.018 },
   { kind: 'slider', key: 'detailScale', label: 'Texture Scale', group: 'Material',
     min: 1, max: 24, step: 0.5, default: 8 },
   { kind: 'slider', key: 'contactAO', label: 'Fluid AO', group: 'Material',
@@ -1908,7 +1935,7 @@ export const fluidRidersParamSchema: ParamControl[] = [
   // over the pour read clearly at Balanced without the march getting
   // meaningfully more expensive.
   { kind: 'slider', key: 'mediumDensity', label: 'Haze Density', group: 'Volumetrics',
-    min: 0, max: 3, step: 0.01, default: 0.55 },
+    min: 0, max: 3, step: 0.01, default: 0.095 },
   { kind: 'color', key: 'mediumColor', label: 'Haze Color', group: 'Volumetrics',
     default: [226, 232, 255] },
   { kind: 'slider', key: 'shadowDensity', label: 'Shadow Density', group: 'Volumetrics',
@@ -1945,7 +1972,7 @@ export const fluidRidersParamSchema: ParamControl[] = [
       { value: 'flat', label: 'Flat' },
       { value: 'studio', label: 'Studio Gradient' },
     ],
-    default: 'studio' },
+    default: 'flat' },
   { kind: 'color', key: 'backgroundColor', label: 'Backdrop', group: 'Palette',
     default: [16, 15, 18] },
   { kind: 'slider', key: 'backgroundOpacity', label: 'Backdrop Opacity', group: 'Palette',
@@ -2155,6 +2182,9 @@ export interface FluidRidersResolvedParams {
   /** cos(spotAngle/2). -1 disables the cone entirely. */
   spotCos: number;
   spotBlend: number;
+  focusOffset: number;
+  fStop: number;
+  lensBloom: number;
   /** Distance of the virtual spot apex from the volume centre. */
   lightDistance: number;
   keyStrength: number;
@@ -2381,6 +2411,9 @@ export function resolveFluidRidersParams(
 
     volumeScaleX: 1.72,
     volumeScaleZ: 1.25,
+    focusOffset: num(p.focusOffset, -0.18, -1.5, 1.5),
+    fStop: num(p.fStop, 2, 0.7, 22),
+    lensBloom: num(p.lensBloom, 0.42, 0, 2),
     fovDeg: num(p.fovDeg, 48, 25, 95),
     cameraZ: num(p.cameraZ, 2.85, 1.4, 7),
     rotateX: num(p.rotateX, 0, -3600, 3600),
@@ -2720,10 +2753,10 @@ function buildEmittersBuffer(params: FluidRidersResolvedParams, velScale: number
     values[off + 6] = color[2];
     values[off + 7] = params.splatStrength;
     const vm = params.splatVelocityMag * velScale;
-    const sweep = angle + time * 0.91 + 0.65 * Math.sin(time * 1.31 + angle);
-    values[off + 8] = Math.cos(sweep) * vm * 0.48;
-    values[off + 9] = vm * 0.89;
-    values[off + 10] = Math.sin(sweep) * vm * 0.48;
+    const yaw = angle + 0.65 * Math.sin(time * 0.85);
+    values[off + 8] = -0.77 * Math.cos(yaw) * vm;
+    values[off + 9] = vm * 0.55;
+    values[off + 10] = -0.77 * Math.sin(yaw) * vm;
   }
   return bufferToBase64(buffer);
 }
@@ -2750,7 +2783,7 @@ function buildSurfaceUniform(params: FluidRidersResolvedParams, dt: number): str
   writeU32(view, 2, params.gridSize);
   writeF32(view, 4, dt);
   writeF32(view, 5, params.surfaceTension);
-  writeF32(view, 6, params.paintThickness);
+  writeF32(view, 6, params.viscosity);
   // CFL cap: no cell may be pushed more than a quarter of a cell width
   // (velocity is in uv/s, so a cell is 1/grid) by surface tension alone.
   writeF32(view, 7, 0.25 / Math.max(1, params.gridSize));
@@ -2963,9 +2996,9 @@ function buildRenderUniform(
   writeF32(view, 118, key[2] * params.lightDistance);
   writeF32(view, 119, params.spotCos);
   writeF32(view, 120, params.spotBlend);
-  writeF32(view, 121, 0);
-  writeF32(view, 122, 0);
-  writeF32(view, 123, 0);
+  writeF32(view, 121, Math.max(0.1, params.cameraZ + params.focusOffset));
+  writeF32(view, 122, params.fStop);
+  writeF32(view, 123, params.lensBloom);
   // `state` participates only through the rotation baked into invViewProj.
   void state;
   return bufferToBase64(buffer);

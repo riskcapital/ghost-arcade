@@ -641,6 +641,12 @@ impl App {
                     source_slot: None,
                 })
             }
+            Some(NativeComputeGraphBindingKind::GraphMipSampler) => Ok(NativeComputeGraphBindingSpec {
+                binding: binding_number,
+                resource_id: "graph-mip-sampler".into(),
+                kind: NativeComputeGraphBindingKind::GraphMipSampler,
+                source_slot: None,
+            }),
             Some(NativeComputeGraphBindingKind::SourceFrameSampler) => {
                 let resource_id = string_at(binding, &["resource"])
                     .or_else(|| string_at(binding, &["resource_id"]))
