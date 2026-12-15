@@ -201,6 +201,14 @@ pub(crate) fn finish(m: &Value, fallback: MaterialFinish) -> MaterialFinish {
         anisotropy_rotation: f(m, "anisotropyRotation", -360.0, 360.0, fallback.anisotropy_rotation.to_degrees()).to_radians(),
         sss: f(m, "sss", 0.0, 1.0, fallback.sss),
         sss_color,
+        attenuation: f(m, "attenuation", 1., 200., fallback.attenuation),
+        sheen: f(m, "sheen", 0., 1., fallback.sheen),
+        coating: [
+            f(m, "coverage", 0., 1., fallback.coating[0]),
+            f(m, "coatRoughness", 0.03, 1., fallback.coating[1]),
+            f(m, "coatGlaze", 0., 1., fallback.coating[2]),
+        ],
+        tint: v3(m, "coatTint", fallback.tint).map(|c| c.clamp(0., 1.)),
         micro: m.get("microPattern").and_then(Value::as_str).map_or(fallback.micro, MicroPattern::parse),
         micro_scale: f(m, "microScale", 1.0, 400.0, fallback.micro_scale),
         micro_strength: f(m, "microStrength", 0.0, 1.0, fallback.micro_strength),
@@ -1433,7 +1441,9 @@ impl ForgeLayer {
             state.time = time;
         }
         if let Some(scene_finish) = desc.finish {
-            for draw in meshes.iter_mut().filter(|d| d.material.metallic >= 0.5 && d.material.finish.is_none()) {
+            for draw in meshes.iter_mut().filter(|d| d.material.finish.is_none() &&
+                (d.material.metallic >= 0.5 || (scene_finish.coating[0] > 0. && d.material.fade == 0.
+                    && d.material.emissive == [0.; 3] && d.look.is_none()))) {
                 draw.material.finish = scene_finish;
             }
         }
@@ -1824,6 +1834,14 @@ mod tests {
         assert_eq!(material.finish.iridescence, 0.5);
         assert_eq!(material.finish.film_thickness_nm, 1200.0, "clamped");
         assert_eq!(material.finish.sss_color, [1.0, 0.5, 0.2]);
+        let coat = finish(&serde_json::json!({
+            "coverage": 2, "coatTint": [-1, 0.2, 3], "coatGlaze": 0.8,
+            "coatRoughness": 0.25, "sheen": 4, "attenuation": -1
+        }), MaterialFinish::NONE);
+        assert_eq!(coat.coating, [1., 0.25, 0.8]);
+        assert_eq!(coat.tint, [0., 0.2, 1.]);
+        assert_eq!((coat.sheen, coat.attenuation), (1., 1.));
+        assert!(!coat.is_none());
         // A finish of all zeros is no finish.
         let none = ForgeSceneDesc::from_params(&serde_json::json!({ "forge": { "finish": { "anisotropy": 0 } } }));
         assert!(none.finish.is_none());

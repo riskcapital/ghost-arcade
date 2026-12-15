@@ -44,9 +44,11 @@ Shadows → G-buffer (lit HDR color, normal/roughness, velocity, depth) → frox
 
 ### Temporal antialiasing
 
-Off unless a scene sets `optics.taa: true` (the kinetic systems do, except Molting Mill, whose animated glass core it dims by about a quarter). The projection is shifted by a 16-step Halton subpixel offset; the previous view-projection stays unshifted, so the velocity target already points from where a surface is sampled now to where it sat in the history. The resolve (`fs_taa` in `optics.rs`) clips the Catmull-Rom history to the 3×3 neighborhood's color box in tonemapped YCoCg, then blends 8% (still) to 22% (fast) of the new frame in linear light, so glass sparkle and highlights keep their energy. Pixels without a velocity (sky, glass) reproject by depth and camera. History restarts on a cut (`reset_history`), a step back in time or a jump of more than half a second, and when TAA is turned back on.
+The shared kinetic systems enable temporal antialiasing except Molting Mill, which keeps it off by default. A 16-step Halton jitter shifts the projection. The previous projection remains unshifted. The resolve in `taa.rs` clips Catmull-Rom history in tonemapped YCoCg and blends in linear light. Cuts, seeks and enabling TAA reset the history.
 
-Reactive pixels: animated SDF glass writes `roughness + 2` into the G-buffer's normal/roughness alpha. Nothing else reads that channel. The resolve takes at least 80% of the current frame there, because the glass's sparkle lands somewhere new each frame and history would only dim it. Molting Mill still loses about 14% of its brightness with TAA on (62 → 53 mean luma), mostly in the glass core and the foils around it, so it keeps TAA and reflections off by default.
+The TAA history stores linear camera depth in alpha. For each pixel, the resolve predicts previous camera depth and rejects history progressively from 1.5% to 6.5% disagreement. Across a depth edge it uses the center velocity to avoid borrowing a foreground strand's motion. This estimate assumes a stationary world point along the depth axis, so fast objects approaching the lens can lose smoothing. Lens passes reconstruct the circle of confusion from the resolved depth. With TAA disabled the original circle of confusion passes through unchanged.
+
+Rapid changes in bright highlights favor the current frame. Animated glass has a separate roughness marker. When a visible Stage system requests reactive glass the whole stage uses that response for marked glass. Recheck Mill brightness against a matched TAA-off capture after any resolve changes.
 
 ### Screen-space reflections
 
@@ -92,7 +94,15 @@ Materials take an optional finish over the base PBR surface (`material` keys on 
 | `sss`, `sssColor` | 0..1, linear RGB | wrapped diffuse plus back light attenuated by the thickness the spot's shadow map sees |
 | `microPattern`, `microScale`, `microStrength` | brushed, hammered, concrete, stone, weave, frost; cells/m; 0..1 | procedural world-space normal and roughness detail, no UVs needed |
 
-The kinetic systems expose these as **Surface → Metal finish** (Polished, Brushed metal, Turned, Hammered, Iridescent, Frosted) with **Finish amount**, next to **Temporal antialiasing** and **Screen reflections** (`src/lib/forge/apparitionLook.ts`). Polished is the surface they always had.
+Choose **Surface → Surface finish**. Polished preserves the authored surface. Brushed metal, Turned, Hammered, Iridescent and Frosted keep their previous controls. Four additional options blend away the metal with **Finish amount** and tint the coating with **Coating color**. Zero amount restores the original material. Explicit mesh finishes take precedence.
+
+- **Porcelain** has an ivory base, a sharp clear glaze and shallow warm transmission.
+- **Wax** uses a softer amber base and deeper red transmission.
+- **Opal** combines a cool translucent body with thin-film interference.
+- **Velvet** uses a microfibre sheen lobe and grazing environment light.
+
+For the first three, raise **Light penetration** to reduce attenuation. For a clear comparison set Finish amount to 1 and put a shadow-casting lamp behind a thin section of the object. Thickness comes from the lamp's shadow map, so nearby occluders affect the estimate. Unshadowed lights use a fixed thickness. These are real-time approximations.
+
 
 ### Scene performance
 

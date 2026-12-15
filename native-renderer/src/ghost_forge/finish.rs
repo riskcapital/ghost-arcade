@@ -46,6 +46,11 @@ pub(crate) struct Finish {
     /// Light through the surface (0..1) and its colour: wrapped diffuse plus
     /// back light attenuated by the thickness the shadow map sees.
     pub(crate) sss: f32,
+    pub(crate) attenuation: f32,
+    pub(crate) sheen: f32,
+    // Optional dielectric overlay: coverage, roughness, glaze.
+    pub(crate) coating: [f32; 3],
+    pub(crate) tint: [f32; 3],
     pub(crate) sss_color: [f32; 3],
     pub(crate) micro: MicroPattern,
     /// Pattern cells per metre and how strongly they bend the normal.
@@ -61,6 +66,10 @@ impl Finish {
         anisotropy: 0.0,
         anisotropy_rotation: 0.0,
         sss: 0.0,
+        attenuation: 18.0,
+        sheen: 0.0,
+        coating: [0., 0.03, 0.],
+        tint: [1.; 3],
         sss_color: [1.0, 0.45, 0.3],
         micro: MicroPattern::None,
         micro_scale: 40.0,
@@ -68,7 +77,7 @@ impl Finish {
     };
 
     pub(crate) fn is_none(&self) -> bool {
-        self.iridescence <= 0.0 && self.anisotropy == 0.0 && self.sss <= 0.0 && (self.micro == MicroPattern::None || self.micro_strength <= 0.0)
+        self.coating[0] <= 0.0 && self.sheen <= 0.0 && self.iridescence <= 0.0 && self.anisotropy == 0.0 && self.sss <= 0.0 && (self.micro == MicroPattern::None || self.micro_strength <= 0.0)
     }
 }
 
@@ -141,7 +150,7 @@ fn micro_height(kind: i32, p: vec3f, t: vec3f, b: vec3f) -> f32 {
 /// Light from spot `i` that passes through a translucent surface toward the
 /// eye (back light), attenuated by the thickness between the light's first
 /// hit (its shadow map) and this point. Spot lights see 0.2..60 m.
-fn sss_through(i: u32, world: vec3f, n: vec3f, v: vec3f, l: vec3f) -> vec3f {
+fn sss_through(i: u32, world: vec3f, n: vec3f, v: vec3f, l: vec3f, attenuation: f32) -> vec3f {
     let li = lights[i];
     let to_light = li.pos.xyz - world;
     let d2 = max(dot(to_light, to_light), 1e-4);
@@ -153,13 +162,13 @@ fn sss_through(i: u32, world: vec3f, n: vec3f, v: vec3f, l: vec3f) -> vec3f {
     var thickness = 0.05;
     if (li.pos.w >= 0.0 && all(uv >= vec2f(0.0)) && all(uv <= vec2f(1.0))) {
         let size = vec2f(textureDimensions(shadow_map));
-        let first = textureLoad(shadow_map, vec2i(uv * size), i32(li.pos.w), 0);
+        let first = textureLoad(shadow_map, min(vec2i(uv * size), vec2i(size) - 1), i32(li.pos.w), 0);
         let range = 60.0 / (0.2 - 60.0);
         let here = range * 0.2 / (ndc.z + range);
         let occluder = range * 0.2 / (first + range);
         thickness = max(here - occluder, 0.0);
     }
     let back = pow(clamp(dot(v, -l), 0.0, 1.0), 3.0) * 0.8 + 0.2 * clamp(-dot(n, l), 0.0, 1.0);
-    return li.color.rgb * cone * gobo(li, ndc.xy) / d2 * back * exp(-thickness * 18.0);
+    return li.color.rgb * cone * gobo(li, ndc.xy) / d2 * back * exp(-thickness * attenuation);
 }
 "#;

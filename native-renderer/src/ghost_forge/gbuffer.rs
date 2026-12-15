@@ -272,13 +272,22 @@ pub(crate) struct DrawUniforms {
 
 impl DrawUniforms {
     pub(crate) fn new(draw: &MeshDraw) -> Self {
-        let m = draw.material;
+        let mut m = draw.material;
+        let [amount, roughness, glaze] = m.finish.coating;
+        if amount > 0. {
+            m.metallic *= 1. - amount;
+            m.roughness += (roughness - m.roughness) * amount;
+            m.clearcoat += (glaze - m.clearcoat) * amount;
+            for (channel, tint) in m.albedo.iter_mut().zip(m.finish.tint) {
+                *channel += (tint - *channel) * amount;
+            }
+        }
         Self {
             model: draw.model,
             prev_model: draw.prev_model,
             albedo_rough: [m.albedo[0], m.albedo[1], m.albedo[2], m.roughness],
             emissive_metal: [m.emissive[0], m.emissive[1], m.emissive[2], m.metallic],
-            params: [m.clearcoat, m.fade, 0.0, 0.0],
+            params: [m.clearcoat, m.fade, m.finish.sheen, m.finish.attenuation],
             // x: mode + 1 (0: no model look), y: has a texture.
             look0: match draw.look {
                 Some(l) => [l.mode as f32 + 1.0, if draw.texture.is_some() { 1.0 } else { 0.0 }, 0.0, 0.0],
@@ -373,6 +382,11 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
     let duv2 = dpdy(in.uv);
     var n = normalize(in.normal);
     if (!front) { n = -n; }
+    // Bound the direct specular footprint on subpixel curves. Flat
+    // surfaces keep their authored sharpness, including planar mirrors.
+    let nx = dpdx(n);
+    let ny = dpdy(n);
+    let variance = min(0.0016, 0.012 * (dot(nx, nx) + dot(ny, ny)));
     var tangent = dp1 * duv2.y - dp2 * duv1.y;
     if (dot(tangent, tangent) < 1e-12) {
         tangent = cross(n, select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(n.y) > 0.9));
@@ -489,7 +503,10 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
         // Pits and streaks hold a little more roughness; frost much more.
         rough = clamp(rough * (1.0 + (micro_h - 0.5) * 0.4 * draw.finish2.w) + select(0.0, 0.35 * draw.finish2.w * micro_h, micro == 6), 0.03, 1.0);
     }
-    let a = rough * rough;
+    let a = sqrt(rough * rough * rough * rough + variance);
+    let coat_a = sqrt(0.0004 + variance);
+    let sheen = draw.params.z * (1.0 - metal);
+    let fibre = sqrt(max(albedo, vec3f(0.0)));
     var f0 = mix(vec3f(0.04), albedo, metal);
     let n_v = max(dot(n, v), 1e-4);
     let aniso = clamp(draw.finish0.w, -0.95, 0.95);
@@ -507,7 +524,7 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
         // Light through a translucent surface: from behind, attenuated by
         // how much of it the shadow map says lies between.
         if (sss > 0.0) {
-            color += sss_through(i, in.world, n, v, l) * sss * sss_color * (1.0 - metal) * albedo;
+            color += sss_through(i, in.world, n, v, l, draw.params.w) * sss * sss_color * (1.0 - metal) * albedo;
         }
         // Subsurface wraps the diffuse past the terminator.
         let wrap = sss * 0.5;
@@ -526,10 +543,18 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
         let spec = f * dist * v_smith(n_v, max(n_l, 1e-4), a) * step(0.0, raw_n_l);
         let diffuse = (vec3f(1.0) - f) * (1.0 - metal) * albedo / PI;
         var lit = diffuse * radiance * mix(n_l, n_l_wrap, sss) + spec * radiance * n_l;
+        // Charlie microfibre distribution and Neubelt visibility. Fade
+        // the diffuse base at grazing angles as the fibre lobe takes over.
+        if (sheen > 0.0 && n_l > 0.0) {
+            let inv_r = 1.0 / max(rough, 0.12);
+            let cloth = (2.0 + inv_r) * pow(max(1.0 - n_h*n_h, 0.0), inv_r * 0.5) / (2.0 * PI);
+            let vis = 0.25 / max(n_l + n_v - n_l * n_v, 0.001);
+            lit = lit * (1.0 - sheen * 0.35 * (1.0 - n_v)) + fibre * sheen * cloth * vis * radiance * n_l;
+        }
         // Clear coat: a second, sharp lobe over the base.
         if (cc > 0.0) {
             let fc = 0.04 + 0.96 * pow(1.0 - max(dot(v, h), 0.0), 5.0);
-            lit = lit * (1.0 - cc * fc) + vec3f(cc * fc * d_ggx(n_h, 0.02) * v_smith(n_v, n_l, 0.02)) * radiance * n_l;
+            lit = lit * (1.0 - cc * fc) + vec3f(cc * fc * d_ggx(n_h, coat_a) * v_smith(n_v, n_l, coat_a)) * radiance * n_l;
         }
         color += lit;
     }
@@ -558,6 +583,10 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
     if (cc > 0.0) {
         let fc = env_brdf(vec3f(0.04), 0.03, n_v);
         reflection = reflection * (1.0 - cc * fc) + mix(env_specular(r, 0.03), traced.rgb, traced.a) * cc * fc;
+    }
+    if (sheen > 0.0) {
+        let grazing = pow(1.0 - clamp(n_v, 0.0, 1.0), 4.0);
+        reflection += fibre * sheen * grazing * env_specular(r, 0.65) * 0.6;
     }
     color += reflection * occlusion;
     // Non-model draws (data room caps) tint their glow by the vertex colour
