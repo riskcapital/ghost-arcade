@@ -31,7 +31,6 @@ pub(crate) mod optics;
 pub(crate) mod pathtrace;
 pub(crate) mod swarm;
 pub(crate) mod data_sculpture;
-mod unowned;
 pub(crate) mod data_room;
 pub(crate) mod supersample;
 pub(crate) mod radiance_cascades;
@@ -81,7 +80,6 @@ pub(crate) struct FrameUniforms {
     ambient_ground: [f32; 4],
     optics: [f32; 4],
     optics2: [f32; 4],
-    pose: unowned::Pose,
 }
 
 pub(crate) const FRAME_PRELUDE: &str = r#"
@@ -104,32 +102,9 @@ struct Frame {
     ambient_ground: vec4f,
     optics: vec4f,        // bloom, streak, dispersion, exposure
     optics2: vec4f,       // motion blur shutter, vignette, dither, max coc px
-    figure: vec4f,
-    bones: array<vec4f, 48>,
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;
-
-// Projected distance in screen-height units and the nearest outward normal.
-fn figure_field(screen_pos: vec2f) -> vec3f {
-    // A square intermediate target can be stretched to a widescreen output.
-    let screen_aspect = frame.proj[1][1] / frame.proj[0][0];
-    let height = max(abs(frame.figure.x), 0.001);
-    let q = (screen_pos * vec2f(screen_aspect, 1.0) - vec2f(frame.figure.y, 0.0)) / height + vec2f(0.0, 0.5);
-    if (abs(q.x) > 0.65 || abs(q.y - 0.5) > 0.75) { return vec3f(1.0, 0.0, 0.0); }
-    var result = vec3f(1.0, 0.0, 0.0);
-    for (var j = 0u; j < u32(frame.figure.w); j++) {
-        let a = frame.bones[2u*j];
-        let b = frame.bones[2u*j+1u];
-        let axis = b.xy-a.xy;
-        let along = clamp(dot(q-a.xy,axis)/max(1e-7,dot(axis,axis)),0.0,1.0);
-        let delta = q-a.xy-axis*along;
-        let radius = length(delta);
-        let d = (radius-mix(a.z,b.z,along))*height;
-        if (d < result.x) { result = vec3f(d, delta/max(radius,1e-6)); }
-    }
-    return result;
-}
 
 fn linear_depth(ndc_z: f32) -> f32 {
     let near = frame.cam_pos.w;
@@ -452,7 +427,6 @@ impl FrameUniforms {
             ambient_sky: [a.sky[0], a.sky[1], a.sky[2], a.strips],
             ambient_ground: [a.ground[0], a.ground[1], a.ground[2], 0.0],
             optics: [o.bloom, o.streak, o.dispersion, o.exposure],
-            pose: Default::default(),
             optics2: [o.shutter, o.vignette, o.dither, o.max_coc],
         }
     }
@@ -761,7 +735,6 @@ pub(crate) struct GhostForge {
     frame_index: u32,
     /// Whether the prepared frame moved (camera or a mesh): motion blur.
     moving: bool,
-    figure: Option<unowned::Figure>,
     /// The display aspect when it differs from the targets' (a Forge layer
     /// in a square shared source frame, stretched back to the output).
     pub(crate) display_aspect: Option<f32>,
@@ -803,7 +776,6 @@ impl GhostForge {
             environment: ibl::Environment::studio(device, queue, &Ambient { sky: [0.004, 0.0045, 0.006], ground: [0.002, 0.0018, 0.0016], strips: 0.18 }),
             frame_index: 0,
             moving: true,
-            figure: None,
             display_aspect: None,
         }
     }
@@ -837,7 +809,6 @@ impl GhostForge {
     /// groups. The stages below then encode it; `render` runs them all.
     pub(crate) fn prepare<'s>(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, scene: &'s ForgeScene<'s>) -> PreparedFrame<'s> {
         let mut uniforms = FrameUniforms::new(scene, self.targets.width, self.targets.height, self.display_aspect.unwrap_or(self.targets.width as f32 / self.targets.height.max(1) as f32));
-        if let Some(figure) = self.figure.take() { uniforms.pose = figure.pose(scene.time); }
         uniforms.misc[2] = self.frame_index as f32;
         self.optics.aa = scene.optics.aa;
         queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&uniforms));

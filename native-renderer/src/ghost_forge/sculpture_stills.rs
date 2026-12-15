@@ -103,34 +103,6 @@ fn looks() -> Vec<Look> {
 #[test]
 #[ignore]
 fn sculpture_stills() {
-    render_looks(looks());
-}
-
-#[test]
-#[ignore]
-fn unowned_stills() {
-    let mut shots = Vec::new();
-    for (gait, name) in ["unowned-idle", "unowned-walk", "unowned-run"].into_iter().enumerate() {
-        let mut shot = looks().remove(0);
-        shot.name = name;
-        shot.count = 400_000;
-        shot.camera.position = [0.0, 1.6, 8.0];
-        shot.params = SculptParams {
-            form: 6, style: 2, ribbon: 0.19, size: 0.0039, brightness: 0.106,
-            flow: 1.15, spring: 2.4, orbit: 0.0,
-            figure: super::unowned::Figure {
-                height: 0.78, white: gait != 1, build: 1.0, shoulders: 1.0,
-                hips: 1.0, gait: gait as u32, pace: 1.0, x: 0.0, wake: 1.0,
-            },
-            palette: [[0.1;3], [0.45;3], [0.8;3], [1.0;3]],
-            ..shot.params
-        };
-        shots.push(shot);
-    }
-    render_looks(shots);
-}
-
-fn render_looks(shots: Vec<Look>) {
     let Some(gpu) = test_gpu() else {
         eprintln!("no GPU adapter: skipped");
         return;
@@ -156,7 +128,7 @@ fn render_looks(shots: Vec<Look>) {
         .unwrap_or_else(|_| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/forge-stills"));
     std::fs::create_dir_all(&dir).unwrap();
     
-    for look in shots {
+    for look in looks() {
         let count = look.count;
         let lanes = look.series.len() as u32;
         let mut swarm = Swarm::sculpture(device, forge.swarm_pass(), count, lanes, 0x9e37_79b9_7f4a_7c15);
@@ -190,7 +162,6 @@ fn render_looks(shots: Vec<Look>) {
                 time,
             };
             let mut encoder = device.create_command_encoder(&Default::default());
-            forge.figure = (look.params.form == 6).then_some(look.params.figure);
             forge.render(device, &gpu.queue, &mut encoder, &scene, &output_view);
             in_flight.push_back(gpu.queue.submit([encoder.finish()]));
             if in_flight.len() > 2 {

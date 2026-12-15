@@ -38,15 +38,3 @@ describe('Data Sculpture params', () => {
     expect((few.brightness as number) > (many.brightness as number)).toBe(true);
   });
 });
-
-describe('Unowned', () => {
-  it('keeps the original forms free of figure controls', () => {
-    expect(producer({ form: 'flock' })).not.toHaveProperty('gait');
-  });
-  it('bounds the figure and maps both polarities and gaits', () => {
-    expect(producer({ form: 'unowned' })).toMatchObject({ form: 6, paper: true, gait: 0, figureSize: 0.78 });
-    expect(producer({ form: 'unowned', movement: 'walk', silhouette: 'black', build: 9, pace: -1 }))
-      .toMatchObject({ paper: false, gait: 1, build: 1.5, pace: 0 });
-    expect(producer({ form: 'unowned', movement: 'run' }).gait).toBe(2);
-  });
-});

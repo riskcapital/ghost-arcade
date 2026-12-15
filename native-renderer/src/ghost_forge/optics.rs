@@ -419,14 +419,6 @@ fn fs_composite(in: FullOut) -> @location(0) vec4f {
     // Triangular blue-noise dither of one 8-bit step.
     let n = blue_noise(in.pos.xy, 0u) - blue_noise(in.pos.xy, 3u);
     display += vec3f(n) * frame.optics2.z / 255.0;
-    if (frame.figure.w > 0.0) {
-        let field = figure_field(center*vec2f(1.0,-1.0));
-        let aa = 1.1/frame.cam_params.z;
-        let paper = frame.figure.x > 0.0;
-        let background = select(display, vec3f(0.96)-display*0.96, paper);
-        let solid = select(vec3f(0.0),vec3f(1.0),paper);
-        display = mix(solid,background,smoothstep(-aa,aa,field.x));
-    }
     return vec4f(display, 1.0);
 }
 "#;
@@ -565,9 +557,4 @@ impl Optics {
         run(encoder, &self.streak, Some(&self.streak_b.1), None, None, [14.0, 0.0, 0.0, 0.0], &self.streak_a.1);
         run(encoder, &self.composite, Some(blurred), Some(&self.bloom_up[0].1), Some(&self.streak_a.1), [0.0; 4], output);
     }
-}
-
-#[test]
-fn unowned_matte_compiles() {
-    super::unowned::validate(format!("{}{}{SHADER}", super::FRAME_PRELUDE, super::POST_PRELUDE));
 }
