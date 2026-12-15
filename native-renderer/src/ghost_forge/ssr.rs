@@ -129,6 +129,8 @@ pub(crate) struct HiZ {
     _texture: wgpu::Texture,
     pub(crate) view: wgpu::TextureView,
     levels: Vec<wgpu::TextureView>,
+    first_yes: wgpu::Buffer,
+    first_no: wgpu::Buffer,
     width: u32,
     height: u32,
     /// The pyramid holds a real frame (not the first one's empty depth).
@@ -137,6 +139,7 @@ pub(crate) struct HiZ {
 
 impl HiZ {
     pub(crate) fn new(device: &wgpu::Device, width: u32, height: u32) -> Self {
+        use wgpu::util::DeviceExt;
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::COMPUTE, ty, count: None };
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Forge HiZ"),
@@ -170,20 +173,25 @@ impl HiZ {
             .map(|level| texture.create_view(&wgpu::TextureViewDescriptor { base_mip_level: level, mip_level_count: Some(1), ..Default::default() }))
             .collect();
         let view = texture.create_view(&Default::default());
-        Self { pipeline, layout, _texture: texture, view, levels, width: width.max(1), height: height.max(1), valid: false }
+        let first_yes = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Forge HiZ Level 0"),
+            contents: bytemuck::cast_slice(&[1u32, 0, 0, 0]),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let first_no = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Forge HiZ Level N"),
+            contents: bytemuck::cast_slice(&[0u32, 0, 0, 0]),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        Self { pipeline, layout, _texture: texture, view, levels, first_yes, first_no, width: width.max(1), height: height.max(1), valid: false }
     }
 
     /// Build the pyramid from `depth` (last frame's, before it is cleared).
     pub(crate) fn encode(&self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, depth: &wgpu::TextureView, dummy: &wgpu::TextureView) {
-        use wgpu::util::DeviceExt;
         let slot = crate::pass_timing::slot("forge-ssr-hiz");
-        let mut groups = Vec::new();
+        let mut groups = Vec::with_capacity(HIZ_LEVELS as usize);
         for level in 0..HIZ_LEVELS as usize {
-            let first = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("Forge HiZ Level"),
-                contents: bytemuck::cast_slice(&[u32::from(level == 0), 0, 0, 0]),
-                usage: wgpu::BufferUsages::UNIFORM,
-            });
+            let first = if level == 0 { &self.first_yes } else { &self.first_no };
             groups.push(device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: None,
                 layout: &self.layout,

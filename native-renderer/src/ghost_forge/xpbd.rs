@@ -277,7 +277,7 @@ impl Cloth {
         let vertices = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Forge Cloth Vertices"),
             size: n * VERTEX_BYTES,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::VERTEX,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
         let (cols, rows) = (settings.cols, settings.rows);
@@ -334,7 +334,7 @@ impl Cloth {
             cache: None,
         });
         Self {
-            mesh: GpuMesh { vertices, indices: index_buffer, index_count: indices.len() as u32 },
+            mesh: GpuMesh { vertices, indices: index_buffer, index_count: indices.len() as u32, generation: 0 },
             settings: settings.clone(),
             uniforms,
             layout,
@@ -361,6 +361,9 @@ impl Cloth {
     pub(crate) fn step(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, settings: &ClothSettings, time: f32, smoke: Option<&wgpu::TextureView>, stand_in: &wgpu::TextureView, floor: f32) {
         // A seek back or a long gap starts the sheet over at rest.
         let reset = self.fresh || time < self.last_time - 1e-4 || time > self.last_time + 0.5 || settings.position != self.settings.position || settings.size != self.settings.size;
+        if reset {
+            self.mesh.bump_topology();
+        }
         let dt = if reset { 1.0 / 60.0 } else { (time - self.last_time).clamp(0.0, 1.0 / 30.0) };
         self.last_time = time;
         self.fresh = false;

@@ -36,6 +36,20 @@
     {#if profile.forge}
       <div class="line"><span>Forge GPU samples</span><span>{profile.forge.count}</span></div>
     {/if}
+    {#if profile.telemetry}
+      <div class="line">
+        <span>Internal res</span>
+        <span>{profile.telemetry.render_width}×{profile.telemetry.render_height}</span>
+      </div>
+      <div class="line">
+        <span>Secondary glass</span>
+        <span>{profile.telemetry.glass_tier}{profile.telemetry.glass_auto ? ' (Auto)' : ''}</span>
+      </div>
+      <div class="line">
+        <span>Forge VRAM (est.)</span>
+        <span>{profile.telemetry.memory_mb.toFixed(0)} MiB</span>
+      </div>
+    {/if}
     {#if costs.length}
       <div class="line"><span>GPU passes per sampled frame</span></div>
       {#each costs as cost}

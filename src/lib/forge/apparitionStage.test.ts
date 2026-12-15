@@ -100,3 +100,12 @@ it('retains the glass response when Mill is a secondary stage object', () => {
   expect(stageParams({ stage1System: 'forge-mill' }).forge.optics.reactiveGlass).toBe(true);
   expect(stageParams({ stage1System: 'forge-mill', stage1Hidden: true }).forge.optics.reactiveGlass).toBe(false);
 });
+
+it('keeps stable core IDs for duplicate systems when slot 0 is hidden', () => {
+  const both = stageParams({ stage0System: 'forge-mill', stage1System: 'forge-mill' }).forge;
+  const bothCores = both.producers.filter((p: any) => p.kind === 'matter').map((p: any) => p.stageCore);
+  expect(bothCores).toEqual(['forge-mill#slot-0', 'forge-mill#slot-1']);
+  const hidden = stageParams({ stage0System: 'forge-mill', stage0Hidden: true, stage1System: 'forge-mill' }).forge;
+  const hiddenCores = hidden.producers.filter((p: any) => p.kind === 'matter').map((p: any) => p.stageCore);
+  expect(hiddenCores).toEqual(['forge-mill#slot-1']);
+});

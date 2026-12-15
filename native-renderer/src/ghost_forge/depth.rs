@@ -168,9 +168,10 @@ impl DepthSilhouette {
             mapped_at_creation: false,
         });
         let mesh = GpuMesh {
-            vertices: buffer("Forge Depth Vertices", (width * height) as u64 * VERTEX_BYTES, wgpu::BufferUsages::VERTEX),
+            vertices: buffer("Forge Depth Vertices", (width * height) as u64 * VERTEX_BYTES, wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_SRC),
             indices: buffer("Forge Depth Indices", index_count as u64 * 4, wgpu::BufferUsages::INDEX),
             index_count,
+            generation: 0,
         };
         let params = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Forge Depth Params"),

@@ -2232,6 +2232,12 @@ impl SdfVolume {
         self.desc.as_ref().map(|d| placed_bounds(&self.place, d.min, d.max))
     }
 
+    pub(crate) fn memory_bytes(&self) -> u64 {
+        let voxels = u64::from(self.dims[0]) * u64::from(self.dims[1]) * u64::from(self.dims[2]);
+        let texel = if self.format == wgpu::TextureFormat::R16Float { 2u64 } else { 8u64 };
+        (voxels * texel * 8 / 7) + self.mesh_field.size() + self.mesh_parity.size() + self.forms.size()
+    }
+
     pub(crate) fn casts_shadow(&self) -> bool {
         self.desc.as_ref().is_some_and(|d| d.casts_shadow)
     }

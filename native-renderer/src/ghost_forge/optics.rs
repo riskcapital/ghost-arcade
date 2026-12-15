@@ -38,8 +38,12 @@ fn texel_a() -> vec2f { return 1.0 / vec2f(textureDimensions(tex_a)); }
 
 // Only TAA history stores linear depth in alpha. Convert at the three
 // consumers of the resolved image, before half-res lens filtering.
+// Scale CoC to the resolved texture's pixel grid when temporal upscaling is active.
 fn resolved_coc(a: f32) -> f32 {
-    if (frame.taa.z > 0.5) { return coc_pixels(a); }
+    if (frame.taa.z > 0.5) {
+        let scale = f32(textureDimensions(tex_a).x) / max(frame.cam_params.y, 1.0);
+        return clamp(coc_pixels(a) * scale, -frame.optics2.w, frame.optics2.w);
+    }
     return a;
 }
 
@@ -51,6 +55,7 @@ fn resolved_coc(a: f32) -> f32 {
 fn fs_tiles_pre(in: FullOut) -> @location(0) vec4f {
     let base = vec2i(in.pos.xy) * 4;
     let size = vec2i(textureDimensions(tex_a));
+    let fsize = vec2f(size);
     var max_coc = 0.0;
     var near = 0.0;
     var motion = vec2f(0.0);
@@ -60,7 +65,8 @@ fn fs_tiles_pre(in: FullOut) -> @location(0) vec4f {
             let coc = resolved_coc(textureLoad(tex_a, p, 0).a);
             max_coc = max(max_coc, abs(coc));
             near = max(near, -coc);
-            let v = textureLoad(tex_b, p, 0).xy * vec2f(size) * frame.optics2.x;
+            let uv = (vec2f(p) + 0.5) / fsize;
+            let v = textureSampleLevel(tex_b, lin, uv, 0.0).xy * fsize * frame.optics2.x;
             if (dot(v, v) > dot(motion, motion)) { motion = v; }
         }
     }
@@ -187,7 +193,7 @@ fn fs_motion(in: FullOut) -> @location(0) vec4f {
     let tile = tile_neighbourhood(in.uv);
     if (dot(tile.yz, tile.yz) < 0.5625) { return center; }
     let size = vec2f(textureDimensions(tex_a));
-    let v_c = length(textureLoad(tex_b, vec2i(in.pos.xy), 0).xy * size * frame.optics2.x);
+    let v_c = length(textureSampleLevel(tex_b, lin, in.uv, 0.0).xy * size * frame.optics2.x);
     let jitter = blue_noise(in.pos.xy, 1u) - 0.5;
     var sum = center.rgb;
     var weight = 1.0;
@@ -459,7 +465,9 @@ pub(crate) struct Optics {
     pub(crate) aa: bool,
     tiles_pre: wgpu::RenderPipeline,
     tile_pre_map: (wgpu::Texture, wgpu::TextureView),
-    /// Fogged scene (alpha: CoC), then ping-pong for DoF and motion blur.
+    /// Fogged scene at internal render resolution (may differ from output when upscaling).
+    fog_scene: (wgpu::Texture, wgpu::TextureView),
+    /// Full-res ping-pong for DoF, motion blur and FXAA.
     scene_a: (wgpu::Texture, wgpu::TextureView),
     scene_b: (wgpu::Texture, wgpu::TextureView),
     dof_source_half: (wgpu::Texture, wgpu::TextureView),
@@ -500,6 +508,7 @@ impl Optics {
             composite: pipeline("fs_composite", output_format),
             fxaa: pipeline("fs_fxaa", HDR_FORMAT),
             aa: false,
+            fog_scene: hdr("Forge Fog Scene", width, height),
             scene_a: hdr("Forge Scene A", width, height),
             scene_b: hdr("Forge Scene B", width, height),
             dof_source_half: hdr("Forge DoF Source", width.div_ceil(2), height.div_ceil(2)),
@@ -512,6 +521,25 @@ impl Optics {
         }
     }
 
+    pub(crate) fn output_width(&self) -> u32 {
+        self.history[0].0.size().width
+    }
+
+    pub(crate) fn output_height(&self) -> u32 {
+        self.history[0].0.size().height
+    }
+
+    /// Resize the internal fog input texture when temporal render scale changes,
+    /// keeping full-resolution history and lens targets intact.
+    pub(crate) fn set_render_size(&mut self, device: &wgpu::Device, render_w: u32, render_h: u32) {
+        let size = self.fog_scene.0.size();
+        if size.width == render_w.max(1) && size.height == render_h.max(1) {
+            return;
+        }
+        self.fog_scene = target_texture(device, "Forge Fog Scene", render_w.max(1), render_h.max(1), HDR_FORMAT);
+        self.history_live = false;
+    }
+
     /// Last frame's settled scene (HDR, before focus and blur): TAA's
     /// history, or the copy kept for reflections.
     pub(crate) fn previous_scene(&self) -> &wgpu::TextureView {
@@ -520,12 +548,12 @@ impl Optics {
 
     /// Where the fog pass writes the scene the optics start from.
     pub(crate) fn scene_view(&self) -> &wgpu::TextureView {
-        &self.scene_a.1
+        &self.fog_scene.1
     }
 
     /// The same texture, for a copy from another producer (the path tracer).
     pub(crate) fn scene_texture(&self) -> &wgpu::Texture {
-        &self.scene_a.0
+        &self.fog_scene.0
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -560,7 +588,7 @@ impl Optics {
                 self.history_live = true;
                 let next = &self.history[self.history_index].1;
                 kit.run(device, encoder, &self.taa_resolve, frame, PostBindings {
-                    a: Some(&self.scene_a.1), b: Some(velocity), c: Some(&self.history[history].1), depth, volume: None,
+                    a: Some(&self.fog_scene.1), b: Some(velocity), c: Some(&self.history[history].1), depth, volume: None,
                     params: [[if reset { 1.0 } else { 0.0 }, if taa.reactive { 1.0 } else { 0.0 }, 0.0, 0.0], [0.0; 4]], timing: Some("forge-taa"),
                     d: Some(&targets.norm_rough.1),
                 }, next);
@@ -568,13 +596,13 @@ impl Optics {
             }
             None => {
                 self.history_live = false;
-                if self.keep_scene {
+                if self.keep_scene && self.fog_scene.0.size() == self.history[0].0.size() {
                     // Reflections read last frame's picture: keep a copy
                     // before focus and blur reuse the scene texture.
                     self.history_index = 1 - self.history_index;
-                    encoder.copy_texture_to_texture(self.scene_a.0.as_image_copy(), self.history[self.history_index].0.as_image_copy(), self.scene_a.0.size());
+                    encoder.copy_texture_to_texture(self.fog_scene.0.as_image_copy(), self.history[self.history_index].0.as_image_copy(), self.fog_scene.0.size());
                 }
-                &self.scene_a.1
+                &self.fog_scene.1
             }
         };
         run(encoder, "forge-tiles-pre", &self.tiles_pre, Some(resolved), Some(velocity), None, [0.0; 4], &self.tile_pre_map.1);

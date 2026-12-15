@@ -15,6 +15,7 @@ pub(crate) enum MicroPattern {
     Stone = 4,
     Weave = 5,
     Frost = 6,
+    Liquid = 7,
 }
 
 impl MicroPattern {
@@ -26,6 +27,7 @@ impl MicroPattern {
             "stone" => Self::Stone,
             "weave" => Self::Weave,
             "frost" => Self::Frost,
+            "liquid" | "ripple" => Self::Liquid,
             _ => Self::None,
         }
     }
@@ -48,8 +50,9 @@ pub(crate) struct Finish {
     pub(crate) sss: f32,
     pub(crate) attenuation: f32,
     pub(crate) sheen: f32,
-    // Optional dielectric overlay: coverage, roughness, glaze.
+    // Optional coating overlay: coverage, roughness, glaze, and target metalness (0 dielectric, 1 liquid metal).
     pub(crate) coating: [f32; 3],
+    pub(crate) coat_metal: f32,
     pub(crate) tint: [f32; 3],
     pub(crate) sss_color: [f32; 3],
     pub(crate) micro: MicroPattern,
@@ -69,6 +72,7 @@ impl Finish {
         attenuation: 18.0,
         sheen: 0.0,
         coating: [0., 0.03, 0.],
+        coat_metal: 0.0,
         tint: [1.; 3],
         sss_color: [1.0, 0.45, 0.3],
         micro: MicroPattern::None,
@@ -144,6 +148,10 @@ fn micro_height(kind: i32, p: vec3f, t: vec3f, b: vec3f) -> f32 {
         return max(warp, weft);
     }
     if (kind == 6) { return smoothstep(0.55, 0.9, cells(p * 1.3)) + value_noise(p * 7.0) * 0.25; } // frost
+    if (kind == 7) { // liquid mercury: slow organic capillary ripples
+        let drift = vec3f(0.0, frame.cam_params.w * 0.22, frame.cam_params.w * 0.11);
+        return fbm(p * 0.45 + drift) * 0.75 + value_noise(p * 1.6 - drift * 1.4) * 0.25;
+    }
     return 0.0;
 }
 

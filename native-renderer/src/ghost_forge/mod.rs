@@ -23,6 +23,7 @@ pub(crate) mod depth;
 pub(crate) mod gbuffer;
 pub(crate) mod ibl;
 pub(crate) mod layer;
+pub(crate) mod lighting;
 pub(crate) mod cavity;
 pub(crate) mod logo;
 pub(crate) mod matter;
@@ -423,11 +424,14 @@ pub(crate) struct OpticsSettings {
     /// Temporal AA takes mostly the current frame on glass marked reactive
     /// (a scene whose glass sparkles somewhere new each frame).
     pub(crate) reactive_glass: bool,
+    /// Internal render scale for temporal upscaling (0.5..=1.0; 1.0 = native).
+    /// Values below 1.0 automatically enable TAA resolve to full output size.
+    pub(crate) render_scale: f32,
 }
 
 impl Default for OpticsSettings {
     fn default() -> Self {
-        Self { bloom: 0.06, streak: 0.04, dispersion: 0.0025, exposure: 1.0, shutter: 0.5, vignette: 0.35, dither: 1.0, max_coc: 28.0, aa: false, taa: false, ssr: 0.0, reactive_glass: false }
+        Self { bloom: 0.06, streak: 0.04, dispersion: 0.0025, exposure: 1.0, shutter: 0.5, vignette: 0.35, dither: 1.0, max_coc: 28.0, aa: false, taa: false, ssr: 0.0, reactive_glass: false, render_scale: 1.0 }
     }
 }
 
@@ -802,6 +806,9 @@ pub(crate) struct GhostForge {
     optics: optics::Optics,
     frame: wgpu::Buffer,
     lights: wgpu::Buffer,
+    light_clusters: wgpu::Buffer,
+    shadow_priority: lighting::ShadowPriority,
+    shadow_layers: Option<[Option<usize>; MAX_LIGHTS]>,
     /// One view-projection uniform per shadow layer.
     shadow_views: Vec<wgpu::Buffer>,
     pub(crate) environment: ibl::Environment,
@@ -857,6 +864,9 @@ impl GhostForge {
             lit_layout,
             frame: uniform("Forge Frame Uniforms", std::mem::size_of::<FrameUniforms>(), wgpu::BufferUsages::UNIFORM),
             lights: uniform("Forge Lights", std::mem::size_of::<GpuLight>() * MAX_LIGHTS, wgpu::BufferUsages::STORAGE),
+            light_clusters: uniform("Forge Light Clusters", std::mem::size_of::<[[u32; 4]; lighting::CLUSTER_VEC4S]>(), wgpu::BufferUsages::UNIFORM),
+            shadow_priority: lighting::ShadowPriority::default(),
+            shadow_layers: None,
             shadow_views: (0..MAX_SHADOWED)
                 .map(|_| uniform("Forge Shadow View", std::mem::size_of::<Mat4>(), wgpu::BufferUsages::UNIFORM))
                 .collect(),
@@ -924,9 +934,53 @@ impl GhostForge {
     /// Forget temporal history (a camera cut).
     pub(crate) fn reset_history(&mut self) {
         self.frame_index = 0;
+        self.shadow_priority.reset();
         if let Some(hiz) = self.hiz.as_mut() {
             hiz.valid = false;
         }
+    }
+
+    /// Pre-assign shadow layers for this frame (so caustics and `prepare` agree
+    /// on the exact prioritized shadow layer per light).
+    pub(crate) fn assign_shadows(&mut self, lights: &[SpotLight], camera: &Camera, aspect: f32) -> [Option<usize>; MAX_LIGHTS] {
+        let layers = self.shadow_priority.assign(lights, camera, aspect);
+        self.shadow_layers = Some(layers);
+        layers
+    }
+
+    /// Adjust the internal G-buffer render scale (`0.5..=1.0`) while keeping
+    /// temporal history and lens output at full output resolution.
+    pub(crate) fn set_render_scale(&mut self, device: &wgpu::Device, render_scale: f32) {
+        let ow = self.optics.output_width();
+        let oh = self.optics.output_height();
+        let (rw, rh) = taa::scaled_dimensions(ow, oh, render_scale);
+        if self.targets.width == rw && self.targets.height == rh {
+            return;
+        }
+        self.targets = gbuffer::FrameTargets::new(device, rw, rh);
+        self.optics.set_render_size(device, rw, rh);
+        self.hiz = None;
+        self.reset_history();
+    }
+
+    /// Estimated GPU memory owned by this Forge instance (targets, history,
+    /// optics, shadow array, froxel fog, Hi-Z, caustics and pose history).
+    pub(crate) fn memory_bytes(&self) -> u64 {
+        let rw = u64::from(self.targets.width);
+        let rh = u64::from(self.targets.height);
+        // G-buffer: hdr(8) + depth(4) + norm_rough(8) + velocity(4) = 24 B/px
+        let gbuffer = rw * rh * 24;
+        // Optics: 2x history(8) + 2x scene(8) + 2x half DoF(8) + bloom pyramid (~0.67x8)
+        let ow = u64::from(self.optics.output_width());
+        let oh = u64::from(self.optics.output_height());
+        let optics = ow * oh * 38;
+        // Shadow array: 4 layers x 1024^2 x 4 B = 16 MiB
+        let shadows = (MAX_SHADOWED as u64) * u64::from(volumetrics::SHADOW_SIZE).pow(2) * 4;
+        // Froxel fog (160x90x64 x 8 B x 2 ping-pong ~14.7 MiB)
+        let fog = 160 * 90 * 64 * 8 * 2;
+        let hiz = if self.hiz.is_some() { rw * rh * 5 } else { 0 };
+        let caustics = if self.caustics.is_some() { (MAX_SHADOWED as u64) * 512 * 512 * 8 } else { 0 };
+        gbuffer + optics + shadows + fog + hiz + caustics + self.geometry.pose_memory_bytes()
     }
 
     /// Draw the scene and finish it into `output` (an Rgba8Unorm view the
@@ -951,7 +1005,12 @@ impl GhostForge {
     /// Upload the frame (uniforms, lights, shadow views) and build its bind
     /// groups. The stages below then encode it; `render` runs them all.
     pub(crate) fn prepare<'s>(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, scene: &'s ForgeScene<'s>) -> PreparedFrame<'s> {
-        let mut uniforms = FrameUniforms::new(scene, self.targets.width, self.targets.height, self.display_aspect.unwrap_or(self.targets.width as f32 / self.targets.height.max(1) as f32));
+        let ow = self.optics.output_width();
+        let oh = self.optics.output_height();
+        let upscaling = self.targets.width != ow || self.targets.height != oh;
+        let taa_on = scene.optics.taa || upscaling;
+        let aspect = self.display_aspect.unwrap_or(ow as f32 / oh.max(1) as f32);
+        let mut uniforms = FrameUniforms::new(scene, self.targets.width, self.targets.height, aspect);
         uniforms.misc[2] = self.frame_index as f32;
         uniforms.plume = self.plume;
         self.fog.prepare_smoke(device, scene.time, &mut uniforms.plume);
@@ -960,11 +1019,11 @@ impl GhostForge {
             || scene.meshes.iter().any(|draw| draw.model != draw.prev_model)
             || !scene.splats.is_empty();
         let seek = self.last_time.is_some_and(|last| scene.time < last - 1e-4 || scene.time > last + 0.5);
-        let history = scene.optics.taa || scene.optics.shutter > 0.0;
+        let history = taa_on || scene.optics.shutter > 0.0;
         let deforming = self.geometry.prepare_motion(&scene.meshes, self.frame_index == 0 || seek || !history);
         self.moving = (self.moving || deforming) && scene.optics.shutter > 0.0 && !seek && self.frame_index != 0;
         self.last_time = Some(scene.time);
-        self.optics.taa = scene.optics.taa.then(|| {
+        self.optics.taa = taa_on.then(|| {
             let jitter = taa::taa_jitter(self.frame_index, self.targets.width, self.targets.height);
             uniforms.jitter(jitter);
             taa::TaaFrame { reset: self.frame_index == 0 || seek, reactive: scene.optics.reactive_glass }
@@ -987,8 +1046,15 @@ impl GhostForge {
             self.geometry.set_ssr_inputs(None);
         }
         self.optics.keep_scene = self.hiz.is_some();
+        let bounce = lighting::emissive_bounce(&scene.meshes);
+        uniforms.plume[4][1] = bounce[0];
+        uniforms.plume[4][2] = bounce[1];
+        uniforms.plume[4][3] = bounce[2];
         queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&uniforms));
-        let mut packed = pack_lights(&scene.lights);
+        let clusters = lighting::build_clusters(&scene.lights, &scene.camera, aspect);
+        queue.write_buffer(&self.light_clusters, 0, bytemuck::cast_slice(&clusters));
+        let layers = self.shadow_layers.take().unwrap_or_else(|| self.shadow_priority.assign(&scene.lights, &scene.camera, aspect));
+        let mut packed = lighting::pack_lights_with_layers(&scene.lights, &layers);
         for (light, gobo) in packed.iter_mut().zip(self.gobo_lights.iter()) {
             light.gobo = gobo.map_or([-1.0, 0.0, 0.0, 0.0], |(slot, strength)| [slot as f32, strength, 0.0, 0.0]);
         }
@@ -1020,6 +1086,7 @@ impl GhostForge {
                 wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(&self.environment.sampler) },
                 wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&self.gobos.view) },
                 wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(self.caustics.as_ref().map_or(&self.no_caustics, |c| &c.view)) },
+                wgpu::BindGroupEntry { binding: 9, resource: self.light_clusters.as_entire_binding() },
             ],
         });
         let draws = scene.meshes.iter().map(|draw| (draw, self.geometry.draw_bind_group(device, draw))).collect();

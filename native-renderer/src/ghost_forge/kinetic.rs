@@ -261,6 +261,7 @@ impl<const STRIPS: u32, const STEPS: u32, const LANES: u32, const BLOCKS: usize>
                 vertices,
                 indices,
                 index_count: 0,
+                generation: 0,
             },
             pipeline,
             group,
@@ -280,6 +281,9 @@ impl<const STRIPS: u32, const STEPS: u32, const LANES: u32, const BLOCKS: usize>
         let index_count = count * STEPS * (LANES - 1) * 6;
         if self.mesh.index_count == index_count && self.last.as_ref() == Some(&data) {
             return;
+        }
+        if self.mesh.index_count != index_count {
+            self.mesh.bump_topology();
         }
         self.mesh.index_count = index_count;
         self.last = Some(data);
