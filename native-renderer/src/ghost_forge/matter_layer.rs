@@ -140,6 +140,9 @@ pub(crate) struct GlassShape {
     pub(crate) over_black: bool,
     mill: [f32; 3],
     tectonic: bool,
+    core_form: u8,
+    core_size: f32,
+    wrapped: bool,
     loom: bool,
     loom_form: u8,
     mill_grid: u32,
@@ -147,7 +150,7 @@ pub(crate) struct GlassShape {
 
 impl Default for GlassShape {
     fn default() -> Self {
-        Self { size: 1.0, deform: 0.0, detail: None, drift: 1.0, goo: 1.0, twist: 1.0, offset: [0.0; 2], frost: None, tint: None, over_layer: false, over_space: false, over_black: false, mill: [0.; 3], mill_grid: 144, tectonic: false, loom: false, loom_form: 0 }
+        Self { size: 1.0, deform: 0.0, detail: None, drift: 1.0, goo: 1.0, twist: 1.0, offset: [0.0; 2], frost: None, tint: None, over_layer: false, over_space: false, over_black: false, mill: [0.; 3], mill_grid: 144, tectonic: false, core_form: 0, core_size: 1., wrapped: false, loom: false, loom_form: 0 }
     }
 }
 
@@ -177,6 +180,11 @@ impl GlassShape {
             frost: opt("frost", 0.0, 0.6),
             tint,
             over_layer: v.get("backdrop").and_then(Value::as_str) == Some("layer"),
+            core_form: match v.get("coreForm").and_then(Value::as_str) {
+                Some("blob") => 1, Some("sphere") => 2, Some("cube") => 3, _ => 0,
+            },
+            core_size: num(v,"coreSize",0.45,1.15,1.),
+            wrapped: v.get("wrapped").and_then(Value::as_bool).unwrap_or(false),
             tectonic: v.get("tectonicCore").and_then(Value::as_bool).unwrap_or(false),
             loom_form: match v.get("loomForm").and_then(Value::as_str) {
                 Some("vault") => 1, Some("twist") => 2, _ => 0,
@@ -1057,14 +1065,34 @@ impl MatterLayer {
         self.mill_field = [0.; 4];
         let [mode, rotation, evolution] = desc.glass.mill;
         let dims = if desc.glass.tectonic && desc.preset == MatterPreset::GyroidGlass {
-            sdf.min = [-0.34, 0.22, -0.34];
-            sdf.max = [0.34, 1.66, 0.34];
+            let g = &desc.glass;
+            let size = g.core_size;
+            let center = [0.,0.94,0.];
             sdf.sculpt = Sculpt::default();
-            sdf.forms = vec![Form::new(Shape::TwistBox {
-                half:[0.19,0.64,0.19], round:0.032, twist:2.7,
-            }, [0.,0.94,0.])];
             sdf.look.absorption = [0.42,1.2,1.7];
-            [72,144,72]
+            if g.core_form == 0 {
+                let scale = size * if g.wrapped { 0.76 } else { 1. };
+                sdf.min = [-0.34*scale,0.94-0.72*scale,-0.34*scale];
+                sdf.max = [0.34*scale,0.94+0.72*scale,0.34*scale];
+                sdf.forms = vec![Form::new(Shape::TwistBox {
+                    half:[0.19*scale,0.64*scale,0.19*scale], round:0.032*scale, twist:2.7/scale,
+                }, center)];
+                [72,144,72]
+            } else {
+                // Fit the narrower cavity between the original two panels.
+                let radius = size * if g.wrapped { 0.52 } else { 0.225 };
+                let extent = 1.14*radius;
+                sdf.min = [-extent,0.94-extent,-extent];
+                sdf.max = [extent,0.94+extent,extent];
+                sdf.forms = vec![Form::new(if g.core_form == 3 {
+                    Shape::RoundBox { half:[0.63*radius;3], round:0.065*radius }
+                } else { Shape::Sphere { radius } },center)];
+                if g.core_form == 1 {
+                    // Mode 4 carries a local scale for the shared six-lobe field.
+                    sdf.sculpt.mill = [4.,self.phase*0.62,radius/0.72,self.phase*1.25];
+                }
+                [80;3]
+            }
         } else if desc.glass.loom && desc.preset == MatterPreset::GyroidGlass {
             sdf.min = [-1.8, -0.24, -0.72];
             sdf.max = [1.8, 2.16, 0.0];
@@ -1088,7 +1116,7 @@ impl MatterLayer {
             [desc.glass.mill_grid; 3]
         } else { dims };
         // Glass ripples while a kick plays out.
-        if self.kick > 0.01 && sdf.look.glass {
+        if self.kick > 0.01 && sdf.look.glass && !desc.glass.tectonic {
             sdf.sculpt.curl += 0.05 * desc.glass.size * self.kick / KICK_PHASE;
         }
         if !sdf.moves() {

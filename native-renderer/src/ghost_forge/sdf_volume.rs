@@ -565,7 +565,10 @@ fn build(@builtin(global_invocation_id) id: vec3u) {
     // noise gradients run only near the skin.
     var q = p;
     var d: f32;
-    if (vol.mill.x > 0.0) {
+    if (vol.mill.x == 4.0) {
+        let scale = vol.mill.z;
+        d = scale * millField((p-vec3f(0,0.94,0))/scale,vec4f(2.,vol.mill.y,1.,vol.mill.w));
+    } else if (vol.mill.x > 0.0) {
         d = millField(p - vec3f(0.0,0.8,0.0), vol.mill);
     } else {
         d = forms_at(p, time);

@@ -7,6 +7,8 @@ const SHADER: &str = include_str!("tectonic.wgsl");
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Settings {
+    pub shell: u32,
+    pub tiles: u32,
     pub columns: u32,
     pub rows: u32,
     pub banks: u32,
@@ -78,8 +80,8 @@ impl Fault {
 }
 #[derive(Default)]
 pub(super) struct Engine {
-    slabs: Option<KineticMesh<240, 9, 16, 5>>,
-    needles: Option<KineticMesh<960, 9, 7, 5>>,
+    slabs: Option<KineticMesh<600, 9, 16, 6>>,
+    needles: Option<KineticMesh<960, 9, 7, 6>>,
     fault: Fault,
     turn: f32,
     yaw: f32,
@@ -107,7 +109,11 @@ impl Engine {
             self.turn = (self.turn + dt * p.spin).rem_euclid(std::f32::consts::TAU);
         }
         self.yaw = self.turn + p.yaw;
-        let count = p.columns * p.rows * p.banks;
+        let count = if p.shell == 0 {
+            p.columns * p.rows * p.banks
+        } else {
+            6 * p.tiles * p.tiles
+        };
         // Bound pin cost independently of slab count.
         let pins = (960 / count).min(16);
         let touch = p.conduct.forces.iter().fold(0f32, |a, b| a.max(b[3]));
@@ -121,6 +127,7 @@ impl Engine {
             [0., p.columns as f32, p.rows as f32, p.banks as f32],
             [p.cut, p.silhouette, p.gap, p.bevel],
             [p.width, p.height, p.depth, pins as f32],
+            [p.shell as f32, p.tiles as f32, 0., 0.],
         ];
         let slabs = self
             .slabs

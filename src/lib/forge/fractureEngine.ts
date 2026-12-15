@@ -12,7 +12,7 @@ function slider(
 ): ParamControl {
   return { kind: 'slider', group, key, label, min, max, step, default: value };
 }
-const controls: ParamControl[] = [
+const panelControls: ParamControl[] = [
   {
     kind: 'select',
     group: 'Structure',
@@ -43,11 +43,45 @@ const controls: ParamControl[] = [
   slider('Structure', 'columns', 'Columns', 1, 10, 4, 1),
   slider('Structure', 'rows', 'Rows', 1, 12, 6, 1),
   slider('Structure', 'banks', 'Depth layers', 1, 2, 2, 1),
-  slider('Structure', 'gap', 'Gap', 0, 0.65, 0),
-  slider('Structure', 'bevel', 'Corner cut', 0.01, 0.99, 0.11),
   slider('Structure', 'width', 'Width', 0.35, 2.4, 1),
   slider('Structure', 'height', 'Height', 0.35, 1.6, 1),
   slider('Structure', 'depth', 'Thickness', 0.2, 2, 1),
+];
+const controls: ParamControl[] = [
+  {
+    kind: 'select',
+    group: 'Structure',
+    key: 'shell',
+    label: 'Enclosure',
+    default: 'panels',
+    options: [
+      { value: 'panels', label: 'Panels' },
+      { value: 'cube', label: 'Cube shell' },
+      { value: 'sphere', label: 'Sphere shell' },
+    ],
+  },
+  {
+    ...slider('Structure', 'tiles', 'Tiles per edge', 2, 10, 4, 1),
+    showWhenAny: [{ shell: 'cube' }, { shell: 'sphere' }],
+  },
+  ...panelControls.map((c) => ({ ...c, showWhen: { shell: 'panels' } })),
+  {
+    kind: 'select',
+    group: 'Structure',
+    key: 'coreForm',
+    label: 'Core shape',
+    default: 'crystal',
+    options: [
+      { value: 'crystal', label: 'Twisted crystal' },
+      { value: 'blob', label: 'Molten blob' },
+      { value: 'sphere', label: 'Sphere' },
+      { value: 'cube', label: 'Beveled cube' },
+    ],
+  },
+  slider('Structure', 'coreSize', 'Core size', 0.45, 1.15, 1),
+  { ...slider('Structure', 'morph', 'Morph speed', 0, 4, 1.25), showWhen: { coreForm: 'blob' } },
+  slider('Structure', 'gap', 'Gap', 0, 0.65, 0),
+  slider('Structure', 'bevel', 'Corner cut', 0.01, 0.99, 0.11),
   slider('Structure', 'spin', 'Spin (°/s)', -45, 45, 5, 0.5),
   slider('Structure', 'yaw', 'Angle (°)', -180, 180, 0, 1),
   slider('Fault', 'pressure', 'Pressure', 0, 1, 0),
@@ -79,11 +113,57 @@ export const tectonicDef: GpuShaderDef = {
   nativeOnly: true,
   needsSource: false,
   description:
-    'Columns × Rows × Depth layers sets the piece count. Set Auto rupture to zero for manual or audio-only performance.',
+    'Panels or a sealed shell with six tiled faces. Set Auto rupture to zero for manual or audio-only performance.',
   paramSchema: controls,
   defaultParams: deriveDefaults(controls),
   looks: [
     { id: 'rift', label: 'Rift', params: {} },
+    {
+      id: 'mantle',
+      label: 'Mantle',
+      params: {
+        shell: 'sphere',
+        tiles: 6,
+        coreForm: 'blob',
+        spin: 8,
+        spread: 1.38,
+        torque: 1.45,
+        spines: 0.35,
+        glow: 2.9,
+        color: [255, 86, 24],
+        lens: 34,
+      },
+    },
+    {
+      id: 'vault',
+      label: 'Vault',
+      params: {
+        shell: 'cube',
+        tiles: 4,
+        coreForm: 'sphere',
+        spin: -6,
+        spread: 1.4,
+        torque: 1.25,
+        spines: 0,
+        color: [71, 201, 255],
+        lens: 31,
+      },
+    },
+    {
+      id: 'relic',
+      label: 'Relic',
+      params: {
+        shell: 'sphere',
+        tiles: 3,
+        coreForm: 'cube',
+        spin: 4,
+        spread: 1.5,
+        torque: 1.75,
+        spines: 0.6,
+        color: [207, 110, 255],
+        lens: 35,
+      },
+    },
     {
       id: 'prism',
       label: 'Prism',
@@ -226,6 +306,8 @@ export function tectonicParams(values?: Record<string, unknown> | null, live?: L
     const v = Number(p[key] ?? s.default);
     return Number.isFinite(v) ? Math.min(s.max, Math.max(s.min, v)) : s.default;
   };
+  const shell = p.shell === 'cube' ? 1 : p.shell === 'sphere' ? 2 : 0;
+  const coreForm = ['blob', 'sphere', 'cube'].includes(String(p.coreForm)) ? String(p.coreForm) : 'crystal';
   const rgb = p.color;
   const color = [255, 78, 19].map((d, i) => {
     const v = Array.isArray(rgb) ? Number(rgb[i]) : d;
@@ -272,13 +354,18 @@ export function tectonicParams(values?: Record<string, unknown> | null, live?: L
           preset: 'gyroid-glass',
           tectonicCore: true,
           backdrop: 'black',
-          morphSpeed: 0,
+          coreForm,
+          coreSize: n('coreSize'),
+          wrapped: shell !== 0,
+          morphSpeed: coreForm === 'blob' ? n('morph') : 0,
           ior: 1.52,
           dispersion: 0.009,
           frost: 0.028,
         },
         {
           kind: 'tectonic',
+          shell,
+          tiles: Math.round(n('tiles')),
           silhouette: ['diamond', 'obelisk', 'drum', 'hourglass'].indexOf(String(p.silhouette)) + 1,
           cut: ['regular', 'brick', 'zigzag'].indexOf(String(p.cut)) + 1,
           columns: Math.round(n('columns')),

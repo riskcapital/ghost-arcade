@@ -1,5 +1,5 @@
 // Ten rings in depth. Duplicate rings keep polished chamfers sharply separated.
-struct Controls { motion:vec4f, shape:vec4f, passInfo:vec4f, layoutInfo:vec4f, dimensions:vec4f }
+struct Controls { motion:vec4f, shape:vec4f, passInfo:vec4f, layoutInfo:vec4f, dimensions:vec4f, shell:vec4f }
 struct Vertex { position:vec3f, uv:u32, normal:vec3f, color:u32 }
 @group(0) @binding(0) var<uniform> m:Controls;
 @group(0) @binding(1) var<storage,read_write> vertices:array<Vertex>;
@@ -50,6 +50,20 @@ fn profile(y:f32)->f32{
         default:{return 1.;}
     }
 }
+// Right handed frames. Both shapes use the same cube-face coordinates.
+fn orient(v:vec3f,side:u32)->vec3f{
+    switch side {
+        case 0u:{return v;}
+        case 1u:{return vec3f(-v.x,v.y,-v.z);}
+        case 2u:{return vec3f(v.z,v.y,-v.x);}
+        case 3u:{return vec3f(-v.z,v.y,v.x);}
+        case 4u:{return vec3f(v.x,v.z,-v.y);}
+        default:{return vec3f(v.x,-v.z,v.y);}
+    }
+}
+fn shellPoint(q:vec3f,sphere:bool)->vec3f{
+    return select(q,normalize(q),sphere);
+}
 @compute @workgroup_size(10)
 fn weave(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) row:u32){
     let pin=m.passInfo.x>0.;
@@ -80,6 +94,18 @@ fn weave(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) row
     let drift=vec3f(sin(t+seed),cos(t*1.6+seed),sin(seed-t))*0.085;
     let shift=split*(axis*vec3f(0.88,0.51,0.64)+drift);
     let angles=split*m.shape.y*vec2f((r-0.5)*1.49,0.45*sin(seed*9.+t));
+    let wrapped=m.shell.x>0.;
+    let sphere=m.shell.x==2.;
+    let tiles=u32(m.shell.y);
+    let side=k/(tiles*tiles);
+    let ij=vec2f(f32(k%tiles),f32((k/tiles)%tiles));
+    let uv=(2.*ij+1.)/m.shell.y-1.;
+    let direction=orient(vec3f(uv,1.),side);
+    let hub=shellPoint(direction,sphere)*0.83;
+    // Fan the front and rear tiles apart as well as outwards so the center clears.
+    let fan=orient(vec3f(uv,0.),side);
+    let escape=normalize(direction+2.4*fan+vec3f(0.34*cos(seed*2.4),0.34*sin(seed*2.4),0.));
+    let launch=split*(1.15*escape+drift);
     let lanes=select(16u,7u,pin);
     for(var j=0u;j<lanes;j++){
         var p:vec3f;
@@ -98,6 +124,11 @@ fn weave(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) row
             let depth=array<f32,6>(-0.146,-0.146,-0.136,0.136,0.146,0.146);
             let width=array<f32,6>(0.,0.148,0.158,0.158,0.148,0.);
             p=vec3f(select(a,b,j%2u==1u)*width[ring],depth[ring]);
+            if(wrapped && (ring==2u || ring==3u)){
+                // Full square shoulders meet at rest, including each three-face corner.
+                let sealed=sign(p.xy)*0.16;
+                p=vec3f(mix(sealed,p.xy,min(lift,1.)),p.z);
+            }
             let slope=array<f32,5>(-1.,-0.7071,0.,0.7071,1.);
             n=vec3f(face*sqrt(max(0.,1.-slope[band]*slope[band])),slope[band]);
             if(band==1u||band==3u){
@@ -118,6 +149,20 @@ fn weave(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) row
             let lip=0.156-max(0.,abs(root)-0.158*(1.-m.layoutInfo.w));
             p=vec3f(root+lean*u*h,lip+u*h,z*0.11)+radius*vec3f(cos(a),0,sin(a));
             n=normalize(vec3f(cos(a),0.13-2.*lean*cos(a),sin(a)));
+        }
+        if(wrapped){
+            let pitch=1./m.shell.y;
+            let cell=uv+p.xy*(pitch/0.16)*(1.-m.layoutInfo.z*min(lift,1.));
+            let ray=vec3f(cell,1.);
+            let radius=0.83+p.z*0.52;
+            let point=shellPoint(ray,sphere)*radius;
+            // Dual basis of the radial extrusion, including the cube-to-sphere projection.
+            let tangent=vec3f(n.xy*(0.16/pitch),-dot(n.xy,cell)*(0.16/pitch));
+            let radial=select(vec3f(0,0,1),normalize(ray),sphere);
+            let normal=normalize(tangent*select(1.,length(ray),sphere)/radius+radial*(n.z/0.52));
+            let world=vec3f(0,0.94,0)+hub+launch+twist(orient(point,side)-hub,angles);
+            vertices[(group.x*10u+row)*lanes+j]=Vertex(world,0u,twist(orient(normal,side),angles),pack4x8unorm(vec4f(vec3f(glow),1.)));
+            continue;
         }
         let scaleXY=size/0.32*(1.-m.layoutInfo.z);
         let local=mid+p.xy*scaleXY;

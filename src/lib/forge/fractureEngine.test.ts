@@ -1,10 +1,14 @@
 import { expect, it } from 'vitest';
 import { tectonicDef, tectonicParams } from './fractureEngine';
-it('loads nine fracture looks with the static glass and shadowed core', () => {
-  expect(tectonicDef.looks).toHaveLength(9);
+it('loads twelve fracture looks with the glass and shadowed core', () => {
+  expect(tectonicDef.looks).toHaveLength(12);
   for (const look of tectonicDef.looks!) {
     const stage = tectonicParams(look.params).forge;
-    expect(stage.producers[0]).toMatchObject({ kind: 'matter', tectonicCore: true, morphSpeed: 0 });
+    expect(stage.producers[0]).toMatchObject({
+      kind: 'matter',
+      tectonicCore: true,
+      morphSpeed: look.params.coreForm === 'blob' ? 1.25 : 0,
+    });
     expect(stage.producers[1]).toMatchObject({ kind: 'tectonic', forces: [] });
     expect(stage.lights[0].shadow).toBe(true);
     expect(JSON.stringify(stage)).not.toContain('null');
@@ -33,4 +37,16 @@ it('preserves the original cuts and bounds animated grid inputs', () => {
     tectonicParams({ columns: 7.8, rows: 30, banks: 0, cut: 'brick', silhouette: 'diamond', spin: -77 }).forge
       .producers[1],
   ).toMatchObject({ columns: 8, rows: 12, banks: 1, cut: 2, silhouette: 1, spin: -45 });
+});
+
+it('bounds wrapped grids and keeps the glass animation independent', () => {
+  const [core, grid] = tectonicParams({ shell: 'sphere', tiles: 30, coreForm: 'blob', speed: 0, morph: 2 }).forge
+    .producers;
+  expect(core).toMatchObject({ wrapped: true, coreForm: 'blob', morphSpeed: 2 });
+  expect(grid).toMatchObject({ shell: 2, tiles: 10 });
+  expect(tectonicParams({ shell: 'cube', coreForm: 'sphere', tiles: 1 }).forge.producers[1]).toMatchObject({
+    shell: 1,
+    tiles: 2,
+  });
+  expect(tectonicParams().forge.producers[0]).toMatchObject({ wrapped: false, coreForm: 'crystal', morphSpeed: 0 });
 });

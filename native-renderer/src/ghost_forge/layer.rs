@@ -191,6 +191,8 @@ impl Producer {
             },
             "matter" => Producer::Matter(MatterDesc::parse(v)),
             "tectonic" => Producer::Tectonic(super::tectonic::Settings {
+                shell:f(v,"shell",0.,2.,0.).round() as u32,
+                tiles:f(v,"tiles",2.,10.,4.).round() as u32,
                 columns:f(v,"columns",1.,10.,4.).round() as u32,
                 rows:f(v,"rows",1.,12.,6.).round() as u32,
                 banks:f(v,"banks",1.,2.,2.).round() as u32,
