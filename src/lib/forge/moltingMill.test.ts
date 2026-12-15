@@ -27,3 +27,20 @@ it('keeps the visible source and shadow light together and bounds the emitter', 
   expect(off.lights).toHaveLength(2);
   expect(off.producers[1]).toMatchObject({ beads: 0 });
 });
+
+it('moves the camera in screen axes without disturbing the lighting rig', () => {
+  const base = millParams({angle: 0}).forge;
+  const moved = millParams({angle: 0, cameraX: 1, cameraY: -0.5}).forge;
+  expect(moved.camera.position[0] - base.camera.position[0]).toBeCloseTo(1);
+  expect(moved.camera.target[1] - base.camera.target[1]).toBeCloseTo(-0.5);
+  expect(moved.lights).toEqual(base.lights);
+});
+
+it('matches fixture color, full cone angle, physical reach and glass grid', () => {
+  const scene = millParams({spotColor: [0,255,0], cone: 120, reach: 3, lamp: 1, detail: 'live'}).forge;
+  expect(scene.lights[2]).toMatchObject({ color: [0,1,0], intensity: 380 });
+  expect(scene.lights[2].angle).toBeCloseTo(Math.PI / 3);
+  expect(scene.producers[2]).toMatchObject({material: {emissive: [0,18,0]}});
+  expect(scene.producers[0]).toMatchObject({millGrid: 96});
+  expect(millParams().forge.producers[0]).toMatchObject({millGrid: 144});
+});

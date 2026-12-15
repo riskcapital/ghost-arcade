@@ -1138,7 +1138,7 @@ fn fresnel_dielectric(cos_i: f32, eta: f32) -> f32 {
 // the ray lands on it (a screen-space estimate), the environment if off it.
 // `blur` > 0 (frost, over a backdrop): four taps on a disk of that radius
 // (uv), turned by `turn`, so each wavelength's taps fill in the others'.
-fn behind(start: vec3f, dir: vec3f, blur: f32, turn: f32) -> vec3f {
+fn refraction_reach(start: vec3f) -> f32 {
     let size = vec2f(textureDimensions(scene_tex));
     let s0 = screen_uv(start);
     let d0 = linear_depth(s0.z);
@@ -1148,6 +1148,11 @@ fn behind(start: vec3f, dir: vec3f, blur: f32, turn: f32) -> vec3f {
     // gap does, rather than reading the picture 10 cm off.
     let gap = scene0 - d0;
     let reach = select(clamp(gap, 0.1, 6.0), clamp(gap, 0.0, 6.0), vol.liquid.x > 0.5);
+    return reach;
+}
+
+fn behind(start: vec3f, reach: f32, dir: vec3f, blur: f32, turn: f32) -> vec3f {
+    let size = vec2f(textureDimensions(scene_tex));
     let landing = start + dir * reach;
     var s = screen_uv(landing);
     if (s.x < 0.0 || s.y < 0.0 || s.x > 1.0 || s.y > 1.0 || s.z <= 0.0) {
@@ -1235,9 +1240,13 @@ fn fs_glass(in: BoxOut) -> SdfOut {
     var through = vec3f(0.0);
     var weight = vec3f(0.0);
     // No dispersion: one wavelength stands for them all.
-    let waves = select(7, 1, vol.glass.y == 0.0);
+    // Exit depth is independent of wavelength. Avoid repeated dependent reads.
+    let start = q + n_out * vox;
+    let reach = refraction_reach(start);
+    let samples = select(7, select(5, 3, vol.dims.x <= 96u), vol.mill.x > 0.0 && vol.dims.x < 144u);
+    let waves = select(samples, 1, vol.glass.y == 0.0);
     for (var k = 0; k < waves; k++) {
-        let f = select(f32(k) / 6.0, 0.5, waves == 1);
+        let f = select(f32(k) / f32(max(1,waves-1)), 0.5, waves == 1);
         let w = select(exp(-pow(vec3f(f) - vec3f(0.08, 0.5, 0.92), vec3f(2.0)) / 0.045), vec3f(1.0), waves == 1);
         let eta = ior + (f - 0.5) * 2.0 * vol.glass.y;
         var out_dir = refract(into, -n_out, eta);
@@ -1248,8 +1257,7 @@ fn fs_glass(in: BoxOut) -> SdfOut {
             out_dir = reflect(into, -n_out);
             seen = surround(q, out_dir, rough) * 0.8;
         } else {
-            let start = q + n_out * vox;
-            seen = behind(start, out_dir, frost, f32(k) * 0.9);
+            seen = behind(start, reach, out_dir, frost, f32(k) * 0.9);
         }
         through += seen * w;
         weight += w;
@@ -2275,6 +2283,14 @@ mod tests {
 #[test]
 fn mill_volume_shader() {
     let code = format!("{VOLUME_STRUCT}{NOISE_WGSL}{MILL_CORE}{}", BUILD_SHADER.replace("FORMAT", "r32float"));
+    let module = naga::front::wgsl::parse_str(&code).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&code)));
+    naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
+        .validate(&module).unwrap();
+}
+
+#[test]
+fn kinetic_glass_shader() {
+    let code = format!("{FRAME_PRELUDE}{LIGHT_FNS}{VOLUME_STRUCT}{NOISE_WGSL}{MARCH_WGSL}{SHADE_WGSL}{RENDER_SHADER}");
     let module = naga::front::wgsl::parse_str(&code).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&code)));
     naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
         .validate(&module).unwrap();

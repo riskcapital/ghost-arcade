@@ -139,11 +139,12 @@ pub(crate) struct GlassShape {
     pub(crate) over_space: bool,
     pub(crate) over_black: bool,
     mill: [f32; 3],
+    mill_grid: u32,
 }
 
 impl Default for GlassShape {
     fn default() -> Self {
-        Self { size: 1.0, deform: 0.0, detail: None, drift: 1.0, goo: 1.0, twist: 1.0, offset: [0.0; 2], frost: None, tint: None, over_layer: false, over_space: false, over_black: false, mill: [0.; 3] }
+        Self { size: 1.0, deform: 0.0, detail: None, drift: 1.0, goo: 1.0, twist: 1.0, offset: [0.0; 2], frost: None, tint: None, over_layer: false, over_space: false, over_black: false, mill: [0.; 3], mill_grid: 144 }
     }
 }
 
@@ -173,6 +174,7 @@ impl GlassShape {
             frost: opt("frost", 0.0, 0.6),
             tint,
             over_layer: v.get("backdrop").and_then(Value::as_str) == Some("layer"),
+            mill_grid: match v.get("millGrid").and_then(Value::as_u64) { Some(96) => 96, Some(128) => 128, _ => 144 },
             mill: [num(v, "millCore", 0., 3., 0.), num(v, "rotation", -2., 2., 0.), num(v, "evolution", 0., 1., 0.)],
             over_black: v.get("backdrop").and_then(Value::as_str) == Some("black"),
             over_space: v.get("backdrop").and_then(Value::as_str) == Some("space"),
@@ -1045,10 +1047,10 @@ impl MatterLayer {
         self.mill_field = [0.; 4];
         let [mode, rotation, evolution] = desc.glass.mill;
         let dims = if mode > 0. && desc.preset == MatterPreset::GyroidGlass {
-            self.mill_field = [mode, self.phase * rotation, evolution, self.phase * 1.25];
+            self.mill_field = [mode, self.phase * rotation, evolution, if evolution == 0. { 0. } else { self.phase * 1.25 }];
             sdf.sculpt.mill = self.mill_field;
             sdf.sculpt.gyroid = 0.;
-            [144; 3]
+            [desc.glass.mill_grid; 3]
         } else { dims };
         // Glass ripples while a kick plays out.
         if self.kick > 0.01 && sdf.look.glass {

@@ -983,7 +983,7 @@ impl ForgeLayer {
             let mill = self.mill.get_or_insert_with(|| super::mill::Mill::new(device));
             mill.update(queue, encoder, settings, time, self.matter.as_ref().map_or([0.; 4], |m| m.mill_field));
             meshes.push(MeshDraw {
-                mesh: &mill.mesh, model: super::camera::IDENTITY, prev_model: super::camera::IDENTITY,
+                mesh: &mill.grid.mesh, model: super::camera::IDENTITY, prev_model: super::camera::IDENTITY,
                 material: Material { albedo: [0.64, 0.68, 0.73], roughness: 0.085, metallic: 1.0,
                     emissive: [settings.current * 3.2; 3], clearcoat: 0.3, fade: 0.0 },
                 casts_shadow: true, look: None, texture: None,

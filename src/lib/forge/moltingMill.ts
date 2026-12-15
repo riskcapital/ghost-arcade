@@ -9,6 +9,10 @@ const controls: ParamControl[] = [
   { kind: 'slider', group: 'Molting', key: 'cohesion', label: 'Cohesion', min: 0, max: 1, step: 0.01, default: 0.76 },
   { kind: 'slider', group: 'Molting', key: 'regrowth', label: 'Regeneration', min: 0, max: 1, step: 0.01, default: 0.54 },
   { kind: 'slider', group: 'Molting', key: 'sweep', label: 'Sweep', min: 0, max: 2, step: 0.01, default: 0.96 },
+  { kind: 'select', group: 'Core', key: 'detail', label: 'Glass detail', default: 'full', options: [
+    { value: 'live', label: 'Live · 96³' }, { value: 'balanced', label: 'Balanced · 128³' },
+    { value: 'full', label: 'Full · 144³' },
+  ] },
   { kind: 'select', group: 'Core', key: 'core', label: 'Form', default: 'lattice', options: [
     { value: 'lattice', label: 'Gyroid' }, { value: 'blobs', label: 'Blobs' },
     { value: 'fold', label: 'Octahedral fractal' }, { value: 'still', label: 'Original glass' },
@@ -23,11 +27,16 @@ const controls: ParamControl[] = [
   { kind: 'toggle', group: 'Emitter', key: 'emit', label: 'Mirror spheres', default: false },
   { kind: 'slider', group: 'Emitter', key: 'beads', label: 'Sphere count', min: 1, max: 64, step: 1, default: 32 },
   { kind: 'slider', group: 'Emitter', key: 'radius', label: 'Radius', min: 0.005, max: 0.15, step: 0.005, default: 0.055 },
+  { kind: 'color', group: 'Lighting', key: 'spotColor', label: 'Spot color', default: [255, 239, 214] },
+  { kind: 'slider', group: 'Lighting', key: 'cone', label: 'Cone width (°)', min: 10, max: 150, step: 1, default: 108 },
+  { kind: 'slider', group: 'Lighting', key: 'reach', label: 'Spot reach (m)', min: 0.25, max: 7, step: 0.05, default: 2.4 },
   { kind: 'slider', group: 'Lighting', key: 'lamp', label: 'Spot power', min: 0, max: 2, step: 0.01, default: 0.43 },
   { kind: 'slider', group: 'Lighting', key: 'lampX', label: 'Spot X', min: -2, max: 2, step: 0.01, default: 1.16 },
   { kind: 'slider', group: 'Lighting', key: 'lampY', label: 'Spot height', min: 0, max: 2.5, step: 0.01, default: 1.32 },
-  { kind: 'slider', group: 'Lighting', key: 'lampZ', label: 'Spot depth', min: -2, max: 2, step: 0.01, default: 0.69 },
+  { kind: 'slider', group: 'Lighting', key: 'lampZ', label: 'Spot depth', min: -6, max: 6, step: 0.01, default: 0.69 },
   { kind: 'slider', group: 'Lighting', key: 'smoke', label: 'Smoke', min: 0, max: 0.15, step: 0.001, default: 0.012 },
+  { kind: 'slider', group: 'Camera', key: 'cameraX', label: 'Camera X', min: -2.5, max: 2.5, step: 0.01, default: 0 },
+  { kind: 'slider', group: 'Camera', key: 'cameraY', label: 'Camera Y', min: -1.5, max: 1.5, step: 0.01, default: 0 },
   { kind: 'slider', group: 'Camera', key: 'focus', label: 'Focus (m)', min: 1, max: 5, step: 0.01, default: 2.94 },
   { kind: 'slider', group: 'Camera', key: 'aperture', label: 'Aperture (f-stop)', min: 0.7, max: 16, step: 0.1, default: 3.2 },
   { kind: 'slider', group: 'Camera', key: 'lens', label: 'Lens', min: 26, max: 100, step: 1, default: 58 },
@@ -60,29 +69,37 @@ export function millParams(values?: Record<string, unknown> | null) {
     const value = Number(p[key] ?? slider.default);
     return Number.isFinite(value) ? Math.max(slider.min, Math.min(slider.max, value)) : slider.default;
   };
-  const accent = [185, 255, 14].map((d,i) => {
-    const v = Array.isArray(p.accent) ? Number(p.accent[i]) : d;
+  const linearColor = (input: unknown, fallback: number[]) => fallback.map((d,i) => {
+    const v = Array.isArray(input) ? Number(input[i]) : d;
     return Math.pow(Math.min(255, Math.max(0, Number.isFinite(v) ? v : d)) / 255, 2.2);
   });
+  const accent = linearColor(p.accent, [185, 255, 14]);
+  const lightColor = linearColor(p.spotColor, [255, 239, 214]);
+  const cone = n('cone') * Math.PI / 360;
+  // Inverse square falloff. Reach is the distance at which power equals the reference level.
+  const intensity = n('lamp') * 95 * (n('reach') / 1.5) ** 2;
+  const grid = p.detail === 'live' ? 96 : p.detail === 'balanced' ? 128 : 144;
   const a = n('angle');
   const millCore = p.core === 'still' ? 0 : p.core === 'blobs' ? 2 : p.core === 'fold' ? 3 : 1;
   const lamp = n('lamp');
   const position = [n('lampX'), n('lampY'), n('lampZ')];
   const target = [0.48, 0.93, 0];
+  // Truck in the camera's horizontal plane and pedestal vertically without re-aiming lights.
+  const aim = [target[0] + n('cameraX') * Math.cos(a), target[1] + n('cameraY'), -n('cameraX') * Math.sin(a)];
   const spot = (position: number[], color: number[], intensity: number) =>
     ({ position, target, color, intensity, angle: 0.47, innerAngle: 0.22, softness: 1.4, shadow: true });
   return { forge: {
-    camera: { position: [target[0]+3.25*Math.sin(a), 1.21, 3.25*Math.cos(a)], target, focalLength: n('lens'), focusDistance: n('focus'), fStop: n('aperture') },
+    camera: { position: [aim[0]+3.25*Math.sin(a), aim[1]+0.28, aim[2]+3.25*Math.cos(a)], target: aim, focalLength: n('lens'), focusDistance: n('focus'), fStop: n('aperture') },
     environment: { kind: 'studio', sun: [1.12, 0.35, 40, 6] },
     lights: [spot([-2,3.9,1.4],[1,0.94,0.83],1100), spot([1.8,2.6,-2.3],[0.64,0.81,1],1500),
-      ...(lamp ? [{ ...spot(position, [1, 0.87, 0.68], lamp * 95), target: [0, 0.8, 0], angle: 0.62, softness: 0.65 }] : [])],
+      ...(lamp ? [{ ...spot(position, lightColor, intensity), target: [0, 0.8, 0], angle: cone, innerAngle: cone * 0.58, softness: 0.65 }] : [])],
     fog: { density: n('smoke') * 0.022, noise: 1, far: 7, ambient: 0.001, heightFalloff: 0.1 },
     optics: { maxCoc: 13, bloom: n('bloom'), exposure: n('exposure'), streak: 0.002, dispersion: 0.001, vignette: 0.32 },
     producers: [
-      { kind: 'matter', preset: 'gyroid-glass', backdrop: 'black', millCore, rotation: n('rotation'), evolution: n('evolution'), morphSpeed: n('speed'), ior: 1.49, dispersion: 0.016, frost: 0.035 },
+      { kind: 'matter', preset: 'gyroid-glass', backdrop: 'black', millGrid: grid, millCore, rotation: n('rotation'), evolution: n('evolution'), morphSpeed: n('speed'), ior: 1.49, dispersion: 0.016, frost: 0.035 },
       { kind: 'mill', thickness: n('thickness'), sweep: n('sweep'), beads: p.emit === true ? n('beads') : 0, radius: n('radius'), speed: n('speed'), pressure: n('pressure'), fracture: n('fracture'), memory: n('memory'), cohesion: n('cohesion'), regrowth: n('regrowth'), foil: n('foil'), wire: n('wire'), current: n('current'), accent },
       ...(lamp ? [{ kind: 'primitive', shape: 'sphere', position, scale: [0.035, 0.035, 0.035], shadow: false,
-        material: { emissive: [18 * lamp, 14 * lamp, 9 * lamp] } }] : []),
+        material: { emissive: lightColor.map(c => c * 18 * lamp) } }] : []),
     ],
   } };
 }
