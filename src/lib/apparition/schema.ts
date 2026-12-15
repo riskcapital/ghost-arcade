@@ -79,12 +79,33 @@ export interface LightDecl {
   angle?: number;
 }
 
+/** A cloth sheet a bundle hangs in its stage (needs the `cloth` capability). */
+export interface ClothDecl {
+  position: [number, number, number];
+  size?: [number, number];
+  cols?: number;
+  rows?: number;
+  pin?: 'top' | 'corners' | 'none';
+  wind?: [number, number, number];
+  stretch?: number;
+  bend?: number;
+  material?: { albedo?: [number, number, number]; roughness?: number; metallic?: number; sss?: number };
+}
+
 export interface StageDecl {
   camera?: { orbit?: number; distance?: number; height?: number; target?: [number, number, number]; lens?: number; focus?: number; fStop?: number };
   lights?: LightDecl[];
   fog?: { density?: number };
   optics?: { bloom?: number; exposure?: number };
+  /** The shared fluid's smoke (needs the `fluid` capability). */
+  smoke?: { density?: number; swirl?: number; lift?: number };
+  cloth?: ClothDecl[];
 }
+
+/** Engine services a bundle opts into: the shared 64³ fluid (its smoke
+ *  swirls, Conduct fingers stir it) and GPU cloth. */
+export type ApparitionCapability = 'fluid' | 'cloth';
+export const APPARITION_CAPABILITIES: readonly ApparitionCapability[] = ['fluid', 'cloth'];
 
 export interface ApparitionLook {
   id: string;
@@ -106,6 +127,7 @@ export interface ApparitionManifest {
   controls: ParamControl[];
   looks: ApparitionLook[];
   stage: StageDecl;
+  capabilities?: ApparitionCapability[];
 }
 
 export interface ApparitionBundle {
@@ -263,6 +285,11 @@ export function validateManifest(raw: unknown): { manifest?: ApparitionManifest;
   });
 
   const stage: StageDecl = isObject(raw.stage) ? normalizeStage(raw.stage, bad) : {};
+  const capabilities: ApparitionCapability[] = (Array.isArray(raw.capabilities) ? raw.capabilities : []).flatMap((c: unknown) => {
+    if (APPARITION_CAPABILITIES.includes(c as ApparitionCapability)) return [c as ApparitionCapability];
+    bad(`capabilities: "${String(c)}" is not one of ${APPARITION_CAPABILITIES.join(', ')}`);
+    return [];
+  });
 
   if (issues.length) return { issues };
   return {
@@ -275,7 +302,7 @@ export function validateManifest(raw: unknown): { manifest?: ApparitionManifest;
       description: typeof raw.description === 'string' ? raw.description.slice(0, 400) : '',
       category: typeof raw.category === 'string' && raw.category ? raw.category.slice(0, 32) : 'Custom',
       tags: Array.isArray(raw.tags) ? raw.tags.filter((t: unknown) => typeof t === 'string').slice(0, 12) : [],
-      meshes, glass, motion, controls, looks, stage,
+      meshes, glass, motion, controls, looks, stage, capabilities,
     },
   };
 }
@@ -299,6 +326,22 @@ function normalizeStage(s: Record<string, any>, bad: (m: string) => void): Stage
   }
   if (isObject(s.fog) && isNum(s.fog.density)) out.fog = { density: s.fog.density };
   if (isObject(s.optics)) out.optics = { bloom: isNum(s.optics.bloom) ? s.optics.bloom : undefined, exposure: isNum(s.optics.exposure) ? s.optics.exposure : undefined };
+  if (isObject(s.smoke)) out.smoke = { density: isNum(s.smoke.density) ? s.smoke.density : undefined, swirl: isNum(s.smoke.swirl) ? s.smoke.swirl : undefined, lift: isNum(s.smoke.lift) ? s.smoke.lift : undefined };
+  if (Array.isArray(s.cloth)) {
+    out.cloth = s.cloth.slice(0, 2).flatMap((c: unknown, i: number) => {
+      if (!isObject(c) || !isVec3(c.position)) {
+        bad(`stage.cloth[${i}]: needs a position [x, y, z]`);
+        return [];
+      }
+      const pin = c.pin === 'corners' || c.pin === 'none' ? c.pin : 'top';
+      return [{
+        position: c.position, size: Array.isArray(c.size) && c.size.length >= 2 && isNum(c.size[0]) && isNum(c.size[1]) ? [c.size[0], c.size[1]] : undefined,
+        cols: isNum(c.cols) ? c.cols : undefined, rows: isNum(c.rows) ? c.rows : undefined, pin,
+        wind: isVec3(c.wind) ? c.wind : undefined, stretch: isNum(c.stretch) ? c.stretch : undefined, bend: isNum(c.bend) ? c.bend : undefined,
+        material: isObject(c.material) ? { albedo: isVec3(c.material.albedo) ? c.material.albedo : undefined, roughness: isNum(c.material.roughness) ? c.material.roughness : undefined, metallic: isNum(c.material.metallic) ? c.material.metallic : undefined, sss: isNum(c.material.sss) ? c.material.sss : undefined } : undefined,
+      } as ClothDecl];
+    });
+  }
   return out;
 }
 

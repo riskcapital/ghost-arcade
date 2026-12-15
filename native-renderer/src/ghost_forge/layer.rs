@@ -79,6 +79,8 @@ pub(crate) enum Shape {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Producer {
     Primitive { shape: Shape, transform: Transform, material: Material, casts_shadow: bool },
+    /// A sheet of cloth (xpbd.rs).
+    Cloth(super::xpbd::ClothSettings),
     Mesh { id: String, transform: Transform, material: Material, casts_shadow: bool },
     /// `look`: the model layer's own material (mode and settings), drawn
     /// with its texture when it has one.
@@ -222,6 +224,10 @@ impl Producer {
         let transform = Transform::parse(v);
         let casts_shadow = b(v, "shadow", true);
         Some(match s(v, "kind", "") {
+            "cloth" => Producer::Cloth(super::xpbd::ClothSettings::parse(v, material(v, Material {
+                albedo: [0.42, 0.05, 0.07], roughness: 0.62, metallic: 0.0, emissive: [0.0; 3], clearcoat: 0.0, fade: 0.0,
+                finish: MaterialFinish { sss: 0.35, sss_color: [1.0, 0.2, 0.18], ..MaterialFinish::NONE },
+            }))),
             "primitive" => Producer::Primitive {
                 shape: match s(v, "shape", "cube") {
                     "sphere" => Shape::Sphere,
@@ -514,6 +520,8 @@ pub(crate) struct ForgeSceneDesc {
     pub(crate) finish: Option<MaterialFinish>,
     /// Live gobos: (light index, layer id, strength), at most `GOBO_SLOTS`.
     pub(crate) gobos: Vec<(usize, String, f32)>,
+    /// A scene's own stirs of the shared fluid (`smoke.impulses`).
+    pub(crate) impulses: Vec<super::fluid::Impulse>,
     /// Refractive caustics (`optics.caustics`, `"auto"` by `qualityTier`)
     /// and their strength (`optics.causticStrength`).
     pub(crate) caustics: (super::caustics::CausticMode, f32),
@@ -662,7 +670,8 @@ impl ForgeSceneDesc {
             super::caustics::CausticMode::parse(o.get("caustics").and_then(Value::as_str), params.get("qualityTier").or_else(|| p.get("qualityTier")).and_then(Value::as_str)),
             f(o, "causticStrength", 0.0, 4.0, 1.0),
         );
-        Self { camera, lights, fog, smoke, optics, ambient, producers, environment, motion, finish, gobos, caustics }
+        let impulses = v.get("impulses").and_then(Value::as_array).map_or_else(Vec::new, |list| list.iter().take(16).filter_map(super::fluid::Impulse::parse).collect());
+        Self { camera, lights, fog, smoke, optics, ambient, producers, environment, motion, finish, gobos, caustics, impulses }
     }
 
     /// Producers named in the description that draw nothing yet.
@@ -821,6 +830,11 @@ pub(crate) struct ForgeLayer {
     environment: Option<[f32; 4]>,
     /// Stages a frame runs: 1 surfaces, 2 + fog, 3 + optics (timing).
     pub(crate) stages: u8,
+    /// Cloth sheets (xpbd.rs), one per `cloth` producer in order.
+    cloths: Vec<super::xpbd::Cloth>,
+    /// Last frame's lamp positions and scene time (what moved stirs the fluid).
+    prev_lamps: Vec<[f32; 3]>,
+    prev_time: f32,
     /// Last frame's camera and model matrices, for velocity.
     prev: Option<(Camera, Vec<Mat4>)>,
     /// A one-thread no-op dispatch that carries the `forge-layer` timestamps
@@ -895,6 +909,9 @@ impl ForgeLayer {
             ambient: Ambient { sky: [0.004, 0.0045, 0.006], ground: [0.002, 0.0018, 0.0016], strips: 0.18 },
             prev: None,
             timing_fence: None,
+            cloths: Vec::new(),
+            prev_lamps: Vec::new(),
+            prev_time: 0.0,
         }
     }
 
@@ -1123,8 +1140,25 @@ impl ForgeLayer {
                 silhouette.encode(encoder);
             }
         }
+        // Cloth: step each sheet in the shared fluid's wind.
+        let sheets: Vec<&super::xpbd::ClothSettings> = desc.producers.iter().filter_map(|p| if let Producer::Cloth(c) = p { Some(c) } else { None }).collect();
+        self.cloths.truncate(sheets.len());
+        for (i, settings) in sheets.iter().enumerate() {
+            let fits = self.cloths.get(i).is_some_and(|c| c.settings().cols == settings.cols && c.settings().rows == settings.rows);
+            if !fits {
+                let cloth = super::xpbd::Cloth::new(device, settings);
+                if i < self.cloths.len() { self.cloths[i] = cloth; } else { self.cloths.push(cloth); }
+            }
+            let field = self.forge.fluid_field().cloned();
+            let stand_in = self.forge.dummy_volume().clone();
+            self.cloths[i].step(device, queue, encoder, settings, time, field.as_ref(), &stand_in, desc.fog.ground);
+        }
         let mut models = Vec::new();
         let mut meshes = Vec::new();
+        for (cloth, settings) in self.cloths.iter().zip(&sheets) {
+            let id = super::camera::IDENTITY;
+            meshes.push(MeshDraw { mesh: &cloth.mesh, model: id, prev_model: id, material: settings.material, casts_shadow: settings.casts_shadow, look: None, texture: None });
+        }
         // A model being filled draws as its glass shell (the matter's), not itself.
         let filled = desc.producers.iter().find_map(|p| match p {
             Producer::Matter(m) if m.fill => m.collider.as_deref(),
@@ -1366,6 +1400,21 @@ impl ForgeLayer {
             for draw in meshes.iter_mut().filter(|d| d.material.metallic >= 0.5 && d.material.finish.is_none()) {
                 draw.material.finish = scene_finish;
             }
+        }
+        // The shared fluid: the scene's own stirs, then lamps and meshes that moved.
+        {
+            let lamps: Vec<[f32; 3]> = lights.iter().map(|l| l.position).collect();
+            let dt = time - self.prev_time;
+            let fresh = self.prev.is_none() || dt <= 0.0 || dt > 0.25;
+            let moved_lamps: Vec<_> = if fresh { Vec::new() } else { lamps.iter().zip(&self.prev_lamps).map(|(a, b)| (*a, *b)).collect() };
+            let moved_meshes: Vec<_> = if fresh { Vec::new() } else {
+                meshes.iter().filter(|d| d.model != d.prev_model).map(|d| ([d.model[3][0], d.model[3][1], d.model[3][2]], [d.prev_model[3][0], d.prev_model[3][1], d.prev_model[3][2]])).collect()
+            };
+            let mut impulses = desc.impulses.clone();
+            impulses.extend(super::fluid::motion_impulses(&moved_lamps, &moved_meshes, dt));
+            self.forge.set_fluid_impulses(queue, &impulses);
+            self.prev_lamps = lamps;
+            self.prev_time = time;
         }
         let camera = blocks_camera.unwrap_or_else(|| moving_camera(desc.camera, desc.motion, time));
         let prev_camera = self.prev.as_ref().map_or(camera, |(camera, _)| *camera);

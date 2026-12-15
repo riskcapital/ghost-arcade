@@ -52,6 +52,8 @@ pub(crate) mod taa;
 pub(crate) mod finish;
 pub(crate) mod gobo;
 pub(crate) mod caustics;
+pub(crate) mod fluid;
+pub(crate) mod xpbd;
 mod radiance_wgsl;
 pub(crate) mod sdf_volume;
 pub(crate) mod volumetrics;
@@ -896,6 +898,21 @@ impl GhostForge {
                 self.gobo_lights[*light] = Some((slot, *strength));
             }
         }
+    }
+
+    /// Stir the shared fluid this frame (fluid.rs).
+    pub(crate) fn set_fluid_impulses(&self, queue: &wgpu::Queue, impulses: &[fluid::Impulse]) {
+        self.fog.set_impulses(queue, impulses);
+    }
+
+    /// The shared fluid's field while the stage smoke runs, else none.
+    pub(crate) fn fluid_field(&self) -> Option<&wgpu::TextureView> {
+        self.fog.field()
+    }
+
+    /// A 1³ stand-in volume (a binding with nothing to read).
+    pub(crate) fn dummy_volume(&self) -> &wgpu::TextureView {
+        &self.kit.dummy_3d
     }
 
     /// The frame uniform buffer (passes outside the forge that read `frame`).

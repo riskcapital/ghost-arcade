@@ -154,10 +154,31 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
     },
   });
 
+  // Engine services the bundle declared (capabilities): the shared fluid's
+  // smoke, stirred by Conduct fingers, and cloth sheets.
+  const caps = manifest.capabilities ?? [];
+  const fluid = caps.includes('fluid') ? {
+    density: manifest.stage.smoke?.density ?? 0.75, swirl: manifest.stage.smoke?.swirl ?? 1.15, lift: manifest.stage.smoke?.lift ?? 0.48,
+    impulses: (live?.emitters ?? []).slice(0, 4).map((e) => ({
+      position: [target[0] + e.x * 1.2, target[1] + e.y * 1.2, target[2]], radius: 0.35,
+      velocity: [e.vx * 2, e.vy * 2, 0], smoke: 0.2 * Math.min(1, e.force),
+    })),
+  } : undefined;
+  if (caps.includes('cloth')) {
+    for (const c of manifest.stage.cloth ?? []) {
+      producers.push({
+        kind: 'cloth', position: c.position, size: c.size ?? [2, 2], cols: c.cols ?? 48, rows: c.rows ?? 48, pin: c.pin ?? 'top',
+        wind: c.wind ?? [0, 0, 0], stretch: c.stretch ?? 0.05, bend: c.bend ?? 0.6,
+        ...(c.material ? { material: c.material } : {}),
+      });
+    }
+  }
+
   return { forge: {
     camera,
     environment: { kind: 'studio', sun: [1.12, 0.35, 40, 6] },
     lights,
+    ...(fluid ? { smoke: fluid } : {}),
     fog: { density: n('haze', 0.01) * 0.022, noise: 1, far: 7, ambient: 0.001, heightFalloff: 0.1 },
     optics: { maxCoc: 13, bloom: n('bloom', 0.03), exposure: n('exposure', 1), streak: 0.002, dispersion: 0.001, vignette: 0.32 },
     producers,
