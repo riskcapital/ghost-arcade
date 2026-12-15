@@ -50,6 +50,16 @@ describe('the shared Finish controls', async () => {
   const { millDef, millParams } = await import('./moltingMill');
   const { loomDef, loomParams } = await import('./cathedralLoom');
 
+  it('makes the new finishes reversible and keeps transmitted light independent of coverage', () => {
+    for (const finish of ['velvet', 'porcelain', 'wax', 'opal']) {
+      expect(apparitionFinish({ finish, finishAmount: 0 })).toBeUndefined();
+      const coat = apparitionFinish({ finish, finishAmount: 1, coatingColor: [255, 0, 0] });
+      expect(coat).toMatchObject({ coverage: 1, coatTint: [expect.any(Number), 0, 0] });
+    }
+    expect(apparitionFinish({ finish: 'wax', lightReach: 1 })?.attenuation).toBe(3.5);
+    expect(apparitionFinish({ finish: 'wax', lightReach: 0 })?.attenuation).toBe(14);
+  });
+
   it('keeps a saved project\'s surfaces and turns on TAA and reflections', () => {
     // A layer saved before these controls existed has none of their keys.
     expect(apparitionOptics({})).toEqual({ taa: true, ssr: 1, caustics: 'off', causticStrength: 1 });
