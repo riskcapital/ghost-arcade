@@ -1,0 +1,162 @@
+{
+  "schemaVersion": 1,
+  "id": "kitchen-sink-4",
+  "label": "Kitchen Sink 4",
+  "author": "",
+  "description": "Made in Apparition Studio.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Helix Coil",
+      "kind": "strip",
+      "maxStrips": 6,
+      "steps": 96,
+      "lanes": 9,
+      "count": 6,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.4878,
+          0.5114,
+          0.5605
+        ],
+        "metallic": 1,
+        "roughness": 0.1,
+        "clearcoat": 0.3,
+        "glow": "$glow"
+      }
+    },
+    {
+      "name": "Shard Ring",
+      "kind": "blocks",
+      "maxStrips": 200,
+      "steps": 1,
+      "lanes": 1,
+      "count": 200,
+      "castsShadow": true,
+      "material": {
+        "albedo": "$color",
+        "metallic": 1,
+        "roughness": 0.1,
+        "clearcoat": 0.3,
+        "glow": 4
+      }
+    }
+  ],
+  "glass": {
+    "enabled": true,
+    "core": "lattice",
+    "ior": 1.49,
+    "dispersion": 0.016,
+    "frost": 0.035,
+    "rotation": 0.4,
+    "evolution": 0.6,
+    "backdrop": "black"
+  },
+  "motion": {
+    "speed": 1,
+    "pressure": "$amount",
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [
+    {
+      "kind": "slider",
+      "key": "amount",
+      "label": "Amount",
+      "group": "Controls",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.5
+    },
+    {
+      "kind": "slider",
+      "key": "knob",
+      "label": "Knob",
+      "group": "MIDI",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0
+    },
+    {
+      "kind": "color",
+      "key": "color",
+      "label": "Color",
+      "group": "Color",
+      "default": [
+        255,
+        160,
+        60
+      ]
+    },
+    {
+      "kind": "slider",
+      "key": "glow",
+      "label": "Glow",
+      "group": "Controls",
+      "min": 0,
+      "max": 10,
+      "step": 0.05,
+      "default": 4
+    }
+  ],
+  "looks": [],
+  "stage": {
+    "camera": {
+      "orbit": 0.2,
+      "distance": 3.3,
+      "height": 0.25,
+      "target": [
+        0,
+        0.85,
+        0
+      ],
+      "lens": 50,
+      "focus": 3.2,
+      "fStop": 3.2
+    },
+    "lights": [
+      {
+        "position": [
+          -2,
+          3.9,
+          1.4
+        ],
+        "color": [
+          1,
+          0.8751375823652049,
+          0.6661169687758508
+        ],
+        "intensity": 1100,
+        "angle": 0.47
+      },
+      {
+        "position": [
+          1.8,
+          2.6,
+          -2.3
+        ],
+        "color": [
+          0.373615024646202,
+          0.6320426176206414,
+          1
+        ],
+        "intensity": 1500,
+        "angle": 0.47
+      }
+    ],
+    "fog": {
+      "density": 0.012
+    },
+    "optics": {
+      "bloom": 0.04,
+      "exposure": 1
+    }
+  }
+}
