@@ -1,0 +1,100 @@
+{
+  "schemaVersion": 1,
+  "id": "hanging-garden",
+  "label": "Hanging Garden",
+  "author": "",
+  "description": "Cables slung across the stage, ringing in harmonics with the music.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Hanging Cables",
+      "kind": "strip",
+      "maxStrips": 60,
+      "steps": 96,
+      "lanes": 9,
+      "count": 60,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.586,
+          0.6253,
+          0.68
+        ],
+        "metallic": 1,
+        "roughness": 0.12,
+        "clearcoat": 0.3,
+        "glow": 4
+      }
+    },
+    {
+      "name": "Analytic Mirror Orbs",
+      "kind": "strip",
+      "maxStrips": 18,
+      "steps": 24,
+      "lanes": 12,
+      "count": 18,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.8751,
+          0.8751,
+          0.9075
+        ],
+        "metallic": 1,
+        "roughness": 0.03,
+        "clearcoat": 0.8,
+        "glow": 1
+      }
+    }
+  ],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [],
+  "looks": [],
+  "stage": {
+    "camera": {
+      "orbit": 0.2,
+      "distance": 3.3,
+      "height": 0.6,
+      "target": [
+        0,
+        1.2,
+        0
+      ],
+      "lens": 50,
+      "focus": 3.2,
+      "fStop": 3.2
+    },
+    "lights": [
+      {
+        "position": [
+          -2,
+          3.9,
+          1.4
+        ],
+        "color": [
+          1,
+          0.8751375823652049,
+          0.6661169687758508
+        ],
+        "intensity": 1100,
+        "angle": 0.47
+      }
+    ],
+    "fog": {
+      "density": 0.02
+    },
+    "optics": {
+      "bloom": 0.04,
+      "exposure": 1
+    }
+  }
+}

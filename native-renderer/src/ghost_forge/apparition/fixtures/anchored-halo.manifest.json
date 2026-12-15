@@ -1,0 +1,126 @@
+{
+  "schemaVersion": 1,
+  "id": "anchored-halo",
+  "label": "Anchored Halo",
+  "author": "",
+  "description": "Ribbons rooted on the glass core, curling outward with the bass.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Ribbon / Cable Array",
+      "kind": "strip",
+      "maxStrips": 160,
+      "steps": 96,
+      "lanes": 9,
+      "count": 160,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.4878,
+          0.5114,
+          0.5605
+        ],
+        "metallic": 1,
+        "roughness": 0.09,
+        "clearcoat": 0.3,
+        "glow": 5
+      }
+    }
+  ],
+  "glass": {
+    "enabled": true,
+    "core": "lattice",
+    "ior": 1.49,
+    "dispersion": 0.016,
+    "frost": 0.035,
+    "rotation": 0.4,
+    "evolution": 0.6,
+    "backdrop": "black"
+  },
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [
+    {
+      "kind": "slider",
+      "key": "twist",
+      "label": "Twist",
+      "group": "Shape",
+      "min": -3,
+      "max": 3,
+      "step": 0.03,
+      "default": 0.8
+    },
+    {
+      "kind": "color",
+      "key": "filament",
+      "label": "Filament",
+      "group": "Color",
+      "default": [
+        255,
+        170,
+        60
+      ]
+    }
+  ],
+  "looks": [],
+  "stage": {
+    "camera": {
+      "orbit": 0.2,
+      "distance": 3.3,
+      "height": 0.25,
+      "target": [
+        0,
+        0.85,
+        0
+      ],
+      "lens": 50,
+      "focus": 3.2,
+      "fStop": 3.2
+    },
+    "lights": [
+      {
+        "position": [
+          -2,
+          3.9,
+          1.4
+        ],
+        "color": [
+          1,
+          0.8751375823652049,
+          0.6661169687758508
+        ],
+        "intensity": 1100,
+        "angle": 0.47
+      },
+      {
+        "position": [
+          1.8,
+          2.6,
+          -2.3
+        ],
+        "color": [
+          0.373615024646202,
+          0.6320426176206414,
+          1
+        ],
+        "intensity": 1500,
+        "angle": 0.47
+      }
+    ],
+    "fog": {
+      "density": 0.012
+    },
+    "optics": {
+      "bloom": 0.04,
+      "exposure": 1
+    }
+  }
+}

@@ -1,0 +1,367 @@
+/**
+ * Apparition Studio's graph-to-bundle compiler.
+ *
+ * Checks the graph (known nodes, wires of matching types, one wire per
+ * input, no cycles, one output), then writes the same three files a person
+ * would: manifest.json, mesh.wgsl and, when the graph uses its own field,
+ * field.wgsl. The mesh code is a readable chain of per-node steps; signals
+ * wired into settings become inline expressions, so the graph runs as one
+ * GPU kernel with no per-frame work in JavaScript.
+ *
+ * The render core then validates and compiles the result like any bundle.
+ */
+import type { ParamControl } from '$lib/renderer/gpuShaderTypes';
+import type { BundleFiles } from './api';
+import { STAGE_CONTROL_KEYS, PARAM_SLOTS, MAX_VERTICES, meshVertices, parseBundle, type ApparitionBundle, type MeshMaterial } from './schema';
+import { compatible, type ApparitionGraph, type GraphNode, type ParamValue, type PortType } from './studio/graph';
+import { CONTROL_NODE_TYPES, NODE_BY_TYPE, inputPins, type EmitContext, type MeshShape, type NodeDef } from './studio/nodes';
+
+export interface CompileIssue {
+  node?: string;
+  message: string;
+}
+
+export interface CompileResult {
+  files?: BundleFiles;
+  bundle?: ApparitionBundle;
+  issues: CompileIssue[];
+  /** Milliseconds the compile took. */
+  ms: number;
+}
+
+/** A number as a WGSL f32 literal. */
+export function lit(n: number): string {
+  if (!Number.isFinite(n)) return '0.0';
+  const s = String(Math.round(n * 1e6) / 1e6);
+  return /[.e]/.test(s) ? s : `${s}.0`;
+}
+
+const linear = (c: number[]) => c.slice(0, 3).map((x) => Math.round(Math.pow(Math.min(255, Math.max(0, Number(x) || 0)) / 255, 2.2) * 1e4) / 1e4) as [number, number, number];
+const safeId = (id: string) => id.replace(/[^A-Za-z0-9]/g, '_');
+
+function controlKey(name: string, taken: Set<string>): string {
+  const words = String(name).replace(/[^A-Za-z0-9 ]+/g, ' ').trim().split(/\s+/).filter(Boolean);
+  let base = words.map((w, i) => (i === 0 ? w.toLowerCase() : w[0].toUpperCase() + w.slice(1).toLowerCase())).join('') || 'control';
+  if (!/^[A-Za-z]/.test(base)) base = `c${base}`;
+  base = base.slice(0, 28);
+  let key = base;
+  for (let n = 2; taken.has(key) || (STAGE_CONTROL_KEYS as readonly string[]).includes(key); n++) key = `${base}${n}`;
+  taken.add(key);
+  return key;
+}
+
+export function compileGraph(graph: ApparitionGraph): CompileResult {
+  const started = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const done = (r: Omit<CompileResult, 'ms'>): CompileResult => ({ ...r, ms: (typeof performance !== 'undefined' ? performance.now() : Date.now()) - started });
+  const issues: CompileIssue[] = [];
+  const nodes = new Map<string, GraphNode>();
+  const defs = new Map<string, NodeDef>();
+  for (const node of graph.nodes) {
+    const def = NODE_BY_TYPE.get(node.type);
+    if (!def) {
+      issues.push({ node: node.id, message: `unknown node type "${node.type}"` });
+      continue;
+    }
+    if (nodes.has(node.id)) issues.push({ node: node.id, message: 'two nodes share this id' });
+    nodes.set(node.id, node);
+    defs.set(node.id, def);
+  }
+
+  // Wires: real ports, matching types, one wire per input (except multi inputs).
+  const into = new Map<string, { node: string; port: string }[]>();
+  for (const w of graph.wires) {
+    const fromDef = defs.get(w.from.node);
+    const toDef = defs.get(w.to.node);
+    if (!fromDef || !toDef) {
+      issues.push({ message: 'a wire connects a missing node' });
+      continue;
+    }
+    const out = fromDef.outputs.find((p) => p.key === w.from.port);
+    const pin = inputPins(toDef).find((p) => p.key === w.to.port);
+    if (!out || !pin) {
+      issues.push({ node: w.to.node, message: `a wire uses a port that does not exist (${w.from.port} → ${w.to.port})` });
+      continue;
+    }
+    if (!compatible(out.type, pin.type)) {
+      issues.push({ node: w.to.node, message: `${toDef.label}: ${pin.label} takes ${pin.type}, not ${out.type}` });
+      continue;
+    }
+    const key = `${w.to.node}:${w.to.port}`;
+    const list = into.get(key) ?? [];
+    if (list.length && !pin.multi) {
+      issues.push({ node: w.to.node, message: `${toDef.label}: ${pin.label} has more than one wire` });
+      continue;
+    }
+    list.push(w.from);
+    into.set(key, list);
+  }
+  const source = (node: string, port: string) => into.get(`${node}:${port}`)?.[0];
+
+  // No cycles.
+  const state = new Map<string, 1 | 2>();
+  const visit = (id: string): boolean => {
+    if (state.get(id) === 2) return true;
+    if (state.get(id) === 1) return false;
+    state.set(id, 1);
+    for (const w of graph.wires) if (w.to.node === id && !visit(w.from.node)) return false;
+    state.set(id, 2);
+    return true;
+  };
+  for (const id of nodes.keys()) {
+    if (!visit(id)) {
+      issues.push({ node: id, message: 'the graph has a loop: a node feeds back into itself' });
+      break;
+    }
+  }
+
+  const outputs = graph.nodes.filter((n) => n.type === 'output');
+  if (outputs.length !== 1) issues.push({ message: outputs.length ? 'use one Apparition Output node' : 'add an Apparition Output node' });
+  if (issues.length) return done({ issues });
+  const out = outputs[0];
+
+  // Parameter slots for control nodes, in graph order.
+  const slots = new Map<string, number>();
+  const controlKeys = new Map<string, string>();
+  const controls: ParamControl[] = [];
+  const taken = new Set<string>();
+  for (const node of graph.nodes) {
+    if (!CONTROL_NODE_TYPES.has(node.type)) continue;
+    const v = node.values;
+    const name = String(v.name ?? 'Control').slice(0, 40) || 'Control';
+    const group = String(v.group ?? 'Controls').slice(0, 24) || 'Controls';
+    const key = controlKey(name, taken);
+    slots.set(node.id, controls.length);
+    controlKeys.set(node.id, key);
+    if (node.type === 'colorControl') {
+      const c = Array.isArray(v.default) ? (v.default as number[]) : [255, 160, 60];
+      controls.push({ kind: 'color', key, label: name, group, default: [c[0], c[1], c[2]].map((x) => Math.round(Math.min(255, Math.max(0, x)))) as [number, number, number] });
+    } else {
+      let min = Number(v.min ?? 0);
+      let max = Number(v.max ?? 1);
+      if (!(max > min)) [min, max] = [Math.min(min, max), Math.max(min, max) + 1];
+      const def = Math.min(max, Math.max(min, Number(v.default ?? min)));
+      controls.push({ kind: 'slider', key, label: name, group, min, max, step: Math.max((max - min) / 200, 0.0001), default: def });
+    }
+  }
+  if (controls.length > PARAM_SLOTS) issues.push({ message: `${controls.length} controls; a system can expose ${PARAM_SLOTS}` });
+
+  // Code-generation contexts. `used` records which wired pins a node read.
+  const used = new Set<string>();
+  const signalMemo = new Map<string, string>();
+  const valueOf = (node: GraphNode, def: NodeDef, key: string): ParamValue => {
+    const p = def.params.find((x) => x.key === key);
+    let value = node.values[key] ?? p?.default ?? 0;
+    if (p && (p.kind === 'number' || p.kind === 'int') && typeof value === 'number' && p.min !== undefined && p.max !== undefined) value = Math.min(p.max, Math.max(p.min, value));
+    return value;
+  };
+  const ctx = (node: GraphNode): EmitContext => {
+    const def = defs.get(node.id)!;
+    const wired = (key: string) => {
+      const from = source(node.id, key);
+      if (from) used.add(`${node.id}:${key}`);
+      return from;
+    };
+    return {
+      id: safeId(node.id),
+      v: (key) => valueOf(node, def, key),
+      n: (key) => {
+        const from = wired(key);
+        return from ? signal(from.node, from.port, 'scalar') : lit(Number(valueOf(node, def, key)));
+      },
+      col: (key) => {
+        const from = wired(key);
+        if (from) return signal(from.node, from.port, 'color');
+        const c = linear(valueOf(node, def, key) as number[]);
+        return `vec3f(${c.map(lit).join(', ')})`;
+      },
+      m: (key) => {
+        const from = wired(key);
+        if (from) {
+          if (controlKeys.has(from.node) && nodes.get(from.node)?.type !== 'colorControl') return `$${controlKeys.get(from.node)}`;
+          issues.push({ node: node.id, message: `${def.label}: ${def.params.find((p) => p.key === key)?.label ?? key} can follow an Expose Control, not a live signal` });
+        }
+        return Number(valueOf(node, def, key));
+      },
+      mc: (key) => {
+        const from = wired(key);
+        if (from) {
+          if (nodes.get(from.node)?.type === 'colorControl') return `$${controlKeys.get(from.node)}`;
+          issues.push({ node: node.id, message: `${def.label}: ${key} can follow a Color Control only` });
+        }
+        return linear(valueOf(node, def, key) as number[]);
+      },
+      slot: () => slots.get(node.id) ?? 0,
+    };
+  };
+  function signal(nodeId: string, port: string, want: PortType): string {
+    const memo = `${nodeId}:${port}`;
+    const hit = signalMemo.get(memo);
+    if (hit) return hit;
+    const node = nodes.get(nodeId)!;
+    const def = defs.get(nodeId)!;
+    if (!def.signal) {
+      issues.push({ node: nodeId, message: `${def.label} is not a signal` });
+      return want === 'color' ? 'vec3f(0.0)' : '0.0';
+    }
+    const expr = def.signal(ctx(node), port);
+    signalMemo.set(memo, expr);
+    return expr;
+  }
+
+  // Fields: one function per field node; the one the meshes use is field.wgsl's apparitionField.
+  const fieldFns = new Map<string, string>();
+  const fieldCode: string[] = [];
+  const fieldFn = (id: string): string => {
+    const hit = fieldFns.get(id);
+    if (hit) return hit;
+    const node = nodes.get(id)!;
+    const def = defs.get(id)!;
+    const name = `sdf_${safeId(id)}`;
+    fieldFns.set(id, name);
+    const inputs: Record<string, string> = {};
+    for (const p of def.inputs.filter((p) => p.type === 'field')) {
+      const from = source(id, p.key);
+      if (from) inputs[p.key] = fieldFn(from.node);
+    }
+    const expr = def.field ? def.field(ctx(node), inputs) : '1e3';
+    if (/\b(strip|index|t)\b/.test(expr)) issues.push({ node: id, message: `${def.label}: a field cannot use Strand Coordinates` });
+    fieldCode.push(`// ${def.label} (${id})\nfn ${name}(v: vec3f) -> f32 {\n    return ${expr};\n}\n`);
+    return name;
+  };
+  const usedFields = new Set<string>();
+
+  // Meshes: walk each output mesh back to its emitter.
+  type Mesh = { shape: MeshShape; chain: GraphNode[]; material: MeshMaterial; name: string };
+  const meshes: Mesh[] = [];
+  for (const [port, matPort] of [['meshA', 'materialA'], ['meshB', 'materialB']] as const) {
+    let from = source(out.id, port);
+    if (!from) continue;
+    const chain: GraphNode[] = [];
+    while (from) {
+      const node = nodes.get(from.node)!;
+      chain.unshift(node);
+      const def = defs.get(node.id)!;
+      if (def.shape) break;
+      from = source(node.id, 'in');
+      if (!from) issues.push({ node: node.id, message: `${def.label} has no mesh coming in` });
+    }
+    const head = chain[0];
+    const headDef = head && defs.get(head.id);
+    if (!head || !headDef?.shape) continue;
+    const shape = headDef.shape(ctx(head));
+    const kind = shape.kind;
+    for (const node of chain) {
+      const def = defs.get(node.id)!;
+      if (!(kind === 'strip' ? def.strand : def.block)) issues.push({ node: node.id, message: `${def.label} does not work on ${kind === 'strip' ? 'strands' : 'blocks'}` });
+      const f = def.inputs.find((p) => p.type === 'field');
+      if (f) {
+        const src = source(node.id, f.key);
+        if (!src) issues.push({ node: node.id, message: `${def.label} needs a field (wire a Refractive Glass or SDF Shape into it)` });
+        else usedFields.add(src.node);
+      }
+    }
+    const matFrom = source(out.id, matPort);
+    const material: MeshMaterial = matFrom ? (defs.get(matFrom.node)?.material?.(ctx(nodes.get(matFrom.node)!)) ?? {}) : {};
+    meshes.push({ shape, chain, material, name: headDef.label });
+  }
+  if (meshes.length === 0) issues.push({ node: out.id, message: 'wire a mesh into the output' });
+  const vertices = meshes.reduce((sum, m) => sum + meshVertices(m.shape.kind, m.shape.maxStrips, m.shape.steps, m.shape.lanes), 0);
+  if (vertices > MAX_VERTICES) issues.push({ message: `the meshes need ${vertices.toLocaleString('en-US')} vertices; the limit is ${MAX_VERTICES.toLocaleString('en-US')}. Use fewer strands or less detail.` });
+  if (usedFields.size > 1) issues.push({ message: 'use one field per system: combine shapes with SDF Combine' });
+
+  // mesh.wgsl
+  const step = (node: GraphNode, kind: 'strip' | 'blocks') => {
+    const def = defs.get(node.id)!;
+    const code = (kind === 'strip' ? def.strand : def.block)?.(ctx(node)) ?? '';
+    return `    // ${def.label} (${node.id})\n    {\n    ${code}\n    }\n`;
+  };
+  const chainFns = meshes.map((m, i) => m.shape.kind === 'strip'
+    ? `fn mesh${i}(strip: u32, t: f32) -> StrandState {\n    var s = StrandState(vec3f(0.0), vec3f(0.0), vec3f(0.0, 1.0, 0.0), 0.003, vec3f(0.0), 0.0);\n${m.chain.map((n) => step(n, 'strip')).join('')}    return s;\n}\n`
+    : `fn mesh${i}(index: u32) -> BlockState {\n    let strip = index;\n    let t = 0.0;\n    var b = BlockState(vec3f(0.0, 1.0, 0.0), vec3f(0.1), vec3f(0.0), vec3f(0.0), vec3f(0.0));\n${m.chain.map((n) => step(n, 'blocks')).join('')}    return b;\n}\n`);
+  const strips = meshes.map((m, i) => ({ m, i })).filter((x) => x.m.shape.kind === 'strip');
+  const blocks = meshes.map((m, i) => ({ m, i })).filter((x) => x.m.shape.kind === 'blocks');
+  let entries = '';
+  if (strips.length) {
+    entries += strips.length === 1
+      ? `fn weave(strip: u32, t: f32) -> Strand {\n    let s = mesh${strips[0].i}(strip, t);\n    return Strand(s.p, s.radius, s.glow, s.flat);\n}\n`
+      : `fn weave(strip: u32, t: f32) -> Strand {\n    var s = mesh${strips[0].i}(strip, t);\n    if (u.meshIndex == ${strips[1].i}u) { s = mesh${strips[1].i}(strip, t); }\n    return Strand(s.p, s.radius, s.glow, s.flat);\n}\n`;
+  }
+  if (blocks.length) {
+    entries += blocks.length === 1
+      ? `fn block(index: u32) -> Block {\n    let b = mesh${blocks[0].i}(index);\n    return Block(b.center, b.size, b.rotation, b.glow);\n}\n`
+      : `fn block(index: u32) -> Block {\n    var b = mesh${blocks[0].i}(index);\n    if (u.meshIndex == ${blocks[1].i}u) { b = mesh${blocks[1].i}(index); }\n    return Block(b.center, b.size, b.rotation, b.glow);\n}\n`;
+  }
+  const header = `// Generated by Apparition Studio from "${graph.label.replace(/[\r\n]/g, ' ')}". Edit the graph, not this file.\n`;
+  const mesh = `${header}
+struct StrandState { p: vec3f, root: vec3f, dir: vec3f, radius: f32, glow: vec3f, flat: f32 };
+struct BlockState { center: vec3f, size: vec3f, rotation: vec3f, glow: vec3f, root: vec3f };
+
+${chainFns.join('\n')}
+${entries}`;
+
+  // field.wgsl: the field the meshes use, unless it is the glass core (the default).
+  let field = '';
+  const fieldNode = [...usedFields][0];
+  if (fieldNode && nodes.get(fieldNode)?.type !== 'glassCore') {
+    const name = fieldFn(fieldNode);
+    field = `${header}\n${fieldCode.join('\n')}\nfn apparitionField(v: vec3f, core: vec4f) -> f32 {\n    return ${name}(v);\n}\n`;
+  }
+
+  // manifest.json
+  const stageNodes = new Set<string>();
+  const one = (port: string) => {
+    const from = source(out.id, port);
+    if (from) stageNodes.add(from.node);
+    return from ? { node: nodes.get(from.node)!, def: defs.get(from.node)! } : null;
+  };
+  const glassNode = one('glass');
+  const cameraNode = one('camera');
+  const smokeNode = one('smoke');
+  const lights = (into.get(`${out.id}:lights`) ?? []).map((f) => {
+    stageNodes.add(f.node);
+    return defs.get(f.node)?.light?.(ctx(nodes.get(f.node)!));
+  }).filter(Boolean);
+  const memoryNode = graph.nodes.find((n) => n.type === 'memory');
+  const cam = cameraNode?.def.camera?.(ctx(cameraNode.node));
+  const motion = memoryNode ? NODE_BY_TYPE.get('memory')!.motion!(ctx(memoryNode)) : { speed: 1, pressure: 0.3, fracture: 0.3, memory: 0.5, regrowth: 0.5 };
+  const manifest = {
+    schemaVersion: 1,
+    id: graph.id,
+    label: graph.label,
+    author: '',
+    description: graph.description ?? 'Made in Apparition Studio.',
+    category: 'Studio',
+    tags: ['studio'],
+    meshes: meshes.map((m) => ({
+      name: m.name, kind: m.shape.kind, maxStrips: m.shape.maxStrips, steps: m.shape.steps, lanes: m.shape.lanes,
+      count: m.shape.maxStrips, castsShadow: true, material: m.material,
+    })),
+    ...(glassNode?.def.glass ? { glass: glassNode.def.glass(ctx(glassNode.node)) } : {}),
+    motion,
+    controls,
+    looks: [],
+    stage: {
+      ...(cam ? { camera: { orbit: cam.orbit, distance: cam.distance, height: cam.height, target: [0, cam.targetY, 0], lens: cam.lens, focus: cam.focus, fStop: cam.fStop } } : {}),
+      ...(lights.length ? { lights } : {}),
+      fog: { density: smokeNode?.def.smoke?.(ctx(smokeNode.node)) ?? 0.008 },
+      optics: { bloom: cam?.bloom ?? 0.04, exposure: cam?.exposure ?? 1 },
+    },
+  };
+
+  // A wire into a setting the node never reads (a light's color, a count).
+  for (const w of graph.wires) {
+    const def = defs.get(w.to.node);
+    if (def?.params.some((p) => p.key === w.to.port) && !used.has(`${w.to.node}:${w.to.port}`) && meshesOrStageUse(w.to.node)) {
+      issues.push({ node: w.to.node, message: `${def.label}: ${def.params.find((p) => p.key === w.to.port)?.label} cannot follow a wire` });
+    }
+  }
+  function meshesOrStageUse(id: string): boolean {
+    return meshes.some((m) => m.chain.some((n) => n.id === id)) || [...signalMemo.keys()].some((k) => k.startsWith(`${id}:`)) || stageNodes.has(id);
+  }
+
+  if (issues.length) return done({ issues });
+  const files: BundleFiles = { manifest: JSON.stringify(manifest, null, 2), mesh, field };
+  const parsed = parseBundle(files);
+  for (const i of parsed.issues) issues.push({ message: `${i.file}: ${i.message}` });
+  return done({ files, bundle: parsed.bundle, issues });
+}
