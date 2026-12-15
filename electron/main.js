@@ -2395,6 +2395,9 @@ function spawnFfmpegConversion({
   if (activeVideoConverterJob && activeVideoConverterJob !== reservedJob) {
     throw new Error('A video conversion is already running.');
   }
+  if (require('./ipad-export-media.cjs').ipadMediaQueueBusy()) {
+    throw new Error('An export for iPad is converting media. Try again when it finishes.');
+  }
 
   return new Promise((resolve, reject) => {
     const child = spawn(ffmpegPath, args, { windowsHide: true });
@@ -7745,7 +7748,7 @@ function watchInterfaceScale(win) {
 
 // Main-process IPC handlers live in electron/ipc/<domain>.cjs. Each exports
 // register(ctx); ctx (createIpcContext below) carries what they use from here.
-const IPC_REGISTRARS = ['midi', 'sensors', 'sim', 'slices', 'outputs', 'media', 'project', 'addons', 'presenter', 'mapping', 'core', 'app'];
+const IPC_REGISTRARS = ['midi', 'sensors', 'sim', 'slices', 'outputs', 'media', 'project', 'addons', 'presenter', 'mapping', 'core', 'app', 'ipad-export', 'ipad-export-dialog', 'ipad-export-prerender'];
 function registerIpcHandlers() {
   const ctx = createIpcContext();
   for (const name of IPC_REGISTRARS) require(`./ipc/${name}.cjs`).register(ctx);
