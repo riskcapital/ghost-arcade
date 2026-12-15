@@ -5,6 +5,7 @@
    * visual browser on it.
    */
   import { engineInstrumentOf, engineThumbName } from '../../music/engineVoices';
+  import { specterOf, specterThumbUrl } from '../../music/specterVoices';
   import { voiceShaderByFile } from '../../music/visualScenes';
   import { bakedVoiceThumb, demoVoiceCode } from '../../music/voiceThumbnails';
   import { generateCachedThumbnail } from '../../isf/thumbnail';
@@ -14,14 +15,15 @@
   const name = $derived(voiceShaderByFile(file)?.name ?? file.replace(/^VX-/, '').replace(/\.fs$/, ''));
   let drawn = $state<Record<string, string | null>>({});
   const engine = $derived(engineInstrumentOf(file));
-  const src = $derived(file in drawn ? drawn[file] : bakedVoiceThumb(file, engine ? engineThumbName(engine.id) : null));
+  const specter = $derived(specterOf(file));
+  const src = $derived(file in drawn ? drawn[file] : specter ? specterThumbUrl(specter.id) : bakedVoiceThumb(file, engine ? engineThumbName(engine.id) : null));
 
   /** No baked picture: draw one from the shader (engine voices have only theirs). */
   async function failed() {
     const f = file;
     if (f in drawn) { drawn = { ...drawn, [f]: null }; return; }
     drawn = { ...drawn, [f]: null };
-    if (engineInstrumentOf(f)) return;
+    if (engineInstrumentOf(f) || specterOf(f)) return;
     try {
       const code = await fetch(`./ISF/${f}`).then((r) => r.text());
       const url = await generateCachedThumbnail(demoVoiceCode(code));

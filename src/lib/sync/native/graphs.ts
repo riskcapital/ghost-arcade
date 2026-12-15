@@ -3,6 +3,7 @@ import { floraParams } from '$lib/forge/obsidianFlora';
 import { tectonicParams } from '$lib/forge/fractureEngine';
 import { loomParams } from '$lib/forge/cathedralLoom';
 import { millParams } from '$lib/forge/moltingMill';
+import { specterAudioMotion, withAudioMotion } from '$lib/audio/audioMotion';
 // Native compute graphs: route requirements, buffers, plugin graphs and graph params.
 // Split out of nativeRendererSync.ts, which re-exports what it always exported.
 
@@ -821,11 +822,13 @@ export function nativeGraphParamsForLayer(
   if (kind === 'forge' && layer.type === 'gpu') {
     // A Data Sculpture GPU layer: fields resolve to their DataHub history rows.
     const forgeShader = String(layer.gpuLayerContent?.shaderId || '').toLowerCase();
-    if (forgeShader === 'forge-orrery') return orreryParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id));
-    if (forgeShader === 'forge-bloom') return floraParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id));
-    if (forgeShader === 'forge-tectonic') return tectonicParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id));
-    if (forgeShader === 'forge-loom') return loomParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id));
-    if (forgeShader === 'forge-mill') return millParams(layer.gpuLayerContent?.params);
+    // Music motion / an Audio Lab voice: the smooth-music payload on the Specter's producers.
+    const motion = specterAudioMotion(layer.gpuLayerContent);
+    if (forgeShader === 'forge-orrery') return withAudioMotion(orreryParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion);
+    if (forgeShader === 'forge-bloom') return withAudioMotion(floraParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion);
+    if (forgeShader === 'forge-tectonic') return withAudioMotion(tectonicParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion);
+    if (forgeShader === 'forge-loom') return withAudioMotion(loomParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion);
+    if (forgeShader === 'forge-mill') return withAudioMotion(millParams(layer.gpuLayerContent?.params), motion);
     if (forgeShader === 'forge-sculpture' || forgeShader === 'forge-room') {
       const signals = get(dataHubLayout).signals;
       const rowOf = (name: string) => signals.find((s) => s.name === name)?.index ?? -1;

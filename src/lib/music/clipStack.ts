@@ -21,9 +21,10 @@ import type { ClipVisual } from './session';
 import { currentVoiceFile } from './retiredVoices';
 import { normalizeDrift, type VisualDrift } from './visualDrift';
 import { engineInstrumentOf, isEngineVoiceFile, normalizeEngineScan, type EngineScan } from './engineVoices';
+import { isSpecterVoiceFile, specterOf } from './specterVoices';
 
 /** A voice's name: an engine instrument's, or the VX file's without its wrapping. */
-const voiceName = (file: string) => engineInstrumentOf(file)?.name ?? file.replace(/^VX-|\.fs$/g, '');
+const voiceName = (file: string) => engineInstrumentOf(file)?.name ?? specterOf(file)?.name ?? file.replace(/^VX-|\.fs$/g, '');
 
 
 /** Layers in one stack (each is rendered every frame while it plays). */
@@ -116,7 +117,7 @@ export function normalizeStackItem(raw: unknown): StackItem | null {
   let voice: StackVoice | undefined;
   let media: ShowClipMedia | undefined;
   const v = r.voice as Record<string, unknown> | undefined;
-  if (v && typeof v.file === 'string' && (VOICE_FILE.test(v.file) || isEngineVoiceFile(v.file))) {
+  if (v && typeof v.file === 'string' && (VOICE_FILE.test(v.file) || isEngineVoiceFile(v.file) || isSpecterVoiceFile(v.file))) {
     voice = { file: currentVoiceFile(v.file), follow: typeof v.follow === 'string' && v.follow ? v.follow : 'all', ...(v.clear === true ? { clear: true } : {}), ...(normalizeEngineScan(v.scan) ? { scan: normalizeEngineScan(v.scan) } : {}) };
   } else {
     const m = normalizeClipMedia(r.media);

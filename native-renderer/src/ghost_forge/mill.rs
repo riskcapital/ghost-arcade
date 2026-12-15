@@ -19,6 +19,8 @@ pub(super) struct Settings {
     pub radius: f32,
     pub current: f32,
     pub accent: [f32; 3],
+    /// Smooth music from the app (`audioMotion`); stands in for `bands` while active.
+    pub motion: super::kinetic::AudioMotion,
 }
 
 pub(super) struct Mill {

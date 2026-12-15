@@ -33,6 +33,8 @@ pub(crate) struct Settings {
     pub glow: f32,
     pub conduct: Conduct,
     pub bands: [f32; 2],
+    /// Smooth music from the app (`audioMotion`); stands in for `bands` while active.
+    pub motion: super::kinetic::AudioMotion,
 }
 #[derive(Default)]
 struct Fault {

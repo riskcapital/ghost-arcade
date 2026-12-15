@@ -1,4 +1,4 @@
-import { engineNowMs } from '../recording/renderClock';
+import { engineNowMs, renderClockActive } from '../recording/renderClock';
 import { launchClockPosition } from '../stores/launchClock';
 // Parameter Modulation Engine
 // Maps shader uniform parameters to modulation sources (audio bands, BPM, LFO/time)
@@ -19,6 +19,7 @@ export { registerCompositionModulationHandlers, registerMappingLayerCallbacks } 
 
 import { DEFAULT_MOD, defaultModRange, hasModRange, computeModulatedValue, isAudioDrivenMod, clamp01, legacySignal, type ModSource, type ModTarget, type ParamModulation } from './modulationControls';
 import { lfoValue, type LfoShape } from './lfoShape';
+import { ModSmoother, isSmoothedSource, resolveModFeel, shapeBand, type ModFeel } from './modSmoothing';
 export { DEFAULT_MOD, defaultModRange, hasModRange, computeModulatedValue, isAudioDrivenMod, type ModSource, type ModTarget, type ParamModulation } from './modulationControls';
 
 // Pre-parsed key for hot-path use (avoids split(':') per frame)
@@ -396,6 +397,7 @@ function queueModRelease(key: string, previous: ParamModulation | undefined) {
 
 /** Drop every cached base / ghost value and pending release. */
 function resetModCaches() {
+  modSmoother.clear();
   baseValues.clear();
   lastModulatedValues.clear();
   releaseQueue = [];
@@ -1113,6 +1115,9 @@ export function setCrossfaderModSource(source: ModSource) {
   }
 }
 
+/** Per-modulation followers (modSmoothing.ts): the feel stage between source and param. */
+const modSmoother = new ModSmoother();
+
 // Modulation engine - runs each frame
 class ModulationEngine {
   private animFrameId: number | null = null;
@@ -1175,6 +1180,10 @@ class ModulationEngine {
    *  derive `dt` so the auto-playhead phase advances by exactly
    *  `speedHz × dt` per frame regardless of RAF cadence. */
   private lastApplyTimeSec = 0;
+  /** Whether the previous frame ran on Render to video's clock: a switch
+   *  either way restarts every follower, so an export starts from rest and
+   *  the live show does not inherit the export's state. */
+  private lastRenderClock = false;
 
   private applyModulations() {
     const audio = get(audioStore);
@@ -1204,6 +1213,12 @@ class ModulationEngine {
       ? Math.min(0.1, Math.max(0, now - this.lastApplyTimeSec))
       : 0.016;
     this.lastApplyTimeSec = now;
+    const renderClock = renderClockActive();
+    if (renderClock !== this.lastRenderClock) {
+      modSmoother.clear();
+      this.lastRenderClock = renderClock;
+    }
+    modSmoother.beginFrame();
     const vjState = get(vjClipLauncher);
     // Each frame's values are live values (liveParams.ts): the frame sync
     // puts them on over the stored ones, which stay the bases. Only a
@@ -1304,7 +1319,15 @@ class ModulationEngine {
       // follows a switch to Manual: they write the cached base, forget
       // it, and never read the source.
       const release = entry.release === true;
-      const unit = release ? 0 : this.getUnitSignal(mod.source, audio, now, mod.speed, mod.bpmSync === true, mod, frameBeat);
+      let unit = 0;
+      if (release) {
+        modSmoother.forget(entry.key);
+      } else {
+        const feel = resolveModFeel(mod);
+        unit = this.getUnitSignal(mod.source, audio, now, mod.speed, mod.bpmSync === true, mod, frameBeat, feel);
+        // The feel's follower: a soft rise and fall instead of the source's frame-to-frame jumps.
+        if (feel !== 'raw' && isSmoothedSource(mod.source)) unit = modSmoother.step(entry.key, unit, dt, feel);
+      }
 
       if (special === 'composition-effect') {
         const range = mod.compositionEffect;
@@ -1682,11 +1705,13 @@ class ModulationEngine {
         modulationHandlers.mappingSvgUpdater(layerIndex, values);
       }
     }
+    // Followers whose modulation did not run this frame are gone (removed, dormant, layer deleted).
+    modSmoother.endFrame();
   }
 
   /** The source's own 0..1 value this frame (before invert / range /
    *  legacy shaping — see computeModulatedValue). */
-  private getUnitSignal(source: ModSource, audio: AudioState, time: number, speed: number, bpmSync: boolean, mod?: ParamModulation, frameBeat?: number): number {
+  private getUnitSignal(source: ModSource, audio: AudioState, time: number, speed: number, bpmSync: boolean, mod?: ParamModulation, frameBeat?: number, feel: ModFeel = 'raw'): number {
     const visual = getVisualAudioSnapshot();
     // The visual-audio bus is Milkdrop-normalised (each band divided by its
     // own long-term average), so the audio panel's Sensitivity and per-band
@@ -1694,9 +1719,11 @@ class ModulationEngine {
     // nothing to modulation. Apply them here, after it. Both default to 1.
     const sens = Number.isFinite(audio.sensitivity) ? audio.sensitivity : 1;
     const gain = (audio.bandGain ?? {}) as Partial<Record<string, number>>;
+    // Raw: the old hard clamp. Any other feel tapers the floor (no chatter
+    // near silence) and bends the top (no flat pinning when boosted).
     const band = (v: number, key?: string) => {
       const g = key && Number.isFinite(gain[key]) ? gain[key]! : 1;
-      return clamp01(v * sens * g);
+      return shapeBand(v, sens * g, feel);
     };
     switch (source) {
       case 'sub':       return band(visual.sub, 'sub');
@@ -1715,6 +1742,12 @@ class ModulationEngine {
       // ~150ms decay window matches the eye's perception of a flash.
       case 'kick':      return band(visual.kick);
       case 'snare':     return band(visual.snare);
+      // Smooth music signals: already eased, and already measured against
+      // the music's own level, so Sensitivity does not scale them.
+      case 'swell':     return clamp01(visual.swell ?? 0);
+      case 'surge':     return clamp01(visual.surge ?? 0);
+      case 'energy':    return clamp01(visual.energy ?? 0);
+      case 'glide':     return clamp01(visual.glide ?? 0);
       // Synced LFOs use shared continuous beat phase, so tempo changes
       // preserve phase and Resync aligns every beat division to the downbeat.
       // Beats go negative before a show's bar 1: lfoValue wraps them.

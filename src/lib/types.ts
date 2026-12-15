@@ -594,6 +594,11 @@ export interface GPULayerContent {
    *  transparent while bright content stays solid. Applied at composite
    *  time by the layer's texture shader. */
   bgOpacity?: number;
+  /** Music motion on a Specter: the show's smooth music drives its motion
+   *  (audio/audioMotion.ts) in place of the raw bands. */
+  musicMotion?: import('./audio/musicMotion').MusicMotionSettings;
+  /** An Audio Lab Specter voice's motion this frame, on its hidden layer only (never saved). */
+  audioMotion?: import('./audio/audioMotion').AudioMotion;
 }
 
 export function createDefaultGPULayerContent(): GPULayerContent {

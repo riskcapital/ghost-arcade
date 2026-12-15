@@ -34,6 +34,8 @@
   import { listNativeCameras, subscribeCameraLiveSourceError } from '../renderer/cameraLiveSource';
   import NumericInput from './NumericInput.svelte';
   import GpuShaderPicker from './gpu/GpuShaderPicker.svelte';
+  import MusicMotionControl from './MusicMotionControl.svelte';
+  import { isAudioMotionSpecter, SPECTER_MOTION_INPUTS } from '../audio/audioMotion';
 
   // Media-source picker support (for shaders with kind: 'media-source'
   // controls, e.g. pixel-particles). Lists media library items + the
@@ -454,6 +456,14 @@
           <button class="look-btn" onclick={() => applyLook(look)} title={look.label}>{look.label}</button>
         {/each}
       </div>
+    {/if}
+    {#if isAudioMotionSpecter(content.shaderId)}
+      <!-- Music motion: the show's smooth music runs the Specter's motion. -->
+      <MusicMotionControl
+        settings={content.musicMotion}
+        inputs={SPECTER_MOTION_INPUTS}
+        onchange={(next) => { if (layerId) { project.updateGPULayerContent(layerId, { musicMotion: next }); scheduleHistorySnapshot(); } }}
+      />
     {/if}
     {#if currentShaderNativeReady}
       <!-- Universal layer-level controls (apply to every GPU shader,

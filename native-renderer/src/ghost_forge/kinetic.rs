@@ -2,6 +2,134 @@
 //! Kernels implement weave with one thread per row and a vec4 uniform array.
 use super::gbuffer::{GpuMesh, VERTEX_BYTES};
 use wgpu::util::DeviceExt;
+
+/// Smooth music for a Specter (`audioMotion` on its producer), filled by the
+/// app from Music motion or an Audio Lab voice. Every signal is already
+/// eased; while `active` it stands in for the raw bands, so nothing strobes.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct AudioMotion {
+    pub active: bool,
+    /// The app's music clock (wraps at 1000); the core integrates `rate` instead.
+    pub flow: f32,
+    /// Speed of the Specter's own motion against normal time (1 = as authored).
+    pub rate: f32,
+    /// 0..1 eased sustained energy.
+    pub swell: f32,
+    /// 0..1 soft-attack hit surge.
+    pub pulse: f32,
+    /// Hit count on a critically damped spring.
+    pub morph: f32,
+    /// 0..1 smooth contour (melody, or a hit-stepped glide).
+    pub glide: f32,
+    /// Loudness against its own recent average (about 1 as usual).
+    pub level: f32,
+    /// 0..1 voice presence.
+    pub presence: f32,
+    /// Up to four sounding notes: [pitch 0..1 (MIDI / 127), energy 0..1].
+    pub notes: [[f32; 2]; 4],
+}
+
+impl AudioMotion {
+    /// The producer's `audioMotion` object, or an inactive default.
+    pub(crate) fn parse(v: &serde_json::Value) -> Self {
+        let Some(m) = v.get("audioMotion").filter(|m| m.is_object()) else {
+            return Self::default();
+        };
+        let num = |key: &str, lo: f32, hi: f32, fallback: f32| {
+            m.get(key)
+                .and_then(serde_json::Value::as_f64)
+                .map(|x| x as f32)
+                .filter(|x| x.is_finite())
+                .map_or(fallback, |x| x.clamp(lo, hi))
+        };
+        let mut notes = [[0.; 2]; 4];
+        if let Some(list) = m.get("notes").and_then(serde_json::Value::as_array) {
+            for (slot, note) in notes.iter_mut().zip(list) {
+                let at = |i: usize| {
+                    note.get(i)
+                        .and_then(serde_json::Value::as_f64)
+                        .map_or(0., |x| (x as f32).clamp(0., 1.))
+                };
+                *slot = [at(0), at(1)];
+            }
+        }
+        Self {
+            active: m.get("active").and_then(serde_json::Value::as_bool).unwrap_or(true),
+            flow: num("flow", -1e6, 1e6, 0.),
+            rate: num("rate", 0., 4., 1.),
+            swell: num("swell", 0., 1., 0.),
+            pulse: num("pulse", 0., 1., 0.),
+            morph: num("morph", -1e7, 1e7, 0.),
+            glide: num("glide", 0., 1., 0.),
+            level: num("level", 0., 3., 1.),
+            presence: num("presence", 0., 1., 1.),
+            notes,
+        }
+    }
+
+    /// The `[sustain, hit]` pair a Specter used to read from the raw bands.
+    pub(crate) fn bands(&self) -> [f32; 2] {
+        [self.swell, self.pulse]
+    }
+}
+
+impl super::layer::Producer {
+    /// This frame's audio for a Specter: its smooth music when it has some
+    /// (the bands become swell and surge, and its own speed runs at the
+    /// music's rate, so motion glides faster or slower and never jumps),
+    /// else the raw `[sustain, hit]` bands as before.
+    pub(crate) fn hear(&mut self, raw: [f32; 2]) {
+        use super::layer::Producer as P;
+        let pick = |m: &AudioMotion| if m.active { m.bands() } else { raw };
+        let rate = |m: &AudioMotion| if m.active { m.rate } else { 1. };
+        match self {
+            P::Orrery(p) => {
+                p.bands = pick(&p.motion);
+                p.speed *= rate(&p.motion);
+            }
+            P::Flora(p) => {
+                p.bands = pick(&p.motion);
+                p.speed *= rate(&p.motion);
+            }
+            P::Tectonic(p) => {
+                p.bands = pick(&p.motion);
+                p.speed *= rate(&p.motion);
+            }
+            P::Loom(p) => {
+                p.bands = pick(&p.motion);
+                p.speed *= rate(&p.motion);
+            }
+            // The Mill never read audio; with smooth music its sustained
+            // swell bears down on the foils and each surge charges the wire.
+            P::Mill(p) if p.motion.active => {
+                let m = p.motion;
+                p.speed *= m.rate;
+                p.pressure = (p.pressure + 0.45 * m.swell).min(1.);
+                p.fracture = (p.fracture + 0.3 * m.pulse).min(1.);
+                p.current *= 1. + 0.9 * m.pulse;
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Follows `morph` by its forward steps only: a reset or wrap upstream (a
+/// restarted engine, a reopened project) never throws the mechanism backwards.
+#[derive(Default)]
+pub(super) struct MorphSteps {
+    last: Option<f32>,
+    pub travel: f32,
+}
+impl MorphSteps {
+    pub fn advance(&mut self, morph: f32) -> f32 {
+        let step = morph - self.last.replace(morph).unwrap_or(morph);
+        // A real glide moves a little each frame; anything else is a jump in the source.
+        if (0.0..=2.0).contains(&step) {
+            self.travel += step;
+        }
+        self.travel
+    }
+}
 #[derive(Default)]
 pub(super) struct AsymmetricMemory {
     last: Option<f32>,
@@ -168,6 +296,67 @@ fn kinetic_indices() {
         ix.iter().max().copied(),
         Some(STRIPS * (STEPS + 1) * LANES - 1)
     );
+}
+
+#[test]
+fn audio_motion_parses_and_defaults_inactive() {
+    let none = AudioMotion::parse(&serde_json::json!({ "kind": "loom" }));
+    assert!(!none.active);
+    let m = AudioMotion::parse(&serde_json::json!({ "audioMotion": {
+        "active": true, "rate": 9.0, "swell": 0.4, "pulse": -2.0, "morph": 3.5,
+        "notes": [[0.5, 0.9], [2.0, 0.1]]
+    }}));
+    assert!(m.active);
+    assert_eq!(m.rate, 4.);
+    assert_eq!(m.bands(), [0.4, 0.]);
+    assert_eq!(m.notes[0], [0.5, 0.9]);
+    assert_eq!(m.notes[1], [1., 0.1]);
+    assert_eq!(m.notes[2], [0., 0.]);
+    assert_eq!(m.presence, 1.);
+}
+
+#[test]
+fn producers_hear_smooth_music_in_place_of_raw_bands() {
+    use super::layer::{ForgeSceneDesc, Producer};
+    let scene = |motion: serde_json::Value| {
+        ForgeSceneDesc::from_params(&serde_json::json!({ "forge": { "producers": [
+            { "kind": "loom", "speed": 1.0, "audioMotion": motion.clone() },
+            { "kind": "orrery", "speed": 1.0, "audioMotion": motion.clone() },
+            { "kind": "mill", "speed": 1.0, "pressure": 0.2, "current": 1.0, "audioMotion": motion },
+        ]}}))
+    };
+    // Without audio motion: the raw bands, speed as set (the old behaviour).
+    let mut plain = scene(serde_json::Value::Null);
+    for p in &mut plain.producers {
+        p.hear([0.9, 1.0]);
+    }
+    let Producer::Loom(l) = &plain.producers[0] else { panic!() };
+    assert_eq!((l.bands, l.speed), ([0.9, 1.0], 1.0));
+    let Producer::Mill(m) = &plain.producers[2] else { panic!() };
+    assert_eq!((m.pressure, m.current), (0.2, 1.0));
+    // With it: swell and surge replace the raw bands, rate scales speed.
+    let mut smooth = scene(serde_json::json!({ "active": true, "rate": 0.5, "swell": 0.3, "pulse": 0.2 }));
+    for p in &mut smooth.producers {
+        p.hear([0.9, 1.0]);
+    }
+    let Producer::Loom(l) = &smooth.producers[0] else { panic!() };
+    assert_eq!((l.bands, l.speed), ([0.3, 0.2], 0.5));
+    let Producer::Orrery(o) = &smooth.producers[1] else { panic!() };
+    assert_eq!((o.bands, o.speed), ([0.3, 0.2], 0.5));
+    let Producer::Mill(m) = &smooth.producers[2] else { panic!() };
+    assert!(m.pressure > 0.2 && m.current > 1.0 && m.speed == 0.5);
+}
+
+#[test]
+fn morph_steps_only_move_forward() {
+    let mut m = MorphSteps::default();
+    assert_eq!(m.advance(10.), 0.);
+    assert_eq!(m.advance(10.5), 0.5);
+    // The upstream count restarted: hold, then keep gliding from there.
+    assert_eq!(m.advance(0.), 0.5);
+    assert_eq!(m.advance(0.25), 0.75);
+    // A big jump (a seek) is not a hit.
+    assert_eq!(m.advance(40.), 0.75);
 }
 
 #[test]

@@ -51,7 +51,9 @@ vi.mock('./visualAudio', async (importOriginal) => {
 import type { ParamModulation } from './modulation';
 
 const mod = (patch: Partial<ParamModulation> = {}): ParamModulation =>
-  ({ source: 'bass', amount: 1, speed: 1, invert: false, bpmSync: false, ...patch });
+  // Raw feel: these check the value maths frame by frame; the Silky follower
+// (modSmoothing.ts) is checked on its own below and in modSmoothing.test.ts.
+  ({ source: 'bass', amount: 1, speed: 1, invert: false, bpmSync: false, feel: 'raw', ...patch });
 
 let layers: typeof import('../stores/layers');
 let m: typeof import('./modulation');
