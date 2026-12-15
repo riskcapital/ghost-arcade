@@ -36,6 +36,7 @@
   import AdvLightPaintingPanel from './lib/components/AdvLightPaintingPanel.svelte';
   import TextPanel from './lib/components/TextPanel.svelte';
   import SplatPanel from './lib/components/SplatPanel.svelte';
+  import MapBlocksPanel from './lib/components/MapBlocksPanel.svelte';
   import Model3DPanel from './lib/components/Model3DPanel.svelte';
   import PixelFXPanel from './lib/components/PixelFXPanel.svelte';
   import GPULayerPanel from './lib/components/GPULayerPanel.svelte';
@@ -9467,6 +9468,10 @@
           <div class="pixel-fx-panel-sidebar">
             <PixelFXPanel />
           </div>
+        {:else if $selectedLayer?.type === 'map-blocks'}
+          <div class="map-blocks-panel-sidebar">
+            <MapBlocksPanel />
+          </div>
         {:else if $selectedGPULayer}
           <div class="gpu-layer-panel-sidebar">
             <GPULayerPanel />
@@ -12529,6 +12534,7 @@
     flex: 1;
   }
 
+  .map-blocks-panel-sidebar,
   .model3d-panel-sidebar {
     width: 100%;
     background: var(--bg-secondary, #111114);

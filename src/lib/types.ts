@@ -8,6 +8,7 @@ export type { LinesContent };
 // Import and re-export UUID utility for easy access
 import { generateUUID } from './utils/uuid';
 import type { SplatForgeFields } from './splat/splatForge';
+import { createDefaultMapBlocksContent, type MapBlocksContent } from './forge/mapBlocks';
 export { generateUUID };
 
 // ============================================================================
@@ -554,7 +555,8 @@ export type LayerType =
   | 'group'
   | 'pixel-fx'
   | 'gpu'
-  | 'arcade';
+  | 'arcade'
+  | 'map-blocks';
 
 /**
  * GPU layer — hosts a swappable WebGPU shader (similar to how a
@@ -3281,6 +3283,7 @@ export interface Layer {
   pixelFXContent: PixelFXContent | null;  // For pixel-fx layers (WebGPU source-to-particles)
   gpuLayerContent: GPULayerContent | null; // For 'gpu' layers (swappable WebGPU shaders)
   arcadeContent: ArcadeLayerContent | null; // For 'arcade' layers (gamified visuals + game packs)
+  mapBlocksContent?: MapBlocksContent | null; // For 'map-blocks' layers (forge/mapBlocks.ts)
 
   // Transform (applied to the whole layer quad)
   position: Point2D;  // Offset in normalized coords (0-1)
@@ -6775,6 +6778,7 @@ export function createLayer(id: string, name: string, type: LayerType = 'media')
     pixelFXContent: type === 'pixel-fx' ? createDefaultPixelFXContent() : null,
     gpuLayerContent: type === 'gpu' ? createDefaultGPULayerContent() : null,
     arcadeContent: type === 'arcade' ? createDefaultArcadeContent() : null,
+    ...(type === 'map-blocks' ? { mapBlocksContent: createDefaultMapBlocksContent() } : {}),
     position: { x: 0, y: 0 },
     scale: { x: 1, y: 1 },
     rotation: 0,

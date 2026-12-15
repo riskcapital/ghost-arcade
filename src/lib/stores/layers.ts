@@ -26,6 +26,7 @@ function identifiedEntries(raw: unknown): any[] {
 import { normalizeStoredSVGContent } from '../svg/svgContentDefaults';
 import { SVG_AUTOMATABLE_PARAM_MAP, svgParamValue } from '../svg/svgParamSchema';
 import { createLayer, createProject, createDefaultCorners, createLinesLayer, createSVGLayer, createColorLayer, createLightPaintingLayer, createAdvLightPaintingLayer, createTextLayer, createSplatLayer, createDefaultSVGContent, createDefaultCropRegion, createDefaultLayerShape, createDefaultVJModeState, createDefaultMappingCompositionState, createDefaultTimeline, generateUUID, createDefaultModel3DContent, createDefaultEdgeEffect, convertShapeToCustom, createGroupLayer, createDefaultPixelFXContent, createDefaultGPULayerContent, VJ_MIX_SOURCE_INDEX } from '../types';
+import { createDefaultMapBlocksContent, normalizeMapBlocksContent } from '../forge/mapBlocks';
 import type { EdgeLookRef, GroupConfig, LookParams, Surface } from '../types';
 import { instantiateEdgeEffects } from './edgeEffectPresets';
 import { buildLookEffects, lookPalette, normalizeLookParams } from '../looks/edgeLooks';
@@ -468,7 +469,7 @@ function sanitizeInteractiveLayers<T extends { source?: { effectSource?: unknown
   });
 }
 
-const NATIVE_READY_LAYER_TYPES = new Set<LayerType>(['interactive', 'media', 'gpu', 'color', 'lines', 'svg', 'lightpainting', 'text', 'splat', 'model3d', 'group', 'screen', 'mask']);
+const NATIVE_READY_LAYER_TYPES = new Set<LayerType>(['interactive', 'media', 'gpu', 'color', 'lines', 'svg', 'lightpainting', 'text', 'splat', 'model3d', 'group', 'screen', 'mask', 'map-blocks']);
 
 function nativeLayerTypePending(type: LayerType): boolean {
   return NATIVE_ENGINE_ONLY && Boolean(get(settings).experimental?.outputNativeCore) && !NATIVE_READY_LAYER_TYPES.has(type);
@@ -1367,6 +1368,27 @@ void main() {
         const newLayer: Layer = {
           ...createLayer(id, layerName, 'model3d'),
           model3dContent: createDefaultModel3DContent(),
+        };
+        return {
+          ...project,
+          layers: placeNewLayer(project.layers, newLayer, project.selectedLayerId),
+          selectedLayerId: id,
+        };
+      });
+      recordDiscreteAction();
+    },
+
+    /** A Map Blocks wall (forge/mapBlocks.ts). Its room shows the layer
+     *  that was selected, when there is one. */
+    addMapBlocksLayer(name?: string) {
+      if (blockNativePendingLayerType('map-blocks')) return;
+      update((project) => {
+        const id = generateUUID();
+        const layerName = name || `Map Blocks ${project.layers.filter(l => l.type === 'map-blocks').length + 1}`;
+        const room = project.layers.find((l) => l.id === project.selectedLayerId && l.type !== 'group' && l.type !== 'mask');
+        const newLayer: Layer = {
+          ...createLayer(id, layerName, 'map-blocks'),
+          mapBlocksContent: { ...createDefaultMapBlocksContent(), revealLayerId: room?.id ?? null },
         };
         return {
           ...project,
@@ -5990,6 +6012,11 @@ void main() {
         exportLayer.arcadeContent = (layer as any).arcadeContent;
       }
 
+      // Map Blocks: plain data (regions, sources by id, calibration).
+      if (layer.mapBlocksContent) {
+        exportLayer.mapBlocksContent = JSON.parse(JSON.stringify(layer.mapBlocksContent));
+      }
+
       /*
        * Stage Designer's texture-orientation marker. Dropping it left reload
        * relying on stageTextureNeedsVerticalFlip's corner-geometry fallback --
@@ -6625,6 +6652,7 @@ void main() {
         pixelFXContent: layer.pixelFXContent || null,
         gpuLayerContent: layer.gpuLayerContent || null,
         arcadeContent: layer.arcadeContent || null,
+        ...(migratedType === 'map-blocks' || layer.mapBlocksContent ? { mapBlocksContent: normalizeMapBlocksContent(layer.mapBlocksContent) } : {}),
         mask: migratedMask,
         paintMask: migratePaintMask(layer.paintMask),
         cropRegion: layer.cropRegion || null,

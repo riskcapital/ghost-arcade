@@ -91,6 +91,8 @@ pub(crate) enum Producer {
     Tectonic(super::tectonic::Settings),
     Loom(super::loom::Settings),
     Mill(super::mill::Settings),
+    /// A mapped facade of stones over a recessed live room (`blocks.rs`).
+    Blocks(super::blocks::Settings),
     /// A Gaussian splat cloud. `impulse` (0..1) is the beat: each rise
     /// shatters the cloud from `origin` (cloud units) and it springs back
     /// within `look.bar` seconds. `impulse_age` pins the time since the
@@ -232,6 +234,7 @@ impl Producer {
                 spines:f(v,"spines",0.,2.,1.), glow:f(v,"glow",0.,12.,4.),
                 conduct:Conduct::parse(v), bands:[0.;2],
             }),
+            "blocks" => Producer::Blocks(super::blocks::Settings::parse(v)),
             "loom" => Producer::Loom(super::loom::Settings {
                 speed: f(v,"speed",0.,3.,0.9), tension: f(v,"tension",0.,1.,0.2),
                 memory: f(v,"memory",0.,1.,0.45), audio: f(v,"audio",0.,4.,1.5),
@@ -687,6 +690,10 @@ pub(crate) struct ForgeLayer {
     tectonic: Option<super::tectonic::Engine>,
     loom: Option<super::loom::Loom>,
     mill: Option<super::mill::Mill>,
+    blocks: Option<super::blocks::Engine>,
+    /// Map Blocks' room: a layer's frame (every mip level) and source rect.
+    pub(crate) reveal: Option<(wgpu::TextureView, [f32; 4])>,
+    cutout: Option<super::blocks::Cutout>,
     /// Draws at 2x and averages down (scenes with hard edges: data rooms).
     supersample: Option<super::supersample::Supersample>,
     matter: Option<MatterLayer>,
@@ -756,6 +763,9 @@ impl ForgeLayer {
             tectonic: None,
             loom: None,
             mill: None,
+            blocks: None,
+            reveal: None,
+            cutout: None,
             supersample: None,
             matter: None,
             environment: None,
@@ -1145,6 +1155,21 @@ impl ForgeLayer {
                 meshes.push(MeshDraw {mesh,model,prev_model:model,material,casts_shadow,look:None,texture:None});
             }
         } else { self.loom = None; }
+        // Map Blocks: the camera and key are solved from the wall itself.
+        let mut blocks_camera = None;
+        let mut blocks_alpha = false;
+        if let Some(p) = desc.producers.iter().find_map(|p| if let Producer::Blocks(p) = p { Some(p) } else { None }) {
+            let aspect = self.forge.display_aspect.unwrap_or(self.width as f32 / self.height.max(1) as f32);
+            self.blocks.get_or_insert_with(|| super::blocks::Engine::new(device)).update(device, queue, encoder, p, time, aspect);
+            blocks_camera = Some(p.camera(aspect));
+            blocks_alpha = p.room == super::blocks::Room::Alpha;
+            lights = vec![p.key_light(aspect)];
+            if let Some(engine) = self.blocks.as_ref() {
+                meshes.extend(engine.draws(p, self.reveal.as_ref()));
+            }
+        } else {
+            self.blocks = None;
+        }
         // The data room's bars: dark bodies, glowing caps.
         if let (Some(room), Some((body, glow))) = (
             self.room.as_ref(),
@@ -1207,7 +1232,7 @@ impl ForgeLayer {
             state.model = model;
             state.time = time;
         }
-        let camera = moving_camera(desc.camera, desc.motion, time);
+        let camera = blocks_camera.unwrap_or_else(|| moving_camera(desc.camera, desc.motion, time));
         let prev_camera = self.prev.as_ref().map_or(camera, |(camera, _)| *camera);
         let scene = ForgeScene {
             camera,
@@ -1238,6 +1263,15 @@ impl ForgeLayer {
         }
         if self.stages >= 3 {
             self.forge.encode_optics(device, encoder, output);
+            if blocks_alpha {
+                let format = self.format;
+                if self.cutout.as_ref().is_none_or(|c| !c.matches(format)) {
+                    self.cutout = Some(super::blocks::Cutout::new(device, format));
+                }
+                if let Some(cutout) = self.cutout.as_ref() {
+                    cutout.encode(device, encoder, &self.forge.targets.depth.1, output);
+                }
+            }
         }
         self.prev = Some((camera, models));
     }
@@ -1358,6 +1392,9 @@ impl crate::App {
             if let Producer::Loom(loom) = producer {
                 loom.bands = [self.audio0[1], self.audio2[1].max(self.audio0[3])];
             }
+            if let Producer::Blocks(p) = producer {
+                p.bands = [self.audio0[1], self.audio2[1].max(self.audio0[3])];
+            }
         }
         // Data rooms are hard-edged boxes: draw them at 2x and average down,
         // when the doubled size fits the GPU.
@@ -1426,6 +1463,13 @@ impl crate::App {
         let below = backdrop_id.strip_prefix("layer-frame:").and_then(|id| self.scene_layers.get(id))
             .and_then(|scene| scene.frame_slot.map(|slot| (renderer.slots.slot(slot), scene.source_rect)))
             .map(|(slot, rect)| (slot.view("Forge Backdrop Layer", 0, 1), rect));
+        // Map Blocks' room: a layer's frame before its placement and warp,
+        // every mip level (the stones' returns read a blurred level).
+        layer.reveal = params.get("revealSource").and_then(serde_json::Value::as_str)
+            .and_then(|id| id.strip_prefix("layer-frame:"))
+            .and_then(|id| self.scene_layers.get(id))
+            .and_then(|scene| scene.frame_slot.map(|slot| (renderer.slots.slot(slot), scene.source_rect)))
+            .map(|(slot, rect)| (slot.sample_view("Forge Map Blocks Room"), rect));
         // A liquid poured over a loaded model: that model's graph buffers.
         let collider = desc.producers.iter().find_map(|p| match p {
             Producer::Matter(m) => m.collider.as_deref(),

@@ -567,6 +567,27 @@ describe('Layer persistence', () => {
     expect(reset.tangents).toBeUndefined();
   });
 
+  it('saves and reopens a Map Blocks wall: roles, room link and light', async () => {
+    const mapBlocks = await import('../forge/mapBlocks');
+    const content = {
+      ...mapBlocks.applyMapBlocksLook(mapBlocks.createDefaultMapBlocksContent(), 'hinged-stone', true),
+      open: 0.37,
+      revealLayerId: 'room-clip',
+      lightAngle: -30,
+      glowColor: [12, 34, 56] as [number, number, number],
+    };
+    const layer = { ...types.createLayer('wall', 'Wall', 'map-blocks'), mapBlocksContent: content };
+    expect(types.createLayer('x', 'X', 'map-blocks').mapBlocksContent).toEqual(mapBlocks.createDefaultMapBlocksContent());
+    const exported = layers.project._exportLayer(layer as any) as any;
+    const restored = layers.project._importLayer(JSON.parse(JSON.stringify(exported))) as any;
+    expect(restored.type).toBe('map-blocks');
+    expect(restored.mapBlocksContent).toEqual(content);
+    // An old or damaged save still opens as a complete wall.
+    const damaged = layers.project._importLayer({ ...JSON.parse(JSON.stringify(exported)), mapBlocksContent: { open: 9 } }) as any;
+    expect(damaged.mapBlocksContent.open).toBe(1);
+    expect(damaged.mapBlocksContent.cols).toBe(6);
+  });
+
   it('exports every Layer field that is not runtime-only', () => {
     const exporter = exporterSource();
     const missing = layerInterfaceFields()
