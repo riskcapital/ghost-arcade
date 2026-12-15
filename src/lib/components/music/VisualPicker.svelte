@@ -7,8 +7,9 @@
    * chooses, Esc closes. Pictures are rendered once and cached.
    */
   import { tick } from 'svelte';
-  import { VOICE_PACKS, VOICE_SHADERS, offeredEngineVoiceShaders, type VoicePack } from '../../music/visualScenes';
+  import { SPECTER_VOICE_SHADERS, VOICE_PACKS, VOICE_SHADERS, offeredEngineVoiceShaders, type VoicePack } from '../../music/visualScenes';
   import { engineInstrumentOf, engineThumbName } from '../../music/engineVoices';
+  import { specterOf, specterThumbUrl } from '../../music/specterVoices';
   import { STUDIO_SETS, type StudioSet } from '../../music/studioSets';
   import { visualFavourites, visualPicker } from '../../music/studioUi';
   import { demoVoiceCode, voiceRespondsTo } from '../../music/voiceThumbnails';
@@ -16,7 +17,7 @@
 
   interface Item { file: string | null; name: string; family: StudioSet | null; pack?: VoicePack; blurb: string }
 
-  const ITEMS: Item[] = [...VOICE_SHADERS, ...offeredEngineVoiceShaders()].map((v) => ({ file: v.file, name: v.name, family: v.family, pack: v.pack, blurb: v.blurb }));
+  const ITEMS: Item[] = [...SPECTER_VOICE_SHADERS, ...VOICE_SHADERS, ...offeredEngineVoiceShaders()].map((v) => ({ file: v.file, name: v.name, family: v.family, pack: v.pack, blurb: v.blurb }));
   const NONE: Item = { file: null, name: 'None', family: null, blurb: 'No visual' };
   // Pack tabs appear once a pack has visuals in it.
   const PACK_TABS = VOICE_PACKS.filter((p) => ITEMS.some((i) => i.pack === p.id));
@@ -71,6 +72,15 @@
       if (baked.has(engineThumbName(inst.id))) thumbs = { ...thumbs, [v.file]: `./ISF/voice-thumbs/${engineThumbName(inst.id)}` };
       else blank = { ...blank, [v.file]: true };
     }
+    // Specters: the GPU shader browser's pictures, where they have been baked.
+    const gpuBaked = new Set<string>(await fetch('./gpu-shader-thumbs/index.json').then((r) => (r.ok ? r.json() : [])).catch(() => []));
+    for (const v of SPECTER_VOICE_SHADERS) {
+      const spec = specterOf(v.file);
+      if (!spec || thumbs[v.file]) continue;
+      responds = { ...responds, [v.file]: 'swell surge notes' };
+      if (gpuBaked.has(`${spec.id}.jpg`)) thumbs = { ...thumbs, [v.file]: specterThumbUrl(spec.id) };
+      else blank = { ...blank, [v.file]: true };
+    }
     for (const v of VOICE_SHADERS) {
       if (thumbs[v.file]) continue;
       try {
@@ -98,7 +108,7 @@
    */
   const retried = new Set<string>();
   async function thumbFailed(file: string) {
-    if (engineInstrumentOf(file)) {
+    if (engineInstrumentOf(file) || specterOf(file)) {
       const { [file]: _gone, ...rest } = thumbs;
       thumbs = rest;
       blank = { ...blank, [file]: true };

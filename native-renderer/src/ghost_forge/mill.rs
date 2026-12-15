@@ -24,6 +24,8 @@ pub(super) struct Settings {
     /// How far the strands flow out from the core (1 = as designed).
     pub length: f32,
     pub finish: super::layer::Finish,
+    /// Smooth music from the app (`audioMotion`); stands in for `bands` while active.
+    pub motion: super::kinetic::AudioMotion,
 }
 
 pub(super) struct Mill {

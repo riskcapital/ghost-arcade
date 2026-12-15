@@ -17,6 +17,12 @@ export type ModSource =
   // Use these when you want a flash on the kick or snare specifically.
   | 'kick'
   | 'snare'
+  // Smooth music signals (visualAudio.ts, musicMotion.ts maths): already
+  // eased, made to move params without jolting.
+  | 'swell'      // Music swell: the music's energy against its loudest of late, soft rise, long fall
+  | 'surge'      // Hit surge: each hit blooms in over ~35 ms and dies away over ~0.5 s
+  | 'energy'     // Phrase energy: loudness averaged over ~1.4 s
+  | 'glide'      // Hit glide: glides to a new value on every hit and stays there
   | 'lfo-sine'   // Sine wave LFO
   | 'lfo-saw'    // Sawtooth LFO
   | 'lfo-square' // Square wave LFO
@@ -32,7 +38,7 @@ export type ModSource =
  *  the analyser hears — an offline render reproduces those exactly. */
 const AUDIO_DRIVEN_MOD_SOURCES: ReadonlySet<string> = new Set<ModSource>([
   'sub', 'bass', 'lowMid', 'mid', 'highMid', 'treble', 'air', 'presence', 'high',
-  'amplitude', 'beatPhase', 'kick', 'snare',
+  'amplitude', 'beatPhase', 'kick', 'snare', 'swell', 'surge', 'energy', 'glide',
 ]);
 
 /** True when this modulation's value depends on incoming audio. BPM-synced
@@ -54,8 +60,14 @@ export function isAudioDrivenMod(mod: Pick<ParamModulation, 'source' | 'bpmSync'
  *  in mapping but not VJ" bug. */
 export type ModTarget = 'vj' | 'mapping';
 
+/** How an audio modulation moves: see modSmoothing.ts. */
+export type ModFeel = 'silky' | 'liquid' | 'snappy' | 'raw';
+
 // A single parameter modulation assignment
 export interface ParamModulation {
+  /** Smoothing between the audio source and the param. Absent: the app
+   *  default (Silky unless changed). `raw` is the instant pre-smoothing feel. */
+  feel?: ModFeel;
   /** Clip-effect baseline/range survive save/reopen without relying on an open panel. */
   clipEffect?: { base: number; min: number; max: number };
   compositionEffect?: { base: number; min: number; max: number };
@@ -122,7 +134,7 @@ export function hasModRange(mod: Pick<ParamModulation, 'rangeMin' | 'rangeMax'> 
  *  only pushes up from the slider. Beat phase and LFOs were centred. */
 const LEGACY_ADDITIVE_SOURCES: ReadonlySet<string> = new Set<ModSource>([
   'sub', 'bass', 'lowMid', 'mid', 'highMid', 'treble', 'air', 'presence', 'high',
-  'amplitude', 'kick', 'snare',
+  'amplitude', 'kick', 'snare', 'swell', 'surge', 'energy', 'glide',
 ]);
 
 export const clamp01 = (v: number) => (v <= 0 ? 0 : v >= 1 ? 1 : v);

@@ -1,6 +1,6 @@
 //! Chrono Orrery. Mechanical travel is independent of the surface and lens.
 use super::{
-    kinetic::{AsymmetricMemory, KineticMesh},
+    kinetic::{AsymmetricMemory, KineticMesh, MorphSteps},
     swarm::Conduct,
 };
 const SHADER: &str = include_str!("orrery.wgsl");
@@ -25,6 +25,8 @@ pub(crate) struct Settings {
     pub glow: f32,
     pub conduct: Conduct,
     pub bands: [f32; 2],
+    /// Smooth music from the app (`audioMotion`); stands in for `bands` while active.
+    pub motion: super::kinetic::AudioMotion,
 }
 #[derive(Default)]
 struct Clock {
@@ -71,6 +73,10 @@ pub(super) struct Orrery {
     pub detail: KineticMesh<75, 96, 25, 5>,
     clock: Clock,
     history: AsymmetricMemory,
+    /// Escapement on smooth music: each hit glides the rings half a turn step.
+    steps: MorphSteps,
+    /// Where the escapement takes over from the clock, so switching never jumps.
+    steps_from: Option<f32>,
 }
 impl Orrery {
     pub fn new(d: &wgpu::Device) -> Self {
@@ -79,6 +85,8 @@ impl Orrery {
             detail: KineticMesh::new(d, SHADER),
             clock: Clock::default(),
             history: Default::default(),
+            steps: MorphSteps::default(),
+            steps_from: None,
         }
     }
     pub fn update(
@@ -95,7 +103,15 @@ impl Orrery {
             hand[1] += y * force;
             hit = hit.max(force.abs());
         }
-        let travel = self.clock.advance(t, p.speed, p.drive, hit);
+        let travel = if p.motion.active && p.drive == 2 {
+            // Hit drive on smooth music: the morph spring is the escapement,
+            // a critically damped glide per hit instead of a half-step snap.
+            let from = *self.steps_from.get_or_insert(self.clock.travel - 0.5 * self.steps.travel);
+            from + 0.5 * self.steps.advance(p.motion.morph)
+        } else {
+            self.steps_from = None;
+            self.clock.advance(t, p.speed, p.drive, hit)
+        };
         let [_, strain, release, _] = self.history.advance(
             t,
             p.speed,

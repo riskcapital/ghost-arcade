@@ -13,6 +13,7 @@ import { VOICE_SOURCE_INPUT, type VoiceSourceId } from './visualVoices';
 import type { StudioSet } from './studioSets';
 import { STUDIO_PALETTES } from './studioPlugin';
 import { ENGINE_INSTRUMENTS, engineVoiceFile, offeredEngineInstruments } from './engineVoices';
+import { SPECTER_VOICES, specterVoiceFile } from './specterVoices';
 
 export interface VoiceShader {
   file: string;
@@ -25,8 +26,8 @@ export interface VoiceShader {
   pack?: VoicePack;
 }
 
-export type VoicePack = 'glitch' | 'cosmos' | 'form' | 'engine';
-export const VOICE_PACKS: readonly { id: VoicePack; label: string }[] = [{ id: 'glitch', label: 'Glitch' }, { id: 'cosmos', label: 'Cosmos' }, { id: 'form', label: 'Form and Light' }, { id: 'engine', label: 'Engine' }];
+export type VoicePack = 'specters' | 'glitch' | 'cosmos' | 'form' | 'engine';
+export const VOICE_PACKS: readonly { id: VoicePack; label: string }[] = [{ id: 'specters', label: 'Specters (3D)' }, { id: 'glitch', label: 'Glitch' }, { id: 'cosmos', label: 'Cosmos' }, { id: 'form', label: 'Form and Light' }, { id: 'engine', label: 'Engine' }];
 
 export const VOICE_SHADERS: readonly VoiceShader[] = [
   { file: 'VX-Barcode.fs', name: 'Barcode', family: 'berlin', blurb: 'Black and white data stripes that re-roll on every hit' },
@@ -192,7 +193,15 @@ export const ENGINE_VOICE_SHADERS: readonly VoiceShader[] = ENGINE_INSTRUMENTS.m
 /** The engine voices this build offers (the Audio Lab gate). */
 export const offeredEngineVoiceShaders = (): VoiceShader[] => offeredEngineInstruments().map(asVoice);
 
-export const voiceShaderByFile = (file: string): VoiceShader | undefined => VOICE_SHADERS.find((v) => v.file === file) ?? ENGINE_VOICE_SHADERS.find((v) => v.file === file);
+/**
+ * Apparition's 3D Specters as voices (specterVoices.ts), in the Specters tab:
+ * drawn by the core, moving on the voice's smooth signals. Filed under the
+ * Machine set like the engine voices; they work in any set.
+ */
+export const SPECTER_VOICE_SHADERS: readonly VoiceShader[] = SPECTER_VOICES.map((s) => ({ file: specterVoiceFile(s.id), name: s.name, family: 'machine', blurb: s.blurb, pack: 'specters' }));
+
+export const voiceShaderByFile = (file: string): VoiceShader | undefined =>
+  VOICE_SHADERS.find((v) => v.file === file) ?? ENGINE_VOICE_SHADERS.find((v) => v.file === file) ?? SPECTER_VOICE_SHADERS.find((v) => v.file === file);
 
 /** Each set's palette: one ink and one accent. */
 export const SET_PALETTES = STUDIO_PALETTES;
@@ -386,6 +395,24 @@ export const VISUAL_SCENES: readonly VisualScene[] = [
   { id: 'form-op', name: 'Op bands', set: 'berlin', palette: 'bone-ink', voices: [
     { file: 'VX-OpBands.fs', source: 'bass', level: 0.9, auto: false },
     { file: 'VX-BarcodeVertical.fs', source: 'hats', level: 0.3 },
+  ] },  // Specters (specterVoices.ts): 3D, drawn by the core, on smooth signals only.
+  // `look` is the Look picker's index (0 = the Specter's own default).
+  { id: 'specter-sanctuary', name: 'Obsidian Sanctuary', set: 'bath', voices: [
+    { file: 'specter:forge-bloom', source: 'pad', auto: false },
+    { file: 'specter:forge-loom', source: 'played', level: 0.8 },
+    { file: 'VX-Lightwell.fs', source: 'chords', level: 0.35 },
+  ] },
+  { id: 'specter-clock', name: 'Tectonic Clock', set: 'berlin', voices: [
+    { file: 'specter:forge-tectonic', source: 'kick', auto: false },
+    { file: 'specter:forge-orrery', source: 'hats', level: 0.75 },
+  ] },
+  { id: 'specter-cathedral', name: 'Molting Cathedral', set: 'dub', voices: [
+    { file: 'specter:forge-mill', source: 'dubbass', params: { look: 1 }, auto: false },
+    { file: 'specter:forge-loom', source: 'echo', level: 0.7 },
+  ] },
+  { id: 'specter-harp', name: 'Mercury Harp', set: 'analog', voices: [
+    { file: 'specter:forge-loom', source: 'analog', auto: false },
+    { file: 'specter:forge-mill', source: 'bass', params: { look: 2 }, level: 0.7 },
   ] },
 ];
 

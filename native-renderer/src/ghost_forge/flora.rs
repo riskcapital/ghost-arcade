@@ -22,7 +22,9 @@ pub(crate) struct Settings {
     pub roughness: f32,
     pub glow: f32,
     pub conduct: Conduct,
-    pub bands: [f32; 2],
+    pub bands: [f32; 2],
+    /// Smooth music from the app (`audioMotion`); stands in for `bands` while active.
+    pub motion: super::kinetic::AudioMotion,
     /// The surface finish (layer::Finish): left out, the scene keeps its own.
     pub finish: super::layer::Finish,
 }
@@ -46,6 +48,10 @@ impl Growth {
             touch = touch.max(force);
             bend[0] += x * force;
             bend[1] += y * force;
+        }
+        // Smooth music: the melody's contour tips the calyx, gliding with each note.
+        if p.motion.active {
+            bend[0] += 0.7 * (p.motion.glide - 0.5);
         }
         let pressure =
             (p.open + p.audio * p.bands[0] + 0.46 * touch + p.conduct.shake).clamp(0., 1.);
