@@ -1,0 +1,1260 @@
+//! Map Blocks: a mapped facade of beveled stones in front of a recessed room.
+//!
+//! The wall is one topology, built when the layout changes: convex cells
+//! that tile the elevation exactly, their shared edges and neighbours, and
+//! rest vertices (sculpted and flush positions, face part, the room point
+//! each face looks into). Each frame the CPU poses every cell once (its
+//! behavior, the wave, locks and roles) and `blocks.wgsl` skins the rest
+//! vertices into the mesh that the shadow and surface passes both draw.
+//!
+//! The room is a plane behind the wall showing a live layer, darkened where
+//! the stones shadow it from the key. The stones' bevels and returns pick up
+//! the room's color where a neighbour has moved and opened the seam.
+//!
+//! Spaces: elevation UV (0..1 from top left) is where the app authors;
+//! facade metres put the wall at z = 0 (positive z toward the audience),
+//! `FACADE_HEIGHT` tall and as wide as the frame's aspect, and the camera is
+//! solved so the rest wall fills the frame exactly.
+
+use serde_json::Value;
+
+use super::camera::{mul, translation, Camera, Mat4, IDENTITY};
+use super::gbuffer::{GpuMesh, Material, MeshDraw, ModelLook, Vertex, VERTEX_BYTES};
+use super::kinetic::AsymmetricMemory;
+use super::SpotLight;
+
+/// Wall height in metres (scale for light, shadow bias and depth).
+pub(crate) const FACADE_HEIGHT: f32 = 4.0;
+/// The wall's centre height: its foot clear of the forge's floor occlusion.
+const FACADE_CENTER_Y: f32 = 0.6 + FACADE_HEIGHT * 0.5;
+pub(crate) const MAX_CELLS: usize = 2048;
+/// `ModelLook::mode` the surface pass reads as a Map Blocks surface.
+pub(crate) const LOOK_MODE: u32 = 40;
+const SHADER: &str = include_str!("blocks.wgsl");
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Layout {
+    Grid,
+    Brick,
+    Louvers,
+    Hex,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Behavior {
+    Crumble,
+    Explode,
+    Louvers,
+    Pistons,
+    /// Hinged stones (Domino Flip).
+    Tiles,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Room {
+    /// A live layer on the recessed plane.
+    Layer,
+    /// Nothing: the opening is transparent.
+    Alpha,
+    /// A standalone glowing room.
+    Glow,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Role {
+    /// Never moves; casts shadows.
+    Structure,
+    /// Always moves, inside a locked perimeter too.
+    Mover,
+    /// No masonry: the room shows.
+    Opening,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Settings {
+    pub(crate) layout: Layout,
+    pub(crate) cols: u32,
+    pub(crate) rows: u32,
+    /// Louver blades run across (rows) instead of up (columns).
+    pub(crate) horizontal: bool,
+    /// Thickness in cell widths.
+    pub(crate) depth: f32,
+    /// Chamfer width, fraction of the cell's smaller side.
+    pub(crate) bevel: f32,
+    /// Groove darkness 0..1.
+    pub(crate) grout: f32,
+    pub(crate) behavior: Behavior,
+    pub(crate) open: f32,
+    /// 0 top, 1 bottom, 2 left, 3 right.
+    pub(crate) hinge: u8,
+    /// Louver turn at Open = 1, degrees.
+    pub(crate) turn: f32,
+    /// Piston travel in cell widths (negative: into the wall).
+    pub(crate) extrusion: f32,
+    pub(crate) speed: f32,
+    pub(crate) radial: bool,
+    /// Linear wave direction, degrees (0: left to right, 90: top down).
+    pub(crate) wave_angle: f32,
+    pub(crate) wave_origin: [f32; 2],
+    pub(crate) spread: f32,
+    pub(crate) lock: f32,
+    /// Perimeter width in cells.
+    pub(crate) lock_width: f32,
+    pub(crate) jagged: f32,
+    pub(crate) regions: Vec<(Role, [f32; 4])>,
+    pub(crate) gravity: f32,
+    pub(crate) tumble: f32,
+    pub(crate) audio: f32,
+    pub(crate) memory: f32,
+    /// Native bass and kick (set by the core each frame).
+    pub(crate) bands: [f32; 2],
+    pub(crate) seed: u32,
+    /// Exact rest: one flat front at Open = 0, seams fade in with travel.
+    pub(crate) exact: bool,
+    pub(crate) room: Room,
+    /// Room plane depth behind the front, cell widths.
+    pub(crate) cavity: f32,
+    pub(crate) room_gain: f32,
+    pub(crate) room_shadow: f32,
+    pub(crate) bounce: f32,
+    pub(crate) seam_glow: f32,
+    pub(crate) recess_ao: f32,
+    pub(crate) glow_color: [f32; 3],
+    pub(crate) material: Material,
+    /// 0 near-orthographic .. 1 wide lens.
+    pub(crate) perspective: f32,
+    /// Key azimuth (negative: from the left) and elevation, degrees.
+    pub(crate) light_angle: f32,
+    pub(crate) light_elevation: f32,
+    pub(crate) light_color: [f32; 3],
+    pub(crate) light_power: f32,
+    pub(crate) softness: f32,
+}
+
+fn num(v: &Value, key: &str, min: f32, max: f32, fallback: f32) -> f32 {
+    v.get(key).and_then(Value::as_f64).map(|x| x as f32).filter(|x| x.is_finite()).map_or(fallback, |x| x.clamp(min, max))
+}
+
+fn rgb(v: &Value, key: &str, fallback: [f32; 3]) -> [f32; 3] {
+    match v.get(key).and_then(Value::as_array) {
+        Some(a) if a.len() >= 3 => std::array::from_fn(|i| a[i].as_f64().map_or(fallback[i], |x| (x as f32).clamp(0.0, 64.0))),
+        _ => fallback,
+    }
+}
+
+impl Settings {
+    pub(crate) fn parse(v: &Value) -> Self {
+        let text = |key: &str| v.get(key).and_then(Value::as_str).unwrap_or("");
+        let layout = match text("layout") {
+            "brick" => Layout::Brick,
+            "louvers" => Layout::Louvers,
+            "hex" => Layout::Hex,
+            _ => Layout::Grid,
+        };
+        let behavior = match text("behavior") {
+            "crumble" => Behavior::Crumble,
+            "explode" => Behavior::Explode,
+            "louvers" => Behavior::Louvers,
+            "pistons" => Behavior::Pistons,
+            _ => Behavior::Tiles,
+        };
+        let room = match text("room") {
+            "alpha" => Room::Alpha,
+            "glow" => Room::Glow,
+            _ => Room::Layer,
+        };
+        let m = v.get("material").unwrap_or(&Value::Null);
+        let regions = v.get("regions").and_then(Value::as_array).map_or_else(Vec::new, |list| {
+            list.iter()
+                .filter_map(|r| {
+                    let role = match r.get("role").and_then(Value::as_str)? {
+                        "structure" => Role::Structure,
+                        "mover" => Role::Mover,
+                        "opening" => Role::Opening,
+                        _ => return None,
+                    };
+                    let rect = r.get("rect")?.as_array()?;
+                    let at = |i: usize| rect.get(i).and_then(Value::as_f64).map(|x| x as f32).filter(|x| x.is_finite());
+                    Some((role, [at(0)?, at(1)?, at(2)?, at(3)?]))
+                })
+                .take(4096)
+                .collect()
+        });
+        let origin = v.get("waveOrigin").and_then(Value::as_array);
+        let o = |i: usize, d: f32| origin.and_then(|a| a.get(i)).and_then(Value::as_f64).map_or(d, |x| (x as f32).clamp(-1.0, 2.0));
+        let mut s = Self {
+            layout,
+            cols: num(v, "cols", 1.0, 64.0, 6.0).round() as u32,
+            rows: num(v, "rows", 1.0, 64.0, 4.0).round() as u32,
+            horizontal: text("louverAxis") == "horizontal",
+            depth: num(v, "depth", 0.05, 3.0, 0.5),
+            bevel: num(v, "bevel", 0.0, 0.3, 0.06),
+            grout: num(v, "grout", 0.0, 1.0, 0.3),
+            behavior,
+            open: num(v, "open", 0.0, 1.0, 0.0),
+            hinge: match text("hinge") {
+                "bottom" => 1,
+                "left" => 2,
+                "right" => 3,
+                _ => 0,
+            },
+            turn: num(v, "turn", 0.0, 360.0, 90.0),
+            extrusion: num(v, "extrusion", -3.0, 3.0, 0.6),
+            speed: num(v, "speed", 0.0, 4.0, 0.5),
+            radial: text("waveShape") == "radial",
+            wave_angle: num(v, "waveAngle", -360.0, 360.0, 90.0),
+            wave_origin: [o(0, 0.5), o(1, 0.5)],
+            spread: num(v, "waveSpread", 0.0, 0.95, 0.5),
+            lock: num(v, "perimeterLock", 0.0, 1.0, 0.0),
+            lock_width: num(v, "perimeterWidth", 0.0, 16.0, 1.0),
+            jagged: num(v, "perimeterJagged", 0.0, 1.0, 0.0),
+            regions,
+            gravity: num(v, "gravity", 0.0, 3.0, 1.0),
+            tumble: num(v, "tumble", 0.0, 3.0, 1.0),
+            audio: num(v, "audio", 0.0, 2.0, 0.0),
+            memory: num(v, "memory", 0.0, 1.0, 0.4),
+            bands: [0.0; 2],
+            seed: num(v, "seed", 0.0, 1.0e6, 7.0) as u32,
+            exact: text("restMode") != "sculpted",
+            room,
+            cavity: num(v, "cavityDepth", 0.0, 8.0, 1.5),
+            room_gain: num(v, "roomGain", 0.0, 8.0, 1.0),
+            room_shadow: num(v, "roomShadow", 0.0, 1.0, 0.7),
+            bounce: num(v, "edgeBounce", 0.0, 4.0, 0.6),
+            seam_glow: num(v, "seamGlow", 0.0, 2.0, 0.0),
+            recess_ao: num(v, "recessAO", 0.0, 1.0, 0.4),
+            glow_color: rgb(v, "glowColor", [0.25, 0.45, 1.0]),
+            material: Material {
+                albedo: rgb(m, "albedo", [0.78, 0.74, 0.66]),
+                roughness: num(m, "roughness", 0.03, 1.0, 0.9),
+                metallic: num(m, "metallic", 0.0, 1.0, 0.0),
+                emissive: [0.0; 3],
+                clearcoat: num(m, "clearcoat", 0.0, 1.0, 0.0),
+                fade: 0.0,
+            },
+            perspective: num(v, "perspective", 0.0, 1.0, 0.15),
+            light_angle: num(v, "lightAngle", -89.0, 89.0, -55.0),
+            light_elevation: num(v, "lightElevation", -60.0, 89.0, 35.0),
+            light_color: rgb(v, "lightColor", [1.0, 0.95, 0.88]),
+            light_power: num(v, "lightPower", 0.0, 8.0, 1.0),
+            softness: num(v, "shadowSoftness", 0.0, 4.0, 0.8),
+        };
+        // Keep the wall within the cell budget.
+        while (s.cols * s.rows) as usize > MAX_CELLS {
+            if s.cols >= s.rows { s.cols -= 1 } else { s.rows -= 1 }
+        }
+        s.cavity = s.cavity.max(s.depth + 0.05);
+        s
+    }
+
+    /// The lens: near-orthographic (800 mm) to wide (28 mm) on a 36 mm sensor.
+    fn focal_mm(&self) -> f32 {
+        800.0 * (28.0f32 / 800.0).powf(self.perspective.sqrt())
+    }
+
+    /// Eye distance from the front at which the rest wall fills the frame.
+    pub(crate) fn eye_distance(&self, aspect: f32) -> f32 {
+        let camera = Camera { focal_length_mm: self.focal_mm(), ..Camera::default() };
+        FACADE_HEIGHT * 0.5 / (camera.fov_y(aspect) * 0.5).tan()
+    }
+
+    /// The camera whose frame is exactly the rest wall.
+    pub(crate) fn camera(&self, aspect: f32) -> Camera {
+        let d = self.eye_distance(aspect);
+        Camera {
+            position: [0.0, FACADE_CENTER_Y, d],
+            target: [0.0, FACADE_CENTER_Y, 0.0],
+            focal_length_mm: self.focal_mm(),
+            roll: 0.0,
+            sensor_width_mm: 36.0,
+            f_stop: 64.0,
+            focus_distance: d,
+            near: (d - 3.0 * FACADE_HEIGHT).max(0.05),
+            far: d + 4.0 * FACADE_HEIGHT,
+        }
+    }
+
+    /// The key: a spot from `light_angle` / `light_elevation` covering the wall.
+    pub(crate) fn key_light(&self, aspect: f32) -> SpotLight {
+        let (w, h) = (FACADE_HEIGHT * aspect.max(0.05), FACADE_HEIGHT);
+        let reach = 2.6 * w.max(h);
+        let (az, el) = (self.light_angle.to_radians(), self.light_elevation.to_radians());
+        let dir = [az.sin() * el.cos(), el.sin(), az.cos() * el.cos()];
+        let position = [dir[0] * reach, FACADE_CENTER_Y + dir[1] * reach, dir[2] * reach];
+        let half = (0.5 * (w * w + h * h).sqrt() / reach).atan();
+        SpotLight {
+            position,
+            target: [0.0, FACADE_CENTER_Y, 0.0],
+            color: self.light_color,
+            intensity: 10.0 * reach * reach * self.light_power,
+            outer_angle: (half * 1.35).min(1.3),
+            inner_angle: half * 1.1,
+            gobo: 0.0,
+            gobo_scale: 1.0,
+            softness: self.softness,
+            casts_shadow: true,
+        }
+    }
+}
+
+/// One stone: its outline (facade metres, counter-clockwise) and the cells
+/// across each edge.
+#[derive(Clone, Debug)]
+pub(crate) struct Cell {
+    pub(crate) poly: Vec<[f32; 2]>,
+    pub(crate) neighbors: Vec<Option<u32>>,
+    pub(crate) center: [f32; 2],
+    /// Rest centre in elevation UV.
+    pub(crate) uv: [f32; 2],
+    /// Distance to the frame edge, cells.
+    pub(crate) edge: f32,
+    pub(crate) hash: [f32; 3],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct RestVertex {
+    pos: [f32; 4],
+    flush: [f32; 4],
+    normal: [f32; 4],
+    info: [u32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct Pose {
+    rows: [[f32; 4]; 3],
+    extra: [f32; 4],
+}
+
+impl Pose {
+    fn from_mat(m: &Mat4, moved: f32) -> Self {
+        Self { rows: std::array::from_fn(|r| [m[0][r], m[1][r], m[2][r], m[3][r]]), extra: [moved.clamp(0.0, 1.0), 0.0, 0.0, 0.0] }
+    }
+
+    fn apply(&self, p: [f32; 3]) -> [f32; 3] {
+        std::array::from_fn(|r| self.rows[r][0] * p[0] + self.rows[r][1] * p[1] + self.rows[r][2] * p[2] + self.rows[r][3])
+    }
+
+    pub(crate) fn moved(&self) -> f32 {
+        self.extra[0]
+    }
+}
+
+pub(crate) struct Topology {
+    pub(crate) cells: Vec<Cell>,
+    pub(crate) width: f32,
+    pub(crate) height: f32,
+    /// Cell width, the unit for depth, bevel, travel.
+    pub(crate) unit: f32,
+    pub(crate) depth: f32,
+    vertices: Vec<RestVertex>,
+    indices: Vec<u32>,
+}
+
+fn hash(seed: u32, i: u32, k: u32) -> f32 {
+    let mut x = seed.wrapping_mul(0x9E37_79B9) ^ i.wrapping_mul(0x85EB_CA6B) ^ k.wrapping_mul(0xC2B2_AE35);
+    x ^= x >> 16;
+    x = x.wrapping_mul(0x7FEB_352D);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x846C_A68B);
+    x ^= x >> 16;
+    (x >> 8) as f32 / (1u32 << 24) as f32
+}
+
+fn area(poly: &[[f32; 2]]) -> f32 {
+    let n = poly.len();
+    (0..n).map(|i| poly[i][0] * poly[(i + 1) % n][1] - poly[(i + 1) % n][0] * poly[i][1]).sum::<f32>() * 0.5
+}
+
+/// Sutherland-Hodgman against the frame rectangle.
+fn clip(poly: Vec<[f32; 2]>, w: f32, h: f32) -> Vec<[f32; 2]> {
+    let planes: [(usize, f32, f32); 4] = [(0, -w * 0.5, 1.0), (0, w * 0.5, -1.0), (1, -h * 0.5, 1.0), (1, h * 0.5, -1.0)];
+    let mut out = poly;
+    for (axis, at, sign) in planes {
+        let input = std::mem::take(&mut out);
+        let inside = |p: &[f32; 2]| (p[axis] - at) * sign >= -1e-6;
+        for i in 0..input.len() {
+            let (a, b) = (input[i], input[(i + 1) % input.len()]);
+            if inside(&a) {
+                out.push(a);
+            }
+            if inside(&a) != inside(&b) {
+                let t = (at - a[axis]) / (b[axis] - a[axis]);
+                let mut p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+                p[axis] = at;
+                out.push(p);
+            }
+        }
+    }
+    // Drop repeated points.
+    out.dedup_by(|a, b| (a[0] - b[0]).abs() < 1e-6 && (a[1] - b[1]).abs() < 1e-6);
+    while out.len() > 1 && (out[0][0] - out[out.len() - 1][0]).abs() < 1e-6 && (out[0][1] - out[out.len() - 1][1]).abs() < 1e-6 {
+        out.pop();
+    }
+    out
+}
+
+fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> Vec<[f32; 2]> {
+    vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+}
+
+/// The cells' outlines for a layout, tiling the `w` x `h` frame (centred).
+fn outlines(layout: Layout, cols: u32, rows: u32, horizontal: bool, w: f32, h: f32) -> Vec<Vec<[f32; 2]>> {
+    let (x0, y0) = (-w * 0.5, -h * 0.5);
+    let mut cells = Vec::new();
+    match layout {
+        Layout::Grid | Layout::Louvers => {
+            let (c, r) = match layout {
+                Layout::Louvers if horizontal => (1, rows),
+                Layout::Louvers => (cols, 1),
+                _ => (cols, rows),
+            };
+            let (cw, ch) = (w / c as f32, h / r as f32);
+            // Rows from the top, so cell ids read like text.
+            for row in 0..r {
+                for col in 0..c {
+                    let top = y0 + h - row as f32 * ch;
+                    cells.push(rect(x0 + col as f32 * cw, top - ch, x0 + (col + 1) as f32 * cw, top));
+                }
+            }
+        }
+        Layout::Brick => {
+            let (cw, ch) = (w / cols as f32, h / rows as f32);
+            for row in 0..rows {
+                let top = y0 + h - row as f32 * ch;
+                let bottom = top - ch;
+                let offset = if row % 2 == 1 { cw * 0.5 } else { 0.0 };
+                let count = cols + u32::from(offset > 0.0);
+                for k in 0..count {
+                    let left = (x0 - offset + k as f32 * cw).max(x0);
+                    let right = (x0 - offset + (k + 1) as f32 * cw).min(x0 + w);
+                    if right - left < 1e-5 {
+                        continue;
+                    }
+                    let full = right - left > cw * 0.75;
+                    // Full bricks carry the joints of the courses above and
+                    // below at their middle, so every edge has one neighbour.
+                    let mid = (left + right) * 0.5;
+                    let mut p = vec![[left, bottom]];
+                    if full && row + 1 < rows {
+                        p.push([mid, bottom]);
+                    }
+                    p.push([right, bottom]);
+                    p.push([right, top]);
+                    if full && row > 0 {
+                        p.push([mid, top]);
+                    }
+                    p.push([left, top]);
+                    cells.push(p);
+                }
+            }
+        }
+        Layout::Hex => {
+            // Flat-topped hexagons in columns (basalt), sized by the columns.
+            let radius = (w / (1.5 * cols as f32 + 0.5)).max(h / (3f32.sqrt() * rows as f32 + 0.866));
+            let step_y = 3f32.sqrt() * radius;
+            let ncols = (w / (1.5 * radius)).ceil() as i32 + 2;
+            let nrows = (h / step_y).ceil() as i32 + 2;
+            for row in -1..nrows {
+                for col in -1..ncols {
+                    let cx = x0 + radius + col as f32 * 1.5 * radius;
+                    let cy = y0 + h - step_y * 0.5 - row as f32 * step_y - if col.rem_euclid(2) == 1 { step_y * 0.5 } else { 0.0 };
+                    let hexagon = (0..6)
+                        .map(|k| {
+                            let a = k as f32 * std::f32::consts::FRAC_PI_3;
+                            [cx + radius * a.cos(), cy + radius * a.sin()]
+                        })
+                        .collect();
+                    let p = clip(hexagon, w, h);
+                    if p.len() >= 3 && area(&p) > 1e-7 {
+                        cells.push(p);
+                    }
+                }
+            }
+            // Text order: top to bottom, left to right.
+            cells.sort_by(|a, b| {
+                let ca = centroid(a);
+                let cb = centroid(b);
+                (-(ca[1] * 1e3).round(), (ca[0] * 1e3).round()).partial_cmp(&(-(cb[1] * 1e3).round(), (cb[0] * 1e3).round())).unwrap()
+            });
+        }
+    }
+    cells
+}
+
+fn centroid(poly: &[[f32; 2]]) -> [f32; 2] {
+    let n = poly.len() as f32;
+    [poly.iter().map(|p| p[0]).sum::<f32>() / n, poly.iter().map(|p| p[1]).sum::<f32>() / n]
+}
+
+fn normalize2(v: [f32; 2]) -> [f32; 2] {
+    let l = (v[0] * v[0] + v[1] * v[1]).sqrt().max(1e-12);
+    [v[0] / l, v[1] / l]
+}
+
+impl Topology {
+    pub(crate) fn build(s: &Settings, aspect: f32) -> Self {
+        let (w, h) = (FACADE_HEIGHT * aspect.clamp(0.05, 20.0), FACADE_HEIGHT);
+        let mut polys = outlines(s.layout, s.cols, s.rows, s.horizontal, w, h);
+        polys.truncate(MAX_CELLS);
+        let unit = match s.layout {
+            Layout::Louvers if s.horizontal => h / s.rows as f32,
+            Layout::Louvers => w / s.cols as f32,
+            Layout::Hex => w / s.cols as f32,
+            _ => (w / s.cols as f32).min(h / s.rows as f32),
+        };
+        // Shared edges by their midpoint (millimetres).
+        let key = |a: [f32; 2], b: [f32; 2]| (((a[0] + b[0]) * 500.0).round() as i64, ((a[1] + b[1]) * 500.0).round() as i64);
+        let mut edges: std::collections::HashMap<(i64, i64), Vec<u32>> = std::collections::HashMap::new();
+        for (i, p) in polys.iter().enumerate() {
+            for k in 0..p.len() {
+                edges.entry(key(p[k], p[(k + 1) % p.len()])).or_default().push(i as u32);
+            }
+        }
+        let cells: Vec<Cell> = polys
+            .into_iter()
+            .enumerate()
+            .map(|(i, poly)| {
+                let neighbors = (0..poly.len())
+                    .map(|k| edges.get(&key(poly[k], poly[(k + 1) % poly.len()])).and_then(|list| list.iter().copied().find(|&j| j != i as u32)))
+                    .collect();
+                let center = centroid(&poly);
+                let edge = (center[0] + w * 0.5).min(w * 0.5 - center[0]).min(center[1] + h * 0.5).min(h * 0.5 - center[1]) / unit - 0.5;
+                Cell {
+                    neighbors,
+                    center,
+                    uv: [center[0] / w + 0.5, 0.5 - center[1] / h],
+                    edge: edge.max(0.0),
+                    hash: std::array::from_fn(|k| hash(s.seed, i as u32, k as u32)),
+                    poly,
+                }
+            })
+            .collect();
+        let mut topo = Self { cells, width: w, height: h, unit, depth: s.depth * unit, vertices: Vec::new(), indices: Vec::new() };
+        topo.mesh(s);
+        topo
+    }
+
+    fn uv(&self, p: [f32; 2]) -> [f32; 2] {
+        [p[0] / self.width + 0.5, 0.5 - p[1] / self.height]
+    }
+
+    /// Rest vertices and indices: front, chamfer ring, returns, back.
+    fn mesh(&mut self, s: &Settings) {
+        let depth = self.depth;
+        let mirror_back = s.layout == Layout::Louvers;
+        let mut vertices = Vec::new();
+        let mut indices = Vec::new();
+        for (ci, cell) in self.cells.iter().enumerate() {
+            let poly = &cell.poly;
+            let n = poly.len();
+            let c = cell.center;
+            // Inset front outline: each corner moved in along its bisector.
+            let span = poly.iter().map(|p| ((p[0] - c[0]).powi(2) + (p[1] - c[1]).powi(2)).sqrt()).fold(f32::MAX, f32::min);
+            let min_side = (0..n)
+                .map(|k| {
+                    let (a, b) = (poly[k], poly[(k + 1) % n]);
+                    ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt()
+                })
+                .fold(f32::MAX, f32::min);
+            let bevel = (s.bevel * self.unit).min(span * 0.35).min(min_side * 0.45).min(depth * 0.45);
+            let outward = |k: usize| {
+                let (a, b) = (poly[k], poly[(k + 1) % n]);
+                normalize2([b[1] - a[1], a[0] - b[0]])
+            };
+            let inset: Vec<[f32; 2]> = (0..n)
+                .map(|k| {
+                    let (n0, n1) = (outward((k + n - 1) % n), outward(k));
+                    let bis = normalize2([n0[0] + n1[0], n0[1] + n1[1]]);
+                    let cos_half = (bis[0] * n1[0] + bis[1] * n1[1]).max(0.3);
+                    [poly[k][0] - bis[0] * bevel / cos_half, poly[k][1] - bis[1] * bevel / cos_half]
+                })
+                .collect();
+            let nb = |k: usize| cell.neighbors[k].unwrap_or(u32::MAX);
+            let ci = ci as u32;
+            let rv = |pos: [f32; 3], flush: [f32; 3], normal: [f32; 3], look: [f32; 2], neighbor: u32, part: u32| RestVertex {
+                pos: [pos[0], pos[1] + FACADE_CENTER_Y, pos[2], look[0]],
+                flush: [flush[0], flush[1] + FACADE_CENTER_Y, flush[2], look[1]],
+                normal: [normal[0], normal[1], normal[2], 0.0],
+                info: [ci, neighbor, part, pack_half2(look[0], look[1])],
+            };
+            // Front: a fan over the inset outline.
+            let base = vertices.len() as u32;
+            for k in 0..n {
+                vertices.push(rv([inset[k][0], inset[k][1], 0.0], [poly[k][0], poly[k][1], 0.0], [0.0, 0.0, 1.0], self.uv(poly[k]), u32::MAX, 0));
+            }
+            for k in 1..n as u32 - 1 {
+                indices.extend([base, base + k, base + k + 1]);
+            }
+            let reach = 0.5 * self.unit;
+            for k in 0..n {
+                let (a, b) = (poly[k], poly[(k + 1) % n]);
+                let (ia, ib) = (inset[k], inset[(k + 1) % n]);
+                let o = outward(k);
+                // The room just inside the opening this edge faces.
+                let look = |p: [f32; 2]| self.uv([p[0] + o[0] * reach, p[1] + o[1] * reach]);
+                let chamfer = super::camera::normalize([o[0], o[1], 1.0]);
+                let q = vertices.len() as u32;
+                vertices.extend([
+                    rv([ia[0], ia[1], 0.0], [a[0], a[1], 0.0], chamfer, look(a), nb(k), 1),
+                    rv([ib[0], ib[1], 0.0], [b[0], b[1], 0.0], chamfer, look(b), nb(k), 1),
+                    rv([b[0], b[1], -bevel], [b[0], b[1], 0.0], chamfer, look(b), nb(k), 1),
+                    rv([a[0], a[1], -bevel], [a[0], a[1], 0.0], chamfer, look(a), nb(k), 1),
+                ]);
+                indices.extend([q, q + 3, q + 2, q, q + 2, q + 1]);
+                let side = [o[0], o[1], 0.0];
+                let q = vertices.len() as u32;
+                vertices.extend([
+                    rv([a[0], a[1], -bevel], [a[0], a[1], 0.0], side, look(a), nb(k), 2),
+                    rv([b[0], b[1], -bevel], [b[0], b[1], 0.0], side, look(b), nb(k), 2),
+                    rv([b[0], b[1], -depth], [b[0], b[1], -depth], side, look(b), nb(k), 2),
+                    rv([a[0], a[1], -depth], [a[0], a[1], -depth], side, look(a), nb(k), 2),
+                ]);
+                indices.extend([q, q + 3, q + 2, q, q + 2, q + 1]);
+            }
+            // Back: reversed. A louver blade's back is mirrored across its
+            // axis so the picture reads right once it has turned over.
+            let base = vertices.len() as u32;
+            for p in poly {
+                let look = if mirror_back {
+                    if s.horizontal { self.uv([p[0], 2.0 * c[1] - p[1]]) } else { self.uv([2.0 * c[0] - p[0], p[1]]) }
+                } else {
+                    self.uv(*p)
+                };
+                vertices.push(rv([p[0], p[1], -depth], [p[0], p[1], -depth], [0.0, 0.0, -1.0], look, u32::MAX, 3));
+            }
+            for k in 1..n as u32 - 1 {
+                indices.extend([base, base + k + 1, base + k]);
+            }
+        }
+        self.vertices = vertices;
+        self.indices = indices;
+    }
+
+    pub(crate) fn vertex_count(&self) -> usize {
+        self.vertices.len()
+    }
+}
+
+/// `t` eased in and out.
+fn smooth(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Rotation by `angle` about a unit `axis` (column-major).
+fn axis_angle(axis: [f32; 3], angle: f32) -> Mat4 {
+    let [x, y, z] = super::camera::normalize(axis);
+    let (s, c) = angle.sin_cos();
+    let t = 1.0 - c;
+    [
+        [t * x * x + c, t * x * y + s * z, t * x * z - s * y, 0.0],
+        [t * x * y - s * z, t * y * y + c, t * y * z + s * x, 0.0],
+        [t * x * z + s * y, t * y * z - s * x, t * z * z + c, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ]
+}
+
+/// Turn about `axis` through `pivot`, then move by `offset`.
+fn about(pivot: [f32; 3], axis: [f32; 3], angle: f32, offset: [f32; 3]) -> Mat4 {
+    let back = translation([-pivot[0], -pivot[1], -pivot[2]]);
+    let forth = translation([pivot[0] + offset[0], pivot[1] + offset[1], pivot[2] + offset[2]]);
+    mul(&forth, &mul(&axis_angle(axis, angle), &back))
+}
+
+impl Settings {
+    /// What a cell does: its role from the painted regions and the
+    /// perimeter lock (0 anchored .. 1 free), or `None` for an opening.
+    fn freedom(&self, cell: &Cell) -> Option<f32> {
+        let mut role = None;
+        for (r, [u0, v0, u1, v1]) in &self.regions {
+            let (u, v) = (cell.uv[0], cell.uv[1]);
+            if u >= u0.min(*u1) && u <= u0.max(*u1) && v >= v0.min(*v1) && v <= v0.max(*v1) {
+                role = Some(*r);
+            }
+        }
+        match role {
+            Some(Role::Opening) => None,
+            Some(Role::Structure) => Some(0.0),
+            Some(Role::Mover) => Some(1.0),
+            None => {
+                let jag = self.jagged * (cell.hash[2] - 0.5) * 2.0;
+                let locked = self.lock > 0.0 && cell.edge + jag < self.lock_width;
+                Some(if locked { 1.0 - self.lock } else { 1.0 })
+            }
+        }
+    }
+
+    /// Each cell's wave arrival, 0 (first) .. 1 (last).
+    fn arrivals(&self, topo: &Topology) -> Vec<f32> {
+        let aspect = topo.width / topo.height;
+        let raw: Vec<f32> = topo
+            .cells
+            .iter()
+            .map(|c| {
+                if self.radial {
+                    let d = [(c.uv[0] - self.wave_origin[0]) * aspect, c.uv[1] - self.wave_origin[1]];
+                    (d[0] * d[0] + d[1] * d[1]).sqrt()
+                } else {
+                    let a = self.wave_angle.to_radians();
+                    c.uv[0] * aspect * a.cos() + c.uv[1] * a.sin()
+                }
+            })
+            .collect();
+        let (lo, hi) = raw.iter().fold((f32::MAX, f32::MIN), |(lo, hi), &x| (lo.min(x), hi.max(x)));
+        let span = (hi - lo).max(1e-6);
+        raw.iter().map(|x| if hi - lo < 1e-6 { 0.0 } else { (x - lo) / span }).collect()
+    }
+
+    /// Every cell's pose at `time` for an effective Open of `open`.
+    pub(crate) fn poses(&self, topo: &Topology, open: f32, time: f32) -> Vec<Pose> {
+        let arrivals = self.arrivals(topo);
+        let unit = topo.unit;
+        let depth = topo.depth;
+        let spread = self.spread.min(0.95);
+        let (w, h) = (topo.width, topo.height);
+        let origin = if self.radial {
+            [(self.wave_origin[0] - 0.5) * w, (0.5 - self.wave_origin[1]) * h]
+        } else {
+            [0.0, 0.0]
+        };
+        topo.cells
+            .iter()
+            .zip(arrivals)
+            .map(|(cell, arrival)| {
+                let Some(free) = self.freedom(cell) else {
+                    // An opening: no masonry.
+                    return Pose { rows: [[0.0; 4]; 3], extra: [1.0, 0.0, 0.0, 0.0] };
+                };
+                let p = ((open - arrival * spread) / (1.0 - spread)).clamp(0.0, 1.0) * free;
+                let [cx, cy] = cell.center;
+                let cy = cy + FACADE_CENTER_Y;
+                let [h0, h1, h2] = cell.hash;
+                let m = match self.behavior {
+                    Behavior::Tiles => {
+                        // Swing out about one front edge, up to 100 degrees.
+                        let half = cell.poly.iter().fold([0.0f32; 2], |e, q| [e[0].max((q[0] - cx).abs()), e[1].max((q[1] + FACADE_CENTER_Y - cy).abs())]);
+                        let angle = smooth(p) * 100f32.to_radians();
+                        let (pivot, axis) = match self.hinge {
+                            1 => ([cx, cy - half[1], 0.0], [1.0, 0.0, 0.0]),
+                            2 => ([cx - half[0], cy, 0.0], [0.0, -1.0, 0.0]),
+                            3 => ([cx + half[0], cy, 0.0], [0.0, 1.0, 0.0]),
+                            _ => ([cx, cy + half[1], 0.0], [-1.0, 0.0, 0.0]),
+                        };
+                        about(pivot, axis, angle, [0.0; 3])
+                    }
+                    Behavior::Louvers => {
+                        let axis = if self.horizontal { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
+                        about([cx, cy, -depth * 0.5], axis, smooth(p) * self.turn.to_radians(), [0.0; 3])
+                    }
+                    Behavior::Pistons => {
+                        // A traveling ridge of travel across the wave.
+                        let phase = arrival * 2.0 - time * self.speed * 0.5;
+                        let wave = (std::f32::consts::TAU * phase).sin() * 0.5 + 0.5;
+                        let z = self.extrusion * unit * open * free * wave;
+                        translation([0.0, 0.0, z])
+                    }
+                    Behavior::Crumble => {
+                        // Tip forward on the front foot, then drop and tumble.
+                        let tip = smooth(p / 0.3) * (12.0 + 14.0 * h0).to_radians();
+                        let fall = ((p - 0.3) / 0.7).clamp(0.0, 1.0);
+                        let drop = fall * fall * h * (1.1 + 0.4 * h1) * self.gravity.max(0.05);
+                        let half_h = cell.poly.iter().fold(0.0f32, |e, q| e.max((q[1] + FACADE_CENTER_Y - cy).abs()));
+                        let spin = fall * self.tumble * std::f32::consts::PI * (h2 - 0.5) * 2.0;
+                        let tipped = about([cx, cy - half_h, 0.0], [1.0, 0.0, 0.0], tip, [0.0; 3]);
+                        let tumble = about(
+                            [cx, cy, -depth * 0.5],
+                            [h1 - 0.5, 0.3, h2 - 0.5],
+                            spin,
+                            [(h0 - 0.5) * fall * unit, -drop, fall * unit * (0.8 + h2)],
+                        );
+                        mul(&tumble, &tipped)
+                    }
+                    Behavior::Explode => {
+                        let t = 1.0 - (1.0 - p).powi(3);
+                        let away = normalize2([cx - origin[0] + (h0 - 0.5) * 0.2 * unit, cy - FACADE_CENTER_Y - origin[1] + (h1 - 0.5) * 0.2 * unit]);
+                        let reach = (w.max(h)) * (0.7 + 0.6 * h2) * t;
+                        about(
+                            [cx, cy, -depth * 0.5],
+                            [h1 - 0.5, h2 - 0.5, 0.4],
+                            t * self.tumble * std::f32::consts::PI * (h0 - 0.5) * 2.5,
+                            [away[0] * reach, away[1] * reach, t * unit * (2.0 + 4.0 * h1)],
+                        )
+                    }
+                };
+                // How far it has moved: travel against half a cell, or turn
+                // against 30 degrees.
+                let pose = Pose::from_mat(&m, 0.0);
+                let c0 = [cx, cy, 0.0];
+                let c1 = pose.apply(c0);
+                let travel = ((c1[0] - c0[0]).powi(2) + (c1[1] - c0[1]).powi(2) + (c1[2] - c0[2]).powi(2)).sqrt();
+                let trace = m[0][0] + m[1][1] + m[2][2];
+                let turn = ((trace - 1.0) * 0.5).clamp(-1.0, 1.0).acos();
+                Pose::from_mat(&m, (travel / (0.5 * unit)).max(turn / 30f32.to_radians()))
+            })
+            .collect()
+    }
+}
+
+/// The GPU side: rest vertices, poses, the skinned wall and the room plane.
+pub(crate) struct Engine {
+    key: Option<(Layout, u32, u32, bool, u32, u32, u32, u32)>,
+    pub(crate) topology: Option<Topology>,
+    pipeline: wgpu::ComputePipeline,
+    buffers: Option<(wgpu::Buffer, wgpu::Buffer, wgpu::Buffer, wgpu::BindGroup)>,
+    pub(crate) wall: Option<GpuMesh>,
+    pub(crate) room: GpuMesh,
+    memory: AsymmetricMemory,
+    vertices: u32,
+}
+
+impl Engine {
+    pub(crate) fn new(device: &wgpu::Device) -> Self {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("Map Blocks Skin"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("Map Blocks Skin"),
+            layout: None,
+            module: &module,
+            entry_point: Some("skin"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let quad = [Vertex::new([0.0; 3], [0.0, 0.0, 1.0]); 4];
+        Self {
+            key: None,
+            topology: None,
+            pipeline,
+            buffers: None,
+            wall: None,
+            room: GpuMesh::new_writable(device, &quad, &[0, 1, 2, 0, 2, 3]),
+            memory: AsymmetricMemory::default(),
+            vertices: 0,
+        }
+    }
+
+    fn rebuild(&mut self, device: &wgpu::Device, s: &Settings, aspect: f32) {
+        use wgpu::util::DeviceExt;
+        let topo = Topology::build(s, aspect);
+        let count = topo.vertices.len().max(1);
+        let rest = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Map Blocks Rest"),
+            contents: bytemuck::cast_slice(&topo.vertices),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let poses = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Map Blocks Poses"),
+            size: (topo.cells.len().max(1) * std::mem::size_of::<Pose>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let params = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Map Blocks Params"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let wall = GpuMesh {
+            vertices: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Map Blocks Wall"),
+                size: count as u64 * VERTEX_BYTES,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::VERTEX,
+                mapped_at_creation: false,
+            }),
+            indices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Map Blocks Wall Indices"),
+                contents: bytemuck::cast_slice(&topo.indices),
+                usage: wgpu::BufferUsages::INDEX,
+            }),
+            index_count: topo.indices.len() as u32,
+        };
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Map Blocks Skin"),
+            layout: &self.pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: params.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: rest.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: poses.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: wall.vertices.as_entire_binding() },
+            ],
+        });
+        self.vertices = topo.vertices.len() as u32;
+        self.buffers = Some((rest, poses, params, group));
+        self.wall = Some(wall);
+        self.topology = Some(topo);
+    }
+
+    /// Pose the wall for this frame and skin it on the GPU.
+    pub(crate) fn update(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, s: &Settings, time: f32, aspect: f32) {
+        let key = (s.layout, s.cols, s.rows, s.horizontal, aspect.to_bits(), s.depth.to_bits(), s.bevel.to_bits(), s.seed);
+        if self.key != Some(key) {
+            self.rebuild(device, s, aspect);
+            self.key = Some(key);
+        }
+        // Audio pushes the wall open and lets it heal with Memory.
+        let open = if s.audio > 0.0 {
+            let [_, _, released, _] = self.memory.advance(time, 1.0, s.bands[0] * s.audio, (s.bands[1] * s.audio).min(1.0), s.memory, 0.0);
+            (s.open + released * 0.5).min(1.0)
+        } else {
+            s.open
+        };
+        let (Some(topo), Some((_, poses, params, group))) = (self.topology.as_ref(), self.buffers.as_ref()) else { return };
+        queue.write_buffer(poses, 0, bytemuck::cast_slice(&s.poses(topo, open, time)));
+        let seam = if s.exact { smooth(open / 0.04) } else { 1.0 };
+        queue.write_buffer(params, 0, bytemuck::cast_slice(&[seam.to_bits(), self.vertices, 0, 0]));
+        // The room: a plane at the cavity depth that fills the frame as seen
+        // from the eye (so the rest wall and the room line up).
+        let d = s.eye_distance(aspect);
+        let z = -s.cavity * topo.unit;
+        let k = (d - z) / d;
+        let (hw, hh) = (topo.width * 0.5 * k, topo.height * 0.5 * k);
+        let uv = |u: f32, v: f32| Vertex { uv: pack_half2(u, v), ..Vertex::new([(u - 0.5) * 2.0 * hw, FACADE_CENTER_Y + (0.5 - v) * 2.0 * hh, z], [0.0, 0.0, 1.0]) };
+        queue.write_buffer(&self.room.vertices, 0, bytemuck::cast_slice(&[uv(0.0, 1.0), uv(1.0, 1.0), uv(1.0, 0.0), uv(0.0, 0.0)]));
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Map Blocks Skin"), timestamp_writes: None });
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, group, &[]);
+        pass.dispatch_workgroups(self.vertices.div_ceil(64), 1, 1);
+    }
+
+    /// The wall and the room as forge draws. `room` is the live layer's
+    /// frame (every level) and its source rectangle.
+    pub(crate) fn draws<'a>(&'a self, s: &Settings, room: Option<&'a (wgpu::TextureView, [f32; 4])>) -> Vec<MeshDraw<'a>> {
+        let Some(wall) = self.wall.as_ref() else { return Vec::new() };
+        // Alpha: nothing behind the wall, and nothing borrowed from it.
+        let room = if s.room == Room::Layer { room } else { None };
+        let source = room.map(|(_, rect)| *rect).unwrap_or([s.glow_color[0], s.glow_color[1], s.glow_color[2], 0.0]);
+        let gain = if s.room == Room::Alpha { 0.0 } else { s.room_gain };
+        let back_shows_room = if s.behavior == Behavior::Louvers && s.room != Room::Alpha { 1.0 } else { 0.0 };
+        let look = |kind: f32| ModelLook {
+            mode: LOOK_MODE,
+            p: [kind, gain, s.room_shadow, s.bounce],
+            rim: source,
+            aux: [s.seam_glow, s.grout, back_shows_room, s.recess_ao],
+        };
+        let texture = room.map(|(view, _)| view);
+        let mut draws = vec![MeshDraw {
+            mesh: wall,
+            model: IDENTITY,
+            prev_model: IDENTITY,
+            material: s.material,
+            casts_shadow: true,
+            look: Some(look(1.0)),
+            texture,
+        }];
+        if s.room != Room::Alpha {
+            draws.push(MeshDraw {
+                mesh: &self.room,
+                model: IDENTITY,
+                prev_model: IDENTITY,
+                material: Material { albedo: s.glow_color, ..s.material },
+                casts_shadow: false,
+                look: Some(look(0.0)),
+                texture,
+            });
+        }
+        draws
+    }
+}
+
+/// Alpha mode: after the optics, multiply the layer's output by coverage
+/// (anything the wall or room drew), so the open void is zero RGB at zero
+/// alpha and the layers below show through.
+pub(crate) struct Cutout {
+    pipeline: wgpu::RenderPipeline,
+    format: wgpu::TextureFormat,
+}
+
+const CUTOUT: &str = r#"
+@group(0) @binding(0) var depth: texture_depth_2d;
+
+@vertex
+fn vs_cutout(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+    let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+    return vec4f(p * 2.0 - 1.0, 0.0, 1.0);
+}
+
+@fragment
+fn fs_cutout(@builtin(position) at: vec4f) -> @location(0) vec4f {
+    let d = textureLoad(depth, vec2i(at.xy), 0);
+    return vec4f(select(1.0, 0.0, d >= 1.0));
+}
+"#;
+
+impl Cutout {
+    pub(crate) fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("Map Blocks Cutout"), source: wgpu::ShaderSource::Wgsl(CUTOUT.into()) });
+        let keep = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::SrcAlpha, operation: wgpu::BlendOperation::Add };
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Map Blocks Cutout"),
+            layout: None,
+            vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_cutout"), buffers: &[], compilation_options: Default::default() },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs_cutout"),
+                targets: &[Some(wgpu::ColorTargetState { format, blend: Some(wgpu::BlendState { color: keep, alpha: keep }), write_mask: wgpu::ColorWrites::ALL })],
+                compilation_options: Default::default(),
+            }),
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        Self { pipeline, format }
+    }
+
+    pub(crate) fn matches(&self, format: wgpu::TextureFormat) -> bool {
+        self.format == format
+    }
+
+    pub(crate) fn encode(&self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, depth: &wgpu::TextureView, output: &wgpu::TextureView) {
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Map Blocks Cutout"),
+            layout: &self.pipeline.get_bind_group_layout(0),
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(depth) }],
+        });
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("Map Blocks Cutout"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: output,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &group, &[]);
+        pass.draw(0..3, 0..1);
+    }
+}
+
+/// Two floats as the vertex's packed half2 uv.
+fn pack_half2(u: f32, v: f32) -> u32 {
+    fn half(x: f32) -> u32 {
+        let bits = x.to_bits();
+        let sign = (bits >> 16) & 0x8000;
+        let exp = ((bits >> 23) & 0xff) as i32 - 127 + 15;
+        if x == 0.0 || exp <= 0 {
+            return sign;
+        }
+        if exp >= 31 {
+            return sign | 0x7c00;
+        }
+        sign | ((exp as u32) << 10) | ((bits >> 13) & 0x3ff)
+    }
+    half(u) | (half(v) << 16)
+}
+
+/// The Map Blocks surface (the forge's mesh pass, `LOOK_MODE`): the room and
+/// the stones. Reads the mesh pass's `draw`, `base_tex` and `base_smp`.
+pub(crate) const SURFACE_FNS: &str = r#"
+struct BlocksSurface { albedo: vec3f, glow: vec3f, matte: f32 };
+
+// look1: kind (0 room, 1 wall), room gain, room shadow, edge bounce.
+// look2: the live layer's source rect (or the standalone room's color).
+// look3: seam glow, groove darkness, backs show the room, recess shade.
+fn map_blocks_room(uv: vec2f, level: f32) -> vec3f {
+    if (draw.look0.y > 0.5) {
+        let rect = draw.look2;
+        let size = vec2f(textureDimensions(base_tex));
+        let lo = rect.xy + 0.5 / size;
+        let hi = rect.xy + rect.zw - 0.5 / size;
+        let at = clamp(rect.xy + clamp(uv, vec2f(0.0), vec2f(1.0)) * rect.zw, lo, hi);
+        let c = textureSampleLevel(base_tex, base_smp, at, level).rgb;
+        return pow(max(c, vec3f(0.0)), vec3f(2.2)) * draw.look1.y;
+    }
+    // A standalone room: its color, brightest in the middle.
+    let d = uv - 0.5;
+    return draw.look2.rgb * (1.0 - 1.2 * dot(d, d)) * draw.look1.y;
+}
+
+// The key's shadow alone at a point: 1 lit .. 0 shadowed.
+fn map_blocks_lit(world: vec3f, n: vec3f) -> f32 {
+    if (light_count() == 0u) { return 1.0; }
+    let li = lights[0];
+    let to_light = li.pos.xyz - world;
+    let d2 = max(dot(to_light, to_light), 1e-4);
+    let cone = smoothstep(li.dir.w, li.color.w, dot(-to_light * inverseSqrt(d2), li.dir.xyz));
+    let open = dot(li.color.rgb, vec3f(1.0)) * cone / d2;
+    if (open <= 1e-9) { return 1.0; }
+    return clamp(dot(spot_radiance(0u, world, n, 12), vec3f(1.0)) / open, 0.0, 1.0);
+}
+
+fn map_blocks_surface(world: vec3f, n: vec3f, uv: vec2f, color: vec4f) -> BlocksSurface {
+    var s: BlocksSurface;
+    let p = draw.look1;
+    let aux = draw.look3;
+    s.albedo = draw.albedo_rough.rgb;
+    s.glow = vec3f(0.0);
+    s.matte = 0.0;
+    if (p.x < 0.5) {
+        // The room: the live layer, darkened where the wall shadows it.
+        let shade = mix(1.0, map_blocks_lit(world, n), clamp(p.z, 0.0, 1.0));
+        let e = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+        let recess = mix(1.0, smoothstep(0.0, 0.18, e), clamp(aux.w, 0.0, 1.0));
+        s.albedo = vec3f(0.0);
+        s.glow = map_blocks_room(uv, 0.0) * shade * recess;
+        s.matte = 1.0;
+        return s;
+    }
+    let part = u32(color.r * 3.0 + 0.5);
+    let exposure = color.g;
+    if (part == 1u) {
+        // Bevels: the groove, and room light where the seam has opened.
+        s.albedo *= 1.0 - 0.7 * clamp(aux.y, 0.0, 1.0);
+        s.glow = map_blocks_room(uv, 4.0) * (p.w * exposure + aux.x);
+    } else if (part == 2u) {
+        s.albedo *= 0.8;
+        s.glow = map_blocks_room(uv, 4.0) * p.w * exposure;
+    } else if (part == 3u && aux.z > 0.5) {
+        // A turned louver shows the room on its back.
+        s.albedo *= 0.15;
+        s.glow = map_blocks_room(uv, 0.0);
+    }
+    return s;
+}
+"#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn settings(extra: Value) -> Settings {
+        let mut base = json!({ "layout": "grid", "cols": 6, "rows": 4, "behavior": "tiles", "open": 0.0 });
+        if let (Some(b), Some(e)) = (base.as_object_mut(), extra.as_object()) {
+            for (k, v) in e {
+                b.insert(k.clone(), v.clone());
+            }
+        }
+        Settings::parse(&base)
+    }
+
+    #[test]
+    fn blocks_wgsl_validates() {
+        let module = naga::front::wgsl::parse_str(SHADER).expect("blocks.wgsl parses");
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
+            .validate(&module)
+            .expect("blocks.wgsl validates");
+    }
+
+    #[test]
+    fn blocks_surface_validates_inside_the_mesh_pass() {
+        let source = super::super::gbuffer::mesh_shader_source();
+        let module = naga::front::wgsl::parse_str(&source).expect("mesh pass parses");
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
+            .validate(&module)
+            .expect("mesh pass validates");
+    }
+
+    #[test]
+    fn blocks_cells_tile_the_frame_exactly() {
+        for layout in ["grid", "brick", "louvers", "hex"] {
+            let s = settings(json!({ "layout": layout, "cols": 24, "rows": 12 }));
+            let topo = Topology::build(&s, 16.0 / 9.0);
+            let total: f32 = topo.cells.iter().map(|c| area(&c.poly)).sum();
+            let frame = topo.width * topo.height;
+            assert!((total - frame).abs() < frame * 1e-4, "{layout}: cells cover {total} of {frame}");
+            assert!(topo.cells.iter().all(|c| area(&c.poly) > 0.0), "{layout}: a cell winds clockwise");
+        }
+    }
+
+    #[test]
+    fn blocks_inner_edges_have_one_neighbour_each() {
+        for layout in ["grid", "brick", "hex"] {
+            let s = settings(json!({ "layout": layout, "cols": 12, "rows": 8 }));
+            let topo = Topology::build(&s, 16.0 / 9.0);
+            let (w, h) = (topo.width * 0.5, topo.height * 0.5);
+            for (i, cell) in topo.cells.iter().enumerate() {
+                for (k, n) in cell.neighbors.iter().enumerate() {
+                    let (a, b) = (cell.poly[k], cell.poly[(k + 1) % cell.poly.len()]);
+                    let on_frame = |p: [f32; 2]| (p[0].abs() - w).abs() < 1e-4 || (p[1].abs() - h).abs() < 1e-4;
+                    let boundary = on_frame(a) && on_frame(b) && (((a[0] - b[0]).abs() < 1e-4 && (a[0].abs() - w).abs() < 1e-4) || ((a[1] - b[1]).abs() < 1e-4 && (a[1].abs() - h).abs() < 1e-4));
+                    assert_eq!(n.is_none(), boundary, "{layout}: cell {i} edge {k}");
+                    if let Some(j) = n {
+                        assert!(topo.cells[*j as usize].neighbors.contains(&Some(i as u32)), "{layout}: {i} and {j} disagree");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn blocks_rest_pose_is_identity_and_flush() {
+        for behavior in ["tiles", "crumble", "explode", "louvers", "pistons"] {
+            let s = settings(json!({ "behavior": behavior }));
+            let topo = Topology::build(&s, 16.0 / 9.0);
+            for pose in s.poses(&topo, 0.0, 3.0) {
+                assert_eq!(pose.rows, [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]], "{behavior}");
+                assert_eq!(pose.moved(), 0.0);
+            }
+        }
+        // Exact rest: with the seams closed, every front vertex sits on the
+        // outline, so the fronts cover the frame edge to edge.
+        let s = settings(json!({ "bevel": 0.2 }));
+        let topo = Topology::build(&s, 16.0 / 9.0);
+        let xs = topo.vertices.iter().filter(|v| v.info[2] == 0).map(|v| v.flush[0]);
+        let (lo, hi) = xs.fold((f32::MAX, f32::MIN), |(lo, hi), x| (lo.min(x), hi.max(x)));
+        assert!((lo + topo.width * 0.5).abs() < 1e-5 && (hi - topo.width * 0.5).abs() < 1e-5);
+    }
+
+    #[test]
+    fn blocks_a_hinged_stone_swings_toward_the_audience_and_back() {
+        let s = settings(json!({ "regions": [{ "role": "structure", "rect": [0, 0, 1, 1] }, { "role": "mover", "rect": [0.34, 0.26, 0.49, 0.49] }], "waveSpread": 0 }));
+        let topo = Topology::build(&s, 16.0 / 9.0);
+        let movers: Vec<usize> = (0..topo.cells.len()).filter(|&i| s.freedom(&topo.cells[i]) == Some(1.0)).collect();
+        assert_eq!(movers, vec![8], "the one stone at column 3, row 2");
+        let half = s.poses(&topo, 0.5, 0.0);
+        let full = s.poses(&topo, 1.0, 0.0);
+        let cell = &topo.cells[8];
+        let foot = [cell.center[0], cell.poly.iter().map(|p| p[1]).fold(f32::MAX, f32::min) + FACADE_CENTER_Y, 0.0];
+        assert!(half[8].apply(foot)[2] > 0.0 && full[8].apply(foot)[2] > half[8].apply(foot)[2], "the foot comes out");
+        assert!(half[8].moved() > 0.9 && half.iter().enumerate().all(|(i, p)| i == 8 || p.moved() == 0.0));
+        // Reversing samples the same path backwards.
+        assert_eq!(s.poses(&topo, 0.5, 0.0), half);
+    }
+
+    #[test]
+    fn blocks_the_perimeter_holds_and_openings_vanish() {
+        let s = settings(json!({ "behavior": "explode", "cols": 8, "rows": 6, "perimeterLock": 1, "perimeterWidth": 1,
+            "regions": [{ "role": "opening", "rect": [0.4, 0.4, 0.6, 0.6] }] }));
+        let topo = Topology::build(&s, 16.0 / 9.0);
+        let poses = s.poses(&topo, 1.0, 0.0);
+        for (cell, pose) in topo.cells.iter().zip(&poses) {
+            if cell.edge < 1.0 {
+                assert_eq!(pose.moved(), 0.0, "a frame stone moved");
+            } else if s.freedom(cell).is_some() {
+                assert!(pose.moved() > 0.99, "an inner stone stayed");
+            } else {
+                assert_eq!(pose.rows, [[0.0; 4]; 3]);
+            }
+        }
+    }
+
+    #[test]
+    fn blocks_the_camera_fits_the_rest_wall_to_the_frame() {
+        for perspective in [0.0, 0.5, 1.0] {
+            let s = settings(json!({ "perspective": perspective }));
+            let aspect = 16.0 / 9.0;
+            let vp = s.camera(aspect).view_projection(aspect);
+            let (w, h) = (FACADE_HEIGHT * aspect * 0.5, FACADE_HEIGHT * 0.5);
+            for (x, y, nx, ny) in [(-w, h, -1.0, 1.0), (w, -h, 1.0, -1.0)] {
+                let p = super::super::camera::transform_point(&vp, [x, y + FACADE_CENTER_Y, 0.0]);
+                assert!((p[0] / p[3] - nx).abs() < 1e-4 && (p[1] / p[3] - ny).abs() < 1e-4, "{perspective}: {p:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn blocks_settings_clamp_to_the_cell_budget() {
+        let s = settings(json!({ "cols": 64, "rows": 64, "open": 7, "depth": -1 }));
+        assert!((s.cols * s.rows) as usize <= MAX_CELLS);
+        assert_eq!(s.open, 1.0);
+        assert_eq!(s.depth, 0.05);
+        assert!(s.cavity > s.depth);
+    }
+}

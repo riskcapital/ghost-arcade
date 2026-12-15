@@ -429,6 +429,13 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
         } else if (mode == 16) { // depth
             albedo = vec3f(0.0);
             glow = vec3f(1.0 - clamp(length(frame.cam_pos.xyz - in.world) / 8.0, 0.0, 1.0));
+        } else if (mode == 40) { // Map Blocks (blocks.rs)
+            let blocks = map_blocks_surface(in.world, n, in.uv, in.color);
+            albedo = blocks.albedo;
+            glow = blocks.glow;
+            rough = mix(rough, 1.0, blocks.matte);
+            metal *= 1.0 - blocks.matte;
+            cc *= 1.0 - blocks.matte;
         }
         // standard (1), wireframe (2), matcap (11): the colour, roughness
         // and metalness as they are.
@@ -492,6 +499,17 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
     return out;
 }
 "#;
+
+/// The mesh pass's own WGSL (with the Map Blocks surface it calls).
+fn mesh_shader_body() -> String {
+    format!("{}{MESH_SHADER}", super::blocks::SURFACE_FNS)
+}
+
+/// The whole mesh pass as compiled, for validation tests.
+#[cfg(test)]
+pub(crate) fn mesh_shader_source() -> String {
+    format!("{FRAME_PRELUDE}{LIGHT_FNS}{DRAW_STRUCT}{}", mesh_shader_body())
+}
 
 const SHADOW_SHADER: &str = r#"
 @group(0) @binding(0) var<uniform> light_view_proj: mat4x4f;
@@ -906,7 +924,7 @@ impl GeometryPasses {
             })
         };
 
-        let mesh_module = module("Forge Mesh", MESH_SHADER);
+        let mesh_module = module("Forge Mesh", &mesh_shader_body());
         let mesh_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: None,
             bind_group_layouts: &[Some(frame_layout), Some(&draw_layout)],

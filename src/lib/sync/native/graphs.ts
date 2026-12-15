@@ -35,6 +35,7 @@ import { hashString } from './shared';
 import { forgeLayerBelow, forgeMatterParams } from '$lib/forge/forgeMatter';
 import { forgeSculptureParams } from '$lib/forge/forgeSculpture';
 import { forgeRoomParams } from '$lib/forge/forgeRoom';
+import { mapBlocksForgeParams } from '$lib/forge/mapBlocks';
 import { dataHubLayout } from '$lib/datahub/store';
 import { get } from 'svelte/store';
 import { splatForgeParams } from '$lib/splat/splatForge';
@@ -840,6 +841,8 @@ export function nativeGraphParamsForLayer(
     }
     return withAudioMotion(forgeMatterParams(layer.gpuLayerContent?.params, forgeLayerBelow(layer.id, layers), layers, liveEmittersFor(layer.id)), motion);
   }
+  // A Map Blocks wall: its scene, its room a layer's frame (mapBlocks.ts).
+  if (kind === 'forge' && layer.type === 'map-blocks') return mapBlocksForgeParams(layer, layers ?? []);
   // A Splat layer in Forge mode: its scene description (splatForge.ts).
   if (kind === 'forge') {
     const path = layer.splatContent ? splatForgeLayerPath(layer.splatContent) : null;

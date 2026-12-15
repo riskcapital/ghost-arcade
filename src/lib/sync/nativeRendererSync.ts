@@ -2118,6 +2118,10 @@ export class NativeRendererSync {
     ) {
       return this.nativeInstrumentGraphRoute(layer, 'forge', includeWarningDisabled);
     }
+    // Map Blocks: the core's Forge layer draws the wall and its room (mapBlocks.ts).
+    if (layer.type === 'map-blocks' && layer.mapBlocksContent && this.supportsNativeGraphRoute('forge')) {
+      return this.nativeInstrumentGraphRoute(layer, 'forge', includeWarningDisabled);
+    }
     if (layer.type === 'splat' && layer.splatContent?.filePath && this.supportsNativeGraphRoute('splat')) {
       return this.nativeInstrumentGraphRoute(layer, 'splat', includeWarningDisabled);
     }
