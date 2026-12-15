@@ -170,7 +170,7 @@ export function stageParams(values?: Record<string, unknown> | null, live?: Live
         kinds.add(q.kind);
         producers.push({ ...q, place: { position: place.position, rotationY: place.turn, scale: place.scale }, heroLight: hero });
       } else if (q.kind === 'primitive' && Array.isArray(q.position)) {
-        producers.push({ ...q, position: placePoint(place, q.position), scale: (q.scale ?? [1, 1, 1]).map((c: number) => c * place.scale) });
+        producers.push({ ...q, position: placePoint(place, q.position as Vec3), scale: (q.scale ?? [1, 1, 1]).map((c: number) => c * place.scale) });
       } else {
         producers.push(q);
       }
