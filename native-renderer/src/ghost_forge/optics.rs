@@ -553,7 +553,7 @@ impl Optics {
                 let next = &self.history[self.history_index].1;
                 kit.run(device, encoder, &self.taa_resolve, frame, PostBindings {
                     a: Some(&self.scene_a.1), b: Some(velocity), c: Some(&self.history[history].1), depth, volume: None,
-                    params: [[if reset { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0], [0.0; 4]], timing: Some("forge-taa"),
+                    params: [[if reset { 1.0 } else { 0.0 }, if taa.reactive { 1.0 } else { 0.0 }, 0.0, 0.0], [0.0; 4]], timing: Some("forge-taa"),
                     d: Some(&targets.norm_rough.1),
                 }, next);
                 next

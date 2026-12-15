@@ -47,6 +47,8 @@ impl FrameUniforms {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct TaaFrame {
     pub(crate) reset: bool,
+    /// Treat glass marked reactive as such (a scene asks: `reactiveGlass`).
+    pub(crate) reactive: bool,
 }
 
 /// The resolve, compiled into the optics module (it reads `luma` from it).
@@ -141,10 +143,11 @@ fn fs_taa(in: FullOut) -> @location(0) vec4f {
     // Settle over ~12 frames when still; follow faster when moving.
     let speed = length(vel * vec2f(size));
     var alpha = mix(0.08, 0.22, clamp(speed / 16.0, 0.0, 1.0));
-    // Reactive pixels (animated glass marks its roughness + 2): their
+    // Reactive pixels (animated glass marks its roughness + 2), where the
+    // scene asks (params[0].y; Molting Mill's sparkling core): their
     // sparkle lands somewhere new each frame, so history would only dim it.
     // Mostly this frame there, a little history to soften the stair-steps.
-    if (textureLoad(tex_d, p, 0).w > 1.5) { alpha = max(alpha, 0.8); }
+    if (params[0].y > 0.5 && textureLoad(tex_d, p, 0).w > 1.5) { alpha = max(alpha, 0.8); }
     // Blend in linear light: averaging compressed values would darken
     // sparkling glass and dim the highlights bloom and streaks feed on.
     let rgb = mix(taa_itm(from_ycocg(history)), center.rgb, alpha);

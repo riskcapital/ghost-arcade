@@ -514,6 +514,9 @@ pub(crate) struct ForgeSceneDesc {
     pub(crate) finish: Option<MaterialFinish>,
     /// Live gobos: (light index, layer id, strength), at most `GOBO_SLOTS`.
     pub(crate) gobos: Vec<(usize, String, f32)>,
+    /// Refractive caustics (`optics.caustics`, `"auto"` by `qualityTier`)
+    /// and their strength (`optics.causticStrength`).
+    pub(crate) caustics: (super::caustics::CausticMode, f32),
 }
 
 /// The camera `motion` moves it to at `time`.
@@ -610,6 +613,7 @@ impl ForgeSceneDesc {
             max_coc: f(o, "maxCoc", 0.0, 64.0, d.max_coc),
             aa: o.get("aa").and_then(Value::as_bool).unwrap_or(false),
             taa: o.get("taa").and_then(Value::as_bool).unwrap_or(TAA_BY_DEFAULT),
+            reactive_glass: o.get("reactiveGlass").and_then(Value::as_bool).unwrap_or(false),
             ssr: match o.get("ssr") {
                 Some(Value::Bool(on)) => if *on { 1.0 } else { 0.0 },
                 _ => f(o, "ssr", 0.0, 1.0, SSR_BY_DEFAULT),
@@ -654,7 +658,11 @@ impl ForgeSceneDesc {
                 .take(super::gobo::GOBO_SLOTS as usize)
                 .collect()
         });
-        Self { camera, lights, fog, smoke, optics, ambient, producers, environment, motion, finish, gobos }
+        let caustics = (
+            super::caustics::CausticMode::parse(o.get("caustics").and_then(Value::as_str), params.get("qualityTier").or_else(|| p.get("qualityTier")).and_then(Value::as_str)),
+            f(o, "causticStrength", 0.0, 4.0, 1.0),
+        );
+        Self { camera, lights, fog, smoke, optics, ambient, producers, environment, motion, finish, gobos, caustics }
     }
 
     /// Producers named in the description that draw nothing yet.
@@ -1378,7 +1386,38 @@ impl ForgeLayer {
             self.forge.plume = desc.smoke;
             let gobos: Vec<_> = self.gobo_frames.iter().map(|(light, view, rect, strength)| (*light, view, *rect, *strength)).collect();
             self.forge.set_gobos(device, encoder, &gobos);
+            // Caustics: the shadowed spots whose cone holds glass in view.
+            let (mode, strength) = desc.caustics;
+            let volumes: Vec<&super::sdf_volume::SdfVolume> = match (&self.matter, mode) {
+                (Some(matter), m) if m != super::caustics::CausticMode::Off => matter.drawn_volumes(),
+                _ => Vec::new(),
+            };
+            let aspect = self.forge.display_aspect.unwrap_or(self.width as f32 / self.height.max(1) as f32);
+            let camera_vp = scene.camera.view_projection(aspect);
+            let mut spots = Vec::new();
+            let mut shadow_layer = 0usize;
+            self.forge.caustic_lights = [0.0; super::MAX_LIGHTS];
+            for (i, light) in scene.lights.iter().take(super::MAX_LIGHTS).enumerate() {
+                if !light.casts_shadow || shadow_layer >= super::MAX_SHADOWED {
+                    continue;
+                }
+                let layer = shadow_layer;
+                shadow_layer += 1;
+                let vp = light.view_projection();
+                if volumes.iter().filter_map(|v| v.bounds()).any(|(lo, hi)| super::caustics::box_in_view(lo, hi, &vp, &camera_vp)) {
+                    spots.push(super::caustics::CausticSpot { layer, view_proj: vp, position: light.position });
+                    self.forge.caustic_lights[i] = strength;
+                }
+            }
+            if !spots.is_empty() && self.forge.caustics.is_none()
+                && let Some(matter) = &self.matter
+            {
+                self.forge.caustics = Some(super::caustics::Caustics::new(device, matter.volume_layout(), self.width.max(1), self.height.max(1)));
+            }
             let prepared = self.forge.prepare(device, queue, &scene);
+            if let Some(caustics) = &self.forge.caustics {
+                caustics.encode(device, encoder, self.forge.frame_buffer(), &spots, &volumes, mode, desc.fog.ground);
+            }
             match self.matter.as_mut() {
                 Some(matter) => {
                     let aspect = self.forge.display_aspect.unwrap_or(self.width as f32 / self.height.max(1) as f32);

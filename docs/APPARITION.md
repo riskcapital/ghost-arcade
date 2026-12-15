@@ -34,6 +34,18 @@ Reactive pixels: animated SDF glass writes `roughness + 2` into the G-buffer's n
 
 Any spot light can carry a layer's picture: `goboSource: "layer-frame:<id>"` and `goboAmount` (0..1) on the light. Up to four spots per scene share one texture array (`gobo.rs`, 4 × 512²) at binding 7 of the lit frame, so every 3D pipeline takes one binding. Each frame the core blits each picked layer's current frame into its slot. `gobo()` in the shared light functions multiplies the spot's light by the picture over the square its cone projects, so the picture lands on lit surfaces and in the volumetric haze alike. A layer cannot light itself. The kinetic systems offer a picker per spot (**Lighting → Gobo · <spot>**, and **Gobo strength**). They move to a stage light editor with Apparition Stage.
 
+### Caustics
+
+`optics.caustics`: `"full"`, `"floor"`, `"off"` (default), or `"auto"`, which follows the app's quality tier (`qualityTier`, added by the app): full on High and Ultra, floor only on Balanced, off on Low. `optics.causticStrength` sets the strength (default 1).
+
+Per shadowed spot whose cone holds a glass or liquid volume that is in view (a CPU test on the volume's box), `caustics.rs` traces 128² photons from the lamp. Each refracts into and out of the volume's field, red, green and blue at their own index, so the light splits. It then lands:
+- in full mode, on last frame's depth along its new path (glass counts as clear: it marks itself reactive), else on the stage floor;
+- in floor mode, on the floor only.
+
+Landings splat into a 128² light-space map per shadow layer (binding 8 of the lit frame), as photon density with the nearest landing's depth in alpha. `spot_radiance` adds it on surfaces within a few centimeters of that depth, where the glass's shadow has taken the direct light away.
+
+Kinetic systems: **Lighting → Caustics** (Auto, Every surface, Floor only, Off; default Off) and **Caustic strength**.
+
 ### Surface finishes
 
 Materials take an optional finish over the base PBR surface (`material` keys on a producer, or a scene-level `finish` that covers every metal surface without its own):

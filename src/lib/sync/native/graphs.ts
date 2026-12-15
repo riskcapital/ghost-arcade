@@ -813,6 +813,14 @@ export function graphParamsKey(params: Record<string, any>): string {
   return key;
 }
 
+/** The app's quality tier on a forge scene, so `optics.caustics: "auto"`
+ *  can follow it (full on High and Ultra, floor only on Balanced). */
+function withQualityTier<T>(params: T, quality: NativeGraphQualityState): T {
+  const forge = (params as { forge?: Record<string, unknown> } | null)?.forge;
+  if (forge && typeof forge === 'object') forge.qualityTier = quality.tier;
+  return params;
+}
+
 export function nativeGraphParamsForLayer(
   layer: Layer,
   kind: NativeGraphRouteKind,
@@ -826,20 +834,20 @@ export function nativeGraphParamsForLayer(
     const forgeShader = String(layer.gpuLayerContent?.shaderId || '').toLowerCase();
     // Music motion / an Audio Lab voice: the smooth-music payload on the Specter's producers.
     const motion = specterAudioMotion(layer.gpuLayerContent);
-    if (forgeShader === 'forge-orrery') return withAudioMotion(orreryParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion);
-    if (forgeShader === 'forge-bloom') return withAudioMotion(floraParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion);
-    if (forgeShader === 'forge-tectonic') return withAudioMotion(tectonicParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion);
-    if (forgeShader === 'forge-loom') return withAudioMotion(loomParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion);
-    if (forgeShader === 'forge-mill') return withAudioMotion(millParams(layer.gpuLayerContent?.params), motion);
-    if (forgeShader.startsWith('apparition:')) return apparitionLayerParams(forgeShader, layer.gpuLayerContent?.params, liveEmittersFor(layer.id));
+    if (forgeShader === 'forge-orrery') return withQualityTier(withAudioMotion(orreryParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion), quality);
+    if (forgeShader === 'forge-bloom') return withQualityTier(withAudioMotion(floraParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion), quality);
+    if (forgeShader === 'forge-tectonic') return withQualityTier(withAudioMotion(tectonicParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion), quality);
+    if (forgeShader === 'forge-loom') return withQualityTier(withAudioMotion(loomParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion), quality);
+    if (forgeShader === 'forge-mill') return withQualityTier(withAudioMotion(millParams(layer.gpuLayerContent?.params), motion), quality);
+    if (forgeShader.startsWith('apparition:')) return withQualityTier(apparitionLayerParams(forgeShader, layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), quality);
     if (forgeShader === 'forge-sculpture' || forgeShader === 'forge-room') {
       const signals = get(dataHubLayout).signals;
       const rowOf = (name: string) => signals.find((s) => s.name === name)?.index ?? -1;
-      return forgeShader === 'forge-room'
+      return withQualityTier(forgeShader === 'forge-room'
         ? forgeRoomParams(layer.gpuLayerContent?.params, rowOf)
-        : forgeSculptureParams(layer.gpuLayerContent?.params, rowOf);
+        : forgeSculptureParams(layer.gpuLayerContent?.params, rowOf), quality);
     }
-    return withAudioMotion(forgeMatterParams(layer.gpuLayerContent?.params, forgeLayerBelow(layer.id, layers), layers, liveEmittersFor(layer.id)), motion);
+    return withQualityTier(withAudioMotion(forgeMatterParams(layer.gpuLayerContent?.params, forgeLayerBelow(layer.id, layers), layers, liveEmittersFor(layer.id)), motion), quality);
   }
   // A Map Blocks wall: its scene, its room a layer's frame (mapBlocks.ts).
   if (kind === 'forge' && layer.type === 'map-blocks') return mapBlocksForgeParams(layer, layers ?? []);

@@ -51,6 +51,7 @@ pub(crate) mod ssr;
 pub(crate) mod taa;
 pub(crate) mod finish;
 pub(crate) mod gobo;
+pub(crate) mod caustics;
 mod radiance_wgsl;
 pub(crate) mod sdf_volume;
 pub(crate) mod volumetrics;
@@ -192,6 +193,7 @@ pub(crate) const LIGHT_FNS: &str = r#"
 @group(0) @binding(5) var env_irradiance: texture_2d<f32>;
 @group(0) @binding(6) var env_sampler: sampler;
 @group(0) @binding(7) var gobo_tex: texture_2d_array<f32>;
+@group(0) @binding(8) var caustic_tex: texture_2d_array<f32>;
 
 struct Light {
     view_proj: mat4x4f,
@@ -199,7 +201,7 @@ struct Light {
     dir: vec4f,     // xyz (where it points), cos outer
     color: vec4f,   // rgb * intensity (radiance at 1 m), cos inner
     params: vec4f,  // gobo amount, pcf radius (texels), gobo scale, depth bias
-    gobo: vec4f,    // live gobo slot (< 0: none), strength
+    gobo: vec4f,    // live gobo slot (< 0: none), strength, caustics on, caustic strength
 };
 
 fn light_count() -> u32 { return min(u32(frame.misc.x), arrayLength(&lights)); }
@@ -255,7 +257,18 @@ fn spot_radiance(i: u32, world: vec3f, n: vec3f, taps: i32) -> vec3f {
         }
         visibility *= step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
     }
-    return li.color.rgb * cone * visibility * gobo(li, ndc.xy) / d2;
+    // Light the glass focused here (caustics.rs): on surfaces only, where
+    // the glass's own shadow took the direct light away.
+    var caustic = vec3f(0.0);
+    if (taps > 1 && li.gobo.z > 0.5 && li.pos.w >= 0.0) {
+        let c = textureSampleLevel(caustic_tex, env_sampler, uv, i32(li.pos.w), 0.0);
+        // Only where the light landed: within a few centimetres of its depth
+        // from the lamp (spot frusta span 0.2..60 m), not along the whole ray.
+        let range = 60.0 / (0.2 - 60.0);
+        let gap = abs(range * 0.2 / (ndc.z + range) - range * 0.2 / (c.a + range));
+        caustic = c.rgb * li.gobo.w * (1.0 - smoothstep(0.06, 0.3, gap));
+    }
+    return li.color.rgb * cone * (visibility * gobo(li, ndc.xy) + caustic) / d2;
 }
 
 /// Equirectangular lookup direction -> uv.
@@ -404,11 +417,14 @@ pub(crate) struct OpticsSettings {
     pub(crate) taa: bool,
     /// Screen-space reflections on glossy metal and lacquer, 0 (off)..1.
     pub(crate) ssr: f32,
+    /// Temporal AA takes mostly the current frame on glass marked reactive
+    /// (a scene whose glass sparkles somewhere new each frame).
+    pub(crate) reactive_glass: bool,
 }
 
 impl Default for OpticsSettings {
     fn default() -> Self {
-        Self { bloom: 0.06, streak: 0.04, dispersion: 0.0025, exposure: 1.0, shutter: 0.5, vignette: 0.35, dither: 1.0, max_coc: 28.0, aa: false, taa: false, ssr: 0.0 }
+        Self { bloom: 0.06, streak: 0.04, dispersion: 0.0025, exposure: 1.0, shutter: 0.5, vignette: 0.35, dither: 1.0, max_coc: 28.0, aa: false, taa: false, ssr: 0.0, reactive_glass: false }
     }
 }
 
@@ -792,6 +808,11 @@ pub(crate) struct GhostForge {
     /// Live gobos: the slots, and which light shows which (slot, strength).
     pub(crate) gobos: gobo::GoboAtlas,
     gobo_lights: [Option<(usize, f32)>; MAX_LIGHTS],
+    /// Caustics: the maps (made with the first glass volume), which lights
+    /// show theirs this frame and how strongly, and a stand-in when off.
+    pub(crate) caustics: Option<caustics::Caustics>,
+    pub(crate) caustic_lights: [f32; MAX_LIGHTS],
+    no_caustics: wgpu::TextureView,
     /// The last prepared scene time: a step back or a jump resets the
     /// temporal antialiasing history (a seek).
     last_time: Option<f32>,
@@ -842,6 +863,20 @@ impl GhostForge {
             last_time: None,
             gobos: gobo::GoboAtlas::new(device),
             gobo_lights: [None; MAX_LIGHTS],
+            caustics: None,
+            caustic_lights: [0.0; MAX_LIGHTS],
+            no_caustics: device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some("Forge No Caustics"),
+                    size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba16Float,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                })
+                .create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() }),
             hiz: None,
             display_aspect: None,
         }
@@ -861,6 +896,11 @@ impl GhostForge {
                 self.gobo_lights[*light] = Some((slot, *strength));
             }
         }
+    }
+
+    /// The frame uniform buffer (passes outside the forge that read `frame`).
+    pub(crate) fn frame_buffer(&self) -> &wgpu::Buffer {
+        &self.frame
     }
 
     /// Forget temporal history (a camera cut).
@@ -903,7 +943,7 @@ impl GhostForge {
         self.optics.taa = scene.optics.taa.then(|| {
             let jitter = taa::taa_jitter(self.frame_index, self.targets.width, self.targets.height);
             uniforms.jitter(jitter);
-            taa::TaaFrame { reset: self.frame_index == 0 || seek }
+            taa::TaaFrame { reset: self.frame_index == 0 || seek, reactive: scene.optics.reactive_glass }
         });
         // Reflections: last frame's picture and depth, once there is one
         // (not across a cut or a seek, whose last frame is elsewhere).
@@ -928,6 +968,12 @@ impl GhostForge {
         for (light, gobo) in packed.iter_mut().zip(self.gobo_lights.iter()) {
             light.gobo = gobo.map_or([-1.0, 0.0, 0.0, 0.0], |(slot, strength)| [slot as f32, strength, 0.0, 0.0]);
         }
+        for (light, strength) in packed.iter_mut().zip(self.caustic_lights.iter()) {
+            if *strength > 0.0 && self.caustics.is_some() {
+                light.gobo[2] = 1.0;
+                light.gobo[3] = *strength;
+            }
+        }
         if !packed.is_empty() {
             queue.write_buffer(&self.lights, 0, bytemuck::cast_slice(&packed));
         }
@@ -949,6 +995,7 @@ impl GhostForge {
                 wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&self.environment.irradiance) },
                 wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(&self.environment.sampler) },
                 wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&self.gobos.view) },
+                wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(self.caustics.as_ref().map_or(&self.no_caustics, |c| &c.view)) },
             ],
         });
         let draws = scene.meshes.iter().map(|draw| (draw, self.geometry.draw_bind_group(device, draw))).collect();
@@ -996,6 +1043,10 @@ impl GhostForge {
     /// The optics into `output`; ends the frame.
     pub(crate) fn encode_optics(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, output: &wgpu::TextureView) {
         self.optics.encode(device, encoder, &self.kit, &self.frame, &self.targets, output, self.moving);
+        // Next frame's caustics land on this frame's depth (glass made clear).
+        if let Some(caustics) = self.caustics.as_mut() {
+            caustics.encode_receivers(device, encoder, &self.targets.depth.1, &self.targets.norm_rough.1);
+        }
         // Next frame's reflections march this frame's depth.
         if let Some(hiz) = self.hiz.as_mut() {
             hiz.encode(device, encoder, &self.targets.depth.1, &self.kit.dummy_2d);

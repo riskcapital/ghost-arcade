@@ -117,7 +117,7 @@ export function millParams(values?: Record<string, unknown> | null) {
       ...(lamp ? [{ ...spot(position, lightColor, intensity), target: [0, 0.8, 0], angle: cone, innerAngle: cone * 0.58, softness: 0.65 }] : [])]),
     smoke: forgeSmoke(p, n),
     fog: { density: n('smoke') * 0.022, noise: 1, far: 7, ambient: 0.001, heightFalloff: 0.1 },
-    optics: { maxCoc: 13, bloom: n('bloom'), exposure: n('exposure'), streak: 0.002, dispersion: 0.001, vignette: 0.32, ...apparitionOptics(p, LOOK_DEFAULTS) },
+    optics: { maxCoc: 13, bloom: n('bloom'), exposure: n('exposure'), streak: 0.002, dispersion: 0.001, vignette: 0.32, ...apparitionOptics(p, LOOK_DEFAULTS), reactiveGlass: true },
     finish: apparitionFinish(p),
     producers: [
       { kind: 'matter', preset: 'gyroid-glass', backdrop: 'black', millGrid: grid, millCore, rotation: n('rotation'), evolution: n('evolution'), coreScale: n('coreSize'), morphSpeed: n('speed'), ior: 1.49, dispersion: 0.016, frost: 0.035 },

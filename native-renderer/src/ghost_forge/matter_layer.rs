@@ -929,6 +929,19 @@ fn cavity_read(
 }
 
 impl MatterLayer {
+    /// The glass and liquid volumes it draws (what caustics refract through).
+    pub(crate) fn drawn_volumes(&self) -> Vec<&SdfVolume> {
+        let model_collider = !self.filling && self.voxelized.is_some_and(|(_, count, _)| count != LOGO_MARK);
+        let mut volumes: Vec<&SdfVolume> = if model_collider || self.walls_hidden { Vec::new() } else { self.volume.iter().map(|(_, v)| v).collect() };
+        volumes.extend(self.liquid.iter());
+        volumes
+    }
+
+    /// The SDF volume layout (group 1 of a pass that marches the volumes).
+    pub(crate) fn volume_layout(&self) -> &wgpu::BindGroupLayout {
+        &self.matter.sdf.volume_layout
+    }
+
     pub(crate) fn new(device: &wgpu::Device, forge: &GhostForge) -> Self {
         Self {
             matter: Matter::new(device, forge),

@@ -814,7 +814,7 @@ fn liquid_resolve(@builtin(global_invocation_id) id: vec3u) {
 "#;
 
 /// Marching and shading, shared by the opaque, glass and shadow passes.
-const MARCH_WGSL: &str = r#"
+pub(crate) const MARCH_WGSL: &str = r#"
 @group(1) @binding(0) var<uniform> vol: Volume;
 @group(1) @binding(1) var sdf_tex: texture_3d<f32>;
 @group(1) @binding(2) var sdf_sampler: sampler;
@@ -1477,7 +1477,7 @@ pub(crate) struct SdfVolume {
 
 /// The passes every volume draws through (one set per forge).
 pub(crate) struct SdfPasses {
-    volume_layout: wgpu::BindGroupLayout,
+    pub(crate) volume_layout: wgpu::BindGroupLayout,
     /// Bound where a volume shows no picture of its own.
     no_picture: wgpu::TextureView,
     pub(crate) scene_layout: wgpu::BindGroupLayout,
@@ -1507,7 +1507,8 @@ fn storage_entry(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
 
 impl SdfPasses {
     pub(crate) fn new(device: &wgpu::Device, lit_layout: &wgpu::BindGroupLayout) -> Self {
-        let stages = wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT;
+        // Compute too: caustics march the volumes (caustics.rs).
+        let stages = wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE;
         let volume_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Forge SDF Volume"),
             entries: &[
@@ -2213,6 +2214,11 @@ impl SdfVolume {
 
     pub(crate) fn is_glass(&self) -> bool {
         self.desc.as_ref().is_some_and(|d| d.look.glass)
+    }
+
+    /// The volume's box in world space (none before its first build).
+    pub(crate) fn bounds(&self) -> Option<([f32; 3], [f32; 3])> {
+        self.desc.as_ref().map(|d| (d.min, d.max))
     }
 
     pub(crate) fn casts_shadow(&self) -> bool {
