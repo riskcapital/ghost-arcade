@@ -95,3 +95,33 @@ describe('a bundle as a Forge scene', () => {
     expect(forge.camera.position[0]).toBeCloseTo(0);
   });
 });
+
+describe('engine capabilities a bundle declares', () => {
+  const bundleWith = (over: Record<string, unknown>) => {
+    const { manifest: m, issues } = validateManifest(manifest(over));
+    expect(issues).toEqual([]);
+    return { manifest: m!, mesh: SAMPLE_FILES[Object.keys(SAMPLE_FILES)[0] as keyof typeof SAMPLE_FILES].mesh, field: '' } as any;
+  };
+
+  it('adds nothing for a bundle that declares none', () => {
+    const { forge } = apparitionParams(bundleWith({}), {}) as { forge: any };
+    expect(forge.smoke).toBeUndefined();
+    expect(forge.producers.some((p: any) => p.kind === 'cloth')).toBe(false);
+  });
+
+  it('turns on the shared fluid, stirred by Conduct fingers, and hangs cloth', () => {
+    const b = bundleWith({ capabilities: ['fluid', 'cloth'], stage: { smoke: { density: 1.2 }, cloth: [{ position: [0, 2, 0], pin: 'corners' }] } });
+    const live = { emitters: [{ x: 0.5, y: 0, z: 0, vx: 1, vy: 0, force: 1, color: null }], shake: 0 } as any;
+    const { forge } = apparitionParams(b, {}, live) as { forge: any };
+    expect(forge.smoke).toMatchObject({ density: 1.2 });
+    expect(forge.smoke.impulses).toHaveLength(1);
+    expect(forge.smoke.impulses[0].velocity[0]).toBe(2);
+    expect(forge.producers.find((p: any) => p.kind === 'cloth')).toMatchObject({ position: [0, 2, 0], pin: 'corners' });
+  });
+
+  it('reports an unknown capability and a sheet without a position', () => {
+    const { issues } = validateManifest(manifest({ capabilities: ['teleport'], stage: { cloth: [{ size: [1, 1] }] } }));
+    expect(issues.map((i) => i.message).join(' ')).toMatch(/teleport/);
+    expect(issues.map((i) => i.message).join(' ')).toMatch(/stage.cloth\[0\]/);
+  });
+});

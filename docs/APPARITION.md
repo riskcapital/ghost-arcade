@@ -46,6 +46,19 @@ Landings splat into a 128² light-space map per shadow layer (binding 8 of the l
 
 Kinetic systems: **Lighting → Caustics** (Auto, Every surface, Floor only, Off; default Off) and **Caustic strength**.
 
+### Shared fluid and cloth
+
+The stage smoke's field is the engine's shared fluid (`fluid.rs`, `plume.wgsl`): 64³ cells over a 3.2 m tank, with semi-Lagrangian advection, a Jacobi pressure projection and decay. It already flows around visible moving surfaces through the depth buffer. Up to 16 impulses a frame stir it (centre, radius, velocity, smoke added):
+- a scene's `smoke.impulses`;
+- every lamp that moved since last frame (the Loom's pendulum, the Orrery's beacon);
+- every mesh whose origin moved.
+
+It runs while the stage smoke is on (`smoke.density` > 0). That adds 0.11-0.17 ms at 1080p on an RTX 4070 Laptop GPU.
+
+`cloth` producers (`xpbd.rs`) hang GPU cloth from their top edge, their corners or nothing (`pin`). Distance constraints run along rows, columns and diagonals, bending constraints two apart, with XPBD compliance (`stretch`, `bend`). Four substeps of six Jacobi iterations per frame, with gravity, the shared fluid's velocity as wind plus `wind`, drag, and collisions with the floor and up to four `spheres`. The sheet writes straight into a G-buffer mesh (48 × 48: 0.12 ms).
+
+`.apparition` bundles opt in through `capabilities: ["fluid", "cloth"]` in the manifest, with `stage.smoke` (density, swirl, lift) and `stage.cloth` (sheets). With `fluid`, the bundle's Conduct fingers (iPad or mouse) stir the field. Studio's cloth and 3D fluid nodes compile to these keys.
+
 ### Surface finishes
 
 Materials take an optional finish over the base PBR surface (`material` keys on a producer, or a scene-level `finish` that covers every metal surface without its own):

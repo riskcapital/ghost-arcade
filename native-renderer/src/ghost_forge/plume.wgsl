@@ -4,10 +4,16 @@
 @group(1) @binding(4) var stage_depth: texture_depth_2d;
 const TANK = vec3f(0.0, 1.0, 0.0);
 const SPAN = 3.2;
-const CELL = SPAN / 48.0;
+const CELL = SPAN / 64.0;
+
+// Impulses this frame (fluid.rs): each two vec4s, centre + radius, then
+// velocity (m/s) + smoke it adds. Producers, moving lights and moving
+// meshes stir the shared field with them.
+struct Impulses { count: vec4u, items: array<vec4f, 32> };
+@group(1) @binding(5) var<uniform> impulses: Impulses;
 
 fn tank_uv(p: vec3f) -> vec3f { return (p - TANK) / SPAN + 0.5; }
-fn world_cell(id: vec3u) -> vec3f { return TANK + (vec3f(id) - 23.5)*CELL; }
+fn world_cell(id: vec3u) -> vec3f { return TANK + (vec3f(id) - 31.5)*CELL; }
 fn bounds_weight(uv: vec3f) -> f32 {
     let q = abs(uv - 0.5);
     return 1.0 - smoothstep(0.40, 0.50, max(q.x, max(q.y,q.z)));
@@ -64,11 +70,19 @@ fn advect_plume(@builtin(global_invocation_id) id: vec3u) {
     let feed = exp(-dot(jet,jet)*1.8) * (0.28+1.45*value_noise(p*7.0+vec3f(0,-t,0)));
     rho = mix(rho,1.6,1.0-exp(-feed*dt*8.0));
     vel.y += dt * rho * m.y * 0.8;
+    for (var i = 0u; i < min(impulses.count.x, 16u); i++) {
+        let at = impulses.items[i * 2u];
+        let push = impulses.items[i * 2u + 1u];
+        let d = p - at.xyz;
+        let f = exp(-dot(d, d) / max(at.w * at.w, 1e-4));
+        vel = mix(vel, push.xyz, clamp(f * dt * 9.0, 0.0, 1.0));
+        rho += push.w * f * dt * 4.0;
+    }
     let contact = deflect(p,vel);
     textureStore(froxels_out,id,vec4f(contact.xyz,rho*contact.w));
 }
 
-fn cell(p: vec3i) -> vec4f { return textureLoad(froxels_in,clamp(p,vec3i(0),vec3i(47)),0); }
+fn cell(p: vec3i) -> vec4f { return textureLoad(froxels_in,clamp(p,vec3i(0),vec3i(63)),0); }
 const X = vec3i(1,0,0);
 const Y = vec3i(0,1,0);
 const Z = vec3i(0,0,1);

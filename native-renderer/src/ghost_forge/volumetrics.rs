@@ -197,6 +197,8 @@ struct Smoke {
 
 pub(crate) struct FroxelFog {
     smoke: Option<Smoke>,
+    /// This frame's impulses into the shared field (`set_impulses`).
+    impulses: wgpu::Buffer,
     sim: [wgpu::ComputePipeline; 4],
     inject: wgpu::ComputePipeline,
     integrate: wgpu::ComputePipeline,
@@ -278,6 +280,7 @@ impl FroxelFog {
                     },
                     count: None,
                 },
+                super::uniform_layout_entry(5, wgpu::ShaderStages::COMPUTE),
             ],
         });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -302,6 +305,12 @@ impl FroxelFog {
         let apply_module = kit.module(device, "Forge Fog Apply", APPLY_SHADER);
         Self {
             smoke: None,
+            impulses: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Forge Fluid Impulses"),
+                size: (16 + 32 * 16) as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
             sim: ["advect_plume", "plume_divergence", "plume_pressure", "plume_project"].map(compute),
             inject: compute("inject"),
             integrate: compute("integrate"),
@@ -318,6 +327,25 @@ impl FroxelFog {
         }
     }
 
+    /// Stir the shared field this frame: up to 16 (centre, radius,
+    /// velocity, smoke added).
+    pub(crate) fn set_impulses(&self, queue: &wgpu::Queue, impulses: &[super::fluid::Impulse]) {
+        let mut data = [[0f32; 4]; 33];
+        let count = impulses.len().min(16);
+        data[0] = [f32::from_bits(count as u32), 0.0, 0.0, 0.0];
+        for (i, imp) in impulses.iter().take(16).enumerate() {
+            data[1 + i * 2] = [imp.position[0], imp.position[1], imp.position[2], imp.radius];
+            data[2 + i * 2] = [imp.velocity[0], imp.velocity[1], imp.velocity[2], imp.smoke];
+        }
+        queue.write_buffer(&self.impulses, 0, bytemuck::cast_slice(&data));
+    }
+
+    /// The shared field's velocity and smoke (the tank, plume.wgsl), while
+    /// the stage smoke runs: what cloth reads as wind.
+    pub(crate) fn field(&self) -> Option<&wgpu::TextureView> {
+        self.smoke.as_ref().map(|s| &s.volumes[0].1)
+    }
+
     // No simulation textures or dispatches for a haze-only scene.
     pub(super) fn prepare_smoke(&mut self, device: &wgpu::Device, time: f32, u: &mut [[f32;4];5]) {
         if u[0][0] <= 0.0 {
@@ -326,7 +354,7 @@ impl FroxelFog {
         }
         let fresh = self.smoke.is_none();
         let sim = self.smoke.get_or_insert_with(|| Smoke {
-            volumes: ["Plume", "Advected", "Pressure A", "Pressure B"].map(|name| volume(device,name,[48;3])),
+            volumes: ["Plume", "Advected", "Pressure A", "Pressure B"].map(|name| volume(device,name,[64;3])),
             last: time, clock: 0.0, advance: true,
         });
         let reset = fresh || time < sim.last;
@@ -357,6 +385,7 @@ impl FroxelFog {
                     wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.sampler) },
                     wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(field) },
                     wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(depth) },
+                    wgpu::BindGroupEntry { binding: 5, resource: self.impulses.as_entire_binding() },
                 ],
             })
         };
@@ -377,7 +406,7 @@ impl FroxelFog {
                 for (stage,index) in [(0,0),(1,1),(2,2),(2,3),(2,2),(2,3),(2,2),(2,3),(3,4)] {
                     sim.set_pipeline(&self.sim[stage]);
                     sim.set_bind_group(1,&groups[index],&[]);
-                    sim.dispatch_workgroups(12,12,12);
+                    sim.dispatch_workgroups(16,16,16);
                 }
             }
             &a.1
