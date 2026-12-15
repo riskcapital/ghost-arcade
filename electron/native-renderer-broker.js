@@ -3709,6 +3709,7 @@ export function normalizeStatus(status, previous = makeDefaultStatus()) {
     frames_presented: Number(status.frames_presented ?? previous.frames_presented ?? 0),
     // Only when the core runs with GA_CORE_CHURN_PROBE=1 (churn_probe.rs).
     ...(status.gpu_object_churn ? { gpu_object_churn: status.gpu_object_churn } : {}),
+    frame_profile: status.frame_profile ?? null,
     ...(status.gpu_pass_timing ? { gpu_pass_timing: status.gpu_pass_timing } : {}),
     effect_shader_specialised_draws: Number(status.effect_shader_specialised_draws ?? previous.effect_shader_specialised_draws ?? 0),
     effect_shader_shared_draws: Number(status.effect_shader_shared_draws ?? previous.effect_shader_shared_draws ?? 0),

@@ -845,6 +845,7 @@ pub(crate) struct ForgeLayer {
     rig_focus: Option<f32>,
     last_angle: Option<f32>,
     stage_owner: Option<String>,
+    glass_budget: GlassBudget,
     /// Last frame's camera and model matrices, for velocity.
     prev: Option<(Camera, Vec<Mat4>)>,
     /// A one-thread no-op dispatch that carries the `forge-layer` timestamps
@@ -925,6 +926,7 @@ impl ForgeLayer {
             rig_focus: None,
             last_angle: None,
             stage_owner: None,
+            glass_budget: GlassBudget::default(),
         }
     }
 
@@ -1107,7 +1109,7 @@ impl ForgeLayer {
                 let extras = desc.producers.iter().filter_map(|p| match p {
                     Producer::Matter(d) => Some(d), _ => None,
                 }).enumerate().skip(1).map(|(i, d)| (d, desc.places.instance("matter", i)));
-                matter.stage_cores(device, queue, encoder, time, extras);
+                matter.stage_cores(device, queue, encoder, time, self.glass_budget.quarters(), extras);
             }
             None => self.matter = None,
         }
@@ -1671,6 +1673,9 @@ impl crate::App {
         } else {
             layer.supersample = None;
         }
+        let quality = scene_params(&graph_layer.params).get("secondaryGlass").and_then(Value::as_str);
+        let (_, last, _, _, sample, _) = renderer.gpu_timing_stats();
+        layer.glass_budget.observe(quality, sample, last.max(renderer.frame_gpu_ms()), self.target_fps);
         // The frame is stretched to the output: draw at the output's shape.
         let (out_w, out_h) = (renderer.config.width.max(1), renderer.config.height.max(1));
         layer.set_display_aspect(((target.width, target.height) != (out_w, out_h)).then_some(out_w as f32 / out_h as f32));
@@ -2157,4 +2162,59 @@ mod tests {
             }
         }
     }
+}
+
+/// Only secondary Stage fields change resolution. Each step allocates a
+/// volume, so require sustained pressure and a much longer recovery.
+#[derive(Default)]
+struct GlassBudget {
+    level: u32,
+    sample: u64,
+    pressure: u32,
+    headroom: u32,
+    auto_target: u32,
+}
+
+impl GlassBudget {
+    fn quarters(&self) -> u32 { 4 - self.level }
+
+    fn observe(&mut self, mode: Option<&str>, sample: u64, ms: f64, fps: u32) {
+        if mode != Some("auto") || fps == 0 {
+            let level = match mode { Some("medium") => 1, Some("low") => 2, _ => 0 };
+            *self = Self { level, ..Default::default() };
+            return;
+        }
+        if self.auto_target != fps || sample < self.sample {
+            *self = Self { auto_target: fps, ..Default::default() };
+        }
+        if sample == self.sample || !ms.is_finite() || ms <= 0. { return; }
+        self.sample = sample;
+        let load = ms * fps as f64 / 1000.;
+        self.pressure = if load > 1.03 { self.pressure.saturating_add(1) } else { 0 };
+        self.headroom = if load < 0.70 { self.headroom.saturating_add(1) } else { 0 };
+        if self.pressure >= 45 && self.level < 2 {
+            self.level += 1;
+            self.pressure = 0;
+        } else if self.headroom >= 300 && self.level > 0 {
+            self.level -= 1;
+            self.headroom = 0;
+        }
+    }
+}
+
+#[test]
+fn glass_budget_requires_fresh_samples_and_sustained_load() {
+    let mut b = GlassBudget::default();
+    for _ in 0..100 { b.observe(Some("auto"), 1, 22., 60); }
+    assert_eq!(b.quarters(), 4);
+    for i in 2..=45 { b.observe(Some("auto"), i, 22., 60); }
+    assert_eq!(b.quarters(), 3);
+    for i in 46..=344 { b.observe(Some("auto"), i, 8., 60); }
+    assert_eq!(b.quarters(), 3);
+    b.observe(Some("auto"), 345, 8., 60);
+    assert_eq!(b.quarters(), 4);
+    b.observe(Some("low"), 346, 8., 60);
+    assert_eq!(b.quarters(), 2);
+    b.observe(None, 347, 25., 60);
+    assert_eq!(b.quarters(), 4);
 }

@@ -735,7 +735,17 @@ export interface NativeGraphWorkloadReport {
   macCormack?: boolean;
 }
 
+export interface FrameDistribution {
+  count: number;
+  p50: number;
+  p95: number;
+  p99: number;
+  over: number;
+}
+
 export interface RendererStatus {
+  frame_profile?: { target: number; wall: FrameDistribution | null; forge: FrameDistribution | null } | null;
+  gpu_pass_timing?: { frames: number; passes: Record<string, [number, number]> };
   running: boolean;
   backend: BackendKind | null;
   backend_ready: boolean;
