@@ -145,7 +145,7 @@
   import VJSVGClipPanel from './VJSVGClipPanel.svelte';
   import { isUsableSvgSource } from '../svg/svgSourceCheck';
   import LEDFXPanel from './LEDFXPanel.svelte';
-  import { getShaderDef } from '../renderer/gpuShaderCatalog';
+  import { specterClip } from '../specters/specters';
   // Same build-time JS animation catalog used by mapping-mode MediaTray.
   // @ts-expect-error virtual module supplied by vite plugin
   import bundledThreeJSItems from 'virtual:threejs-bundles';
@@ -1349,6 +1349,10 @@
     effectType?: IntegratedEffectType;
     /** A GPU cell that starts on this shader (the Kinect card: 'depth-fx'). */
     shaderId?: string;
+    /** A Specter card's Look, picture and source. */
+    lookId?: string;
+    thumbnail?: string;
+    src?: string;
   };
 
   type MediaTrayMediaPayload = {
@@ -1392,12 +1396,15 @@
   };
 
   type MediaTrayCreatorPayload = {
-    id: 'gpu-shader' | 'text-creator' | 'performer';
+    id: string;
     type: 'gpu' | 'text' | 'synthvision';
     name: string;
-    src: 'gpu-layer' | 'text-layer' | 'performer';
+    src: string;
     /** GPU cells only: the shader to start on instead of the default. */
     shaderId?: string;
+    /** Specter cards: the Look to start on, and the card's picture. */
+    lookId?: string;
+    thumbnail?: string;
   };
 
   type MediaTrayPresetPayload = {
@@ -3227,19 +3234,8 @@
       };
     }
 
-    if (payload.type === 'gpu') {
-      const gpuLayerContent = createDefaultGPULayerContent();
-      if (payload.shaderId) gpuLayerContent.shaderId = payload.shaderId;
-      const shaderDef = getShaderDef(gpuLayerContent.shaderId);
-      gpuLayerContent.params = { ...(shaderDef?.defaultParams || {}) };
-      return {
-        id: generateUUID(),
-        type: 'gpu',
-        name: payload.name,
-        src: payload.src,
-        gpuLayerContent,
-      };
-    }
+    // A Specter card or Look (named, pictured, on its Look) or the plain GPU card.
+    if (payload.type === 'gpu') return specterClip(payload);
 
     if (payload.type === 'text') {
       return {
@@ -3660,17 +3656,7 @@
       };
       vjClipLauncher.setClip(layerIndex, columnIndex, vjClip, bank);
     } else if (draggedClip.type === 'gpu') {
-      const gpuLayerContent = createDefaultGPULayerContent();
-      if (draggedClip.shaderId) gpuLayerContent.shaderId = draggedClip.shaderId;
-      const shaderDef = getShaderDef(gpuLayerContent.shaderId);
-      gpuLayerContent.params = { ...(shaderDef?.defaultParams || {}) };
-      const vjClip: VJClip = {
-        id: generateUUID(),
-        type: 'gpu',
-        name: draggedClip.pluginName || 'GPU Shader',
-        src: 'gpu-layer',
-        gpuLayerContent,
-      };
+      const vjClip = specterClip({ name: draggedClip.pluginName || 'GPU Shader', src: draggedClip.src || 'gpu-layer', shaderId: draggedClip.shaderId, lookId: draggedClip.lookId, thumbnail: draggedClip.thumbnail });
       vjClipLauncher.setClip(layerIndex, columnIndex, vjClip, bank);
     } else if (draggedClip.type === 'text') {
       const vjClip: VJClip = {

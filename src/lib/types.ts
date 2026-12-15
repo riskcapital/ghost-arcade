@@ -594,6 +594,9 @@ export interface GPULayerContent {
    *  transparent while bright content stays solid. Applied at composite
    *  time by the layer's texture shader. */
   bgOpacity?: number;
+  /** The Look this content started from (a Specter dragged in on a Look). */
+  lookId?: string;
+  lookLabel?: string;
 }
 
 export function createDefaultGPULayerContent(): GPULayerContent {

@@ -211,6 +211,7 @@
   import { asUint8FrameData, type RawFrameData } from '$lib/canvas/frameData';
   import { formatGpuBytes, formatGpuMs, gpuLayerGraphStats, gpuQualityAppliedSummary } from '$lib/canvas/gpuStats';
   import { calcContainerSize, layoutOffsetWithin, nativePreviewChromeOffsetY } from '$lib/canvas/layout';
+  import { specterDropTarget } from '$lib/specters/specterMapping';
 
   // FPS tracking
   let fpsFrameCount = 0;
@@ -7906,6 +7907,7 @@
   class:output-mode={isOsrMode || isOutputMode}
   class:native-primary-source={nativePrimaryActive()}
   bind:this={wrapperEl}
+  use:specterDropTarget
 >
   <div
     class="canvas-container"
