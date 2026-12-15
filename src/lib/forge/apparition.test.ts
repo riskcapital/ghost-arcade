@@ -77,3 +77,30 @@ describe('the shared Finish controls', async () => {
     }
   });
 });
+
+describe('live gobos', async () => {
+  const { goboControls, withGobos, MAX_GOBOS } = await import('./forgeGobo');
+  const { loomDef, loomParams } = await import('./cathedralLoom');
+
+  it('leaves a scene without gobos exactly as saved', () => {
+    const lights = [{ position: [0, 1, 0] }, { position: [1, 1, 0] }];
+    expect(withGobos({}, lights)).toEqual(lights);
+    expect(loomParams({}).forge.lights.some((l: Record<string, unknown>) => 'goboSource' in l)).toBe(false);
+  });
+
+  it('projects each picked layer through its spot, up to four', () => {
+    const lights = Array.from({ length: 6 }, (_, i) => ({ i }));
+    const p: Record<string, unknown> = { goboStrength: 0.4 };
+    for (let i = 0; i < 6; i++) p[`gobo${i}`] = `layer-${i}`;
+    const out = withGobos(p, lights) as Record<string, unknown>[];
+    expect(out.filter((l) => l.goboSource).length).toBe(MAX_GOBOS);
+    expect(out[0]).toMatchObject({ goboSource: 'layer-frame:layer-0', goboAmount: 0.4 });
+    expect(loomParams({ gobo1: 'video' }).forge.lights[1]).toMatchObject({ goboSource: 'layer-frame:video', goboAmount: 1 });
+  });
+
+  it('offers a picker per spot in the Lighting group', () => {
+    const controls = goboControls(['Lamp', 'Cool key', 'Warm key']);
+    expect(controls.filter((c) => c.kind === 'layer').map((c) => c.label)).toEqual(['Gobo · Lamp', 'Gobo · Cool key', 'Gobo · Warm key']);
+    expect(loomDef.paramSchema.some((c) => c.key === 'gobo0' && c.group === 'Lighting')).toBe(true);
+  });
+});

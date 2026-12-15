@@ -112,8 +112,8 @@ fn ssr_trace(world: vec3f, n: vec3f, r: vec3f) -> vec4f {
     let uv = prev_s.xy;
     let edge = 1.0 - smoothstep(0.82, 1.0, max(abs(uv.x * 2.0 - 1.0), abs(uv.y * 2.0 - 1.0)));
     // Filtered, so a curved mirror that magnifies a few pixels shows them
-    // smooth, not as blocks; and a hot speck is capped (the environment's
-    // own brightest strips are far below it).
+    // smooth, not as blocks; and a hot speck (glass sparkle) is capped so
+    // chrome mirrors the room, not every glint behind it.
     var color = max(textureSampleLevel(ssr_color, base_smp, uv, 0.0).rgb, vec3f(0.0));
     let peak = max(color.r, max(color.g, color.b));
     color *= min(1.0, 12.0 / max(peak, 1e-4));

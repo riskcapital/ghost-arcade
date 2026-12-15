@@ -24,6 +24,9 @@ fn variants() -> Vec<(&'static str, Value)> {
         ("hammered", json!({ "optics": on, "finish": { "microPattern": "hammered", "microScale": 28, "microStrength": 0.6 } })),
         ("iridescent", json!({ "optics": on, "finish": { "iridescence": 0.6, "filmThicknessNm": 420, "filmIor": 1.5 } })),
         ("frosted", json!({ "optics": on, "finish": { "microPattern": "frost", "microScale": 45, "microStrength": 0.6 } })),
+        // A test card through the first spot (the bench stands in for the
+        // app's layer frame).
+        ("gobo", json!({ "optics": on, "gobo": true })),
     ]
 }
 
@@ -58,6 +61,7 @@ fn apparition_bench() {
         view_formats: &[],
     });
     let view = out.create_view(&Default::default());
+    let card = super::gobo::test_card(&gpu.device, &gpu.queue);
     let scenes = std::path::PathBuf::from(std::env::var("GA_APPARITION_SCENES").unwrap_or_else(|_| "C:/tmp/apparition-scenes".into()));
     let dir = std::env::var("GA_FORGE_STILLS_DIR")
         .map(std::path::PathBuf::from)
@@ -80,8 +84,14 @@ fn apparition_bench() {
             }
             let mut params = base.clone();
             merge(params.get_mut("forge").unwrap_or(&mut Value::Null), &patch);
+            if patch.get("gobo").is_some()
+                && let Some(first) = params.pointer_mut("/forge/lights/0")
+            {
+                first["goboSource"] = json!("layer-frame:bench-card");
+            }
             let desc = ForgeSceneDesc::from_params(&params);
             let mut layer = ForgeLayer::new(&gpu.device, &gpu.queue, width, height, super::optics::OUTPUT_FORMAT);
+            layer.gobo_frames = desc.gobos.iter().map(|(light, _, strength)| (*light, card.1.clone(), [0.0, 0.0, 1.0, 1.0], *strength)).collect();
             let mut before = None;
             // Mean display luminance over the last 60 frames: one frame of an
             // animated scene is not its brightness.

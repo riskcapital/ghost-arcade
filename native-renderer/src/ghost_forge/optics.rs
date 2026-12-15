@@ -447,7 +447,11 @@ fn fs_taa(in: FullOut) -> @location(0) vec4f {
     let history = taa_clip(to_ycocg(taa_tm(taa_history(prev_uv))), mean - spread, mean + spread);
     // Settle over ~12 frames when still; follow faster when moving.
     let speed = length(vel * vec2f(size));
-    let alpha = mix(0.08, 0.22, clamp(speed / 16.0, 0.0, 1.0));
+    var alpha = mix(0.08, 0.22, clamp(speed / 16.0, 0.0, 1.0));
+    // Reactive pixels (animated glass marks its roughness + 2): their
+    // sparkle lands somewhere new each frame, so history would only dim it.
+    // Mostly this frame there, a little history to soften the stair-steps.
+    if (textureLoad(tex_d, p, 0).w > 1.5) { alpha = max(alpha, 0.8); }
     // Blend in linear light: averaging compressed values would darken
     // sparkling glass and dim the highlights bloom and streaks feed on.
     let rgb = mix(taa_itm(from_ycocg(history)), center.rgb, alpha);
@@ -643,7 +647,7 @@ impl Optics {
                    c: Option<&wgpu::TextureView>,
                    p: [f32; 4],
                    target: &wgpu::TextureView| {
-            kit.run(device, encoder, pipeline, frame, PostBindings { a, b, c, depth, volume: None, params: [p, [0.0; 4]], timing: None }, target);
+            kit.run(device, encoder, pipeline, frame, PostBindings { a, b, c, depth, volume: None, params: [p, [0.0; 4]], timing: None, d: None }, target);
         };
         let velocity = &targets.velocity.1;
         // Temporal antialiasing first, on the fogged HDR scene: everything
@@ -658,6 +662,7 @@ impl Optics {
                 kit.run(device, encoder, &self.taa_resolve, frame, PostBindings {
                     a: Some(&self.scene_a.1), b: Some(velocity), c: Some(&self.history[history].1), depth, volume: None,
                     params: [[if reset { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0], [0.0; 4]], timing: Some("forge-taa"),
+                    d: Some(&targets.norm_rough.1),
                 }, next);
                 next
             }

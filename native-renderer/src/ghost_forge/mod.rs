@@ -48,6 +48,7 @@ pub(crate) mod radiance_cascades;
 pub(crate) const CORE_SHADER_IDS: &[&str] = &["forge/gbuffer-v1", "forge/matter-v1", "forge/splat-4d-v1"];
 pub(crate) mod splat_4d;
 pub(crate) mod ssr;
+pub(crate) mod gobo;
 mod radiance_wgsl;
 pub(crate) mod sdf_volume;
 pub(crate) mod volumetrics;
@@ -188,6 +189,7 @@ pub(crate) const LIGHT_FNS: &str = r#"
 @group(0) @binding(4) var env_radiance: texture_2d<f32>;
 @group(0) @binding(5) var env_irradiance: texture_2d<f32>;
 @group(0) @binding(6) var env_sampler: sampler;
+@group(0) @binding(7) var gobo_tex: texture_2d_array<f32>;
 
 struct Light {
     view_proj: mat4x4f,
@@ -195,16 +197,25 @@ struct Light {
     dir: vec4f,     // xyz (where it points), cos outer
     color: vec4f,   // rgb * intensity (radiance at 1 m), cos inner
     params: vec4f,  // gobo amount, pcf radius (texels), gobo scale, depth bias
+    gobo: vec4f,    // live gobo slot (< 0: none), strength
 };
 
 fn light_count() -> u32 { return min(u32(frame.misc.x), arrayLength(&lights)); }
 
-fn gobo(li: Light, p: vec2f) -> f32 {
-    if (li.params.x <= 0.0) { return 1.0; }
-    // A breakup gobo: soft leafy openings, as a stage lamp throws.
-    let n = fbm(vec3f(p * li.params.z, 0.5));
-    let open = smoothstep(0.42, 0.58, n);
-    return mix(1.0, open, li.params.x);
+fn gobo(li: Light, p: vec2f) -> vec3f {
+    var g = vec3f(1.0);
+    if (li.params.x > 0.0) {
+        // A breakup gobo: soft leafy openings, as a stage lamp throws.
+        let n = fbm(vec3f(p * li.params.z, 0.5));
+        g = vec3f(mix(1.0, smoothstep(0.42, 0.58, n), li.params.x));
+    }
+    if (li.gobo.x >= 0.0) {
+        // A live picture (a layer's frame, gobo.rs) through the lens: its
+        // light and colour, over the square the cone projects.
+        let pic = textureSampleLevel(gobo_tex, env_sampler, p * vec2f(0.5, -0.5) + 0.5, i32(li.gobo.x), 0.0).rgb;
+        g *= mix(vec3f(1.0), pic, li.gobo.y);
+    }
+    return g;
 }
 
 const PCF_TAPS = array(
@@ -339,6 +350,8 @@ pub(crate) struct GpuLight {
     dir: [f32; 4],
     color: [f32; 4],
     params: [f32; 4],
+    /// Live gobo slot (< 0: none) and strength; set per frame by the forge.
+    pub(crate) gobo: [f32; 4],
 }
 
 /// The lights packed for the GPU, shadow layers handed out in order.
@@ -366,6 +379,7 @@ pub(crate) fn pack_lights(lights: &[SpotLight]) -> Vec<GpuLight> {
                     spot.inner_angle.cos(),
                 ],
                 params: [spot.gobo, spot.softness, spot.gobo_scale, 0.0006],
+                gobo: [-1.0, 0.0, 0.0, 0.0],
             }
         })
         .collect()
@@ -556,6 +570,7 @@ pub(crate) const POST_PRELUDE: &str = r#"
 @group(0) @binding(6) var<uniform> params: array<vec4f, 2>;
 @group(0) @binding(7) var volume: texture_3d<f32>;
 @group(0) @binding(8) var tex_c: texture_2d<f32>;
+@group(0) @binding(9) var tex_d: texture_2d<f32>;
 
 struct FullOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
 
@@ -583,6 +598,9 @@ pub(crate) struct PostBindings<'a> {
     pub(crate) params: [[f32; 4]; 2],
     /// A label to time the pass under (GA_CORE_PASS_TIMING), or none.
     pub(crate) timing: Option<&'static str>,
+    /// A fourth picture (binding 9, `tex_d`): the G-buffer's normal and
+    /// roughness for temporal AA's reactive mask.
+    pub(crate) d: Option<&'a wgpu::TextureView>,
 }
 
 impl PostKit {
@@ -613,6 +631,7 @@ impl PostKit {
                 uniform_layout_entry(6, stages),
                 texture(7, wgpu::TextureViewDimension::D3, float),
                 texture(8, d2, float),
+                texture(9, d2, float),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -723,7 +742,7 @@ impl PostKit {
             usage: wgpu::BufferUsages::UNIFORM,
         });
         let view = |slot: Option<&'_ wgpu::TextureView>| slot.unwrap_or(&self.dummy_2d).clone();
-        let (a, b, c) = (view(bindings.a), view(bindings.b), view(bindings.c));
+        let (a, b, c, d) = (view(bindings.a), view(bindings.b), view(bindings.c), view(bindings.d));
         let volume = bindings.volume.unwrap_or(&self.dummy_3d);
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
@@ -738,6 +757,7 @@ impl PostKit {
                 wgpu::BindGroupEntry { binding: 6, resource: params.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(volume) },
                 wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&c) },
+                wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&d) },
             ],
         });
         let slot = bindings.timing.and_then(crate::pass_timing::slot);
@@ -828,6 +848,9 @@ pub(crate) struct GhostForge {
     frame_index: u32,
     /// Whether the prepared frame moved (camera or a mesh): motion blur.
     moving: bool,
+    /// Live gobos: the slots, and which light shows which (slot, strength).
+    pub(crate) gobos: gobo::GoboAtlas,
+    gobo_lights: [Option<(usize, f32)>; MAX_LIGHTS],
     /// The last prepared scene time: a step back or a jump resets the
     /// temporal antialiasing history (a seek).
     last_time: Option<f32>,
@@ -876,6 +899,8 @@ impl GhostForge {
             frame_index: 0,
             moving: true,
             last_time: None,
+            gobos: gobo::GoboAtlas::new(device),
+            gobo_lights: [None; MAX_LIGHTS],
             hiz: None,
             display_aspect: None,
         }
@@ -883,6 +908,18 @@ impl GhostForge {
 
     pub(crate) fn swarm_pass(&self) -> &swarm::SwarmPass {
         &self.swarm_pass
+    }
+
+    /// This frame's live gobos: `(light index, picture, its uv rect,
+    /// strength)`, up to `GOBO_SLOTS`, blitted into the slots.
+    pub(crate) fn set_gobos(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, gobos: &[(usize, &wgpu::TextureView, [f32; 4], f32)]) {
+        self.gobo_lights = [None; MAX_LIGHTS];
+        for (slot, (light, view, rect, strength)) in gobos.iter().take(gobo::GOBO_SLOTS as usize).enumerate() {
+            if *light < MAX_LIGHTS {
+                self.gobos.update(device, encoder, slot, view, *rect);
+                self.gobo_lights[*light] = Some((slot, *strength));
+            }
+        }
     }
 
     /// Forget temporal history (a camera cut).
@@ -946,7 +983,10 @@ impl GhostForge {
         }
         self.optics.keep_scene = self.hiz.is_some();
         queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&uniforms));
-        let packed = pack_lights(&scene.lights);
+        let mut packed = pack_lights(&scene.lights);
+        for (light, gobo) in packed.iter_mut().zip(self.gobo_lights.iter()) {
+            light.gobo = gobo.map_or([-1.0, 0.0, 0.0, 0.0], |(slot, strength)| [slot as f32, strength, 0.0, 0.0]);
+        }
         if !packed.is_empty() {
             queue.write_buffer(&self.lights, 0, bytemuck::cast_slice(&packed));
         }
@@ -967,6 +1007,7 @@ impl GhostForge {
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&self.environment.radiance) },
                 wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&self.environment.irradiance) },
                 wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(&self.environment.sampler) },
+                wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&self.gobos.view) },
             ],
         });
         let draws = scene.meshes.iter().map(|draw| (draw, self.geometry.draw_bind_group(device, draw))).collect();

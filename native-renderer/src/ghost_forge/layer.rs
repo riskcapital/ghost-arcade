@@ -512,6 +512,8 @@ pub(crate) struct ForgeSceneDesc {
     /// The scene's metal finish (`finish`): laid over every metal surface
     /// that has none of its own (a kinetic system's skins, wires, gears).
     pub(crate) finish: Option<MaterialFinish>,
+    /// Live gobos: (light index, layer id, strength), at most `GOBO_SLOTS`.
+    pub(crate) gobos: Vec<(usize, String, f32)>,
 }
 
 /// The camera `motion` moves it to at `time`.
@@ -641,7 +643,18 @@ impl ForgeSceneDesc {
             [f(v,"width",0.08,1.4,0.58),0.0,0.0,0.0],
         ];
         let finish = p.get("finish").filter(|v| v.is_object()).map(|v| finish(v, MaterialFinish::NONE)).filter(|f| !f.is_none());
-        Self { camera, lights, fog, smoke, optics, ambient, producers, environment, motion, finish }
+        // Live gobos: a spot's `goboSource` (`layer-frame:<id>`) and
+        // `goboAmount`, the first `GOBO_SLOTS` spots that name one.
+        let gobos = p.get("lights").and_then(Value::as_array).map_or_else(Vec::new, |list| {
+            list.iter().take(MAX_LIGHTS).enumerate()
+                .filter_map(|(i, l)| {
+                    let id = l.get("goboSource").and_then(Value::as_str)?.strip_prefix("layer-frame:")?.trim();
+                    (!id.is_empty()).then(|| (i, id.to_string(), f(l, "goboAmount", 0.0, 1.0, 1.0)))
+                })
+                .take(super::gobo::GOBO_SLOTS as usize)
+                .collect()
+        });
+        Self { camera, lights, fog, smoke, optics, ambient, producers, environment, motion, finish, gobos }
     }
 
     /// Producers named in the description that draw nothing yet.
@@ -784,6 +797,8 @@ pub(crate) struct ForgeLayer {
     blocks: Option<super::blocks::Engine>,
     /// Map Blocks' room: a layer's frame (every mip level) and source rect.
     pub(crate) reveal: Option<(wgpu::TextureView, [f32; 4])>,
+    /// This frame's live gobo pictures: (light index, frame, uv rect, strength).
+    pub(crate) gobo_frames: Vec<(usize, wgpu::TextureView, [f32; 4], f32)>,
     cutout: Option<super::blocks::Cutout>,
     /// Draws at 2x and averages down (scenes with hard edges: data rooms).
     supersample: Option<super::supersample::Supersample>,
@@ -857,6 +872,7 @@ impl ForgeLayer {
             apparition: None,
             blocks: None,
             reveal: None,
+            gobo_frames: Vec::new(),
             cutout: None,
             supersample: None,
             matter: None,
@@ -1360,6 +1376,8 @@ impl ForgeLayer {
         };
         {
             self.forge.plume = desc.smoke;
+            let gobos: Vec<_> = self.gobo_frames.iter().map(|(light, view, rect, strength)| (*light, view, *rect, *strength)).collect();
+            self.forge.set_gobos(device, encoder, &gobos);
             let prepared = self.forge.prepare(device, queue, &scene);
             match self.matter.as_mut() {
                 Some(matter) => {
@@ -1574,6 +1592,16 @@ impl crate::App {
             .and_then(|id| self.scene_layers.get(id))
             .and_then(|scene| scene.frame_slot.map(|slot| (renderer.slots.slot(slot), scene.source_rect)))
             .map(|(slot, rect)| (slot.sample_view("Forge Map Blocks Room"), rect));
+        // Live gobos: each picked layer's current frame (never this layer's
+        // own: it would light itself with its last picture).
+        layer.gobo_frames = desc.gobos.iter()
+            .filter(|(_, id, _)| *id != graph_layer.layer_id)
+            .filter_map(|(light, id, strength)| {
+                let scene = self.scene_layers.get(id.as_str())?;
+                let slot = renderer.slots.slot(scene.frame_slot?);
+                Some((*light, slot.view("Forge Gobo Layer", 0, 1), scene.source_rect, *strength))
+            })
+            .collect();
         // A liquid poured over a loaded model: that model's graph buffers.
         let collider = desc.producers.iter().find_map(|p| match p {
             Producer::Matter(m) => m.collider.as_deref(),
@@ -1626,6 +1654,17 @@ impl crate::App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spots_take_up_to_four_live_gobos_by_layer_frame() {
+        let lights: Vec<_> = (0..6).map(|i| serde_json::json!({ "goboSource": format!("layer-frame:L{i}"), "goboAmount": 0.25 * i as f64 })).collect();
+        let desc = ForgeSceneDesc::from_params(&serde_json::json!({ "forge": { "lights": lights } }));
+        assert_eq!(desc.gobos.len(), super::super::gobo::GOBO_SLOTS as usize);
+        assert_eq!(desc.gobos[1], (1, "L1".to_string(), 0.25));
+        assert_eq!(desc.gobos[3].2, 0.75);
+        let none = ForgeSceneDesc::from_params(&serde_json::json!({ "forge": { "lights": [{ "goboSource": "nope" }, { "goboSource": "layer-frame:" }] } }));
+        assert!(none.gobos.is_empty());
+    }
 
     #[test]
     fn a_scene_keeps_todays_picture_until_it_asks_for_the_upgrades() {
