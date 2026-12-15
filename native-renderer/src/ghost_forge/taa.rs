@@ -89,11 +89,12 @@ fn taa_history(uv: vec2f) -> vec3f {
 
 // Where a surface at `depth` behind this pixel sat last frame (the camera
 // alone moved it): for pixels no mesh wrote a velocity to (sky, glass).
-fn taa_camera_reproject(uv: vec2f, depth: f32) -> vec2f {
+fn taa_previous(uv: vec2f, depth: f32) -> vec3f {
     let world = frame.inv_view_proj * vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);
     let prev = frame.prev_view_proj * world;
-    let ndc = prev.xy / select(prev.w, 1e-6, abs(prev.w) < 1e-6);
-    return vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    let ndc = prev.xy / max(prev.w, 1e-6);
+    // Perspective clip w is view depth after undoing homogeneous scale.
+    return vec3f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5, prev.w / max(world.w, 1e-8));
 }
 
 fn taa_clip(h: vec3f, lo: vec3f, hi: vec3f) -> vec3f {
@@ -109,7 +110,10 @@ fn taa_clip(h: vec3f, lo: vec3f, hi: vec3f) -> vec3f {
 fn fs_taa(in: FullOut) -> @location(0) vec4f {
     let size = vec2i(textureDimensions(tex_a));
     let p = vec2i(in.pos.xy);
-    let center = textureLoad(tex_a, p, 0);
+    // History alpha carries linear view depth. Never blend it with old depth.
+    let depth = textureLoad(depth_tex, p, 0);
+    let center = vec4f(textureLoad(tex_a, p, 0).rgb, min(linear_depth(depth), 65504.0));
+    if (params[0].x > 0.5) { return center; }
     var m1 = vec3f(0.0);
     var m2 = vec3f(0.0);
     var lo = vec3f(1e9);
@@ -128,11 +132,17 @@ fn fs_taa(in: FullOut) -> @location(0) vec4f {
             if (d < nearest) { nearest = d; near_p = q; }
         }
     }
-    // The nearest surface's motion, so edges move with the object in front.
-    let vel = textureLoad(tex_b, near_p, 0).xy;
-    var prev_uv = in.uv - vel;
-    if (vel.x == 0.0 && vel.y == 0.0) { prev_uv = taa_camera_reproject(in.uv, nearest); }
-    if (params[0].x > 0.5 || any(prev_uv < vec2f(0.0)) || any(prev_uv > vec2f(1.0))) { return center; }
+    // Dilation works along one surface. Never borrow foreground motion
+    // for a newly uncovered background pixel across a depth discontinuity.
+    let edge = linear_depth(nearest) < center.a * 0.97;
+    let vel = textureLoad(tex_b, select(near_p, p, edge), 0).xy;
+    let expected = taa_previous(in.uv, depth);
+    let prev_uv = select(in.uv - vel, expected.xy, all(vel == vec2f(0.0)));
+    if (expected.z <= 0.0 || !all(prev_uv >= vec2f(0.0)) || !all(prev_uv < vec2f(1.0))) { return center; }
+    let old_z = textureLoad(tex_c, vec2i(prev_uv * vec2f(size)), 0).a;
+    let error_z = abs(old_z - expected.z) / max(expected.z, 0.01);
+    let reject = smoothstep(0.015, 0.065, error_z);
+    if (reject >= 1.0) { return center; }
     let mean = m1 / 9.0;
     let sigma = sqrt(max(m2 / 9.0 - mean * mean, vec3f(0.0)));
     // The neighbourhood's full min-max box, widened toward the variance box
@@ -141,7 +151,7 @@ fn fs_taa(in: FullOut) -> @location(0) vec4f {
     let spread = max(hi - lo, sigma * 2.5);
     let history = taa_clip(to_ycocg(taa_tm(taa_history(prev_uv))), mean - spread, mean + spread);
     // Settle over ~12 frames when still; follow faster when moving.
-    let speed = length(vel * vec2f(size));
+    let speed = length((in.uv - prev_uv - frame.taa.xy) * vec2f(size));
     var alpha = mix(0.08, 0.22, clamp(speed / 16.0, 0.0, 1.0));
     // Reactive pixels (animated glass marks its roughness + 2), where the
     // scene asks (params[0].y; Molting Mill's sparkling core): their
@@ -150,8 +160,37 @@ fn fs_taa(in: FullOut) -> @location(0) vec4f {
     if (params[0].y > 0.5 && textureLoad(tex_d, p, 0).w > 1.5) { alpha = max(alpha, 0.8); }
     // Blend in linear light: averaging compressed values would darken
     // sparkling glass and dim the highlights bloom and streaks feed on.
-    let rgb = mix(taa_itm(from_ycocg(history)), center.rgb, alpha);
+    let prior = max(taa_itm(from_ycocg(history)), vec3f(0.0));
+    // Retire a bright specular trail quickly, while retaining stable
+    // highlights and allowing a fresh emission to feed bloom immediately.
+    let old_l = luma(prior) * frame.optics.w;
+    let new_l = luma(center.rgb) * frame.optics.w;
+    let peak = max(old_l, new_l);
+    let change = abs(old_l - new_l) / max(peak, 0.001);
+    let flash = smoothstep(0.8, 3.0, peak) * smoothstep(0.5, 0.95, change);
+    alpha = mix(max(alpha, flash * 0.9), 1.0, reject);
+    let rgb = mix(prior, center.rgb, alpha);
     if (any(rgb != rgb)) { return center; }
     return vec4f(max(rgb, vec3f(0.0)), center.a);
 }
 "#;
+
+#[test]
+fn reprojection_recovers_previous_depth_through_dolly_and_roll() {
+    use camera::{Camera, transform_point};
+    let old = Camera::default();
+    let moved = Camera { position: [1.2, 0.7, 3.1], roll: 1.57, ..old };
+    let point = [0.3, 1.1, -0.6];
+    let aspect = 9. / 16.;
+    let mut shift = camera::IDENTITY;
+    shift[3][0] = 0.0006;
+    shift[3][1] = -0.0003;
+    let current = mul(&shift, &moved.view_projection(aspect));
+    let clip = transform_point(&current, point);
+    let ndc = std::array::from_fn(|i| clip[i] / clip[3]);
+    let world = transform_point(&inverse(&current), ndc);
+    let previous = old.view_projection(aspect);
+    let projected = transform_point(&mul(&previous, &inverse(&current)), ndc);
+    let expected = transform_point(&previous, point);
+    assert!((projected[3] / world[3] - expected[3]).abs() < 0.001);
+}

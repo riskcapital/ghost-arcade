@@ -36,6 +36,13 @@ const TILE: u32 = 16;
 const SHADER: &str = r#"
 fn texel_a() -> vec2f { return 1.0 / vec2f(textureDimensions(tex_a)); }
 
+// Only TAA history stores linear depth in alpha. Convert at the three
+// consumers of the resolved image, before half-res lens filtering.
+fn resolved_coc(a: f32) -> f32 {
+    if (frame.taa.z > 0.5) { return coc_pixels(a); }
+    return a;
+}
+
 // --- tiles: x = max |coc| (px), yz = longest motion (px), w = largest
 // near-field (in front of focus) CoC, so the near blur can be dilated.
 // In two steps for parallelism: each quarter-resolution texel reduces its
@@ -50,7 +57,7 @@ fn fs_tiles_pre(in: FullOut) -> @location(0) vec4f {
     for (var y = 0; y < 4; y += 2) {
         for (var x = 0; x < 4; x += 2) {
             let p = min(base + vec2i(x, y), size - 1);
-            let coc = textureLoad(tex_a, p, 0).a;
+            let coc = resolved_coc(textureLoad(tex_a, p, 0).a);
             max_coc = max(max_coc, abs(coc));
             near = max(near, -coc);
             let v = textureLoad(tex_b, p, 0).xy * vec2f(size) * frame.optics2.x;
@@ -109,7 +116,7 @@ fn fs_dof_source(in: FullOut) -> @location(0) vec4f {
     let b = textureLoad(tex_a, min(p + vec2i(1, 0), size), 0);
     let c = textureLoad(tex_a, min(p + vec2i(0, 1), size), 0);
     let d = textureLoad(tex_a, min(p + vec2i(1, 1), size), 0);
-    return vec4f((a.rgb + b.rgb + c.rgb + d.rgb) * 0.25, min(min(a.a, b.a), min(c.a, d.a)));
+    return vec4f((a.rgb + b.rgb + c.rgb + d.rgb) * 0.25, resolved_coc(min(min(a.a, b.a), min(c.a, d.a))));
 }
 
 // The gather over that source (radii stay in full-resolution pixels), by
@@ -164,12 +171,13 @@ fn fs_dof_combine(in: FullOut) -> @location(0) vec4f {
         + textureSampleLevel(tex_b, lin, in.uv + vec2f(ht.x, -ht.y), 0.0)
         + textureSampleLevel(tex_b, lin, in.uv + vec2f(-ht.x, ht.y), 0.0)
         + textureSampleLevel(tex_b, lin, in.uv + vec2f(ht.x, ht.y), 0.0));
-    let own = smoothstep(0.75, 2.5, abs(sharp.a));
+    let coc = resolved_coc(sharp.a);
+    let own = smoothstep(0.75, 2.5, abs(coc));
     let near_tiles = tile_neighbourhood(in.uv).w;
     // Behind focus, or sharp: only the spill of a nearer blur counts.
     let spill = smoothstep(1.5, 4.0, near_tiles) * smoothstep(1.5, 4.0, -blurred.a);
     let k = max(own, spill);
-    return vec4f(mix(sharp.rgb, blurred.rgb, k), sharp.a);
+    return vec4f(mix(sharp.rgb, blurred.rgb, k), coc);
 }
 
 // --- motion blur
@@ -609,4 +617,12 @@ impl Optics {
         run(encoder, "forge-streak", &self.streak, Some(&self.streak_b.1), None, None, [14.0, 0.0, 0.0, 0.0], &self.streak_a.1);
         run(encoder, "forge-composite", &self.composite, Some(blurred), Some(&self.bloom_up[0].1), Some(&self.streak_a.1), [0.0; 4], output);
     }
+}
+
+#[test]
+fn temporal_lens_module_validates_without_adapter() {
+    let code = format!("{}{}{}{}", super::FRAME_PRELUDE, super::POST_PRELUDE, SHADER, super::taa::TAA_WGSL);
+    let module = naga::front::wgsl::parse_str(&code).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&code)));
+    naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
+        .validate(&module).unwrap();
 }

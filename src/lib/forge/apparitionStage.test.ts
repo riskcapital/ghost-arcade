@@ -95,3 +95,8 @@ it('keeps full glass resolution by default and forwards explicit budget choices'
     expect(stageParams({ secondaryGlass }).forge.secondaryGlass).toBe(secondaryGlass);
   }
 });
+
+it('retains the glass response when Mill is a secondary stage object', () => {
+  expect(stageParams({ stage1System: 'forge-mill' }).forge.optics.reactiveGlass).toBe(true);
+  expect(stageParams({ stage1System: 'forge-mill', stage1Hidden: true }).forge.optics.reactiveGlass).toBe(false);
+});
