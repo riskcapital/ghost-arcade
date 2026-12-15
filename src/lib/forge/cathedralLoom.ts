@@ -1,3 +1,4 @@
+import { forgeSmoke, smokeControls } from './forgeSmoke';
 import type { LiveEmitterSet } from '$lib/control/liveEmitters';
 import { deriveDefaults, type GpuShaderDef, type ParamControl } from '$lib/renderer/gpuShaderTypes';
 
@@ -38,7 +39,8 @@ const controls: ParamControl[] = [
   slider('Pendulum', 'power', 'Lamp power', 0, 3, 0.83),
   slider('Pendulum', 'cone', 'Cone width (°)', 15, 145, 99, 1),
   slider('Pendulum', 'glow', 'Filament glow', 0, 8, 2.8),
-  slider('Pendulum', 'smoke', 'Smoke', 0, 1, 0.21),
+  slider('Pendulum', 'smoke', 'Haze', 0, 1, 0.21),
+  ...smokeControls,
   slider('Camera', 'orbit', 'Orbit', -1.15, 1.15, 0.12),
   slider('Camera', 'cameraX', 'Camera X', -2, 2, 0),
   slider('Camera', 'cameraY', 'Camera Y', -1, 1, 0),
@@ -191,6 +193,7 @@ export function loomParams(values?: Record<string, unknown> | null, live?: LiveE
         spot([-2.7, 3.6, 1.6], [0.62, 0.81, 1], 680, 0.56),
         spot([2.3, 2.1, -2.2], [1, 0.7, 0.44], 730, 0.55),
       ],
+      smoke: forgeSmoke(p, n),
       fog: { density: n('smoke') * 0.012, far: 8, noise: 0.92, ambient: 0.001, heightFalloff: 0.16 },
       optics: { bloom: n('bloom'), exposure: n('exposure'), streak: 0.002, maxCoc: 16, vignette: 0.36 },
       producers: [

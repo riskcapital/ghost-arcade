@@ -86,6 +86,7 @@ pub(crate) struct FrameUniforms {
     ambient_ground: [f32; 4],
     optics: [f32; 4],
     optics2: [f32; 4],
+    plume: [[f32; 4]; 5],
 }
 
 pub(crate) const FRAME_PRELUDE: &str = r#"
@@ -108,6 +109,11 @@ struct Frame {
     ambient_ground: vec4f,
     optics: vec4f,        // bloom, streak, dispersion, exposure
     optics2: vec4f,       // motion blur shutter, vignette, dither, max coc px
+    plume: vec4f,        // density, simulation dt, accumulated time, reset
+    plume_motion: vec4f, // wind, lift, swirl, surface deflection
+    plume_source: vec4f, // source xyz, persistence
+    plume_tint: vec4f,   // linear tint, turbulence
+    plume_width: vec4f,   // source width in metres, reserved
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -433,6 +439,7 @@ impl FrameUniforms {
             ambient_sky: [a.sky[0], a.sky[1], a.sky[2], a.strips],
             ambient_ground: [a.ground[0], a.ground[1], a.ground[2], 0.0],
             optics: [o.bloom, o.streak, o.dispersion, o.exposure],
+            plume: [[0.0; 4]; 5],
             optics2: [o.shutter, o.vignette, o.dither, o.max_coc],
         }
     }
@@ -731,6 +738,7 @@ pub(crate) struct GhostForge {
     splat_pass: splat_4d::SplatPass,
     shadow: volumetrics::ShadowMap,
     fog: volumetrics::FroxelFog,
+    plume: [[f32; 4]; 5],
     kit: PostKit,
     optics: optics::Optics,
     frame: wgpu::Buffer,
@@ -770,6 +778,7 @@ impl GhostForge {
             geometry,
             swarm_pass: swarm::SwarmPass::new(device, &lit_layout),
             shadow: volumetrics::ShadowMap::new(device),
+            plume: [[0.0; 4]; 5],
             fog: volumetrics::FroxelFog::new(device, &lit_layout, &kit),
             optics: optics::Optics::new(device, &kit, width, height, output_format),
             kit,
@@ -816,6 +825,8 @@ impl GhostForge {
     pub(crate) fn prepare<'s>(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, scene: &'s ForgeScene<'s>) -> PreparedFrame<'s> {
         let mut uniforms = FrameUniforms::new(scene, self.targets.width, self.targets.height, self.display_aspect.unwrap_or(self.targets.width as f32 / self.targets.height.max(1) as f32));
         uniforms.misc[2] = self.frame_index as f32;
+        uniforms.plume = self.plume;
+        self.fog.prepare_smoke(device, scene.time, &mut uniforms.plume);
         self.optics.aa = scene.optics.aa;
         queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&uniforms));
         self.moving = uniforms.view_proj != uniforms.prev_view_proj
@@ -882,7 +893,7 @@ impl GhostForge {
 
     /// The froxel volume (with history) and its composite over the frame.
     pub(crate) fn encode_fog(&self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, frame: &PreparedFrame) {
-        self.fog.encode_volume(device, encoder, &frame.lit_group, self.frame_index);
+        self.fog.encode_volume(device, encoder, &frame.lit_group, self.frame_index, &self.targets.depth.1);
         self.fog.encode_apply(device, encoder, &self.kit, &self.frame, &self.targets, self.optics.scene_view());
     }
 

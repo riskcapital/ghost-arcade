@@ -421,6 +421,7 @@ pub(crate) struct ForgeSceneDesc {
     pub(crate) camera: Camera,
     pub(crate) lights: Vec<SpotLight>,
     pub(crate) fog: FogSettings,
+    smoke: [[f32; 4]; 5],
     pub(crate) optics: OpticsSettings,
     pub(crate) ambient: Ambient,
     pub(crate) producers: Vec<Producer>,
@@ -536,7 +537,17 @@ impl ForgeSceneDesc {
             let studio = e.get("kind").and_then(Value::as_str) == Some("studio");
             Some([at(0, 0.4), at(1, 0.1).clamp(-0.2, 1.5), if studio { -intensity.max(0.001) } else { intensity }, at(3, 3.0).clamp(0.0, 50.0)])
         });
-        Self { camera, lights, fog, optics, ambient, producers, environment, motion }
+        let v = p.get("smoke").unwrap_or(&null);
+        let source = v3(v, "source", [0.0, 0.19, 0.08]);
+        let tint = v3(v, "tint", [0.52, 0.66, 0.91]);
+        let smoke = [
+            [f(v,"density",0.0,3.0,0.0), f(v,"speed",0.0,3.0,1.0), 0.0, 0.0],
+            [f(v,"wind",-1.5,1.5,0.08), f(v,"lift",-1.5,1.5,0.48), f(v,"swirl",-3.0,3.0,1.15), f(v,"wrap",0.0,1.0,0.88)],
+            [source[0], source[1], source[2], f(v,"life",0.2,8.0,2.8)],
+            [tint[0], tint[1], tint[2], f(v,"turbulence",0.0,2.0,0.67)],
+            [f(v,"width",0.08,1.4,0.58),0.0,0.0,0.0],
+        ];
+        Self { camera, lights, fog, smoke, optics, ambient, producers, environment, motion }
     }
 
     /// Producers named in the description that draw nothing yet.
@@ -1211,6 +1222,7 @@ impl ForgeLayer {
             time,
         };
         {
+            self.forge.plume = desc.smoke;
             let prepared = self.forge.prepare(device, queue, &scene);
             match self.matter.as_mut() {
                 Some(matter) => {
@@ -1598,7 +1610,10 @@ mod tests {
             view_formats: &[],
         });
         let view = output.create_view(&Default::default());
-        for (frame, desc) in [&desc, &desc, &with_mesh].into_iter().enumerate() {
+        params["smoke"] = serde_json::json!({"density": 0.7, "swirl": -1.4});
+        let smoky = ForgeSceneDesc::from_params(&params);
+        assert_eq!(smoky.smoke[1][2], -1.4);
+        for (frame, desc) in [&desc, &desc, &with_mesh, &smoky, &smoky, &with_mesh].into_iter().enumerate() {
             let mut encoder = device.create_command_encoder(&Default::default());
             layer.render(device, &gpu.queue, &mut encoder, desc, frame as f32 / 60.0, &view, None, None);
             gpu.queue.submit([encoder.finish()]);

@@ -1,3 +1,4 @@
+import { forgeSmoke, smokeControls } from './forgeSmoke';
 import type { LiveEmitterSet } from '$lib/control/liveEmitters';
 import { deriveDefaults, type GpuShaderDef, type ParamControl } from '$lib/renderer/gpuShaderTypes';
 
@@ -46,7 +47,8 @@ const controls: ParamControl[] = [
   { kind: 'color', group: 'Beacon', key: 'color', label: 'Light color', default: [255, 165, 95] },
   slider('Beacon', 'power', 'Beacon power', 0, 3, 0.56),
   slider('Beacon', 'glow', 'Luminous scale', 0, 5, 0.35),
-  slider('Beacon', 'smoke', 'Smoke', 0, 1, 0.09),
+  slider('Beacon', 'smoke', 'Haze', 0, 1, 0.09),
+  ...smokeControls,
   slider('Camera', 'orbit', 'Orbit', -1.15, 1.15, 0.23),
   slider('Camera', 'cameraX', 'Camera X', -2, 2, 0),
   slider('Camera', 'cameraY', 'Camera Y', -1, 1, 0),
@@ -238,6 +240,7 @@ export function orreryParams(values?: Record<string, unknown> | null, live?: Liv
         spot([-2.7, 3.6, 1.6], [0.62, 0.81, 1], 104, 0.56),
         spot([2.3, 2.1, -2.2], [1, 0.7, 0.44], 155, 0.55),
       ],
+      smoke: forgeSmoke(p, n),
       fog: { density: n('smoke') * 0.012, far: 8, noise: 0.92, ambient: 0.001, heightFalloff: 0.16 },
       optics: { bloom: n('bloom'), exposure: n('exposure'), streak: 0.002, maxCoc: 16, vignette: 0.36 },
       producers: [

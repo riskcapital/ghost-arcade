@@ -113,7 +113,10 @@ fn inject(@builtin(global_invocation_id) id: vec3u) {
     let dir = column_ray(vec2f(id.xy) + j.xy);
     let depth = slice_depth(f32(id.z) + j.z);
     let p = frame.cam_pos.xyz + dir * (depth / max(dot(dir, forward()), 1e-3));
-    let density = density_at(p);
+    let haze = density_at(p);
+    var smoke = 0.0;
+    if (frame.plume.x > 0.0) { smoke = plume_density(p); }
+    let density = haze + smoke;
     var light = vec3f(0.0);
     if (density > 0.0) {
         for (var i = 0u; i < light_count(); i++) {
@@ -122,16 +125,23 @@ fn inject(@builtin(global_invocation_id) id: vec3u) {
         }
     }
     let ambient = frame.ambient_sky.rgb * frame.fog_albedo.w / (4.0 * PI);
-    var value = vec4f(density * frame.fog_albedo.rgb * (light + ambient), density);
+    var radiance = haze * frame.fog_albedo.rgb * (light + ambient);
+    if (smoke > 0.0) {
+        // Keep the practical lamp from clipping nearby wisps. Shadowed
+        // folds receive only a small multiple-scattering floor.
+        let lit = light/(1.0+light*0.08);
+        radiance += smoke*frame.plume_tint.rgb*(0.09 + lit*0.32);
+    }
+    var value = vec4f(radiance, density);
     // Reproject into last frame's volume (its view depth is clip w).
-    if (frame_index > 0.5) {
+    if (frame_index > 0.5 && frame.plume.w < 0.5) {
         let prev = frame.prev_view_proj * vec4f(p, 1.0);
         let uv = prev.xy / prev.w * vec2f(0.5, -0.5) + 0.5;
         let near = frame.fog_range.x;
         let w = log(max(prev.w, near) / near) / log(frame.fog_range.y / near);
         if (prev.w > 0.0 && all(uv >= vec2f(0.0)) && all(uv <= vec2f(1.0)) && w <= 1.0) {
             let history = textureSampleLevel(froxels_in, history_sampler, vec3f(uv, w), 0.0);
-            value = mix(value, history, HISTORY);
+            value = mix(value, history, select(HISTORY,0.68,frame.plume.x>0.0));
         }
     }
     textureStore(froxels_out, id, value);
@@ -178,7 +188,16 @@ fn fs_apply(in: FullOut) -> @location(0) vec4f {
 }
 "#;
 
+struct Smoke {
+    volumes: [(wgpu::Texture, wgpu::TextureView); 4],
+    last: f32,
+    clock: f32,
+    advance: bool,
+}
+
 pub(crate) struct FroxelFog {
+    smoke: Option<Smoke>,
+    sim: [wgpu::ComputePipeline; 4],
     inject: wgpu::ComputePipeline,
     integrate: wgpu::ComputePipeline,
     apply: wgpu::RenderPipeline,
@@ -190,9 +209,13 @@ pub(crate) struct FroxelFog {
 }
 
 fn froxel_volume(device: &wgpu::Device, label: &str) -> (wgpu::Texture, wgpu::TextureView) {
+    volume(device,label,FROXELS)
+}
+
+fn volume(device: &wgpu::Device, label: &str, size: [u32;3]) -> (wgpu::Texture, wgpu::TextureView) {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some(label),
-        size: wgpu::Extent3d { width: FROXELS[0], height: FROXELS[1], depth_or_array_layers: FROXELS[2] },
+        size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: size[2] },
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D3,
@@ -235,11 +258,31 @@ impl FroxelFog {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Forge Froxels"),
-            source: wgpu::ShaderSource::Wgsl(format!("{FRAME_PRELUDE}{LIGHT_FNS}{VOLUME_SHADER}").into()),
+            source: wgpu::ShaderSource::Wgsl(format!("{FRAME_PRELUDE}{LIGHT_FNS}{VOLUME_SHADER}{}", include_str!("plume.wgsl")).into()),
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: None,
@@ -258,6 +301,8 @@ impl FroxelFog {
         };
         let apply_module = kit.module(device, "Forge Fog Apply", APPLY_SHADER);
         Self {
+            smoke: None,
+            sim: ["advect_plume", "plume_divergence", "plume_pressure", "plume_project"].map(compute),
             inject: compute("inject"),
             integrate: compute("integrate"),
             apply: kit.pipeline(device, &apply_module, "fs_apply", HDR_FORMAT),
@@ -273,6 +318,25 @@ impl FroxelFog {
         }
     }
 
+    // No simulation textures or dispatches for a haze-only scene.
+    pub(super) fn prepare_smoke(&mut self, device: &wgpu::Device, time: f32, u: &mut [[f32;4];5]) {
+        if u[0][0] <= 0.0 {
+            if self.smoke.take().is_some() { u[0][3] = 1.0; }
+            return;
+        }
+        let fresh = self.smoke.is_none();
+        let sim = self.smoke.get_or_insert_with(|| Smoke {
+            volumes: ["Plume", "Advected", "Pressure A", "Pressure B"].map(|name| volume(device,name,[48;3])),
+            last: time, clock: 0.0, advance: true,
+        });
+        let reset = fresh || time < sim.last;
+        let dt = if reset { 1.0/60.0 } else { (time-sim.last).min(0.075) } * u[0][1];
+        sim.last = time;
+        sim.clock = if reset { 0.0 } else { sim.clock + dt };
+        sim.advance = reset || dt > 0.0;
+        u[0] = [u[0][0], dt, sim.clock, if reset { 1.0 } else { 0.0 }];
+    }
+
     /// Fill (blending with last frame's volume) and integrate the froxel
     /// grid, after the shadow maps are drawn.
     pub(crate) fn encode_volume(
@@ -281,8 +345,9 @@ impl FroxelFog {
         encoder: &mut wgpu::CommandEncoder,
         lit_group: &wgpu::BindGroup,
         frame_index: u32,
+        depth: &wgpu::TextureView,
     ) {
-        let group = |input: &wgpu::TextureView, output: &wgpu::TextureView| {
+        let group = |input: &wgpu::TextureView, output: &wgpu::TextureView, field: &wgpu::TextureView| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: None,
                 layout: &self.volume_layout,
@@ -290,12 +355,35 @@ impl FroxelFog {
                     wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(input) },
                     wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(output) },
                     wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(field) },
+                    wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(depth) },
                 ],
             })
         };
         let current = (frame_index % 2) as usize;
-        let inject_group = group(&self.injected[1 - current].1, &self.injected[current].1);
-        let integrate_group = group(&self.injected[current].1, &self.integrated.1);
+        let history = &self.injected[1-current].1;
+        let field = if let Some(smoke) = &self.smoke {
+            let [a,b,p,q] = &smoke.volumes;
+            if smoke.advance {
+                let groups = [
+                    group(&a.1,&b.1,&a.1), group(&b.1,&p.1,&b.1),
+                    group(&p.1,&q.1,&p.1), group(&q.1,&p.1,&q.1),
+                    group(&p.1,&a.1,&b.1),
+                ];
+                let mut sim = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("Forge smoke transport"), timestamp_writes: None,
+                });
+                sim.set_bind_group(0,lit_group,&[]);
+                for (stage,index) in [(0,0),(1,1),(2,2),(2,3),(2,2),(2,3),(2,2),(2,3),(3,4)] {
+                    sim.set_pipeline(&self.sim[stage]);
+                    sim.set_bind_group(1,&groups[index],&[]);
+                    sim.dispatch_workgroups(12,12,12);
+                }
+            }
+            &a.1
+        } else { history };
+        let inject_group = group(history, &self.injected[current].1, field);
+        let integrate_group = group(&self.injected[current].1, &self.integrated.1, field);
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Forge Froxels"), timestamp_writes: None });
         pass.set_bind_group(0, lit_group, &[]);
         pass.set_pipeline(&self.inject);

@@ -1,3 +1,4 @@
+import { forgeSmoke, smokeControls } from './forgeSmoke';
 import type { LiveEmitterSet } from '$lib/control/liveEmitters';
 import { deriveDefaults, type GpuShaderDef, type ParamControl } from '$lib/renderer/gpuShaderTypes';
 
@@ -96,7 +97,8 @@ const controls: ParamControl[] = [
   { kind: 'color', group: 'Core', key: 'color', label: 'Core color', default: [255, 78, 19] },
   slider('Core', 'power', 'Core power', 0, 3, 0.85),
   slider('Core', 'glow', 'Hot edges', 0, 12, 5),
-  slider('Core', 'smoke', 'Smoke', 0, 1, 0.32),
+  slider('Core', 'smoke', 'Haze', 0, 1, 0.32),
+  ...smokeControls,
   slider('Camera', 'orbit', 'Orbit', -1.15, 1.15, 0.34),
   slider('Camera', 'cameraX', 'Camera X', -2, 2, 0),
   slider('Camera', 'cameraY', 'Camera Y', -1, 1, 0),
@@ -346,6 +348,7 @@ export function tectonicParams(values?: Record<string, unknown> | null, live?: L
         spot([-2.7, 3.6, 1.6], [0.62, 0.81, 1], 680, 0.56),
         spot([2.3, 2.1, -2.2], [1, 0.7, 0.44], 730, 0.55),
       ],
+      smoke: forgeSmoke(p, n),
       fog: { density: n('smoke') * 0.012, far: 8, noise: 0.92, ambient: 0.001, heightFalloff: 0.16 },
       optics: { bloom: n('bloom'), exposure: n('exposure'), streak: 0.002, maxCoc: 16, vignette: 0.36 },
       producers: [

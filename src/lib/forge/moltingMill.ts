@@ -1,3 +1,4 @@
+import { forgeSmoke, smokeControls } from './forgeSmoke';
 import type { GpuShaderDef, ParamControl } from '$lib/renderer/gpuShaderTypes';
 import { deriveDefaults } from '$lib/renderer/gpuShaderTypes';
 
@@ -34,7 +35,8 @@ const controls: ParamControl[] = [
   { kind: 'slider', group: 'Lighting', key: 'lampX', label: 'Spot X', min: -2, max: 2, step: 0.01, default: 1.16 },
   { kind: 'slider', group: 'Lighting', key: 'lampY', label: 'Spot height', min: 0, max: 2.5, step: 0.01, default: 1.32 },
   { kind: 'slider', group: 'Lighting', key: 'lampZ', label: 'Spot depth', min: -6, max: 6, step: 0.01, default: 0.69 },
-  { kind: 'slider', group: 'Lighting', key: 'smoke', label: 'Smoke', min: 0, max: 0.15, step: 0.001, default: 0.012 },
+  { kind: 'slider', group: 'Lighting', key: 'smoke', label: 'Haze', min: 0, max: 0.15, step: 0.001, default: 0.012 },
+  ...smokeControls,
   { kind: 'slider', group: 'Camera', key: 'cameraX', label: 'Camera X', min: -2.5, max: 2.5, step: 0.01, default: 0 },
   { kind: 'slider', group: 'Camera', key: 'cameraY', label: 'Camera Y', min: -1.5, max: 1.5, step: 0.01, default: 0 },
   { kind: 'slider', group: 'Camera', key: 'focus', label: 'Focus (m)', min: 1, max: 5, step: 0.01, default: 2.94 },
@@ -93,6 +95,7 @@ export function millParams(values?: Record<string, unknown> | null) {
     environment: { kind: 'studio', sun: [1.12, 0.35, 40, 6] },
     lights: [spot([-2,3.9,1.4],[1,0.94,0.83],1100), spot([1.8,2.6,-2.3],[0.64,0.81,1],1500),
       ...(lamp ? [{ ...spot(position, lightColor, intensity), target: [0, 0.8, 0], angle: cone, innerAngle: cone * 0.58, softness: 0.65 }] : [])],
+    smoke: forgeSmoke(p, n),
     fog: { density: n('smoke') * 0.022, noise: 1, far: 7, ambient: 0.001, heightFalloff: 0.1 },
     optics: { maxCoc: 13, bloom: n('bloom'), exposure: n('exposure'), streak: 0.002, dispersion: 0.001, vignette: 0.32 },
     producers: [
