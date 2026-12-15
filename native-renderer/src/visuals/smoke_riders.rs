@@ -178,6 +178,7 @@ pub(crate) struct NativeSmokeRidersParams {
     pub(crate) wind: [f32; 3],
     pub(crate) turb_strength: f32,
     pub(crate) turb_scale: f32,
+    pub(crate) circulation: f32,
     pub(crate) vorticity: f32,
     pub(crate) surface_tension: f32,
     pub(crate) paint_thickness: f32,
@@ -405,6 +406,7 @@ pub(crate) fn normalize_smoke_riders_native_params(
         turb_strength: native_graph_param_f32(params, "smokeTurbulence", 0.0, 4.0, 0.5)
             + bass * 0.45,
         turb_scale: tuning.turb_scale,
+        circulation: native_graph_param_f32(params, "circulation", -2.0, 2.0, 1.0),
         vorticity: native_graph_param_f32(params, "vorticity", 0.0, 12.0, 3.8)
             * (1.0 + bass * 0.35),
         surface_tension: native_graph_param_f32(params, "surfaceTension", 0.0, 3.0, 0.6),
@@ -413,19 +415,18 @@ pub(crate) fn normalize_smoke_riders_native_params(
         emission: native_graph_param_f32(params, "smokeGlow", 0.0, 6.0, 1.35)
             * (0.85 + intensity * 0.35),
 
-        rider_size: native_graph_param_f32(params, "riderSize", 0.01, 0.3, 0.042)
-            * tuning.size_scale,
+        rider_size: native_graph_param_f32(
+            params,
+            "riderSize",
+            0.01,
+            0.3,
+            if fluid { 0.042 } else { 0.021 },
+        ) * tuning.size_scale,
         rider_size_variance: native_graph_param_f32(params, "riderSizeVariance", 0.0, 1.0, 0.62),
         rider_weight: native_graph_param_f32(params, "riderWeight", 0.01, 1.2, 0.08),
         weight_spread: native_graph_param_f32(params, "weightSpread", 0.0, 1.0, 0.38),
         gravity_factor: 1.0 - 1.0 / rider_density,
-        flow_coupling: native_graph_param_f32(
-            params,
-            "flowCoupling",
-            0.0,
-            3.0,
-            if fluid { 1.35 } else { 1.05 },
-        ),
+        flow_coupling: native_graph_param_f32(params, "flowCoupling", 0.0, 3.0, 1.0),
         buoyancy: native_graph_param_f32(params, "buoyancy", 0.0, 4.0, 0.2)
             * tuning.buoyancy_scale
             * (1.0 + bass * 0.4),
@@ -605,6 +606,7 @@ pub(crate) fn build_smoke_riders_sim_uniform_bytes(
 pub(crate) fn build_smoke_riders_emitter_bytes(
     params: &NativeSmokeRidersParams,
     vel_scale: f32,
+    time: f32,
 ) -> Vec<u8> {
     let mut bytes = vec![0_u8; SMOKE_3D_MAX_EMITTERS * 48];
     let emitter_count = params.emitter_count.clamp(1, SMOKE_3D_MAX_EMITTERS as u32);
@@ -631,9 +633,11 @@ pub(crate) fn build_smoke_riders_emitter_bytes(
         write_f32_le(&mut bytes, off + 6, color[2]);
         write_f32_le(&mut bytes, off + 7, params.splat_strength);
         let vm = params.splat_velocity_mag * vel_scale;
-        write_f32_le(&mut bytes, off + 8, angle.cos() * vm * 0.18);
-        write_f32_le(&mut bytes, off + 9, vm);
-        write_f32_le(&mut bytes, off + 10, angle.sin() * vm * 0.18);
+        // Sweep the jet itself so riders and dye share the same rolling wake.
+        let sweep = angle + time * 0.91 + 0.65 * (time * 1.31 + angle).sin();
+        write_f32_le(&mut bytes, off + 8, sweep.cos() * vm * 0.48);
+        write_f32_le(&mut bytes, off + 9, vm * 0.89);
+        write_f32_le(&mut bytes, off + 10, sweep.sin() * vm * 0.48);
     }
     bytes
 }
@@ -647,6 +651,7 @@ pub(crate) fn build_smoke_riders_vorticity_uniform_bytes(
     write_u32_le(&mut bytes, 1, params.grid_size);
     write_u32_le(&mut bytes, 2, params.grid_size);
     write_f32_le(&mut bytes, 4, dt);
+    write_f32_le(&mut bytes, 3, params.circulation);
     write_f32_le(&mut bytes, 5, params.vorticity);
     write_f32_le(&mut bytes, 6, 1.0 / params.grid_size.max(1) as f32);
     write_f32_le(&mut bytes, 7, params.pressure_warm);
@@ -717,6 +722,9 @@ pub(crate) fn build_smoke_riders_rider_uniform_bytes(
     write_f32_le(&mut bytes, 30, params.surface_stick);
     write_f32_le(&mut bytes, 31, params.iso_level);
     write_f32_le(&mut bytes, 32, params.surface_bias);
+    write_f32_le(&mut bytes, 33, params.emitter_count as f32);
+    write_f32_le(&mut bytes, 34, params.spread);
+    write_f32_le(&mut bytes, 35, params.splat_radius);
     bytes
 }
 
@@ -1371,7 +1379,7 @@ impl App {
                 id: emitters_id.clone(),
                 byte_length: (SMOKE_3D_MAX_EMITTERS * 48) as u64,
                 kind: NativeComputeBufferBindingKind::StorageRead,
-                initial_bytes: build_smoke_riders_emitter_bytes(&params, emit_scale),
+                initial_bytes: build_smoke_riders_emitter_bytes(&params, emit_scale, time),
                 persistent: true,
                 clear: false,
                 indirect: false,
