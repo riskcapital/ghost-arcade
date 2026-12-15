@@ -13,11 +13,8 @@
  * now; `.apparition` bundles go through the same path (`apparition:<id>`),
  * and Apparition Studio can author `systems` directly later.
  *
- * Limits: one of each built-in kind per stage, and one glass or liquid
- * volume per layer: the first system with glass is the centrepiece (its
- * local frame becomes the render frame); the systems
- * after it stand where they are placed with their kinetic forms, without a
- * second glass core.
+ * The first volume defines the local frame. Additional gyroid-glass
+ * cores share the render passes. Only the first liquid solver is supported.
  */
 import type { GpuShaderDef, ParamControl } from '$lib/renderer/gpuShaderTypes';
 import { deriveDefaults } from '$lib/renderer/gpuShaderTypes';
@@ -195,7 +192,7 @@ export function stageParams(
   const lights: Record<string, any>[] = [];
   const producers: Record<string, any>[] = [];
   let first: Record<string, any> | null = null;
-  let glass = false;
+  const cores = new Map<string, number>();
   const kinds = new Set<string>();
   const entries = systems.map((s) => {
     const bundle = getApparitionSystem(s.system)?.bundle;
@@ -234,9 +231,14 @@ export function stageParams(
     }
     for (const q of own) {
       if (q.kind === 'matter') {
-        if (glass) continue;
-        glass = true;
-        producers.push(q);
+        if (cores.size && q.preset !== 'gyroid-glass') continue;
+        const occurrence = cores.get(s.system) ?? 0;
+        cores.set(s.system, occurrence + 1);
+        producers.push({
+          ...q,
+          stageCore: s.system + '#' + occurrence,
+          place: { position: place.position, rotationY: place.turn, scale: place.scale },
+        });
       } else if (PLACED_KINDS.has(q.kind)) {
         if (q.kind !== 'apparition' && kinds.has(q.kind)) continue;
         kinds.add(q.kind);

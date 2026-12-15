@@ -296,6 +296,8 @@ struct VolumeUniforms {
     mill: [f32; 4],
     liquid: [f32; 4],
     mill_scale: [f32; 4],
+    place: Mat4,
+    unplace: Mat4,
 }
 
 /// `SdfVolume::picture_map`: three vec4s.
@@ -321,7 +323,9 @@ struct Volume {
     emissive: vec4f,
     mill: vec4f,
     liquid: vec4f,        // liquid flag (one tint, refraction reach from the skin), hollow wall m (drawn as |d + w| - w), caustics (> 0 water, < 0 lava), time s
-    mill_scale: vec4f,    // Molting Mill core size about its hub, -, -, -
+    mill_scale: vec4f, // core radius multiplier, placement scale
+    place: mat4x4f,
+    unplace: mat4x4f,
 };
 "#;
 
@@ -820,8 +824,8 @@ pub(crate) const MARCH_WGSL: &str = r#"
 @group(1) @binding(2) var sdf_sampler: sampler;
 
 fn sdf(p: vec3f) -> f32 {
-    let uvw = (p - vol.bmin.xyz) / (vol.bmax.xyz - vol.bmin.xyz);
-    let raw = textureSampleLevel(sdf_tex, sdf_sampler, uvw, 0.0).r;
+    let uvw = ((vol.unplace * vec4f(p, 1.0)).xyz - vol.bmin.xyz) / (vol.bmax.xyz - vol.bmin.xyz);
+    let raw = textureSampleLevel(sdf_tex, sdf_sampler, uvw, 0.0).r * vol.mill_scale.y;
     // A cavity drawn as the wall round it (a filled model's glass).
     if (vol.liquid.y > 0.0) { return abs(raw + vol.liquid.y) - vol.liquid.y; }
     return raw;
@@ -844,7 +848,10 @@ fn skip_brick(ro: vec3f, rd: vec3f, t: f32) -> f32 {
     return max(min(far.x, min(far.y, far.z)) + vox * 0.05, t + vox * 0.2);
 }
 
-fn box_hit(ro: vec3f, rd: vec3f) -> vec2f {
+fn box_hit(origin: vec3f, direction: vec3f) -> vec2f {
+    // Keep t in world units. The inverse direction includes the reciprocal scale.
+    let ro = (vol.unplace * vec4f(origin, 1.0)).xyz;
+    let rd = (vol.unplace * vec4f(direction, 0.0)).xyz;
     let inv = 1.0 / rd;
     let a = (vol.bmin.xyz - ro) * inv;
     let b = (vol.bmax.xyz - ro) * inv;
@@ -855,7 +862,7 @@ fn box_hit(ro: vec3f, rd: vec3f) -> vec2f {
 
 // Sphere trace from `t` to `t_end`; returns the hit distance or -1.
 fn march(ro: vec3f, rd: vec3f, t_start: f32, t_end: f32, steps: i32) -> f32 {
-    let vox = vol.bmin.w;
+    let vox = (vol.bmin.w * vol.mill_scale.y);
     var t = t_start;
     var prev_t = t;
     var prev_d = 1.0;
@@ -891,7 +898,7 @@ fn march(ro: vec3f, rd: vec3f, t_start: f32, t_end: f32, steps: i32) -> f32 {
 }
 
 fn sdf_normal(p: vec3f) -> vec3f {
-    return sdf_normal_h(p, vol.bmin.w * 0.8);
+    return sdf_normal_h(p, (vol.bmin.w * vol.mill_scale.y) * 0.8);
 }
 
 fn sdf_normal_h(p: vec3f, h: f32) -> vec3f {
@@ -950,7 +957,7 @@ fn picture_albedo(p: vec3f, n: vec3f, plain: vec3f) -> vec4f {
 fn sdf_occlusion(p: vec3f, n: vec3f) -> f32 {
     var occ = 0.0;
     var w = 1.0;
-    let base = vol.bmin.w * 1.5;
+    let base = (vol.bmin.w * vol.mill_scale.y) * 1.5;
     for (var i = 1; i <= 5; i++) {
         let h = base * f32(i * i);
         occ += (h - sdf(p + n * h)) * w;
@@ -1097,7 +1104,7 @@ fn box_corner(v: u32) -> vec3f {
                              2u, 6u, 3u, 3u, 6u, 7u, 0u, 4u, 2u, 2u, 4u, 6u, 1u, 3u, 5u, 3u, 7u, 5u);
     let c = idx[v];
     let unit = vec3f(f32(c & 1u), f32((c >> 1u) & 1u), f32((c >> 2u) & 1u));
-    return mix(vol.bmin.xyz, vol.bmax.xyz, unit);
+    return (vol.place * vec4f(mix(vol.bmin.xyz, vol.bmax.xyz, unit), 1.0)).xyz;
 }
 
 @vertex
@@ -1229,7 +1236,7 @@ fn fs_glass(in: BoxOut) -> SdfOut {
         th += sdf(ro + rd * th) / max(abs(dot(rd, sdf_normal(ro + rd * th))), 0.25);
     }
     let p = ro + rd * th;
-    let n = bumped(p, sdf_normal_h(p, vol.bmin.w * 1.2));
+    let n = bumped(p, sdf_normal_h(p, (vol.bmin.w * vol.mill_scale.y) * 1.2));
     let v = -rd;
     let n_v = max(dot(n, v), 1e-4);
     let ior = vol.glass.x;
@@ -1238,7 +1245,7 @@ fn fs_glass(in: BoxOut) -> SdfOut {
     if (vol.film.y > 0.0) { reflectance = film_reflectance(n_v, film_nm(p), vol.film.z, vec3f(0.04)); }
     // Into the glass, along its interior to the far side.
     let into = refract(rd, n, 1.0 / ior);
-    let vox = vol.bmin.w;
+    let vox = (vol.bmin.w * vol.mill_scale.y);
     var q = p - n * vox * 0.6;
     var travelled = 0.0;
     let inner_end = box_hit(q, into).y;
@@ -1367,7 +1374,7 @@ fn vs_shadow_box(@builtin(vertex_index) v: u32) -> BoxOut {
     let c = idx[v];
     let unit = vec3f(f32(c & 1u), f32((c >> 1u) & 1u), f32((c >> 2u) & 1u));
     var out: BoxOut;
-    out.world = mix(vol.bmin.xyz, vol.bmax.xyz, unit);
+    out.world = (vol.place * vec4f(mix(vol.bmin.xyz, vol.bmax.xyz, unit), 1.0)).xyz;
     out.clip = light.view_proj * vec4f(out.world, 1.0);
     return out;
 }
@@ -1381,7 +1388,7 @@ fn fs_shadow(in: BoxOut) -> @builtin(frag_depth) f32 {
     // Coarse: a shadow edge needs a voxel, not the secant-refined hit.
     var t = span.x;
     var hit = false;
-    let vox = vol.bmin.w;
+    let vox = (vol.bmin.w * vol.mill_scale.y);
     for (var i = 0; i < 64; i++) {
         let skip = skip_brick(ro, rd, t);
         if (skip > 0.0) {
@@ -1396,7 +1403,7 @@ fn fs_shadow(in: BoxOut) -> @builtin(frag_depth) f32 {
     }
     if (!hit) { discard; }
     // A voxel past the surface: the bias a rasterised caster gets.
-    let c = light.view_proj * vec4f(ro + rd * (t + vol.bmin.w * 0.75), 1.0);
+    let c = light.view_proj * vec4f(ro + rd * (t + (vol.bmin.w * vol.mill_scale.y) * 0.75), 1.0);
     return clamp(c.z / c.w, 0.0, 1.0);
 }
 "#;
@@ -1432,6 +1439,7 @@ struct LightView {
 /// One sculpted volume: its grid, the sources it is built from and the
 /// bind group the passes read it through.
 pub(crate) struct SdfVolume {
+    pub(super) place: Mat4,
     pub(crate) dims: [u32; 3],
     pub(crate) format: wgpu::TextureFormat,
     pub(crate) texture: wgpu::Texture,
@@ -1932,6 +1940,7 @@ impl SdfVolume {
             mesh_parity,
             depth,
             has_mesh: false,
+            place: super::camera::IDENTITY,
             desc: None,
         }
     }
@@ -2021,7 +2030,9 @@ impl SdfVolume {
             glow: [l.seam_glow[0], l.seam_glow[1], l.seam_glow[2], if self.over_backdrop { 1.0 } else { 0.0 }],
             emissive: [l.emissive[0], l.emissive[1], l.emissive[2], if self.coarse { 1.0 } else { 0.0 }],
             liquid: [if self.liquid { 1.0 } else { 0.0 }, self.hollow, self.caustics, self.caustic_time % 600.0],
-            mill_scale: [s.mill_scale, 0.0, 0.0, 0.0],
+            mill_scale: [s.mill_scale, self.place[1][1], 0.0, 0.0],
+            place: self.place,
+            unplace: inverse(&self.place),
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
         // Keep the request as the cache key. The isotropic GPU box can expand
@@ -2218,7 +2229,7 @@ impl SdfVolume {
 
     /// The volume's box in world space (none before its first build).
     pub(crate) fn bounds(&self) -> Option<([f32; 3], [f32; 3])> {
-        self.desc.as_ref().map(|d| (d.min, d.max))
+        self.desc.as_ref().map(|d| placed_bounds(&self.place, d.min, d.max))
     }
 
     pub(crate) fn casts_shadow(&self) -> bool {
@@ -2332,6 +2343,34 @@ fn mill_volume_shader() {
 #[test]
 fn kinetic_glass_shader() {
     let code = format!("{FRAME_PRELUDE}{LIGHT_FNS}{VOLUME_STRUCT}{NOISE_WGSL}{MARCH_WGSL}{SHADE_WGSL}{RENDER_SHADER}");
+    let module = naga::front::wgsl::parse_str(&code).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&code)));
+    naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
+        .validate(&module).unwrap();
+}
+
+fn placed_bounds(place: &Mat4, min: Vec3, max: Vec3) -> (Vec3, Vec3) {
+    let center = std::array::from_fn(|i| (min[i] + max[i]) * 0.5);
+    let c = super::camera::transform_point(place, center);
+    let half: Vec3 = std::array::from_fn(|i| {
+        (0..3).map(|j| place[j][i].abs() * (max[j] - min[j]) * 0.5).sum()
+    });
+    (std::array::from_fn(|i| c[i] - half[i]), std::array::from_fn(|i| c[i] + half[i]))
+}
+
+#[test]
+fn placed_glass_caustic_bounds() {
+    use super::camera::{mul, rotation_y, scale, translation};
+    let m = mul(&translation([3., 1., -2.]), &mul(&rotation_y(std::f32::consts::FRAC_PI_2), &scale([2.; 3])));
+    let (lo, hi) = placed_bounds(&m, [-1., 0., -0.5], [1., 2., 0.5]);
+    for i in 0..3 {
+        assert!((lo[i] - [2., 1., -4.][i]).abs() < 1e-5);
+        assert!((hi[i] - [4., 5., 0.][i]).abs() < 1e-5);
+    }
+}
+
+#[test]
+fn placed_glass_shadow_shader() {
+    let code = format!("{VOLUME_STRUCT}{MARCH_WGSL}{SHADOW_SHADER}");
     let module = naga::front::wgsl::parse_str(&code).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&code)));
     naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
         .validate(&module).unwrap();

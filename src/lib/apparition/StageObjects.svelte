@@ -150,7 +150,7 @@
     {/if}
   {/each}
   <small
-    >Shared camera and atmosphere. Only the first visible glass core renders. Later objects contribute their meshes.</small
+    >Up to four glass cores share the camera, shadows and atmosphere.</small
   >
 </section>
 
