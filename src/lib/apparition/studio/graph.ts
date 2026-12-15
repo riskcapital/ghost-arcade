@@ -3,7 +3,7 @@
  * The node types are in nodes.ts; compiler.ts turns a graph into a bundle.
  */
 
-export type PortType = 'strands' | 'blocks' | 'geo' | 'scalar' | 'color' | 'field' | 'material' | 'glass' | 'light' | 'camera' | 'smoke';
+export type PortType = 'strands' | 'blocks' | 'geo' | 'scalar' | 'color' | 'field' | 'material' | 'glass' | 'light' | 'camera' | 'smoke' | 'fluid';
 export type Family = 'form' | 'deform' | 'look' | 'signal' | 'output';
 export type ParamValue = number | boolean | string | [number, number, number];
 

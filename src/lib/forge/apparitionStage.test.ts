@@ -48,3 +48,22 @@ describe('Apparition Stage', () => {
     expect(stageSystems({ stage0System: '', stage1System: '' })).toEqual([]);
   });
 });
+
+it('moves the glass owner in all three axes without moving its neighbor relative to the camera',()=>{
+  const base=stageParams().forge;
+  const moved=stageParams({stage0X:1,stage0Y:0.6,stage0Z:-0.5}).forge;
+  const relative=(s:any)=>s.producers.find((p:any)=>p.kind==='tectonic').place.position.map((x:number,i:number)=>x-s.camera.position[i]);
+  relative(moved).forEach((v:number,i:number)=>expect(v).toBeCloseTo(relative(base)[i]));
+  expect(moved.camera.position[0]).toBeCloseTo(base.camera.position[0]-1);
+  expect(moved.camera.position[1]).toBeCloseTo(base.camera.position[1]-0.6);
+  expect(moved.camera.position[2]).toBeCloseTo(base.camera.position[2]+0.5);
+});
+
+it('previews a draft beside its siblings without mutating the live stage',()=>{
+  const params={stage2System:'_draft',stage2Y:1.2};
+  const draft={id:'_draft',scene:{forge:{producers:[{kind:'apparition'}]}}};
+  const preview=stageParams(params,null,draft).forge;
+  expect(preview.producers.find((p:any)=>p.kind==='apparition').place.position[1]).toBe(1.2);
+  expect(preview.producers.some((p:any)=>p.kind==='orrery')).toBe(true);
+  expect(stageParams(params).forge.producers.some((p:any)=>p.kind==='apparition')).toBe(false);
+});

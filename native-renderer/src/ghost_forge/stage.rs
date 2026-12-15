@@ -59,6 +59,11 @@ impl Placements {
         self.find(kind).map_or(0, |(_, _, h)| *h)
     }
 
+    pub(crate) fn instance(&self, kind: &str, index: usize) -> Mat4 {
+        self.0.iter().filter(|(k, _, _)| k == kind).nth(index)
+            .map_or(super::camera::IDENTITY, |(_, m, _)| *m)
+    }
+
     /// A point of a kind's own space, on the stage.
     pub(crate) fn point(&self, kind: &str, p: Vec3) -> Vec3 {
         self.find(kind).map_or(p, |(_, m, _)| {

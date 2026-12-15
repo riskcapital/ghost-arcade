@@ -1,18 +1,34 @@
-<!-- Apparition Studio: build a 3D system from creative nodes. The graph
-     compiles on every change (compiler.ts); Play puts it on a layer and
-     from then on each good compile hot-swaps the layer's kernels. Save
-     test-renders it and keeps the graph with the bundle for later edits. -->
 <script lang="ts">
   import { tick } from 'svelte';
   import { completeWithAI } from '$lib/api/ai-client';
   import { compileGraph, type CompileResult } from '../compiler';
   import { graphFromPrompt } from '../copilot';
   import { aiSettings, installBundle, playSystem, studioTarget, takenIds } from '../actions';
-  import { saveBundle, validateInCore } from '../api';
-  import { bundleProducer, reloadApparitionSystem } from '../registry';
+  import { validateInCore } from '../api';
+  import { apparitionParams } from '../scene';
+  import { project } from '../../stores/layers';
+  import { DEFAULT_SLOTS, STAGE_SHADER_ID, stageDef, stageParams } from '../../forge/apparitionStage';
+  import Monitor from './Monitor.svelte';
+  import { connect, suggestions, randomGraph } from './creative';
   import { issueText } from '../schema';
-  import { compatible, emptyGraph, newNodeId, type ApparitionGraph, type GraphNode, type ParamValue, type PortType } from './graph';
-  import { FAMILY_LABELS, NODE_BY_TYPE, NODE_DEFS, defaultValues, inputPins, type NodeDef, type ParamDef } from './nodes';
+  import {
+    compatible,
+    emptyGraph,
+    newNodeId,
+    type ApparitionGraph,
+    type GraphNode,
+    type ParamValue,
+    type PortType,
+  } from './graph';
+  import {
+    FAMILY_LABELS,
+    NODE_BY_TYPE,
+    NODE_DEFS,
+    defaultValues,
+    inputPins,
+    type NodeDef,
+    type ParamDef,
+  } from './nodes';
   import { GRAPH_TEMPLATES, layoutGraph } from './templates';
 
   interface Props {
@@ -20,7 +36,7 @@
   }
   let { graph: initial }: Props = $props();
 
-  let graph = $state<ApparitionGraph>(initial ? structuredClone(initial) : GRAPH_TEMPLATES[0].make());
+  let graph = $state<ApparitionGraph>(initial ? JSON.parse(JSON.stringify(initial)) : GRAPH_TEMPLATES[0].make());
   let choosing = $state(!initial);
   let selected = $state<string | null>(null);
   let selectedWire = $state<number | null>(null);
@@ -34,8 +50,15 @@
   let copilotPrompt = $state('');
   let copilotChange = $state(false);
   let copilotIssues = $state<string[]>([]);
-  /** The layer playing this graph: each good compile reloads it. */
-  let liveLayer = $state<string | null>(null);
+  const target = $studioTarget?.edit;
+  const stages = $derived($project.layers.filter((l) => l.gpuLayerContent?.shaderId === STAGE_SHADER_ID));
+  let destination = $state(
+    target?.layerId ?? stages.find((l) => l.id === $project.selectedLayerId)?.id ?? stages[0]?.id ?? '',
+  );
+  let moving = -1;
+  let beforeDrag = '';
+  const future: string[] = [];
+  let scrub = '';
   let coreIssues = $state<string[]>([]);
   const history: string[] = [];
 
@@ -44,42 +67,116 @@
   const ROW = 19;
 
   const result: CompileResult = $derived(compileGraph(graph));
-  const vertices = $derived(result.bundle?.manifest.meshes.reduce((sum, m) => sum + (m.kind === 'blocks' ? m.maxStrips * 24 : m.maxStrips * (m.steps + 1) * m.lanes), 0) ?? 0);
+  const vertices = $derived(
+    result.bundle?.manifest.meshes.reduce(
+      (sum, m) => sum + (m.kind === 'blocks' ? m.maxStrips * 24 : m.maxStrips * (m.steps + 1) * m.lanes),
+      0,
+    ) ?? 0,
+  );
 
-  // Each good compile reaches the live layer (debounced), checked by the core first.
-  let liveTimer: ReturnType<typeof setTimeout> | undefined;
-  let liveKey = '';
-  $effect(() => {
-    const files = result.files;
-    const bundle = result.bundle;
-    if (!liveLayer || !files || !bundle) return;
-    // Moving nodes recompiles to the same files: nothing to send.
-    const key = `${files.manifest}\n${files.mesh}\n${files.field}`;
-    if (key === liveKey) return;
-    liveKey = key;
-    clearTimeout(liveTimer);
-    liveTimer = setTimeout(async () => {
-      const check = await validateInCore(bundleProducer(bundle), false).catch(() => null);
-      coreIssues = check && !check.ok ? check.diagnostics.map(issueText) : [];
-      if (!check?.ok) return;
-      await saveBundle(bundle.manifest.id, { ...files, graph: JSON.stringify(graph) });
-      await reloadApparitionSystem(bundle.manifest.id);
-    }, 250);
+  let inStage = $state(!!target);
+  const previewStage = $derived(stages.find((l) => l.id === destination)?.gpuLayerContent?.params);
+  const previewSlot = $derived(
+    target?.slot ?? DEFAULT_SLOTS.findIndex(([id], i) => !(previewStage?.[`stage${i}System`] ?? id)),
+  );
+  const scene = $derived.by(() => {
+    if (!result.bundle) return '';
+    if (!inStage || !previewStage || previewSlot < 0) return JSON.stringify(apparitionParams(result.bundle));
+    const key = 'stage' + previewSlot;
+    const values = target ? previewStage[key + 'Params'] : {};
+    const draft = { id: '_studioDraft', scene: apparitionParams(result.bundle, values) };
+    return JSON.stringify(
+      stageParams({ ...previewStage, [key + 'System']: draft.id, [key + 'Hidden']: false }, null, draft),
+    );
   });
-
-  function mutate(fn: () => void) {
-    history.push(JSON.stringify(graph));
+  function remember(snapshot: string) {
+    future.length = 0;
+    history.push(snapshot);
     if (history.length > 80) history.shift();
+  }
+  function mutate(fn: () => void) {
+    const before = JSON.stringify(graph);
     fn();
+    if (before !== JSON.stringify(graph)) remember(before);
+    selectedWire = null;
   }
-
+  function restore(from: string[], to: string[]) {
+    const prev = from.pop();
+    if (prev) {
+      to.push(JSON.stringify(graph));
+      graph = JSON.parse(prev);
+      selected = null;
+      selectedWire = null;
+      wireDrag = null;
+      drag = null;
+      moving = -1;
+    }
+  }
   function undo() {
-    const prev = history.pop();
-    if (prev) graph = JSON.parse(prev);
+    restore(history, future);
   }
-
-  const shownDefs = $derived(NODE_DEFS.filter((d) => d.type !== 'output' || !graph.nodes.some((n) => n.type === 'output'))
-    .filter((d) => !paletteQuery || `${d.label} ${d.description}`.toLowerCase().includes(paletteQuery.toLowerCase())));
+  function redo() {
+    restore(future, history);
+  }
+  function replace(next: ApparitionGraph) {
+    mutate(() => (graph = next));
+    selected = null;
+    choosing = false;
+    status = '';
+    coreIssues = [];
+    moving = -1;
+    wireDrag = null;
+    drag = null;
+    void tick().then(fit);
+  }
+  function vary() {
+    const next: ApparitionGraph = JSON.parse(JSON.stringify(graph));
+    for (const n of next.nodes) {
+      if (selected && selected !== n.id) continue;
+      const def = defOf(n);
+      if (!def || ['camera', 'spotlight', 'rimLight', 'expose', 'midiCc'].includes(n.type)) continue;
+      for (const p of def.params) {
+        if (wiredPin(n.id, p.key)) continue;
+        if (p.kind === 'color')
+          n.values[p.key] = [0, 1, 2].map(() => Math.floor(255 * Math.random())) as [number, number, number];
+        if (p.kind !== 'number' || p.min === undefined || p.max === undefined || p.step === 1) continue;
+        const value = Number(n.values[p.key] ?? p.default);
+        const delta = Math.min(p.max - p.min, Math.max(Math.abs(value) * 2, 0.35)) * (Math.random() - 0.5) * 0.65;
+        n.values[p.key] = Math.min(p.max, Math.max(p.min, Number((value + delta).toFixed(3))));
+      }
+    }
+    mutate(() => (graph = next));
+  }
+  function surprise() {
+    replace(randomGraph(crypto.getRandomValues(new Uint32Array(1))[0]));
+  }
+  function detach(e: PointerEvent, node: string, port: string) {
+    e.stopPropagation();
+    const indices = graph.wires
+      .map((w, i) => (w.to.node === node && w.to.port === port ? i : -1))
+      .filter((i) => i >= 0);
+    const i = indices.find((i) => i === selectedWire) ?? indices[0];
+    if (i === undefined) return;
+    if (indices.length > 1 && !indices.includes(selectedWire ?? -1)) {
+      status = 'Select a cable to move, or right-click the cable to disconnect.';
+      return;
+    }
+    selectedWire = i;
+    selected = null;
+    if (e.button !== 0) return;
+    const end = graph.wires[i].from;
+    const n = nodeById.get(end.node);
+    const pin = n && defOf(n)?.outputs.find((p) => p.key === end.port);
+    if (n && pin) {
+      portDown(e, n, end.port, pin.type);
+      moving = i;
+    }
+  }
+  const shownDefs = $derived(
+    NODE_DEFS.filter((d) => d.type !== 'output' || !graph.nodes.some((n) => n.type === 'output')).filter(
+      (d) => !paletteQuery || `${d.label} ${d.description}`.toLowerCase().includes(paletteQuery.toLowerCase()),
+    ),
+  );
 
   function addNode(def: NodeDef) {
     const rect = canvas?.getBoundingClientRect();
@@ -87,7 +184,13 @@
     const cy = rect ? (rect.height / 2 - pan.y) / zoom : 200;
     mutate(() => {
       const id = newNodeId(graph, def.type);
-      graph.nodes.push({ id, type: def.type, x: cx - NODE_W / 2 + (graph.nodes.length % 5) * 14, y: cy - 60 + (graph.nodes.length % 5) * 14, values: defaultValues(def) });
+      graph.nodes.push({
+        id,
+        type: def.type,
+        x: cx - NODE_W / 2 + (graph.nodes.length % 5) * 14,
+        y: cy - 60 + (graph.nodes.length % 5) * 14,
+        values: defaultValues(def),
+      });
       selected = id;
     });
   }
@@ -126,11 +229,13 @@
     return `M${a.x},${a.y} C${a.x + dx},${a.y} ${b.x - dx},${b.y} ${b.x},${b.y}`;
   };
   const nodeById = $derived(new Map(graph.nodes.map((n) => [n.id, n])));
-  const wirePaths = $derived(graph.wires.map((w) => {
-    const a = nodeById.get(w.from.node);
-    const b = nodeById.get(w.to.node);
-    return a && b ? curve(outPoint(a, w.from.port), inPoint(b, w.to.port)) : '';
-  }));
+  const wirePaths = $derived(
+    graph.wires.map((w) => {
+      const a = nodeById.get(w.from.node);
+      const b = nodeById.get(w.to.node);
+      return a && b ? curve(outPoint(a, w.from.port), inPoint(b, w.to.port)) : '';
+    }),
+  );
 
   // ── Pointer: pan, node drag, wire drag ───────────────────────────────
   let drag: { kind: 'pan' | 'node'; id?: string; sx: number; sy: number; ox: number; oy: number } | null = null;
@@ -153,13 +258,14 @@
     e.stopPropagation();
     selected = n.id;
     selectedWire = null;
-    history.push(JSON.stringify(graph));
+    beforeDrag = JSON.stringify(graph);
     drag = { kind: 'node', id: n.id, sx: e.clientX, sy: e.clientY, ox: n.x, oy: n.y };
   }
 
   function portDown(e: PointerEvent, n: GraphNode, port: string, type: PortType) {
     e.stopPropagation();
     const p = toGraph(e);
+    moving = -1;
     wireDrag = { node: n.id, port, type, x: p.x, y: p.y };
   }
 
@@ -184,23 +290,29 @@
 
   function up(e: PointerEvent) {
     if (wireDrag) {
-      const target = (document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null)?.closest<HTMLElement>('[data-in-port]');
+      const target = (document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null)?.closest<HTMLElement>(
+        '[data-in-port]',
+      );
       const from = wireDrag;
       wireDrag = null;
       if (target) {
         const to = { node: target.dataset.node!, port: target.dataset.inPort! };
-        const toDef = defOf(nodeById.get(to.node)!);
-        const pin = toDef && inputPins(toDef).find((p) => p.key === to.port);
-        if (pin && to.node !== from.node && compatible(from.type, pin.type)) {
-          mutate(() => {
-            if (!pin.multi) graph.wires = graph.wires.filter((w) => !(w.to.node === to.node && w.to.port === to.port));
-            graph.wires.push({ from: { node: from.node, port: from.port }, to });
-          });
-        } else if (pin) {
-          status = `${pin.label} takes ${pin.type}, not ${from.type}.`;
-        }
+        mutate(() => {
+          if (!connect(graph, { from: { node: from.node, port: from.port }, to }, moving))
+            status = 'Incompatible, duplicate or circular connection.';
+          else status = '';
+        });
+      } else if (
+        moving >= 0 &&
+        document.elementFromPoint(e.clientX, e.clientY)?.closest('.canvas') &&
+        !document.elementFromPoint(e.clientX, e.clientY)?.closest('.node')
+      ) {
+        mutate(() => graph.wires.splice(moving, 1));
       }
+      moving = -1;
     }
+    if (drag?.kind === 'node' && beforeDrag && beforeDrag !== JSON.stringify(graph)) remember(beforeDrag);
+    scrub = '';
     drag = null;
   }
 
@@ -216,57 +328,116 @@
 
   function key(e: KeyboardEvent) {
     const typing = (e.target as HTMLElement).closest('input, textarea, select');
-    if (e.key === 'Escape' && !typing) close();
+    if (!typing && ['Delete', 'Backspace', 'Escape'].includes(e.key)) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    if (e.key === 'Escape' && !typing) {
+      if (wireDrag) {
+        wireDrag = null;
+        moving = -1;
+        return;
+      }
+      if (choosing) {
+        choosing = false;
+        return;
+      }
+      close();
+      return;
+    }
     if (typing) return;
     if (e.key === 'Delete' || e.key === 'Backspace') removeSelected();
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
       e.preventDefault();
-      undo();
+      if (e.shiftKey) redo();
+      else undo();
     }
   }
 
   // ── Settings ─────────────────────────────────────────────────────────
-  const selectedNode = $derived(selected ? nodeById.get(selected) ?? null : null);
-  const selectedDef = $derived(selectedNode ? defOf(selectedNode) ?? null : null);
+  const selectedNode = $derived(selected ? (nodeById.get(selected) ?? null) : null);
+  const selectedDef = $derived(selectedNode ? (defOf(selectedNode) ?? null) : null);
   const wiredPin = (node: string, port: string) => graph.wires.find((w) => w.to.node === node && w.to.port === port);
 
+  const choices = $derived(suggestions(graph, selectedNode, selectedWire));
   function setValue(n: GraphNode, p: ParamDef, value: ParamValue) {
-    mutate(() => {
-      n.values[p.key] = value;
-    });
+    if (scrub && scrub === n.id + p.key) n.values[p.key] = value;
+    else mutate(() => (n.values[p.key] = value));
   }
-  const hex = (c: ParamValue) => `#${(Array.isArray(c) ? c : [255, 255, 255]).map((x) => Math.round(x).toString(16).padStart(2, '0')).join('')}`;
-  const rgb = (h: string): [number, number, number] => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)) as [number, number, number];
-  const shortValue = (v: ParamValue) => (Array.isArray(v) ? '' : typeof v === 'number' ? String(Math.round(v * 100) / 100) : String(v)).slice(0, 10);
+  const hex = (c: ParamValue) =>
+    `#${(Array.isArray(c) ? c : [255, 255, 255]).map((x) => Math.round(x).toString(16).padStart(2, '0')).join('')}`;
+  const rgb = (h: string): [number, number, number] =>
+    [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)) as [number, number, number];
+  const shortValue = (v: ParamValue) =>
+    (Array.isArray(v) ? '' : typeof v === 'number' ? String(Math.round(v * 100) / 100) : String(v)).slice(0, 10);
 
   // ── Actions ──────────────────────────────────────────────────────────
   function useTemplate(t: (typeof GRAPH_TEMPLATES)[number] | null) {
-    graph = t ? t.make() : (() => {
-      const g = emptyGraph();
-      g.nodes.push({ id: 'out', type: 'output', x: 700, y: 120, values: {} });
-      return g;
-    })();
-    history.length = 0;
-    choosing = false;
-    liveLayer = null;
-    pan = { x: 0, y: 0 };
+    const next = t
+      ? t.make()
+      : (() => {
+          const g = emptyGraph();
+          g.nodes.push({ id: 'out', type: 'output', x: 700, y: 120, values: {} });
+          return g;
+        })();
+    replace(next);
   }
 
-  async function play() {
-    if (!result.bundle || !result.files) return;
-    busy = true;
-    status = 'Checking on the GPU';
-    const saved = await installBundle({ ...result.files, graph: JSON.stringify(graph) }).catch((err) => ({ id: undefined, issues: [{ file: 'engine', line: 0, column: 0, message: String(err?.message ?? err) }] }));
-    busy = false;
-    if (!saved.id) {
-      coreIssues = saved.issues.map(issueText);
-      status = 'The system did not pass its test render.';
+  async function publish(mode: 'layer' | 'stage' | 'save') {
+    if (busy || !result.bundle) return;
+    const draft: ApparitionGraph = JSON.parse(JSON.stringify(graph));
+    // New library identity on each publish. Siblings keep their original source.
+    draft.id = draft.id.slice(0, 34) + '-' + crypto.randomUUID().slice(0, 12);
+    const compiled = compileGraph(draft);
+    if (!compiled.files || !compiled.bundle) return;
+    const stageId = destination;
+    const session = $studioTarget;
+    const layer = () => stages.find((l) => l.id === stageId);
+    const idAt = (i: number) => layer()?.gpuLayerContent?.params?.[`stage${i}System`] ?? DEFAULT_SLOTS[i][0];
+    const index = target?.slot ?? (stageId ? DEFAULT_SLOTS.findIndex((_, i) => !idAt(i)) : 0);
+    const valid = () =>
+      !stageId || (!!layer() && index >= 0 && (target ? idAt(index) === target.shader : !idAt(index)));
+    if (mode === 'stage' && !valid()) {
+      status = 'Stage full or changed. Choose another stage or free a slot.';
       return;
     }
-    coreIssues = [];
-    liveKey = `${result.files.manifest}\n${result.files.mesh}\n${result.files.field}`;
-    liveLayer = liveLayer ?? playSystem(saved.id, graph.label, { newLayer: true }) ?? null;
-    status = `Saved and playing. Changes now update the layer live.`;
+    busy = true;
+    try {
+      const saved = await installBundle({ ...compiled.files, graph: JSON.stringify(draft) });
+      if (!saved.id) {
+        coreIssues = saved.issues.map(issueText);
+        return;
+      }
+      if ($studioTarget !== session) return;
+      if (mode === 'layer') {
+        if (!playSystem(saved.id, draft.label, { newLayer: true }))
+          throw Error('Saved, but the layer could not be created.');
+      } else if (mode === 'stage') {
+        if (!valid()) throw Error('Stage changed during validation. Saved to the library only.');
+        const shader = 'apparition:' + saved.id;
+        if (!stageId) {
+          const id = project.addLayer(draft.label + ' · Stage', 'gpu');
+          if (!id) throw Error('Unable to create stage');
+          project.updateGPULayerContent(id, {
+            shaderId: STAGE_SHADER_ID,
+            params: { ...stageDef.defaultParams, stage0System: shader, stage1System: '' },
+          });
+          destination = id;
+        } else {
+          project.updateGPULayerParams(stageId, {
+            [`stage${index}System`]: shader,
+            ...(target ? {} : { [`stage${index}Params`]: {}, [`stage${index}Hidden`]: false }),
+          });
+        }
+        close();
+        return;
+      }
+      status = mode === 'layer' ? 'Playing on a new layer.' : 'Saved a separate library copy.';
+    } catch (e) {
+      status = String(e);
+    } finally {
+      busy = false;
+    }
   }
 
   async function runCopilot() {
@@ -278,7 +449,8 @@
     if (!copilotPrompt.trim()) return;
     busy = true;
     copilotIssues = [];
-    const complete = async (system: string, prompt: string) => (await completeWithAI({ ...ai, system, prompt, maxTokens: 16000 })).text;
+    const complete = async (system: string, prompt: string) =>
+      (await completeWithAI({ ...ai, system, prompt, maxTokens: 16000 })).text;
     try {
       const out = await graphFromPrompt(copilotPrompt, complete, (p) => validateInCore(p, true), {
         current: copilotChange ? graph : undefined,
@@ -286,9 +458,7 @@
         onStatus: (m) => (status = m),
       });
       if (out.graph && out.issues.length === 0) {
-        mutate(() => {
-          graph = out.graph!;
-        });
+        replace(out.graph);
         choosing = false;
         copilotPrompt = '';
         status = `Graph ready${out.attempts > 1 ? ` (fixed in ${out.attempts} tries)` : ''}. Press Play to put it on a layer.`;
@@ -296,8 +466,8 @@
         fit();
       } else {
         copilotIssues = out.issues;
-        status = 'The copilot\'s graph did not pass its checks.';
-        if (out.graph) graph = layoutGraph(out.graph);
+        status = "The copilot's graph did not pass its checks.";
+        // Keep the current draft when generation fails validation.
       }
     } catch (err) {
       status = err instanceof Error ? err.message : String(err);
@@ -328,7 +498,17 @@
   const families = ['form', 'deform', 'look', 'signal', 'output'] as const;
 </script>
 
-<svelte:window onkeydown={key} onpointermove={move} onpointerup={up} />
+<svelte:window
+  onkeydown={key}
+  onpointermove={move}
+  onpointerup={up}
+  onpointercancel={() => {
+    wireDrag = null;
+    drag = null;
+    moving = -1;
+    scrub = '';
+  }}
+/>
 
 <div class="backdrop">
   <div class="studio" role="dialog" aria-label="Apparition Studio">
@@ -339,22 +519,53 @@
       <button onclick={() => (choosing = true)}>New…</button>
       <button onclick={undo} title="Undo (Ctrl+Z)">Undo</button>
       <button onclick={fit}>Fit</button>
-      <button class="primary" onclick={play} disabled={busy || !result.bundle}>{liveLayer ? 'Save' : 'Play on a layer'}</button>
+      <button onclick={redo}>Redo</button>
+      <button class="random" onclick={surprise}>✦ Random</button>
+      {#if !choosing}<button onclick={vary}>{selected ? 'Vary node' : 'Vary look'}</button>{/if}
+      <button onclick={() => publish('save')} disabled={busy || !result.bundle}>Save copy</button>
+      <button onclick={() => publish('layer')} disabled={busy || !result.bundle}>New layer</button>
+      {#if !target}
+        <select aria-label="Destination stage" bind:value={destination}>
+          <option value="">New stage</option>
+          {#each stages as l}<option value={l.id}>{l.name}</option>{/each}
+        </select>
+      {/if}
+      <button class="primary" onclick={() => publish('stage')} disabled={busy || !result.bundle}
+        >{target ? 'Update object' : 'Add to stage'}</button
+      >
       <button class="close" onclick={close} aria-label="Close">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg
+        >
       </button>
     </header>
 
     <div class="copilot">
-      <input bind:value={copilotPrompt} disabled={busy} placeholder="Describe a sculpture and the copilot builds the graph" aria-label="Describe a sculpture"
-        onkeydown={(e) => e.key === 'Enter' && runCopilot()} />
+      <input
+        bind:value={copilotPrompt}
+        disabled={busy}
+        placeholder="Describe a sculpture and the copilot builds the graph"
+        aria-label="Describe a sculpture"
+        onkeydown={(e) => e.key === 'Enter' && runCopilot()}
+      />
       <label class="check"><input type="checkbox" bind:checked={copilotChange} /> Change this graph</label>
       <button onclick={runCopilot} disabled={busy || !copilotPrompt.trim()}>Build</button>
     </div>
 
     <div class="body">
       <aside class="palette" aria-label="Nodes">
-        <input class="search" type="search" placeholder="Search nodes" bind:value={paletteQuery} aria-label="Search nodes" />
+        <input
+          class="search"
+          type="search"
+          placeholder="Search nodes"
+          bind:value={paletteQuery}
+          aria-label="Search nodes"
+        />
         {#each families as family}
           {@const list = shownDefs.filter((d) => d.family === family)}
           {#if list.length}
@@ -369,7 +580,12 @@
       <main class="center">
         <div class="tabs" role="tablist">
           {#each [['graph', 'Graph'], ['mesh', 'mesh.wgsl'], ['field', 'field.wgsl'], ['manifest', 'manifest.json']] as [id, label]}
-            <button role="tab" aria-selected={view === id} class:active={view === id} onclick={() => (view = id as typeof view)}>{label}</button>
+            <button
+              role="tab"
+              aria-selected={view === id}
+              class:active={view === id}
+              onclick={() => (view = id as typeof view)}>{label}</button
+            >
           {/each}
         </div>
         {#if view === 'graph'}
@@ -379,7 +595,20 @@
               <svg class="wires" aria-hidden="true">
                 {#each wirePaths as d, i}
                   {#if d}
-                    <path {d} class="hit" onpointerdown={(e) => { e.stopPropagation(); selectedWire = i; selected = null; }} />
+                    <path
+                      {d}
+                      class="hit"
+                      oncontextmenu={(e) => {
+                        e.preventDefault();
+                        selectedWire = i;
+                        removeSelected();
+                      }}
+                      onpointerdown={(e) => {
+                        e.stopPropagation();
+                        selectedWire = i;
+                        selected = null;
+                      }}
+                    />
                     <path {d} class="wire" class:sel={selectedWire === i} />
                   {/if}
                 {/each}
@@ -391,26 +620,45 @@
               {#each graph.nodes as n (n.id)}
                 {@const def = defOf(n)}
                 <!-- svelte-ignore a11y_no_static_element_interactions -->
-                <div class="node" class:sel={selected === n.id} style="left: {n.x}px; top: {n.y}px; width: {NODE_W}px;"
-                  onpointerdown={(e) => nodeDown(e, n)}>
+                <div
+                  class="node"
+                  class:sel={selected === n.id}
+                  style="left: {n.x}px; top: {n.y}px; width: {NODE_W}px;"
+                  onpointerdown={(e) => nodeDown(e, n)}
+                >
                   <div class="nhead"><span class="swatch {def?.family ?? 'output'}"></span>{def?.label ?? n.type}</div>
                   <div class="rows">
-                  {#each def?.outputs ?? [] as p}
-                    <div class="row out">
-                      <span>{p.label}</span>
-                      <span class="port out-port {p.type}" onpointerdown={(e) => portDown(e, n, p.key, p.type)} title={`${p.label} (${p.type})`}></span>
-                    </div>
-                  {/each}
-                  {#each def ? inputPins(def) : [] as p}
-                    {@const wired = !!wiredPin(n.id, p.key)}
-                    <div class="row in">
-                      <span class="port in-port {p.type}" class:wired data-node={n.id} data-in-port={p.key} title={`${p.label} (${p.type})`}></span>
-                      <span class="pin-label">{p.label}</span>
-                      {#if !wired && n.values[p.key] !== undefined}
-                        {#if Array.isArray(n.values[p.key])}<span class="chip" style="background: {hex(n.values[p.key])}"></span>{:else}<span class="val">{shortValue(n.values[p.key])}</span>{/if}
-                      {/if}
-                    </div>
-                  {/each}
+                    {#each def?.outputs ?? [] as p}
+                      <div class="row out">
+                        <span>{p.label}</span>
+                        <span
+                          class="port out-port {p.type}"
+                          onpointerdown={(e) => portDown(e, n, p.key, p.type)}
+                          title={`${p.label} (${p.type})`}
+                        ></span>
+                      </div>
+                    {/each}
+                    {#each def ? inputPins(def) : [] as p}
+                      {@const wired = !!wiredPin(n.id, p.key)}
+                      <div class="row in">
+                        <span
+                          class="port in-port {p.type}"
+                          class:match={wireDrag && compatible(wireDrag.type, p.type)}
+                          onpointerdown={(e) => detach(e, n.id, p.key)}
+                          class:wired
+                          data-node={n.id}
+                          data-in-port={p.key}
+                          title={`${p.label} (${p.type})`}
+                        ></span>
+                        <span class="pin-label">{p.label}</span>
+                        {#if !wired && n.values[p.key] !== undefined}
+                          {#if Array.isArray(n.values[p.key])}<span
+                              class="chip"
+                              style="background: {hex(n.values[p.key])}"
+                            ></span>{:else}<span class="val">{shortValue(n.values[p.key])}</span>{/if}
+                        {/if}
+                      </div>
+                    {/each}
                   </div>
                 </div>
               {/each}
@@ -421,23 +669,45 @@
                 {#each GRAPH_TEMPLATES as t}
                   <button onclick={() => useTemplate(t)}><strong>{t.label}</strong><span>{t.description}</span></button>
                 {/each}
-                <button onclick={() => useTemplate(null)}><strong>Empty graph</strong><span>Just the output node.</span></button>
-                {#if initial || graph.nodes.length}<button class="link" onclick={() => (choosing = false)}>Keep the current graph</button>{/if}
+                <button onclick={() => useTemplate(null)}
+                  ><strong>Empty graph</strong><span>Just the output node.</span></button
+                >
+                {#if initial || graph.nodes.length}<button class="link" onclick={() => (choosing = false)}
+                    >Keep the current graph</button
+                  >{/if}
               </div>
             {/if}
           </div>
         {:else}
-          <pre class="code" translate="no">{view === 'mesh' ? result.files?.mesh ?? '' : view === 'field' ? result.files?.field || '// No field.wgsl: kernels use the glass core.' : result.files?.manifest ?? ''}</pre>
+          <pre class="code" translate="no">{view === 'mesh'
+              ? (result.files?.mesh ?? '')
+              : view === 'field'
+                ? result.files?.field || '// No field.wgsl: kernels use the glass core.'
+                : (result.files?.manifest ?? '')}</pre>
         {/if}
         <footer>
           {#if result.issues.length}
             <ul class="issues">
               {#each result.issues as i}
-                <li><button class="link" onclick={() => { if (i.node) selected = i.node; }}>{i.node ? `${nodeById.get(i.node) ? (defOf(nodeById.get(i.node)!)?.label ?? i.node) : i.node}: ` : ''}{i.message}</button></li>
+                <li>
+                  <button
+                    class="link"
+                    onclick={() => {
+                      if (i.node) selected = i.node;
+                    }}
+                    >{i.node
+                      ? `${nodeById.get(i.node) ? (defOf(nodeById.get(i.node)!)?.label ?? i.node) : i.node}: `
+                      : ''}{i.message}</button
+                  >
+                </li>
               {/each}
             </ul>
           {:else}
-            <span class="ok">Compiled in {result.ms.toFixed(1)} ms · {result.bundle?.manifest.meshes.length ?? 0} {result.bundle?.manifest.meshes.length === 1 ? 'mesh' : 'meshes'} · {vertices.toLocaleString()} vertices · {result.bundle?.manifest.controls.length ?? 0} controls</span>
+            <span class="ok"
+              >Compiled in {result.ms.toFixed(1)} ms · {result.bundle?.manifest.meshes.length ?? 0}
+              {result.bundle?.manifest.meshes.length === 1 ? 'mesh' : 'meshes'} · {vertices.toLocaleString()} vertices · {result
+                .bundle?.manifest.controls.length ?? 0} controls</span
+            >
           {/if}
           {#each [...coreIssues, ...copilotIssues] as i}<div class="issue-line" translate="no">{i}</div>{/each}
           {#if status}<span class="status" role="status">{status}</span>{/if}
@@ -445,6 +715,22 @@
       </main>
 
       <aside class="inspector" aria-label="Settings">
+        {#if !choosing}
+          {#if previewStage && previewSlot >= 0}
+            <label class="check"><input type="checkbox" bind:checked={inStage} /> Preview in stage</label>
+          {:else if previewStage}<small>Stage full · solo preview</small>{/if}
+          <Monitor {scene} />
+        {/if}
+        {#if selectedWire !== null}<button onclick={removeSelected}>Disconnect cable</button>{/if}
+        {#if choices.length}
+          <div class="next">
+            <strong>TRY NEXT</strong>
+            {#each choices as choice}<button onclick={() => replace(choice.apply())}>{choice.label} ↗</button>{/each}
+          </div>
+        {/if}
+        <p class="hint">
+          Drag a filled input to rewire. Drop on empty canvas to detach. Right-click a cable to remove.
+        </p>
         {#if selectedNode && selectedDef}
           <h3>{selectedDef.label}</h3>
           <p class="desc">{selectedDef.description}</p>
@@ -456,32 +742,75 @@
                 <span class="wired-note">follows {defOf(nodeById.get(wire.from.node)!)?.label ?? wire.from.node}</span>
               {:else if p.kind === 'number' || p.kind === 'int'}
                 <span class="slider">
-                  <input type="range" min={p.min} max={p.max} step={p.step} value={Number(selectedNode.values[p.key] ?? p.default)}
-                    oninput={(e) => setValue(selectedNode, p, Number((e.target as HTMLInputElement).value))} />
-                  <input type="number" min={p.min} max={p.max} step={p.step} value={Number(selectedNode.values[p.key] ?? p.default)}
-                    onchange={(e) => setValue(selectedNode, p, Number((e.target as HTMLInputElement).value))} />
+                  <input
+                    type="range"
+                    onpointerdown={() => {
+                      remember(JSON.stringify(graph));
+                      scrub = selectedNode!.id + p.key;
+                    }}
+                    min={p.min}
+                    max={p.max}
+                    step={p.step}
+                    value={Number(selectedNode.values[p.key] ?? p.default)}
+                    oninput={(e) => setValue(selectedNode, p, Number((e.target as HTMLInputElement).value))}
+                  />
+                  <input
+                    type="number"
+                    min={p.min}
+                    max={p.max}
+                    step={p.step}
+                    value={Number(selectedNode.values[p.key] ?? p.default)}
+                    onchange={(e) => setValue(selectedNode, p, Number((e.target as HTMLInputElement).value))}
+                  />
                 </span>
               {:else if p.kind === 'select'}
-                <select value={String(selectedNode.values[p.key] ?? p.default)} onchange={(e) => setValue(selectedNode, p, (e.target as HTMLSelectElement).value)}>
+                <select
+                  value={String(selectedNode.values[p.key] ?? p.default)}
+                  onchange={(e) => setValue(selectedNode, p, (e.target as HTMLSelectElement).value)}
+                >
                   {#each p.options ?? [] as o}<option value={o.value}>{o.label}</option>{/each}
                 </select>
               {:else if p.kind === 'toggle'}
-                <input type="checkbox" checked={!!selectedNode.values[p.key]} onchange={(e) => setValue(selectedNode, p, (e.target as HTMLInputElement).checked)} />
+                <input
+                  type="checkbox"
+                  checked={!!selectedNode.values[p.key]}
+                  onchange={(e) => setValue(selectedNode, p, (e.target as HTMLInputElement).checked)}
+                />
               {:else if p.kind === 'color'}
-                <input type="color" value={hex(selectedNode.values[p.key] ?? p.default)} oninput={(e) => setValue(selectedNode, p, rgb((e.target as HTMLInputElement).value))} />
+                <input
+                  type="color"
+                  value={hex(selectedNode.values[p.key] ?? p.default)}
+                  oninput={(e) => setValue(selectedNode, p, rgb((e.target as HTMLInputElement).value))}
+                />
               {:else if p.kind === 'code'}
-                <textarea rows="8" spellcheck="false" value={String(selectedNode.values[p.key] ?? p.default)} onchange={(e) => setValue(selectedNode, p, (e.target as HTMLTextAreaElement).value)}></textarea>
+                <textarea
+                  rows="8"
+                  spellcheck="false"
+                  value={String(selectedNode.values[p.key] ?? p.default)}
+                  onchange={(e) => setValue(selectedNode, p, (e.target as HTMLTextAreaElement).value)}
+                ></textarea>
               {:else}
-                <input type="text" value={String(selectedNode.values[p.key] ?? p.default)} onchange={(e) => setValue(selectedNode, p, (e.target as HTMLInputElement).value)} />
+                <input
+                  type="text"
+                  value={String(selectedNode.values[p.key] ?? p.default)}
+                  onchange={(e) => setValue(selectedNode, p, (e.target as HTMLInputElement).value)}
+                />
               {/if}
             </label>
           {/each}
           <button class="remove" onclick={removeSelected}>Delete node</button>
         {:else}
           <h3>System</h3>
-          <label class="param"><span class="plabel">Id</span><input type="text" bind:value={graph.id} translate="no" /></label>
-          <label class="param"><span class="plabel">Description</span><textarea rows="3" bind:value={graph.description}></textarea></label>
-          <p class="desc">Add nodes from the left. Drag from an output dot to an input dot to wire them. Every number on a node is also an input: wire a signal into it to animate it. Delete removes the selection; Ctrl+Z undoes.</p>
+          <label class="param"
+            ><span class="plabel">Id</span><input type="text" bind:value={graph.id} translate="no" /></label
+          >
+          <label class="param"
+            ><span class="plabel">Description</span><textarea rows="3" bind:value={graph.description}></textarea></label
+          >
+          <p class="desc">
+            Add nodes from the left. Drag from an output dot to an input dot to wire them. Every number on a node is
+            also an input: wire a signal into it to animate it. Delete removes the selection; Ctrl+Z undoes.
+          </p>
         {/if}
       </aside>
     </div>
@@ -591,7 +920,7 @@
   .body {
     flex: 1;
     display: grid;
-    grid-template-columns: 200px 1fr 260px;
+    grid-template-columns: clamp(150px, 14vw, 210px) minmax(0, 1fr) clamp(290px, 27vw, 430px);
     min-height: 0;
   }
   .palette,
@@ -628,11 +957,21 @@
     border-radius: 2px;
     flex: none;
   }
-  .swatch.form { background: #5fc9d6; }
-  .swatch.deform { background: #9b8ae0; }
-  .swatch.look { background: #d9a85a; }
-  .swatch.signal { background: #5cc29a; }
-  .swatch.output { background: #e8e8e8; }
+  .swatch.form {
+    background: #5fc9d6;
+  }
+  .swatch.deform {
+    background: #9b8ae0;
+  }
+  .swatch.look {
+    background: #d9a85a;
+  }
+  .swatch.signal {
+    background: #5cc29a;
+  }
+  .swatch.output {
+    background: #e8e8e8;
+  }
   .pal {
     display: block;
     width: 100%;
@@ -708,7 +1047,8 @@
   .hit {
     fill: none;
     stroke: transparent;
-    stroke-width: 10;
+    stroke-width: 16;
+    vector-effect: non-scaling-stroke;
     cursor: pointer;
     pointer-events: stroke;
   }
@@ -785,10 +1125,25 @@
   .out-port {
     background: #9aa0aa;
   }
-  .port.strands, .port.blocks, .port.geo { border-color: #5fc9d6; }
-  .port.field { border-color: #9b8ae0; }
-  .port.material, .port.glass, .port.light, .port.camera, .port.smoke { border-color: #d9a85a; }
-  .port.scalar, .port.color { border-color: #5cc29a; }
+  .port.strands,
+  .port.blocks,
+  .port.geo {
+    border-color: #5fc9d6;
+  }
+  .port.field {
+    border-color: #9b8ae0;
+  }
+  .port.material,
+  .port.glass,
+  .port.light,
+  .port.camera,
+  .port.smoke {
+    border-color: #d9a85a;
+  }
+  .port.scalar,
+  .port.color {
+    border-color: #5cc29a;
+  }
   .chooser {
     position: absolute;
     inset: 0;
@@ -913,5 +1268,61 @@
   }
   .remove {
     margin-top: 6px;
+  }
+  .port::before {
+    content: '';
+    position: absolute;
+    inset: -5px;
+  }
+  .port.match,
+  .port:hover {
+    box-shadow: 0 0 0 4px #66ead84a;
+    background: #76fadb;
+  }
+  .next {
+    display: grid;
+    gap: 5px;
+    padding: 14px 0 4px;
+  }
+  .next strong {
+    color: #83ddcc;
+    font-size: 10px;
+    letter-spacing: 0.15em;
+  }
+  .next button {
+    text-align: left;
+    background: #1e2d33;
+    border: 1px solid #31454d;
+    color: #cdf5ec;
+  }
+  .hint {
+    font-size: 11px;
+    line-height: 1.5;
+    color: #abb6c4;
+  }
+  .studio .random {
+    color: #b7f7eb;
+    background: #204038;
+  }
+  .studio header {
+    flex-wrap: wrap;
+  }
+  header select {
+    max-width: 140px;
+    background: #20212a;
+    color: inherit;
+    padding: 5px;
+    border: 1px solid #414552;
+    border-radius: 6px;
+  }
+  .inspector {
+    background: #15171e;
+  }
+  .studio .node {
+    border-radius: 9px;
+    box-shadow: 0 5px 18px #0005;
+  }
+  .studio .node.sel {
+    border-color: #80e9d1;
   }
 </style>

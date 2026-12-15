@@ -317,6 +317,7 @@ ${entries}`;
   const glassNode = one('glass');
   const cameraNode = one('camera');
   const smokeNode = one('smoke');
+  const fluid = one('fluid')?.node.values;
   const lights = (into.get(`${out.id}:lights`) ?? []).map((f) => {
     stageNodes.add(f.node);
     return defs.get(f.node)?.light?.(ctx(nodes.get(f.node)!));
@@ -326,6 +327,7 @@ ${entries}`;
   const motion = memoryNode ? NODE_BY_TYPE.get('memory')!.motion!(ctx(memoryNode)) : { speed: 1, pressure: 0.3, fracture: 0.3, memory: 0.5, regrowth: 0.5 };
   const manifest = {
     schemaVersion: 1,
+    ...(fluid ? { capabilities: ['fluid'] } : {}),
     id: graph.id,
     label: graph.label,
     author: '',
@@ -343,6 +345,7 @@ ${entries}`;
     stage: {
       ...(cam ? { camera: { orbit: cam.orbit, distance: cam.distance, height: cam.height, target: [0, cam.targetY, 0], lens: cam.lens, focus: cam.focus, fStop: cam.fStop } } : {}),
       ...(lights.length ? { lights } : {}),
+      ...(fluid ? { smoke: { density: fluid.density, lift: fluid.lift, swirl: fluid.swirl } } : {}),
       fog: { density: smokeNode?.def.smoke?.(ctx(smokeNode.node)) ?? 0.008 },
       optics: { bloom: cam?.bloom ?? 0.04, exposure: cam?.exposure ?? 1 },
     },

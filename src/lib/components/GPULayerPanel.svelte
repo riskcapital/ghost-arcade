@@ -9,6 +9,7 @@
    * driven UI picks it up automatically.
    */
   import SpecterPresetSave from './gpu/SpecterPresetSave.svelte';
+  import StageObjects from "../apparition/StageObjects.svelte";
   import { gpuLineValue } from '../keyframes/gpuParamValues';
   import { onMount, onDestroy } from 'svelte';
   import { project, selectedLayer, layers, scheduleHistorySnapshot, recordDiscreteAction } from '../stores/layers';
@@ -323,6 +324,7 @@
     if (!shaderDef) return [];
     const groups = new Map<string, ParamControl[]>();
     for (const p of shaderDef.paramSchema) {
+      if (shaderDef.id === "apparition-stage" && /^stage[0-3]System$/.test(p.key)) continue;
       if (!isParamVisible(p)) continue;
       const g = p.group ?? '';
       if (!groups.has(g)) groups.set(g, []);
@@ -467,6 +469,7 @@
       </div>
     {/if}
     <SpecterPresetSave shaderId={content.shaderId} lookId={content.lookId} params={content.params} layerIds={[layerId]} />
+    {#if content.shaderId === "apparition-stage"}<StageObjects {layerId} params={content.params} {setParam} />{/if}
     {#if isAudioMotionSpecter(content.shaderId)}
       <!-- Music motion: the show's smooth music runs the Specter's motion. -->
       <MusicMotionControl

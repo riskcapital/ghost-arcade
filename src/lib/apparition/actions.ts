@@ -13,7 +13,7 @@ import type { ApparitionGraph } from './studio/graph';
 import type { GeneratorSettings } from './generator';
 
 /** The open Apparition Studio, or null. `graph` starts it on a graph; otherwise a template picker. */
-export const studioTarget = writable<{ graph?: ApparitionGraph } | null>(null);
+export const studioTarget = writable<{ graph?: ApparitionGraph; edit?: {layerId:string;slot:number;shader:string} } | null>(null);
 /** The open generator dialog, or null. */
 export const generatorOpen = writable<boolean>(false);
 
@@ -66,7 +66,7 @@ export function playSystem(id: string, label: string, options: { newLayer?: bool
   const def = get(apparitionSystems).find((s) => s.id === id)?.def;
   const p = get(project);
   const selected = p.layers.find((l) => l.id === p.selectedLayerId);
-  let layerId = !options.newLayer && selected?.type === 'gpu' ? selected.id : undefined;
+  let layerId = !options.newLayer && selected?.gpuLayerContent?.shaderId !== "apparition-stage" && selected?.type === 'gpu' ? selected.id : undefined;
   if (!layerId) layerId = project.addLayer(label, 'gpu');
   if (!layerId) return undefined;
   project.updateGPULayerContent(layerId, { shaderId, params: { ...(def?.defaultParams ?? {}) } });

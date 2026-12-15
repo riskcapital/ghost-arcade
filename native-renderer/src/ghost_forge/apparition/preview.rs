@@ -1,0 +1,144 @@
+//! One private, demand-driven Studio monitor. Never attach it to the program graph.
+//! Polls do not block the render loop on readback or JPEG encoding.
+use super::super::layer::{ForgeLayer, ForgeSceneDesc};
+use base64::Engine;
+use serde_json::{json, Value};
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
+use std::time::{Duration, Instant};
+
+struct Monitor {
+    session: String,
+    request: SyncSender<(u64, Option<Value>)>,
+    frame: Receiver<Value>,
+}
+thread_local! {static MONITOR: std::cell::RefCell<Option<Monitor>> = const {std::cell::RefCell::new(None)};}
+
+pub(super) fn poll(device: &wgpu::Device, queue: &wgpu::Queue, p: &Value) -> Value {
+    MONITOR.with_borrow_mut(|slot| {
+        let session = p["session"].as_str().unwrap_or("");
+        if p["close"] == true {
+            if slot.as_ref().is_some_and(|s| s.session == session) {
+                *slot = None;
+            }
+            return json!({});
+        }
+        if slot.as_ref().is_none_or(|s| s.session != session) {
+            let (request, rx) = sync_channel(1);
+            let (tx, frame) = sync_channel(1);
+            let d = device.clone();
+            let q = queue.clone();
+            std::thread::spawn(move || run(d, q, rx, tx));
+            *slot = Some(Monitor {
+                session: session.into(),
+                request,
+                frame,
+            });
+        }
+        let monitor = slot.as_ref().unwrap();
+        let mut reply = monitor.frame.try_recv().unwrap_or_else(|_| json!({}));
+        let req = (p["revision"].as_u64().unwrap_or(0), p.get("scene").cloned());
+        match monitor.request.try_send(req) {
+            Ok(()) => reply["accepted"] = json!(true),
+            Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {
+                *slot = None;
+                reply["restart"] = json!(true);
+            }
+            _ => {}
+        }
+        reply
+    })
+}
+
+fn run(
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    rx: Receiver<(u64, Option<Value>)>,
+    tx: SyncSender<Value>,
+) {
+    let size = wgpu::Extent3d {
+        width: 512,
+        height: 288,
+        depth_or_array_layers: 1,
+    };
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let mut layer = ForgeLayer::new(&device, &queue, size.width, size.height, format);
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("Studio draft"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&Default::default());
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("Studio monitor"),
+        size: 512 * 288 * 4,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let mut scene = None;
+    let start = Instant::now();
+    while let Ok((revision, update)) = rx.recv_timeout(Duration::from_secs(5)) {
+        if let Some(value) = update {
+            scene = Some((revision, ForgeSceneDesc::from_params(&value)));
+        }
+        let Some((rev, desc)) = &scene else { continue };
+        if *rev != revision {
+            continue;
+        }
+        let mut encoder = device.create_command_encoder(&Default::default());
+        layer.render(
+            &device,
+            &queue,
+            &mut encoder,
+            desc,
+            start.elapsed().as_secs_f32(),
+            &view,
+            None,
+            None,
+        );
+        if let Some(error) = layer.splat_error.take() {
+            let _ = tx.try_send(json!({"revision":revision,"error":error}));
+            scene = None;
+            continue;
+        }
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(2048),
+                    rows_per_image: Some(288),
+                },
+            },
+            size,
+        );
+        queue.submit([encoder.finish()]);
+        buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        if device.poll(wgpu::PollType::wait_indefinitely()).is_err() {
+            break;
+        }
+        let mut jpeg = Vec::new();
+        {
+            let Ok(bytes) = buffer.slice(..).get_mapped_range() else {
+                break;
+            };
+            let rgb: Vec<u8> = bytes
+                .chunks_exact(4)
+                .flat_map(|p| [p[0], p[1], p[2]])
+                .collect();
+            if image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 87)
+                .encode(&rgb, 512, 288, image::ExtendedColorType::Rgb8)
+                .is_err()
+            {
+                break;
+            }
+        }
+        buffer.unmap();
+        let _=tx.try_send(json!({"revision":revision,"jpeg":base64::engine::general_purpose::STANDARD.encode(jpeg)}));
+    }
+}
