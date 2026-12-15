@@ -52,7 +52,7 @@ describe('the shared Finish controls', async () => {
 
   it('keeps a saved project\'s surfaces and turns on TAA and reflections', () => {
     // A layer saved before these controls existed has none of their keys.
-    expect(apparitionOptics({})).toEqual({ taa: true, ssr: 1 });
+    expect(apparitionOptics({})).toEqual({ taa: true, ssr: 1, caustics: 'off', causticStrength: 1 });
     expect(apparitionFinish({})).toBeUndefined();
     const scene = loomParams({ speed: 1 }).forge;
     expect(scene.optics).toMatchObject({ taa: true, ssr: 1 });
@@ -67,7 +67,7 @@ describe('the shared Finish controls', async () => {
     expect(apparitionFinish({ finish: 'brushed', finishAmount: 1 })).toMatchObject({ anisotropy: 0.75, microPattern: 'brushed' });
     expect(apparitionFinish({ finish: 'iridescent', finishAmount: 0.5 })).toMatchObject({ iridescence: 0.5 });
     expect(apparitionFinish({ finish: 'hammered', finishAmount: 9 })).toMatchObject({ microStrength: 1 });
-    expect(apparitionOptics({ taa: false, reflections: -3 })).toEqual({ taa: false, ssr: 0 });
+    expect(apparitionOptics({ taa: false, reflections: -3, caustics: 'auto' })).toMatchObject({ taa: false, ssr: 0, caustics: 'auto' });
     expect(loomParams({ finish: 'turned' }).forge.finish).toMatchObject({ anisotropyRotation: 90 });
   });
 

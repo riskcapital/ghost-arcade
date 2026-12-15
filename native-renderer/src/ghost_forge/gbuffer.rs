@@ -905,6 +905,8 @@ pub(crate) fn lit_frame_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             entry(6, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
             // Live gobo pictures, one array for every spot (gobo.rs).
             entry(7, float(wgpu::TextureViewDimension::D2Array)),
+            // Caustic maps, one layer per shadow layer (caustics.rs).
+            entry(8, float(wgpu::TextureViewDimension::D2Array)),
         ],
     })
 }

@@ -21,15 +21,18 @@ const FINISHES: { value: MetalFinish; label: string }[] = [
   { value: 'frosted', label: 'Frosted' },
 ];
 
-export interface ApparitionDefaults { taa: boolean; reflections: number }
+export type CausticsMode = 'auto' | 'full' | 'floor' | 'off';
 
-const DEFAULTS: ApparitionDefaults = { taa: true, reflections: 1 };
+export interface ApparitionDefaults { taa: boolean; reflections: number; caustics?: CausticsMode }
+
+const DEFAULTS: ApparitionDefaults = { taa: true, reflections: 1, caustics: 'off' };
 
 /** The Surface controls, with a system's own defaults. */
 export function apparitionControlsFor(defaults: ApparitionDefaults): ParamControl[] {
   return apparitionControls.map((c) => {
     if (c.key === 'taa' && c.kind === 'toggle') return { ...c, default: defaults.taa };
     if (c.key === 'reflections' && c.kind === 'slider') return { ...c, default: defaults.reflections };
+    if (c.key === 'caustics' && c.kind === 'select') return { ...c, default: defaults.caustics ?? 'off' };
     return c;
   });
 }
@@ -40,6 +43,14 @@ export const apparitionControls: ParamControl[] = [
     showWhen: { finish: FINISHES.filter((f) => f.value !== 'polished').map((f) => f.value) } },
   { kind: 'toggle', group: 'Surface', key: 'taa', label: 'Temporal antialiasing', default: true },
   { kind: 'slider', group: 'Surface', key: 'reflections', label: 'Screen reflections', min: 0, max: 1, step: 0.01, default: 1 },
+  // Light the glass focuses onto what lies beyond it. Auto: full on High and
+  // Ultra, the stage floor only on Balanced, none on Low.
+  { kind: 'select', group: 'Lighting', key: 'caustics', label: 'Caustics', default: 'off', options: [
+    { value: 'auto', label: 'Auto' }, { value: 'full', label: 'Every surface' },
+    { value: 'floor', label: 'Floor only' }, { value: 'off', label: 'Off' },
+  ] },
+  { kind: 'slider', group: 'Lighting', key: 'causticStrength', label: 'Caustic strength', min: 0, max: 3, step: 0.01, default: 1,
+    showWhen: { caustics: ['auto', 'full', 'floor'] } },
 ];
 
 const unit = (value: unknown, fallback: number) => {
@@ -48,8 +59,17 @@ const unit = (value: unknown, fallback: number) => {
 };
 
 /** The optics keys these controls set (merged into a scene's `optics`). */
-export function apparitionOptics(p: Record<string, unknown>, defaults: ApparitionDefaults = DEFAULTS): { taa: boolean; ssr: number } {
-  return { taa: typeof p.taa === 'boolean' ? p.taa : defaults.taa, ssr: unit(p.reflections, defaults.reflections) };
+const CAUSTICS: CausticsMode[] = ['auto', 'full', 'floor', 'off'];
+
+export function apparitionOptics(p: Record<string, unknown>, defaults: ApparitionDefaults = DEFAULTS): { taa: boolean; ssr: number; caustics: CausticsMode; causticStrength: number } {
+  const caustics = CAUSTICS.includes(p.caustics as CausticsMode) ? p.caustics as CausticsMode : defaults.caustics ?? 'off';
+  const s = Number(p.causticStrength ?? 1);
+  return {
+    taa: typeof p.taa === 'boolean' ? p.taa : defaults.taa,
+    ssr: unit(p.reflections, defaults.reflections),
+    caustics,
+    causticStrength: Number.isFinite(s) ? Math.min(3, Math.max(0, s)) : 1,
+  };
 }
 
 /** The scene's `finish` for its metal (none when polished: today's surface). */

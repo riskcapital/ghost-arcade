@@ -27,6 +27,8 @@ fn variants() -> Vec<(&'static str, Value)> {
         // A test card through the first spot (the bench stands in for the
         // app's layer frame).
         ("gobo", json!({ "optics": on, "gobo": true })),
+        ("caustics", json!({ "optics": { "taa": true, "ssr": 1.0, "caustics": "full" } })),
+        ("floorcaustics", json!({ "optics": { "taa": true, "ssr": 1.0, "caustics": "floor" } })),
     ]
 }
 
@@ -124,7 +126,7 @@ fn apparition_bench() {
             let after = crate::pass_timing::report();
             let mut line = format!("[apparition] {name:9} {variant:10} luma={:.1}", luma.0 / luma.1.max(1) as f64);
             if let (Some(a), Some(b)) = (&before, &after) {
-                let mut keys: Vec<_> = b.passes.keys().filter(|k| *k == "forge-layer" || k.starts_with("forge-taa") || k.starts_with("forge-ssr") || k.starts_with("forge-caustic") || k.starts_with("forge-gbuffer")).cloned().collect();
+                let mut keys: Vec<_> = b.passes.keys().filter(|k| *k == "forge-layer" || k.starts_with("forge-taa") || k.starts_with("forge-gobo") || k.starts_with("forge-ssr") || k.starts_with("forge-caustic") || k.starts_with("forge-gbuffer")).cloned().collect();
                 keys.sort();
                 for key in keys {
                     let (sum_b, n_b) = b.passes[&key];
