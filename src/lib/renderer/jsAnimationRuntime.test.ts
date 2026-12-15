@@ -123,6 +123,7 @@ describe('the show\'s audio for pages', () => {
     isActive: true, bands: {} as VisualAudioState['bands'], level: 0.5, energy: 0, peak: 0, bass: 0.2, bassFast: 0.8,
     mid: 2, treble: Number.NaN, high: -1, sub: 0, lowMid: 0, highMid: 0, air: 0, presence: 0, kick: 1, snare: 0,
     beat: 0.4, beatPhase: 0.25, lfoBeat: 0, lfoHalf: 0, lfoBar: 0, centroid: 0.3, bpm: 128,
+    swell: 0, surge: 0, flow: 0, morph: 0, glide: 0, musicRate: 1, musicLevel: 1,
   };
 
   it('keeps every value but bpm between 0 and 1, and the bass quick to answer', () => {

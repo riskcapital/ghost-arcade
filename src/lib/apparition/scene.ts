@@ -1,0 +1,165 @@
+/**
+ * A bundle and a layer's control values as the Forge scene description the
+ * render core draws: camera, lights, fog, optics, the glass core (a matter
+ * producer, like Molting Mill's) and the `apparition` producer carrying the
+ * kernels and their packed params.
+ */
+import type { ParamControl } from '$lib/renderer/gpuShaderTypes';
+import type { LiveEmitterSet } from '$lib/control/liveEmitters';
+import { PARAM_SLOTS, type ApparitionBundle, type ApparitionManifest, type Ref } from './schema';
+
+/** The stage controls every Apparition system gets after its own. */
+export function stageControls(manifest: ApparitionManifest): ParamControl[] {
+  const c = manifest.stage.camera ?? {};
+  const group = 'Camera';
+  return [
+    { kind: 'slider', group, key: 'orbit', label: 'Orbit', min: -3.14, max: 3.14, step: 0.01, default: c.orbit ?? 0.2 },
+    { kind: 'slider', group, key: 'lens', label: 'Lens', min: 18, max: 120, step: 1, default: c.lens ?? 50 },
+    { kind: 'slider', group, key: 'focus', label: 'Focus (m)', min: 0.5, max: 12, step: 0.01, default: c.focus ?? c.distance ?? 3.2 },
+    { kind: 'slider', group, key: 'aperture', label: 'Aperture (f-stop)', min: 0.7, max: 16, step: 0.1, default: c.fStop ?? 4 },
+    { kind: 'slider', group, key: 'cameraRoll', label: 'Camera roll (°)', min: -360, max: 360, step: 0.1, default: 0 },
+    { kind: 'slider', group: 'Lighting', key: 'haze', label: 'Haze', min: 0, max: 0.15, step: 0.001, default: manifest.stage.fog?.density ?? 0.01 },
+    { kind: 'slider', group, key: 'bloom', label: 'Bloom', min: 0, max: 0.6, step: 0.01, default: manifest.stage.optics?.bloom ?? 0.03 },
+    { kind: 'slider', group, key: 'exposure', label: 'Exposure', min: 0.1, max: 3, step: 0.01, default: manifest.stage.optics?.exposure ?? 1 },
+  ];
+}
+
+export function allControls(manifest: ApparitionManifest): ParamControl[] {
+  return [...manifest.controls, ...stageControls(manifest)];
+}
+
+const srgbToLinear = (c: number) => Math.pow(Math.min(255, Math.max(0, c)) / 255, 2.2);
+
+/** One control's value, clamped and typed: numbers, booleans, select values, linear colors. */
+function controlValue(control: ParamControl, raw: unknown): number | boolean | string | number[] {
+  switch (control.kind) {
+    case 'slider': {
+      const n = Number(raw ?? control.default);
+      return Number.isFinite(n) ? Math.min(control.max, Math.max(control.min, n)) : control.default;
+    }
+    case 'toggle':
+      return raw === undefined ? control.default : raw === true || raw === 1 || raw === 'true';
+    case 'select':
+      return control.options.some((o) => o.value === raw) ? String(raw) : control.default;
+    case 'color': {
+      const src = Array.isArray(raw) && raw.length >= 3 ? raw : control.default;
+      return [0, 1, 2].map((i) => srgbToLinear(Number.isFinite(Number(src[i])) ? Number(src[i]) : control.default[i]));
+    }
+    default:
+      return Number(raw) || 0;
+  }
+}
+
+/** The 16 vec4 kernel slots: slider/toggle/select in x, colors in xyz. */
+export function packParams(manifest: ApparitionManifest, values: Record<string, unknown>): Array<number | number[]> {
+  const out: Array<number | number[]> = [];
+  for (const control of manifest.controls.slice(0, PARAM_SLOTS)) {
+    const v = controlValue(control, values[control.key]);
+    if (control.kind === 'select') out.push(Math.max(0, control.options.findIndex((o) => o.value === v)));
+    else if (control.kind === 'color') out.push(v as number[]);
+    else out.push(typeof v === 'boolean' ? (v ? 1 : 0) : Number(v));
+  }
+  return out;
+}
+
+/** `live`: fingers on the Touch Stage, read by kernels as u.conduct (x, y, 0, pressure). */
+export function apparitionParams(bundle: ApparitionBundle, values?: Record<string, unknown> | null, live?: LiveEmitterSet | null): { forge: Record<string, unknown> } {
+  const { manifest } = bundle;
+  const p = values ?? {};
+  const controls = allControls(manifest);
+  const value = (key: string) => {
+    const control = controls.find((c) => c.key === key);
+    return control ? controlValue(control, p[key]) : undefined;
+  };
+  // A field's value: a literal, or `$key` for a control's.
+  function resolve<T>(v: Ref<T> | undefined, fallback: T): T {
+    if (typeof v === 'string' && v.startsWith('$')) {
+      const r = value(v.slice(1));
+      return (r === undefined ? fallback : r) as T;
+    }
+    return v === undefined ? fallback : (v as T);
+  }
+  const num = (v: Ref<number> | undefined, fallback: number) => {
+    const r = Number(resolve<unknown>(v, fallback));
+    return Number.isFinite(r) ? r : fallback;
+  };
+  const n = (key: string, fallback: number) => {
+    const r = Number(value(key));
+    return Number.isFinite(r) ? r : fallback;
+  };
+
+  const cam = manifest.stage.camera ?? {};
+  const target = cam.target ?? [0, 0.85, 0];
+  const orbit = n('orbit', cam.orbit ?? 0.2);
+  const distance = cam.distance ?? 3.3;
+  const height = cam.height ?? 0.25;
+  const camera = {
+    roll: n('cameraRoll', 0),
+    position: [target[0] + distance * Math.sin(orbit), target[1] + height, target[2] + distance * Math.cos(orbit)],
+    target,
+    focalLength: n('lens', cam.lens ?? 50),
+    focusDistance: n('focus', cam.focus ?? distance),
+    fStop: n('aperture', cam.fStop ?? 4),
+  };
+  const spot = (position: number[], targetAt: number[], color: number[], intensity: number, angle: number) =>
+    ({ position, target: targetAt, color, intensity, angle, innerAngle: angle * 0.47, softness: 1.4, shadow: true });
+  const lights = (manifest.stage.lights?.length ? manifest.stage.lights : [
+    { position: [-2, 3.9, 1.4] as [number, number, number], color: [1, 0.94, 0.83] as [number, number, number], intensity: 1100 },
+    { position: [1.8, 2.6, -2.3] as [number, number, number], color: [0.64, 0.81, 1] as [number, number, number], intensity: 1500 },
+  ]).map((l) => spot(l.position, l.target ?? target, l.color ?? [1, 1, 1], Math.max(0, num(l.intensity, 1000)), l.angle ?? 0.47));
+
+  const producers: Record<string, unknown>[] = [];
+  const g = manifest.glass;
+  if (g && resolve<unknown>(g.enabled, true) !== false) {
+    const core = String(resolve<unknown>(g.core, 'lattice'));
+    producers.push({
+      kind: 'matter', preset: 'gyroid-glass', backdrop: g.backdrop ?? 'black',
+      millGrid: g.detail === 'live' ? 96 : g.detail === 'full' ? 144 : 128,
+      millCore: core === 'still' ? 0 : core === 'blobs' ? 2 : core === 'fold' ? 3 : 1,
+      rotation: num(g.rotation, 0.4), evolution: num(g.evolution, 0.6), morphSpeed: num(manifest.motion.speed, 1),
+      ior: num(g.ior, 1.49), dispersion: num(g.dispersion, 0.016), frost: num(g.frost, 0.035),
+    });
+  }
+  producers.push({
+    kind: 'apparition',
+    id: manifest.id,
+    mesh: bundle.mesh,
+    field: bundle.field,
+    meshes: manifest.meshes.map((m) => {
+      let count = m.maxStrips;
+      if (typeof m.count === 'number') count = m.count;
+      else if (typeof m.count === 'string') {
+        const v = value(m.count);
+        count = typeof v === 'boolean' ? (v ? m.maxStrips : 0) : Math.round(Number(v) || 0);
+      }
+      return {
+        kind: m.kind, strips: m.maxStrips, steps: m.steps, lanes: m.lanes,
+        count: Math.min(m.maxStrips, Math.max(0, count)),
+        shadow: m.castsShadow,
+        material: {
+          albedo: resolve<unknown>(m.material.albedo, [0.7, 0.72, 0.75]),
+          metallic: num(m.material.metallic, 1), roughness: num(m.material.roughness, 0.12),
+          clearcoat: num(m.material.clearcoat, 0.25), glow: num(m.material.glow, 4),
+        },
+      };
+    }),
+    params: packParams(manifest, p),
+    conduct: {
+      forces: (live?.emitters ?? []).slice(0, 4).map((e) => ({ position: [e.x, e.y, 0], strength: Math.min(40, Math.max(0.001, e.force)) })),
+      shake: live?.shake ?? 0,
+    },
+    motion: {
+      speed: num(manifest.motion.speed, 1), pressure: num(manifest.motion.pressure, 0), fracture: num(manifest.motion.fracture, 0),
+      memory: num(manifest.motion.memory, 0.5), regrowth: num(manifest.motion.regrowth, 0.5),
+    },
+  });
+
+  return { forge: {
+    camera,
+    environment: { kind: 'studio', sun: [1.12, 0.35, 40, 6] },
+    lights,
+    fog: { density: n('haze', 0.01) * 0.022, noise: 1, far: 7, ambient: 0.001, heightFalloff: 0.1 },
+    optics: { maxCoc: 13, bloom: n('bloom', 0.03), exposure: n('exposure', 1), streak: 0.002, dispersion: 0.001, vignette: 0.32 },
+    producers,
+  } };
+}

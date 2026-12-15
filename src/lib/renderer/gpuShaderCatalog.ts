@@ -3,6 +3,7 @@ import { floraDef } from '$lib/forge/obsidianFlora';
 import { tectonicDef } from '$lib/forge/fractureEngine';
 import { loomDef } from '$lib/forge/cathedralLoom';
 import { millDef } from '$lib/forge/moltingMill';
+import { getApparitionDef, isApparitionShaderId } from '$lib/apparition/registry';
 /**
  * gpuShaderCatalog — registry of WebGPU shaders available inside
  * a gpu layer. Each entry is metadata + factory + param schema.
@@ -920,13 +921,15 @@ export const PICKER_GPU_SHADER_CATALOG: GpuShaderDef[] = GPU_SHADER_CATALOG.filt
 );
 
 export function isNativeReadyGpuShaderId(id: string | undefined | null): boolean {
-  return NATIVE_READY_GPU_SHADER_IDS.has(String(id ?? '').trim().toLowerCase());
+  const key = String(id ?? '').trim().toLowerCase();
+  // User Apparition systems (`apparition:<id>`) are drawn by the core's Forge layer.
+  return NATIVE_READY_GPU_SHADER_IDS.has(key) || isApparitionShaderId(key);
 }
 
 const BY_ID: Map<string, GpuShaderDef> = new Map(GPU_SHADER_CATALOG.map((s) => [s.id, s]));
 
 export function getShaderDef(id: string): GpuShaderDef | undefined {
-  return BY_ID.get(id);
+  return BY_ID.get(id) ?? (isApparitionShaderId(id) ? getApparitionDef(id) : undefined);
 }
 
 export function listShaderCategories(): string[] {

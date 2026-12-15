@@ -8,6 +8,7 @@ export type { LinesContent };
 // Import and re-export UUID utility for easy access
 import { generateUUID } from './utils/uuid';
 import type { SplatForgeFields } from './splat/splatForge';
+import { createDefaultMapBlocksContent, type MapBlocksContent } from './forge/mapBlocks';
 export { generateUUID };
 
 // ============================================================================
@@ -554,7 +555,8 @@ export type LayerType =
   | 'group'
   | 'pixel-fx'
   | 'gpu'
-  | 'arcade';
+  | 'arcade'
+  | 'map-blocks';
 
 /**
  * GPU layer — hosts a swappable WebGPU shader (similar to how a
@@ -594,6 +596,14 @@ export interface GPULayerContent {
    *  transparent while bright content stays solid. Applied at composite
    *  time by the layer's texture shader. */
   bgOpacity?: number;
+  /** The Look this content started from (a Specter dragged in on a Look). */
+  lookId?: string;
+  lookLabel?: string;
+  /** Music motion on a Specter: the show's smooth music drives its motion
+   *  (audio/audioMotion.ts) in place of the raw bands. */
+  musicMotion?: import('./audio/musicMotion').MusicMotionSettings;
+  /** An Audio Lab Specter voice's motion this frame, on its hidden layer only (never saved). */
+  audioMotion?: import('./audio/audioMotion').AudioMotion;
 }
 
 export function createDefaultGPULayerContent(): GPULayerContent {
@@ -2260,7 +2270,7 @@ export interface SplatContent extends SplatForgeFields {
   // Audio reactivity
   audioEnabled: boolean;
   audioSensitivity: number;       // 0-3
-  audioBand: 'sub' | 'bass' | 'lowMid' | 'mid' | 'highMid' | 'high' | 'all';
+  audioBand: 'sub' | 'bass' | 'lowMid' | 'mid' | 'highMid' | 'high' | 'all' | 'music';
   audioDisplacement: number;      // 0-1
   audioScale: number;             // 0-1
   audioColor: number;             // 0-1
@@ -2837,7 +2847,8 @@ export interface Model3DAudioMapping {
   deformResponse: number;       // 0-1 deformation reaction
   colorResponse: number;        // 0-1 color reaction
   emissiveResponse: number;     // 0-1 glow reaction
-  audioBand: 'sub' | 'bass' | 'lowMid' | 'mid' | 'highMid' | 'high' | 'all';
+  /** `music`: the smooth music swell and surge (audio/audioMotion.ts), never a raw band. */
+  audioBand: 'sub' | 'bass' | 'lowMid' | 'mid' | 'highMid' | 'high' | 'all' | 'music';
 }
 
 // Main 3D Model content interface
@@ -3281,6 +3292,7 @@ export interface Layer {
   pixelFXContent: PixelFXContent | null;  // For pixel-fx layers (WebGPU source-to-particles)
   gpuLayerContent: GPULayerContent | null; // For 'gpu' layers (swappable WebGPU shaders)
   arcadeContent: ArcadeLayerContent | null; // For 'arcade' layers (gamified visuals + game packs)
+  mapBlocksContent?: MapBlocksContent | null; // For 'map-blocks' layers (forge/mapBlocks.ts)
 
   // Transform (applied to the whole layer quad)
   position: Point2D;  // Offset in normalized coords (0-1)
@@ -6135,6 +6147,12 @@ export interface WLEDEffect {
   /** Pattern-specific normalized controls such as width, density and tail. */
   params: Record<string, number>;
   seed: number;
+  /**
+   * Run by an agent (mcp/agentTools.ts). It plays on its own target only,
+   * next to other agents' effects, and gives way wherever one of the
+   * operator's LED FX plays. Latching one never lets go of another.
+   */
+  agent?: boolean;
 }
 
 export interface WLEDEffectAutomation {
@@ -6775,6 +6793,7 @@ export function createLayer(id: string, name: string, type: LayerType = 'media')
     pixelFXContent: type === 'pixel-fx' ? createDefaultPixelFXContent() : null,
     gpuLayerContent: type === 'gpu' ? createDefaultGPULayerContent() : null,
     arcadeContent: type === 'arcade' ? createDefaultArcadeContent() : null,
+    ...(type === 'map-blocks' ? { mapBlocksContent: createDefaultMapBlocksContent() } : {}),
     position: { x: 0, y: 0 },
     scale: { x: 1, y: 1 },
     rotation: 0,

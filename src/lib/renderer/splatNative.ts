@@ -5,6 +5,7 @@
 // SplatRenderer's vertex animations, displacement fields, render modes,
 // and color/opacity effects to WGSL.
 import type { SplatContent } from '$lib/types';
+import { MUSIC_BAND, musicBandSignals } from '$lib/audio/audioMotion';
 import { resolveSplatAnimationClock } from '$lib/splat/splatMotion';
 import { composeSplatRotationRadians, hexToRgb01 } from '$lib/splat/splatTransform';
 import { robustFrameFromPositions, type RobustFrame } from '$lib/splat/robustBounds';
@@ -370,6 +371,9 @@ export interface SplatNativeGraphOptions {
   audioBands?: { sub?: number; bass?: number; lowMid?: number; mid?: number; highMid?: number; high?: number };
   audioBeat?: number;
   audioBeatPhase?: number;
+  /** Smooth music for the `music` band (default: the show's own). */
+  audioSwell?: number;
+  audioSurge?: number;
   pointer?: { x: number; y: number; active: boolean; down: boolean };
   /** A linked iPad's finger sculpting the cloud: this interaction, at full influence, whatever the layer's own. */
   pointerMode?: 'attract' | 'repel' | 'swirl' | null;
@@ -418,7 +422,8 @@ export function buildSplatNativeComputeGraph(options: SplatNativeGraphOptions) {
   // sourceId; see splatAudioSmoothState).
   const band = String(c.audioBand ?? 'all');
   const bands = options.audioBands;
-  const bandLevel = band === 'all' || !bands
+  const music = audioOn && band === MUSIC_BAND ? musicBandSignals(options.audioSwell, options.audioSurge) : null;
+  const bandLevel = music ? music.level : band === 'all' || !bands
     ? finite(options.audioLevel, 0)
     : finite(bands[band as keyof typeof bands], 0);
   const sensitivity = clamp(finite(c.audioSensitivity, 1), 0, 4);
@@ -429,7 +434,7 @@ export function buildSplatNativeComputeGraph(options: SplatNativeGraphOptions) {
     + rawLevel * (1 - smoothing);
   splatAudioSmoothState.set(smoothKey, smoothedLevel);
   const level = audioOn ? smoothedLevel : 0;
-  const beat = audioOn ? clamp(finite(options.audioBeat, 0), 0, 1.5) : 0;
+  const beat = audioOn ? clamp(music ? music.beat : finite(options.audioBeat, 0), 0, 1.5) : 0;
   const beatPhase = clamp(finite(options.audioBeatPhase, 0), 0, 1);
   const density = clamp(finite(c.pointDensity, 1), 0.01, 1);
 

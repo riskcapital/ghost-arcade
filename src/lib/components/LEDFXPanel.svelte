@@ -65,11 +65,11 @@
   // go of it; otherwise the sequence would sit behind it and never move.
   function toggleAutoPlay() {
     const playing = !automation.playing;
-    if (playing) for (const effect of effects) if (effect.active) updateEffect(effect.id, { active: false });
+    if (playing) for (const effect of effects) if (effect.active && !effect.agent) updateEffect(effect.id, { active: false });
     project.updateWLEDEffectAutomation({ playing });
   }
 
-  $: latchedName = effects.find(effect => effect.active)?.name;
+  $: latchedName = effects.find(effect => effect.active && !effect.agent)?.name;
 
   function toggleEffect(effect: WLEDEffect) {
     updateEffect(effect.id, { active: !effect.active });
@@ -84,7 +84,7 @@
     const effect = effects.find(item => item.id === effectId);
     if (!effect) return;
     holdRestore = { ...holdRestore, [effectId]: effect.active };
-    holdReturnTo = { ...holdReturnTo, [effectId]: effects.find(item => item.active && item.id !== effectId)?.id ?? null };
+    holdReturnTo = { ...holdReturnTo, [effectId]: effects.find(item => item.active && !item.agent && item.id !== effectId)?.id ?? null };
     heldEffects = { ...heldEffects, [effectId]: true };
     // Holding a pad is playing, not editing: no undo step, no unsaved change.
     runAsLiveControl(() => updateEffect(effectId, { active: true }));
@@ -106,7 +106,7 @@
     runAsLiveControl(() => {
       updateEffect(effectId, { active: restore });
       // Still there and nothing else latched meanwhile: back to it.
-      if (!restore && returnTo && effects.some(item => item.id === returnTo) && !effects.some(item => item.active && item.id !== effectId)) {
+      if (!restore && returnTo && effects.some(item => item.id === returnTo) && !effects.some(item => item.active && !item.agent && item.id !== effectId)) {
         updateEffect(returnTo, { active: true });
       }
     });

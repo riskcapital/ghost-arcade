@@ -27,7 +27,7 @@
 //!
 //! Every field has a default, so `{}` is a lit, hazy studio.
 
-use super::gbuffer::{Finish, MicroPattern};
+use super::gbuffer::{Finish as MaterialFinish, MicroPattern};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -38,6 +38,7 @@ use super::depth::{DepthLens, DepthSilhouette};
 use super::gbuffer::{GpuMesh, Material, MeshDraw, ModelLook, Vertex, VERTEX_BYTES};
 use super::splat_4d::{Brush, GaussianCloud, Kick, SplatCloud, SplatDraw, SplatLoad, SplatLook};
 use super::swarm::{dust, Conduct, Swarm};
+use super::kinetic::AudioMotion;
 use super::ibl::Environment;
 use super::matter_layer::{dusk_hdri, ColliderMesh, MatterDesc, MatterLayer};
 use super::{Ambient, FogSettings, ForgeScene, GhostForge, OpticsSettings, SpotLight, MAX_LIGHTS};
@@ -92,6 +93,10 @@ pub(crate) enum Producer {
     Tectonic(super::tectonic::Settings),
     Loom(super::loom::Settings),
     Mill(super::mill::Settings),
+    /// A `.apparition` bundle's kernels (`apparition/`).
+    Apparition(Box<super::apparition::Spec>),
+    /// A mapped facade of stones over a recessed live room (`blocks.rs`).
+    Blocks(super::blocks::Settings),
     /// A Gaussian splat cloud. `impulse` (0..1) is the beat: each rise
     /// shatters the cloud from `origin` (cloud units) and it springs back
     /// within `look.bar` seconds. `impulse_age` pins the time since the
@@ -137,6 +142,39 @@ impl Transform {
     }
 }
 
+/// A kinetic scene's surface finish (Chrono Orrery's, on the others): each
+/// value given replaces the scene's own; left out, the scene keeps its look.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Finish {
+    albedo: Option<Vec3>,
+    metallic: Option<f32>,
+    roughness: Option<f32>,
+    clearcoat: Option<f32>,
+}
+
+impl Finish {
+    pub(super) fn parse(v: &Value) -> Self {
+        // The app sends them under "surface".
+        let v = v.get("surface").unwrap_or(v);
+        let num = |key: &str, min: f32, max: f32| v.get(key).and_then(Value::as_f64).map(|x| x as f32).filter(|x| x.is_finite()).map(|x| x.clamp(min, max));
+        Self {
+            albedo: v.get("surfaceColor").and_then(Value::as_array).filter(|a| a.len() >= 3).map(|_| v3(v, "surfaceColor", [0.5; 3]).map(|c| c.clamp(0., 1.))),
+            metallic: num("surfaceMetal", 0., 1.),
+            roughness: num("surfaceRough", 0.04, 0.96),
+            clearcoat: num("surfaceGlaze", 0., 1.),
+        }
+    }
+    pub(super) fn on(self, m: Material) -> Material {
+        Material {
+            albedo: self.albedo.unwrap_or(m.albedo),
+            metallic: self.metallic.unwrap_or(m.metallic),
+            roughness: self.roughness.unwrap_or(m.roughness),
+            clearcoat: self.clearcoat.unwrap_or(m.clearcoat),
+            ..m
+        }
+    }
+}
+
 fn material(v: &Value, fallback: Material) -> Material {
     let Some(m) = v.get("material") else { return fallback };
     Material {
@@ -151,9 +189,9 @@ fn material(v: &Value, fallback: Material) -> Material {
 }
 
 /// The finish keys of a material (or a scene's `finish`), over `fallback`.
-pub(crate) fn finish(m: &Value, fallback: Finish) -> Finish {
+pub(crate) fn finish(m: &Value, fallback: MaterialFinish) -> MaterialFinish {
     let sss_color = m.get("sssColor").map_or(fallback.sss_color, |_| v3(m, "sssColor", fallback.sss_color));
-    Finish {
+    MaterialFinish {
         iridescence: f(m, "iridescence", 0.0, 1.0, fallback.iridescence),
         film_thickness_nm: f(m, "filmThicknessNm", 50.0, 1200.0, f(m, "filmThickness", 50.0, 1200.0, fallback.film_thickness_nm)),
         film_ior: f(m, "filmIor", 1.0, 3.0, fallback.film_ior),
@@ -167,9 +205,9 @@ pub(crate) fn finish(m: &Value, fallback: Finish) -> Finish {
     }
 }
 
-const PERFORMER: Material = Material { albedo: [0.035, 0.032, 0.03], roughness: 0.7, metallic: 0.0, emissive: [0.0; 3], clearcoat: 0.0, fade: 0.0, finish: Finish::NONE };
+const PERFORMER: Material = Material { albedo: [0.035, 0.032, 0.03], roughness: 0.7, metallic: 0.0, emissive: [0.0; 3], clearcoat: 0.0, fade: 0.0, finish: MaterialFinish::NONE };
 
-const MATTE: Material = Material { albedo: [0.06, 0.058, 0.055], roughness: 0.42, metallic: 0.0, emissive: [0.0; 3], clearcoat: 0.0, fade: 0.0, finish: Finish::NONE };
+const MATTE: Material = Material { albedo: [0.06, 0.058, 0.055], roughness: 0.42, metallic: 0.0, emissive: [0.0; 3], clearcoat: 0.0, fade: 0.0, finish: MaterialFinish::NONE };
 
 /// Temporal antialiasing when a scene does not say (`optics.taa`). Off, so a
 /// scene keeps the picture it was made with; the kinetic systems turn it on
@@ -228,7 +266,7 @@ impl Producer {
                 flow:f(v,"flow",0.,1.,0.13), tilt:f(v,"tilt",0.,1.4,0.82),
                 speed:f(v,"speed",0.,3.,0.72), drive:f(v,"drive",0.,2.,0.).round() as u32,
                 audio:f(v,"audio",0.,4.,1.4), memory:f(v,"memory",0.,1.,0.38),
-                glow:f(v,"glow",0.,5.,0.35), conduct:Conduct::parse(v), bands:[0.;2],
+                glow:f(v,"glow",0.,5.,0.35), conduct:Conduct::parse(v), bands:[0.;2], motion:AudioMotion::parse(v),
             }),
             "flora" => Producer::Flora(super::flora::Settings {
                 petals:f(v,"petals",5.,55.,29.).round() as u32,
@@ -240,6 +278,8 @@ impl Producer {
                 audio:f(v,"audio",0.,4.,1.34), memory:f(v,"memory",0.,1.,0.42),
                 silver:f(v,"silver",0.,1.,0.28), roughness:f(v,"roughness",0.045,0.55,0.145),
                 glow:f(v,"glow",0.,12.,2.1), conduct:Conduct::parse(v), bands:[0.;2],
+                finish: Finish::parse(v),
+                motion: AudioMotion::parse(v),
             }),
             "tectonic" => Producer::Tectonic(super::tectonic::Settings {
                 shell:f(v,"shell",0.,2.,0.).round() as u32,
@@ -258,7 +298,10 @@ impl Producer {
                 spread:f(v,"spread",0.,1.6,1.), torque:f(v,"torque",0.,2.,1.),
                 spines:f(v,"spines",0.,2.,1.), glow:f(v,"glow",0.,12.,4.),
                 conduct:Conduct::parse(v), bands:[0.;2],
+                finish: Finish::parse(v),
+                motion: AudioMotion::parse(v),
             }),
+            "blocks" => Producer::Blocks(super::blocks::Settings::parse(v)),
             "loom" => Producer::Loom(super::loom::Settings {
                 speed: f(v,"speed",0.,3.,0.9), tension: f(v,"tension",0.,1.,0.2),
                 memory: f(v,"memory",0.,1.,0.45), audio: f(v,"audio",0.,4.,1.5),
@@ -266,7 +309,10 @@ impl Producer {
                 gauge: f(v,"gauge",0.3,4.,1.), swing: f(v,"swing",0.,1.35,0.78),
                 strum: f(v,"strum",-1.,1.,-1.), glow: f(v,"glow",0.,8.,2.),
                 color: v3(v,"color",[1.,0.5,0.1]), conduct: Conduct::parse(v), bands:[0.;2],
+                finish: Finish::parse(v),
+                motion: AudioMotion::parse(v),
             }),
+            "apparition" => Producer::Apparition(Box::new(super::apparition::Spec::parse(v))),
             "mill" => Producer::Mill(super::mill::Settings {
                 speed: f(v, "speed", 0., 2., 0.72),
                 pressure: f(v, "pressure", 0., 1., 0.43),
@@ -274,14 +320,19 @@ impl Producer {
                 memory: f(v, "memory", 0., 1., 0.65),
                 cohesion: f(v, "cohesion", 0., 1., 0.76),
                 regrowth: f(v, "regrowth", 0., 1., 0.54),
-                foil: f(v, "foil", 0.1, 2., 0.94),
-                thickness: f(v, "thickness", 0.1, 14., 1.),
+                // 0 turns the foil ribbons or the fine tendrils off.
+                foil: f(v, "foil", 0., 2., 0.94),
+                thickness: f(v, "thickness", 0., 14., 1.),
+                length: f(v, "length", 0.1, 3., 1.),
+                finish: Finish::parse(v),
                 sweep: f(v, "sweep", 0., 2., 0.),
                 beads: f(v, "beads", 0., 64., 0.),
                 radius: f(v, "radius", 0.005, 0.15, 0.055),
                 wire: f(v, "wire", 0., 1., 0.68),
                 current: f(v, "current", 0., 2., 0.64),
                 accent: v3(v, "accent", [0.5, 1., 0.01]).map(|x| x.clamp(0., 1.)),
+                core_scale: f(v, "coreScale", 0.5, 1.5, 1.),
+                motion: AudioMotion::parse(v),
             }),
             "room" => {
                 let d = super::data_room::RoomParams::default();
@@ -322,7 +373,7 @@ impl Producer {
                         wave: f(v, "wave", 0.0, 1.0, d.wave),
                         scroll: f(v, "scroll", -20.0, 20.0, d.scroll),
                     },
-                    body: material(v, Material { albedo: [0.02, 0.02, 0.025], roughness: 0.25, metallic: 0.6, emissive: [0.0; 3], clearcoat: 0.5, fade: 0.0, finish: Finish::NONE }),
+                    body: material(v, Material { albedo: [0.02, 0.02, 0.025], roughness: 0.25, metallic: 0.6, emissive: [0.0; 3], clearcoat: 0.5, fade: 0.0, finish: MaterialFinish::NONE }),
                     glow: f(v, "glow", 0.0, 400.0, 30.0),
                 }
             }
@@ -460,7 +511,7 @@ pub(crate) struct ForgeSceneDesc {
     pub(crate) motion: [f32; 4],
     /// The scene's metal finish (`finish`): laid over every metal surface
     /// that has none of its own (a kinetic system's skins, wires, gears).
-    pub(crate) finish: Option<Finish>,
+    pub(crate) finish: Option<MaterialFinish>,
 }
 
 /// The camera `motion` moves it to at `time`.
@@ -589,7 +640,7 @@ impl ForgeSceneDesc {
             [tint[0], tint[1], tint[2], f(v,"turbulence",0.0,2.0,0.67)],
             [f(v,"width",0.08,1.4,0.58),0.0,0.0,0.0],
         ];
-        let finish = p.get("finish").filter(|v| v.is_object()).map(|v| finish(v, Finish::NONE)).filter(|f| !f.is_none());
+        let finish = p.get("finish").filter(|v| v.is_object()).map(|v| finish(v, MaterialFinish::NONE)).filter(|f| !f.is_none());
         Self { camera, lights, fog, smoke, optics, ambient, producers, environment, motion, finish }
     }
 
@@ -644,8 +695,8 @@ fn default_stage() -> Vec<Producer> {
         casts_shadow: true,
     };
     let wall = Material { albedo: [0.05, 0.05, 0.052], roughness: 0.9, ..MATTE };
-    let lacquer = Material { albedo: [0.012, 0.012, 0.014], roughness: 0.35, metallic: 0.0, emissive: [0.0; 3], clearcoat: 1.0, fade: 0.0, finish: Finish::NONE };
-    let gold = Material { albedo: [1.0, 0.68, 0.26], roughness: 0.2, metallic: 1.0, emissive: [0.0; 3], clearcoat: 0.0, fade: 0.0, finish: Finish::NONE };
+    let lacquer = Material { albedo: [0.012, 0.012, 0.014], roughness: 0.35, metallic: 0.0, emissive: [0.0; 3], clearcoat: 1.0, fade: 0.0, finish: MaterialFinish::NONE };
+    let gold = Material { albedo: [1.0, 0.68, 0.26], roughness: 0.2, metallic: 1.0, emissive: [0.0; 3], clearcoat: 0.0, fade: 0.0, finish: MaterialFinish::NONE };
     vec![
         prim(Shape::Plane, [0.0, 0.0, 0.0], [40.0, 1.0, 40.0], MATTE, 0.0),
         prim(Shape::Cube, [0.0, 6.0, -7.0], [40.0, 12.0, 0.2], wall, 0.0),
@@ -729,6 +780,11 @@ pub(crate) struct ForgeLayer {
     tectonic: Option<super::tectonic::Engine>,
     loom: Option<super::loom::Loom>,
     mill: Option<super::mill::Mill>,
+    apparition: Option<super::apparition::Runtime>,
+    blocks: Option<super::blocks::Engine>,
+    /// Map Blocks' room: a layer's frame (every mip level) and source rect.
+    pub(crate) reveal: Option<(wgpu::TextureView, [f32; 4])>,
+    cutout: Option<super::blocks::Cutout>,
     /// Draws at 2x and averages down (scenes with hard edges: data rooms).
     supersample: Option<super::supersample::Supersample>,
     matter: Option<MatterLayer>,
@@ -736,7 +792,7 @@ pub(crate) struct ForgeLayer {
     splat_loads: HashMap<String, Arc<SplatLoad>>,
     /// Per splat id: last impulse seen, the running kick, last model, last time.
     splat_state: HashMap<String, SplatState>,
-    /// The last splat file that failed to read.
+    /// The last splat file that failed to read, or bundle that failed to compile.
     pub(crate) splat_error: Option<String>,
     ambient: Ambient,
     environment: Option<[f32; 4]>,
@@ -798,6 +854,10 @@ impl ForgeLayer {
             tectonic: None,
             loom: None,
             mill: None,
+            apparition: None,
+            blocks: None,
+            reveal: None,
+            cutout: None,
             supersample: None,
             matter: None,
             environment: None,
@@ -1098,12 +1158,26 @@ impl ForgeLayer {
             mill.update(queue, encoder, settings, time, self.matter.as_ref().map_or([0.; 4], |m| m.mill_field));
             meshes.push(MeshDraw {
                 mesh: &mill.grid.mesh, model: super::camera::IDENTITY, prev_model: super::camera::IDENTITY,
-                material: Material { albedo: [0.64, 0.68, 0.73], roughness: 0.085, metallic: 1.0,
-                    emissive: [settings.current * 3.2; 3], clearcoat: 0.3, fade: 0.0, finish: Finish::NONE },
+                material: settings.finish.on(Material { albedo: [0.64, 0.68, 0.73], roughness: 0.085, metallic: 1.0,
+                    emissive: [settings.current * 3.2; 3], clearcoat: 0.3, fade: 0.0, finish: MaterialFinish::NONE }),
                 casts_shadow: true, look: None, texture: None,
             });
         } else {
             self.mill = None;
+        }
+        if let Some(spec) = desc.producers.iter().find_map(|p| if let Producer::Apparition(s) = p { Some(s) } else { None }) {
+            let core = self.matter.as_ref().map_or([0.; 4], |m| m.mill_field);
+            let runtime = self.apparition.get_or_insert_with(Default::default);
+            runtime.update(device, queue, encoder, spec, time, core);
+            if let Some(err) = runtime.error.take() {
+                self.splat_error = Some(err);
+            }
+            for (mesh, material, casts_shadow) in runtime.draws() {
+                let id = super::camera::IDENTITY;
+                meshes.push(MeshDraw { mesh, model: id, prev_model: id, material, casts_shadow, look: None, texture: None });
+            }
+        } else {
+            self.apparition = None;
         }
         let mut lights = desc.lights.clone();
         if let Some(p) = desc.producers.iter().find_map(|p| if let Producer::Orrery(p) = p { Some(p) } else { None }) {
@@ -1141,7 +1215,7 @@ impl ForgeLayer {
             let id = super::camera::IDENTITY;
             let pearl = mul(&translation([0.,0.94,0.]), &scale([0.092;3]));
             for (mesh,model,material,casts_shadow) in [
-                (&flower.blades.mesh,id, Material {albedo:[v*0.87,v*0.94,v],metallic:1.,roughness:p.roughness,clearcoat:0.38,emissive:vein,..MATTE},true),
+                (&flower.blades.mesh,id, p.finish.on(Material {albedo:[v*0.87,v*0.94,v],metallic:1.,roughness:p.roughness,clearcoat:0.38,emissive:vein,..MATTE}),true),
                 (&flower.filaments.mesh,id, Material {albedo:[0.68,0.52,0.41],metallic:1.,roughness:0.16,emissive:vein,..MATTE},true),
                 (&flower.pollen.mesh,id, Material {albedo:[0.92,0.95,1.],metallic:1.,roughness:0.067,clearcoat:0.36,..MATTE},true),
                 (&self.ball,pearl,Material {emissive:heart,..MATTE},false),
@@ -1162,7 +1236,7 @@ impl ForgeLayer {
             let model = rotation_y(yaw);
             let prev_model = rotation_y(previous);
             for (mesh, material) in [
-                (slabs, Material { albedo:[0.068,0.079,0.098], metallic:0.82, roughness:0.26, clearcoat:0.24, emissive:emission, ..MATTE }),
+                (slabs, p.finish.on(Material { albedo:[0.068,0.079,0.098], metallic:0.82, roughness:0.26, clearcoat:0.24, emissive:emission, ..MATTE })),
                 (needles, Material { albedo:[0.65,0.71,0.77], metallic:1., roughness:0.095, clearcoat:0.32, ..MATTE }),
             ] {
                 if mesh.index_count > 0 {
@@ -1180,13 +1254,28 @@ impl ForgeLayer {
             let id = super::camera::IDENTITY;
             let bulb = mul(&translation(lamp), &scale([0.078; 3]));
             for (mesh,model,material,casts_shadow) in [
-                (&loom.strings.mesh,id, Material { albedo:[0.74,0.81,0.9], metallic:1., roughness:0.1, clearcoat:0.35, emissive:[p.glow;3], ..MATTE },true),
+                (&loom.strings.mesh,id, p.finish.on(Material { albedo:[0.74,0.81,0.9], metallic:1., roughness:0.1, clearcoat:0.35, emissive:[p.glow;3], ..MATTE }),true),
                 (&loom.brass.mesh,id, Material { albedo:[0.94,0.52,0.18], metallic:1., roughness:0.19, clearcoat:0.17, ..MATTE },true),
                 (&self.ball,bulb, Material { emissive:p.color.map(|c| c * lights.first().map_or(0.,|l|l.intensity)*0.18), ..MATTE },false),
             ] {
                 meshes.push(MeshDraw {mesh,model,prev_model:model,material,casts_shadow,look:None,texture:None});
             }
         } else { self.loom = None; }
+        // Map Blocks: the camera and key are solved from the wall itself.
+        let mut blocks_camera = None;
+        let mut blocks_alpha = false;
+        if let Some(p) = desc.producers.iter().find_map(|p| if let Producer::Blocks(p) = p { Some(p) } else { None }) {
+            let aspect = self.forge.display_aspect.unwrap_or(self.width as f32 / self.height.max(1) as f32);
+            self.blocks.get_or_insert_with(|| super::blocks::Engine::new(device)).update(device, queue, encoder, p, time, aspect);
+            blocks_camera = Some(p.camera(aspect));
+            blocks_alpha = p.room == super::blocks::Room::Alpha;
+            lights = vec![p.key_light(aspect)];
+            if let Some(engine) = self.blocks.as_ref() {
+                meshes.extend(engine.draws(p, self.reveal.as_ref()));
+            }
+        } else {
+            self.blocks = None;
+        }
         // The data room's bars: dark bodies, glowing caps.
         if let (Some(room), Some((body, glow))) = (
             self.room.as_ref(),
@@ -1198,7 +1287,7 @@ impl ForgeLayer {
                 mesh: &room.caps,
                 model: id,
                 prev_model: id,
-                material: Material { albedo: [0.0; 3], roughness: 0.4, metallic: 0.0, emissive: [glow; 3], clearcoat: 0.0, fade: 0.0, finish: Finish::NONE },
+                material: Material { albedo: [0.0; 3], roughness: 0.4, metallic: 0.0, emissive: [glow; 3], clearcoat: 0.0, fade: 0.0, finish: MaterialFinish::NONE },
                 casts_shadow: false,
                 look: None,
                 texture: None,
@@ -1254,7 +1343,7 @@ impl ForgeLayer {
                 draw.material.finish = scene_finish;
             }
         }
-        let camera = moving_camera(desc.camera, desc.motion, time);
+        let camera = blocks_camera.unwrap_or_else(|| moving_camera(desc.camera, desc.motion, time));
         let prev_camera = self.prev.as_ref().map_or(camera, |(camera, _)| *camera);
         let scene = ForgeScene {
             camera,
@@ -1285,6 +1374,15 @@ impl ForgeLayer {
         }
         if self.stages >= 3 {
             self.forge.encode_optics(device, encoder, output);
+            if blocks_alpha {
+                let format = self.format;
+                if self.cutout.as_ref().is_none_or(|c| !c.matches(format)) {
+                    self.cutout = Some(super::blocks::Cutout::new(device, format));
+                }
+                if let Some(cutout) = self.cutout.as_ref() {
+                    cutout.encode(device, encoder, &self.forge.targets.depth.1, output);
+                }
+            }
         }
         self.prev = Some((camera, models));
     }
@@ -1392,18 +1490,14 @@ impl crate::App {
         let target = renderer.slots.ensure_generated(slot, width, height);
         let format = target.texture.format();
         let mut desc = ForgeSceneDesc::from_params(&graph_layer.params);
+        let raw_bands = [self.audio0[1], self.audio2[1].max(self.audio0[3])];
         for producer in &mut desc.producers {
-            if let Producer::Orrery(p) = producer {
-                p.bands = [self.audio0[1], self.audio2[1].max(self.audio0[3])];
+            producer.hear(raw_bands);
+            if let Producer::Apparition(a) = producer {
+                a.audio = [self.audio0, [self.audio2[1], self.audio2[2], self.audio1[2], self.audio1[3]]];
             }
-            if let Producer::Flora(p) = producer {
+            if let Producer::Blocks(p) = producer {
                 p.bands = [self.audio0[1], self.audio2[1].max(self.audio0[3])];
-            }
-            if let Producer::Tectonic(p) = producer {
-                p.bands = [self.audio0[1], self.audio2[1].max(self.audio0[3])];
-            }
-            if let Producer::Loom(loom) = producer {
-                loom.bands = [self.audio0[1], self.audio2[1].max(self.audio0[3])];
             }
         }
         // Data rooms are hard-edged boxes: draw them at 2x and average down,
@@ -1473,6 +1567,13 @@ impl crate::App {
         let below = backdrop_id.strip_prefix("layer-frame:").and_then(|id| self.scene_layers.get(id))
             .and_then(|scene| scene.frame_slot.map(|slot| (renderer.slots.slot(slot), scene.source_rect)))
             .map(|(slot, rect)| (slot.view("Forge Backdrop Layer", 0, 1), rect));
+        // Map Blocks' room: a layer's frame before its placement and warp,
+        // every mip level (the stones' returns read a blurred level).
+        layer.reveal = params.get("revealSource").and_then(serde_json::Value::as_str)
+            .and_then(|id| id.strip_prefix("layer-frame:"))
+            .and_then(|id| self.scene_layers.get(id))
+            .and_then(|scene| scene.frame_slot.map(|slot| (renderer.slots.slot(slot), scene.source_rect)))
+            .map(|(slot, rect)| (slot.sample_view("Forge Map Blocks Room"), rect));
         // A liquid poured over a loaded model: that model's graph buffers.
         let collider = desc.producers.iter().find_map(|p| match p {
             Producer::Matter(m) => m.collider.as_deref(),

@@ -15,11 +15,13 @@ fn hash(k: f32) -> f32 {
 fn root(direction: vec3f) -> vec3f {
     let hub=vec3f(0,0.8,0);
     if(m.core.x>0.0){
-        var r=0.74;
+        // Core size: march the field scaled about the hub (0 from an older core reads as 1).
+        let k=select(1.0,m.emitter.z,m.emitter.z>0.0);
+        var r=0.74*k;
         for(var j=0;j<20;j++){
-            let d=millField(direction*r,m.core);
-            if(d<0.003 || r<0.04){break;}
-            r-=max(0.008,d*0.78);
+            let d=k*millField(direction*r/k,m.core);
+            if(d<0.003 || r<0.04*k){break;}
+            r-=max(0.008*k,d*0.78);
         }
         return hub+direction*max(0.0,r-0.01);
     }
@@ -46,7 +48,8 @@ fn spine(b: Strip, u: f32) -> vec3f {
     let strain=m.motion.y;
     let h=b.phase;
     let g=b.family;
-    let free=u*b.peel;
+    // Strand length stretches the free run (0 from an older core reads as 1).
+    let free=u*b.peel*select(1.0,m.emitter.w,m.emitter.w>0.0);
     let arch=sin(u*3.14159265);
     let theta=1.15*u+u*u*2.8*(1.0-b.peel);
     let axis=normalize(vec3f(0.14,0.83,0.54));

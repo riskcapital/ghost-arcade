@@ -33,6 +33,7 @@ import { readableClipUri, staticClipSource } from '../show/tracks/showClipSource
 import { applyDrift, driftEasing, driftRanges, driftSeconds, normalizeDrift, type DriftRange, type VisualDrift } from './visualDrift';
 import { hasLiveValues, liveValuesForLayer } from '../audio/liveParams';
 import { engineVoiceCode, engineVoiceLayer, isEngineVoiceFile, normalizeEngineScan, type EngineScan } from './engineVoices';
+import { boundDriven, isSpecterVoiceFile, normalizeSpecterBindings, specterVoiceCode, specterVoiceLayer, type SpecterBindings } from './specterVoices';
 import { nativeGraphParamDefs } from '../renderer/manifestParams';
 
 export const STUDIO_PLUGIN_ID = 'musicstudio';
@@ -75,6 +76,8 @@ export interface StudioVoice {
   drift?: VisualDrift;
   /** Its own settings are open in the visuals rack (kept with the voice, so it survives reorder and reopening). */
   paramsOpen?: boolean;
+  /** A Specter voice's second sounds: its swell and its hits from other parts (specterVoices.ts). */
+  bind?: SpecterBindings;
 }
 
 /** The plugin's fields on an effect source. */
@@ -116,7 +119,7 @@ export function normalizeStudioVoice(raw: unknown): StudioVoice | null {
   const r = raw as Partial<Record<keyof StudioVoice, unknown>>;
   const file = typeof r.file === 'string' ? currentVoiceFile(r.file) : '';
   // Only shipped VX shaders (the name goes into a fetch path) or the core's instruments.
-  if (!/^VX-[A-Za-z0-9_-]+\.fs$/.test(file) && !isEngineVoiceFile(file)) return null;
+  if (!/^VX-[A-Za-z0-9_-]+\.fs$/.test(file) && !isEngineVoiceFile(file) && !isSpecterVoiceFile(file)) return null;
   const drift = normalizeDrift(r.drift);
   const params: Record<string, number> = {};
   if (r.params && typeof r.params === 'object') {
@@ -140,6 +143,7 @@ export function normalizeStudioVoice(raw: unknown): StudioVoice | null {
     ...(normalizeEngineScan(r.scan) ? { scan: normalizeEngineScan(r.scan) } : {}),
     ...(drift ? { drift } : {}),
     ...(r.paramsOpen === true ? { paramsOpen: true } : {}),
+    ...(isSpecterVoiceFile(file) && normalizeSpecterBindings(r.bind) ? { bind: normalizeSpecterBindings(r.bind) } : {}),
   };
 }
 
@@ -294,6 +298,8 @@ export function expandStudioLayers(layers: Layer[], inputs: StudioRenderInputs, 
     // A stack auditioned on its own: the studio's own voices step aside.
     const solo = auditionSolo();
     const t = inputs.seconds?.() ?? driftSeconds();
+    // Specters showing in this instance (not muted): with more than one, each holds Balanced quality.
+    const specterCount = studio.musicVoices.filter((v, i) => isSpecterVoiceFile(v.file) && v.level > 0 && voiceMix(i).gain > 0).length;
     studio.musicVoices.forEach((voice, index) => {
       if (solo) return;
       const code = inputs.code(voice.file);
@@ -304,6 +310,16 @@ export function expandStudioLayers(layers: Layer[], inputs: StudioRenderInputs, 
       const params = driftedParams(`${layer.id}:voice:${voice.drift?.seed ?? 0}:${voice.file}`, id, sourceId, voice.params, driftRanges(code), voice.drift, t);
       const m = voiceMix(index);
       const row = { layerId: id, opacity: voice.level * (voiceMods.get(index) ?? 1) * m.gain, blendMode: voice.clear ? studioVoiceBlend(voice.blend, 'normal') : m.blend ?? studioVoiceBlend(voice.blend) };
+      if (isSpecterVoiceFile(voice.file)) {
+        // A Specter, drawn by the core, moving on this voice's smooth signals in the palette's accent.
+        // Auto: shows only while its sound plays, fading with its presence.
+        const presence = voice.auto ? Math.min(1, driven[index].vxPresence ?? 1) : 1;
+        const shown = row.opacity * presence;
+        const motion = boundDriven(driven[index], voice.bind, (s) => inputs.driven(s, false));
+        out.push(specterVoiceLayer(id, voice.file, params, motion, { colors: voiceColors(palette.id, palette.slots, voice.source), shown, crowded: specterCount > 1 }));
+        voiceRows.set(index, { ...row, opacity: shown });
+        return;
+      }
       if (isEngineVoiceFile(voice.file)) {
         // The core's instrument, drawn into this hidden layer, following the voice's sound.
         // Auto: shows only while its sound plays, as a VX voice does.
@@ -403,6 +419,12 @@ export function expandStack(id: string, stack: ClipStack, set: StudioSet, inputs
       const sourceId = (live ? 'all' : VOICE_SOURCES.some((v) => v.id === follow) ? follow : 'all') as VoiceSourceId;
       const shaderSourceId = `${itemId}:${item.voice.file}`;
       const params = driftedParams(itemId, itemId, shaderSourceId, item.params, driftRanges(code), item.drift, t);
+      if (isSpecterVoiceFile(item.voice.file)) {
+        const crowded = stack.items.filter((i) => !i.hidden && isSpecterVoiceFile(i.voice?.file)).length > 1;
+        layers.push({ ...specterVoiceLayer(itemId, item.voice.file, params, inputs.driven(sourceId, false, live), { colors: voiceColors(palette.id, palette.slots, sourceId), shown: item.opacity, crowded }), effects: item.effects } as Layer);
+        rows.push({ layerId: itemId, opacity: item.opacity, blendMode: item.blend });
+        continue;
+      }
       if (isEngineVoiceFile(item.voice.file)) {
         layers.push({ ...engineVoiceLayer(itemId, item.voice.file, params, live ?? sourceId, item.voice.scan), effects: item.effects } as Layer);
         rows.push({ layerId: itemId, opacity: item.opacity, blendMode: item.blend });
@@ -472,6 +494,7 @@ const missing = new Set<string>();
 /** Voice shader code, fetched on first use; the scene resyncs when it arrives. */
 export function studioVoiceCode(file: string): string | undefined {
   if (isEngineVoiceFile(file)) return engineVoiceCode(file);
+  if (isSpecterVoiceFile(file)) return specterVoiceCode(file);
   const cached = codeCache.get(file);
   if (cached !== undefined) return cached;
   if (!loading.has(file) && !missing.has(file) && typeof fetch !== 'undefined' && /^VX-[A-Za-z0-9_-]+\.fs$/.test(file)) {

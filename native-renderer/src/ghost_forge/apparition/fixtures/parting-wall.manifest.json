@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "id": "parting-wall",
+  "label": "Parting Wall",
+  "author": "",
+  "description": "A brick wall that ripples and parts around a sphere swinging through it.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Beveled Block Grid",
+      "kind": "blocks",
+      "maxStrips": 600,
+      "steps": 1,
+      "lanes": 1,
+      "count": 600,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.0824,
+          0.0718,
+          0.0658
+        ],
+        "metallic": 0.1,
+        "roughness": 0.55,
+        "clearcoat": 0.1,
+        "glow": 8
+      }
+    }
+  ],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [],
+  "looks": [],
+  "stage": {
+    "camera": {
+      "orbit": 0.2,
+      "distance": 4.2,
+      "height": 0.4,
+      "target": [
+        0,
+        1.05,
+        0
+      ],
+      "lens": 40,
+      "focus": 4.2,
+      "fStop": 5.6
+    },
+    "lights": [
+      {
+        "position": [
+          -2.5,
+          3.2,
+          2.8
+        ],
+        "color": [
+          1,
+          0.8751375823652049,
+          0.6661169687758508
+        ],
+        "intensity": 1400,
+        "angle": 0.6
+      }
+    ],
+    "fog": {
+      "density": 0.008
+    },
+    "optics": {
+      "bloom": 0.04,
+      "exposure": 1
+    }
+  }
+}

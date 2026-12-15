@@ -341,6 +341,8 @@ function packRGB(state: SenderState, imageData: { data: Uint8ClampedArray; width
     if (timeline) readLedMediaFrames(bridgeInvoke, nowMs);
     timelineDriven = !!timeline && renderTimelineLeds(state.controller, timeline.clips, { ...timeline, lines: (id) => timeline.lines.get(id), source: state.sourceBuffer, points: state.samplePoints, aspect: (currentProject?.width ?? 16) / Math.max(1, currentProject?.height ?? 9) }, state.effectBuffer);
     const panelEffects = applyLedEffectOverrides(currentProject?.wledEffects ?? [], ledLines) as WLEDEffect[];
+    // Agents' effects (WLEDEffect.agent) give way to the Timeline's rows.
+    const operatorEffects = timelineDriven ? panelEffects.filter(effect => !effect.agent) : panelEffects;
     if (!timelineDriven) {
       renderLedSource(
         state.sourceBuffer,
@@ -354,8 +356,8 @@ function packRGB(state: SenderState, imageData: { data: Uint8ClampedArray; width
         currentBpm
       );
     } else if (
-      (currentProject?.wledFxOverTimeline === true && panelEffects.length > 0)
-      || effectsTouchOutput(state.controller, currentProject?.wledGroups ?? [], panelEffects, currentProject?.wledEffectAutomation)
+      (currentProject?.wledFxOverTimeline === true && operatorEffects.length > 0)
+      || effectsTouchOutput(state.controller, currentProject?.wledGroups ?? [], operatorEffects, currentProject?.wledEffectAutomation)
     ) {
       // "LED effects over the Timeline" (or a latched LED FX / auto-play):
       // the project's LED effects play over what the Timeline's rows show.
@@ -366,7 +368,7 @@ function packRGB(state: SenderState, imageData: { data: Uint8ClampedArray; width
         state.effectBuffer,
         state.controller,
         currentProject?.wledGroups ?? [],
-        panelEffects,
+        operatorEffects,
         currentProject?.wledEffectAutomation,
         nowMs,
         currentBpm

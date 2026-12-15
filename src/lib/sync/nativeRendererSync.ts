@@ -47,7 +47,7 @@ import {
 } from '$lib/renderer/vjMixNative';
 import type { Layer, Model3DContent, SplatContent } from '$lib/types';
 import { buildEdgeEffectContext, type EdgeEffectContext, type EdgeEffectLayerContext } from '$lib/drawing/edgeEffects';
-import { childCornersInGroup } from './groupWarp';
+import { groupResolveNeeds, resolveGroupLayers } from '../renderer/groupResolve';
 import { addonAccess } from '../addons/addonAccess';
 import { videosynthPrecompileCommands } from '../videosynth/shaders';
 import { layerRenderMeshGrid } from '$lib/utils/meshWarp';
@@ -2118,6 +2118,10 @@ export class NativeRendererSync {
     ) {
       return this.nativeInstrumentGraphRoute(layer, 'forge', includeWarningDisabled);
     }
+    // Map Blocks: the core's Forge layer draws the wall and its room (mapBlocks.ts).
+    if (layer.type === 'map-blocks' && layer.mapBlocksContent && this.supportsNativeGraphRoute('forge')) {
+      return this.nativeInstrumentGraphRoute(layer, 'forge', includeWarningDisabled);
+    }
     if (layer.type === 'splat' && layer.splatContent?.filePath && this.supportsNativeGraphRoute('splat')) {
       return this.nativeInstrumentGraphRoute(layer, 'splat', includeWarningDisabled);
     }
@@ -2132,7 +2136,7 @@ export class NativeRendererSync {
     if (audioVoice && (!isEngineVoiceLayer(layer) || !audioReactiveInstrumentsAvailable() || !this.supportsNativeGraphRoute(normalizedShaderId as NativeGraphRouteKind))) return null;
     if (!audioVoice && !isNativeReadyGpuShaderId(normalizedShaderId)) return null;
     // Glass & Liquid: the core's Forge layer renders the preset (forgeMatter.ts).
-    if (normalizedShaderId === 'forge-orrery' || normalizedShaderId === 'forge-bloom' || normalizedShaderId === 'forge-tectonic' || normalizedShaderId === 'forge-loom' || normalizedShaderId === 'forge-mill' || normalizedShaderId === 'forge-matter' || normalizedShaderId === 'forge-sculpture' || normalizedShaderId === 'forge-room') {
+    if (normalizedShaderId === 'forge-orrery' || normalizedShaderId === 'forge-bloom' || normalizedShaderId === 'forge-tectonic' || normalizedShaderId === 'forge-loom' || normalizedShaderId === 'forge-mill' || normalizedShaderId === 'forge-matter' || normalizedShaderId === 'forge-sculpture' || normalizedShaderId === 'forge-room' || normalizedShaderId.startsWith('apparition:')) {
       return this.supportsNativeGraphRoute('forge') ? this.nativeInstrumentGraphRoute(layer, 'forge', includeWarningDisabled) : null;
     }
     let kind: NativeGraphRouteKind | null = null;
@@ -2362,23 +2366,12 @@ export class NativeRendererSync {
     return true;
   }
 
-  // Native group support: the group container itself renders nothing; each
-  // child becomes an effective layer whose source is the group's shader.
-  // Unified mode maps the child's canvas bbox onto the shared full-canvas
-  // shader via the ordinary cropRegion path (top-origin normalized coords),
-  // so slice strips sample exactly their screen region — same UV machinery
-  // media cropping already uses, which keeps vertical ordering correct.
+  // Native group support: the group rules live in renderer/groupResolve.ts
+  // (shared with Export for iPad); the live VJ routing stays here.
   private resolveNativeGroupLayers(layers: Layer[]): Layer[] {
     // A group that has come apart (a Timeline value) is drawn as its pieces alone.
     layers = withGroupsApart(layers);
-    let hasGroups = false;
-    let hasVjFeed = false;
-    for (const layer of layers) {
-      if (String(layer.type) === 'group' || (layer as { parentGroupId?: string | null }).parentGroupId) {
-        hasGroups = true;
-      }
-      if (String(layer.id).startsWith('vj-') || layer.id === '__vj-mix__' || layer.vjLayerIndex != null || layer.vjGroupId) hasVjFeed = true;
-    }
+    const { hasGroups, hasVjFeed } = groupResolveNeeds(layers);
     if (!hasGroups && !hasVjFeed) {
       this.vjFxOnScreens = false;
       return layers.map(expandCustomScreenRenderBounds);
@@ -2445,106 +2438,7 @@ export class NativeRendererSync {
         target.visible = false; // An explicit missing row must not show stale media.
       }
     };
-    const byId = new Map(layers.map((layer) => [layer.id, layer]));
-    const out: Layer[] = [];
-    for (const layer of layers) {
-      if (String(layer.type) === 'group') continue;
-      const groupId = (layer as { parentGroupId?: string | null }).parentGroupId;
-      if (!groupId) {
-        const solo = { ...layer } as Layer;
-        redirectVjSource(solo);
-        out.push(solo);
-        continue;
-      }
-      const group = byId.get(groupId);
-      if (!group) { out.push(layer); continue; }
-      if (!group.visible) continue;
-      const config = (group as { groupConfig?: { shaderMode?: string; overrideStyles?: boolean; shaderSource?: Layer['source'] } }).groupConfig;
-      const shaderSource = config?.shaderSource ?? group.source ?? null;
-      // A group set to a VJ source (VJ Mix = -1, or a specific deck row)
-      // routes that stream into every child — the group's own VJ selection
-      // is the master feed for its slices.
-      const groupVjRaw = group.vjLayerIndex == null ? NaN : Number(group.vjLayerIndex);
-      const hasGroupVj = Number.isFinite(groupVjRaw);
-      const groupVjGroupId = group.vjGroupId;
-      const hasGroupVjGroup = !!groupVjGroupId;
-      const child = { ...layer } as Layer;
-      (child as { opacity: number }).opacity = clampNumber((layer.opacity ?? 1) * (group.opacity ?? 1), 0, 1);
-      // The native scene has no group compositing pass — the container is
-      // dropped and children render flat. A non-normal blend on the group
-      // (the VJ MAP slot blend, or a group blend in the editor) therefore
-      // rides onto each child so "this slot blends with the stack below"
-      // still holds. Children keep their own blend under a 'normal' group.
-      if (group.blendMode && group.blendMode !== 'normal') {
-        (child as { blendMode: Layer['blendMode'] }).blendMode = group.blendMode;
-      }
-      // Group effects run on every child after its own, the way the editor's
-      // group pass applies them; Override effects makes them replace the
-      // child's own. (Without Override they used to be dropped here, so a
-      // regular effect on a group did nothing on the native path.) A mask
-      // child draws no picture for them to change.
-      if ((group.effects?.length ?? 0) > 0 && child.type !== 'mask') {
-        (child as { effects: Layer['effects'] }).effects = config?.overrideStyles
-          ? group.effects
-          : [...(layer.effects ?? []), ...group.effects];
-      }
-      // Group edge effects always apply to the child shapes (the editor's
-      // group pass does the same), each child tracing its own outline.
-      if (group.edgeEffects?.enabled && (group.edgeEffects.effects?.length ?? 0) > 0) {
-        (child as { edgeEffects: Layer['edgeEffects'] }).edgeEffects = group.edgeEffects;
-      }
-      // A mask child has no content to replace; given the group's source it
-      // would be routed as a media layer and stop masking.
-      if (child.type === 'mask') {
-        // keeps its own (empty) source
-      } else if (hasGroupVj) {
-        (child as { vjLayerIndex?: number }).vjLayerIndex = Math.round(groupVjRaw);
-        child.vjGroupId = undefined;
-      } else if (hasGroupVjGroup) {
-        child.vjLayerIndex = undefined;
-        child.vjGroupId = groupVjGroupId;
-      } else if (shaderSource) {
-        (child as { source: Layer['source'] }).source = shaderSource;
-        // The group owns the effective source. Keep saved child assignments
-        // intact, but prevent their VJ row/group routes replacing this shader.
-        child.vjLayerIndex = undefined;
-        child.vjGroupId = undefined;
-      }
-      redirectVjSource(child);
-      if (hasGroupVj || hasGroupVjGroup || shaderSource) {
-        if (config?.shaderMode === 'unified') {
-          const c = layer.corners;
-          if (c) {
-            const minX = clampNumber(Math.min(c.topLeft.x, c.topRight.x, c.bottomLeft.x, c.bottomRight.x), 0, 1);
-            const maxX = clampNumber(Math.max(c.topLeft.x, c.topRight.x, c.bottomLeft.x, c.bottomRight.x), 0, 1);
-            const minY = clampNumber(Math.min(c.topLeft.y, c.topRight.y, c.bottomLeft.y, c.bottomRight.y), 0, 1);
-            const maxY = clampNumber(Math.max(c.topLeft.y, c.topRight.y, c.bottomLeft.y, c.bottomRight.y), 0, 1);
-            // Corners are canvas Y-up and the crop pipeline takes a
-            // top-origin rect (nativeLayerUvState converts it with
-            // `1 - y - h`), so the band a child shows is simply its own
-            // corner box — same for decoded media and for core-rendered
-            // feeds (group shader, vj_layer_index). Core-rendered content
-            // used to get a band-order pre-flip plus an intra-band flipV
-            // here, compensating for the Y-down corners Apply Stage wrote
-            // until 2026-09-11; that compensation mirrored every
-            // editor-made unified group instead.
-            (child as { cropRegion: Layer['cropRegion'] }).cropRegion = {
-              x: minX,
-              y: minY,
-              width: Math.max(0.001, maxX - minX),
-              height: Math.max(0.001, maxY - minY),
-            };
-          }
-          (child as { contentFit: Layer['contentFit'] }).contentFit = 'stretch';
-        } else if (config?.overrideStyles && group.contentFit) {
-          (child as { contentFit: Layer['contentFit'] }).contentFit = group.contentFit;
-        }
-      }
-      // The group's warp carries the child (after the unified crop above,
-      // which reads the child's own, unwarped corners).
-      (child as { corners: Layer['corners'] }).corners = childCornersInGroup(layer, group);
-      out.push(child);
-    }
+    const out = resolveGroupLayers(layers, { routeVj: redirectVjSource });
     this.vjFxOnScreens = screensCarryVj;
     return out.map(expandCustomScreenRenderBounds);
   }

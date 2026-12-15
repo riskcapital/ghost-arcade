@@ -1,0 +1,6450 @@
+{
+  "canvas": {
+    "height": 1080,
+    "width": 1920
+  },
+  "cues": [
+    {
+      "actions": [
+        {
+          "kind": "preset",
+          "preset": "p-intro"
+        }
+      ],
+      "follow": {
+        "jumpTo": null,
+        "mode": "go",
+        "target": "next",
+        "unit": "seconds",
+        "wait": 0
+      },
+      "id": "cue-1",
+      "name": "Intro",
+      "number": "1"
+    },
+    {
+      "actions": [
+        {
+          "kind": "preset",
+          "preset": "p-drop"
+        },
+        {
+          "kind": "blackout",
+          "on": false
+        }
+      ],
+      "follow": {
+        "jumpTo": null,
+        "mode": "auto",
+        "target": "next",
+        "unit": "beats",
+        "wait": 4
+      },
+      "id": "cue-2",
+      "name": "Drop",
+      "number": "2"
+    },
+    {
+      "actions": [
+        {
+          "kind": "timeline",
+          "op": "seek",
+          "seconds": 10
+        },
+        {
+          "fade": 2,
+          "kind": "surfaceOpacity",
+          "surface": "logo",
+          "value": 0.5
+        }
+      ],
+      "follow": {
+        "jumpTo": "cue-1",
+        "mode": "go",
+        "target": "jump",
+        "unit": "seconds",
+        "wait": 0
+      },
+      "id": "cue-3",
+      "name": "Logo half",
+      "number": "3"
+    },
+    {
+      "actions": [],
+      "follow": {
+        "jumpTo": null,
+        "mode": "go",
+        "target": "end",
+        "unit": "seconds",
+        "wait": 0
+      },
+      "id": "cue-4",
+      "name": "VJ clip",
+      "number": "4"
+    }
+  ],
+  "format": "ghost-arcade-show",
+  "groups": [
+    {
+      "id": "group-u",
+      "name": "Columns",
+      "surfaces": [
+        "u2",
+        "u1"
+      ]
+    }
+  ],
+  "media": [
+    {
+      "id": "c-cb370dd0",
+      "kind": "color",
+      "name": "Blend strip",
+      "rgba": [
+        0.1,
+        0.633333,
+        0.9,
+        1
+      ]
+    },
+    {
+      "alpha": "none",
+      "codec": "hevc",
+      "duration": 6,
+      "file": "media/video/lib-clip2.mp4",
+      "fps": 30,
+      "height": 1080,
+      "id": "lib-clip2",
+      "kind": "video",
+      "name": "drop.mp4",
+      "width": 1920
+    },
+    {
+      "alpha": false,
+      "file": "media/image/lib-logo.jpg",
+      "height": 1080,
+      "id": "lib-logo",
+      "kind": "image",
+      "name": "logo.png",
+      "thumb": "thumbs/media-lib-logo.jpg",
+      "width": 1920
+    },
+    {
+      "defaults": {
+        "speed": 1
+      },
+      "file": "shaders/lib-orbital.fs",
+      "id": "lib-orbital",
+      "kind": "shader",
+      "libraryPath": "ISF/01_OrbitalWireframe.fs",
+      "name": "Orbital Wireframe"
+    },
+    {
+      "alpha": false,
+      "file": "media/image/lib-sticker.jpg",
+      "height": 1080,
+      "id": "lib-sticker",
+      "kind": "image",
+      "name": "sticker.jpg",
+      "width": 1920
+    },
+    {
+      "alpha": false,
+      "file": "media/image/lib-tex.jpg",
+      "height": 1080,
+      "id": "lib-tex",
+      "kind": "image",
+      "name": "texture.jpg",
+      "width": 1920
+    },
+    {
+      "alpha": "none",
+      "codec": "hevc",
+      "duration": 12,
+      "file": "media/video/lib-wall.mp4",
+      "fps": 30,
+      "height": 1080,
+      "id": "lib-wall",
+      "kind": "video",
+      "name": "wall.mov",
+      "width": 1920
+    },
+    {
+      "alpha": "none",
+      "codec": "hevc",
+      "duration": 20,
+      "file": "media/video/pre-particles.mp4",
+      "fps": 30,
+      "height": 1080,
+      "id": "pre-particles",
+      "kind": "video",
+      "name": "Particles",
+      "origin": {
+        "from": "Particles",
+        "prerendered": true
+      },
+      "width": 1920
+    },
+    {
+      "defaults": {
+        "speed": 1
+      },
+      "file": "shaders/s-ced28534.fs",
+      "id": "s-ced28534",
+      "kind": "shader",
+      "name": "House waves"
+    }
+  ],
+  "minor": 0,
+  "name": "Harbour Hall",
+  "output": {
+    "edgeBlend": {
+      "bottom": 0,
+      "gamma": 2.2,
+      "left": 0,
+      "right": 0.1,
+      "top": 0
+    },
+    "rotation": 0
+  },
+  "presets": [
+    {
+      "id": "current",
+      "name": "Current",
+      "states": [
+        {
+          "blend": "add",
+          "content": {
+            "media": "pre-particles"
+          },
+          "fit": "stretch",
+          "opacity": 1,
+          "surface": "particles",
+          "visible": true,
+          "z": 2
+        },
+        {
+          "blend": "normal",
+          "content": {
+            "media": "c-cb370dd0"
+          },
+          "fit": "stretch",
+          "opacity": 1,
+          "surface": "blend-strip",
+          "visible": true,
+          "z": 3
+        },
+        {
+          "blend": "normal",
+          "content": {
+            "deck": 1
+          },
+          "fit": "stretch",
+          "opacity": 1,
+          "surface": "booth",
+          "visible": true,
+          "z": 4
+        },
+        {
+          "blend": "normal",
+          "content": {
+            "media": "lib-orbital",
+            "params": {
+              "speed": 1
+            }
+          },
+          "fit": "stretch",
+          "opacity": 0.9,
+          "placement": {
+            "angle": 0,
+            "h": 0.18,
+            "w": 0.1,
+            "x": 0.22,
+            "y": 0.14
+          },
+          "surface": "u2",
+          "visible": true,
+          "z": 7
+        },
+        {
+          "blend": "normal",
+          "content": {
+            "media": "lib-orbital",
+            "params": {
+              "speed": 1
+            }
+          },
+          "fit": "stretch",
+          "opacity": 0.9,
+          "placement": {
+            "angle": 0,
+            "h": 0.18,
+            "w": 0.1,
+            "x": 0.1,
+            "y": 0.14
+          },
+          "surface": "u1",
+          "visible": true,
+          "z": 8
+        },
+        {
+          "blend": "normal",
+          "content": {
+            "media": "s-ced28534",
+            "params": {
+              "speed": 1
+            }
+          },
+          "fit": "contain",
+          "opacity": 1,
+          "placement": {
+            "angle": 0,
+            "flipH": true,
+            "h": 1,
+            "w": 1,
+            "x": 0.5,
+            "y": 0.5
+          },
+          "surface": "shape-mask",
+          "visible": true,
+          "z": 10
+        },
+        {
+          "blend": "normal",
+          "content": {
+            "media": "lib-tex"
+          },
+          "fit": "stretch",
+          "opacity": 1,
+          "surface": "shape-fill",
+          "visible": true,
+          "z": 11
+        },
+        {
+          "blend": "normal",
+          "content": {
+            "media": "lib-tex"
+          },
+          "fit": "stretch",
+          "opacity": 1,
+          "surface": "shape-warp",
+          "visible": true,
+          "z": 12
+        },
+        {
+          "blend": "normal",
+          "content": {
+            "media": "lib-wall"
+          },
+          "fit": "stretch",
+          "look": {
+            "amount": 1,
+            "enabled": true,
+            "id": "custom",
+            "palette": "custom",
+            "speed": 1,
+            "stack": [
+              {
+                "animation": {
+                  "type": "none"
+                },
+                "blendMode": "normal",
+                "enabled": true,
+                "fill": {
+                  "type": "none"
+                },
+                "id": "edge-wall-mesh-0",
+                "opacity": 0.8,
+                "stroke": {
+                  "color": [
+                    0.227451,
+                    0.419608,
+                    1,
+                    1
+                  ],
+                  "type": "solid",
+                  "width": 2
+                }
+              }
+            ],
+            "width": 0.2
+          },
+          "opacity": 1,
+          "surface": "wall-mesh",
+          "visible": true,
+          "z": 14
+        },
+        {
+          "blend": "screen",
+          "content": {
+            "media": "lib-logo"
+          },
+          "effects": [
+            {
+              "enabled": true,
+              "params": {
+                "amount": 0.6,
+                "threshold": 0.4
+              },
+              "type": "bloom"
+            }
+          ],
+          "fit": "stretch",
+          "look": {
+            "amount": 1,
+            "enabled": true,
+            "id": "comet-chase",
+            "palette": "ice",
+            "speed": 1,
+            "width": 0.2
+          },
+          "opacity": 1,
+          "surface": "logo",
+          "visible": true,
+          "z": 15
+        }
+      ]
+    },
+    {
+      "id": "p-intro",
+      "name": "Intro",
+      "states": [
+        {
+          "blend": "add",
+          "content": {
+            "media": "pre-particles"
+          },
+          "fit": "stretch",
+          "opacity": 1,
+          "surface": "particles",
+          "visible": true,
+          "z": 2
+        },
+        {
+          "blend": "normal",
+          "content": {
+            "media": "c-cb370dd0"
+          },
+          "fit": "stretch",
+          "opacity": 1,
+          "surface": "blend-strip",
+          "visible": true,
+          "z": 3
+        },
+        {
+          "blend": "normal",
+          "content": {
+            "deck": 1
+          },
+          "fit": "stretch",
+          "opacity": 1,
+          "surface": "booth",
+          "visible": true,
+          "z": 4
+        },
+        {
+          "blend": "normal",
+          "content": {
+            "media": "lib-orbital",
+            "params": {
+              "speed": 1
+            }
+          },
+          "fit": "stretch",
+          "opacity": 0.9,
+          "placement": {
+            "angle": 0,
+            "h": 0.18,
+            "w": 0.1,
+            "x": 0.22,
+            "y": 0.14
+          },
+          "surface": "u2",
+          "visible": true,
+          "z": 7
+        },
+        {
+          "blend": "normal",
+          "content": {
+            "media": "lib-orbital",
+            "params": {
+              "speed": 1
+            }
+          },
+          "fit": "stretch",
+          "opacity": 0.9,
+          "placement": {
+            "angle": 0,
+            "h": 0.18,
+            "w": 0.1,
+            "x": 0.1,
+            "y": 0.14
+          },
+          "surface": "u1",
+          "visible": true,
+          "z": 8
+        },
+        {
+          "blend": "normal",
+          "content": {
+            "media": "s-ced28534",
+            "params": {
+              "speed": 1
+            }
+          },
+          "fit": "contain",
+          "opacity": 1,
+          "placement": {
+            "angle": 0,
+            "flipH": true,
+            "h": 1,
+            "w": 1,
+            "x": 0.5,
+            "y": 0.5
+          },
+          "surface": "shape-mask",
+          "visible": true,
+          "z": 10
+        },
+        {
+          "blend": "normal",
+          "content": {
+            "media": "lib-tex"
+          },
+          "fit": "stretch",
+          "opacity": 1,
+          "surface": "shape-fill",
+          "visible": true,
+          "z": 11
+        },
+        {
+          "blend": "normal",
+          "content": {
+            "media": "lib-tex"
+          },
+          "fit": "stretch",
+          "opacity": 1,
+          "surface": "shape-warp",
+          "visible": true,
+          "z": 12
+        },
+        {
+          "blend": "normal",
+          "content": {
+            "media": "lib-wall"
+          },
+          "fit": "stretch",
+          "look": {
+            "amount": 1,
+            "enabled": true,
+            "id": "custom",
+            "palette": "custom",
+            "speed": 1,
+            "stack": [
+              {
+                "animation": {
+                  "type": "none"
+                },
+                "blendMode": "normal",
+                "enabled": true,
+                "fill": {
+                  "type": "none"
+                },
+                "id": "edge-wall-mesh-0",
+                "opacity": 0.8,
+                "stroke": {
+                  "color": [
+                    0.227451,
+                    0.419608,
+                    1,
+                    1
+                  ],
+                  "type": "solid",
+                  "width": 2
+                }
+              }
+            ],
+            "width": 0.2
+          },
+          "opacity": 1,
+          "surface": "wall-mesh",
+          "visible": true,
+          "z": 14
+        },
+        {
+          "blend": "screen",
+          "content": {
+            "media": "lib-logo"
+          },
+          "effects": [
+            {
+              "enabled": true,
+              "params": {
+                "amount": 0.6,
+                "threshold": 0.4
+              },
+              "type": "bloom"
+            }
+          ],
+          "fit": "stretch",
+          "look": {
+            "amount": 1,
+            "enabled": true,
+            "id": "comet-chase",
+            "palette": "ice",
+            "speed": 1,
+            "width": 0.2
+          },
+          "loops": {
+            "envelopes": [
+              {
+                "points": [
+                  [
+                    0,
+                    0.2
+                  ],
+                  [
+                    4,
+                    1
+                  ],
+                  [
+                    4.5,
+                    0.975
+                  ],
+                  [
+                    5,
+                    0.9
+                  ],
+                  [
+                    5.55,
+                    0.75975
+                  ],
+                  [
+                    6.35,
+                    0.47225
+                  ],
+                  [
+                    6.85,
+                    0.33225
+                  ],
+                  [
+                    7.4,
+                    0.236
+                  ],
+                  [
+                    8,
+                    0.2
+                  ]
+                ],
+                "target": "surface/logo/opacity"
+              }
+            ],
+            "period": 8
+          },
+          "opacity": 0.8,
+          "surface": "logo",
+          "visible": true,
+          "z": 15
+        }
+      ],
+      "thumb": "thumbs/preset-p-intro.jpg"
+    },
+    {
+      "id": "p-drop",
+      "name": "Drop",
+      "states": [
+        {
+          "blend": "screen",
+          "content": {
+            "media": "lib-logo"
+          },
+          "effects": [
+            {
+              "enabled": true,
+              "params": {
+                "amount": 0.6,
+                "threshold": 0.4
+              },
+              "type": "bloom"
+            }
+          ],
+          "fit": "stretch",
+          "look": {
+            "amount": 1,
+            "enabled": true,
+            "id": "comet-chase",
+            "palette": "ice",
+            "speed": 1,
+            "width": 0.2
+          },
+          "opacity": 1,
+          "surface": "logo",
+          "visible": true,
+          "z": 0
+        },
+        {
+          "blend": "normal",
+          "content": {
+            "media": "c-cb370dd0"
+          },
+          "fit": "stretch",
+          "opacity": 1,
+          "surface": "blend-strip",
+          "visible": true,
+          "z": 2
+        },
+        {
+          "blend": "normal",
+          "content": {
+            "deck": 1
+          },
+          "fit": "stretch",
+          "opacity": 1,
+          "surface": "booth",
+          "visible": true,
+          "z": 3
+        },
+        {
+          "blend": "normal",
+          "content": {
+            "media": "lib-orbital",
+            "params": {
+              "speed": 1
+            }
+          },
+          "fit": "stretch",
+          "loops": {
+            "envelopes": [
+              {
+                "points": [
+                  [
+                    0,
+                    0
+                  ],
+                  [
+                    0.4,
+                    0
+                  ],
+                  [
+                    0.5,
+                    1
+                  ],
+                  [
+                    1,
+                    1
+                  ],
+                  [
+                    1.4,
+                    1
+                  ],
+                  [
+                    1.5,
+                    0
+                  ],
+                  [
+                    2,
+                    0
+                  ]
+                ],
+                "target": "surface/u2/opacity"
+              }
+            ],
+            "period": 2
+          },
+          "opacity": 0.9,
+          "placement": {
+            "angle": 0,
+            "h": 0.18,
+            "w": 0.1,
+            "x": 0.22,
+            "y": 0.14
+          },
+          "surface": "u2",
+          "visible": true,
+          "z": 6
+        },
+        {
+          "blend": "normal",
+          "content": {
+            "media": "lib-orbital",
+            "params": {
+              "speed": 1
+            }
+          },
+          "fit": "stretch",
+          "loops": {
+            "envelopes": [
+              {
+                "points": [
+                  [
+                    0,
+                    1
+                  ],
+                  [
+                    0.4,
+                    1
+                  ],
+                  [
+                    0.5,
+                    0
+                  ],
+                  [
+                    0.9,
+                    0
+                  ],
+                  [
+                    1,
+                    1
+                  ],
+                  [
+                    1.4,
+                    1
+                  ],
+                  [
+                    1.5,
+                    0
+                  ],
+                  [
+                    1.9,
+                    0
+                  ],
+                  [
+                    2,
+                    1
+                  ]
+                ],
+                "target": "surface/u1/opacity"
+              }
+            ],
+            "period": 2
+          },
+          "opacity": 0.9,
+          "placement": {
+            "angle": 0,
+            "h": 0.18,
+            "w": 0.1,
+            "x": 0.1,
+            "y": 0.14
+          },
+          "surface": "u1",
+          "visible": true,
+          "z": 7
+        },
+        {
+          "blend": "normal",
+          "content": {
+            "media": "s-ced28534",
+            "params": {
+              "speed": 1
+            }
+          },
+          "fit": "contain",
+          "opacity": 1,
+          "placement": {
+            "angle": 0,
+            "flipH": true,
+            "h": 1,
+            "w": 1,
+            "x": 0.5,
+            "y": 0.5
+          },
+          "surface": "shape-mask",
+          "visible": true,
+          "z": 9
+        },
+        {
+          "blend": "normal",
+          "content": {
+            "media": "lib-tex"
+          },
+          "fit": "stretch",
+          "opacity": 1,
+          "surface": "shape-fill",
+          "visible": true,
+          "z": 10
+        },
+        {
+          "blend": "normal",
+          "content": {
+            "media": "lib-tex"
+          },
+          "fit": "stretch",
+          "opacity": 1,
+          "surface": "shape-warp",
+          "visible": true,
+          "z": 11
+        },
+        {
+          "blend": "normal",
+          "content": {
+            "media": "lib-clip2"
+          },
+          "fit": "stretch",
+          "look": {
+            "amount": 1,
+            "enabled": true,
+            "id": "custom",
+            "palette": "custom",
+            "speed": 1,
+            "stack": [
+              {
+                "animation": {
+                  "type": "none"
+                },
+                "blendMode": "normal",
+                "enabled": true,
+                "fill": {
+                  "type": "none"
+                },
+                "id": "edge-wall-mesh-0",
+                "opacity": 0.8,
+                "stroke": {
+                  "color": [
+                    0.227451,
+                    0.419608,
+                    1,
+                    1
+                  ],
+                  "type": "solid",
+                  "width": 2
+                }
+              }
+            ],
+            "width": 0.2
+          },
+          "opacity": 1,
+          "surface": "p-drop/wall-mesh",
+          "visible": true,
+          "z": 13
+        }
+      ]
+    }
+  ],
+  "programs": [
+    {
+      "audio": [
+        {
+          "file": "media/audio/show.m4a",
+          "gain": 1,
+          "start": 0
+        }
+      ],
+      "duration": 60,
+      "endAction": "hold",
+      "envelopes": [
+        {
+          "points": [
+            [
+              0.0001,
+              1
+            ],
+            [
+              18.9999,
+              1
+            ],
+            [
+              19.0001,
+              1.570796
+            ],
+            [
+              19.1,
+              1.569182
+            ],
+            [
+              19.3,
+              1.556302
+            ],
+            [
+              19.55,
+              1.522399
+            ],
+            [
+              19.75,
+              1.481521
+            ],
+            [
+              19.9999,
+              1.414244
+            ],
+            [
+              20.2,
+              1.348362
+            ],
+            [
+              20.45,
+              1.252611
+            ],
+            [
+              20.7,
+              1.143965
+            ],
+            [
+              21.0001,
+              1
+            ],
+            [
+              38.9999,
+              1
+            ],
+            [
+              39.9999,
+              0.0001
+            ],
+            [
+              40.0001,
+              1
+            ],
+            [
+              59.9999,
+              1
+            ]
+          ],
+          "target": "surface/blend-strip/opacity"
+        },
+        {
+          "points": [
+            [
+              0.0001,
+              1
+            ],
+            [
+              18.9999,
+              1
+            ],
+            [
+              19.0001,
+              1.570796
+            ],
+            [
+              19.1,
+              1.569182
+            ],
+            [
+              19.3,
+              1.556302
+            ],
+            [
+              19.55,
+              1.522399
+            ],
+            [
+              19.75,
+              1.481521
+            ],
+            [
+              19.9999,
+              1.414244
+            ],
+            [
+              20.2,
+              1.348362
+            ],
+            [
+              20.45,
+              1.252611
+            ],
+            [
+              20.7,
+              1.143965
+            ],
+            [
+              21.0001,
+              1
+            ],
+            [
+              38.9999,
+              1
+            ],
+            [
+              39.9999,
+              0.0001
+            ],
+            [
+              40.0001,
+              1
+            ],
+            [
+              59.9999,
+              1
+            ]
+          ],
+          "target": "surface/booth/opacity"
+        },
+        {
+          "points": [
+            [
+              0.0001,
+              1
+            ],
+            [
+              18.9999,
+              1
+            ],
+            [
+              19.0001,
+              1.570796
+            ],
+            [
+              19.1,
+              1.569182
+            ],
+            [
+              19.3,
+              1.556302
+            ],
+            [
+              19.55,
+              1.522399
+            ],
+            [
+              19.75,
+              1.481521
+            ],
+            [
+              19.9999,
+              1.414244
+            ],
+            [
+              20.2,
+              1.348362
+            ],
+            [
+              20.45,
+              1.252611
+            ],
+            [
+              20.7,
+              1.143965
+            ],
+            [
+              21.0001,
+              1
+            ],
+            [
+              38.9999,
+              1
+            ],
+            [
+              39.9999,
+              0.0001
+            ],
+            [
+              40.0001,
+              1
+            ],
+            [
+              59.9999,
+              1
+            ]
+          ],
+          "target": "surface/logo/opacity"
+        },
+        {
+          "points": [
+            [
+              19.0001,
+              0.000079
+            ],
+            [
+              19.35,
+              0.27144
+            ],
+            [
+              19.65,
+              0.488621
+            ],
+            [
+              19.9,
+              0.649448
+            ],
+            [
+              20.1,
+              0.760406
+            ],
+            [
+              20.35,
+              0.872496
+            ],
+            [
+              20.55,
+              0.938191
+            ],
+            [
+              20.75,
+              0.980785
+            ],
+            [
+              20.95,
+              0.999229
+            ],
+            [
+              38.9999,
+              1
+            ],
+            [
+              39.9999,
+              0.0001
+            ],
+            [
+              49.5001,
+              1.0001
+            ],
+            [
+              59.9999,
+              1
+            ]
+          ],
+          "target": "surface/p-drop/wall-mesh/opacity"
+        },
+        {
+          "points": [
+            [
+              0.0001,
+              1
+            ],
+            [
+              19.1,
+              0.996917
+            ],
+            [
+              19.3,
+              0.97237
+            ],
+            [
+              19.5,
+              0.92388
+            ],
+            [
+              19.7,
+              0.85264
+            ],
+            [
+              19.95,
+              0.734323
+            ],
+            [
+              20.15,
+              0.619094
+            ],
+            [
+              20.4,
+              0.45399
+            ],
+            [
+              20.65,
+              0.27144
+            ],
+            [
+              20.9999,
+              0.000079
+            ],
+            [
+              40.0001,
+              1
+            ],
+            [
+              50.4999,
+              1
+            ]
+          ],
+          "target": "surface/particles/opacity"
+        },
+        {
+          "points": [
+            [
+              0.0001,
+              1
+            ],
+            [
+              18.9999,
+              1
+            ],
+            [
+              19.0001,
+              1.570796
+            ],
+            [
+              19.1,
+              1.569182
+            ],
+            [
+              19.3,
+              1.556302
+            ],
+            [
+              19.55,
+              1.522399
+            ],
+            [
+              19.75,
+              1.481521
+            ],
+            [
+              19.9999,
+              1.414244
+            ],
+            [
+              20.2,
+              1.348362
+            ],
+            [
+              20.45,
+              1.252611
+            ],
+            [
+              20.7,
+              1.143965
+            ],
+            [
+              21.0001,
+              1
+            ],
+            [
+              38.9999,
+              1
+            ],
+            [
+              39.9999,
+              0.0001
+            ],
+            [
+              40.0001,
+              1
+            ],
+            [
+              59.9999,
+              1
+            ]
+          ],
+          "target": "surface/shape-fill/opacity"
+        },
+        {
+          "points": [
+            [
+              0.0001,
+              1
+            ],
+            [
+              18.9999,
+              1
+            ],
+            [
+              19.0001,
+              1.570796
+            ],
+            [
+              19.1,
+              1.569182
+            ],
+            [
+              19.3,
+              1.556302
+            ],
+            [
+              19.55,
+              1.522399
+            ],
+            [
+              19.75,
+              1.481521
+            ],
+            [
+              19.9999,
+              1.414244
+            ],
+            [
+              20.2,
+              1.348362
+            ],
+            [
+              20.45,
+              1.252611
+            ],
+            [
+              20.7,
+              1.143965
+            ],
+            [
+              21.0001,
+              1
+            ],
+            [
+              38.9999,
+              1
+            ],
+            [
+              39.9999,
+              0.0001
+            ],
+            [
+              40.0001,
+              1
+            ],
+            [
+              59.9999,
+              1
+            ]
+          ],
+          "target": "surface/shape-mask/opacity"
+        },
+        {
+          "points": [
+            [
+              0.0001,
+              1
+            ],
+            [
+              18.9999,
+              1
+            ],
+            [
+              19.0001,
+              1.570796
+            ],
+            [
+              19.1,
+              1.569182
+            ],
+            [
+              19.3,
+              1.556302
+            ],
+            [
+              19.55,
+              1.522399
+            ],
+            [
+              19.75,
+              1.481521
+            ],
+            [
+              19.9999,
+              1.414244
+            ],
+            [
+              20.2,
+              1.348362
+            ],
+            [
+              20.45,
+              1.252611
+            ],
+            [
+              20.7,
+              1.143965
+            ],
+            [
+              21.0001,
+              1
+            ],
+            [
+              38.9999,
+              1
+            ],
+            [
+              39.9999,
+              0.0001
+            ],
+            [
+              40.0001,
+              1
+            ],
+            [
+              59.9999,
+              1
+            ]
+          ],
+          "target": "surface/shape-warp/opacity"
+        },
+        {
+          "points": [
+            [
+              0.0001,
+              1
+            ],
+            [
+              18.9999,
+              1
+            ],
+            [
+              19.0001,
+              1.570796
+            ],
+            [
+              19.1,
+              1.569182
+            ],
+            [
+              19.3,
+              1.556302
+            ],
+            [
+              19.55,
+              1.522399
+            ],
+            [
+              19.75,
+              1.481521
+            ],
+            [
+              19.9999,
+              1.414244
+            ],
+            [
+              20.2,
+              1.348362
+            ],
+            [
+              20.45,
+              1.252611
+            ],
+            [
+              20.7,
+              1.143965
+            ],
+            [
+              21.0001,
+              1
+            ],
+            [
+              38.9999,
+              1
+            ],
+            [
+              39.9999,
+              0.0001
+            ],
+            [
+              40.0001,
+              1
+            ],
+            [
+              59.9999,
+              1
+            ]
+          ],
+          "target": "surface/u1/opacity"
+        },
+        {
+          "points": [
+            [
+              0.0001,
+              1
+            ],
+            [
+              18.9999,
+              1
+            ],
+            [
+              19.0001,
+              1.570796
+            ],
+            [
+              19.1,
+              1.569182
+            ],
+            [
+              19.3,
+              1.556302
+            ],
+            [
+              19.55,
+              1.522399
+            ],
+            [
+              19.75,
+              1.481521
+            ],
+            [
+              19.9999,
+              1.414244
+            ],
+            [
+              20.2,
+              1.348362
+            ],
+            [
+              20.45,
+              1.252611
+            ],
+            [
+              20.7,
+              1.143965
+            ],
+            [
+              21.0001,
+              1
+            ],
+            [
+              38.9999,
+              1
+            ],
+            [
+              39.9999,
+              0.0001
+            ],
+            [
+              40.0001,
+              1
+            ],
+            [
+              59.9999,
+              1
+            ]
+          ],
+          "target": "surface/u2/opacity"
+        },
+        {
+          "points": [
+            [
+              0.0001,
+              1
+            ],
+            [
+              19.1,
+              0.996917
+            ],
+            [
+              19.3,
+              0.97237
+            ],
+            [
+              19.5,
+              0.92388
+            ],
+            [
+              19.7,
+              0.85264
+            ],
+            [
+              19.95,
+              0.734323
+            ],
+            [
+              20.15,
+              0.619094
+            ],
+            [
+              20.4,
+              0.45399
+            ],
+            [
+              20.65,
+              0.27144
+            ],
+            [
+              20.9999,
+              0.000079
+            ],
+            [
+              40.0001,
+              1
+            ],
+            [
+              50.4999,
+              1
+            ]
+          ],
+          "target": "surface/wall-mesh/opacity"
+        }
+      ],
+      "id": "show",
+      "label": "Show",
+      "loop": false,
+      "markers": [
+        {
+          "cue": "cue-1",
+          "time": 0
+        },
+        {
+          "cue": "cue-2",
+          "time": 20
+        }
+      ],
+      "presetsAt": [
+        {
+          "end": 20,
+          "preset": "p-intro",
+          "start": 0
+        },
+        {
+          "end": 40,
+          "preset": "p-drop",
+          "start": 20
+        },
+        {
+          "end": 50,
+          "preset": "p-intro",
+          "start": 40
+        },
+        {
+          "end": 60,
+          "preset": "p-drop",
+          "start": 50
+        }
+      ],
+      "sections": [
+        {
+          "action": "through",
+          "color": "#5b8def",
+          "end": 10,
+          "id": "s-intro",
+          "name": "Intro",
+          "start": 0
+        },
+        {
+          "action": "hold",
+          "color": "#f2994a",
+          "end": 20,
+          "id": "s-build",
+          "name": "Build",
+          "start": 10
+        },
+        {
+          "action": "vamp",
+          "color": "#eb5757",
+          "end": 40,
+          "exit": "end",
+          "id": "s-drop",
+          "name": "Drop",
+          "start": 20
+        },
+        {
+          "action": "jump",
+          "color": "#bb6bd9",
+          "end": 50,
+          "id": "s-break",
+          "jumpTo": "s-drop",
+          "name": "Breakdown",
+          "passes": 2,
+          "start": 40
+        },
+        {
+          "action": "through",
+          "color": "#27ae60",
+          "end": 60,
+          "id": "s-outro",
+          "name": "Outro",
+          "start": 50
+        }
+      ],
+      "tempo": {
+        "offset": 0,
+        "segments": [
+          {
+            "bar": 1,
+            "beatUnit": 4,
+            "beatsPerBar": 4,
+            "bpm": 124
+          }
+        ]
+      },
+      "tracks": [
+        {
+          "segments": [
+            {
+              "end": 21,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 2,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 0,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "c-cb370dd0"
+                },
+                "fit": "stretch",
+                "opacity": 1,
+                "surface": "blend-strip",
+                "visible": true,
+                "z": 3
+              }
+            },
+            {
+              "end": 40,
+              "endBehaviour": "loop",
+              "fadeIn": 2,
+              "fadeOut": 0,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 19,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "c-cb370dd0"
+                },
+                "fit": "stretch",
+                "opacity": 1,
+                "surface": "blend-strip",
+                "visible": true,
+                "z": 2
+              }
+            },
+            {
+              "end": 50.5,
+              "endBehaviour": "loop",
+              "fadeIn": 1,
+              "fadeOut": 1,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 40,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "c-cb370dd0"
+                },
+                "fit": "stretch",
+                "opacity": 1,
+                "surface": "blend-strip",
+                "visible": true,
+                "z": 3
+              }
+            },
+            {
+              "end": 50.5,
+              "endBehaviour": "loop",
+              "fadeIn": 1,
+              "fadeOut": 0,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 49.5,
+              "state": {
+                "blend": "add",
+                "content": {
+                  "media": "c-cb370dd0"
+                },
+                "fit": "stretch",
+                "opacity": 0.9999,
+                "surface": "blend-strip",
+                "visible": true,
+                "z": 18
+              }
+            },
+            {
+              "end": 60,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 0.5,
+              "rate": 1,
+              "start": 50.5,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "c-cb370dd0"
+                },
+                "fit": "stretch",
+                "opacity": 1,
+                "surface": "blend-strip",
+                "visible": true,
+                "z": 2
+              }
+            }
+          ],
+          "surface": "blend-strip"
+        },
+        {
+          "segments": [
+            {
+              "end": 21,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 2,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 0,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "deck": 1
+                },
+                "fit": "stretch",
+                "opacity": 1,
+                "surface": "booth",
+                "visible": true,
+                "z": 4
+              }
+            },
+            {
+              "end": 40,
+              "endBehaviour": "loop",
+              "fadeIn": 2,
+              "fadeOut": 0,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 19,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "deck": 1
+                },
+                "fit": "stretch",
+                "opacity": 1,
+                "surface": "booth",
+                "visible": true,
+                "z": 3
+              }
+            },
+            {
+              "end": 50.5,
+              "endBehaviour": "loop",
+              "fadeIn": 1,
+              "fadeOut": 1,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 40,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "deck": 1
+                },
+                "fit": "stretch",
+                "opacity": 1,
+                "surface": "booth",
+                "visible": true,
+                "z": 4
+              }
+            },
+            {
+              "end": 50.5,
+              "endBehaviour": "loop",
+              "fadeIn": 1,
+              "fadeOut": 0,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 49.5,
+              "state": {
+                "blend": "add",
+                "content": {
+                  "deck": 1
+                },
+                "fit": "stretch",
+                "opacity": 0.9999,
+                "surface": "booth",
+                "visible": true,
+                "z": 19
+              }
+            },
+            {
+              "end": 60,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 0.5,
+              "rate": 1,
+              "start": 50.5,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "deck": 1
+                },
+                "fit": "stretch",
+                "opacity": 1,
+                "surface": "booth",
+                "visible": true,
+                "z": 3
+              }
+            }
+          ],
+          "surface": "booth"
+        },
+        {
+          "segments": [
+            {
+              "end": 21,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 2,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 0,
+              "state": {
+                "blend": "screen",
+                "content": {
+                  "media": "lib-logo"
+                },
+                "effects": [
+                  {
+                    "enabled": true,
+                    "params": {
+                      "amount": 0.6,
+                      "threshold": 0.4
+                    },
+                    "type": "bloom"
+                  }
+                ],
+                "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "comet-chase",
+                  "palette": "ice",
+                  "speed": 1,
+                  "width": 0.2
+                },
+                "opacity": 0.8,
+                "surface": "logo",
+                "visible": true,
+                "z": 15
+              }
+            },
+            {
+              "end": 40,
+              "endBehaviour": "loop",
+              "fadeIn": 2,
+              "fadeOut": 0,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 19,
+              "state": {
+                "blend": "screen",
+                "content": {
+                  "media": "lib-logo"
+                },
+                "effects": [
+                  {
+                    "enabled": true,
+                    "params": {
+                      "amount": 0.6,
+                      "threshold": 0.4
+                    },
+                    "type": "bloom"
+                  }
+                ],
+                "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "comet-chase",
+                  "palette": "ice",
+                  "speed": 1,
+                  "width": 0.2
+                },
+                "opacity": 1,
+                "surface": "logo",
+                "visible": true,
+                "z": 0
+              }
+            },
+            {
+              "end": 50.5,
+              "endBehaviour": "loop",
+              "fadeIn": 1,
+              "fadeOut": 1,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 40,
+              "state": {
+                "blend": "screen",
+                "content": {
+                  "media": "lib-logo"
+                },
+                "effects": [
+                  {
+                    "enabled": true,
+                    "params": {
+                      "amount": 0.6,
+                      "threshold": 0.4
+                    },
+                    "type": "bloom"
+                  }
+                ],
+                "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "comet-chase",
+                  "palette": "ice",
+                  "speed": 1,
+                  "width": 0.2
+                },
+                "opacity": 0.8,
+                "surface": "logo",
+                "visible": true,
+                "z": 15
+              }
+            },
+            {
+              "end": 50.5,
+              "endBehaviour": "loop",
+              "fadeIn": 1,
+              "fadeOut": 0,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 49.5,
+              "state": {
+                "blend": "add",
+                "content": {
+                  "media": "lib-logo"
+                },
+                "effects": [
+                  {
+                    "enabled": true,
+                    "params": {
+                      "amount": 0.6,
+                      "threshold": 0.4
+                    },
+                    "type": "bloom"
+                  }
+                ],
+                "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "comet-chase",
+                  "palette": "ice",
+                  "speed": 1,
+                  "width": 0.2
+                },
+                "opacity": 0.9999,
+                "surface": "logo",
+                "visible": true,
+                "z": 16
+              }
+            },
+            {
+              "end": 60,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 0.5,
+              "rate": 1,
+              "start": 50.5,
+              "state": {
+                "blend": "screen",
+                "content": {
+                  "media": "lib-logo"
+                },
+                "effects": [
+                  {
+                    "enabled": true,
+                    "params": {
+                      "amount": 0.6,
+                      "threshold": 0.4
+                    },
+                    "type": "bloom"
+                  }
+                ],
+                "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "comet-chase",
+                  "palette": "ice",
+                  "speed": 1,
+                  "width": 0.2
+                },
+                "opacity": 1,
+                "surface": "logo",
+                "visible": true,
+                "z": 0
+              }
+            }
+          ],
+          "surface": "logo"
+        },
+        {
+          "segments": [
+            {
+              "end": 40,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 19,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "lib-clip2"
+                },
+                "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "custom",
+                  "palette": "custom",
+                  "speed": 1,
+                  "stack": [
+                    {
+                      "animation": {
+                        "type": "none"
+                      },
+                      "blendMode": "normal",
+                      "enabled": true,
+                      "fill": {
+                        "type": "none"
+                      },
+                      "id": "edge-wall-mesh-0",
+                      "opacity": 0.8,
+                      "stroke": {
+                        "color": [
+                          0.227451,
+                          0.419608,
+                          1,
+                          1
+                        ],
+                        "type": "solid",
+                        "width": 2
+                      }
+                    }
+                  ],
+                  "width": 0.2
+                },
+                "opacity": 1,
+                "surface": "p-drop/wall-mesh",
+                "visible": true,
+                "z": 13
+              }
+            },
+            {
+              "end": 50.5,
+              "endBehaviour": "loop",
+              "fadeIn": 1,
+              "fadeOut": 0,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 49.5,
+              "state": {
+                "blend": "add",
+                "content": {
+                  "media": "lib-clip2"
+                },
+                "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "custom",
+                  "palette": "custom",
+                  "speed": 1,
+                  "stack": [
+                    {
+                      "animation": {
+                        "type": "none"
+                      },
+                      "blendMode": "normal",
+                      "enabled": true,
+                      "fill": {
+                        "type": "none"
+                      },
+                      "id": "edge-wall-mesh-0",
+                      "opacity": 0.8,
+                      "stroke": {
+                        "color": [
+                          0.227451,
+                          0.419608,
+                          1,
+                          1
+                        ],
+                        "type": "solid",
+                        "width": 2
+                      }
+                    }
+                  ],
+                  "width": 0.2
+                },
+                "opacity": 0.9999,
+                "surface": "p-drop/wall-mesh",
+                "visible": true,
+                "z": 29
+              }
+            },
+            {
+              "end": 60,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 0.5,
+              "rate": 1,
+              "start": 50.5,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "lib-clip2"
+                },
+                "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "custom",
+                  "palette": "custom",
+                  "speed": 1,
+                  "stack": [
+                    {
+                      "animation": {
+                        "type": "none"
+                      },
+                      "blendMode": "normal",
+                      "enabled": true,
+                      "fill": {
+                        "type": "none"
+                      },
+                      "id": "edge-wall-mesh-0",
+                      "opacity": 0.8,
+                      "stroke": {
+                        "color": [
+                          0.227451,
+                          0.419608,
+                          1,
+                          1
+                        ],
+                        "type": "solid",
+                        "width": 2
+                      }
+                    }
+                  ],
+                  "width": 0.2
+                },
+                "opacity": 1,
+                "surface": "p-drop/wall-mesh",
+                "visible": true,
+                "z": 13
+              }
+            }
+          ],
+          "surface": "p-drop/wall-mesh"
+        },
+        {
+          "segments": [
+            {
+              "end": 21,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 0,
+              "state": {
+                "blend": "add",
+                "content": {
+                  "media": "pre-particles"
+                },
+                "fit": "stretch",
+                "opacity": 1,
+                "surface": "particles",
+                "visible": true,
+                "z": 2
+              }
+            },
+            {
+              "end": 50.5,
+              "endBehaviour": "loop",
+              "fadeIn": 1,
+              "fadeOut": 1,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 40,
+              "state": {
+                "blend": "add",
+                "content": {
+                  "media": "pre-particles"
+                },
+                "fit": "stretch",
+                "opacity": 1,
+                "surface": "particles",
+                "visible": true,
+                "z": 2
+              }
+            }
+          ],
+          "surface": "particles"
+        },
+        {
+          "segments": [
+            {
+              "end": 21,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 2,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 0,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "lib-tex"
+                },
+                "fit": "stretch",
+                "opacity": 1,
+                "surface": "shape-fill",
+                "visible": true,
+                "z": 11
+              }
+            },
+            {
+              "end": 40,
+              "endBehaviour": "loop",
+              "fadeIn": 2,
+              "fadeOut": 0,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 19,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "lib-tex"
+                },
+                "fit": "stretch",
+                "opacity": 1,
+                "surface": "shape-fill",
+                "visible": true,
+                "z": 10
+              }
+            },
+            {
+              "end": 50.5,
+              "endBehaviour": "loop",
+              "fadeIn": 1,
+              "fadeOut": 1,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 40,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "lib-tex"
+                },
+                "fit": "stretch",
+                "opacity": 1,
+                "surface": "shape-fill",
+                "visible": true,
+                "z": 11
+              }
+            },
+            {
+              "end": 50.5,
+              "endBehaviour": "loop",
+              "fadeIn": 1,
+              "fadeOut": 0,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 49.5,
+              "state": {
+                "blend": "add",
+                "content": {
+                  "media": "lib-tex"
+                },
+                "fit": "stretch",
+                "opacity": 0.9999,
+                "surface": "shape-fill",
+                "visible": true,
+                "z": 26
+              }
+            },
+            {
+              "end": 60,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 0.5,
+              "rate": 1,
+              "start": 50.5,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "lib-tex"
+                },
+                "fit": "stretch",
+                "opacity": 1,
+                "surface": "shape-fill",
+                "visible": true,
+                "z": 10
+              }
+            }
+          ],
+          "surface": "shape-fill"
+        },
+        {
+          "segments": [
+            {
+              "end": 21,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 2,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 0,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "s-ced28534",
+                  "params": {
+                    "speed": 1
+                  }
+                },
+                "fit": "contain",
+                "opacity": 1,
+                "placement": {
+                  "angle": 0,
+                  "flipH": true,
+                  "h": 1,
+                  "w": 1,
+                  "x": 0.5,
+                  "y": 0.5
+                },
+                "surface": "shape-mask",
+                "visible": true,
+                "z": 10
+              }
+            },
+            {
+              "end": 40,
+              "endBehaviour": "loop",
+              "fadeIn": 2,
+              "fadeOut": 0,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 19,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "s-ced28534",
+                  "params": {
+                    "speed": 1
+                  }
+                },
+                "fit": "contain",
+                "opacity": 1,
+                "placement": {
+                  "angle": 0,
+                  "flipH": true,
+                  "h": 1,
+                  "w": 1,
+                  "x": 0.5,
+                  "y": 0.5
+                },
+                "surface": "shape-mask",
+                "visible": true,
+                "z": 9
+              }
+            },
+            {
+              "end": 50.5,
+              "endBehaviour": "loop",
+              "fadeIn": 1,
+              "fadeOut": 1,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 40,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "s-ced28534",
+                  "params": {
+                    "speed": 1
+                  }
+                },
+                "fit": "contain",
+                "opacity": 1,
+                "placement": {
+                  "angle": 0,
+                  "flipH": true,
+                  "h": 1,
+                  "w": 1,
+                  "x": 0.5,
+                  "y": 0.5
+                },
+                "surface": "shape-mask",
+                "visible": true,
+                "z": 10
+              }
+            },
+            {
+              "end": 50.5,
+              "endBehaviour": "loop",
+              "fadeIn": 1,
+              "fadeOut": 0,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 49.5,
+              "state": {
+                "blend": "add",
+                "content": {
+                  "media": "s-ced28534",
+                  "params": {
+                    "speed": 1
+                  }
+                },
+                "fit": "contain",
+                "opacity": 0.9999,
+                "placement": {
+                  "angle": 0,
+                  "flipH": true,
+                  "h": 1,
+                  "w": 1,
+                  "x": 0.5,
+                  "y": 0.5
+                },
+                "surface": "shape-mask",
+                "visible": true,
+                "z": 25
+              }
+            },
+            {
+              "end": 60,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 0.5,
+              "rate": 1,
+              "start": 50.5,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "s-ced28534",
+                  "params": {
+                    "speed": 1
+                  }
+                },
+                "fit": "contain",
+                "opacity": 1,
+                "placement": {
+                  "angle": 0,
+                  "flipH": true,
+                  "h": 1,
+                  "w": 1,
+                  "x": 0.5,
+                  "y": 0.5
+                },
+                "surface": "shape-mask",
+                "visible": true,
+                "z": 9
+              }
+            }
+          ],
+          "surface": "shape-mask"
+        },
+        {
+          "segments": [
+            {
+              "end": 21,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 2,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 0,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "lib-tex"
+                },
+                "fit": "stretch",
+                "opacity": 1,
+                "surface": "shape-warp",
+                "visible": true,
+                "z": 12
+              }
+            },
+            {
+              "end": 40,
+              "endBehaviour": "loop",
+              "fadeIn": 2,
+              "fadeOut": 0,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 19,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "lib-tex"
+                },
+                "fit": "stretch",
+                "opacity": 1,
+                "surface": "shape-warp",
+                "visible": true,
+                "z": 11
+              }
+            },
+            {
+              "end": 50.5,
+              "endBehaviour": "loop",
+              "fadeIn": 1,
+              "fadeOut": 1,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 40,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "lib-tex"
+                },
+                "fit": "stretch",
+                "opacity": 1,
+                "surface": "shape-warp",
+                "visible": true,
+                "z": 12
+              }
+            },
+            {
+              "end": 50.5,
+              "endBehaviour": "loop",
+              "fadeIn": 1,
+              "fadeOut": 0,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 49.5,
+              "state": {
+                "blend": "add",
+                "content": {
+                  "media": "lib-tex"
+                },
+                "fit": "stretch",
+                "opacity": 0.9999,
+                "surface": "shape-warp",
+                "visible": true,
+                "z": 27
+              }
+            },
+            {
+              "end": 60,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 0.5,
+              "rate": 1,
+              "start": 50.5,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "lib-tex"
+                },
+                "fit": "stretch",
+                "opacity": 1,
+                "surface": "shape-warp",
+                "visible": true,
+                "z": 11
+              }
+            }
+          ],
+          "surface": "shape-warp"
+        },
+        {
+          "segments": [
+            {
+              "end": 21,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 2,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 0,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "lib-orbital",
+                  "params": {
+                    "speed": 1
+                  }
+                },
+                "fit": "stretch",
+                "opacity": 0.9,
+                "placement": {
+                  "angle": 0,
+                  "h": 0.18,
+                  "w": 0.1,
+                  "x": 0.1,
+                  "y": 0.14
+                },
+                "surface": "u1",
+                "visible": true,
+                "z": 8
+              }
+            },
+            {
+              "end": 40,
+              "endBehaviour": "loop",
+              "fadeIn": 2,
+              "fadeOut": 0,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 19,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "lib-orbital",
+                  "params": {
+                    "speed": 1
+                  }
+                },
+                "fit": "stretch",
+                "opacity": 0.9,
+                "placement": {
+                  "angle": 0,
+                  "h": 0.18,
+                  "w": 0.1,
+                  "x": 0.1,
+                  "y": 0.14
+                },
+                "surface": "u1",
+                "visible": true,
+                "z": 7
+              }
+            },
+            {
+              "end": 50.5,
+              "endBehaviour": "loop",
+              "fadeIn": 1,
+              "fadeOut": 1,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 40,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "lib-orbital",
+                  "params": {
+                    "speed": 1
+                  }
+                },
+                "fit": "stretch",
+                "opacity": 0.9,
+                "placement": {
+                  "angle": 0,
+                  "h": 0.18,
+                  "w": 0.1,
+                  "x": 0.1,
+                  "y": 0.14
+                },
+                "surface": "u1",
+                "visible": true,
+                "z": 8
+              }
+            },
+            {
+              "end": 50.5,
+              "endBehaviour": "loop",
+              "fadeIn": 1,
+              "fadeOut": 0,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 49.5,
+              "state": {
+                "blend": "add",
+                "content": {
+                  "media": "lib-orbital",
+                  "params": {
+                    "speed": 1
+                  }
+                },
+                "fit": "stretch",
+                "opacity": 0.89991,
+                "placement": {
+                  "angle": 0,
+                  "h": 0.18,
+                  "w": 0.1,
+                  "x": 0.1,
+                  "y": 0.14
+                },
+                "surface": "u1",
+                "visible": true,
+                "z": 23
+              }
+            },
+            {
+              "end": 60,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 0.5,
+              "rate": 1,
+              "start": 50.5,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "lib-orbital",
+                  "params": {
+                    "speed": 1
+                  }
+                },
+                "fit": "stretch",
+                "opacity": 0.9,
+                "placement": {
+                  "angle": 0,
+                  "h": 0.18,
+                  "w": 0.1,
+                  "x": 0.1,
+                  "y": 0.14
+                },
+                "surface": "u1",
+                "visible": true,
+                "z": 7
+              }
+            }
+          ],
+          "surface": "u1"
+        },
+        {
+          "segments": [
+            {
+              "end": 21,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 2,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 0,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "lib-orbital",
+                  "params": {
+                    "speed": 1
+                  }
+                },
+                "fit": "stretch",
+                "opacity": 0.9,
+                "placement": {
+                  "angle": 0,
+                  "h": 0.18,
+                  "w": 0.1,
+                  "x": 0.22,
+                  "y": 0.14
+                },
+                "surface": "u2",
+                "visible": true,
+                "z": 7
+              }
+            },
+            {
+              "end": 40,
+              "endBehaviour": "loop",
+              "fadeIn": 2,
+              "fadeOut": 0,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 19,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "lib-orbital",
+                  "params": {
+                    "speed": 1
+                  }
+                },
+                "fit": "stretch",
+                "opacity": 0.9,
+                "placement": {
+                  "angle": 0,
+                  "h": 0.18,
+                  "w": 0.1,
+                  "x": 0.22,
+                  "y": 0.14
+                },
+                "surface": "u2",
+                "visible": true,
+                "z": 6
+              }
+            },
+            {
+              "end": 50.5,
+              "endBehaviour": "loop",
+              "fadeIn": 1,
+              "fadeOut": 1,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 40,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "lib-orbital",
+                  "params": {
+                    "speed": 1
+                  }
+                },
+                "fit": "stretch",
+                "opacity": 0.9,
+                "placement": {
+                  "angle": 0,
+                  "h": 0.18,
+                  "w": 0.1,
+                  "x": 0.22,
+                  "y": 0.14
+                },
+                "surface": "u2",
+                "visible": true,
+                "z": 7
+              }
+            },
+            {
+              "end": 50.5,
+              "endBehaviour": "loop",
+              "fadeIn": 1,
+              "fadeOut": 0,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 49.5,
+              "state": {
+                "blend": "add",
+                "content": {
+                  "media": "lib-orbital",
+                  "params": {
+                    "speed": 1
+                  }
+                },
+                "fit": "stretch",
+                "opacity": 0.89991,
+                "placement": {
+                  "angle": 0,
+                  "h": 0.18,
+                  "w": 0.1,
+                  "x": 0.22,
+                  "y": 0.14
+                },
+                "surface": "u2",
+                "visible": true,
+                "z": 22
+              }
+            },
+            {
+              "end": 60,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 0.5,
+              "rate": 1,
+              "start": 50.5,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "lib-orbital",
+                  "params": {
+                    "speed": 1
+                  }
+                },
+                "fit": "stretch",
+                "opacity": 0.9,
+                "placement": {
+                  "angle": 0,
+                  "h": 0.18,
+                  "w": 0.1,
+                  "x": 0.22,
+                  "y": 0.14
+                },
+                "surface": "u2",
+                "visible": true,
+                "z": 6
+              }
+            }
+          ],
+          "surface": "u2"
+        },
+        {
+          "segments": [
+            {
+              "end": 21,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 0,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "lib-wall"
+                },
+                "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "custom",
+                  "palette": "custom",
+                  "speed": 1,
+                  "stack": [
+                    {
+                      "animation": {
+                        "type": "none"
+                      },
+                      "blendMode": "normal",
+                      "enabled": true,
+                      "fill": {
+                        "type": "none"
+                      },
+                      "id": "edge-wall-mesh-0",
+                      "opacity": 0.8,
+                      "stroke": {
+                        "color": [
+                          0.227451,
+                          0.419608,
+                          1,
+                          1
+                        ],
+                        "type": "solid",
+                        "width": 2
+                      }
+                    }
+                  ],
+                  "width": 0.2
+                },
+                "opacity": 1,
+                "surface": "wall-mesh",
+                "visible": true,
+                "z": 14
+              }
+            },
+            {
+              "end": 50.5,
+              "endBehaviour": "loop",
+              "fadeIn": 1,
+              "fadeOut": 1,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 40,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "lib-wall"
+                },
+                "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "custom",
+                  "palette": "custom",
+                  "speed": 1,
+                  "stack": [
+                    {
+                      "animation": {
+                        "type": "none"
+                      },
+                      "blendMode": "normal",
+                      "enabled": true,
+                      "fill": {
+                        "type": "none"
+                      },
+                      "id": "edge-wall-mesh-0",
+                      "opacity": 0.8,
+                      "stroke": {
+                        "color": [
+                          0.227451,
+                          0.419608,
+                          1,
+                          1
+                        ],
+                        "type": "solid",
+                        "width": 2
+                      }
+                    }
+                  ],
+                  "width": 0.2
+                },
+                "opacity": 1,
+                "surface": "wall-mesh",
+                "visible": true,
+                "z": 14
+              }
+            }
+          ],
+          "surface": "wall-mesh"
+        }
+      ]
+    },
+    {
+      "audio": [],
+      "duration": 30,
+      "endAction": "blackout",
+      "envelopes": [
+        {
+          "points": [
+            [
+              5.0001,
+              0.0001
+            ],
+            [
+              6.0001,
+              1
+            ],
+            [
+              11.9999,
+              1
+            ],
+            [
+              13.9999,
+              0.333367
+            ],
+            [
+              14.15,
+              0.240833
+            ],
+            [
+              14.25,
+              0.1875
+            ],
+            [
+              14.4,
+              0.12
+            ],
+            [
+              14.5,
+              0.083333
+            ],
+            [
+              14.65,
+              0.040833
+            ],
+            [
+              14.75,
+              0.020833
+            ],
+            [
+              14.85,
+              0.0075
+            ],
+            [
+              14.9999,
+              0
+            ]
+          ],
+          "target": "surface/blend-strip/look/amount"
+        },
+        {
+          "points": [
+            [
+              5.0001,
+              0.0001
+            ],
+            [
+              6.0001,
+              1
+            ],
+            [
+              11.9999,
+              1
+            ],
+            [
+              13.9999,
+              0.333367
+            ],
+            [
+              14.15,
+              0.240833
+            ],
+            [
+              14.25,
+              0.1875
+            ],
+            [
+              14.4,
+              0.12
+            ],
+            [
+              14.5,
+              0.083333
+            ],
+            [
+              14.65,
+              0.040833
+            ],
+            [
+              14.75,
+              0.020833
+            ],
+            [
+              14.85,
+              0.0075
+            ],
+            [
+              14.9999,
+              0
+            ]
+          ],
+          "target": "surface/booth/look/amount"
+        },
+        {
+          "points": [
+            [
+              0.0001,
+              1
+            ],
+            [
+              4.9999,
+              1
+            ],
+            [
+              5.0001,
+              0.0001
+            ],
+            [
+              6.0001,
+              1
+            ],
+            [
+              13.9999,
+              1
+            ],
+            [
+              14.15,
+              0.9575
+            ],
+            [
+              14.25,
+              0.9375
+            ],
+            [
+              14.35,
+              0.924167
+            ],
+            [
+              14.5,
+              0.916667
+            ],
+            [
+              14.6,
+              0.92
+            ],
+            [
+              14.75,
+              0.9375
+            ],
+            [
+              14.85,
+              0.9575
+            ],
+            [
+              15.0001,
+              1
+            ],
+            [
+              17.9999,
+              1
+            ],
+            [
+              19.9999,
+              0.00005
+            ],
+            [
+              20.0001,
+              1
+            ],
+            [
+              29.9999,
+              1
+            ]
+          ],
+          "target": "surface/logo/look/amount"
+        },
+        {
+          "points": [
+            [
+              5.0001,
+              0.0001
+            ],
+            [
+              6.0001,
+              1
+            ],
+            [
+              11.9999,
+              1
+            ],
+            [
+              13.9999,
+              0.333367
+            ],
+            [
+              14.15,
+              0.240833
+            ],
+            [
+              14.25,
+              0.1875
+            ],
+            [
+              14.4,
+              0.12
+            ],
+            [
+              14.5,
+              0.083333
+            ],
+            [
+              14.65,
+              0.040833
+            ],
+            [
+              14.75,
+              0.020833
+            ],
+            [
+              14.85,
+              0.0075
+            ],
+            [
+              14.9999,
+              0
+            ]
+          ],
+          "target": "surface/particles/look/amount"
+        },
+        {
+          "points": [
+            [
+              5.0001,
+              0.0001
+            ],
+            [
+              6.0001,
+              1
+            ],
+            [
+              11.9999,
+              1
+            ],
+            [
+              13.9999,
+              0.333367
+            ],
+            [
+              14.15,
+              0.240833
+            ],
+            [
+              14.25,
+              0.1875
+            ],
+            [
+              14.4,
+              0.12
+            ],
+            [
+              14.5,
+              0.083333
+            ],
+            [
+              14.65,
+              0.040833
+            ],
+            [
+              14.75,
+              0.020833
+            ],
+            [
+              14.85,
+              0.0075
+            ],
+            [
+              14.9999,
+              0
+            ]
+          ],
+          "target": "surface/shape-fill/look/amount"
+        },
+        {
+          "points": [
+            [
+              5.0001,
+              0.0001
+            ],
+            [
+              6.0001,
+              1
+            ],
+            [
+              11.9999,
+              1
+            ],
+            [
+              13.9999,
+              0.333367
+            ],
+            [
+              14.15,
+              0.240833
+            ],
+            [
+              14.25,
+              0.1875
+            ],
+            [
+              14.4,
+              0.12
+            ],
+            [
+              14.5,
+              0.083333
+            ],
+            [
+              14.65,
+              0.040833
+            ],
+            [
+              14.75,
+              0.020833
+            ],
+            [
+              14.85,
+              0.0075
+            ],
+            [
+              14.9999,
+              0
+            ]
+          ],
+          "target": "surface/shape-mask/look/amount"
+        },
+        {
+          "points": [
+            [
+              0.0001,
+              1
+            ],
+            [
+              4.9999,
+              0.600013
+            ],
+            [
+              5.0001,
+              1
+            ],
+            [
+              10.0001,
+              0.333338
+            ],
+            [
+              10.55,
+              0.341183
+            ],
+            [
+              11.1,
+              0.36383
+            ],
+            [
+              11.65,
+              0.399949
+            ],
+            [
+              12.25,
+              0.453152
+            ],
+            [
+              12.85,
+              0.519075
+            ],
+            [
+              13.5,
+              0.602841
+            ],
+            [
+              14.2,
+              0.704959
+            ],
+            [
+              14.9999,
+              0.833328
+            ],
+            [
+              15.0001,
+              0.50001
+            ],
+            [
+              18.35,
+              0.849814
+            ],
+            [
+              19.2,
+              0.93129
+            ],
+            [
+              20.0001,
+              1
+            ],
+            [
+              29.9999,
+              1
+            ]
+          ],
+          "target": "surface/shape-warp/opacity"
+        },
+        {
+          "points": [
+            [
+              5.0001,
+              0.0001
+            ],
+            [
+              6.0001,
+              1
+            ],
+            [
+              11.9999,
+              1
+            ],
+            [
+              13.9999,
+              0.333367
+            ],
+            [
+              14.15,
+              0.240833
+            ],
+            [
+              14.25,
+              0.1875
+            ],
+            [
+              14.4,
+              0.12
+            ],
+            [
+              14.5,
+              0.083333
+            ],
+            [
+              14.65,
+              0.040833
+            ],
+            [
+              14.75,
+              0.020833
+            ],
+            [
+              14.85,
+              0.0075
+            ],
+            [
+              14.9999,
+              0
+            ]
+          ],
+          "target": "surface/shape-warp/look/amount"
+        },
+        {
+          "points": [
+            [
+              2.0001,
+              1
+            ],
+            [
+              4.9999,
+              1
+            ],
+            [
+              5.0001,
+              0.0001
+            ],
+            [
+              6.0001,
+              1
+            ],
+            [
+              11.9999,
+              1
+            ]
+          ],
+          "target": "surface/sub:row-logo-add/look/amount"
+        },
+        {
+          "points": [
+            [
+              5.0001,
+              0.0001
+            ],
+            [
+              6.0001,
+              1
+            ],
+            [
+              11.9999,
+              1
+            ],
+            [
+              13.9999,
+              0.333367
+            ],
+            [
+              14.15,
+              0.240833
+            ],
+            [
+              14.25,
+              0.1875
+            ],
+            [
+              14.4,
+              0.12
+            ],
+            [
+              14.5,
+              0.083333
+            ],
+            [
+              14.65,
+              0.040833
+            ],
+            [
+              14.75,
+              0.020833
+            ],
+            [
+              14.85,
+              0.0075
+            ],
+            [
+              14.9999,
+              0
+            ]
+          ],
+          "target": "surface/u1/look/amount"
+        },
+        {
+          "points": [
+            [
+              5.0001,
+              0.0001
+            ],
+            [
+              6.0001,
+              1
+            ],
+            [
+              11.9999,
+              1
+            ],
+            [
+              13.9999,
+              0.333367
+            ],
+            [
+              14.15,
+              0.240833
+            ],
+            [
+              14.25,
+              0.1875
+            ],
+            [
+              14.4,
+              0.12
+            ],
+            [
+              14.5,
+              0.083333
+            ],
+            [
+              14.65,
+              0.040833
+            ],
+            [
+              14.75,
+              0.020833
+            ],
+            [
+              14.85,
+              0.0075
+            ],
+            [
+              14.9999,
+              0
+            ]
+          ],
+          "target": "surface/u2/look/amount"
+        },
+        {
+          "points": [
+            [
+              0.0001,
+              1
+            ],
+            [
+              6.9999,
+              1
+            ],
+            [
+              7.0001,
+              1.570796
+            ],
+            [
+              7.2,
+              1.564345
+            ],
+            [
+              7.45,
+              1.538298
+            ],
+            [
+              7.7,
+              1.492853
+            ],
+            [
+              7.95,
+              1.429054
+            ],
+            [
+              8.2,
+              1.348362
+            ],
+            [
+              8.45,
+              1.252611
+            ],
+            [
+              8.7,
+              1.143965
+            ],
+            [
+              9.0001,
+              1
+            ],
+            [
+              19.9999,
+              1
+            ]
+          ],
+          "target": "surface/wall-mesh/opacity"
+        },
+        {
+          "points": [
+            [
+              0.0001,
+              1
+            ],
+            [
+              4.9999,
+              1
+            ],
+            [
+              5.0001,
+              0.0001
+            ],
+            [
+              6.0001,
+              1
+            ],
+            [
+              7.0001,
+              1
+            ],
+            [
+              7.05,
+              1
+            ],
+            [
+              7.1,
+              1
+            ],
+            [
+              7.15,
+              1
+            ],
+            [
+              7.2,
+              1
+            ],
+            [
+              7.25,
+              1
+            ],
+            [
+              7.3,
+              1
+            ],
+            [
+              7.35,
+              1
+            ],
+            [
+              7.4,
+              1
+            ],
+            [
+              7.45,
+              1
+            ],
+            [
+              7.5,
+              1
+            ],
+            [
+              7.55,
+              1
+            ],
+            [
+              7.6,
+              1
+            ],
+            [
+              7.65,
+              1
+            ],
+            [
+              7.7,
+              1
+            ],
+            [
+              7.75,
+              1
+            ],
+            [
+              7.8,
+              1
+            ],
+            [
+              7.85,
+              1
+            ],
+            [
+              7.9,
+              1
+            ],
+            [
+              7.95,
+              1
+            ],
+            [
+              7.9999,
+              1
+            ],
+            [
+              8.0001,
+              1
+            ],
+            [
+              8.05,
+              1
+            ],
+            [
+              8.1,
+              1
+            ],
+            [
+              8.15,
+              1
+            ],
+            [
+              8.2,
+              1
+            ],
+            [
+              8.25,
+              1
+            ],
+            [
+              8.3,
+              1
+            ],
+            [
+              8.35,
+              1
+            ],
+            [
+              8.4,
+              1
+            ],
+            [
+              8.45,
+              1
+            ],
+            [
+              8.5,
+              1
+            ],
+            [
+              8.55,
+              1
+            ],
+            [
+              8.6,
+              1
+            ],
+            [
+              8.65,
+              1
+            ],
+            [
+              8.7,
+              1
+            ],
+            [
+              8.75,
+              1
+            ],
+            [
+              8.8,
+              1
+            ],
+            [
+              8.85,
+              1
+            ],
+            [
+              8.9,
+              1
+            ],
+            [
+              8.95,
+              1
+            ],
+            [
+              8.9999,
+              1
+            ],
+            [
+              11.9999,
+              1
+            ],
+            [
+              13.9999,
+              0.333367
+            ],
+            [
+              14.15,
+              0.240833
+            ],
+            [
+              14.25,
+              0.1875
+            ],
+            [
+              14.4,
+              0.12
+            ],
+            [
+              14.5,
+              0.083333
+            ],
+            [
+              14.65,
+              0.040833
+            ],
+            [
+              14.75,
+              0.020833
+            ],
+            [
+              14.85,
+              0.0075
+            ],
+            [
+              14.9999,
+              0
+            ],
+            [
+              15.0001,
+              1
+            ],
+            [
+              19.9999,
+              1
+            ]
+          ],
+          "target": "surface/wall-mesh/look/amount"
+        }
+      ],
+      "id": "timeline",
+      "label": "Timeline",
+      "loop": false,
+      "markers": [
+        {
+          "cue": "cue-3",
+          "time": 5
+        }
+      ],
+      "presetsAt": [],
+      "sections": [
+        {
+          "action": "through",
+          "color": "#5b8def",
+          "end": 15,
+          "id": "tl-verse",
+          "name": "Verse",
+          "start": 0
+        },
+        {
+          "action": "vamp",
+          "color": "#eb5757",
+          "end": 30,
+          "exit": "bar",
+          "id": "tl-chorus",
+          "name": "Chorus",
+          "start": 15
+        }
+      ],
+      "tempo": {
+        "offset": 0,
+        "segments": [
+          {
+            "bar": 1,
+            "beatUnit": 4,
+            "beatsPerBar": 4,
+            "bpm": 120
+          }
+        ]
+      },
+      "tracks": [
+        {
+          "segments": [
+            {
+              "end": 1,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 0,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "c-cb370dd0"
+                },
+                "fit": "stretch",
+                "opacity": 0.8,
+                "surface": "blend-strip",
+                "visible": true,
+                "z": 3
+              }
+            },
+            {
+              "end": 2,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 1,
+              "rate": 1,
+              "start": 1,
+              "state": {
+                "blend": "add",
+                "content": {
+                  "media": "c-cb370dd0"
+                },
+                "fit": "stretch",
+                "opacity": 0.8,
+                "surface": "blend-strip",
+                "visible": true,
+                "z": 3
+              }
+            },
+            {
+              "end": 3,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 2,
+              "rate": 1,
+              "start": 2,
+              "state": {
+                "blend": "multiply",
+                "content": {
+                  "media": "c-cb370dd0"
+                },
+                "fit": "stretch",
+                "opacity": 0.8,
+                "surface": "blend-strip",
+                "visible": true,
+                "z": 3
+              }
+            },
+            {
+              "end": 4,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 3,
+              "rate": 1,
+              "start": 3,
+              "state": {
+                "blend": "screen",
+                "content": {
+                  "media": "c-cb370dd0"
+                },
+                "fit": "stretch",
+                "opacity": 0.8,
+                "surface": "blend-strip",
+                "visible": true,
+                "z": 3
+              }
+            },
+            {
+              "end": 5,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 4,
+              "rate": 1,
+              "start": 4,
+              "state": {
+                "blend": "overlay",
+                "content": {
+                  "media": "c-cb370dd0"
+                },
+                "fit": "stretch",
+                "opacity": 0.8,
+                "surface": "blend-strip",
+                "visible": true,
+                "z": 3
+              }
+            },
+            {
+              "end": 6,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 5,
+              "rate": 1,
+              "start": 5,
+              "state": {
+                "blend": "difference",
+                "content": {
+                  "media": "c-cb370dd0"
+                },
+                "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "beat-step",
+                  "palette": "neon",
+                  "speed": 1,
+                  "width": 0.2
+                },
+                "opacity": 0.8,
+                "surface": "blend-strip",
+                "visible": true,
+                "z": 3
+              }
+            },
+            {
+              "end": 7,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 6,
+              "rate": 1,
+              "start": 6,
+              "state": {
+                "blend": "subtract",
+                "content": {
+                  "media": "c-cb370dd0"
+                },
+                "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "beat-step",
+                  "palette": "neon",
+                  "speed": 1,
+                  "width": 0.2
+                },
+                "opacity": 0.8,
+                "surface": "blend-strip",
+                "visible": true,
+                "z": 3
+              }
+            },
+            {
+              "end": 8,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 7,
+              "rate": 1,
+              "start": 7,
+              "state": {
+                "blend": "darken",
+                "content": {
+                  "media": "c-cb370dd0"
+                },
+                "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "beat-step",
+                  "palette": "neon",
+                  "speed": 1,
+                  "width": 0.2
+                },
+                "opacity": 0.8,
+                "surface": "blend-strip",
+                "visible": true,
+                "z": 3
+              }
+            },
+            {
+              "end": 9,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 8,
+              "rate": 1,
+              "start": 8,
+              "state": {
+                "blend": "lighten",
+                "content": {
+                  "media": "c-cb370dd0"
+                },
+                "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "beat-step",
+                  "palette": "neon",
+                  "speed": 1,
+                  "width": 0.2
+                },
+                "opacity": 0.8,
+                "surface": "blend-strip",
+                "visible": true,
+                "z": 3
+              }
+            },
+            {
+              "end": 10,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 9,
+              "rate": 1,
+              "start": 9,
+              "state": {
+                "blend": "exclusion",
+                "content": {
+                  "media": "c-cb370dd0"
+                },
+                "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "beat-step",
+                  "palette": "neon",
+                  "speed": 1,
+                  "width": 0.2
+                },
+                "opacity": 0.8,
+                "surface": "blend-strip",
+                "visible": true,
+                "z": 3
+              }
+            },
+            {
+              "end": 11,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 10,
+              "rate": 1,
+              "start": 10,
+              "state": {
+                "blend": "hardlight",
+                "content": {
+                  "media": "c-cb370dd0"
+                },
+                "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "beat-step",
+                  "palette": "neon",
+                  "speed": 1,
+                  "width": 0.2
+                },
+                "opacity": 0.8,
+                "surface": "blend-strip",
+                "visible": true,
+                "z": 3
+              }
+            },
+            {
+              "end": 12,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 11,
+              "rate": 1,
+              "start": 11,
+              "state": {
+                "blend": "softlight",
+                "content": {
+                  "media": "c-cb370dd0"
+                },
+                "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "beat-step",
+                  "palette": "neon",
+                  "speed": 1,
+                  "width": 0.2
+                },
+                "opacity": 0.8,
+                "surface": "blend-strip",
+                "visible": true,
+                "z": 3
+              }
+            },
+            {
+              "end": 13,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 12,
+              "rate": 1,
+              "start": 12,
+              "state": {
+                "blend": "color-dodge",
+                "content": {
+                  "media": "c-cb370dd0"
+                },
+                "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "beat-step",
+                  "palette": "neon",
+                  "speed": 1,
+                  "width": 0.2
+                },
+                "opacity": 0.8,
+                "surface": "blend-strip",
+                "visible": true,
+                "z": 3
+              }
+            },
+            {
+              "end": 14,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 13,
+              "rate": 1,
+              "start": 13,
+              "state": {
+                "blend": "color-burn",
+                "content": {
+                  "media": "c-cb370dd0"
+                },
+                "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "beat-step",
+                  "palette": "neon",
+                  "speed": 1,
+                  "width": 0.2
+                },
+                "opacity": 0.8,
+                "surface": "blend-strip",
+                "visible": true,
+                "z": 3
+              }
+            },
+            {
+              "end": 15,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 14,
+              "rate": 1,
+              "start": 14,
+              "state": {
+                "blend": "hue",
+                "content": {
+                  "media": "c-cb370dd0"
+                },
+                "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "beat-step",
+                  "palette": "neon",
+                  "speed": 1,
+                  "width": 0.2
+                },
+                "opacity": 0.8,
+                "surface": "blend-strip",
+                "visible": true,
+                "z": 3
+              }
+            },
+            {
+              "end": 16,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 15,
+              "rate": 1,
+              "start": 15,
+              "state": {
+                "blend": "saturation",
+                "content": {
+                  "media": "c-cb370dd0"
+                },
+                "fit": "stretch",
+                "opacity": 0.8,
+                "surface": "blend-strip",
+                "visible": true,
+                "z": 3
+              }
+            },
+            {
+              "end": 17,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 16,
+              "rate": 1,
+              "start": 16,
+              "state": {
+                "blend": "color",
+                "content": {
+                  "media": "c-cb370dd0"
+                },
+                "fit": "stretch",
+                "opacity": 0.8,
+                "surface": "blend-strip",
+                "visible": true,
+                "z": 3
+              }
+            },
+            {
+              "end": 18,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 17,
+              "rate": 1,
+              "start": 17,
+              "state": {
+                "blend": "luminosity",
+                "content": {
+                  "media": "c-cb370dd0"
+                },
+                "fit": "stretch",
+                "opacity": 0.8,
+                "surface": "blend-strip",
+                "visible": true,
+                "z": 3
+              }
+            },
+            {
+              "end": 19,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 18,
+              "rate": 1,
+              "start": 18,
+              "state": {
+                "blend": "divide",
+                "content": {
+                  "media": "c-cb370dd0"
+                },
+                "fit": "stretch",
+                "opacity": 0.8,
+                "surface": "blend-strip",
+                "visible": true,
+                "z": 3
+              }
+            },
+            {
+              "end": 20,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 19,
+              "rate": 1,
+              "start": 19,
+              "state": {
+                "blend": "average",
+                "content": {
+                  "media": "c-cb370dd0"
+                },
+                "fit": "stretch",
+                "opacity": 0.8,
+                "surface": "blend-strip",
+                "visible": true,
+                "z": 3
+              }
+            },
+            {
+              "end": 21,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 20,
+              "rate": 1,
+              "start": 20,
+              "state": {
+                "blend": "negation",
+                "content": {
+                  "media": "c-cb370dd0"
+                },
+                "fit": "stretch",
+                "opacity": 0.8,
+                "surface": "blend-strip",
+                "visible": true,
+                "z": 3
+              }
+            },
+            {
+              "end": 22,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 21,
+              "rate": 1,
+              "start": 21,
+              "state": {
+                "blend": "phoenix",
+                "content": {
+                  "media": "c-cb370dd0"
+                },
+                "fit": "stretch",
+                "opacity": 0.8,
+                "surface": "blend-strip",
+                "visible": true,
+                "z": 3
+              }
+            },
+            {
+              "end": 23,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 22,
+              "rate": 1,
+              "start": 22,
+              "state": {
+                "blend": "linear-light",
+                "content": {
+                  "media": "c-cb370dd0"
+                },
+                "fit": "stretch",
+                "opacity": 0.8,
+                "surface": "blend-strip",
+                "visible": true,
+                "z": 3
+              }
+            },
+            {
+              "end": 24,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 23,
+              "rate": 1,
+              "start": 23,
+              "state": {
+                "blend": "hard-mix",
+                "content": {
+                  "media": "c-cb370dd0"
+                },
+                "fit": "stretch",
+                "opacity": 0.8,
+                "surface": "blend-strip",
+                "visible": true,
+                "z": 3
+              }
+            },
+            {
+              "end": 25,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 24,
+              "rate": 1,
+              "start": 24,
+              "state": {
+                "blend": "vivid-light",
+                "content": {
+                  "media": "c-cb370dd0"
+                },
+                "fit": "stretch",
+                "opacity": 0.8,
+                "surface": "blend-strip",
+                "visible": true,
+                "z": 3
+              }
+            },
+            {
+              "end": 26,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 25,
+              "rate": 1,
+              "start": 25,
+              "state": {
+                "blend": "pin-light",
+                "content": {
+                  "media": "c-cb370dd0"
+                },
+                "fit": "stretch",
+                "opacity": 0.8,
+                "surface": "blend-strip",
+                "visible": true,
+                "z": 3
+              }
+            },
+            {
+              "end": 30,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 26,
+              "rate": 1,
+              "start": 26,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "c-cb370dd0"
+                },
+                "fit": "stretch",
+                "opacity": 1,
+                "surface": "blend-strip",
+                "visible": true,
+                "z": 3
+              }
+            }
+          ],
+          "surface": "blend-strip"
+        },
+        {
+          "segments": [
+            {
+              "end": 5,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 0,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "deck": 1
+                },
+                "fit": "stretch",
+                "opacity": 1,
+                "surface": "booth",
+                "visible": true,
+                "z": 4
+              }
+            },
+            {
+              "end": 15,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 5,
+              "rate": 1,
+              "start": 5,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "deck": 1
+                },
+                "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "beat-step",
+                  "palette": "neon",
+                  "speed": 1,
+                  "width": 0.2
+                },
+                "opacity": 1,
+                "surface": "booth",
+                "visible": true,
+                "z": 4
+              }
+            },
+            {
+              "end": 30,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 15,
+              "rate": 1,
+              "start": 15,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "deck": 1
+                },
+                "fit": "stretch",
+                "opacity": 1,
+                "surface": "booth",
+                "visible": true,
+                "z": 4
+              }
+            }
+          ],
+          "surface": "booth"
+        },
+        {
+          "segments": [
+            {
+              "end": 5,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 0,
+              "state": {
+                "blend": "screen",
+                "content": {
+                  "media": "lib-logo"
+                },
+                "effects": [
+                  {
+                    "enabled": true,
+                    "params": {
+                      "amount": 0.6,
+                      "threshold": 0.4
+                    },
+                    "type": "bloom"
+                  }
+                ],
+                "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "comet-chase",
+                  "palette": "ice",
+                  "speed": 1,
+                  "width": 0.2
+                },
+                "opacity": 1,
+                "surface": "logo",
+                "visible": true,
+                "z": 15
+              }
+            },
+            {
+              "end": 12,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 5,
+              "rate": 1,
+              "start": 5,
+              "state": {
+                "blend": "screen",
+                "content": {
+                  "media": "lib-logo"
+                },
+                "effects": [
+                  {
+                    "enabled": true,
+                    "params": {
+                      "amount": 0.6,
+                      "threshold": 0.4
+                    },
+                    "type": "bloom"
+                  }
+                ],
+                "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "beat-step",
+                  "palette": "neon",
+                  "speed": 1,
+                  "width": 0.2
+                },
+                "opacity": 1,
+                "surface": "logo",
+                "visible": true,
+                "z": 15
+              }
+            },
+            {
+              "end": 20,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 12,
+              "rate": 1,
+              "start": 12,
+              "state": {
+                "blend": "screen",
+                "content": {
+                  "media": "lib-logo"
+                },
+                "effects": [
+                  {
+                    "enabled": true,
+                    "params": {
+                      "amount": 0.6,
+                      "threshold": 0.4
+                    },
+                    "type": "bloom"
+                  }
+                ],
+                "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "clock-wipe",
+                  "palette": "neon",
+                  "speed": 1,
+                  "width": 0.2
+                },
+                "opacity": 1,
+                "surface": "logo",
+                "visible": true,
+                "z": 15
+              }
+            },
+            {
+              "end": 30,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 20,
+              "rate": 1,
+              "start": 20,
+              "state": {
+                "blend": "screen",
+                "content": {
+                  "media": "lib-logo"
+                },
+                "effects": [
+                  {
+                    "enabled": true,
+                    "params": {
+                      "amount": 0.6,
+                      "threshold": 0.4
+                    },
+                    "type": "bloom"
+                  }
+                ],
+                "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "comet-chase",
+                  "palette": "ice",
+                  "speed": 1,
+                  "width": 0.2
+                },
+                "opacity": 1,
+                "surface": "logo",
+                "visible": true,
+                "z": 14
+              }
+            }
+          ],
+          "surface": "logo"
+        },
+        {
+          "segments": [
+            {
+              "end": 5,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 0,
+              "state": {
+                "blend": "add",
+                "content": {
+                  "media": "pre-particles"
+                },
+                "fit": "stretch",
+                "opacity": 1,
+                "surface": "particles",
+                "visible": true,
+                "z": 2
+              }
+            },
+            {
+              "end": 15,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 5,
+              "rate": 1,
+              "start": 5,
+              "state": {
+                "blend": "add",
+                "content": {
+                  "media": "pre-particles"
+                },
+                "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "beat-step",
+                  "palette": "neon",
+                  "speed": 1,
+                  "width": 0.2
+                },
+                "opacity": 1,
+                "surface": "particles",
+                "visible": true,
+                "z": 2
+              }
+            },
+            {
+              "end": 30,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 15,
+              "rate": 1,
+              "start": 15,
+              "state": {
+                "blend": "add",
+                "content": {
+                  "media": "pre-particles"
+                },
+                "fit": "stretch",
+                "opacity": 1,
+                "surface": "particles",
+                "visible": true,
+                "z": 2
+              }
+            }
+          ],
+          "surface": "particles"
+        },
+        {
+          "segments": [
+            {
+              "end": 5,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 0,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "lib-tex"
+                },
+                "fit": "stretch",
+                "opacity": 1,
+                "surface": "shape-fill",
+                "visible": true,
+                "z": 11
+              }
+            },
+            {
+              "end": 15,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 5,
+              "rate": 1,
+              "start": 5,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "lib-tex"
+                },
+                "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "beat-step",
+                  "palette": "neon",
+                  "speed": 1,
+                  "width": 0.2
+                },
+                "opacity": 1,
+                "surface": "shape-fill",
+                "visible": true,
+                "z": 11
+              }
+            },
+            {
+              "end": 30,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 15,
+              "rate": 1,
+              "start": 15,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "lib-tex"
+                },
+                "fit": "stretch",
+                "opacity": 1,
+                "surface": "shape-fill",
+                "visible": true,
+                "z": 11
+              }
+            }
+          ],
+          "surface": "shape-fill"
+        },
+        {
+          "segments": [
+            {
+              "end": 5,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 0,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "s-ced28534",
+                  "params": {
+                    "speed": 1
+                  }
+                },
+                "fit": "contain",
+                "opacity": 1,
+                "placement": {
+                  "angle": 0,
+                  "flipH": true,
+                  "h": 1,
+                  "w": 1,
+                  "x": 0.5,
+                  "y": 0.5
+                },
+                "surface": "shape-mask",
+                "visible": true,
+                "z": 10
+              }
+            },
+            {
+              "end": 15,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 5,
+              "rate": 1,
+              "start": 5,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "s-ced28534",
+                  "params": {
+                    "speed": 1
+                  }
+                },
+                "fit": "contain",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "beat-step",
+                  "palette": "neon",
+                  "speed": 1,
+                  "width": 0.2
+                },
+                "opacity": 1,
+                "placement": {
+                  "angle": 0,
+                  "flipH": true,
+                  "h": 1,
+                  "w": 1,
+                  "x": 0.5,
+                  "y": 0.5
+                },
+                "surface": "shape-mask",
+                "visible": true,
+                "z": 10
+              }
+            },
+            {
+              "end": 30,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 15,
+              "rate": 1,
+              "start": 15,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "s-ced28534",
+                  "params": {
+                    "speed": 1
+                  }
+                },
+                "fit": "contain",
+                "opacity": 1,
+                "placement": {
+                  "angle": 0,
+                  "flipH": true,
+                  "h": 1,
+                  "w": 1,
+                  "x": 0.5,
+                  "y": 0.5
+                },
+                "surface": "shape-mask",
+                "visible": true,
+                "z": 10
+              }
+            }
+          ],
+          "surface": "shape-mask"
+        },
+        {
+          "segments": [
+            {
+              "end": 5,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 0,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "lib-tex"
+                },
+                "fit": "stretch",
+                "opacity": 0.999992,
+                "surface": "shape-warp",
+                "visible": true,
+                "z": 12
+              }
+            },
+            {
+              "end": 15,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 5,
+              "rate": 1,
+              "start": 5,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "lib-tex"
+                },
+                "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "beat-step",
+                  "palette": "neon",
+                  "speed": 1,
+                  "width": 0.2
+                },
+                "opacity": 0.599992,
+                "surface": "shape-warp",
+                "visible": true,
+                "z": 12
+              }
+            },
+            {
+              "end": 30,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 15,
+              "rate": 1,
+              "start": 15,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "lib-tex"
+                },
+                "fit": "stretch",
+                "opacity": 1,
+                "surface": "shape-warp",
+                "visible": true,
+                "z": 12
+              }
+            }
+          ],
+          "surface": "shape-warp"
+        },
+        {
+          "segments": [
+            {
+              "end": 5,
+              "endBehaviour": "loop",
+              "fadeIn": 1,
+              "fadeOut": 0,
+              "loopStart": 0,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 2,
+              "state": {
+                "blend": "add",
+                "content": {
+                  "media": "lib-sticker"
+                },
+                "effects": [
+                  {
+                    "enabled": true,
+                    "params": {
+                      "amount": 0.6,
+                      "threshold": 0.4
+                    },
+                    "type": "bloom"
+                  }
+                ],
+                "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "comet-chase",
+                  "palette": "ice",
+                  "speed": 1,
+                  "width": 0.2
+                },
+                "opacity": 1,
+                "surface": "sub:row-logo-add",
+                "visible": true,
+                "z": 16
+              }
+            },
+            {
+              "end": 12,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 1,
+              "loopStart": 0,
+              "mediaIn": 3,
+              "rate": 1,
+              "start": 5,
+              "state": {
+                "blend": "add",
+                "content": {
+                  "media": "lib-sticker"
+                },
+                "effects": [
+                  {
+                    "enabled": true,
+                    "params": {
+                      "amount": 0.6,
+                      "threshold": 0.4
+                    },
+                    "type": "bloom"
+                  }
+                ],
+                "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "beat-step",
+                  "palette": "neon",
+                  "speed": 1,
+                  "width": 0.2
+                },
+                "opacity": 1,
+                "surface": "sub:row-logo-add",
+                "visible": true,
+                "z": 16
+              }
+            }
+          ],
+          "surface": "sub:row-logo-add"
+        },
+        {
+          "segments": [
+            {
+              "end": 5,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 0,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "lib-orbital",
+                  "params": {
+                    "speed": 1
+                  }
+                },
+                "fit": "stretch",
+                "opacity": 0.9,
+                "placement": {
+                  "angle": 0,
+                  "h": 0.18,
+                  "w": 0.1,
+                  "x": 0.1,
+                  "y": 0.14
+                },
+                "surface": "u1",
+                "visible": true,
+                "z": 8
+              }
+            },
+            {
+              "end": 15,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 5,
+              "rate": 1,
+              "start": 5,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "lib-orbital",
+                  "params": {
+                    "speed": 1
+                  }
+                },
+                "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "beat-step",
+                  "palette": "neon",
+                  "speed": 1,
+                  "width": 0.2
+                },
+                "opacity": 0.9,
+                "placement": {
+                  "angle": 0,
+                  "h": 0.18,
+                  "w": 0.1,
+                  "x": 0.1,
+                  "y": 0.14
+                },
+                "surface": "u1",
+                "visible": true,
+                "z": 8
+              }
+            },
+            {
+              "end": 30,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 15,
+              "rate": 1,
+              "start": 15,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "lib-orbital",
+                  "params": {
+                    "speed": 1
+                  }
+                },
+                "fit": "stretch",
+                "opacity": 0.9,
+                "placement": {
+                  "angle": 0,
+                  "h": 0.18,
+                  "w": 0.1,
+                  "x": 0.1,
+                  "y": 0.14
+                },
+                "surface": "u1",
+                "visible": true,
+                "z": 8
+              }
+            }
+          ],
+          "surface": "u1"
+        },
+        {
+          "segments": [
+            {
+              "end": 5,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 0,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "lib-orbital",
+                  "params": {
+                    "speed": 1
+                  }
+                },
+                "fit": "stretch",
+                "opacity": 0.9,
+                "placement": {
+                  "angle": 0,
+                  "h": 0.18,
+                  "w": 0.1,
+                  "x": 0.22,
+                  "y": 0.14
+                },
+                "surface": "u2",
+                "visible": true,
+                "z": 7
+              }
+            },
+            {
+              "end": 15,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 5,
+              "rate": 1,
+              "start": 5,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "lib-orbital",
+                  "params": {
+                    "speed": 1
+                  }
+                },
+                "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "beat-step",
+                  "palette": "neon",
+                  "speed": 1,
+                  "width": 0.2
+                },
+                "opacity": 0.9,
+                "placement": {
+                  "angle": 0,
+                  "h": 0.18,
+                  "w": 0.1,
+                  "x": 0.22,
+                  "y": 0.14
+                },
+                "surface": "u2",
+                "visible": true,
+                "z": 7
+              }
+            },
+            {
+              "end": 30,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 15,
+              "rate": 1,
+              "start": 15,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "lib-orbital",
+                  "params": {
+                    "speed": 1
+                  }
+                },
+                "fit": "stretch",
+                "opacity": 0.9,
+                "placement": {
+                  "angle": 0,
+                  "h": 0.18,
+                  "w": 0.1,
+                  "x": 0.22,
+                  "y": 0.14
+                },
+                "surface": "u2",
+                "visible": true,
+                "z": 7
+              }
+            }
+          ],
+          "surface": "u2"
+        },
+        {
+          "segments": [
+            {
+              "end": 5,
+              "endBehaviour": "loop",
+              "fadeIn": 1,
+              "fadeOut": 0,
+              "loopStart": 0,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 0,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "lib-wall"
+                },
+                "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "custom",
+                  "palette": "custom",
+                  "speed": 1,
+                  "stack": [
+                    {
+                      "animation": {
+                        "type": "none"
+                      },
+                      "blendMode": "normal",
+                      "enabled": true,
+                      "fill": {
+                        "type": "none"
+                      },
+                      "id": "edge-wall-mesh-0",
+                      "opacity": 0.8,
+                      "stroke": {
+                        "color": [
+                          0.227451,
+                          0.419608,
+                          1,
+                          1
+                        ],
+                        "type": "solid",
+                        "width": 2
+                      }
+                    }
+                  ],
+                  "width": 0.2
+                },
+                "opacity": 1,
+                "surface": "wall-mesh",
+                "visible": true,
+                "z": 14
+              }
+            },
+            {
+              "end": 9,
+              "endBehaviour": "loop",
+              "fadeIn": 0,
+              "fadeOut": 2,
+              "loopStart": 0,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 5,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "lib-wall"
+                },
+                "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "beat-step",
+                  "palette": "neon",
+                  "speed": 1,
+                  "width": 0.2
+                },
+                "opacity": 1,
+                "surface": "wall-mesh",
+                "visible": true,
+                "z": 14
+              }
+            },
+            {
+              "end": 15,
+              "endBehaviour": "hold",
+              "fadeIn": 2,
+              "fadeOut": 0,
+              "mediaIn": 0,
+              "rate": 1,
+              "start": 7,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "lib-clip2"
+                },
+                "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "beat-step",
+                  "palette": "neon",
+                  "speed": 1,
+                  "width": 0.2
+                },
+                "opacity": 1,
+                "surface": "wall-mesh",
+                "visible": true,
+                "z": 15
+              }
+            },
+            {
+              "end": 16,
+              "endBehaviour": "hold",
+              "fadeIn": 0,
+              "fadeOut": 0,
+              "mediaIn": 5.966667,
+              "rate": 1,
+              "start": 15,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "lib-clip2"
+                },
+                "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "custom",
+                  "palette": "custom",
+                  "speed": 1,
+                  "stack": [
+                    {
+                      "animation": {
+                        "type": "none"
+                      },
+                      "blendMode": "normal",
+                      "enabled": true,
+                      "fill": {
+                        "type": "none"
+                      },
+                      "id": "edge-wall-mesh-0",
+                      "opacity": 0.8,
+                      "stroke": {
+                        "color": [
+                          0.227451,
+                          0.419608,
+                          1,
+                          1
+                        ],
+                        "type": "solid",
+                        "width": 2
+                      }
+                    }
+                  ],
+                  "width": 0.2
+                },
+                "opacity": 1,
+                "surface": "wall-mesh",
+                "visible": true,
+                "z": 14
+              }
+            },
+            {
+              "end": 20,
+              "endBehaviour": "stop",
+              "fadeIn": 0,
+              "fadeOut": 1,
+              "mediaIn": 0,
+              "rate": 2,
+              "start": 16,
+              "state": {
+                "blend": "normal",
+                "content": {
+                  "media": "lib-wall"
+                },
+                "fit": "stretch",
+                "look": {
+                  "amount": 1,
+                  "enabled": true,
+                  "id": "custom",
+                  "palette": "custom",
+                  "speed": 1,
+                  "stack": [
+                    {
+                      "animation": {
+                        "type": "none"
+                      },
+                      "blendMode": "normal",
+                      "enabled": true,
+                      "fill": {
+                        "type": "none"
+                      },
+                      "id": "edge-wall-mesh-0",
+                      "opacity": 0.8,
+                      "stroke": {
+                        "color": [
+                          0.227451,
+                          0.419608,
+                          1,
+                          1
+                        ],
+                        "type": "solid",
+                        "width": 2
+                      }
+                    }
+                  ],
+                  "width": 0.2
+                },
+                "opacity": 1,
+                "surface": "wall-mesh",
+                "visible": true,
+                "z": 14
+              }
+            }
+          ],
+          "surface": "wall-mesh"
+        }
+      ]
+    }
+  ],
+  "surfaces": [
+    {
+      "corners": [
+        {
+          "x": 0.5,
+          "y": 0.55
+        },
+        {
+          "x": 0.8,
+          "y": 0.55
+        },
+        {
+          "x": 0.8,
+          "y": 0.7
+        },
+        {
+          "x": 0.5,
+          "y": 0.7
+        }
+      ],
+      "id": "particles",
+      "kind": "quad",
+      "name": "Particles"
+    },
+    {
+      "corners": [
+        {
+          "x": 0.1,
+          "y": 0.22
+        },
+        {
+          "x": 1.9,
+          "y": 0.22
+        },
+        {
+          "x": 1.9,
+          "y": 0.24
+        },
+        {
+          "x": 0.1,
+          "y": 0.24
+        }
+      ],
+      "id": "blend-strip",
+      "kind": "quad",
+      "name": "Blend strip"
+    },
+    {
+      "corners": [
+        {
+          "x": 0.6,
+          "y": 0.05
+        },
+        {
+          "x": 0.76,
+          "y": 0.05
+        },
+        {
+          "x": 0.76,
+          "y": 0.15
+        },
+        {
+          "x": 0.6,
+          "y": 0.15
+        }
+      ],
+      "id": "booth",
+      "kind": "quad",
+      "name": "Booth"
+    },
+    {
+      "corners": [
+        {
+          "x": 0.34,
+          "y": 0.05
+        },
+        {
+          "x": 0.54,
+          "y": 0.05
+        },
+        {
+          "x": 0.54,
+          "y": 0.23
+        },
+        {
+          "x": 0.34,
+          "y": 0.23
+        }
+      ],
+      "group": "group-u",
+      "id": "u2",
+      "kind": "quad",
+      "name": "Column 2"
+    },
+    {
+      "corners": [
+        {
+          "x": 0.1,
+          "y": 0.05
+        },
+        {
+          "x": 0.3,
+          "y": 0.05
+        },
+        {
+          "x": 0.3,
+          "y": 0.23
+        },
+        {
+          "x": 0.1,
+          "y": 0.23
+        }
+      ],
+      "group": "group-u",
+      "id": "u1",
+      "kind": "quad",
+      "name": "Column 1"
+    },
+    {
+      "corners": [
+        {
+          "x": 0.724,
+          "y": 0.8
+        },
+        {
+          "x": 0.916,
+          "y": 0.8
+        },
+        {
+          "x": 0.916,
+          "y": 0.9625
+        },
+        {
+          "x": 0.724,
+          "y": 0.9625
+        }
+      ],
+      "id": "shape-mask",
+      "kind": "shape",
+      "name": "Shape mask",
+      "outline": [
+        {
+          "x": 0.724,
+          "y": 0.96
+        },
+        {
+          "in": {
+            "x": -0.048,
+            "y": 0.02
+          },
+          "x": 0.916,
+          "y": 0.95
+        },
+        {
+          "x": 0.892,
+          "y": 0.8
+        },
+        {
+          "out": {
+            "x": -0.024,
+            "y": -0.02
+          },
+          "x": 0.748,
+          "y": 0.81
+        }
+      ]
+    },
+    {
+      "corners": [
+        {
+          "x": 0.4,
+          "y": 0.78
+        },
+        {
+          "x": 0.64,
+          "y": 0.78
+        },
+        {
+          "x": 0.64,
+          "y": 0.98
+        },
+        {
+          "x": 0.4,
+          "y": 0.98
+        }
+      ],
+      "id": "shape-fill",
+      "kind": "quad",
+      "masks": [
+        {
+          "feather": 0,
+          "id": "shape-fill.m1",
+          "invert": false,
+          "kind": "polygon",
+          "name": "Shape fill shape",
+          "op": "add",
+          "points": [
+            {
+              "x": 0.1,
+              "y": 0.9
+            },
+            {
+              "in": {
+                "x": -0.2,
+                "y": 0.1
+              },
+              "x": 0.9,
+              "y": 0.85
+            },
+            {
+              "x": 0.8,
+              "y": 0.1
+            },
+            {
+              "out": {
+                "x": -0.1,
+                "y": -0.1
+              },
+              "x": 0.2,
+              "y": 0.15
+            }
+          ]
+        }
+      ],
+      "name": "Shape fill"
+    },
+    {
+      "corners": [
+        {
+          "x": 0.124,
+          "y": 0.8
+        },
+        {
+          "x": 0.316,
+          "y": 0.8
+        },
+        {
+          "x": 0.316,
+          "y": 0.9625
+        },
+        {
+          "x": 0.124,
+          "y": 0.9625
+        }
+      ],
+      "id": "shape-warp",
+      "kind": "shape",
+      "name": "Shape warp",
+      "outline": [
+        {
+          "x": 0.124,
+          "y": 0.96
+        },
+        {
+          "in": {
+            "x": -0.048,
+            "y": 0.02
+          },
+          "x": 0.316,
+          "y": 0.95
+        },
+        {
+          "x": 0.292,
+          "y": 0.8
+        },
+        {
+          "out": {
+            "x": -0.024,
+            "y": -0.02
+          },
+          "x": 0.148,
+          "y": 0.81
+        }
+      ]
+    },
+    {
+      "corners": [
+        {
+          "x": 0.04,
+          "y": 0.2
+        },
+        {
+          "x": 0.96,
+          "y": 0.2
+        },
+        {
+          "x": 0.96,
+          "y": 0.8
+        },
+        {
+          "x": 0.04,
+          "y": 0.8
+        }
+      ],
+      "id": "p-drop/wall-mesh",
+      "kind": "quad",
+      "name": "Back wall"
+    },
+    {
+      "grid": {
+        "cols": 9,
+        "rows": 9
+      },
+      "id": "wall-mesh",
+      "kind": "mesh",
+      "name": "Back wall",
+      "points": [
+        {
+          "x": 0.100029,
+          "y": 0.249959
+        },
+        {
+          "x": 0.200026,
+          "y": 0.24609
+        },
+        {
+          "x": 0.300041,
+          "y": 0.242938
+        },
+        {
+          "x": 0.400024,
+          "y": 0.240616
+        },
+        {
+          "x": 0.500034,
+          "y": 0.239926
+        },
+        {
+          "x": 0.600043,
+          "y": 0.240811
+        },
+        {
+          "x": 0.700026,
+          "y": 0.242784
+        },
+        {
+          "x": 0.800041,
+          "y": 0.246253
+        },
+        {
+          "x": 0.900039,
+          "y": 0.250062
+        },
+        {
+          "x": 0.10928,
+          "y": 0.312457
+        },
+        {
+          "x": 0.209277,
+          "y": 0.308588
+        },
+        {
+          "x": 0.309293,
+          "y": 0.305436
+        },
+        {
+          "x": 0.409276,
+          "y": 0.303114
+        },
+        {
+          "x": 0.509285,
+          "y": 0.302424
+        },
+        {
+          "x": 0.609295,
+          "y": 0.303309
+        },
+        {
+          "x": 0.709278,
+          "y": 0.305283
+        },
+        {
+          "x": 0.809293,
+          "y": 0.308751
+        },
+        {
+          "x": 0.90929,
+          "y": 0.31256
+        },
+        {
+          "x": 0.117022,
+          "y": 0.374967
+        },
+        {
+          "x": 0.21702,
+          "y": 0.371098
+        },
+        {
+          "x": 0.317035,
+          "y": 0.367946
+        },
+        {
+          "x": 0.417018,
+          "y": 0.365624
+        },
+        {
+          "x": 0.517027,
+          "y": 0.364934
+        },
+        {
+          "x": 0.617037,
+          "y": 0.365819
+        },
+        {
+          "x": 0.71702,
+          "y": 0.367792
+        },
+        {
+          "x": 0.817035,
+          "y": 0.371261
+        },
+        {
+          "x": 0.917032,
+          "y": 0.37507
+        },
+        {
+          "x": 0.1224,
+          "y": 0.437456
+        },
+        {
+          "x": 0.222397,
+          "y": 0.433587
+        },
+        {
+          "x": 0.322412,
+          "y": 0.430435
+        },
+        {
+          "x": 0.422395,
+          "y": 0.428113
+        },
+        {
+          "x": 0.522405,
+          "y": 0.427423
+        },
+        {
+          "x": 0.622414,
+          "y": 0.428308
+        },
+        {
+          "x": 0.722397,
+          "y": 0.430282
+        },
+        {
+          "x": 0.822413,
+          "y": 0.43375
+        },
+        {
+          "x": 0.92241,
+          "y": 0.437559
+        },
+        {
+          "x": 0.124165,
+          "y": 0.499962
+        },
+        {
+          "x": 0.224163,
+          "y": 0.496093
+        },
+        {
+          "x": 0.324178,
+          "y": 0.492941
+        },
+        {
+          "x": 0.424161,
+          "y": 0.490619
+        },
+        {
+          "x": 0.52417,
+          "y": 0.489929
+        },
+        {
+          "x": 0.62418,
+          "y": 0.490814
+        },
+        {
+          "x": 0.724163,
+          "y": 0.492788
+        },
+        {
+          "x": 0.824178,
+          "y": 0.496256
+        },
+        {
+          "x": 0.924175,
+          "y": 0.500065
+        },
+        {
+          "x": 0.12215,
+          "y": 0.562468
+        },
+        {
+          "x": 0.222148,
+          "y": 0.558599
+        },
+        {
+          "x": 0.322163,
+          "y": 0.555447
+        },
+        {
+          "x": 0.422146,
+          "y": 0.553125
+        },
+        {
+          "x": 0.522155,
+          "y": 0.552435
+        },
+        {
+          "x": 0.622165,
+          "y": 0.55332
+        },
+        {
+          "x": 0.722148,
+          "y": 0.555294
+        },
+        {
+          "x": 0.822163,
+          "y": 0.558762
+        },
+        {
+          "x": 0.92216,
+          "y": 0.562571
+        },
+        {
+          "x": 0.117219,
+          "y": 0.624957
+        },
+        {
+          "x": 0.217216,
+          "y": 0.621088
+        },
+        {
+          "x": 0.317231,
+          "y": 0.617936
+        },
+        {
+          "x": 0.417214,
+          "y": 0.615615
+        },
+        {
+          "x": 0.517224,
+          "y": 0.614924
+        },
+        {
+          "x": 0.617233,
+          "y": 0.615809
+        },
+        {
+          "x": 0.717216,
+          "y": 0.617783
+        },
+        {
+          "x": 0.817232,
+          "y": 0.621252
+        },
+        {
+          "x": 0.917229,
+          "y": 0.62506
+        },
+        {
+          "x": 0.109071,
+          "y": 0.687467
+        },
+        {
+          "x": 0.209068,
+          "y": 0.683598
+        },
+        {
+          "x": 0.309084,
+          "y": 0.680446
+        },
+        {
+          "x": 0.409067,
+          "y": 0.678124
+        },
+        {
+          "x": 0.509076,
+          "y": 0.677434
+        },
+        {
+          "x": 0.609086,
+          "y": 0.678319
+        },
+        {
+          "x": 0.709069,
+          "y": 0.680293
+        },
+        {
+          "x": 0.809084,
+          "y": 0.683761
+        },
+        {
+          "x": 0.909081,
+          "y": 0.68757
+        },
+        {
+          "x": 0.099897,
+          "y": 0.749965
+        },
+        {
+          "x": 0.199894,
+          "y": 0.746096
+        },
+        {
+          "x": 0.299909,
+          "y": 0.742944
+        },
+        {
+          "x": 0.399892,
+          "y": 0.740622
+        },
+        {
+          "x": 0.499902,
+          "y": 0.739932
+        },
+        {
+          "x": 0.599911,
+          "y": 0.740817
+        },
+        {
+          "x": 0.699894,
+          "y": 0.742791
+        },
+        {
+          "x": 0.79991,
+          "y": 0.74626
+        },
+        {
+          "x": 0.899907,
+          "y": 0.750068
+        }
+      ],
+      "warpError": 3.111
+    },
+    {
+      "corners": [
+        {
+          "x": 0.8,
+          "y": 0.05
+        },
+        {
+          "x": 1.2,
+          "y": 0.05
+        },
+        {
+          "x": 1.2,
+          "y": 0.2
+        },
+        {
+          "x": 0.8,
+          "y": 0.2
+        }
+      ],
+      "id": "logo",
+      "kind": "quad",
+      "name": "Logo"
+    },
+    {
+      "corners": [
+        {
+          "x": 0.8,
+          "y": 0.05
+        },
+        {
+          "x": 1.2,
+          "y": 0.05
+        },
+        {
+          "x": 1.2,
+          "y": 0.2
+        },
+        {
+          "x": 0.8,
+          "y": 0.2
+        }
+      ],
+      "id": "sub:row-logo-add",
+      "kind": "quad",
+      "linkedTo": "logo",
+      "name": "Sticker"
+    }
+  ],
+  "version": 1
+}

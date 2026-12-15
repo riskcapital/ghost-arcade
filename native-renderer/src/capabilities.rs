@@ -77,6 +77,7 @@ pub const CORE_RPC_METHODS: &[&str] = &[
     "wled_state",
     "get_output_shared_texture_snapshot",
     "set_stage3d_scene",
+    "apparition_validate",
     "get_stage3d_scene_summary",
     "set_projection_sim_scene",
     "get_projection_sim_scene_summary",
