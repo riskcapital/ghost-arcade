@@ -33,6 +33,7 @@ pub(crate) mod swarm;
 pub(crate) mod data_sculpture;
 pub(crate) mod data_room;
 mod kinetic;
+pub(crate) use kinetic::AudioMotion;
 mod orrery;
 mod flora;
 mod tectonic;

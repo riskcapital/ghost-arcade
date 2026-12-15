@@ -1832,9 +1832,9 @@
                 data-midi-path="map:model3d:audio.audioBand"
                 data-midi-label="Audio Band"
                 data-midi-min="0"
-                data-midi-max="6"
+                data-midi-max="7"
                 data-midi-step="1"
-                data-midi-discrete="all,sub,bass,lowMid,mid,highMid,high"
+                data-midi-discrete="all,sub,bass,lowMid,mid,highMid,high,music"
               >
                 <option value="all">All frequencies</option>
                 <option value="sub">Sub bass</option>
@@ -1843,6 +1843,7 @@
                 <option value="mid">Mid</option>
                 <option value="highMid">High mid</option>
                 <option value="high">High</option>
+                <option value="music">Music swell (smooth)</option>
               </select>
             </div>
 

@@ -37,6 +37,7 @@ use super::depth::{DepthLens, DepthSilhouette};
 use super::gbuffer::{GpuMesh, Material, MeshDraw, ModelLook, Vertex, VERTEX_BYTES};
 use super::splat_4d::{Brush, GaussianCloud, Kick, SplatCloud, SplatDraw, SplatLoad, SplatLook};
 use super::swarm::{dust, Conduct, Swarm};
+use super::kinetic::AudioMotion;
 use super::ibl::Environment;
 use super::matter_layer::{dusk_hdri, ColliderMesh, MatterDesc, MatterLayer};
 use super::{Ambient, FogSettings, ForgeScene, GhostForge, OpticsSettings, SpotLight, MAX_LIGHTS};
@@ -234,7 +235,7 @@ impl Producer {
                 flow:f(v,"flow",0.,1.,0.13), tilt:f(v,"tilt",0.,1.4,0.82),
                 speed:f(v,"speed",0.,3.,0.72), drive:f(v,"drive",0.,2.,0.).round() as u32,
                 audio:f(v,"audio",0.,4.,1.4), memory:f(v,"memory",0.,1.,0.38),
-                glow:f(v,"glow",0.,5.,0.35), conduct:Conduct::parse(v), bands:[0.;2],
+                glow:f(v,"glow",0.,5.,0.35), conduct:Conduct::parse(v), bands:[0.;2], motion:AudioMotion::parse(v),
             }),
             "flora" => Producer::Flora(super::flora::Settings {
                 petals:f(v,"petals",5.,55.,29.).round() as u32,
@@ -247,6 +248,7 @@ impl Producer {
                 silver:f(v,"silver",0.,1.,0.28), roughness:f(v,"roughness",0.045,0.55,0.145),
                 glow:f(v,"glow",0.,12.,2.1), conduct:Conduct::parse(v), bands:[0.;2],
                 finish: Finish::parse(v),
+                motion: AudioMotion::parse(v),
             }),
             "tectonic" => Producer::Tectonic(super::tectonic::Settings {
                 shell:f(v,"shell",0.,2.,0.).round() as u32,
@@ -266,6 +268,7 @@ impl Producer {
                 spines:f(v,"spines",0.,2.,1.), glow:f(v,"glow",0.,12.,4.),
                 conduct:Conduct::parse(v), bands:[0.;2],
                 finish: Finish::parse(v),
+                motion: AudioMotion::parse(v),
             }),
             "loom" => Producer::Loom(super::loom::Settings {
                 speed: f(v,"speed",0.,3.,0.9), tension: f(v,"tension",0.,1.,0.2),
@@ -275,6 +278,7 @@ impl Producer {
                 strum: f(v,"strum",-1.,1.,-1.), glow: f(v,"glow",0.,8.,2.),
                 color: v3(v,"color",[1.,0.5,0.1]), conduct: Conduct::parse(v), bands:[0.;2],
                 finish: Finish::parse(v),
+                motion: AudioMotion::parse(v),
             }),
             "mill" => Producer::Mill(super::mill::Settings {
                 speed: f(v, "speed", 0., 2., 0.72),
@@ -295,6 +299,7 @@ impl Producer {
                 current: f(v, "current", 0., 2., 0.64),
                 accent: v3(v, "accent", [0.5, 1., 0.01]).map(|x| x.clamp(0., 1.)),
                 core_scale: f(v, "coreScale", 0.5, 1.5, 1.),
+                motion: AudioMotion::parse(v),
             }),
             "room" => {
                 let d = super::data_room::RoomParams::default();
@@ -1385,19 +1390,9 @@ impl crate::App {
         let target = renderer.slots.ensure_generated(slot, width, height);
         let format = target.texture.format();
         let mut desc = ForgeSceneDesc::from_params(&graph_layer.params);
+        let raw_bands = [self.audio0[1], self.audio2[1].max(self.audio0[3])];
         for producer in &mut desc.producers {
-            if let Producer::Orrery(p) = producer {
-                p.bands = [self.audio0[1], self.audio2[1].max(self.audio0[3])];
-            }
-            if let Producer::Flora(p) = producer {
-                p.bands = [self.audio0[1], self.audio2[1].max(self.audio0[3])];
-            }
-            if let Producer::Tectonic(p) = producer {
-                p.bands = [self.audio0[1], self.audio2[1].max(self.audio0[3])];
-            }
-            if let Producer::Loom(loom) = producer {
-                loom.bands = [self.audio0[1], self.audio2[1].max(self.audio0[3])];
-            }
+            producer.hear(raw_bands);
         }
         // Data rooms are hard-edged boxes: draw them at 2x and average down,
         // when the doubled size fits the GPU.

@@ -55,7 +55,9 @@ import {
 } from './modulation';
 
 const mod = (patch: Partial<ParamModulation>): ParamModulation =>
-  ({ source: 'bass', amount: 1, speed: 1, invert: false, bpmSync: false, ...patch });
+  // Raw feel: these check the value maths frame by frame; the Silky follower
+// (modSmoothing.ts) is checked on its own below and in modSmoothing.test.ts.
+  ({ source: 'bass', amount: 1, speed: 1, invert: false, bpmSync: false, feel: 'raw', ...patch });
 
 describe('modulation value maths', () => {
   it('keeps the 2.0.12 formula exactly for modulations saved without a range', () => {
@@ -202,6 +204,36 @@ describe('effect-param modulation in the engine', () => {
     audioStore.setSensitivity(2);
     await tick();
     expect(amount()).toBeCloseTo(50);
+  });
+
+  it('Silky (the default) glides to a hit instead of jumping, and Raw keeps the old instant jump', async () => {
+    setSource({ rangeMin: 0, rangeMax: 1, feel: undefined });
+    await tick();
+    expect(amount()).toBe(0);
+    visual.bass = 1;
+    const seen: number[] = [];
+    for (let i = 0; i < 30; i++) {
+      await tick();
+      seen.push(amount());
+    }
+    // No frame moves more than about a quarter of the way.
+    seen.forEach((v, i) => expect(Math.abs(v - (i ? seen[i - 1] : 0))).toBeLessThan(30));
+    expect(seen[seen.length - 1]).toBeGreaterThan(90);
+    setSource({ rangeMin: 0, rangeMax: 1, feel: 'raw' });
+    visual.bass = 0;
+    await tick();
+    expect(amount()).toBe(0);
+  });
+
+  it('Silky leaves no floor chatter: a band flickering near silence barely moves the param', async () => {
+    setSource({ rangeMin: 0, rangeMax: 1, feel: 'silky' });
+    const seen: number[] = [];
+    for (let i = 0; i < 60; i++) {
+      visual.bass = i % 2 ? 0.04 : 0;
+      await tick();
+      seen.push(amount());
+    }
+    expect(Math.max(...seen.slice(20)) - Math.min(...seen.slice(20))).toBeLessThan(1);
   });
 
   it('seeds shader-param ranges on new assignments and keeps them when the band changes', () => {

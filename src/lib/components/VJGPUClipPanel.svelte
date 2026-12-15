@@ -2,6 +2,8 @@
   import { mediaLibrary } from '../stores/media';
   import GpuShaderPicker from './gpu/GpuShaderPicker.svelte';
   import SpecterPresetSave from './gpu/SpecterPresetSave.svelte';
+  import MusicMotionControl from './MusicMotionControl.svelte';
+  import { isAudioMotionSpecter, SPECTER_MOTION_INPUTS } from '../audio/audioMotion';
   import { createAssetRefFromFile } from '../storage/assetRegistry';
   import { GPU_SHADER_CATALOG, getShaderDef } from '../renderer/gpuShaderCatalog';
   import { carryGpuShaderInput, gpuLayerAwaitingInput } from '../renderer/gpuShaderInput';
@@ -129,6 +131,9 @@
   {/if}
 
   <SpecterPresetSave shaderId={content.shaderId} lookId={content.lookId} params={content.params} {layerIds} />
+  {#if isAudioMotionSpecter(content.shaderId)}
+    <MusicMotionControl settings={content.musicMotion} inputs={SPECTER_MOTION_INPUTS} onchange={(next) => onUpdate({ musicMotion: next })} />
+  {/if}
 
   <div class="section-label">Layer</div>
   <label class="range-row">
