@@ -35,6 +35,7 @@ pub(crate) mod data_sculpture;
 pub(crate) mod data_room;
 mod kinetic;
 pub(crate) use kinetic::AudioMotion;
+mod blocks;
 mod orrery;
 mod flora;
 mod tectonic;
@@ -60,6 +61,8 @@ mod room_stills;
 mod bench;
 #[cfg(test)]
 mod gate;
+#[cfg(test)]
+mod blocks_stills;
 #[cfg(test)]
 mod matter_stills;
 #[cfg(test)]

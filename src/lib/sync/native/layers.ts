@@ -92,7 +92,7 @@ export function nativeShaderClockSeconds(time: number): number {
   return time < NATIVE_SHADER_CLOCK_WRAP_SECONDS ? time : time % NATIVE_SHADER_CLOCK_WRAP_SECONDS;
 }
 
-const NATIVE_READY_LAYER_TYPES = new Set(['interactive', 'media', 'gpu', 'color', 'lines', 'svg', 'lightpainting', 'text', 'splat', 'model3d', 'screen', 'group', 'mask']);
+const NATIVE_READY_LAYER_TYPES = new Set(['interactive', 'media', 'gpu', 'color', 'lines', 'svg', 'lightpainting', 'text', 'splat', 'model3d', 'screen', 'group', 'mask', 'map-blocks']);
 
 function nativeUnsupportedGeometryReason(layer: Layer): string | null {
   const warpMode = String(layer.warpMode || 'corners').trim().toLowerCase();

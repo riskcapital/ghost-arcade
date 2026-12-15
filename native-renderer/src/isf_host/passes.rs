@@ -394,6 +394,10 @@ impl App {
         for graph in self.native_graph_layers.values() {
             note(&graph.input_source_id);
             note(&graph.source_id);
+            // A Map Blocks room shows another layer's frame.
+            if let Some(room) = graph.params.get("forge").unwrap_or(&graph.params).get("revealSource").and_then(Value::as_str) {
+                note(room);
+            }
             if let Some(template) = graph.effect_job_template.as_ref() {
                 for binding in template.render_plans.iter().flat_map(|plan| plan.bindings.iter()) {
                     note(&binding.resource_id);
