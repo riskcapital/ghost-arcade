@@ -137,11 +137,12 @@ pub(crate) struct GlassShape {
     pub(crate) over_layer: bool,
     /// Refract the sphere space (`backdrop.rs`): rings of light round it.
     pub(crate) over_space: bool,
+    pub(crate) over_black: bool,
 }
 
 impl Default for GlassShape {
     fn default() -> Self {
-        Self { size: 1.0, deform: 0.0, detail: None, drift: 1.0, goo: 1.0, twist: 1.0, offset: [0.0; 2], frost: None, tint: None, over_layer: false, over_space: false }
+        Self { size: 1.0, deform: 0.0, detail: None, drift: 1.0, goo: 1.0, twist: 1.0, offset: [0.0; 2], frost: None, tint: None, over_layer: false, over_space: false, over_black: false }
     }
 }
 
@@ -171,13 +172,14 @@ impl GlassShape {
             frost: opt("frost", 0.0, 0.6),
             tint,
             over_layer: v.get("backdrop").and_then(Value::as_str) == Some("layer"),
+            over_black: v.get("backdrop").and_then(Value::as_str) == Some("black"),
             over_space: v.get("backdrop").and_then(Value::as_str) == Some("space"),
         }
     }
 
     /// Over a picture (a layer or the sphere space) rather than the room.
     pub(crate) fn over_picture(&self) -> bool {
-        self.over_layer || self.over_space
+        self.over_layer || self.over_space || self.over_black
     }
 
     /// Reshape a glass preset's form for this frame.
@@ -937,6 +939,7 @@ impl MatterLayer {
     ) {
         match frame {
             Some((view, rect)) if glass.over_layer => self.matter.backdrop.set_layer_frame(device, queue, view, rect),
+            _ if glass.over_black => self.matter.backdrop.set_black(device, queue),
             _ if glass.over_space => self.matter.backdrop.set_sphere_space(device, queue, camera, aspect, time),
             _ => self.matter.backdrop.clear(),
         }

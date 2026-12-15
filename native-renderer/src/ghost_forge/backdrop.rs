@@ -228,6 +228,11 @@ impl Backdrop {
         self.bind_group(device, &blank);
     }
 
+    pub(crate) fn set_black(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        let blank = self.blank.clone();
+        self.bind(device, queue, Some(&blank), [1.0, 1.0, 0.0, 0.0], 0.0, false);
+    }
+
     pub(crate) fn clear(&mut self) {
         self.group = None;
     }

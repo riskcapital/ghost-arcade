@@ -1,3 +1,4 @@
+import { millParams } from '$lib/forge/moltingMill';
 // Native compute graphs: route requirements, buffers, plugin graphs and graph params.
 // Split out of nativeRendererSync.ts, which re-exports what it always exported.
 
@@ -816,6 +817,7 @@ export function nativeGraphParamsForLayer(
   if (kind === 'forge' && layer.type === 'gpu') {
     // A Data Sculpture GPU layer: fields resolve to their DataHub history rows.
     const forgeShader = String(layer.gpuLayerContent?.shaderId || '').toLowerCase();
+    if (forgeShader === 'forge-mill') return millParams(layer.gpuLayerContent?.params);
     if (forgeShader === 'forge-sculpture' || forgeShader === 'forge-room') {
       const signals = get(dataHubLayout).signals;
       const rowOf = (name: string) => signals.find((s) => s.name === name)?.index ?? -1;

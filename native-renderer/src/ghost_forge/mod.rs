@@ -32,6 +32,7 @@ pub(crate) mod pathtrace;
 pub(crate) mod swarm;
 pub(crate) mod data_sculpture;
 pub(crate) mod data_room;
+mod mill;
 pub(crate) mod supersample;
 pub(crate) mod radiance_cascades;
 /// The ids the `forge` graph instrument lists in the native graph manifest:

@@ -1,3 +1,4 @@
+import { millDef } from '$lib/forge/moltingMill';
 /**
  * gpuShaderCatalog — registry of WebGPU shaders available inside
  * a gpu layer. Each entry is metadata + factory + param schema.
@@ -847,6 +848,7 @@ export const GPU_SHADER_CATALOG: GpuShaderDef[] = [
   INK_CLOUD_DEF,
   SMOKE_3D_DEF,
   DEPTH_FX_DEF,
+  millDef,
   FORGE_MATTER_DEF,
   FORGE_SCULPTURE_DEF,
   FORGE_ROOM_DEF,
@@ -857,6 +859,7 @@ export const NATIVE_READY_GPU_SHADER_IDS = new Set<string>([
   'planet',
   'depth-fx',
   'forge-matter',
+  'forge-mill',
   'forge-sculpture',
   'forge-room',
   'particle-field',

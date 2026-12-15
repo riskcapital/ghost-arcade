@@ -86,6 +86,7 @@ pub(crate) enum Producer {
     Particles { count: u32, center: Vec3, extent: Vec3, size: f32, color: Vec3, flow: f32, conduct: Conduct },
     /// Glass and liquid (`matter_layer.rs`); one per layer.
     Matter(MatterDesc),
+    Mill(super::mill::Settings),
     /// A Gaussian splat cloud. `impulse` (0..1) is the beat: each rise
     /// shatters the cloud from `origin` (cloud units) and it springs back
     /// within `look.bar` seconds. `impulse_age` pins the time since the
@@ -187,6 +188,18 @@ impl Producer {
                 conduct: Conduct::parse(v),
             },
             "matter" => Producer::Matter(MatterDesc::parse(v)),
+            "mill" => Producer::Mill(super::mill::Settings {
+                speed: f(v, "speed", 0., 2., 0.72),
+                pressure: f(v, "pressure", 0., 1., 0.43),
+                fracture: f(v, "fracture", 0., 1., 0.65),
+                memory: f(v, "memory", 0., 1., 0.65),
+                cohesion: f(v, "cohesion", 0., 1., 0.76),
+                regrowth: f(v, "regrowth", 0., 1., 0.54),
+                foil: f(v, "foil", 0.1, 2., 0.94),
+                wire: f(v, "wire", 0., 1., 0.68),
+                current: f(v, "current", 0., 2., 0.64),
+                accent: v3(v, "accent", [0.5, 1., 0.01]).map(|x| x.clamp(0., 1.)),
+            }),
             "room" => {
                 let d = super::data_room::RoomParams::default();
                 let rows: Vec<i32> = v
@@ -601,6 +614,7 @@ pub(crate) struct ForgeLayer {
     sculpture_live: Vec<bool>,
     sculpture_raw: [f32; 8],
     room: Option<super::data_room::DataRoom>,
+    mill: Option<super::mill::Mill>,
     /// Draws at 2x and averages down (scenes with hard edges: data rooms).
     supersample: Option<super::supersample::Supersample>,
     matter: Option<MatterLayer>,
@@ -665,6 +679,7 @@ impl ForgeLayer {
             sculpture_live: Vec::new(),
             sculpture_raw: [0.0; 8],
             room: None,
+            mill: None,
             supersample: None,
             matter: None,
             environment: None,
@@ -956,6 +971,21 @@ impl ForgeLayer {
                 .unwrap_or(model);
             models.push(model);
             meshes.push(MeshDraw { mesh, model, prev_model, material, casts_shadow, look: model_look.0, texture: model_look.1 });
+        }
+        if let Some(settings) = desc.producers.iter().find_map(|p| match p {
+            Producer::Mill(settings) => Some(settings),
+            _ => None,
+        }) {
+            let mill = self.mill.get_or_insert_with(|| super::mill::Mill::new(device));
+            mill.update(queue, encoder, settings, time);
+            meshes.push(MeshDraw {
+                mesh: &mill.mesh, model: super::camera::IDENTITY, prev_model: super::camera::IDENTITY,
+                material: Material { albedo: [0.64, 0.68, 0.73], roughness: 0.17, metallic: 0.97,
+                    emissive: [settings.current * 3.2; 3], clearcoat: 0.3, fade: 0.0 },
+                casts_shadow: true, look: None, texture: None,
+            });
+        } else {
+            self.mill = None;
         }
         // The data room's bars: dark bodies, glowing caps.
         if let (Some(room), Some((body, glow))) = (
