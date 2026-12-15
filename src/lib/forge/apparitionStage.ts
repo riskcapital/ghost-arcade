@@ -272,6 +272,7 @@ export function stageParams(
     exposure: num(p.exposure, 1, 0.1, 3),
     bloom: num(p.bloom, 0.04, 0, 0.6),
     ...apparitionOptics(p),
+    reactiveGlass: entries.some(({ scene }) => scene.optics?.reactiveGlass === true),
   };
   const target: Vec3 = [0, 1, 0];
   const orbit = num(p.orbit, 0.25);
