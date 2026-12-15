@@ -522,6 +522,10 @@ pub(crate) struct ForgeSceneDesc {
     pub(crate) gobos: Vec<(usize, String, f32)>,
     /// A scene's own stirs of the shared fluid (`smoke.impulses`).
     pub(crate) impulses: Vec<super::fluid::Impulse>,
+    /// Apparition Stage: placed producer kinds and their lamps (stage.rs).
+    pub(crate) places: super::stage::Placements,
+    /// A camera rig (`camera.rig`), when the scene asks for one.
+    pub(crate) rig: Option<super::stage::CameraRig>,
     /// Refractive caustics (`optics.caustics`, `"auto"` by `qualityTier`)
     /// and their strength (`optics.causticStrength`).
     pub(crate) caustics: (super::caustics::CausticMode, f32),
@@ -671,7 +675,9 @@ impl ForgeSceneDesc {
             f(o, "causticStrength", 0.0, 4.0, 1.0),
         );
         let impulses = v.get("impulses").and_then(Value::as_array).map_or_else(Vec::new, |list| list.iter().take(16).filter_map(super::fluid::Impulse::parse).collect());
-        Self { camera, lights, fog, smoke, optics, ambient, producers, environment, motion, finish, gobos, caustics, impulses }
+        let places = super::stage::Placements::parse(p.get("producers"));
+        let rig = super::stage::CameraRig::parse(cam);
+        Self { camera, lights, fog, smoke, optics, ambient, producers, environment, motion, finish, gobos, caustics, impulses, places, rig }
     }
 
     /// Producers named in the description that draw nothing yet.
@@ -835,6 +841,8 @@ pub(crate) struct ForgeLayer {
     /// Last frame's lamp positions and scene time (what moved stirs the fluid).
     prev_lamps: Vec<[f32; 3]>,
     prev_time: f32,
+    /// A rig's eased focus distance between frames.
+    rig_focus: Option<f32>,
     /// Last frame's camera and model matrices, for velocity.
     prev: Option<(Camera, Vec<Mat4>)>,
     /// A one-thread no-op dispatch that carries the `forge-layer` timestamps
@@ -912,6 +920,7 @@ impl ForgeLayer {
             cloths: Vec::new(),
             prev_lamps: Vec::new(),
             prev_time: 0.0,
+            rig_focus: None,
         }
     }
 
@@ -1157,7 +1166,8 @@ impl ForgeLayer {
         let mut meshes = Vec::new();
         for (cloth, settings) in self.cloths.iter().zip(&sheets) {
             let id = super::camera::IDENTITY;
-            meshes.push(MeshDraw { mesh: &cloth.mesh, model: id, prev_model: id, material: settings.material, casts_shadow: settings.casts_shadow, look: None, texture: None });
+            let model = desc.places.matrix("cloth", &id);
+            meshes.push(MeshDraw { mesh: &cloth.mesh, model, prev_model: model, material: settings.material, casts_shadow: settings.casts_shadow, look: None, texture: None });
         }
         // A model being filled draws as its glass shell (the matter's), not itself.
         let filled = desc.producers.iter().find_map(|p| match p {
@@ -1214,8 +1224,9 @@ impl ForgeLayer {
         }) {
             let mill = self.mill.get_or_insert_with(|| super::mill::Mill::new(device));
             mill.update(queue, encoder, settings, time, self.matter.as_ref().map_or([0.; 4], |m| m.mill_field));
+            let placed = desc.places.matrix("mill", &super::camera::IDENTITY);
             meshes.push(MeshDraw {
-                mesh: &mill.grid.mesh, model: super::camera::IDENTITY, prev_model: super::camera::IDENTITY,
+                mesh: &mill.grid.mesh, model: placed, prev_model: placed,
                 material: settings.finish.on(Material { albedo: [0.64, 0.68, 0.73], roughness: 0.085, metallic: 1.0,
                     emissive: [settings.current * 3.2; 3], clearcoat: 0.3, fade: 0.0, finish: MaterialFinish::NONE }),
                 casts_shadow: true, look: None, texture: None,
@@ -1231,7 +1242,7 @@ impl ForgeLayer {
                 self.splat_error = Some(err);
             }
             for (mesh, material, casts_shadow) in runtime.draws() {
-                let id = super::camera::IDENTITY;
+                let id = desc.places.matrix("apparition", &super::camera::IDENTITY);
                 meshes.push(MeshDraw { mesh, model: id, prev_model: id, material, casts_shadow, look: None, texture: None });
             }
         } else {
@@ -1243,8 +1254,8 @@ impl ForgeLayer {
             let lamp = rig.update(queue,encoder,p,time);
             let mut scale_light = [0.;3];
             let mut bulb = [0.;3];
-            if let Some(spot) = lights.first_mut() {
-                spot.position = lamp;
+            if let Some(spot) = lights.get_mut(desc.places.hero("orrery")) {
+                spot.position = desc.places.point("orrery", lamp);
                 scale_light = spot.color.map(|c| c*p.glow);
                 bulb = spot.color.map(|c| c*spot.intensity*0.95);
             }
@@ -1256,6 +1267,7 @@ impl ForgeLayer {
                 (&rig.detail.mesh,id,finish(p.accent),true),
                 (&self.ball,beacon,Material {emissive:bulb,..MATTE},false),
             ] {
+                let model = desc.places.matrix("orrery", &model);
                 meshes.push(MeshDraw {mesh,model,prev_model:model,material,casts_shadow,look:None,texture:None});
             }
         } else { self.orrery=None; }
@@ -1264,7 +1276,7 @@ impl ForgeLayer {
             let energy = flower.update(queue,encoder,p,time);
             let mut vein = [0.;3];
             let mut heart = [0.;3];
-            if let Some(spot) = lights.first_mut() {
+            if let Some(spot) = lights.get_mut(desc.places.hero("flora")) {
                 spot.intensity *= 0.62 + 0.7*energy;
                 vein = spot.color.map(|c| c*p.glow);
                 heart = spot.color.map(|c| c*spot.intensity*0.64);
@@ -1279,6 +1291,7 @@ impl ForgeLayer {
                 (&self.ball,pearl,Material {emissive:heart,..MATTE},false),
             ] {
                 if mesh.index_count>0 {
+                    let model = desc.places.matrix("flora", &model);
                     meshes.push(MeshDraw {mesh,model,prev_model:model,material,casts_shadow,look:None,texture:None});
                 }
             }
@@ -1287,12 +1300,12 @@ impl ForgeLayer {
             let engine = self.tectonic.get_or_insert_with(Default::default);
             let (slabs, needles, opening, yaw, previous) = engine.update(device,queue,encoder,p,time);
             let mut emission = [0.;3];
-            if let Some(spot) = lights.first_mut() {
+            if let Some(spot) = lights.get_mut(desc.places.hero("tectonic")) {
                 spot.intensity *= 0.16 + opening;
                 emission = spot.color.map(|c| c*p.glow);
             }
-            let model = rotation_y(yaw);
-            let prev_model = rotation_y(previous);
+            let model = desc.places.matrix("tectonic", &rotation_y(yaw));
+            let prev_model = desc.places.matrix("tectonic", &rotation_y(previous));
             for (mesh, material) in [
                 (slabs, p.finish.on(Material { albedo:[0.068,0.079,0.098], metallic:0.82, roughness:0.26, clearcoat:0.24, emissive:emission, ..MATTE })),
                 (needles, Material { albedo:[0.65,0.71,0.77], metallic:1., roughness:0.095, clearcoat:0.32, ..MATTE }),
@@ -1305,17 +1318,19 @@ impl ForgeLayer {
         if let Some(p) = desc.producers.iter().find_map(|p| if let Producer::Loom(p) = p { Some(p) } else { None }) {
             let loom = self.loom.get_or_insert_with(|| super::loom::Loom::new(device));
             let (lamp, aim) = loom.update(queue, encoder, p, time);
-            if let Some(spot) = lights.first_mut() {
-                spot.position = lamp;
-                spot.target = aim;
+            let hero = desc.places.hero("loom");
+            if let Some(spot) = lights.get_mut(hero) {
+                spot.position = desc.places.point("loom", lamp);
+                spot.target = desc.places.point("loom", aim);
             }
             let id = super::camera::IDENTITY;
             let bulb = mul(&translation(lamp), &scale([0.078; 3]));
             for (mesh,model,material,casts_shadow) in [
                 (&loom.strings.mesh,id, p.finish.on(Material { albedo:[0.74,0.81,0.9], metallic:1., roughness:0.1, clearcoat:0.35, emissive:[p.glow;3], ..MATTE }),true),
                 (&loom.brass.mesh,id, Material { albedo:[0.94,0.52,0.18], metallic:1., roughness:0.19, clearcoat:0.17, ..MATTE },true),
-                (&self.ball,bulb, Material { emissive:p.color.map(|c| c * lights.first().map_or(0.,|l|l.intensity)*0.18), ..MATTE },false),
+                (&self.ball,bulb, Material { emissive:p.color.map(|c| c * lights.get(hero).map_or(0.,|l|l.intensity)*0.18), ..MATTE },false),
             ] {
+                let model = desc.places.matrix("loom", &model);
                 meshes.push(MeshDraw {mesh,model,prev_model:model,material,casts_shadow,look:None,texture:None});
             }
         } else { self.loom = None; }
@@ -1402,9 +1417,10 @@ impl ForgeLayer {
             }
         }
         // The shared fluid: the scene's own stirs, then lamps and meshes that moved.
+        let frame_dt = time - self.prev_time;
         {
             let lamps: Vec<[f32; 3]> = lights.iter().map(|l| l.position).collect();
-            let dt = time - self.prev_time;
+            let dt = frame_dt;
             let fresh = self.prev.is_none() || dt <= 0.0 || dt > 0.25;
             let moved_lamps: Vec<_> = if fresh { Vec::new() } else { lamps.iter().zip(&self.prev_lamps).map(|(a, b)| (*a, *b)).collect() };
             let moved_meshes: Vec<_> = if fresh { Vec::new() } else {
@@ -1416,7 +1432,12 @@ impl ForgeLayer {
             self.prev_lamps = lamps;
             self.prev_time = time;
         }
-        let camera = blocks_camera.unwrap_or_else(|| moving_camera(desc.camera, desc.motion, time));
+        let mut camera = blocks_camera.unwrap_or_else(|| moving_camera(desc.camera, desc.motion, time));
+        if let Some(rig) = desc.rig.as_ref().filter(|_| blocks_camera.is_none()) {
+            let lamps: Vec<[f32; 3]> = lights.iter().map(|l| l.position).collect();
+            let dt = if self.prev.is_some() { frame_dt } else { 0.0 };
+            camera = rig.apply(camera, time, &lamps, &mut self.rig_focus, dt);
+        }
         let prev_camera = self.prev.as_ref().map_or(camera, |(camera, _)| *camera);
         let scene = ForgeScene {
             camera,

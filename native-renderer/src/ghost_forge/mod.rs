@@ -54,6 +54,7 @@ pub(crate) mod gobo;
 pub(crate) mod caustics;
 pub(crate) mod fluid;
 pub(crate) mod xpbd;
+pub(crate) mod stage;
 mod radiance_wgsl;
 pub(crate) mod sdf_volume;
 pub(crate) mod volumetrics;

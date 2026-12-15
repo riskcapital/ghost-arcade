@@ -3,6 +3,7 @@ import { floraDef } from '$lib/forge/obsidianFlora';
 import { tectonicDef } from '$lib/forge/fractureEngine';
 import { loomDef } from '$lib/forge/cathedralLoom';
 import { millDef } from '$lib/forge/moltingMill';
+import { stageDef } from '$lib/forge/apparitionStage';
 import { getApparitionDef, isApparitionShaderId } from '$lib/apparition/registry';
 /**
  * gpuShaderCatalog — registry of WebGPU shaders available inside
@@ -859,6 +860,7 @@ export const GPU_SHADER_CATALOG: GpuShaderDef[] = [
   tectonicDef,
   loomDef,
   millDef,
+  stageDef,
   FORGE_MATTER_DEF,
   FORGE_SCULPTURE_DEF,
   FORGE_ROOM_DEF,
@@ -876,6 +878,7 @@ export const NATIVE_READY_GPU_SHADER_IDS = new Set<string>([
   'forge-mill',
   'forge-sculpture',
   'forge-room',
+  'apparition-stage',
   'particle-field',
   'gravity-wells',
   'pixel-particles',

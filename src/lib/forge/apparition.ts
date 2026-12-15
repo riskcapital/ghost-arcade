@@ -23,6 +23,8 @@ export const APPARITION_SHADER_IDS = [
   'forge-matter',
   'forge-sculpture',
   'forge-room',
+  // New with Apparition: several systems in one layer (apparitionStage.ts).
+  'apparition-stage',
 ] as const;
 
 export type ApparitionShaderId = typeof APPARITION_SHADER_IDS[number];
