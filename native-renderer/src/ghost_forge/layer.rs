@@ -86,6 +86,7 @@ pub(crate) enum Producer {
     Particles { count: u32, center: Vec3, extent: Vec3, size: f32, color: Vec3, flow: f32, conduct: Conduct },
     /// Glass and liquid (`matter_layer.rs`); one per layer.
     Matter(MatterDesc),
+    Flora(super::flora::Settings),
     Tectonic(super::tectonic::Settings),
     Loom(super::loom::Settings),
     Mill(super::mill::Settings),
@@ -190,6 +191,17 @@ impl Producer {
                 conduct: Conduct::parse(v),
             },
             "matter" => Producer::Matter(MatterDesc::parse(v)),
+            "flora" => Producer::Flora(super::flora::Settings {
+                petals:f(v,"petals",5.,55.,29.).round() as u32,
+                pollen:f(v,"pollen",0.,96.,64.).round() as u32,
+                open:f(v,"open",0.,1.,0.42), breath:f(v,"breath",0.,1.,0.46),
+                speed:f(v,"speed",0.,3.,0.77), spin:f(v,"spin",-36.,36.,4.).to_radians(),
+                width:f(v,"width",0.2,1.9,1.), curl:f(v,"curl",-1.,1.,0.44),
+                teeth:f(v,"teeth",0.,1.,0.45), cilia:f(v,"cilia",0.,2.,0.86),
+                audio:f(v,"audio",0.,4.,1.34), memory:f(v,"memory",0.,1.,0.42),
+                silver:f(v,"silver",0.,1.,0.28), roughness:f(v,"roughness",0.045,0.55,0.145),
+                glow:f(v,"glow",0.,12.,2.1), conduct:Conduct::parse(v), bands:[0.;2],
+            }),
             "tectonic" => Producer::Tectonic(super::tectonic::Settings {
                 shell:f(v,"shell",0.,2.,0.).round() as u32,
                 tiles:f(v,"tiles",2.,10.,4.).round() as u32,
@@ -646,6 +658,7 @@ pub(crate) struct ForgeLayer {
     sculpture_live: Vec<bool>,
     sculpture_raw: [f32; 8],
     room: Option<super::data_room::DataRoom>,
+    flora: Option<super::flora::Flower>,
     tectonic: Option<super::tectonic::Engine>,
     loom: Option<super::loom::Loom>,
     mill: Option<super::mill::Mill>,
@@ -713,6 +726,7 @@ impl ForgeLayer {
             sculpture_live: Vec::new(),
             sculpture_raw: [0.0; 8],
             room: None,
+            flora: None,
             tectonic: None,
             loom: None,
             mill: None,
@@ -1024,6 +1038,30 @@ impl ForgeLayer {
             self.mill = None;
         }
         let mut lights = desc.lights.clone();
+        if let Some(p) = desc.producers.iter().find_map(|p| if let Producer::Flora(p) = p { Some(p) } else { None }) {
+            let flower = self.flora.get_or_insert_with(|| super::flora::Flower::new(device));
+            let energy = flower.update(queue,encoder,p,time);
+            let mut vein = [0.;3];
+            let mut heart = [0.;3];
+            if let Some(spot) = lights.first_mut() {
+                spot.intensity *= 0.62 + 0.7*energy;
+                vein = spot.color.map(|c| c*p.glow);
+                heart = spot.color.map(|c| c*spot.intensity*0.64);
+            }
+            let v = 0.085 + p.silver*0.79;
+            let id = super::camera::IDENTITY;
+            let pearl = mul(&translation([0.,0.94,0.]), &scale([0.092;3]));
+            for (mesh,model,material,casts_shadow) in [
+                (&flower.blades.mesh,id, Material {albedo:[v*0.87,v*0.94,v],metallic:1.,roughness:p.roughness,clearcoat:0.38,emissive:vein,..MATTE},true),
+                (&flower.filaments.mesh,id, Material {albedo:[0.68,0.52,0.41],metallic:1.,roughness:0.16,emissive:vein,..MATTE},true),
+                (&flower.pollen.mesh,id, Material {albedo:[0.92,0.95,1.],metallic:1.,roughness:0.067,clearcoat:0.36,..MATTE},true),
+                (&self.ball,pearl,Material {emissive:heart,..MATTE},false),
+            ] {
+                if mesh.index_count>0 {
+                    meshes.push(MeshDraw {mesh,model,prev_model:model,material,casts_shadow,look:None,texture:None});
+                }
+            }
+        } else { self.flora=None; }
         if let Some(p) = desc.producers.iter().find_map(|p| if let Producer::Tectonic(p) = p { Some(p) } else { None }) {
             let engine = self.tectonic.get_or_insert_with(Default::default);
             let (slabs, needles, opening, yaw, previous) = engine.update(device,queue,encoder,p,time);
@@ -1260,6 +1298,9 @@ impl crate::App {
         let format = target.texture.format();
         let mut desc = ForgeSceneDesc::from_params(&graph_layer.params);
         for producer in &mut desc.producers {
+            if let Producer::Flora(p) = producer {
+                p.bands = [self.audio0[1], self.audio2[1].max(self.audio0[3])];
+            }
             if let Producer::Tectonic(p) = producer {
                 p.bands = [self.audio0[1], self.audio2[1].max(self.audio0[3])];
             }

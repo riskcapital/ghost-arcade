@@ -139,6 +139,7 @@ pub(crate) struct GlassShape {
     pub(crate) over_space: bool,
     pub(crate) over_black: bool,
     mill: [f32; 3],
+    flora: bool,
     tectonic: bool,
     core_form: u8,
     core_size: f32,
@@ -150,7 +151,7 @@ pub(crate) struct GlassShape {
 
 impl Default for GlassShape {
     fn default() -> Self {
-        Self { size: 1.0, deform: 0.0, detail: None, drift: 1.0, goo: 1.0, twist: 1.0, offset: [0.0; 2], frost: None, tint: None, over_layer: false, over_space: false, over_black: false, mill: [0.; 3], mill_grid: 144, tectonic: false, core_form: 0, core_size: 1., wrapped: false, loom: false, loom_form: 0 }
+        Self { size: 1.0, deform: 0.0, detail: None, drift: 1.0, goo: 1.0, twist: 1.0, offset: [0.0; 2], frost: None, tint: None, over_layer: false, over_space: false, over_black: false, mill: [0.; 3], mill_grid: 144, flora: false, tectonic: false, core_form: 0, core_size: 1., wrapped: false, loom: false, loom_form: 0 }
     }
 }
 
@@ -185,6 +186,7 @@ impl GlassShape {
             },
             core_size: num(v,"coreSize",0.45,1.15,1.),
             wrapped: v.get("wrapped").and_then(Value::as_bool).unwrap_or(false),
+            flora: v.get("floraHeart").and_then(Value::as_bool).unwrap_or(false),
             tectonic: v.get("tectonicCore").and_then(Value::as_bool).unwrap_or(false),
             loom_form: match v.get("loomForm").and_then(Value::as_str) {
                 Some("vault") => 1, Some("twist") => 2, _ => 0,
@@ -1064,7 +1066,21 @@ impl MatterLayer {
         }
         self.mill_field = [0.; 4];
         let [mode, rotation, evolution] = desc.glass.mill;
-        let dims = if desc.glass.tectonic && desc.preset == MatterPreset::GyroidGlass {
+        let dims = if desc.glass.flora && desc.preset == MatterPreset::GyroidGlass {
+            sdf.min = [-0.34,0.60,-0.34];
+            sdf.max = [0.34,1.28,0.34];
+            sdf.sculpt = Sculpt::default();
+            sdf.forms = vec![Form::new(Shape::Sphere { radius:0.223 },[0.,0.94,0.])];
+            for i in 0..8 {
+                let angle = i as f32 * std::f32::consts::FRAC_PI_4;
+                sdf.forms.push(Form::new(Shape::Capsule {
+                    half_axis:[0.049*angle.cos(),0.049*angle.sin(),0.115],
+                    radius:0.086,
+                },[0.156*angle.cos(),0.94+0.156*angle.sin(),0.035]));
+            }
+            sdf.look.absorption=[0.61,0.79,0.98];
+            [88;3]
+        } else if desc.glass.tectonic && desc.preset == MatterPreset::GyroidGlass {
             let g = &desc.glass;
             let size = g.core_size;
             let center = [0.,0.94,0.];
@@ -1116,7 +1132,7 @@ impl MatterLayer {
             [desc.glass.mill_grid; 3]
         } else { dims };
         // Glass ripples while a kick plays out.
-        if self.kick > 0.01 && sdf.look.glass && !desc.glass.tectonic {
+        if self.kick > 0.01 && sdf.look.glass && !desc.glass.flora && !desc.glass.tectonic {
             sdf.sculpt.curl += 0.05 * desc.glass.size * self.kick / KICK_PHASE;
         }
         if !sdf.moves() {
