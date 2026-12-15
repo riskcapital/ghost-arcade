@@ -6135,6 +6135,12 @@ export interface WLEDEffect {
   /** Pattern-specific normalized controls such as width, density and tail. */
   params: Record<string, number>;
   seed: number;
+  /**
+   * Run by an agent (mcp/agentTools.ts). It plays on its own target only,
+   * next to other agents' effects, and gives way wherever one of the
+   * operator's LED FX plays. Latching one never lets go of another.
+   */
+  agent?: boolean;
 }
 
 export interface WLEDEffectAutomation {
