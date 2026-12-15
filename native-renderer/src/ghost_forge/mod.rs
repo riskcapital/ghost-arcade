@@ -941,6 +941,9 @@ impl GhostForge {
     ) {
         let frame = self.prepare(device, queue, scene);
         self.encode_surfaces(encoder, &frame);
+        if scene.optics.taa || scene.optics.shutter > 0.0 {
+            self.geometry.snapshot(device, encoder, &scene.meshes);
+        }
         self.encode_fog(device, encoder, &frame);
         self.encode_optics(device, encoder, output);
     }
@@ -957,6 +960,9 @@ impl GhostForge {
             || scene.meshes.iter().any(|draw| draw.model != draw.prev_model)
             || !scene.splats.is_empty();
         let seek = self.last_time.is_some_and(|last| scene.time < last - 1e-4 || scene.time > last + 0.5);
+        let history = scene.optics.taa || scene.optics.shutter > 0.0;
+        let deforming = self.geometry.prepare_motion(&scene.meshes, self.frame_index == 0 || seek || !history);
+        self.moving = (self.moving || deforming) && scene.optics.shutter > 0.0 && !seek;
         self.last_time = Some(scene.time);
         self.optics.taa = scene.optics.taa.then(|| {
             let jitter = taa::taa_jitter(self.frame_index, self.targets.width, self.targets.height);

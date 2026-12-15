@@ -327,7 +327,7 @@ struct VsOut {
 };
 
 @vertex
-fn vs_mesh(@location(0) position: vec3f, @location(1) normal: vec3f, @location(2) uv: u32, @location(3) color: vec4f) -> VsOut {
+fn vs_mesh(@location(0) position: vec3f, @location(1) normal: vec3f, @location(2) uv: u32, @location(3) color: vec4f, @location(4) previous: vec3f) -> VsOut {
     var out: VsOut;
     out.uv = unpack2x16float(uv);
     out.color = color;
@@ -336,7 +336,7 @@ fn vs_mesh(@location(0) position: vec3f, @location(1) normal: vec3f, @location(2
     out.normal = normalize((draw.model * vec4f(normal, 0.0)).xyz);
     out.clip = frame.view_proj * world;
     out.cur = out.clip;
-    out.prev = frame.prev_view_proj * (draw.prev_model * vec4f(position, 1.0));
+    out.prev = frame.prev_view_proj * (draw.prev_model * vec4f(previous, 1.0));
     return out;
 }
 
@@ -911,7 +911,22 @@ pub(crate) fn lit_frame_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     })
 }
 
+struct Pose {
+    source: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    count: u32,
+    model: super::camera::Mat4,
+    previous: wgpu::Buffer,
+}
+
+impl Pose {
+    fn matches(&self, draw: &MeshDraw) -> bool {
+        self.source == draw.mesh.vertices && self.indices == draw.mesh.indices && self.count == draw.mesh.index_count
+    }
+}
+
 pub(crate) struct GeometryPasses {
+    poses: Vec<Pose>,
     mesh: wgpu::RenderPipeline,
     shadow: wgpu::RenderPipeline,
     particles: wgpu::RenderPipeline,
@@ -1049,7 +1064,13 @@ impl GeometryPasses {
                 module: &mesh_module,
                 entry_point: Some("vs_mesh"),
                 compilation_options: Default::default(),
-                buffers: &[Some(VERTEX_LAYOUT)],
+                buffers: &[Some(VERTEX_LAYOUT), Some(wgpu::VertexBufferLayout {
+                    array_stride: VERTEX_BYTES,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &[wgpu::VertexAttribute {
+                        format: wgpu::VertexFormat::Float32x3, offset: 0, shader_location: 4,
+                    }],
+                })],
             },
             primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
             depth_stencil: depth(true, wgpu::CompareFunction::Less),
@@ -1164,7 +1185,7 @@ impl GeometryPasses {
                 view_formats: &[],
             })
             .create_view(&Default::default());
-        Self { mesh, shadow, particles, sculpt_marks, draw_layout, particle_layout, shadow_frame_layout, white, base_sampler, ssr_none: (ssr_none, hiz_none), ssr: None }
+        Self { poses: Vec::new(), mesh, shadow, particles, sculpt_marks, draw_layout, particle_layout, shadow_frame_layout, white, base_sampler, ssr_none: (ssr_none, hiz_none), ssr: None }
     }
 
     /// What this frame's reflections read: last frame's picture and depth
@@ -1173,11 +1194,49 @@ impl GeometryPasses {
         self.ssr = inputs;
     }
 
+    pub(super) fn prepare_motion(&mut self, draws: &[MeshDraw], reset: bool) -> bool {
+        self.poses.retain(|pose| !reset && draws.iter().any(|draw| pose.matches(draw)));
+        !self.poses.is_empty()
+    }
+
+    // Record only after the last surface pass has consumed the old pose.
+    // Buffer identity survives reordering. New or resized meshes start still.
+    pub(super) fn snapshot(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, draws: &[MeshDraw]) {
+        let mut budget = 64 * 1024 * 1024u64;
+        let mut old = std::mem::take(&mut self.poses);
+        for draw in draws {
+            let source = &draw.mesh.vertices;
+            let bytes = source.size();
+            if !source.usage().contains(wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC)
+                || bytes > budget || draw.mesh.index_count == 0 {
+                continue;
+            }
+            budget -= bytes;
+            let previous = match old.iter().position(|pose| pose.matches(draw)) {
+                Some(i) => old.swap_remove(i).previous,
+                None => device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("Forge previous pose"), size: bytes,
+                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::VERTEX,
+                    mapped_at_creation: false,
+                }),
+            };
+            encoder.copy_buffer_to_buffer(source, 0, &previous, 0, bytes);
+            self.poses.push(Pose { source: source.clone(), indices: draw.mesh.indices.clone(),
+                count: draw.mesh.index_count, model: draw.model, previous });
+        }
+    }
+
     pub(crate) fn draw_bind_group(&self, device: &wgpu::Device, draw: &MeshDraw) -> wgpu::BindGroup {
         use wgpu::util::DeviceExt;
         let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Forge Draw Uniforms"),
-            contents: bytemuck::bytes_of(&DrawUniforms::new(draw)),
+            contents: bytemuck::bytes_of(&{
+                let mut uniforms = DrawUniforms::new(draw);
+                if let Some(pose) = self.poses.iter().find(|p| p.matches(draw)) {
+                    uniforms.prev_model = pose.model;
+                }
+                uniforms
+            }),
             usage: wgpu::BufferUsages::UNIFORM,
         });
         let ssr = self.ssr.as_ref().unwrap_or(&self.ssr_none);
@@ -1267,6 +1326,8 @@ impl GeometryPasses {
         pass.set_pipeline(&self.mesh);
         for (draw, group) in draws {
             pass.set_bind_group(1, group, &[]);
+            let previous = self.poses.iter().find(|p| p.matches(draw)).map_or(&draw.mesh.vertices, |p| &p.previous);
+            pass.set_vertex_buffer(1, previous.slice(..));
             pass.set_vertex_buffer(0, draw.mesh.vertices.slice(..));
             pass.set_index_buffer(draw.mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
             pass.draw_indexed(0..draw.mesh.index_count, 0, 0..1);
