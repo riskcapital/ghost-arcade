@@ -27,16 +27,16 @@ export function dragMayCarrySpecter(dataTransfer: DataTransfer | null): boolean 
 
 /** Swap a GPU layer onto the Specter/Look. Only the content changes (and
  *  the effect stack, when the Look brings one). */
-export function putSpecterOnLayer(layerId: string, payload: Pick<SpecterPayload, 'shaderId' | 'lookId'>): boolean {
+export function putSpecterOnLayer(layerId: string, payload: Pick<SpecterPayload, 'shaderId' | 'lookId' | 'params' | 'name'>): boolean {
   const layer = get(project).layers.find((l) => l.id === layerId);
   if (layer?.type !== 'gpu' || !layer.gpuLayerContent) return false;
-  const { content, look } = specterContent(payload.shaderId, payload.lookId);
+  const { content, look } = specterContent(payload.shaderId, payload.lookId, payload.params);
   // A layer still named after the Specter (and Look) it showed takes the new name.
   const was = layer.gpuLayerContent;
   const wasLabel = getShaderDef(was.shaderId)?.label;
   if (wasLabel && (layer.name === wasLabel || layer.name === `${wasLabel} · ${was.lookLabel}`)) {
     const label = getShaderDef(content.shaderId)?.label ?? layer.name;
-    project.renameLayer(layerId, look ? `${label} · ${look.label}` : label);
+    project.renameLayer(layerId, payload.params && payload.name ? payload.name : look ? `${label} · ${look.label}` : label);
   }
   project.updateGPULayerContent(layerId, {
     shaderId: content.shaderId, params: content.params, lookId: content.lookId, lookLabel: content.lookLabel,
@@ -51,7 +51,7 @@ export function putSpecterOnLayer(layerId: string, payload: Pick<SpecterPayload,
 }
 
 /** A new GPU layer on the Specter/Look, selected. Returns its id. */
-export function addSpecterLayer(payload: Pick<SpecterPayload, 'shaderId' | 'lookId' | 'name'>): string | null {
+export function addSpecterLayer(payload: Pick<SpecterPayload, 'shaderId' | 'lookId' | 'name' | 'params'>): string | null {
   project.addGPULayer(payload.name, payload.shaderId);
   const id = get(project).selectedLayerId ?? null;
   if (id) putSpecterOnLayer(id, payload);

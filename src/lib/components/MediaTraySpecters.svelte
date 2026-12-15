@@ -1,23 +1,27 @@
 <!-- Media Library, Specters tab: the native 3D instruments as picture cards.
      A card, or one of its Looks, drags straight onto a VJ cell or the
      Mapping canvas; a click adds it to the deck (VJ) or puts it on the
-     selected GPU layer / a new one (Mapping). -->
+     selected GPU layer / a new one (Mapping). The user's saved presets come
+     first. `compact` is the same list without its filters, at the top of
+     the FX tab. -->
 <script lang="ts">
   import { get } from 'svelte/store';
   import { selectedLayer } from '../stores/layers';
   import { addSpecterLayer, putSpecterOnLayer } from '../specters/specterMapping';
   import { gpuShaderFavourites, toggleGpuShaderFavourite } from '../stores/gpuShaderFavourites';
   import {
-    SPECTER_GROUPS, filterSpecters, specterCatalog, specterPayload, specterThumbUrl,
+    SPECTER_GROUPS, filterSpecters, specterCatalog, specterPayload, specterPresetPayload, specterThumbUrl,
     type SpecterGroup, type SpecterPayload,
   } from '../specters/specters';
   import type { GpuShaderDef, GpuShaderLook } from '../renderer/gpuShaderTypes';
+  import { specterPresets, removeSpecterPreset } from '../stores/specterPresets';
 
   interface Props {
     vjMode?: boolean;
     onVJAdd?: ((payload: SpecterPayload) => void) | null;
+    compact?: boolean;
   }
-  let { vjMode = false, onVJAdd = null }: Props = $props();
+  let { vjMode = false, onVJAdd = null, compact = false }: Props = $props();
 
   const specters = specterCatalog();
 
@@ -34,9 +38,16 @@
   let query = $state('');
   let openLooks = $state<string | null>(null);
   const shown = $derived(filterSpecters(specters, { group, query, starred: $gpuShaderFavourites }));
+  const presets = $derived(
+    $specterPresets.filter((p) => !query.trim() || p.name.toLowerCase().includes(query.trim().toLowerCase())),
+  );
 
   function add(def: GpuShaderDef, look: GpuShaderLook | null) {
-    const payload = specterPayload(def, look, baked);
+    addPayload(specterPayload(def, look, baked));
+  }
+
+  // A preset saved while the core gave no picture shows the Specter's (or Look's) own.
+  function addPayload(payload: SpecterPayload) {
     if (vjMode) {
       onVJAdd?.(payload);
       return;
@@ -47,13 +58,16 @@
   }
 
   function dragStart(def: GpuShaderDef, look: GpuShaderLook | null, e: DragEvent) {
+    dragPayload(specterPayload(def, look, baked), e);
+  }
+
+  function dragPayload(payload: SpecterPayload, e: DragEvent) {
     if (!e.dataTransfer) return;
-    const payload = specterPayload(def, look, baked);
     (window as any).__ghostVJMediaTrayDragPayload = payload;
     e.dataTransfer.effectAllowed = 'copy';
     e.dataTransfer.setData('application/x-ghost-media-source', JSON.stringify(payload));
     e.dataTransfer.setData('application/x-ghost-vj-clip', JSON.stringify({
-      type: 'gpu', id: payload.id, pluginName: payload.name, shaderId: def.id, lookId: look?.id, thumbnail: payload.thumbnail, src: payload.src,
+      type: 'gpu', id: payload.id, pluginName: payload.name, shaderId: payload.shaderId, lookId: payload.lookId, thumbnail: payload.thumbnail, src: payload.src, params: payload.params,
     }));
     e.dataTransfer.setData('text/plain', payload.id);
   }
@@ -64,7 +78,8 @@
 
 </script>
 
-<div class="specters" data-specter-library>
+<div class="specters" class:compact data-specter-library={compact ? 'fx' : 'tab'}>
+  {#if !compact}
   <div class="head">
     <div class="groups" role="tablist">
       <button class:active={group === 'all'} onclick={() => (group = 'all')}>All</button>
@@ -76,7 +91,25 @@
     <input class="search" type="search" placeholder="Search Specters" bind:value={query} />
   </div>
   <p class="hint">{#if vjMode}Click or drag to add to VJ deck{:else}Click to put on the selected GPU layer, or drag onto the canvas{/if}</p>
+  {/if}
 
+  {#if presets.length && (group === 'all' || compact)}
+    <div class="section">My Specters</div>
+    <div class="grid">
+      {#each presets as preset (preset.id)}
+        {@const payload = specterPresetPayload(preset, specterThumbUrl(preset.shaderId, baked, preset.lookId))}
+        <div class="specter" data-specter-preset={preset.id}>
+          <button class="card" draggable="true" ondragstart={(e) => dragPayload(payload, e)} ondragend={dragEnd} onclick={() => addPayload(payload)} title={preset.name}>
+            <span class="pic">{#if payload.thumbnail}<img src={payload.thumbnail} alt="" draggable="false" />{/if}</span>
+            <span class="name">{preset.name}</span>
+          </button>
+          <button class="star remove" onclick={() => removeSpecterPreset(preset.id)} aria-label="Remove {preset.name}" title="Remove preset">×</button>
+        </div>
+      {/each}
+    </div>
+  {/if}
+
+  {#if compact}<div class="section">Specters</div>{/if}
   <div class="grid">
     {#each shown as def (def.id)}
       {@const thumb = specterThumbUrl(def.id, baked)}
@@ -102,7 +135,7 @@
           aria-label="Star {def.label}"
           title="Star"
         >★</button>
-        {#if looks.length}
+        {#if looks.length && !compact}
           <button class="looks-toggle" aria-expanded={openLooks === def.id} onclick={() => (openLooks = openLooks === def.id ? null : def.id)}>
             {looks.length} Looks <span class="chev" aria-hidden="true">{openLooks === def.id ? '▴' : '▾'}</span>
           </button>
@@ -159,6 +192,12 @@
     border: 1px solid var(--ga-line-2, #3a3a42);
     border-radius: var(--ga-r-hard, 3px);
   }
+  .section { margin-top: 2px; color: var(--ga-ink-2, #888); font-size: var(--ga-text-eyebrow, 10px); font-weight: 700; letter-spacing: var(--ga-eyebrow-tracking, 0.08em); text-transform: uppercase; }
+  .specters.compact { margin-bottom: 8px; }
+  /* One scrolling row in the FX tab, so the shaders stay in reach. */
+  .specters.compact .grid { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 132px; overflow-x: auto; padding-bottom: 4px; }
+  .star.remove { font-size: 15px; }
+  .star.remove:hover { color: var(--ga-ink-0, #fff); }
   .hint, .empty { margin: 0; color: var(--ga-ink-2, #888); font-size: var(--ga-text-meta); }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 8px; }
   .specter { position: relative; display: flex; flex-direction: column; gap: 2px; }

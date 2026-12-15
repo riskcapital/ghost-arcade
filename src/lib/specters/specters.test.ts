@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import fs from 'fs';
-import { filterSpecters, specterCatalog, specterClip, specterContent, specterGroup, specterPayload, specterThumbUrl } from './specters';
+import { filterSpecters, specterCatalog, specterClip, specterContent, specterGroup, specterPayload, specterPresetPayload, specterThumbUrl } from './specters';
+import { get } from 'svelte/store';
+import { removeSpecterPreset, saveSpecterPreset, specterPresets } from '$lib/stores/specterPresets';
 import { NATIVE_READY_GPU_SHADER_CATALOG, getShaderDef } from '$lib/renderer/gpuShaderCatalog';
 import { TRAY_TAB_ALIASES, TRAY_TAB_ORDER } from '$lib/control/trayTabs';
 import { validateControlPath } from '$lib/control/controlPaths';
@@ -63,5 +65,24 @@ describe('Specters', () => {
     const baked = new Set<string>(JSON.parse(fs.readFileSync('public/gpu-shader-thumbs/index.json', 'utf8')));
     const missing = specterCatalog().filter((s) => s.id !== 'depth-fx' && !specterThumbUrl(s.id, baked)).map((s) => s.id);
     expect(missing).toEqual([]);
+  });
+
+  it('saves a preset that keeps its settings, Look and picture, and leaves project links behind', () => {
+    const saved = saveSpecterPreset({
+      name: '  Night Mill  ', shaderId: 'forge-mill', lookId: 'mercury',
+      params: { pressure: 0.9, accent: [1, 2, 3], source: { type: 'layer', layerId: 'x' } }, thumbnail: 'data:image/jpeg;base64,AA',
+    });
+    expect(get(specterPresets)[0]).toBe(saved);
+    expect(saved.name).toBe('Night Mill');
+    expect(saved.params).toEqual({ pressure: 0.9, accent: [1, 2, 3] });
+    const payload = specterPresetPayload(saved);
+    expect(payload).toMatchObject({ id: `specter:preset:${saved.id}`, name: 'Night Mill', shaderId: 'forge-mill', lookId: 'mercury', thumbnail: 'data:image/jpeg;base64,AA' });
+    const clip = specterClip(payload);
+    const mill = getShaderDef('forge-mill')!;
+    expect(clip.name).toBe('Night Mill');
+    expect(clip.thumbnail).toBe('data:image/jpeg;base64,AA');
+    expect(clip.gpuLayerContent!.params).toEqual({ ...mill.defaultParams, ...mill.looks!.find((l) => l.id === 'mercury')!.params, pressure: 0.9, accent: [1, 2, 3] });
+    removeSpecterPreset(saved.id);
+    expect(get(specterPresets).some((p) => p.id === saved.id)).toBe(false);
   });
 });

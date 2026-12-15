@@ -8,6 +8,7 @@
    * Adding a new shader requires no panel changes — the schema-
    * driven UI picks it up automatically.
    */
+  import SpecterPresetSave from './gpu/SpecterPresetSave.svelte';
   import { gpuLineValue } from '../keyframes/gpuParamValues';
   import { onMount, onDestroy } from 'svelte';
   import { project, selectedLayer, layers, scheduleHistorySnapshot, recordDiscreteAction } from '../stores/layers';
@@ -404,6 +405,7 @@
     if (!layerId || !shaderDef) return;
     // From the shader's defaults, so a look never inherits the last one's settings.
     project.updateGPULayerParams(layerId, { ...shaderDef.defaultParams, ...look.params });
+    project.updateGPULayerContent(layerId, { lookId: look.id, lookLabel: look.label });
     const layer = $layers.find((l) => l.id === layerId);
     for (const effect of [...(layer?.effects ?? [])]) project.removeEffect(layerId, effect.id);
     for (const effect of look.effects ?? []) project.addEffect(layerId, effect.type as any, effect.params as any);
@@ -455,6 +457,7 @@
         {/each}
       </div>
     {/if}
+    <SpecterPresetSave shaderId={content.shaderId} lookId={content.lookId} params={content.params} layerIds={[layerId]} />
     {#if currentShaderNativeReady}
       <!-- Universal layer-level controls (apply to every GPU shader,
            not just the current one). Background Opacity keys out the

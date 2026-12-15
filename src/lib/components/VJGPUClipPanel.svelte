@@ -1,6 +1,7 @@
 <script lang="ts">
   import { mediaLibrary } from '../stores/media';
   import GpuShaderPicker from './gpu/GpuShaderPicker.svelte';
+  import SpecterPresetSave from './gpu/SpecterPresetSave.svelte';
   import { createAssetRefFromFile } from '../storage/assetRegistry';
   import { GPU_SHADER_CATALOG, getShaderDef } from '../renderer/gpuShaderCatalog';
   import { carryGpuShaderInput, gpuLayerAwaitingInput } from '../renderer/gpuShaderInput';
@@ -10,6 +11,8 @@
 
   export let content: GPULayerContent;
   export let onUpdate: (updates: Partial<GPULayerContent>) => void;
+  /** Render-core layer ids of the VJ row, for a preset's picture. */
+  export let layerIds: readonly string[] = [];
 
   let fileInput: HTMLInputElement;
   let fileSourceKey = '';
@@ -124,6 +127,8 @@
       {/each}
     </div>
   {/if}
+
+  <SpecterPresetSave shaderId={content.shaderId} lookId={content.lookId} params={content.params} {layerIds} />
 
   <div class="section-label">Layer</div>
   <label class="range-row">

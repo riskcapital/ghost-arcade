@@ -1349,10 +1349,11 @@
     effectType?: IntegratedEffectType;
     /** A GPU cell that starts on this shader (the Kinect card: 'depth-fx'). */
     shaderId?: string;
-    /** A Specter card's Look, picture and source. */
+    /** A Specter card's Look, picture and source; a saved preset's settings. */
     lookId?: string;
     thumbnail?: string;
     src?: string;
+    params?: Record<string, any>;
   };
 
   type MediaTrayMediaPayload = {
@@ -1402,9 +1403,10 @@
     src: string;
     /** GPU cells only: the shader to start on instead of the default. */
     shaderId?: string;
-    /** Specter cards: the Look to start on, and the card's picture. */
+    /** Specter cards: the Look to start on, the card's picture, a preset's settings. */
     lookId?: string;
     thumbnail?: string;
+    params?: Record<string, any>;
   };
 
   type MediaTrayPresetPayload = {
@@ -3656,7 +3658,7 @@
       };
       vjClipLauncher.setClip(layerIndex, columnIndex, vjClip, bank);
     } else if (draggedClip.type === 'gpu') {
-      const vjClip = specterClip({ name: draggedClip.pluginName || 'GPU Shader', src: draggedClip.src || 'gpu-layer', shaderId: draggedClip.shaderId, lookId: draggedClip.lookId, thumbnail: draggedClip.thumbnail });
+      const vjClip = specterClip({ name: draggedClip.pluginName || 'GPU Shader', src: draggedClip.src || 'gpu-layer', shaderId: draggedClip.shaderId, lookId: draggedClip.lookId, thumbnail: draggedClip.thumbnail, params: draggedClip.params });
       vjClipLauncher.setClip(layerIndex, columnIndex, vjClip, bank);
     } else if (draggedClip.type === 'text') {
       const vjClip: VJClip = {
@@ -5662,6 +5664,7 @@
               <div class="shader-params-panel-list">
                 <VJGPUClipPanel
                   content={vjGPUContent}
+                  layerIds={$vjClipLauncher.crossfaderEnabled ? [`vj-layer-${selectedLayerIndex}-${paramDeck}`] : [`vj-layer-${selectedLayerIndex}`]}
                   onUpdate={(updates) => vjClipLauncher.updateActiveClipGPUContent(selectedLayerIndex!, updates, paramDeck)}
                 />
               </div>

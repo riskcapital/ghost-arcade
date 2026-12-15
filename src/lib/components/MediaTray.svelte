@@ -145,9 +145,10 @@
     src: string;
     /** GPU cells only: the shader to start on instead of the default. */
     shaderId?: string;
-    /** Specter cards: the Look to start on, and the card's picture. */
+    /** Specter cards: the Look to start on, the card's picture, a preset's settings. */
     lookId?: string;
     thumbnail?: string;
+    params?: Record<string, any>;
   };
 
   type VJTrayMediaPayload = {
@@ -5591,6 +5592,10 @@
         <p class="hint">or click Add files below</p>
       </div>
     {:else}
+      {#if activeTab === 'shaders' && !pickTitle && !activeFolderId && !shaderCategoryFilter}
+        <!-- Specters (and the user's own presets) head the FX list, above the ISF shaders. -->
+        <MediaTraySpecters compact {vjMode} onVJAdd={vjMode ? (payload) => onVJAddPayload?.(payload) : null} />
+      {/if}
       {#if shaderHeadRow}
         <!-- One row: what the grid shows, and the Folders toggle that opens
              the category list to change it. -->

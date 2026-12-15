@@ -84,6 +84,8 @@ export interface SpecterPayload {
   lookId?: string;
   lookLabel?: string;
   thumbnail?: string;
+  /** A saved preset's settings, over the Specter's defaults and Look. */
+  params?: Record<string, any>;
 }
 
 export function specterPayload(def: GpuShaderDef, look: GpuShaderLook | null, baked: ReadonlySet<string>): SpecterPayload {
@@ -100,12 +102,12 @@ export function specterPayload(def: GpuShaderDef, look: GpuShaderLook | null, ba
 
 /** GPU content for a Specter on a Look: the shader's defaults, then the
  *  Look's settings, so a Look never inherits another's. */
-export function specterContent(shaderId: string, lookId?: string | null): { content: GPULayerContent; look: GpuShaderLook | null } {
+export function specterContent(shaderId: string, lookId?: string | null, params?: Record<string, any> | null): { content: GPULayerContent; look: GpuShaderLook | null } {
   const content = createDefaultGPULayerContent();
   content.shaderId = shaderId;
   const def = getShaderDef(shaderId);
   const look = (lookId && def?.looks?.find((l) => l.id === lookId)) || null;
-  content.params = { ...(def?.defaultParams ?? {}), ...(look?.params ?? {}) };
+  content.params = { ...(def?.defaultParams ?? {}), ...(look?.params ?? {}), ...(params ?? {}) };
   if (look) {
     content.lookId = look.id;
     content.lookLabel = look.label;
@@ -125,17 +127,34 @@ export function lookEffects(look: GpuShaderLook | null): Effect[] {
 
 /** A ready-to-fire VJ clip for a dropped GPU payload: a Specter card or
  *  Look (named and pictured), or the plain GPU Shader creator card. */
-export function specterClip(payload: { name?: string; src?: string; shaderId?: string; lookId?: string; thumbnail?: string }): VJClip {
-  const { content, look } = specterContent(payload.shaderId || createDefaultGPULayerContent().shaderId, payload.lookId);
+export function specterClip(payload: { name?: string; src?: string; shaderId?: string; lookId?: string; thumbnail?: string; params?: Record<string, any> }): VJClip {
+  const { content, look } = specterContent(payload.shaderId || createDefaultGPULayerContent().shaderId, payload.lookId, payload.params);
   const def = getShaderDef(content.shaderId);
   const effects = lookEffects(look);
   return {
     id: generateUUID(),
     type: 'gpu',
-    name: look && def ? `${def.label} · ${look.label}` : (payload.name || def?.label || 'Specter'),
+    name: payload.params ? (payload.name || def?.label || 'Specter')
+      : look && def ? `${def.label} · ${look.label}` : (payload.name || def?.label || 'Specter'),
     src: payload.src || `specter://${content.shaderId}`,
     ...(payload.thumbnail ? { thumbnail: payload.thumbnail } : {}),
     gpuLayerContent: content,
     ...(effects.length ? { effects } : {}),
+  };
+}
+
+/** What a saved Specter preset carries when dragged or clicked. */
+export function specterPresetPayload(preset: { id: string; name: string; shaderId: string; lookId?: string; params: Record<string, any>; thumbnail?: string }, fallbackThumbnail?: string | null): SpecterPayload {
+  const thumbnail = preset.thumbnail || fallbackThumbnail;
+  const look = preset.lookId ? getShaderDef(preset.shaderId)?.looks?.find((l) => l.id === preset.lookId) : undefined;
+  return {
+    id: `specter:preset:${preset.id}`,
+    type: 'gpu',
+    name: preset.name,
+    src: `specter://${preset.shaderId}`,
+    shaderId: preset.shaderId,
+    ...(look ? { lookId: look.id, lookLabel: look.label } : {}),
+    ...(thumbnail ? { thumbnail } : {}),
+    params: { ...preset.params },
   };
 }
