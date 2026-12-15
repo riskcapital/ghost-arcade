@@ -1,4 +1,4 @@
-import { engineNowMs, renderClockActive } from '../recording/renderClock';
+import { engineNowMs, renderClockActive, renderClockSeconds } from '../recording/renderClock';
 import { launchClockPosition } from '../stores/launchClock';
 // Parameter Modulation Engine
 // Maps shader uniform parameters to modulation sources (audio bands, BPM, LFO/time)
@@ -1184,6 +1184,8 @@ class ModulationEngine {
    *  either way restarts every follower, so an export starts from rest and
    *  the live show does not inherit the export's state. */
   private lastRenderClock = false;
+  /** The render clock's seconds at the previous frame, while a render runs. */
+  private lastRenderSeconds: number | null = null;
 
   private applyModulations() {
     const audio = get(audioStore);
@@ -1217,6 +1219,16 @@ class ModulationEngine {
     if (renderClock !== this.lastRenderClock) {
       modSmoother.clear();
       this.lastRenderClock = renderClock;
+      this.lastRenderSeconds = null;
+    }
+    // The followers' step: under a render, the render clock's own seconds
+    // (the same numbers every render, so the curves come out bit for bit
+    // the same); live, the frame's time.
+    let smoothDt = dt;
+    if (renderClock) {
+      const seconds = renderClockSeconds();
+      smoothDt = this.lastRenderSeconds === null ? 0 : Math.min(0.1, Math.max(0, seconds - this.lastRenderSeconds));
+      this.lastRenderSeconds = seconds;
     }
     modSmoother.beginFrame();
     const vjState = get(vjClipLauncher);
@@ -1326,7 +1338,7 @@ class ModulationEngine {
         const feel = resolveModFeel(mod);
         unit = this.getUnitSignal(mod.source, audio, now, mod.speed, mod.bpmSync === true, mod, frameBeat, feel);
         // The feel's follower: a soft rise and fall instead of the source's frame-to-frame jumps.
-        if (feel !== 'raw' && isSmoothedSource(mod.source)) unit = modSmoother.step(entry.key, unit, dt, feel);
+        if (feel !== 'raw' && isSmoothedSource(mod.source)) unit = modSmoother.step(entry.key, unit, smoothDt, feel);
       }
 
       if (special === 'composition-effect') {

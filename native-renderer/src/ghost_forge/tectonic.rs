@@ -1,6 +1,6 @@
 //! Fracture Engine. A single envelope drives the cut faces, spines and buried lamp.
 use super::{
-    kinetic::{AsymmetricMemory, KineticMesh},
+    kinetic::{AsymmetricMemory, KineticMesh, MorphSteps},
     swarm::Conduct,
 };
 const SHADER: &str = include_str!("tectonic.wgsl");
@@ -87,7 +87,12 @@ pub(super) struct Engine {
     fault: Fault,
     turn: f32,
     yaw: f32,
+    /// Smooth music: each hit glides the slabs a few degrees round their orbit.
+    steps: MorphSteps,
 }
+
+/// Orbit per hit on smooth music (radians): small enough to read as drift.
+const DRIFT_PER_HIT: f32 = 0.12;
 impl Engine {
     pub fn update(
         &mut self,
@@ -110,7 +115,13 @@ impl Engine {
         } else {
             self.turn = (self.turn + dt * p.spin).rem_euclid(std::f32::consts::TAU);
         }
-        self.yaw = self.turn + p.yaw;
+        // The morph spring eases each step, so the drift glides and never snaps.
+        // Off, the drift so far stays put: turning Music motion off never snaps the slabs back.
+        if p.motion.active {
+            self.steps.advance(p.motion.morph);
+        }
+        let drift = DRIFT_PER_HIT * self.steps.travel;
+        self.yaw = self.turn + p.yaw + drift;
         let count = if p.shell == 0 {
             p.columns * p.rows * p.banks
         } else {

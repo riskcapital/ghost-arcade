@@ -3,6 +3,7 @@ import {
   audioMotionFromDriven,
   audioMotionPayload,
   isAudioMotionSpecter,
+  musicBandSignals,
   showAudioMotion,
   specterAudioMotion,
   withAudioMotion,
@@ -38,7 +39,9 @@ describe('audio motion', () => {
 
   it('only Specters with a smooth-music path take it', () => {
     expect(isAudioMotionSpecter('forge-loom')).toBe(true);
-    expect(isAudioMotionSpecter('forge-matter')).toBe(false);
+    expect(isAudioMotionSpecter('forge-matter')).toBe(true);
+    expect(isAudioMotionSpecter('smoke-riders')).toBe(true);
+    expect(isAudioMotionSpecter('forge-room')).toBe(false);
     expect(isAudioMotionSpecter('planet')).toBe(false);
     expect(specterAudioMotion({ shaderId: 'forge-loom' })).toBeNull();
     expect(specterAudioMotion({ shaderId: 'forge-loom', musicMotion: { on: false, amount: 1 } })).toBeNull();
@@ -48,9 +51,11 @@ describe('audio motion', () => {
   });
 
   it('puts the payload on the producers that read it, and nowhere else', () => {
-    const params = { forge: { camera: {}, producers: [{ kind: 'matter' }, { kind: 'loom', speed: 1 }] } };
+    const params = { forge: { camera: {}, producers: [{ kind: 'primitive' }, { kind: 'loom', speed: 1 }] } };
     const out = withAudioMotion(params, showAudioMotion(visual, 1));
-    expect(out.forge.producers[0]).toEqual({ kind: 'matter' });
+    expect(out.forge.producers[0]).toEqual({ kind: 'primitive' });
+    // Riders take it on their own params.
+    expect((withAudioMotion({ quality: 'balanced' }, showAudioMotion(visual, 1), 'smoke-riders') as any).audioMotion.swell).toBeCloseTo(0.8);
     expect((out.forge.producers[1] as any).audioMotion).toMatchObject({ active: true, swell: 0.8, rate: 1.6 });
     expect(params.forge.producers[1]).toEqual({ kind: 'loom', speed: 1 });
     expect(withAudioMotion(params, null)).toBe(params);
@@ -77,5 +82,12 @@ describe('hit glide', () => {
       expect(Math.abs(g - prev)).toBeLessThan(0.01);
       prev = g;
     }
+  });
+});
+
+describe('music band for models and splats', () => {
+  it('is the swell as level and the surge as beat', () => {
+    expect(musicBandSignals(0.4, 0.7)).toEqual({ level: 0.4, beat: 0.7 });
+    expect(musicBandSignals(3, -1)).toEqual({ level: 1, beat: 0 });
   });
 });

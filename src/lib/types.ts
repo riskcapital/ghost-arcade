@@ -2265,7 +2265,7 @@ export interface SplatContent extends SplatForgeFields {
   // Audio reactivity
   audioEnabled: boolean;
   audioSensitivity: number;       // 0-3
-  audioBand: 'sub' | 'bass' | 'lowMid' | 'mid' | 'highMid' | 'high' | 'all';
+  audioBand: 'sub' | 'bass' | 'lowMid' | 'mid' | 'highMid' | 'high' | 'all' | 'music';
   audioDisplacement: number;      // 0-1
   audioScale: number;             // 0-1
   audioColor: number;             // 0-1
@@ -2842,7 +2842,8 @@ export interface Model3DAudioMapping {
   deformResponse: number;       // 0-1 deformation reaction
   colorResponse: number;        // 0-1 color reaction
   emissiveResponse: number;     // 0-1 glow reaction
-  audioBand: 'sub' | 'bass' | 'lowMid' | 'mid' | 'highMid' | 'high' | 'all';
+  /** `music`: the smooth music swell and surge (audio/audioMotion.ts), never a raw band. */
+  audioBand: 'sub' | 'bass' | 'lowMid' | 'mid' | 'highMid' | 'high' | 'all' | 'music';
 }
 
 // Main 3D Model content interface

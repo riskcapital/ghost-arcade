@@ -836,7 +836,7 @@ export function nativeGraphParamsForLayer(
         ? forgeRoomParams(layer.gpuLayerContent?.params, rowOf)
         : forgeSculptureParams(layer.gpuLayerContent?.params, rowOf);
     }
-    return forgeMatterParams(layer.gpuLayerContent?.params, forgeLayerBelow(layer.id, layers), layers, liveEmittersFor(layer.id));
+    return withAudioMotion(forgeMatterParams(layer.gpuLayerContent?.params, forgeLayerBelow(layer.id, layers), layers, liveEmittersFor(layer.id)), motion);
   }
   // A Splat layer in Forge mode: its scene description (splatForge.ts).
   if (kind === 'forge') {
@@ -883,6 +883,8 @@ export function nativeGraphParamsForLayer(
     if (params.path && !path) warnCloudScanOnce(layer.id, params.path);
     return { ...resolved, path: path ?? '' };
   }
+  // Riders with Music motion or as an Audio Lab voice: smooth music in place of the raw bands.
+  if (!isEffectGraphKind) return withAudioMotion(resolved, specterAudioMotion(layer.gpuLayerContent), layer.gpuLayerContent?.shaderId);
   return resolved;
 }
 

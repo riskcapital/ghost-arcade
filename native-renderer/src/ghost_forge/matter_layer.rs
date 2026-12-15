@@ -263,6 +263,8 @@ impl GlassShape {
 /// One `matter` producer, as the layer params describe it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct MatterDesc {
+    /// Smooth music from the app (`audioMotion`): surges kick, swell feeds the pour, rate the morph.
+    pub(crate) motion: super::kinetic::AudioMotion,
     pub(crate) preset: MatterPreset,
     /// `None`: the preset's own liquid (or none, for the glass presets).
     pub(crate) liquid: Option<Liquid>,
@@ -443,6 +445,7 @@ impl MatterDesc {
             pour_width: num(v, "pourWidth", 0.0, 1.0, 0.0),
             walls_hidden: v.get("walls").and_then(Value::as_str) == Some("hidden"),
             style: LiquidStyle::parse(v.get("style").and_then(Value::as_str).unwrap_or("")),
+            motion: super::kinetic::AudioMotion::parse(v),
         }
     }
 

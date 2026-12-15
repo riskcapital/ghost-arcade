@@ -33,7 +33,7 @@ import { readableClipUri, staticClipSource } from '../show/tracks/showClipSource
 import { applyDrift, driftEasing, driftRanges, driftSeconds, normalizeDrift, type DriftRange, type VisualDrift } from './visualDrift';
 import { hasLiveValues, liveValuesForLayer } from '../audio/liveParams';
 import { engineVoiceCode, engineVoiceLayer, isEngineVoiceFile, normalizeEngineScan, type EngineScan } from './engineVoices';
-import { isSpecterVoiceFile, specterVoiceCode, specterVoiceLayer } from './specterVoices';
+import { boundDriven, isSpecterVoiceFile, normalizeSpecterBindings, specterVoiceCode, specterVoiceLayer, type SpecterBindings } from './specterVoices';
 import { nativeGraphParamDefs } from '../renderer/manifestParams';
 
 export const STUDIO_PLUGIN_ID = 'musicstudio';
@@ -76,6 +76,8 @@ export interface StudioVoice {
   drift?: VisualDrift;
   /** Its own settings are open in the visuals rack (kept with the voice, so it survives reorder and reopening). */
   paramsOpen?: boolean;
+  /** A Specter voice's second sounds: its swell and its hits from other parts (specterVoices.ts). */
+  bind?: SpecterBindings;
 }
 
 /** The plugin's fields on an effect source. */
@@ -141,6 +143,7 @@ export function normalizeStudioVoice(raw: unknown): StudioVoice | null {
     ...(normalizeEngineScan(r.scan) ? { scan: normalizeEngineScan(r.scan) } : {}),
     ...(drift ? { drift } : {}),
     ...(r.paramsOpen === true ? { paramsOpen: true } : {}),
+    ...(isSpecterVoiceFile(file) && normalizeSpecterBindings(r.bind) ? { bind: normalizeSpecterBindings(r.bind) } : {}),
   };
 }
 
@@ -295,6 +298,8 @@ export function expandStudioLayers(layers: Layer[], inputs: StudioRenderInputs, 
     // A stack auditioned on its own: the studio's own voices step aside.
     const solo = auditionSolo();
     const t = inputs.seconds?.() ?? driftSeconds();
+    // Specters showing in this instance (not muted): with more than one, each holds Balanced quality.
+    const specterCount = studio.musicVoices.filter((v, i) => isSpecterVoiceFile(v.file) && v.level > 0 && voiceMix(i).gain > 0).length;
     studio.musicVoices.forEach((voice, index) => {
       if (solo) return;
       const code = inputs.code(voice.file);
@@ -309,9 +314,10 @@ export function expandStudioLayers(layers: Layer[], inputs: StudioRenderInputs, 
         // A Specter, drawn by the core, moving on this voice's smooth signals in the palette's accent.
         // Auto: shows only while its sound plays, fading with its presence.
         const presence = voice.auto ? Math.min(1, driven[index].vxPresence ?? 1) : 1;
-        const accent = voiceColors(palette.id, palette.slots, voice.source).accent;
-        out.push(specterVoiceLayer(id, voice.file, params, driven[index], accent));
-        voiceRows.set(index, { ...row, opacity: row.opacity * presence });
+        const shown = row.opacity * presence;
+        const motion = boundDriven(driven[index], voice.bind, (s) => inputs.driven(s, false));
+        out.push(specterVoiceLayer(id, voice.file, params, motion, { colors: voiceColors(palette.id, palette.slots, voice.source), shown, crowded: specterCount > 1 }));
+        voiceRows.set(index, { ...row, opacity: shown });
         return;
       }
       if (isEngineVoiceFile(voice.file)) {
@@ -414,8 +420,8 @@ export function expandStack(id: string, stack: ClipStack, set: StudioSet, inputs
       const shaderSourceId = `${itemId}:${item.voice.file}`;
       const params = driftedParams(itemId, itemId, shaderSourceId, item.params, driftRanges(code), item.drift, t);
       if (isSpecterVoiceFile(item.voice.file)) {
-        const accent = voiceColors(palette.id, palette.slots, sourceId).accent;
-        layers.push({ ...specterVoiceLayer(itemId, item.voice.file, params, inputs.driven(sourceId, false, live), accent), effects: item.effects } as Layer);
+        const crowded = stack.items.filter((i) => !i.hidden && isSpecterVoiceFile(i.voice?.file)).length > 1;
+        layers.push({ ...specterVoiceLayer(itemId, item.voice.file, params, inputs.driven(sourceId, false, live), { colors: voiceColors(palette.id, palette.slots, sourceId), shown: item.opacity, crowded }), effects: item.effects } as Layer);
         rows.push({ layerId: itemId, opacity: item.opacity, blendMode: item.blend });
         continue;
       }

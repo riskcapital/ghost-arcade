@@ -22,6 +22,7 @@ import type { GpuShaderDef, ParamControl } from '../renderer/gpuShaderTypes';
 import { createDefaultGPULayerContent, createLayer, type Layer } from '../types';
 import { audioMotionFromDriven, type AudioMotion } from '../audio/audioMotion';
 import type { RGB } from './studioPalettes';
+import { VOICE_SOURCES, type VoiceSourceId } from './visualVoices';
 
 export const SPECTER_VOICE_PREFIX = 'specter:';
 
@@ -30,8 +31,10 @@ export interface SpecterVoice {
   id: string;
   name: string;
   blurb: string;
-  /** The color control the studio palette drives. */
+  /** The color control the studio palette's accent drives. */
   colorKey: string;
+  /** A second color control, for the palette's ink. */
+  inkKey?: string;
 }
 
 export const SPECTER_VOICES: readonly SpecterVoice[] = [
@@ -40,6 +43,9 @@ export const SPECTER_VOICES: readonly SpecterVoice[] = [
   { id: 'forge-bloom', name: 'Obsidian Flora', blurb: 'An armored bud that opens on sustained chords and folds in silence', colorKey: 'color' },
   { id: 'forge-tectonic', name: 'Fracture Engine', blurb: 'Slabs that cleave on hits to show a glowing core, then glide back into lock', colorKey: 'color' },
   { id: 'forge-orrery', name: 'Chrono Orrery', blurb: 'Gimbal rings that step forward one damped tick per hit', colorKey: 'accent' },
+  { id: 'forge-matter', name: 'Glass & Liquid', blurb: 'Glass that morphs as the part swells; each hit kicks it and splashes the pool', colorKey: 'tint' },
+  { id: 'fluid-riders', name: 'Fluid Riders', blurb: 'Liquid jets that swell with the music and surge on hits, never strobing', colorKey: 'colorB', inkKey: 'colorA' },
+  { id: 'smoke-riders', name: 'Smoke Riders', blurb: 'Twin smoke plumes that rise with the swell and roll on each hit', colorKey: 'colorB', inkKey: 'colorA' },
 ];
 
 const BY_ID = new Map(SPECTER_VOICES.map((s) => [s.id, s]));
@@ -102,12 +108,34 @@ export function specterVoiceCode(file: string): string | undefined {
 
 const to255 = (c: RGB): number[] => c.map((v) => Math.round(Math.max(0, Math.min(1, v)) * 255));
 
+/** Quality steps a Specter's select can take, cheapest first. */
+const QUALITY_ORDER = ['live', 'low', 'balanced', 'full', 'high', 'ultra'];
+
+/**
+ * With several Specters showing at once, any quality select above Balanced
+ * drops to it (the Mill's 144³ glass to 128³): two or three 3D voices
+ * together then hold the frame rate. One alone keeps its own quality.
+ */
+function capQuality(def: GpuShaderDef, out: Record<string, unknown>): void {
+  const balanced = QUALITY_ORDER.indexOf('balanced');
+  for (const c of def.paramSchema ?? []) {
+    if (c.kind !== 'select' || !c.options.some((o) => o.value === 'balanced')) continue;
+    if (QUALITY_ORDER.indexOf(String(out[c.key] ?? c.default)) > balanced) out[c.key] = 'balanced';
+  }
+}
+
+export interface SpecterColors {
+  accent?: RGB;
+  ink?: RGB;
+}
+
 /**
  * The Specter's params: its defaults, the chosen look over them, the voice's
- * own slider values over that, and the palette's accent on its color control
- * unless the voice keeps the look's colors.
+ * own slider values over that, and the palette's colors on its color controls
+ * unless the voice keeps the look's colors. `crowded`: other Specters are
+ * showing too, so its quality is held at Balanced.
  */
-export function specterLayerParams(id: string, params: Readonly<Record<string, number>>, accent?: RGB): Record<string, unknown> {
+export function specterLayerParams(id: string, params: Readonly<Record<string, number>>, colors?: RGB | SpecterColors, crowded = false): Record<string, unknown> {
   const spec = BY_ID.get(id);
   const def = getShaderDef(id);
   if (!spec || !def) return {};
@@ -119,7 +147,56 @@ export function specterLayerParams(id: string, params: Readonly<Record<string, n
     const v = params[s.key];
     if (typeof v === 'number' && Number.isFinite(v)) out[s.key] = Math.min(s.max, Math.max(s.min, v));
   }
-  if (accent && Math.round(params[SPECTER_COLOR_INPUT] ?? 0) === 0) out[spec.colorKey] = to255(accent);
+  const { accent, ink } = Array.isArray(colors) ? { accent: colors, ink: undefined } : colors ?? {};
+  if (Math.round(params[SPECTER_COLOR_INPUT] ?? 0) === 0) {
+    if (accent) out[spec.colorKey] = to255(accent);
+    if (ink && spec.inkKey) out[spec.inkKey] = to255(ink);
+  }
+  if (crowded) capQuality(def, out);
+  return out;
+}
+
+/**
+ * Second sounds a Specter voice can listen to besides the one it follows:
+ * its swell (the sustained structure: a Loom's string tension, a Flora's
+ * opening) from one part, its hits (surges and morph steps: the pendulum,
+ * the escapement, the cleave) from another. Unset: both from its own sound.
+ */
+export interface SpecterBindings {
+  swell?: VoiceSourceId;
+  hits?: VoiceSourceId;
+}
+
+const isSource = (v: unknown): v is VoiceSourceId => typeof v === 'string' && VOICE_SOURCES.some((s) => s.id === v);
+
+/** Saved bindings made safe, or undefined when there are none. */
+export function normalizeSpecterBindings(raw: unknown): SpecterBindings | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  const out: SpecterBindings = {};
+  if (isSource(r.swell)) out.swell = r.swell;
+  if (isSource(r.hits)) out.hits = r.hits;
+  return out.swell || out.hits ? out : undefined;
+}
+
+/**
+ * The voice's driven signals with its bound sounds folded in: the swell from
+ * the swell source, the surge and the morph steps from the hits source.
+ * Everything else (presence, notes, melody) stays with its own sound.
+ */
+export function boundDriven(
+  own: Readonly<Record<string, number>>,
+  bind: SpecterBindings | undefined,
+  read: (source: VoiceSourceId) => Readonly<Record<string, number>>,
+): Readonly<Record<string, number>> {
+  if (!bind?.swell && !bind?.hits) return own;
+  const out: Record<string, number> = { ...own };
+  if (bind.swell) out.vxSwell = read(bind.swell).vxSwell ?? 0;
+  if (bind.hits) {
+    const hits = read(bind.hits);
+    out.vxPulse = hits.vxPulse ?? 0;
+    out.vxMorph = hits.vxMorph ?? 0;
+  }
   return out;
 }
 
@@ -134,21 +211,33 @@ export function isSpecterVoiceLayer(layer: unknown): boolean {
  * The hidden layer the studio's mix samples: the Specter drawn by the core,
  * moving on the voice's smooth signals (`driven`), in the palette's accent.
  */
+export interface SpecterVoiceOptions {
+  colors?: SpecterColors;
+  /** How much of it the mix shows this frame: at or below SPECTER_SUSPEND_OPACITY the core skips drawing it. */
+  shown?: number;
+  /** Other Specters are showing too (quality held at Balanced). */
+  crowded?: boolean;
+}
+
+/** Below this a voice is not drawn: a muted or faded-out Specter costs nothing. */
+export const SPECTER_SUSPEND_OPACITY = 0.002;
+
 export function specterVoiceLayer(
   layerId: string,
   file: string,
   params: Readonly<Record<string, number>>,
   driven: Readonly<Record<string, number>> | undefined,
-  accent?: RGB,
+  options: SpecterVoiceOptions = {},
 ): Layer {
   const spec = specterOf(file)!;
   const content = createDefaultGPULayerContent();
   content.shaderId = spec.id;
-  content.params = specterLayerParams(spec.id, params, accent) as typeof content.params;
+  content.params = specterLayerParams(spec.id, params, options.colors, options.crowded) as typeof content.params;
   const motion: AudioMotion = audioMotionFromDriven(driven);
   content.audioMotion = motion;
-  return { ...createLayer(layerId, spec.name, 'gpu'), opacity: 0, gpuLayerContent: content, [SPECTER_VOICE_MARK]: true } as Layer;
+  // Faded out (Auto between phrases, a turn of auto-mix, muted): hidden, so
+  // the core skips its pass but keeps its meshes and glass, and it wakes on
+  // the next frame it shows, with no rebuild and no black frame.
+  const visible = (options.shown ?? 1) > SPECTER_SUSPEND_OPACITY;
+  return { ...createLayer(layerId, spec.name, 'gpu'), opacity: 0, visible, gpuLayerContent: content, [SPECTER_VOICE_MARK]: true } as Layer;
 }
-
-/** Below this a voice is not drawn at all: a muted or faded-out Specter costs nothing. */
-export const SPECTER_SUSPEND_OPACITY = 0.002;

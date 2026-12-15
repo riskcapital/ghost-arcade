@@ -6332,7 +6332,7 @@
 
       // Update and render splat to the shared render target
       const splatBand = layer.splatContent.audioBand || 'all';
-      const splatBandLevel = splatBand === 'all'
+      const splatBandLevel = splatBand === 'music' ? visual.swell : splatBand === 'all'
         ? visual.level
         : (visual.bands[splatBand as keyof typeof visual.bands] || 0);
       const splatSensitivity = layer.splatContent.audioSensitivity || 1;
@@ -6627,7 +6627,7 @@
       // Update and render model to its own offscreen canvas (separate GL context)
       const content = layer.model3dContent;
       const modelBand = content.audio?.audioBand || 'all';
-      const modelBandLevel = modelBand === 'all'
+      const modelBandLevel = modelBand === 'music' ? visual.swell : modelBand === 'all'
         ? visual.level
         : (visual.bands[modelBand as keyof typeof visual.bands] || 0);
       model3dCtx.renderer.update(content, modelBandLevel, visual);

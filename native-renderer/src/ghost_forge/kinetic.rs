@@ -108,6 +108,15 @@ impl super::layer::Producer {
                 p.fracture = (p.fracture + 0.3 * m.pulse).min(1.);
                 p.current *= 1. + 0.9 * m.pulse;
             }
+            // Glass and liquid: each surge kicks the morph and splashes the
+            // pool (a rising edge, as the Impulse knob does), the swell
+            // thickens the pour, and the morph runs at the music's rate.
+            P::Matter(m) if m.motion.active => {
+                let s = m.motion;
+                m.impulse = m.impulse.max(s.pulse);
+                m.morph_speed *= s.rate;
+                m.pour *= 0.7 + 0.6 * s.swell;
+            }
             _ => {}
         }
     }
@@ -345,6 +354,19 @@ fn producers_hear_smooth_music_in_place_of_raw_bands() {
     assert_eq!((o.bands, o.speed), ([0.3, 0.2], 0.5));
     let Producer::Mill(m) = &smooth.producers[2] else { panic!() };
     assert!(m.pressure > 0.2 && m.current > 1.0 && m.speed == 0.5);
+}
+
+#[test]
+fn matter_hears_surges_as_kicks_and_swell_as_pour() {
+    use super::layer::{ForgeSceneDesc, Producer};
+    let mut d = ForgeSceneDesc::from_params(&serde_json::json!({ "forge": { "producers": [
+        { "kind": "matter", "preset": "gyroid-glass", "pour": 1.0, "morphSpeed": 1.0,
+          "audioMotion": { "active": true, "rate": 2.0, "swell": 1.0, "pulse": 0.7 } },
+    ]}}));
+    d.producers[0].hear([0.9, 1.0]);
+    let Producer::Matter(m) = &d.producers[0] else { panic!() };
+    assert_eq!((m.impulse, m.morph_speed), (0.7, 2.0));
+    assert!((m.pour - 1.3).abs() < 1e-6);
 }
 
 #[test]

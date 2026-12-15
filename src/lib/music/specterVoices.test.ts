@@ -3,6 +3,8 @@ import { parseISF } from '../isf/parser';
 import { getShaderDef } from '../renderer/gpuShaderCatalog';
 import {
   SPECTER_VOICES,
+  boundDriven,
+  normalizeSpecterBindings,
   isSpecterVoiceFile,
   isSpecterVoiceLayer,
   specterLayerParams,
@@ -21,7 +23,7 @@ describe('Specter voices', () => {
       const def = getShaderDef(s.id);
       expect(def, s.id).toBeTruthy();
       const sliders = specterVoiceSliders(def!);
-      expect(sliders.length, s.id).toBeGreaterThanOrEqual(4);
+      expect(sliders.length, s.id).toBeGreaterThanOrEqual(3);
       expect(sliders.length, s.id).toBeLessThanOrEqual(7);
       expect(sliders.some((c) => /camera|lamp|light/i.test(`${c.group} ${c.label}`)), s.id).toBe(false);
       // The palette's color goes on a real color control.
@@ -76,5 +78,35 @@ describe('Specter voices', () => {
     const scenes = VISUAL_SCENES.filter((s) => s.voices.some((v) => isSpecterVoiceFile(v.file)));
     expect(scenes.map((s) => s.id)).toEqual(['specter-sanctuary', 'specter-clock', 'specter-cathedral', 'specter-harp']);
     for (const s of scenes) for (const v of s.voices) expect(normalizeStudioVoice(v), `${s.id} ${v.file}`).not.toBeNull();
+  });
+
+  it('a faded-out voice is hidden (the core skips it but keeps it), and wakes when shown', () => {
+    const file = specterVoiceFile('forge-mill');
+    expect(specterVoiceLayer('a', file, {}, {}, { shown: 0 }).visible).toBe(false);
+    expect(specterVoiceLayer('a', file, {}, {}, { shown: 0.001 }).visible).toBe(false);
+    expect(specterVoiceLayer('a', file, {}, {}, { shown: 0.3 }).visible).toBe(true);
+  });
+
+  it('with several Specters showing, quality above Balanced drops to it; one alone keeps its own', () => {
+    expect(specterLayerParams('forge-mill', {}).detail).toBe('full');
+    expect(specterLayerParams('forge-mill', {}, undefined, true).detail).toBe('balanced');
+    expect(specterLayerParams('smoke-riders', {}, undefined, true).quality).toBe('balanced');
+  });
+
+  it('Riders take the palette as ink and accent', () => {
+    const p = specterLayerParams('smoke-riders', {}, { accent: [1, 0, 0], ink: [0, 0, 1] });
+    expect(p.colorB).toEqual([255, 0, 0]);
+    expect(p.colorA).toEqual([0, 0, 255]);
+  });
+
+  it('second sounds: swell from one part, hits from another; unset keeps its own', () => {
+    expect(normalizeSpecterBindings({ swell: 'bass', hits: 'nope' })).toEqual({ swell: 'bass' });
+    expect(normalizeSpecterBindings({})).toBeUndefined();
+    const own = { vxSwell: 0.1, vxPulse: 0.2, vxMorph: 3, vxGlide: 0.4 };
+    const parts: Record<string, Record<string, number>> = { bass: { vxSwell: 0.9, vxPulse: 0, vxMorph: 0 }, kick: { vxSwell: 0, vxPulse: 0.8, vxMorph: 12 } };
+    expect(boundDriven(own, undefined, (s) => parts[s])).toBe(own);
+    expect(boundDriven(own, { swell: 'bass', hits: 'kick' }, (s) => parts[s])).toEqual({ vxSwell: 0.9, vxPulse: 0.8, vxMorph: 12, vxGlide: 0.4 });
+    expect(normalizeStudioVoice({ file: 'specter:forge-loom', bind: { hits: 'kick' } })?.bind).toEqual({ hits: 'kick' });
+    expect(normalizeStudioVoice({ file: 'VX-Smoke.fs', bind: { hits: 'kick' } })?.bind).toBeUndefined();
   });
 });

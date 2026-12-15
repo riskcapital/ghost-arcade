@@ -36,10 +36,16 @@ export interface AudioMotion {
 }
 
 /** Forge producer kinds that read `audioMotion`. */
-export const AUDIO_MOTION_PRODUCERS: ReadonlySet<string> = new Set(['mill', 'loom', 'flora', 'tectonic', 'orrery']);
+export const AUDIO_MOTION_PRODUCERS: ReadonlySet<string> = new Set(['mill', 'loom', 'flora', 'tectonic', 'orrery', 'matter']);
 
-/** Specter GPU shader ids whose Forge scene has one of those producers. */
-export const AUDIO_MOTION_SPECTERS: ReadonlySet<string> = new Set(['forge-mill', 'forge-loom', 'forge-bloom', 'forge-tectonic', 'forge-orrery']);
+/**
+ * Specter GPU shader ids that read audio motion: the Forge scenes (on their
+ * producers) and the Riders instruments (`audioMotion` on their own params).
+ */
+export const AUDIO_MOTION_SPECTERS: ReadonlySet<string> = new Set(['forge-mill', 'forge-loom', 'forge-bloom', 'forge-tectonic', 'forge-orrery', 'forge-matter', 'smoke-riders', 'fluid-riders']);
+
+/** Instruments that take `audioMotion` at the top of their params, not on a Forge producer. */
+export const AUDIO_MOTION_INSTRUMENTS: ReadonlySet<string> = new Set(['smoke-riders', 'fluid-riders']);
 
 /**
  * What the Music motion control is shown for a Specter: like a shader made
@@ -103,11 +109,13 @@ export function audioMotionPayload(m: AudioMotion): Record<string, unknown> {
 }
 
 /**
- * A Specter's Forge params with `audioMotion` on each producer that reads it.
- * Params without a Forge scene come back unchanged.
+ * A Specter's Forge params with `audioMotion` on each producer that reads it,
+ * or an instrument's params with it on top (`instrument`: its shader id is a
+ * Riders kind). Anything else comes back unchanged.
  */
-export function withAudioMotion<T extends Record<string, any>>(params: T, motion: AudioMotion | null | undefined): T {
+export function withAudioMotion<T extends Record<string, any>>(params: T, motion: AudioMotion | null | undefined, instrument?: string): T {
   if (!motion) return params;
+  if (instrument && AUDIO_MOTION_INSTRUMENTS.has(instrument.toLowerCase())) return { ...params, audioMotion: audioMotionPayload(motion) };
   const forge = params?.forge;
   const producers = forge?.producers;
   if (!Array.isArray(producers)) return params;
@@ -142,6 +150,19 @@ export function showAudioMotion(visual: ShowSignals, amount: number): AudioMotio
     presence: 1,
     notes: [],
   };
+}
+
+/** The audio band choice a 3D model or splat uses for smooth music: swell as its level, surge as its beat. */
+export const MUSIC_BAND = 'music';
+
+/**
+ * A model's or splat's level and beat on smooth music (`MUSIC_BAND`): the
+ * swell in place of a raw band, the soft-attack surge in place of the beat
+ * flash. Explicit values win (tests, exports); otherwise the show's own.
+ */
+export function musicBandSignals(swell?: number, surge?: number): { level: number; beat: number } {
+  const v = swell === undefined || surge === undefined ? getVisualAudioSnapshot() : null;
+  return { level: unit(swell ?? v!.swell), beat: unit(surge ?? v!.surge) };
 }
 
 /** What a Specter layer carries: Music motion's settings, or an Audio Lab voice's motion. */

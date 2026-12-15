@@ -47,6 +47,10 @@ impl Growth {
             bend[0] += x * force;
             bend[1] += y * force;
         }
+        // Smooth music: the melody's contour tips the calyx, gliding with each note.
+        if p.motion.active {
+            bend[0] += 0.7 * (p.motion.glide - 0.5);
+        }
         let pressure =
             (p.open + p.audio * p.bands[0] + 0.46 * touch + p.conduct.shake).clamp(0., 1.);
         let hit = (p.audio * p.bands[1] + p.conduct.shake).clamp(0., 1.);

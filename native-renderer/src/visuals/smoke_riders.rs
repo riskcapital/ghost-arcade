@@ -298,6 +298,14 @@ pub(crate) fn normalize_smoke_riders_native_params(
     let intensity = native_graph_param_f32(params, "intensity", 0.0, 2.0, 1.0);
     let reactive = native_graph_param_bool(params, "audioReactive", true);
     let bass_drive = native_graph_param_f32(params, "bassDrive", 0.0, 3.0, 1.2);
+    // Smooth music (Music motion, an Audio Lab voice): the plume swells with
+    // the music and surges on hits in place of the raw bands, so it never strobes.
+    let motion = crate::ghost_forge::AudioMotion::parse(params);
+    let (audio_bass, audio_treble) = if motion.active {
+        (0.55 * motion.swell + 0.6 * motion.pulse, 0.5 * motion.pulse)
+    } else {
+        (audio_bass, audio_treble)
+    };
     let bass = if reactive {
         (audio_bass.clamp(0.0, 4.0) * bass_drive).min(1.8)
     } else {
@@ -2113,4 +2121,15 @@ impl App {
             },
         ))
     }
+}
+
+#[test]
+fn riders_take_smooth_music_in_place_of_raw_bands() {
+    let raw = serde_json::json!({ "bassDrive": 1.0 });
+    let smooth = serde_json::json!({ "bassDrive": 1.0, "audioMotion": { "active": true, "swell": 0.4, "pulse": 0.0 } });
+    // A raw kick spike drives the plume as before...
+    assert!((normalize_smoke_riders_native_params(&raw, 1.5, 0.9, false).bass - 1.5).abs() < 1e-6);
+    // ...but with smooth music the spike is ignored: the swell drives it.
+    let s = normalize_smoke_riders_native_params(&smooth, 1.5, 0.9, false);
+    assert!((s.bass - 0.22).abs() < 1e-6);
 }

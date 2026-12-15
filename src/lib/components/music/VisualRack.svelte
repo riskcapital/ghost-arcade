@@ -23,6 +23,8 @@
   import { DEFAULT_TEXT_EVERY, TEXT_EVERY, normalizePhrases } from '../../music/shaderText';
   import EngineScanPicker from './EngineScanPicker.svelte';
   import { engineInstrumentOf } from '../../music/engineVoices';
+  import { isSpecterVoiceFile } from '../../music/specterVoices';
+  import SpecterBindingsPicker from './SpecterBindingsPicker.svelte';
   import { lastStudioMix, studioCodeTick, studioVoiceBlend, studioRenderInputs, studioVoiceCode, type StudioVoice } from '../../music/studioPlugin';
   import {
     addStudioVoice,
@@ -583,6 +585,9 @@
                 {#if !voice.text?.length}<span class="text-note">Shows its own words</span>{/if}
               </div>
             </div>
+          {/if}
+          {#if isSpecterVoiceFile(voice.file)}
+            <SpecterBindingsPicker index={i} {voice} set={$musicStudio.set} onchange={(bind) => setStudioVoice(i, { bind })} />
           {/if}
           {#if engineInstrumentOf(voice.file)?.cloud}
             <EngineScanPicker scan={voice.scan} layerSuffix=":{i}" onpick={(scan) => setStudioVoice(i, { scan })} />
