@@ -14,7 +14,6 @@ fn dens(uvw: vec3f) -> f32 {
 /// Transmittance from a voxel toward a light: optical depth summed along
 /// the ray until it leaves the volume (jittered start, 40 steps at most).
 fn transmittance(p: vec3f, light_pos: vec3f, jitter: f32) -> f32 {
-    let size = field.vol_min.w * field.vol_par.x;
     let to_light = light_pos - p;
     let dist = length(to_light);
     let dir = to_light / max(dist, 1e-4);
@@ -29,7 +28,6 @@ fn transmittance(p: vec3f, light_pos: vec3f, jitter: f32) -> f32 {
         depth += dens(uvw) * step;
         t += step * (1.0 + f32(k) * 0.06);
     }
-    let _unused = size;
     return exp(-depth * ext);
 }
 
@@ -81,7 +79,7 @@ fn light_volume(@builtin(global_invocation_id) id: vec3u) {
         }
         glow *= 0.12;
     }
-    let h = 1.0 / f32(r);
+    let h = 1.5 / f32(r);
     let grad = vec3f(
         dens(uvw + vec3f(h, 0.0, 0.0)) - dens(uvw - vec3f(h, 0.0, 0.0)),
         dens(uvw + vec3f(0.0, h, 0.0)) - dens(uvw - vec3f(0.0, h, 0.0)),

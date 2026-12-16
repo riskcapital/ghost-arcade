@@ -18,7 +18,9 @@ fn base_color(i: u32, seed: f32, p: vec3f, v: vec3f, age: f32, density: f32) -> 
     }
     t = t * field.pal_b.w + field.pal_d.w + field.audio.z * 0.25;
     let image = unpack_color(home_b[i].w);
-    return mix(palette(t), image, field.pal_c.w) * field.look.z;
+    // Grain: each particle a little lighter or darker than its neighbours.
+    let grain = 1.0 + field.look3.w * (fract(seed * 7.31) * 2.0 - 1.0);
+    return mix(palette(t), image, field.pal_c.w) * field.look.z * grain;
 }
 
 fn volume_at(p: vec3f) -> VolumeSample {

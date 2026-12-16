@@ -150,7 +150,13 @@ fn behind(o: vec3f, d: vec3f, skip: u32, trace: i32) -> vec3f {
     }
     var c = env_specular(d, 0.02);
     if (frame.taa.w > 0.0) {
-        let s = ssr_prev_screen(o + d * 0.6);
+        // March last frame's depth along the bent ray; where it finds
+        // nothing, take the picture a couple of metres on (the room behind).
+        let hit = ssr_trace(o, d, d);
+        if (hit.a > 0.0) {
+            return mix(c, hit.rgb, hit.a);
+        }
+        let s = ssr_prev_screen(o + d * 2.5);
         if (all(s.xy > vec2f(0.0)) && all(s.xy < vec2f(1.0)) && s.z < 1.0) {
             let scene = textureSampleLevel(ssr_color, base_smp, s.xy, 0.0).rgb;
             c = mix(c, min(scene, vec3f(16.0)), 0.85);
@@ -228,7 +234,8 @@ fn fs_sphere(in: SphereOut) -> GOut {
         if (k == 0u && trace > 0 && max(rad.r, max(rad.g, rad.b)) > 0.0) {
             // A shadow ray among the spheres: contact shadows the map is
             // far too coarse to hold.
-            let occl = trace_spheres(hit + n * r * 0.02, l, i, trace);
+            // Contact range only: half the reflection ray's cells.
+            let occl = trace_spheres(hit + n * r * 0.02, l, i, (trace + 1) / 2);
             if (occl.j != 0xffffffffu) { rad *= 0.04; }
         }
         let hv = normalize(l + v);
@@ -250,13 +257,18 @@ fn fs_sphere(in: SphereOut) -> GOut {
     // then the room.
     let rr = reflect(rd, n);
     var refl = env_specular(rr, rough);
-    if (frame.taa.w > 0.0 && rough < 0.5) {
-        let ssr = ssr_trace(hit, n, rr);
-        refl = mix(refl, ssr.rgb, ssr.a);
-    }
+    var traced = false;
     if (trace > 0 && rough < 0.6) {
         let rh = trace_spheres(hit + n * r * 0.02, rr, i, trace);
-        if (rh.j != 0xffffffffu) { refl = shade_hit(rh.j, hit, rr, rh.t); }
+        if (rh.j != 0xffffffffu) {
+            refl = shade_hit(rh.j, hit, rr, rh.t);
+            traced = true;
+        }
+    }
+    // The screen only where no sphere was hit (it is the dearer trace).
+    if (!traced && frame.taa.w > 0.0 && rough < 0.5) {
+        let ssr = ssr_trace(hit, n, rr);
+        refl = mix(refl, ssr.rgb, ssr.a);
     }
     refl *= mix(1.0, vs.shade.z, 0.5);
     let kr = fresnel_schlick(f0, n_v);
@@ -366,7 +378,7 @@ fn fs_mesh(in: MeshOut, @builtin(front_facing) front: bool) -> GOut {
         // A glass block: the room bent through it (last frame's picture
         // where it lands), tinted, with the bevelled edges catching light.
         let d = refract(-v, n, 1.0 / 1.5);
-        let through = behind(in.world + d * pos[i].w * field.mesh2.x * 0.8, d, i, 0);
+        let through = behind(in.world + d * pos[i].w * field.mesh2.x * 1.2, d, i, 0);
         let tint = mix(vec3f(1.0), albedo, field.mesh2.w);
         let q = abs(in.local) * 2.0;
         let m = max(q.x, max(q.y, q.z));

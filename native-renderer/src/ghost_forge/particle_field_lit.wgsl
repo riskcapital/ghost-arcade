@@ -32,7 +32,10 @@ fn light_matter(p: vec3f, albedo: vec3f, view: vec3f, vs: VolumeSample) -> vec3f
         if (k == 1u) { tr = vs.shade.y; } else if (k > 1u) { tr = mix(vs.shade.x, vs.shade.y, 0.5); }
         let l = normalize(lights[k].pos.xyz - p);
         let hg = henyey_greenstein(dot(-l, view), field.look3.x) * 12.566;
-        let resp = mix(hg, max(dot(n, l), 0.0) * 1.6 + 0.04, surf) * 0.318;
+        // Thin sheets of grains pass light through: the far side keeps a
+        // share, so a sheet's normal flipping across it never blocks out.
+        let nl = dot(n, l);
+        let resp = mix(hg, max(nl, 0.0) * 1.5 + max(-nl, 0.0) * 0.45 + 0.05, surf) * 0.318;
         col += li * tr * resp;
         if (k == 0u) {
             col += li * tr * field.look3.y * pow(1.0 - abs(dot(n, view)), 3.0) * 0.3;
