@@ -324,7 +324,11 @@ fn sim_stills() {
         .map(|hue| texture(&gpu, 1280, 720, &programme(1280, 720, *hue), wgpu::TextureUsages::empty()))
         .collect();
     let views: Vec<wgpu::TextureView> = frames.iter().map(|t| t.create_view(&Default::default())).collect();
-    let arena = json!({ "venue": "arena", "nodes": [
+    let arena = json!({ "venue": "arena",
+        "atmosphere": { "beams": true, "haze": true, "hazeDensity": 1.0, "lasers": true, "laserHeads": 6, "laserFloor": true, "laserPalette": "cyan-magenta", "strips": true, "stripPattern": "chase" },
+        "crowd": { "density": 0.85, "barricade": true, "phones": true, "phoneAmount": 0.25 },
+        "performers": "dj",
+        "nodes": [
         { "type": "led-screen", "position": [0, 9.9, -17.3], "width": 26, "height": 14.625, "source": "master" },
         { "type": "led-screen", "position": [-19.5, 8.5, -12.5], "rotation": [0, 0.45, 0], "width": 9, "height": 5.0625, "source": "slice:L" },
         { "type": "led-screen", "position": [19.5, 8.5, -12.5], "rotation": [0, -0.45, 0], "width": 9, "height": 5.0625, "source": "slice:R" },
@@ -349,6 +353,41 @@ fn sim_stills() {
         let desc = StageDesc::parse(&arena, &json!({ "haze": 0.5, "beat": beat, "camera": { "position": [3.0, 2.6, -2.0], "target": [-1.0, 1.3, 6.0], "fov": 34 } }));
         settle_and_time(&gpu, |encoder, t| stage.render_stage(&gpu.device, &gpu.queue, encoder, &desc, &slots, t));
         save(&gpu, &stage.output, W, H, name);
+    }
+    {
+        // A band, no centre barricade (the crowd fills the lane), seen from
+        // the crowd.
+        let mut band = arena.clone();
+        band["performers"] = json!("band");
+        band["crowd"]["barricade"] = json!(false);
+        band["atmosphere"]["lasers"] = json!(false);
+        let desc = StageDesc::parse(&band, &json!({ "lens": "crowd" }));
+        settle_and_time(&gpu, |encoder, t| stage.render_stage(&gpu.device, &gpu.queue, encoder, &desc, &slots, t));
+        save(&gpu, &stage.output, W, H, "stage-08-band-no-barricade");
+        let desc = StageDesc::parse(&band, &json!({ "camera": { "position": [-3.0, 3.2, 3.5], "target": [0.0, 2.6, -10.0], "fov": 40 } }));
+        settle_and_time(&gpu, |encoder, t| stage.render_stage(&gpu.device, &gpu.queue, encoder, &desc, &slots, t));
+        save(&gpu, &stage.output, W, H, "stage-09-band-on-stage");
+    }
+    // Rig styles and LED layouts, FOH.
+    for (name, rig, lasers, layout, pattern, palette) in [
+        ("stage-10-rig-pyramid", "pyramid", false, "pillars", "fan", "white"),
+        ("stage-11-rig-sky-lasers", "sky", true, "pillars", "alternate", "cyan-magenta"),
+        ("stage-12-rig-cross-outline", "cross", true, "outline", "searchlight", "amber-blue"),
+    ] {
+        let mut scene = arena.clone();
+        scene["atmosphere"]["rig"] = json!(rig);
+        scene["atmosphere"]["lasers"] = json!(lasers);
+        scene["atmosphere"]["laserPattern"] = json!("sheet");
+        scene["atmosphere"]["laserPalette"] = json!("custom");
+        scene["atmosphere"]["laserColor"] = json!("#39ff4a");
+        scene["atmosphere"]["stripLayout"] = json!(layout);
+        scene["atmosphere"]["beamPattern"] = json!(pattern);
+        scene["atmosphere"]["beamPalette"] = json!(palette);
+        scene["performers"] = json!("band");
+        let desc = StageDesc::parse(&scene, &json!({ "lens": "foh" }));
+        let ms = settle_and_time(&gpu, |encoder, t| stage.render_stage(&gpu.device, &gpu.queue, encoder, &desc, &slots, t));
+        save(&gpu, &stage.output, W, H, name);
+        report.push(format!("{name}: {ms:.2} ms/frame at {W}x{H}"));
     }
     for (name, look) in [("stage-foh-no-haze", json!({ "lens": "foh", "haze": 0.0 }))] {
         let desc = StageDesc::parse(&arena, &look);

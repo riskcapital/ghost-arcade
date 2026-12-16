@@ -8,7 +8,7 @@
 
 import { writable, get } from 'svelte/store';
 import type { Stage3DScene, Stage3DNode, StageLedScreenNode, Stage3DBasePreset, Stage3DScreenOverride, Stage3DVenue, Stage3DLighting, Stage3DAtmosphere, StageSceneryOverride, UserStageElement, Vec3 } from './types';
-import { createEmptyScene, DEFAULT_LIGHTING, DEFAULT_ATMOSPHERE } from './types';
+import { createEmptyScene, DEFAULT_LIGHTING, DEFAULT_ATMOSPHERE, DEFAULT_CROWD, type Stage3DCrowd, type Stage3DPerformers } from './types';
 
 const LEGACY_STORAGE_KEY = 'ga-stage3d-active-scene';
 
@@ -278,6 +278,18 @@ function createStore() {
     },
 
     /** Patch the atmosphere FX toggles (beams / lasers / haze / strips). */
+    /** Patch the Apparition render's audience. */
+    setCrowd(patch: Partial<Stage3DCrowd>) {
+      update(s => ({ ...s, crowd: { ...DEFAULT_CROWD, ...(s.crowd ?? {}), ...patch } }));
+      persist();
+    },
+
+    /** Who plays on stage in the Apparition render. */
+    setPerformers(performers: Stage3DPerformers) {
+      update(s => ({ ...s, performers }));
+      persist();
+    },
+
     setAtmosphere(patch: Partial<Stage3DAtmosphere>) {
       update(s => ({
         ...s,

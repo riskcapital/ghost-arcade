@@ -355,13 +355,31 @@ struct VsOut {
 };
 
 // Mode 61 (sim.rs crowd): figures moving to the beat. Per vertex, colour r
-// is the figure's seed (0: still) and b > 0.5 marks a raised arm; look1 is
-// (beat now, beat last frame, amplitude). Knees give on each beat (feet
-// stay planted), heads nod, bodies sway on the half time, raised arms pump.
-fn crowd_move(p: vec3f, color: vec4f, beat: f32) -> vec3f {
+// is the figure's seed (0: still), b > 0.5 marks a raised arm, g > 0.5 a
+// phone arm (uv: its offset from the shoulder); alpha's low bit is the
+// phone arm's side and its upper seven the floor the figure stands on
+// (4 cm steps: a performer on the deck keeps their feet); look1 is
+// (beat now, beat last frame, amplitude). Phone arms come up for a while
+// and go down again, each person on their own slow schedule. Knees give on
+// each beat (feet stay planted), heads nod, bodies sway on the half time,
+// raised arms pump.
+fn crowd_move(p_in: vec3f, color: vec4f, beat: f32, uv: u32) -> vec3f {
     let seed = color.r;
-    if (seed <= 0.0) { return p; }
-    let w = clamp(p.y / 1.75, 0.0, 1.3);
+    if (seed <= 0.0) { return p_in; }
+    var p = p_in;
+    if (color.g > 0.5) {
+        let ph = fract(frame.cam_params.w / (16.0 + seed * 22.0) + seed * 7.31);
+        let raised = smoothstep(0.0, 0.08, ph) * (1.0 - smoothstep(0.42, 0.5, ph));
+        let side = select(-1.0, 1.0, (u32(round(color.a * 255.0)) & 1u) == 1u);
+        let off = unpack2x16float(uv);
+        let a = -side * 3.0 * (1.0 - raised);
+        let s = sin(a);
+        let c = cos(a);
+        let pivot = p.xy - off;
+        p = vec3f(pivot + vec2f(off.x * c - off.y * s, off.x * s + off.y * c), p.z);
+    }
+    let floor = f32(u32(round(color.a * 255.0)) >> 1u) * 0.04;
+    let w = clamp((p.y - floor) / 1.75, 0.0, 1.3);
     let amp = select(0.6 + seed * 0.7, 0.0, seed > 0.86) * draw.look1.z;
     let b = beat + (seed - 0.5) * 0.25;
     let dip = pow(0.5 + 0.5 * cos(6.2831853 * b), 2.0);
@@ -380,8 +398,8 @@ fn vs_mesh(@location(0) position: vec3f, @location(1) normal: vec3f, @location(2
     out.uv = unpack2x16float(uv);
     out.color = color;
     let crowd = i32(draw.look0.x + 0.5) - 1 == 61;
-    let local = select(position, crowd_move(position, color, draw.look1.x), crowd);
-    let local_prev = select(previous, crowd_move(previous, color, draw.look1.y), crowd);
+    let local = select(position, crowd_move(position, color, draw.look1.x, uv), crowd);
+    let local_prev = select(previous, crowd_move(previous, color, draw.look1.y, uv), crowd);
     let world = draw.model * vec4f(local, 1.0);
     out.world = world.xyz;
     out.normal = normalize((draw.model * vec4f(normal, 0.0)).xyz);
@@ -513,7 +531,8 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
             // A live screen (sim.rs: an LED wall, a projection screen): its
             // slot's picture as emitted light, `p.x` its brightness, over a
             // black, satin face.
-            let uv = clamp(vec2f(in.uv.x, 1.0 - in.uv.y), vec2f(0.0), vec2f(1.0));
+            // look2: the part of the picture it shows (x, y, w, h; y down).
+            let uv = draw.look2.xy + clamp(vec2f(in.uv.x, 1.0 - in.uv.y), vec2f(0.0), vec2f(1.0)) * draw.look2.zw;
             glow = srgb_to_linear(textureSampleLevel(base_tex, base_smp, uv, 0.0).rgb) * p.x;
             albedo = vec3f(0.012);
             rough = 0.32;

@@ -58,6 +58,7 @@ pub(crate) mod fluid;
 pub(crate) mod xpbd;
 pub(crate) mod stage;
 pub(crate) mod sim;
+pub(crate) mod beams;
 pub(crate) mod world;
 pub(crate) mod ecology;
 pub(crate) mod flight_camera;

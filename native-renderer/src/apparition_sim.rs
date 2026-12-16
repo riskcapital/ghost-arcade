@@ -30,6 +30,10 @@ impl App {
         }
         let stage_scene = self.renderer.as_ref().and_then(|r| r.apparition_stage_scene.clone()).or_else(|| self.stage3d_scene.clone());
         let mut stage = (kind == "stage").then(|| StageDesc::parse(stage_scene.as_ref().unwrap_or(&Value::Null), &look));
+        // The crowd hears the show's audio (level, kick).
+        if let Some(desc) = stage.as_mut() {
+            desc.audio = [self.audio0[0], self.audio2[1]];
+        }
         // The crowd moves to the show's own beat clock (tap, audio, Link).
         if let (Some(desc), Some(renderer)) = (stage.as_mut(), self.renderer.as_mut())
             && desc.beat.is_none()
