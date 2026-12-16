@@ -1,9 +1,15 @@
 // Two independently closed charts of a Cassini surface. When separation
 // exceeds width, the central circle pinches off into two distinct poles.
 // On contact the two charts share an equator, without a cap or interior faces.
+// The +y half leads into the flow; the -y half is the tail. Shape (mercury
+// dispatch only): garden.xyz = width, length, depth; variety.y = trail, the
+// tail stretching back into space; variety.z = breakup, how readily the tail
+// pinches off as a smaller body before it rejoins.
 fn drop(a:f32,u:f32,k:f32,t:f32,halfSign:f32)->vec3f {
+    let trail=m.variety.y;
+    let breakup=m.variety.z;
     let cycle=.5+.5*sin(k+2.*t+.47*sin(t+k));
-    let pull=m.reserved.x*(.08+1.38*cycle+.56*m.sound.y);
+    let pull=m.reserved.x*(.08+1.38*cycle+.56*m.sound.y)*(1.+1.4*breakup);
     let h=max(0.,pull-.62*m.sound.x);
     let width=1.+.065*sin(t+k)+.045*m.sound.x;
     let h2=h*h;
@@ -19,7 +25,21 @@ fn drop(a:f32,u:f32,k:f32,t:f32,halfSign:f32)->vec3f {
     let spine=radial(k)*(.14*y*y)+radial(k+.9)*(.14*sin(2.*y+t));
     let fins=pow(.5+.5*cos(7.*a+2.*y+k+t),4.)*r;
     let stretch=1.+.14*y*sin(k)+m.palette.w*(.12+.11*m.sound.y)*fins;
-    return radial(a)*r*stretch*(1.+noise*warp)*sqrt(1.+.72*h2)+vec3f(0,y,0)+spine;
+    // A slow swell travels from the head down the body, so it breathes as it flows.
+    let swell=1.+.09*sin(1.3*t-1.7*y+k)+.04*sin(2.1*t+2.3*y-k+a);
+    var q=radial(a)*r*stretch*swell*(1.+noise*warp)*sqrt(1.+.72*h2)+vec3f(0,y,0)+spine;
+    if halfSign<0. {
+        // The tail: smaller as it pinches away, drawn back along the flow and
+        // swaying a beat behind the head. Every term is zero at the waist.
+        let back=max(0.,-y);
+        let far=smoothstep(0.,1.,back/max(.5,h+width));
+        q=vec3f(q.x,q.y,q.z)*vec3f(1.-.45*breakup*far,1.-.25*breakup*far,1.-.45*breakup*far);
+        q.y-=trail*1.35*pow(back,1.6);
+        let sway=trail*back*back;
+        q.x+=.26*sway*sin(1.1*t-1.8*y+k);
+        q.z+=.2*sway*cos(.9*t-1.5*y-k);
+    }
+    return q*vec3f(m.garden.x,m.garden.y,m.garden.z);
 }
 fn orbitPath(x:f32,style:u32,k:f32,t:f32)->vec3f {
     if style==0u {return radial(x*2.+t)*(.76+.32*cos(3.*x)) +vec3f(0,.37*sin(3.*x),0);}
@@ -179,11 +199,12 @@ fn weave(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) row
             }
         }
         if kind==0u {
-            let spin=.84*sin(k+tide)+.34*cos(t);
-            p=vec3f(p.x,p.y*cos(spin)-p.z*sin(spin),p.z*cos(spin)+p.y*sin(spin));
-            n=vec3f(n.x,n.y*cos(spin)-n.z*sin(spin),n.z*cos(spin)+n.y*sin(spin));
+            // Head into the flow, tail behind, slowly rolling about the long axis.
+            let spin=angle+.34*cos(t);
+            p=alignY(spinY(p,spin),bdy.up);
+            n=alignY(spinY(n,spin),bdy.up);
         }
-        let roll=select(angle,0.,kind==3u);
+        let roll=select(angle,0.,kind==3u || kind==0u);
         vertices[(id*33u+row)*lanes+j]=Vertex(center+size*tilt(p,roll),uv,tilt(n,roll),pack4x8unorm(vec4f(glow,1)));
     }
 }

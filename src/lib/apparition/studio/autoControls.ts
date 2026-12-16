@@ -34,7 +34,7 @@ const WORLD_PICKS: Record<string, [string, number][]> = {
   world: [['travelSpeed', 2], ['turbulence', 4], ['scaleVariety', 6]],
   palette: [['hue', 0], ['electric', 3]],
   response: [['audioDrive', 3]],
-  mercury: [['fusion', 4], ['lavaGlow', 6]],
+  mercury: [['fusion', 4], ['mercuryTrail', 5], ['mercuryWidth', 6], ['lavaGlow', 7]],
   tendrils: [['tendrilFlow', 5], ['filament', 5]],
   garden: [['plantHeight', 6], ['plantGlow', 7]],
 };
