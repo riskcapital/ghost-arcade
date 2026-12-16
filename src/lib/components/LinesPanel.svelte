@@ -7,6 +7,7 @@
   } from '../lines/sequence';
   import { project, selectedLayer, layers, scheduleHistorySnapshot } from '../stores/layers';
   import { linesStore } from '../stores/lines';
+  import Creative3dControls from './Creative3dControls.svelte';
   import { generateUUID } from '../types';
   import type {
     LinesContent,
@@ -404,6 +405,7 @@
       <span class="lp-title">Lines</span>
       <span class="el-badge">{elements.length}</span>
     </div>
+    {#if layer?.type === 'lines' && !compact}<div class="c3d-wrap"><Creative3dControls {layer} /></div>{/if}
 
     <!-- Compact elements list — always visible -->
     {#if elements.length > 0}

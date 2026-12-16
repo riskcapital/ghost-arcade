@@ -115,6 +115,8 @@ pub(crate) enum Producer {
     Sculpture { count: u32, rows: Vec<i32>, params: super::data_sculpture::SculptParams },
     /// A data room (`data_room.rs`): bars from DataHub history rows.
     Room { rows: Vec<i32>, params: super::data_room::RoomParams, body: Material, glow: f32 },
+    /// A Lines, Light Painting, Text or SVG layer in Apparition 3D (`creative3d.rs`).
+    Creative(Box<super::creative3d::Spec>),
     /// Known producer kinds that have no Forge geometry yet.
     Pending { kind: String, source_id: String },
 }
@@ -337,6 +339,7 @@ impl Producer {
             }),
             "apparition" => Producer::Apparition(Box::new(super::apparition::Spec::parse(v))),
             "particleSystem" => Producer::ParticleSystem(Box::new(super::particles::ParticleSpec::parse(v))),
+            "creative" => Producer::Creative(Box::new(super::creative3d::Spec::parse(v))),
             "mill" => Producer::Mill(super::mill::Settings {
                 speed: f(v, "speed", 0., 2., 0.72),
                 pressure: f(v, "pressure", 0., 1., 0.43),
@@ -911,6 +914,7 @@ pub(crate) struct ForgeLayer {
     tectonic: Option<super::tectonic::Engine>,
     loom: Option<super::loom::Loom>,
     mill: Option<super::mill::Mill>,
+    creative: Option<super::creative3d::Creative3d>,
     apparition: Vec<super::apparition::Runtime>,
     blocks: Option<super::blocks::Engine>,
     interactive: Option<super::interactive_stage::Engine>,
@@ -1000,6 +1004,7 @@ impl ForgeLayer {
             tectonic: None,
             loom: None,
             mill: None,
+            creative: None,
             apparition: Vec::new(),
             blocks: None,
             interactive: None,
@@ -1351,6 +1356,20 @@ impl ForgeLayer {
             models.push(model);
             meshes.push(MeshDraw { mesh, model, prev_model, material, casts_shadow, look: model_look.0, texture: model_look.1 });
         }
+        let mut creative_camera = None;
+        match desc.producers.iter().find_map(|p| if let Producer::Creative(c) = p { Some(c) } else { None }) {
+            Some(spec) => {
+                // Framed on the layer's own surface, as the 2D layer drew it.
+                let aspect = self.forge.display_aspect.unwrap_or(self.width as f32 / self.height.max(1) as f32);
+                let spec = super::creative3d::Spec { aspect, ..(**spec).clone() };
+                let (position, target, focal_length_mm) = super::creative3d::surface_camera(aspect);
+                creative_camera = Some(Camera { position, target, focal_length_mm, roll: 0.0, sensor_width_mm: 36.0, focus_distance: position[2], ..desc.camera });
+                let creative = self.creative.get_or_insert_with(Default::default);
+                creative.update(device, queue, &spec, time);
+                meshes.extend(creative.draws(&spec));
+            }
+            None => self.creative = None,
+        }
         if let Some(settings) = desc.producers.iter().find_map(|p| match p {
             Producer::Mill(settings) => Some(settings),
             _ => None,
@@ -1639,8 +1658,8 @@ impl ForgeLayer {
             self.prev_lamps = lamps;
             self.prev_time = time;
         }
-        let mut camera = blocks_camera.or(interactive_camera).or(mercurial_camera).unwrap_or_else(|| loop_camera(desc.camera, desc.motion, desc.loop_camera, time, desc.loop_period));
-        if let Some(rig) = desc.rig.as_ref().filter(|_| blocks_camera.is_none() && interactive_camera.is_none() && mercurial_camera.is_none() && (desc.loop_period <= 0.0 || desc.loop_camera == LoopCamera::Scene)) {
+        let mut camera = blocks_camera.or(interactive_camera).or(mercurial_camera).or(creative_camera).unwrap_or_else(|| loop_camera(desc.camera, desc.motion, desc.loop_camera, time, desc.loop_period));
+        if let Some(rig) = desc.rig.as_ref().filter(|_| blocks_camera.is_none() && interactive_camera.is_none() && mercurial_camera.is_none() && creative_camera.is_none() && (desc.loop_period <= 0.0 || desc.loop_camera == LoopCamera::Scene)) {
             let lamps: Vec<[f32; 3]> = lights.iter().map(|l| l.position).collect();
             let dt = if self.prev.is_some() { frame_dt } else { 0.0 };
             camera = rig.apply(camera, time, &lamps, &mut self.rig_focus, dt);
