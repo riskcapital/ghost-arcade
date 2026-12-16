@@ -7,7 +7,7 @@ import { effectParamLabels } from '../effects/effectUX';
 import { getShaderDef } from '../renderer/gpuShaderCatalog';
 import { gpuLineValue } from './gpuParamValues';
 import { SPLAT_AUTOMATABLE_PARAMS } from '../splat/splatParamSchema';
-import { SPLAT_APPARITION_GROUP } from '../splat/splatForge';
+import { SPLAT_APPARITION_GROUP, splatUsesForge } from '../splat/splatForge';
 import { readTextParam, TEXT_AUTOMATABLE_PARAMS } from '../text/textParamSchema';
 import { SVG_AUTOMATABLE_PARAMS } from '../svg/svgParamSchema';
 import { MODEL3D_AUTOMATABLE_PARAMS } from '../model3d/model3dParamSchema';
@@ -147,7 +147,7 @@ export function discoverKeyframeableParams(layer: Layer): KeyframeableParam[] {
   if (layer.type === 'splat' && layer.splatContent) {
     const content = layer.splatContent as unknown as Record<string, unknown>;
     // Apparition's controls are offered while the layer is in Apparition (forgeMode) mode.
-    const forge = content.forgeMode === true;
+    const forge = splatUsesForge(content);
     for (const def of SPLAT_AUTOMATABLE_PARAMS) {
       if (def.group === SPLAT_APPARITION_GROUP && !forge) continue;
       const value = content[def.key];

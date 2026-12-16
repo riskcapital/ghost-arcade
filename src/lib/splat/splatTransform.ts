@@ -314,3 +314,18 @@ export function suggestSplatAutoLevel(data: PLYData): SplatAutoLevelSuggestion {
   const [rotationX, rotationY, rotationZ] = rotationToWorldUp(sourceUp);
   return { rotationX, rotationY, rotationZ, confidence: 0.25 };
 }
+
+/**
+ * The Three.js splat renderer's lens shift as `PerspectiveCamera.setViewOffset`
+ * offsets (pixels). It must move the picture as the native point graph does
+ * (splatNative.ts `splatViewProjection`): x_ndc − panX·0.04, y_ndc + panY·0.04,
+ * which is what Auto Map's projector calibration solves for
+ * (projectorSplat.ts `splatProjectorCamera`).
+ */
+export function splatViewOffset(panX: number | undefined, panY: number | undefined, width: number, height: number): { x: number; y: number } {
+  const px = (Number.isFinite(panX) ? (panX as number) : 0) * 0.02;
+  const py = (Number.isFinite(panY) ? (panY as number) : 0) * 0.02;
+  // A view window moved right by x pixels moves the picture left by 2x/width
+  // in NDC; down by y pixels moves it up by 2y/height.
+  return { x: px * width, y: py * height };
+}

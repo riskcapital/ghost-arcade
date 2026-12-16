@@ -52,6 +52,8 @@ pub(crate) mod radiance_cascades;
 /// its G-buffer/fog/optics passes, the matter (SDF + MPM) passes and the 4D splat passes, built in here.
 pub(crate) const CORE_SHADER_IDS: &[&str] = &["forge/gbuffer-v1", "forge/matter-v1", "forge/splat-4d-v1"];
 pub(crate) mod splat_4d;
+pub(crate) mod splat_frame;
+pub(crate) mod forge_models;
 pub(crate) mod ssr;
 pub(crate) mod taa;
 pub(crate) mod finish;
@@ -109,6 +111,8 @@ mod matter_stills;
 mod splat_tests;
 #[cfg(test)]
 mod particle_field_stills;
+#[cfg(test)]
+mod au_stills;
 #[cfg(test)]
 mod loop_closure_tests;
 
@@ -460,11 +464,15 @@ pub(crate) struct OpticsSettings {
     /// Internal render scale for temporal upscaling (0.5..=1.0; 1.0 = native).
     /// Values below 1.0 automatically enable TAA resolve to full output size.
     pub(crate) render_scale: f32,
+    /// Coverage alpha: what the scene drew is opaque, the empty background
+    /// zero RGB at zero alpha, so the layers below show (a 3D model layer
+    /// without its stage, model3dApparition.ts).
+    pub(crate) cutout: bool,
 }
 
 impl Default for OpticsSettings {
     fn default() -> Self {
-        Self { bloom: 0.06, streak: 0.04, dispersion: 0.0025, exposure: 1.0, shutter: 0.5, vignette: 0.35, dither: 1.0, max_coc: 28.0, aa: false, taa: false, ssr: 0.0, reactive_glass: false, render_scale: 1.0 }
+        Self { bloom: 0.06, streak: 0.04, dispersion: 0.0025, exposure: 1.0, shutter: 0.5, vignette: 0.35, dither: 1.0, max_coc: 28.0, aa: false, taa: false, ssr: 0.0, reactive_glass: false, render_scale: 1.0, cutout: false }
     }
 }
 

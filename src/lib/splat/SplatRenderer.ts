@@ -19,6 +19,7 @@ import {
   normalizedGaussianScale,
   normalizedSplatPosition,
   resolveSplatCameraDistance,
+  splatViewOffset,
 } from './splatTransform';
 import { resolveSplatAnimationClock, smoothSplatAudio } from './splatMotion';
 
@@ -2364,24 +2365,16 @@ export class SplatRenderer {
 
     // Now apply pan as a view offset - this shifts what we see without rotating
     // Pan is applied in screen space by adjusting the projection matrix offset
-    const panX = (content.cameraPanX ?? 0) * 0.02; // Scale for reasonable movement
-    const panY = (content.cameraPanY ?? 0) * 0.02;
+    const panX = content.cameraPanX ?? 0;
+    const panY = content.cameraPanY ?? 0;
 
-    // Set the camera's view offset for true screen-space panning
-    // This shifts the rendered view without changing camera orientation
+    // Set the camera's view offset for true screen-space panning, moving the
+    // picture exactly as the native point graph does (splatViewOffset).
     if (panX !== 0 || panY !== 0) {
       const width = this.canvas ? this.canvas.width : this._width;
       const height = this.canvas ? this.canvas.height : this._height;
-      // setViewOffset(fullWidth, fullHeight, offsetX, offsetY, width, height)
-      // Using offsets as fractions of the view
-      this.camera.setViewOffset(
-        width,
-        height,
-        -panX * width, // negative because we want right = positive X on screen
-        panY * height, // positive because we want up = positive Y on screen
-        width,
-        height,
-      );
+      const offset = splatViewOffset(panX, panY, width, height);
+      this.camera.setViewOffset(width, height, offset.x, offset.y, width, height);
       this.camera.updateProjectionMatrix();
     } else {
       // Clear any view offset when pan is zero

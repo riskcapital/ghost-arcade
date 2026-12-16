@@ -842,6 +842,14 @@ impl App {
                     }
                 }
                 "set_native_graph_layer" => self.apply_native_graph_layer(command),
+                "upload_forge_model" => {
+                    if let Err(err) = crate::ghost_forge::forge_models::apply_command(command) {
+                        self.last_shader_error = Some(err);
+                        dropped = dropped.saturating_add(1);
+                        continue;
+                    }
+                    self.pending_render_retry = true;
+                }
                 "update_native_graph_buffer" => {
                     if let Err(err) = self.apply_update_native_graph_buffer(command) {
                         self.last_shader_error = Some(err);
