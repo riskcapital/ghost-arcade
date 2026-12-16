@@ -90,6 +90,19 @@ fn light_volume(@builtin(global_invocation_id) id: vec3u) {
     // A radiance cache: what a white grain here sends toward the camera.
     // Grains look it up instead of lighting themselves, one fetch each.
     let view = normalize(frame.cam_pos.xyz - p);
-    let lit = light_matter(p, vec3f(1.0), view, VolumeSample(vec4f(t1, t2, ao, d), glow, grad));
+    var lit = light_matter(p, vec3f(1.0), view, VolumeSample(vec4f(t1, t2, ao, d), glow, grad));
+    // Emissive cores inside the cloud (the first nuclei): their light
+    // marched through the grains, so it visibly scatters out between them.
+    let cores = min(u32(field.extra.w), 4u);
+    for (var k = 0u; k < cores; k++) {
+        let c = field.nuclei[k];
+        let to_core = c.xyz - p;
+        let d2 = dot(to_core, to_core);
+        let l = to_core * inverseSqrt(max(d2, 1e-6));
+        let tr = transmittance(p, c.xyz, jitter);
+        let hg = henyey_greenstein(dot(-l, view), field.look3.x) * 12.566;
+        let size2 = field.extra2.w * field.extra2.w;
+        lit += field.extra2.rgb * field.extra.z * c.w * tr * hg * 0.318 / (d2 + size2);
+    }
     textureStore(lit_out, id, vec4f(lit, d));
 }

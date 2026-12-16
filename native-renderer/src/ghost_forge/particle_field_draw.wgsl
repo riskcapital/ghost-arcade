@@ -216,7 +216,10 @@ fn fs_sphere(in: SphereOut) -> GOut {
     let metal = select(field.sphere.x, 0.0, mode == 2u);
     let rough = clamp(field.sphere.y * (0.8 + 0.4 * seed), 0.02, 1.0);
     let a = rough * rough;
-    let trace = i32(field.sphere2.w);
+    // Level of detail: beyond the trace distance a bead reflects only the
+    // room (no rays, no screen trace); near ones get the full treatment.
+    let far = field.extra.x > 0.0 && t > field.extra.x;
+    let trace = select(i32(field.sphere2.w), 0, far);
     var f0 = mix(vec3f(0.04), albedo, metal);
     if (mode == 2u) { let f = (field.sphere2.x - 1.0) / (field.sphere2.x + 1.0); f0 = vec3f(f * f); }
     let diffuse = albedo * (1.0 - metal) * select(1.0, 0.0, mode == 2u);
@@ -266,7 +269,7 @@ fn fs_sphere(in: SphereOut) -> GOut {
         }
     }
     // The screen only where no sphere was hit (it is the dearer trace).
-    if (!traced && frame.taa.w > 0.0 && rough < 0.5) {
+    if (!traced && !far && frame.taa.w > 0.0 && rough < 0.5) {
         let ssr = ssr_trace(hit, n, rr);
         refl = mix(refl, ssr.rgb, ssr.a);
     }

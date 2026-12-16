@@ -77,10 +77,10 @@ fn torus_knot_points(n: usize, rng: &mut Rng, center: Vec3, size: f32) -> Vec<Ve
         .collect()
 }
 
-// ---- 1. Pigment: three million self-shadowed grains, a slow pour ----
+// ---- 1. Pigment: two million self-shadowed grains, a slow pour ----
 
 fn pigment() -> Look {
-    let n = 3_000_000usize;
+    let n = 2_000_000usize;
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
     let center = [0.0, 1.55, 0.0];
     let knot = torus_knot_points(n, &mut rng, center, 0.34);
@@ -106,7 +106,7 @@ fn pigment() -> Look {
         volume_center: center,
         volume_half: 1.9,
         volume_res: 128,
-        density: 0.045,
+        density: 0.068,
         extinction: 7.0,
         occlusion: 1.2,
         curl: [0.55, 0.85, 0.1, 0.4],
@@ -141,77 +141,82 @@ fn pigment() -> Look {
     }
 }
 
-// ---- 2. Mercury murmuration: boids of mirror spheres ----
+// ---- 2. Mercury murmuration: a vast flock sheet folding over itself ----
 
 fn murmuration() -> Look {
-    let n = 9_000usize;
+    let n = 160_000usize;
     let mut rng = Rng(0x2545_f491_4f6c_dd1d);
     let mut init = FieldInit::default();
-    // The flock's shape: a thin sheet twisting through an S, wide in its
-    // middle. The birds hold to it loosely, align with their neighbours and
-    // ride the flow, so it ripples and thins like a real murmuration.
+    // A long sheet whose cross-direction turns half over along its length,
+    // so it folds over itself like a murmuration rolling; thick enough to
+    // read as a body of birds, thin at its edges.
     let curve = |u: f32| {
         let a = std::f32::consts::PI * (u - 0.5);
-        [2.4 * a.sin(), 1.9 + 0.6 * (std::f32::consts::TAU * u).sin(), -0.8 * (2.0 * a).cos()]
+        [4.2 * a.sin(), 2.6 + 1.1 * (std::f32::consts::TAU * u * 0.8).sin(), -2.0 * (1.6 * a).cos()]
     };
     for _ in 0..n {
         let u = rng.next();
         let v = rng.range(-1.0, 1.0);
         let c = curve(u);
-        let d = curve((u + 0.01).min(1.0));
+        let d = curve((u + 0.005).min(1.0));
         let t = super::camera::normalize(super::camera::sub(d, c));
         let side = super::camera::normalize(super::camera::cross(t, [0.0, 1.0, 0.0]));
         let up = super::camera::cross(side, t);
-        let twist = 1.6 * std::f32::consts::PI * u;
-        let width = 0.15 + 0.6 * (std::f32::consts::PI * u).sin();
-        let j = rng.ball();
-        let across = [side[0] * twist.cos() + up[0] * twist.sin(), side[1] * twist.cos() + up[1] * twist.sin(), side[2] * twist.cos() + up[2] * twist.sin()];
-        let p: Vec3 = std::array::from_fn(|k| c[k] + across[k] * v * width + j[k] * 0.02);
-        init.pos.push([p[0], p[1], p[2], rng.range(0.01, 0.024)]);
-        init.vel.push([t[0] * 0.5, t[1] * 0.5, t[2] * 0.5, 0.0]);
+        let twist = std::f32::consts::PI * (1.1 * u + 0.15 * (u * 9.0).sin());
+        let width = 0.5 + 1.1 * (std::f32::consts::PI * u).sin().powf(0.6);
+        let across: Vec3 = std::array::from_fn(|k| side[k] * twist.cos() + up[k] * twist.sin());
+        let normal: Vec3 = std::array::from_fn(|k| up[k] * twist.cos() - side[k] * twist.sin());
+        let thick = (1.0 - v.abs()).sqrt() * 0.16 * rng.range(-1.0, 1.0);
+        let p: Vec3 = std::array::from_fn(|k| c[k] + across[k] * v * width + normal[k] * thick);
+        init.pos.push([p[0], p[1], p[2], rng.range(0.007, 0.016)]);
+        init.vel.push([t[0] * 0.7, t[1] * 0.7, t[2] * 0.7, 0.0]);
         init.home.push([p[0], p[1], p[2], rng.next()]);
         init.home_b.push([p[0], p[1], p[2], 0.0]);
     }
     let spec = FieldSpec {
         count: n as u32,
         neighbours: n as u32,
-        cell: 0.1,
+        cell: 0.06,
         splat: 0..0,
         spheres: 0..n as u32,
-        volume_center: [0.0, 1.9, 0.0],
-        volume_half: 2.8,
+        volume_center: [0.0, 2.6, -0.6],
+        volume_half: 4.8,
         volume_res: 64,
-        density: 0.1,
-        extinction: 2.0,
+        density: 0.03,
+        extinction: 1.5,
         occlusion: 1.0,
-        curl: [0.4, 0.7, 0.12, 0.35],
-        drift: [0.0, 0.0, 0.0, 0.6],
-        boids: [1.2, 0.0, 0.5, 2.0],
-        target: [1.0, 1.4, 0.0, 0.0],
-        target2: [0.6, 0.0, 0.0, 0.0],
+        curl: [0.35, 0.55, 0.1, 0.35],
+        drift: [0.0, 0.0, 0.0, 0.5],
+        boids: [1.0, 0.0, 0.6, 2.0],
+        target: [1.0, 1.0, 0.0, 0.0],
+        target2: [0.5, 0.0, 0.0, 0.0],
         phys: [0.0, -10.0, 0.0, 0.05],
-        palette: [[0.9, 0.91, 0.93, 0.0], [0.0; 4], [0.0; 4], [0.0; 4]],
-        look: [0.0, 0.0, 1.0, 1.0],
-        sphere: [1.0, 0.03, 0.0, 1.0],
+        palette: [[0.86, 0.87, 0.9, 0.0], [0.0; 4], [0.0; 4], [0.0; 4]],
+        look: [0.0, 0.0, 1.0, 0.6],
+        sphere: [1.0, 0.025, 0.0, 1.0],
         sphere2: [1.5, 0.0, 0.0, 6.0],
+        trace_distance: 5.0,
         ..FieldSpec::default()
     };
-    let mut o = optics(1.0);
+    let mut o = optics(1.05);
     o.ssr = 1.0;
-    o.max_coc = 30.0;
+    o.max_coc = 26.0;
+    o.bloom = 0.07;
     Look {
         name: "mercury-murmuration",
         spec,
         init,
-        camera: camera([1.2, 1.3, 4.2], [0.0, 1.9, 0.0], 35.0, 2.8),
+        // Low and close under the near end of the sheet, looking up and
+        // along it as it rolls away into the dark.
+        camera: camera([4.2, 1.5, 6.3], [-0.2, 2.6, -0.8], 30.0, 5.6),
         lights: vec![
-            spot([-2.0, 6.5, 2.5], [0.0, 1.9, 0.0], [1.0, 0.9, 0.8], 1400.0, 0.5, true),
-            spot([3.0, 2.2, -4.0], [0.0, 1.9, 0.0], [0.35, 0.55, 1.0], 1200.0, 0.5, false),
+            spot([-1.5, 8.0, 3.5], [0.5, 2.6, -0.8], [1.0, 0.92, 0.82], 2600.0, 0.55, true),
+            spot([-2.0, 3.5, -7.0], [0.5, 2.6, -0.6], [0.45, 0.62, 1.0], 2200.0, 0.5, false),
         ],
         fog: no_fog(),
         optics: o,
-        ambient: Ambient { sky: [0.004, 0.0045, 0.006], ground: [0.001, 0.001, 0.001], strips: 1.2 },
-        floor: Some(Material { albedo: [0.015, 0.015, 0.017], roughness: 0.08, metallic: 0.0, emissive: [0.0; 3], clearcoat: 1.0, fade: 12.0, finish: Finish::NONE }),
+        ambient: Ambient { sky: [0.0015, 0.0017, 0.0022], ground: [0.0005; 3], strips: 0.45 },
+        floor: None,
         preroll: 3.0,
         animate: still_animate,
         point_shadows: false,
@@ -220,16 +225,16 @@ fn murmuration() -> Look {
     }
 }
 
-// ---- 3. Glass cubes in a vortex, real shadows ----
+// ---- 3. Glass cubes in a vortex on black, partial shadows ----
 
 fn glass_cubes() -> Look {
-    let n = 5_000usize;
+    let n = 3_200usize;
     let mut rng = Rng(0x0bad_cafe_1234_5678);
     let mut init = FieldInit::default();
     for _ in 0..n {
         let a = rng.range(0.0, std::f32::consts::TAU);
-        let y = rng.range(0.2, 3.4);
-        let r = 0.2 + 0.32 * y + rng.range(-0.12, 0.12);
+        let y = rng.range(0.2, 3.2);
+        let r = 0.15 + 0.3 * y + rng.range(-0.1, 0.1);
         init.pos.push([a.cos() * r, y, a.sin() * r, rng.range(0.05, 0.13)]);
         init.vel.push([0.0, 0.0, 0.0, rng.range(0.0, 6.0)]);
         init.home.push([0.0, 0.0, 0.0, rng.next()]);
@@ -241,124 +246,123 @@ fn glass_cubes() -> Look {
         meshes: 0..n as u32,
         volume_center: [0.0, 1.7, 0.0],
         volume_half: 2.2,
-        volume_res: 48,
+        volume_res: 32,
         density: 0.0,
         extinction: 0.0,
         curl: [0.12, 0.9, 0.12, 0.3],
         drift: [0.0, 0.0, 0.0, 1.0],
         swirl: [0.0, 1.0, 0.0, 0.9],
         swirl_center: [0.0, 0.0, 0.0, -0.08],
-        emit: [3.0, 5.0, 8.0, 0.3],
+        emit: [3.0, 5.0, 8.0, 0.25],
         emit_center: [0.0, 0.15, 0.0, 0.4],
         phys: [-0.32, 0.05, 0.0, 0.05],
-        palette: [[0.8, 0.88, 0.9, 0.0], [0.15, 0.1, 0.08, 1.0], [1.0, 1.0, 1.0, 0.0], [0.55, 0.3, 0.15, 0.0]],
-        look: [0.0, 0.0, 1.0, 1.0],
+        palette: [[0.86, 0.92, 0.95, 0.0], [0.0; 4], [0.0; 4], [0.0; 4]],
+        look: [0.0, 0.0, 1.0, 0.3],
         mesh: [0.0, 0.02, 1.0, 1.1],
-        mesh2: [1.0, 0.0, 0.0, 0.25],
+        mesh2: [1.0, 0.0, 0.0, 0.2],
         mesh_shape: Shape::Cube,
+        glass_shadow: 0.6,
         ..FieldSpec::default()
     };
     let mut o = optics(1.0);
     o.ssr = 1.0;
-    let wall = compose(&translation([0.0, 4.0, -5.2]), &scale([24.0, 10.0, 0.2]));
-    let warm_strip = compose(&translation([-1.1, 2.4, -5.0]), &scale([0.55, 4.6, 0.1]));
-    let cool_strip = compose(&translation([1.4, 2.4, -5.0]), &scale([0.35, 4.6, 0.1]));
+    o.bloom = 0.08;
+    o.streak = 0.05;
     Look {
         name: "glass-vortex",
         spec,
         init,
-        camera: camera([3.6, 1.2, 6.0], [0.0, 1.7, 0.0], 35.0, 5.6),
+        camera: camera([3.8, 1.1, 6.4], [0.0, 1.55, 0.0], 35.0, 4.0),
         lights: vec![
-            spot([1.2, 7.5, 1.6], [0.0, 0.0, 0.0], [1.0, 0.95, 0.88], 2600.0, 0.38, true),
-            spot([-4.0, 2.0, -2.0], [0.0, 1.5, 0.0], [1.0, 0.45, 0.2], 600.0, 0.45, false),
-            spot([4.0, 2.5, -2.5], [0.0, 1.5, 0.0], [0.25, 0.55, 1.0], 600.0, 0.45, false),
+            // One hard spot straight down, and a cold rim from behind.
+            spot([0.3, 7.5, 0.4], [0.0, 0.0, 0.0], [1.0, 0.95, 0.88], 3400.0, 0.3, true),
+            spot([-2.5, 2.8, -5.0], [0.0, 1.6, 0.0], [0.4, 0.6, 1.0], 2400.0, 0.4, false),
+            spot([5.0, 1.8, 1.0], [0.0, 1.6, 0.0], [1.0, 0.7, 0.45], 900.0, 0.35, false),
         ],
         fog: no_fog(),
         optics: o,
-        ambient: Ambient { sky: [0.012, 0.013, 0.015], ground: [0.004, 0.004, 0.004], strips: 0.6 },
-        floor: Some(Material { albedo: [0.32, 0.32, 0.33], roughness: 0.35, metallic: 0.0, emissive: [0.0; 3], clearcoat: 0.3, fade: 0.0, finish: Finish::NONE }),
+        ambient: Ambient { sky: [0.002, 0.0022, 0.0026], ground: [0.0005; 3], strips: 2.2 },
+        floor: Some(Material { albedo: [0.012, 0.012, 0.013], roughness: 0.07, metallic: 0.0, emissive: [0.0; 3], clearcoat: 1.0, fade: 6.0, finish: Finish::NONE }),
         preroll: 6.0,
         animate: still_animate,
         point_shadows: false,
         picture: None,
-        extra: vec![
-            (wall, Material { albedo: [0.0; 3], roughness: 0.9, metallic: 0.0, emissive: [0.45, 0.43, 0.41], clearcoat: 0.0, fade: 0.0, finish: Finish::NONE }),
-            (warm_strip, Material { albedo: [0.0; 3], roughness: 1.0, metallic: 0.0, emissive: [5.0, 3.6, 2.4], clearcoat: 0.0, fade: 0.0, finish: Finish::NONE }),
-            (cool_strip, Material { albedo: [0.0; 3], roughness: 1.0, metallic: 0.0, emissive: [1.6, 2.6, 5.0], clearcoat: 0.0, fade: 0.0, finish: Finish::NONE }),
-        ],
+        extra: Vec::new(),
     }
 }
 
-// ---- 4. Atoms: nuclei, orbitals and the web between them ----
+// ---- 4. Atoms: a hero atom at the lens, two receding ----
 
 fn atoms_animate(spec: &mut FieldSpec, t: f32) {
-    // A ring of six, breathing apart and together, turning slowly.
-    let mut nuclei = Vec::new();
-    for k in 0..6 {
-        let a = k as f32 / 6.0 * std::f32::consts::TAU + t * 0.08;
-        let r = 1.25 + 0.12 * (t * 0.5 + k as f32).sin();
-        nuclei.push([a.cos() * r, 1.7 + 0.35 * (a * 2.0).sin(), a.sin() * r * 0.75, 0.16]);
-    }
-    spec.nuclei = nuclei;
+    let bob = |k: f32| 0.05 * (t * 0.4 + k).sin();
+    spec.nuclei = vec![
+        [0.55, 1.75 + bob(0.0), 1.6, 0.17],
+        [-1.3, 2.05 + bob(1.3), -1.6, 0.17],
+        [2.0, 1.45 + bob(2.6), -5.2, 0.17],
+    ];
 }
 
 fn atoms() -> Look {
-    let n = 420_000usize;
-    let balls = 6 * 220;
+    let n = 260_000usize;
+    let balls = 3 * 260;
     let mut rng = Rng(0x1234_5678_9abc_def1);
     let mut init = FieldInit::default();
     for k in 0..n {
         let b = rng.ball();
-        init.pos.push([b[0] * 2.0, 1.7 + b[1], b[2] * 2.0, if k < balls { rng.range(0.028, 0.04) } else { 0.002 }]);
+        init.pos.push([b[0] * 2.0, 1.7 + b[1], b[2] * 2.0, if k < balls { rng.range(0.024, 0.034) } else { 0.0016 }]);
         init.vel.push([0.0; 4]);
         init.home.push([0.0, 0.0, 0.0, rng.next()]);
         init.home_b.push([0.0, 0.0, 0.0, 0.0]);
     }
-    let links_end = 60_000u32;
+    let links_end = 40_000u32;
     let mut spec = FieldSpec {
         count: n as u32,
         neighbours: links_end,
-        cell: 0.17,
+        cell: 0.15,
         splat: balls as u32..n as u32,
         spheres: 0..balls as u32,
         links: balls as u32..links_end,
-        volume_center: [0.0, 1.7, 0.0],
-        volume_half: 2.4,
-        volume_res: 112,
+        volume_center: [0.3, 1.8, -1.6],
+        volume_half: 4.6,
+        volume_res: 96,
         density: 0.06,
         extinction: 4.0,
         occlusion: 1.0,
-        curl: [0.05, 2.0, 0.2, 0.0],
+        curl: [0.04, 2.0, 0.2, 0.0],
         drift: [0.0, 0.0, 0.0, 0.5],
-        atoms: [6.0, 0.0, 0.35, 1.6],
-        atoms2: [3.0, 0.08, 1.4, 0.6],
+        atoms: [3.0, 0.0, 0.35, 1.6],
+        atoms2: [3.0, 0.05, 1.4, 0.35],
         target: [2.0, 9.0, 0.0, 0.0],
         target2: [4.5, 0.0, 0.0, 0.0],
         phys: [0.0, -10.0, 0.0, 0.2],
-        palette: [[0.55, 0.5, 0.5, 6.0], [0.45, 0.42, 0.45, 0.83], [1.0, 1.0, 1.0, 0.0], [0.0, 0.2, 0.45, 0.0]],
-        look: [0.02, 14.0, 1.0, 0.3],
-        look2: [0.3, 0.03, 1.0, 0.25],
-        look3: [0.25, 0.4, 1.0, 0.45],
-        sphere: [1.0, 0.12, 1.0, 0.0],
-        sphere2: [1.5, 0.0, 1.2, 6.0],
-        conn: [0.15, 2.0, 1.1, 4.0],
+        // Restrained: warm bone to amber, the far atom a cold steel.
+        palette: [[0.74, 0.6, 0.46, 6.0], [0.16, 0.14, 0.16, 1.0], [1.0, 1.0, 1.0, 0.0], [0.0, 0.1, 0.25, 0.0]],
+        look: [0.01, 10.0, 0.9, 0.25],
+        look2: [0.35, 0.03, 1.0, 0.25],
+        look3: [0.25, 0.4, 1.0, 0.35],
+        sphere: [1.0, 0.16, 1.0, 0.0],
+        sphere2: [1.5, 0.0, 0.25, 6.0],
+        conn: [0.14, 2.0, 1.0, 2.4],
         ..FieldSpec::default()
     };
     atoms_animate(&mut spec, 0.0);
     let mut o = optics(1.0);
-    o.bloom = 0.08;
+    o.bloom = 0.07;
+    o.max_coc = 40.0;
+    let mut cam = camera([1.2, 2.05, 4.4], [0.3, 1.75, 0.0], 50.0, 1.8);
+    cam.focus_distance = 2.95;
     Look {
         name: "atoms",
         spec,
         init,
-        camera: camera([0.3, 2.5, 5.6], [0.0, 1.7, 0.0], 35.0, 4.0),
+        camera: cam,
         lights: vec![
-            spot([-3.0, 6.0, 3.0], [0.0, 1.6, 0.0], [1.0, 0.9, 0.8], 900.0, 0.5, true),
-            spot([3.0, 3.0, -3.0], [0.0, 1.7, 0.0], [0.4, 0.6, 1.0], 400.0, 0.5, false),
+            spot([-2.5, 6.0, 4.0], [0.4, 1.7, 0.6], [1.0, 0.88, 0.74], 1100.0, 0.5, true),
+            spot([2.5, 3.0, -7.0], [0.0, 1.8, -2.0], [0.4, 0.55, 1.0], 900.0, 0.5, false),
         ],
         fog: no_fog(),
         optics: o,
-        ambient: Ambient { sky: [0.01, 0.01, 0.014], ground: [0.003, 0.003, 0.003], strips: 0.4 },
+        ambient: Ambient { sky: [0.002, 0.002, 0.003], ground: [0.0005; 3], strips: 0.4 },
         floor: None,
         preroll: 3.0,
         animate: atoms_animate,
@@ -368,29 +372,25 @@ fn atoms() -> Look {
     }
 }
 
-// ---- 5. Constellation: wire solids and the lines between them, shallow focus ----
-
-fn gyroid(p: Vec3) -> f32 {
-    let s = 2.6;
-    let (x, y, z) = (p[0] * s, p[1] * s, p[2] * s);
-    (x.sin() * y.cos() + y.sin() * z.cos() + z.sin() * x.cos()) / s
-}
+// ---- 5. Constellation: a turning knot-shaped lattice, shallow focus ----
 
 fn constellation() -> Look {
-    let n = 36_000usize;
-    let wires = 420usize;
-    let links_end = 7_000usize;
+    let nodes = 9_000usize;
+    let n = 40_000usize;
+    let wires = 260usize;
     let mut rng = Rng(0x5151_7777_aaaa_3333);
-    let center = [0.0, 1.6, 0.0];
-    let sdf = |p: Vec3| {
-        let q = [p[0] - center[0], p[1] - center[1], p[2] - center[2]];
-        let ball = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2]).sqrt() - 1.9;
-        gyroid(q).abs().max(ball) - 0.02
+    let center = [0.0, 1.8, 0.0];
+    // A network sculpture: nodes over a torus knot's skin, connected to
+    // their nearest neighbours, with fine dust between.
+    let skin = {
+        let (v, i) = super::stills::torus_knot(2.0, 3.0, 0.42, 300, 24);
+        sample_mesh(&v, &i, n, &mut rng)
     };
-    let pts = sample_sdf(sdf, center, 2.0, 0.03, n, &mut rng);
     let mut init = FieldInit::default();
-    for (k, p) in pts.iter().enumerate() {
-        let size = if k < wires { rng.range(0.05, 0.15) } else if k < links_end { 0.005 } else { 0.0022 };
+    for (k, p0) in skin.iter().enumerate() {
+        let s = 0.62;
+        let p = [center[0] + p0[0] * s, center[1] + p0[1] * s, center[2] + p0[2] * s];
+        let size = if k < wires { rng.range(0.03, 0.07) } else if k < nodes { 0.0045 } else { 0.0018 };
         init.pos.push([p[0], p[1], p[2], size]);
         init.vel.push([0.0; 4]);
         init.home.push([p[0], p[1], p[2], rng.next()]);
@@ -398,111 +398,46 @@ fn constellation() -> Look {
     init.home_b = init.home.clone();
     let spec = FieldSpec {
         count: n as u32,
-        neighbours: links_end as u32,
-        cell: 0.42,
+        neighbours: nodes as u32,
+        cell: 0.13,
         splat: wires as u32..n as u32,
         wires: 0..wires as u32,
-        links: 0..links_end as u32,
+        links: 0..nodes as u32,
         volume_center: center,
-        volume_half: 2.2,
-        volume_res: 64,
+        volume_half: 2.4,
+        volume_res: 32,
         density: 0.0,
         extinction: 0.0,
-        curl: [0.12, 0.7, 0.1, 0.0],
+        curl: [0.04, 0.9, 0.1, 0.0],
         drift: [0.0, 0.0, 0.0, 1.0],
-        target: [1.0, 3.0, 0.0, 0.0],
-        target2: [1.5, 0.0, 0.0, 0.0],
+        swirl_center: [center[0], center[1], center[2], 0.0],
+        target: [1.0, 6.0, 0.0, 0.0],
+        target2: [2.5, 0.08, 0.0, 0.0],
         phys: [0.0, -10.0, 0.0, 0.1],
-        palette: [[0.62, 0.74, 1.0, 2.0], [0.08, 0.06, 0.02, 0.35], [1.0, 1.0, 1.0, 0.0], [0.0, 0.0, 0.0, 0.15]],
-        look: [0.15, 3.0, 0.4, 0.0],
-        look2: [0.5, 0.05, 1.0, 0.0],
-        look3: [0.0, 0.0, 0.0, 0.0],
-        wire: [1.4, 0.0, 3.5, 1.0],
-        wire_shape: Shape::Icosahedron,
-        conn: [0.42, 3.0, 1.1, 2.6],
-        ..FieldSpec::default()
-    };
-    let mut o = optics(1.0);
-    o.bloom = 0.1;
-    o.max_coc = 32.0;
-    Look {
-        name: "constellation",
-        spec,
-        init,
-        camera: camera([1.0, 1.9, 3.3], [0.0, 1.6, 0.0], 40.0, 2.0),
-        lights: vec![spot([0.0, 6.0, 2.0], [0.0, 1.6, 0.0], [0.8, 0.85, 1.0], 200.0, 0.6, false)],
-        fog: no_fog(),
-        optics: o,
-        ambient: Ambient { sky: [0.004, 0.005, 0.008], ground: [0.001, 0.001, 0.001], strips: 0.0 },
-        floor: None,
-        preroll: 2.0,
-        animate: still_animate,
-        point_shadows: false,
-        picture: None,
-        extra: Vec::new(),
-    }
-}
-
-// ---- 6. Nebula: soft puffs lit from inside by their own stars ----
-
-fn nebula() -> Look {
-    let n = 1_400_000usize;
-    let puffs = 3_000usize;
-    let mut rng = Rng(0xfeed_beef_0bad_f00d);
-    let mut init = FieldInit::default();
-    for k in 0..n {
-        // A tall rising column, twisting, thicker at its crown.
-        let h = rng.next();
-        let b = rng.ball();
-        let r = 0.35 + 0.9 * h * h;
-        let twist = h * 5.0;
-        let x = b[0] * r;
-        let z = b[2] * r;
-        let p = [x * twist.cos() - z * twist.sin(), 0.2 + h * 3.4 + b[1] * 0.2, x * twist.sin() + z * twist.cos()];
-        let size = if k < puffs { 1.0 } else { 0.0018 };
-        init.pos.push([p[0], p[1], p[2], size]);
-        init.vel.push([0.0; 4]);
-        init.home.push([p[0], p[1], p[2], rng.next()]);
-    }
-    init.home_b = init.home.clone();
-    let spec = FieldSpec {
-        count: n as u32,
-        splat: puffs as u32..n as u32,
-        soft: 0..puffs as u32,
-        volume_center: [0.0, 2.0, 0.0],
-        volume_half: 2.4,
-        volume_res: 112,
-        density: 0.03,
-        extinction: 6.0,
-        occlusion: 1.0,
-        curl: [0.55, 1.7, 0.08, 0.6],
-        drift: [0.0, 0.4, 0.0, 1.6],
-        swirl: [0.0, 1.0, 0.0, 0.25],
-        target: [1.0, 0.8, 0.0, 0.0],
-        target2: [0.6, 0.0, 0.0, 0.0],
-        phys: [0.0, -10.0, 0.0, 0.1],
-        palette: [[0.55, 0.32, 0.52, 2.0], [0.45, 0.3, 0.4, 0.28], [1.0, 1.0, 1.0, 0.0], [0.1, 0.25, 0.45, 0.6]],
-        look: [0.012, 30.0, 0.5, 0.04],
-        look2: [0.45, 0.04, 1.0, 0.35],
-        look3: [0.5, 0.3, 3.0, 0.6],
-        puff: [0.22, 0.4, 0.02, 2.2],
-        puff2: [0.0, 1.0, 0.0, 0.0],
+        palette: [[0.7, 0.8, 1.0, 0.0], [0.0; 4], [0.0; 4], [0.0; 4]],
+        look: [0.004, 6.0, 0.6, 0.0],
+        look2: [0.6, 0.05, 1.0, 0.0],
+        look3: [0.0, 0.0, 0.0, 0.3],
+        wire: [1.3, 0.0, 2.6, 1.0],
+        wire_shape: Shape::Octahedron,
+        conn: [0.12, 2.0, 1.1, 3.2],
         ..FieldSpec::default()
     };
     let mut o = optics(1.0);
     o.bloom = 0.09;
+    o.max_coc = 36.0;
+    let mut cam = camera([2.7, 2.7, 5.0], [0.0, 1.8, 0.0], 40.0, 2.0);
+    cam.focus_distance = 4.6;
     Look {
-        name: "nebula",
+        name: "constellation",
         spec,
         init,
-        camera: camera([0.3, 1.8, 4.9], [0.0, 2.05, 0.0], 32.0, 11.0),
-        lights: vec![
-            spot([-3.5, 6.5, 1.0], [0.0, 2.2, 0.0], [1.0, 0.7, 0.5], 60.0, 0.5, false),
-            spot([3.0, 0.4, -2.5], [0.0, 2.0, 0.0], [0.3, 0.5, 1.0], 70.0, 0.55, false),
-        ],
-        fog: no_fog(),
+        camera: cam,
+        lights: vec![spot([0.0, 6.0, 2.0], [0.0, 1.8, 0.0], [0.8, 0.85, 1.0], 120.0, 0.6, false)],
+        // Black haze: the far side of the sculpture falls away into it.
+        fog: FogSettings { density: 0.09, height_falloff: 0.0, anisotropy: 0.0, noise: 0.0, albedo: [0.0; 3], ambient: 0.0, ground: -10.0, far: 30.0 },
         optics: o,
-        ambient: Ambient { sky: [0.004, 0.004, 0.007], ground: [0.0; 3], strips: 0.0 },
+        ambient: Ambient { sky: [0.001; 3], ground: [0.0; 3], strips: 0.0 },
         floor: None,
         preroll: 2.0,
         animate: still_animate,
@@ -512,7 +447,166 @@ fn nebula() -> Look {
     }
 }
 
-// ---- 7. Born from a picture: a layer's frame, lifted into a form ----
+// ---- 6. Inner light: a dense cloud lit from inside by its own cores ----
+
+fn inner_light_animate(spec: &mut FieldSpec, t: f32) {
+    spec.nuclei = vec![
+        [-0.35 + 0.08 * (t * 0.3).sin(), 1.75, 0.1, 1.0],
+        [0.45, 2.35 + 0.06 * (t * 0.4).cos(), -0.15, 0.7],
+        [0.1, 1.35, -0.35, 0.5],
+    ];
+}
+
+fn inner_light() -> Look {
+    let n = 1_800_000usize;
+    let mut rng = Rng(0xfeed_beef_0bad_f00d);
+    let center = [0.0, 1.9, 0.0];
+    // A billowing body: a few overlapping blobs with a ragged, noisy skin.
+    let blobs = [([-0.4, 1.65, 0.1], 0.72), ([0.45, 2.25, -0.1], 0.66), ([0.1, 1.3, -0.3], 0.55), ([-0.15, 2.5, 0.25], 0.45), ([0.85, 1.55, 0.2], 0.42)];
+    let sdf = |p: Vec3| {
+        let mut d = f32::MAX;
+        for (c, r) in blobs {
+            let q = [p[0] - c[0], p[1] - c[1], p[2] - c[2]];
+            d = d.min((q[0] * q[0] + q[1] * q[1] + q[2] * q[2]).sqrt() - r);
+        }
+        d + 0.12 * ((p[0] * 5.0).sin() * (p[1] * 4.3).cos() + (p[2] * 6.1 + p[0] * 2.0).sin()) * 0.5
+    };
+    let pts = sample_sdf(sdf, center, 1.5, -1.0, n, &mut rng);
+    let mut init = FieldInit::default();
+    for p in &pts {
+        init.pos.push([p[0], p[1], p[2], 0.0016]);
+        init.vel.push([0.0; 4]);
+        init.home.push([p[0], p[1], p[2], rng.next()]);
+    }
+    init.home_b = init.home.clone();
+    let mut spec = FieldSpec {
+        count: n as u32,
+        splat: 0..n as u32,
+        volume_center: center,
+        volume_half: 1.7,
+        volume_res: 112,
+        density: 0.012,
+        extinction: 14.0,
+        occlusion: 1.0,
+        curl: [0.45, 1.6, 0.08, 0.6],
+        drift: [0.0, 0.2, 0.0, 1.5],
+        target: [1.0, 0.6, 0.0, 0.0],
+        target2: [0.7, 0.0, 0.1, 0.0],
+        phys: [0.0, -10.0, 0.0, 0.1],
+        // Pale ash grains: all their colour is the light they carry.
+        palette: [[0.78, 0.76, 0.74, 0.0], [0.0; 4], [0.0; 4], [0.0; 4]],
+        look: [0.0, 0.0, 0.85, 0.0],
+        look2: [0.5, 0.035, 1.0, 0.55],
+        look3: [0.15, 0.25, 0.0, 0.3],
+        cores: 3,
+        core_intensity: 5.0,
+        core_color: [1.0, 0.62, 0.3],
+        core_size: 0.12,
+        ..FieldSpec::default()
+    };
+    inner_light_animate(&mut spec, 0.0);
+    let mut o = optics(1.0);
+    o.bloom = 0.1;
+    Look {
+        name: "inner-light",
+        spec,
+        init,
+        camera: camera([0.6, 1.7, 4.6], [0.1, 1.9, 0.0], 40.0, 5.6),
+        lights: vec![
+            // Only a cold rim from behind; the rest is the cores.
+            spot([1.5, 3.5, -5.0], [0.0, 1.9, 0.0], [0.35, 0.5, 1.0], 50.0, 0.45, false),
+        ],
+        fog: no_fog(),
+        optics: o,
+        ambient: Ambient { sky: [0.0008; 3], ground: [0.0; 3], strips: 0.0 },
+        floor: None,
+        preroll: 2.5,
+        animate: inner_light_animate,
+        point_shadows: false,
+        picture: None,
+        extra: Vec::new(),
+    }
+}
+
+// ---- 7. Born from a picture: a photograph, lifted into a form ----
+
+/// The picture: `GA_FIELD_PICTURE` (any PNG/JPEG, e.g. a frame grabbed
+/// from a video), else a generated stand-in.
+fn load_picture() -> (u32, u32, Vec<u8>) {
+    if let Some(img) = std::env::var("GA_FIELD_PICTURE").ok().and_then(|p| image::open(p).ok()) {
+        let rgba = img.to_rgba8();
+        return (rgba.width(), rgba.height(), rgba.into_raw());
+    }
+    (512, 512, layer_picture(512, 512))
+}
+
+fn born() -> Look {
+    let n = 1_600_000usize;
+    let (pw, ph, picture) = load_picture();
+    let mut rng = Rng(0x7777_1111_dead_0042);
+    let uv: Vec<Vec3> = (0..n).map(|_| [rng.next(), rng.next(), 0.0]).collect();
+    let center = [0.0, 1.6, 0.0];
+    let side = 2.4;
+    let plane = |p: &Vec3| [(p[0] - 0.5) * side, (0.5 - p[1]) * side, 0.0];
+    let flat: Vec<Vec3> = uv.iter().map(plane).collect();
+    // The form: a globe the picture wraps into.
+    let form: Vec<Vec3> = (0..n).map(|_| { let b = rng.ball(); let l = (b[0] * b[0] + b[1] * b[1] + b[2] * b[2]).sqrt().max(1e-4); let r = 0.95 * (0.97 + 0.03 * rng.next()); [b[0] / l * r, b[1] / l * r, b[2] / l * r] }).collect();
+    let perm = matched_assignment(&flat, &form, &[0, 1, 2]);
+    let mut init = FieldInit::default();
+    for (k, t) in uv.iter().enumerate() {
+        let j = rng.ball();
+        let f0 = form[perm[k]];
+        let f = [f0[0] + j[0] * 0.04, f0[1] + j[1] * 0.04, f0[2] + j[2] * 0.04];
+        let p = plane(t);
+        init.pos.push([center[0] + p[0] - 1.45, center[1] + p[1], center[2] + p[2], 0.0018]);
+        init.vel.push([0.0; 4]);
+        init.home.push([t[0], t[1], 0.0, rng.next()]);
+        init.home_b.push([center[0] + f[0] + 1.55, center[1] + f[1], center[2] + f[2] - 0.3, pack_color([1.0, 1.0, 1.0])]);
+    }
+    let spec = FieldSpec {
+        count: n as u32,
+        splat: 0..n as u32,
+        volume_center: [0.0, 1.6, 0.0],
+        volume_half: 2.7,
+        volume_res: 112,
+        density: 0.05,
+        extinction: 6.0,
+        occlusion: 1.2,
+        curl: [0.18, 1.4, 0.12, 0.5],
+        drift: [0.0, 0.0, 0.0, 0.7],
+        target: [3.0, 7.0, 0.46, 8.0],
+        target2: [3.2, 0.0, 0.0, 0.0],
+        phys: [0.0, -10.0, 0.0, 0.1],
+        // Colour only from the picture.
+        palette: [[0.0; 4], [0.0; 4], [0.0, 0.0, 0.0, 1.0], [0.0; 4]],
+        look: [0.0, 0.0, 1.25, 0.1],
+        look2: [0.6, 0.04, 1.0, 0.7],
+        look3: [0.3, 0.4, 1.0, 0.15],
+        layer: [-1.45, 1.6, 0.0, side],
+        layer2: [side, 0.22, 0.0, 0.0],
+        ..FieldSpec::default()
+    };
+    Look {
+        name: "born-from-layer",
+        spec,
+        init,
+        camera: camera([0.4, 2.0, 6.6], [0.05, 1.6, 0.0], 35.0, 5.6),
+        lights: vec![
+            spot([-3.0, 5.5, 3.5], [0.0, 1.6, 0.0], [1.0, 0.95, 0.88], 1300.0, 0.6, true),
+            spot([4.5, 4.0, 3.5], [1.5, 1.6, -0.3], [1.0, 0.96, 0.9], 1100.0, 0.45, false),
+            spot([3.0, 3.0, -4.0], [1.0, 1.6, 0.0], [0.6, 0.7, 1.0], 600.0, 0.5, false),
+        ],
+        fog: no_fog(),
+        optics: OpticsSettings { reactive_glass: true, ..optics(1.0) },
+        ambient: Ambient { sky: [0.004, 0.004, 0.005], ground: [0.001; 3], strips: 0.05 },
+        floor: None,
+        preroll: 3.0,
+        animate: still_animate,
+        point_shadows: true,
+        picture: Some((pw, ph, picture)),
+        extra: Vec::new(),
+    }
+}
 
 /// A stand-in for a live layer: domain-warped colour bands, as a
 /// generative video layer would show.
@@ -541,73 +635,6 @@ fn layer_picture(w: u32, h: u32) -> Vec<u8> {
         }
     }
     out
-}
-
-fn born() -> Look {
-    let n = 1_600_000usize;
-    let (pw, ph) = (512u32, 512u32);
-    let picture = layer_picture(pw, ph);
-    let mut rng = Rng(0x7777_1111_dead_0042);
-    // Uniform over the picture: a grain per sample, dark ones too.
-    let uv: Vec<Vec3> = (0..n).map(|_| [rng.next(), rng.next(), 0.0]).collect();
-    let center = [0.0, 1.6, 0.0];
-    let plane = |p: &Vec3| [(p[0] - 0.5) * 2.6, (0.5 - p[1]) * 2.6, 0.0];
-    let flat: Vec<Vec3> = uv.iter().map(plane).collect();
-    let form = torus_knot_points(n, &mut rng, [0.0, 0.0, 0.0], 0.36);
-    let perm = matched_assignment(&flat, &form, &[0, 1, 2]);
-    let mut init = FieldInit::default();
-    for (k, t) in uv.iter().enumerate() {
-        let j = rng.ball();
-        let f0 = form[perm[k]];
-        let f = [f0[0] + j[0] * 0.035, f0[1] + j[1] * 0.035, f0[2] + j[2] * 0.035];
-        let p = plane(t);
-        let start = [center[0] + p[0] - 1.3, center[1] + p[1], center[2] + p[2]];
-        init.pos.push([start[0], start[1], start[2], 0.002]);
-        init.vel.push([0.0; 4]);
-        init.home.push([t[0], t[1], 0.0, rng.next()]);
-        init.home_b.push([center[0] + f[0] + 1.3, center[1] + f[1], center[2] + f[2], pack_color([1.0, 1.0, 1.0])]);
-    }
-    let spec = FieldSpec {
-        count: n as u32,
-        splat: 0..n as u32,
-        volume_center: [0.0, 1.6, 0.0],
-        volume_half: 2.6,
-        volume_res: 128,
-        density: 0.035,
-        extinction: 5.0,
-        occlusion: 1.0,
-        curl: [0.25, 1.4, 0.12, 0.5],
-        drift: [0.0, 0.0, 0.0, 0.7],
-        target: [3.0, 6.0, 0.45, 6.0],
-        target2: [3.0, 0.0, 0.0, 0.0],
-        phys: [0.0, -10.0, 0.0, 0.1],
-        palette: [[0.5, 0.5, 0.5, 0.0], [0.5, 0.5, 0.5, 1.0], [1.0, 1.0, 1.0, 1.0], [0.0, 0.33, 0.67, 0.0]],
-        look: [0.0, 0.0, 1.3, 0.6],
-        look2: [0.6, 0.05, 1.0, 0.6],
-        look3: [0.3, 0.3, 1.0, 0.3],
-        layer: [-1.3, 1.6, 0.0, 2.6],
-        layer2: [2.6, 0.35, 0.0, 0.0],
-        ..FieldSpec::default()
-    };
-    Look {
-        name: "born-from-layer",
-        spec,
-        init,
-        camera: camera([0.4, 1.9, 7.6], [0.0, 1.6, 0.0], 35.0, 5.6),
-        lights: vec![
-            spot([-2.5, 5.5, 3.5], [0.0, 1.6, 0.0], [1.0, 0.94, 0.86], 900.0, 0.55, true),
-            spot([3.5, 3.0, -3.0], [0.5, 1.6, 0.0], [0.5, 0.6, 1.0], 350.0, 0.5, false),
-        ],
-        fog: no_fog(),
-        optics: OpticsSettings { reactive_glass: true, ..optics(1.0) },
-        ambient: Ambient { sky: [0.01, 0.01, 0.012], ground: [0.003, 0.003, 0.003], strips: 0.1 },
-        floor: Some(Material { albedo: [0.04, 0.04, 0.042], roughness: 0.4, metallic: 0.0, emissive: [0.0; 3], clearcoat: 0.0, fade: 9.0, finish: Finish::NONE }),
-        preroll: 3.0,
-        animate: still_animate,
-        point_shadows: true,
-        picture: Some((pw, ph, picture)),
-        extra: Vec::new(),
-    }
 }
 
 fn compose(a: &Mat4, b: &Mat4) -> Mat4 {
@@ -642,7 +669,7 @@ fn particle_field_stills() {
     let output_view = output.create_view(&Default::default());
     let (cube_v, cube_i) = shape_mesh(Shape::Cube);
     let cube = GpuMesh::new(device, &cube_v, &cube_i);
-    let looks: Vec<fn() -> Look> = vec![pigment, murmuration, glass_cubes, atoms, constellation, nebula, born];
+    let looks: Vec<fn() -> Look> = vec![pigment, murmuration, glass_cubes, atoms, constellation, inner_light, born];
     let mut report = Vec::new();
     for make in looks {
         let look = make();
