@@ -68,7 +68,12 @@ function startGroupRowWith(isBlocks: boolean): void {
       showTimeline.setWhereOrders([...(get(showTimeline).whereOrders ?? []), { id: orderId, name: label, order: 'left-right', slots }]);
       if (!get(showTimeline).layerTracks.some((t) => t.layerId === host.id && !t.subRow)) showTimeline.addLayerTrack(host);
       showTimeline.addGroupRow(host.id, label, { orderId, unified, ...(isBlocks ? { overlay: true } : {}) });
-      if (isBlocks) sideColumn.send({ kind: 'show', tab: 'media' });
+      if (isBlocks) {
+        sideColumn.send({ kind: 'show', tab: 'media' });
+        if (typeof window !== 'undefined') {
+          setTimeout(() => window.dispatchEvent(new CustomEvent('ga:media-tray-fx-mode', { detail: { mode: 'blocks' } })), 0);
+        }
+      }
     },
   });
 }
