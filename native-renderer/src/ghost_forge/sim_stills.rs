@@ -258,7 +258,10 @@ fn sim_stills() {
     let content_view = content.create_view(&Default::default());
     let mut report = Vec::new();
 
+    // `GA_SIM_ONLY=map` or `stage` renders just that sim.
+    let only = std::env::var("GA_SIM_ONLY").unwrap_or_default();
     // ---- Map Sim.
+    if only != "stage" {
     let two = projector_view::parse_projector_view_scene(&map_view(&[PROJ_A, PROJ_B])).unwrap().unwrap();
     let mut sim = SimRenderer::new(&gpu.device, &gpu.queue, W, H);
     sim.sync_meshes(&gpu.device, &meshes);
@@ -312,7 +315,10 @@ fn sim_stills() {
         save(&gpu, &target, W, H, "map-00-before-old-native-path");
     }
 
+    }
+
     // ---- Stage Sim: an arena with four screens.
+    if only != "map" {
     let frames: Vec<wgpu::Texture> = [0.55, 0.0, 0.8, 0.3]
         .iter()
         .map(|hue| texture(&gpu, 1280, 720, &programme(1280, 720, *hue), wgpu::TextureUsages::empty()))
@@ -336,6 +342,7 @@ fn sim_stills() {
         let desc = StageDesc::parse(&arena, &look);
         let ms = settle_and_time(&gpu, |encoder, t| stage.render_stage(&gpu.device, &gpu.queue, encoder, &desc, &slots, t));
         report.push(format!("{name}: {ms:.2} ms/frame at {W}x{H}"));
+    }
     }
     let report = report.join("\n");
     eprintln!("{report}");
