@@ -28,7 +28,7 @@ describe('Specters', () => {
     expect(specterGroup('forge-room')).toBe('data');
     expect(specterGroup('fluid-riders')).toBe('fluids');
     const opts = { group: 'all' as const, query: '', starred: [] };
-    expect(filterSpecters(list, { ...opts, query: 'mercury' }).map((s) => s.id)).toEqual(['forge-mill']);
+    expect(filterSpecters(list, { ...opts, query: 'mercury' }).map((s) => s.id)).toEqual(['forge-mill', 'forge-mercurial']);
     expect(filterSpecters(list, { ...opts, group: 'starred', starred: ['planet'] }).map((s) => s.id)).toEqual(['planet']);
     expect(filterSpecters(list, { ...opts, group: 'data' }).every((s) => specterGroup(s.id) === 'data')).toBe(true);
   });

@@ -1418,6 +1418,48 @@ void main() {
       return id;
     },
 
+    /** A hidden media layer at the bottom of the stack for another layer to
+     *  sample (e.g. a Gobo spotlight projecting a video or image from the
+     *  Media Library without altering the current selection). */
+    addHeldMediaLayer(item: { name: string; type: 'video' | 'image'; src: string; _assetRef?: any }): string | null {
+      const id = generateUUID();
+      update((project) => {
+        const newLayer: Layer = {
+          ...createLayer(id, item.name, 'media'),
+          visible: false,
+          source: {
+            id: generateUUID(),
+            type: item.type,
+            name: item.name,
+            src: item.src,
+            ...(item._assetRef ? { _assetRef: item._assetRef } : {}),
+          } as MediaSource,
+        };
+        return { ...project, layers: [...project.layers, newLayer] };
+      });
+      recordDiscreteAction();
+      return id;
+    },
+
+    /** A hidden GPU shader layer at the bottom of the stack for another layer
+     *  to project (e.g. a live shader Gobo) without altering selection. */
+    addHeldShaderLayer(name: string, shaderId: string): string | null {
+      if (blockNativePendingLayerType('gpu')) return null;
+      const id = generateUUID();
+      update((project) => {
+        const gpuLayerContent = createDefaultGPULayerContent();
+        gpuLayerContent.shaderId = shaderId;
+        const newLayer: Layer = {
+          ...createLayer(id, name, 'gpu'),
+          visible: false,
+          gpuLayerContent,
+        };
+        return { ...project, layers: [...project.layers, newLayer] };
+      });
+      recordDiscreteAction();
+      return id;
+    },
+
     /** Add a Pixel FX layer (WebGPU source-to-particles). User picks
      *  the source via the panel; the layer renders nothing until a
      *  source is set. Default mode is 'depth-shift' so the first

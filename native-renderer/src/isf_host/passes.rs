@@ -398,6 +398,14 @@ impl App {
             if let Some(room) = graph.params.get("forge").unwrap_or(&graph.params).get("revealSource").and_then(Value::as_str) {
                 note(room);
             }
+            // Live gobos project another layer's frame through a spot light.
+            if let Some(lights) = graph.params.get("forge").unwrap_or(&graph.params).get("lights").and_then(Value::as_array) {
+                for light in lights {
+                    if let Some(gobo) = light.get("goboSource").and_then(Value::as_str) {
+                        note(gobo);
+                    }
+                }
+            }
             if let Some(template) = graph.effect_job_template.as_ref() {
                 for binding in template.render_plans.iter().flat_map(|plan| plan.bindings.iter()) {
                     note(&binding.resource_id);
