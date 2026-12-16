@@ -1,0 +1,444 @@
+// Apparition 3D for the creative layers (AL3D-1..4): a Lines, Light
+// Painting, Text or SVG layer's "Render: Apparition 3D" switch. 2D stays the
+// default and its path is untouched; switched on, the layer routes to the
+// core's Forge layer as a `creative` producer (native-renderer
+// ghost_forge/creative3d.rs): tubes, ribbons or a bevelled slab on the
+// layer's own surface, lit, shadowed, reflected and hazed.
+//
+// The core frames the surface from the output's aspect itself, so the
+// geometry lands exactly where the 2D layer drew and never leaves it.
+import type { Layer, LightPaintingContent, SVGContent, TextContent } from '../types';
+import type { LinesContent } from '../lines/types';
+import type { PatternLineState } from '../patterns/patternEval';
+import { lineShapeRenderPoints } from '../lines/geometry';
+
+export type Creative3dRender = '2d' | 'apparition3d';
+export type Creative3dKind = 'lines' | 'paint' | 'text' | 'svg';
+
+export interface Creative3dSettings {
+  render: Creative3dRender;
+  /** Lines and paint: their material. Text and SVG: the front's. */
+  material: string;
+  bevelMaterial?: string;
+  sideMaterial?: string;
+  /** Text and SVG: extrusion as a share of the surface height (0.01-0.3). */
+  depth: number;
+  /** Text and SVG: the rounded bevel as a share of the depth (0-0.6). */
+  bevel: number;
+  /** Tubes and ribbons: their thickness against the 2D width (0.2-4). */
+  thickness: number;
+  /** How bright what glows is (0-4). */
+  glow: number;
+  /** Haze in the air (0-1). */
+  haze: number;
+  /** Depth of field (0-1). */
+  focus: number;
+  /** The wall behind, catching shadows (0 = none, black). */
+  wall: number;
+  /** A practical light behind the piece, beaming through the haze. */
+  backlight: boolean;
+  /** How much smooth music moves it (0-1). */
+  music: number;
+}
+
+/** Surface height in metres (creative3d.rs SURFACE_H, SURFACE_Y). */
+const SURFACE_H = 2;
+const SURFACE_Y = 1.6;
+/** The 2D layers' reference height: widths, sizes and fonts are in its pixels. */
+const REFERENCE_H = 1080;
+const MASK_MAX = 1024;
+
+export const CREATIVE3D_MATERIALS: Record<Creative3dKind, readonly string[]> = {
+  lines: ['fluted-chrome', 'brass', 'frosted-neon', 'laser'],
+  paint: ['liquid-chrome', 'glass-beads', 'neon-filament', 'gold-leaf'],
+  text: ['chrome', 'brass', 'frosted-glass', 'neon'],
+  svg: ['chrome', 'brass', 'glass', 'emissive'],
+};
+
+export function defaultCreative3d(kind: Creative3dKind): Creative3dSettings {
+  const glowing = false;
+  return {
+    render: '2d',
+    material: CREATIVE3D_MATERIALS[kind][0],
+    ...(kind === 'text' || kind === 'svg' ? { bevelMaterial: 'chrome', sideMaterial: kind === 'text' ? 'brass' : 'chrome' } : {}),
+    depth: 0.08,
+    bevel: 0.22,
+    thickness: 1,
+    glow: 1,
+    haze: 0.3,
+    focus: 0.3,
+    wall: 0.05,
+    backlight: glowing,
+    music: 0.5,
+  };
+}
+
+const clamp = (x: unknown, lo: number, hi: number, fallback: number) => {
+  const n = typeof x === 'number' && Number.isFinite(x) ? x : fallback;
+  return Math.min(hi, Math.max(lo, n));
+};
+
+/** Stored settings with every field present and in range. */
+export function normalizeCreative3d(kind: Creative3dKind, value: Partial<Creative3dSettings> | null | undefined): Creative3dSettings {
+  const d = defaultCreative3d(kind);
+  const v = value ?? {};
+  const pick = (m: unknown, list: readonly string[], fallback: string) => (typeof m === 'string' && list.includes(m) ? m : fallback);
+  const faces = [...CREATIVE3D_MATERIALS.text, ...CREATIVE3D_MATERIALS.svg];
+  return {
+    render: v.render === 'apparition3d' ? 'apparition3d' : '2d',
+    material: pick(v.material, CREATIVE3D_MATERIALS[kind], d.material),
+    ...(kind === 'text' || kind === 'svg'
+      ? { bevelMaterial: pick(v.bevelMaterial, faces, d.bevelMaterial!), sideMaterial: pick(v.sideMaterial, faces, d.sideMaterial!) }
+      : {}),
+    depth: clamp(v.depth, 0.01, 0.3, d.depth),
+    bevel: clamp(v.bevel, 0, 0.6, d.bevel),
+    thickness: clamp(v.thickness, 0.2, 4, d.thickness),
+    glow: clamp(v.glow, 0, 4, d.glow),
+    haze: clamp(v.haze, 0, 1, d.haze),
+    focus: clamp(v.focus, 0, 1, d.focus),
+    wall: clamp(v.wall, 0, 1, d.wall),
+    backlight: v.backlight === true,
+    music: clamp(v.music, 0, 1, d.music),
+  };
+}
+
+export function creative3dKindOf(layer: Pick<Layer, 'type'>): Creative3dKind | null {
+  switch (layer.type) {
+    case 'lines': return 'lines';
+    case 'lightpainting': return 'paint';
+    case 'text': return 'text';
+    case 'svg': return 'svg';
+    default: return null;
+  }
+}
+
+type CreativeLayer = Pick<Layer, 'type' | 'linesContent' | 'lightPaintingContent' | 'textContent' | 'svgContent'>;
+
+function contentOf(layer: CreativeLayer): { apparition3d?: Partial<Creative3dSettings> } | null {
+  switch (layer.type) {
+    case 'lines': return layer.linesContent ?? null;
+    case 'lightpainting': return layer.lightPaintingContent ?? null;
+    case 'text': return layer.textContent ?? null;
+    case 'svg': return layer.svgContent ?? null;
+    default: return null;
+  }
+}
+
+/** The layer's settings, when it is one of the four creative layers. */
+export function creative3dSettings(layer: CreativeLayer): Creative3dSettings | null {
+  const kind = creative3dKindOf(layer);
+  const content = contentOf(layer);
+  return kind && content ? normalizeCreative3d(kind, content.apparition3d) : null;
+}
+
+/** Whether the layer renders through Apparition 3D (else its 2D path, untouched). */
+export function creative3dOn(layer: CreativeLayer): boolean {
+  const content = contentOf(layer);
+  if (content?.apparition3d?.render !== 'apparition3d') return false;
+  if (layer.type === 'svg') return !!layer.svgContent?.svgSource;
+  return true;
+}
+
+/** sRGB 0-1 to linear. */
+const lin = (c: number) => Math.pow(Math.min(1, Math.max(0, c)), 2.2);
+const round4 = (x: number) => Math.round(x * 10000) / 10000;
+
+function cssLinear(css: string | undefined, fallback: [number, number, number]): [number, number, number] {
+  const s = (css ?? '').trim();
+  let m = /^#([0-9a-f]{6})$/i.exec(s);
+  if (m) {
+    const n = parseInt(m[1], 16);
+    return [lin(((n >> 16) & 255) / 255), lin(((n >> 8) & 255) / 255), lin((n & 255) / 255)];
+  }
+  m = /^#([0-9a-f]{3})$/i.exec(s);
+  if (m) return [0, 1, 2].map((i) => lin(parseInt(m![1][i] + m![1][i], 16) / 255)) as [number, number, number];
+  const r = /^rgba?\(([^)]+)\)/i.exec(s);
+  if (r) {
+    const p = r[1].split(',').map((x) => parseFloat(x));
+    if (p.length >= 3 && p.slice(0, 3).every(Number.isFinite)) return [lin(p[0] / 255), lin(p[1] / 255), lin(p[2] / 255)];
+  }
+  return fallback;
+}
+
+/** A Lines layer's tubes: each visible line's rendered points (uv), its
+ *  2D width as a share of the surface height, and what a playing pattern
+ *  or Timeline cue leaves of it (trim, fade, feather). */
+export function linesCreative3dProducer(
+  content: LinesContent,
+  settings: Creative3dSettings,
+  patternStates?: ReadonlyMap<string, PatternLineState> | null,
+): Record<string, unknown> {
+  const lines = (content.elements ?? [])
+    .filter((e) => e.visible !== false && (e.shape?.points?.length ?? 0) >= 2)
+    .slice()
+    .sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0))
+    .slice(0, 512)
+    .map((e) => {
+      const state = patternStates?.get(e.id);
+      const pts = lineShapeRenderPoints(e, REFERENCE_H * 16 / 9, REFERENCE_H);
+      const stroke = e.stroke as { color?: number[]; width?: number };
+      const color = Array.isArray(stroke.color) ? stroke.color : [1, 1, 1, 1];
+      const opacity = clamp(e.opacity, 0, 1, 1) * clamp(color[3], 0, 1, 1) * (state ? clamp(state.opacity, 0, 1, 1) : 1);
+      const from = state ? clamp(Math.min(state.from, state.to), 0, 1, 0) : 0;
+      const to = state ? clamp(Math.max(state.from, state.to), 0, 1, 1) : 1;
+      return {
+        p: pts.flatMap((p) => [round4(p.x), round4(p.y)]),
+        closed: e.shape.type === 'pointClick' && !!e.shape.closed,
+        w: round4(clamp(stroke.width, 0.5, 200, 3) / REFERENCE_H),
+        c: [lin(color[0] ?? 1), lin(color[1] ?? 1), lin(color[2] ?? 1)].map(round4),
+        from: round4(from),
+        to: round4(to),
+        o: round4(opacity),
+        f: round4(state ? clamp(state.feather, 0, 1, 0) : 0),
+      };
+    });
+  return { kind: 'creative', mode: 'lines', material: settings.material, lines, ...common(settings) };
+}
+
+/** A Light Painting layer's ribbons: per point x, y, pressure, tilt and
+ *  speed (from the stroke's own timing). */
+export function paintCreative3dProducer(content: LightPaintingContent, settings: Creative3dSettings): Record<string, unknown> {
+  const strokes = (content.strokes ?? [])
+    .filter((s) => s.visible !== false && (s.points?.length ?? 0) >= 2)
+    .slice(0, 512)
+    .map((s) => {
+      const pts = s.points.length > 4096 ? s.points.filter((_, i) => i % Math.ceil(s.points.length / 4096) === 0) : s.points;
+      const p: number[] = [];
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[Math.max(0, i - 1)];
+        const b = pts[Math.min(pts.length - 1, i + 1)];
+        const dt = Math.max(1, (b.timestamp ?? 0) - (a.timestamp ?? 0));
+        // Surface heights per second: 2 or more is a fast flick.
+        const speed = Math.min(1, Math.hypot(b.x - a.x, b.y - a.y) / dt * 1000 / 2);
+        const pressure = s.brush.pressureSensitive === false ? 0.7 : clamp(pts[i].pressure, 0, 1, 0.5);
+        p.push(round4(pts[i].x), round4(pts[i].y), round4(pressure), round4(clamp(pts[i].tilt, -1, 1, 0)), round4(speed));
+      }
+      const c = s.brush.color ?? [255, 255, 255];
+      return { p, w: round4(clamp(s.brush.size, 1, 200, 12) / REFERENCE_H), c: [lin(c[0] / 255), lin(c[1] / 255), lin(c[2] / 255)].map(round4) };
+    });
+  return { kind: 'creative', mode: 'paint', material: settings.material, strokes, ...common(settings) };
+}
+
+function common(settings: Creative3dSettings) {
+  return { glow: settings.glow, thickness: settings.thickness, wall: settings.wall, music: settings.music };
+}
+
+/** A pen's tilt as one signed amount (-1..1), for a ribbon's twist. */
+export function penTilt(e: { tiltX?: number; tiltY?: number; pointerType?: string }): number {
+  if (e.pointerType !== 'pen') return 0;
+  const x = Number(e.tiltX) || 0;
+  const y = Number(e.tiltY) || 0;
+  const amount = Math.min(1, Math.hypot(x, y) / 90);
+  return Math.round((x < 0 ? -amount : amount) * 1000) / 1000;
+}
+
+// ---------------------------------------------------------------- masks
+
+export interface Creative3dMask { w: number; h: number; b64: string; rect: [number, number, number, number] }
+
+function canvas2d(w: number, h: number): CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null {
+  if (typeof OffscreenCanvas !== 'undefined') return new OffscreenCanvas(w, h).getContext('2d', { willReadFrequently: true });
+  if (typeof document !== 'undefined') {
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    return c.getContext('2d', { willReadFrequently: true });
+  }
+  return null;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+/** Crop a reference-canvas alpha to what is drawn (plus a margin) at most
+ *  MASK_MAX on its long side; its rect in surface uv. */
+function cropMask(alpha: Uint8ClampedArray, cw: number, ch: number, scale: number): Creative3dMask | null {
+  let [x0, y0, x1, y1] = [cw, ch, -1, -1];
+  for (let y = 0; y < ch; y++) {
+    for (let x = 0; x < cw; x++) {
+      if (alpha[(y * cw + x) * 4 + 3] > 8) {
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+      }
+    }
+  }
+  if (x1 < 0) return null;
+  const pad = 4;
+  x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad);
+  x1 = Math.min(cw - 1, x1 + pad); y1 = Math.min(ch - 1, y1 + pad);
+  const w = x1 - x0 + 1;
+  const h = y1 - y0 + 1;
+  const bytes = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) bytes[y * w + x] = alpha[((y + y0) * cw + x + x0) * 4 + 3];
+  const sw = cw / scale;
+  const sh = ch / scale;
+  return { w, h, b64: bytesToBase64(bytes), rect: [round4(x0 / scale / sw), round4(y0 / scale / sh), round4(w / scale / sw), round4(h / scale / sh)] };
+}
+
+/** A canvas of the reference frame, scaled so its long side is at most MASK_MAX * 2. */
+function referenceCanvas(): { ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D; w: number; h: number; scale: number } | null {
+  const scale = Math.min(1, (MASK_MAX * 1.6) / (REFERENCE_H * 16 / 9));
+  const w = Math.round(REFERENCE_H * 16 / 9 * scale);
+  const h = Math.round(REFERENCE_H * scale);
+  const ctx = canvas2d(w, h);
+  return ctx ? { ctx, w, h, scale } : null;
+}
+
+/** Shrink a mask whose long side passes MASK_MAX. */
+function fitMask(m: Creative3dMask | null): Creative3dMask | null {
+  if (!m || Math.max(m.w, m.h) <= MASK_MAX) return m;
+  const k = MASK_MAX / Math.max(m.w, m.h);
+  const w = Math.max(4, Math.round(m.w * k));
+  const h = Math.max(4, Math.round(m.h * k));
+  const src = Uint8Array.from(atob(m.b64), (c) => c.charCodeAt(0));
+  const out = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) out[y * w + x] = src[Math.min(m.h - 1, Math.floor(y / k)) * m.w + Math.min(m.w - 1, Math.floor(x / k))];
+  return { ...m, w, h, b64: bytesToBase64(out) };
+}
+
+const textMasks = new WeakMap<object, Creative3dMask | null>();
+
+/** The text drawn flat, centred as the 2D layer draws it, as alpha. */
+export function textCreative3dMask(content: TextContent): Creative3dMask | null {
+  if (textMasks.has(content)) return textMasks.get(content) ?? null;
+  const ref = referenceCanvas();
+  let mask: Creative3dMask | null = null;
+  if (ref && (content.text ?? '').trim()) {
+    const { ctx, w, h, scale } = ref;
+    const size = clamp(content.fontSize, 4, 1000, 120) * scale;
+    ctx.font = `${content.fontStyle === 'italic' ? 'italic ' : ''}${clamp(content.fontWeight, 100, 900, 700)} ${size}px ${JSON.stringify(content.fontFamily || 'Arial')}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#fff';
+    const lines = String(content.text).split('\n');
+    const lh = size * clamp(content.lineHeight, 0.5, 4, 1.2);
+    const align = content.alignment ?? 'center';
+    const x = align === 'left' ? w * 0.08 : align === 'right' ? w * 0.92 : w / 2;
+    ctx.textAlign = align === 'left' ? 'left' : align === 'right' ? 'right' : 'center';
+    if ('letterSpacing' in ctx) (ctx as { letterSpacing: string }).letterSpacing = `${clamp(content.letterSpacing, -50, 200, 0) * scale}px`;
+    lines.forEach((line, i) => ctx.fillText(line, x, h / 2 + (i - (lines.length - 1) / 2) * lh));
+    mask = fitMask(cropMask(ctx.getImageData(0, 0, w, h).data, w, h, scale));
+  }
+  textMasks.set(content, mask);
+  return mask;
+}
+
+const svgMasks = new Map<string, Creative3dMask | null | 'pending'>();
+
+/** The SVG drawn flat (fit, pan and scale as the 2D layer), as alpha.
+ *  Decoding is async: null until ready, then the next frame picks it up. */
+export function svgCreative3dMask(content: SVGContent): Creative3dMask | null {
+  const key = `${content.panX}|${content.panY}|${content.contentScale}|${content.svgSource}`;
+  const have = svgMasks.get(key);
+  if (have === 'pending') return null;
+  if (have !== undefined) return have;
+  svgMasks.set(key, 'pending');
+  if (svgMasks.size > 16) svgMasks.delete(svgMasks.keys().next().value!);
+  const ref = referenceCanvas();
+  if (!ref || typeof Image === 'undefined' || typeof Blob === 'undefined') {
+    svgMasks.set(key, null);
+    return null;
+  }
+  const url = URL.createObjectURL(new Blob([content.svgSource], { type: 'image/svg+xml' }));
+  const img = new Image();
+  img.onload = () => {
+    const { ctx, w, h, scale } = ref;
+    const iw = img.naturalWidth || 512;
+    const ih = img.naturalHeight || 512;
+    const fit = Math.min(w / iw, h / ih) * clamp(content.contentScale, 0.05, 5, 1);
+    const dw = iw * fit;
+    const dh = ih * fit;
+    ctx.clearRect(0, 0, w, h);
+    ctx.drawImage(img, (w - dw) / 2 + clamp(content.panX, -1, 1, 0) * w / 2, (h - dh) / 2 + clamp(content.panY, -1, 1, 0) * h / 2, dw, dh);
+    svgMasks.set(key, fitMask(cropMask(ctx.getImageData(0, 0, w, h).data, w, h, scale)));
+    URL.revokeObjectURL(url);
+  };
+  img.onerror = () => {
+    svgMasks.set(key, null);
+    URL.revokeObjectURL(url);
+  };
+  img.src = url;
+  return null;
+}
+
+// ---------------------------------------------------------------- scene
+
+/** The Apparition scene around a creative producer: a long lens on the
+ *  surface (the core solves it from the output's aspect), a key light
+ *  raking from the upper left so the geometry shadows the wall, a cool
+ *  fill, and for a backlit piece a practical behind it, beaming through the
+ *  haze between the letters. Mirrored in creative3d_stills.rs `scene`. */
+export function creative3dScene(producer: Record<string, unknown>, settings: Creative3dSettings, aspect = 16 / 9) {
+  const width = aspect * SURFACE_H;
+  const distance = aspect * SURFACE_H * 85 / 36;
+  const lights: Record<string, unknown>[] = [
+    { position: [-width * 0.75, SURFACE_Y + 1.9, 2.6], target: [0.1, SURFACE_Y - 0.1, 0], angle: 0.85, innerAngle: 0.4, intensity: 260, color: [1, 0.93, 0.84], softness: 0.8 },
+    { position: [width * 0.8, SURFACE_Y - 0.6, 3.4], target: [0, SURFACE_Y, 0], angle: 0.8, innerAngle: 0.3, intensity: 90, color: [0.62, 0.74, 1], softness: 1.6 },
+  ];
+  if (settings.backlight) {
+    const c = (producer.color as number[] | undefined) ?? [1, 0.42, 0.2];
+    lights.push({ position: [0, SURFACE_Y + 0.15, -1.6], target: [0, SURFACE_Y - 0.2, distance], angle: 0.45, innerAngle: 0.15, intensity: 160, color: c, softness: 0.5 });
+  }
+  return {
+    forge: {
+      camera: { position: [0, SURFACE_Y, distance], target: [0, SURFACE_Y, 0], focalLength: 85, fStop: 16 - 14 * settings.focus, focusDistance: distance },
+      lights,
+      ambient: { sky: [0.01, 0.011, 0.013], ground: [0.004, 0.004, 0.004], strips: 0.12 },
+      fog: { density: settings.haze * 0.012, heightFalloff: 0.04, anisotropy: 0.62, noise: 0.55, albedo: [0.9, 0.92, 0.96], ambient: 0, far: distance + 8 },
+      smoke: { density: 0 },
+      optics: { taa: true, ssr: 0.7, bloom: 0.32, streak: 0.06, dispersion: 0, vignette: 0, maxCoc: Math.round(settings.focus * 10), shutter: 0, exposure: 1 },
+      producers: [producer],
+    },
+  };
+}
+
+const sceneMemo = new WeakMap<object, { key: string; params: Record<string, unknown> }>();
+
+/** The layer's Forge params. Text and SVG (whose masks are large) come back
+ *  as the same object until they change, so the sync keys them once. */
+export function creative3dForgeParams(
+  layer: CreativeLayer & Pick<Layer, 'id'>,
+  patternStates?: ReadonlyMap<string, PatternLineState> | null,
+): Record<string, unknown> {
+  const settings = creative3dSettings(layer);
+  if (!settings) return {};
+  if (layer.type === 'lines' && layer.linesContent) {
+    return creative3dScene(linesCreative3dProducer(layer.linesContent, settings, patternStates), settings);
+  }
+  if (layer.type === 'lightpainting' && layer.lightPaintingContent) {
+    const content = layer.lightPaintingContent;
+    const key = JSON.stringify(content.apparition3d ?? null);
+    const memo = sceneMemo.get(content);
+    if (memo && memo.key === key) return memo.params;
+    const params = creative3dScene(paintCreative3dProducer(content, settings), settings);
+    sceneMemo.set(content, { key, params });
+    return params;
+  }
+  const content = layer.type === 'text' ? layer.textContent : layer.svgContent;
+  if (!content) return {};
+  const mask = layer.type === 'text' ? textCreative3dMask(layer.textContent!) : svgCreative3dMask(layer.svgContent!);
+  const key = `${JSON.stringify(content.apparition3d ?? null)}|${mask ? mask.b64.length + ':' + mask.rect.join(',') : 'none'}`;
+  const memo = sceneMemo.get(content);
+  if (memo && memo.key === key) return memo.params;
+  const color = layer.type === 'text' ? cssLinear(layer.textContent?.color, [1, 0.4, 0.15]) : [0.3, 0.65, 1];
+  const producer = {
+    kind: 'creative',
+    mode: 'extrude',
+    material: settings.material,
+    bevelMaterial: settings.bevelMaterial,
+    sideMaterial: settings.sideMaterial,
+    depth: round4(settings.depth * SURFACE_H),
+    bevel: round4(settings.depth * SURFACE_H * settings.bevel),
+    color,
+    ...common(settings),
+    mask: mask ?? { w: 0, h: 0, b64: '', rect: [0, 0, 1, 1] },
+  };
+  const params = creative3dScene(producer, settings);
+  sceneMemo.set(content, { key, params });
+  return params;
+}

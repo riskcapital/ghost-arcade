@@ -210,7 +210,9 @@
         {#each def.looks ?? [] as look}
           <button onclick={() => patch(current.id, { params: { ...def.defaultParams, ...look.params } })}>{look.label}</button>
         {/each}
-        {#each def.paramSchema.filter((c) => c.group !== 'Camera') as c (c.key)}
+        {@const visible = def.paramSchema.filter((c) => c.group !== 'Camera')}
+        {#each visible as c, ci (c.key)}
+          {#if c.group && visible[ci - 1]?.group !== c.group}<strong class="group">{c.group}</strong>{/if}
           {@const val = current.params?.[c.key] ?? def.defaultParams[c.key]}
           {#if c.kind === 'slider'}
             <label class="param"
@@ -258,6 +260,13 @@
     font-size: 12px;
     display: grid;
     gap: 8px;
+  }
+  .group {
+    color: #9aa1b0;
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    margin-top: 4px;
   }
   header {
     display: flex;

@@ -32,6 +32,19 @@ export type WorldSource = (typeof WORLD_SOURCES)[number];
 export const WORLD_LOOKS = ['shaded', 'effects'] as const;
 export type WorldLook = (typeof WORLD_LOOKS)[number];
 
+/** Apparition Interactive Stage (native desktop): the surfaces' material,
+ *  the orbs' finish, and whether the native engine draws the world at all
+ *  (`classic` keeps the Studio's own renderer). Optional: a scene saved
+ *  without it plays with the defaults. */
+export const STAGE_SURFACES = ['obsidian', 'limestone', 'chrome', 'brass', 'crystal-glass', 'alabaster', 'real-object'] as const;
+export type StageSurface = (typeof STAGE_SURFACES)[number];
+export const ORB_FINISHES = ['mercury', 'crystal', 'obsidian', 'emissive', 'soap'] as const;
+export type OrbFinish = (typeof ORB_FINISHES)[number];
+export const STAGE_ENGINES = ['apparition', 'classic'] as const;
+export type StageEngine = (typeof STAGE_ENGINES)[number];
+export type ApparitionStage = { engine: StageEngine; surface: StageSurface; orbs: OrbFinish };
+export const defaultApparitionStage = (): ApparitionStage => ({ engine: 'apparition', surface: 'obsidian', orbs: 'mercury' });
+
 export const FLAT_MODES = ['projected', 'over', 'off'] as const;
 export type FlatMode = (typeof FLAT_MODES)[number];
 
@@ -59,6 +72,7 @@ export type ReliefWorld = {
   flat: FlatMode;
   bloom: number;
   exposure: number;
+  apparition?: ApparitionStage;
 };
 
 /** A mid-dark stone, so projected light reads on it rather than washing out. */
@@ -151,7 +165,23 @@ export function validateReliefWorld(raw: unknown): ReliefWorld {
     },
     fill: { color: color(fill.color, 'fill color', d.fill.color), power: num(fill.power, 'fill power', d.fill.power, 0, 4) },
     flat: flat as FlatMode,
+    ...(w.apparition !== undefined ? { apparition: validateApparitionStage(w.apparition) } : {}),
     bloom: num(w.bloom, 'bloom', d.bloom, 0, 2),
     exposure: num(w.exposure, 'exposure', d.exposure, -3, 3),
+  };
+}
+
+export function validateApparitionStage(raw: unknown): ApparitionStage {
+  const a = obj(raw, 'apparition');
+  const d = defaultApparitionStage();
+  const pick = <T extends string>(value: unknown, list: readonly T[], fallback: T, where: string): T => {
+    if (value === undefined) return fallback;
+    if (!list.includes(value as T)) fail(where, `unknown ${String(value)}`);
+    return value as T;
+  };
+  return {
+    engine: pick(a.engine, STAGE_ENGINES, d.engine, 'engine'),
+    surface: pick(a.surface, STAGE_SURFACES, d.surface, 'surface'),
+    orbs: pick(a.orbs, ORB_FINISHES, d.orbs, 'orb finish'),
   };
 }

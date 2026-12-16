@@ -72,6 +72,8 @@ import { IDLE, isRunning, renderStep, type RenderEvent, type RenderFlow } from '
 import { analysisStepsUpTo, frameCount, frameTime, framesDuration } from './renderRate';
 import { beginRenderClock, endRenderClock, setRenderClockSeconds } from './renderClock';
 import { rateSampleFrom, saveRateSample } from './renderEstimate';
+import { loopFramePlan, type LoopFramePlan, type OfflineLoopSettings } from './perfectLoop';
+import { mappingSolo } from '../stores/mappingSolo';
 import { mediaLibrary } from '../stores/media';
 import { generateUUID } from '../utils/uuid';
 import { createAssetRefFromGeneratedBlob, pathToFileUrl, type AssetRef } from '../storage/assetRegistry';
@@ -117,6 +119,14 @@ export interface OfflineRenderSettings {
    *  (MOV). Offline frames are the opaque program output, so the alpha
    *  codecs are not offered here. */
   codec?: RecordingCodecId;
+  /** Perfect Loop (perfectLoop.ts): the warmup to drop, exact Specter
+   *  snapping or a blended seam. Desktop video files only. */
+  loop?: OfflineLoopSettings | null;
+  /** Motion loop length in seconds when it is not the file's (the loop
+   *  proof renders one frame past the loop). Default: the file's length. */
+  loopPeriodSeconds?: number;
+  /** Show only this layer while rendering (the mapping solo), put back after. */
+  soloLayerId?: string | null;
 }
 
 export const DEFAULT_OFFLINE_SETTINGS: OfflineRenderSettings = {
@@ -530,6 +540,8 @@ export async function startNativeMp4FrameEncoder(
   /** Live fallback capture only: read the core's record target or one
    *  Screen ("slice:<id>") instead of the program output. */
   captureSource?: string,
+  /** Perfect Loop: the encoder drops the warmup and crossfades the overlap. */
+  loopPlan?: Pick<LoopFramePlan, 'warmupFrames' | 'overlapFrames'>,
 ): Promise<NativeMp4FrameEncoderSession> {
   if (!isElectron) {
     throw new Error('Native MP4 encoding requires the desktop app.');
@@ -555,6 +567,9 @@ export async function startNativeMp4FrameEncoder(
     pixelFormat,
     codec: codec.id,
     ...(captureSource && captureSource !== 'output' ? { captureSource } : {}),
+    ...(loopPlan && (loopPlan.warmupFrames || loopPlan.overlapFrames)
+      ? { loopWarmupFrames: loopPlan.warmupFrames, loopOverlapFrames: loopPlan.overlapFrames }
+      : {}),
   });
   if (!result?.success || !result.tempDir || !result.outputPath) {
     throw new Error(result?.error || 'Could not start native MP4 frame encoder');
@@ -987,6 +1002,10 @@ function createOfflineRenderStore() {
    *  once to that time before the frame is read. Frames stream to the
    *  encoder one at a time; none are kept. */
   async function start(settings: OfflineRenderSettings, opts: { promptSave?: boolean } = {}): Promise<boolean> {
+    if (settings.loop && !(isElectron && (settings.outputMode ?? 'mp4') === 'mp4')) {
+      set({ ...INITIAL_STATE, flow: { kind: 'error', message: 'A seamless loop renders to a video file in the desktop app.' } });
+      return false;
+    }
     if (isRunning(get({ subscribe }).flow)) return false;
     const token = ++renderToken;
     const dispatch = (event: RenderEvent) => {
@@ -1005,7 +1024,13 @@ function createOfflineRenderStore() {
     const useNativeMp4Encoder = outputMode === 'mp4' && isElectron;
     const fps = settings.fps;
     const startT = Math.max(0, Number(settings.startSeconds) || 0);
-    const totalFrames = frameCount(settings.durationSeconds, fps);
+    // A loop renders its warmup and (blended) overlap too: the encoder
+    // drops and crossfades them (electron/loop-blend.cjs).
+    const loopPlan = loopFramePlan(settings.durationSeconds, fps, settings.loop, useNativeMp4Encoder);
+    const totalFrames = loopPlan.renderedFrames;
+    const loopPeriod = settings.loop
+      ? (Number(settings.loopPeriodSeconds) > 0 ? Number(settings.loopPeriodSeconds) : loopPlan.loopPeriod)
+      : 0;
     const renderSeconds = framesDuration(totalFrames, fps);
     const step = framesDuration(1, fps);
     cancelRequested = false;
@@ -1060,6 +1085,8 @@ function createOfflineRenderStore() {
     let jsPagesOnRenderClock = false;
     let soundtrackFile: Awaited<ReturnType<typeof openSoundtrackWav>> = null;
     let nativeCapturePixelFormat: 'rgba' | 'bgra' = 'rgba';
+    /** The mapping solo as it was, when the render solos a layer. */
+    let soloBefore: string | null | undefined;
     const frameBaseName = frameSequenceBaseName(settings.filename, 'render');
     const segmentFrameCount = outputMode === 'frames' || useNativeMp4Encoder
       ? totalFrames
@@ -1083,6 +1110,10 @@ function createOfflineRenderStore() {
         }
       }
       checkStop();
+      if (settings.soloLayerId) {
+        soloBefore = get(mappingSolo);
+        mappingSolo.set(settings.soloLayerId);
+      }
 
       // ─── The show and its sound, before any frame ───────────────────
       // The render owns the show's clock: a playing show is paused (its own
@@ -1202,13 +1233,13 @@ function createOfflineRenderStore() {
         nativeFrameCaptureActive = true;
         // Lock the world clock to the render clock: from here until the
         // finally block, the ONLY thing advancing the core is this loop.
-        sync()?.beginManualClockExport({ width: settings.width, height: settings.height });
+        sync()?.beginManualClockExport({ width: settings.width, height: settings.height, loopPeriod, loopCamera: settings.loop?.mode === 'exact' ? settings.loop.camera : undefined, silentAudio: settings.loop?.mode === 'exact' });
         manualClockExportHeld = true;
       }
       if (outputMode === 'frames' && frameTarget) {
         nativeJpegSequence = await startNativeJpegSequence(frameTarget, settings, frameBaseName, totalFrames, nativeCapturePixelFormat);
       } else if (outputMode === 'mp4' && useNativeMp4Encoder) {
-        nativeMp4FrameEncoder = await startNativeMp4FrameEncoder(settings, totalFrames, nativeFrameCaptureActive ? nativeCapturePixelFormat : 'rgba');
+        nativeMp4FrameEncoder = await startNativeMp4FrameEncoder(settings, totalFrames, nativeFrameCaptureActive ? nativeCapturePixelFormat : 'rgba', undefined, loopPlan);
       }
 
       // three.js / p5.js pages: on the render's clock, a frame at a time.
@@ -1374,7 +1405,9 @@ function createOfflineRenderStore() {
         await soundtrackFile?.close();
         soundtrackFile = null;
         checkStop();
-        const audioNote = await addShowSoundtrack(encoded.outputPath, { start: startT, seconds: renderSeconds, soundtrackPath });
+        // A loop is picture only: its warmup and seam crossfade have no place in a soundtrack.
+        if (settings.loop && soundtrackPath) await discardSoundtrackWav(soundtrackPath);
+        const audioNote = settings.loop ? undefined : await addShowSoundtrack(encoded.outputPath, { start: startT, seconds: renderSeconds, soundtrackPath });
         soundtrackPath = null; // the mux deletes it
         checkStop();
 
@@ -1456,6 +1489,7 @@ function createOfflineRenderStore() {
       if (soundtrackPath) await discardSoundtrackWav(soundtrackPath);
       if (jsPagesOnRenderClock) await nativeJsCanvasHosts.setRenderClock(false).catch(() => {});
       endRenderClock();
+      if (soloBefore !== undefined) mappingSolo.set(soloBefore);
       if (nativeOutputNeedsRestore) {
         await submitNativeRendererCommands([
           { type: 'set_output', width: restoreWidth, height: restoreHeight, refresh_hz: restoreRefreshHz },
@@ -1499,7 +1533,7 @@ function createOfflineRenderStore() {
       if (token !== renderToken) return;
       const elapsed = performance.now() - get({ subscribe }).startedAtMs;
       saveRateSample(rateSampleFrom(elapsed, totalFrames, settings.width, settings.height));
-      update((s) => ({ ...s, ...patch, lastFrames: totalFrames, lastElapsedMs: elapsed, flow: renderStep(s.flow, { type: 'finish' }) }));
+      update((s) => ({ ...s, ...patch, lastFrames: settings.loop ? loopPlan.loopFrames : totalFrames, lastElapsedMs: elapsed, flow: renderStep(s.flow, { type: 'finish' }) }));
     }
   }
 

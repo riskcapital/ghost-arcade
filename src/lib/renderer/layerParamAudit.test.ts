@@ -445,9 +445,11 @@ describe('layer param audit', () => {
     // is re-uploaded, so the packer never sees them). forgeMode moves the
     // layer from this packer to the core's `forge` graph layer
     // (nativeGraphRouteForLayer; its params are covered in splatForge.test).
+    // apparition / apparitionFinish do the same for a model (model3dApparition.ts,
+    // covered in splatForgeParity.test).
     const skipMidi: Record<string, Set<string>> = {
       splat: new Set(['textureType', 'showTransformGizmo', 'cameraOrbitEnabled', 'forgeMode']),
-      model3d: new Set(['useFileAnimation', 'fileAnimationSpeed']),
+      model3d: new Set(['useFileAnimation', 'fileAnimationSpeed', 'apparition', 'apparitionFinish']),
     };
     const kinds: Array<{ kind: string; controls: Control[] }> = [
       {

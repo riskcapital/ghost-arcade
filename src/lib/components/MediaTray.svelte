@@ -23,6 +23,9 @@
   import { phoneScanLibrary } from '../stores/phoneScans';
   import MediaTrayScans from './MediaTrayScans.svelte';
   import MediaTraySpecters from './MediaTraySpecters.svelte';
+  import MediaTrayMapBlocks from './MediaTrayMapBlocks.svelte';
+  import { MAP_BLOCKS_LOOKS } from '../forge/mapBlocks';
+  import { mapBlocksPresets } from '../stores/mapBlocksPresets';
   import type { MediaSource, ISFInputDef, ImageInputRef, JSAnimationSource, VideoPlaybackMode, MediaTrayFolder, IntegratedEffectSource, IntegratedEffectType } from '../types';
   import { generateUUID } from '../types';
   import { videoLibrary, type SavedVideo } from '../stores/videoLibrary';
@@ -100,9 +103,13 @@
    *  hover text, and only the media tabs (no live sources, plugins or scans). */
   export let pickTitle: string | null = null;
 
-  // Active tab
-  // Specters (the native 3D instruments) open first; a media pick has no Specters tab.
-  let activeTab: 'specters' | 'videos' | 'images' | 'shaders' | 'js' | 'library' | 'sources' | 'plugins' | 'scans' = pickTitle ? 'shaders' : 'specters';
+  // Active tab: FX opens first (with Shaders / Specters / Map Blocks toggles inside).
+  type MediaTrayTabId = Exclude<TrayTab, 'specters' | 'blocks'> | 'scans';
+  type FxLibraryMode = 'isf' | 'specters' | 'blocks';
+  let activeTab: MediaTrayTabId = 'shaders';
+  let fxMode: FxLibraryMode = 'isf';
+  const BUILTIN_MAP_BLOCKS_COUNT = MAP_BLOCKS_LOOKS.filter((l) => l.featured).length;
+  $: mapBlocksCount = BUILTIN_MAP_BLOCKS_COUNT + $mapBlocksPresets.length;
 
   // --- Plugin System (Integrated) ---
   import { getAllPlugins, getPlugin, type PluginManifest } from '../plugins/registry';
@@ -2541,7 +2548,7 @@
   let midiCursor = 0;
   // Mirrors the tab the cursor belongs to, so the cursor resets on every tab
   // change — including the tab buttons, which assign `activeTab` directly.
-  let midiCursorTab: TrayTab | 'scans' = activeTab;
+  let midiCursorTab: MediaTrayTabId = activeTab;
   $: if (activeTab !== midiCursorTab) {
     midiCursorTab = activeTab;
     midiCursor = 0;
@@ -2556,7 +2563,7 @@
     : activeTab === 'library' ? []
     // Phone scans render in their own component with their own load flow.
     : activeTab === 'scans' ? []
-    : activeTab === 'specters' ? []
+    : activeTab === 'shaders' && !pickTitle && fxMode !== 'isf' ? []
     : Array.from(new Map(mediaSections.flatMap(s => s.items).map(i => [i.id, i])).values())
   ) as Array<{ id: string }>;
   $: if (midiCursor > Math.max(0, midiBrowseList.length - 1)) midiCursor = Math.max(0, midiBrowseList.length - 1);
@@ -2571,7 +2578,18 @@
   $: midiEditMode = $midiStore.editMode;
 
   function midiSetTab(tab: TrayTab) {
-    activeTab = tab;
+    if (tab === 'specters') {
+      activeTab = 'shaders';
+      fxMode = 'specters';
+    } else if (tab === 'blocks') {
+      activeTab = 'shaders';
+      fxMode = 'blocks';
+    } else if (tab === 'shaders') {
+      activeTab = 'shaders';
+      fxMode = 'isf';
+    } else {
+      activeTab = tab;
+    }
     if (tab === 'sources') {
       sourcesInitialized = true;
       enumerateWebcams();
@@ -2589,7 +2607,11 @@
       midiSetTab(delta > 0 ? 'sources' : 'images');
       return;
     }
-    const idx = Math.max(0, TRAY_TAB_ORDER.indexOf(activeTab as TrayTab));
+    const currentKey: TrayTab =
+      activeTab === 'shaders'
+        ? (fxMode === 'specters' ? 'specters' : fxMode === 'blocks' ? 'blocks' : 'shaders')
+        : activeTab;
+    const idx = Math.max(0, TRAY_TAB_ORDER.indexOf(currentKey));
     midiSetTab(TRAY_TAB_ORDER[(idx + Math.sign(delta) + n) % n]);
   }
 
@@ -2616,8 +2638,15 @@
   async function handleRevealRequest(e: Event) {
     const detail = (e as CustomEvent<MediaTrayRevealDetail>).detail;
     if (!detail?.id || detail.handled) return;
-    const tab: TrayTab = detail.kind === 'video' ? 'videos' : detail.kind === 'image' ? 'images' : detail.kind === 'sketch' ? 'js' : 'shaders';
+    if (detail.kind === 'map-blocks') {
+      activeTab = 'shaders';
+      fxMode = 'blocks';
+      detail.handled = true;
+      return;
+    }
+    const tab: MediaTrayTabId = detail.kind === 'video' ? 'videos' : detail.kind === 'image' ? 'images' : detail.kind === 'sketch' ? 'js' : 'shaders';
     activeTab = tab;
+    if (tab === 'shaders') fxMode = 'isf';
     await tick();
     const index = midiBrowseList.findIndex((item) => item.id === detail.id);
     if (index < 0) return;
@@ -2625,6 +2654,14 @@
     midiCursor = index;
     midiCursorShown = true;
     void midiRevealCursor();
+  }
+
+  function handleFxModeRequest(e: Event) {
+    const mode = (e as CustomEvent<{ mode?: FxLibraryMode }>).detail?.mode;
+    if (mode === 'specters' || mode === 'blocks' || mode === 'isf') {
+      activeTab = 'shaders';
+      fxMode = mode;
+    }
   }
 
   function midiLoadCursor() {
@@ -2840,9 +2877,11 @@
 
     window.addEventListener('midi-tray', handleMidiTray);
     window.addEventListener(MEDIA_TRAY_REVEAL_EVENT, handleRevealRequest);
+    window.addEventListener('ga:media-tray-fx-mode', handleFxModeRequest);
     return () => {
       window.removeEventListener('midi-tray', handleMidiTray);
       window.removeEventListener(MEDIA_TRAY_REVEAL_EVENT, handleRevealRequest);
+      window.removeEventListener('ga:media-tray-fx-mode', handleFxModeRequest);
       const i = midiTrayInstances.indexOf(midiTrayInstance);
       if (i >= 0) midiTrayInstances.splice(i, 1);
       // Recordings deliberately survive: see the registry comment above.
@@ -4509,20 +4548,14 @@
     </div>
   {/if}
 
-  <!-- Tabs -->
+  <!-- Tabs: 7 spacious top-level tabs (Specters & Map Blocks live as clean toggles inside FX) -->
   <div class="tabs">
     <!-- Label first in the DOM (scripts match a tab by its leading text);
          column-reverse draws the icon row on top. -->
     <div class="tab-row">
-      {#if !pickTitle}
-      <button class="tab" class:active={activeTab === 'specters'} data-midi-path="tray:tab:spec" data-midi-label="Library tab: Specters" data-midi-mode="toggle" onclick={() => activeTab = 'specters'} data-tray-tab="specters">
-        <span class="tab-label">Specters</span>
-        <span class="tab-glyph"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 2l8 6-8 14-8-14z"/><path d="M4 8h16M12 2v20"/></svg></span>
-      </button>
-      {/if}
-      <button class="tab" class:active={activeTab === 'shaders'} data-midi-path="tray:tab:fx" data-midi-label="Library tab: FX" data-midi-mode="toggle" onclick={() => activeTab = 'shaders'}>
+      <button class="tab" class:active={activeTab === 'shaders'} data-midi-path="tray:tab:fx" data-midi-label="Library tab: FX" data-midi-mode="toggle" data-tray-tab="shaders" onclick={() => activeTab = 'shaders'}>
         <span class="tab-label">FX</span>
-        <span class="tab-glyph"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></svg>{#if shaders.length}<span class="tab-count">{shaders.length}</span>{/if}</span>
+        <span class="tab-glyph"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 2.5l2.3 6.2L20.5 11l-6.2 2.3L12 19.5l-2.3-6.2L3.5 11l6.2-2.3z"/></svg></span>
       </button>
       <button class="tab" class:active={activeTab === 'js'} data-midi-path="tray:tab:js" data-midi-label="Library tab: JS" data-midi-mode="toggle" onclick={() => activeTab = 'js'}>
         <span class="tab-label">JS</span>
@@ -4554,7 +4587,7 @@
       </button>
       <button class="tab" class:active={activeTab === 'plugins'} data-midi-path="tray:tab:plug" data-midi-label="Library tab: Plugins" data-midi-mode="toggle" onclick={() => { activeTab = 'plugins'; }}>
         <span class="tab-label">Plugins</span>
-        <span class="tab-glyph"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></svg></span>
+        <span class="tab-glyph"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0V8zM12 17v4"/></svg></span>
       </button>
       {/if}
     </div>
@@ -4608,6 +4641,42 @@
         onImport={handleP5Imported}
         onClose={() => { showP5Import = false; }}
       />
+    </div>
+  {/if}
+
+  <!-- FX Sub-toggle (Shaders | Specters | Map Blocks) -->
+  {#if activeTab === 'shaders' && !pickTitle}
+    <div class="js-filter-row fx-mode-row" role="tablist" aria-label="FX library view">
+      <button
+        role="tab"
+        class="js-filter-btn"
+        class:active={fxMode === 'isf'}
+        aria-selected={fxMode === 'isf'}
+        data-tray-tab="isf"
+        onclick={() => fxMode = 'isf'}
+      >Shaders {#if shaders.length}<span class="fx-pill-count">{shaders.length}</span>{/if}</button>
+      <button
+        role="tab"
+        class="js-filter-btn"
+        class:active={fxMode === 'specters'}
+        aria-selected={fxMode === 'specters'}
+        data-midi-path="tray:tab:spec"
+        data-midi-label="Library tab: Specters"
+        data-midi-mode="toggle"
+        data-tray-tab="specters"
+        onclick={() => fxMode = 'specters'}
+      >Specters</button>
+      <button
+        role="tab"
+        class="js-filter-btn"
+        class:active={fxMode === 'blocks'}
+        aria-selected={fxMode === 'blocks'}
+        data-midi-path="tray:tab:blocks"
+        data-midi-label="Library tab: Map Blocks"
+        data-midi-mode="toggle"
+        data-tray-tab="blocks"
+        onclick={() => fxMode = 'blocks'}
+      >Map Blocks <span class="fx-pill-count">{mapBlocksCount}</span></button>
     </div>
   {/if}
 
@@ -4961,8 +5030,10 @@
     role="region"
     aria-label="Media drop zone"
   >
-    {#if activeTab === 'specters'}
+    {#if activeTab === 'shaders' && !pickTitle && fxMode === 'specters'}
       <MediaTraySpecters {vjMode} onVJAdd={vjMode ? (payload) => onVJAddPayload?.(payload) : null} />
+    {:else if activeTab === 'shaders' && !pickTitle && fxMode === 'blocks'}
+      <MediaTrayMapBlocks />
     {:else if activeTab === 'sources'}
       <!-- Live Sources Panel -->
       <div class="sources-panel">
@@ -5628,10 +5699,6 @@
         <p class="hint">or click Add files below</p>
       </div>
     {:else}
-      {#if activeTab === 'shaders' && !pickTitle && !activeFolderId && !shaderCategoryFilter}
-        <!-- Specters (and the user's own presets) head the FX list, above the ISF shaders. -->
-        <MediaTraySpecters compact {vjMode} onVJAdd={vjMode ? (payload) => onVJAddPayload?.(payload) : null} />
-      {/if}
       {#if shaderHeadRow}
         <!-- One row: what the grid shows, and the Folders toggle that opens
              the category list to change it. -->
@@ -6442,6 +6509,13 @@
     background: color-mix(in srgb, var(--ga-live, #46d18a) 22%, transparent);
     color: var(--ga-live, #46d18a);
     animation: pulse-live 2s ease-in-out infinite;
+  }
+
+  .fx-pill-count {
+    font-size: 9px;
+    opacity: 0.72;
+    margin-left: 2px;
+    font-variant-numeric: tabular-nums;
   }
 
   @keyframes pulse-live {

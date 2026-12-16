@@ -95,6 +95,31 @@ fn hash_seed(i: usize) -> f32 {
 }
 
 impl GaussianCloud {
+    /// Two braided thermoclines of anisotropic spores. Built once, animated by the splat pass.
+    pub(crate) fn thermocline() -> Self {
+        const N: usize = 16384;
+        let gaussians = (0..N).map(|i| {
+            let phase = hash_seed(i) * std::f32::consts::TAU;
+            let strand = if i % 2 == 0 { 1.0 } else { -1.0 };
+            let width = hash_seed(i + N) - 0.5;
+            let x = 7.6 * (phase * 2.0 + strand).sin() + width * 0.8;
+            let y = 2.0 + 2.45 * (phase * 3.0 + strand * 1.7).cos() + width * 0.49 + hash_seed(i+N*3)*0.21;
+            let z = phase * (32. / std::f32::consts::TAU) - 20.0;
+            let mut g = GpuGaussian {
+                home: [x, y, z, 0.26],
+                rot: [0.,0.,0.,1.],
+                scale: [0.008, 0.009, 0.014 + 0.01 * width, hash_seed(i + N * 2)],
+                ..Default::default()
+            };
+            let tint = if strand > 0.0 { [0.08, 0.68, 0.95] } else { [0.41, 0.23, 0.77] };
+            for (c, value) in tint.into_iter().enumerate() {
+                g.set_sh(0, c, (value - 0.5) / SH_C0);
+            }
+            g
+        }).collect();
+        Self { gaussians, source_count: N as u64, native: true }
+    }
+
     /// Read a splat or point-cloud PLY, at most `max` Gaussians evenly over
     /// the file.
     pub(crate) fn read_ply(path: &Path, max: usize) -> Result<Self, String> {
@@ -646,9 +671,14 @@ struct SplatUniforms {
 
 /// One cloud's GPU buffers.
 pub(crate) struct SplatCloud {
+    /// Local forward travel, last step and scale variety for the built-in pelagic stream.
+    pub(crate) passage:Option<[f32;3]>,
     pub(crate) count: u32,
     /// Cloud-space radius holding 99% of it (depth range, light culling).
     pub(crate) radius: f32,
+    /// Cloud space to the app point graph's framing (`splat_frame.rs`):
+    /// splat producers with `fit: "box"` draw through it.
+    pub(crate) box_fit: Mat4,
     gaussians: wgpu::Buffer,
     live: wgpu::Buffer,
     drift: wgpu::Buffer,
@@ -679,9 +709,13 @@ impl SplatCloud {
         let mut reach: Vec<f32> = contents.iter().map(|g| (g.home[0].powi(2) + g.home[1].powi(2) + g.home[2].powi(2)).sqrt()).collect();
         let at = (reach.len() * 99 / 100).min(reach.len() - 1);
         let radius = reach.select_nth_unstable_by(at, f32::total_cmp).1.max(1e-3);
+        let homes: Vec<[f32; 3]> = cloud.gaussians.iter().take(count as usize).map(|g| [g.home[0], g.home[1], g.home[2]]).collect();
+        let box_fit = super::splat_frame::box_fit(&homes);
         Self {
             count,
             radius,
+            box_fit,
+            passage:None,
             gaussians: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("Forge Splat Gaussians"),
                 contents: bytemuck::cast_slice(contents),
@@ -689,7 +723,8 @@ impl SplatCloud {
             }),
             live: buffer("Forge Splat Live", n * LIVE_BYTES, storage),
             drift: buffer("Forge Splat Drift", n * 16, storage | wgpu::BufferUsages::COPY_DST),
-            projected: buffer("Forge Splat Projected", n * PROJECTED_BYTES, storage),
+            // COPY_SRC: tests read the centres back (au_stills: Auto Map alignment).
+            projected: buffer("Forge Splat Projected", n * PROJECTED_BYTES, storage | wgpu::BufferUsages::COPY_SRC),
             keys: buffer("Forge Splat Keys", n * 4, storage),
             histogram: buffer("Forge Splat Histogram", SORT_BUCKETS * 4, storage | wgpu::BufferUsages::COPY_DST),
             offsets: buffer("Forge Splat Offsets", SORT_BUCKETS * 4, storage),
@@ -699,6 +734,20 @@ impl SplatCloud {
             flow: buffer("Forge Splat Flow", 16, storage | wgpu::BufferUsages::COPY_DST),
             flow_bounds: ([0.0; 3], [1.0; 3], 1),
         }
+    }
+
+    /// Each Gaussian's projected centre this frame (NDC xyz, opacity), by index.
+    #[cfg(test)]
+    pub(crate) fn read_centers(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Vec<[f32; 4]> {
+        let size = self.count.max(1) as u64 * PROJECTED_BYTES;
+        let read = device.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let mut encoder = device.create_command_encoder(&Default::default());
+        encoder.copy_buffer_to_buffer(&self.projected, 0, &read, 0, size);
+        queue.submit([encoder.finish()]);
+        read.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        let bytes = read.slice(..).get_mapped_range().unwrap().to_vec();
+        bytes.chunks(PROJECTED_BYTES as usize).map(|c| std::array::from_fn(|k| f32::from_le_bytes(c[k * 4..k * 4 + 4].try_into().unwrap()))).collect()
     }
 
     /// The MLS-MPM hook: a `res`³ grid of velocities (xyz, cloud units per
@@ -921,8 +970,20 @@ fn deform(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) gro
     if (i >= u32(splat.origin.w)) { return; }
     let g = gaussians[i];
     let dt = splat.time.y;
-    let now = pose(g, i, splat.time.x, splat.time.z, splat.brush_x.x);
-    let before = pose(g, i, splat.time.x - dt, splat.time.z - dt, splat.brush_x.y);
+    var now = pose(g, i, splat.time.x, splat.time.z, splat.brush_x.x);
+    var before = pose(g, i, splat.time.x - dt, splat.time.z - dt, splat.brush_x.y);
+    var opacity = g.home.w;
+    if splat.brush_x.z >= 0. {
+        // Only the built-in spore stream has a passage. Restore a common
+        // ellipsoid at zero and vary along a stable per-spore seed.
+        let spread=splat.flow_lo.w;
+        now.scale=mix(vec3f(.008,.009,.014),now.scale*(.37+1.26*g.scale.w),spread);
+        let phase = fract((g.home.z + 20. + splat.brush_x.z) / 32.);
+        let offset = phase * 32. - 20. - g.home.z;
+        now.pos.z += offset;
+        before.pos.z += offset - splat.brush_x.w;
+        opacity *= smoothstep(0., .13, phase) * (1.-smoothstep(.9, 1., phase));
+    }
     var d = drift[i];
     let prev_d = d.xyz;
     if (splat.extra.z > 0.0) {
@@ -930,7 +991,7 @@ fn deform(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) gro
         d = vec4f(d.xyz + (sample_flow(now.pos + d.xyz) * splat.extra.z - d.xyz * 1.5) * dt, 0.0);
         drift[i] = d;
     }
-    live[i] = Live(vec4f(now.pos + d.xyz, g.home.w), now.rot, vec4f(now.scale, g.scale.w), vec4f(before.pos + prev_d, 0.0));
+    live[i] = Live(vec4f(now.pos + d.xyz, opacity), now.rot, vec4f(now.scale, g.scale.w), vec4f(before.pos + prev_d, 0.0));
 }
 "#;
 
@@ -1546,11 +1607,11 @@ impl SplatPass {
             look: [look.relight, look.roughness, look.specular, look.baked_gain],
             origin: [draw.kick.origin[0], draw.kick.origin[1], draw.kick.origin[2], cloud.count as f32],
             extra: [look.subsurface, look.core_alpha, look.flow, look.spin],
-            flow_lo: [lo[0], lo[1], lo[2], 0.0],
+            flow_lo: [lo[0], lo[1], lo[2], cloud.passage.map_or(0., |p| p[2])],
             flow_hi: [hi[0], hi[1], hi[2], res as f32],
             sort: [near.log2(), 1.0 / (far / near).log2().max(1e-4), stride as f32, core_stride as f32],
             brush: [draw.brush.origin[0], draw.brush.origin[1], draw.brush.origin[2], draw.brush.radius.max(1e-3)],
-            brush_x: [draw.brush.x, draw.brush.prev, 0.0, 0.0],
+            brush_x: [draw.brush.x, draw.brush.prev, cloud.passage.map_or(-1., |p| p[0]), cloud.passage.map_or(0., |p| p[1])],
         };
         queue.write_buffer(&cloud.uniforms, 0, bytemuck::bytes_of(&uniforms));
         let c = cloud;

@@ -326,7 +326,7 @@ struct Volume {
     emissive: vec4f,
     mill: vec4f,
     liquid: vec4f,        // liquid flag (one tint, refraction reach from the skin), hollow wall m (drawn as |d + w| - w), caustics (> 0 water, < 0 lava), time s
-    mill_scale: vec4f, // core radius multiplier, placement scale
+    mill_scale: vec4f, // core radius multiplier, placement scale, loop period, glass normal width (voxels, 0 = 1.2)
     place: mat4x4f,
     unplace: mat4x4f,
 };
@@ -633,7 +633,7 @@ fn build(@builtin(global_invocation_id) id: vec3u) {
 "#;
 
 const VOXELIZE_SHADER: &str = r#"
-struct Voxelize { model: mat4x4f, params: vec4f, counts: vec4u };
+struct Voxelize { model: mat4x4f, params: vec4f, counts: vec4u, parts: array<vec4u, 8> };
 
 @group(0) @binding(0) var<uniform> vol: Volume;
 @group(0) @binding(1) var<uniform> vx: Voxelize;    // params: band m, shell thickness (0 = closed), _, _
@@ -670,11 +670,13 @@ fn triangle_distance(p: vec3f, a: vec3f, b: vec3f, c: vec3f) -> f32 {
 }
 
 @compute @workgroup_size(256)
-fn clear(@builtin(global_invocation_id) id: vec3u) {
+fn clear(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) groups: vec3u) {
     let n = vol.dims.x * vol.dims.y * vol.dims.z;
-    if (id.x >= n) { return; }
-    atomicStore(&field[id.x], bitcast<u32>(vx.params.x));
-    atomicStore(&parity[id.x], 0u);
+    // Rows of 65535 groups: a fine glass grid has more than 16.7M voxels.
+    let i = id.x + id.y * groups.x * 256u;
+    if (i >= n) { return; }
+    atomicStore(&field[i], bitcast<u32>(vx.params.x));
+    atomicStore(&parity[i], 0u);
 }
 
 @compute @workgroup_size(64)
@@ -703,6 +705,14 @@ fn splat(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) gro
     if (vx.params.y > 0.0) { return; }
     // Parity: where this triangle crosses each +x voxel row, flip the first
     // voxel centre past the crossing; a running xor along x is then inside.
+    // Each part flips its own bit: inside any part is inside (their union),
+    // where one count over overlapping parts would cancel.
+    var part = 0u;
+    for (var j = 1u; j < min(vx.counts.y, 32u); j++) {
+        if (tri < vx.parts[j / 4u][j % 4u]) { break; }
+        part = j;
+    }
+    let bit = 1u << part;
     let a2 = a.yz; let b2 = b.yz; let c2 = c.yz;
     let area = (b2.x - a2.x) * (c2.y - a2.y) - (b2.y - a2.y) * (c2.x - a2.x);
     if (abs(area) < 1e-12) { return; }
@@ -721,7 +731,7 @@ fn splat(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) gro
             let xh = w0 * a.x + w1 * b.x + w2 * c.x;
             let ix = i32(ceil((xh - vol.bmin.x) / vox - 0.5));
             if (ix >= dims.x) { continue; }
-            atomicXor(&parity[index_of(vec3i(max(ix, 0), y, z))], 1u);
+            atomicXor(&parity[index_of(vec3i(max(ix, 0), y, z))], bit);
         }
     }
 }
@@ -739,7 +749,7 @@ fn resolve(@builtin(global_invocation_id) id: vec3u) {
         var s = d;
         if (vx.params.y > 0.0) {
             s = d - vx.params.y;
-        } else if (inside == 1u) {
+        } else if (inside != 0u) {
             s = -d;
         }
         atomicStore(&field[i], bitcast<u32>(s));
@@ -1239,7 +1249,8 @@ fn fs_glass(in: BoxOut) -> SdfOut {
         th += sdf(ro + rd * th) / max(abs(dot(rd, sdf_normal(ro + rd * th))), 0.25);
     }
     let p = ro + rd * th;
-    let n = bumped(p, sdf_normal_h(p, (vol.bmin.w * vol.mill_scale.y) * 1.2));
+    let normal_w = select(1.2, vol.mill_scale.w, vol.mill_scale.w > 0.0);
+    let n = bumped(p, sdf_normal_h(p, (vol.bmin.w * vol.mill_scale.y) * normal_w));
     let v = -rd;
     let n_v = max(dot(n, v), 1e-4);
     let ior = vol.glass.x;
@@ -1252,7 +1263,7 @@ fn fs_glass(in: BoxOut) -> SdfOut {
     var q = p - n * vox * 0.6;
     var travelled = 0.0;
     let inner_end = box_hit(q, into).y;
-    for (var i = 0; i < 64; i++) {
+    for (var i = 0; i < 96; i++) {
         let d = -sdf(q);
         if (d < vox * 0.05 || travelled > inner_end) { break; }
         let step = max(d * 0.9, vox * 0.3);
@@ -1266,7 +1277,7 @@ fn fs_glass(in: BoxOut) -> SdfOut {
         let d = sdf(q);
         q -= sdf_normal(q) * d;
     }
-    let n_out = sdf_normal_h(q, vox * 1.6);
+    let n_out = sdf_normal_h(q, vox * max(1.6, vol.mill_scale.w));
     let absorb = exp(-vol.absorb.rgb * travelled);
     // Dispersion over seven wavelengths, red (k = 0) to violet (k = 6),
     // each weighted into rgb: a smooth rainbow at the edges rather than
@@ -1429,7 +1440,31 @@ fn wgsl_format(format: wgpu::TextureFormat) -> &'static str {
 struct VoxelizeUniforms {
     model: Mat4,
     params: [f32; 4],
+    /// Triangles, parts (0/1: one), _, _.
     counts: [u32; 4],
+    /// Each part's first triangle (up to 32): a part's inside is its own
+    /// parity bit, so overlapping closed parts union instead of cancelling.
+    parts: [[u32; 4]; 8],
+}
+
+/// Up to 32 part starts (triangle offsets, ascending, first 0). More parts
+/// group into 32 runs of neighbours; 0 or 1 part is the whole mesh.
+fn part_slots(parts: &[u32], triangles: u32) -> ([[u32; 4]; 8], u32) {
+    let mut starts: Vec<u32> = parts.iter().copied().filter(|&t| t < triangles).collect();
+    starts.sort_unstable();
+    starts.dedup();
+    if starts.first() != Some(&0) {
+        starts.insert(0, 0);
+    }
+    if starts.len() > 32 {
+        let n = starts.len();
+        starts = (0..32).map(|k| starts[k * n / 32]).collect();
+    }
+    let mut slots = [[0u32; 4]; 8];
+    for (k, &t) in starts.iter().enumerate() {
+        slots[k / 4][k % 4] = t;
+    }
+    (slots, starts.len() as u32)
 }
 
 #[repr(C)]
@@ -1477,6 +1512,10 @@ pub(crate) struct SdfVolume {
     /// Above 0: the field is a cavity (`cavity.rs`) and draws as its wall,
     /// this thick (m).
     pub(crate) hollow: f32,
+    /// Glass shading normal's gradient width in voxels (0: the presets' 1.2).
+    /// A fine model grid needs a wider one: trilinear filtering's few bits
+    /// of fraction ripple a narrow gradient at the voxel rate.
+    pub(crate) normal_voxels: f32,
     /// A liquid's light: > 0 water caustics this strong, < 0 lava (a
     /// cooling crust over its glow); and the clock they move by (s).
     pub(crate) caustics: f32,
@@ -1898,6 +1937,7 @@ impl SdfVolume {
             over_backdrop: false,
             liquid: false,
             hollow: 0.0,
+            normal_voxels: 0.0,
             caustics: 0.0,
             caustic_time: 0.0,
             dims,
@@ -2033,7 +2073,7 @@ impl SdfVolume {
             glow: [l.seam_glow[0], l.seam_glow[1], l.seam_glow[2], if self.over_backdrop { 1.0 } else { 0.0 }],
             emissive: [l.emissive[0], l.emissive[1], l.emissive[2], if self.coarse { 1.0 } else { 0.0 }],
             liquid: [if self.liquid { 1.0 } else { 0.0 }, self.hollow, self.caustics, self.caustic_time % 600.0],
-            mill_scale: [s.mill_scale, self.place[1][1], s.mill_loop_period, 0.0],
+            mill_scale: [s.mill_scale, self.place[1][1], s.mill_loop_period, self.normal_voxels],
             place: self.place,
             unplace: inverse(&self.place),
         };
@@ -2081,11 +2121,15 @@ impl SdfVolume {
         index_count: u32,
         model: Mat4,
         shell: f32,
+        parts: &[u32],
     ) {
         use wgpu::util::DeviceExt;
-        let band = self.desc.as_ref().map_or(0.05, |d| self.voxel_size(d.min, d.max) * 3.0);
+        // Three voxels, but never under 3 cm: on a fine glass grid the march
+        // inside the glass steps by the band, and a thin band never gets through.
+        let band = self.desc.as_ref().map_or(0.05, |d| (self.voxel_size(d.min, d.max) * 3.0).max(0.03));
         let triangles = index_count / 3;
-        let params = VoxelizeUniforms { model, params: [band, shell.max(0.0), 0.0, 0.0], counts: [triangles, 0, 0, 0] };
+        let (slots, part_count) = part_slots(parts, triangles);
+        let params = VoxelizeUniforms { model, params: [band, shell.max(0.0), 0.0, 0.0], counts: [triangles, part_count, 0, 0], parts: slots };
         let uniforms = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Forge SDF Voxelize"),
             contents: bytemuck::bytes_of(&params),
@@ -2107,7 +2151,8 @@ impl SdfVolume {
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Forge SDF Voxelize"), timestamp_writes: None });
         pass.set_bind_group(0, &group, &[]);
         pass.set_pipeline(&self.vox_clear);
-        pass.dispatch_workgroups(voxels.div_ceil(256), 1, 1);
+        let clear_groups = voxels.div_ceil(256);
+        pass.dispatch_workgroups(clear_groups.min(65_535), clear_groups.div_ceil(65_535), 1);
         pass.set_pipeline(&self.vox_splat);
         let groups = triangles.div_ceil(64);
         pass.dispatch_workgroups(groups.min(65_535), groups.div_ceil(65_535), 1);
@@ -2154,7 +2199,7 @@ impl SdfVolume {
         use wgpu::util::DeviceExt;
         let vox = self.desc.as_ref().map_or(0.01, |d| self.voxel_size(d.min, d.max));
         let band = vox * 3.0;
-        let params = VoxelizeUniforms { model: cells_to_world, params: [band, iso, 1.0 / per_voxel.max(1e-3), vox * 2.5], counts: [count, 0, 0, 0] };
+        let params = VoxelizeUniforms { model: cells_to_world, params: [band, iso, 1.0 / per_voxel.max(1e-3), vox * 2.5], counts: [count, 0, 0, 0], parts: [[0; 4]; 8] };
         let uniforms = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Forge Liquid Field"),
             contents: bytemuck::bytes_of(&params),
@@ -2177,7 +2222,8 @@ impl SdfVolume {
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Forge Liquid Field"), timestamp_writes: crate::pass_timing::compute_writes(&slot) });
         pass.set_bind_group(0, &group, &[]);
         pass.set_pipeline(&self.vox_clear);
-        pass.dispatch_workgroups(voxels.div_ceil(256), 1, 1);
+        let clear_groups = voxels.div_ceil(256);
+        pass.dispatch_workgroups(clear_groups.min(65_535), clear_groups.div_ceil(65_535), 1);
         if count > 0 {
             pass.set_pipeline(&self.liquid_splat);
             let groups = count.div_ceil(64);
@@ -2194,7 +2240,7 @@ impl SdfVolume {
     /// after.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn encode_cavity(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, passes: &mut super::cavity::CavityPasses, shell: f32, clearance: f32, signed: bool) {
-        debug_assert!(self.dims.iter().product::<u32>() < 1 << 21, "the pick packs a voxel in 21 bits");
+        debug_assert!(self.dims.iter().product::<u32>() < 1 << 25, "the pick packs a voxel in 25 bits");
         passes.encode(device, encoder, &self.uniforms, &self.mesh_field, &self.mesh_parity, self.dims, shell, clearance, signed);
     }
 
@@ -2321,7 +2367,7 @@ mod tests {
         volume.update(&gpu.queue, &desc);
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         let model = crate::ghost_forge::camera::scale([0.6, 0.6, 0.6]);
-        volume.encode_voxelize(&gpu.device, &mut encoder, &vb, &ib, idx.len() as u32, model, 0.0);
+        volume.encode_voxelize(&gpu.device, &mut encoder, &vb, &ib, idx.len() as u32, model, 0.0, &[]);
         gpu.queue.submit([encoder.finish()]);
         volume.update(&gpu.queue, &desc);
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
@@ -2334,6 +2380,31 @@ mod tests {
         assert!(at(24, 24, 40) > 0.0, "outside the cube: {}", at(24, 24, 40));
         // Face at 0.3: voxel 31 centre is at 0.3125 (just outside).
         assert!(at(31, 24, 24).abs() < 0.03, "on the face: {}", at(31, 24, 24));
+
+        // Two closed cubes overlapping (a model's separate parts): one count
+        // over both cancels in the overlap; a bit per part keeps the union.
+        let mut both = verts.clone();
+        both.extend(verts.iter().map(|v| { let mut w = *v; w.position[0] += 0.25; w }));
+        let mut both_idx = idx.clone();
+        both_idx.extend(idx.iter().map(|i| i + verts.len() as u32));
+        let vb2 = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&both), usage });
+        let ib2 = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&both_idx), usage });
+        let mut overlap = |parts: &[u32]| {
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            volume.encode_voxelize(&gpu.device, &mut encoder, &vb2, &ib2, both_idx.len() as u32, model, 0.0, parts);
+            gpu.queue.submit([encoder.finish()]);
+            volume.update(&gpu.queue, &desc);
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            volume.encode_build(&mut encoder);
+            gpu.queue.submit([encoder.finish()]);
+            let field = read_volume(&gpu, &volume);
+            // x = 0.0625 (voxel 24 is half a voxel past -0.0): inside both cubes.
+            field[((24 * n + 24) * n + 25) as usize]
+        };
+        let one = overlap(&[]);
+        let union = overlap(&[0, idx.len() as u32 / 3]);
+        assert!(one > 0.0, "one parity count cancels inside the overlap: {one}");
+        assert!(union < -0.1, "a bit per part: the overlap is inside ({union})");
 
         let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
         let scoped = pollster::block_on(scope.pop());

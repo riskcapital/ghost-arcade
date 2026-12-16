@@ -37,6 +37,7 @@
   import TextPanel from './lib/components/TextPanel.svelte';
   import SplatPanel from './lib/components/SplatPanel.svelte';
   import MapBlocksPanel from './lib/components/MapBlocksPanel.svelte';
+  import { activeBlock } from './lib/show/tracks/showBlockEdit';
   import Model3DPanel from './lib/components/Model3DPanel.svelte';
   import PixelFXPanel from './lib/components/PixelFXPanel.svelte';
   import GPULayerPanel from './lib/components/GPULayerPanel.svelte';
@@ -78,6 +79,7 @@
   import { vjStageEdit } from './lib/stores/vjStageEdit';
   import ProjectionSimulatorPanel from './lib/components/ProjectionSimulatorPanel.svelte';
   import OfflineRenderModal from './lib/components/OfflineRenderModal.svelte';
+  import { perfectLoopRequest } from './lib/recording/perfectLoop';
   import VideoConverterModal from './lib/components/VideoConverterModal.svelte';
   import ProjectMediaModal from './lib/components/ProjectMediaModal.svelte';
   import ProjectPackageModal from './lib/components/ProjectPackageModal.svelte';
@@ -9475,7 +9477,7 @@
           <div class="pixel-fx-panel-sidebar">
             <PixelFXPanel />
           </div>
-        {:else if $selectedLayer?.type === 'map-blocks'}
+        {:else if $selectedLayer?.type === 'map-blocks' || $activeBlock?.clip.media.kind === 'map-blocks'}
           <div class="map-blocks-panel-sidebar">
             <MapBlocksPanel />
           </div>
@@ -9599,8 +9601,8 @@
     {/if}
     <VenueRigPrompt />
     <OfflineRenderModal
-      isOpen={showOfflineRender}
-      onClose={() => showOfflineRender = false}
+      isOpen={showOfflineRender || !!$perfectLoopRequest}
+      onClose={() => { showOfflineRender = false; perfectLoopRequest.set(null); }}
     />
     <VideoConverterModal
       isOpen={showVideoConverter}

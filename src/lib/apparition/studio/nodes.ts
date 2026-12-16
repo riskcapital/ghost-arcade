@@ -11,7 +11,9 @@
  * works on `s` (StrandState) with `strip` and `t` (0 root .. 1 tip); block
  * code works on `b` (BlockState) with `index`.
  */
-import type { MeshMaterial, GlassDecl, LightDecl } from '../schema';
+import type { ClothDecl, EnvironmentDecl, GlassDecl, LightDecl, MaterialFinish, MatterDecl, MeshMaterial, ParticlesDecl, StageDecl, SurfaceDecl } from '../schema';
+import { apparitionControls } from '../../forge/apparitionLook';
+import { mercurialControls, SPECIES_OPTIONS } from '../../forge/mercurial';
 import type { Family, ParamValue, PortType } from './graph';
 
 export interface ParamDef {
@@ -32,10 +34,21 @@ export interface PortDef {
   multi?: boolean;
 }
 
+export interface FieldAccess {
+  /** WGSL f32 expression evaluating the wired SDF at `p`. */
+  eval(p: string): string;
+  /** WGSL vec3f expression computing the wired SDF normal at `p`. */
+  normal(p: string): string;
+  /** WGSL vec3f expression snapping `p` onto the wired SDF surface. */
+  anchor(p: string): string;
+}
+
 /** What a node's code generator can ask about its settings. */
 export interface EmitContext {
   /** WGSL-safe node id. */
   id: string;
+  /** Current geometry sample position expression (`s.p` for strands, `b.center` for blocks, `v` in fields). */
+  geoPos: string;
   /** A number setting as a WGSL f32 expression (the wired signal, or the literal). */
   n(key: string): string;
   /** A color setting as a linear vec3f expression. */
@@ -48,6 +61,8 @@ export interface EmitContext {
   mc(key: string): [number, number, number] | string;
   /** The parameter slot of this control node (Expose / Color Control). */
   slot(): number;
+  /** Accessor for a wired `field` input pin on this node. */
+  field(key: string): FieldAccess;
 }
 
 export interface MeshShape {
@@ -72,14 +87,19 @@ export interface NodeDef {
   strand?(c: EmitContext): string;
   /** Block-mesh code (emitter or deformer). */
   block?(c: EmitContext): string;
-  /** A field's distance at `v`, as a WGSL expression. `fields` gives the input fields' function names. */
+  /** A field's distance at `v`, as a WGSL expression (or function body with `return`). `fields` gives the input fields' function names. */
   field?(c: EmitContext, fields: Record<string, string>): string;
   /** A signal output as a WGSL expression. */
   signal?(c: EmitContext, port: string): string;
   material?(c: EmitContext): MeshMaterial;
   glass?(c: EmitContext): GlassDecl;
+  matter?(c: EmitContext): MatterDecl;
+  cloth?(c: EmitContext): ClothDecl;
+  surface?(c: EmitContext): SurfaceDecl;
+  particles?(c: EmitContext): ParticlesDecl;
+  environment?(c: EmitContext): { environment: EnvironmentDecl; optics?: StageDecl['optics'] };
   light?(c: EmitContext): LightDecl;
-  camera?(c: EmitContext): Record<string, number>;
+  camera?(c: EmitContext): Record<string, unknown>;
   smoke?(c: EmitContext): number;
   motion?(c: EmitContext): Record<string, number | string>;
 }
@@ -87,7 +107,14 @@ export interface NodeDef {
 const num = (key: string, label: string, min: number, max: number, def: number, step = 0.01): ParamDef => ({ key, label, kind: 'number', min, max, step, default: def });
 const int = (key: string, label: string, min: number, max: number, def: number): ParamDef => ({ key, label, kind: 'int', min, max, step: 1, default: def });
 const color = (key: string, label: string, def: [number, number, number]): ParamDef => ({ key, label, kind: 'color', default: def });
+const toggle = (key: string, label: string, def: boolean): ParamDef => ({ key, label, kind: 'toggle', default: def });
 const select = (key: string, label: string, options: Array<[string, string]>, def?: string): ParamDef => ({ key, label, kind: 'select', default: def ?? options[0][0], options: options.map(([value, l]) => ({ value, label: l })) });
+
+const FINISH_OPTIONS: Array<[string, string]> = [
+  ['polished', 'Polished'], ['brushed', 'Brushed metal'], ['turned', 'Turned'], ['hammered', 'Hammered'],
+  ['iridescent', 'Iridescent'], ['frosted', 'Frosted'], ['porcelain', 'Porcelain'], ['velvet', 'Velvet'],
+  ['opal', 'Opal'], ['wax', 'Wax'], ['wet-rock', 'Wet rock'], ['mercury', 'Mercury'],
+];
 
 const GEO_IN: PortDef[] = [{ key: 'in', label: 'Mesh', type: 'geo' }];
 const GEO_OUT: PortDef[] = [{ key: 'out', label: 'Mesh', type: 'geo' }];
@@ -252,6 +279,267 @@ const forms: NodeDef[] = [
     },
   },
   {
+    type: 'torusKnot', label: 'Torus Knot Braid', family: 'form',
+    description: 'Closed (p, q) harmonic torus-knot braids weaving around the center.',
+    inputs: [], outputs: [{ key: 'out', label: 'Braids', type: 'strands' }],
+    params: [
+      int('count', 'Strands', 1, 240, 36), int('p', 'P lobes', 1, 9, 3), int('q', 'Q twists', 1, 13, 5),
+      num('major', 'Major radius (m)', 0.15, 2.2, 0.72), num('minor', 'Minor radius (m)', 0.05, 1.2, 0.28),
+      num('spread', 'Braid spread (m)', 0, 0.35, 0.09), num('radius', 'Thickness (mm)', 0.5, 35, 7, 0.1),
+      num('flat', 'Foil', 0, 1, 0.35), num('spin', 'Spin', -3, 3, 0.35), DETAIL, LANES,
+    ],
+    shape: stripShape,
+    strand: (c) => `let k = f32(strip);
+    let n = max(f32(u.stripCount), 1.0);
+    let f = k / n;
+    let ang = t * TAU + u.phase * ${c.n('spin')} * 0.25 + f * TAU * 0.15;
+    let pf = ${Math.round(Number(c.v('p'))).toFixed(1)};
+    let qf = ${Math.round(Number(c.v('q'))).toFixed(1)};
+    let braidA = f * TAU + ang * 2.0;
+    let spreadR = ${c.n('spread')} * (0.25 + 0.75 * fract(k * 0.6180339));
+    let minorR = ${c.n('minor')} + cos(braidA) * spreadR;
+    let ringR = ${c.n('major')} + minorR * cos(qf * ang);
+    let knotP = vec3f(ringR * cos(pf * ang), minorR * sin(qf * ang) + sin(braidA) * spreadR, ringR * sin(pf * ang));
+    s.root = ${HUB};
+    s.dir = normalize(knotP + vec3f(1e-4, 0.0, 0.0));
+    s.p = s.root + knotP;
+    s.radius = ${c.n('radius')} * 0.001;
+    s.flat = ${c.n('flat')};`,
+  },
+  {
+    type: 'attractor', label: 'Strange Attractor', family: 'form',
+    description: 'Chaotic dynamical trajectories (Lorenz, Aizawa, Thomas, Halvorsen) integrated live on the GPU.',
+    inputs: [], outputs: [{ key: 'out', label: 'Trajectories', type: 'strands' }],
+    params: [
+      select('system', 'System', [['aizawa', 'Aizawa'], ['lorenz', 'Lorenz'], ['thomas', 'Thomas'], ['halvorsen', 'Halvorsen']]),
+      int('count', 'Trajectories', 4, 280, 72), num('scale', 'Scale', 0.15, 2.5, 0.9),
+      num('stepSize', 'Step size', 0.003, 0.045, 0.015, 0.001), num('spin', 'Spin', -2, 2, 0.22),
+      num('radius', 'Thickness (mm)', 0.5, 25, 5, 0.1), num('flat', 'Foil', 0, 1, 0.25),
+      select('detail', 'Detail', [['32', 'Light · 32 rows'], ['48', 'Fine · 48 rows'], ['64', 'Ultra · 64 rows']], '48'), LANES,
+    ],
+    shape: (c) => ({ kind: 'strip', maxStrips: Number(c.v('count')), steps: Number(c.v('detail') ?? 48), lanes: Number(c.v('lanes') ?? 9) }),
+    strand: (c) => {
+      const sys = String(c.v('system'));
+      const cfg = sys === 'lorenz'
+        ? {
+            init: 'rotY(vec3f((h1 - 0.5) * 14.0, (h2 - 0.5) * 14.0, 14.0 + h3 * 16.0), drift)',
+            dp: 'vec3f(10.0 * (q.y - q.x), q.x * (28.0 - q.z) - q.y, q.x * q.y - 2.6667 * q.z) * 0.35',
+            map: 'vec3f(q.x, q.z - 24.0, q.y) * 0.042',
+          }
+        : sys === 'thomas'
+          ? {
+              init: 'rotY((vec3f(h1, h2, h3) - 0.5) * 4.4, drift)',
+              dp: '(sin(q.yzx) - 0.19 * q) * 9.5',
+              map: 'q * 0.34',
+            }
+          : sys === 'halvorsen'
+            ? {
+                init: 'vec3f(-1.5, -1.5, -1.5) + rotY((vec3f(h1, h2, h3) - 0.5) * 4.6, drift)',
+                dp: '(-1.4 * q - 4.0 * q.yzx - 4.0 * q.zxy - q.yzx * q.yzx) * 0.42',
+                map: '(q + vec3f(1.5)) * 0.14',
+              }
+            : {
+                init: 'rotY(vec3f(0.1 + (h1 - 0.5) * 1.3, (h2 - 0.5) * 1.3, (h3 - 0.5) * 1.1), drift)',
+                dp: 'vec3f((q.z - 0.7) * q.x - 3.5 * q.y, 3.5 * q.x + (q.z - 0.7) * q.y, 0.6 + 0.95 * q.z - (q.z * q.z * q.z) / 3.0 - (q.x * q.x + q.y * q.y) * (1.0 + 0.25 * q.z) + 0.1 * q.z * q.x * q.x * q.x) * 2.2',
+                map: 'vec3f(q.x, q.z - 0.35, q.y) * 0.68',
+              };
+      return `let h1 = hashU(strip * 3u + 11u);
+    let h2 = hashU(strip * 3u + 29u);
+    let h3 = hashU(strip * 3u + 53u);
+    let drift = u.phase * 0.08;
+    let dtStep = ${c.n('stepSize')};
+    let targetStep = 16u + u32(clamp(t, 0.0, 1.0) * 31.0);
+    var q = ${cfg.init};
+    for (var stepI = 0u; stepI < 48u; stepI = stepI + 1u) {
+        let dp = ${cfg.dp};
+        if (stepI < targetStep) {
+            q = clamp(q + clamp(dp * dtStep, vec3f(-1.5), vec3f(1.5)), vec3f(-45.0), vec3f(45.0));
+        }
+    }
+    let centered = ${cfg.map};
+    s.root = ${HUB};
+    s.p = s.root + rotY(centered * ${c.n('scale')}, u.phase * ${c.n('spin')});
+    s.dir = normalize(s.p - s.root + vec3f(1e-4, 0.0, 0.0));
+    s.radius = ${c.n('radius')} * 0.001 * (0.4 + 0.6 * sin(PI * clamp(t, 0.02, 0.98)));
+    s.flat = ${c.n('flat')};`;
+    },
+  },
+  {
+    type: 'monolithArray', label: 'Monolith Field', family: 'form',
+    description: 'Brutalist architectural slab arrays: radial colonnade, spiral towers, terraces, monolith ring or cathedral ribs.',
+    inputs: [], outputs: [{ key: 'out', label: 'Monoliths', type: 'blocks' }],
+    params: [
+      select('layout', 'Layout', [['radial', 'Radial colonnade'], ['spiral', 'Fibonacci spiral'], ['terrace', 'Stepped terrace'], ['ring', 'Monolith ring'], ['cathedral', 'Cathedral ribs']]),
+      int('count', 'Monoliths', 8, 1200, 96), num('radiusM', 'Span (m)', 0.3, 4, 1.45),
+      num('height', 'Height (m)', 0.2, 3.5, 1.35), num('thickness', 'Thickness (m)', 0.02, 0.6, 0.12),
+      num('twist', 'Twist', -3, 3, 0.35), num('wave', 'Wave motion', 0, 1.5, 0.32),
+    ],
+    shape: (c) => ({ kind: 'blocks', maxStrips: Number(c.v('count')), steps: 1, lanes: 1 }),
+    block: (c) => {
+      const layout = String(c.v('layout'));
+      const body = layout === 'spiral'
+        ? `let a = k * 2.39996323 + u.phase * 0.08;
+    let r = sqrt(f) * ${c.n('radiusM')};
+    let h = ${c.n('height')} * (0.25 + 0.85 * (1.0 - f) + 0.25 * sin(u.phase * 1.4 - r * 3.0) * ${c.n('wave')});
+    b.center = vec3f(cos(a) * r, h * 0.5, sin(a) * r);
+    b.size = vec3f(${c.n('thickness')}, max(0.06, h), ${c.n('thickness')} * 1.35);
+    b.rotation = vec3f(0.0, -a + ${c.n('twist')} * f, 0.0);`
+        : layout === 'terrace'
+          ? `let rings = 6.0;
+    let ringIdx = floor(f * rings);
+    let inRing = fract(f * rings);
+    let a = inRing * TAU + ringIdx * 0.35 + u.phase * 0.06;
+    let r = (0.3 + ringIdx / rings) * ${c.n('radiusM')};
+    let h = ${c.n('height')} * (1.0 - ringIdx / (rings + 1.0)) + sin(a * 3.0 + u.phase * 1.6) * 0.22 * ${c.n('wave')};
+    b.center = vec3f(cos(a) * r, max(0.05, h) * 0.5, sin(a) * r);
+    b.size = vec3f(${c.n('thickness')} * 1.8, max(0.08, h), ${c.n('thickness')} * 0.7);
+    b.rotation = vec3f(0.0, -a + PI * 0.5, ${c.n('twist')} * 0.15);`
+          : layout === 'ring'
+            ? `let a = f * TAU + u.phase * 0.1;
+    let r = ${c.n('radiusM')};
+    let lift = sin(a * 4.0 - u.phase * 1.8) * ${c.n('wave')} * 0.38;
+    b.center = vec3f(cos(a) * r, 0.95 + lift, sin(a) * r);
+    b.size = vec3f(${c.n('thickness')}, ${c.n('height')} * (0.45 + 0.55 * hashU(index + 5u)), ${c.n('thickness')} * 2.4);
+    b.rotation = vec3f(lift * 0.9, -a, ${c.n('twist')} * sin(a * 2.0 + u.phase * 0.6));`
+            : layout === 'cathedral'
+              ? `let side = select(-1.0, 1.0, index % 2u == 0u);
+    let bay = f32(index / 2u) / max(n * 0.5, 1.0);
+    let z = (bay - 0.5) * ${c.n('radiusM')} * 2.4;
+    let lean = 0.22 + 0.18 * sin(bay * PI * 2.0 - u.phase * 1.2) * ${c.n('wave')};
+    let h = ${c.n('height')} * (0.7 + 0.4 * sin(bay * PI));
+    b.center = vec3f(side * (${c.n('radiusM')} * 0.52 - lean * 0.25), h * 0.52, z);
+    b.size = vec3f(${c.n('thickness')}, h, ${c.n('thickness')} * 1.6);
+    b.rotation = vec3f(0.0, ${c.n('twist')} * 0.15 * side, side * lean);`
+              : `let a = f * TAU;
+    let tier = 0.45 + 0.55 * fract(k * 0.6180339);
+    let r = ${c.n('radiusM')} * tier;
+    let h = ${c.n('height')} * (0.4 + 0.7 * (1.0 - tier) + 0.35 * sin(a * 3.0 - u.phase * 1.5) * ${c.n('wave')});
+    b.center = vec3f(cos(a) * r, max(0.05, h) * 0.5, sin(a) * r);
+    b.size = vec3f(${c.n('thickness')}, max(0.08, h), ${c.n('thickness')} * 0.65);
+    b.rotation = vec3f(0.0, -a + ${c.n('twist')} * tier, 0.0);`;
+      return `let k = f32(index);
+    let n = max(f32(u.stripCount), 1.0);
+    let f = (k + 0.5) / n;
+    ${body}
+    b.root = b.center;`;
+    },
+  },
+  {
+    type: 'sdfScatter', label: 'SDF Surface Scatter', family: 'form',
+    description: 'Crystallizes faceted blocks directly onto any wired SDF field surface, oriented along its normal.',
+    inputs: [FIELD_IN], outputs: [{ key: 'out', label: 'Shards', type: 'blocks' }],
+    params: [
+      int('count', 'Shards', 16, 2400, 320), num('spread', 'Seed radius (m)', 0.3, 3, 1.15),
+      num('size', 'Size (m)', 0.01, 0.4, 0.075, 0.005), num('thickness', 'Aspect', 0.05, 1.5, 0.28),
+      num('jitter', 'Spin jitter', 0, 1, 0.35), num('offset', 'Surface lift (m)', -0.4, 0.5, 0.01),
+    ],
+    shape: (c) => ({ kind: 'blocks', maxStrips: Number(c.v('count')), steps: 1, lanes: 1 }),
+    block: (c) => {
+      const f = c.field('field');
+      return `let k = f32(index);
+    let n = max(f32(u.stripCount), 1.0);
+    let y0 = 1.0 - 2.0 * (k + 0.5) / n;
+    let ring = sqrt(max(0.0, 1.0 - y0 * y0));
+    let a = k * 2.39996323;
+    let seedP = ${HUB} + vec3f(cos(a) * ring, y0, sin(a) * ring) * ${c.n('spread')};
+    let surfP = ${f.anchor('seedP')};
+    let nrm = ${f.normal('surfP')};
+    b.center = surfP + nrm * ${c.n('offset')};
+    let sz = ${c.n('size')} * (0.55 + 0.9 * hashU(index + 3u));
+    b.size = vec3f(sz, sz * (0.65 + 0.7 * hashU(index + 11u)), sz * ${c.n('thickness')});
+    b.rotation = vec3f(asin(clamp(-nrm.y, -0.99, 0.99)), atan2(nrm.x, nrm.z), (hashU(index + 7u) - 0.5) * ${c.n('jitter')} * TAU);
+    b.root = b.center;`;
+    },
+  },
+  {
+    type: 'sdfWarp', label: 'SDF Domain Warp', family: 'form',
+    description: 'Bends, twists, polar-folds, mirrors or curl-warps space before evaluating an SDF field.',
+    inputs: [{ key: 'in', label: 'Field', type: 'field' }], outputs: [{ key: 'out', label: 'Field', type: 'field' }],
+    params: [
+      select('mode', 'Warp', [['twist', 'Axis twist'], ['polar', 'Polar kaleidoscope'], ['curl', 'Curl flow'], ['ripple', 'Surface ripple'], ['mirror', 'Quad mirror']]),
+      num('amount', 'Amount', -3, 3, 0.65), num('scale', 'Scale', 0.2, 6, 1.8),
+      num('speed', 'Speed', -3, 3, 0.45), int('folds', 'Polar folds', 2, 16, 6),
+    ],
+    field: (c, f) => {
+      const fn = f.in;
+      if (!fn) return '1e3';
+      switch (String(c.v('mode'))) {
+        case 'polar':
+          return `let rel = v - ${HUB};
+    let folds = ${Math.max(2, Math.round(Number(c.v('folds')))).toFixed(1)};
+    let sector = TAU / folds;
+    let ang = atan2(rel.z, rel.x) + u.phase * ${c.n('speed')} * 0.3;
+    let wrapped = ang - sector * floor(ang / sector);
+    let folded = abs(wrapped - sector * 0.5);
+    let rad = length(rel.xz);
+    let q = vec3f(cos(folded) * rad, rel.y, sin(folded) * rad) + ${HUB};
+    return ${fn}(q);`;
+        case 'curl':
+          return `let q = v + curl3(v * ${c.n('scale')} + vec3f(0.0, u.phase * ${c.n('speed')}, 0.0)) * ${c.n('amount')} * 0.35;
+    return ${fn}(q);`;
+        case 'ripple':
+          return `return ${fn}(v) + sin(length(v - ${HUB}) * ${c.n('scale')} * 6.0 - u.phase * ${c.n('speed')} * 3.0) * ${c.n('amount')} * 0.14;`;
+        case 'mirror':
+          return `let rel = v - ${HUB};
+    let q = vec3f(abs(rel.x), rel.y, abs(rel.z)) + ${HUB};
+    return ${fn}(q);`;
+        default:
+          return `let rel = v - ${HUB};
+    let q = rotY(rel, ${c.n('amount')} * rel.y + u.phase * ${c.n('speed')}) + ${HUB};
+    return ${fn}(q);`;
+      }
+    },
+  },
+  {
+    type: 'clothSheet', label: 'GPU Cloth Sheet', family: 'form',
+    description: 'Real XPBD GPU fabric draped and blown by wind and smoke. Connect to Cloth on Output.',
+    inputs: [], outputs: [{ key: 'out', label: 'Cloth', type: 'cloth' }],
+    params: [
+      num('x', 'X (m)', -4, 4, 0), num('y', 'Top height (m)', 0.5, 5, 2.2), num('z', 'Z (m)', -4, 4, -0.45),
+      num('width', 'Width (m)', 0.4, 6, 2.4), num('drop', 'Drop (m)', 0.4, 5, 2.1),
+      select('pin', 'Pinned', [['top', 'Top edge'], ['corners', 'Top corners'], ['none', 'Free fall']]),
+      num('windX', 'Wind X', -6, 6, 0.35), num('windZ', 'Wind Z', -6, 6, 0.55),
+      num('stretch', 'Stretch', 0, 1, 0.06), num('bend', 'Softness', 0, 1, 0.62),
+      color('albedo', 'Fabric color', [185, 38, 56]), num('roughness', 'Roughness', 0.04, 1, 0.58),
+      num('metallic', 'Metallic', 0, 1, 0), num('sss', 'Backlight SSS', 0, 1, 0.45),
+      select('finish', 'Finish', FINISH_OPTIONS, 'velvet'), num('finishAmount', 'Finish amount', 0, 1, 0.65),
+    ],
+    cloth: (c) => {
+      const finish = String(c.v('finish'));
+      return {
+        position: [Number(c.v('x')), Number(c.v('y')), Number(c.v('z'))],
+        size: [Number(c.v('width')), Number(c.v('drop'))],
+        cols: 48, rows: 48,
+        pin: String(c.v('pin')) as 'top' | 'corners' | 'none',
+        wind: [Number(c.v('windX')), 0, Number(c.v('windZ'))],
+        stretch: c.m('stretch'), bend: c.m('bend'),
+        material: {
+          albedo: c.mc('albedo') as never, roughness: c.m('roughness'), metallic: c.m('metallic'), sss: c.m('sss'),
+          ...(finish !== 'polished' ? { finish, finishAmount: c.m('finishAmount') } : {}),
+        },
+      };
+    },
+  },
+  {
+    type: 'particleSwarm', label: 'GPU Particle Swarm', family: 'form',
+    description: 'Up to 1.5M volumetric dust & star particles lit by every spotlight beam. Connect to Swarm on Output.',
+    inputs: [], outputs: [{ key: 'out', label: 'Swarm', type: 'particles' }],
+    params: [
+      int('count', 'Particles', 1000, 1500000, 180000), num('centerY', 'Height (m)', -1, 5, 1.3),
+      num('spread', 'Spread (m)', 0.5, 10, 3.6), num('height', 'Vertical span (m)', 0.5, 8, 2.6),
+      num('size', 'Particle size', 0.001, 0.04, 0.005, 0.001), num('flow', 'Flow speed', 0, 4, 0.28),
+      color('color', 'Color', [195, 218, 255]),
+    ],
+    particles: (c) => ({
+      count: c.m('count'),
+      center: [0, Number(c.v('centerY')), 0],
+      extent: [Number(c.v('spread')), Number(c.v('height')), Number(c.v('spread'))],
+      size: c.m('size'),
+      flow: c.m('flow'),
+      color: c.mc('color') as never,
+    }),
+  },
+  {
     type: 'customWgsl', label: 'Custom WGSL', family: 'form',
     description: 'Your own WGSL step. Strips: change s.p, s.radius, s.glow, s.flat (with strip, t). Blocks: change b.center, b.size, b.rotation, b.glow (with index). The pins a and k are numbers you can wire.',
     inputs: GEO_IN, outputs: GEO_OUT,
@@ -267,8 +555,14 @@ const deformers: NodeDef[] = [
     type: 'anchor', label: 'SDF Surface Anchor', family: 'deform',
     description: 'Locks each strand\'s root (or each block) onto a field\'s surface, such as the glass core.',
     inputs: [...GEO_IN, FIELD_IN], outputs: GEO_OUT, params: [num('strength', 'Strength', 0, 1, 1)],
-    strand: (c) => `let moved = (anchorToField(s.root) - s.root) * ${c.n('strength')};\n    s.p += moved;\n    s.root += moved;\n    s.dir = normalize(mix(s.dir, fieldNormal(s.root), ${c.n('strength')}));`,
-    block: (c) => `b.center = mix(b.center, anchorToField(b.center), ${c.n('strength')});`,
+    strand: (c) => {
+      const f = c.field('field');
+      return `let moved = (${f.anchor('s.root')} - s.root) * ${c.n('strength')};\n    s.p += moved;\n    s.root += moved;\n    s.dir = normalize(mix(s.dir, ${f.normal('s.root')}, ${c.n('strength')}));`;
+    },
+    block: (c) => {
+      const f = c.field('field');
+      return `b.center = mix(b.center, ${f.anchor('b.center')}, ${c.n('strength')});`;
+    },
   },
   {
     type: 'curl', label: 'Curl Noise Flow', family: 'deform',
@@ -344,8 +638,46 @@ const deformers: NodeDef[] = [
     type: 'fieldRepel', label: 'Field Repel', family: 'deform',
     description: 'Pushes the mesh out of a field, along its surface normal.',
     inputs: [...GEO_IN, FIELD_IN], outputs: GEO_OUT, params: [num('strength', 'Push (m)', 0, 2, 0.35), num('reach', 'Reach (m)', 0.01, 2, 0.3)],
-    strand: (c) => `let rd = apparitionField(s.p, u.core);\n    s.p += fieldNormal(s.p) * clamp(1.0 - rd / ${c.n('reach')}, 0.0, 1.0) * ${c.n('strength')};`,
-    block: (c) => `let rd = apparitionField(b.center, u.core);\n    let push = clamp(1.0 - rd / ${c.n('reach')}, 0.0, 1.0);\n    b.center += fieldNormal(b.center) * push * ${c.n('strength')};\n    b.rotation.x += push * hashU(index) * 1.2;`,
+    strand: (c) => {
+      const f = c.field('field');
+      return `let rd = ${f.eval('s.p')};\n    s.p += ${f.normal('s.p')} * clamp(1.0 - rd / ${c.n('reach')}, 0.0, 1.0) * ${c.n('strength')};`;
+    },
+    block: (c) => {
+      const f = c.field('field');
+      return `let rd = ${f.eval('b.center')};\n    let push = clamp(1.0 - rd / ${c.n('reach')}, 0.0, 1.0);\n    b.center += ${f.normal('b.center')} * push * ${c.n('strength')};\n    b.rotation.x += push * hashU(index) * 1.2;`;
+    },
+  },
+  {
+    type: 'vortex', label: 'Vortex & Swirl', family: 'deform',
+    description: 'Spirals geometry around a vertical core with radial pull and vertical wave lift.',
+    inputs: GEO_IN, outputs: GEO_OUT,
+    params: [num('swirl', 'Swirl', -6, 6, 2.2), num('pull', 'Radial pull', -1, 1, 0.15), num('lift', 'Wave lift (m)', -1.5, 1.5, 0.2), num('speed', 'Speed', -3, 3, 0.45)],
+    strand: (c) => `let vrel = s.p - ${HUB};
+    let vr = length(vrel.xz);
+    let vang = (${c.n('swirl')} / (0.35 + vr) + u.phase * ${c.n('speed')}) * (0.2 + 0.8 * t);
+    let vrad = max(0.15, 1.0 - ${c.n('pull')} * t * 0.4);
+    let vspun = rotY(vrel, vang);
+    s.p = ${HUB} + vec3f(vspun.x * vrad, vspun.y + ${c.n('lift')} * t * sin(vr * 2.5 - u.phase), vspun.z * vrad);`,
+    block: (c) => `let vrel = b.center - ${HUB};
+    let vr = length(vrel.xz);
+    let vang = ${c.n('swirl')} / (0.4 + vr) + u.phase * ${c.n('speed')};
+    let vrad = max(0.2, 1.0 - ${c.n('pull')} * 0.25);
+    let vspun = rotY(vrel, vang);
+    b.center = ${HUB} + vec3f(vspun.x * vrad, vspun.y + ${c.n('lift')} * sin(vr * 2.5 - u.phase) * 0.5, vspun.z * vrad);
+    b.rotation.y += vang;`,
+  },
+  {
+    type: 'noiseDisplace', label: '3D Noise Displace', family: 'deform',
+    description: 'Organic 3D turbulence that ripples vertices or tumbles blocks through noise space.',
+    inputs: GEO_IN, outputs: GEO_OUT,
+    params: [num('amount', 'Amount (m)', 0, 1, 0.14), num('scale', 'Scale', 0.2, 8, 2.2), num('speed', 'Speed', -3, 3, 0.45)],
+    strand: (c) => `let np = s.p * ${c.n('scale')} + vec3f(0.0, u.phase * ${c.n('speed')}, 0.0);
+    let disp = vec3f(noise3(np), noise3(np + vec3f(19.3, 7.1, 3.7)), noise3(np + vec3f(5.2, 23.8, 11.4)));
+    s.p += disp * ${c.n('amount')} * (0.15 + 0.85 * t);`,
+    block: (c) => `let np = b.center * ${c.n('scale')} + vec3f(0.0, u.phase * ${c.n('speed')}, 0.0);
+    let disp = vec3f(noise3(np), noise3(np + vec3f(19.3, 7.1, 3.7)), noise3(np + vec3f(5.2, 23.8, 11.4)));
+    b.center += disp * ${c.n('amount')};
+    b.rotation += disp * ${c.n('amount')} * 1.6;`,
   },
   {
     type: 'taper', label: 'Taper & Thickness', family: 'deform',
@@ -367,10 +699,35 @@ const deformers: NodeDef[] = [
 const looks: NodeDef[] = [
   {
     type: 'pbrMetal', label: 'PBR Metal / Stone', family: 'look',
-    description: 'The surface: base color, metal, roughness, clear coat and glow strength.',
+    description: 'The surface: base color, metal, roughness, clear coat, glow and physical finish (iridescent, porcelain, opal, velvet, mercury, brushed, hammered).',
     inputs: [], outputs: [{ key: 'out', label: 'Material', type: 'material' }],
-    params: [color('albedo', 'Base color', [184, 188, 196]), num('metallic', 'Metallic', 0, 1, 1), num('roughness', 'Roughness', 0.02, 1, 0.1), num('clearcoat', 'Clear coat', 0, 1, 0.3), num('glow', 'Glow', 0, 40, 4, 0.1)],
-    material: (c) => ({ albedo: c.mc('albedo') as never, metallic: c.m('metallic'), roughness: c.m('roughness'), clearcoat: c.m('clearcoat'), glow: c.m('glow') }),
+    params: [
+      color('albedo', 'Base color', [184, 188, 196]), num('metallic', 'Metallic', 0, 1, 1),
+      num('roughness', 'Roughness', 0.02, 1, 0.1), num('clearcoat', 'Clear coat', 0, 1, 0.3),
+      num('glow', 'Glow', 0, 40, 4, 0.1),
+      select('finish', 'Surface finish', FINISH_OPTIONS, 'polished'),
+      num('finishAmount', 'Finish amount', 0, 1, 0.65),
+      color('coatingColor', 'Coating tint', [255, 255, 255]),
+      num('lightReach', 'Subsurface reach', 0, 1, 0.5),
+    ],
+    material: (c) => {
+      const finish = String(c.v('finish'));
+      const base: MeshMaterial = {
+        albedo: c.mc('albedo') as never, metallic: c.m('metallic'),
+        roughness: c.m('roughness'), clearcoat: c.m('clearcoat'), glow: c.m('glow'),
+      };
+      if (finish && finish !== 'polished') {
+        base.finish = finish;
+        base.finishAmount = c.m('finishAmount');
+        if (['porcelain', 'velvet', 'opal', 'wax', 'wet-rock', 'mercury'].includes(finish)) {
+          base.coatingColor = c.mc('coatingColor') as never;
+        }
+        if (['porcelain', 'wax', 'opal'].includes(finish)) {
+          base.lightReach = c.m('lightReach');
+        }
+      }
+      return base;
+    },
   },
   {
     type: 'glassCore', label: 'Refractive Glass', family: 'look',
@@ -379,6 +736,100 @@ const looks: NodeDef[] = [
     params: [select('core', 'Form', [['lattice', 'Gyroid'], ['blobs', 'Blobs'], ['fold', 'Octahedral fractal']]), num('ior', 'IOR', 1, 2.4, 1.49), num('dispersion', 'Dispersion', 0, 0.1, 0.016, 0.001), num('frost', 'Frost', 0, 1, 0.035, 0.005), num('rotation', 'Rotation', -2, 2, 0.4), num('evolution', 'Evolution', 0, 1, 0.6)],
     glass: (c) => ({ enabled: true, core: String(c.v('core')) as never, ior: c.m('ior'), dispersion: c.m('dispersion'), frost: c.m('frost'), rotation: c.m('rotation'), evolution: c.m('evolution'), backdrop: 'black' }),
     field: () => 'glassField(v)',
+  },
+  {
+    type: 'matterSystem', label: 'Liquid / Morph Matter', family: 'look',
+    description: 'MLS-MPM liquid pours (molten gold, viscous ink, gold over glass) or morphing dispersive glass. Connect to Matter on Output.',
+    inputs: [], outputs: [{ key: 'out', label: 'Matter', type: 'matter' }],
+    params: [
+      select('preset', 'Preset', [['gold-pour', 'Molten Gold Pour'], ['gold-over-glass', 'Gold Over Glass'], ['viscous-ink', 'Viscous Ink'], ['morph-glass', 'Morph Glass']]),
+      select('material', 'Liquid', [['auto', 'Preset default'], ['gold', 'Molten gold'], ['ink', 'Black ink'], ['jelly', 'Refractive jelly']]),
+      select('style', 'Style', [['ink', 'Opaque / glossy'], ['water', 'Clear water'], ['lava', 'Glowing lava'], ['chocolate', 'Thick glaze']]),
+      num('viscosity', 'Viscosity', 0.1, 6, 1), num('pour', 'Pour rate', 0, 3, 1.15),
+      num('morphSpeed', 'Morph speed', 0, 3, 0.85), num('ior', 'Glass IOR', 1.05, 2.4, 1.52),
+      num('dispersion', 'Dispersion', 0, 0.1, 0.024, 0.001), num('frost', 'Frost', 0, 0.5, 0.02, 0.005),
+      num('size', 'Scale', 0.35, 2.2, 1), num('deform', 'Curl deform', 0, 1, 0.22),
+      num('goo', 'Blend goo', 0.2, 2.5, 1.1), num('twist', 'Twist', -3, 3, 1),
+      num('clarity', 'Clarity', 0, 1, 0.1), color('tint', 'Glass tint', [255, 255, 255]),
+      num('tintAmount', 'Tint strength', 0, 1, 0.35), color('liquidColour', 'Liquid color', [242, 184, 68]),
+      select('backdrop', 'Backdrop', [['black', 'Black'], ['space', 'Light rings'], ['room', 'Stage room']]),
+      toggle('floor', 'Catch floor', true),
+    ],
+    matter: (c) => ({
+      preset: String(c.v('preset')) as MatterDecl['preset'],
+      material: String(c.v('material')) as MatterDecl['material'],
+      style: String(c.v('style')) as MatterDecl['style'],
+      viscosity: c.m('viscosity'), pour: c.m('pour'), morphSpeed: c.m('morphSpeed'),
+      ior: c.m('ior'), dispersion: c.m('dispersion'), frost: c.m('frost'),
+      size: c.m('size'), deform: c.m('deform'), goo: c.m('goo'), twist: c.m('twist'),
+      clarity: c.m('clarity'), tint: c.mc('tint') as never, tintAmount: c.m('tintAmount'),
+      liquidColour: c.mc('liquidColour') as never,
+      backdrop: String(c.v('backdrop')) as MatterDecl['backdrop'],
+      floor: !!c.v('floor'),
+    }),
+  },
+  {
+    type: 'stageSurface', label: 'Stage Floor / Plinth', family: 'look',
+    description: 'Reflective obsidian floor, sculptural plinth, backdrop or orbiting mirror sphere sharing the G-buffer.',
+    inputs: [], outputs: [{ key: 'out', label: 'Surface', type: 'surface' }],
+    params: [
+      select('shape', 'Shape', [['plane', 'Floor plane'], ['cube', 'Plinth / wall'], ['sphere', 'Sphere']]),
+      num('x', 'X (m)', -6, 6, 0), num('y', 'Y (m)', -2, 6, 0), num('z', 'Z (m)', -6, 6, 0),
+      num('scaleX', 'Width (m)', 0.05, 40, 24), num('scaleY', 'Height (m)', 0.05, 20, 1), num('scaleZ', 'Depth (m)', 0.05, 40, 24),
+      num('spin', 'Spin', -4, 4, 0), color('albedo', 'Color', [22, 24, 28]),
+      num('metallic', 'Metallic', 0, 1, 0.2), num('roughness', 'Roughness', 0.02, 1, 0.08),
+      num('clearcoat', 'Clear coat', 0, 1, 0.9), num('glow', 'Glow', 0, 10, 0),
+      select('finish', 'Finish', FINISH_OPTIONS, 'polished'), num('finishAmount', 'Finish amount', 0, 1, 0.6),
+    ],
+    surface: (c) => {
+      const finish = String(c.v('finish'));
+      return {
+        shape: String(c.v('shape')) as SurfaceDecl['shape'],
+        position: [Number(c.v('x')), Number(c.v('y')), Number(c.v('z'))],
+        scale: [Number(c.v('scaleX')), Number(c.v('scaleY')), Number(c.v('scaleZ'))],
+        spin: c.m('spin'),
+        material: {
+          albedo: c.mc('albedo') as never, metallic: c.m('metallic'),
+          roughness: c.m('roughness'), clearcoat: c.m('clearcoat'), glow: c.m('glow'),
+          ...(finish !== 'polished' ? { finish, finishAmount: c.m('finishAmount') } : {}),
+        },
+      };
+    },
+  },
+  {
+    type: 'environment', label: 'Sky & Optics', family: 'look',
+    description: 'Studio softboxes or dusk horizon HDRI, screen-space mirror reflections, TAA, caustics and cinema lens optics.',
+    inputs: [], outputs: [{ key: 'out', label: 'Sky & Optics', type: 'environment' }],
+    params: [
+      select('kind', 'Environment', [['studio', 'Dark studio'], ['dusk', 'Dusk horizon']]),
+      num('azimuth', 'Sun azimuth', -3.14, 3.14, 0.95), num('elevation', 'Sun elevation', -0.1, 1.4, 0.28),
+      num('sunIntensity', 'Sun power', 0, 600, 95, 1), num('strips', 'Softbox strips', 0, 30, 8, 0.5),
+      num('ssr', 'Mirror reflections', 0, 1, 0.85), toggle('taa', 'Temporal AA', true),
+      select('caustics', 'Caustics', [['off', 'Off'], ['auto', 'Auto'], ['floor', 'Floor only'], ['full', 'Every surface']], 'auto'),
+      num('causticStrength', 'Caustic strength', 0, 3, 1.25),
+      num('streak', 'Anamorphic streak', 0, 0.12, 0.008, 0.001),
+      num('dispersion', 'Lens dispersion', 0, 0.025, 0.003, 0.001),
+      num('vignette', 'Vignette', 0, 1.2, 0.28), num('shutter', 'Motion blur', 0, 0.8, 0),
+    ],
+    environment: (c) => ({
+      environment: {
+        kind: String(c.v('kind')) as 'studio' | 'dusk',
+        azimuth: Number(c.v('azimuth')),
+        elevation: Number(c.v('elevation')),
+        sunIntensity: Number(c.v('sunIntensity')),
+        strips: Number(c.v('strips')),
+      },
+      optics: {
+        ssr: Number(c.v('ssr')),
+        taa: !!c.v('taa'),
+        caustics: String(c.v('caustics')) as 'off' | 'auto' | 'floor' | 'full',
+        causticStrength: Number(c.v('causticStrength')),
+        streak: Number(c.v('streak')),
+        dispersion: Number(c.v('dispersion')),
+        vignette: Number(c.v('vignette')),
+        shutter: Number(c.v('shutter')),
+      },
+    }),
   },
   {
     type: 'glowPulse', label: 'Inner Reveal Glow', family: 'look',
@@ -396,10 +847,27 @@ const looks: NodeDef[] = [
   },
   {
     type: 'spotlight', label: 'Spotlight', family: 'look',
-    description: 'A shadow-casting spotlight aimed at the sculpture.',
+    description: 'A shadow-casting spotlight with optional gobo pattern aimed at the sculpture.',
     inputs: [], outputs: [{ key: 'out', label: 'Light', type: 'light' }],
-    params: [num('x', 'X (m)', -6, 6, -2), num('y', 'Height (m)', 0, 8, 3.9), num('z', 'Z (m)', -6, 6, 1.4), color('color', 'Color', [255, 240, 212]), num('intensity', 'Power', 0, 6000, 1100, 10), num('angle', 'Cone (rad)', 0.05, 1.4, 0.47)],
-    light: (c) => ({ position: [Number(c.v('x')), Number(c.v('y')), Number(c.v('z'))], color: (c.v('color') as number[]).map((x) => Math.pow(x / 255, 2.2)) as [number, number, number], intensity: c.m('intensity'), angle: Number(c.v('angle')) }),
+    params: [
+      num('x', 'X (m)', -6, 6, -2), num('y', 'Height (m)', 0, 8, 3.9), num('z', 'Z (m)', -6, 6, 1.4),
+      color('color', 'Color', [255, 240, 212]), num('intensity', 'Power', 0, 6000, 1100, 10),
+      num('angle', 'Cone (rad)', 0.05, 1.4, 0.47),
+      num('gobo', 'Gobo pattern', 0, 1, 0), num('goboScale', 'Gobo scale', 0.4, 10, 2.4),
+      num('softness', 'Softness', 0, 4, 1.4),
+    ],
+    light: (c) => {
+      const gobo = Number(c.v('gobo'));
+      const softness = Number(c.v('softness'));
+      return {
+        position: [Number(c.v('x')), Number(c.v('y')), Number(c.v('z'))],
+        color: (c.v('color') as number[]).map((x) => Math.pow(x / 255, 2.2)) as [number, number, number],
+        intensity: c.m('intensity'),
+        angle: Number(c.v('angle')),
+        ...(gobo > 0 ? { gobo, goboScale: Number(c.v('goboScale')) } : {}),
+        ...(Math.abs(softness - 1.4) > 1e-3 ? { softness } : {}),
+      };
+    },
   },
   {
     type: 'rimLight', label: 'Rim Light', family: 'look',
@@ -415,17 +883,80 @@ const looks: NodeDef[] = [
     smoke: (c) => Number(c.v('haze')),
   },
   {
+    type: 'pelagic', label: 'Mercurial Life', family: 'form',
+    description: 'Liquid mirrors, tendril creatures and optional glowing plants. Connect to Life and frame with the stage camera.',
+    inputs: [], outputs: [{ key: 'out', label: 'Life', type: 'pelagic' }],
+    params: [num('scale','Body scale',0.2,2.5,1),num('lifeSpeed','Life speed',0,4,1),
+      int('mirrors','Mercury bodies',0,128,64),int('medusae','Tendril creatures',0,48,24),
+      num('travelSpeed','Travel speed (m/s)',0,8,2.2),num('fusion','Liquid fusion',0,1,0.89),
+      num('glassShare','Glass fraction',0,1,0.23),int('crystals','Prisms / orbital knots',0,96,40),
+      num('water','Surface light',0,2,1),int('space','Outer space',0,1,0),
+      int('hue','Hue shift',0,360,0),num('spectrum','Color spread',0,1,0.78),
+      num('electric','Electric glow',0,3,1.24),num('shadow','Shadow depth',0,1,0.82),
+      num('turbulence','Turbulence',0,2,0.68),num('noiseScale','Noise scale',0.1,3,1),
+      num('audioDrive','Audio drive',0,3,1.55),num('bassForce','Bass fusion',0,2,1),
+      num('impact','Beat impact',0,2,1),num('spark','Treble sparks',0,2,1),
+      num('release','Release (s)',0.08,3,0.65),
+      num('filament','Tendril length',0.1,3,1),num('thickness','Tendril width',0.1,4,1),
+      num('scaleVariety','Scale variety',0,1,0.65),num('headVariety','Head variety',0,1,1),
+      num('tendrilFlow','Tendril flow',0,2,1),int('plants','Plant clusters',0,64,0),
+      num('plantHeight','Plant height',0.1,3,1),num('plantGlow','Plant glow',0,3,1.2),
+      num('anemoneGlow','Anemone glow',0,3,1.1),int('seed','World seed',0,65535,407)],
+  },
+  {
+    type: 'school', label: 'Ray School', family: 'world',
+    description: 'Banking schools of winged rays. Connect Plankton to see the wake.',
+    inputs: [], outputs: [{ key: 'out', label: 'School', type: 'school' }],
+    params: [int('rays','School size',0,256,96),num('wakeStrength','Wake impulse',0,3,1.1)],
+  },
+  {
+    type: 'plankton', label: 'Plankton Swarm', family: 'world',
+    description: 'Pair with Mercurial Life to connect drifting particles with electric filaments.',
+    inputs: [], outputs: [{ key: 'out', label: 'Particles', type: 'plankton' }],
+    params: [num('flow','Current speed',0,3,0.24),num('grains','Particle count',0,1000000,160000,10000),
+      num('size','Particle radius',0.001,0.03,0.006,0.001),
+      int('nodes','Linked particles',0,1536,640),num('reach','Connection radius',0.2,4,1.7),
+      num('lineWidth','Line thickness',0.1,4,1)],
+  },
+  {
+    type: 'thermocline', label: 'Thermocline Splats', family: 'world',
+    description: 'Two braided currents of elongated Gaussian splats with live curl deformation.',
+    inputs: [], outputs: [{ key: 'out', label: 'Splats', type: 'thermocline' }],
+    params: [num('gain','Splat brightness',0,4,0.85),num('curl','Splat curl',0,0.5,0.24)],
+  },
+  {
     type: 'fluidSmoke', label: 'Volumetric Smoke', family: 'look',
     description: 'Simulated smoke driven by lift and swirl. Connect to Fluid on Output.',
     inputs: [], outputs: [{ key: 'out', label: 'Fluid', type: 'fluid' }],
-    params: [num('density','Density',0,3,0.75),num('lift','Lift',-1.5,1.5,0.48),num('swirl','Swirl',-3,3,1.15)],
+    params: [num('density','Density',0,3,0.75),num('lift','Lift',-1.5,1.5,0.48),num('swirl','Swirl',-3,3,1.15),
+      ...worldSettings('smokeSpeed', 'smokeWind', 'smokeTurbulence', 'smokeWrap', 'smokeLife', 'smokeWidth',
+        'smokeX', 'smokeY', 'smokeZ'), color('smokeTint', 'Smoke tint', [189, 211, 244])],
   },
   {
     type: 'camera', label: 'Cinema Camera Rig', family: 'look',
-    description: 'Where the camera stands and its lens: focal length, focus, aperture, bloom, exposure.',
+    description: 'Where the camera stands, its lens and optional continuous orbit/dolly/drift motion.',
     inputs: [], outputs: [{ key: 'out', label: 'Camera', type: 'camera' }],
-    params: [num('orbit', 'Orbit', -3.14, 3.14, 0.2), num('distance', 'Distance (m)', 0.5, 12, 3.3), num('height', 'Height (m)', -2, 4, 0.25), num('targetY', 'Look at height (m)', 0, 3, 0.85), num('lens', 'Lens (mm)', 18, 120, 50, 1), num('focus', 'Focus (m)', 0.5, 12, 3.2), num('fStop', 'Aperture (f)', 0.7, 16, 3.2, 0.1), num('bloom', 'Bloom', 0, 0.6, 0.04), num('exposure', 'Exposure', 0.1, 3, 1)],
-    camera: (c) => Object.fromEntries(['orbit', 'distance', 'height', 'targetY', 'lens', 'focus', 'fStop', 'bloom', 'exposure'].map((k) => [k, Number(c.v(k))])),
+    params: [
+      num('orbit', 'Orbit', -3.14, 3.14, 0.2), num('distance', 'Distance (m)', 0.5, 12, 3.3),
+      num('height', 'Height (m)', -2, 4, 0.25), num('targetY', 'Look at height (m)', 0, 3, 0.85),
+      num('lens', 'Lens (mm)', 18, 120, 50, 1), num('focus', 'Focus (m)', 0.5, 12, 3.2),
+      num('fStop', 'Aperture (f)', 0.7, 16, 3.2, 0.1), num('bloom', 'Bloom', 0, 0.6, 0.04),
+      num('exposure', 'Exposure', 0.1, 3, 1),
+      num('orbitSpeed', 'Auto orbit', -1.5, 1.5, 0), num('dolly', 'Dolly breath (m)', 0, 3, 0),
+      num('dollyPeriod', 'Dolly period (s)', 4, 120, 24, 1), num('drift', 'Handheld drift', 0, 1, 0),
+    ],
+    camera: (c) => {
+      const out: Record<string, number> = Object.fromEntries(
+        ['orbit', 'distance', 'height', 'targetY', 'lens', 'focus', 'fStop', 'bloom', 'exposure'].map((k) => [k, Number(c.v(k))]),
+      );
+      const orbitSpeed = Number(c.v('orbitSpeed'));
+      const dolly = Number(c.v('dolly'));
+      const drift = Number(c.v('drift'));
+      if (orbitSpeed) out.orbitSpeed = orbitSpeed;
+      if (dolly) { out.dolly = dolly; out.dollyPeriod = Number(c.v('dollyPeriod')); }
+      if (drift) out.drift = drift;
+      return out;
+    },
   },
 ];
 
@@ -483,13 +1014,75 @@ const signals: NodeDef[] = [
     signal: (_c, port) => ({ along: 't', index: 'f32(strip)', fraction: '(f32(strip) / max(f32(u.stripCount) - 1.0, 1.0))', random: 'hashU(strip + 101u)' } as Record<string, string>)[port] ?? 't',
   },
   {
-    type: 'math', label: 'Math', family: 'signal', description: 'Combine two values: add, subtract, multiply, min, max or mix.',
+    type: 'math', label: 'Math', family: 'signal', description: 'Combine or shape signals: add, subtract, multiply, divide, min, max, mix, sin, cos, abs, pow, fract, smoothstep or clamp.',
     inputs: [], outputs: [scalarOut('out', 'Value')],
-    params: [select('op', 'Operation', [['add', 'Add'], ['subtract', 'Subtract'], ['multiply', 'Multiply'], ['min', 'Min'], ['max', 'Max'], ['mix', 'Mix']], 'multiply'), num('a', 'A', -10, 10, 1), num('b', 'B', -10, 10, 1), num('mixT', 'Mix amount', 0, 1, 0.5)],
+    params: [
+      select('op', 'Operation', [
+        ['add', 'Add'], ['subtract', 'Subtract'], ['multiply', 'Multiply'], ['divide', 'Divide'],
+        ['min', 'Min'], ['max', 'Max'], ['mix', 'Mix'],
+        ['sin', 'Sin(A * B)'], ['cos', 'Cos(A * B)'], ['abs', 'Abs(A)'], ['pow', 'Pow(|A|, B)'],
+        ['fract', 'Fract(A)'], ['smoothstep', 'Smoothstep'], ['clamp', 'Clamp 0..1'],
+      ], 'multiply'),
+      num('a', 'A', -10, 10, 1), num('b', 'B', -10, 10, 1), num('mixT', 'Mix amount', 0, 1, 0.5),
+    ],
     signal: (c) => {
       const [a, b] = [c.n('a'), c.n('b')];
-      const ops: Record<string, string> = { add: `(${a} + ${b})`, subtract: `(${a} - ${b})`, multiply: `(${a} * ${b})`, min: `min(${a}, ${b})`, max: `max(${a}, ${b})`, mix: `mix(${a}, ${b}, ${c.n('mixT')})` };
+      const ops: Record<string, string> = {
+        add: `(${a} + ${b})`,
+        subtract: `(${a} - ${b})`,
+        multiply: `(${a} * ${b})`,
+        divide: `(${a} / select(${b}, 1e-4, abs(${b}) < 1e-4))`,
+        min: `min(${a}, ${b})`,
+        max: `max(${a}, ${b})`,
+        mix: `mix(${a}, ${b}, ${c.n('mixT')})`,
+        sin: `sin(${a} * ${b})`,
+        cos: `cos(${a} * ${b})`,
+        abs: `abs(${a})`,
+        pow: `pow(max(abs(${a}), 1e-4), clamp(${b}, -4.0, 4.0))`,
+        fract: `fract(${a})`,
+        smoothstep: `smoothstep(min(${b}, ${c.n('mixT')}), max(${b}, ${c.n('mixT')}) + 1e-4, ${a})`,
+        clamp: `clamp(${a}, 0.0, 1.0)`,
+      };
       return ops[String(c.v('op'))] ?? ops.multiply;
+    },
+  },
+  {
+    type: 'colorPalette', label: 'Cosine Color Palette', family: 'signal',
+    description: 'Turns any scalar signal (along strand, audio, LFO, field proximity) into a continuous linear RGB spectrum right in the GPU kernel.',
+    inputs: [], outputs: [{ key: 'out', label: 'Color', type: 'color' }],
+    params: [
+      select('palette', 'Palette', [
+        ['iridescent', 'Iridescent prism'], ['molten', 'Molten ember'], ['bioluminescent', 'Bioluminescent'],
+        ['ultraviolet', 'Ultraviolet'], ['aurora', 'Aurora borealis'], ['porcelain', 'Warm porcelain'],
+        ['obsidian-gold', 'Obsidian gold'], ['acid-chrome', 'Acid chrome'],
+      ]),
+      num('input', 'Input', -10, 10, 0), num('shift', 'Phase shift', -2, 2, 0),
+      num('cycles', 'Cycles', 0.1, 4, 1), num('gain', 'Brightness', 0, 3, 1),
+    ],
+    signal: (c) => {
+      const palettes: Record<string, [string, string, string, string]> = {
+        iridescent: ['vec3f(0.5, 0.5, 0.5)', 'vec3f(0.5, 0.5, 0.5)', 'vec3f(1.0, 1.0, 1.0)', 'vec3f(0.0, 0.33, 0.67)'],
+        molten: ['vec3f(0.55, 0.22, 0.06)', 'vec3f(0.45, 0.32, 0.14)', 'vec3f(1.0, 0.8, 0.5)', 'vec3f(0.0, 0.12, 0.28)'],
+        bioluminescent: ['vec3f(0.18, 0.48, 0.56)', 'vec3f(0.28, 0.45, 0.44)', 'vec3f(1.0, 1.0, 0.8)', 'vec3f(0.42, 0.12, 0.04)'],
+        ultraviolet: ['vec3f(0.38, 0.16, 0.55)', 'vec3f(0.42, 0.35, 0.45)', 'vec3f(1.0, 1.0, 1.0)', 'vec3f(0.68, 0.25, 0.08)'],
+        aurora: ['vec3f(0.24, 0.52, 0.42)', 'vec3f(0.32, 0.46, 0.48)', 'vec3f(1.0, 0.9, 1.0)', 'vec3f(0.22, 0.05, 0.58)'],
+        porcelain: ['vec3f(0.72, 0.64, 0.56)', 'vec3f(0.22, 0.18, 0.15)', 'vec3f(1.0, 1.0, 1.0)', 'vec3f(0.0, 0.08, 0.18)'],
+        'obsidian-gold': ['vec3f(0.48, 0.34, 0.12)', 'vec3f(0.46, 0.34, 0.16)', 'vec3f(1.0, 0.9, 0.7)', 'vec3f(0.04, 0.12, 0.24)'],
+        'acid-chrome': ['vec3f(0.45, 0.56, 0.32)', 'vec3f(0.5, 0.44, 0.5)', 'vec3f(1.0, 1.0, 1.0)', 'vec3f(0.14, 0.02, 0.62)'],
+      };
+      const [a, b, freq, ph] = palettes[String(c.v('palette'))] ?? palettes.iridescent;
+      return `(max(vec3f(0.0), (${a} + ${b} * cos(TAU * (${freq} * ((${c.n('input')}) * ${c.n('cycles')} + ${c.n('shift')}) + ${ph})))) * ${c.n('gain')})`;
+    },
+  },
+  {
+    type: 'fieldProbe', label: 'Field Distance Probe', family: 'signal',
+    description: 'Samples a wired SDF field at every vertex, outputting signed distance and a glowing surface-proximity pulse.',
+    inputs: [FIELD_IN], outputs: [scalarOut('dist', 'Distance'), scalarOut('proximity', 'Proximity')],
+    params: [num('sharpness', 'Falloff', 0.2, 20, 4)],
+    signal: (c, port) => {
+      const f = c.field('field');
+      const d = f.eval(c.geoPos);
+      return port === 'proximity' ? `exp(-abs(${d}) * ${c.n('sharpness')})` : `(${d})`;
     },
   },
   {
@@ -524,11 +1117,18 @@ const signals: NodeDef[] = [
 // ── Output ─────────────────────────────────────────────────────────────
 const output: NodeDef = {
   type: 'output', label: 'Apparition Output', family: 'output',
-  description: 'What the system renders: up to two meshes with their materials, the glass core, lights, camera and smoke.',
+  description: 'What the system renders: meshes with materials, glass or liquid matter, cloth, stage surfaces, particle swarms, lights, camera, sky & smoke.',
   inputs: [
     { key: 'meshA', label: 'Mesh 1', type: 'geo' }, { key: 'materialA', label: 'Material 1', type: 'material' },
     { key: 'meshB', label: 'Mesh 2', type: 'geo' }, { key: 'materialB', label: 'Material 2', type: 'material' },
-    { key: 'glass', label: 'Glass', type: 'glass' }, { key: 'lights', label: 'Lights', type: 'light', multi: true },
+    { key: 'glass', label: 'Glass', type: 'glass' }, { key: 'matter', label: 'Matter', type: 'matter' },
+    { key: 'cloth', label: 'Cloth', type: 'cloth', multi: true },
+    { key: 'surfaces', label: 'Stage', type: 'surface', multi: true },
+    { key: 'particles', label: 'Swarm', type: 'particles' },
+    { key: 'lights', label: 'Lights', type: 'light', multi: true },
+    { key: 'environment', label: 'Sky & Optics', type: 'environment' },
+    { key: 'pelagic', label: 'Life', type: 'pelagic' }, { key: 'school', label: 'School', type: 'school' },
+    { key: 'plankton', label: 'Particles', type: 'plankton' }, { key: 'thermocline', label: 'Splats', type: 'thermocline' },
     { key: 'camera', label: 'Camera', type: 'camera' }, { key: 'smoke', label: 'Haze', type: 'smoke' }, { key:'fluid',label:'Fluid',type:'fluid' },
   ],
   outputs: [], params: [],
@@ -728,7 +1328,7 @@ const specterLooks: NodeDef[] = [
       finish: {
         iridescence: Number(c.v('iridescence')), filmThicknessNm: Number(c.v('film')), anisotropy: Number(c.v('anisotropy')),
         sss: Number(c.v('sss')), sheen: Number(c.v('sheen')),
-        ...(c.v('micro') !== 'none' ? { microPattern: String(c.v('micro')) as NonNullable<MeshMaterial['finish']>['microPattern'], microStrength: Number(c.v('microStrength')), microScale: 90 } : {}),
+        ...(c.v('micro') !== 'none' ? { microPattern: String(c.v('micro')) as MaterialFinish['microPattern'], microStrength: Number(c.v('microStrength')), microScale: 90 } : {}),
       },
     }),
   },
@@ -747,12 +1347,69 @@ const specterLooks: NodeDef[] = [
   },
 ];
 
-export const NODE_DEFS: NodeDef[] = [...forms, ...specterForms, ...deformers, ...specterDeformers, ...looks, ...specterLooks, ...signals, output];
+// Keep the ranges, units and defaults of the native Specter. Counts live in
+// the inspector and can also be published to the layer like other integers.
+function worldSettings(...keys: string[]): ParamDef[] {
+  return keys.map(key => {
+    const c = mercurialControls.find(c => c.key === key);
+    if (c?.kind !== 'slider') throw new Error('Missing Mercurial slider ' + key);
+    return c.step === 1 && key !== 'hue'
+      ? int(key, c.label, c.min, c.max, c.default)
+      : num(key, c.label, c.min, c.max, c.default, c.step);
+  });
+}
+
+const socket = (key: PortType, label: string): PortDef => ({ key, type: key, label });
+const part = (type: PortType, label: string, description: string, params: ParamDef[], inputs: PortDef[] = []): NodeDef =>
+  ({ type, label, description, family: 'world', inputs, outputs: [{ key: 'out', label, type }], params });
+
+const worlds: NodeDef[] = [
+  {
+    type: 'world', label: 'Mercurial World', family: 'world',
+    description: 'Connect to Life for endless flight. Wire in populations, color and sound. Add a Cinema Camera Rig to frame a fixed view.',
+    inputs: [socket('mercury', 'Mercury'), socket('creatures', 'Creatures'), socket('relics', 'Relics'),
+      socket('garden', 'Garden'), socket('palette', 'Palette'), socket('response', 'Sound'), socket('flight', 'Flight'), socket('coating', 'Surface')],
+    outputs: [{ key: 'out', label: 'Life', type: 'pelagic' }],
+    params: [select('space', 'Environment', [['0', 'Underwater'], ['1', 'Outer space']]),
+      ...worldSettings('travelSpeed', 'turbulence', 'scaleVariety', 'scale', 'lifeSpeed', 'noiseScale', 'loopPeriod', 'seed')],
+  },
+  part('coating', 'World Surface', 'Choose a finish, coating, reflections and render quality for the whole world.',
+    apparitionControls.map((c): ParamDef => {
+      if (c.kind === 'slider') return num(c.key, c.label, c.min, c.max, c.default, c.step);
+      if (c.kind === 'select') return select(c.key, c.label, c.options.map(o => [o.value, o.label]), c.default);
+      if (c.kind === 'color') return color(c.key, c.label, [...c.default]);
+      if (c.kind === 'toggle') return { key: c.key, label: c.label, kind: 'toggle', default: c.default };
+      throw new Error('Unsupported world surface setting ' + c.key);
+    })),
+  part('flight', 'Flight Camera', 'Follow the passage, recall a view or fly free. A Cinema Camera Rig on Output takes priority.',
+    [select('flightMode', 'Flight mode', [['0','Endless passage'], ['1','Free flight'], ['2','Camera recall']]),
+      ...worldSettings('lens', 'focus', 'iris', 'cameraRoll', 'exposure'),
+      num('bloom', 'Bloom', 0, 0.6, 0.095, 0.005), ...worldSettings('bankStrength'),
+      select('recallSlot', 'Saved view', [['0','Passage flank'], ['1','Western shoal'], ['2','Deep drift'], ['3','Overhead']]),
+      ...worldSettings('freeX', 'freeY', 'freeZ', 'freeYaw', 'freePitch')]),
+  part('mercury', 'Liquid Mercury', 'Colliding mirror bodies with glass inclusions and incandescent seams.',
+    worldSettings('fusion', 'glassShare', 'mirrors', 'lavaGlow')),
+  part('creatures', 'Tendril Creatures', 'Choose a head form and blend in other species. Attach Flowing Tendrils to sculpt the motion.',
+    [select('species', 'Head shape', SPECIES_OPTIONS.map((s, i) => [String(i), s.label])),
+      ...worldSettings('medusae', 'headVariety', 'anemoneGlow')], [socket('tendrils', 'Tendrils')]),
+  part('tendrils', 'Flowing Tendrils', 'Shape the radial strands around each creature. Lag controls how slowly the wake settles.',
+    worldSettings('tendrilFlow', 'filament', 'thickness', 'recoverySeconds')),
+  part('relics', 'Orbital Relics', 'Faceted prisms underwater and orbital knots in space.', worldSettings('crystals')),
+  part('garden', 'Luminous Garden', 'Clusters of luminous fronds rooted along the seabed.',
+    worldSettings('plantHeight', 'plantGlow', 'plants')),
+  part('palette', 'Electric Palette', 'Rotate the spectrum across the world, then balance glow, shadow and surface light.',
+    worldSettings('hue', 'electric', 'spectrum', 'shadow', 'water')),
+  part('response', 'Sound Response', 'Use the master audio to drive fusion, strikes and sparks. Unplug to let the world run silently.',
+    worldSettings('audioDrive', 'impact', 'bassForce', 'spark', 'release')),
+];
+
+export const NODE_DEFS: NodeDef[] = [...forms, ...specterForms, ...worlds, ...deformers, ...specterDeformers, ...looks, ...specterLooks, ...signals, output];
 export const NODE_BY_TYPE = new Map(NODE_DEFS.map((d) => [d.type, d]));
 /** Nodes that become a parameter slot (an inspector control). */
 export const CONTROL_NODE_TYPES = new Set(['expose', 'colorControl', 'midiCc']);
 
 export const FAMILY_LABELS: Record<Family, string> = {
+  world: 'Mercurial Worlds',
   form: 'Forms & Emitters',
   deform: 'Deformers & Physics',
   look: 'Materials, Lights & Optics',
@@ -769,6 +1426,8 @@ export function paramPinType(p: ParamDef): PortType | null {
 
 /** Every input pin of a node: its own inputs, then one per number or color setting. */
 export function inputPins(def: NodeDef): PortDef[] {
+  // Flight optics become the common layer camera controls.
+  if (def.type === 'flight' || def.type === 'coating') return def.inputs;
   return [...def.inputs, ...def.params.flatMap((p) => {
     const type = paramPinType(p);
     return type ? [{ key: p.key, label: p.label, type }] : [];

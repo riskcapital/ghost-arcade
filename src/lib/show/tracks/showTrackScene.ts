@@ -45,6 +45,11 @@ import { createSurfaceLookup, resolvePresetLayer } from '../../stores/mapSurface
 import { TRANSITION_LAYER_PREFIX } from '../../renderer/compositionTransitionLayers';
 import type { ShowTrackFrame, ShowTrackState } from './showTrackEval';
 import { applyShowLooks, showLooksSignature } from './showLooks';
+import {
+  defaultClipTimingForBehavior,
+  evaluateMapBlocksClipContent,
+  normalizeMapBlocksContent,
+} from '../../forge/mapBlocks';
 
 export const SHOW_TRACK_LAYER_PREFIX = 'showtrack::';
 /** A layer the show adds on a piece: `showsub::<layerId>::<trackId>`. */
@@ -116,18 +121,34 @@ export interface ShowTrackSceneContext {
   maxLayers?: number;
 }
 
+function mapBlocksClipState(clip: NonNullable<ShowTrackState['clip']>) {
+  const base = normalizeMapBlocksContent(clip.media.mapBlocksContent);
+  const timing = clip.media.mapBlocksTiming ?? defaultClipTimingForBehavior(base.behavior);
+  return evaluateMapBlocksClipContent(base, timing, clip.localTime, clip.duration ?? 0, clip.paused);
+}
+
 function drive(layer: Layer, state: ShowTrackState, source: MediaSource | null): Layer {
   const next: Layer = { ...layer };
   if (source) next.source = source;
   if (state.clip?.blendMode) next.blendMode = state.clip.blendMode;
   if (state.clip) next._showClipId = state.clip.clipId;
   else delete next._showClipId;
+  // A Map Blocks clip turns the target layer/copy into a live 3D Map Blocks
+  // wall driven deterministically by the stretched clip length, and shares one
+  // native Forge graph across all slices referencing the same clip.
+  const media = state.clip?.media;
+  if (media?.kind === 'map-blocks' && state.clip) {
+    next.type = 'map-blocks';
+    next.mapBlocksContent = mapBlocksClipState(state.clip);
+    next._sharedGraphId = `show-blocks:${state.clip.clipId}`;
+  } else if (next._sharedGraphId) {
+    delete next._sharedGraphId;
+  }
   // A text clip on a Text layer: the clip's line replaces the text, and the
   // text's animation and word highlight run on the clip's own clock.
-  const media = state.clip?.media;
   if (media?.kind === 'text' && layer.type === 'text' && layer.textContent) {
     next.textContent = { ...layer.textContent, text: media.text ?? layer.textContent.text };
-    next._textClip = { clipId: state.clip!.clipId, localTime: state.clip!.localTime, rate: state.clip!.rate || 1, paused: state.clip!.paused, words: media.words };
+    next._textClip = { clipId: state.clip!.clipId, localTime: state.clip!.localTime, rate: state.clip!.rate || 1, paused: state.clip!.paused, words: media.words, duration: state.clip!.duration };
   } else if (next._textClip) {
     delete next._textClip;
   }
@@ -190,6 +211,15 @@ function xfadeHelper(base: Layer, layerId: string, state: ShowTrackState, source
   if (blend) helper.blendMode = blend;
   // A 'layer' block shows the layer's own source (its blend says nothing about that).
   if (xf.clip.media.kind === 'layer') helper.source = ownSource;
+  // A Map Blocks outgoing clip renders its own 3D wall beneath the incoming clip,
+  // sharing one native Forge graph across all slices of the crossfade.
+  if (xf.clip.media.kind === 'map-blocks') {
+    helper.type = 'map-blocks';
+    helper.mapBlocksContent = mapBlocksClipState(xf.clip);
+    helper._sharedGraphId = `show-blocks:${xf.clip.clipId}`;
+  } else if (helper._sharedGraphId) {
+    delete helper._sharedGraphId;
+  }
   if (xf.opacity < 1) helper._showOpacityMul = Math.max(0, xf.opacity);
   else delete helper._showOpacityMul;
   return helper;
@@ -378,7 +408,8 @@ function buildTracks(
   frame.tracks.forEach((state, index) => {
     if (!state.clip || !state.whereCopies?.length) return;
     const source = state.sub || !isOnStage(ids, state.layerId) ? sources.injected[index] ?? null : sources.stage.get(state.layerId) ?? null;
-    if (!source && state.clip.media.kind !== 'layer') return;
+    if (!source && state.clip.media.kind !== 'layer' && state.clip.media.kind !== 'map-blocks') return;
+    const xfSource = sources.xfade.get(helperKey(state)) ?? null;
     for (const c of state.whereCopies) {
       // Unlit copies stay, at no opacity: the scene keeps its layers while
       // the window moves.
@@ -394,7 +425,18 @@ function buildTracks(
       delete plain._showParams;
       const copy = drive(plain, { ...state, opacity: c.opacity }, source);
       if (!state.clip.blendMode) copy.blendMode = 'normal';
-      subsByPiece.set(c.pieceId, [copy, ...(subsByPiece.get(c.pieceId) ?? [])]);
+      // Crossfade across all slices of a Group Row when both clips play on it.
+      const xfCopy = state.xfade && state.xfade.opacity > 0 && c.opacity >= 0
+        ? xfadeHelper(
+          plain,
+          `where:${c.pieceId}:${state.trackId}`,
+          { ...state, xfade: { ...state.xfade, opacity: state.xfade.opacity } },
+          xfSource,
+          base.source,
+          'normal',
+        )
+        : null;
+      subsByPiece.set(c.pieceId, [copy, ...(xfCopy ? [xfCopy] : []), ...(subsByPiece.get(c.pieceId) ?? [])]);
     }
   });
 
@@ -500,11 +542,22 @@ function sameParams(a: ShowTrackState['params'] | undefined, b: ShowTrackState['
  * pieces it is not lighting, and a layer holding still, are not copied again
  * every frame.
  */
-function withShowValues(layer: Layer, opacity: number, params: ShowTrackState['params']): Layer {
+function withShowValues(
+  layer: Layer,
+  opacity: number,
+  params: ShowTrackState['params'],
+  clip?: ShowTrackState['clip'],
+): Layer {
   const mul = opacity < 1 ? Math.max(0, opacity) : undefined;
   const lanes = params && Object.keys(params).length ? params : undefined;
-  if (layer._showOpacityMul === mul && sameParams(layer._showParams, lanes)) return layer;
+  const isMapBlocks = clip?.media.kind === 'map-blocks';
+  if (!isMapBlocks && layer._showOpacityMul === mul && sameParams(layer._showParams, lanes)) return layer;
   const next: Layer = { ...layer };
+  if (isMapBlocks && clip) {
+    next.type = 'map-blocks';
+    next.mapBlocksContent = mapBlocksClipState(clip);
+    next._sharedGraphId = `show-blocks:${clip.clipId}`;
+  }
   if (opacity < 1) next._showOpacityMul = Math.max(0, opacity);
   else delete next._showOpacityMul;
   if (params && Object.keys(params).length) next._showParams = params;
@@ -607,10 +660,10 @@ export class ShowTrackSceneCache {
           const state = frame.tracks[patch.track];
           const layer = scene[patch.index];
           scene[patch.index] = patch.kind === 'drive'
-            ? withShowValues(layer, state.opacity, state.params)
+            ? withShowValues(layer, state.opacity, state.params, state.clip)
             : patch.kind === 'where'
-              ? withShowValues(layer, state.whereCopies?.find((c) => c.pieceId === patch.pieceId)?.opacity ?? 0, state.params)
-              : withShowValues(layer, state.xfade?.opacity ?? 1, state.params);
+              ? withShowValues(layer, state.whereCopies?.find((c) => c.pieceId === patch.pieceId)?.opacity ?? 0, state.params, state.clip)
+              : withShowValues(layer, state.xfade?.opacity ?? 1, state.params, state.xfade?.clip ?? null);
         }
         cached.scene = scene;
         return scene;
@@ -638,7 +691,12 @@ function showValuePatches(scene: readonly Layer[], frame: ShowTrackFrame): ShowV
   const wanted = new Map<string, { track: number; kind: ShowValuePatch['kind']; pieceId?: string }>();
   frame.tracks.forEach((state, track) => {
     if (state.clip && state.whereCopies?.length) {
-      for (const c of state.whereCopies) wanted.set(showWhereLayerId(c.pieceId, state.clip.clipId), { track, kind: 'where', pieceId: c.pieceId });
+      for (const c of state.whereCopies) {
+        wanted.set(showWhereLayerId(c.pieceId, state.clip.clipId), { track, kind: 'where', pieceId: c.pieceId });
+        if (state.xfade && state.xfade.opacity > 0) {
+          wanted.set(`${SHOW_XFADE_LAYER_PREFIX}where:${c.pieceId}:${state.trackId}`, { track, kind: 'xfade' });
+        }
+      }
     }
     if (state.sub) {
       wanted.set(showSubLayerId(state.layerId, state.trackId), { track, kind: 'drive' });

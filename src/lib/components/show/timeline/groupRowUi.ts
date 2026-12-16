@@ -16,6 +16,7 @@ import { showToast } from '../../../stores/errorToast';
 import type { Layer, ShowLayerTrack } from '../../../types';
 import { stageNow } from './whereUi';
 import { clipMediaFromTrayPayload } from './clipMedia';
+import { sideColumn } from './sideColumn';
 
 const UNIFIED_LABEL = 'One picture across them (Unified)';
 const UNIFIED_HINT = 'On: one picture spread across the pieces, each showing its part of it. Off (Individual): every piece shows the whole picture.';
@@ -24,35 +25,55 @@ function pieceSpotsNow() {
   return stageNow().spots.filter((s) => s.kind === 'piece');
 }
 
-function nextGroupName(): string {
+function nextGroupName(prefix = 'Group'): string {
   const used = new Set((get(showTimeline).whereOrders ?? []).map((o) => o.name));
   let n = 1;
-  while (used.has(`Group ${n}`)) n++;
-  return `Group ${n}`;
+  while (used.has(`${prefix} ${n}`)) n++;
+  return `${prefix} ${n}`;
 }
 
 /** "+ Group row": choose the pieces on the canvas, name the group; the row is added on one of them. */
 export function startGroupRow(): void {
-  showToast('Click the pieces for the group on the canvas, name it, then press Done in the bar at the top of the canvas.', 'info');
+  startGroupRowWith(false);
+}
+
+/** "+ Map Blocks sequence": multi-slice Group Row defaulting to Overlay mode so transparent openings reveal slice content. */
+export function startMapBlocksGroupRow(): void {
+  startGroupRowWith(true);
+}
+
+function startGroupRowWith(isBlocks: boolean): void {
+  showToast(
+    isBlocks
+      ? 'Click the building slices for your Map Blocks sequence, name it, then press Done. Drag presets from Media → Blocks onto the row.'
+      : 'Click the pieces for the group on the canvas, name it, then press Done in the bar at the top of the canvas.',
+    'info',
+  );
   wherePick.set({
     ids: [],
     together: true,
     groupName: null,
-    title: 'Pieces for a new group row',
+    title: isBlocks ? 'Slices for Map Blocks sequence' : 'Pieces for a new group row',
     togetherLabel: UNIFIED_LABEL,
     togetherHint: UNIFIED_HINT,
-    namePlaceholder: 'Name it (Left half, Top row…)',
+    namePlaceholder: isBlocks ? 'Name it (Facade, Front Windows…)' : 'Name it (Left half, Top row…)',
     commit: (ids, unified, name) => {
       const slots = slotsFromPieces(ids, pieceSpotsNow(), false);
       if (!slots.length) return;
-      const label = name ?? nextGroupName();
+      const label = name ?? nextGroupName(isBlocks ? 'Map Blocks' : 'Group');
       const layers = ((get(project) as { layers?: Layer[] }).layers ?? []);
       const host = layers.find((l) => l.id === slots[0][0]);
       if (!host) return;
       const orderId = generateUUID();
       showTimeline.setWhereOrders([...(get(showTimeline).whereOrders ?? []), { id: orderId, name: label, order: 'left-right', slots }]);
       if (!get(showTimeline).layerTracks.some((t) => t.layerId === host.id && !t.subRow)) showTimeline.addLayerTrack(host);
-      showTimeline.addGroupRow(host.id, label, { orderId, unified });
+      showTimeline.addGroupRow(host.id, label, { orderId, unified, ...(isBlocks ? { overlay: true } : {}) });
+      if (isBlocks) {
+        sideColumn.send({ kind: 'show', tab: 'media' });
+        if (typeof window !== 'undefined') {
+          setTimeout(() => window.dispatchEvent(new CustomEvent('ga:media-tray-fx-mode', { detail: { mode: 'blocks' } })), 0);
+        }
+      }
     },
   });
 }

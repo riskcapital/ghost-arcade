@@ -167,6 +167,7 @@ export function buildProjectorViewScene(
 ): NativeProjectorViewScene {
   const objects: NativeProjectorViewScene['objects'] = [{
     mesh: FLOOR_MESH_KEY,
+    id: FLOOR_MESH_KEY,
     matrix: new THREE.Matrix4().toArray(),
     receive: scene.environment.showFloorProjection !== false,
   }];
@@ -176,6 +177,7 @@ export function buildProjectorViewScene(
     if (!mesh) continue;
     objects.push({
       mesh,
+      id: object.id,
       matrix: projectionSimObjectMatrix(object),
       receive: object.receiveProjection !== false && object.finish !== 'glass',
     });

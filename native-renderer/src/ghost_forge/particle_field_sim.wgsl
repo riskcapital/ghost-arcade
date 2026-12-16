@@ -1,0 +1,301 @@
+// One step for every particle: life and respawn, the composable forces
+// (flow, swirl, nuclei, targets, neighbours through the grid, the volume's
+// pressure and shared heading, gravity, a shock), then integration.
+
+@group(1) @binding(0) var<uniform> field: Field;
+@group(1) @binding(1) var<storage, read_write> pos: array<vec4f>;
+@group(1) @binding(2) var<storage, read_write> vel: array<vec4f>;
+@group(1) @binding(3) var<storage, read> home: array<vec4f>;
+@group(1) @binding(4) var<storage, read_write> home_b: array<vec4f>;
+@group(1) @binding(5) var<storage, read> table: array<u32>;
+@group(1) @binding(6) var<storage, read> sorted: array<u32>;
+@group(1) @binding(7) var density_tex: texture_3d<f32>;
+@group(1) @binding(8) var grad_tex: texture_3d<f32>;
+@group(1) @binding(9) var vsmp: sampler;
+@group(1) @binding(10) var layer_tex: texture_2d<f32>;
+// The state at the loop's start: positions [0, n), velocities [n, 2n).
+@group(1) @binding(11) var<storage, read> start: array<vec4f>;
+
+fn cell_hash(c: vec3i) -> u32 {
+    let u = bitcast<vec3u>(c);
+    return ((u.x * 73856093u) ^ (u.y * 19349663u) ^ (u.z * 83492791u)) & (field.n.w - 1u);
+}
+
+fn rand_dir(s: u32) -> vec3f {
+    let z = rnd(s) * 2.0 - 1.0;
+    let a = rnd(s ^ 0x68bc21ebu) * 6.2831853;
+    let r = sqrt(max(1.0 - z * z, 0.0));
+    return vec3f(r * cos(a), z, r * sin(a));
+}
+
+fn rotate(v: vec3f, axis: vec3f, angle: f32) -> vec3f {
+    let c = cos(angle);
+    let s = sin(angle);
+    return v * c + cross(axis, v) * s + axis * dot(axis, v) * (1.0 - c);
+}
+
+/// Angular shape of an orbital (unnormalised, 0..1) for a direction.
+fn lobe(kind: u32, d: vec3f) -> f32 {
+    switch kind {
+        case 0u: { return d.y * d.y; }                                  // a dumbbell along the axis
+        case 1u: { let c = 3.0 * d.y * d.y - 1.0; return c * c * 0.25; } // a dumbbell through a torus
+        case 2u: { let s = 4.0 * d.x * d.z; return s * s; }             // a cloverleaf
+        default: { return 1.0; }
+    }
+}
+
+/// Where particle `i` is drawn to (xyz) and how hard (w, 0 = free).
+fn target_of(i: u32, seed: f32, p: vec3f) -> vec4f {
+    let mode = u32(field.goal.x + 0.5);
+    let t = field.time.x;
+    let period = field.time.z;
+    let s = seed_u(seed);
+    if (mode == 1u) {
+        // A morph between two point sets, assigned so neighbours stay
+        // neighbours (matched median splits on the CPU): no tangles.
+        let stagger = clamp(field.goal.z * (1.0 + field.goal.w) - field.goal.w * home[i].w, 0.0, 1.0);
+        let m = stagger * stagger * (3.0 - 2.0 * stagger);
+        var q = mix(home[i].xyz, home_b[i].xyz, m);
+        if (field.goal2.y != 0.0) {
+            // The form turns slowly about the swirl centre's vertical.
+            let a = lf(field.goal2.y, period) * t;
+            let d = q - field.swirl_c.xyz;
+            q = field.swirl_c.xyz + vec3f(d.x * cos(a) - d.z * sin(a), d.y, d.x * sin(a) + d.z * cos(a));
+        }
+        return vec4f(q, field.goal.y);
+    }
+    if (mode == 2u) {
+        let nn = max(u32(field.atoms.x), 1u);
+        let k = pcg(s ^ 0xa511e9b3u) % nn;
+        let nuc = field.nuclei[k];
+        if (i >= field.r_splat.z && i < field.r_splat.w) {
+            // The nucleus: a packed ball of spheres that breathes.
+            let d = rand_dir(s ^ 0x1b873593u);
+            let rr = pow(rnd(s ^ 0xcc9e2d51u), 0.33) * field.atoms2.z;
+            let breath = 1.0 + 0.06 * sin(lf(1.7, period) * t + f32(k) * 1.3);
+            return vec4f(nuc.xyz + d * rr * nuc.w * breath, field.goal.y * 2.0);
+        }
+        let shells = max(u32(field.atoms2.x), 1u);
+        let shell = pcg(s ^ 0x85ebca6bu) % shells;
+        let radius = field.atoms.w * nuc.w * (f32(shell) + 1.0);
+        // Each atom turns on its own axis; outer shells slower.
+        let axis = normalize(vec3f(rnd(k * 31u + 1u) - 0.5, 1.2, rnd(k * 31u + 2u) - 0.5));
+        let turn = lf(field.atoms.z / (1.0 + f32(shell) * 0.6), period) * t;
+        if (rnd(s ^ 0x27d4eb2fu) < field.atoms2.w) {
+            // A probability cloud: the orbital's lobes, by rejection.
+            let kind = (k + shell) % 3u;
+            var d = vec3f(0.0, 1.0, 0.0);
+            for (var tries = 0u; tries < 10u; tries++) {
+                let c = rand_dir(s ^ (tries * 0x9e3779b9u));
+                d = c;
+                let l = lobe(kind, c);
+                if (rnd(s ^ (tries * 0x7feb352du + 5u)) < l * l) { break; }
+            }
+            let r = radius * (0.55 + 0.6 * rnd(s ^ 0x165667b1u));
+            return vec4f(nuc.xyz + rotate(d * r, axis, turn), field.goal.y);
+        }
+        // A ring electron: three tilted rings a shell, travelling round.
+        let ring = pcg(s ^ 0xd3a2646cu) % 3u;
+        let tilt = f32(ring) * 2.094 + f32(shell) * 0.7 + f32(k);
+        let n = normalize(vec3f(sin(tilt), 0.55, cos(tilt)));
+        let u = normalize(cross(n, vec3f(0.0, 1.0, 0.31)));
+        let v = cross(n, u);
+        let a = seed * 6.2831853 * 7.0 + lf(field.atoms.z * 2.4 / (1.0 + f32(shell)), period) * t;
+        let wob = (vec3f(rnd(s ^ 3u), rnd(s ^ 5u), rnd(s ^ 7u)) - 0.5) * field.atoms2.y * radius * 0.4;
+        return vec4f(nuc.xyz + rotate((u * cos(a) + v * sin(a)) * radius + wob, axis, turn), field.goal.y);
+    }
+    if (mode == 3u) {
+        // Born from a picture: a relief of the layer's frame (brightness
+        // lifts toward the camera), then a sweep across it into the form.
+        let uv = home[i].xy;
+        let c = textureSampleLevel(layer_tex, vsmp, uv, 0.0).rgb;
+        let lum = dot(c, vec3f(0.2126, 0.7152, 0.0722));
+        let plane = field.layer.xyz + vec3f((uv.x - 0.5) * field.layer.w, (0.5 - uv.y) * field.layer2.x, lum * field.layer2.y);
+        let sweep = (1.0 - uv.x) * 0.85 + rnd(s ^ 0x2545f491u) * 0.15;
+        let local = clamp(field.goal.z * (1.0 + field.goal.w) - field.goal.w * sweep, 0.0, 1.0);
+        let m = local * local * (3.0 - 2.0 * local);
+        // In flight the grains arc up and toward the lens, not straight across.
+        let arc = vec3f(0.0, 0.45, 0.9) * sin(3.14159 * m) * (0.6 + 0.8 * rnd(s ^ 0x3c6ef372u));
+        return vec4f(mix(plane, home_b[i].xyz, m) + arc, field.goal.y * mix(1.0, 0.35, sin(3.14159 * m)));
+    }
+    return vec4f(p, 0.0);
+}
+
+fn respawn(i: u32, s: u32) -> array<vec3f, 2> {
+    let mode = u32(field.emit.x + 0.5);
+    let d = rand_dir(s ^ 0x5bd1e995u);
+    var p = field.emit_c.xyz;
+    var v = d * field.emit_c.w;
+    if (mode == 2u) {
+        p += d * field.emit.w * pow(rnd(s ^ 0x1234567u), 0.333);
+    } else if (mode == 3u) {
+        let a = rnd(s ^ 0x7654321u) * 6.2831853;
+        p += vec3f(cos(a), 0.0, sin(a)) * field.emit.w + d * 0.05;
+        v = vec3f(-sin(a), 0.25, cos(a)) * field.emit_c.w;
+    } else if (mode == 1u) {
+        let goal = target_of(i, rnd(i * 7919u + 13u), p);
+        p = goal.xyz + d * field.emit.w;
+        v = d * field.emit_c.w;
+    }
+    return array<vec3f, 2>(p, v);
+}
+
+@compute @workgroup_size(256)
+fn simulate(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) groups: vec3u) {
+    let i = id.x + id.y * groups.x * 256u;
+    if (i >= field.n.x) { return; }
+    let seed = rnd(i * 7919u + 13u);
+    let s = seed_u(seed);
+    var p = pos[i].xyz;
+    var v = vel[i].xyz;
+    var age = vel[i].w;
+    let dt = field.time.y;
+
+    if (field.emit.x > 0.5) {
+        let life = mix(field.emit.y, field.emit.z, rnd(s ^ 0x51ed270bu));
+        if (age > life) {
+            let born = respawn(i, s ^ (u32(field.time.x * 60.0) * 2654435761u));
+            p = born[0];
+            v = born[1];
+            age = age - life;
+        }
+    }
+    age += dt;
+
+    // Flow fields are velocities the particle is carried toward.
+    var flow = vec3f(0.0);
+    if (field.curl.x != 0.0) { flow += flow_field(p); }
+    if (field.swirl.w != 0.0) {
+        let axis = field.swirl.xyz;
+        let r = p - field.swirl_c.xyz;
+        let rp = r - axis * dot(r, axis);
+        let d2 = dot(rp, rp);
+        flow += cross(axis, rp) * field.swirl.w / (0.35 + d2) - rp * field.swirl_c.w;
+    }
+    var acc = (flow - v) * field.drift.w;
+
+    // Nuclei pull everything free toward them, with a sideways orbit.
+    if (field.atoms.y != 0.0 && field.goal.x < 0.5) {
+        let nn = min(u32(field.atoms.x), 16u);
+        for (var k = 0u; k < nn; k++) {
+            let d = field.nuclei[k].xyz - p;
+            let r2 = dot(d, d) + 0.05;
+            let dir = d * inverseSqrt(r2);
+            let side = normalize(cross(dir, vec3f(0.15, 1.0, 0.05)) + vec3f(1e-4));
+            acc += (dir + side * field.atoms.z) * field.atoms.y * field.nuclei[k].w / r2;
+        }
+    }
+
+    let goal = target_of(i, seed, p);
+    if (goal.w > 0.0) {
+        let breath = field.goal2.z * (0.5 + 0.5 * sin(lf(0.6, field.time.z) * field.time.x + seed * 6.28));
+        acc += (goal.xyz - p) * goal.w * (1.0 - breath) - v * field.goal2.x;
+    }
+
+    // Neighbours (the first `n.y` particles): flocking, then SPH-lite: a
+    // pressure that keeps a rest spacing and, below it, cohesion that
+    // gathers the flock into strands and droplets.
+    if (i < field.n.y) {
+        let h = field.time.w;
+        let base = vec3i(floor(p / h));
+        var sep = vec3f(0.0);
+        var mean_v = vec3f(0.0);
+        var mean_d = vec3f(0.0);
+        var press = vec3f(0.0);
+        var rho = 0.0;
+        var count = 0.0;
+        let t = field.n.w;
+        for (var z = -1; z <= 1; z++) {
+            for (var y = -1; y <= 1; y++) {
+                for (var x = -1; x <= 1; x++) {
+                    let c = cell_hash(base + vec3i(x, y, z));
+                    let start = table[t + c];
+                    let n = min(table[c], 12u);
+                    for (var k = 0u; k < n; k++) {
+                        let j = sorted[start + k];
+                        if (j == i) { continue; }
+                        let d = pos[j].xyz - p;
+                        let r2 = dot(d, d);
+                        if (r2 >= h * h || r2 < 1e-12) { continue; }
+                        let r = sqrt(r2);
+                        let q = 1.0 - r / h;
+                        sep -= d / r * q * q;
+                        mean_v += vel[j].xyz;
+                        mean_d += d;
+                        press += d / r * q * q;
+                        rho += q * q;
+                        count += 1.0;
+                    }
+                }
+            }
+        }
+        if (count > 0.0) {
+            acc += (mean_v / count - v) * (field.boids.x + field.sph.z);
+            acc += mean_d / count * field.boids.y;
+            acc += sep * field.boids.z;
+            let excess = clamp(rho / max(field.sph.x, 0.1) - 1.0, -0.6, 3.0);
+            acc -= press * field.sph.y * excess;
+        }
+    }
+
+    // The volume: its density gradient pushes out of crowded regions and
+    // its mean velocity lends far particles a shared heading.
+    let uvw = vol_uvw(p);
+    if (all(uvw > vec3f(0.0)) && all(uvw < vec3f(1.0))) {
+        let g = textureSampleLevel(grad_tex, vsmp, uvw, 0.0).xyz;
+        acc -= g * field.sph.w;
+        if (i >= field.n.y && field.boids.x > 0.0) {
+            let mean = textureSampleLevel(density_tex, vsmp, uvw, 0.0).yzw;
+            acc += (mean - v) * field.boids.x * 0.5;
+        }
+    }
+
+    if (field.shock.w != 0.0) {
+        let d = p - field.shock.xyz;
+        let r = length(d) + 1e-3;
+        acc += d / r * field.shock.w / (0.2 + r * r);
+    }
+    acc.y -= field.phys.x;
+    v += acc * dt;
+    v *= 1.0 / (1.0 + field.phys.w * dt);
+    if (field.boids.w > 0.0) {
+        let speed = length(v);
+        if (speed > field.boids.w) { v *= field.boids.w / speed; }
+    }
+    p += v * dt;
+    if (p.y < field.phys.y) {
+        p.y = field.phys.y;
+        v.y = abs(v.y) * field.phys.z;
+    }
+    // Exact loops: over the last share of the period every particle is
+    // eased onto its state at the loop's start, a share of the remaining
+    // gap each step, so it lands there exactly as the period closes.
+    let period = field.time.z;
+    if (field.loopv.z > 0.5 && period > 0.0) {
+        let cyc = field.time.x - field.loopv.x;
+        let r = cyc - period * floor(cyc / period + 1e-4);
+        let p0 = start[i];
+        let v0 = start[field.n.x + i];
+        if (r < 1e-3 * period) {
+            p = p0.xyz;
+            v = v0.xyz;
+            age = v0.w;
+        } else {
+            let window = field.loopv.y * period;
+            let left = period - r;
+            if (left < window) {
+                let ramp = smoothstep(window, 0.0, left);
+                let a = clamp(dt / (left + dt), 0.0, 1.0) * ramp;
+                p = mix(p, p0.xyz, a);
+                v = mix(v, v0.xyz, a);
+            }
+        }
+    }
+    pos[i] = vec4f(p, pos[i].w);
+    vel[i] = vec4f(v, age);
+    if (field.goal.x > 2.5 && field.layer2.z > 0.5) {
+        // Keep the picture's colour, live, on every particle it bore.
+        let c = textureSampleLevel(layer_tex, vsmp, home[i].xy, 0.0).rgb;
+        home_b[i].w = bitcast<f32>(pack4x8unorm(vec4f(sqrt(max(c, vec3f(0.0))), 1.0)));
+    }
+}

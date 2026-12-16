@@ -88,6 +88,8 @@ pub(crate) enum Producer {
     Depth { id: String, transform: Transform, material: Material, casts_shadow: bool },
     /// Dust in the beams. `conduct` is the Touch Stage's fingers (`swarm::Conduct`).
     Particles { count: u32, center: Vec3, extent: Vec3, size: f32, color: Vec3, flow: f32, conduct: Conduct },
+    /// Reusable GPU particle system (emitters, clusters, PBR spheres, volumetrics).
+    ParticleSystem(Box<super::particles::ParticleSpec>),
     /// Primary glass or liquid, plus placed Stage glass cores.
     Matter(MatterDesc),
     Orrery(super::orrery::Settings),
@@ -97,21 +99,24 @@ pub(crate) enum Producer {
     Mill(super::mill::Settings),
     /// A `.apparition` bundle's kernels (`apparition/`).
     Apparition(Box<super::apparition::Spec>),
+    /// The Interactive Studio's world as beveled colliders with orbs (`interactive_stage.rs`).
+    Interactive(Box<super::interactive_stage::Settings>),
     /// A mapped facade of stones over a recessed live room (`blocks.rs`).
     Blocks(super::blocks::Settings),
-    /// Mercurial world passage (`mercurial.rs`): black mercury dunes, merging
-    /// lava-lamp forms, streamed luminous anemones and creatures.
+    /// Pelagic mirror bodies, medusae, silk and schooling rays.
     Mercurial(super::mercurial::Settings),
     /// A Gaussian splat cloud. `impulse` (0..1) is the beat: each rise
     /// shatters the cloud from `origin` (cloud units) and it springs back
     /// within `look.bar` seconds. `impulse_age` pins the time since the
     /// kick (scrubbing, stills) instead of watching for rises.
-    Splat { id: String, path: String, max: u32, transform: Transform, look: SplatLook, impulse: f32, impulse_age: Option<f32>, origin: Vec3, brush: Option<([f32; 3], f32, f32)> },
+    Splat { id: String, path: String, max: u32, transform: Transform, look: SplatLook, impulse: f32, impulse_age: Option<f32>, origin: Vec3, brush: Option<([f32; 3], f32, f32)>, fit_box: bool },
     /// A data sculpture (`data_sculpture.rs`): `rows` are DataHub history
     /// rows (one series each, < 0 = demo).
     Sculpture { count: u32, rows: Vec<i32>, params: super::data_sculpture::SculptParams },
     /// A data room (`data_room.rs`): bars from DataHub history rows.
     Room { rows: Vec<i32>, params: super::data_room::RoomParams, body: Material, glow: f32 },
+    /// A Lines, Light Painting, Text or SVG layer in Apparition 3D (`creative3d.rs`).
+    Creative(Box<super::creative3d::Spec>),
     /// Known producer kinds that have no Forge geometry yet.
     Pending { kind: String, source_id: String },
 }
@@ -125,11 +130,20 @@ pub(crate) struct Transform {
     pub(crate) rotation_y: f32,
     pub(crate) rotation_z: f32,
     pub(crate) spin: f32,
+    /// An explicit model matrix (column-major), placed after the spin and
+    /// before `position`: `translate(position) * rotY(spin t) * matrix`.
+    /// The rotations and scale are then unused. Layers whose own transform
+    /// order the forge's Euler order cannot express send it (model3dApparition.ts).
+    pub(crate) matrix: Option<Mat4>,
 }
 
 impl Transform {
     fn parse(v: &Value) -> Self {
         Self {
+            matrix: v.get("matrix").and_then(Value::as_array).filter(|a| a.len() == 16).and_then(|a| {
+                let m: Vec<f32> = a.iter().filter_map(Value::as_f64).map(|x| x as f32).filter(|x| x.is_finite()).collect();
+                (m.len() == 16).then(|| std::array::from_fn(|c| std::array::from_fn(|r| m[c * 4 + r])))
+            }),
             position: v3(v, "position", [0.0; 3]),
             scale: v3(v, "scale", [1.0; 3]),
             rotation_x: f(v, "rotationX", -10.0, 10.0, 0.0),
@@ -139,7 +153,10 @@ impl Transform {
         }
     }
 
-    fn at(&self, time: f32) -> Mat4 {
+    pub(crate) fn at(&self, time: f32) -> Mat4 {
+        if let Some(m) = &self.matrix {
+            return mul(&translation(self.position), &mul(&rotation_y(self.spin * time), m));
+        }
         mul(
             &translation(self.position),
             &mul(&rotation_y(self.rotation_y + self.spin * time), &mul(&rotation_x(self.rotation_x), &mul(&rotation_z(self.rotation_z), &scale(self.scale)))),
@@ -320,6 +337,7 @@ impl Producer {
                 motion: AudioMotion::parse(v),
             }),
             "blocks" => Producer::Blocks(super::blocks::Settings::parse(v)),
+            "interactive" => Producer::Interactive(Box::new(super::interactive_stage::Settings::parse(v))),
             "mercurial" => Producer::Mercurial(super::mercurial::Settings::parse(v)),
             "loom" => Producer::Loom(super::loom::Settings {
                 speed: f(v,"speed",0.,3.,0.9), tension: f(v,"tension",0.,1.,0.2),
@@ -332,6 +350,8 @@ impl Producer {
                 motion: AudioMotion::parse(v),
             }),
             "apparition" => Producer::Apparition(Box::new(super::apparition::Spec::parse(v))),
+            "particleSystem" => Producer::ParticleSystem(Box::new(super::particles::ParticleSpec::parse(v))),
+            "creative" => Producer::Creative(Box::new(super::creative3d::Spec::parse(v))),
             "mill" => Producer::Mill(super::mill::Settings {
                 speed: f(v, "speed", 0., 2., 0.72),
                 pressure: f(v, "pressure", 0., 1., 0.43),
@@ -505,6 +525,7 @@ impl Producer {
                     impulse_age: v.get("impulseAge").and_then(Value::as_f64).map(|a| a as f32).filter(|a| a.is_finite()),
                     origin: v3(v, "origin", [0.0, 0.0, 0.0]),
                     brush: shatter_brush(v),
+                    fit_box: s(v, "fit", "") == "box",
                 }
             }
             _ => return None,
@@ -544,16 +565,67 @@ pub(crate) struct ForgeSceneDesc {
     pub(crate) caustics: (super::caustics::CausticMode, f32),
     /// Exact loop duration in seconds (`0` = live un-looped playback).
     pub(crate) loop_period: f32,
+    /// Perfect Loop export camera (`loopCamera`), used only while `loop_period > 0`.
+    pub(crate) loop_camera: LoopCamera,
+}
+
+/// How the camera moves in a Perfect Loop export.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub(crate) enum LoopCamera {
+    /// The scene's own camera motion, snapped to the loop.
+    #[default]
+    Scene,
+    /// The camera holds its base framing.
+    Static,
+    /// One full orbit about the target per loop.
+    Turntable,
+    /// A gentle orbit back and forth, once per loop.
+    Sway,
+}
+
+impl LoopCamera {
+    pub(crate) fn parse(v: Option<&str>) -> Self {
+        match v.map(str::trim) {
+            Some("static") => Self::Static,
+            Some("turntable") => Self::Turntable,
+            Some("sway") => Self::Sway,
+            _ => Self::Scene,
+        }
+    }
+}
+
+/// Orbit half-width of [`LoopCamera::Sway`], radians.
+pub(super) const LOOP_SWAY_RADIANS: f32 = 0.3;
+
+/// The export camera at `time`: `mode` replaces the scene's own motion
+/// while a loop is set, so frame N lands on frame 0.
+pub(super) fn loop_camera(base: Camera, motion: [f32; 4], mode: LoopCamera, time: f32, loop_period: f32) -> Camera {
+    if loop_period <= 0.0 || mode == LoopCamera::Scene {
+        return moving_camera(base, motion, time, loop_period);
+    }
+    let phase = super::loop_time(time, loop_period) / loop_period * std::f32::consts::TAU;
+    let a = match mode {
+        LoopCamera::Turntable => phase,
+        LoopCamera::Sway => LOOP_SWAY_RADIANS * phase.sin(),
+        _ => return base,
+    };
+    let t = base.target;
+    let off = [base.position[0] - t[0], base.position[1] - t[1], base.position[2] - t[2]];
+    let (s, c) = a.sin_cos();
+    let position = [t[0] + off[0] * c - off[2] * s, t[1] + off[1], t[2] + off[0] * s + off[2] * c];
+    Camera { position, ..base }
 }
 
 /// The camera `motion` moves it to at `time` (snapped to exact harmonics when `loop_period > 0`).
-fn moving_camera(base: Camera, motion: [f32; 4], time: f32, loop_period: f32) -> Camera {
+pub(super) fn moving_camera(base: Camera, motion: [f32; 4], time: f32, loop_period: f32) -> Camera {
     let [orbit, dolly, period, drift] = motion;
     if orbit == 0.0 && dolly == 0.0 && drift == 0.0 {
         return base;
     }
     let t = base.target;
     let mut off = [base.position[0] - t[0], base.position[1] - t[1], base.position[2] - t[2]];
+    // Folded into the loop, so frame N lands on frame 0 to the last bit.
+    let time = super::loop_time(time, loop_period);
     let a = super::loop_freq(orbit, loop_period) * time;
     off = [off[0] * a.cos() - off[2] * a.sin(), off[1], off[0] * a.sin() + off[2] * a.cos()];
     let len = (off[0] * off[0] + off[1] * off[1] + off[2] * off[2]).sqrt().max(1e-3);
@@ -561,7 +633,7 @@ fn moving_camera(base: Camera, motion: [f32; 4], time: f32, loop_period: f32) ->
     let push = dolly * (push_w * time).sin();
     let k = ((len - push).max(0.3)) / len;
     off = [off[0] * k, off[1] * k, off[2] * k];
-    let w = |f: f32, ph: f32| drift * (time * f + ph).sin();
+    let w = |f: f32, ph: f32| drift * (time * super::loop_freq(f, loop_period) + ph).sin();
     let position = [t[0] + off[0] + w(0.13, 0.0), t[1] + off[1] + w(0.11, 1.7) * 0.5, t[2] + off[2] + w(0.09, 3.1)];
     let target = [t[0] + w(0.07, 2.2) * 0.5, t[1] + w(0.05, 0.4) * 0.3, t[2] + w(0.06, 4.0) * 0.5];
     Camera { position, target, ..base }
@@ -589,9 +661,27 @@ pub(crate) fn scene_params(params: &Value) -> &Value {
 }
 
 impl ForgeSceneDesc {
+    /// Consume an unmodulated scene so motion rates never compound between frames.
+    pub(crate) fn with_master_audio(mut self, [audio0, audio1, audio2]: [[f32; 4]; 3]) -> Self {
+        let raw_bands = [audio0[1], audio2[1].max(audio0[3])];
+        for producer in &mut self.producers {
+            producer.hear(raw_bands);
+            if let Producer::Mercurial(p) = producer {
+                p.bands = [audio0[1], audio2[1], audio0[2], audio0[3].max(audio2[2])];
+            }
+            if let Producer::Apparition(a) = producer {
+                a.audio = [audio0, [audio2[1], audio2[2], audio1[2], audio1[3]]];
+            }
+        }
+        self
+    }
+
     /// Read the scene description (see [`scene_params`]).
     pub(crate) fn from_params(params: &Value) -> Self {
         let p = scene_params(params);
+        // An Interactive Stage brings its own haze, optics and dust.
+        let staged = p.get("interactiveStage").map(super::interactive_stage::scene);
+        let p = staged.as_ref().unwrap_or(p);
         let null = Value::Null;
         let cam = p.get("camera").unwrap_or(&null);
         let base = Camera::default();
@@ -605,6 +695,12 @@ impl ForgeSceneDesc {
             focus_distance: f(cam, "focusDistance", 0.1, 1000.0, 5.65),
             near: base.near,
             far: base.far,
+            // An exact field of view and lens shift (Auto Map cameras, splatForge.ts).
+            fov_y_exact: cam.get("fovY").and_then(Value::as_f64).filter(|v| v.is_finite()).map_or(0.0, |v| (v as f32).clamp(1.0, 170.0).to_radians()),
+            shift: {
+                let a = cam.get("shift").and_then(Value::as_array);
+                std::array::from_fn(|i| a.and_then(|a| a.get(i)).and_then(Value::as_f64).map(|x| x as f32).filter(|x| x.is_finite()).unwrap_or(0.0).clamp(-8.0, 8.0))
+            },
         };
         let motion_v = cam.get("motion").unwrap_or(&null);
         let motion = [
@@ -643,6 +739,7 @@ impl ForgeSceneDesc {
             taa: o.get("taa").and_then(Value::as_bool).unwrap_or(TAA_BY_DEFAULT),
             reactive_glass: o.get("reactiveGlass").and_then(Value::as_bool).unwrap_or(false),
             render_scale: f(o, "renderScale", 0.5, 1.0, 1.0),
+            cutout: o.get("cutout").and_then(Value::as_bool).unwrap_or(false),
             ssr: match o.get("ssr") {
                 Some(Value::Bool(on)) => if *on { 1.0 } else { 0.0 },
                 _ => f(o, "ssr", 0.0, 1.0, SSR_BY_DEFAULT),
@@ -695,7 +792,8 @@ impl ForgeSceneDesc {
         let places = super::stage::Placements::parse(p.get("producers"));
         let rig = super::stage::CameraRig::parse(cam);
         let loop_period = f(p, "loopPeriod", 0.0, 600.0, 0.0);
-        Self { camera, lights, fog, smoke, optics, ambient, producers, environment, motion, finish, gobos, caustics, impulses, places, rig, loop_period }
+        let loop_camera = LoopCamera::parse(p.get("loopCamera").and_then(Value::as_str));
+        Self { camera, lights, fog, smoke, optics, ambient, producers, environment, motion, finish, gobos, caustics, impulses, places, rig, loop_period, loop_camera }
     }
 
     /// Producers named in the description that draw nothing yet.
@@ -744,7 +842,7 @@ pub(crate) fn default_rig() -> Vec<SpotLight> {
 fn default_stage() -> Vec<Producer> {
     let prim = |shape, position, scale: Vec3, material, spin| Producer::Primitive {
         shape,
-        transform: Transform { position, scale, rotation_x: 0.0, rotation_y: 0.0, rotation_z: 0.0, spin },
+        transform: Transform { position, scale, rotation_x: 0.0, rotation_y: 0.0, rotation_z: 0.0, spin, matrix: None },
         material,
         casts_shadow: true,
     };
@@ -812,6 +910,10 @@ pub(crate) struct ForgeLayer {
     /// The base colour map of the model a `model` producer draws in its
     /// own look (the app's `<source>:model3d-texture` frame), when set.
     pub(crate) model_texture: Option<wgpu::TextureView>,
+    /// The `forge_models` upload each model mesh was last built from.
+    model_generations: HashMap<String, u64>,
+    /// Each uploaded model's part starts (`upload_forge_model` `parts`).
+    model_parts: HashMap<String, Vec<u32>>,
     /// A logo pour's flat layer: its frame, size in pixels and source rect.
     pub(crate) logo_frame: Option<(wgpu::TextureView, (u32, u32), [f32; 4])>,
     pub(crate) width: u32,
@@ -822,6 +924,8 @@ pub(crate) struct ForgeLayer {
     meshes: HashMap<String, GpuMesh>,
     depths: HashMap<String, DepthSilhouette>,
     swarm: Option<(Swarm, Producer)>,
+    /// Reusable GPU particle systems (`particles.rs`), up to 4 per scene.
+    particle_systems: Vec<super::particles::ParticleSystem>,
     /// The data sculpture's swarm, its particle count and series count.
     sculpture: Option<(Swarm, u32, u32)>,
     /// Series for the sculpture (see `set_sculpture_series`).
@@ -834,8 +938,10 @@ pub(crate) struct ForgeLayer {
     tectonic: Option<super::tectonic::Engine>,
     loom: Option<super::loom::Loom>,
     mill: Option<super::mill::Mill>,
+    creative: Option<super::creative3d::Creative3d>,
     apparition: Vec<super::apparition::Runtime>,
     blocks: Option<super::blocks::Engine>,
+    interactive: Option<super::interactive_stage::Engine>,
     mercurial: Option<(u64, super::mercurial::MercurialRuntime)>,
     /// Map Blocks' room: a layer's frame (every mip level) and source rect.
     pub(crate) reveal: Option<(wgpu::TextureView, [f32; 4])>,
@@ -911,6 +1017,7 @@ impl ForgeLayer {
             meshes: HashMap::new(),
             depths: HashMap::new(),
             swarm: None,
+            particle_systems: Vec::new(),
             sculpture: None,
             sculpture_series: Vec::new(),
             sculpture_live: Vec::new(),
@@ -921,8 +1028,10 @@ impl ForgeLayer {
             tectonic: None,
             loom: None,
             mill: None,
+            creative: None,
             apparition: Vec::new(),
             blocks: None,
+            interactive: None,
             mercurial: None,
             reveal: None,
             gobo_frames: Vec::new(),
@@ -935,6 +1044,8 @@ impl ForgeLayer {
             splat_state: HashMap::new(),
             splat_error: None,
             model_texture: None,
+            model_generations: HashMap::new(),
+            model_parts: HashMap::new(),
             logo_frame: None,
             stages: 3,
             ambient: Ambient { sky: [0.004, 0.0045, 0.006], ground: [0.002, 0.0018, 0.0016], strips: 0.18 },
@@ -996,6 +1107,31 @@ impl ForgeLayer {
                 self.meshes.insert(key, mesh);
             }
         }
+    }
+
+    /// A model's mesh from `forge_models` (`upload_forge_model`), rebuilt
+    /// when a newer upload replaced it.
+    pub(crate) fn set_model_asset(&mut self, device: &wgpu::Device, source_id: &str, asset: &super::forge_models::ModelAsset) {
+        let key = format!("model:{source_id}");
+        if self.model_generations.get(&key) == Some(&asset.generation) && self.meshes.contains_key(&key) {
+            return;
+        }
+        if asset.vertices.is_empty() || asset.indices.is_empty() {
+            self.meshes.remove(&key);
+        } else {
+            // STORAGE too: a glass finish voxelizes the mesh (matter_layer.rs fill).
+            use wgpu::util::DeviceExt;
+            let buffer = |label, contents: &[u8], usage| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage: usage | wgpu::BufferUsages::STORAGE });
+            let mesh = GpuMesh {
+                vertices: buffer("Forge Model Vertices", bytemuck::cast_slice(&asset.vertices), wgpu::BufferUsages::VERTEX),
+                indices: buffer("Forge Model Indices", bytemuck::cast_slice(&asset.indices), wgpu::BufferUsages::INDEX),
+                index_count: asset.indices.len() as u32,
+                generation: asset.generation,
+            };
+            self.meshes.insert(key.clone(), mesh);
+        }
+        self.model_parts.insert(key.clone(), asset.parts.clone());
+        self.model_generations.insert(key, asset.generation);
     }
 
     /// A depth frame for `depth` producers with this id (`width * height`
@@ -1102,6 +1238,9 @@ impl ForgeLayer {
         let primary = desc.producers.iter().find_map(|p| if let Producer::Matter(m) = p { Some(m) } else { None });
         let owner = primary.and_then(|m| m.stage_key.as_deref());
         let angle = desc.rig.as_ref().filter(|r| !r.angles.is_empty()).map(|r| r.angle);
+        if self.mercurial.is_some() && !(0.0..0.5).contains(&(time-self.prev_time)) {
+            self.reset_history();
+        }
         // A one-step switch is a cut. Fractional moves retain temporal continuity.
         if owner != self.stage_owner.as_deref() || self.last_angle.zip(angle).is_some_and(|(a,b)| (a-b).abs() >= 1.0) {
             self.reset_history();
@@ -1125,7 +1264,15 @@ impl ForgeLayer {
                         _ => None,
                     })
                 });
-                let mesh = collider.zip(model).map(|((vertices, indices, index_count), model)| ColliderMesh { vertices, indices, index_count, model });
+                // No model3d graph buffers: the mesh the layer holds (`upload_forge_model`).
+                let own_key = m.collider.as_ref().map(|id| format!("model:{id}"));
+                let own = own_key.as_ref().and_then(|k| self.meshes.get(k)).map(|g| (&g.vertices, &g.indices, g.index_count));
+                // Its parts (the file's meshes): glass voxelizes their union.
+                let parts: &[u32] = match (&collider, &own_key) {
+                    (None, Some(k)) => self.model_parts.get(k).map_or(&[], Vec::as_slice),
+                    _ => &[],
+                };
+                let mesh = collider.or(own).zip(model).map(|((vertices, indices, index_count), model)| ColliderMesh { vertices, indices, index_count, model, parts });
                 matter.logo_frame = self.logo_frame.clone();
                 matter.loop_period = desc.loop_period;
                 matter.step(device, queue, encoder, m, time, mesh);
@@ -1148,7 +1295,14 @@ impl ForgeLayer {
                 if let Some((swarm, _)) = self.swarm.as_mut() {
                     swarm.flow = *flow;
                     swarm.conduct(conduct);
-                    swarm.update(queue, time);
+                    swarm.wake = [0.; 2];
+                    swarm.advance = 0.;
+                    swarm.current[3] = *size;
+                    if !desc.producers.iter().any(|p| matches!(p, Producer::Mercurial(_))) {
+                        swarm.links = None;
+                        swarm.current = [0.;4];
+                        swarm.update(queue, time);
+                    }
                 }
             }
             _ => self.swarm = None,
@@ -1260,6 +1414,20 @@ impl ForgeLayer {
                 .unwrap_or(model);
             models.push(model);
             meshes.push(MeshDraw { mesh, model, prev_model, material, casts_shadow, look: model_look.0, texture: model_look.1 });
+        }
+        let mut creative_camera = None;
+        match desc.producers.iter().find_map(|p| if let Producer::Creative(c) = p { Some(c) } else { None }) {
+            Some(spec) => {
+                // Framed on the layer's own surface, as the 2D layer drew it.
+                let aspect = self.forge.display_aspect.unwrap_or(self.width as f32 / self.height.max(1) as f32);
+                let spec = super::creative3d::Spec { aspect, ..(**spec).clone() };
+                let (position, target, focal_length_mm) = super::creative3d::surface_camera(aspect);
+                creative_camera = Some(Camera { position, target, focal_length_mm, roll: 0.0, sensor_width_mm: 36.0, focus_distance: position[2], ..desc.camera });
+                let creative = self.creative.get_or_insert_with(Default::default);
+                creative.update(device, queue, &spec, time);
+                meshes.extend(creative.draws(&spec));
+            }
+            None => self.creative = None,
         }
         if let Some(settings) = desc.producers.iter().find_map(|p| match p {
             Producer::Mill(settings) => Some(settings),
@@ -1391,15 +1559,27 @@ impl ForgeLayer {
         let mut blocks_alpha = false;
         if let Some(p) = desc.producers.iter().find_map(|p| if let Producer::Blocks(p) = p { Some(p) } else { None }) {
             let aspect = self.forge.display_aspect.unwrap_or(self.width as f32 / self.height.max(1) as f32);
-            self.blocks.get_or_insert_with(|| super::blocks::Engine::new(device)).update(device, queue, encoder, p, time, aspect);
+            let engine = self.blocks.get_or_insert_with(|| super::blocks::Engine::new(device));
+            engine.update(device, queue, encoder, p, time, aspect, desc.loop_period);
             blocks_camera = Some(p.camera(aspect));
             blocks_alpha = p.room == super::blocks::Room::Alpha;
-            lights = vec![p.key_light(aspect)];
-            if let Some(engine) = self.blocks.as_ref() {
-                meshes.extend(engine.draws(p, self.reveal.as_ref()));
-            }
+            let unit = engine.topology.as_ref().map_or(0.5, |t| t.unit);
+            lights = p.lighting_rig(aspect, engine.last_open, unit);
+            meshes.extend(engine.draws(p, self.reveal.as_ref()));
         } else {
             self.blocks = None;
+        }
+        let mut interactive_camera = None;
+        if let Some(p) = desc.producers.iter().find_map(|p| if let Producer::Interactive(p) = p { Some(p) } else { None }) {
+            let aspect = self.forge.display_aspect.unwrap_or(self.width as f32 / self.height.max(1) as f32);
+            let p = p.at_aspect(aspect);
+            self.interactive.get_or_insert_with(|| super::interactive_stage::Engine::new(device)).update(device, queue, encoder, &p, time);
+            let engine = self.interactive.as_ref().expect("interactive engine");
+            interactive_camera = Some(p.camera());
+            lights = p.rig();
+            meshes.extend(engine.draws(&p));
+        } else {
+            self.interactive = None;
         }
         // The data room's bars: dark bodies, glowing caps.
         if let (Some(room), Some((body, glow))) = (
@@ -1421,15 +1601,37 @@ impl ForgeLayer {
         let mut mercurial_camera = None;
         if let Some(settings) = desc.producers.iter().find_map(|p| match p { Producer::Mercurial(s) => Some(s), _ => None }) {
             let aspect = self.forge.display_aspect.unwrap_or(self.width as f32 / self.height.max(1) as f32);
-            if self.mercurial.as_ref().is_none_or(|(seed, _)| *seed != settings.seed) {
+            if self.mercurial.is_none() {
                 self.mercurial = Some((settings.seed, super::mercurial::MercurialRuntime::new(device, settings.seed)));
             }
             if let Some((_, rt)) = self.mercurial.as_mut() {
-                mercurial_camera = Some(rt.update(queue, settings, desc.camera, time, aspect, desc.loop_period));
+                let view = rt.update(queue, encoder, settings, desc.camera, time, aspect, desc.loop_period);
+                if let Some((swarm, _)) = self.swarm.as_mut() {
+                    swarm.wake = rt.wake(settings, desc.loop_period);
+                    swarm.advance = rt.advance;
+                    let [bass, kick, mid, high] = rt.bands();
+                    swarm.flow *= 1. + bass * 1.2 + high;
+                    swarm.current = [settings.turbulence * (0.35 + kick * 1.5 + mid), settings.noise_scale, settings.scale_variety, swarm.current[3]];
+                    if settings.nodes >= 1. && settings.electric > 0. && self.sculpture.is_none() {
+                        let link = swarm.links.get_or_insert_with(|| super::mercurial_links::Links::new(device, &swarm._particles));
+                        link.update(queue, if settings.stage_camera { desc.camera } else { view }, settings, rt.bands(), swarm.count);
+                    } else {
+                        swarm.links = None;
+                    }
+                    swarm.update(queue, time);
+                }
+                rt.illuminate(settings, &mut lights);
+                if !settings.stage_camera { mercurial_camera = Some(view); }
             }
             if let Some((_, rt)) = self.mercurial.as_ref() {
-                for (mesh, model, material, casts_shadow) in rt.draws(settings) {
-                    meshes.push(MeshDraw { mesh, model, prev_model: model, material, casts_shadow, look: None, texture: None });
+                if let Some(link) = self.swarm.as_ref().and_then(|(sw,_)| sw.links.as_ref()) {
+                    let id = super::camera::IDENTITY;
+                    let [_, kick, _, high] = rt.bands();
+                    let look = ModelLook { mode:44, p:[settings.electric, kick, high, time], ..Default::default() };
+                    meshes.push(MeshDraw { mesh:&link.mesh, model:id, prev_model:id, material:MATTE, casts_shadow:false, look:Some(look), texture:None });
+                }
+                for (mesh, model, material, casts_shadow, look) in rt.draws(settings) {
+                    meshes.push(MeshDraw { mesh, model, prev_model: model, material, casts_shadow, look, texture: None });
                 }
             }
         } else {
@@ -1457,12 +1659,25 @@ impl ForgeLayer {
                 }
             }
         }
+        const SPORES: &str = "builtin:thermocline";
+        if desc.producers.iter().any(|p| matches!(p, Producer::Splat { id, path, .. } if id == SPORES && path.is_empty())) {
+            if !self.splat_clouds.contains_key(SPORES) {
+                self.splat_clouds.insert(SPORES.to_string(), SplatCloud::new(device, &GaussianCloud::thermocline()));
+            }
+            if let Some(cloud) = self.splat_clouds.get_mut(SPORES) {
+                cloud.passage = self.mercurial.as_ref().map(|(_, rt)| rt.splat_travel());
+            }
+        } else {
+            self.splat_clouds.remove(SPORES);
+            self.splat_state.remove(SPORES);
+        }
         let mut splats = Vec::new();
         for producer in &desc.producers {
-            let Producer::Splat { id, path, transform, look, impulse, impulse_age, origin, brush, .. } = producer else { continue };
+            let Producer::Splat { id, path, transform, look, impulse, impulse_age, origin, brush, fit_box, .. } = producer else { continue };
             let key = if id.is_empty() { path } else { id };
             let Some(cloud) = self.splat_clouds.get(key) else { continue };
-            let model = transform.at(time);
+            // `fit: "box"`: the transform places the point graph's framing (splatForge.ts).
+            let model = if *fit_box { mul(&transform.at(time), &cloud.box_fit) } else { transform.at(time) };
             let state = self.splat_state.entry(key.clone()).or_insert(SplatState { edge: ImpulseEdge::default(), kick: Kick { age: 1e3, ..Default::default() }, brush: Brush::default(), model, time });
             let dt = if time > state.time { (time - state.time).min(0.1) } else { 1.0 / 60.0 };
             state.kick.age += dt.max(0.0);
@@ -1503,13 +1718,38 @@ impl ForgeLayer {
             self.prev_lamps = lamps;
             self.prev_time = time;
         }
-        let mut camera = blocks_camera.or(mercurial_camera).unwrap_or_else(|| moving_camera(desc.camera, desc.motion, time, desc.loop_period));
-        if let Some(rig) = desc.rig.as_ref().filter(|_| blocks_camera.is_none() && mercurial_camera.is_none()) {
+        let mut camera = blocks_camera.or(interactive_camera).or(mercurial_camera).or(creative_camera).unwrap_or_else(|| loop_camera(desc.camera, desc.motion, desc.loop_camera, time, desc.loop_period));
+        if let Some(rig) = desc.rig.as_ref().filter(|_| blocks_camera.is_none() && interactive_camera.is_none() && mercurial_camera.is_none() && creative_camera.is_none() && (desc.loop_period <= 0.0 || desc.loop_camera == LoopCamera::Scene)) {
             let lamps: Vec<[f32; 3]> = lights.iter().map(|l| l.position).collect();
             let dt = if self.prev.is_some() { frame_dt } else { 0.0 };
             camera = rig.apply(camera, time, &lamps, &mut self.rig_focus, dt);
         }
         let prev_camera = self.prev.as_ref().map_or(camera, |(camera, _)| *camera);
+        // Reusable GPU particle systems (up to 4 per scene, with Stage placement & fluid coupling).
+        let particle_specs: Vec<&super::particles::ParticleSpec> = desc
+            .producers
+            .iter()
+            .filter_map(|p| match p {
+                Producer::ParticleSystem(spec) => Some(spec.as_ref()),
+                _ => None,
+            })
+            .take(4)
+            .collect();
+        self.particle_systems.truncate(particle_specs.len());
+        let has_fluid = self.forge.fluid_field().is_some();
+        for (i, spec) in particle_specs.iter().enumerate() {
+            let fits = self.particle_systems.get(i).is_some_and(|s| s.matches_pool(spec));
+            if !fits {
+                let fresh = super::particles::ParticleSystem::new(device, self.forge.particle_pass(), spec);
+                if i < self.particle_systems.len() {
+                    self.particle_systems[i] = fresh;
+                } else {
+                    self.particle_systems.push(fresh);
+                }
+            }
+            let model = desc.places.instance("particleSystem", i);
+            self.particle_systems[i].update(queue, spec, model, time, has_fluid, desc.loop_period);
+        }
         let scene = ForgeScene {
             camera,
             prev_camera,
@@ -1520,7 +1760,9 @@ impl ForgeLayer {
             meshes,
             particles: None,
             swarm: self.sculpture.as_ref().map(|(swarm, _, _)| swarm).or(self.swarm.as_ref().map(|(swarm, _)| swarm)),
+            particle_systems: self.particle_systems.iter().collect(),
             splats,
+            fields: Vec::new(),
             time,
         };
         {
@@ -1565,6 +1807,9 @@ impl ForgeLayer {
                 }
                 None => self.forge.encode_surfaces(encoder, &prepared),
             }
+            if let Some(stage) = self.interactive.as_ref() {
+                stage.encode_glass(device, queue, encoder, &self.forge, &prepared);
+            }
             if scene.optics.taa || scene.optics.render_scale < 0.999 || scene.optics.shutter > 0.0 {
                 self.forge.geometry.snapshot(device, encoder, &scene.meshes);
             }
@@ -1572,9 +1817,12 @@ impl ForgeLayer {
                 self.forge.encode_fog(device, encoder, &prepared);
             }
         }
+        for ps in &mut self.particle_systems {
+            ps.mark_initialized();
+        }
         if self.stages >= 3 {
             self.forge.encode_optics(device, encoder, output);
-            if blocks_alpha {
+            if blocks_alpha || desc.optics.cutout {
                 let format = self.format;
                 if self.cutout.as_ref().is_none_or(|c| !c.matches(format)) {
                     self.cutout = Some(super::blocks::Cutout::new(device, format));
@@ -1602,7 +1850,11 @@ impl ForgeLayer {
         for mesh in self.meshes.values() { total += mesh.memory_bytes(); }
         for depth in self.depths.values() { total += depth.mesh.memory_bytes(); }
         for cloth in &self.cloths { total += cloth.mesh.memory_bytes(); }
+        for ps in &self.particle_systems { total += ps.memory_bytes(); }
         if let Some((_, m)) = &self.mercurial { total += m.memory_bytes(); }
+        if let Some(link) = self.swarm.as_ref().and_then(|(sw,_)| sw.links.as_ref()) {
+            total += link.mesh.memory_bytes() + 80;
+        }
         total
     }
 }
@@ -1708,17 +1960,8 @@ impl crate::App {
         let (width, height) = renderer.generated_frame_size();
         let target = renderer.slots.ensure_generated(slot, width, height);
         let format = target.texture.format();
-        let mut desc = ForgeSceneDesc::from_params(&graph_layer.params);
-        let raw_bands = [self.audio0[1], self.audio2[1].max(self.audio0[3])];
-        for producer in &mut desc.producers {
-            producer.hear(raw_bands);
-            if let Producer::Apparition(a) = producer {
-                a.audio = [self.audio0, [self.audio2[1], self.audio2[2], self.audio1[2], self.audio1[3]]];
-            }
-            if let Producer::Blocks(p) = producer {
-                p.bands = [self.audio0[1], self.audio2[1].max(self.audio0[3])];
-            }
-        }
+        let desc = ForgeSceneDesc::from_params(&graph_layer.params)
+            .with_master_audio([self.audio0, self.audio1, self.audio2]);
         // Data rooms are hard-edged boxes: draw them at 2x and average down,
         // when the doubled size fits the GPU.
         use super::supersample::Supersample;
@@ -1765,6 +2008,9 @@ impl crate::App {
                     (buffers.get(&format!("model3d:{safe}:mesh")), buffers.get(&format!("model3d:{safe}:indices")))
                 {
                     layer.sync_model(&renderer.device, &mut encoder, source_id, &vertices.buffer, vertices.byte_length, &indices.buffer, indices.byte_length);
+                } else if let Some(asset) = super::forge_models::get(source_id) {
+                    // A model layer drawn by the Forge: its mesh came by `upload_forge_model`.
+                    layer.set_model_asset(&renderer.device, source_id, &asset);
                 }
             }
         }
@@ -1791,6 +2037,13 @@ impl crate::App {
             .map(|(slot, rect)| (slot.view("Forge Backdrop Layer", 0, 1), rect));
         // Map Blocks' room: a layer's frame before its placement and warp,
         // every mip level (the stones' returns read a blurred level).
+        layer.forge.geometry.facade = params.get("facadeSource").and_then(serde_json::Value::as_str)
+            .and_then(|id| id.strip_prefix("layer-frame:"))
+            .filter(|id| *id != graph_layer.layer_id)
+            .and_then(|id| self.scene_layers.get(id))
+            .and_then(|scene| scene.frame_slot.map(|slot| (renderer.slots.slot(slot), scene.source_rect)))
+            .map(|(slot, rect)| (slot.sample_view("Map Blocks Facade"), rect,
+                f(params, "facadeMix", 0., 1., 1.), f(params, "facadeEmission", 0., 1., 0.25)));
         layer.reveal = params.get("revealSource").and_then(serde_json::Value::as_str)
             .and_then(|id| id.strip_prefix("layer-frame:"))
             .and_then(|id| self.scene_layers.get(id))
@@ -1858,6 +2111,22 @@ impl crate::App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_audio_refreshes_without_a_new_graph_revision() {
+        let draft = ForgeSceneDesc::from_params(&serde_json::json!({
+            "producers": [{"kind":"mercurial"}, {"kind":"apparition", "meshes":[{"kind":"blocks","strips":8}]}]
+        }));
+        let bands = [[0.9, 0.6, 0.3, 0.1], [0., 1., 0.25, 120.], [0., 0.8, 0.4, 1.]];
+        let live = draft.clone().with_master_audio(bands);
+        let Producer::Mercurial(world) = &live.producers[0] else { panic!() };
+        assert_eq!(world.bands, [0.6, 0.8, 0.3, 0.4]);
+        let Producer::Apparition(mesh) = &live.producers[1] else { panic!() };
+        assert_eq!(mesh.audio, [bands[0], [0.8, 0.4, 0.25, 120.]]);
+        let quiet = draft.with_master_audio([[0.; 4]; 3]);
+        let Producer::Mercurial(world) = &quiet.producers[0] else { panic!() };
+        assert_eq!(world.bands, [0.; 4]);
+    }
 
     #[test]
     fn spots_take_up_to_four_live_gobos_by_layer_frame() {

@@ -17,6 +17,17 @@ fn lf(w: f32, period: f32) -> f32 {
     let n = max(1.0, round(abs(w) / base));
     return select(-n, n, w >= 0.0) * base;
 }
+// Time folded into one loop. Every term is an exact harmonic of the
+// period, so this changes nothing mathematically, but the GPU's sin and
+// fract then see the same argument at t = L as at t = 0 (Metal's fast sin
+// drifts ~1e-3 at large arguments, enough to open the seam).
+fn lt(t: f32, period: f32) -> f32 {
+    if (period <= 0.0) { return t; }
+    // Fast-math division can land t / period a hair under a whole number:
+    // fold the remainder back into [0, period).
+    let r = t - period * floor(t / period);
+    return select(select(r, r - period, r >= period), r + period, r < 0.0);
+}
 fn lrate(r: f32, period: f32) -> f32 {
     if (period <= 0.0 || r == 0.0) { return r; }
     let n = max(1.0, round(abs(r) * period));
@@ -137,6 +148,15 @@ impl super::layer::Producer {
                 m.impulse = m.impulse.max(s.pulse);
                 m.morph_speed *= s.rate;
                 m.pour *= 0.7 + 0.6 * s.swell;
+            }
+            P::Blocks(p) => {
+                p.bands = pick(&p.motion);
+                p.speed *= rate(&p.motion);
+            }
+            P::Creative(c) => c.bands = pick(&c.motion),
+            P::ParticleSystem(p) => {
+                p.bands = pick(&p.motion);
+                p.speed *= rate(&p.motion);
             }
             _ => {}
         }

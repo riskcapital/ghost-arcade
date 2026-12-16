@@ -8,8 +8,9 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { compileGraph, lit } from './compiler';
 import { readGraphReply, catalogText } from './copilot';
-import { NODE_DEFS } from './studio/nodes';
+import { NODE_BY_TYPE, NODE_DEFS } from './studio/nodes';
 import { GRAPH_TEMPLATES, buildGraph } from './studio/templates';
+import { randomGraph } from './studio/creative';
 
 const FIXTURES = join(__dirname, '..', '..', '..', 'native-renderer', 'src', 'ghost_forge', 'apparition', 'fixtures');
 
@@ -58,6 +59,17 @@ const specterKits = SPECTER_FORMS.map((form, i) => buildGraph(`specter-kit-${i +
   ['a', 'pa.in'], ['pa', 'ca.in'], ['ca', 'out.meshA'], ['slabs', 'pb.in'], ['pb', 'cb.in'], ['cb', 'out.meshB'], ['drums.snare', 'pb.strike'],
   ['skin', 'out.materialA'], ['shell', 'out.materialB'], ['lamp', 'out.lights'], ['key', 'out.lights'], ['cam', 'out.camera'], ['air', 'out.fluid'],
 ]));
+// Extra Naga-verified multi-field & all-archetype fixtures (covers glass+warped-SDF multi-field,
+// all 4 strange attractors, monolithArray, torusKnot, sdfScatter, fieldProbe, colorPalette, vortex, noiseDisplace).
+const extraFixtures = [
+  { ...randomGraph(0, 'wild'), id: 'wild-archetype-0' },
+  { ...randomGraph(1, 'wild'), id: 'wild-archetype-1' },
+  { ...randomGraph(2, 'wild'), id: 'wild-archetype-2' },
+  { ...randomGraph(3, 'wild'), id: 'wild-archetype-3' },
+  { ...randomGraph(4, 'wild'), id: 'wild-archetype-4' },
+  { ...randomGraph(5, 'wild'), id: 'wild-archetype-5' },
+  { ...randomGraph(6, 'wild'), id: 'wild-archetype-6' },
+];
 
 describe('the Apparition Studio compiler', () => {
   it('writes literals WGSL accepts', () => {
@@ -71,7 +83,7 @@ describe('the Apparition Studio compiler', () => {
   });
 
   it('compiles every template and graphs that use every node, fast', () => {
-    const graphs = [...GRAPH_TEMPLATES.map((t) => t.make()), ...kitchenSinks, ...specterKits];
+    const graphs = [...GRAPH_TEMPLATES.map((t) => t.make()), ...kitchenSinks, ...specterKits, ...extraFixtures];
     const used = new Set(graphs.flatMap((g) => g.nodes.map((n) => n.type)));
     expect(NODE_DEFS.filter((d) => !used.has(d.type)).map((d) => d.type)).toEqual([]);
     mkdirSync(FIXTURES, { recursive: true });
@@ -124,7 +136,12 @@ describe('the Apparition Studio compiler', () => {
     expect(compileGraph(blocksOnly).issues).toEqual([]);
     const twoFields = buildGraph('x', 'X', [['out', 'output'], ['a', 'ribbonArray'], ['d', 'anchor'], ['r', 'fieldRepel'], ['s', 'sdfShape'], ['g', 'glassCore']],
       [['a', 'd.in'], ['s', 'd.field'], ['d', 'r.in'], ['g.field', 'r.field'], ['r', 'out.meshA']]);
-    expect(msgs(twoFields)).toContain('one field per system');
+    const twoRes = compileGraph(twoFields);
+    expect(twoRes.issues).toEqual([]);
+    expect(twoRes.files!.field).toContain('fn sdf_s');
+    expect(twoRes.files!.field).toContain('fn sdf_g');
+    expect(twoRes.files!.field).toContain('fn anchor_s');
+    expect(twoRes.files!.field).toContain('fn normal_g');
   });
 });
 
@@ -146,4 +163,29 @@ describe('the Apparition Studio copilot', () => {
     expect(compileGraph(graph).issues).toEqual([]);
     expect(readGraphReply('nothing')).toBeNull();
   });
+});
+
+it('publishes live ocean and fluid controls through the stage manifest', async () => {
+  const { apparitionParams } = await import('./scene');
+  const graph = GRAPH_TEMPLATES.find(t => t.id === 'pelagic')!.make();
+  Object.assign(graph.nodes.find(n => n.type === 'pelagic')!.values, { space: 1, hue: 90, impact: 1.8, headVariety: 0.54, scaleVariety: 0, tendrilFlow: 1.5, plants: 16, plantGlow: 2.2 });
+  Object.assign(graph.nodes.find(n => n.type === 'plankton')!.values, { nodes: 352, reach: 2 });
+  // Pinned settings publish as layer controls under their own labels.
+  const wanted = ['Body scale', 'School size', 'Density', 'Current speed', 'Splat curl'];
+  for (const n of graph.nodes) for (const p of NODE_BY_TYPE.get(n.type)?.params ?? []) {
+    if (wanted.includes(p.label)) n.layerControls = { ...n.layerControls, [p.key]: { mode: 'pin' } };
+  }
+  const { bundle } = compileGraph(JSON.parse(JSON.stringify(graph)));
+  const controls = bundle!.manifest.controls;
+  const values = Object.fromEntries([['Body scale', 1.7], ['School size', 23], ['Density', 0.39],
+    ['Current speed', 0.66], ['Splat curl', 0.41]].map(([label, value]) =>
+    [controls.find(c => c.label === label)!.key, value]));
+  const { forge } = apparitionParams(bundle!, values);
+  expect(forge.smoke).toMatchObject({ density: 0.39 });
+  expect(forge.producers).toEqual(expect.arrayContaining([
+    expect.objectContaining({ kind: 'mercurial', stageCamera: true, scale: 1.7, rays: 23, space: true, hue: 0.25, impact: 1.8, nodes: 352, reach: 2,
+      headVariety: 0.54, scaleVariety: 0, tendrilFlow: 1.5, plants: 16, plantGlow: 2.2 }),
+    expect.objectContaining({ kind: 'particles', flow: 0.66 }),
+    expect.objectContaining({ kind: 'splat', curl: 0.41 }),
+  ]));
 });

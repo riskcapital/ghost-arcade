@@ -1,0 +1,190 @@
+{
+  "schemaVersion": 1,
+  "id": "strange-attractor",
+  "label": "Strange Attractor",
+  "author": "",
+  "description": "Live GPU Aizawa strange attractor with polar-warped SDF crystal scatter and mirror floor.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Strange Attractor",
+      "kind": "strip",
+      "maxStrips": 84,
+      "steps": 48,
+      "lanes": 9,
+      "count": 84,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.687,
+          0.7519,
+          0.8751
+        ],
+        "metallic": 0.92,
+        "roughness": 0.08,
+        "clearcoat": 0.8,
+        "glow": 6,
+        "finish": "iridescent",
+        "finishAmount": 0.72
+      }
+    },
+    {
+      "name": "SDF Surface Scatter",
+      "kind": "blocks",
+      "maxStrips": 240,
+      "steps": 1,
+      "lanes": 1,
+      "count": 240,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.5542,
+          0.7227,
+          0.9158
+        ],
+        "metallic": 0.85,
+        "roughness": 0.1,
+        "clearcoat": 0.85,
+        "glow": 5,
+        "finish": "mercury",
+        "finishAmount": 0.65,
+        "coatingColor": [
+          1,
+          1,
+          1
+        ]
+      }
+    }
+  ],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [],
+  "looks": [],
+  "stage": {
+    "camera": {
+      "orbit": 0.2,
+      "distance": 3.6,
+      "height": 0.45,
+      "target": [
+        0,
+        0.95,
+        0
+      ],
+      "lens": 40,
+      "focus": 3.2,
+      "fStop": 2.6,
+      "orbitSpeed": 0.16,
+      "dolly": 0.25,
+      "dollyPeriod": 24
+    },
+    "environment": {
+      "kind": "studio",
+      "azimuth": 0.95,
+      "elevation": 0.28,
+      "sunIntensity": 95,
+      "strips": 8
+    },
+    "lights": [
+      {
+        "position": [
+          -2.4,
+          4.2,
+          2.2
+        ],
+        "color": [
+          1,
+          0.7817506777739623,
+          0.5604991522043282
+        ],
+        "intensity": 1900,
+        "angle": 0.47,
+        "gobo": 0.55,
+        "goboScale": 3
+      },
+      {
+        "position": [
+          1.8,
+          2.6,
+          -2.3
+        ],
+        "color": [
+          0.1572807278900734,
+          0.6523701054108211,
+          1
+        ],
+        "intensity": 2100,
+        "angle": 0.47
+      }
+    ],
+    "surfaces": [
+      {
+        "shape": "plane",
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          28,
+          1,
+          28
+        ],
+        "spin": 0,
+        "material": {
+          "albedo": [
+            0.0017,
+            0.0023,
+            0.0037
+          ],
+          "metallic": 0.25,
+          "roughness": 0.07,
+          "clearcoat": 0.95,
+          "glow": 0
+        }
+      }
+    ],
+    "particles": {
+      "count": 160000,
+      "center": [
+        0,
+        1.3,
+        0
+      ],
+      "extent": [
+        3.6,
+        2.6,
+        3.6
+      ],
+      "size": 0.005,
+      "flow": 0.35,
+      "color": [
+        0.3345,
+        0.7227,
+        1
+      ]
+    },
+    "fog": {
+      "density": 0.008
+    },
+    "optics": {
+      "bloom": 0.09,
+      "exposure": 1,
+      "ssr": 0.9,
+      "taa": true,
+      "caustics": "off",
+      "causticStrength": 1.25,
+      "streak": 0.014,
+      "dispersion": 0.003,
+      "vignette": 0.28,
+      "shutter": 0
+    }
+  }
+}

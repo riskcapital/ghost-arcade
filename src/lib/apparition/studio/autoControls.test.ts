@@ -13,8 +13,9 @@ describe('layer controls for saved systems', () => {
       expect(r.issues, t.id).toEqual([]);
       const controls = allControls(r.bundle!.manifest);
       const groups = new Set(controls.map((c) => c.group));
-      for (const group of ['Color', 'Shape', 'Camera', 'Lighting']) expect(groups, `${t.id}: ${group}`).toContain(group);
-      expect(controls.some((c) => c.kind === 'color')).toBe(true);
+      const world = !r.bundle!.manifest.meshes.length;
+      for (const group of world ? ['World', 'Camera'] : ['Color', 'Shape', 'Camera', 'Lighting']) expect(groups, `${t.id}: ${group}`).toContain(group);
+      if (!world) expect(controls.some((c) => c.kind === 'color')).toBe(true);
     }
   });
 

@@ -22,6 +22,8 @@ pub(crate) mod camera;
 pub(crate) mod depth;
 pub(crate) mod gbuffer;
 pub(crate) mod ibl;
+pub(crate) mod interactive_stage;
+pub(crate) mod interactive_glass;
 pub(crate) mod layer;
 pub(crate) mod lighting;
 pub(crate) mod cavity;
@@ -30,8 +32,10 @@ pub(crate) mod matter;
 pub(crate) mod matter_layer;
 pub(crate) mod mpm_solver;
 pub(crate) mod optics;
+pub(crate) mod particles;
 pub(crate) mod pathtrace;
 pub(crate) mod swarm;
+pub(crate) mod particle_field;
 pub(crate) mod data_sculpture;
 pub(crate) mod data_room;
 mod kinetic;
@@ -48,6 +52,8 @@ pub(crate) mod radiance_cascades;
 /// its G-buffer/fog/optics passes, the matter (SDF + MPM) passes and the 4D splat passes, built in here.
 pub(crate) const CORE_SHADER_IDS: &[&str] = &["forge/gbuffer-v1", "forge/matter-v1", "forge/splat-4d-v1"];
 pub(crate) mod splat_4d;
+pub(crate) mod splat_frame;
+pub(crate) mod forge_models;
 pub(crate) mod ssr;
 pub(crate) mod taa;
 pub(crate) mod finish;
@@ -56,12 +62,16 @@ pub(crate) mod caustics;
 pub(crate) mod fluid;
 pub(crate) mod xpbd;
 pub(crate) mod stage;
+pub(crate) mod sim;
+pub(crate) mod beams;
 pub(crate) mod world;
 pub(crate) mod ecology;
 pub(crate) mod flight_camera;
 pub(crate) mod mercurial;
+mod mercurial_links;
 mod radiance_wgsl;
 pub(crate) mod sdf_volume;
+pub(crate) mod creative3d;
 pub(crate) mod volumetrics;
 
 #[cfg(test)]
@@ -86,6 +96,8 @@ mod sculpture_stills;
 #[cfg(test)]
 mod room_stills;
 #[cfg(test)]
+mod sim_stills;
+#[cfg(test)]
 mod apparition_bench;
 #[cfg(test)]
 mod bench;
@@ -94,9 +106,19 @@ mod gate;
 #[cfg(test)]
 mod blocks_stills;
 #[cfg(test)]
+mod interactive_stills;
+#[cfg(test)]
+mod creative3d_stills;
+#[cfg(test)]
 mod matter_stills;
 #[cfg(test)]
 mod splat_tests;
+#[cfg(test)]
+mod particle_field_stills;
+#[cfg(test)]
+mod au_stills;
+#[cfg(test)]
+mod loop_closure_tests;
 
 use camera::{Camera, Mat4, Vec3, inverse, mul};
 
@@ -258,12 +280,20 @@ fn spot_radiance(i: u32, world: vec3f, n: vec3f, taps: i32) -> vec3f {
     let to_light = li.pos.xyz - world;
     let d2 = max(dot(to_light, to_light), 1e-4);
     let l = to_light * inverseSqrt(d2);
-    let cone = smoothstep(li.dir.w, li.color.w, dot(-l, li.dir.xyz));
+    var cone = smoothstep(li.dir.w, li.color.w, dot(-l, li.dir.xyz));
+    if (li.params.x < 0.0) { cone = 1.0; }
     if (cone <= 0.0) { return vec3f(0.0); }
     let offset = n * (0.02 + 0.02 * (1.0 - abs(dot(n, l))));
     let lp = li.view_proj * vec4f(world + offset, 1.0);
     let ndc = lp.xyz / lp.w;
     let uv = ndc.xy * vec2f(0.5, -0.5) + 0.5;
+    if (li.params.x < 0.0) {
+        // A projector (sim.rs): its lens frustum (throw ratio, lens shift)
+        // is the picture's rectangle, edges a fraction of a pixel soft.
+        let edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+        cone = smoothstep(0.0, 0.002, edge) * step(0.0, lp.w) * step(0.0, ndc.z) * step(ndc.z, 1.0);
+        if (cone <= 0.0) { return vec3f(0.0); }
+    }
     var visibility = 1.0;
     if (li.pos.w >= 0.0) {
         let layer = i32(li.pos.w);
@@ -446,11 +476,15 @@ pub(crate) struct OpticsSettings {
     /// Internal render scale for temporal upscaling (0.5..=1.0; 1.0 = native).
     /// Values below 1.0 automatically enable TAA resolve to full output size.
     pub(crate) render_scale: f32,
+    /// Coverage alpha: what the scene drew is opaque, the empty background
+    /// zero RGB at zero alpha, so the layers below show (a 3D model layer
+    /// without its stage, model3dApparition.ts).
+    pub(crate) cutout: bool,
 }
 
 impl Default for OpticsSettings {
     fn default() -> Self {
-        Self { bloom: 0.06, streak: 0.04, dispersion: 0.0025, exposure: 1.0, shutter: 0.5, vignette: 0.35, dither: 1.0, max_coc: 28.0, aa: false, taa: false, ssr: 0.0, reactive_glass: false, render_scale: 1.0 }
+        Self { bloom: 0.06, streak: 0.04, dispersion: 0.0025, exposure: 1.0, shutter: 0.5, vignette: 0.35, dither: 1.0, max_coc: 28.0, aa: false, taa: false, ssr: 0.0, reactive_glass: false, render_scale: 1.0, cutout: false }
     }
 }
 
@@ -476,8 +510,13 @@ pub(crate) struct ForgeScene<'a> {
     pub(crate) particles: Option<(&'a wgpu::Buffer, u32)>,
     /// A GPU swarm (millions), simulated, lit and drawn indirect.
     pub(crate) swarm: Option<&'a swarm::Swarm>,
+    /// Reusable GPU particle systems (emitters, clusters, PBR spheres & volumetrics).
+    pub(crate) particle_systems: Vec<&'a particles::ParticleSystem>,
     /// Gaussian splat clouds (`splat_4d`), relit and deformed on the GPU.
     pub(crate) splats: Vec<splat_4d::SplatDraw<'a>>,
+    /// GPU particle fields (`particle_field`): simulated, shadowed and
+    /// drawn with the frame.
+    pub(crate) fields: Vec<&'a particle_field::ParticleField>,
     pub(crate) time: f32,
 }
 
@@ -831,6 +870,16 @@ pub(crate) fn loop_rate(r: f32, period: f32) -> f32 {
     if r >= 0.0 { n / period } else { -n / period }
 }
 
+/// `t` folded into one loop (`lt` in the WGSL prelude): every snapped term
+/// is periodic in `period`, so this changes nothing but rounding, and the
+/// same angle comes out at `t = L` as at `t = 0`. `t` itself when live.
+pub(crate) fn loop_time(t: f32, period: f32) -> f32 {
+    if period <= 0.0 || !period.is_finite() {
+        return t;
+    }
+    t - period * (t / period).floor()
+}
+
 /// The forge: shared targets, the lights and their shadows, the
 /// environment, temporal froxel fog and optics.
 pub(crate) struct GhostForge {
@@ -838,6 +887,8 @@ pub(crate) struct GhostForge {
     lit_layout: wgpu::BindGroupLayout,
     geometry: gbuffer::GeometryPasses,
     swarm_pass: swarm::SwarmPass,
+    field_pass: particle_field::FieldPass,
+    particle_pass: particles::ParticlePass,
     splat_pass: splat_4d::SplatPass,
     shadow: volumetrics::ShadowMap,
     fog: volumetrics::FroxelFog,
@@ -858,6 +909,9 @@ pub(crate) struct GhostForge {
     /// Live gobos: the slots, and which light shows which (slot, strength).
     pub(crate) gobos: gobo::GoboAtlas,
     gobo_lights: [Option<(usize, f32)>; MAX_LIGHTS],
+    /// Projector lights (sim.rs): the lens frustum that replaces a light's
+    /// round cone, its picture filling the rectangle.
+    pub(crate) projector_frusta: [Option<Mat4>; MAX_LIGHTS],
     /// Caustics: the maps (made with the first glass volume), which lights
     /// show theirs this frame and how strongly, and a stand-in when off.
     pub(crate) caustics: Option<caustics::Caustics>,
@@ -895,7 +949,9 @@ impl GhostForge {
         let geometry = gbuffer::GeometryPasses::new(device, &lit_layout);
         Self {
             targets: gbuffer::FrameTargets::new(device, width, height),
+            particle_pass: particles::ParticlePass::new(device, &lit_layout, geometry.shadow_frame_layout()),
             splat_pass: splat_4d::SplatPass::new(device, &lit_layout, geometry.shadow_frame_layout()),
+            field_pass: particle_field::FieldPass::new(device, &lit_layout, geometry.shadow_frame_layout(), kit.dummy_2d.clone()),
             geometry,
             swarm_pass: swarm::SwarmPass::new(device, &lit_layout),
             shadow: volumetrics::ShadowMap::new(device),
@@ -918,6 +974,7 @@ impl GhostForge {
             last_time: None,
             gobos: gobo::GoboAtlas::new(device),
             gobo_lights: [None; MAX_LIGHTS],
+            projector_frusta: [None; MAX_LIGHTS],
             caustics: None,
             caustic_lights: [0.0; MAX_LIGHTS],
             no_caustics: device
@@ -940,6 +997,14 @@ impl GhostForge {
 
     pub(crate) fn swarm_pass(&self) -> &swarm::SwarmPass {
         &self.swarm_pass
+    }
+
+    pub(crate) fn field_pass(&self) -> &particle_field::FieldPass {
+        &self.field_pass
+    }
+
+    pub(crate) fn particle_pass(&self) -> &particles::ParticlePass {
+        &self.particle_pass
     }
 
     /// This frame's live gobos: `(light index, picture, its uv rect,
@@ -972,6 +1037,20 @@ impl GhostForge {
     /// The frame uniform buffer (passes outside the forge that read `frame`).
     pub(crate) fn frame_buffer(&self) -> &wgpu::Buffer {
         &self.frame
+    }
+
+    /// During a loop export, this frame's index within the loop (offset by
+    /// one loop so it is never 0), from the time folded into the period and
+    /// the step since the last frame. None live, or across a seek.
+    fn loop_jitter_frame(&self, time: f32) -> Option<u32> {
+        let period = self.loop_period;
+        let dt = time - self.last_time?;
+        if period <= 0.0 || !(1e-4..=0.5).contains(&dt) {
+            return None;
+        }
+        let frames = (period / dt).round().max(1.0) as u32;
+        let index = (loop_time(time, period) / dt).round() as u32 % frames;
+        Some(index + frames)
     }
 
     /// Forget temporal history (a camera cut).
@@ -1055,25 +1134,32 @@ impl GhostForge {
         let aspect = self.display_aspect.unwrap_or(ow as f32 / oh.max(1) as f32);
         let mut uniforms = FrameUniforms::new(scene, self.targets.width, self.targets.height, aspect);
         uniforms.fog_range[3] = self.loop_period.max(0.0);
-        uniforms.misc[2] = self.frame_index as f32;
+        // Perfect Loop: the temporal jitter (TAA, fog, contact shadows, SSR)
+        // follows the loop's own frame, so frame N jitters like frame 0 and
+        // the history it accumulates closes too. 0 still means "no history".
+        let jitter_frame = self.loop_jitter_frame(scene.time).unwrap_or(self.frame_index);
+        uniforms.misc[2] = if self.frame_index == 0 { 0.0 } else { jitter_frame as f32 };
         uniforms.plume = self.plume;
         self.fog.prepare_smoke(device, scene.time, &mut uniforms.plume);
         self.optics.aa = scene.optics.aa;
         self.moving = uniforms.view_proj != uniforms.prev_view_proj
             || scene.meshes.iter().any(|draw| draw.model != draw.prev_model)
-            || !scene.splats.is_empty();
+            || !scene.splats.is_empty()
+            || !scene.fields.is_empty()
+            || !scene.particle_systems.is_empty();
         let seek = self.last_time.is_some_and(|last| scene.time < last - 1e-4 || scene.time > last + 0.5);
         let history = taa_on || scene.optics.shutter > 0.0;
         let deforming = self.geometry.prepare_motion(&scene.meshes, self.frame_index == 0 || seek || !history);
         self.moving = (self.moving || deforming) && scene.optics.shutter > 0.0 && !seek && self.frame_index != 0;
         self.last_time = Some(scene.time);
         self.optics.taa = taa_on.then(|| {
-            let jitter = taa::taa_jitter(self.frame_index, self.targets.width, self.targets.height);
+            let jitter = taa::taa_jitter(jitter_frame, self.targets.width, self.targets.height);
             uniforms.jitter(jitter);
             taa::TaaFrame { reset: self.frame_index == 0 || seek, reactive: scene.optics.reactive_glass }
         });
         // Reflections: last frame's picture and depth, once there is one
         // (not across a cut or a seek, whose last frame is elsewhere).
+        let mut ssr_views = None;
         if scene.optics.ssr > 0.0 {
             let hiz = self.hiz.get_or_insert_with(|| ssr::HiZ::new(device, self.targets.width, self.targets.height));
             if seek {
@@ -1081,7 +1167,8 @@ impl GhostForge {
             }
             if hiz.valid {
                 uniforms.taa[3] = scene.optics.ssr;
-                self.geometry.set_ssr_inputs(Some((self.optics.previous_scene().clone(), hiz.view.clone())));
+                ssr_views = Some((self.optics.previous_scene().clone(), hiz.view.clone()));
+                self.geometry.set_ssr_inputs(ssr_views.clone());
             } else {
                 self.geometry.set_ssr_inputs(None);
             }
@@ -1101,6 +1188,12 @@ impl GhostForge {
         let mut packed = lighting::pack_lights_with_layers(&scene.lights, &layers);
         for (light, gobo) in packed.iter_mut().zip(self.gobo_lights.iter()) {
             light.gobo = gobo.map_or([-1.0, 0.0, 0.0, 0.0], |(slot, strength)| [slot as f32, strength, 0.0, 0.0]);
+        }
+        for (light, frustum) in packed.iter_mut().zip(self.projector_frusta.iter()) {
+            if let Some(view_proj) = frustum {
+                light.view_proj = *view_proj;
+                light.params[0] = -1.0;
+            }
         }
         for (light, strength) in packed.iter_mut().zip(self.caustic_lights.iter()) {
             if *strength > 0.0 && self.caustics.is_some() {
@@ -1140,8 +1233,20 @@ impl GhostForge {
             .collect();
         let particles = scene.particles.map(|(buffer, count)| (self.geometry.particle_bind_group(device, buffer), count));
         let swarm = scene.swarm.map(|swarm| (swarm, self.geometry.particle_bind_group(device, &swarm.visible)));
+        let fluid_view = self.fog.field().unwrap_or(&self.kit.dummy_3d);
+        let particle_systems = scene
+            .particle_systems
+            .iter()
+            .map(|sys| self.particle_pass.prepare(device, sys, fluid_view))
+            .collect();
         let splats = scene.splats.iter().map(|draw| self.splat_pass.prepare(device, queue, draw, &scene.camera, &packed)).collect();
-        PreparedFrame { lit_group, draws, shadow_groups, particles, swarm, splats }
+        let (tw, th) = (self.targets.width, self.targets.height);
+        let fields = scene
+            .fields
+            .iter()
+            .map(|field| self.field_pass.prepare(device, field, &self.targets.depth.1, ssr_views.as_ref(), tw, th))
+            .collect();
+        PreparedFrame { lit_group, draws, shadow_groups, particles, swarm, particle_systems, splats, fields }
     }
 
     /// Shadow maps, then every surface lit into the shared G-buffer.
@@ -1149,10 +1254,18 @@ impl GhostForge {
     /// frame's pose; they draw after the opaque meshes and before the
     /// additive particles.
     pub(crate) fn encode_surfaces(&self, encoder: &mut wgpu::CommandEncoder, frame: &PreparedFrame) {
+        self.particle_pass.encode_simulate(encoder, &frame.lit_group, &frame.particle_systems);
         self.splat_pass.encode_deform(encoder, &frame.lit_group, &frame.splats);
+        for field in &frame.fields {
+            self.field_pass.encode_simulate(encoder, &frame.lit_group, field);
+        }
         for (layer, group) in &frame.shadow_groups {
             self.geometry.encode_shadows(encoder, &self.shadow.layers[*layer], group, &frame.draws);
+            self.particle_pass.encode_shadows(encoder, &self.shadow.layers[*layer], group, &frame.particle_systems);
             self.splat_pass.encode_shadow(encoder, *layer, &self.shadow.layers[*layer], group, &frame.splats);
+            for field in &frame.fields {
+                self.field_pass.encode_shadow(encoder, &self.shadow.layers[*layer], group, field);
+            }
         }
         if let Some((swarm, _)) = &frame.swarm {
             self.swarm_pass.encode(encoder, &frame.lit_group, swarm);
@@ -1160,6 +1273,10 @@ impl GhostForge {
         self.splat_pass.encode_shade_sort(encoder, &frame.lit_group, &frame.splats);
         let mut pass = self.targets.begin_pass(encoder, true);
         self.geometry.draw_meshes(&mut pass, &frame.lit_group, &frame.draws);
+        for field in &frame.fields {
+            self.field_pass.draw_surfaces(&mut pass, &frame.lit_group, field);
+        }
+        self.particle_pass.draw_spheres(&mut pass, &frame.lit_group, &frame.particle_systems);
         self.splat_pass.draw(&mut pass, &frame.lit_group, &frame.splats);
         self.geometry.draw_particles(
             &mut pass,
@@ -1167,6 +1284,11 @@ impl GhostForge {
             frame.particles.as_ref().map(|(group, count)| (group, *count)),
             frame.swarm.as_ref().map(|(swarm, group)| (group, &swarm.args, swarm.sculpt.is_some())),
         );
+        self.particle_pass.draw_volumetrics(&mut pass, &frame.lit_group, &frame.particle_systems);
+        drop(pass);
+        for field in &frame.fields {
+            self.field_pass.encode_points(encoder, &frame.lit_group, field, &self.targets);
+        }
     }
 
     /// The froxel volume (with history) and its composite over the frame.
@@ -1198,7 +1320,9 @@ pub(crate) struct PreparedFrame<'s> {
     shadow_groups: Vec<(usize, wgpu::BindGroup)>,
     particles: Option<(wgpu::BindGroup, u32)>,
     swarm: Option<(&'s swarm::Swarm, wgpu::BindGroup)>,
+    particle_systems: Vec<particles::PreparedParticleSystem<'s>>,
     splats: Vec<splat_4d::PreparedSplat<'s>>,
+    fields: Vec<particle_field::PreparedField<'s>>,
 }
 
 /// A headless device on the platform's own backend (Metal, D3D12, Vulkan),
@@ -1230,7 +1354,9 @@ pub(crate) fn test_gpu_core_limits() -> Option<TestGpu> {
 #[cfg(test)]
 fn test_gpu_with(limits: impl Fn(&wgpu::Adapter) -> wgpu::Limits) -> Option<TestGpu> {
     let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
-    descriptor.backends = if cfg!(target_os = "windows") {
+    descriptor.backends = if std::env::var("WGPU_BACKEND").as_deref() == Ok("vulkan") {
+        wgpu::Backends::VULKAN
+    } else if cfg!(target_os = "windows") {
         wgpu::Backends::DX12
     } else if cfg!(target_vendor = "apple") {
         wgpu::Backends::METAL

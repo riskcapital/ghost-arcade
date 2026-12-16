@@ -30,7 +30,7 @@
   } from '../../forge/apparitionStage';
   import { addToStage, freeSpot, retargetInstance } from '../stageEdit';
   import Monitor from './Monitor.svelte';
-  import { connect, suggestions } from './creative';
+  import { acceptsControl, connect, suggestions } from './creative';
   import { firstViableForm, formFor, soloGraph } from './audition';
   import {
     History,
@@ -45,11 +45,12 @@
     type DocToken,
     type StoredDraft,
   } from './document';
-  import { LOCKS, randomize, type Intensity, type Lock, type RandomMode } from './random';
+  import { LOCKS, RECIPE_SETS, randomize, type Intensity, type Lock, type RandomMode, type RecipeSet } from './random';
   import { renderAndJudge } from './judgeRender';
-  import { autoControls } from './autoControls';
-  import { issueText } from '../schema';
+  import { autoControlPicks, autoControls } from './autoControls';
+  import { PARAM_SLOTS, issueText } from '../schema';
   import {
+    PORT_COLORS,
     compatible,
     emptyGraph,
     newNodeId,
@@ -61,7 +62,7 @@
     type WireEnd,
   } from './graph';
   import { FAMILY_LABELS, NODE_BY_TYPE, NODE_DEFS, defaultValues, inputPins, type NodeDef, type ParamDef } from './nodes';
-  import { GRAPH_TEMPLATES } from './templates';
+  import { GRAPH_TEMPLATES, nodeHeight } from './templates';
 
   interface Props {
     graph?: ApparitionGraph;
@@ -557,6 +558,7 @@
   }
 
   function wheel(e: WheelEvent) {
+    if (choosing) return;
     e.preventDefault();
     const rect = canvas!.getBoundingClientRect();
     const mx = e.clientX - rect.left;
@@ -657,7 +659,7 @@
     const xs = list.map((n) => n.x);
     const ys = list.map((n) => n.y);
     const w = Math.max(...xs) + NODE_W - Math.min(...xs);
-    const h = Math.max(...ys) + 240 - Math.min(...ys);
+    const h = Math.max(...list.map((n) => n.y + nodeHeight(n))) - Math.min(...ys);
     zoom = Math.min(1.1, Math.max(0.3, Math.min(rect.width / (w + 80), rect.height / (h + 80))));
     pan = {
       x: rect.width / 2 - (Math.min(...xs) + w / 2) * zoom,
@@ -723,6 +725,21 @@
   const selectedNode = $derived(selected ? (nodeById.get(selected) ?? null) : null);
   const selectedDef = $derived(selectedNode ? (defOf(selectedNode) ?? null) : null);
   const choices = $derived(suggestions(graph, selectedNode, selectedWire));
+  /** Layer control preferences on a setting: pin, hide, or a label. */
+  function controlPreference(n: GraphNode, key: string, mode: string, label?: string) {
+    edit(() => {
+      const prev = n.layerControls?.[key];
+      const next = {
+        mode: mode === 'hide' || mode === 'pin' ? (mode as 'hide' | 'pin') : undefined,
+        label: label === undefined ? prev?.label : label.trim() || undefined,
+      };
+      n.layerControls = { ...n.layerControls, [key]: next };
+      if (!next.mode && !next.label) delete n.layerControls[key];
+      if (!Object.keys(n.layerControls).length) delete n.layerControls;
+    });
+  }
+  // What Save publishes on the layer besides the Expose controls and pins.
+  const autoPicks = $derived(autoControlPicks(graph));
   function setValue(n: GraphNode, p: ParamDef, value: ParamValue, gesture = false) {
     if (gesture) {
       begin('scrub:' + n.id + ':' + p.key);
@@ -744,6 +761,7 @@
   let randomOpen = $state(false);
   let rMode = $state<RandomMode>('surprise');
   let rIntensity = $state<Intensity>('low');
+  let rSet = $state<RecipeSet>('specters');
   let rLocks = $state<Lock[]>([]);
   let rSeed = $state(0);
   let rTrail = $state<{ seed: number; graph: ApparitionGraph }[]>([]);
@@ -757,7 +775,7 @@
   async function roll(seed?: number) {
     rOriginal ??= JSON.stringify(graph);
     const base: ApparitionGraph = JSON.parse(rOriginal);
-    const draw = (s: number) => randomize(base, { mode: rMode, seed: s, intensity: rIntensity, locks: rLocks, selection: rMode === 'mutate' ? selected : null });
+    const draw = (s: number) => randomize(base, { mode: rMode, seed: s, intensity: rIntensity, locks: rLocks, selection: rMode === 'mutate' ? selected : null, set: rSet });
     const token = ++rollToken;
     const live = () => token === rollToken;
     let chosen: { seed: number; graph: ApparitionGraph } | null = null;
@@ -988,7 +1006,7 @@
     if (canvas && !choosing) void tick().then(fit);
   });
 
-  const families = ['form', 'deform', 'look', 'signal', 'output'] as const;
+  const families = ['world', 'form', 'deform', 'look', 'signal', 'output'] as const;
   const shownDefs = $derived(
     NODE_DEFS.filter((d) => d.type !== 'output' || !graph.nodes.some((n) => n.type === 'output')).filter(
       (d) => !libQuery || `${d.label} ${d.description}`.toLowerCase().includes(libQuery.toLowerCase()),
@@ -1042,6 +1060,14 @@
                 <button class:on={rMode === id} onclick={() => (rMode = id as RandomMode)}>{label}</button>
               {/each}
             </div>
+            {#if rMode === 'surprise'}
+              <div class="row">
+                <span class="lbl">From</span>
+                <select aria-label="Recipes" value={rSet} onchange={(e) => (rSet = e.currentTarget.value as RecipeSet)}>
+                  {#each RECIPE_SETS as [id, label]}<option value={id}>{label}</option>{/each}
+                </select>
+              </div>
+            {/if}
             <div class="row">
               <span class="lbl">Intensity</span>
               <div class="seg">
@@ -1236,7 +1262,8 @@
                         <span
                           class="port t-{p.type}"
                           class:empty={!wired}
-                          class:match={wireDrag?.fixed === 'from' && compatible(wireDrag.type, p.type)}
+                          class:match={wireDrag?.fixed === 'from' && compatible(wireDrag.type, p.type) &&
+                            acceptsControl(def!, p.type, nodeById.get(wireDrag.end.node)?.type)}
                           class:hot={h?.node === n.id && h.port === p.key}
                           class:replace={h?.node === n.id && h.port === p.key && h.replace}
                           data-port-node={n.id}
@@ -1407,6 +1434,31 @@
                   <input class="span2" type="text" value={String(selectedNode.values[p.key] ?? p.default)} onchange={(e) => setValue(selectedNode!, p, e.currentTarget.value)} />
                 {/if}
               </div>
+              {#if !wire && result.settings?.some((s) => s.node === selectedNode!.id && s.param === p.key)}
+                {@const pref = selectedNode.layerControls?.[p.key]}
+                {@const auto = autoPicks.get(selectedNode.id + ':' + p.key)}
+                <div class="pub">
+                  <select
+                    aria-label="On the layer"
+                    title="Pin keeps this setting on the layer; Hide keeps it off. Auto lets Save choose."
+                    value={pref?.mode ?? 'auto'}
+                    onchange={(e) => controlPreference(selectedNode!, p.key, e.currentTarget.value)}
+                  >
+                    <option value="auto">{auto ? 'Layer: auto ✓' : 'Layer: auto'}</option>
+                    <option value="pin">Layer: pinned</option>
+                    <option value="hide">Layer: hidden</option>
+                  </select>
+                  {#if auto || pref?.mode === 'pin'}
+                    <input
+                      aria-label="Layer label"
+                      placeholder={auto ?? p.label}
+                      maxlength="40"
+                      value={pref?.label ?? ''}
+                      onchange={(e) => controlPreference(selectedNode!, p.key, pref?.mode ?? 'auto', e.currentTarget.value)}
+                    />
+                  {/if}
+                </div>
+              {/if}
             {/each}
             <button class="danger-soft" onclick={removeSelected}>Delete node</button>
           {:else if selectedWire}
@@ -1420,6 +1472,19 @@
               Drag from any pin to connect; drag a filled input or a selected cable's end to reroute. Drop in empty space for
               choices. Tab adds a node at the pointer, F frames the selection, Shift+F frames all.
             </p>
+            {@const own = result.bundle?.manifest.controls ?? []}
+            <div class="sec"><span>Layer controls</span><span>{Math.min(PARAM_SLOTS, own.length + autoPicks.size)} of {PARAM_SLOTS}</span></div>
+            <div class="layer-controls">
+              {#each own as c (c.key)}
+                {@const from = result.settings?.find((s) => s.control.key === c.key)?.node ?? graph.nodes.find((n) => n.values.name === c.label)?.id}
+                <button class="lc" onclick={() => from && ((selected = from), frame([from]))}><span>{c.label}</span><i>{c.group ?? ''}</i></button>
+              {/each}
+              {#each [...autoPicks] as [at, name] (at)}
+                {@const node = at.split(':')[0]}
+                <button class="lc auto" onclick={() => ((selected = node), frame([node]))}><span>{name}</span><i>on save</i></button>
+              {/each}
+            </div>
+            <p class="d">Save adds the key settings as layer controls. Pin or hide a setting from its node.</p>
           {/if}
           {#if choices.length}
             <div class="sec"><span>Try next</span><span>hover to audition</span></div>
@@ -1807,7 +1872,7 @@
     touch-action: none;
     cursor: default;
   }
-  .world {
+  .graph-space {
     position: absolute;
     left: 0;
     top: 0;
@@ -1887,6 +1952,20 @@
   .t-fluid {
     stroke: var(--ga-ink-1);
     --pin: var(--ga-ink-1);
+  }
+  .t-matter,
+  .t-cloth,
+  .t-surface,
+  .t-particles,
+  .t-environment {
+    stroke: #5fb6d9;
+    --pin: #5fb6d9;
+  }
+  /* Mercurial World parts */
+  .t-pelagic, .t-school, .t-plankton, .t-thermocline, .t-mercury, .t-creatures, .t-tendrils,
+  .t-relics, .t-garden, .t-palette, .t-response, .t-flight, .t-coating {
+    stroke: #d98ab8;
+    --pin: #d98ab8;
   }
   .inline-x {
     position: absolute;
@@ -2216,6 +2295,39 @@
     margin: 16px 0 6px;
     display: flex;
     justify-content: space-between;
+  }
+  .pub {
+    display: flex;
+    gap: 4px;
+    margin: -2px 0 6px;
+  }
+  .pub select,
+  .pub input {
+    min-height: 22px;
+    font-size: var(--ga-text-meta, 11px);
+    color: var(--ga-ink-2);
+  }
+  .pub input {
+    flex: 1;
+  }
+  .layer-controls {
+    display: grid;
+    gap: 2px;
+  }
+  .lc {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    background: none;
+    border-color: transparent;
+    text-align: left;
+  }
+  .lc i {
+    font-style: normal;
+    color: var(--ga-ink-3);
+  }
+  .lc.auto span {
+    color: var(--ga-ink-2);
   }
   .next {
     background: var(--ga-card);
