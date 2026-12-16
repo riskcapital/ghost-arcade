@@ -12,8 +12,8 @@ fn unit(v:vec3f)->vec3f{return v*inverseSqrt(max(dot(v,v),1e-16));}
 struct Section {p:vec3f, side:vec3f, face:vec3f, width:f32, thickness:f32}
 fn blade(k:f32,u:f32)->Section{
     let age=k/(m.growth.x-1.);
-    let t=m.motion.x;
     let lp=m.part.y;
+    let t=lt(m.motion.x,lp);
     let a=k*2.39996323+m.motion.w;
     let cycle=t*lf(1.32,lp)-2.45*age+0.47*sin(a*2.);
     let bloom=clamp(m.motion.y+m.growth.y*(0.4*sin(cycle)+0.13*sin(2.*cycle)),0.,1.);
@@ -42,8 +42,8 @@ fn skin(b:Section,a:f32)->vec3f{
     return b.p+b.side*(b.width*v)+b.face*(b.width*(0.34*v*v+ridge)-b.thickness*sin(a));
 }
 fn feeler(root:Section,k:f32,u:f32)->vec3f{
-    let t=m.motion.x;
     let lp=m.part.y;
+    let t=lt(m.motion.x,lp);
     let a=TAU*seed(k);
     let wave=sin(5.*u-lf(2.3,lp)*t+a)+0.37*sin(11.*u-lf(4.,lp)*t+k);
     let travel=0.24+0.24*seed(k+7.)+0.14*m.motion.z;
@@ -66,7 +66,7 @@ fn weave(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) row
             let n=unit(cross(du,dv));
             let edge=select(0.,1.,j%12u==0u);
             let midrib=select(0.,1.,j==18u);
-            let light=(0.28*edge+midrib)*(0.12+0.88*pow(0.5+0.5*cos(u*7.-m.motion.x*lf(2.,m.part.y)+k),4.));
+            let light=(0.28*edge+midrib)*(0.12+0.88*pow(0.5+0.5*cos(u*7.-lt(m.motion.x,m.part.y)*lf(2.,m.part.y)+k),4.));
             vertices[(group.x*65u+row)*25u+j]=Vertex(HEART+skin(b,a),0u,n,pack4x8unorm(vec4f(vec3f(light),1)));
         }
     }else if(m.part.x<1.5){
@@ -86,8 +86,8 @@ fn weave(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) row
         }
     }else{
         if(row>16u){return;}
-        let t=m.motion.x;
         let lp=m.part.y;
+        let t=lt(m.motion.x,lp);
         let life=fract(seed(k)+t*lrate(0.048+0.06*seed(k+13.),lp));
         let a=k*2.39996323+life*1.8+m.motion.w;
         let radius=(0.013+0.033*seed(k+18.))*smoothstep(0.,0.12,life)*(1.-smoothstep(0.78,1.,life));

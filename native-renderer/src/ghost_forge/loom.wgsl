@@ -22,7 +22,7 @@ fn fixture(k:u32,u:f32)->vec3f {
     if(k>=21u){
         let a=u*TAU;
         let r=0.054+0.013*f32(k-21u);
-        let tilt=f32(k-21u)*1.047+m.motion.x*lf(select(0.38,-0.51,k==22u),m.lamp.w);
+        let tilt=f32(k-21u)*1.047+lt(m.motion.x,m.lamp.w)*lf(select(0.38,-0.51,k==22u),m.lamp.w);
         return m.lamp.xyz+r*vec3f(cos(a)*cos(tilt),sin(a),cos(a)*sin(tilt));
     }
     let bank=f32(k/4u);
@@ -39,8 +39,8 @@ fn filament(k:u32,u:f32,note:vec4f)->vec3f {
     let bank=f32(k/46u);
     let foot=rail(bank,f,false);
     let crown=rail(bank,f,true);
-    let t=m.motion.x;
     let lp=m.lamp.w;
+    let t=lt(m.motion.x,lp);
     let h=bank*1.27+f*1.94;
     let mode=clamp(round(m.shape.y+sin(h)*1.4),1.0,7.0);
     let fundamental=sin(PI*u);
@@ -77,7 +77,7 @@ fn weave(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) row
     let binormal=cross(tangent,side);
     let age=note.x;
     let strike=note.z*exp(-age*2.1);
-    let light=exp(-abs(u-fract(m.motion.x*lrate(0.32,m.lamp.w)+f32(k)*0.007))*29.0);
+    let light=exp(-abs(u-fract(lt(m.motion.x,m.lamp.w)*lrate(0.32,m.lamp.w)+f32(k)*0.007))*29.0);
     let flare=select(0.0,1.0,k%13u==0u);
     var radius=m.shape.z*(0.0014+0.0009*flare)*(1.0+2.2*smoothstep(0.469,0.49,abs(u-0.5)));
     var emission=m.glow.xyz*(strike*(0.25+light)+flare*(0.016+light*0.53));

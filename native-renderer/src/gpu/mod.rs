@@ -1,7 +1,7 @@
 //! GPU plumbing shared by the whole core: device setup, timing, pipelines and
 //! readbacks.
 
-mod completion_race;
+pub(crate) mod completion_race;
 mod device;
 pub(crate) use device::*;
 mod timing;

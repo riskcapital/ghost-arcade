@@ -401,6 +401,12 @@ export function getVisualAudioSnapshot(): VisualAudioState {
   return visualAudio.getSnapshot();
 }
 
+/** Silence: no input, every band and music signal at rest (an exact loop
+ *  export renders this, since live sound never repeats with the loop). */
+export function silentVisualAudio(): VisualAudioState {
+  return { ...DEFAULT_VISUAL_AUDIO, bands: { ...DEFAULT_VISUAL_AUDIO.bands } };
+}
+
 /**
  * Pin the visual-audio follower to an explicit virtual time, or release
  * it back to the wall clock with `null`.

@@ -158,6 +158,7 @@ fn sculpture_stills() {
                 meshes: Vec::new(),
                 particles: None,
                 swarm: Some(&swarm),
+                particle_systems: Vec::new(),
                 splats: Vec::new(),
                 fields: Vec::new(),
                 time,
