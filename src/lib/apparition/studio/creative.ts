@@ -4,7 +4,7 @@ import { NODE_BY_TYPE, inputPins, defaultValues, type NodeDef } from './nodes';
 import { buildGraph, layoutGraph, worldGraph } from './templates';
 import { keepLayout, nextWireId } from './document';
 
-const MANIFEST_ONLY_NODES = new Set(['fluidSmoke', 'matterSystem', 'clothSheet', 'stageSurface', 'particleSwarm', 'environment']);
+const MANIFEST_ONLY_NODES = new Set(['fluidSmoke', 'matterSystem', 'clothSheet', 'stageSurface', 'particleSwarm', 'goo', 'environment']);
 
 export function acceptsControl(dest: NodeDef, type: PortType, source?: string): boolean {
   // Per-vertex signals cannot modulate an entire simulation or stage producer.

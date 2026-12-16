@@ -118,6 +118,33 @@ const worldTemplates: GraphTemplate[] = mercurialLooks.slice(0, 6).map(look => (
   make: () => worldGraph(look.id, look.label, look.params),
 }));
 
+/** Goo: stylised zero-gravity liquid around a sphere, over a glossy floor. */
+function gooGraph(id: string, label: string, look: Record<string, ParamValue>, sphere: Record<string, ParamValue> = {}) {
+  return buildGraph(id, label, [
+    ['goo', 'goo', look],
+    ['core', 'stageSurface', { shape: 'sphere', x: 0, y: 1.1, z: 0, scaleX: 0.7, scaleY: 0.7, scaleZ: 0.7, albedo: [235, 232, 226], metallic: 0.1, roughness: 0.18, clearcoat: 0.9, ...sphere }],
+    ['floor', 'stageSurface', { shape: 'plane', y: 0, scaleX: 24, scaleY: 1, scaleZ: 24, albedo: [14, 15, 19], metallic: 0.2, roughness: 0.1, clearcoat: 0.95 }],
+    ['key', 'spotlight', { x: -2.2, y: 4.2, z: 2.4, intensity: 1600 }],
+    ['rim', 'rimLight', { color: [150, 190, 255], intensity: 1800 }],
+    ['cam', 'camera', { distance: 4.2, height: 0.35, targetY: 1.1, lens: 40, bloom: 0.07, orbitSpeed: 0.08 }],
+    ['out', 'output'],
+  ], [['goo', 'out.goo'], ['core', 'out.surfaces'], ['floor', 'out.surfaces'], ['key', 'out.lights'], ['rim', 'out.lights'], ['cam', 'out.camera']]);
+}
+
+/** The Goo pack: the same goo in five finishes. */
+const GOO_TEMPLATES: GraphTemplate[] = [
+  { id: 'goo-milk', label: 'Zero-G Milk', description: 'Pink and blue milk drifting in zero gravity, stringing out and splashing onto a porcelain sphere.',
+    make: () => gooGraph('zero-g-milk', 'Zero-G Milk', { finish: 'milk' }) },
+  { id: 'goo-chrome', label: 'Chrome Goo', description: 'Liquid chrome that clumps, splits and re-merges around the sphere.',
+    make: () => gooGraph('chrome-goo', 'Chrome Goo', { finish: 'chrome', colorA: [230, 236, 255], colorB: [255, 190, 230], roughness: 0.04, stretch: 0.5 }, { albedo: [20, 20, 24], metallic: 0.2 }) },
+  { id: 'goo-iridescent', label: 'Iridescent Goo', description: 'Oil-slick goo whose colour turns with the angle as it flows.',
+    make: () => gooGraph('iridescent-goo', 'Iridescent Goo', { finish: 'iridescent', count: 96, flow: 1.6, merge: 0.16 }) },
+  { id: 'goo-glass', label: 'Glass Goo', description: 'Clear liquid glass that bends the stage behind it, tinted pink and blue.',
+    make: () => gooGraph('glass-goo', 'Glass Goo', { finish: 'glass', sizeMax: 0.3, merge: 0.18, stretch: 0.25 }) },
+  { id: 'goo-glow', label: 'Glow Goo', description: 'Neon goo lit from within, bursting on every kick.',
+    make: () => gooGraph('glow-goo', 'Glow Goo', { finish: 'glow', glow: 3, splash: 5, react: 1.2 }, { albedo: [8, 8, 10], metallic: 0.6, roughness: 0.2 }) },
+];
+
 export const GRAPH_TEMPLATES: GraphTemplate[] = [
   {
     id: 'halo', label: 'Anchored Halo', description: 'Ribbons rooted on the glass core, curling outward with the bass.',
@@ -254,4 +281,5 @@ export const GRAPH_TEMPLATES: GraphTemplate[] = [
       ['key', 'out.lights'], ['rim', 'out.lights'], ['cam', 'out.camera'],
     ], 'Molten liquid gold over glass framed by a torus-knot vortex, brutalist monolith ring, and velvet GPU cloth.'),
   },
+  ...GOO_TEMPLATES,
 ];

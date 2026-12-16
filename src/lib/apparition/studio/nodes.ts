@@ -11,7 +11,7 @@
  * works on `s` (StrandState) with `strip` and `t` (0 root .. 1 tip); block
  * code works on `b` (BlockState) with `index`.
  */
-import type { ClothDecl, EnvironmentDecl, GlassDecl, LightDecl, MaterialFinish, MatterDecl, MeshMaterial, ParticlesDecl, StageDecl, SurfaceDecl } from '../schema';
+import type { ClothDecl, EnvironmentDecl, GlassDecl, GooDecl, LightDecl, MaterialFinish, MatterDecl, MeshMaterial, ParticlesDecl, StageDecl, SurfaceDecl } from '../schema';
 import { apparitionControls } from '../../forge/apparitionLook';
 import { mercurialControls, SPECIES_OPTIONS } from '../../forge/mercurial';
 import type { Family, ParamValue, PortType } from './graph';
@@ -97,6 +97,7 @@ export interface NodeDef {
   cloth?(c: EmitContext): ClothDecl;
   surface?(c: EmitContext): SurfaceDecl;
   particles?(c: EmitContext): ParticlesDecl;
+  goo?(c: EmitContext): GooDecl;
   environment?(c: EmitContext): { environment: EnvironmentDecl; optics?: StageDecl['optics'] };
   light?(c: EmitContext): LightDecl;
   camera?(c: EmitContext): Record<string, unknown>;
@@ -537,6 +538,35 @@ const forms: NodeDef[] = [
       size: c.m('size'),
       flow: c.m('flow'),
       color: c.mc('color') as never,
+    }),
+  },
+  {
+    type: 'goo', label: 'Goo', family: 'form',
+    description: 'Stylised liquid: blobs that drift on a current in zero gravity, string out, split and merge, splash onto the floor and stage spheres, and burst on the beat. Pink and blue swirls, chrome, glass or glow; a picture can ride it. Connect to Goo on Output.',
+    inputs: [], outputs: [{ key: 'out', label: 'Goo', type: 'goo' }],
+    params: [
+      select('finish', 'Finish', [['milk', 'Milk'], ['chrome', 'Chrome'], ['iridescent', 'Iridescent'], ['glass', 'Glass'], ['glow', 'Glow']], 'milk'),
+      color('colorA', 'Color A', [245, 92, 172]), color('colorB', 'Color B', [72, 150, 255]),
+      num('swirl', 'Swirl', 0, 3, 0.6), num('swirlScale', 'Swirl scale', 0.1, 8, 1.6),
+      int('count', 'Blobs', 4, 256, 72), num('sizeMin', 'Smallest (m)', 0.01, 0.5, 0.05, 0.005), num('sizeMax', 'Largest (m)', 0.02, 1, 0.22, 0.01),
+      num('centerY', 'Height (m)', -1, 5, 1.2), num('spread', 'Spread (m)', 0.2, 4, 1.1),
+      num('flow', 'Current', 0, 6, 1.2), num('flowScale', 'Current scale', 0.1, 6, 1.3), num('speed', 'Speed', 0, 4, 1),
+      num('cohesion', 'Cohesion', 0, 6, 0.9), num('merge', 'Merge', 0.01, 0.5, 0.12, 0.005), num('stretch', 'Stretch', 0, 1.5, 0.35),
+      num('wobble', 'Wobble', 0, 2, 0.6), num('gravity', 'Gravity (m/s²)', -20, 20, 0), num('drag', 'Drag', 0, 8, 0.9),
+      { key: 'floor', label: 'Splash on the floor', kind: 'toggle', default: true },
+      num('splash', 'Beat splash', 0, 12, 3), num('react', 'Kick reaction', 0, 2, 0.6),
+      num('roughness', 'Roughness', 0.01, 1, 0.08), num('glow', 'Glow', 0, 8, 0), num('ior', 'Glass IOR', 1, 2.5, 1.33),
+      num('pictureMix', 'Picture', 0, 1, 0), num('pictureScale', 'Picture scale', 0.1, 8, 1),
+      int('seed', 'Seed', 0, 9999, 7),
+    ],
+    goo: (c) => ({
+      finish: String(c.v('finish')) as GooDecl['finish'],
+      colorA: c.mc('colorA') as never, colorB: c.mc('colorB') as never,
+      center: [0, Number(c.v('centerY')), 0],
+      floor: !!c.v('floor'),
+      ...Object.fromEntries(['swirl', 'swirlScale', 'count', 'sizeMin', 'sizeMax', 'spread', 'flow', 'flowScale', 'speed', 'cohesion',
+        'merge', 'stretch', 'wobble', 'gravity', 'drag', 'splash', 'react', 'roughness', 'glow', 'ior', 'pictureMix', 'pictureScale', 'seed']
+        .map((k) => [k, c.m(k)])),
     }),
   },
   {
@@ -1125,6 +1155,7 @@ const output: NodeDef = {
     { key: 'cloth', label: 'Cloth', type: 'cloth', multi: true },
     { key: 'surfaces', label: 'Stage', type: 'surface', multi: true },
     { key: 'particles', label: 'Swarm', type: 'particles' },
+    { key: 'goo', label: 'Goo', type: 'goo' },
     { key: 'lights', label: 'Lights', type: 'light', multi: true },
     { key: 'environment', label: 'Sky & Optics', type: 'environment' },
     { key: 'pelagic', label: 'Life', type: 'pelagic' }, { key: 'school', label: 'School', type: 'school' },

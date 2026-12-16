@@ -189,6 +189,22 @@ export interface ParticlesDecl {
   flow?: Ref<number>;
 }
 
+/** Goo: stylised zero-gravity liquid, traced exactly per pixel (native `goo.rs`). */
+export interface GooDecl {
+  /** Numbers: count, sizeMin, sizeMax, spread, flow, flowScale, speed, cohesion, merge, stretch,
+   *  wobble, drag, splash, react, roughness, glow, ior, swirl, swirlScale, pictureMix, pictureScale, seed. */
+  [key: string]: unknown;
+  center?: [number, number, number];
+  gravity?: Ref<number>;
+  floor?: boolean;
+  finish?: 'milk' | 'chrome' | 'iridescent' | 'glass' | 'glow';
+  colorA?: Ref<[number, number, number]>;
+  colorB?: Ref<[number, number, number]>;
+}
+export const GOO_NUMBERS = ['count', 'sizeMin', 'sizeMax', 'spread', 'flow', 'flowScale', 'speed', 'cohesion', 'merge', 'stretch',
+  'wobble', 'drag', 'splash', 'react', 'roughness', 'glow', 'ior', 'swirl', 'swirlScale', 'pictureMix', 'pictureScale', 'seed', 'gravity'] as const;
+const GOO_FINISHES = ['milk', 'chrome', 'iridescent', 'glass', 'glow'];
+
 /** Reflected HDR sky/studio environment & ambient balance. */
 export interface EnvironmentDecl {
   kind?: 'studio' | 'dusk';
@@ -243,6 +259,7 @@ export interface StageDecl {
   matter?: MatterDecl;
   surfaces?: SurfaceDecl[];
   particles?: ParticlesDecl;
+  goo?: GooDecl;
 }
 
 /** Engine services a bundle opts into: the shared 64³ fluid (its smoke
@@ -452,7 +469,7 @@ export function validateManifest(raw: unknown): { manifest?: ApparitionManifest;
 
   const stage: StageDecl = isObject(raw.stage) ? normalizeStage(raw.stage, bad, refOk) : {};
   const hasWorld = !!(stage.pelagic && ['mirrors', 'medusae', 'crystals', 'plants'].some(k => stage.pelagic?.[k] !== undefined));
-  const hasSubsystem = !!(stage.matter || stage.cloth?.length || stage.surfaces?.length || stage.particles);
+  const hasSubsystem = !!(stage.matter || stage.cloth?.length || stage.surfaces?.length || stage.particles || stage.goo);
   if (!rawMeshes.length && !hasWorld && !hasSubsystem)
     bad('declares no meshes or Mercurial world');
   const capabilities: ApparitionCapability[] = (Array.isArray(raw.capabilities) ? raw.capabilities : []).flatMap((c: unknown) => {
@@ -677,6 +694,27 @@ function normalizeStage(
       ...(pt.color !== undefined ? { color: pt.color } : {}),
       ...(pt.flow !== undefined ? { flow: pt.flow } : {}),
     };
+  }
+  if (isObject(s.goo)) {
+    const g = s.goo;
+    const goo: GooDecl = {};
+    for (const k of GOO_NUMBERS) {
+      if (g[k] === undefined) continue;
+      refOk(`stage.goo.${k}`, g[k], isNum);
+      goo[k] = g[k];
+    }
+    for (const k of ['colorA', 'colorB']) {
+      if (g[k] === undefined) continue;
+      refOk(`stage.goo.${k}`, g[k], isVec3);
+      goo[k] = g[k];
+    }
+    if (isVec3(g.center)) goo.center = g.center;
+    if (typeof g.floor === 'boolean') goo.floor = g.floor;
+    if (typeof g.finish === 'string') {
+      if (GOO_FINISHES.includes(g.finish)) goo.finish = g.finish as GooDecl['finish'];
+      else bad(`stage.goo.finish must be one of ${GOO_FINISHES.join(', ')}`);
+    }
+    out.goo = goo;
   }
   return out;
 }

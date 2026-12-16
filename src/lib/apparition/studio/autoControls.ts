@@ -92,6 +92,18 @@ function choose(g: ApparitionGraph, budget: number): Pick[] {
     if (!def) continue;
     // Stage producers (swarm, matter, cloth, surfaces) take their settings from the manifest, not a wire.
     if (STAGE_ONLY.has(n.type)) continue;
+    if (n.type === 'goo') {
+      add(n, 'colorA', 'Color A', 'Goo', 0);
+      add(n, 'colorB', 'Color B', 'Goo', 0);
+      add(n, 'flow', 'Current', 'Goo', 2);
+      add(n, 'stretch', 'Stretch', 'Goo', 3);
+      add(n, 'merge', 'Merge', 'Goo', 4);
+      add(n, 'swirl', 'Swirl', 'Goo', 4);
+      add(n, 'splash', 'Beat splash', 'Goo', 5);
+      add(n, 'gravity', 'Gravity', 'Goo', 6);
+      add(n, 'glow', 'Glow', 'Goo', 6);
+      continue;
+    }
     if (def.family === 'form' && !['sdfShape', 'sdfCombine', 'customWgsl'].includes(n.type)) {
       const t = first(n, THICKNESS);
       if (t) add(n, t, 'Thickness', 'Shape', 1);
