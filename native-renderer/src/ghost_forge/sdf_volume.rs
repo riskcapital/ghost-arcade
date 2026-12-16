@@ -326,7 +326,7 @@ struct Volume {
     emissive: vec4f,
     mill: vec4f,
     liquid: vec4f,        // liquid flag (one tint, refraction reach from the skin), hollow wall m (drawn as |d + w| - w), caustics (> 0 water, < 0 lava), time s
-    mill_scale: vec4f, // core radius multiplier, placement scale
+    mill_scale: vec4f, // core radius multiplier, placement scale, loop period, glass normal width (voxels, 0 = 1.2)
     place: mat4x4f,
     unplace: mat4x4f,
 };
@@ -1241,7 +1241,8 @@ fn fs_glass(in: BoxOut) -> SdfOut {
         th += sdf(ro + rd * th) / max(abs(dot(rd, sdf_normal(ro + rd * th))), 0.25);
     }
     let p = ro + rd * th;
-    let n = bumped(p, sdf_normal_h(p, (vol.bmin.w * vol.mill_scale.y) * 1.2));
+    let normal_w = select(1.2, vol.mill_scale.w, vol.mill_scale.w > 0.0);
+    let n = bumped(p, sdf_normal_h(p, (vol.bmin.w * vol.mill_scale.y) * normal_w));
     let v = -rd;
     let n_v = max(dot(n, v), 1e-4);
     let ior = vol.glass.x;
@@ -1268,7 +1269,7 @@ fn fs_glass(in: BoxOut) -> SdfOut {
         let d = sdf(q);
         q -= sdf_normal(q) * d;
     }
-    let n_out = sdf_normal_h(q, vox * 1.6);
+    let n_out = sdf_normal_h(q, vox * max(1.6, vol.mill_scale.w));
     let absorb = exp(-vol.absorb.rgb * travelled);
     // Dispersion over seven wavelengths, red (k = 0) to violet (k = 6),
     // each weighted into rgb: a smooth rainbow at the edges rather than
@@ -1479,6 +1480,10 @@ pub(crate) struct SdfVolume {
     /// Above 0: the field is a cavity (`cavity.rs`) and draws as its wall,
     /// this thick (m).
     pub(crate) hollow: f32,
+    /// Glass shading normal's gradient width in voxels (0: the presets' 1.2).
+    /// A fine model grid needs a wider one: trilinear filtering's few bits
+    /// of fraction ripple a narrow gradient at the voxel rate.
+    pub(crate) normal_voxels: f32,
     /// A liquid's light: > 0 water caustics this strong, < 0 lava (a
     /// cooling crust over its glow); and the clock they move by (s).
     pub(crate) caustics: f32,
@@ -1900,6 +1905,7 @@ impl SdfVolume {
             over_backdrop: false,
             liquid: false,
             hollow: 0.0,
+            normal_voxels: 0.0,
             caustics: 0.0,
             caustic_time: 0.0,
             dims,
@@ -2035,7 +2041,7 @@ impl SdfVolume {
             glow: [l.seam_glow[0], l.seam_glow[1], l.seam_glow[2], if self.over_backdrop { 1.0 } else { 0.0 }],
             emissive: [l.emissive[0], l.emissive[1], l.emissive[2], if self.coarse { 1.0 } else { 0.0 }],
             liquid: [if self.liquid { 1.0 } else { 0.0 }, self.hollow, self.caustics, self.caustic_time % 600.0],
-            mill_scale: [s.mill_scale, self.place[1][1], s.mill_loop_period, 0.0],
+            mill_scale: [s.mill_scale, self.place[1][1], s.mill_loop_period, self.normal_voxels],
             place: self.place,
             unplace: inverse(&self.place),
         };

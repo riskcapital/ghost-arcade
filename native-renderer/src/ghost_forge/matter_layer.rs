@@ -1403,6 +1403,8 @@ impl MatterLayer {
                     volume.encode_voxelize(device, encoder, c.vertices, c.indices, c.index_count, c.model, shell);
                     volume.set_picture(device, encoder, &self.matter.sdf, None);
                     volume.hollow = 0.0;
+                    // Its fine glass grid (FILL_GRID) shades with a wider gradient.
+                    volume.normal_voxels = if fill { 2.5 } else { 0.0 };
                     if fill && !desc.solid {
                         // Its inside, drawn as the shell round it. The
                         // voxelizer measures 3 voxels out: the spout goes

@@ -131,7 +131,11 @@ impl Stills {
         let mut layer = self.layer();
         let (out, view) = output(&self.gpu, self.width, self.height);
         let (best, median) = time_frames(&self.gpu, &mut layer, &desc, &view);
-        frame(&self.gpu, &mut layer, &desc, 2.0, &view);
+        // The still: time keeps moving forward (stepping back would be a cut
+        // and drop the temporal history), settled over a dozen frames.
+        for k in 0..12 {
+            frame(&self.gpu, &mut layer, &desc, 3.0 + k as f32 / 60.0, &view);
+        }
         let _ = self.gpu.device.poll(wgpu::PollType::wait_indefinitely());
         let mut pixels = read_texture(&self.gpu, &out, 4);
         caption(&mut pixels, self.width, self.height, &format!("{label} - {median:.2} MS GPU"));
