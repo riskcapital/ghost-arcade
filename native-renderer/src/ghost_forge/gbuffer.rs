@@ -343,6 +343,28 @@ const MESH_SHADER: &str = r#"
 @group(1) @binding(1) var base_tex: texture_2d<f32>;
 @group(1) @binding(2) var base_smp: sampler;
 @group(1) @binding(5) var facade_tex: texture_2d<f32>;
+@group(1) @binding(6) var<storage,read> runoff_grid: array<u32>;
+
+// The contact kernel records the most recent wet tick. Interpolate the
+// decayed values, never the timestamps (zero means untouched).
+fn wet_film(world: vec3f) -> f32 {
+    if arrayLength(&runoff_grid)<=4u { return 0.; }
+    let p=(world+vec3f(1.,0.,1.))*32.-0.5;
+    if any(p<vec3f(-1.)) || any(p>=vec3f(64.,80.,64.)) { return 0.; }
+    let f=fract(p);
+    var w=0.;
+    for(var i=0u;i<8u;i++) {
+        let o=vec3u(i,i>>1u,i>>2u)&vec3u(1u);
+        let c=clamp(vec3i(floor(p))+vec3i(o),vec3i(0),vec3i(63,79,63));
+        let stamp=runoff_grid[4u+u32(c.x+64*(c.y+80*c.z))];
+        if stamp!=0u {
+            let k=select(1.-f,f,o>vec3u(0u));
+            let age=f32(runoff_grid[0]-stamp)*bitcast<f32>(runoff_grid[2]);
+            w+=k.x*k.y*k.z*(1.-smoothstep(0.,1.,age));
+        }
+    }
+    return smoothstep(0.,0.68,w)*bitcast<f32>(runoff_grid[1]);
+}
 
 struct VsOut {
     @builtin(position) clip: vec4f,
@@ -634,6 +656,10 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
         // Pits and streaks hold a little more roughness; frost much more.
         rough = clamp(rough * (1.0 + (micro_h - 0.5) * 0.4 * draw.finish2.w) + select(0.0, 0.35 * draw.finish2.w * micro_h, micro == 6), 0.03, 1.0);
     }
+    let film_wet = wet_film(in.world);
+    albedo *= 1.-0.42*film_wet*(1.-metal);
+    rough = mix(rough,min(rough,0.055),film_wet);
+    cc = mix(cc,1.,film_wet);
     let a = sqrt(rough * rough * rough * rough + variance);
     let coat_a = sqrt(0.0004 + variance);
     let sheen = draw.params.z * (1.0 - metal);
@@ -1165,6 +1191,8 @@ impl Pose {
 }
 
 pub(crate) struct GeometryPasses {
+    pub(super) film: Option<wgpu::Buffer>,
+    dry: wgpu::Buffer,
     poses: Vec<Pose>,
     mesh: wgpu::RenderPipeline,
     shadow: wgpu::RenderPipeline,
@@ -1187,6 +1215,11 @@ impl GeometryPasses {
         let draw_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Forge Draw Layout"),
             entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 6, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None },
+                    count: None,
+                },
                 uniform_layout_entry(0, wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT),
                 wgpu::BindGroupLayoutEntry {
                     binding: 1,
@@ -1435,7 +1468,10 @@ impl GeometryPasses {
                 view_formats: &[],
             })
             .create_view(&Default::default());
-        Self { facade: None, poses: Vec::new(), mesh, shadow, particles, sculpt_marks, draw_layout, particle_layout, shadow_frame_layout, white, base_sampler, ssr_none: (ssr_none, hiz_none), ssr: None }
+        let dry = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Dry surface"), size: 16, usage: wgpu::BufferUsages::STORAGE, mapped_at_creation: false,
+        });
+        Self { film: None, dry, facade: None, poses: Vec::new(), mesh, shadow, particles, sculpt_marks, draw_layout, particle_layout, shadow_frame_layout, white, base_sampler, ssr_none: (ssr_none, hiz_none), ssr: None }
     }
 
     /// What this frame's reflections read: last frame's picture and depth
@@ -1504,6 +1540,7 @@ impl GeometryPasses {
             label: None,
             layout: &self.draw_layout,
             entries: &[
+                wgpu::BindGroupEntry { binding: 6, resource: self.film.as_ref().unwrap_or(&self.dry).as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(draw.texture.unwrap_or(&self.white)) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.base_sampler) },

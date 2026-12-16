@@ -10,7 +10,7 @@ import { plankton, thermocline } from '../forge/pelagic';
 import type { ParamControl } from '$lib/renderer/gpuShaderTypes';
 import type { LiveEmitterSet } from '$lib/control/liveEmitters';
 import { liveMatterFields } from '../forge/forgeMatter';
-import { PARAM_SLOTS, POUR_SETTINGS, type PourKey, type ApparitionBundle, type ApparitionManifest, type LightDecl, type MeshMaterial, type Ref } from './schema';
+import { PARAM_SLOTS, POUR_SETTINGS, pourGroup, type PourKey, type ApparitionBundle, type ApparitionManifest, type LightDecl, type MeshMaterial, type Ref } from './schema';
 
 /** The stage controls every Apparition system gets after its own. */
 export function stageControls(manifest: ApparitionManifest): ParamControl[] {
@@ -46,13 +46,21 @@ export function stageControls(manifest: ApparitionManifest): ParamControl[] {
       controls.push({ kind: 'pad', group: 'Emitter', key: 'flow_pad', label: 'Emitter from above', x: 'flow_nozzleX', y: 'flow_nozzleZ', min: -0.8, max: 0.8 });
     }
     for (const [key, label, min, max, def] of POUR_SETTINGS) {
+      if (key === 'bFlow' || key === 'cFlow') {
+        const prefix = key === 'bFlow' ? 'b' : 'c';
+        const x = prefix === 'b' ? 'bX' : 'cX';
+        const z = prefix === 'b' ? 'bZ' : 'cZ';
+        if (free(prefix+'Pad') && free(x) && free(z) && typeof m.flow[x] !== 'string' && typeof m.flow[z] !== 'string') {
+          controls.push({ kind: 'pad', group: pourGroup(key), key: 'flow_'+prefix+'Pad', label: 'Position from above', x: 'flow_'+x, y: 'flow_'+z, min: -0.8, max: 0.8 });
+        }
+      }
       const v = m.flow[key] ?? def;
       if (typeof v === 'number' && free(key)) controls.push({
-        kind: 'slider', group: /^(nozzle|jet|sheet)/.test(key) ? 'Emitter' : 'Fluid forces',
-        key: 'flow_' + key, label, min, max, default: v, step: key === 'jetRadius' ? 0.0005 : 0.01,
+        kind: 'slider', group: pourGroup(key),
+        key: 'flow_' + key, label, min, max, default: v, step: key.endsWith('Radius') ? 0.0005 : 0.01,
       });
     }
-    for (const [key, label, min, max] of [['pour', 'Pour rate', 0, 3], ['viscosity', 'Viscosity', 0.1, 6]] as const) {
+    for (const [key, label, min, max] of [['pour', 'Master pour', 0, 3], ['viscosity', 'Viscosity', 0.1, 6]] as const) {
       const v = m[key] ?? 1;
       if (typeof v === 'number' && free(key)) controls.push({ kind: 'slider', group: 'Emitter', key: 'flow_' + key, label, min, max, default: v, step: 0.01 });
     }
@@ -207,6 +215,11 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
       viscosity: read('viscosity', matter.viscosity, 1), pour,
       ...(flow ? {
         style: value('flow_style') ?? matter.style ?? 'ink',
+        primaryFlow: f.primaryFlow, wetness: f.wetness, drySeconds: f.drySeconds, foam: f.foam, spray: f.spray, drips: f.drips,
+        auxiliaries: [
+          { flow: f.bFlow, radius: f.bRadius, nozzle: [f.bX, f.bY, f.bZ], jet: [f.bJetX, f.bJetY, f.bJetZ] },
+          { flow: f.cFlow, radius: f.cRadius, nozzle: [f.cX, f.cY, f.cZ], jet: [f.cJetX, f.cJetY, f.cJetZ] },
+        ],
         nozzle: [f.nozzleX, f.nozzleY, f.nozzleZ], jet: [f.jetX, f.jetY, f.jetZ],
         gravity: [f.gravityX, f.gravityY, f.gravityZ], jetRadius: f.jetRadius, sheet: f.sheet,
         simSpeed: f.simSpeed, adhesion: f.adhesion, cohesion: f.cohesion, swirl: f.swirl,

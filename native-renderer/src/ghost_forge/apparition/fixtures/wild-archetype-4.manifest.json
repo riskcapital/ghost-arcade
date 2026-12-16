@@ -19,18 +19,12 @@
       "castsShadow": true,
       "material": {
         "albedo": "$node_88hj8c",
-        "metallic": 0.78,
-        "roughness": 0.08,
+        "metallic": 0.68,
+        "roughness": 0.09,
         "clearcoat": 0.8,
-        "glow": 7.77,
-        "finish": "opal",
-        "finishAmount": 0.84,
-        "coatingColor": [
-          0.4647,
-          0.3636,
-          0.687
-        ],
-        "lightReach": 0.57
+        "glow": 6.29,
+        "finish": "iridescent",
+        "finishAmount": 0.45
       }
     }
   ],
@@ -50,7 +44,7 @@
       "min": 0.1,
       "max": 2.5,
       "step": 0.012,
-      "default": 0.85
+      "default": 1.43
     },
     {
       "kind": "slider",
@@ -60,7 +54,7 @@
       "min": 0,
       "max": 2.5,
       "step": 0.0125,
-      "default": 1.34
+      "default": 1.28
     },
     {
       "key": "node_5n50el",
@@ -70,7 +64,7 @@
       "min": 0.1,
       "max": 6,
       "step": 0.01,
-      "default": 2.17
+      "default": 1.91
     },
     {
       "key": "node_1mzpzeh",
@@ -80,7 +74,7 @@
       "min": 0,
       "max": 3,
       "step": 0.01,
-      "default": 1.33
+      "default": 1.58
     },
     {
       "key": "node_74dsc6",
@@ -100,7 +94,7 @@
       "min": 0.15,
       "max": 2.2,
       "step": 0.01,
-      "default": 0.48
+      "default": 0.67
     },
     {
       "key": "node_m7h9zy",
@@ -110,7 +104,7 @@
       "min": 0,
       "max": 1,
       "step": 0.01,
-      "default": 0.17
+      "default": 0.14
     },
     {
       "key": "node_1cxl9bu",
@@ -130,7 +124,7 @@
       "min": 0,
       "max": 1,
       "step": 0.01,
-      "default": 0.1
+      "default": 0.09
     },
     {
       "key": "node_umeuc",
@@ -160,7 +154,7 @@
       "min": 0,
       "max": 4,
       "step": 0.01,
-      "default": 0.28
+      "default": 0.35
     },
     {
       "key": "node_88hj8c",
@@ -168,9 +162,9 @@
       "label": "Base color",
       "kind": "color",
       "default": [
-        184,
-        222,
-        198
+        244,
+        237,
+        242
       ]
     },
     {
@@ -181,7 +175,7 @@
       "min": 0,
       "max": 6000,
       "step": 10,
-      "default": 1607
+      "default": 1700
     },
     {
       "key": "node_1dye4ow",
@@ -191,7 +185,7 @@
       "min": 0,
       "max": 6000,
       "step": 10,
-      "default": 1593
+      "default": 1865
     },
     {
       "key": "node_11xvd36",
@@ -201,41 +195,41 @@
       "min": 0,
       "max": 6000,
       "step": 10,
-      "default": 1575
+      "default": 1951
     }
   ],
   "looks": [],
   "stage": {
     "camera": {
-      "orbit": 0.27,
-      "distance": 3.85,
-      "height": 0.47,
+      "orbit": -0.41,
+      "distance": 4.08,
+      "height": 0.52,
       "target": [
         0,
         0.92,
         0
       ],
-      "lens": 55,
+      "lens": 56,
       "focus": 3.3,
-      "fStop": 3.55,
-      "orbitSpeed": -0.05,
-      "dolly": 0.39,
+      "fStop": 3.87,
+      "orbitSpeed": -0.18,
+      "dolly": 0.15,
       "dollyPeriod": 24,
-      "drift": 0.11
+      "drift": 0.05
     },
     "environment": {
-      "kind": "studio",
-      "azimuth": -2.38,
-      "elevation": 0.31,
-      "sunIntensity": 339.11,
-      "strips": 14.26
+      "kind": "dusk",
+      "azimuth": 2.32,
+      "elevation": 0.24,
+      "sunIntensity": 308.82,
+      "strips": 10.34
     },
     "lights": [
       {
         "position": [
-          -2.46,
-          4.24,
-          2.72
+          -2.24,
+          4.82,
+          2.97
         ],
         "color": [
           1,
@@ -243,13 +237,13 @@
           0.23489525921588023
         ],
         "intensity": "$node_iu3vvb",
-        "angle": 0.41
+        "angle": 0.47
       },
       {
         "position": [
-          2.41,
-          4.18,
-          -1.8
+          2.62,
+          4.56,
+          -2.14
         ],
         "color": [
           0.36859092219748707,
@@ -257,13 +251,13 @@
           1
         ],
         "intensity": "$node_1dye4ow",
-        "angle": 0.54
+        "angle": 0.61
       },
       {
         "position": [
           0,
-          5.55,
-          0.74
+          5.79,
+          -1.28
         ],
         "color": [
           0.04777575355617064,
@@ -271,71 +265,93 @@
           0.6523701054108211
         ],
         "intensity": "$node_11xvd36",
-        "angle": 0.39
+        "angle": 0.52
       }
     ],
     "matter": {
       "flow": {
+        "primaryFlow": 1,
         "nozzleX": -0.33,
-        "nozzleY": 1.9,
+        "nozzleY": 2.02,
         "nozzleZ": 0.02,
-        "jetRadius": 0.04,
+        "jetRadius": 0.05,
         "sheet": 0.12,
         "jetX": 0.792,
         "jetY": -1.2,
         "jetZ": 0,
         "gravityX": 0,
-        "gravityY": -6.85,
+        "gravityY": -7.05,
         "gravityZ": 0,
         "adhesion": 3,
         "cohesion": 1,
-        "swirl": 0.73,
-        "turbulence": 0.97,
+        "swirl": 2.26,
+        "turbulence": 0.74,
         "simSpeed": 1,
-        "impulse": 0
+        "impulse": 0,
+        "wetness": 0.85,
+        "drySeconds": 5,
+        "foam": 0.42,
+        "spray": 0.78,
+        "drips": 0.77,
+        "bFlow": 0.6,
+        "bRadius": 0.045,
+        "bX": 0.48,
+        "bY": 1.85,
+        "bZ": 0.12,
+        "bJetX": -1.15,
+        "bJetY": -1,
+        "bJetZ": -0.25,
+        "cFlow": 0,
+        "cRadius": 0.038,
+        "cX": 0,
+        "cY": 1.7,
+        "cZ": -0.56,
+        "cJetX": 0,
+        "cJetY": -0.5,
+        "cJetZ": 1.6
       },
       "stageCollision": true,
       "liquidSurface": true,
       "preset": "gold-pour",
       "material": "gold",
-      "style": "mercury",
+      "style": "lava",
       "viscosity": "$node_5n50el",
       "pour": "$pourMorph",
       "morphSpeed": "$node_1mzpzeh",
-      "ior": 1.69,
+      "ior": 1.72,
       "dispersion": 0.03,
-      "frost": 0.06,
-      "size": 1.22,
-      "deform": 0.64,
-      "goo": 1.22,
-      "twist": -0.67,
-      "clarity": 0.28,
+      "frost": 0.07,
+      "size": 0.96,
+      "deform": 0.53,
+      "goo": 1.28,
+      "twist": -0.69,
+      "clarity": 0.16,
       "tint": [
         0.3686,
         0.2195,
         1
       ],
-      "tintAmount": 0.26,
+      "tintAmount": 0.15,
       "liquidColour": [
-        0.7227,
-        0.6661,
-        0.5732
+        1,
+        0.1062,
+        0.017
       ],
       "backdrop": "black",
       "floor": true
     },
     "fog": {
-      "density": 0.01
+      "density": 0.02
     },
     "optics": {
-      "bloom": 0.06,
-      "exposure": 1.22,
-      "ssr": 0.91,
+      "bloom": 0.08,
+      "exposure": 0.98,
+      "ssr": 0.89,
       "taa": true,
       "caustics": "auto",
-      "causticStrength": 2.38,
+      "causticStrength": 2.04,
       "streak": 0.01,
-      "dispersion": 0.01,
+      "dispersion": 0,
       "vignette": 0.28,
       "shutter": 0
     }

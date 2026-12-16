@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { PARAM_SLOTS } from '../schema';
+  import { POUR_SETTINGS, pourGroup, PARAM_SLOTS } from '../schema';
   import { tick } from 'svelte';
   import { completeWithAI } from '$lib/api/ai-client';
   import { compileGraph, type CompileResult } from '../compiler';
@@ -372,6 +372,13 @@
 
   // ── Settings ─────────────────────────────────────────────────────────
   const selectedNode = $derived(selected ? (nodeById.get(selected) ?? null) : null);
+  let liquidTab = $state('Material');
+  const liquidTabs = ['Material', 'Emitter', 'Emitter B', 'Emitter C', 'Fluid forces', 'Surface detail'];
+  function liquidGroup(key: string) {
+    if (['stageCollision', 'floor', 'pour'].includes(key)) return 'Emitter';
+    if (key === 'liquidSurface') return 'Surface detail';
+    return POUR_SETTINGS.some(([k]) => k === key) ? pourGroup(key) : 'Material';
+  }
   const selectedDef = $derived(selectedNode ? (defOf(selectedNode) ?? null) : null);
   const wiredPin = (node: string, port: string) => graph.wires.find((w) => w.to.node === node && w.to.port === port);
 
@@ -798,7 +805,20 @@
         {#if selectedNode && selectedDef}
           <h3>{selectedDef.label}</h3>
           <p class="desc">{selectedDef.description}</p>
-          {#each selectedDef.params as p (p.key)}
+          {@const liquid = selectedNode.type === 'matterSystem' && selectedNode.values.preset !== 'morph-glass'}
+          {#if liquid}
+            <div class="liquid-tabs">
+              {#each liquidTabs as tab}
+                <button aria-pressed={liquidTab === tab} onclick={() => liquidTab = tab}>{tab}</button>
+              {/each}
+            </div>
+            {#if liquidTab === 'Surface detail'}
+              <p class="hint">Smooth liquid surface enables wet trails, foam, spray and drops.</p>
+            {:else if liquidTab.startsWith('Emitter ')}
+              <p class="hint">Raise Flow to open this nozzle. Master pour controls all three streams.</p>
+            {/if}
+          {/if}
+          {#each selectedDef.params.filter(p => selectedNode?.type !== 'matterSystem' || p.key === 'preset' || liquidGroup(p.key) === (liquid ? liquidTab : 'Material')) as p (p.key)}
             {@const wire = wiredPin(selectedNode.id, p.key)}
             {@const setting = result.settings?.find(s => s.node === selectedNode?.id && s.param === p.key)}
             {@const pref = selectedNode.layerControls?.[p.key]}
@@ -1328,6 +1348,8 @@
     margin: 0 0 10px;
     line-height: 1.4;
   }
+  .liquid-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 10px 0; }
+  .liquid-tabs button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
   .publish-controls { margin: 10px 0; font-size: 12px; }
   .publish-controls summary { cursor: pointer; color: var(--accent); }
   .publish-controls button { display: block; text-align: left; width: 100%; margin: 3px 0; }

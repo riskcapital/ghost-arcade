@@ -266,6 +266,7 @@ impl GlassShape {
 /// Studio controls stay outside SolverKey so a performed gesture preserves the pool.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Jet {
+    flow: f32,
     position: Vec3,
     velocity: Vec3,
     radius: f32,
@@ -281,6 +282,7 @@ struct Jet {
 impl Jet {
     fn parse(v: &Value) -> Self {
         Self {
+            flow: num(v,"primaryFlow",0.,2.,1.),
             position: vec3_of(&v["nozzle"], 2.4).unwrap_or([0., 1.85, 0.]),
             velocity: vec3_of(&v["jet"], 4.).unwrap_or([0., -1.2, 0.]),
             radius: num(v, "jetRadius", 0.0125, 0.14, 0.055),
@@ -319,6 +321,9 @@ pub(crate) struct MatterDesc {
     pub(crate) contact: bool,
     surface: bool,
     jet: Option<Jet>,
+    auxiliaries: [Option<Emitter>; 2],
+    pub(super) detail: [f32; 4],
+    pub(super) dry_seconds: f32,
     /// Morph speed (volume seconds per second).
     pub(crate) morph_speed: f32,
     /// 0..1: rising edges kick the morph and splash the pool.
@@ -460,6 +465,15 @@ impl MatterDesc {
             viscosity: num(v, "viscosity", 0.1, 8.0, 1.0),
             contact: v["stageCollision"].as_bool().unwrap_or(false),
             surface: v["liquidSurface"].as_bool().unwrap_or(false),
+            auxiliaries: std::array::from_fn(|i| {
+                let j = v.get("auxiliaries")?.get(i)?;
+                let flow = num(j, "flow", 0., 2., 0.);
+                if flow <= 0. { return None; }
+                Some(Emitter { position: vec3_of(&j["nozzle"], 2.4)?, velocity: vec3_of(&j["jet"], 4.)?,
+                    radius: num(j, "radius", 0.0125, 0.14, 0.045) * flow.sqrt(), rate: 0., extent: [0.; 3], inside: false })
+            }),
+            detail: ["wetness", "foam", "spray", "drips"].map(|k| num(v, k, 0., 1., 0.)),
+            dry_seconds: num(v, "drySeconds", 0.2, 30., 5.),
             jet: v.get("nozzle").map(|_| Jet::parse(v)),
             pour: num(v, "pour", 0.0, 3.0, 1.0),
             morph_speed: num(v, "morphSpeed", 0.0, 4.0, 1.0),
@@ -1348,6 +1362,17 @@ impl MatterLayer {
         self.solver.as_ref().map_or(0, |(_, s)| s.active)
     }
 
+    pub(super) fn runoff_inputs(&self, desc: &MatterDesc) -> Option<(&MpmSolver, &SdfVolume, &SdfVolume, Vec3)> {
+        if !desc.surface || !desc.detail.iter().any(|v| *v > 0.) { return None; }
+        let jet = desc.jet?;
+        let solver = &self.solver.as_ref()?.1;
+        if solver.active == 0 { return None; }
+        let shape = self.contact_volume.as_ref().or_else(|| self.volume.as_ref().map(|v| &v.1))?;
+        let mut gravity = jet.gravity;
+        if let Some([x,z]) = desc.tilt { gravity[0] += x; gravity[2] += z; }
+        Some((solver, shape, self.liquid.as_ref()?, gravity))
+    }
+
     /// Build the volume and step the solver for this frame.
     pub(crate) fn step(
         &mut self,
@@ -1553,6 +1578,9 @@ impl MatterLayer {
             // Filled to `amount` of the inside, at the solver's rest density.
             Some(c) => (desc.amount * FILL_SHARE * c.volume / POUR_DOMAIN.dx.powi(3) * LIQUID_PPC).clamp(2_000.0, MODEL_POUR_MAX) as u32,
             None if over_model => (MODEL_POUR_MIN + desc.amount * (MODEL_POUR_MAX - MODEL_POUR_MIN)) as u32,
+            // The legacy 12k glass pool can recycle a three-way jet before
+            // it reaches the glass. Keep the allocation fixed across live edits.
+            None if desc.jet.is_some() && desc.preset == MatterPreset::GoldOverGlass => desc.max_particles.max(100_000),
             None => desc.max_particles,
         };
         let floor = (!over_model && desc.jet.is_none()) || desc.floor || fill;
@@ -1642,17 +1670,27 @@ impl MatterLayer {
         }
         // The level thickens the pour; a kick adds a burst.
         let rate = desc.pour * (1.0 + desc.impulse) * if self.splash > 0 { 1.6 } else { 1.0 };
-        solver.emitter = if rate > 0.01 {
+        let primary_flow = desc.jet.map_or(1., |j| j.flow);
+        solver.emitter = if rate > 0.01 && primary_flow > 0. {
             nozzle.velocity = nozzle.velocity.map(|v| v * rate.sqrt());
             nozzle.radius *= rate.sqrt().clamp(0.5, 1.6);
             if let Some(j) = desc.jet {
-                nozzle.radius = nozzle.radius.min(0.14);
+                nozzle.radius = (nozzle.radius * primary_flow.sqrt()).min(0.14);
                 j.constrain(&mut nozzle, solver.domain);
             }
             Some(nozzle)
         } else {
             None
         };
+        solver.auxiliaries = desc.auxiliaries.map(|source| {
+            let j = desc.jet?;
+            if rate <= 0.01 { return None; }
+            let mut e = source?;
+            e.velocity = e.velocity.map(|v| v * rate.sqrt());
+            e.radius = (e.radius * rate.sqrt().clamp(0.5, 1.6)).min(0.14);
+            j.constrain(&mut e, solver.domain);
+            Some(e)
+        });
         solver.fields.clear();
         if self.splash > 0 && fill {
             // Inside a model a kick sloshes the fill.
