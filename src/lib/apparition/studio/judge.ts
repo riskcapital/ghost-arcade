@@ -87,6 +87,13 @@ export function frameStats(data: ArrayLike<number>, w: number, h: number, previo
 const band = (v: number, lo: number, hi: number, soft: number) =>
   v < lo ? Math.max(0, 1 - (lo - v) / soft) : v > hi ? Math.max(0, 1 - (v - hi) / soft) : 1;
 
+/** 1 when the form keeps some room at the frame's edges; lower as it covers and touches all of them. */
+function crowding(s: FrameStats): number {
+  const [x0, y0, x1, y1] = s.bbox;
+  const touching = [x0 <= 0.01, y0 <= 0.01, x1 >= 0.99, y1 >= 0.99].filter(Boolean).length;
+  return touching >= 4 && s.coverage > 0.85 ? 0.45 : touching >= 3 && s.coverage > 0.8 ? 0.7 : 1;
+}
+
 /** The built-ins measured 0.11–0.41 mean, 0.10–0.24 contrast, 0.30–0.98 coverage,
  *  0.013–0.15 detail and 0.04–0.21 motion (frames 0.7 s apart). */
 export function judgeFrame(s: FrameStats): Verdict {
@@ -99,6 +106,8 @@ export function judgeFrame(s: FrameStats): Verdict {
     [band(s.detail, 0.012, 0.22, 0.012), s.detail < 0.012 ? 'little detail' : 'noisy'],
     [band(Math.hypot(s.centroid[0] - 0.5, s.centroid[1] - 0.5), 0, 0.17, 0.14), 'off centre'],
     [band(s.motion, 0.006, 0.3, 0.006), s.motion < 0.006 ? 'static' : 'strobing'],
+    // Spilling over every edge reads as a texture, not a sculpture with room around it.
+    [crowding(s), 'crowds the frame'],
   ];
   let product = 1;
   for (const [v, reason] of parts) {

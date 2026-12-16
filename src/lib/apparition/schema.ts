@@ -27,7 +27,26 @@ export type GlassCore = 'lattice' | 'blobs' | 'fold' | 'still';
 /** A number, or `$key` for a control's value. */
 export type Ref<T> = T | string;
 
+/** Surface finish the render core reads per mesh (thin film, brushed metal,
+ *  subsurface, sheen, micro pattern). Plain values, not control refs. */
+export interface MaterialFinish {
+  iridescence?: number;
+  filmThicknessNm?: number;
+  filmIor?: number;
+  anisotropy?: number;
+  sss?: number;
+  sheen?: number;
+  microPattern?: 'brushed' | 'hammered' | 'frost' | 'stone' | 'liquid';
+  microScale?: number;
+  microStrength?: number;
+}
+const FINISH_NUMBERS: Record<string, [number, number]> = {
+  iridescence: [0, 1], filmThicknessNm: [50, 1200], filmIor: [1, 3], anisotropy: [-1, 1], sss: [0, 1], sheen: [0, 1], microScale: [1, 400], microStrength: [0, 1],
+};
+const MICRO_PATTERNS = ['brushed', 'hammered', 'frost', 'stone', 'liquid'];
+
 export interface MeshMaterial {
+  finish?: MaterialFinish;
   albedo?: Ref<[number, number, number]>;
   metallic?: Ref<number>;
   roughness?: Ref<number>;
@@ -77,6 +96,8 @@ export interface LightDecl {
   color?: [number, number, number];
   intensity?: Ref<number>;
   angle?: number;
+  /** A visible bulb at the light: a glowing sphere of this radius (m). */
+  lamp?: { radius: number; glow: number };
 }
 
 /** A cloth sheet a bundle hangs in its stage (needs the `cloth` capability). */
@@ -250,11 +271,23 @@ export function validateManifest(raw: unknown): { manifest?: ApparitionManifest;
     const mat = isObject(m.material) ? m.material : {};
     refOk(`${where}.material.albedo`, mat.albedo, isVec3);
     for (const k of ['metallic', 'roughness', 'clearcoat', 'glow']) refOk(`${where}.material.${k}`, mat[k], isNum);
+    let finish: MaterialFinish | undefined;
+    if (isObject(mat.finish)) {
+      finish = {};
+      for (const [k, v] of Object.entries(mat.finish)) {
+        if (k === 'microPattern') {
+          if (MICRO_PATTERNS.includes(v as string)) finish.microPattern = v as MaterialFinish['microPattern'];
+          else bad(`${where}.material.finish.microPattern must be one of ${MICRO_PATTERNS.join(', ')}`);
+        } else if (FINISH_NUMBERS[k] && isNum(v)) {
+          (finish as Record<string, number>)[k] = Math.min(FINISH_NUMBERS[k][1], Math.max(FINISH_NUMBERS[k][0], v as number));
+        } else bad(`${where}.material.finish.${k} is not a finish setting`);
+      }
+    }
     return [{
       name: typeof m.name === 'string' && m.name ? m.name.slice(0, 40) : `Mesh ${i + 1}`,
       kind, maxStrips, steps, lanes, count,
       castsShadow: m.castsShadow !== false,
-      material: { albedo: mat.albedo, metallic: mat.metallic, roughness: mat.roughness, clearcoat: mat.clearcoat, glow: mat.glow },
+      material: { albedo: mat.albedo, metallic: mat.metallic, roughness: mat.roughness, clearcoat: mat.clearcoat, glow: mat.glow, ...(finish ? { finish } : {}) },
     }];
   });
   if (vertices > MAX_VERTICES) bad(`meshes hold ${vertices.toLocaleString('en-US')} vertices; the limit is ${MAX_VERTICES.toLocaleString('en-US')}`);
@@ -321,7 +354,9 @@ function normalizeStage(s: Record<string, any>, bad: (m: string) => void): Stage
         bad(`stage.lights[${i}]: needs a position [x, y, z]`);
         return [];
       }
-      return [{ position: l.position, target: isVec3(l.target) ? l.target : undefined, color: isVec3(l.color) ? l.color : undefined, intensity: l.intensity, angle: isNum(l.angle) ? l.angle : undefined }];
+      return [{ position: l.position, target: isVec3(l.target) ? l.target : undefined, color: isVec3(l.color) ? l.color : undefined, intensity: l.intensity, angle: isNum(l.angle) ? l.angle : undefined,
+        ...(isObject(l.lamp) && isNum(l.lamp.radius) && isNum(l.lamp.glow)
+          ? { lamp: { radius: Math.min(0.5, Math.max(0.002, l.lamp.radius)), glow: Math.min(400, Math.max(0, l.lamp.glow)) } } : {}) }];
     });
   }
   if (isObject(s.fog) && isNum(s.fog.density)) out.fog = { density: s.fog.density };

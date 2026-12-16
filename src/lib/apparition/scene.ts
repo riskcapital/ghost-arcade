@@ -140,6 +140,7 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
           albedo: resolve<unknown>(m.material.albedo, [0.7, 0.72, 0.75]),
           metallic: num(m.material.metallic, 1), roughness: num(m.material.roughness, 0.12),
           clearcoat: num(m.material.clearcoat, 0.25), glow: num(m.material.glow, 4),
+          ...(m.material.finish ?? {}),
         },
       };
     }),
@@ -153,6 +154,17 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
       memory: num(manifest.motion.memory, 0.5), regrowth: num(manifest.motion.regrowth, 0.5),
     },
   });
+
+  // Practical lamps: the bulb you see, glowing in the light's color.
+  for (const l of manifest.stage.lights ?? []) {
+    if (!l.lamp) continue;
+    const c = l.color ?? [1, 1, 1];
+    const r = l.lamp.radius;
+    producers.push({
+      kind: 'primitive', shape: 'sphere', position: l.position, scale: [r, r, r], shadow: false,
+      material: { albedo: [0.02, 0.02, 0.02], roughness: 0.4, metallic: 0, emissive: c.map((x) => x * l.lamp!.glow) },
+    });
+  }
 
   // Engine services the bundle declared (capabilities): the shared fluid's
   // smoke, stirred by Conduct fingers, and cloth sheets.
