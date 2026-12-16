@@ -201,6 +201,7 @@ import {
   type VolumetricSpheresNativeGraphState,
 } from '$lib/renderer/shaders/webgpuVolumetricSpheresShader';
 import { buildNativeEffectPassChainGraph, buildCompositeEffectPassChainGraph, buildNativeEffectPassPrecompileCommands, type NativeEffectPassId } from '$lib/renderer/nativeEffectPass';
+import { usesInteractiveStage } from '$lib/forge/interactiveStage';
 import { buildNativePluginGraph, buildNativeHandInputUpdate, buildNativePluginPrecompileCommands, type NativePluginGraphState } from '$lib/renderer/nativePluginGraphs';
 import {
   nativePluginEffectType,
@@ -2076,6 +2077,12 @@ export class NativeRendererSync {
     // (the ink layer draws it); the layer itself stays out of the mix.
     if (!layer.visible && !this.pouredOver(layer)) return null;
     const pluginKind = nativePluginEffectType(layer.source?.effectSource?.effectType);
+    // Apparition Interactive Stage: an Interactive scene's 3D world is drawn
+    // by the core's Forge (interactiveStage.ts); without it (Compatibility
+    // Mode, or the world set to Classic) the Studio's own graph draws it.
+    if (pluginKind === 'performer-world' && usesInteractiveStage(layer.source?.effectSource?.interactiveScene) && this.supportsNativeGraphRoute('forge')) {
+      return this.nativeInstrumentGraphRoute(layer, 'forge', includeWarningDisabled);
+    }
     if (pluginKind) {
       if (!this.supportsNativeGraphRoute(pluginKind)) return null;
       if (nativePluginUnavailableReason(layer.source?.effectSource)) return null;

@@ -39,6 +39,7 @@ import { forgeLayerBelow, forgeMatterParams } from '$lib/forge/forgeMatter';
 import { forgeSculptureParams } from '$lib/forge/forgeSculpture';
 import { forgeRoomParams } from '$lib/forge/forgeRoom';
 import { mapBlocksForgeParams } from '$lib/forge/mapBlocks';
+import { interactiveStageForgeParams, usesInteractiveStage } from '$lib/forge/interactiveStage';
 import { dataHubLayout } from '$lib/datahub/store';
 import { get } from 'svelte/store';
 import { splatForgeParams } from '$lib/splat/splatForge';
@@ -889,6 +890,12 @@ export function nativeGraphParamsForLayer(
     const mm = layer.mapBlocksContent?.musicMotion;
     const motion = mm?.on ? showAudioMotion(getVisualAudioSnapshot(), mm.amount) : null;
     return withLoopPeriod(withAudioMotion(mapBlocksForgeParams(layer, layers ?? []), motion));
+  }
+  // An Interactive scene's 3D world on the Apparition stage (interactiveStage.ts), with smooth Music motion.
+  const interactiveScene = layer.source?.effectSource?.interactiveScene;
+  if (kind === 'forge' && interactiveScene && usesInteractiveStage(interactiveScene)) {
+    const visual = getVisualAudioSnapshot();
+    return interactiveStageForgeParams(interactiveScene, visual.isActive ? showAudioMotion(visual, 0.7) : null);
   }
   // A Splat layer in Forge mode: its scene description (splatForge.ts).
   if (kind === 'forge') {
