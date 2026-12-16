@@ -45,8 +45,8 @@ fn familyWave(g:f32,t:f32,u:f32,lp:f32)->vec3f {
 }
 
 fn spine(b: Strip, u: f32) -> vec3f {
-    let t=m.motion.x;
     let lp=m.loopInfo.x;
+    let t=lt(m.motion.x,lp);
     let strain=m.motion.y;
     let h=b.phase;
     let g=b.family;
@@ -81,8 +81,8 @@ fn weave(@builtin(global_invocation_id) gid: vec3u) {
     let fine=k>=36.0;
     let strand=hash(k+1.7);
     let family=floor(fract(k*0.618033989)*7.0)/6.0;
-    let t=m.motion.x;
     let lp=m.loopInfo.x;
+    let t=lt(m.motion.x,lp);
     let h=6.2831853*hash(k+16.0);
     let fly=(strand-0.5)*(1.6-m.skin.x);
     let yaw=family*3.7-1.65+fly+0.31*sin(lf(0.38,lp)*t)+m.skin.w*0.48*sin(lf(0.85,lp)*t+family*2.4);
@@ -95,7 +95,7 @@ fn weave(@builtin(global_invocation_id) gid: vec3u) {
     if(k>=m.emitter.x){
         let id=k-m.emitter.x;
         let seed=hash(id+29.5);
-        let life=fract(m.motion.x*lrate(0.13+0.13*seed,lp)+hash(id+10.1));
+        let life=fract(lt(m.motion.x,lp)*lrate(0.13+0.13*seed,lp)+hash(id+10.1));
         let az=6.283185*hash(id+2.3)+life*3.4;
         let radial=0.16+life*0.85;
         let center=vec3f(0.16+life*(1.3+seed),0.8+radial*sin(az),0.41+radial*cos(az));

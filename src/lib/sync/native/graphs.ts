@@ -817,12 +817,41 @@ export function graphParamsKey(params: Record<string, any>): string {
   return key;
 }
 
+/** Perfect Loop export: the loop every Apparition scene snaps its motion to
+ *  (`ForgeSceneDesc.loopPeriod`, seconds). 0 while live: nothing changes. */
+let forgeLoopPeriodSeconds = 0;
+export function setForgeLoopPeriod(seconds: number): void {
+  forgeLoopPeriodSeconds = Number.isFinite(seconds) && seconds > 0 ? Math.min(600, seconds) : 0;
+}
+export function forgeLoopPeriod(): number {
+  return forgeLoopPeriodSeconds;
+}
+/** The export's loop camera (`ForgeSceneDesc.loopCamera`); `scene` leaves the
+ *  scene's own motion. Only read while a loop period is set. */
+let forgeLoopCameraMode = 'scene';
+export function setForgeLoopCamera(mode: string | undefined): void {
+  forgeLoopCameraMode = mode === 'static' || mode === 'turntable' || mode === 'sway' ? mode : 'scene';
+}
+
+/** The export's loop period on a forge scene (none while live). */
+function withLoopPeriod<T>(params: T): T {
+  const forge = (params as { forge?: Record<string, unknown> } | null)?.forge;
+  if (forge && typeof forge === 'object') {
+    if (forgeLoopPeriodSeconds > 0) forge.loopPeriod = forgeLoopPeriodSeconds;
+    else delete forge.loopPeriod;
+    if (forgeLoopPeriodSeconds > 0 && forgeLoopCameraMode !== 'scene') forge.loopCamera = forgeLoopCameraMode;
+    else delete forge.loopCamera;
+  }
+  return params;
+}
+
 /** The app's quality tier on a forge scene, so `optics.caustics: "auto"`
- *  can follow it (full on High and Ultra, floor only on Balanced). */
+ *  can follow it (full on High and Ultra, floor only on Balanced), and the
+ *  export's loop period. */
 function withQualityTier<T>(params: T, quality: NativeGraphQualityState): T {
   const forge = (params as { forge?: Record<string, unknown> } | null)?.forge;
   if (forge && typeof forge === 'object') forge.qualityTier = quality.tier;
-  return params;
+  return withLoopPeriod(params);
 }
 
 export function nativeGraphParamsForLayer(
@@ -859,7 +888,7 @@ export function nativeGraphParamsForLayer(
   if (kind === 'forge' && layer.type === 'map-blocks') {
     const mm = layer.mapBlocksContent?.musicMotion;
     const motion = mm?.on ? showAudioMotion(getVisualAudioSnapshot(), mm.amount) : null;
-    return withAudioMotion(mapBlocksForgeParams(layer, layers ?? []), motion);
+    return withLoopPeriod(withAudioMotion(mapBlocksForgeParams(layer, layers ?? []), motion));
   }
   // A Splat layer in Forge mode: its scene description (splatForge.ts).
   if (kind === 'forge') {

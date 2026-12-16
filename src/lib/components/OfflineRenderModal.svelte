@@ -14,6 +14,12 @@
   import { estimateRender, formatBytes, formatDuration, loadRateSample, qualityChoices, qualityFor } from '../recording/renderEstimate';
   import { clockLabel, renderNotes, renderRanges } from '../recording/renderSetup';
   import { classifyStageLoopCapability } from '../recording/loopCapability';
+  import {
+    barSeconds, BLENDED_WARMUP_SECONDS, clampOverlapSeconds, DEFAULT_OVERLAP_SECONDS, exactLoopWarmupSeconds,
+    LOOP_BAR_PRESETS, LOOP_CAMERA_MODES, LOOP_SECOND_PRESETS, MAX_OVERLAP_SECONDS, MIN_OVERLAP_SECONDS, perfectLoopRequest,
+    type LoopCameraMode,
+  } from '../recording/perfectLoop';
+  import { launchClockTempo } from '../stores/launchClock';
   import { isDesktopApp, invoke } from '../bridge';
   import { mergeRecordingCodecAvailability, type RecordingCodecOption } from '../recording/recordingSources';
   import { getNativeRendererCapabilities } from '../api/native-renderer';
@@ -82,6 +88,15 @@
   $: if (isOpen && !seededForOpen) {
     rangeMode = seedSettingsFromProject(ranges);
     seededForOpen = true;
+    // Export Perfect Loop… on a Specter: that Specter alone, as a seamless loop.
+    const request = $perfectLoopRequest;
+    soloLayerId = request?.layerId ?? null;
+    if (request) {
+      seamlessLoop = true;
+      rangeMode = 'custom';
+      customSeconds = request.seconds;
+      settings = { ...settings, fps: request.fps, outputMode: 'mp4', filename: `${soloLayerName(request.layerId)} loop` };
+    }
   }
   $: if (rangeMode === 'area' && !ranges.area) rangeMode = ranges.show ? 'show' : 'custom';
   $: if (rangeMode === 'show' && !ranges.show) rangeMode = 'custom';
@@ -90,6 +105,8 @@
     : { start: 0, seconds: Math.max(0.5, Number(customSeconds) || 0.5) };
   $: if (!isOpen && seededForOpen) {
     seededForOpen = false;
+    seamlessLoop = false;
+    soloLayerId = null;
     nativeProbeStartedForOpen = false;
     nativeFrameCaptureAvailable = false;
     nativeFrameCaptureMessage = 'Desktop only';
@@ -172,6 +189,8 @@
       captureBackend: (settings.captureBackend === 'native' && nativeFrameCaptureAvailable) || !webglCaptureAvailable
         ? 'native'
         : 'webgl',
+      loop: loopSettings,
+      soloLayerId,
     });
   }
   function cancel() {
@@ -185,6 +204,7 @@
 
   function closeAndReset() {
     if (isRunning) return;
+    perfectLoopRequest.set(null);
     offlineRender.reset();
     rateSample = loadRateSample();
     onClose();
@@ -282,8 +302,32 @@
   $: showHasAudio = $audioSlice.some(t => !t.muted && t.volume > 0 && !!t.url);
   $: showLiveAudioWarning = liveAudioInput && !showHasAudio && (hasAudioModulation || hasAudioReactiveLayer);
   $: notes = renderNotes($project.layers ?? []);
+  // ─── Perfect Loop ─────────────────────────────────────────────────
+  // Exact: only exact-loop Specters on stage, every motion snapped to the
+  // loop, frames 0..N-1. Blended: anything else, a warmup and a crossfaded
+  // seam. Desktop video files only (the encoder drops and blends).
   let seamlessLoop = false;
-  $: loopCapability = classifyStageLoopCapability($project.layers ?? []);
+  /** Export Perfect Loop… solos its Specter for the render. */
+  let soloLayerId: string | null = null;
+  let overlapSeconds = DEFAULT_OVERLAP_SECONDS;
+  let loopCamera: LoopCameraMode = 'scene';
+  function soloLayerName(id: string): string {
+    return ($project.layers ?? []).find((l) => l.id === id)?.name || 'Specter';
+  }
+  $: loopLayers = soloLayerId ? ($project.layers ?? []).filter((l) => l.id === soloLayerId) : ($project.layers ?? []);
+  $: loopCapability = classifyStageLoopCapability(loopLayers);
+  $: loopAvailable = isDesktopApp;
+  $: if (seamlessLoop && settings.outputMode !== 'mp4') settings = { ...settings, outputMode: 'mp4' };
+  $: loopTempo = isOpen ? launchClockTempo() : 120;
+  $: loopSettings = seamlessLoop && loopAvailable
+    ? (loopCapability.mode === 'exact'
+      ? { mode: 'exact' as const, warmupSeconds: exactLoopWarmupSeconds(range.seconds), camera: loopCamera }
+      : { mode: 'blended' as const, warmupSeconds: BLENDED_WARMUP_SECONDS, overlapSeconds: clampOverlapSeconds(overlapSeconds) })
+    : null;
+  function setLoopSeconds(seconds: number) {
+    rangeMode = 'custom';
+    customSeconds = Math.round(seconds * 1000) / 1000;
+  }
 </script>
 
 <!-- svelte:window must live at component root, not inside {#if}.
@@ -414,16 +458,50 @@
         {/if}
       </div>
 
-      <div class="field loop-field">
+      <div class="field loop-field" data-render-loop>
         <label class="loop-toggle">
-          <input type="checkbox" bind:checked={seamlessLoop} />
-          <span>Seamless loop check</span>
+          <input type="checkbox" bind:checked={seamlessLoop} disabled={!loopAvailable} data-render-loop-toggle />
+          <span>Seamless loop</span>
         </label>
-        {#if seamlessLoop}
-          <div class="loop-pill" class:exact={loopCapability.mode === 'exact'}>
+        {#if !loopAvailable}
+          <p class="field-hint">Seamless loops render in the desktop app.</p>
+        {:else if seamlessLoop}
+          <div class="loop-pill" class:exact={loopCapability.mode === 'exact'} data-loop-mode={loopCapability.mode}>
             <strong>{loopCapability.badge}</strong>
             <span>{loopCapability.reason}</span>
           </div>
+          {#if soloLayerId}
+            <p class="field-hint">Only {soloLayerName(soloLayerId)} is rendered.</p>
+          {/if}
+          <div class="loop-presets" role="group" aria-label="Loop length">
+            {#each LOOP_SECOND_PRESETS as seconds}
+              <button type="button" class="chip" class:active={rangeMode === 'custom' && Number(customSeconds) === seconds} onclick={() => setLoopSeconds(seconds)}>{seconds} s</button>
+            {/each}
+          </div>
+          <div class="loop-presets" role="group" aria-label="Loop length in bars">
+            {#each LOOP_BAR_PRESETS as bars}
+              {@const seconds = barSeconds(bars, loopTempo)}
+              <button type="button" class="chip" class:active={rangeMode === 'custom' && Math.abs(Number(customSeconds) - seconds) < 0.001} onclick={() => setLoopSeconds(seconds)} title="{seconds.toFixed(3)} s">{bars} bars</button>
+            {/each}
+            <span class="loop-tempo">@ {Math.round(loopTempo * 10) / 10} BPM</span>
+          </div>
+          {#if loopCapability.mode === 'blended'}
+            <label class="loop-overlap">
+              <span>Blend overlap</span>
+              <input type="range" min={MIN_OVERLAP_SECONDS} max={MAX_OVERLAP_SECONDS} step="0.1" bind:value={overlapSeconds} data-render-loop-overlap />
+              <span class="loop-overlap-value">{Number(overlapSeconds).toFixed(1)} s</span>
+            </label>
+            <p class="field-hint">A 2 s warmup is rendered first, then the tail is crossfaded onto the start.</p>
+          {:else}
+            <div class="loop-presets" role="group" aria-label="Loop camera" data-render-loop-camera>
+              <span class="loop-tempo">Camera</span>
+              {#each LOOP_CAMERA_MODES as mode}
+                <button type="button" class="chip" class:active={loopCamera === mode.id} onclick={() => (loopCamera = mode.id)} data-loop-camera={mode.id}>{mode.label}</button>
+              {/each}
+            </div>
+            <p class="field-hint">The last frame leads straight into the first: no crossfade, no repeated frame.</p>
+            <p class="field-hint">Sound reactions are off, so the loop repeats exactly.</p>
+          {/if}
         {/if}
       </div>
 
@@ -440,7 +518,7 @@
           <span class="field-label">Output</span>
           <select bind:value={settings.outputMode} onchange={onOutputModeChange} aria-label="Output">
             <option value="mp4">Video file</option>
-            <option value="frames">JPEG frame sequence</option>
+            <option value="frames" disabled={seamlessLoop}>JPEG frame sequence</option>
           </select>
         </div>
       </div>
@@ -943,5 +1021,13 @@
   .loop-field { margin-top: 4px; }
   .loop-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: var(--ga-text-body); cursor: pointer; }
   .loop-pill { margin-top: 6px; padding: 8px 10px; border-radius: 6px; border: 1px solid rgba(255, 183, 119, 0.35); background: rgba(255, 183, 119, 0.08); display: flex; flex-direction: column; gap: 3px; font-size: 11px; line-height: 1.4; color: #f2d5b3; }
+  .loop-presets { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 6px; }
+  .loop-presets .chip { padding: 3px 8px; border-radius: var(--ga-r-hard, 5px); border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13)); background: var(--ga-card, #16140f); color: var(--ga-ink-1, #ada9a2); font: inherit; font-size: var(--ga-text-meta); cursor: pointer; }
+  .loop-presets .chip:hover:not(.active) { border-color: var(--ga-line-3, rgba(245, 236, 222, 0.24)); color: var(--ga-ink-0, #f2ede4); }
+  .loop-presets .chip.active { background: var(--ga-selection-bg, #1f3170); border-color: var(--ga-selection-line, #5278ff); color: var(--ga-selection-ink, #e0e8ff); }
+  .loop-tempo { font-size: var(--ga-text-meta); font-family: var(--ga-font-mono, 'Geist Mono', ui-monospace, monospace); color: var(--ga-ink-2, #89857e); margin-left: 2px; }
+  .loop-overlap { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: var(--ga-text-meta); color: var(--ga-ink-1, #ada9a2); }
+  .loop-overlap input { flex: 1; }
+  .loop-overlap-value { min-width: 34px; text-align: right; font-family: var(--ga-font-mono, 'Geist Mono', ui-monospace, monospace); }
   .loop-pill.exact { border-color: rgba(82, 204, 186, 0.45); background: rgba(82, 204, 186, 0.1); color: #b8f2e8; }
 </style>
