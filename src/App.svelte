@@ -77,6 +77,7 @@
   import { vjStageEdit } from './lib/stores/vjStageEdit';
   import ProjectionSimulatorPanel from './lib/components/ProjectionSimulatorPanel.svelte';
   import OfflineRenderModal from './lib/components/OfflineRenderModal.svelte';
+  import { perfectLoopRequest } from './lib/recording/perfectLoop';
   import VideoConverterModal from './lib/components/VideoConverterModal.svelte';
   import ProjectMediaModal from './lib/components/ProjectMediaModal.svelte';
   import ProjectPackageModal from './lib/components/ProjectPackageModal.svelte';
@@ -9594,8 +9595,8 @@
     {/if}
     <VenueRigPrompt />
     <OfflineRenderModal
-      isOpen={showOfflineRender}
-      onClose={() => showOfflineRender = false}
+      isOpen={showOfflineRender || !!$perfectLoopRequest}
+      onClose={() => { showOfflineRender = false; perfectLoopRequest.set(null); }}
     />
     <VideoConverterModal
       isOpen={showVideoConverter}

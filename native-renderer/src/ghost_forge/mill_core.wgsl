@@ -12,9 +12,18 @@ fn millLf(w: f32, period: f32) -> f32 {
     return select(-n, n, w >= 0.0) * base;
 }
 
+// The clock folded into one loop (kinetic.rs `lt`): the same GPU sin argument at t = L as at t = 0.
+fn millLt(t: f32, period: f32) -> f32 {
+    if (period <= 0.0) { return t; }
+    // Fast-math division can land t / period a hair under a whole number:
+    // fold the remainder back into [0, period).
+    let r = t - period * floor(t / period);
+    return select(select(r, r - period, r >= period), r + period, r < 0.0);
+}
+
 fn millFieldLoop(v: vec3f, core: vec4f, lp: f32) -> f32 {
     let p=millLocal(v,core.y);
-    let t=core.w;
+    let t=millLt(core.w, lp);
     let e=core.z;
     let t1=millLf(1.0, lp)*t;
     let t07=millLf(0.7, lp)*t;
