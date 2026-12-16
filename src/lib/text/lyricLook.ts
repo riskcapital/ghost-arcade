@@ -1,0 +1,156 @@
+/**
+ * Lyric looks: how timed lyric words arrive, sing and leave on a Text layer.
+ *
+ * A look is In (reveal) · Active · Out (exit) plus smooth audio. The
+ * renderer's evaluator (renderer/textLyricLook.ts) turns it into per-letter
+ * motion and masks; this file holds the catalogue and the one-click looks.
+ */
+import type { LyricActiveKind, LyricExitKind, LyricLook, LyricRevealKind, TextContent } from '../types';
+
+export const LYRIC_REVEALS: ReadonlyArray<{ id: LyricRevealKind; label: string }> = [
+  { id: 'none', label: 'All at once' },
+  { id: 'fade', label: 'Fade' },
+  { id: 'slit', label: 'Slit' },
+  { id: 'iris', label: 'Iris' },
+  { id: 'spot', label: 'Spot' },
+  { id: 'ink', label: 'Ink' },
+  { id: 'sweep', label: 'Light sweep' },
+  { id: 'rise', label: 'Rise' },
+  { id: 'drawOn', label: 'Draw-on' },
+  { id: 'decode', label: 'Decode' },
+  { id: 'push', label: 'Push in' },
+];
+
+export const LYRIC_ACTIVES: ReadonlyArray<{ id: LyricActiveKind; label: string }> = [
+  { id: 'none', label: 'None' },
+  { id: 'lift', label: 'Lift' },
+  { id: 'ignite', label: 'Ignite' },
+  { id: 'inkSweep', label: 'Colour sweep' },
+  { id: 'weight', label: 'Weight' },
+  { id: 'pop', label: 'Pop' },
+];
+
+export const LYRIC_EXITS: ReadonlyArray<{ id: LyricExitKind; label: string }> = [
+  { id: 'none', label: 'Cut' },
+  { id: 'fade', label: 'Fade' },
+  { id: 'blur', label: 'Blur away' },
+  { id: 'fall', label: 'Fall' },
+  { id: 'burn', label: 'Burn' },
+  { id: 'slitClose', label: 'Slit close' },
+  { id: 'decode', label: 'Decode' },
+];
+
+/** Glyphs a Decode reveal cycles through (varA picks the set). Kept in the atlas when Decode is on. */
+export const DECODE_SETS = [
+  'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789',
+  '#%&*+=<>/\\|?!$@~^',
+  '01',
+] as const;
+
+export function decodeSet(varA: number): string {
+  const i = Math.max(0, Math.min(DECODE_SETS.length - 1, Math.floor((Number(varA) || 0) * DECODE_SETS.length)));
+  return DECODE_SETS[i];
+}
+
+export const DEFAULT_LYRIC_LOOK: LyricLook = {
+  preset: 'classic',
+  unit: 'word',
+  reveal: 'none',
+  revealLength: 0.32,
+  active: 'none',
+  activeAmount: 0.6,
+  exit: 'none',
+  exitLength: 0.36,
+  accent: '#ffd23f',
+  edge: '#ffd2a8',
+  dim: 0.4,
+  varA: 0.5,
+  varB: 0.5,
+  punch: 0.4,
+  glow: 0.4,
+  sparks: 0,
+  drift: 0.15,
+  seed: 1,
+};
+
+export interface LyricPreset {
+  id: string;
+  name: string;
+  /** One line on what it does. */
+  blurb: string;
+  /** Names of the look's own two variation controls (none: hidden). */
+  varLabels?: [string, string];
+  look: Partial<LyricLook>;
+  /** The type it lands best with: applied with the look. */
+  style?: Partial<Pick<TextContent, 'fontFamily' | 'fontWeight' | 'color' | 'letterSpacing'>>;
+  /** Draws through Apparition (later phases); 2D looks leave this unset. */
+  apparition?: boolean;
+}
+
+export const LYRIC_PRESETS: ReadonlyArray<LyricPreset> = [
+  {
+    id: 'classic', name: 'Classic', blurb: 'The whole line shows; the highlight marks the words being sung.',
+    look: { reveal: 'none', active: 'none', exit: 'none' },
+  },
+  {
+    id: 'slit-light', name: 'Slit Light', blurb: 'Each word opens from a thin hot line and closes the same way.',
+    varLabels: ['Slit angle', 'Edge heat'],
+    look: { unit: 'word', reveal: 'slit', revealLength: 0.34, active: 'lift', activeAmount: 0.5, exit: 'slitClose', exitLength: 0.36, edge: '#ffd2a8', accent: '#ffe7cf', varA: 0.5, varB: 0.7, punch: 0.45, glow: 0.45, sparks: 0, drift: 0.1 },
+    style: { fontFamily: 'General Sans', fontWeight: 600, color: '#f4f1ea' },
+  },
+  {
+    id: 'ink-well', name: 'Ink Well', blurb: 'Ink fills each word from the baseline, wobbling as it settles.',
+    varLabels: ['Viscosity', 'Wet edge'],
+    look: { unit: 'word', reveal: 'ink', revealLength: 0.42, active: 'inkSweep', activeAmount: 0.5, exit: 'blur', exitLength: 0.4, accent: '#3a2fd1', edge: '#0a0c14', varA: 0.55, varB: 0.6, punch: 0.2, glow: 0, sparks: 0, drift: 0.08 },
+    style: { fontFamily: 'Cabinet Grotesk', fontWeight: 800, color: '#121720' },
+  },
+  {
+    id: 'cipher', name: 'Cipher', blurb: 'Letters cycle through symbols and lock in one by one.',
+    varLabels: ['Glyph set', 'Lock speed'],
+    look: { unit: 'letter', reveal: 'decode', revealLength: 0.3, active: 'ignite', activeAmount: 0.6, exit: 'decode', exitLength: 0.34, accent: '#7fd6ff', edge: '#7fd6ff', varA: 0.5, varB: 0.5, punch: 0.25, glow: 0.6, sparks: 0, drift: 0 },
+    style: { fontFamily: 'Geist Mono', fontWeight: 500, color: '#e9ecf2' },
+  },
+  {
+    id: 'ember-script', name: 'Ember Script', blurb: 'A glowing pen draws each word; the line burns away at the end.',
+    varLabels: ['Ember width', 'Pen glow'],
+    look: { unit: 'word', reveal: 'drawOn', revealLength: 0.4, active: 'ignite', activeAmount: 0.7, exit: 'burn', exitLength: 0.5, accent: '#ff7a2e', edge: '#ff9a3c', varA: 0.5, varB: 0.6, punch: 0.3, glow: 0.7, sparks: 0.5, drift: 0.1 },
+    style: { fontFamily: 'Genos', fontWeight: 600, color: '#fff1df' },
+  },
+  {
+    id: 'follow-spot', name: 'Follow Spot', blurb: 'Only the word being sung is lit; a pool of light follows the voice.',
+    varLabels: ['Spot size', 'Pool light'],
+    look: { unit: 'word', reveal: 'spot', revealLength: 0.28, active: 'lift', activeAmount: 0.45, exit: 'blur', exitLength: 0.4, accent: '#fff4dc', edge: '#ffecc8', dim: 0.32, varA: 0.5, varB: 0.6, punch: 0.35, glow: 0.3, sparks: 0, drift: 0.12 },
+    style: { fontFamily: 'Satoshi', fontWeight: 700, color: '#f6f3ee' },
+  },
+  {
+    id: 'poster-punch', name: 'Poster Punch', blurb: 'Words rise up from a hard baseline, punch on the beat and fall away.',
+    varLabels: ['Tilt', 'Hero size'],
+    look: { unit: 'word', reveal: 'rise', revealLength: 0.26, active: 'weight', activeAmount: 0.7, exit: 'fall', exitLength: 0.5, accent: '#fff6ea', edge: '#fff6ea', varA: 0.4, varB: 0.6, punch: 0.6, glow: 0, sparks: 0, drift: 0 },
+    style: { fontFamily: 'Cabinet Grotesk', fontWeight: 800, color: '#0b0b0d' },
+  },
+];
+
+export function lyricPreset(id: string | undefined): LyricPreset | undefined {
+  return LYRIC_PRESETS.find((p) => p.id === id);
+}
+
+/** The look a text uses, every field filled; null when it draws as before (classic). */
+export function activeLyricLook(content: Pick<TextContent, 'lyricLook'>): LyricLook | null {
+  const look = content.lyricLook;
+  if (!look || look.preset === 'classic') return null;
+  return { ...DEFAULT_LYRIC_LOOK, ...look };
+}
+
+/** What picking a look writes onto the text: the look itself and the type it lands best with. */
+export function applyLyricPreset(id: string, current?: LyricLook): Partial<TextContent> {
+  const preset = lyricPreset(id) ?? LYRIC_PRESETS[0];
+  const look: LyricLook = { ...DEFAULT_LYRIC_LOOK, ...preset.look, preset: preset.id, seed: current?.seed ?? 1 };
+  return { lyricLook: look, ...(preset.style ?? {}) };
+}
+
+/** True when the look needs extra glyphs in the atlas (Decode). */
+export function lyricLookAtlasChars(content: Pick<TextContent, 'lyricLook'>): string {
+  const look = activeLyricLook(content);
+  if (!look || (look.reveal !== 'decode' && look.exit !== 'decode')) return '';
+  return decodeSet(look.varA);
+}
