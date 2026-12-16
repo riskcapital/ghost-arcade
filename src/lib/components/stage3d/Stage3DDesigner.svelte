@@ -37,6 +37,8 @@
   import { startNativeLiveFrameRecording } from '../../recording/nativeLiveFrameRecorder';
   import { setNativeRendererStage3DScene } from '../../api/native-renderer';
   import ApparitionSimView from '../ApparitionSimView.svelte';
+  import { randomStageScene } from '../../stage3d/randomStage';
+  import { syncStage3DToMapping } from '../../stage3d/syncToMapping';
   import { settings } from '../../stores/settings';
   import { invoke, isDesktopApp, getRawElectronApi } from '../../bridge';
   import StageNodeProperties from './StageNodeProperties.svelte';
@@ -63,9 +65,25 @@
   let apparitionLens: 'foh' | 'crowd' | 'artist' | 'drone' = 'foh';
   let apparitionSceneSig = '';
   let apparitionSceneSent = 0;
+  function randomStage() {
+    stage3dScene.loadScene(randomStageScene(get(stage3dScene)));
+    apparitionSceneSig = '';
+    toast(`Random stage: ${get(stage3dScene).name}`);
+  }
+  function syncScreens() {
+    const result = syncStage3DToMapping();
+    const total = result.slicesCreated + result.slicesReused;
+    toast(total ? `${total} screens synced as VJ screens` : 'No LED screens to sync');
+  }
   function apparitionLook(): Record<string, unknown> {
     const look: Record<string, unknown> = { lens: apparitionLens, haze: 0.7 };
     const scene = buildNativeStage3DScene(get(stage3dScene), screenLayers);
+    // A screen bound to a Screen (output slice) shows that part of the master.
+    const slices = new Map((get(settings).output?.slices ?? []).map((slice) => [slice.id, slice]));
+    scene.nodes = (scene.nodes ?? []).map((node) => {
+      const slice = node.type === 'led-screen' && typeof node.source === 'string' ? slices.get(node.source) : undefined;
+      return slice ? (Object.assign({}, node, { crop: [slice.cropX, slice.cropY, slice.cropW, slice.cropH] }) as typeof node) : node;
+    });
     const sig = JSON.stringify(scene);
     const now = performance.now();
     if (sig !== apparitionSceneSig || now - apparitionSceneSent > 3000) {
@@ -797,6 +815,8 @@
     <button class="tbtn" onclick={() => $stage3DRendererControls?.topCamera()}>Top</button>
     <button class="tbtn" onclick={() => $stage3DRendererControls?.frameCamera()}>Frame</button>
     <button class="tbtn" onclick={() => { $stage3DRendererControls?.reload(); toast('Scene reloaded'); }} title="Rebuild venue + screens">Reload</button>
+    <button class="tbtn" onclick={randomStage} title="Generate a practical but wild stage: screens, beams, lasers, haze, strips, crowd and performers">Random stage</button>
+    <button class="tbtn" onclick={syncScreens} title="Make each LED screen a VJ screen (output slice) so you can map content to it and play the stage live">Sync screens</button>
     {#if isDesktopApp}
       <span class="tb-divider" aria-hidden="true"></span>
       <button class="tbtn" class:on={apparitionOn} aria-pressed={apparitionOn} onclick={() => (apparitionOn = !apparitionOn)} title="Draw the venue with the desktop renderer: reflections, haze, screen light and cinema lenses">Apparition</button>
