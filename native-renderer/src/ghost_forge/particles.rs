@@ -2170,6 +2170,7 @@ mod tests {
                     particles: None,
                     swarm: None,
                     particle_systems: vec![&sys],
+                    fields: Vec::new(),
                     splats: Vec::new(),
                     time: t,
                 };
@@ -2286,6 +2287,7 @@ mod tests {
                 particles: None,
                 swarm: None,
                 particle_systems: vec![&sys],
+                fields: Vec::new(),
                 splats: Vec::new(),
                 time: t,
             };

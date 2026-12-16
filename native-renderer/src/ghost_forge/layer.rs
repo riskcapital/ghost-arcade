@@ -1663,6 +1663,7 @@ impl ForgeLayer {
             swarm: self.sculpture.as_ref().map(|(swarm, _, _)| swarm).or(self.swarm.as_ref().map(|(swarm, _)| swarm)),
             particle_systems: self.particle_systems.iter().collect(),
             splats,
+            fields: Vec::new(),
             time,
         };
         {
