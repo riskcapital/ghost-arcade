@@ -354,17 +354,40 @@ struct VsOut {
     @location(5) color: vec4f,
 };
 
+// Mode 61 (sim.rs crowd): figures moving to the beat. Per vertex, colour r
+// is the figure's seed (0: still) and b > 0.5 marks a raised arm; look1 is
+// (beat now, beat last frame, amplitude). Knees give on each beat (feet
+// stay planted), heads nod, bodies sway on the half time, raised arms pump.
+fn crowd_move(p: vec3f, color: vec4f, beat: f32) -> vec3f {
+    let seed = color.r;
+    if (seed <= 0.0) { return p; }
+    let w = clamp(p.y / 1.75, 0.0, 1.3);
+    let amp = select(0.6 + seed * 0.7, 0.0, seed > 0.86) * draw.look1.z;
+    let b = beat + (seed - 0.5) * 0.25;
+    let dip = pow(0.5 + 0.5 * cos(6.2831853 * b), 2.0);
+    var q = p;
+    q.y -= amp * (0.06 * dip * smoothstep(0.12, 0.5, w) + 0.02 * dip * smoothstep(0.85, 0.95, w));
+    q.x += amp * 0.03 * sin(3.14159265 * b + seed * 6.0) * w;
+    if (color.b > 0.5) {
+        q.y += amp * 0.1 * sin(6.2831853 * b) * smoothstep(0.7, 1.1, w);
+    }
+    return q;
+}
+
 @vertex
 fn vs_mesh(@location(0) position: vec3f, @location(1) normal: vec3f, @location(2) uv: u32, @location(3) color: vec4f, @location(4) previous: vec3f) -> VsOut {
     var out: VsOut;
     out.uv = unpack2x16float(uv);
     out.color = color;
-    let world = draw.model * vec4f(position, 1.0);
+    let crowd = i32(draw.look0.x + 0.5) - 1 == 61;
+    let local = select(position, crowd_move(position, color, draw.look1.x), crowd);
+    let local_prev = select(previous, crowd_move(previous, color, draw.look1.y), crowd);
+    let world = draw.model * vec4f(local, 1.0);
     out.world = world.xyz;
     out.normal = normalize((draw.model * vec4f(normal, 0.0)).xyz);
     out.clip = frame.view_proj * world;
     out.cur = out.clip;
-    out.prev = frame.prev_view_proj * (draw.prev_model * vec4f(previous, 1.0));
+    out.prev = frame.prev_view_proj * (draw.prev_model * vec4f(local_prev, 1.0));
     return out;
 }
 

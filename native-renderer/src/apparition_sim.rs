@@ -29,7 +29,13 @@ impl App {
             renderer.apparition_stage_scene = Some(scene.clone());
         }
         let stage_scene = self.renderer.as_ref().and_then(|r| r.apparition_stage_scene.clone()).or_else(|| self.stage3d_scene.clone());
-        let stage = (kind == "stage").then(|| StageDesc::parse(stage_scene.as_ref().unwrap_or(&Value::Null), &look));
+        let mut stage = (kind == "stage").then(|| StageDesc::parse(stage_scene.as_ref().unwrap_or(&Value::Null), &look));
+        // The crowd moves to the show's own beat clock (tap, audio, Link).
+        if let (Some(desc), Some(renderer)) = (stage.as_mut(), self.renderer.as_mut())
+            && desc.beat.is_none()
+        {
+            desc.beat = Some(renderer.beat_clock.uniform(renderer.start_time.elapsed().as_secs_f64())[0]);
+        }
         let screen_slots: Vec<Option<usize>> = stage
             .as_ref()
             .map(|desc| desc.screens.iter().map(|s| self.stage3d_source_slot_for_value(s.source.as_ref())).collect())

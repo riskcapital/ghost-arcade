@@ -344,6 +344,12 @@ fn sim_stills() {
         settle_and_time(&gpu, |encoder, t| stage.render_stage(&gpu.device, &gpu.queue, encoder, &desc, &slots, t));
         save(&gpu, &stage.output, W, H, "stage-05-crowd-from-stage");
     }
+    for (name, beat) in [("stage-06-crowd-on-the-beat", 0.0), ("stage-07-crowd-off-the-beat", 0.5)] {
+        // The same view frozen on the beat (knees bent) and between beats.
+        let desc = StageDesc::parse(&arena, &json!({ "haze": 0.5, "beat": beat, "camera": { "position": [3.0, 2.6, -2.0], "target": [-1.0, 1.3, 6.0], "fov": 34 } }));
+        settle_and_time(&gpu, |encoder, t| stage.render_stage(&gpu.device, &gpu.queue, encoder, &desc, &slots, t));
+        save(&gpu, &stage.output, W, H, name);
+    }
     for (name, look) in [("stage-foh-no-haze", json!({ "lens": "foh", "haze": 0.0 }))] {
         let desc = StageDesc::parse(&arena, &look);
         let ms = settle_and_time(&gpu, |encoder, t| stage.render_stage(&gpu.device, &gpu.queue, encoder, &desc, &slots, t));
