@@ -3936,6 +3936,22 @@ void main() {
       scheduleHistorySnapshot(editKey('auto', `${layerId}:svg`, paramKey));
     },
 
+    /** Set or clear the Auto playhead config for a 3D model param (dotted key). */
+    setModel3dParamAuto(layerId: string, paramKey: string, auto: AutoConfig | null) {
+      update((project) => ({
+        ...project,
+        layers: project.layers.map((l) => {
+          if (l.id !== layerId || !l.model3dContent) return l;
+          const nextAuto = { ...(l.model3dContent.paramAuto ?? {}) };
+          if (auto === null) delete nextAuto[paramKey];
+          else nextAuto[paramKey] = auto;
+          const { paramAuto: _drop, ...rest } = l.model3dContent;
+          return { ...l, model3dContent: Object.keys(nextAuto).length ? { ...rest, paramAuto: nextAuto } : rest };
+        }),
+      }));
+      scheduleHistorySnapshot(editKey('auto', `${layerId}:model3d`, paramKey));
+    },
+
     /** Set or clear the Auto playhead config for a splat / point-cloud
      * parameter. The sidecar lives with splatContent so project saves
      * preserve automation without introducing a second state owner. */
@@ -8190,7 +8206,8 @@ export function getGroupLayers(layers: Layer[]): Layer[] {
 
 // Register mapping mode callbacks for the modulation engine
 // This lets audio modulation work on mapping mode layers (not just VJ clips)
-import { registerCompositionModulationHandlers, registerMappingLayerCallbacks, registerModulationLiveHandlers } from '../audio/modulationHandlers';
+import { registerCompositionModulationHandlers, registerMappingLayerCallbacks, registerModel3dModulationHandlers, registerModulationLiveHandlers } from '../audio/modulationHandlers';
+import { model3dParamPatch, model3dParamValue } from '../model3d/model3dParamSchema';
 
 registerModulationLiveHandlers({
   mappingLayers: () => get(project).layers,
@@ -8206,6 +8223,24 @@ registerCompositionModulationHandlers(
     return typeof value === 'number' ? value : undefined;
   },
   (effectId, values) => project.updateMappingCompositionEffectParams(effectId, values),
+);
+
+// 3D model params (dotted paths into model3dContent): released modulation
+// writes the base back; the reader captures it.
+registerModel3dModulationHandlers(
+  (layerIndex: number, values: Record<string, number>) => {
+    const layer = get(project).layers[layerIndex];
+    if (!layer?.model3dContent) return;
+    let patch: Record<string, unknown> = {};
+    let content = layer.model3dContent as unknown as Record<string, unknown>;
+    for (const [key, value] of Object.entries(values)) {
+      const next = model3dParamPatch(content, key, value);
+      patch = { ...patch, ...next };
+      content = { ...content, ...next };
+    }
+    project.updateModel3DContent(layer.id, patch as Partial<Model3DContent>);
+  },
+  (layerIndex: number, paramName: string) => model3dParamValue(get(project).layers[layerIndex]?.model3dContent, paramName),
 );
 
 registerMappingLayerCallbacks(
