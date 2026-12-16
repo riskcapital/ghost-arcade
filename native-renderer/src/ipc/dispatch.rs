@@ -251,6 +251,7 @@ impl App {
             "set_projection_sim_view" => self.set_projection_sim_view(&req.params),
             "set_projection_sim_overlay" => self.set_projection_sim_overlay(&req.params),
             "projection_sim_view_snapshot" => self.projection_sim_view_snapshot(&req.params),
+            "apparition_sim_frame" => self.apparition_sim_frame(&req.params),
             "get_projection_sim_scene_summary" => {
                 Ok(json!(self.projection_sim_scene_summary.clone()))
             }

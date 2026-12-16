@@ -192,6 +192,7 @@ const ALLOWED_IPC_COMMANDS = new Set([
   'native_renderer_set_projection_sim_view',
   'native_renderer_set_projection_sim_overlay',
   'native_renderer_projection_sim_view_snapshot',
+  'native_renderer_apparition_sim_frame',
   'native_renderer_get_capabilities',
   'native_renderer_get_readiness_report', 'native_renderer_export_snapshot_json',
   'native_renderer_reset_stats', 'native_renderer_set_decode_policy',

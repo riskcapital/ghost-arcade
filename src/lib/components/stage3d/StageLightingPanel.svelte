@@ -18,14 +18,25 @@
   import { stage3dScene } from '../../stage3d/store';
   import {
     DEFAULT_ATMOSPHERE,
+    DEFAULT_CROWD,
     DEFAULT_LIGHTING,
     type Stage3DAtmosphere,
+    type Stage3DCrowd,
+    type Stage3DPerformers,
+    type Stage3DRigStyle,
+    type Stage3DStripLayout,
     type Stage3DLighting,
     type Vec3,
   } from '../../stage3d/types';
 
   $: lighting = ({ ...DEFAULT_LIGHTING, ...($stage3dScene.lighting ?? {}) }) as Stage3DLighting;
   $: atmosphere = ({ ...DEFAULT_ATMOSPHERE, ...($stage3dScene.atmosphere ?? {}) }) as Stage3DAtmosphere;
+  // The audience and the performers: drawn by the Apparition render.
+  $: crowd = ({ ...DEFAULT_CROWD, ...($stage3dScene.crowd ?? {}) }) as Stage3DCrowd;
+  $: performers = ($stage3dScene.performers ?? 'dj') as Stage3DPerformers;
+  function patchCrowd<K extends keyof Stage3DCrowd>(key: K, value: Stage3DCrowd[K]) {
+    stage3dScene.setCrowd({ [key]: value } as Partial<Stage3DCrowd>);
+  }
 
   const paletteOptions: { value: Stage3DAtmosphere['beamPalette']; label: string }[] = [
     { value: 'screen', label: 'Screen palette' },
@@ -49,6 +60,19 @@
     { value: 'sweep', label: 'Sweep' },
     { value: 'fan', label: 'Wide fan' },
     { value: 'strobe', label: 'Strobe' },
+    { value: 'sheet', label: 'Light sheet' },
+  ];
+  const rigStyles: { value: Stage3DRigStyle; label: string }[] = [
+    { value: 'arena', label: 'Arena rows' },
+    { value: 'pyramid', label: 'Pyramid fans' },
+    { value: 'sky', label: 'Sky beams' },
+    { value: 'cross', label: 'Crossing towers' },
+  ];
+  const stripLayouts: { value: Stage3DStripLayout; label: string }[] = [
+    { value: 'edge', label: 'Deck and truss edges' },
+    { value: 'pillars', label: 'LED pillars' },
+    { value: 'outline', label: 'Screen outlines' },
+    { value: 'all', label: 'Everything' },
   ];
   const stripPatterns: { value: Stage3DAtmosphere['stripPattern']; label: string }[] = [
     { value: 'auto', label: 'Auto show' },
@@ -225,6 +249,15 @@
       oninput={(e) => patchFx('beamColor', (e.target as HTMLInputElement).value)} />
   </label>
 
+  <label class="row select-row" title="How the moving heads hang (Apparition render)">
+    <span>Rig</span>
+    <select value={atmosphere.rig ?? 'arena'} onchange={(e) => patchFx('rig', (e.target as HTMLSelectElement).value as Stage3DRigStyle)}>
+      {#each rigStyles as opt}
+        <option value={opt.value}>{opt.label}</option>
+      {/each}
+    </select>
+  </label>
+
   <label class="row select-row">
     <span>Pattern</span>
     <select
@@ -337,6 +370,15 @@
     <span class="val">{atmosphere.stripBrightness.toFixed(2)}×</span>
   </label>
 
+  <label class="row select-row" title="Where the LED strips run (Apparition render)">
+    <span>Layout</span>
+    <select value={atmosphere.stripLayout ?? 'edge'} onchange={(e) => patchFx('stripLayout', (e.target as HTMLSelectElement).value as Stage3DStripLayout)}>
+      {#each stripLayouts as opt}
+        <option value={opt.value}>{opt.label}</option>
+      {/each}
+    </select>
+  </label>
+
   <label class="row select-row">
     <span>Pattern</span>
     <select
@@ -347,6 +389,65 @@
         <option value={opt.value}>{opt.label}</option>
       {/each}
     </select>
+  </label>
+
+  <div class="divider"></div>
+  <div class="sub-head" title="Drawn by the Apparition render">Performers</div>
+  <label class="row select-row">
+    <span>On stage</span>
+    <select value={performers} onchange={(e) => stage3dScene.setPerformers((e.target as HTMLSelectElement).value as Stage3DPerformers)}>
+      <option value="dj">DJ</option>
+      <option value="band">Band</option>
+      <option value="none">Nobody</option>
+    </select>
+  </label>
+
+  <div class="divider"></div>
+  <div class="sub-head" title="Drawn by the Apparition render">Crowd</div>
+  <label class="row toggle-row">
+    <span>Enabled</span>
+    <input type="checkbox" checked={crowd.enabled}
+      onchange={(e) => patchCrowd('enabled', (e.target as HTMLInputElement).checked)} />
+    <span class="val">{crowd.enabled ? 'On' : 'Off'}</span>
+  </label>
+  <label class="row">
+    <span>People</span>
+    <input type="range" min="0.05" max="1" step="0.05"
+      value={crowd.density}
+      onchange={(e) => patchCrowd('density', parseFloat((e.target as HTMLInputElement).value))} />
+    <span class="val">{Math.round(crowd.density * 100)}%</span>
+  </label>
+  <label class="row toggle-row">
+    <span>Centre barricade</span>
+    <input type="checkbox" checked={crowd.barricade}
+      onchange={(e) => patchCrowd('barricade', (e.target as HTMLInputElement).checked)} />
+    <span class="val">{crowd.barricade ? 'On' : 'Off'}</span>
+  </label>
+  <label class="row">
+    <span>Movement</span>
+    <input type="range" min="0" max="2" step="0.05"
+      value={crowd.motion}
+      oninput={(e) => patchCrowd('motion', parseFloat((e.target as HTMLInputElement).value))} />
+    <span class="val">{crowd.motion.toFixed(2)}×</span>
+  </label>
+  <label class="row toggle-row">
+    <span>Audio reactive</span>
+    <input type="checkbox" checked={crowd.audio}
+      onchange={(e) => patchCrowd('audio', (e.target as HTMLInputElement).checked)} />
+    <span class="val">{crowd.audio ? 'On' : 'Off'}</span>
+  </label>
+  <label class="row toggle-row">
+    <span>Phones</span>
+    <input type="checkbox" checked={crowd.phones}
+      onchange={(e) => patchCrowd('phones', (e.target as HTMLInputElement).checked)} />
+    <span class="val">{crowd.phones ? 'On' : 'Off'}</span>
+  </label>
+  <label class="row">
+    <span>Phones up</span>
+    <input type="range" min="0" max="0.8" step="0.05"
+      value={crowd.phoneAmount}
+      onchange={(e) => patchCrowd('phoneAmount', parseFloat((e.target as HTMLInputElement).value))} />
+    <span class="val">{Math.round(crowd.phoneAmount * 100)}%</span>
   </label>
 </div>
 

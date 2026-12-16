@@ -62,6 +62,8 @@ pub(crate) mod caustics;
 pub(crate) mod fluid;
 pub(crate) mod xpbd;
 pub(crate) mod stage;
+pub(crate) mod sim;
+pub(crate) mod beams;
 pub(crate) mod world;
 pub(crate) mod ecology;
 pub(crate) mod flight_camera;
@@ -93,6 +95,8 @@ fn harmonic_loop_snap_closes_exactly_at_period() {
 mod sculpture_stills;
 #[cfg(test)]
 mod room_stills;
+#[cfg(test)]
+mod sim_stills;
 #[cfg(test)]
 mod apparition_bench;
 #[cfg(test)]
@@ -276,12 +280,20 @@ fn spot_radiance(i: u32, world: vec3f, n: vec3f, taps: i32) -> vec3f {
     let to_light = li.pos.xyz - world;
     let d2 = max(dot(to_light, to_light), 1e-4);
     let l = to_light * inverseSqrt(d2);
-    let cone = smoothstep(li.dir.w, li.color.w, dot(-l, li.dir.xyz));
+    var cone = smoothstep(li.dir.w, li.color.w, dot(-l, li.dir.xyz));
+    if (li.params.x < 0.0) { cone = 1.0; }
     if (cone <= 0.0) { return vec3f(0.0); }
     let offset = n * (0.02 + 0.02 * (1.0 - abs(dot(n, l))));
     let lp = li.view_proj * vec4f(world + offset, 1.0);
     let ndc = lp.xyz / lp.w;
     let uv = ndc.xy * vec2f(0.5, -0.5) + 0.5;
+    if (li.params.x < 0.0) {
+        // A projector (sim.rs): its lens frustum (throw ratio, lens shift)
+        // is the picture's rectangle, edges a fraction of a pixel soft.
+        let edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+        cone = smoothstep(0.0, 0.002, edge) * step(0.0, lp.w) * step(0.0, ndc.z) * step(ndc.z, 1.0);
+        if (cone <= 0.0) { return vec3f(0.0); }
+    }
     var visibility = 1.0;
     if (li.pos.w >= 0.0) {
         let layer = i32(li.pos.w);
@@ -897,6 +909,9 @@ pub(crate) struct GhostForge {
     /// Live gobos: the slots, and which light shows which (slot, strength).
     pub(crate) gobos: gobo::GoboAtlas,
     gobo_lights: [Option<(usize, f32)>; MAX_LIGHTS],
+    /// Projector lights (sim.rs): the lens frustum that replaces a light's
+    /// round cone, its picture filling the rectangle.
+    pub(crate) projector_frusta: [Option<Mat4>; MAX_LIGHTS],
     /// Caustics: the maps (made with the first glass volume), which lights
     /// show theirs this frame and how strongly, and a stand-in when off.
     pub(crate) caustics: Option<caustics::Caustics>,
@@ -959,6 +974,7 @@ impl GhostForge {
             last_time: None,
             gobos: gobo::GoboAtlas::new(device),
             gobo_lights: [None; MAX_LIGHTS],
+            projector_frusta: [None; MAX_LIGHTS],
             caustics: None,
             caustic_lights: [0.0; MAX_LIGHTS],
             no_caustics: device
@@ -1172,6 +1188,12 @@ impl GhostForge {
         let mut packed = lighting::pack_lights_with_layers(&scene.lights, &layers);
         for (light, gobo) in packed.iter_mut().zip(self.gobo_lights.iter()) {
             light.gobo = gobo.map_or([-1.0, 0.0, 0.0, 0.0], |(slot, strength)| [slot as f32, strength, 0.0, 0.0]);
+        }
+        for (light, frustum) in packed.iter_mut().zip(self.projector_frusta.iter()) {
+            if let Some(view_proj) = frustum {
+                light.view_proj = *view_proj;
+                light.params[0] = -1.0;
+            }
         }
         for (light, strength) in packed.iter_mut().zip(self.caustic_lights.iter()) {
             if *strength > 0.0 && self.caustics.is_some() {
