@@ -59,7 +59,7 @@ fn haze(density: f32) -> FogSettings {
 }
 
 fn optics(exposure: f32) -> OpticsSettings {
-    OpticsSettings { bloom: 0.05, streak: 0.0, dispersion: 0.001, exposure, shutter: 0.0, vignette: 0.3, dither: 1.0, max_coc: 24.0, aa: false, taa: true, ssr: 0.0, reactive_glass: false, render_scale: 1.0 }
+    OpticsSettings { bloom: 0.05, streak: 0.0, dispersion: 0.001, exposure, shutter: 0.0, vignette: 0.3, dither: 1.0, max_coc: 24.0, aa: false, taa: true, ssr: 0.0, reactive_glass: false, render_scale: 1.0, cutout: false }
 }
 
 fn camera(position: Vec3, target: Vec3, focal: f32, f_stop: f32) -> Camera {
