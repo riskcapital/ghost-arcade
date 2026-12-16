@@ -48,6 +48,17 @@ function everything(strand: string, block: string, n: number) {
 
 const kitchenSinks = STRAND_EMITTERS.map((s, i) => everything(s, BLOCK_EMITTERS[i % 2], i + 1));
 
+/** The Specter vocabulary: each new form through pluck and counter-rotation, with finishes and a practical lamp. */
+const SPECTER_FORMS = ['peelFoils', 'whorl', 'gimbalRings', 'archStrings', 'needles'];
+const specterKits = SPECTER_FORMS.map((form, i) => buildGraph(`specter-kit-${i + 1}`, `Specter Kit ${i + 1}`, [
+  ['a', form], ['pa', 'pluck'], ['ca', 'counterRotate'], ['slabs', 'faultSlabs', { silhouette: ['drum', 'obelisk', 'hourglass', 'diamond', 'drum'][i] }], ['pb', 'pluck'], ['cb', 'counterRotate'],
+  ['skin', 'surface', { micro: ['none', 'brushed', 'hammered', 'frost', 'liquid'][i], iridescence: 0.4, anisotropy: 0.3 }], ['shell', 'surface', { metallic: 0.1, sss: 0.4 }],
+  ['lamp', 'practicalLamp'], ['key', 'spotlight'], ['cam', 'camera'], ['drums', 'kickSnare'], ['out', 'output'],
+], [
+  ['a', 'pa.in'], ['pa', 'ca.in'], ['ca', 'out.meshA'], ['slabs', 'pb.in'], ['pb', 'cb.in'], ['cb', 'out.meshB'], ['drums.snare', 'pb.strike'],
+  ['skin', 'out.materialA'], ['shell', 'out.materialB'], ['lamp', 'out.lights'], ['key', 'out.lights'], ['cam', 'out.camera'],
+]));
+
 describe('the Apparition Studio compiler', () => {
   it('writes literals WGSL accepts', () => {
     expect([lit(1), lit(-2), lit(0.25), lit(1e-7), lit(NaN)]).toEqual(['1.0', '-2.0', '0.25', '0.0', '0.0']);
@@ -60,7 +71,7 @@ describe('the Apparition Studio compiler', () => {
   });
 
   it('compiles every template and graphs that use every node, fast', () => {
-    const graphs = [...GRAPH_TEMPLATES.map((t) => t.make()), ...kitchenSinks];
+    const graphs = [...GRAPH_TEMPLATES.map((t) => t.make()), ...kitchenSinks, ...specterKits];
     const used = new Set(graphs.flatMap((g) => g.nodes.map((n) => n.type)));
     expect(NODE_DEFS.filter((d) => !used.has(d.type)).map((d) => d.type)).toEqual([]);
     mkdirSync(FIXTURES, { recursive: true });

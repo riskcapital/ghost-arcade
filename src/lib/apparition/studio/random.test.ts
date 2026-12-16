@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { compileGraph } from '../compiler';
 import { GRAPH_TEMPLATES } from './templates';
-import { aspectOf, difference, randomize, type Intensity, type RandomMode } from './random';
+import { aspectOf, difference, GENERATOR_VERSION, randomize, type Intensity, type RandomMode } from './random';
 
 const halo = () => GRAPH_TEMPLATES[0].make();
 
@@ -35,7 +35,7 @@ describe('directed random', () => {
           const r = randomize(base, { mode, seed: 9, intensity });
           expect(JSON.stringify(base)).toBe(before);
           expect(r.graph, `${t.id} ${mode} ${intensity}: ${r.reason}`).toBeTruthy();
-          expect(r.graph!.random).toMatchObject({ generator: 1, seed: 9, mode, intensity });
+          expect(r.graph!.random).toMatchObject({ generator: GENERATOR_VERSION, seed: 9, mode, intensity });
           expect(difference(base, r.graph!)).toBeGreaterThan(0);
         }
       }

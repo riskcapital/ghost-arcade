@@ -15,9 +15,11 @@ import { connect } from './creative';
 import { ensureWireIds } from './document';
 import type { ApparitionGraph, GraphNode } from './graph';
 import { NODE_BY_TYPE, defaultValues, inputPins, type NodeDef } from './nodes';
-import { buildGraph, layoutGraph } from './templates';
+import { layoutGraph } from './templates';
+import { recipeGraph } from './recipes';
 
-export const GENERATOR_VERSION = 1;
+/** 2: Surprise builds from the built-in Specters' recipes (recipes.ts). */
+export const GENERATOR_VERSION = 2;
 export type RandomMode = 'surprise' | 'mutate' | 'similar';
 export type Intensity = 'low' | 'medium' | 'wild';
 export const LOCKS = ['silhouette', 'motion', 'material', 'camera', 'lighting', 'bindings'] as const;
@@ -32,7 +34,7 @@ export interface RandomOptions {
   selection?: string | null;
 }
 
-/** mulberry32: small, fast, and fixed for GENERATOR_VERSION 1. */
+/** mulberry32: small, fast, and fixed across generator versions. */
 export function prng(seed: number) {
   let a = seed >>> 0;
   return () => {
@@ -61,9 +63,9 @@ export function aspectOf(node: GraphNode): Lock | null {
   return null;
 }
 
-const STRAND_FORMS = ['petals', 'helix', 'catenary', 'ribbonArray', 'mirrorOrbs'];
-const BLOCK_FORMS = ['blockRing', 'blockGrid'];
-const GESTURES = ['standingWave', 'radialWave', 'twist', 'bend', 'curl'];
+const STRAND_FORMS = ['petals', 'helix', 'catenary', 'ribbonArray', 'mirrorOrbs', 'peelFoils', 'whorl', 'gimbalRings', 'archStrings', 'needles'];
+const BLOCK_FORMS = ['blockRing', 'blockGrid', 'faultSlabs'];
+const GESTURES = ['standingWave', 'radialWave', 'twist', 'bend', 'curl', 'pluck', 'counterRotate'];
 
 /** Upstream closure of a node (it included). */
 function upstream(g: ApparitionGraph, id: string): Set<string> {
@@ -135,42 +137,14 @@ function swapType(g: ApparitionGraph, node: GraphNode, type: string) {
 
 const pick = <T>(rand: () => number, list: T[]) => list[Math.floor(rand() * list.length)];
 
-/** A whole new draft, built backward from one Output: silhouette, gesture, material contrast, one motion driver. */
+/** A whole new draft from a built-in recipe (recipes.ts); locked aspects come from the base graph. */
 function surpriseGraph(seed: number, rand: () => number, intensity: Intensity, base: ApparitionGraph | null, locks: Set<Lock>) {
-  const blocks = rand() < 0.25;
-  const form = pick(rand, blocks ? BLOCK_FORMS : STRAND_FORMS);
-  const gesture = pick(rand, GESTURES);
-  const warm = rand() < 0.5;
-  const tone = (a: number[], b: number[]) => (warm ? a : b).map((c) => Math.round(c * (0.75 + rand() * 0.25))) as [number, number, number];
-  const g = buildGraph('drift', 'Drift', [
-    ['body', form],
-    ['shape', gesture, { amount: 0.04 + rand() * 0.2 }],
-    ['flow', 'curl', { amount: 0.02 + rand() * 0.12, speed: 0.1 + rand() * 0.4 }],
-    ['glow', 'glowPulse', { color: tone([255, 176, 96], [140, 200, 255]), gain: 0.2 + rand() * 0.8 }],
-    ['level', 'audioBands'],
-    ['surface', 'pbrMetal', { albedo: tone([210, 200, 188], [196, 204, 220]), metallic: rand(), roughness: 0.06 + rand() * 0.45 }],
-    ['key', 'spotlight'],
-    ['rim', 'rimLight'],
-    ['cam', 'camera'],
-    ['out', 'output'],
-  ], [
-    ['body', 'shape.in'], ['shape', 'flow.in'], ['flow', 'glow.in'], ['glow', 'out.meshA'],
-    ['level.bass', 'flow.amount'], ['surface', 'out.materialA'],
-    ['key', 'out.lights'], ['rim', 'out.lights'], ['cam', 'out.camera'],
-  ]);
-  if (intensity === 'wild') {
-    // A second geometry family and an unusual scale relationship.
-    const other = pick(rand, blocks ? STRAND_FORMS : BLOCK_FORMS);
-    const def = NODE_BY_TYPE.get(other)!;
-    g.nodes.push({ id: 'echo', type: other, x: 0, y: 0, values: defaultValues(def) });
-    connect(g, { from: { node: 'echo', port: 'out' }, to: { node: 'out', port: 'meshB' } });
-    perturb(g, rand, (n) => n.id === 'echo' || n.id === 'body', 0.6, 0.45);
-  } else {
-    perturb(g, rand, (n) => n.id === 'body' || n.id === 'shape', 0.3, intensity === 'medium' ? 0.25 : 0.1);
-  }
+  const g = recipeGraph(rand, intensity, seed);
   if (base) carryLocked(g, base, locks);
-  g.label = base?.label ?? `Drift ${seed % 10000}`;
-  g.id = base?.id ?? 'drift';
+  if (base) {
+    g.label = base.label;
+    g.id = base.id;
+  }
   return layoutGraph(g);
 }
 
@@ -183,7 +157,9 @@ function carryLocked(g: ApparitionGraph, base: ApparitionGraph, locks: Set<Lock>
     // Pair by output type: the base node takes over the generated node's wires.
     for (const t of theirs) {
       const out = NODE_BY_TYPE.get(t.type)?.outputs[0]?.type;
-      const m = mine.find((n) => NODE_BY_TYPE.get(n.type)?.outputs[0]?.type === out);
+      // A locked form takes the generated form's place whether it is strands or blocks: every deformer takes both.
+      const geo = (t?: string) => (t === 'strands' || t === 'blocks' ? 'geo' : t);
+      const m = mine.find((n) => geo(NODE_BY_TYPE.get(n.type)?.outputs[0]?.type) === geo(out));
       const copy: GraphNode = JSON.parse(JSON.stringify(t));
       copy.id = g.nodes.some((n) => n.id === copy.id && n !== m) ? freshId(g, copy.type) : copy.id;
       if (m) {

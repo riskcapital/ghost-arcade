@@ -46,6 +46,7 @@
     type StoredDraft,
   } from './document';
   import { LOCKS, randomize, type Intensity, type Lock, type RandomMode } from './random';
+  import { renderAndJudge } from './judgeRender';
   import { issueText } from '../schema';
   import {
     compatible,
@@ -245,7 +246,10 @@
     if (scene && !audition && !autoForm) untrack(() => (lastGood = { scene, revision }));
   });
   const firstIssue = $derived(result.issues[0]);
-  const monitorScene = $derived(scene || lastGood?.scene || '');
+  /** What Random is rendering right now ('' when idle). */
+  let judging = $state('');
+  // While Random renders its candidates the monitor steps aside (one private preview at a time).
+  const monitorScene = $derived(judging ? '' : scene || lastGood?.scene || '');
   const monitorWarning = $derived(
     !scene && lastGood ? `Showing revision ${lastGood.revision} · ${firstIssue?.message ?? 'incomplete graph'}` : '',
   );
@@ -735,19 +739,54 @@
   let rAt = $state(-1);
   let rOriginal: string | null = null;
   let rWhy = $state('');
-  function roll(seed = crypto.getRandomValues(new Uint32Array(1))[0]) {
+  let rollToken = 0;
+  const CANDIDATES = 4;
+  /** A typed seed replays exactly that draw. Roll renders several candidates
+   *  in the private preview and keeps the one that judges best (judge.ts). */
+  async function roll(seed?: number) {
     rOriginal ??= JSON.stringify(graph);
     const base: ApparitionGraph = JSON.parse(rOriginal);
-    const r = randomize(base, { mode: rMode, seed, intensity: rIntensity, locks: rLocks, selection: rMode === 'mutate' ? selected : null });
-    rSeed = seed;
-    if (!r.graph) {
-      rWhy = r.reason ?? 'No candidate';
+    const draw = (s: number) => randomize(base, { mode: rMode, seed: s, intensity: rIntensity, locks: rLocks, selection: rMode === 'mutate' ? selected : null });
+    const token = ++rollToken;
+    const live = () => token === rollToken;
+    let chosen: { seed: number; graph: ApparitionGraph } | null = null;
+    let reason = '';
+    if (seed !== undefined) {
+      const r = draw(seed);
+      if (r.graph) chosen = { seed, graph: r.graph };
+      else reason = r.reason ?? 'No candidate';
+    } else {
+      const first = crypto.getRandomValues(new Uint32Array(1))[0];
+      let best: { seed: number; graph: ApparitionGraph; score: number; why: string[] } | null = null;
+      for (let i = 0; i < CANDIDATES && live(); i++) {
+        const s = (first + Math.imul(i, 0x9e3779b1)) >>> 0;
+        const r = draw(s);
+        if (!r.graph) {
+          reason = r.reason ?? 'No candidate';
+          continue;
+        }
+        judging = `Rendering candidate ${i + 1} of ${CANDIDATES}`;
+        const bundle = compileGraph(r.graph).bundle;
+        const verdict = bundle ? await renderAndJudge(apparitionParams(bundle), () => !live()) : null;
+        const score = verdict?.score ?? 0.01;
+        if (!best || score > best.score) best = { seed: s, graph: r.graph, score, why: verdict?.why ?? [] };
+        if (score >= 0.97) break;
+      }
+      if (!live()) return;
+      judging = '';
+      if (best) chosen = best;
+      if (best && best.score < 0.5) reason = `Best of ${CANDIDATES} still reads weak: ${best.why.join(', ') || 'low score'}`;
+    }
+    if (!live()) return;
+    if (!chosen) {
+      rWhy = reason;
       return;
     }
-    rWhy = '';
-    rTrail = [...rTrail.slice(0, rAt + 1), { seed, graph: r.graph }];
+    rSeed = chosen.seed;
+    rWhy = reason;
+    rTrail = [...rTrail.slice(0, rAt + 1), { seed: chosen.seed, graph: chosen.graph }];
     rAt = rTrail.length - 1;
-    graph = clone(r.graph);
+    graph = clone(chosen.graph);
   }
   function step(by: number) {
     const i = rAt + by;
@@ -758,6 +797,8 @@
   }
   /** Keep commits the shown variation as one undo step; otherwise the original returns. */
   function leaveRandom(keep: boolean) {
+    rollToken++;
+    judging = '';
     if (rOriginal !== null) {
       if (keep) history.push(rOriginal, JSON.stringify(graph));
       else graph = JSON.parse(rOriginal);
@@ -891,6 +932,8 @@
   }
 
   function close() {
+    rollToken++;
+    judging = '';
     closed = true;
     coreWork.cancel();
     clearTimeout(coreTimer);
@@ -986,9 +1029,10 @@
               />
               <button class="icon" disabled={rAt <= 0} onclick={() => step(-1)} aria-label="Previous">‹</button>
               <button class="icon" disabled={rAt >= rTrail.length - 1} onclick={() => step(1)} aria-label="Next">›</button>
-              <button class="primary-soft" onclick={() => roll()}>Roll</button>
+              <button class="primary-soft" disabled={!!judging} onclick={() => roll()}>Roll</button>
             </div>
-            {#if rWhy}<small class="warn">{rWhy}. The draft is unchanged.</small>{/if}
+            {#if judging}<small class="hint" role="status">{judging}…</small>
+            {:else if rWhy}<small class="warn">{rWhy}{rAt < 0 ? '. The draft is unchanged.' : '.'}</small>{/if}
             <div class="row end">
               <button onclick={() => leaveRandom(false)}>Discard</button>
               <button class="primary" disabled={rAt < 0} onclick={() => leaveRandom(true)}>Keep</button>
