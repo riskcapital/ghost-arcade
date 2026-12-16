@@ -88,6 +88,8 @@ pub(crate) enum Producer {
     Depth { id: String, transform: Transform, material: Material, casts_shadow: bool },
     /// Dust in the beams. `conduct` is the Touch Stage's fingers (`swarm::Conduct`).
     Particles { count: u32, center: Vec3, extent: Vec3, size: f32, color: Vec3, flow: f32, conduct: Conduct },
+    /// Reusable GPU particle system (emitters, clusters, PBR spheres, volumetrics).
+    ParticleSystem(Box<super::particles::ParticleSpec>),
     /// Primary glass or liquid, plus placed Stage glass cores.
     Matter(MatterDesc),
     Orrery(super::orrery::Settings),
@@ -331,6 +333,7 @@ impl Producer {
                 motion: AudioMotion::parse(v),
             }),
             "apparition" => Producer::Apparition(Box::new(super::apparition::Spec::parse(v))),
+            "particleSystem" => Producer::ParticleSystem(Box::new(super::particles::ParticleSpec::parse(v))),
             "mill" => Producer::Mill(super::mill::Settings {
                 speed: f(v, "speed", 0., 2., 0.72),
                 pressure: f(v, "pressure", 0., 1., 0.43),
@@ -836,6 +839,8 @@ pub(crate) struct ForgeLayer {
     meshes: HashMap<String, GpuMesh>,
     depths: HashMap<String, DepthSilhouette>,
     swarm: Option<(Swarm, Producer)>,
+    /// Reusable GPU particle systems (`particles.rs`), up to 4 per scene.
+    particle_systems: Vec<super::particles::ParticleSystem>,
     /// The data sculpture's swarm, its particle count and series count.
     sculpture: Option<(Swarm, u32, u32)>,
     /// Series for the sculpture (see `set_sculpture_series`).
@@ -925,6 +930,7 @@ impl ForgeLayer {
             meshes: HashMap::new(),
             depths: HashMap::new(),
             swarm: None,
+            particle_systems: Vec::new(),
             sculpture: None,
             sculpture_series: Vec::new(),
             sculpture_live: Vec::new(),
@@ -1568,6 +1574,31 @@ impl ForgeLayer {
             camera = rig.apply(camera, time, &lamps, &mut self.rig_focus, dt);
         }
         let prev_camera = self.prev.as_ref().map_or(camera, |(camera, _)| *camera);
+        // Reusable GPU particle systems (up to 4 per scene, with Stage placement & fluid coupling).
+        let particle_specs: Vec<&super::particles::ParticleSpec> = desc
+            .producers
+            .iter()
+            .filter_map(|p| match p {
+                Producer::ParticleSystem(spec) => Some(spec.as_ref()),
+                _ => None,
+            })
+            .take(4)
+            .collect();
+        self.particle_systems.truncate(particle_specs.len());
+        let has_fluid = self.forge.fluid_field().is_some();
+        for (i, spec) in particle_specs.iter().enumerate() {
+            let fits = self.particle_systems.get(i).is_some_and(|s| s.matches_pool(spec));
+            if !fits {
+                let fresh = super::particles::ParticleSystem::new(device, self.forge.particle_pass(), spec);
+                if i < self.particle_systems.len() {
+                    self.particle_systems[i] = fresh;
+                } else {
+                    self.particle_systems.push(fresh);
+                }
+            }
+            let model = desc.places.instance("particleSystem", i);
+            self.particle_systems[i].update(queue, spec, model, time, has_fluid, desc.loop_period);
+        }
         let scene = ForgeScene {
             camera,
             prev_camera,
@@ -1578,6 +1609,7 @@ impl ForgeLayer {
             meshes,
             particles: None,
             swarm: self.sculpture.as_ref().map(|(swarm, _, _)| swarm).or(self.swarm.as_ref().map(|(swarm, _)| swarm)),
+            particle_systems: self.particle_systems.iter().collect(),
             splats,
             time,
         };
@@ -1630,6 +1662,9 @@ impl ForgeLayer {
                 self.forge.encode_fog(device, encoder, &prepared);
             }
         }
+        for ps in &mut self.particle_systems {
+            ps.mark_initialized();
+        }
         if self.stages >= 3 {
             self.forge.encode_optics(device, encoder, output);
             if blocks_alpha {
@@ -1660,6 +1695,7 @@ impl ForgeLayer {
         for mesh in self.meshes.values() { total += mesh.memory_bytes(); }
         for depth in self.depths.values() { total += depth.mesh.memory_bytes(); }
         for cloth in &self.cloths { total += cloth.mesh.memory_bytes(); }
+        for ps in &self.particle_systems { total += ps.memory_bytes(); }
         if let Some((_, m)) = &self.mercurial { total += m.memory_bytes(); }
         if let Some(link) = self.swarm.as_ref().and_then(|(sw,_)| sw.links.as_ref()) {
             total += link.mesh.memory_bytes() + 80;
