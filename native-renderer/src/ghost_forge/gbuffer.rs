@@ -283,6 +283,7 @@ pub(crate) struct DrawUniforms {
     finish0: [f32; 4],
     finish1: [f32; 4],
     finish2: [f32; 4],
+    facade_rect: [f32; 4],
 }
 
 impl DrawUniforms {
@@ -313,6 +314,7 @@ impl DrawUniforms {
             look3: draw.look.map_or([0.0; 4], |l| l.aux),
             finish0: [m.finish.iridescence, m.finish.film_thickness_nm, m.finish.film_ior, m.finish.anisotropy],
             finish1: [m.finish.anisotropy_rotation, m.finish.sss, if m.finish.micro_strength > 0.0 { m.finish.micro as u32 as f32 } else { 0.0 }, m.finish.micro_scale],
+            facade_rect: [0.; 4],
             finish2: [m.finish.sss_color[0], m.finish.sss_color[1], m.finish.sss_color[2], m.finish.micro_strength],
         }
     }
@@ -332,6 +334,7 @@ struct Draw {
     finish0: vec4f, // iridescence, film thickness nm, film ior, anisotropy
     finish1: vec4f, // anisotropy rotation, sss, micro pattern, micro scale
     finish2: vec4f, // sss colour, micro strength
+    facade_rect: vec4f,
 };
 "#;
 
@@ -339,6 +342,7 @@ const MESH_SHADER: &str = r#"
 @group(1) @binding(0) var<uniform> draw: Draw;
 @group(1) @binding(1) var base_tex: texture_2d<f32>;
 @group(1) @binding(2) var base_smp: sampler;
+@group(1) @binding(5) var facade_tex: texture_2d<f32>;
 
 struct VsOut {
     @builtin(position) clip: vec4f,
@@ -1011,6 +1015,7 @@ pub(crate) struct GeometryPasses {
     shadow_frame_layout: wgpu::BindGroupLayout,
     /// What a draw without a texture binds (unused unless it has one).
     white: wgpu::TextureView,
+    pub(super) facade: Option<(wgpu::TextureView, [f32; 4], f32, f32)>,
     base_sampler: wgpu::Sampler,
     /// Reflection inputs when off (1x1 picture, 1x1 depth).
     ssr_none: (wgpu::TextureView, wgpu::TextureView),
@@ -1037,6 +1042,16 @@ impl GeometryPasses {
                     binding: 2,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
                     count: None,
                 },
                 // Reflections: last frame's picture and its depth pyramid.
@@ -1260,7 +1275,7 @@ impl GeometryPasses {
                 view_formats: &[],
             })
             .create_view(&Default::default());
-        Self { poses: Vec::new(), mesh, shadow, particles, sculpt_marks, draw_layout, particle_layout, shadow_frame_layout, white, base_sampler, ssr_none: (ssr_none, hiz_none), ssr: None }
+        Self { facade: None, poses: Vec::new(), mesh, shadow, particles, sculpt_marks, draw_layout, particle_layout, shadow_frame_layout, white, base_sampler, ssr_none: (ssr_none, hiz_none), ssr: None }
     }
 
     /// What this frame's reflections read: last frame's picture and depth
@@ -1312,6 +1327,11 @@ impl GeometryPasses {
             label: Some("Forge Draw Uniforms"),
             contents: bytemuck::bytes_of(&{
                 let mut uniforms = DrawUniforms::new(draw);
+                if let Some((_, rect, amount, emission)) = &self.facade {
+                    uniforms.facade_rect = *rect;
+                    uniforms.look0[2] = *amount;
+                    uniforms.look0[3] = *emission;
+                }
                 if let Some(pose) = self.poses.iter().find(|p| p.matches(draw)) {
                     uniforms.prev_model = pose.model;
                 }
@@ -1329,6 +1349,7 @@ impl GeometryPasses {
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.base_sampler) },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&ssr.0) },
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&ssr.1) },
+                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(self.facade.as_ref().map_or(&self.white, |f| &f.0)) },
             ],
         })
     }

@@ -135,3 +135,22 @@ describe('Map Blocks room source', () => {
     expect(params.forge.producers[0].room).toBe('alpha');
   });
 });
+
+it('keeps front media independent of the chamber, including transparent openings', () => {
+  const layers = [wall('w', { facadeLayerId: 'ink', revealLayerId: 'inside', facadeEmission: 0.7 }), media('ink'), media('inside')];
+  expect(mapBlocksForgeParams(layers[0], layers).forge).toMatchObject({
+    facadeSource: 'layer-frame:ink', revealSource: 'layer-frame:inside', facadeEmission: 0.7,
+  });
+  const cut = mapBlocksForgeParams(wall('w', { facadeLayerId: 'ink', room: 'alpha' }), layers).forge;
+  expect(cut.facadeSource).toBe('layer-frame:ink');
+  expect(cut.revealSource).toBeUndefined();
+  expect(mapBlocksForgeParams(wall('w', { facadeLayerId: 'ink', facadeMix: 0 }), layers).forge.facadeSource).toBeUndefined();
+  expect(mapBlocksRevealProblem('w', 'b', [...layers, wall('b', { facadeLayerId: 'c' }), wall('c', { revealLayerId: 'w' })])).toMatch(/Feedback/);
+});
+
+it('applies both kinetic looks without replacing mapped sources or painted roles', () => {
+  const base = { ...createDefaultMapBlocksContent(), facadeLayerId: 'ink', revealLayerId: 'inside' };
+  for (const [id, behavior] of [['branchial', 'gills'], ['departure', 'splitFlap']]) {
+    expect(applyMapBlocksLook(base, id, true)).toMatchObject({ behavior, facadeLayerId: 'ink', revealLayerId: 'inside', regions: base.regions });
+  }
+});

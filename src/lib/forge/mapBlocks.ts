@@ -15,7 +15,7 @@
 import type { Layer } from '$lib/types';
 
 export type MapBlocksLayout = 'grid' | 'brick' | 'louvers' | 'hex' | 'voronoi' | 'triangles' | 'ashlar';
-export type MapBlocksBehavior = 'tiles' | 'crumble' | 'explode' | 'louvers' | 'pistons' | 'origami' | 'ripple' | 'vortex';
+export type MapBlocksBehavior = 'tiles' | 'crumble' | 'explode' | 'louvers' | 'pistons' | 'origami' | 'ripple' | 'vortex' | 'gills' | 'splitFlap';
 export type MapBlocksRoom = 'layer' | 'alpha' | 'glow';
 export type MapBlocksRole = 'structure' | 'mover' | 'opening';
 export type MapBlocksMaterial =
@@ -77,6 +77,9 @@ export interface MapBlocksContent {
   restMode: 'exact' | 'sculpted';
   room: MapBlocksRoom;
   /** The layer shown in the room (its frame before placement and warp). */
+  facadeLayerId: string | null;
+  facadeMix: number;
+  facadeEmission: number;
   revealLayerId: string | null;
   cavityDepth: number;
   roomGain: number;
@@ -126,6 +129,8 @@ export interface MapBlocksParam {
 
 /** Every number the panel and the timeline can set, with its range. */
 export const MAP_BLOCKS_PARAMS: readonly MapBlocksParam[] = [
+  { key: 'facadeMix', label: 'Image mix', min: 0, max: 1, step: 0.01 },
+  { key: 'facadeEmission', label: 'Self illumination', min: 0, max: 1, step: 0.01 },
   { key: 'open', label: 'Open', min: 0, max: 1, step: 0.001 },
   { key: 'cols', label: 'Columns', min: 1, max: 64, step: 1, integer: true },
   { key: 'rows', label: 'Rows', min: 1, max: 64, step: 1, integer: true },
@@ -188,6 +193,8 @@ export const MAP_BLOCKS_BEHAVIORS: readonly { value: MapBlocksBehavior; label: s
   { value: 'pistons', label: 'Pistons', description: 'Stones push out and sink back in a multi-harmonic wave.' },
   { value: 'origami', label: 'Origami', description: 'Alternating facets fold along shared edges into 3D relief.' },
   { value: 'ripple', label: 'Ripple', description: 'Concentric seismic rings tilt and lift stones like liquid stone.' },
+  { value: 'gills', label: 'Gills', description: 'A leading band of light lifts rows of scales, then releases them.' },
+  { value: 'splitFlap', label: 'Split flap', description: 'Flip from the facade to a second image on the reverse side.' },
   { value: 'vortex', label: 'Vortex', description: 'Stones peel off and spiral inward into the glowing chamber.' },
 ];
 
@@ -366,6 +373,9 @@ export function createDefaultMapBlocksContent(): MapBlocksContent {
     seed: 7,
     restMode: 'sculpted',
     room: 'layer',
+    facadeLayerId: null,
+    facadeMix: 1,
+    facadeEmission: 0.25,
     revealLayerId: null,
     cavityDepth: 1.8,
     roomGain: 1.15,
@@ -422,7 +432,7 @@ const unit = (v: unknown, fallback: number) => {
 export const MAP_BLOCKS_MAX_CELLS = 2048;
 
 const ALLOWED_LAYOUTS: readonly MapBlocksLayout[] = ['grid', 'brick', 'louvers', 'hex', 'voronoi', 'triangles', 'ashlar'];
-const ALLOWED_BEHAVIORS: readonly MapBlocksBehavior[] = ['tiles', 'crumble', 'explode', 'louvers', 'pistons', 'origami', 'ripple', 'vortex'];
+const ALLOWED_BEHAVIORS: readonly MapBlocksBehavior[] = ['tiles', 'crumble', 'explode', 'louvers', 'pistons', 'origami', 'ripple', 'vortex', 'gills', 'splitFlap'];
 
 /** Any stored value (an older or hand-edited save, a partial edit) as
  *  complete, clamped content. Unknown fields are kept for newer versions. */
@@ -458,6 +468,7 @@ export function normalizeMapBlocksContent(value: unknown): MapBlocksContent {
       .map((r) => ({ role: r.role, rect: [0, 1, 2, 3].map((i) => unit(r.rect[i], 0)) as MapBlocksRegion['rect'] })),
     restMode: oneOf(v.restMode, ['exact', 'sculpted'], d.restMode),
     room: oneOf(v.room, ['layer', 'alpha', 'glow'], d.room),
+    facadeLayerId: typeof v.facadeLayerId === 'string' && v.facadeLayerId ? v.facadeLayerId : null,
     revealLayerId: typeof v.revealLayerId === 'string' && v.revealLayerId ? v.revealLayerId : null,
     glowColor: rgb(v.glowColor, d.glowColor),
     material: oneOf(v.material, Object.keys(MAP_BLOCKS_MATERIALS) as MapBlocksMaterial[], d.material),
@@ -516,6 +527,34 @@ export interface MapBlocksLook {
 }
 
 export const MAP_BLOCKS_LOOKS: readonly MapBlocksLook[] = [
+  {
+    id: 'branchial',
+    label: 'Porcelain Gills',
+    tag: 'Scales · Tidal light',
+    accent: '#acf0df',
+    look: {
+      behavior: 'gills', material: 'alabaster', restMode: 'sculpted', open: 0.88,
+      turn: 73, extrusion: 0.22, speed: 0.29, waveShape: 'linear', waveAngle: -27, waveSpread: 0.62,
+      perimeterLock: 0, edgeBounce: 0.82, seamGlow: 0.08, chamberLight: 1.25, glowColor: [62, 239, 209],
+      lightAngle: 68, lightElevation: 14, fill: 0.17, lightPower: 0.92, rimPower: 0.46,
+      bloom: 0.14, lightShafts: 0.09, motionBlur: 0.25, ssr: 0.2,
+    },
+    layout: { layout: 'hex', cols: 18, rows: 11, depth: 0.14, bevel: 0.035, relief: 0.02 },
+  },
+  {
+    id: 'departure',
+    label: 'Last Departure',
+    tag: 'Two images · Flip',
+    accent: '#ffb875',
+    look: {
+      behavior: 'splitFlap', material: 'obsidian', restMode: 'exact', open: 0.5,
+      waveShape: 'linear', waveAngle: 12, waveSpread: 0.76, perimeterLock: 0,
+      extrusion: 0.65, lightAngle: -58, lightElevation: 25, glowColor: [255, 144, 51],
+      seamGlow: 0.025, chamberLight: 0.68, edgeBounce: 0.5, lightShafts: 0.05,
+      bloom: 0.08, motionBlur: 0.28, ssr: 0.18, rimPower: 0.52,
+    },
+    layout: { layout: 'grid', cols: 16, rows: 9, louverAxis: 'horizontal', depth: 0.11, bevel: 0.02, relief: 0 },
+  },
   {
     id: 'cathedral-breach',
     label: 'Cathedral Breach',
@@ -686,18 +725,28 @@ export function mapBlocksRevealProblem(layerId: string, revealId: string | null,
   if (revealId === layerId) return 'A wall cannot show itself in its own room.';
   const byId = new Map(layers.map((l) => [l.id, l]));
   if (!byId.has(revealId)) return 'The room layer is missing. Pick another layer.';
+  const visiting = new Set([layerId]);
+  const complete = new Set<string>();
   const path = [layerId];
-  let at: string | null = revealId;
-  while (at) {
-    if (path.includes(at)) {
-      const names = [...path, at].map((id) => byId.get(id)?.name ?? id);
-      return `Feedback: ${names.join(' → ')}`;
+  function visit(id: string): string | null {
+    if (visiting.has(id)) return 'Feedback: ' + [...path, id].map(k => byId.get(k)?.name ?? k).join(' → ');
+    if (complete.has(id)) return null;
+    const layer = byId.get(id);
+    if (!layer || !MAP_BLOCK_TYPES.has(layer.type)) return null;
+    visiting.add(id);
+    path.push(id);
+    const c = layer.mapBlocksContent;
+    for (const input of [c?.facadeLayerId, c?.room === 'layer' ? c.revealLayerId : null]) {
+      if (!input) continue;
+      const problem = visit(input);
+      if (problem) return problem;
     }
-    path.push(at);
-    const l = byId.get(at);
-    at = l && MAP_BLOCK_TYPES.has(l.type) ? (l.mapBlocksContent?.revealLayerId ?? null) : null;
+    path.pop();
+    visiting.delete(id);
+    complete.add(id);
+    return null;
   }
-  return null;
+  return visit(revealId);
 }
 
 /** Layers a wall's room can show: everything but itself, masks and groups. */
@@ -711,12 +760,14 @@ const linear = (c: Rgb): Rgb => c.map((x) => Math.pow(x / 255, 2.2)) as Rgb;
 /** The Apparition scene for a Map Blocks layer. */
 export function mapBlocksForgeParams(layer: Pick<Layer, 'id' | 'mapBlocksContent'>, layers: readonly Layer[] = []) {
   const c = normalizeMapBlocksContent(layer.mapBlocksContent);
+  const facadeOk = c.facadeLayerId && c.facadeMix > 0 && !mapBlocksRevealProblem(layer.id, c.facadeLayerId, layers);
   const revealOk = c.room === 'layer' && c.revealLayerId && !mapBlocksRevealProblem(layer.id, c.revealLayerId, layers);
   const m = MAP_BLOCKS_MATERIALS[c.material];
   const fill = c.fill;
   const fogDensity = c.room === 'alpha' ? 0 : c.lightShafts * 0.14;
   return {
     forge: {
+      ...(facadeOk ? { facadeSource: `layer-frame:${c.facadeLayerId}`, facadeMix: c.facadeMix, facadeEmission: c.facadeEmission } : {}),
       ...(revealOk ? { revealSource: `layer-frame:${c.revealLayerId}` } : {}),
       // The core solves camera and 4-light architectural rig from the wall; studio strips carve bevel rims.
       ambient: {
