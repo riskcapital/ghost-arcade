@@ -37,6 +37,7 @@
   import TextPanel from './lib/components/TextPanel.svelte';
   import SplatPanel from './lib/components/SplatPanel.svelte';
   import MapBlocksPanel from './lib/components/MapBlocksPanel.svelte';
+  import { activeBlock } from './lib/show/tracks/showBlockEdit';
   import Model3DPanel from './lib/components/Model3DPanel.svelte';
   import PixelFXPanel from './lib/components/PixelFXPanel.svelte';
   import GPULayerPanel from './lib/components/GPULayerPanel.svelte';
@@ -9474,7 +9475,7 @@
           <div class="pixel-fx-panel-sidebar">
             <PixelFXPanel />
           </div>
-        {:else if $selectedLayer?.type === 'map-blocks'}
+        {:else if $selectedLayer?.type === 'map-blocks' || $activeBlock?.clip.media.kind === 'map-blocks'}
           <div class="map-blocks-panel-sidebar">
             <MapBlocksPanel />
           </div>

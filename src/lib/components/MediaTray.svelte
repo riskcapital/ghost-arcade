@@ -23,6 +23,7 @@
   import { phoneScanLibrary } from '../stores/phoneScans';
   import MediaTrayScans from './MediaTrayScans.svelte';
   import MediaTraySpecters from './MediaTraySpecters.svelte';
+  import MediaTrayMapBlocks from './MediaTrayMapBlocks.svelte';
   import type { MediaSource, ISFInputDef, ImageInputRef, JSAnimationSource, VideoPlaybackMode, MediaTrayFolder, IntegratedEffectSource, IntegratedEffectType } from '../types';
   import { generateUUID } from '../types';
   import { videoLibrary, type SavedVideo } from '../stores/videoLibrary';
@@ -101,7 +102,7 @@
 
   // Active tab
   // Specters (the native 3D instruments) open first; a media pick has no Specters tab.
-  let activeTab: 'specters' | 'videos' | 'images' | 'shaders' | 'js' | 'library' | 'sources' | 'plugins' | 'scans' = pickTitle ? 'shaders' : 'specters';
+  let activeTab: 'specters' | 'blocks' | 'videos' | 'images' | 'shaders' | 'js' | 'library' | 'sources' | 'plugins' | 'scans' = pickTitle ? 'shaders' : 'specters';
 
   // --- Plugin System (Integrated) ---
   import { getAllPlugins, getPlugin, type PluginManifest } from '../plugins/registry';
@@ -2531,7 +2532,7 @@
   let midiCursor = 0;
   // Mirrors the tab the cursor belongs to, so the cursor resets on every tab
   // change — including the tab buttons, which assign `activeTab` directly.
-  let midiCursorTab: TrayTab | 'scans' = activeTab;
+  let midiCursorTab: TrayTab | 'scans' | 'blocks' = activeTab;
   $: if (activeTab !== midiCursorTab) {
     midiCursorTab = activeTab;
     midiCursor = 0;
@@ -2546,7 +2547,7 @@
     : activeTab === 'library' ? []
     // Phone scans render in their own component with their own load flow.
     : activeTab === 'scans' ? []
-    : activeTab === 'specters' ? []
+    : activeTab === 'specters' || activeTab === 'blocks' ? []
     : Array.from(new Map(mediaSections.flatMap(s => s.items).map(i => [i.id, i])).values())
   ) as Array<{ id: string }>;
   $: if (midiCursor > Math.max(0, midiBrowseList.length - 1)) midiCursor = Math.max(0, midiBrowseList.length - 1);
@@ -4509,6 +4510,10 @@
         <span class="tab-label">Specters</span>
         <span class="tab-glyph"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 2l8 6-8 14-8-14z"/><path d="M4 8h16M12 2v20"/></svg></span>
       </button>
+      <button class="tab" class:active={activeTab === 'blocks'} data-midi-path="tray:tab:blocks" data-midi-label="Library tab: Map Blocks" data-midi-mode="toggle" onclick={() => activeTab = 'blocks'} data-tray-tab="blocks">
+        <span class="tab-label">Blocks</span>
+        <span class="tab-glyph"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg></span>
+      </button>
       {/if}
       <button class="tab" class:active={activeTab === 'shaders'} data-midi-path="tray:tab:fx" data-midi-label="Library tab: FX" data-midi-mode="toggle" onclick={() => activeTab = 'shaders'}>
         <span class="tab-label">FX</span>
@@ -4953,6 +4958,8 @@
   >
     {#if activeTab === 'specters'}
       <MediaTraySpecters {vjMode} onVJAdd={vjMode ? (payload) => onVJAddPayload?.(payload) : null} />
+    {:else if activeTab === 'blocks'}
+      <MediaTrayMapBlocks />
     {:else if activeTab === 'sources'}
       <!-- Live Sources Panel -->
       <div class="sources-panel">

@@ -5380,6 +5380,7 @@ export class NativeRendererSync {
       });
     }
 
+    const claimedSharedGraphs = new Set<string>();
     layers.forEach((layer, index) => {
       const rawVjIndex = layer.vjLayerIndex == null ? NaN : Number(layer.vjLayerIndex);
       const vjLayerIndex = Number.isFinite(rawVjIndex) ? Math.round(rawVjIndex) : null;
@@ -5472,6 +5473,15 @@ export class NativeRendererSync {
         : nativeHeartbeatEffectDescriptors(layer);
       const effectsSig = effectIds.length ? effectIds.join('|') : 'none';
       const graphInputSig = nativeSourceIdentity(nativeGraphRoute?.inputSource);
+      const sharedGraphKey =
+        nativeGraphRoute &&
+        nativeGraphRoute.kind === 'forge' &&
+        layer._sharedGraphId &&
+        !nativeGraphRoute.effectPasses?.length
+          ? layer._sharedGraphId
+          : null;
+      const isSharedGraphFollower = !!sharedGraphKey && claimedSharedGraphs.has(sharedGraphKey);
+      if (sharedGraphKey && !isSharedGraphFollower) claimedSharedGraphs.add(sharedGraphKey);
       const snap: LayerSnapshot = {
         id: layer.id,
         z: index,
@@ -5490,7 +5500,7 @@ export class NativeRendererSync {
         paintMaskSig: nativePaintMask.signature,
         sourceSig: nativeLayerBlocked
           ? nativeBlockSig
-          : `${sourceSignature(layer)}:${sourceType}:${nativeSource.uri}:input=${graphInputSig}:graph=${nativeGraphRoute?.kind ?? 'none'}:${nativeGraphSourceParamsSig}:effects=${nativeGraphEffectStructureSig}`,
+          : `${sourceSignature(layer)}:${sourceType}:${nativeSource.uri}:input=${graphInputSig}:graph=${nativeGraphRoute?.kind ?? 'none'}${isSharedGraphFollower ? ':follower' : ''}:${nativeGraphSourceParamsSig}:effects=${nativeGraphEffectStructureSig}`,
         valuesSig: nativeLayerBlocked ? nativeBlockSig : sourceValuesSignature(layer),
         graphParamsSig: nativeLayerBlocked ? nativeBlockSig : nativeGraphParamsSig,
         effectValuesSig: nativeLayerBlocked ? nativeBlockSig : nativeGraphEffectSig,
@@ -5733,12 +5743,19 @@ export class NativeRendererSync {
         });
       }
 
+      if (isSharedGraphFollower && prev && !prev.sourceSig.includes(':follower')) {
+        commands.push({
+          type: 'remove_native_graph_layer',
+          layer_id: layer.id,
+        });
+      }
       // Set when this frame sends a core-owned layer's effect uniforms.
       let coreOwnedFxSent = false;
       // Set when this frame built the layer's graph, live input included.
       let graphBuiltThisFrame = false;
       if (
         nativeGraphRoute &&
+        !isSharedGraphFollower &&
         NATIVE_CORE_OWNED_GRAPH_KINDS.has(nativeGraphRoute.kind) &&
         (
           nativeGraphRoute.kind === 'vj-crossfade' ||

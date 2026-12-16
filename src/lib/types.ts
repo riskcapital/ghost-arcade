@@ -3293,6 +3293,9 @@ export interface Layer {
   gpuLayerContent: GPULayerContent | null; // For 'gpu' layers (swappable WebGPU shaders)
   arcadeContent: ArcadeLayerContent | null; // For 'arcade' layers (gamified visuals + game packs)
   mapBlocksContent?: MapBlocksContent | null; // For 'map-blocks' layers (forge/mapBlocks.ts)
+  /** Runtime only: when multiple slices share one rendered native graph (e.g. a Timeline multi-slice Map Blocks sequence),
+   *  they reuse this owner ID so the core renders the 3D wall once per frame and every slice samples it. */
+  _sharedGraphId?: string;
 
   // Transform (applied to the whole layer quad)
   position: Point2D;  // Offset in normalized coords (0-1)
@@ -5629,7 +5632,7 @@ export type ShowSnapGrid = 'off' | 'bar' | 'beat' | 'half' | 'quarter' | 'sixtee
 
 /** What a show clip plays. 'layer' means "the layer's own content", which
  *  makes start, end and fades available to any layer type. */
-export type ShowClipMediaKind = 'video' | 'image' | 'shader' | 'sketch' | 'layer' | 'text';
+export type ShowClipMediaKind = 'video' | 'image' | 'shader' | 'sketch' | 'layer' | 'text' | 'map-blocks';
 
 /** One sung word of a lyric line, timed from the start of its clip (seconds). */
 export interface LyricWord {
@@ -5661,6 +5664,10 @@ export interface ShowClipMedia {
   /** 'layer' on a Lines layer's row: the block plays one of its line patterns
    *  (patterns/patternBlock.ts). */
   pattern?: import('./patterns/patternBlock').PatternBlock;
+  /** 'map-blocks': 3D Map Blocks preset state & stretch-to-fit timing mode. */
+  mapBlocksContent?: MapBlocksContent;
+  mapBlocksLookId?: string;
+  mapBlocksTiming?: import('./forge/mapBlocks').MapBlocksClipTiming;
 }
 
 /** What a video clip does when its media runs out before the clip ends. */
@@ -5745,8 +5752,8 @@ export interface ShowLayerTrack {
   foldChildren?: boolean;
   /** A group row (an added layer): its blocks play across a named group of
    *  pieces (`orderId`, a where order), as one picture (Unified) or the whole
-   *  picture on each piece. See timeline/where/groupRows.ts. */
-  group?: { orderId: string; unified: boolean };
+   *  picture on each piece, optionally overlaying slice content (`overlay: true`). See timeline/where/groupRows.ts. */
+  group?: { orderId: string; unified: boolean; overlay?: boolean };
   /** Runtime only (see ShowRowInfo). */
   row?: ShowRowInfo;
 }

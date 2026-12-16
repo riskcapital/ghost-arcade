@@ -11,6 +11,13 @@ import type { ISFInputDef, ImageInputRef, JSAnimationSource, ShowClipMedia } fro
 import { mediaLibrary } from '../../../stores/media';
 import { getInputDefault, parseISF } from '../../../isf/parser';
 import { mediaFileKind } from '../../../media/mediaFileKind';
+import {
+  defaultClipTimingForBehavior,
+  mapBlocksLookContent,
+  normalizeMapBlocksContent,
+  type MapBlocksClipTiming,
+  type MapBlocksContent,
+} from '../../../forge/mapBlocks';
 
 export const MEDIA_SOURCE_DRAG_TYPE = 'application/x-ghost-media-source';
 
@@ -30,6 +37,9 @@ export interface TrayMediaPayload {
   shaderValues?: Record<string, number | boolean | number[]>;
   shaderImageInputs?: Record<string, ImageInputRef | null>;
   jsAnimation?: JSAnimationSource;
+  mapBlocksContent?: MapBlocksContent;
+  mapBlocksLookId?: string;
+  mapBlocksTiming?: MapBlocksClipTiming;
 }
 
 // ── Thumbnails ─────────────────────────────────────────────────────────
@@ -69,7 +79,22 @@ export function clipMediaFromTrayPayload(raw: unknown): ShowClipMedia | null {
   const p = raw as TrayMediaPayload;
   const name = String(p.name || 'Clip');
   let media: ShowClipMedia | null = null;
-  if (p.jsAnimation) {
+  if (p.type === 'map-blocks') {
+    const content = p.mapBlocksContent
+      ? normalizeMapBlocksContent(p.mapBlocksContent)
+      : p.mapBlocksLookId
+        ? mapBlocksLookContent(p.mapBlocksLookId)
+        : mapBlocksLookContent('cube-relief');
+    media = {
+      kind: 'map-blocks',
+      name,
+      libraryId: p.id,
+      src: String(p.src ?? `map-blocks://${p.mapBlocksLookId ?? 'custom'}`),
+      mapBlocksContent: content,
+      ...(p.mapBlocksLookId ? { mapBlocksLookId: p.mapBlocksLookId } : {}),
+      mapBlocksTiming: p.mapBlocksTiming ?? defaultClipTimingForBehavior(content.behavior),
+    };
+  } else if (p.jsAnimation) {
     media = { kind: 'sketch', name, libraryId: p.id, src: 'js-animation', jsAnimation: p.jsAnimation };
   } else if (p.type === 'shader' && p.shaderCode) {
     const imageInputs: Record<string, ImageInputRef> = {};
