@@ -30,6 +30,7 @@ pub(crate) mod matter;
 pub(crate) mod matter_layer;
 pub(crate) mod mpm_solver;
 pub(crate) mod optics;
+pub(crate) mod particles;
 pub(crate) mod pathtrace;
 pub(crate) mod swarm;
 pub(crate) mod data_sculpture;
@@ -477,6 +478,8 @@ pub(crate) struct ForgeScene<'a> {
     pub(crate) particles: Option<(&'a wgpu::Buffer, u32)>,
     /// A GPU swarm (millions), simulated, lit and drawn indirect.
     pub(crate) swarm: Option<&'a swarm::Swarm>,
+    /// Reusable GPU particle systems (emitters, clusters, PBR spheres & volumetrics).
+    pub(crate) particle_systems: Vec<&'a particles::ParticleSystem>,
     /// Gaussian splat clouds (`splat_4d`), relit and deformed on the GPU.
     pub(crate) splats: Vec<splat_4d::SplatDraw<'a>>,
     pub(crate) time: f32,
@@ -839,6 +842,7 @@ pub(crate) struct GhostForge {
     lit_layout: wgpu::BindGroupLayout,
     geometry: gbuffer::GeometryPasses,
     swarm_pass: swarm::SwarmPass,
+    particle_pass: particles::ParticlePass,
     splat_pass: splat_4d::SplatPass,
     shadow: volumetrics::ShadowMap,
     fog: volumetrics::FroxelFog,
@@ -896,6 +900,7 @@ impl GhostForge {
         let geometry = gbuffer::GeometryPasses::new(device, &lit_layout);
         Self {
             targets: gbuffer::FrameTargets::new(device, width, height),
+            particle_pass: particles::ParticlePass::new(device, &lit_layout, geometry.shadow_frame_layout()),
             splat_pass: splat_4d::SplatPass::new(device, &lit_layout, geometry.shadow_frame_layout()),
             geometry,
             swarm_pass: swarm::SwarmPass::new(device, &lit_layout),
@@ -941,6 +946,10 @@ impl GhostForge {
 
     pub(crate) fn swarm_pass(&self) -> &swarm::SwarmPass {
         &self.swarm_pass
+    }
+
+    pub(crate) fn particle_pass(&self) -> &particles::ParticlePass {
+        &self.particle_pass
     }
 
     /// This frame's live gobos: `(light index, picture, its uv rect,
@@ -1062,7 +1071,8 @@ impl GhostForge {
         self.optics.aa = scene.optics.aa;
         self.moving = uniforms.view_proj != uniforms.prev_view_proj
             || scene.meshes.iter().any(|draw| draw.model != draw.prev_model)
-            || !scene.splats.is_empty();
+            || !scene.splats.is_empty()
+            || !scene.particle_systems.is_empty();
         let seek = self.last_time.is_some_and(|last| scene.time < last - 1e-4 || scene.time > last + 0.5);
         let history = taa_on || scene.optics.shutter > 0.0;
         let deforming = self.geometry.prepare_motion(&scene.meshes, self.frame_index == 0 || seek || !history);
@@ -1141,8 +1151,14 @@ impl GhostForge {
             .collect();
         let particles = scene.particles.map(|(buffer, count)| (self.geometry.particle_bind_group(device, buffer), count));
         let swarm = scene.swarm.map(|swarm| (swarm, self.geometry.particle_bind_group(device, &swarm.visible)));
+        let fluid_view = self.fog.field().unwrap_or(&self.kit.dummy_3d);
+        let particle_systems = scene
+            .particle_systems
+            .iter()
+            .map(|sys| self.particle_pass.prepare(device, sys, fluid_view))
+            .collect();
         let splats = scene.splats.iter().map(|draw| self.splat_pass.prepare(device, queue, draw, &scene.camera, &packed)).collect();
-        PreparedFrame { lit_group, draws, shadow_groups, particles, swarm, splats }
+        PreparedFrame { lit_group, draws, shadow_groups, particles, swarm, particle_systems, splats }
     }
 
     /// Shadow maps, then every surface lit into the shared G-buffer.
@@ -1150,9 +1166,11 @@ impl GhostForge {
     /// frame's pose; they draw after the opaque meshes and before the
     /// additive particles.
     pub(crate) fn encode_surfaces(&self, encoder: &mut wgpu::CommandEncoder, frame: &PreparedFrame) {
+        self.particle_pass.encode_simulate(encoder, &frame.lit_group, &frame.particle_systems);
         self.splat_pass.encode_deform(encoder, &frame.lit_group, &frame.splats);
         for (layer, group) in &frame.shadow_groups {
             self.geometry.encode_shadows(encoder, &self.shadow.layers[*layer], group, &frame.draws);
+            self.particle_pass.encode_shadows(encoder, &self.shadow.layers[*layer], group, &frame.particle_systems);
             self.splat_pass.encode_shadow(encoder, *layer, &self.shadow.layers[*layer], group, &frame.splats);
         }
         if let Some((swarm, _)) = &frame.swarm {
@@ -1161,6 +1179,7 @@ impl GhostForge {
         self.splat_pass.encode_shade_sort(encoder, &frame.lit_group, &frame.splats);
         let mut pass = self.targets.begin_pass(encoder, true);
         self.geometry.draw_meshes(&mut pass, &frame.lit_group, &frame.draws);
+        self.particle_pass.draw_spheres(&mut pass, &frame.lit_group, &frame.particle_systems);
         self.splat_pass.draw(&mut pass, &frame.lit_group, &frame.splats);
         self.geometry.draw_particles(
             &mut pass,
@@ -1168,6 +1187,7 @@ impl GhostForge {
             frame.particles.as_ref().map(|(group, count)| (group, *count)),
             frame.swarm.as_ref().map(|(swarm, group)| (group, &swarm.args, swarm.sculpt.is_some())),
         );
+        self.particle_pass.draw_volumetrics(&mut pass, &frame.lit_group, &frame.particle_systems);
     }
 
     /// The froxel volume (with history) and its composite over the frame.
@@ -1199,6 +1219,7 @@ pub(crate) struct PreparedFrame<'s> {
     shadow_groups: Vec<(usize, wgpu::BindGroup)>,
     particles: Option<(wgpu::BindGroup, u32)>,
     swarm: Option<(&'s swarm::Swarm, wgpu::BindGroup)>,
+    particle_systems: Vec<particles::PreparedParticleSystem<'s>>,
     splats: Vec<splat_4d::PreparedSplat<'s>>,
 }
 
