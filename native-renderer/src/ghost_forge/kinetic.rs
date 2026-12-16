@@ -138,6 +138,10 @@ impl super::layer::Producer {
                 m.morph_speed *= s.rate;
                 m.pour *= 0.7 + 0.6 * s.swell;
             }
+            P::Blocks(p) => {
+                p.bands = pick(&p.motion);
+                p.speed *= rate(&p.motion);
+            }
             _ => {}
         }
     }

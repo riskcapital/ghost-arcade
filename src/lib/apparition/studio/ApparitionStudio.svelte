@@ -10,9 +10,10 @@
   import { project } from '../../stores/layers';
   import { DEFAULT_SLOTS, STAGE_SHADER_ID, stageDef, stageParams } from '../../forge/apparitionStage';
   import Monitor from './Monitor.svelte';
-  import { acceptsControl, connect, suggestions, randomGraph, type RandomMode } from './creative';
+  import { acceptsControl, connect, mutateTopology, suggestions, randomGraph, type RandomMode } from './creative';
   import { issueText } from '../schema';
   import {
+    PORT_COLORS,
     compatible,
     emptyGraph,
     newNodeId,
@@ -156,6 +157,10 @@
     replaySeed = seed;
     replace(randomGraph(seed, randomMode));
   }
+  function evolve() {
+    const seed = crypto.getRandomValues(new Uint32Array(1))[0];
+    replace(mutateTopology(graph, seed));
+  }
   function detach(e: PointerEvent, node: string, port: string) {
     e.stopPropagation();
     const indices = graph.wires
@@ -239,7 +244,11 @@
     graph.wires.map((w) => {
       const a = nodeById.get(w.from.node);
       const b = nodeById.get(w.to.node);
-      return a && b ? curve(outPoint(a, w.from.port), inPoint(b, w.to.port)) : '';
+      const outType = a ? defOf(a)?.outputs.find((p) => p.key === w.from.port)?.type : undefined;
+      return {
+        d: a && b ? curve(outPoint(a, w.from.port), inPoint(b, w.to.port)) : '',
+        color: outType ? PORT_COLORS[outType] : '#dce0e8',
+      };
     }),
   );
 
@@ -544,7 +553,10 @@
         <option value="sculpture">Sculpture</option>
       </select>
       <button class="random" onclick={() => surprise()}>✦ Random</button>
-      {#if !choosing}<button onclick={vary}>{selected ? 'Vary node' : 'Vary look'}</button>{/if}
+      {#if !choosing}
+        <button class="mutate" onclick={evolve} title="Structurally mutate this graph (add deformers, palettes, companion meshes, or engine subsystems)">⟁ Mutate</button>
+        <button onclick={vary}>{selected ? 'Vary node' : 'Vary look'}</button>
+      {/if}
       <button onclick={() => publish('save')} disabled={busy || !result.bundle}>Save copy</button>
       <button onclick={() => publish('layer')} disabled={busy || !result.bundle}>New layer</button>
       {#if !target}
@@ -616,10 +628,10 @@
           <div class="canvas" bind:this={canvas} onpointerdown={canvasDown} onwheel={wheel}>
             <div class="graph-space" style="transform: translate({pan.x}px, {pan.y}px) scale({zoom});">
               <svg class="wires" aria-hidden="true">
-                {#each wirePaths as d, i}
-                  {#if d}
+                {#each wirePaths as wire, i}
+                  {#if wire.d}
                     <path
-                      {d}
+                      d={wire.d}
                       class="hit"
                       oncontextmenu={(e) => {
                         e.preventDefault();
@@ -632,12 +644,21 @@
                         selected = null;
                       }}
                     />
-                    <path {d} class="wire" class:sel={selectedWire === i} />
+                    <path
+                      d={wire.d}
+                      class="wire"
+                      class:sel={selectedWire === i}
+                      style={selectedWire === i ? undefined : `stroke: ${wire.color}; stroke-opacity: 0.72;`}
+                    />
                   {/if}
                 {/each}
                 {#if wireDrag}
                   {@const from = nodeById.get(wireDrag.node)}
-                  {#if from}<path d={curve(outPoint(from, wireDrag.port), wireDrag)} class="wire dragging" />{/if}
+                  {#if from}<path
+                      d={curve(outPoint(from, wireDrag.port), wireDrag)}
+                      class="wire dragging"
+                      style={`stroke: ${PORT_COLORS[wireDrag.type]};`}
+                    />{/if}
                 {/if}
               </svg>
               {#each graph.nodes as n (n.id)}
@@ -734,7 +755,7 @@
             </ul>
           {:else}
             <span class="ok"
-              >Compiled in {result.ms.toFixed(1)} ms · {#if result.bundle?.manifest.stage.pelagic}Mercurial · {/if}{#if vertices}{result.bundle?.manifest.meshes.length ?? 0}
+              >Compiled in {result.ms.toFixed(1)} ms · {#if result.bundle?.manifest.stage.pelagic}Mercurial · {/if}{#if result.bundle?.manifest.stage.matter}Matter · {/if}{#if result.bundle?.manifest.stage.cloth?.length}Cloth · {/if}{#if result.bundle?.manifest.stage.particles}Swarm · {/if}{#if vertices}{result.bundle?.manifest.meshes.length ?? 0}
               {result.bundle?.manifest.meshes.length === 1 ? 'mesh' : 'meshes'} · {vertices.toLocaleString()} vertices · {/if}{result
                 .bundle?.manifest.controls.length ?? 0} controls</span
             >
@@ -1193,21 +1214,26 @@
     border-color: #5fc9d6;
   }
   .port.field {
-    border-color: #9b8ae0;
+    border-color: #a78bfa;
   }
   .port.material,
-  .port.glass,
-  .port.light,
-  .port.camera,
   .port.pelagic, .port.school { border-color: #65e3cb; }
+  .port.glass, .port.matter { border-color: #60c5ff; }
+  .port.cloth { border-color: #f472b6; }
+  .port.surface { border-color: #cbd5e1; }
+  .port.particles { border-color: #fde047; }
+  .port.light { border-color: #fbbf24; }
+  .port.camera { border-color: #38bdf8; }
   .port.mercury, .port.creatures, .port.tendrils, .port.relics, .port.garden,
   .port.palette, .port.response, .port.flight, .port.coating, .port.plankton, .port.thermocline { border-color: #eb9bce; }
-  .port.fluid, .port.smoke {
+  .port.fluid, .port.smoke, .port.environment {
     border-color: #d9a85a;
   }
-  .port.scalar,
-  .port.color {
+  .port.scalar {
     border-color: #5cc29a;
+  }
+  .port.color {
+    border-color: #f5a962;
   }
   .chooser {
     position: absolute;
@@ -1384,6 +1410,10 @@
   .studio .random {
     color: #b7f7eb;
     background: #204038;
+  }
+  .studio .mutate {
+    color: #e6d5ff;
+    background: #2b2342;
   }
   .studio header {
     flex-wrap: wrap;

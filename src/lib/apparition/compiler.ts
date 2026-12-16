@@ -12,9 +12,9 @@
  */
 import type { ParamControl } from '$lib/renderer/gpuShaderTypes';
 import type { BundleFiles } from './api';
-import { STAGE_CONTROL_KEYS, PARAM_SLOTS, MAX_VERTICES, meshVertices, parseBundle, type ApparitionBundle, type MeshMaterial } from './schema';
+import { STAGE_CONTROL_KEYS, PARAM_SLOTS, MAX_VERTICES, meshVertices, parseBundle, type ApparitionBundle, type ApparitionCapability, type MeshMaterial } from './schema';
 import { compatible, type ApparitionGraph, type GraphNode, type ParamValue, type PortType } from './studio/graph';
-import { CONTROL_NODE_TYPES, NODE_BY_TYPE, inputPins, type EmitContext, type MeshShape, type NodeDef } from './studio/nodes';
+import { CONTROL_NODE_TYPES, NODE_BY_TYPE, inputPins, type EmitContext, type FieldAccess, type MeshShape, type NodeDef } from './studio/nodes';
 
 export interface CompileIssue {
   node?: string;
@@ -181,7 +181,13 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
     if (p && (p.kind === 'number' || p.kind === 'int') && typeof value === 'number' && p.min !== undefined && p.max !== undefined) value = Math.min(p.max, Math.max(p.min, value));
     return value;
   };
-  const ctx = (node: GraphNode): EmitContext => {
+  // Fields: one function per field node; multiple fields get their own normal/anchor helpers.
+  const fieldFns = new Map<string, string>();
+  const fieldCode: string[] = [];
+  const usedFields = new Set<string>();
+  let multiField = false;
+
+  const ctx = (node: GraphNode, geoPos = 'v'): EmitContext => {
     const def = defs.get(node.id)!;
     const wired = (key: string) => {
       const from = source(node.id, key);
@@ -190,16 +196,17 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
     };
     return {
       id: safeId(node.id),
+      geoPos,
       v: (key) => valueOf(node, def, key),
       n: (key) => {
         const from = wired(key);
-        if (from) return signal(from.node, from.port, 'scalar');
+        if (from) return signal(from.node, from.port, 'scalar', geoPos);
         const setting = binding(node, key);
         return setting ? `param(${setting.slot}u)` : lit(Number(valueOf(node, def, key)));
       },
       col: (key) => {
         const from = wired(key);
-        if (from) return signal(from.node, from.port, 'color');
+        if (from) return signal(from.node, from.port, 'color', geoPos);
         const setting = binding(node, key);
         if (setting) return `paramColor(${setting.slot}u)`;
         const c = linear(valueOf(node, def, key) as number[]);
@@ -224,10 +231,28 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
         return setting ? '$' + setting.control.key : linear(valueOf(node, def, key) as number[]);
       },
       slot: () => slots.get(node.id) ?? 0,
+      field: (key): FieldAccess => {
+        const from = source(node.id, key);
+        if (!from) return { eval: () => '1e3', normal: () => 'vec3f(0.0, 1.0, 0.0)', anchor: (p) => p };
+        if (!multiField) {
+          return {
+            eval: (p) => `apparitionField(${p}, u.core)`,
+            normal: (p) => `fieldNormal(${p})`,
+            anchor: (p) => `anchorToField(${p})`,
+          };
+        }
+        const fn = fieldFn(from.node);
+        const sid = safeId(from.node);
+        return {
+          eval: (p) => `${fn}(${p})`,
+          normal: (p) => `normal_${sid}(${p})`,
+          anchor: (p) => `anchor_${sid}(${p})`,
+        };
+      },
     };
   };
-  function signal(nodeId: string, port: string, want: PortType): string {
-    const memo = `${nodeId}:${port}`;
+  function signal(nodeId: string, port: string, want: PortType, geoPos = 'v'): string {
+    const memo = `${nodeId}:${port}:${geoPos}`;
     const hit = signalMemo.get(memo);
     if (hit) return hit;
     const node = nodes.get(nodeId)!;
@@ -236,14 +261,11 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
       issues.push({ node: nodeId, message: `${def.label} is not a signal` });
       return want === 'color' ? 'vec3f(0.0)' : '0.0';
     }
-    const expr = def.signal(ctx(node), port);
+    const expr = def.signal(ctx(node, geoPos), port);
     signalMemo.set(memo, expr);
     return expr;
   }
 
-  // Fields: one function per field node; the one the meshes use is field.wgsl's apparitionField.
-  const fieldFns = new Map<string, string>();
-  const fieldCode: string[] = [];
   const fieldFn = (id: string): string => {
     const hit = fieldFns.get(id);
     if (hit) return hit;
@@ -256,12 +278,30 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
       const from = source(id, p.key);
       if (from) inputs[p.key] = fieldFn(from.node);
     }
-    const expr = def.field ? def.field(ctx(node), inputs) : '1e3';
+    const expr = def.field ? def.field(ctx(node, 'v'), inputs) : '1e3';
     if (/\b(strip|index|t)\b/.test(expr)) issues.push({ node: id, message: `${def.label}: a field cannot use Strand Coordinates` });
-    fieldCode.push(`// ${def.label} (${id})\nfn ${name}(v: vec3f) -> f32 {\n    return ${expr};\n}\n`);
+    const body = /\breturn\b/.test(expr) ? `    ${expr}` : `    return ${expr};`;
+    fieldCode.push(`// ${def.label} (${id})\nfn ${name}(v: vec3f) -> f32 {\n${body}\n}\n`);
     return name;
   };
-  const usedFields = new Set<string>();
+
+  // Discover every field wired into a node or into signals feeding its parameters.
+  const scannedSignalFields = new Set<string>();
+  const collectSignalFields = (nodeId: string) => {
+    if (scannedSignalFields.has(nodeId)) return;
+    scannedSignalFields.add(nodeId);
+    const def = defs.get(nodeId);
+    if (!def) return;
+    for (const pin of def.inputs.filter((p) => p.type === 'field')) {
+      const src = source(nodeId, pin.key);
+      if (!src) issues.push({ node: nodeId, message: `${def.label} needs a field (wire a Refractive Glass or SDF Shape into it)` });
+      else usedFields.add(src.node);
+    }
+    for (const p of def.params) {
+      const from = source(nodeId, p.key);
+      if (from) collectSignalFields(from.node);
+    }
+  };
 
   // Meshes: walk each output mesh back to its emitter.
   type Mesh = { shape: MeshShape; chain: GraphNode[]; material: MeshMaterial; name: string };
@@ -286,27 +326,25 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
     for (const node of chain) {
       const def = defs.get(node.id)!;
       if (!(kind === 'strip' ? def.strand : def.block)) issues.push({ node: node.id, message: `${def.label} does not work on ${kind === 'strip' ? 'strands' : 'blocks'}` });
-      const f = def.inputs.find((p) => p.type === 'field');
-      if (f) {
-        const src = source(node.id, f.key);
-        if (!src) issues.push({ node: node.id, message: `${def.label} needs a field (wire a Refractive Glass or SDF Shape into it)` });
-        else usedFields.add(src.node);
-      }
+      collectSignalFields(node.id);
     }
     const matFrom = source(out.id, matPort);
     const material: MeshMaterial = matFrom ? (defs.get(matFrom.node)?.material?.(ctx(nodes.get(matFrom.node)!)) ?? {}) : {};
     meshes.push({ shape, chain, material, name: headDef.label });
   }
-  if (!meshes.length && !source(out.id, 'pelagic'))
+  const hasSubsystem = !!(source(out.id, 'pelagic') || source(out.id, 'matter') || source(out.id, 'glass') ||
+    (into.get(`${out.id}:cloth`)?.length) || (into.get(`${out.id}:surfaces`)?.length) || source(out.id, 'particles'));
+  if (!meshes.length && !hasSubsystem)
     issues.push({ node: out.id, message: 'wire a mesh into the output or connect Mercurial World to Life' });
   const vertices = meshes.reduce((sum, m) => sum + meshVertices(m.shape.kind, m.shape.maxStrips, m.shape.steps, m.shape.lanes), 0);
   if (vertices > MAX_VERTICES) issues.push({ message: `the meshes need ${vertices.toLocaleString('en-US')} vertices; the limit is ${MAX_VERTICES.toLocaleString('en-US')}. Use fewer strands or less detail.` });
-  if (usedFields.size > 1) issues.push({ message: 'use one field per system: combine shapes with SDF Combine' });
+  multiField = usedFields.size > 1;
 
   // mesh.wgsl
   const step = (node: GraphNode, kind: 'strip' | 'blocks') => {
     const def = defs.get(node.id)!;
-    const code = (kind === 'strip' ? def.strand : def.block)?.(ctx(node)) ?? '';
+    const geoPos = kind === 'strip' ? 's.p' : 'b.center';
+    const code = (kind === 'strip' ? def.strand : def.block)?.(ctx(node, geoPos)) ?? '';
     return `    // ${def.label} (${node.id})\n    {\n    ${code}\n    }\n`;
   };
   const chainFns = meshes.map((m, i) => m.shape.kind === 'strip'
@@ -333,12 +371,41 @@ struct BlockState { center: vec3f, size: vec3f, rotation: vec3f, glow: vec3f, ro
 ${chainFns.join('\n')}
 ${entries}`;
 
-  // field.wgsl: the field the meshes use, unless it is the glass core (the default).
+  // field.wgsl: one or more SDF fields. Single glassCore keeps default empty field.wgsl.
   let field = '';
-  const fieldNode = [...usedFields][0];
-  if (fieldNode && nodes.get(fieldNode)?.type !== 'glassCore') {
-    const name = fieldFn(fieldNode);
-    field = `${header}\n${fieldCode.join('\n')}\nfn apparitionField(v: vec3f, core: vec4f) -> f32 {\n    return ${name}(v);\n}\n`;
+  const fieldList = [...usedFields];
+  if (fieldList.length === 1) {
+    const fieldNode = fieldList[0];
+    if (nodes.get(fieldNode)?.type !== 'glassCore') {
+      const name = fieldFn(fieldNode);
+      field = `${header}\n${fieldCode.join('\n')}\nfn apparitionField(v: vec3f, core: vec4f) -> f32 {\n    return ${name}(v);\n}\n`;
+    }
+  } else if (fieldList.length > 1) {
+    const helperBlocks: string[] = [];
+    for (const fid of fieldList) {
+      const name = fieldFn(fid);
+      const sid = safeId(fid);
+      helperBlocks.push(
+`fn normal_${sid}(p: vec3f) -> vec3f {
+    let e = vec2f(0.002, 0.0);
+    let n = vec3f(
+        ${name}(p + e.xyy) - ${name}(p - e.xyy),
+        ${name}(p + e.yxy) - ${name}(p - e.yxy),
+        ${name}(p + e.yyx) - ${name}(p - e.yyx));
+    let l = length(n);
+    return select(vec3f(0.0, 1.0, 0.0), n / l, l > 1e-6);
+}
+fn anchor_${sid}(p: vec3f) -> vec3f {
+    var q = p;
+    for (var i = 0; i < 6; i++) {
+        q -= normal_${sid}(q) * ${name}(q);
+    }
+    return q;
+}
+`);
+    }
+    const primaryName = fieldFn(fieldList[0]);
+    field = `${header}\n${fieldCode.join('\n')}\n${helperBlocks.join('\n')}fn apparitionField(v: vec3f, core: vec4f) -> f32 {\n    return ${primaryName}(v);\n}\n`;
   }
 
   // manifest.json
@@ -349,8 +416,19 @@ ${entries}`;
     return from ? { node: nodes.get(from.node)!, def: defs.get(from.node)! } : null;
   };
   const glassNode = one('glass');
+  const matterNode = one('matter');
+  const particlesNode = one('particles');
+  const envNode = one('environment');
   const cameraNode = one('camera');
   const smokeNode = one('smoke');
+  const cloths = (into.get(`${out.id}:cloth`) ?? []).map((f) => {
+    stageNodes.add(f.node);
+    return defs.get(f.node)?.cloth?.(ctx(nodes.get(f.node)!));
+  }).filter(Boolean);
+  const surfaces = (into.get(`${out.id}:surfaces`) ?? []).map((f) => {
+    stageNodes.add(f.node);
+    return defs.get(f.node)?.surface?.(ctx(nodes.get(f.node)!));
+  }).filter(Boolean);
   // Typed world branches lower to one native simulation. Only traverse
   // connected pins so deleting a cable also retires its layer bindings.
   const world = nodes.get(source(out.id, 'pelagic')?.node ?? '')?.type === 'world';
@@ -383,11 +461,17 @@ ${entries}`;
     return defs.get(f.node)?.light?.(ctx(nodes.get(f.node)!));
   }).filter(Boolean);
   const memoryNode = graph.nodes.find((n) => n.type === 'memory');
-  const cam = cameraNode?.def.camera?.(ctx(cameraNode.node));
+  const cam = cameraNode?.def.camera?.(ctx(cameraNode.node)) as Record<string, number> | undefined;
+  const envData = envNode?.def.environment?.(ctx(envNode.node));
+  const matter = matterNode?.def.matter?.(ctx(matterNode.node));
+  const particles = particlesNode?.def.particles?.(ctx(particlesNode.node));
   const motion = memoryNode ? NODE_BY_TYPE.get('memory')!.motion!(ctx(memoryNode)) : { speed: 1, pressure: 0.3, fracture: 0.3, memory: 0.5, regrowth: 0.5 };
+  const capabilities: ApparitionCapability[] = [];
+  if (fluid) capabilities.push('fluid');
+  if (cloths.length) capabilities.push('cloth');
   const manifest = {
     schemaVersion: 1,
-    ...(fluid ? { capabilities: ['fluid'] } : {}),
+    ...(capabilities.length ? { capabilities } : {}),
     id: graph.id,
     label: graph.label,
     author: '',
@@ -404,12 +488,29 @@ ${entries}`;
     looks: [],
     stage: {
       ...services,
-      ...(cam ? { camera: { orbit: cam.orbit, distance: cam.distance, height: cam.height, target: [0, cam.targetY, 0], lens: cam.lens, focus: cam.focus, fStop: cam.fStop } } : {}),
+      ...(cam ? {
+        camera: {
+          orbit: cam.orbit, distance: cam.distance, height: cam.height, target: [0, cam.targetY, 0],
+          lens: cam.lens, focus: cam.focus, fStop: cam.fStop,
+          ...(cam.orbitSpeed ? { orbitSpeed: cam.orbitSpeed } : {}),
+          ...(cam.dolly ? { dolly: cam.dolly, dollyPeriod: cam.dollyPeriod } : {}),
+          ...(cam.drift ? { drift: cam.drift } : {}),
+        },
+      } : {}),
+      ...(envData?.environment ? { environment: envData.environment } : {}),
       ...(lights.length ? { lights } : {}),
       ...(fluid ? { smoke: fluid } : {}),
       ...(worldLook ? { worldLook } : {}),
+      ...(matter ? { matter } : {}),
+      ...(cloths.length ? { cloth: cloths } : {}),
+      ...(surfaces.length ? { surfaces } : {}),
+      ...(particles ? { particles } : {}),
       fog: { density: smokeNode?.def.smoke?.(ctx(smokeNode.node)) ?? (world ? 0.004 : 0.008) },
-      optics: { bloom: cam?.bloom ?? flight?.bloom ?? (world ? 0.095 : 0.04), exposure: cam?.exposure ?? flight?.exposure ?? (world ? 1.05 : 1) },
+      optics: {
+        bloom: cam?.bloom ?? flight?.bloom ?? (world ? 0.095 : 0.04),
+        exposure: cam?.exposure ?? flight?.exposure ?? (world ? 1.05 : 1),
+        ...(envData?.optics ?? {}),
+      },
     },
   };
 

@@ -10,6 +10,7 @@ import { compileGraph, lit } from './compiler';
 import { readGraphReply, catalogText } from './copilot';
 import { NODE_DEFS } from './studio/nodes';
 import { GRAPH_TEMPLATES, buildGraph } from './studio/templates';
+import { randomGraph } from './studio/creative';
 
 const FIXTURES = join(__dirname, '..', '..', '..', 'native-renderer', 'src', 'ghost_forge', 'apparition', 'fixtures');
 
@@ -48,6 +49,18 @@ function everything(strand: string, block: string, n: number) {
 
 const kitchenSinks = STRAND_EMITTERS.map((s, i) => everything(s, BLOCK_EMITTERS[i % 2], i + 1));
 
+// Extra Naga-verified multi-field & all-archetype fixtures (covers glass+warped-SDF multi-field,
+// all 4 strange attractors, monolithArray, torusKnot, sdfScatter, fieldProbe, colorPalette, vortex, noiseDisplace).
+const extraFixtures = [
+  { ...randomGraph(0, 'wild'), id: 'wild-archetype-0' },
+  { ...randomGraph(1, 'wild'), id: 'wild-archetype-1' },
+  { ...randomGraph(2, 'wild'), id: 'wild-archetype-2' },
+  { ...randomGraph(3, 'wild'), id: 'wild-archetype-3' },
+  { ...randomGraph(4, 'wild'), id: 'wild-archetype-4' },
+  { ...randomGraph(5, 'wild'), id: 'wild-archetype-5' },
+  { ...randomGraph(6, 'wild'), id: 'wild-archetype-6' },
+];
+
 describe('the Apparition Studio compiler', () => {
   it('writes literals WGSL accepts', () => {
     expect([lit(1), lit(-2), lit(0.25), lit(1e-7), lit(NaN)]).toEqual(['1.0', '-2.0', '0.25', '0.0', '0.0']);
@@ -60,7 +73,7 @@ describe('the Apparition Studio compiler', () => {
   });
 
   it('compiles every template and graphs that use every node, fast', () => {
-    const graphs = [...GRAPH_TEMPLATES.map((t) => t.make()), ...kitchenSinks];
+    const graphs = [...GRAPH_TEMPLATES.map((t) => t.make()), ...kitchenSinks, ...extraFixtures];
     const used = new Set(graphs.flatMap((g) => g.nodes.map((n) => n.type)));
     expect(NODE_DEFS.filter((d) => !used.has(d.type)).map((d) => d.type)).toEqual([]);
     mkdirSync(FIXTURES, { recursive: true });
@@ -113,7 +126,12 @@ describe('the Apparition Studio compiler', () => {
     expect(compileGraph(blocksOnly).issues).toEqual([]);
     const twoFields = buildGraph('x', 'X', [['out', 'output'], ['a', 'ribbonArray'], ['d', 'anchor'], ['r', 'fieldRepel'], ['s', 'sdfShape'], ['g', 'glassCore']],
       [['a', 'd.in'], ['s', 'd.field'], ['d', 'r.in'], ['g.field', 'r.field'], ['r', 'out.meshA']]);
-    expect(msgs(twoFields)).toContain('one field per system');
+    const twoRes = compileGraph(twoFields);
+    expect(twoRes.issues).toEqual([]);
+    expect(twoRes.files!.field).toContain('fn sdf_s');
+    expect(twoRes.files!.field).toContain('fn sdf_g');
+    expect(twoRes.files!.field).toContain('fn anchor_s');
+    expect(twoRes.files!.field).toContain('fn normal_g');
   });
 });
 

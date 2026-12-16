@@ -6,6 +6,7 @@
  * facade/chamber mapping when needed.
  */
 import type { Layer } from '$lib/types';
+import type { MusicMotionSettings } from '$lib/audio/musicMotion';
 
 export type MapBlocksLayout = 'grid' | 'brick' | 'louvers' | 'hex' | 'voronoi' | 'triangles' | 'ashlar';
 export type MapBlocksBehavior =
@@ -92,6 +93,8 @@ export interface MapBlocksContent {
   tumble: number;
   audio: number;
   memory: number;
+  /** Smooth spring-eased Music motion (shared app-wide smooth audio system). */
+  musicMotion?: MusicMotionSettings;
   seed: number;
   restMode: 'exact' | 'sculpted';
   // --- Background / Chamber & Live Media ---
@@ -128,7 +131,7 @@ export interface MapBlocksContent {
 }
 
 export type MapBlocksNumberKey = {
-  [K in keyof MapBlocksContent]: MapBlocksContent[K] extends number ? K : never;
+  [K in keyof MapBlocksContent]-?: MapBlocksContent[K] extends number ? K : never;
 }[keyof MapBlocksContent];
 
 export interface MapBlocksParam {
@@ -541,6 +544,14 @@ export function normalizeMapBlocksContent(value: unknown): MapBlocksContent {
     surfaceTint: rgb(v.surfaceTint, d.surfaceTint),
     material: oneOf(v.material, Object.keys(MAP_BLOCKS_MATERIALS) as MapBlocksMaterial[], d.material),
     lightColor: rgb(v.lightColor, d.lightColor),
+    ...(v.musicMotion && typeof v.musicMotion === 'object'
+      ? {
+          musicMotion: {
+            on: !!(v.musicMotion as Record<string, unknown>).on,
+            amount: unit((v.musicMotion as Record<string, unknown>).amount, 0.7),
+          },
+        }
+      : {}),
   };
 }
 

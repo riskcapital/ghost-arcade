@@ -1,0 +1,345 @@
+{
+  "schemaVersion": 1,
+  "id": "strange-attractor",
+  "label": "Strange Attractor",
+  "author": "",
+  "description": "Live GPU Aizawa strange attractor with polar-warped SDF crystal scatter and mirror floor.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Strange Attractor",
+      "kind": "strip",
+      "maxStrips": 84,
+      "steps": 48,
+      "lanes": 9,
+      "count": "node_shdq85",
+      "castsShadow": true,
+      "material": {
+        "albedo": "$node_88hj8c",
+        "metallic": 0.92,
+        "roughness": 0.08,
+        "clearcoat": 0.8,
+        "glow": 6,
+        "finish": "iridescent",
+        "finishAmount": 0.72
+      }
+    },
+    {
+      "name": "SDF Surface Scatter",
+      "kind": "blocks",
+      "maxStrips": 240,
+      "steps": 1,
+      "lanes": 1,
+      "count": "node_1nm6z2q",
+      "castsShadow": true,
+      "material": {
+        "albedo": "$node_x6keex",
+        "metallic": 0.85,
+        "roughness": 0.1,
+        "clearcoat": 0.85,
+        "glow": 5,
+        "finish": "mercury",
+        "finishAmount": 0.65,
+        "coatingColor": [
+          1,
+          1,
+          1
+        ]
+      }
+    }
+  ],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [
+    {
+      "key": "node_shdq85",
+      "group": "Strange Attractor",
+      "label": "Trajectories",
+      "kind": "slider",
+      "min": 4,
+      "max": 84,
+      "step": 1,
+      "default": 84
+    },
+    {
+      "key": "node_w53e4k",
+      "group": "Strange Attractor",
+      "label": "Scale",
+      "kind": "slider",
+      "min": 0.15,
+      "max": 2.5,
+      "step": 0.01,
+      "default": 1.05
+    },
+    {
+      "key": "node_12qezq4",
+      "group": "3D Noise Displace",
+      "label": "Scale",
+      "kind": "slider",
+      "min": 0.2,
+      "max": 8,
+      "step": 0.01,
+      "default": 1.8
+    },
+    {
+      "key": "node_cdfq4k",
+      "group": "Inner Reveal Glow",
+      "label": "Speed",
+      "kind": "slider",
+      "min": 0,
+      "max": 4,
+      "step": 0.01,
+      "default": 0.32
+    },
+    {
+      "key": "node_88hj8c",
+      "group": "PBR Metal / Stone",
+      "label": "Base color",
+      "kind": "color",
+      "default": [
+        215,
+        224,
+        240
+      ]
+    },
+    {
+      "key": "node_15091iz",
+      "group": "SDF Shape",
+      "label": "Size (m)",
+      "kind": "slider",
+      "min": 0.05,
+      "max": 3,
+      "step": 0.01,
+      "default": 0.95
+    },
+    {
+      "key": "node_14hyh5p",
+      "group": "SDF Domain Warp",
+      "label": "Speed",
+      "kind": "slider",
+      "min": -3,
+      "max": 3,
+      "step": 0.01,
+      "default": 0.35
+    },
+    {
+      "key": "node_1nm6z2q",
+      "group": "SDF Surface Scatter",
+      "label": "Shards",
+      "kind": "slider",
+      "min": 16,
+      "max": 240,
+      "step": 1,
+      "default": 240
+    },
+    {
+      "key": "node_1ck4toa",
+      "group": "Field Distance Probe",
+      "label": "Falloff",
+      "kind": "slider",
+      "min": 0.2,
+      "max": 20,
+      "step": 0.01,
+      "default": 4.5
+    },
+    {
+      "key": "node_x6keex",
+      "group": "PBR Metal / Stone 2",
+      "label": "Base color",
+      "kind": "color",
+      "default": [
+        195,
+        220,
+        245
+      ]
+    },
+    {
+      "key": "node_k82ykk",
+      "group": "Audio Bands",
+      "label": "Gain",
+      "kind": "slider",
+      "min": 0,
+      "max": 4,
+      "step": 0.01,
+      "default": 1.2
+    },
+    {
+      "key": "node_umeuc",
+      "group": "Cosine Color Palette",
+      "label": "Phase shift",
+      "kind": "slider",
+      "min": -2,
+      "max": 2,
+      "step": 0.01,
+      "default": 0
+    },
+    {
+      "key": "node_lwd5d4",
+      "group": "GPU Particle Swarm",
+      "label": "Particles",
+      "kind": "slider",
+      "min": 1000,
+      "max": 160000,
+      "step": 1,
+      "default": 160000
+    },
+    {
+      "key": "node_vpfecc",
+      "group": "Stage Floor / Plinth",
+      "label": "Spin",
+      "kind": "slider",
+      "min": -4,
+      "max": 4,
+      "step": 0.01,
+      "default": 0
+    },
+    {
+      "key": "node_iu3vvb",
+      "group": "Spotlight",
+      "label": "Power",
+      "kind": "slider",
+      "min": 0,
+      "max": 6000,
+      "step": 10,
+      "default": 1900
+    },
+    {
+      "key": "node_1tbq5dk",
+      "group": "Rim Light",
+      "label": "Power",
+      "kind": "slider",
+      "min": 0,
+      "max": 6000,
+      "step": 10,
+      "default": 2100
+    }
+  ],
+  "looks": [],
+  "stage": {
+    "camera": {
+      "orbit": 0.2,
+      "distance": 3.6,
+      "height": 0.45,
+      "target": [
+        0,
+        0.95,
+        0
+      ],
+      "lens": 40,
+      "focus": 3.2,
+      "fStop": 2.6,
+      "orbitSpeed": 0.16,
+      "dolly": 0.25,
+      "dollyPeriod": 24
+    },
+    "environment": {
+      "kind": "studio",
+      "azimuth": 0.95,
+      "elevation": 0.28,
+      "sunIntensity": 95,
+      "strips": 8
+    },
+    "lights": [
+      {
+        "position": [
+          -2.4,
+          4.2,
+          2.2
+        ],
+        "color": [
+          1,
+          0.7817506777739623,
+          0.5604991522043282
+        ],
+        "intensity": "$node_iu3vvb",
+        "angle": 0.47,
+        "gobo": 0.55,
+        "goboScale": 3
+      },
+      {
+        "position": [
+          1.8,
+          2.6,
+          -2.3
+        ],
+        "color": [
+          0.1572807278900734,
+          0.6523701054108211,
+          1
+        ],
+        "intensity": "$node_1tbq5dk",
+        "angle": 0.47
+      }
+    ],
+    "surfaces": [
+      {
+        "shape": "plane",
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          28,
+          1,
+          28
+        ],
+        "spin": "$node_vpfecc",
+        "material": {
+          "albedo": [
+            0.0017,
+            0.0023,
+            0.0037
+          ],
+          "metallic": 0.25,
+          "roughness": 0.07,
+          "clearcoat": 0.95,
+          "glow": 0
+        }
+      }
+    ],
+    "particles": {
+      "count": "$node_lwd5d4",
+      "center": [
+        0,
+        1.3,
+        0
+      ],
+      "extent": [
+        3.6,
+        2.6,
+        3.6
+      ],
+      "size": 0.005,
+      "flow": 0.35,
+      "color": [
+        0.3345,
+        0.7227,
+        1
+      ]
+    },
+    "fog": {
+      "density": 0.008
+    },
+    "optics": {
+      "bloom": 0.09,
+      "exposure": 1,
+      "ssr": 0.9,
+      "taa": true,
+      "caustics": "off",
+      "causticStrength": 1.25,
+      "streak": 0.014,
+      "dispersion": 0.003,
+      "vignette": 0.28,
+      "shutter": 0
+    }
+  }
+}

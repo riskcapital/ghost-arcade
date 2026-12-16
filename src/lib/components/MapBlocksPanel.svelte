@@ -266,6 +266,28 @@
             </div>
           </div>
         {/if}
+
+        <div class="row">
+          <label>Music motion</label>
+          <button
+            class="seg-btn"
+            class:active={!!content.musicMotion?.on}
+            onclick={() => set({ musicMotion: { on: !content.musicMotion?.on, amount: content.musicMotion?.amount ?? 0.7 } }, false)}
+            title="Smooth spring-eased musical glide and breathing (no strobing)"
+          >{content.musicMotion?.on ? 'On · Smooth' : 'Off'}</button>
+          {#if content.musicMotion?.on}
+            <input
+              aria-label="Music motion amount"
+              type="range"
+              min="0"
+              max="1"
+              step="0.01"
+              value={content.musicMotion.amount}
+              oninput={(e) => set({ musicMotion: { on: true, amount: Number(e.currentTarget.value) } }, true)}
+            />
+            <span class="val">{Math.round(content.musicMotion.amount * 100)}%</span>
+          {/if}
+        </div>
       </div>
     {/if}
 

@@ -170,6 +170,8 @@ pub(crate) struct Settings {
     pub(crate) memory: f32,
     /// Native bass and kick (set by the core each frame).
     pub(crate) bands: [f32; 2],
+    /// Smooth music from the app (`audioMotion`): rate glides speed, swell/pulse breathe openings without strobing.
+    pub(crate) motion: super::kinetic::AudioMotion,
     pub(crate) seed: u32,
     /// Exact rest: one flat front at Open = 0, seams fade in with travel.
     pub(crate) exact: bool,
@@ -329,6 +331,7 @@ impl Settings {
             audio: num(v, "audio", 0.0, 2.0, 0.0),
             memory: num(v, "memory", 0.0, 1.0, 0.4),
             bands: [0.0; 2],
+            motion: super::kinetic::AudioMotion::parse(v),
             seed: num(v, "seed", 0.0, 1.0e6, 7.0) as u32,
             exact: text("restMode") != "sculpted",
             room,
@@ -1559,8 +1562,12 @@ impl Engine {
             0.0
         };
         let base_open = s.animated_open_from(time, origin_time, loop_period);
-        // Audio pushes the wall open and lets it heal with Memory.
-        let open = if s.audio > 0.0 {
+        // Smooth Music motion breathes openings cleanly with swell & soft-attack pulse;
+        // otherwise legacy raw audio pushes the wall open and lets it heal with Memory.
+        let open = if s.motion.active {
+            let smooth_drive = (s.motion.swell * 0.5 + s.motion.pulse * 0.45).clamp(0.0, 1.0);
+            (base_open + smooth_drive * 0.55).min(1.0)
+        } else if s.audio > 0.0 {
             let [_, _, released, _] = self.memory.advance_loop(time, 1.0, s.bands[0] * s.audio, (s.bands[1] * s.audio).min(1.0), s.memory, 0.0, loop_period);
             (base_open + released * 0.5).min(1.0)
         } else {
@@ -2071,5 +2078,22 @@ mod tests {
             0.5 * (0..n).map(|i| c.poly[i][0] * c.poly[(i + 1) % n][1] - c.poly[(i + 1) % n][0] * c.poly[i][1]).sum::<f32>().abs()
         }).sum();
         assert!((area - vtopo.width * vtopo.height).abs() < 1e-2, "quad Voronoi area mismatch: {area}");
+    }
+
+    #[test]
+    fn blocks_smooth_audio_motion_parses_and_glides_speed() {
+        let s = settings(json!({ "speed": 0.5, "audioMotion": { "active": true, "rate": 1.8, "swell": 0.65, "pulse": 0.4 } }));
+        assert!(s.motion.active);
+        assert!((s.motion.swell - 0.65).abs() < 1e-4);
+        assert!((s.motion.pulse - 0.4).abs() < 1e-4);
+        let mut prod = super::super::layer::Producer::Blocks(s);
+        prod.hear([0.9, 0.9]);
+        if let super::super::layer::Producer::Blocks(b) = prod {
+            assert!((b.speed - 0.9).abs() < 1e-4, "expected rate-scaled speed 0.9, got {}", b.speed);
+            assert!((b.bands[0] - 0.65).abs() < 1e-4);
+            assert!((b.bands[1] - 0.4).abs() < 1e-4);
+        } else {
+            panic!("expected Blocks producer");
+        }
     }
 }
