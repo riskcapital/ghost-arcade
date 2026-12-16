@@ -29,12 +29,12 @@ fn sea_water(d:vec3f,travel:f32,t:f32)->vec3f {
 fn sea_reflector(r:vec3f,p:vec3f,t:f32)->vec3f {
     let q=normalize(r+.016*p);
     let sky=smoothstep(-.33,.76,q.y);
-    var c=mix(vec3f(.002,.007,.019),vec3f(.088,.156,.21),sky);
+    var c=mix(vec3f(.002,.007,.019),vec3f(.034,.071,.10),sky);
     let bank=q.y+.052*sin(q.x*13.+q.z*7.)+.018*sin(q.z*41.);
     c*=.19+.81*smoothstep(-.15,.12,abs(bank+.06));
-    let top=smoothstep(.56,.78,bank)*smoothstep(.04,.21,abs(q.x-.24*q.z));
+    let top=smoothstep(.60,.68,bank)*smoothstep(.04,.21,abs(q.x-.24*q.z));
     let veil=sin(q.x*11.+q.z*3.+.24*t)*sin(q.z*15.+q.x*6.);
-    c+=vec3f(1.8,2.5,2.9)*top*(.81+.28*veil);
+    c+=vec3f(1.8,2.5,2.9)*top*(.78+.36*veil)*(.28+.72*smoothstep(.01,.05,abs(q.z-.16)));
     c+=vec3f(.28,.57,.76)*exp(-110.*(q.y+.47)*(q.y+.47))*smoothstep(.12,.67,abs(q.x));
     c+=vec3f(1.,.23,.081)*6.*pow(max(dot(q,normalize(vec3f(.88,-.26,.56))),0.),138.);
     c+=vec3f(.74,.055,.46)*3.*pow(max(dot(q,normalize(vec3f(.94,-.4,-.14))),0.),72.);
@@ -67,4 +67,46 @@ fn sea_glass(v:vec3f,n:vec3f,p:vec3f,uv:vec2f,seed:vec3f,gem:bool,t:f32)->vec3f 
         c+=film*(.018+.88*edge+.08*line)+vec3f(.36,.62,.72)*edge+prism*(.062+.4*fire);
     }
     return c;
+}
+
+// Mercurial palette in linear light. Clamp negative cosine roundoff before HDR gain.
+fn sea_electric(h:f32)->vec3f {
+    let c=.5+.5*cos(6.2831853*(h+vec3f(0.,.667,.333)));
+    return c*c*c+.005;
+}
+fn star_hash(q:vec2f)->f32 {
+    var p=fract(vec3f(q.xyx)*vec3f(.1031,.103,.0973));
+    p+=dot(p,p.yzx+33.33);
+    return fract((p.x+p.y)*p.z);
+}
+fn star_noise(p:vec2f)->f32 {
+    let i=floor(p);
+    let u=fract(p);
+    let f=u*u*(3.-2.*u);
+    return mix(mix(star_hash(i),star_hash(i+vec2f(1,0)),f.x),
+               mix(star_hash(i+vec2f(0,1)),star_hash(i+vec2f(1)),f.x),f.y);
+}
+fn star_dust(p:vec2f,rate:f32)->f32 {
+    let cell=floor(p);
+    let j=star_hash(cell);
+    let d=fract(p)-.2-.6*vec2f(fract(j*49.),fract(j*119.));
+    return smoothstep(rate,1.,j)*exp(-dot(d,d)*110.);
+}
+fn sea_cosmos(d:vec3f,travel:f32,t:f32,hue:f32,charge:f32)->vec3f {
+    // A tilted, filamentary nebula and three star layers with independent drift.
+    let q=vec2f(d.x+.34*d.y,d.y-.34*d.x)+.13*d.z;
+    let p=q*3.+.17*vec2f(sin(travel*.016),cos(travel*.018));
+    let cloud=star_noise(p*1.7+.08*t);
+    var uv=p+vec2f(.52*cloud,.46*star_noise(p*2.1+.06*t));
+    var density=0.;
+    for(var j=0;j<5;j++){
+        density+=abs(star_noise(uv)-.5)*exp2(-.72*f32(j));
+        uv=mat2x2f(1.56,-1.41,1.41,1.56)*uv+3.17;
+    }
+    let veil=exp(-13.*abs(q.y-.14*sin(4.*q.x+.8*cloud)+.26*cloud-.19));
+    let gas=pow(max(0.,.85-density),3.)*veil;
+    let tint=sea_electric(hue+.64+.29*cloud+.12*sin(q.x*5.));
+    let star=star_dust(q*137.,.87)+star_dust(q*87.+.013*t,.93)*2.+star_dust(q*42.,.965)*4.;
+    return vec3f(.0004,.0003,.003)+tint*gas*(.9+.38*charge)
+        +vec3f(.55,.73,1.)*(.016*veil+star*(.44+.31*charge));
 }

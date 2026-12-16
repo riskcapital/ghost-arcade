@@ -1153,6 +1153,8 @@ impl ForgeLayer {
                     swarm.wake = [0.; 2];
                     swarm.advance = 0.;
                     if !desc.producers.iter().any(|p| matches!(p, Producer::Mercurial(_))) {
+                        swarm.links = None;
+                        swarm.current = [0.;4];
                         swarm.update(queue, time);
                     }
                 }
@@ -1435,11 +1437,27 @@ impl ForgeLayer {
                 if let Some((swarm, _)) = self.swarm.as_mut() {
                     swarm.wake = rt.wake(settings, desc.loop_period);
                     swarm.advance = rt.advance;
+                    let [bass, kick, mid, high] = rt.bands();
+                    swarm.flow *= 1. + bass * 1.2 + high;
+                    swarm.current = [settings.turbulence * (0.35 + kick * 1.5 + mid), settings.noise_scale, 0., 0.];
+                    if settings.nodes >= 1. && settings.electric > 0. && self.sculpture.is_none() {
+                        let link = swarm.links.get_or_insert_with(|| super::mercurial_links::Links::new(device, &swarm._particles));
+                        link.update(queue, if settings.stage_camera { desc.camera } else { view }, settings, rt.bands(), swarm.count);
+                    } else {
+                        swarm.links = None;
+                    }
                     swarm.update(queue, time);
                 }
+                rt.illuminate(settings, &mut lights);
                 if !settings.stage_camera { mercurial_camera = Some(view); }
             }
             if let Some((_, rt)) = self.mercurial.as_ref() {
+                if let Some(link) = self.swarm.as_ref().and_then(|(sw,_)| sw.links.as_ref()) {
+                    let id = super::camera::IDENTITY;
+                    let [_, kick, _, high] = rt.bands();
+                    let look = ModelLook { mode:44, p:[settings.electric, kick, high, time], ..Default::default() };
+                    meshes.push(MeshDraw { mesh:&link.mesh, model:id, prev_model:id, material:MATTE, casts_shadow:false, look:Some(look), texture:None });
+                }
                 for (mesh, model, material, casts_shadow, look) in rt.draws(settings) {
                     meshes.push(MeshDraw { mesh, model, prev_model: model, material, casts_shadow, look, texture: None });
                 }
@@ -1627,6 +1645,9 @@ impl ForgeLayer {
         for depth in self.depths.values() { total += depth.mesh.memory_bytes(); }
         for cloth in &self.cloths { total += cloth.mesh.memory_bytes(); }
         if let Some((_, m)) = &self.mercurial { total += m.memory_bytes(); }
+        if let Some(link) = self.swarm.as_ref().and_then(|(sw,_)| sw.links.as_ref()) {
+            total += link.mesh.memory_bytes() + 80;
+        }
         total
     }
 }
@@ -1736,6 +1757,9 @@ impl crate::App {
         let raw_bands = [self.audio0[1], self.audio2[1].max(self.audio0[3])];
         for producer in &mut desc.producers {
             producer.hear(raw_bands);
+            if let Producer::Mercurial(p) = producer {
+                p.bands = [self.audio0[1], self.audio2[1], self.audio0[2], self.audio0[3].max(self.audio2[2])];
+            }
             if let Producer::Apparition(a) = producer {
                 a.audio = [self.audio0, [self.audio2[1], self.audio2[2], self.audio1[2], self.audio1[3]]];
             }

@@ -211,6 +211,18 @@
       "glassShare": 0.23,
       "crystals": 40,
       "water": 1,
+      "space": 0,
+      "hue": 0,
+      "spectrum": 0.78,
+      "electric": 1.24,
+      "shadow": 0.82,
+      "turbulence": 0.68,
+      "noiseScale": 1,
+      "audioDrive": 1.55,
+      "bassForce": 1,
+      "impact": 1,
+      "spark": 1,
+      "release": 0.65,
       "filament": 1,
       "thickness": 1,
       "anemoneGlow": 1.1,
@@ -219,7 +231,10 @@
     "plankton": {
       "flow": "$node_1eb9hhx",
       "grains": "$node_6tz93x",
-      "size": 0.006
+      "size": 0.006,
+      "nodes": 640,
+      "reach": 1.7,
+      "lineWidth": 1
     },
     "school": {
       "rays": "$node_1r11lpc",

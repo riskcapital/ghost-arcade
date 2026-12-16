@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { mercurialDef, mercurialParams } from './mercurial';
+import { withAudioMotion, audioMotionFromDriven, AUDIO_MOTION_SPECTERS } from '../audio/audioMotion';
+import { mercurialDef, mercurialParams, mercurialLooks } from './mercurial';
 import { getShaderDef, isNativeReadyGpuShaderId } from '$lib/renderer/gpuShaderCatalog';
 
 describe('Mercurial Apparition world', () => {
@@ -48,4 +49,23 @@ it('starts in forward flight with a new sector every 44 metres and adjustable op
   expect(world.travelSpeed).toBeGreaterThan(0);
   expect(mercurialParams({ crystals: 0, water: 0, fusion: 0, glassShare: 1, mirrors: 500 }).forge.producers[0])
     .toMatchObject({ crystals: 0, water: 0, fusion: 0, glassShare: 1, mirrors: 128 });
+});
+
+it('ships two linked looks per world and clamps performance controls', () => {
+  const looks = mercurialLooks.slice(0, 4).map(look => mercurialParams(look.params).forge.producers[0]);
+  expect(looks.map(s => s.space)).toEqual([false, false, true, true]);
+  expect(new Set(looks.map(s => s.hue)).size).toBe(4);
+  expect(looks.every(s => s.nodes > 0 && s.audioDrive > 0)).toBe(true);
+  const { forge } = mercurialParams({ hue: 180, nodes: 9000, reach: -5, shadow: 0, release: 0, audioDrive: 0 });
+  expect(forge.producers[0]).toMatchObject({ hue: 0.5, nodes: 1536, reach: 0.2, release: 0.08, audioDrive: 0 });
+  expect(forge.lights.every((l: any) => !l.shadow)).toBe(true);
+});
+
+it('routes a Music Motion voice to the world without modifying its shared auxiliary passes', () => {
+  expect(AUDIO_MOTION_SPECTERS.has(mercurialDef.id)).toBe(true);
+  const base = mercurialParams();
+  const { forge } = withAudioMotion(base, audioMotionFromDriven({ vxPulse: 0.75, vxSwell: 0.4 }));
+  expect(forge.producers[0].audioMotion).toMatchObject({ active: true, pulse: 0.75, swell: 0.4 });
+  expect(forge.producers[1]).toBe(base.forge.producers[1]);
+  expect(base.forge.producers[0].audioMotion).toBeUndefined();
 });

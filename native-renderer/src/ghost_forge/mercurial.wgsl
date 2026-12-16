@@ -1,5 +1,5 @@
 // One workgroup per animal or filament. The skirt and silk sample identical rim vertices.
-struct Controls { clock:vec4f, shape:vec4f, silk:vec4f, reserved:vec4f }
+struct Controls { clock:vec4f, shape:vec4f, silk:vec4f, reserved:vec4f, sound:vec4f, palette:vec4f }
 struct Vertex { position:vec3f, uv:u32, normal:vec3f, color:u32 }
 @group(0) @binding(0) var<uniform> m:Controls;
 @group(0) @binding(1) var<storage,read_write> vertices:array<Vertex>;
@@ -15,39 +15,53 @@ fn radial(a:f32)->vec3f {return vec3f(cos(a),0,sin(a));}
 fn tilt(p:vec3f,a:f32)->vec3f {
     return vec3f(p.x*cos(a)-p.y*sin(a),p.x*sin(a)+p.y*cos(a),p.z);
 }
-fn body(a:f32,u:f32,k:f32,t:f32,metal:bool)->vec3f {
-    if metal {
-        // Analytic cross-section of two joined volumes. At low fusion they
-        // round off to a single drop. The poles remain closed at every phase.
-        let b=TAU*.5*u;
-        // Cassini oval: b > h guarantees an unbroken waist and finite normals.
-        let phase=fract(k*2.61);
-        let neck=m.reserved.x*smoothstep(.31,.58,phase)*(.96+.04*cos(t+k));
-        let h=1.36*neck;
-        let width=max(1.+.18*neck,h+.024);
-        let y=sqrt(h*h+width*width)*cos(b);
-        let r2=sqrt(width*width*width*width+4.*h*h*y*y)-y*y-h*h;
-        let r=select(sqrt(max(0.,r2)),0.,u==0. || u==1.)*(1.+.136*y*neck);
-        let organic=.009+.146*smoothstep(.47,.85,fract(k*1.53));
-        let wobble=1.+organic*(cos(a*3.+t+y)*r+sin(4.*y+k+t)*.6);
-        let spine=radial(k)*(.16*neck*y*y)+radial(k+.9)*(.12*sin(2.*y+t)*neck);
-        return radial(a)*r*wobble+vec3f(0,y,0)+spine;
-    }
+fn pigment_at(h:f32)->vec3f {
+    let color=.5+.5*cos(TAU*(h+vec3f(0.,.667,.333)));
+    return .006+color*color*color;
+}
+// Two independently closed charts of a Cassini surface. When separation
+// exceeds width, the central circle pinches off into two distinct poles.
+// On contact the two charts share an equator, without a cap or interior faces.
+fn drop(a:f32,u:f32,k:f32,t:f32,halfSign:f32)->vec3f {
+    let cycle=.5+.5*sin(k+2.*t+.47*sin(t+k));
+    let pull=m.reserved.x*(.08+1.38*cycle+.56*m.sound.y);
+    let h=max(0.,pull-.62*m.sound.x);
+    let width=1.+.065*sin(t+k)+.045*m.sound.x;
+    let h2=h*h;
+    let w2=width*width;
+    let pole=max(0.,h2-w2);
+    let b=sin(1.57079633*u);
+    let y=halfSign*sqrt(pole+(h2+w2-pole)*b*b);
+    let rr=sqrt(w2*w2+4.*h2*y*y)-y*y-h2;
+    let r=select(sqrt(max(0.,rr)),0.,u>=1. || (u==0. && h>=width));
+    let noise=m.reserved.z*(.065+.043*m.sound.z);
+    let f=m.reserved.w;
+    let warp=sin(3.*a+t+2.*y*f)*r+.56*sin(4.*y*f+k+t)+.25*sin(5.*a-t)*r;
+    let spine=radial(k)*(.14*y*y)+radial(k+.9)*(.14*sin(2.*y+t));
+    let stretch=1.+.14*y*sin(k);
+    return radial(a)*r*stretch*(1.+noise*warp)*sqrt(1.+.72*h2)+vec3f(0,y,0)+spine;
+}
+// Gallery of short, ruffled anemones and long, swimming siphonophores.
+fn bell(a:f32,u:f32,k:f32,t:f32)->vec3f {
     let ribs=6.+floor(m.shape.w)*2.;
-    let pulse=sin(t+k-2.*u);
-    let lace=cos(ribs*a+k+.8*u);
-    let hem=u*u*u*u;
-    let b=u*(1.71+.12*m.shape.w+.19*sin(k));
-    let r=sin(b)*(1.+.14*pulse+hem*(.11*lace+.045*cos(24.*a)));
-    return radial(a)*r+vec3f(0,cos(b)*(.85-.12*pulse)+hem*.14*lace,0);
+    let beat=sin(t+k-2.4*u);
+    let lace=cos(ribs*a+k+1.4*u);
+    let flare=smoothstep(.46,.87,fract(k*3.4));
+    let hem=u*u*u;
+    let b=u*(1.9+.12*m.shape.w+.21*sin(k)-.62*flare);
+    let r=sin(b)*(.92+.16*beat+.18*m.sound.x+hem*(.17*lace+.061*cos(24.*a))+.036*cos(16.*a+u*2.));
+    let height=cos(b)*(.94-.2*beat-.46*flare)+hem*.16*lace+.065*sin(12.*a+u*3.+k)*u;
+    return radial(a)*r+vec3f(0,height,0);
 }
 fn strand(root:vec3f,a:f32,u:f32,t:f32,k:f32)->vec3f {
-    let delay=u*(1.3+m.shape.z);
+    let flare=smoothstep(.46,.87,fract(k*3.4));
+    let delay=u*(1.8+m.shape.z);
     let curl=t-delay+k;
-    let len=(2.45+.85*cos(5.*a+k)+.42*sin(9.*a))*m.silk.x;
-    return root+u*(radial(a+.43*sin(curl))*(.74+.58*sin(curl+a))
-        +vec3f(.73*sin(curl),-len,.53*cos(curl))*vec3f(m.shape.y,1,m.shape.y)
-        +.13*radial(3.*curl+a));
+    let len=(3.15+1.44*cos(5.*a+k)+.74*sin(9.*a))*m.silk.x;
+    let sweep=radial(a+.37*sin(curl))*(.43+1.57*flare+.48*sin(curl+a)+.42*m.sound.y);
+    let tide=vec3f(.79*sin(curl),0,.63*cos(curl))*m.shape.y;
+    let twist=(.14+.069*m.sound.w)*radial(3.*curl+a);
+    return root+u*(sweep+tide+twist+vec3f(0,-len*(1.-.87*flare)+flare*sin(a*5.+u*3.+t),0));
 }
 // A final non-indexed strip holds one position/velocity record per animal.
 // Read the whole school before any lane writes the next state.
@@ -92,7 +106,7 @@ fn weave(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) row
     let kind=u32(m.clock.z);
     let id=group.x;
     let u=f32(row)/32.;
-    let animal=select(id,id/24u,kind==2u);
+    let animal=select(select(id,id/24u,kind==2u),id/2u,kind==0u);
     // Distribute every prefix across depth. Each slot crosses behind the
     // camera independently and reappears 44m away with a new identity.
     let family=select(select(32768u,8192u,kind==0u),49152u,kind==4u);
@@ -105,13 +119,13 @@ fn weave(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) row
     var k=TAU*rand(key);
     if kind==0u && animal==0u && sector==0u {k=2.59;}
     if kind==0u && animal==18u && sector==0u {k=3.18;}
-    let t=timeAt(.72+.61*rand(key+1u));
+    let t=timeAt(.65+.59*rand(key+1u));
     let tide=timeAt(.28);
     let envelope=smoothstep(-3.9,-1.5,depth)*(1.-smoothstep(33.,40.,depth));
     let big=rand(key+5u);
     var size=(.23+.96*big*big)*m.shape.x;
     if kind==4u { size*=.61; }
-    if kind==1u || kind==2u {size*=.36;}
+    if kind==1u || kind==2u {size*=.53;}
     let phi=TAU*rand(key+2u);
     let radius=1.46+size*1.72+pow(rand(key+3u),1.5)*5.8;
     let offset=vec2f(cos(phi),sin(phi)*.69)*radius;
@@ -120,10 +134,15 @@ fn weave(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) row
     if sector==0u && kind==0u && animal==0u {center=vec3f(-2.38,1.22,center.z);size=1.08*m.shape.x;}
     if sector==0u && kind==0u && animal==18u {center=vec3f(3.9,3.,center.z);size=1.39*m.shape.x;}
     center+=vec3f(.23*sin(tide+k),.18*cos(tide+k)+.09*sin(t+k),.32*cos(tide-k));
+    // Divergence-free cross currents sampled in the same space as the swarm.
+    let flow=center*m.reserved.w;
+    let current=vec3f(sin(flow.y+.76*flow.z+tide),cos(flow.z+.71*flow.x+tide),sin(flow.x+flow.y-tide));
+    center+=current*m.reserved.z*(.36+.25*m.sound.x+.23*m.sound.z);
     size*=max(.00001,envelope);
     var angle=k+.38*sin(k+tide);
     if kind==0u {angle+=.36*sin(t);}
-    let pigment=mix(vec3f(.055,.85,1),vec3f(.66,.4,1.),smoothstep(.52,.82,rand(key+6u)));
+    let hue=.52+m.palette.x+m.palette.y*(rand(key+6u)-.42)+.085*m.sound.z;
+    let pigment=pigment_at(hue);
     var lanes=49u;
     if kind==2u {lanes=6u;}
     if kind==3u || kind==4u {lanes=9u;}
@@ -132,7 +151,7 @@ fn weave(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) row
     var side=vec3f(0.);
     if kind==2u {
         let a=TAU*f32(id%24u)/24.;
-        let root=body(a,1.,k,t,false);
+        let root=bell(a,1.,k,t);
         base=strand(root,a,u,t,k);
         tangent=safe(strand(root,a,u+.002,t,k)-base);
         side=safe(cross(tangent,select(vec3f(0,0,1),vec3f(1,0,0),abs(tangent.z)>.95)));
@@ -143,24 +162,35 @@ fn weave(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) row
         var n:vec3f;
         var glow:vec3f;
         var uv=0u;
-        if kind<2u {
-            let metal=kind==0u;
-            p=body(a,u,k,t,metal);
-            let b=clamp(u,.003,.997);
-            let da=body(a+.003,b,k,t,metal)-body(a-.003,b,k,t,metal);
-            let du=body(a,b+.002,k,t,metal)-body(a,b-.002,k,t,metal);
+        if kind==0u {
+            let signY=select(1.,-1.,id%2u==1u);
+            let lat=select(1.-u,u,signY<0.);
+            p=drop(a,lat,k,t,signY);
+            let b=clamp(lat,.004,.996);
+            let da=drop(a+.004,b,k,t,signY)-drop(a-.004,b,k,t,signY);
+            let du=drop(a,b+.003,k,t,signY)-drop(a,b-.003,k,t,signY);
+            n=safe(cross(da,du)*(-signY));
+            let glass=rand(key+7u)<m.reserved.y || (sector==0u && animal==18u && m.reserved.y>0.);
+            glow=vec3f(select(0.,1.,glass),rand(key+8u),rand(key+9u));
+        } else if kind==1u {
+            p=bell(a,u,k,t);
+            let b=clamp(u,.004,.996);
+            let da=bell(a+.004,b,k,t)-bell(a-.004,b,k,t);
+            let du=bell(a,b+.003,k,t)-bell(a,b-.003,k,t);
             n=safe(cross(da,du));
-            let veins=pow(.5+.5*cos((6.+2.*m.shape.w)*a+k+.8*u),8.);
-            glow=pigment*(.023+.36*veins+.55*pow(u,16.)+.67*pow(1.-u,5.));
-            if metal {
-                let glass=rand(key+7u)<m.reserved.y || (sector==0u && animal==18u && m.reserved.y>0.);
-                glow=vec3f(select(0.,1.,glass),rand(key+8u),rand(key+9u));
-            }
+            uv=pack2x16float(vec2f(f32(j)/48.,u));
+            let veins=pow(.5+.5*cos((6.+2.*m.shape.w)*a+k+1.4*u),14.);
+            let ring=pow(.5+.5*cos(22.*u-2.*t+1.1*cos(8.*a)),10.);
+            glow=mix(pigment,pigment_at(hue+.23),ring)*(.024+.48*veins+.92*pow(u,18.)+.28*ring+.71*pow(1.-u,8.));
         } else if kind==2u {
             n=side*cos(a)+cross(tangent,side)*sin(a);
             let pearl=pow(.5+.5*cos(21.*u-2.*t+k),14.);
-            p=base+n*m.silk.y*(.034-.019*u+.009*pearl+.085*pow(u,32.));
-            glow=mix(pigment,vec3f(1.,.87,.72),pearl)*(.17+.58*pearl+.7*pow(u,32.));
+            // A small closed spindle at the end of a tapered fibre.
+            let bead=sin(3.14159265*smoothstep(.875,1.,u));
+            let width=(.032-.022*u+.01*pearl)*(1.-smoothstep(.94,1.,u))+.042*bead;
+            p=base+n*m.silk.y*max(0.,width);
+            let fiber=pigment_at(hue+.045*sin(a)+.17*u);
+            glow=mix(fiber,vec3f(.56,.9,1.),pearl*.24)*(.15+.56*pearl+.86*bead);
         } else if kind==4u {
             // Table, crown, narrow girdle and pavilion. Faces get geometric
             // normals in the fragment pass, including the triangular facets.
@@ -192,7 +222,7 @@ fn weave(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) row
             center=fish.position;
             let wing=f32(j)/4.-1.;
             let span=sin(u*TAU*.5);
-            let flap=sin(timeAt(4.)+u*3.+k);
+            let flap=sin(timeAt(4.)+u*3.+k)*(1.+.36*m.sound.y);
             let forward=safe(radial(orbit+TAU*.25)*1.4+fish.normal);
             let across=safe(cross(vec3f(0,1,0),forward));
             let up=cross(forward,across);

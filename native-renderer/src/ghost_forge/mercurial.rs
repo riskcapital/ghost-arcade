@@ -5,7 +5,7 @@ use super::flight_camera::{
     ArcLengthSpline, CameraBookmark, FlightConfig, FlightMode, evaluate_flight,
 };
 use super::gbuffer::{GpuMesh, Material, ModelLook};
-use super::kinetic::{KineticMesh, LOOP_WGSL};
+use super::kinetic::{AudioMotion, KineticMesh, LOOP_WGSL};
 use serde_json::Value;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub(crate) enum Species {
@@ -39,6 +39,23 @@ pub(crate) struct Settings {
     pub(crate) travel_speed: f32,
     pub(crate) life_speed: f32,
     pub(crate) loop_period: f32,
+    pub(super) hue: f32,
+    pub(super) spectrum: f32,
+    pub(super) electric: f32,
+    pub(super) turbulence: f32,
+    pub(super) noise_scale: f32,
+    pub(super) shadow: f32,
+    pub(super) audio_drive: f32,
+    pub(super) bass_force: f32,
+    pub(super) impact: f32,
+    pub(super) spark: f32,
+    pub(super) release: f32,
+    pub(super) nodes: f32,
+    pub(super) reach: f32,
+    pub(super) line_width: f32,
+    space: bool,
+    pub(super) bands: [f32; 4],
+    pub(super) motion: AudioMotion,
     crystals: f32,
     water: f32,
     fusion: f32,
@@ -72,6 +89,23 @@ impl Default for Settings {
             travel_speed: 2.2,
             life_speed: 1.0,
             loop_period: 0.0,
+            hue: 0.0,
+            spectrum: 0.78,
+            electric: 1.24,
+            turbulence: 0.68,
+            noise_scale: 1.0,
+            shadow: 0.82,
+            audio_drive: 1.55,
+            bass_force: 1.0,
+            impact: 1.0,
+            spark: 1.0,
+            release: 0.65,
+            nodes: 640.0,
+            reach: 1.7,
+            line_width: 1.0,
+            space: false,
+            bands: [0.; 4],
+            motion: AudioMotion::default(),
             crystals: 40.,
             water: 1.,
             fusion: 0.8,
@@ -126,6 +160,23 @@ impl Settings {
             travel_speed: f("travelSpeed", 0.0, 12.0, d.travel_speed),
             life_speed: f("lifeSpeed", 0.0, 4.0, d.life_speed),
             loop_period: f("loopPeriod", 0.0, 120.0, d.loop_period),
+            hue: f("hue", 0.0, 1.0, d.hue),
+            spectrum: f("spectrum", 0.0, 1.0, d.spectrum),
+            electric: f("electric", 0.0, 3.0, d.electric),
+            turbulence: f("turbulence", 0.0, 2.0, d.turbulence),
+            noise_scale: f("noiseScale", 0.1, 3.0, d.noise_scale),
+            shadow: f("shadow", 0.0, 1.0, d.shadow),
+            audio_drive: f("audioDrive", 0.0, 3.0, d.audio_drive),
+            bass_force: f("bassForce", 0.0, 2.0, d.bass_force),
+            impact: f("impact", 0.0, 2.0, d.impact),
+            spark: f("spark", 0.0, 2.0, d.spark),
+            release: f("release", 0.08, 3.0, d.release),
+            nodes: f("nodes", 0.0, 1536.0, d.nodes),
+            reach: f("reach", 0.2, 4.0, d.reach),
+            line_width: f("lineWidth", 0.1, 4.0, d.line_width),
+            space: v.get("space").and_then(Value::as_bool).unwrap_or(false),
+            bands: [0.; 4],
+            motion: AudioMotion::parse(v),
             crystals: f("crystals", 0., 96., d.crystals),
             water: f(
                 "water",
@@ -216,19 +267,56 @@ fn stream_coordinates(distance: f64) -> (f32, f32) {
     )
 }
 const SOURCE: &str = include_str!("mercurial.wgsl");
+/// Bass pressure, kick, midrange and high-frequency energy have different tails.
+#[derive(Default)]
+struct Response {
+    bands: [f32; 4],
+}
+impl Response {
+    fn step(&mut self, s: &Settings, dt: f32) {
+        let m = s.motion;
+        let raw = if m.active {
+            [
+                m.swell,
+                m.pulse,
+                m.glide * m.presence * (m.swell + m.pulse).min(1.),
+                m.swell * 0.38 + m.pulse * 0.62,
+            ]
+        } else {
+            s.bands
+        };
+        let attack = [0.055, 0.016, 0.13, 0.032];
+        let decay = [1., 0.45, 1.6, 0.32];
+        for i in 0..4 {
+            let gain = [s.bass_force, s.impact, 1., s.spark][i] * s.audio_drive;
+            let x = (raw[i].clamp(0., 1.) * gain).min(2.);
+            let tau = if x > self.bands[i] {
+                attack[i]
+            } else {
+                s.release * decay[i]
+            };
+            if !(0.0..0.5).contains(&dt) || gain == 0. {
+                self.bands[i] = x;
+            } else {
+                self.bands[i] += (x - self.bands[i]) * (1. - (-dt / tau).exp());
+            }
+        }
+    }
+}
 pub(crate) struct MercurialRuntime {
+    response: Response,
     spline: ArcLengthSpline,
     last: Option<f32>,
     clock: f32,
     distance: f64,
     scroll: f32,
     pub(crate) advance: f32,
-    jewels: KineticMesh<96, 32, 9, 4>,
-    dome: KineticMesh<1, 32, 49, 4>,
-    silver: KineticMesh<128, 32, 49, 4>,
-    bells: KineticMesh<48, 32, 49, 4>,
-    silk: KineticMesh<1152, 32, 6, 4>,
-    shoal: KineticMesh<257, 32, 9, 4>,
+    jewels: KineticMesh<96, 32, 9, 6>,
+    dome: KineticMesh<1, 32, 49, 6>,
+    silver: KineticMesh<256, 32, 49, 6>,
+    bells: KineticMesh<48, 32, 49, 6>,
+    silk: KineticMesh<1152, 32, 6, 6>,
+    shoal: KineticMesh<257, 32, 9, 6>,
     flock: wgpu::ComputePipeline,
     group: wgpu::BindGroup,
     controls: wgpu::Buffer,
@@ -253,7 +341,7 @@ impl MercurialRuntime {
         });
         let controls = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("School dynamics"),
-            size: 64,
+            size: 96,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -273,6 +361,7 @@ impl MercurialRuntime {
         });
         Self {
             spline: passage_spline(),
+            response: Response::default(),
             last: None,
             clock: 0.,
             distance: 0.,
@@ -307,14 +396,23 @@ impl MercurialRuntime {
             settings.loop_period
         };
         let dt = time - self.last.unwrap_or(f32::NEG_INFINITY);
+        self.response.step(settings, dt);
+        let [bass, kick, mid, high] = self.response.bands;
+        let rate = if settings.motion.active {
+            1. + (settings.motion.rate - 1.) * settings.audio_drive.min(1.)
+        } else {
+            1.
+        };
+        let speed =
+            settings.life_speed * (rate + 0.48 * bass + 0.82 * kick + 0.24 * mid).clamp(0., 4.);
         self.clock = if (0.0..0.5).contains(&dt) && export_loop_period <= 0. {
-            self.clock + dt * settings.life_speed
+            self.clock + dt * speed
         } else {
             time * settings.life_speed
         };
         let running = settings.flight_mode == FlightMode::Spline && effective_loop_period <= 0.;
         self.advance = if running && (0.0..0.5).contains(&dt) {
-            dt * settings.travel_speed
+            dt * settings.travel_speed * (1. + 0.32 * bass + 0.48 * kick)
         } else {
             0.
         };
@@ -347,11 +445,23 @@ impl MercurialRuntime {
                     settings.species as u8 as f32,
                 ],
                 [settings.filament, settings.thickness, offset, cell],
-                [settings.fusion, settings.glass, 0., 0.],
+                [
+                    settings.fusion,
+                    settings.glass,
+                    settings.turbulence,
+                    settings.noise_scale,
+                ],
+                [bass, kick, mid, high],
+                [
+                    settings.hue,
+                    settings.spectrum,
+                    settings.electric,
+                    if settings.space { 1. } else { 0. },
+                ],
             ]
         };
         self.silver
-            .dispatch(queue, encoder, settings.mirrors as u32, data(0.));
+            .dispatch(queue, encoder, 2 * settings.mirrors as u32, data(0.));
         self.bells
             .dispatch(queue, encoder, settings.medusae as u32, data(1.));
         self.silk
@@ -362,18 +472,21 @@ impl MercurialRuntime {
             queue,
             encoder,
             u32::from(settings.water > 0.),
-            [[0., 0., 5., 0.], [0.; 4], [0.; 4], [0.; 4]],
+            [
+                [0., 0., 5., 0.],
+                [0.; 4],
+                [0.; 4],
+                [0.; 4],
+                [0.; 4],
+                [0.; 4],
+            ],
         );
         let count = settings.rays as u32;
         let mut fish = data(3.);
         let reset =
             export_loop_period > 0. || self.seed != settings.seed || !(0.0..0.5).contains(&dt);
         fish[3] = [
-            if reset {
-                0.
-            } else {
-                (dt * settings.life_speed).min(0.065)
-            },
+            if reset { 0. } else { (dt * speed).min(0.065) },
             if reset { 1. } else { 0. },
             self.previous as f32,
             count as f32,
@@ -437,6 +550,22 @@ impl MercurialRuntime {
             |_, _| -20.,
         )
     }
+    pub(super) fn bands(&self) -> [f32; 4] {
+        self.response.bands
+    }
+    pub(super) fn illuminate(&self, s: &Settings, lights: &mut [super::SpotLight]) {
+        if s.stage_camera {
+            return;
+        }
+        let [bass, kick, mid, high] = self.response.bands;
+        for (i, l) in lights.iter_mut().take(3).enumerate() {
+            let phase = self.clock * 0.48 + i as f32 * 2.1;
+            l.position[0] += phase.sin() * (2. + bass * 1.4);
+            l.target[2] += (phase + mid).cos() * 3.;
+            l.intensity *= 1. + [bass * 1.4, kick * 2.1, high * 1.8][i];
+            l.casts_shadow &= s.shadow > 0.;
+        }
+    }
     pub(crate) fn splat_travel(&self) -> [f32; 2] {
         [self.distance.rem_euclid(32.) as f32, self.advance]
     }
@@ -462,9 +591,9 @@ impl MercurialRuntime {
             roughness: 0.065,
             metallic: 1.,
             emissive: [
-                0.013 * s.lava_glow,
-                0.025 * s.lava_glow,
-                0.042 * s.lava_glow,
+                0.003 * s.lava_glow,
+                0.006 * s.lava_glow,
+                0.012 * s.lava_glow,
             ],
             clearcoat: 0.42,
             fade: 0.,
@@ -476,11 +605,13 @@ impl MercurialRuntime {
                 ..Finish::NONE
             },
         };
+        let [bass, kick, mid, high] = self.response.bands;
+        let charge = s.electric * (1. + 0.45 * bass + 0.88 * high);
         let pearl = Material {
-            albedo: [0.15, 0.24, 0.32],
+            albedo: [0.026, 0.043, 0.088],
             roughness: 0.24,
             metallic: 0.21,
-            emissive: [s.anemone_glow * 1.7; 3],
+            emissive: [s.anemone_glow * 3.2 * charge; 3],
             clearcoat: 0.72,
             fade: 0.,
             finish: Finish {
@@ -495,14 +626,15 @@ impl MercurialRuntime {
         };
         let silk = Material {
             albedo: [0.055, 0.11, 0.14],
-            emissive: [s.anemone_glow * 3.; 3],
+            emissive: [s.anemone_glow * 4.5 * charge; 3],
             ..pearl
         };
         let look = |mode| {
             Some(ModelLook {
                 mode,
                 p: [self.scroll, self.clock, s.water, s.lava_glow],
-                ..Default::default()
+                rim: [s.hue, s.spectrum, s.electric, if s.space { 1. } else { 0. }],
+                aux: [s.shadow, bass, kick, mid + high * 0.34],
             })
         };
         let glass = Material {
@@ -516,8 +648,8 @@ impl MercurialRuntime {
         };
         [
             (&self.silver.mesh, IDENTITY, mirror, true, look(41)),
-            (&self.bells.mesh, IDENTITY, pearl, true, None),
-            (&self.silk.mesh, IDENTITY, silk, false, None),
+            (&self.bells.mesh, IDENTITY, pearl, true, look(45)),
+            (&self.silk.mesh, IDENTITY, silk, s.shadow > 0., None),
             (&self.shoal.mesh, IDENTITY, pearl, false, None),
             (&self.jewels.mesh, IDENTITY, glass, true, look(42)),
             (&self.dome.mesh, IDENTITY, glass, false, look(43)),
@@ -536,14 +668,40 @@ impl MercurialRuntime {
             &self.dome.mesh,
         ]
         .iter()
-        .map(|m| m.vertices.size() + m.indices.size() + 64)
+        .map(|m| m.vertices.size() + m.indices.size() + 96)
         .sum::<u64>()
-            + 64
+            + 96
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn audio_is_bounded_releases_and_respects_silence() {
+        let mut s = Settings::parse(&serde_json::json!({"audioDrive":1.0,"release":0.65}));
+        s.bands = [1.; 4];
+        let mut r = Response::default();
+        r.step(&s, 0.016);
+        let onset = r.bands;
+        assert!(onset[1] > onset[0] && onset[0] > onset[2]);
+        s.bands = [0.; 4];
+        r.step(&s, 0.1);
+        assert!(r.bands[1] < onset[1] && r.bands[0] > 0.);
+        s.bands = [1.; 4];
+        s.motion.active = true;
+        s.motion.glide = 1.;
+        s.motion.presence = 1.;
+        r.step(&s, 1.);
+        assert_eq!(r.bands, [0.; 4]);
+        s.audio_drive = 3.;
+        s.motion.pulse = 1.;
+        r.step(&s, 1.);
+        assert_eq!(r.bands[1], 2.);
+        assert_eq!(r.bands[0], 0.);
+        s.audio_drive = 0.;
+        r.step(&s, 0.016);
+        assert_eq!(r.bands, [0.; 4]);
+    }
     #[test]
     fn distance_carries_the_sector_only_when_the_local_window_wraps() {
         // Start is the slot's offset in the 44 metre GPU ring.
@@ -605,8 +763,9 @@ fn mercurial_review() {
     let params: Value =
         serde_json::from_slice(&std::fs::read(std::env::var("MERCURIAL_SCENE").unwrap()).unwrap())
             .unwrap();
-    let desc = ForgeSceneDesc::from_params(&params);
-    let (width, height) = (1280, 720);
+    let mut desc = ForgeSceneDesc::from_params(&params);
+    let motion = std::env::var_os("MERCURIAL_MOTION_REVIEW").is_some();
+    let (width, height) = if motion { (640, 360) } else { (1280, 720) };
     let format = super::optics::OUTPUT_FORMAT;
     let mut layer = ForgeLayer::new(&gpu.device, &gpu.queue, width, height, format);
     let out = gpu.device.create_texture(&wgpu::TextureDescriptor {
@@ -625,14 +784,33 @@ fn mercurial_review() {
     });
     let view = out.create_view(&Default::default());
     // At the default 2.2 m/s, frame 1200 crosses the floating-origin boundary.
-    for frame in [0, 1, 720, 1199, 1200, 1201, 1620] {
+    let frames: Vec<u32> = if motion {
+        (0..45).collect()
+    } else {
+        vec![0, 1, 720, 1199, 1200, 1201, 1620]
+    };
+    for frame in frames {
+        if motion {
+            // Isolated control signals for visual QA, bypassing the audio input.
+            for producer in &mut desc.producers {
+                if let super::layer::Producer::Mercurial(s) = producer {
+                    s.motion = AudioMotion::default();
+                    s.bands = [
+                        f32::from((6..15).contains(&frame) || (27..34).contains(&frame)),
+                        f32::from(frame == 4 || frame == 23),
+                        f32::from((12..24).contains(&frame)) * 0.65,
+                        f32::from((21..27).contains(&frame)),
+                    ];
+                }
+            }
+        }
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         layer.render(
             &gpu.device,
             &gpu.queue,
             &mut encoder,
             &desc,
-            frame as f32 / 60.,
+            frame as f32 / if motion { 15. } else { 60. },
             &view,
             None,
             None,
