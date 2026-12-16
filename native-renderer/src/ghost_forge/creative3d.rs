@@ -17,6 +17,11 @@
 //!   as a signed distance (exact EDT, with the alpha's own sub-pixel edge),
 //!   a bevelled slab whose front, bevel and sides take their own materials.
 //!
+//! - `pieces`: many small slabs (a lyric line's letters), each from its own
+//!   mask (sent once under a key, then referred to by it), each placed,
+//!   turned, scaled and lit on its own every frame: the app's lyric look
+//!   moves them (renderer/textLyricLook.ts, forge/lyric3d.ts).
+//!
 //! Smooth music: the producer's `audioMotion`, or the core's own bands
 //! eased here, swell the depth, breathe a slab and brighten what glows.
 
@@ -25,7 +30,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use super::camera::{mul, rotation_x, rotation_y, scale, translation, Mat4, Vec3, IDENTITY};
+use super::camera::{mul, rotation_x, rotation_y, rotation_z, scale, translation, Mat4, Vec3, IDENTITY};
 use super::gbuffer::{Finish, GpuMesh, Material, MeshDraw, MicroPattern, Vertex};
 use super::kinetic::AudioMotion;
 
@@ -35,6 +40,18 @@ pub(crate) const SURFACE_Y: f32 = 1.6;
 /// The longest mask side the extruder meshes (the app sends at most this).
 pub(crate) const MASK_MAX: u32 = 1024;
 const MAX_LINES: usize = 512;
+/// The most pieces one producer draws (a lyric line's letters, with room to spare).
+const MAX_PIECES: usize = 600;
+/// Masks and meshes a layer keeps for pieces it may show again.
+const PIECE_CACHE: usize = 512;
+
+/// Pieces' masks by key, for the whole core: a mask arrives once (the app
+/// sends it again only now and then), and a layer whose graph is rebuilt
+/// must still find it.
+fn piece_masks() -> &'static std::sync::Mutex<HashMap<String, Mask>> {
+    static MASKS: std::sync::OnceLock<std::sync::Mutex<HashMap<String, Mask>>> = std::sync::OnceLock::new();
+    MASKS.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
 const MAX_POINTS: usize = 4096;
 
 fn num(v: &Value, key: &str, lo: f32, hi: f32, fallback: f32) -> f32 {
@@ -166,11 +183,33 @@ pub(crate) struct Mask {
     pub(crate) rect: [f32; 4],
 }
 
+/// One small slab of a `pieces` body: its mask (by key; the bytes come once),
+/// where its centre stands on the surface, and how it is moved and lit.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Piece {
+    pub(crate) key: String,
+    /// The mask, when this frame carries it (rect: centred on the surface,
+    /// its size in surface uv at scale 1).
+    pub(crate) mask: Option<Mask>,
+    /// Surface uv (y down) of the piece's centre.
+    pub(crate) at: [f32; 2],
+    /// Metres toward the camera.
+    pub(crate) z: f32,
+    /// Turns about x, y and z (radians).
+    pub(crate) turn: [f32; 3],
+    /// Scale (0: not drawn).
+    pub(crate) size: f32,
+    /// How brightly what glows glows (0: dark), against the producer's glow.
+    pub(crate) glow: f32,
+    pub(crate) color: Option<Vec3>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Body {
     Lines(Vec<Line>),
     Paint(Vec<Stroke>),
     Extrude(Mask),
+    Pieces(Vec<Piece>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -195,6 +234,38 @@ pub(crate) struct Spec {
     pub(crate) music: f32,
     pub(crate) motion: AudioMotion,
     pub(crate) bands: [f32; 2],
+    /// The scene's own camera instead of the surface framing (a lyric look's
+    /// camera travelling between words).
+    pub(crate) scene_camera: bool,
+}
+
+fn parse_mask(m: &Value, rect: [f32; 4]) -> Option<Mask> {
+    let (w, h) = (num(m, "w", 0.0, MASK_MAX as f32, 0.0) as u32, num(m, "h", 0.0, MASK_MAX as f32, 0.0) as u32);
+    use base64::Engine as _;
+    let alpha = m.get("b64").and_then(Value::as_str)
+        .and_then(|s| base64::engine::general_purpose::STANDARD.decode(s).ok())
+        .filter(|b| b.len() == (w * h) as usize && w >= 4 && h >= 4)?;
+    Some(Mask { width: w, height: h, alpha: Arc::new(alpha), rect })
+}
+
+fn parse_piece(p: &Value) -> Option<Piece> {
+    let key = p.get("key").and_then(Value::as_str)?.to_string();
+    let mask = p.get("mask").and_then(|m| {
+        let size = floats(m, "size");
+        let (uw, uh) = if size.len() >= 2 { (size[0].clamp(1e-4, 4.0), size[1].clamp(1e-4, 4.0)) } else { return None };
+        parse_mask(m, [0.5 - uw * 0.5, 0.5 - uh * 0.5, uw, uh])
+    });
+    let r = floats(p, "r");
+    Some(Piece {
+        key,
+        mask,
+        at: [num(p, "u", -4.0, 5.0, 0.5), num(p, "v", -4.0, 5.0, 0.5)],
+        z: num(p, "z", -40.0, 40.0, 0.0),
+        turn: if r.len() >= 3 { [r[0], r[1], r[2]] } else { [0.0; 3] },
+        size: num(p, "s", 0.0, 20.0, 1.0),
+        glow: num(p, "g", 0.0, 8.0, 1.0),
+        color: p.get("c").map(|_| rgb(p, "c", [1.0; 3])),
+    })
 }
 
 impl Spec {
@@ -212,6 +283,9 @@ impl Spec {
                         color: rgb(s, "c", color),
                     }
                 }).collect()
+            })),
+            "pieces" => Body::Pieces(v.get("pieces").and_then(Value::as_array).map_or_else(Vec::new, |list| {
+                list.iter().take(MAX_PIECES).filter_map(parse_piece).collect()
             })),
             "extrude" => {
                 let m = v.get("mask").unwrap_or(&Value::Null);
@@ -243,7 +317,7 @@ impl Spec {
                 }).collect()
             })),
         };
-        let fallback = match mode { "paint" => Look::LiquidChrome, "extrude" => Look::Chrome, _ => Look::FlutedChrome };
+        let fallback = match mode { "paint" => Look::LiquidChrome, "extrude" | "pieces" => Look::Chrome, _ => Look::FlutedChrome };
         let look = Look::parse(v.get("material").and_then(Value::as_str).unwrap_or(""), fallback);
         let bevel_look = Look::parse(v.get("bevelMaterial").and_then(Value::as_str).unwrap_or(""), look);
         let side_look = Look::parse(v.get("sideMaterial").and_then(Value::as_str).unwrap_or(""), bevel_look);
@@ -262,6 +336,7 @@ impl Spec {
             music: num(v, "music", 0.0, 1.0, 0.5),
             motion: AudioMotion::parse(v),
             bands: [0.0; 2],
+            scene_camera: v.get("camera").and_then(Value::as_str) == Some("scene"),
         }
     }
 
@@ -704,6 +779,10 @@ pub(crate) struct Creative3d {
     eased: [f32; 2],
     last: Option<f32>,
     prev_model: Option<Mat4>,
+    /// Pieces: their slabs by mask key (and the shape key they were built
+    /// for), and each piece's last model (motion vectors).
+    piece_parts: HashMap<String, (u64, Vec<Part>)>,
+    piece_prev: Vec<Option<Mat4>>,
 }
 
 fn hash_bytes(h: &mut u64, bytes: &[u8]) {
@@ -823,6 +902,36 @@ impl Creative3d {
                 if !i.is_empty() { self.parts.push(Part { mesh: GpuMesh::new(device, &v, &i), look: spec.look, color: colour, level: 1.0, key }); }
                 if !li.is_empty() { self.parts.push(Part { mesh: GpuMesh::new(device, &lv, &li), look: Look::Emissive, color: colour, level: 1.0, key }); }
             }
+            Body::Pieces(pieces) => {
+                self.lines.clear();
+                self.parts.clear();
+                self.key = 0;
+                let mut masks = piece_masks().lock().unwrap_or_else(|e| e.into_inner());
+                for p in pieces {
+                    if let Some(m) = &p.mask { masks.insert(p.key.clone(), m.clone()); }
+                }
+                if masks.len() > PIECE_CACHE * 4 {
+                    let live: std::collections::HashSet<&str> = pieces.iter().map(|p| p.key.as_str()).collect();
+                    masks.retain(|k, _| live.contains(k.as_str()));
+                }
+                let looks = [spec.look, spec.bevel_look, spec.side_look];
+                for p in pieces {
+                    if self.piece_parts.get(&p.key).is_some_and(|(k, _)| *k == key) { continue; }
+                    let Some(mask) = masks.get(&p.key) else { continue };
+                    let mut mask_key = key;
+                    hash_bytes(&mut mask_key, &mask.alpha);
+                    let parts: Vec<Part> = slab(mask, spec).into_iter().enumerate()
+                        .filter(|(_, (_, i))| !i.is_empty())
+                        .map(|(k, (v, i))| Part { mesh: GpuMesh::new(device, &v, &i), look: looks[k], color: spec.color, level: 1.0, key: mask_key })
+                        .collect();
+                    self.piece_parts.insert(p.key.clone(), (key, parts));
+                }
+                // Keep the meshes this line uses; let the rest go once there are too many.
+                if self.piece_parts.len() > PIECE_CACHE {
+                    let live: std::collections::HashSet<&str> = pieces.iter().map(|p| p.key.as_str()).collect();
+                    self.piece_parts.retain(|k, _| live.contains(k.as_str()));
+                }
+            }
             Body::Extrude(mask) => {
                 self.lines.clear();
                 hash_bytes(&mut key, &mask.alpha);
@@ -860,6 +969,20 @@ impl Creative3d {
         self.prev_model = Some(model);
         let boost = 1.0 + 0.9 * hit + 0.4 * swell;
         let mut out = Vec::new();
+        // Pieces: each its own model (about its centre, standing at its place).
+        let mut piece_models: Vec<Option<(Mat4, Mat4)>> = Vec::new();
+        if let Body::Pieces(pieces) = &spec.body {
+            self.piece_prev.resize(pieces.len(), None);
+            for (i, p) in pieces.iter().enumerate() {
+                if p.size <= 1e-4 { self.piece_prev[i] = None; piece_models.push(None); continue; }
+                let [x, y] = spec.at(p.at[0], p.at[1]);
+                let turn = mul(&rotation_z(p.turn[2]), &mul(&rotation_y(p.turn[1]), &rotation_x(p.turn[0])));
+                let m = mul(&translation([x, y, p.z]), &mul(&turn, &mul(&scale([p.size, p.size, p.size * (1.0 + 0.5 * swell)]), &translation([0.0, -SURFACE_Y, 0.0]))));
+                let prev = self.piece_prev[i].unwrap_or(m);
+                self.piece_prev[i] = Some(m);
+                piece_models.push(Some((m, prev)));
+            }
+        }
         if let Some(wall) = &self.wall {
             let a = spec.wall;
             out.push(MeshDraw {
@@ -875,6 +998,16 @@ impl Creative3d {
             let mut material = p.look.material(p.color, glow);
             if p.look == Look::NeonFilament { material.emissive = [0.0; 3]; }
             out.push(MeshDraw { mesh: &p.mesh, model, prev_model, material, casts_shadow: p.look != Look::Laser, look: None, texture: None });
+        }
+        if let Body::Pieces(pieces) = &spec.body {
+            for (p, placed) in pieces.iter().zip(piece_models) {
+                let (Some((m, prev)), Some((_, parts))) = (placed, self.piece_parts.get(&p.key)) else { continue };
+                for part in parts {
+                    let glow = spec.glow * p.glow * if part.look.glows() { boost } else { 1.0 };
+                    let material = part.look.material(p.color.unwrap_or(part.color), glow);
+                    out.push(MeshDraw { mesh: &part.mesh, model: m, prev_model: prev, material, casts_shadow: part.look != Look::Laser, look: None, texture: None });
+                }
+            }
         }
         out
     }
@@ -953,6 +1086,25 @@ mod tests {
         ribbon(&st[0], &tilted, &mut v, &mut i, &mut e);
         let mid = v.len() / 9 / 2 * 9;
         assert!((v[mid + 8].position[2] - v[mid].position[2]).abs() > 0.02, "tilt should twist the ribbon out of the wall");
+    }
+
+    #[test]
+    fn pieces_parse_with_and_without_their_mask() {
+        use base64::Engine as _;
+        let b64 = base64::engine::general_purpose::STANDARD.encode(vec![255u8; 16]);
+        let s = spec(serde_json::json!({ "mode": "pieces", "camera": "scene", "pieces": [
+            { "key": "a", "mask": { "w": 4, "h": 4, "b64": b64, "size": [0.1, 0.2] }, "u": 0.25, "v": 0.5, "z": 1.5, "r": [0.1, 0.2, 0.3], "s": 2.0, "g": 0.0 },
+            { "key": "a", "u": 0.75, "v": 0.5 },
+            { "u": 0.5 },
+        ] }));
+        assert!(s.scene_camera);
+        let Body::Pieces(p) = &s.body else { panic!("pieces") };
+        assert_eq!(p.len(), 2, "a piece with no key is dropped");
+        let m = p[0].mask.as_ref().expect("first carries its mask");
+        assert!((m.rect[0] - 0.45).abs() < 1e-6 && (m.rect[3] - 0.2).abs() < 1e-6, "centred on the surface, sized in uv");
+        assert_eq!((p[0].z, p[0].size, p[0].glow), (1.5, 2.0, 0.0));
+        assert!(p[1].mask.is_none() && p[1].size == 1.0 && p[1].key == "a");
+        assert!(!spec(serde_json::json!({ "mode": "pieces" })).scene_camera);
     }
 
     #[test]

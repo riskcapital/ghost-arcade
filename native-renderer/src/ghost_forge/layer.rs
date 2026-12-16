@@ -1421,8 +1421,11 @@ impl ForgeLayer {
                 // Framed on the layer's own surface, as the 2D layer drew it.
                 let aspect = self.forge.display_aspect.unwrap_or(self.width as f32 / self.height.max(1) as f32);
                 let spec = super::creative3d::Spec { aspect, ..(**spec).clone() };
-                let (position, target, focal_length_mm) = super::creative3d::surface_camera(aspect);
-                creative_camera = Some(Camera { position, target, focal_length_mm, roll: 0.0, sensor_width_mm: 36.0, focus_distance: position[2], ..desc.camera });
+                // Framed on the surface, unless the scene moves its own camera (a lyric look's travel).
+                if !spec.scene_camera {
+                    let (position, target, focal_length_mm) = super::creative3d::surface_camera(aspect);
+                    creative_camera = Some(Camera { position, target, focal_length_mm, roll: 0.0, sensor_width_mm: 36.0, focus_distance: position[2], ..desc.camera });
+                }
                 let creative = self.creative.get_or_insert_with(Default::default);
                 creative.update(device, queue, &spec, time);
                 meshes.extend(creative.draws(&spec));

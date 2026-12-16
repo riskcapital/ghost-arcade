@@ -188,7 +188,8 @@ function placeWords(
 ): WordPlace[] {
   const rest = boxes.map((b) => ({ cx: b.cx, cy: b.cy, s: 1 }));
   const live = boxes.filter((b) => b.hw > 0);
-  if (!live.length || look.layout === 'centre' || look.layout === 'scroll' || !look.layout) return rest;
+  // Space places words in depth in Apparition 3D (forge/lyric3d.ts); flat, it is the line as set.
+  if (!live.length || look.layout === 'centre' || look.layout === 'scroll' || look.layout === 'space' || !look.layout) return rest;
   const heroCap = 2 + clamp01(num(look.varB, 0.5)) * 2;
   if (look.layout === 'one') {
     return boxes.map((b, i) => {
@@ -462,6 +463,7 @@ export function applyLyricLook(draws: GlyphDraw[], frame: LyricLookFrame): Glyph
       glow: Math.max(num(d.glow), glow * place.s),
       glowTint: glow > 0 ? glowTint : d.glowTint,
       embolden: embolden * place.s,
+      stage: { p, a, e, word: wi, hero },
     };
     if (maskKind !== LYRIC_MASK.none) {
       next.mask = {

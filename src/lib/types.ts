@@ -1960,7 +1960,7 @@ export interface LyricLook {
   unit: 'letter' | 'word' | 'line';
   /** Where the words sit: the text's own layout, a poster stack (stressed words big), one word at a
    *  time filling the frame, or a scroll of lines (the lines before and after, dimmed). Unset: centre. */
-  layout?: 'centre' | 'stack' | 'one' | 'scroll';
+  layout?: 'centre' | 'stack' | 'one' | 'scroll' | 'space';
   reveal: LyricRevealKind;
   /** Seconds the reveal takes; it starts a little before the word is sung. */
   revealLength: number;

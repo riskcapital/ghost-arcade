@@ -236,7 +236,7 @@ export function penTilt(e: { tiltX?: number; tiltY?: number; pointerType?: strin
 
 export interface Creative3dMask { w: number; h: number; b64: string; rect: [number, number, number, number] }
 
-function canvas2d(w: number, h: number): CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null {
+export function canvas2d(w: number, h: number): CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null {
   if (typeof OffscreenCanvas !== 'undefined') return new OffscreenCanvas(w, h).getContext('2d', { willReadFrequently: true });
   if (typeof document !== 'undefined') {
     const c = document.createElement('canvas');
@@ -247,7 +247,7 @@ function canvas2d(w: number, h: number): CanvasRenderingContext2D | OffscreenCan
   return null;
 }
 
-function bytesToBase64(bytes: Uint8Array): string {
+export function bytesToBase64(bytes: Uint8Array): string {
   let s = '';
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(s);
@@ -373,6 +373,8 @@ export function svgCreative3dMask(content: SVGContent): Creative3dMask | null {
  *  raking from the upper left so the geometry shadows the wall, a cool
  *  fill, and for a backlit piece a practical behind it, beaming through the
  *  haze between the letters. Mirrored in creative3d_stills.rs `scene`. */
+export const CREATIVE3D_SURFACE = { height: SURFACE_H, centreY: SURFACE_Y, referenceH: REFERENCE_H } as const;
+
 export function creative3dScene(producer: Record<string, unknown>, settings: Creative3dSettings, aspect = 16 / 9) {
   const width = aspect * SURFACE_H;
   const distance = aspect * SURFACE_H * 85 / 36;
