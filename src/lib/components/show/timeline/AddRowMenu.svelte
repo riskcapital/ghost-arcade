@@ -8,7 +8,7 @@
   import { get } from 'svelte/store';
   import { showTimeline } from '../../../stores/showTimeline';
   import { addRow } from '../../../timeline/sound/soundCommands';
-  import { startGroupRow } from './groupRowUi';
+  import { startGroupRow, startMapBlocksGroupRow } from './groupRowUi';
   import { cameraLaneShown } from './cameraLaneUi';
   import { ledGroupFolded, ledRows } from './ledRowsUi';
   import { askForRow, sendFold, type RowKind } from './rowSections';
@@ -29,6 +29,7 @@
     { kind: 'audio', label: 'Audio row', desc: 'Songs, stems and one-shots', icon: 'song' },
     { kind: 'ableton', label: 'Ableton clips row', desc: 'Plays clips in Ableton Live, lined up with the Timeline', icon: 'ableton' },
     { kind: 'group', label: 'Group row', desc: 'Blocks across pieces you pick on the canvas', icon: 'group' },
+    { kind: 'mapBlocks', label: 'Map Blocks sequence', desc: '3D Map Blocks overlay across any building slices you pick', icon: 'layer-add' },
     { kind: 'layerOnPiece', label: 'Layer on a piece', desc: 'A row of its own drawn over a piece, with its own blend', icon: 'layer-add' },
     { kind: 'presets', label: 'Presets', desc: 'Saved mapping presets, with transitions between them', icon: 'preset' },
     { kind: 'looks', label: 'Looks', desc: 'Shape Looks the pieces wear for a block\'s span', icon: 'look' },
@@ -48,6 +49,7 @@
       case 'audio': addRow('audio'); sendFold({ kind: 'open', id: 'audio' }); break;
       case 'ableton': addRow('live'); sendFold({ kind: 'open', id: 'audio' }); break;
       case 'group': startGroupRow(); break;
+      case 'mapBlocks': startMapBlocksGroupRow(); break;
       case 'layerOnPiece': {
         const s = get(showTimeline);
         const sel = s.selection?.kind === 'track' ? s.layerTracks.find((t) => t.id === s.selection!.id) : null;

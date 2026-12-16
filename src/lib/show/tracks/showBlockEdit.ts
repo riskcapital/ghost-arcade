@@ -24,6 +24,7 @@ import { staticClipSource, readableClipUri } from './showClipSources';
 import { stagePieceLayer } from './showStagePieces';
 import { clipMediaFromTrayPayload, withShaderDefaults } from '../../components/show/timeline/clipMedia';
 import { showToast } from '../../stores/errorToast';
+import { normalizeMapBlocksContent, type MapBlocksClipTiming, type MapBlocksContent } from '../../forge/mapBlocks';
 
 export interface BlockEditTarget {
   trackId: string;
@@ -71,6 +72,15 @@ export function blockSource(media: ShowClipMedia, clipId: string, own: Layer['so
 
 /** The piece with the block's picture, opacity and blend mode. */
 export function blockPanelLayer(piece: Layer, track: Pick<ShowLayerTrack, 'subRow'>, clip: ShowLayerClip): Layer {
+  if (clip.media.kind === 'map-blocks' && clip.media.mapBlocksContent) {
+    return {
+      ...piece,
+      type: 'map-blocks',
+      mapBlocksContent: normalizeMapBlocksContent(clip.media.mapBlocksContent),
+      opacity: clip.opacity ?? 1,
+      blendMode: clip.blendMode ?? (track.subRow ? 'normal' : piece.blendMode),
+    };
+  }
   return {
     ...piece,
     source: blockSource(clip.media, clip.id, piece.source),
@@ -157,6 +167,22 @@ export function setBlockBlendMode(mode: BlendMode): boolean {
   const block = current();
   if (!block) return false;
   showTimeline.updateLayerClip(block.clipId, { blendMode: mode }, { discrete: true });
+  return true;
+}
+
+/** Update a Map Blocks Timeline clip's sculptural settings (sliders coalesce into one undo step). */
+export function setBlockMapBlocksContent(content: MapBlocksContent, continuous = true): boolean {
+  const block = current();
+  if (!block || block.clip.media.kind !== 'map-blocks') return false;
+  patchMedia(block, { mapBlocksContent: normalizeMapBlocksContent(content), mapBlocksLookId: content.look ?? undefined }, continuous);
+  return true;
+}
+
+/** Update a Map Blocks Timeline clip's stretch-to-fit timing mode. */
+export function setBlockMapBlocksTiming(timing: MapBlocksClipTiming): boolean {
+  const block = current();
+  if (!block || block.clip.media.kind !== 'map-blocks') return false;
+  patchMedia(block, { mapBlocksTiming: timing }, false);
   return true;
 }
 

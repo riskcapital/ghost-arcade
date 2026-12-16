@@ -1,20 +1,33 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { writable } from 'svelte/store';
+
+vi.mock('../stores/layers', () => ({ project: writable({ layers: [], wledControllers: [] }) }));
+vi.mock('../stores/audio', () => ({ audioStore: writable({ bpm: 120, manualBPM: null }) }));
+vi.mock('../bridge', () => ({ invoke: vi.fn() }));
 import {
+  MAP_BLOCKS_CATEGORIES,
   MAP_BLOCKS_LOOKS,
   MAP_BLOCKS_MATERIALS,
   MAP_BLOCKS_MAX_CELLS,
   MAP_BLOCKS_PARAMS,
   applyMapBlocksLook,
   createDefaultMapBlocksContent,
+  evaluateMapBlocksClipContent,
   mapBlocksCellRole,
   mapBlocksForgeParams,
+  mapBlocksLookContent,
   mapBlocksRevealCandidates,
   mapBlocksRevealProblem,
   normalizeMapBlocksContent,
   paintMapBlocksCell,
   type MapBlocksContent,
 } from './mapBlocks';
-import type { Layer } from '$lib/types';
+import type { Layer, ShowLayerTrack } from '$lib/types';
+import { buildShowTrackScene } from '../show/tracks/showTrackScene';
+import { evaluateShowTracks } from '../show/tracks/showTrackEval';
+import { groupRowWhere } from '../timeline/where/groupRows';
+import { applyContentWhere, motionContext } from '../timeline/where/whereRuntime';
+import { pieceSpots } from '../timeline/where/spatialOrder';
 
 const wall = (id: string, content: Partial<MapBlocksContent> = {}, name = id): Layer =>
   ({ id, name, type: 'map-blocks', mapBlocksContent: { ...createDefaultMapBlocksContent(), ...content } }) as unknown as Layer;
@@ -153,4 +166,128 @@ it('applies both kinetic looks without replacing mapped sources or painted roles
   for (const [id, behavior] of [['branchial', 'gills'], ['departure', 'splitFlap']]) {
     expect(applyMapBlocksLook(base, id, true)).toMatchObject({ behavior, facadeLayerId: 'ink', revealLayerId: 'inside', regions: base.regions });
   }
+});
+
+describe('Map Blocks 32 presets, Timeline timing and multi-slice Group Row sharing', () => {
+  it('ships 32 featured presets across the 5 categories, all valid Forge scenes', () => {
+    const featured = MAP_BLOCKS_LOOKS.filter((l) => l.featured);
+    expect(featured).toHaveLength(32);
+    const validCats = new Set(MAP_BLOCKS_CATEGORIES.map((c) => c.id));
+    for (const look of featured) {
+      expect(validCats.has(look.category!)).toBe(true);
+      const content = mapBlocksLookContent(look.id);
+      expect(content.cols * content.rows).toBeLessThanOrEqual(MAP_BLOCKS_MAX_CELLS);
+      const params = mapBlocksForgeParams({ id: look.id, mapBlocksContent: content }, []);
+      expect(params.forge.producers[0].kind).toBe('blocks');
+    }
+  });
+
+  it('drives fit-open, fit-close, pingpong and wave deterministically over a stretched clip', () => {
+    const base = { ...mapBlocksLookContent('hex-iris'), ease: 'linear' as const };
+    expect(evaluateMapBlocksClipContent(base, 'fit-open', 0, 8, false).open).toBeCloseTo(0);
+    expect(evaluateMapBlocksClipContent(base, 'fit-open', 4, 8, false).open).toBeCloseTo(0.5);
+    expect(evaluateMapBlocksClipContent(base, 'fit-open', 8, 8, false).open).toBeCloseTo(1);
+    expect(evaluateMapBlocksClipContent(base, 'fit-close', 0, 8, false).open).toBeCloseTo(1);
+    expect(evaluateMapBlocksClipContent(base, 'fit-close', 8, 8, false).open).toBeCloseTo(0);
+    expect(evaluateMapBlocksClipContent(base, 'pingpong', 4, 8, false).open).toBeCloseTo(1);
+    expect(evaluateMapBlocksClipContent(base, 'pingpong', 8, 8, false).open).toBeCloseTo(0);
+    const wave = evaluateMapBlocksClipContent(mapBlocksLookContent('cube-relief'), 'wave', 3, 10, false);
+    expect(wave.playing).toBe(true);
+    expect(wave.playMode).toBe('loop');
+  });
+
+  it('plays one Map Blocks sequence across multiple slices in Overlay mode sharing one GPU graph id', () => {
+    const slice = (id: string, x0: number, x1: number): Layer => ({
+      id,
+      name: id,
+      type: 'media',
+      visible: true,
+      opacity: 1,
+      blendMode: 'normal',
+      source: null,
+      edgeEffects: null,
+      parentGroupId: null,
+      corners: { topLeft: { x: x0, y: 1 }, topRight: { x: x1, y: 1 }, bottomLeft: { x: x0, y: 0 }, bottomRight: { x: x1, y: 0 } },
+      layerShape: null,
+    }) as unknown as Layer;
+    const s1 = slice('slice-1', 0, 0.3);
+    const s2 = slice('slice-2', 0.35, 0.65);
+    const s3 = slice('slice-3', 0.7, 1.0);
+    const pieces = [s1, s2, s3];
+    const order = { id: 'facade', name: 'Facade', order: 'left-right' as const, slots: [['slice-1'], ['slice-2'], ['slice-3']] };
+    const where = groupRowWhere({ orderId: 'facade', unified: true, overlay: true }, 'map-blocks');
+    expect(where.dark).toBe(false);
+    expect(where.span).toBe(true);
+
+    const track: ShowLayerTrack = {
+      id: 'mb-group',
+      layerId: 'slice-1',
+      layerName: 'Facade Blocks',
+      template: null,
+      subRow: true,
+      group: { orderId: 'facade', unified: true, overlay: true },
+      gap: 'hide',
+      muted: false,
+      locked: false,
+      collapsed: false,
+      lanes: [],
+      clips: [
+        {
+          id: 'clip-a',
+          startTime: 0,
+          duration: 4,
+          inPoint: 0,
+          endBehaviour: 'loop',
+          fadeIn: 0,
+          fadeOut: 0,
+          where,
+          media: {
+            kind: 'map-blocks',
+            name: 'Hex Iris',
+            src: 'map-blocks://hex-iris',
+            mapBlocksContent: { ...mapBlocksLookContent('hex-iris'), ease: 'linear' },
+            mapBlocksTiming: 'fit-open',
+          },
+        },
+        {
+          id: 'clip-b',
+          startTime: 4,
+          duration: 4,
+          inPoint: 0,
+          endBehaviour: 'loop',
+          fadeIn: 0,
+          fadeOut: 0,
+          transitionIn: 'dissolve',
+          transitionDuration: 1,
+          where,
+          media: {
+            kind: 'map-blocks',
+            name: 'Voronoi Shatter',
+            src: 'map-blocks://voronoi-shatter',
+            mapBlocksContent: { ...mapBlocksLookContent('voronoi-shatter'), ease: 'linear' },
+            mapBlocksTiming: 'fit-close',
+          },
+        },
+      ],
+    };
+
+    const spots = pieceSpots(pieces);
+    // Mid-way through clip-a: all 3 slices get a Map Blocks overlay sharing one GPU source id.
+    const frame = evaluateShowTracks([track], 2, { playing: true, seekGeneration: 0 });
+    applyContentWhere(frame, { time: 2, tracks: [track], spots, ctx: motionContext(null), lines: null, named: [order] });
+    expect(frame.darkPieces ?? []).toEqual([]);
+    const scene = buildShowTrackScene(pieces, frame, { sourceFor: () => null });
+    const mbLayers = scene.filter((l) => l.type === 'map-blocks');
+    expect(mbLayers).toHaveLength(3);
+    expect(new Set(mbLayers.map((l) => l._sharedGraphId))).toEqual(new Set(['show-blocks:clip-a']));
+    expect(mbLayers[0].mapBlocksContent?.open).toBeCloseTo(0.5);
+
+    // Inside the 1s crossfade at t = 4.0: both incoming (clip-b) and outgoing (clip-a) render across all 3 slices.
+    const xfFrame = evaluateShowTracks([track], 4, { playing: true, seekGeneration: 0 });
+    applyContentWhere(xfFrame, { time: 4, tracks: [track], spots, ctx: motionContext(null), lines: null, named: [order] });
+    const xfScene = buildShowTrackScene(pieces, xfFrame, { sourceFor: () => null, xfadeSourceFor: () => null });
+    const xfMb = xfScene.filter((l) => l.type === 'map-blocks');
+    expect(xfMb).toHaveLength(6);
+    expect(new Set(xfMb.map((l) => l._sharedGraphId))).toEqual(new Set(['show-blocks:clip-a', 'show-blocks:clip-b']));
+  });
 });

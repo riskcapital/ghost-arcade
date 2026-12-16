@@ -21,10 +21,13 @@ export interface TrackGroup {
   orderId: string;
   /** One picture across the pieces (true) or the whole picture on each (false). */
   unified: boolean;
+  /** Overlay mode (true): keep each slice's own content visible underneath so transparent openings (e.g. Map Blocks) reveal it. */
+  overlay?: boolean;
 }
 
-/** The pattern a block on a group row plays with: every piece of the group lit, the pieces the block's own. */
-export function groupRowWhere(group: TrackGroup): WhereSpec {
+/** The pattern a block on a group row plays with: every piece of the group lit. */
+export function groupRowWhere(group: TrackGroup, clipKind?: string): WhereSpec {
+  const overlay = group.overlay === true || clipKind === 'map-blocks';
   return {
     ...defaultWhere('pieces'),
     namedOrder: group.orderId,
@@ -33,7 +36,7 @@ export function groupRowWhere(group: TrackGroup): WhereSpec {
     spread: 1,
     soft: 0,
     wrap: false,
-    dark: true,
+    dark: !overlay,
     span: group.unified,
   };
 }
@@ -43,7 +46,11 @@ export function normalizeTrackGroup(raw: unknown): TrackGroup | null {
   if (!raw || typeof raw !== 'object') return null;
   const g = raw as Record<string, unknown>;
   if (typeof g.orderId !== 'string' || !g.orderId) return null;
-  return { orderId: g.orderId, unified: g.unified !== false };
+  return {
+    orderId: g.orderId,
+    unified: g.unified !== false,
+    ...(g.overlay === true ? { overlay: true } : {}),
+  };
 }
 
 /** Blocks on group rows that came without a pattern get the row's (the same array when none needed it). */
@@ -52,8 +59,7 @@ export function adoptGroupWhere(tracks: readonly ShowLayerTrack[]): ShowLayerTra
   const out = tracks.map((t) => {
     if (!t.group || !t.clips.some((c) => !c.where)) return t;
     changed = true;
-    const where = groupRowWhere(t.group);
-    return { ...t, clips: t.clips.map((c) => (c.where ? c : { ...c, where: { ...where } })) };
+    return { ...t, clips: t.clips.map((c) => (c.where ? c : { ...c, where: { ...groupRowWhere(t.group!, c.media.kind) } })) };
   });
   return changed ? out : (tracks as ShowLayerTrack[]);
 }
@@ -72,6 +78,25 @@ export function setGroupRowUnified(tracks: readonly ShowLayerTrack[], trackId: s
       ...t,
       group: { ...t.group, unified },
       clips: t.clips.map((c) => (c.where && c.where.namedOrder === orderId ? { ...c, where: { ...c.where, span: unified } } : c)),
+    };
+  });
+  return changed ? out : (tracks as ShowLayerTrack[]);
+}
+
+/**
+ * Set a group row Overlay (keep slice content underneath for transparent Map Blocks
+ * openings) or Replace (hide slice content underneath).
+ */
+export function setGroupRowOverlay(tracks: readonly ShowLayerTrack[], trackId: string, overlay: boolean): ShowLayerTrack[] {
+  let changed = false;
+  const out = tracks.map((t) => {
+    if (t.id !== trackId || !t.group) return t;
+    const orderId = t.group.orderId;
+    changed = true;
+    return {
+      ...t,
+      group: { ...t.group, ...(overlay ? { overlay: true } : { overlay: undefined }) },
+      clips: t.clips.map((c) => (c.where && c.where.namedOrder === orderId ? { ...c, where: { ...c.where, dark: !overlay } } : c)),
     };
   });
   return changed ? out : (tracks as ShowLayerTrack[]);

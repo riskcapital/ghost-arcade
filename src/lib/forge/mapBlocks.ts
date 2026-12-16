@@ -588,11 +588,78 @@ export function mapBlocksCellRole(content: MapBlocksContent, col: number, row: n
   return role;
 }
 
+export type MapBlocksCategory = 'relief' | 'mandala' | 'shatter' | 'slats' | 'kinetic';
+
+export const MAP_BLOCKS_CATEGORIES: ReadonlyArray<{ id: MapBlocksCategory; label: string }> = [
+  { id: 'relief', label: 'Reliefs' },
+  { id: 'mandala', label: 'Mandalas' },
+  { id: 'shatter', label: 'Shatters' },
+  { id: 'slats', label: 'Slats & Wipes' },
+  { id: 'kinetic', label: 'Kinetic' },
+];
+
+/** How a Map Blocks clip maps Timeline clip length onto wall progress. */
+export type MapBlocksClipTiming = 'fit-open' | 'fit-close' | 'pingpong' | 'wave';
+
+export function defaultClipTimingForBehavior(behavior: MapBlocksBehavior): MapBlocksClipTiming {
+  if (behavior === 'sculpt' || behavior === 'ripple' || behavior === 'gills') return 'wave';
+  return 'pingpong';
+}
+
+function applyClipEase(ease: MapBlocksEase, t: number): number {
+  const x = Math.max(0, Math.min(1, t));
+  switch (ease) {
+    case 'linear': return x;
+    case 'sharp': return x < 0.5 ? 16 * x * x * x * x * x : 1 - Math.pow(-2 * x + 2, 5) / 2;
+    case 'bounce': {
+      const c1 = 1.70158;
+      const c3 = c1 + 1;
+      return Math.max(0, Math.min(1, 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2)));
+    }
+    case 'smooth':
+    default:
+      return x * x * (3 - 2 * x);
+  }
+}
+
+/** Deterministic Map Blocks wall state at one instant of a Timeline clip. */
+export function evaluateMapBlocksClipContent(
+  base: MapBlocksContent,
+  timing: MapBlocksClipTiming,
+  localTime: number,
+  duration: number,
+  paused: boolean,
+): MapBlocksContent {
+  const c = normalizeMapBlocksContent(base);
+  const u = duration > 1e-4 ? Math.max(0, Math.min(1, localTime / duration)) : 0;
+  if (timing === 'wave') {
+    return {
+      ...c,
+      playing: !paused,
+      playMode: 'loop',
+      open: c.open > 0.05 ? c.open : 0.85,
+    };
+  }
+  const raw = timing === 'fit-open'
+    ? u
+    : timing === 'fit-close'
+      ? 1 - u
+      : u < 0.5 ? u * 2 : (1 - u) * 2;
+  const open = applyClipEase(c.ease, raw);
+  return {
+    ...c,
+    playing: false,
+    playMode: 'manual',
+    open,
+  };
+}
+
 export interface MapBlocksLook {
   id: string;
   label: string;
   accent: string;
   tag: string;
+  category?: MapBlocksCategory;
   /** Featured in the primary visual preset grid (legacy Looks stay callable by id). */
   featured?: boolean;
   look: Partial<MapBlocksContent>;
@@ -627,26 +694,90 @@ const GALLERY_STUDIO: Partial<MapBlocksContent> = {
 };
 
 export const MAP_BLOCKS_LOOKS: readonly MapBlocksLook[] = [
-  // ── 12 Featured Gallery & Mapping Presets (directly modeled after reference contact sheets) ──
+  // ── 32 Featured Gallery, Mandala, Shatter, Slat & Kinetic Presets ──
+  // ── Sculptural Reliefs ──
   {
     id: 'cube-relief',
     label: 'Cube Relief',
     accent: '#f0f0ee',
     tag: 'White Wave · AO',
+    category: 'relief',
     featured: true,
     look: {
       ...GALLERY_STUDIO,
       behavior: 'sculpt', symmetry: 'off', waveShape: 'linear', waveAngle: 0, waveSpread: 0.5,
-      extrusion: 1.1, speed: 0.45, playMode: 'pingpong', playing: true, open: 0.85,
+      extrusion: 1.1, speed: 0.45, playMode: 'loop', playing: true, open: 0.85,
       lightAngle: -62, lightElevation: 22, fill: 0.52, rimPower: 0.35, perspective: 0.12,
     },
     layout: { layout: 'grid', cols: 14, rows: 8, depth: 1.2, bevel: 0.015, relief: 0 },
   },
   {
+    id: 'wave-monolith',
+    label: 'Wave Monolith',
+    accent: '#e8e8e5',
+    tag: 'Dense Slats · Grazing',
+    category: 'relief',
+    featured: true,
+    look: {
+      ...GALLERY_STUDIO,
+      behavior: 'sculpt', symmetry: 'off', waveShape: 'linear', waveAngle: 28, waveSpread: 0.55,
+      extrusion: 1.35, speed: 0.38, playMode: 'loop', playing: true, open: 0.9,
+      lightAngle: -72, lightElevation: 16, fill: 0.44, rimPower: 0.5, perspective: 0.14,
+    },
+    layout: { layout: 'grid', cols: 24, rows: 14, depth: 1.25, bevel: 0.012, relief: 0 },
+  },
+  {
+    id: 'hex-relief',
+    label: 'Hex Relief',
+    accent: '#ecece8',
+    tag: 'Honeycomb · Clay AO',
+    category: 'relief',
+    featured: true,
+    look: {
+      ...GALLERY_STUDIO,
+      behavior: 'sculpt', symmetry: 'quad', waveShape: 'radial', waveOrigin: [0.5, 0.5], waveSpread: 0.55,
+      extrusion: 1.2, speed: 0.42, playMode: 'loop', playing: true, open: 0.88,
+      lightAngle: -58, lightElevation: 24, fill: 0.52, rimPower: 0.38, perspective: 0.14,
+    },
+    layout: { layout: 'hex', cols: 16, rows: 10, depth: 1.1, bevel: 0.02, relief: 0 },
+  },
+  {
+    id: 'diamond-breather',
+    label: 'Diamond Breather',
+    accent: '#e2e5ea',
+    tag: 'Facets · Quad Relief',
+    category: 'relief',
+    featured: true,
+    look: {
+      ...GALLERY_STUDIO,
+      behavior: 'sculpt', symmetry: 'quad', waveShape: 'diamond', waveOrigin: [0.5, 0.5], waveSpread: 0.6,
+      extrusion: 0.95, speed: 0.4, playMode: 'loop', playing: true, open: 0.85,
+      lightAngle: -64, lightElevation: 26, fill: 0.48, rimPower: 0.46, perspective: 0.16,
+    },
+    layout: { layout: 'triangles', cols: 14, rows: 8, depth: 0.85, bevel: 0.018, relief: 0 },
+  },
+  {
+    id: 'cathedral-ribs',
+    label: 'Cathedral Ribs',
+    accent: '#e8e2d8',
+    tag: 'Ashlar · Soft Gills',
+    category: 'relief',
+    featured: true,
+    look: {
+      ...GALLERY_STUDIO,
+      behavior: 'gills', symmetry: 'mirrorX', waveShape: 'linear', waveAngle: 90, waveSpread: 0.62,
+      turn: 48, extrusion: 0.55, speed: 0.32, playMode: 'loop', playing: true, open: 0.82,
+      lightAngle: -60, lightElevation: 18, fill: 0.46, rimPower: 0.52, grout: 0.14,
+    },
+    layout: { layout: 'ashlar', cols: 12, rows: 8, depth: 0.55, bevel: 0.028, relief: 0.03 },
+  },
+  // ── Symmetric Mandalas & Kaleidoscopes ──
+  {
     id: 'hex-iris',
     label: 'Hex Iris',
     accent: '#dce4ec',
     tag: 'Radial · Transparent',
+    category: 'mandala',
     featured: true,
     look: {
       ...GALLERY_STUDIO,
@@ -659,7 +790,8 @@ export const MAP_BLOCKS_LOOKS: readonly MapBlocksLook[] = [
     id: 'quad-mandala',
     label: 'Quad Mandala',
     accent: '#c8d6ff',
-    tag: '4× Symmetry · Kaleido',
+    tag: '6× Symmetry · Kaleido',
+    category: 'mandala',
     featured: true,
     look: {
       ...GALLERY_STUDIO,
@@ -670,10 +802,85 @@ export const MAP_BLOCKS_LOOKS: readonly MapBlocksLook[] = [
     layout: { layout: 'hex', cols: 16, rows: 10, depth: 0.7, bevel: 0.035, relief: 0.04 },
   },
   {
+    id: 'octagon-bloom',
+    label: 'Octagon Bloom',
+    accent: '#d6e2f5',
+    tag: 'Radial 8× · Rings',
+    category: 'mandala',
+    featured: true,
+    look: {
+      ...GALLERY_STUDIO,
+      behavior: 'dissolve', symmetry: 'radial8', waveShape: 'rings', waveOrigin: [0.5, 0.5], waveSpread: 0.72,
+      turn: 90, extrusion: 0.8, speed: 0.46, playMode: 'pingpong', playing: true, open: 0.7,
+      perspective: 0.2,
+    },
+    layout: { layout: 'hex', cols: 18, rows: 11, depth: 0.6, bevel: 0.025, relief: 0 },
+  },
+  {
+    id: 'rorschach-ink',
+    label: 'Rorschach Ink',
+    accent: '#d4d6dc',
+    tag: 'Mirror X · Organic',
+    category: 'mandala',
+    featured: true,
+    look: {
+      ...GALLERY_STUDIO,
+      behavior: 'dissolve', symmetry: 'mirrorX', waveShape: 'noise', waveSpread: 0.78,
+      turn: 70, extrusion: 0.85, speed: 0.44, playMode: 'pingpong', playing: true, open: 0.66,
+      grout: 0.16,
+    },
+    layout: { layout: 'voronoi', cols: 14, rows: 9, depth: 0.55, bevel: 0.025, relief: 0.04 },
+  },
+  {
+    id: 'diamond-aperture',
+    label: 'Diamond Aperture',
+    accent: '#e4e8f0',
+    tag: 'Quad · Stepped Portal',
+    category: 'mandala',
+    featured: true,
+    look: {
+      ...GALLERY_STUDIO,
+      behavior: 'dissolve', symmetry: 'quad', waveShape: 'diamond', waveOrigin: [0.5, 0.5], waveSpread: 0.74,
+      turn: 25, extrusion: 0.7, speed: 0.52, playMode: 'pingpong', playing: true, open: 0.68,
+    },
+    layout: { layout: 'grid', cols: 16, rows: 10, depth: 0.75, bevel: 0.02, relief: 0 },
+  },
+  {
+    id: 'rose-window',
+    label: 'Rose Window',
+    accent: '#e6e0f0',
+    tag: 'Radial 6× · Petals',
+    category: 'mandala',
+    featured: true,
+    look: {
+      ...GALLERY_STUDIO,
+      behavior: 'origami', symmetry: 'radial6', waveShape: 'radial', waveOrigin: [0.5, 0.5], waveSpread: 0.66,
+      turn: 125, extrusion: 0.55, speed: 0.42, playMode: 'pingpong', playing: true, open: 0.74,
+      perspective: 0.22,
+    },
+    layout: { layout: 'triangles', cols: 14, rows: 8, depth: 0.26, bevel: 0.02, relief: 0 },
+  },
+  {
+    id: 'starburst-shutter',
+    label: 'Starburst Shutter',
+    accent: '#dbe4ec',
+    tag: 'Radial 8× · Iris',
+    category: 'mandala',
+    featured: true,
+    look: {
+      ...GALLERY_STUDIO,
+      behavior: 'curtain', symmetry: 'radial8', waveShape: 'rings', waveOrigin: [0.5, 0.5], waveSpread: 0.7,
+      extrusion: 0.75, speed: 0.48, playMode: 'pingpong', playing: true, open: 0.72,
+    },
+    layout: { layout: 'triangles', cols: 16, rows: 10, depth: 0.45, bevel: 0.02, relief: 0 },
+  },
+  // ── Architectural Shatters, Crumbles & Reveals ──
+  {
     id: 'voronoi-shatter',
     label: 'Voronoi Shatter',
     accent: '#d8d4ce',
     tag: 'Fracture · Void',
+    category: 'shatter',
     featured: true,
     look: {
       ...GALLERY_STUDIO,
@@ -684,10 +891,89 @@ export const MAP_BLOCKS_LOOKS: readonly MapBlocksLook[] = [
     layout: { layout: 'voronoi', cols: 12, rows: 8, depth: 0.6, bevel: 0.03, relief: 0.06 },
   },
   {
+    id: 'brick-avalanche',
+    label: 'Brick Avalanche',
+    accent: '#ddd6cc',
+    tag: 'Brick · Collapse',
+    category: 'shatter',
+    featured: true,
+    look: {
+      ...GALLERY_STUDIO,
+      behavior: 'crumble', symmetry: 'off', waveShape: 'linear', waveAngle: 90, waveSpread: 0.7,
+      gravity: 1.35, tumble: 1.25, speed: 0.46, playMode: 'pingpong', playing: true, open: 0.64,
+      grout: 0.24, perspective: 0.22,
+    },
+    layout: { layout: 'brick', cols: 14, rows: 10, depth: 0.65, bevel: 0.035, relief: 0.05 },
+  },
+  {
+    id: 'seismic-blast',
+    label: 'Seismic Blast',
+    accent: '#d0d8e4',
+    tag: 'Voronoi · Frame Lock',
+    category: 'shatter',
+    featured: true,
+    look: {
+      ...GALLERY_STUDIO,
+      behavior: 'explode', symmetry: 'off', waveShape: 'radial', waveOrigin: [0.5, 0.5], waveSpread: 0.62,
+      perimeterLock: 0.92, perimeterWidth: 1.5, perimeterJagged: 0.55,
+      tumble: 1.3, speed: 0.45, playMode: 'pingpong', playing: true, open: 0.56,
+      grout: 0.22, perspective: 0.26,
+    },
+    layout: { layout: 'voronoi', cols: 14, rows: 9, depth: 0.62, bevel: 0.03, relief: 0.06 },
+  },
+  {
+    id: 'glass-fracture',
+    label: 'Glass Fracture',
+    accent: '#c2e4ff',
+    tag: 'Frosted · Quad Shatter',
+    category: 'shatter',
+    featured: true,
+    look: {
+      ...GALLERY_STUDIO,
+      material: 'frosted-glass', behavior: 'explode', symmetry: 'quad', waveShape: 'radial', waveOrigin: [0.5, 0.5], waveSpread: 0.65,
+      tumble: 0.9, speed: 0.42, playMode: 'pingpong', playing: true, open: 0.52,
+      ssr: 0.55, studioStrips: 0.7, rimPower: 0.85, perspective: 0.24,
+    },
+    layout: { layout: 'voronoi', cols: 12, rows: 8, depth: 0.45, bevel: 0.04, relief: 0.04 },
+  },
+  {
+    id: 'ashlar-collapse',
+    label: 'Ashlar Collapse',
+    accent: '#e2dbd0',
+    tag: 'Stone · Peel Up',
+    category: 'shatter',
+    featured: true,
+    look: {
+      ...GALLERY_STUDIO,
+      behavior: 'crumble', symmetry: 'off', waveShape: 'linear', waveAngle: -90, waveSpread: 0.72,
+      gravity: 1.15, tumble: 1.1, speed: 0.44, playMode: 'pingpong', playing: true, open: 0.62,
+      grout: 0.25, perspective: 0.2,
+    },
+    layout: { layout: 'ashlar', cols: 12, rows: 8, depth: 0.62, bevel: 0.04, relief: 0.06 },
+  },
+  {
+    id: 'portal-breach',
+    label: 'Portal Breach',
+    accent: '#d8e0ec',
+    tag: 'Brick · Locked Border',
+    category: 'shatter',
+    featured: true,
+    look: {
+      ...GALLERY_STUDIO,
+      behavior: 'dissolve', symmetry: 'quad', waveShape: 'radial', waveOrigin: [0.5, 0.5], waveSpread: 0.68,
+      perimeterLock: 1, perimeterWidth: 1.5, perimeterJagged: 0.35,
+      turn: 40, extrusion: 0.8, speed: 0.48, playMode: 'pingpong', playing: true, open: 0.68,
+      grout: 0.16,
+    },
+    layout: { layout: 'brick', cols: 14, rows: 9, depth: 0.68, bevel: 0.03, relief: 0.02 },
+  },
+  // ── Slats, Shutters & Graphic Wipes ──
+  {
     id: 'barcode-curtain',
     label: 'Slat Curtain',
     accent: '#cfd6e0',
     tag: 'Mirror Bars · Slide',
+    category: 'slats',
     featured: true,
     look: {
       ...GALLERY_STUDIO,
@@ -697,10 +983,125 @@ export const MAP_BLOCKS_LOOKS: readonly MapBlocksLook[] = [
     layout: { layout: 'louvers', cols: 26, rows: 1, louverAxis: 'vertical', depth: 0.75, bevel: 0.02, relief: 0 },
   },
   {
+    id: 'venetian-sweep',
+    label: 'Venetian Sweep',
+    accent: '#d4dce6',
+    tag: 'Horizontal · 90° Blinds',
+    category: 'slats',
+    featured: true,
+    look: {
+      ...GALLERY_STUDIO,
+      behavior: 'louvers', symmetry: 'off', waveShape: 'linear', waveAngle: 90, waveSpread: 0.72,
+      turn: 90, speed: 0.5, playMode: 'pingpong', playing: true, open: 0.75,
+    },
+    layout: { layout: 'louvers', cols: 1, rows: 18, louverAxis: 'horizontal', depth: 0.35, bevel: 0.02, relief: 0 },
+  },
+  {
+    id: 'vertical-blinds',
+    label: 'Vertical Blinds',
+    accent: '#dce2ea',
+    tag: 'Center Part · Slats',
+    category: 'slats',
+    featured: true,
+    look: {
+      ...GALLERY_STUDIO,
+      behavior: 'louvers', symmetry: 'mirrorX', waveShape: 'radial', waveOrigin: [0.5, 0.5], waveSpread: 0.74,
+      turn: 92, speed: 0.52, playMode: 'pingpong', playing: true, open: 0.76,
+    },
+    layout: { layout: 'louvers', cols: 28, rows: 1, louverAxis: 'vertical', depth: 0.36, bevel: 0.02, relief: 0 },
+  },
+  {
+    id: 'halftone-wipe',
+    label: 'Halftone Wipe',
+    accent: '#e6eaef',
+    tag: '28×16 · Diagonal Cut',
+    category: 'slats',
+    featured: true,
+    look: {
+      ...GALLERY_STUDIO,
+      behavior: 'dissolve', symmetry: 'off', waveShape: 'linear', waveAngle: 35, waveSpread: 0.76,
+      turn: 20, extrusion: 0.5, speed: 0.55, playMode: 'pingpong', playing: true, open: 0.72,
+    },
+    layout: { layout: 'grid', cols: 28, rows: 16, depth: 0.55, bevel: 0.015, relief: 0 },
+  },
+  {
+    id: 'pixel-dissolve',
+    label: 'Pixel Scatter',
+    accent: '#e0e6ee',
+    tag: 'Noise · Micro Grid',
+    category: 'slats',
+    featured: true,
+    look: {
+      ...GALLERY_STUDIO,
+      behavior: 'dissolve', symmetry: 'off', waveShape: 'noise', waveSpread: 0.82,
+      turn: 35, extrusion: 0.65, speed: 0.5, playMode: 'pingpong', playing: true, open: 0.68,
+    },
+    layout: { layout: 'grid', cols: 24, rows: 14, depth: 0.7, bevel: 0.02, relief: 0 },
+  },
+  {
+    id: 'noise-scatter',
+    label: 'Confetti Grid',
+    accent: '#d8e4f2',
+    tag: 'Quad Noise · Flip',
+    category: 'slats',
+    featured: true,
+    look: {
+      ...GALLERY_STUDIO,
+      behavior: 'dissolve', symmetry: 'quad', waveShape: 'noise', waveSpread: 0.8,
+      turn: 110, extrusion: 0.85, speed: 0.54, playMode: 'pingpong', playing: true, open: 0.7,
+    },
+    layout: { layout: 'grid', cols: 22, rows: 12, depth: 0.5, bevel: 0.02, relief: 0 },
+  },
+  {
+    id: 'equator-split',
+    label: 'Equator Split',
+    accent: '#d6dce4',
+    tag: 'Mirror Y · Horizontal',
+    category: 'slats',
+    featured: true,
+    look: {
+      ...GALLERY_STUDIO,
+      behavior: 'curtain', symmetry: 'mirrorY', waveShape: 'linear', waveAngle: 90, waveSpread: 0.76,
+      extrusion: 0.8, speed: 0.5, playMode: 'pingpong', playing: true, open: 0.72,
+    },
+    layout: { layout: 'louvers', cols: 1, rows: 22, louverAxis: 'horizontal', depth: 0.68, bevel: 0.02, relief: 0 },
+  },
+  {
+    id: 'piano-keys',
+    label: 'Piano Keys',
+    accent: '#dce4f0',
+    tag: 'Slats · 3D Equalizer',
+    category: 'slats',
+    featured: true,
+    look: {
+      ...GALLERY_STUDIO,
+      behavior: 'pistons', symmetry: 'mirrorX', waveShape: 'rings', waveOrigin: [0.5, 0.5], waveSpread: 0.65,
+      extrusion: 1.5, speed: 0.58, playMode: 'pingpong', playing: true, open: 0.82,
+      lightAngle: -64, lightElevation: 22, fill: 0.45, rimPower: 0.62,
+    },
+    layout: { layout: 'louvers', cols: 30, rows: 1, louverAxis: 'vertical', depth: 1.0, bevel: 0.02, relief: 0 },
+  },
+  {
+    id: 'checker-flip',
+    label: 'Band Flip',
+    accent: '#d0d0d0',
+    tag: 'Graphic · 180° Bands',
+    category: 'slats',
+    featured: true,
+    look: {
+      ...GALLERY_STUDIO,
+      behavior: 'louvers', symmetry: 'quad', waveShape: 'rings', waveSpread: 0.68,
+      turn: 180, speed: 0.52, playMode: 'pingpong', playing: true, open: 0.75,
+    },
+    layout: { layout: 'grid', cols: 14, rows: 10, louverAxis: 'horizontal', depth: 0.25, bevel: 0.02, relief: 0 },
+  },
+  // ── Kinetic Installations ──
+  {
     id: 'origami-facets',
     label: 'Origami Fold',
     accent: '#e6dfd4',
     tag: 'Triangles · 4× Fold',
+    category: 'kinetic',
     featured: true,
     look: {
       ...GALLERY_STUDIO,
@@ -714,33 +1115,22 @@ export const MAP_BLOCKS_LOOKS: readonly MapBlocksLook[] = [
     label: 'Wave Echoes',
     accent: '#b4c6e0',
     tag: 'Acoustic · Slats',
+    category: 'kinetic',
     featured: true,
     look: {
       ...GALLERY_STUDIO,
       behavior: 'ripple', symmetry: 'quad', waveShape: 'radial', waveOrigin: [0.5, 0.5], waveSpread: 0.5,
-      extrusion: 1.25, speed: 0.6, playMode: 'pingpong', playing: true, open: 0.9,
+      extrusion: 1.25, speed: 0.6, playMode: 'loop', playing: true, open: 0.9,
       lightAngle: -68, lightElevation: 18, fill: 0.42, rimPower: 0.7,
     },
     layout: { layout: 'louvers', cols: 38, rows: 1, louverAxis: 'vertical', depth: 0.85, bevel: 0.02, relief: 0 },
-  },
-  {
-    id: 'pixel-dissolve',
-    label: 'Pixel Scatter',
-    accent: '#e0e6ee',
-    tag: 'Noise · Micro Grid',
-    featured: true,
-    look: {
-      ...GALLERY_STUDIO,
-      behavior: 'dissolve', symmetry: 'off', waveShape: 'noise', waveSpread: 0.82,
-      turn: 35, extrusion: 0.65, speed: 0.5, playMode: 'pingpong', playing: true, open: 0.68,
-    },
-    layout: { layout: 'grid', cols: 24, rows: 14, depth: 0.7, bevel: 0.02, relief: 0 },
   },
   {
     id: 'mirror-vortex',
     label: 'Mirror Vortex',
     accent: '#b8a8ff',
     tag: 'Radial 6× · Swirl',
+    category: 'kinetic',
     featured: true,
     look: {
       ...GALLERY_STUDIO,
@@ -751,27 +1141,15 @@ export const MAP_BLOCKS_LOOKS: readonly MapBlocksLook[] = [
     layout: { layout: 'voronoi', cols: 12, rows: 8, depth: 0.5, bevel: 0.03, relief: 0.04 },
   },
   {
-    id: 'checker-flip',
-    label: 'Band Flip',
-    accent: '#d0d0d0',
-    tag: 'Graphic · 180° Bands',
-    featured: true,
-    look: {
-      ...GALLERY_STUDIO,
-      behavior: 'louvers', symmetry: 'quad', waveShape: 'rings', waveSpread: 0.68,
-      turn: 180, speed: 0.52, playMode: 'pingpong', playing: true, open: 0.75,
-    },
-    layout: { layout: 'grid', cols: 14, rows: 10, louverAxis: 'horizontal', depth: 0.25, bevel: 0.02, relief: 0 },
-  },
-  {
     id: 'branchial',
     label: 'Porcelain Gills',
     tag: 'Scales · Tidal light',
     accent: '#acf0df',
+    category: 'kinetic',
     featured: true,
     look: {
       behavior: 'gills', material: 'alabaster', restMode: 'sculpted', open: 0.88,
-      playing: true, playMode: 'pingpong', symmetry: 'off',
+      playing: true, playMode: 'loop', symmetry: 'off',
       turn: 73, extrusion: 0.22, speed: 0.35, waveShape: 'linear', waveAngle: -27, waveSpread: 0.62,
       perimeterLock: 0, edgeBounce: 0.82, seamGlow: 0.08, chamberLight: 1.25, glowColor: [62, 239, 209],
       lightAngle: 68, lightElevation: 14, fill: 0.24, lightPower: 0.96, rimPower: 0.46,
@@ -784,6 +1162,7 @@ export const MAP_BLOCKS_LOOKS: readonly MapBlocksLook[] = [
     label: 'Last Departure',
     tag: 'Two images · Flip',
     accent: '#ffb875',
+    category: 'kinetic',
     featured: true,
     look: {
       behavior: 'splitFlap', material: 'obsidian', restMode: 'exact', open: 0.5,
@@ -851,6 +1230,11 @@ export function applyMapBlocksLook(content: MapBlocksContent, id: string, withLa
   if (!look) return content;
   const next = { ...content, ...look.look, ...(withLayout ? look.layout : {}), look: id };
   return normalizeMapBlocksContent(next);
+}
+
+/** Complete normalized Map Blocks content for a built-in Look (with its full layout). */
+export function mapBlocksLookContent(id: string): MapBlocksContent {
+  return applyMapBlocksLook(createDefaultMapBlocksContent(), id, true);
 }
 
 const MAP_BLOCK_TYPES = new Set(['map-blocks']);

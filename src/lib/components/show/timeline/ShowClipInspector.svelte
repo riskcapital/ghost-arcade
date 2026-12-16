@@ -36,6 +36,12 @@
   import TimelineIcon from './TimelineIcon.svelte';
   import { lineSelection } from '../../../timeline/lines/timelineLines';
   import { rowLineTarget } from '../../../timeline/lines/laneConversion';
+  import {
+    defaultClipTimingForBehavior,
+    normalizeMapBlocksContent,
+    type MapBlocksClipTiming,
+    type MapBlocksEase,
+  } from '../../../forge/mapBlocks';
 
   interface Props {
     clip: ShowLayerClip | null;
@@ -65,6 +71,25 @@
   const locked = $derived(!!track?.locked);
   const isVideo = $derived(clip?.media.kind === 'video');
   const isText = $derived(clip?.media.kind === 'text');
+  const isMapBlocks = $derived(clip?.media.kind === 'map-blocks');
+  const mapBlocksContent = $derived(isMapBlocks ? normalizeMapBlocksContent(clip?.media.mapBlocksContent) : null);
+  const mapBlocksTiming = $derived<MapBlocksClipTiming>(
+    clip?.media.mapBlocksTiming ?? (mapBlocksContent ? defaultClipTimingForBehavior(mapBlocksContent.behavior) : 'pingpong'),
+  );
+
+  function setMapBlocksTiming(timing: MapBlocksClipTiming) {
+    if (!clip || !isMapBlocks) return;
+    showTimeline.updateLayerClip(clip.id, { media: { ...clip.media, mapBlocksTiming: timing } }, { discrete: true });
+  }
+
+  function setMapBlocksEase(ease: MapBlocksEase) {
+    if (!clip || !isMapBlocks || !mapBlocksContent) return;
+    showTimeline.updateLayerClip(
+      clip.id,
+      { media: { ...clip.media, mapBlocksContent: normalizeMapBlocksContent({ ...mapBlocksContent, ease }) } },
+      { discrete: true },
+    );
+  }
 
   /** A text block's line: new words lose their old timings and are spread over the block. */
   function setLine(value: string) {
@@ -253,6 +278,29 @@
       </section>
     {:else if clip.media.pattern && track}
       <PatternBlockSection {clip} layerId={track.layerId} {locked} hasPrev={!!prev} onxfade={(on) => setXfade(on)} />
+    {:else if isMapBlocks && mapBlocksContent}
+      <section class="ci-sec">
+        <h4 class="ci-eyebrow">Map Blocks</h4>
+        <div class="ci-row">
+          <span class="ci-l">Motion</span>
+          <select value={mapBlocksTiming} disabled={locked} onchange={(e) => setMapBlocksTiming((e.currentTarget as HTMLSelectElement).value as MapBlocksClipTiming)} data-clip-mb-timing>
+            <option value="fit-open">Open (0 → 1 across clip)</option>
+            <option value="fit-close">Build / Close (1 → 0 across clip)</option>
+            <option value="pingpong">Open & Close (0 → 1 → 0)</option>
+            <option value="wave">Continuous Wave</option>
+          </select>
+        </div>
+        <div class="ci-row">
+          <span class="ci-l">Feel</span>
+          <select value={mapBlocksContent.ease} disabled={locked} onchange={(e) => setMapBlocksEase((e.currentTarget as HTMLSelectElement).value as MapBlocksEase)} data-clip-mb-ease>
+            <option value="smooth">Smooth</option>
+            <option value="bounce">Elastic</option>
+            <option value="sharp">Snappy</option>
+            <option value="linear">Linear</option>
+          </select>
+        </div>
+        <span class="ci-note">Stretch this block to time its open/build. Full sculpting controls are live in the Map Blocks panel.</span>
+      </section>
     {:else}
     <div class="ci-two">
       <button class="ci-btn" disabled={locked} onclick={() => fileInput?.click()} title="Replace the media with a file from this computer (or drop a Media Library card on the picture)"><TimelineIcon name="media" size={14} />Replace…</button>

@@ -211,6 +211,8 @@ export interface ShowTrackClipState {
   loopStart: number;
   /** Seconds since the clip started. */
   localTime: number;
+  /** Length of the clip on the timeline, seconds (drives Map Blocks stretch-to-fit progress). */
+  duration?: number;
   /** The block's own blend mode (unset: the piece's). */
   blendMode?: BlendMode;
 }
@@ -423,6 +425,7 @@ function clipStateAt(
     rate: clipRate(clip),
     loopStart: clipLoopStart(runFirst),
     localTime: t - clip.startTime,
+    duration: clip.duration,
     ...(clip.blendMode ? { blendMode: clip.blendMode } : {}),
   };
 }

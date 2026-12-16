@@ -36,7 +36,7 @@ export function foldStep(f: SectionFolds, e: FoldEvent): SectionFolds {
 // ── Rows that appear when used ───────────────────────────────────────────
 
 /** The rows "+ Row" can add. */
-export type RowKind = 'audio' | 'ableton' | 'group' | 'layerOnPiece' | 'presets' | 'looks' | 'screenfx' | 'effects' | 'leds' | 'camera' | 'line';
+export type RowKind = 'audio' | 'ableton' | 'group' | 'mapBlocks' | 'layerOnPiece' | 'presets' | 'looks' | 'screenfx' | 'effects' | 'leds' | 'camera' | 'line';
 
 /** The special rows that hide while empty. */
 export type SpecialRow = 'presets' | 'looks' | 'screenfx' | 'effects' | 'leds' | 'camera';

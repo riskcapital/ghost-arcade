@@ -640,12 +640,13 @@ export function nativeGraphOutputSource(layer: Layer, kind: NativeGraphRouteKind
   // Lines and SVG layers have no gpuLayerContent shader id. A generic `gpu`
   // suffix lets the core reuse a stale source frame when one graph-backed
   // layer replaces another, so keep their source identities kind-specific.
+  const ownerId = kind === 'forge' && layer._sharedGraphId ? layer._sharedGraphId : layer.id;
   const graphSourceId = kind === 'lines' || kind === 'svg' || kind === 'light-painting' || kind === 'text' || kind === 'splat' || kind === 'model3d' || kind === 'forge'
-    ? `gpu:${layer.id}:${kind}`
+    ? `gpu:${ownerId}:${kind}`
     : `gpu:${layer.id}:${shaderId}`;
   return {
     id: pluginKind ? `plugin:${layer.id}:${effectType}` : graphSourceId,
-    uri: `native-graph://${kind}/${layer.id}`,
+    uri: `native-graph://${kind}/${ownerId}`,
     sourceType: `gpu:${kind}`,
     source: null,
     shouldPrefetch: false,
