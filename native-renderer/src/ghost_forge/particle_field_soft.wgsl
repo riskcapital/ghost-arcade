@@ -72,7 +72,8 @@ fn fs_soft(in: SoftOut) -> @location(0) vec4f {
     if (r2 >= 1.0) { discard; }
     // Billow: fbm on the puff's own plane, drifting with the clock.
     let q = in.world * field.soft.w + vec3f(in.seed * 17.0, field.time.x * 0.05, in.seed * 5.0);
-    let billow = smoothstep(0.28, 0.85, fbm(q));
+    // Two octaves of value noise (four of fbm cost too much at puff overdraw).
+    let billow = smoothstep(0.2, 0.8, value_noise(q) * 0.65 + value_noise(q * 2.1 + 3.7) * 0.35);
     var alpha = field.soft.z * exp(-r2 * 3.2) * billow;
     let scene = linear_depth(textureLoad(scene_depth, vec2i(in.clip.xy), 0));
     alpha *= clamp((scene - in.view_depth) / max(field.soft.y, 1e-3), 0.0, 1.0);

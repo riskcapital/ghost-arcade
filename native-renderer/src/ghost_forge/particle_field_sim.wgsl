@@ -13,6 +13,8 @@
 @group(1) @binding(8) var grad_tex: texture_3d<f32>;
 @group(1) @binding(9) var vsmp: sampler;
 @group(1) @binding(10) var layer_tex: texture_2d<f32>;
+// The state at the loop's start: positions [0, n), velocities [n, 2n).
+@group(1) @binding(11) var<storage, read> start: array<vec4f>;
 
 fn cell_hash(c: vec3i) -> u32 {
     let u = bitcast<vec3u>(c);
@@ -53,7 +55,14 @@ fn target_of(i: u32, seed: f32, p: vec3f) -> vec4f {
         // neighbours (matched median splits on the CPU): no tangles.
         let stagger = clamp(field.goal.z * (1.0 + field.goal.w) - field.goal.w * home[i].w, 0.0, 1.0);
         let m = stagger * stagger * (3.0 - 2.0 * stagger);
-        return vec4f(mix(home[i].xyz, home_b[i].xyz, m), field.goal.y);
+        var q = mix(home[i].xyz, home_b[i].xyz, m);
+        if (field.goal2.y != 0.0) {
+            // The form turns slowly about the swirl centre's vertical.
+            let a = lf(field.goal2.y, period) * t;
+            let d = q - field.swirl_c.xyz;
+            q = field.swirl_c.xyz + vec3f(d.x * cos(a) - d.z * sin(a), d.y, d.x * sin(a) + d.z * cos(a));
+        }
+        return vec4f(q, field.goal.y);
     }
     if (mode == 2u) {
         let nn = max(u32(field.atoms.x), 1u);
@@ -257,6 +266,30 @@ fn simulate(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) g
     if (p.y < field.phys.y) {
         p.y = field.phys.y;
         v.y = abs(v.y) * field.phys.z;
+    }
+    // Exact loops: over the last share of the period every particle is
+    // eased onto its state at the loop's start, a share of the remaining
+    // gap each step, so it lands there exactly as the period closes.
+    let period = field.time.z;
+    if (field.loopv.z > 0.5 && period > 0.0) {
+        let cyc = field.time.x - field.loopv.x;
+        let r = cyc - period * floor(cyc / period + 1e-4);
+        let p0 = start[i];
+        let v0 = start[field.n.x + i];
+        if (r < 1e-3 * period) {
+            p = p0.xyz;
+            v = v0.xyz;
+            age = v0.w;
+        } else {
+            let window = field.loopv.y * period;
+            let left = period - r;
+            if (left < window) {
+                let ramp = smoothstep(window, 0.0, left);
+                let a = clamp(dt / (left + dt), 0.0, 1.0) * ramp;
+                p = mix(p, p0.xyz, a);
+                v = mix(v, v0.xyz, a);
+            }
+        }
     }
     pos[i] = vec4f(p, pos[i].w);
     vel[i] = vec4f(v, age);

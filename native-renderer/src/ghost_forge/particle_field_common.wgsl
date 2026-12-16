@@ -42,6 +42,9 @@ struct Field {
     audio: vec4f,      // swell, pulse, glide, level
     layer: vec4f,      // picture plane centre xyz, width
     layer2: vec4f,     // height, relief, picture on, hold
+    extra: vec4f,      // sphere trace distance, glass shadow transmission, core intensity, core count
+    extra2: vec4f,     // core colour rgb, core size
+    loopv: vec4f,      // loop start time, blend share of the period, on, unused
     nuclei: array<vec4f, 16>,
 };
 

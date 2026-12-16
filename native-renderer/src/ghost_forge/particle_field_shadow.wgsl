@@ -41,3 +41,14 @@ fn vs_mesh_shadow(@location(0) position: vec3f, @builtin(instance_index) i: u32)
     let pose = instance_pose(i, 0.0);
     return light_view_proj * vec4f(pose_point(pose, position, pos[i].w * field.mesh2.x), 1.0);
 }
+
+/// Glass lets light through: a screen-door share of its shadow texels is
+/// left open (moving each frame), and the lamp's soft filter turns that
+/// into a partial shadow.
+@fragment
+fn fs_mesh_shadow(@builtin(position) at: vec4f) {
+    if (field.mesh.z > 0.5) {
+        let h = rnd(u32(at.x) * 73u + u32(at.y) * 9277u + field.n.z * 26699u);
+        if (h < field.extra.y) { discard; }
+    }
+}

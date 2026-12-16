@@ -149,6 +149,18 @@ pub(crate) struct FieldSpec {
     /// Picture plane: centre xyz, width; height, relief, (on), hold.
     pub(crate) layer: [f32; 4],
     pub(crate) layer2: [f32; 4],
+    /// Spheres beyond this distance (m) reflect only the room; 0 = trace all.
+    pub(crate) trace_distance: f32,
+    /// Share of light glass meshes let through their shadows (0..1).
+    pub(crate) glass_shadow: f32,
+    /// Emissive cores: the first `cores` nuclei light the cloud from inside
+    /// (intensity, colour, size m).
+    pub(crate) cores: u32,
+    pub(crate) core_intensity: f32,
+    pub(crate) core_color: Vec3,
+    pub(crate) core_size: f32,
+    /// Exact loops: share of the period spent easing back to the start state.
+    pub(crate) loop_blend: f32,
     /// Up to 16 nuclei (xyz, radius), moved by the caller each frame.
     pub(crate) nuclei: Vec<[f32; 4]>,
     /// Time scale.
@@ -206,6 +218,13 @@ impl Default for FieldSpec {
             puff2: [0.0, 1.0, 0.0, 0.0],
             layer: [0.0, 1.5, 0.0, 3.2],
             layer2: [1.8, 0.4, 0.0, 0.0],
+            trace_distance: 0.0,
+            glass_shadow: 0.55,
+            cores: 0,
+            core_intensity: 0.0,
+            core_color: [1.0, 0.8, 0.6],
+            core_size: 0.1,
+            loop_blend: 0.25,
             nuclei: Vec::new(),
             speed: 1.0,
             motion: AudioMotion::default(),
@@ -221,7 +240,7 @@ struct FieldUniforms {
     r_splat: [u32; 4],
     r_mesh: [u32; 4],
     r_soft: [u32; 4],
-    v: [[f32; 4]; 35],
+    v: [[f32; 4]; 38],
     nuclei: [[f32; 4]; 16],
 }
 
@@ -379,7 +398,7 @@ impl FieldPass {
         use Kind::*;
         let cs = wgpu::ShaderStages::COMPUTE;
         let vf = wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT;
-        let sim_layout = layout(device, "Field Sim", cs, &[(0, Uniform), (1, Rw), (2, Rw), (3, Ro), (4, Rw), (5, Ro), (6, Ro), (7, Tex3d), (8, Tex3d), (9, Sampler), (10, Tex2d)]);
+        let sim_layout = layout(device, "Field Sim", cs, &[(0, Uniform), (1, Rw), (2, Rw), (3, Ro), (4, Rw), (5, Ro), (6, Ro), (7, Tex3d), (8, Tex3d), (9, Sampler), (10, Tex2d), (11, Ro)]);
         let grid_layout = layout(device, "Field Grid", cs, &[(0, Uniform), (1, Ro), (2, Rw), (3, Rw), (4, Rw)]);
         let vol_layout = layout(device, "Field Volume", cs, &[(0, Uniform), (1, Ro), (2, Ro), (3, Ro), (4, Rw), (5, Store3d)]);
         let light_layout = layout(device, "Field Light", cs, &[(0, Uniform), (1, Ro), (2, Tex3d), (3, Sampler), (4, Store3d), (5, Store3d), (6, Store3d), (7, Store3d)]);
@@ -440,7 +459,7 @@ impl FieldPass {
             ],
         );
         let soft_layout = layout(device, "Field Soft", vf, &[(0, Uniform), (1, Ro), (2, Ro), (3, Ro), (4, Tex3d), (5, Tex3d), (6, Tex3d), (7, Sampler), (8, Depth)]);
-        let shadow_layout = layout(device, "Field Shadow", wgpu::ShaderStages::VERTEX, &[(0, Uniform), (1, Ro), (2, Ro)]);
+        let shadow_layout = layout(device, "Field Shadow", vf, &[(0, Uniform), (1, Ro), (2, Ro)]);
 
         let sources: std::collections::HashMap<_, _> = shader_sources().into_iter().collect();
         let module = |name: &str| {
@@ -613,7 +632,7 @@ impl FieldPass {
         };
         let shadow_points = shadow("Field Shadow Points", "vs_point_shadow", None, wgpu::PrimitiveTopology::PointList, &[]);
         let shadow_discs = shadow("Field Shadow Discs", "vs_disc_shadow", Some("fs_disc_shadow"), strip, &[]);
-        let shadow_mesh = shadow("Field Shadow Meshes", "vs_mesh_shadow", None, list, &[Some(MESH_VERTEX_LAYOUT)]);
+        let shadow_mesh = shadow("Field Shadow Meshes", "vs_mesh_shadow", Some("fs_mesh_shadow"), list, &[Some(MESH_VERTEX_LAYOUT)]);
 
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Field Linear"),
@@ -1008,6 +1027,10 @@ pub(crate) struct ParticleField {
     device: wgpu::Device,
     screen: std::sync::Mutex<Option<(u32, u32, std::sync::Arc<(wgpu::Buffer, wgpu::Buffer)>)>>,
     last_pulse: f32,
+    /// The state at the loop's start (position, velocity per particle).
+    start: wgpu::Buffer,
+    loop_start: f32,
+    loop_on: bool,
 }
 
 fn volume_texture(device: &wgpu::Device, label: &str, res: u32) -> (wgpu::Texture, wgpu::TextureView) {
@@ -1082,8 +1105,21 @@ impl ParticleField {
             }
             buffer
         };
-        let pos = fill("Field Positions", &init.pos);
-        let vel = fill("Field Velocities", &init.vel);
+        let pos = {
+            let buffer = storage("Field Positions", u64::from(n) * 16, wgpu::BufferUsages::COPY_SRC);
+            if !init.pos.is_empty() {
+                queue.write_buffer(&buffer, 0, bytemuck::cast_slice(&init.pos[..init.pos.len().min(n as usize)]));
+            }
+            buffer
+        };
+        let start = storage("Field Loop Start", u64::from(n) * 32, wgpu::BufferUsages::empty());
+        let vel = {
+            let buffer = storage("Field Velocities", u64::from(n) * 16, wgpu::BufferUsages::COPY_SRC);
+            if !init.vel.is_empty() {
+                queue.write_buffer(&buffer, 0, bytemuck::cast_slice(&init.vel[..init.vel.len().min(n as usize)]));
+            }
+            buffer
+        };
         let home = fill("Field Home", &init.home);
         let home_b = fill("Field Home B", &init.home_b);
         let neighbours = spec.neighbours.min(n);
@@ -1154,7 +1190,7 @@ impl ParticleField {
         spec.count = n;
         spec.neighbours = neighbours;
         spec.volume_res = res;
-        let sim_group = Self::make_sim_group(device, pass, &uniforms, [&pos, &vel, &home, &home_b, &table, &sorted], &density.1, &grad.1, &pass.dummy_2d);
+        let sim_group = Self::make_sim_group(device, pass, &uniforms, [&pos, &vel, &home, &home_b, &table, &sorted, &start], &density.1, &grad.1, &pass.dummy_2d);
         Self {
             spec,
             time: 0.0,
@@ -1190,6 +1226,9 @@ impl ParticleField {
             device: device.clone(),
             screen: std::sync::Mutex::new(None),
             last_pulse: 0.0,
+            start,
+            loop_start: 0.0,
+            loop_on: false,
         }
     }
 
@@ -1198,7 +1237,7 @@ impl ParticleField {
         device: &wgpu::Device,
         pass: &FieldPass,
         uniforms: &wgpu::Buffer,
-        buffers: [&wgpu::Buffer; 6],
+        buffers: [&wgpu::Buffer; 7],
         density: &wgpu::TextureView,
         grad: &wgpu::TextureView,
         layer: &wgpu::TextureView,
@@ -1220,6 +1259,7 @@ impl ParticleField {
                 (8, wgpu::BindingResource::TextureView(grad)),
                 (9, wgpu::BindingResource::Sampler(&pass.sampler)),
                 (10, wgpu::BindingResource::TextureView(layer)),
+                (11, b(buffers[6])),
             ],
         )
     }
@@ -1233,7 +1273,7 @@ impl ParticleField {
             device,
             pass,
             &self.uniforms,
-            [&self.pos, &self.vel, &self.home, &self.home_b, &self.table, &self.sorted],
+            [&self.pos, &self.vel, &self.home, &self.home_b, &self.table, &self.sorted, &self.start],
             &self.density.1,
             &self.grad.1,
             layer,
@@ -1260,6 +1300,22 @@ impl ParticleField {
         let buffers = std::sync::Arc::new((make("Field Splat Depth", pixels * 4), make("Field Splat Sums", pixels * 20)));
         *guard = Some((width, height, buffers.clone()));
         buffers
+    }
+
+    /// Start an exact loop of `period` seconds here: the current state is
+    /// kept, and the last `loop_blend` of every period eases back onto it,
+    /// landing exactly as the period closes (flow and orbits already close
+    /// through `lf`). `period` 0 turns it off.
+    pub(crate) fn mark_loop_start(&mut self, encoder: &mut wgpu::CommandEncoder, period: f32) {
+        self.loop_period = period.max(0.0);
+        self.loop_on = period > 0.0;
+        self.loop_start = self.time;
+        if self.loop_on {
+            // Positions in the first half, velocities in the second.
+            let n = u64::from(self.spec.count);
+            encoder.copy_buffer_to_buffer(&self.pos, 0, &self.start, 0, n * 16);
+            encoder.copy_buffer_to_buffer(&self.vel, 0, &self.start, n * 16, n * 16);
+        }
     }
 
     /// GPU memory this field holds.
@@ -1342,6 +1398,9 @@ impl ParticleField {
                 [swell, pulse, glide, if m.active { m.level } else { 1.0 }],
                 s.layer,
                 s.layer2,
+                [s.trace_distance, s.glass_shadow, s.core_intensity, s.cores as f32],
+                [s.core_color[0], s.core_color[1], s.core_color[2], s.core_size],
+                [self.loop_start, s.loop_blend, if self.loop_on { 1.0 } else { 0.0 }, 0.0],
             ],
             nuclei,
         };
@@ -1568,6 +1627,94 @@ mod tests {
         let errors = gpu.errors.lock().unwrap();
         assert!(errors.is_empty(), "GPU errors: {:?}", errors.first());
         assert!(mean[1] > mean[0] + 1.0, "the field drew nothing: {mean:?}");
+    }
+
+    fn read_positions(gpu: &super::super::TestGpu, field: &ParticleField) -> Vec<[f32; 4]> {
+        let size = field.pos.size();
+        let staging = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        encoder.copy_buffer_to_buffer(&field.pos, 0, &staging, 0, size);
+        gpu.queue.submit([encoder.finish()]);
+        staging.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        let out = bytemuck::cast_slice(&staging.slice(..).get_mapped_range().unwrap()).to_vec();
+        out
+    }
+
+    /// After `mark_loop_start`, a period later every particle is exactly
+    /// where it started, though the flow moved it in between.
+    #[test]
+    fn particle_field_loops_exactly() {
+        use super::super::{Ambient, FogSettings, ForgeScene, GhostForge, OpticsSettings, camera::Camera, test_gpu_core_limits};
+        let Some(gpu) = test_gpu_core_limits() else { return };
+        let (w, h) = (160u32, 90u32);
+        let mut forge = GhostForge::new(&gpu.device, &gpu.queue, w, h);
+        let n = 4096u32;
+        let mut rng = Rng(11);
+        let mut init = FieldInit::default();
+        for _ in 0..n {
+            let b = rng.ball();
+            init.pos.push([b[0], 1.5 + b[1], b[2], 0.004]);
+        }
+        let spec = FieldSpec { count: n, splat: 0..n, volume_res: 32, curl: [0.8, 1.2, 0.3, 0.3], drift: [0.0, 0.0, 0.0, 2.0], ..FieldSpec::default() };
+        let mut field = ParticleField::new(&gpu.device, &gpu.queue, forge.field_pass(), spec, init);
+        let output = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: super::super::optics::OUTPUT_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = output.create_view(&Default::default());
+        let cam = Camera { position: [0.0, 1.6, 5.0], target: [0.0, 1.5, 0.0], ..Camera::default() };
+        let mut step = |field: &mut ParticleField, forge: &mut GhostForge| {
+            field.update(&gpu.queue, 1.0 / 60.0);
+            let scene = ForgeScene {
+                camera: cam,
+                prev_camera: cam,
+                lights: Vec::new(),
+                fog: FogSettings { density: 0.0, height_falloff: 0.2, anisotropy: 0.3, noise: 0.0, albedo: [1.0; 3], ambient: 0.0, ground: 0.0, far: 30.0 },
+                optics: OpticsSettings::default(),
+                ambient: Ambient { sky: [0.02; 3], ground: [0.01; 3], strips: 0.2 },
+                meshes: Vec::new(),
+                particles: None,
+                swarm: None,
+                splats: Vec::new(),
+                fields: vec![&*field],
+                time: 1.0,
+            };
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            forge.render(&gpu.device, &gpu.queue, &mut encoder, &scene, &view);
+            gpu.queue.submit([encoder.finish()]);
+        };
+        for _ in 0..10 {
+            step(&mut field, &mut forge);
+        }
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        field.mark_loop_start(&mut encoder, 1.0);
+        gpu.queue.submit([encoder.finish()]);
+        let start = read_positions(&gpu, &field);
+        for _ in 0..30 {
+            step(&mut field, &mut forge);
+        }
+        let middle = read_positions(&gpu, &field);
+        for _ in 0..30 {
+            step(&mut field, &mut forge);
+        }
+        let end = read_positions(&gpu, &field);
+        let moved = start.iter().zip(&middle).map(|(a, b)| (a[0] - b[0]).abs() + (a[1] - b[1]).abs() + (a[2] - b[2]).abs()).fold(0.0f32, f32::max);
+        let back = start.iter().zip(&end).map(|(a, b)| (a[0] - b[0]).abs() + (a[1] - b[1]).abs() + (a[2] - b[2]).abs()).fold(0.0f32, f32::max);
+        assert!(moved > 0.05, "the flow should move particles mid-loop ({moved})");
+        assert!(back < 1e-5, "a period later every particle is back where it started ({back})");
+        assert!(gpu.errors.lock().unwrap().is_empty());
     }
 
     #[test]
