@@ -109,7 +109,7 @@ pub(crate) enum Producer {
     /// shatters the cloud from `origin` (cloud units) and it springs back
     /// within `look.bar` seconds. `impulse_age` pins the time since the
     /// kick (scrubbing, stills) instead of watching for rises.
-    Splat { id: String, path: String, max: u32, transform: Transform, look: SplatLook, impulse: f32, impulse_age: Option<f32>, origin: Vec3, brush: Option<([f32; 3], f32, f32)> },
+    Splat { id: String, path: String, max: u32, transform: Transform, look: SplatLook, impulse: f32, impulse_age: Option<f32>, origin: Vec3, brush: Option<([f32; 3], f32, f32)>, fit_box: bool },
     /// A data sculpture (`data_sculpture.rs`): `rows` are DataHub history
     /// rows (one series each, < 0 = demo).
     Sculpture { count: u32, rows: Vec<i32>, params: super::data_sculpture::SculptParams },
@@ -130,11 +130,20 @@ pub(crate) struct Transform {
     pub(crate) rotation_y: f32,
     pub(crate) rotation_z: f32,
     pub(crate) spin: f32,
+    /// An explicit model matrix (column-major), placed after the spin and
+    /// before `position`: `translate(position) * rotY(spin t) * matrix`.
+    /// The rotations and scale are then unused. Layers whose own transform
+    /// order the forge's Euler order cannot express send it (model3dApparition.ts).
+    pub(crate) matrix: Option<Mat4>,
 }
 
 impl Transform {
     fn parse(v: &Value) -> Self {
         Self {
+            matrix: v.get("matrix").and_then(Value::as_array).filter(|a| a.len() == 16).and_then(|a| {
+                let m: Vec<f32> = a.iter().filter_map(Value::as_f64).map(|x| x as f32).filter(|x| x.is_finite()).collect();
+                (m.len() == 16).then(|| std::array::from_fn(|c| std::array::from_fn(|r| m[c * 4 + r])))
+            }),
             position: v3(v, "position", [0.0; 3]),
             scale: v3(v, "scale", [1.0; 3]),
             rotation_x: f(v, "rotationX", -10.0, 10.0, 0.0),
@@ -144,7 +153,10 @@ impl Transform {
         }
     }
 
-    fn at(&self, time: f32) -> Mat4 {
+    pub(crate) fn at(&self, time: f32) -> Mat4 {
+        if let Some(m) = &self.matrix {
+            return mul(&translation(self.position), &mul(&rotation_y(self.spin * time), m));
+        }
         mul(
             &translation(self.position),
             &mul(&rotation_y(self.rotation_y + self.spin * time), &mul(&rotation_x(self.rotation_x), &mul(&rotation_z(self.rotation_z), &scale(self.scale)))),
@@ -513,6 +525,7 @@ impl Producer {
                     impulse_age: v.get("impulseAge").and_then(Value::as_f64).map(|a| a as f32).filter(|a| a.is_finite()),
                     origin: v3(v, "origin", [0.0, 0.0, 0.0]),
                     brush: shatter_brush(v),
+                    fit_box: s(v, "fit", "") == "box",
                 }
             }
             _ => return None,
@@ -682,6 +695,12 @@ impl ForgeSceneDesc {
             focus_distance: f(cam, "focusDistance", 0.1, 1000.0, 5.65),
             near: base.near,
             far: base.far,
+            // An exact field of view and lens shift (Auto Map cameras, splatForge.ts).
+            fov_y_exact: cam.get("fovY").and_then(Value::as_f64).filter(|v| v.is_finite()).map_or(0.0, |v| (v as f32).clamp(1.0, 170.0).to_radians()),
+            shift: {
+                let a = cam.get("shift").and_then(Value::as_array);
+                std::array::from_fn(|i| a.and_then(|a| a.get(i)).and_then(Value::as_f64).map(|x| x as f32).filter(|x| x.is_finite()).unwrap_or(0.0).clamp(-8.0, 8.0))
+            },
         };
         let motion_v = cam.get("motion").unwrap_or(&null);
         let motion = [
@@ -720,6 +739,7 @@ impl ForgeSceneDesc {
             taa: o.get("taa").and_then(Value::as_bool).unwrap_or(TAA_BY_DEFAULT),
             reactive_glass: o.get("reactiveGlass").and_then(Value::as_bool).unwrap_or(false),
             render_scale: f(o, "renderScale", 0.5, 1.0, 1.0),
+            cutout: o.get("cutout").and_then(Value::as_bool).unwrap_or(false),
             ssr: match o.get("ssr") {
                 Some(Value::Bool(on)) => if *on { 1.0 } else { 0.0 },
                 _ => f(o, "ssr", 0.0, 1.0, SSR_BY_DEFAULT),
@@ -822,7 +842,7 @@ pub(crate) fn default_rig() -> Vec<SpotLight> {
 fn default_stage() -> Vec<Producer> {
     let prim = |shape, position, scale: Vec3, material, spin| Producer::Primitive {
         shape,
-        transform: Transform { position, scale, rotation_x: 0.0, rotation_y: 0.0, rotation_z: 0.0, spin },
+        transform: Transform { position, scale, rotation_x: 0.0, rotation_y: 0.0, rotation_z: 0.0, spin, matrix: None },
         material,
         casts_shadow: true,
     };
@@ -890,6 +910,10 @@ pub(crate) struct ForgeLayer {
     /// The base colour map of the model a `model` producer draws in its
     /// own look (the app's `<source>:model3d-texture` frame), when set.
     pub(crate) model_texture: Option<wgpu::TextureView>,
+    /// The `forge_models` upload each model mesh was last built from.
+    model_generations: HashMap<String, u64>,
+    /// Each uploaded model's part starts (`upload_forge_model` `parts`).
+    model_parts: HashMap<String, Vec<u32>>,
     /// A logo pour's flat layer: its frame, size in pixels and source rect.
     pub(crate) logo_frame: Option<(wgpu::TextureView, (u32, u32), [f32; 4])>,
     pub(crate) width: u32,
@@ -1020,6 +1044,8 @@ impl ForgeLayer {
             splat_state: HashMap::new(),
             splat_error: None,
             model_texture: None,
+            model_generations: HashMap::new(),
+            model_parts: HashMap::new(),
             logo_frame: None,
             stages: 3,
             ambient: Ambient { sky: [0.004, 0.0045, 0.006], ground: [0.002, 0.0018, 0.0016], strips: 0.18 },
@@ -1081,6 +1107,31 @@ impl ForgeLayer {
                 self.meshes.insert(key, mesh);
             }
         }
+    }
+
+    /// A model's mesh from `forge_models` (`upload_forge_model`), rebuilt
+    /// when a newer upload replaced it.
+    pub(crate) fn set_model_asset(&mut self, device: &wgpu::Device, source_id: &str, asset: &super::forge_models::ModelAsset) {
+        let key = format!("model:{source_id}");
+        if self.model_generations.get(&key) == Some(&asset.generation) && self.meshes.contains_key(&key) {
+            return;
+        }
+        if asset.vertices.is_empty() || asset.indices.is_empty() {
+            self.meshes.remove(&key);
+        } else {
+            // STORAGE too: a glass finish voxelizes the mesh (matter_layer.rs fill).
+            use wgpu::util::DeviceExt;
+            let buffer = |label, contents: &[u8], usage| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage: usage | wgpu::BufferUsages::STORAGE });
+            let mesh = GpuMesh {
+                vertices: buffer("Forge Model Vertices", bytemuck::cast_slice(&asset.vertices), wgpu::BufferUsages::VERTEX),
+                indices: buffer("Forge Model Indices", bytemuck::cast_slice(&asset.indices), wgpu::BufferUsages::INDEX),
+                index_count: asset.indices.len() as u32,
+                generation: asset.generation,
+            };
+            self.meshes.insert(key.clone(), mesh);
+        }
+        self.model_parts.insert(key.clone(), asset.parts.clone());
+        self.model_generations.insert(key, asset.generation);
     }
 
     /// A depth frame for `depth` producers with this id (`width * height`
@@ -1213,7 +1264,15 @@ impl ForgeLayer {
                         _ => None,
                     })
                 });
-                let mesh = collider.zip(model).map(|((vertices, indices, index_count), model)| ColliderMesh { vertices, indices, index_count, model });
+                // No model3d graph buffers: the mesh the layer holds (`upload_forge_model`).
+                let own_key = m.collider.as_ref().map(|id| format!("model:{id}"));
+                let own = own_key.as_ref().and_then(|k| self.meshes.get(k)).map(|g| (&g.vertices, &g.indices, g.index_count));
+                // Its parts (the file's meshes): glass voxelizes their union.
+                let parts: &[u32] = match (&collider, &own_key) {
+                    (None, Some(k)) => self.model_parts.get(k).map_or(&[], Vec::as_slice),
+                    _ => &[],
+                };
+                let mesh = collider.or(own).zip(model).map(|((vertices, indices, index_count), model)| ColliderMesh { vertices, indices, index_count, model, parts });
                 matter.logo_frame = self.logo_frame.clone();
                 matter.loop_period = desc.loop_period;
                 matter.step(device, queue, encoder, m, time, mesh);
@@ -1614,10 +1673,11 @@ impl ForgeLayer {
         }
         let mut splats = Vec::new();
         for producer in &desc.producers {
-            let Producer::Splat { id, path, transform, look, impulse, impulse_age, origin, brush, .. } = producer else { continue };
+            let Producer::Splat { id, path, transform, look, impulse, impulse_age, origin, brush, fit_box, .. } = producer else { continue };
             let key = if id.is_empty() { path } else { id };
             let Some(cloud) = self.splat_clouds.get(key) else { continue };
-            let model = transform.at(time);
+            // `fit: "box"`: the transform places the point graph's framing (splatForge.ts).
+            let model = if *fit_box { mul(&transform.at(time), &cloud.box_fit) } else { transform.at(time) };
             let state = self.splat_state.entry(key.clone()).or_insert(SplatState { edge: ImpulseEdge::default(), kick: Kick { age: 1e3, ..Default::default() }, brush: Brush::default(), model, time });
             let dt = if time > state.time { (time - state.time).min(0.1) } else { 1.0 / 60.0 };
             state.kick.age += dt.max(0.0);
@@ -1762,7 +1822,7 @@ impl ForgeLayer {
         }
         if self.stages >= 3 {
             self.forge.encode_optics(device, encoder, output);
-            if blocks_alpha {
+            if blocks_alpha || desc.optics.cutout {
                 let format = self.format;
                 if self.cutout.as_ref().is_none_or(|c| !c.matches(format)) {
                     self.cutout = Some(super::blocks::Cutout::new(device, format));
@@ -1948,6 +2008,9 @@ impl crate::App {
                     (buffers.get(&format!("model3d:{safe}:mesh")), buffers.get(&format!("model3d:{safe}:indices")))
                 {
                     layer.sync_model(&renderer.device, &mut encoder, source_id, &vertices.buffer, vertices.byte_length, &indices.buffer, indices.byte_length);
+                } else if let Some(asset) = super::forge_models::get(source_id) {
+                    // A model layer drawn by the Forge: its mesh came by `upload_forge_model`.
+                    layer.set_model_asset(&renderer.device, source_id, &asset);
                 }
             }
         }

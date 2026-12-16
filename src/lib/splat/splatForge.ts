@@ -16,10 +16,12 @@ import type { LiveEmitterSet } from '../control/liveEmitters';
 import type { SplatContent } from '../types';
 import { MUSIC_BAND, musicBandSignals } from '../audio/audioMotion';
 import type { SplatParamDescriptor } from './splatParamSchema';
+import { composeSplatRotationRadians } from './splatTransform';
+import { mul, rotX, rotY, rotZ, scale3, translate, type Mat4 } from '../renderer/forgeMatrix';
 
 /** The Forge fields a Splat layer may carry (all optional: older projects). */
 export interface SplatForgeFields {
-  /** Render this layer through Apparition. */
+  /** Render this layer through Apparition (on by default on the native desktop: `splatUsesForge`). */
   forgeMode?: boolean;
   /** The dark floor, back wall and plinth under the scan. */
   forgeStage?: boolean;
@@ -50,7 +52,7 @@ export const SPLAT_APPARITION_GROUP = 'Apparition';
 
 /** Defaults: the look approved in the W3-5 stills. */
 export const SPLAT_FORGE_DEFAULTS: Required<SplatForgeFields> = {
-  forgeMode: false,
+  forgeMode: true,
   forgeStage: true,
   forgeImpulse: 0,
   forgeRelight: 1,
@@ -101,6 +103,11 @@ export const SPLAT_FORGE_PARAMS: readonly SplatParamDescriptor[] = [
   p('forgeExposure', 'Exposure', 0.1, 4, 0.01),
 ];
 
+/** Apparition draws this splat layer unless it was turned off (older projects saved `false`). */
+export function splatUsesForge(content: Partial<SplatContent> | null | undefined): boolean {
+  return (content as SplatForgeFields | null | undefined)?.forgeMode !== false;
+}
+
 /** A Forge field's value on this layer, or its default. */
 export function splatForgeValue<K extends keyof SplatForgeFields>(content: Partial<SplatContent> | null | undefined, key: K): Required<SplatForgeFields>[K] {
   const value = (content as SplatForgeFields | null | undefined)?.[key];
@@ -118,7 +125,57 @@ const num = (v: unknown, fallback: number) => (typeof v === 'number' && Number.i
 /** Where the scan stands on the Forge stage, and how big (the stills' framing). */
 const SUBJECT_Y = 1.68;
 const SUBJECT_SCALE = 1.55;
-const CAMERA_TARGET: [number, number, number] = [0, 1.62, 0];
+/** The point graph's working size: a cloud's framing box is 4 units across. */
+const POINT_GRAPH_DIAMETER = 4;
+/**
+ * Point-graph units to stage metres. The Forge scene is the point graph's
+ * scene scaled by this and lifted onto the stage, camera included, so every
+ * pixel lands where the point graph put it (a uniform scale of scene and
+ * camera together leaves the picture unchanged).
+ */
+export const SPLAT_FORGE_STAGE_SCALE = SUBJECT_SCALE / POINT_GRAPH_DIAMETER;
+const CAMERA_TARGET: [number, number, number] = [0, SUBJECT_Y, 0];
+/** cameraPanX/Y to NDC (splatNative.ts `splatViewProjection`, projectorSplat.ts `SPLAT_PAN_UNIT`). */
+const PAN_UNIT = 0.04;
+
+/**
+ * The point graph's model matrix (splatNative.ts WGSL: scale, then X by the
+ * composed Y angle, Y by the composed X angle — the gizmo's calibrated
+ * exchange — then Z, then position), in its normalised units.
+ */
+export function splatPointGraphModel(content: SplatContent): Mat4 {
+  const [rx, ry, rz] = composeSplatRotationRadians(content, 0);
+  const su = Math.max(0.05, num(content.scaleUniform, 1));
+  return mul(
+    translate(num(content.positionX, 0), num(content.positionY, 0), num(content.positionZ, 0)),
+    mul(rotZ(rz), mul(rotY(rx), mul(rotX(ry), scale3(su, su, su)))),
+  );
+}
+
+/**
+ * The point graph's camera (splatNative.ts `splatViewProjection`) carried
+ * onto the stage: eye and target scaled and lifted like the scene, the exact
+ * vertical FOV, roll, and the lens shift `cameraPanX/Y` makes.
+ */
+export function splatForgeCamera(content: SplatContent): { eye: [number, number, number]; fovY: number; roll: number; shift: [number, number]; distance: number } {
+  const distance = Math.max(0.2, num(content.cameraDistance, 5));
+  const orbitX = deg(num(content.cameraOrbitX, 0));
+  const orbitY = deg(num(content.cameraOrbitY, 0));
+  const k = SPLAT_FORGE_STAGE_SCALE;
+  const eye: [number, number, number] = [
+    CAMERA_TARGET[0] + k * Math.sin(orbitY) * Math.cos(orbitX) * distance,
+    CAMERA_TARGET[1] + k * Math.sin(orbitX) * distance,
+    CAMERA_TARGET[2] + k * Math.cos(orbitY) * Math.cos(orbitX) * distance,
+  ];
+  return {
+    eye,
+    fovY: Math.min(120, Math.max(10, num(content.cameraFov, 50))),
+    roll: num(content.cameraRoll, 0),
+    // splatViewProjection: x_ndc = f·x/z − panX·0.04, y_ndc = f·y/z + panY·0.04.
+    shift: [-num(content.cameraPanX, 0) * PAN_UNIT, num(content.cameraPanY, 0) * PAN_UNIT],
+    distance: k * distance,
+  };
+}
 
 /**
  * The `forge` graph layer's params for a Splat layer in Forge mode: one
@@ -168,18 +225,14 @@ export function splatForgeParams(content: SplatContent, path: string, live?: Liv
   const spot = liveSpotlight(live);
   const v = <K extends keyof SplatForgeFields>(key: K) => splatForgeValue(content, key);
 
-  // Camera: the layer's own orbit around the subject. Distance 5 / FOV 60
-  // (the splat defaults) frame it as the approved stills did (4.3 m, 50 mm).
-  const distance = 4.3 * Math.max(0.2, num(content.cameraDistance, 5)) / 5;
-  const orbitX = deg(num(content.cameraOrbitX, 0));
-  const orbitY = deg(num(content.cameraOrbitY, 0));
-  const eye: [number, number, number] = [
-    CAMERA_TARGET[0] + Math.sin(orbitY) * Math.cos(orbitX) * distance,
-    CAMERA_TARGET[1] + Math.sin(orbitX) * distance,
-    CAMERA_TARGET[2] + Math.cos(orbitY) * Math.cos(orbitX) * distance,
-  ];
-  const fov = Math.min(120, Math.max(10, num(content.cameraFov, 60)));
-  const focalLength = 50 * Math.tan(deg(30)) / Math.tan(deg(fov / 2));
+  // Camera: the point graph's own, carried onto the stage (alignment parity:
+  // an Auto Map projector camera stays exact through Apparition).
+  const cam = splatForgeCamera(content);
+  const eye = cam.eye;
+  const fov = cam.fovY;
+  const distance = cam.distance;
+  // A focal length that matches the FOV on the 36 mm sensor at 16:9 (depth of field); the FOV itself is sent exact.
+  const focalLength = (36 / (16 / 9) / 2) / Math.tan(deg(fov / 2));
 
   // Key: on a sphere around the subject, azimuth 0 = from the camera side.
   const az = deg(spot?.azimuth ?? v('forgeKeyAzimuth'));
@@ -204,7 +257,6 @@ export function splatForgeParams(content: SplatContent, path: string, live?: Liv
     );
   }
 
-  const scale = SUBJECT_SCALE * Math.max(0.01, num(content.scaleUniform, 1));
   const density = Math.min(1, Math.max(0.01, num(content.pointDensity, 1)));
   const fileCount = num(content.sourcePointCount, 0) || num(content.pointCount, 0) || SPLAT_FORGE_MAX;
   const producers: Array<Record<string, unknown>> = [];
@@ -223,12 +275,12 @@ export function splatForgeParams(content: SplatContent, path: string, live?: Liv
     id: 'splat',
     path,
     maxSplats: Math.max(1000, Math.min(SPLAT_FORGE_MAX, Math.round(fileCount * density))),
-    position: [num(content.positionX, 0), SUBJECT_Y + num(content.positionY, 0), num(content.positionZ, 0)],
-    scale: [scale, scale, scale],
-    rotationX: deg(num(content.rotationX, 0)),
-    rotationY: deg(num(content.rotationY, 0)),
-    // Auto-rotate turns the scan under fixed lights (the light moves across it).
-    spin: content.autoRotate ? deg(num(content.autoRotateSpeed, 30)) : 0,
+    // The point graph's framing box and model, scaled onto the stage (layer.rs `fit: "box"`, `matrix`).
+    fit: 'box',
+    position: CAMERA_TARGET,
+    matrix: mul(scale3(SPLAT_FORGE_STAGE_SCALE, SPLAT_FORGE_STAGE_SCALE, SPLAT_FORGE_STAGE_SCALE), splatPointGraphModel(content)),
+    // Auto-rotate orbits the point graph's camera; turning the scene the other way is the same picture.
+    spin: content.autoRotate ? -deg(num(content.autoRotateSpeed, 30)) : 0,
     relight: v('forgeRelight'),
     roughness: v('forgeRoughness'),
     specular: v('forgeSpecular'),
@@ -245,7 +297,7 @@ export function splatForgeParams(content: SplatContent, path: string, live?: Liv
 
   return {
     forge: {
-      camera: { position: eye, target: CAMERA_TARGET, focalLength, fStop: 2.4, focusDistance: distance },
+      camera: { position: eye, target: CAMERA_TARGET, focalLength, fovY: fov, shift: cam.shift, roll: cam.roll, fStop: 2.4, focusDistance: distance },
       lights,
       fog: { density: v('forgeHaze'), anisotropy: 0.45 },
       optics: { exposure: v('forgeExposure'), bloom: 0.07 },

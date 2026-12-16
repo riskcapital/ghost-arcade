@@ -140,6 +140,12 @@ pub(crate) struct Camera {
     pub(crate) focus_distance: f32,
     pub(crate) near: f32,
     pub(crate) far: f32,
+    /// An exact vertical field of view (radians) that replaces the one the
+    /// focal length and sensor give; 0 = none. Auto Map cameras need it.
+    pub(crate) fov_y_exact: f32,
+    /// Lens shift in NDC (x right, y up): the picture moves by this much,
+    /// as the 2D layers' `cameraPanX/Y` do (`-panX * 0.04`, `panY * 0.04`).
+    pub(crate) shift: [f32; 2],
 }
 
 impl Default for Camera {
@@ -154,6 +160,8 @@ impl Default for Camera {
             focus_distance: 6.0,
             near: 0.05,
             far: 200.0,
+            fov_y_exact: 0.0,
+            shift: [0.0; 2],
         }
     }
 }
@@ -161,6 +169,9 @@ impl Default for Camera {
 impl Camera {
     /// Vertical field of view for an image `aspect` wide (width / height).
     pub(crate) fn fov_y(&self, aspect: f32) -> f32 {
+        if self.fov_y_exact > 0.0 {
+            return self.fov_y_exact;
+        }
         let sensor_height = self.sensor_width_mm / aspect.max(1e-3);
         2.0 * (sensor_height * 0.5 / self.focal_length_mm.max(1.0)).atan()
     }
@@ -172,7 +183,11 @@ impl Camera {
     }
 
     pub(crate) fn projection(&self, aspect: f32) -> Mat4 {
-        perspective(self.fov_y(aspect), aspect, self.near, self.far)
+        let mut p = perspective(self.fov_y(aspect), aspect, self.near, self.far);
+        // clip.x += -shift.x * z_view and w = -z_view: ndc.x moves by shift.x.
+        p[2][0] = -self.shift[0];
+        p[2][1] = -self.shift[1];
+        p
     }
 
     pub(crate) fn view_projection(&self, aspect: f32) -> Mat4 {
