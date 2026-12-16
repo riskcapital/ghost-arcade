@@ -78,8 +78,7 @@ impl Surface {
         let base = Material { albedo: [0.5; 3], roughness: 0.5, metallic: 0.0, emissive: [0.0; 3], clearcoat: 0.0, fade: 0.0, finish: Finish::NONE };
         match self {
             Self::Obsidian => Material {
-                albedo: [0.006, 0.006, 0.007], roughness: 0.07, clearcoat: 1.0,
-                finish: Finish { micro: MicroPattern::Stone, micro_scale: 7.0, micro_strength: 0.05, ..Finish::NONE }, ..base
+                albedo: [0.006, 0.006, 0.007], roughness: 0.04, clearcoat: 1.0, ..base
             },
             Self::Limestone => Material {
                 albedo: [0.58, 0.54, 0.47], roughness: 0.8,
@@ -128,7 +127,7 @@ impl OrbFinish {
         use super::gbuffer::Finish;
         let base = Material { albedo: [0.5; 3], roughness: 0.5, metallic: 0.0, emissive: [0.0; 3], clearcoat: 0.0, fade: 0.0, finish: Finish::NONE };
         match self {
-            Self::Mercury => (Material { albedo: [0.8, 0.81, 0.83], roughness: 0.06, metallic: 1.0, ..base }, None),
+            Self::Mercury => (Material { albedo: [0.9, 0.91, 0.93], roughness: 0.03, metallic: 1.0, ..base }, None),
             Self::Crystal => (Material {
                 albedo: [0.02, 0.024, 0.03], roughness: 0.03, clearcoat: 1.0,
                 finish: Finish { iridescence: 0.35, film_thickness_nm: 620.0, film_ior: 1.6, ..Finish::NONE }, ..base
@@ -298,7 +297,7 @@ impl Settings {
             faces,
             wall,
             aspect,
-            bevel: num(v, "bevel", 0.0, 0.08, 0.02),
+            bevel: num(v, "bevel", 0.0, 0.08, 0.035),
             down: normalize(vec3(v.get("down"), [0.0, -1.0, 0.0])),
             gravity: num(v, "gravity", 0.0, 30.0, 9.81),
             plane,
@@ -312,7 +311,7 @@ impl Settings {
             key: num(v, "key", 0.0, 4.0, 1.0),
             rim: num(v, "rim", 0.0, 4.0, 1.0),
             practical: num(v, "practical", 0.0, 4.0, 0.6),
-            gobo: num(v, "gobo", 0.0, 1.0, 0.0),
+            gobo: num(v, "gobo", 0.0, 1.0, if look == Look::Sculpture { 0.65 } else { 0.0 }),
             motion: AudioMotion::parse(v),
             aspect_free: wall && v.get("aspectFree").and_then(Value::as_bool).unwrap_or(false),
         }
@@ -424,13 +423,13 @@ impl Settings {
         let catcher = self.look == Look::RealObjects;
         // Intensity per square metre of throw (blocks.rs lights a pale wall at 10.5).
         let key_power = 6.5 * self.key * (0.88 + 0.24 * swell) * if catcher { 0.4 } else { 1.0 };
-        let rim_power = 5.5 * self.rim * if catcher { 0.6 } else { 1.0 };
+        let rim_power = 8.0 * self.rim * if catcher { 0.45 } else { 1.0 };
         let mut lights = vec![
-            spot(at(-1.25, 1.35, 1.6), at(0.05, -0.1, 0.0), [1.0, 0.8, 0.6], key_power, if catcher { 0.2 } else { 0.3 }, if catcher { 0.5 } else { 0.0 }, 2.2),
-            spot(at(1.9, 0.9, 0.22), at(-0.4, -0.15, 0.0), [0.45, 0.74, 1.0], rim_power, if catcher { 0.16 } else { 0.3 }, 0.0, 1.0),
+            spot(if catcher { at(-1.25, 1.35, 1.6) } else { at(-1.7, 1.5, 0.45) }, at(0.05, -0.1, 0.0), [1.0, 0.8, 0.6], key_power * if catcher { 1.0 } else { 1.5 }, if catcher { 0.2 } else { 0.32 }, if catcher { 0.5 } else { 0.0 }, 2.2),
+            spot(at(2.1, 1.0, 0.06), at(-0.4, -0.15, 0.12), [0.45, 0.74, 1.0], rim_power, if catcher { 0.16 } else { 0.3 }, 0.0, 1.0),
         ];
         if self.practical > 0.0 {
-            lights.push(spot(at(0.35, 2.2, 0.75), at(0.2, -0.35, 0.0), [1.0, 0.9, 0.74], 9.0 * self.practical * (1.0 + 0.6 * pulse), 0.2, self.gobo, 3.0));
+            lights.push(spot(at(0.35, 2.2, 0.75), at(0.2, -0.35, 0.0), [1.0, 0.9, 0.74], 14.0 * self.practical * (1.0 + 0.6 * pulse), 0.2, self.gobo, 3.0));
         }
         lights
     }
@@ -447,10 +446,10 @@ impl Settings {
         let dust = if catcher && producer.get("dust").is_none() { None } else { dust(c, e, catcher, producer.get("dust")) };
         let mut producers = vec![producer.clone()];
         producers.extend(dust);
-        let haze = num(producer, "haze", 0.0, 1.0, if catcher { 0.25 } else { 0.5 });
+        let haze = num(producer, "haze", 0.0, 1.0, if catcher { 0.25 } else { 0.65 });
         json!({
             "fog": {
-                "density": 0.045 * haze, "heightFalloff": 0.05, "anisotropy": 0.55, "noise": 0.7,
+                "density": 0.07 * haze, "heightFalloff": 0.05, "anisotropy": 0.72, "noise": 0.9,
                 "albedo": [0.9, 0.9, 0.92], "ambient": if catcher { 0.0 } else { 0.03 }, "ground": -50.0, "far": 40.0,
             },
             "smoke": { "density": 0 },
@@ -464,7 +463,7 @@ impl Settings {
             "ambient": if catcher {
                 json!({ "sky": [0.0, 0.0, 0.0], "ground": [0.0, 0.0, 0.0], "strips": 0.0 })
             } else {
-                json!({ "sky": [0.004, 0.0045, 0.006], "ground": [0.002, 0.0018, 0.0016], "strips": 0.22 })
+                json!({ "sky": [0.004, 0.0045, 0.006], "ground": [0.002, 0.0018, 0.0016], "strips": 0.15 })
             },
             "producers": producers,
         })
@@ -475,7 +474,7 @@ impl Settings {
 /// (`particles.rs`). Kept behind this one function so a later engine can
 /// take its place without touching the stage.
 pub(crate) fn dust(center: Vec3, half: Vec3, catcher: bool, v: Option<&Value>) -> Option<Value> {
-    let count = v.map_or(6_000.0, |v| num(v, "count", 0.0, 262_144.0, 6_000.0));
+    let count = v.map_or(3_000.0, |v| num(v, "count", 0.0, 262_144.0, 3_000.0));
     if count < 256.0 {
         return None;
     }
@@ -487,7 +486,7 @@ pub(crate) fn dust(center: Vec3, half: Vec3, catcher: bool, v: Option<&Value>) -
         "gravity": -0.004, "drag": 1.2, "boundsRadius": (half[0].max(half[1]) * 1.6).max(2.0), "audio": 0.25,
         "clusterCount": 0, "renderMode": "spheres", "sphereShare": 1.0, "sphereSize": 0.0026, "sphereSizeVar": 0.8,
         "sphereMetallic": 0.0, "sphereRoughness": 0.55, "sphereClearcoat": 0.0, "sphereIridescence": 0.0,
-        "sphereSss": 0.6, "sphereGlow": 0.0, "sphereShadows": false, "brightness": if catcher { 0.3 } else { 0.06 },
+        "sphereSss": 0.6, "sphereGlow": 0.0, "sphereShadows": false, "brightness": if catcher { 0.3 } else { 0.04 },
         "colorMode": "palette", "colorA": [0.9, 0.86, 0.8], "colorB": [0.8, 0.84, 0.9], "colorC": [1.0, 0.96, 0.9],
     }))
 }
@@ -966,7 +965,8 @@ impl Engine {
             let mut material = surface.material();
             // The wall behind a sculpture recedes: the same stone, in shade.
             if *backdrop && s.look == Look::Sculpture {
-                material.albedo = material.albedo.map(|c| c * 0.14);
+                material.albedo = material.albedo.map(|c| c * 0.2);
+                material.finish.micro_strength = 0.85;
             }
             MeshDraw { mesh, model: lift, prev_model: lift, material, casts_shadow: true, look: None, texture: None }
         }).collect();
