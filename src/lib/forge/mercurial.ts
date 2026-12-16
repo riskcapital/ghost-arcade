@@ -102,6 +102,7 @@ export const mercurialDef: GpuShaderDef = {
   looks: mercurialLooks,
   needsSource: false,
   nativeOnly: true,
+  exactLoop: true,
   create: () => {
     throw new Error('Mercurial is drawn by the native Apparition engine');
   },

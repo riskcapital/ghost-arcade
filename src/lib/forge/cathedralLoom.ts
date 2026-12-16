@@ -65,6 +65,7 @@ export const loomDef: GpuShaderDef = {
   label: 'Cathedral Loom',
   category: APPARITION_CATEGORY,
   nativeOnly: true,
+  exactLoop: true,
   needsSource: false,
   description:
     'Strum 230 silver strings between brass arches. Bass pulls them taut as a pendulum sweeps the fluted glass.',
