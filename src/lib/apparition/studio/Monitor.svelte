@@ -16,8 +16,12 @@
     /** Amber warning when the picture is older than the draft. */
     warning?: string;
     onwarning?: () => void;
+    /** While set, the monitor stops asking for frames and shows this JPEG (base64), e.g. a Random candidate. */
+    still?: string;
+    /** Hold the last frame without asking for new ones (another private render is using the core). */
+    hold?: boolean;
   }
-  let { scene, label, warning = '', onwarning }: Props = $props();
+  let { scene, label, warning = '', onwarning, still = '', hold = false }: Props = $props();
 
   let session = crypto.randomUUID();
   let image = $state('');
@@ -37,6 +41,11 @@
     if (!scene) message = 'Nothing to show yet';
   });
 
+  // Another private render took the core's preview: send the scene again afterwards.
+  $effect(() => {
+    if (hold) sent = -1;
+  });
+
   type Frame = { accepted?: boolean; restart?: boolean; jpeg?: string; revision?: number; error?: string };
   const request = (data: Record<string, unknown>) =>
     invoke<Frame | null>('native_renderer_apparition_validate', { studioPreview: { session, ...data } });
@@ -48,7 +57,7 @@
       if (closed) return;
       const current = revision;
       const value = scene;
-      if (!paused && value) {
+      if (!paused && !hold && value) {
         try {
           const reply = await request({ revision: current, ...(sent === current ? {} : { scene: JSON.parse(value) }) });
           if (!closed && current === revision) {
@@ -99,7 +108,8 @@
 
 <div class="monitor" class:full>
   <div class="frame" class:native>
-    {#if image}<img src={image} alt="Draft preview" />{:else}<span class="empty">{message}</span>{/if}
+    {#if still}<img src={'data:image/jpeg;base64,' + still} alt="Random candidate" />
+    {:else if image}<img src={image} alt="Draft preview" />{:else}<span class="empty">{message}</span>{/if}
     <span class="badge">{label}{paused ? ' · paused' : ''}</span>
     {#if warning}<button class="amber" onclick={() => onwarning?.()}>{warning}</button>{/if}
     <span class="meta">640×360 · {fps} fps preview{message && image ? ' · ' + message : ''}</span>
