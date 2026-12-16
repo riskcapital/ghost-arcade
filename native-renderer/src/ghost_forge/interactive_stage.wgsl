@@ -1,0 +1,249 @@
+// Apparition Interactive Stage: the orbs (interactive_stage.rs).
+//
+// `step` is one physics substep, the same maths as the Studio's
+// `cs_balls_step` (scene3dWorldShaders.ts): gravity, every pair pushed apart
+// half each way from last substep's copy, then out of the world (exact
+// prism SDFs for the mapped faces, the wall or ground plane, the floor
+// ledge and the front pane) with bounce, friction and resting contact.
+// `skin_shell` and `skin_band` write the orbs into two forge meshes, so they
+// draw into the G-buffer and the shadow maps like any surface.
+
+struct Params {
+    down: vec4f,     // which way things fall (unit), gravity m/s²
+    counts: vec4f,   // orbs, faces, substep seconds, time
+    bounds: vec4f,   // front pane z (0 none), floor top y, floor depth z, wall mode
+    plane: vec4f,    // the plane behind or under everything: normal (0 none), offset
+    kill: vec4f,     // wall: below this y, beyond this |x|, nearer than this z; share of hero orbs
+    middle: vec4f,   // room: the middle, lost beyond w
+    spawn_c: vec4f,  // spawn centre, bounce
+    spawn_e: vec4f,  // spawn half extent, friction
+    look: vec4f,     // lift (y added when drawn), shell verts, band verts, base radius
+    drive: vec4f,    // pulse lift, variety, band spin, lifetime s (0 forever)
+}
+struct Ball { pos: vec4f, vel: vec4f, info: vec4f, extra: vec4f }
+struct Block { box: vec4f, info: vec4f, o: vec4f, u: vec4f, v: vec4f, n: vec4f, pts: array<vec4f, 32> }
+struct OutVertex { p: vec3f, uv: u32, n: vec3f, color: u32 }
+
+@group(0) @binding(0) var<uniform> P: Params;
+@group(0) @binding(1) var<storage, read_write> balls: array<Ball>;
+@group(0) @binding(2) var<storage, read> prev: array<Ball>;
+@group(0) @binding(3) var<storage, read> blocks: array<Block>;
+@group(0) @binding(4) var<storage, read> shell_t: array<vec4f>;
+@group(0) @binding(5) var<storage, read> band_t: array<vec4f>;
+@group(0) @binding(6) var<storage, read_write> shell_out: array<OutVertex>;
+@group(0) @binding(7) var<storage, read_write> band_out: array<OutVertex>;
+
+fn hash(x: u32) -> u32 {
+    var h = x * 747796405u + 2891336453u;
+    h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
+    return (h >> 22u) ^ h;
+}
+fn rnd(seed: u32) -> f32 { return f32(hash(seed) & 0xffffffu) / 16777216.0; }
+
+fn corner_of(bi: u32, i: u32) -> vec2f {
+    let v = blocks[bi].pts[i / 2u];
+    return select(v.xy, v.zw, (i & 1u) == 1u);
+}
+
+// Signed distance to an outline in its face's plane (negative inside).
+fn sd_outline(bi: u32, q: vec2f) -> f32 {
+    let n = u32(blocks[bi].info.y);
+    let v0 = corner_of(bi, 0u);
+    var d = dot(q - v0, q - v0);
+    var s = 1.0;
+    var j = n - 1u;
+    for (var i = 0u; i < n; i++) {
+        let vi = corner_of(bi, i);
+        let vj = corner_of(bi, j);
+        let e = vj - vi;
+        let w = q - vi;
+        let b = w - e * clamp(dot(w, e) / max(dot(e, e), 1e-12), 0.0, 1.0);
+        d = min(d, dot(b, b));
+        let c = vec3<bool>((q.y >= vi.y), (q.y < vj.y), (e.x * w.y > e.y * w.x));
+        if (all(c) || !any(c)) { s = -s; }
+        j = i;
+    }
+    return s * sqrt(d);
+}
+
+// A block: its face's outline, from the face back to its depth.
+fn sd_block(bi: u32, p: vec3f) -> f32 {
+    let blk = blocks[bi];
+    let r = p - blk.o.xyz;
+    let l = vec3f(dot(r, blk.u.xyz), dot(r, blk.v.xyz), dot(r, blk.n.xyz));
+    let dz = max(l.z, -l.z - blk.info.x);
+    let q = clamp(l.xy, blk.box.xy, blk.box.zw);
+    let dxy = length(l.xy - q);
+    if (dxy > 0.3) { return length(vec2f(dxy, max(dz, 0.0))); }
+    let w = vec2f(sd_outline(bi, l.xy), dz);
+    return min(max(w.x, w.y), 0.0) + length(max(w, vec2f(0.0)));
+}
+
+fn world_sdf(p: vec3f) -> f32 {
+    var d = 1.0e9;
+    if (dot(P.plane.xyz, P.plane.xyz) > 0.5) { d = dot(p, P.plane.xyz) - P.plane.w; }
+    if (P.bounds.w > 0.5) {
+        if (P.bounds.x > 0.0) { d = min(d, P.bounds.x - p.z); }
+        if (p.z < P.bounds.z) { d = min(d, p.y - P.bounds.y); }
+    }
+    for (var i = 0u; i < u32(P.counts.y); i++) { d = min(d, sd_block(i, p)); }
+    return d;
+}
+
+fn world_normal(p: vec3f) -> vec3f {
+    let e = 0.002;
+    let k = vec2f(1.0, -1.0);
+    return normalize(
+        k.xyy * world_sdf(p + k.xyy * e) + k.yyx * world_sdf(p + k.yyx * e) +
+        k.yxy * world_sdf(p + k.yxy * e) + k.xxx * world_sdf(p + k.xxx * e));
+}
+
+fn lost(p: vec3f) -> bool {
+    if (P.bounds.w < 0.5) { return length(p - P.middle.xyz) > P.middle.w; }
+    return p.y < P.kill.x || abs(p.x) > P.kill.y || p.z > P.kill.z;
+}
+
+// Each orb's own lifetime: the scene's, give or take 30%.
+fn life_of(b: Ball) -> f32 { return P.drive.w * (0.7 + 0.6 * b.info.x); }
+
+fn spawn(i: u32, gen: u32) -> Ball {
+    let s = hash(i * 9781u + gen * 6271u + 17u);
+    var b: Ball;
+    let j = vec3f(rnd(s), rnd(s + 1u), rnd(s + 2u)) * 2.0 - 1.0;
+    let spread = (rnd(s + 3u) - 0.5) * P.drive.y * 0.7;
+    let hero = select(1.0, 2.2, rnd(s + 8u) < P.kill.w);
+    b.pos = vec4f(P.spawn_c.xyz + j * P.spawn_e.xyz, P.look.w * (1.0 + spread) * hero);
+    let k = vec3f(rnd(s + 4u), rnd(s + 5u), rnd(s + 6u)) * 2.0 - 1.0;
+    b.vel = vec4f(k * vec3f(0.6, 0.2, 0.25), 0.0);
+    b.info = vec4f(rnd(s + 7u), f32(gen), 0.0, 0.0);
+    b.extra = vec4f(0.0);
+    return b;
+}
+
+@compute @workgroup_size(64)
+fn step(@builtin(global_invocation_id) gid: vec3u) {
+    let i = gid.x;
+    let count = u32(P.counts.x);
+    if (i >= count) { return; }
+    var b = prev[i];
+    let h = P.counts.z;
+    // Waiting to be born (staggered at the start).
+    if (b.vel.w < 0.0) {
+        b.vel.w += h;
+        if (b.vel.w >= 0.0) { b = spawn(i, u32(b.info.y) + 1u); }
+        balls[i] = b;
+        return;
+    }
+    if (b.pos.w <= 0.0) { balls[i] = spawn(i, u32(b.info.y) + 1u); return; }
+    let r = b.pos.w;
+    let e = clamp(P.spawn_c.w, 0.0, 0.98);
+    var v = b.vel.xyz;
+    v += P.down.xyz * P.down.w * h;
+    // The music lifts against gravity on a hit (smooth AudioMotion pulse).
+    v -= P.down.xyz * P.drive.x * h;
+    // The others, as they were: each pair is pushed apart half each way.
+    var shift = vec3f(0.0);
+    var dv = vec3f(0.0);
+    for (var j = 0u; j < count; j++) {
+        if (j == i) { continue; }
+        let o = prev[j];
+        if (o.pos.w <= 0.0 || o.vel.w < 0.0) { continue; }
+        let d = b.pos.xyz - o.pos.xyz;
+        let reach = r + o.pos.w;
+        let d2 = dot(d, d);
+        if (d2 >= reach * reach || d2 < 1e-12) { continue; }
+        let dist = sqrt(d2);
+        let n = d / dist;
+        shift += n * (reach - dist) * 0.5;
+        let vn = dot(v - o.vel.xyz, n);
+        if (vn < 0.0) { dv -= n * vn * (1.0 + e) * 0.5; }
+    }
+    v += dv;
+    var p = b.pos.xyz + shift + v * h;
+    // The world: out of whatever it went into, bounce and friction.
+    let s = world_sdf(p) - r;
+    if (s < 0.0) {
+        let n = world_normal(p);
+        p += n * (-s);
+        let vn = dot(v, n);
+        if (vn < 0.0) {
+            let vt = v - n * vn;
+            let hit = -vn;
+            // Resting contact does not bounce, or orbs never settle.
+            let bounce = select(0.0, e, hit > 0.6);
+            let slip = length(vt);
+            let keep = max(0.0, 1.0 - clamp(P.spawn_e.w, 0.0, 1.0) * 0.5 * hit * (1.0 + bounce) / max(slip, 1e-4));
+            v = vt * keep + n * hit * bounce;
+            b.extra.x = max(b.extra.x, hit);
+        }
+    }
+    v *= 1.0 - 0.08 * h;
+    let speed = length(v);
+    if (speed > 18.0) { v *= 18.0 / speed; }
+    b.extra.x *= 1.0 - min(1.0, h * 3.0);
+    b.pos = vec4f(p, r);
+    b.vel = vec4f(v, b.vel.w + h);
+    if (lost(p) || (P.drive.w > 0.0 && b.vel.w > life_of(b))) { b = spawn(i, u32(b.info.y) + 1u); }
+    balls[i] = b;
+}
+
+fn pack_unorm(c: vec4f) -> u32 {
+    let q = vec4u(round(clamp(c, vec4f(0.0), vec4f(1.0)) * 255.0));
+    return q.x | (q.y << 8u) | (q.z << 16u) | (q.w << 24u);
+}
+
+fn alive(b: Ball) -> bool { return b.pos.w > 0.0 && b.vel.w >= 0.0; }
+
+// Grow in over the first fifth of a second, so a respawn never pops.
+// and shrink out over the last half second of its life.
+fn shown_radius(b: Ball) -> f32 {
+    var k = smoothstep(0.0, 0.2, b.vel.w);
+    if (P.drive.w > 0.0) { k *= 1.0 - smoothstep(life_of(b) - 0.5, life_of(b), b.vel.w); }
+    return b.pos.w * k;
+}
+
+@compute @workgroup_size(64)
+fn skin_shell(@builtin(global_invocation_id) gid: vec3u) {
+    let per = u32(P.look.y);
+    let total = u32(P.counts.x) * per;
+    let k = gid.x;
+    if (k >= total) { return; }
+    let b = balls[k / per];
+    let t = shell_t[k % per];
+    var o: OutVertex;
+    o.n = t.xyz;
+    // The orb's index, for the glass pass (interactive_glass.wgsl).
+    o.uv = k / per;
+    o.color = pack_unorm(vec4f(b.info.x, b.extra.x, 0.0, 1.0));
+    if (!alive(b)) { o.p = vec3f(0.0, -100.0, 0.0); shell_out[k] = o; return; }
+    o.p = b.pos.xyz + t.xyz * shown_radius(b) + vec3f(0.0, P.look.x, 0.0);
+    shell_out[k] = o;
+}
+
+// A tilted ring about each orb (its own seed), turning slowly.
+@compute @workgroup_size(64)
+fn skin_band(@builtin(global_invocation_id) gid: vec3u) {
+    let per = u32(P.look.z);
+    let total = u32(P.counts.x) * per;
+    let k = gid.x;
+    if (k >= total || per == 0u) { return; }
+    let b = balls[k / per];
+    let tp = band_t[(k % per) * 2u];
+    let tn = band_t[(k % per) * 2u + 1u];
+    let seed = b.info.x * 6.2831853;
+    let tilt = 0.35 + fract(b.info.x * 7.31) * 0.9;
+    let spin = seed + P.counts.w * P.drive.z * (0.5 + fract(b.info.x * 3.7));
+    // Rotate about y (spin), then x (tilt).
+    let cy = cos(spin); let sy = sin(spin);
+    let cx = cos(tilt); let sx = sin(tilt);
+    let ry = mat3x3f(vec3f(cy, 0.0, -sy), vec3f(0.0, 1.0, 0.0), vec3f(sy, 0.0, cy));
+    let rx = mat3x3f(vec3f(1.0, 0.0, 0.0), vec3f(0.0, cx, sx), vec3f(0.0, -sx, cx));
+    let m = rx * ry;
+    var o: OutVertex;
+    o.n = m * tn.xyz;
+    o.uv = 0u;
+    o.color = pack_unorm(vec4f(b.info.x, b.extra.x, 0.0, 1.0));
+    if (!alive(b)) { o.p = vec3f(0.0, -100.0, 0.0); band_out[k] = o; return; }
+    o.p = b.pos.xyz + (m * tp.xyz) * shown_radius(b) + vec3f(0.0, P.look.x, 0.0);
+    band_out[k] = o;
+}
