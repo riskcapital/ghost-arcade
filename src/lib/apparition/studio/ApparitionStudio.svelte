@@ -47,6 +47,7 @@
   } from './document';
   import { LOCKS, randomize, type Intensity, type Lock, type RandomMode } from './random';
   import { renderAndJudge } from './judgeRender';
+  import { autoControls } from './autoControls';
   import { issueText } from '../schema';
   import {
     compatible,
@@ -251,6 +252,8 @@
   const firstIssue = $derived(result.issues[0]);
   /** What Random is rendering right now ('' when idle). */
   let judging = $state('');
+  /** The monitor's latest frame and the scene it showed: the library thumbnail when it is the draft itself. */
+  let lastFrame: { jpeg: string; scene: string } | null = null;
   /** The candidate Random is judging, shown in the monitor while it holds. */
   let judgeStill = $state('');
   // While Random renders its candidates the monitor holds and shows them (one private preview at a time).
@@ -840,14 +843,34 @@
     drafts = listDrafts();
   }
 
+  /** The library card's picture: the monitor's frame of this draft, or one rendered for it now. */
+  async function thumbnailFor(bundle: NonNullable<typeof result.bundle>): Promise<string | null> {
+    const own = result.bundle ? JSON.stringify(apparitionParams(result.bundle)) : '';
+    if (lastFrame && own && lastFrame.scene === own) return lastFrame.jpeg;
+    judging = 'Taking a thumbnail';
+    try {
+      const v = await renderAndJudge(apparitionParams(bundle), () => closed, { settle: 1400, gap: 300 });
+      return v ? 'data:image/jpeg;base64,' + v.jpeg : null;
+    } finally {
+      judging = '';
+    }
+  }
+
   async function publish(mode: 'layer' | 'stage' | 'save') {
     if (busy || !result.bundle) return;
     leaveRandom(true);
     const started = token();
-    const draft: ApparitionGraph = clone(graph);
+    // Its key settings come through as layer controls (sliders and colours in the inspector).
+    let draft: ApparitionGraph = autoControls(clone(graph));
     // A new creation every time: siblings keep their own immutable source.
-    draft.id = creationId(draft.label || draft.id, takenIds());
-    const compiled = compileGraph(draft);
+    const id = creationId(graph.label || graph.id, takenIds());
+    draft.id = id;
+    let compiled = compileGraph(draft);
+    if (!compiled.files || !compiled.bundle || compiled.issues.length) {
+      // The controls never stand in the way of saving: fall back to the graph as drawn.
+      draft = { ...clone(graph), id };
+      compiled = compileGraph(draft);
+    }
     if (!compiled.files || !compiled.bundle) return;
     const stageId = destination;
     if (mode === 'stage' && stageId && !editing) {
@@ -859,7 +882,8 @@
     }
     busy = true;
     try {
-      const saved = await installBundle({ ...compiled.files, graph: JSON.stringify(draft) }, { exclusive: true });
+      const thumbnail = await thumbnailFor(compiled.bundle);
+      const saved = await installBundle({ ...compiled.files, graph: JSON.stringify(draft), ...(thumbnail ? { thumbnail } : {}) }, { exclusive: true });
       if (!saved.id) {
         coreDiag = { token: started, issues: saved.issues.map(issueText) };
         status = 'The render core rejected this revision. Nothing was saved.';
@@ -1316,6 +1340,7 @@
             </div>
           </div>
           <Monitor
+            onframe={(jpeg, shown) => (lastFrame = { jpeg, scene: shown })}
             scene={monitorScene}
             hold={!!judging}
             still={judging ? judgeStill : ''}

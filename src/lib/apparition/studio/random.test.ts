@@ -75,3 +75,13 @@ describe('directed random', () => {
     expect(r.graph!.nodes.filter((n) => aspectOf(n) === 'silhouette').map((n) => n.type)).toContain('ribbonArray');
   });
 });
+
+describe('surprise names', () => {
+  it('names a new form after its recipe, and keeps the name when the silhouette is locked', () => {
+    const base = GRAPH_TEMPLATES[0].make();
+    const fresh = randomize(base, { mode: 'surprise', seed: 12, intensity: 'low' }).graph!;
+    expect(fresh.label).not.toBe(base.label);
+    const locked = randomize(base, { mode: 'surprise', seed: 12, intensity: 'low', locks: ['silhouette'] }).graph!;
+    expect(locked.label).toBe(base.label);
+  });
+});
