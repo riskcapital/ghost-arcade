@@ -555,6 +555,8 @@ export type LayerType =
   | 'group'
   | 'pixel-fx'
   | 'gpu'
+  /** Lit 3D: built-in Specters, Stages and Studio systems (gpuLayerContent holds them). */
+  | 'apparition'
   | 'arcade'
   | 'map-blocks';
 
@@ -6791,7 +6793,7 @@ export function createLayer(id: string, name: string, type: LayerType = 'media')
     splatContent: type === 'splat' ? createDefaultSplatContent() : null,
     model3dContent: type === 'model3d' ? createDefaultModel3DContent() : null,
     pixelFXContent: type === 'pixel-fx' ? createDefaultPixelFXContent() : null,
-    gpuLayerContent: type === 'gpu' ? createDefaultGPULayerContent() : null,
+    gpuLayerContent: hasShaderContent(type) ? createDefaultGPULayerContent() : null,
     arcadeContent: type === 'arcade' ? createDefaultArcadeContent() : null,
     ...(type === 'map-blocks' ? { mapBlocksContent: createDefaultMapBlocksContent() } : {}),
     position: { x: 0, y: 0 },
@@ -6861,6 +6863,12 @@ export function createModel3DLayer(id: string, name: string): Layer {
 
 export function createPixelFXLayer(id: string, name: string): Layer {
   return createLayer(id, name, 'pixel-fx');
+}
+
+/** GPU Shader and Apparition 3D layers both keep their content in
+ *  `gpuLayerContent` and share the renderer, native sync and modulation paths. */
+export function hasShaderContent(type: LayerType | string | null | undefined): boolean {
+  return type === 'gpu' || type === 'apparition';
 }
 
 export function createGPULayer(id: string, name: string): Layer {

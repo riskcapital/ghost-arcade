@@ -17,6 +17,7 @@
  * ISF-style header (`specterVoiceCode`) so the rack's knobs, clip stacks,
  * MIDI learn and drift read them like any shader's.
  */
+import { layerTypeForShader } from '$lib/renderer/gpuShaderCatalog';
 import { getShaderDef } from '../renderer/gpuShaderCatalog';
 import type { GpuShaderDef, ParamControl } from '../renderer/gpuShaderTypes';
 import { createDefaultGPULayerContent, createLayer, type Layer } from '../types';
@@ -239,5 +240,5 @@ export function specterVoiceLayer(
   // the core skips its pass but keeps its meshes and glass, and it wakes on
   // the next frame it shows, with no rebuild and no black frame.
   const visible = (options.shown ?? 1) > SPECTER_SUSPEND_OPACITY;
-  return { ...createLayer(layerId, spec.name, 'gpu'), opacity: 0, visible, gpuLayerContent: content, [SPECTER_VOICE_MARK]: true } as Layer;
+  return { ...createLayer(layerId, spec.name, layerTypeForShader(content.shaderId)), opacity: 0, visible, gpuLayerContent: content, [SPECTER_VOICE_MARK]: true } as Layer;
 }

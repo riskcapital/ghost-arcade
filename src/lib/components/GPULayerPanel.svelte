@@ -22,6 +22,7 @@
     GPU_SHADER_CATALOG,
     NATIVE_READY_GPU_SHADER_CATALOG,
     PICKER_GPU_SHADER_CATALOG,
+    layerTypeForShader,
     getShaderDef,
     isNativeReadyGpuShaderId,
   } from '../renderer/gpuShaderCatalog';
@@ -206,8 +207,11 @@
 
   const NATIVE_CAMERA_SOURCE_SHADERS = new Set(['flythrough', 'pixel-particles']);
 
+  /** Which layer kind this inspector edits: 2D GPU shaders, or Apparition 3D
+   *  (Forge Specters, Stages and Studio systems, with the Studio and library). */
+  export let kind: 'gpu' | 'apparition' = 'gpu';
   $: layer = $selectedLayer;
-  $: content = (layer && layer.type === 'gpu' ? layer.gpuLayerContent : null) as GPULayerContent | null;
+  $: content = (layer && layer.type === kind ? layer.gpuLayerContent : null) as GPULayerContent | null;
   $: layerId = layer?.id ?? null;
   // Re-read when the user's Apparition systems (re)load.
   $: shaderDef = content && $apparitionSystems ? getShaderDef(content.shaderId) : null;
@@ -216,9 +220,9 @@
   // Both surfaces exclude archived shaders; an archived id already saved in
   // a project still loads and renders, it just isn't offered for NEW picks.
   // The user's Apparition systems join the native picker (their own tab).
-  $: shaderPickerCatalog = nativeOutputCoreEnabled
+  $: shaderPickerCatalog = (nativeOutputCoreEnabled
     ? [...NATIVE_READY_GPU_SHADER_CATALOG, ...$apparitionSystems.flatMap((s) => (s.def ? [s.def] : []))]
-    : PICKER_GPU_SHADER_CATALOG;
+    : PICKER_GPU_SHADER_CATALOG).filter((s) => layerTypeForShader(s.id) === kind);
   $: currentShaderNativeReady = !nativeOutputCoreEnabled || !content || isNativeReadyGpuShaderId(content.shaderId);
   // This shader builds its picture from an input and none is picked yet:
   // it draws nothing, so the panel asks for one.
@@ -484,9 +488,9 @@
 
 {#if content && layerId && shaderDef}
   <div data-help-page="gpu-instruments" class="gpu-panel">
-    <div class="sec-label">Shader</div>
+    <div class="sec-label">{kind === 'apparition' ? 'System' : 'Shader'}</div>
     <GpuShaderPicker shaders={shaderPickerCatalog} currentId={content.shaderId} onPick={setShader} onPrewarm={prewarmShader} />
-    {#if nativeOutputCoreEnabled}<ApparitionPanel shaderId={content.shaderId} />{/if}
+    {#if nativeOutputCoreEnabled && kind === 'apparition'}<ApparitionPanel shaderId={content.shaderId} />{/if}
     {#if shaderDef.looks?.length}
       <!-- One-click looks: settings plus, where a look needs one, its effect stack. -->
       <div class="sec-label sub">Looks</div>
@@ -497,8 +501,8 @@
       </div>
     {/if}
     <SpecterPresetSave shaderId={content.shaderId} lookId={content.lookId} params={content.params} layerIds={[layerId]} />
-    {#if shaderDef.category === APPARITION_CATEGORY}<FrameInspector />{/if}
-    {#if content.shaderId === "apparition-stage"}<StageObjects {layerId} params={content.params} {setParam} />{/if}
+    {#if kind === 'apparition' && shaderDef.category === APPARITION_CATEGORY}<FrameInspector />{/if}
+    {#if kind === 'apparition' && content.shaderId === "apparition-stage"}<StageObjects {layerId} params={content.params} {setParam} />{/if}
     {#if isAudioMotionSpecter(content.shaderId)}
       <!-- Music motion: the show's smooth music runs the Specter's motion. -->
       <MusicMotionControl

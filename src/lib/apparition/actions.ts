@@ -69,14 +69,14 @@ export async function installSamples(): Promise<BundleIssue[]> {
   return problems;
 }
 
-/** Show a system on the selected GPU layer, or on a new one. Returns the layer id. */
+/** Show a system on the selected Apparition 3D layer, or on a new one. Returns the layer id. */
 export function playSystem(id: string, label: string, options: { newLayer?: boolean } = {}): string | undefined {
   const shaderId = apparitionShaderId(id);
   const def = get(apparitionSystems).find((s) => s.id === id)?.def;
   const p = get(project);
   const selected = p.layers.find((l) => l.id === p.selectedLayerId);
-  let layerId = !options.newLayer && selected?.gpuLayerContent?.shaderId !== "apparition-stage" && selected?.type === 'gpu' ? selected.id : undefined;
-  if (!layerId) layerId = project.addLayer(label, 'gpu');
+  let layerId = !options.newLayer && selected?.gpuLayerContent?.shaderId !== "apparition-stage" && selected?.type === 'apparition' ? selected.id : undefined;
+  if (!layerId) layerId = project.addLayer(label, 'apparition');
   if (!layerId) return undefined;
   project.updateGPULayerContent(layerId, { shaderId, params: { ...(def?.defaultParams ?? {}) } });
   return layerId;

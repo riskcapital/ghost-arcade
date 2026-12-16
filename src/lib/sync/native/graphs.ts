@@ -1,3 +1,4 @@
+import { hasShaderContent } from '$lib/types';
 import { stageParams } from '$lib/forge/apparitionStage';
 import { orreryParams } from '$lib/forge/chronoOrrery';
 import { floraParams } from '$lib/forge/obsidianFlora';
@@ -534,7 +535,7 @@ function javascriptStructureSignature(js: NonNullable<NonNullable<Layer['source'
  *  values are kept apart in sourceValuesSignature. */
 export function sourceSignature(layer: Layer): string {
   const s = layer.source;
-  if (!s && layer.type === 'gpu' && layer.gpuLayerContent) {
+  if (!s && hasShaderContent(layer.type) && layer.gpuLayerContent) {
     const c = layer.gpuLayerContent;
     return `gpu:${c.shaderId || 'gpu'}`;
   }
@@ -831,7 +832,7 @@ export function nativeGraphParamsForLayer(
   layers?: readonly Layer[],
 ): Record<string, any> {
   // A Glass & Liquid GPU layer: its Forge scene description (forgeMatter.ts).
-  if (kind === 'forge' && layer.type === 'gpu') {
+  if (kind === 'forge' && hasShaderContent(layer.type)) {
     // A Data Sculpture GPU layer: fields resolve to their DataHub history rows.
     const forgeShader = String(layer.gpuLayerContent?.shaderId || '').toLowerCase();
     // Music motion / an Audio Lab voice: the smooth-music payload on the Specter's producers.

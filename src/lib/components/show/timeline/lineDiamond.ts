@@ -37,6 +37,7 @@ export function lineKeyForControlPath(path: string): ControlAddress | null {
     case 'shader':
       return { scope: 'piece', key: `shader:${rest.join(':')}` };
     case 'gpu':
+    case 'apparition':
       return { scope: 'piece', key: `gpu:${rest.join(':')}` };
     case 'splat':
       return { scope: 'piece', key: `splat:${rest.join(':')}` };
