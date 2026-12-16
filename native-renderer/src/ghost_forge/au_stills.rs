@@ -238,6 +238,13 @@ fn au_stills() {
     }
 
     // 1. The .glb: its own materials, mirror chrome, glass (and the other finishes).
+    // GA_AU_SCENES=a,b: shoot those exported scenes by name, then stop.
+    if let Ok(names) = std::env::var("GA_AU_SCENES") {
+        for name in names.split(',') {
+            s.shoot(&format!("scene-{name}"), &scenes["scenes"][name], &name.to_uppercase());
+        }
+        return;
+    }
     // GA_AU_ONLY=chrome,glass: just those finishes, then stop.
     let only = std::env::var("GA_AU_ONLY").ok();
     for (finish, label) in [("own", "OWN MATERIALS"), ("chrome", "MIRROR CHROME"), ("glass", "GLASS"), ("coat-metal", "COAT METAL"), ("brass", "BRASS"), ("porcelain", "PORCELAIN")] {
