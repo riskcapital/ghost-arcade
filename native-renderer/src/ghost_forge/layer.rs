@@ -1791,6 +1791,13 @@ impl crate::App {
             .map(|(slot, rect)| (slot.view("Forge Backdrop Layer", 0, 1), rect));
         // Map Blocks' room: a layer's frame before its placement and warp,
         // every mip level (the stones' returns read a blurred level).
+        layer.forge.geometry.facade = params.get("facadeSource").and_then(serde_json::Value::as_str)
+            .and_then(|id| id.strip_prefix("layer-frame:"))
+            .filter(|id| *id != graph_layer.layer_id)
+            .and_then(|id| self.scene_layers.get(id))
+            .and_then(|scene| scene.frame_slot.map(|slot| (renderer.slots.slot(slot), scene.source_rect)))
+            .map(|(slot, rect)| (slot.sample_view("Map Blocks Facade"), rect,
+                f(params, "facadeMix", 0., 1., 1.), f(params, "facadeEmission", 0., 1., 0.25)));
         layer.reveal = params.get("revealSource").and_then(serde_json::Value::as_str)
             .and_then(|id| id.strip_prefix("layer-frame:"))
             .and_then(|id| self.scene_layers.get(id))

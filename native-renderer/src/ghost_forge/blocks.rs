@@ -57,6 +57,8 @@ pub(crate) enum Behavior {
     Ripple,
     /// Stones spiral inward toward a glowing portal chamber.
     Vortex,
+    Gills,
+    SplitFlap,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -179,6 +181,8 @@ impl Settings {
             "origami" => Behavior::Origami,
             "ripple" => Behavior::Ripple,
             "vortex" => Behavior::Vortex,
+            "gills" => Behavior::Gills,
+            "splitFlap" => Behavior::SplitFlap,
             _ => Behavior::Tiles,
         };
         let room = match text("room") {
@@ -788,7 +792,7 @@ impl Topology {
     /// Rest vertices and indices: front, chamfer ring, returns, back.
     fn mesh(&mut self, s: &Settings) {
         let depth = self.depth;
-        let mirror_back = s.layout == Layout::Louvers;
+        let mirror_back = matches!(s.behavior, Behavior::Louvers | Behavior::SplitFlap);
         let mut vertices = Vec::new();
         let mut indices = Vec::new();
         for (ci, cell) in self.cells.iter().enumerate() {
@@ -994,7 +998,32 @@ impl Settings {
                 } else {
                     (p * 2.5).min(1.0) * (1.0 - p * 0.5)
                 };
+                let mut stress = stress;
                 let m = match self.behavior {
+                    Behavior::Gills => {
+                        // A travelling inhale opens the scales, followed by a
+                        // longer release. The joint glows just ahead of the lift.
+                        let phase = std::f32::consts::TAU * (time * loop_rate
+                            - arrival * (0.5 + 3.0 * spread) + 0.035 * h1);
+                        let breath = |t: f32| smooth((0.5 + 0.5 * (t + 0.38 * t.sin()).sin()).clamp(0., 1.));
+                        let power = open * free;
+                        let lift = breath(phase) * power;
+                        stress = (breath(phase + 0.75) - breath(phase)).max(0.) * power;
+                        let top = cell.poly.iter().map(|v| v[1]).fold(f32::NEG_INFINITY, f32::max);
+                        let yaw = 0.22 * (cell.uv[0] * std::f32::consts::TAU).sin();
+                        about([cx, top + FACADE_CENTER_Y, 0.], [-1., yaw, 0.],
+                            lift * self.turn.to_radians(), [0., 0., self.extrusion * unit * lift])
+                    }
+                    Behavior::SplitFlap => {
+                        // Pull out before rotation. The reverse side lands flush
+                        // and carries the independently registered second image.
+                        let t = smooth(p);
+                        let lift = (std::f32::consts::PI * t).sin().max(0.);
+                        let axis = if self.horizontal { [1., 0., 0.] } else { [0., 1., 0.] };
+                        stress = lift * lift;
+                        about([cx, cy, -depth * 0.5], axis, t * std::f32::consts::PI,
+                            [0., 0., self.extrusion * unit * lift])
+                    }
                     Behavior::Tiles => {
                         // Swing out about one front edge, up to 100 degrees, with gentle settle.
                         let half = cell.poly.iter().fold([0.0f32; 2], |e, q| [e[0].max((q[0] - cx).abs()), e[1].max((q[1] + FACADE_CENTER_Y - cy).abs())]);
@@ -1128,7 +1157,7 @@ impl Settings {
 
 /// The GPU side: rest vertices, poses, the skinned wall and the room plane.
 pub(crate) struct Engine {
-    key: Option<(Layout, u32, u32, bool, u32, u32, u32, u32)>,
+    key: Option<(Layout, u32, u32, bool, u32, u32, u32, u32, bool)>,
     pub(crate) topology: Option<Topology>,
     pipeline: wgpu::ComputePipeline,
     buffers: Option<(wgpu::Buffer, wgpu::Buffer, wgpu::Buffer, wgpu::BindGroup)>,
@@ -1224,7 +1253,7 @@ impl Engine {
 
     /// Pose the wall for this frame and skin it on the GPU.
     pub(crate) fn update(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, s: &Settings, time: f32, aspect: f32, loop_period: f32) {
-        let key = (s.layout, s.cols, s.rows, s.horizontal, aspect.to_bits(), s.depth.to_bits(), s.bevel.to_bits(), s.seed);
+        let key = (s.layout, s.cols, s.rows, s.horizontal, aspect.to_bits(), s.depth.to_bits(), s.bevel.to_bits(), s.seed, matches!(s.behavior, Behavior::Louvers | Behavior::SplitFlap));
         if self.key != Some(key) {
             self.rebuild(device, s, aspect);
             self.key = Some(key);
@@ -1308,7 +1337,7 @@ impl Engine {
         let room = if s.room == Room::Layer { room } else { None };
         let source = room.map(|(_, rect)| *rect).unwrap_or([s.glow_color[0], s.glow_color[1], s.glow_color[2], 0.0]);
         let gain = if s.room == Room::Alpha { 0.0 } else { s.room_gain };
-        let back_shows_room = if s.behavior == Behavior::Louvers && s.room != Room::Alpha { 1.0 } else { 0.0 };
+        let back_shows_room = if matches!(s.behavior, Behavior::Louvers | Behavior::SplitFlap) && s.room != Room::Alpha { 1.0 } else { 0.0 };
         let trans = if s.room != Room::Alpha { s.translucency } else { 0.0 };
         let look = |kind: f32| ModelLook {
             mode: LOOK_MODE,
@@ -1513,6 +1542,19 @@ fn map_blocks_surface(world: vec3f, n: vec3f, uv: vec2f, color: vec4f) -> Blocks
     // Distance attenuation: blocks that fly far forward lose interior chamber glow naturally.
     let dist_atten = exp(-max(0.0, world.z) * 1.15);
     if (part == 0u) {
+        // Sample the original facade coordinates carried by each vertex.
+        // Pigment receives the rig and shadows. Emission preserves video in darkness.
+        if (draw.look0.z > 0.0) {
+            let rect = draw.facade_rect;
+            let inset = min(0.5 / vec2f(textureDimensions(facade_tex)), rect.zw * 0.5);
+            let at = rect.xy + clamp(uv * rect.zw, inset, rect.zw - inset);
+            let ink = textureSampleLevel(facade_tex, base_smp, at, 0.0);
+            let coverage = clamp(ink.a * draw.look0.z, 0.0, 1.0);
+            let linear_ink = srgb_to_linear(clamp(ink.rgb, vec3f(0.0), vec3f(1.0)));
+            s.albedo = mix(s.albedo, linear_ink * (1.0 - draw.look0.w), coverage);
+            s.glow = linear_ink * coverage * draw.look0.w;
+            s.matte = coverage * draw.look0.w;
+        }
         // Front face: support true translucent frosted glass transmitting blurred room light.
         let trans = clamp(aux.w, 0.0, 1.0);
         if (trans > 0.01) {
@@ -1521,7 +1563,7 @@ fn map_blocks_surface(world: vec3f, n: vec3f, uv: vec2f, color: vec4f) -> Blocks
             let fres = pow(1.0 - ndv, 3.0);
             let transmitted = map_blocks_room(uv, 2.2) * (1.0 - 0.55 * fres);
             s.albedo *= (1.0 - 0.65 * trans);
-            s.glow = transmitted * trans * 0.95;
+            s.glow += transmitted * trans * 0.95;
         }
     } else if (part == 1u) {
         // Bevels: darkened mortar groove + incandescent pre-crack stress + distance-attenuated room bounce.
@@ -1608,7 +1650,7 @@ mod tests {
 
     #[test]
     fn blocks_rest_pose_is_identity_and_flush() {
-        for behavior in ["tiles", "crumble", "explode", "louvers", "pistons", "origami", "ripple", "vortex"] {
+        for behavior in ["tiles", "crumble", "explode", "louvers", "pistons", "origami", "ripple", "vortex", "gills", "splitFlap"] {
             let s = settings(json!({ "behavior": behavior }));
             let topo = Topology::build(&s, 16.0 / 9.0);
             for pose in s.poses(&topo, 0.0, 3.0) {
@@ -1623,6 +1665,26 @@ mod tests {
         let xs = topo.vertices.iter().filter(|v| v.info[2] == 0).map(|v| v.flush[0]);
         let (lo, hi) = xs.fold((f32::MAX, f32::MIN), |(lo, hi), x| (lo.min(x), hi.max(x)));
         assert!((lo + topo.width * 0.5).abs() < 1e-5 && (hi - topo.width * 0.5).abs() < 1e-5);
+    }
+
+    #[test]
+    fn kinetic_facades_loop_and_reseat() {
+        let g = settings(json!({"behavior":"gills", "speed":0.63, "perimeterLock":0}));
+        let topo = Topology::build(&g, 9. / 16.);
+        let first = g.poses_loop(&topo, 0.8, 0.75, 8.);
+        assert!(first.iter().any(|p| p.moved() > 0.1));
+        for (a,b) in first.iter().zip(g.poses_loop(&topo, 0.8, 8.75, 8.)) {
+            for (x,y) in a.rows.iter().flatten().zip(b.rows.iter().flatten()) {
+                assert!((x-y).abs() < 1e-4);
+            }
+        }
+        let s = settings(json!({"behavior":"splitFlap", "perimeterLock":0}));
+        let t = Topology::build(&s, 16. / 9.);
+        for (cell, pose) in t.cells.iter().zip(s.poses(&t, 1., 1.)) {
+            let c = [cell.center[0], cell.center[1] + FACADE_CENTER_Y, -t.depth];
+            let back = pose.apply(c);
+            assert!(back[2].abs() < 1e-5 && (back[0]-c[0]).abs() < 1e-5 && (back[1]-c[1]).abs() < 1e-5);
+        }
     }
 
     #[test]

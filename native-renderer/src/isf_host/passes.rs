@@ -394,9 +394,12 @@ impl App {
         for graph in self.native_graph_layers.values() {
             note(&graph.input_source_id);
             note(&graph.source_id);
-            // A Map Blocks room shows another layer's frame.
-            if let Some(room) = graph.params.get("forge").unwrap_or(&graph.params).get("revealSource").and_then(Value::as_str) {
-                note(room);
+            // The facade and chamber can use independent live sources.
+            let scene = crate::ghost_forge::layer::scene_params(&graph.params);
+            for key in ["revealSource", "facadeSource"] {
+                if let Some(source) = scene.get(key).and_then(Value::as_str) {
+                    note(source);
+                }
             }
             // Live gobos project another layer's frame through a spot light.
             if let Some(lights) = graph.params.get("forge").unwrap_or(&graph.params).get("lights").and_then(Value::as_array) {

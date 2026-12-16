@@ -29,6 +29,7 @@
   const content = $derived(normalizeMapBlocksContent(layer?.mapBlocksContent));
   const layers = $derived($project.layers);
   const candidates = $derived(layer ? mapBlocksRevealCandidates(layer.id, layers) : []);
+  const facadeProblem = $derived(layer && content.facadeLayerId && !candidates.some(l => l.id === content.facadeLayerId));
   const roomProblem = $derived(layer && content.room === 'layer' ? mapBlocksRevealProblem(layer.id, content.revealLayerId, layers) : null);
   const grid = $derived(mapBlocksPaintGrid(content));
   const param = (key: MapBlocksNumberKey) => MAP_BLOCKS_PARAMS.find((p) => p.key === key)!;
@@ -104,6 +105,8 @@
       case 'pistons': return ['extrusion', 'speed'];
       case 'origami': return ['turn', 'extrusion'];
       case 'ripple': return ['extrusion', 'speed'];
+      case 'gills': return ['turn', 'extrusion', 'speed'];
+      case 'splitFlap': return ['extrusion'];
       case 'vortex': return ['tumble'];
       case 'tiles': return [];
       default: return ['gravity', 'tumble'];
@@ -116,7 +119,7 @@
 {#if layer}
   <div class="map-blocks-panel">
     <div class="panel-header">
-      <h3>Map Blocks</h3>
+      <h3>Map Blocks Pro</h3>
       <span class="badge">Apparition 3D</span>
     </div>
 
@@ -141,6 +144,33 @@
       <button type="button" role="tab" aria-selected={activeTab === 'chamber'} class="tab-btn" class:active={activeTab === 'chamber'} onclick={() => (activeTab = 'chamber')}>Chamber</button>
     </div>
 
+    {#if activeTab === 'perform' || activeTab === 'wall'}
+      <div class="section">
+        <span class="section-label">Live facade</span>
+        <div class="property-row">
+          <label for="mb-front">Front faces</label>
+          <select id="mb-front" value={content.facadeLayerId ?? ''} onchange={(e) => set({ facadeLayerId: e.currentTarget.value || null })}>
+            <option value="">Material only</option>
+            {#each candidates as source (source.id)}<option value={source.id} translate="no">{source.name}</option>{/each}
+            {#if facadeProblem}<option value={content.facadeLayerId}>Unavailable</option>{/if}
+          </select>
+        </div>
+        {#if facadeProblem}
+          <p class="warning">Source missing or connected in a loop. Choose another layer.</p>
+        {:else if content.facadeLayerId}
+          {#each ['facadeMix', 'facadeEmission'] as key}
+            {@const p = param(key as MapBlocksNumberKey)}
+            <div class="property-row">
+              <label for="mb-{key}">{p.label}</label>
+              <input id="mb-{key}" type="range" min="0" max="1" step="0.01" value={content[p.key]}
+                oninput={(e) => setNumber(p.key, e.currentTarget.value)} />
+              <span class="value">{Math.round(content[p.key] * 100)}%</span>
+            </div>
+          {/each}
+          <p class="hint">Raise self illumination to keep the image visible in shadow.</p>
+        {/if}
+      </div>
+    {/if}
     {#if activeTab === 'perform'}
       <div class="section">
         <div class="section-head">
@@ -278,6 +308,16 @@
             <button class="secondary-button" class:active={content.behavior === b.value} title={b.description} onclick={() => set({ behavior: b.value })}>{b.label}</button>
           {/each}
         </div>
+        {#if content.behavior === 'splitFlap'}
+          <div class="property-row">
+            <label for="mb-flip">Flip axis</label>
+            <select id="mb-flip" value={content.louverAxis} onchange={(e) => set({ louverAxis: e.currentTarget.value as MapBlocksContent['louverAxis'] })}>
+              <option value="horizontal">Horizontal</option>
+              <option value="vertical">Vertical</option>
+            </select>
+          </div>
+          <p class="hint">Use a grid for a seamless reverse image. Set Open to 1 to show the chamber layer.</p>
+        {/if}
         {#if content.behavior === 'tiles'}
           <div class="property-row">
             <label for="mb-hinge">Hinge</label>
