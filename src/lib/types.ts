@@ -1942,11 +1942,11 @@ export interface TextHighlight {
 export const DEFAULT_TEXT_HIGHLIGHT: TextHighlight = { mode: 'karaoke', color: '#ffd23f', dim: 0.4 };
 
 /** How a word (or letter, or the whole line) arrives on its own beat. */
-export type LyricRevealKind = 'none' | 'fade' | 'slit' | 'iris' | 'spot' | 'ink' | 'sweep' | 'rise' | 'drawOn' | 'decode' | 'push';
+export type LyricRevealKind = 'none' | 'fade' | 'slit' | 'iris' | 'spot' | 'ink' | 'sweep' | 'rise' | 'drawOn' | 'decode' | 'push' | 'assemble';
 /** What the word being sung does. */
 export type LyricActiveKind = 'none' | 'lift' | 'ignite' | 'inkSweep' | 'weight' | 'pop';
 /** How words leave at the end of the block. */
-export type LyricExitKind = 'none' | 'fade' | 'blur' | 'fall' | 'burn' | 'slitClose' | 'decode';
+export type LyricExitKind = 'none' | 'fade' | 'blur' | 'fall' | 'burn' | 'slitClose' | 'decode' | 'dissolve';
 
 /**
  * A lyric look: In, Active and Out stages driven by word timing, plus smooth
@@ -1960,7 +1960,7 @@ export interface LyricLook {
   unit: 'letter' | 'word' | 'line';
   /** Where the words sit: the text's own layout, a poster stack (stressed words big), one word at a
    *  time filling the frame, or a scroll of lines (the lines before and after, dimmed). Unset: centre. */
-  layout?: 'centre' | 'stack' | 'one' | 'scroll' | 'space';
+  layout?: 'centre' | 'stack' | 'one' | 'scroll' | 'space' | 'wrap';
   reveal: LyricRevealKind;
   /** Seconds the reveal takes; it starts a little before the word is sung. */
   revealLength: number;

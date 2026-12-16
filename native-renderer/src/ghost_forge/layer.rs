@@ -939,6 +939,8 @@ pub(crate) struct ForgeLayer {
     loom: Option<super::loom::Loom>,
     mill: Option<super::mill::Mill>,
     creative: Option<super::creative3d::Creative3d>,
+    /// A lyric line as particles (creative `swarm`), and the line it was built for.
+    lyric_field: Option<(String, super::particle_field::ParticleField)>,
     apparition: Vec<super::apparition::Runtime>,
     blocks: Option<super::blocks::Engine>,
     interactive: Option<super::interactive_stage::Engine>,
@@ -1029,6 +1031,7 @@ impl ForgeLayer {
             loom: None,
             mill: None,
             creative: None,
+            lyric_field: None,
             apparition: Vec::new(),
             blocks: None,
             interactive: None,
@@ -1753,6 +1756,54 @@ impl ForgeLayer {
             let model = desc.places.instance("particleSystem", i);
             self.particle_systems[i].update(queue, spec, model, time, has_fluid, desc.loop_period);
         }
+        // A lyric line as particles (the Swarm look): built once per line, moved each frame.
+        let swarm_spec = desc.producers.iter().find_map(|p| if let Producer::Creative(c) = p { c.swarm.clone().map(|s| (s, (**c).clone())) } else { None });
+        match swarm_spec {
+            Some((sw, spec)) => {
+                let aspect = self.forge.display_aspect.unwrap_or(self.width as f32 / self.height.max(1) as f32);
+                let spec = super::creative3d::Spec { aspect, ..spec };
+                let alpha = super::creative3d::cached_mask(&sw.key, sw.mask.as_ref());
+                let words = super::creative3d::cached_mask(&format!("{}:w", sw.key), sw.words.as_ref());
+                if self.lyric_field.as_ref().is_none_or(|(key, _)| *key != sw.key) {
+                    if let (Some(alpha), Some(words)) = (alpha, words) {
+                        let init = super::creative3d::swarm_points(&alpha, &words, &spec, sw.count as usize, sw.key.len() as u64 * 0x9e37_79b9 + 7);
+                        let n = init.pos.len() as u32;
+                        if n > 0 {
+                            let fspec = super::particle_field::FieldSpec {
+                                count: n,
+                                splat: 0..n,
+                                volume_center: [0.0, super::creative3d::SURFACE_Y, 0.0],
+                                volume_half: aspect * super::creative3d::SURFACE_H * 0.62,
+                                volume_res: 96,
+                                density: 0.012,
+                                extinction: 3.0,
+                                occlusion: 0.6,
+                                curl: [0.35, 0.9, 0.12, 0.35],
+                                drift: [0.0, 0.05, 0.0, 1.2],
+                                target: [1.0, sw.seek, sw.morph, sw.spread],
+                                target2: [0.55, 0.0, 0.0, 0.0],
+                                phys: [0.0, -10.0, 0.0, 0.08],
+                                palette: [[0.5, 0.5, 0.5, 0.0], [0.0; 4], [0.0, 0.0, 0.0, 1.0], [0.0; 4]],
+                                look: [0.08, 0.6, 1.0, 0.4],
+                                look2: [0.85, 0.05, 1.0, 0.7],
+                                look3: [0.4, 0.4, sw.glow, 0.0],
+                                ..Default::default()
+                            };
+                            self.lyric_field = Some((sw.key.clone(), super::particle_field::ParticleField::new(device, queue, self.forge.field_pass(), fspec, init)));
+                        }
+                    }
+                }
+                if let Some((_, field)) = self.lyric_field.as_mut() {
+                    field.spec.target = [1.0, sw.seek, sw.morph, sw.spread];
+                    field.spec.look3[2] = sw.glow;
+                    field.spec.motion = spec.motion;
+                    let [sx, sy] = [(sw.shock[0] - 0.5) * aspect * super::creative3d::SURFACE_H, super::creative3d::SURFACE_Y + (0.5 - sw.shock[1]) * super::creative3d::SURFACE_H];
+                    field.spec.shock_origin = [sx, sy, 0.0];
+                    field.update(queue, frame_dt.clamp(0.0, 0.1));
+                }
+            }
+            None => self.lyric_field = None,
+        }
         let scene = ForgeScene {
             camera,
             prev_camera,
@@ -1765,7 +1816,7 @@ impl ForgeLayer {
             swarm: self.sculpture.as_ref().map(|(swarm, _, _)| swarm).or(self.swarm.as_ref().map(|(swarm, _)| swarm)),
             particle_systems: self.particle_systems.iter().collect(),
             splats,
-            fields: Vec::new(),
+            fields: self.lyric_field.as_ref().map(|(_, f)| f).into_iter().collect(),
             time,
         };
         {

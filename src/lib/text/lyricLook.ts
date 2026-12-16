@@ -20,6 +20,7 @@ export const LYRIC_REVEALS: ReadonlyArray<{ id: LyricRevealKind; label: string }
   { id: 'drawOn', label: 'Draw-on' },
   { id: 'decode', label: 'Decode' },
   { id: 'push', label: 'Push in' },
+  { id: 'assemble', label: 'Assemble (3D particles)' },
 ];
 
 export const LYRIC_ACTIVES: ReadonlyArray<{ id: LyricActiveKind; label: string }> = [
@@ -36,6 +37,7 @@ export const LYRIC_LAYOUTS: ReadonlyArray<{ id: NonNullable<LyricLook['layout']>
   { id: 'stack', label: 'Stack', hint: 'A poster column: rows of a few words, the hero words large' },
   { id: 'one', label: 'One word', hint: 'One word at a time, as large as fits' },
   { id: 'scroll', label: 'Scroll', hint: 'The line glides into the middle; the lines before and after stay, dimmed' },
+  { id: 'wrap', label: 'Wrap', hint: 'The line wraps round a column, turning away at its ends (in Apparition 3D, a real curve to map onto round things)' },
   { id: 'space', label: 'Space', hint: 'Apparition 3D: the words stand at different depths and the camera travels to each as it is sung (flat: the line as set)' },
 ];
 
@@ -47,6 +49,7 @@ export const LYRIC_EXITS: ReadonlyArray<{ id: LyricExitKind; label: string }> = 
   { id: 'burn', label: 'Burn' },
   { id: 'slitClose', label: 'Slit close' },
   { id: 'decode', label: 'Decode' },
+  { id: 'dissolve', label: 'Dissolve (3D particles)' },
 ];
 
 /** Glyphs a Decode reveal cycles through (varA picks the set). Kept in the atlas when Decode is on. */
@@ -152,6 +155,13 @@ export const LYRIC_PRESETS: ReadonlyArray<LyricPreset> = [
     look: { unit: 'word', layout: 'space', reveal: 'iris', revealLength: 0.55, active: 'lift', activeAmount: 0.4, exit: 'none', exitLength: 0.7, accent: '#ffffff', edge: '#a9c4ff', varA: 0.5, varB: 0.7, punch: 0.25, glow: 0, sparks: 0, drift: 0.2 },
     style: { fontFamily: 'Outfit', fontWeight: 600, color: '#f3f6ff' },
     apparition: { render: 'apparition3d', material: 'frosted-glass', bevelMaterial: 'chrome', sideMaterial: 'chrome', depth: 0.08, bevel: 0.4, glow: 0.8, haze: 0.35, focus: 0.85, wall: 0, backlight: false, music: 0.4 },
+  },
+  {
+    id: 'swarm', name: 'Swarm', blurb: 'Each word gathers out of a cloud of glowing grains as it is sung; the line lets go and drifts away at the end. Hits throw sparks.',
+    varLabels: ['Grains', 'Glow'],
+    look: { unit: 'word', layout: 'centre', reveal: 'assemble', revealLength: 0.7, active: 'ignite', activeAmount: 0.6, exit: 'dissolve', exitLength: 0.9, accent: '#9ff3ff', edge: '#58e0ff', varA: 0.5, varB: 0.6, punch: 0.6, glow: 0.6, sparks: 0.5, drift: 0.1 },
+    style: { fontFamily: 'Space Grotesk', fontWeight: 700, color: '#e8fbff' },
+    apparition: { render: 'apparition3d', material: 'chrome', bevelMaterial: 'chrome', sideMaterial: 'chrome', depth: 0.05, bevel: 0.3, glow: 1.4, haze: 0.35, focus: 0.3, wall: 0.02, backlight: false, music: 0.7 },
   },
   {
     id: 'poster-punch', name: 'Poster Punch', blurb: 'Words rise up from a hard baseline, punch on the beat and fall away.',

@@ -189,7 +189,7 @@ function placeWords(
   const rest = boxes.map((b) => ({ cx: b.cx, cy: b.cy, s: 1 }));
   const live = boxes.filter((b) => b.hw > 0);
   // Space places words in depth in Apparition 3D (forge/lyric3d.ts); flat, it is the line as set.
-  if (!live.length || look.layout === 'centre' || look.layout === 'scroll' || look.layout === 'space' || !look.layout) return rest;
+  if (!live.length || look.layout === 'centre' || look.layout === 'scroll' || look.layout === 'space' || look.layout === 'wrap' || !look.layout) return rest;
   const heroCap = 2 + clamp01(num(look.varB, 0.5)) * 2;
   if (look.layout === 'one') {
     return boxes.map((b, i) => {
@@ -295,6 +295,14 @@ export function applyLyricLook(draws: GlyphDraw[], frame: LyricLookFrame): Glyph
   const varA = clamp01(num(look.varA, 0.5));
   const varB = clamp01(num(look.varB, 0.5));
   const seed = num(look.seed, 1);
+  // Wrap: the line round a column wider than the line.
+  const wrapLive = restBoxes.filter((b) => b.hw > 0);
+  const wrapMin = wrapLive.length ? Math.min(...wrapLive.map((b) => b.cx - b.hw)) : 0;
+  const wrapMax = wrapLive.length ? Math.max(...wrapLive.map((b) => b.cx + b.hw)) : 0;
+  const wrapCx = (wrapMin + wrapMax) / 2;
+  // The line's ends turn about 43 degrees: round enough to read as a column, flat enough to read.
+  const wrapR = Math.max(fs, (wrapMax - wrapMin) / 2 / 0.75);
+  const wrapSway = look.layout === 'wrap' ? Math.sin(num(frame.audio.flow, time) * 0.25 + seed) * 0.18 * (0.3 + drift) : 0;
   // Letters per word, for letter staggers.
   const wordLen = spans.map((w) => Math.max(1, w.to - w.from));
   const lettersLen = Math.max(0.02, num(look.revealLength, 0.32));
@@ -353,7 +361,7 @@ export function applyLyricLook(draws: GlyphDraw[], frame: LyricLookFrame): Glyph
     if (p <= 0) { alpha = 0; }
     else if (p < 1) {
       switch (look.reveal) {
-        case 'fade': alpha *= easeOut(p); oy += (1 - easeOut(p)) * fs * 0.08; break;
+        case 'fade': case 'assemble': alpha *= easeOut(p); oy += (1 - easeOut(p)) * fs * 0.08; break;
         case 'slit': maskKind = LYRIC_MASK.slit; maskP = easeOut(p); break;
         case 'iris': maskKind = LYRIC_MASK.iris; maskP = easeOut(p); break;
         case 'ink': maskKind = LYRIC_MASK.ink; maskP = p; break;
@@ -427,7 +435,7 @@ export function applyLyricLook(draws: GlyphDraw[], frame: LyricLookFrame): Glyph
     if (e > 0) {
       switch (look.exit) {
         case 'fade': alpha *= 1 - e; break;
-        case 'blur': maskKind = LYRIC_MASK.blur; maskP = e; alpha *= 1 - easeIn(e); scale *= 1 + e * 0.08; break;
+        case 'blur': case 'dissolve': maskKind = LYRIC_MASK.blur; maskP = e; alpha *= 1 - easeIn(e); scale *= 1 + e * 0.08; break;
         case 'fall': {
           const el = clamp01(e * 1.3 - (k / n) * 0.3);
           oy += easeIn(el) * fs * 6;
@@ -465,6 +473,16 @@ export function applyLyricLook(draws: GlyphDraw[], frame: LyricLookFrame): Glyph
       embolden: embolden * place.s,
       stage: { p, a, e, word: wi, hero },
     };
+    if (look.layout === 'wrap') {
+      // Round the column: x by the angle's sine, narrower and darker as it turns away; gone round the back.
+      const fx = d.x + num(next.offsetX);
+      const angle = (fx - wrapCx) / wrapR + wrapSway;
+      const facing = Math.cos(angle);
+      next.offsetX = wrapCx + wrapR * Math.sin(angle) - d.x;
+      next.scaleX = num(next.scaleX, 1) * Math.max(0.02, facing);
+      next.alpha = facing <= 0.05 ? 0 : num(next.alpha, 1) * (0.35 + 0.65 * Math.min(1, facing * 1.4));
+      next.wrap = { angle, radius: wrapR };
+    }
     if (maskKind !== LYRIC_MASK.none) {
       next.mask = {
         kind: maskKind,
