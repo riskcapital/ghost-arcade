@@ -1,7 +1,7 @@
 <script lang="ts">
   import { project, selectedLayer } from '../stores/layers';
   import { DEFAULT_TEXT_HIGHLIGHT, type LyricLook, type TextAnimationType, type TextHighlight } from '../types';
-  import { applyLyricPreset, DEFAULT_LYRIC_LOOK, LYRIC_ACTIVES, LYRIC_EXITS, LYRIC_PRESETS, LYRIC_REVEALS, lyricPreset } from '../text/lyricLook';
+  import { applyLyricPreset, DEFAULT_LYRIC_LOOK, LYRIC_ACTIVES, LYRIC_EXITS, LYRIC_LAYOUTS, LYRIC_PRESETS, LYRIC_REVEALS, lyricPreset } from '../text/lyricLook';
   import TextMotionControls from './TextMotionControls.svelte';
   import FontSelect from './FontSelect.svelte';
   import { get } from 'svelte/store';
@@ -309,6 +309,14 @@
           <input class="len" type="range" min="0.08" max="1.5" step="0.02" value={look.exitLength} title="How long the words take to leave, ending with the block"
             oninput={(e) => setLook({ exitLength: parseFloat((e.target as HTMLInputElement).value) })} />
           <span class="value">{look.exitLength.toFixed(2)}s</span>
+        </div>
+        <div class="property-row">
+          <label>Layout</label>
+          <div class="button-group">
+            {#each LYRIC_LAYOUTS as l (l.id)}
+              <button class:active={(look.layout ?? 'centre') === l.id} title={l.hint} onclick={() => setLook({ layout: l.id })}>{l.label}</button>
+            {/each}
+          </div>
         </div>
         <div class="property-row">
           <label>Unit</label>

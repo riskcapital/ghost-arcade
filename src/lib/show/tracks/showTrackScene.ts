@@ -146,9 +146,20 @@ function drive(layer: Layer, state: ShowTrackState, source: MediaSource | null):
   }
   // A text clip on a Text layer: the clip's line replaces the text, and the
   // text's animation and word highlight run on the clip's own clock.
+  // A block can carry its own lyric look; a lyric scroll also shows the lines before and after it.
   if (media?.kind === 'text' && layer.type === 'text' && layer.textContent) {
-    next.textContent = { ...layer.textContent, text: media.text ?? layer.textContent.text };
-    next._textClip = { clipId: state.clip!.clipId, localTime: state.clip!.localTime, rate: state.clip!.rate || 1, paused: state.clip!.paused, words: media.words, duration: state.clip!.duration };
+    const clip = state.clip!;
+    const look = media.lyricLook ?? layer.textContent.lyricLook;
+    const line = media.text ?? layer.textContent.text;
+    const scroll = !!look && look.preset !== 'classic' && look.layout === 'scroll';
+    const prev = scroll ? (clip.prevLine ?? '').replace(/\n/g, ' ') : '';
+    const text = scroll ? `${prev}\n${line}\n${(clip.nextLine ?? '').replace(/\n/g, ' ')}` : line;
+    const from = [...prev].length;
+    next.textContent = { ...layer.textContent, text, ...(media.lyricLook ? { lyricLook: media.lyricLook } : {}) };
+    next._textClip = {
+      clipId: clip.clipId, localTime: clip.localTime, rate: clip.rate || 1, paused: clip.paused, words: media.words, duration: clip.duration,
+      ...(scroll ? { lineRange: [from, from + [...line.replace(/\n/g, '')].length] as [number, number] } : {}),
+    };
   } else if (next._textClip) {
     delete next._textClip;
   }
