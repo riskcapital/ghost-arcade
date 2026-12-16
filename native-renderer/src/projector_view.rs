@@ -60,6 +60,9 @@ pub(crate) struct ProjectorViewMeshBatch {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ProjectorViewObject {
     pub mesh: String,
+    /// The Map Sim object's id (the floor's is `floor`), when sent: the
+    /// Apparition Map Sim matches each object's finish by it.
+    pub id: Option<String>,
     /// Column-major model matrix.
     pub model: Mat4,
     pub receive: bool,
@@ -277,6 +280,7 @@ pub(crate) fn parse_projector_view_scene(command: &Value) -> Result<Option<Proje
                 .ok_or_else(|| format!("projection sim view object {mesh} needs a 16-number matrix"))?;
             scene.objects.push(ProjectorViewObject {
                 mesh: mesh.to_string(),
+                id: object.get("id").and_then(Value::as_str).map(str::to_string),
                 model: column_major(matrix),
                 receive: object.get("receive").and_then(Value::as_bool).unwrap_or(true),
             });

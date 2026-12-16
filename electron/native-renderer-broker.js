@@ -401,6 +401,7 @@ const RENDERER_COMMANDS = [
   'native_renderer_set_projection_sim_view',
   'native_renderer_set_projection_sim_overlay',
   'native_renderer_projection_sim_view_snapshot',
+  'native_renderer_apparition_sim_frame',
   'native_renderer_get_capabilities',
   'native_renderer_get_readiness_report',
   'native_renderer_export_snapshot_json',
@@ -842,6 +843,8 @@ class NativeRendererBroker {
         return this.sendIfRunning('set_projection_sim_overlay', args, { fallback: null, timeoutMs: 2500 });
       case 'native_renderer_projection_sim_view_snapshot':
         return this.sendIfRunning('projection_sim_view_snapshot', args, { fallback: null, timeoutMs: 5000 });
+      case 'native_renderer_apparition_sim_frame':
+        return this.sendIfRunning('apparition_sim_frame', args, { fallback: null, timeoutMs: 5000 });
       case 'native_renderer_get_capabilities':
         return this.getCapabilities();
       case 'native_renderer_get_decode_capabilities':
