@@ -32,6 +32,8 @@
     Model3DContent,
   } from '../types';
   import { createAssetRefFromFile } from '../storage/assetRegistry';
+  import { MODEL3D_APPARITION_FINISHES, model3dClassicReason } from '../renderer/model3dApparition';
+  import type { Model3DApparitionFinish } from '../types';
 
   // Material types with descriptions
   const materialTypes: { value: Model3DMaterialType; label: string; description: string }[] = [
@@ -136,6 +138,7 @@
 
   // Collapsible sections state
   let showMaterial = true;
+  let showApparition = true;
   let showWireframe = false;
   let showDeformation = false;
   let showAnimation = true;
@@ -152,6 +155,9 @@
   // Only the controls the chosen deformation reads are shown.
   $: deformInfo = model3dDeformInfo(mc?.deformationType);
   $: isVJMode = !!onUpdate;
+  // Apparition: what keeps this model on the classic graph, and the layers a projector can throw.
+  $: classicReason = model3dClassicReason(mc);
+  $: projectionLayers = ($project?.layers ?? []).filter((l) => l.id !== layer?.id && l.type !== 'model3d' && l.type !== 'group');
 
   // Blob URLs and their files live in modelBlobFiles (module scope), so
   // they survive panel unmount-remount cycles and stay per layer.
@@ -370,6 +376,94 @@
         </div>
       {:else}
         <p class="hint">Supported: GLB, GLTF, OBJ, FBX</p>
+      {/if}
+    </div>
+
+    <!-- Apparition: the 3D engine draws the model (renderer/model3dApparition.ts) -->
+    <div class="section collapsible" class:open={showApparition}>
+      <button class="section-header" onclick={() => showApparition = !showApparition}>
+        <span>Apparition</span>
+        <span class="chevron">{showApparition ? '−' : '+'}</span>
+      </button>
+      {#if showApparition}
+        <div class="section-content">
+          <div class="property-row checkbox">
+            <label>
+              <input
+                type="checkbox"
+                checked={mc.apparition !== false}
+                onchange={(e) => updateContent({ apparition: (e.target as HTMLInputElement).checked })}
+                data-midi-path="map:model3d:apparition"
+                data-midi-label="Apparition"
+                data-midi-mode="toggle"
+              />
+              Draw with Apparition
+            </label>
+          </div>
+          {#if mc.apparition !== false && classicReason && mc.modelData}
+            <p class="hint">Classic renderer in use: Apparition does not draw this model's {classicReason}.</p>
+          {/if}
+          {#if mc.apparition !== false}
+            <div class="property-row">
+              <label>Finish</label>
+              <select
+                value={mc.apparitionFinish ?? 'own'}
+                onchange={(e) => updateContent({ apparitionFinish: (e.target as HTMLSelectElement).value as Model3DApparitionFinish })}
+                data-midi-path="map:model3d:apparitionFinish"
+                data-midi-label="Finish"
+                data-midi-discrete="own,chrome,coat-metal,glass,brass,porcelain,projection"
+              >
+                {#each MODEL3D_APPARITION_FINISHES as finish}
+                  <option value={finish.value} title={finish.description}>{finish.label}</option>
+                {/each}
+              </select>
+            </div>
+            {#if mc.apparitionFinish === 'projection'}
+              <div class="property-row">
+                <label>Projected layer</label>
+                <select
+                  value={mc.apparitionProjectionLayerId ?? ''}
+                  onchange={(e) => updateContent({ apparitionProjectionLayerId: (e.target as HTMLSelectElement).value || undefined })}
+                >
+                  <option value="">— Select a layer —</option>
+                  {#each projectionLayers as l}
+                    <option value={l.id}>{l.name}</option>
+                  {/each}
+                </select>
+              </div>
+            {/if}
+            <div class="property-row checkbox">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={mc.apparitionStage === true}
+                  onchange={(e) => updateContent({ apparitionStage: (e.target as HTMLInputElement).checked })}
+                />
+                Stage (floor, shadows and haze)
+              </label>
+            </div>
+            {#if mc.apparitionStage === true}
+              <div class="property-row">
+                <label>Haze</label>
+                <input type="range" min="0" max="1" step="0.01" value={mc.apparitionHaze ?? 0.3}
+                  oninput={(e) => updateContent({ apparitionHaze: parseFloat((e.target as HTMLInputElement).value) })} />
+                <span class="value">{Math.round((mc.apparitionHaze ?? 0.3) * 100)}%</span>
+              </div>
+            {/if}
+            <div class="property-row">
+              <label>Depth of field</label>
+              <input type="range" min="0" max="1" step="0.01" value={mc.apparitionFocus ?? 0.25}
+                oninput={(e) => updateContent({ apparitionFocus: parseFloat((e.target as HTMLInputElement).value) })} />
+              <span class="value">{Math.round((mc.apparitionFocus ?? 0.25) * 100)}%</span>
+            </div>
+            <div class="property-row">
+              <label>Reflections</label>
+              <input type="range" min="0" max="1" step="0.01" value={mc.apparitionReflections ?? 0.8}
+                oninput={(e) => updateContent({ apparitionReflections: parseFloat((e.target as HTMLInputElement).value) })} />
+              <span class="value">{Math.round((mc.apparitionReflections ?? 0.8) * 100)}%</span>
+            </div>
+          {/if}
+        </div>
       {/if}
     </div>
 

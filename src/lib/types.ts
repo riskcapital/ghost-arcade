@@ -2984,7 +2984,26 @@ export interface Model3DContent {
   useFileAnimation?: boolean;     // default true — play embedded animations
   fileAnimationSpeed?: number;    // default 1 — playback speed multiplier
   hasFileAnimations?: boolean;    // read-only — set after loading
+
+  // Apparition (native desktop): the model drawn by the 3D engine
+  // (renderer/model3dApparition.ts). All optional: older projects.
+  /** Off: the classic model3d graph draws it. Default on. */
+  apparition?: boolean;
+  apparitionFinish?: Model3DApparitionFinish;
+  /** Video Projection: the layer whose live frame the projector throws onto the model. */
+  apparitionProjectionLayerId?: string;
+  /** Floor, back wall and haze under the model (opaque); off keeps the background see-through. */
+  apparitionStage?: boolean;
+  /** Volumetric haze density 0..1 (with the stage). */
+  apparitionHaze?: number;
+  /** Depth of field 0 (all sharp)..1 (shallow). */
+  apparitionFocus?: number;
+  /** Screen-space reflections 0..1. */
+  apparitionReflections?: number;
 }
+
+/** A model's surface in Apparition: its own materials, or one of the engine's finishes. */
+export type Model3DApparitionFinish = 'own' | 'chrome' | 'coat-metal' | 'glass' | 'brass' | 'porcelain' | 'projection';
 
 // Create default Model3D content
 export function createDefaultModel3DContent(): Model3DContent {

@@ -394,6 +394,7 @@ impl Settings {
             focus_distance: d,
             near: (d - 3.0 * FACADE_HEIGHT).max(0.05),
             far: d + 4.0 * FACADE_HEIGHT,
+            ..Camera::default()
         }
     }
 
