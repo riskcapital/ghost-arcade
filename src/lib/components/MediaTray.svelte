@@ -102,11 +102,11 @@
    *  hover text, and only the media tabs (no live sources, plugins or scans). */
   export let pickTitle: string | null = null;
 
-  // Active tab: FX opens first (with Specters / Map Blocks / Shaders toggles inside).
+  // Active tab: FX opens first (with Shaders / Specters / Map Blocks toggles inside).
   type MediaTrayTabId = Exclude<TrayTab, 'specters' | 'blocks'> | 'scans';
-  type FxLibraryMode = 'specters' | 'blocks' | 'isf';
+  type FxLibraryMode = 'isf' | 'specters' | 'blocks';
   let activeTab: MediaTrayTabId = 'shaders';
-  let fxMode: FxLibraryMode = pickTitle ? 'isf' : 'specters';
+  let fxMode: FxLibraryMode = 'isf';
   const BUILTIN_MAP_BLOCKS_COUNT = MAP_BLOCKS_LOOKS.filter((l) => l.featured).length;
   $: mapBlocksCount = BUILTIN_MAP_BLOCKS_COUNT + $mapBlocksPresets.length;
 
@@ -4634,9 +4634,17 @@
     </div>
   {/if}
 
-  <!-- FX Sub-toggle (Specters | Map Blocks | Shaders) -->
+  <!-- FX Sub-toggle (Shaders | Specters | Map Blocks) -->
   {#if activeTab === 'shaders' && !pickTitle}
     <div class="js-filter-row fx-mode-row" role="tablist" aria-label="FX library view">
+      <button
+        role="tab"
+        class="js-filter-btn"
+        class:active={fxMode === 'isf'}
+        aria-selected={fxMode === 'isf'}
+        data-tray-tab="isf"
+        onclick={() => fxMode = 'isf'}
+      >Shaders {#if shaders.length}<span class="fx-pill-count">{shaders.length}</span>{/if}</button>
       <button
         role="tab"
         class="js-filter-btn"
@@ -4659,14 +4667,6 @@
         data-tray-tab="blocks"
         onclick={() => fxMode = 'blocks'}
       >Map Blocks <span class="fx-pill-count">{mapBlocksCount}</span></button>
-      <button
-        role="tab"
-        class="js-filter-btn"
-        class:active={fxMode === 'isf'}
-        aria-selected={fxMode === 'isf'}
-        data-tray-tab="isf"
-        onclick={() => fxMode = 'isf'}
-      >Shaders {#if shaders.length}<span class="fx-pill-count">{shaders.length}</span>{/if}</button>
     </div>
   {/if}
 
