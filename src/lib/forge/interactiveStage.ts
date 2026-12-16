@@ -1,0 +1,105 @@
+/**
+ * Apparition Interactive Stage: an Interactive scene's 3D world as the
+ * core's Forge scene (native-renderer/src/ghost_forge/interactive_stage.rs).
+ *
+ * The world comes from the Studio's own geometry (worldGeometry.ts), so the
+ * faces the orbs bounce off are exactly the ones the Studio edits, picks and
+ * projects onto. The core expands `interactiveStage` into the whole scene:
+ * beveled colliders, the material preset, the key/rim/practical rig, haze,
+ * TAA, depth of field and the dust; the app sends only the world and its
+ * choices.
+ *
+ * The flat wall is sent at aspect 1 (`aspectFree`): its x scales with the
+ * output's aspect, which the core knows and the app's settings do not.
+ *
+ * Compatibility Mode (no native Forge) keeps the Studio's own renderer, and a
+ * scene saved without `world.apparition` plays with the defaults.
+ */
+import type { InteractiveScene } from '$lib/mobile/studio/interactive';
+import { floorDepth, reliefFrame, WALL_HEIGHT } from '$lib/scene3d/relief';
+import { unprojectAt, worldGeometry, type WorldGeo } from '$lib/scene3d/worldGeometry';
+import { defaultApparitionStage, type ReliefWorld } from '$lib/scene3d/worldModel';
+import { audioMotionPayload, type AudioMotion } from '$lib/audio/audioMotion';
+
+/** Does the native Forge draw this scene (a 3D world, not set to Classic)? */
+export function usesInteractiveStage(scene: InteractiveScene | undefined | null): boolean {
+  const world = scene?.world;
+  return !!world?.enabled && (world.apparition?.engine ?? defaultApparitionStage().engine) === 'apparition';
+}
+
+/** The Studio's legacy finishes, as stage presets (stone, the default, follows the stage's choice). */
+const LEGACY_FINISH: Record<string, string | undefined> = {
+  stone: undefined,
+  matte: 'obsidian',
+  ink: 'obsidian',
+  neon: 'obsidian',
+  chrome: 'chrome',
+  glass: 'crystal-glass',
+  light: 'real-object',
+};
+
+const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
+
+export function interactiveStageDescription(scene: InteractiveScene, motion?: AudioMotion | null): Record<string, unknown> {
+  const world = scene.world as ReliefWorld;
+  const stage = world.apparition ?? defaultApparitionStage();
+  const geo: WorldGeo = worldGeometry(scene, world, 1);
+  const wall = geo.mode === 'wall';
+  const balls = scene.effects?.find((e) => e.enabled && e.kind === 'balls3d');
+  const param = (key: string, fallback: number) => {
+    const v = balls?.params?.[key];
+    return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+  };
+  const spawnUv = { x: clamp01(param('x', 0.5)), y: Math.max(0.04, clamp01(param('y', 0.03))) };
+  const spawnDepth = wall ? Math.max(0.3, (geo.pane || 1) * 0.55) : Math.min(geo.deepest, 0.6);
+  const spawnAt = unprojectAt(geo, spawnUv, spawnDepth);
+  const width = param('radius', 0.32) * (wall ? WALL_HEIGHT : geo.radius * 0.25);
+  const frame = wall ? geo.frame ?? reliefFrame(1, world.lens) : null;
+  const realObjects = world.look === 'effects' || stage.surface === 'real-object';
+  return {
+    mode: geo.mode,
+    aspectFree: wall,
+    aspect: wall ? 1 : undefined,
+    look: realObjects ? 'realObjects' : 'sculpture',
+    surface: stage.surface,
+    wallSurface: world.wall.catcher ? 'real-object' : stage.surface === 'limestone' ? 'obsidian' : 'limestone',
+    faces: geo.faces.map((f) => ({
+      origin: f.origin, u: f.u, v: f.v, depth: f.depth,
+      points: f.points.map((p) => [p.x, p.y]),
+      ...(f.finish && LEGACY_FINISH[f.finish.preset] ? { surface: LEGACY_FINISH[f.finish.preset] } : {}),
+    })),
+    eye: {
+      position: geo.projector.pos,
+      target: geo.projector.pos.map((p, i) => p + geo.projector.fwd[i]),
+      fov: geo.projector.fov,
+    },
+    down: geo.down,
+    gravity: 9.81 * world.gravity,
+    plane: geo.plane ? { n: geo.plane.n, offset: geo.plane.offset } : null,
+    pane: geo.pane,
+    floor: wall && world.floor && frame ? { top: -frame.H / 2, depth: floorDepth(scene, world, frame) } : false,
+    center: geo.center,
+    radius: geo.radius,
+    fStop: 4 + (1 - world.lens) * 4,
+    bloom: Math.min(0.08, 0.025 + world.bloom * 0.025),
+    exposure: Math.pow(2, world.exposure),
+    key: world.sun.power / 1.4,
+    rim: Math.max(0.4, world.fill.power / 0.9),
+    practical: 0.6,
+    orbs: {
+      count: balls ? Math.round(param('amount', 110)) : 0,
+      radius: 0.03 + (0.2 - 0.03) * clamp01(param('size', 0.3)),
+      variety: clamp01(param('variety', 0.6)),
+      bounce: clamp01(param('bounce', 0.6)),
+      friction: clamp01(param('friction', 0.25)),
+      finish: stage.orbs,
+      spawn: { center: spawnAt, extent: [Math.max(0.05, width), 0.08, 0.2] },
+    },
+    ...(motion ? { audioMotion: audioMotionPayload(motion) } : {}),
+  };
+}
+
+/** The forge layer's params for an Interactive layer on the Apparition stage. */
+export function interactiveStageForgeParams(scene: InteractiveScene, motion?: AudioMotion | null): Record<string, unknown> {
+  return { apparition: { interactiveStage: interactiveStageDescription(scene, motion) } };
+}
