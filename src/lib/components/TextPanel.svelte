@@ -1,5 +1,6 @@
 <script lang="ts">
   import { project, selectedLayer } from '../stores/layers';
+  import Creative3dControls from './Creative3dControls.svelte';
   import { DEFAULT_TEXT_HIGHLIGHT, type LyricLook, type TextAnimationType, type TextHighlight } from '../types';
   import { applyLyricPreset, DEFAULT_LYRIC_LOOK, LYRIC_ACTIVES, LYRIC_EXITS, LYRIC_LAYOUTS, LYRIC_PRESETS, LYRIC_REVEALS, lyricPreset } from '../text/lyricLook';
   import TextMotionControls from './TextMotionControls.svelte';
@@ -93,6 +94,7 @@
 {#if layer && tc}
   <div data-help-page="layers" class="text-panel">
     <h3>Text layer</h3>
+    <Creative3dControls {layer} />
 
     <!-- Text Input -->
     <div class="section">

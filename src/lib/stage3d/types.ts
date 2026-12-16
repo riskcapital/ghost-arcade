@@ -339,9 +339,42 @@ export interface Stage3DScene {
   /** Atmosphere FX toggles (beams / lasers / haze / LED strips).
    *  Absent = all off. */
   atmosphere?: Stage3DAtmosphere;
+  /** The audience the Apparition render draws. Absent = DEFAULT_CROWD. */
+  crowd?: Stage3DCrowd;
+  /** Who plays on stage in the Apparition render. Absent = 'dj'. */
+  performers?: Stage3DPerformers;
   /** Free-form metadata for the marketplace + thumbnails system. */
   meta?: Record<string, string | number | boolean>;
 }
+
+export type Stage3DPerformers = 'dj' | 'band' | 'none';
+
+/** The Apparition render's audience (native-renderer ghost_forge/sim.rs
+ *  `CrowdParams`). */
+export interface Stage3DCrowd {
+  enabled: boolean;
+  /** 0..1: how full the floor is. */
+  density: number;
+  /** A barricaded lane down the centre; off, the crowd fills it. */
+  barricade: boolean;
+  /** Move harder with the music's level and kick. */
+  audio: boolean;
+  /** How much the crowd moves, 0..2. */
+  motion: number;
+  phones: boolean;
+  /** 0..1: the share of people with a phone they raise now and then. */
+  phoneAmount: number;
+}
+
+export const DEFAULT_CROWD: Stage3DCrowd = {
+  enabled: true,
+  density: 0.85,
+  barricade: true,
+  audio: true,
+  motion: 1,
+  phones: true,
+  phoneAmount: 0.2,
+};
 
 /** Stage base preset — controls the venue scenery surrounding the LED rig. */
 export type Stage3DBasePreset = 'festival' | 'arena' | 'club' | 'conference' | 'empty';
@@ -373,7 +406,13 @@ export type Stage3DBeamPattern =
   | 'chase'
   | 'punch';
 
-export type Stage3DLaserPattern = 'auto' | 'sweep' | 'fan' | 'strobe';
+export type Stage3DLaserPattern = 'auto' | 'sweep' | 'fan' | 'strobe' | 'sheet';
+/** How the moving heads hang (Apparition render): rows on the truss and
+ *  floor, clusters fanning to the floor, floor rows into the sky, or side
+ *  towers crossing over the crowd. */
+export type Stage3DRigStyle = 'arena' | 'pyramid' | 'sky' | 'cross';
+/** Where the LED strips run (Apparition render). */
+export type Stage3DStripLayout = 'edge' | 'pillars' | 'outline' | 'all';
 export type Stage3DStripPattern = 'auto' | 'fill' | 'chase' | 'pulse' | 'kickflash';
 
 export interface Stage3DAtmosphere {
@@ -411,6 +450,10 @@ export interface Stage3DAtmosphere {
   stripBrightness: number;
   /** Auto follows the show director; other values force strip behavior. */
   stripPattern: Stage3DStripPattern;
+  /** Apparition render: how the moving heads hang. Absent = 'arena'. */
+  rig?: Stage3DRigStyle;
+  /** Apparition render: where the LED strips run. Absent = 'edge'. */
+  stripLayout?: Stage3DStripLayout;
 }
 
 export const DEFAULT_ATMOSPHERE: Stage3DAtmosphere = {

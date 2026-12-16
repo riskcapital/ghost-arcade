@@ -1065,6 +1065,8 @@ export type SVGConnectionStyle = 'arc' | 'straight' | 'electric' | 'orbital' | '
 export interface SVGContent {
   // SVG source data
   svgSource: string; // The raw SVG content
+  /** Render: 2D (default) or Apparition 3D (forge/creative3d.ts). */
+  apparition3d?: Partial<import('./forge/creative3d').Creative3dSettings>;
 
   // Manual positioning and scaling (for user adjustment)
   panX: number;      // -1 to 1, horizontal offset (0 = centered)
@@ -1523,6 +1525,8 @@ export interface LightPaintingStrokePoint {
   y: number;                          // Normalized 0-1
   pressure: number;                   // 0-1
   timestamp: number;                  // ms relative to stroke start
+  /** Pen tilt, signed 0-1 (forge/creative3d.ts penTilt); a ribbon's twist in Apparition 3D. */
+  tilt?: number;
 }
 
 // Pen tool anchor point with bezier control handles
@@ -1546,6 +1550,8 @@ export interface LightPaintingStroke {
 
 export interface LightPaintingContent {
   strokes: LightPaintingStroke[];
+  /** Render: 2D (default) or Apparition 3D (forge/creative3d.ts). */
+  apparition3d?: Partial<import('./forge/creative3d').Creative3dSettings>;
   backgroundColor: [number, number, number, number]; // RGBA 0-1
 
   // Drawing tool
@@ -1863,6 +1869,8 @@ export type TextAudioSource = 'level' | 'bass' | 'mid' | 'treble' | 'beat';
 
 export interface TextContent {
   text: string;
+  /** Render: 2D (default) or Apparition 3D (forge/creative3d.ts). */
+  apparition3d?: Partial<import('./forge/creative3d').Creative3dSettings>;
   fontFamily: string;
   fontSize: number;          // In pixels (relative to 1080p canvas)
   fontWeight: number;        // 100-900
@@ -3035,7 +3043,26 @@ export interface Model3DContent {
   useFileAnimation?: boolean;     // default true — play embedded animations
   fileAnimationSpeed?: number;    // default 1 — playback speed multiplier
   hasFileAnimations?: boolean;    // read-only — set after loading
+
+  // Apparition (native desktop): the model drawn by the 3D engine
+  // (renderer/model3dApparition.ts). All optional: older projects.
+  /** Off: the classic model3d graph draws it. Default on. */
+  apparition?: boolean;
+  apparitionFinish?: Model3DApparitionFinish;
+  /** Video Projection: the layer whose live frame the projector throws onto the model. */
+  apparitionProjectionLayerId?: string;
+  /** Floor, back wall and haze under the model (opaque); off keeps the background see-through. */
+  apparitionStage?: boolean;
+  /** Volumetric haze density 0..1 (with the stage). */
+  apparitionHaze?: number;
+  /** Depth of field 0 (all sharp)..1 (shallow). */
+  apparitionFocus?: number;
+  /** Screen-space reflections 0..1. */
+  apparitionReflections?: number;
 }
+
+/** A model's surface in Apparition: its own materials, or one of the engine's finishes. */
+export type Model3DApparitionFinish = 'own' | 'chrome' | 'coat-metal' | 'glass' | 'brass' | 'porcelain' | 'projection';
 
 // Create default Model3D content
 export function createDefaultModel3DContent(): Model3DContent {

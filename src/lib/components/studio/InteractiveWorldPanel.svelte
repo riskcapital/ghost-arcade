@@ -5,7 +5,7 @@
    * real objects in front of the projector (depth mode, set up in
    * InteractiveDepthSetup). Off, the scene is the flat 2D scene.
    */
-  import { defaultReliefWorld, type FlatMode, type ReliefWorld, type WorldLook, type WorldSource } from '../../scene3d/worldModel';
+  import { defaultApparitionStage, defaultReliefWorld, type ApparitionStage, type FlatMode, type OrbFinish, type ReliefWorld, type StageEngine, type StageSurface, type WorldLook, type WorldSource } from '../../scene3d/worldModel';
 
   export let world: ReliefWorld | undefined = undefined;
   /** How many solid objects stand out as blocks. */
@@ -49,6 +49,29 @@
   const sun = (patch: Partial<ReliefWorld['sun']>, step = false) => world && set({ sun: { ...world.sun, ...patch } }, step);
   const wall = (patch: Partial<ReliefWorld['wall']>, step = false) => world && set({ wall: { ...world.wall, ...patch } }, step);
   const fill = (patch: Partial<ReliefWorld['fill']>, step = false) => world && set({ fill: { ...world.fill, ...patch } }, step);
+  // Apparition Interactive Stage (native desktop): material, orb finish, engine.
+  const ENGINES: { value: StageEngine; label: string }[] = [
+    { value: 'apparition', label: 'Apparition' },
+    { value: 'classic', label: 'Classic' },
+  ];
+  const STAGE_SURFACES: { value: StageSurface; label: string }[] = [
+    { value: 'obsidian', label: 'Obsidian' },
+    { value: 'limestone', label: 'Limestone' },
+    { value: 'chrome', label: 'Chrome' },
+    { value: 'brass', label: 'Brass' },
+    { value: 'crystal-glass', label: 'Crystal glass' },
+    { value: 'alabaster', label: 'Alabaster' },
+    { value: 'real-object', label: 'Real object (light only)' },
+  ];
+  const ORB_FINISHES: { value: OrbFinish; label: string }[] = [
+    { value: 'mercury', label: 'Mercury' },
+    { value: 'crystal', label: 'Crystal' },
+    { value: 'obsidian', label: 'Volcanic obsidian' },
+    { value: 'emissive', label: 'Glowing bands' },
+    { value: 'soap', label: 'Soap film' },
+  ];
+  $: stage = world?.apparition ?? defaultApparitionStage();
+  const setStage = (patch: Partial<ApparitionStage>) => world && set({ apparition: { ...(world.apparition ?? defaultApparitionStage()), ...patch } }, true);
   /** Where the sun shines from, clockwise from straight above (0°). */
   const SUN_DIRECTION_LABELS = ['Above', 'Above right', 'Right', 'Below right', 'Below', 'Below left', 'Left', 'Above left'];
   const compass = (deg: number) => SUN_DIRECTION_LABELS[Math.round((((deg % 360) + 360) % 360) / 45) % 8];
@@ -82,6 +105,27 @@
     <p class="hint">{world.look === 'effects' ? 'Only the effects are drawn: the real objects are the canvas.' : 'The faces are drawn with their finishes, to preview the world on screen.'}</p>
   {:else if blocks === 0}
     <p class="hint">No solid objects yet: the wall stands alone. Set an object's Interaction to Solid blocker in Objects to raise it.</p>
+  {/if}
+  <div class="group-label">Engine</div>
+  <div class="ga-segmented world-flat" role="group" aria-label="Engine">
+    {#each ENGINES as e}
+      <button class:active={stage.engine === e.value} aria-pressed={stage.engine === e.value} onclick={() => setStage({ engine: e.value })}>{e.label}</button>
+    {/each}
+  </div>
+  <p class="hint">{stage.engine === 'apparition' ? 'Beveled surfaces, real light, haze and lens, drawn by the native engine.' : 'The original renderer.'}</p>
+  {#if stage.engine === 'apparition'}
+    <label>
+      Surface
+      <select value={stage.surface} onchange={(e) => setStage({ surface: e.currentTarget.value as StageSurface })}>
+        {#each STAGE_SURFACES as o}<option value={o.value}>{o.label}</option>{/each}
+      </select>
+    </label>
+    <label>
+      Orbs
+      <select value={stage.orbs} onchange={(e) => setStage({ orbs: e.currentTarget.value as OrbFinish })}>
+        {#each ORB_FINISHES as o}<option value={o.value}>{o.label}</option>{/each}
+      </select>
+    </label>
   {/if}
   <div class="group-label">Effects on the world</div>
   <div class="ga-segmented world-flat" role="group" aria-label="Effects on the world">

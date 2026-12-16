@@ -676,6 +676,9 @@ pub(crate) struct SplatCloud {
     pub(crate) count: u32,
     /// Cloud-space radius holding 99% of it (depth range, light culling).
     pub(crate) radius: f32,
+    /// Cloud space to the app point graph's framing (`splat_frame.rs`):
+    /// splat producers with `fit: "box"` draw through it.
+    pub(crate) box_fit: Mat4,
     gaussians: wgpu::Buffer,
     live: wgpu::Buffer,
     drift: wgpu::Buffer,
@@ -706,9 +709,12 @@ impl SplatCloud {
         let mut reach: Vec<f32> = contents.iter().map(|g| (g.home[0].powi(2) + g.home[1].powi(2) + g.home[2].powi(2)).sqrt()).collect();
         let at = (reach.len() * 99 / 100).min(reach.len() - 1);
         let radius = reach.select_nth_unstable_by(at, f32::total_cmp).1.max(1e-3);
+        let homes: Vec<[f32; 3]> = cloud.gaussians.iter().take(count as usize).map(|g| [g.home[0], g.home[1], g.home[2]]).collect();
+        let box_fit = super::splat_frame::box_fit(&homes);
         Self {
             count,
             radius,
+            box_fit,
             passage:None,
             gaussians: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("Forge Splat Gaussians"),
@@ -717,7 +723,8 @@ impl SplatCloud {
             }),
             live: buffer("Forge Splat Live", n * LIVE_BYTES, storage),
             drift: buffer("Forge Splat Drift", n * 16, storage | wgpu::BufferUsages::COPY_DST),
-            projected: buffer("Forge Splat Projected", n * PROJECTED_BYTES, storage),
+            // COPY_SRC: tests read the centres back (au_stills: Auto Map alignment).
+            projected: buffer("Forge Splat Projected", n * PROJECTED_BYTES, storage | wgpu::BufferUsages::COPY_SRC),
             keys: buffer("Forge Splat Keys", n * 4, storage),
             histogram: buffer("Forge Splat Histogram", SORT_BUCKETS * 4, storage | wgpu::BufferUsages::COPY_DST),
             offsets: buffer("Forge Splat Offsets", SORT_BUCKETS * 4, storage),
@@ -727,6 +734,20 @@ impl SplatCloud {
             flow: buffer("Forge Splat Flow", 16, storage | wgpu::BufferUsages::COPY_DST),
             flow_bounds: ([0.0; 3], [1.0; 3], 1),
         }
+    }
+
+    /// Each Gaussian's projected centre this frame (NDC xyz, opacity), by index.
+    #[cfg(test)]
+    pub(crate) fn read_centers(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Vec<[f32; 4]> {
+        let size = self.count.max(1) as u64 * PROJECTED_BYTES;
+        let read = device.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let mut encoder = device.create_command_encoder(&Default::default());
+        encoder.copy_buffer_to_buffer(&self.projected, 0, &read, 0, size);
+        queue.submit([encoder.finish()]);
+        read.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        let bytes = read.slice(..).get_mapped_range().unwrap().to_vec();
+        bytes.chunks(PROJECTED_BYTES as usize).map(|c| std::array::from_fn(|k| f32::from_le_bytes(c[k * 4..k * 4 + 4].try_into().unwrap()))).collect()
     }
 
     /// The MLS-MPM hook: a `res`³ grid of velocities (xyz, cloud units per

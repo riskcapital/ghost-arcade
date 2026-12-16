@@ -69,7 +69,10 @@ export class ProjectionSimNativeViewSync {
   }
 
   private needed(): boolean {
-    return (get(settings)?.output?.slices ?? []).some((slice) => !!slice.mapSimProjectorId);
+    // A Screen shows a Map Sim projector, or the Map Sim is drawn by
+    // Apparition in the core (which reads the same meshes and view).
+    return (get(settings)?.output?.slices ?? []).some((slice) => !!slice.mapSimProjectorId)
+      || get(projectionSimScene).environment?.apparition === true;
   }
 
   private schedule(): void {
