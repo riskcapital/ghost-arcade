@@ -1103,7 +1103,16 @@ impl ForgeLayer {
         if asset.vertices.is_empty() || asset.indices.is_empty() {
             self.meshes.remove(&key);
         } else {
-            self.meshes.insert(key.clone(), GpuMesh::new(device, &asset.vertices, &asset.indices));
+            // STORAGE too: a glass finish voxelizes the mesh (matter_layer.rs fill).
+            use wgpu::util::DeviceExt;
+            let buffer = |label, contents: &[u8], usage| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage: usage | wgpu::BufferUsages::STORAGE });
+            let mesh = GpuMesh {
+                vertices: buffer("Forge Model Vertices", bytemuck::cast_slice(&asset.vertices), wgpu::BufferUsages::VERTEX),
+                indices: buffer("Forge Model Indices", bytemuck::cast_slice(&asset.indices), wgpu::BufferUsages::INDEX),
+                index_count: asset.indices.len() as u32,
+                generation: asset.generation,
+            };
+            self.meshes.insert(key.clone(), mesh);
         }
         self.model_generations.insert(key, asset.generation);
     }
@@ -1238,7 +1247,9 @@ impl ForgeLayer {
                         _ => None,
                     })
                 });
-                let mesh = collider.zip(model).map(|((vertices, indices, index_count), model)| ColliderMesh { vertices, indices, index_count, model });
+                // No model3d graph buffers: the mesh the layer holds (`upload_forge_model`).
+                let own = m.collider.as_ref().and_then(|id| self.meshes.get(&format!("model:{id}"))).map(|g| (&g.vertices, &g.indices, g.index_count));
+                let mesh = collider.or(own).zip(model).map(|((vertices, indices, index_count), model)| ColliderMesh { vertices, indices, index_count, model });
                 matter.logo_frame = self.logo_frame.clone();
                 matter.loop_period = desc.loop_period;
                 matter.step(device, queue, encoder, m, time, mesh);
