@@ -1391,13 +1391,13 @@ impl ForgeLayer {
         let mut blocks_alpha = false;
         if let Some(p) = desc.producers.iter().find_map(|p| if let Producer::Blocks(p) = p { Some(p) } else { None }) {
             let aspect = self.forge.display_aspect.unwrap_or(self.width as f32 / self.height.max(1) as f32);
-            self.blocks.get_or_insert_with(|| super::blocks::Engine::new(device)).update(device, queue, encoder, p, time, aspect);
+            let engine = self.blocks.get_or_insert_with(|| super::blocks::Engine::new(device));
+            engine.update(device, queue, encoder, p, time, aspect, desc.loop_period);
             blocks_camera = Some(p.camera(aspect));
             blocks_alpha = p.room == super::blocks::Room::Alpha;
-            lights = vec![p.key_light(aspect)];
-            if let Some(engine) = self.blocks.as_ref() {
-                meshes.extend(engine.draws(p, self.reveal.as_ref()));
-            }
+            let unit = engine.topology.as_ref().map_or(0.5, |t| t.unit);
+            lights = p.lighting_rig(aspect, engine.last_open, unit);
+            meshes.extend(engine.draws(p, self.reveal.as_ref()));
         } else {
             self.blocks = None;
         }

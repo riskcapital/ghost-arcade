@@ -104,7 +104,7 @@ describe('Map Blocks room source', () => {
   });
 
   it('describes the wall for the core, its room a layer frame', () => {
-    const layers = [wall('w', { revealLayerId: 'clip', open: 0.5, material: 'chrome' }), media('clip')];
+    const layers = [wall('w', { revealLayerId: 'clip', open: 0.5, material: 'chrome', bloom: 0.4, lightShafts: 0.25 }), media('clip')];
     const params = mapBlocksForgeParams(layers[0], layers);
     expect(params.forge.revealSource).toBe('layer-frame:clip');
     const p = params.forge.producers[0];
@@ -112,8 +112,10 @@ describe('Map Blocks room source', () => {
     expect(p.open).toBe(0.5);
     expect(p.room).toBe('layer');
     expect(p.material.metallic).toBe(1);
-    expect(params.forge.optics.bloom).toBe(0);
-    expect(params.forge.fog.density).toBe(0);
+    expect(p.material.microPattern).toBe('brushed');
+    expect(params.forge.optics.taa).toBe(true);
+    expect(params.forge.optics.bloom).toBeCloseTo(0.4);
+    expect(params.forge.fog.density).toBeGreaterThan(0);
   });
 
   it('stands a dim glowing room in for a missing or looping source', () => {
@@ -121,7 +123,7 @@ describe('Map Blocks room source', () => {
     const params = mapBlocksForgeParams(lone, [lone]);
     expect('revealSource' in params.forge).toBe(false);
     expect(params.forge.producers[0].room).toBe('glow');
-    expect(params.forge.producers[0].roomGain).toBeCloseTo(0.5);
+    expect(params.forge.producers[0].roomGain).toBeCloseTo(0.9);
     // The missing id is kept for relinking.
     expect(normalizeMapBlocksContent(lone.mapBlocksContent).revealLayerId).toBe('gone');
   });

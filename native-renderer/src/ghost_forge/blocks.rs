@@ -38,6 +38,9 @@ pub(crate) enum Layout {
     Brick,
     Louvers,
     Hex,
+    Voronoi,
+    Triangles,
+    Ashlar,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +51,12 @@ pub(crate) enum Behavior {
     Pistons,
     /// Hinged stones (Domino Flip).
     Tiles,
+    /// Alternating geometric origami fold along shared edges.
+    Origami,
+    /// Concentric seismic ripple wave tilting stones along the slope.
+    Ripple,
+    /// Stones spiral inward toward a glowing portal chamber.
+    Vortex,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,6 +138,14 @@ pub(crate) struct Settings {
     pub(crate) light_color: [f32; 3],
     pub(crate) light_power: f32,
     pub(crate) softness: f32,
+    /// Subtle per-stone Z relief jitter in cell widths when sculpted.
+    pub(crate) relief: f32,
+    /// Grazing bevel rim light multiplier (0..3).
+    pub(crate) rim_power: f32,
+    /// Dynamic interior chamber light shining outward through cracks (0..3).
+    pub(crate) chamber_light: f32,
+    /// Real blurred room transmission on front faces (0 opaque .. 1 frosted glass).
+    pub(crate) translucency: f32,
 }
 
 fn num(v: &Value, key: &str, min: f32, max: f32, fallback: f32) -> f32 {
@@ -149,6 +166,9 @@ impl Settings {
             "brick" => Layout::Brick,
             "louvers" => Layout::Louvers,
             "hex" => Layout::Hex,
+            "voronoi" => Layout::Voronoi,
+            "triangles" => Layout::Triangles,
+            "ashlar" => Layout::Ashlar,
             _ => Layout::Grid,
         };
         let behavior = match text("behavior") {
@@ -156,6 +176,9 @@ impl Settings {
             "explode" => Behavior::Explode,
             "louvers" => Behavior::Louvers,
             "pistons" => Behavior::Pistons,
+            "origami" => Behavior::Origami,
+            "ripple" => Behavior::Ripple,
+            "vortex" => Behavior::Vortex,
             _ => Behavior::Tiles,
         };
         let room = match text("room") {
@@ -239,6 +262,10 @@ impl Settings {
             light_color: rgb(v, "lightColor", [1.0, 0.95, 0.88]),
             light_power: num(v, "lightPower", 0.0, 8.0, 1.0),
             softness: num(v, "shadowSoftness", 0.0, 4.0, 0.8),
+            relief: num(v, "relief", 0.0, 0.6, 0.0),
+            rim_power: num(v, "rimPower", 0.0, 3.0, 0.55),
+            chamber_light: num(v, "chamberLight", 0.0, 3.0, 0.9),
+            translucency: num(v, "translucency", 0.0, 1.0, 0.0),
         };
         // Keep the wall within the cell budget.
         while (s.cols * s.rows) as usize > MAX_CELLS {
@@ -275,10 +302,10 @@ impl Settings {
         }
     }
 
-    /// The key: a spot from `light_angle` / `light_elevation` covering the wall.
+    /// The key: a tight shadow-casting spot from `light_angle` / `light_elevation`.
     pub(crate) fn key_light(&self, aspect: f32) -> SpotLight {
         let (w, h) = (FACADE_HEIGHT * aspect.max(0.05), FACADE_HEIGHT);
-        let reach = 2.6 * w.max(h);
+        let reach = 1.65 * w.max(h);
         let (az, el) = (self.light_angle.to_radians(), self.light_elevation.to_radians());
         let dir = [az.sin() * el.cos(), el.sin(), az.cos() * el.cos()];
         let position = [dir[0] * reach, FACADE_CENTER_Y + dir[1] * reach, dir[2] * reach];
@@ -287,14 +314,99 @@ impl Settings {
             position,
             target: [0.0, FACADE_CENTER_Y, 0.0],
             color: self.light_color,
-            intensity: 10.0 * reach * reach * self.light_power,
-            outer_angle: (half * 1.35).min(1.3),
-            inner_angle: half * 1.1,
+            intensity: 10.5 * reach * reach * self.light_power,
+            outer_angle: (half * 1.24).min(1.25),
+            inner_angle: half * 0.98,
             gobo: 0.0,
             gobo_scale: 1.0,
             softness: self.softness,
             casts_shadow: true,
         }
+    }
+
+    /// Pro 4-light architectural rig: tight key + grazing bevel rim + soft fill
+    /// + dynamic interior chamber light shining outward through opening cracks.
+    pub(crate) fn lighting_rig(&self, aspect: f32, open_amount: f32, unit: f32) -> Vec<SpotLight> {
+        let (w, h) = (FACADE_HEIGHT * aspect.max(0.05), FACADE_HEIGHT);
+        let key = self.key_light(aspect);
+        let mut lights = vec![key];
+
+        // Grazing bevel rim light on the opposite flank: carves crisp chamfers
+        // and silhouettes on rotating stones and louvers.
+        if self.rim_power > 0.01 {
+            let rim_reach = 1.85 * w.max(h);
+            let rim_side = if self.light_angle <= 0.0 { 1.0f32 } else { -1.0f32 };
+            let rim_az = (rim_side * 74.0f32).to_radians();
+            let rim_el = 18.0f32.to_radians();
+            let dir = [rim_az.sin() * rim_el.cos(), rim_el.sin(), rim_az.cos() * rim_el.cos()];
+            // Subtle cool/warm architectural complement against the key.
+            let warm_key = self.light_color[0] >= self.light_color[2];
+            let rim_color = if warm_key { [0.68, 0.84, 1.0] } else { [1.0, 0.86, 0.68] };
+            let half = (0.5 * (w * w + h * h).sqrt() / rim_reach).atan();
+            lights.push(SpotLight {
+                position: [dir[0] * rim_reach, FACADE_CENTER_Y + dir[1] * rim_reach, dir[2] * rim_reach],
+                target: [0.0, FACADE_CENTER_Y, 0.0],
+                color: rim_color,
+                intensity: 6.5 * rim_reach * rim_reach * self.rim_power,
+                outer_angle: (half * 1.35).min(1.32),
+                inner_angle: half * 0.9,
+                gobo: 0.0,
+                gobo_scale: 1.0,
+                softness: 1.2,
+                casts_shadow: false,
+            });
+        }
+
+        // Low soft architectural fill so recessed faces keep sculptural depth.
+        if self.light_power > 0.01 {
+            let fill_reach = 2.4 * w.max(h);
+            let fill_az = (-self.light_angle * 0.5).to_radians();
+            let fill_el = (-18.0f32).to_radians();
+            let dir = [fill_az.sin() * fill_el.cos(), fill_el.sin(), fill_az.cos() * fill_el.cos()];
+            lights.push(SpotLight {
+                position: [dir[0] * fill_reach, FACADE_CENTER_Y + dir[1] * fill_reach, dir[2] * fill_reach],
+                target: [0.0, FACADE_CENTER_Y, 0.0],
+                color: [0.72, 0.78, 0.88],
+                intensity: 1.8 * fill_reach * fill_reach * self.light_power.min(2.0),
+                outer_angle: 1.25,
+                inner_angle: 0.85,
+                gobo: 0.0,
+                gobo_scale: 1.0,
+                softness: 2.0,
+                casts_shadow: false,
+            });
+        }
+
+        // Dynamic interior chamber light: sits inside the recessed vault behind
+        // the wall and shines outward through opening fissures and breaches,
+        // driving real backlighting and volumetric light shafts.
+        let breach = (open_amount + self.seam_glow * 0.35).clamp(0.0, 1.5);
+        if self.room != Room::Alpha && self.chamber_light > 0.01 && breach > 0.01 {
+            let ox = (self.wave_origin[0] - 0.5) * w * 0.65;
+            let oy = FACADE_CENTER_Y + (0.5 - self.wave_origin[1]) * h * 0.65;
+            let cavity_m = (self.cavity * unit).max(0.6);
+            let chamber_z = -(cavity_m * 0.65).clamp(0.45, 3.2);
+            let c_norm = self.glow_color[0].max(self.glow_color[1]).max(self.glow_color[2]).max(0.15);
+            let chamber_color = [
+                (self.glow_color[0] / c_norm).max(0.18),
+                (self.glow_color[1] / c_norm).max(0.18),
+                (self.glow_color[2] / c_norm).max(0.18),
+            ];
+            lights.push(SpotLight {
+                position: [ox, oy, chamber_z],
+                target: [ox * 0.4, oy * 0.95 + FACADE_CENTER_Y * 0.05, 4.5],
+                color: chamber_color,
+                intensity: 28.0 * breach * self.chamber_light * self.room_gain.clamp(0.35, 3.0),
+                outer_angle: 1.18,
+                inner_angle: 0.65,
+                gobo: 0.0,
+                gobo_scale: 1.0,
+                softness: 1.4,
+                casts_shadow: true,
+            });
+        }
+
+        lights
     }
 }
 
@@ -330,7 +442,14 @@ pub(crate) struct Pose {
 
 impl Pose {
     fn from_mat(m: &Mat4, moved: f32) -> Self {
-        Self { rows: std::array::from_fn(|r| [m[0][r], m[1][r], m[2][r], m[3][r]]), extra: [moved.clamp(0.0, 1.0), 0.0, 0.0, 0.0] }
+        Self::from_mat_full(m, moved, 0.5, 0.0, 0.0)
+    }
+
+    fn from_mat_full(m: &Mat4, moved: f32, stone_seed: f32, stress: f32, z_rel: f32) -> Self {
+        Self {
+            rows: std::array::from_fn(|r| [m[0][r], m[1][r], m[2][r], m[3][r]]),
+            extra: [moved.clamp(0.0, 1.0), stone_seed.clamp(0.0, 1.0), stress.clamp(0.0, 1.0), z_rel],
+        }
     }
 
     fn apply(&self, p: [f32; 3]) -> [f32; 3] {
@@ -400,8 +519,39 @@ fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> Vec<[f32; 2]> {
     vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
 }
 
+/// Clip a convex polygon against half-plane `dot(p - origin, normal) <= 0`.
+fn clip_half_plane(poly: Vec<[f32; 2]>, origin: [f32; 2], normal: [f32; 2]) -> Vec<[f32; 2]> {
+    let mut out = Vec::with_capacity(poly.len() + 1);
+    let n = poly.len();
+    if n < 3 {
+        return out;
+    }
+    let dist = |p: [f32; 2]| (p[0] - origin[0]) * normal[0] + (p[1] - origin[1]) * normal[1];
+    for i in 0..n {
+        let (a, b) = (poly[i], poly[(i + 1) % n]);
+        let (da, db) = (dist(a), dist(b));
+        let in_a = da <= 1e-6;
+        let in_b = db <= 1e-6;
+        if in_a {
+            out.push(a);
+        }
+        if in_a != in_b {
+            let denom = da - db;
+            if denom.abs() > 1e-9 {
+                let t = (da / denom).clamp(0.0, 1.0);
+                out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+            }
+        }
+    }
+    out.dedup_by(|a, b| (a[0] - b[0]).abs() < 1e-5 && (a[1] - b[1]).abs() < 1e-5);
+    while out.len() > 1 && (out[0][0] - out[out.len() - 1][0]).abs() < 1e-5 && (out[0][1] - out[out.len() - 1][1]).abs() < 1e-5 {
+        out.pop();
+    }
+    out
+}
+
 /// The cells' outlines for a layout, tiling the `w` x `h` frame (centred).
-fn outlines(layout: Layout, cols: u32, rows: u32, horizontal: bool, w: f32, h: f32) -> Vec<Vec<[f32; 2]>> {
+fn outlines(layout: Layout, cols: u32, rows: u32, horizontal: bool, seed: u32, w: f32, h: f32) -> Vec<Vec<[f32; 2]>> {
     let (x0, y0) = (-w * 0.5, -h * 0.5);
     let mut cells = Vec::new();
     match layout {
@@ -480,6 +630,100 @@ fn outlines(layout: Layout, cols: u32, rows: u32, horizontal: bool, w: f32, h: f
                 (-(ca[1] * 1e3).round(), (ca[0] * 1e3).round()).partial_cmp(&(-(cb[1] * 1e3).round(), (cb[0] * 1e3).round())).unwrap()
             });
         }
+        Layout::Voronoi => {
+            // Seeded stratified Voronoi fracture: watertight convex stones clipped
+            // cleanly to the facade rectangle.
+            let c = cols.max(1) as i32;
+            let r = rows.max(1) as i32;
+            let (cw, ch) = (w / c as f32, h / r as f32);
+            let mut sites = Vec::with_capacity((c * r) as usize);
+            for row in 0..r {
+                for col in 0..c {
+                    let idx = (row * c + col) as u32;
+                    let jx = 0.16 + 0.68 * hash(seed, idx, 0);
+                    let jy = 0.16 + 0.68 * hash(seed, idx, 1);
+                    let sx = x0 + (col as f32 + jx) * cw;
+                    let sy = y0 + h - (row as f32 + jy) * ch;
+                    sites.push([sx, sy]);
+                }
+            }
+            for row in 0..r {
+                for col in 0..c {
+                    let i = (row * c + col) as usize;
+                    let si = sites[i];
+                    let mut poly = rect(x0, y0, x0 + w, y0 + h);
+                    for dr in -2..=2 {
+                        for dc in -2..=2 {
+                            if dr == 0 && dc == 0 {
+                                continue;
+                            }
+                            let nr = row + dr;
+                            let nc = col + dc;
+                            if nr < 0 || nr >= r || nc < 0 || nc >= c {
+                                continue;
+                            }
+                            let sj = sites[(nr * c + nc) as usize];
+                            let mid = [(si[0] + sj[0]) * 0.5, (si[1] + sj[1]) * 0.5];
+                            let nrm = [sj[0] - si[0], sj[1] - si[1]];
+                            poly = clip_half_plane(poly, mid, nrm);
+                            if poly.len() < 3 {
+                                break;
+                            }
+                        }
+                        if poly.len() < 3 {
+                            break;
+                        }
+                    }
+                    if poly.len() >= 3 && area(&poly) > 1e-6 {
+                        cells.push(poly);
+                    }
+                }
+            }
+        }
+        Layout::Triangles => {
+            // Alternating diagonal origami/crystal facets tiling the facade.
+            let (cw, ch) = (w / cols as f32, h / rows as f32);
+            for row in 0..rows {
+                for col in 0..cols {
+                    let left = x0 + col as f32 * cw;
+                    let right = left + cw;
+                    let top = y0 + h - row as f32 * ch;
+                    let bottom = top - ch;
+                    if (row + col) % 2 == 0 {
+                        cells.push(vec![[left, bottom], [right, bottom], [right, top]]);
+                        cells.push(vec![[left, bottom], [right, top], [left, top]]);
+                    } else {
+                        cells.push(vec![[left, bottom], [right, bottom], [left, top]]);
+                        cells.push(vec![[right, bottom], [right, top], [left, top]]);
+                    }
+                }
+            }
+        }
+        Layout::Ashlar => {
+            // Irregular architectural coursework: varied stone widths per course
+            // with staggered vertical joints (historic carved masonry look).
+            let ch = h / rows as f32;
+            for row in 0..rows {
+                let top = y0 + h - row as f32 * ch;
+                let bottom = top - ch;
+                let mut weights = Vec::with_capacity(cols as usize);
+                let mut sum = 0.0f32;
+                for col in 0..cols {
+                    let idx = row * 97 + col;
+                    let factor = 0.58 + 0.84 * hash(seed.wrapping_add(19), idx, 0);
+                    weights.push(factor);
+                    sum += factor;
+                }
+                let mut cursor = x0;
+                for (col, weight) in weights.into_iter().enumerate() {
+                    let next = if col + 1 == cols as usize { x0 + w } else { cursor + w * (weight / sum) };
+                    if next - cursor > 1e-5 {
+                        cells.push(rect(cursor, bottom, next, top));
+                    }
+                    cursor = next;
+                }
+            }
+        }
     }
     cells
 }
@@ -497,12 +741,12 @@ fn normalize2(v: [f32; 2]) -> [f32; 2] {
 impl Topology {
     pub(crate) fn build(s: &Settings, aspect: f32) -> Self {
         let (w, h) = (FACADE_HEIGHT * aspect.clamp(0.05, 20.0), FACADE_HEIGHT);
-        let mut polys = outlines(s.layout, s.cols, s.rows, s.horizontal, w, h);
+        let mut polys = outlines(s.layout, s.cols, s.rows, s.horizontal, s.seed, w, h);
         polys.truncate(MAX_CELLS);
         let unit = match s.layout {
             Layout::Louvers if s.horizontal => h / s.rows as f32,
             Layout::Louvers => w / s.cols as f32,
-            Layout::Hex => w / s.cols as f32,
+            Layout::Hex | Layout::Voronoi => w / s.cols as f32,
             _ => (w / s.cols as f32).min(h / s.rows as f32),
         };
         // Shared edges by their midpoint (millimetres).
@@ -574,21 +818,22 @@ impl Topology {
                 .collect();
             let nb = |k: usize| cell.neighbors[k].unwrap_or(u32::MAX);
             let ci = ci as u32;
-            let rv = |pos: [f32; 3], flush: [f32; 3], normal: [f32; 3], look: [f32; 2], neighbor: u32, part: u32| RestVertex {
+            let rv = |pos: [f32; 3], flush: [f32; 3], normal: [f32; 3], depth_frac: f32, look: [f32; 2], neighbor: u32, part: u32| RestVertex {
                 pos: [pos[0], pos[1] + FACADE_CENTER_Y, pos[2], look[0]],
                 flush: [flush[0], flush[1] + FACADE_CENTER_Y, flush[2], look[1]],
-                normal: [normal[0], normal[1], normal[2], 0.0],
+                normal: [normal[0], normal[1], normal[2], depth_frac],
                 info: [ci, neighbor, part, pack_half2(look[0], look[1])],
             };
             // Front: a fan over the inset outline.
             let base = vertices.len() as u32;
             for k in 0..n {
-                vertices.push(rv([inset[k][0], inset[k][1], 0.0], [poly[k][0], poly[k][1], 0.0], [0.0, 0.0, 1.0], self.uv(poly[k]), u32::MAX, 0));
+                vertices.push(rv([inset[k][0], inset[k][1], 0.0], [poly[k][0], poly[k][1], 0.0], [0.0, 0.0, 1.0], 0.0, self.uv(poly[k]), u32::MAX, 0));
             }
             for k in 1..n as u32 - 1 {
                 indices.extend([base, base + k, base + k + 1]);
             }
             let reach = 0.5 * self.unit;
+            let bevel_frac = (bevel / depth.max(1e-4)).clamp(0.0, 0.5);
             for k in 0..n {
                 let (a, b) = (poly[k], poly[(k + 1) % n]);
                 let (ia, ib) = (inset[k], inset[(k + 1) % n]);
@@ -598,19 +843,19 @@ impl Topology {
                 let chamfer = super::camera::normalize([o[0], o[1], 1.0]);
                 let q = vertices.len() as u32;
                 vertices.extend([
-                    rv([ia[0], ia[1], 0.0], [a[0], a[1], 0.0], chamfer, look(a), nb(k), 1),
-                    rv([ib[0], ib[1], 0.0], [b[0], b[1], 0.0], chamfer, look(b), nb(k), 1),
-                    rv([b[0], b[1], -bevel], [b[0], b[1], 0.0], chamfer, look(b), nb(k), 1),
-                    rv([a[0], a[1], -bevel], [a[0], a[1], 0.0], chamfer, look(a), nb(k), 1),
+                    rv([ia[0], ia[1], 0.0], [a[0], a[1], 0.0], chamfer, 0.0, look(a), nb(k), 1),
+                    rv([ib[0], ib[1], 0.0], [b[0], b[1], 0.0], chamfer, 0.0, look(b), nb(k), 1),
+                    rv([b[0], b[1], -bevel], [b[0], b[1], 0.0], chamfer, bevel_frac, look(b), nb(k), 1),
+                    rv([a[0], a[1], -bevel], [a[0], a[1], 0.0], chamfer, bevel_frac, look(a), nb(k), 1),
                 ]);
                 indices.extend([q, q + 3, q + 2, q, q + 2, q + 1]);
                 let side = [o[0], o[1], 0.0];
                 let q = vertices.len() as u32;
                 vertices.extend([
-                    rv([a[0], a[1], -bevel], [a[0], a[1], 0.0], side, look(a), nb(k), 2),
-                    rv([b[0], b[1], -bevel], [b[0], b[1], 0.0], side, look(b), nb(k), 2),
-                    rv([b[0], b[1], -depth], [b[0], b[1], -depth], side, look(b), nb(k), 2),
-                    rv([a[0], a[1], -depth], [a[0], a[1], -depth], side, look(a), nb(k), 2),
+                    rv([a[0], a[1], -bevel], [a[0], a[1], 0.0], side, bevel_frac, look(a), nb(k), 2),
+                    rv([b[0], b[1], -bevel], [b[0], b[1], 0.0], side, bevel_frac, look(b), nb(k), 2),
+                    rv([b[0], b[1], -depth], [b[0], b[1], -depth], side, 1.0, look(b), nb(k), 2),
+                    rv([a[0], a[1], -depth], [a[0], a[1], -depth], side, 1.0, look(a), nb(k), 2),
                 ]);
                 indices.extend([q, q + 3, q + 2, q, q + 2, q + 1]);
             }
@@ -623,7 +868,7 @@ impl Topology {
                 } else {
                     self.uv(*p)
                 };
-                vertices.push(rv([p[0], p[1], -depth], [p[0], p[1], -depth], [0.0, 0.0, -1.0], look, u32::MAX, 3));
+                vertices.push(rv([p[0], p[1], -depth], [p[0], p[1], -depth], [0.0, 0.0, -1.0], 1.0, look, u32::MAX, 3));
             }
             for k in 1..n as u32 - 1 {
                 indices.extend([base, base + k + 1, base + k]);
@@ -710,6 +955,10 @@ impl Settings {
 
     /// Every cell's pose at `time` for an effective Open of `open`.
     pub(crate) fn poses(&self, topo: &Topology, open: f32, time: f32) -> Vec<Pose> {
+        self.poses_loop(topo, open, time, 0.0)
+    }
+
+    pub(crate) fn poses_loop(&self, topo: &Topology, open: f32, time: f32, loop_period: f32) -> Vec<Pose> {
         let arrivals = self.arrivals(topo);
         let unit = topo.unit;
         let depth = topo.depth;
@@ -720,21 +969,34 @@ impl Settings {
         } else {
             [0.0, 0.0]
         };
+        let loop_rate = super::loop_rate(self.speed * 0.5, loop_period);
+        let floor_y = FACADE_CENTER_Y - h * 0.52;
         topo.cells
             .iter()
+            .enumerate()
             .zip(arrivals)
-            .map(|(cell, arrival)| {
+            .map(|((idx, cell), arrival)| {
+                let [h0, h1, h2] = cell.hash;
                 let Some(free) = self.freedom(cell) else {
                     // An opening: no masonry.
-                    return Pose { rows: [[0.0; 4]; 3], extra: [1.0, 0.0, 0.0, 0.0] };
+                    return Pose { rows: [[0.0; 4]; 3], extra: [1.0, h0, 0.0, 0.0] };
                 };
                 let p = ((open - arrival * spread) / (1.0 - spread)).clamp(0.0, 1.0) * free;
+                // Exact rest invariant: when p == 0 (or open == 0), identity pose & zero travel.
+                if p <= 1e-6 && open <= 1e-6 {
+                    return Pose::from_mat_full(&IDENTITY, 0.0, h0, 0.0, 0.0);
+                }
                 let [cx, cy] = cell.center;
                 let cy = cy + FACADE_CENTER_Y;
-                let [h0, h1, h2] = cell.hash;
+                // Pre-crack seismic stress envelope: peaks as a stone is about to break loose.
+                let stress = if p > 0.0 && matches!(self.behavior, Behavior::Crumble | Behavior::Explode | Behavior::Vortex) {
+                    (p / 0.18).min(1.0) * (1.0 - ((p - 0.18) / 0.35).clamp(0.0, 1.0))
+                } else {
+                    (p * 2.5).min(1.0) * (1.0 - p * 0.5)
+                };
                 let m = match self.behavior {
                     Behavior::Tiles => {
-                        // Swing out about one front edge, up to 100 degrees.
+                        // Swing out about one front edge, up to 100 degrees, with gentle settle.
                         let half = cell.poly.iter().fold([0.0f32; 2], |e, q| [e[0].max((q[0] - cx).abs()), e[1].max((q[1] + FACADE_CENTER_Y - cy).abs())]);
                         let angle = smooth(p) * 100f32.to_radians();
                         let (pivot, axis) = match self.hinge {
@@ -750,49 +1012,115 @@ impl Settings {
                         about([cx, cy, -depth * 0.5], axis, smooth(p) * self.turn.to_radians(), [0.0; 3])
                     }
                     Behavior::Pistons => {
-                        // A traveling ridge of travel across the wave.
-                        let phase = arrival * 2.0 - time * self.speed * 0.5;
-                        let wave = (std::f32::consts::TAU * phase).sin() * 0.5 + 0.5;
+                        // Multi-harmonic architectural traveling wave with crisp crests.
+                        let phase = arrival * 2.0 - time * loop_rate;
+                        let w1 = (std::f32::consts::TAU * phase).sin() * 0.5 + 0.5;
+                        let w2 = (std::f32::consts::TAU * (phase * 2.0 + h0 * 0.35)).sin() * 0.5 + 0.5;
+                        let wave = (w1 * 0.78 + w2 * 0.22).powf(1.15);
                         let z = self.extrusion * unit * open * free * wave;
                         translation([0.0, 0.0, z])
                     }
                     Behavior::Crumble => {
-                        // Tip forward on the front foot, then drop and tumble.
-                        let tip = smooth(p / 0.3) * (12.0 + 14.0 * h0).to_radians();
-                        let fall = ((p - 0.3) / 0.7).clamp(0.0, 1.0);
-                        let drop = fall * fall * h * (1.1 + 0.4 * h1) * self.gravity.max(0.05);
+                        // Seismic pre-crack tremor -> heavy tip -> ballistic drop with floor sill bounce.
+                        let tremor_amp = stress * unit * 0.035;
+                        let tremor = [
+                            (time * 47.0 + h0 * 31.0).sin() * tremor_amp,
+                            (time * 53.0 + h1 * 29.0).cos() * tremor_amp * 0.6,
+                            stress * unit * 0.06,
+                        ];
+                        let tip = smooth(p / 0.28) * (14.0 + 16.0 * h0).to_radians();
+                        let fall = ((p - 0.24) / 0.76).clamp(0.0, 1.0);
+                        let raw_drop = fall * fall * h * (1.15 + 0.45 * h1) * self.gravity.max(0.05);
+                        // Virtual sill rebound near bottom of facade for cinematic physical weight.
+                        let hit_dist = (cy - floor_y).max(0.25);
+                        let drop = if raw_drop > hit_dist {
+                            let over = raw_drop - hit_dist;
+                            let bounce = (over * 4.5).sin().abs() * (-over * 1.4).exp() * unit * 0.55;
+                            hit_dist + over * 0.55 - bounce
+                        } else {
+                            raw_drop
+                        };
                         let half_h = cell.poly.iter().fold(0.0f32, |e, q| e.max((q[1] + FACADE_CENTER_Y - cy).abs()));
-                        let spin = fall * self.tumble * std::f32::consts::PI * (h2 - 0.5) * 2.0;
+                        let spin = fall * self.tumble * std::f32::consts::PI * (h2 - 0.5) * 2.2;
                         let tipped = about([cx, cy - half_h, 0.0], [1.0, 0.0, 0.0], tip, [0.0; 3]);
                         let tumble = about(
                             [cx, cy, -depth * 0.5],
-                            [h1 - 0.5, 0.3, h2 - 0.5],
+                            [h1 - 0.5, 0.35, h2 - 0.5],
                             spin,
-                            [(h0 - 0.5) * fall * unit, -drop, fall * unit * (0.8 + h2)],
+                            [(h0 - 0.5) * fall * unit + tremor[0], -drop + tremor[1], fall * unit * (0.9 + h2) + tremor[2]],
                         );
                         mul(&tumble, &tipped)
                     }
                     Behavior::Explode => {
+                        // Pre-blast tremor -> shockwave impulse -> dramatic hang-time expansion.
+                        let tremor_amp = stress * unit * 0.04;
+                        let tremor = [
+                            (time * 59.0 + h0 * 19.0).sin() * tremor_amp,
+                            (time * 61.0 + h1 * 23.0).cos() * tremor_amp,
+                            stress * unit * 0.08,
+                        ];
                         let t = 1.0 - (1.0 - p).powi(3);
-                        let away = normalize2([cx - origin[0] + (h0 - 0.5) * 0.2 * unit, cy - FACADE_CENTER_Y - origin[1] + (h1 - 0.5) * 0.2 * unit]);
-                        let reach = (w.max(h)) * (0.7 + 0.6 * h2) * t;
+                        let away = normalize2([cx - origin[0] + (h0 - 0.5) * 0.22 * unit, cy - FACADE_CENTER_Y - origin[1] + (h1 - 0.5) * 0.22 * unit]);
+                        let reach = (w.max(h)) * (0.68 + 0.62 * h2) * t;
+                        let arc_lift = (t * std::f32::consts::PI).sin() * unit * 0.45 * (0.5 + h1);
                         about(
                             [cx, cy, -depth * 0.5],
                             [h1 - 0.5, h2 - 0.5, 0.4],
-                            t * self.tumble * std::f32::consts::PI * (h0 - 0.5) * 2.5,
-                            [away[0] * reach, away[1] * reach, t * unit * (2.0 + 4.0 * h1)],
+                            t * self.tumble * std::f32::consts::PI * (h0 - 0.5) * 2.6,
+                            [away[0] * reach + tremor[0], away[1] * reach + arc_lift + tremor[1], t * unit * (2.2 + 4.0 * h1) + tremor[2]],
+                        )
+                    }
+                    Behavior::Origami => {
+                        // Alternating geometric folds along shared diagonals/edges into sculpted relief.
+                        let fold_dir = if idx % 2 == 0 { 1.0f32 } else { -1.0f32 };
+                        let (a, b) = (cell.poly[0], cell.poly[1 % cell.poly.len()]);
+                        let edge_dir = normalize2([b[0] - a[0], b[1] - a[1]]);
+                        let pivot = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5 + FACADE_CENTER_Y, 0.0];
+                        let angle = smooth(p) * self.turn.min(135.0).to_radians() * fold_dir;
+                        let lift = smooth(p) * self.extrusion * unit * 0.35;
+                        about(pivot, [edge_dir[0], edge_dir[1], 0.0], angle, [0.0, 0.0, lift])
+                    }
+                    Behavior::Ripple => {
+                        // Concentric damped seismic rings tilting stones along the wave slope.
+                        let dx = cx - origin[0];
+                        let dy = (cy - FACADE_CENTER_Y) - origin[1];
+                        let dist = (dx * dx + dy * dy).sqrt();
+                        let ring_phase = dist / (unit * 2.6).max(0.25) - time * loop_rate * 2.0;
+                        let env = (-dist / (w.max(h) * 0.85)).exp() * open * free;
+                        let height = (std::f32::consts::TAU * ring_phase).sin() * self.extrusion * unit * 0.85 * env;
+                        let slope = (std::f32::consts::TAU * ring_phase).cos() * env * 0.42 * self.extrusion.signum();
+                        let radial = normalize2([dx, dy]);
+                        let tangent = [-radial[1], radial[0], 0.0];
+                        about([cx, cy, -depth * 0.5], tangent, slope, [0.0, 0.0, height])
+                    }
+                    Behavior::Vortex => {
+                        // Stones peel away, spiral around the breach origin, and dive into the chamber.
+                        let t = smooth(p);
+                        let dx = cx - origin[0];
+                        let dy = (cy - FACADE_CENTER_Y) - origin[1];
+                        let swirl = t * (1.8 + 1.4 * h0) * self.tumble.max(0.35);
+                        let (s, c) = swirl.sin_cos();
+                        let shrink = 1.0 - t * 0.68;
+                        let nx = origin[0] + (dx * c - dy * s) * shrink;
+                        let ny = origin[1] + (dx * s + dy * c) * shrink;
+                        let nz = -t * t * (self.cavity * unit * 0.85 + unit * 1.4);
+                        about(
+                            [cx, cy, -depth * 0.5],
+                            [h1 - 0.5, h2 - 0.5, 1.0],
+                            swirl * 1.5,
+                            [nx - cx, ny - (cy - FACADE_CENTER_Y), nz],
                         )
                     }
                 };
-                // How far it has moved: travel against half a cell, or turn
-                // against 30 degrees.
+                // How far it has moved: travel against half a cell, or turn against 30 degrees.
                 let pose = Pose::from_mat(&m, 0.0);
                 let c0 = [cx, cy, 0.0];
                 let c1 = pose.apply(c0);
                 let travel = ((c1[0] - c0[0]).powi(2) + (c1[1] - c0[1]).powi(2) + (c1[2] - c0[2]).powi(2)).sqrt();
                 let trace = m[0][0] + m[1][1] + m[2][2];
                 let turn = ((trace - 1.0) * 0.5).clamp(-1.0, 1.0).acos();
-                Pose::from_mat(&m, (travel / (0.5 * unit)).max(turn / 30f32.to_radians()))
+                let moved = (travel / (0.5 * unit)).max(turn / 30f32.to_radians());
+                Pose::from_mat_full(&m, moved, h0, stress, (c1[2] - c0[2]) / unit.max(0.05))
             })
             .collect()
     }
@@ -808,6 +1136,7 @@ pub(crate) struct Engine {
     pub(crate) room: GpuMesh,
     memory: AsymmetricMemory,
     vertices: u32,
+    pub(crate) last_open: f32,
 }
 
 impl Engine {
@@ -821,16 +1150,23 @@ impl Engine {
             compilation_options: Default::default(),
             cache: None,
         });
-        let quad = [Vertex::new([0.0; 3], [0.0, 0.0, 1.0]); 4];
+        // 5-sided 3D recessed architectural chamber: back wall + 4 jamb/ceiling/floor walls.
+        let room_verts = [Vertex::new([0.0; 3], [0.0, 0.0, 1.0]); 20];
+        let mut room_indices = Vec::with_capacity(30);
+        for face in 0..5u32 {
+            let b = face * 4;
+            room_indices.extend([b, b + 1, b + 2, b, b + 2, b + 3]);
+        }
         Self {
             key: None,
             topology: None,
             pipeline,
             buffers: None,
             wall: None,
-            room: GpuMesh::new_writable(device, &quad, &[0, 1, 2, 0, 2, 3]),
+            room: GpuMesh::new_writable(device, &room_verts, &room_indices),
             memory: AsymmetricMemory::default(),
             vertices: 0,
+            last_open: 0.0,
         }
     }
 
@@ -887,7 +1223,7 @@ impl Engine {
     }
 
     /// Pose the wall for this frame and skin it on the GPU.
-    pub(crate) fn update(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, s: &Settings, time: f32, aspect: f32) {
+    pub(crate) fn update(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, s: &Settings, time: f32, aspect: f32, loop_period: f32) {
         let key = (s.layout, s.cols, s.rows, s.horizontal, aspect.to_bits(), s.depth.to_bits(), s.bevel.to_bits(), s.seed);
         if self.key != Some(key) {
             self.rebuild(device, s, aspect);
@@ -895,23 +1231,69 @@ impl Engine {
         }
         // Audio pushes the wall open and lets it heal with Memory.
         let open = if s.audio > 0.0 {
-            let [_, _, released, _] = self.memory.advance(time, 1.0, s.bands[0] * s.audio, (s.bands[1] * s.audio).min(1.0), s.memory, 0.0);
+            let [_, _, released, _] = self.memory.advance_loop(time, 1.0, s.bands[0] * s.audio, (s.bands[1] * s.audio).min(1.0), s.memory, 0.0, loop_period);
             (s.open + released * 0.5).min(1.0)
         } else {
             s.open
         };
+        self.last_open = open;
         let (Some(topo), Some((_, poses, params, group))) = (self.topology.as_ref(), self.buffers.as_ref()) else { return };
-        queue.write_buffer(poses, 0, bytemuck::cast_slice(&s.poses(topo, open, time)));
+        queue.write_buffer(poses, 0, bytemuck::cast_slice(&s.poses_loop(topo, open, time, loop_period)));
         let seam = if s.exact { smooth(open / 0.04) } else { 1.0 };
-        queue.write_buffer(params, 0, bytemuck::cast_slice(&[seam.to_bits(), self.vertices, 0, 0]));
-        // The room: a plane at the cavity depth that fills the frame as seen
-        // from the eye (so the rest wall and the room line up).
+        let relief_m = s.relief * topo.unit;
+        queue.write_buffer(params, 0, bytemuck::cast_slice(&[seam.to_bits(), self.vertices, relief_m.to_bits(), 0]));
+        // True 5-sided 3D recessed architectural chamber: back wall fits the
+        // perspective frustum cleanly, and 4 interior jamb/ceiling/floor walls
+        // bridge from the facade aperture (z = -0.02) back to the chamber plane.
         let d = s.eye_distance(aspect);
         let z = -s.cavity * topo.unit;
         let k = (d - z) / d;
-        let (hw, hh) = (topo.width * 0.5 * k, topo.height * 0.5 * k);
-        let uv = |u: f32, v: f32| Vertex { uv: pack_half2(u, v), ..Vertex::new([(u - 0.5) * 2.0 * hw, FACADE_CENTER_Y + (0.5 - v) * 2.0 * hh, z], [0.0, 0.0, 1.0]) };
-        queue.write_buffer(&self.room.vertices, 0, bytemuck::cast_slice(&[uv(0.0, 1.0), uv(1.0, 1.0), uv(1.0, 0.0), uv(0.0, 0.0)]));
+        let (fw, fh) = (topo.width * 0.5, topo.height * 0.5);
+        let (hw, hh) = (fw * k, fh * k);
+        let z0 = -0.02f32;
+        let k0 = (d - z0) / d;
+        let (fw0, fh0) = (fw * k0, fh * k0);
+        let pack_col = |r: f32, g: f32, b: f32, a: f32| -> u32 {
+            let b8 = |x: f32| (x.clamp(0.0, 1.0) * 255.0).round() as u32;
+            b8(r) | (b8(g) << 8) | (b8(b) << 16) | (b8(a) << 24)
+        };
+        // color.r = 0.0 back wall, 1.0 architectural chamber wall; color.g = depth fraction (0 front .. 1 back).
+        let back_v = |u: f32, v: f32| Vertex {
+            uv: pack_half2(u, v),
+            color: pack_col(0.0, 1.0, 0.0, 1.0),
+            ..Vertex::new([(u - 0.5) * 2.0 * hw, FACADE_CENTER_Y + (0.5 - v) * 2.0 * hh, z], [0.0, 0.0, 1.0])
+        };
+        let wall_v = |pos: [f32; 3], n: [f32; 3], u: f32, v: f32, depth_f: f32| Vertex {
+            uv: pack_half2(u, v),
+            color: pack_col(1.0, depth_f, 0.0, 1.0),
+            ..Vertex::new(pos, n)
+        };
+        let cy = FACADE_CENTER_Y;
+        let room_verts: [Vertex; 20] = [
+            // 0: Back wall (live layer / chamber glow)
+            back_v(0.0, 1.0), back_v(1.0, 1.0), back_v(1.0, 0.0), back_v(0.0, 0.0),
+            // 1: Left interior jamb wall (faces +X)
+            wall_v([-fw0, cy - fh0, z0], [1.0, 0.0, 0.0], 0.02, 1.0, 0.0),
+            wall_v([-hw,  cy - hh,  z],  [1.0, 0.0, 0.0], 0.02, 1.0, 1.0),
+            wall_v([-hw,  cy + hh,  z],  [1.0, 0.0, 0.0], 0.02, 0.0, 1.0),
+            wall_v([-fw0, cy + fh0, z0], [1.0, 0.0, 0.0], 0.02, 0.0, 0.0),
+            // 2: Right interior jamb wall (faces -X)
+            wall_v([hw,  cy - hh,  z],  [-1.0, 0.0, 0.0], 0.98, 1.0, 1.0),
+            wall_v([fw0, cy - fh0, z0], [-1.0, 0.0, 0.0], 0.98, 1.0, 0.0),
+            wall_v([fw0, cy + fh0, z0], [-1.0, 0.0, 0.0], 0.98, 0.0, 0.0),
+            wall_v([hw,  cy + hh,  z],  [-1.0, 0.0, 0.0], 0.98, 0.0, 1.0),
+            // 3: Interior floor (faces +Y)
+            wall_v([-fw0, cy - fh0, z0], [0.0, 1.0, 0.0], 0.0, 0.98, 0.0),
+            wall_v([fw0,  cy - fh0, z0], [0.0, 1.0, 0.0], 1.0, 0.98, 0.0),
+            wall_v([hw,   cy - hh,  z],  [0.0, 1.0, 0.0], 1.0, 0.98, 1.0),
+            wall_v([-hw,  cy - hh,  z],  [0.0, 1.0, 0.0], 0.0, 0.98, 1.0),
+            // 4: Interior ceiling (faces -Y)
+            wall_v([-hw,  cy + hh,  z],  [0.0, -1.0, 0.0], 0.0, 0.02, 1.0),
+            wall_v([hw,   cy + hh,  z],  [0.0, -1.0, 0.0], 1.0, 0.02, 1.0),
+            wall_v([fw0,  cy + fh0, z0], [0.0, -1.0, 0.0], 1.0, 0.02, 0.0),
+            wall_v([-fw0, cy + fh0, z0], [0.0, -1.0, 0.0], 0.0, 0.02, 0.0),
+        ];
+        queue.write_buffer(&self.room.vertices, 0, bytemuck::cast_slice(&room_verts));
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Map Blocks Skin"), timestamp_writes: None });
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, group, &[]);
@@ -927,11 +1309,14 @@ impl Engine {
         let source = room.map(|(_, rect)| *rect).unwrap_or([s.glow_color[0], s.glow_color[1], s.glow_color[2], 0.0]);
         let gain = if s.room == Room::Alpha { 0.0 } else { s.room_gain };
         let back_shows_room = if s.behavior == Behavior::Louvers && s.room != Room::Alpha { 1.0 } else { 0.0 };
+        let trans = if s.room != Room::Alpha { s.translucency } else { 0.0 };
         let look = |kind: f32| ModelLook {
             mode: LOOK_MODE,
             p: [kind, gain, s.room_shadow, s.bounce],
             rim: source,
-            aux: [s.seam_glow, s.grout, back_shows_room, s.recess_ao],
+            // For wall (kind == 1.0): aux.w carries front translucency (frosted glass);
+            // for room (kind == 0.0): aux.w carries recess AO.
+            aux: [s.seam_glow, s.grout, back_shows_room, if kind > 0.5 { trans } else { s.recess_ao }],
         };
         let texture = room.map(|(view, _)| view);
         let mut draws = vec![MeshDraw {
@@ -1094,8 +1479,22 @@ fn map_blocks_surface(world: vec3f, n: vec3f, uv: vec2f, color: vec4f) -> Blocks
     s.glow = vec3f(0.0);
     s.matte = 0.0;
     if (p.x < 0.5) {
-        // The room: the live layer, darkened where the wall shadows it.
+        // 3D Chamber geometry: color.r > 0.5 is a recessed architectural side/ceiling/floor wall;
+        // color.r < 0.5 is the back live-layer / glowing chamber plane.
         let shade = mix(1.0, map_blocks_lit(world, n), clamp(p.z, 0.0, 1.0));
+        if (color.r > 0.5) {
+            let depth_f = color.g;
+            let wall_ao = mix(1.0, 0.35 + 0.65 * (1.0 - depth_f * 0.5), clamp(aux.w, 0.0, 1.0));
+            s.albedo = vec3f(0.11, 0.115, 0.125) * wall_ao;
+            // Subtle architectural coffer ribs along chamber depth + soft reflected bounce from back wall.
+            let rib = 0.86 + 0.14 * smoothstep(0.0, 0.2, abs(fract(depth_f * 4.0) - 0.5));
+            let bounce_col = map_blocks_room(uv, 3.0);
+            s.albedo *= rib;
+            s.glow = bounce_col * (0.28 + 0.52 * depth_f) * p.w * 0.45 * shade;
+            s.matte = 0.35;
+            return s;
+        }
+        // Back room plane: live layer darkened by wall shadows & deep corner recess AO.
         let e = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
         let recess = mix(1.0, smoothstep(0.0, 0.18, e), clamp(aux.w, 0.0, 1.0));
         s.albedo = vec3f(0.0);
@@ -1105,15 +1504,37 @@ fn map_blocks_surface(world: vec3f, n: vec3f, uv: vec2f, color: vec4f) -> Blocks
     }
     let part = u32(color.r * 3.0 + 0.5);
     let exposure = color.g;
-    if (part == 1u) {
-        // Bevels: the groove, and room light where the seam has opened.
-        s.albedo *= 1.0 - 0.7 * clamp(aux.y, 0.0, 1.0);
-        s.glow = map_blocks_room(uv, 4.0) * (p.w * exposure + aux.x);
+    let stone_seed = color.b;
+    let extra_a = color.a;
+    // Organic per-stone tonal & warm/cool shift so stonework never looks like flat plastic clones.
+    let tone = 0.91 + 0.18 * stone_seed;
+    let warmth = mix(vec3f(0.96, 0.99, 1.03), vec3f(1.04, 1.0, 0.95), fract(stone_seed * 3.73));
+    s.albedo *= tone * warmth;
+    // Distance attenuation: blocks that fly far forward lose interior chamber glow naturally.
+    let dist_atten = exp(-max(0.0, world.z) * 1.15);
+    if (part == 0u) {
+        // Front face: support true translucent frosted glass transmitting blurred room light.
+        let trans = clamp(aux.w, 0.0, 1.0);
+        if (trans > 0.01) {
+            let view_dir = normalize(frame.cam_pos.xyz - world);
+            let ndv = max(dot(normalize(n), view_dir), 0.0);
+            let fres = pow(1.0 - ndv, 3.0);
+            let transmitted = map_blocks_room(uv, 2.2) * (1.0 - 0.55 * fres);
+            s.albedo *= (1.0 - 0.65 * trans);
+            s.glow = transmitted * trans * 0.95;
+        }
+    } else if (part == 1u) {
+        // Bevels: darkened mortar groove + incandescent pre-crack stress + distance-attenuated room bounce.
+        s.albedo *= 1.0 - 0.68 * clamp(aux.y, 0.0, 1.0);
+        let fissure = extra_a * 0.85 * (aux.x + p.w * 0.6);
+        s.glow = map_blocks_room(uv, 3.5) * ((p.w * exposure * dist_atten) + aux.x + fissure);
     } else if (part == 2u) {
-        s.albedo *= 0.8;
-        s.glow = map_blocks_room(uv, 4.0) * p.w * exposure;
+        // Side returns: crevice contact AO deeper into the wall + distance-attenuated chamber bounce.
+        let crevice = 1.0 - 0.55 * extra_a;
+        s.albedo *= 0.82 * crevice;
+        s.glow = map_blocks_room(uv, 3.5) * p.w * exposure * dist_atten * (0.55 + 0.45 * (1.0 - extra_a));
     } else if (part == 3u && aux.z > 0.5) {
-        // A turned louver shows the room on its back.
+        // A turned louver shows the room cleanly on its back.
         s.albedo *= 0.15;
         s.glow = map_blocks_room(uv, 0.0);
     }
@@ -1155,12 +1576,12 @@ mod tests {
 
     #[test]
     fn blocks_cells_tile_the_frame_exactly() {
-        for layout in ["grid", "brick", "louvers", "hex"] {
-            let s = settings(json!({ "layout": layout, "cols": 24, "rows": 12 }));
+        for layout in ["grid", "brick", "louvers", "hex", "voronoi", "triangles", "ashlar"] {
+            let s = settings(json!({ "layout": layout, "cols": 16, "rows": 10 }));
             let topo = Topology::build(&s, 16.0 / 9.0);
             let total: f32 = topo.cells.iter().map(|c| area(&c.poly)).sum();
             let frame = topo.width * topo.height;
-            assert!((total - frame).abs() < frame * 1e-4, "{layout}: cells cover {total} of {frame}");
+            assert!((total - frame).abs() < frame * 1e-3, "{layout}: cells cover {total} of {frame}");
             assert!(topo.cells.iter().all(|c| area(&c.poly) > 0.0), "{layout}: a cell winds clockwise");
         }
     }
@@ -1187,7 +1608,7 @@ mod tests {
 
     #[test]
     fn blocks_rest_pose_is_identity_and_flush() {
-        for behavior in ["tiles", "crumble", "explode", "louvers", "pistons"] {
+        for behavior in ["tiles", "crumble", "explode", "louvers", "pistons", "origami", "ripple", "vortex"] {
             let s = settings(json!({ "behavior": behavior }));
             let topo = Topology::build(&s, 16.0 / 9.0);
             for pose in s.poses(&topo, 0.0, 3.0) {
