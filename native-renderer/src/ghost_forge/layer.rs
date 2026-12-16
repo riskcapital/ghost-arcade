@@ -1101,6 +1101,9 @@ impl ForgeLayer {
         let primary = desc.producers.iter().find_map(|p| if let Producer::Matter(m) = p { Some(m) } else { None });
         let owner = primary.and_then(|m| m.stage_key.as_deref());
         let angle = desc.rig.as_ref().filter(|r| !r.angles.is_empty()).map(|r| r.angle);
+        if self.mercurial.is_some() && !(0.0..0.5).contains(&(time-self.prev_time)) {
+            self.reset_history();
+        }
         // A one-step switch is a cut. Fractional moves retain temporal continuity.
         if owner != self.stage_owner.as_deref() || self.last_angle.zip(angle).is_some_and(|(a,b)| (a-b).abs() >= 1.0) {
             self.reset_history();
@@ -1148,6 +1151,7 @@ impl ForgeLayer {
                     swarm.flow = *flow;
                     swarm.conduct(conduct);
                     swarm.wake = [0.; 2];
+                    swarm.advance = 0.;
                     if !desc.producers.iter().any(|p| matches!(p, Producer::Mercurial(_))) {
                         swarm.update(queue, time);
                     }
@@ -1430,13 +1434,14 @@ impl ForgeLayer {
                 let view = rt.update(queue, encoder, settings, desc.camera, time, aspect, desc.loop_period);
                 if let Some((swarm, _)) = self.swarm.as_mut() {
                     swarm.wake = rt.wake(settings, desc.loop_period);
+                    swarm.advance = rt.advance;
                     swarm.update(queue, time);
                 }
                 if !settings.stage_camera { mercurial_camera = Some(view); }
             }
             if let Some((_, rt)) = self.mercurial.as_ref() {
-                for (mesh, model, material, casts_shadow) in rt.draws(settings) {
-                    meshes.push(MeshDraw { mesh, model, prev_model: model, material, casts_shadow, look: None, texture: None });
+                for (mesh, model, material, casts_shadow, look) in rt.draws(settings) {
+                    meshes.push(MeshDraw { mesh, model, prev_model: model, material, casts_shadow, look, texture: None });
                 }
             }
         } else {
@@ -1468,6 +1473,9 @@ impl ForgeLayer {
         if desc.producers.iter().any(|p| matches!(p, Producer::Splat { id, path, .. } if id == SPORES && path.is_empty())) {
             if !self.splat_clouds.contains_key(SPORES) {
                 self.splat_clouds.insert(SPORES.to_string(), SplatCloud::new(device, &GaussianCloud::thermocline()));
+            }
+            if let Some(cloud) = self.splat_clouds.get_mut(SPORES) {
+                cloud.passage = self.mercurial.as_ref().map(|(_, rt)| rt.splat_travel());
             }
         } else {
             self.splat_clouds.remove(SPORES);

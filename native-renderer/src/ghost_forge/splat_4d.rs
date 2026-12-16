@@ -102,16 +102,16 @@ impl GaussianCloud {
             let phase = hash_seed(i) * std::f32::consts::TAU;
             let strand = if i % 2 == 0 { 1.0 } else { -1.0 };
             let width = hash_seed(i + N) - 0.5;
-            let r = 5.4 + strand * (phase * 3.0).cos() + width * 1.4;
-            let y = 2.1 + 2.6 * (phase * 2.0).sin() + strand * (phase * 3.0).sin() + 0.9 * width;
-            let half = -0.5 * phase;
+            let x = 7.6 * (phase * 2.0 + strand).sin() + width * 0.8;
+            let y = 2.0 + 2.45 * (phase * 3.0 + strand * 1.7).cos() + width * 0.49 + hash_seed(i+N*3)*0.21;
+            let z = phase * (32. / std::f32::consts::TAU) - 20.0;
             let mut g = GpuGaussian {
-                home: [r * phase.cos() - 2.0, y, r * phase.sin() - 4.0, 0.16],
-                rot: [0.0, half.sin(), 0.0, half.cos()],
-                scale: [0.012, 0.012, 0.045 + 0.06 * width, hash_seed(i + N * 2)],
+                home: [x, y, z, 0.26],
+                rot: [0.,0.,0.,1.],
+                scale: [0.008, 0.009, 0.014 + 0.01 * width, hash_seed(i + N * 2)],
                 ..Default::default()
             };
-            let tint = if strand > 0.0 { [0.08, 0.68, 0.95] } else { [0.95, 0.38, 0.14] };
+            let tint = if strand > 0.0 { [0.08, 0.68, 0.95] } else { [0.41, 0.23, 0.77] };
             for (c, value) in tint.into_iter().enumerate() {
                 g.set_sh(0, c, (value - 0.5) / SH_C0);
             }
@@ -671,6 +671,8 @@ struct SplatUniforms {
 
 /// One cloud's GPU buffers.
 pub(crate) struct SplatCloud {
+    /// Local forward travel and last step for the built-in pelagic stream.
+    pub(crate) passage:Option<[f32;2]>,
     pub(crate) count: u32,
     /// Cloud-space radius holding 99% of it (depth range, light culling).
     pub(crate) radius: f32,
@@ -707,6 +709,7 @@ impl SplatCloud {
         Self {
             count,
             radius,
+            passage:None,
             gaussians: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("Forge Splat Gaussians"),
                 contents: bytemuck::cast_slice(contents),
@@ -946,8 +949,16 @@ fn deform(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) gro
     if (i >= u32(splat.origin.w)) { return; }
     let g = gaussians[i];
     let dt = splat.time.y;
-    let now = pose(g, i, splat.time.x, splat.time.z, splat.brush_x.x);
-    let before = pose(g, i, splat.time.x - dt, splat.time.z - dt, splat.brush_x.y);
+    var now = pose(g, i, splat.time.x, splat.time.z, splat.brush_x.x);
+    var before = pose(g, i, splat.time.x - dt, splat.time.z - dt, splat.brush_x.y);
+    var opacity = g.home.w;
+    if splat.brush_x.z >= 0. {
+        let phase = fract((g.home.z + 20. + splat.brush_x.z) / 32.);
+        let offset = phase * 32. - 20. - g.home.z;
+        now.pos.z += offset;
+        before.pos.z += offset - splat.brush_x.w;
+        opacity *= smoothstep(0., .13, phase) * (1.-smoothstep(.9, 1., phase));
+    }
     var d = drift[i];
     let prev_d = d.xyz;
     if (splat.extra.z > 0.0) {
@@ -955,7 +966,7 @@ fn deform(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) gro
         d = vec4f(d.xyz + (sample_flow(now.pos + d.xyz) * splat.extra.z - d.xyz * 1.5) * dt, 0.0);
         drift[i] = d;
     }
-    live[i] = Live(vec4f(now.pos + d.xyz, g.home.w), now.rot, vec4f(now.scale, g.scale.w), vec4f(before.pos + prev_d, 0.0));
+    live[i] = Live(vec4f(now.pos + d.xyz, opacity), now.rot, vec4f(now.scale, g.scale.w), vec4f(before.pos + prev_d, 0.0));
 }
 "#;
 
@@ -1575,7 +1586,7 @@ impl SplatPass {
             flow_hi: [hi[0], hi[1], hi[2], res as f32],
             sort: [near.log2(), 1.0 / (far / near).log2().max(1e-4), stride as f32, core_stride as f32],
             brush: [draw.brush.origin[0], draw.brush.origin[1], draw.brush.origin[2], draw.brush.radius.max(1e-3)],
-            brush_x: [draw.brush.x, draw.brush.prev, 0.0, 0.0],
+            brush_x: [draw.brush.x, draw.brush.prev, cloud.passage.map_or(-1., |p| p[0]), cloud.passage.map_or(0., |p| p[1])],
         };
         queue.write_buffer(&cloud.uniforms, 0, bytemuck::bytes_of(&uniforms));
         let c = cloud;

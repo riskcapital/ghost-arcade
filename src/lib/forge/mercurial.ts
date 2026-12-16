@@ -26,7 +26,7 @@ const SPECIES_OPTIONS = [
 ];
 
 const FLIGHT_MODES = [
-  { value: 'spline', label: 'Spline passage' },
+  { value: 'spline', label: 'Endless passage' },
   { value: 'free', label: 'Free flight' },
   { value: 'recall', label: 'Camera recall' },
 ];
@@ -38,9 +38,13 @@ export const mercurialControls: ParamControl[] = [
   slider('Ecology', 'recoverySeconds', 'Tendril lag', 0.5, 10, 3.2, 0.1),
   slider('Ecology', 'seed', 'World seed', 0, 65535, 407, 1),
   slider('Ecology', 'scale', 'Body scale', 0.2, 2.5, 1),
-  slider('Ecology', 'mirrors', 'Mercury bodies', 0, 64, 32, 1),
-  slider('Ecology', 'medusae', 'Medusae', 0, 48, 24, 1),
-  slider('Ecology', 'rays', 'School size', 0, 256, 96, 1),
+  slider('Ecology', 'mirrors', 'Mercury bodies', 0, 128, 96, 1),
+  slider('Ecology', 'fusion', 'Liquid fusion', 0, 1, 0.89),
+  slider('Ecology', 'glassShare', 'Glass fraction', 0, 1, 0.23),
+  slider('Ecology', 'crystals', 'Prisms', 0, 96, 54, 1),
+  slider('Ecology', 'water', 'Surface light', 0, 2, 1),
+  slider('Ecology', 'medusae', 'Medusae', 0, 48, 28, 1),
+  slider('Ecology', 'rays', 'School size', 0, 256, 32, 1),
   slider('Ecology', 'filament', 'Tendril length', 0.1, 3, 1),
   slider('Ecology', 'thickness', 'Tendril width', 0.1, 4, 1),
   slider('Plankton', 'grains', 'Particle count', 0, 1000000, 160000, 10000),
@@ -48,7 +52,7 @@ export const mercurialControls: ParamControl[] = [
   slider('Plankton', 'grainSize', 'Particle radius', 0.001, 0.03, 0.006, 0.001),
   slider('Plankton', 'spores', 'Splat brightness', 0, 4, 0.85),
   slider('Plankton', 'curl', 'Splat curl', 0, 0.5, 0.24),
-  slider('Camera', 'lens', 'Lens (mm)', 18, 100, 30, 1),
+  slider('Camera', 'lens', 'Lens (mm)', 18, 100, 26, 1),
   slider('Camera', 'focus', 'Focus distance', 0.5, 25, 7.5, 0.1),
   slider('Camera', 'iris', 'Aperture', 0.7, 16, 2.4, 0.1),
   ...smokeControls,
@@ -74,7 +78,7 @@ export const mercurialControls: ParamControl[] = [
   { ...slider('Camera', 'freeYaw', 'Free yaw (°)', -180, 180, 0, 1), showWhen: { flightMode: 'free' } },
   { ...slider('Camera', 'freePitch', 'Free pitch (°)', -60, 60, -8, 1), showWhen: { flightMode: 'free' } },
   slider('Camera', 'exposure', 'Exposure', 0.2, 2.5, 1.05, 0.02),
-  slider('Camera', 'fog', 'Atmosphere haze', 0, 0.18, 0.016, 0.002),
+  slider('Camera', 'fog', 'Atmosphere haze', 0, 0.18, 0.008, 0.002),
 
   ...apparitionControlsFor({ taa: true, reflections: 1, caustics: 'off' }),
   ...goboControls(['Rim sun', 'Ice key', 'Flank amber']),
@@ -84,12 +88,12 @@ export const mercurialLooks: GpuShaderLook[] = [
   {
     id: 'mercurial-passage',
     label: 'Silver Migration',
-    params: { species: 'ribbonfish', travelSpeed: 2.2, lifeSpeed: 1, rays: 192, anemoneGlow: 1.1, lavaGlow: 1.15 },
+    params: { species: 'ribbonfish', travelSpeed: 2.2, lifeSpeed: 1, rays: 32, mirrors: 108, crystals: 56, flightMode: 'spline', loopPeriod: 0, water: 1.15, fusion: 0.96, anemoneGlow: 1.1, lavaGlow: 1.15 },
   },
   {
     id: 'mercurial-choir',
     label: 'Obsidian Choir',
-    params: { species: 'choir', travelSpeed: 1.4, lifeSpeed: 0.85, mirrors: 55, medusae: 8, spores: 0, rays: 0, loopPeriod: 0, anemoneGlow: 1.4, lavaGlow: 0.7 },
+    params: { species: 'choir', travelSpeed: 1.4, lifeSpeed: 0.85, mirrors: 84, crystals: 13, glassShare: 0.08, water: 0.35, flightMode: 'spline', medusae: 8, spores: 0, rays: 0, loopPeriod: 0, anemoneGlow: 1.4, lavaGlow: 0.7 },
   },
   {
     id: 'mercurial-still-tide',
@@ -124,9 +128,9 @@ export function mercurialParams(values?: Record<string, unknown> | null): { forg
   const p: Record<string, unknown> = { ...mercurialDef.defaultParams, ...values };
   const finish = apparitionFinish(p);
   const lights = withGobos(p, [
-    { position: [-14, 7.5, -24], target: [0.5, 0.8, -5], color: [1.0, 0.62, 0.34], intensity: 3200, angle: 0.95, innerAngle: 0.45, softness: 2.0, shadow: true },
-    { position: [12, 8.5, 9], target: [-1.5, 1.0, -7], color: [0.35, 0.78, 1.0], intensity: 1850, angle: 1.05, innerAngle: 0.5, softness: 2.2, shadow: true },
-    { position: [-9, 4.2, 6], target: [2.5, 1.2, -9], color: [1.0, 0.44, 0.2], intensity: 1450, angle: 0.9, innerAngle: 0.4, softness: 1.8, shadow: true },
+    { position: [1, 11, -13], target: [0.5, 0.8, -5], color: [0.45, 0.89, 1.0], intensity: 1550, angle: 0.95, innerAngle: 0.45, softness: 2.0, shadow: true },
+    { position: [12, 8.5, 9], target: [-1.5, 1.0, -7], color: [0.35, 0.78, 1.0], intensity: 420, angle: 1.05, innerAngle: 0.5, softness: 2.2, shadow: true },
+    { position: [-9, 4.2, 6], target: [2.5, 1.2, -9], color: [1.0, 0.44, 0.2], intensity: 310, angle: 0.9, innerAngle: 0.4, softness: 1.8, shadow: true },
   ]);
 
   return {
@@ -155,8 +159,8 @@ export function mercurialParams(values?: Record<string, unknown> | null): { forg
       },
       optics: {
         exposure: num(p.exposure, 1.05, 0.2, 2.5),
-        bloom: 0.075,
-        streak: 0.05,
+        bloom: 0.056,
+        streak: 0.012,
         dispersion: 0.0022,
         shutter: 0.35,
         vignette: 0.32,
@@ -173,7 +177,11 @@ export function mercurialParams(values?: Record<string, unknown> | null): { forg
           lifeSpeed: num(p.lifeSpeed, 1, 0, 4),
           loopPeriod: num(p.loopPeriod, 0, 0, 120),
           scale: num(p.scale, 1, 0.2, 2.5),
-          mirrors: num(p.mirrors, 32, 0, 64),
+          mirrors: num(p.mirrors, 96, 0, 128),
+          fusion: num(p.fusion, 0.89, 0, 1),
+          glassShare: num(p.glassShare, 0.23, 0, 1),
+          crystals: num(p.crystals, 54, 0, 96),
+          water: num(p.water, 1, 0, 2),
           medusae: num(p.medusae, 24, 0, 48),
           rays: num(p.rays, 96, 0, 256),
           filament: num(p.filament, 1, 0.1, 3),

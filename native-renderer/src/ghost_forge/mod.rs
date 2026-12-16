@@ -1230,7 +1230,9 @@ pub(crate) fn test_gpu_core_limits() -> Option<TestGpu> {
 #[cfg(test)]
 fn test_gpu_with(limits: impl Fn(&wgpu::Adapter) -> wgpu::Limits) -> Option<TestGpu> {
     let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
-    descriptor.backends = if cfg!(target_os = "windows") {
+    descriptor.backends = if std::env::var("WGPU_BACKEND").as_deref() == Ok("vulkan") {
+        wgpu::Backends::VULKAN
+    } else if cfg!(target_os = "windows") {
         wgpu::Backends::DX12
     } else if cfg!(target_vendor = "apple") {
         wgpu::Backends::METAL
