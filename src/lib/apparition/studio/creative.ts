@@ -488,6 +488,8 @@ function buildAlchemicalMatter(seed: number, r: Rng, tag: string): ApparitionGra
   const offset = r.range(-0.62, 0.62);
   const g = buildGraph('wild-' + (seed >>> 0), `${titles[preset]} ${tag}`, [
     ['matter', 'matterSystem', {
+      bFlow: r.pick([0, 0.6, 0.95]), cFlow: r.pick([0, 0, 0.55]),
+      spray: r.range(0.16, 0.8), drips: r.range(0.4, 1), foam: r.pick([0, 0, 0.42]),
       preset, nozzleX: offset, nozzleY: r.range(1.68, 2.12), jetX: -offset * 2.4,
       jetRadius: r.range(0.038, 0.075), sheet: r.pick([0, 0, 0.12]), swirl: r.range(-3, 3),
       turbulence: r.range(0, 1.4), gravityY: r.range(-13, -5),

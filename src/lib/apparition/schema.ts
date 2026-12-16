@@ -111,6 +111,7 @@ export interface ClothDecl {
 
 // Shared by Studio, imported manifests and live layer controls.
 export const POUR_SETTINGS = [
+  ['primaryFlow', 'A · Flow', 0, 2, 1],
   ['nozzleX', 'Emitter X', -0.8, 0.8, 0.06], ['nozzleY', 'Emitter height', 0.12, 2.3, 1.9],
   ['nozzleZ', 'Emitter Z', -0.8, 0.8, 0.02], ['jetRadius', 'Jet radius', 0.0125, 0.14, 0.055],
   ['sheet', 'Sheet half-width', 0, 0.5, 0],
@@ -120,7 +121,23 @@ export const POUR_SETTINGS = [
   ['cohesion', 'Cohesion', 0, 8, 1], ['swirl', 'Vortex', -20, 20, 0],
   ['turbulence', 'Turbulence', 0, 12, 0], ['simSpeed', 'Simulation speed', 0.1, 2, 1],
   ['impulse', 'Splash impulse', 0, 1, 0],
+  ['wetness', 'Wet finish', 0, 1, 0.85], ['drySeconds', 'Drying time (s)', 0.2, 30, 5],
+  ['foam', 'Foam', 0, 1, 0.12], ['spray', 'Impact spray', 0, 1, 0.45], ['drips', 'Hanging drops', 0, 1, 0.65],
+  ['bFlow', 'B · Flow', 0, 2, 0], ['bRadius', 'B · Radius', 0.0125, 0.14, 0.045],
+  ['bX', 'B · X', -0.8, 0.8, 0.48], ['bY', 'B · Height', 0.12, 2.3, 1.85], ['bZ', 'B · Z', -0.8, 0.8, 0.12],
+  ['bJetX', 'B · Launch X', -4, 4, -1.15], ['bJetY', 'B · Launch Y', -4, 4, -1], ['bJetZ', 'B · Launch Z', -4, 4, -0.25],
+  ['cFlow', 'C · Flow', 0, 2, 0], ['cRadius', 'C · Radius', 0.0125, 0.14, 0.038],
+  ['cX', 'C · X', -0.8, 0.8, 0], ['cY', 'C · Height', 0.12, 2.3, 1.7], ['cZ', 'C · Z', -0.8, 0.8, -0.56],
+  ['cJetX', 'C · Launch X', -4, 4, 0], ['cJetY', 'C · Launch Y', -4, 4, -0.5], ['cJetZ', 'C · Launch Z', -4, 4, 1.6],
 ] as const;
+export function pourGroup(key: string) {
+  if (/^b[A-Z]/.test(key)) return 'Emitter B';
+  if (/^c[A-Z]/.test(key)) return 'Emitter C';
+  if (/^(primaryFlow|nozzle|jet|sheet)/.test(key)) return 'Emitter';
+  if (['wetness','drySeconds','foam','spray','drips'].includes(key)) return 'Surface detail';
+  return 'Fluid forces';
+}
+
 export type PourKey = typeof POUR_SETTINGS[number][0];
 
 /** An MLS-MPM liquid pour or morphing refractive glass matter system. */

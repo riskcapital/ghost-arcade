@@ -31,6 +31,7 @@ pub(crate) mod logo;
 pub(crate) mod matter;
 pub(crate) mod matter_layer;
 pub(crate) mod mpm_solver;
+mod runoff;
 pub(crate) mod optics;
 pub(crate) mod particles;
 pub(crate) mod pathtrace;

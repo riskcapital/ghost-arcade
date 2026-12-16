@@ -224,6 +224,7 @@ struct SimUniforms {
     emitter: [f32; 4],
     emitter_v: [f32; 4],
     emit: [u32; 4],
+    jets: [[f32; 4]; 5],
     emitter_box: [f32; 4],
 }
 
@@ -242,6 +243,7 @@ struct Sim {
     emitter: vec4f,     // cells xyz, radius cells
     emitter_v: vec4f,   // cells/s, adhesion (cells/s²)
     emit: vec4u,        // first, end, step, recycle lifetime (steps; 0 = emit)
+    jets: array<vec4f, 5>,
     emitter_box: vec4f, // half extents (cells) the disc spreads over, free-space-only flag
 };
 "#;
@@ -660,15 +662,28 @@ fn emit(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
         if (i >= sim.emit.y) { return; }
         along_t = f32(gid.x) / max(f32(sim.emit.y - sim.emit.x), 1.0);
     }
-    let dir = normalize(sim.emitter_v.xyz + vec3f(1e-6));
+    // Partition both fresh and recirculated particles by physical volume flux.
+    var nozzle = sim.emitter;
+    var velocity = sim.emitter_v.xyz;
+    var spread_box = sim.emitter_box.xyz;
+    if (sim.jets[0].x > 0.) {
+        let pick = fract(f32(i % 65536u) * 0.618034 + f32(sim.emit.z % 256u) * 0.37);
+        if (pick < sim.jets[0].x) {
+            let k = select(3u, 1u, pick < sim.jets[0].y);
+            nozzle = sim.jets[k];
+            velocity = sim.jets[k + 1u].xyz;
+            spread_box = vec3f(0.);
+        }
+    }
+    let dir = normalize(velocity + vec3f(1e-6));
     let side = normalize(cross(dir, select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(dir.y) > 0.9)));
     let up = cross(side, dir);
-    let along = along_t * length(sim.emitter_v.xyz) * sim.step.x * f32(sim.time.w);
+    let along = along_t * length(velocity) * sim.step.x * f32(sim.time.w);
     // A wide spout tries a few places for one in free space (inside a
     // filled shape); else the freest it found, or its centre (a spout
     // already inside) if none is freer. Off the collider's grid is wall.
     let tries = select(1, 24, sim.emitter_box.w > 0.5 && sim.bounds.y > 0.0);
-    var best = sim.emitter.xyz;
+    var best = nozzle.xyz;
     var best_d = -1e9;
     if (tries > 1) {
         let uvw0 = (sim.origin.xyz + best * sim.origin.w - vol.bmin.xyz) / (vol.bmax.xyz - vol.bmin.xyz);
@@ -677,10 +692,10 @@ fn emit(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
     for (var t = 0; t < tries; t++) {
         let h = hash3(vec3f(f32(i) * 0.0137 + f32(t) * 0.731, f32(sim.emit.z) * 0.31, 7.3));
         let h2 = hash3(vec3f(f32(i) * 0.0291 + f32(t) * 0.377, f32(sim.emit.z) * 0.53, 1.9));
-        let r = sqrt(fract(h.x * 0.5 + 0.5)) * sim.emitter.w;
+        let r = sqrt(fract(h.x * 0.5 + 0.5)) * nozzle.w;
         let a = (h.y * 0.5 + 0.5) * 6.2831853;
-        let spread = h2 * sim.emitter_box.xyz;
-        let at = sim.emitter.xyz + (side * cos(a) + up * sin(a)) * r + spread + dir * along;
+        let spread = h2 * spread_box;
+        let at = nozzle.xyz + (side * cos(a) + up * sin(a)) * r + spread + dir * along;
         if (tries == 1) { best = at; break; }
         let world = sim.origin.xyz + at * sim.origin.w;
         let uvw = (world - vol.bmin.xyz) / (vol.bmax.xyz - vol.bmin.xyz);
@@ -692,7 +707,7 @@ fn emit(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
     let h = hash3(vec3f(f32(i) * 0.0137, f32(sim.emit.z) * 0.31, 7.3));
     var p: Particle;
     p.x = vec4f(best, 1.0);
-    p.v = vec4f(sim.emitter_v.xyz, fract(h.z * 43.1) + f32(sim.emit.z % BIRTH_WRAP));
+    p.v = vec4f(velocity, fract(h.z * 43.1) + f32(sim.emit.z % BIRTH_WRAP));
     p.c0 = vec4f(0.0); p.c1 = vec4f(0.0); p.c2 = vec4f(0.0);
     p.f0 = vec4f(1.0, 0.0, 0.0, 0.0); p.f1 = vec4f(0.0, 1.0, 0.0, 0.0); p.f2 = vec4f(0.0, 0.0, 1.0, 0.0);
     particles[i] = p;
@@ -867,6 +882,7 @@ pub(crate) struct MpmSolver {
     sort_scatter: wgpu::ComputePipeline,
     pub(crate) fields: Vec<ForceField>,
     pub(crate) emitter: Option<Emitter>,
+    pub(crate) auxiliaries: [Option<Emitter>; 2],
     emitted: f32,
     /// Shown frames (1/60 s) one `encode_frame` covers: 2 steps at 30 Hz.
     pub(crate) frame_span: f32,
@@ -1137,6 +1153,7 @@ impl MpmSolver {
             sort_scatter: pipeline("sort_scatter"),
             fields: Vec::new(),
             emitter: None,
+            auxiliaries: [None; 2],
             emitted: 0.0,
             frame_span: 1.0,
             recycle: false,
@@ -1183,7 +1200,19 @@ impl MpmSolver {
         let e = self.emitter.unwrap_or(Emitter { position: [0.0; 3], velocity: [0.0, -1.0, 0.0], radius: 0.0, rate: 0.0, extent: [0.0; 3], inside: false });
         let to_cell = |w: f32, k: usize| (w - d.origin[k]) / d.dx;
         let p_vol = 1.0 / PPC;
+        let mut jets = [[0.; 4]; 5];
+        let total = self.total_flux();
+        for (i, jet) in self.auxiliaries.iter().enumerate() {
+            if let Some(j) = jet {
+                let share = self.emit_rate(j) / total.max(1e-9);
+                jets[0][0] += share;
+                if i == 0 { jets[0][1] = share; }
+                jets[1+2*i] = [to_cell(j.position[0], 0), to_cell(j.position[1], 1), to_cell(j.position[2], 2), j.radius / d.dx];
+                jets[2+2*i] = [j.velocity[0]/d.dx, j.velocity[1]/d.dx, j.velocity[2]/d.dx, 0.];
+            }
+        }
         SimUniforms {
+            jets,
             dims: [d.dims[0], d.dims[1], d.dims[2], self.active],
             origin: [d.origin[0], d.origin[1], d.origin[2], d.dx],
             step: [dt, d.gravity / d.dx, p_vol, 1.0],
@@ -1225,21 +1254,25 @@ impl MpmSolver {
         PPC * (std::f32::consts::PI * r * r + 4.0 * (wx * r + wz * r + wx * wz)) * speed
     }
 
+    fn total_flux(&self) -> f32 {
+        self.emitter.iter().chain(self.auxiliaries.iter().flatten()).map(|e| self.emit_rate(e)).sum()
+    }
+
     /// One step (`frame_span` / 60 s shown, `time_scale` of that simulated) in
     /// `substeps`, colliding with `collider`.
     pub(crate) fn encode_frame(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, collider: Option<&SdfVolume>) {
         let mut emit = (self.active, self.active);
         // Past the floor, a particle lives twice as long as the nozzle takes
         // to pour a full solver.
-        let recycle = match self.emitter {
-            Some(e) if self.recycle && self.active >= self.capacity => {
-                let per_step = self.emit_rate(&e) * self.domain.time_scale * self.frame_span / 60.0;
+        let recycle = match self.total_flux() {
+            flux if flux > 0. && self.recycle && self.active >= self.capacity => {
+                let per_step = flux * self.domain.time_scale * self.frame_span / 60.0;
                 (2.0 * self.capacity as f32 / per_step.max(1.0)).ceil().clamp(1.0, (BIRTH_WRAP - 1) as f32) as u32
             }
             _ => 0,
         };
-        if let Some(e) = self.emitter.filter(|_| recycle == 0) {
-            self.emitted += self.emit_rate(&e) * self.domain.time_scale * self.frame_span / 60.0;
+        if recycle == 0 {
+            self.emitted += self.total_flux() * self.domain.time_scale * self.frame_span / 60.0;
             let wanted = (self.active as f32 + self.emitted.floor()).min(self.capacity as f32) as u32;
             self.emitted = self.emitted.fract();
             emit = (self.active, wanted);
@@ -2334,6 +2367,31 @@ mod tests {
             let high = out.iter().map(|p| p.x[1]).fold(f32::MIN, f32::max);
             let speed = out.iter().map(|p| (p.v[0] * p.v[0] + p.v[1] * p.v[1] + p.v[2] * p.v[2]).sqrt()).fold(0.0f32, f32::max);
             eprintln!("[mpm-settle] {:?} stiffness {} ({} substeps): highest {high:.1} cells, fastest {speed:.1} cells/s", material.kind, material.stiffness, solver.substeps());
+        }
+    }
+
+    #[test]
+    fn three_jets_share_capacity_and_recycle() {
+        let Some(gpu) = test_gpu() else { return };
+        let domain = MpmDomain { origin: [-0.4, 0., -0.4], dx: 0.0125, dims: [64, 96, 64], substeps: 6, gravity: 9.8, time_scale: 0.35 };
+        let mut solver = MpmSolver::new(&gpu.device, domain, MpmMaterial::liquid_gold(), &[], 3000);
+        let jet = |x| Some(Emitter { position: [x, 1., 0.], velocity: [0., -1., 0.], radius: 0.04, rate: 200000., extent: [0.; 3], inside: false });
+        solver.emitter = jet(0.);
+        solver.auxiliaries = [jet(-0.25), jet(0.25)];
+        solver.recycle = true;
+        solver.recycle_floor = 1.2;
+        for step in 0..3 {
+            if step == 2 { solver.emitter = None; }
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            solver.encode_frame(&gpu.device, &gpu.queue, &mut encoder, None);
+            gpu.queue.submit([encoder.finish()]);
+            let out = read_particles(&gpu, &solver);
+            assert_eq!(out.len(), 3000);
+            for x in [12., 32., 52.] {
+                let n = out.iter().filter(|p| (p.x[0]-x).abs()<5.).count();
+                let expected = if step < 2 { 1000 } else if x == 32. { 0 } else { 1500 };
+                assert!(n.abs_diff(expected) < 50, "tick {step} source {x} count {n}");
+            }
         }
     }
 

@@ -46,3 +46,21 @@ it('keeps a directed pour active when added after a glass unit', () => {
   expect(matter[0]).toMatchObject({ preset: 'gold-pour', style: 'water' });
   expect(matter[1]).toMatchObject({ preset: 'gyroid-glass' });
 });
+
+it('steers and gates three sources independently and carries the detail settings through save and restore', () => {
+  const graph = GRAPH_TEMPLATES.find(t => t.id === 'silver-spillway')!.make();
+  const { bundle } = parseBundle(compileGraph(graph).files!);
+  expect(allControls(bundle!.manifest).filter(c => c.kind === 'pad')).toHaveLength(3);
+  const scene = apparitionParams(bundle!, {
+    flow_primaryFlow: 0, flow_bFlow: 1.3, flow_bX: -0.31, flow_bY: 1.65, flow_bZ: 0.6,
+    flow_cFlow: 0.25, flow_cJetX: 2, flow_cJetY: -9, flow_cJetZ: 0,
+    flow_wetness: 0.7, flow_drySeconds: 12, flow_foam: 0.8, flow_drips: 0.35, flow_spray: 0,
+  });
+  expect(scene.forge.producers).toContainEqual(expect.objectContaining({
+    primaryFlow: 0, wetness: 0.7, drySeconds: 12, foam: 0.8, drips: 0.35, spray: 0,
+    auxiliaries: [
+      expect.objectContaining({ flow: 1.3, nozzle: [-0.31, 1.65, 0.6] }),
+      expect.objectContaining({ flow: 0.25, jet: [2, -4, 0] }),
+    ],
+  }));
+});

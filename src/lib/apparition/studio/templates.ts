@@ -234,10 +234,10 @@ export const GRAPH_TEMPLATES: GraphTemplate[] = [
     ], 'Live GPU Aizawa strange attractor with polar-warped SDF crystal scatter and mirror floor.'), autoControls: true }),
   },
   {
-    id: 'silver-spillway', label: 'Silver Spillway', description: 'A mirror stream splits over a porcelain pearl into an ascending spiral of basalt spillways.',
+    id: 'silver-spillway', label: 'Silver Spillway', description: 'Three mirror streams meet on a porcelain pearl over terraced basalt spillways.',
     make: () => buildGraph('silver-spillway', 'Silver Spillway', [
       ['matter', 'matterSystem', { preset: 'gold-pour', style: 'mercury', nozzleX: -0.34, nozzleY: 2.08, jetX: 0.86,
-        jetY: -1.55, jetRadius: 0.064, adhesion: 4, cohesion: 1.3, simSpeed: 1.55, pour: 1.1, backdrop: 'black' }],
+        jetY: -1.55, jetRadius: 0.054, bFlow: 0.85, cFlow: 0.55, foam: 0, spray: 0.6, drips: 0.9, adhesion: 4, cohesion: 1.3, simSpeed: 1.55, pour: 1.1, backdrop: 'black' }],
       ['pearl', 'stageSurface', { shape: 'sphere', y: 1.03, scaleX: 0.39, scaleY: 0.32, scaleZ: 0.39,
         albedo: [224, 218, 205], metallic: 0, roughness: 0.22 }],
       ['steps', 'monolithArray', { layout: 'terrace', count: 72, radiusM: 0.76, height: 0.64, thickness: 0.104, twist: 0.12, wave: 0.12 }],

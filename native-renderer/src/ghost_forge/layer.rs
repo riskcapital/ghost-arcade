@@ -951,6 +951,7 @@ pub(crate) struct ForgeLayer {
     /// Draws at 2x and averages down (scenes with hard edges: data rooms).
     supersample: Option<super::supersample::Supersample>,
     matter: Option<MatterLayer>,
+    runoff: Option<super::runoff::Runoff>,
     splat_clouds: HashMap<String, SplatCloud>,
     splat_loads: HashMap<String, Arc<SplatLoad>>,
     /// Per splat id: last impulse seen, the running kick, last model, last time.
@@ -1054,6 +1055,7 @@ impl ForgeLayer {
             cutout: None,
             supersample: None,
             matter: None,
+            runoff: None,
             environment: None,
             splat_clouds: HashMap::new(),
             splat_loads: HashMap::new(),
@@ -1400,6 +1402,33 @@ impl ForgeLayer {
         }
         let mut models = Vec::new();
         let mut meshes = Vec::new();
+        self.forge.geometry.film = None;
+        if let Some((m,(solver,shape,water,gravity))) = primary.and_then(|m| {
+            Some((m, self.matter.as_ref()?.runoff_inputs(m)?))
+        }) {
+            use super::matter_layer::LiquidStyle;
+            let r = self.runoff.get_or_insert_with(|| super::runoff::Runoff::new(device));
+            r.step(device, queue, encoder, solver, shape, water, m, gravity);
+            if m.detail[0] > 0. { self.forge.geometry.film = Some(r.film.clone()); }
+            let id = super::camera::IDENTITY;
+            if m.detail[1] > 0. {
+                let material = Material { albedo: [0.76,0.89,0.96], roughness: 0.32, clearcoat: 0.65, ..MATTE };
+                meshes.push(MeshDraw { mesh: &r.foam, model: id, prev_model: id, material, casts_shadow: false, look: None, texture: None });
+            }
+            if m.detail[2] > 0. || m.detail[3] > 0. {
+                let material = match m.style {
+                    LiquidStyle::Mercury => Material { albedo: [0.86,0.92,1.], metallic: 1., ..MATTE },
+                    LiquidStyle::Lava => Material { albedo: [0.16,0.03,0.], emissive: [2.4,0.55,0.06], ..MATTE },
+                    LiquidStyle::Chocolate => Material { albedo: [0.03,0.012,0.006], ..MATTE },
+                    LiquidStyle::Water => Material { albedo: [0.14,0.29,0.38], metallic: 0.55, ..MATTE },
+                    _ => Material { albedo: m.liquid_colour.unwrap_or([1.,0.74,0.32]), ..MATTE },
+                };
+                let material = Material { roughness: 0.045, clearcoat: 1., ..material };
+                meshes.push(MeshDraw { mesh: &r.beads, model: id, prev_model: id, material, casts_shadow: false, look: None, texture: None });
+            }
+        } else {
+            self.runoff = None;
+        }
         for (cloth, settings) in self.cloths.iter().zip(&sheets) {
             let id = super::camera::IDENTITY;
             let model = desc.places.matrix("cloth", &id);
@@ -1877,6 +1906,7 @@ impl ForgeLayer {
     pub(crate) fn memory_bytes(&self) -> u64 {
         let mut total = self.forge.memory_bytes();
         if let Some(m) = &self.matter { total += m.memory_bytes(); }
+        if let Some(r) = &self.runoff { total += r.memory_bytes(); }
         for mesh in self.meshes.values() { total += mesh.memory_bytes(); }
         for depth in self.depths.values() { total += depth.mesh.memory_bytes(); }
         for cloth in &self.cloths { total += cloth.mesh.memory_bytes(); }
@@ -2409,7 +2439,8 @@ mod tests {
                       "field": include_str!("apparition/fixtures/silver-spillway.field.wgsl"),
                       "meshes": [{ "kind": "blocks", "strips": 72, "steps": 1, "lanes": 1, "count": 72 }] },
                     { "kind": "matter", "preset": preset, "impulse": impulse, "maxParticles": 40000,
-                      "nozzle": [impulse, 1.4, 0], "gravity": [2, -6, 0], "jet": [0,-2,0],
+                      "wetness": 1, "foam": 1, "drips": 1, "spray": 1,
+                      "nozzle": [impulse, 1.33, 0], "gravity": [2, -6, 0], "jet": [0,-2,0],
                       "stageCollision": true, "liquidSurface": true, "style": "mercury" }
                 ]
             }}))
@@ -2423,6 +2454,7 @@ mod tests {
             if frame == 7 {
                 assert!(layer.matter_particles() > 0, "the pour emits");
                 assert!(layer.splat_error.is_none(), "{:?}", layer.splat_error);
+                assert!(layer.runoff.is_some());
                 assert_eq!(layer.apparition[0].draws().count(), 1);
                 assert_eq!(layer.matter.as_ref().unwrap().drawn_volumes().len(), 2);
             }

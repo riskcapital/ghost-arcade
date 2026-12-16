@@ -765,7 +765,7 @@ const looks: NodeDef[] = [
       select('preset', 'Preset', [['gold-pour', 'Molten Gold Pour'], ['gold-over-glass', 'Gold Over Glass'], ['viscous-ink', 'Viscous Ink'], ['morph-glass', 'Morph Glass']]),
       select('material', 'Liquid', [['auto', 'Preset default'], ['gold', 'Molten gold'], ['ink', 'Black ink'], ['jelly', 'Refractive jelly']]),
       select('style', 'Style', [['ink', 'Opaque / glossy'], ['water', 'Clear water'], ['lava', 'Glowing lava'], ['chocolate', 'Thick glaze'], ['mercury', 'Mirror mercury']]),
-      num('viscosity', 'Viscosity', 0.1, 6, 1), num('pour', 'Pour rate', 0, 3, 1.15),
+      num('viscosity', 'Viscosity', 0.1, 6, 1), num('pour', 'Master pour', 0, 3, 1.15),
       num('morphSpeed', 'Morph speed', 0, 3, 0.85), num('ior', 'Glass IOR', 1.05, 2.4, 1.52),
       num('dispersion', 'Dispersion', 0, 0.1, 0.024, 0.001), num('frost', 'Frost', 0, 0.5, 0.02, 0.005),
       num('size', 'Scale', 0.35, 2.2, 1), num('deform', 'Curl deform', 0, 1, 0.22),
@@ -776,7 +776,7 @@ const looks: NodeDef[] = [
       toggle('floor', 'Catch floor', true),
       toggle('stageCollision', 'Collide with stage meshes', true),
       toggle('liquidSurface', 'Smooth liquid surface', true),
-      ...POUR_SETTINGS.map(([key, label, min, max, def]) => num(key, label, min, max, def, key === 'jetRadius' ? 0.0005 : 0.01)),
+      ...POUR_SETTINGS.map(([key, label, min, max, def]) => num(key, label, min, max, def, key.endsWith('Radius') ? 0.0005 : 0.01)),
     ],
     matter: (c) => ({
       ...(c.v('preset') !== 'morph-glass' ? {
