@@ -1,0 +1,95 @@
+import { describe, expect, it } from 'vitest';
+import {
+  creative3dForgeParams,
+  creative3dOn,
+  creative3dScene,
+  linesCreative3dProducer,
+  normalizeCreative3d,
+  paintCreative3dProducer,
+  penTilt,
+} from './creative3d';
+import type { LinesContent } from '../lines/types';
+import type { LightPaintingContent } from '../types';
+import type { PatternLineState } from '../patterns/patternEval';
+
+const line = (id: string, points: { x: number; y: number }[], width = 6) => ({
+  id,
+  visible: true,
+  opacity: 1,
+  zIndex: 0,
+  shape: { type: 'pointClick', points, closed: false, cornerStyle: 'sharp' },
+  stroke: { type: 'solid', color: [1, 0.5, 0, 1], width },
+});
+
+const lines = (elements: unknown[], apparition3d?: object) => ({ elements, apparition3d } as unknown as LinesContent);
+
+describe('creative layers in Apparition 3D', () => {
+  it('stays 2D unless switched on, and keeps settings in range', () => {
+    expect(creative3dOn({ type: 'lines', linesContent: lines([]) } as never)).toBe(false);
+    expect(creative3dOn({ type: 'lines', linesContent: lines([], { render: 'apparition3d' }) } as never)).toBe(true);
+    // An SVG layer with no artwork has nothing to extrude: it stays 2D.
+    expect(creative3dOn({ type: 'svg', svgContent: { svgSource: '', apparition3d: { render: 'apparition3d' } } } as never)).toBe(false);
+    const s = normalizeCreative3d('lines', { render: 'apparition3d', material: 'nope', haze: 9, depth: -1 });
+    expect(s.material).toBe('fluted-chrome');
+    expect(s.haze).toBe(1);
+    expect(s.depth).toBe(0.01);
+    expect(normalizeCreative3d('text', null).bevelMaterial).toBe('chrome');
+  });
+
+  it("drives the tubes from a playing pattern's trim and fade, on the line's own points", () => {
+    const content = lines([line('a', [{ x: 0.1, y: 0.5 }, { x: 0.9, y: 0.5 }]), line('b', [{ x: 0.2, y: 0.2 }, { x: 0.2, y: 0.8 }])]);
+    const states = new Map<string, PatternLineState>([['a', { from: 0.6, to: 0.2, opacity: 0.5, reverse: false, feather: 0.3, look: null }]]);
+    const producer = linesCreative3dProducer(content, normalizeCreative3d('lines', {}), states) as { lines: Record<string, unknown>[] };
+    expect(producer.lines).toHaveLength(2);
+    const [a, b] = producer.lines;
+    expect(a.p).toEqual([0.1, 0.5, 0.9, 0.5]);
+    expect([a.from, a.to, a.o, a.f]).toEqual([0.2, 0.6, 0.5, 0.3]);
+    // No pattern state: the whole line, fully lit.
+    expect([b.from, b.to, b.o]).toEqual([0, 1, 1]);
+    expect(a.w).toBeCloseTo(6 / 1080, 4);
+  });
+
+  it('turns pressure, tilt and pace into each stroke point', () => {
+    const content = {
+      strokes: [{
+        id: 's', visible: true, locked: false, drawMode: 'freehand', duration: 100,
+        brush: { color: [255, 0, 0], size: 20, pressureSensitive: true },
+        points: [
+          { x: 0.1, y: 0.5, pressure: 0.2, timestamp: 0, tilt: -0.5 },
+          { x: 0.11, y: 0.5, pressure: 0.9, timestamp: 50, tilt: 0.5 },
+          { x: 0.9, y: 0.5, pressure: 0.9, timestamp: 100 },
+        ],
+      }],
+    } as unknown as LightPaintingContent;
+    const producer = paintCreative3dProducer(content, normalizeCreative3d('paint', {})) as { strokes: { p: number[]; c: number[] }[] };
+    const p = producer.strokes[0].p;
+    expect(p.length).toBe(15);
+    expect([p[2], p[3]]).toEqual([0.2, -0.5]);
+    // The slow start is slower than the fast flick at the end.
+    expect(p[4]).toBeLessThan(p[14]);
+    expect(producer.strokes[0].c[1]).toBe(0);
+  });
+
+  it('adds a practical behind a backlit piece and frames the surface on a long lens', () => {
+    const plain = creative3dScene({ kind: 'creative' }, normalizeCreative3d('text', {})).forge;
+    const lit = creative3dScene({ kind: 'creative' }, normalizeCreative3d('text', { backlight: true })).forge;
+    expect(lit.lights.length).toBe(plain.lights.length + 1);
+    expect(plain.camera.focalLength).toBe(85);
+    expect(plain.camera.target[2]).toBe(0);
+  });
+
+  it('gives a Lines layer a creative producer, and text the same object until it changes', () => {
+    const layer = { id: 'L', type: 'lines', linesContent: lines([line('a', [{ x: 0, y: 0 }, { x: 1, y: 1 }])], { render: 'apparition3d', material: 'laser' }) };
+    const params = creative3dForgeParams(layer as never) as { forge: { producers: { kind: string; material: string }[] } };
+    expect(params.forge.producers[0]).toMatchObject({ kind: 'creative', mode: 'lines', material: 'laser' });
+    // Text without a canvas (node): an empty mask, memoised by content.
+    const text = { id: 'T', type: 'text', textContent: { text: 'HI', apparition3d: { render: 'apparition3d' } } };
+    expect(creative3dForgeParams(text as never)).toBe(creative3dForgeParams(text as never));
+  });
+
+  it('reads pen tilt only from a pen', () => {
+    expect(penTilt({ pointerType: 'mouse', tiltX: 40 })).toBe(0);
+    expect(penTilt({ pointerType: 'pen', tiltX: -45, tiltY: 0 })).toBe(-0.5);
+    expect(penTilt({ pointerType: 'pen', tiltX: 90, tiltY: 90 })).toBe(1);
+  });
+});

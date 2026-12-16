@@ -110,6 +110,7 @@ import {
   type PlanetNativeGraphState,
 } from '$lib/renderer/shaders/webgpuPlanet';
 import { livePatternStates } from '../patterns/patternPlayback';
+import { creative3dOn } from '$lib/forge/creative3d';
 import { timelinePatternStates } from '../patterns/patternTimeline';
 import { paintPatternStates } from '../patterns/paintPatternStates';
 import { showCopyPieceId } from '../show/tracks/showTrackScene';
@@ -2108,6 +2109,10 @@ export class NativeRendererSync {
     }
     const effectPassRoute = this.nativeEffectPassRouteForLayer(layer, includeWarningDisabled);
     if (effectPassRoute) return effectPassRoute;
+    // Render: Apparition 3D on a Lines, Light Painting, Text or SVG layer (creative3d.ts).
+    if (creative3dOn(layer) && this.supportsNativeGraphRoute('forge')) {
+      return this.nativeInstrumentGraphRoute(layer, 'forge', includeWarningDisabled);
+    }
     if (layer.type === 'lines' && layer.linesContent && this.supportsNativeGraphRoute('lines')) {
       return this.nativeInstrumentGraphRoute(layer, 'lines', includeWarningDisabled);
     }

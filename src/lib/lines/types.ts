@@ -374,6 +374,8 @@ export const LINE_EFFECTS: { type: LineEffectType; label: string; title: string;
 
 export interface LinesContent {
   elements: LineElement[];
+  /** Render: 2D (default) or Apparition 3D (forge/creative3d.ts). */
+  apparition3d?: Partial<import('../forge/creative3d').Creative3dSettings>;
   backgroundColor: [number, number, number, number]; // RGBA 0-1
   selectedElementId: string | null;
   // Layer-level animation settings
