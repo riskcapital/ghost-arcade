@@ -903,6 +903,8 @@ pub(crate) struct ForgeLayer {
     pub(crate) model_texture: Option<wgpu::TextureView>,
     /// The `forge_models` upload each model mesh was last built from.
     model_generations: HashMap<String, u64>,
+    /// Each uploaded model's part starts (`upload_forge_model` `parts`).
+    model_parts: HashMap<String, Vec<u32>>,
     /// A logo pour's flat layer: its frame, size in pixels and source rect.
     pub(crate) logo_frame: Option<(wgpu::TextureView, (u32, u32), [f32; 4])>,
     pub(crate) width: u32,
@@ -1030,6 +1032,7 @@ impl ForgeLayer {
             splat_error: None,
             model_texture: None,
             model_generations: HashMap::new(),
+            model_parts: HashMap::new(),
             logo_frame: None,
             stages: 3,
             ambient: Ambient { sky: [0.004, 0.0045, 0.006], ground: [0.002, 0.0018, 0.0016], strips: 0.18 },
@@ -1114,6 +1117,7 @@ impl ForgeLayer {
             };
             self.meshes.insert(key.clone(), mesh);
         }
+        self.model_parts.insert(key.clone(), asset.parts.clone());
         self.model_generations.insert(key, asset.generation);
     }
 
@@ -1248,8 +1252,14 @@ impl ForgeLayer {
                     })
                 });
                 // No model3d graph buffers: the mesh the layer holds (`upload_forge_model`).
-                let own = m.collider.as_ref().and_then(|id| self.meshes.get(&format!("model:{id}"))).map(|g| (&g.vertices, &g.indices, g.index_count));
-                let mesh = collider.or(own).zip(model).map(|((vertices, indices, index_count), model)| ColliderMesh { vertices, indices, index_count, model });
+                let own_key = m.collider.as_ref().map(|id| format!("model:{id}"));
+                let own = own_key.as_ref().and_then(|k| self.meshes.get(k)).map(|g| (&g.vertices, &g.indices, g.index_count));
+                // Its parts (the file's meshes): glass voxelizes their union.
+                let parts: &[u32] = match (&collider, &own_key) {
+                    (None, Some(k)) => self.model_parts.get(k).map_or(&[], Vec::as_slice),
+                    _ => &[],
+                };
+                let mesh = collider.or(own).zip(model).map(|((vertices, indices, index_count), model)| ColliderMesh { vertices, indices, index_count, model, parts });
                 matter.logo_frame = self.logo_frame.clone();
                 matter.loop_period = desc.loop_period;
                 matter.step(device, queue, encoder, m, time, mesh);

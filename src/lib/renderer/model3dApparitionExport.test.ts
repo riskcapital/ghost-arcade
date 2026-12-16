@@ -40,6 +40,6 @@ describe('Apparition model export', () => {
     for (const finish of ['own', 'chrome', 'glass', 'coat-metal', 'brass', 'porcelain'] as const) {
       scenes[finish] = model3dApparitionParams({ ...layer, model3dContent: { ...layer.model3dContent!, apparitionFinish: finish } } as Layer);
     }
-    writeFileSync(join(dir, 'model-scenes.json'), JSON.stringify({ vertexCount: mesh.vertexCount, indexCount: mesh.indexCount, sourceId: 'gpu:model:model3d', scenes }));
+    writeFileSync(join(dir, 'model-scenes.json'), JSON.stringify({ vertexCount: mesh.vertexCount, indexCount: mesh.indexCount, parts: Array.from(mesh.parts ?? []), sourceId: 'gpu:model:model3d', scenes }));
   }, 120_000);
 });

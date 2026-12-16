@@ -628,6 +628,8 @@ pub(crate) struct ColliderMesh<'a> {
     pub(crate) indices: &'a wgpu::Buffer,
     pub(crate) index_count: u32,
     pub(crate) model: super::camera::Mat4,
+    /// Each part's first triangle (empty: one part): voxelized as a union.
+    pub(crate) parts: &'a [u32],
 }
 
 /// Frames between re-voxelizing a model collider that has not visibly
@@ -1400,7 +1402,7 @@ impl MatterLayer {
                     // sealed (separate parts, open seams), and inside/outside
                     // by ray parity then fills whole columns under them.
                     let shell = volume.voxel_size(sdf.min, sdf.max) * 1.5;
-                    volume.encode_voxelize(device, encoder, c.vertices, c.indices, c.index_count, c.model, shell);
+                    volume.encode_voxelize(device, encoder, c.vertices, c.indices, c.index_count, c.model, shell, c.parts);
                     volume.set_picture(device, encoder, &self.matter.sdf, None);
                     volume.hollow = 0.0;
                     // Its fine glass grid (FILL_GRID) shades with a wider gradient.
