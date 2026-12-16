@@ -13,6 +13,7 @@ export interface GraphNode {
   x: number;
   y: number;
   values: Record<string, ParamValue>;
+  layerControls?: Record<string, { mode?: 'pin' | 'hide'; label?: string }>;
 }
 
 export interface WireEnd {
@@ -27,6 +28,7 @@ export interface GraphWire {
 
 export interface ApparitionGraph {
   version: 1;
+  autoControls?: boolean;
   /** Bundle id the graph saves as. */
   id: string;
   label: string;

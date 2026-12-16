@@ -21,7 +21,15 @@ export interface CompileIssue {
   message: string;
 }
 
+export interface LayerSetting {
+  node: string;
+  param: string;
+  control: ParamControl;
+  slot?: number;
+}
+
 export interface CompileResult {
+  settings?: LayerSetting[];
   files?: BundleFiles;
   bundle?: ApparitionBundle;
   issues: CompileIssue[];
@@ -51,6 +59,12 @@ function controlKey(name: string, taken: Set<string>): string {
 }
 
 export function compileGraph(graph: ApparitionGraph): CompileResult {
+  return emitGraph(graph);
+}
+
+// First discover settings actually read by the active mesh/field variant.
+// Emit again only if a literal becomes a live uniform or manifest reference.
+function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult {
   const started = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const done = (r: Omit<CompileResult, 'ms'>): CompileResult => ({ ...r, ms: (typeof performance !== 'undefined' ? performance.now() : Date.now()) - started });
   const issues: CompileIssue[] = [];
@@ -145,6 +159,19 @@ export function compileGraph(graph: ApparitionGraph): CompileResult {
   }
   if (controls.length > PARAM_SLOTS) issues.push({ message: `${controls.length} controls; a system can expose ${PARAM_SLOTS}` });
 
+  const live = new Map<string, LayerSetting>();
+  for (const setting of plan ?? []) {
+    if (setting.slot === undefined) continue;
+    controls.push(setting.control);
+    live.set(setting.node + ':' + setting.param, setting);
+  }
+  const candidates = new Set<string>();
+  function binding(node: GraphNode, key: string) {
+    const id = node.id + ':' + key;
+    candidates.add(id);
+    return live.get(id);
+  }
+
   // Code-generation contexts. `used` records which wired pins a node read.
   const used = new Set<string>();
   const signalMemo = new Map<string, string>();
@@ -166,11 +193,15 @@ export function compileGraph(graph: ApparitionGraph): CompileResult {
       v: (key) => valueOf(node, def, key),
       n: (key) => {
         const from = wired(key);
-        return from ? signal(from.node, from.port, 'scalar') : lit(Number(valueOf(node, def, key)));
+        if (from) return signal(from.node, from.port, 'scalar');
+        const setting = binding(node, key);
+        return setting ? `param(${setting.slot}u)` : lit(Number(valueOf(node, def, key)));
       },
       col: (key) => {
         const from = wired(key);
         if (from) return signal(from.node, from.port, 'color');
+        const setting = binding(node, key);
+        if (setting) return `paramColor(${setting.slot}u)`;
         const c = linear(valueOf(node, def, key) as number[]);
         return `vec3f(${c.map(lit).join(', ')})`;
       },
@@ -180,7 +211,8 @@ export function compileGraph(graph: ApparitionGraph): CompileResult {
           if (controlKeys.has(from.node) && nodes.get(from.node)?.type !== 'colorControl') return `$${controlKeys.get(from.node)}`;
           issues.push({ node: node.id, message: `${def.label}: ${def.params.find((p) => p.key === key)?.label ?? key} can follow an Expose Control, not a live signal` });
         }
-        return Number(valueOf(node, def, key));
+        const setting = binding(node, key);
+        return setting ? '$' + setting.control.key : Number(valueOf(node, def, key));
       },
       mc: (key) => {
         const from = wired(key);
@@ -188,7 +220,8 @@ export function compileGraph(graph: ApparitionGraph): CompileResult {
           if (nodes.get(from.node)?.type === 'colorControl') return `$${controlKeys.get(from.node)}`;
           issues.push({ node: node.id, message: `${def.label}: ${key} can follow a Color Control only` });
         }
-        return linear(valueOf(node, def, key) as number[]);
+        const setting = binding(node, key);
+        return setting ? '$' + setting.control.key : linear(valueOf(node, def, key) as number[]);
       },
       slot: () => slots.get(node.id) ?? 0,
     };
@@ -336,7 +369,7 @@ ${entries}`;
     tags: ['studio'],
     meshes: meshes.map((m) => ({
       name: m.name, kind: m.shape.kind, maxStrips: m.shape.maxStrips, steps: m.shape.steps, lanes: m.shape.lanes,
-      count: m.shape.maxStrips, castsShadow: true, material: m.material,
+      count: binding(m.chain[0], 'count')?.control.key ?? m.shape.maxStrips, castsShadow: true, material: m.material,
     })),
     ...(glassNode?.def.glass ? { glass: glassNode.def.glass(ctx(glassNode.node)) } : {}),
     motion,
@@ -363,8 +396,54 @@ ${entries}`;
   }
 
   if (issues.length) return done({ issues });
+  if (!plan) {
+    const settings: LayerSetting[] = [];
+    const priority = new Map<LayerSetting, number>();
+    const repeats = new Map<string, number>();
+    for (const node of graph.nodes) {
+      const def = defs.get(node.id)!;
+      const params = def.params.filter(p => candidates.has(node.id + ':' + p.key) &&
+        !source(node.id, p.key) && ['number', 'int', 'color'].includes(p.kind));
+      if (!params.length) continue;
+      const occurrence = (repeats.get(node.type) ?? 0) + 1;
+      repeats.set(node.type, occurrence);
+      const group = def.label.slice(0, 20) + (occurrence > 1 ? ' ' + occurrence : '');
+      let rank = 0;
+      for (const p of params) {
+        const pref = node.layerControls?.[p.key];
+        // Key identity is independent of labels, positions and uniform order.
+        let hash = 2166136261;
+        for (const ch of JSON.stringify([node.id, node.type, p.key])) hash = Math.imul(hash ^ ch.charCodeAt(0), 16777619);
+        const key = 'node_' + (hash >>> 0).toString(36);
+        if (taken.has(key)) { issues.push({ node: node.id, message: 'Layer control key collision' }); continue; }
+        taken.add(key);
+        const base = { key, group, label: pref?.label?.trim().slice(0, 40) || p.label };
+        const value = valueOf(node, def, p.key);
+        const max = p.key === 'count' ? Number(value) : p.max;
+        if (p.kind !== 'color' && !(Number(max) > Number(p.min))) continue;
+        const control: ParamControl = p.kind === 'color'
+          ? { ...base, kind: 'color', default: value as [number, number, number] }
+          : { ...base, kind: 'slider', min: p.min!, max: max!, step: p.step ?? 0.01, default: Number(value) };
+        const setting = { node: node.id, param: p.key, control };
+        settings.push(setting);
+        if (pref?.mode === 'pin') priority.set(setting, -1);
+        else if (graph.autoControls && pref?.mode !== 'hide') priority.set(setting, rank++);
+      }
+    }
+    const room = PARAM_SLOTS - controls.length;
+    const ranked = [...priority.keys()].sort((a,b) => priority.get(a)! - priority.get(b)!);
+    if (ranked.filter(s => priority.get(s) === -1).length > room) {
+      issues.push({ message: 'Too many pinned layer controls. Unpin a setting or remove an Expose control.' });
+    }
+    const selected = new Set(ranked.slice(0, room));
+    let slot = controls.length;
+    for (const s of settings) if (selected.has(s)) s.slot = slot++;
+    if (issues.length) return done({ issues, settings });
+    if (selected.size) return done(emitGraph(graph, settings));
+    plan = settings;
+  }
   const files: BundleFiles = { manifest: JSON.stringify(manifest, null, 2), mesh, field };
   const parsed = parseBundle(files);
   for (const i of parsed.issues) issues.push({ message: `${i.file}: ${i.message}` });
-  return done({ files, bundle: parsed.bundle, issues });
+  return done({ files, bundle: parsed.bundle, issues, settings: plan });
 }

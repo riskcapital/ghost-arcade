@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { PARAM_SLOTS } from '../schema';
   import { tick } from 'svelte';
   import { completeWithAI } from '$lib/api/ai-client';
   import { compileGraph, type CompileResult } from '../compiler';
@@ -36,7 +37,7 @@
   }
   let { graph: initial }: Props = $props();
 
-  let graph = $state<ApparitionGraph>(initial ? JSON.parse(JSON.stringify(initial)) : GRAPH_TEMPLATES[0].make());
+  let graph = $state<ApparitionGraph>({ autoControls: true, ...(initial ? JSON.parse(JSON.stringify(initial)) : GRAPH_TEMPLATES[0].make()) });
   let choosing = $state(!initial);
   let selected = $state<string | null>(null);
   let selectedWire = $state<number | null>(null);
@@ -119,6 +120,7 @@
     restore(future, history);
   }
   function replace(next: ApparitionGraph) {
+    next.autoControls ??= true;
     mutate(() => (graph = next));
     selected = null;
     choosing = false;
@@ -360,6 +362,16 @@
   const wiredPin = (node: string, port: string) => graph.wires.find((w) => w.to.node === node && w.to.port === port);
 
   const choices = $derived(suggestions(graph, selectedNode, selectedWire));
+  function controlPreference(n: GraphNode, key: string, mode: string, label?: string) {
+    mutate(() => {
+      n.layerControls ??= {};
+      const prev = n.layerControls[key];
+      n.layerControls[key] = {
+        mode: mode === 'hide' || mode === 'pin' ? mode : undefined,
+        label: label === undefined ? prev?.label : label.trim(),
+      };
+    });
+  }
   function setValue(n: GraphNode, p: ParamDef, value: ParamValue) {
     if (scrub && scrub === n.id + p.key) n.values[p.key] = value;
     else mutate(() => (n.values[p.key] = value));
@@ -720,6 +732,19 @@
             <label class="check"><input type="checkbox" bind:checked={inStage} /> Preview in stage</label>
           {:else if previewStage}<small>Stage full · solo preview</small>{/if}
           <Monitor {scene} />
+          <details class="publish-controls">
+            <summary>Layer controls · {result.bundle?.manifest.controls.length ?? 0}/{PARAM_SLOTS}</summary>
+            <label class="check"><input type="checkbox" checked={graph.autoControls}
+              onchange={() => mutate(() => (graph.autoControls = !graph.autoControls))} /> Auto-fill controls</label>
+            <p class="hint">Pin a setting to keep it on the layer. Wired settings follow their source.</p>
+            {#each result.bundle?.manifest.controls ?? [] as c}
+              {@const setting = result.settings?.find(s => s.control.key === c.key)}
+              <button onclick={() => {
+                selected = setting?.node ?? graph.nodes.find(n => n.values.name === c.label)?.id ?? null;
+                selectedWire = null;
+              }}>{c.group} · {c.label}</button>
+            {/each}
+          </details>
         {/if}
         {#if selectedWire !== null}<button onclick={removeSelected}>Disconnect cable</button>{/if}
         {#if choices.length}
@@ -736,6 +761,8 @@
           <p class="desc">{selectedDef.description}</p>
           {#each selectedDef.params as p (p.key)}
             {@const wire = wiredPin(selectedNode.id, p.key)}
+            {@const setting = result.settings?.find(s => s.node === selectedNode?.id && s.param === p.key)}
+            {@const pref = selectedNode.layerControls?.[p.key]}
             <label class="param">
               <span class="plabel">{p.label}</span>
               {#if wire}
@@ -797,6 +824,20 @@
                 />
               {/if}
             </label>
+            {#if setting}
+              <div class="publish-setting">
+                <select aria-label="Layer visibility" value={pref?.mode ?? 'auto'}
+                  onchange={e => controlPreference(selectedNode!, p.key, e.currentTarget.value)}>
+                  <option value="auto">{setting.slot !== undefined && !pref?.mode ? 'Auto ✓' : 'Auto'}</option>
+                  <option value="pin">Pin</option>
+                  <option value="hide">Hide</option>
+                </select>
+                {#if setting.slot !== undefined}
+                  <input aria-label="Layer label" placeholder={p.label} maxlength="40" value={pref?.label ?? ''}
+                    onchange={e => controlPreference(selectedNode!, p.key, pref?.mode ?? 'auto', e.currentTarget.value)} />
+                {/if}
+              </div>
+            {/if}
           {/each}
           <button class="remove" onclick={removeSelected}>Delete node</button>
         {:else}
@@ -1224,6 +1265,12 @@
     margin: 0 0 10px;
     line-height: 1.4;
   }
+  .publish-controls { margin: 10px 0; font-size: 12px; }
+  .publish-controls summary { cursor: pointer; color: var(--accent); }
+  .publish-controls button { display: block; text-align: left; width: 100%; margin: 3px 0; }
+  .publish-setting { display: flex; gap: 5px; margin: -5px 0 12px; }
+  .publish-setting input, .publish-setting select { min-width: 0; padding: 3px; color: inherit; background: #191c23; border: 1px solid #ffffff25; border-radius: 4px; font-size: 11px; }
+  .publish-setting input { flex: 1; }
   .param {
     display: flex;
     flex-direction: column;
