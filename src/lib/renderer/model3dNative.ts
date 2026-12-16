@@ -47,6 +47,9 @@ export interface Model3DNativeMesh {
   diagonal: number;
   /** The file's own animations (glTF / FBX clips), when it has any. */
   animator?: Model3DNativeAnimator | null;
+  /** The first triangle of each part (one per mesh in the file): Apparition
+   *  voxelizes each part's inside on its own and takes their union. */
+  parts?: Uint32Array;
 }
 
 /**
@@ -233,8 +236,10 @@ export async function loadModel3DNativeMesh(
   const indices = new Uint32Array(Math.ceil(indexTotal / triStride / 3) * 3 + 3);
   let vertWrite = 0;
   let idxWrite = 0;
+  const partStarts: number[] = [];
   for (const g of geoms) {
     const e = g.e;
+    if (partStarts[partStarts.length - 1] !== idxWrite / 3) partStarts.push(idxWrite / 3);
     nm.getNormalMatrix(e.matrix);
     const vertBase = vertWrite;
     g.vertBase = vertBase;
@@ -371,6 +376,7 @@ export async function loadModel3DNativeMesh(
     buffer: vertexBuffer,
     indices: indices.subarray(0, idxWrite),
     indexCount: idxWrite,
+    parts: Uint32Array.from(partStarts.filter((t) => t < idxWrite / 3)),
     vertexCount: write,
     sourceVertexCount: uniqueTotal,
     faceCount: Math.round(triTotal),

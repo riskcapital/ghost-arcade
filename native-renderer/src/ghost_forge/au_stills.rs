@@ -206,7 +206,9 @@ fn au_stills() {
     let cloud = GaussianCloud::from_reader(std::io::BufReader::new(scan), 2_000_000).unwrap();
     let scenes: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("model-scenes.json")).unwrap()).unwrap();
     let source_id = scenes["sourceId"].as_str().unwrap().to_string();
-    super::forge_models::put(&source_id, &std::fs::read(dir.join("model-vertices.bin")).unwrap(), &std::fs::read(dir.join("model-indices.bin")).unwrap()).unwrap();
+    let parts: Vec<u32> = scenes["parts"].as_array().map_or_else(Vec::new, |a| a.iter().filter_map(Value::as_u64).map(|t| t as u32).collect());
+    eprintln!("[au] model parts: {}", parts.len());
+    super::forge_models::put(&source_id, &std::fs::read(dir.join("model-vertices.bin")).unwrap(), &std::fs::read(dir.join("model-indices.bin")).unwrap(), parts).unwrap();
     let asset = super::forge_models::get(&source_id).unwrap();
     eprintln!("[au] model: {} vertices, {} triangles; splat: {} Gaussians", asset.vertices.len(), asset.indices.len() / 3, cloud.gaussians.len());
     let mut s = Stills { gpu, dir: dir.clone(), width, height, cloud, model: Some((source_id.clone(), asset)) };

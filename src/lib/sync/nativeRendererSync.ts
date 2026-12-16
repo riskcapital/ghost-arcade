@@ -933,6 +933,8 @@ export class NativeRendererSync {
         source_id: sourceId,
         vertices_b64: encodeSplatBufferBase64(mesh.buffer),
         indices_b64: encodeSplatBufferBase64(new Float32Array(mesh.indices.buffer, mesh.indices.byteOffset, mesh.indices.length)),
+        // Each part's first triangle: glass voxelizes the parts' union.
+        parts: Array.from(mesh.parts ?? []),
       } as unknown as RendererCommand);
       state.meshUploadedSig = `apparition|${fileSig}`;
     }
