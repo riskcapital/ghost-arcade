@@ -50,9 +50,15 @@ pub(crate) struct GoboAtlas {
 
 impl GoboAtlas {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
+        Self::with_size(device, GOBO_SIZE)
+    }
+
+    /// Slots of `size`² (the sims' projectors throw full pictures, sharper
+    /// than a lamp's gobo needs).
+    pub(crate) fn with_size(device: &wgpu::Device, size: u32) -> Self {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Forge Gobos"),
-            size: wgpu::Extent3d { width: GOBO_SIZE, height: GOBO_SIZE, depth_or_array_layers: GOBO_SLOTS },
+            size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: GOBO_SLOTS },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,

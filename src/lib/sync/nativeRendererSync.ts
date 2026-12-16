@@ -110,6 +110,7 @@ import {
   type PlanetNativeGraphState,
 } from '$lib/renderer/shaders/webgpuPlanet';
 import { livePatternStates } from '../patterns/patternPlayback';
+import { creative3dOn } from '$lib/forge/creative3d';
 import { timelinePatternStates } from '../patterns/patternTimeline';
 import { paintPatternStates } from '../patterns/paintPatternStates';
 import { showCopyPieceId } from '../show/tracks/showTrackScene';
@@ -154,6 +155,8 @@ import {
   MODEL3D_VERTEX_VEC4S,
   type Model3DNativeMesh,
 } from '$lib/renderer/model3dNative';
+import { model3dApparitionSourceId, model3dUsesApparition } from '$lib/renderer/model3dApparition';
+import { splatUsesForge } from '$lib/splat/splatForge';
 import {
   buildSmoke3DNativeComputeGraph,
   buildSmoke3DNativePrecompileCommands,
@@ -201,6 +204,7 @@ import {
   type VolumetricSpheresNativeGraphState,
 } from '$lib/renderer/shaders/webgpuVolumetricSpheresShader';
 import { buildNativeEffectPassChainGraph, buildCompositeEffectPassChainGraph, buildNativeEffectPassPrecompileCommands, type NativeEffectPassId } from '$lib/renderer/nativeEffectPass';
+import { usesInteractiveStage } from '$lib/forge/interactiveStage';
 import { buildNativePluginGraph, buildNativeHandInputUpdate, buildNativePluginPrecompileCommands, type NativePluginGraphState } from '$lib/renderer/nativePluginGraphs';
 import {
   nativePluginEffectType,
@@ -877,7 +881,11 @@ export class NativeRendererSync {
     /** Clock of the file's own animation, advanced while it plays. */
     animTime: number;
     lastPoseFrame: number;
+    /** Wall clock of the last Apparition pose (its mesh is posed here, not by a graph). */
+    animWall?: number;
   }>();
+  /** Apparition model meshes the core holds for layers that are gone. */
+  private apparitionModelRemovals = new Set<string>();
 
   private nativeModel3DStateFor(layerId: string) {
     let state = this.nativeModel3DState.get(layerId);
@@ -887,6 +895,67 @@ export class NativeRendererSync {
     }
     return state;
   }
+
+  /**
+   * A model layer drawn by Apparition (model3dApparition.ts): load its mesh
+   * as the classic graph does, then send it once (and each re-pose of the
+   * file's own animation) by `upload_forge_model`, and its texture as the
+   * `<sourceId>:model3d-texture` source frame the core's model look samples.
+   */
+  private queueApparitionModelUploads(layer: Layer, commands: RendererCommand[]) {
+    const content = layer.model3dContent!;
+    const state = this.nativeModel3DStateFor(layer.id);
+    const fileSig = `${content.modelData}|${content.modelFormat}`;
+    if (state.fileSig !== fileSig) {
+      state.fileSig = fileSig;
+      state.mesh = null;
+      void this.loadNativeModel3DMesh(layer.id, content, fileSig);
+    }
+    const mesh = state.mesh;
+    if (!mesh) return;
+    const sourceId = model3dApparitionSourceId(layer.id);
+    let posed = false;
+    const animator = mesh.animator;
+    const frame = this.apparitionModelFrame = (this.apparitionModelFrame + 1) % 1_000_000_000;
+    if (animator && content.useFileAnimation !== false) {
+      const now = performance.now() / 1000;
+      const dt = state.lastPoseFrame < 0 ? 0 : Math.min(0.25, Math.max(0, now - (state.animWall ?? now)));
+      state.animWall = now;
+      const speed = Number(content.fileAnimationSpeed ?? content.animationSpeed ?? 1);
+      state.animTime += dt * (Number.isFinite(speed) ? speed : 1);
+      const every = Math.max(1, Math.ceil(mesh.vertexCount / 150_000));
+      if (state.lastPoseFrame < 0 || frame - state.lastPoseFrame >= every) {
+        animator.pose(state.animTime);
+        state.lastPoseFrame = frame;
+        posed = true;
+      }
+    }
+    if (state.meshUploadedSig !== `apparition|${fileSig}` || posed) {
+      commands.push({
+        type: 'upload_forge_model',
+        source_id: sourceId,
+        vertices_b64: encodeSplatBufferBase64(mesh.buffer),
+        indices_b64: encodeSplatBufferBase64(new Float32Array(mesh.indices.buffer, mesh.indices.byteOffset, mesh.indices.length)),
+        // Each part's first triangle: glass voxelizes the parts' union.
+        parts: Array.from(mesh.parts ?? []),
+      } as unknown as RendererCommand);
+      state.meshUploadedSig = `apparition|${fileSig}`;
+    }
+    if (mesh.texture && state.textureUploadedSig !== `apparition|${fileSig}`) {
+      state.textureSeq += 1;
+      commands.push({
+        type: 'upload_source_frame',
+        source_id: `${sourceId}:model3d-texture`,
+        seq: state.textureSeq,
+        width: mesh.texture.width,
+        height: mesh.texture.height,
+        rgba_b64: encodeAtlasBase64(mesh.texture.rgba),
+      } as unknown as RendererCommand);
+      state.textureUploadedSig = `apparition|${fileSig}`;
+    }
+  }
+
+  private apparitionModelFrame = 0;
 
   private async loadNativeModel3DMesh(layerId: string, content: Model3DContent, fileSig: string) {
     const state = this.nativeModel3DStateFor(layerId);
@@ -2076,6 +2145,12 @@ export class NativeRendererSync {
     // (the ink layer draws it); the layer itself stays out of the mix.
     if (!layer.visible && !this.pouredOver(layer)) return null;
     const pluginKind = nativePluginEffectType(layer.source?.effectSource?.effectType);
+    // Apparition Interactive Stage: an Interactive scene's 3D world is drawn
+    // by the core's Forge (interactiveStage.ts); without it (Compatibility
+    // Mode, or the world set to Classic) the Studio's own graph draws it.
+    if (pluginKind === 'performer-world' && usesInteractiveStage(layer.source?.effectSource?.interactiveScene) && this.supportsNativeGraphRoute('forge')) {
+      return this.nativeInstrumentGraphRoute(layer, 'forge', includeWarningDisabled);
+    }
     if (pluginKind) {
       if (!this.supportsNativeGraphRoute(pluginKind)) return null;
       if (nativePluginUnavailableReason(layer.source?.effectSource)) return null;
@@ -2101,6 +2176,10 @@ export class NativeRendererSync {
     }
     const effectPassRoute = this.nativeEffectPassRouteForLayer(layer, includeWarningDisabled);
     if (effectPassRoute) return effectPassRoute;
+    // Render: Apparition 3D on a Lines, Light Painting, Text or SVG layer (creative3d.ts).
+    if (creative3dOn(layer) && this.supportsNativeGraphRoute('forge')) {
+      return this.nativeInstrumentGraphRoute(layer, 'forge', includeWarningDisabled);
+    }
     if (layer.type === 'lines' && layer.linesContent && this.supportsNativeGraphRoute('lines')) {
       return this.nativeInstrumentGraphRoute(layer, 'lines', includeWarningDisabled);
     }
@@ -2116,7 +2195,7 @@ export class NativeRendererSync {
     // Forge mode: the core relights and shatters the scan (splatForge.ts).
     // Off, or with no file the core can open, the point graph draws it.
     if (
-      layer.type === 'splat' && layer.splatContent?.filePath && layer.splatContent.forgeMode === true &&
+      layer.type === 'splat' && layer.splatContent?.filePath && splatUsesForge(layer.splatContent) &&
       this.supportsNativeGraphRoute('forge') && splatForgeLayerPath(layer.splatContent)
     ) {
       return this.nativeInstrumentGraphRoute(layer, 'forge', includeWarningDisabled);
@@ -2127,6 +2206,11 @@ export class NativeRendererSync {
     }
     if (layer.type === 'splat' && layer.splatContent?.filePath && this.supportsNativeGraphRoute('splat')) {
       return this.nativeInstrumentGraphRoute(layer, 'splat', includeWarningDisabled);
+    }
+    // A 3D model: Apparition draws it (model3dApparition.ts) unless it uses
+    // an effect only the classic model3d graph draws, or Apparition is off.
+    if (layer.type === 'model3d' && model3dUsesApparition(layer.model3dContent) && this.supportsNativeGraphRoute('forge')) {
+      return this.nativeInstrumentGraphRoute(layer, 'forge', includeWarningDisabled);
     }
     if (layer.type === 'model3d' && layer.model3dContent?.modelData && this.supportsNativeGraphRoute('model3d')) {
       return this.nativeInstrumentGraphRoute(layer, 'model3d', includeWarningDisabled);
@@ -5241,6 +5325,10 @@ export class NativeRendererSync {
     // works its overrides out again from it, so a value an engine stopped
     // moving goes back to the stored one instead of staying on.
     const commands: RendererCommand[] = [];
+    for (const sourceId of this.apparitionModelRemovals) {
+      commands.push({ type: 'upload_forge_model', source_id: sourceId, remove: true } as unknown as RendererCommand);
+    }
+    this.apparitionModelRemovals.clear();
     // Mapping composition FX: rebuilt every frame, because the core drains
     // its post-composite queue each render and the uniforms carry time.
     const compositeFxCommand = this.compositeEffectGraphCommand(width, height);
@@ -5425,6 +5513,10 @@ export class NativeRendererSync {
       }
       const effectiveVisible = layer.visible && !nativeLayerBlocked && !hiddenBySolo(soloId, layer.id, soloLayerIds);
       const nativeGraphRoute = nativeLayerBlocked ? null : nativeGraphRouteCandidate;
+      // A 3D model in Apparition: its mesh and texture go to the core directly.
+      if (nativeGraphRoute?.kind === 'forge' && layer.type === 'model3d' && layer.model3dContent) {
+        this.queueApparitionModelUploads(layer, commands);
+      }
       if (effectiveVisible && nativeGraphRoute && NATIVE_AUDIO_VISUAL_KINDS.has(nativeGraphRoute.kind)) {
         this.audioVisualSeen = true;
         const followed = layer.gpuLayerContent?.params?.audioSource;
@@ -6541,7 +6633,10 @@ export class NativeRendererSync {
       if (!liveLayerIds.has(layerId)) this.nativeTextState.delete(layerId);
     });
     this.nativeModel3DState.forEach((_state, layerId) => {
-      if (!liveLayerIds.has(layerId)) this.nativeModel3DState.delete(layerId);
+      if (!liveLayerIds.has(layerId)) {
+        this.nativeModel3DState.delete(layerId);
+        this.apparitionModelRemovals.add(model3dApparitionSourceId(layerId));
+      }
     });
     this.nativeSvgState.forEach((_state, layerId) => {
       if (!liveLayerIds.has(layerId)) this.nativeSvgState.delete(layerId);

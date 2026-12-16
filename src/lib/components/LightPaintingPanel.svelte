@@ -1,4 +1,6 @@
 <script context="module" lang="ts">
+  import { penTilt } from '$lib/forge/creative3d';
+  import Creative3dControls from './Creative3dControls.svelte';
   import { writable } from 'svelte/store';
   import { LIGHT_PAINTING_BRUSH_TYPES } from '../lightpainting/brushTypes';
   import { createDefaultLightPaintingBrush as _createBrush } from '../types';
@@ -312,7 +314,7 @@
     if (isEditingStroke) deselectStroke();
     const coords = getCanvasCoords(e), pixel = getOverlayPixelCoords(e);
     isDrawing = true; strokeStartTime = performance.now();
-    currentStrokePoints = [{ x: coords.x, y: coords.y, pressure: (e as any).pressure ?? 0.5, timestamp: 0 }];
+    currentStrokePoints = [{ x: coords.x, y: coords.y, pressure: (e as any).pressure ?? 0.5, timestamp: 0, tilt: penTilt(e as PointerEvent) }];
     lastSmoothedPoint = { x: coords.x, y: coords.y };
     lastRawStrokePoint = null;
     livePreviewPoints = [pixel];
@@ -357,7 +359,7 @@
     const dx = smoothed.x - lastPt.x, dy = smoothed.y - lastPt.y;
     if (dx * dx + dy * dy < STROKE_MIN_DIST * STROKE_MIN_DIST) return false;
 
-    currentStrokePoints.push({ x: smoothed.x, y: smoothed.y, pressure, timestamp });
+    currentStrokePoints.push({ x: smoothed.x, y: smoothed.y, pressure, timestamp, tilt: penTilt(sample) });
     // Preview the smoothed point (not the raw pointer) so the live line
     // matches the stroke that gets committed.
     livePreviewPoints.push(normToOverlayPx(smoothed.x, smoothed.y));
@@ -1233,6 +1235,7 @@
       <div class="lp-header">
         <span class="lp-title">Light painting</span>
       </div>
+      {#if layer}<div class="c3d-wrap"><Creative3dControls {layer} /></div>{/if}
 
       <!-- Draw / Edit toggle -->
       <div class="lp-row">

@@ -86,6 +86,7 @@ pub(crate) const DIRECT_METHODS: &[&str] = &["set_projection_sim_meshes", "updat
 /// Batch command types (`submit_batch`, `submit_commands`) whose handlers do.
 pub(crate) const DIRECT_COMMANDS: &[&str] = &[
     "update_native_graph_buffer",
+    "upload_forge_model",
     "upload_source_frame",
     "upload_native_point_cloud",
     "set_audio_spectrum",

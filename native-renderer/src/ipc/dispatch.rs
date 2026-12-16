@@ -251,6 +251,7 @@ impl App {
             "set_projection_sim_view" => self.set_projection_sim_view(&req.params),
             "set_projection_sim_overlay" => self.set_projection_sim_overlay(&req.params),
             "projection_sim_view_snapshot" => self.projection_sim_view_snapshot(&req.params),
+            "apparition_sim_frame" => self.apparition_sim_frame(&req.params),
             "get_projection_sim_scene_summary" => {
                 Ok(json!(self.projection_sim_scene_summary.clone()))
             }
@@ -842,6 +843,14 @@ impl App {
                     }
                 }
                 "set_native_graph_layer" => self.apply_native_graph_layer(command),
+                "upload_forge_model" => {
+                    if let Err(err) = crate::ghost_forge::forge_models::apply_command(command) {
+                        self.last_shader_error = Some(err);
+                        dropped = dropped.saturating_add(1);
+                        continue;
+                    }
+                    self.pending_render_retry = true;
+                }
                 "update_native_graph_buffer" => {
                     if let Err(err) = self.apply_update_native_graph_buffer(command) {
                         self.last_shader_error = Some(err);

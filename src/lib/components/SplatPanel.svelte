@@ -35,7 +35,7 @@
     SPLAT_AUTOMATABLE_PARAM_MAP,
     type SplatParamDescriptor,
   } from '../splat/splatParamSchema';
-  import { SPLAT_FORGE_PARAMS, splatForgeValue } from '../splat/splatForge';
+  import { SPLAT_FORGE_PARAMS, splatForgeValue, splatUsesForge } from '../splat/splatForge';
   import { splatForgeLayerPath } from '../sync/native/media';
   import {
     SPLAT_IMPORT_ORIENTATION_OPTIONS,
@@ -765,7 +765,7 @@
             <label title="Render with Apparition: real spot lights, shadows and haze relight the scan, and a beat shatters it into shards that spring back.">
               <input
                 type="checkbox"
-                checked={sc.forgeMode === true}
+                checked={splatUsesForge(sc)}
                 onchange={(e) => doUpdate({ forgeMode: (e.target as HTMLInputElement).checked })}
                 data-midi-path="map:splat:forgeMode"
                 data-midi-label="Apparition"
@@ -774,7 +774,7 @@
               Relight and shatter
             </label>
           </div>
-          {#if sc.forgeMode === true}
+          {#if splatUsesForge(sc)}
             {#if !splatForgeLayerPath(sc)}
               <p class="section-note">Apparition reads the file from disk. Load the file again from disk to use it.</p>
             {/if}

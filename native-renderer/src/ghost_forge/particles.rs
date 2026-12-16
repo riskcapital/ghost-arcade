@@ -2149,6 +2149,7 @@ mod tests {
             focus_distance: 5.2,
             near: 0.1,
             far: 40.0,
+            ..Camera::default()
         };
 
         for mode in [RenderMode::Hybrid, RenderMode::Spheres, RenderMode::Volumetric, RenderMode::Streaks] {
@@ -2170,6 +2171,7 @@ mod tests {
                     particles: None,
                     swarm: None,
                     particle_systems: vec![&sys],
+                    fields: Vec::new(),
                     splats: Vec::new(),
                     time: t,
                 };
@@ -2258,6 +2260,7 @@ mod tests {
                 focus_distance: 4.7,
                 near: 0.1,
                 far: 40.0,
+                ..Camera::default()
             };
             sys.update(&gpu.queue, &spec, IDENTITY, t, false, 0.0);
             let scene = ForgeScene {
@@ -2286,6 +2289,7 @@ mod tests {
                 particles: None,
                 swarm: None,
                 particle_systems: vec![&sys],
+                fields: Vec::new(),
                 splats: Vec::new(),
                 time: t,
             };

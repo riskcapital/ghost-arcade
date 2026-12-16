@@ -1,0 +1,1126 @@
+//! Apparition Interactive Stage (`kind: "interactive"`): the Interactive
+//! Studio's world (mapped outlines on a wall, or a scanned room's faces) as
+//! beveled colliders in the shared forge frame, with orbs that bounce off
+//! them, theatrical light, haze and lens.
+//!
+//! The world is the Studio's own (`worldGeometry.ts`): faces, each a flat
+//! outline on a plane with a solid behind it, which way is down, the plane
+//! behind or under everything, and for the wall the floor ledge and the
+//! front pane. Each face becomes a beveled prism (chamfered front edges, so
+//! the rim light draws a line along every ledge); the orbs collide with the
+//! exact same prisms on the GPU (`interactive_stage.wgsl`, the maths of the
+//! Studio's `cs_balls_step`) and are skinned into forge meshes, so they
+//! land in the G-buffer, cast shadows and pick up SSR like any surface.
+//!
+//! Two looks: `sculpture` shades the faces with a material preset in a
+//! studio environment; `realObjects` makes every surface a black catcher
+//! (no ambient, no environment) that shows only the light and shadow falling
+//! on it, for projection onto the real objects.
+//!
+//! `scene` expands the app's `interactiveStage` description into a whole
+//! forge scene (fog, optics, ambient, the dust), so the look's defaults live
+//! here and the app sends only the world and its choices.
+
+use serde_json::{json, Value};
+
+use super::camera::{Camera, Vec3, cross, dot, normalize, sub};
+use super::gbuffer::{GpuMesh, Material, MeshDraw, Vertex, VERTEX_BYTES};
+use super::kinetic::AudioMotion;
+use super::SpotLight;
+
+const SHADER: &str = include_str!("interactive_stage.wgsl");
+pub(crate) const MAX_FACES: usize = 64;
+pub(crate) const MAX_POINTS: usize = 64;
+pub(crate) const MAX_ORBS: u32 = 1024;
+const SUBSTEPS: u32 = 4;
+/// Shell sphere: rings x segments (smooth enough for a mirror at 1080p).
+const RINGS: u32 = 20;
+const SEGMENTS: u32 = 32;
+/// Band ring: segments around x tube sides.
+const BAND_SEGMENTS: u32 = 40;
+const BAND_SIDES: u32 = 4;
+/// The wall relief's height (relief.ts `WALL_HEIGHT`).
+pub(crate) const WALL_HEIGHT: f32 = 4.0;
+/// How far the wall world is lifted when drawn: its foot clear of the
+/// forge's ground (fog height, floor occlusion). Physics stays in the
+/// Studio's own frame.
+const WALL_LIFT: f32 = WALL_HEIGHT * 0.5 + 0.6;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Surface {
+    Obsidian,
+    Limestone,
+    Chrome,
+    Brass,
+    CrystalGlass,
+    Alabaster,
+    /// A real object in front of the projector: black, shows only light.
+    RealObject,
+}
+
+impl Surface {
+    pub(crate) fn parse(name: &str) -> Self {
+        match name.trim().to_ascii_lowercase().replace(['_', ' '], "-").as_str() {
+            "obsidian" | "basalt" => Self::Obsidian,
+            "chrome" | "mirror" => Self::Chrome,
+            "brass" | "gold" => Self::Brass,
+            "crystal-glass" | "crystal" | "glass" => Self::CrystalGlass,
+            "alabaster" | "porcelain" => Self::Alabaster,
+            "real-object" | "light" | "catcher" => Self::RealObject,
+            // The Studio's legacy finishes: stone, matte, neon, ink.
+            "matte" | "ink" => Self::Obsidian,
+            _ => Self::Limestone,
+        }
+    }
+
+    pub(crate) fn material(self) -> Material {
+        use super::gbuffer::{Finish, MicroPattern};
+        let base = Material { albedo: [0.5; 3], roughness: 0.5, metallic: 0.0, emissive: [0.0; 3], clearcoat: 0.0, fade: 0.0, finish: Finish::NONE };
+        match self {
+            Self::Obsidian => Material {
+                albedo: [0.006, 0.006, 0.007], roughness: 0.04, clearcoat: 1.0, ..base
+            },
+            Self::Limestone => Material {
+                albedo: [0.58, 0.54, 0.47], roughness: 0.8,
+                finish: Finish { micro: MicroPattern::Stone, micro_scale: 22.0, micro_strength: 0.55, sss: 0.08, ..Finish::NONE }, ..base
+            },
+            Self::Chrome => Material { albedo: [0.9, 0.91, 0.93], roughness: 0.05, metallic: 1.0, ..base },
+            Self::Brass => Material {
+                albedo: [0.93, 0.64, 0.3], roughness: 0.24, metallic: 1.0, clearcoat: 0.2,
+                finish: Finish { anisotropy: 0.75, micro: MicroPattern::Brushed, micro_scale: 60.0, micro_strength: 0.35, ..Finish::NONE }, ..base
+            },
+            Self::CrystalGlass => Material {
+                albedo: [0.018, 0.022, 0.028], roughness: 0.04, clearcoat: 1.0,
+                finish: Finish { iridescence: 0.22, film_thickness_nm: 540.0, film_ior: 1.52, micro: MicroPattern::Frost, micro_scale: 30.0, micro_strength: 0.12, ..Finish::NONE }, ..base
+            },
+            Self::Alabaster => Material {
+                albedo: [0.86, 0.82, 0.76], roughness: 0.42, clearcoat: 0.3,
+                finish: Finish { sss: 0.85, sss_color: [1.0, 0.76, 0.58], attenuation: 6.0, ..Finish::NONE }, ..base
+            },
+            Self::RealObject => Material { albedo: [0.62; 3], roughness: 0.95, ..base },
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OrbFinish {
+    Mercury,
+    Crystal,
+    Obsidian,
+    Emissive,
+    SoapFilm,
+}
+
+impl OrbFinish {
+    pub(crate) fn parse(name: &str) -> Self {
+        match name.trim().to_ascii_lowercase().replace(['_', ' '], "-").as_str() {
+            "crystal" | "glass" => Self::Crystal,
+            "obsidian" | "volcanic" => Self::Obsidian,
+            "emissive" | "filament" | "filaments" | "neon" => Self::Emissive,
+            "soap" | "soap-film" | "oil" | "iridescent" => Self::SoapFilm,
+            _ => Self::Mercury,
+        }
+    }
+
+    /// The shell, and the band about it (none: no band).
+    pub(crate) fn materials(self, glow: Vec3) -> (Material, Option<Material>) {
+        use super::gbuffer::Finish;
+        let base = Material { albedo: [0.5; 3], roughness: 0.5, metallic: 0.0, emissive: [0.0; 3], clearcoat: 0.0, fade: 0.0, finish: Finish::NONE };
+        match self {
+            Self::Mercury => (Material { albedo: [0.9, 0.91, 0.93], roughness: 0.03, metallic: 1.0, ..base }, None),
+            Self::Crystal => (Material {
+                albedo: [0.02, 0.024, 0.03], roughness: 0.03, clearcoat: 1.0,
+                finish: Finish { iridescence: 0.35, film_thickness_nm: 620.0, film_ior: 1.6, ..Finish::NONE }, ..base
+            }, None),
+            Self::Obsidian => (
+                Material { albedo: [0.014, 0.013, 0.012], roughness: 0.3, clearcoat: 0.8, ..base },
+                Some(Material { albedo: [0.05, 0.02, 0.01], roughness: 0.6, emissive: [3.2, 0.9, 0.18], ..base }),
+            ),
+            Self::Emissive => (
+                Material { albedo: [0.08, 0.085, 0.09], roughness: 0.22, metallic: 1.0, ..base },
+                Some(Material { albedo: [0.02; 3], roughness: 0.4, emissive: glow, ..base }),
+            ),
+            Self::SoapFilm => (Material {
+                albedo: [0.03, 0.03, 0.035], roughness: 0.04, clearcoat: 1.0,
+                finish: Finish { iridescence: 1.0, film_thickness_nm: 420.0, film_ior: 1.33, ..Finish::NONE }, ..base
+            }, None),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Look {
+    /// Shaded Sculpture: the faces in their material, a studio around them.
+    Sculpture,
+    /// Real Objects: every surface a black catcher of light and shadow.
+    RealObjects,
+}
+
+/// A face of the world: an outline on a plane with a solid `depth` behind it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Face {
+    pub(crate) origin: Vec3,
+    pub(crate) u: Vec3,
+    pub(crate) v: Vec3,
+    pub(crate) points: Vec<[f32; 2]>,
+    pub(crate) depth: f32,
+    pub(crate) surface: Option<Surface>,
+}
+
+impl Face {
+    pub(crate) fn n(&self) -> Vec3 {
+        normalize(cross(self.u, self.v))
+    }
+    fn at(&self, p: [f32; 2], z: f32) -> Vec3 {
+        let n = self.n();
+        std::array::from_fn(|k| self.origin[k] + self.u[k] * p[0] + self.v[k] * p[1] + n[k] * z)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Orbs {
+    pub(crate) count: u32,
+    pub(crate) radius: f32,
+    pub(crate) variety: f32,
+    pub(crate) bounce: f32,
+    pub(crate) friction: f32,
+    pub(crate) finish: OrbFinish,
+    pub(crate) glow: Vec3,
+    /// Seconds an orb lives before it shrinks out and falls in again (0: forever).
+    pub(crate) lifetime: f32,
+    /// Share of hero orbs, a little over twice the size.
+    pub(crate) hero: f32,
+    /// Spawn box: centre and half extent (Studio frame).
+    pub(crate) spawn: (Vec3, Vec3),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Settings {
+    pub(crate) look: Look,
+    pub(crate) surface: Surface,
+    pub(crate) wall_surface: Surface,
+    pub(crate) faces: Vec<Face>,
+    /// `true`: the wall relief (wall plane, floor ledge, front pane).
+    pub(crate) wall: bool,
+    pub(crate) aspect: f32,
+    pub(crate) bevel: f32,
+    pub(crate) down: Vec3,
+    pub(crate) gravity: f32,
+    pub(crate) plane: Option<(Vec3, f32)>,
+    pub(crate) pane: f32,
+    pub(crate) floor: Option<(f32, f32)>,
+    pub(crate) center: Vec3,
+    pub(crate) radius: f32,
+    /// The projector the output is seen from: position, target, vertical fov (degrees).
+    pub(crate) eye: (Vec3, Vec3, f32),
+    pub(crate) f_stop: f32,
+    pub(crate) orbs: Orbs,
+    /// Key, rim and practical power (0..), the practical's procedural gobo (0..1).
+    pub(crate) key: f32,
+    pub(crate) rim: f32,
+    pub(crate) practical: f32,
+    pub(crate) gobo: f32,
+    pub(crate) motion: AudioMotion,
+    /// The wall was laid out at aspect 1: its x scales to the output's.
+    pub(crate) aspect_free: bool,
+}
+
+fn num(v: &Value, key: &str, lo: f32, hi: f32, fallback: f32) -> f32 {
+    v.get(key).and_then(Value::as_f64).map(|x| x as f32).filter(|x| x.is_finite()).map_or(fallback, |x| x.clamp(lo, hi))
+}
+fn vec3(v: Option<&Value>, fallback: Vec3) -> Vec3 {
+    let Some(a) = v.and_then(Value::as_array) else { return fallback };
+    std::array::from_fn(|i| a.get(i).and_then(Value::as_f64).map(|x| x as f32).filter(|x| x.is_finite()).unwrap_or(fallback[i]))
+}
+
+impl Settings {
+    pub(crate) fn parse(v: &Value) -> Self {
+        let null = Value::Null;
+        let look = match v.get("look").and_then(Value::as_str).unwrap_or("") {
+            "realObjects" | "real-objects" | "effects" | "catcher" => Look::RealObjects,
+            _ => Look::Sculpture,
+        };
+        let surface = match look {
+            Look::RealObjects => Surface::RealObject,
+            Look::Sculpture => Surface::parse(v.get("surface").and_then(Value::as_str).unwrap_or("obsidian")),
+        };
+        let wall_surface = match look {
+            Look::RealObjects => Surface::RealObject,
+            Look::Sculpture => Surface::parse(v.get("wallSurface").and_then(Value::as_str).unwrap_or("limestone")),
+        };
+        let wall = v.get("mode").and_then(Value::as_str) != Some("room");
+        // A wall laid out at aspect 1 (`aspectFree`) says so by default.
+        let laid_out_free = wall && v.get("aspectFree").and_then(Value::as_bool).unwrap_or(false);
+        let aspect = num(v, "aspect", 0.1, 10.0, if laid_out_free { 1.0 } else { 16.0 / 9.0 });
+        let faces = v.get("faces").and_then(Value::as_array).map_or_else(Vec::new, |list| {
+            list.iter().take(MAX_FACES).filter_map(|f| {
+                let points: Vec<[f32; 2]> = f.get("points")?.as_array()?.iter().take(MAX_POINTS).filter_map(|p| {
+                    let x = p.get("x").or_else(|| p.get(0)).and_then(Value::as_f64)? as f32;
+                    let y = p.get("y").or_else(|| p.get(1)).and_then(Value::as_f64)? as f32;
+                    (x.is_finite() && y.is_finite()).then_some([x, y])
+                }).collect();
+                (points.len() >= 3).then(|| Face {
+                    origin: vec3(f.get("origin"), [0.0; 3]),
+                    u: normalize(vec3(f.get("u"), [1.0, 0.0, 0.0])),
+                    v: normalize(vec3(f.get("v"), [0.0, 1.0, 0.0])),
+                    points,
+                    depth: num(f, "depth", 0.005, 20.0, 0.3),
+                    surface: f.get("surface").and_then(Value::as_str).map(Surface::parse).filter(|_| look == Look::Sculpture),
+                })
+            }).collect()
+        });
+        let h = WALL_HEIGHT;
+        let w = h * aspect;
+        let cam_z = h / 2.0 / (17.6f32.to_radians() / 2.0).tan();
+        let eye_v = v.get("eye").unwrap_or(&null);
+        let eye = (
+            vec3(eye_v.get("position"), [0.0, 0.0, cam_z]),
+            vec3(eye_v.get("target"), [0.0; 3]),
+            num(eye_v, "fov", 4.0, 120.0, 17.6),
+        );
+        let plane = v.get("plane").filter(|p| p.is_object()).map(|p| (normalize(vec3(p.get("n"), [0.0, 0.0, 1.0])), num(p, "offset", -1e4, 1e4, 0.0)));
+        let plane = if v.get("plane").is_some_and(Value::is_null) { None } else { plane.or(wall.then_some(([0.0, 0.0, 1.0], 0.0))) };
+        let floor = v.get("floor").filter(|f| f.is_object()).map(|f| (num(f, "top", -1e3, 1e3, -h / 2.0), num(f, "depth", 0.0, 1e3, 1.2)));
+        let floor = if v.get("floor").is_some_and(|f| f == &Value::Bool(false)) { None } else { floor.or(wall.then_some((-h / 2.0, 1.4))) };
+        let o = v.get("orbs").unwrap_or(&null);
+        let spawn = o.get("spawn").unwrap_or(&null);
+        let orbs = Orbs {
+            count: num(o, "count", 0.0, MAX_ORBS as f32, 96.0) as u32,
+            radius: num(o, "radius", 0.01, 0.4, 0.075),
+            variety: num(o, "variety", 0.0, 1.0, 0.5),
+            lifetime: num(o, "lifetime", 0.0, 120.0, 16.0),
+            hero: num(o, "hero", 0.0, 1.0, 0.1),
+            bounce: num(o, "bounce", 0.0, 0.98, 0.55),
+            friction: num(o, "friction", 0.0, 1.0, 0.25),
+            finish: OrbFinish::parse(o.get("finish").and_then(Value::as_str).unwrap_or("mercury")),
+            glow: vec3(o.get("glow"), [0.2, 2.6, 3.2]),
+            spawn: (vec3(spawn.get("center"), [0.0, h * 0.42, 0.45]), vec3(spawn.get("extent"), [w * 0.4, h * 0.06, 0.3])),
+        };
+        Self {
+            look,
+            surface,
+            wall_surface,
+            faces,
+            wall,
+            aspect,
+            bevel: num(v, "bevel", 0.0, 0.08, 0.035),
+            down: normalize(vec3(v.get("down"), [0.0, -1.0, 0.0])),
+            gravity: num(v, "gravity", 0.0, 30.0, 9.81),
+            plane,
+            pane: num(v, "pane", 0.0, 100.0, if wall { 1.0 } else { 0.0 }),
+            floor,
+            center: vec3(v.get("center"), [0.0; 3]),
+            radius: num(v, "radius", 1.0, 1e4, 30.0),
+            eye,
+            f_stop: num(v, "fStop", 1.0, 32.0, 5.6),
+            orbs,
+            key: num(v, "key", 0.0, 4.0, 1.0),
+            rim: num(v, "rim", 0.0, 4.0, 1.0),
+            practical: num(v, "practical", 0.0, 4.0, 0.6),
+            gobo: num(v, "gobo", 0.0, 1.0, if look == Look::Sculpture { 0.65 } else { 0.0 }),
+            motion: AudioMotion::parse(v),
+            aspect_free: wall && v.get("aspectFree").and_then(Value::as_bool).unwrap_or(false),
+        }
+    }
+
+    /// The settings for an output of `aspect`: a wall laid out at aspect 1
+    /// has every x (faces, spawn) scaled to it.
+    pub(crate) fn at_aspect(&self, aspect: f32) -> Self {
+        let mut out = self.clone();
+        if !self.aspect_free || !aspect.is_finite() || aspect <= 0.0 {
+            return out;
+        }
+        let k = aspect / self.aspect.max(1e-3);
+        out.aspect = aspect;
+        out.aspect_free = false;
+        for f in &mut out.faces {
+            f.origin[0] *= k;
+            let (u, v) = (f.u, f.v);
+            // A face's x in the plane: scale along whichever axis carries world x.
+            for p in &mut f.points {
+                let x = u[0] * p[0] + v[0] * p[1];
+                let dx = x * (k - 1.0);
+                let (a, b) = (u[0], v[0]);
+                let n2 = (a * a + b * b).max(1e-9);
+                p[0] += dx * a / n2;
+                p[1] += dx * b / n2;
+            }
+        }
+        out.orbs.spawn.0[0] *= k;
+        out.orbs.spawn.1[0] *= k;
+        out
+    }
+
+    /// How far the world is lifted when drawn.
+    pub(crate) fn lift(&self) -> f32 {
+        if self.wall { WALL_LIFT } else { 0.0 }
+    }
+
+    fn lifted(&self, p: Vec3) -> Vec3 {
+        [p[0], p[1] + self.lift(), p[2]]
+    }
+
+    /// The forge camera that sees what the Studio's projector sees.
+    pub(crate) fn camera(&self) -> Camera {
+        let (position, target, fov) = self.eye;
+        let base = Camera::default();
+        let sensor_h = base.sensor_width_mm / self.aspect.max(0.1);
+        let focal = sensor_h * 0.5 / (fov.to_radians() * 0.5).tan();
+        // Focus on the world (the app's target is only a direction).
+        let fwd = normalize(sub(target, position));
+        let (c, _) = self.extent();
+        let focus = dot(sub(c, self.lifted(position)), fwd).max(0.5);
+        Camera {
+            position: self.lifted(position),
+            target: self.lifted(target),
+            focal_length_mm: focal.clamp(8.0, 600.0),
+            f_stop: self.f_stop,
+            focus_distance: focus,
+            ..base
+        }
+    }
+
+    /// Bounds of the drawn world (lifted): centre and half size.
+    fn extent(&self) -> (Vec3, Vec3) {
+        if self.wall {
+            let h = WALL_HEIGHT;
+            return (self.lifted([0.0, 0.0, 0.3]), [h * self.aspect * 0.5, h * 0.5, 1.0]);
+        }
+        let mut lo = [f32::MAX; 3];
+        let mut hi = [f32::MIN; 3];
+        for f in &self.faces {
+            for p in &f.points {
+                let q = f.at(*p, 0.0);
+                for k in 0..3 {
+                    lo[k] = lo[k].min(q[k]);
+                    hi[k] = hi[k].max(q[k]);
+                }
+            }
+        }
+        if lo[0] > hi[0] {
+            return (self.center, [1.5; 3]);
+        }
+        (std::array::from_fn(|k| (lo[k] + hi[k]) * 0.5), std::array::from_fn(|k| ((hi[k] - lo[k]) * 0.5).max(0.4)))
+    }
+
+    /// The theatrical rig: a warm key from high front left, a cool rim
+    /// grazing across from the right (it draws the bevels), and a narrow
+    /// practical from above, with a procedural gobo when asked.
+    pub(crate) fn rig(&self) -> Vec<SpotLight> {
+        let (c, e) = self.extent();
+        let up = normalize([-self.down[0], -self.down[1], -self.down[2]]);
+        let (eye, _, _) = self.eye;
+        let eye = self.lifted(eye);
+        let toward = normalize(sub(eye, c));
+        let side = normalize(cross(up, toward));
+        let reach = e[0].max(e[1]).max(1.0);
+        let at = |s: f32, u: f32, t: f32| -> Vec3 { std::array::from_fn(|k| c[k] + side[k] * s * reach + up[k] * u * reach + toward[k] * t * reach) };
+        let swell = if self.motion.active { self.motion.swell } else { 0.0 };
+        let pulse = if self.motion.active { self.motion.pulse } else { 0.0 };
+        let spot = |position: Vec3, target: Vec3, color: Vec3, power: f32, outer: f32, gobo: f32, scale: f32| {
+            let d = sub(position, target);
+            SpotLight {
+                position, target, color,
+                intensity: power * dot(d, d),
+                outer_angle: outer, inner_angle: outer * 0.55,
+                gobo, gobo_scale: scale, softness: 1.4, casts_shadow: true,
+            }
+        };
+        let catcher = self.look == Look::RealObjects;
+        // Intensity per square metre of throw (blocks.rs lights a pale wall at 10.5).
+        let key_power = 6.5 * self.key * (0.88 + 0.24 * swell) * if catcher { 0.4 } else { 1.0 };
+        let rim_power = 8.0 * self.rim * if catcher { 0.45 } else { 1.0 };
+        let mut lights = vec![
+            spot(if catcher { at(-1.25, 1.35, 1.6) } else { at(-1.7, 1.5, 0.45) }, at(0.05, -0.1, 0.0), [1.0, 0.8, 0.6], key_power * if catcher { 1.0 } else { 1.5 }, if catcher { 0.2 } else { 0.32 }, if catcher { 0.5 } else { 0.0 }, 2.2),
+            spot(at(2.1, 1.0, 0.06), at(-0.4, -0.15, 0.12), [0.45, 0.74, 1.0], rim_power, if catcher { 0.16 } else { 0.3 }, 0.0, 1.0),
+        ];
+        if self.practical > 0.0 {
+            lights.push(spot(at(0.35, 2.2, 0.75), at(0.2, -0.35, 0.0), [1.0, 0.9, 0.74], 14.0 * self.practical * (1.0 + 0.6 * pulse), 0.2, self.gobo, 3.0));
+        }
+        lights
+    }
+
+    /// The whole forge scene for this stage: haze, optics, ambient, dust.
+    pub(crate) fn scene(&self, producer: &Value) -> Value {
+        let catcher = self.look == Look::RealObjects;
+        let (c, mut e) = self.extent();
+        // A wall laid out at aspect 1 is drawn about 16:9 wide.
+        if self.aspect_free {
+            e[0] *= 16.0 / 9.0;
+        }
+        // On a catcher, dust in front of a lit wall would project dark specks: none unless asked.
+        let dust = if catcher && producer.get("dust").is_none() { None } else { dust(c, e, catcher, producer.get("dust")) };
+        let mut producers = vec![producer.clone()];
+        producers.extend(dust);
+        let haze = num(producer, "haze", 0.0, 1.0, if catcher { 0.25 } else { 0.65 });
+        json!({
+            "fog": {
+                "density": 0.07 * haze, "heightFalloff": 0.05, "anisotropy": 0.72, "noise": 0.9,
+                "albedo": [0.9, 0.9, 0.92], "ambient": if catcher { 0.0 } else { 0.03 }, "ground": -50.0, "far": 40.0,
+            },
+            "smoke": { "density": 0 },
+            "optics": {
+                "bloom": num(producer, "bloom", 0.0, 0.2, 0.04), "streak": 0.0, "dispersion": 0.0015,
+                "vignette": if catcher { 0.0 } else { 0.4 }, "shutter": 0.35, "maxCoc": num(producer, "maxCoc", 0.0, 32.0, 10.0),
+                "taa": producer.get("taa").and_then(Value::as_bool).unwrap_or(true),
+                "ssr": num(producer, "ssr", 0.0, 1.0, if catcher { 0.6 } else { 1.0 }),
+                "exposure": num(producer, "exposure", 0.1, 8.0, 1.0),
+            },
+            "ambient": if catcher {
+                json!({ "sky": [0.0, 0.0, 0.0], "ground": [0.0, 0.0, 0.0], "strips": 0.0 })
+            } else {
+                json!({ "sky": [0.004, 0.0045, 0.006], "ground": [0.002, 0.0018, 0.0016], "strips": 0.06 })
+            },
+            "producers": producers,
+        })
+    }
+}
+
+/// The dust in the beams, through the Apparition particle engine
+/// (`particles.rs`). Kept behind this one function so a later engine can
+/// take its place without touching the stage.
+pub(crate) fn dust(center: Vec3, half: Vec3, catcher: bool, v: Option<&Value>) -> Option<Value> {
+    let count = v.map_or(3_000.0, |v| num(v, "count", 0.0, 262_144.0, 3_000.0));
+    if count < 256.0 {
+        return None;
+    }
+    Some(json!({
+        "kind": "particleSystem", "count": count, "emitter": "volume",
+        "emitterPos": [center[0], center[1], center[2] + 0.5], "emitterRadius": half[0].max(half[1]) * 0.9,
+        "emitterSpread": 0.6, "initialSpeed": 0.02, "lifeMin": 14.0, "lifeMax": 26.0,
+        "speed": 0.12, "curlStrength": 0.35, "curlScale": 0.6, "curlSpeed": 0.08, "vortexStrength": 0.0, "vortexPull": 0.0,
+        "gravity": -0.004, "drag": 1.2, "boundsRadius": (half[0].max(half[1]) * 1.6).max(2.0), "audio": 0.25,
+        "clusterCount": 0, "renderMode": "spheres", "sphereShare": 1.0, "sphereSize": 0.0026, "sphereSizeVar": 0.8,
+        "sphereMetallic": 0.0, "sphereRoughness": 0.55, "sphereClearcoat": 0.0, "sphereIridescence": 0.0,
+        "sphereSss": 0.6, "sphereGlow": 0.0, "sphereShadows": false, "brightness": if catcher { 0.3 } else { 0.04 },
+        "colorMode": "palette", "colorA": [0.9, 0.86, 0.8], "colorB": [0.8, 0.84, 0.9], "colorC": [1.0, 0.96, 0.9],
+    }))
+}
+
+/// The app's `interactiveStage` description as a whole forge scene.
+pub(crate) fn scene(stage: &Value) -> Value {
+    let mut producer = stage.clone();
+    if let Some(p) = producer.as_object_mut() {
+        p.insert("kind".into(), json!("interactive"));
+    }
+    Settings::parse(&producer).scene(&producer)
+}
+
+// ── Geometry ────────────────────────────────────────────────────────────
+
+fn half(x: f32) -> u32 {
+    let bits = x.to_bits();
+    let sign = (bits >> 16) & 0x8000;
+    let exp = ((bits >> 23) & 0xff) as i32 - 127 + 15;
+    if x == 0.0 || exp <= 0 {
+        return sign;
+    }
+    if exp >= 31 {
+        return sign | 0x7c00;
+    }
+    sign | ((exp as u32) << 10) | ((bits >> 13) & 0x3ff)
+}
+fn pack_half2(u: f32, v: f32) -> u32 {
+    half(u) | (half(v) << 16)
+}
+
+fn signed_area(p: &[[f32; 2]]) -> f32 {
+    let mut a = 0.0;
+    for i in 0..p.len() {
+        let (q, r) = (p[i], p[(i + 1) % p.len()]);
+        a += q[0] * r[1] - r[0] * q[1];
+    }
+    a * 0.5
+}
+
+/// Ear clipping (counter-clockwise outline): triangles as indices.
+pub(crate) fn triangulate(p: &[[f32; 2]]) -> Vec<[u32; 3]> {
+    let mut idx: Vec<usize> = (0..p.len()).collect();
+    let mut out = Vec::new();
+    let cross2 = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    let mut guard = 0;
+    while idx.len() > 3 && guard < 10_000 {
+        guard += 1;
+        let n = idx.len();
+        let mut clipped = false;
+        for i in 0..n {
+            let (ia, ib, ic) = (idx[(i + n - 1) % n], idx[i], idx[(i + 1) % n]);
+            let (a, b, c) = (p[ia], p[ib], p[ic]);
+            if cross2(a, b, c) <= 1e-9 {
+                continue;
+            }
+            let inside = idx.iter().any(|&j| {
+                j != ia && j != ib && j != ic && cross2(a, b, p[j]) >= 0.0 && cross2(b, c, p[j]) >= 0.0 && cross2(c, a, p[j]) >= 0.0
+            });
+            if inside {
+                continue;
+            }
+            out.push([ia as u32, ib as u32, ic as u32]);
+            idx.remove(i);
+            clipped = true;
+            break;
+        }
+        if !clipped {
+            // Degenerate: fan the rest.
+            for k in 1..idx.len() - 1 {
+                out.push([idx[0] as u32, idx[k] as u32, idx[k + 1] as u32]);
+            }
+            return out;
+        }
+    }
+    if idx.len() == 3 {
+        out.push([idx[0] as u32, idx[1] as u32, idx[2] as u32]);
+    }
+    out
+}
+
+/// A face as a beveled prism: an inset front cap, a 45° chamfer of `bevel`
+/// round every front edge, the sides back to `depth`, and (`back`) a back cap.
+/// Edges that turn less than 35° share their normal, so a curve stays smooth
+/// and a corner stays crisp.
+/// `tag` rides in every vertex's colour word (the glass pass reads the face index).
+pub(crate) fn beveled_prism(face: &Face, bevel: f32, back: bool, tag: u32, vertices: &mut Vec<Vertex>, indices: &mut Vec<u32>) {
+    let mut pts = face.points.clone();
+    if signed_area(&pts) < 0.0 {
+        pts.reverse();
+    }
+    let n = pts.len();
+    if n < 3 {
+        return;
+    }
+    let nrm = face.n();
+    // Bevel no deeper than half the depth or a fifth of the smallest span.
+    let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+    for p in &pts {
+        lo = [lo[0].min(p[0]), lo[1].min(p[1])];
+        hi = [hi[0].max(p[0]), hi[1].max(p[1])];
+    }
+    let b = bevel.min(face.depth * 0.45).min((hi[0] - lo[0]).min(hi[1] - lo[1]) * 0.2).max(0.0);
+    let edge_out: Vec<[f32; 2]> = (0..n).map(|i| {
+        let (a, c) = (pts[i], pts[(i + 1) % n]);
+        let (dx, dy) = (c[0] - a[0], c[1] - a[1]);
+        let l = (dx * dx + dy * dy).sqrt().max(1e-9);
+        [dy / l, -dx / l]
+    }).collect();
+    let smooth_at = |i: usize| -> Option<[f32; 2]> {
+        let (a, c) = (edge_out[(i + n - 1) % n], edge_out[i]);
+        (a[0] * c[0] + a[1] * c[1] > 35f32.to_radians().cos()).then(|| {
+            let m = [a[0] + c[0], a[1] + c[1]];
+            let l = (m[0] * m[0] + m[1] * m[1]).sqrt().max(1e-9);
+            [m[0] / l, m[1] / l]
+        })
+    };
+    let inset: Vec<[f32; 2]> = (0..n).map(|i| {
+        let (a, c) = (edge_out[(i + n - 1) % n], edge_out[i]);
+        let m = [a[0] + c[0], a[1] + c[1]];
+        let l = (m[0] * m[0] + m[1] * m[1]).sqrt().max(1e-6);
+        let m = [m[0] / l, m[1] / l];
+        let miter = b / (m[0] * c[0] + m[1] * c[1]).max(0.35);
+        [pts[i][0] - m[0] * miter, pts[i][1] - m[1] * miter]
+    }).collect();
+    let dir = |o: [f32; 2], z: f32| -> Vec3 {
+        let w = std::array::from_fn(|k| face.u[k] * o[0] + face.v[k] * o[1] + nrm[k] * z);
+        normalize(w)
+    };
+    let mut put = |p: Vec3, normal: Vec3, uv: [f32; 2]| -> u32 {
+        vertices.push(Vertex { uv: pack_half2(uv[0], uv[1]), color: tag, ..Vertex::new(p, normal) });
+        vertices.len() as u32 - 1
+    };
+    // Front cap.
+    let cap: Vec<u32> = inset.iter().map(|q| put(face.at(*q, 0.0), nrm, *q)).collect();
+    for t in triangulate(&inset) {
+        indices.extend([cap[t[0] as usize], cap[t[1] as usize], cap[t[2] as usize]]);
+    }
+    // Chamfer and sides, a quad per edge.
+    let mut run = 0.0f32;
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let e = edge_out[i];
+        let ni = smooth_at(i).unwrap_or(e);
+        let nj = smooth_at(j).unwrap_or(e);
+        let len = ((pts[j][0] - pts[i][0]).powi(2) + (pts[j][1] - pts[i][1]).powi(2)).sqrt();
+        if b > 1e-5 {
+            let (ci, cj) = (dir(ni, 1.0), dir(nj, 1.0));
+            let a0 = put(face.at(inset[i], 0.0), ci, [run, 0.0]);
+            let a1 = put(face.at(inset[j], 0.0), cj, [run + len, 0.0]);
+            let a2 = put(face.at(pts[j], -b), cj, [run + len, b]);
+            let a3 = put(face.at(pts[i], -b), ci, [run, b]);
+            indices.extend([a0, a2, a1, a0, a3, a2]);
+        }
+        let (si, sj) = (dir(ni, 0.0), dir(nj, 0.0));
+        let s0 = put(face.at(pts[i], -b), si, [run, b]);
+        let s1 = put(face.at(pts[j], -b), sj, [run + len, b]);
+        let s2 = put(face.at(pts[j], -face.depth), sj, [run + len, face.depth]);
+        let s3 = put(face.at(pts[i], -face.depth), si, [run, face.depth]);
+        indices.extend([s0, s2, s1, s0, s3, s2]);
+        run += len;
+    }
+    if back {
+        let back_n = [-nrm[0], -nrm[1], -nrm[2]];
+        let cap: Vec<u32> = pts.iter().map(|q| put(face.at(*q, -face.depth), back_n, *q)).collect();
+        for t in triangulate(&pts) {
+            indices.extend([cap[t[0] as usize], cap[t[2] as usize], cap[t[1] as usize]]);
+        }
+    }
+}
+
+/// The faces' collision records, laid out as the Studio's `Block`
+/// (box, info, o, u, v, n, 32 vec4 holding 64 points): 38 vec4.
+pub(crate) fn block_records(faces: &[Face]) -> Vec<[f32; 4]> {
+    let mut out = Vec::with_capacity(faces.len().max(1) * 38);
+    for f in faces {
+        let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+        for p in &f.points {
+            lo = [lo[0].min(p[0]), lo[1].min(p[1])];
+            hi = [hi[0].max(p[0]), hi[1].max(p[1])];
+        }
+        let n = f.n();
+        out.push([lo[0], lo[1], hi[0], hi[1]]);
+        out.push([f.depth, f.points.len() as f32, 0.0, 0.0]);
+        out.push([f.origin[0], f.origin[1], f.origin[2], 0.0]);
+        out.push([f.u[0], f.u[1], f.u[2], 0.0]);
+        out.push([f.v[0], f.v[1], f.v[2], 0.0]);
+        out.push([n[0], n[1], n[2], 0.0]);
+        for k in 0..32 {
+            let a = f.points.get(k * 2).copied().unwrap_or([0.0; 2]);
+            let b = f.points.get(k * 2 + 1).copied().unwrap_or([0.0; 2]);
+            out.push([a[0], a[1], b[0], b[1]]);
+        }
+    }
+    if out.is_empty() {
+        out.resize(38, [0.0; 4]);
+    }
+    out
+}
+
+/// The wall and the floor ledge of the relief, as faces (drawn, not
+/// collided: the plane and floor have their own exact distances).
+fn relief_backdrop(s: &Settings) -> Vec<Face> {
+    let mut out = Vec::new();
+    if !s.wall {
+        return out;
+    }
+    let (w, h) = (WALL_HEIGHT * s.aspect, WALL_HEIGHT);
+    let m = 1.6;
+    out.push(Face {
+        origin: [0.0, 0.0, 0.0], u: [1.0, 0.0, 0.0], v: [0.0, 1.0, 0.0],
+        points: vec![[-w * m, -h * m], [w * m, -h * m], [w * m, h * m], [-w * m, h * m]],
+        depth: 0.05, surface: Some(s.wall_surface),
+    });
+    if let Some((top, depth)) = s.floor {
+        // Top face up (+y): u = +x, v = -z, so n = u x v = +y.
+        out.push(Face {
+            origin: [0.0, top, 0.0], u: [1.0, 0.0, 0.0], v: [0.0, 0.0, -1.0],
+            points: vec![[-w * m, -depth], [w * m, -depth], [w * m, 0.0], [-w * m, 0.0]],
+            depth: 0.35, surface: Some(s.wall_surface),
+        });
+    }
+    out
+}
+
+/// A unit sphere (positions = normals) and a thin ring about its equator.
+fn templates() -> (Vec<[f32; 4]>, Vec<u32>, Vec<[f32; 4]>, Vec<u32>) {
+    let mut shell = Vec::new();
+    for r in 0..=RINGS {
+        let th = std::f32::consts::PI * r as f32 / RINGS as f32;
+        for s in 0..=SEGMENTS {
+            let ph = std::f32::consts::TAU * s as f32 / SEGMENTS as f32;
+            shell.push([th.sin() * ph.cos(), th.cos(), th.sin() * ph.sin(), 0.0]);
+        }
+    }
+    let mut shell_idx = Vec::new();
+    for r in 0..RINGS {
+        for s in 0..SEGMENTS {
+            let a = r * (SEGMENTS + 1) + s;
+            let b = a + SEGMENTS + 1;
+            shell_idx.extend([a, b, a + 1, a + 1, b, b + 1]);
+        }
+    }
+    let mut band = Vec::new();
+    let (major, minor) = (1.012f32, 0.032f32);
+    for s in 0..=BAND_SEGMENTS {
+        let ph = std::f32::consts::TAU * s as f32 / BAND_SEGMENTS as f32;
+        for k in 0..=BAND_SIDES {
+            let tu = std::f32::consts::TAU * k as f32 / BAND_SIDES as f32;
+            let radial = [ph.cos(), 0.0, ph.sin()];
+            let nrm = [radial[0] * tu.cos(), tu.sin(), radial[2] * tu.cos()];
+            let p = [radial[0] * major + nrm[0] * minor, nrm[1] * minor, radial[2] * major + nrm[2] * minor];
+            band.push([p[0], p[1], p[2], 0.0]);
+            band.push([nrm[0], nrm[1], nrm[2], 0.0]);
+        }
+    }
+    let mut band_idx = Vec::new();
+    for s in 0..BAND_SEGMENTS {
+        for k in 0..BAND_SIDES {
+            let a = s * (BAND_SIDES + 1) + k;
+            let b = a + BAND_SIDES + 1;
+            band_idx.extend([a, b, a + 1, a + 1, b, b + 1]);
+        }
+    }
+    (shell, shell_idx, band, band_idx)
+}
+
+// ── Engine ──────────────────────────────────────────────────────────────
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Params {
+    down: [f32; 4],
+    counts: [f32; 4],
+    bounds: [f32; 4],
+    plane: [f32; 4],
+    kill: [f32; 4],
+    middle: [f32; 4],
+    spawn_c: [f32; 4],
+    spawn_e: [f32; 4],
+    look: [f32; 4],
+    drive: [f32; 4],
+}
+
+struct OrbBuffers {
+    count: u32,
+    balls: wgpu::Buffer,
+    prev: wgpu::Buffer,
+    step: wgpu::BindGroup,
+    skin: wgpu::BindGroup,
+    band: wgpu::BindGroup,
+    shell: GpuMesh,
+    ring: GpuMesh,
+}
+
+pub(crate) struct Engine {
+    step: wgpu::ComputePipeline,
+    skin_shell: wgpu::ComputePipeline,
+    skin_band: wgpu::ComputePipeline,
+    params: wgpu::Buffer,
+    shell_t: wgpu::Buffer,
+    band_t: wgpu::Buffer,
+    shell_idx: Vec<u32>,
+    band_idx: Vec<u32>,
+    shell_verts: u32,
+    band_verts: u32,
+    blocks: wgpu::Buffer,
+    world_key: Option<Vec<u8>>,
+    /// The beveled world: a mesh per surface preset (and the backdrop's own).
+    pub(crate) world: Vec<(GpuMesh, Surface, bool)>,
+    orbs: Option<OrbBuffers>,
+    /// The glass pass (in a cell: it runs while this frame's draws borrow the engine).
+    glass: std::cell::RefCell<Option<super::interactive_glass::GlassPass>>,
+    /// This frame's glass: lift, and whether the blocks and the orbs are crystal.
+    glass_frame: Option<(f32, bool, bool)>,
+    last_time: Option<f32>,
+    pub(crate) stepped: u32,
+}
+
+impl Engine {
+    pub(crate) fn new(device: &wgpu::Device) -> Self {
+        use wgpu::util::DeviceExt;
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("Interactive Stage Orbs"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
+        let pipe = |entry: &str| device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some(entry), layout: None, module: &module, entry_point: Some(entry), compilation_options: Default::default(), cache: None,
+        });
+        let (shell, shell_idx, band, band_idx) = templates();
+        let storage = |label: &str, data: &[[f32; 4]]| device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some(label), contents: bytemuck::cast_slice(data), usage: wgpu::BufferUsages::STORAGE,
+        });
+        Self {
+            step: pipe("step"),
+            skin_shell: pipe("skin_shell"),
+            skin_band: pipe("skin_band"),
+            params: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Interactive Stage Params"), size: std::mem::size_of::<Params>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false,
+            }),
+            shell_t: storage("Interactive Orb Shell", &shell),
+            band_t: storage("Interactive Orb Band", &band),
+            shell_verts: shell.len() as u32,
+            band_verts: (band.len() / 2) as u32,
+            shell_idx,
+            band_idx,
+            blocks: storage("Interactive Stage Blocks", &block_records(&[])),
+            world_key: None,
+            world: Vec::new(),
+            orbs: None,
+            glass: std::cell::RefCell::new(None),
+            glass_frame: None,
+            last_time: None,
+            stepped: 0,
+        }
+    }
+
+    fn rebuild_world(&mut self, device: &wgpu::Device, s: &Settings) {
+        use wgpu::util::DeviceExt;
+        let mut groups: Vec<(Surface, bool, Vec<Vertex>, Vec<u32>)> = Vec::new();
+        let mut add = |face: &Face, surface: Surface, back: bool, backdrop: bool, tag: u32| {
+            let k = match groups.iter().position(|g| g.0 == surface && g.1 == backdrop) {
+                Some(k) => k,
+                None => { groups.push((surface, backdrop, Vec::new(), Vec::new())); groups.len() - 1 }
+            };
+            let (_, _, v, i) = &mut groups[k];
+            beveled_prism(face, s.bevel, back, tag, v, i);
+        };
+        for f in relief_backdrop(s) {
+            add(&f, f.surface.unwrap_or(s.wall_surface), false, true, u32::MAX);
+        }
+        for (index, f) in s.faces.iter().enumerate() {
+            add(f, f.surface.unwrap_or(s.surface), !s.wall, false, index as u32);
+        }
+        self.world = groups.into_iter().filter(|g| !g.3.is_empty()).map(|(surface, backdrop, v, i)| (GpuMesh::new(device, &v, &i), surface, backdrop)).collect();
+        self.blocks = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Interactive Stage Blocks"), contents: bytemuck::cast_slice(&block_records(&s.faces)), usage: wgpu::BufferUsages::STORAGE,
+        });
+        self.orbs = None;
+    }
+
+    fn rebuild_orbs(&mut self, device: &wgpu::Device, count: u32) {
+        let ball_bytes = 64u64;
+        let mut init = vec![[0.0f32; 16]; count.max(1) as usize];
+        // Born staggered, so they rain in rather than pop in together.
+        for (i, b) in init.iter_mut().enumerate() {
+            b[7] = -(i as f32 / count.max(1) as f32) * 2.5 - 0.001;
+        }
+        use wgpu::util::DeviceExt;
+        let balls = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Interactive Orbs"), contents: bytemuck::cast_slice(&init),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+        });
+        let prev = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Interactive Orbs Prev"), size: count.max(1) as u64 * ball_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false,
+        });
+        let mesh = |label: &str, per: u32, template_idx: &[u32]| {
+            let idx: Vec<u32> = (0..count.max(1)).flat_map(|o| template_idx.iter().map(move |k| k + o * per)).collect();
+            GpuMesh {
+                vertices: device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some(label), size: (count.max(1) * per) as u64 * VERTEX_BYTES,
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false,
+                }),
+                indices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: bytemuck::cast_slice(&idx), usage: wgpu::BufferUsages::INDEX }),
+                index_count: if count == 0 { 0 } else { idx.len() as u32 },
+                generation: 0,
+            }
+        };
+        let shell = mesh("Interactive Orb Shells", self.shell_verts, &self.shell_idx);
+        let ring = mesh("Interactive Orb Bands", self.band_verts, &self.band_idx);
+        let group = |pipeline: &wgpu::ComputePipeline, entries: &[(u32, &wgpu::Buffer)]| device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None, layout: &pipeline.get_bind_group_layout(0),
+            entries: &entries.iter().map(|(b, buf)| wgpu::BindGroupEntry { binding: *b, resource: buf.as_entire_binding() }).collect::<Vec<_>>(),
+        });
+        let step = group(&self.step, &[(0, &self.params), (1, &balls), (2, &prev), (3, &self.blocks)]);
+        let skin = group(&self.skin_shell, &[(0, &self.params), (1, &balls), (4, &self.shell_t), (6, &shell.vertices)]);
+        let band = group(&self.skin_band, &[(0, &self.params), (1, &balls), (5, &self.band_t), (7, &ring.vertices)]);
+        self.orbs = Some(OrbBuffers { count, balls, prev, step, skin, band, shell, ring });
+    }
+
+    /// Step the orbs to `time` (paused or scrubbed back: no step) and skin them.
+    pub(crate) fn update(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, s: &Settings, time: f32) {
+        let key = format!("{:?}|{:?}|{}|{}|{:?}|{:?}|{}", s.faces, (s.wall, s.aspect.to_bits(), s.bevel.to_bits()), s.surface as u8, s.wall_surface as u8, s.floor, s.plane, s.look as u8).into_bytes();
+        if self.world_key.as_ref() != Some(&key) {
+            self.rebuild_world(device, s);
+            self.world_key = Some(key);
+        }
+        let count = s.orbs.count.min(MAX_ORBS);
+        if self.orbs.as_ref().map(|o| o.count) != Some(count) {
+            self.rebuild_orbs(device, count);
+        }
+        self.glass_frame = Some((s.lift(), s.surface == Surface::CrystalGlass || s.faces.iter().any(|f| f.surface == Some(Surface::CrystalGlass)), s.orbs.finish == OrbFinish::Crystal));
+        let dt = self.last_time.map_or(1.0 / 60.0, |t| time - t);
+        self.last_time = Some(time);
+        let Some(orbs) = self.orbs.as_ref() else { return };
+        if count == 0 {
+            return;
+        }
+        let dt = if (0.0..0.5).contains(&dt) { dt.min(1.0 / 30.0) } else { 0.0 };
+        let h = dt / SUBSTEPS as f32;
+        let (w, hgt) = (WALL_HEIGHT * s.aspect, WALL_HEIGHT);
+        let pulse = if s.motion.active { s.motion.pulse } else { 0.0 };
+        let (plane_n, plane_o) = s.plane.map_or(([0.0; 3], 0.0), |p| p);
+        let (floor_top, floor_depth) = s.floor.unwrap_or((-1e4, -1e4));
+        let o = &s.orbs;
+        let params = Params {
+            down: [s.down[0], s.down[1], s.down[2], s.gravity],
+            counts: [count as f32, s.faces.len() as f32, h, time],
+            bounds: [s.pane, floor_top, floor_depth, if s.wall { 1.0 } else { 0.0 }],
+            plane: [plane_n[0], plane_n[1], plane_n[2], plane_o],
+            kill: [-hgt * 0.5 - 2.0, w * 0.5 + 1.5, (s.pane.max(1.0)) + 2.0, o.hero],
+            middle: [s.center[0], s.center[1], s.center[2], s.radius],
+            spawn_c: [o.spawn.0[0], o.spawn.0[1], o.spawn.0[2], o.bounce],
+            spawn_e: [o.spawn.1[0], o.spawn.1[1], o.spawn.1[2], o.friction],
+            look: [s.lift(), self.shell_verts as f32, self.band_verts as f32, o.radius],
+            drive: [pulse * 14.0, o.variety, 0.35, o.lifetime],
+        };
+        queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
+        if h > 0.0 {
+            for _ in 0..SUBSTEPS {
+                encoder.copy_buffer_to_buffer(&orbs.balls, 0, &orbs.prev, 0, count as u64 * 64);
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Interactive Orbs Step"), timestamp_writes: None });
+                pass.set_pipeline(&self.step);
+                pass.set_bind_group(0, &orbs.step, &[]);
+                pass.dispatch_workgroups(count.div_ceil(64), 1, 1);
+            }
+            self.stepped += 1;
+        }
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Interactive Orbs Skin"), timestamp_writes: None });
+        pass.set_pipeline(&self.skin_shell);
+        pass.set_bind_group(0, &orbs.skin, &[]);
+        pass.dispatch_workgroups((count * self.shell_verts).div_ceil(64), 1, 1);
+        if o.finish.materials(o.glow).1.is_some() {
+            pass.set_pipeline(&self.skin_band);
+            pass.set_bind_group(0, &orbs.band, &[]);
+            pass.dispatch_workgroups((count * self.band_verts).div_ceil(64), 1, 1);
+        }
+    }
+
+    /// Crystal blocks and orbs, refracting the lit frame: after the opaque
+    /// surfaces, before the fog (`interactive_glass.rs`).
+    pub(crate) fn encode_glass(&self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, forge: &super::GhostForge, prepared: &super::PreparedFrame) {
+        let Some((lift, blocks_glass, orbs_glass)) = self.glass_frame else { return };
+        let world = self.world.iter().find(|(_, surface, backdrop)| *surface == Surface::CrystalGlass && !backdrop).map(|(m, _, _)| m).filter(|_| blocks_glass);
+        let orbs = self.orbs.as_ref().filter(|o| o.count > 0 && orbs_glass);
+        if world.is_none() && orbs.is_none() {
+            return;
+        }
+        let mut cell = self.glass.borrow_mut();
+        let pass = cell.get_or_insert_with(|| super::interactive_glass::GlassPass::new(device, &forge.lit_layout));
+        let balls = self.orbs.as_ref().map_or(&self.blocks, |o| &o.balls);
+        let uniform = super::interactive_glass::GlassUniform { lift: [lift, 1.52, 0.022, 0.035], absorb: [0.32, 0.1, 0.06, 0.0] };
+        pass.encode(device, queue, encoder, &forge.targets, &prepared.lit_group, uniform, &self.blocks, balls, (world, orbs.map(|o| &o.shell)));
+    }
+
+    /// The world and the orbs as forge draws (the world lifted like the orbs).
+    pub(crate) fn draws<'a>(&'a self, s: &Settings) -> Vec<MeshDraw<'a>> {
+        let lift = super::camera::translation([0.0, s.lift(), 0.0]);
+        let id = super::camera::IDENTITY;
+        // Crystal glass is drawn by the glass pass, not here.
+        let mut out: Vec<MeshDraw<'a>> = self.world.iter().filter(|(_, surface, _)| *surface != Surface::CrystalGlass).map(|(mesh, surface, backdrop)| {
+            let mut material = surface.material();
+            // The wall behind a sculpture recedes: the same stone, in shade.
+            if *backdrop && s.look == Look::Sculpture {
+                material.albedo = material.albedo.map(|c| c * 0.2);
+                material.finish.micro_strength = 0.85;
+            }
+            MeshDraw { mesh, model: lift, prev_model: lift, material, casts_shadow: true, look: None, texture: None }
+        }).collect();
+        if let Some(orbs) = self.orbs.as_ref().filter(|o| o.count > 0) {
+            let (shell, band) = s.orbs.finish.materials(s.orbs.glow);
+            let glow = if s.motion.active { 0.75 + 0.5 * s.motion.swell + 0.4 * s.motion.pulse } else { 1.0 };
+            if s.orbs.finish != OrbFinish::Crystal {
+                out.push(MeshDraw { mesh: &orbs.shell, model: id, prev_model: id, material: shell, casts_shadow: true, look: None, texture: None });
+            }
+            if let Some(band) = band {
+                let band = Material { emissive: band.emissive.map(|c| c * glow), ..band };
+                out.push(MeshDraw { mesh: &orbs.ring, model: id, prev_model: id, material: band, casts_shadow: false, look: None, texture: None });
+            }
+        }
+        out
+    }
+
+    /// Read the orbs back (tests): position and radius of each.
+    #[cfg(test)]
+    pub(crate) fn read_orbs(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Vec<[f32; 16]> {
+        let Some(orbs) = self.orbs.as_ref() else { return Vec::new() };
+        let size = orbs.count as u64 * 64;
+        let staging = device.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let mut encoder = device.create_command_encoder(&Default::default());
+        encoder.copy_buffer_to_buffer(&orbs.balls, 0, &staging, 0, size);
+        queue.submit([encoder.finish()]);
+        staging.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        let mapped = staging.slice(..).get_mapped_range().expect("mapped orbs");
+        bytemuck::cast_slice::<u8, [f32; 16]>(&mapped).to_vec()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_concave_outline_triangulates_inside_itself() {
+        let l = [[0.0, 0.0], [2.0, 0.0], [2.0, 1.0], [1.0, 1.0], [1.0, 2.0], [0.0, 2.0]];
+        let tris = triangulate(&l);
+        assert_eq!(tris.len(), 4);
+        let area: f32 = tris.iter().map(|t| {
+            let (a, b, c) = (l[t[0] as usize], l[t[1] as usize], l[t[2] as usize]);
+            ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) * 0.5
+        }).sum();
+        assert!((area - 3.0).abs() < 1e-4, "area {area}");
+    }
+
+    #[test]
+    fn a_beveled_prism_has_a_chamfer_between_front_and_sides() {
+        let face = Face { origin: [0.0; 3], u: [1.0, 0.0, 0.0], v: [0.0, 1.0, 0.0], points: vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], depth: 0.5, surface: None };
+        let (mut v, mut i) = (Vec::new(), Vec::new());
+        beveled_prism(&face, 0.03, false, 0, &mut v, &mut i);
+        // Front cap inset by the bevel, at the face.
+        assert!(v.iter().any(|x| (x.position[0] - 0.03).abs() < 1e-5 && (x.position[1] - 0.03).abs() < 1e-5 && x.position[2] == 0.0));
+        // Chamfer normals lean 45 degrees out of the face.
+        assert!(v.iter().any(|x| (x.normal[2] - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-4 && x.normal[0].abs() > 0.7));
+        // Sides reach back to the depth.
+        assert!(v.iter().any(|x| (x.position[2] + 0.5).abs() < 1e-5));
+        assert_eq!(i.len() % 3, 0);
+    }
+
+    #[test]
+    fn a_wall_laid_out_at_aspect_one_widens_to_the_output() {
+        let s = Settings::parse(&json!({ "aspectFree": true, "faces": [{ "origin": [1, 0, 0.3], "u": [1, 0, 0], "v": [0, 1, 0], "depth": 0.3,
+            "points": [[-0.5, 0], [0.5, 0], [0.5, 1], [-0.5, 1]] }] }));
+        assert_eq!(s.aspect, 1.0);
+        let w = s.at_aspect(2.0);
+        assert_eq!(w.aspect, 2.0);
+        assert!((w.faces[0].origin[0] - 2.0).abs() < 1e-6);
+        assert!((w.faces[0].points[1][0] - 1.0).abs() < 1e-6 && (w.faces[0].points[2][1] - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn legacy_finishes_and_saved_scenes_map_to_presets() {
+        assert_eq!(Surface::parse("stone"), Surface::Limestone);
+        assert_eq!(Surface::parse("light"), Surface::RealObject);
+        assert_eq!(Surface::parse("glass"), Surface::CrystalGlass);
+        assert_eq!(Surface::parse("crystal-glass"), Surface::CrystalGlass);
+        let s = Settings::parse(&json!({ "look": "effects", "surface": "chrome" }));
+        assert_eq!(s.surface, Surface::RealObject);
+        assert!(s.wall && s.floor.is_some() && s.plane.is_some());
+        let room = Settings::parse(&json!({ "mode": "room", "plane": null, "floor": false }));
+        assert!(!room.wall && room.plane.is_none() && room.floor.is_none());
+    }
+
+    #[test]
+    fn the_scene_brings_taa_haze_and_dust_and_real_objects_drop_the_ambient() {
+        let lit = scene(&json!({ "look": "sculpture" }));
+        assert_eq!(lit["optics"]["taa"], json!(true));
+        assert!(lit["fog"]["density"].as_f64().unwrap() > 0.0);
+        assert!(lit["producers"].as_array().unwrap().iter().any(|p| p["kind"] == "particleSystem"));
+        let dark = scene(&json!({ "look": "realObjects" }));
+        assert_eq!(dark["ambient"]["strips"], json!(0.0));
+        assert_eq!(dark["fog"]["ambient"], json!(0.0));
+    }
+
+    #[test]
+    fn orbs_fall_land_on_a_block_and_stay_in_the_world() {
+        let Some(gpu) = super::super::test_gpu() else { eprintln!("no GPU adapter: skipped"); return };
+        // One wide ledge across the middle of the wall, 0.6 m deep.
+        let s = Settings::parse(&json!({
+            "faces": [{ "origin": [0, 0, 0.6], "u": [1, 0, 0], "v": [0, 1, 0], "depth": 0.6,
+                "points": [[-3.0, -0.2], [3.0, -0.2], [3.0, 0.0], [-3.0, 0.0]] }],
+            "orbs": { "count": 64, "radius": 0.08, "spawn": { "center": [0, 1.5, 0.3], "extent": [1.5, 0.1, 0.2] } },
+        }));
+        let mut engine = Engine::new(&gpu.device);
+        for f in 0..300 {
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            engine.update(&gpu.device, &gpu.queue, &mut encoder, &s, f as f32 / 60.0);
+            gpu.queue.submit([encoder.finish()]);
+        }
+        let orbs = engine.read_orbs(&gpu.device, &gpu.queue);
+        assert_eq!(orbs.len(), 64);
+        let resting = orbs.iter().filter(|b| b[3] > 0.0 && b[7] >= 0.0 && b[1] > -0.05 && b[1] < 0.6 && b[2] < 0.7).count();
+        assert!(resting > 20, "orbs resting on the ledge: {resting}");
+        for b in &orbs {
+            assert!(b.iter().all(|x| x.is_finite()));
+            // Never inside the ledge.
+            if b[3] > 0.0 && b[2] > 0.05 && b[2] < 0.55 && b[0].abs() < 2.8 {
+                assert!(b[1] > -0.2 + 0.0 || b[1] < -0.2 - b[3] * 0.5, "orb inside the ledge: {b:?}");
+            }
+        }
+    }
+}

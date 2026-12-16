@@ -1953,7 +1953,7 @@ export async function getNativeRendererProjectionSimSceneSummary() {
 /** Map Sim projector-view scene for the core: object matrices plus every
  *  projector's GL view/projection matrices (column-major). */
 export interface NativeProjectorViewScene {
-  objects: Array<{ mesh: string; matrix: number[]; receive: boolean }>;
+  objects: Array<{ mesh: string; id?: string; matrix: number[]; receive: boolean }>;
   projectors: Array<{
     id: string;
     view: number[];
@@ -1984,6 +1984,21 @@ export async function getNativeRendererProjectionSimViewSnapshot(params: {
 }) {
   return invoke<RendererFrameSnapshot & { projector_id: string; source: string }>(
     'native_renderer_projection_sim_view_snapshot',
+    params,
+  );
+}
+
+/** One frame of the Map Sim or Stage Sim drawn by Apparition in the core
+ *  (ghost_forge/sim.rs), JPEG-encoded. Null when the core is not running. */
+export async function getNativeRendererApparitionSimFrame(params: {
+  kind: 'map' | 'stage';
+  width?: number;
+  height?: number;
+  look?: Record<string, unknown>;
+  jpeg_quality?: number;
+}) {
+  return invoke<(RendererFrameSnapshot & { jpeg_b64?: string; encoding?: string; source: string }) | null>(
+    'native_renderer_apparition_sim_frame',
     params,
   );
 }
