@@ -148,7 +148,7 @@ function drive(layer: Layer, state: ShowTrackState, source: MediaSource | null):
   // text's animation and word highlight run on the clip's own clock.
   if (media?.kind === 'text' && layer.type === 'text' && layer.textContent) {
     next.textContent = { ...layer.textContent, text: media.text ?? layer.textContent.text };
-    next._textClip = { clipId: state.clip!.clipId, localTime: state.clip!.localTime, rate: state.clip!.rate || 1, paused: state.clip!.paused, words: media.words };
+    next._textClip = { clipId: state.clip!.clipId, localTime: state.clip!.localTime, rate: state.clip!.rate || 1, paused: state.clip!.paused, words: media.words, duration: state.clip!.duration };
   } else if (next._textClip) {
     delete next._textClip;
   }
