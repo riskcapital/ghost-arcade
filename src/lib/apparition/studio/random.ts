@@ -141,7 +141,8 @@ const pick = <T>(rand: () => number, list: T[]) => list[Math.floor(rand() * list
 function surpriseGraph(seed: number, rand: () => number, intensity: Intensity, base: ApparitionGraph | null, locks: Set<Lock>) {
   const g = recipeGraph(rand, intensity, seed);
   if (base) carryLocked(g, base, locks);
-  if (base) {
+  // A new form gets the recipe's name; with the silhouette locked it is still the same piece.
+  if (base && locks.has('silhouette')) {
     g.label = base.label;
     g.id = base.id;
   }

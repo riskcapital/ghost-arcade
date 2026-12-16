@@ -20,8 +20,10 @@
     still?: string;
     /** Hold the last frame without asking for new ones (another private render is using the core). */
     hold?: boolean;
+    /** Each new frame (a JPEG data URL) with the scene it shows. */
+    onframe?: (jpeg: string, scene: string) => void;
   }
-  let { scene, label, warning = '', onwarning, still = '', hold = false }: Props = $props();
+  let { scene, label, warning = '', onwarning, still = '', hold = false, onframe }: Props = $props();
 
   let session = crypto.randomUUID();
   let image = $state('');
@@ -75,6 +77,7 @@
                 if (reply.jpeg) {
                   idle = 0;
                   image = 'data:image/jpeg;base64,' + reply.jpeg;
+                  onframe?.(image, value);
                   message = '';
                   const now = performance.now();
                   frames = [...frames.filter((t) => now - t < 1000), now];

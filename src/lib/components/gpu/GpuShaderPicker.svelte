@@ -5,6 +5,7 @@
      closes. Pictures are rendered ahead (scripts/build-gpu-shader-thumbs.mjs). -->
 <script lang="ts">
   import { tick } from 'svelte';
+  import { apparitionSystems } from '../../apparition/registry';
   import { gpuShaderFavourites, toggleGpuShaderFavourite } from '../../stores/gpuShaderFavourites';
   import { filterShaders, shaderBlurb, shaderCategories, shaderMeta, shaderThumbUrl, type BrowsableShader } from './gpuShaderBrowser';
 
@@ -28,6 +29,9 @@
   }
   $effect(() => { void loadBaked(); });
 
+  // Saved Apparition systems carry their own picture (taken when they were saved).
+  const ownThumbs = $derived(new Map($apparitionSystems.flatMap((s) => (s.thumbnail ? [[s.shaderId, s.thumbnail] as const] : []))));
+  const thumbOf = (id: string) => ownThumbs.get(id) ?? shaderThumbUrl(id, baked);
   const current = $derived(shaders.find((s) => s.id === currentId) ?? null);
   const categories = $derived(shaderCategories(shaders));
 
@@ -117,7 +121,7 @@
 
 <button class="card" onclick={show} title="Browse shaders" aria-haspopup="dialog">
   <span class="card-pic">
-    {#if current && shaderThumbUrl(current.id, baked)}<img src={shaderThumbUrl(current.id, baked)} alt="" />{/if}
+    {#if current && thumbOf(current.id)}<img src={thumbOf(current.id)} alt="" />{/if}
   </span>
   <span class="card-text">
     <span class="card-name">{current?.label ?? 'Pick a shader'}</span>
@@ -146,7 +150,7 @@
 
       <div class="grid" bind:this={grid} role="listbox" aria-label="GPU shaders">
         {#each shown as s, i (s.id)}
-          {@const thumb = shaderThumbUrl(s.id, baked)}
+          {@const thumb = thumbOf(s.id)}
           <div
             class="tile"
             class:focus={focus === i}
