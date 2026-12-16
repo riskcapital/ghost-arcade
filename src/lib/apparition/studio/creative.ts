@@ -138,5 +138,6 @@ export function randomGraph(seed: number) {
     });
     connect(g, { from: { node: 'satellites', port: 'out' }, to: { node: 'out', port: 'meshB' } });
   }
+  g.autoControls = true;
   return layoutGraph(g);
 }

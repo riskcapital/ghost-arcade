@@ -102,7 +102,9 @@
             >{look.label}</button
           >
         {/each}
-        {#each def.paramSchema.filter((c) => c.group !== 'Camera') as c}
+        {@const visible = def.paramSchema.filter((c) => c.group !== 'Camera')}
+        {#each visible as c, ci}
+          {#if c.group && visible[ci - 1]?.group !== c.group}<strong>{c.group}</strong>{/if}
           {@const val = values[c.key] ?? def.defaultParams[c.key]}
           {#if c.kind === 'slider'}
             <label
