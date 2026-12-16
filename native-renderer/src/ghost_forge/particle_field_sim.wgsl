@@ -92,7 +92,7 @@ fn target_of(i: u32, seed: f32, p: vec3f) -> vec4f {
         let u = normalize(cross(n, vec3f(0.0, 1.0, 0.31)));
         let v = cross(n, u);
         let a = seed * 6.2831853 * 7.0 + lf(field.atoms.z * 2.4 / (1.0 + f32(shell)), period) * t;
-        let wob = (vec3f(rnd(s ^ 3u), rnd(s ^ 5u), rnd(s ^ 7u)) - 0.5) * field.atoms2.y * radius;
+        let wob = (vec3f(rnd(s ^ 3u), rnd(s ^ 5u), rnd(s ^ 7u)) - 0.5) * field.atoms2.y * radius * 0.4;
         return vec4f(nuc.xyz + rotate((u * cos(a) + v * sin(a)) * radius + wob, axis, turn), field.goal.y);
     }
     if (mode == 3u) {

@@ -117,7 +117,7 @@ fn pigment() -> Look {
         palette: [[0.5, 0.5, 0.5, 0.0], [0.0; 4], [0.0, 0.0, 0.0, 1.0], [0.0; 4]],
         look: [0.0, 0.0, 1.0, 0.1],
         look2: [0.55, 0.045, 1.0, 0.85],
-        look3: [0.35, 0.5, 1.0, 0.0],
+        look3: [0.35, 0.5, 1.0, 0.25],
         ..FieldSpec::default()
     };
     Look {
@@ -144,14 +144,15 @@ fn pigment() -> Look {
 // ---- 2. Mercury murmuration: boids of mirror spheres ----
 
 fn murmuration() -> Look {
-    let n = 120_000usize;
+    let n = 9_000usize;
     let mut rng = Rng(0x2545_f491_4f6c_dd1d);
     let mut init = FieldInit::default();
-    // The flock's shape: a twisted S of a ribbon, thick in its middle; the
-    // birds hold to it loosely and flock along it.
+    // The flock's shape: a thin sheet twisting through an S, wide in its
+    // middle. The birds hold to it loosely, align with their neighbours and
+    // ride the flow, so it ripples and thins like a real murmuration.
     let curve = |u: f32| {
         let a = std::f32::consts::PI * (u - 0.5);
-        [2.7 * a.sin(), 1.95 + 0.75 * (std::f32::consts::TAU * u).sin(), -0.9 * (2.0 * a).cos()]
+        [2.4 * a.sin(), 1.9 + 0.6 * (std::f32::consts::TAU * u).sin(), -0.8 * (2.0 * a).cos()]
     };
     for _ in 0..n {
         let u = rng.next();
@@ -161,15 +162,15 @@ fn murmuration() -> Look {
         let t = super::camera::normalize(super::camera::sub(d, c));
         let side = super::camera::normalize(super::camera::cross(t, [0.0, 1.0, 0.0]));
         let up = super::camera::cross(side, t);
-        let twist = 1.4 * std::f32::consts::PI * u;
-        let width = 0.2 + 0.75 * (std::f32::consts::PI * u).sin();
+        let twist = 1.6 * std::f32::consts::PI * u;
+        let width = 0.15 + 0.6 * (std::f32::consts::PI * u).sin();
         let j = rng.ball();
         let across = [side[0] * twist.cos() + up[0] * twist.sin(), side[1] * twist.cos() + up[1] * twist.sin(), side[2] * twist.cos() + up[2] * twist.sin()];
-        let p: Vec3 = std::array::from_fn(|k| c[k] + across[k] * v * width + j[k] * 0.03);
-        init.pos.push([p[0], p[1], p[2], rng.range(0.016, 0.034)]);
-        init.vel.push([t[0] * 0.6, t[1] * 0.6, t[2] * 0.6, 0.0]);
+        let p: Vec3 = std::array::from_fn(|k| c[k] + across[k] * v * width + j[k] * 0.02);
+        init.pos.push([p[0], p[1], p[2], rng.range(0.01, 0.024)]);
+        init.vel.push([t[0] * 0.5, t[1] * 0.5, t[2] * 0.5, 0.0]);
         init.home.push([p[0], p[1], p[2], rng.next()]);
-        init.home_b.push([p[0], p[1], p[2], pack_color([0.95, 0.95, 0.97])]);
+        init.home_b.push([p[0], p[1], p[2], 0.0]);
     }
     let spec = FieldSpec {
         count: n as u32,
@@ -178,39 +179,40 @@ fn murmuration() -> Look {
         splat: 0..0,
         spheres: 0..n as u32,
         volume_center: [0.0, 1.9, 0.0],
-        volume_half: 3.2,
-        volume_res: 96,
-        density: 0.12,
-        extinction: 2.5,
+        volume_half: 2.8,
+        volume_res: 64,
+        density: 0.1,
+        extinction: 2.0,
         occlusion: 1.0,
-        curl: [0.7, 0.55, 0.12, 0.3],
-        drift: [0.0, 0.0, 0.0, 0.8],
-        boids: [1.2, 0.0, 1.6, 2.5],
-        target: [1.0, 0.9, 0.0, 0.0],
-        target2: [0.35, 0.0, 0.0, 0.0],
+        curl: [0.4, 0.7, 0.12, 0.35],
+        drift: [0.0, 0.0, 0.0, 0.6],
+        boids: [1.2, 0.0, 0.5, 2.0],
+        target: [1.0, 1.4, 0.0, 0.0],
+        target2: [0.6, 0.0, 0.0, 0.0],
         phys: [0.0, -10.0, 0.0, 0.05],
-        palette: [[0.92, 0.93, 0.95, 0.0], [0.0; 4], [0.0; 4], [0.0; 4]],
+        palette: [[0.9, 0.91, 0.93, 0.0], [0.0; 4], [0.0; 4], [0.0; 4]],
         look: [0.0, 0.0, 1.0, 1.0],
-        sphere: [1.0, 0.04, 0.0, 1.0],
-        sphere2: [1.5, 0.0, 0.0, 8.0],
+        sphere: [1.0, 0.03, 0.0, 1.0],
+        sphere2: [1.5, 0.0, 0.0, 6.0],
         ..FieldSpec::default()
     };
     let mut o = optics(1.0);
     o.ssr = 1.0;
+    o.max_coc = 30.0;
     Look {
         name: "mercury-murmuration",
         spec,
         init,
-        camera: camera([1.0, 1.0, 7.0], [0.0, 2.0, 0.0], 35.0, 4.0),
+        camera: camera([1.2, 1.3, 4.2], [0.0, 1.9, 0.0], 35.0, 2.8),
         lights: vec![
-            spot([-2.5, 6.5, 2.5], [0.0, 1.8, 0.0], [1.0, 0.9, 0.78], 1500.0, 0.5, true),
-            spot([3.5, 2.5, -3.5], [0.0, 1.9, 0.0], [0.3, 0.5, 1.0], 900.0, 0.5, false),
+            spot([-2.0, 6.5, 2.5], [0.0, 1.9, 0.0], [1.0, 0.9, 0.8], 1400.0, 0.5, true),
+            spot([3.0, 2.2, -4.0], [0.0, 1.9, 0.0], [0.35, 0.55, 1.0], 1200.0, 0.5, false),
         ],
         fog: no_fog(),
         optics: o,
-        ambient: Ambient { sky: [0.006, 0.0065, 0.008], ground: [0.002, 0.002, 0.002], strips: 0.5 },
-        floor: Some(Material { albedo: [0.02, 0.02, 0.022], roughness: 0.1, metallic: 0.0, emissive: [0.0; 3], clearcoat: 1.0, fade: 12.0, finish: Finish::NONE }),
-        preroll: 4.0,
+        ambient: Ambient { sky: [0.004, 0.0045, 0.006], ground: [0.001, 0.001, 0.001], strips: 1.2 },
+        floor: Some(Material { albedo: [0.015, 0.015, 0.017], roughness: 0.08, metallic: 0.0, emissive: [0.0; 3], clearcoat: 1.0, fade: 12.0, finish: Finish::NONE }),
+        preroll: 3.0,
         animate: still_animate,
         point_shadows: false,
         picture: None,
@@ -280,7 +282,7 @@ fn glass_cubes() -> Look {
         point_shadows: false,
         picture: None,
         extra: vec![
-            (wall, Material { albedo: [0.025, 0.025, 0.028], roughness: 0.9, metallic: 0.0, emissive: [0.0; 3], clearcoat: 0.0, fade: 0.0, finish: Finish::NONE }),
+            (wall, Material { albedo: [0.0; 3], roughness: 0.9, metallic: 0.0, emissive: [0.45, 0.43, 0.41], clearcoat: 0.0, fade: 0.0, finish: Finish::NONE }),
             (warm_strip, Material { albedo: [0.0; 3], roughness: 1.0, metallic: 0.0, emissive: [5.0, 3.6, 2.4], clearcoat: 0.0, fade: 0.0, finish: Finish::NONE }),
             (cool_strip, Material { albedo: [0.0; 3], roughness: 1.0, metallic: 0.0, emissive: [1.6, 2.6, 5.0], clearcoat: 0.0, fade: 0.0, finish: Finish::NONE }),
         ],
@@ -307,7 +309,7 @@ fn atoms() -> Look {
     let mut init = FieldInit::default();
     for k in 0..n {
         let b = rng.ball();
-        init.pos.push([b[0] * 2.0, 1.7 + b[1], b[2] * 2.0, if k < balls { rng.range(0.022, 0.032) } else { 0.002 }]);
+        init.pos.push([b[0] * 2.0, 1.7 + b[1], b[2] * 2.0, if k < balls { rng.range(0.028, 0.04) } else { 0.002 }]);
         init.vel.push([0.0; 4]);
         init.home.push([0.0, 0.0, 0.0, rng.next()]);
         init.home_b.push([0.0, 0.0, 0.0, 0.0]);
@@ -329,16 +331,16 @@ fn atoms() -> Look {
         curl: [0.05, 2.0, 0.2, 0.0],
         drift: [0.0, 0.0, 0.0, 0.5],
         atoms: [6.0, 0.0, 0.35, 1.6],
-        atoms2: [3.0, 0.08, 1.4, 0.82],
+        atoms2: [3.0, 0.08, 1.4, 0.6],
         target: [2.0, 9.0, 0.0, 0.0],
         target2: [4.5, 0.0, 0.0, 0.0],
         phys: [0.0, -10.0, 0.0, 0.2],
         palette: [[0.55, 0.5, 0.5, 6.0], [0.45, 0.42, 0.45, 0.83], [1.0, 1.0, 1.0, 0.0], [0.0, 0.2, 0.45, 0.0]],
         look: [0.02, 14.0, 1.0, 0.3],
         look2: [0.3, 0.03, 1.0, 0.25],
-        look3: [0.25, 0.4, 1.5, 0.0],
+        look3: [0.25, 0.4, 1.0, 0.45],
         sphere: [1.0, 0.12, 1.0, 0.0],
-        sphere2: [1.5, 0.0, 0.6, 6.0],
+        sphere2: [1.5, 0.0, 1.2, 6.0],
         conn: [0.15, 2.0, 1.1, 4.0],
         ..FieldSpec::default()
     };
@@ -375,8 +377,8 @@ fn gyroid(p: Vec3) -> f32 {
 }
 
 fn constellation() -> Look {
-    let n = 90_000usize;
-    let wires = 1_400usize;
+    let n = 36_000usize;
+    let wires = 420usize;
     let links_end = 7_000usize;
     let mut rng = Rng(0x5151_7777_aaaa_3333);
     let center = [0.0, 1.6, 0.0];
@@ -388,7 +390,7 @@ fn constellation() -> Look {
     let pts = sample_sdf(sdf, center, 2.0, 0.03, n, &mut rng);
     let mut init = FieldInit::default();
     for (k, p) in pts.iter().enumerate() {
-        let size = if k < wires { rng.range(0.07, 0.2) } else if k < links_end { 0.006 } else { 0.0022 };
+        let size = if k < wires { rng.range(0.05, 0.15) } else if k < links_end { 0.005 } else { 0.0022 };
         init.pos.push([p[0], p[1], p[2], size]);
         init.vel.push([0.0; 4]);
         init.home.push([p[0], p[1], p[2], rng.next()]);
@@ -411,7 +413,7 @@ fn constellation() -> Look {
         target: [1.0, 3.0, 0.0, 0.0],
         target2: [1.5, 0.0, 0.0, 0.0],
         phys: [0.0, -10.0, 0.0, 0.1],
-        palette: [[0.45, 0.55, 0.7, 2.0], [0.45, 0.4, 0.3, 0.5], [1.0, 1.0, 1.0, 0.0], [0.6, 0.1, 0.2, 0.2]],
+        palette: [[0.62, 0.74, 1.0, 2.0], [0.08, 0.06, 0.02, 0.35], [1.0, 1.0, 1.0, 0.0], [0.0, 0.0, 0.0, 0.15]],
         look: [0.15, 3.0, 0.4, 0.0],
         look2: [0.5, 0.05, 1.0, 0.0],
         look3: [0.0, 0.0, 0.0, 0.0],
@@ -427,7 +429,7 @@ fn constellation() -> Look {
         name: "constellation",
         spec,
         init,
-        camera: camera([1.8, 2.2, 5.2], [0.0, 1.6, 0.0], 50.0, 2.0),
+        camera: camera([1.0, 1.9, 3.3], [0.0, 1.6, 0.0], 40.0, 2.0),
         lights: vec![spot([0.0, 6.0, 2.0], [0.0, 1.6, 0.0], [0.8, 0.85, 1.0], 200.0, 0.6, false)],
         fog: no_fog(),
         optics: o,
@@ -471,19 +473,19 @@ fn nebula() -> Look {
         volume_half: 2.4,
         volume_res: 112,
         density: 0.03,
-        extinction: 3.5,
+        extinction: 6.0,
         occlusion: 1.0,
-        curl: [0.5, 0.9, 0.08, 0.5],
-        drift: [0.0, 0.4, 0.0, 1.4],
+        curl: [0.55, 1.7, 0.08, 0.6],
+        drift: [0.0, 0.4, 0.0, 1.6],
         swirl: [0.0, 1.0, 0.0, 0.25],
         target: [1.0, 0.8, 0.0, 0.0],
         target2: [0.6, 0.0, 0.0, 0.0],
         phys: [0.0, -10.0, 0.0, 0.1],
         palette: [[0.55, 0.32, 0.52, 2.0], [0.45, 0.3, 0.4, 0.28], [1.0, 1.0, 1.0, 0.0], [0.1, 0.25, 0.45, 0.6]],
-        look: [0.005, 22.0, 0.9, 0.15],
-        look2: [0.45, 0.06, 1.0, 0.35],
-        look3: [0.5, 0.3, 1.4, 0.0],
-        puff: [0.32, 0.4, 0.035, 2.2],
+        look: [0.012, 30.0, 0.5, 0.04],
+        look2: [0.45, 0.04, 1.0, 0.35],
+        look3: [0.5, 0.3, 3.0, 0.6],
+        puff: [0.22, 0.4, 0.02, 2.2],
         puff2: [0.0, 1.0, 0.0, 0.0],
         ..FieldSpec::default()
     };
@@ -493,10 +495,10 @@ fn nebula() -> Look {
         name: "nebula",
         spec,
         init,
-        camera: camera([0.4, 1.7, 6.4], [0.0, 2.0, 0.0], 32.0, 11.0),
+        camera: camera([0.3, 1.8, 4.9], [0.0, 2.05, 0.0], 32.0, 11.0),
         lights: vec![
-            spot([-3.5, 6.5, 1.0], [0.0, 2.2, 0.0], [1.0, 0.7, 0.5], 140.0, 0.5, false),
-            spot([3.0, 0.4, -2.5], [0.0, 2.0, 0.0], [0.3, 0.5, 1.0], 160.0, 0.55, false),
+            spot([-3.5, 6.5, 1.0], [0.0, 2.2, 0.0], [1.0, 0.7, 0.5], 60.0, 0.5, false),
+            spot([3.0, 0.4, -2.5], [0.0, 2.0, 0.0], [0.3, 0.5, 1.0], 70.0, 0.55, false),
         ],
         fog: no_fog(),
         optics: o,
@@ -555,7 +557,9 @@ fn born() -> Look {
     let perm = matched_assignment(&flat, &form, &[0, 1, 2]);
     let mut init = FieldInit::default();
     for (k, t) in uv.iter().enumerate() {
-        let f = form[perm[k]];
+        let j = rng.ball();
+        let f0 = form[perm[k]];
+        let f = [f0[0] + j[0] * 0.035, f0[1] + j[1] * 0.035, f0[2] + j[2] * 0.035];
         let p = plane(t);
         let start = [center[0] + p[0] - 1.3, center[1] + p[1], center[2] + p[2]];
         init.pos.push([start[0], start[1], start[2], 0.002]);
@@ -580,7 +584,7 @@ fn born() -> Look {
         palette: [[0.5, 0.5, 0.5, 0.0], [0.5, 0.5, 0.5, 1.0], [1.0, 1.0, 1.0, 1.0], [0.0, 0.33, 0.67, 0.0]],
         look: [0.0, 0.0, 1.3, 0.6],
         look2: [0.6, 0.05, 1.0, 0.6],
-        look3: [0.3, 0.3, 1.0, 0.0],
+        look3: [0.3, 0.3, 1.0, 0.3],
         layer: [-1.3, 1.6, 0.0, 2.6],
         layer2: [2.6, 0.35, 0.0, 0.0],
         ..FieldSpec::default()

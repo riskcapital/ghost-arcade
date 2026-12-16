@@ -38,8 +38,6 @@ fn project(p: vec4f) -> Projected {
     return out;
 }
 
-fn splat_index(i: u32) -> u32 { return i; }
-
 @compute @workgroup_size(256)
 fn splat_depth(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) groups: vec3u) {
     let i = field.r_splat.x + id.x + id.y * groups.x * 256u;
