@@ -594,6 +594,8 @@ struct RenderState {
     projector_view: Option<projector_view::ProjectorViewRenderer>,
     /// Apparition Map Sim / Stage Sim views (apparition_sim.rs), by kind.
     apparition_sims: HashMap<String, ghost_forge::sim::SimRenderer>,
+    /// Each Apparition sim's last frame copy in flight (apparition_sim.rs).
+    apparition_sim_readbacks: HashMap<String, PendingFrameReadback>,
     /// The Stage Sim scene the Apparition Stage Sim last received.
     apparition_stage_scene: Option<Value>,
     snapshot_texture: wgpu::Texture,

@@ -1471,6 +1471,7 @@ impl RenderState {
             projector_view: None,
             apparition_sims: HashMap::new(),
             apparition_stage_scene: None,
+            apparition_sim_readbacks: HashMap::new(),
             snapshot_texture,
             snapshot_view,
             snapshot_preview: None,
