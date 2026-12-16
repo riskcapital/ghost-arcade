@@ -107,9 +107,8 @@ function surface(layer: Layer, finish: Model3DApparitionFinish): Record<string, 
     case 'coat-metal':
       return { material: { albedo: [0.035, 0.035, 0.04], metallic: 0, roughness: 0.45, ...apparitionFinish({ finish: 'mercury', finishAmount: 1 }) } };
     case 'glass':
-      // The engine's model glass (gbuffer.rs mode 3), on the material's tint.
-      return { material: { albedo: [0.5, 0.62, 0.7], metallic: 0, roughness: 0.03, clearcoat: 1 },
-        look: { mode: 3, p: [finite(layer.model3dContent?.glassIOR, 1.5), 1, 0, 0], rim: [0.6, 0.75, 1, 0], aux: [0, 0, 0, 0] } };
+      // Drawn by the Matter glass (`glassShell`): the mesh only shapes it.
+      return { material: { albedo: [0.9, 0.9, 0.9], metallic: 0, roughness: 0.03 } };
     case 'brass':
       return { material: { albedo: [0.89, 0.67, 0.32], metallic: 1, roughness: 0.24, ...apparitionFinish({ finish: 'turned', finishAmount: 0.85 }) } };
     case 'porcelain':
@@ -193,6 +192,16 @@ export function model3dApparitionParams(layer: Layer, audio: Model3DApparitionAu
     shadow: true,
     ...surface(layer, finish),
   });
+  // Glass: the engine's refractive glass (matter_layer.rs), the model's
+  // skin voxelized into a clear, dispersive shell, ray-marched through the
+  // room behind it. Nothing pours (pour 0): it stays an empty glass form.
+  if (finish === 'glass') {
+    producers.push({
+      kind: 'matter', preset: 'viscous-ink', collider: model3dApparitionSourceId(layer.id),
+      fill: true, walls: 'glass', pour: 0, amount: 0.05, floor: stage, impulse: 0,
+      ior: clamp(finite(c.glassIOR, 1.5), 1.05, 2.4), dispersion: 0.012,
+    });
+  }
   // Beat flash and the emissive pump, on top of the layer's own emission.
   const pump = clamp(finite(c.beatColorFlash, 0), 0, 4) * beat * 3 + level * clamp(finite(au?.emissiveResponse, 0), 0, 4) * 2;
   const model = producers[producers.length - 1] as { material?: { emissive?: number[]; albedo?: number[] } };
@@ -208,9 +217,9 @@ export function model3dApparitionParams(layer: Layer, audio: Model3DApparitionAu
         // Thin lens: Focus 0 is all sharp (f/22), 1 shallow (f/1.4), focused on the model.
         focalLength: (36 / (16 / 9) / 2) / Math.tan(deg(cam.fovY) / 2), fStop: 22 * Math.pow(1.4 / 22, focus), focusDistance: cam.distance,
       },
-      // A dim studio with bright softbox strips: what chrome, glass and brass mirror.
-      environment: { kind: 'studio', sun: [1.2, 0.35, stage ? 3 : 8, 5] },
-      ambient: { sky: [0.006, 0.0065, 0.008].map((v) => v * clamp(finite(c.ambientIntensity, 0.4), 0, 3) / 0.4), ground: [0.002, 0.002, 0.002], strips: 1.1 },
+      // No `environment`: the core's studio IBL (ibl.rs `studio`), a dark
+      // room with bright softbox strips, is what chrome, brass and glass mirror.
+      ambient: { sky: [0.006, 0.0065, 0.008].map((v) => v * clamp(finite(c.ambientIntensity, 0.4), 0, 3) / 0.4), ground: [0.002, 0.002, 0.002], strips: 1 },
       lights,
       // Haze lit only by the beams (a dark room), not glowing on its own.
       fog: { density: stage ? haze * 0.03 : 0, anisotropy: 0.55, ambient: 0.002, noise: 0.85, heightFalloff: 0.2, far: 20 },

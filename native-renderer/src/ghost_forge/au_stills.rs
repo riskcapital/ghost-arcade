@@ -232,8 +232,17 @@ fn au_stills() {
     }
 
     // 1. The .glb: its own materials, mirror chrome, glass (and the other finishes).
+    // GA_AU_ONLY=chrome,glass: just those finishes, then stop.
+    let only = std::env::var("GA_AU_ONLY").ok();
     for (finish, label) in [("own", "OWN MATERIALS"), ("chrome", "MIRROR CHROME"), ("glass", "GLASS"), ("coat-metal", "COAT METAL"), ("brass", "BRASS"), ("porcelain", "PORCELAIN")] {
+        if only.as_ref().is_some_and(|o| !o.split(',').any(|f| f == finish)) {
+            continue;
+        }
         s.shoot(&format!("model-{finish}"), &scenes["scenes"][finish], &format!("GLB - {label}"));
+    }
+
+    if only.is_some() {
+        return;
     }
 
     // 2. The splat at an Auto Map camera: Apparition against the point graph's projection.
