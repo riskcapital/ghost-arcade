@@ -338,6 +338,12 @@ fn sim_stills() {
         save(&gpu, &stage.output, W, H, name);
         report.push(format!("{name}: {ms:.2} ms/frame at {W}x{H}"));
     }
+    {
+        // From the deck edge back at the front rows: the figures' faces.
+        let desc = StageDesc::parse(&arena, &json!({ "haze": 0.5, "camera": { "position": [3.0, 2.6, -2.0], "target": [-1.0, 1.3, 6.0], "fov": 34 } }));
+        settle_and_time(&gpu, |encoder, t| stage.render_stage(&gpu.device, &gpu.queue, encoder, &desc, &slots, t));
+        save(&gpu, &stage.output, W, H, "stage-05-crowd-from-stage");
+    }
     for (name, look) in [("stage-foh-no-haze", json!({ "lens": "foh", "haze": 0.0 }))] {
         let desc = StageDesc::parse(&arena, &look);
         let ms = settle_and_time(&gpu, |encoder, t| stage.render_stage(&gpu.device, &gpu.queue, encoder, &desc, &slots, t));
