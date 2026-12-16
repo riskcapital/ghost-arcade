@@ -400,6 +400,7 @@ fn splat_4d_stage_profile() {
             particles: None,
             swarm: None,
             splats: vec![draw],
+            fields: Vec::new(),
             time: 2.0,
         };
         let prepared = forge.prepare(&gpu.device, &gpu.queue, &scene);

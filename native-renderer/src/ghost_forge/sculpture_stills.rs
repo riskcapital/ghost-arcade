@@ -159,6 +159,7 @@ fn sculpture_stills() {
                 particles: None,
                 swarm: Some(&swarm),
                 splats: Vec::new(),
+                fields: Vec::new(),
                 time,
             };
             let mut encoder = device.create_command_encoder(&Default::default());

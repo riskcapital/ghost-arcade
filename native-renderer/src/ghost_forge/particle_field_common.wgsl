@@ -1,0 +1,138 @@
+// Particle field: the parameters every pass reads, hashing, a gradient
+// noise with analytic derivatives (for a divergence-free flow), the cosine
+// palette and the volume lookups that light dense clouds as matter.
+
+struct Field {
+    n: vec4u,          // particles, neighbour-grid end, frame, grid table size
+    r_splat: vec4u,    // splat [start, end), sphere [start, end)
+    r_mesh: vec4u,     // mesh [start, end), wire [start, end)
+    r_soft: vec4u,     // soft [start, end), connector [start, end)
+    time: vec4f,       // time, dt, loop period, neighbour cell size
+    vol_min: vec4f,    // volume corner xyz, voxel size
+    vol_par: vec4f,    // resolution, density per particle, extinction, ao strength
+    curl: vec4f,       // amplitude, frequency, evolution rate, second octave
+    drift: vec4f,      // noise domain travel xyz per s, flow response
+    swirl: vec4f,      // axis xyz, strength
+    swirl_c: vec4f,    // centre xyz, radial pull
+    atoms: vec4f,      // nucleus count, pull, orbit rate, first shell radius
+    atoms2: vec4f,     // shells, shell thickness, nucleus ball radius, cloud share
+    boids: vec4f,      // align, cohesion, separation, max speed
+    sph: vec4f,        // rest neighbours, pressure, viscosity, volume pressure
+    phys: vec4f,       // gravity, floor y, bounce, damping
+    goal: vec4f,       // mode, seek, morph, spread
+    goal2: vec4f,     // seek damping, unused, breath, unused
+    emit: vec4f,       // mode, life min, life max, radius
+    emit_c: vec4f,     // centre xyz, speed
+    pal_a: vec4f,      // palette a, driver
+    pal_b: vec4f,      // palette b, driver scale
+    pal_c: vec4f,      // palette c, image share
+    pal_d: vec4f,      // palette d, hue travel
+    look: vec4f,       // spark share, spark gain, albedo gain, ambient gain
+    look2: vec4f,      // splat opacity, splat thickness m, size boost, surfaceness
+    look3: vec4f,      // phase g, rim, glow gain, sparkle
+    sphere: vec4f,     // metal, rough, coat, mode
+    sphere2: vec4f,    // ior, absorption, emissive, trace steps
+    mesh: vec4f,       // metal, rough, mode, spin
+    mesh2: vec4f,      // scale, stretch, emissive, glass tint
+    wire: vec4f,       // width px, shape, gain, scale
+    conn: vec4f,       // radius, max links, width px, gain
+    soft: vec4f,       // size, depth fade m, opacity, noise scale
+    soft2: vec4f,      // emission, scatter, unused, unused
+    shock: vec4f,      // origin xyz, strength
+    audio: vec4f,      // swell, pulse, glide, level
+    layer: vec4f,      // picture plane centre xyz, width
+    layer2: vec4f,     // height, relief, picture on, hold
+    nuclei: array<vec4f, 16>,
+};
+
+fn pcg(v: u32) -> u32 {
+    let s = v * 747796405u + 2891336453u;
+    let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+    return (w >> 22u) ^ w;
+}
+fn rnd(seed: u32) -> f32 { return f32(pcg(seed) >> 8u) * (1.0 / 16777216.0); }
+fn seed_u(seed: f32) -> u32 { return u32(seed * 16777215.0); }
+
+fn ghash(p: vec3i) -> vec3f {
+    let n = bitcast<vec3u>(p) * vec3u(1597334673u, 3812015801u, 2798796415u);
+    let h = pcg(n.x ^ n.y ^ n.z);
+    let a = vec3u(h, h * 48271u, h * 69621u);
+    return vec3f(a >> vec3u(8u)) * (2.0 / 16777216.0) - 1.0;
+}
+
+/// Gradient noise and its gradient: (value, d/dx, d/dy, d/dz).
+fn gnoise(x: vec3f) -> vec4f {
+    let i = vec3i(floor(x));
+    let f = fract(x);
+    let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    let du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
+    let ga = ghash(i);
+    let gb = ghash(i + vec3i(1, 0, 0));
+    let gc = ghash(i + vec3i(0, 1, 0));
+    let gd = ghash(i + vec3i(1, 1, 0));
+    let ge = ghash(i + vec3i(0, 0, 1));
+    let gf = ghash(i + vec3i(1, 0, 1));
+    let gg = ghash(i + vec3i(0, 1, 1));
+    let gh = ghash(i + vec3i(1, 1, 1));
+    let va = dot(ga, f);
+    let vb = dot(gb, f - vec3f(1.0, 0.0, 0.0));
+    let vc = dot(gc, f - vec3f(0.0, 1.0, 0.0));
+    let vd = dot(gd, f - vec3f(1.0, 1.0, 0.0));
+    let ve = dot(ge, f - vec3f(0.0, 0.0, 1.0));
+    let vf = dot(gf, f - vec3f(1.0, 0.0, 1.0));
+    let vg = dot(gg, f - vec3f(0.0, 1.0, 1.0));
+    let vh = dot(gh, f - vec3f(1.0, 1.0, 1.0));
+    let k1 = vb - va;
+    let k2 = vc - va;
+    let k3 = ve - va;
+    let k4 = va - vb - vc + vd;
+    let k5 = va - vc - ve + vg;
+    let k6 = va - vb - ve + vf;
+    let k7 = -va + vb + vc - vd + ve - vf - vg + vh;
+    let value = va + u.x * k1 + u.y * k2 + u.z * k3 + u.x * u.y * k4 + u.y * u.z * k5 + u.z * u.x * k6 + u.x * u.y * u.z * k7;
+    let g = ga + u.x * (gb - ga) + u.y * (gc - ga) + u.z * (ge - ga)
+        + u.x * u.y * (ga - gb - gc + gd) + u.y * u.z * (ga - gc - ge + gg) + u.z * u.x * (ga - gb - ge + gf)
+        + u.x * u.y * u.z * (-ga + gb + gc - gd + ge - gf - gg + gh)
+        + du * vec3f(
+            k1 + u.y * k4 + u.z * k6 + u.y * u.z * k7,
+            k2 + u.z * k5 + u.x * k4 + u.z * u.x * k7,
+            k3 + u.x * k6 + u.y * k5 + u.x * u.y * k7);
+    return vec4f(value, g);
+}
+
+/// A divergence-free flow: the cross product of two noise gradients
+/// (the field is tangent to both noises' level sets, so it neither
+/// gathers nor thins the particles it carries). The domain travels round a
+/// circle, so with a loop period the flow returns exactly.
+fn flow_field(p: vec3f) -> vec3f {
+    let t = field.time.x;
+    let period = field.time.z;
+    let w = lf(field.curl.z, period);
+    let orbit = vec3f(cos(w * t), sin(w * t), cos(w * t + 1.3)) * 1.7;
+    let q = p * field.curl.y + orbit + field.drift.xyz * sin(lf(0.05, period) * t) * 4.0;
+    let a = gnoise(q);
+    let b = gnoise(q + vec3f(31.4, 17.9, -9.2));
+    var v = cross(a.yzw, b.yzw);
+    if (field.curl.w > 0.0) {
+        let q2 = q * 2.13 + vec3f(5.1, -3.3, 8.7);
+        let c = gnoise(q2);
+        let d = gnoise(q2 + vec3f(-12.7, 41.3, 3.9));
+        v += cross(c.yzw, d.yzw) * field.curl.w;
+    }
+    return v * field.curl.x;
+}
+
+fn palette(t: f32) -> vec3f {
+    return max(field.pal_a.xyz + field.pal_b.xyz * cos(6.2831853 * (field.pal_c.xyz * t + field.pal_d.xyz)), vec3f(0.0));
+}
+
+fn unpack_color(bits: f32) -> vec3f {
+    let c = unpack4x8unorm(bitcast<u32>(bits)).rgb;
+    return c * c;
+}
+
+/// Volume coordinates (0..1) of a world point.
+fn vol_uvw(p: vec3f) -> vec3f {
+    return (p - field.vol_min.xyz) / (field.vol_min.w * field.vol_par.x);
+}
+
