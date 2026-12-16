@@ -285,7 +285,7 @@ export function randomize(base: ApparitionGraph | null, opts: RandomOptions): Ra
       continue;
     }
     const stage = compiled.bundle.manifest.stage;
-    if (!compiled.bundle.manifest.meshes.length && !stage.pelagic && !stage.matter && !stage.cloth?.length && !stage.particles) {
+    if (!compiled.bundle.manifest.meshes.length && !stage.pelagic && !stage.matter && !stage.cloth?.length && !stage.particles && !stage.goo) {
       reason = 'Empty: nothing reaches the Output';
       continue;
     }

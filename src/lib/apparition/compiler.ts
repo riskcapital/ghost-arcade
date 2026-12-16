@@ -333,7 +333,7 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
     meshes.push({ shape, chain, material, name: headDef.label });
   }
   const hasSubsystem = !!(source(out.id, 'pelagic') || source(out.id, 'matter') || source(out.id, 'glass') ||
-    (into.get(`${out.id}:cloth`)?.length) || (into.get(`${out.id}:surfaces`)?.length) || source(out.id, 'particles'));
+    (into.get(`${out.id}:cloth`)?.length) || (into.get(`${out.id}:surfaces`)?.length) || source(out.id, 'particles') || source(out.id, 'goo'));
   if (!meshes.length && !hasSubsystem)
     issues.push({ node: out.id, message: 'wire a mesh into the output or connect Mercurial World to Life' });
   const vertices = meshes.reduce((sum, m) => sum + meshVertices(m.shape.kind, m.shape.maxStrips, m.shape.steps, m.shape.lanes), 0);
@@ -418,6 +418,7 @@ fn anchor_${sid}(p: vec3f) -> vec3f {
   const glassNode = one('glass');
   const matterNode = one('matter');
   const particlesNode = one('particles');
+  const gooNode = one('goo');
   const envNode = one('environment');
   const cameraNode = one('camera');
   const smokeNode = one('smoke');
@@ -465,6 +466,7 @@ fn anchor_${sid}(p: vec3f) -> vec3f {
   const envData = envNode?.def.environment?.(ctx(envNode.node));
   const matter = matterNode?.def.matter?.(ctx(matterNode.node));
   const particles = particlesNode?.def.particles?.(ctx(particlesNode.node));
+  const goo = gooNode?.def.goo?.(ctx(gooNode.node));
   const motion = memoryNode ? NODE_BY_TYPE.get('memory')!.motion!(ctx(memoryNode)) : { speed: 1, pressure: 0.3, fracture: 0.3, memory: 0.5, regrowth: 0.5 };
   const capabilities: ApparitionCapability[] = [];
   if (fluid) capabilities.push('fluid');
@@ -505,6 +507,7 @@ fn anchor_${sid}(p: vec3f) -> vec3f {
       ...(cloths.length ? { cloth: cloths } : {}),
       ...(surfaces.length ? { surfaces } : {}),
       ...(particles ? { particles } : {}),
+      ...(goo ? { goo } : {}),
       fog: { density: smokeNode?.def.smoke?.(ctx(smokeNode.node)) ?? (world ? 0.004 : 0.008) },
       optics: {
         bloom: cam?.bloom ?? flight?.bloom ?? (world ? 0.095 : 0.04),

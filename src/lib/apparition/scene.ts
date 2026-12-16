@@ -9,7 +9,7 @@ import { mercurialParams, SPECIES_OPTIONS } from '../forge/mercurial';
 import { plankton, thermocline } from '../forge/pelagic';
 import type { ParamControl } from '$lib/renderer/gpuShaderTypes';
 import type { LiveEmitterSet } from '$lib/control/liveEmitters';
-import { PARAM_SLOTS, type ApparitionBundle, type ApparitionManifest, type LightDecl, type MeshMaterial, type Ref } from './schema';
+import { GOO_NUMBERS, PARAM_SLOTS, type ApparitionBundle, type ApparitionManifest, type LightDecl, type MeshMaterial, type Ref } from './schema';
 
 /** The stage controls every Apparition system gets after its own. */
 export function stageControls(manifest: ApparitionManifest): ParamControl[] {
@@ -256,6 +256,27 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
         forces: (live?.emitters ?? []).slice(0, 4).map((e) => ({ position: [e.x, e.y, 0], strength: Math.min(40, Math.max(0.001, e.force)) })),
         shake: live?.shake ?? 0,
       },
+    });
+  }
+
+  if (manifest.stage.goo) {
+    const g = manifest.stage.goo;
+    // It splashes onto the stage: its spheres are colliders, a plane is the floor.
+    const surfaces = manifest.stage.surfaces ?? [];
+    const colliders = surfaces.filter((sf) => sf.shape === 'sphere').slice(0, 4)
+      .map((sf) => [sf.position[0], sf.position[1], sf.position[2], 0.5 * (sf.scale?.[0] ?? 1)]);
+    const plane = surfaces.find((sf) => sf.shape === 'plane');
+    const gn = (key: string, fallback: number) => num(g[key] as Ref<number> | undefined, fallback);
+    producers.push({
+      kind: 'goo',
+      ...Object.fromEntries(GOO_NUMBERS.filter((k) => k !== 'gravity' && g[k] !== undefined).map((k) => [k, gn(k, 0)])),
+      gravity: [0, gn('gravity', 0), 0],
+      center: g.center ?? [0, 1.2, 0],
+      finish: g.finish ?? 'milk',
+      colorA: resolve<unknown>(g.colorA, [0.9, 0.1, 0.4]),
+      colorB: resolve<unknown>(g.colorB, [0.07, 0.3, 1]),
+      colliders,
+      ...(g.floor !== false ? { floor: plane ? plane.position[1] : 0 } : {}),
     });
   }
 

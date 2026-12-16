@@ -5,7 +5,7 @@
 
 export type PortType =
   | 'strands' | 'blocks' | 'geo' | 'scalar' | 'color' | 'field'
-  | 'material' | 'glass' | 'matter' | 'cloth' | 'surface' | 'particles' | 'environment'
+  | 'material' | 'glass' | 'matter' | 'cloth' | 'surface' | 'particles' | 'goo' | 'environment'
   | 'light' | 'camera' | 'smoke' | 'fluid'
   | 'pelagic' | 'plankton' | 'thermocline' | 'school'
   | 'mercury' | 'creatures' | 'tendrils' | 'relics' | 'garden' | 'palette' | 'response' | 'flight' | 'coating';
@@ -26,6 +26,7 @@ export const PORT_COLORS: Record<PortType, string> = {
   cloth: '#f472b6',
   surface: '#cbd5e1',
   particles: '#fde047',
+  goo: '#f78fc6',
   environment: '#d9a85a',
   light: '#fbbf24',
   camera: '#38bdf8',
