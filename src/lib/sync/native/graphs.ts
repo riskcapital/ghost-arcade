@@ -42,6 +42,7 @@ import { mapBlocksForgeParams } from '$lib/forge/mapBlocks';
 import { dataHubLayout } from '$lib/datahub/store';
 import { get } from 'svelte/store';
 import { splatForgeParams } from '$lib/splat/splatForge';
+import { model3dApparitionParams } from '$lib/renderer/model3dApparition';
 import { cloudScanPath, drawableDimensions, splatForgeLayerPath, nativeIpcProbe, type NativeLayerSource, textureDrawableElement, warnCloudScanOnce } from './media';
 import { musicTimeCodeCache, type NativeEffectPassRuntime } from './effects';
 
@@ -889,6 +890,17 @@ export function nativeGraphParamsForLayer(
     const mm = layer.mapBlocksContent?.musicMotion;
     const motion = mm?.on ? showAudioMotion(getVisualAudioSnapshot(), mm.amount) : null;
     return withLoopPeriod(withAudioMotion(mapBlocksForgeParams(layer, layers ?? []), motion));
+  }
+  // A 3D model layer drawn by Apparition (model3dApparition.ts).
+  if (kind === 'forge' && layer.type === 'model3d') {
+    if (!layer.model3dContent) return {};
+    const audio = getVisualAudioSnapshot();
+    const band = String(layer.model3dContent.audio?.audioBand ?? 'all');
+    const bands = audio as unknown as Record<string, number | undefined>;
+    return withQualityTier(model3dApparitionParams(layer, {
+      level: band === 'all' ? (audio.level ?? Math.max(audio.bass, audio.treble)) : bands[band] ?? 0,
+      beat: audio.beat,
+    }), quality);
   }
   // A Splat layer in Forge mode: its scene description (splatForge.ts).
   if (kind === 'forge') {
