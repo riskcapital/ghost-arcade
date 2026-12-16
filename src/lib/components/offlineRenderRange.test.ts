@@ -13,7 +13,7 @@ vi.mock('../recording/offlineRender', () => ({
   DEFAULT_OFFLINE_SETTINGS: { durationSeconds: 10, fps: 30, width: 1920, height: 1080, filename: 'render', outputMode: 'mp4', quality: 'high', captureBackend: 'webgl' },
 }));
 vi.mock('../stores/layers', () => ({ project: readable({ width: 1920, height: 1080, layers: [] }) }));
-vi.mock('../stores/audio', () => ({ audioInputType: readable('none'), audioIsActive: readable(false) }));
+vi.mock('../stores/audio', () => ({ audioInputType: readable('none'), audioIsActive: readable(false), audioStore: readable({ bpm: 120 }) }));
 vi.mock('../audio/modulation', () => ({ isAudioDrivenMod: () => false, modulationStore: readable(new Map()) }));
 vi.mock('../api/native-renderer', () => ({ getNativeRendererCapabilities: vi.fn(async () => null) }));
 vi.mock('../bridge', () => ({ isDesktopApp: false, invoke: vi.fn(async () => null) }));

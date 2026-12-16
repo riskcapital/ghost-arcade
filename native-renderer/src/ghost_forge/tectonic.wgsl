@@ -69,8 +69,8 @@ fn weave(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) row
     let pin=m.passInfo.x>0.;
     let k=select(group.x,group.x/u32(m.dimensions.w),pin);
     let seed=f32(k);
-    let t=m.motion.x;
     let lp=m.shell.z;
+    let t=lt(m.motion.x,lp);
     let w1=lf(1.,lp);
     let w16=lf(1.6,lp);
     let w3=lf(3.,lp);

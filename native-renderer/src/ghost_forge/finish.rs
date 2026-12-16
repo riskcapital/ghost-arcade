@@ -149,7 +149,16 @@ fn micro_height(kind: i32, p: vec3f, t: vec3f, b: vec3f) -> f32 {
     }
     if (kind == 6) { return smoothstep(0.55, 0.9, cells(p * 1.3)) + value_noise(p * 7.0) * 0.25; } // frost
     if (kind == 7) { // liquid mercury: slow organic capillary ripples
-        let drift = vec3f(0.0, frame.cam_params.w * 0.22, frame.cam_params.w * 0.11);
+        // Perfect Loop (frame.fog_range.w > 0): the drift goes round a closed
+        // circle in noise space instead, so the ripples close at the seam.
+        let t = frame.cam_params.w;
+        let period = frame.fog_range.w;
+        var drift = vec3f(0.0, t * 0.22, t * 0.11);
+        if (period > 0.0) {
+            let ang = 6.2831853 * fract(t / period);
+            let r = max(0.22 * period / 6.2831853, 0.3);
+            drift = vec3f(0.0, cos(ang) * r, sin(ang) * r * 0.5);
+        }
         return fbm(p * 0.45 + drift) * 0.75 + value_noise(p * 1.6 - drift * 1.4) * 0.25;
     }
     return 0.0;

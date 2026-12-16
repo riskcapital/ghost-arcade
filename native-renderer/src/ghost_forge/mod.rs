@@ -97,6 +97,8 @@ mod blocks_stills;
 mod matter_stills;
 #[cfg(test)]
 mod splat_tests;
+#[cfg(test)]
+mod loop_closure_tests;
 
 use camera::{Camera, Mat4, Vec3, inverse, mul};
 
@@ -831,6 +833,16 @@ pub(crate) fn loop_rate(r: f32, period: f32) -> f32 {
     if r >= 0.0 { n / period } else { -n / period }
 }
 
+/// `t` folded into one loop (`lt` in the WGSL prelude): every snapped term
+/// is periodic in `period`, so this changes nothing but rounding, and the
+/// same angle comes out at `t = L` as at `t = 0`. `t` itself when live.
+pub(crate) fn loop_time(t: f32, period: f32) -> f32 {
+    if period <= 0.0 || !period.is_finite() {
+        return t;
+    }
+    t - period * (t / period).floor()
+}
+
 /// The forge: shared targets, the lights and their shadows, the
 /// environment, temporal froxel fog and optics.
 pub(crate) struct GhostForge {
@@ -974,6 +986,20 @@ impl GhostForge {
         &self.frame
     }
 
+    /// During a loop export, this frame's index within the loop (offset by
+    /// one loop so it is never 0), from the time folded into the period and
+    /// the step since the last frame. None live, or across a seek.
+    fn loop_jitter_frame(&self, time: f32) -> Option<u32> {
+        let period = self.loop_period;
+        let dt = time - self.last_time?;
+        if period <= 0.0 || !(1e-4..=0.5).contains(&dt) {
+            return None;
+        }
+        let frames = (period / dt).round().max(1.0) as u32;
+        let index = (loop_time(time, period) / dt).round() as u32 % frames;
+        Some(index + frames)
+    }
+
     /// Forget temporal history (a camera cut).
     pub(crate) fn reset_history(&mut self) {
         self.frame_index = 0;
@@ -1055,7 +1081,11 @@ impl GhostForge {
         let aspect = self.display_aspect.unwrap_or(ow as f32 / oh.max(1) as f32);
         let mut uniforms = FrameUniforms::new(scene, self.targets.width, self.targets.height, aspect);
         uniforms.fog_range[3] = self.loop_period.max(0.0);
-        uniforms.misc[2] = self.frame_index as f32;
+        // Perfect Loop: the temporal jitter (TAA, fog, contact shadows, SSR)
+        // follows the loop's own frame, so frame N jitters like frame 0 and
+        // the history it accumulates closes too. 0 still means "no history".
+        let jitter_frame = self.loop_jitter_frame(scene.time).unwrap_or(self.frame_index);
+        uniforms.misc[2] = if self.frame_index == 0 { 0.0 } else { jitter_frame as f32 };
         uniforms.plume = self.plume;
         self.fog.prepare_smoke(device, scene.time, &mut uniforms.plume);
         self.optics.aa = scene.optics.aa;
@@ -1068,7 +1098,7 @@ impl GhostForge {
         self.moving = (self.moving || deforming) && scene.optics.shutter > 0.0 && !seek && self.frame_index != 0;
         self.last_time = Some(scene.time);
         self.optics.taa = taa_on.then(|| {
-            let jitter = taa::taa_jitter(self.frame_index, self.targets.width, self.targets.height);
+            let jitter = taa::taa_jitter(jitter_frame, self.targets.width, self.targets.height);
             uniforms.jitter(jitter);
             taa::TaaFrame { reset: self.frame_index == 0 || seek, reactive: scene.optics.reactive_glass }
         });

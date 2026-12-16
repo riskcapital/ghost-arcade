@@ -547,13 +547,15 @@ pub(crate) struct ForgeSceneDesc {
 }
 
 /// The camera `motion` moves it to at `time` (snapped to exact harmonics when `loop_period > 0`).
-fn moving_camera(base: Camera, motion: [f32; 4], time: f32, loop_period: f32) -> Camera {
+pub(super) fn moving_camera(base: Camera, motion: [f32; 4], time: f32, loop_period: f32) -> Camera {
     let [orbit, dolly, period, drift] = motion;
     if orbit == 0.0 && dolly == 0.0 && drift == 0.0 {
         return base;
     }
     let t = base.target;
     let mut off = [base.position[0] - t[0], base.position[1] - t[1], base.position[2] - t[2]];
+    // Folded into the loop, so frame N lands on frame 0 to the last bit.
+    let time = super::loop_time(time, loop_period);
     let a = super::loop_freq(orbit, loop_period) * time;
     off = [off[0] * a.cos() - off[2] * a.sin(), off[1], off[0] * a.sin() + off[2] * a.cos()];
     let len = (off[0] * off[0] + off[1] * off[1] + off[2] * off[2]).sqrt().max(1e-3);
@@ -561,7 +563,7 @@ fn moving_camera(base: Camera, motion: [f32; 4], time: f32, loop_period: f32) ->
     let push = dolly * (push_w * time).sin();
     let k = ((len - push).max(0.3)) / len;
     off = [off[0] * k, off[1] * k, off[2] * k];
-    let w = |f: f32, ph: f32| drift * (time * f + ph).sin();
+    let w = |f: f32, ph: f32| drift * (time * super::loop_freq(f, loop_period) + ph).sin();
     let position = [t[0] + off[0] + w(0.13, 0.0), t[1] + off[1] + w(0.11, 1.7) * 0.5, t[2] + off[2] + w(0.09, 3.1)];
     let target = [t[0] + w(0.07, 2.2) * 0.5, t[1] + w(0.05, 0.4) * 0.3, t[2] + w(0.06, 4.0) * 0.5];
     Camera { position, target, ..base }

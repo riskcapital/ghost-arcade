@@ -815,12 +815,33 @@ export function graphParamsKey(params: Record<string, any>): string {
   return key;
 }
 
+/** Perfect Loop export: the loop every Apparition scene snaps its motion to
+ *  (`ForgeSceneDesc.loopPeriod`, seconds). 0 while live: nothing changes. */
+let forgeLoopPeriodSeconds = 0;
+export function setForgeLoopPeriod(seconds: number): void {
+  forgeLoopPeriodSeconds = Number.isFinite(seconds) && seconds > 0 ? Math.min(600, seconds) : 0;
+}
+export function forgeLoopPeriod(): number {
+  return forgeLoopPeriodSeconds;
+}
+
+/** The export's loop period on a forge scene (none while live). */
+function withLoopPeriod<T>(params: T): T {
+  const forge = (params as { forge?: Record<string, unknown> } | null)?.forge;
+  if (forge && typeof forge === 'object') {
+    if (forgeLoopPeriodSeconds > 0) forge.loopPeriod = forgeLoopPeriodSeconds;
+    else delete forge.loopPeriod;
+  }
+  return params;
+}
+
 /** The app's quality tier on a forge scene, so `optics.caustics: "auto"`
- *  can follow it (full on High and Ultra, floor only on Balanced). */
+ *  can follow it (full on High and Ultra, floor only on Balanced), and the
+ *  export's loop period. */
 function withQualityTier<T>(params: T, quality: NativeGraphQualityState): T {
   const forge = (params as { forge?: Record<string, unknown> } | null)?.forge;
   if (forge && typeof forge === 'object') forge.qualityTier = quality.tier;
-  return params;
+  return withLoopPeriod(params);
 }
 
 export function nativeGraphParamsForLayer(
@@ -854,7 +875,7 @@ export function nativeGraphParamsForLayer(
     return withQualityTier(withAudioMotion(forgeMatterParams(layer.gpuLayerContent?.params, forgeLayerBelow(layer.id, layers), layers, liveEmittersFor(layer.id)), motion), quality);
   }
   // A Map Blocks wall: its scene, its room a layer's frame (mapBlocks.ts).
-  if (kind === 'forge' && layer.type === 'map-blocks') return mapBlocksForgeParams(layer, layers ?? []);
+  if (kind === 'forge' && layer.type === 'map-blocks') return withLoopPeriod(mapBlocksForgeParams(layer, layers ?? []));
   // A Splat layer in Forge mode: its scene description (splatForge.ts).
   if (kind === 'forge') {
     const path = layer.splatContent ? splatForgeLayerPath(layer.splatContent) : null;
