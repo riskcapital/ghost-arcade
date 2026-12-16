@@ -11,6 +11,20 @@ import type { ParamControl } from '$lib/renderer/gpuShaderTypes';
 import type { LiveEmitterSet } from '$lib/control/liveEmitters';
 import { PARAM_SLOTS, type ApparitionBundle, type ApparitionManifest, type LightDecl, type MeshMaterial, type Ref } from './schema';
 
+const roomControls: ParamControl[] = [
+  { kind: 'select', key: 'mirrorFloor', group: 'Reflections', label: 'Floor', default: 'water',
+    options: [{ value: 'off', label: 'Off' }, { value: 'mirror', label: 'Flat mirror' }, { value: 'water', label: 'Water' }] },
+  { kind: 'slider', key: 'mirrorLow', group: 'Reflections', label: 'Floor height', min: -5, max: 0, step: 0.01, default: -0.65, showWhen: { mirrorFloor: ['water', 'mirror'] } },
+  { kind: 'slider', key: 'mirrorWaves', group: 'Reflections', label: 'Ripple strength', min: 0, max: 2, step: 0.01, default: 0.85, showWhen: { mirrorFloor: ['water'] } },
+  { kind: 'toggle', key: 'mirrorCeiling', group: 'Reflections', label: 'Ceiling mirror', default: true },
+  { kind: 'slider', key: 'mirrorHigh', group: 'Reflections', label: 'Ceiling height', min: 3.5, max: 12, step: 0.01, default: 4.35 },
+  { kind: 'slider', key: 'mirrorOrders', group: 'Reflections', label: 'Reflections per side', min: 1, max: 4, step: 1, default: 2 },
+];
+
+function hasMirrorRoom(m: ApparitionManifest) {
+  return m.stage.optics?.mirrorRoom && !m.controls.some(c => roomControls.some(r => r.key === c.key));
+}
+
 /** The stage controls every Apparition system gets after its own. */
 export function stageControls(manifest: ApparitionManifest): ParamControl[] {
   const c = manifest.stage.camera ?? {};
@@ -30,6 +44,7 @@ export function stageControls(manifest: ApparitionManifest): ParamControl[] {
     { kind: 'slider', group, key: 'bloom', label: 'Bloom', min: 0, max: 0.6, step: 0.01, default: manifest.stage.optics?.bloom ?? 0.03 },
     { kind: 'slider', group, key: 'exposure', label: 'Exposure', min: 0.1, max: 3, step: 0.01, default: manifest.stage.optics?.exposure ?? 1 },
   ];
+  if (hasMirrorRoom(manifest)) controls.push(...roomControls);
   const menu = apparitionControls.find(c => c.key === 'finish');
   if (menu?.kind === 'select') manifest.meshes.forEach((mesh, i) => {
     const key = 'meshFinish' + i;
@@ -380,6 +395,7 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
       streak: opt?.streak ?? 0.002,
       dispersion: opt?.dispersion ?? 0.001,
       vignette: opt?.vignette ?? 0.32,
+      ...(hasMirrorRoom(manifest) ? Object.fromEntries(roomControls.map(c => [c.key, value(c.key)])) : {}),
       ...(opt?.taa !== undefined ? { taa: opt.taa } : {}),
       ...(opt?.ssr !== undefined ? { ssr: opt.ssr } : {}),
       ...(opt?.shutter !== undefined ? { shutter: opt.shutter } : {}),
