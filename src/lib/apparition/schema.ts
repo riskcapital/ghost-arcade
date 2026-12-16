@@ -596,7 +596,7 @@ function normalizeStage(
     }
     out.matter = {
       ...(isObject(m.flow) && !['morph-glass', 'gyroid-glass'].includes(preset)
-        ? { flow, stageCollision: m.stageCollision !== false, liquidSurface: m.liquidSurface !== false } : {}),
+        ? { flow, stageCollision: m.stageCollision !== false, liquidSurface: m.liquidSurface === true } : {}),
       preset,
       ...(['auto', 'gold', 'ink', 'jelly'].includes(m.material) ? { material: m.material } : {}),
       ...(['ink', 'water', 'lava', 'chocolate', 'mercury'].includes(m.style) ? { style: m.style } : {}),

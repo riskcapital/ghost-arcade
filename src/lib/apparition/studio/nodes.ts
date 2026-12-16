@@ -775,7 +775,7 @@ const looks: NodeDef[] = [
       select('backdrop', 'Backdrop', [['black', 'Black'], ['space', 'Light rings'], ['room', 'Stage room']]),
       toggle('floor', 'Catch floor', true),
       toggle('stageCollision', 'Collide with stage meshes', true),
-      toggle('liquidSurface', 'Smooth liquid surface', true),
+      toggle('liquidSurface', 'Volume surface: wet trails, foam, spray', false),
       ...POUR_SETTINGS.map(([key, label, min, max, def]) => num(key, label, min, max, def, key.endsWith('Radius') ? 0.0005 : 0.01)),
     ],
     matter: (c) => ({

@@ -16,7 +16,7 @@ use serde_json::Value;
 
 use super::camera::Camera;
 use super::matter::Matter;
-use super::mpm_solver::{Emitter, ForceField, MpmDomain, MpmMaterial, MpmSolver};
+use super::mpm_solver::{Appearance, Emitter, ForceField, MpmDomain, MpmMaterial, MpmSolver};
 use super::sdf_volume::{Blend, Form, Look, Sculpt, SdfDesc, SdfVolume, Shape};
 use super::cavity::CavityPasses;
 use super::logo::{LogoDesc, LogoPasses};
@@ -790,6 +790,22 @@ fn liquid_surface(d: &MpmDomain, liquid: Liquid, colour: Option<[f32; 3]>, clari
         time: 0.0,
         depth: None,
     }
+}
+
+/// A liquid's look for the screen-space surface: clear looks absorb by
+/// their depth, metals mirror, anything else is opaque; light from within
+/// becomes the surface's glow.
+fn screen_look(l: &Look) -> (Appearance, f32) {
+    let absorption = if l.glass {
+        l.absorption
+    } else if l.metallic > 0.5 {
+        [0.0; 3]
+    } else {
+        [900.0; 3]
+    };
+    // The surface shader's heat is already bright: a third of the look's light.
+    let glow = (l.emissive[0] + l.emissive[1] + l.emissive[2]) / 9.0;
+    (Appearance::Liquid { albedo: l.albedo, roughness: l.roughness.max(0.03), metallic: l.metallic, absorption, subsurface: l.subsurface_amount }, glow)
 }
 
 /// Water: clear glass of water's bend, its tint only in deep pools.
@@ -1777,6 +1793,18 @@ impl MatterLayer {
             volume.encode_build(encoder);
         } else {
             self.liquid = None;
+            // The glossy screen-space surface wears the same liquid as the
+            // volume would: mercury, water, lava, chocolate or a colour.
+            if desc.jet.is_some() {
+                let clarity = if desc.style == LiquidStyle::Water { desc.clarity.max(0.9) } else { desc.clarity };
+                let mut look = liquid_surface(&solver.domain, liquid, desc.liquid_colour, clarity, desc.style).look;
+                if look.glass {
+                    look.ior = desc.ior.unwrap_or(look.ior);
+                }
+                let (appearance, glow) = screen_look(&look);
+                solver.material.appearance = appearance;
+                solver.material.glow = glow;
+            }
         }
     }
 
@@ -1815,6 +1843,19 @@ impl MatterLayer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn screen_surface_wears_the_liquid_style() {
+        let (d, _) = preset_pour(MatterPreset::GoldOverGlass);
+        let look = |style| screen_look(&liquid_surface(&d, Liquid::Gold, None, 0.0, style).look);
+        let Appearance::Liquid { albedo, metallic, .. } = look(LiquidStyle::Mercury).0 else { panic!() };
+        assert!(metallic > 0.5 && albedo[2] > albedo[0], "mercury is a cool mirror: {albedo:?}");
+        let (lava, glow) = look(LiquidStyle::Lava);
+        let Appearance::Liquid { albedo, metallic, .. } = lava else { panic!() };
+        assert!(metallic < 0.5 && albedo[0] < 0.1 && glow > 0.1, "lava is a dark crust that glows: {albedo:?} {glow}");
+        let Appearance::Liquid { absorption, .. } = screen_look(&liquid_surface(&d, Liquid::Gold, None, 0.9, LiquidStyle::Water).look).0 else { panic!() };
+        assert!(absorption.iter().all(|a| *a < 100.0), "water stays clear: {absorption:?}");
+    }
 
     #[test]
     fn matter_params_read_with_defaults_and_clamps() {

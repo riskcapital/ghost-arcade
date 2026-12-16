@@ -311,7 +311,7 @@
         "cJetZ": 1.6
       },
       "stageCollision": true,
-      "liquidSurface": true,
+      "liquidSurface": false,
       "preset": "gold-pour",
       "material": "gold",
       "style": "lava",
