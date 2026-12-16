@@ -251,6 +251,9 @@ export function stageParams(
           stageCore: `${s.system}#${coreId}`,
           place: { position: place.position, rotationY: place.turn, scale: place.scale },
         });
+      } else if (q.kind === 'mercurial') {
+        // A world must not take over the shared stage camera.
+        producers.push({ ...q, stageCamera: true });
       } else if (PLACED_KINDS.has(q.kind)) {
         if (q.kind !== 'apparition' && kinds.has(q.kind)) continue;
         kinds.add(q.kind);

@@ -1,0 +1,272 @@
+{
+  "schemaVersion": 1,
+  "id": "mercurial-abyss",
+  "label": "Abyssal Choir",
+  "author": "",
+  "description": "Made in Apparition Studio.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [
+    {
+      "key": "node_q5kuad",
+      "group": "Liquid Mercury",
+      "label": "Liquid fusion",
+      "kind": "slider",
+      "min": 0,
+      "max": 1,
+      "step": 0.01,
+      "default": 0.8
+    },
+    {
+      "key": "node_1n7rrq",
+      "group": "Liquid Mercury",
+      "label": "Glass fraction",
+      "kind": "slider",
+      "min": 0,
+      "max": 1,
+      "step": 0.01,
+      "default": 0.23
+    },
+    {
+      "key": "node_1f48b43",
+      "group": "Flowing Tendrils",
+      "label": "Tendril flow",
+      "kind": "slider",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 1
+    },
+    {
+      "key": "node_ar4jq5",
+      "group": "Flowing Tendrils",
+      "label": "Tendril length",
+      "kind": "slider",
+      "min": 0.1,
+      "max": 3,
+      "step": 0.01,
+      "default": 1.36
+    },
+    {
+      "key": "node_1n1gq71",
+      "group": "Flowing Tendrils",
+      "label": "Tendril width",
+      "kind": "slider",
+      "min": 0.1,
+      "max": 4,
+      "step": 0.01,
+      "default": 1.2
+    },
+    {
+      "key": "node_w9khph",
+      "group": "Tendril Creatures",
+      "label": "Tendril creatures",
+      "kind": "slider",
+      "min": 0,
+      "max": 48,
+      "step": 1,
+      "default": 48
+    },
+    {
+      "key": "node_1oqb1jn",
+      "group": "Electric Palette",
+      "label": "Hue shift",
+      "kind": "slider",
+      "min": 0,
+      "max": 360,
+      "step": 1,
+      "default": 92
+    },
+    {
+      "key": "node_kaghza",
+      "group": "Electric Palette",
+      "label": "Electric glow",
+      "kind": "slider",
+      "min": 0,
+      "max": 3,
+      "step": 0.01,
+      "default": 1.7
+    },
+    {
+      "key": "node_1a2iz3y",
+      "group": "Electric Palette",
+      "label": "Color spread",
+      "kind": "slider",
+      "min": 0,
+      "max": 1,
+      "step": 0.01,
+      "default": 0.5
+    },
+    {
+      "key": "node_720zth",
+      "group": "Sound Response",
+      "label": "Audio drive",
+      "kind": "slider",
+      "min": 0,
+      "max": 3,
+      "step": 0.01,
+      "default": 1.55
+    },
+    {
+      "key": "node_1slbi01",
+      "group": "Sound Response",
+      "label": "Beat impact",
+      "kind": "slider",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 1
+    },
+    {
+      "key": "node_rfgndi",
+      "group": "Mercurial World",
+      "label": "Travel speed (m/s)",
+      "kind": "slider",
+      "min": 0,
+      "max": 8,
+      "step": 0.1,
+      "default": 1.15
+    },
+    {
+      "key": "node_qvyd3g",
+      "group": "Mercurial World",
+      "label": "Turbulence",
+      "kind": "slider",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 0.52
+    },
+    {
+      "key": "node_iui4r7",
+      "group": "Mercurial World",
+      "label": "Scale variety",
+      "kind": "slider",
+      "min": 0,
+      "max": 1,
+      "step": 0.01,
+      "default": 0.65
+    },
+    {
+      "key": "node_1r11lpc",
+      "group": "Ray School",
+      "label": "School size",
+      "kind": "slider",
+      "min": 0,
+      "max": 256,
+      "step": 1,
+      "default": 128
+    },
+    {
+      "key": "node_1e17mvk",
+      "group": "Plankton Swarm",
+      "label": "Connection radius",
+      "kind": "slider",
+      "min": 0.2,
+      "max": 4,
+      "step": 0.01,
+      "default": 1.48
+    }
+  ],
+  "looks": [],
+  "stage": {
+    "pelagic": {
+      "space": 0,
+      "travelSpeed": "$node_rfgndi",
+      "turbulence": "$node_qvyd3g",
+      "scaleVariety": "$node_iui4r7",
+      "scale": 1,
+      "lifeSpeed": 1,
+      "noiseScale": 1,
+      "loopPeriod": 0,
+      "seed": 927,
+      "passage": 1,
+      "mirrors": 24,
+      "medusae": "$node_w9khph",
+      "crystals": 0,
+      "plants": 0,
+      "audioDrive": "$node_720zth",
+      "fusion": "$node_q5kuad",
+      "glassShare": "$node_1n7rrq",
+      "lavaGlow": 1.15,
+      "species": 5,
+      "headVariety": 1,
+      "anemoneGlow": 1.1,
+      "tendrilFlow": "$node_1f48b43",
+      "filament": "$node_ar4jq5",
+      "thickness": "$node_1n1gq71",
+      "recoverySeconds": 3.2,
+      "hue": "$node_1oqb1jn",
+      "electric": "$node_kaghza",
+      "spectrum": "$node_1a2iz3y",
+      "shadow": 0.82,
+      "water": 0.34,
+      "impact": "$node_1slbi01",
+      "bassForce": 1,
+      "spark": 1,
+      "release": 1.4,
+      "flightMode": 0,
+      "lens": 26,
+      "focus": 7.5,
+      "iris": 2.4,
+      "cameraRoll": 0,
+      "exposure": 1.05,
+      "bloom": 0.095,
+      "bankStrength": 0.45,
+      "recallSlot": 0,
+      "freeX": 0,
+      "freeY": 2.6,
+      "freeZ": 5,
+      "freeYaw": 0,
+      "freePitch": -8
+    },
+    "plankton": {
+      "flow": 0.24,
+      "grains": 160000,
+      "size": 0.006,
+      "nodes": 352,
+      "reach": "$node_1e17mvk",
+      "lineWidth": 1
+    },
+    "school": {
+      "rays": "$node_1r11lpc",
+      "wakeStrength": 1.1
+    },
+    "thermocline": {
+      "gain": 0.68,
+      "curl": 0.24
+    },
+    "worldLook": {
+      "finish": "polished",
+      "finishAmount": 0.6,
+      "coatingColor": [
+        255,
+        255,
+        255
+      ],
+      "lightReach": 0.5,
+      "taa": true,
+      "renderScale": "1",
+      "reflections": 1,
+      "caustics": "off",
+      "causticStrength": 1
+    },
+    "fog": {
+      "density": 0.004
+    },
+    "optics": {
+      "bloom": 0.095,
+      "exposure": 1.05
+    }
+  }
+}

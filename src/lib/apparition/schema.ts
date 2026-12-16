@@ -98,7 +98,10 @@ export interface StageDecl {
   fog?: { density?: number };
   optics?: { bloom?: number; exposure?: number };
   /** The shared fluid's smoke (needs the `fluid` capability). */
-  smoke?: { density?: Ref<number>; swirl?: Ref<number>; lift?: Ref<number> };
+  smoke?: Partial<Record<'density' | 'swirl' | 'lift' | 'smokeSpeed' | 'smokeWind' | 'smokeTurbulence' |
+    'smokeWrap' | 'smokeLife' | 'smokeWidth' | 'smokeX' | 'smokeY' | 'smokeZ', Ref<number>>> &
+    { smokeTint?: Ref<number[]> };
+  worldLook?: Record<string, unknown>;
   pelagic?: Record<string, Ref<number>>;
   school?: Record<string, Ref<number>>;
   plankton?: Record<string, Ref<number>>;
@@ -227,7 +230,6 @@ export function validateManifest(raw: unknown): { manifest?: ApparitionManifest;
 
   // Meshes.
   const rawMeshes = Array.isArray(raw.meshes) ? raw.meshes : isObject(raw.mesh) ? [raw.mesh] : [];
-  if (rawMeshes.length === 0) bad('declares no meshes');
   if (rawMeshes.length > MAX_MESHES) bad(`declares ${rawMeshes.length} meshes; the limit is ${MAX_MESHES}`);
   let vertices = 0;
   const meshes: MeshDecl[] = rawMeshes.slice(0, MAX_MESHES).flatMap((m: unknown, i: number) => {
@@ -289,6 +291,8 @@ export function validateManifest(raw: unknown): { manifest?: ApparitionManifest;
   });
 
   const stage: StageDecl = isObject(raw.stage) ? normalizeStage(raw.stage, bad) : {};
+  if (!rawMeshes.length && !(stage.pelagic && ['mirrors', 'medusae', 'crystals', 'plants'].some(k => stage.pelagic?.[k] !== undefined)))
+    bad('declares no meshes or Mercurial world');
   const capabilities: ApparitionCapability[] = (Array.isArray(raw.capabilities) ? raw.capabilities : []).flatMap((c: unknown) => {
     if (APPARITION_CAPABILITIES.includes(c as ApparitionCapability)) return [c as ApparitionCapability];
     bad(`capabilities: "${String(c)}" is not one of ${APPARITION_CAPABILITIES.join(', ')}`);
@@ -338,6 +342,11 @@ function normalizeStage(s: Record<string, any>, bad: (m: string) => void): Stage
       if (isNum(v) || (typeof v === 'string' && v.startsWith('$'))) fields[name] = v;
     }
     out[key] = fields;
+  }
+  if (out.smoke && isVec3(s.smoke?.smokeTint)) out.smoke.smokeTint = s.smoke.smokeTint;
+  if (isObject(s.worldLook)) {
+    const keys = ['finish', 'finishAmount', 'coatingColor', 'lightReach', 'taa', 'renderScale', 'reflections', 'caustics', 'causticStrength'];
+    out.worldLook = Object.fromEntries(keys.filter(k => k in s.worldLook).map(k => [k, s.worldLook[k]]));
   }
   if (Array.isArray(s.cloth)) {
     out.cloth = s.cloth.slice(0, 2).flatMap((c: unknown, i: number) => {

@@ -10,7 +10,7 @@
   import { project } from '../../stores/layers';
   import { DEFAULT_SLOTS, STAGE_SHADER_ID, stageDef, stageParams } from '../../forge/apparitionStage';
   import Monitor from './Monitor.svelte';
-  import { connect, suggestions, randomGraph } from './creative';
+  import { acceptsControl, connect, suggestions, randomGraph, type RandomMode } from './creative';
   import { issueText } from '../schema';
   import {
     compatible,
@@ -30,7 +30,7 @@
     type NodeDef,
     type ParamDef,
   } from './nodes';
-  import { GRAPH_TEMPLATES, layoutGraph } from './templates';
+  import { GRAPH_TEMPLATES, layoutGraph, nodeHeight } from './templates';
 
   interface Props {
     graph?: ApparitionGraph;
@@ -124,6 +124,7 @@
     mutate(() => (graph = next));
     selected = null;
     choosing = false;
+    view = 'graph';
     status = '';
     coreIssues = [];
     moving = -1;
@@ -149,8 +150,11 @@
     }
     mutate(() => (graph = next));
   }
-  function surprise() {
-    replace(randomGraph(crypto.getRandomValues(new Uint32Array(1))[0]));
+  let randomMode = $state<RandomMode>('wild');
+  let replaySeed = $state<number | undefined>();
+  function surprise(seed = crypto.getRandomValues(new Uint32Array(1))[0]) {
+    replaySeed = seed;
+    replace(randomGraph(seed, randomMode));
   }
   function detach(e: PointerEvent, node: string, port: string) {
     e.stopPropagation();
@@ -249,7 +253,7 @@
   }
 
   function canvasDown(e: PointerEvent) {
-    if (e.button !== 0 || (e.target as HTMLElement).closest('.node')) return;
+    if (choosing || e.button !== 0 || (e.target as HTMLElement).closest('.node')) return;
     selected = null;
     selectedWire = null;
     drag = { kind: 'pan', sx: e.clientX, sy: e.clientY, ox: pan.x, oy: pan.y };
@@ -319,6 +323,7 @@
   }
 
   function wheel(e: WheelEvent) {
+    if (choosing) return;
     e.preventDefault();
     const rect = canvas!.getBoundingClientRect();
     const mx = e.clientX - rect.left;
@@ -494,7 +499,7 @@
     const xs = graph.nodes.map((n) => n.x);
     const ys = graph.nodes.map((n) => n.y);
     const w = Math.max(...xs) + NODE_W - Math.min(...xs);
-    const h = Math.max(...ys) + 260 - Math.min(...ys);
+    const h = Math.max(...graph.nodes.map(n => n.y + nodeHeight(n))) - Math.min(...ys);
     zoom = Math.min(1.1, Math.max(0.3, Math.min(rect.width / (w + 80), rect.height / (h + 80))));
     pan = { x: 40 - Math.min(...xs) * zoom, y: 30 - Math.min(...ys) * zoom };
   }
@@ -507,7 +512,7 @@
     if (canvas && !choosing) void tick().then(fit);
   });
 
-  const families = ['form', 'deform', 'look', 'signal', 'output'] as const;
+  const families = ['world', 'form', 'deform', 'look', 'signal', 'output'] as const;
 </script>
 
 <svelte:window
@@ -528,11 +533,17 @@
       <h2>Apparition Studio</h2>
       <input class="label" bind:value={graph.label} aria-label="System name" translate="no" />
       <span class="spacer"></span>
-      <button onclick={() => (choosing = true)}>New…</button>
+      <button onclick={() => { view = 'graph'; choosing = true; }}>New…</button>
       <button onclick={undo} title="Undo (Ctrl+Z)">Undo</button>
       <button onclick={fit}>Fit</button>
       <button onclick={redo}>Redo</button>
-      <button class="random" onclick={surprise}>✦ Random</button>
+      <select aria-label="Random mode" bind:value={randomMode}>
+        <option value="wild">Wild worlds</option>
+        <option value="ocean">Underwater</option>
+        <option value="space">Outer space</option>
+        <option value="sculpture">Sculpture</option>
+      </select>
+      <button class="random" onclick={() => surprise()}>✦ Random</button>
       {#if !choosing}<button onclick={vary}>{selected ? 'Vary node' : 'Vary look'}</button>{/if}
       <button onclick={() => publish('save')} disabled={busy || !result.bundle}>Save copy</button>
       <button onclick={() => publish('layer')} disabled={busy || !result.bundle}>New layer</button>
@@ -603,7 +614,7 @@
         {#if view === 'graph'}
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div class="canvas" bind:this={canvas} onpointerdown={canvasDown} onwheel={wheel}>
-            <div class="world" style="transform: translate({pan.x}px, {pan.y}px) scale({zoom});">
+            <div class="graph-space" style="transform: translate({pan.x}px, {pan.y}px) scale({zoom});">
               <svg class="wires" aria-hidden="true">
                 {#each wirePaths as d, i}
                   {#if d}
@@ -655,7 +666,8 @@
                       <div class="row in">
                         <span
                           class="port in-port {p.type}"
-                          class:match={wireDrag && compatible(wireDrag.type, p.type)}
+                          class:match={wireDrag && compatible(wireDrag.type, p.type) &&
+                            acceptsControl(def!, p.type, nodeById.get(wireDrag.node)?.type)}
                           onpointerdown={(e) => detach(e, n.id, p.key)}
                           class:wired
                           data-node={n.id}
@@ -678,6 +690,12 @@
             {#if choosing}
               <div class="chooser">
                 <h3>Start from</h3>
+                <div class="replay">
+                  <input type="number" min="0" max="4294967295" step="1" placeholder="Seed" aria-label="Random seed"
+                    bind:value={replaySeed} />
+                  <button disabled={!Number.isInteger(replaySeed) || replaySeed! < 0 || replaySeed! > 4294967295}
+                    onclick={() => surprise(replaySeed)}>Replay seed</button>
+                </div>
                 {#each GRAPH_TEMPLATES as t}
                   <button onclick={() => useTemplate(t)}><strong>{t.label}</strong><span>{t.description}</span></button>
                 {/each}
@@ -716,8 +734,8 @@
             </ul>
           {:else}
             <span class="ok"
-              >Compiled in {result.ms.toFixed(1)} ms · {result.bundle?.manifest.meshes.length ?? 0}
-              {result.bundle?.manifest.meshes.length === 1 ? 'mesh' : 'meshes'} · {vertices.toLocaleString()} vertices · {result
+              >Compiled in {result.ms.toFixed(1)} ms · {#if result.bundle?.manifest.stage.pelagic}Mercurial · {/if}{#if vertices}{result.bundle?.manifest.meshes.length ?? 0}
+              {result.bundle?.manifest.meshes.length === 1 ? 'mesh' : 'meshes'} · {vertices.toLocaleString()} vertices · {/if}{result
                 .bundle?.manifest.controls.length ?? 0} controls</span
             >
           {/if}
@@ -964,7 +982,7 @@
     grid-template-columns: clamp(150px, 14vw, 210px) minmax(0, 1fr) clamp(290px, 27vw, 430px);
     min-height: 0;
   }
-  .palette,
+  aside.palette,
   .inspector {
     overflow: auto;
     padding: 8px 10px;
@@ -997,6 +1015,9 @@
     height: 8px;
     border-radius: 2px;
     flex: none;
+  }
+  .swatch.world {
+    background: #fc8ac8;
   }
   .swatch.form {
     background: #5fc9d6;
@@ -1058,7 +1079,7 @@
     cursor: grab;
     touch-action: none;
   }
-  .world {
+  .graph-space {
     position: absolute;
     left: 0;
     top: 0;
@@ -1179,7 +1200,8 @@
   .port.light,
   .port.camera,
   .port.pelagic, .port.school { border-color: #65e3cb; }
-  .port.plankton, .port.thermocline { border-color: #eb9bce; }
+  .port.mercury, .port.creatures, .port.tendrils, .port.relics, .port.garden,
+  .port.palette, .port.response, .port.flight, .port.coating, .port.plankton, .port.thermocline { border-color: #eb9bce; }
   .port.fluid, .port.smoke {
     border-color: #d9a85a;
   }
@@ -1193,16 +1215,26 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
+    justify-content: safe center;
+    overflow-y: auto;
+    padding: 16px;
     gap: 8px;
     background: rgba(10, 10, 12, 0.88);
   }
+  .replay {
+    display: flex;
+    gap: 8px;
+    width: min(100%, 360px);
+  }
+  .replay input { flex: 1; min-width: 0; }
+  .chooser .replay button { width: auto; }
   .chooser h3 {
     margin: 0 0 4px;
     font-size: 14px;
   }
   .chooser button {
-    width: 360px;
+    width: min(100%, 360px);
+    flex: none;
     text-align: left;
     display: flex;
     flex-direction: column;

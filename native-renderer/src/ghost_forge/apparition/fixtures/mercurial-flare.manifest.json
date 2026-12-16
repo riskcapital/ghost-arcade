@@ -1,0 +1,257 @@
+{
+  "schemaVersion": 1,
+  "id": "mercurial-flare",
+  "label": "Solar Melt",
+  "author": "",
+  "description": "Made in Apparition Studio.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [
+    {
+      "key": "node_q5kuad",
+      "group": "Liquid Mercury",
+      "label": "Liquid fusion",
+      "kind": "slider",
+      "min": 0,
+      "max": 1,
+      "step": 0.01,
+      "default": 1
+    },
+    {
+      "key": "node_1n7rrq",
+      "group": "Liquid Mercury",
+      "label": "Glass fraction",
+      "kind": "slider",
+      "min": 0,
+      "max": 1,
+      "step": 0.01,
+      "default": 0.08
+    },
+    {
+      "key": "node_4hba4h",
+      "group": "Liquid Mercury",
+      "label": "Mercury bodies",
+      "kind": "slider",
+      "min": 0,
+      "max": 128,
+      "step": 1,
+      "default": 104
+    },
+    {
+      "key": "node_1oqb1jn",
+      "group": "Electric Palette",
+      "label": "Hue shift",
+      "kind": "slider",
+      "min": 0,
+      "max": 360,
+      "step": 1,
+      "default": 134
+    },
+    {
+      "key": "node_kaghza",
+      "group": "Electric Palette",
+      "label": "Electric glow",
+      "kind": "slider",
+      "min": 0,
+      "max": 3,
+      "step": 0.01,
+      "default": 1.42
+    },
+    {
+      "key": "node_1a2iz3y",
+      "group": "Electric Palette",
+      "label": "Color spread",
+      "kind": "slider",
+      "min": 0,
+      "max": 1,
+      "step": 0.01,
+      "default": 0.29
+    },
+    {
+      "key": "node_nypsv1",
+      "group": "Electric Palette",
+      "label": "Shadow depth",
+      "kind": "slider",
+      "min": 0,
+      "max": 1,
+      "step": 0.01,
+      "default": 0.82
+    },
+    {
+      "key": "node_720zth",
+      "group": "Sound Response",
+      "label": "Audio drive",
+      "kind": "slider",
+      "min": 0,
+      "max": 3,
+      "step": 0.01,
+      "default": 1.55
+    },
+    {
+      "key": "node_1slbi01",
+      "group": "Sound Response",
+      "label": "Beat impact",
+      "kind": "slider",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 1.32
+    },
+    {
+      "key": "node_1wyc9rl",
+      "group": "Sound Response",
+      "label": "Bass fusion",
+      "kind": "slider",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 1.7
+    },
+    {
+      "key": "node_rfgndi",
+      "group": "Mercurial World",
+      "label": "Travel speed (m/s)",
+      "kind": "slider",
+      "min": 0,
+      "max": 8,
+      "step": 0.1,
+      "default": 2.2
+    },
+    {
+      "key": "node_qvyd3g",
+      "group": "Mercurial World",
+      "label": "Turbulence",
+      "kind": "slider",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 1.04
+    },
+    {
+      "key": "node_iui4r7",
+      "group": "Mercurial World",
+      "label": "Scale variety",
+      "kind": "slider",
+      "min": 0,
+      "max": 1,
+      "step": 0.01,
+      "default": 0.65
+    },
+    {
+      "key": "node_1sz2szj",
+      "group": "Mercurial World",
+      "label": "Body scale",
+      "kind": "slider",
+      "min": 0.2,
+      "max": 2.5,
+      "step": 0.01,
+      "default": 1.13
+    },
+    {
+      "key": "node_t7cddz",
+      "group": "Plankton Swarm",
+      "label": "Current speed",
+      "kind": "slider",
+      "min": 0,
+      "max": 3,
+      "step": 0.01,
+      "default": 0.24
+    },
+    {
+      "key": "node_1e17mvk",
+      "group": "Plankton Swarm",
+      "label": "Connection radius",
+      "kind": "slider",
+      "min": 0.2,
+      "max": 4,
+      "step": 0.01,
+      "default": 2.15
+    }
+  ],
+  "looks": [],
+  "stage": {
+    "pelagic": {
+      "space": 1,
+      "travelSpeed": "$node_rfgndi",
+      "turbulence": "$node_qvyd3g",
+      "scaleVariety": "$node_iui4r7",
+      "scale": "$node_1sz2szj",
+      "lifeSpeed": 1,
+      "noiseScale": 1,
+      "loopPeriod": 0,
+      "seed": 1871,
+      "passage": 1,
+      "mirrors": "$node_4hba4h",
+      "medusae": 0,
+      "crystals": 0,
+      "plants": 0,
+      "audioDrive": "$node_720zth",
+      "fusion": "$node_q5kuad",
+      "glassShare": "$node_1n7rrq",
+      "lavaGlow": 1.15,
+      "hue": "$node_1oqb1jn",
+      "electric": "$node_kaghza",
+      "spectrum": "$node_1a2iz3y",
+      "shadow": "$node_nypsv1",
+      "water": 1,
+      "impact": "$node_1slbi01",
+      "bassForce": "$node_1wyc9rl",
+      "spark": 1,
+      "release": 0.65,
+      "flightMode": 0,
+      "lens": 26,
+      "focus": 7.5,
+      "iris": 2.4,
+      "cameraRoll": 0,
+      "exposure": 1.05,
+      "bloom": 0.095,
+      "bankStrength": 0.45,
+      "recallSlot": 0,
+      "freeX": 0,
+      "freeY": 2.6,
+      "freeZ": 5,
+      "freeYaw": 0,
+      "freePitch": -8
+    },
+    "plankton": {
+      "flow": "$node_t7cddz",
+      "grains": 160000,
+      "size": 0.006,
+      "nodes": 384,
+      "reach": "$node_1e17mvk",
+      "lineWidth": 1
+    },
+    "worldLook": {
+      "finish": "polished",
+      "finishAmount": 0.6,
+      "coatingColor": [
+        255,
+        255,
+        255
+      ],
+      "lightReach": 0.5,
+      "taa": true,
+      "renderScale": "1",
+      "reflections": 1,
+      "caustics": "off",
+      "causticStrength": 1
+    },
+    "fog": {
+      "density": 0.001
+    },
+    "optics": {
+      "bloom": 0.095,
+      "exposure": 1.05
+    }
+  }
+}

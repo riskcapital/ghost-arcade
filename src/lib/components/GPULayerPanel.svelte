@@ -484,7 +484,7 @@
   <div data-help-page="gpu-instruments" class="gpu-panel">
     <div class="sec-label">Shader</div>
     <GpuShaderPicker shaders={shaderPickerCatalog} currentId={content.shaderId} onPick={setShader} onPrewarm={prewarmShader} />
-    {#if nativeOutputCoreEnabled}<ApparitionPanel shaderId={content.shaderId} />{/if}
+    {#if nativeOutputCoreEnabled}<ApparitionPanel shaderId={content.shaderId} params={content.params} />{/if}
     {#if shaderDef.looks?.length}
       <!-- One-click looks: settings plus, where a look needs one, its effect stack. -->
       <div class="sec-label sub">Looks</div>

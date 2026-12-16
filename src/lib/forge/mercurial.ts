@@ -16,7 +16,7 @@ const slider = (
   step = 0.01,
 ): ParamControl => ({ kind: 'slider', group, key, label, min, max, step, default: value });
 
-const SPECIES_OPTIONS = [
+export const SPECIES_OPTIONS = [
   { value: 'ribbonfish', label: 'Liquid cell' },
   { value: 'choir', label: 'Twisted spindle' },
   { value: 'crown', label: 'Crown' },

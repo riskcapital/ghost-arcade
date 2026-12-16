@@ -11,11 +11,17 @@
   import { starterKitText } from './starterKit';
   import { SAMPLE_FILES } from './starterKit';
 
+  async function openWorld() {
+    const { worldGraph } = await import('./studio/templates');
+    openStudio(worldGraph('mercurial-remix', 'Mercurial Remix', params));
+  }
+
   interface Props {
     /** The layer's shader id. */
     shaderId: string;
+    params?: Record<string, unknown>;
   }
-  let { shaderId }: Props = $props();
+  let { shaderId, params = {} }: Props = $props();
 
   startApparitionSystems();
 
@@ -108,6 +114,9 @@
   </div>
   <div class="actions">
     <button disabled={busy} onclick={() => generatorOpen.set(true)}>Generate with AI</button>
+    {#if shaderId === 'forge-mercurial'}
+      <button disabled={busy} onclick={openWorld}>Remix in Studio</button>
+    {/if}
     <button disabled={busy} onclick={() => openStudio()}>Apparition Studio</button>
     <button disabled={busy} onclick={() => run(async () => install(await pickArchive()))}>Import…</button>
     <button disabled={busy} onclick={() => run(openBundlesFolder)} title="Open the folder your systems live in. Edit their files in any editor: saves reload live.">Folder</button>

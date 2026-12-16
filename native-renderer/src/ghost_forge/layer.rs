@@ -588,6 +588,24 @@ pub(crate) fn scene_params(params: &Value) -> &Value {
 }
 
 impl ForgeSceneDesc {
+    /// Consume an unmodulated scene so motion rates never compound between frames.
+    pub(crate) fn with_master_audio(mut self, [audio0, audio1, audio2]: [[f32; 4]; 3]) -> Self {
+        let raw_bands = [audio0[1], audio2[1].max(audio0[3])];
+        for producer in &mut self.producers {
+            producer.hear(raw_bands);
+            if let Producer::Mercurial(p) = producer {
+                p.bands = [audio0[1], audio2[1], audio0[2], audio0[3].max(audio2[2])];
+            }
+            if let Producer::Apparition(a) = producer {
+                a.audio = [audio0, [audio2[1], audio2[2], audio1[2], audio1[3]]];
+            }
+            if let Producer::Blocks(p) = producer {
+                p.bands = [audio0[1], audio2[1].max(audio0[3])];
+            }
+        }
+        self
+    }
+
     /// Read the scene description (see [`scene_params`]).
     pub(crate) fn from_params(params: &Value) -> Self {
         let p = scene_params(params);
@@ -1754,20 +1772,8 @@ impl crate::App {
         let (width, height) = renderer.generated_frame_size();
         let target = renderer.slots.ensure_generated(slot, width, height);
         let format = target.texture.format();
-        let mut desc = ForgeSceneDesc::from_params(&graph_layer.params);
-        let raw_bands = [self.audio0[1], self.audio2[1].max(self.audio0[3])];
-        for producer in &mut desc.producers {
-            producer.hear(raw_bands);
-            if let Producer::Mercurial(p) = producer {
-                p.bands = [self.audio0[1], self.audio2[1], self.audio0[2], self.audio0[3].max(self.audio2[2])];
-            }
-            if let Producer::Apparition(a) = producer {
-                a.audio = [self.audio0, [self.audio2[1], self.audio2[2], self.audio1[2], self.audio1[3]]];
-            }
-            if let Producer::Blocks(p) = producer {
-                p.bands = [self.audio0[1], self.audio2[1].max(self.audio0[3])];
-            }
-        }
+        let desc = ForgeSceneDesc::from_params(&graph_layer.params)
+            .with_master_audio([self.audio0, self.audio1, self.audio2]);
         // Data rooms are hard-edged boxes: draw them at 2x and average down,
         // when the doubled size fits the GPU.
         use super::supersample::Supersample;
@@ -1914,6 +1920,22 @@ impl crate::App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_audio_refreshes_without_a_new_graph_revision() {
+        let draft = ForgeSceneDesc::from_params(&serde_json::json!({
+            "producers": [{"kind":"mercurial"}, {"kind":"apparition", "meshes":[{"kind":"blocks","strips":8}]}]
+        }));
+        let bands = [[0.9, 0.6, 0.3, 0.1], [0., 1., 0.25, 120.], [0., 0.8, 0.4, 1.]];
+        let live = draft.clone().with_master_audio(bands);
+        let Producer::Mercurial(world) = &live.producers[0] else { panic!() };
+        assert_eq!(world.bands, [0.6, 0.8, 0.3, 0.4]);
+        let Producer::Apparition(mesh) = &live.producers[1] else { panic!() };
+        assert_eq!(mesh.audio, [bands[0], [0.8, 0.4, 0.25, 120.]]);
+        let quiet = draft.with_master_audio([[0.; 4]; 3]);
+        let Producer::Mercurial(world) = &quiet.producers[0] else { panic!() };
+        assert_eq!(world.bands, [0.; 4]);
+    }
 
     #[test]
     fn spots_take_up_to_four_live_gobos_by_layer_frame() {
