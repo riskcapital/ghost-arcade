@@ -43,6 +43,7 @@ import { dataHubLayout } from '$lib/datahub/store';
 import { get } from 'svelte/store';
 import { splatForgeParams } from '$lib/splat/splatForge';
 import { model3dApparitionParams } from '$lib/renderer/model3dApparition';
+import { engineNowMs } from '$lib/recording/renderClock';
 import { cloudScanPath, drawableDimensions, splatForgeLayerPath, nativeIpcProbe, type NativeLayerSource, textureDrawableElement, warnCloudScanOnce } from './media';
 import { musicTimeCodeCache, type NativeEffectPassRuntime } from './effects';
 
@@ -900,6 +901,8 @@ export function nativeGraphParamsForLayer(
     return withQualityTier(model3dApparitionParams(layer, {
       level: band === 'all' ? (audio.level ?? Math.max(audio.bass, audio.treble)) : bands[band] ?? 0,
       beat: audio.beat,
+      // Animations play on the show clock (an offline render's own clock too).
+      time: engineNowMs() / 1000,
     }), quality);
   }
   // A Splat layer in Forge mode: its scene description (splatForge.ts).

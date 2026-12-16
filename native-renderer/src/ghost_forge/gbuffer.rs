@@ -205,7 +205,8 @@ impl GpuMesh {
         let vertex_bytes = vertex_bytes / VERTEX_BYTES * VERTEX_BYTES;
         let index_bytes = index_count as u64 * 4;
         let mesh = Self {
-            vertices: buffer("Forge Mesh Vertices (copied)", vertex_bytes, wgpu::BufferUsages::VERTEX),
+            // STORAGE: a deforming model reads its rest vertices (model_deform.rs).
+            vertices: buffer("Forge Mesh Vertices (copied)", vertex_bytes, wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::STORAGE),
             indices: buffer("Forge Mesh Indices (copied)", index_bytes, wgpu::BufferUsages::INDEX),
             index_count,
             generation: 0,

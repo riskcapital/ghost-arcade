@@ -433,7 +433,7 @@ export function model3dViewProjection(content: Model3DContent, aspect: number, t
 }
 
 // Rigid model animations run on the CPU as transform adjustments.
-function animatedTransform(content: Model3DContent, time: number) {
+export function animatedTransform(content: Model3DContent, time: number) {
   const speed = Math.max(0.05, finite(content.animationSpeed, 1));
   const t = time * speed;
   const amp = clamp(finite(content.animationIntensity, 1), 0, 3);

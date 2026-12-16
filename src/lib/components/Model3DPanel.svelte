@@ -20,7 +20,8 @@
   import { showLoading, hideLoading } from '../stores/loading';
   import { MODEL3D_DEFORMATIONS, MODEL3D_DEFORM_ORDER, effectiveModel3DDeformAxis, model3dDeformInfo } from '../model3d/model3dDeforms';
   import { keyframeTimeline } from '../stores/keyframeTimeline';
-  import { MODEL3D_AUTOMATABLE_PARAM_MAP } from '../model3d/model3dParamSchema';
+  import { MODEL3D_AUTOMATABLE_PARAM_MAP, model3dParamPatch, model3dParamValue } from '../model3d/model3dParamSchema';
+  import EffectParamRow from './EffectParamRow.svelte';
   import type {
     Model3DMaterialType,
     Model3DWireframeMode,
@@ -155,6 +156,8 @@
   // Only the controls the chosen deformation reads are shown.
   $: deformInfo = model3dDeformInfo(mc?.deformationType);
   $: isVJMode = !!onUpdate;
+  // Where this layer sits in the stack: the mod chips' modulation keys.
+  $: modelLayerIndex = layer ? $project.layers.findIndex((l) => l.id === layer.id) : -1;
   // Apparition: what keeps this model on the classic graph, and the layers a projector can throw.
   $: classicReason = model3dClassicReason(mc);
   $: projectionLayers = ($project?.layers ?? []).filter((l) => l.id !== layer?.id && l.type !== 'model3d' && l.type !== 'group');
@@ -330,6 +333,26 @@
   }
 </script>
 
+{#snippet modelModButton(key: string)}
+  {@const param = MODEL3D_AUTOMATABLE_PARAM_MAP.get(key)}
+  {#if param && !isVJMode && modelLayerIndex >= 0 && mc}
+    <EffectParamRow
+      buttonOnly={true}
+      label={param.label}
+      value={model3dParamValue(mc, param.key) ?? param.min}
+      min={param.min}
+      max={param.max}
+      step={param.step}
+      layerIndex={modelLayerIndex}
+      effectId=""
+      paramName={param.key}
+      effectKind="model3d"
+      target="mapping"
+      onChange={(nextValue) => updateContent(model3dParamPatch(mc as unknown as Record<string, unknown>, param.key, nextValue) as Partial<Model3DContent>)}
+    />
+  {/if}
+{/snippet}
+
 {#if (isVJMode ? mc : layer && mc)}
   <div data-help-page="layers" class="model3d-panel" class:compact>
     {#if !compact}<h3>3D model</h3>{/if}
@@ -447,6 +470,7 @@
                 <label>Haze</label>
                 <input type="range" min="0" max="1" step="0.01" value={mc.apparitionHaze ?? 0.3}
                   oninput={(e) => updateContent({ apparitionHaze: parseFloat((e.target as HTMLInputElement).value) })} />
+                {@render modelModButton('apparitionHaze')}
                 <span class="value">{Math.round((mc.apparitionHaze ?? 0.3) * 100)}%</span>
               </div>
             {/if}
@@ -454,12 +478,14 @@
               <label>Depth of field</label>
               <input type="range" min="0" max="1" step="0.01" value={mc.apparitionFocus ?? 0.25}
                 oninput={(e) => updateContent({ apparitionFocus: parseFloat((e.target as HTMLInputElement).value) })} />
+                {@render modelModButton('apparitionFocus')}
               <span class="value">{Math.round((mc.apparitionFocus ?? 0.25) * 100)}%</span>
             </div>
             <div class="property-row">
               <label>Reflections</label>
               <input type="range" min="0" max="1" step="0.01" value={mc.apparitionReflections ?? 0.8}
                 oninput={(e) => updateContent({ apparitionReflections: parseFloat((e.target as HTMLInputElement).value) })} />
+                {@render modelModButton('apparitionReflections')}
               <span class="value">{Math.round((mc.apparitionReflections ?? 0.8) * 100)}%</span>
             </div>
           {/if}
@@ -514,6 +540,7 @@
               data-midi-max="1"
               data-midi-step="0.01"
             />
+            {@render modelModButton('materialOpacity')}
             <span class="value">{(mc.materialOpacity * 100).toFixed(0)}%</span>
           </div>
 
@@ -530,6 +557,7 @@
                 data-midi-max="1"
                 data-midi-step="0.01"
               />
+            {@render modelModButton('materialRoughness')}
               <span class="value">{mc.materialRoughness.toFixed(2)}</span>
             </div>
 
@@ -545,6 +573,7 @@
                 data-midi-max="1"
                 data-midi-step="0.01"
               />
+            {@render modelModButton('materialMetalness')}
               <span class="value">{mc.materialMetalness.toFixed(2)}</span>
             </div>
 
@@ -569,6 +598,7 @@
                 data-midi-max="5"
                 data-midi-step="0.1"
               />
+            {@render modelModButton('materialEmissiveIntensity')}
               <span class="value">{mc.materialEmissiveIntensity.toFixed(1)}</span>
             </div>
           {/if}
@@ -683,6 +713,7 @@
                 data-midi-max="2.5"
                 data-midi-step="0.01"
               />
+            {@render modelModButton('glassIOR')}
               <span class="value">{mc.glassIOR.toFixed(2)}</span>
             </div>
 
@@ -698,6 +729,7 @@
                 data-midi-max="2"
                 data-midi-step="0.1"
               />
+            {@render modelModButton('glassThickness')}
               <span class="value">{mc.glassThickness.toFixed(1)}</span>
             </div>
           {/if}
@@ -715,6 +747,7 @@
                 data-midi-max="1"
                 data-midi-step="0.01"
               />
+            {@render modelModButton('dissolveAmount')}
               <span class="value">{(mc.dissolveAmount * 100).toFixed(0)}%</span>
             </div>
 
@@ -799,6 +832,7 @@
                 data-midi-max="2"
                 data-midi-step="0.1"
               />
+            {@render modelModButton('chromeReflectivity')}
               <span class="value">{mc.chromeReflectivity.toFixed(1)}</span>
             </div>
           {/if}
@@ -854,6 +888,7 @@
                 data-midi-max="1"
                 data-midi-step="0.01"
               />
+            {@render modelModButton('wireframeOpacity')}
               <span class="value">{(mc.wireframeOpacity * 100).toFixed(0)}%</span>
             </div>
 
@@ -885,6 +920,7 @@
                   data-midi-max="5"
                   data-midi-step="0.1"
                 />
+            {@render modelModButton('wireframeAnimSpeed')}
                 <span class="value">{mc.wireframeAnimSpeed.toFixed(1)}</span>
               </div>
             {/if}
@@ -921,6 +957,7 @@
                 data-midi-max="0.2"
                 data-midi-step="0.001"
               />
+            {@render modelModButton('vertexDecorationSize')}
               <span class="value">{mc.vertexDecorationSize.toFixed(3)}</span>
             </div>
 
@@ -976,6 +1013,7 @@
                 data-midi-max="2"
                 data-midi-step="0.01"
               />
+            {@render modelModButton('deformationIntensity')}
               <span class="value">{mc.deformationIntensity.toFixed(2)}</span>
             </div>
 
@@ -992,6 +1030,7 @@
                 data-midi-max="5"
                 data-midi-step="0.1"
               />
+            {@render modelModButton('deformationSpeed')}
               <span class="value">{mc.deformationSpeed.toFixed(1)}</span>
             </div>
             {/if}
@@ -1009,6 +1048,7 @@
                 data-midi-max="10"
                 data-midi-step="0.1"
               />
+            {@render modelModButton('deformationScale')}
               <span class="value">{mc.deformationScale.toFixed(1)}</span>
             </div>
             {/if}
@@ -1026,6 +1066,7 @@
                 data-midi-max="6"
                 data-midi-step="0.05"
               />
+            {@render modelModButton('deformationSpread')}
               <span class="value">{(mc.deformationSpread ?? 1).toFixed(2)}</span>
             </div>
             {/if}
@@ -1126,6 +1167,7 @@
                 data-midi-max="5"
                 data-midi-step="0.1"
               />
+            {@render modelModButton('animationSpeed')}
               <span class="value">{mc.animationSpeed.toFixed(1)}</span>
             </div>
 
@@ -1141,6 +1183,7 @@
                 data-midi-max="2"
                 data-midi-step="0.1"
               />
+            {@render modelModButton('animationIntensity')}
               <span class="value">{mc.animationIntensity.toFixed(1)}</span>
             </div>
 
@@ -1171,6 +1214,7 @@
                   data-midi-max="1"
                   data-midi-step="0.01"
                 />
+            {@render modelModButton('animationProgress')}
                 <span class="value">{(mc.animationProgress * 100).toFixed(0)}%</span>
               </div>
             {/if}
@@ -1239,6 +1283,7 @@
                   data-midi-max="50"
                   data-midi-step="1"
                 />
+            {@render modelModButton('echo.count')}
                 <span class="value">{mc.echo.count}</span>
               </div>
 
@@ -1254,6 +1299,7 @@
                   data-midi-max="3"
                   data-midi-step="0.1"
                 />
+            {@render modelModButton('echo.spacing')}
                 <span class="value">{mc.echo.spacing.toFixed(1)}</span>
               </div>
 
@@ -1269,6 +1315,7 @@
                   data-midi-max="1"
                   data-midi-step="0.01"
                 />
+            {@render modelModButton('echo.fadeRate')}
                 <span class="value">{mc.echo.fadeRate.toFixed(2)}</span>
               </div>
 
@@ -1284,6 +1331,7 @@
                   data-midi-max="1"
                   data-midi-step="0.01"
                 />
+            {@render modelModButton('echo.scaleVariation')}
                 <span class="value">{mc.echo.scaleVariation.toFixed(2)}</span>
               </div>
 
@@ -1299,6 +1347,7 @@
                   data-midi-max="1"
                   data-midi-step="0.01"
                 />
+            {@render modelModButton('echo.rotationVariation')}
                 <span class="value">{mc.echo.rotationVariation.toFixed(2)}</span>
               </div>
 
@@ -1314,6 +1363,7 @@
                   data-midi-max="1"
                   data-midi-step="0.01"
                 />
+            {@render modelModButton('echo.colorVariation')}
                 <span class="value">{mc.echo.colorVariation.toFixed(2)}</span>
               </div>
 
@@ -1329,6 +1379,7 @@
                   data-midi-max="5"
                   data-midi-step="0.1"
                 />
+            {@render modelModButton('echo.speed')}
                 <span class="value">{mc.echo.speed.toFixed(1)}</span>
               </div>
             {/if}
@@ -1357,6 +1408,7 @@
               data-midi-max="5"
               data-midi-step="0.1"
             />
+            {@render modelModButton('scaleUniform')}
             <span class="value">{mc.scaleUniform.toFixed(1)}</span>
           </div>
 
@@ -1372,6 +1424,7 @@
               data-midi-max="180"
               data-midi-step="1"
             />
+            {@render modelModButton('rotationX')}
             <span class="value">{mc.rotationX.toFixed(0)}°</span>
           </div>
 
@@ -1387,6 +1440,7 @@
               data-midi-max="180"
               data-midi-step="1"
             />
+            {@render modelModButton('rotationY')}
             <span class="value">{mc.rotationY.toFixed(0)}°</span>
           </div>
 
@@ -1402,6 +1456,7 @@
               data-midi-max="180"
               data-midi-step="1"
             />
+            {@render modelModButton('rotationZ')}
             <span class="value">{mc.rotationZ.toFixed(0)}°</span>
           </div>
 
@@ -1417,6 +1472,7 @@
               data-midi-max="5"
               data-midi-step="0.1"
             />
+            {@render modelModButton('positionX')}
             <span class="value">{mc.positionX.toFixed(1)}</span>
           </div>
 
@@ -1432,6 +1488,7 @@
               data-midi-max="5"
               data-midi-step="0.1"
             />
+            {@render modelModButton('positionY')}
             <span class="value">{mc.positionY.toFixed(1)}</span>
           </div>
 
@@ -1447,6 +1504,7 @@
               data-midi-max="5"
               data-midi-step="0.1"
             />
+            {@render modelModButton('positionZ')}
             <span class="value">{mc.positionZ.toFixed(1)}</span>
           </div>
         </div>
@@ -1493,6 +1551,7 @@
                 data-midi-max="5"
                 data-midi-step="0.1"
               />
+            {@render modelModButton('camera.rotateSpeed')}
               <span class="value">{mc.camera.rotateSpeed.toFixed(1)}</span>
             </div>
           {/if}
@@ -1509,6 +1568,7 @@
               data-midi-max="20"
               data-midi-step="0.1"
             />
+            {@render modelModButton('camera.distance')}
             <span class="value">{mc.camera.distance.toFixed(1)}</span>
           </div>
 
@@ -1524,6 +1584,7 @@
               data-midi-max="120"
               data-midi-step="1"
             />
+            {@render modelModButton('camera.fov')}
             <span class="value">{mc.camera.fov}°</span>
           </div>
 
@@ -1539,6 +1600,7 @@
               data-midi-max="90"
               data-midi-step="1"
             />
+            {@render modelModButton('camera.orbitX')}
             <span class="value">{mc.camera.orbitX.toFixed(0)}°</span>
           </div>
 
@@ -1554,6 +1616,7 @@
               data-midi-max="180"
               data-midi-step="1"
             />
+            {@render modelModButton('camera.orbitY')}
             <span class="value">{mc.camera.orbitY.toFixed(0)}°</span>
           </div>
 
@@ -1569,6 +1632,7 @@
               data-midi-max="180"
               data-midi-step="1"
             />
+            {@render modelModButton('camera.roll')}
             <span class="value">{mc.camera.roll.toFixed(0)}°</span>
           </div>
 
@@ -1584,6 +1648,7 @@
               data-midi-max="5"
               data-midi-step="0.1"
             />
+            {@render modelModButton('camera.panX')}
             <span class="value">{mc.camera.panX.toFixed(1)}</span>
           </div>
 
@@ -1599,6 +1664,7 @@
               data-midi-max="5"
               data-midi-step="0.1"
             />
+            {@render modelModButton('camera.panY')}
             <span class="value">{mc.camera.panY.toFixed(1)}</span>
           </div>
         </div>
@@ -1659,6 +1725,7 @@
               data-midi-max="3"
               data-midi-step="0.05"
             />
+            {@render modelModButton('environmentIntensity')}
             <span class="value">{(mc.environmentIntensity ?? 1).toFixed(2)}</span>
           </div>
 
@@ -1674,6 +1741,7 @@
               data-midi-max="3"
               data-midi-step="0.05"
             />
+            {@render modelModButton('toneMappingExposure')}
             <span class="value">{(mc.toneMappingExposure ?? 1).toFixed(2)}</span>
           </div>
 
@@ -1732,6 +1800,7 @@
               data-midi-max="2"
               data-midi-step="0.1"
             />
+            {@render modelModButton('ambientIntensity')}
             <span class="value">{mc.ambientIntensity.toFixed(1)}</span>
           </div>
 
@@ -1747,6 +1816,7 @@
               data-midi-max="3"
               data-midi-step="0.1"
             />
+            {@render modelModButton('directionalIntensity')}
             <span class="value">{mc.directionalIntensity.toFixed(1)}</span>
           </div>
 
@@ -1771,6 +1841,7 @@
               data-midi-max="180"
               data-midi-step="1"
             />
+            {@render modelModButton('keyLightAzimuth')}
             <span class="value">{(mc.keyLightAzimuth ?? 45).toFixed(0)}°</span>
           </div>
 
@@ -1786,6 +1857,7 @@
               data-midi-max="90"
               data-midi-step="1"
             />
+            {@render modelModButton('keyLightElevation')}
             <span class="value">{(mc.keyLightElevation ?? 50).toFixed(0)}°</span>
           </div>
 
@@ -1801,6 +1873,7 @@
               data-midi-max="3"
               data-midi-step="0.05"
             />
+            {@render modelModButton('fillIntensity')}
             <span class="value">{(mc.fillIntensity ?? 0.35).toFixed(2)}</span>
           </div>
 
@@ -1816,6 +1889,7 @@
               data-midi-max="3"
               data-midi-step="0.05"
             />
+            {@render modelModButton('rimIntensity')}
             <span class="value">{(mc.rimIntensity ?? 0.4).toFixed(2)}</span>
           </div>
 
@@ -1870,6 +1944,7 @@
                 data-midi-max="4"
                 data-midi-step="0.1"
               />
+            {@render modelModButton('shadowSoftness')}
               <span class="value">{(mc.shadowSoftness ?? 1).toFixed(1)}</span>
             </div>
 
@@ -1885,6 +1960,7 @@
                 data-midi-max="0.01"
                 data-midi-step="0.0001"
               />
+            {@render modelModButton('shadowBias')}
               <span class="value">{(mc.shadowBias ?? -0.0005).toFixed(4)}</span>
             </div>
           {/if}
@@ -1953,6 +2029,7 @@
                 data-midi-max="1"
                 data-midi-step="0.01"
               />
+            {@render modelModButton('audio.scaleResponse')}
               <span class="value">{(mc.audio.scaleResponse * 100).toFixed(0)}%</span>
             </div>
 
@@ -1968,6 +2045,7 @@
                 data-midi-max="1"
                 data-midi-step="0.01"
               />
+            {@render modelModButton('audio.rotationResponse')}
               <span class="value">{(mc.audio.rotationResponse * 100).toFixed(0)}%</span>
             </div>
 
@@ -1983,6 +2061,7 @@
                 data-midi-max="1"
                 data-midi-step="0.01"
               />
+            {@render modelModButton('audio.deformResponse')}
               <span class="value">{(mc.audio.deformResponse * 100).toFixed(0)}%</span>
             </div>
 
@@ -2040,6 +2119,7 @@
               data-midi-max="1"
               data-midi-step="0.01"
             />
+            {@render modelModButton('beatScale')}
             <span class="value">{(mc.beatScale * 100).toFixed(0)}%</span>
           </div>
 
@@ -2055,6 +2135,7 @@
               data-midi-max="1"
               data-midi-step="0.01"
             />
+            {@render modelModButton('beatRotate')}
             <span class="value">{(mc.beatRotate * 100).toFixed(0)}%</span>
           </div>
 
@@ -2070,6 +2151,7 @@
               data-midi-max="1"
               data-midi-step="0.01"
             />
+            {@render modelModButton('beatExplode')}
             <span class="value">{(mc.beatExplode * 100).toFixed(0)}%</span>
           </div>
 

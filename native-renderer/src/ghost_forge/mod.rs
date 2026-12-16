@@ -51,6 +51,7 @@ pub(crate) const CORE_SHADER_IDS: &[&str] = &["forge/gbuffer-v1", "forge/matter-
 pub(crate) mod splat_4d;
 pub(crate) mod splat_frame;
 pub(crate) mod forge_models;
+pub(crate) mod model_deform;
 pub(crate) mod ssr;
 pub(crate) mod taa;
 pub(crate) mod finish;
