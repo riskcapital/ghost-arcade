@@ -1469,6 +1469,8 @@ impl RenderState {
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             record_target: None,
             projector_view: None,
+            apparition_sims: HashMap::new(),
+            apparition_stage_scene: None,
             snapshot_texture,
             snapshot_view,
             snapshot_preview: None,

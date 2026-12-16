@@ -486,7 +486,16 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
     if (mode >= 0) {
         let p = draw.look1;
         let rim = draw.look2.rgb;
-        if (mode == 0) {
+        if (mode == 60) {
+            // A live screen (sim.rs: an LED wall, a projection screen): its
+            // slot's picture as emitted light, `p.x` its brightness, over a
+            // black, satin face.
+            let uv = clamp(vec2f(in.uv.x, 1.0 - in.uv.y), vec2f(0.0), vec2f(1.0));
+            glow = srgb_to_linear(textureSampleLevel(base_tex, base_smp, uv, 0.0).rgb) * p.x;
+            albedo = vec3f(0.012);
+            rough = 0.32;
+            metal = 0.0;
+        } else if (mode == 0) {
             // Its own colours, times its texture where the vertex has one.
             albedo = srgb_to_linear(in.color.rgb);
             if (draw.look0.y > 0.5 && in.color.a > 0.99) {
