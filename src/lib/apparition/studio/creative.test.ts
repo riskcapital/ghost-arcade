@@ -19,7 +19,7 @@ it('inserts suggestions inline without mutating the original', () => {
   for (const t of GRAPH_TEMPLATES) {
     const g = t.make(),
       before = JSON.stringify(g);
-    const edge = g.wires.findIndex((w) => w.to.port === 'meshA');
+    const edge = g.wires.find((w) => w.to.port === 'meshA')?.id ?? null;
     for (const action of suggestions(g, null, edge)) {
       expect(compileGraph(action.apply()).issues).toEqual([]);
       expect(JSON.stringify(g)).toBe(before);

@@ -21,7 +21,7 @@ function register(ctx) {
 
   ipcMain.handle('apparition_list', () => ({ root: store.root, bundles: store.list() }));
   ipcMain.handle('apparition_read', (_e, args = {}) => store.read(String(args.id ?? '')));
-  ipcMain.handle('apparition_save', (_e, args = {}) => store.save(String(args.id ?? ''), args.files ?? {}));
+  ipcMain.handle('apparition_save', (_e, args = {}) => store.save(String(args.id ?? ''), args.files ?? {}, { exclusive: args.exclusive === true }));
   ipcMain.handle('apparition_delete', (_e, args = {}) => store.remove(String(args.id ?? ''), (dir) => shell.trashItem(dir)));
   ipcMain.handle('apparition_open_folder', async () => {
     fs.mkdirSync(store.root, { recursive: true });

@@ -45,8 +45,9 @@ export async function readBundle(id: string): Promise<StoredBundle> {
   return invoke('apparition_read', { id });
 }
 
-export async function saveBundle(id: string, files: BundleFiles): Promise<void> {
-  await invoke('apparition_save', { id, files });
+/** Writes the whole bundle at once. `exclusive` refuses to replace an existing id. */
+export async function saveBundle(id: string, files: BundleFiles, options: { exclusive?: boolean } = {}): Promise<void> {
+  await invoke('apparition_save', { id, files, exclusive: options.exclusive === true });
 }
 
 export async function deleteBundle(id: string): Promise<boolean> {

@@ -14,10 +14,10 @@ export function buildGraph(id: string, label: string, specs: Spec[], links: Link
     const def = NODE_BY_TYPE.get(type);
     return { id: nid, type, x: 0, y: 0, values: { ...(def ? defaultValues(def) : {}), ...(values ?? {}) } };
   });
-  const wires: GraphWire[] = links.map(([a, b]) => {
+  const wires: GraphWire[] = links.map(([a, b], i) => {
     const [fn, fp] = a.split('.');
     const [tn, tp] = b.split('.');
-    return { from: { node: fn, port: fp ?? 'out' }, to: { node: tn, port: tp } };
+    return { id: `w${(i + 1).toString(36)}`, from: { node: fn, port: fp ?? 'out' }, to: { node: tn, port: tp } };
   });
   return layoutGraph({ version: 1, id, label, description, nodes, wires });
 }
@@ -47,6 +47,11 @@ export function layoutGraph(graph: ApparitionGraph): ApparitionGraph {
   return graph;
 }
 
+/**
+ * A starting point. `make()` returns the template's own fixed id; the
+ * Studio gives every new creation a unique id (document.ts creationId)
+ * before anything can be saved, so two creations never share files.
+ */
 export interface GraphTemplate {
   id: string;
   label: string;

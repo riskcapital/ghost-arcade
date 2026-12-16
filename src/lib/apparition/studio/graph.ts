@@ -21,6 +21,8 @@ export interface WireEnd {
 }
 
 export interface GraphWire {
+  /** Stable identity for selection, rerouting and undo (studio/document.ts). */
+  id?: string;
   from: WireEnd;
   to: WireEnd;
 }
@@ -33,6 +35,8 @@ export interface ApparitionGraph {
   description?: string;
   nodes: GraphNode[];
   wires: GraphWire[];
+  /** How Random made this graph, so it can be replayed (studio/random.ts). */
+  random?: { generator: number; seed: number; mode: string; intensity: string; locks: string[] };
 }
 
 export function emptyGraph(id = 'my-apparition', label = 'My Apparition'): ApparitionGraph {

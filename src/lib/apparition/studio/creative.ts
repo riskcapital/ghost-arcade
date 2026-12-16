@@ -1,29 +1,39 @@
 import { compatible, newNodeId, type ApparitionGraph, type GraphWire, type GraphNode } from './graph';
 import { NODE_BY_TYPE, inputPins, defaultValues } from './nodes';
 import { buildGraph, layoutGraph } from './templates';
+import { nextWireId } from './document';
 
-export function connect(g: ApparitionGraph, wire: GraphWire, moving = -1) {
+/**
+ * Add `wire`, replacing whatever occupies a single input. `moving` is the id
+ * (or index, for old callers) of a wire being rerouted: it is removed in the
+ * same step, so a fan-out reroutes only that branch. Rejects incompatible
+ * types, cycles and exact duplicates without touching the graph.
+ */
+export function connect(g: ApparitionGraph, wire: GraphWire, moving: string | number = -1) {
   const { from, to } = wire;
   const def = (id: string) => NODE_BY_TYPE.get(g.nodes.find((n) => n.id === id)?.type ?? '');
   const source = def(from.node)?.outputs.find((p) => p.key === from.port);
   const dest = def(to.node);
   const pin = dest && inputPins(dest).find((p) => p.key === to.port);
   if (!pin || !source || !compatible(source.type, pin.type)) return false;
-  const remaining = g.wires.filter((_, i) => i !== moving);
+  const remaining = g.wires.filter((w, i) => (typeof moving === 'number' ? i !== moving : w.id !== moving));
   const seen = new Set([to.node]);
   for (const id of seen) for (const w of remaining) if (w.from.node === id) seen.add(w.to.node);
   if (seen.has(from.node)) return false;
   const same = (w: GraphWire) => w.to.node === to.node && w.to.port === to.port;
   if (remaining.some((w) => same(w) && w.from.node === from.node && w.from.port === from.port)) return false;
-  g.wires = remaining.filter((w) => pin.multi || !same(w)).concat(wire);
+  const old = typeof moving === 'number' ? g.wires[moving] : g.wires.find((w) => w.id === moving);
+  const id = wire.id ?? old?.id ?? nextWireId(g);
+  g.wires = remaining.filter((w) => pin.multi || !same(w)).concat({ ...wire, id });
   return true;
 }
 
-export function suggestions(g: ApparitionGraph, selected: GraphNode | null, wireIndex: number | null) {
+export function suggestions(g: ApparitionGraph, selected: GraphNode | null, wireId: string | null) {
+  const picked = wireId === null ? undefined : g.wires.find((w) => w.id === wireId);
   const output = g.nodes.find((n) => n.type === 'output');
   const list: { label: string; apply: () => ApparitionGraph }[] = [];
   if (!output) return list;
-  const node = selected ?? g.nodes.find((n) => n.id === g.wires[wireIndex ?? -1]?.from.node);
+  const node = selected ?? g.nodes.find((n) => n.id === picked?.from.node);
   const source = node && NODE_BY_TYPE.get(node.type)?.outputs[0];
   const copy = (): ApparitionGraph => JSON.parse(JSON.stringify(g));
   function insert(type: string, label: string, edge?: GraphWire, target?: string) {
@@ -44,9 +54,7 @@ export function suggestions(g: ApparitionGraph, selected: GraphNode | null, wire
   const mesh = ['meshA', 'meshB'].find(vacant);
   if (node && source) {
     const edge =
-      wireIndex === null
-        ? g.wires.find((w) => w.from.node === node.id && w.from.port === source.key)
-        : g.wires[wireIndex];
+      picked ?? g.wires.find((w) => w.from.node === node.id && w.from.port === source.key);
     if (['geo', 'blocks', 'strands'].includes(source.type) && edge && edge.from.port === source.key) {
       insert('curl', 'Let the tips drift', edge);
       insert('radialWave', 'Send a wave outward', edge);
