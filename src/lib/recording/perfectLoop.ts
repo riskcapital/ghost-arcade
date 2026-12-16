@@ -18,12 +18,25 @@ import { frameCount, framesDuration } from './renderRate';
 
 export type PerfectLoopMode = 'exact' | 'blended';
 
+/** Exact loops only: how the camera moves (`ForgeSceneDesc.loopCamera`).
+ *  `scene` keeps the scene's own motion, snapped to the loop; `turntable`
+ *  orbits once per loop; `sway` swings gently back and forth once. */
+export type LoopCameraMode = 'scene' | 'static' | 'turntable' | 'sway';
+export const LOOP_CAMERA_MODES: readonly { id: LoopCameraMode; label: string }[] = [
+  { id: 'scene', label: 'Scene' },
+  { id: 'static', label: 'Static' },
+  { id: 'turntable', label: '360° Turntable' },
+  { id: 'sway', label: 'Gentle Sway' },
+];
+
 export interface OfflineLoopSettings {
   mode: PerfectLoopMode;
   /** Rendered and dropped before the loop's first frame. */
   warmupSeconds?: number;
   /** Blended only: the tail crossfaded onto the head. */
   overlapSeconds?: number;
+  /** Exact only: the camera move (default: the scene's own). */
+  camera?: LoopCameraMode;
 }
 
 export const BLENDED_WARMUP_SECONDS = 2;

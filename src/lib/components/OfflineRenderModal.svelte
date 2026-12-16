@@ -16,7 +16,8 @@
   import { classifyStageLoopCapability } from '../recording/loopCapability';
   import {
     barSeconds, BLENDED_WARMUP_SECONDS, clampOverlapSeconds, DEFAULT_OVERLAP_SECONDS, exactLoopWarmupSeconds,
-    LOOP_BAR_PRESETS, LOOP_SECOND_PRESETS, MAX_OVERLAP_SECONDS, MIN_OVERLAP_SECONDS, perfectLoopRequest,
+    LOOP_BAR_PRESETS, LOOP_CAMERA_MODES, LOOP_SECOND_PRESETS, MAX_OVERLAP_SECONDS, MIN_OVERLAP_SECONDS, perfectLoopRequest,
+    type LoopCameraMode,
   } from '../recording/perfectLoop';
   import { launchClockTempo } from '../stores/launchClock';
   import { isDesktopApp, invoke } from '../bridge';
@@ -309,6 +310,7 @@
   /** Export Perfect Loop… solos its Specter for the render. */
   let soloLayerId: string | null = null;
   let overlapSeconds = DEFAULT_OVERLAP_SECONDS;
+  let loopCamera: LoopCameraMode = 'scene';
   function soloLayerName(id: string): string {
     return ($project.layers ?? []).find((l) => l.id === id)?.name || 'Specter';
   }
@@ -319,7 +321,7 @@
   $: loopTempo = isOpen ? launchClockTempo() : 120;
   $: loopSettings = seamlessLoop && loopAvailable
     ? (loopCapability.mode === 'exact'
-      ? { mode: 'exact' as const, warmupSeconds: exactLoopWarmupSeconds(range.seconds) }
+      ? { mode: 'exact' as const, warmupSeconds: exactLoopWarmupSeconds(range.seconds), camera: loopCamera }
       : { mode: 'blended' as const, warmupSeconds: BLENDED_WARMUP_SECONDS, overlapSeconds: clampOverlapSeconds(overlapSeconds) })
     : null;
   function setLoopSeconds(seconds: number) {
@@ -491,7 +493,14 @@
             </label>
             <p class="field-hint">A 2 s warmup is rendered first, then the tail is crossfaded onto the start.</p>
           {:else}
+            <div class="loop-presets" role="group" aria-label="Loop camera" data-render-loop-camera>
+              <span class="loop-tempo">Camera</span>
+              {#each LOOP_CAMERA_MODES as mode}
+                <button type="button" class="chip" class:active={loopCamera === mode.id} onclick={() => (loopCamera = mode.id)} data-loop-camera={mode.id}>{mode.label}</button>
+              {/each}
+            </div>
             <p class="field-hint">The last frame leads straight into the first: no crossfade, no repeated frame.</p>
+            <p class="field-hint">Sound reactions are off, so the loop repeats exactly.</p>
           {/if}
         {/if}
       </div>

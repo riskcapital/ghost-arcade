@@ -9,6 +9,7 @@ import {
   clampOverlapSeconds,
   EXACT_SETTLE_SECONDS,
   exactLoopWarmupSeconds,
+  LOOP_CAMERA_MODES,
   loopFramePlan,
 } from './perfectLoop';
 
@@ -121,5 +122,11 @@ describe('loop-blend (encoder)', () => {
 
   it('refuses an overlap longer than half the loop', () => {
     expect(() => createLoopBlend({ tempDir: '/x', frameBytes: 4, totalFrames: 10, warmupFrames: 0, overlapFrames: 6 })).toThrow(/Invalid loop plan/);
+  });
+});
+
+describe('loop camera modes', () => {
+  it('offers the scene motion first, then the three loop moves the core knows', () => {
+    expect(LOOP_CAMERA_MODES.map((m) => m.id)).toEqual(['scene', 'static', 'turntable', 'sway']);
   });
 });

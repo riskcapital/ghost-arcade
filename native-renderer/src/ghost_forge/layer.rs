@@ -544,6 +544,55 @@ pub(crate) struct ForgeSceneDesc {
     pub(crate) caustics: (super::caustics::CausticMode, f32),
     /// Exact loop duration in seconds (`0` = live un-looped playback).
     pub(crate) loop_period: f32,
+    /// Perfect Loop export camera (`loopCamera`), used only while `loop_period > 0`.
+    pub(crate) loop_camera: LoopCamera,
+}
+
+/// How the camera moves in a Perfect Loop export.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub(crate) enum LoopCamera {
+    /// The scene's own camera motion, snapped to the loop.
+    #[default]
+    Scene,
+    /// The camera holds its base framing.
+    Static,
+    /// One full orbit about the target per loop.
+    Turntable,
+    /// A gentle orbit back and forth, once per loop.
+    Sway,
+}
+
+impl LoopCamera {
+    pub(crate) fn parse(v: Option<&str>) -> Self {
+        match v.map(str::trim) {
+            Some("static") => Self::Static,
+            Some("turntable") => Self::Turntable,
+            Some("sway") => Self::Sway,
+            _ => Self::Scene,
+        }
+    }
+}
+
+/// Orbit half-width of [`LoopCamera::Sway`], radians.
+pub(super) const LOOP_SWAY_RADIANS: f32 = 0.3;
+
+/// The export camera at `time`: `mode` replaces the scene's own motion
+/// while a loop is set, so frame N lands on frame 0.
+pub(super) fn loop_camera(base: Camera, motion: [f32; 4], mode: LoopCamera, time: f32, loop_period: f32) -> Camera {
+    if loop_period <= 0.0 || mode == LoopCamera::Scene {
+        return moving_camera(base, motion, time, loop_period);
+    }
+    let phase = super::loop_time(time, loop_period) / loop_period * std::f32::consts::TAU;
+    let a = match mode {
+        LoopCamera::Turntable => phase,
+        LoopCamera::Sway => LOOP_SWAY_RADIANS * phase.sin(),
+        _ => return base,
+    };
+    let t = base.target;
+    let off = [base.position[0] - t[0], base.position[1] - t[1], base.position[2] - t[2]];
+    let (s, c) = a.sin_cos();
+    let position = [t[0] + off[0] * c - off[2] * s, t[1] + off[1], t[2] + off[0] * s + off[2] * c];
+    Camera { position, ..base }
 }
 
 /// The camera `motion` moves it to at `time` (snapped to exact harmonics when `loop_period > 0`).
@@ -697,7 +746,8 @@ impl ForgeSceneDesc {
         let places = super::stage::Placements::parse(p.get("producers"));
         let rig = super::stage::CameraRig::parse(cam);
         let loop_period = f(p, "loopPeriod", 0.0, 600.0, 0.0);
-        Self { camera, lights, fog, smoke, optics, ambient, producers, environment, motion, finish, gobos, caustics, impulses, places, rig, loop_period }
+        let loop_camera = LoopCamera::parse(p.get("loopCamera").and_then(Value::as_str));
+        Self { camera, lights, fog, smoke, optics, ambient, producers, environment, motion, finish, gobos, caustics, impulses, places, rig, loop_period, loop_camera }
     }
 
     /// Producers named in the description that draw nothing yet.
@@ -1505,8 +1555,8 @@ impl ForgeLayer {
             self.prev_lamps = lamps;
             self.prev_time = time;
         }
-        let mut camera = blocks_camera.or(mercurial_camera).unwrap_or_else(|| moving_camera(desc.camera, desc.motion, time, desc.loop_period));
-        if let Some(rig) = desc.rig.as_ref().filter(|_| blocks_camera.is_none() && mercurial_camera.is_none()) {
+        let mut camera = blocks_camera.or(mercurial_camera).unwrap_or_else(|| loop_camera(desc.camera, desc.motion, desc.loop_camera, time, desc.loop_period));
+        if let Some(rig) = desc.rig.as_ref().filter(|_| blocks_camera.is_none() && mercurial_camera.is_none() && (desc.loop_period <= 0.0 || desc.loop_camera == LoopCamera::Scene)) {
             let lamps: Vec<[f32; 3]> = lights.iter().map(|l| l.position).collect();
             let dt = if self.prev.is_some() { frame_dt } else { 0.0 };
             camera = rig.apply(camera, time, &lamps, &mut self.rig_focus, dt);

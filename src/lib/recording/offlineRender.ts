@@ -1233,7 +1233,7 @@ function createOfflineRenderStore() {
         nativeFrameCaptureActive = true;
         // Lock the world clock to the render clock: from here until the
         // finally block, the ONLY thing advancing the core is this loop.
-        sync()?.beginManualClockExport({ width: settings.width, height: settings.height, loopPeriod });
+        sync()?.beginManualClockExport({ width: settings.width, height: settings.height, loopPeriod, loopCamera: settings.loop?.mode === 'exact' ? settings.loop.camera : undefined, silentAudio: settings.loop?.mode === 'exact' });
         manualClockExportHeld = true;
       }
       if (outputMode === 'frames' && frameTarget) {

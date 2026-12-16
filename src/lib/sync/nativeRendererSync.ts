@@ -71,7 +71,7 @@ import { invoke, isElectron, isMac, isWindows } from '$lib/bridge';
 import { getNdiBridge } from '$lib/bridge';
 import { nativeCoreLossReason } from './nativeCoreSupervisor';
 import { noteVideoSessionBackends, videoDecodeHealth } from '$lib/video/videoDecodeHealth';
-import { getVisualAudioSnapshot, visualAudio, type VisualAudioState } from '$lib/audio/visualAudio';
+import { getVisualAudioSnapshot, silentVisualAudio, visualAudio, type VisualAudioState } from '$lib/audio/visualAudio';
 import { mediaPipeSource } from '$lib/mediapipe/mediaPipeSource';
 import { ghostAudioCommandFieldsFromVisualAudio } from '$lib/audio/ghostAudioUniform';
 import { createIsfAudioRowEncoder } from '$lib/audio/isfAudioRows';
@@ -233,7 +233,7 @@ import {
 } from './native/sensors';
 import { COMPOSITE_FX_LUT_OWNER, lightBounceBlend, liveEffectAudioParams, liveValuesForSceneLayer, LUT_TABLE_PRUNE_DEBOUNCE_MS, memoizedEffectPass, nativeEffectPassAudioKeys, nativeEffectPassDescriptorIds, nativeEffectPassesForLayer, nativeEffectPassesToRender, nativeEffectPassOutputSource, nativeEffectPassReadsAudio, type NativeEffectPassRuntime, nativeEffectPassStructureKey, nativeGpuParams, nativeHeartbeatEffectDescriptors, nativeLayerEdgeEffectsState, type NativeLayerEdgeEffectsState, nativeLutTableIds, nativeUnsupportedEffectTypes, type OverrideValues, quantizeNative, sameEdgeEffectLayerContext, SHADER_ANIMATION_STALL_MS, sharedIsfAnchors, splitInteractiveOverrides, textClipTime, withLiveCompositionValues } from './native/effects';
 import { noteLayerFit } from './native/effects';
-import { analogSynthGraph, AUDIO_REACTIVE_ROUTE_KINDS, graphParamsKey, missingNativeGraphRouteRequirements, NATIVE_AUDIO_VISUAL_KINDS, NATIVE_CORE_OWNED_GRAPH_KINDS, NATIVE_EXTERNALLY_QUEUED_GRAPH_KINDS, NATIVE_POINT_CLOUD_MAX_POINTS, nativeGraphBufferBase64, nativeGraphBufferPrefixesForRoute, nativeGraphBufferSafeId, nativeGraphCompositeSourceId, nativeGraphInstrumentIds, nativeGraphInstrumentSourceId, type NativeGraphLayerRoute, nativeGraphManifestById, nativeGraphOutputSource, nativeGraphParamsForLayer, nativeGraphReadyRouteKinds, nativeGraphRenderSource, type NativeGraphRouteKind, type NativeGraphRoutePair, type NativeGraphRouteState, nativePointCloudBufferBase64, nativeShaderCode, scene3dPluginGraph, setForgeLoopPeriod, sourceSignature, splatForgeLayerPath, sourceValuesSignature, stableNativeGraphKey, timedNativePluginGraph } from './native/graphs';
+import { analogSynthGraph, AUDIO_REACTIVE_ROUTE_KINDS, graphParamsKey, missingNativeGraphRouteRequirements, NATIVE_AUDIO_VISUAL_KINDS, NATIVE_CORE_OWNED_GRAPH_KINDS, NATIVE_EXTERNALLY_QUEUED_GRAPH_KINDS, NATIVE_POINT_CLOUD_MAX_POINTS, nativeGraphBufferBase64, nativeGraphBufferPrefixesForRoute, nativeGraphBufferSafeId, nativeGraphCompositeSourceId, nativeGraphInstrumentIds, nativeGraphInstrumentSourceId, type NativeGraphLayerRoute, nativeGraphManifestById, nativeGraphOutputSource, nativeGraphParamsForLayer, nativeGraphReadyRouteKinds, nativeGraphRenderSource, type NativeGraphRouteKind, type NativeGraphRoutePair, type NativeGraphRouteState, nativePointCloudBufferBase64, nativeShaderCode, scene3dPluginGraph, setForgeLoopCamera, setForgeLoopPeriod, sourceSignature, splatForgeLayerPath, sourceValuesSignature, stableNativeGraphKey, timedNativePluginGraph } from './native/graphs';
 import {
   contentFitCode,
   expandCustomScreenRenderBounds,
@@ -539,6 +539,8 @@ export class NativeRendererSync {
   /** Audio packet for the core's audio-reactive instruments (Strands,
    *  Cloud Pulse): packed from the same analysis, sent with the ISF rows. */
   private audioVisualPacker = createAudioVisualPacker();
+  /** Exact Perfect Loop export: send silence instead of the live input. */
+  private exportSilentAudio = false;
   /** One packer per sound an instrument voice follows (its `audioSource`). */
   private audioVisualSourcePackers = new Map<string, AudioVisualPacker>();
   private audioVisualSourcesSeen = new Set<string>();
@@ -4904,12 +4906,14 @@ export class NativeRendererSync {
    * being captured. Reference counted, and always paired with
    * endManualClockExport() in a finally block.
    */
-  beginManualClockExport(output?: { width: number; height: number; loopPeriod?: number }): void {
+  beginManualClockExport(output?: { width: number; height: number; loopPeriod?: number; loopCamera?: string; silentAudio?: boolean }): void {
     if (output) this.exportOutput = { width: output.width, height: output.height };
     this.manualClockExportDepth += 1;
     if (this.manualClockExportDepth !== 1) return;
     // Perfect Loop: every Apparition scene snaps its motion to the loop.
     setForgeLoopPeriod(output?.loopPeriod ?? 0);
+    setForgeLoopCamera(output?.loopCamera);
+    this.exportSilentAudio = !!output?.silentAudio;
     // The audio packet's hit times follow the clock it is packed on; the
     // render starts its own, so start the onset history afresh with it.
     this.audioVisualPacker.reset();
@@ -4927,6 +4931,8 @@ export class NativeRendererSync {
     this.manualClockExportDepth -= 1;
     if (this.manualClockExportDepth > 0) return;
     setForgeLoopPeriod(0);
+    setForgeLoopCamera(undefined);
+    this.exportSilentAudio = false;
     this.manualFrame = null;
     this.exportOutput = null;
     this.latestRenderClockSeconds = null;
@@ -5237,7 +5243,8 @@ export class NativeRendererSync {
     const activeVideoKeys = new Set<string>();
     const activeCameraDeviceIds = new Set<string>();
     const playbackSourcesSent = new Set<string>();
-    const visual = getVisualAudioSnapshot();
+    // An exact loop renders silent: live sound never repeats with the loop.
+    const visual = this.exportSilentAudio ? silentVisualAudio() : getVisualAudioSnapshot();
 
     // The size counts as sent only once the frame batch carrying it lands
     // (below). A frame that throws, or is abandoned for an urgent clip
