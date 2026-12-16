@@ -127,7 +127,7 @@ impl Engine {
         let dt = t - self.fault.last.unwrap_or(t);
         if loop_period > 0.0 {
             let spin_w = super::loop_freq(p.spin, loop_period);
-            self.turn = (t * spin_w).rem_euclid(std::f32::consts::TAU);
+            self.turn = (super::loop_time(t, loop_period) * spin_w).rem_euclid(std::f32::consts::TAU);
         } else if !(0.0..=0.5).contains(&dt) {
             self.turn = 0.;
         } else {

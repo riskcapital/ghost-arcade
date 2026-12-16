@@ -1003,6 +1003,14 @@ function removeEncoderTempDirsNow() {
   }
 }
 
+/** An offline render's frame bytes to FFmpeg, through the Perfect Loop
+ *  blend when the job has one (warmup dropped, overlap crossfaded). */
+function writeOfflineEncoderFrame(job, buffer, frameIndex, label) {
+  return job.loopBlend
+    ? job.loopBlend.write(buffer, frameIndex, (bytes) => writeEncoderStdin(job, bytes, frameIndex, label))
+    : writeEncoderStdin(job, buffer, frameIndex, label);
+}
+
 function writeEncoderStdin(job, buffer, frameIndex, label) {
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -1570,6 +1578,14 @@ function startMp4FrameEncoderJob(args = {}) {
     ? Math.round(clampNumber(requestedTotalFrames, 1, 10_000_000, 1))
     : 0;
   if (!width || !height) throw new Error('Invalid MP4 frame encoder dimensions.');
+  // Perfect Loop (loop-blend.cjs): warmup frames are dropped and a blended
+  // loop's overlap is crossfaded onto its head, so FFmpeg writes fewer.
+  const loopWarmupFrames = Math.round(clampNumber(args.loopWarmupFrames, 0, 1_000_000, 0));
+  const loopOverlapFrames = Math.round(clampNumber(args.loopOverlapFrames, 0, 1_000_000, 0));
+  const loopBlendArgs = { frameBytes: width * height * 4, totalFrames, warmupFrames: loopWarmupFrames, overlapFrames: loopOverlapFrames };
+  // Validates the plan before anything is spawned (the temp dir comes later).
+  const loopPlan = require('./loop-blend.cjs').createLoopBlend({ ...loopBlendArgs, tempDir: '' });
+  const encodedFrames = loopPlan ? loopPlan.outputFrames : totalFrames;
   const pixelFormat = normalizeRawVideoPixelFormat(
     args.pixelFormat || args.pixel_format || args.rawPixelFormat || args.raw_pixel_format,
   );
@@ -1588,7 +1604,7 @@ function startMp4FrameEncoderJob(args = {}) {
   const ffmpegPath = resolveFfmpegPath();
   const ffmpegArgs = codec.id !== 'h264' ? recordingEncoderArgs({
     codec: codec.id, width, height, fps, quality, outputPath, pixelFormat,
-    hardwareProRes: args.hardwareProRes === true, totalFrames,
+    hardwareProRes: args.hardwareProRes === true, totalFrames: encodedFrames,
   }) : [
     '-hide_banner',
     '-loglevel', 'warning',
@@ -1598,7 +1614,7 @@ function startMp4FrameEncoderJob(args = {}) {
     '-s:v', `${width}x${height}`,
     '-framerate', require('./recording-formats.cjs').ffmpegRate(fps),
     '-i', 'pipe:0',
-    ...(totalFrames > 0 ? ['-frames:v', String(totalFrames)] : []),
+    ...(encodedFrames > 0 ? ['-frames:v', String(encodedFrames)] : []),
     '-an',
     '-c:v', 'libx264',
     '-pix_fmt', 'yuv420p',
@@ -1631,6 +1647,7 @@ function startMp4FrameEncoderJob(args = {}) {
     quality,
     codec: codec.id,
     captureSource,
+    loopBlend: loopPlan ? require('./loop-blend.cjs').createLoopBlend({ ...loopBlendArgs, tempDir }) : null,
     writtenFrames: 0,
     stderr: '',
     settled: false,
@@ -1696,7 +1713,7 @@ async function writeMp4FrameEncoderFrame(args = {}) {
   // without sending the pixels over IPC again.
   const repeat = Math.round(clampNumber(args.repeat, 1, 600, 1));
   for (let i = 0; i < repeat; i++) {
-    await writeEncoderStdin(job, buffer, frameIndex + i, 'MP4 frame');
+    await writeOfflineEncoderFrame(job, buffer, frameIndex + i, 'MP4 frame');
     job.writtenFrames++;
   }
   return { success: true, writtenFrames: job.writtenFrames };
@@ -1734,7 +1751,7 @@ async function writeMp4FrameEncoderFrameFile(args = {}) {
   }
 
   const buffer = await fs.promises.readFile(resolvedFramePath);
-  await writeEncoderStdin(job, buffer, frameIndex, 'MP4 frame');
+  await writeOfflineEncoderFrame(job, buffer, frameIndex, 'MP4 frame');
   job.writtenFrames++;
   if (args.deleteAfterWrite || args.delete_after_write || args.delete) {
     try { fs.unlinkSync(resolvedFramePath); } catch { /* best-effort temp cleanup */ }
@@ -1819,7 +1836,7 @@ async function renderMp4FrameEncoderFrame(args = {}) {
   try {
     const { createNativeFrameSink } = require('./native-frame-stream.cjs');
     job.frameSink ??= await createNativeFrameSink({
-      write: (chunk) => { job.streamedBytes += chunk.length; return writeEncoderStdin(job, chunk, job.writtenFrames, 'MP4 frame'); },
+      write: (chunk) => { job.streamedBytes += chunk.length; return writeOfflineEncoderFrame(job, chunk, job.writtenFrames, 'MP4 frame'); },
       timeoutMs: 60000 * nativeRendererBroker.rpcTimeoutScale(),
     });
     // send(), not invoke(): invoke turns the core's error into null, and the
@@ -1857,6 +1874,7 @@ async function finishMp4FrameEncoderJob(jobIdInput) {
   await job.liveClock?.stop();
   job.closing = true;
   await job.frameSink?.close();
+  await job.loopBlend?.close();
   // Frame i of a live-clock job was captured at liveStartedUnixMs + i / fps.
   const audioTap = job.audioTap;
   job.audioTap = null;
@@ -1911,6 +1929,7 @@ async function cancelMp4FrameEncoderJob(jobIdInput) {
   job.detachEncoderOwner?.();
   job.liveClock?.cancel();
   await job.frameSink?.close();
+  await job.loopBlend?.close();
   const audioTap = job.audioTap;
   job.audioTap = null;
   await audioTap?.cancel().catch(() => null);

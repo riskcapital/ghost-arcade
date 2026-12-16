@@ -41,7 +41,7 @@ impl Growth {
     fn advance(&mut self, t: f32, p: &Settings, loop_period: f32) -> [[f32; 4]; 4] {
         let dt = t - self.last.replace(t).unwrap_or(t);
         self.angle = if loop_period > 0.0 {
-            (t * super::loop_freq(p.spin, loop_period)).rem_euclid(std::f32::consts::TAU)
+            (super::loop_time(t, loop_period) * super::loop_freq(p.spin, loop_period)).rem_euclid(std::f32::consts::TAU)
         } else if (0.0..=0.5).contains(&dt) {
             (self.angle + p.spin * dt).rem_euclid(std::f32::consts::TAU)
         } else {
