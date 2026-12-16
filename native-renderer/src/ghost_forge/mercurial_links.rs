@@ -102,7 +102,7 @@ impl Links {
             [v[0][0], v[1][0], v[2][0], s.reach * (1. + bands[1] * 0.3)],
             [v[0][1], v[1][1], v[2][1], s.line_width],
             bands,
-            [s.hue, s.spectrum, 0., 0.],
+            [s.hue, s.spectrum, s.scale_variety, 0.],
         ];
         queue.write_buffer(&self.controls, 0, bytemuck::cast_slice(&data));
     }

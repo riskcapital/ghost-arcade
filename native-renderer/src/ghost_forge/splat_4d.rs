@@ -671,8 +671,8 @@ struct SplatUniforms {
 
 /// One cloud's GPU buffers.
 pub(crate) struct SplatCloud {
-    /// Local forward travel and last step for the built-in pelagic stream.
-    pub(crate) passage:Option<[f32;2]>,
+    /// Local forward travel, last step and scale variety for the built-in pelagic stream.
+    pub(crate) passage:Option<[f32;3]>,
     pub(crate) count: u32,
     /// Cloud-space radius holding 99% of it (depth range, light culling).
     pub(crate) radius: f32,
@@ -953,6 +953,10 @@ fn deform(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) gro
     var before = pose(g, i, splat.time.x - dt, splat.time.z - dt, splat.brush_x.y);
     var opacity = g.home.w;
     if splat.brush_x.z >= 0. {
+        // Only the built-in spore stream has a passage. Restore a common
+        // ellipsoid at zero and vary along a stable per-spore seed.
+        let spread=splat.flow_lo.w;
+        now.scale=mix(vec3f(.008,.009,.014),now.scale*(.37+1.26*g.scale.w),spread);
         let phase = fract((g.home.z + 20. + splat.brush_x.z) / 32.);
         let offset = phase * 32. - 20. - g.home.z;
         now.pos.z += offset;
@@ -1582,7 +1586,7 @@ impl SplatPass {
             look: [look.relight, look.roughness, look.specular, look.baked_gain],
             origin: [draw.kick.origin[0], draw.kick.origin[1], draw.kick.origin[2], cloud.count as f32],
             extra: [look.subsurface, look.core_alpha, look.flow, look.spin],
-            flow_lo: [lo[0], lo[1], lo[2], 0.0],
+            flow_lo: [lo[0], lo[1], lo[2], cloud.passage.map_or(0., |p| p[2])],
             flow_hi: [hi[0], hi[1], hi[2], res as f32],
             sort: [near.log2(), 1.0 / (far / near).log2().max(1e-4), stride as f32, core_stride as f32],
             brush: [draw.brush.origin[0], draw.brush.origin[1], draw.brush.origin[2], draw.brush.radius.max(1e-3)],

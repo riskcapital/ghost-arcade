@@ -29,7 +29,7 @@ fn connect(@builtin(global_invocation_id) id:vec3u){
     let h=fract(f32(i)*.61803399)*params.tint.y+params.tint.x+.47+.11*params.audio.z;
     let c=.5+.5*cos(6.2831853*(h+vec3f(0,.667,.333)));
     let color=c*c+.035;
-    let r=unit*(2.5+1.5*params.audio.w);
+    let r=unit*(2.5+1.5*params.audio.w)*mix(1.,.42+1.16*fract(f32(i)*.754877666),params.tint.z);
     let fade=smoothstep(.9,3.5,dist)*(1.-smoothstep(17.,31.,dist));
     quad(i*3u,p-r*params.right.xyz,p+r*params.right.xyz,r*params.up.xyz,vec4f(color,fade),true);
     var first=i;

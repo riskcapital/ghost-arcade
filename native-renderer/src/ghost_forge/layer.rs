@@ -1152,6 +1152,7 @@ impl ForgeLayer {
                     swarm.conduct(conduct);
                     swarm.wake = [0.; 2];
                     swarm.advance = 0.;
+                    swarm.current[3] = *size;
                     if !desc.producers.iter().any(|p| matches!(p, Producer::Mercurial(_))) {
                         swarm.links = None;
                         swarm.current = [0.;4];
@@ -1439,7 +1440,7 @@ impl ForgeLayer {
                     swarm.advance = rt.advance;
                     let [bass, kick, mid, high] = rt.bands();
                     swarm.flow *= 1. + bass * 1.2 + high;
-                    swarm.current = [settings.turbulence * (0.35 + kick * 1.5 + mid), settings.noise_scale, 0., 0.];
+                    swarm.current = [settings.turbulence * (0.35 + kick * 1.5 + mid), settings.noise_scale, settings.scale_variety, swarm.current[3]];
                     if settings.nodes >= 1. && settings.electric > 0. && self.sculpture.is_none() {
                         let link = swarm.links.get_or_insert_with(|| super::mercurial_links::Links::new(device, &swarm._particles));
                         link.update(queue, if settings.stage_camera { desc.camera } else { view }, settings, rt.bands(), swarm.count);

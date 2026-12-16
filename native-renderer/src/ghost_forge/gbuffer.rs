@@ -459,11 +459,27 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
             water=sea_water(-v,draw.look1.x,draw.look1.y)*(.6+.8*tint)*vec3f(.72,.92,1.46);
         }
         water*=draw.look1.z;
+        if in.uv.x>.5 {
+            // A real depth-writing bed. Keep caustics stationary at the roots
+            // as plants stream past the lens in floating-origin coordinates.
+            let q=in.world.xz-vec2f(0,draw.look1.x);
+            let wave=sea_wave(q*1.85,draw.look1.y*.49);
+            let lace=exp(-4.*abs(wave+.48*sea_wave(q*.71,draw.look1.y*.31)));
+            var bed=vec3f(.001,.003,.009)+sea_electric(.52+draw.look2.x)*
+                (.006+.058*lace)*(.4+.6*draw.look2.z);
+            var mask=cluster_light_mask(in.cur,in.world);
+            while mask!=0u {
+                let i=countTrailingZeros(mask);
+                mask&=mask-1u;
+                bed+=spot_radiance(i,in.world,n,4)*(.004+.012*lace);
+            }
+            water=mix(bed,water,smoothstep(9.,32.,distance(frame.cam_pos.xyz,in.world)));
+        }
         let motion=(in.cur.xy/in.cur.w-in.prev.xy/in.prev.w)*vec2f(.5,-.5);
         return GOut(vec4f(water,1.),vec4f(n,1.),motion);
     }
     if (mode == 42) { n=normalize(cross(dp1,dp2)); }
-    if ((mode == 41 || mode == 42 || mode == 45) && dot(n,v)<0.) { n=-n; }
+    if ((mode == 41 || mode == 42 || mode == 45 || mode == 46) && dot(n,v)<0.) { n=-n; }
     let fres_raw = 1.0 - clamp(abs(dot(n, v)), 0.0, 1.0);
     var toon = 0.0;
     // A 3D model layer's own material, on the forge's lights.
@@ -533,15 +549,25 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
             albedo = vec3f(0.0);
             glow = vec3f(1.0 - clamp(length(frame.cam_pos.xyz - in.world) / 8.0, 0.0, 1.0));
         } else if (mode == 45) {
-            // Fine branching luminescent canals across a smoky translucent bell.
+            // Vessel networks on closed living shells.
             let angle=in.uv.x*6.2831853;
             let u=in.uv.y;
             let ribs=12.*angle+1.4*sin(3.*u+angle+draw.look1.y);
             let forks=abs(fract(ribs*.15915494)-.5);
             let line=abs(forks-.21*smoothstep(.44,.93,u));
             let canal=1.-smoothstep(.003,.032+min(.15,12.*uvWidth.x),line);
-            glow=draw.emissive_metal.rgb*in.color.rgb*(.14+canal+.92*pow(fres_raw,3.));
+            let plates=1.-smoothstep(.012,.06,abs(fract(16.*u)-.5));
+            let circuitry=select(canal,plates+.46*canal,draw.look2.w>.5);
+            glow=draw.emissive_metal.rgb*in.color.rgb*(.12+circuitry+.92*pow(fres_raw,3.));
             albedo*=.25;
+        } else if (mode == 46) {
+            let seam=1.-smoothstep(.016,.08,abs(fract(16.*in.uv.x)-.5));
+            let runner=pow(.5+.5*cos(18.84956*in.uv.x-3.*draw.look1.y),8.);
+            let rail=pow(.5+.5*cos(12.56637*in.uv.y),9.);
+            glow=in.color.rgb*draw.look2.z*(.18+runner*1.45+draw.look3.z)*(.14+rail+seam);
+            metal=.96;
+            rough=.13;
+            albedo=vec3f(.34,.48,.73);
         } else if (mode == 40) { // Map Blocks (blocks.rs)
             let blocks = map_blocks_surface(in.world, n, in.uv, in.color);
             albedo = blocks.albedo;
@@ -702,7 +728,7 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
     }
     // A grazing mirror glint driven by a kick can overflow the half-float
     // bloom pyramid. Retain its hue with a soft shoulder above display white.
-    if (mode == 41 || mode == 42 || mode == 45) {
+    if (mode == 41 || mode == 42 || mode == 45 || mode == 46) {
         let peak=max(max(color.r,color.g),color.b);
         let safePeak=min(peak,8.)+32.*(1.-exp(-max(0.,peak-8.)/32.));
         color*=safePeak/max(peak,1e-6);
