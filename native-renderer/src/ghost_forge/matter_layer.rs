@@ -803,8 +803,8 @@ impl KickEdge {
     }
 }
 
-fn shape_glass(desc: &MatterDesc, dims: [u32; 3], mut sdf: SdfDesc, phase: f32, kick: f32)
-    -> ([u32; 3], SdfDesc, [f32; 4]) {
+fn shape_glass(desc: &MatterDesc, dims: [u32; 3], mut sdf: SdfDesc, phase: f32, kick: f32, loop_period: f32)
+    -> ([u32; 3], SdfDesc, [f32; 4], f32) {
     if let Some(ior) = desc.ior {
         sdf.look.ior = ior;
     }
@@ -824,6 +824,7 @@ fn shape_glass(desc: &MatterDesc, dims: [u32; 3], mut sdf: SdfDesc, phase: f32, 
         desc.glass.apply(&mut sdf);
     }
     let mut mill_field = [0.; 4];
+    let mut mill_core_loop_period = 0.0;
     let [mode, rotation, evolution] = desc.glass.mill;
     let dims = if desc.glass.crown > 0. && desc.preset == MatterPreset::GyroidGlass {
         // Two spherical caps intersect on the equator of the optical crown.
@@ -899,8 +900,16 @@ fn shape_glass(desc: &MatterDesc, dims: [u32; 3], mut sdf: SdfDesc, phase: f32, 
         sdf.look.absorption = [2.3, 1.45, 0.96];
         [240, 160, 48]
     } else if mode > 0. && desc.preset == MatterPreset::GyroidGlass {
-        mill_field = [mode, phase * rotation, evolution, if evolution == 0. { 0. } else { phase * 1.25 }];
+        let phase_period = if loop_period > 0.0 && desc.morph_speed > 0.0 && desc.preset.morph_rate() > 0.0 {
+            loop_period * desc.morph_speed * desc.preset.morph_rate()
+        } else {
+            0.0
+        };
+        let rot_w = super::loop_freq(rotation, phase_period);
+        mill_field = [mode, phase * rot_w, evolution, if evolution == 0. { 0. } else { phase * 1.25 }];
+        mill_core_loop_period = if evolution == 0. || phase_period <= 0.0 { 0.0 } else { phase_period * 1.25 };
         sdf.sculpt.mill = mill_field;
+        sdf.sculpt.mill_loop_period = mill_core_loop_period;
         sdf.sculpt.gyroid = 0.;
         // Core size: the field is scaled about its hub, and so is the box it is built in.
         let k = desc.glass.mill_scale;
@@ -924,7 +933,7 @@ fn shape_glass(desc: &MatterDesc, dims: [u32; 3], mut sdf: SdfDesc, phase: f32, 
         // A slow collider under a pour rebuilds at 15 Hz.
         sdf.time = (sdf.time * COLLIDER_HZ).floor() / COLLIDER_HZ;
     }
-    (dims, sdf, mill_field)
+    (dims, sdf, mill_field, mill_core_loop_period)
 }
 
 #[derive(Clone, Default)]
@@ -985,6 +994,10 @@ pub(crate) struct MatterLayer {
     logo_built: Option<LogoDesc>,
     /// Filling with the container not drawn.
     walls_hidden: bool,
+    /// Exact loop period in seconds (`0.0` = live playback).
+    pub(crate) loop_period: f32,
+    /// Evolution loop period for `millFieldLoop`, shared with `Mill`.
+    mill_core_loop_period: f32,
 }
 
 /// A filled model's inside: its volume (m³) and where the spout goes.
@@ -1128,9 +1141,13 @@ impl MatterLayer {
             if core.clock.edge.rose(desc.impulse) { core.clock.kick = KICK_PHASE; }
             let step = core.clock.kick * (1. - (-dt * 6.).exp());
             core.clock.kick -= step;
-            core.clock.phase += dt * desc.morph_speed * desc.preset.morph_rate() + step;
+            if self.loop_period > 0.0 {
+                core.clock.phase = time * desc.morph_speed * desc.preset.morph_rate();
+            } else {
+                core.clock.phase += dt * desc.morph_speed * desc.preset.morph_rate() + step;
+            }
             let (dims, sdf) = preset_volume(desc.preset, core.clock.phase);
-            let (dims, sdf, field) = shape_glass(desc, dims, sdf, core.clock.phase, core.clock.kick);
+            let (dims, sdf, field, _) = shape_glass(desc, dims, sdf, core.clock.phase, core.clock.kick, self.loop_period);
             // Fixed ratios preserve the isotropic box even for thin Loom columns.
             let dims = dims.map(|n| n * quality / 4);
             core.clock.field = field;
@@ -1158,6 +1175,10 @@ impl MatterLayer {
 
     pub(super) fn mill_anchor(&self) -> [f32; 4] {
         self.cores.iter().find(|c| c.clock.field[0] > 0.).map_or(self.mill_field, |c| c.clock.field)
+    }
+
+    pub(super) fn mill_core_loop_period(&self) -> f32 {
+        self.mill_core_loop_period
     }
 
     pub(crate) fn memory_bytes(&self) -> u64 {
@@ -1213,6 +1234,8 @@ impl MatterLayer {
             cavity_read: None,
             logo_built: None,
             walls_hidden: false,
+            loop_period: 0.0,
+            mill_core_loop_period: 0.0,
         }
     }
 
@@ -1276,7 +1299,11 @@ impl MatterLayer {
         // The kick eases out over about half a second.
         let kick_step = (self.kick * (1.0 - (-dt * 6.0).exp())).min(self.kick);
         self.kick -= kick_step;
-        self.phase += dt * desc.morph_speed * desc.preset.morph_rate() + kick_step;
+        if self.loop_period > 0.0 {
+            self.phase = time * desc.morph_speed * desc.preset.morph_rate();
+        } else {
+            self.phase += dt * desc.morph_speed * desc.preset.morph_rate() + kick_step;
+        }
 
         let (dims, mut sdf) = preset_volume(desc.preset, self.phase);
         // A liquid over a model: the model's field replaces the preset form.
@@ -1312,7 +1339,8 @@ impl MatterLayer {
             self.cavity_read = None;
             self.logo_built = None;
         }
-        let (dims, sdf, field) = shape_glass(desc, dims, sdf, self.phase, self.kick);
+        let (dims, sdf, field, core_lp) = shape_glass(desc, dims, sdf, self.phase, self.kick, self.loop_period);
+        self.mill_core_loop_period = core_lp;
         self.mill_field = field;
         if self.volume.as_ref().is_none_or(|(preset, v)| *preset != desc.preset || v.dims != dims) {
             self.volume = Some((desc.preset, SdfVolume::new(device, &self.matter.sdf, dims, self.adapter_r16)));

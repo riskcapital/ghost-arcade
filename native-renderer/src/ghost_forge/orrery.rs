@@ -1,9 +1,12 @@
 //! Chrono Orrery. Mechanical travel is independent of the surface and lens.
 use super::{
-    kinetic::{AsymmetricMemory, KineticMesh, MorphSteps},
+    kinetic::{AsymmetricMemory, KineticMesh, LOOP_WGSL, MorphSteps},
     swarm::Conduct,
 };
-const SHADER: &str = include_str!("orrery.wgsl");
+const SHADER_BODY: &str = include_str!("orrery.wgsl");
+fn shader_source() -> String {
+    format!("{LOOP_WGSL}\n{SHADER_BODY}")
+}
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Settings {
     pub body: [f32; 3],
@@ -80,9 +83,10 @@ pub(super) struct Orrery {
 }
 impl Orrery {
     pub fn new(d: &wgpu::Device) -> Self {
+        let src = shader_source();
         Self {
-            body: KineticMesh::new(d, SHADER),
-            detail: KineticMesh::new(d, SHADER),
+            body: KineticMesh::new(d, &src),
+            detail: KineticMesh::new(d, &src),
             clock: Clock::default(),
             history: Default::default(),
             steps: MorphSteps::default(),
@@ -95,6 +99,7 @@ impl Orrery {
         e: &mut wgpu::CommandEncoder,
         p: &Settings,
         t: f32,
+        loop_period: f32,
     ) -> [f32; 3] {
         let mut hand = [0f32; 2];
         let mut hit = p.audio * p.bands[1] + p.conduct.shake;
@@ -108,30 +113,41 @@ impl Orrery {
             // a critically damped glide per hit instead of a half-step snap.
             let from = *self.steps_from.get_or_insert(self.clock.travel - 0.5 * self.steps.travel);
             from + 0.5 * self.steps.advance(p.motion.morph)
+        } else if loop_period > 0.0 && p.drive == 0 {
+            self.steps_from = None;
+            self.clock.travel = t * p.speed;
+            self.clock.last = Some(t);
+            self.clock.travel
         } else {
             self.steps_from = None;
             self.clock.advance(t, p.speed, p.drive, hit)
         };
-        let [_, strain, release, _] = self.history.advance(
+        let [_, strain, release, _] = self.history.advance_loop(
             t,
             p.speed,
             (p.audio * p.bands[0]).clamp(0., 1.),
             hit.clamp(0., 1.),
             p.memory,
             0.54,
+            loop_period,
         );
+        let phase_period = if loop_period > 0.0 && p.speed > 0.0 && p.drive == 0 {
+            loop_period * p.speed
+        } else {
+            0.0
+        };
         let tilt = p.tilt + 0.24 * strain;
         let mut data = [
             [travel, strain, release, p.rings as f32],
             [p.width, p.teeth, p.marks, p.flow],
             [p.roundness, tilt, hand[0].tanh(), hand[1].tanh()],
-            [0.; 4],
+            [0., phase_period, 0., 0.],
             [0.; 4],
         ];
         // Outer gimbal and arm share a frame with the shadow-casting practical.
-        let a = travel * 0.61;
-        let b = tilt * (0.48 + 0.44 * (travel * 0.51).sin()) + 0.38 * data[2][3];
-        let c = 0.27 * travel + 0.5 * data[2][2];
+        let a = travel * super::loop_freq(0.61, phase_period);
+        let b = tilt * (0.48 + 0.44 * (travel * super::loop_freq(0.51, phase_period)).sin()) + 0.38 * data[2][3];
+        let c = super::loop_freq(0.27, phase_period) * travel + 0.5 * data[2][2];
         let x = a.cos();
         let y = a.sin() * b.cos();
         let dir = [
@@ -159,8 +175,9 @@ fn orrery_escapement() {
 }
 #[test]
 fn orrery_shader() {
-    let module = naga::front::wgsl::parse_str(SHADER)
-        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(SHADER)));
+    let src = shader_source();
+    let module = naga::front::wgsl::parse_str(&src)
+        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&src)));
     naga::valid::Validator::new(
         naga::valid::ValidationFlags::all(),
         naga::valid::Capabilities::empty(),

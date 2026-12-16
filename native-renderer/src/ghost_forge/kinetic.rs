@@ -3,6 +3,27 @@
 use super::gbuffer::{GpuMesh, VERTEX_BYTES};
 use wgpu::util::DeviceExt;
 
+/// Shared WGSL harmonic-loop snapping helpers prepended to kinetic kernels.
+/// When `period <= 0.0` (live playback), `lf` and `lrate` return the input
+/// unchanged so live look and timing are bit-identical. When `period > 0.0`
+/// (Exact Mathematical Loop export), angular frequencies snap to non-zero
+/// integer multiples of `2*pi / period` and unit-cycle rates snap to integer
+/// cycles per `period`, guaranteeing exact closure at `t = period`.
+pub(super) const LOOP_WGSL: &str = r#"
+const LOOP_TAU: f32 = 6.28318530718;
+fn lf(w: f32, period: f32) -> f32 {
+    if (period <= 0.0 || w == 0.0) { return w; }
+    let base = LOOP_TAU / period;
+    let n = max(1.0, round(abs(w) / base));
+    return select(-n, n, w >= 0.0) * base;
+}
+fn lrate(r: f32, period: f32) -> f32 {
+    if (period <= 0.0 || r == 0.0) { return r; }
+    let n = max(1.0, round(abs(r) * period));
+    return select(-n, n, r >= 0.0) / period;
+}
+"#;
+
 /// Smooth music for a Specter (`audioMotion` on its producer), filled by the
 /// app from Music motion or an Audio Lab voice. Every signal is already
 /// eased; while `active` it stands in for the raw bands, so nothing strobes.
@@ -156,13 +177,33 @@ impl AsymmetricMemory {
         memory: f32,
         regrowth: f32,
     ) -> [f32; 4] {
+        self.advance_loop(t, speed, pressure, fracture, memory, regrowth, 0.0)
+    }
+
+    /// Same as `advance`, except when `loop_period > 0.0` the phase is evaluated
+    /// directly from `t * speed` so there is zero frame-accumulation drift over
+    /// an exact-loop export.
+    pub fn advance_loop(
+        &mut self,
+        t: f32,
+        speed: f32,
+        pressure: f32,
+        fracture: f32,
+        memory: f32,
+        regrowth: f32,
+        loop_period: f32,
+    ) -> [f32; 4] {
         let dt = t - self.last.unwrap_or(t);
         if self.last.is_none() || !(0.0..=0.5).contains(&dt) {
             self.phase = t * speed;
             self.strain = pressure;
             self.released = fracture;
         } else {
-            self.phase += dt * speed;
+            self.phase = if loop_period > 0.0 {
+                t * speed
+            } else {
+                self.phase + dt * speed
+            };
             let tau = if pressure > self.strain {
                 0.13
             } else {
@@ -208,7 +249,7 @@ pub(super) struct KineticMesh<
 impl<const STRIPS: u32, const STEPS: u32, const LANES: u32, const BLOCKS: usize>
     KineticMesh<STRIPS, STEPS, LANES, BLOCKS>
 {
-    pub fn new(device: &wgpu::Device, shader_src: &'static str) -> Self {
+    pub fn new(device: &wgpu::Device, shader_src: &str) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Kinetic ribbons"),
             source: wgpu::ShaderSource::Wgsl(shader_src.into()),
@@ -392,4 +433,24 @@ fn kinetic_memory_release_and_seek() {
     let a = h.advance(0.1, 1., 0., 0.2, 1., 0.);
     assert!(a[1] > 0.95 && a[2] > 0.2);
     assert_eq!(h.advance(0., 1., 0., 0.2, 1., 0.), [0., 0., 0.2, 0.]);
+}
+
+#[test]
+fn loop_closure_harmonic_frequencies_and_rates() {
+    for period in [8.0f32, 12.0f32] {
+        for w in [0.27f32, 0.51, 0.61, 1.27, 1.32, 1.42, 1.74, -0.51, -0.1308997] {
+            let snapped = super::loop_freq(w, period);
+            assert!((0.0f32.sin() - (snapped * period).sin()).abs() < 1e-4, "sin mismatch for w={w}, L={period}");
+            assert!((0.0f32.cos() - (snapped * period).cos()).abs() < 1e-4, "cos mismatch for w={w}, L={period}");
+        }
+        for r in [0.048f32, 0.13, 0.26, 0.29, 0.32] {
+            let snapped = super::loop_rate(r, period);
+            let cycles = snapped * period;
+            assert!((cycles - cycles.round()).abs() < 1e-5, "rate mismatch for r={r}, L={period}");
+        }
+        let mut h = AsymmetricMemory::default();
+        let a = h.advance_loop(0.0, 1.2, 0.4, 0.0, 0.5, 0.3, period);
+        let b = h.advance_loop(period, 1.2, 0.4, 0.0, 0.5, 0.3, period);
+        assert!((b[0] - a[0] - period * 1.2).abs() < 1e-4);
+    }
 }

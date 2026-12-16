@@ -354,7 +354,13 @@ impl MercurialRuntime {
         base_camera: Camera,
         time: f32,
         aspect: f32,
+        export_loop_period: f32,
     ) -> Camera {
+        let effective_loop_period = if export_loop_period > 0.0 {
+            export_loop_period
+        } else {
+            settings.loop_period
+        };
         let raw_dt = match self.last_time {
             Some(prev) if time >= prev && time - prev < 0.5 => time - prev,
             _ => {
@@ -367,16 +373,21 @@ impl MercurialRuntime {
             }
         };
         self.last_time = Some(time);
-        self.travel_time += raw_dt;
         let life_dt = raw_dt * settings.life_speed;
-        self.life_time += life_dt;
+        if export_loop_period > 0.0 {
+            self.travel_time = time;
+            self.life_time = time * settings.life_speed;
+        } else {
+            self.travel_time += raw_dt;
+            self.life_time += life_dt;
+        }
         self.ecology.recovery_seconds = settings.recovery_seconds;
 
         // 1. Evaluate Phase 8 flight camera (strictly driven by travel_time).
         let flight = FlightConfig {
             mode: settings.flight_mode,
             travel_speed: settings.travel_speed,
-            loop_period: settings.loop_period,
+            loop_period: effective_loop_period,
             clearance: settings.clearance,
             look_ahead: 5.5,
             aim_offset: [0.95, -0.22, 0.0],
@@ -454,7 +465,7 @@ impl MercurialRuntime {
         // Convert pooled camera-relative coords back to world frame (matches dunes/camera).
         let origin_x = self.streamer.origin.tile.x as f32 * tile_size;
         let origin_z = self.streamer.origin.tile.z as f32 * tile_size;
-        self.build_anemones(&instances, origin_x, origin_z, amp, settings.loop_period);
+        self.build_anemones(&instances, origin_x, origin_z, amp, effective_loop_period);
 
         // Upload updated vertex/index buffers.
         queue.write_buffer(&self.dunes.vertices, 0, bytemuck::cast_slice(&self.dune_verts));

@@ -13,10 +13,11 @@ struct Section {p:vec3f, side:vec3f, face:vec3f, width:f32, thickness:f32}
 fn blade(k:f32,u:f32)->Section{
     let age=k/(m.growth.x-1.);
     let t=m.motion.x;
+    let lp=m.part.y;
     let a=k*2.39996323+m.motion.w;
-    let cycle=t*1.32-2.45*age+0.47*sin(a*2.);
+    let cycle=t*lf(1.32,lp)-2.45*age+0.47*sin(a*2.);
     let bloom=clamp(m.motion.y+m.growth.y*(0.4*sin(cycle)+0.13*sin(2.*cycle)),0.,1.);
-    let yaw=a+u*(0.25+0.18*sin(t*0.75+k))+0.1*u*u*sin(4.*u+cycle);
+    let yaw=a+u*(0.25+0.18*sin(t*lf(0.75,lp)+k))+0.1*u*u*sin(4.*u+cycle);
     let ray=vec3f(circle(yaw),0.);
     let tangent=vec3f(-ray.y,ray.x,0.);
     let axial=vec3f(0,0,1);
@@ -27,7 +28,7 @@ fn blade(k:f32,u:f32)->Section{
     let up=axial*sin(angle)-ray*cos(angle);
     let bend=vec3f(m.growth.zw,0)*u*u*0.36;
     let p=ray*(0.157+0.055*age)+axial*(0.084-0.24*age)+lengthScale*u*along+bend;
-    let roll=0.34*sin(k+u*4.+t*0.67)+0.27*u;
+    let roll=0.34*sin(k+u*4.+t*lf(0.67,lp))+0.27*u;
     let side=tangent*cos(roll)+up*sin(roll);
     let face=up*cos(roll)-tangent*sin(roll);
     let bell=pow(max(0.,sin(PI*u)),0.73)*(0.72+0.48*u);
@@ -42,8 +43,9 @@ fn skin(b:Section,a:f32)->vec3f{
 }
 fn feeler(root:Section,k:f32,u:f32)->vec3f{
     let t=m.motion.x;
+    let lp=m.part.y;
     let a=TAU*seed(k);
-    let wave=sin(5.*u-2.3*t+a)+0.37*sin(11.*u-4.*t+k);
+    let wave=sin(5.*u-lf(2.3,lp)*t+a)+0.37*sin(11.*u-lf(4.,lp)*t+k);
     let travel=0.24+0.24*seed(k+7.)+0.14*m.motion.z;
     let tip=root.face*(u-0.43*u*u)+root.side*(u*u*wave*0.49);
     return root.p+m.shape.w*travel*(tip+unit(root.p)*u*0.75);
@@ -64,7 +66,7 @@ fn weave(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) row
             let n=unit(cross(du,dv));
             let edge=select(0.,1.,j%12u==0u);
             let midrib=select(0.,1.,j==18u);
-            let light=(0.28*edge+midrib)*(0.12+0.88*pow(0.5+0.5*cos(u*7.-m.motion.x*2.+k),4.));
+            let light=(0.28*edge+midrib)*(0.12+0.88*pow(0.5+0.5*cos(u*7.-m.motion.x*lf(2.,m.part.y)+k),4.));
             vertices[(group.x*65u+row)*25u+j]=Vertex(HEART+skin(b,a),0u,n,pack4x8unorm(vec4f(vec3f(light),1)));
         }
     }else if(m.part.x<1.5){
@@ -85,11 +87,12 @@ fn weave(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) row
     }else{
         if(row>16u){return;}
         let t=m.motion.x;
-        let life=fract(seed(k)+t*(0.048+0.06*seed(k+13.)));
+        let lp=m.part.y;
+        let life=fract(seed(k)+t*lrate(0.048+0.06*seed(k+13.),lp));
         let a=k*2.39996323+life*1.8+m.motion.w;
         let radius=(0.013+0.033*seed(k+18.))*smoothstep(0.,0.12,life)*(1.-smoothstep(0.78,1.,life));
         let radial=0.24+life*(0.95+0.51*seed(k+1.))+0.27*m.motion.z;
-        let p=vec3f(circle(a)*radial,0.13+life*(0.34+0.7*seed(k+5.))+0.17*sin(t+k));
+        let p=vec3f(circle(a)*radial,0.13+life*(0.34+0.7*seed(k+5.))+0.17*sin(t*lf(1.,lp)+k));
         let polar=PI*f32(row)/16.;
         for(var j=0u;j<17u;j++){
             let n=vec3f(circle(TAU*f32(j%16u)/16.)*sin(polar),cos(polar));

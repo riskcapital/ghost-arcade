@@ -70,6 +70,10 @@ fn weave(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) row
     let k=select(group.x,group.x/u32(m.dimensions.w),pin);
     let seed=f32(k);
     let t=m.motion.x;
+    let lp=m.shell.z;
+    let w1=lf(1.,lp);
+    let w16=lf(1.6,lp);
+    let w3=lf(3.,lp);
     let cols=u32(m.passInfo.y);
     let rows=u32(m.passInfo.z);
     let col=k%cols;
@@ -91,9 +95,9 @@ fn weave(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) row
     let lift=m.motion.y*m.shape.x;
     let split=lift*(0.72+0.38*r);
     let axis=normalize(vec3f(x,y*0.6,z*0.91));
-    let drift=vec3f(sin(t+seed),cos(t*1.6+seed),sin(seed-t))*0.085;
+    let drift=vec3f(sin(w1*t+seed),cos(w16*t+seed),sin(seed-w1*t))*0.085;
     let shift=split*(axis*vec3f(0.88,0.51,0.64)+drift);
-    let angles=split*m.shape.y*vec2f((r-0.5)*1.49,0.45*sin(seed*9.+t));
+    let angles=split*m.shape.y*vec2f((r-0.5)*1.49,0.45*sin(seed*9.+w1*t));
     let wrapped=m.shell.x>0.;
     let sphere=m.shell.x==2.;
     let tiles=u32(m.shell.y);
@@ -132,7 +136,7 @@ fn weave(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) row
             let slope=array<f32,5>(-1.,-0.7071,0.,0.7071,1.);
             n=vec3f(face*sqrt(max(0.,1.-slope[band]*slope[band])),slope[band]);
             if(band==1u||band==3u){
-                let heat=0.35+0.65*pow(0.5+0.5*sin(3.*t+seed+f32(j/2u)),3.);
+                let heat=0.35+0.65*pow(0.5+0.5*sin(w3*t+seed+f32(j/2u)),3.);
                 glow=heat*(0.22+0.78*m.motion.z);
             }
         }else{
@@ -140,7 +144,7 @@ fn weave(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) row
             let u=f32(row)/9.;
             let q=rand(seed*16.+i);
             let a=6.2831853*f32(j)/6.;
-            let wave=sin(i*0.5+seed+t*3.);
+            let wave=sin(i*0.5+seed+t*w3);
             let h=m.shape.z*min(1.,lift*2.)*(0.05+0.14*q)*(1.+0.32*wave+0.5*m.shape.w+0.22*m.motion.w);
             let radius=min(0.010,h*0.19)*pow(1.-u,1.65);
             let lean=wave*0.42*u;

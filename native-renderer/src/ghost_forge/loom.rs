@@ -1,8 +1,11 @@
 //! Cathedral Loom. Each string retains its last strike and its point of excitation.
-use super::kinetic::{AsymmetricMemory, KineticMesh};
+use super::kinetic::{AsymmetricMemory, KineticMesh, LOOP_WGSL};
 use super::swarm::Conduct;
 
-const SHADER: &str = include_str!("loom.wgsl");
+const SHADER_BODY: &str = include_str!("loom.wgsl");
+fn shader_source() -> String {
+    format!("{LOOP_WGSL}\n{SHADER_BODY}")
+}
 const STRINGS: usize = 230;
 const BLOCKS: usize = STRINGS + 4;
 
@@ -107,9 +110,10 @@ fn sounding_notes(notes: &[[f32; 2]; 4]) -> Vec<u8> {
 }
 impl Loom {
     pub fn new(device: &wgpu::Device) -> Self {
+        let src = shader_source();
         Self {
-            strings: KineticMesh::new(device, SHADER),
-            brass: KineticMesh::new(device, SHADER),
+            strings: KineticMesh::new(device, &src),
+            brass: KineticMesh::new(device, &src),
             history: Default::default(),
             strikes: Default::default(),
             last: None,
@@ -122,6 +126,7 @@ impl Loom {
         encoder: &mut wgpu::CommandEncoder,
         p: &Settings,
         t: f32,
+        loop_period: f32,
     ) -> ([f32; 3], [f32; 3]) {
         if self
             .last
@@ -131,15 +136,21 @@ impl Loom {
         }
         self.last = Some(t);
         let pressure = (p.tension + p.audio * p.bands[0] + p.conduct.shake).clamp(0., 1.);
-        let motion = self.history.advance(
+        let motion = self.history.advance_loop(
             t,
             p.speed,
             pressure,
             (p.audio * p.bands[1]).clamp(0., 1.),
             p.memory,
             0.35,
+            loop_period,
         );
         let phase = motion[0];
+        let phase_period = if loop_period > 0.0 && p.speed > 0.0 {
+            loop_period * p.speed
+        } else {
+            0.0
+        };
         for (i, [x, y, _, force]) in p.conduct.forces.iter().copied().enumerate() {
             if force > 0. {
                 self.strikes.stroke(i, x, y, force, t)
@@ -165,13 +176,14 @@ impl Loom {
             self.strikes.previous[4] = Some(p.strum * 1.75);
         }
         self.strikes.stroke(4, p.strum * 1.75, 0.43, 1., t);
-        let a = p.swing * (phase * 1.27).sin();
+        let swing_w = super::loop_freq(1.27, phase_period);
+        let a = p.swing * (phase * swing_w).sin();
         let lamp = [a.sin() * 1.67, 2.52 - a.cos() * 1.67, 0.48];
         let mut data = [[0.; 4]; BLOCKS];
         data[0] = motion;
         data[1] = [p.amplitude, p.mode, p.gauge, 0.];
         data[2] = [p.color[0], p.color[1], p.color[2], p.glow];
-        data[3] = [lamp[0], lamp[1], lamp[2], 0.];
+        data[3] = [lamp[0], lamp[1], lamp[2], phase_period];
         self.strikes.write_ages(t, &mut data[4..]);
         self.strings.dispatch(queue, encoder, 230, data);
         // Only the lamp pose and gimbal phase affect the brass.
@@ -179,7 +191,7 @@ impl Loom {
         data[0] = [phase, 0., 0., 0.];
         data[1][3] = 1.;
         self.brass.dispatch(queue, encoder, 24, data);
-        let trail = p.swing * (phase * 1.27 - 0.38).sin();
+        let trail = p.swing * (phase * swing_w - 0.38).sin();
         let aim = [0.86 * trail.sin(), 0.88 + 0.23 * trail.sin().powi(2), -0.36];
         (lamp, aim)
     }
@@ -187,8 +199,9 @@ impl Loom {
 
 #[test]
 fn loom_weave_and_strum() {
-    let module = naga::front::wgsl::parse_str(SHADER)
-        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(SHADER)));
+    let src = shader_source();
+    let module = naga::front::wgsl::parse_str(&src)
+        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&src)));
     naga::valid::Validator::new(
         naga::valid::ValidationFlags::all(),
         naga::valid::Capabilities::empty(),

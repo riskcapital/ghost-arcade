@@ -1,9 +1,12 @@
 //! Obsidian Flora. Keep each layer's opening, pollen release and spin independent.
 use super::{
-    kinetic::{AsymmetricMemory, KineticMesh},
+    kinetic::{AsymmetricMemory, KineticMesh, LOOP_WGSL},
     swarm::Conduct,
 };
-const SHADER: &str = include_str!("flora.wgsl");
+const SHADER_BODY: &str = include_str!("flora.wgsl");
+fn shader_source() -> String {
+    format!("{LOOP_WGSL}\n{SHADER_BODY}")
+}
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Settings {
     pub petals: u32,
@@ -35,9 +38,11 @@ struct Growth {
     angle: f32,
 }
 impl Growth {
-    fn advance(&mut self, t: f32, p: &Settings) -> [[f32; 4]; 4] {
+    fn advance(&mut self, t: f32, p: &Settings, loop_period: f32) -> [[f32; 4]; 4] {
         let dt = t - self.last.replace(t).unwrap_or(t);
-        self.angle = if (0.0..=0.5).contains(&dt) {
+        self.angle = if loop_period > 0.0 {
+            (t * super::loop_freq(p.spin, loop_period)).rem_euclid(std::f32::consts::TAU)
+        } else if (0.0..=0.5).contains(&dt) {
             (self.angle + p.spin * dt).rem_euclid(std::f32::consts::TAU)
         } else {
             0.
@@ -58,12 +63,17 @@ impl Growth {
         let hit = (p.audio * p.bands[1] + p.conduct.shake).clamp(0., 1.);
         let [phase, strain, release, _] = self
             .history
-            .advance(t, p.speed, pressure, hit, p.memory, 0.56);
+            .advance_loop(t, p.speed, pressure, hit, p.memory, 0.56, loop_period);
+        let phase_period = if loop_period > 0.0 && p.speed > 0.0 {
+            loop_period * p.speed
+        } else {
+            0.0
+        };
         [
             [phase, strain, release, self.angle],
             [p.width, p.curl, p.teeth, p.cilia],
             [p.petals as f32, p.breath, bend[0].tanh(), bend[1].tanh()],
-            [0.; 4],
+            [0., phase_period, 0., 0.],
         ]
     }
 }
@@ -75,10 +85,11 @@ pub(super) struct Flower {
 }
 impl Flower {
     pub fn new(d: &wgpu::Device) -> Self {
+        let src = shader_source();
         Self {
-            blades: KineticMesh::new(d, SHADER),
-            filaments: KineticMesh::new(d, SHADER),
-            pollen: KineticMesh::new(d, SHADER),
+            blades: KineticMesh::new(d, &src),
+            filaments: KineticMesh::new(d, &src),
+            pollen: KineticMesh::new(d, &src),
             growth: Growth::default(),
         }
     }
@@ -88,8 +99,9 @@ impl Flower {
         e: &mut wgpu::CommandEncoder,
         p: &Settings,
         t: f32,
+        loop_period: f32,
     ) -> f32 {
-        let mut data = self.growth.advance(t, p);
+        let mut data = self.growth.advance(t, p, loop_period);
         self.blades.dispatch(q, e, p.petals, data);
         data[3][0] = 1.;
         if p.cilia > 0. {
@@ -108,8 +120,9 @@ impl Flower {
 }
 #[test]
 fn flora_shader() {
-    let module = naga::front::wgsl::parse_str(SHADER)
-        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(SHADER)));
+    let src = shader_source();
+    let module = naga::front::wgsl::parse_str(&src)
+        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&src)));
     naga::valid::Validator::new(
         naga::valid::ValidationFlags::all(),
         naga::valid::Capabilities::empty(),

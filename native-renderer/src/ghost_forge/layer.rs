@@ -1127,6 +1127,7 @@ impl ForgeLayer {
                 });
                 let mesh = collider.zip(model).map(|((vertices, indices, index_count), model)| ColliderMesh { vertices, indices, index_count, model });
                 matter.logo_frame = self.logo_frame.clone();
+                matter.loop_period = desc.loop_period;
                 matter.step(device, queue, encoder, m, time, mesh);
                 let extras = desc.producers.iter().filter_map(|p| match p {
                     Producer::Matter(d) => Some(d), _ => None,
@@ -1265,7 +1266,15 @@ impl ForgeLayer {
             _ => None,
         }) {
             let mill = self.mill.get_or_insert_with(|| super::mill::Mill::new(device));
-            mill.update(queue, encoder, settings, time, self.matter.as_ref().map_or([0.; 4], |m| m.mill_anchor()));
+            mill.update(
+                queue,
+                encoder,
+                settings,
+                time,
+                self.matter.as_ref().map_or([0.; 4], |m| m.mill_anchor()),
+                desc.loop_period,
+                self.matter.as_ref().map_or(0.0, |m| m.mill_core_loop_period()),
+            );
             let placed = desc.places.matrix("mill", &super::camera::IDENTITY);
             meshes.push(MeshDraw {
                 mesh: &mill.grid.mesh, model: placed, prev_model: placed,
@@ -1294,7 +1303,7 @@ impl ForgeLayer {
         let mut lights = desc.lights.clone();
         if let Some(p) = desc.producers.iter().find_map(|p| if let Producer::Orrery(p) = p { Some(p) } else { None }) {
             let rig = self.orrery.get_or_insert_with(|| super::orrery::Orrery::new(device));
-            let lamp = rig.update(queue,encoder,p,time);
+            let lamp = rig.update(queue, encoder, p, time, desc.loop_period);
             let mut scale_light = [0.;3];
             let mut bulb = [0.;3];
             if let Some(spot) = lights.get_mut(desc.places.hero("orrery")) {
@@ -1316,7 +1325,7 @@ impl ForgeLayer {
         } else { self.orrery=None; }
         if let Some(p) = desc.producers.iter().find_map(|p| if let Producer::Flora(p) = p { Some(p) } else { None }) {
             let flower = self.flora.get_or_insert_with(|| super::flora::Flower::new(device));
-            let energy = flower.update(queue,encoder,p,time);
+            let energy = flower.update(queue, encoder, p, time, desc.loop_period);
             let mut vein = [0.;3];
             let mut heart = [0.;3];
             if let Some(spot) = lights.get_mut(desc.places.hero("flora")) {
@@ -1341,7 +1350,7 @@ impl ForgeLayer {
         } else { self.flora=None; }
         if let Some(p) = desc.producers.iter().find_map(|p| if let Producer::Tectonic(p) = p { Some(p) } else { None }) {
             let engine = self.tectonic.get_or_insert_with(Default::default);
-            let (slabs, needles, opening, yaw, previous) = engine.update(device,queue,encoder,p,time);
+            let (slabs, needles, opening, yaw, previous) = engine.update(device, queue, encoder, p, time, desc.loop_period);
             let mut emission = [0.;3];
             if let Some(spot) = lights.get_mut(desc.places.hero("tectonic")) {
                 spot.intensity *= 0.16 + opening;
@@ -1360,7 +1369,7 @@ impl ForgeLayer {
         } else { self.tectonic = None; }
         if let Some(p) = desc.producers.iter().find_map(|p| if let Producer::Loom(p) = p { Some(p) } else { None }) {
             let loom = self.loom.get_or_insert_with(|| super::loom::Loom::new(device));
-            let (lamp, aim) = loom.update(queue, encoder, p, time);
+            let (lamp, aim) = loom.update(queue, encoder, p, time, desc.loop_period);
             let hero = desc.places.hero("loom");
             if let Some(spot) = lights.get_mut(hero) {
                 spot.position = desc.places.point("loom", lamp);
@@ -1416,7 +1425,7 @@ impl ForgeLayer {
                 self.mercurial = Some((settings.seed, super::mercurial::MercurialRuntime::new(device, settings.seed)));
             }
             if let Some((_, rt)) = self.mercurial.as_mut() {
-                mercurial_camera = Some(rt.update(queue, settings, desc.camera, time, aspect));
+                mercurial_camera = Some(rt.update(queue, settings, desc.camera, time, aspect, desc.loop_period));
             }
             if let Some((_, rt)) = self.mercurial.as_ref() {
                 for (mesh, model, material, casts_shadow) in rt.draws(settings) {

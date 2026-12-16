@@ -109,6 +109,8 @@ pub(crate) struct Sculpt {
     pub(crate) mill: [f32; 4],
     /// Molting Mill core size about its hub (1 = as designed).
     pub(crate) mill_scale: f32,
+    /// Exact loop period for `millFieldLoop` evolution (`0.0` = live).
+    pub(crate) mill_loop_period: f32,
     pub(crate) gyroid_cell: f32,
     pub(crate) gyroid_thickness: f32,
     pub(crate) gyroid: f32,
@@ -132,6 +134,7 @@ impl Default for Sculpt {
             erosion_frequency: 6.0,
             mill: [0.; 4],
             mill_scale: 1.0,
+            mill_loop_period: 0.0,
             gyroid_cell: 0.25,
             gyroid_thickness: 0.02,
             gyroid: 0.0,
@@ -576,10 +579,10 @@ fn build(@builtin(global_invocation_id) id: vec3u) {
     var d: f32;
     if (vol.mill.x == 4.0) {
         let scale = vol.mill.z;
-        d = scale * millField((p-vec3f(0,0.94,0))/scale,vec4f(2.,vol.mill.y,1.,vol.mill.w));
+        d = scale * millFieldLoop((p-vec3f(0,0.94,0))/scale,vec4f(2.,vol.mill.y,1.,vol.mill.w),vol.mill_scale.z);
     } else if (vol.mill.x > 0.0) {
         let k = vol.mill_scale.x;
-        d = k * millField((p - vec3f(0.0,0.8,0.0)) / k, vol.mill);
+        d = k * millFieldLoop((p - vec3f(0.0,0.8,0.0)) / k, vol.mill, vol.mill_scale.z);
     } else {
         d = forms_at(p, time);
     }
@@ -2030,7 +2033,7 @@ impl SdfVolume {
             glow: [l.seam_glow[0], l.seam_glow[1], l.seam_glow[2], if self.over_backdrop { 1.0 } else { 0.0 }],
             emissive: [l.emissive[0], l.emissive[1], l.emissive[2], if self.coarse { 1.0 } else { 0.0 }],
             liquid: [if self.liquid { 1.0 } else { 0.0 }, self.hollow, self.caustics, self.caustic_time % 600.0],
-            mill_scale: [s.mill_scale, self.place[1][1], 0.0, 0.0],
+            mill_scale: [s.mill_scale, self.place[1][1], s.mill_loop_period, 0.0],
             place: self.place,
             unplace: inverse(&self.place),
         };
