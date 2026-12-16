@@ -40,6 +40,7 @@
   import Model3DPanel from './lib/components/Model3DPanel.svelte';
   import PixelFXPanel from './lib/components/PixelFXPanel.svelte';
   import GPULayerPanel from './lib/components/GPULayerPanel.svelte';
+  import ApparitionLayerPanel from './lib/apparition/ApparitionLayerPanel.svelte';
   import MediaTray from './lib/components/MediaTray.svelte';
   import Stage3DDesigner from './lib/components/stage3d/Stage3DDesigner.svelte';
   import PluginLayerPanel from './lib/components/PluginLayerPanel.svelte';
@@ -9477,6 +9478,10 @@
         {:else if $selectedLayer?.type === 'map-blocks'}
           <div class="map-blocks-panel-sidebar">
             <MapBlocksPanel />
+          </div>
+        {:else if $selectedGPULayer?.type === 'apparition'}
+          <div class="gpu-layer-panel-sidebar">
+            <ApparitionLayerPanel />
           </div>
         {:else if $selectedGPULayer}
           <div class="gpu-layer-panel-sidebar">

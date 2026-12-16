@@ -17,6 +17,7 @@
     text: 'Text',
     svg: 'SVG',
     gpu: 'Shader',
+    apparition: 'Apparition 3D',
     splat: 'Point cloud',
     model3d: '3D model',
     media: 'Media',

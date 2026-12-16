@@ -829,7 +829,7 @@
           return close();
         }
         if (!stageId || !stages.some((l) => l.id === stageId)) {
-          const id = project.addLayer(draft.label + ' · Stage', 'gpu');
+          const id = project.addLayer(draft.label + ' · Stage', 'apparition');
           if (!id) throw Error('Saved, but the Stage could not be created.');
           project.updateGPULayerContent(id, {
             shaderId: STAGE_SHADER_ID,

@@ -35,6 +35,7 @@
   import { downloadRecording } from '../recording/recorder';
   import { generateOmniVideo, type OmniModel } from '../api/ai-client';
   import { settings } from '../stores/settings';
+  import { DEFAULT_APPARITION_SHADER_ID } from '../forge/apparition';
   import { TRAY_TAB_ORDER, TRAY_TAB_ALIASES, type TrayTab } from '../control/trayTabs';
   import { MEDIA_TRAY_REVEAL_EVENT, type MediaTrayRevealDetail } from './show/timeline/clipMenuActions';
   import { activeBlock, replaceActiveBlockMedia, setBlockShaderValue, setBlockShaderValues, setBlockShaderImageInput, setBlockSketchParam } from '../show/tracks/showBlockEdit';
@@ -410,7 +411,8 @@
     };
   }
 
-  function vjCreatorPayload(type: 'gpu' | 'text' | 'synthvision' | 'kinect'): VJTrayCreatorPayload {
+  function vjCreatorPayload(type: 'gpu' | 'text' | 'synthvision' | 'kinect' | 'apparition'): VJTrayCreatorPayload {
+    if (type === 'apparition') return { id: 'apparition-3d', type: 'gpu', name: 'Apparition 3D', src: 'gpu-layer', shaderId: DEFAULT_APPARITION_SHADER_ID };
     // Kinect: a GPU cell on Depth FX, which the core draws from the Kinect itself.
     if (type === 'kinect') return { id: 'gpu-shader', type: 'gpu', name: 'Kinect', src: 'gpu-layer', shaderId: KINECT_SHADER_ID };
     if (type === 'gpu') return { id: 'gpu-shader', type: 'gpu', name: 'GPU Shader', src: 'gpu-layer' };
@@ -1109,7 +1111,15 @@
     onVJAddPayload?.(vjPluginPayload(plugin));
   }
 
-  function addCreatorToVJDeck(type: 'gpu' | 'text' | 'synthvision' | 'kinect') {
+  function addApparitionCreator() {
+    if (vjMode) {
+      addCreatorToVJDeck('apparition');
+      return;
+    }
+    project.addApparitionLayer('Molting Mill', DEFAULT_APPARITION_SHADER_ID);
+  }
+
+  function addCreatorToVJDeck(type: 'gpu' | 'text' | 'synthvision' | 'kinect' | 'apparition') {
     if (!vjMode) return;
     onVJAddPayload?.(vjCreatorPayload(type));
   }
@@ -1175,7 +1185,7 @@
     e.dataTransfer.setData('text/plain', plugin.id);
   }
 
-  function onCreatorCardDragStart(type: 'gpu' | 'text' | 'synthvision' | 'kinect', e: DragEvent) {
+  function onCreatorCardDragStart(type: 'gpu' | 'text' | 'synthvision' | 'kinect' | 'apparition', e: DragEvent) {
     if (!vjMode || !e.dataTransfer) return;
     const payload = vjCreatorPayload(type);
     (window as any).__ghostVJMediaTrayDragPayload = payload;
@@ -5308,6 +5318,32 @@
                 <span class="plugin-tier creator-tier">VJ content</span>
               </div>
             </button>
+          {/if}
+
+          <!-- Apparition 3D: its own layer kind (Specters, Stages, Studio systems) -->
+          {#if $settings.experimental?.outputNativeCore}
+          <button
+            class="plugin-card creator-card"
+            data-tray-id="apparition-3d"
+            class:midi-cursor={midiCursorId === 'apparition-3d'}
+            onclick={addApparitionCreator}
+            draggable={vjMode ? 'true' : 'false'}
+            ondragstart={(e) => onCreatorCardDragStart('apparition', e)}
+            ondragend={clearVJMediaTrayDragPayload}
+            title={vjMode ? 'Click or drag to add Apparition 3D to the VJ deck' : 'Add an Apparition 3D layer'}
+          >
+            <div class="plugin-preview creator-icon">
+              <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/>
+                <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>
+              </svg>
+            </div>
+            <div class="plugin-info">
+              <span class="plugin-name">Apparition 3D</span>
+              <span class="plugin-desc">Lit 3D Specters, Stages and your Studio systems</span>
+              <span class="plugin-tier creator-tier">3D</span>
+            </div>
+          </button>
           {/if}
 
           <!-- Kinect: Depth FX on its own card, for Mapping and the VJ decks -->

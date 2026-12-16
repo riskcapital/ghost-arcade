@@ -8,6 +8,7 @@
  * source automatically selects "Blended Loop (Crossfade)" and names the exact
  * layers that require a crossfade at the seam.
  */
+import { hasShaderContent } from '$lib/types';
 import type { Layer } from '$lib/types';
 import { getShaderDef } from '$lib/renderer/gpuShaderCatalog';
 import { STAGE_SHADER_ID, stageSystems } from '$lib/forge/apparitionStage';
@@ -34,7 +35,7 @@ export function classifyStageLoopCapability(layers: readonly Layer[]): StageLoop
 
   const unsupported: string[] = [];
   for (const layer of visible) {
-    if (layer.type === 'gpu') {
+    if (hasShaderContent(layer.type)) {
       const shaderId = String(layer.gpuLayerContent?.shaderId ?? '').trim().toLowerCase();
       if (shaderId === STAGE_SHADER_ID) {
         const systems = stageSystems((layer.gpuLayerContent?.params ?? {}) as Record<string, unknown>);

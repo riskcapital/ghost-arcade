@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hasShaderContent } from '$lib/types';
   import { onDestroy, onMount } from 'svelte';
   import { project, selectedLayer, recordDiscreteAction } from '../stores/layers';
   import { beginGesture, endGesture, hasPendingHistorySnapshot } from '../stores/historyHooks';
@@ -63,7 +64,7 @@
           : null;
   // A Glass & Liquid ink layer pouring over a model or logo: the gizmo
   // places that (its Move X / Height / Move Z, Tilt / Turn / Roll, Size).
-  $: inkParams = layer?.type === 'gpu'
+  $: inkParams = layer && hasShaderContent(layer.type)
     && layer.gpuLayerContent?.shaderId === 'forge-matter'
     && layer.gpuLayerContent.params?.preset === 'viscous-ink'
     && layer.gpuLayerContent.params?.pourOver

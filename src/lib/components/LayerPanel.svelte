@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hasShaderContent } from '$lib/types';
   import { dropSpecterOnLayerRow } from '../specters/specterMapping';
   import { isMac } from '../bridge';
   import { duplicateLayerOwnLines } from '../utils/layerCopy';
@@ -188,7 +189,7 @@
       nativeVideoDecodePumpReady: $nativeRendererRuntime.nativeVideoDecodePumpReady,
     });
     if (
-      layer?.type === 'gpu' &&
+      hasShaderContent(layer?.type) &&
       typeof sourceReason === 'string' &&
       sourceReason.endsWith(':route-unavailable') &&
       isNativeReadyGpuShaderId(layer.gpuLayerContent?.shaderId)
@@ -1322,7 +1323,7 @@
             {#if $settings.experimental?.outputNativeCore}
               <button
                 title="Add a lit 3D Apparition system: kinetic sculptures, glass and liquid, data rooms"
-                onclick={() => { project.addGPULayer('Molting Mill', DEFAULT_APPARITION_SHADER_ID); showAddLayerMenu = false; }}
+                onclick={() => { project.addApparitionLayer('Molting Mill', DEFAULT_APPARITION_SHADER_ID); showAddLayerMenu = false; }}
               >
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/>
@@ -2258,7 +2259,7 @@
           {:else}
 
           <div class="layer-properties media-properties">
-        <h4>Properties ({layer.type === 'lines' ? 'Lines' : layer.type === 'svg' ? 'SVG' : layer.type === 'color' ? 'Color' : layer.type === 'splat' ? 'Point cloud' : layer.type === 'model3d' ? '3D model' : layer.type === 'map-blocks' ? 'Map Blocks' : layer.type === 'interactive' ? (layer.source?.effectSource?.scene3d ? 'Interactive 3D' : 'Interactive') : 'Media'})</h4>
+        <h4>Properties ({layer.type === 'lines' ? 'Lines' : layer.type === 'svg' ? 'SVG' : layer.type === 'color' ? 'Color' : layer.type === 'splat' ? 'Point cloud' : layer.type === 'model3d' ? '3D model' : layer.type === 'map-blocks' ? 'Map Blocks' : layer.type === 'apparition' ? 'Apparition 3D' : layer.type === 'gpu' ? 'GPU shader' : layer.type === 'interactive' ? (layer.source?.effectSource?.scene3d ? 'Interactive 3D' : 'Interactive') : 'Media'})</h4>
         <!-- Source picks where a surface's picture comes from, so it only
              belongs on the layers that route someone else's feed. A media or
              custom-shape layer draws its own content -- video, shader,
@@ -2804,7 +2805,7 @@
         <!-- Content Fit Mode (for media/screen/shader layers). A GPU shader
              layer counts as a picture the shape of the canvas: Fill crops it
              to the layer's shape, Contain letterboxes it. -->
-        {#if layer.type === 'media' || layer.type === 'screen' || layer.type === 'interactive' || layer.type === 'gpu'}
+        {#if layer.type === 'media' || layer.type === 'screen' || layer.type === 'interactive' || hasShaderContent(layer.type)}
           <div class="property-row">
             <label>Content fit</label>
             <select

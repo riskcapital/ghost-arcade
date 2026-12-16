@@ -42,6 +42,7 @@ export function clipFromMappingLayer(layer: Layer): VJClip | null {
     case 'svg':
       return layer.svgContent ? { ...base, type: 'svg', svgContent: copy(layer.svgContent) } : null;
     case 'gpu':
+    case 'apparition':
       return layer.gpuLayerContent ? { ...base, type: 'gpu', gpuLayerContent: copy(layer.gpuLayerContent) } : null;
     case 'splat':
       return layer.splatContent ? { ...base, type: 'splat', splatContent: copy(layer.splatContent) } : null;

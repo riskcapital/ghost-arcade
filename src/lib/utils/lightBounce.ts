@@ -2,6 +2,7 @@
 // and the guard a saved config passes through on load. Pure, so the
 // project store can use it without the renderer.
 
+import { hasShaderContent } from '$lib/types';
 import type { LightBounceConfig, LightBounceRelief } from '$lib/types';
 
 export const DEFAULT_LIGHT_BOUNCE: LightBounceConfig = {
@@ -23,7 +24,7 @@ export const GRAPH_EMITTER_TYPES = new Set(['lines', 'lightpainting', 'text', 's
 
 /** A layer that can light a surface: drawn light, or a shader. */
 export function canEmitLight(layer: { type: string; source?: { type?: string } | null }): boolean {
-  if (GRAPH_EMITTER_TYPES.has(layer.type) || layer.type === 'adv-lightpaint' || layer.type === 'gpu') return true;
+  if (GRAPH_EMITTER_TYPES.has(layer.type) || layer.type === 'adv-lightpaint' || hasShaderContent(layer.type)) return true;
   return layer.type === 'media' && (layer.source?.type === 'shader' || layer.source?.type === 'isf');
 }
 
