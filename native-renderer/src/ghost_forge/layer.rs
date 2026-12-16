@@ -88,6 +88,8 @@ pub(crate) enum Producer {
     Depth { id: String, transform: Transform, material: Material, casts_shadow: bool },
     /// Dust in the beams. `conduct` is the Touch Stage's fingers (`swarm::Conduct`).
     Particles { count: u32, center: Vec3, extent: Vec3, size: f32, color: Vec3, flow: f32, conduct: Conduct },
+    /// Reusable GPU particle system (emitters, clusters, PBR spheres, volumetrics).
+    ParticleSystem(Box<super::particles::ParticleSpec>),
     /// Primary glass or liquid, plus placed Stage glass cores.
     Matter(MatterDesc),
     Orrery(super::orrery::Settings),
@@ -331,6 +333,7 @@ impl Producer {
                 motion: AudioMotion::parse(v),
             }),
             "apparition" => Producer::Apparition(Box::new(super::apparition::Spec::parse(v))),
+            "particleSystem" => Producer::ParticleSystem(Box::new(super::particles::ParticleSpec::parse(v))),
             "mill" => Producer::Mill(super::mill::Settings {
                 speed: f(v, "speed", 0., 2., 0.72),
                 pressure: f(v, "pressure", 0., 1., 0.43),
@@ -543,16 +546,67 @@ pub(crate) struct ForgeSceneDesc {
     pub(crate) caustics: (super::caustics::CausticMode, f32),
     /// Exact loop duration in seconds (`0` = live un-looped playback).
     pub(crate) loop_period: f32,
+    /// Perfect Loop export camera (`loopCamera`), used only while `loop_period > 0`.
+    pub(crate) loop_camera: LoopCamera,
+}
+
+/// How the camera moves in a Perfect Loop export.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub(crate) enum LoopCamera {
+    /// The scene's own camera motion, snapped to the loop.
+    #[default]
+    Scene,
+    /// The camera holds its base framing.
+    Static,
+    /// One full orbit about the target per loop.
+    Turntable,
+    /// A gentle orbit back and forth, once per loop.
+    Sway,
+}
+
+impl LoopCamera {
+    pub(crate) fn parse(v: Option<&str>) -> Self {
+        match v.map(str::trim) {
+            Some("static") => Self::Static,
+            Some("turntable") => Self::Turntable,
+            Some("sway") => Self::Sway,
+            _ => Self::Scene,
+        }
+    }
+}
+
+/// Orbit half-width of [`LoopCamera::Sway`], radians.
+pub(super) const LOOP_SWAY_RADIANS: f32 = 0.3;
+
+/// The export camera at `time`: `mode` replaces the scene's own motion
+/// while a loop is set, so frame N lands on frame 0.
+pub(super) fn loop_camera(base: Camera, motion: [f32; 4], mode: LoopCamera, time: f32, loop_period: f32) -> Camera {
+    if loop_period <= 0.0 || mode == LoopCamera::Scene {
+        return moving_camera(base, motion, time, loop_period);
+    }
+    let phase = super::loop_time(time, loop_period) / loop_period * std::f32::consts::TAU;
+    let a = match mode {
+        LoopCamera::Turntable => phase,
+        LoopCamera::Sway => LOOP_SWAY_RADIANS * phase.sin(),
+        _ => return base,
+    };
+    let t = base.target;
+    let off = [base.position[0] - t[0], base.position[1] - t[1], base.position[2] - t[2]];
+    let (s, c) = a.sin_cos();
+    let position = [t[0] + off[0] * c - off[2] * s, t[1] + off[1], t[2] + off[0] * s + off[2] * c];
+    Camera { position, ..base }
 }
 
 /// The camera `motion` moves it to at `time` (snapped to exact harmonics when `loop_period > 0`).
-fn moving_camera(base: Camera, motion: [f32; 4], time: f32, loop_period: f32) -> Camera {
+pub(super) fn moving_camera(base: Camera, motion: [f32; 4], time: f32, loop_period: f32) -> Camera {
     let [orbit, dolly, period, drift] = motion;
     if orbit == 0.0 && dolly == 0.0 && drift == 0.0 {
         return base;
     }
     let t = base.target;
     let mut off = [base.position[0] - t[0], base.position[1] - t[1], base.position[2] - t[2]];
+    // Folded into the loop, so frame N lands on frame 0 to the last bit.
+    let time = super::loop_time(time, loop_period);
     let a = super::loop_freq(orbit, loop_period) * time;
     off = [off[0] * a.cos() - off[2] * a.sin(), off[1], off[0] * a.sin() + off[2] * a.cos()];
     let len = (off[0] * off[0] + off[1] * off[1] + off[2] * off[2]).sqrt().max(1e-3);
@@ -560,7 +614,7 @@ fn moving_camera(base: Camera, motion: [f32; 4], time: f32, loop_period: f32) ->
     let push = dolly * (push_w * time).sin();
     let k = ((len - push).max(0.3)) / len;
     off = [off[0] * k, off[1] * k, off[2] * k];
-    let w = |f: f32, ph: f32| drift * (time * f + ph).sin();
+    let w = |f: f32, ph: f32| drift * (time * super::loop_freq(f, loop_period) + ph).sin();
     let position = [t[0] + off[0] + w(0.13, 0.0), t[1] + off[1] + w(0.11, 1.7) * 0.5, t[2] + off[2] + w(0.09, 3.1)];
     let target = [t[0] + w(0.07, 2.2) * 0.5, t[1] + w(0.05, 0.4) * 0.3, t[2] + w(0.06, 4.0) * 0.5];
     Camera { position, target, ..base }
@@ -709,7 +763,8 @@ impl ForgeSceneDesc {
         let places = super::stage::Placements::parse(p.get("producers"));
         let rig = super::stage::CameraRig::parse(cam);
         let loop_period = f(p, "loopPeriod", 0.0, 600.0, 0.0);
-        Self { camera, lights, fog, smoke, optics, ambient, producers, environment, motion, finish, gobos, caustics, impulses, places, rig, loop_period }
+        let loop_camera = LoopCamera::parse(p.get("loopCamera").and_then(Value::as_str));
+        Self { camera, lights, fog, smoke, optics, ambient, producers, environment, motion, finish, gobos, caustics, impulses, places, rig, loop_period, loop_camera }
     }
 
     /// Producers named in the description that draw nothing yet.
@@ -836,6 +891,8 @@ pub(crate) struct ForgeLayer {
     meshes: HashMap<String, GpuMesh>,
     depths: HashMap<String, DepthSilhouette>,
     swarm: Option<(Swarm, Producer)>,
+    /// Reusable GPU particle systems (`particles.rs`), up to 4 per scene.
+    particle_systems: Vec<super::particles::ParticleSystem>,
     /// The data sculpture's swarm, its particle count and series count.
     sculpture: Option<(Swarm, u32, u32)>,
     /// Series for the sculpture (see `set_sculpture_series`).
@@ -925,6 +982,7 @@ impl ForgeLayer {
             meshes: HashMap::new(),
             depths: HashMap::new(),
             swarm: None,
+            particle_systems: Vec::new(),
             sculpture: None,
             sculpture_series: Vec::new(),
             sculpture_live: Vec::new(),
@@ -1561,13 +1619,38 @@ impl ForgeLayer {
             self.prev_lamps = lamps;
             self.prev_time = time;
         }
-        let mut camera = blocks_camera.or(mercurial_camera).unwrap_or_else(|| moving_camera(desc.camera, desc.motion, time, desc.loop_period));
-        if let Some(rig) = desc.rig.as_ref().filter(|_| blocks_camera.is_none() && mercurial_camera.is_none()) {
+        let mut camera = blocks_camera.or(mercurial_camera).unwrap_or_else(|| loop_camera(desc.camera, desc.motion, desc.loop_camera, time, desc.loop_period));
+        if let Some(rig) = desc.rig.as_ref().filter(|_| blocks_camera.is_none() && mercurial_camera.is_none() && (desc.loop_period <= 0.0 || desc.loop_camera == LoopCamera::Scene)) {
             let lamps: Vec<[f32; 3]> = lights.iter().map(|l| l.position).collect();
             let dt = if self.prev.is_some() { frame_dt } else { 0.0 };
             camera = rig.apply(camera, time, &lamps, &mut self.rig_focus, dt);
         }
         let prev_camera = self.prev.as_ref().map_or(camera, |(camera, _)| *camera);
+        // Reusable GPU particle systems (up to 4 per scene, with Stage placement & fluid coupling).
+        let particle_specs: Vec<&super::particles::ParticleSpec> = desc
+            .producers
+            .iter()
+            .filter_map(|p| match p {
+                Producer::ParticleSystem(spec) => Some(spec.as_ref()),
+                _ => None,
+            })
+            .take(4)
+            .collect();
+        self.particle_systems.truncate(particle_specs.len());
+        let has_fluid = self.forge.fluid_field().is_some();
+        for (i, spec) in particle_specs.iter().enumerate() {
+            let fits = self.particle_systems.get(i).is_some_and(|s| s.matches_pool(spec));
+            if !fits {
+                let fresh = super::particles::ParticleSystem::new(device, self.forge.particle_pass(), spec);
+                if i < self.particle_systems.len() {
+                    self.particle_systems[i] = fresh;
+                } else {
+                    self.particle_systems.push(fresh);
+                }
+            }
+            let model = desc.places.instance("particleSystem", i);
+            self.particle_systems[i].update(queue, spec, model, time, has_fluid, desc.loop_period);
+        }
         let scene = ForgeScene {
             camera,
             prev_camera,
@@ -1578,6 +1661,7 @@ impl ForgeLayer {
             meshes,
             particles: None,
             swarm: self.sculpture.as_ref().map(|(swarm, _, _)| swarm).or(self.swarm.as_ref().map(|(swarm, _)| swarm)),
+            particle_systems: self.particle_systems.iter().collect(),
             splats,
             fields: Vec::new(),
             time,
@@ -1631,6 +1715,9 @@ impl ForgeLayer {
                 self.forge.encode_fog(device, encoder, &prepared);
             }
         }
+        for ps in &mut self.particle_systems {
+            ps.mark_initialized();
+        }
         if self.stages >= 3 {
             self.forge.encode_optics(device, encoder, output);
             if blocks_alpha {
@@ -1661,6 +1748,7 @@ impl ForgeLayer {
         for mesh in self.meshes.values() { total += mesh.memory_bytes(); }
         for depth in self.depths.values() { total += depth.mesh.memory_bytes(); }
         for cloth in &self.cloths { total += cloth.mesh.memory_bytes(); }
+        for ps in &self.particle_systems { total += ps.memory_bytes(); }
         if let Some((_, m)) = &self.mercurial { total += m.memory_bytes(); }
         if let Some(link) = self.swarm.as_ref().and_then(|(sw,_)| sw.links.as_ref()) {
             total += link.mesh.memory_bytes() + 80;

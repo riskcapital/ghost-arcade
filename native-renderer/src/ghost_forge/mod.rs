@@ -30,6 +30,7 @@ pub(crate) mod matter;
 pub(crate) mod matter_layer;
 pub(crate) mod mpm_solver;
 pub(crate) mod optics;
+pub(crate) mod particles;
 pub(crate) mod pathtrace;
 pub(crate) mod swarm;
 pub(crate) mod particle_field;
@@ -101,6 +102,8 @@ mod matter_stills;
 mod splat_tests;
 #[cfg(test)]
 mod particle_field_stills;
+#[cfg(test)]
+mod loop_closure_tests;
 
 use camera::{Camera, Mat4, Vec3, inverse, mul};
 
@@ -480,6 +483,8 @@ pub(crate) struct ForgeScene<'a> {
     pub(crate) particles: Option<(&'a wgpu::Buffer, u32)>,
     /// A GPU swarm (millions), simulated, lit and drawn indirect.
     pub(crate) swarm: Option<&'a swarm::Swarm>,
+    /// Reusable GPU particle systems (emitters, clusters, PBR spheres & volumetrics).
+    pub(crate) particle_systems: Vec<&'a particles::ParticleSystem>,
     /// Gaussian splat clouds (`splat_4d`), relit and deformed on the GPU.
     pub(crate) splats: Vec<splat_4d::SplatDraw<'a>>,
     /// GPU particle fields (`particle_field`): simulated, shadowed and
@@ -838,6 +843,16 @@ pub(crate) fn loop_rate(r: f32, period: f32) -> f32 {
     if r >= 0.0 { n / period } else { -n / period }
 }
 
+/// `t` folded into one loop (`lt` in the WGSL prelude): every snapped term
+/// is periodic in `period`, so this changes nothing but rounding, and the
+/// same angle comes out at `t = L` as at `t = 0`. `t` itself when live.
+pub(crate) fn loop_time(t: f32, period: f32) -> f32 {
+    if period <= 0.0 || !period.is_finite() {
+        return t;
+    }
+    t - period * (t / period).floor()
+}
+
 /// The forge: shared targets, the lights and their shadows, the
 /// environment, temporal froxel fog and optics.
 pub(crate) struct GhostForge {
@@ -846,6 +861,7 @@ pub(crate) struct GhostForge {
     geometry: gbuffer::GeometryPasses,
     swarm_pass: swarm::SwarmPass,
     field_pass: particle_field::FieldPass,
+    particle_pass: particles::ParticlePass,
     splat_pass: splat_4d::SplatPass,
     shadow: volumetrics::ShadowMap,
     fog: volumetrics::FroxelFog,
@@ -903,6 +919,7 @@ impl GhostForge {
         let geometry = gbuffer::GeometryPasses::new(device, &lit_layout);
         Self {
             targets: gbuffer::FrameTargets::new(device, width, height),
+            particle_pass: particles::ParticlePass::new(device, &lit_layout, geometry.shadow_frame_layout()),
             splat_pass: splat_4d::SplatPass::new(device, &lit_layout, geometry.shadow_frame_layout()),
             field_pass: particle_field::FieldPass::new(device, &lit_layout, geometry.shadow_frame_layout(), kit.dummy_2d.clone()),
             geometry,
@@ -955,6 +972,10 @@ impl GhostForge {
         &self.field_pass
     }
 
+    pub(crate) fn particle_pass(&self) -> &particles::ParticlePass {
+        &self.particle_pass
+    }
+
     /// This frame's live gobos: `(light index, picture, its uv rect,
     /// strength)`, up to `GOBO_SLOTS`, blitted into the slots.
     pub(crate) fn set_gobos(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, gobos: &[(usize, &wgpu::TextureView, [f32; 4], f32)]) {
@@ -985,6 +1006,20 @@ impl GhostForge {
     /// The frame uniform buffer (passes outside the forge that read `frame`).
     pub(crate) fn frame_buffer(&self) -> &wgpu::Buffer {
         &self.frame
+    }
+
+    /// During a loop export, this frame's index within the loop (offset by
+    /// one loop so it is never 0), from the time folded into the period and
+    /// the step since the last frame. None live, or across a seek.
+    fn loop_jitter_frame(&self, time: f32) -> Option<u32> {
+        let period = self.loop_period;
+        let dt = time - self.last_time?;
+        if period <= 0.0 || !(1e-4..=0.5).contains(&dt) {
+            return None;
+        }
+        let frames = (period / dt).round().max(1.0) as u32;
+        let index = (loop_time(time, period) / dt).round() as u32 % frames;
+        Some(index + frames)
     }
 
     /// Forget temporal history (a camera cut).
@@ -1068,21 +1103,26 @@ impl GhostForge {
         let aspect = self.display_aspect.unwrap_or(ow as f32 / oh.max(1) as f32);
         let mut uniforms = FrameUniforms::new(scene, self.targets.width, self.targets.height, aspect);
         uniforms.fog_range[3] = self.loop_period.max(0.0);
-        uniforms.misc[2] = self.frame_index as f32;
+        // Perfect Loop: the temporal jitter (TAA, fog, contact shadows, SSR)
+        // follows the loop's own frame, so frame N jitters like frame 0 and
+        // the history it accumulates closes too. 0 still means "no history".
+        let jitter_frame = self.loop_jitter_frame(scene.time).unwrap_or(self.frame_index);
+        uniforms.misc[2] = if self.frame_index == 0 { 0.0 } else { jitter_frame as f32 };
         uniforms.plume = self.plume;
         self.fog.prepare_smoke(device, scene.time, &mut uniforms.plume);
         self.optics.aa = scene.optics.aa;
         self.moving = uniforms.view_proj != uniforms.prev_view_proj
             || scene.meshes.iter().any(|draw| draw.model != draw.prev_model)
             || !scene.splats.is_empty()
-            || !scene.fields.is_empty();
+            || !scene.fields.is_empty()
+            || !scene.particle_systems.is_empty();
         let seek = self.last_time.is_some_and(|last| scene.time < last - 1e-4 || scene.time > last + 0.5);
         let history = taa_on || scene.optics.shutter > 0.0;
         let deforming = self.geometry.prepare_motion(&scene.meshes, self.frame_index == 0 || seek || !history);
         self.moving = (self.moving || deforming) && scene.optics.shutter > 0.0 && !seek && self.frame_index != 0;
         self.last_time = Some(scene.time);
         self.optics.taa = taa_on.then(|| {
-            let jitter = taa::taa_jitter(self.frame_index, self.targets.width, self.targets.height);
+            let jitter = taa::taa_jitter(jitter_frame, self.targets.width, self.targets.height);
             uniforms.jitter(jitter);
             taa::TaaFrame { reset: self.frame_index == 0 || seek, reactive: scene.optics.reactive_glass }
         });
@@ -1156,6 +1196,12 @@ impl GhostForge {
             .collect();
         let particles = scene.particles.map(|(buffer, count)| (self.geometry.particle_bind_group(device, buffer), count));
         let swarm = scene.swarm.map(|swarm| (swarm, self.geometry.particle_bind_group(device, &swarm.visible)));
+        let fluid_view = self.fog.field().unwrap_or(&self.kit.dummy_3d);
+        let particle_systems = scene
+            .particle_systems
+            .iter()
+            .map(|sys| self.particle_pass.prepare(device, sys, fluid_view))
+            .collect();
         let splats = scene.splats.iter().map(|draw| self.splat_pass.prepare(device, queue, draw, &scene.camera, &packed)).collect();
         let (tw, th) = (self.targets.width, self.targets.height);
         let fields = scene
@@ -1163,7 +1209,7 @@ impl GhostForge {
             .iter()
             .map(|field| self.field_pass.prepare(device, field, &self.targets.depth.1, ssr_views.as_ref(), tw, th))
             .collect();
-        PreparedFrame { lit_group, draws, shadow_groups, particles, swarm, splats, fields }
+        PreparedFrame { lit_group, draws, shadow_groups, particles, swarm, particle_systems, splats, fields }
     }
 
     /// Shadow maps, then every surface lit into the shared G-buffer.
@@ -1171,12 +1217,14 @@ impl GhostForge {
     /// frame's pose; they draw after the opaque meshes and before the
     /// additive particles.
     pub(crate) fn encode_surfaces(&self, encoder: &mut wgpu::CommandEncoder, frame: &PreparedFrame) {
+        self.particle_pass.encode_simulate(encoder, &frame.lit_group, &frame.particle_systems);
         self.splat_pass.encode_deform(encoder, &frame.lit_group, &frame.splats);
         for field in &frame.fields {
             self.field_pass.encode_simulate(encoder, &frame.lit_group, field);
         }
         for (layer, group) in &frame.shadow_groups {
             self.geometry.encode_shadows(encoder, &self.shadow.layers[*layer], group, &frame.draws);
+            self.particle_pass.encode_shadows(encoder, &self.shadow.layers[*layer], group, &frame.particle_systems);
             self.splat_pass.encode_shadow(encoder, *layer, &self.shadow.layers[*layer], group, &frame.splats);
             for field in &frame.fields {
                 self.field_pass.encode_shadow(encoder, &self.shadow.layers[*layer], group, field);
@@ -1191,6 +1239,7 @@ impl GhostForge {
         for field in &frame.fields {
             self.field_pass.draw_surfaces(&mut pass, &frame.lit_group, field);
         }
+        self.particle_pass.draw_spheres(&mut pass, &frame.lit_group, &frame.particle_systems);
         self.splat_pass.draw(&mut pass, &frame.lit_group, &frame.splats);
         self.geometry.draw_particles(
             &mut pass,
@@ -1198,6 +1247,7 @@ impl GhostForge {
             frame.particles.as_ref().map(|(group, count)| (group, *count)),
             frame.swarm.as_ref().map(|(swarm, group)| (group, &swarm.args, swarm.sculpt.is_some())),
         );
+        self.particle_pass.draw_volumetrics(&mut pass, &frame.lit_group, &frame.particle_systems);
         drop(pass);
         for field in &frame.fields {
             self.field_pass.encode_points(encoder, &frame.lit_group, field, &self.targets);
@@ -1233,6 +1283,7 @@ pub(crate) struct PreparedFrame<'s> {
     shadow_groups: Vec<(usize, wgpu::BindGroup)>,
     particles: Option<(wgpu::BindGroup, u32)>,
     swarm: Option<(&'s swarm::Swarm, wgpu::BindGroup)>,
+    particle_systems: Vec<particles::PreparedParticleSystem<'s>>,
     splats: Vec<splat_4d::PreparedSplat<'s>>,
     fields: Vec<particle_field::PreparedField<'s>>,
 }

@@ -26,6 +26,7 @@ import type { BlendMode, Layer, ShowClipMedia, ShowLayerClip, ShowLayerTrack } f
 import { compositionTransitionWeights } from '../../renderer/compositionTransitionLayers';
 import { clampShowTransitionDuration, findJunctionPredecessor } from '../showJunctions';
 import { showLooksSignature, type ShowLookState } from './showLooks';
+import { defaultClipTimingForBehavior, normalizeMapBlocksContent } from '../../forge/mapBlocks';
 
 /** One frame at the rate stop/hold clips park before the media end. */
 export const SHOW_CLIP_END_GUARD_SECONDS = 1 / 30;
@@ -556,6 +557,16 @@ export function mediaToken(media: ShowClipMedia): number {
   return token;
 }
 
+/** A Map Blocks clip whose wall is computed from the clip's own time (every
+ *  timing but 'wave', which runs on the core's clock): its local time must
+ *  reach the scene on every frame while playing, not only while scrubbing. */
+function mapBlocksClipTime(c: Pick<ShowTrackClipState, 'media' | 'localTime'>): string {
+  const media = c.media;
+  if (media.kind !== 'map-blocks') return '';
+  const timing = media.mapBlocksTiming ?? defaultClipTimingForBehavior(normalizeMapBlocksContent(media.mapBlocksContent).behavior);
+  return timing === 'wave' ? '' : `b${c.localTime.toFixed(4)}`;
+}
+
 export function showTrackFrameSignature(frame: ShowTrackFrame): string {
   const parts: string[] = [frame.playing ? 'p' : 's', String(frame.seekGeneration), frame.manualClock ? 'm' : '', showLooksSignature(frame.looks), frame.darkPieces?.length ? `D:${frame.darkPieces.join(',')}` : ''];
   for (const tr of frame.tracks) {
@@ -569,10 +580,11 @@ export function showTrackFrameSignature(frame: ShowTrackFrame): string {
         c ? `${c.clipId}/${c.runId}/${c.paused ? 'P' : ''}${c.held ? 'H' : ''}/${mediaToken(c.media)}/${c.blendMode ?? ''}` : '-',
         tr.sub ? 's' : '',
         c && c.paused ? c.mediaTime.toFixed(4) : '',
+        c ? mapBlocksClipTime(c) : '',
         tr.params ? laneValuesSignature(tr.params) : '',
         tr.template ? tr.template.id : '',
         tr.warm ? `w:${tr.warm.clipId}` : '',
-        tr.xfade ? `x:${tr.xfade.clip.clipId}/${tr.xfade.clip.runId}/${tr.xfade.clip.paused ? 'P' : ''}${visibleOpacity(tr.xfade.opacity)}/${mediaToken(tr.xfade.clip.media)}/${tr.xfade.clip.blendMode ?? ''}` : '',
+        tr.xfade ? `x:${tr.xfade.clip.clipId}/${tr.xfade.clip.runId}/${tr.xfade.clip.paused ? 'P' : ''}${visibleOpacity(tr.xfade.opacity)}/${mediaToken(tr.xfade.clip.media)}/${tr.xfade.clip.blendMode ?? ''}/${mapBlocksClipTime(tr.xfade.clip)}` : '',
         tr.whereCopies?.length ? `W:${tr.whereCopies.map((w) => `${w.pieceId}=${visibleOpacity(w.opacity)}`).join(',')}` : '',
         tr.span ? 'S' : '',
       ].join('|'),

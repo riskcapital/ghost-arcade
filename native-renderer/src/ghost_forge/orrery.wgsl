@@ -13,8 +13,8 @@ fn orient(v:vec3f,tilt:f32,roll:f32)->vec3f{
 }
 struct Ring { center:vec3f, across:vec3f, depth:vec3f }
 fn ring(k:f32,theta:f32,rear:bool)->Ring{
-    let t=m.motion.x;
     let lp=m.part.y;
+    let t=lt(m.motion.x,lp);
     let signum=select(1.,-1.,fract(k*0.5)>0.);
     let spin_w=lf(select(0.61+0.081*k,1.3+k*0.43,rear),lp);
     let spin=signum*t*spin_w;
@@ -65,7 +65,7 @@ fn weave(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) row
         // One beacon support and two counterweighted hands behind the lens.
         let part=group.x%8u;
         let lamp=part==0u;
-        let angle=m.motion.x*lf(select(0.5235988,-0.1308997,part==2u),m.part.y);
+        let angle=lt(m.motion.x,m.part.y)*lf(select(0.5235988,-0.1308997,part==2u),m.part.y);
         let axis=select(vec3f(circle(angle),0.),m.lamp.xyz,lamp);
         let anchor=select(vec3f(0.,0.,-0.32-0.022*f32(part)),axis*1.28,lamp);
         let side=normalize(cross(axis,vec3f(0.,0.,1.)));

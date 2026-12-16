@@ -399,6 +399,7 @@ fn splat_4d_stage_profile() {
             meshes: Vec::new(),
             particles: None,
             swarm: None,
+            particle_systems: Vec::new(),
             splats: vec![draw],
             fields: Vec::new(),
             time: 2.0,
