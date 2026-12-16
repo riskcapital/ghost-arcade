@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { STAGE_SHADER_ID, stageDef, stageParams, stageSystems } from './apparitionStage';
+import { STAGE_SHADER_ID, cannotAdd, duplicateInstance, migrateStage, placeUpdate, stageDef, stageInstances, stageParams, stageSystems, writeInstances } from './apparitionStage';
 import { getShaderDef, isNativeReadyGpuShaderId } from '$lib/renderer/gpuShaderCatalog';
 import { loomParams } from './cathedralLoom';
 
@@ -108,4 +108,89 @@ it('keeps stable core IDs for duplicate systems when slot 0 is hidden', () => {
   const hidden = stageParams({ stage0System: 'forge-mill', stage0Hidden: true, stage1System: 'forge-mill' }).forge;
   const hiddenCores = hidden.producers.filter((p: any) => p.kind === 'matter').map((p: any) => p.stageCore);
   expect(hiddenCores).toEqual(['forge-mill#slot-1']);
+});
+
+describe('Stage instances', () => {
+  const at = (m: number[], v: number[]) => [0, 1, 2].map((r) => m[r] * v[0] + m[4 + r] * v[1] + m[8 + r] * v[2] + m[12 + r]);
+
+  it('migrates legacy slots once into ordered records without moving anything', () => {
+    const legacy = { stage0X: 1, stage0Y: 0.6, stage1System: 'forge-loom', stage1Hidden: true, stage2System: 'forge-bloom' };
+    const migrated = migrateStage(legacy)!;
+    expect(migrated.systems.map((s) => [s.id, s.system, s.slot, !!s.hidden])).toEqual([
+      ['slot-0', 'forge-orrery', 0, false],
+      ['slot-1', 'forge-loom', 1, true],
+      ['slot-2', 'forge-bloom', 2, false],
+    ]);
+    const after = { ...legacy, ...writeInstances(migrated.systems) };
+    expect(migrateStage(after)).toBeNull();
+    expect(stageParams(after).forge).toEqual(stageParams(legacy).forge);
+    // Automation on the old slot keys still drives the migrated object.
+    const automated = stageParams({ ...after, stage0Y: 2 }).forge;
+    const orrery = automated.producers.find((p: any) => p.kind === 'orrery');
+    expect(orrery.place.position[1]).toBe(0);
+    expect(automated.camera.position[1]).toBeCloseTo(stageParams(after).forge.camera.position[1] - 1.4);
+  });
+
+  it('writes a slot-bound move to its slot keys and a free object to its record', () => {
+    const p = { ...writeInstances(migrateStage({})!.systems) };
+    const moved = placeUpdate(p, 'slot-0', { position: [1, 0.6, -0.5], pitch: 20 });
+    expect(moved).toMatchObject({ stage0X: 1, stage0Y: 0.6, stage0Z: -0.5 });
+    const list = stageInstances({ ...p, ...moved });
+    expect(list[0].place).toMatchObject({ position: [1, 0.6, -0.5], pitch: 20 });
+    const dup = duplicateInstance(list, 'slot-1')!;
+    expect(dup.map((s) => s.id)).toEqual(['slot-0', 'slot-1', 'obj-3']);
+    expect(dup[2].slot).toBeUndefined();
+    const free = { ...p, ...moved, ...writeInstances(dup) };
+    const freeMove = placeUpdate(free, 'obj-3', { position: [0, 2, 0] });
+    expect(Object.keys(freeMove)).toEqual(['systems']);
+    expect(stageInstances({ ...free, ...freeMove })[2].place.position).toEqual([0, 2, 0]);
+  });
+
+  it('keeps a duplicate independent of its original', () => {
+    const list = stageInstances({ systems: [{ id: 'a', system: 'forge-bloom', params: { petals: 3 }, place: { position: [0, 0, 0], turn: 0, scale: 1 } }] });
+    const dup = duplicateInstance(list, 'a')!;
+    (dup[1].params as Record<string, unknown>).petals = 9;
+    expect(list[0].params).toEqual({ petals: 3 });
+    expect(dup[1].place.position[0]).toBe(1.5);
+  });
+
+  it('keeps unreadable records as recoverable placeholders and never renders them', () => {
+    const p = { systems: [{ id: 'x', system: 'forge-bloom', place: { position: ['a'] } }, { system: 'forge-loom', place: { position: [0, 0, 0], turn: 0, scale: 1 } }] };
+    const list = stageInstances(p);
+    expect(list[0].broken).toBe('Unreadable placement');
+    expect(list[1].id).toBe('sys-1');
+    expect(stageSystems(p).map((s) => s.system)).toEqual(['forge-loom']);
+  });
+
+  it('refuses a fifth object, a second built-in of a kind and a nested stage', () => {
+    const list = stageInstances({ stage2System: 'forge-loom', stage3System: 'forge-bloom' });
+    expect(cannotAdd(list, 'apparition:x')).toMatch(/already holds 4/);
+    expect(cannotAdd(list.slice(0, 2), 'forge-orrery')).toMatch(/once per Stage/);
+    expect(cannotAdd([], STAGE_SHADER_ID)).toMatch(/another Stage/);
+  });
+
+  it('keeps glass, lamp and mesh attached at X=1, Y=0.6, Z=-0.5, turn 45°, scale 1.5 and with pitch and roll', () => {
+    const place = { position: [1, 0.6, -0.5], turn: 45, scale: 1.5, pitch: 30, roll: -15 };
+    const p = { systems: [
+      { id: 'a', system: 'forge-tectonic', place: { position: [0, 0, 0], turn: 0, scale: 1 } },
+      { id: 'b', system: 'forge-loom', place },
+    ] };
+    const { producers, lights } = stageParams(p).forge;
+    const loom = producers.find((q: any) => q.kind === 'loom');
+    const core = producers.find((q: any) => q.stageCore === 'forge-loom#b');
+    expect(core.place).toEqual(loom.place);
+    expect(loom.place.matrix).toHaveLength(16);
+    const own = loomParams({}).forge;
+    const lamp = own.lights[0].position;
+    const placed = lights[loom.heroLight].position;
+    at(loom.place.matrix, lamp).forEach((c: number, i: number) => expect(placed[i]).toBeCloseTo(c, 4));
+    // Same answer when the stage owner itself is placed: everything moves together.
+    const moved = stageParams({ systems: [{ ...p.systems[0], place: { position: [2, 0, 1], turn: 30, scale: 1 } }, p.systems[1]] }).forge;
+    const rel = (f: any) => {
+      const q = f.producers.find((x: any) => x.kind === 'loom').place.matrix;
+      return at(q, [0, 1, 0]).map((c: number, i: number) => c - f.camera.position[i]);
+    };
+    const d = (v: number[]) => Math.hypot(...v);
+    expect(d(rel(moved))).toBeCloseTo(d(rel(stageParams(p).forge)), 4);
+  });
 });

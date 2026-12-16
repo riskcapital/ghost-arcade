@@ -37,13 +37,13 @@ export function takenIds(): string[] {
  * Check a bundle (manifest, then the core's compiler and a test render)
  * and save it into the systems folder. Nothing is written if a check fails.
  */
-export async function installBundle(files: BundleFiles, options: { test?: boolean } = {}): Promise<{ id?: string; issues: BundleIssue[] }> {
+export async function installBundle(files: BundleFiles, options: { test?: boolean; exclusive?: boolean } = {}): Promise<{ id?: string; issues: BundleIssue[] }> {
   const { bundle, issues } = parseBundle(files);
   if (!bundle) return { issues };
   const core = await validateInCore(bundleProducer(bundle), options.test !== false).catch(() => null);
   if (!core) return { issues: [{ file: 'engine', line: 0, column: 0, message: 'The native render core is not running, so the system could not be checked. Turn on the native output and try again.' }] };
   if (!core.ok) return { issues: core.diagnostics };
-  await saveBundle(bundle.manifest.id, files);
+  await saveBundle(bundle.manifest.id, files, { exclusive: options.exclusive });
   await reloadApparitionSystem(bundle.manifest.id);
   return { id: bundle.manifest.id, issues: [] };
 }
