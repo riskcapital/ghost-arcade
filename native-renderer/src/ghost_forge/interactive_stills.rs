@@ -121,7 +121,9 @@ fn interactive_stage_stills_and_budget() {
             return;
         }
     }
-    for (name, look) in [("mercury-cascade", "sculpture"), ("real-objects", "realObjects")] {
+    let only = std::env::var("GA_INTERACTIVE_STAGE_ONLY").ok();
+    for (name, look) in [("mercury-cascade", "sculpture"), ("crystal", "sculpture"), ("real-objects", "realObjects")] {
+        if only.as_deref().is_some_and(|o| o != name) { continue; }
         let mut s = stage(&dir, name, look);
         if let Ok(extra) = std::env::var("GA_INTERACTIVE_STAGE_PATCH")
             && let (Some(o), Ok(Value::Object(p))) = (s.as_object_mut(), serde_json::from_str::<Value>(&extra))

@@ -34,8 +34,8 @@ pub(crate) const MAX_POINTS: usize = 64;
 pub(crate) const MAX_ORBS: u32 = 1024;
 const SUBSTEPS: u32 = 4;
 /// Shell sphere: rings x segments (smooth enough for a mirror at 1080p).
-const RINGS: u32 = 14;
-const SEGMENTS: u32 = 24;
+const RINGS: u32 = 20;
+const SEGMENTS: u32 = 32;
 /// Band ring: segments around x tube sides.
 const BAND_SEGMENTS: u32 = 40;
 const BAND_SIDES: u32 = 4;
@@ -186,6 +186,10 @@ pub(crate) struct Orbs {
     pub(crate) friction: f32,
     pub(crate) finish: OrbFinish,
     pub(crate) glow: Vec3,
+    /// Seconds an orb lives before it shrinks out and falls in again (0: forever).
+    pub(crate) lifetime: f32,
+    /// Share of hero orbs, a little over twice the size.
+    pub(crate) hero: f32,
     /// Spawn box: centre and half extent (Studio frame).
     pub(crate) spawn: (Vec3, Vec3),
 }
@@ -284,6 +288,8 @@ impl Settings {
             count: num(o, "count", 0.0, MAX_ORBS as f32, 96.0) as u32,
             radius: num(o, "radius", 0.01, 0.4, 0.075),
             variety: num(o, "variety", 0.0, 1.0, 0.5),
+            lifetime: num(o, "lifetime", 0.0, 120.0, 16.0),
+            hero: num(o, "hero", 0.0, 1.0, 0.1),
             bounce: num(o, "bounce", 0.0, 0.98, 0.55),
             friction: num(o, "friction", 0.0, 1.0, 0.25),
             finish: OrbFinish::parse(o.get("finish").and_then(Value::as_str).unwrap_or("mercury")),
@@ -463,7 +469,7 @@ impl Settings {
             "ambient": if catcher {
                 json!({ "sky": [0.0, 0.0, 0.0], "ground": [0.0, 0.0, 0.0], "strips": 0.0 })
             } else {
-                json!({ "sky": [0.004, 0.0045, 0.006], "ground": [0.002, 0.0018, 0.0016], "strips": 0.15 })
+                json!({ "sky": [0.004, 0.0045, 0.006], "ground": [0.002, 0.0018, 0.0016], "strips": 0.06 })
             },
             "producers": producers,
         })
@@ -572,7 +578,8 @@ pub(crate) fn triangulate(p: &[[f32; 2]]) -> Vec<[u32; 3]> {
 /// round every front edge, the sides back to `depth`, and (`back`) a back cap.
 /// Edges that turn less than 35° share their normal, so a curve stays smooth
 /// and a corner stays crisp.
-pub(crate) fn beveled_prism(face: &Face, bevel: f32, back: bool, vertices: &mut Vec<Vertex>, indices: &mut Vec<u32>) {
+/// `tag` rides in every vertex's colour word (the glass pass reads the face index).
+pub(crate) fn beveled_prism(face: &Face, bevel: f32, back: bool, tag: u32, vertices: &mut Vec<Vertex>, indices: &mut Vec<u32>) {
     let mut pts = face.points.clone();
     if signed_area(&pts) < 0.0 {
         pts.reverse();
@@ -616,7 +623,7 @@ pub(crate) fn beveled_prism(face: &Face, bevel: f32, back: bool, vertices: &mut 
         normalize(w)
     };
     let mut put = |p: Vec3, normal: Vec3, uv: [f32; 2]| -> u32 {
-        vertices.push(Vertex { uv: pack_half2(uv[0], uv[1]), ..Vertex::new(p, normal) });
+        vertices.push(Vertex { uv: pack_half2(uv[0], uv[1]), color: tag, ..Vertex::new(p, normal) });
         vertices.len() as u32 - 1
     };
     // Front cap.
@@ -797,6 +804,10 @@ pub(crate) struct Engine {
     /// The beveled world: a mesh per surface preset (and the backdrop's own).
     pub(crate) world: Vec<(GpuMesh, Surface, bool)>,
     orbs: Option<OrbBuffers>,
+    /// The glass pass (in a cell: it runs while this frame's draws borrow the engine).
+    glass: std::cell::RefCell<Option<super::interactive_glass::GlassPass>>,
+    /// This frame's glass: lift, and whether the blocks and the orbs are crystal.
+    glass_frame: Option<(f32, bool, bool)>,
     last_time: Option<f32>,
     pub(crate) stepped: u32,
 }
@@ -830,6 +841,8 @@ impl Engine {
             world_key: None,
             world: Vec::new(),
             orbs: None,
+            glass: std::cell::RefCell::new(None),
+            glass_frame: None,
             last_time: None,
             stepped: 0,
         }
@@ -838,19 +851,19 @@ impl Engine {
     fn rebuild_world(&mut self, device: &wgpu::Device, s: &Settings) {
         use wgpu::util::DeviceExt;
         let mut groups: Vec<(Surface, bool, Vec<Vertex>, Vec<u32>)> = Vec::new();
-        let mut add = |face: &Face, surface: Surface, back: bool, backdrop: bool| {
+        let mut add = |face: &Face, surface: Surface, back: bool, backdrop: bool, tag: u32| {
             let k = match groups.iter().position(|g| g.0 == surface && g.1 == backdrop) {
                 Some(k) => k,
                 None => { groups.push((surface, backdrop, Vec::new(), Vec::new())); groups.len() - 1 }
             };
             let (_, _, v, i) = &mut groups[k];
-            beveled_prism(face, s.bevel, back, v, i);
+            beveled_prism(face, s.bevel, back, tag, v, i);
         };
         for f in relief_backdrop(s) {
-            add(&f, f.surface.unwrap_or(s.wall_surface), false, true);
+            add(&f, f.surface.unwrap_or(s.wall_surface), false, true, u32::MAX);
         }
-        for f in &s.faces {
-            add(f, f.surface.unwrap_or(s.surface), !s.wall, false);
+        for (index, f) in s.faces.iter().enumerate() {
+            add(f, f.surface.unwrap_or(s.surface), !s.wall, false, index as u32);
         }
         self.world = groups.into_iter().filter(|g| !g.3.is_empty()).map(|(surface, backdrop, v, i)| (GpuMesh::new(device, &v, &i), surface, backdrop)).collect();
         self.blocks = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -910,6 +923,7 @@ impl Engine {
         if self.orbs.as_ref().map(|o| o.count) != Some(count) {
             self.rebuild_orbs(device, count);
         }
+        self.glass_frame = Some((s.lift(), s.surface == Surface::CrystalGlass || s.faces.iter().any(|f| f.surface == Some(Surface::CrystalGlass)), s.orbs.finish == OrbFinish::Crystal));
         let dt = self.last_time.map_or(1.0 / 60.0, |t| time - t);
         self.last_time = Some(time);
         let Some(orbs) = self.orbs.as_ref() else { return };
@@ -928,12 +942,12 @@ impl Engine {
             counts: [count as f32, s.faces.len() as f32, h, time],
             bounds: [s.pane, floor_top, floor_depth, if s.wall { 1.0 } else { 0.0 }],
             plane: [plane_n[0], plane_n[1], plane_n[2], plane_o],
-            kill: [-hgt * 0.5 - 2.0, w * 0.5 + 1.5, (s.pane.max(1.0)) + 2.0, 0.0],
+            kill: [-hgt * 0.5 - 2.0, w * 0.5 + 1.5, (s.pane.max(1.0)) + 2.0, o.hero],
             middle: [s.center[0], s.center[1], s.center[2], s.radius],
             spawn_c: [o.spawn.0[0], o.spawn.0[1], o.spawn.0[2], o.bounce],
             spawn_e: [o.spawn.1[0], o.spawn.1[1], o.spawn.1[2], o.friction],
             look: [s.lift(), self.shell_verts as f32, self.band_verts as f32, o.radius],
-            drive: [pulse * 14.0, o.variety, 0.35, 0.0],
+            drive: [pulse * 14.0, o.variety, 0.35, o.lifetime],
         };
         queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
         if h > 0.0 {
@@ -957,11 +971,28 @@ impl Engine {
         }
     }
 
+    /// Crystal blocks and orbs, refracting the lit frame: after the opaque
+    /// surfaces, before the fog (`interactive_glass.rs`).
+    pub(crate) fn encode_glass(&self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, forge: &super::GhostForge, prepared: &super::PreparedFrame) {
+        let Some((lift, blocks_glass, orbs_glass)) = self.glass_frame else { return };
+        let world = self.world.iter().find(|(_, surface, backdrop)| *surface == Surface::CrystalGlass && !backdrop).map(|(m, _, _)| m).filter(|_| blocks_glass);
+        let orbs = self.orbs.as_ref().filter(|o| o.count > 0 && orbs_glass);
+        if world.is_none() && orbs.is_none() {
+            return;
+        }
+        let mut cell = self.glass.borrow_mut();
+        let pass = cell.get_or_insert_with(|| super::interactive_glass::GlassPass::new(device, &forge.lit_layout));
+        let balls = self.orbs.as_ref().map_or(&self.blocks, |o| &o.balls);
+        let uniform = super::interactive_glass::GlassUniform { lift: [lift, 1.52, 0.022, 0.035], absorb: [0.32, 0.1, 0.06, 0.0] };
+        pass.encode(device, queue, encoder, &forge.targets, &prepared.lit_group, uniform, &self.blocks, balls, (world, orbs.map(|o| &o.shell)));
+    }
+
     /// The world and the orbs as forge draws (the world lifted like the orbs).
     pub(crate) fn draws<'a>(&'a self, s: &Settings) -> Vec<MeshDraw<'a>> {
         let lift = super::camera::translation([0.0, s.lift(), 0.0]);
         let id = super::camera::IDENTITY;
-        let mut out: Vec<MeshDraw<'a>> = self.world.iter().map(|(mesh, surface, backdrop)| {
+        // Crystal glass is drawn by the glass pass, not here.
+        let mut out: Vec<MeshDraw<'a>> = self.world.iter().filter(|(_, surface, _)| *surface != Surface::CrystalGlass).map(|(mesh, surface, backdrop)| {
             let mut material = surface.material();
             // The wall behind a sculpture recedes: the same stone, in shade.
             if *backdrop && s.look == Look::Sculpture {
@@ -973,7 +1004,9 @@ impl Engine {
         if let Some(orbs) = self.orbs.as_ref().filter(|o| o.count > 0) {
             let (shell, band) = s.orbs.finish.materials(s.orbs.glow);
             let glow = if s.motion.active { 0.75 + 0.5 * s.motion.swell + 0.4 * s.motion.pulse } else { 1.0 };
-            out.push(MeshDraw { mesh: &orbs.shell, model: id, prev_model: id, material: shell, casts_shadow: true, look: None, texture: None });
+            if s.orbs.finish != OrbFinish::Crystal {
+                out.push(MeshDraw { mesh: &orbs.shell, model: id, prev_model: id, material: shell, casts_shadow: true, look: None, texture: None });
+            }
             if let Some(band) = band {
                 let band = Material { emissive: band.emissive.map(|c| c * glow), ..band };
                 out.push(MeshDraw { mesh: &orbs.ring, model: id, prev_model: id, material: band, casts_shadow: false, look: None, texture: None });
@@ -1018,7 +1051,7 @@ mod tests {
     fn a_beveled_prism_has_a_chamfer_between_front_and_sides() {
         let face = Face { origin: [0.0; 3], u: [1.0, 0.0, 0.0], v: [0.0, 1.0, 0.0], points: vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], depth: 0.5, surface: None };
         let (mut v, mut i) = (Vec::new(), Vec::new());
-        beveled_prism(&face, 0.03, false, &mut v, &mut i);
+        beveled_prism(&face, 0.03, false, 0, &mut v, &mut i);
         // Front cap inset by the bevel, at the face.
         assert!(v.iter().any(|x| (x.position[0] - 0.03).abs() < 1e-5 && (x.position[1] - 0.03).abs() < 1e-5 && x.position[2] == 0.0));
         // Chamfer normals lean 45 degrees out of the face.
