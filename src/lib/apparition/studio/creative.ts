@@ -1,7 +1,7 @@
 import { compatible, newNodeId, type ApparitionGraph, type GraphWire, type GraphNode } from './graph';
 import { NODE_BY_TYPE, inputPins, defaultValues } from './nodes';
 import { buildGraph, layoutGraph } from './templates';
-import { nextWireId } from './document';
+import { keepLayout, nextWireId } from './document';
 
 /**
  * Add `wire`, replacing whatever occupies a single input. `moving` is the id
@@ -46,7 +46,7 @@ export function suggestions(g: ApparitionGraph, selected: GraphNode | null, wire
         next.nodes.push({ id, type, x: 0, y: 0, values: defaultValues(def) });
         if (edge) connect(next, { from: edge.from, to: { node: id, port: 'in' } });
         connect(next, { from: { node: id, port: 'out' }, to: edge?.to ?? { node: output!.id, port: target! } });
-        return layoutGraph(next);
+        return keepLayout(g, next);
       },
     });
   }
@@ -69,7 +69,7 @@ export function suggestions(g: ApparitionGraph, selected: GraphNode | null, wire
           apply: () => {
             const next = copy();
             connect(next, { from: { node: node.id, port: source.key }, to: { node: dest.id, port: pin.key } });
-            return layoutGraph(next);
+            return keepLayout(g, next);
           },
         });
       if (source.type === 'scalar' || source.type === 'color') {
@@ -86,7 +86,7 @@ export function suggestions(g: ApparitionGraph, selected: GraphNode | null, wire
               apply: () => {
                 const next = copy();
                 connect(next, wire);
-                return layoutGraph(next);
+                return keepLayout(g, next);
               },
             });
             if (list.length === 3) return list;

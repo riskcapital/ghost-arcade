@@ -330,8 +330,11 @@ export function cannotAdd(list: StageInstance[], system: string): string | null 
 
 /** The systems a stage layer renders, in order (visible, readable, supported). */
 export function stageSystems(p: Record<string, unknown>, draft?: string): StageSystem[] {
-  return stageInstances(p)
-    .filter((s) => !s.hidden && !s.broken && supported(s.system, draft))
+  const list = stageInstances(p);
+  // Solo (outliner): show one object without touching anyone's visibility.
+  const solo = typeof p.stageSolo === 'string' && list.some((s) => s.id === p.stageSolo) ? p.stageSolo : null;
+  return list
+    .filter((s) => (solo ? s.id === solo : !s.hidden) && !s.broken && supported(s.system, draft))
     .slice(0, STAGE_SLOTS);
 }
 

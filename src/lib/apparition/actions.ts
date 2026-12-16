@@ -12,8 +12,17 @@ import { SAMPLE_FILES } from './starterKit';
 import type { ApparitionGraph } from './studio/graph';
 import type { GeneratorSettings } from './generator';
 
-/** The open Apparition Studio, or null. `graph` starts it on a graph; otherwise a template picker. */
-export const studioTarget = writable<{ graph?: ApparitionGraph; edit?: {layerId:string;slot:number;shader:string} } | null>(null);
+/**
+ * The open Apparition Studio, or null. `graph` starts it on a graph;
+ * otherwise a template picker. `edit` names the Stage object it edits in
+ * context (layer, instance id, and the system it showed when opened).
+ */
+export interface StudioEdit {
+  layerId: string;
+  instance: string;
+  shader: string;
+}
+export const studioTarget = writable<{ graph?: ApparitionGraph; edit?: StudioEdit; stage?: string } | null>(null);
 /** The open generator dialog, or null. */
 export const generatorOpen = writable<boolean>(false);
 

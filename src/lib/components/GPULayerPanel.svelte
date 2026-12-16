@@ -327,6 +327,8 @@
     const groups = new Map<string, ParamControl[]>();
     for (const p of shaderDef.paramSchema) {
       if (shaderDef.id === "apparition-stage" && /^stage[0-3]System$/.test(p.key)) continue;
+      // Migrated stages are edited in the Stage outliner only: one store.
+      if (shaderDef.id === "apparition-stage" && Array.isArray(content?.params?.systems) && /^stage[0-3]/.test(p.key)) continue;
       if (!isParamVisible(p)) continue;
       const g = p.group ?? '';
       if (!groups.has(g)) groups.set(g, []);
