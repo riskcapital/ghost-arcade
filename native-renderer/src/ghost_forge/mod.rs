@@ -88,6 +88,10 @@ mod room_stills;
 #[cfg(test)]
 mod apparition_bench;
 #[cfg(test)]
+mod shot_stills;
+#[cfg(test)]
+mod cinematic_tests;
+#[cfg(test)]
 mod bench;
 #[cfg(test)]
 mod gate;
@@ -446,11 +450,23 @@ pub(crate) struct OpticsSettings {
     /// Internal render scale for temporal upscaling (0.5..=1.0; 1.0 = native).
     /// Values below 1.0 automatically enable TAA resolve to full output size.
     pub(crate) render_scale: f32,
+    /// The cinematic finishing chain (`optics.rs`): everything after bloom in
+    /// one fused pass (focus, motion blur, bloom, lens, AgX from a baked 3D
+    /// LUT, display-space grain and temporal dither). Off: today's chain,
+    /// unchanged, so existing looks keep their picture.
+    pub(crate) cinematic: bool,
+    /// Film grain in display space (0..1), mids only, new every frame.
+    pub(crate) grain: f32,
+    /// The AgX look baked into the LUT (`optics::ToneLook`).
+    pub(crate) tone: optics::ToneLook,
+    /// Rack focus: seconds for the focus distance to ease to a new mark
+    /// (0 = it jumps, as before).
+    pub(crate) rack_time: f32,
 }
 
 impl Default for OpticsSettings {
     fn default() -> Self {
-        Self { bloom: 0.06, streak: 0.04, dispersion: 0.0025, exposure: 1.0, shutter: 0.5, vignette: 0.35, dither: 1.0, max_coc: 28.0, aa: false, taa: false, ssr: 0.0, reactive_glass: false, render_scale: 1.0 }
+        Self { bloom: 0.06, streak: 0.04, dispersion: 0.0025, exposure: 1.0, shutter: 0.5, vignette: 0.35, dither: 1.0, max_coc: 28.0, aa: false, taa: false, ssr: 0.0, reactive_glass: false, render_scale: 1.0, cinematic: false, grain: 0.0, tone: optics::ToneLook::Punchy, rack_time: 0.0 }
     }
 }
 
@@ -554,6 +570,8 @@ pub(crate) const POST_PRELUDE: &str = r#"
 @group(0) @binding(7) var volume: texture_3d<f32>;
 @group(0) @binding(8) var tex_c: texture_2d<f32>;
 @group(0) @binding(9) var tex_d: texture_2d<f32>;
+@group(0) @binding(10) var tex_e: texture_2d<f32>;
+@group(0) @binding(11) var tex_f: texture_2d<f32>;
 
 struct FullOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
 
@@ -584,6 +602,10 @@ pub(crate) struct PostBindings<'a> {
     /// A fourth picture (binding 9, `tex_d`): the G-buffer's normal and
     /// roughness for temporal AA's reactive mask.
     pub(crate) d: Option<&'a wgpu::TextureView>,
+    /// Two more pictures (bindings 10 and 11, `tex_e`, `tex_f`): the fused
+    /// cinematic pass reads the velocity and the streak through them.
+    pub(crate) e: Option<&'a wgpu::TextureView>,
+    pub(crate) f: Option<&'a wgpu::TextureView>,
 }
 
 impl PostKit {
@@ -615,6 +637,8 @@ impl PostKit {
                 texture(7, wgpu::TextureViewDimension::D3, float),
                 texture(8, d2, float),
                 texture(9, d2, float),
+                texture(10, d2, float),
+                texture(11, d2, float),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -726,6 +750,7 @@ impl PostKit {
         });
         let view = |slot: Option<&'_ wgpu::TextureView>| slot.unwrap_or(&self.dummy_2d).clone();
         let (a, b, c, d) = (view(bindings.a), view(bindings.b), view(bindings.c), view(bindings.d));
+        let (e, f) = (view(bindings.e), view(bindings.f));
         let volume = bindings.volume.unwrap_or(&self.dummy_3d);
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
@@ -741,6 +766,8 @@ impl PostKit {
                 wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(volume) },
                 wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&c) },
                 wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&d) },
+                wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(&e) },
+                wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::TextureView(&f) },
             ],
         });
         let slot = bindings.timing.and_then(crate::pass_timing::slot);
@@ -1059,6 +1086,10 @@ impl GhostForge {
         uniforms.plume = self.plume;
         self.fog.prepare_smoke(device, scene.time, &mut uniforms.plume);
         self.optics.aa = scene.optics.aa;
+        self.optics.finish = scene.optics.cinematic.then_some(optics::FinishPass { grain: scene.optics.grain, tone: scene.optics.tone, streak: scene.optics.streak > 0.0 });
+        if scene.optics.cinematic {
+            self.optics.ensure_lut(device, queue, scene.optics.tone);
+        }
         self.moving = uniforms.view_proj != uniforms.prev_view_proj
             || scene.meshes.iter().any(|draw| draw.model != draw.prev_model)
             || !scene.splats.is_empty();
