@@ -49,6 +49,11 @@ export function classifyStageLoopCapability(layers: readonly Layer[]): StageLoop
         continue;
       }
       const def = getShaderDef(shaderId);
+      if (shaderId === 'forge-mercurial') {
+        // Stateful plankton, 4D splats and simulated smoke need a crossfade.
+        const p = { ...def?.defaultParams, ...layer.gpuLayerContent?.params };
+        if (p.grains === 0 && p.spores === 0 && !p.smokeEnabled) continue;
+      }
       if (def?.exactLoop) continue;
       unsupported.push(layer.name || def?.label || shaderId || 'GPU layer');
       continue;

@@ -87,6 +87,8 @@ export function suggestions(g: ApparitionGraph, selected: GraphNode | null, wire
       }
     }
   }
+  if (node?.type === 'school' && vacant('plankton')) insert('plankton', 'Reveal the wake', undefined, 'plankton');
+  if (node?.type === 'pelagic' && vacant('school')) insert('school', 'Add a ray school', undefined, 'school');
   if (mesh) insert('petals', 'Grow a petal fan', undefined, mesh);
   if (vacant('materialA')) insert('pbrMetal', 'Shape surface reflections', undefined, 'materialA');
   if (vacant('camera')) insert('camera', 'Frame the scene', undefined, 'camera');

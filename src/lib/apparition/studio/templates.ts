@@ -122,6 +122,17 @@ export const GRAPH_TEMPLATES: GraphTemplate[] = [
     ], 'Cables slung across the stage, ringing in harmonics with the music.'),
   },
   {
+    id: 'pelagic', label: 'Pelagic Observatory', description: 'Frame a living ocean through a constellation of mirror beads.',
+    make: () => ({ ...buildGraph('pelagic-observatory','Pelagic Observatory',[
+      ['beads','mirrorOrbs',{count:12}],['chrome','pbrMetal',{roughness:0.07,metallic:1}],
+      ['life','pelagic'],['school','school'],['snow','plankton'],['spores','thermocline'],
+      ['air','fluidSmoke',{density:0.18,swirl:0.8}],['cam','camera',{height:0.4,targetY:1.7,distance:8,lens:31,focus:7.5,bloom:0.08}],
+      ['key','spotlight'],['rim','rimLight'],['out','output'],
+    ],[['beads','out.meshA'],['chrome','out.materialA'],['life','out.pelagic'],['school','out.school'],
+      ['snow','out.plankton'],['spores','out.thermocline'],['air','out.fluid'],['cam','out.camera'],
+      ['key','out.lights'],['rim','out.lights']]), autoControls: true }),
+  },
+  {
     id: 'tide', label: 'Porcelain Tide', description: 'Warm light travels up a stack of fluted porcelain rims.',
     make: () => buildGraph('porcelain-tide','Porcelain Tide',[
       ['vessel','tide',{detail:'144'}],['glaze','pbrMetal',{albedo:[237,226,205],metallic:0,roughness:0.31,clearcoat:0.52,glow:1.2}],

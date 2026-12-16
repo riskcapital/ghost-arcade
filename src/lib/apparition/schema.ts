@@ -98,7 +98,11 @@ export interface StageDecl {
   fog?: { density?: number };
   optics?: { bloom?: number; exposure?: number };
   /** The shared fluid's smoke (needs the `fluid` capability). */
-  smoke?: { density?: number; swirl?: number; lift?: number };
+  smoke?: { density?: Ref<number>; swirl?: Ref<number>; lift?: Ref<number> };
+  pelagic?: Record<string, Ref<number>>;
+  school?: Record<string, Ref<number>>;
+  plankton?: Record<string, Ref<number>>;
+  thermocline?: Record<string, Ref<number>>;
   cloth?: ClothDecl[];
 }
 
@@ -326,7 +330,15 @@ function normalizeStage(s: Record<string, any>, bad: (m: string) => void): Stage
   }
   if (isObject(s.fog) && isNum(s.fog.density)) out.fog = { density: s.fog.density };
   if (isObject(s.optics)) out.optics = { bloom: isNum(s.optics.bloom) ? s.optics.bloom : undefined, exposure: isNum(s.optics.exposure) ? s.optics.exposure : undefined };
-  if (isObject(s.smoke)) out.smoke = { density: isNum(s.smoke.density) ? s.smoke.density : undefined, swirl: isNum(s.smoke.swirl) ? s.smoke.swirl : undefined, lift: isNum(s.smoke.lift) ? s.smoke.lift : undefined };
+  for (const key of ['smoke','pelagic','school','plankton','thermocline'] as const) {
+    const data = s[key];
+    if (!isObject(data)) continue;
+    const fields: Record<string, Ref<number>> = {};
+    for (const [name, v] of Object.entries(data)) {
+      if (isNum(v) || (typeof v === 'string' && v.startsWith('$'))) fields[name] = v;
+    }
+    out[key] = fields;
+  }
   if (Array.isArray(s.cloth)) {
     out.cloth = s.cloth.slice(0, 2).flatMap((c: unknown, i: number) => {
       if (!isObject(c) || !isVec3(c.position)) {

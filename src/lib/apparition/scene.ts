@@ -4,6 +4,7 @@
  * producer, like Molting Mill's) and the `apparition` producer carrying the
  * kernels and their packed params.
  */
+import { plankton, thermocline } from '../forge/pelagic';
 import type { ParamControl } from '$lib/renderer/gpuShaderTypes';
 import type { LiveEmitterSet } from '$lib/control/liveEmitters';
 import { PARAM_SLOTS, type ApparitionBundle, type ApparitionManifest, type Ref } from './schema';
@@ -156,9 +157,22 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
 
   // Engine services the bundle declared (capabilities): the shared fluid's
   // smoke, stirred by Conduct fingers, and cloth sheets.
+  const { pelagic, school, plankton: swarm, thermocline: spores } = manifest.stage;
+  if (pelagic || school) {
+    producers.push({
+      kind: 'mercurial', stageCamera: true, loopPeriod: 0,
+      mirrors: pelagic ? num(pelagic.mirrors, 32) : 0, medusae: pelagic ? num(pelagic.medusae, 24) : 0,
+      rays: school ? num(school.rays, 96) : 0, wakeStrength: num(school?.wakeStrength, 1.1),
+      scale: num(pelagic?.scale, 1), lifeSpeed: num(pelagic?.lifeSpeed, 1),
+      filament: num(pelagic?.filament, 1), thickness: num(pelagic?.thickness, 1),
+      seed: Math.round(num(pelagic?.seed, 407)), anemoneGlow: num(pelagic?.anemoneGlow, 1.1),
+    });
+  }
+  if (swarm) producers.push(plankton(Math.min(1000000, num(swarm.grains, 160000)), num(swarm.flow, 0.24), num(swarm.size, 0.006)));
+  if (spores && num(spores.gain, 0.85) > 0) producers.push(thermocline(num(spores.gain, 0.85), num(spores.curl, 0.24)));
   const caps = manifest.capabilities ?? [];
   const fluid = caps.includes('fluid') ? {
-    density: manifest.stage.smoke?.density ?? 0.75, swirl: manifest.stage.smoke?.swirl ?? 1.15, lift: manifest.stage.smoke?.lift ?? 0.48,
+    density: num(manifest.stage.smoke?.density, 0.75), swirl: num(manifest.stage.smoke?.swirl, 1.15), lift: num(manifest.stage.smoke?.lift, 0.48),
     impulses: (live?.emitters ?? []).slice(0, 4).map((e) => ({
       position: [target[0] + e.x * 1.2, target[1] + e.y * 1.2, target[2]], radius: 0.35,
       velocity: [e.vx * 2, e.vy * 2, 0], smoke: 0.2 * Math.min(1, e.force),

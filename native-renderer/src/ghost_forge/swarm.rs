@@ -76,7 +76,15 @@ fn simulate(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) g
         0.35 * sin(q.x * 0.9 + t * 0.31 + s) + 0.12,
         cos(q.y * 1.1 + q.x * 0.7 + t * 0.53) + 0.5 * cos(q.x * 1.7 + t * 0.19 + s),
     ) * flow + conducted(q);
-    var w = q + v * dt - swarm.center.xyz;
+    // A toroidal wake following the lead school in Mercurial.
+    var drift = v;
+    if swarm.extent.w > 0.0 {
+        let a = swarm.center.w - 0.45;
+        let axis = vec3f(-sin(a), 0, cos(a));
+        let d = q - vec3f(4.7*cos(a)-2., 2.8+2.*sin(2.*a), 4.7*sin(a)-4.);
+        drift += (cross(axis, d) + axis * 0.45) * (swarm.extent.w * 2.2 / (1. + dot(d,d)));
+    }
+    var w = q + drift * dt - swarm.center.xyz;
     let e = swarm.extent.xyz;
     w = w - 2.0 * e * floor((w + e) / (2.0 * e));
     p.pos_size = vec4f(swarm.center.xyz + w, p.pos_size.w);
@@ -258,6 +266,7 @@ pub(crate) struct Swarm {
     pub(crate) center: [f32; 3],
     pub(crate) extent: [f32; 3],
     pub(crate) flow: f32,
+    pub(crate) wake: [f32; 2],
     conduct: Conduct,
     shock: Shock,
     _particles: wgpu::Buffer,
@@ -316,7 +325,7 @@ impl Swarm {
                 wgpu::BindGroupEntry { binding: 3, resource: uniforms.as_entire_binding() },
             ],
         });
-        Self { count, center, extent, flow, conduct: Conduct::default(), shock: Shock::default(), _particles: source, visible, args, uniforms, group, last_time: None, sculpt: None }
+        Self { count, center, extent, flow, wake: [0.; 2], conduct: Conduct::default(), shock: Shock::default(), _particles: source, visible, args, uniforms, group, last_time: None, sculpt: None }
     }
 
     /// A data sculpture of `count` particles over `series_count` series.
@@ -344,8 +353,8 @@ impl Swarm {
         self.last_time = Some(time);
         self.shock.step(self.conduct.shake, shock_origin(&self.conduct, self.center), dt);
         let u = SwarmUniforms {
-            center: [self.center[0], self.center[1], self.center[2], 0.0],
-            extent: [self.extent[0], self.extent[1], self.extent[2], 0.0],
+            center: [self.center[0], self.center[1], self.center[2], self.wake[0]],
+            extent: [self.extent[0], self.extent[1], self.extent[2], self.wake[1]],
             motion: [time, dt, self.flow, if self.conduct.swirl { 1.0 } else { 0.0 }],
             forces: self.conduct.forces,
             shock: [self.shock.origin[0], self.shock.origin[1], self.shock.origin[2], self.shock.speed],
@@ -384,6 +393,13 @@ pub(crate) fn shock_origin(conduct: &Conduct, center: [f32; 3]) -> [f32; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn validate_school_wake() {
+        let src = format!("{FRAME_PRELUDE}{LIGHT_FNS}{SHADER}");
+        let m = naga::front::wgsl::parse_str(&src).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&src)));
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&m).unwrap();
+    }
 
     #[test]
     fn the_ipad_conducts_up_to_four_fingers() {

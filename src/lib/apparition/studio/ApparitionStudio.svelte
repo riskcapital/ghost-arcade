@@ -1178,7 +1178,9 @@
   .port.glass,
   .port.light,
   .port.camera,
-  .port.smoke {
+  .port.pelagic, .port.school { border-color: #65e3cb; }
+  .port.plankton, .port.thermocline { border-color: #eb9bce; }
+  .port.fluid, .port.smoke {
     border-color: #d9a85a;
   }
   .port.scalar,

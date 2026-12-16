@@ -95,6 +95,31 @@ fn hash_seed(i: usize) -> f32 {
 }
 
 impl GaussianCloud {
+    /// Two braided thermoclines of anisotropic spores. Built once, animated by the splat pass.
+    pub(crate) fn thermocline() -> Self {
+        const N: usize = 16384;
+        let gaussians = (0..N).map(|i| {
+            let phase = hash_seed(i) * std::f32::consts::TAU;
+            let strand = if i % 2 == 0 { 1.0 } else { -1.0 };
+            let width = hash_seed(i + N) - 0.5;
+            let r = 5.4 + strand * (phase * 3.0).cos() + width * 1.4;
+            let y = 2.1 + 2.6 * (phase * 2.0).sin() + strand * (phase * 3.0).sin() + 0.9 * width;
+            let half = -0.5 * phase;
+            let mut g = GpuGaussian {
+                home: [r * phase.cos() - 2.0, y, r * phase.sin() - 4.0, 0.16],
+                rot: [0.0, half.sin(), 0.0, half.cos()],
+                scale: [0.012, 0.012, 0.045 + 0.06 * width, hash_seed(i + N * 2)],
+                ..Default::default()
+            };
+            let tint = if strand > 0.0 { [0.08, 0.68, 0.95] } else { [0.95, 0.38, 0.14] };
+            for (c, value) in tint.into_iter().enumerate() {
+                g.set_sh(0, c, (value - 0.5) / SH_C0);
+            }
+            g
+        }).collect();
+        Self { gaussians, source_count: N as u64, native: true }
+    }
+
     /// Read a splat or point-cloud PLY, at most `max` Gaussians evenly over
     /// the file.
     pub(crate) fn read_ply(path: &Path, max: usize) -> Result<Self, String> {

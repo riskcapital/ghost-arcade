@@ -99,8 +99,7 @@ pub(crate) enum Producer {
     Apparition(Box<super::apparition::Spec>),
     /// A mapped facade of stones over a recessed live room (`blocks.rs`).
     Blocks(super::blocks::Settings),
-    /// Mercurial world passage (`mercurial.rs`): black mercury dunes, merging
-    /// lava-lamp forms, streamed luminous anemones and creatures.
+    /// Pelagic mirror bodies, medusae, silk and schooling rays.
     Mercurial(super::mercurial::Settings),
     /// A Gaussian splat cloud. `impulse` (0..1) is the beat: each rise
     /// shatters the cloud from `origin` (cloud units) and it springs back
@@ -1148,7 +1147,10 @@ impl ForgeLayer {
                 if let Some((swarm, _)) = self.swarm.as_mut() {
                     swarm.flow = *flow;
                     swarm.conduct(conduct);
-                    swarm.update(queue, time);
+                    swarm.wake = [0.; 2];
+                    if !desc.producers.iter().any(|p| matches!(p, Producer::Mercurial(_))) {
+                        swarm.update(queue, time);
+                    }
                 }
             }
             _ => self.swarm = None,
@@ -1421,11 +1423,16 @@ impl ForgeLayer {
         let mut mercurial_camera = None;
         if let Some(settings) = desc.producers.iter().find_map(|p| match p { Producer::Mercurial(s) => Some(s), _ => None }) {
             let aspect = self.forge.display_aspect.unwrap_or(self.width as f32 / self.height.max(1) as f32);
-            if self.mercurial.as_ref().is_none_or(|(seed, _)| *seed != settings.seed) {
+            if self.mercurial.is_none() {
                 self.mercurial = Some((settings.seed, super::mercurial::MercurialRuntime::new(device, settings.seed)));
             }
             if let Some((_, rt)) = self.mercurial.as_mut() {
-                mercurial_camera = Some(rt.update(queue, settings, desc.camera, time, aspect, desc.loop_period));
+                let view = rt.update(queue, encoder, settings, desc.camera, time, aspect, desc.loop_period);
+                if let Some((swarm, _)) = self.swarm.as_mut() {
+                    swarm.wake = rt.wake(settings, desc.loop_period);
+                    swarm.update(queue, time);
+                }
+                if !settings.stage_camera { mercurial_camera = Some(view); }
             }
             if let Some((_, rt)) = self.mercurial.as_ref() {
                 for (mesh, model, material, casts_shadow) in rt.draws(settings) {
@@ -1456,6 +1463,15 @@ impl ForgeLayer {
                     }
                 }
             }
+        }
+        const SPORES: &str = "builtin:thermocline";
+        if desc.producers.iter().any(|p| matches!(p, Producer::Splat { id, path, .. } if id == SPORES && path.is_empty())) {
+            if !self.splat_clouds.contains_key(SPORES) {
+                self.splat_clouds.insert(SPORES.to_string(), SplatCloud::new(device, &GaussianCloud::thermocline()));
+            }
+        } else {
+            self.splat_clouds.remove(SPORES);
+            self.splat_state.remove(SPORES);
         }
         let mut splats = Vec::new();
         for producer in &desc.producers {
