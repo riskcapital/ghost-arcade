@@ -59,14 +59,57 @@ pub(crate) enum Behavior {
     Vortex,
     Gills,
     SplitFlap,
+    /// Pure Cinema-4D-grade kinetic architectural relief wave (no gaps).
+    Sculpt,
+    /// Clean 3D scale-to-zero dissolve revealing transparent void below.
+    Dissolve,
+    /// Staggered architectural bars/blocks sliding & retracting like a curtain.
+    Curtain,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PlayMode {
+    Manual,
+    PingPong,
+    Loop,
+    Once,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Ease {
+    Smooth,
+    Bounce,
+    Sharp,
+    Linear,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Symmetry {
+    Off,
+    MirrorX,
+    MirrorY,
+    Quad,
+    Radial6,
+    Radial8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WaveShape {
+    Radial,
+    Linear,
+    Noise,
+    Rings,
+    Diamond,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Room {
     /// A live layer on the recessed plane.
     Layer,
-    /// Nothing: the opening is transparent.
+    /// Nothing: the opening is transparent (reveals layers below).
     Alpha,
+    /// Pure pitch-black gallery void (opaque black, standalone art).
+    Black,
     /// A standalone glowing room.
     Glow,
 }
@@ -95,6 +138,14 @@ pub(crate) struct Settings {
     /// Groove darkness 0..1.
     pub(crate) grout: f32,
     pub(crate) behavior: Behavior,
+    pub(crate) play_mode: PlayMode,
+    pub(crate) ease: Ease,
+    /// Whether the built-in transport is actively playing.
+    pub(crate) playing: bool,
+    /// Transport phase offset (seconds) used for One-Shot / Retrigger.
+    pub(crate) play_origin: f32,
+    pub(crate) symmetry: Symmetry,
+    pub(crate) wave_shape: WaveShape,
     pub(crate) open: f32,
     /// 0 top, 1 bottom, 2 left, 3 right.
     pub(crate) hinge: u8,
@@ -183,10 +234,41 @@ impl Settings {
             "vortex" => Behavior::Vortex,
             "gills" => Behavior::Gills,
             "splitFlap" => Behavior::SplitFlap,
+            "sculpt" => Behavior::Sculpt,
+            "dissolve" => Behavior::Dissolve,
+            "curtain" => Behavior::Curtain,
             _ => Behavior::Tiles,
+        };
+        let play_mode = match text("playMode") {
+            "pingpong" => PlayMode::PingPong,
+            "loop" => PlayMode::Loop,
+            "once" => PlayMode::Once,
+            _ => PlayMode::Manual,
+        };
+        let ease = match text("ease") {
+            "bounce" => Ease::Bounce,
+            "sharp" => Ease::Sharp,
+            "linear" => Ease::Linear,
+            _ => Ease::Smooth,
+        };
+        let symmetry = match text("symmetry") {
+            "mirrorX" => Symmetry::MirrorX,
+            "mirrorY" => Symmetry::MirrorY,
+            "quad" => Symmetry::Quad,
+            "radial6" => Symmetry::Radial6,
+            "radial8" => Symmetry::Radial8,
+            _ => Symmetry::Off,
+        };
+        let wave_shape = match text("waveShape") {
+            "radial" => WaveShape::Radial,
+            "noise" => WaveShape::Noise,
+            "rings" => WaveShape::Rings,
+            "diamond" => WaveShape::Diamond,
+            _ => WaveShape::Linear,
         };
         let room = match text("room") {
             "alpha" => Room::Alpha,
+            "black" => Room::Black,
             "glow" => Room::Glow,
             _ => Room::Layer,
         };
@@ -218,6 +300,12 @@ impl Settings {
             bevel: num(v, "bevel", 0.0, 0.3, 0.06),
             grout: num(v, "grout", 0.0, 1.0, 0.3),
             behavior,
+            play_mode,
+            ease,
+            playing: v.get("playing").and_then(Value::as_bool).unwrap_or(false),
+            play_origin: num(v, "playOrigin", -1.0e6, 1.0e6, 0.0),
+            symmetry,
+            wave_shape,
             open: num(v, "open", 0.0, 1.0, 0.0),
             hinge: match text("hinge") {
                 "bottom" => 1,
@@ -385,7 +473,7 @@ impl Settings {
         // the wall and shines outward through opening fissures and breaches,
         // driving real backlighting and volumetric light shafts.
         let breach = (open_amount + self.seam_glow * 0.35).clamp(0.0, 1.5);
-        if self.room != Room::Alpha && self.chamber_light > 0.01 && breach > 0.01 {
+        if !matches!(self.room, Room::Alpha | Room::Black) && self.chamber_light > 0.01 && breach > 0.01 {
             let ox = (self.wave_origin[0] - 0.5) * w * 0.65;
             let oy = FACADE_CENTER_Y + (0.5 - self.wave_origin[1]) * h * 0.65;
             let cavity_m = (self.cavity * unit).max(0.6);
@@ -555,7 +643,7 @@ fn clip_half_plane(poly: Vec<[f32; 2]>, origin: [f32; 2], normal: [f32; 2]) -> V
 }
 
 /// The cells' outlines for a layout, tiling the `w` x `h` frame (centred).
-fn outlines(layout: Layout, cols: u32, rows: u32, horizontal: bool, seed: u32, w: f32, h: f32) -> Vec<Vec<[f32; 2]>> {
+fn outlines(layout: Layout, cols: u32, rows: u32, horizontal: bool, seed: u32, symmetry: Symmetry, w: f32, h: f32) -> Vec<Vec<[f32; 2]>> {
     let (x0, y0) = (-w * 0.5, -h * 0.5);
     let mut cells = Vec::new();
     match layout {
@@ -636,16 +724,25 @@ fn outlines(layout: Layout, cols: u32, rows: u32, horizontal: bool, seed: u32, w
         }
         Layout::Voronoi => {
             // Seeded stratified Voronoi fracture: watertight convex stones clipped
-            // cleanly to the facade rectangle.
+            // cleanly to the facade rectangle. Respects MirrorX / MirrorY / Quad
+            // symmetry so fractures form striking symmetric geometric mandalas.
             let c = cols.max(1) as i32;
             let r = rows.max(1) as i32;
             let (cw, ch) = (w / c as f32, h / r as f32);
+            let sym_x = matches!(symmetry, Symmetry::MirrorX | Symmetry::Quad | Symmetry::Radial6 | Symmetry::Radial8);
+            let sym_y = matches!(symmetry, Symmetry::MirrorY | Symmetry::Quad | Symmetry::Radial6 | Symmetry::Radial8);
             let mut sites = Vec::with_capacity((c * r) as usize);
             for row in 0..r {
                 for col in 0..c {
-                    let idx = (row * c + col) as u32;
-                    let jx = 0.16 + 0.68 * hash(seed, idx, 0);
-                    let jy = 0.16 + 0.68 * hash(seed, idx, 1);
+                    let sc = if sym_x { col.min(c - 1 - col) } else { col };
+                    let sr = if sym_y { row.min(r - 1 - row) } else { row };
+                    let flip_x = sym_x && col > c - 1 - col;
+                    let flip_y = sym_y && row > r - 1 - row;
+                    let idx = (sr * c + sc) as u32;
+                    let mut jx = 0.16 + 0.68 * hash(seed, idx, 0);
+                    let mut jy = 0.16 + 0.68 * hash(seed, idx, 1);
+                    if flip_x { jx = 1.0 - jx; }
+                    if flip_y { jy = 1.0 - jy; }
                     let sx = x0 + (col as f32 + jx) * cw;
                     let sy = y0 + h - (row as f32 + jy) * ch;
                     sites.push([sx, sy]);
@@ -745,7 +842,7 @@ fn normalize2(v: [f32; 2]) -> [f32; 2] {
 impl Topology {
     pub(crate) fn build(s: &Settings, aspect: f32) -> Self {
         let (w, h) = (FACADE_HEIGHT * aspect.clamp(0.05, 20.0), FACADE_HEIGHT);
-        let mut polys = outlines(s.layout, s.cols, s.rows, s.horizontal, s.seed, w, h);
+        let mut polys = outlines(s.layout, s.cols, s.rows, s.horizontal, s.seed, s.symmetry, w, h);
         polys.truncate(MAX_CELLS);
         let unit = match s.layout {
             Layout::Louvers if s.horizontal => h / s.rows as f32,
@@ -893,6 +990,31 @@ fn smooth(t: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+fn apply_ease(ease: Ease, t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    match ease {
+        Ease::Linear => t,
+        Ease::Smooth => smooth(t),
+        Ease::Sharp => {
+            if t < 0.5 { 4.0 * t * t * t } else { 1.0 - (-2.0 * t + 2.0).powi(3) * 0.5 }
+        }
+        Ease::Bounce => {
+            // Subtle elastic architectural settle without popping past [0..1].
+            let s = smooth(t);
+            (s + (t * std::f32::consts::TAU * 1.5).sin() * 0.06 * (1.0 - t) * t * 4.0).clamp(0.0, 1.0)
+        }
+    }
+}
+
+/// Scale, rotate about `axis` through `pivot`, then move by `offset`.
+fn scale_about(pivot: [f32; 3], axis: [f32; 3], angle: f32, s: [f32; 3], offset: [f32; 3]) -> Mat4 {
+    let back = translation([-pivot[0], -pivot[1], -pivot[2]]);
+    let sc = super::camera::scale(s);
+    let rot = axis_angle(axis, angle);
+    let forth = translation([pivot[0] + offset[0], pivot[1] + offset[1], pivot[2] + offset[2]]);
+    mul(&forth, &mul(&rot, &mul(&sc, &back)))
+}
+
 /// Rotation by `angle` about a unit `axis` (column-major).
 fn axis_angle(axis: [f32; 3], angle: f32) -> Mat4 {
     let [x, y, z] = super::camera::normalize(axis);
@@ -936,19 +1058,106 @@ impl Settings {
         }
     }
 
-    /// Each cell's wave arrival, 0 (first) .. 1 (last).
+    /// Effective `open` progress from the built-in transport (Ping-Pong, Loop, Once, Manual).
+    pub(crate) fn animated_open(&self, time: f32, loop_period: f32) -> f32 {
+        self.animated_open_from(time, self.play_origin, loop_period)
+    }
+
+    pub(crate) fn animated_open_from(&self, time: f32, origin_time: f32, loop_period: f32) -> f32 {
+        if !self.playing || self.play_mode == PlayMode::Manual {
+            return self.open;
+        }
+        // Continuous travelling-wave behaviors keep full depth on Loop so the wave
+        // flows endlessly without a sawtooth reset at the loop boundary.
+        let continuous_wave = matches!(self.behavior, Behavior::Sculpt | Behavior::Ripple | Behavior::Gills);
+        if continuous_wave && self.play_mode == PlayMode::Loop {
+            return if self.open > 0.05 { self.open } else { 0.85 };
+        }
+        // Cycle speed: at speed = 0.5, one full sweep takes ~4.0 seconds (ping-pong cycle ~8 s).
+        let base_hz = (self.speed * 0.25).max(0.0);
+        if base_hz <= 1e-6 {
+            return self.open;
+        }
+        let hz = super::loop_rate(base_hz, loop_period);
+        let raw = match self.play_mode {
+            PlayMode::Manual => self.open,
+            PlayMode::PingPong => {
+                // Smooth 0 -> 1 -> 0 cycle; Sculpt breathes between 0.25 and 1.0 to stay sculptural.
+                let phase = ((time - origin_time).rem_euclid(1.0 / hz)) * hz;
+                let tri = if phase < 0.5 { phase * 2.0 } else { (1.0 - phase) * 2.0 };
+                let eased = apply_ease(self.ease, tri);
+                if self.behavior == Behavior::Sculpt { 0.25 + 0.75 * eased } else { eased }
+            }
+            PlayMode::Loop => {
+                let phase = ((time - origin_time) * hz).rem_euclid(1.0);
+                apply_ease(self.ease, phase)
+            }
+            PlayMode::Once => {
+                let elapsed = ((time - origin_time) * hz * 1.6).clamp(0.0, 1.0);
+                apply_ease(self.ease, elapsed)
+            }
+        };
+        raw.clamp(0.0, 1.0)
+    }
+
+    /// Fold elevation UV (0..1) through the active Symmetry mode.
+    fn fold_uv(&self, uv: [f32; 2], aspect: f32) -> ([f32; 2], f32, f32) {
+        let sx = if uv[0] < 0.5 { -1.0f32 } else { 1.0f32 };
+        let sy = if uv[1] < 0.5 { -1.0f32 } else { 1.0f32 };
+        match self.symmetry {
+            Symmetry::Off => (uv, 1.0, 1.0),
+            Symmetry::MirrorX => ([0.5 + (uv[0] - 0.5).abs(), uv[1]], sx, 1.0),
+            Symmetry::MirrorY => ([uv[0], 0.5 + (uv[1] - 0.5).abs()], 1.0, sy),
+            Symmetry::Quad => ([0.5 + (uv[0] - 0.5).abs(), 0.5 + (uv[1] - 0.5).abs()], sx, sy),
+            Symmetry::Radial6 | Symmetry::Radial8 => {
+                let folds = if self.symmetry == Symmetry::Radial6 { 6.0f32 } else { 8.0f32 };
+                let dx = (uv[0] - self.wave_origin[0]) * aspect;
+                let dy = uv[1] - self.wave_origin[1];
+                let r = (dx * dx + dy * dy).sqrt();
+                let sector = std::f32::consts::TAU / folds;
+                let mut a = dy.atan2(dx).rem_euclid(sector);
+                if a > sector * 0.5 {
+                    a = sector - a;
+                }
+                let fu = self.wave_origin[0] + (r * a.cos()) / aspect.max(0.1);
+                let fv = self.wave_origin[1] + r * a.sin();
+                ([fu, fv], sx, sy)
+            }
+        }
+    }
+
+    /// Each cell's wave arrival, 0 (first) .. 1 (last), respecting Symmetry and WaveShape.
     fn arrivals(&self, topo: &Topology) -> Vec<f32> {
         let aspect = topo.width / topo.height;
+        let shape = if self.radial && self.wave_shape == WaveShape::Linear {
+            WaveShape::Radial
+        } else {
+            self.wave_shape
+        };
         let raw: Vec<f32> = topo
             .cells
             .iter()
             .map(|c| {
-                if self.radial {
-                    let d = [(c.uv[0] - self.wave_origin[0]) * aspect, c.uv[1] - self.wave_origin[1]];
-                    (d[0] * d[0] + d[1] * d[1]).sqrt()
-                } else {
-                    let a = self.wave_angle.to_radians();
-                    c.uv[0] * aspect * a.cos() + c.uv[1] * a.sin()
+                let (uv, _, _) = self.fold_uv(c.uv, aspect);
+                let dx = (uv[0] - self.wave_origin[0]) * aspect;
+                let dy = uv[1] - self.wave_origin[1];
+                match shape {
+                    WaveShape::Radial => (dx * dx + dy * dy).sqrt(),
+                    WaveShape::Diamond => dx.abs() + dy.abs(),
+                    WaveShape::Rings => {
+                        let r = (dx * dx + dy * dy).sqrt();
+                        (r * 3.2).sin() * 0.5 + 0.5
+                    }
+                    WaveShape::Noise => {
+                        let qx = (uv[0] * 128.0).round() as u32;
+                        let qy = (uv[1] * 128.0).round() as u32;
+                        let key = qx.wrapping_mul(73856093) ^ qy.wrapping_mul(19349663);
+                        hash(self.seed, key, 0)
+                    }
+                    WaveShape::Linear => {
+                        let a = self.wave_angle.to_radians();
+                        uv[0] * aspect * a.cos() + uv[1] * a.sin()
+                    }
                 }
             })
             .collect();
@@ -975,12 +1184,25 @@ impl Settings {
         };
         let loop_rate = super::loop_rate(self.speed * 0.5, loop_period);
         let floor_y = FACADE_CENTER_Y - h * 0.52;
-        topo.cells
+        let aspect = w / h.max(1e-4);
+        let is_sculpt_family = matches!(self.behavior, Behavior::Sculpt | Behavior::Pistons | Behavior::Ripple);
+        let mut poses: Vec<Pose> = topo
+            .cells
             .iter()
             .enumerate()
             .zip(arrivals)
             .map(|((idx, cell), arrival)| {
-                let [h0, h1, h2] = cell.hash;
+                let (fuv, sym_sx, sym_sy) = self.fold_uv(cell.uv, aspect);
+                // When symmetry is active, derive cell randomness from folded coordinates so
+                // mirrored blocks move in crisp geometric unison.
+                let [h0, h1, h2] = if self.symmetry == Symmetry::Off {
+                    cell.hash
+                } else {
+                    let qx = (fuv[0] * 128.0).round() as u32;
+                    let qy = (fuv[1] * 128.0).round() as u32;
+                    let key = qx.wrapping_mul(73856093) ^ qy.wrapping_mul(19349663);
+                    [hash(self.seed, key, 0), hash(self.seed, key, 1), hash(self.seed, key, 2)]
+                };
                 let Some(free) = self.freedom(cell) else {
                     // An opening: no masonry.
                     return Pose { rows: [[0.0; 4]; 3], extra: [1.0, h0, 0.0, 0.0] };
@@ -1000,6 +1222,47 @@ impl Settings {
                 };
                 let mut stress = stress;
                 let m = match self.behavior {
+                    Behavior::Sculpt => {
+                        // Pure Cinema-4D-grade kinetic cube relief wave (no holes/gaps):
+                        // silky multi-harmonic architectural extrusion driven by time & open.
+                        let t_wave = time * loop_rate * 1.15;
+                        let u_s = fuv[0];
+                        let v_s = fuv[1];
+                        let w1 = (std::f32::consts::TAU * (arrival * 1.65 - t_wave)).sin();
+                        let w2 = (std::f32::consts::TAU * (u_s * 1.4 + v_s * 0.9 - t_wave * 0.65)).cos();
+                        let w3 = (std::f32::consts::TAU * (v_s * 2.2 - u_s * 1.1 + t_wave * 0.5)).sin();
+                        let combined = (0.58 * w1 + 0.27 * w2 + 0.15 * w3) * 0.5 + 0.5;
+                        let amp = (0.25 + 0.75 * open) * free;
+                        let z = self.extrusion * unit * 1.15 * amp * combined;
+                        stress = 0.0;
+                        translation([0.0, 0.0, z])
+                    }
+                    Behavior::Dissolve => {
+                        // Razor-sharp graphic 3D scale-to-zero dissolve revealing transparent void.
+                        let t = apply_ease(self.ease, p);
+                        let s_val = (1.0 - t).powf(1.25);
+                        if s_val < 0.012 {
+                            return Pose { rows: [[0.0; 4]; 3], extra: [1.0, h0, 0.0, -2.0] };
+                        }
+                        let twist = t * self.turn.min(180.0).to_radians() * 0.5 * sym_sx;
+                        let retract = -t * unit * 0.55 * self.extrusion.abs().max(0.4);
+                        scale_about([cx, cy, -depth * 0.5], [0.2 * sym_sy, 1.0, 0.35 * sym_sx], twist, [s_val, s_val, s_val], [0.0, 0.0, retract])
+                    }
+                    Behavior::Curtain => {
+                        // Staggered architectural bars/blocks sliding & retracting like a kinetic shutter.
+                        let t = apply_ease(self.ease, p);
+                        let s_axis = (1.0 - t * 0.99).max(0.0);
+                        if s_axis < 0.015 {
+                            return Pose { rows: [[0.0; 4]; 3], extra: [1.0, h0, 0.0, -2.0] };
+                        }
+                        let slide = t * unit * (1.2 + 0.9 * h0) * if self.horizontal { sym_sx } else { sym_sy };
+                        let (scale_v, off) = if self.horizontal {
+                            ([s_axis, 1.0 - t * 0.25, 1.0], [slide, 0.0, -t * unit * 0.35])
+                        } else {
+                            ([1.0 - t * 0.25, s_axis, 1.0], [0.0, -slide, -t * unit * 0.35])
+                        };
+                        scale_about([cx, cy, -depth * 0.5], [0.0, 0.0, 1.0], 0.0, scale_v, off)
+                    }
                     Behavior::Gills => {
                         // A travelling inhale opens the scales, followed by a
                         // longer release. The joint glows just ahead of the lift.
@@ -1151,13 +1414,35 @@ impl Settings {
                 let moved = (travel / (0.5 * unit)).max(turn / 30f32.to_radians());
                 Pose::from_mat_full(&m, moved, h0, stress, (c1[2] - c0[2]) / unit.max(0.05))
             })
-            .collect()
+            .collect();
+        // Second pass for sculptural relief walls (Sculpt / Pistons / Ripple): compute silky
+        // neighbor-height Ambient Occlusion per cell and pack into `extra[2]` for front faces.
+        if is_sculpt_family {
+            let zs: Vec<f32> = poses.iter().map(|p| p.extra[3]).collect();
+            for (i, cell) in topo.cells.iter().enumerate() {
+                let z_self = zs[i];
+                let mut sum_higher = 0.0f32;
+                let mut max_higher = 0.0f32;
+                let mut count = 0.0f32;
+                for nb in &cell.neighbors {
+                    if let Some(j) = nb {
+                        let diff = (zs[*j as usize] - z_self).max(0.0);
+                        sum_higher += diff;
+                        max_higher = max_higher.max(diff);
+                        count += 1.0;
+                    }
+                }
+                let avg = if count > 0.0 { sum_higher / count } else { 0.0 };
+                poses[i].extra[2] = (avg * 0.7 + max_higher * 0.45).clamp(0.0, 0.88);
+            }
+        }
+        poses
     }
 }
 
 /// The GPU side: rest vertices, poses, the skinned wall and the room plane.
 pub(crate) struct Engine {
-    key: Option<(Layout, u32, u32, bool, u32, u32, u32, u32, bool)>,
+    key: Option<(Layout, u32, u32, bool, u32, u32, u32, u32, bool, Symmetry)>,
     pub(crate) topology: Option<Topology>,
     pipeline: wgpu::ComputePipeline,
     buffers: Option<(wgpu::Buffer, wgpu::Buffer, wgpu::Buffer, wgpu::BindGroup)>,
@@ -1166,6 +1451,7 @@ pub(crate) struct Engine {
     memory: AsymmetricMemory,
     vertices: u32,
     pub(crate) last_open: f32,
+    once_anchor: Option<(u32, f32)>,
 }
 
 impl Engine {
@@ -1196,6 +1482,7 @@ impl Engine {
             memory: AsymmetricMemory::default(),
             vertices: 0,
             last_open: 0.0,
+            once_anchor: None,
         }
     }
 
@@ -1253,17 +1540,31 @@ impl Engine {
 
     /// Pose the wall for this frame and skin it on the GPU.
     pub(crate) fn update(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, s: &Settings, time: f32, aspect: f32, loop_period: f32) {
-        let key = (s.layout, s.cols, s.rows, s.horizontal, aspect.to_bits(), s.depth.to_bits(), s.bevel.to_bits(), s.seed, matches!(s.behavior, Behavior::Louvers | Behavior::SplitFlap));
+        let key = (s.layout, s.cols, s.rows, s.horizontal, aspect.to_bits(), s.depth.to_bits(), s.bevel.to_bits(), s.seed, matches!(s.behavior, Behavior::Louvers | Behavior::SplitFlap), s.symmetry);
         if self.key != Some(key) {
             self.rebuild(device, s, aspect);
             self.key = Some(key);
         }
+        let origin_time = if s.play_mode == PlayMode::Once && s.playing {
+            let token = s.play_origin.to_bits();
+            match self.once_anchor {
+                Some((t, anchor)) if t == token => anchor,
+                _ => {
+                    self.once_anchor = Some((token, time));
+                    time
+                }
+            }
+        } else {
+            self.once_anchor = None;
+            0.0
+        };
+        let base_open = s.animated_open_from(time, origin_time, loop_period);
         // Audio pushes the wall open and lets it heal with Memory.
         let open = if s.audio > 0.0 {
             let [_, _, released, _] = self.memory.advance_loop(time, 1.0, s.bands[0] * s.audio, (s.bands[1] * s.audio).min(1.0), s.memory, 0.0, loop_period);
-            (s.open + released * 0.5).min(1.0)
+            (base_open + released * 0.5).min(1.0)
         } else {
-            s.open
+            base_open
         };
         self.last_open = open;
         let (Some(topo), Some((_, poses, params, group))) = (self.topology.as_ref(), self.buffers.as_ref()) else { return };
@@ -1333,12 +1634,13 @@ impl Engine {
     /// frame (every level) and its source rectangle.
     pub(crate) fn draws<'a>(&'a self, s: &Settings, room: Option<&'a (wgpu::TextureView, [f32; 4])>) -> Vec<MeshDraw<'a>> {
         let Some(wall) = self.wall.as_ref() else { return Vec::new() };
-        // Alpha: nothing behind the wall, and nothing borrowed from it.
+        // Alpha / Black: nothing behind the wall, and nothing borrowed from it.
+        let no_room = matches!(s.room, Room::Alpha | Room::Black);
         let room = if s.room == Room::Layer { room } else { None };
         let source = room.map(|(_, rect)| *rect).unwrap_or([s.glow_color[0], s.glow_color[1], s.glow_color[2], 0.0]);
-        let gain = if s.room == Room::Alpha { 0.0 } else { s.room_gain };
-        let back_shows_room = if matches!(s.behavior, Behavior::Louvers | Behavior::SplitFlap) && s.room != Room::Alpha { 1.0 } else { 0.0 };
-        let trans = if s.room != Room::Alpha { s.translucency } else { 0.0 };
+        let gain = if no_room { 0.0 } else { s.room_gain };
+        let back_shows_room = if matches!(s.behavior, Behavior::Louvers | Behavior::SplitFlap) && !no_room { 1.0 } else { 0.0 };
+        let trans = if !no_room { s.translucency } else { 0.0 };
         let look = |kind: f32| ModelLook {
             mode: LOOK_MODE,
             p: [kind, gain, s.room_shadow, s.bounce],
@@ -1357,7 +1659,7 @@ impl Engine {
             look: Some(look(1.0)),
             texture,
         }];
-        if s.room != Room::Alpha {
+        if !no_room {
             draws.push(MeshDraw {
                 mesh: &self.room,
                 model: IDENTITY,
@@ -1535,13 +1837,16 @@ fn map_blocks_surface(world: vec3f, n: vec3f, uv: vec2f, color: vec4f) -> Blocks
     let exposure = color.g;
     let stone_seed = color.b;
     let extra_a = color.a;
-    // Organic per-stone tonal & warm/cool shift so stonework never looks like flat plastic clones.
-    let tone = 0.91 + 0.18 * stone_seed;
-    let warmth = mix(vec3f(0.96, 0.99, 1.03), vec3f(1.04, 1.0, 0.95), fract(stone_seed * 3.73));
+    // Organic per-stone tonal & warm/cool shift scaled gently by groove shade so pure gallery white stays clean.
+    let var_amt = 0.25 + 0.75 * clamp(aux.y, 0.0, 1.0);
+    let tone = mix(1.0, 0.92 + 0.16 * stone_seed, var_amt);
+    let warmth = mix(vec3f(1.0), mix(vec3f(0.97, 0.99, 1.02), vec3f(1.03, 1.0, 0.96), fract(stone_seed * 3.73)), var_amt);
     s.albedo *= tone * warmth;
     // Distance attenuation: blocks that fly far forward lose interior chamber glow naturally.
     let dist_atten = exp(-max(0.0, world.z) * 1.15);
     if (part == 0u) {
+        // Silky inter-block ambient occlusion when recessed next to protruding neighbors (C4D clay look).
+        s.albedo *= 1.0 - 0.42 * extra_a;
         // Sample the original facade coordinates carried by each vertex.
         // Pigment receives the rig and shadows. Emission preserves video in darkness.
         if (draw.look0.z > 0.0) {
@@ -1650,7 +1955,7 @@ mod tests {
 
     #[test]
     fn blocks_rest_pose_is_identity_and_flush() {
-        for behavior in ["tiles", "crumble", "explode", "louvers", "pistons", "origami", "ripple", "vortex", "gills", "splitFlap"] {
+        for behavior in ["tiles", "crumble", "explode", "louvers", "pistons", "origami", "ripple", "vortex", "gills", "splitFlap", "sculpt", "dissolve", "curtain"] {
             let s = settings(json!({ "behavior": behavior }));
             let topo = Topology::build(&s, 16.0 / 9.0);
             for pose in s.poses(&topo, 0.0, 3.0) {
@@ -1741,5 +2046,30 @@ mod tests {
         assert_eq!(s.open, 1.0);
         assert_eq!(s.depth, 0.05);
         assert!(s.cavity > s.depth);
+    }
+
+    #[test]
+    fn blocks_transport_symmetry_and_sculpt_ao() {
+        // Ping-Pong starts at 0, peaks at 1 mid-cycle, returns to 0.
+        let pp = settings(json!({ "playing": true, "playMode": "pingpong", "speed": 1.0, "ease": "linear", "behavior": "dissolve" }));
+        assert!(pp.animated_open(0.0, 0.0) < 1e-4);
+        assert!((pp.animated_open(2.0, 0.0) - 1.0).abs() < 1e-4);
+        assert!(pp.animated_open(4.0, 0.0) < 1e-4);
+        // Sculpt on Loop holds continuous sculptural depth without a sawtooth reset.
+        let sc = settings(json!({ "playing": true, "playMode": "loop", "behavior": "sculpt", "open": 0.85, "cols": 10, "rows": 6 }));
+        assert!((sc.animated_open(0.0, 0.0) - 0.85).abs() < 1e-4);
+        assert!((sc.animated_open(3.99, 0.0) - 0.85).abs() < 1e-4);
+        // Sculpt neighbor AO pass populates crevice darkness for recessed blocks.
+        let topo = Topology::build(&sc, 16.0 / 9.0);
+        let poses = sc.poses(&topo, 0.85, 1.2);
+        assert!(poses.iter().any(|p| p.extra[2] > 0.05), "sculpt must compute neighbor crevice AO");
+        // Quad-symmetric Voronoi still tiles the frame exactly.
+        let vor = settings(json!({ "layout": "voronoi", "symmetry": "quad", "cols": 8, "rows": 5 }));
+        let vtopo = Topology::build(&vor, 16.0 / 9.0);
+        let area: f32 = vtopo.cells.iter().map(|c| {
+            let n = c.poly.len();
+            0.5 * (0..n).map(|i| c.poly[i][0] * c.poly[(i + 1) % n][1] - c.poly[(i + 1) % n][0] * c.poly[i][1]).sum::<f32>().abs()
+        }).sum();
+        assert!((area - vtopo.width * vtopo.height).abs() < 1e-2, "quad Voronoi area mismatch: {area}");
     }
 }

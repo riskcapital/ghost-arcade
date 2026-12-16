@@ -36,7 +36,7 @@ describe('Map Blocks content', () => {
     expect(c.cols * c.rows).toBeLessThanOrEqual(MAP_BLOCKS_MAX_CELLS);
     expect(Number.isInteger(c.rows) && Number.isInteger(c.seed)).toBe(true);
     expect(c.depth).toBe(0.05);
-    expect(c.lightAngle).toBe(-55);
+    expect(c.lightAngle).toBe(-52);
     expect(c.waveOrigin).toEqual([1, 0]);
   });
 
@@ -95,7 +95,7 @@ describe('Map Blocks roles', () => {
 
 describe('Map Blocks room source', () => {
   it('refuses itself, missing layers and feedback through another wall', () => {
-    const layers = [wall('a', { revealLayerId: 'b' }, 'Front'), wall('b', { revealLayerId: 'a' }, 'Back'), media('clip')];
+    const layers = [wall('a', { room: 'layer', revealLayerId: 'b' }, 'Front'), wall('b', { room: 'layer', revealLayerId: 'a' }, 'Back'), media('clip')];
     expect(mapBlocksRevealProblem('a', 'a', layers)).toMatch(/itself/);
     expect(mapBlocksRevealProblem('a', 'gone', layers)).toMatch(/missing/);
     expect(mapBlocksRevealProblem('a', 'b', layers)).toBe('Feedback: Front → Back → Front');
@@ -104,7 +104,7 @@ describe('Map Blocks room source', () => {
   });
 
   it('describes the wall for the core, its room a layer frame', () => {
-    const layers = [wall('w', { revealLayerId: 'clip', open: 0.5, material: 'chrome', bloom: 0.4, lightShafts: 0.25 }), media('clip')];
+    const layers = [wall('w', { room: 'layer', revealLayerId: 'clip', open: 0.5, material: 'chrome', bloom: 0.4, lightShafts: 0.25 }), media('clip')];
     const params = mapBlocksForgeParams(layers[0], layers);
     expect(params.forge.revealSource).toBe('layer-frame:clip');
     const p = params.forge.producers[0];
@@ -119,7 +119,7 @@ describe('Map Blocks room source', () => {
   });
 
   it('stands a dim glowing room in for a missing or looping source', () => {
-    const lone = wall('w', { revealLayerId: 'gone', roomGain: 2 });
+    const lone = wall('w', { room: 'layer', revealLayerId: 'gone', roomGain: 2 });
     const params = mapBlocksForgeParams(lone, [lone]);
     expect('revealSource' in params.forge).toBe(false);
     expect(params.forge.producers[0].room).toBe('glow');
@@ -137,7 +137,7 @@ describe('Map Blocks room source', () => {
 });
 
 it('keeps front media independent of the chamber, including transparent openings', () => {
-  const layers = [wall('w', { facadeLayerId: 'ink', revealLayerId: 'inside', facadeEmission: 0.7 }), media('ink'), media('inside')];
+  const layers = [wall('w', { room: 'layer', facadeLayerId: 'ink', revealLayerId: 'inside', facadeEmission: 0.7 }), media('ink'), media('inside')];
   expect(mapBlocksForgeParams(layers[0], layers).forge).toMatchObject({
     facadeSource: 'layer-frame:ink', revealSource: 'layer-frame:inside', facadeEmission: 0.7,
   });
@@ -145,7 +145,7 @@ it('keeps front media independent of the chamber, including transparent openings
   expect(cut.facadeSource).toBe('layer-frame:ink');
   expect(cut.revealSource).toBeUndefined();
   expect(mapBlocksForgeParams(wall('w', { facadeLayerId: 'ink', facadeMix: 0 }), layers).forge.facadeSource).toBeUndefined();
-  expect(mapBlocksRevealProblem('w', 'b', [...layers, wall('b', { facadeLayerId: 'c' }), wall('c', { revealLayerId: 'w' })])).toMatch(/Feedback/);
+  expect(mapBlocksRevealProblem('w', 'b', [...layers, wall('b', { facadeLayerId: 'c' }), wall('c', { room: 'layer', revealLayerId: 'w' })])).toMatch(/Feedback/);
 });
 
 it('applies both kinetic looks without replacing mapped sources or painted roles', () => {
