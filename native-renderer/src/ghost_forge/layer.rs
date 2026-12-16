@@ -1579,6 +1579,7 @@ impl ForgeLayer {
             particles: None,
             swarm: self.sculpture.as_ref().map(|(swarm, _, _)| swarm).or(self.swarm.as_ref().map(|(swarm, _)| swarm)),
             splats,
+            fields: Vec::new(),
             time,
         };
         {

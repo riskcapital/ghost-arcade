@@ -318,6 +318,7 @@ fn ghost_forge_renders_the_look_development_stills() {
             particles: Some((&particle_buffer, dust.len() as u32)),
             swarm: None,
             splats: Vec::new(),
+            fields: Vec::new(),
             time,
         };
         // Settle the fog history, then time the full frame (two in flight).
