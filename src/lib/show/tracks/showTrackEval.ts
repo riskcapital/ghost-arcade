@@ -214,6 +214,9 @@ export interface ShowTrackClipState {
   localTime: number;
   /** Length of the clip on the timeline, seconds (drives Map Blocks stretch-to-fit progress). */
   duration?: number;
+  /** A text block: the lines of the text blocks just before and after it on the row (a lyric scroll shows them). */
+  prevLine?: string;
+  nextLine?: string;
   /** The block's own blend mode (unset: the piece's). */
   blendMode?: BlendMode;
 }
@@ -398,6 +401,23 @@ export function crossfadeAt(
   return null;
 }
 
+/** The lines of the text blocks next to a text block (within a few seconds), for a lyric scroll. */
+function neighbourLines(clips: readonly ShowLayerClip[], clip: ShowLayerClip): { prevLine?: string; nextLine?: string } {
+  let prev: ShowLayerClip | null = null;
+  let next: ShowLayerClip | null = null;
+  const end = clip.startTime + clip.duration;
+  for (const c of clips) {
+    if (c === clip || c.media.kind !== 'text' || !c.media.text?.trim()) continue;
+    const cEnd = c.startTime + c.duration;
+    if (cEnd <= clip.startTime + 1e-6 && clip.startTime - cEnd < 6 && (!prev || c.startTime > prev.startTime)) prev = c;
+    if (c.startTime >= end - 1e-6 && c.startTime - end < 6 && (!next || c.startTime < next.startTime)) next = c;
+  }
+  return {
+    ...(prev ? { prevLine: prev.media.text!.trim() } : {}),
+    ...(next ? { nextLine: next.media.text!.trim() } : {}),
+  };
+}
+
 function clipStateAt(
   clips: readonly ShowLayerClip[],
   clip: ShowLayerClip,
@@ -427,6 +447,7 @@ function clipStateAt(
     loopStart: clipLoopStart(runFirst),
     localTime: t - clip.startTime,
     duration: clip.duration,
+    ...(clip.media.kind === 'text' ? neighbourLines(clips, clip) : {}),
     ...(clip.blendMode ? { blendMode: clip.blendMode } : {}),
   };
 }

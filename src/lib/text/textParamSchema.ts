@@ -36,6 +36,16 @@ export const TEXT_AUTOMATABLE_PARAMS: readonly TextParamDescriptor[] = [
   p('lightAngle', 'Light angle', '3D', 0, 360, 1, 45),
   p('bevelSize', 'Bevel', '3D', 0, 10, 0.5, 0),
   p('highlight.dim', 'Words to come', 'Lyric highlight', 0, 1, 0.05, 0.4),
+  // A lyric look (no effect while the text has none, or Classic).
+  p('lyricLook.punch', 'Punch', 'Lyric look', 0, 1, 0.01, 0.4),
+  p('lyricLook.glow', 'Glow', 'Lyric look', 0, 1, 0.01, 0.4),
+  p('lyricLook.sparks', 'Sparks', 'Lyric look', 0, 1, 0.01, 0),
+  p('lyricLook.drift', 'Drift', 'Lyric look', 0, 1, 0.01, 0.15),
+  p('lyricLook.activeAmount', 'Sung word', 'Lyric look', 0, 1, 0.01, 0.6),
+  p('lyricLook.revealLength', 'In length', 'Lyric look', 0.08, 1.2, 0.01, 0.32),
+  p('lyricLook.exitLength', 'Out length', 'Lyric look', 0.08, 1.5, 0.01, 0.36),
+  p('lyricLook.varA', 'Variation A', 'Lyric look', 0, 1, 0.01, 0.5),
+  p('lyricLook.varB', 'Variation B', 'Lyric look', 0, 1, 0.01, 0.5),
 ];
 
 /** A dot path's number in an object, or undefined. */

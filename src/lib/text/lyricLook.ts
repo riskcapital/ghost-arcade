@@ -30,6 +30,13 @@ export const LYRIC_ACTIVES: ReadonlyArray<{ id: LyricActiveKind; label: string }
   { id: 'pop', label: 'Pop' },
 ];
 
+export const LYRIC_LAYOUTS: ReadonlyArray<{ id: NonNullable<LyricLook['layout']>; label: string; hint: string }> = [
+  { id: 'centre', label: 'Line', hint: 'The text where it is set: its size, alignment and position' },
+  { id: 'stack', label: 'Stack', hint: 'A poster column: rows of a few words, the hero words large' },
+  { id: 'one', label: 'One word', hint: 'One word at a time, as large as fits' },
+  { id: 'scroll', label: 'Scroll', hint: 'The line glides into the middle; the lines before and after stay, dimmed' },
+];
+
 export const LYRIC_EXITS: ReadonlyArray<{ id: LyricExitKind; label: string }> = [
   { id: 'none', label: 'Cut' },
   { id: 'fade', label: 'Fade' },
@@ -55,6 +62,7 @@ export function decodeSet(varA: number): string {
 export const DEFAULT_LYRIC_LOOK: LyricLook = {
   preset: 'classic',
   unit: 'word',
+  layout: 'centre',
   reveal: 'none',
   revealLength: 0.32,
   active: 'none',
@@ -101,8 +109,8 @@ export const LYRIC_PRESETS: ReadonlyArray<LyricPreset> = [
   {
     id: 'ink-well', name: 'Ink Well', blurb: 'Ink fills each word from the baseline, wobbling as it settles.',
     varLabels: ['Viscosity', 'Wet edge'],
-    look: { unit: 'word', reveal: 'ink', revealLength: 0.42, active: 'inkSweep', activeAmount: 0.5, exit: 'blur', exitLength: 0.4, accent: '#3a2fd1', edge: '#0a0c14', varA: 0.55, varB: 0.6, punch: 0.2, glow: 0, sparks: 0, drift: 0.08 },
-    style: { fontFamily: 'Cabinet Grotesk', fontWeight: 800, color: '#121720' },
+    look: { unit: 'word', layout: 'stack', reveal: 'ink', revealLength: 0.42, active: 'inkSweep', activeAmount: 0.5, exit: 'blur', exitLength: 0.4, accent: '#9a8cff', edge: '#3b2fd6', varA: 0.55, varB: 0.6, punch: 0.2, glow: 0, sparks: 0, drift: 0.08 },
+    style: { fontFamily: 'Cabinet Grotesk', fontWeight: 800, color: '#f1ede4' },
   },
   {
     id: 'cipher', name: 'Cipher', blurb: 'Letters cycle through symbols and lock in one by one.',
@@ -119,14 +127,14 @@ export const LYRIC_PRESETS: ReadonlyArray<LyricPreset> = [
   {
     id: 'follow-spot', name: 'Follow Spot', blurb: 'Only the word being sung is lit; a pool of light follows the voice.',
     varLabels: ['Spot size', 'Pool light'],
-    look: { unit: 'word', reveal: 'spot', revealLength: 0.28, active: 'lift', activeAmount: 0.45, exit: 'blur', exitLength: 0.4, accent: '#fff4dc', edge: '#ffecc8', dim: 0.32, varA: 0.5, varB: 0.6, punch: 0.35, glow: 0.3, sparks: 0, drift: 0.12 },
+    look: { unit: 'word', layout: 'scroll', reveal: 'spot', revealLength: 0.28, active: 'lift', activeAmount: 0.45, exit: 'blur', exitLength: 0.4, accent: '#fff4dc', edge: '#ffecc8', dim: 0.32, varA: 0.5, varB: 0.6, punch: 0.35, glow: 0.3, sparks: 0, drift: 0.12 },
     style: { fontFamily: 'Satoshi', fontWeight: 700, color: '#f6f3ee' },
   },
   {
     id: 'poster-punch', name: 'Poster Punch', blurb: 'Words rise up from a hard baseline, punch on the beat and fall away.',
     varLabels: ['Tilt', 'Hero size'],
-    look: { unit: 'word', reveal: 'rise', revealLength: 0.26, active: 'weight', activeAmount: 0.7, exit: 'fall', exitLength: 0.5, accent: '#fff6ea', edge: '#fff6ea', varA: 0.4, varB: 0.6, punch: 0.6, glow: 0, sparks: 0, drift: 0 },
-    style: { fontFamily: 'Cabinet Grotesk', fontWeight: 800, color: '#0b0b0d' },
+    look: { unit: 'word', layout: 'stack', reveal: 'rise', revealLength: 0.26, active: 'weight', activeAmount: 0.7, exit: 'fall', exitLength: 0.5, accent: '#ff5a3c', edge: '#ff5a3c', varA: 0.4, varB: 0.6, punch: 0.6, glow: 0, sparks: 0, drift: 0 },
+    style: { fontFamily: 'Cabinet Grotesk', fontWeight: 800, color: '#f4efe6' },
   },
 ];
 
@@ -153,4 +161,28 @@ export function lyricLookAtlasChars(content: Pick<TextContent, 'lyricLook'>): st
   const look = activeLyricLook(content);
   if (!look || (look.reveal !== 'decode' && look.exit !== 'decode')) return '';
   return decodeSet(look.varA);
+}
+
+/** The next stress a click gives a word: none → hero → soft → none. */
+export function nextStress(stress: 'hero' | 'soft' | undefined): 'hero' | 'soft' | undefined {
+  return stress === undefined ? 'hero' : stress === 'hero' ? 'soft' : undefined;
+}
+
+/** A block's words with word `index`'s stress moved on one step (the other words untouched). */
+export function cycleWordStress<W extends { stress?: 'hero' | 'soft' }>(words: readonly W[], index: number): W[] {
+  return words.map((w, i) => {
+    if (i !== index) return w;
+    const stress = nextStress(w.stress);
+    const { stress: _old, ...rest } = w;
+    return (stress ? { ...rest, stress } : rest) as W;
+  });
+}
+
+/** What a block's look picker offers: the layer's own look, then each preset. */
+export const BLOCK_LOOK_LAYER = 'layer';
+
+/** A block's look from the picker's choice (undefined: the layer's). */
+export function blockLookFor(choice: string): LyricLook | undefined {
+  if (choice === BLOCK_LOOK_LAYER) return undefined;
+  return applyLyricPreset(choice).lyricLook;
 }

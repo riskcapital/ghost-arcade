@@ -21,6 +21,7 @@
   import { shortcutLabels } from './keyLabels';
   const UNGROUP_KEY = shortcutLabels().ungroup;
   import { showTimeline } from '../../../stores/showTimeline';
+  import { cycleWordStress, lyricPreset } from '../../../text/lyricLook';
 
   interface Props {
     clip: ShowLayerClip;
@@ -68,7 +69,19 @@
     return at < clip.duration ? Math.max(0, at) : null;
   });
 
-  const KIND_ICON: Record<string, string> = { video: '▶', image: '▣', shader: '◈', sketch: '✎', layer: '◻' };
+  const KIND_ICON: Record<string, string> = { video: '▶', image: '▣', shader: '◈', sketch: '✎', layer: '◻', text: 'T' };
+
+  /** A text block's timed words, as pills under its name (wide enough blocks only). */
+  const wordPills = $derived(clip.media.kind === 'text' && width > 60 ? (clip.media.words ?? []) : []);
+  const blockLook = $derived(clip.media.kind === 'text' && clip.media.lyricLook ? lyricPreset(clip.media.lyricLook.preset)?.name ?? null : null);
+
+  /** On a selected block a click on a word moves its stress on: none → hero → soft. */
+  function pressWord(e: MouseEvent, index: number) {
+    if (!selected || locked || e.button !== 0 || $editTool !== 'select' || !clip.media.words) return;
+    e.preventDefault();
+    e.stopPropagation();
+    showTimeline.replaceLayerClipMedia(clip.id, { ...clip.media, words: cycleWordStress(clip.media.words, index) });
+  }
 
   function fmt(t: number): string {
     const m = Math.floor(t / 60);
@@ -123,11 +136,26 @@
     <svg class="lc-group" width="10" height="10" viewBox="0 0 10 10" role="img" aria-label="Grouped"><title>Grouped: it selects, moves and copies with its group. {UNGROUP_KEY} ungroups</title><path d="M4 6 6 4M3.2 5 2 6.2a1.6 1.6 0 0 0 2.3 2.3L5.5 7.3M6.8 5 8 3.8A1.6 1.6 0 0 0 5.7 1.5L4.5 2.7" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
   {/if}
   <span class="lc-name clip-name">{name}</span>
+  {#if blockLook && width > 140}
+    <span class="lc-look" title={`This block's look: ${blockLook}`}>{blockLook}</span>
+  {/if}
   {#if clip.blendMode && clip.blendMode !== 'normal' && width > 60}
     <span class="lc-blend" title={`Blend: ${blendModeLabel(clip.blendMode)}`}>{blendModeLabel(clip.blendMode)}</span>
   {/if}
   {#if width > 90}
     <span class="lc-dur">{fmt(clip.duration)}</span>
+  {/if}
+
+  {#if wordPills.length}
+    <div class="lc-words" class:live={selected && !locked}>
+      {#each wordPills as w, i (i)}
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <span class="lc-word" class:hero={w.stress === 'hero'} class:soft={w.stress === 'soft'}
+          style:left="{Math.max(0, w.start) * zoom}px" style:width="{Math.max(3, (w.end - w.start) * zoom - 2)}px"
+          onmousedown={(e) => pressWord(e, i)}
+          title={selected ? `${w.text}: click for none → hero → soft` : w.text}>{w.text}</span>
+      {/each}
+    </div>
   {/if}
 
   {#if holdFrom !== null}
@@ -243,6 +271,46 @@
     font-family: var(--ga-font-mono, 'Geist Mono', ui-monospace, monospace);
     pointer-events: none;
   }
+  .lc-block:has(.lc-words) { align-items: flex-start; padding-top: 3px; }
+  .lc-look {
+    position: relative;
+    z-index: 1;
+    flex: 0 0 auto;
+    font-size: 9px;
+    font-weight: 700;
+    font-family: var(--ga-font-mono, 'Geist Mono', ui-monospace, monospace);
+    color: color-mix(in srgb, var(--clip-color) 40%, #ffffff);
+    pointer-events: none;
+  }
+  .lc-words {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 3px;
+    height: 14px;
+    pointer-events: none;
+  }
+  .lc-word {
+    position: absolute;
+    top: 0;
+    height: 14px;
+    box-sizing: border-box;
+    padding: 0 3px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: clip;
+    font-size: 9px;
+    font-weight: 600;
+    line-height: 12px;
+    color: rgba(255, 255, 255, 0.78);
+    background: rgba(0, 0, 0, 0.28);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 3px;
+  }
+  .lc-words.live .lc-word { pointer-events: auto; cursor: pointer; }
+  .lc-words.live .lc-word:hover { border-color: rgba(255, 255, 255, 0.45); }
+  .lc-word.hero { color: #1a1204; background: rgba(255, 217, 107, 0.9); border-color: rgba(255, 217, 107, 1); }
+  .lc-word.soft { font-style: italic; opacity: 0.5; }
   .lc-hold {
     position: absolute;
     top: 0;
