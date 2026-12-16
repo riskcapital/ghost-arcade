@@ -16,7 +16,7 @@ struct Rest {
 };
 
 // Rows of the cell's affine transform.
-// extra: x = moved (0..1), y = per-stone hash (0..1), z = pre-crack fissure stress (0..1), w = cell extrusion Z.
+// extra: x = moved (0..1), y = per-stone hash (0..1), z = fissure stress (part 1) or front recess AO (part 0), w = cell extrusion Z.
 struct Pose { r0: vec4f, r1: vec4f, r2: vec4f, extra: vec4f };
 
 struct Out { position: vec3f, uv: u32, normal: vec3f, color: u32 };
@@ -52,29 +52,32 @@ fn skin(@builtin(global_invocation_id) id: vec3u) {
     if (part == 1u) { normal = mix(vec3f(0.0, 0.0, 1.0), normal, params.seam); }
     var exposure = 0.0;
     var stress = pose.extra.z;
-    var crevice_ao = 0.0;
+    var crevice_ao = pose.extra.z;
     if (part != 0u) {
         exposure = pose.extra.x;
         if (part != 3u && r.info.y != 0xffffffffu) {
             let nb = poses[r.info.y];
             exposure = max(exposure, nb.extra.x);
             stress = max(stress, nb.extra.z);
-            // Deeper into a recessed slot between protruding neighbours => stronger crevice AO.
+            // Deeper into a recessed slot between protruding neighbours => silky crevice AO.
             let recess_step = max(0.0, nb.extra.w - pose.extra.w);
-            crevice_ao = clamp(r.normal.w * 0.65 + recess_step * 0.6, 0.0, 1.0);
+            let protrude_base = max(0.0, pose.extra.w - nb.extra.w);
+            crevice_ao = clamp(r.normal.w * 0.58 + recess_step * 0.72 + r.normal.w * protrude_base * 0.42, 0.0, 0.94);
         } else {
-            crevice_ao = clamp(r.normal.w * 0.55, 0.0, 1.0);
+            crevice_ao = clamp(r.normal.w * 0.5, 0.0, 0.85);
         }
     }
     var o: Out;
     o.position = apply(pose, vec4f(local, 1.0));
-    o.normal = apply(pose, vec4f(normal, 0.0));
+    let n_rot = apply(pose, vec4f(normal, 0.0));
+    let n_len = length(n_rot);
+    o.normal = select(vec3f(0.0, 0.0, 1.0), n_rot / n_len, n_len > 1e-6);
     o.uv = r.info.w;
     // Pack into RGBA8:
     //   r: part (0..3 -> 0..1)
     //   g: exposure (0..1, seam opening)
     //   b: per-stone seed (0..1, tonal/roughness variation)
-    //   a: stress glow on bevels (part 1) or crevice AO on sides (part 2)
+    //   a: front recess AO (part 0), fissure stress (part 1), crevice AO (part 2)
     let a_chan = select(crevice_ao, stress, part == 1u);
     o.color = pack4x8unorm(vec4f(f32(part) / 3.0, clamp(exposure, 0.0, 1.0), clamp(stone_seed, 0.0, 1.0), clamp(a_chan, 0.0, 1.0)));
     out[i] = o;

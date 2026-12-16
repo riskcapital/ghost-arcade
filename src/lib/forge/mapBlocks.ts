@@ -1,22 +1,32 @@
 /**
- * Map Blocks: a Mapping layer of 3D architectural stonework in front of a
- * recessed 3D chamber that hinges, crumbles, breaches, folds, ripples,
- * turns or spirals to reveal a live layer behind it.
- *
- * The content here is what the project saves; `mapBlocksForgeParams` turns
- * it into the Apparition scene the native core draws (`ghost_forge/blocks.rs`):
- * the core solves the camera and 4-light architectural rig from the wall
- * itself, so the rest wall fills the layer's frame exactly before the layer's
- * own placement and warp.
- *
- * Elevation coordinates are 0..1 from the frame's top left, like the
- * painted regions and the wave origin.
+ * Map Blocks: an intuitive, real-time 3D architectural sculpture & projection
+ * mapping generator. Plays automatically (Ping-Pong, Loop, Once, Manual),
+ * cuts transparent alpha openings to reveal layers below by default, supports
+ * Mirror/Quad/Radial symmetry, built-in scene sequencing, and full building
+ * facade/chamber mapping when needed.
  */
 import type { Layer } from '$lib/types';
 
 export type MapBlocksLayout = 'grid' | 'brick' | 'louvers' | 'hex' | 'voronoi' | 'triangles' | 'ashlar';
-export type MapBlocksBehavior = 'tiles' | 'crumble' | 'explode' | 'louvers' | 'pistons' | 'origami' | 'ripple' | 'vortex' | 'gills' | 'splitFlap';
-export type MapBlocksRoom = 'layer' | 'alpha' | 'glow';
+export type MapBlocksBehavior =
+  | 'sculpt'
+  | 'dissolve'
+  | 'curtain'
+  | 'tiles'
+  | 'crumble'
+  | 'explode'
+  | 'louvers'
+  | 'pistons'
+  | 'origami'
+  | 'ripple'
+  | 'vortex'
+  | 'gills'
+  | 'splitFlap';
+export type MapBlocksPlayMode = 'pingpong' | 'loop' | 'once' | 'manual';
+export type MapBlocksEase = 'smooth' | 'bounce' | 'sharp' | 'linear';
+export type MapBlocksSymmetry = 'off' | 'mirrorX' | 'mirrorY' | 'quad' | 'radial6' | 'radial8';
+export type MapBlocksWaveShape = 'radial' | 'linear' | 'noise' | 'rings' | 'diamond';
+export type MapBlocksRoom = 'alpha' | 'black' | 'layer' | 'glow';
 export type MapBlocksRole = 'structure' | 'mover' | 'opening';
 export type MapBlocksMaterial =
   | 'plaster'
@@ -34,8 +44,7 @@ export type MapBlocksMaterial =
 export type MapBlocksHinge = 'top' | 'bottom' | 'left' | 'right';
 type Rgb = [number, number, number];
 
-/** A painted role over a rectangle of the elevation (survives regridding:
- *  a cell takes the role of the last region its centre falls in). */
+/** A painted role over a rectangle of the elevation (survives regridding). */
 export interface MapBlocksRegion {
   role: MapBlocksRole;
   rect: [number, number, number, number];
@@ -45,6 +54,16 @@ export interface MapBlocksContent {
   version: 1;
   /** The Look last applied (display only). */
   look: string | null;
+  // --- Transport & Sequencing ---
+  playing: boolean;
+  playMode: MapBlocksPlayMode;
+  ease: MapBlocksEase;
+  playOrigin: number;
+  sequenceEnabled: boolean;
+  sequenceIds: string[];
+  sequenceSeconds: number;
+  sequenceMode: 'loop' | 'pingpong';
+  // --- Core Geometry & Motion ---
   layout: MapBlocksLayout;
   cols: number;
   rows: number;
@@ -52,18 +71,19 @@ export interface MapBlocksContent {
   depth: number;
   bevel: number;
   grout: number;
-  /** Subtle per-stone Z relief jitter when sculpted (0..0.6). */
   relief: number;
   behavior: MapBlocksBehavior;
+  symmetry: MapBlocksSymmetry;
   open: number;
   hinge: MapBlocksHinge;
   turn: number;
   extrusion: number;
   speed: number;
-  waveShape: 'linear' | 'radial';
+  waveShape: MapBlocksWaveShape;
   waveAngle: number;
   waveOrigin: [number, number];
   waveSpread: number;
+  // --- Roles & Physics ---
   perimeterLock: number;
   perimeterWidth: number;
   perimeterJagged: number;
@@ -73,10 +93,9 @@ export interface MapBlocksContent {
   audio: number;
   memory: number;
   seed: number;
-  /** Exact: one flat front at Open 0, seams appear as it opens. */
   restMode: 'exact' | 'sculpted';
+  // --- Background / Chamber & Live Media ---
   room: MapBlocksRoom;
-  /** The layer shown in the room (its frame before placement and warp). */
   facadeLayerId: string | null;
   facadeMix: number;
   facadeEmission: number;
@@ -87,28 +106,23 @@ export interface MapBlocksContent {
   edgeBounce: number;
   seamGlow: number;
   recessAO: number;
-  /** Dynamic interior chamber light shining outward through cracks (0..3). */
   chamberLight: number;
-  /** Volumetric light shafts density (0..1). */
   lightShafts: number;
   glowColor: Rgb;
+  // --- Surface & Studio Lighting ---
   material: MapBlocksMaterial;
+  surfaceTint: Rgb;
   perspective: number;
   lightAngle: number;
   lightElevation: number;
   lightColor: Rgb;
   lightPower: number;
-  /** Grazing bevel rim light (0..3). */
   rimPower: number;
   shadowSoftness: number;
   fill: number;
-  /** Optical bloom & streak intensity (0..1). */
   bloom: number;
-  /** Screen-space reflections (0..1). */
   ssr: number;
-  /** Studio environment reflection strips for bevel catch-lights (0..1). */
   studioStrips: number;
-  /** Motion blur shutter (0..1). */
   motionBlur: number;
   exposure: number;
 }
@@ -123,32 +137,33 @@ export interface MapBlocksParam {
   min: number;
   max: number;
   step: number;
-  /** Whole numbers only. */
   integer?: boolean;
 }
 
-/** Every number the panel and the timeline can set, with its range. */
+/** Every numeric parameter the panel and timeline can set, with its range. */
 export const MAP_BLOCKS_PARAMS: readonly MapBlocksParam[] = [
+  { key: 'playOrigin', label: 'Trigger origin', min: -1e6, max: 1e6, step: 0.01 },
+  { key: 'sequenceSeconds', label: 'Step length (s)', min: 1.5, max: 60, step: 0.5 },
   { key: 'facadeMix', label: 'Image mix', min: 0, max: 1, step: 0.01 },
   { key: 'facadeEmission', label: 'Self illumination', min: 0, max: 1, step: 0.01 },
-  { key: 'open', label: 'Open', min: 0, max: 1, step: 0.001 },
+  { key: 'open', label: 'Progress', min: 0, max: 1, step: 0.001 },
   { key: 'cols', label: 'Columns', min: 1, max: 64, step: 1, integer: true },
   { key: 'rows', label: 'Rows', min: 1, max: 64, step: 1, integer: true },
-  { key: 'depth', label: 'Thickness', min: 0.05, max: 3, step: 0.01 },
+  { key: 'depth', label: 'Depth', min: 0.05, max: 3, step: 0.01 },
   { key: 'bevel', label: 'Bevel', min: 0, max: 0.3, step: 0.005 },
-  { key: 'grout', label: 'Groove shade', min: 0, max: 1, step: 0.01 },
+  { key: 'grout', label: 'Edge shade', min: 0, max: 1, step: 0.01 },
   { key: 'relief', label: 'Stone relief', min: 0, max: 0.6, step: 0.01 },
-  { key: 'turn', label: 'Turn (°)', min: 0, max: 360, step: 1 },
-  { key: 'extrusion', label: 'Travel', min: -3, max: 3, step: 0.01 },
+  { key: 'turn', label: 'Rotation (°)', min: 0, max: 360, step: 1 },
+  { key: 'extrusion', label: 'Extrude', min: -3, max: 3, step: 0.01 },
   { key: 'speed', label: 'Speed', min: 0, max: 4, step: 0.01 },
-  { key: 'waveAngle', label: 'Direction (°)', min: -180, max: 180, step: 1 },
-  { key: 'waveSpread', label: 'Stagger', min: 0, max: 0.95, step: 0.01 },
-  { key: 'perimeterLock', label: 'Perimeter lock', min: 0, max: 1, step: 0.01 },
-  { key: 'perimeterWidth', label: 'Perimeter width', min: 0, max: 16, step: 0.1 },
+  { key: 'waveAngle', label: 'Sweep angle (°)', min: -180, max: 180, step: 1 },
+  { key: 'waveSpread', label: 'Wave spread', min: 0, max: 0.95, step: 0.01 },
+  { key: 'perimeterLock', label: 'Frame lock', min: 0, max: 1, step: 0.01 },
+  { key: 'perimeterWidth', label: 'Frame width', min: 0, max: 16, step: 0.1 },
   { key: 'perimeterJagged', label: 'Ragged edge', min: 0, max: 1, step: 0.01 },
   { key: 'gravity', label: 'Gravity', min: 0, max: 3, step: 0.01 },
   { key: 'tumble', label: 'Tumble', min: 0, max: 3, step: 0.01 },
-  { key: 'audio', label: 'Audio push', min: 0, max: 2, step: 0.01 },
+  { key: 'audio', label: 'Audio react', min: 0, max: 2, step: 0.01 },
   { key: 'memory', label: 'Memory', min: 0, max: 1, step: 0.01 },
   { key: 'seed', label: 'Seed', min: 0, max: 9999, step: 1, integer: true },
   { key: 'cavityDepth', label: 'Room depth', min: 0, max: 8, step: 0.05 },
@@ -160,12 +175,12 @@ export const MAP_BLOCKS_PARAMS: readonly MapBlocksParam[] = [
   { key: 'chamberLight', label: 'Chamber light', min: 0, max: 3, step: 0.01 },
   { key: 'lightShafts', label: 'Light shafts', min: 0, max: 1, step: 0.01 },
   { key: 'perspective', label: 'Perspective', min: 0, max: 1, step: 0.01 },
-  { key: 'lightAngle', label: 'Key angle (°)', min: -89, max: 89, step: 1 },
-  { key: 'lightElevation', label: 'Key height (°)', min: -60, max: 89, step: 1 },
-  { key: 'lightPower', label: 'Key power', min: 0, max: 8, step: 0.01 },
-  { key: 'rimPower', label: 'Bevel rim light', min: 0, max: 3, step: 0.01 },
-  { key: 'shadowSoftness', label: 'Shadow softness', min: 0, max: 4, step: 0.01 },
-  { key: 'fill', label: 'Fill light', min: 0, max: 1, step: 0.01 },
+  { key: 'lightAngle', label: 'Light angle (°)', min: -89, max: 89, step: 1 },
+  { key: 'lightElevation', label: 'Light height (°)', min: -60, max: 89, step: 1 },
+  { key: 'lightPower', label: 'Key light', min: 0, max: 8, step: 0.01 },
+  { key: 'rimPower', label: 'Rim light', min: 0, max: 3, step: 0.01 },
+  { key: 'shadowSoftness', label: 'Shadow soft', min: 0, max: 4, step: 0.01 },
+  { key: 'fill', label: 'Ambient fill', min: 0, max: 1, step: 0.01 },
   { key: 'bloom', label: 'Bloom', min: 0, max: 1, step: 0.01 },
   { key: 'ssr', label: 'Reflections', min: 0, max: 1, step: 0.01 },
   { key: 'studioStrips', label: 'Bevel catch-light', min: 0, max: 1, step: 0.01 },
@@ -176,32 +191,52 @@ export const MAP_BLOCKS_PARAMS: readonly MapBlocksParam[] = [
 const PARAM_BY_KEY = new Map(MAP_BLOCKS_PARAMS.map((p) => [p.key, p]));
 
 export const MAP_BLOCKS_LAYOUTS: readonly { value: MapBlocksLayout; label: string }[] = [
-  { value: 'grid', label: 'Ashlar grid' },
-  { value: 'brick', label: 'Running bond' },
-  { value: 'ashlar', label: 'Irregular stonework' },
-  { value: 'voronoi', label: 'Voronoi shatter' },
-  { value: 'triangles', label: 'Origami facets' },
-  { value: 'louvers', label: 'Louvers' },
-  { value: 'hex', label: 'Basalt hex' },
+  { value: 'grid', label: 'Cubes' },
+  { value: 'hex', label: 'Hex' },
+  { value: 'voronoi', label: 'Voronoi' },
+  { value: 'louvers', label: 'Slats' },
+  { value: 'triangles', label: 'Triangles' },
+  { value: 'brick', label: 'Brick' },
+  { value: 'ashlar', label: 'Ashlar' },
 ];
 
 export const MAP_BLOCKS_BEHAVIORS: readonly { value: MapBlocksBehavior; label: string; description: string }[] = [
-  { value: 'tiles', label: 'Hinge', description: 'Stones swing out on one edge to open the room.' },
-  { value: 'crumble', label: 'Crumble', description: 'Seismic tremor, tip forward, gravity fall and sill bounce.' },
-  { value: 'explode', label: 'Breach', description: 'Radial shockwave blast while a locked jagged frame holds.' },
-  { value: 'louvers', label: 'Louvers', description: 'Blades turn on their axes; widest open at 90°.' },
-  { value: 'pistons', label: 'Pistons', description: 'Stones push out and sink back in a multi-harmonic wave.' },
-  { value: 'origami', label: 'Origami', description: 'Alternating facets fold along shared edges into 3D relief.' },
-  { value: 'ripple', label: 'Ripple', description: 'Concentric seismic rings tilt and lift stones like liquid stone.' },
-  { value: 'gills', label: 'Gills', description: 'A leading band of light lifts rows of scales, then releases them.' },
-  { value: 'splitFlap', label: 'Split flap', description: 'Flip from the facade to a second image on the reverse side.' },
-  { value: 'vortex', label: 'Vortex', description: 'Stones peel off and spiral inward into the glowing chamber.' },
+  { value: 'sculpt', label: 'Cube Wave', description: 'Silky 3D architectural relief wave with deep crevice shadows.' },
+  { value: 'dissolve', label: 'Dissolve', description: 'Blocks shrink cleanly into transparent void revealing layers below.' },
+  { value: 'curtain', label: 'Curtain', description: 'Staggered bars and blocks slide and retract like a kinetic shutter.' },
+  { value: 'origami', label: 'Origami', description: 'Alternating facets fold along shared edges into 3D pyramids.' },
+  { value: 'ripple', label: 'Ripple', description: 'Harmonic interference rings lift and tilt blocks like liquid stone.' },
+  { value: 'vortex', label: 'Vortex', description: 'Blocks peel away and spiral inward into a central portal.' },
+  { value: 'louvers', label: 'Twist Flip', description: 'Slats and tiles rotate on their axes in sweeping graphic bands.' },
+  { value: 'explode', label: 'Breach', description: 'Radial shockwave blast opening the center cleanly.' },
+  { value: 'crumble', label: 'Shatter', description: 'Tremor, tip forward, gravity fall and sill bounce.' },
+  { value: 'tiles', label: 'Hinge', description: 'Blocks swing open cleanly along an edge.' },
+  { value: 'pistons', label: 'Pistons', description: 'Traveling rhythmic wave pushing blocks forward and back.' },
+  { value: 'gills', label: 'Gills', description: 'Rows of scales lift on a travelling band and settle.' },
+  { value: 'splitFlap', label: 'Split Flap', description: 'Reversible tiles flip 180° from front image to back.' },
+];
+
+export const MAP_BLOCKS_SYMMETRIES: readonly { value: MapBlocksSymmetry; label: string }[] = [
+  { value: 'off', label: 'Off' },
+  { value: 'mirrorX', label: 'Mirror X' },
+  { value: 'mirrorY', label: 'Mirror Y' },
+  { value: 'quad', label: 'Quad 4×' },
+  { value: 'radial6', label: 'Radial 6×' },
+  { value: 'radial8', label: 'Radial 8×' },
+];
+
+export const MAP_BLOCKS_WAVE_SHAPES: readonly { value: MapBlocksWaveShape; label: string }[] = [
+  { value: 'radial', label: 'Iris' },
+  { value: 'linear', label: 'Sweep' },
+  { value: 'noise', label: 'Scatter' },
+  { value: 'rings', label: 'Rings' },
+  { value: 'diamond', label: 'Diamond' },
 ];
 
 export const MAP_BLOCKS_ROLES: readonly { value: MapBlocksRole; label: string; description: string }[] = [
-  { value: 'structure', label: 'Structure', description: 'Never moves and keeps casting shadows.' },
-  { value: 'mover', label: 'Mover', description: 'Always moves, even inside a locked perimeter.' },
-  { value: 'opening', label: 'Opening', description: 'No masonry: the room shows through.' },
+  { value: 'structure', label: 'Lock', description: 'Never moves and keeps casting shadows.' },
+  { value: 'mover', label: 'Move', description: 'Always moves, even inside a locked frame.' },
+  { value: 'opening', label: 'Cutout', description: 'Always open / transparent.' },
 ];
 
 interface MaterialFinishSpec {
@@ -226,145 +261,160 @@ interface MaterialFinishSpec {
 
 interface MaterialPreset {
   label: string;
-  /** Linear albedo. */
   albedo: Rgb;
   roughness: number;
   metallic: number;
   clearcoat: number;
-  /** Real blurred room transmission on front faces (0 opaque .. 1 frosted glass). */
   translucency?: number;
-  /** Luxury Apparition PBR surface finish (parsed directly by `ghost_forge/layer.rs`). */
   finish?: MaterialFinishSpec;
 }
 
-/** Architectural PBR materials wired to Apparition's procedural micro-detail, SSS, iridescence and clearcoat. */
+/** Clean architectural surfaces — led by crisp Gallery White (C4D matte sculpture look). */
 export const MAP_BLOCKS_MATERIALS: Readonly<Record<MapBlocksMaterial, MaterialPreset>> = {
   plaster: {
-    label: 'Venetian plaster',
-    albedo: [0.76, 0.72, 0.65],
-    roughness: 0.76,
+    label: 'Gallery White',
+    albedo: [0.91, 0.91, 0.9],
+    roughness: 0.78,
     metallic: 0,
-    clearcoat: 0.08,
-    finish: { microPattern: 'concrete', microScale: 18, microStrength: 0.28, sheen: 0.12 },
-  },
-  limestone: {
-    label: 'Travertine stone',
-    albedo: [0.68, 0.59, 0.45],
-    roughness: 0.72,
-    metallic: 0,
-    clearcoat: 0.05,
-    finish: { microPattern: 'stone', microScale: 10, microStrength: 0.52 },
+    clearcoat: 0,
+    finish: { microPattern: 'concrete', microScale: 28, microStrength: 0.08 },
   },
   concrete: {
-    label: 'Brutalist concrete',
-    albedo: [0.34, 0.35, 0.36],
+    label: 'Raw Concrete',
+    albedo: [0.46, 0.46, 0.47],
     roughness: 0.86,
     metallic: 0,
     clearcoat: 0,
-    finish: { microPattern: 'concrete', microScale: 24, microStrength: 0.62 },
-  },
-  alabaster: {
-    label: 'Carved alabaster',
-    albedo: [0.88, 0.84, 0.77],
-    roughness: 0.34,
-    metallic: 0,
-    clearcoat: 0.38,
-    translucency: 0.16,
-    finish: { microPattern: 'stone', microScale: 8, microStrength: 0.22, sss: 0.5, sssColor: [1.0, 0.72, 0.45], attenuation: 14 },
-  },
-  brick: {
-    label: 'Kiln brick',
-    albedo: [0.44, 0.14, 0.08],
-    roughness: 0.82,
-    metallic: 0,
-    clearcoat: 0.04,
-    finish: { microPattern: 'stone', microScale: 22, microStrength: 0.58 },
+    finish: { microPattern: 'concrete', microScale: 24, microStrength: 0.48 },
   },
   obsidian: {
-    label: 'Obsidian basalt',
-    albedo: [0.032, 0.035, 0.042],
-    roughness: 0.15,
-    metallic: 0.1,
-    clearcoat: 0.9,
-    finish: { microPattern: 'stone', microScale: 14, microStrength: 0.34 },
+    label: 'Matte Obsidian',
+    albedo: [0.04, 0.042, 0.048],
+    roughness: 0.22,
+    metallic: 0.08,
+    clearcoat: 0.85,
+    finish: { microPattern: 'stone', microScale: 14, microStrength: 0.22 },
+  },
+  alabaster: {
+    label: 'Porcelain Clay',
+    albedo: [0.88, 0.85, 0.8],
+    roughness: 0.4,
+    metallic: 0,
+    clearcoat: 0.28,
+    translucency: 0.14,
+    finish: { microPattern: 'stone', microScale: 10, microStrength: 0.16, sss: 0.42, sssColor: [1.0, 0.85, 0.7], attenuation: 16 },
   },
   chrome: {
-    label: 'Mirror steel',
+    label: 'Brushed Steel',
     albedo: [0.9, 0.91, 0.94],
-    roughness: 0.1,
+    roughness: 0.12,
     metallic: 1,
-    clearcoat: 0.15,
-    finish: { microPattern: 'brushed', microScale: 45, microStrength: 0.22, anisotropy: 0.55 },
+    clearcoat: 0.12,
+    finish: { microPattern: 'brushed', microScale: 45, microStrength: 0.2, anisotropy: 0.55 },
   },
   brass: {
-    label: 'Hammered brass',
-    albedo: [0.94, 0.62, 0.25],
-    roughness: 0.24,
+    label: 'Satin Brass',
+    albedo: [0.92, 0.64, 0.28],
+    roughness: 0.26,
     metallic: 1,
-    clearcoat: 0.15,
-    finish: { microPattern: 'hammered', microScale: 16, microStrength: 0.45, anisotropy: 0.25 },
+    clearcoat: 0.12,
+    finish: { microPattern: 'hammered', microScale: 16, microStrength: 0.35, anisotropy: 0.22 },
+  },
+  limestone: {
+    label: 'Travertine',
+    albedo: [0.74, 0.67, 0.55],
+    roughness: 0.74,
+    metallic: 0,
+    clearcoat: 0.04,
+    finish: { microPattern: 'stone', microScale: 12, microStrength: 0.44 },
+  },
+  brick: {
+    label: 'Kiln Brick',
+    albedo: [0.46, 0.16, 0.1],
+    roughness: 0.84,
+    metallic: 0,
+    clearcoat: 0.02,
+    finish: { microPattern: 'stone', microScale: 22, microStrength: 0.5 },
   },
   copper: {
-    label: 'Aged copper',
-    albedo: [0.82, 0.38, 0.22],
+    label: 'Aged Copper',
+    albedo: [0.82, 0.4, 0.24],
     roughness: 0.32,
     metallic: 0.92,
-    clearcoat: 0.18,
-    finish: { microPattern: 'hammered', microScale: 20, microStrength: 0.42, sheen: 0.15 },
+    clearcoat: 0.16,
+    finish: { microPattern: 'hammered', microScale: 20, microStrength: 0.38 },
   },
   dichroic: {
-    label: 'Dichroic prism',
-    albedo: [0.1, 0.12, 0.18],
+    label: 'Dichroic Prism',
+    albedo: [0.12, 0.14, 0.2],
     roughness: 0.12,
     metallic: 0.35,
     clearcoat: 1,
-    translucency: 0.28,
+    translucency: 0.26,
     finish: { iridescence: 0.92, filmThicknessNm: 465, filmIor: 1.55, microPattern: 'frost', microScale: 32, microStrength: 0.12 },
   },
   mercury: {
-    label: 'Liquid mercury',
+    label: 'Liquid Mercury',
     albedo: [0.92, 0.94, 0.97],
     roughness: 0.06,
     metallic: 1,
     clearcoat: 0.4,
-    finish: { microPattern: 'liquid', microScale: 10, microStrength: 0.38, coverage: 0.85, coatRoughness: 0.05, coatGlaze: 0.85, coatMetal: 1 },
+    finish: { microPattern: 'liquid', microScale: 10, microStrength: 0.36, coverage: 0.85, coatRoughness: 0.05, coatGlaze: 0.85, coatMetal: 1 },
   },
   'frosted-glass': {
-    label: 'Frosted glass',
-    albedo: [0.74, 0.82, 0.9],
+    label: 'Frosted Glass',
+    albedo: [0.8, 0.86, 0.92],
     roughness: 0.26,
     metallic: 0,
     clearcoat: 1,
     translucency: 0.74,
-    finish: { microPattern: 'frost', microScale: 36, microStrength: 0.48, sss: 0.35, sssColor: [0.7, 0.86, 1.0], attenuation: 10 },
+    finish: { microPattern: 'frost', microScale: 36, microStrength: 0.44, sss: 0.35, sssColor: [0.76, 0.88, 1.0], attenuation: 10 },
   },
 };
+
+export const DEFAULT_GALLERY_SEQUENCE: readonly string[] = [
+  'cube-relief',
+  'hex-iris',
+  'quad-mandala',
+  'voronoi-shatter',
+  'barcode-curtain',
+  'origami-facets',
+];
 
 export function createDefaultMapBlocksContent(): MapBlocksContent {
   return {
     version: 1,
-    look: null,
+    look: 'hex-iris',
+    playing: true,
+    playMode: 'pingpong',
+    ease: 'smooth',
+    playOrigin: 0,
+    sequenceEnabled: false,
+    sequenceIds: [...DEFAULT_GALLERY_SEQUENCE],
+    sequenceSeconds: 6,
+    sequenceMode: 'loop',
     layout: 'grid',
     cols: 6,
     rows: 4,
     louverAxis: 'vertical',
-    depth: 0.55,
-    bevel: 0.065,
-    grout: 0.48,
-    relief: 0.12,
-    behavior: 'tiles',
-    open: 0.28,
+    depth: 0.75,
+    bevel: 0.025,
+    grout: 0.12,
+    relief: 0.0,
+    behavior: 'dissolve',
+    symmetry: 'quad',
+    open: 0.55,
     hinge: 'top',
     turn: 90,
-    extrusion: 0.75,
+    extrusion: 0.85,
     speed: 0.5,
     waveShape: 'radial',
-    waveAngle: 90,
+    waveAngle: 0,
     waveOrigin: [0.5, 0.5],
-    waveSpread: 0.55,
+    waveSpread: 0.65,
     perimeterLock: 0,
     perimeterWidth: 1,
-    perimeterJagged: 0.35,
+    perimeterJagged: 0.3,
     regions: [],
     gravity: 1,
     tumble: 1,
@@ -372,33 +422,34 @@ export function createDefaultMapBlocksContent(): MapBlocksContent {
     memory: 0.4,
     seed: 7,
     restMode: 'sculpted',
-    room: 'layer',
+    room: 'alpha',
     facadeLayerId: null,
     facadeMix: 1,
-    facadeEmission: 0.25,
+    facadeEmission: 0.2,
     revealLayerId: null,
-    cavityDepth: 1.8,
-    roomGain: 1.15,
-    roomShadow: 0.78,
-    edgeBounce: 1.05,
-    seamGlow: 0.22,
+    cavityDepth: 1.6,
+    roomGain: 1.0,
+    roomShadow: 0.75,
+    edgeBounce: 0.0,
+    seamGlow: 0.0,
     recessAO: 0.55,
-    chamberLight: 1.0,
-    lightShafts: 0.18,
-    glowColor: [255, 138, 56],
+    chamberLight: 0.0,
+    lightShafts: 0.0,
+    glowColor: [255, 255, 255],
     material: 'plaster',
-    perspective: 0.22,
-    lightAngle: -55,
-    lightElevation: 35,
-    lightColor: [255, 240, 220],
+    surfaceTint: [255, 255, 255],
+    perspective: 0.14,
+    lightAngle: -52,
+    lightElevation: 28,
+    lightColor: [255, 252, 248],
     lightPower: 1.15,
-    rimPower: 0.65,
-    shadowSoftness: 0.8,
-    fill: 0.22,
-    bloom: 0.3,
-    ssr: 0.65,
-    studioStrips: 0.65,
-    motionBlur: 0.3,
+    rimPower: 0.45,
+    shadowSoftness: 1.1,
+    fill: 0.48,
+    bloom: 0.0,
+    ssr: 0.0,
+    studioStrips: 0.2,
+    motionBlur: 0.18,
     exposure: 1.05,
   };
 }
@@ -432,7 +483,14 @@ const unit = (v: unknown, fallback: number) => {
 export const MAP_BLOCKS_MAX_CELLS = 2048;
 
 const ALLOWED_LAYOUTS: readonly MapBlocksLayout[] = ['grid', 'brick', 'louvers', 'hex', 'voronoi', 'triangles', 'ashlar'];
-const ALLOWED_BEHAVIORS: readonly MapBlocksBehavior[] = ['tiles', 'crumble', 'explode', 'louvers', 'pistons', 'origami', 'ripple', 'vortex', 'gills', 'splitFlap'];
+const ALLOWED_BEHAVIORS: readonly MapBlocksBehavior[] = [
+  'sculpt', 'dissolve', 'curtain', 'tiles', 'crumble', 'explode', 'louvers', 'pistons', 'origami', 'ripple', 'vortex', 'gills', 'splitFlap',
+];
+const ALLOWED_PLAY_MODES: readonly MapBlocksPlayMode[] = ['pingpong', 'loop', 'once', 'manual'];
+const ALLOWED_EASES: readonly MapBlocksEase[] = ['smooth', 'bounce', 'sharp', 'linear'];
+const ALLOWED_SYMMETRIES: readonly MapBlocksSymmetry[] = ['off', 'mirrorX', 'mirrorY', 'quad', 'radial6', 'radial8'];
+const ALLOWED_WAVES: readonly MapBlocksWaveShape[] = ['radial', 'linear', 'noise', 'rings', 'diamond'];
+const ALLOWED_ROOMS: readonly MapBlocksRoom[] = ['alpha', 'black', 'layer', 'glow'];
 
 /** Any stored value (an older or hand-edited save, a partial edit) as
  *  complete, clamped content. Unknown fields are kept for newer versions. */
@@ -441,7 +499,6 @@ export function normalizeMapBlocksContent(value: unknown): MapBlocksContent {
   const v = value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
   const out: Record<string, unknown> = { ...v };
   for (const p of MAP_BLOCKS_PARAMS) out[p.key] = clampParam(p.key, v[p.key], d[p.key]);
-  // Keep the wall inside the cell budget.
   let cols = out.cols as number;
   let rows = out.rows as number;
   while (cols * rows > MAP_BLOCKS_MAX_CELLS) {
@@ -450,30 +507,50 @@ export function normalizeMapBlocksContent(value: unknown): MapBlocksContent {
   }
   const origin = Array.isArray(v.waveOrigin) ? v.waveOrigin : d.waveOrigin;
   const regions = Array.isArray(v.regions) ? v.regions : [];
+  const seqIds = Array.isArray(v.sequenceIds)
+    ? v.sequenceIds.filter((id): id is string => typeof id === 'string' && id.length > 0).slice(0, 24)
+    : [...d.sequenceIds];
   return {
     ...(out as unknown as MapBlocksContent),
     version: 1,
-    look: typeof v.look === 'string' ? v.look : null,
+    look: typeof v.look === 'string' ? v.look : v.look === null ? null : d.look,
+    playing: typeof v.playing === 'boolean' ? v.playing : d.playing,
+    playMode: oneOf(v.playMode, ALLOWED_PLAY_MODES, d.playMode),
+    ease: oneOf(v.ease, ALLOWED_EASES, d.ease),
+    sequenceEnabled: typeof v.sequenceEnabled === 'boolean' ? v.sequenceEnabled : d.sequenceEnabled,
+    sequenceIds: seqIds.length > 0 ? seqIds : [...d.sequenceIds],
+    sequenceMode: oneOf(v.sequenceMode, ['loop', 'pingpong'], d.sequenceMode),
     cols,
     rows,
     layout: oneOf(v.layout, ALLOWED_LAYOUTS, d.layout),
     louverAxis: oneOf(v.louverAxis, ['vertical', 'horizontal'], d.louverAxis),
     behavior: oneOf(v.behavior, ALLOWED_BEHAVIORS, d.behavior),
+    symmetry: oneOf(v.symmetry, ALLOWED_SYMMETRIES, d.symmetry),
     hinge: oneOf(v.hinge, ['top', 'bottom', 'left', 'right'], d.hinge),
-    waveShape: oneOf(v.waveShape, ['linear', 'radial'], d.waveShape),
+    waveShape: oneOf(v.waveShape, ALLOWED_WAVES, d.waveShape),
     waveOrigin: [unit(origin[0], 0.5), unit(origin[1], 0.5)],
     regions: regions
       .filter((r): r is MapBlocksRegion => !!r && typeof r === 'object' && ['structure', 'mover', 'opening'].includes((r as any).role) && Array.isArray((r as any).rect))
       .slice(0, 4096)
       .map((r) => ({ role: r.role, rect: [0, 1, 2, 3].map((i) => unit(r.rect[i], 0)) as MapBlocksRegion['rect'] })),
     restMode: oneOf(v.restMode, ['exact', 'sculpted'], d.restMode),
-    room: oneOf(v.room, ['layer', 'alpha', 'glow'], d.room),
+    room: oneOf(v.room, ALLOWED_ROOMS, d.room),
     facadeLayerId: typeof v.facadeLayerId === 'string' && v.facadeLayerId ? v.facadeLayerId : null,
     revealLayerId: typeof v.revealLayerId === 'string' && v.revealLayerId ? v.revealLayerId : null,
     glowColor: rgb(v.glowColor, d.glowColor),
+    surfaceTint: rgb(v.surfaceTint, d.surfaceTint),
     material: oneOf(v.material, Object.keys(MAP_BLOCKS_MATERIALS) as MapBlocksMaterial[], d.material),
     lightColor: rgb(v.lightColor, d.lightColor),
   };
+}
+
+/** Map a single intuitive Density level (3..32) to harmonious 16:9 columns & rows. */
+export function densityToGrid(density: number, layout: MapBlocksLayout): { cols: number; rows: number } {
+  const n = Math.max(2, Math.min(36, Math.round(density)));
+  if (layout === 'louvers') return { cols: Math.min(64, n * 2), rows: Math.min(64, n * 2) };
+  const cols = Math.min(48, Math.max(2, Math.round(n * 1.6)));
+  const rows = Math.min(32, Math.max(2, n));
+  return { cols, rows };
 }
 
 /** The cell grid a wall paints on: columns and rows actually drawn. */
@@ -484,9 +561,7 @@ export function mapBlocksPaintGrid(content: MapBlocksContent): { cols: number; r
   return { cols: content.cols, rows: content.rows };
 }
 
-/** Paint one cell of the paint grid with `role` (or clear it with null):
- *  the region is that cell's rectangle, replacing any region with the same
- *  rectangle. */
+/** Paint one cell of the paint grid with `role` (or clear it with null). */
 export function paintMapBlocksCell(
   content: MapBlocksContent,
   col: number,
@@ -516,27 +591,190 @@ export function mapBlocksCellRole(content: MapBlocksContent, col: number, row: n
 export interface MapBlocksLook {
   id: string;
   label: string;
-  /** Accent hex swatch shown on the Look card. */
   accent: string;
-  /** Short subtitle shown on the Look card. */
   tag: string;
-  /** Motion, material and lighting: what applying the Look changes. */
+  /** Featured in the primary visual preset grid (legacy Looks stay callable by id). */
+  featured?: boolean;
   look: Partial<MapBlocksContent>;
-  /** The layout it was made for: applied only when asked. */
   layout: Partial<Pick<MapBlocksContent, 'layout' | 'cols' | 'rows' | 'louverAxis' | 'depth' | 'bevel' | 'relief'>>;
 }
 
+/** Pure Gallery White studio base shared by the stark architectural looks. */
+const GALLERY_STUDIO: Partial<MapBlocksContent> = {
+  material: 'plaster',
+  surfaceTint: [255, 255, 255],
+  restMode: 'sculpted',
+  room: 'alpha',
+  grout: 0.08,
+  edgeBounce: 0,
+  seamGlow: 0,
+  chamberLight: 0,
+  lightShafts: 0,
+  bloom: 0,
+  ssr: 0,
+  studioStrips: 0.2,
+  lightAngle: -52,
+  lightElevation: 28,
+  lightColor: [255, 252, 248],
+  lightPower: 1.15,
+  rimPower: 0.42,
+  shadowSoftness: 1.15,
+  fill: 0.5,
+  perspective: 0.14,
+  exposure: 1.06,
+  perimeterLock: 0,
+  regions: [],
+};
+
 export const MAP_BLOCKS_LOOKS: readonly MapBlocksLook[] = [
+  // ── 12 Featured Gallery & Mapping Presets (directly modeled after reference contact sheets) ──
+  {
+    id: 'cube-relief',
+    label: 'Cube Relief',
+    accent: '#f0f0ee',
+    tag: 'White Wave · AO',
+    featured: true,
+    look: {
+      ...GALLERY_STUDIO,
+      behavior: 'sculpt', symmetry: 'off', waveShape: 'linear', waveAngle: 0, waveSpread: 0.5,
+      extrusion: 1.1, speed: 0.45, playMode: 'pingpong', playing: true, open: 0.85,
+      lightAngle: -62, lightElevation: 22, fill: 0.52, rimPower: 0.35, perspective: 0.12,
+    },
+    layout: { layout: 'grid', cols: 14, rows: 8, depth: 1.2, bevel: 0.015, relief: 0 },
+  },
+  {
+    id: 'hex-iris',
+    label: 'Hex Iris',
+    accent: '#dce4ec',
+    tag: 'Radial · Transparent',
+    featured: true,
+    look: {
+      ...GALLERY_STUDIO,
+      behavior: 'dissolve', symmetry: 'quad', waveShape: 'radial', waveOrigin: [0.5, 0.5], waveSpread: 0.72,
+      turn: 45, extrusion: 0.75, speed: 0.5, playMode: 'pingpong', playing: true, open: 0.65,
+    },
+    layout: { layout: 'hex', cols: 11, rows: 7, depth: 0.65, bevel: 0.03, relief: 0 },
+  },
+  {
+    id: 'quad-mandala',
+    label: 'Quad Mandala',
+    accent: '#c8d6ff',
+    tag: '4× Symmetry · Kaleido',
+    featured: true,
+    look: {
+      ...GALLERY_STUDIO,
+      behavior: 'dissolve', symmetry: 'radial6', waveShape: 'rings', waveOrigin: [0.5, 0.5], waveSpread: 0.68,
+      turn: 120, extrusion: 0.9, speed: 0.42, playMode: 'pingpong', playing: true, open: 0.72,
+      perspective: 0.22,
+    },
+    layout: { layout: 'hex', cols: 16, rows: 10, depth: 0.7, bevel: 0.035, relief: 0.04 },
+  },
+  {
+    id: 'voronoi-shatter',
+    label: 'Voronoi Shatter',
+    accent: '#d8d4ce',
+    tag: 'Fracture · Void',
+    featured: true,
+    look: {
+      ...GALLERY_STUDIO,
+      behavior: 'dissolve', symmetry: 'mirrorX', waveShape: 'radial', waveOrigin: [0.5, 0.5], waveSpread: 0.68,
+      turn: 65, extrusion: 0.8, speed: 0.48, playMode: 'pingpong', playing: true, open: 0.62,
+      grout: 0.22,
+    },
+    layout: { layout: 'voronoi', cols: 12, rows: 8, depth: 0.6, bevel: 0.03, relief: 0.06 },
+  },
+  {
+    id: 'barcode-curtain',
+    label: 'Slat Curtain',
+    accent: '#cfd6e0',
+    tag: 'Mirror Bars · Slide',
+    featured: true,
+    look: {
+      ...GALLERY_STUDIO,
+      behavior: 'curtain', symmetry: 'mirrorX', waveShape: 'radial', waveOrigin: [0.5, 0.5], waveSpread: 0.78,
+      extrusion: 0.85, speed: 0.55, playMode: 'pingpong', playing: true, open: 0.7,
+    },
+    layout: { layout: 'louvers', cols: 26, rows: 1, louverAxis: 'vertical', depth: 0.75, bevel: 0.02, relief: 0 },
+  },
+  {
+    id: 'origami-facets',
+    label: 'Origami Fold',
+    accent: '#e6dfd4',
+    tag: 'Triangles · 4× Fold',
+    featured: true,
+    look: {
+      ...GALLERY_STUDIO,
+      behavior: 'origami', symmetry: 'quad', waveShape: 'diamond', waveOrigin: [0.5, 0.5], waveSpread: 0.65,
+      turn: 110, extrusion: 0.6, speed: 0.45, playMode: 'pingpong', playing: true, open: 0.72,
+    },
+    layout: { layout: 'triangles', cols: 12, rows: 7, depth: 0.28, bevel: 0.025, relief: 0 },
+  },
+  {
+    id: 'wave-echoes',
+    label: 'Wave Echoes',
+    accent: '#b4c6e0',
+    tag: 'Acoustic · Slats',
+    featured: true,
+    look: {
+      ...GALLERY_STUDIO,
+      behavior: 'ripple', symmetry: 'quad', waveShape: 'radial', waveOrigin: [0.5, 0.5], waveSpread: 0.5,
+      extrusion: 1.25, speed: 0.6, playMode: 'pingpong', playing: true, open: 0.9,
+      lightAngle: -68, lightElevation: 18, fill: 0.42, rimPower: 0.7,
+    },
+    layout: { layout: 'louvers', cols: 38, rows: 1, louverAxis: 'vertical', depth: 0.85, bevel: 0.02, relief: 0 },
+  },
+  {
+    id: 'pixel-dissolve',
+    label: 'Pixel Scatter',
+    accent: '#e0e6ee',
+    tag: 'Noise · Micro Grid',
+    featured: true,
+    look: {
+      ...GALLERY_STUDIO,
+      behavior: 'dissolve', symmetry: 'off', waveShape: 'noise', waveSpread: 0.82,
+      turn: 35, extrusion: 0.65, speed: 0.5, playMode: 'pingpong', playing: true, open: 0.68,
+    },
+    layout: { layout: 'grid', cols: 24, rows: 14, depth: 0.7, bevel: 0.02, relief: 0 },
+  },
+  {
+    id: 'mirror-vortex',
+    label: 'Mirror Vortex',
+    accent: '#b8a8ff',
+    tag: 'Radial 6× · Swirl',
+    featured: true,
+    look: {
+      ...GALLERY_STUDIO,
+      behavior: 'vortex', symmetry: 'radial6', waveShape: 'radial', waveOrigin: [0.5, 0.5], waveSpread: 0.72,
+      tumble: 1.1, speed: 0.44, playMode: 'pingpong', playing: true, open: 0.58,
+      perspective: 0.28,
+    },
+    layout: { layout: 'voronoi', cols: 12, rows: 8, depth: 0.5, bevel: 0.03, relief: 0.04 },
+  },
+  {
+    id: 'checker-flip',
+    label: 'Band Flip',
+    accent: '#d0d0d0',
+    tag: 'Graphic · 180° Bands',
+    featured: true,
+    look: {
+      ...GALLERY_STUDIO,
+      behavior: 'louvers', symmetry: 'quad', waveShape: 'rings', waveSpread: 0.68,
+      turn: 180, speed: 0.52, playMode: 'pingpong', playing: true, open: 0.75,
+    },
+    layout: { layout: 'grid', cols: 14, rows: 10, louverAxis: 'horizontal', depth: 0.25, bevel: 0.02, relief: 0 },
+  },
   {
     id: 'branchial',
     label: 'Porcelain Gills',
     tag: 'Scales · Tidal light',
     accent: '#acf0df',
+    featured: true,
     look: {
       behavior: 'gills', material: 'alabaster', restMode: 'sculpted', open: 0.88,
-      turn: 73, extrusion: 0.22, speed: 0.29, waveShape: 'linear', waveAngle: -27, waveSpread: 0.62,
+      playing: true, playMode: 'pingpong', symmetry: 'off',
+      turn: 73, extrusion: 0.22, speed: 0.35, waveShape: 'linear', waveAngle: -27, waveSpread: 0.62,
       perimeterLock: 0, edgeBounce: 0.82, seamGlow: 0.08, chamberLight: 1.25, glowColor: [62, 239, 209],
-      lightAngle: 68, lightElevation: 14, fill: 0.17, lightPower: 0.92, rimPower: 0.46,
+      lightAngle: 68, lightElevation: 14, fill: 0.24, lightPower: 0.96, rimPower: 0.46,
       bloom: 0.14, lightShafts: 0.09, motionBlur: 0.25, ssr: 0.2,
     },
     layout: { layout: 'hex', cols: 18, rows: 11, depth: 0.14, bevel: 0.035, relief: 0.02 },
@@ -546,27 +784,31 @@ export const MAP_BLOCKS_LOOKS: readonly MapBlocksLook[] = [
     label: 'Last Departure',
     tag: 'Two images · Flip',
     accent: '#ffb875',
+    featured: true,
     look: {
       behavior: 'splitFlap', material: 'obsidian', restMode: 'exact', open: 0.5,
+      playing: true, playMode: 'pingpong', symmetry: 'off',
       waveShape: 'linear', waveAngle: 12, waveSpread: 0.76, perimeterLock: 0,
-      extrusion: 0.65, lightAngle: -58, lightElevation: 25, glowColor: [255, 144, 51],
+      extrusion: 0.65, speed: 0.45, lightAngle: -58, lightElevation: 25, glowColor: [255, 144, 51],
       seamGlow: 0.025, chamberLight: 0.68, edgeBounce: 0.5, lightShafts: 0.05,
       bloom: 0.08, motionBlur: 0.28, ssr: 0.18, rimPower: 0.52,
     },
     layout: { layout: 'grid', cols: 16, rows: 9, louverAxis: 'horizontal', depth: 0.11, bevel: 0.02, relief: 0 },
   },
+  // ── Additional Building-Mapping & Legacy Looks (preserved for saved projects & tests) ──
   {
-    id: 'cathedral-breach',
-    label: 'Cathedral Breach',
-    accent: '#ff8a38',
-    tag: 'Voronoi · Shafts',
+    id: 'vault-breach',
+    label: 'Vault Breach',
+    accent: '#59a6ff',
+    tag: 'Brick · Shockwave',
     look: {
-      behavior: 'explode', material: 'concrete', restMode: 'sculpted', open: 0.36,
-      perimeterLock: 1, perimeterWidth: 1.6, perimeterJagged: 0.72, waveShape: 'radial', waveOrigin: [0.5, 0.5],
-      waveSpread: 0.58, tumble: 1.15, edgeBounce: 1.6, seamGlow: 0.55, chamberLight: 1.75, lightShafts: 0.34,
-      bloom: 0.42, glowColor: [255, 130, 48], lightAngle: -48, lightElevation: 32, rimPower: 0.9, perspective: 0.28, regions: [],
+      behavior: 'explode', material: 'concrete', restMode: 'sculpted', open: 0.42,
+      playing: true, playMode: 'pingpong', symmetry: 'off',
+      perimeterLock: 1, perimeterWidth: 2, perimeterJagged: 0.6, waveShape: 'radial', waveOrigin: [0.5, 0.5],
+      waveSpread: 0.6, tumble: 1.2, edgeBounce: 1.35, seamGlow: 0.38, chamberLight: 1.5, lightShafts: 0.28,
+      bloom: 0.38, roomShadow: 0.82, glowColor: [80, 165, 255], lightAngle: -40, lightElevation: 30, rimPower: 0.8, regions: [],
     },
-    layout: { layout: 'voronoi', cols: 10, rows: 7, depth: 0.68, bevel: 0.055, relief: 0.16 },
+    layout: { layout: 'brick', cols: 18, rows: 12, depth: 0.6, bevel: 0.05, relief: 0.14 },
   },
   {
     id: 'hinged-stone',
@@ -575,6 +817,7 @@ export const MAP_BLOCKS_LOOKS: readonly MapBlocksLook[] = [
     tag: 'Ashlar · Hinge',
     look: {
       behavior: 'tiles', hinge: 'right', material: 'limestone', restMode: 'sculpted', open: 0.45,
+      playing: true, playMode: 'pingpong', symmetry: 'off',
       perimeterLock: 0, waveSpread: 0, room: 'layer', cavityDepth: 1.8, roomShadow: 0.8, edgeBounce: 1.1,
       seamGlow: 0.18, chamberLight: 1.1, lightShafts: 0.16, bloom: 0.25, grout: 0.42, lightAngle: -44,
       lightElevation: 28, rimPower: 0.65, perspective: 0.22,
@@ -586,129 +829,23 @@ export const MAP_BLOCKS_LOOKS: readonly MapBlocksLook[] = [
     layout: { layout: 'ashlar', cols: 6, rows: 4, depth: 0.55, bevel: 0.06, relief: 0.1 },
   },
   {
-    id: 'vault-breach',
-    label: 'Vault Breach',
-    accent: '#59a6ff',
-    tag: 'Brick · Shockwave',
-    look: {
-      behavior: 'explode', material: 'concrete', restMode: 'sculpted', open: 0.42,
-      perimeterLock: 1, perimeterWidth: 2, perimeterJagged: 0.6, waveShape: 'radial', waveOrigin: [0.5, 0.5],
-      waveSpread: 0.6, tumble: 1.2, edgeBounce: 1.35, seamGlow: 0.38, chamberLight: 1.5, lightShafts: 0.28,
-      bloom: 0.38, roomShadow: 0.82, glowColor: [80, 165, 255], lightAngle: -40, lightElevation: 30, rimPower: 0.8, regions: [],
-    },
-    layout: { layout: 'brick', cols: 18, rows: 12, depth: 0.6, bevel: 0.05, relief: 0.14 },
-  },
-  {
-    id: 'falling-masonry',
-    label: 'Falling Masonry',
-    accent: '#c98856',
-    tag: 'Crumble · Bounce',
-    look: {
-      behavior: 'crumble', material: 'limestone', restMode: 'sculpted', open: 0.34,
-      perimeterLock: 0, waveShape: 'linear', waveAngle: 90, waveSpread: 0.72, gravity: 1.1, tumble: 1.05,
-      grout: 0.75, roomShadow: 0.85, edgeBounce: 0.95, seamGlow: 0.25, chamberLight: 1.2, lightShafts: 0.22,
-      bloom: 0.28, lightAngle: -60, lightElevation: 40, rimPower: 0.7, regions: [],
-    },
-    layout: { layout: 'brick', cols: 18, rows: 12, depth: 0.58, bevel: 0.06, relief: 0.16 },
-  },
-  {
-    id: 'obsidian-monolith',
-    label: 'Obsidian Kinetic',
-    accent: '#7f9cff',
-    tag: 'Pistons · SSR',
-    look: {
-      behavior: 'pistons', material: 'obsidian', restMode: 'sculpted', open: 0.68,
-      extrusion: 0.95, speed: 0.45, waveShape: 'radial', waveOrigin: [0.5, 0.5], perimeterLock: 0,
-      edgeBounce: 1.35, seamGlow: 0.42, chamberLight: 1.1, lightShafts: 0.14, bloom: 0.36, ssr: 0.9,
-      studioStrips: 0.95, glowColor: [110, 150, 255], lightAngle: -68, lightElevation: 24, lightPower: 1.35,
-      rimPower: 1.2, fill: 0.14, regions: [],
-    },
-    layout: { layout: 'grid', cols: 14, rows: 9, depth: 0.9, bevel: 0.05, relief: 0.08 },
-  },
-  {
     id: 'chrome-louvers',
     label: 'Chrome Louvers',
     accent: '#b8dcff',
     tag: 'Steel · 180° Flip',
     look: {
       behavior: 'louvers', material: 'chrome', restMode: 'sculpted', open: 0.45,
+      playing: true, playMode: 'pingpong', symmetry: 'off',
       turn: 180, waveShape: 'linear', waveAngle: 0, waveSpread: 0.6, perimeterLock: 0, edgeBounce: 0.75,
       seamGlow: 0.14, chamberLight: 0.85, lightShafts: 0.12, bloom: 0.34, ssr: 0.95, studioStrips: 1.0,
       lightAngle: 52, lightElevation: 25, rimPower: 1.1, lightColor: [205, 236, 255], regions: [],
     },
     layout: { layout: 'louvers', cols: 22, louverAxis: 'vertical', depth: 0.28, bevel: 0.045, relief: 0.0 },
   },
-  {
-    id: 'frosted-louvers',
-    label: 'Frosted Glass',
-    accent: '#8cd9ff',
-    tag: 'Translucent · Glow',
-    look: {
-      behavior: 'louvers', material: 'frosted-glass', restMode: 'sculpted', open: 0.25,
-      turn: 115, waveShape: 'linear', waveAngle: 0, waveSpread: 0.55, perimeterLock: 0, roomGain: 1.35,
-      edgeBounce: 1.2, seamGlow: 0.22, chamberLight: 1.25, lightShafts: 0.2, bloom: 0.38, ssr: 0.85,
-      studioStrips: 0.85, lightAngle: -50, lightElevation: 22, rimPower: 1.0, regions: [],
-    },
-    layout: { layout: 'louvers', cols: 16, louverAxis: 'vertical', depth: 0.24, bevel: 0.05, relief: 0.04 },
-  },
-  {
-    id: 'origami-brass',
-    label: 'Origami Brass',
-    accent: '#f0a94c',
-    tag: 'Triangles · Fold',
-    look: {
-      behavior: 'origami', material: 'brass', restMode: 'sculpted', open: 0.52,
-      turn: 95, extrusion: 0.55, waveShape: 'radial', waveOrigin: [0.5, 0.5], waveSpread: 0.62,
-      perimeterLock: 0, edgeBounce: 1.15, seamGlow: 0.3, chamberLight: 1.2, lightShafts: 0.18,
-      bloom: 0.36, ssr: 0.85, studioStrips: 0.9, glowColor: [255, 190, 95], lightAngle: -58,
-      lightElevation: 30, rimPower: 1.05, regions: [],
-    },
-    layout: { layout: 'triangles', cols: 10, rows: 6, depth: 0.35, bevel: 0.045, relief: 0.06 },
-  },
-  {
-    id: 'seismic-ripple',
-    label: 'Seismic Ripple',
-    accent: '#ff6440',
-    tag: 'Hex · Liquid Stone',
-    look: {
-      behavior: 'ripple', material: 'obsidian', restMode: 'sculpted', open: 0.78,
-      extrusion: 1.05, speed: 0.65, waveShape: 'radial', waveOrigin: [0.5, 0.5], perimeterLock: 0,
-      edgeBounce: 1.5, seamGlow: 0.58, chamberLight: 1.4, lightShafts: 0.24, bloom: 0.44, ssr: 0.8,
-      studioStrips: 0.85, glowColor: [255, 88, 38], lightAngle: -62, lightElevation: 26, rimPower: 1.15, regions: [],
-    },
-    layout: { layout: 'hex', cols: 14, rows: 9, depth: 0.85, bevel: 0.06, relief: 0.1 },
-  },
-  {
-    id: 'portal-vortex',
-    label: 'Portal Vortex',
-    accent: '#b47cff',
-    tag: 'Dichroic · Swirl',
-    look: {
-      behavior: 'vortex', material: 'dichroic', restMode: 'sculpted', open: 0.46,
-      tumble: 1.25, waveShape: 'radial', waveOrigin: [0.5, 0.5], waveSpread: 0.68,
-      perimeterLock: 1, perimeterWidth: 1.4, perimeterJagged: 0.5, edgeBounce: 1.65, seamGlow: 0.45,
-      chamberLight: 1.7, lightShafts: 0.32, bloom: 0.46, ssr: 0.9, studioStrips: 0.95,
-      glowColor: [168, 92, 255], lightAngle: -45, lightElevation: 28, rimPower: 1.0, perspective: 0.32, regions: [],
-    },
-    layout: { layout: 'voronoi', cols: 10, rows: 7, depth: 0.55, bevel: 0.055, relief: 0.1 },
-  },
-  {
-    id: 'breathing-monolith',
-    label: 'Breathing Monolith',
-    accent: '#e8e0d0',
-    tag: 'Alabaster · Wave',
-    look: {
-      behavior: 'pistons', material: 'alabaster', restMode: 'sculpted', open: 0.62,
-      extrusion: 0.72, speed: 0.4, waveShape: 'radial', waveOrigin: [0.5, 0.5], perimeterLock: 0,
-      edgeBounce: 0.9, seamGlow: 0.2, chamberLight: 1.0, lightShafts: 0.14, bloom: 0.26, ssr: 0.45,
-      studioStrips: 0.55, lightAngle: -70, lightElevation: 20, lightPower: 1.3, rimPower: 0.85, fill: 0.16, regions: [],
-    },
-    layout: { layout: 'grid', cols: 16, rows: 10, depth: 0.8, bevel: 0.045, relief: 0.08 },
-  },
 ];
 
 /** Apply a Look: its motion, material and lighting; its layout only when
- *  `withLayout` (painted regions are kept unless the Look brings its own). */
+ *  `withLayout` (mapped sources & painted regions are kept unless the Look brings its own). */
 export function applyMapBlocksLook(content: MapBlocksContent, id: string, withLayout = false): MapBlocksContent {
   const look = MAP_BLOCKS_LOOKS.find((l) => l.id === id);
   if (!look) return content;
@@ -718,8 +855,7 @@ export function applyMapBlocksLook(content: MapBlocksContent, id: string, withLa
 
 const MAP_BLOCK_TYPES = new Set(['map-blocks']);
 
-/** Why `revealId` cannot feed `layerId`'s room, or null when it can:
- *  missing, itself, or a Map Blocks chain that leads back to it. */
+/** Why `revealId` cannot feed `layerId`'s room, or null when it can. */
 export function mapBlocksRevealProblem(layerId: string, revealId: string | null, layers: readonly Layer[]): string | null {
   if (!revealId) return null;
   if (revealId === layerId) return 'A wall cannot show itself in its own room.';
@@ -729,7 +865,7 @@ export function mapBlocksRevealProblem(layerId: string, revealId: string | null,
   const complete = new Set<string>();
   const path = [layerId];
   function visit(id: string): string | null {
-    if (visiting.has(id)) return 'Feedback: ' + [...path, id].map(k => byId.get(k)?.name ?? k).join(' → ');
+    if (visiting.has(id)) return 'Feedback: ' + [...path, id].map((k) => byId.get(k)?.name ?? k).join(' → ');
     if (complete.has(id)) return null;
     const layer = byId.get(id);
     if (!layer || !MAP_BLOCK_TYPES.has(layer.type)) return null;
@@ -763,16 +899,18 @@ export function mapBlocksForgeParams(layer: Pick<Layer, 'id' | 'mapBlocksContent
   const facadeOk = c.facadeLayerId && c.facadeMix > 0 && !mapBlocksRevealProblem(layer.id, c.facadeLayerId, layers);
   const revealOk = c.room === 'layer' && c.revealLayerId && !mapBlocksRevealProblem(layer.id, c.revealLayerId, layers);
   const m = MAP_BLOCKS_MATERIALS[c.material];
+  const tint = linear(c.surfaceTint);
+  const tintedAlbedo: Rgb = [m.albedo[0] * tint[0], m.albedo[1] * tint[1], m.albedo[2] * tint[2]];
   const fill = c.fill;
-  const fogDensity = c.room === 'alpha' ? 0 : c.lightShafts * 0.14;
+  const noRoom = c.room === 'alpha' || c.room === 'black';
+  const fogDensity = noRoom ? 0 : c.lightShafts * 0.14;
   return {
     forge: {
       ...(facadeOk ? { facadeSource: `layer-frame:${c.facadeLayerId}`, facadeMix: c.facadeMix, facadeEmission: c.facadeEmission } : {}),
       ...(revealOk ? { revealSource: `layer-frame:${c.revealLayerId}` } : {}),
-      // The core solves camera and 4-light architectural rig from the wall; studio strips carve bevel rims.
       ambient: {
-        sky: [0.55 * fill, 0.58 * fill, 0.65 * fill],
-        ground: [0.22 * fill, 0.2 * fill, 0.19 * fill],
+        sky: [0.68 * fill, 0.7 * fill, 0.74 * fill],
+        ground: [0.3 * fill, 0.29 * fill, 0.28 * fill],
         strips: c.studioStrips,
       },
       fog: {
@@ -789,9 +927,9 @@ export function mapBlocksForgeParams(layer: Pick<Layer, 'id' | 'mapBlocksContent
         taa: true,
         ssr: c.ssr,
         bloom: c.bloom,
-        streak: c.bloom * 0.3,
+        streak: c.bloom * 0.25,
         dispersion: 0,
-        vignette: c.room === 'alpha' ? 0 : 0.12,
+        vignette: noRoom ? 0 : 0.1,
         maxCoc: 0,
         shutter: c.motionBlur,
         exposure: c.exposure,
@@ -808,6 +946,11 @@ export function mapBlocksForgeParams(layer: Pick<Layer, 'id' | 'mapBlocksContent
           grout: c.grout,
           relief: c.relief,
           behavior: c.behavior,
+          playing: c.playing,
+          playMode: c.playMode,
+          ease: c.ease,
+          playOrigin: c.playOrigin,
+          symmetry: c.symmetry,
           open: c.open,
           hinge: c.hinge,
           turn: c.turn,
@@ -827,7 +970,6 @@ export function mapBlocksForgeParams(layer: Pick<Layer, 'id' | 'mapBlocksContent
           memory: c.memory,
           seed: c.seed,
           restMode: c.restMode,
-          // A room with nowhere to come from stands as an atmospheric glowing vault.
           room: c.room === 'layer' && !revealOk ? 'glow' : c.room,
           cavityDepth: c.cavityDepth,
           roomGain: c.room === 'layer' && !revealOk ? 0.45 * c.roomGain : c.roomGain,
@@ -839,7 +981,7 @@ export function mapBlocksForgeParams(layer: Pick<Layer, 'id' | 'mapBlocksContent
           translucency: m.translucency ?? 0,
           glowColor: linear(c.glowColor),
           material: {
-            albedo: m.albedo,
+            albedo: tintedAlbedo,
             roughness: m.roughness,
             metallic: m.metallic,
             clearcoat: m.clearcoat,
