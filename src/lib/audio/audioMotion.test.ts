@@ -51,12 +51,13 @@ describe('audio motion', () => {
   });
 
   it('puts the payload on the producers that read it, and nowhere else', () => {
-    const params = { forge: { camera: {}, producers: [{ kind: 'primitive' }, { kind: 'loom', speed: 1 }] } };
+    const params = { forge: { camera: {}, producers: [{ kind: 'primitive' }, { kind: 'loom', speed: 1 }, { kind: 'blocks', speed: 0.5 }] } };
     const out = withAudioMotion(params, showAudioMotion(visual, 1));
     expect(out.forge.producers[0]).toEqual({ kind: 'primitive' });
     // Riders take it on their own params.
     expect((withAudioMotion({ quality: 'balanced' }, showAudioMotion(visual, 1), 'smoke-riders') as any).audioMotion.swell).toBeCloseTo(0.8);
     expect((out.forge.producers[1] as any).audioMotion).toMatchObject({ active: true, swell: 0.8, rate: 1.6 });
+    expect((out.forge.producers[2] as any).audioMotion).toMatchObject({ active: true, swell: 0.8, rate: 1.6 });
     expect(params.forge.producers[1]).toEqual({ kind: 'loom', speed: 1 });
     expect(withAudioMotion(params, null)).toBe(params);
   });

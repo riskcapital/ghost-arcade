@@ -3,9 +3,48 @@
  * The node types are in nodes.ts; compiler.ts turns a graph into a bundle.
  */
 
-export type PortType = 'strands' | 'blocks' | 'geo' | 'scalar' | 'color' | 'field' | 'material' | 'glass' | 'light' | 'camera' | 'smoke' | 'fluid';
-export type Family = 'form' | 'deform' | 'look' | 'signal' | 'output';
+export type PortType =
+  | 'strands' | 'blocks' | 'geo' | 'scalar' | 'color' | 'field'
+  | 'material' | 'glass' | 'matter' | 'cloth' | 'surface' | 'particles' | 'environment'
+  | 'light' | 'camera' | 'smoke' | 'fluid'
+  | 'pelagic' | 'plankton' | 'thermocline' | 'school'
+  | 'mercury' | 'creatures' | 'tendrils' | 'relics' | 'garden' | 'palette' | 'response' | 'flight' | 'coating';
+export type Family = 'world' | 'form' | 'deform' | 'look' | 'signal' | 'output';
 export type ParamValue = number | boolean | string | [number, number, number];
+
+/** Visual wire & port colors by data type so signal, geometry, field and stage flows read at a glance. */
+export const PORT_COLORS: Record<PortType, string> = {
+  strands: '#5fc9d6',
+  blocks: '#5fc9d6',
+  geo: '#5fc9d6',
+  field: '#a78bfa',
+  scalar: '#5cc29a',
+  color: '#f5a962',
+  material: '#65e3cb',
+  glass: '#60c5ff',
+  matter: '#60c5ff',
+  cloth: '#f472b6',
+  surface: '#cbd5e1',
+  particles: '#fde047',
+  environment: '#d9a85a',
+  light: '#fbbf24',
+  camera: '#38bdf8',
+  smoke: '#d9a85a',
+  fluid: '#d9a85a',
+  pelagic: '#65e3cb',
+  school: '#65e3cb',
+  plankton: '#eb9bce',
+  thermocline: '#eb9bce',
+  mercury: '#eb9bce',
+  creatures: '#eb9bce',
+  tendrils: '#eb9bce',
+  relics: '#eb9bce',
+  garden: '#eb9bce',
+  palette: '#eb9bce',
+  response: '#eb9bce',
+  flight: '#eb9bce',
+  coating: '#eb9bce',
+};
 
 export interface GraphNode {
   id: string;
@@ -13,6 +52,9 @@ export interface GraphNode {
   x: number;
   y: number;
   values: Record<string, ParamValue>;
+  /** Per-setting layer control preferences: pin always publishes it, hide
+   *  keeps it out of the automatic picks, label renames the control. */
+  layerControls?: Record<string, { mode?: 'pin' | 'hide'; label?: string }>;
 }
 
 export interface WireEnd {
@@ -36,7 +78,7 @@ export interface ApparitionGraph {
   nodes: GraphNode[];
   wires: GraphWire[];
   /** How Random made this graph, so it can be replayed (studio/random.ts). */
-  random?: { generator: number; seed: number; mode: string; intensity: string; locks: string[] };
+  random?: { generator: number; seed: number; mode: string; intensity: string; locks: string[]; set?: string };
 }
 
 export function emptyGraph(id = 'my-apparition', label = 'My Apparition'): ApparitionGraph {

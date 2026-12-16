@@ -1,0 +1,147 @@
+{
+  "schemaVersion": 1,
+  "id": "wild-archetype-2",
+  "label": "Nerve Bloom 2",
+  "author": "",
+  "description": "Made in Apparition Studio.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Torus Knot Braid",
+      "kind": "strip",
+      "maxStrips": 52,
+      "steps": 96,
+      "lanes": 9,
+      "count": 52,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.4878,
+          0.5114,
+          0.5605
+        ],
+        "metallic": 0.97,
+        "roughness": 0.13,
+        "clearcoat": 0.3,
+        "glow": 4,
+        "finish": "mercury",
+        "finishAmount": 0.79,
+        "coatingColor": [
+          0.8671,
+          0.9158,
+          0.5174
+        ]
+      }
+    }
+  ],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [
+    {
+      "kind": "slider",
+      "key": "surge",
+      "label": "Surge",
+      "group": "Performance",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 1.2
+    }
+  ],
+  "looks": [],
+  "stage": {
+    "pelagic": {
+      "space": 1,
+      "travelSpeed": 2.16,
+      "turbulence": "$surge",
+      "scaleVariety": 0.91,
+      "scale": 0.91,
+      "lifeSpeed": 1.19,
+      "noiseScale": 1.09,
+      "loopPeriod": 0,
+      "seed": 35255,
+      "passage": 1,
+      "mirrors": 0,
+      "medusae": 43,
+      "crystals": 17,
+      "plants": 0,
+      "audioDrive": 1.54,
+      "species": 2,
+      "headVariety": 0.3,
+      "anemoneGlow": 1.79,
+      "tendrilFlow": "$surge",
+      "filament": 1.13,
+      "thickness": 1.84,
+      "recoverySeconds": 1.57,
+      "hue": 315,
+      "electric": 1.57,
+      "spectrum": 0.82,
+      "shadow": 0.81,
+      "water": 1.34,
+      "impact": "$surge",
+      "bassForce": 1.88,
+      "spark": 1.24,
+      "release": 0.5,
+      "flightMode": 0,
+      "lens": 28,
+      "focus": 7.5,
+      "iris": 1.74,
+      "cameraRoll": 0,
+      "exposure": 1.05,
+      "bloom": 0.12,
+      "bankStrength": 0.8,
+      "recallSlot": 0,
+      "freeX": 0,
+      "freeY": 2.6,
+      "freeZ": 5,
+      "freeYaw": 0,
+      "freePitch": -8
+    },
+    "plankton": {
+      "flow": 0.28,
+      "grains": 240000,
+      "size": 0.00789,
+      "nodes": 704,
+      "reach": 2.12,
+      "lineWidth": 1.08
+    },
+    "school": {
+      "rays": 54,
+      "wakeStrength": 1.26
+    },
+    "thermocline": {
+      "gain": 0.33,
+      "curl": 0.41
+    },
+    "worldLook": {
+      "finish": "opal",
+      "finishAmount": 0.64,
+      "coatingColor": [
+        255,
+        255,
+        255
+      ],
+      "lightReach": 0.5,
+      "taa": true,
+      "renderScale": "1",
+      "reflections": 1,
+      "caustics": "off",
+      "causticStrength": 1
+    },
+    "fog": {
+      "density": 0.002
+    },
+    "optics": {
+      "bloom": 0.12,
+      "exposure": 1.05
+    }
+  }
+}

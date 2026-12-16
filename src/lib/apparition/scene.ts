@@ -4,24 +4,33 @@
  * producer, like Molting Mill's) and the `apparition` producer carrying the
  * kernels and their packed params.
  */
+import { apparitionFinish } from '../forge/apparitionLook';
+import { mercurialParams, SPECIES_OPTIONS } from '../forge/mercurial';
+import { plankton, thermocline } from '../forge/pelagic';
 import type { ParamControl } from '$lib/renderer/gpuShaderTypes';
 import type { LiveEmitterSet } from '$lib/control/liveEmitters';
-import { PARAM_SLOTS, type ApparitionBundle, type ApparitionManifest, type Ref } from './schema';
+import { PARAM_SLOTS, type ApparitionBundle, type ApparitionManifest, type LightDecl, type MeshMaterial, type Ref } from './schema';
 
 /** The stage controls every Apparition system gets after its own. */
 export function stageControls(manifest: ApparitionManifest): ParamControl[] {
   const c = manifest.stage.camera ?? {};
   const group = 'Camera';
-  return [
+  const flight = manifest.stage.pelagic?.passage === 1 && !manifest.stage.camera;
+  const lensDefault = (key: string, fallback: number) => {
+    const val = manifest.stage.pelagic?.[key];
+    return flight && typeof val === 'number' ? val : fallback;
+  };
+  const controls: ParamControl[] = [
     { kind: 'slider', group, key: 'orbit', label: 'Orbit', min: -3.14, max: 3.14, step: 0.01, default: c.orbit ?? 0.2 },
-    { kind: 'slider', group, key: 'lens', label: 'Lens', min: 18, max: 120, step: 1, default: c.lens ?? 50 },
-    { kind: 'slider', group, key: 'focus', label: 'Focus (m)', min: 0.5, max: 12, step: 0.01, default: c.focus ?? c.distance ?? 3.2 },
-    { kind: 'slider', group, key: 'aperture', label: 'Aperture (f-stop)', min: 0.7, max: 16, step: 0.1, default: c.fStop ?? 4 },
-    { kind: 'slider', group, key: 'cameraRoll', label: 'Camera roll (°)', min: -360, max: 360, step: 0.1, default: 0 },
+    { kind: 'slider', group, key: 'lens', label: 'Lens', min: 18, max: 120, step: 1, default: c.lens ?? (flight ? lensDefault('lens', 26) : 50) },
+    { kind: 'slider', group, key: 'focus', label: 'Focus (m)', min: 0.5, max: flight ? 25 : 12, step: 0.01, default: c.focus ?? c.distance ?? (flight ? lensDefault('focus', 7.5) : 3.2) },
+    { kind: 'slider', group, key: 'aperture', label: 'Aperture (f-stop)', min: 0.7, max: 16, step: 0.1, default: c.fStop ?? (flight ? lensDefault('iris', 2.4) : 4) },
+    { kind: 'slider', group, key: 'cameraRoll', label: 'Camera roll (°)', min: -360, max: 360, step: 0.1, default: lensDefault('cameraRoll', 0) },
     { kind: 'slider', group: 'Lighting', key: 'haze', label: 'Haze', min: 0, max: 0.15, step: 0.001, default: manifest.stage.fog?.density ?? 0.01 },
     { kind: 'slider', group, key: 'bloom', label: 'Bloom', min: 0, max: 0.6, step: 0.01, default: manifest.stage.optics?.bloom ?? 0.03 },
     { kind: 'slider', group, key: 'exposure', label: 'Exposure', min: 0.1, max: 3, step: 0.01, default: manifest.stage.optics?.exposure ?? 1 },
   ];
+  return flight ? controls.filter(c => c.key !== 'orbit') : controls;
 }
 
 export function allControls(manifest: ApparitionManifest): ParamControl[] {
@@ -93,6 +102,7 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
   const orbit = n('orbit', cam.orbit ?? 0.2);
   const distance = cam.distance ?? 3.3;
   const height = cam.height ?? 0.25;
+  const hasCamMotion = Boolean(cam.orbitSpeed || cam.dolly || cam.drift);
   const camera = {
     roll: n('cameraRoll', 0),
     position: [target[0] + distance * Math.sin(orbit), target[1] + height, target[2] + distance * Math.cos(orbit)],
@@ -100,16 +110,47 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
     focalLength: n('lens', cam.lens ?? 50),
     focusDistance: n('focus', cam.focus ?? distance),
     fStop: n('aperture', cam.fStop ?? 4),
+    ...(hasCamMotion ? { motion: { orbit: cam.orbitSpeed ?? 0, dolly: cam.dolly ?? 0, period: cam.dollyPeriod ?? 24, drift: cam.drift ?? 0 } } : {}),
   };
-  const spot = (position: number[], targetAt: number[], color: number[], intensity: number, angle: number) =>
-    ({ position, target: targetAt, color, intensity, angle, innerAngle: angle * 0.47, softness: 1.4, shadow: true });
+  const spot = (l: LightDecl) => {
+    const angle = l.angle ?? 0.47;
+    return {
+      position: l.position,
+      target: l.target ?? target,
+      color: l.color ?? [1, 1, 1],
+      intensity: Math.max(0, num(l.intensity, 1000)),
+      angle,
+      innerAngle: angle * 0.47,
+      softness: l.softness ?? 1.4,
+      shadow: l.shadow ?? true,
+      ...(l.gobo && l.gobo > 0 ? { gobo: l.gobo, goboScale: l.goboScale ?? 2.4 } : {}),
+    };
+  };
   const lights = (manifest.stage.lights?.length ? manifest.stage.lights : [
     { position: [-2, 3.9, 1.4] as [number, number, number], color: [1, 0.94, 0.83] as [number, number, number], intensity: 1100 },
     { position: [1.8, 2.6, -2.3] as [number, number, number], color: [0.64, 0.81, 1] as [number, number, number], intensity: 1500 },
-  ]).map((l) => spot(l.position, l.target ?? target, l.color ?? [1, 1, 1], Math.max(0, num(l.intensity, 1000)), l.angle ?? 0.47));
+  ]).map(spot);
+
+  const linearToSrgb255 = (rgb: unknown): [number, number, number] => {
+    if (!Array.isArray(rgb) || rgb.length < 3) return [255, 255, 255];
+    return [0, 1, 2].map((i) => Math.round(Math.pow(Math.min(1, Math.max(0, Number(rgb[i]) || 0)), 1 / 2.2) * 255)) as [number, number, number];
+  };
+  // The finish object passes through; a preset name (older bundles) is converted here.
+  const finishOf = (mat?: MeshMaterial): Record<string, unknown> => {
+    if (mat?.finish && typeof mat.finish === 'object') return { ...mat.finish };
+    if (!mat?.finish || mat.finish === 'polished') return {};
+    const coating = mat.coatingColor ? linearToSrgb255(resolve<unknown>(mat.coatingColor, [1, 1, 1])) : [255, 255, 255];
+    return apparitionFinish({
+      finish: mat.finish,
+      finishAmount: num(mat.finishAmount, 0.65),
+      coatingColor: coating,
+      lightReach: num(mat.lightReach, 0.5),
+    }) ?? {};
+  };
 
   const producers: Record<string, unknown>[] = [];
   const g = manifest.glass;
+  const matter = manifest.stage.matter;
   if (g && resolve<unknown>(g.enabled, true) !== false) {
     const core = String(resolve<unknown>(g.core, 'lattice'));
     producers.push({
@@ -119,8 +160,32 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
       rotation: num(g.rotation, 0.4), evolution: num(g.evolution, 0.6), morphSpeed: num(manifest.motion.speed, 1),
       ior: num(g.ior, 1.49), dispersion: num(g.dispersion, 0.016), frost: num(g.frost, 0.035),
     });
+  } else if (matter) {
+    const tint = matter.tint ? resolve<unknown>(matter.tint, [1, 1, 1]) : undefined;
+    const liquidColour = matter.liquidColour ? resolve<unknown>(matter.liquidColour, [0.95, 0.72, 0.25]) : undefined;
+    producers.push({
+      kind: 'matter',
+      preset: matter.preset,
+      ...(matter.material ? { material: matter.material } : {}),
+      ...(matter.style ? { style: matter.style } : {}),
+      viscosity: num(matter.viscosity, 1),
+      pour: num(matter.pour, 1),
+      morphSpeed: num(matter.morphSpeed, num(manifest.motion.speed, 1)),
+      ...(matter.ior !== undefined ? { ior: num(matter.ior, 1.5) } : {}),
+      ...(matter.dispersion !== undefined ? { dispersion: num(matter.dispersion, 0.02) } : {}),
+      ...(matter.frost !== undefined ? { frost: num(matter.frost, 0.02) } : {}),
+      ...(matter.size !== undefined ? { size: num(matter.size, 1) } : {}),
+      ...(matter.deform !== undefined ? { deform: num(matter.deform, 0) } : {}),
+      ...(matter.goo !== undefined ? { goo: num(matter.goo, 1) } : {}),
+      ...(matter.twist !== undefined ? { twist: num(matter.twist, 1) } : {}),
+      ...(matter.clarity !== undefined ? { clarity: num(matter.clarity, 0) } : {}),
+      ...(tint ? { tint, tintAmount: num(matter.tintAmount, 0.45) } : {}),
+      ...(liquidColour ? { liquidColour } : {}),
+      ...(matter.backdrop && matter.backdrop !== 'room' ? { backdrop: matter.backdrop } : {}),
+      ...(matter.floor !== undefined ? { floor: matter.floor } : {}),
+    });
   }
-  producers.push({
+  if (manifest.meshes.length) producers.push({
     kind: 'apparition',
     id: manifest.id,
     mesh: bundle.mesh,
@@ -140,7 +205,7 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
           albedo: resolve<unknown>(m.material.albedo, [0.7, 0.72, 0.75]),
           metallic: num(m.material.metallic, 1), roughness: num(m.material.roughness, 0.12),
           clearcoat: num(m.material.clearcoat, 0.25), glow: num(m.material.glow, 4),
-          ...(m.material.finish ?? {}),
+          ...finishOf(m.material),
         },
       };
     }),
@@ -154,6 +219,45 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
       memory: num(manifest.motion.memory, 0.5), regrowth: num(manifest.motion.regrowth, 0.5),
     },
   });
+  for (const sf of manifest.stage.surfaces ?? []) {
+    const mat = sf.material;
+    const glow = mat ? num(mat.glow, 0) : 0;
+    producers.push({
+      kind: 'primitive',
+      shape: sf.shape,
+      position: sf.position,
+      scale: sf.scale ?? [1, 1, 1],
+      ...(sf.rotation ? { rotationX: sf.rotation[0], rotationY: sf.rotation[1], rotationZ: sf.rotation[2] } : {}),
+      ...(sf.spin !== undefined ? { spin: num(sf.spin, 0) } : {}),
+      shadow: sf.shadow ?? true,
+      ...(mat ? {
+        material: {
+          albedo: resolve<unknown>(mat.albedo, [0.05, 0.052, 0.06]),
+          metallic: num(mat.metallic, 0),
+          roughness: num(mat.roughness, 0.14),
+          clearcoat: num(mat.clearcoat, 0.6),
+          ...(glow > 0 ? { emissive: [glow, glow, glow] } : {}),
+          ...finishOf(mat),
+        },
+      } : {}),
+    });
+  }
+  if (manifest.stage.particles) {
+    const pt = manifest.stage.particles;
+    producers.push({
+      kind: 'particles',
+      count: Math.round(Math.min(4_000_000, Math.max(0, num(pt.count, 180_000)))),
+      center: pt.center ?? [0, 1.4, 0],
+      extent: pt.extent ?? [3.5, 2.4, 3.5],
+      size: num(pt.size, 0.005),
+      color: resolve<unknown>(pt.color, [0.75, 0.82, 0.95]),
+      flow: num(pt.flow, 0.25),
+      conduct: {
+        forces: (live?.emitters ?? []).slice(0, 4).map((e) => ({ position: [e.x, e.y, 0], strength: Math.min(40, Math.max(0.001, e.force)) })),
+        shake: live?.shake ?? 0,
+      },
+    });
+  }
 
   // Practical lamps: the bulb you see, glowing in the light's color.
   for (const l of manifest.stage.lights ?? []) {
@@ -168,31 +272,123 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
 
   // Engine services the bundle declared (capabilities): the shared fluid's
   // smoke, stirred by Conduct fingers, and cloth sheets.
+  let worldScene: Record<string, unknown> | undefined;
+  const { pelagic, school, plankton: swarm, thermocline: spores } = manifest.stage;
+  // Use the Specter's own scene builder so Studio, saved layers and Random
+  // share the same flight, optics, atmosphere and producer limits.
+  if (pelagic?.passage === 1) {
+    const settings = Object.fromEntries(Object.entries(pelagic).map(([k, v]) => [k, num(v, 0)]));
+    const { forge } = mercurialParams({
+      ...settings, ...manifest.stage.worldLook, world: settings.space > 0.5 ? 'space' : 'ocean', garden: settings.plants > 0,
+      flightMode: ['spline', 'free', 'recall'][settings.flightMode] ?? 'spline',
+      species: SPECIES_OPTIONS[Math.round(settings.species)]?.value ?? 'ribbonfish',
+      rays: num(school?.rays, 0), wakeStrength: num(school?.wakeStrength, 1.1),
+      grains: num(swarm?.grains, 0), current: num(swarm?.flow, 0.24), grainSize: num(swarm?.size, 0.006),
+      nodes: num(swarm?.nodes, 0), reach: num(swarm?.reach, 1.7), lineWidth: num(swarm?.lineWidth, 1),
+      spores: num(spores?.gain, 0), curl: num(spores?.curl, 0.24),
+      lens: camera.focalLength, iris: camera.fStop, focus: camera.focusDistance, cameraRoll: camera.roll,
+      fog: n('haze', 0.004), exposure: n('exposure', 1.05),
+    });
+    if (manifest.stage.camera) {
+      forge.camera = { ...forge.camera, ...camera };
+      forge.producers[0].stageCamera = true;
+    }
+    if (manifest.stage.lights?.length) forge.lights = lights;
+    forge.optics.bloom = n('bloom', 0.095);
+    producers.push(...forge.producers);
+    worldScene = forge;
+  } else if (pelagic || school) {
+    producers.push({
+      kind: 'mercurial', stageCamera: true, loopPeriod: 0,
+      travelSpeed: num(pelagic?.travelSpeed, 0), crystals: num(pelagic?.crystals, 0),
+      fusion: num(pelagic?.fusion, 0.89), glassShare: num(pelagic?.glassShare, 0.23),
+      water: num(pelagic?.water, 0), space: num(pelagic?.space, 0) > 0.5,
+      hue: num(pelagic?.hue, 0) / 360, spectrum: num(pelagic?.spectrum, 0.78),
+      electric: num(pelagic?.electric, 1.24), shadow: num(pelagic?.shadow, 0.82),
+      turbulence: num(pelagic?.turbulence, 0.68), noiseScale: num(pelagic?.noiseScale, 1),
+      audioDrive: num(pelagic?.audioDrive, 1.55), bassForce: num(pelagic?.bassForce, 1),
+      impact: num(pelagic?.impact, 1), spark: num(pelagic?.spark, 1), release: num(pelagic?.release, 0.65),
+      nodes: swarm ? num(swarm.nodes, 0) : 0, reach: num(swarm?.reach, 1.7), lineWidth: num(swarm?.lineWidth, 1),
+      mirrors: pelagic ? num(pelagic.mirrors, 32) : 0, medusae: pelagic ? num(pelagic.medusae, 24) : 0,
+      rays: school ? num(school.rays, 96) : 0, wakeStrength: num(school?.wakeStrength, 1.1),
+      scale: num(pelagic?.scale, 1), lifeSpeed: num(pelagic?.lifeSpeed, 1),
+      scaleVariety: num(pelagic?.scaleVariety, 0.65), headVariety: num(pelagic?.headVariety, 1),
+      tendrilFlow: num(pelagic?.tendrilFlow, 1), plants: Math.round(num(pelagic?.plants, 0)),
+      plantHeight: num(pelagic?.plantHeight, 1), plantGlow: num(pelagic?.plantGlow, 1.2),
+      filament: num(pelagic?.filament, 1), thickness: num(pelagic?.thickness, 1),
+      seed: Math.round(num(pelagic?.seed, 407)), anemoneGlow: num(pelagic?.anemoneGlow, 1.1),
+    });
+  }
+  if (!worldScene && swarm) producers.push(plankton(Math.min(1000000, num(swarm.grains, 160000)), num(swarm.flow, 0.24), num(swarm.size, 0.006)));
+  if (!worldScene && spores && num(spores.gain, 0.85) > 0) producers.push(thermocline(num(spores.gain, 0.85), num(spores.curl, 0.24)));
   const caps = manifest.capabilities ?? [];
+  const mist = manifest.stage.smoke;
   const fluid = caps.includes('fluid') ? {
-    density: manifest.stage.smoke?.density ?? 0.75, swirl: manifest.stage.smoke?.swirl ?? 1.15, lift: manifest.stage.smoke?.lift ?? 0.48,
-    impulses: (live?.emitters ?? []).slice(0, 4).map((e) => ({
+    ...(mist?.smokeSpeed !== undefined ? {
+      speed: num(mist.smokeSpeed, 1), wind: num(mist.smokeWind, 0.08),
+      turbulence: num(mist.smokeTurbulence, 0.67), wrap: num(mist.smokeWrap, 0.88),
+      life: num(mist.smokeLife, 2.8), width: num(mist.smokeWidth, 0.58),
+      source: [num(mist.smokeX, 0), num(mist.smokeY, 0.19), num(mist.smokeZ, 0.08)],
+      tint: resolve(mist.smokeTint, [1, 1, 1]),
+    } : {}),
+    density: num(manifest.stage.smoke?.density, 0.75), swirl: num(manifest.stage.smoke?.swirl, 1.15), lift: num(manifest.stage.smoke?.lift, 0.48),
+    ...(live?.emitters.length ? { impulses: live.emitters.slice(0, 4).map((e) => ({
       position: [target[0] + e.x * 1.2, target[1] + e.y * 1.2, target[2]], radius: 0.35,
       velocity: [e.vx * 2, e.vy * 2, 0], smoke: 0.2 * Math.min(1, e.force),
-    })),
+    })) } : {}),
   } : undefined;
   if (caps.includes('cloth')) {
     for (const c of manifest.stage.cloth ?? []) {
+      const mat = c.material;
       producers.push({
         kind: 'cloth', position: c.position, size: c.size ?? [2, 2], cols: c.cols ?? 48, rows: c.rows ?? 48, pin: c.pin ?? 'top',
-        wind: c.wind ?? [0, 0, 0], stretch: c.stretch ?? 0.05, bend: c.bend ?? 0.6,
-        ...(c.material ? { material: c.material } : {}),
+        wind: c.wind ?? [0, 0, 0], stretch: num(c.stretch, 0.05), bend: num(c.bend, 0.6),
+        ...(c.spheres?.length ? { spheres: c.spheres } : {}),
+        ...(mat ? {
+          material: {
+            ...(mat.albedo !== undefined ? { albedo: resolve<unknown>(mat.albedo, [0.65, 0.16, 0.22]) } : {}),
+            ...(mat.roughness !== undefined ? { roughness: num(mat.roughness, 0.55) } : {}),
+            ...(mat.metallic !== undefined ? { metallic: num(mat.metallic, 0) } : {}),
+            ...(mat.sss !== undefined ? { sss: num(mat.sss, 0.35) } : {}),
+            ...(mat.finish && mat.finish !== 'polished' ? apparitionFinish({ finish: mat.finish, finishAmount: num(mat.finishAmount, 0.65) }) ?? {} : {}),
+          },
+        } : {}),
       });
     }
   }
 
+  if (worldScene) return { forge: { ...worldScene, ...(fluid ? { smoke: fluid } : {}), producers } };
+  const env = manifest.stage.environment;
+  const opt = manifest.stage.optics;
+  const hasAmbient = !!(env?.ambientSky || env?.ambientGround || env?.ambientStrips !== undefined);
   return { forge: {
     camera,
-    environment: { kind: 'studio', sun: [1.12, 0.35, 40, 6] },
+    environment: env
+      ? { kind: env.kind ?? 'studio', sun: [env.azimuth ?? 1.12, env.elevation ?? 0.35, env.sunIntensity ?? 40, env.strips ?? 6] }
+      : { kind: 'studio', sun: [1.12, 0.35, 40, 6] },
+    ...(hasAmbient ? {
+      ambient: {
+        ...(env?.ambientSky ? { sky: env.ambientSky } : {}),
+        ...(env?.ambientGround ? { ground: env.ambientGround } : {}),
+        ...(env?.ambientStrips !== undefined ? { strips: env.ambientStrips } : {}),
+      },
+    } : {}),
     lights,
     ...(fluid ? { smoke: fluid } : {}),
     fog: { density: n('haze', 0.01) * 0.022, noise: 1, far: 7, ambient: 0.001, heightFalloff: 0.1 },
-    optics: { maxCoc: 13, bloom: n('bloom', 0.03), exposure: n('exposure', 1), streak: 0.002, dispersion: 0.001, vignette: 0.32 },
+    optics: {
+      maxCoc: 13,
+      bloom: n('bloom', 0.03),
+      exposure: n('exposure', 1),
+      streak: opt?.streak ?? 0.002,
+      dispersion: opt?.dispersion ?? 0.001,
+      vignette: opt?.vignette ?? 0.32,
+      ...(opt?.taa !== undefined ? { taa: opt.taa } : {}),
+      ...(opt?.ssr !== undefined ? { ssr: opt.ssr } : {}),
+      ...(opt?.shutter !== undefined ? { shutter: opt.shutter } : {}),
+      ...(opt?.caustics !== undefined ? { caustics: opt.caustics } : {}),
+      ...(opt?.causticStrength !== undefined ? { causticStrength: opt.causticStrength } : {}),
+    },
     producers,
   } };
 }

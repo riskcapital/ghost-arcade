@@ -79,7 +79,7 @@ export function bundleDef(bundle: ApparitionBundle): GpuShaderDef {
 export function bundleProducer(bundle: ApparitionBundle, values?: Record<string, unknown>): Record<string, unknown> {
   const scene = apparitionParams(bundle, values);
   const producers = (scene.forge.producers as Record<string, unknown>[]) ?? [];
-  return producers.find((p) => p.kind === 'apparition') ?? {};
+  return producers.find((p) => p.kind === 'apparition') ?? producers.find((p) => p.kind === 'mercurial') ?? producers[0] ?? {};
 }
 
 async function check(stored: StoredBundle): Promise<InstalledSystem> {

@@ -334,7 +334,9 @@ fn forge_matter_stills_and_budget() {
                 meshes: meshes(),
                 particles: None,
                 swarm: None,
+                particle_systems: Vec::new(),
                 splats: Vec::new(),
+                fields: Vec::new(),
                 time: t,
             };
             {
@@ -558,7 +560,9 @@ fn forge_glass_over_layer_stills() {
                     meshes: Vec::new(),
                     particles: None,
                     swarm: None,
+                    particle_systems: Vec::new(),
                     splats: Vec::new(),
+                    fields: Vec::new(),
                     time: *t,
                 };
                 {

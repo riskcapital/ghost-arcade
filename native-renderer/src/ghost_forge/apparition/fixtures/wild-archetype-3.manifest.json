@@ -1,0 +1,231 @@
+{
+  "schemaVersion": 1,
+  "id": "wild-archetype-3",
+  "label": "Refractive Vault 3",
+  "author": "",
+  "description": "Refractive glass core with multi-field filaments, warped SDF crystal scatter, and mirror floor.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Ribbon / Cable Array",
+      "kind": "strip",
+      "maxStrips": 186,
+      "steps": 96,
+      "lanes": 9,
+      "count": 186,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.7372,
+          0.4479,
+          0.548
+        ],
+        "metallic": 0.9,
+        "roughness": 0.04,
+        "clearcoat": 0.41,
+        "glow": 6.13,
+        "finish": "turned",
+        "finishAmount": 0.7
+      }
+    },
+    {
+      "name": "SDF Surface Scatter",
+      "kind": "blocks",
+      "maxStrips": 281,
+      "steps": 1,
+      "lanes": 1,
+      "count": 281,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.5989,
+          0.6055,
+          0.4535
+        ],
+        "metallic": 0.99,
+        "roughness": 0.32,
+        "clearcoat": 0.73,
+        "glow": 5.55,
+        "finish": "frosted",
+        "finishAmount": 0.77
+      }
+    }
+  ],
+  "glass": {
+    "enabled": true,
+    "core": "blobs",
+    "ior": 1.75,
+    "dispersion": 0.03,
+    "frost": 0.02,
+    "rotation": 0.38,
+    "evolution": 0.58,
+    "backdrop": "black"
+  },
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [
+    {
+      "kind": "slider",
+      "key": "surge",
+      "label": "Surge",
+      "group": "Performance",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 1.08
+    },
+    {
+      "kind": "slider",
+      "key": "spectrum",
+      "label": "Spectrum",
+      "group": "Color",
+      "min": -1,
+      "max": 1,
+      "step": 0.01,
+      "default": 0.06
+    }
+  ],
+  "looks": [],
+  "stage": {
+    "camera": {
+      "orbit": 0.21,
+      "distance": 3.61,
+      "height": 0.34,
+      "target": [
+        0,
+        0.92,
+        0
+      ],
+      "lens": 55,
+      "focus": 3.4,
+      "fStop": 2.12,
+      "orbitSpeed": -0.04,
+      "dolly": 0.42,
+      "dollyPeriod": 24,
+      "drift": 0.04
+    },
+    "environment": {
+      "kind": "dusk",
+      "azimuth": 1.33,
+      "elevation": 0.19,
+      "sunIntensity": 310.52,
+      "strips": 12.07
+    },
+    "lights": [
+      {
+        "position": [
+          -2.92,
+          4.58,
+          2.79
+        ],
+        "color": [
+          1,
+          0.7667436168621613,
+          0.4995052766030301
+        ],
+        "intensity": 2108,
+        "angle": 0.62,
+        "gobo": 0.85,
+        "goboScale": 4.35
+      },
+      {
+        "position": [
+          2.65,
+          4.15,
+          -1.68
+        ],
+        "color": [
+          0.15105804687051058,
+          0.5731588750675233,
+          1
+        ],
+        "intensity": 2539,
+        "angle": 0.44
+      },
+      {
+        "position": [
+          0.38,
+          6.09,
+          -1.04
+        ],
+        "color": [
+          1,
+          0.1061560678127439,
+          0.25902733248960613
+        ],
+        "intensity": 1459,
+        "angle": 0.32
+      }
+    ],
+    "surfaces": [
+      {
+        "shape": "plane",
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          28,
+          1,
+          28
+        ],
+        "spin": 0,
+        "material": {
+          "albedo": [
+            0.0017,
+            0.0023,
+            0.0037
+          ],
+          "metallic": 0.25,
+          "roughness": 0.07,
+          "clearcoat": 0.95,
+          "glow": 0
+        }
+      }
+    ],
+    "particles": {
+      "count": 126075,
+      "center": [
+        0,
+        1.3,
+        0
+      ],
+      "extent": [
+        3.6,
+        2.6,
+        3.6
+      ],
+      "size": 0.005,
+      "flow": 0.55,
+      "color": [
+        0.1511,
+        0.5732,
+        1
+      ]
+    },
+    "fog": {
+      "density": 0.02
+    },
+    "optics": {
+      "bloom": 0.1,
+      "exposure": 0.97,
+      "ssr": 0.94,
+      "taa": true,
+      "caustics": "auto",
+      "causticStrength": 1.95,
+      "streak": 0.01,
+      "dispersion": 0,
+      "vignette": 0.28,
+      "shutter": 0
+    }
+  }
+}

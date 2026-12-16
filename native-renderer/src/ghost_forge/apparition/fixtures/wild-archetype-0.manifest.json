@@ -1,0 +1,214 @@
+{
+  "schemaVersion": 1,
+  "id": "wild-archetype-0",
+  "label": "Obsidian Ziggurat 0",
+  "author": "",
+  "description": "Brutalist monolith array parted by a warped SDF wave, tensile strands, and architectural gobo beams.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Monolith Field",
+      "kind": "blocks",
+      "maxStrips": 111,
+      "steps": 1,
+      "lanes": 1,
+      "count": 111,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.1801,
+          0.0915,
+          0.3838
+        ],
+        "metallic": 0.49,
+        "roughness": 0.21,
+        "clearcoat": 0.29,
+        "glow": 5.31,
+        "finish": "porcelain",
+        "finishAmount": 0.58,
+        "coatingColor": [
+          0.4098,
+          0.3587,
+          0.4535
+        ],
+        "lightReach": 0.75
+      }
+    },
+    {
+      "name": "Hanging Cables",
+      "kind": "strip",
+      "maxStrips": 47,
+      "steps": 96,
+      "lanes": 9,
+      "count": 47,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.673,
+          0.9323,
+          0.7083
+        ],
+        "metallic": 0.95,
+        "roughness": 0.11,
+        "clearcoat": 0.7,
+        "glow": 4.46,
+        "finish": "mercury",
+        "finishAmount": 0.5,
+        "coatingColor": [
+          0.2674,
+          0.7667,
+          0.4535
+        ]
+      }
+    }
+  ],
+  "motion": {
+    "speed": 0.77,
+    "pressure": 0.66,
+    "fracture": "$fracture",
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [
+    {
+      "kind": "slider",
+      "key": "fracture",
+      "label": "Fracture",
+      "group": "Performance",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.42
+    },
+    {
+      "kind": "slider",
+      "key": "tide",
+      "label": "Tide",
+      "group": "Shape",
+      "min": 0,
+      "max": 1.5,
+      "step": 0.0075,
+      "default": 0.61
+    }
+  ],
+  "looks": [],
+  "stage": {
+    "camera": {
+      "orbit": 0.21,
+      "distance": 3.94,
+      "height": 0.64,
+      "target": [
+        0,
+        0.95,
+        0
+      ],
+      "lens": 41,
+      "focus": 4.1,
+      "fStop": 4.44,
+      "orbitSpeed": 0.06,
+      "dolly": 0.42,
+      "dollyPeriod": 24,
+      "drift": 0.06
+    },
+    "environment": {
+      "kind": "dusk",
+      "azimuth": -2.38,
+      "elevation": 0.17,
+      "sunIntensity": 319.53,
+      "strips": 12.22
+    },
+    "lights": [
+      {
+        "position": [
+          -3.01,
+          4.67,
+          1.68
+        ],
+        "color": [
+          1,
+          0.7667436168621613,
+          0.4995052766030301
+        ],
+        "intensity": 3117,
+        "angle": 0.5,
+        "gobo": 0.8,
+        "goboScale": 4.65
+      },
+      {
+        "position": [
+          2.11,
+          4.11,
+          -2.35
+        ],
+        "color": [
+          0.15105804687051058,
+          0.5731588750675233,
+          1
+        ],
+        "intensity": 1781,
+        "angle": 0.44
+      },
+      {
+        "position": [
+          0.44,
+          5.73,
+          -3.2
+        ],
+        "color": [
+          1,
+          0.1061560678127439,
+          0.25902733248960613
+        ],
+        "intensity": 1235,
+        "angle": 0.38
+      }
+    ],
+    "surfaces": [
+      {
+        "shape": "plane",
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          32,
+          1,
+          32
+        ],
+        "spin": 0,
+        "material": {
+          "albedo": [
+            0.0023,
+            0.0029,
+            0.0046
+          ],
+          "metallic": 0.2,
+          "roughness": 0.13,
+          "clearcoat": 0.92,
+          "glow": 0,
+          "finish": "wet-rock",
+          "finishAmount": 0.45
+        }
+      }
+    ],
+    "fog": {
+      "density": 0.02
+    },
+    "optics": {
+      "bloom": 0.05,
+      "exposure": 1.15,
+      "ssr": 0.96,
+      "taa": true,
+      "caustics": "off",
+      "causticStrength": 1.25,
+      "streak": 0.01,
+      "dispersion": 0,
+      "vignette": 0.28,
+      "shutter": 0
+    }
+  }
+}

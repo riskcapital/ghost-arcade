@@ -41,7 +41,7 @@ struct Cavity { a: vec4f, b: vec4u };
 @group(0) @binding(1) var<uniform> cp: Cavity;
 @group(0) @binding(2) var<storage, read_write> field: array<f32>;
 @group(0) @binding(3) var<storage, read_write> label: array<u32>;
-// biggest part's voxel count, packed spout pick (score << 21 | voxel),
+// biggest part's voxel count, packed spout pick (score << 25 | voxel),
 // all inside voxels, _
 @group(0) @binding(4) var<storage, read_write> result: array<atomic<u32>, 4>;
 // voxels in each part, at its smallest index
@@ -146,8 +146,10 @@ fn pick(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
     // High and near the middle column: quarter cells, kept positive.
     let mid = vec2f(f32(d.x), f32(d.z)) * 0.5;
     let score = f32(c.y) - 0.5 * length(vec2f(f32(c.x), f32(c.z)) - mid) + 256.0;
-    let q = u32(clamp(score * 4.0, 0.0, 2047.0));
-    atomicMax(&result[1], (q << 21u) | (i & 0x1fffffu));
+    // 7 bits of score (4 cells a step) over a 25-bit voxel index: glass
+    // grids up to 32M voxels (matter_layer.rs FILL_GRID).
+    let q = u32(clamp(score * 0.25, 0.0, 127.0));
+    atomicMax(&result[1], (q << 25u) | (i & 0x1ffffffu));
 }
 
 @compute @workgroup_size(64)
@@ -325,7 +327,7 @@ impl CavityPasses {
 /// The count and pick unpacked: the biggest part's voxels and the spout's voxel.
 pub(crate) fn unpack(raw: [u32; 2], dims: [u32; 3]) -> (u32, Option<[u32; 3]>) {
     let pick = (raw[1] != 0).then(|| {
-        let i = raw[1] & 0x1f_ffff;
+        let i = raw[1] & 0x1ff_ffff;
         [i % dims[0], (i / dims[0]) % dims[1], i / (dims[0] * dims[1])]
     });
     (raw[0], pick)

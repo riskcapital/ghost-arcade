@@ -14,7 +14,7 @@ const gpuLayer = (id: string, name: string, shaderId: string, visible = true, pa
 describe('classifyStageLoopCapability', () => {
   it('selects exact mathematical loop when only exact-loop Apparition Specters are visible', () => {
     const res = classifyStageLoopCapability([
-      gpuLayer('1', 'Mercurial', 'forge-mercurial'),
+      gpuLayer('1', 'Mercurial', 'forge-mercurial', true, { grains: 0, spores: 0 }),
       gpuLayer('2', 'Molting Mill', 'forge-mill'),
       // Hidden non-exact media layer does not disqualify exact loop
       { id: '3', name: 'Hidden Video', type: 'media', visible: false, opacity: 1 } as Layer,
@@ -41,4 +41,21 @@ describe('classifyStageLoopCapability', () => {
     ]);
     expect(exactStage.mode).toBe('exact');
   });
+});
+
+it('crossfades live Mercurial simulations', () => {
+  for (const params of [{}, { grains: 0 }, { spores: 0 }, { grains: 0, spores: 0, smokeEnabled: true }]) {
+    expect(classifyStageLoopCapability([gpuLayer('1', 'Mercurial', 'forge-mercurial', true, params)]).mode).toBe('blended');
+  }
+});
+
+it('allows exact mathematical loop for periodic Map Blocks layers, and falls back honestly for one-shot or audio-driven walls', () => {
+  const periodic = { id: 'mb1', name: 'Gallery Wall', type: 'map-blocks', visible: true, opacity: 1, mapBlocksContent: { playMode: 'pingpong', playing: true, room: 'alpha' } } as Layer;
+  expect(classifyStageLoopCapability([periodic]).mode).toBe('exact');
+
+  const once = { id: 'mb2', name: 'Breach Cue', type: 'map-blocks', visible: true, opacity: 1, mapBlocksContent: { playMode: 'once', playing: true } } as Layer;
+  expect(classifyStageLoopCapability([once]).mode).toBe('blended');
+
+  const reactive = { id: 'mb3', name: 'Music Wall', type: 'map-blocks', visible: true, opacity: 1, mapBlocksContent: { playMode: 'loop', playing: true, musicMotion: { on: true, amount: 0.7 } } } as Layer;
+  expect(classifyStageLoopCapability([reactive]).mode).toBe('blended');
 });

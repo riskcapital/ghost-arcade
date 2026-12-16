@@ -36,23 +36,43 @@ export interface MaterialFinish {
   anisotropy?: number;
   sss?: number;
   sheen?: number;
+  anisotropyRotation?: number;
   microPattern?: 'brushed' | 'hammered' | 'frost' | 'stone' | 'liquid';
   microScale?: number;
   microStrength?: number;
+  /** Coating over the base: how much of it, its tint, roughness, glaze, metal. */
+  coverage?: number;
+  coatTint?: [number, number, number];
+  coatRoughness?: number;
+  coatGlaze?: number;
+  coatMetal?: number;
+  sssColor?: [number, number, number];
+  attenuation?: number;
 }
 const FINISH_NUMBERS: Record<string, [number, number]> = {
-  iridescence: [0, 1], filmThicknessNm: [50, 1200], filmIor: [1, 3], anisotropy: [-1, 1], sss: [0, 1], sheen: [0, 1], microScale: [1, 400], microStrength: [0, 1],
+  iridescence: [0, 1], filmThicknessNm: [50, 1200], filmIor: [1, 3], anisotropy: [-1, 1], anisotropyRotation: [-360, 360], sss: [0, 1], sheen: [0, 1],
+  microScale: [1, 400], microStrength: [0, 1], coverage: [0, 1], coatRoughness: [0, 1], coatGlaze: [0, 1], coatMetal: [0, 1], attenuation: [0, 200],
 };
+const FINISH_COLORS = ['coatTint', 'sssColor'];
+/** The named finishes earlier bundles stored as a string (`finish: "mercury"`).
+ *  They still load: the scene converts them to the object form when it renders. */
+export const FINISH_PRESETS = ['polished', 'porcelain', 'velvet', 'opal', 'wax', 'wet-rock', 'mercury', 'brushed', 'turned', 'hammered', 'iridescent', 'frosted'] as const;
 const MICRO_PATTERNS = ['brushed', 'hammered', 'frost', 'stone', 'liquid'];
 
 export interface MeshMaterial {
-  finish?: MaterialFinish;
+  /** The finish as plain settings; a preset name from older bundles (with
+   *  finishAmount, coatingColor, lightReach) is converted when rendered. */
+  finish?: MaterialFinish | string;
   albedo?: Ref<[number, number, number]>;
   metallic?: Ref<number>;
   roughness?: Ref<number>;
   clearcoat?: Ref<number>;
   /** Emission strength; the kernel's emission color is multiplied by it. */
   glow?: Ref<number>;
+  /** For a preset-name finish only. */
+  finishAmount?: Ref<number>;
+  coatingColor?: Ref<[number, number, number]>;
+  lightReach?: Ref<number>;
 }
 
 export interface MeshDecl {
@@ -98,6 +118,10 @@ export interface LightDecl {
   angle?: number;
   /** A visible bulb at the light: a glowing sphere of this radius (m). */
   lamp?: { radius: number; glow: number };
+  gobo?: number;
+  goboScale?: number;
+  softness?: number;
+  shadow?: boolean;
 }
 
 /** A cloth sheet a bundle hangs in its stage (needs the `cloth` capability). */
@@ -108,19 +132,117 @@ export interface ClothDecl {
   rows?: number;
   pin?: 'top' | 'corners' | 'none';
   wind?: [number, number, number];
-  stretch?: number;
-  bend?: number;
-  material?: { albedo?: [number, number, number]; roughness?: number; metallic?: number; sss?: number };
+  stretch?: Ref<number>;
+  bend?: Ref<number>;
+  spheres?: [number, number, number, number][];
+  material?: {
+    albedo?: Ref<[number, number, number]>;
+    roughness?: Ref<number>;
+    metallic?: Ref<number>;
+    sss?: Ref<number>;
+    finish?: string;
+    finishAmount?: Ref<number>;
+  };
+}
+
+/** An MLS-MPM liquid pour or morphing refractive glass matter system. */
+export interface MatterDecl {
+  preset: 'morph-glass' | 'gold-pour' | 'viscous-ink' | 'gold-over-glass' | 'gyroid-glass';
+  material?: 'auto' | 'gold' | 'ink' | 'jelly';
+  style?: 'ink' | 'water' | 'lava' | 'chocolate';
+  viscosity?: Ref<number>;
+  pour?: Ref<number>;
+  morphSpeed?: Ref<number>;
+  ior?: Ref<number>;
+  dispersion?: Ref<number>;
+  frost?: Ref<number>;
+  size?: Ref<number>;
+  deform?: Ref<number>;
+  goo?: Ref<number>;
+  twist?: Ref<number>;
+  clarity?: Ref<number>;
+  tint?: Ref<[number, number, number]>;
+  tintAmount?: Ref<number>;
+  liquidColour?: Ref<[number, number, number]>;
+  backdrop?: 'black' | 'layer' | 'space' | 'room';
+  floor?: boolean;
+}
+
+/** A stage primitive (reflective floor, plinth, backdrop, orb) sharing the G-buffer. */
+export interface SurfaceDecl {
+  shape: 'plane' | 'cube' | 'sphere';
+  position: [number, number, number];
+  scale?: [number, number, number];
+  rotation?: [number, number, number];
+  spin?: Ref<number>;
+  shadow?: boolean;
+  material?: MeshMaterial;
+}
+
+/** A GPU particle swarm lit by every stage beam and stirred by Conduct fingers. */
+export interface ParticlesDecl {
+  count?: Ref<number>;
+  center?: [number, number, number];
+  extent?: [number, number, number];
+  size?: Ref<number>;
+  color?: Ref<[number, number, number]>;
+  flow?: Ref<number>;
+}
+
+/** Reflected HDR sky/studio environment & ambient balance. */
+export interface EnvironmentDecl {
+  kind?: 'studio' | 'dusk';
+  azimuth?: number;
+  elevation?: number;
+  sunIntensity?: number;
+  strips?: number;
+  ambientSky?: [number, number, number];
+  ambientGround?: [number, number, number];
+  ambientStrips?: number;
 }
 
 export interface StageDecl {
-  camera?: { orbit?: number; distance?: number; height?: number; target?: [number, number, number]; lens?: number; focus?: number; fStop?: number };
+  camera?: {
+    orbit?: number;
+    distance?: number;
+    height?: number;
+    target?: [number, number, number];
+    lens?: number;
+    focus?: number;
+    fStop?: number;
+    orbitSpeed?: number;
+    dolly?: number;
+    dollyPeriod?: number;
+    drift?: number;
+  };
+  environment?: EnvironmentDecl;
   lights?: LightDecl[];
   fog?: { density?: number };
-  optics?: { bloom?: number; exposure?: number };
+  optics?: {
+    bloom?: number;
+    exposure?: number;
+    taa?: boolean;
+    ssr?: number;
+    streak?: number;
+    dispersion?: number;
+    vignette?: number;
+    shutter?: number;
+    caustics?: 'auto' | 'full' | 'floor' | 'off';
+    causticStrength?: number;
+  };
   /** The shared fluid's smoke (needs the `fluid` capability). */
-  smoke?: { density?: number; swirl?: number; lift?: number };
+  smoke?: Partial<Record<'density' | 'swirl' | 'lift' | 'smokeSpeed' | 'smokeWind' | 'smokeTurbulence' |
+    'smokeWrap' | 'smokeLife' | 'smokeWidth' | 'smokeX' | 'smokeY' | 'smokeZ', Ref<number>>> &
+    { smokeTint?: Ref<number[]> };
+  worldLook?: Record<string, unknown>;
+  pelagic?: Record<string, Ref<number>>;
+  school?: Record<string, Ref<number>>;
+  plankton?: Record<string, Ref<number>>;
+  thermocline?: Record<string, Ref<number>>;
   cloth?: ClothDecl[];
+  matter?: MatterDecl;
+  surfaces?: SurfaceDecl[];
+  particles?: ParticlesDecl;
 }
 
 /** Engine services a bundle opts into: the shared 64³ fluid (its smoke
@@ -244,7 +366,6 @@ export function validateManifest(raw: unknown): { manifest?: ApparitionManifest;
 
   // Meshes.
   const rawMeshes = Array.isArray(raw.meshes) ? raw.meshes : isObject(raw.mesh) ? [raw.mesh] : [];
-  if (rawMeshes.length === 0) bad('declares no meshes');
   if (rawMeshes.length > MAX_MESHES) bad(`declares ${rawMeshes.length} meshes; the limit is ${MAX_MESHES}`);
   let vertices = 0;
   const meshes: MeshDecl[] = rawMeshes.slice(0, MAX_MESHES).flatMap((m: unknown, i: number) => {
@@ -270,14 +391,20 @@ export function validateManifest(raw: unknown): { manifest?: ApparitionManifest;
     }
     const mat = isObject(m.material) ? m.material : {};
     refOk(`${where}.material.albedo`, mat.albedo, isVec3);
-    for (const k of ['metallic', 'roughness', 'clearcoat', 'glow']) refOk(`${where}.material.${k}`, mat[k], isNum);
-    let finish: MaterialFinish | undefined;
-    if (isObject(mat.finish)) {
+    refOk(`${where}.material.coatingColor`, mat.coatingColor, isVec3);
+    for (const k of ['metallic', 'roughness', 'clearcoat', 'glow', 'finishAmount', 'lightReach']) refOk(`${where}.material.${k}`, mat[k], isNum);
+    let finish: MaterialFinish | string | undefined;
+    if (typeof mat.finish === 'string' && mat.finish) {
+      if ((FINISH_PRESETS as readonly string[]).includes(mat.finish)) finish = mat.finish;
+      else bad(`${where}.material.finish must be finish settings or one of ${FINISH_PRESETS.join(', ')}`);
+    } else if (isObject(mat.finish)) {
       finish = {};
       for (const [k, v] of Object.entries(mat.finish)) {
         if (k === 'microPattern') {
           if (MICRO_PATTERNS.includes(v as string)) finish.microPattern = v as MaterialFinish['microPattern'];
           else bad(`${where}.material.finish.microPattern must be one of ${MICRO_PATTERNS.join(', ')}`);
+        } else if (FINISH_COLORS.includes(k) && isVec3(v)) {
+          (finish as Record<string, unknown>)[k] = (v as number[]).map((c) => Math.min(4, Math.max(0, c)));
         } else if (FINISH_NUMBERS[k] && isNum(v)) {
           (finish as Record<string, number>)[k] = Math.min(FINISH_NUMBERS[k][1], Math.max(FINISH_NUMBERS[k][0], v as number));
         } else bad(`${where}.material.finish.${k} is not a finish setting`);
@@ -287,7 +414,13 @@ export function validateManifest(raw: unknown): { manifest?: ApparitionManifest;
       name: typeof m.name === 'string' && m.name ? m.name.slice(0, 40) : `Mesh ${i + 1}`,
       kind, maxStrips, steps, lanes, count,
       castsShadow: m.castsShadow !== false,
-      material: { albedo: mat.albedo, metallic: mat.metallic, roughness: mat.roughness, clearcoat: mat.clearcoat, glow: mat.glow, ...(finish ? { finish } : {}) },
+      material: {
+        albedo: mat.albedo, metallic: mat.metallic, roughness: mat.roughness, clearcoat: mat.clearcoat, glow: mat.glow,
+        ...(finish ? { finish } : {}),
+        ...(mat.finishAmount !== undefined ? { finishAmount: mat.finishAmount } : {}),
+        ...(mat.coatingColor !== undefined ? { coatingColor: mat.coatingColor } : {}),
+        ...(mat.lightReach !== undefined ? { lightReach: mat.lightReach } : {}),
+      },
     }];
   });
   if (vertices > MAX_VERTICES) bad(`meshes hold ${vertices.toLocaleString('en-US')} vertices; the limit is ${MAX_VERTICES.toLocaleString('en-US')}`);
@@ -317,7 +450,11 @@ export function validateManifest(raw: unknown): { manifest?: ApparitionManifest;
     return [{ id: String(l.id ?? `look-${i + 1}`).slice(0, 32), label: String(l.label ?? l.id ?? `Look ${i + 1}`).slice(0, 40), params }];
   });
 
-  const stage: StageDecl = isObject(raw.stage) ? normalizeStage(raw.stage, bad) : {};
+  const stage: StageDecl = isObject(raw.stage) ? normalizeStage(raw.stage, bad, refOk) : {};
+  const hasWorld = !!(stage.pelagic && ['mirrors', 'medusae', 'crystals', 'plants'].some(k => stage.pelagic?.[k] !== undefined));
+  const hasSubsystem = !!(stage.matter || stage.cloth?.length || stage.surfaces?.length || stage.particles);
+  if (!rawMeshes.length && !hasWorld && !hasSubsystem)
+    bad('declares no meshes or Mercurial world');
   const capabilities: ApparitionCapability[] = (Array.isArray(raw.capabilities) ? raw.capabilities : []).flatMap((c: unknown) => {
     if (APPARITION_CAPABILITIES.includes(c as ApparitionCapability)) return [c as ApparitionCapability];
     bad(`capabilities: "${String(c)}" is not one of ${APPARITION_CAPABILITIES.join(', ')}`);
@@ -340,42 +477,206 @@ export function validateManifest(raw: unknown): { manifest?: ApparitionManifest;
   };
 }
 
-function normalizeStage(s: Record<string, any>, bad: (m: string) => void): StageDecl {
+function normalizeStage(
+  s: Record<string, any>,
+  bad: (m: string) => void,
+  refOk: (where: string, v: unknown, check: (v: unknown) => boolean) => void,
+): StageDecl {
   const out: StageDecl = {};
   if (isObject(s.camera)) {
     const c = s.camera;
     out.camera = {};
-    for (const k of ['orbit', 'distance', 'height', 'lens', 'focus', 'fStop'] as const) if (isNum(c[k])) out.camera[k] = c[k];
+    for (const k of ['orbit', 'distance', 'height', 'lens', 'focus', 'fStop', 'orbitSpeed', 'dolly', 'dollyPeriod', 'drift'] as const) {
+      if (isNum(c[k])) out.camera[k] = c[k];
+    }
     if (isVec3(c.target)) out.camera.target = c.target;
   }
+  if (isObject(s.environment)) {
+    const e = s.environment;
+    out.environment = {
+      ...(e.kind === 'dusk' || e.kind === 'studio' ? { kind: e.kind } : {}),
+      ...(isNum(e.azimuth) ? { azimuth: e.azimuth } : {}),
+      ...(isNum(e.elevation) ? { elevation: e.elevation } : {}),
+      ...(isNum(e.sunIntensity) ? { sunIntensity: e.sunIntensity } : {}),
+      ...(isNum(e.strips) ? { strips: e.strips } : {}),
+      ...(isVec3(e.ambientSky) ? { ambientSky: e.ambientSky } : {}),
+      ...(isVec3(e.ambientGround) ? { ambientGround: e.ambientGround } : {}),
+      ...(isNum(e.ambientStrips) ? { ambientStrips: e.ambientStrips } : {}),
+    };
+  }
   if (Array.isArray(s.lights)) {
-    out.lights = s.lights.slice(0, 6).flatMap((l: unknown, i: number) => {
+    out.lights = s.lights.slice(0, 12).flatMap((l: unknown, i: number) => {
       if (!isObject(l) || !isVec3(l.position)) {
         bad(`stage.lights[${i}]: needs a position [x, y, z]`);
         return [];
       }
-      return [{ position: l.position, target: isVec3(l.target) ? l.target : undefined, color: isVec3(l.color) ? l.color : undefined, intensity: l.intensity, angle: isNum(l.angle) ? l.angle : undefined,
+      return [{
+        position: l.position,
+        target: isVec3(l.target) ? l.target : undefined,
+        color: isVec3(l.color) ? l.color : undefined,
+        intensity: l.intensity,
+        angle: isNum(l.angle) ? l.angle : undefined,
+        ...(isNum(l.gobo) ? { gobo: l.gobo } : {}),
+        ...(isNum(l.goboScale) ? { goboScale: l.goboScale } : {}),
+        ...(isNum(l.softness) ? { softness: l.softness } : {}),
+        ...(typeof l.shadow === 'boolean' ? { shadow: l.shadow } : {}),
         ...(isObject(l.lamp) && isNum(l.lamp.radius) && isNum(l.lamp.glow)
-          ? { lamp: { radius: Math.min(0.5, Math.max(0.002, l.lamp.radius)), glow: Math.min(400, Math.max(0, l.lamp.glow)) } } : {}) }];
+          ? { lamp: { radius: Math.min(0.5, Math.max(0.002, l.lamp.radius)), glow: Math.min(400, Math.max(0, l.lamp.glow)) } } : {}),
+      }];
     });
   }
   if (isObject(s.fog) && isNum(s.fog.density)) out.fog = { density: s.fog.density };
-  if (isObject(s.optics)) out.optics = { bloom: isNum(s.optics.bloom) ? s.optics.bloom : undefined, exposure: isNum(s.optics.exposure) ? s.optics.exposure : undefined };
-  if (isObject(s.smoke)) out.smoke = { density: isNum(s.smoke.density) ? s.smoke.density : undefined, swirl: isNum(s.smoke.swirl) ? s.smoke.swirl : undefined, lift: isNum(s.smoke.lift) ? s.smoke.lift : undefined };
+  if (isObject(s.optics)) {
+    const o = s.optics;
+    out.optics = {
+      bloom: isNum(o.bloom) ? o.bloom : undefined,
+      exposure: isNum(o.exposure) ? o.exposure : undefined,
+      ...(typeof o.taa === 'boolean' ? { taa: o.taa } : {}),
+      ...(isNum(o.ssr) ? { ssr: o.ssr } : {}),
+      ...(isNum(o.streak) ? { streak: o.streak } : {}),
+      ...(isNum(o.dispersion) ? { dispersion: o.dispersion } : {}),
+      ...(isNum(o.vignette) ? { vignette: o.vignette } : {}),
+      ...(isNum(o.shutter) ? { shutter: o.shutter } : {}),
+      ...(['auto', 'full', 'floor', 'off'].includes(o.caustics) ? { caustics: o.caustics } : {}),
+      ...(isNum(o.causticStrength) ? { causticStrength: o.causticStrength } : {}),
+    };
+  }
+  for (const key of ['smoke','pelagic','school','plankton','thermocline'] as const) {
+    const data = s[key];
+    if (!isObject(data)) continue;
+    const fields: Record<string, Ref<number>> = {};
+    for (const [name, v] of Object.entries(data)) {
+      if (isNum(v) || (typeof v === 'string' && v.startsWith('$'))) fields[name] = v;
+    }
+    out[key] = fields;
+  }
+  if (out.smoke && isVec3(s.smoke?.smokeTint)) out.smoke.smokeTint = s.smoke.smokeTint;
+  if (isObject(s.worldLook)) {
+    const keys = ['finish', 'finishAmount', 'coatingColor', 'lightReach', 'taa', 'renderScale', 'reflections', 'caustics', 'causticStrength'];
+    out.worldLook = Object.fromEntries(keys.filter(k => k in s.worldLook).map(k => [k, s.worldLook[k]]));
+  }
   if (Array.isArray(s.cloth)) {
-    out.cloth = s.cloth.slice(0, 2).flatMap((c: unknown, i: number) => {
+    out.cloth = s.cloth.slice(0, 3).flatMap((c: unknown, i: number) => {
       if (!isObject(c) || !isVec3(c.position)) {
         bad(`stage.cloth[${i}]: needs a position [x, y, z]`);
         return [];
       }
+      refOk(`stage.cloth[${i}].stretch`, c.stretch, isNum);
+      refOk(`stage.cloth[${i}].bend`, c.bend, isNum);
       const pin = c.pin === 'corners' || c.pin === 'none' ? c.pin : 'top';
+      const spheres = Array.isArray(c.spheres)
+        ? c.spheres.slice(0, 4).filter((sp: unknown): sp is [number, number, number, number] =>
+            Array.isArray(sp) && sp.length >= 4 && sp.slice(0, 4).every(isNum))
+        : undefined;
+      let material: ClothDecl['material'];
+      if (isObject(c.material)) {
+        refOk(`stage.cloth[${i}].material.albedo`, c.material.albedo, isVec3);
+        refOk(`stage.cloth[${i}].material.roughness`, c.material.roughness, isNum);
+        refOk(`stage.cloth[${i}].material.metallic`, c.material.metallic, isNum);
+        refOk(`stage.cloth[${i}].material.sss`, c.material.sss, isNum);
+        refOk(`stage.cloth[${i}].material.finishAmount`, c.material.finishAmount, isNum);
+        material = {
+          albedo: c.material.albedo,
+          roughness: c.material.roughness,
+          metallic: c.material.metallic,
+          sss: c.material.sss,
+          ...(typeof c.material.finish === 'string' && c.material.finish ? { finish: c.material.finish } : {}),
+          ...(c.material.finishAmount !== undefined ? { finishAmount: c.material.finishAmount } : {}),
+        };
+      }
       return [{
-        position: c.position, size: Array.isArray(c.size) && c.size.length >= 2 && isNum(c.size[0]) && isNum(c.size[1]) ? [c.size[0], c.size[1]] : undefined,
-        cols: isNum(c.cols) ? c.cols : undefined, rows: isNum(c.rows) ? c.rows : undefined, pin,
-        wind: isVec3(c.wind) ? c.wind : undefined, stretch: isNum(c.stretch) ? c.stretch : undefined, bend: isNum(c.bend) ? c.bend : undefined,
-        material: isObject(c.material) ? { albedo: isVec3(c.material.albedo) ? c.material.albedo : undefined, roughness: isNum(c.material.roughness) ? c.material.roughness : undefined, metallic: isNum(c.material.metallic) ? c.material.metallic : undefined, sss: isNum(c.material.sss) ? c.material.sss : undefined } : undefined,
+        position: c.position,
+        size: Array.isArray(c.size) && c.size.length >= 2 && isNum(c.size[0]) && isNum(c.size[1]) ? [c.size[0], c.size[1]] : undefined,
+        cols: isNum(c.cols) ? c.cols : undefined,
+        rows: isNum(c.rows) ? c.rows : undefined,
+        pin,
+        wind: isVec3(c.wind) ? c.wind : undefined,
+        stretch: c.stretch,
+        bend: c.bend,
+        ...(spheres?.length ? { spheres } : {}),
+        material,
       } as ClothDecl];
     });
+  }
+  if (isObject(s.matter)) {
+    const m = s.matter;
+    const preset = ['morph-glass', 'gold-pour', 'viscous-ink', 'gold-over-glass', 'gyroid-glass'].includes(m.preset)
+      ? m.preset
+      : 'morph-glass';
+    for (const k of ['viscosity', 'pour', 'morphSpeed', 'ior', 'dispersion', 'frost', 'size', 'deform', 'goo', 'twist', 'clarity', 'tintAmount']) {
+      refOk(`stage.matter.${k}`, m[k], isNum);
+    }
+    refOk('stage.matter.tint', m.tint, isVec3);
+    refOk('stage.matter.liquidColour', m.liquidColour, isVec3);
+    out.matter = {
+      preset,
+      ...(['auto', 'gold', 'ink', 'jelly'].includes(m.material) ? { material: m.material } : {}),
+      ...(['ink', 'water', 'lava', 'chocolate'].includes(m.style) ? { style: m.style } : {}),
+      ...(m.viscosity !== undefined ? { viscosity: m.viscosity } : {}),
+      ...(m.pour !== undefined ? { pour: m.pour } : {}),
+      ...(m.morphSpeed !== undefined ? { morphSpeed: m.morphSpeed } : {}),
+      ...(m.ior !== undefined ? { ior: m.ior } : {}),
+      ...(m.dispersion !== undefined ? { dispersion: m.dispersion } : {}),
+      ...(m.frost !== undefined ? { frost: m.frost } : {}),
+      ...(m.size !== undefined ? { size: m.size } : {}),
+      ...(m.deform !== undefined ? { deform: m.deform } : {}),
+      ...(m.goo !== undefined ? { goo: m.goo } : {}),
+      ...(m.twist !== undefined ? { twist: m.twist } : {}),
+      ...(m.clarity !== undefined ? { clarity: m.clarity } : {}),
+      ...(m.tint !== undefined ? { tint: m.tint } : {}),
+      ...(m.tintAmount !== undefined ? { tintAmount: m.tintAmount } : {}),
+      ...(m.liquidColour !== undefined ? { liquidColour: m.liquidColour } : {}),
+      ...(['black', 'layer', 'space', 'room'].includes(m.backdrop) ? { backdrop: m.backdrop } : {}),
+      ...(typeof m.floor === 'boolean' ? { floor: m.floor } : {}),
+    };
+  }
+  if (Array.isArray(s.surfaces)) {
+    out.surfaces = s.surfaces.slice(0, 8).flatMap((sf: unknown, i: number) => {
+      if (!isObject(sf) || !isVec3(sf.position)) {
+        bad(`stage.surfaces[${i}]: needs a position [x, y, z]`);
+        return [];
+      }
+      refOk(`stage.surfaces[${i}].spin`, sf.spin, isNum);
+      const shape = sf.shape === 'plane' || sf.shape === 'sphere' ? sf.shape : 'cube';
+      let material: MeshMaterial | undefined;
+      if (isObject(sf.material)) {
+        const mat = sf.material;
+        refOk(`stage.surfaces[${i}].material.albedo`, mat.albedo, isVec3);
+        refOk(`stage.surfaces[${i}].material.coatingColor`, mat.coatingColor, isVec3);
+        for (const k of ['metallic', 'roughness', 'clearcoat', 'glow', 'finishAmount', 'lightReach']) {
+          refOk(`stage.surfaces[${i}].material.${k}`, mat[k], isNum);
+        }
+        material = {
+          albedo: mat.albedo, metallic: mat.metallic, roughness: mat.roughness, clearcoat: mat.clearcoat, glow: mat.glow,
+          ...(typeof mat.finish === 'string' && mat.finish ? { finish: mat.finish } : {}),
+          ...(mat.finishAmount !== undefined ? { finishAmount: mat.finishAmount } : {}),
+          ...(mat.coatingColor !== undefined ? { coatingColor: mat.coatingColor } : {}),
+          ...(mat.lightReach !== undefined ? { lightReach: mat.lightReach } : {}),
+        };
+      }
+      return [{
+        shape,
+        position: sf.position,
+        ...(isVec3(sf.scale) ? { scale: sf.scale } : {}),
+        ...(isVec3(sf.rotation) ? { rotation: sf.rotation } : {}),
+        ...(sf.spin !== undefined ? { spin: sf.spin } : {}),
+        ...(typeof sf.shadow === 'boolean' ? { shadow: sf.shadow } : {}),
+        ...(material ? { material } : {}),
+      }];
+    });
+  }
+  if (isObject(s.particles)) {
+    const pt = s.particles;
+    for (const k of ['count', 'size', 'flow']) refOk(`stage.particles.${k}`, pt[k], isNum);
+    refOk('stage.particles.color', pt.color, isVec3);
+    out.particles = {
+      ...(pt.count !== undefined ? { count: pt.count } : {}),
+      ...(isVec3(pt.center) ? { center: pt.center } : {}),
+      ...(isVec3(pt.extent) ? { extent: pt.extent } : {}),
+      ...(pt.size !== undefined ? { size: pt.size } : {}),
+      ...(pt.color !== undefined ? { color: pt.color } : {}),
+      ...(pt.flow !== undefined ? { flow: pt.flow } : {}),
+    };
   }
   return out;
 }

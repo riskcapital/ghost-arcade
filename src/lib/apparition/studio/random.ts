@@ -11,7 +11,7 @@
  * empty, static-by-accident and near-identical ones are rejected.
  */
 import { compileGraph } from '../compiler';
-import { connect } from './creative';
+import { connect, randomGraph } from './creative';
 import { ensureWireIds } from './document';
 import type { ApparitionGraph, GraphNode } from './graph';
 import { NODE_BY_TYPE, defaultValues, inputPins, type NodeDef } from './nodes';
@@ -24,6 +24,16 @@ export type RandomMode = 'surprise' | 'mutate' | 'similar';
 export type Intensity = 'low' | 'medium' | 'wild';
 export const LOCKS = ['silhouette', 'motion', 'material', 'camera', 'lighting', 'bindings'] as const;
 export type Lock = (typeof LOCKS)[number];
+/** What Surprise builds from: the built-in Specters' recipes, or one of the
+ *  world sets (Wild worlds, Underwater, Outer space, Sculpture; creative.ts). */
+export const RECIPE_SETS = [
+  ['specters', 'Specters'],
+  ['wild', 'Wild worlds'],
+  ['ocean', 'Underwater'],
+  ['space', 'Outer space'],
+  ['sculpture', 'Sculpture'],
+] as const;
+export type RecipeSet = (typeof RECIPE_SETS)[number][0];
 
 export interface RandomOptions {
   mode: RandomMode;
@@ -32,6 +42,8 @@ export interface RandomOptions {
   locks?: Lock[];
   /** Mutate selection: the node whose branch (it and everything upstream) may change. */
   selection?: string | null;
+  /** Surprise: which recipes to draw from (default: the Specters'). */
+  set?: RecipeSet;
 }
 
 /** mulberry32: small, fast, and fixed across generator versions. */
@@ -138,8 +150,9 @@ function swapType(g: ApparitionGraph, node: GraphNode, type: string) {
 const pick = <T>(rand: () => number, list: T[]) => list[Math.floor(rand() * list.length)];
 
 /** A whole new draft from a built-in recipe (recipes.ts); locked aspects come from the base graph. */
-function surpriseGraph(seed: number, rand: () => number, intensity: Intensity, base: ApparitionGraph | null, locks: Set<Lock>) {
-  const g = recipeGraph(rand, intensity, seed);
+function surpriseGraph(seed: number, rand: () => number, intensity: Intensity, base: ApparitionGraph | null, locks: Set<Lock>, set: RecipeSet) {
+  // A world set draws exactly what its seed gives there, so a seed replays it.
+  const g = set === 'specters' ? recipeGraph(rand, intensity, seed) : randomGraph(seed, set);
   if (base) carryLocked(g, base, locks);
   // A new form gets the recipe's name; with the silhouette locked it is still the same piece.
   if (base && locks.has('silhouette')) {
@@ -256,12 +269,14 @@ export interface RandomResult {
 export function randomize(base: ApparitionGraph | null, opts: RandomOptions): RandomResult {
   const intensity = opts.intensity ?? 'low';
   const locks = new Set(opts.locks ?? []);
+  const set = opts.set ?? 'specters';
   let reason = 'No candidate compiled';
   for (let attempt = 0; attempt < 6; attempt++) {
-    const rand = prng((opts.seed ^ Math.imul(attempt, 0x9e3779b1)) >>> 0);
+    const seed = (opts.seed ^ Math.imul(attempt, 0x9e3779b1)) >>> 0;
+    const rand = prng(seed);
     const g =
       opts.mode === 'surprise' || !base
-        ? surpriseGraph(opts.seed, rand, intensity, base, locks)
+        ? surpriseGraph(set === 'specters' ? opts.seed : seed, rand, intensity, base, locks, set)
         : mutateGraph(base, rand, { ...opts, intensity }, locks);
     ensureWireIds(g);
     const compiled = compileGraph(g);
@@ -269,15 +284,16 @@ export function randomize(base: ApparitionGraph | null, opts: RandomOptions): Ra
       reason = compiled.issues[0]?.message ?? reason;
       continue;
     }
-    if (!compiled.bundle.manifest.meshes.length) {
-      reason = 'Empty: no mesh reaches the Output';
+    const stage = compiled.bundle.manifest.stage;
+    if (!compiled.bundle.manifest.meshes.length && !stage.pelagic && !stage.matter && !stage.cloth?.length && !stage.particles) {
+      reason = 'Empty: nothing reaches the Output';
       continue;
     }
     if (base && opts.mode !== 'surprise' && difference(base, g) < (opts.mode === 'similar' ? 0.01 : 0.03)) {
       reason = 'Too close to the current draft';
       continue;
     }
-    g.random = { generator: GENERATOR_VERSION, seed: opts.seed >>> 0, mode: opts.mode, intensity, locks: [...locks] };
+    g.random = { generator: GENERATOR_VERSION, seed: opts.seed >>> 0, mode: opts.mode, intensity, locks: [...locks], ...(opts.mode === 'surprise' ? { set } : {}) };
     return { graph: g, attempts: attempt + 1 };
   }
   return { reason, attempts: 6 };

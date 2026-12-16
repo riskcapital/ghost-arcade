@@ -1067,6 +1067,8 @@ export type SVGConnectionStyle = 'arc' | 'straight' | 'electric' | 'orbital' | '
 export interface SVGContent {
   // SVG source data
   svgSource: string; // The raw SVG content
+  /** Render: 2D (default) or Apparition 3D (forge/creative3d.ts). */
+  apparition3d?: Partial<import('./forge/creative3d').Creative3dSettings>;
 
   // Manual positioning and scaling (for user adjustment)
   panX: number;      // -1 to 1, horizontal offset (0 = centered)
@@ -1525,6 +1527,8 @@ export interface LightPaintingStrokePoint {
   y: number;                          // Normalized 0-1
   pressure: number;                   // 0-1
   timestamp: number;                  // ms relative to stroke start
+  /** Pen tilt, signed 0-1 (forge/creative3d.ts penTilt); a ribbon's twist in Apparition 3D. */
+  tilt?: number;
 }
 
 // Pen tool anchor point with bezier control handles
@@ -1548,6 +1552,8 @@ export interface LightPaintingStroke {
 
 export interface LightPaintingContent {
   strokes: LightPaintingStroke[];
+  /** Render: 2D (default) or Apparition 3D (forge/creative3d.ts). */
+  apparition3d?: Partial<import('./forge/creative3d').Creative3dSettings>;
   backgroundColor: [number, number, number, number]; // RGBA 0-1
 
   // Drawing tool
@@ -1865,6 +1871,8 @@ export type TextAudioSource = 'level' | 'bass' | 'mid' | 'treble' | 'beat';
 
 export interface TextContent {
   text: string;
+  /** Render: 2D (default) or Apparition 3D (forge/creative3d.ts). */
+  apparition3d?: Partial<import('./forge/creative3d').Creative3dSettings>;
   fontFamily: string;
   fontSize: number;          // In pixels (relative to 1080p canvas)
   fontWeight: number;        // 100-900
@@ -1906,6 +1914,9 @@ export interface TextContent {
   outlineWidth?: number;
   /** How a timed lyric line marks the words being sung (Timeline text clips with word timings). */
   highlight?: TextHighlight;
+  /** How timed lyric words arrive, sing and leave (Timeline text clips with word timings).
+   *  Unset, or preset 'classic': the highlight above, as before. */
+  lyricLook?: LyricLook;
   /** A font file brought in for this text (Add font file...): its family name and the file. */
   fontFile?: { family: string; src: string; _assetRef?: import('./storage/assetRegistry').AssetRef };
 }
@@ -1931,6 +1942,51 @@ export interface TextHighlight {
 }
 
 export const DEFAULT_TEXT_HIGHLIGHT: TextHighlight = { mode: 'karaoke', color: '#ffd23f', dim: 0.4 };
+
+/** How a word (or letter, or the whole line) arrives on its own beat. */
+export type LyricRevealKind = 'none' | 'fade' | 'slit' | 'iris' | 'spot' | 'ink' | 'sweep' | 'rise' | 'drawOn' | 'decode' | 'push';
+/** What the word being sung does. */
+export type LyricActiveKind = 'none' | 'lift' | 'ignite' | 'inkSweep' | 'weight' | 'pop';
+/** How words leave at the end of the block. */
+export type LyricExitKind = 'none' | 'fade' | 'blur' | 'fall' | 'burn' | 'slitClose' | 'decode';
+
+/**
+ * A lyric look: In, Active and Out stages driven by word timing, plus smooth
+ * audio. Every value is a pure function of the block's own time and its
+ * words, so scrubbing and offline renders give the same frames.
+ */
+export interface LyricLook {
+  /** The look it started from ('classic' = the highlight as before). */
+  preset: string;
+  /** What arrives on its own beat. */
+  unit: 'letter' | 'word' | 'line';
+  reveal: LyricRevealKind;
+  /** Seconds the reveal takes; it starts a little before the word is sung. */
+  revealLength: number;
+  active: LyricActiveKind;
+  /** 0..1 strength of the Active stage. */
+  activeAmount: number;
+  exit: LyricExitKind;
+  /** Seconds the exit takes, ending at the end of the block. */
+  exitLength: number;
+  /** Colour the word being sung takes (ink sweep, ignite glow, pop). */
+  accent: string;
+  /** Colour of the light at a mask's edge (slit edge, pen tip, burning edge). */
+  edge: string;
+  /** Brightness of words already sung, 0..1 (spot). */
+  dim: number;
+  /** The look's own two variation controls, 0..1 (named per look). */
+  varA: number;
+  varB: number;
+  /** Smooth music: beat pulse pushes scale and tracking, swell lights the glow,
+   *  hits throw sparks, glide drifts. 0..1 each. */
+  punch: number;
+  glow: number;
+  sparks: number;
+  drift: number;
+  /** Re-rolled by Vary: placement jitter, tilt, stagger. */
+  seed: number;
+}
 
 export function createDefaultTextContent(): TextContent {
   return {
@@ -2986,7 +3042,26 @@ export interface Model3DContent {
   useFileAnimation?: boolean;     // default true — play embedded animations
   fileAnimationSpeed?: number;    // default 1 — playback speed multiplier
   hasFileAnimations?: boolean;    // read-only — set after loading
+
+  // Apparition (native desktop): the model drawn by the 3D engine
+  // (renderer/model3dApparition.ts). All optional: older projects.
+  /** Off: the classic model3d graph draws it. Default on. */
+  apparition?: boolean;
+  apparitionFinish?: Model3DApparitionFinish;
+  /** Video Projection: the layer whose live frame the projector throws onto the model. */
+  apparitionProjectionLayerId?: string;
+  /** Floor, back wall and haze under the model (opaque); off keeps the background see-through. */
+  apparitionStage?: boolean;
+  /** Volumetric haze density 0..1 (with the stage). */
+  apparitionHaze?: number;
+  /** Depth of field 0 (all sharp)..1 (shallow). */
+  apparitionFocus?: number;
+  /** Screen-space reflections 0..1. */
+  apparitionReflections?: number;
 }
+
+/** A model's surface in Apparition: its own materials, or one of the engine's finishes. */
+export type Model3DApparitionFinish = 'own' | 'chrome' | 'coat-metal' | 'glass' | 'brass' | 'porcelain' | 'projection';
 
 // Create default Model3D content
 export function createDefaultModel3DContent(): Model3DContent {
@@ -3295,6 +3370,9 @@ export interface Layer {
   gpuLayerContent: GPULayerContent | null; // For 'gpu' layers (swappable WebGPU shaders)
   arcadeContent: ArcadeLayerContent | null; // For 'arcade' layers (gamified visuals + game packs)
   mapBlocksContent?: MapBlocksContent | null; // For 'map-blocks' layers (forge/mapBlocks.ts)
+  /** Runtime only: when multiple slices share one rendered native graph (e.g. a Timeline multi-slice Map Blocks sequence),
+   *  they reuse this owner ID so the core renders the 3D wall once per frame and every slice samples it. */
+  _sharedGraphId?: string;
 
   // Transform (applied to the whole layer quad)
   position: Point2D;  // Offset in normalized coords (0-1)
@@ -3399,7 +3477,7 @@ export interface Layer {
   /** A Timeline text clip on this Text layer: seconds into the clip when the
    *  scene was built (the frame clock carries it on from there at `rate`,
    *  held while `paused`) and the words' timings. Never saved. */
-  _textClip?: { clipId: string; localTime: number; rate: number; paused: boolean; words?: LyricWord[] };
+  _textClip?: { clipId: string; localTime: number; rate: number; paused: boolean; words?: LyricWord[]; duration?: number };
   /** Values on this scene layer that follow the A/B crossfader; the frame
    *  sync puts the fader's position into them on every frame
    *  (renderer/vjCrossfadeFrame.ts). Never saved. */
@@ -5631,13 +5709,15 @@ export type ShowSnapGrid = 'off' | 'bar' | 'beat' | 'half' | 'quarter' | 'sixtee
 
 /** What a show clip plays. 'layer' means "the layer's own content", which
  *  makes start, end and fades available to any layer type. */
-export type ShowClipMediaKind = 'video' | 'image' | 'shader' | 'sketch' | 'layer' | 'text';
+export type ShowClipMediaKind = 'video' | 'image' | 'shader' | 'sketch' | 'layer' | 'text' | 'map-blocks';
 
 /** One sung word of a lyric line, timed from the start of its clip (seconds). */
 export interface LyricWord {
   text: string;
   start: number;
   end: number;
+  /** Set from the Timeline: a hero word takes the look's emphasis, a soft one stays quiet. */
+  stress?: 'hero' | 'soft';
 }
 
 export interface ShowClipMedia {
@@ -5663,6 +5743,10 @@ export interface ShowClipMedia {
   /** 'layer' on a Lines layer's row: the block plays one of its line patterns
    *  (patterns/patternBlock.ts). */
   pattern?: import('./patterns/patternBlock').PatternBlock;
+  /** 'map-blocks': 3D Map Blocks preset state & stretch-to-fit timing mode. */
+  mapBlocksContent?: MapBlocksContent;
+  mapBlocksLookId?: string;
+  mapBlocksTiming?: import('./forge/mapBlocks').MapBlocksClipTiming;
 }
 
 /** What a video clip does when its media runs out before the clip ends. */
@@ -5747,8 +5831,8 @@ export interface ShowLayerTrack {
   foldChildren?: boolean;
   /** A group row (an added layer): its blocks play across a named group of
    *  pieces (`orderId`, a where order), as one picture (Unified) or the whole
-   *  picture on each piece. See timeline/where/groupRows.ts. */
-  group?: { orderId: string; unified: boolean };
+   *  picture on each piece, optionally overlaying slice content (`overlay: true`). See timeline/where/groupRows.ts. */
+  group?: { orderId: string; unified: boolean; overlay?: boolean };
   /** Runtime only (see ShowRowInfo). */
   row?: ShowRowInfo;
 }

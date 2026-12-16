@@ -40,6 +40,10 @@
       <button class:on={!track.group.unified} onclick={() => showTimeline.setGroupRowUnified(track.id, false)} title="The whole picture on each piece" data-group-insp-individual>Individual</button>
       <button class:on={track.group.unified} onclick={() => showTimeline.setGroupRowUnified(track.id, true)} title="One picture across the pieces, each showing its part" data-group-insp-unified>Unified</button>
     </span>
+    <span class="insp-seg" role="group" aria-label="Overlay over slice content or replace it">
+      <button class:on={!!track.group.overlay} onclick={() => showTimeline.setGroupRowOverlay(track.id, true)} title="Keep each slice's shader or video underneath (transparent Map Blocks openings reveal it)" data-group-insp-overlay>Overlay</button>
+      <button class:on={!track.group.overlay} onclick={() => showTimeline.setGroupRowOverlay(track.id, false)} title="Hide each slice's own content while a block plays" data-group-insp-replace>Replace</button>
+    </span>
     <button class="insp-pieces" onclick={() => editGroupRowPieces(track)} title="Choose the group's pieces on the canvas" data-group-insp-pieces>{pieceCount} {pieceCount === 1 ? 'piece' : 'pieces'} · Edit</button>
     <span class="insp-hint">Select this row and click a card in the Media Library to put it here at the playhead.</span>
   {/if}

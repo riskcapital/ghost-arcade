@@ -435,6 +435,9 @@ export function stageParams(
         cores.set(s.system, occurrence + 1);
         const coreId = s.id ? `${s.id}` : String(occurrence);
         producers.push({ ...q, stageCore: `${s.system}#${coreId}`, place: placed });
+      } else if (q.kind === 'mercurial') {
+        // A world must not take over the shared stage camera.
+        producers.push({ ...q, stageCamera: true });
       } else if (PLACED_KINDS.has(q.kind)) {
         if (q.kind !== 'apparition' && kinds.has(q.kind)) continue;
         kinds.add(q.kind);

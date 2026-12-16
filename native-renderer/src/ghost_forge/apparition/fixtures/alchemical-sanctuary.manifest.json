@@ -1,0 +1,210 @@
+{
+  "schemaVersion": 1,
+  "capabilities": [
+    "cloth"
+  ],
+  "id": "alchemical-sanctuary",
+  "label": "Alchemical Sanctuary",
+  "author": "",
+  "description": "Molten liquid gold over glass framed by a torus-knot vortex, brutalist monolith ring, and velvet GPU cloth.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Torus Knot Braid",
+      "kind": "strip",
+      "maxStrips": 36,
+      "steps": 96,
+      "lanes": 9,
+      "count": 36,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.8122,
+          0.6941,
+          0.4995
+        ],
+        "metallic": 0.95,
+        "roughness": 0.08,
+        "clearcoat": 0.8,
+        "glow": 5,
+        "finish": "brushed",
+        "finishAmount": 0.6
+      }
+    },
+    {
+      "name": "Monolith Field",
+      "kind": "blocks",
+      "maxStrips": 36,
+      "steps": 1,
+      "lanes": 1,
+      "count": 36,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.0546,
+          0.0511,
+          0.0619
+        ],
+        "metallic": 0.2,
+        "roughness": 0.28,
+        "clearcoat": 0.7,
+        "glow": 2,
+        "finish": "wet-rock",
+        "finishAmount": 0.55,
+        "coatingColor": [
+          1,
+          1,
+          1
+        ]
+      }
+    }
+  ],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [],
+  "looks": [],
+  "stage": {
+    "camera": {
+      "orbit": 0.2,
+      "distance": 3.7,
+      "height": 0.5,
+      "target": [
+        0,
+        0.95,
+        0
+      ],
+      "lens": 42,
+      "focus": 3.2,
+      "fStop": 2.8,
+      "orbitSpeed": 0.14,
+      "dolly": 0.22,
+      "dollyPeriod": 24
+    },
+    "environment": {
+      "kind": "dusk",
+      "azimuth": 1.2,
+      "elevation": 0.22,
+      "sunIntensity": 220,
+      "strips": 10
+    },
+    "lights": [
+      {
+        "position": [
+          -2.4,
+          4.4,
+          2.4
+        ],
+        "color": [
+          1,
+          0.7518950805830509,
+          0.4647411349738896
+        ],
+        "intensity": 2200,
+        "angle": 0.47,
+        "gobo": 0.5,
+        "goboScale": 2.8
+      },
+      {
+        "position": [
+          1.8,
+          2.6,
+          -2.3
+        ],
+        "color": [
+          0.27583283346124515,
+          0.6253447208024265,
+          1
+        ],
+        "intensity": 2000,
+        "angle": 0.47
+      }
+    ],
+    "matter": {
+      "preset": "gold-over-glass",
+      "material": "auto",
+      "style": "ink",
+      "viscosity": 1,
+      "pour": 1.25,
+      "morphSpeed": 0.85,
+      "ior": 1.52,
+      "dispersion": 0.024,
+      "frost": 0.02,
+      "size": 1,
+      "deform": 0.25,
+      "goo": 1.15,
+      "twist": 1,
+      "clarity": 0.1,
+      "tint": [
+        1,
+        1,
+        1
+      ],
+      "tintAmount": 0.35,
+      "liquidColour": [
+        0.8913,
+        0.4878,
+        0.0546
+      ],
+      "backdrop": "black",
+      "floor": true
+    },
+    "cloth": [
+      {
+        "position": [
+          0,
+          2.5,
+          -0.95
+        ],
+        "size": [
+          2.6,
+          2.2
+        ],
+        "cols": 48,
+        "rows": 48,
+        "pin": "corners",
+        "wind": [
+          0.35,
+          0,
+          0.65
+        ],
+        "stretch": 0.06,
+        "bend": 0.62,
+        "material": {
+          "albedo": [
+            0.3993,
+            0.0104,
+            0.0254
+          ],
+          "roughness": 0.58,
+          "metallic": 0,
+          "sss": 0.55,
+          "finish": "velvet",
+          "finishAmount": 0.65
+        }
+      }
+    ],
+    "fog": {
+      "density": 0.008
+    },
+    "optics": {
+      "bloom": 0.07,
+      "exposure": 1,
+      "ssr": 0.9,
+      "taa": true,
+      "caustics": "auto",
+      "causticStrength": 1.5,
+      "streak": 0.01,
+      "dispersion": 0.003,
+      "vignette": 0.28,
+      "shutter": 0
+    }
+  }
+}

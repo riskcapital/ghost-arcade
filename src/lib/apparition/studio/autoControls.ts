@@ -6,10 +6,14 @@
  * pickers: surface and glow colours, thickness, size, motion, glow,
  * material and light power. Settings already driven by a wire are left as
  * they are, and the kernel's parameter slots are never overfilled.
+ *
+ * A node's `layerControls` preferences sit on top: a hidden setting is never
+ * picked, a label renames the control, and pinned settings (published by the
+ * compiler itself) are skipped here and count against the budget.
  */
 import { ensureWireIds } from './document';
 import type { ApparitionGraph, GraphNode } from './graph';
-import { CONTROL_NODE_TYPES, NODE_BY_TYPE, type ParamDef } from './nodes';
+import { CONTROL_NODE_TYPES, NODE_BY_TYPE, inputPins, type ParamDef } from './nodes';
 import { PARAM_SLOTS } from '../schema';
 
 interface Pick {
@@ -25,16 +29,37 @@ const SIZE = ['length', 'radiusM', 'spread', 'span', 'size', 'height', 'orbit'];
 const SHAPE = ['peel', 'open', 'curl', 'tilt', 'cup', 'flare', 'sag', 'turns'];
 const MOTION = ['amount', 'amplitude', 'strength'];
 const LIGHT_NAMES: Record<string, string> = { spotlight: 'Key light', rimLight: 'Rim light', practicalLamp: 'Lamp' };
+/** Mercurial World parts: the settings worth a fader, most useful first. */
+const WORLD_PICKS: Record<string, [string, number][]> = {
+  world: [['travelSpeed', 2], ['turbulence', 4], ['scaleVariety', 6]],
+  palette: [['hue', 0], ['electric', 3]],
+  response: [['audioDrive', 3]],
+  mercury: [['fusion', 4], ['lavaGlow', 6]],
+  tendrils: [['tendrilFlow', 5], ['filament', 5]],
+  garden: [['plantHeight', 6], ['plantGlow', 7]],
+};
+
+const STAGE_ONLY = new Set(['fluidSmoke', 'matterSystem', 'clothSheet', 'stageSurface', 'particleSwarm', 'environment']);
 
 /** How many control slots to fill at most (the rest stay for the artist's own). */
 export const AUTO_CONTROL_BUDGET = 12;
 
+/** Which settings `autoControls` would publish, as `node:param` → control name. */
+export function autoControlPicks(source: ApparitionGraph, budget = AUTO_CONTROL_BUDGET): Map<string, string> {
+  return new Map(choose(source, budget).map((p) => [`${p.node.id}:${p.param.key}`, p.name]));
+}
+
 export function autoControls(source: ApparitionGraph, budget = AUTO_CONTROL_BUDGET): ApparitionGraph {
   const g: ApparitionGraph = JSON.parse(JSON.stringify(source));
+  return place(g, choose(g, budget));
+}
+
+function choose(g: ApparitionGraph, budget: number): Pick[] {
   const wired = new Set(g.wires.map((w) => `${w.to.node}:${w.to.port}`));
   const used = g.nodes.filter((n) => CONTROL_NODE_TYPES.has(n.type)).length;
-  const room = Math.max(0, Math.min(budget, PARAM_SLOTS - used) - 0);
-  if (!room) return g;
+  const pinned = g.nodes.reduce((k, n) => k + Object.values(n.layerControls ?? {}).filter((c) => c.mode === 'pin').length, 0);
+  const room = Math.max(0, Math.min(budget - pinned, PARAM_SLOTS - used - pinned));
+  if (!room) return [];
   // Only nodes that reach the Output matter.
   const out = g.nodes.find((n) => n.type === 'output');
   const live = new Set<string>();
@@ -46,11 +71,17 @@ export function autoControls(source: ApparitionGraph, budget = AUTO_CONTROL_BUDG
   if (out) walk(out.id);
 
   const picks: Pick[] = [];
-  const free = (n: GraphNode, key: string) => !wired.has(`${n.id}:${key}`);
-  const param = (n: GraphNode, key: string) => NODE_BY_TYPE.get(n.type)?.params.find((p) => p.key === key && (p.kind === 'number' || p.kind === 'color'));
+  const pref = (n: GraphNode, key: string) => n.layerControls?.[key];
+  const free = (n: GraphNode, key: string) => !wired.has(`${n.id}:${key}`) && !pref(n, key)?.mode;
+  const param = (n: GraphNode, key: string) => {
+    const def = NODE_BY_TYPE.get(n.type);
+    const p = def?.params.find((p) => p.key === key && (p.kind === 'number' || p.kind === 'color'));
+    // Only settings that take a wire can follow a control node.
+    return p && def && inputPins(def).some((pin) => pin.key === key) ? p : undefined;
+  };
   const add = (n: GraphNode, key: string, name: string, group: string, rank: number) => {
     const p = param(n, key);
-    if (p && free(n, key)) picks.push({ node: n, param: p, name, group, rank });
+    if (p && free(n, key)) picks.push({ node: n, param: p, name: pref(n, key)?.label?.trim().slice(0, 40) || name, group, rank });
   };
   const first = (n: GraphNode, keys: string[]) => keys.find((k) => param(n, k) && free(n, k));
   let materials = 0;
@@ -59,6 +90,8 @@ export function autoControls(source: ApparitionGraph, budget = AUTO_CONTROL_BUDG
     if (!live.has(n.id)) continue;
     const def = NODE_BY_TYPE.get(n.type);
     if (!def) continue;
+    // Stage producers (swarm, matter, cloth, surfaces) take their settings from the manifest, not a wire.
+    if (STAGE_ONLY.has(n.type)) continue;
     if (def.family === 'form' && !['sdfShape', 'sdfCombine', 'customWgsl'].includes(n.type)) {
       const t = first(n, THICKNESS);
       if (t) add(n, t, 'Thickness', 'Shape', 1);
@@ -85,15 +118,21 @@ export function autoControls(source: ApparitionGraph, budget = AUTO_CONTROL_BUDG
     } else if (n.type === 'glassCore') {
       add(n, 'frost', 'Glass frost', 'Glass', 8);
       add(n, 'ior', 'Glass IOR', 'Glass', 9);
+    } else if (WORLD_PICKS[n.type]) {
+      for (const [key, rank] of WORLD_PICKS[n.type]) add(n, key, param(n, key)?.label ?? key, 'World', rank);
     }
   }
 
-  // Most useful first; names stay unique.
-  const chosen = picks
+  // Most useful first.
+  return picks
     .map((p, i) => ({ p, i }))
     .sort((a, b) => a.p.rank - b.p.rank || a.i - b.i)
     .slice(0, room)
     .map(({ p }) => p);
+}
+
+function place(g: ApparitionGraph, chosen: Pick[]): ApparitionGraph {
+  // Names stay unique.
   const names = new Set(g.nodes.filter((n) => CONTROL_NODE_TYPES.has(n.type)).map((n) => String(n.values.name)));
   const taken = new Set(g.nodes.map((n) => n.id));
   const below = new Map<string, number>();

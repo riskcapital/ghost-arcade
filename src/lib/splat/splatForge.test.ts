@@ -16,12 +16,14 @@ describe('splat Forge mode', () => {
     expect(forge.lights).toHaveLength(4);
     expect(forge.producers.map((p: any) => p.kind)).toEqual(['primitive', 'primitive', 'primitive', 'splat']);
     const splat = forge.producers[3];
-    expect(splat).toMatchObject({ path: '/scans/bust.ply', relight: 1, roughness: 0.38, specular: 0.6, subsurface: 0.45, bakedGain: 0.9, shardSize: 0.06, bar: 2, impulse: 0, spin: 0 });
-    expect(splat.position[1]).toBeCloseTo(1.68);
-    expect(splat.scale[0]).toBeCloseTo(1.55);
-    // Distance 5 / FOV 60 (the splat defaults) = the stills' 4.3 m at 50 mm.
-    expect(forge.camera.focalLength).toBeCloseTo(50, 5);
-    expect(forge.camera.focusDistance).toBeCloseTo(4.3, 5);
+    expect(splat).toMatchObject({ path: '/scans/bust.ply', fit: 'box', relight: 1, roughness: 0.38, specular: 0.6, subsurface: 0.45, bakedGain: 0.9, shardSize: 0.06, bar: 2, impulse: 0, spin: 0 });
+    // The point graph's 4-unit framing, scaled onto the stage at the subject's 1.55 m.
+    expect(splat.position).toEqual([0, 1.68, 0]);
+    expect(splat.matrix[0]).toBeCloseTo(1.55 / 4);
+    // Its camera, carried along: distance 5 at the scene's scale, the layer's exact FOV.
+    expect(forge.camera.fovY).toBe(60);
+    expect(forge.camera.shift).toEqual([-0, 0]);
+    expect(forge.camera.focusDistance).toBeCloseTo(5 * 1.55 / 4, 5);
     expect(forge.fog.density).toBeCloseTo(0.028);
     expect(forge.optics.exposure).toBeCloseTo(1.1);
   });
@@ -34,15 +36,17 @@ describe('splat Forge mode', () => {
     expect(forge.lights).toHaveLength(2);
     expect(forge.producers).toHaveLength(1);
     const splat = forge.producers[0];
-    expect(splat.position[0]).toBeCloseTo(0.5);
-    expect(splat.rotationY).toBeCloseTo(Math.PI / 2);
-    expect(splat.scale[0]).toBeCloseTo(3.1);
+    const k = 1.55 / 4;
+    // Position, turn and scale ride the point graph's matrix: X 0.5 there is 0.5·k on the stage.
+    expect(splat.matrix[12]).toBeCloseTo(0.5 * k);
+    expect(Math.hypot(splat.matrix[0], splat.matrix[1], splat.matrix[2])).toBeCloseTo(2 * k);
     expect(splat.maxSplats).toBe(200_000);
-    expect(splat.spin).toBeCloseTo(Math.PI / 4);
+    // Auto-rotate orbits the point graph's camera: the scene turns the other way.
+    expect(splat.spin).toBeCloseTo(-Math.PI / 4);
     // Shard tumble has its own key: `spin` is the turntable.
     expect(splat.shardSpin).toBe(5);
     expect(splat.impulse).toBe(0.7);
-    expect(forge.camera.position[0]).toBeCloseTo(4.3, 4);
+    expect(forge.camera.position[0]).toBeCloseTo(5 * k, 4);
   });
 
   it('every Forge control is a numeric splat param with its default as fallback', () => {
@@ -58,8 +62,10 @@ describe('splat Forge mode', () => {
 
   it('offers its controls to the Layer panel, keyframes and the bus only in Forge mode', () => {
     const layer = createLayer('s', 'S', 'splat');
+    // On by default on the native desktop; a project that turned it off hides them.
+    layer.splatContent = { ...layer.splatContent!, forgeMode: false };
     expect(discoverKeyframeableParams(layer).some((p) => p.key.startsWith('splat:forge'))).toBe(false);
-    layer.splatContent = { ...layer.splatContent!, forgeMode: true };
+    layer.splatContent = { ...layer.splatContent!, forgeMode: undefined as unknown as boolean };
     const forge = discoverKeyframeableParams(layer).filter((p) => p.group === 'Splat · Apparition');
     expect(forge.map((p) => p.key)).toContain('splat:forgeImpulse');
     expect(forge.find((p) => p.key === 'splat:forgeRelight')?.defaultValue).toBe(1);

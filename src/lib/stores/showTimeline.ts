@@ -141,6 +141,11 @@ import {
 import { nearestGridTime, normalizeTempoMap, tempoFollowingSong } from '../show/tempoMap';
 import { normalizePatternBlock } from '../patterns/patternBlock';
 import {
+  defaultClipTimingForBehavior,
+  normalizeMapBlocksContent,
+  type MapBlocksClipTiming,
+} from '../forge/mapBlocks';
+import {
   addLane,
   evaluateLanes,
   moveLaneKey,
@@ -179,7 +184,7 @@ import { carryRowLinesAcross, linesEnd, normalizeBindings, removeLinesForBlocks,
 import { normalizeLedClip, normalizeLedClips, type TimelineLedClip } from '../timeline/leds/ledClips';
 import { normalizeStageClip, normalizeStageClips, type StageClipRow, type TimelineStageClip } from '../timeline/stagefx/stageClips';
 import { normalizeNamedOrders, normalizeWhere, type WhereNamedOrder } from '../timeline/where/whereModel';
-import { adoptGroupWhere, normalizeTrackGroup, setGroupRowUnified } from '../timeline/where/groupRows';
+import { adoptGroupWhere, normalizeTrackGroup, setGroupRowOverlay, setGroupRowUnified } from '../timeline/where/groupRows';
 import { EMPTY_SOUND_DOC, normalizeSoundDoc, soundDocIsEmpty, type SoundDoc } from '../timeline/sound/soundModel';
 import { normalizeSections, sectionsEnd, tidySections, type TimelineSection } from '../timeline/sections/sectionModel';
 import {
@@ -1809,7 +1814,8 @@ function normalizeClip(raw: unknown): ShowPresetClip | null {
   };
 }
 
-const CLIP_MEDIA_KINDS = new Set(['video', 'image', 'shader', 'sketch', 'layer', 'text']);
+const CLIP_MEDIA_KINDS = new Set(['video', 'image', 'shader', 'sketch', 'layer', 'text', 'map-blocks']);
+const MAP_BLOCKS_TIMINGS = new Set<MapBlocksClipTiming>(['fit-open', 'fit-close', 'pingpong', 'wave']);
 const END_BEHAVIOURS = new Set(['stop', 'loop', 'hold']);
 const SNAP_GRIDS = new Set<ShowSnapGrid>(['off', 'bar', 'beat', 'half', 'quarter', 'sixteenth', 'seconds']);
 
@@ -1851,6 +1857,19 @@ export function normalizeClipMedia(raw: unknown): ShowClipMedia | null {
   const pattern = media.kind === 'layer' ? normalizePatternBlock(m.pattern) : null;
   if (pattern) media.pattern = pattern;
   else delete media.pattern;
+  if (media.kind === 'map-blocks') {
+    const clean = normalizeMapBlocksContent(m.mapBlocksContent);
+    media.mapBlocksContent = clean;
+    if (typeof m.mapBlocksLookId === 'string' && m.mapBlocksLookId) media.mapBlocksLookId = m.mapBlocksLookId;
+    else delete media.mapBlocksLookId;
+    media.mapBlocksTiming = MAP_BLOCKS_TIMINGS.has(m.mapBlocksTiming as MapBlocksClipTiming)
+      ? (m.mapBlocksTiming as MapBlocksClipTiming)
+      : defaultClipTimingForBehavior(clean.behavior);
+  } else {
+    delete media.mapBlocksContent;
+    delete media.mapBlocksLookId;
+    delete media.mapBlocksTiming;
+  }
   return media;
 }
 
@@ -2436,7 +2455,7 @@ function hydrateDoc(p: Record<string, unknown>, projectDir?: string): ShowDocFie
       if (track.template) resolveAssetTreeInPlace(track.template, resolveField);
       const clips = track.clips.map((clip) => {
         const media = clip.media;
-        if (media.kind === 'layer' || media.kind === 'shader' && !media._assetRef) return clip;
+        if (media.kind === 'layer' || media.kind === 'map-blocks' || media.kind === 'shader' && !media._assetRef) return clip;
         // A sketch plays from its code; its src is a marker (older files may
         // have saved a resolved path there, which then read as a missing file).
         if (media.kind === 'sketch') return media.src === 'js-animation' ? clip : { ...clip, media: { ...media, src: 'js-animation' } };
@@ -3403,7 +3422,7 @@ export const showTimeline = {
    * whose blocks play across the where order `orderId` (groupRows.ts),
    * Unified or Individual. Returns the new row's id.
    */
-  addGroupRow(hostLayerId: string, name: string, group: { orderId: string; unified: boolean }): string | null {
+  addGroupRow(hostLayerId: string, name: string, group: { orderId: string; unified: boolean; overlay?: boolean }): string | null {
     const tracks = get(store).layerTracks;
     const main = tracks.find((t) => t.layerId === hostLayerId && !t.subRow);
     if (!main) return null;
@@ -3441,6 +3460,17 @@ export const showTimeline = {
     const track = s.layerTracks.find((t) => t.id === trackId);
     if (!track?.group || track.locked || track.group.unified === unified) return false;
     store.update((x) => ({ ...x, layerTracks: setGroupRowUnified(x.layerTracks, trackId, unified) }));
+    recordShowEdit();
+    republishTracks();
+    return true;
+  },
+
+  /** A group row Overlay (keep slice content visible through transparent openings) or Replace (hide slice content underneath). One undo step. */
+  setGroupRowOverlay(trackId: string, overlay: boolean): boolean {
+    const s = get(store);
+    const track = s.layerTracks.find((t) => t.id === trackId);
+    if (!track?.group || track.locked || !!track.group.overlay === overlay) return false;
+    store.update((x) => ({ ...x, layerTracks: setGroupRowOverlay(x.layerTracks, trackId, overlay) }));
     recordShowEdit();
     republishTracks();
     return true;

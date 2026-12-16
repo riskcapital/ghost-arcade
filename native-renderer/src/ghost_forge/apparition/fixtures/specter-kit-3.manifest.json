@@ -130,7 +130,21 @@
     "smoke": {
       "density": 0.75,
       "lift": 0.48,
-      "swirl": 1.15
+      "swirl": 1.15,
+      "smokeSpeed": 1,
+      "smokeWind": 0.08,
+      "smokeTurbulence": 0.67,
+      "smokeWrap": 0.88,
+      "smokeLife": 2.8,
+      "smokeWidth": 0.58,
+      "smokeX": 0,
+      "smokeY": 0.19,
+      "smokeZ": 0.08,
+      "smokeTint": [
+        0.5174,
+        0.6592,
+        0.9075
+      ]
     },
     "fog": {
       "density": 0.008

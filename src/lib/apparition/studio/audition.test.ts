@@ -17,7 +17,8 @@ it('auditions a lone Petal Fan with no Output wiring, without changing the draft
 it('solos the form upstream of a selected deformer in every template', () => {
   for (const t of GRAPH_TEMPLATES) {
     const g = t.make();
-    const into = g.wires.find((w) => w.to.port === 'meshA')!;
+    const into = g.wires.find((w) => w.to.port === 'meshA');
+    if (!into) continue; // a Mercurial World has no form to solo
     const form = formFor(g, into.from.node)!;
     expect(form).toBeTruthy();
     expect(compileGraph(soloGraph(g, form)).issues).toEqual([]);

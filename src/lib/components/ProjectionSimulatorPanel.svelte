@@ -46,6 +46,8 @@
   } from '../projectionSim/types';
   import { PROJECTION_SIM_PRESETS, buildProjectionSimPreset } from '../projectionSim/presets';
   import { requestAutoMap } from '../projectionSim/autoMap';
+  import { DEFAULT_PROJECTOR_LUMENS, PROJECTION_SIM_SURFACES, mapSimLook } from '../projectionSim/apparitionLook';
+  import ApparitionSimView from './ApparitionSimView.svelte';
   import { cropAspect, framedPose, rigMismatch, sceneBounds } from '../projectionSim/rigMatch';
   import { stageRenderSize, screensActive } from '../outputs/stageRenderSize';
   import { project } from '../stores/layers';
@@ -1221,6 +1223,9 @@
 
 <div data-help-page="projection-simulator" class="projection-sim-root" bind:this={rootEl}>
   <canvas class="sim-canvas" bind:this={canvas}></canvas>
+  {#if isDesktopApp && $projectionSimScene.environment.apparition}
+    <ApparitionSimView kind="map" look={() => mapSimLook(get(projectionSimScene), renderer?.getCameraState() ?? get(projectionSimScene).camera)} />
+  {/if}
 
   {#if !panelsHidden}
     {#if snapGuides.length}
@@ -1440,6 +1445,18 @@
             <option value="original">Preset material colors</option>
           </select>
         </label>
+        {#if isDesktopApp}
+          <label class="check-row" title="Physical projector lights, shadows, falloff and surfaces, drawn by the desktop renderer">
+            <input type="checkbox" checked={$projectionSimScene.environment.apparition === true} onchange={(e) => projectionSimScene.setEnvironment({ apparition: (e.target as HTMLInputElement).checked })} />
+            <span>Apparition render</span>
+          </label>
+          {#if $projectionSimScene.environment.apparition}
+            <label class="check-row">
+              <input type="checkbox" checked={$projectionSimScene.environment.apparitionBeams === true} onchange={(e) => projectionSimScene.setEnvironment({ apparitionBeams: (e.target as HTMLInputElement).checked })} />
+              <span>Show projector beams</span>
+            </label>
+          {/if}
+        {/if}
         <label class="check-row">
           <input type="checkbox" checked={$projectionSimScene.environment.shadows} onchange={(e) => projectionSimScene.setEnvironment({ shadows: (e.target as HTMLInputElement).checked })} />
           <span>Projector shadows</span>
@@ -1558,6 +1575,17 @@
             <input type="checkbox" checked={selectedObject.finish === 'glass'} disabled={selectedObject.type === 'pointcloud'} onchange={(e) => updateObject(selectedObject.id, { finish: (e.target as HTMLInputElement).checked ? 'glass' : 'matte' })} />
             <span>Glass (windows: reflects, takes no picture)</span>
           </label>
+          {#if $projectionSimScene.environment.apparition}
+            <label class="field">
+              <span>Surface</span>
+              <select value={selectedObject.surface ?? ''} onchange={(e) => { const v = (e.target as HTMLSelectElement).value; updateObject(selectedObject.id, { surface: v ? v as ProjectionSimObject['surface'] : undefined }); }}>
+                <option value="">Scene surface style</option>
+                {#each PROJECTION_SIM_SURFACES as surface}
+                  <option value={surface.value}>{surface.label}</option>
+                {/each}
+              </select>
+            </label>
+          {/if}
           <label class="check-row">
             <input type="checkbox" checked={selectedObject.visible} onchange={(e) => updateObject(selectedObject.id, { visible: (e.target as HTMLInputElement).checked })} />
             <span>Visible</span>
@@ -1638,6 +1666,13 @@
             <input type="range" min="0" max="20" step="0.1" value={selectedProjector.intensity} oninput={(e) => updateProjector(selectedProjector.id, { intensity: parseFloat((e.target as HTMLInputElement).value) })} />
             <b class="val">{selectedProjector.intensity.toFixed(1)}</b>
           </label>
+          {#if $projectionSimScene.environment.apparition}
+            <label class="field slider-row" title="ANSI lumens: the light the Apparition render throws, falling off with distance">
+              <span>Lumens</span>
+              <input type="range" min="1000" max="40000" step="500" value={selectedProjector.lumens ?? DEFAULT_PROJECTOR_LUMENS} oninput={(e) => updateProjector(selectedProjector.id, { lumens: parseFloat((e.target as HTMLInputElement).value) })} />
+              <b class="val">{Math.round((selectedProjector.lumens ?? DEFAULT_PROJECTOR_LUMENS) / 100) / 10}k</b>
+            </label>
+          {/if}
           <label class="field slider-row">
             <span>Opacity</span>
             <input type="range" min="0" max="1" step="0.01" value={selectedProjector.opacity} oninput={(e) => updateProjector(selectedProjector.id, { opacity: parseFloat((e.target as HTMLInputElement).value) })} />

@@ -313,6 +313,9 @@ pub(crate) struct MatterDesc {
     /// Fill the model or logo (its inside a room the liquid pours into)
     /// instead of pouring over it.
     pub(crate) fill: bool,
+    /// With `fill`: solid glass through and through (no inside measured,
+    /// nothing poured): a model in a glass finish (model3dApparition.ts).
+    pub(crate) solid: bool,
     /// The spout's width over the target (0 a round stream .. 1 its whole
     /// width).
     pub(crate) pour_width: f32,
@@ -446,6 +449,7 @@ impl MatterDesc {
                 z: num(l, "z", -0.8, 0.8, 0.0),
             }),
             fill: v.get("fill").and_then(Value::as_bool).unwrap_or(false),
+            solid: v.get("solid").and_then(Value::as_bool).unwrap_or(false),
             pour_width: num(v, "pourWidth", 0.0, 1.0, 0.0),
             walls_hidden: v.get("walls").and_then(Value::as_str) == Some("hidden"),
             style: LiquidStyle::parse(v.get("style").and_then(Value::as_str).unwrap_or("")),
@@ -590,6 +594,18 @@ pub(crate) fn preset_volume(preset: MatterPreset, t: f32) -> ([u32; 3], SdfDesc)
     }
 }
 
+/// Cells on the longest side of a filled model's glass (about 7 mm on a
+/// 1.4 m model; the preset grids give 1.1-1.3 cm, which bands in refraction).
+pub(crate) const FILL_GRID: u32 = 208;
+
+/// A grid for `min..max` with cubic cells, `FILL_GRID` on the longest side,
+/// each side a multiple of 8.
+pub(crate) fn fill_dims(min: Vec3, max: Vec3) -> [u32; 3] {
+    let ext: Vec3 = std::array::from_fn(|k| (max[k] - min[k]).max(1e-3));
+    let longest = ext.iter().copied().fold(0.0f32, f32::max);
+    ext.map(|e| (((e / longest * FILL_GRID as f32) / 8.0).ceil() as u32 * 8).clamp(16, FILL_GRID))
+}
+
 /// A preset's solver domain and nozzle.
 pub(crate) fn preset_pour(preset: MatterPreset) -> (MpmDomain, Emitter) {
     match preset {
@@ -612,6 +628,8 @@ pub(crate) struct ColliderMesh<'a> {
     pub(crate) indices: &'a wgpu::Buffer,
     pub(crate) index_count: u32,
     pub(crate) model: super::camera::Mat4,
+    /// Each part's first triangle (empty: one part): voxelized as a union.
+    pub(crate) parts: &'a [u32],
 }
 
 /// Frames between re-voxelizing a model collider that has not visibly
@@ -1305,7 +1323,7 @@ impl MatterLayer {
             self.phase += dt * desc.morph_speed * desc.preset.morph_rate() + kick_step;
         }
 
-        let (dims, mut sdf) = preset_volume(desc.preset, self.phase);
+        let (mut dims, mut sdf) = preset_volume(desc.preset, self.phase);
         // A liquid over a model: the model's field replaces the preset form.
         // A model picked but not loaded yet (or gone): an empty stage, never
         // the preset form flashing in under the pour.
@@ -1330,6 +1348,10 @@ impl MatterLayer {
         if fill {
             sdf.look = Look { albedo: [1.0; 3], roughness: 0.02, glass: true, ior: 1.5, absorption: [0.35, 0.25, 0.2], ..Look::default() };
             sdf.casts_shadow = false;
+            // Glass shows every step of its field in the refraction: a grid
+            // fitted to the model's own box, `FILL_GRID` cells on its longest
+            // side, in place of the preset's coarser one.
+            dims = fill_dims(sdf.min, sdf.max);
         }
         if fill != self.filling {
             // Mode change: voxelize afresh (shell or cavity).
@@ -1380,10 +1402,12 @@ impl MatterLayer {
                     // sealed (separate parts, open seams), and inside/outside
                     // by ray parity then fills whole columns under them.
                     let shell = volume.voxel_size(sdf.min, sdf.max) * 1.5;
-                    volume.encode_voxelize(device, encoder, c.vertices, c.indices, c.index_count, c.model, shell);
+                    volume.encode_voxelize(device, encoder, c.vertices, c.indices, c.index_count, c.model, shell, c.parts);
                     volume.set_picture(device, encoder, &self.matter.sdf, None);
                     volume.hollow = 0.0;
-                    if fill {
+                    // Its fine glass grid (FILL_GRID) shades with a wider gradient.
+                    volume.normal_voxels = if fill { 2.5 } else { 0.0 };
+                    if fill && !desc.solid {
                         // Its inside, drawn as the shell round it. The
                         // voxelizer measures 3 voxels out: the spout goes
                         // where the inside is at least that far from the skin.

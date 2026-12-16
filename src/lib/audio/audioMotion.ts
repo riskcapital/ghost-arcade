@@ -36,13 +36,13 @@ export interface AudioMotion {
 }
 
 /** Forge producer kinds that read `audioMotion`. */
-export const AUDIO_MOTION_PRODUCERS: ReadonlySet<string> = new Set(['mill', 'loom', 'flora', 'tectonic', 'orrery', 'matter']);
+export const AUDIO_MOTION_PRODUCERS: ReadonlySet<string> = new Set(['mill', 'loom', 'flora', 'tectonic', 'orrery', 'mercurial', 'matter', 'blocks']);
 
 /**
  * Specter GPU shader ids that read audio motion: the Forge scenes (on their
  * producers) and the Riders instruments (`audioMotion` on their own params).
  */
-export const AUDIO_MOTION_SPECTERS: ReadonlySet<string> = new Set(['forge-mill', 'forge-loom', 'forge-bloom', 'forge-tectonic', 'forge-orrery', 'forge-matter', 'smoke-riders', 'fluid-riders']);
+export const AUDIO_MOTION_SPECTERS: ReadonlySet<string> = new Set(['forge-mill', 'forge-loom', 'forge-bloom', 'forge-tectonic', 'forge-orrery', 'forge-mercurial', 'forge-matter', 'smoke-riders', 'fluid-riders']);
 
 /** Instruments that take `audioMotion` at the top of their params, not on a Forge producer. */
 export const AUDIO_MOTION_INSTRUMENTS: ReadonlySet<string> = new Set(['smoke-riders', 'fluid-riders']);

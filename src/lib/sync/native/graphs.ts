@@ -6,8 +6,11 @@ import { tectonicParams } from '$lib/forge/fractureEngine';
 import { loomParams } from '$lib/forge/cathedralLoom';
 import { millParams } from '$lib/forge/moltingMill';
 import { mercurialParams } from '$lib/forge/mercurial';
-import { specterAudioMotion, withAudioMotion } from '$lib/audio/audioMotion';
+import { showAudioMotion, specterAudioMotion, withAudioMotion } from '$lib/audio/audioMotion';
+import { getVisualAudioSnapshot } from '$lib/audio/visualAudio';
 import { apparitionLayerParams } from '$lib/apparition/registry';
+import { creative3dLayerParams } from '$lib/forge/creative3dLive';
+import { creative3dOn } from '$lib/forge/creative3d';
 // Native compute graphs: route requirements, buffers, plugin graphs and graph params.
 // Split out of nativeRendererSync.ts, which re-exports what it always exported.
 
@@ -39,9 +42,11 @@ import { forgeLayerBelow, forgeMatterParams } from '$lib/forge/forgeMatter';
 import { forgeSculptureParams } from '$lib/forge/forgeSculpture';
 import { forgeRoomParams } from '$lib/forge/forgeRoom';
 import { mapBlocksForgeParams } from '$lib/forge/mapBlocks';
+import { interactiveStageForgeParams, usesInteractiveStage } from '$lib/forge/interactiveStage';
 import { dataHubLayout } from '$lib/datahub/store';
 import { get } from 'svelte/store';
 import { splatForgeParams } from '$lib/splat/splatForge';
+import { model3dApparitionParams } from '$lib/renderer/model3dApparition';
 import { cloudScanPath, drawableDimensions, splatForgeLayerPath, nativeIpcProbe, type NativeLayerSource, textureDrawableElement, warnCloudScanOnce } from './media';
 import { musicTimeCodeCache, type NativeEffectPassRuntime } from './effects';
 
@@ -641,12 +646,13 @@ export function nativeGraphOutputSource(layer: Layer, kind: NativeGraphRouteKind
   // Lines and SVG layers have no gpuLayerContent shader id. A generic `gpu`
   // suffix lets the core reuse a stale source frame when one graph-backed
   // layer replaces another, so keep their source identities kind-specific.
+  const ownerId = kind === 'forge' && layer._sharedGraphId ? layer._sharedGraphId : layer.id;
   const graphSourceId = kind === 'lines' || kind === 'svg' || kind === 'light-painting' || kind === 'text' || kind === 'splat' || kind === 'model3d' || kind === 'forge'
-    ? `gpu:${layer.id}:${kind}`
+    ? `gpu:${ownerId}:${kind}`
     : `gpu:${layer.id}:${shaderId}`;
   return {
     id: pluginKind ? `plugin:${layer.id}:${effectType}` : graphSourceId,
-    uri: `native-graph://${kind}/${layer.id}`,
+    uri: `native-graph://${kind}/${ownerId}`,
     sourceType: `gpu:${kind}`,
     source: null,
     shouldPrefetch: false,
@@ -816,12 +822,41 @@ export function graphParamsKey(params: Record<string, any>): string {
   return key;
 }
 
+/** Perfect Loop export: the loop every Apparition scene snaps its motion to
+ *  (`ForgeSceneDesc.loopPeriod`, seconds). 0 while live: nothing changes. */
+let forgeLoopPeriodSeconds = 0;
+export function setForgeLoopPeriod(seconds: number): void {
+  forgeLoopPeriodSeconds = Number.isFinite(seconds) && seconds > 0 ? Math.min(600, seconds) : 0;
+}
+export function forgeLoopPeriod(): number {
+  return forgeLoopPeriodSeconds;
+}
+/** The export's loop camera (`ForgeSceneDesc.loopCamera`); `scene` leaves the
+ *  scene's own motion. Only read while a loop period is set. */
+let forgeLoopCameraMode = 'scene';
+export function setForgeLoopCamera(mode: string | undefined): void {
+  forgeLoopCameraMode = mode === 'static' || mode === 'turntable' || mode === 'sway' ? mode : 'scene';
+}
+
+/** The export's loop period on a forge scene (none while live). */
+function withLoopPeriod<T>(params: T): T {
+  const forge = (params as { forge?: Record<string, unknown> } | null)?.forge;
+  if (forge && typeof forge === 'object') {
+    if (forgeLoopPeriodSeconds > 0) forge.loopPeriod = forgeLoopPeriodSeconds;
+    else delete forge.loopPeriod;
+    if (forgeLoopPeriodSeconds > 0 && forgeLoopCameraMode !== 'scene') forge.loopCamera = forgeLoopCameraMode;
+    else delete forge.loopCamera;
+  }
+  return params;
+}
+
 /** The app's quality tier on a forge scene, so `optics.caustics: "auto"`
- *  can follow it (full on High and Ultra, floor only on Balanced). */
+ *  can follow it (full on High and Ultra, floor only on Balanced), and the
+ *  export's loop period. */
 function withQualityTier<T>(params: T, quality: NativeGraphQualityState): T {
   const forge = (params as { forge?: Record<string, unknown> } | null)?.forge;
   if (forge && typeof forge === 'object') forge.qualityTier = quality.tier;
-  return params;
+  return withLoopPeriod(params);
 }
 
 export function nativeGraphParamsForLayer(
@@ -842,7 +877,7 @@ export function nativeGraphParamsForLayer(
     if (forgeShader === 'forge-tectonic') return withQualityTier(withAudioMotion(tectonicParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion), quality);
     if (forgeShader === 'forge-loom') return withQualityTier(withAudioMotion(loomParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion), quality);
     if (forgeShader === 'forge-mill') return withQualityTier(withAudioMotion(millParams(layer.gpuLayerContent?.params), motion), quality);
-    if (forgeShader === 'forge-mercurial') return withQualityTier(mercurialParams(layer.gpuLayerContent?.params), quality);
+    if (forgeShader === 'forge-mercurial') return withQualityTier(withAudioMotion(mercurialParams(layer.gpuLayerContent?.params), motion), quality);
     if (forgeShader === 'apparition-stage') return withQualityTier(withAudioMotion(stageParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion), quality);
     if (forgeShader.startsWith('apparition:')) return withQualityTier(apparitionLayerParams(forgeShader, layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), quality);
     if (forgeShader === 'forge-sculpture' || forgeShader === 'forge-room') {
@@ -854,8 +889,31 @@ export function nativeGraphParamsForLayer(
     }
     return withQualityTier(withAudioMotion(forgeMatterParams(layer.gpuLayerContent?.params, forgeLayerBelow(layer.id, layers), layers, liveEmittersFor(layer.id)), motion), quality);
   }
-  // A Map Blocks wall: its scene, its room a layer's frame (mapBlocks.ts).
-  if (kind === 'forge' && layer.type === 'map-blocks') return mapBlocksForgeParams(layer, layers ?? []);
+  // A Map Blocks wall: its scene, its room a layer's frame (mapBlocks.ts), with optional smooth Music motion.
+  if (kind === 'forge' && layer.type === 'map-blocks') {
+    const mm = layer.mapBlocksContent?.musicMotion;
+    const motion = mm?.on ? showAudioMotion(getVisualAudioSnapshot(), mm.amount) : null;
+    return withLoopPeriod(withAudioMotion(mapBlocksForgeParams(layer, layers ?? []), motion));
+  }
+  // An Interactive scene's 3D world on the Apparition stage (interactiveStage.ts), with smooth Music motion.
+  const interactiveScene = layer.source?.effectSource?.interactiveScene;
+  if (kind === 'forge' && interactiveScene && usesInteractiveStage(interactiveScene)) {
+    const visual = getVisualAudioSnapshot();
+    return interactiveStageForgeParams(interactiveScene, visual.isActive ? showAudioMotion(visual, 0.7) : null);
+  }
+  // A Lines, Light Painting, Text or SVG layer in Apparition 3D (creative3d.ts).
+  if (kind === 'forge' && creative3dOn(layer)) return withQualityTier(creative3dLayerParams(layer), quality);
+  // A 3D model layer drawn by Apparition (model3dApparition.ts).
+  if (kind === 'forge' && layer.type === 'model3d') {
+    if (!layer.model3dContent) return {};
+    const audio = getVisualAudioSnapshot();
+    const band = String(layer.model3dContent.audio?.audioBand ?? 'all');
+    const bands = audio as unknown as Record<string, number | undefined>;
+    return withQualityTier(model3dApparitionParams(layer, {
+      level: band === 'all' ? (audio.level ?? Math.max(audio.bass, audio.treble)) : bands[band] ?? 0,
+      beat: audio.beat,
+    }), quality);
+  }
   // A Splat layer in Forge mode: its scene description (splatForge.ts).
   if (kind === 'forge') {
     const path = layer.splatContent ? splatForgeLayerPath(layer.splatContent) : null;

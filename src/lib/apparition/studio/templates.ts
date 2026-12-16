@@ -3,7 +3,8 @@
  * graphs that arrive without positions (from the copilot).
  */
 import { type ApparitionGraph, type GraphNode, type GraphWire, type ParamValue } from './graph';
-import { NODE_BY_TYPE, defaultValues } from './nodes';
+import { mercurialDef, mercurialLooks, SPECIES_OPTIONS } from '../../forge/mercurial';
+import { NODE_BY_TYPE, defaultValues, inputPins } from './nodes';
 
 type Spec = [id: string, type: string, values?: Record<string, ParamValue>];
 type Link = [from: string, to: string];
@@ -20,6 +21,11 @@ export function buildGraph(id: string, label: string, specs: Spec[], links: Link
     return { id: `w${(i + 1).toString(36)}`, from: { node: fn, port: fp ?? 'out' }, to: { node: tn, port: tp } };
   });
   return layoutGraph({ version: 1, id, label, description, nodes, wires });
+}
+
+export function nodeHeight(n: GraphNode): number {
+  const def = NODE_BY_TYPE.get(n.type);
+  return 36 + (def ? inputPins(def).length + def.outputs.length : 0) * 19;
 }
 
 /** Columns by depth from the output, rows in order: a readable left-to-right flow. */
@@ -40,9 +46,14 @@ export function layoutGraph(graph: ApparitionGraph): ApparitionGraph {
     const d = depth.get(n.id) ?? maxDepth + 1;
     const col = maxDepth + 1 - d;
     const row = rows.get(col) ?? 0;
-    rows.set(col, row + 1);
+    rows.set(col, row + nodeHeight(n) + 26);
     n.x = 40 + col * 250;
-    n.y = 40 + row * 190;
+    n.y = 40 + row;
+  }
+  const tallest = Math.max(0, ...rows.values());
+  for (const n of graph.nodes) {
+    const col = maxDepth + 1 - (depth.get(n.id) ?? maxDepth + 1);
+    n.y += (tallest - rows.get(col)!) / 2;
   }
   return graph;
 }
@@ -58,6 +69,54 @@ export interface GraphTemplate {
   description: string;
   make: () => ApparitionGraph;
 }
+
+/** Expand the active Specter or a generated population into ordinary editable nodes.
+ * Absent populations are omitted, so pulling a cable never restores a preset count. */
+export function worldGraph(id: string, label: string, values: Record<string, unknown>): ApparitionGraph {
+  const p: Record<string, unknown> = { ...mercurialDef.defaultParams, ...values };
+  const specs: Spec[] = [];
+  const links: Link[] = [];
+  const part = (type: string, to: string, overrides: Record<string, ParamValue> = {}) => {
+    const params = NODE_BY_TYPE.get(type)!.params;
+    const settings = Object.fromEntries(params.flatMap(({ key }) =>
+      typeof p[key] === 'number' ? [[key, p[key]]] : []));
+    specs.push([type, type, { ...settings, ...overrides }]);
+    links.push([type, to]);
+  };
+  if (Number(p.mirrors) > 0) part('mercury', 'world.mercury');
+  if (Number(p.medusae) > 0) {
+    part('tendrils', 'creatures.tendrils');
+    part('creatures', 'world.creatures', { species: String(Math.max(0, SPECIES_OPTIONS.findIndex(s => s.value === p.species))) });
+  }
+  if (Number(p.crystals) > 0) part('relics', 'world.relics');
+  if (p.garden && Number(p.plants) > 0) part('garden', 'world.garden');
+  part('palette', 'world.palette');
+  part('response', 'world.response');
+  part('flight', 'world.flight', {
+    flightMode: p.flightMode === 'free' ? '1' : p.flightMode === 'recall' ? '2' : '0',
+    recallSlot: String(p.recallSlot ?? '0'),
+  });
+  part('coating', 'world.coating', Object.fromEntries(NODE_BY_TYPE.get('coating')!.params
+    .map(({ key, default: fallback }) => [key, (p[key] ?? fallback) as ParamValue])));
+  part('world', 'out.pelagic', { space: p.world === 'space' ? '1' : '0' });
+  if (Number(p.rays) > 0) part('school', 'out.school');
+  if (Number(p.grains) > 0) part('plankton', 'out.plankton', { flow: Number(p.current), size: Number(p.grainSize) });
+  if (Number(p.spores) > 0) part('thermocline', 'out.thermocline', { gain: Number(p.spores) });
+  part('smoke', 'out.smoke', { haze: Number(p.fog) });
+  if (p.smokeEnabled) part('fluidSmoke', 'out.fluid', {
+    density: Number(p.smokeDensity), lift: Number(p.smokeLift), swirl: Number(p.smokeSwirl), smokeTint: p.smokeTint as [number, number, number],
+  });
+  specs.push(['out', 'output']);
+  return buildGraph(id, label, specs, links);
+}
+
+const worldTemplates: GraphTemplate[] = mercurialLooks.slice(0, 6).map(look => ({
+  id: look.id, label: look.label,
+  description: (look.params.world === 'space' ? 'Outer space' : 'Underwater') + ' · ' +
+    [look.params.mirrors && 'mercury', look.params.medusae && 'tendrils', look.params.garden && 'garden',
+      look.params.crystals && 'relics', look.params.rays && 'school'].filter(Boolean).join(' · '),
+  make: () => worldGraph(look.id, look.label, look.params),
+}));
 
 export const GRAPH_TEMPLATES: GraphTemplate[] = [
   {
@@ -126,5 +185,73 @@ export const GRAPH_TEMPLATES: GraphTemplate[] = [
       ['steel', 'out.materialA'], ['orbs', 'out.meshB'], ['chrome', 'out.materialB'], ['key', 'out.lights'], ['cam', 'out.camera'], ['haze', 'out.smoke'],
     ], 'Cables slung across the stage, ringing in harmonics with the music.'),
   },
-
+  ...worldTemplates,
+  {
+    id: 'pelagic', label: 'Pelagic Observatory', description: 'Frame a living ocean through a constellation of mirror beads.',
+    make: () => buildGraph('pelagic-observatory','Pelagic Observatory',[
+      ['beads','mirrorOrbs',{count:12}],['chrome','pbrMetal',{roughness:0.07,metallic:1}],
+      ['life','pelagic'],['school','school'],['snow','plankton'],['spores','thermocline'],
+      ['air','fluidSmoke',{density:0.18,swirl:0.8}],['cam','camera',{height:0.4,targetY:1.7,distance:8,lens:31,focus:7.5,bloom:0.08}],
+      ['key','spotlight'],['rim','rimLight'],['out','output'],
+    ],[['beads','out.meshA'],['chrome','out.materialA'],['life','out.pelagic'],['school','out.school'],
+      ['snow','out.plankton'],['spores','out.thermocline'],['air','out.fluid'],['cam','out.camera'],
+      ['key','out.lights'],['rim','out.lights']]),
+  },
+  {
+    id: 'attractor-loom', label: 'Strange Attractor', description: 'Live GPU Aizawa chaotic trajectories with cosine iridescence, orbiting SDF probe, and particle nebula.',
+    make: () => buildGraph('strange-attractor', 'Strange Attractor', [
+      ['attr', 'attractor', { system: 'aizawa', count: 84, scale: 1.05, radius: 5.5, flat: 0.35 }],
+      ['noise', 'noiseDisplace', { amount: 0.06, scale: 1.8, speed: 0.4 }],
+      ['glowA', 'glowPulse', { speed: 0.32, sharpness: 16, gain: 1.25 }],
+      ['matA', 'pbrMetal', { albedo: [215, 224, 240], metallic: 0.92, roughness: 0.08, clearcoat: 0.8, glow: 6, finish: 'iridescent', finishAmount: 0.72 }],
+      ['sdf', 'sdfShape', { shape: 'torus', size: 0.95, y: 0.95 }],
+      ['warp', 'sdfWarp', { mode: 'polar', folds: 6, speed: 0.35 }],
+      ['shards', 'sdfScatter', { count: 240, spread: 1.25, size: 0.055, thickness: 0.22 }],
+      ['probe', 'fieldProbe', { sharpness: 4.5 }],
+      ['tintB', 'emissionTint', { amount: 0.5 }],
+      ['matB', 'pbrMetal', { albedo: [195, 220, 245], metallic: 0.85, roughness: 0.1, clearcoat: 0.85, glow: 5, finish: 'mercury', finishAmount: 0.65 }],
+      ['bands', 'audioBands', { gain: 1.2 }],
+      ['coords', 'strandCoords'],
+      ['pal', 'colorPalette', { palette: 'bioluminescent', cycles: 1.2, gain: 1.2 }],
+      ['swarm', 'particleSwarm', { count: 160000, flow: 0.35, color: [155, 220, 255] }],
+      ['floor', 'stageSurface', { shape: 'plane', y: 0, scaleX: 28, scaleY: 1, scaleZ: 28, albedo: [14, 16, 20], metallic: 0.25, roughness: 0.07, clearcoat: 0.95 }],
+      ['env', 'environment', { kind: 'studio', ssr: 0.9, taa: true, caustics: 'off', streak: 0.014 }],
+      ['key', 'spotlight', { x: -2.4, y: 4.2, z: 2.2, color: [255, 228, 196], intensity: 1900, gobo: 0.55, goboScale: 3.0 }],
+      ['rim', 'rimLight', { color: [110, 210, 255], intensity: 2100 }],
+      ['cam', 'camera', { distance: 3.6, height: 0.45, targetY: 0.95, lens: 40, fStop: 2.6, bloom: 0.09, orbitSpeed: 0.16, dolly: 0.25 }],
+      ['out', 'output'],
+    ], [
+      ['attr', 'noise.in'], ['bands.mid', 'noise.amount'], ['noise', 'glowA.in'],
+      ['coords.along', 'pal.input'], ['pal', 'glowA.color'], ['glowA', 'out.meshA'], ['matA', 'out.materialA'],
+      ['sdf', 'warp.in'], ['warp', 'shards.field'], ['warp', 'probe.field'],
+      ['shards', 'tintB.in'], ['pal', 'tintB.color'], ['probe.proximity', 'tintB.amount'], ['tintB', 'out.meshB'], ['matB', 'out.materialB'],
+      ['swarm', 'out.particles'], ['floor', 'out.surfaces'], ['env', 'out.environment'],
+      ['key', 'out.lights'], ['rim', 'out.lights'], ['cam', 'out.camera'],
+    ], 'Live GPU Aizawa strange attractor with polar-warped SDF crystal scatter and mirror floor.'),
+  },
+  {
+    id: 'alchemical-sanctuary', label: 'Alchemical Sanctuary', description: 'Molten liquid pour inside a braided torus-knot sanctuary with dusk sky, caustics, and XPBD velvet veil.',
+    make: () => buildGraph('alchemical-sanctuary', 'Alchemical Sanctuary', [
+      ['matter', 'matterSystem', { preset: 'gold-over-glass', pour: 1.25, deform: 0.25, goo: 1.15, backdrop: 'black' }],
+      ['knot', 'torusKnot', { count: 36, p: 3, q: 5, major: 1.1, minor: 0.28, radius: 7.5, flat: 0.45 }],
+      ['vortex', 'vortex', { swirl: 1.4, pull: 0.1, lift: 0.18, speed: 0.35 }],
+      ['glow', 'glowPulse', { speed: 0.28, gain: 1.0 }],
+      ['matA', 'pbrMetal', { albedo: [232, 216, 186], metallic: 0.95, roughness: 0.08, clearcoat: 0.8, glow: 5, finish: 'brushed', finishAmount: 0.6 }],
+      ['cloth', 'clothSheet', { x: 0, y: 2.5, z: -0.95, width: 2.6, drop: 2.2, pin: 'corners', windZ: 0.65, albedo: [168, 32, 48], sss: 0.55, finish: 'velvet' }],
+      ['monos', 'monolithArray', { layout: 'ring', count: 36, radiusM: 1.75, height: 1.1, thickness: 0.08, wave: 0.3 }],
+      ['matB', 'pbrMetal', { albedo: [68, 66, 72], metallic: 0.2, roughness: 0.28, clearcoat: 0.7, glow: 2, finish: 'wet-rock', finishAmount: 0.55 }],
+      ['coords', 'strandCoords'],
+      ['pal', 'colorPalette', { palette: 'obsidian-gold', cycles: 1.1, gain: 1.15 }],
+      ['env', 'environment', { kind: 'dusk', azimuth: 1.2, elevation: 0.22, sunIntensity: 220, strips: 10, ssr: 0.9, taa: true, caustics: 'auto', causticStrength: 1.5, streak: 0.01 }],
+      ['key', 'spotlight', { x: -2.4, y: 4.4, z: 2.4, color: [255, 224, 180], intensity: 2200, gobo: 0.5, goboScale: 2.8 }],
+      ['rim', 'rimLight', { color: [142, 206, 255], intensity: 2000 }],
+      ['cam', 'camera', { distance: 3.7, height: 0.5, targetY: 0.95, lens: 42, fStop: 2.8, bloom: 0.07, orbitSpeed: 0.14, dolly: 0.22 }],
+      ['out', 'output'],
+    ], [
+      ['knot', 'vortex.in'], ['vortex', 'glow.in'], ['coords.along', 'pal.input'], ['pal', 'glow.color'],
+      ['glow', 'out.meshA'], ['matA', 'out.materialA'], ['monos', 'out.meshB'], ['matB', 'out.materialB'],
+      ['matter', 'out.matter'], ['cloth', 'out.cloth'], ['env', 'out.environment'],
+      ['key', 'out.lights'], ['rim', 'out.lights'], ['cam', 'out.camera'],
+    ], 'Molten liquid gold over glass framed by a torus-knot vortex, brutalist monolith ring, and velvet GPU cloth.'),
+  },
 ];

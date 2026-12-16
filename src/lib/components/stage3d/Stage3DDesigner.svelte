@@ -36,6 +36,9 @@
   import { startRecording as startCanvasRecording, formatRecordingDuration, type RecorderHandle } from '../../recording/recorder';
   import { startNativeLiveFrameRecording } from '../../recording/nativeLiveFrameRecorder';
   import { setNativeRendererStage3DScene } from '../../api/native-renderer';
+  import ApparitionSimView from '../ApparitionSimView.svelte';
+  import { randomStageScene } from '../../stage3d/randomStage';
+  import { syncStage3DToMapping } from '../../stage3d/syncToMapping';
   import { settings } from '../../stores/settings';
   import { invoke, isDesktopApp, getRawElectronApi } from '../../bridge';
   import StageNodeProperties from './StageNodeProperties.svelte';
@@ -56,6 +59,40 @@
   let toastMessage = '';
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
   let panelsHidden = false;
+  // Apparition render (desktop core, ghost_forge/sim.rs): its lens, and the
+  // venue scene sent with a frame whenever it changes.
+  let apparitionOn = false;
+  let apparitionLens: 'foh' | 'crowd' | 'artist' | 'drone' = 'foh';
+  let apparitionSceneSig = '';
+  let apparitionSceneSent = 0;
+  function randomStage() {
+    stage3dScene.loadScene(randomStageScene(get(stage3dScene)));
+    apparitionSceneSig = '';
+    toast(`Random stage: ${get(stage3dScene).name}`);
+  }
+  function syncScreens() {
+    const result = syncStage3DToMapping();
+    const total = result.slicesCreated + result.slicesReused;
+    toast(total ? `${total} screens synced as VJ screens` : 'No LED screens to sync');
+  }
+  function apparitionLook(): Record<string, unknown> {
+    const look: Record<string, unknown> = { lens: apparitionLens, haze: 0.7 };
+    const scene = buildNativeStage3DScene(get(stage3dScene), screenLayers);
+    // A screen bound to a Screen (output slice) shows that part of the master.
+    const slices = new Map((get(settings).output?.slices ?? []).map((slice) => [slice.id, slice]));
+    scene.nodes = (scene.nodes ?? []).map((node) => {
+      const slice = node.type === 'led-screen' && typeof node.source === 'string' ? slices.get(node.source) : undefined;
+      return slice ? (Object.assign({}, node, { crop: [slice.cropX, slice.cropY, slice.cropW, slice.cropH] }) as typeof node) : node;
+    });
+    const sig = JSON.stringify(scene);
+    const now = performance.now();
+    if (sig !== apparitionSceneSig || now - apparitionSceneSent > 3000) {
+      look.scene = scene;
+      apparitionSceneSig = sig;
+      apparitionSceneSent = now;
+    }
+    return look;
+  }
   let recorderHandle: RecorderHandle | null = null;
   let recordingDuration = 0;
   let isRecording = false;
@@ -706,6 +743,9 @@
 
 <!-- The show transport sits between the side panels (212 + 264 px, 12 px in), not over them. -->
 <div data-help-page="stage-simulator" class="stage3d-root" class:external={!renderViewport} style:--sst-inset-l={panelsHidden ? '16px' : '236px'} style:--sst-inset-r={panelsHidden ? '16px' : '288px'}>
+  {#if isDesktopApp && apparitionOn}
+    <ApparitionSimView kind="stage" look={apparitionLook} />
+  {/if}
   {#if renderViewport}
     <div class="viewport-fallback">
       <p>Open Stage 3D in the pop-out window for the live view.</p>
@@ -775,6 +815,20 @@
     <button class="tbtn" onclick={() => $stage3DRendererControls?.topCamera()}>Top</button>
     <button class="tbtn" onclick={() => $stage3DRendererControls?.frameCamera()}>Frame</button>
     <button class="tbtn" onclick={() => { $stage3DRendererControls?.reload(); toast('Scene reloaded'); }} title="Rebuild venue + screens">Reload</button>
+    <button class="tbtn" onclick={randomStage} title="Generate a practical but wild stage: screens, beams, lasers, haze, strips, crowd and performers">Random stage</button>
+    <button class="tbtn" onclick={syncScreens} title="Make each LED screen a VJ screen (output slice) so you can map content to it and play the stage live">Sync screens</button>
+    {#if isDesktopApp}
+      <span class="tb-divider" aria-hidden="true"></span>
+      <button class="tbtn" class:on={apparitionOn} aria-pressed={apparitionOn} onclick={() => (apparitionOn = !apparitionOn)} title="Draw the venue with the desktop renderer: reflections, haze, screen light and cinema lenses">Apparition</button>
+      {#if apparitionOn}
+        <select class="vsel" value={apparitionLens} onchange={(e) => { apparitionLens = (e.target as HTMLSelectElement).value as typeof apparitionLens; apparitionSceneSig = ''; }} title="Camera lens">
+          <option value="foh">FOH wide 24 mm</option>
+          <option value="crowd">Crowd 50 mm</option>
+          <option value="artist">Artist 85 mm f/1.8</option>
+          <option value="drone">Drone orbit</option>
+        </select>
+      {/if}
+    {/if}
     <span class="tb-divider" aria-hidden="true"></span>
     {#if !isRecording}
       <select

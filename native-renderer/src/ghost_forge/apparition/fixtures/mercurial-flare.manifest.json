@@ -1,0 +1,96 @@
+{
+  "schemaVersion": 1,
+  "id": "mercurial-flare",
+  "label": "Solar Melt",
+  "author": "",
+  "description": "Made in Apparition Studio.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [],
+  "looks": [],
+  "stage": {
+    "pelagic": {
+      "space": 1,
+      "travelSpeed": 2.2,
+      "turbulence": 1.04,
+      "scaleVariety": 0.65,
+      "scale": 1.13,
+      "lifeSpeed": 1,
+      "noiseScale": 1,
+      "loopPeriod": 0,
+      "seed": 1871,
+      "passage": 1,
+      "mirrors": 104,
+      "medusae": 0,
+      "crystals": 0,
+      "plants": 0,
+      "audioDrive": 1.55,
+      "fusion": 1,
+      "glassShare": 0.08,
+      "lavaGlow": 1.15,
+      "hue": 134,
+      "electric": 1.42,
+      "spectrum": 0.29,
+      "shadow": 0.82,
+      "water": 1,
+      "impact": 1.32,
+      "bassForce": 1.7,
+      "spark": 1,
+      "release": 0.65,
+      "flightMode": 0,
+      "lens": 26,
+      "focus": 7.5,
+      "iris": 2.4,
+      "cameraRoll": 0,
+      "exposure": 1.05,
+      "bloom": 0.095,
+      "bankStrength": 0.45,
+      "recallSlot": 0,
+      "freeX": 0,
+      "freeY": 2.6,
+      "freeZ": 5,
+      "freeYaw": 0,
+      "freePitch": -8
+    },
+    "plankton": {
+      "flow": 0.24,
+      "grains": 160000,
+      "size": 0.006,
+      "nodes": 384,
+      "reach": 2.15,
+      "lineWidth": 1
+    },
+    "worldLook": {
+      "finish": "polished",
+      "finishAmount": 0.6,
+      "coatingColor": [
+        255,
+        255,
+        255
+      ],
+      "lightReach": 0.5,
+      "taa": true,
+      "renderScale": "1",
+      "reflections": 1,
+      "caustics": "off",
+      "causticStrength": 1
+    },
+    "fog": {
+      "density": 0.001
+    },
+    "optics": {
+      "bloom": 0.095,
+      "exposure": 1.05
+    }
+  }
+}

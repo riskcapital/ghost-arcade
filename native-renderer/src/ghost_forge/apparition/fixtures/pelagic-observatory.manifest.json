@@ -1,0 +1,165 @@
+{
+  "schemaVersion": 1,
+  "capabilities": [
+    "fluid"
+  ],
+  "id": "pelagic-observatory",
+  "label": "Pelagic Observatory",
+  "author": "",
+  "description": "Made in Apparition Studio.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Analytic Mirror Orbs",
+      "kind": "strip",
+      "maxStrips": 12,
+      "steps": 24,
+      "lanes": 12,
+      "count": 12,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.4878,
+          0.5114,
+          0.5605
+        ],
+        "metallic": 1,
+        "roughness": 0.07,
+        "clearcoat": 0.3,
+        "glow": 4
+      }
+    }
+  ],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [],
+  "looks": [],
+  "stage": {
+    "pelagic": {
+      "scale": 1,
+      "lifeSpeed": 1,
+      "mirrors": 64,
+      "medusae": 24,
+      "travelSpeed": 2.2,
+      "fusion": 0.89,
+      "glassShare": 0.23,
+      "crystals": 40,
+      "water": 1,
+      "space": 0,
+      "hue": 0,
+      "spectrum": 0.78,
+      "electric": 1.24,
+      "shadow": 0.82,
+      "turbulence": 0.68,
+      "noiseScale": 1,
+      "audioDrive": 1.55,
+      "bassForce": 1,
+      "impact": 1,
+      "spark": 1,
+      "release": 0.65,
+      "filament": 1,
+      "thickness": 1,
+      "scaleVariety": 0.65,
+      "headVariety": 1,
+      "tendrilFlow": 1,
+      "plants": 0,
+      "plantHeight": 1,
+      "plantGlow": 1.2,
+      "anemoneGlow": 1.1,
+      "seed": 407
+    },
+    "plankton": {
+      "flow": 0.24,
+      "grains": 160000,
+      "size": 0.006,
+      "nodes": 640,
+      "reach": 1.7,
+      "lineWidth": 1
+    },
+    "school": {
+      "rays": 96,
+      "wakeStrength": 1.1
+    },
+    "thermocline": {
+      "gain": 0.85,
+      "curl": 0.24
+    },
+    "camera": {
+      "orbit": 0.2,
+      "distance": 8,
+      "height": 0.4,
+      "target": [
+        0,
+        1.7,
+        0
+      ],
+      "lens": 31,
+      "focus": 7.5,
+      "fStop": 3.2
+    },
+    "lights": [
+      {
+        "position": [
+          -2,
+          3.9,
+          1.4
+        ],
+        "color": [
+          1,
+          0.8751375823652049,
+          0.6661169687758508
+        ],
+        "intensity": 1100,
+        "angle": 0.47
+      },
+      {
+        "position": [
+          1.8,
+          2.6,
+          -2.3
+        ],
+        "color": [
+          0.373615024646202,
+          0.6320426176206414,
+          1
+        ],
+        "intensity": 1500,
+        "angle": 0.47
+      }
+    ],
+    "smoke": {
+      "density": 0.18,
+      "lift": 0.48,
+      "swirl": 0.8,
+      "smokeSpeed": 1,
+      "smokeWind": 0.08,
+      "smokeTurbulence": 0.67,
+      "smokeWrap": 0.88,
+      "smokeLife": 2.8,
+      "smokeWidth": 0.58,
+      "smokeX": 0,
+      "smokeY": 0.19,
+      "smokeZ": 0.08,
+      "smokeTint": [
+        0.5174,
+        0.6592,
+        0.9075
+      ]
+    },
+    "fog": {
+      "density": 0.008
+    },
+    "optics": {
+      "bloom": 0.08,
+      "exposure": 1
+    }
+  }
+}
