@@ -57,6 +57,7 @@ export const floraDef: GpuShaderDef = {
   label: 'Obsidian Flora',
   category: APPARITION_CATEGORY,
   nativeOnly: true,
+  exactLoop: true,
   needsSource: false,
   description:
     'A chrome orchid unfolds around a luminous glass heart. Bass opens the petals, transients lift the pollen, and touch bends the flower.',

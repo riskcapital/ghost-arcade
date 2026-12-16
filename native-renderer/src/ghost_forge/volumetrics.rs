@@ -93,8 +93,18 @@ fn column_ray(xy: vec2f) -> vec3f {
 fn density_at(p: vec3f) -> f32 {
     let height = max(p.y - frame.fog_range.z, 0.0);
     let base = frame.fog.x * exp(-frame.fog.y * height);
-    // Low-contrast breakup: the haze drifts without turning into clouds.
-    let n = fbm(p * 0.35 + vec3f(0.0, -frame.cam_params.w * 0.04, frame.cam_params.w * 0.025));
+    // Low-contrast breakup: drifts linearly live, or follows a closed circle in
+    // 3D noise space when exact loop_period (frame.fog_range.w) > 0 so the haze
+    // closes seamlessly at the loop seam.
+    let t = frame.cam_params.w;
+    let period = frame.fog_range.w;
+    var drift = vec3f(0.0, -t * 0.04, t * 0.025);
+    if (period > 0.0) {
+        let ang = 6.2831853 * (t / period);
+        let r = max(0.045 * period / 6.2831853, 0.08);
+        drift = vec3f(cos(ang) * r, sin(ang) * r * 0.5, sin(ang) * r);
+    }
+    let n = fbm(p * 0.35 + drift);
     return max(base * mix(1.0, 0.55 + n * 0.9, frame.fog.w), 0.0);
 }
 

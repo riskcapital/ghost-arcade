@@ -542,20 +542,23 @@ pub(crate) struct ForgeSceneDesc {
     /// Refractive caustics (`optics.caustics`, `"auto"` by `qualityTier`)
     /// and their strength (`optics.causticStrength`).
     pub(crate) caustics: (super::caustics::CausticMode, f32),
+    /// Exact loop duration in seconds (`0` = live un-looped playback).
+    pub(crate) loop_period: f32,
 }
 
-/// The camera `motion` moves it to at `time`.
-fn moving_camera(base: Camera, motion: [f32; 4], time: f32) -> Camera {
+/// The camera `motion` moves it to at `time` (snapped to exact harmonics when `loop_period > 0`).
+fn moving_camera(base: Camera, motion: [f32; 4], time: f32, loop_period: f32) -> Camera {
     let [orbit, dolly, period, drift] = motion;
     if orbit == 0.0 && dolly == 0.0 && drift == 0.0 {
         return base;
     }
     let t = base.target;
     let mut off = [base.position[0] - t[0], base.position[1] - t[1], base.position[2] - t[2]];
-    let a = orbit * time;
+    let a = super::loop_freq(orbit, loop_period) * time;
     off = [off[0] * a.cos() - off[2] * a.sin(), off[1], off[0] * a.sin() + off[2] * a.cos()];
     let len = (off[0] * off[0] + off[1] * off[1] + off[2] * off[2]).sqrt().max(1e-3);
-    let push = dolly * (std::f32::consts::TAU * time / period.max(1.0)).sin();
+    let push_w = super::loop_freq(std::f32::consts::TAU / period.max(1.0), loop_period);
+    let push = dolly * (push_w * time).sin();
     let k = ((len - push).max(0.3)) / len;
     off = [off[0] * k, off[1] * k, off[2] * k];
     let w = |f: f32, ph: f32| drift * (time * f + ph).sin();
@@ -691,7 +694,8 @@ impl ForgeSceneDesc {
         let impulses = v.get("impulses").and_then(Value::as_array).map_or_else(Vec::new, |list| list.iter().take(16).filter_map(super::fluid::Impulse::parse).collect());
         let places = super::stage::Placements::parse(p.get("producers"));
         let rig = super::stage::CameraRig::parse(cam);
-        Self { camera, lights, fog, smoke, optics, ambient, producers, environment, motion, finish, gobos, caustics, impulses, places, rig }
+        let loop_period = f(p, "loopPeriod", 0.0, 600.0, 0.0);
+        Self { camera, lights, fog, smoke, optics, ambient, producers, environment, motion, finish, gobos, caustics, impulses, places, rig, loop_period }
     }
 
     /// Producers named in the description that draw nothing yet.
@@ -1490,7 +1494,7 @@ impl ForgeLayer {
             self.prev_lamps = lamps;
             self.prev_time = time;
         }
-        let mut camera = blocks_camera.or(mercurial_camera).unwrap_or_else(|| moving_camera(desc.camera, desc.motion, time));
+        let mut camera = blocks_camera.or(mercurial_camera).unwrap_or_else(|| moving_camera(desc.camera, desc.motion, time, desc.loop_period));
         if let Some(rig) = desc.rig.as_ref().filter(|_| blocks_camera.is_none() && mercurial_camera.is_none()) {
             let lamps: Vec<[f32; 3]> = lights.iter().map(|l| l.position).collect();
             let dt = if self.prev.is_some() { frame_dt } else { 0.0 };
@@ -1512,6 +1516,7 @@ impl ForgeLayer {
         };
         {
             self.forge.plume = desc.smoke;
+            self.forge.loop_period = desc.loop_period;
             let gobos: Vec<_> = self.gobo_frames.iter().map(|(light, view, rect, strength)| (*light, view, *rect, *strength)).collect();
             self.forge.set_gobos(device, encoder, &gobos);
             // Caustics: the shadowed spots whose cone holds glass in view.

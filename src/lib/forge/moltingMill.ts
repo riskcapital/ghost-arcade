@@ -69,7 +69,7 @@ const controls: ParamControl[] = [
 export const millDef: GpuShaderDef = {
   id: 'forge-mill', label: 'Molting Mill', category: APPARITION_CATEGORY,
   description: 'Glass sheds its skin in waves of twisted metal. Drive Pressure from audio and pull Fracture back to let the strands return.',
-  paramSchema: controls, defaultParams: deriveDefaults(controls), nativeOnly: true, needsSource: false,
+  paramSchema: controls, defaultParams: deriveDefaults(controls), nativeOnly: true, needsSource: false, exactLoop: true,
   looks: [
     { id: 'wake', label: 'Undertow', params: { core: 'lattice', sweep: 0.96, emit: false } },
     { id: 'mercury', label: 'Mercury', params: { core: 'blobs', evolution: 0.96, emit: true, thickness: 5.5, foil: 0.3, focus: 2.72, aperture: 2.4, wire: 0.17, sweep: 1.16 } },

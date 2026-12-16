@@ -123,6 +123,7 @@ export const tectonicDef: GpuShaderDef = {
   label: 'Fracture Engine',
   category: APPARITION_CATEGORY,
   nativeOnly: true,
+  exactLoop: true,
   needsSource: false,
   description:
     'Panels or a sealed shell with six tiled faces. Set Auto rupture to zero for manual or audio-only performance.',

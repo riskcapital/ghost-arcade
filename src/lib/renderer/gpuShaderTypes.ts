@@ -205,6 +205,8 @@ export interface GpuShaderDef {
   paramsFromManifest?: boolean;
   /** Drawn only by the native render core; there is no browser renderer. */
   nativeOnly?: boolean;
+  /** True when the Specter supports exact mathematical loop closure (zero crossfade). */
+  exactLoop?: boolean;
 }
 
 /** Build a `defaultParams` object from a paramSchema array.

@@ -66,6 +66,21 @@ pub(crate) mod volumetrics;
 
 #[cfg(test)]
 mod stills;
+
+#[cfg(test)]
+#[test]
+fn harmonic_loop_snap_closes_exactly_at_period() {
+    assert_eq!(loop_freq(0.37, 0.0), 0.37);
+    assert_eq!(loop_rate(0.19, 0.0), 0.19);
+    for period in [8.0f32, 12.0, 24.0] {
+        let w = loop_freq(0.41, period);
+        assert!(((w * period).sin()).abs() < 1e-4, "sin(w*T) must close at T={period}");
+        assert!(((w * period).cos() - 1.0).abs() < 1e-4, "cos(w*T) must close at T={period}");
+        let r = loop_rate(0.23, period);
+        let cycles = r * period;
+        assert!((cycles - cycles.round()).abs() < 1e-4, "r*T must be integer cycles at T={period}");
+    }
+}
 #[cfg(test)]
 mod sculpture_stills;
 #[cfg(test)]
@@ -795,6 +810,27 @@ pub(crate) fn blue_noise_rgba() -> Vec<u8> {
         .collect()
 }
 
+/// Snap an angular frequency `w` (rad/s) to the nearest non-zero integer
+/// harmonic of `2*pi / period` so periodic motion closes seamlessly at `t = period`.
+/// Returns `w` unchanged when `period <= 0` (live playback).
+pub(crate) fn loop_freq(w: f32, period: f32) -> f32 {
+    if period <= 0.0 || !period.is_finite() || w == 0.0 {
+        return w;
+    }
+    let base = std::f32::consts::TAU / period;
+    let n = (w.abs() / base).round().max(1.0);
+    if w >= 0.0 { n * base } else { -n * base }
+}
+
+/// Snap a unit-cycle rate `r` (cycles/s) to an integer multiple of `1 / period`.
+pub(crate) fn loop_rate(r: f32, period: f32) -> f32 {
+    if period <= 0.0 || !period.is_finite() || r == 0.0 {
+        return r;
+    }
+    let n = (r.abs() * period).round().max(1.0);
+    if r >= 0.0 { n / period } else { -n / period }
+}
+
 /// The forge: shared targets, the lights and their shadows, the
 /// environment, temporal froxel fog and optics.
 pub(crate) struct GhostForge {
@@ -835,6 +871,8 @@ pub(crate) struct GhostForge {
     /// The display aspect when it differs from the targets' (a Forge layer
     /// in a square shared source frame, stretched back to the output).
     pub(crate) display_aspect: Option<f32>,
+    /// Exact loop duration in seconds (`0` = live un-looped playback).
+    pub(crate) loop_period: f32,
 }
 
 impl GhostForge {
@@ -896,6 +934,7 @@ impl GhostForge {
                 .create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() }),
             hiz: None,
             display_aspect: None,
+            loop_period: 0.0,
         }
     }
 
@@ -1015,6 +1054,7 @@ impl GhostForge {
         let taa_on = scene.optics.taa || upscaling;
         let aspect = self.display_aspect.unwrap_or(ow as f32 / oh.max(1) as f32);
         let mut uniforms = FrameUniforms::new(scene, self.targets.width, self.targets.height, aspect);
+        uniforms.fog_range[3] = self.loop_period.max(0.0);
         uniforms.misc[2] = self.frame_index as f32;
         uniforms.plume = self.plume;
         self.fog.prepare_smoke(device, scene.time, &mut uniforms.plume);

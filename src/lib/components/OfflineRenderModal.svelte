@@ -13,6 +13,7 @@
   import { RENDER_RATES } from '../recording/renderRate';
   import { estimateRender, formatBytes, formatDuration, loadRateSample, qualityChoices, qualityFor } from '../recording/renderEstimate';
   import { clockLabel, renderNotes, renderRanges } from '../recording/renderSetup';
+  import { classifyStageLoopCapability } from '../recording/loopCapability';
   import { isDesktopApp, invoke } from '../bridge';
   import { mergeRecordingCodecAvailability, type RecordingCodecOption } from '../recording/recordingSources';
   import { getNativeRendererCapabilities } from '../api/native-renderer';
@@ -281,6 +282,8 @@
   $: showHasAudio = $audioSlice.some(t => !t.muted && t.volume > 0 && !!t.url);
   $: showLiveAudioWarning = liveAudioInput && !showHasAudio && (hasAudioModulation || hasAudioReactiveLayer);
   $: notes = renderNotes($project.layers ?? []);
+  let seamlessLoop = false;
+  $: loopCapability = classifyStageLoopCapability($project.layers ?? []);
 </script>
 
 <!-- svelte:window must live at component root, not inside {#if}.
@@ -408,6 +411,19 @@
         </div>
         {#if rangeMode === 'custom'}
           <input type="number" min="0.5" max="3600" step="0.5" bind:value={customSeconds} aria-label="Seconds" />
+        {/if}
+      </div>
+
+      <div class="field loop-field">
+        <label class="loop-toggle">
+          <input type="checkbox" bind:checked={seamlessLoop} />
+          <span>Seamless loop check</span>
+        </label>
+        {#if seamlessLoop}
+          <div class="loop-pill" class:exact={loopCapability.mode === 'exact'}>
+            <strong>{loopCapability.badge}</strong>
+            <span>{loopCapability.reason}</span>
+          </div>
         {/if}
       </div>
 
@@ -924,4 +940,8 @@
     border: 1px solid var(--ga-rec, #ff3b30);
   }
   .error-msg { color: #ff8888; font-size: var(--ga-text-meta); font-family: var(--ga-font-mono, 'Geist Mono', ui-monospace, monospace); word-break: break-word; }
+  .loop-field { margin-top: 4px; }
+  .loop-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: var(--ga-text-body); cursor: pointer; }
+  .loop-pill { margin-top: 6px; padding: 8px 10px; border-radius: 6px; border: 1px solid rgba(255, 183, 119, 0.35); background: rgba(255, 183, 119, 0.08); display: flex; flex-direction: column; gap: 3px; font-size: 11px; line-height: 1.4; color: #f2d5b3; }
+  .loop-pill.exact { border-color: rgba(82, 204, 186, 0.45); background: rgba(82, 204, 186, 0.1); color: #b8f2e8; }
 </style>

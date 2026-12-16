@@ -69,6 +69,7 @@ export const orreryDef: GpuShaderDef = {
   label: 'Chrono Orrery',
   category: APPARITION_CATEGORY,
   nativeOnly: true,
+  exactLoop: true,
   needsSource: false,
   description:
     'Counter-rotating rings around a crown-glass lens. Shape the profile from a toothed wheel to a flowing ribbon and step it with transients.',
