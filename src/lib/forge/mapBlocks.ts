@@ -21,6 +21,7 @@ export type MapBlocksBehavior =
   | 'origami'
   | 'ripple'
   | 'vortex'
+  | 'suture' | 'faultChoir' | 'vesper'
   | 'gills'
   | 'splitFlap';
 export type MapBlocksPlayMode = 'pingpong' | 'loop' | 'once' | 'manual';
@@ -215,6 +216,9 @@ export const MAP_BLOCKS_BEHAVIORS: readonly { value: MapBlocksBehavior; label: s
   { value: 'crumble', label: 'Shatter', description: 'Tremor, tip forward, gravity fall and sill bounce.' },
   { value: 'tiles', label: 'Hinge', description: 'Blocks swing open cleanly along an edge.' },
   { value: 'pistons', label: 'Pistons', description: 'Traveling rhythmic wave pushing blocks forward and back.' },
+  { value: 'suture', label: 'Suture', description: 'A narrow seam of light lifts the masonry.' },
+  { value: 'faultChoir', label: 'Fault Choir', description: 'Terraces rise beside a moving fault.' },
+  { value: 'vesper', label: 'Vesper', description: 'Opposing banks of fins hinge into the light.' },
   { value: 'gills', label: 'Gills', description: 'Rows of scales lift on a travelling band and settle.' },
   { value: 'splitFlap', label: 'Split Flap', description: 'Reversible tiles flip 180° from front image to back.' },
 ];
@@ -487,7 +491,7 @@ export const MAP_BLOCKS_MAX_CELLS = 2048;
 
 const ALLOWED_LAYOUTS: readonly MapBlocksLayout[] = ['grid', 'brick', 'louvers', 'hex', 'voronoi', 'triangles', 'ashlar'];
 const ALLOWED_BEHAVIORS: readonly MapBlocksBehavior[] = [
-  'sculpt', 'dissolve', 'curtain', 'tiles', 'crumble', 'explode', 'louvers', 'pistons', 'origami', 'ripple', 'vortex', 'gills', 'splitFlap',
+  'sculpt', 'dissolve', 'curtain', 'tiles', 'crumble', 'explode', 'louvers', 'pistons', 'origami', 'ripple', 'vortex', 'gills', 'suture', 'faultChoir', 'vesper', 'splitFlap',
 ];
 const ALLOWED_PLAY_MODES: readonly MapBlocksPlayMode[] = ['pingpong', 'loop', 'once', 'manual'];
 const ALLOWED_EASES: readonly MapBlocksEase[] = ['smooth', 'bounce', 'sharp', 'linear'];
@@ -613,7 +617,7 @@ export const MAP_BLOCKS_CATEGORIES: ReadonlyArray<{ id: MapBlocksCategory; label
 export type MapBlocksClipTiming = 'fit-open' | 'fit-close' | 'pingpong' | 'wave';
 
 export function defaultClipTimingForBehavior(behavior: MapBlocksBehavior): MapBlocksClipTiming {
-  if (behavior === 'sculpt' || behavior === 'ripple' || behavior === 'gills') return 'wave';
+  if (behavior === 'sculpt' || behavior === 'ripple' || behavior === 'gills' || behavior === 'suture' || behavior === 'faultChoir' || behavior === 'vesper') return 'wave';
   return 'pingpong';
 }
 
@@ -1150,6 +1154,36 @@ export const MAP_BLOCKS_LOOKS: readonly MapBlocksLook[] = [
       perspective: 0.28,
     },
     layout: { layout: 'voronoi', cols: 12, rows: 8, depth: 0.5, bevel: 0.03, relief: 0.04 },
+  },
+  {
+    id: 'suture', label: 'Suture', tag: 'A narrow seam of light lifts the masonry.', accent: '#ff300c', category: 'kinetic', featured: true,
+    look: {
+      behavior: 'suture', material: 'obsidian', restMode: 'exact', open: 0.9,
+      playing: true, playMode: 'loop', symmetry: 'off', waveShape: 'diamond', waveAngle: 22,
+      waveSpread: 0.65, perimeterLock: 1, speed: 0.37, turn: 72, extrusion: 0.55,
+      seamGlow: 0.18, glowColor: [255, 48, 12], lightAngle: 61, lightElevation: 21, bloom: 0.1,
+    },
+    layout: { layout: 'triangles', cols: 24, rows: 12, depth: 0.36, bevel: 0.026, relief: 0 },
+  },
+  {
+    id: 'faultChoir', label: 'Fault Choir', tag: 'Terraces rise beside a moving fault.', accent: '#28f0c0', category: 'kinetic', featured: true,
+    look: {
+      behavior: 'faultChoir', material: 'alabaster', restMode: 'exact', open: 0.9,
+      playing: true, playMode: 'loop', symmetry: 'off', waveShape: 'linear', waveAngle: 22,
+      waveSpread: 0.65, perimeterLock: 1, speed: 0.37, turn: 72, extrusion: 1.6,
+      seamGlow: 0.18, glowColor: [40, 240, 192], lightAngle: 61, lightElevation: 21, bloom: 0.1,
+    },
+    layout: { layout: 'ashlar', cols: 24, rows: 12, depth: 0.36, bevel: 0.026, relief: 0 },
+  },
+  {
+    id: 'vesper', label: 'Vesper', tag: 'Opposing banks of fins hinge into the light.', accent: '#ffa43c', category: 'kinetic', featured: true,
+    look: {
+      behavior: 'vesper', material: 'obsidian', restMode: 'exact', open: 0.9,
+      playing: true, playMode: 'loop', symmetry: 'off', waveShape: 'radial', waveAngle: 22,
+      waveSpread: 0.65, perimeterLock: 1, speed: 0.37, turn: 72, extrusion: 0.18,
+      seamGlow: 0.18, glowColor: [255, 164, 60], lightAngle: 61, lightElevation: 21, bloom: 0.1,
+    },
+    layout: { layout: 'grid', cols: 24, rows: 12, depth: 0.36, bevel: 0.026, relief: 0 },
   },
   {
     id: 'branchial',

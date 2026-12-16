@@ -168,10 +168,10 @@ it('applies both kinetic looks without replacing mapped sources or painted roles
   }
 });
 
-describe('Map Blocks 32 presets, Timeline timing and multi-slice Group Row sharing', () => {
-  it('ships 32 featured presets across the 5 categories, all valid Forge scenes', () => {
+describe('Map Blocks 35 presets, Timeline timing and multi-slice Group Row sharing', () => {
+  it('ships 35 featured presets across the 5 categories, all valid Forge scenes', () => {
     const featured = MAP_BLOCKS_LOOKS.filter((l) => l.featured);
-    expect(featured).toHaveLength(32);
+    expect(featured).toHaveLength(35);
     const validCats = new Set(MAP_BLOCKS_CATEGORIES.map((c) => c.id));
     for (const look of featured) {
       expect(validCats.has(look.category!)).toBe(true);
