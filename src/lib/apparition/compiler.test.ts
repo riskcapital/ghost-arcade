@@ -136,3 +136,20 @@ describe('the Apparition Studio copilot', () => {
     expect(readGraphReply('nothing')).toBeNull();
   });
 });
+
+it('publishes live ocean and fluid controls through the stage manifest', async () => {
+  const { apparitionParams } = await import('./scene');
+  const graph = GRAPH_TEMPLATES.find(t => t.id === 'pelagic')!.make();
+  const { bundle } = compileGraph(JSON.parse(JSON.stringify(graph)));
+  const controls = bundle!.manifest.controls;
+  const values = Object.fromEntries([['Body scale', 1.7], ['School size', 23], ['Density', 0.39],
+    ['Current speed', 0.66], ['Splat curl', 0.41]].map(([label, value]) =>
+    [controls.find(c => c.label === label)!.key, value]));
+  const { forge } = apparitionParams(bundle!, values);
+  expect(forge.smoke).toMatchObject({ density: 0.39 });
+  expect(forge.producers).toEqual(expect.arrayContaining([
+    expect.objectContaining({ kind: 'mercurial', stageCamera: true, scale: 1.7, rays: 23 }),
+    expect.objectContaining({ kind: 'particles', flow: 0.66 }),
+    expect.objectContaining({ kind: 'splat', curl: 0.41 }),
+  ]));
+});

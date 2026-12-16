@@ -32,3 +32,12 @@ describe('Mercurial Apparition world', () => {
     expect(forge.finish).toMatchObject({ coatMetal: 1, microPattern: 'liquid' });
   });
 });
+
+it('builds a lit pelagic volume and can drop both auxiliary passes', () => {
+  const { forge } = mercurialParams();
+  expect(forge.producers.map((p: any) => p.kind)).toEqual(['mercurial', 'particles', 'splat']);
+  expect(forge.lights.every((l: any) => l.angle > 0.5)).toBe(true);
+  expect(mercurialParams({ grains: 0, spores: 0, smokeEnabled: true }).forge).toMatchObject({
+    producers: [{ kind: 'mercurial' }], smoke: { density: 0.75 },
+  });
+});

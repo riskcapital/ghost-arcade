@@ -350,7 +350,14 @@ ${entries}`;
   const glassNode = one('glass');
   const cameraNode = one('camera');
   const smokeNode = one('smoke');
-  const fluid = one('fluid')?.node.values;
+  const service = (port: string) => {
+    const entry = one(port);
+    if (!entry) return undefined;
+    const c = ctx(entry.node);
+    return Object.fromEntries(entry.def.params.map(p => [p.key, c.m(p.key)]));
+  };
+  const fluid = service('fluid');
+  const services = Object.fromEntries(['pelagic', 'plankton', 'school', 'thermocline'].map(k => [k, service(k)]));
   const lights = (into.get(`${out.id}:lights`) ?? []).map((f) => {
     stageNodes.add(f.node);
     return defs.get(f.node)?.light?.(ctx(nodes.get(f.node)!));
@@ -376,6 +383,7 @@ ${entries}`;
     controls,
     looks: [],
     stage: {
+      ...services,
       ...(cam ? { camera: { orbit: cam.orbit, distance: cam.distance, height: cam.height, target: [0, cam.targetY, 0], lens: cam.lens, focus: cam.focus, fStop: cam.fStop } } : {}),
       ...(lights.length ? { lights } : {}),
       ...(fluid ? { smoke: { density: fluid.density, lift: fluid.lift, swirl: fluid.swirl } } : {}),
