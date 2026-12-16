@@ -1,205 +1,381 @@
+<!--
+  Stage outliner: the objects of one Apparition Stage layer, in order.
+  Each object is an instance record (forge/apparitionStage.ts); edits here
+  change only that object. Graph-made objects reopen their exact graph in
+  Studio; built-ins open their full parameter inspector.
+-->
 <script lang="ts">
-  import { project } from '../stores/layers';
+  import { project, recordDiscreteAction, scheduleHistorySnapshot } from '../stores/layers';
   import { getShaderDef } from '../renderer/gpuShaderCatalog';
-  import { DEFAULT_SLOTS, BUILT_INS } from '../forge/apparitionStage';
+  import {
+    BUILT_INS,
+    STAGE_SLOTS,
+    cannotAdd,
+    duplicateInstance,
+    placeUpdate,
+    stageInstances,
+    writeInstances,
+    type StageInstance,
+    type StagePlace,
+  } from '../forge/apparitionStage';
   import { apparitionSystems } from './registry';
   import { studioTarget } from './actions';
-  export let layerId: string;
-  export let params: Record<string, any>;
-  export let setParam: (key: string, value: any) => void;
-  let edit = -1;
-  $: ids = DEFAULT_SLOTS.map(([id], i) => String(params[`stage${i}System`] ?? id));
-  $: library = [...Object.keys(BUILT_INS), ...$apparitionSystems.filter((a) => a.def).map((a) => a.shaderId)];
-  $: slot = 'stage' + edit;
-  $: active = ids[edit];
-  $: asset = $apparitionSystems.find((a) => a.shaderId === active);
-  $: def = active && (asset?.def ?? getShaderDef(active));
-  $: values = params[slot + 'Params'] ?? {};
-  function change(key: string, value: any) {
-    setParam(slot + 'Params', { ...values, [key]: value });
+  import { addToStage, commitInstances } from './stageEdit';
+
+  interface Props {
+    layerId: string;
+    params: Record<string, any>;
+    setParam: (key: string, value: any) => void;
   }
-  function duplicate(i: number) {
-    const j = ids.indexOf('');
-    if (j < 0 || !ids[i].startsWith('apparition:')) return;
-    const updates: Record<string, unknown> = {};
-    for (const suffix of ['Params', 'Y', 'Z', 'Turn', 'Scale']) {
-      const value =
-        params[`stage${i}${suffix}`] ??
-        (suffix === 'Params' ? {} : suffix === 'Scale' ? 1 : suffix === 'Z' ? DEFAULT_SLOTS[i][2] : 0);
-      updates[`stage${j}${suffix}`] = JSON.parse(JSON.stringify(value));
+  let { layerId, params }: Props = $props();
+
+  let selected = $state<string | null>(null);
+  let renaming = $state<string | null>(null);
+  let adding = $state('');
+  let message = $state('');
+
+  const list = $derived(stageInstances(params));
+  const current = $derived(list.find((s) => s.id === selected) ?? null);
+  const asset = $derived(current ? $apparitionSystems.find((a) => a.shaderId === current.system) : undefined);
+  const def = $derived(current ? (asset?.def ?? getShaderDef(current.system)) : undefined);
+  const library = $derived([
+    ...Object.keys(BUILT_INS),
+    ...$apparitionSystems.filter((a) => a.def).map((a) => a.shaderId),
+  ]);
+  const name = (s: StageInstance) => s.label || getShaderDef(s.system)?.label || s.system;
+
+  function commit(next: StageInstance[]) {
+    if (!commitInstances(layerId, next)) message = 'This layer is no longer a Stage.';
+  }
+  function patch(id: string, change: Partial<StageInstance>) {
+    commit(list.map((s) => (s.id === id ? { ...s, ...change } : s)));
+  }
+  function move(id: string, place: Partial<StagePlace>, continuous = false) {
+    project.updateGPULayerParams(layerId, placeUpdate(params, id, place));
+    if (continuous) scheduleHistorySnapshot();
+    else recordDiscreteAction();
+  }
+  function setValue(key: string, value: unknown) {
+    if (!current) return;
+    const next = list.map((s) => (s.id === current.id ? { ...s, params: { ...s.params, [key]: value } } : s));
+    project.updateGPULayerParams(layerId, writeInstances(next));
+    scheduleHistorySnapshot();
+  }
+  function reorder(id: string, by: number) {
+    const i = list.findIndex((s) => s.id === id);
+    const j = i + by;
+    if (i < 0 || j < 0 || j >= list.length) return;
+    const next = [...list];
+    [next[i], next[j]] = [next[j], next[i]];
+    commit(next);
+  }
+  function duplicate(id: string) {
+    const src = list.find((s) => s.id === id);
+    const why = src && cannotAdd(list, src.system);
+    if (why) {
+      message = why;
+      return;
     }
-    const x = Number(params[`stage${i}X`] ?? DEFAULT_SLOTS[i][1]);
-    project.updateGPULayerParams(layerId, {
-      ...updates,
-      [`stage${j}Hidden`]: false,
-      [`stage${j}X`]: x + (x > 3.5 ? -1.5 : 1.5),
-    });
-    setParam(`stage${j}System`, ids[i]);
-    edit = j;
+    const next = duplicateInstance(list, id);
+    if (next) {
+      commit(next);
+      selected = next[next.findIndex((s) => s.id === id) + 1].id;
+    }
   }
-  function select(i: number, id: string) {
-    project.updateGPULayerParams(layerId, { [`stage${i}Params`]: {}, [`stage${i}Hidden`]: false });
-    setParam(`stage${i}System`, id);
-    edit = id ? i : -1;
+  function remove(id: string) {
+    commit(list.filter((s) => s.id !== id));
+    if (params.stageSolo === id) project.updateGPULayerParams(layerId, { stageSolo: '' });
+    if (selected === id) selected = null;
+  }
+  function reset(id: string) {
+    move(id, { position: [0, 0, 0], turn: 0, scale: 1, pitch: 0, roll: 0 });
+  }
+  function solo(id: string) {
+    project.updateGPULayerParams(layerId, { stageSolo: params.stageSolo === id ? '' : id });
+    recordDiscreteAction();
+  }
+  function add() {
+    if (!adding) return;
+    const r = addToStage(layerId, adding);
+    message = r.reason ?? '';
+    if (r.id) selected = r.id;
+    adding = '';
+  }
+  function edit(s: StageInstance) {
+    const a = $apparitionSystems.find((x) => x.shaderId === s.system);
+    if (a?.graph) studioTarget.set({ graph: a.graph, edit: { layerId, instance: s.id, shader: s.system } });
+    else selected = s.id;
   }
   const hex = (rgb: number[]) =>
-    '#' +
-    rgb
-      .slice(0, 3)
-      .map((c) => Math.round(c).toString(16).padStart(2, '0'))
-      .join('');
+    '#' + rgb.slice(0, 3).map((c) => Math.round(c).toString(16).padStart(2, '0')).join('');
+  const AXES: { label: string; get: (p: StagePlace) => number; set: (p: StagePlace, v: number) => Partial<StagePlace>; min: number; max: number; step: number }[] = [
+    { label: 'X', get: (p) => p.position[0], set: (p, v) => ({ position: [v, p.position[1], p.position[2]] }), min: -5, max: 5, step: 0.05 },
+    { label: 'Y', get: (p) => p.position[1], set: (p, v) => ({ position: [p.position[0], v, p.position[2]] }), min: -5, max: 5, step: 0.05 },
+    { label: 'Z', get: (p) => p.position[2], set: (p, v) => ({ position: [p.position[0], p.position[1], v] }), min: -5, max: 5, step: 0.05 },
+    { label: 'Turn°', get: (p) => p.turn, set: (_, v) => ({ turn: v }), min: -180, max: 180, step: 1 },
+    { label: 'Tilt°', get: (p) => p.pitch ?? 0, set: (_, v) => ({ pitch: v }), min: -180, max: 180, step: 1 },
+    { label: 'Roll°', get: (p) => p.roll ?? 0, set: (_, v) => ({ roll: v }), min: -180, max: 180, step: 1 },
+    { label: 'Scale', get: (p) => p.scale, set: (_, v) => ({ scale: v }), min: 0.25, max: 2, step: 0.05 },
+  ];
 </script>
 
-<section>
-  <strong>Stage objects</strong>
-  {#each ids as id, i}
-    <div class="line">
-      <button class:on={edit === i} onclick={() => (edit = edit === i ? -1 : i)}
-        >{i + 1} · {id ? (getShaderDef(id)?.label ?? id) : 'Add object'}</button
-      >
-      {#if id}
-        <button onclick={() => setParam(`stage${i}Hidden`, !params[`stage${i}Hidden`])}
-          >{params[`stage${i}Hidden`] ? 'Show' : 'Hide'}</button
-        >
-        <button onclick={() => (edit = edit === i ? -1 : i)}>{edit === i ? 'Done' : 'Edit'}</button>
-      {/if}
-    </div>
-    {#if edit === i}
-      <select aria-label="Object" value={id} onchange={(e) => select(i, e.currentTarget.value)}>
-        <option value="">Empty</option>
-        {#each library as key}
-          <option value={key} disabled={!!BUILT_INS[key] && key !== id && ids.includes(key)}
-            >{getShaderDef(key)?.label ?? key}</option
+<section aria-label="Stage objects">
+  <header>
+    <strong>Stage objects</strong>
+    <small>{list.length}/{STAGE_SLOTS}</small>
+  </header>
+  <ul>
+    {#each list as s, i (s.id)}
+      <li class:on={selected === s.id} class:dim={s.hidden || (params.stageSolo && params.stageSolo !== s.id)}>
+        {#if renaming === s.id}
+          <input
+            class="rename"
+            value={s.label ?? ''}
+            placeholder={getShaderDef(s.system)?.label ?? s.system}
+            onkeydown={(e) => {
+              if (e.key === 'Enter') e.currentTarget.blur();
+              if (e.key === 'Escape') renaming = null;
+            }}
+            onblur={(e) => {
+              if (renaming === s.id) patch(s.id, { label: e.currentTarget.value.trim() || undefined });
+              renaming = null;
+            }}
+          />
+        {:else}
+          <button
+            class="name"
+            onclick={() => (selected = selected === s.id ? null : s.id)}
+            ondblclick={() => edit(s)}
+            title="Double-click to edit"
           >
+            {#if s.broken}<span class="warn">⚠</span>{/if}{name(s)}
+          </button>
+        {/if}
+        <span class="tools">
+          <button title="Rename" onclick={() => (renaming = s.id)}>✎</button>
+          <button title={params.stageSolo === s.id ? 'Unsolo' : 'Solo'} class:lit={params.stageSolo === s.id} onclick={() => solo(s.id)}>S</button>
+          <button title={s.hidden ? 'Show' : 'Hide'} onclick={() => patch(s.id, { hidden: !s.hidden })}>{s.hidden ? '◌' : '●'}</button>
+          <button title="Move up" disabled={i === 0} onclick={() => reorder(s.id, -1)}>↑</button>
+          <button title="Move down" disabled={i === list.length - 1} onclick={() => reorder(s.id, 1)}>↓</button>
+        </span>
+      </li>
+    {/each}
+  </ul>
+  {#if list.length < STAGE_SLOTS}
+    <div class="add">
+      <select aria-label="Add an object" bind:value={adding}>
+        <option value="">Add object…</option>
+        {#each library as key}
+          <option value={key} disabled={!!cannotAdd(list, key)}>{getShaderDef(key)?.label ?? key}</option>
         {/each}
       </select>
-      {#if def}
-        {#if asset && ids.includes('')}<button onclick={() => duplicate(i)}>Duplicate object</button>{/if}
-        {#if asset?.graph}
-          <button onclick={() => studioTarget.set({ graph: asset?.graph, edit: { layerId, slot: i, shader: id } })}
-            >Edit nodes</button
-          >
-        {/if}
-        {#each ['X', 'Y', 'Z', 'Turn', 'Scale'] as axis}
-          {@const key = slot + axis}
-          <label
-            >{axis}<input
+      <button disabled={!adding} onclick={add}>Add</button>
+    </div>
+  {/if}
+  {#if message}<p class="msg" role="status">{message}</p>{/if}
+
+  {#if current}
+    <div class="inspector">
+      {#if current.broken}
+        <p class="msg">{current.broken}. The record is kept so nothing is lost; reset it or delete it.</p>
+      {/if}
+      <div class="actions">
+        {#if asset?.graph}<button onclick={() => edit(current)}>Edit nodes</button>{/if}
+        <button onclick={() => duplicate(current.id)}>Duplicate</button>
+        <button onclick={() => reset(current.id)}>Reset</button>
+        <button class="danger" onclick={() => remove(current.id)}>Delete</button>
+      </div>
+      <div class="grid">
+        {#each AXES as axis}
+          <label>
+            <span>{axis.label}</span>
+            <input
               type="number"
-              step={axis === 'Turn' ? 1 : 0.05}
-              min={axis === 'Scale' ? 0.25 : axis === 'Turn' ? -180 : -5}
-              max={axis === 'Scale' ? 2 : axis === 'Turn' ? 180 : 5}
-              value={params[key] ??
-                (axis === 'Scale' ? 1 : axis === 'X' ? DEFAULT_SLOTS[i][1] : axis === 'Z' ? DEFAULT_SLOTS[i][2] : 0)}
+              min={axis.min}
+              max={axis.max}
+              step={axis.step}
+              value={axis.get(current.place)}
               onchange={(e) => {
-                if (e.currentTarget.checkValidity() && Number.isFinite(e.currentTarget.valueAsNumber))
-                  setParam(key, e.currentTarget.valueAsNumber);
+                const v = e.currentTarget.valueAsNumber;
+                if (Number.isFinite(v) && e.currentTarget.checkValidity()) move(current.id, axis.set(current.place, v));
               }}
-            /></label
-          >
+            />
+          </label>
         {/each}
+      </div>
+      {#if def}
+        {#if !asset?.graph && current.system.startsWith('apparition:')}
+          <small>Compiled system: its declared controls only. The source graph was not saved with it.</small>
+        {/if}
         {#each def.looks ?? [] as look}
-          <button onclick={() => setParam(slot + 'Params', { ...def.defaultParams, ...look.params })}
-            >{look.label}</button
-          >
+          <button onclick={() => patch(current.id, { params: { ...def.defaultParams, ...look.params } })}>{look.label}</button>
         {/each}
-        {#each def.paramSchema.filter((c) => c.group !== 'Camera') as c}
-          {@const val = values[c.key] ?? def.defaultParams[c.key]}
+        {#each def.paramSchema.filter((c) => c.group !== 'Camera') as c (c.key)}
+          {@const val = current.params?.[c.key] ?? def.defaultParams[c.key]}
           {#if c.kind === 'slider'}
-            <label
-              >{c.label}<input
+            <label class="param"
+              ><span>{c.label}</span><input
                 type="range"
                 min={c.min}
                 max={c.max}
                 step={c.step}
                 value={val}
-                oninput={(e) => change(c.key, e.currentTarget.valueAsNumber)}
-              />{val}</label
+                oninput={(e) => setValue(c.key, e.currentTarget.valueAsNumber)}
+              /><output>{Number(val).toFixed(2)}</output></label
             >
           {:else if c.kind === 'toggle'}
-            <label
-              >{c.label}<input
-                type="checkbox"
-                checked={val}
-                onchange={(e) => change(c.key, e.currentTarget.checked)}
-              /></label
+            <label class="param"
+              ><span>{c.label}</span><input type="checkbox" checked={!!val} onchange={(e) => setValue(c.key, e.currentTarget.checked)} /></label
             >
           {:else if c.kind === 'select'}
-            <label
-              >{c.label}<select value={val} onchange={(e) => change(c.key, e.currentTarget.value)}
+            <label class="param"
+              ><span>{c.label}</span><select value={val} onchange={(e) => setValue(c.key, e.currentTarget.value)}
                 >{#each c.options as o}<option value={o.value}>{o.label}</option>{/each}</select
               ></label
             >
           {:else if c.kind === 'color' && Array.isArray(val)}
-            <label
-              >{c.label}<input
+            <label class="param"
+              ><span>{c.label}</span><input
                 type="color"
                 value={hex(val)}
-                oninput={(e) =>
-                  change(
-                    c.key,
-                    e.currentTarget.value
-                      .slice(1)
-                      .match(/../g)
-                      ?.map((x) => parseInt(x, 16)),
-                  )}
+                oninput={(e) => setValue(c.key, e.currentTarget.value.slice(1).match(/../g)?.map((x) => parseInt(x, 16)))}
               /></label
             >
           {/if}
         {/each}
       {/if}
-    {/if}
-  {/each}
-  <small
-    >Up to four glass cores share the camera, shadows and atmosphere.</small
-  >
+    </div>
+  {/if}
+  <small>The Stage owns camera, environment, haze and smoke. One glass volume is shared; extra glass cores render at the secondary resolution.</small>
 </section>
 
 <style>
   section {
     padding: 10px;
-    background: #171922;
-    border-radius: 9px;
+    background: #15171d;
+    border: 1px solid #23262f;
+    border-radius: 8px;
     font-size: 12px;
+    display: grid;
+    gap: 8px;
   }
-  strong {
-    color: #9cdfcf;
+  header {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
   }
   small {
-    color: #aab3c3;
+    color: #9aa1b0;
     line-height: 1.4;
   }
-  .line,
-  label {
+  ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 2px;
+  }
+  li {
     display: flex;
     align-items: center;
-    gap: 5px;
-    margin: 7px 0;
-    justify-content: space-between;
+    gap: 4px;
+    border-radius: 6px;
+    padding: 2px;
+  }
+  li.on {
+    background: #222839;
+  }
+  li.dim .name {
+    opacity: 0.5;
+  }
+  .name,
+  .rename {
+    flex: 1;
+    text-align: left;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tools {
+    display: flex;
+    gap: 2px;
+  }
+  .tools button {
+    width: 22px;
+    padding: 2px 0;
+  }
+  .lit {
+    border-color: #6ea8ff;
+    color: #cfe0ff;
+  }
+  .warn {
+    color: #f0c05a;
+    margin-right: 4px;
+  }
+  .add,
+  .actions {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .add select {
+    flex: 1;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+  }
+  .grid label {
+    display: grid;
+    gap: 2px;
+    color: #9aa1b0;
+  }
+  .param {
+    display: grid;
+    grid-template-columns: 96px 1fr 40px;
+    align-items: center;
+    gap: 6px;
+    color: #b9bdc8;
+  }
+  .inspector {
+    display: grid;
+    gap: 8px;
+    border-top: 1px solid #23262f;
+    padding-top: 8px;
+  }
+  .msg {
+    margin: 0;
+    color: #f0c05a;
   }
   button,
   select,
-  input[type='number'] {
+  input[type='number'],
+  .rename {
+    font: inherit;
     color: inherit;
-    background: #282c38;
-    border: 1px solid #383f51;
+    background: #1d2028;
+    border: 1px solid #2c303b;
     border-radius: 6px;
-    padding: 5px;
-    max-width: 100%;
+    padding: 4px 6px;
+    min-width: 0;
   }
   button {
     cursor: pointer;
   }
-  .line button:first-child {
-    flex: 1;
-    text-align: left;
+  button:disabled {
+    opacity: 0.4;
+    cursor: default;
   }
-  .on,
-  button:hover {
-    border-color: #80eace;
+  button:hover:not(:disabled) {
+    border-color: #6ea8ff;
   }
-  input {
+  .danger:hover {
+    border-color: #e88a7a;
+  }
+  input[type='range'] {
+    accent-color: #6ea8ff;
     min-width: 0;
-    max-width: 45%;
-    accent-color: #80eace;
   }
 </style>

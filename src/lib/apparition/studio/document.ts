@@ -217,3 +217,28 @@ export function dropDraft(doc: string) {
     /* ignore */
   }
 }
+
+/**
+ * Keep the artist's layout across a generated change: nodes that existed in
+ * `before` keep their positions; new nodes are placed beside the node they
+ * feed. Mutates and returns `after`.
+ */
+export function keepLayout(before: ApparitionGraph, after: ApparitionGraph): ApparitionGraph {
+  const was = new Map(before.nodes.map((n) => [n.id, n]));
+  const fresh = after.nodes.filter((n) => !was.has(n.id));
+  for (const n of after.nodes) {
+    const old = was.get(n.id);
+    if (old) [n.x, n.y] = [old.x, old.y];
+  }
+  fresh.forEach((n, i) => {
+    const next = after.wires.find((w) => w.from.node === n.id);
+    const to = after.nodes.find((m) => m.id === next?.to.node && was.has(m.id));
+    const prev = after.wires.find((w) => w.to.node === n.id);
+    const from = after.nodes.find((m) => m.id === prev?.from.node && was.has(m.id));
+    if (to && from) [n.x, n.y] = [Math.round((to.x + from.x) / 2), Math.round(Math.max(to.y, from.y) + 120)];
+    else if (to) [n.x, n.y] = [to.x - 250, to.y + 40 + i * 30];
+    else if (from) [n.x, n.y] = [from.x + 250, from.y + 40 + i * 30];
+    else [n.x, n.y] = [40, Math.max(40, ...before.nodes.map((m) => m.y)) + 200 + i * 190];
+  });
+  return after;
+}

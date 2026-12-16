@@ -6,6 +6,10 @@ use serde_json::{json, Value};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::time::{Duration, Instant};
 
+/// Editing resolution: 640 × 360 (rows are 2560 bytes, a multiple of 256).
+const W: u32 = 640;
+const H: u32 = 360;
+
 struct Monitor {
     session: String,
     request: SyncSender<(u64, Option<Value>)>,
@@ -56,8 +60,8 @@ fn run(
     tx: SyncSender<Value>,
 ) {
     let size = wgpu::Extent3d {
-        width: 512,
-        height: 288,
+        width: W,
+        height: H,
         depth_or_array_layers: 1,
     };
     let format = wgpu::TextureFormat::Rgba8Unorm;
@@ -75,7 +79,7 @@ fn run(
     let view = texture.create_view(&Default::default());
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("Studio monitor"),
-        size: 512 * 288 * 4,
+        size: (W * H * 4) as u64,
         usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
@@ -111,8 +115,8 @@ fn run(
                 buffer: &buffer,
                 layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
-                    bytes_per_row: Some(2048),
-                    rows_per_image: Some(288),
+                    bytes_per_row: Some(W * 4),
+                    rows_per_image: Some(H),
                 },
             },
             size,
@@ -132,7 +136,7 @@ fn run(
                 .flat_map(|p| [p[0], p[1], p[2]])
                 .collect();
             if image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 87)
-                .encode(&rgb, 512, 288, image::ExtendedColorType::Rgb8)
+                .encode(&rgb, W, H, image::ExtendedColorType::Rgb8)
                 .is_err()
             {
                 break;
