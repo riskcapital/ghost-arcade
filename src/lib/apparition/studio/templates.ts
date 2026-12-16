@@ -2,6 +2,7 @@
  * Starting graphs for Apparition Studio, and the auto-layout used for
  * graphs that arrive without positions (from the copilot).
  */
+import { PARTICLE_LOOKS } from './particleTemplates';
 import { type ApparitionGraph, type GraphNode, type GraphWire, type ParamValue } from './graph';
 import { mercurialDef, mercurialLooks, SPECIES_OPTIONS } from '../../forge/mercurial';
 import { NODE_BY_TYPE, defaultValues, inputPins } from './nodes';
@@ -117,6 +118,17 @@ const worldTemplates: GraphTemplate[] = mercurialLooks.slice(0, 6).map(look => (
       look.params.crystals && 'relics', look.params.rays && 'school'].filter(Boolean).join(' · '),
   make: () => worldGraph(look.id, look.label, look.params),
 }));
+
+/** Key, label and description of each look ("Start from", Random). */
+export const PARTICLE_LABELS: Array<[string, string, string]> = [
+  ['pigment', 'Pigment', 'Two million grains of marbled dye folded by a slow flow, shadowing themselves like matter.'],
+  ['murmuration', 'Mercury Murmuration', 'A vast flock of mirror beads folding over itself, reflecting each other in traced rays.'],
+  ['glass', 'Glass Vortex', 'Glass cubes rising in a vortex on black under one hard spot, their shadows letting light through.'],
+  ['atoms', 'Atoms', 'A hero atom at the lens and two receding: glossy nuclei, ring electrons, orbital clouds and a fine web.'],
+  ['constellation', 'Constellation', 'A slowly turning knot-shaped lattice: nodes, nearest-neighbour lines and small solids in shallow focus.'],
+  ['innerLight', 'Inner Light', 'A dense cloud lit only from inside by glowing cores: their light scatters out between the grains.'],
+  ['born', 'Born from a Layer', "Another layer's picture as a lit relief of grains, sweeping into a globe. Pick the layer on the layer."],
+];
 
 export const GRAPH_TEMPLATES: GraphTemplate[] = [
   {
@@ -254,4 +266,8 @@ export const GRAPH_TEMPLATES: GraphTemplate[] = [
       ['key', 'out.lights'], ['rim', 'out.lights'], ['cam', 'out.camera'],
     ], 'Molten liquid gold over glass framed by a torus-knot vortex, brutalist monolith ring, and velvet GPU cloth.'),
   },
+  // The particle looks: built only when chosen (particleTemplates.ts).
+  ...PARTICLE_LABELS.map(([key, label, description]) => ({
+    id: `particles-${key}`, label: `Particles · ${label}`, description, make: () => PARTICLE_LOOKS[key](),
+  })),
 ];

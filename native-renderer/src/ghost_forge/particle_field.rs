@@ -71,7 +71,7 @@ impl Shape {
 /// Everything that sets a field's look and motion: what a node graph
 /// drives. Each `[f32; 4]` is one node's worth of parameters, documented in
 /// order; ranges pick which particles each render mode draws.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct FieldSpec {
     pub(crate) count: u32,
     /// The first `neighbours` particles join the neighbour grid (flocking,
@@ -240,7 +240,7 @@ struct FieldUniforms {
     r_splat: [u32; 4],
     r_mesh: [u32; 4],
     r_soft: [u32; 4],
-    v: [[f32; 4]; 38],
+    v: [[f32; 4]; 39],
     nuclei: [[f32; 4]; 16],
 }
 
@@ -1031,6 +1031,7 @@ pub(crate) struct ParticleField {
     start: wgpu::Buffer,
     loop_start: f32,
     loop_on: bool,
+    layer_rect: [f32; 4],
 }
 
 fn volume_texture(device: &wgpu::Device, label: &str, res: u32) -> (wgpu::Texture, wgpu::TextureView) {
@@ -1229,6 +1230,7 @@ impl ParticleField {
             start,
             loop_start: 0.0,
             loop_on: false,
+            layer_rect: [0.0, 0.0, 1.0, 1.0],
         }
     }
 
@@ -1279,6 +1281,15 @@ impl ParticleField {
             layer,
         );
         self.spec.layer2[2] = if view.is_some() { 1.0 } else { 0.0 };
+    }
+
+    /// `set_layer` with the picture's uv rect in its frame (a layer's
+    /// source rect). Rebuilds the binding only when given a picture.
+    pub(crate) fn set_layer_rect(&mut self, device: &wgpu::Device, pass: &FieldPass, view: Option<&wgpu::TextureView>, rect: [f32; 4]) {
+        self.layer_rect = rect;
+        if view.is_some() || self.sim_layer.is_some() {
+            self.set_layer(device, pass, view);
+        }
     }
 
     fn screen_buffers(&self, width: u32, height: u32) -> std::sync::Arc<(wgpu::Buffer, wgpu::Buffer)> {
@@ -1401,6 +1412,7 @@ impl ParticleField {
                 [s.trace_distance, s.glass_shadow, s.core_intensity, s.cores as f32],
                 [s.core_color[0], s.core_color[1], s.core_color[2], s.core_size],
                 [self.loop_start, s.loop_blend, if self.loop_on { 1.0 } else { 0.0 }, 0.0],
+                self.layer_rect,
             ],
             nuclei,
         };

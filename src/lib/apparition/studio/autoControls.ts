@@ -39,6 +39,18 @@ const WORLD_PICKS: Record<string, [string, number][]> = {
   garden: [['plantHeight', 6], ['plantGlow', 7]],
 };
 
+/** Particle field nodes: the settings worth a fader on the layer. */
+const PARTICLE_PICKS: Record<string, [string, string, number][]> = {
+  particleField: [['count', 'Particles', 1], ['speed', 'Speed', 6]],
+  pFlow: [['amount', 'Flow', 2], ['scale', 'Flow scale', 7]],
+  pSwirl: [['strength', 'Swirl', 3]],
+  pCores: [['color', 'Glow color', 0], ['intensity', 'Glow', 3]],
+  pEmissive: [['gain', 'Sparks', 4]],
+  pMatter: [['albedo', 'Brightness', 5]],
+  pMorph: [['morph', 'Morph', 4]],
+  pConnectors: [['glow', 'Line glow', 5]],
+};
+
 const STAGE_ONLY = new Set(['fluidSmoke', 'matterSystem', 'clothSheet', 'stageSurface', 'particleSwarm', 'environment']);
 
 /** How many control slots to fill at most (the rest stay for the artist's own). */
@@ -118,6 +130,8 @@ function choose(g: ApparitionGraph, budget: number): Pick[] {
     } else if (n.type === 'glassCore') {
       add(n, 'frost', 'Glass frost', 'Glass', 8);
       add(n, 'ior', 'Glass IOR', 'Glass', 9);
+    } else if (PARTICLE_PICKS[n.type]) {
+      for (const [key, name, rank] of PARTICLE_PICKS[n.type]) add(n, key, name, 'Particles', rank);
     } else if (WORLD_PICKS[n.type]) {
       for (const [key, rank] of WORLD_PICKS[n.type]) add(n, key, param(n, key)?.label ?? key, 'World', rank);
     }

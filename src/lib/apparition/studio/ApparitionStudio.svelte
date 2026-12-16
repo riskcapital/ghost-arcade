@@ -1006,7 +1006,7 @@
     if (canvas && !choosing) void tick().then(fit);
   });
 
-  const families = ['world', 'form', 'deform', 'look', 'signal', 'output'] as const;
+  const families = ['world', 'particle', 'form', 'deform', 'look', 'signal', 'output'] as const;
   const shownDefs = $derived(
     NODE_DEFS.filter((d) => d.type !== 'output' || !graph.nodes.some((n) => n.type === 'output')).filter(
       (d) => !libQuery || `${d.label} ${d.description}`.toLowerCase().includes(libQuery.toLowerCase()),
@@ -1840,6 +1840,9 @@
     height: 8px;
     border-radius: 2px;
     flex: none;
+  }
+  .sw.particle {
+    background: #fde047;
   }
   .sw.form {
     background: #d99a5b;

@@ -243,6 +243,8 @@ export interface StageDecl {
   matter?: MatterDecl;
   surfaces?: SurfaceDecl[];
   particles?: ParticlesDecl;
+  /** A particle field: `FieldSpec` key for key, plus its start, morph, dye and modes (the render core's `particleField`). */
+  field?: Record<string, unknown>;
 }
 
 /** Engine services a bundle opts into: the shared 64³ fluid (its smoke
@@ -452,7 +454,7 @@ export function validateManifest(raw: unknown): { manifest?: ApparitionManifest;
 
   const stage: StageDecl = isObject(raw.stage) ? normalizeStage(raw.stage, bad, refOk) : {};
   const hasWorld = !!(stage.pelagic && ['mirrors', 'medusae', 'crystals', 'plants'].some(k => stage.pelagic?.[k] !== undefined));
-  const hasSubsystem = !!(stage.matter || stage.cloth?.length || stage.surfaces?.length || stage.particles);
+  const hasSubsystem = !!(stage.matter || stage.cloth?.length || stage.surfaces?.length || stage.particles || stage.field);
   if (!rawMeshes.length && !hasWorld && !hasSubsystem)
     bad('declares no meshes or Mercurial world');
   const capabilities: ApparitionCapability[] = (Array.isArray(raw.capabilities) ? raw.capabilities : []).flatMap((c: unknown) => {
@@ -664,6 +666,19 @@ function normalizeStage(
         ...(material ? { material } : {}),
       }];
     });
+  }
+  if (isObject(s.field)) {
+    // Numbers, control refs ($key), short strings, and nests of them.
+    const clean = (v: unknown, depth: number): unknown => {
+      if (depth > 4) return undefined;
+      if (typeof v === 'number') return Number.isFinite(v) ? v : undefined;
+      if (typeof v === 'string') return v.length <= 64 ? v : undefined;
+      if (typeof v === 'boolean' || v === null) return v;
+      if (Array.isArray(v)) return v.slice(0, 64).map((x) => clean(x, depth + 1) ?? null);
+      if (isObject(v)) return Object.fromEntries(Object.entries(v).slice(0, 80).map(([k, x]) => [k, clean(x, depth + 1)]).filter(([, x]) => x !== undefined));
+      return undefined;
+    };
+    out.field = clean(s.field, 0) as Record<string, unknown>;
   }
   if (isObject(s.particles)) {
     const pt = s.particles;

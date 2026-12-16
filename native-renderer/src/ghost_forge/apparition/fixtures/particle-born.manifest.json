@@ -1,0 +1,209 @@
+{
+  "schemaVersion": 1,
+  "id": "particle-born",
+  "label": "Born from a Layer",
+  "author": "",
+  "description": "Another layer's picture as a lit relief of grains, sweeping into a globe. Pick the layer on the layer.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [],
+  "looks": [],
+  "stage": {
+    "camera": {
+      "orbit": 0.06,
+      "distance": 6.6,
+      "height": 0.4,
+      "target": [
+        0,
+        1.6,
+        0
+      ],
+      "lens": 35,
+      "focus": 6.6,
+      "fStop": 5.6
+    },
+    "lights": [
+      {
+        "position": [
+          -3,
+          5.5,
+          3.5
+        ],
+        "color": [
+          1,
+          0.9489649381781952,
+          0.8751375823652049
+        ],
+        "intensity": 1300,
+        "angle": 0.6,
+        "softness": 1.6
+      },
+      {
+        "position": [
+          4.5,
+          4,
+          3.5
+        ],
+        "color": [
+          1,
+          0.9573695761995268,
+          0.8993845130465294
+        ],
+        "intensity": 1100,
+        "angle": 0.45,
+        "softness": 1.6
+      },
+      {
+        "position": [
+          3,
+          3,
+          -4
+        ],
+        "color": [
+          0.6120655998656237,
+          0.7011695015314021,
+          1
+        ],
+        "intensity": 600,
+        "angle": 0.5,
+        "softness": 1.6
+      }
+    ],
+    "field": {
+      "count": 1600000,
+      "seed": 1,
+      "speed": 1,
+      "volumeCenter": [
+        0,
+        1.6,
+        0
+      ],
+      "volumeHalf": 2.7,
+      "modes": {
+        "grains": true,
+        "grainSize": 0.0018
+      },
+      "look2": [
+        0.6,
+        0.04,
+        1,
+        0.7
+      ],
+      "look3": [
+        0.3,
+        0.4,
+        null,
+        0.15
+      ],
+      "density": 0.05,
+      "extinction": 6,
+      "occlusion": 1.2,
+      "glassShadow": 0.6,
+      "look": [
+        null,
+        null,
+        1.25,
+        0.1
+      ],
+      "palette": {
+        "a": [
+          0.5,
+          0.5,
+          0.5,
+          0
+        ],
+        "b": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "c": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "d": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "volumeRes": 112,
+      "loopBlend": 0.25,
+      "morph": {
+        "shape": "shell",
+        "size": 0.95,
+        "center": [
+          1.55,
+          1.6,
+          0
+        ]
+      },
+      "target": [
+        3,
+        7,
+        0.46,
+        8
+      ],
+      "target2": [
+        3.2,
+        0,
+        0,
+        null
+      ],
+      "curl": [
+        0.18,
+        1.4,
+        0.12,
+        0.5
+      ],
+      "drift": [
+        null,
+        null,
+        null,
+        0.7
+      ],
+      "start": {
+        "shape": "picture",
+        "size": 1.2,
+        "center": [
+          -1.45,
+          1.6,
+          0
+        ],
+        "jitter": 0.04,
+        "text": "GHOST"
+      },
+      "layer": [
+        -1.45,
+        1.6,
+        0,
+        2.4
+      ],
+      "layer2": [
+        2.4,
+        0.22
+      ]
+    },
+    "fog": {
+      "density": 0.008
+    },
+    "optics": {
+      "bloom": 0.06,
+      "exposure": 1
+    }
+  }
+}

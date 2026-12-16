@@ -1,0 +1,290 @@
+{
+  "schemaVersion": 1,
+  "id": "particle-kitchen-sink",
+  "label": "Particle Kitchen Sink",
+  "author": "",
+  "description": "Every particle node at once.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [],
+  "looks": [],
+  "stage": {
+    "camera": {
+      "orbit": 0.3,
+      "distance": 5,
+      "height": 0.4,
+      "target": [
+        0,
+        1.6,
+        0
+      ],
+      "lens": 40,
+      "focus": 5,
+      "fStop": 4
+    },
+    "field": {
+      "count": 60000,
+      "seed": 1,
+      "speed": 1,
+      "volumeCenter": [
+        0,
+        1.7,
+        0
+      ],
+      "volumeHalf": 2.2,
+      "modes": {
+        "grains": true,
+        "grainSize": 0.0018,
+        "spheres": 0.05,
+        "sphereSize": [
+          0.008,
+          0.016
+        ],
+        "meshes": 0.02,
+        "meshSize": [
+          0.05,
+          0.13
+        ],
+        "wires": 0.01,
+        "wireSize": [
+          0.03,
+          0.07
+        ],
+        "links": 0.2,
+        "linkSize": 0.0045,
+        "puffs": 0.01
+      },
+      "look2": [
+        0.5,
+        0.04,
+        1,
+        0.7
+      ],
+      "look3": [
+        0.3,
+        0.5,
+        1,
+        0.25
+      ],
+      "sphere2": [
+        null,
+        null,
+        0,
+        6
+      ],
+      "traceDistance": 5,
+      "meshShape": "cube",
+      "mesh": [
+        1,
+        0.16,
+        0,
+        1.1
+      ],
+      "mesh2": [
+        1,
+        0,
+        0,
+        null
+      ],
+      "wireShape": "octahedron",
+      "wire": [
+        1.3,
+        null,
+        2.6,
+        1
+      ],
+      "conn": [
+        0.12,
+        2,
+        1.1,
+        3
+      ],
+      "cell": 0.12,
+      "puff": [
+        0.24,
+        0.4,
+        0.03,
+        2.2
+      ],
+      "puff2": [
+        0,
+        1,
+        null,
+        null
+      ],
+      "cores": 3,
+      "coreIntensity": 5,
+      "coreColor": [
+        1,
+        0.6187,
+        0.3112
+      ],
+      "coreSize": 0.12,
+      "nuclei": [
+        [
+          1.2,
+          1.8,
+          0,
+          1
+        ],
+        [
+          -1.2,
+          1.8,
+          1.1021821192326179e-16,
+          1
+        ]
+      ],
+      "density": 0.05,
+      "extinction": 7,
+      "occlusion": 1,
+      "glassShadow": 0.6,
+      "sphere": [
+        1,
+        0.16,
+        1,
+        0
+      ],
+      "look": [
+        0.01,
+        10,
+        1,
+        0.12
+      ],
+      "palette": {
+        "a": [
+          0.8836421820627863,
+          0.4346436467108753,
+          0.3429904802739382,
+          1
+        ],
+        "b": [
+          0.8835560948213629,
+          0.5675780337666226,
+          -0.4718289765119381,
+          1.3
+        ],
+        "c": [
+          0.5,
+          0.5,
+          0.5,
+          0
+        ],
+        "d": [
+          0.245,
+          0.36,
+          0.88,
+          0
+        ]
+      },
+      "volumeRes": 96,
+      "loopBlend": 0.25,
+      "emit": [
+        2,
+        3,
+        8,
+        0.5
+      ],
+      "curl": [
+        0.4,
+        1,
+        0.1,
+        0.4
+      ],
+      "drift": [
+        null,
+        null,
+        null,
+        1.5
+      ],
+      "swirl": [
+        0,
+        1,
+        0,
+        0.9
+      ],
+      "swirlCenter": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "atoms": [
+        2,
+        1.5,
+        0.8,
+        null
+      ],
+      "agents": 20000,
+      "sph": [
+        6,
+        1,
+        0.2,
+        0.5
+      ],
+      "phys": [
+        0,
+        0,
+        0.3,
+        0.1
+      ],
+      "shockOrigin": [
+        0,
+        1.6,
+        0
+      ],
+      "morph": {
+        "shape": "gyroid",
+        "size": 1,
+        "center": [
+          0,
+          1.6,
+          0
+        ]
+      },
+      "target": [
+        1,
+        1.2,
+        0,
+        1
+      ],
+      "target2": [
+        0.6,
+        0,
+        0,
+        null
+      ],
+      "start": {
+        "shape": "ball",
+        "size": 0.5,
+        "center": [
+          0,
+          1.6,
+          0
+        ]
+      },
+      "emitCenter": [
+        0,
+        1.6,
+        0,
+        0.4
+      ]
+    },
+    "fog": {
+      "density": 0.008
+    },
+    "optics": {
+      "bloom": 0.06,
+      "exposure": 1
+    }
+  }
+}
