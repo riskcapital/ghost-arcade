@@ -109,11 +109,28 @@ export interface ClothDecl {
   };
 }
 
+// Shared by Studio, imported manifests and live layer controls.
+export const POUR_SETTINGS = [
+  ['nozzleX', 'Emitter X', -0.8, 0.8, 0.06], ['nozzleY', 'Emitter height', 0.12, 2.3, 1.9],
+  ['nozzleZ', 'Emitter Z', -0.8, 0.8, 0.02], ['jetRadius', 'Jet radius', 0.0125, 0.14, 0.055],
+  ['sheet', 'Sheet half-width', 0, 0.5, 0],
+  ['jetX', 'Launch X', -4, 4, 0], ['jetY', 'Launch Y', -4, 4, -1.2], ['jetZ', 'Launch Z', -4, 4, 0],
+  ['gravityX', 'Gravity X', -24, 24, 0], ['gravityY', 'Gravity Y', -24, 24, -9.8],
+  ['gravityZ', 'Gravity Z', -24, 24, 0], ['adhesion', 'Surface grip', 0, 24, 3],
+  ['cohesion', 'Cohesion', 0, 8, 1], ['swirl', 'Vortex', -20, 20, 0],
+  ['turbulence', 'Turbulence', 0, 12, 0], ['simSpeed', 'Simulation speed', 0.1, 2, 1],
+  ['impulse', 'Splash impulse', 0, 1, 0],
+] as const;
+export type PourKey = typeof POUR_SETTINGS[number][0];
+
 /** An MLS-MPM liquid pour or morphing refractive glass matter system. */
 export interface MatterDecl {
   preset: 'morph-glass' | 'gold-pour' | 'viscous-ink' | 'gold-over-glass' | 'gyroid-glass';
   material?: 'auto' | 'gold' | 'ink' | 'jelly';
-  style?: 'ink' | 'water' | 'lava' | 'chocolate';
+  flow?: Partial<Record<PourKey, Ref<number>>>;
+  stageCollision?: boolean;
+  liquidSurface?: boolean;
+  style?: 'mercury' | 'ink' | 'water' | 'lava' | 'chocolate';
   viscosity?: Ref<number>;
   pour?: Ref<number>;
   morphSpeed?: Ref<number>;
@@ -553,10 +570,19 @@ function normalizeStage(
     }
     refOk('stage.matter.tint', m.tint, isVec3);
     refOk('stage.matter.liquidColour', m.liquidColour, isVec3);
+    const flow: MatterDecl['flow'] = {};
+    if (isObject(m.flow)) {
+      for (const [key] of POUR_SETTINGS) {
+        refOk(`stage.matter.flow.${key}`, m.flow[key], isNum);
+        if (m.flow[key] !== undefined) flow[key] = m.flow[key];
+      }
+    }
     out.matter = {
+      ...(isObject(m.flow) && !['morph-glass', 'gyroid-glass'].includes(preset)
+        ? { flow, stageCollision: m.stageCollision !== false, liquidSurface: m.liquidSurface !== false } : {}),
       preset,
       ...(['auto', 'gold', 'ink', 'jelly'].includes(m.material) ? { material: m.material } : {}),
-      ...(['ink', 'water', 'lava', 'chocolate'].includes(m.style) ? { style: m.style } : {}),
+      ...(['ink', 'water', 'lava', 'chocolate', 'mercury'].includes(m.style) ? { style: m.style } : {}),
       ...(m.viscosity !== undefined ? { viscosity: m.viscosity } : {}),
       ...(m.pour !== undefined ? { pour: m.pour } : {}),
       ...(m.morphSpeed !== undefined ? { morphSpeed: m.morphSpeed } : {}),

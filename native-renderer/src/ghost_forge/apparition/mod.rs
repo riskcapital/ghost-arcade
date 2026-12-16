@@ -245,7 +245,7 @@ impl Kernel {
         let indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Apparition topology"),
             contents: bytemuck::cast_slice(&indices),
-            usage: wgpu::BufferUsages::INDEX,
+            usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::STORAGE,
         });
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Apparition"),

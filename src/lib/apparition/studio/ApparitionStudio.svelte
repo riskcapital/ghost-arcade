@@ -802,6 +802,9 @@
             {@const wire = wiredPin(selectedNode.id, p.key)}
             {@const setting = result.settings?.find(s => s.node === selectedNode?.id && s.param === p.key)}
             {@const pref = selectedNode.layerControls?.[p.key]}
+            {#if selectedNode.type === 'matterSystem' && p.key === 'stageCollision'}
+              <p class="wired-note">For liquid presets, move the emitter with the layer pad. Negative gravity Y pulls down. Drive Splash impulse with a kick.</p>
+            {/if}
             <label class="param">
               <span class="plabel">{p.label}</span>
               {#if wire}
@@ -839,7 +842,7 @@
               {:else if p.kind === 'toggle'}
                 <input
                   type="checkbox"
-                  checked={!!selectedNode.values[p.key]}
+                  checked={!!(selectedNode.values[p.key] ?? p.default)}
                   onchange={(e) => setValue(selectedNode, p, (e.target as HTMLInputElement).checked)}
                 />
               {:else if p.kind === 'color'}

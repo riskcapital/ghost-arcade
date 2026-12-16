@@ -979,6 +979,22 @@ pub(crate) struct ForgeLayer {
 }
 
 impl ForgeLayer {
+    fn update_apparitions(&mut self, device: &wgpu::Device, queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder, desc: &ForgeSceneDesc, time: f32) {
+        let specs: Vec<_> = desc.producers.iter().filter_map(|p| match p {
+            Producer::Apparition(s) => Some(s), _ => None,
+        }).take(4).collect();
+        self.apparition.resize_with(specs.len(), Default::default);
+        for (runtime, spec) in self.apparition.iter_mut().zip(specs) {
+            let core = self.matter.as_ref().map_or([0.; 4], |m| m.mill_anchor());
+            runtime.update(device, queue, encoder, spec, time, core);
+            if let Some(err) = runtime.error.take() {
+                self.splat_error = Some(err);
+            }
+        }
+    }
+
+
     /// Encode the no-op dispatch with a begin or end `forge-layer` timestamp.
     pub(crate) fn timing_stamp(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, set: &wgpu::QuerySet, begin: Option<u32>, end: Option<u32>) {
         let pipeline = self.timing_fence.get_or_insert_with(|| {
@@ -1248,6 +1264,9 @@ impl ForgeLayer {
             self.stage_owner = owner.map(str::to_owned);
         }
         self.last_angle = angle;
+        // A pouring graph needs this frame's deformed vertices before P2G.
+        let contact = primary.is_some_and(|m| m.contact && m.poured().is_some() && m.collider.is_none() && m.logo.is_none());
+        if contact { self.update_apparitions(device, queue, encoder, desc, time); }
         match primary {
             Some(m) => {
                 let matter = self.matter.get_or_insert_with(|| MatterLayer::new(device, &self.forge));
@@ -1275,13 +1294,33 @@ impl ForgeLayer {
                 let mesh = collider.or(own).zip(model).map(|((vertices, indices, index_count), model)| ColliderMesh { vertices, indices, index_count, model, parts });
                 matter.logo_frame = self.logo_frame.clone();
                 matter.loop_period = desc.loop_period;
-                matter.step(device, queue, encoder, m, time, mesh);
+                let mut solids = Vec::new();
+                if contact {
+                    for (i, runtime) in self.apparition.iter().enumerate() {
+                        let model = desc.places.instance("apparition", i);
+                        solids.extend(runtime.draws().map(|(mesh, _, _)| (mesh, model)));
+                    }
+                    for producer in &desc.producers {
+                        if let Producer::Primitive { shape, transform, .. } = producer {
+                            let mut t = *transform;
+                            if *shape == Shape::Plane {
+                                t.scale[1] = 0.1;
+                                t.position[1] -= 0.05;
+                            }
+                            solids.push((if *shape == Shape::Sphere { &self.ball } else { &self.cube }, t.at(time)));
+                        }
+                    }
+                }
+                matter.step(device, queue, encoder, m, time, mesh, &solids);
                 let extras = desc.producers.iter().filter_map(|p| match p {
                     Producer::Matter(d) => Some(d), _ => None,
                 }).enumerate().skip(1).map(|(i, d)| (d, desc.places.instance("matter", i)));
                 matter.stage_cores(device, queue, encoder, time, self.glass_budget.quarters(), extras);
             }
             None => self.matter = None,
+        }
+        if !contact {
+            self.update_apparitions(device, queue, encoder, desc, time);
         }
         let wanted = desc.producers.iter().find(|p| matches!(p, Producer::Particles { .. }));
         match wanted {
@@ -1453,16 +1492,7 @@ impl ForgeLayer {
         } else {
             self.mill = None;
         }
-        let specs: Vec<_> = desc.producers.iter().filter_map(|p| match p {
-            Producer::Apparition(s) => Some(s), _ => None,
-        }).take(4).collect();
-        self.apparition.resize_with(specs.len(), Default::default);
-        for (index, (runtime, spec)) in self.apparition.iter_mut().zip(specs).enumerate() {
-            let core = self.matter.as_ref().map_or([0.; 4], |m| m.mill_anchor());
-            runtime.update(device, queue, encoder, spec, time, core);
-            if let Some(err) = runtime.error.take() {
-                self.splat_error = Some(err);
-            }
+        for (index, runtime) in self.apparition.iter().enumerate() {
             let model = desc.places.instance("apparition", index);
             for (mesh, material, casts_shadow) in runtime.draws() {
                 meshes.push(MeshDraw { mesh, model, prev_model: model, material, casts_shadow, look: None, texture: None });
@@ -2373,7 +2403,14 @@ mod tests {
                 "environment": { "kind": "studio", "sun": [1.28, 0.35, 40, 5] },
                 "producers": [
                     { "kind": "primitive", "shape": "plane", "position": [0, 0, 0], "scale": [40, 1, 40] },
-                    { "kind": "matter", "preset": preset, "impulse": impulse, "maxParticles": 40000 }
+                    { "kind": "primitive", "shape": "sphere", "position": [0, 1, 0], "scale": [0.3, 0.3, 0.3] },
+                    { "kind": "apparition", "id": "silver-spillway",
+                      "mesh": include_str!("apparition/fixtures/silver-spillway.mesh.wgsl"),
+                      "field": include_str!("apparition/fixtures/silver-spillway.field.wgsl"),
+                      "meshes": [{ "kind": "blocks", "strips": 72, "steps": 1, "lanes": 1, "count": 72 }] },
+                    { "kind": "matter", "preset": preset, "impulse": impulse, "maxParticles": 40000,
+                      "nozzle": [impulse, 1.4, 0], "gravity": [2, -6, 0], "jet": [0,-2,0],
+                      "stageCollision": true, "liquidSurface": true, "style": "mercury" }
                 ]
             }}))
         };
@@ -2385,11 +2422,14 @@ mod tests {
             gpu.queue.submit([encoder.finish()]);
             if frame == 7 {
                 assert!(layer.matter_particles() > 0, "the pour emits");
+                assert!(layer.splat_error.is_none(), "{:?}", layer.splat_error);
+                assert_eq!(layer.apparition[0].draws().count(), 1);
+                assert_eq!(layer.matter.as_ref().unwrap().drawn_volumes().len(), 2);
             }
         }
         assert_eq!(layer.matter_particles(), 0, "glass has no solver");
         let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        assert!(pollster::block_on(scope.pop()).is_none(), "validation errors");
+        if let Some(err) = pollster::block_on(scope.pop()) { panic!("{err}"); }
     }
 
     #[test]
